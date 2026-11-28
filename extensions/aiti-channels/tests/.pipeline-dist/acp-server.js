@@ -43,6 +43,34 @@ export function setDataDir(d) { _dataDir = d || ""; }
 function dataDir() {
     return _dataDir || path.join(homedir(), ".pi", "web", "data", "aiti-channels", "cache");
 }
+let _configPath = "";
+export function setConfigPath(p) { _configPath = p || ""; }
+function configPath() {
+    return _configPath || path.join(homedir(), ".config", "cc-connect.toml");
+}
+/** Per-cwd session model/thinking preferences (same defaults as the wizard model picker).
+ *  state-layer file (user intent — survives cache clears); index.ts injects the
+ *  real stateDir path via setPrefsPath() at load. Read failures degrade silently
+ *  to the pi-web default model. */
+function projectAgentOptsFor(cwd, configPath) {
+    try {
+        const cfg = JSON.parse(JSON.stringify(readConfigFile(configPath)));
+        for (const p of (cfg?.projects || [])) {
+            const opts = (p.agent || {});
+            const wd = String(opts.work_dir || "");
+            if (wd && (cwd === wd || cwd.startsWith(wd + "/"))) {
+                const m = typeof opts.model === "string" ? opts.model : undefined;
+                const b = typeof opts.backend === "string" ? opts.backend : undefined;
+                const t = typeof opts.thinking === "string" ? opts.thinking : undefined;
+                if (m || b || t)
+                    return { model: m, backend: b, thinking: t };
+                return undefined;
+            }
+        }
+    }
+    catch { /* config unreadable → no opts */ }
+    return undefined;
+}
 /** 连接器稳定路径：部署后固定在 prod 扩展目录（config.toml cmd 用；cc-connect 与 dev/prod 共享） */
 export function connectorBin() {
     return path.join(homedir(), ".pi", "web", "extensions", "aiti-channels", "bin", "aiti-acp-connector.mjs");
@@ -73,10 +101,11 @@ function isNamedPipe(p) {
  * On POSIX the derived port does NOT enable TCP by itself (unix stays the
  * default there); on Windows TCP is always on — it is the native piweb
  * transport, listening alongside the named pipe. */
-export function acpTcpPort(instanceId) {
+/** Explicit sources only (instance config + env) — used to distinguish "the
+ *  user chose this port" (conflict = hard error) from the derived default
+ *  (conflict = increment retry). */
+export function acpTcpPortConfigured(instanceId) {
     try {
-        // registry read straight from disk — no manager import (module-instance
-        // duplication under hot reload makes its module state unreliable here)
         const raw = fs.readFileSync(path.join(dataDir(), "instances.json"), "utf8");
         const list = JSON.parse(raw);
         const inst = (Array.isArray(list) ? list : []).find((i) => i?.id === instanceId);
@@ -87,6 +116,12 @@ export function acpTcpPort(instanceId) {
     const env = Number(process.env.AITI_ACP_TCP_PORT);
     if (Number.isFinite(env) && env > 0)
         return env;
+    return null;
+}
+export function acpTcpPort(instanceId) {
+    const configured = acpTcpPortConfigured(instanceId);
+    if (configured)
+        return configured;
     if (!IS_WIN)
         return null;
     return 29000 + (createHash("sha1").update(instanceId).digest().readUInt32BE(0) % 10000);
@@ -270,7 +305,20 @@ class AcpConnection {
                 }
                 case "session/new": {
                     const cwd = String(p.cwd || "");
-                    const runtime = await bridge.createSession(cwd);
+                    // per-project agent options from TOML (canonical — cc-connect config.toml
+                    // [projects.agent.options]: model, backend, thinking)
+                    const agentOpts = projectAgentOptsFor(cwd, configPath());
+                    const runtime = await bridge.createSession(cwd, agentOpts ? {
+                        ...(agentOpts.backend ? { backend: agentOpts.backend } : {}),
+                        ...(agentOpts.model ? (() => {
+                            if (agentOpts.model.includes("/")) {
+                                const [provider, ...rest] = agentOpts.model.split("/");
+                                return { initialModel: { provider, modelId: rest.join("/") } };
+                            }
+                            return { initialModel: { provider: "", modelId: agentOpts.model } };
+                        })() : {}),
+                        ...(agentOpts.thinking ? { thinkingLevel: agentOpts.thinking } : {}),
+                    } : undefined);
                     console.log(`[aiti-channels][acp] session/new ${this.instanceId}: acp=${runtime.info.acpSessionId.slice(0, 8)} pi=${runtime.info.piSessionId.slice(0, 12)} cwd=${cwd}`);
                     this.respond(id, { sessionId: runtime.info.acpSessionId });
                     break;
@@ -338,7 +386,29 @@ function servers() {
     const g = globalThis;
     if (!g[RT_KEY])
         g[RT_KEY] = { servers: new Map() };
-    return g[RT_KEY];
+    const st = g[RT_KEY];
+    // One-time migration of pre-TCP-batch shapes: the old code stored a bare
+    // net.Server per instance. Adopting it as a proper legacy handle keeps the
+    // live listener serving across hot reloads — dropping it would strand the
+    // endpoint (probe sees "alive elsewhere" while nobody new can bind).
+    if (!st.__migrated) {
+        st.__migrated = true;
+        for (const [k, v] of Array.from(st.servers.entries())) {
+            if (Array.isArray(v))
+                continue;
+            const legacy = v;
+            if (legacy && typeof legacy.listening === "boolean") {
+                const listening = !!legacy.listening;
+                st.servers.set(k, listening
+                    ? [{ ep: { transport: IS_WIN ? "pipe" : "unix", socket: acpSocketPath(k) }, server: v }]
+                    : []);
+            }
+            else {
+                st.servers.delete(k);
+            }
+        }
+    }
+    return st;
 }
 /** Legacy (pipe/unix) listener: same liveness semantics as before — a live
  *  pipe held by another process is a hard double-start error; a stale unix
@@ -430,7 +500,7 @@ export async function startAcpServer(instanceId) {
             continue;
         try {
             const h = ep.transport === "tcp"
-                ? await listenTcp(instanceId, ep, Boolean(acpTcpPort(instanceId)))
+                ? await listenTcp(instanceId, ep, acpTcpPortConfigured(instanceId) !== null)
                 : await listenLegacy(instanceId, ep);
             if (h.server)
                 handles.push(h);
@@ -487,12 +557,13 @@ export async function acpStatus(instanceId) {
     const endpoints = [];
     for (const ep of eps) {
         const h = handles.find((x) => x.ep.transport === ep.transport);
+        const shown = h ? h.ep : ep; // actual bound endpoint (port may have shifted on derived collision)
         const listening = !!(h && h.server && h.server.listening);
         const alive = listening ? true : await endpointAlive(ep);
         endpoints.push({
-            transport: ep.transport,
-            socket: ep.socket,
-            port: ep.port,
+            transport: shown.transport,
+            socket: shown.socket,
+            port: shown.port,
             listening,
             endpointAlive: alive,
             ownedByOther: !listening && alive,
