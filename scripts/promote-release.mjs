@@ -21,6 +21,7 @@
 // Exit codes: 0 all green; 1 preflight/dispatch/verification failure.
 import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -150,27 +151,30 @@ if (targets.has("npm")) {
 }
 
 if (targets.has("docker")) {
-  const inspect = (img, tagRef) => {
+  // Tag shapes: Hub/ACR carry the v-prefixed tag with -core (publish-docker tags from
+  // the version_tag input verbatim); GHCR carries the bare semver (publish.yml's
+  // metadata-action, single image, no -core/-full split).
+  const inspect = (imgRef) => {
     try {
-      return execFileSync("docker", ["buildx", "imagetools", "inspect", `${img}:${tagRef}`, "--raw"], {
+      return execFileSync("docker", ["buildx", "imagetools", "inspect", imgRef, "--raw"], {
         encoding: "buffer", timeout: 60_000, maxBuffer: 16 * 1024 * 1024,
       });
     } catch {
       return null; // docker missing / not logged in / tag absent
     }
   };
-  const digest = (buf) => (buf ? require("node:crypto").createHash("sha256").update(buf).digest("hex") : null);
-  for (const [name, img] of [
-    ["docker hub", "aitiai/pi-web"],
-    ["ghcr", `ghcr.io/${GH_REPO.split("/")[0]}/aiti-ai`],
+  const digest = (buf) => (buf ? createHash("sha256").update(buf).digest("hex") : null);
+  for (const [name, img, srcTag] of [
+    ["docker hub", "aitiai/pi-web", `${TAG}-core`],
+    ["ghcr", `ghcr.io/${GH_REPO.split("/")[0]}/aiti-ai`, VERSION],
   ]) {
-    const core = digest(inspect(img, `${VERSION}-core`));
-    const latestD = digest(inspect(img, "latest"));
-    if (!core || !latestD) {
-      report(`docker ${name}`, false, "inspect unavailable (docker missing/not logged in?) — cross-check the CI run log");
+    const src = digest(inspect(`${img}:${srcTag}`));
+    const latestD = digest(inspect(`${img}:latest`));
+    if (!src || !latestD) {
+      report(`docker ${name}`, false, `inspect unavailable (${img}:${srcTag} or :latest) — cross-check the CI run log`);
       continue;
     }
-    report(`docker ${name} latest==${VERSION}-core`, core === latestD, `digest ${latestD.slice(0, 12)}`);
+    report(`docker ${name} latest==${srcTag}`, src === latestD, `digest ${latestD.slice(0, 12)}`);
   }
 }
 
