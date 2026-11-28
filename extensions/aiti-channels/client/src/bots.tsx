@@ -49,7 +49,6 @@ export const OPENCLAW_NOTE = "The scan confirm page will show OpenClaw wording �
 const SCAN_PLATFORMS = ["feishu", "lark", "weixin"]; // direct-create via setup save
 const RICH_CARD_PLATFORMS = ["feishu", "lark"]; // card_mode=rich: only these two
 
-const pfIcon = (type: string) => ({ weixin: "💬", wechat: "💬", feishu: "🪽", lark: "🪽", telegram: "✈️", dingtalk: "🐜", slack: "🪟", discord: "🎮" } as Record<string, string>)[type] || "🔗";
 const pfName = (type: string) => t(PLATFORM_SRC[type]?.name || platformSchema(type)?.label || type); // t(): host i18n lookup (English keys pass through)
 
 // ---------- shared bots data ----------
@@ -544,7 +543,7 @@ function BotWizard({ instance, prefill, onDone, onClose }: { instance: string; p
             {SCAN_PLATFORMS.map((p) => (
               <button key={p} onClick={() => { resetWiz(); setPlatform(p); setStep(3); }}
                 style={{ ...btnStyle, ...(platform === p ? { background: "rgba(99,102,241,0.14)", color: "#4f46e5", borderColor: "rgba(99,102,241,0.35)" } : {}) }}>
-                {pfIcon(p) + " " + pfName(p)}
+                {pfName(p)}
               </button>
             ))}
           </div>
@@ -553,7 +552,7 @@ function BotWizard({ instance, prefill, onDone, onClose }: { instance: string; p
             {PLATFORM_SCHEMAS.filter((p) => !SCAN_PLATFORMS.includes(p.type)).map((p) => (
               <button key={p.type} onClick={() => { resetWiz(); setPlatform(p.type); setFields({}); setStep(3); }}
                 style={{ ...btnStyle, fontSize: 11, ...(platform === p.type ? { background: "rgba(99,102,241,0.14)", color: "#4f46e5", borderColor: "rgba(99,102,241,0.35)" } : {}) }}>
-                {pfIcon(p.type) + " " + pfName(p.type)}
+                {pfName(p.type)}
               </button>
             ))}
           </div>
@@ -566,10 +565,10 @@ function BotWizard({ instance, prefill, onDone, onClose }: { instance: string; p
 
       {step === 3 && platform && (
         <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-          <div style={{ fontSize: 12, fontWeight: 700 }}>{`${pfIcon(platform)} ${pfName(platform)}`}</div>
+          <div style={{ fontSize: 12, fontWeight: 700 }}>{pfName(platform)}</div>
           {platform === "weixin" && (
             <div style={{ fontSize: 11, color: "#92400e", background: "rgba(245,158,11,0.1)", border: "1px solid rgba(245,158,11,0.3)", borderRadius: 8, padding: "7px 10px", lineHeight: 1.6 }}>
-              {"⚠️ " + t(OPENCLAW_NOTE)}
+              {t(OPENCLAW_NOTE)}
             </div>
           )}
           {sch && (
@@ -724,7 +723,7 @@ export function TabBots({ instance }: { instance: string }) {
         {bots.map((b) => (
           <div key={b.name} onClick={() => { setSel(sel === b.name ? null : b.name); setWizard(null); }}
             style={{ ...cardStyle, display: "flex", alignItems: "center", gap: 10, cursor: "pointer", ...(sel === b.name ? { border: "1px solid #6366f1" } : {}) }}>
-            <span style={{ fontSize: 16 }}>{pfIcon(b.platforms[0] || "")}</span>
+            <span aria-hidden style={{ width: 8, height: 8, borderRadius: 4, background: b.bound ? "var(--ok, #22c55e)" : "var(--warn, #eab308)", flexShrink: 0 }} />
             <span style={{ fontSize: 13, fontWeight: 700 }}>{b.name}</span>
             {b.platforms.map((p) => <span key={p} style={chip("rgba(99,102,241,0.12)", "#6366f1")}>{pfName(p)}</span>)}
             <span style={chip(b.bound ? "rgba(34,197,94,0.15)" : "rgba(245,158,11,0.18)", b.bound ? "#16a34a" : "#d97706")}>{b.bound ? t("Bound") : t("Unbound")}</span>
@@ -794,7 +793,7 @@ export function TabBots({ instance }: { instance: string }) {
             </div>
             <button style={{ ...btnStyle, color: "#dc2626", borderColor: "rgba(239,68,68,0.4)" }} disabled={busy}
               onClick={() => { if (window.confirm(`${t("Confirm bot deletion")} "${selBot.name}"?`)) { void call("bot-delete", { project: selBot.name }); setSel(null); } }}>
-              {t("🗑 Delete bot")}
+              {t("删除机器人")}
             </button>
           </div>
         </div>
@@ -872,7 +871,7 @@ export function RemoteView() {
           <div style={{ fontSize: 11.5, color: "#6b7280", lineHeight: 1.6 }}>{t("连接一个聊天机器人，适合长时移动接入。")}</div>
           {quick.map((p) => (
             <div key={p} style={{ display: "flex", alignItems: "center", gap: 10, background: "var(--bg-hover, rgba(127,127,127,0.06))", borderRadius: 10, padding: "8px 10px" }}>
-              <span style={{ fontSize: 15 }}>{pfIcon(p)}</span>
+              
               <div style={{ flex: 1, minWidth: 0 }}>
                 <div style={{ fontSize: 12.5, fontWeight: 700 }}>{pfName(p)}</div>
                 <div style={{ fontSize: 10.5, color: "#6b7280", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{t(PLATFORM_SRC[p]?.src || "")}</div>
