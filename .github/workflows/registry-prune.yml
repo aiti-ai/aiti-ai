@@ -46,7 +46,7 @@ jobs:
             echo "$RESP" | grep -q '"next": *null' && break
             PAGE=$((PAGE+1))
           done
-          KEEP='^(latest|core|full|v0\.15\.15-aiti\.10-.*)$'
+          KEEP='^(latest|next|core|full|v0\.15\.15-aiti\.10-.*)$'
           for t in $TAGS; do
             echo "$t" | grep -qE "$KEEP" && continue
             CODE=$(curl -s -o /dev/null -w '%{http_code}' -X DELETE \
@@ -67,7 +67,7 @@ jobs:
           ACCEPT='Accept: application/vnd.docker.distribution.manifest.v2+json, application/vnd.oci.image.manifest.v1+json, application/vnd.docker.distribution.manifest.list.v2+json, application/vnd.oci.image.index.v1+json'
           PAGE=1000
           TAGS=$(curl -sf "https://$REG/v2/$REPO/tags/list?n=$PAGE" -u "$ALIYUN_ACR_USERNAME:$ALIYUN_ACR_PASSWORD" | grep -oE '"tags":\[[^]]*\]' | sed 's/"tags":\[//;s/\]//;s/"//g;s/,/ /g')
-          KEEP='^(latest|core|full|v0\.15\.15-aiti\.10-.*)$'
+          KEEP='^(latest|next|core|full|v0\.15\.15-aiti\.10-.*)$'
           for t in $TAGS; do
             echo "$t" | grep -qE "$KEEP" && continue
             DIGEST=$(curl -sf -I -H "$ACCEPT" "https://$REG/v2/$REPO/manifests/$t" \
