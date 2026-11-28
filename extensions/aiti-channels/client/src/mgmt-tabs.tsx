@@ -387,8 +387,13 @@ type HeartbeatStatus = { enabled: boolean; paused: boolean; interval_mins: numbe
 type WorkspaceBinding = { channel_key: string; channel_name?: string; workspace: string };
 
 export function ProjectDetailPanel({ instance, project, onClose }: { instance: string; project: string; onClose?: () => void }) {
+  // tabs mirror the original admin's project detail: overview / settings /
+  // heartbeat / workspaces — with the danger zone pinned at the bottom.
+  type DetailTab = "overview" | "settings" | "hb" | "ws";
+  const [tab, setTab] = useState<DetailTab>("overview");
   const [detail, setDetail] = useState<ProjDetail | null>(null);
   const [draft, setDraft] = useState<Record<string, any>>({});
+  const [draftAllow, setDraftAllow] = useState<Record<string, string>>({});
   const [hb, setHb] = useState<HeartbeatStatus | null>(null);
   const [wsBindings, setWsBindings] = useState<WorkspaceBinding[]>([]);
   const [wsBase, setWsBase] = useState<{ base_dir?: string } | null>(null);
@@ -409,6 +414,7 @@ export function ProjectDetailPanel({ instance, project, onClose }: { instance: s
     ]);
     setDetail(d || {});
     setDraft({});
+    setDraftAllow({});
     setHb(h);
     setWsBindings(Array.isArray(w?.bindings) ? w.bindings : []);
     setWsBase(w || null);
@@ -423,16 +429,27 @@ export function ProjectDetailPanel({ instance, project, onClose }: { instance: s
     if (r.ok) { setMsg(okMsg || "OK"); void reload(); } else setErr(r.error || `${path}: HTTP ${r.status}`);
     return r.ok;
   };
-  const dirty = Object.keys(draft).length > 0;
+  const dirty = Object.keys(draft).length > 0 || Object.keys(draftAllow).length > 0;
+
+  const saveSettings = async () => {
+    // disabled_commands: the mgmt PATCH expects an array — split the comma input
+    const body: Record<string, any> = { ...draft };
+    if (typeof body.disabled_commands === "string") {
+      body.disabled_commands = body.disabled_commands.split(",").map((x: string) => x.trim()).filter(Boolean);
+    }
+    if (Object.keys(draftAllow).length) body.platform_allow_from = { ...draftAllow };
+    if (await call(`projects/${encodeURIComponent(project)}`, "PATCH", body, t("Settings saved"))) { setDraft({}); setDraftAllow({}); }
+  };
+
   const F = (key: string, label: string, ph?: string) => (
     <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
       <span style={{ fontSize: 12, color: "#6b7280", flex: "0 0 200px" }}>{label}</span>
-      <input value={String(draft[key] !== undefined ? draft[key] : (detail?.[key] ?? ""))} placeholder={ph || ""}
+      <input value={String(draft[key] !== undefined ? draft[key] : (detailVal(key) ?? ""))} placeholder={ph || ""}
         onChange={(e) => setDraft({ ...draft, [key]: e.target.value })} style={{ ...inp, flex: "0 0 260px" }} />
     </div>
   );
   const FB = (key: string, label: string) => {
-    const cur = draft[key] !== undefined ? draft[key] : detail?.[key];
+    const cur = draft[key] !== undefined ? draft[key] : detailVal(key);
     return (
       <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
         <span style={{ fontSize: 12, color: "#6b7280", flex: "0 0 200px" }}>{label}</span>
@@ -444,52 +461,118 @@ export function ProjectDetailPanel({ instance, project, onClose }: { instance: s
     );
   };
 
+  // detail field access: settings is nested; work_dir/agent_mode are top-level
+  const detailVal = (key: string): any => {
+    if (draft[key] !== undefined) return draft[key];
+    if (key === "language" || key === "admin_from" || key === "disabled_commands") return detail?.settings?.[key] ?? "";
+    return detail?.[key] ?? "";
+  };
+
+  const platforms: Array<{ type: string; connected?: boolean; degraded?: boolean; degraded_reason?: string }> =
+    Array.isArray(detail?.platforms) ? detail.platforms : [];
+  const platformTypes = platforms.map((p) => p.type);
+  const sessionsCount = detail?.sessions_count ?? "-";
+  const activeKeys: string[] = Array.isArray(detail?.active_session_keys) ? detail.active_session_keys : [];
+
+  const tabBtn = (key: DetailTab, label: string) => (
+    <button type="button" onClick={() => setTab(key)}
+      style={{ padding: "6px 12px", borderRadius: 8, border: "1px solid " + (tab === key ? "rgba(99,102,241,0.4)" : "var(--border)"), background: tab === key ? "rgba(99,102,241,0.14)" : "none", color: tab === key ? "#4f46e5" : "inherit", fontSize: 12, cursor: "pointer" }}>
+      {label}
+    </button>
+  );
+
   return (
     <div style={{ ...cardStyle, display: "flex", flexDirection: "column", gap: 10, borderColor: "rgba(99,102,241,0.35)" }}>
-      <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+      <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
         <span style={{ fontSize: 13, fontWeight: 700 }}>{`${t("Project detail")} · ${project}`}</span>
+        <div style={{ display: "flex", gap: 4, marginLeft: 8, flexWrap: "wrap" }}>
+          {tabBtn("overview", t("概览"))}
+          {tabBtn("settings", t("设置"))}
+          {tabBtn("hb", t("Heartbeat"))}
+          {tabBtn("ws", t("Workspaces"))}
+        </div>
         <button style={{ ...btnStyle, marginLeft: "auto", ...(dirty ? { background: "rgba(99,102,241,0.14)", color: "#4f46e5", border: "1px solid rgba(99,102,241,0.35)" } : {}) }}
           disabled={!dirty || busy}
-          onClick={async () => { if (await call(`projects/${encodeURIComponent(project)}`, "PATCH", draft, t("Settings saved"))) setDraft({}); }}>
-          {t("Save changes") + (dirty ? ` (${Object.keys(draft).length})` : "")}
+          onClick={() => void saveSettings()}>
+          {t("Save changes") + (dirty ? ` (${Object.keys(draft).length + Object.keys(draftAllow).length})` : "")}
         </button>
         <button style={btnStyle} onClick={() => void reload()}>{t("Refresh")}</button>
         {onClose && <button style={btnStyle} onClick={onClose}>{t("Collapse")}</button>}
       </div>
 
-      {/* General settings */}
-      <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
-        <div style={{ fontSize: 12, fontWeight: 700 }}>{t("General settings (PATCH /projects/{name})")}</div>
-        {F("work_dir", "work_dir (working directory)")}
-        {F("language", "language (reply language)")}
-        {F("admin_from", "admin_from (admin identity)")}
-        {F("disabled_commands", "disabled_commands (comma separated)")}
-        {F("agent_type", "agent_type")}
-        {F("mode", "mode")}
-        {FB("reply_footer", "reply_footer (reply footer)")}
-        {FB("inject_sender", "inject_sender (inject sender)")}
-        {FB("show_context_indicator", "show_context_indicator")}
-        {FB("show_workdir_indicator", "show_workdir_indicator")}
-        {detail?.workspace_mode !== undefined && F("workspace_mode", "workspace_mode")}
-        {detail?.workspace_base_dir !== undefined && F("workspace_base_dir", "workspace_base_dir")}
-      </div>
-
-      {/* models */}
-      {models && (
-        <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
-          <div style={{ fontSize: 12, fontWeight: 700 }}>{t("Models (/projects/{name}/models)")}</div>
-          <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
-            <select style={{ ...inp, flex: "0 0 260px", cursor: "pointer" }} value={models.current}
-              onChange={(e) => void call(`projects/${encodeURIComponent(project)}/model`, "POST", { model: e.target.value }, t("Model switched"))}>
-              {models.models.map((m) => <option key={m} value={m}>{m}{m === models.current ? " ●" : ""}</option>)}
-            </select>
-            {models.models.length === 0 && <span style={hintBox}>{t("(no models — configure Providers first)")}</span>}
+      {tab === "overview" && (
+        <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+          <div style={{ ...cardStyle, display: "flex", flexDirection: "column", gap: 6 }}>
+            <div style={{ fontSize: 12, fontWeight: 700 }}>{t("平台")}</div>
+            <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+              {platforms.length === 0 && <span style={hintBox}>{t("未配置平台")}</span>}
+              {platforms.map((p) => (
+                <span key={p.type} style={chip(p.connected && !p.degraded ? "rgba(34,197,94,0.15)" : "rgba(239,68,68,0.12)", p.connected && !p.degraded ? "#16a34a" : "#dc2626")}>
+                  {`${p.type} ${p.connected && !p.degraded ? "✓" : "✗"}${p.degraded && p.degraded_reason ? " · " + p.degraded_reason : ""}`}
+                </span>
+              ))}
+            </div>
+          </div>
+          <div style={{ ...cardStyle, display: "flex", flexDirection: "column", gap: 6 }}>
+            <div style={{ fontSize: 12, fontWeight: 700 }}>{t("Sessions")}</div>
+            <div style={{ fontSize: 12, color: "#6b7280" }}>{`${sessionsCount} ${t("Sessions").toLowerCase()}`}</div>
+            {activeKeys.length > 0 && (
+              <div style={{ display: "flex", gap: 4, flexWrap: "wrap" }}>
+                {activeKeys.map((k) => <span key={k} style={chip("rgba(127,127,127,0.12)", "#6b7280")}>{k}</span>)}
+              </div>
+            )}
           </div>
         </div>
       )}
 
-      {/* heartbeat */}
-      {hb && (
+      {tab === "settings" && (
+        <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+          <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+            <div style={{ fontSize: 12, fontWeight: 700 }}>{t("Agent")}</div>
+            {F("work_dir", t("工作目录"))}
+            {F("agent_type", t("Agent 类型"))}
+            {F("mode", t("权限模式"))}
+          </div>
+          <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+            <div style={{ fontSize: 12, fontWeight: 700 }}>{t("回复")}</div>
+            {F("language", t("回复语言"), "en, zh, ja…")}
+            {FB("reply_footer", t("回复脚注"))}
+            {FB("inject_sender", t("注入发送者"))}
+            {FB("show_context_indicator", t("显示上下文指示器"))}
+            {FB("show_workdir_indicator", t("显示目录指示器"))}
+          </div>
+          <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+            <div style={{ fontSize: 12, fontWeight: 700 }}>{t("管理")}</div>
+            {F("admin_from", t("管理员身份"), "user1,user2 或 *")}
+            {F("disabled_commands", t("禁用命令（逗号分隔）"), "restart, upgrade, cron")}
+          </div>
+          {detail?.workspace_mode !== undefined && (
+            <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+              <div style={{ fontSize: 12, fontWeight: 700 }}>{t("Workspaces")}</div>
+              {F("workspace_mode", t("工作区模式"))}
+              {F("workspace_base_dir", t("工作区基目录"))}
+            </div>
+          )}
+          {platformTypes.length > 0 && (
+            <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+              <div style={{ fontSize: 12, fontWeight: 700 }}>{t("平台访问控制（allow_from，空 = 不限）")}</div>
+              {platformTypes.map((pt) => {
+                const orig = ((detail?.platform_configs || []) as Array<{ type?: string; allow_from?: string }>).find((p) => p.type === pt)?.allow_from ?? "";
+                const cur = draftAllow[pt] !== undefined ? draftAllow[pt] : orig;
+                return (
+                  <div key={pt} style={{ display: "flex", alignItems: "center", gap: 10 }}>
+                    <span style={{ fontSize: 12, color: "#6b7280", flex: "0 0 200px" }}>{`${pt} · ${t("白名单")}`}</span>
+                    <input value={cur} placeholder="user1,user2（空 = 不限）"
+                      onChange={(e) => setDraftAllow({ ...draftAllow, [pt]: e.target.value })} style={{ ...inp, flex: "0 0 260px" }} />
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      )}
+
+      {tab === "hb" && hb && (
         <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
           <div style={{ fontSize: 12, fontWeight: 700 }}>{t("Heartbeat")}</div>
           <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
@@ -511,8 +594,7 @@ export function ProjectDetailPanel({ instance, project, onClose }: { instance: s
         </div>
       )}
 
-      {/* workspaces */}
-      {detail?.workspace_mode !== undefined && (
+      {tab === "ws" && detail?.workspace_mode !== undefined && (
         <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
           <div style={{ fontSize: 12, fontWeight: 700 }}>{t("Workspace bindings (/workspaces)")}</div>
           {wsBase?.base_dir && <div style={hintBox}>{`base_dir: ${wsBase.base_dir}`}</div>}
@@ -532,17 +614,19 @@ export function ProjectDetailPanel({ instance, project, onClose }: { instance: s
           </div>
         </div>
       )}
+      {tab === "ws" && detail?.workspace_mode === undefined && (
+        <div style={{ ...cardStyle, color: "#6b7280", fontSize: 12 }}>{t("此项目未启用多工作区模式")}</div>
+      )}
 
       {/* danger */}
       <div style={{ display: "flex", alignItems: "center", gap: 8, borderTop: "1px solid rgba(239,68,68,0.3)", paddingTop: 8 }}>
         <span style={{ fontSize: 12, color: "#dc2626", fontWeight: 700 }}>{t("Danger zone")}</span>
         <span style={hintBox}>{t("Delete the project (all platforms and session mappings)")}</span>
-        <button style={{ ...btnStyle, marginLeft: "auto", color: "#dc2626", borderColor: "rgba(239,68,68,0.4)" }}
-          onClick={() => { if (window.confirm(`${t("Confirm project deletion")} ${project}?`)) void call(`projects/${encodeURIComponent(project)}`, "DELETE", undefined, t("Deleted (applies after instance restart)")); }}><Ic size={13} paths={ICON.trash} /> {t("Delete project")}</button>
+        <button style={{ ...btnStyle, color: "#dc2626", borderColor: "rgba(239,68,68,0.4)" }} disabled={busy}
+          onClick={() => { if (window.confirm(`${t("Confirm project deletion")} ${project}?`)) void call(`projects/${encodeURIComponent(project)}`, "DELETE", undefined, t("Deleted (applies after instance restart)")); }}>
+          <Ic size={13} paths={ICON.trash} /> {t("Delete project")}
+        </button>
       </div>
-
-      {err && <div style={noteStyle(false)}>{t("Failed: ") + err}</div>}
-      {msg && <div style={noteStyle(true)}>{msg}</div>}
     </div>
   );
 }
