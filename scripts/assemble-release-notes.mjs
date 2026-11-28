@@ -30,6 +30,10 @@ const flag = (name) => process.argv.slice(2).includes(`--${name}`);
 
 export function buildBody({ tag, version, prev, notes }) {
   const parts = [];
+  // The draft flags rewritten ranges (filter-repo events strand old tags off the
+  // current history) — the compare page's commit list inflates across the
+  // distant merge-base, so point readers at the file diff instead.
+  const rewritten = /<!--\s*draft-meta:\s*rewritten-range/.test(String(notes || ""));
   if (notes && notes.trim()) parts.push(notes.trimEnd());
   const fixed = [];
   fixed.push(`---`);
@@ -51,7 +55,10 @@ export function buildBody({ tag, version, prev, notes }) {
   fixed.push(`Docs: https://aiti.pw/ · Changelog: https://aiti.pw/changelogs/`);
   parts.push(fixed.join("\n"));
   if (prev) {
-    parts.push(`**Full Changelog**: https://github.com/aiti-ai/aiti-ai/compare/${prev}...${tag}`);
+    const compare = `https://github.com/aiti-ai/aiti-ai/compare/${prev}...${tag}`;
+    parts.push(rewritten
+      ? `**Full Changelog**: ${compare} — note: history was rewritten between these tags, so the commit list there is inflated; use the file diff`
+      : `**Full Changelog**: ${compare}`);
   }
   return parts.join("\n\n") + "\n";
 }

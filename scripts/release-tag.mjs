@@ -154,6 +154,24 @@ clean, version > every existing tag, external dependency floors resolve, release
     process.exit(1);
   }
 
+  // Soft check: history rewritten between the previous tag and HEAD (periodic
+  // filter-repo events strand old tags off the current history). The draft
+  // switches to patch-id dedup in that case; if the previous RELEASE tag is
+  // stranded, anchor-tag it so tag-to-tag compares stay meaningful.
+  let prevTag = null;
+  try {
+    prevTag = git(["describe", "--tags", "--abbrev=0", "HEAD"]);
+  } catch {
+    console.error("[release-tag] ⚠ no reachable tag on HEAD (history rewritten without following tags) — anchor-tag the previous release first");
+  }
+  if (prevTag) {
+    try {
+      git(["merge-base", "--is-ancestor", prevTag, "HEAD"]);
+    } catch {
+      console.error("[release-tag] ⚠ previous tag is not an ancestor of HEAD (history rewritten) — draft uses dedup mode; consider anchor-tagging the previous release");
+    }
+  }
+
   // Guard ⑤: release notes file (waivable via --skip-notes)
   const skipNotes = args.includes("--skip-notes");
   const notesPath = join(REPO, "releases", `${plan.tag}.md`);

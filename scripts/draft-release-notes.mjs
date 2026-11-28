@@ -40,6 +40,15 @@ const GROUPS = [
   { type: "perf", title: "Performance" },
 ];
 
+const UPSTREAM_TITLE = "Upstream";
+
+// Upstream PR squash commits land here via fork merges; our own commits never
+// carry a trailing "(#N)" (we push directly, no PRs). Grouping them separately
+// keeps fork-side changes readable, in rewritten/merge-heavy cycles especially.
+export function isUpstreamCommit(subject) {
+  return /\(#\d+\)\s*$/.test(stripMirrorTrailer(String(subject || "")));
+}
+
 export function parseCommitType(subject) {
   const m = /^(feat|fix|perf|sync|chore|docs|test|refactor|build|ci)(?:\([^)]*\))?:\s+/.exec(String(subject || ""));
   return m ? m[1] : null;
@@ -53,7 +62,14 @@ export function groupCommits(commits) {
     byTitle.set(g.title, list);
     out.groups.push({ title: g.title, commits: list });
   }
+  const upstream = [];
+  byTitle.set(UPSTREAM_TITLE, upstream);
+  out.groups.push({ title: UPSTREAM_TITLE, commits: upstream });
   for (const c of commits) {
+    if (isUpstreamCommit(c.subject)) {
+      upstream.push(`- ${stripMirrorTrailer(c.subject)} (${c.hash})`);
+      continue;
+    }
     const type = parseCommitType(c.subject);
     const line = `- ${stripMirrorTrailer(c.subject)} (${c.hash})`;
     if (!type) { out.internal.push(line); continue; }
@@ -64,9 +80,20 @@ export function groupCommits(commits) {
   return out;
 }
 
-export function renderDraft({ tag, range, commits }) {
+// Rewritten-history guard: filter-repo events strand old tags on history the
+// current branch no longer descends from, so `prev..HEAD` spans a distant
+// merge-base and lists thousands of commits. The draft then switches to
+// patch-id dedup (git cherry semantics), caps the listing and flags itself so
+// assemble-release-notes can annotate the compare line.
+const DRAFT_MAX_COMMITS = 200;
+const DRAFT_DEDUP_SOFT_CAP = 300;
+
+export function renderDraft({ tag, range, commits, rewritten = false, truncated = 0, prev = "" }) {
   const { groups, internal } = groupCommits(commits);
   const lines = [];
+  if (rewritten) {
+    lines.push(`<!-- draft-meta: rewritten-range prev=${prev || "unknown"} -->`);
+  }
   lines.push(`## Highlights`);
   lines.push("");
   lines.push(`<!-- Write 1-5 user-facing highlights; delete this comment when done. -->`);
@@ -79,6 +106,10 @@ export function renderDraft({ tag, range, commits }) {
     lines.push(`### ${g.title}`);
     lines.push("");
     lines.push(...g.commits);
+  }
+  if (truncated > 0) {
+    lines.push("");
+    lines.push(`- …and ${truncated} more hidden by the draft cutoff (history rewritten between tags — curate this section manually)`);
   }
   if (internal.length) {
     lines.push("");
@@ -97,6 +128,7 @@ async function main() {
   const force = args.includes("--force");
   const tagArg = (args.find((a) => a.startsWith("--tag=")) || (args.includes("--tag") ? args[args.indexOf("--tag") + 1] : "")) || "";
   const outArg = (args.find((a) => a.startsWith("--out=")) || (args.includes("--out") ? args[args.indexOf("--out") + 1] : "")) || "";
+  const prevArg = (args.find((a) => a.startsWith("--prev=")) || (args.includes("--prev") ? args[args.indexOf("--prev") + 1] : "")) || "";
 
   const pkg = JSON.parse(readFileSync(join(REPO, "package.json"), "utf8"));
   const tag = tagArg || `v${pkg.version}`;
@@ -106,25 +138,44 @@ async function main() {
   // what is on HEAD but not yet released
   let prev;
   try {
-    prev = git(["describe", "--tags", "--abbrev=0", "HEAD"]);
+    prev = prevArg || git(["describe", "--tags", "--abbrev=0", "HEAD"]);
   } catch {
-    console.error("[draft-notes] ✗ no previous tag found (git describe) — nothing to diff against");
+    console.error("[draft-notes] ✗ no reachable tag on HEAD — history was likely rewritten without following tags");
+    console.error("[draft-notes]   fix: anchor-tag the previous release first (filter-repo commit-map), or pass --prev <tag>");
     process.exit(1);
   }
-  const logRaw = git(["log", "--format=%h%x00%s", `${prev}..HEAD`]);
-  const commits = logRaw.split("\n").filter(Boolean).map((l) => {
+
+  const parseLog = (raw) => raw.split("\n").filter(Boolean).map((l) => {
     const [hash, ...rest] = l.split("\x00");
     return { hash, subject: rest.join("\x00") };
   });
+
+  let commits;
+  let rewritten = false;
+  let truncated = 0;
+  try {
+    git(["merge-base", "--is-ancestor", prev, "HEAD"]);
+    commits = parseLog(git(["log", "--format=%h%x00%s", `${prev}..HEAD`]));
+  } catch {
+    // prev is not an ancestor of HEAD — rewritten history. Dedup by patch-id so
+    // rewritten copies of the same changes are listed once, then cap the listing.
+    rewritten = true;
+    commits = parseLog(git(["log", "--format=%h%x00%s", "--cherry-pick", "--right-only", `${prev}...HEAD`]));
+    if (commits.length > DRAFT_DEDUP_SOFT_CAP) {
+      truncated = commits.length - DRAFT_MAX_COMMITS;
+      commits = commits.slice(0, DRAFT_MAX_COMMITS);
+    }
+    console.error(`[draft-notes] ⚠ ${prev} is not an ancestor of HEAD (history rewritten) — patch-id dedup on, listing capped at ${DRAFT_MAX_COMMITS}`);
+  }
 
   if (!commits.length) {
     console.error(`[draft-notes] ✗ no commits between ${prev} and HEAD — nothing to draft`);
     process.exit(1);
   }
 
-  const body = renderDraft({ tag, range: `${prev}..HEAD`, commits });
+  const body = renderDraft({ tag, range: `${prev}..HEAD`, commits, rewritten, truncated, prev });
 
-  console.log(`[draft-notes] ${prev}..HEAD → ${commits.length} commit(s)`);
+  console.log(`[draft-notes] ${prev}..HEAD → ${commits.length} commit(s)${truncated ? ` (+${truncated} truncated)` : ""}${rewritten ? " [rewritten-range]" : ""}`);
   const counts = {};
   for (const c of commits) {
     const t = parseCommitType(c.subject) || "(none)";
