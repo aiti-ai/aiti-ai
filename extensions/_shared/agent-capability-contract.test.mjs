@@ -55,6 +55,18 @@ const CAP_EXEMPT = new Set([
 	"fileAttachments", // prompt images parameter surface; the ACP instance narrows by initialize promptCapabilities
 ]);
 
+/** Per-extension capability exemptions: declaring true is legal without a local method because the
+ * host handle-adapter answers the call. Each entry names the extension that owns the fallback and
+ * points at the local test guarding that semantics.
+ *  - aiti-pi-agent / aiti-omp-agent getUsage: the handle-adapter's pi-family fallback answers with the
+ *    current provider's account quota (usage-adapter registry; pi-web-pi-session-provider-quota §4-A3/A4).
+ *    Local guard: extensions/aiti-pi-agent/capabilities-contract.test.mjs (B5 contract);
+ *    aiti-omp-agent carries the same fallback with no local contract test yet. */
+const EXT_CAP_HOST_FALLBACK = new Map([
+	["aiti-pi-agent", new Set(["getUsage"])],
+	["aiti-omp-agent", new Set(["getUsage"])],
+]);
+
 const KNOWN_KEYS = new Set([...Object.keys(CAP_TO_METHODS), ...CAP_EXEMPT]);
 
 /** Method definition line patterns (line by line; excludes calls — calls carry a `.` / `!` prefix or mismatched indentation):
@@ -119,6 +131,7 @@ for (const ext of listAgentExts()) {
 		const problems = [];
 		for (const [key, at] of [...claimed].sort()) {
 			if (CAP_EXEMPT.has(key)) continue;
+			if (EXT_CAP_HOST_FALLBACK.get(ext)?.has(key)) continue;
 			const candidates = CAP_TO_METHODS[key] ?? [];
 			const found = candidates.find((m) => methodDefined(src, m));
 			if (!found) {
