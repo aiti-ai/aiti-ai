@@ -86,6 +86,9 @@ function useScanWizard(instance: string, onDone: () => void) {
   const pendingWorkDir = useRef<string>("");
   const stop = () => { if (timer.current) { clearInterval(timer.current); timer.current = null; } };
   useEffect(() => stop, []);
+  /** stop polling AND clear the QR display state — a switched/abandoned scan
+   *  must not keep rendering its stale QR + "waiting" rows */
+  const reset = () => { stop(); setWiz(null); };
   const setup = async (platform: string, project: string, workDir: string) => {
     stop();
     pendingWorkDir.current = workDir;
@@ -141,7 +144,7 @@ function useScanWizard(instance: string, onDone: () => void) {
     setWiz({ phase: "done", platform });
     onDone();
   };
-  return { wiz, setup, stop };
+  return { wiz, setup, stop, reset };
 }
 function workDirOf(): string | undefined {
   // default = current workbench cwd when the page URL carries ?cwd= (restored
@@ -187,7 +190,7 @@ function BotWizard({ instance, prefill, onDone, onClose }: { instance: string; p
   const [apply, setApply] = useState<{ kind: "reload" | "restart"; done: boolean } | null>(null);
   const [verify, setVerify] = useState<{ state: "" | "ok" | "warn" | "error"; detail: string } | null>(null);
   // scan path: onDone fires after setup/save → the instance needs a restart to connect
-  const { wiz, setup, stop: stopWiz } = useScanWizard(instance, () => { onDone(); setApply({ kind: "restart", done: false }); setStep(4); });
+  const { wiz, setup, stop: stopWiz, reset: resetWiz } = useScanWizard(instance, () => { onDone(); setApply({ kind: "restart", done: false }); setStep(4); });
   const sch = platform ? platformSchema(platform) : null;
   const scanning = platform ? SCAN_PLATFORMS.includes(platform) : false;
 
@@ -256,7 +259,7 @@ function BotWizard({ instance, prefill, onDone, onClose }: { instance: string; p
           <StepDot n={4} label={t("生效")} />
           <StepDot n={5} label={t("验证")} />
         </div>
-        <button style={{ ...btnStyle }} onClick={() => { stopWiz(); onClose(); }}>{t("取消")}</button>
+        <button style={{ ...btnStyle }} onClick={() => { resetWiz(); onClose(); }}>{t("取消")}</button>
       </div>
       {err && <div style={{ fontSize: 12, color: "#ea580c" }}>{t("Failed: ") + err}</div>}
 
@@ -283,7 +286,7 @@ function BotWizard({ instance, prefill, onDone, onClose }: { instance: string; p
           <div style={{ fontSize: 11, color: "#6b7280" }}>{t("扫码直建（确认页显示 OpenClaw 字样属预期）")}：</div>
           <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
             {SCAN_PLATFORMS.map((p) => (
-              <button key={p} onClick={() => { setPlatform(p); setStep(3); }}
+              <button key={p} onClick={() => { resetWiz(); setPlatform(p); setStep(3); }}
                 style={{ ...btnStyle, ...(platform === p ? { background: "rgba(99,102,241,0.14)", color: "#4f46e5", borderColor: "rgba(99,102,241,0.35)" } : {}) }}>
                 {pfIcon(p) + " " + pfName(p)}
               </button>
@@ -292,15 +295,15 @@ function BotWizard({ instance, prefill, onDone, onClose }: { instance: string; p
           <div style={{ fontSize: 11, color: "#6b7280", marginTop: 4 }}>{t("Token 表单平台")}：</div>
           <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
             {PLATFORM_SCHEMAS.filter((p) => !SCAN_PLATFORMS.includes(p.type)).map((p) => (
-              <button key={p.type} onClick={() => { setPlatform(p.type); setFields({}); setStep(3); }}
+              <button key={p.type} onClick={() => { resetWiz(); setPlatform(p.type); setFields({}); setStep(3); }}
                 style={{ ...btnStyle, fontSize: 11, ...(platform === p.type ? { background: "rgba(99,102,241,0.14)", color: "#4f46e5", borderColor: "rgba(99,102,241,0.35)" } : {}) }}>
                 {pfIcon(p.type) + " " + pfName(p.type)}
               </button>
             ))}
           </div>
           <div style={{ display: "flex", gap: 8 }}>
-            <button style={btnStyle} onClick={() => { setPlatform(null); setStep(4); }}>{t("跳过（纯项目创建）")}</button>
-            <button style={btnStyle} onClick={() => setStep(1)}>{t("上一步")}</button>
+            <button style={btnStyle} onClick={() => { resetWiz(); setPlatform(null); setStep(4); }}>{t("跳过（纯项目创建）")}</button>
+            <button style={btnStyle} onClick={() => { resetWiz(); setStep(1); }}>{t("上一步")}</button>
           </div>
         </div>
       )}
@@ -339,7 +342,7 @@ function BotWizard({ instance, prefill, onDone, onClose }: { instance: string; p
               <div style={{ display: "flex", gap: 8 }}>
                 <button style={{ ...btnStyle, background: "rgba(99,102,241,0.14)", color: "#4f46e5", border: "1px solid rgba(99,102,241,0.35)" }}
                   disabled={busy} onClick={() => void createTokenBot()}>{t("Create (add-platform; applies after restart)")}</button>
-                <button style={btnStyle} onClick={() => setStep(2)}>{t("上一步")}</button>
+                <button style={btnStyle} onClick={() => { resetWiz(); setStep(2); }}>{t("上一步")}</button>
               </div>
             </>
           )}
@@ -384,7 +387,7 @@ function BotWizard({ instance, prefill, onDone, onClose }: { instance: string; p
             <button style={{ ...btnStyle, background: "rgba(99,102,241,0.14)", color: "#4f46e5", border: "1px solid rgba(99,102,241,0.35)" }} disabled={busy}
               onClick={() => void sendTest()}>{busy ? t("Sending…") : <span style={{ display: "inline-flex", alignItems: "center", gap: 4 }}><Ic size={13} paths={ICON.send} />{t("发测试消息")}</span>}</button>
             <button style={btnStyle} onClick={() => { setStatePub({ tab: "chat" }); }}>{t("去对话 tab 实时看")}</button>
-            <button style={btnStyle} onClick={() => { stopWiz(); onClose(); }}>{t("完成")}</button>
+            <button style={btnStyle} onClick={() => { resetWiz(); onClose(); }}>{t("完成")}</button>
           </div>
           {verify && (
             <div style={{ fontSize: 12, lineHeight: 1.7, borderRadius: 8, padding: "8px 10px", color: verify.state === "ok" ? "#16a34a" : verify.state === "warn" ? "#92400e" : "#ea580c", background: verify.state === "ok" ? "rgba(34,197,94,0.1)" : verify.state === "warn" ? "rgba(245,158,11,0.1)" : "rgba(239,68,68,0.08)", border: `1px solid ${verify.state === "ok" ? "rgba(34,197,94,0.3)" : verify.state === "warn" ? "rgba(245,158,11,0.3)" : "rgba(239,68,68,0.3)"}` }}>
@@ -414,7 +417,6 @@ export function TabBots({ instance }: { instance: string }) {
   );
   wizardAutoOpen = false;
   const [manageProj, setManageProj] = useState<string | null>(null);
-  const { wiz, setup, stop: stopWiz } = useScanWizard(instance, () => { void reload(); });
 
   const reload = async () => {
     try {
@@ -440,7 +442,7 @@ export function TabBots({ instance }: { instance: string }) {
   };
 
   const startCreate = (type?: string, opts?: { skipPlatform?: boolean }) => {
-    setSel(null); stopWiz();
+    setSel(null);
     setWizard(type ? { platform: type } : { skipPlatform: !!opts?.skipPlatform });
   };
 
@@ -463,7 +465,7 @@ export function TabBots({ instance }: { instance: string }) {
       <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
         {bots.length === 0 && <div style={{ ...cardStyle, color: "#6b7280", fontSize: 12 }}>{t("No bots yet — click “New bot” to start")}</div>}
         {bots.map((b) => (
-          <div key={b.name} onClick={() => { setSel(sel === b.name ? null : b.name); setCreating(false); stopWiz(); }}
+          <div key={b.name} onClick={() => { setSel(sel === b.name ? null : b.name); setWizard(null); }}
             style={{ ...cardStyle, display: "flex", alignItems: "center", gap: 10, cursor: "pointer", ...(sel === b.name ? { border: "1px solid #6366f1" } : {}) }}>
             <span style={{ fontSize: 16 }}>{pfIcon(b.platforms[0] || "")}</span>
             <span style={{ fontSize: 13, fontWeight: 700 }}>{b.name}</span>
@@ -480,7 +482,7 @@ export function TabBots({ instance }: { instance: string }) {
 
       {/* create / wizard — five steps, single creation path (plan §3.2) */}
       {wizard && (
-        <BotWizard instance={instance} prefill={wizard} onDone={() => void reload()} onClose={() => { setWizard(null); stopWiz(); }} />
+        <BotWizard instance={instance} prefill={wizard} onDone={() => void reload()} onClose={() => setWizard(null)} />
       )}
 
       {/* detail (selected bot) */}
@@ -496,7 +498,7 @@ export function TabBots({ instance }: { instance: string }) {
                 </div>
               </div>
               <button style={{ ...btnStyle, background: "rgba(99,102,241,0.14)", color: "#4f46e5", border: "1px solid rgba(99,102,241,0.35)" }}
-                onClick={() => { setCreating(true); setForm({ project: selBot.name, type: selBot.platforms.find((p) => SCAN_PLATFORMS.includes(p)) || "feishu", workDir: selBot.work_dir || "", fields: {} }); }}>
+                onClick={() => { setSel(null); setWizard({ project: selBot.name, platform: selBot.platforms.find((p) => SCAN_PLATFORMS.includes(p)) || "feishu", workDir: selBot.work_dir || "" }); }}>
                 {"▣ " + t("Rescan")}
               </button>
             </div>
