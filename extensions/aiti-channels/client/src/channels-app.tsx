@@ -98,6 +98,7 @@ export const ICON: Record<string, string[]> = {
   wrench: ["M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"],
   x: ["M18 6 6 18", "m6 6 12 12"],
   bot: ["M4 8h16a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2v-8a2 2 0 0 1 2-2z", "M12 2v4", "M9 4h6", "M9 14h.01", "M15 14h.01"],
+  trash: ["M3 6h18", "M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6z", "M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2", "M10 11v6", "M14 11v6"],
   phone: ["M2 4c0-1.1.9-2 2-2h12a2 2 0 0 1 2 2v16a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2z", "M11 19h2"],
   clock: ["M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20z", "M12 6v6l4 2"],
   clipboard: ["M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2", "M9 2h6a1 1 0 0 1 1 1v2a1 1 0 0 1-1 1H9a1 1 0 0 1-1-1V3a1 1 0 0 1 1-1z"],
@@ -334,12 +335,21 @@ function TabOverview() {
     })();
     return () => { alive = false; };
   }, [state.curInstance, running]);
-  const stat = (label: string, value: any, color?: string) => (
-    <div style={{ ...cardStyle, display: "flex", flexDirection: "column", gap: 4, minWidth: 0 }}>
-      <span style={{ fontSize: 11, color: C.muted }}>{label}</span>
-      <span style={{ fontSize: 18, fontWeight: 600, color: color || C.text, fontVariantNumeric: "tabular-nums" }}>{value == null ? "-" : String(value)}</span>
-    </div>
-  );
+  const stat = (label: string, value: any, color?: string, target?: string) => {
+    const inner = (
+      <>
+        <span style={{ fontSize: 11, color: C.muted }}>{label}</span>
+        <span style={{ fontSize: 18, fontWeight: 600, color: color || C.text, fontVariantNumeric: "tabular-nums" }}>{value == null ? "-" : String(value)}</span>
+      </>
+    );
+    if (!target) return <div style={{ ...cardStyle, display: "flex", flexDirection: "column", gap: 4, minWidth: 0 }}>{inner}</div>;
+    return (
+      <button type="button" title={t("View list")} onClick={() => setState({ tab: target })}
+        style={{ ...cardStyle, display: "flex", flexDirection: "column", gap: 4, minWidth: 0, cursor: "pointer", textAlign: "left" }}>
+        {inner}
+      </button>
+    );
+  };
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
       {/* 状态横幅 */}
@@ -358,14 +368,14 @@ function TabOverview() {
       </div>
       {/* stat figures — equal-track grid so rows end flush on narrow panels */}
       <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(132px, 1fr))", gap: 8 }}>
-        {stat(t("项目"), projects.length)}
-        {stat(t("渠道"), Object.keys(platforms).length)}
-        {stat(t("机器人"), botStat.count)}
-        {stat(t("Bot 会话"), botStat.sessions ?? state.sessions.length)}
+        {stat(t("项目"), projects.length, undefined, "bots")}
+        {stat(t("渠道"), Object.keys(platforms).length, undefined, "bots")}
+        {stat(t("机器人"), botStat.count, undefined, "bots")}
+        {stat(t("Bot 会话"), botStat.sessions ?? state.sessions.length, undefined, "chat")}
         {stat(t("运行时长"), running ? (dash.uptime || "-") : "-")}
-        {stat(t("已连平台"), running ? dash.connected.length : "-")}
-        {stat(t("消息记录"), state.msgLog.length)}
-        {stat(t("端口"), running ? (s.port9820 ? "9820" : "-") : "-")}
+        {stat(t("已连平台"), running ? dash.connected.length : "-", undefined, "bots")}
+        {stat(t("消息记录"), state.msgLog.length, undefined, "chat")}
+        {stat(t("端口"), running ? (s.port9820 ? "9820" : "-") : "-", undefined, "system")}
       </div>
       {/* recent sessions (cross-project) */}
       {dash.recent.length > 0 && (
@@ -373,7 +383,7 @@ function TabOverview() {
           <div style={sectionTitle}>{t("最近会话")}</div>
           {dash.recent.map((r2, i) => (
             <div key={i} style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 11.5 }}>
-              <span style={chip("rgba(99,102,241,0.12)", C.accent)}>{r2.project}</span>
+              <span style={{ fontFamily: "var(--font-mono, monospace)", fontSize: 10.5, color: C.muted, flexShrink: 0 }}>{r2.project}</span>
               <span style={{ flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", color: C.muted }}>{r2.name}</span>
               <span style={{ fontSize: 10, color: C.muted }}>{(r2.updated_at || "").replace("T", " ").slice(0, 16)}</span>
             </div>
@@ -384,8 +394,8 @@ function TabOverview() {
       {inst && (
         <div style={{ ...cardStyle, display: "flex", flexWrap: "wrap", gap: 10, alignItems: "center" }}>
           <span style={{ fontSize: 12, fontWeight: 700 }}><Ic size={12} paths={ICON.package} />{t("版本")}</span>
-          <span style={chip(inst.current ? "rgba(99,102,241,0.12)" : "color-mix(in srgb, var(--danger, #ef4444) 12%, transparent)", inst.current ? C.accent : "var(--danger, #ef4444)")}>{`${t("当前")} ${inst.current || t("未安装")}`}</span>
-          {inst.latest && <span style={chip("rgba(14,165,233,0.12)", "#0ea5e9")}>{`${t("最新")} ${inst.latest}`}</span>}
+          <span style={{ fontFamily: "var(--font-mono, monospace)", fontSize: 11, color: inst.current ? C.muted : "var(--danger, #ef4444)" }}>{`${t("当前")} ${inst.current || t("未安装")}`}</span>
+          {inst.latest && <span style={{ fontFamily: "var(--font-mono, monospace)", fontSize: 11, color: C.muted }}>{`${t("最新")} ${inst.latest}`}</span>}
           {inst.needUpdate && <span style={{ fontSize: 11, color: "#ea580c" }}><Ic size={12} paths={ICON.upRight} />{t("有新版本")}</span>}
           <button style={{ ...btnStyle, marginLeft: "auto" }} onClick={() => setState({ tab: "install" })}>{t("去安装")}</button>
         </div>
@@ -452,7 +462,7 @@ function TabInstall() {
         <div style={sectionTitle}>{t("下载方式")}</div>
         <div style={{ display: "flex", alignItems: "center", gap: 5 }}><Ic size={11} paths={ICON.wrench} />{t(" 下载器：justget（多源竞速分块下载） — ") + (inst.justgetCli || "-")}</div>
         <div style={{ display: "flex", alignItems: "center", gap: 5 }}><Ic size={10} paths={ICON.circle} />{t("主源 GitHub：https://github.com/chenhg5/cc-connect/releases")}</div>
-        <div>{t("🟠 镜像 Gitee：https://gitee.com/cg33/cc-connect/releases/download/（国内快，谁快用谁）")}</div>
+        <div>{t("镜像 Gitee：https://gitee.com/cg33/cc-connect/releases/download/（国内快，谁快用谁）")}</div>
         <div style={{ color: C.muted }}><Ic size={12} paths={ICON.package} />{t(" 安装位置：") + (inst.managedBin || "-") + t("（免 sudo；sudo 可用时同步 /usr/local/bin/cc-connect）")}</div>
       </div>
       {/* 安装表单 */}
@@ -560,7 +570,7 @@ function TabConfig() {
           bridge: { port: s.bridgePort },
           projects: [{ name: "", agent: "piweb", work_dir: "", platforms: [{ type: "dingtalk", client_id: "", client_secret: "", agent_id: "" }] }],
         },
-        msg: `${t("配置「")}${s.name}」已建（端口 ${s.managementPort}/${s.bridgePort} 自动分配）。填 workspace 路径 + IM 凭证，然后点 🚀 生成并启动`,
+        msg: `${t("配置「")}${s.name}」已建（端口 ${s.managementPort}/${s.bridgePort} 自动分配）。填 workspace 路径 + IM 凭证，然后点 生成并启动`,
       });
       await refreshInstances(); await refreshStatusInst();
     } catch (e: any) { setState({ busy: false, error: t("添加配置失败：") + e.message }); }
@@ -692,7 +702,7 @@ function TabConfig() {
               {field(t("工作目录 work_dir"), pj.work_dir, (v) => upProj(pi, { work_dir: v }), t("如 /home/.../atest"))}
             </div>
             {pj.agent === "piweb" && pj.work_dir && (
-              <div style={{ fontSize: 10, color: C.muted, lineHeight: 1.6 }}>{t("💡 piweb：IM 消息会进")}<b>{pj.work_dir}</b>{t("下的 pi-web 会话（带完整工具能力），会话可在 All Sessions 里打开查看/继续互动；图片附件落在该目录 .cc-connect/attachments/。")}<label style={{ display: "inline-flex", alignItems: "center", gap: 4, marginLeft: 8, cursor: "pointer", color: C.text }}>
+              <div style={{ fontSize: 10, color: C.muted, lineHeight: 1.6 }}>{t("piweb：IM 消息会进")}<b>{pj.work_dir}</b>{t("下的 pi-web 会话（带完整工具能力），会话可在 All Sessions 里打开查看/继续互动；图片附件落在该目录 .cc-connect/attachments/。")}<label style={{ display: "inline-flex", alignItems: "center", gap: 4, marginLeft: 8, cursor: "pointer", color: C.text }}>
                   <input type="checkbox" checked={!!pj.piwebNative} onChange={(e) => upProj(pi, { piwebNative: e.target.checked })} />{t("原生直连（type=piweb，无连接器进程；需新版 cc-connect）")}</label>
               </div>
             )}
@@ -731,7 +741,7 @@ function TabConfig() {
                       {sch.guide.steps.map((s: string, si: number) => <li key={si}>{s}</li>)}
                     </ol>
                     {sch.guide.link && <div style={{ marginTop: 4 }}>{t("官网入口：")}<a href={sch.guide.link.url} target="_blank" rel="noreferrer" style={{ color: "#0ea5e9" }}>{sch.guide.link.label}</a></div>}
-                    {sch.guide.note && <div style={{ marginTop: 2, color: "var(--warn, #f59e0b)" }}>💡 {sch.guide.note}</div>}
+                    {sch.guide.note && <div style={{ marginTop: 2, color: "var(--warn, #f59e0b)" }}>{sch.guide.note}</div>}
                   </details>
                 )}
                 {/* 扫码授权（feishu；需实例已启动，management 可达） */}
@@ -915,21 +925,20 @@ function TabChannels() {
       } catch (e: any) { setState({ error: t("保存失败：") + e.message }); }
     })();
   };
-  const icon: Record<string, string> = { dingtalk: "🐜", feishu: "🪽", wechat: "💬", weixin: "💬", slack: "🪟", telegram: "✈️", discord: "🎮", lark: "🪽" };
   const pairs: Array<{ pj: string; type: string }> = [];
   projects.forEach((p: any) => (p.platforms || []).forEach((pl: any) => pairs.push({ pj: p.name, type: pl.type })));
   const hOf = (pj: string, type: string) => (health[pj] || []).find((x) => x.type === type);
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
       <div style={sectionTitle}>{`${t("渠道（")}${pairs.length}）`}</div>
-      {pairs.length === 0 && <div style={{ ...cardStyle, color: C.muted, fontSize: 12 }}>{t("未配置平台 — 到 📝配置 在 [[projects.platforms]] 添加")}</div>}
+      {pairs.length === 0 && <div style={{ ...cardStyle, color: C.muted, fontSize: 12 }}>{t("未配置平台 — 到 配置 在 [[projects.platforms]] 添加")}</div>}
       <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
         {pairs.map(({ pj, type }) => {
           const h = hOf(pj, type);
           const af = (allowFrom[pj] || {})[type];
           return (
             <div key={`${pj}/${type}`} style={{ ...cardStyle, display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
-              <span style={{ fontSize: 18 }}>{icon[type] || "🔗"}</span>
+              <span aria-hidden style={{ width: 8, height: 8, borderRadius: 4, background: h?.ok ? "var(--ok, #22c55e)" : "var(--text-muted)", flexShrink: 0 }} />
               <span style={{ fontSize: 13, fontWeight: 700 }}>{type}</span>
               <span style={chip("rgba(99,102,241,0.12)", C.accent)}>{pj}</span>
               {h ? (
@@ -945,7 +954,7 @@ function TabChannels() {
           );
         })}
       </div>
-      <div style={{ ...cardStyle, fontSize: 11, color: C.muted, lineHeight: 1.7 }}>{t("渠道接入（钉钉/飞书/微信…）在 cc-connect 配置 [projects] 的 platforms 里定义（app_id/secret/bot 等）。健康/白名单经 management API 实时读取，出站发消息走 socket API，接入细节见原版管理台 🖥️。")}</div>
+      <div style={{ ...cardStyle, fontSize: 11, color: C.muted, lineHeight: 1.7 }}>{t("渠道接入（钉钉/飞书/微信…）在 cc-connect 配置 [projects] 的 platforms 里定义（app_id/secret/bot 等）。健康/白名单经 management API 实时读取，出站发消息走 socket API，接入细节见原版管理台。")}</div>
     </div>
   );
 }
@@ -1153,7 +1162,7 @@ function TabSystemView() {
       {seg === "config" && (
         <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
           <div style={{ fontSize: 12, lineHeight: 1.7, background: "rgba(245,158,11,0.1)", border: "1px solid rgba(245,158,11,0.35)", borderRadius: 10, padding: "10px 12px", color: "#92400e" }}>
-            {"⚠️ " + t("批量生成工具：整份重写 config.toml，会覆盖手工/向导做的修改。日常加机器人用机器人 tab 的向导；这里只用于多实例批量装机。")}
+            {t("批量生成工具：整份重写 config.toml，会覆盖手工/向导做的修改。日常加机器人用机器人 tab 的向导；这里只用于多实例批量装机。")}
           </div>
           <TabConfig />
         </div>
@@ -1172,9 +1181,9 @@ function NavButtons({ vertical }: { vertical: boolean }) {
         key={k} onClick={() => setState({ tab: k })}
         style={vertical
           ? { display: "flex", alignItems: "center", gap: 8, width: "100%", padding: "9px 12px", border: "none", borderRadius: 8, cursor: "pointer", fontSize: 12, fontWeight: active ? 700 : 500, background: active ? C.bgHover : "transparent", color: active ? C.accent : C.muted, textAlign: "left", flexShrink: 0 }
-          : { display: "flex", alignItems: "center", gap: 4, padding: "8px 12px", borderTop: "none", borderLeft: "none", borderRight: "none", borderBottom: active ? "2px solid " + C.accent : "2px solid transparent", cursor: "pointer", fontSize: 12, fontWeight: active ? 700 : 500, background: "none", color: active ? C.accent : C.muted, whiteSpace: "nowrap", flexShrink: 0 }}
+          : { display: "flex", alignItems: "center", gap: 5, padding: "13px 16px", borderTop: "none", borderLeft: "none", borderRight: "none", borderBottom: active ? "2px solid " + C.accent : "2px solid transparent", cursor: "pointer", fontSize: 12, fontWeight: active ? 600 : 500, background: active ? C.bgHover : "none", color: active ? C.accent : C.muted, whiteSpace: "nowrap", flexShrink: 0 }}
       >
-        <span style={{ display: "inline-flex" }}>{ICON[icon] ? <Ic size={14} paths={ICON[icon]} /> : icon}</span>
+        <span style={{ display: "inline-flex" }}>{ICON[icon] ? <Ic size={vertical ? 14 : 15} paths={ICON[icon]} /> : icon}</span>
         {vertical && <span>{label}</span>}
       </button>
     );
@@ -1207,7 +1216,7 @@ function TopBar() {
       {running && <button style={btnStyle} disabled={state.busy} onClick={() => op("restart", t("重启"))}>{t("重启")}</button>}
       <button style={btnStyle} disabled={state.busy} title={t("热应用 config.toml（POST /api/v1/reload）")} onClick={() => ccAction("reload-cc", "reload")}>reload</button>
       {running && <button style={btnStyle} disabled={state.busy} title={t("自动重启（进程替换保留 pid）")} onClick={() => ccAction("restart-cc", t("重启"))}>{t("自重启")}</button>}
-      <button style={btnStyle} disabled={state.loading} onClick={() => { refreshStatus(); refreshSessions(); refreshMsgLog(); refreshInstall(); }}>⟳</button>
+      <button style={btnStyle} disabled={state.loading} title={t("刷新")} onClick={() => { refreshStatus(); refreshSessions(); refreshMsgLog(); refreshInstall(); }}><Ic size={13} paths={ICON.refresh} /></button>
     </>
   );
   return (

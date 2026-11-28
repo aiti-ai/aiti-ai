@@ -12,7 +12,7 @@
  */
 import { useState, useEffect, useCallback } from "react";
 import { apiUrl, t } from "./host-shim";
-import { btnStyle, cardStyle, inp, sectionTitle, chip } from "./channels-app";
+import { btnStyle, cardStyle, inp, sectionTitle, chip, Ic, ICON } from "./channels-app";
 
 const API = (p: string) => apiUrl(p);
 
@@ -201,7 +201,7 @@ export function TabProviders({ instance, projects }: { instance: string; project
           {p.model && <span style={chip("rgba(127,127,127,0.12)", "#6b7280")}>{p.model}</span>}
           {p.base_url && <span style={{ ...hintBox, fontFamily: "monospace" }}>{p.base_url}</span>}
           <button style={{ ...btnStyle, marginLeft: "auto", color: "#dc2626" }}
-            onClick={() => { if (window.confirm(`${t("Delete global provider")} ${p.name}?`)) void call(() => mgmt(instance, "DELETE", `providers/${encodeURIComponent(p.name)}`), t("Deleted")); }}>{"🗑"}</button>
+            onClick={() => { if (window.confirm(`${t("Delete global provider")} ${p.name}?`)) void call(() => mgmt(instance, "DELETE", `providers/${encodeURIComponent(p.name)}`), t("Deleted")); }}><Ic size={13} paths={ICON.trash} /></button>
         </div>
       ))}
       {/* per-project */}
@@ -216,7 +216,7 @@ export function TabProviders({ instance, projects }: { instance: string; project
               {info.active === p.name && <span style={chip("rgba(34,197,94,0.15)", "#16a34a")}>{t("active")}</span>}
               <span style={{ marginLeft: "auto", display: "flex", gap: 6 }}>
                 {info.active !== p.name && <button style={btnStyle} onClick={() => void call(() => mgmt(instance, "POST", `projects/${encodeURIComponent(pj)}/providers/${encodeURIComponent(p.name)}/activate`), t("Activated"))}>{t("Activate")}</button>}
-                <button style={{ ...btnStyle, color: "#dc2626" }} onClick={() => { if (window.confirm(`${t("Remove project provider")} ${p.name}?`)) void call(() => mgmt(instance, "DELETE", `projects/${encodeURIComponent(pj)}/providers/${encodeURIComponent(p.name)}`), t("Removed")); }}>{"🗑"}</button>
+                <button style={{ ...btnStyle, color: "#dc2626" }} onClick={() => { if (window.confirm(`${t("Remove project provider")} ${p.name}?`)) void call(() => mgmt(instance, "DELETE", `projects/${encodeURIComponent(pj)}/providers/${encodeURIComponent(p.name)}`), t("Removed")); }}><Ic size={13} paths={ICON.trash} /></button>
               </span>
             </div>
           ))}
@@ -538,7 +538,7 @@ export function ProjectDetailPanel({ instance, project, onClose }: { instance: s
         <span style={{ fontSize: 12, color: "#dc2626", fontWeight: 700 }}>{t("Danger zone")}</span>
         <span style={hintBox}>{t("Delete the project (all platforms and session mappings)")}</span>
         <button style={{ ...btnStyle, marginLeft: "auto", color: "#dc2626", borderColor: "rgba(239,68,68,0.4)" }}
-          onClick={() => { if (window.confirm(`${t("Confirm project deletion")} ${project}?`)) void call(`projects/${encodeURIComponent(project)}`, "DELETE", undefined, t("Deleted (applies after instance restart)")); }}>🗑 {t("Delete project")}</button>
+          onClick={() => { if (window.confirm(`${t("Confirm project deletion")} ${project}?`)) void call(`projects/${encodeURIComponent(project)}`, "DELETE", undefined, t("Deleted (applies after instance restart)")); }}><Ic size={13} paths={ICON.trash} /> {t("Delete project")}</button>
       </div>
 
       {err && <div style={noteStyle(false)}>{t("Failed: ") + err}</div>}
