@@ -33,8 +33,9 @@ if (!TOKEN) {
 const PART_SIZE = 95 * 1024 * 1024; // 95 MiB — under Gitee's 100 MB cap with headroom
 const WORK = resolve(opt("--work") || join("tmp", "gitee-mirror-work"));
 
+const API_BASE = (process.env.AITI_GITEE_API_BASE || "https://gitee.com/api/v5").replace(/\/$/, ""); // overridable for sandbox tests
 const api = (path, init = {}) =>
-  fetch(`https://gitee.com/api/v5/repos/${GE_REPO}${path}`, init);
+  fetch(`${API_BASE}/repos/${GE_REPO}${path}`, init);
 
 const ghApi = (path) => {
   const headers = { "User-Agent": "aiti-release-mirror" };
@@ -156,22 +157,65 @@ for (const a of existing) {
   }
 }
 
-// ---- upload ----
+// ---- upload (per-attachment retry — cross-border PUTs die on transient resets) ----
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+async function uploadOne(u) {
+  const mb = (statSync(u.path).size / 1048576).toFixed(1);
+  for (let attempt = 1; attempt <= 3; attempt++) {
+    process.stdout.write(`[gitee] upload ${u.name} (${mb} MB)${attempt > 1 ? ` (retry ${attempt}/3)` : ""} ... `);
+    try {
+      const buf = readFileSync(u.path);
+      const form = new FormData();
+      form.append("access_token", TOKEN);
+      form.append("file", new Blob([buf]), u.name);
+      const r = await api(`/releases/${rel.id}/attach_files`, { method: "POST", body: form });
+      const j = await r.json().catch(() => ({}));
+      if (r.ok && j.name === u.name) {
+        console.log("ok");
+        return true;
+      }
+      console.log(`FAIL: ${r.status} ${JSON.stringify(j).slice(0, 200)}`);
+    } catch (e) {
+      console.log(`FAIL: ${e.message.split("\n")[0]}`);
+    }
+    if (attempt < 3) await sleep(attempt * 10_000); // 10s / 20s backoff
+  }
+  return false;
+}
+
 let uploadFailed = 0;
 for (const u of uploads) {
-  process.stdout.write(`[gitee] upload ${u.name} (${(statSync(u.path).size / 1048576).toFixed(1)} MB) ... `);
-  const buf = readFileSync(u.path);
-  const form = new FormData();
-  form.append("access_token", TOKEN);
-  form.append("file", new Blob([buf]), u.name);
-  const r = await api(`/releases/${rel.id}/attach_files`, { method: "POST", body: form });
-  const j = await r.json().catch(() => ({}));
-  if (r.ok && j.name === u.name) console.log("ok");
-  else {
-    uploadFailed++;
-    console.log(`FAIL: ${r.status} ${JSON.stringify(j).slice(0, 200)}`);
-  }
+  if (!(await uploadOne(u))) uploadFailed++;
 }
+
+// ---- final inventory check: the API can return success while the object never
+// lands (the v0.19.0-aiti.2 incident shipped part-2/split/checksums with part-1
+// silently missing, leaving installers a 404 mid-reassembly). Verify every
+// expected attachment exists on Gitee with the exact local size; re-upload
+// anything that did not stick, then verify once more.
+async function inventory() {
+  const list = await (await api(`/releases/${rel.id}/attach_files?access_token=${TOKEN}`)).json();
+  const byName = new Map((list || []).map((a) => [a.name, a.size]));
+  return { byName, missing: uploads.filter((u) => (byName.get(u.name) ?? -1) !== statSync(u.path).size) };
+}
+
+let { missing } = await inventory();
+if (missing.length > 0) {
+  console.error(`[gitee] inventory check: ${missing.length} attachment(s) did not land (${missing.map((m) => m.name).join(", ")}) — re-uploading`);
+  for (const u of missing) {
+    const list = await (await api(`/releases/${rel.id}/attach_files?access_token=${TOKEN}`)).json();
+    for (const a of list || []) {
+      if (a.name === u.name) await api(`/releases/${rel.id}/attach_files/${a.id}?access_token=${TOKEN}`, { method: "DELETE" });
+    }
+    if (!(await uploadOne(u))) uploadFailed++;
+  }
+  ({ missing } = await inventory());
+}
+if (missing.length > 0) {
+  console.error(`[gitee] FAILED: attachments still missing after re-upload: ${missing.map((m) => m.name).join(", ")}`);
+  process.exit(1);
+}
+console.log(`[gitee] mirror verified: ${uploads.length} attachment(s) present with matching sizes`);
 
 // Non-zero exit on any failure so CI (release.yml gitee-mirror job) surfaces
 // partial syncs instead of silently shipping a broken mirror.
