@@ -56,19 +56,20 @@ if (!TOKEN) {
 const api = (path, method = "GET") => {
   const sep = path.includes("?") ? "&" : "?";
   const url = `https://gitee.com/api/v5${path}${sep}access_token=${encodeURIComponent(TOKEN)}`;
-  const res = execFileSync("curl", ["-sS", "--max-time", "30", "-X", method, url], {
+  const res = execFileSync("curl", ["-sS", "--max-time", "30", "-X", method, "-w", "\n%{http_code}", url], {
     encoding: "utf8", timeout: 45_000, maxBuffer: 64 * 1024 * 1024,
   });
-  try {
-    const j = JSON.parse(res);
-    return j;
-  } catch {
-    throw new Error(`Gitee API ${method} ${path} returned non-JSON: ${res.slice(0, 200)}`);
-  }
+  const nl = res.lastIndexOf("\n");
+  const status = Number(res.slice(nl + 1).trim()) || 0;
+  const body = res.slice(0, nl);
+  // 2xx wins even with an empty body (DELETE returns 204 No Content)
+  if (status >= 200 && status < 300) return { status, body };
+  throw new Error(`Gitee API ${method} ${path} → HTTP ${status}: ${body.slice(0, 200) || "(empty)"}`);
 };
 
-const releases = api(`/repos/${REPO}/releases?per_page=100`);
-if (!Array.isArray(releases)) throw new Error(`Gitee releases list malformed: ${JSON.stringify(releases).slice(0, 200)}`);
+const { body } = api(`/repos/${REPO}/releases?per_page=100`);
+const releases = JSON.parse(body || "[]");
+if (!Array.isArray(releases)) throw new Error(`Gitee releases list malformed: ${body.slice(0, 200)}`);
 
 const newest = [...releases].sort((a, b) => (b.created_at || "").localeCompare(a.created_at || ""))[0];
 const stable = releases.find((r) => r.tag_name === TAG);
@@ -93,11 +94,8 @@ if (DRY) {
 let failed = 0;
 for (const r of doomed) {
   try {
-    const res = api(`/repos/${REPO}/releases/${r.id}`, "DELETE");
-    // Gitee returns the deleted release object (or an empty body) on success; a JSON
-    // body carrying a `message` field signals an error.
-    if (res && typeof res === "object" && res.message) throw new Error(res.message);
-    console.log(`[gitee-prune] deleted ${r.tag_name} (id=${r.id})`);
+    const { status } = api(`/repos/${REPO}/releases/${r.id}`, "DELETE");
+    console.log(`[gitee-prune] deleted ${r.tag_name} (id=${r.id}, HTTP ${status})`);
   } catch (e) {
     failed++;
     console.error(`[gitee-prune] ✗ delete ${r.tag_name} failed: ${e.message}`);
