@@ -176,9 +176,10 @@ if (targets.has("docker")) {
 
 if (targets.has("github")) {
   try {
-    const out = gh(["release", "view", TAG, "--repo", GH_REPO, "--json", "isLatest,tagName"]);
-    const j = JSON.parse(out);
-    report("github release isLatest", j.isLatest === true, `${j.tagName} isLatest=${j.isLatest}`);
+    // gh release view has no isLatest field on this gh build — read the repo's
+    // latest marker straight from the API instead.
+    const latest = gh(["api", `repos/${GH_REPO}/releases/latest`, "--jq", ".tag_name"]).trim();
+    report("github release isLatest", latest === TAG, `releases/latest=${latest}`);
   } catch (e) {
     report("github release isLatest", false, e.message);
   }
