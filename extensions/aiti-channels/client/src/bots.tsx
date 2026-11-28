@@ -180,6 +180,9 @@ const WIZ_AGENTS = ["piweb", "claudecode", "codex", "cursor", "gemini", "opencod
 /** Bot wizard — the single creation path (plan §3.2): basics → platform → credentials → apply → verify,
  *  no tab switching; the apply action (reload vs restart) is driven by the creation
  *  path, not guessed by the user. */
+/** top-level thinkingLevels map from /api/models ("provider:modelId" → levels) */
+let thinkingLevelsTop: Record<string, string[]> = {};
+
 function BotWizard({ instance, prefill, onDone, onClose }: { instance: string; prefill: WizardPrefill; onDone: () => void; onClose: () => void }) {
   const [step, setStep] = useState(1);
   const [base, setBase] = useState({ project: prefill.project || "", workDir: prefill.workDir || "", agentType: prefill.agentType || "piweb" });
@@ -189,7 +192,44 @@ function BotWizard({ instance, prefill, onDone, onClose }: { instance: string; p
   const [err, setErr] = useState<string | null>(null);
   const [apply, setApply] = useState<{ kind: "reload" | "restart"; done: boolean } | null>(null);
   const [verify, setVerify] = useState<{ state: "" | "ok" | "warn" | "error"; detail: string } | null>(null);
-  // workspace selector (new-session style): aiti-folder's directory picker.
+  // Model selector (same as the new-session dialog): options from /api/models,
+  // persisted per work_dir via model-pref-set; the IM session starts with the
+  // picked model (initialModel).
+  const [modelList, setModelList] = useState<Array<{ id: string; name: string; provider: string; providerName?: string }>>([]);
+  const [modelSel, setModelSel] = useState<string>(""); // "provider:modelId" or "" = follow pi-web default
+  const [thinkingSel, setThinkingSel] = useState<string>("");
+  const [modelPrefsLoaded, setModelPrefsLoaded] = useState(false);
+  const thinkingLevelsForSel: string[] = (() => {
+    if (!modelSel) return [];
+    const key = modelSel.replace(":", "/");
+    const tl = thinkingLevelsTop[key];
+    return Array.isArray(tl) ? tl : [];
+  })();
+  useEffect(() => {
+    let alive = true;
+    (async () => {
+      try {
+        const cwd = workDirOf() || "";
+        // POST form: cwd travels in the JSON body, never in the URL/access log.
+        const r = await fetch(apiUrl("/api/models"), { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(cwd ? { cwd } : {}), cache: "no-store" });
+        const d = await r.json();
+        if (!alive) return;
+        setModelList(Array.isArray(d.modelList) ? d.modelList : []);
+        setThinkingLevelsTop(d.thinkingLevels && typeof d.thinkingLevels === "object" ? d.thinkingLevels : {});
+        // prefill from the stored pref for this wizard's work_dir (if already set)
+        const wd = (base.workDir || cwd || "").trim();
+        if (wd) {
+          const pr = await fetch(API("/api/extensions/aiti-channels/model-pref-get"), { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ cwd: wd }), cache: "no-store" }).then((x) => x.json()).catch(() => null);
+          if (alive && pr?.ok && pr.pref) {
+            setModelSel(`${pr.pref.provider}:${pr.pref.modelId}`);
+            if (pr.pref.thinkingLevel) setThinkingSel(pr.pref.thinkingLevel);
+          }
+        }
+        setModelPrefsLoaded(true);
+      } catch { if (alive) setModelPrefsLoaded(true); }
+    })();
+    return () => { alive = false; };
+  }, []);
   // aiti-folder is a lazy extension — its client service registers only after
   // its own UI first loads, so the button is ALWAYS shown and the click
   // ensures materialization first (F6 pattern); if the service is still absent
@@ -268,6 +308,20 @@ function BotWizard({ instance, prefill, onDone, onClose }: { instance: string; p
     </span>
   );
 
+  /** persist the model/thinking selection for this bot's cwd (called on Next) */
+  const saveModelPref = async () => {
+    const cwd = base.workDir.trim() || workDirOf() || "";
+    if (!cwd) return;
+    try {
+      if (modelSel) {
+        const [provider, modelId] = modelSel.split(":");
+        await fetch(API("/api/extensions/aiti-channels/model-pref-set"), { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ cwd, provider, modelId, thinkingLevel: thinkingSel }) });
+      } else {
+        await fetch(API("/api/extensions/aiti-channels/model-pref-clear"), { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ cwd }) });
+      }
+    } catch { /* pref save is best-effort — the wizard continues either way */ }
+  };
+
   return (
     <div style={{ ...cardStyle, display: "flex", flexDirection: "column", gap: 10, borderColor: "rgba(99,102,241,0.35)" }}>
       <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
@@ -297,11 +351,31 @@ function BotWizard({ instance, prefill, onDone, onClose }: { instance: string; p
               onClick={() => void pickWorkDir()}>{t("选择工作目录…")}</button>
             <span style={{ fontSize: 11, color: "#6b7280" }}>{t("或直接输入路径")}</span>
           </div>
+          <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+            <label style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 11, color: "#6b7280" }}>
+              {t("Model")}
+              <select value={modelSel} onChange={(e) => { setModelSel(e.target.value); if (!e.target.value) setThinkingSel(""); }} style={{ ...inp, flex: "0 0 240px", cursor: "pointer" }}>
+                <option value="">{t("跟随 pi-web 默认")}</option>
+                {modelList.map((m) => (
+                  <option key={`${m.provider}:${m.id}`} value={`${m.provider}:${m.id}`}>{`${m.providerName || m.provider} — ${m.name}`}</option>
+                ))}
+              </select>
+            </label>
+            {modelSel && thinkingLevelsForSel.length > 0 && (
+              <label style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 11, color: "#6b7280" }}>
+                {t("Thinking")}
+                <select value={thinkingSel} onChange={(e) => setThinkingSel(e.target.value)} style={{ ...inp, flex: "0 0 140px", cursor: "pointer" }}>
+                  <option value="">{t("默认")}</option>
+                  {thinkingLevelsForSel.map((lv) => <option key={lv} value={lv}>{lv}</option>)}
+                </select>
+              </label>
+            )}
+          </div>
           <div style={{ fontSize: 11, color: "#6b7280" }}>{t("机器人名 = cc-connect 项目名（1:1）。work_dir 留空 = 当前工作区。")}</div>
           <div style={{ display: "flex", gap: 8 }}>
             <button style={{ ...btnStyle, background: "rgba(99,102,241,0.14)", color: "#4f46e5", border: "1px solid rgba(99,102,241,0.35)" }}
               disabled={!base.project.trim()}
-              onClick={() => setStep(prefill.skipPlatform ? 4 : 2)}>{prefill.skipPlatform ? t("下一步（纯项目，跳过平台）") : t("下一步：选平台")}</button>
+              onClick={() => { void saveModelPref(); setStep(prefill.skipPlatform ? 4 : 2); }}>{prefill.skipPlatform ? t("下一步（纯项目，跳过平台）") : t("下一步：选平台")}</button>
           </div>
         </div>
       )}

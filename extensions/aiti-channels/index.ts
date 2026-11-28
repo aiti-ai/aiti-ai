@@ -1555,7 +1555,12 @@ export default {
 
       // per-cwd session model preference (wizard model picker defaults)
       if (action === "model-pref-get") {
-        const cwd = String(ctx.searchParams?.get("cwd") || "");
+        // POST form preferred: cwd travels in the JSON body, never in the URL/access log.
+        let cwd = String(ctx.searchParams?.get("cwd") || "");
+        if (req.method === "POST") {
+          const b = await parseBody(req);
+          cwd = String(b.cwd || "");
+        }
         return json({ ok: true, cwd, pref: acp.readSessionModelPref(cwd) });
       }
       if (action === "model-pref-set" && req.method === "POST") {
