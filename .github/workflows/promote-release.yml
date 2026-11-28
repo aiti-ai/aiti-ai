@@ -120,11 +120,19 @@ jobs:
           GH_REPO: ${{ github.repository }}
         run: |
           if [ "${{ inputs.dry_run }}" = "true" ]; then
-            gh release view "${{ inputs.tag }}" --json isLatest,tagName,publishedAt
+            gh release view "${{ inputs.tag }}" --json tagName,publishedAt
+            echo "[dry] would: gh release edit ${{ inputs.tag }} --latest"
+            echo "current latest: $(gh api repos/${{ github.repository }}/releases/latest --jq .tag_name)"
             exit 0
           fi
           gh release edit "${{ inputs.tag }}" --latest
-          gh release view "${{ inputs.tag }}" --json isLatest,tagName,publishedAt
+          sleep 3
+          LATEST=$(gh api "repos/${{ github.repository }}/releases/latest" --jq .tag_name)
+          if [ "$LATEST" != "${{ inputs.tag }}" ]; then
+            echo "::error::releases/latest is $LATEST, expected ${{ inputs.tag }}"
+            exit 1
+          fi
+          echo "github latest → ${{ inputs.tag }}"
 
   gitee:
     if: contains(inputs.targets || 'npm,docker,github,gitee', 'gitee')
