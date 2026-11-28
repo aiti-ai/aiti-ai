@@ -1,15 +1,15 @@
 /**
- * aiti-channels · IM 渠道接入 + cc-connect 大前端外壳（双引擎并存）
+ * aiti-channels · IM channel access + cc-connect big-frontend shell (dual engines side by side)
  *
- * 定位（docs/aiti-channels-extension-plan.md §3.5）：
- *   - 托管 cc-connect（进程生命周期归 aiti，不做 systemd）：install 检测/start/stop/restart/探活
- *   - 面板（大前端外壳）：概览/项目/通道/会话/配置 + 🖥️ 管理台 Tab 内嵌 cc-connect 原生 Web UI
- *   - 嵌入方式：独立子域 iframe `https://cc.pi.example.com:8443/?token=...`
- *       （Authelia session cookie 域 = example.com 通配 → pi-web 登录态在 cc.pi.example.com 直接有效；
- *         cc-connect Login 支持 ?token= 自动登录 → 零二次登录，全生态保留）
- *   - 出站通道：cc-connect Unix socket API（POST /send 文本/文件、GET /sessions）—— 已实测
+ * Scope (docs/aiti-channels-extension-plan.md §3.5):
+ *   - Hosts cc-connect (process lifecycle owned by aiti, no systemd): install detection / start / stop / restart / health probes
+ *   - Panel (big frontend): overview / projects / channels / sessions / config + a 🖥️ admin Tab embedding cc-connect's native Web UI
+ *   - Embedding: standalone-subdomain iframe `https://cc.pi.example.com:8443/?token=...`
+ *       (the Authelia session cookie domain = example.com wildcard → pi-web's login works on cc.pi.example.com directly;
+ *         cc-connect Login supports ?token= auto-login → zero second login, kept for the whole ecosystem)
+ *   - Outbound channel: cc-connect Unix socket API (POST /send for text/files, GET /sessions) — verified in practice
  *
- * 服务端只依赖 Node 内建模块；托管/探测/socket 客户端在 lib/manager.ts。
+ * The server side depends only on Node built-ins; hosting / probing / the socket client live in lib/manager.ts.
  */
 import * as manager from "./lib/manager.js";
 import * as installer from "./lib/installer.js";
@@ -69,7 +69,49 @@ function parseBody(req: Request): Promise<Record<string, any>> {
   return req.json().catch(() => ({}));
 }
 
-// 跨 reload 单例：托管状态（dataDir）在 globalThis。key 带 LIB_VERSION——reload 换新实例。
+/** Build the [[projects]] TOML block the surgical create appends. Pure —
+ *  shared by bot-create-token and the bot-preview-toml preview endpoint. */
+function buildCreateBlock(b: Record<string, any>, instId: string): string {
+  const project = String(b.project || "").trim();
+  const type = String(b.type || "").trim();
+  const pureProject = !type;
+  const agentType = String(b.agent_type || "piweb");
+  const piwebCreate = agentType === "piweb";
+  const cliModelSet = agentType !== "piweb" && typeof b.model === "string" && b.model.trim();
+  const piModelSet = agentType === "pi" && typeof b.model === "string" && b.model.trim();
+  const esc = (v: string) => JSON.stringify(v);
+  const agentOptions: string[] = [];
+  if (b.work_dir) agentOptions.push(`      work_dir = ${esc(String(b.work_dir))}`);
+  if (piwebCreate) {
+    agentOptions.push(`      socket = ${esc(acp.acpSocketPath(instId))}`);
+    if (!pureProject) agentOptions.push(`      display_name = "AITI Agent"`);
+  } else {
+    if (cliModelSet || piModelSet) agentOptions.push(`      model = ${esc(String(b.model).trim())}`);
+    if (piModelSet && typeof b.thinking === "string" && b.thinking.trim()) agentOptions.push(`      thinking = ${esc(b.thinking.trim())}`);
+  }
+  const platformLines = pureProject ? [] : [
+    "",
+    "  [[projects.platforms]]",
+    `    type = ${esc(type)}`,
+    "    [projects.platforms.options]",
+    ...Object.entries((b.options && typeof b.options === "object" ? b.options : {}) as Record<string, unknown>)
+      .filter(([, v]) => v !== undefined && v !== null && String(v) !== "")
+      .map(([k, v]) => `      ${k} = ${esc(String(v))}`),
+  ];
+  return [
+    "",
+    "[[projects]]",
+    `  name = ${esc(project)}`,
+    "  [projects.agent]",
+    `    type = ${esc(agentType)}`,
+    "    [projects.agent.options]",
+    ...agentOptions,
+    ...platformLines,
+    "",
+  ].join("\n");
+}
+
+// Cross-reload singleton: managed state (dataDir) lives on globalThis. The key includes LIB_VERSION — a reload ships a new module version and thus a fresh instance.
 function mgr(): typeof manager {
   const g = globalThis as Record<string, any>;
   const key = `__aitiChannels_${(manager as any).LIB_VERSION || "dev"}`;
@@ -138,8 +180,8 @@ export default {
   ],
 
   ui: {
-    clientImmediately: false, // [懒加载 v2] M1 已同步生产，懒化重启用
-    // id 与 client 注册对齐（aiti-channels-open——原 channels 为历史错位，M1 审计发现）
+    clientImmediately: false, // [lazy-load v2] synced to production in M1; lazy loading re-enables it
+    // id aligned with the client registration (aiti-channels-open — "channels" was a historical mismatch, found in the M1 audit)
     toolbar: [{ id: "aiti-channels-open", label: "i18n:channels.open", title: "i18n:channels.app.title", icon: "icons/message-circle.svg" }],
     dialogs: [
       { id: "aiti-channels-panel", label: "i18n:it.aiti-channels-panel.label" },
@@ -244,6 +286,11 @@ export default {
       "安装": "Install",
       "设置": "Settings",
       "View list": "View the list",
+      "预览 TOML": "Preview TOML",
+      "还原生成内容": "Reset to generated",
+      "TOML 预览 — 可直接编辑，创建时以此为准": "TOML preview — edit freely; the create writes exactly this",
+      "TOML 预览 — 已编辑，创建时以此为准（须含 [[projects]] 且项目名一致）": "TOML preview — edited; the create writes exactly this (must keep [[projects]] and the project name)",
+      "Loading…": "Loading…",
       "Bot 会话": "Bot sessions",
       "模型名以 CLI 自身的命名为准": "Model names follow the CLI's own naming",
       "安装 / 更新": "Install / update",
@@ -1155,11 +1202,12 @@ export default {
   server: {
     startup(ctx: any) {
       const m = mgr();
-      // 数据分层（config/cache）：本扩展自身 dataDir 内容全是运行态（pid/socket/日志/acp/实例注册表）→ cache 区；
-      // 兜底：PI_WEB_DATA_DIR 优先（Docker/Windows 数据根独立于 ~/.pi）；未设 = ~/.pi/web/data 原行为
+      // Data layering (config/cache): everything this extension keeps in its own dataDir is runtime state
+      // (pid/socket/logs/acp/instance registry) → the cache area;
+      // fallback: PI_WEB_DATA_DIR wins (Docker/Windows keep the data root apart from ~/.pi); unset = the legacy ~/.pi/web/data behavior
       const cacheRoot = (ctx && ctx.cacheDir) || path.join(process.env.PI_WEB_DATA_DIR || path.join(homedir(), ".pi", "web", "data"), "aiti-channels", "cache");
-      // 数据分层（config/state/cache）：运行态（pid/socket/日志/acp/实例注册表）→ cache；
-      // msg-log（历史）→ state/（见 lib/manager.ts）；存量迁移由一次性脚本负责（不背包袱）。
+      // Data layering (config/state/cache): runtime state (pid/socket/logs/acp/instance registry) → cache;
+      // msg-log (history) → state/ (see lib/manager.ts); legacy migration is handled by a one-off script (no baggage carried).
       m.setDataDir(cacheRoot);
       // keep acp-server path/registry resolution on the same dataDir even when
       // hot reload splits the manager module into per-importer copies
@@ -1168,14 +1216,14 @@ export default {
       const stateRoot = (ctx as Record<string, unknown> & { stateDir?: string }).stateDir as string
         || path.join(path.dirname(cacheRoot), "state");
       acp.setConfigPath(manager.DEFAULTS.config);
-      // P3：ACP server 随 pi-web 常驻（每实例一个 Unix socket；cc-connect 连接器连这里）。
-      // globalThis 单例——reload 复用已有 server，socket 不中断。
+      // P3: the ACP server is resident with pi-web (one Unix socket per instance; cc-connect connectors connect here).
+      // globalThis singleton — a reload reuses the existing server, so the socket never breaks.
       void acp.ensureAll(m.listInstances().map((i: any) => i.id));
       console.log(`[aiti-channels] 就绪。dataDir=${m.getDataDir()}`);
     },
     shutdown() {
       acp.stopAllAcpServers();
-      // 不清 cc-connect 进程（托管进程独立生命周期，面板/启动逻辑显式管理）
+      // leave cc-connect processes alone (hosted processes own their lifecycle; the panel / start logic manages them explicitly)
     },
 
     // /api/extensions/aiti-channels/<path>
@@ -1183,29 +1231,29 @@ export default {
       const m = mgr();
       const p = (ctx.path || []).filter(Boolean);
       const action = p[0];
-      // 实例解析：?instance=<id>，缺省 default（现有配置）。每个实例独立 config/dataDir/socket。
+      // Instance resolution: ?instance=<id>, defaults to "default" (the existing config). Each instance has its own config/dataDir/socket.
       const instId = (ctx.searchParams && ctx.searchParams.get("instance")) || "default";
       const inst = m.resolveInstance(instId);
       if (!inst) return json({ ok: false, error: `实例不存在：${instId}` }, 404);
       const mOpts = m.optsFor(inst);
 
-      // 状态 + 探测（进程/端口/socket/版本/config）
+      // Status + probes (process/port/socket/version/config)
       if (action === "status") {
         const st = await m.probe(mOpts);
         return json({ ok: true, instance: instId, instanceName: inst.name, ...st, iframeUrl: deriveAdminUrl(st.cfg, pageOrigin(req), readSettings().adminOrigin) });
       }
 
-      // 添加配置向导：名字 → 自动分配 id/dataDir/端口（避开已有实例与本机占用），不落盘
+      // Add-config wizard: name → auto-allocate id/dataDir/port (avoiding existing instances and ports already in use); nothing is written to disk
       if (action === "suggest-config" && req.method === "POST") {
         const b = await parseBody(req);
         const raw = String(b.name || "").trim();
         const taken = new Set(m.listInstances().map((i: any) => i.id));
         let id = (raw.replace(/[^a-zA-Z0-9_-]/g, "-").replace(/^-+|-+$/g, "").toLowerCase() || "");
         if (!id || taken.has(id)) { let n = 2; while (taken.has(`${id || "cc"}${n}`)) n++; id = `${id || "cc"}${n}`; }
-        // 端口分配：先避开已有实例 config 里声明的端口，再 TCP 试绑确认本机空闲
+        // Port allocation: first avoid ports declared in existing instance configs, then confirm local freeness by a TCP bind probe
         const used = new Set<number>();
         for (const it of m.listInstances()) {
-          try { const c = readConfigFile(it.config); if (c?.management?.port) used.add(Number(c.management.port)); if (c?.bridge?.port) used.add(Number(c.bridge.port)); } catch { /* 忽略读不了配置的实例 */ }
+          try { const c = readConfigFile(it.config); if (c?.management?.port) used.add(Number(c.management.port)); if (c?.bridge?.port) used.add(Number(c.bridge.port)); } catch { /* instance config unreadable — skip */ }
         }
         const freePort = (from: number, to: number): number => { for (let p = from; p <= to; p++) { if (!used.has(p)) return p; } return from; };
         const mgmt = freePort(9821, 9849);
@@ -1215,7 +1263,7 @@ export default {
         return json({ ok: true, id, name: raw || id, dataDir, managementPort: mgmt, bridgePort: bridge, token: randomUUID().replace(/-/g, "").slice(0, 24) });
       }
 
-      // 实例列表（每实例 probe 摘要）
+      // Instance list (per-instance probe summary)
       if (action === "instances") {
         const list = m.listInstances();
         const out = [];
@@ -1226,7 +1274,7 @@ export default {
         return json({ ok: true, instances: out });
       }
 
-      // 创建/删除/保存实例
+      // Create/delete/save instances
       if (action === "instance" && req.method === "POST") {
         const b = await parseBody(req);
         const op2 = String(b.op || "create");
@@ -1239,7 +1287,7 @@ export default {
           acp.stopAcpServer(id);
           return json({ ok: true, id });
         }
-        // create / save：id + 路径信息（config 由 config-gen 生成）
+        // create / save: id + path info (the config file is generated by config-gen)
         const id = String(b.id || "");
         if (!/^[a-zA-Z0-9_-]+$/.test(id) || !id) return json({ ok: false, error: "实例 id 只能含字母数字_-" }, 400);
         const name = String(b.name || id);
@@ -1255,7 +1303,7 @@ export default {
         return json({ ok: true, instance: { id, name, config, dataDir, ...(acpTcpPort ? { acpTcpPort } : {}) } });
       }
 
-      // 配置生成（表单 → 写 config.toml，不手动编辑文件）
+      // Config generation (form → writes config.toml; no hand-editing of the file)
       if (action === "config-gen" && req.method === "POST") {
         const b = await parseBody(req);
         try {
@@ -1283,12 +1331,12 @@ export default {
               work_dir: x.work_dir ? String(x.work_dir) : "",
               mode: x.mode ? String(x.mode) : "",
               model: x.model ? String(x.model) : "",
-              // 原生 piweb agent（type=piweb 直连）；缺省走 type=acp+连接器兜底
+              // native piweb agent (type=piweb direct); the default falls back to type=acp + connector
               piwebNative: !!x.piwebNative,
               platforms: Array.isArray(x.platforms) ? x.platforms.map((y: any) => ({
                 type: String(y.type || ""),
                 fields: y.fields && typeof y.fields === "object" ? y.fields : undefined,
-                // 旧平铺字段（兼容）：config-gen 会合入 fields
+                // legacy flat fields (compat): config-gen merges them into fields
                 client_id: y.client_id, client_secret: y.client_secret, agent_id: y.agent_id, bot_name: y.bot_name,
               })) : []
             })),
@@ -1383,6 +1431,29 @@ export default {
       }
 
       // POST bot-create-token: token/form platforms -> cc-connect add-platform (brand-new projects allowed, config-only)
+      // POST bot-preview-toml: build the exact [[projects]] block the create
+      // would append — no write. The wizard shows it editable and may send the
+      // edited text back through bot-create-token's toml override.
+      if (action === "bot-preview-toml" && req.method === "POST") {
+        const b = await parseBody(req);
+        const project = String(b.project || "").trim();
+        if (!project) return json({ ok: false, error: "需要 project" }, 400);
+        const st = await m.probe(mOpts);
+        if (!st.running) return json({ ok: false, error: "实例未运行" }, 409);
+        const cfgPath = mOpts.config || manager.DEFAULTS.config;
+        let raw = "";
+        try { raw = fs.existsSync(cfgPath) ? fs.readFileSync(cfgPath, "utf8") : ""; } catch (e: any) { return json({ ok: false, error: "读 config 失败：" + e.message }, 500); }
+        if (raw.includes(`name = ${JSON.stringify(project)}`)) return json({ ok: false, error: `项目已存在：${project}` }, 409);
+        const ptype = String(b.type || "").trim();
+        if (ptype) {
+          const sch = platformSchema(ptype);
+          const opts = (b.options && typeof b.options === "object" ? b.options : {}) as Record<string, unknown>;
+          const missing = (sch?.fields || []).filter((f) => f.required && !String(opts[f.key] ?? "").trim()).map((f) => f.label);
+          if (missing.length) return json({ ok: false, error: `必填字段未填：${missing.join(", ")}` }, 400);
+        }
+        return json({ ok: true, toml: buildCreateBlock(b, instId) });
+      }
+
       if (action === "bot-create-token" && req.method === "POST") {
         const b = await parseBody(req);
         const project = String(b.project || "").trim();
@@ -1425,41 +1496,15 @@ export default {
             const missing = (sch?.fields || []).filter((f) => f.required && !String(opts[f.key] ?? "").trim()).map((f) => f.label);
             if (missing.length) return json({ ok: false, error: `必填字段未填：${missing.join(", ")}` }, 400);
           }
-          const esc = (v: string) => JSON.stringify(v);
-          const agentOptions: string[] = [];
-          if (b.work_dir) agentOptions.push(`      work_dir = ${esc(String(b.work_dir))}`);
-          if (piwebCreate && !pureProject) {
-            agentOptions.push(`      socket = ${esc(acp.acpSocketPath(instId))}`);
-            agentOptions.push(`      display_name = "AITI Agent"`);
-          } else if (piwebCreate && pureProject) {
-            // pure piweb project: keep the socket binding so the project is
-            // immediately usable when a platform is added later
-            agentOptions.push(`      socket = ${esc(acp.acpSocketPath(instId))}`);
-          } else {
-            if (cliModelSet) agentOptions.push(`      model = ${esc(b.model.trim())}`);
-            if (piModelSet) agentOptions.push(`      model = ${esc(b.model.trim())}`);
-            if (piModelSet && typeof b.thinking === "string" && b.thinking.trim()) agentOptions.push(`      thinking = ${esc(b.thinking.trim())}`);
-          }
-          const platformLines = pureProject ? [] : [
-            "",
-            "  [[projects.platforms]]",
-            `    type = ${esc(type)}`,
-            "    [projects.platforms.options]",
-            ...Object.entries((b.options && typeof b.options === "object" ? b.options : {}) as Record<string, unknown>)
-              .filter(([, v]) => v !== undefined && v !== null && String(v) !== "")
-              .map(([k, v]) => `      ${k} = ${esc(String(v))}`),
-          ];
-          const block = [
-            "",
-            "[[projects]]",
-            `  name = ${esc(project)}`,
-            "  [projects.agent]",
-            `    type = ${esc(agentType)}`,
-            "    [projects.agent.options]",
-            ...agentOptions,
-            ...platformLines,
-            "",
-          ].join("\n");
+          // user-edited TOML override (wizard preview): the create writes the
+          // edited block verbatim — sanity-gate the two invariants here; the
+          // merged-file readback below still catches any syntax error (rollback)
+          const userToml = typeof b.toml === "string" && b.toml.trim()
+            ? b.toml.replace(/\s*$/, "") + "\n"
+            : null;
+          if (userToml && (!userToml.includes("[[projects]]") || !userToml.includes(`name = ${JSON.stringify(project)}`)))
+            return json({ ok: false, error: "自定义 TOML 必须包含 [[projects]] 且 name 与项目名一致" }, 400);
+          const block = userToml || buildCreateBlock(b, instId);
           fs.copyFileSync(cfgPath, cfgPath + ".bak-" + Date.now());
           fs.writeFileSync(cfgPath, raw.replace(/\s*$/, "") + "\n" + block, "utf8");
           // validate: the written file must parse back cleanly — otherwise restore
@@ -1507,7 +1552,7 @@ export default {
         return json({ ok: r.status >= 200 && r.status < 300, status: r.status, data: r.data });
       }
 
-      // POST bot-update：PATCH /projects/{name}（work_dir/agent_type/language/platform_allow_from…）
+      // POST bot-update: PATCH /projects/{name} (work_dir/agent_type/language/platform_allow_from…)
       if (action === "bot-update" && req.method === "POST") {
         const b = await parseBody(req);
         const project = String(b.project || "").trim();
@@ -1583,12 +1628,12 @@ export default {
         return json(r, r.ok ? 200 : 502);
       }
 
-      // ACP server（P3：pi-web 作为 agent 后端）状态：监听/socket/连接器/桥接会话
+      // ACP server (P3: pi-web as the agent backend) status: listening/socket/connector/bridged sessions
       if (action === "acp-status") {
         return json({ ok: true, instance: instId, ...(await acp.acpStatus(instId)) });
       }
 
-      // 进程托管
+      // Process hosting
       if (action === "start" && req.method === "POST") return json(await m.start(mOpts));
       if (action === "stop" && req.method === "POST") return json(await m.stop(mOpts));
       if (action === "restart" && req.method === "POST") return json(await m.restart(mOpts));
@@ -1667,7 +1712,7 @@ export default {
         return json({ ok: true, adminOrigin: readSettings().adminOrigin || null });
       }
 
-      // 配置读取（GET 返回解析后 cfg + 原文 raw）/ 保存（POST 写回 config.toml 原文）
+      // Config read (GET returns the parsed cfg + raw text) / save (POST writes the raw config.toml back)
       if (action === "config") {
         const cfgPath = mOpts.config || manager.DEFAULTS.config;
         if (req.method === "POST") {
@@ -1675,7 +1720,7 @@ export default {
           const raw = b.raw != null ? String(b.raw) : (b.toml != null ? String(b.toml) : "");
           if (!raw) return json({ ok: false, error: "需要 raw/toml 文本" }, 400);
           try {
-            // 备份后写回
+            // back up, then write back
             if (fs.existsSync(cfgPath)) {
               const bak = cfgPath + ".bak-panel-" + Date.now();
               fs.copyFileSync(cfgPath, bak);
@@ -1709,7 +1754,7 @@ export default {
             const list: any[] = Array.isArray(sp) ? sp : Array.isArray(sp?.sessions) ? sp.sessions : [];
             const hit = list[0];
             if (hit && (hit.session_key || hit.id)) sessionKey = hit.session_key || hit.id;
-          } catch { /* 保持空 */ }
+          } catch { /* leave empty */ }
         }
         if (!sessionKey) return json({ ok: false, error: "无活跃会话可自动选择，请先给目标机器人发消息激活会话（或用 aiti-im-list 拿 session_key）" }, 400);
         if (filePath) {
@@ -1733,7 +1778,7 @@ export default {
         return json({ ok, status: r.status, data: payload, logged: true, via: "mgmt" });
       }
 
-      // 消息日志（我们平台经 cc-connect 发的消息记录）
+      // Message log (messages our platform sent through cc-connect)
       if (action === "msg-log") {
         const n = Math.min(Number(ctx.searchParams.get("n")) || 100, 500);
         return json({ ok: true, logs: m.readMsgLogs(mOpts, n) });
@@ -1758,7 +1803,7 @@ export default {
         return json({ ok: true, data: all });
       }
 
-      // 触发 cc-connect 配置 reload（POST /api/v1/reload，经服务端转发带 token）
+      // Trigger a cc-connect config reload (POST /api/v1/reload, forwarded server-side with the token)
       if (action === "reload-cc" && req.method === "POST") {
         const cfg = readConfigFile(mOpts.config || manager.DEFAULTS.config);
         const port = (cfg && cfg.management && cfg.management.port) || 9820;
@@ -1774,7 +1819,7 @@ export default {
         } catch (e: any) { return json({ ok: false, error: "reload 请求失败：" + e.message }, 500); }
       }
 
-      // 触发 cc-connect 自动重启（POST /api/v1/restart，进程替换保留 pid）
+      // Trigger a cc-connect auto-restart (POST /api/v1/restart; process replacement keeps the pid)
       if (action === "restart-cc" && req.method === "POST") {
         // unit-level restart via our manager (stop transient unit cgroup-wide,
         // then systemd-run a fresh one). Do NOT use cc-connect's own
@@ -1787,7 +1832,7 @@ export default {
         } catch (e: any) { return json({ ok: false, error: "restart 失败：" + e.message }, 500); }
       }
 
-      // 安装状态：当前版本 / 最新版本 / 可更新 / 下载源
+      // Install status: current version / latest version / update available / download sources
       if (action === "install-status") {
         const cur = await installer.currentVersion();
         let latest: { tag: string; source: string } | null = null;
@@ -1808,7 +1853,7 @@ export default {
         });
       }
 
-      // 安装/更新（justget 下载：主源 github + 镜像 gitee；安装到托管 bin + sudo 同步系统 bin）
+      // Install/update (justget download: primary GitHub source + Gitee mirror; installs to the managed bin and syncs the system bin via sudo)
       if (action === "install" && req.method === "POST") {
         const b = await parseBody(req);
         try {
@@ -1820,17 +1865,17 @@ export default {
       return json({ ok: false, error: "not found: " + p.join("/") }, 404);
     },
 
-    // ---- 方案 M：agent 工具（进程内注入，零配置） ----
-    // 命名（用户指定）：aiti-im-list / aiti-im-send
+    // ---- Plan M: agent tools (injected in-process, zero config) ----
+    // Naming (user-specified): aiti-im-list / aiti-im-send
     agent: {
       agentTools(info: any) {
-        // 门控由 core 统一判定（feature agentTools.enabled + per-session enableExtTools），此处无条件返回
+        // Gating is decided by the core (feature agentTools.enabled + per-session enableExtTools); return unconditionally here
         const m = mgr();
         const mOpts = { dataDir: m.getDataDir() };
-        // agent 工具默认作用在默认实例
+        // Agent tools act on the default instance by default
         const defInst = m.resolveInstance("default");
         const defOpts = m.optsFor(defInst || { id: "default", name: "默认", config: manager.DEFAULTS.config, dataDir: "" });
-        // cc-connect api_addr patch：默认实例配置 api_addr → 出站 TCP（Windows 可达通道）
+        // cc-connect api_addr patch: the default instance's api_addr → outbound TCP (the Windows-reachable channel)
         const defApiAddr = readConfigFile(defOpts.config || manager.DEFAULTS.config)?.apiAddr || undefined;
 
         // Live sessions via the management API (P2: the tools ride the same
@@ -1906,7 +1951,7 @@ export default {
               let sessionKey = args.session_key ? String(args.session_key) : "";
               try {
                 if (!project || !message) return JSON.stringify({ ok: false, error: "需要 project + message" });
-                // session_key 未给 → 自动取该项目第一个活跃会话
+                // session_key not given → auto-pick the project's first live session
                 if (!sessionKey) {
                   const sessions = await fetchSessions();
                   const hit = sessions.find((s: any) => s.project === project) || sessions[0];
