@@ -53,7 +53,11 @@ async function mgmtApi(mOpts: { config?: string }, method: string, apiPath: stri
     const r = await fetch(`http://127.0.0.1:${base.port}/api/v1/${apiPath}`, {
       method,
       headers: { "content-type": "application/json", ...(base.token ? { authorization: `Bearer ${base.token}` } : {}) },
-      body: body === undefined ? undefined : JSON.stringify(body),
+      // string bodies arrive as raw JSON text from the mgmt proxy (req.text()) —
+      // pass them through verbatim; JSON.stringify-ing them again would wrap
+      // the payload in quotes and cc-connect would 400 on every proxied
+      // PATCH/POST with a body
+      body: body === undefined ? undefined : typeof body === "string" ? body : JSON.stringify(body),
       signal: AbortSignal.timeout(timeoutMs),
     });
     const text = await r.text();
