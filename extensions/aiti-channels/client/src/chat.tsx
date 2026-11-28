@@ -83,6 +83,7 @@ export function TabChat({ instance, projects }: { instance: string; projects?: s
     if (!project) return;
     let alive = true;
     fetch(API(`/api/extensions/aiti-channels/chat-relay-status?instance=${encodeURIComponent(instance)}`)).then(r => r.json()).then(d => { if (alive) setRelayOk({ registered: !!d.relay?.registered, error: d.relay?.error || null }); }).catch(() => {});
+    // url-path-ok-next — EventSource cannot POST; an opaque project id is the follow-up (plan §6 R5).
     const es = new EventSource(API(`/api/extensions/aiti-channels/chat-stream?instance=${encodeURIComponent(instance)}&project=${encodeURIComponent(project)}`));
     esRef.current = es;
     es.onmessage = (evt) => {

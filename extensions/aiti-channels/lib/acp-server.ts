@@ -89,10 +89,11 @@ export type AcpEndpoint = { transport: AcpTransport; socket: string; port?: numb
  * On POSIX the derived port does NOT enable TCP by itself (unix stays the
  * default there); on Windows TCP is always on — it is the native piweb
  * transport, listening alongside the named pipe. */
-export function acpTcpPort(instanceId: string): number | null {
+/** Explicit sources only (instance config + env) — used to distinguish "the
+ *  user chose this port" (conflict = hard error) from the derived default
+ *  (conflict = increment retry). */
+export function acpTcpPortConfigured(instanceId: string): number | null {
   try {
-    // registry read straight from disk — no manager import (module-instance
-    // duplication under hot reload makes its module state unreliable here)
     const raw = fs.readFileSync(path.join(dataDir(), "instances.json"), "utf8");
     const list = JSON.parse(raw);
     const inst = (Array.isArray(list) ? list : []).find((i: { id?: string; acpTcpPort?: number }) => i?.id === instanceId);
@@ -100,6 +101,12 @@ export function acpTcpPort(instanceId: string): number | null {
   } catch { /* registry unreadable → fall through */ }
   const env = Number(process.env.AITI_ACP_TCP_PORT);
   if (Number.isFinite(env) && env > 0) return env;
+  return null;
+}
+
+export function acpTcpPort(instanceId: string): number | null {
+  const configured = acpTcpPortConfigured(instanceId);
+  if (configured) return configured;
   if (!IS_WIN) return null;
   return 29000 + (createHash("sha1").update(instanceId).digest().readUInt32BE(0) % 10000);
 }
@@ -445,7 +452,7 @@ export async function startAcpServer(instanceId: string): Promise<{ ok: boolean;
     if (have.has(ep.transport)) continue;
     try {
       const h = ep.transport === "tcp"
-        ? await listenTcp(instanceId, ep, Boolean(acpTcpPort(instanceId)))
+        ? await listenTcp(instanceId, ep, acpTcpPortConfigured(instanceId) !== null)
         : await listenLegacy(instanceId, ep);
       if (h.server) handles.push(h);
     } catch (e) {
@@ -495,12 +502,13 @@ export async function acpStatus(instanceId: string) {
   const endpoints = [];
   for (const ep of eps) {
     const h = handles.find((x) => x.ep.transport === ep.transport);
+    const shown = h ? h.ep : ep; // actual bound endpoint (port may have shifted on derived collision)
     const listening = !!(h && h.server && h.server.listening);
     const alive = listening ? true : await endpointAlive(ep);
     endpoints.push({
-      transport: ep.transport,
-      socket: ep.socket,
-      port: ep.port,
+      transport: shown.transport,
+      socket: shown.socket,
+      port: shown.port,
       listening,
       endpointAlive: alive,
       ownedByOther: !listening && alive,
