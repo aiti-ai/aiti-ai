@@ -49,6 +49,8 @@ Options:
                           (backfill for pre-staged-channel packages / rollback)
   --dry-run               print the plan, change nothing
   --registry <url>        target registry (default: https://registry.npmjs.org)
+  --pkgs <a,b,c>          comma list of full package names — skip repo enumeration
+                          (sandbox runs / CI targeting)
   -h, --help              this help
 
 Unknown flags fail fast (same convention as the other scripts in this repo).`);
@@ -62,12 +64,13 @@ const opt = (f) => {
   return i >= 0 ? args[i + 1] : null;
 };
 const has = (f) => args.includes(f);
-const KNOWN = new Set(["--tag", "--pin", "--dry-run", "--registry", "-h", "--help"]);
+const KNOWN = new Set(["--tag", "--pkgs", "--pin", "--dry-run", "--registry", "-h", "--help"]);
 const unknown = args.filter((a, i) => a.startsWith("--") && !KNOWN.has(a) && args[i - 1] !== "--registry");
 if (unknown.length) {
   console.error(`[promote-npm] unknown flag(s): ${unknown.join(" ")} — see --help`);
   process.exit(1);
 }
+const PKGS_OVERRIDE = opt("--pkgs");
 const TAG = opt("--tag");
 const PIN = has("--pin");
 const DRY = has("--dry-run");
@@ -94,6 +97,7 @@ function addPkg(out, pkgDir) {
 }
 
 const pkgs = [];
+if (!PKGS_OVERRIDE) {
 {
   const extRoot = join(REPO, "extensions");
   if (existsSync(extRoot)) {
@@ -130,9 +134,15 @@ const pkgs = [];
     }
   }
 }
+}
 // The main package (@aiti-ai/pi-web, repo root) publishes via publish.yml (Trusted
 // Publishing), outside publish-all's scope — but its latest dist-tag still needs promoting.
-if (existsSync(join(REPO, "package.json"))) addPkg(pkgs, REPO);
+if (!PKGS_OVERRIDE && existsSync(join(REPO, "package.json"))) addPkg(pkgs, REPO);
+if (PKGS_OVERRIDE) {
+  for (const n of PKGS_OVERRIDE.split(",").map((x) => x.trim()).filter(Boolean)) {
+    pkgs.push({ dir: n, fullName: n.includes("/") ? n : `${SCOPE}/${n}` });
+  }
+}
 if (pkgs.length === 0) {
   console.error("[promote-npm] no publishable packages enumerated — wrong repo?");
   process.exit(1);

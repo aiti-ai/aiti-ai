@@ -164,17 +164,31 @@ if (targets.has("docker")) {
     }
   };
   const digest = (buf) => (buf ? createHash("sha256").update(buf).digest("hex") : null);
+  // imagetools create copies a multi-arch index verbatim (digest 1:1 — the production
+  // shape), but wraps a single-arch schema2 manifest into a manifest list referencing
+  // it (outer digest changes, same image). Accept both shapes.
+  const verifyLatest = (srcTag, srcRaw, latestRaw) => {
+    const srcD = digest(srcRaw), latestD = digest(latestRaw);
+    if (srcD === latestD) return { ok: true, why: `digest ${latestD.slice(0, 12)} (verbatim index)` };
+    try {
+      const list = JSON.parse(latestRaw.toString("utf8"));
+      const refs = (list.manifests || []).map((m) => String(m.digest || "").replace(/^sha256:/, ""));
+      if (refs.includes(srcD)) return { ok: true, why: `list references ${srcD.slice(0, 12)} (wrapped single-arch)` };
+    } catch { /* non-JSON latest — fall through to the failure below */ }
+    return { ok: false, why: `latest ${latestD.slice(0, 12)} does not reference ${srcTag} ${srcD.slice(0, 12)}` };
+  };
   for (const [name, img, srcTag] of [
     ["docker hub", "aitiai/pi-web", `${TAG}-core`],
     ["ghcr", `ghcr.io/${GH_REPO.split("/")[0]}/aiti-ai`, VERSION],
   ]) {
-    const src = digest(inspect(`${img}:${srcTag}`));
-    const latestD = digest(inspect(`${img}:latest`));
-    if (!src || !latestD) {
+    const srcRaw = inspect(`${img}:${srcTag}`);
+    const latestRaw = inspect(`${img}:latest`);
+    if (!srcRaw || !latestRaw) {
       report(`docker ${name}`, false, `inspect unavailable (${img}:${srcTag} or :latest) — cross-check the CI run log`);
       continue;
     }
-    report(`docker ${name} latest==${srcTag}`, src === latestD, `digest ${latestD.slice(0, 12)}`);
+    const r = verifyLatest(srcTag, srcRaw, latestRaw);
+    report(`docker ${name} latest==${srcTag}`, r.ok, r.why);
   }
 }
 
