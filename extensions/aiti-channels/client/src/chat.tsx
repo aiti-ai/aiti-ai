@@ -181,7 +181,21 @@ export function TabChat({ instance, projects }: { instance: string; projects?: s
                   {s.name || s.chat_name || s.session_key.slice(0, 24)}
                   {s.active && <span style={chip("rgba(34,197,94,0.15)", "#16a34a")}>{t("active")}</span>}
                 </div>
-                <div style={{ fontSize: 10, color: "#6b7280", marginTop: 2 }}>{`${s.platform || "im"} · ${s.history_count ?? 0} msgs`}</div>
+                <div style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 10, color: "#6b7280", marginTop: 2 }}>
+                  <span style={{ flex: 1 }}>{`${s.platform || "im"} · ${s.history_count ?? 0} msgs`}</span>
+                  {selId === s.id && (
+                    <button type="button" title={t("删除会话")} style={{ border: "none", background: "none", cursor: "pointer", color: "#dc2626", fontSize: 11, padding: "0 4px" }}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        if (!window.confirm(t("确认删除该会话？"))) return;
+                        void (async () => {
+                          const r = await fetch(API(`/api/extensions/aiti-channels/mgmt/projects/${encodeURIComponent(project)}/sessions/${encodeURIComponent(s.id)}?instance=${encodeURIComponent(instance)}`), { method: "DELETE" });
+                          const d = await r.json().catch(() => ({ ok: false }));
+                          if (d.ok) { setSelId(null); setHistory([]); void loadSessions(project); } else setErr(d.error || "delete failed");
+                        })();
+                      }}>×</button>
+                  )}
+                </div>
               </div>
             ))}
             {/* web-admin session shortcut */}

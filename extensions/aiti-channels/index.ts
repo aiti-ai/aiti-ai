@@ -286,6 +286,7 @@ export default {
       "安装": "Install",
       "设置": "Settings",
       "View list": "View the list",
+      "已保存——agent/白名单变更需重启实例生效": "Saved — agent/allow-list changes need an instance restart to apply",
       "白名单": "Allow list",
       "未配置平台": "No platforms configured",
       "平台": "Platforms",
