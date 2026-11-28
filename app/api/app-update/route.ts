@@ -77,7 +77,9 @@ async function detectInstallInfo(): Promise<AppInstallInfo> {
   return buildInstallInfo({ hasReleaseTxt, hasDockerEnv, hasGitDir, npmKind });
 }
 
-async function fetchJson(url: string): Promise<{ tag_name?: unknown; assets?: unknown }> {
+// The release endpoints and aiti.pw/releases.json return different shapes — callers
+// narrow via generics; the annotation only guards the shared fetch behaviour.
+async function fetchJson<T = { tag_name?: unknown; assets?: unknown }>(url: string): Promise<T> {
   const response = await fetch(url, {
     cache: "no-store",
     headers: { Accept: "application/json" },
@@ -88,27 +90,65 @@ async function fetchJson(url: string): Promise<{ tag_name?: unknown; assets?: un
 }
 
 // Release-archive channel: GitHub releases primary, Gitee mirror fallback
-// (same source chain as the installers and `pi-web update`).
-async function fetchArchiveLatestRelease() {
+// (same source chain as the installers and `pi-web update`). Staged channels:
+// resolve the tag from aiti.pw/releases.json first (stable by default;
+// AITI_CHANNEL=next opts into the testing build) and pin the registry query
+// with it — the registries' own latest is only the fallback when aiti.pw is
+// unreachable (it equals stable after promotion).
+function archiveSources(tag = "") {
   const ghRepo = process.env.AITI_RELEASE_REPO || DEFAULT_RELEASE_REPO;
   const geRepo = process.env.AITI_GITEE_REPO || DEFAULT_RELEASE_REPO;
   const mirror = (process.env.AITI_MIRROR || "auto").toLowerCase();
-  const sources =
-    mirror === "github"
-      ? [`https://api.github.com/repos/${ghRepo}/releases/latest`]
-      : mirror === "gitee"
-        ? [`https://gitee.com/api/v5/repos/${geRepo}/releases/latest`]
-        : [
-            `https://api.github.com/repos/${ghRepo}/releases/latest`,
-            `https://gitee.com/api/v5/repos/${geRepo}/releases/latest`,
-          ];
+  const suffix = tag ? `/tags/${tag}` : "/latest";
+  if (mirror === "github") return [`https://api.github.com/repos/${ghRepo}/releases${suffix}`];
+  if (mirror === "gitee") return [`https://gitee.com/api/v5/repos/${geRepo}/releases${suffix}`];
+  return [
+    `https://api.github.com/repos/${ghRepo}/releases${suffix}`,
+    `https://gitee.com/api/v5/repos/${geRepo}/releases${suffix}`,
+  ];
+}
+
+async function resolveChannelTag(): Promise<{ tag: string; channel: string } | null> {
+  const channel = String(process.env.AITI_CHANNEL || "stable").toLowerCase();
+  let data: { channels?: { stable?: { tag?: string }; next?: { tag?: string } } };
+  try {
+    data = await fetchJson<{ channels?: { stable?: { tag?: string }; next?: { tag?: string } } }>(
+      "https://aiti.pw/releases.json",
+    );
+  } catch {
+    return null; // aiti.pw unreachable → registry latest fallback
+  }
+  const entry = channel === "next" ? data?.channels?.next : data?.channels?.stable;
+  const tag = typeof entry?.tag === "string" ? entry.tag : "";
+  return tag.startsWith("v") ? { tag, channel } : null;
+}
+
+async function fetchArchiveLatestRelease() {
   let lastError: unknown;
-  for (const url of sources) {
+  const pick = async (url: string): Promise<string> => {
+    const release = await fetchJson(url);
+    const tag = typeof release.tag_name === "string" ? release.tag_name : "";
+    if (!tag.startsWith("v")) throw new Error("release payload missing tag_name");
+    return tag;
+  };
+  const channel = await resolveChannelTag();
+  if (channel) {
+    for (const url of archiveSources(channel.tag)) {
+      try {
+        return await pick(url);
+      } catch (error) {
+        lastError = error;
+      }
+    }
+    if (channel.channel === "next") {
+      // Opted into the testing build — do not silently downgrade to stable.
+      throw lastError ?? new Error(`next channel (${channel.tag}) not found on any release source`);
+    }
+    // stable fell through (aiti.pw may cache a tag the registries don't expose yet) → plain latest
+  }
+  for (const url of archiveSources()) {
     try {
-      const release = await fetchJson(url);
-      const tag = typeof release.tag_name === "string" ? release.tag_name : "";
-      if (!tag.startsWith("v")) throw new Error("release payload missing tag_name");
-      return tag;
+      return await pick(url);
     } catch (error) {
       lastError = error;
     }

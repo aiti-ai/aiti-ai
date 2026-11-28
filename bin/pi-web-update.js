@@ -341,12 +341,36 @@ function isArchiveInstall(pkgDir, exists = fs.existsSync) {
 
 // ---- archive channel: release sources (GitHub primary, Gitee fallback) ----
 
-function releaseSources(env = process.env) {
+// ---- staged release channels ----
+// Publishing never claims latest; promote-release flips stable after verification.
+// resolveChannelTag reads aiti.pw/releases.json (CN-reachable, no API quota):
+//   stable (default)       → the verified/promoted release
+//   next (AITI_CHANNEL=next) → the published-but-unverified build
+// The resolved tag pins the registry query (releases/tags/<tag>) so assets keep
+// working on both GitHub and Gitee; when aiti.pw is unreachable, the registries'
+// own latest is the fallback (which equals stable after promotion).
+const RELEASES_JSON_URL = "https://aiti.pw/releases.json";
+
+async function resolveChannelTag({ fetchJson: fetchJsonDep = fetchJson, env = process.env } = {}) {
+  const channel = String(env.AITI_CHANNEL || "stable").toLowerCase();
+  let data;
+  try {
+    data = await fetchJsonDep(RELEASES_JSON_URL);
+  } catch {
+    return null; // aiti.pw unreachable → registry latest fallback
+  }
+  const entry = channel === "next" ? data?.channels?.next : data?.channels?.stable;
+  const tag = typeof entry?.tag === "string" ? entry.tag : "";
+  return tag.startsWith("v") ? { tag, channel } : null;
+}
+
+function releaseSources(env = process.env, tag = "") {
   const ghRepo = env.AITI_RELEASE_REPO || DEFAULT_RELEASE_REPO;
   const geRepo = env.AITI_GITEE_REPO || DEFAULT_RELEASE_REPO;
   const mirror = (env.AITI_MIRROR || "auto").toLowerCase();
-  const github = { id: `GitHub (${ghRepo})`, url: `https://api.github.com/repos/${ghRepo}/releases/latest` };
-  const gitee = { id: `Gitee (${geRepo})`, url: `https://gitee.com/api/v5/repos/${geRepo}/releases/latest` };
+  const suffix = tag ? `/tags/${tag}` : "/latest";
+  const github = { id: `GitHub (${ghRepo})`, url: `https://api.github.com/repos/${ghRepo}/releases${suffix}` };
+  const gitee = { id: `Gitee (${geRepo})`, url: `https://gitee.com/api/v5/repos/${geRepo}/releases${suffix}` };
   if (mirror === "github") return [github];
   if (mirror === "gitee") return [gitee];
   return [github, gitee];
@@ -372,14 +396,33 @@ async function defaultFetchBuffer(url) {
 
 async function fetchLatestArchiveRelease({ fetchJson: fetchJsonDep = fetchJson, env = process.env } = {}) {
   let lastError;
+  const pick = async (source) => {
+    const release = await fetchJsonDep(source.url);
+    const tag = typeof release?.tag_name === "string" ? release.tag_name : "";
+    if (!tag.startsWith("v") || !Array.isArray(release.assets)) {
+      throw new Error("release payload missing tag_name/assets");
+    }
+    return { source: source.id, tag, assets: release.assets };
+  };
+  const channel = await resolveChannelTag({ fetchJson: fetchJsonDep, env });
+  if (channel) {
+    for (const source of releaseSources(env, channel.tag)) {
+      try {
+        return await pick(source);
+      } catch (fetchError) {
+        lastError = fetchError;
+      }
+    }
+    if (channel.channel === "next") {
+      // Opted into the testing build — do not silently downgrade to stable.
+      throw lastError ?? new Error(`next channel (${channel.tag}) not found on any release source`);
+    }
+    // stable fell through (e.g. aiti.pw caches a tag the registries don't expose
+    // yet, or the pinned query failed everywhere) → plain latest below
+  }
   for (const source of releaseSources(env)) {
     try {
-      const release = await fetchJsonDep(source.url);
-      const tag = typeof release?.tag_name === "string" ? release.tag_name : "";
-      if (!tag.startsWith("v") || !Array.isArray(release.assets)) {
-        throw new Error("release payload missing tag_name/assets");
-      }
-      return { source: source.id, tag, assets: release.assets };
+      return await pick(source);
     } catch (fetchError) {
       lastError = fetchError;
     }
@@ -811,6 +854,8 @@ module.exports = {
   npmInstallArgs,
   readInstalledVersion,
   releasePlatform,
+  releaseSources,
+  resolveChannelTag,
   runNpmInstall,
   runUpdate,
   sha256File,
