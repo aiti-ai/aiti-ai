@@ -87,7 +87,6 @@ jobs:
           # file npm pack would include against the PRIV scan patterns. Fails on any
           # hit — the tarball must never carry internal values.
           node scripts/a1-scan.mjs
-          '
       - uses: actions/setup-node@v4
         with:
           # Trusted Publishing needs npm 11.5.1 or later; Node 24 bundles it.
