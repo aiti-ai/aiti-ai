@@ -1362,6 +1362,61 @@ export default {
         if (!project || !type) return json({ ok: false, error: "需要 project + type" }, 400);
         const st = await m.probe(mOpts);
         if (!st.running) return json({ ok: false, error: "实例未运行：先启动实例（add-platform 需要 management API）" }, 409);
+        // piweb + add-platform is a broken combination: cc-connect's
+        // AddPlatformToProject writes AgentConfig{Type, work_dir} only — no way
+        // to express the socket/connector options, and a piweb project without
+        // its endpoint exits the instance at the next start/reload (2026-11-28
+        // live incident). Route piweb creates through a surgical config append
+        // with the full agent block; non-piweb agents keep add-platform.
+        const agentType = String(b.agent_type || "piweb");
+        if (agentType === "piweb") {
+          const cfgPath = mOpts.config || manager.DEFAULTS.config;
+          let raw = "";
+          try { raw = fs.existsSync(cfgPath) ? fs.readFileSync(cfgPath, "utf8") : ""; } catch (e: any) { return json({ ok: false, error: "读 config 失败：" + e.message }, 500); }
+          if (raw.includes(`name = ${JSON.stringify(project)}`)) return json({ ok: false, error: `项目已存在：${project}` }, 409);
+          if (!raw.trim()) return json({ ok: false, error: "config.toml 为空：先在面板生成/初始化实例配置" }, 409);
+          const primary = acp.primaryEndpoint(instId);
+          const esc = (v: string) => JSON.stringify(v);
+          const block = [
+            "",
+            "[[projects]]",
+            `  name = ${esc(project)}`,
+            "  [projects.agent]",
+            '    type = "piweb"',
+            "    [projects.agent.options]",
+            ...(b.work_dir ? [`      work_dir = ${esc(String(b.work_dir))}`] : []),
+            `      socket = ${esc(acp.acpSocketPath(instId))}`,
+            `      display_name = "AITI Agent"`,
+            "",
+            "  [[projects.platforms]]",
+            `    type = ${esc(type)}`,
+            "    [projects.platforms.options]",
+            ...Object.entries((b.options && typeof b.options === "object" ? b.options : {}) as Record<string, unknown>)
+              .filter(([, v]) => v !== undefined && v !== null && String(v) !== "")
+              .map(([k, v]) => `      ${k} = ${esc(String(v))}`),
+            "",
+          ].join("\n");
+          fs.copyFileSync(cfgPath, cfgPath + ".bak-" + Date.now());
+          fs.writeFileSync(cfgPath, raw.replace(/\s*$/, "") + "\n" + block, "utf8");
+          // validate: the written file must parse back cleanly — otherwise restore
+          try {
+            const check = readConfigFile(cfgPath);
+            if (!check || !Array.isArray(check.projects) || !check.projects.some((x: any) => x.name === project)) throw new Error("回读校验失败");
+          } catch (e: any) {
+            const bak = fs.readdirSync(path.dirname(cfgPath)).filter((f) => f.startsWith(path.basename(cfgPath) + ".bak-")).sort().pop();
+            if (bak) fs.copyFileSync(path.join(path.dirname(cfgPath), bak), cfgPath);
+            return json({ ok: false, error: "写入校验失败已回滚：" + e.message }, 500);
+          }
+          const rl = await mgmtApi(mOpts, "POST", "reload", {}, 15000);
+          return json({
+            ok: true,
+            status: rl.status,
+            data: rl.data,
+            restart_required: rl.status !== 200,
+            via: "config-append",
+            note: rl.status === 200 ? "项目已写入并热应用（reload）" : "项目已写入 config；reload 失败（实例未运行？），重启实例后生效",
+          });
+        }
         const r = await mgmtApi(mOpts, "POST", `projects/${encodeURIComponent(project)}/add-platform`, {
           type,
           options: b.options && typeof b.options === "object" ? b.options : {},
@@ -1369,7 +1424,7 @@ export default {
           agent_type: b.agent_type ? String(b.agent_type) : undefined,
         }, 30000);
         if (r.status === 0) return json({ ok: false, error: r.error }, 502);
-        return json({ ok: r.status >= 200 && r.status < 300, status: r.status, data: r.data });
+        return json({ ok: r.status >= 200 && r.status < 300, status: r.status, data: r.data, restart_required: true });
       }
 
       // POST bot-delete: removes the bot (= DELETE project; bot <-> project is 1:1)
