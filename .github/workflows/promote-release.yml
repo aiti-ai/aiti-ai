@@ -51,7 +51,7 @@ env:
 
 jobs:
   npm:
-    if: contains(split(inputs.targets || 'npm,docker,github,gitee', ','), 'npm')
+    if: contains(inputs.targets || 'npm,docker,github,gitee', 'npm')
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -70,7 +70,7 @@ jobs:
           node scripts/promote-npm-disttags.mjs "${ARGS[@]}"
 
   docker:
-    if: contains(split(inputs.targets || 'npm,docker,github,gitee', ','), 'docker')
+    if: contains(inputs.targets || 'npm,docker,github,gitee', 'docker')
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -110,7 +110,7 @@ jobs:
           docker logout && docker logout ghcr.io && docker logout registry.cn-hangzhou.aliyuncs.com
 
   github:
-    if: contains(split(inputs.targets || 'npm,docker,github,gitee', ','), 'github')
+    if: contains(inputs.targets || 'npm,docker,github,gitee', 'github')
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -127,7 +127,7 @@ jobs:
           gh release view "${{ inputs.tag }}" --json isLatest,tagName,publishedAt
 
   gitee:
-    if: contains(split(inputs.targets || 'npm,docker,github,gitee', ','), 'gitee')
+    if: contains(inputs.targets || 'npm,docker,github,gitee', 'gitee')
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -171,7 +171,7 @@ jobs:
       - name: Summarize
         run: |
           echo "### Promote ${{ inputs.tag }} (dry_run=${{ inputs.dry_run }})" >> "$GITHUB_STEP_SUMMARY"
-          echo "- npm: ${{ contains(split(inputs.targets || 'npm,docker,github,gitee', ','), 'npm') && (needs.npm.result || 'skipped') || 'not targeted' }}" >> "$GITHUB_STEP_SUMMARY"
-          echo "- docker: ${{ contains(split(inputs.targets || 'npm,docker,github,gitee', ','), 'docker') && (needs.docker.result || 'skipped') || 'not targeted' }}" >> "$GITHUB_STEP_SUMMARY"
-          echo "- github: ${{ contains(split(inputs.targets || 'npm,docker,github,gitee', ','), 'github') && (needs.github.result || 'skipped') || 'not targeted' }}" >> "$GITHUB_STEP_SUMMARY"
-          echo "- gitee: ${{ contains(split(inputs.targets || 'npm,docker,github,gitee', ','), 'gitee') && (needs.gitee.result || 'skipped') || 'not targeted' }}" >> "$GITHUB_STEP_SUMMARY"
+          echo "- npm: ${{ contains(inputs.targets || 'npm,docker,github,gitee', 'npm') && (needs.npm.result || 'skipped') || 'not targeted' }}" >> "$GITHUB_STEP_SUMMARY"
+          echo "- docker: ${{ contains(inputs.targets || 'npm,docker,github,gitee', 'docker') && (needs.docker.result || 'skipped') || 'not targeted' }}" >> "$GITHUB_STEP_SUMMARY"
+          echo "- github: ${{ contains(inputs.targets || 'npm,docker,github,gitee', 'github') && (needs.github.result || 'skipped') || 'not targeted' }}" >> "$GITHUB_STEP_SUMMARY"
+          echo "- gitee: ${{ contains(inputs.targets || 'npm,docker,github,gitee', 'gitee') && (needs.gitee.result || 'skipped') || 'not targeted' }}" >> "$GITHUB_STEP_SUMMARY"
