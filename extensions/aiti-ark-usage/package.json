@@ -29,5 +29,6 @@
   },
   "dependencies": {
     "@aiti-ai/ext-shared": "^0.1.22"
-  }
+  },
+  "contentHash": "4f09eb2bbd4794a4"
 }

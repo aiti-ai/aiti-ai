@@ -36,5 +36,6 @@
   "dependencies": {
     "dompurify": "^3.5.0",
     "marked": "^18.3.0"
-  }
+  },
+  "contentHash": "8cfdc5bfb8c1ed4b"
 }
