@@ -47,6 +47,7 @@ if (!TAG || !/^v\d/.test(TAG)) {
   console.error("[gitee-prune] --tag <vX.Y.Z...> is required — see --help");
   process.exit(1);
 }
+const API_BASE = (process.env.AITI_GITEE_API_BASE || "https://gitee.com/api/v5").replace(/\/$/, ""); // overridable for sandbox tests
 const TOKEN = process.env.AITI_GITEE_TOKEN;
 if (!TOKEN) {
   console.error("[gitee-prune] AITI_GITEE_TOKEN is not set — cannot call the Gitee API");
@@ -55,7 +56,7 @@ if (!TOKEN) {
 
 const api = (path, method = "GET") => {
   const sep = path.includes("?") ? "&" : "?";
-  const url = `https://gitee.com/api/v5${path}${sep}access_token=${encodeURIComponent(TOKEN)}`;
+  const url = `${API_BASE}${path}${sep}access_token=${encodeURIComponent(TOKEN)}`;
   const res = execFileSync("curl", ["-sS", "--max-time", "30", "-X", method, "-w", "\n%{http_code}", url], {
     encoding: "utf8", timeout: 45_000, maxBuffer: 64 * 1024 * 1024,
   });
