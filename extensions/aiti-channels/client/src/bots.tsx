@@ -374,6 +374,34 @@ function BotWizard({ instance, prefill, onDone, onClose }: { instance: string; p
   const sch = platform ? platformSchema(platform) : null;
   const scanning = platform ? SCAN_PLATFORMS.includes(platform) : false;
 
+  // TOML preview: show the exact [[projects]] block the create appends; the
+  // user may edit it and the edited text is sent back verbatim (the server
+  // writes it after a parse/rollback check).
+  const [toml, setToml] = useState<string | null>(null);
+  const [tomlDirty, setTomlDirty] = useState(false);
+  const [tomlBusy, setTomlBusy] = useState(false);
+  const previewToml = async () => {
+    setTomlBusy(true); setErr(null);
+    try {
+      const r = await fetch(API(`/api/extensions/aiti-channels/bot-preview-toml?instance=${encodeURIComponent(instance)}`), {
+        method: "POST", headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          project: base.project.trim(), type: platform, options: fields,
+          work_dir: base.workDir.trim() || undefined, agent_type: base.agentType,
+          ...(base.agentType !== "piweb" && (cliModel.trim() || (base.agentType === "pi" && modelSel)) ? { model: cliModel.trim() || modelSel.split(":").pop() } : {}),
+          ...(base.agentType === "pi" && thinkingSel ? { thinking: thinkingSel } : {}),
+          ...(tomlDirty && toml ? { toml } : {}),
+        }),
+      });
+      const d = await r.json();
+      if (!d.ok) { setErr(d.error || `HTTP ${r.status}`); setTomlBusy(false); return; }
+      setToml(typeof d.toml === "string" ? d.toml : "");
+      setTomlDirty(false);
+    } catch (e: any) { setErr(e.message); }
+    setTomlBusy(false);
+  };
+  const resetToml = () => { setToml(null); setTomlDirty(false); };
+
   const createTokenBot = async () => {
     setBusy(true); setErr(null);
     // required-field gate: the config-append path bypasses cc-connect's own
@@ -532,6 +560,7 @@ function BotWizard({ instance, prefill, onDone, onClose }: { instance: string; p
                 void saveModelPref();
                 setStep(2);
               }}>{prefill.skipPlatform ? t("创建纯项目") : t("下一步：选平台")}</button>
+              {prefill.skipPlatform && <button style={btnStyle} disabled={busy || tomlBusy} onClick={() => void previewToml()}>{tomlBusy ? t("Loading…") : t("预览 TOML")}</button>}
           </div>
         </div>
       )}
@@ -541,7 +570,7 @@ function BotWizard({ instance, prefill, onDone, onClose }: { instance: string; p
           <div style={{ fontSize: 11, color: "#6b7280" }}>{t("扫码直建（确认页显示 OpenClaw 字样属预期）")}：</div>
           <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
             {SCAN_PLATFORMS.map((p) => (
-              <button key={p} onClick={() => { resetWiz(); setPlatform(p); setStep(3); }}
+              <button key={p} onClick={() => { resetWiz(); resetToml(); setPlatform(p); setStep(3); }}
                 style={{ ...btnStyle, ...(platform === p ? { background: "rgba(99,102,241,0.14)", color: "#4f46e5", borderColor: "rgba(99,102,241,0.35)" } : {}) }}>
                 {pfName(p)}
               </button>
@@ -550,7 +579,7 @@ function BotWizard({ instance, prefill, onDone, onClose }: { instance: string; p
           <div style={{ fontSize: 11, color: "#6b7280", marginTop: 4 }}>{t("Token 表单平台")}：</div>
           <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
             {PLATFORM_SCHEMAS.filter((p) => !SCAN_PLATFORMS.includes(p.type)).map((p) => (
-              <button key={p.type} onClick={() => { resetWiz(); setPlatform(p.type); setFields({}); setStep(3); }}
+              <button key={p.type} onClick={() => { resetWiz(); resetToml(); setPlatform(p.type); setFields({}); setStep(3); }}
                 style={{ ...btnStyle, fontSize: 11, ...(platform === p.type ? { background: "rgba(99,102,241,0.14)", color: "#4f46e5", borderColor: "rgba(99,102,241,0.35)" } : {}) }}>
                 {pfName(p.type)}
               </button>
@@ -569,6 +598,9 @@ function BotWizard({ instance, prefill, onDone, onClose }: { instance: string; p
           {platform === "weixin" && (
             <div style={{ fontSize: 11, color: "#92400e", background: "rgba(245,158,11,0.1)", border: "1px solid rgba(245,158,11,0.3)", borderRadius: 8, padding: "7px 10px", lineHeight: 1.6 }}>
               {t(OPENCLAW_NOTE)}
+            {prefill.skipPlatform && toml !== null && (
+              <TomlPreview toml={toml} dirty={tomlDirty} busy={tomlBusy || busy} inp={inp} t={t}
+                onEdit={(v: string) => { setToml(v); setTomlDirty(true); }} onReset={() => void previewToml()} />)}
             </div>
           )}
           {sch && (
@@ -597,8 +629,12 @@ function BotWizard({ instance, prefill, onDone, onClose }: { instance: string; p
               <div style={{ display: "flex", gap: 8 }}>
                 <button style={{ ...btnStyle, background: "rgba(99,102,241,0.14)", color: "#4f46e5", border: "1px solid rgba(99,102,241,0.35)" }}
                   disabled={busy} onClick={() => void createTokenBot()}>{t("Create (applies after restart)")}</button>
-                <button style={btnStyle} onClick={() => { resetWiz(); setStep(2); }}>{t("上一步")}</button>
+                <button style={btnStyle} disabled={busy || tomlBusy} onClick={() => void previewToml()}>{tomlBusy ? t("Loading…") : t("预览 TOML")}</button>
+                <button style={btnStyle} onClick={() => { resetToml(); resetWiz(); setStep(2); }}>{t("上一步")}</button>
               </div>
+              {toml !== null && (
+                <TomlPreview toml={toml} dirty={tomlDirty} busy={tomlBusy || busy} inp={inp} t={t}
+                  onEdit={(v: string) => { setToml(v); setTomlDirty(true); }} onReset={() => void previewToml()} />)}
             </>
           )}
           {/* scan live area */}
@@ -885,6 +921,32 @@ export function RemoteView() {
           <button style={{ ...btnStyle, marginTop: "auto" }} onClick={() => openBotsNew()}><span style={{ display: "inline-flex", alignItems: "center", gap: 4 }}><Ic size={13} paths={ICON.bot} />{t("机器人管理")}</span></button>
         </div>
       </div>
+    </div>
+  );
+}
+
+
+/** TOML preview panel for the bot wizard (module-level so both the token
+ *  credentials step and the pure-project step can reference it without
+ *  re-declaring JSX inline). Editable textarea; the edited text is what the
+ *  create request writes. */
+function TomlPreview({ toml, dirty, busy, inp, t, onEdit, onReset }: {
+  toml: string;
+  dirty: boolean;
+  busy: boolean;
+  inp: React.CSSProperties;
+  t: (k: string) => string;
+  onEdit: (v: string) => void;
+  onReset: () => void;
+}) {
+  return (
+    <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+      <span style={{ fontSize: 10, color: "#6b7280" }}>{dirty ? t("TOML 预览 — 已编辑，创建时以此为准（须含 projects 段且项目名一致）") : t("TOML 预览 — 可直接编辑，创建时以此为准")}</span>
+      <textarea value={toml} rows={12}
+        onChange={(e) => onEdit(e.target.value)}
+        spellCheck={false}
+        style={{ ...inp, fontFamily: "var(--font-mono, monospace)", fontSize: 11, lineHeight: 1.5, resize: "vertical", whiteSpace: "pre", overflowX: "auto" }} />
+      {dirty && <button type="button" style={{ ...btnStyle, alignSelf: "flex-start", fontSize: 11 }} disabled={busy} onClick={onReset}>{t("还原生成内容")}</button>}
     </div>
   );
 }
