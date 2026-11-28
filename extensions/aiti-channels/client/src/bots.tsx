@@ -562,6 +562,10 @@ function BotWizard({ instance, prefill, onDone, onClose }: { instance: string; p
               }}>{prefill.skipPlatform ? t("创建纯项目") : t("下一步：选平台")}</button>
               {prefill.skipPlatform && <button style={btnStyle} disabled={busy || tomlBusy} onClick={() => void previewToml()}>{tomlBusy ? t("Loading…") : t("预览 TOML")}</button>}
           </div>
+          {prefill.skipPlatform && toml !== null && (
+            <TomlPreview toml={toml} dirty={tomlDirty} busy={tomlBusy || busy} inp={inp} t={t}
+              onEdit={(v: string) => { setToml(v); setTomlDirty(true); }} onReset={() => void previewToml()} />
+          )}
         </div>
       )}
 
@@ -598,7 +602,7 @@ function BotWizard({ instance, prefill, onDone, onClose }: { instance: string; p
           {platform === "weixin" && (
             <div style={{ fontSize: 11, color: "#92400e", background: "rgba(245,158,11,0.1)", border: "1px solid rgba(245,158,11,0.3)", borderRadius: 8, padding: "7px 10px", lineHeight: 1.6 }}>
               {t(OPENCLAW_NOTE)}
-            {prefill.skipPlatform && toml !== null && (
+            {toml !== null && (
               <TomlPreview toml={toml} dirty={tomlDirty} busy={tomlBusy || busy} inp={inp} t={t}
                 onEdit={(v: string) => { setToml(v); setTomlDirty(true); }} onReset={() => void previewToml()} />)}
             </div>
