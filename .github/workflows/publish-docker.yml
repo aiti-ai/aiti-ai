@@ -5,7 +5,8 @@
 # readme_only=true skips the registry gate and builds and only syncs the Hub README
 # (docker/README.md → hub.docker.com/r/aitiai/pi-web overview).
 #
-# Artifacts: aitiai/pi-web:{core,full} + aitiai/pi-web:v<ver>-{core,full} + latest
+# Artifacts: aitiai/pi-web:{core,full,next} + aitiai/pi-web:v<ver>-{core,full}
+#            (no latest here — latest is applied by promote-release.yml after verification)
 #             mirrored 1:1 to Aliyun ACR (registry.cn-hangzhou.aliyuncs.com/aiti-ai/pi-web)
 # Required secrets: DOCKERHUB_USERNAME (=aitiai), DOCKERHUB_TOKEN (hub.docker.com access token)
 #                   ALIYUN_ACR_USERNAME / ALIYUN_ACR_PASSWORD (Aliyun container registry account)
@@ -139,9 +140,11 @@ jobs:
 
       - name: Tag rolling refs
         run: |
+          # Staged channels: rolling refs stay non-latest — latest is applied by
+          # promote-release.yml (imagetools create) only after the release is verified.
           docker tag "${IMAGE}:${{ steps.ver.outputs.version }}-core" "${IMAGE}:core"
           docker tag "${IMAGE}:${{ steps.ver.outputs.version }}-full" "${IMAGE}:full"
-          docker tag "${IMAGE}:${{ steps.ver.outputs.version }}-core" "${IMAGE}:latest"
+          docker tag "${IMAGE}:${{ steps.ver.outputs.version }}-core" "${IMAGE}:next"
 
       - name: Push all
         run: |
@@ -149,7 +152,7 @@ jobs:
           docker push "${IMAGE}:${{ steps.ver.outputs.version }}-full"
           docker push "${IMAGE}:core"
           docker push "${IMAGE}:full"
-          docker push "${IMAGE}:latest"
+          docker push "${IMAGE}:next"
 
       # Mirror the exact same images to Aliyun ACR (CN acceleration), byte-faithfully:
       # buildx imagetools create copies the registry manifests verbatim (multi-arch list +
@@ -163,7 +166,7 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           printf '%s' "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
-          for ref in "${VER}-core" "${VER}-full" core full latest; do
+          for ref in "${VER}-core" "${VER}-full" core full next; do
             docker tag "${IMAGE}:${ref}" "${GHCR_IMAGE}:${ref}"
             docker push "${GHCR_IMAGE}:${ref}"
           done
@@ -193,7 +196,7 @@ jobs:
             done
           }
           failed=""
-          for ref in "${{ steps.ver.outputs.version }}-core" "${{ steps.ver.outputs.version }}-full" core full latest; do
+          for ref in "${{ steps.ver.outputs.version }}-core" "${{ steps.ver.outputs.version }}-full" core full next; do
             mirror_ref "$ref" "${IMAGE}" || failed="$failed $ref"
           done
           docker logout registry.cn-hangzhou.aliyuncs.com
@@ -203,7 +206,7 @@ jobs:
         run: |
           echo "### Docker Hub 发布完成" >> "$GITHUB_STEP_SUMMARY"
           echo "- \`${IMAGE}:${{ steps.ver.outputs.version }}-core\` / \`-full\`" >> "$GITHUB_STEP_SUMMARY"
-          echo "- \`core\` / \`full\` / \`latest\`（rolling）" >> "$GITHUB_STEP_SUMMARY"
+          echo "- \`core\` / \`full\` / \`next\`（rolling；latest 由 promote-release 流程打）" >> "$GITHUB_STEP_SUMMARY"
           echo "- 阿里云镜像：\`registry.cn-hangzhou.aliyuncs.com/aiti-ai/pi-web\`（同 tag 已同步）" >> "$GITHUB_STEP_SUMMARY"
 
   # Byte-faithful mirror of already-published Hub tags to ACR (no gate, no builds).
@@ -242,7 +245,7 @@ jobs:
             done
           }
           failed=""
-          for ref in "${{ steps.ver.outputs.version }}-core" "${{ steps.ver.outputs.version }}-full" core full latest; do
+          for ref in "${{ steps.ver.outputs.version }}-core" "${{ steps.ver.outputs.version }}-full" core full next; do
             mirror_ref "$ref" || failed="$failed $ref"
           done
           docker logout registry.cn-hangzhou.aliyuncs.com
