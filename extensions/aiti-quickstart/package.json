@@ -23,7 +23,7 @@
   },
   "aitiExtProtocol": "1.0",
   "license": "MIT",
-  "contentHash": "01ecd19d4284454d",
+  "contentHash": "f3c38f035593f316",
   "dependencies": {
     "@aiti-ai/ext-shared": "^0.1.12"
   },

@@ -24,7 +24,7 @@
   "bugs": {
     "url": "https://github.com/aiti-ai/aiti-ai/issues"
   },
-  "contentHash": "d4dfbd47828a8daa",
+  "contentHash": "3e2a9f7bcaf5802c",
   "dependencies": {
     "@aiti-ai/ext-shared": "^0.1.22"
   }

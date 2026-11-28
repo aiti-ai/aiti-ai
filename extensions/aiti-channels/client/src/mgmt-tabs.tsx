@@ -500,6 +500,9 @@ export function ProjectDetailPanel({ instance, project, onClose }: { instance: s
         {onClose && <button style={btnStyle} onClick={onClose}>{t("Collapse")}</button>}
       </div>
 
+      {err && <div style={{ fontSize: 12, color: "#ea580c" }}>{err}</div>}
+      {msg && <div style={{ fontSize: 12, color: "#16a34a" }}>{msg}</div>}
+
       {tab === "overview" && (
         <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
           <div style={{ ...cardStyle, display: "flex", flexDirection: "column", gap: 6 }}>
