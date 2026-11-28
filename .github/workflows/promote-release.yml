@@ -87,26 +87,33 @@ jobs:
           printf '%s' "${{ secrets.ALIYUN_ACR_PASSWORD }}" | docker login registry.cn-hangzhou.aliyuncs.com \
             --username "${{ secrets.ALIYUN_ACR_USERNAME }}" --password-stdin
 
-      - name: Promote latest (= <ver>-core manifest, byte-faithful)
+      # Tag contract: Hub/ACR tags carry the v prefix with a -core/-full suffix
+      # (publish-docker tags from the version_tag input verbatim); GHCR carries the
+      # bare semver with no split (publish.yml's metadata-action, single image).
+      - name: Promote latest on Docker Hub, GHCR and Aliyun ACR
         env:
+          TAG: ${{ inputs.tag }}
           VER: ${{ steps.ver.outputs.version }}
           GHCR_IMAGE: ghcr.io/${{ github.repository_owner }}/aiti-ai
           ACR_IMAGE: registry.cn-hangzhou.aliyuncs.com/aiti-ai/pi-web
         run: |
           set -e
           if [ "${{ inputs.dry_run }}" = "true" ]; then
-            for img in "${IMAGE}" "${GHCR_IMAGE}" "${ACR_IMAGE}"; do
-              echo "[dry] would: docker buildx imagetools create -t ${img}:latest ${img}:${VER}-core"
-              docker buildx imagetools inspect "${img}:${VER}-core" > /dev/null \
-                && echo "  ok: ${img}:${VER}-core exists" \
-                || echo "  MISSING: ${img}:${VER}-core (did the docker publish run for this version?)"
+            for pair in "${IMAGE}:${TAG}-core" "${GHCR_IMAGE}:${VER}" "${ACR_IMAGE}:${TAG}-core"; do
+              echo "[dry] would: buildx imagetools create -t ${pair%:*}:latest ${pair}"
+              docker buildx imagetools inspect "${pair}" > /dev/null \
+                && echo "  ok: ${pair} exists" \
+                || echo "  MISSING: ${pair}"
             done
             exit 0
           fi
-          for img in "${IMAGE}" "${GHCR_IMAGE}" "${ACR_IMAGE}"; do
-            docker buildx imagetools create -t "${img}:latest" "${img}:${VER}-core"
-            echo "promoted ${img}:latest <- ${img}:${VER}-core"
-          done
+          promote() { # promote <repo-without-tag> <source-tag>
+            docker buildx imagetools create -t "$1:latest" "$1:$2"
+            echo "promoted $1:latest <- $1:$2"
+          }
+          promote "${IMAGE}" "${TAG}-core"
+          promote "${GHCR_IMAGE}" "${VER}"
+          promote "${ACR_IMAGE}" "${TAG}-core"
           docker logout && docker logout ghcr.io && docker logout registry.cn-hangzhou.aliyuncs.com
 
   github:
