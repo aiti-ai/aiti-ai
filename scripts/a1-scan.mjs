@@ -7,9 +7,19 @@
 import fs from "node:fs";
 import { execSync } from "node:child_process";
 
-const priv = JSON.parse(
-  fs.readFileSync(process.env.AITI_RELEASE_REDACT || process.env.HOME + "/.aiti/release-redact.json", "utf8"),
-);
+// AITI_RELEASE_REDACT may be either the inline secret JSON (as publish.yml passes it)
+// or a path to the rules file — accept both, then fall back to the local file.
+const priv = (() => {
+  const raw = process.env.AITI_RELEASE_REDACT;
+  if (raw?.trimStart().startsWith("{")) {
+    try { return JSON.parse(raw); } catch { /* malformed inline JSON → fall through to the file */ }
+  }
+  try {
+    return JSON.parse(fs.readFileSync(raw || process.env.HOME + "/.aiti/release-redact.json", "utf8"));
+  } catch {
+    return null;
+  }
+})();
 if (!priv || !Array.isArray(priv.scan)) {
   console.error("AITI_RELEASE_REDACT.scan missing (or local config absent)");
   process.exit(1);
