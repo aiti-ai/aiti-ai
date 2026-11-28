@@ -13,6 +13,7 @@
 import { useState, useEffect, useCallback } from "react";
 import { apiUrl, t } from "./host-shim";
 import { btnStyle, cardStyle, inp, sectionTitle, chip, Ic, ICON } from "./channels-app";
+import { platformSchema } from "../../lib/platform-schema.ts";
 
 const API = (p: string) => apiUrl(p);
 
@@ -386,14 +387,17 @@ type ProjDetail = Record<string, any>;
 type HeartbeatStatus = { enabled: boolean; paused: boolean; interval_mins: number; last_run?: string; last_error?: string };
 type WorkspaceBinding = { channel_key: string; channel_name?: string; workspace: string };
 
-export function ProjectDetailPanel({ instance, project, onClose }: { instance: string; project: string; onClose?: () => void }) {
+export function ProjectDetailPanel({ instance, project, onClose, onAddBot }: { instance: string; project: string; onClose?: () => void; onAddBot?: (project: string) => void }) {
   // tabs mirror the original admin's project detail: overview / settings /
   // heartbeat / workspaces — with the danger zone pinned at the bottom.
-  type DetailTab = "overview" | "settings" | "hb" | "ws";
+  type DetailTab = "overview" | "bots" | "settings" | "hb" | "ws";
+  type PlatConfig = { type?: string; options?: Record<string, any>; allow_from?: string };
   const [tab, setTab] = useState<DetailTab>("overview");
   const [detail, setDetail] = useState<ProjDetail | null>(null);
   const [draft, setDraft] = useState<Record<string, any>>({});
   const [draftAllow, setDraftAllow] = useState<Record<string, string>>({});
+  const [editBot, setEditBot] = useState<string | null>(null); // platform type being edited
+  const [botDraft, setBotDraft] = useState<Record<string, string>>({});
   const [hb, setHb] = useState<HeartbeatStatus | null>(null);
   const [wsBindings, setWsBindings] = useState<WorkspaceBinding[]>([]);
   const [wsBase, setWsBase] = useState<{ base_dir?: string } | null>(null);
@@ -487,6 +491,7 @@ export function ProjectDetailPanel({ instance, project, onClose }: { instance: s
         <span style={{ fontSize: 13, fontWeight: 700 }}>{`${t("Project detail")} · ${project}`}</span>
         <div style={{ display: "flex", gap: 4, marginLeft: 8, flexWrap: "wrap" }}>
           {tabBtn("overview", t("概览"))}
+          {tabBtn("bots", t("Bots"))}
           {tabBtn("settings", t("设置"))}
           {tabBtn("hb", t("Heartbeat"))}
           {tabBtn("ws", t("Workspaces"))}
@@ -528,6 +533,11 @@ export function ProjectDetailPanel({ instance, project, onClose }: { instance: s
         </div>
       )}
 
+      {tab === "bots" && (
+        <ProjectBotsTab instance={instance} project={project} detail={detail} busy={busy}
+          editBot={editBot} setEditBot={setEditBot} botDraft={botDraft} setBotDraft={setBotDraft}
+          setErr={setErr} setMsg={setMsg}
+          call={call} reload={reload} onAddBot={onAddBot} />)}
       {tab === "settings" && (
         <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
           <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
@@ -630,6 +640,90 @@ export function ProjectDetailPanel({ instance, project, onClose }: { instance: s
           <Ic size={13} paths={ICON.trash} /> {t("Delete project")}
         </button>
       </div>
+    </div>
+  );
+}
+
+// ================= ProjectBotsTab (bots tab content — extracted so the JSX
+// nesting stays simple; esbuild's parser chokes on the deeply nested inline
+// map + as-cast combination this used to inline) =================
+export function ProjectBotsTab({ instance, project, detail, busy, editBot, setEditBot, botDraft, setBotDraft, setErr, setMsg, call, reload, onAddBot }: {
+  instance: string;
+  project: string;
+  detail: Record<string, any> | null;
+  busy: boolean;
+  editBot: string | null;
+  setEditBot: (v: string | null) => void;
+  botDraft: Record<string, string>;
+  setBotDraft: (v: Record<string, string>) => void;
+  setErr: (v: string | null) => void;
+  setMsg: (v: string | null) => void;
+  call: (path: string, method: string, body?: unknown, okMsg?: string) => Promise<boolean>;
+  reload: () => Promise<void>;
+  onAddBot?: (project: string) => void;
+}) {
+  const platforms: Array<{ type: string; connected?: boolean; degraded?: boolean; degraded_reason?: string }> =
+    Array.isArray(detail?.platforms) ? detail.platforms : [];
+  const platConfigs = Array.isArray(detail?.platform_configs) ? detail.platform_configs : [];
+  const editing = editBot !== null;
+  const editFields = editing ? (platformSchema(editBot)?.fields || []) : [];
+
+  return (
+    <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+      <div style={{ fontSize: 12, fontWeight: 700 }}>{t("Bots（平台绑定）")}</div>
+      {platforms.length === 0 && <div style={{ ...cardStyle, color: "#6b7280", fontSize: 12 }}>{t("此项目还没有 Bot")}</div>}
+      {platforms.map((p) => {
+        const cfgP: any = (platConfigs as any[]).find((x: any) => x.type === p.type);
+        const isEdit = editing && editBot === p.type;
+        const editFields = isEdit ? (platformSchema(p.type)?.fields || []) : [];
+        return (
+          <div key={p.type} style={{ ...cardStyle, display: "flex", flexDirection: "column", gap: 6 }}>
+            <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+              <span style={chip(p.connected && !p.degraded ? "rgba(34,197,94,0.15)" : "rgba(239,68,68,0.12)", p.connected && !p.degraded ? "#16a34a" : "#dc2626")}>
+                {`${p.type} ${p.connected && !p.degraded ? "✓" : "✗"}`}
+              </span>
+              <span style={{ fontSize: 12, color: "#6b7280" }}>{`${(cfgP?.options ? Object.keys(cfgP.options).length : 0)} 项配置`}</span>
+              <button type="button" style={{ ...btnStyle, marginLeft: "auto", fontSize: 11 }}
+                onClick={() => { if (editing) { setEditBot(null); return; } setEditBot(p.type); setBotDraft({ ...(cfgP?.options || {}) }); }}>
+                {editing && editBot === p.type ? t("收起") : t("编辑")}
+              </button>
+              <button type="button" style={{ ...btnStyle, color: "#dc2626", borderColor: "rgba(239,68,68,0.4)", fontSize: 11 }}
+                onClick={() => { if (window.confirm(`${t("移除 Bot")} ${p.type}？`)) void call(`/api/extensions/aiti-channels/bot-platform-remove?instance=${encodeURIComponent(instance)}`, "POST", { project, type: p.type }, t("Bot 已移除")); }}>
+                <Ic size={12} paths={ICON.trash} />
+              </button>
+            </div>
+            {isEdit && (
+              <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+                {editFields.map((f) => (
+                  <div key={f.key} style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                    <span style={{ fontSize: 11, color: "#6b7280", flex: "0 0 200px" }}>{`${f.label}${f.required ? " *" : ""}`}</span>
+                    <input type={f.secret ? "password" : "text"} value={botDraft[f.key] ?? ""} placeholder={f.ph || ""}
+                      onChange={(e) => setBotDraft({ ...botDraft, [f.key]: e.target.value })} style={{ ...inp, flex: "0 0 260px" }} />
+                  </div>
+                ))}
+                <button type="button" style={{ ...btnStyle, background: "rgba(99,102,241,0.14)", color: "#4f46e5", border: "1px solid rgba(99,102,241,0.35)", alignSelf: "flex-start" }}
+                  disabled={busy}
+                  onClick={async () => {
+                    const missing = editFields.filter((f) => f.required && !(botDraft[f.key] || "").trim()).map((f) => f.label);
+                    if (missing.length) { setErr(t("必填字段未填：") + missing.join(", ")); return; }
+                    setErr(null);
+                    const r = await mgmt(instance, "POST", `/api/extensions/aiti-channels/bot-platform-update?instance=${encodeURIComponent(instance)}`, { project, type: editBot, options: botDraft }).catch(() => ({ ok: false, error: "request failed" }) as any);
+                    if (r.ok) { void reload(); } else setErr((r as any).error || "update failed");
+                  }}>
+                  {t("保存 Bot")}
+                </button>
+              </div>
+            )}
+          </div>
+        );
+      })}
+      {onAddBot && (
+        <button type="button" style={{ ...btnStyle, background: "rgba(99,102,241,0.14)", color: "#4f46e5", border: "1px solid rgba(99,102,241,0.35)", alignSelf: "flex-start" }}
+          onClick={() => onAddBot(project)}>
+          {t("添加 Bot")}
+        </button>
+      )}
+      {!onAddBot && <div style={{ fontSize: 11, color: "#6b7280" }}>{t("添加新 Bot：关闭此面板，从项目列表上方的入口进入向导并选平台（本项目名自动带入）")}</div>}
     </div>
   );
 }
