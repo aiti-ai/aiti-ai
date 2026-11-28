@@ -1,11 +1,11 @@
 # release.yml — GitHub Releases pipeline (manual dispatch on a v* tag ref; the
 # auto-run on tag push is suspended — publishing pipelines start deliberately only).
 #
-# Trigger: node scripts/release-tag.mjs   （守卫：package.json 必须 X.Y.Z-aiti.N，tag 固定 v<version>）
+# Trigger: node scripts/release-tag.mjs   (guard: package.json must be X.Y.Z-aiti.N, tag pinned to v<version>)
 #          → git tag v0.16.0-aiti.1 && git push origin v0.16.0-aiti.1
-# Artifacts: aiti-web-v<ver>-universal.tar.gz + aiti-web-v<ver>-universal.zip（单包双格式，
-#        内容逐字节相同；zip 给 windows/Expand-Archive，tgz 给 linux/darwin）
-#        + per-asset .sha256（release job 合并为 checksums.txt）
+# Artifacts: aiti-web-v<ver>-universal.tar.gz + aiti-web-v<ver>-universal.zip (one package,
+#        two formats, byte-identical content; zip for windows/Expand-Archive, tgz for linux/darwin)
+#        + per-asset .sha256 (merged into checksums.txt by the release job)
 # Layout: prepare (linux, platform-agnostic build: .next + 49 extension dists → npm tgz)
 #       → archive (single ubuntu runner: npm tgz + production closure → universal archive;
 #         platform differences flattened by postProcessUniversal in scripts/build-release-archive.mjs)
@@ -55,11 +55,14 @@ jobs:
             --file "@aiti-ti/ddns=$PWD/vendor/npm/aiti-ti-ddns-0.2.0.tgz"
           npm install --prefix "$BUILD" --dry-run --legacy-peer-deps --no-audit --no-fund --loglevel=error
   prepare:
-    # 平台无关构建层：.next + 扩展 dist 只构建一次（产物是纯 JS，archive job 直接复用）。
-    # 依赖策略（2026-11-13 vendor 层退役）：扩展共享依赖（@aiti-ai/ext-shared、aiti-bridge、
-    # aiti-devtools-core、justget、service-tunnels）全部从 npm registry 解析——即 "NPM Publish"
-    # 工作流发布的版本；装机 reconcile 拉到的与构建用的同源。唯一例外 @aiti-ti/ddns（npmjs 无）
-    # 仍走 vendor tgz。deps-on-registry 守卫在依赖未发布时快速失败。
+    # Platform-agnostic build layer: .next + extension dists are built exactly once
+    # (pure JS output; the archive job reuses it as-is).
+    # Dependency policy (vendor layer retired 2026-11-13): the shared extension deps
+    # (@aiti-ai/ext-shared, aiti-bridge, aiti-devtools-core, justget, service-tunnels)
+    # all resolve from the npm registry — the very versions the "NPM Publish" workflow
+    # released, so what install-time reconcile pulls matches what the build used. The
+    # sole exception, @aiti-ti/ddns (absent from npmjs), still goes through a vendored
+    # tgz. The deps-on-registry gate fails fast when a dependency was never published.
     needs: deps-on-registry
     runs-on: ubuntu-latest
     outputs:
@@ -87,9 +90,10 @@ jobs:
           cache: npm
 
       - name: Install deps (main package — all public on npmjs)
-        # --include=dev：与 build-release-archive.mjs 同源防御 —— next 需要 typescript
-        # 把 tsconfig paths 变成 webpack alias；runner 环境一旦带 NODE_ENV=production
-        # 就会静默 omit dev。npm pack 的 files 白名单不收 devDeps，无泄漏。
+        # --include=dev: same-source defense as build-release-archive.mjs — next needs
+        # typescript to turn tsconfig paths into webpack aliases; a runner environment
+        # carrying NODE_ENV=production silently omits dev deps. npm pack's files
+        # whitelist excludes devDeps, so nothing leaks.
         run: npm install --include=dev --no-audit --no-fund --loglevel=error
 
       - name: Build .next
@@ -100,8 +104,10 @@ jobs:
       - name: Build shared build root (outside extensions/ — must not enter the package)
         run: |
           set -e
-          # 脚手架全部放 /tmp：.build-root 的 package.json 含 CI 绝对路径 file: 依赖，
-          # 若落在 extensions/ 下会被打进主包、且用户机 reconcile 会把它当扩展读 deps → ENOENT
+          # All scaffolding stays in /tmp: the build root's package.json carries
+          # CI-absolute-path file: deps; under extensions/ it would be packed into the
+          # main package, and install-time reconcile would read it as an extension and
+          # trip over its deps → ENOENT
           BUILD=/tmp/aiti-build-root
           PKGS=/tmp/aiti-local-pkgs
           mkdir -p "$BUILD" "$PKGS"
@@ -116,8 +122,9 @@ jobs:
             --file "@aiti-ai/secret-mask-core=$(ls "$PKGS"/aiti-ai-secret-mask-core-*.tgz | head -1)" \
             --file "@aiti-ai/secret-vault-core=$(ls "$PKGS"/aiti-ai-secret-vault-core-*.tgz | head -1)"
           # @aiti-ai/ext-shared / aiti-bridge / aiti-devtools-core / justget / service-tunnels
-          # 走 registry 解析（NPM Publish 发布的版本；service-tunnels@0.3.76 exports 含
-          # ./i18n ./ui-shared，子路径 import 正常——旧私仓 0.3.9 的问题不再适用）
+          # resolve from the registry (versions released by NPM Publish;
+          # service-tunnels@0.3.76 exports ./i18n ./ui-shared, so subpath imports work —
+          # the old private-registry 0.3.9 problem no longer applies)
           npm install --prefix "$BUILD" --legacy-peer-deps --no-audit --no-fund --loglevel=error
           ln -s "$BUILD/node_modules" extensions/node_modules
 
@@ -131,13 +138,14 @@ jobs:
             bs=$(node -p "try{require('./$pj').scripts?.['build:server']||''}catch{}" 2>/dev/null || echo "")
             [ -n "$bc" ] && [ "$bc" != "true" ] || [ -n "$bs" ] || continue
             echo "::group::build ${ext}"
-            # 每扩展 node_modules → 共享根（/tmp 构建根）：build-client.mjs 的
-            # node_modules/vite/bin/vite.js 探测直接命中，require 解析同点命中
+            # Per-extension node_modules → shared root (/tmp build root): build-client.mjs's
+            # node_modules/vite/bin/vite.js probe hits directly, and require resolution
+            # lands at the same spot
             ln -sfn /tmp/aiti-build-root/node_modules "${ext}node_modules"
             ok=1
             if [ -n "$bc" ] && [ "$bc" != "true" ]; then (cd "$ext" && npm run build:client) || ok=0; fi
-            # server worker bundles（esbuild）：node_modules 下 Node 拒绝 strip-types，
-            # 必须预构建（aiti-ai-usage dist/ingest-worker.mjs）
+            # Server worker bundles (esbuild): Node refuses strip-types under node_modules,
+            # so prebuilding is required (aiti-ai-usage dist/ingest-worker.mjs)
             if [ -n "$bs" ] && [ $ok -eq 1 ]; then (cd "$ext" && npm run build:server) || ok=0; fi
             echo "::endgroup::"
             [ $ok -eq 1 ] || failed="$failed ${ext}"
@@ -149,8 +157,8 @@ jobs:
 
       - name: npm pack (authoritative files filter)
         run: |
-          rm -f extensions/node_modules   # 构建 symlink，勿入包（files 排除为双保险）
-          mkdir -p dist-tgz               # --pack-destination 目录必须预存在
+          rm -f extensions/node_modules   # build symlink — keep it out of the package (files exclusion as a backstop)
+          mkdir -p dist-tgz               # --pack-destination dir must pre-exist
           npm pack --pack-destination dist-tgz
 
       - uses: actions/upload-artifact@v4
@@ -159,7 +167,8 @@ jobs:
           path: dist-tgz/*.tgz
           retention-days: 1
 
-      # npm pack 硬排除 package-lock.json——闭包 npm ci 需要它，单独随 artifact 传给平台 job
+      # npm pack hard-excludes package-lock.json — the closure npm ci needs it, so it
+      # travels to the archive job as its own artifact
       - uses: actions/upload-artifact@v4
         with:
           name: package-lock
@@ -168,8 +177,9 @@ jobs:
 
   archive:
     needs: prepare
-    # universal 单包：平台差异由 postProcessUniversal 抹平（swc 删除 / sharp→wasm32 /
-    # esbuild 全平台补齐），单一 ubuntu runner 出全平台资产（macos/windows runner 退役）。
+    # One universal package: platform differences are flattened by postProcessUniversal
+    # (swc dropped / sharp→wasm32 / esbuild filled in for every platform); a single
+    # ubuntu runner produces the all-platform assets (macos/windows runners retired).
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -209,9 +219,11 @@ jobs:
             exit 0
           fi
           mkdir -p /tmp/aiti-gate && tar xzf aiti-web-v*.tar.gz -C /tmp/aiti-gate
-          # 守门：tarball 内所有 ELF 的最高 GLIBC 符号需求不得超过 2.31（Ubuntu 20.04/Debian 11 级）。
-          # 全依赖均为上游 prebuilt 时自动通过；未来引入 node-gyp 现场编译/高版本工具链构建的包
-          # 会在此 fail（否则静默打包出仅在最新发行版可跑的二进制）。
+          # Gate: the highest GLIBC symbol requirement across all ELFs in the tarball
+          # must not exceed 2.31 (Ubuntu 20.04 / Debian 11 level). Passes automatically
+          # while every dep is an upstream prebuilt; a future node-gyp on-site build or
+          # a package built with a newer toolchain fails here (otherwise binaries that
+          # only run on the newest distros would slip into the archive silently).
           BAD=0
           for f in $(find /tmp/aiti-gate -type f \( -name "*.node" -o -name "*.so" -o -name "*.so.*" \) 2>/dev/null); do
             # || true: pipefail + set -e — an ELF with NO GLIBC symbols (musl builds)
@@ -220,7 +232,7 @@ jobs:
             [ -z "$MAX" ] && continue
             NEED=$(echo "$MAX" | sed "s/GLIBC_2\.//")
             echo "$f → $MAX"
-            if (( $(echo "$NEED > 31" | bc -l) )); then echo "::error::GLIBC 需求超限: $f = $MAX"; BAD=1; fi
+            if (( $(echo "$NEED > 31" | bc -l) )); then echo "::error::GLIBC requirement exceeds the cap: $f = $MAX"; BAD=1; fi
           done
           exit $BAD
 
@@ -236,10 +248,11 @@ jobs:
     needs: archive
     runs-on: ubuntu-latest
     steps:
-      # shallow checkout — only to read releases/<tag>.md (notes body); no git history needed
+      # full history: PREV resolution needs git describe (walks the commit graph
+      # so it skips tags left behind by filter-repo rewrites / deleted releases)
       - uses: actions/checkout@v4
         with:
-          fetch-depth: 1
+          fetch-depth: 0
 
       - uses: actions/download-artifact@v4
         with:
@@ -250,7 +263,8 @@ jobs:
       - name: Merge checksums
         run: |
           cd release-assets
-          # sha256sum 上游产物带 CI 绝对路径 —— 重写为纯文件名，用户可直接 sha256sum -c checksums.txt
+          # sha256sum on the raw artifacts carries CI absolute paths — rewrite to bare
+          # file names so users can run sha256sum -c checksums.txt directly
           awk '{ n = split($2, p, "/"); print $1 "  " p[n] }' *.sha256 > checksums.txt
           rm -f *.sha256
           cat checksums.txt
@@ -264,7 +278,18 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          PREV=$(gh release list --repo "${{ github.repository }}" --limit 1 --json tagName --jq '.[0].tagName' 2>/dev/null || true)
+          # History-continuous previous tag first: git describe walks the commit graph,
+          # so it naturally skips tags stranded on rewritten-away history (filter-repo
+          # events) and deleted releases alike. The platform view (gh release list)
+          # can point at a tag that is NOT an ancestor of this one — compare would
+          # then span a distant merge-base and list thousands of commits.
+          PREV=""
+          if PREV=$(git describe --tags --abbrev=0 --exclude "${{ github.ref_name }}" HEAD 2>/dev/null); then
+            echo "PREV source: git describe (history-continuous) → $PREV"
+          else
+            PREV=$(gh release list --repo "${{ github.repository }}" --limit 1 --json tagName --jq '.[0].tagName' 2>/dev/null || true)
+            echo "PREV source: gh release list fallback → ${PREV:-none}"
+          fi
           if node scripts/assemble-release-notes.mjs \
               --tag "${{ github.ref_name }}" \
               --prev "$PREV" \
