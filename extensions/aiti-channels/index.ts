@@ -893,6 +893,7 @@ export default {
       "Bot name (= cc-connect project name)": "机器人名（= cc-connect 项目名）",
       "Bot 会话": "Bot 会话",
       "Bots": "机器人",
+      "Projects": "项目",
       "Bound": "已绑定",
       "Bridge adapters (/bridge/adapters)": "桥适配器（/bridge/adapters）",
       "Bridge connected": "桥已连接",
@@ -1454,6 +1455,108 @@ export default {
       }
 
       // POST bot-create-token: token/form platforms -> cc-connect add-platform (brand-new projects allowed, config-only)
+      // POST bot-platform-update: replace the options of one platform binding
+      // (one "bot") inside an existing project — surgical config edit (cc-connect
+      // has no platform-edit API), with backup + parse readback; restart applies.
+      if (action === "bot-platform-update" && req.method === "POST") {
+        const b = await parseBody(req);
+        const project = String(b.project || "").trim();
+        const type = String(b.type || "").trim();
+        const options = (b.options && typeof b.options === "object" ? b.options : {}) as Record<string, unknown>;
+        if (!project || !type) return json({ ok: false, error: "需要 project + type" }, 400);
+        const sch = platformSchema(type);
+        if (!sch?.fields) return json({ ok: false, error: `未知平台类型：${type}` }, 400);
+        const missing = (sch.fields).filter((f) => f.required && !String(options[f.key] ?? "").trim()).map((f) => f.label);
+        if (missing.length) return json({ ok: false, error: `必填字段未填：${missing.join(", ")}` }, 400);
+        const cfgPath = mOpts.config || manager.DEFAULTS.config;
+        let raw = "";
+        try { raw = fs.existsSync(cfgPath) ? fs.readFileSync(cfgPath, "utf8") : ""; } catch (e: any) { return json({ ok: false, error: "读 config 失败：" + e.message }, 500); }
+        // locate the project block, then the platform sub-block inside it
+        const projStart = raw.indexOf(`[[projects]]`);
+        const namePat = RegExp(`\\[\\[projects\\]\\]\\n\\s+name = ${JSON.stringify(project).replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`);
+        const nm = raw.match(/\[\[projects\]\]\n\s+name = ("(?:[^"\\]|\\.)*")/g);
+        let projAt = -1;
+        for (const m2 of raw.matchAll(/\[\[projects\]\]\n\s+name = ("(?:[^"\\]|\\.)*")/g)) {
+          try { if (JSON.parse(m2[1]) === project) { projAt = m2.index; break; } } catch { /* keep scanning */ }
+        }
+        if (projAt < 0) return json({ ok: false, error: `项目不存在：${project}` }, 404);
+        const nextProj = raw.indexOf("\n[[projects]]", projAt + 1);
+        const projEnd = nextProj < 0 ? raw.length : nextProj + 1;
+        const seg = raw.slice(projAt, projEnd);
+        const platRe = /\[\[projects\.platforms\]\]\n(\s+type = ("(?:[^"\\]|\\.)*"))[\s\S]*?(?=\n\s*\[\[projects\.platforms\]\]|\n\s*\[\[projects\.agent\]\]|\n\[\[projects\]\]|$)/g;
+        let platAt = -1, platLen = 0;
+        for (const m3 of seg.matchAll(platRe)) {
+          try { if (JSON.parse(m3[2]) === type) { platAt = projAt + m3.index; platLen = m3[0].length; break; } } catch { /* keep scanning */ }
+        }
+        if (platAt < 0) return json({ ok: false, error: `项目 ${project} 未绑定平台 ${type}` }, 404);
+        const esc2 = (v: string) => JSON.stringify(v);
+        const optLines = Object.entries(options)
+          .filter(([, v]) => v !== undefined && v !== null && String(v) !== "")
+          .map(([k, v]) => `      ${k} = ${esc2(String(v))}`);
+        const newPlat = [
+          "  [[projects.platforms]]",
+          `    type = ${esc2(type)}`,
+          "    [projects.platforms.options]",
+          ...optLines,
+        ].join("\n");
+        const updated = raw.slice(0, platAt) + newPlat + raw.slice(platAt + platLen);
+        fs.copyFileSync(cfgPath, cfgPath + ".bak-" + Date.now());
+        fs.writeFileSync(cfgPath, updated, "utf8");
+        try {
+          const check = readConfigFile(cfgPath);
+          const proj2 = check?.projects?.find((x: any) => x.name === project);
+          const plat2 = proj2?.platforms?.find((x: any) => x.type === type);
+          if (!plat2) throw new Error("回读校验失败");
+        } catch (e: any) {
+          const bak = fs.readdirSync(path.dirname(cfgPath)).filter((f) => f.startsWith(path.basename(cfgPath) + ".bak-")).sort().pop();
+          if (bak) fs.copyFileSync(path.join(path.dirname(cfgPath), bak), cfgPath);
+          return json({ ok: false, error: "写入校验失败已回滚：" + e.message }, 500);
+        }
+        return json({ ok: true, restart_required: true, note: "Bot 已更新；重启实例后生效" });
+      }
+
+      // POST bot-platform-remove: surgically remove one platform binding from an
+      // existing project (keeps the project itself).
+      if (action === "bot-platform-remove" && req.method === "POST") {
+        const b = await parseBody(req);
+        const project = String(b.project || "").trim();
+        const type = String(b.type || "").trim();
+        if (!project || !type) return json({ ok: false, error: "需要 project + type" }, 400);
+        const cfgPath = mOpts.config || manager.DEFAULTS.config;
+        let raw = "";
+        try { raw = fs.existsSync(cfgPath) ? fs.readFileSync(cfgPath, "utf8") : ""; } catch (e: any) { return json({ ok: false, error: "读 config 失败：" + e.message }, 500); }
+        let projAt = -1;
+        for (const m2 of raw.matchAll(/\[\[projects\]\]\n\s+name = ("(?:[^"\\]|\\.)*")/g)) {
+          try { if (JSON.parse(m2[1]) === project) { projAt = m2.index; break; } } catch { /* keep scanning */ }
+        }
+        if (projAt < 0) return json({ ok: false, error: `项目不存在：${project}` }, 404);
+        const nextProj = raw.indexOf("\n[[projects]]", projAt + 1);
+        const projEnd = nextProj < 0 ? raw.length : nextProj + 1;
+        const seg = raw.slice(projAt, projEnd);
+        const platRe = /\n\s*\[\[projects\.platforms\]\]\n[\s\S]*?(?=\n\s*\[\[projects\.platforms\]\]|\n\s*\[\[projects\.agent\]\]|\n\[\[projects\]\]|$)/g;
+        let platAt = -1, platLen = 0;
+        for (const m3 of seg.matchAll(platRe)) {
+          try {
+            const tm = m3[0].match(/type = ("(?:[^"\\]|\\.)*")/);
+            if (tm && JSON.parse(tm[1]) === type) { platAt = projAt + m3.index; platLen = m3[0].length; break; }
+          } catch { /* keep scanning */ }
+        }
+        if (platAt < 0) return json({ ok: false, error: `项目 ${project} 未绑定平台 ${type}` }, 404);
+        const updated = raw.slice(0, platAt) + raw.slice(platAt + platLen);
+        fs.copyFileSync(cfgPath, cfgPath + ".bak-" + Date.now());
+        fs.writeFileSync(cfgPath, updated, "utf8");
+        try {
+          const check = readConfigFile(cfgPath);
+          const proj2 = check?.projects?.find((x: any) => x.name === project);
+          if (!proj2 || proj2.platforms?.some((x: any) => x.type === type)) throw new Error("回读校验失败");
+        } catch (e: any) {
+          const bak = fs.readdirSync(path.dirname(cfgPath)).filter((f) => f.startsWith(path.basename(cfgPath) + ".bak-")).sort().pop();
+          if (bak) fs.copyFileSync(path.join(path.dirname(cfgPath), bak), cfgPath);
+          return json({ ok: false, error: "写入校验失败已回滚：" + e.message }, 500);
+        }
+        return json({ ok: true, restart_required: true, note: "Bot 已移除；重启实例后生效" });
+      }
+
       // POST bot-preview-toml: build the exact [[projects]] block the create
       // would append — no write. The wizard shows it editable and may send the
       // edited text back through bot-create-token's toml override.
@@ -1499,6 +1602,29 @@ export default {
         const piwebCreate = agentType === "piweb";
         const cliModelSet = agentType !== "piweb" && typeof b.model === "string" && b.model.trim();
         const piModelSet = agentType === "pi" && typeof b.model === "string" && b.model.trim();
+        // EXISTING project + platform = "add a bot to this project": cc-connect's
+        // AddPlatformToProject appends just the platform block (agent untouched
+        // for known projects) — safe for piweb too, unlike brand-new projects.
+        // (checked in config.AddPlatformToProject: existing branch appends only)
+        const projectExists = (() => {
+          const cfgPath = mOpts.config || manager.DEFAULTS.config;
+          try { return fs.existsSync(cfgPath) && fs.readFileSync(cfgPath, "utf8").includes(`name = ${JSON.stringify(project)}`); } catch { return false; }
+        })();
+        if (pureProject && projectExists) return json({ ok: false, error: `项目已存在：${project}` }, 409);
+        if (!pureProject && projectExists && !cliModelSet && !piModelSet) {
+          // add a bot (platform) to the existing project through cc-connect's own
+          // API — the surgical append below is only for NEW projects
+          if (!platformSchema(type)?.fields) return json({ ok: false, error: `未知平台类型：${type}` }, 400);
+          const opts = (b.options && typeof b.options === "object" ? b.options : {}) as Record<string, unknown>;
+          const missing = (platformSchema(type)?.fields || []).filter((f) => f.required && !String(opts[f.key] ?? "").trim()).map((f) => f.label);
+          if (missing.length) return json({ ok: false, error: `必填字段未填：${missing.join(", ")}` }, 400);
+          const r = await mgmtApi(mOpts, "POST", `projects/${encodeURIComponent(project)}/add-platform`, {
+            type, options: opts,
+          }, 30000);
+          if (r.status === 0) return json({ ok: false, error: r.error }, 502);
+          const rr = !!(r.data?.restart_required ?? r.data?.data?.restart_required);
+          return json({ ok: r.status >= 200 && r.status < 300, status: r.status, data: r.data, restart_required: true, via: "add-platform", note: "Bot 已加入项目；重启实例后生效" });
+        }
         if (pureProject || piwebCreate || cliModelSet || piModelSet) {
           // pure project / piweb / explicit-model creates all go through the
           // surgical config append: add-platform cannot express agent options
