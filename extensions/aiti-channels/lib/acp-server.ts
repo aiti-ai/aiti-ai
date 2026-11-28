@@ -338,12 +338,32 @@ const RT_KEY = "__aitiChannelsAcpServers";
 
 /** One live listener: the endpoint it serves plus its net.Server. */
 type ListenerHandle = { ep: AcpEndpoint; server: net.Server };
-type ServerState = { servers: Map<string, ListenerHandle[]> };
+type ServerState = { servers: Map<string, ListenerHandle[]>; __migrated?: boolean };
 
 function servers(): ServerState {
   const g = globalThis as Record<string, unknown>;
   if (!g[RT_KEY]) g[RT_KEY] = { servers: new Map<string, ListenerHandle[]>() };
-  return g[RT_KEY] as ServerState;
+  const st = g[RT_KEY] as ServerState & { servers: Map<string, unknown> };
+  // One-time migration of pre-TCP-batch shapes: the old code stored a bare
+  // net.Server per instance. Adopting it as a proper legacy handle keeps the
+  // live listener serving across hot reloads — dropping it would strand the
+  // endpoint (probe sees "alive elsewhere" while nobody new can bind).
+  if (!st.__migrated) {
+    st.__migrated = true;
+    for (const [k, v] of Array.from(st.servers.entries())) {
+      if (Array.isArray(v)) continue;
+      const legacy = v as { listening?: boolean } | null;
+      if (legacy && typeof legacy.listening === "boolean") {
+        const listening = !!legacy.listening;
+        st.servers.set(k, listening
+          ? [{ ep: { transport: IS_WIN ? "pipe" : "unix", socket: acpSocketPath(k) }, server: v as net.Server }]
+          : []);
+      } else {
+        st.servers.delete(k);
+      }
+    }
+  }
+  return st as ServerState;
 }
 
 /** Legacy (pipe/unix) listener: same liveness semantics as before — a live

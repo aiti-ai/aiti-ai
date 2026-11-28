@@ -17,7 +17,9 @@
  *   ping every 25s (protocol keepalive)
  *
  * Lifecycle: relay is created on first SSE chat client (or explicit send) and
- * torn down after the last client leaves (grace 5s) — no idle background
+ * torn down after the last client leaves (grace 5s after the server notices;
+ * abrupt disconnects are detected by the 20s heartbeat, worst case ~25s) —
+ * no idle background
  * connections. Reconnect uses exponential-ish backoff capped at 5s while
  * clients remain. Event-driven throughout; no polling.
  */

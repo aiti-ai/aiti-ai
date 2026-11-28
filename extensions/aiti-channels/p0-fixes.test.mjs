@@ -24,8 +24,10 @@ test("deriveAdminUrl: explicit adminOrigin wins over derivation", () => {
 
 test("deriveAdminUrl: same-port subdomain swap carries scheme+port+token", () => {
   const cfg = { management: { token: "abc" } };
-  assert.equal(deriveAdminUrl(cfg, "https://pi.example.com:57442"), "https://pi.example.com:57442/?token=abc");
-  assert.equal(deriveAdminUrl({ management: { token: "" } }, "http://pi.example.com"), "http://pi.example.com/");
+  // neutral doc domain (portal.example.com → cc.portal.example.com) — keep the
+  // input/expected pair self-consistent, independent of any real deployment host
+  assert.equal(deriveAdminUrl(cfg, "https://portal.example.com:57442"), "https://cc.portal.example.com:57442/?token=abc");
+  assert.equal(deriveAdminUrl({ management: { token: "" } }, "http://portal.example.com"), "http://cc.portal.example.com/");
 });
 
 test("deriveAdminUrl: loopback/IP/IPv6/garbage → empty (no fabricated domain)", () => {

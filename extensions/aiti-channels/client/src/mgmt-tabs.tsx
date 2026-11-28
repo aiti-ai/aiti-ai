@@ -250,17 +250,24 @@ export function TabSkills({ instance }: { instance: string }) {
   const ql = q.trim().toLowerCase();
   const installedCount = store.installed.reduce((n, p) => n + (p.skills?.length || 0), 0);
   const presets = store.presets.filter((p) => !ql || p.name.toLowerCase().includes(ql) || (p.display_name || "").toLowerCase().includes(ql) || (p.tags || []).some((x) => x.toLowerCase().includes(ql)));
+  // the query filters the installed cloud too (skill name / display_name / project)
+  const installed = store.installed
+    .map((p) => ({
+      ...p,
+      skills: (p.skills || []).filter((sk) => !ql || sk.name.toLowerCase().includes(ql) || (sk.display_name || "").toLowerCase().includes(ql) || p.project.toLowerCase().includes(ql)),
+    }))
+    .filter((p) => !ql || p.project.toLowerCase().includes(ql) || p.skills.length > 0);
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
       <div style={{ ...cardStyle, display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
         <span style={{ fontSize: 13, fontWeight: 700 }}>{t("Skills")}</span>
         <span style={chip("rgba(99,102,241,0.12)", "#6366f1")}>{`${t("installed")} ${installedCount}`}</span>
         <span style={chip("rgba(127,127,127,0.12)", "#6b7280")}>{`${t("presets")} ${store.presets.length}`}</span>
-        <input placeholder={t("Search presets…")} value={q} onChange={(e) => setQ(e.target.value)} style={{ ...inp, flex: "0 0 200px", marginLeft: "auto" }} />
+        <input placeholder={t("Search skills & presets…")} value={q} onChange={(e) => setQ(e.target.value)} style={{ ...inp, flex: "0 0 200px", marginLeft: "auto" }} />
         <button style={btnStyle} onClick={() => void tab.reload()}>{t("Refresh")}</button>
       </div>
       {/* installed matrix */}
-      {store.installed.map((p) => (
+      {installed.map((p) => (
         <div key={p.project} style={{ ...cardStyle, display: "flex", flexDirection: "column", gap: 6 }}>
           <div style={{ fontSize: 12.5, fontWeight: 700 }}>{`${p.project} · ${p.agent_type}`}</div>
           <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
