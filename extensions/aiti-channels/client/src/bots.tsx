@@ -189,6 +189,26 @@ function BotWizard({ instance, prefill, onDone, onClose }: { instance: string; p
   const [err, setErr] = useState<string | null>(null);
   const [apply, setApply] = useState<{ kind: "reload" | "restart"; done: boolean } | null>(null);
   const [verify, setVerify] = useState<{ state: "" | "ok" | "warn" | "error"; detail: string } | null>(null);
+  // workspace selector (new-session style): aiti-folder's directory picker.
+  // aiti-folder is a lazy extension — its client service registers only after
+  // its own UI first loads, so the button is ALWAYS shown and the click
+  // ensures materialization first (F6 pattern); if the service is still absent
+  // (extension not deployed/disabled) the manual path input remains the way.
+  const pickWorkDir = async () => {
+    const get = () => extSvc<{ directory?: (p?: { initialPath?: string }) => Promise<string | null> }>("aiti-folder.pick");
+    let svc = get();
+    if (!svc || typeof svc.directory !== "function") {
+      const mat = ensureMaterialized("aiti-folder");
+      if (!mat) return;
+      await mat;
+      svc = get();
+      if (!svc || typeof svc.directory !== "function") return;
+    }
+    try {
+      const picked = await svc.directory({ initialPath: base.workDir || undefined });
+      if (picked) setBase((b) => ({ ...b, workDir: picked }));
+    } catch { /* cancelled */ }
+  };
   // scan path: onDone fires after setup/save → the instance needs a restart to connect
   const { wiz, setup, stop: stopWiz, reset: resetWiz } = useScanWizard(instance, () => { onDone(); setApply({ kind: "restart", done: false }); setStep(4); });
   const sch = platform ? platformSchema(platform) : null;
@@ -271,6 +291,11 @@ function BotWizard({ instance, prefill, onDone, onClose }: { instance: string; p
             <select value={base.agentType} onChange={(e) => setBase({ ...base, agentType: e.target.value })} style={{ ...inp, flex: "0 0 170px", cursor: "pointer" }}>
               {WIZ_AGENTS.map((a) => <option key={a} value={a}>{a}</option>)}
             </select>
+          </div>
+          <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
+            <button style={{ ...btnStyle, background: "rgba(99,102,241,0.14)", color: "#4f46e5", border: "1px solid rgba(99,102,241,0.35)" }}
+              onClick={() => void pickWorkDir()}>{t("选择工作目录…")}</button>
+            <span style={{ fontSize: 11, color: "#6b7280" }}>{t("或直接输入路径")}</span>
           </div>
           <div style={{ fontSize: 11, color: "#6b7280" }}>{t("机器人名 = cc-connect 项目名（1:1）。work_dir 留空 = 当前工作区。")}</div>
           <div style={{ display: "flex", gap: 8 }}>
