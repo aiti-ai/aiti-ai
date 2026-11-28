@@ -374,9 +374,14 @@ for (const { dir, pkgDir, pjPath, p } of pkgs) {
   // **contentHash 不可用（旧包无字段/包不存在）视为变更** → auto bump（版本被占时）→
   // 发布带 contentHash 的新版本，全量包一次收敛进新体系。--force 覆盖强发。
   const curHash = contentHash(pkgDir);
+  // Per-version contentHash (NOT the latest-tag version's): the staged-channels
+  // release publishes official under the `next` dist-tag and latest only moves at
+  // promote time (promote-release.yml), so any latest-based lookup would re-detect
+  // already-shipped versions as "changed" and bump them forever. aliyun keeps its
+  // lazy-proxy latestHash special case (below).
   let publishedHash = null;
   try {
-    publishedHash = execSync(`npm view ${JSON.stringify(fullName)} contentHash --json --registry ${REGISTRY}`, {
+    publishedHash = execSync(`npm view ${JSON.stringify(`${fullName}@${version}`)} contentHash --json --registry ${REGISTRY}`, {
       encoding: "utf8", timeout: 30_000, env: { ...process.env, ...NPM_ENV_EXTRA },
     }).trim().replace(/^"/, "").replace(/"$/, "");
   } catch { publishedHash = null; }
@@ -459,7 +464,7 @@ for (const { dir, pkgDir, pjPath, p } of pkgs) {
     }
   }
   const tag = info && info.latest && !semLt(info.latest, version)
-    ? `（注意：源上 latest ${info.latest} 不低于本地，发布不会回退 latest）` : "";
+    ? `（注意：源上 latest ${info.latest} 不低于本地——official 发布占用 next tag，latest 由 promote 流程移动）` : "";
   console.log(`\n==> ${fullName}@${version} ${DRY ? "[dry-run]" : ""} ${tag}`);
   if (DRY) { published++; report.push(`D  ${dir}@${version}: 将发布 ${fullName}`); continue; }
 
@@ -506,8 +511,11 @@ for (const { dir, pkgDir, pjPath, p } of pkgs) {
         break;
       }
     }
+    // Staged channels: official publishes under `next` — latest moves only at
+    // promote time (promote-release.yml). staging/aliyun keep the implicit default tag.
     const provenance = TARGET === "official" ? " --provenance" : "";
-    execSync(`npm publish --registry ${REGISTRY} --access public${provenance}`, {
+    const publishTag = TARGET === "official" ? " --tag next" : "";
+    execSync(`npm publish --registry ${REGISTRY} --access public${provenance}${publishTag}`, {
       cwd: pkgDir, stdio: "inherit", env: { ...process.env, ...NPM_ENV_EXTRA },
     });
     published++;
