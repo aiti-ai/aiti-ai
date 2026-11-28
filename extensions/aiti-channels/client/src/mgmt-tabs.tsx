@@ -433,6 +433,18 @@ export function ProjectDetailPanel({ instance, project, onClose, onAddBot }: { i
     if (r.ok) { setMsg(okMsg || "OK"); void reload(); } else setErr(r.error || `${path}: HTTP ${r.status}`);
     return r.ok;
   };
+  // botCall: POST one of the aiti-channels-native endpoints (bot-platform-*) —
+  // these are NOT cc-connect mgmt paths, so they must bypass the mgmt proxy.
+  const botCall = async (action: string, body?: any) => {
+    setBusy(true); setErr(null); setMsg(null);
+    try {
+      const r = await fetch(API(`/api/extensions/aiti-channels/${action}?instance=${encodeURIComponent(instance)}`), { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body || {}) });
+      const d = await r.json();
+      if (!d.ok) setErr(d.error || `${action} failed`);
+      else setMsg(d.note || d.data?.message || "OK");
+      return d;
+    } catch (e: any) { setErr(e.message); return { ok: false }; }
+  };
   const dirty = Object.keys(draft).length > 0 || Object.keys(draftAllow).length > 0;
 
   const saveSettings = async () => {
@@ -536,7 +548,7 @@ export function ProjectDetailPanel({ instance, project, onClose, onAddBot }: { i
       {tab === "bots" && (
         <ProjectBotsTab instance={instance} project={project} detail={detail} busy={busy}
           editBot={editBot} setEditBot={setEditBot} botDraft={botDraft} setBotDraft={setBotDraft}
-          setErr={setErr} setMsg={setMsg}
+          setErr={setErr} setMsg={setMsg} botCall={botCall}
           call={call} reload={reload} onAddBot={onAddBot} />)}
       {tab === "settings" && (
         <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
@@ -647,7 +659,7 @@ export function ProjectDetailPanel({ instance, project, onClose, onAddBot }: { i
 // ================= ProjectBotsTab (bots tab content — extracted so the JSX
 // nesting stays simple; esbuild's parser chokes on the deeply nested inline
 // map + as-cast combination this used to inline) =================
-export function ProjectBotsTab({ instance, project, detail, busy, editBot, setEditBot, botDraft, setBotDraft, setErr, setMsg, call, reload, onAddBot }: {
+export function ProjectBotsTab({ instance, project, detail, busy, editBot, setEditBot, botDraft, setBotDraft, setErr, setMsg, botCall, reload, onAddBot }: {
   instance: string;
   project: string;
   detail: Record<string, any> | null;
@@ -658,7 +670,7 @@ export function ProjectBotsTab({ instance, project, detail, busy, editBot, setEd
   setBotDraft: (v: Record<string, string>) => void;
   setErr: (v: string | null) => void;
   setMsg: (v: string | null) => void;
-  call: (path: string, method: string, body?: unknown, okMsg?: string) => Promise<boolean>;
+  botCall: (action: string, body?: any) => Promise<any>;
   reload: () => Promise<void>;
   onAddBot?: (project: string) => void;
 }) {
@@ -682,13 +694,18 @@ export function ProjectBotsTab({ instance, project, detail, busy, editBot, setEd
               <span style={chip(p.connected && !p.degraded ? "rgba(34,197,94,0.15)" : "rgba(239,68,68,0.12)", p.connected && !p.degraded ? "#16a34a" : "#dc2626")}>
                 {`${p.type} ${p.connected && !p.degraded ? "✓" : "✗"}`}
               </span>
-              <span style={{ fontSize: 12, color: "#6b7280" }}>{`${(cfgP?.options ? Object.keys(cfgP.options).length : 0)} 项配置`}</span>
+              <span style={{ fontSize: 11, color: "#6b7280" }}>{cfgP?.allow_from ? `${t("白名单")}: ${cfgP.allow_from}` : t("白名单：不限")}</span>
               <button type="button" style={{ ...btnStyle, marginLeft: "auto", fontSize: 11 }}
-                onClick={() => { if (editing) { setEditBot(null); return; } setEditBot(p.type); setBotDraft({ ...(cfgP?.options || {}) }); }}>
-                {editing && editBot === p.type ? t("收起") : t("编辑")}
+                onClick={() => { if (editing) { setEditBot(null); return; } setEditBot(p.type); setBotDraft({});
+                    void (async () => {
+                      const r = await botCall("bot-platform-get", { project, type: p.type });
+                      const opts = r && r.ok ? (r.options || {}) : {};
+                      setBotDraft(Object.fromEntries(Object.entries(opts).map(([k, v]) => [k, String(v ?? "")])));
+                    })(); }}>
+                {editing && editBot === p.type ? t("收起") : t("Edit")}
               </button>
               <button type="button" style={{ ...btnStyle, color: "#dc2626", borderColor: "rgba(239,68,68,0.4)", fontSize: 11 }}
-                onClick={() => { if (window.confirm(`${t("移除 Bot")} ${p.type}？`)) void call(`/api/extensions/aiti-channels/bot-platform-remove?instance=${encodeURIComponent(instance)}`, "POST", { project, type: p.type }, t("Bot 已移除")); }}>
+                onClick={() => { if (window.confirm(`${t("移除 Bot")} ${p.type}？`)) void (async () => { const r = await fetch(API(`/api/extensions/aiti-channels/bot-platform-remove?instance=${encodeURIComponent(instance)}`), { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ project, type: p.type }) }).then((x) => x.json()).catch(() => null); if (r && r.ok) { void reload(); } else setErr((r && r.error) || "remove failed"); })(); }}>
                 <Ic size={12} paths={ICON.trash} />
               </button>
             </div>
@@ -707,8 +724,8 @@ export function ProjectBotsTab({ instance, project, detail, busy, editBot, setEd
                     const missing = editFields.filter((f) => f.required && !(botDraft[f.key] || "").trim()).map((f) => f.label);
                     if (missing.length) { setErr(t("必填字段未填：") + missing.join(", ")); return; }
                     setErr(null);
-                    const r = await mgmt(instance, "POST", `/api/extensions/aiti-channels/bot-platform-update?instance=${encodeURIComponent(instance)}`, { project, type: editBot, options: botDraft }).catch(() => ({ ok: false, error: "request failed" }) as any);
-                    if (r.ok) { void reload(); } else setErr((r as any).error || "update failed");
+                    const r = await fetch(API(`/api/extensions/aiti-channels/bot-platform-update?instance=${encodeURIComponent(instance)}`), { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ project, type: editBot, options: botDraft }) }).then((x) => x.json()).catch(() => null);
+                    if (r && r.ok) { void reload(); } else setErr((r && r.error) || "update failed");
                   }}>
                   {t("保存 Bot")}
                 </button>
