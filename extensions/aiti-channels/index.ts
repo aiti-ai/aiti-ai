@@ -496,6 +496,10 @@ export default {
         "移动端远程控制": "Mobile remote control",
         "选择工作目录…": "Pick workspace directory…",
         "或直接输入路径": "or type a path directly",
+        "Model": "Model",
+        "跟随 pi-web 默认": "Follow the pi-web default",
+        "Thinking": "Thinking",
+        "默认": "Default",
         "Search skills & presets…": "Search skills & presets…",
         "停止失败：": "Stop failed: ",
         "外部进程（手工 systemd unit / nohup），面板不管理其生命周期": "External process (manual systemd unit / nohup) — the panel does not manage its lifecycle",
@@ -779,6 +783,10 @@ export default {
       "对话": "对话",
       "自动化": "自动化",
       "cc-connect 运行日志": "cc-connect 运行日志",
+      "Model": "模型",
+      "跟随 pi-web 默认": "跟随 pi-web 默认",
+      "Thinking": "思考级别",
+      "默认": "默认",
       "选择工作目录…": "选择工作目录…",
       "或直接输入路径": "或直接输入路径",
       "Search skills & presets…": "搜索技能与预设…",
@@ -1145,6 +1153,10 @@ export default {
       // keep acp-server path/registry resolution on the same dataDir even when
       // hot reload splits the manager module into per-importer copies
       acp.setDataDir(cacheRoot);
+      // wizard model prefs: state layer (user intent — not wiped by cache clears)
+      const stateRoot = (ctx as Record<string, unknown> & { stateDir?: string }).stateDir as string
+        || path.join(path.dirname(cacheRoot), "state");
+      acp.setPrefsPath(path.join(stateRoot, "acp-session-prefs.json"));
       // P3：ACP server 随 pi-web 常驻（每实例一个 Unix socket；cc-connect 连接器连这里）。
       // globalThis 单例——reload 复用已有 server，socket 不中断。
       void acp.ensureAll(m.listInstances().map((i: any) => i.id));
@@ -1539,6 +1551,34 @@ export default {
           return json({ ok: true, file: `journal:${rt.unit}`, lines, exists: lines.length > 0 });
         }
         return json({ ok: true, ...m.logTail(mOpts, n) });
+      }
+
+      // per-cwd session model preference (wizard model picker defaults)
+      if (action === "model-pref-get") {
+        const cwd = String(ctx.searchParams?.get("cwd") || "");
+        return json({ ok: true, cwd, pref: acp.readSessionModelPref(cwd) });
+      }
+      if (action === "model-pref-set" && req.method === "POST") {
+        const b = await parseBody(req);
+        const cwd = String(b.cwd || "").trim();
+        const provider = String(b.provider || "").trim();
+        const modelId = String(b.modelId || "").trim();
+        const thinkingLevel = String(b.thinkingLevel || "").trim();
+        if (!cwd) return json({ ok: false, error: "需要 cwd" }, 400);
+        if (!provider || !modelId) return json({ ok: false, error: "需要 provider + modelId（清除偏好请用 model-pref-clear）" }, 400);
+        try {
+          acp.writeSessionModelPref({ cwd, provider, modelId, thinkingLevel: thinkingLevel || undefined });
+          return json({ ok: true, cwd, pref: { provider, modelId, thinkingLevel: thinkingLevel || undefined } });
+        } catch (e: any) { return json({ ok: false, error: e.message }, 500); }
+      }
+      if (action === "model-pref-clear" && req.method === "POST") {
+        const b = await parseBody(req);
+        const cwd = String(b.cwd || "").trim();
+        if (!cwd) return json({ ok: false, error: "需要 cwd" }, 400);
+        try {
+          acp.clearSessionModelPref(cwd);
+          return json({ ok: true, cwd });
+        } catch (e: any) { return json({ ok: false, error: e.message }, 500); }
       }
 
       // admin origin override for the embedded original admin (F4): explicit

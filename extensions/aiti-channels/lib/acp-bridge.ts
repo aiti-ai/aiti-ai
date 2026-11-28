@@ -352,11 +352,26 @@ export function getRuntime(acpSessionId: string): RuntimeSession | undefined {
 }
 
 /** session/new：新建 pi-web 会话（cwd 必须存在） */
-export async function createSession(cwd: string): Promise<RuntimeSession> {
+export async function createSession(
+  cwd: string,
+  sessionOpts?: { initialModel?: { provider: string; modelId: string }; thinkingLevel?: string },
+): Promise<RuntimeSession> {
   if (!cwd || !fs.existsSync(cwd)) throw new Error(`cwd 不存在：${cwd}`);
   const f = factory();
   const tempKey = `__acp__${randomUUID()}`;
-  const { session: wrapper } = await f.start(tempKey, "", cwd, {});
+  // per-cwd model preference (wizard model picker defaults) → startRpcSession
+  // options; allowInitialModelFallback so a retired model never blocks creation
+  const startOpts: { initialModel?: { provider: string; modelId: string }; thinkingLevel?: string; allowInitialModelFallback?: boolean } = {};
+  const model = sessionOpts?.initialModel;
+  if (model) {
+    startOpts.initialModel = model;
+    startOpts.allowInitialModelFallback = true;
+  }
+  if (sessionOpts?.thinkingLevel) startOpts.thinkingLevel = sessionOpts.thinkingLevel;
+  if (Object.keys(startOpts).length) {
+    console.log(`[aiti-channels][acp] session model options applied (cwd=${cwd.slice(0, 40)}): ${JSON.stringify(startOpts)}`);
+  }
+  const { session: wrapper } = await f.start(tempKey, "", cwd, startOpts);
   const sessionFile = wrapper?.inner?.sessionManager?.getSessionFile?.() ?? "";
   const info: BridgedSessionInfo = {
     acpSessionId: randomUUID(),
