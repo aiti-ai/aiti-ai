@@ -311,6 +311,9 @@ jobs:
           else
             ARGS+=(--generate-notes)
           fi
+          # Staged channels: a release never claims latest at creation/edit time —
+          # promote-release.yml flips it after the release is verified (gh release edit --latest).
+          ARGS+=(--latest=false)
           # idempotent re-runs: edit the existing release instead of failing
           if gh release view "${{ github.ref_name }}" >/dev/null 2>&1; then
             gh release edit "${{ github.ref_name }}" "${ARGS[@]}"
