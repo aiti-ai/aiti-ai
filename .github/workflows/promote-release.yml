@@ -45,6 +45,7 @@ on:
 
 permissions:
   contents: write # gh release edit --latest / tag sync push
+  packages: write # GHCR latest retag (buildx imagetools create push)
 
 env:
   IMAGE: aitiai/pi-web
