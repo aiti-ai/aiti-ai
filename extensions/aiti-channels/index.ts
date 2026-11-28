@@ -73,6 +73,45 @@ function parseBody(req: Request): Promise<Record<string, any>> {
   return req.json().catch(() => ({}));
 }
 
+/**
+ * Strict line-level structural check for config.toml (the bundled reader in
+ * lib/config.ts is a permissive extractor, so a mangled file can still "parse"
+ * there). Rejects the damage class the surgical editors can introduce: two
+ * TOML statements glued on one line, a section marker that is not at line
+ * start, unbalanced quotes, and a dangling trailing key without a value.
+ * Returns null when the text looks well-formed, else an error string.
+ */
+function validateTomlStructure(text: string): string | null {
+  const lines = text.split(/\r?\n/);
+  let inMultiline = false;
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    const trimmed = line.trim();
+    if (inMultiline) { if (trimmed.endsWith('"""')) inMultiline = false; continue; }
+    if (!trimmed || trimmed.startsWith("#")) continue;
+    // a section marker must be the whole statement at line start
+    const sect = trimmed.match(/^\[\[?[^\]]+\]\]?$/);
+    if (sect) continue;
+    if (trimmed.includes("[[") || trimmed.includes("]]")) {
+      return `line ${i + 1}: section marker not at line start (glued statements): ${trimmed.slice(0, 80)}`;
+    }
+    // key = value
+    if (!/^[A-Za-z0-9_.\-"]+\s*=/.test(trimmed)) {
+      return `line ${i + 1}: not a key = value statement: ${trimmed.slice(0, 80)}`;
+    }
+    // quote balance (only counts unescaped quotes outside the key part)
+    const eq = trimmed.indexOf("=");
+    const val = trimmed.slice(eq + 1);
+    if (val.includes('"""')) { if (!/"""[\s\S]*"""$/.test(val)) inMultiline = !val.split('"""').length || val.split('"""').length % 2 === 0; continue; }
+    let q = 0;
+    for (let k = 0; k < val.length; k++) {
+      if (val[k] === '"' && val[k - 1] !== "\\") q++;
+    }
+    if (q % 2 !== 0) return `line ${i + 1}: unbalanced quotes: ${trimmed.slice(0, 80)}`;
+  }
+  return null;
+}
+
 /** Build the [[projects]] TOML block the surgical create appends. Pure —
  *  shared by bot-create-token and the bot-preview-toml preview endpoint. */
 function buildCreateBlock(b: Record<string, any>, instId: string): string {
@@ -1455,6 +1494,23 @@ export default {
       }
 
       // POST bot-create-token: token/form platforms -> cc-connect add-platform (brand-new projects allowed, config-only)
+      // POST bot-platform-get: full options of one platform binding (for the
+      // edit form prefill — the mgmt detail endpoint only returns allow_from)
+      if (action === "bot-platform-get" && req.method === "POST") {
+        const b = await parseBody(req);
+        const project = String(b.project || "").trim();
+        const type = String(b.type || "").trim();
+        if (!project || !type) return json({ ok: false, error: "需要 project + type" }, 400);
+        const cfgPath = mOpts.config || manager.DEFAULTS.config;
+        if (!fs.existsSync(cfgPath)) return json({ ok: false, error: "config.toml 不存在" }, 404);
+        const cfg = readConfigFile(cfgPath);
+        const proj = (cfg?.projects || []).find((x: any) => x.name === project);
+        if (!proj) return json({ ok: false, error: `项目不存在：${project}` }, 404);
+        const plat = (proj.platforms || []).find((x: any) => x.type === type);
+        if (!plat) return json({ ok: false, error: `项目未绑定平台 ${type}` }, 404);
+        return json({ ok: true, options: plat.options || {}, connected: false });
+      }
+
       // POST bot-platform-update: replace the options of one platform binding
       // (one "bot") inside an existing project — surgical config edit (cc-connect
       // has no platform-edit API), with backup + parse readback; restart applies.
@@ -1499,14 +1555,25 @@ export default {
           "    [projects.platforms.options]",
           ...optLines,
         ].join("\n");
-        const updated = raw.slice(0, platAt) + newPlat + raw.slice(platAt + platLen);
+        // the platform slice may or may not carry its trailing newline depending
+        // on where the project block was cut — always leave ONE separator
+        const updated = (raw.slice(0, platAt) + newPlat + "\n" + raw.slice(platAt + platLen).replace(/^\n+/, "")).replace(/\n{3,}/g, "\n\n");
+        // pre-write gates: strict structure + semantic readback of the ORIGINAL
+        // counts (a surgical platform edit must not change project/platform totals)
+        const structErr = validateTomlStructure(updated);
+        if (structErr) return json({ ok: false, error: "生成内容结构非法，已拒绝写入：" + structErr }, 400);
+        const before = readConfigFile(cfgPath);
         fs.copyFileSync(cfgPath, cfgPath + ".bak-" + Date.now());
         fs.writeFileSync(cfgPath, updated, "utf8");
         try {
           const check = readConfigFile(cfgPath);
           const proj2 = check?.projects?.find((x: any) => x.name === project);
           const plat2 = proj2?.platforms?.find((x: any) => x.type === type);
-          if (!plat2) throw new Error("回读校验失败");
+          if (!plat2) throw new Error("回读校验失败：平台不在结果里");
+          if ((check?.projects || []).length !== (before?.projects || []).length) throw new Error("回读校验失败：项目数变化");
+          if ((proj2.platforms || []).length !== ((before?.projects || []).find((x: any) => x.name === project)?.platforms || []).length) throw new Error("回读校验失败：平台数变化");
+          const strictErr = validateTomlStructure(fs.readFileSync(cfgPath, "utf8"));
+          if (strictErr) throw new Error("严格结构校验失败：" + strictErr);
         } catch (e: any) {
           const bak = fs.readdirSync(path.dirname(cfgPath)).filter((f) => f.startsWith(path.basename(cfgPath) + ".bak-")).sort().pop();
           if (bak) fs.copyFileSync(path.join(path.dirname(cfgPath), bak), cfgPath);
@@ -1542,13 +1609,20 @@ export default {
           } catch { /* keep scanning */ }
         }
         if (platAt < 0) return json({ ok: false, error: `项目 ${project} 未绑定平台 ${type}` }, 404);
-        const updated = raw.slice(0, platAt) + raw.slice(platAt + platLen);
+        const updated = (raw.slice(0, platAt) + raw.slice(platAt + platLen)).replace(/\n{3,}/g, "\n\n");
+        const structErr = validateTomlStructure(updated);
+        if (structErr) return json({ ok: false, error: "生成内容结构非法，已拒绝写入：" + structErr }, 400);
+        const before = readConfigFile(cfgPath);
         fs.copyFileSync(cfgPath, cfgPath + ".bak-" + Date.now());
         fs.writeFileSync(cfgPath, updated, "utf8");
         try {
           const check = readConfigFile(cfgPath);
           const proj2 = check?.projects?.find((x: any) => x.name === project);
-          if (!proj2 || proj2.platforms?.some((x: any) => x.type === type)) throw new Error("回读校验失败");
+          if (!proj2) throw new Error("回读校验失败：项目不见了");
+          if (proj2.platforms?.some((x: any) => x.type === type)) throw new Error("回读校验失败：平台仍在");
+          if ((check?.projects || []).length !== (before?.projects || []).length) throw new Error("回读校验失败：项目数变化");
+          const strictErr = validateTomlStructure(fs.readFileSync(cfgPath, "utf8"));
+          if (strictErr) throw new Error("严格结构校验失败：" + strictErr);
         } catch (e: any) {
           const bak = fs.readdirSync(path.dirname(cfgPath)).filter((f) => f.startsWith(path.basename(cfgPath) + ".bak-")).sort().pop();
           if (bak) fs.copyFileSync(path.join(path.dirname(cfgPath), bak), cfgPath);
