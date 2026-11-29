@@ -379,6 +379,16 @@ const GATEWAY_POSTURE: Record<string, "rpc" | "env-restart" | "none"> = {
   "codex": "rpc",
   // reads its provider config (OPENCODE_CONFIG_CONTENT) at process start
   "opencode": "env-restart",
+  // Measured NOT wireable through env (2026-11-29) — kept out so the picker never offers
+  // an unusable model:
+  //   droid    — requires Factory auth (FACTORY_API_KEY); ANTHROPIC_BASE_URL alone is not enough
+  //   goose    — env-only start fails ("Internal error"); it needs config.yaml providers
+  //   kimi     — exposes ANTHROPIC_BASE_URL/KIMI_BASE_URL for its own cloud; no gateway request
+  //   devin    — hosted agent: answered through its own backend, never touched the gateway
+  //   auggie   — exposes PROVIDER_BASE_URL but the shape is undocumented; unverified
+  //   gemini / qwen / iflow / cline / copilot / cursor / codebuddy / antigravity / grok /
+  //   deepseek / hermes / junie / kiro / mistral / openclaw / qoder — no base-URL override
+  //   at all (each needs its own provider config format, or is a hosted service).
   // NOT wired: the "pi" ACP member runs the pi-acp adapter, which shares pi's own config
   // (models.json + auth) — it does not need the gateway at all.
 };
