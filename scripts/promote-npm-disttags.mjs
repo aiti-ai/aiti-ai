@@ -20,6 +20,11 @@
 //   node scripts/promote-npm-disttags.mjs --tag v0.19.0-aiti.2 [--pin] [--dry-run]
 //        [--registry https://registry.npmjs.org]
 //
+// Sandbox runs: point --registry at a throwaway instance started by
+// scripts/sandbox-npm-registry.mjs (default http://127.0.0.1:4899). Never use the shared
+// private registry (127.0.0.1:4873) as a sandbox, and never stop that service as test
+// cleanup — a sandbox may only stop the process it started itself.
+//
 // Exit codes: 0 ok; 1 bad usage / no version / any dist-tag add failed.
 import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync, readdirSync } from "node:fs";
@@ -75,6 +80,12 @@ const TAG = opt("--tag");
 const PIN = has("--pin");
 const DRY = has("--dry-run");
 const REGISTRY = (opt("--registry") || "https://registry.npmjs.org").replace(/\/$/, "");
+// Guard the shared private registry: sandbox tests must run their own instance. Cleanup of a
+// "sandbox" must never stop this service (see scripts/sandbox-npm-registry.mjs).
+if (/^https?:\/\/(127\.0\.0\.1|localhost):4873\/?$/i.test(REGISTRY)) {
+  console.warn("[promote-npm] WARNING: target is the shared private registry (port 4873).");
+  console.warn("[promote-npm]          For sandbox runs use scripts/sandbox-npm-registry.mjs; never stop this service as cleanup.");
+}
 if (!TAG || !/^v\d/.test(TAG)) {
   console.error("[promote-npm] --tag <vX.Y.Z...> is required (v-prefixed) — see --help");
   process.exit(1);
