@@ -613,20 +613,31 @@ export async function api(req: Request, ctx: { path?: string[]; searchParams?: U
       const fileId = String(q.get("fileId") || "");
       const download = q.get("download") === "1";
 
+      const hostAllowed = (host: string): boolean =>
+        fp.allowedHosts.some((h) => host === h || host.endsWith("." + h));
+
       let source: string;
       let name = fileId;
       let contentType = "";
       if (workitemId && fileId && fp.resolve) {
+        /* Provider-resolved URL: it comes from the authenticated API (never from the
+         * client), so the host allow-list is the guard — path prefixes describe the
+         * client-supplied URLs of the legacy mode only. */
         const resolved = await fp.resolve(cfg, provider.httpFor(cfg), { workitemId, fileId });
         source = resolved.url;
         name = resolved.name || name;
         contentType = resolved.contentType || "";
+        let resolvedUrl: URL;
+        try { resolvedUrl = new URL(source); } catch { throw new ForgeHttpError("Invalid file URL", { status: 502, code: "network" }); }
+        if (!hostAllowed(resolvedUrl.hostname)) {
+          throw new ForgeHttpError("File URL is not allow-listed", { status: 502, code: "network" });
+        }
       } else {
         // Legacy/direct URL mode (e.g. a provider that exposes a stable file URL).
         const rawUrl = String(q.get("url") || "");
         let target: URL;
         try { target = new URL(rawUrl); } catch { throw new ForgeHttpError("url is not a valid address", { status: 400, code: "bad_request" }); }
-        const hostOk = fp.allowedHosts.some((h) => target.hostname === h || target.hostname.endsWith("." + h));
+        const hostOk = hostAllowed(target.hostname);
         const pathOk = fp.pathPrefixes.some((p) => target.pathname.startsWith(p));
         if (!hostOk || !pathOk) throw new ForgeHttpError("File URL is not allow-listed", { status: 400, code: "bad_request" });
         source = target.toString();
@@ -634,8 +645,6 @@ export async function api(req: Request, ctx: { path?: string[]; searchParams?: U
 
       let srcUrl: URL;
       try { srcUrl = new URL(source); } catch { throw new ForgeHttpError("Invalid file URL", { status: 502, code: "network" }); }
-      const ossOk = srcUrl.hostname.endsWith(".aliyuncs.com") || srcUrl.hostname.endsWith(".aliyun.com");
-      if (!ossOk) throw new ForgeHttpError("File URL is not on the Aliyun OSS allow-list", { status: 502, code: "network" });
 
       const upstream = await fetch(srcUrl, { redirect: "follow" });
       if (!upstream.ok) {

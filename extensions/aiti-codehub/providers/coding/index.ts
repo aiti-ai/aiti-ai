@@ -9,6 +9,9 @@ import { DEFAULT_TEMPLATES, type ForgeProvider } from "../../server/contract.ts"
 import {
   ALLOWED_HOSTS,
   DEFAULT_BASE_URL,
+  FILE_HOSTS,
+  fileAuthHeaders,
+  resolveFileUrl,
   counts,
   createMR,
   getCommit,
@@ -38,6 +41,14 @@ export const codingProvider: ForgeProvider = {
   defaultBaseUrl: DEFAULT_BASE_URL,
   allowedHosts: ALLOWED_HOSTS,
   cloneHosts: ["coding.net", "e.coding.net"],
+  /* Attachments are proxied: the URL comes from DescribeIssueFileUrl (never the client)
+   * and the generic route checks the resolved host against FILE_HOSTS. */
+  fileProxy: {
+    allowedHosts: FILE_HOSTS,
+    pathPrefixes: ["/"],
+    authHeaders: (cfg) => fileAuthHeaders(cfg),
+    resolve: (cfg, http, p) => resolveFileUrl(cfg, http, p),
+  },
 
   capabilities: {
     workItems: {

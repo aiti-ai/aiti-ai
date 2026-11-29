@@ -183,3 +183,30 @@ test("coding: projects without the work-items module get a readable error", asyn
     (e) => /no work-items module/.test(e.message),
   );
 });
+
+test("coding: attachment ids carry the project/issue scope for the file proxy", async () => {
+  const http = fakeHttp({
+    DescribeTeam: ok({ Data: { TeamHost: "https://team.coding.net" } }),
+    DescribeIssue: ok({ Issue: { Code: 7, Type: "DEFECT", Name: "崩溃", Files: [{ Id: 99, Name: "log.txt", Size: 12, Suffix: "txt" }] } }),
+  });
+  const item = await coding.getWorkItem({ token: "t" }, { kind: "project", id: "demo", label: "demo" }, "7", http);
+  assert.equal(item.attachments[0].id, "demo/7/99");
+});
+
+test("coding: the file proxy resolves through DescribeIssueFileUrl", async () => {
+  const http = fakeHttp({
+    DescribeIssueFileUrl: ok({ Url: "https://team.coding.net/api/attachments/99?sig=1", File: { Name: "log.txt" } }),
+  });
+  const resolved = await coding.resolveFileUrl({ token: "t" }, http, { workitemId: "demo/7", fileId: "demo/7/99" });
+  assert.match(resolved.url, /attachments\/99/);
+  assert.equal(resolved.name, "log.txt");
+  const body = http.calls[0].opts.body;
+  assert.equal(body.ProjectName, "demo");
+  assert.equal(body.IssueCode, 7);
+  assert.equal(body.FileId, 99);
+});
+
+test("coding: a malformed attachment reference fails loudly", async () => {
+  const http = fakeHttp({});
+  await assert.rejects(() => coding.resolveFileUrl({ token: "t" }, http, { workitemId: "x", fileId: "nope" }), /project/);
+});
