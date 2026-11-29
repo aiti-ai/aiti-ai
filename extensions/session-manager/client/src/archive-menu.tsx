@@ -261,8 +261,8 @@ export function ArchiveMenuHost() {
     }));
     try {
       for (const id of involved) {
-        const ok = await hideExtSession(id, true);
-        if (!ok) { rollback(); setErr(`${id.slice(0, 8)} 移除失败`); return; }
+        const r = await hideExtSession(id, true);
+        if (!r.ok) { rollback(); setErr(`${id.slice(0, 8)} 移除失败${r.error ? `：${r.error}` : ""}`); return; }
       }
       closeArchiveMenu();
       closeSubMenu();
