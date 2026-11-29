@@ -69,6 +69,10 @@ Manual install: place this package at `~/.pi/web/extensions/aiti-codehub/`, run 
 > **CNB** (supported here as its own provider) as the successor. Keep the adapter
 > read-only-friendly and do not build long-term workflows on it.
 >
+> CNB tokens are scoped per endpoint: grant `account-profile:r` (profile), `account-engage:r`
+> (my repositories), `repo-basic-info:r` (repo metadata/search), `repo-code:r` (branches, files,
+> commits) and `issue:r` (issues, comments) at <https://cnb.cool/profile/token>.
+>
 > GitCode and AtomGit publish *the same* OpenAPI document, so they share one adapter
 > (see the factory module under `providers/`) with Gitee; only the host and the organisation
 > endpoint differ.
