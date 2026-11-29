@@ -34,7 +34,7 @@
  *   node scripts/deploy-all.mjs --skip demo,demo-lazy
  *   node scripts/deploy-all.mjs --list         # 只列出条目与变更状态
  *   node scripts/deploy-all.mjs --dry-run      # 列出将部署哪些，不执行
- *   node scripts/deploy-all.mjs --prod|--dev   # 透传给 aiti-devtools（唯一支持目标的子脚本），其余仍双写
+ *   node scripts/deploy-all.mjs --prod|--dev   # forwarded to every extension deploy script (default writes both trees)
  *   node scripts/deploy-all.mjs --restart-bridge # 强制重启独立桥 aiti-bridge
  *   node scripts/deploy-all.mjs --allow-conflicts  # 跳过冲突标记防呆（默认检测到 git 冲突标记即中止）
  *
@@ -76,7 +76,9 @@ Options:
   --skip <a,b>           Skip these entries (comma separated)
   --list                 List entries with their change status; deploy nothing
   --dry-run, -n          Print what would be deployed; deploy nothing
-  --prod | --dev         Pass the target to aiti-devtools only (other entries still write both)
+  --prod | --dev         Deploy one tree only (prod / dev). Forwarded to every extension
+                         deploy script (canonical default = both trees); scripts that do not
+                         parse the flag keep writing both trees (reported at deploy time)
   --restart-bridge       Restart the standalone aiti-bridge service
   --allow-conflicts      Skip the git conflict-marker guard
   -h, --help             Show this help and exit
@@ -133,7 +135,14 @@ const LIST = has("--list");
 const RESTART_BRIDGE = has("--restart-bridge");
 const ONLY = opt("--only") ? opt("--only").split(",").map((s) => s.trim()).filter(Boolean) : null;
 const SKIP = opt("--skip") ? opt("--skip").split(",").map((s) => s.trim()).filter(Boolean) : [];
-const DEVTOOLS_ARG = has("--prod") ? ["--prod"] : has("--dev") ? ["--dev"] : [];
+if (has("--prod") && has("--dev")) {
+  console.error("[deploy-all] --prod and --dev are mutually exclusive (pass one, or neither for both trees)\n");
+  process.exit(2);
+}
+// Forwards to every extension deploy script (not just aiti-devtools): the child script owns the
+// tree list, so a dropped flag silently turns `--prod` into a dev-only deploy (2026-11-30:
+// `--only aiti-containers --prod` never wrote the prod tree).
+const TARGET_ARG = has("--prod") ? ["--prod"] : has("--dev") ? ["--dev"] : [];
 const ALLOW_CONFLICTS = has("--allow-conflicts");
 
 const STATE_FILE = join(process.env.XDG_CACHE_HOME || join(AGENT, ".cache"), "aiti-ai", "deploy-state.json");
@@ -189,7 +198,7 @@ const extEntries = readdirSync(PI_WEB_EXT, { withFileTypes: true })
     name: d,
     group: "web-ext",
     title: `扩展 ${d}`,
-    cmd: [NODE, join(PI_WEB_EXT, d, "tools", "deploy.mjs"), ...(d === "aiti-devtools" ? DEVTOOLS_ARG : [])],
+    cmd: [NODE, join(PI_WEB_EXT, d, "tools", "deploy.mjs"), ...TARGET_ARG],
     paths: [`extensions/${d}`],
   }));
 
@@ -289,6 +298,30 @@ function syncDeclaredIcons(extName) {
 }
 
 // ---------- 执行 ----------
+/**
+ * Report entries whose deploy script does not parse --prod/--dev.
+ *
+ * The target flag lives with the child script (it owns the tree list), so this script can only
+ * forward it: a child that never looks at the flag keeps its own behaviour (usually dual-write).
+ * Saying that out loud beats the 2026-11-30 surprise where `--only aiti-containers --prod`
+ * reported success while the prod tree was never written.
+ */
+function reportTargetCoverage(targets) {
+  if (!TARGET_ARG.length) return;
+  const deaf = targets.filter((t) => {
+    const script = t.cmd && t.cmd[1];
+    if (!script || !script.endsWith(".mjs")) return false;
+    try {
+      const body = readFileSync(script, "utf8");
+      return !body.includes("--prod") && !body.includes("--dev");
+    } catch { return false; }
+  });
+  if (deaf.length) {
+    const names = deaf.length <= 12 ? deaf.map((t) => t.name).join(", ")
+      : deaf.slice(0, 8).map((t) => t.name).join(", ") + ` … 共 ${deaf.length} 个`;
+    console.log(`[target] ${TARGET_ARG[0]}：${deaf.length} 个条目的 deploy 脚本不解析该 flag（按各脚本自身行为部署）：${names}`);
+  }
+}
 function runEntry(e) {
   console.log(`\n━━━ [${e.name}] ${e.title} ━━━`);
   if (e.fn) { e.fn(); return true; }
@@ -338,6 +371,8 @@ async function mainAsync() {
   // 将被部署的条目（DRY/LIST 也用它做冲突预告）
   const targets = ENTRIES.filter((e) => e.group !== "direct"
     && changed.get(e.name) && !SKIP.includes(e.name) && (!ONLY || ONLY.includes(e.name)));
+
+  reportTargetCoverage(targets);
 
   // 防呆：冲突标记检查（部署前 fail-fast；--dry-run 只预告不阻断；--list 不扫）
   if (!LIST && targets.length) {
