@@ -9,6 +9,8 @@ import { gitlabProvider } from "./gitlab/index.ts";
 import { codingProvider } from "./coding/index.ts";
 import { atomgitProvider } from "./atomgit/index.ts";
 import { cnbProvider } from "./cnb/index.ts";
+import { giteaProvider } from "./gitea/index.ts";
+import { bitbucketProvider } from "./bitbucket/index.ts";
 
 export const BUILTIN_PROVIDERS: ForgeProvider[] = [
   yunxiaoProvider,
@@ -18,4 +20,6 @@ export const BUILTIN_PROVIDERS: ForgeProvider[] = [
   codingProvider,
   atomgitProvider,
   cnbProvider,
+  giteaProvider,
+  bitbucketProvider,
 ];

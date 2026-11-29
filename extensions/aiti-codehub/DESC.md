@@ -1,4 +1,4 @@
-**研发平台（CodeHub）**：云效 / GitHub / Gitee / GitLab / CODING / AtomGit | GitCode / CNB 的工作项与代码库统一入口。
+**研发平台（CodeHub）**：云效 / GitHub / Gitee / GitLab / CODING / AtomGit | GitCode / CNB / Gitea / Bitbucket 的工作项与代码库统一入口。
 
 - 工作项：搜索、筛选、详情、评论；复制模板、写入提交框、按模板建分支、填入当前/新会话输入框（不自动发送，长内容以文件引用）。
 - 代码库：代码组/组织 → 仓库 → 分支；收藏、克隆（集成「获取工作区」）、创建合并请求（云效 / CODING）。

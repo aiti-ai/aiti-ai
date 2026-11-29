@@ -48,9 +48,20 @@
 | CODING | PAT（`Authorization: token`，单团队 30 请求/秒） | 项目协同事项（迭代、自定义字段、评论） | 项目/仓库/分支/文件/提交 | 创建 |
 | AtomGit | GitCode | PAT（两个域名均可：默认 `api.atomgit.com`，可改 `api.gitcode.com`） | Issues | 组织/仓库/分支 | 只读 |
 | CNB | PAT（`Bearer`） | 仓库 Issues + 评论 | 组织/仓库/分支/文件/提交 | 只读 |
+| Gitea / Forgejo | PAT + 实例地址（Codeberg 可直接用） | Issues（已剔除 PR） | 仓库/分支/文件/提交 | 只读 |
+| Bitbucket Cloud | Atlassian 邮箱 + API token（HTTP Basic） | Issues | workspace/仓库/分支/文件/提交 | 只读 |
 
 > **CODING 正在退场**：标准版 2025-09-01 下线、2025-09-30 停止新购，**2028-09-30 停止服务**；
 > 腾讯官方替代是 **CNB**（本扩展同样支持）。CODING 适配保持「只读友好」，不要在其上建长期流程。
+>
+> **Bitbucket Cloud** 的 app password 已于 2025-09-09 停用：用「Atlassian 邮箱 + API token」走 Basic 认证。
+> 全局 `/2.0/repositories` 端点已下线，仓库按 workspace 维度列出。
+>
+> **Gitea / Forgejo / Codeberg** 需填实例地址（任意自建 Gitea 均可；Gogs 可连但只实现部分接口）。
+> Issues 与 PR 共用同一端点，因此工作项面会**剔除 PR**。
+>
+> **SourceForge** 没有公开的 issues / 代码浏览 API（只有项目元数据），故不做 provider —— 需要时用
+> 「获取工作区」直接 clone SourceForge 仓库。
 >
 > CNB 令牌按接口分权限，需在 <https://cnb.cool/profile/token> 勾选：`account-profile:r`（账号）、
 > `account-engage:r`（我的仓库）、`repo-basic-info:r`（仓库信息/搜索）、`repo-code:r`（分支/文件/提交）、

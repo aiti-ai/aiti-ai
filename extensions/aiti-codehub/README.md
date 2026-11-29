@@ -62,11 +62,24 @@ Manual install: place this package at `~/.pi/web/extensions/aiti-codehub/`, run 
 | CODING | PAT (`Authorization: token`, 30 req/s per team) | project work items (iteration, custom fields, comments) | project/repos/branches/files/commits | create |
 | AtomGit | GitCode | PAT (either host: `api.atomgit.com` default, `api.gitcode.com` override) | issues | org/repos/branches | read-only |
 | CNB | PAT (`Bearer`) | repo issues + comments | group/repos/branches/files/commits | read-only |
+| Gitea / Forgejo | PAT + instance URL (Codeberg works as-is) | issues (PRs excluded) | repos/branches/files/commits | read-only |
+| Bitbucket Cloud | Atlassian email + API token (HTTP Basic) | issues | workspace/repos/branches/files/commits | read-only |
 
 > **CODING is sunsetting**: the standard plan was retired on 2025-09-01, sales stopped
 > on 2025-09-30 and the service ends on **2028-09-30**. Tencent points customers at
 > **CNB** (supported here as its own provider) as the successor. Keep the adapter
 > read-only-friendly and do not build long-term workflows on it.
+>
+> **Bitbucket Cloud** app passwords were retired on 2025-09-09: configure the Atlassian
+> account email plus an **API token** (Basic auth). The global `/2.0/repositories`
+> endpoint no longer exists, so repositories are listed per workspace.
+>
+> **Gitea / Forgejo / Codeberg** need the instance URL (any self-hosted Gitea works; Gogs
+> instances connect but only implement a subset). Issues and pull requests share one
+> endpoint, so pull requests are filtered out of the work-items surface.
+>
+> **SourceForge** has no public API for issues or code browsing (only project metadata),
+> so it is not a provider — clone a SourceForge repository through *Get a workspace*.
 >
 > CNB tokens are scoped per endpoint: grant `account-profile:r` (profile), `account-engage:r`
 > (my repositories), `repo-basic-info:r` (repo metadata/search), `repo-code:r` (branches, files,
