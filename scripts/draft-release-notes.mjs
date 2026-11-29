@@ -21,6 +21,7 @@
 import { readFileSync, writeFileSync, existsSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { join, dirname } from "node:path";
+import { pathToFileURL } from "node:url";
 
 const REPO = process.cwd();
 
@@ -49,13 +50,43 @@ export function isUpstreamCommit(subject) {
   return /\(#\d+\)\s*$/.test(stripMirrorTrailer(String(subject || "")));
 }
 
+// Public-safety filter: release notes are a public surface, so commit wording about
+// security incidents never reaches them — leaked internal hosts, redaction events,
+// history rewrites, withdrawn/unpublished builds, vulnerability details. Legit product
+// features that merely perform redaction (secret-mask) do not match these patterns.
+const SENSITIVE_SUBJECT = new RegExp([
+  String.raw`fix\(security\)`,
+  String.raw`security\s+(?:fix|redact|incident|advisory|release|audit)`,
+  String.raw`redact(?:ion)?\s+(?:scan|gate)`,
+  String.raw`pre-?redact`,
+  String.raw`history\s+rewrit`,
+  String.raw`sanitiz(?:ed|e)\s+tree`,
+  String.raw`\bwithdrawn?\b`,
+  String.raw`\bunpublish`,
+  String.raw`internal\s+(?:LAN\s+)?hosts?`,
+  String.raw`internal\s+values?`,
+  String.raw`RFC\s?1918`,
+  String.raw`private\s+(?:IP|LAN)`,
+  String.raw`\b(?:10\.\d{1,3}|192\.168|172\.(?:1[6-9]|2\d|3[01]))\.\d{1,3}\.\d{1,3}\b`,
+  String.raw`CVE-\d{4}-\d+`,
+  String.raw`\bvulnerab`,
+  String.raw`\bexploit(?:ed|s)?\b`,
+  String.raw`auth(?:entication)?\s+bypass`,
+  String.raw`\bbypass(?:es|ed)?\b`,
+  String.raw`credential\s+leak`,
+].join("|"), "i");
+
+export function isSensitiveSubject(subject) {
+  return SENSITIVE_SUBJECT.test(stripMirrorTrailer(String(subject || "")));
+}
+
 export function parseCommitType(subject) {
   const m = /^(feat|fix|perf|sync|chore|docs|test|refactor|build|ci)(?:\([^)]*\))?:\s+/.exec(String(subject || ""));
   return m ? m[1] : null;
 }
 
 export function groupCommits(commits) {
-  const out = { groups: [], internal: [] };
+  const out = { groups: [], internal: [], omitted: 0 };
   const byTitle = new Map();
   for (const g of GROUPS) {
     const list = [];
@@ -66,6 +97,7 @@ export function groupCommits(commits) {
   byTitle.set(UPSTREAM_TITLE, upstream);
   out.groups.push({ title: UPSTREAM_TITLE, commits: upstream });
   for (const c of commits) {
+    if (isSensitiveSubject(c.subject)) { out.omitted++; continue; }
     if (isUpstreamCommit(c.subject)) {
       upstream.push(`- ${stripMirrorTrailer(c.subject)} (${c.hash})`);
       continue;
@@ -92,7 +124,7 @@ export function renderDraft({ tag, range, commits, rewritten = false, truncated 
   const { groups, internal } = groupCommits(commits);
   const lines = [];
   if (rewritten) {
-    lines.push(`<!-- draft-meta: rewritten-range prev=${prev || "unknown"} -->`);
+    lines.push(`<!-- draft-meta: dedup-range prev=${prev || "unknown"} -->`);
   }
   lines.push(`## Highlights`);
   lines.push("");
@@ -109,7 +141,7 @@ export function renderDraft({ tag, range, commits, rewritten = false, truncated 
   }
   if (truncated > 0) {
     lines.push("");
-    lines.push(`- …and ${truncated} more hidden by the draft cutoff (history rewritten between tags — curate this section manually)`);
+    lines.push(`- …and ${truncated} more hidden by the draft cutoff — curate this section manually`);
   }
   if (internal.length) {
     lines.push("");
@@ -175,7 +207,11 @@ async function main() {
 
   const body = renderDraft({ tag, range: `${prev}..HEAD`, commits, rewritten, truncated, prev });
 
-  console.log(`[draft-notes] ${prev}..HEAD → ${commits.length} commit(s)${truncated ? ` (+${truncated} truncated)` : ""}${rewritten ? " [rewritten-range]" : ""}`);
+  const omitted = commits.filter((c) => isSensitiveSubject(c.subject)).length;
+  if (omitted) {
+    console.error(`[draft-notes] ⚠ omitted ${omitted} commit(s) with security/incident wording — keep such text out of public release notes`);
+  }
+  console.log(`[draft-notes] ${prev}..HEAD → ${commits.length} commit(s)${truncated ? ` (+${truncated} truncated)` : ""}${rewritten ? " [dedup-range]" : ""}`);
   const counts = {};
   for (const c of commits) {
     const t = parseCommitType(c.subject) || "(none)";
@@ -201,7 +237,10 @@ async function main() {
   console.log(`[draft-notes] next: rewrite Highlights (drop the TODO placeholder), review grouping, then commit and run scripts/release-tag.mjs`);
 }
 
-main().catch((e) => {
-  console.error(`[draft-notes] ✗ ${e.message}`);
-  process.exit(1);
-});
+const isMain = process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href;
+if (isMain) {
+  main().catch((e) => {
+    console.error(`[draft-notes] ✗ ${e.message}`);
+    process.exit(1);
+  });
+}

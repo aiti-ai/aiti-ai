@@ -177,6 +177,8 @@ git diff --stat v<previous>..v<version>
 
 Write the release notes from those commits, not from memory. Include both Chinese and English sections. Keep commit hashes or PR numbers next to each item when useful.
 
+**Public-surface rule:** release notes never describe security incidents — leaked hosts or private address ranges, redaction events, rewritten history, withdrawn/unpublished builds, or vulnerability details (`fix(security)`, CVE ids, bypasses). Describe the user-facing capability instead (e.g. "harden local API boundaries") or leave the item out. `scripts/draft-release-notes.mjs` drops matching commits automatically; `gates/check-release-notes.mjs` in the policy workspace fails on any that slip through. If a note file is already published, regenerate the Release body with `scripts/assemble-release-notes.mjs --tag <tag> --prev <prev>` and apply it with `gh release edit <tag> --notes-file <file>`.
+
 - Check commands, flags and setting names against `README.md` and the code before writing them down.
 - Thank outside contributors by name: `git log --format='%h %an | %s' v<previous>..v<version>` lists authors, and the previous release's notes show the style.
 - Open with the install/upgrade command (`npm install -g @aiti-ai/pi-web@latest --allow-scripts=@aiti-ai/pi-web`), as earlier releases did.

@@ -33,7 +33,7 @@ export function buildBody({ tag, version, prev, notes }) {
   // The draft flags rewritten ranges (filter-repo events strand old tags off the
   // current history) — the compare page's commit list inflates across the
   // distant merge-base, so point readers at the file diff instead.
-  const rewritten = /<!--\s*draft-meta:\s*rewritten-range/.test(String(notes || ""));
+  const rewritten = /<!--\s*draft-meta:\s*(?:dedup|rewritten)-range/.test(String(notes || ""));
   if (notes && notes.trim()) parts.push(notes.trimEnd());
   const fixed = [];
   fixed.push(`---`);
@@ -57,7 +57,7 @@ export function buildBody({ tag, version, prev, notes }) {
   if (prev) {
     const compare = `https://github.com/aiti-ai/aiti-ai/compare/${prev}...${tag}`;
     parts.push(rewritten
-      ? `**Full Changelog**: ${compare} — note: history was rewritten between these tags, so the commit list there is inflated; use the file diff`
+      ? `**Full Changelog**: ${compare} — the commit list across this range is inflated; use the file diff`
       : `**Full Changelog**: ${compare}`);
   }
   return parts.join("\n\n") + "\n";
