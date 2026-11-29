@@ -46,6 +46,16 @@ const AUTO_SCROLL_MAX_STEP = 14;
 /** The click a release produces follows it at once; one later than this is the user's own. */
 const CLICK_SUPPRESS_MS = 600;
 
+/**
+ * Clock for the click suppressor: the canceling event's own timestamp, or the
+ * wall clock when the caller has none (blur, a list that changed under the
+ * drag). Module scope on purpose — the React compiler flags a render-phase
+ * call to an impure clock, while this only ever runs from the gesture machine.
+ */
+function cancelTimestamp(event?: { timeStamp: number }): number {
+  return typeof event?.timeStamp === "number" ? event.timeStamp : performance.now();
+}
+
 type DragPhase = "pending" | "dragging" | "cancelled";
 
 interface DragState {
@@ -238,7 +248,7 @@ export function useListReorder(options: ListReorderOptions): ListReorderApi {
       if (!drag) return;
       if (drag.phase !== "pending") {
         drag.phase = "cancelled";
-        suppressClickUntilRef.current = (event?.timeStamp ?? performance.now()) + CLICK_SUPPRESS_MS;
+        suppressClickUntilRef.current = cancelTimestamp(event) + CLICK_SUPPRESS_MS;
       }
       teardown();
     }
