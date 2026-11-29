@@ -30,7 +30,8 @@
 
 import { spawn, type ChildProcess } from "node:child_process";
 import { dirname, join } from "node:path";
-import { readFileSync, writeFileSync, existsSync, mkdirSync, accessSync, chmodSync, readdirSync, constants } from "node:fs";
+import { readFileSync, writeFileSync, existsSync, mkdirSync, accessSync, constants } from "node:fs";
+import { chmod as chmodAsync, mkdir, readdir as readdirAsync, readFile, writeFile } from "node:fs/promises";
 
 /** 队列崩溃恢复 sidecar 根（startup 捕获 <stateDir>；undefined/空 = 不持久化）。 */
 let queueStateDir: string | undefined;
@@ -2317,7 +2318,7 @@ async function gatewaySpawnEnv(agentName: string, agentKey: string, modelRef?: s
     // in an env var named by apiKeyEnv, so no secret lands in the file.
     const dir = join(catalogCacheDir || process.env.TMPDIR || "/tmp", "gateway-home-dsh");
     try {
-      mkdirSync(dir, { recursive: true });
+      await mkdir(dir, { recursive: true });
       const provName = "gateway";
       const piModels = piChatModelsFrom(models).map((m) => ({
         id: `${m.provider}/${m.id}`,
@@ -2352,7 +2353,7 @@ async function gatewaySpawnEnv(agentName: string, agentKey: string, modelRef?: s
         `    model: ${JSON.stringify(ref)}`,
         "",
       ];
-      writeFileSync(join(dir, "cordis.patch.yml"), lines.join("\n"), "utf8");
+      await writeFile(join(dir, "cordis.patch.yml"), lines.join("\n"), "utf8");
       env.DSH_HOME = dir;
       env.AITI_GATEWAY_TOKEN = env.OPENAI_API_KEY || "";
     } catch (e) {
@@ -2364,10 +2365,10 @@ async function gatewaySpawnEnv(agentName: string, agentKey: string, modelRef?: s
     // points the spawned CLI at the generated file (user config untouched).
     const dir = join(catalogCacheDir || process.env.TMPDIR || "/tmp", "gateway-config-openclaw");
     try {
-      mkdirSync(dir, { recursive: true });
+      await mkdir(dir, { recursive: true });
       const srcPath = process.env.OPENCLAW_CONFIG_PATH || join(process.env.HOME || "", ".openclaw", "openclaw.json");
       let cfg: any = {};
-      try { cfg = JSON.parse(readFileSync(srcPath, "utf8")); } catch { cfg = {}; }
+      try { cfg = JSON.parse(await readFile(srcPath, "utf8")); } catch { cfg = {}; }
       if (!cfg || typeof cfg !== "object") cfg = {};
       // provider ids are "provider/model" here, so register one provider per pi provider
       const byProvider: Record<string, any> = {};
@@ -2387,7 +2388,7 @@ async function gatewaySpawnEnv(agentName: string, agentKey: string, modelRef?: s
       cfg.agents.defaults = { ...(cfg.agents.defaults ?? {}) };
       cfg.agents.defaults.model = { ...(cfg.agents.defaults.model ?? {}), primary: ref };
       cfg.agents.defaults.models = { ...(cfg.agents.defaults.models ?? {}) };
-      writeFileSync(join(dir, "openclaw.json"), JSON.stringify(cfg, null, 2), "utf8");
+      await writeFile(join(dir, "openclaw.json"), JSON.stringify(cfg, null, 2), "utf8");
       env.OPENCLAW_CONFIG_PATH = join(dir, "openclaw.json");
     } catch (e) {
       console.warn("[aiti-acp-agent] gateway openclaw config write failed:", e instanceof Error ? e.message : e);
@@ -2399,10 +2400,10 @@ async function gatewaySpawnEnv(agentName: string, agentKey: string, modelRef?: s
     // api_key_env, so the file itself carries no secret.
     const dir = join(catalogCacheDir || process.env.TMPDIR || "/tmp", "gateway-home-hermes");
     try {
-      mkdirSync(dir, { recursive: true });
+      await mkdir(dir, { recursive: true });
       const srcHome = process.env.HERMES_HOME || join(process.env.HOME || "", ".hermes");
       let cfg = "";
-      try { cfg = readFileSync(join(srcHome, "config.yaml"), "utf8"); } catch { cfg = ""; }
+      try { cfg = await readFile(join(srcHome, "config.yaml"), "utf8"); } catch { cfg = ""; }
       const lines = cfg
         .split("\n")
         .filter((line) => !/^\s{2}(provider|base_url|default|api_key_env|model)\s*:/.test(line) && !/^model\s*:/.test(line));
@@ -2413,7 +2414,7 @@ async function gatewaySpawnEnv(agentName: string, agentKey: string, modelRef?: s
         `  default: ${JSON.stringify(ref)}`,
         "  api_key_env: AITI_GATEWAY_TOKEN",
       ];
-      writeFileSync(join(dir, "config.yaml"), [...modelBlock, ...lines].join("\n").replace(/\n{3,}/g, "\n\n"), "utf8");
+      await writeFile(join(dir, "config.yaml"), [...modelBlock, ...lines].join("\n").replace(/\n{3,}/g, "\n\n"), "utf8");
       env.HERMES_HOME = dir;
       env.AITI_GATEWAY_TOKEN = token;
     } catch (e) {
@@ -2434,10 +2435,10 @@ async function gatewaySpawnEnv(agentName: string, agentKey: string, modelRef?: s
     // so the generated file leaves the user's own config untouched.
     const dir = join(catalogCacheDir || process.env.TMPDIR || "/tmp", "gateway-home-kimi");
     try {
-      mkdirSync(dir, { recursive: true });
+      await mkdir(dir, { recursive: true });
       const srcHome = process.env.KIMI_CODE_HOME || join(process.env.HOME || "", ".kimi-code");
       let base = "";
-      try { base = readFileSync(join(srcHome, "config.toml"), "utf8"); } catch { base = ""; }
+      try { base = await readFile(join(srcHome, "config.toml"), "utf8"); } catch { base = ""; }
       // drop the user's default_model line (ours wins) and keep everything else
       const kept = base.split("\n").filter((line) => !/^\s*default_model\s*=/.test(line)).join("\n").trimEnd();
       const piModels = piChatModelsFrom(models);
@@ -2457,7 +2458,7 @@ async function gatewaySpawnEnv(agentName: string, agentKey: string, modelRef?: s
         if (Number.isFinite(m.extra?.contextWindow)) out.push(`max_context_size = ${m.extra.contextWindow}`);
         out.push("");
       }
-      writeFileSync(join(dir, "config.toml"), out.join("\n") + (kept ? "\n" + kept + "\n" : ""), "utf8");
+      await writeFile(join(dir, "config.toml"), out.join("\n") + (kept ? "\n" + kept + "\n" : ""), "utf8");
       env.KIMI_CODE_HOME = dir;
     } catch (e) {
       console.warn("[aiti-acp-agent] gateway kimi config write failed:", e instanceof Error ? e.message : e);
@@ -2470,9 +2471,9 @@ async function gatewaySpawnEnv(agentName: string, agentKey: string, modelRef?: s
     // session without ever touching the user's own ~/.cline.
     const dir = join(catalogCacheDir || process.env.TMPDIR || "/tmp", "gateway-home-cline");
     try {
-      mkdirSync(join(dir, "settings"), { recursive: true });
+      await mkdir(join(dir, "settings"), { recursive: true });
       const token = env.OPENAI_API_KEY || "";
-      writeFileSync(join(dir, "settings", "providers.json"), JSON.stringify({
+      await writeFile(join(dir, "settings", "providers.json"), JSON.stringify({
         version: 1,
         lastUsedProvider: "openai-compatible",
         modes: {},
@@ -2505,12 +2506,12 @@ async function gatewaySpawnEnv(agentName: string, agentKey: string, modelRef?: s
     // the whole config, so the user's ~/.codebuddy stays untouched.
     const dir = join(catalogCacheDir || process.env.TMPDIR || "/tmp", "gateway-home-codebuddy");
     try {
-      mkdirSync(dir, { recursive: true });
+      await mkdir(dir, { recursive: true });
       const file = join(dir, "settings.json");
       let cfg: Record<string, unknown> = {};
-      try { cfg = JSON.parse(readFileSync(file, "utf8")) as Record<string, unknown>; } catch { cfg = {}; }
+      try { cfg = JSON.parse(await readFile(file, "utf8")) as Record<string, unknown>; } catch { cfg = {}; }
       cfg.model = ref;
-      writeFileSync(file, JSON.stringify(cfg, null, 2), "utf8");
+      await writeFile(file, JSON.stringify(cfg, null, 2), "utf8");
       env.CODEBUDDY_CONFIG_DIR = dir;
       env.CODEBUDDY_BASE_URL = `${gatewayBaseUrl()}/v1`;
       env.CODEBUDDY_API_KEY = env.OPENAI_API_KEY || "";
@@ -2525,8 +2526,8 @@ async function gatewaySpawnEnv(agentName: string, agentKey: string, modelRef?: s
     // isolated GEMINI_CLI_HOME carries settings.json with selectedType "gemini-api-key".
     const dir = join(catalogCacheDir || process.env.TMPDIR || "/tmp", "gateway-home-gemini");
     try {
-      mkdirSync(join(dir, ".gemini"), { recursive: true });
-      writeFileSync(join(dir, ".gemini", "settings.json"), JSON.stringify({
+      await mkdir(join(dir, ".gemini"), { recursive: true });
+      await writeFile(join(dir, ".gemini", "settings.json"), JSON.stringify({
         security: { auth: { selectedType: "gemini-api-key" } },
         model: { name: ref },
       }, null, 2), "utf8");
@@ -2546,9 +2547,9 @@ async function gatewaySpawnEnv(agentName: string, agentKey: string, modelRef?: s
     // over the user file, so the gateway config rides there and the user's own file stays intact.
     const dir = join(catalogCacheDir || process.env.TMPDIR || "/tmp", "gateway-home-iflow");
     try {
-      mkdirSync(dir, { recursive: true });
+      await mkdir(dir, { recursive: true });
       const file = join(dir, "system-settings.json");
-      writeFileSync(file, JSON.stringify({
+      await writeFile(file, JSON.stringify({
         selectedAuthType: "openai-compatible",
         apiKey: env.OPENAI_API_KEY || "",
         baseUrl: `${gatewayBaseUrl()}/v1`,
@@ -2565,7 +2566,7 @@ async function gatewaySpawnEnv(agentName: string, agentKey: string, modelRef?: s
     const modelId = ref.slice(ref.indexOf("/") + 1);
     const dir = join(catalogCacheDir || process.env.TMPDIR || "/tmp", "gateway-home-codex");
     try {
-      mkdirSync(dir, { recursive: true });
+      await mkdir(dir, { recursive: true });
       const lines = [
         `model = ${JSON.stringify(modelId)}`,
         `model_provider = "pi-gateway"`,
@@ -2581,8 +2582,8 @@ async function gatewaySpawnEnv(agentName: string, agentKey: string, modelRef?: s
         "requires_openai_auth = false",
         "",
       ];
-      writeFileSync(join(dir, "config.toml"), lines.join("\n"), "utf8");
-      writeFileSync(join(dir, "auth.json"), JSON.stringify({ OPENAI_API_KEY: token }, null, 2), "utf8");
+      await writeFile(join(dir, "config.toml"), lines.join("\n"), "utf8");
+      await writeFile(join(dir, "auth.json"), JSON.stringify({ OPENAI_API_KEY: token }, null, 2), "utf8");
       env.CODEX_HOME = dir;
     } catch (e) {
       console.warn("[aiti-acp-agent] gateway CODEX_HOME write failed:", e instanceof Error ? e.message : e);
@@ -2613,9 +2614,9 @@ async function gatewaySpawnEnv(agentName: string, agentKey: string, modelRef?: s
     }
     try {
       const dir = join(catalogCacheDir || process.env.TMPDIR || "/tmp", "gateway-models");
-      mkdirSync(dir, { recursive: true });
+      await mkdir(dir, { recursive: true });
       const file = join(dir, `models-${agentName}.json`);
-      writeFileSync(file, JSON.stringify({ providers: byProvider }, null, 2), "utf8");
+      await writeFile(file, JSON.stringify({ providers: byProvider }, null, 2), "utf8");
       env.PI_MODELS_JSON = file;
     } catch (e) {
       console.warn(`[aiti-acp-agent] gateway models.json write failed (${agentName}):`, e instanceof Error ? e.message : e);
@@ -2631,13 +2632,21 @@ async function gatewaySpawnEnv(agentName: string, agentKey: string, modelRef?: s
   // Generated provider files carry the gateway token (some formats only accept an inline key),
   // so tighten them: dirs 0700, files 0600. Best effort — a failure here must not break a turn.
   try {
-    for (const entry of readdirSync(catalogCacheDir || process.env.TMPDIR || "/tmp", { withFileTypes: true })) {
-      if (!entry.isDirectory() || !/^gateway-(home|config|models)/.test(entry.name)) continue;
-      const root = join(catalogCacheDir || process.env.TMPDIR || "/tmp", entry.name);
-      chmodSync(root, 0o700);
-      for (const sub of readdirSync(root, { withFileTypes: true, recursive: true })) {
+    const generatedRoot = catalogCacheDir || process.env.TMPDIR || "/tmp";
+    const homes = (await readdirAsync(generatedRoot, { withFileTypes: true }))
+      .filter((entry) => entry.isDirectory() && /^gateway-(home|config|models)/.test(entry.name));
+    // Sequential on purpose: these trees hold a handful of files and this runs once per spawn.
+    for (const entry of homes) {
+      const root = join(generatedRoot, entry.name);
+      await chmodAsync(root, 0o700).catch(() => { /* best effort */ });
+      const nested = await readdirAsync(root, { withFileTypes: true, recursive: true }).catch(() => []);
+      for (const sub of nested) {
+        // Some generated homes (zcode) symlink the user's real config in: chmod follows
+        // symlinks, so touching those would silently re-mode the user's own files.
+        if (sub.isSymbolicLink()) continue;
         const full = join(sub.parentPath ?? root, sub.name);
-        try { chmodSync(full, sub.isDirectory() ? 0o700 : 0o600); } catch { /* skip */ }
+        if (!full.startsWith(root)) continue;
+        await chmodAsync(full, sub.isDirectory() ? 0o700 : 0o600).catch(() => { /* skip */ });
       }
     }
   } catch { /* no generated dirs, or unsupported filesystem */ }
