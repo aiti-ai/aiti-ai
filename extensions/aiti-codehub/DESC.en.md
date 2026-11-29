@@ -1,4 +1,4 @@
-**CodeHub** — one hub for work items and repositories across Yunxiao, GitHub, Gitee, GitLab, CODING, AtomGit | GitCode and CNB.
+**CodeHub** — one hub for work items and repositories across Yunxiao, GitHub, Gitee, GitLab, CODING, AtomGit | GitCode, CNB, Gitea and Bitbucket.
 
 - Work items: search/filter/detail/comments; copy templates, write the commit box, create a branch from the template, fill the current or a new session composer (never auto-sent; long bodies become a file reference).
 - Repositories: namespace → repo → branches; favorites, clone (integrated into *Get a workspace*), merge requests (Yunxiao / CODING).
