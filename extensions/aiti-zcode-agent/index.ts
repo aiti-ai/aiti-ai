@@ -191,11 +191,14 @@ const ZCODE_CAPABILITIES_BASE: SessionCapabilitiesLike = {
   followUp: true, // one new process per turn + --resume, naturally sequential semantics
   contextUsage: true, // real usage from turn.completed (totalTokens/input first) + ZCODE_CONTEXT_WINDOW (1M); estimated tokenCount is a fallback only
   setModel: true, // app-server: session/setModel takes effect immediately; oneshot: ZCODE_MODEL of the next spawned turn
-  // Model Gateway: NOT enabled yet. The plumbing is in place (gateway channel accepted by
-  // parseModelRef, per-turn ZCODE_BASE_URL/ZCODE_API_KEY/ZCODE_MODEL, an isolated ZCODE_HOME
-  // whose v2/config.json declares a `gateway` provider), but the bundled runtime (ZCode 3.11.2)
-  // still answers an empty turn through the app-server path — the provider is not being
-  // resolved. Enable only after that is solved, so the picker never offers a dead model.
+  // Model Gateway: still gated. Verified on ZCode 4.0.0 (the bundled 3.11.2 predates the feature):
+  // ZCODE_PERSONAL_PROVIDER_CONFIG_FILE carries providerConfigRules.providerRules[].config
+  // {access:{type:"api-key",apiKey}, api:{type:"openai-chat-completions", baseUrl:<gateway>/v1}}
+  // and a manualProviderModelRules card per model; a direct CLI turn with that file routes to the
+  // gateway (tools=162 ok). What is still unsolved: the extension's own turn resolves the model to
+  // the fallback plan channel (evidence: provider-config/bigmodel-coding-plan.json is rewritten on
+  // a gateway-selected session while no gateway.json appears), i.e. this.model.id reaches the
+  // builder as something other than gateway/<ref>. Keep the picker clean until that is fixed.
   gateway: "none" as const,
   setThinkingLevel: false,
   renameSession: false,
