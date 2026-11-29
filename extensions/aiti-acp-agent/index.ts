@@ -30,7 +30,7 @@
 
 import { spawn, type ChildProcess } from "node:child_process";
 import { dirname, join } from "node:path";
-import { readFileSync, writeFileSync, existsSync, mkdirSync, accessSync, constants } from "node:fs";
+import { readFileSync, writeFileSync, existsSync, mkdirSync, accessSync, chmodSync, readdirSync, constants } from "node:fs";
 
 /** 队列崩溃恢复 sidecar 根（startup 捕获 <stateDir>；undefined/空 = 不持久化）。 */
 let queueStateDir: string | undefined;
@@ -2463,25 +2463,6 @@ async function gatewaySpawnEnv(agentName: string, agentKey: string, modelRef?: s
       console.warn("[aiti-acp-agent] gateway kimi config write failed:", e instanceof Error ? e.message : e);
     }
   }
-  if (agentName === "iflow" && ref) {
-    // iflow keeps a single provider config in <config dir>/settings.json
-    // (selectedAuthType "openai-compatible" + apiKey/baseUrl/modelName), and
-    // IFLOW_CONFIG_DIR relocates that directory → an isolated copy carries the gateway.
-    const dir = join(catalogCacheDir || process.env.TMPDIR || "/tmp", "gateway-config-iflow");
-    try {
-      mkdirSync(dir, { recursive: true });
-      writeFileSync(join(dir, "settings.json"), JSON.stringify({
-        selectedAuthType: "openai-compatible",
-        apiKey: env.OPENAI_API_KEY || "",
-        baseUrl: `${gatewayBaseUrl()}/v1`,
-        modelName: ref,
-      }, null, 2), "utf8");
-      env.IFLOW_HOME = dir;
-      env.IFLOW_CONFIG_DIR = dir;
-    } catch (e) {
-      console.warn("[aiti-acp-agent] gateway iflow config write failed:", e instanceof Error ? e.message : e);
-    }
-  }
   if (agentName === "cline" && ref) {
     // cline keeps its provider choice in <data dir>/settings/providers.json and selects the
     // ACP provider/model from CLINE_PROVIDER / CLINE_MODEL; the ACP gate also demands either a
@@ -2647,6 +2628,19 @@ async function gatewaySpawnEnv(agentName: string, agentKey: string, modelRef?: s
     env,
   );
   if (cfgDir) env.CLAUDE_CONFIG_DIR = cfgDir;
+  // Generated provider files carry the gateway token (some formats only accept an inline key),
+  // so tighten them: dirs 0700, files 0600. Best effort — a failure here must not break a turn.
+  try {
+    for (const entry of readdirSync(catalogCacheDir || process.env.TMPDIR || "/tmp", { withFileTypes: true })) {
+      if (!entry.isDirectory() || !/^gateway-(home|config|models)/.test(entry.name)) continue;
+      const root = join(catalogCacheDir || process.env.TMPDIR || "/tmp", entry.name);
+      chmodSync(root, 0o700);
+      for (const sub of readdirSync(root, { withFileTypes: true, recursive: true })) {
+        const full = join(sub.parentPath ?? root, sub.name);
+        try { chmodSync(full, sub.isDirectory() ? 0o700 : 0o600); } catch { /* skip */ }
+      }
+    }
+  } catch { /* no generated dirs, or unsupported filesystem */ }
   return env;
 }
 
