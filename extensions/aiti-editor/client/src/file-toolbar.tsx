@@ -426,8 +426,10 @@ export function FileToolbar(props: {
           )}
         </div>
       )}
-      {/* left slot (static custom elements); narrow screens move it into the ⋯ menu (see menu) */}
-      {leading && !compact}
+      {/* left slot (static custom elements); narrow screens move it into the ⋯ menu (see menu).
+          Must be a ternary: `leading && !compact` evaluates to the boolean true when leading is an
+          element (React then renders nothing) — the desktop badge vanished because of that. */}
+      {!compact ? leading : null}
       {/* 打开方式（▦，M0 多编辑器仲裁；多 provider 命中时才出现）：行点击=仅本次，★=设为默认 */}
       {openWith && openWith.items.length > 1 && (
         <div data-openwith-dd="1" style={{ position: "relative", flexShrink: 0 }}>
