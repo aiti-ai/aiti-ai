@@ -145,6 +145,11 @@ export function createHttp(baseUrl: string, opts: CreateHttpOptions = {}): Http 
       throw new ForgeHttpError(`network error: ${sanitizeErrorText(msg)}`, { code: "network" });
     }
 
+    if (ro.binary && res.ok) {
+      const bytes = new Uint8Array(await res.arrayBuffer().catch(() => new ArrayBuffer(0)));
+      return { data: bytes as unknown as T, status: res.status, headers: res.headers, bytes };
+    }
+
     const text = await res.text().catch(() => "");
     let data: unknown = text;
     const ctype = res.headers.get("content-type") || "";

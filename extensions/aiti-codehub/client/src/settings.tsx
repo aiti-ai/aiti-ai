@@ -78,10 +78,11 @@ export function SettingsPanel(p: { compact?: boolean }) {
       baseUrl: current.status.baseUrl || "",
       ghHost: current.status.ghHost || "github.com",
       ghUser: current.status.ghUser || "",
+      username: current.status.username || "",
       callbackMode: "default",
       customBase: "",
     });
-  }, [current?.id, current?.alias, current?.status.authType, current?.status.clientId, current?.status.orgId, current?.status.baseUrl, current?.status.ghHost, current?.status.ghUser]);
+  }, [current?.id, current?.alias, current?.status.authType, current?.status.clientId, current?.status.orgId, current?.status.baseUrl, current?.status.ghHost, current?.status.ghUser, current?.status.username]);
 
   // OAuth completion: refresh status via the shared event bus (no polling)
   useEffect(() => {
@@ -179,6 +180,7 @@ export function SettingsPanel(p: { compact?: boolean }) {
           baseUrl: form.baseUrl || undefined,
           ghHost: form.authType === "gh" ? form.ghHost || "github.com" : undefined,
           ghUser: form.authType === "gh" ? form.ghUser || undefined : undefined,
+          username: form.username || undefined,
         },
       });
       await load();
