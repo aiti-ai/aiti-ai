@@ -11,6 +11,10 @@ export interface SessionHeader {
   timestamp: string;
   cwd: string;
   parentSession?: string;
+  /** External-backend placeholder headers carry the agent key ("devin"). */
+  agent?: string;
+  /** External composite id the placeholder stands for ("devin:<nativeId>"). */
+  extId?: string;
 }
 
 export interface SessionEntryBase {

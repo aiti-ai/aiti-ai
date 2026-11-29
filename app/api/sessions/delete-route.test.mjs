@@ -201,3 +201,58 @@ test("a delete request must be a trusted JSON list of session ids, at most one p
   assert.equal(response.status, 200);
   assert.deepEqual(await response.json(), { deleted: [], missing: ["nobody"], running: [] });
 });
+
+test("deleting a placeholder row stops the detached agent that hosts it", async (t) => {
+  // 2026-11-29: the row is addressed by the placeholder uuid while the wrapper
+  // registry holds the pi id it was spawned with (or the backend's native id
+  // after a rebind). Matching only entry.sessionId left the agent running —
+  // and it rewrites the session file the delete just removed.
+  const { sessionsDir, ids } = await scratchAgentDir(t);
+  const nativeId = `native-${process.pid}`;
+  const piId = `devin-${process.pid}`;
+  const previousStarterDir = process.env.PI_AGENT_STARTER_DIR;
+  const previousRunner = process.env.PI_AGENT_STARTER_RUNNER;
+  const starterDir = await mkdtemp(join(tmpdir(), "pi-web-delete-starter-"));
+  process.env.PI_AGENT_STARTER_DIR = starterDir;
+  process.env.PI_AGENT_STARTER_RUNNER = "plain";
+  const { resetAgentStartersForTest } = await jiti.import("../../../lib/agent-starter/index.ts");
+  resetAgentStartersForTest();
+  const { LinuxMacWrapperStarter } = await jiti.import("../../../lib/agent-starter/wrapper.ts");
+  const { findEntryBySession, rebindEntry } = await jiti.import("../../../lib/agent-starter/registry.ts");
+  const starter = new LinuxMacWrapperStarter({ runner: "plain", runnerEnv: {}, nodePath: process.execPath, idleTimeoutMs: 0 });
+  let child;
+  t.after(async () => {
+    if (child) await starter.kill(piId).catch(() => undefined);
+    resetAgentStartersForTest();
+    if (previousStarterDir === undefined) delete process.env.PI_AGENT_STARTER_DIR;
+    else process.env.PI_AGENT_STARTER_DIR = previousStarterDir;
+    if (previousRunner === undefined) delete process.env.PI_AGENT_STARTER_RUNNER;
+    else process.env.PI_AGENT_STARTER_RUNNER = previousRunner;
+    await rm(starterDir, { recursive: true, force: true });
+  });
+
+  child = await starter.spawn(process.execPath, [join(process.cwd(), "lib/agent-starter/fixtures/fake-agent.mjs")], {
+    env: process.env,
+    sessionId: piId,
+    agentKey: "devin",
+  });
+  child.release();
+  assert.ok(findEntryBySession(piId), "the wrapper is registered under the spawn id");
+  assert.equal(rebindEntry(piId, `devin:${nativeId}`), true, "a backend that announces its native id rebinds the entry");
+  assert.ok(findEntryBySession(nativeId), "the entry follows the native id");
+
+  // The placeholder row: uuid identity, extId pointing at the native id.
+  const uuid = "0b0b0b0b-1111-2222-3333-444444444444";
+  const path = await writeSession(sessionsDir, "external", { id: uuid, cwd: "/work/alpha" });
+  const lines = readFileSync(path, "utf8").split("\n").filter(Boolean).map((line) => JSON.parse(line));
+  lines[0] = { ...lines[0], agent: "devin", extId: `devin:${nativeId}` };
+  await writeFile(path, `${lines.map((line) => JSON.stringify(line)).join("\n")}\n`);
+  ids.push(uuid);
+  invalidateSessionPathCache(uuid);
+
+  const response = await post({ ids: [uuid] });
+  assert.equal(response.status, 200);
+  assert.deepEqual((await response.json()).deleted, [uuid]);
+  assert.equal(findEntryBySession(nativeId), undefined, "the detached agent was stopped with the delete");
+  assert.equal(existsSync(path), false, "the placeholder file is gone");
+});

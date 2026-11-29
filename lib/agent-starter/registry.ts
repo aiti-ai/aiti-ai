@@ -254,19 +254,25 @@ export function rebindEntry(oldSessionId: string, newSessionId: string): boolean
  * Registry entry for a session id (undefined = not managed / already pruned).
  *
  * Accepts the composite handle spelling the session layer uses ("<agent>:<sid>",
- * e.g. the `SessionHandle.id` the idle governor passes) as well as any id an
- * entry was known by before a backend rebind. An exact native match wins, so a
- * prefixed id can never steal another session's entry.
+ * e.g. the `SessionHandle.id` the idle governor passes), the ids an entry was
+ * known by before a backend rebind, and the reverse spelling (an entry recorded
+ * with a composite id answers its native id too). An exact native match wins,
+ * so a prefixed id can never steal another session's entry.
  */
 export function findEntryBySession(sessionId: string): SessionEntry | undefined {
   if (!sessionId) return undefined;
-  const wanted = new Set([sessionId, nativeSessionId(sessionId)]);
+  const wanted = [...new Set([sessionId, nativeSessionId(sessionId)])].filter(Boolean);
+  /** Same id, either spelling: a composite value matches its native id and vice versa. */
+  const same = (value: string | undefined): boolean => {
+    if (!value) return false;
+    return wanted.some((id) => value === id || value.endsWith(`:${id}`));
+  };
   const entries = listEntries();
   for (const entry of entries) {
-    if (wanted.has(entry.sessionId)) return entry;
+    if (same(entry.sessionId)) return entry;
   }
   for (const entry of entries) {
-    if (entry.aliases?.some((alias) => wanted.has(alias) || wanted.has(nativeSessionId(alias)))) return entry;
+    if (entry.aliases?.some(same)) return entry;
   }
   // Entries written before aliases existed: the key still encodes the id the
   // wrapper was spawned under (the entry's sessionId may have been rebound since).

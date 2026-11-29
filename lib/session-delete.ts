@@ -73,7 +73,6 @@ export async function deleteSessions(
   // Detached wrapper registry: an agent may be running with no session file at
   // all (omp, codebuddy, ACP bridges) — deleting it still has to stop it.
   const wrapper = await getWrapperStarter().catch(() => undefined);
-  const hosted = new Set(wrapper ? wrapper.list().map((entry) => entry.sessionId) : []);
 
   const targets = new Map<string, string>();
   const pathless = new Set<string>();
@@ -83,7 +82,7 @@ export async function deleteSessions(
     if (filePath) targets.set(id, filePath);
     // Live agent with no file to move: a detached wrapper session, or a provider
     // handle whose backend never wrote a session file (spawn without a first turn).
-    else if (hosted.has(id) || getHandle(id)?.alive()) pathless.add(id);
+    else if (wrapper?.describe(id) || getHandle(id)?.alive()) pathless.add(id);
     else missing.push(id);
   }
   if (targets.size === 0 && pathless.size === 0) return { deleted: [], missing, running: [] };
@@ -269,8 +268,25 @@ export async function deleteSessions(
   // writing, and the mtime guard below would then keep every file).
   const preserved: string[] = [];
   if (wrapper) {
-    const held = new Set(wrapper.list().map((entry) => entry.sessionId));
-    const hosted = [...deletedSessionIds].filter((id) => held.has(id));
+    // A row is addressed by its own id while the registry holds the id the spawn
+    // used (the pi id) or the backend's native id after a rebind — and an
+    // external placeholder row is addressed by its local uuid. Resolve every
+    // spelling (requested id + the file header's extId) before killing: a
+    // detached agent that survives the delete keeps writing the removed session
+    // back, and the mtime guard below then preserves it.
+    const candidates = new Set<string>();
+    for (const id of deletedSessionIds) {
+      candidates.add(id);
+      const headerPath = deletedPaths.get(id);
+      if (!headerPath) continue;
+      try {
+        const extId = readSessionHeader(headerPath)?.extId;
+        if (typeof extId === "string" && extId.includes(":")) candidates.add(extId.slice(extId.indexOf(":") + 1));
+      } catch {
+        /* empty or in-flight file: the requested id still gets its chance */
+      }
+    }
+    const hosted = [...candidates].filter((id) => wrapper.describe(id));
     await Promise.all(hosted.map((id) => wrapper.kill(id).catch(() => false)));
   }
   // Provider handles with no session file: dispose stops a plain child (a wrapper
