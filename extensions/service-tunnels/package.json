@@ -1,6 +1,6 @@
 {
   "name": "@aiti-ai/aiti-service-tunnels",
-  "version": "0.3.94",
+  "version": "0.3.95",
   "type": "module",
   "aiti": {
     "kind": "ext",
@@ -48,7 +48,7 @@
     "url": "https://github.com/aiti-ai/aiti-ai/issues"
   },
   "dependencies": {
-    "service-tunnels": "^0.3.82",
+    "service-tunnels": "^0.3.83",
     "@aiti-ai/ext-shared": "^0.1.22"
   }
 }
