@@ -516,14 +516,19 @@ export async function reattach(anyId: string, cwd?: string): Promise<RuntimeSess
     // shell under the same id.
     const piId = anyId;
     if (!/^[0-9a-fA-F-]{8,}$/.test(piId)) throw new Error(`unknown session: ${anyId}`);
-    // Host catalogue lookup by id (cwd-agnostic: /switch carries no cwd).
-    const hit = (await hostIndex().list()).find((s) => s.sessionId === piId);
-    if (!hit) throw new Error(`unknown session: ${anyId}（pi-web 里找不到该会话文件）`);
+    // Host catalogue lookup by id (cwd-agnostic: /switch carries no cwd). The
+    // catalogue is this instance's index, which can lag behind files written by
+    // another process (TUI bridge, a previous pi-web incarnation) — fall back to
+    // the targeted header scan before declaring the session unknown.
+    const host = hostIndex();
+    const hit = (await host.list()).find((s) => s.sessionId === piId);
+    const resolved = hit ? hit.filePath : await host.resolvePath(piId);
+    if (!resolved) throw new Error(`unknown session: ${anyId}（pi-web 里找不到该会话文件）`);
     const freshInfo: BridgedSessionInfo = {
       acpSessionId: piId,
       piSessionId: piId,
-      sessionFile: hit.filePath,
-      cwd: hit.cwd || cwd || "",
+      sessionFile: resolved,
+      cwd: hit?.cwd || cwd || "",
       createdAt: new Date().toISOString(),
     };
     const f = factory();
