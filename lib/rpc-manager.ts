@@ -39,7 +39,7 @@ import {
 } from "./project-command-env.ts";
 import { disableConflictingExtensions } from "./ext-conflicts.ts";
 import { queryProviderQuotaSnapshot } from "./session/provider-quota.ts";
-import { cacheSessionPath, catalogFirstMessage, getLatestModelChange, invalidateSessionListCache, invalidateSessionManagerCache, invalidateSessionPathCache, openSessionManager, readLatestSessionEntryId, resolveSessionPath } from "./session-reader.ts";
+import { cacheSessionPath, catalogFirstMessage, getLatestModelChange, invalidateSessionListCache, invalidateSessionManagerCache, invalidateSessionPathCache, openSessionManager, readLatestSessionEntryId, readSessionHeaderAsync, resolveSessionPath } from "./session-reader.ts";
 import { expandSessionReferences, resolveSessionReferenceForSend } from "./session-reference.ts";
 import { computeSessionStats } from "./session-stats.ts";
 import { computeSessionTotalActiveMs, computeLiveSessionTotalActiveMs } from "./session-timing.ts";
@@ -4318,7 +4318,19 @@ function recordSessionClosed(wrapper: { readonly sessionId: string }): void {
 function registerRpcWrapper(wrapper: AgentSessionWrapper): void {
   const registry = getRegistry();
   const sessionId = wrapper.sessionId;
-  if (wrapper.sessionFile) cacheSessionPath(sessionId, wrapper.sessionFile);
+  if (wrapper.sessionFile) {
+    const reportedFile = wrapper.sessionFile;
+    cacheSessionPath(sessionId, reportedFile);
+    // A live agent keeps appending to the path it opened even after that file was moved
+    // away, leaving a headerless tail there (2026-11-29 incident). Such a report must not
+    // pin the session path away from the real history: when the header is missing or
+    // belongs to another id, drop the cached path so resolveSessionPath rescans by header.
+    void readSessionHeaderAsync(reportedFile)
+      .then((header) => {
+        if (header?.id !== sessionId) invalidateSessionPathCache(sessionId);
+      })
+      .catch(() => {});
+  }
   // A closing wrapper reports itself dead while extensions shut down, so the
   // next request registers a replacement under the same id. Finishing later,
   // the closing wrapper must not unregister that replacement.
