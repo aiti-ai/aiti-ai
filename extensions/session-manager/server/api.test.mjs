@@ -447,7 +447,7 @@ test("archive/run skips open (alive/idle) sessions via skippedIds instead of fai
   }
 });
 
-test("archive/run releases a finished-but-alive session first when the core can stopAliveSession", async () => {
+test("archive/run releases a finished-but-alive session first (forced) when the core can stopAliveSession", async () => {
   const dir = mkdtempSync(join(tmpdir(), "sm-arc-"));
   const { writeFileSync, existsSync } = await import("fs");
   try {
@@ -464,6 +464,7 @@ test("archive/run releases a finished-but-alive session first when the core can 
       { path: sRun, id: "run-id", cwd: "/w" },
     ]);
     let stopped = [];
+    const stopOpts = [];
     let aliveIds = ["idle-id", "run-id"];
     const core = {
       async listSessions() {
@@ -474,8 +475,9 @@ test("archive/run releases a finished-but-alive session first when the core can 
       },
       async getRunningSessionIds() { return ["run-id"]; },
       async getAliveSessionIds() { return aliveIds; },
-      async stopAliveSession(id) {
+      async stopAliveSession(id, opts) {
         stopped.push(id);
+        stopOpts.push(opts);
         aliveIds = aliveIds.filter((x) => x !== id); // 模拟 shutdown 后 wrapper 退出 registry
         return "stopped";
       },
@@ -484,8 +486,10 @@ test("archive/run releases a finished-but-alive session first when the core can 
     const r = await api(req("http://x/", "POST", { ids: ["idle-id", "run-id"] }), ctx);
     assert.equal(r.status, 200);
     const body = await r.json();
-    // idle-but-finished: handle released first, then archived; running: untouched
+    // idle-but-finished: handle released first (forced — an idle handle must not block the
+    // archive), then archived; running: untouched
     assert.deepEqual(stopped, ["idle-id"]);
+    assert.deepEqual(stopOpts, [{ force: true }]);
     assert.equal(body.archived, 1);
     assert.deepEqual(body.skippedIds, ["run-id"]);
     assert.ok(!existsSync(sIdle), "finished session archived (file gone)");
@@ -497,7 +501,7 @@ test("archive/run releases a finished-but-alive session first when the core can 
   }
 });
 
-test("archive/run keeps an idle session skipped when stopAliveSession fails to release it", async () => {
+test("archive/run keeps an idle session skipped when the forced release still cannot clear it", async () => {
   const dir = mkdtempSync(join(tmpdir(), "sm-"));
   try {
     const ctx = makeCtx(dir, ["archive", "run"]);
