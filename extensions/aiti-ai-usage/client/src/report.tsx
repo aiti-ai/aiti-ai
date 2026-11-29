@@ -1558,7 +1558,7 @@ function ValueMultiSelect({ options, selected, onChange }: {
       {open && (
         <span style={{
           position: "absolute", top: "calc(100% + 4px)", left: 0, zIndex: 60, display: "block",
-          width: "max-content", minWidth: 240, maxWidth: 340,
+          width: "max-content", minWidth: "min(240px, calc(100vw - 24px))", maxWidth: "min(340px, calc(100vw - 24px))",
           background: "var(--bg-panel)", border: "1px solid var(--border)", borderRadius: 9,
           boxShadow: "0 10px 32px rgba(0,0,0,0.35)", padding: 5,
         }}>
