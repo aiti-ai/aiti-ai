@@ -11,6 +11,7 @@ import { api } from "./server/api.ts";
 import { readTagData } from "./server/tags-store.ts";
 import { runtime, syncIndex, runArchive, loadSettings, saveSettings, closeRuntime, type ExtCoreLike } from "./server/runtime.ts";
 import { bindActivityPublisher, publishSessionActivity, resetActivityBusState } from "./server/activity-bus.ts";
+import { getPendingArchive, startPendingArchive, stopPendingArchive, verdictForRun } from "./server/pending-archive.ts";
 import { ensureProviders, resolveExtId } from "./server/ext-sources.ts";
 import { requestIndexVacuum } from "./lib/session-index-async.ts";
 import { dirname, join } from "node:path";
@@ -21,6 +22,8 @@ let smConfigDir = ""; // services.tags 出口用（startup 时填充）
 let smCoreRef: ExtCoreLike | null = null; // agentTools 懒同步用（startup 存 / shutdown 清）
 let lastToolSyncAt = 0; // agentTools 懒同步节流（5s 内不重复 sync）
 let smServicesGet: ((key: string) => unknown) | null = null; // enrich consumes aiti-plan-first.plans (the execute closure has no ctx; startup pins the lookup fn)
+let busMissingLogged = false; // one-shot warn when the pending-archive publish cannot reach the event bus
+let pendingScheduler: { rescheduleCountdowns(): void } | null = null; // feature-change hook (grace edits)
 
 // ── session-search tools（docs/pi-session-search-tools-plan.md §4）────────────
 // 给 pi 会话注入的只读检索工具：scope 三档（current/pi/all）+ 单/多 session id。
@@ -228,6 +231,10 @@ const ext = {
     { id: "toolbar.search", label: "顶栏会话搜索框", description: "顶栏（含 ⋯ 菜单）的会话搜索框；全部会话面板内已有搜索", group: "界面", default: false },
     { id: "behavior.favorite-icons", label: "收藏图标", description: "会话列表/看板/顶栏显示收藏（★）图标；关闭后收藏操作入口收敛到标签下拉的「收藏」项（标签下拉始终可用）", group: "界面", default: false },
     { id: "behavior.session-timeline", label: "会话行时间线按钮", description: "侧栏会话行悬停操作里显示「⎇ 时间线」按钮（aiti-git-trace 打开该会话的变更时间线）；全部会话面板行「⋯」菜单的时间线入口不受此开关影响", group: "界面", default: false },
+    { id: "behavior.composer-archive", label: "输入框工具条归档按钮", group: "界面", default: true,
+      description: "输入框下方控制行（手机在 ＋ 面板底部）显示归档按钮：每次点击先确认；空闲会话确认即归档（与侧栏同守卫同执行），运行中的会话确认后挂「待归档」——本轮结束后倒计时，到期只在运行正常完成时归档，报错/中止不归档。" },
+    { id: "behavior.pending-archive-grace", type: "string", label: "待归档等待时长（分钟）", group: "行为", value: "3", placeholder: "3",
+      description: "待归档会话本轮结束后的等待分钟数，到点自动归档。默认 3；支持小数（如 0.1 = 6 秒，便于验证）。在这里改即时生效：进行中的倒计时会按新值重新计时；到期时仍只在运行正常完成时归档。" },
     { id: "behavior.folder-quota", type: "string", label: "左栏文件夹区块保留数", group: "界面", value: "3", placeholder: "3",
       description: "切换项目时自动打开的文件夹区块数量上限（未钉住的先进先出；钉住的不占配额）。默认 3，可填 1-9，非法值回落 3。在 extman「功能管理」里改。" },
     { id: "agentTools.enabled", label: "会话检索工具（session_search / session_read）", group: "AI", default: true,
@@ -359,6 +366,59 @@ const ext = {
       // 存量迁移由部署流程的一次性脚本负责（scripts/migrate-state-tier.mjs），扩展不带运行时迁移。
       // extDir → 索引 worker bundle 定位（dist/index-worker.mjs；缺失时门面自动回落主线程）
       runtime(ctx.configDir, { extDir: (ctx as { dir?: string }).dir || "" }); // ensure dirs + open index
+      // Pending archive scheduler (composer toolbar button): state + single-shot timers.
+      // Grace minutes come from the extman feature (string, fractional values allowed for tests).
+      try {
+        // Live value: re-read on every countdown start, so an extman edit applies without a
+        // reload (the running countdown is restarted via the feature-change hook below).
+        const graceMinutesNow = (): number => {
+          const raw = ctx.features?.get?.("behavior.pending-archive-grace");
+          const n = typeof raw === "string" ? Number(raw) : Number(raw ?? 3);
+          return Number.isFinite(n) && n >= 0 ? n : 3;
+        };
+        const stateDir = ctx.stateDir || join(dirname(ctx.configDir || ""), "state");
+        const pendingApi = startPendingArchive({
+          filePath: join(stateDir, "pending-archive.json"),
+          graceMs: () => graceMinutesNow() * 60_000,
+          // Same archive pipeline as the sidebar (explicit ids → index sync → guard → .pwarc).
+          archive: async (rowId) => runArchive(ctx.configDir, ctx.core, undefined, [rowId]),
+          // File-derived row (lastRun) → pre-archive verification + notification title.
+          lookup: async (sessionId) => {
+            const rows = await ctx.core.listSessions();
+            const row = rows.find((s) => s.id === sessionId || s.id === `pi:${sessionId}`);
+            return row ? { name: row.name, cwd: row.cwd, firstMessage: row.firstMessage, lastRun: row.lastRun } : null;
+          },
+          isRunning: async (sessionId) => {
+            const ids = await ctx.core.getRunningSessionIds();
+            return ids.some((id) => id === sessionId || id === `pi:${sessionId}`);
+          },
+          publish: (snapshot, event) => {
+            try {
+              const bus = ctx.services?.get?.<{ publish?: (t: string, d?: Record<string, unknown>) => void }>("aiti-event-bus.publish");
+              if (!bus?.publish) {
+                if (!busMissingLogged) {
+                  busMissingLogged = true;
+                  console.warn("[session-manager] event bus unavailable — pending-archive notifications rely on the next GET");
+                }
+                return;
+              }
+              bus.publish("sm:pending-archive", { ...snapshot, event });
+            } catch (e) {
+              console.error("[session-manager] pending-archive publish failed:", e instanceof Error ? e.message : e);
+            }
+          },
+        });
+        pendingScheduler = pendingApi;
+        // extman grace edit → restart the countdowns already running (no reload, no polling).
+        ctx.features?.on?.(() => {
+          const raw = ctx.features?.get?.("behavior.pending-archive-grace");
+          const n = typeof raw === "string" ? Number(raw) : Number(raw ?? 3);
+          if (!Number.isFinite(n) || n < 0) return;
+          pendingScheduler?.rescheduleCountdowns();
+        });
+      } catch (e) {
+        console.error("[session-manager] pending archive scheduler failed:", e instanceof Error ? e.message : e);
+      }
       // 跨扩展服务出口（DI 方案 P1）：ctx.services 通道（sessions/tags 惰性 getter，
       // 方法闭包引用模块变量，热重载/索引就绪均安全）；旧通道（__piWebExt.byId 穿透）
       // 双轨保留至消费方迁完。hotwords 仅 ai-helper 经 HTTP 聚合，不经 services。
@@ -387,6 +447,8 @@ const ext = {
         clearInterval(archiveTimer);
         archiveTimer = null;
       }
+      // Pending archive: clear timers, keep the state file (the next startup resumes it).
+      try { stopPendingArchive(); } catch { /* instance already gone */ }
       smCoreRef = null;
       try {
         // closeRuntime = close + runtimes.delete：agentTools 的 execute 每次现取
@@ -416,13 +478,28 @@ const ext = {
       }) {
         const sid = typeof info?.sessionId === "string" ? info.sessionId : "";
         if (!sid || typeof info?.subscribeEvent !== "function") return;
+        // Last assistant stopReason of the current run (the pending-archive verdict input).
+        // `agent_settled` is the run's definitive terminal event; `agent_end` may fire per retry.
+        let lastStopReason: string | undefined;
         try {
           info.subscribeEvent((event) => {
-            // message_end = 一条消息落盘（user/assistant/toolResult 均经此）——行数据
-            // （messageCount/modified）此刻起对下一次列表扫描可见。流式增量
-            // （message_update）刻意不触发：频率过高且行数据此刻尚未变化。
-            if (event?.type !== "message_end") return;
-            publishSessionActivity(sid, (event as { message?: unknown }).message);
+            // message_end = a message hit the disk (user/assistant/toolResult) — row data
+            // (messageCount/modified) becomes visible to the next list scan. Streaming deltas
+            // (message_update) are deliberately ignored: too frequent, no row change yet.
+            if (event?.type === "message_end") {
+              const message = (event as { message?: { role?: string; stopReason?: string } }).message;
+              if (message?.role === "assistant" && typeof message.stopReason === "string") lastStopReason = message.stopReason;
+              publishSessionActivity(sid, message);
+              return;
+            }
+            if (event?.type === "agent_settled") {
+              const aborted = (event as { aborted?: unknown }).aborted === true;
+              const verdict = verdictForRun(aborted, lastStopReason);
+              lastStopReason = undefined;
+              try { getPendingArchive()?.onRunEnd(sid, verdict); } catch (e) {
+                console.error("[session-manager] pending archive onRunEnd failed:", e instanceof Error ? e.message : e);
+              }
+            }
           });
         } catch { /* subscribeEvent 不可用（旧宿主）→ 退化为 running 帧带动 */ }
       },
@@ -719,6 +796,30 @@ const ext = {
         "sm.selectAll": "Select all",
         "sm.invertSelect": "Invert",
         "sm.archive": "Archive",
+        "sm.composerArchive": "Archive session",
+        "sm.composerArchivePending": "Pending archive — archives once the run finishes normally; click to cancel",
+        "sm.composerArm": "Running — click to arm a pending archive (archives after the run finishes normally)",
+        "sm.composerArchiveExt": "Archive (external source: opens the archive menu)",
+        "sm.composerArchiveTitle": "Archive session",
+        "sm.composerArchiveConfirm": "Archive this session now? It moves into the archived group (restorable from there).",
+        "sm.pendingArmed": "Pending archive: it will be archived 3 minutes after the run finishes normally; errors or stops cancel it",
+        "sm.pendingArmedGrace": "Pending archive: it will be archived {minutes} minutes after the run finishes normally; errors or stops cancel it",
+        "sm.pendingArmConfirmTitle": "Arm a pending archive?",
+        "sm.pendingArmConfirmBody": "This session will be archived 3 minutes after the run finishes normally. Errors, stops or an unfinished run cancel it automatically.",
+        "sm.pendingArmConfirmBodyGrace": "This session will be archived {minutes} minutes after the run finishes normally. Errors, stops or an unfinished run cancel it automatically.",
+        "sm.pendingArmConfirmOk": "Arm pending archive",
+        "sm.rowPendingWaiting": "Pending archive: set to archive after this run finishes normally",
+        "sm.rowPendingCountdown": "Pending archive: about {minutes} min left before it is archived",
+        "sm.pendingCancelledUser": "Pending archive cancelled",
+        "sm.pendingArchived": "Session archived: {title}",
+        "sm.pendingCancelFailed": "Run failed — not archived: {title}",
+        "sm.pendingCancelAborted": "Run stopped — not archived: {title}",
+        "sm.pendingCancelInterrupted": "Run did not finish — not archived: {title}",
+        "sm.pendingCancelExpired": "Pending archive expired: {title}",
+        "sm.pendingCancelArchiveFailed": "Archive failed — pending archive cancelled: {title}",
+        "sm.pendingCancelUnindexed": "Session is gone — pending archive cancelled: {title}",
+        "feat.behavior.composer-archive.desc": "Archive button in the composer toolbar (mobile: plus panel): one click archives an idle session; a running session arms a pending archive that fires after a normal finish and cancels on errors/stops",
+        "feat.behavior.pending-archive-grace.desc": "Minutes to wait after a pending-archive run finishes normally before archiving (default 3; fractional values allowed)",
         "sm.archiveDialogTitle": "Archive session",
         "sm.archiveResolved": "Archive as resolved",
         "sm.archiveUnresolved": "Archive as unresolved",
@@ -998,6 +1099,30 @@ const ext = {
         "sm.optSlow": "操作仍在背景處理，行會保持隱藏直到完成；完成後列表會自動重新整理",
         "sm.archiveFailed": "歸檔失敗",
         "sm.archiveSkipped": "{count} 個會話正在開啟/執行中，已跳過",
+        "sm.composerArchive": "歸檔會話",
+        "sm.composerArchivePending": "待歸檔——執行正常結束後自動歸檔；點擊可取消",
+        "sm.composerArm": "執行中——點擊設為待歸檔（正常結束後自動歸檔）",
+        "sm.composerArchiveExt": "歸檔（外部來源：開啟歸檔選單）",
+        "sm.composerArchiveTitle": "歸檔會話",
+        "sm.composerArchiveConfirm": "立即歸檔此會話？會移入歸檔分組（可隨時恢復）。",
+        "sm.pendingArmed": "已設為待歸檔：執行正常結束 3 分鐘後自動歸檔；報錯或中止會自動取消",
+        "sm.pendingArmedGrace": "已設為待歸檔：執行正常結束 {minutes} 分鐘後自動歸檔；報錯或中止會自動取消",
+        "sm.pendingArmConfirmTitle": "設為待歸檔？",
+        "sm.pendingArmConfirmBody": "此會話會在執行正常結束 3 分鐘後自動歸檔；報錯、中止或未正常結束會自動取消。",
+        "sm.pendingArmConfirmBodyGrace": "此會話會在執行正常結束 {minutes} 分鐘後自動歸檔；報錯、中止或未正常結束會自動取消。",
+        "sm.pendingArmConfirmOk": "設為待歸檔",
+        "sm.rowPendingWaiting": "待歸檔：本輪正常結束後自動歸檔",
+        "sm.rowPendingCountdown": "待歸檔：約 {minutes} 分鐘後歸檔",
+        "sm.pendingCancelledUser": "已取消待歸檔",
+        "sm.pendingArchived": "會話已歸檔：{title}",
+        "sm.pendingCancelFailed": "執行報錯，未歸檔：{title}",
+        "sm.pendingCancelAborted": "執行已停止，未歸檔：{title}",
+        "sm.pendingCancelInterrupted": "執行未正常結束，未歸檔：{title}",
+        "sm.pendingCancelExpired": "待歸檔已逾時取消：{title}",
+        "sm.pendingCancelArchiveFailed": "歸檔失敗，待歸檔已取消：{title}",
+        "sm.pendingCancelUnindexed": "會話已不存在，待歸檔已取消：{title}",
+        "feat.behavior.composer-archive.desc": "輸入框工具列顯示歸檔按鈕（手機在 ＋ 面板）：空閒會話一鍵歸檔；執行中的會話改為待歸檔（正常結束後自動歸檔，報錯/中止自動取消）",
+        "feat.behavior.pending-archive-grace.desc": "待歸檔會話正常結束後等待幾分鐘再歸檔（預設 3，可用小數）",
         "sm.extRemoveTitle": "收進已封存分組，列表不再顯示；隨時可恢復接管，ZCode 等應用內資料不受影響。",
         "sm.extChildrenTogetherBtn": "同時移除 {count} 個子會話",
         "sm.extChildrenKeepBtn": "只移除主會話",
@@ -1272,6 +1397,30 @@ const ext = {
         "sm.selectAll": "全选",
         "sm.invertSelect": "反选",
         "sm.archive": "归档",
+        "sm.composerArchive": "归档会话",
+        "sm.composerArchivePending": "待归档——运行正常结束后自动归档；点击可取消",
+        "sm.composerArm": "运行中——点击设为待归档（正常结束后自动归档）",
+        "sm.composerArchiveExt": "归档（外部源：打开归档菜单）",
+        "sm.composerArchiveTitle": "归档会话",
+        "sm.composerArchiveConfirm": "立即归档此会话？会移入归档分组（可随时恢复）。",
+        "sm.pendingArmed": "已设为待归档：运行正常结束 3 分钟后自动归档；报错或中止会自动取消",
+        "sm.pendingArmedGrace": "已设为待归档：运行正常结束 {minutes} 分钟后自动归档；报错或中止会自动取消",
+        "sm.pendingArmConfirmTitle": "设为待归档？",
+        "sm.pendingArmConfirmBody": "此会话会在运行正常结束 3 分钟后自动归档；报错、中止或未正常结束会自动取消。",
+        "sm.pendingArmConfirmBodyGrace": "此会话会在运行正常结束 {minutes} 分钟后自动归档；报错、中止或未正常结束会自动取消。",
+        "sm.pendingArmConfirmOk": "设为待归档",
+        "sm.rowPendingWaiting": "待归档：本轮正常结束后自动归档",
+        "sm.rowPendingCountdown": "待归档：约 {minutes} 分钟后归档",
+        "sm.pendingCancelledUser": "已取消待归档",
+        "sm.pendingArchived": "会话已归档：{title}",
+        "sm.pendingCancelFailed": "运行报错，未归档：{title}",
+        "sm.pendingCancelAborted": "运行已停止，未归档：{title}",
+        "sm.pendingCancelInterrupted": "运行未正常结束，未归档：{title}",
+        "sm.pendingCancelExpired": "待归档已超时取消：{title}",
+        "sm.pendingCancelArchiveFailed": "归档失败，待归档已取消：{title}",
+        "sm.pendingCancelUnindexed": "会话已不存在，待归档已取消：{title}",
+        "feat.behavior.composer-archive.desc": "输入框工具条显示归档按钮（手机在 ＋ 面板）：空闲会话一键归档；运行中的会话改为待归档（正常结束后自动归档，报错/中止自动取消）",
+        "feat.behavior.pending-archive-grace.desc": "待归档会话正常结束后等待几分钟再归档（默认 3，可用小数）",
         "sm.archiveDialogTitle": "归档会话",
         "sm.archiveResolved": "已解决归档",
         "sm.archiveUnresolved": "未解决归档",

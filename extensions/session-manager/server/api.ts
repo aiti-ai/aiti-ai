@@ -16,6 +16,7 @@ import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { readTagData, writeTagData } from "./tags-store.ts";
 import { handleWorkspaceUpload, handleCapabilities } from "./workspace-upload.ts";
 import { noteAssembledRows } from "./activity-bus.ts";
+import { getPendingArchive } from "./pending-archive.ts";
 import { parseSessionFile } from "../lib/session-file.ts";
 import {
   deleteTagNode, findOrCreateTagPath, renameTagNode, setSessionTag, setTagColor,
@@ -1078,6 +1079,44 @@ function exportEndpoint(ctx: ExtApiCtx, sessionId: string): Response {
   });
 }
 
+/**
+ * Pending archive (composer toolbar button): arm / cancel / snapshot.
+ *   GET  pending-archive?since=<seq>   → { items, events, seq } (events only newer than since)
+ *   POST pending-archive/arm           → { mode: "pending" | "unsupported", item? }  (never archives)
+ *   POST pending-archive/cancel        → { ok, cancelled }
+ * pi sessions only: external-source rows run outside this process (no run terminal event), so
+ * the client opens the regular archive menu for those instead.
+ */
+async function pendingArchiveEndpoint(req: Request, ctx: ExtApiCtx, sub: string | undefined, body: Record<string, unknown> | null): Promise<Response> {
+  const pending = getPendingArchive();
+  const empty = { items: [], events: [], seq: 0 };
+  if (req.method === "GET") {
+    if (!pending) return json(empty);
+    const raw = Number(ctx.searchParams.get("since") ?? 0);
+    return json(pending.snapshot(Number.isFinite(raw) && raw > 0 ? raw : 0));
+  }
+  if (req.method !== "POST") return json({ error: "method not allowed" }, 405);
+  if (!pending) return json({ error: "pending archive scheduler unavailable" }, 503);
+  if (sub === "arm") {
+    const sessionId = typeof body?.sessionId === "string" ? body.sessionId : "";
+    if (!sessionId) return json({ error: "sessionId required" }, 400);
+    const result = await pending.arm({
+      sessionId,
+      ...(typeof body?.cwd === "string" && body.cwd ? { cwd: body.cwd } : {}),
+      ...(typeof body?.title === "string" && body.title ? { title: body.title } : {}),
+    });
+    if (result.mode === "unsupported") return json({ error: "pending archive supports pi sessions only" }, 400);
+    return json(result);
+  }
+  if (sub === "cancel") {
+    const sessionId = typeof body?.sessionId === "string" ? body.sessionId : "";
+    if (!sessionId) return json({ error: "sessionId required" }, 400);
+    const result = pending.cancel(sessionId);
+    return json({ ok: true, ...result });
+  }
+  return json({ error: "unknown pending-archive action" }, 404);
+}
+
 async function archiveEndpoint(req: Request, ctx: ExtApiCtx, sub: string | undefined, rest: string[], body: Record<string, unknown> | null): Promise<Response> {
   switch (sub) {
     case "status": {
@@ -1097,6 +1136,10 @@ async function archiveEndpoint(req: Request, ctx: ExtApiCtx, sub: string | undef
       // Drop the activity-bus row cache: a trailing frame (≤3s) would otherwise
       // carry the pre-archive live row and flash the session back into lists.
       if (result.archivedIds?.length) dropActivityRows(result.archivedIds);
+      // A manual archive settles any pending entry for the same ids silently (no notification).
+      if (result.archivedIds?.length || result.alreadyArchived?.length) {
+        try { getPendingArchive()?.clearFor([...(result.archivedIds ?? []), ...(result.alreadyArchived ?? [])]); } catch { /* scheduler absent */ }
+      }
       return json(result);
     }
     case "extract": {
@@ -1146,6 +1189,7 @@ async function archiveEndpoint(req: Request, ctx: ExtApiCtx, sub: string | undef
         ? hideExtSession(ctx.configDir, body.sessionId)
         : unhideExtSession(ctx.configDir, body.sessionId);
       if (ok) dropActivityRows([body.sessionId]);
+      if (ok && hidden) { try { getPendingArchive()?.clearFor([body.sessionId]); } catch { /* scheduler absent */ } }
       return ok ? json({ ok: true }) : json({ error: "not found or not an ext row" }, 404);
     }
     case "session": {
@@ -1305,6 +1349,8 @@ export async function api(req: Request, ctx: ExtApiCtx): Promise<Response | null
       return mergedSessionsEndpoint(ctx, req, body);
     case "workspaces":
       return workspacesEndpoint(ctx, req);
+    case "pending-archive":
+      return pendingArchiveEndpoint(req, ctx, sub, body);
     case "archive":
       return archiveEndpoint(req, ctx, sub, rest, body);
     case "move":
