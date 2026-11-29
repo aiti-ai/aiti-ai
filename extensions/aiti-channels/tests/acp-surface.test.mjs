@@ -340,3 +340,42 @@ test("session/load on an unknown id fails instead of opening a blank session", a
     assert.equal(state.factoryCalls.length, 0, "no session may be created for an unknown id");
   });
 });
+
+test("session/load falls back to the targeted header scan when the catalogue lags", async () => {
+  // The host index misses the id (file written by another process), but the
+  // targeted resolvePath knows it: reattach must still open it, not fail.
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "acp-surface-"));
+  const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "acp-cwd-"));
+  const target = "abcdef01-2345-6789-abcd-ef0123456789";
+  const calls = [];
+  globalThis.__piLocalSessionFactory = {
+    async start(sessionId, sessionFile) {
+      calls.push({ sessionId, sessionFile });
+      return { session: makeWrapper({ sessionId, sessionFile }), realSessionId: sessionId };
+    },
+  };
+  globalThis.__piChannelsSessionIndex = {
+    async resolvePath(id) { return id === target ? `${cwd}/late.jsonl` : null; },
+    async list() { return []; },
+    async history() { return []; },
+    async models() { return { modelList: [], defaultModel: null, defaultThinkingLevel: null, thinkingLevels: {} }; },
+  };
+  acpServer.setDataDir(dataDir);
+  delete globalThis.__aitiChannelsAcpBridge;
+  const started = await acpServer.startAcpServer("it");
+  const conn = await connect(started.socket.replace(/^tcp:\/\//, ""));
+  const client = rpcClient(conn);
+  try {
+    const res = await client.call("session/load", { sessionId: target, cwd });
+    assert.equal(res.sessionId, target);
+    assert.equal(calls[0].sessionFile, `${cwd}/late.jsonl`);
+  } finally {
+    conn.destroy();
+    acpServer.stopAcpServer("it");
+    delete globalThis.__piLocalSessionFactory;
+    delete globalThis.__piChannelsSessionIndex;
+    delete globalThis.__aitiChannelsAcpBridge;
+    fs.rmSync(dataDir, { recursive: true, force: true });
+    fs.rmSync(cwd, { recursive: true, force: true });
+  }
+});
