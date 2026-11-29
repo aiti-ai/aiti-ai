@@ -13,7 +13,7 @@
 
 import { join } from "node:path";
 import { readFileSync, statSync, writeFileSync } from "node:fs";
-import { PiSpawnHandle, PI_SPEC, type AgentStarterLike, type AttachedChildOptions } from "./pi-handle.ts";
+import { PiSpawnHandle, PI_SPEC, readPiSessionHeader, type AgentStarterLike, type AttachedChildOptions } from "./pi-handle.ts";
 import { capabilitiesFor } from "./fork-rpc/spec.ts";
 import { resolveForkCli } from "./fork-rpc/cli-resolve.ts";
 import { spawnEnvFeature, spawnDisplayEnvFeature, spawnCommandFeature, spawnArgsPrefixFeature, captureSpawnEnvFeatures, spawnFeatureI18nEn } from "@aiti-ai/ext-shared/agent-spawn-env";
@@ -191,6 +191,9 @@ export default {
           maxCapabilities: SessionCapabilitiesLike;
           createSession(options: {
             sessionId?: string;
+            /** The session file the host already resolved (list/attach path). Passed to pi as
+             *  `--session <path>` so pi never guesses the directory from cwd. */
+            sessionFile?: string;
             cwd?: string;
             model?: { provider: string; id: string };
             env?: Record<string, string>;
@@ -253,6 +256,12 @@ export default {
             // process's cwd, misses the project-scoped session file (pi buckets
             // sessions per project dir) and creates a blank session under the same id
             // (empty chat on ?session=<agentKey>:<uuid> URLs).
+            // Same recovery when the host hands us the file: its header is authoritative
+            // (and keeps the child's tool cwd in the session's real workspace).
+            if (!options.cwd && options.sessionFile) {
+              const header = readPiSessionHeader(options.sessionFile);
+              if (header?.cwd) options = { ...options, cwd: header.cwd };
+            }
             if (!options.cwd && options.sessionId) {
               const recorded = loadSpawnIndex().sessions[options.sessionId]?.cwd;
               if (recorded) options = { ...options, cwd: recorded };
@@ -279,7 +288,7 @@ export default {
         members: [{ name: spec.id, agentKey: spec.agentKey ?? "pi", label: spec.label }],
         createSessionFromLaunch: (
           launch: LaunchOverride,
-          options: { sessionId?: string; cwd?: string; env?: Record<string, string>; agentStarter?: AgentStarterLike },
+          options: { sessionId?: string; sessionFile?: string; cwd?: string; env?: Record<string, string>; agentStarter?: AgentStarterLike },
         ) => {
           return trackSpawnSession(PiSpawnHandle.start({ ...options, launchOverride: launch }, spec));
         },
