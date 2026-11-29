@@ -15,12 +15,13 @@
  */
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
-import { t, apiUrl, getCtx } from "./host-shim";
+import { t, apiUrl, getCtx, getExtService } from "./host-shim";
 import { ensureReadability, sessionTitle, SIc } from "./helpers";
 import { refreshSessions, applySessionNameLocal } from "./store";
 import { showRelatedDocs } from "./related-docs";
 import { openExportDialog } from "./export-dialog";
 import { showToast } from "./toast";
+import { sessionReferenceToken } from "./sidebar/session-ref.ts";
 
 /** Topic-item icon → menu ReactNode: "{ svg }" (inner markup of a 24×24 line
  *  icon, the same form manifest declarative icons use) renders as a 13px
@@ -183,6 +184,25 @@ export async function runAutoNameSession(sess: any) {
   } finally { autoNameBusy.delete(sess.id); }
 }
 
+/** Row menu "Insert into chat": append the session's `#` token to the open composer.
+ *  The host's composer service writes the controlled input and focuses it; when the
+ *  service is absent (older host) the item is a silent no-op. */
+function insertSessionReference(sess: any): void {
+  try {
+    const svc = getExtService<{ get?: (name: string) => unknown }>("pi-web.composer");
+    const get = svc && typeof svc.get === "function" ? svc.get : null;
+    if (!get) return;
+    const ta = (get("textareaRef") as { current?: HTMLTextAreaElement | null } | undefined)?.current;
+    const setInputValue = get("setInputValue") as ((value: string) => void) | undefined;
+    if (typeof setInputValue !== "function") return;
+    const token = sessionReferenceToken(sess.id, sessionTitle(sess));
+    const prev = ta ? ta.value : "";
+    setInputValue(prev.trim() ? `${prev.trimEnd()}\n${token}` : token);
+    const focus = get("focusComposer") as (() => void) | undefined;
+    if (typeof focus === "function") focus();
+  } catch { /* composer service unavailable — nothing to insert into */ }
+}
+
 /** 活动 pi 会话行菜单全量项（重命名/生成名字/移动到…/相关文档/时间线）。
  *  opts.startRename/onMove 由调用面给（面板 = 行内改名 + setMoveSess 语义；dock = 行内改名 +
  *  showMoveDialog）；autoNameBusy/runAutoName 缺省回落模块级实现。
@@ -244,6 +264,8 @@ export function buildLivePiRowMenuItems(opts: {
     });
   }
   items.push({ key: "related-docs", icon: <SIc name="fileText" size={13} />, label: t("sm.relatedDocs") ?? "相关文档", onClick: () => showRelatedDocs(sess.id, sessionTitle(sess)) });
+  // `#` session reference: append the token to the open composer (host expands it at send time).
+  items.push({ key: "insert-into-chat", icon: <SIc name="messageSquare" size={13} />, label: t("sm.insertIntoChat") ?? "引用到输入框", onClick: () => insertSessionReference(sess) });
   // Portable JSON export: lets the user @-reference the session file from any other agent session.
   items.push({
     key: "export-json", icon: <SIc name="download" size={13} />, label: t("sm.export.button"),
