@@ -178,6 +178,8 @@ export function providerConfigDocument(opts: {
   baseURL: string;
   apiKey: string;
   models: Array<{ modelId: string; contextWindow?: number }>;
+  /** Wire API for this provider (default anthropic-messages; the gateway channel uses openai-chat-completions). */
+  apiType?: "anthropic-messages" | "openai-chat-completions" | "openai-responses";
   /** Session default model "provider/model" (defaultModelSelection; app-server runs one process per session, this points at the session model). */
   defaultModelRef?: string;
 }): Record<string, unknown> {
@@ -200,7 +202,13 @@ export function providerConfigDocument(opts: {
       },
     },
   });
-  const [defProvider, defModel] = (opts.defaultModelRef ?? "").split("/");
+  // Split on the FIRST slash only: the model id itself may contain slashes (pi refs such as
+  // `opencode-go/deepseek-v4.1-flash`), and truncating it makes the runtime ask for a model
+  // that does not exist.
+  const defRef = opts.defaultModelRef ?? "";
+  const defCut = defRef.indexOf("/");
+  const defProvider = defCut > 0 ? defRef.slice(0, defCut) : "";
+  const defModel = defCut > 0 ? defRef.slice(defCut + 1) : "";
   const doc: Record<string, unknown> = {
     schemaVersion: 1,
     config: {
@@ -213,7 +221,7 @@ export function providerConfigDocument(opts: {
               group: "standard-personal",
               personalModelIds: opts.models.map((m) => m.modelId),
               access: { type: "zhipu-coding-plan-api-key", apiKey: opts.apiKey },
-              api: { type: "anthropic-messages", baseUrl: opts.baseURL },
+              api: { type: opts.apiType ?? "anthropic-messages", baseUrl: opts.baseURL },
             },
           },
         ],
@@ -1804,6 +1812,8 @@ export function buildTurnEnv(opts: {
   passthroughEnv: Record<string, string | undefined>;
   /** Overrides ZCODE_BASE_URL (app-server channels pass the platform root; default = provider baseURL direct). */
   baseURL?: string;
+  /** Skip ZCODE_BASE_URL entirely (custom providers carry their endpoint in the provider config). */
+  omitBaseUrl?: boolean;
   /** Absolute runtime zcode.cjs path: injects the 3.17+ provider runtime gate env (providerRuntimeEnv). */
   runtimeCjsPath?: string;
   /** Path of the self-authored personal provider config file: overrides ZCODE_PERSONAL_PROVIDER_CONFIG_FILE
@@ -1816,7 +1826,7 @@ export function buildTurnEnv(opts: {
     ...(opts.personalProviderConfigFile ? { ZCODE_PERSONAL_PROVIDER_CONFIG_FILE: opts.personalProviderConfigFile } : {}),
     ZCODE_MODEL: opts.modelRef,
     // Dynamic channels (*-coding-plan/*-start-plan) use registry endpoints; the static table only covers bigmodel/zai.
-    ZCODE_BASE_URL: opts.baseURL ?? baseUrlFor(opts.providerId) ?? PROVIDER_BASE_URL.bigmodel,
+    ...(opts.omitBaseUrl ? {} : { ZCODE_BASE_URL: opts.baseURL ?? baseUrlFor(opts.providerId) ?? PROVIDER_BASE_URL.bigmodel }),
     ZCODE_API_KEY: opts.apiKey,
     ZCODE_ENV: "production",
     ...(opts.appVersion ? { ZCODE_APP_VERSION: opts.appVersion } : {}),

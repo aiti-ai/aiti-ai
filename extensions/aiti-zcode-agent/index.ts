@@ -158,6 +158,12 @@ function normalizeZcodeModelId(id: string): string {
   return isGatewayModel(id) ? `gateway/${id.slice("gateway:".length)}` : id;
 }
 
+/** `channel/model` → `model` (the model part may itself contain slashes: pi refs). */
+function modelIdPart(ref: string): string {
+  const i = ref.indexOf("/");
+  return i >= 0 ? ref.slice(i + 1) : ref;
+}
+
 /** ref → display label (`channel/modelId` → `modelId (channel)`, same format as the catalog; returned as-is when there is no slash). */
 function refDisplayLabel(ref: string): string {
   const i = ref.indexOf("/");
@@ -829,7 +835,7 @@ class ZcodeHandle {
       ? piGatewayModelEntries()
       : buildZcodeCatalogRefs()
         .filter((m) => m.id.split("/")[0] === providerId)
-        .map((m) => ({ modelId: m.id.split("/")[1], label: m.label, contextWindow: ZCODE_CONTEXT_WINDOW }));
+        .map((m) => ({ modelId: modelIdPart(m.id), label: m.label, contextWindow: ZCODE_CONTEXT_WINDOW }));
     // 3.17+ registry model registration: self-built personal provider config (merged with the desktop config; providerId in wire form
     // — model.providerId in app-server setModel is wireProviderId (start-plan carries the builtin: prefix))
     const wireId = wireProviderId(providerId);
@@ -840,6 +846,7 @@ class ZcodeHandle {
       apiKey: cred.apiKey,
       models: protoModels,
       defaultModelRef: modelRef,
+      ...(providerId === "gateway" ? { apiType: "openai-chat-completions" as const, baseURL: `${baseUrlFor(providerId)}/v1` } : {}),
     });
     const env = buildTurnEnv({
       modelRef,
@@ -850,6 +857,10 @@ class ZcodeHandle {
       runtimeCjsPath: runtime.cjsPath,
       personalProviderConfigFile: providerCfgFile,
       ...(gateway ? { baseURL: ZCODE_PLATFORM_BASE_URL } : {}),
+      // The gateway channel carries its endpoint in the personal provider config, not in
+      // ZCODE_BASE_URL: pointing that env at the gateway routes the runtime's *platform* calls
+      // there too (config/session endpoints), which fails before any model request.
+      ...(providerId === "gateway" ? { omitBaseUrl: true } : {}),
     });
     // ZCode 3.11.2 predates the personal provider file: providers come from <home>/v2/config.json,
     // so the gateway channel runs against a prepared home that declares it.
@@ -875,13 +886,13 @@ class ZcodeHandle {
       cwd: this.cwd,
       mode: this.desiredMode ?? featureMode(),
       // The start-plan protocol ref carries the builtin: prefix (triggers the runtime-headers reverse request; catalog/state files still use the bare id)
-      modelRef: `${wireProviderId(providerId)}/${modelRef.split("/")[1] ?? ""}`,
+      modelRef: `${wireProviderId(providerId)}/${modelIdPart(modelRef)}`,
       sessId: this.sessId,
       provider: {
         providerId: wireProviderId(providerId),
         baseURL: baseUrlFor(providerId) ?? (isStartPlanChannel(providerId) ? START_PLAN_BASE_URL : ""),
         apiKey: cred.apiKey,
-        models: protoModels.length > 0 ? protoModels : [{ modelId: modelRef.split("/")[1], contextWindow: ZCODE_CONTEXT_WINDOW }],
+        models: protoModels.length > 0 ? protoModels : [{ modelId: modelIdPart(modelRef), contextWindow: ZCODE_CONTEXT_WINDOW }],
       },
       onProviderHeadersRequest: (req) => this.solveProviderHeaders(req),
       log: (m) => console.log(m),
@@ -977,7 +988,7 @@ class ZcodeHandle {
       ? piGatewayModelEntries()
       : buildZcodeCatalogRefs()
         .filter((m) => m.id.split("/")[0] === providerId)
-        .map((m) => ({ modelId: m.id.split("/")[1], contextWindow: ZCODE_CONTEXT_WINDOW }));
+        .map((m) => ({ modelId: modelIdPart(m.id), contextWindow: ZCODE_CONTEXT_WINDOW }));
     const providerCfgFile = writeProviderConfigFile({
       cacheDir: join(dirname(this.configDir), "cache"),
       providerId: wireProviderId(providerId),
@@ -1504,7 +1515,11 @@ class ZcodeHandle {
 
   /** Switch model: app-server takes effect immediately (session/setModel, same as desktop); oneshot takes effect on the next spawned turn. id must be a "provider/model" ref. */
   async setModel(model: { id: string; provider: string }): Promise<boolean> {
-    const parsed = parseModelRef(model.id);
+    // The picker sends gateway models as `gateway:<ref>`; parseModelRef only understands the
+    // `<provider>/<model>` form, so normalise before validating (otherwise the selection is
+    // rejected and the session silently stays on DEFAULT_MODEL_REF).
+    const normalizedId = normalizeZcodeModelId(String(model.id ?? ""));
+    const parsed = parseModelRef(normalizedId);
     if (!parsed) {
       throw new Error(`[aiti-zcode-agent] 非法模型 ref "${model.id}"（需为 bigmodel/<model> 或 zai/<model>）`);
     }
@@ -1513,12 +1528,11 @@ class ZcodeHandle {
       throw new Error(START_PLAN_UNSUPPORTED);
     }
     const prev = this.model;
-    this.model = { id: model.id, provider: "zcode" };
+    this.model = { id: normalizedId, provider: "zcode" };
     this.emit({ type: "model_select", model: this.model, ...(prev ? { previousModel: prev } : {}), source: "set" });
     this.persistModelState();
     if (this.as) {
-      const parsed = parseModelRef(model.id);
-      await this.as.setModel(`${wireProviderId(parsed?.providerId ?? "")}/${parsed?.modelId ?? ""}`).catch((e) =>
+      await this.as.setModel(`${wireProviderId(parsed.providerId)}/${parsed.modelId}`).catch((e) =>
         console.warn("[aiti-zcode-agent] setModel 即时生效失败（不阻塞切换，下轮重试）:", e instanceof Error ? e.message : e));
     }
     return true;
@@ -2033,13 +2047,14 @@ export default {
           // Seed model: explicit > same-session state restore (the user last switched within this session, with channel validation) > real model from session replay
           // > this agent's last used (per-agent last used) > feature/plan-channel default (priority descending)
           const planChannel = detectPlanProvider(); // null = undetectable (for log display only; validation always goes through the module-level channelUsable)
-          if (typeof options.model?.id === "string" && options.model.id && parseModelRef(options.model.id)) {
+          const seedModelId = typeof options.model?.id === "string" && options.model.id ? normalizeZcodeModelId(options.model.id) : "";
+          if (seedModelId && parseModelRef(seedModelId)) {
             // Explicitly selecting start-plan → reject with a plain-language message (captcha only from the desktop app; pi-web cannot drive it);
             // no silent fallback — the user should be told at click time, not have the model swapped invisibly.
-            if (isStartPlanChannel(options.model.id.split("/")[0])) {
+            if (isStartPlanChannel(seedModelId.split("/")[0])) {
               throw new Error(START_PLAN_UNSUPPORTED);
             }
-            handle.model = { id: options.model.id, provider: "zcode" };
+            handle.model = { id: seedModelId, provider: "zcode" };
           } else if (options.sessionId) {
             const restored = await readExtModelState("zcode", `zcode:${options.sessionId}`);
             if (restored?.selected?.id && parseModelRef(restored.selected.id)) {
