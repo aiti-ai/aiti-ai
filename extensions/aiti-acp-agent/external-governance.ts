@@ -63,6 +63,8 @@ export const CLI_ENV_ALLOW: Record<string, string[]> = {
 	],
 	"acp": [
 		"ACP_*",
+		// openclaw: generated config path (gateway provider) + provider key env
+		"OPENCLAW_CONFIG_PATH", "OPENCLAW_AGENT_DIR", "OPENAI_API_KEY",
 		// dsh (DeepSeek CLI) home + the gateway token env its settings.yaml references
 		"DSH_HOME", "DSH_AGENTS_HOME", "AITI_GATEWAY_TOKEN",
 	],
