@@ -6,7 +6,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { PassThrough } from "node:stream";
-import { PiSpawnHandle, createHandleForTest, PI_SPEC } from "./pi-handle.ts";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { PiSpawnHandle, createHandleForTest, PI_SPEC, readPiSessionHeader, resolveSessionLaunch } from "./pi-handle.ts";
 import { capabilitiesFor } from "./fork-rpc/spec.ts";
 
 function fakeChild() {
@@ -666,4 +669,50 @@ test("handle 级：getSessionStats 线命令失败 → undefined（fail-soft，�
   assert.ok(frame);
   feed(h, { id: frame.id, type: "response", command: "get_session_stats", success: false, error: "boom" });
   assert.equal(await p, undefined, "错误帧 → undefined 而非抛出");
+});
+
+// ── resume launch: an explicit file beats pi's directory guess ──────────────
+// Regression: the host hands over the session file it resolved (legacy dir included),
+// the backend used to ignore it and pass --session-id, pi searched only its computed
+// dir, missed, and created a NEW empty session with the same id (blank chat).
+
+test("resolveSessionLaunch：显式 sessionFile → --session <path>（不再 --session-id 猜目录）", () => {
+  const dir = mkdtempSync(join(tmpdir(), "pi-launch-"));
+  try {
+    const id = "11111111-1111-4111-8111-111111111111";
+    const file = join(dir, `${id}.jsonl`);
+    writeFileSync(file, JSON.stringify({ type: "session", version: 3, id, timestamp: new Date().toISOString(), cwd: "/tmp/proj" }) + "\n");
+    assert.deepEqual(resolveSessionLaunch({ sessionId: id, sessionFile: file }), {
+      args: ["--session", file],
+      sessionId: id,
+    });
+    // Caller without an id still resumes the file (the header carries the id).
+    assert.deepEqual(resolveSessionLaunch({ sessionFile: file }), { args: ["--session", file], sessionId: id });
+    assert.deepEqual(readPiSessionHeader(file), { id, cwd: "/tmp/proj" });
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("resolveSessionLaunch：缺失/无头/串号文件直接抛错（绝不静默起空上下文 agent）", () => {
+  const dir = mkdtempSync(join(tmpdir(), "pi-launch-bad-"));
+  try {
+    assert.throws(() => resolveSessionLaunch({ sessionId: "x", sessionFile: join(dir, "missing.jsonl") }), /not found/);
+    const headerless = join(dir, "tail.jsonl");
+    writeFileSync(headerless, JSON.stringify({ type: "message", id: "m1" }) + "\n");
+    assert.throws(() => resolveSessionLaunch({ sessionFile: headerless }), /missing "session" header/);
+    const ok = join(dir, "ok.jsonl");
+    writeFileSync(ok, JSON.stringify({ type: "session", version: 3, id: "a", cwd: "/tmp" }) + "\n");
+    assert.throws(() => resolveSessionLaunch({ sessionId: "b", sessionFile: ok }), /id mismatch/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("resolveSessionLaunch：无文件时保持 --session-id（新会话），未给 id 则铸造一个", () => {
+  assert.deepEqual(resolveSessionLaunch({ sessionId: "abc" }), { args: ["--session-id", "abc"], sessionId: "abc" });
+  const minted = resolveSessionLaunch({});
+  assert.equal(minted.args[0], "--session-id");
+  assert.match(minted.args[1], /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/);
+  assert.equal(minted.sessionId, minted.args[1]);
 });
