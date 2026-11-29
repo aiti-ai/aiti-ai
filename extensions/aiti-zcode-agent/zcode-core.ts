@@ -184,6 +184,16 @@ export function providerConfigDocument(opts: {
   defaultModelRef?: string;
 }): Record<string, unknown> {
   const reasoningValues = ["disabled", "enabled"];
+  // The runtime resolves the turn's provider model from the FIRST entry of the provider's model
+  // list (it ignores defaultModelSelection / ZCODE_MODEL for personal providers), so the selected
+  // model has to lead the list — otherwise every turn runs on whichever model happens to be #1.
+  const wanted = (opts.defaultModelRef ?? "").slice((opts.defaultModelRef ?? "").indexOf("/") + 1);
+  const orderedModels = wanted
+    ? [...opts.models].sort((a, b) => (a.modelId === wanted ? -1 : b.modelId === wanted ? 1 : 0))
+    : opts.models;
+  const isGateway = opts.providerId === GATEWAY_PROVIDER_ID;
+  const apiType = opts.apiType ?? (isGateway ? "openai-chat-completions" : "anthropic-messages");
+  const apiBase = isGateway && !/\/v1\/?$/.test(opts.baseURL) ? `${opts.baseURL.replace(/\/+$/, "")}/v1` : opts.baseURL;
   const modelCard = (m: { modelId: string; contextWindow?: number }) => ({
     providerId: opts.providerId,
     modelId: m.modelId,
@@ -219,16 +229,16 @@ export function providerConfigDocument(opts: {
             ...(opts.providerName ? { providerName: opts.providerName } : {}),
             config: {
               group: "standard-personal",
-              personalModelIds: opts.models.map((m) => m.modelId),
-              access: { type: "zhipu-coding-plan-api-key", apiKey: opts.apiKey },
-              api: { type: opts.apiType ?? "anthropic-messages", baseUrl: opts.baseURL },
+              personalModelIds: orderedModels.map((m) => m.modelId),
+              access: { type: isGateway ? "api-key" : "zhipu-coding-plan-api-key", apiKey: opts.apiKey },
+              api: { type: apiType, baseUrl: apiBase },
             },
           },
         ],
       },
       modelConfigRules: {
         providerModelRules: [],
-        manualProviderModelRules: opts.models.map(modelCard),
+        manualProviderModelRules: orderedModels.map(modelCard),
       },
       ...(defProvider && defModel ? { defaultModelSelection: { providerId: defProvider, modelId: defModel } } : {}),
     },
