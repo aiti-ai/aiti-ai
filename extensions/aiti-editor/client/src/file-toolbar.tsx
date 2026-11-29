@@ -297,6 +297,7 @@ export function FileToolbar(props: {
   const menu = (
     <div style={{ position: "absolute", top: "100%", right: 0, zIndex: 100,
       display: "flex", flexDirection: "column", gap: 2, padding: 6, minWidth: 170, maxWidth: "92vw",
+      maxHeight: "80vh", overflowY: "auto",
       background: "var(--bg,#fff)", border: "1px solid var(--border,#d0d0d0)", borderRadius: 10,
       boxShadow: "0 4px 12px rgba(0,0,0,0.15)", fontSize: 12 }}>
       {/* ── 菜单单行化重排（2026-11-24，方案 docs/aiti-menu-single-row-plan.md §4.1/§5.4）：
