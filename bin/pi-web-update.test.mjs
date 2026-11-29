@@ -1,12 +1,26 @@
 import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import { test } from "node:test";
 import {
   ALLOW_SCRIPTS,
   MANUAL_COMMAND,
+  acquirePrefetchLock,
+  cleanPrefetch,
+  commitArchive,
+  createOutput,
+  describeCommitBlocker,
   fetchLatestArchiveRelease,
   npmInstallArgs,
+  prefetchArchive,
+  prefetchPaths,
+  readReleaseVersion,
   releaseSources,
   resolveChannelTag,
+  resolveUpdateMode,
+  rollbackArchive,
+  runUpdate,
 } from "./pi-web-update.js";
 
 test("npmInstallArgs passes an explicit allow-scripts list after the package spec", () => {
@@ -105,4 +119,313 @@ test("releaseSources: tag argument switches latest to tags/<tag> on both registr
   assert.ok(ge.url.endsWith("/releases/tags/v1.2.3"));
   const [ghLatest] = releaseSources({});
   assert.ok(ghLatest.url.endsWith("/releases/latest"));
+});
+
+// ---- two-phase update (prefetch -> commit inside the stop window) ----------
+
+function memoryStream() {
+  const chunks = [];
+  return { chunks, write: (chunk) => chunks.push(String(chunk)), text: () => chunks.join("") };
+}
+
+function quietOutput(overrides = {}) {
+  return { json: false, log() {}, warn() {}, error() {}, emit() {}, ...overrides };
+}
+
+// A minimal archive install: RELEASE.txt, a BUILD_ID and a bin that prints its
+// own version (the self-check spawns it).
+function makeInstall(root, version, name = `aiti-web-v${version}`) {
+  const dir = path.join(root, name);
+  fs.mkdirSync(path.join(dir, "bin"), { recursive: true });
+  fs.mkdirSync(path.join(dir, ".next"), { recursive: true });
+  fs.writeFileSync(path.join(dir, "RELEASE.txt"), `version=${version}\nbuiltAt=2026-01-01T00:00:00Z\n`);
+  fs.writeFileSync(path.join(dir, ".next", "BUILD_ID"), `build-${version}\n`);
+  fs.writeFileSync(path.join(dir, "bin", "pi-web.js"), `console.log(${JSON.stringify(version)});\n`);
+  return dir;
+}
+
+function fakeRelease(tag, size = 1024 * 1024) {
+  return {
+    source: "GitHub (test)",
+    tag,
+    assets: [
+      { name: `aiti-web-${tag}-universal.tar.gz`, browser_download_url: "https://example/archive", size },
+      { name: "checksums.txt", browser_download_url: "https://example/checksums.txt" },
+    ],
+  };
+}
+
+// Extraction is stubbed: the real tar layout is covered by the packaging tests.
+function fakeExtract(version) {
+  return (_archivePath, destDir) => {
+    const app = path.join(destDir, "aiti-web");
+    fs.mkdirSync(path.join(app, "bin"), { recursive: true });
+    fs.mkdirSync(path.join(app, ".next"), { recursive: true });
+    fs.writeFileSync(path.join(app, "RELEASE.txt"), `version=${version}\n`);
+    fs.writeFileSync(path.join(app, ".next", "BUILD_ID"), `build-${version}\n`);
+    fs.writeFileSync(path.join(app, "bin", "pi-web.js"), `console.log(${JSON.stringify(version)});\n`);
+  };
+}
+
+function fakeFetchBuffer(checksum = "deadbeef") {
+  return async (url) => Buffer.from(url.endsWith("checksums.txt")
+    ? `${checksum}  aiti-web-v0.2.0-universal.tar.gz\n`
+    : "archive-bytes");
+}
+
+function prefetchDeps(patched = {}) {
+  return {
+    fetchLatestRelease: async () => fakeRelease("v0.2.0"),
+    fetchBuffer: fakeFetchBuffer(),
+    checksum: () => "deadbeef",
+    extract: fakeExtract("0.2.0"),
+    out: quietOutput(),
+    ...patched,
+  };
+}
+
+test("prefetchPaths keeps the stage next to the install (same filesystem as the swap target)", () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "pi-web-paths-"));
+  try {
+    const install = makeInstall(root, "0.1.0");
+    const paths = prefetchPaths(install);
+    assert.equal(paths.installRoot, root);
+    assert.equal(paths.stageRoot, path.join(root, ".pi-web-stage"));
+    assert.equal(paths.prefetchLockPath, path.join(root, ".pi-web-prefetch.lock"));
+    assert.ok(paths.statePath.startsWith(paths.stageRoot));
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("prefetchArchive stages the release next to the install and reuses it on the second run", async (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "pi-web-prefetch-"));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const install = makeInstall(root, "0.1.0");
+
+  const first = await prefetchArchive({ pkgDir: install, currentVersion: "0.1.0", ...prefetchDeps() });
+  assert.equal(first.ok, true);
+  assert.equal(first.version, "0.2.0");
+  assert.equal(first.reused, false);
+  assert.equal(first.checksumVerified, true);
+  assert.equal(first.stagedAppDir, path.join(root, ".pi-web-stage", "0.2.0", "aiti-web"));
+  assert.equal(readReleaseVersion(first.stagedAppDir), "0.2.0");
+
+  const state = JSON.parse(fs.readFileSync(path.join(root, ".pi-web-stage", "state.json"), "utf8"));
+  assert.equal(state.status, "done");
+  assert.equal(state.channel, "archive");
+  assert.equal(state.fromVersion, "0.1.0");
+  assert.equal(state.installDir, install);
+  assert.equal(state.stagedAppDir, first.stagedAppDir);
+  assert.equal(state.checksumVerified, true);
+  // The download work dir must not survive the prefetch.
+  assert.equal(fs.readdirSync(path.join(root, ".pi-web-stage")).some((entry) => entry.startsWith(".download-")), false);
+
+  const second = await prefetchArchive({ pkgDir: install, currentVersion: "0.1.0", ...prefetchDeps() });
+  assert.equal(second.ok, true);
+  assert.equal(second.reused, true);
+  assert.equal(second.durationMs, 0);
+});
+
+test("prefetchArchive refuses a target that is not newer and writes no state", async (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "pi-web-prefetch-same-"));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const install = makeInstall(root, "0.2.0");
+  const result = await prefetchArchive({ pkgDir: install, currentVersion: "0.2.0", ...prefetchDeps() });
+  assert.equal(result.ok, true);
+  assert.equal(result.upToDate, true);
+  assert.equal(fs.existsSync(path.join(root, ".pi-web-stage")), false);
+});
+
+test("prefetchArchive rejects a checksum mismatch and leaves no reusable stage", async (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "pi-web-prefetch-bad-"));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const install = makeInstall(root, "0.1.0");
+  const result = await prefetchArchive({
+    pkgDir: install,
+    currentVersion: "0.1.0",
+    ...prefetchDeps({ checksum: () => "cafebabe" }),
+  });
+  assert.equal(result.ok, false);
+  assert.match(result.message, /sha256 mismatch/);
+  assert.equal(fs.existsSync(path.join(root, ".pi-web-stage", "0.2.0")), false);
+});
+
+test("commitArchive renames the staged tree in place and keeps the previous install for rollback", async (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "pi-web-commit-"));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const install = makeInstall(root, "0.1.0");
+  await prefetchArchive({ pkgDir: install, currentVersion: "0.1.0", ...prefetchDeps() });
+
+  const repoints = [];
+  const repoint = (dir, options) => repoints.push({ dir, oldEntry: options.oldEntry });
+  const committed = await commitArchive({ pkgDir: install, currentVersion: "0.1.0", repoint, out: quietOutput() });
+  assert.equal(committed.ok, true, committed.message);
+  assert.equal(committed.method, "rename");
+  assert.equal(committed.fromVersion, "0.1.0");
+  assert.equal(committed.toVersion, "0.2.0");
+  assert.equal(committed.durationMs >= 0, true);
+  assert.equal(readReleaseVersion(path.join(root, "aiti-web-v0.2.0")), "0.2.0");
+  assert.equal(readReleaseVersion(install), "0.1.0", "the old install must survive as rollback capital");
+  assert.deepEqual(repoints, [{ dir: path.join(root, "aiti-web-v0.2.0"), oldEntry: path.join(install, "bin", "pi-web.js") }]);
+
+  const record = JSON.parse(fs.readFileSync(path.join(root, ".pi-web-stage", "rollback.json"), "utf8"));
+  assert.equal(record.fromVersion, "0.1.0");
+  assert.equal(record.toVersion, "0.2.0");
+  assert.equal(record.fromDir, install);
+  assert.equal(record.toDir, path.join(root, "aiti-web-v0.2.0"));
+
+  const rolled = rollbackArchive({ pkgDir: path.join(root, "aiti-web-v0.2.0"), repoint, out: quietOutput() });
+  assert.equal(rolled.ok, true, rolled.message);
+  assert.equal(rolled.toVersion, "0.1.0");
+  assert.deepEqual(repoints[1], {
+    dir: install,
+    oldEntry: path.join(root, "aiti-web-v0.2.0", "bin", "pi-web.js"),
+  });
+});
+
+test("commitArchive refuses a prefetch staged from another version", async (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "pi-web-commit-stale-"));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const install = makeInstall(root, "0.1.0");
+  await prefetchArchive({ pkgDir: install, currentVersion: "0.1.0", ...prefetchDeps() });
+
+  const committed = await commitArchive({ pkgDir: install, currentVersion: "0.1.1", repoint: () => {}, out: quietOutput() });
+  assert.equal(committed.ok, false);
+  assert.match(committed.message, /staged from 0\.1\.0/);
+  assert.equal(readReleaseVersion(install), "0.1.0");
+});
+
+test("describeCommitBlocker rejects missing, foreign and unfinished prefetches", () => {
+  assert.match(describeCommitBlocker(null, {}), /no prefetched update/);
+  assert.match(describeCommitBlocker({ channel: "archive", status: "running", stagedAppDir: "/x" }, {}), /not ready/);
+  assert.match(
+    describeCommitBlocker({ channel: "archive", status: "done", stagedAppDir: "/x", installDir: "/a" }, { installDir: "/b" }),
+    /staged for \/a/,
+  );
+  assert.equal(describeCommitBlocker({ channel: "archive", status: "done", stagedAppDir: "/x" }, {}), null);
+});
+
+test("cleanPrefetch keeps the newest previous installs and drops staged leftovers", (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "pi-web-clean-"));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const oldest = makeInstall(root, "0.1.0");
+  const previous = makeInstall(root, "0.1.1");
+  const current = makeInstall(root, "0.2.0");
+  fs.mkdirSync(path.join(root, ".pi-web-stage", "0.3.0", "aiti-web"), { recursive: true });
+
+  const result = cleanPrefetch({ pkgDir: current, keep: 1, out: quietOutput() });
+  assert.deepEqual(result.keptInstalls, [previous]);
+  assert.equal(fs.existsSync(previous), true);
+  assert.equal(fs.existsSync(current), true);
+  assert.equal(fs.existsSync(oldest), false);
+  assert.equal(fs.existsSync(path.join(root, ".pi-web-stage", "0.3.0")), false);
+});
+
+test("acquirePrefetchLock serializes prefetches without taking the update lock", (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "pi-web-locks-"));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const install = makeInstall(root, "0.1.0");
+
+  const first = acquirePrefetchLock(install, { pid: 111 });
+  assert.equal(first.ok, true);
+  assert.equal(first.lockPath, path.join(root, ".pi-web-prefetch.lock"));
+  assert.equal(fs.existsSync(path.join(root, ".pi-web-update.lock")), false);
+
+  const second = acquirePrefetchLock(install, { pid: 222, isAlive: () => true });
+  assert.equal(second.ok, false);
+  assert.equal(second.holder.pid, 111);
+
+  first.release();
+  const third = acquirePrefetchLock(install, { pid: 333 });
+  assert.equal(third.ok, true);
+  third.release();
+});
+
+test("resolveUpdateMode rejects conflicting flags and defaults to install", () => {
+  assert.equal(resolveUpdateMode({}), "install");
+  assert.equal(resolveUpdateMode({ check: true }), "check");
+  assert.equal(resolveUpdateMode({ download: true }), "download");
+  assert.equal(resolveUpdateMode({ prefetchStatus: true }), "status");
+  assert.equal(resolveUpdateMode({ clean: true }), "clean");
+  assert.throws(() => resolveUpdateMode({ download: true, commit: true }), /Use only one/);
+  assert.throws(() => resolveUpdateMode({ check: true, download: true }), /cannot be combined/);
+});
+
+test("createOutput keeps stdout parseable with --json", () => {
+  const stdout = memoryStream();
+  const stderr = memoryStream();
+  const out = createOutput({ json: true, stdout, stderr });
+  out.log("progress");
+  out.warn("careful");
+  out.emit({ ok: true });
+  assert.equal(stdout.text(), "{\"ok\":true}\n");
+  assert.match(stderr.text(), /progress\ncareful\n/);
+
+  const plainOut = memoryStream();
+  const plainErr = memoryStream();
+  const plain = createOutput({ json: false, stdout: plainOut, stderr: plainErr });
+  plain.log("hello");
+  plain.emit({ ok: true });
+  assert.equal(plainOut.text(), "hello\n");
+  assert.equal(plainErr.text(), "");
+});
+
+test("runUpdate --download --json prefetches through the prefetch lock", async (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "pi-web-mode-"));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const install = makeInstall(root, "0.1.0");
+  const stdout = memoryStream();
+  const stderr = memoryStream();
+  const out = createOutput({ json: true, stdout, stderr });
+  const locks = [];
+
+  const code = await runUpdate({
+    ...prefetchDeps(),
+    pkgDir: install,
+    currentVersion: "0.1.0",
+    download: true,
+    json: true,
+    out,
+    acquirePrefetchLock: (pkgDir) => {
+      const lock = acquirePrefetchLock(pkgDir, { pid: 4242 });
+      locks.push(lock);
+      return lock;
+    },
+  });
+
+  assert.equal(code, 0);
+  const lines = stdout.text().trim().split("\n");
+  assert.equal(lines.length, 1, `stdout must carry exactly one JSON line, got: ${stdout.text()}`);
+  const payload = JSON.parse(lines[0]);
+  assert.equal(payload.ok, true);
+  assert.equal(payload.phase, "download");
+  assert.equal(payload.version, "0.2.0");
+  assert.equal(payload.reused, false);
+  assert.equal(locks.length, 1);
+  assert.equal(fs.existsSync(path.join(root, ".pi-web-prefetch.lock")), false, "the lock must be released");
+  assert.match(stderr.text(), /Downloading aiti-web-v0\.2\.0-universal\.tar\.gz/);
+});
+
+test("runUpdate --download on a non-archive install explains the supported path", async (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "pi-web-mode-npm-"));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const pkgDir = path.join(root, "node_modules", "@aiti-ai", "pi-web");
+  fs.mkdirSync(path.join(pkgDir, ".next"), { recursive: true });
+  fs.writeFileSync(path.join(pkgDir, ".next", "BUILD_ID"), "x");
+  const errors = [];
+  const code = await runUpdate({
+    pkgDir,
+    currentVersion: "0.1.0",
+    download: true,
+    out: {
+      json: false,
+      log() {},
+      warn() {},
+      emit() {},
+      error: (message) => errors.push(message),
+    },
+  });
+  assert.equal(code, 1);
+  assert.match(errors.join("\n"), /not implemented for npm installs/);
 });

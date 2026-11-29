@@ -37,8 +37,29 @@ const COMMAND_OPTIONS = {
   status: {},
   stop: { port: { type: "string", short: "p" } },
   open: { port: { type: "string", short: "p" } },
-  update: { check: { type: "boolean" } },
+  update: {
+    check: { type: "boolean" },
+    download: { type: "boolean" },
+    commit: { type: "boolean" },
+    rollback: { type: "boolean" },
+    "prefetch-status": { type: "boolean" },
+    clean: { type: "boolean" },
+    json: { type: "boolean" },
+    wait: { type: "boolean" },
+    to: { type: "string" },
+    keep: { type: "string" },
+  },
 };
+
+// --keep <n>: how many previous installs --clean keeps (0 = none).
+function normalizeKeep(value) {
+  if (typeof value !== "string" || !/^\d+$/.test(value)) {
+    throw new Error("--keep must be a non-negative integer.");
+  }
+  const keep = Number(value);
+  if (!Number.isSafeInteger(keep)) throw new Error("--keep must be a non-negative integer.");
+  return keep;
+}
 
 function getHelpText() {
   return `Usage: pi-web [command] [options]
@@ -52,6 +73,14 @@ Commands:
   stop [--port <port>]       Stop a running server
   open [--port <port>]       Open a running server in the browser
   update [--check]           Self-update via the install channel (npm global / release archive)
+  update --download          Prefetch an update while the server keeps serving (archive installs)
+         [--to <version>]      Prefetch this exact release instead of the current channel
+         [--wait]              Wait for a prefetch that is already running
+  update --commit            Apply the prefetched update (the server must be stopped)
+  update --rollback          Point the launcher back at the previous install
+  update --prefetch-status   Show the prefetched update state
+  update --clean [--keep N]  Remove staged downloads and old installs (default: keep 1)
+  update --json              Print one machine-readable result line on stdout
   wrapper --config <file>    (internal) Host a detachable agent process for this installation
 
 Options:
@@ -112,6 +141,15 @@ function parseCommandLine(args = process.argv.slice(2), env = process.env) {
     help: false,
     port: values.port === undefined ? undefined : normalizePort(values.port),
     check: values.check === true,
+    download: values.download === true,
+    commit: values.commit === true,
+    rollback: values.rollback === true,
+    prefetchStatus: values["prefetch-status"] === true,
+    clean: values.clean === true,
+    json: values.json === true,
+    wait: values.wait === true,
+    to: values.to,
+    keep: values.keep === undefined ? undefined : normalizeKeep(values.keep),
   };
 }
 

@@ -102,6 +102,15 @@ async function runCommand(options, {
     case "update":
       return runUpdate({
         check: options.check,
+        download: options.download,
+        commit: options.commit,
+        rollback: options.rollback,
+        prefetchStatus: options.prefetchStatus,
+        clean: options.clean,
+        json: options.json,
+        wait: options.wait,
+        to: options.to,
+        keep: options.keep,
         currentVersion: getPackageVersion(pkgDir),
         pkgDir,
         listRecords: list,
