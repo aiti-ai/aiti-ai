@@ -17,7 +17,7 @@ const bases = [
 for (const base of bases) {
   const dest = join(base, "aiti-codex-agent");
   mkdirSync(dest, { recursive: true });
-  for (const f of ["index.ts","package.json","external-governance.ts", "codex-quota.ts"]) {
+  for (const f of ["index.ts","package.json","external-governance.ts", "codex-quota.ts", "gateway-model-group.ts"]) {
     if (existsSync(join(root, f))) cpSync(join(root, f), join(dest, f));
   }
   // 登录 UI 已统一到 aiti-agent-manager（2026-09-13）：受控登录 client/弹窗不再部署
