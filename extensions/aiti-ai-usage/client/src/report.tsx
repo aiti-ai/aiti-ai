@@ -112,8 +112,9 @@ export const SMALL_MQ = "(max-width: 640px)";
 
 /** Live small-screen flag: driven by matchMedia change events only (no polling, no resize timers). */
 function useIsSmall(): boolean {
-  const [small, setSmall] = useState(() => typeof window !== "undefined" && window.matchMedia(SMALL_MQ).matches);
+  const [small, setSmall] = useState(() => typeof window !== "undefined" && !!window.matchMedia && window.matchMedia(SMALL_MQ).matches);
   useEffect(() => {
+    if (typeof window === "undefined" || !window.matchMedia) return;
     const mq = window.matchMedia(SMALL_MQ);
     const onChange = () => setSmall(mq.matches);
     mq.addEventListener("change", onChange);
