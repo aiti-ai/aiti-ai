@@ -198,6 +198,14 @@ function sessionReadTool(currentSid: string) {
 // 「数据帧 + 零请求」。实现见 server/activity-bus.ts；总线缺席时静默（退化为原有行为，不致命）。
 
 // 命名为模块常量：server.startup 经 ext.services.* 接入 ctx.services 出口（DI 方案 P1）
+// Index vacuum cadence (hook schedule). Default daily: most runs are a no-op once
+// freelist is 0, and the worker caps incremental vacuum at 30s. Override with
+// PI_SM_VACUUM_INTERVAL_SEC when a weekly/monthly cadence is preferred
+// (604800 = 7d, 2592000 = 30d); values below 1h are ignored as a guard.
+const VACUUM_INTERVAL_SEC = (() => {
+  const n = Number(process.env.PI_SM_VACUUM_INTERVAL_SEC);
+  return Number.isFinite(n) && n >= 3600 ? Math.floor(n) : 86_400;
+})();
 const ext = {
   id: "session-manager",
   name: "Session Manager",
@@ -333,7 +341,7 @@ const ext = {
     {
       id: "session-index-vacuum",
       name: "i18n:sm.sch.vacuum",
-      intervalSec: 86400,
+      intervalSec: VACUUM_INTERVAL_SEC,
       enabled: true,
       run: (sctx: { configDir?: string }) => {
         const dir = sctx?.configDir || smConfigDir;
@@ -1099,6 +1107,8 @@ const ext = {
         "sm.pendingRemoval": "處理中…",
         "sm.optSlow": "操作仍在背景處理，行會保持隱藏直到完成；完成後列表會自動重新整理",
         "sm.archiveFailed": "歸檔失敗",
+        "sm.cancel": "取消",
+        "sm.archive": "歸檔",
         "sm.archiveSkipped": "{count} 個會話正在開啟/執行中，已跳過",
         "sm.composerArchive": "歸檔會話",
         "sm.composerArchivePending": "待歸檔——執行正常結束後自動歸檔；點擊可取消",
