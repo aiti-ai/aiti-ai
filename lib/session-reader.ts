@@ -1296,7 +1296,12 @@ export function openSessionManager(
 
 export async function resolveSessionPath(sessionId: string): Promise<string | null> {
   const cached = getPathCache().get(sessionId);
-  if (cached) return cached;
+  // A cached path can outlive the file: a migration or a manual move relocated it on
+  // disk while this process kept the old string. Returning it makes callers resume a
+  // path that no longer exists — pi then recreates the session there, headerless, next
+  // to the real history (2026-11-29: a migrated session grew a second file this way).
+  if (cached && existsSync(cached)) return cached;
+  if (cached) invalidateSessionPathCache(sessionId);
 
   const targetedPath = await findSessionPathById(sessionId);
   if (targetedPath) {
