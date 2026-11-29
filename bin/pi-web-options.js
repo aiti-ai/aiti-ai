@@ -48,6 +48,11 @@ const COMMAND_OPTIONS = {
     wait: { type: "boolean" },
     to: { type: "string" },
     keep: { type: "string" },
+    ref: { type: "string" },
+    build: { type: "string" },
+    registry: { type: "string" },
+    "no-smoke": { type: "boolean" },
+    "pkg-dir": { type: "string" },
   },
 };
 
@@ -72,9 +77,13 @@ Commands:
   status                     List running Pi Web servers
   stop [--port <port>]       Stop a running server
   open [--port <port>]       Open a running server in the browser
-  update [--check]           Self-update via the install channel (npm global / release archive)
-  update --download          Prefetch an update while the server keeps serving (archive installs)
+  update [--check]           Self-update via the install channel (npm global / release archive / git)
+  update --download          Prefetch an update while the server keeps serving
          [--to <version>]      Prefetch this exact release instead of the current channel
+         [--registry <url>]    npm installs: registry override (default: npm config get registry)
+         [--ref <git-ref>]     Git checkouts: target ref (default: origin/main)
+         [--build <command>]   Git checkouts: build command (default: npm run build)
+         [--no-smoke]          Git checkouts: skip the throwaway boot of the staged build
          [--wait]              Wait for a prefetch that is already running
   update --commit            Apply the prefetched update (the server must be stopped)
   update --rollback          Point the launcher back at the previous install
@@ -150,6 +159,11 @@ function parseCommandLine(args = process.argv.slice(2), env = process.env) {
     wait: values.wait === true,
     to: values.to,
     keep: values.keep === undefined ? undefined : normalizeKeep(values.keep),
+    ref: values.ref,
+    build: values.build,
+    registry: values.registry,
+    smoke: values["no-smoke"] !== true,
+    pkgDir: values["pkg-dir"],
   };
 }
 
