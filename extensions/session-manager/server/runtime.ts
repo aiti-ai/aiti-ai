@@ -38,9 +38,11 @@ export interface ExtCoreLike {
   getRunningSessionIds(): Promise<string[]>;
   /** Attached (alive, possibly idle) rpc sessions — optional for old cores; guards fall back to running-only. */
   getAliveSessionIds?(): Promise<string[]>;
-  /** 主动释放一个 alive-but-idle 的 rpc 会话（可选——旧核心无此能力时保持原守卫）。
-   *  running 会话不碰（返回 "running"）；非本进程持有返回 "missing"。 */
-  stopAliveSession?(id: string): Promise<"stopped" | "running" | "not-alive" | "missing" | "still-alive">;
+  /** Actively release an alive-but-idle rpc session (optional — old cores keep the original guard).
+   *  Running sessions are never touched (returns "running"); externally held ones return "missing".
+   *  opts.force: bound the graceful shutdown, then destroy a wedged idle handle (an idle handle
+   *  must never block archiving forever). */
+  stopAliveSession?(id: string, opts?: { force?: boolean; timeoutMs?: number }): Promise<"stopped" | "running" | "not-alive" | "missing" | "still-alive">;
 }
 
 /** Running ∪ alive: idle-but-open sessions still own their JSONL (next turn recreates it after a move). */
@@ -64,7 +66,9 @@ export async function releaseIdleFor(ids: string[], core: ExtCoreLike): Promise<
   if (!core.stopAliveSession) return alive;
   for (const id of ids) {
     if (!running.has(id) && alive.has(id)) {
-      try { await core.stopAliveSession(id); } catch { /* 释放失败：保持守卫 */ }
+      // Idle handle: bound the graceful close and force-destroy it if it wedges — an explicit
+      // archive/move must not be refused because a hung idle handle never finishes closing.
+      try { await core.stopAliveSession(id, { force: true }); } catch { /* release failed: keep the guard */ }
     }
   }
   // shutdown 异步完成后 wrapper 已退出 registry → 重取守卫集（释放成功的自然消失）
@@ -221,7 +225,9 @@ export async function runArchive(
   if (ids && ids.length && core.stopAliveSession) {
     for (const id of ids) {
       if (!running.has(id) && alive.has(id)) {
-        try { await core.stopAliveSession(id); } catch { /* 释放失败：保持守卫 */ }
+        // Idle handle: bound the graceful close and force-destroy it if it wedges — an explicit
+        // archive must not be refused because a hung idle handle never finishes closing.
+        try { await core.stopAliveSession(id, { force: true }); } catch { /* release failed: keep the guard */ }
       }
     }
     // shutdown 异步完成后 wrapper 已退出 registry → 重取守卫集（释放成功的自然消失）
@@ -258,6 +264,13 @@ export async function runArchive(
       skippedIds = skippedIds.filter((id) => !digest.includes(id));
       alreadyArchived.push(...digest.map(asAsked));
       ids = ids.filter((id) => !digest.includes(id));
+    }
+    // Diagnose a skip at the point it happens: silent skips are indistinguishable from "the
+    // archive worked and the list is stale" on the client (the row simply returns after a
+    // refresh). `!s` = the host list no longer knows the file; alive = a handle outlived the
+    // force-release pass above.
+    for (const id of skippedIds) {
+      console.warn(`[session-manager] archive skipped ${id}: ${!byId.has(id) ? "not in listSessions (unindexed / no live file)" : alive.has(id) ? "alive handle survived force release" : "unknown"}`);
     }
     skippedIds = skippedIds.map(asAsked);
     candidates = ids.map((id) => byId.get(id)).filter((x): x is NonNullable<typeof x> => !!x)

@@ -29,8 +29,8 @@ export function makeExtCore(): ExtCoreApi {
     async getAliveSessionIds() {
       return getAliveRpcSessionIds();
     },
-    async stopAliveSession(id) {
-      return stopIdleRpcSession(id);
+    async stopAliveSession(id, opts) {
+      return stopIdleRpcSession(id, opts);
     },
     async getHomeDir() {
       return homedir();
