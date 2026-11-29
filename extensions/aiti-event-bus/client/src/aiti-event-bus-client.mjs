@@ -77,6 +77,11 @@ function desiredTypes(b) {
   return [...set];
 }
 
+/** Signature of a desired whitelist ("ALL" for the all-frames mode, order-insensitive). */
+function signatureOf(types) {
+  return types === null ? "ALL" : JSON.stringify([...types].sort());
+}
+
 function pushSubscription(b, forReady) {
   // 需要连接已建（hello 到达拿到 connId）。未连上时挂起，hello handler 里重调。
   if (!b.conn) { b.pendingPush = true; return; }
@@ -86,7 +91,41 @@ function pushSubscription(b, forReady) {
     // 否则后加入的全帧订阅者会被残留白名单致盲；从未声明过则无事可做。
     if (!b.everPushed) { b.pendingPush = false; return; }
   }
+  // [dedupe] The same connection already declared this exact whitelist
+  // (order-insensitive) successfully: skip the redundant POST. Hot path: many
+  // components subscribe to overlapping topics / remount churn — every
+  // subscribeTopics triggers a push while the aggregate whitelist is unchanged
+  // (measured ~730 POST/h in prod, most of them duplicates). The signature means
+  // "the whitelist currently in effect server-side": recorded only after a
+  // successful POST, cleared by setConn(null) (reconnect / STALE rebuild / hello
+  // always re-declare), never recorded on failure — retry backoff therefore
+  // bypasses the dedupe naturally. When skipped, the subscription is already
+  // in effect: release the ready waiters.
+  const sig = signatureOf(types);
+  if (b.lastPushedSig === sig) {
+    // Skipped = the desired whitelist is already in effect server-side: release
+    // every ready waiter (same signature-match rule as the settle release —
+    // forReady alone would strand waiters that coalesced onto earlier pushes).
+    if (b.readyResolvers.length) {
+      for (const r of b.readyResolvers) r.resolve();
+      b.readyResolvers.length = 0;
+    }
+    b.pendingPush = false;
+    return;
+  }
+  // [in-flight coalesce] A POST is already in the air. Page-mount bursts fire
+  // several subscribeTopics before the first POST settles (measured 4 identical
+  // POSTs per page load) — the dedupe signature above can't see them (it is
+  // recorded only on success). Same signature rides silently; a different one
+  // defers to the settle path: the success callback re-pushes towards the
+  // latest desired set (changed comparison — same convergence as before),
+  // after which the ready waiters release via the same signature match.
+  if (b.pushFlight) {
+    b.pendingPush = false;
+    return;
+  }
   const conn = b.conn;
+  b.pushFlight = { sig }; // in-flight while the POST is out (coalesce, see above)
   fetch(apiUrl(activeCtx ?? b.hostCtx, "/api/extensions/aiti-event-bus/subscribe"), {
     method: "POST",
     headers: { "content-type": "application/json" },
@@ -104,8 +143,16 @@ function pushSubscription(b, forReady) {
     }
     return r.json();
   }).then((d) => {
+    b.pushFlight = null; // settle: coalesced pushes may proceed again (see pushSubscription)
+    if (b.conn !== conn) {
+      // The connection was replaced mid-flight (rebuild): the server-side state
+      // of the new conn is unknown — void this result (setConn cleared the
+      // signature; the new hello flow re-declares on its own).
+      return;
+    }
     if (!d || d.ok !== true) throw new Error((d && d.error) || "subscribe 失败");
     b.everPushed = true;
+    b.lastPushedSig = sig; // whitelist this POST just made effective server-side (dedupe signature, see pushSubscription)
     b.pendingPush = false;
     b.subRetryCount = 0; // 订阅生效：退避重试计数复位（失败后不递增到放弃）
     // 订阅生效：逃出 stale 循环。仅当距上次 STALE 超过窗口才复位计数——
@@ -124,11 +171,21 @@ function pushSubscription(b, forReady) {
       : (types === null || latest.length !== prev.length || latest.some((t) => !prev.includes(t)));
     b.lastPushedAll = latest === null;
     if (changed) pushSubscription(b, false);
-    if (forReady) {
+    // Settle release: every ready waiter whose expected whitelist is now in
+    // effect (signature match — covers waiters that arrived while a push was
+    // in flight; their callers could not carry forReady into the POST).
+    if (b.readyResolvers.length && b.lastPushedSig === signatureOf(desiredTypes(b))) {
       for (const r of b.readyResolvers) r.resolve();
       b.readyResolvers.length = 0;
     }
   }).catch((e) => {
+    b.pushFlight = null; // settle on failure too (retry/rebuild paths re-push)
+    if (b.conn !== conn) {
+      // Connection replaced mid-flight (rebuild): the new hello flow owns the
+      // re-declaration — void this failure (no retry against a dead conn,
+      // no rejects into waiters the rebuild will re-feed).
+      return;
+    }
     // STALE_CONN（conn 失效：服务端 reload 重建 conns / 半开清理误伤）：静默重建——
     // 关旧 ES、清 conn（setConn(null) 置 pendingPush）、新建连；hello 到达后重发订阅，
     // forReady 的等待者由新连接的 POST 结果喂。不 reject、不 warn、不产生 unhandled。
@@ -137,17 +194,24 @@ function pushSubscription(b, forReady) {
       rebuildAfterStale(b);
       return;
     }
-    if (forReady) {
+    // Reject every ready waiter (their callers must degrade to the fallback
+    // channel — same semantics the old forReady-only reject, now covering
+    // waiters that coalesced onto this flight), then self-heal the whitelist
+    // update itself with the bounded backoff retry.
+    if (b.readyResolvers.length) {
       for (const r of b.readyResolvers) r.reject(e);
       b.readyResolvers.length = 0;
-    } else {
-      // 非首次失败（白名单收缩/重声明的 POST 遇瞬时 502/网络抖动）：不能只等下一轮
-      // hello —— 连接活着 hello 永不来，白名单将停留在错误状态（running 帧被服务端
-      // 过滤、心跳照发、健康判定恒过、兜底被抑制 = 「失聪直到手动刷新」；2026-11-04
-      // 实锤：nginx 日志显示用户页面单条 SSE 连接 85 分钟仅 52KB，活跃期应有 MB 级）。
-      // 有限指数退避重试；持续异常超上限则放弃（与 STALE 上限同哲学）。
-      scheduleSubscribeRetry(b);
     }
+    // Non-first failure (a whitelist shrink/re-declare POST hits a transient
+    // 502 / network blip): waiting for the next hello is not enough — the
+    // connection is alive so no hello ever comes, and the whitelist would sit
+    // in a stale state (running frames filtered out server-side, heartbeats
+    // still flowing, health checks always passing, fallbacks suppressed =
+    // "deaf until a manual refresh"; confirmed 2026-11-04: nginx logs showed
+    // a single SSE connection receiving only 52KB over 85 minutes where active
+    // periods should be MB-scale). Bounded exponential backoff retry; give up
+    // past the cap (same philosophy as the STALE cap).
+    scheduleSubscribeRetry(b);
   });
 }
 
@@ -212,6 +276,8 @@ function ensureBroker(ctx) {
     dead: false, reconnectTimer: null, hb: null,
     pendingPush: false, readyResolvers: [],    // 首次 POST 生效前挂起的 ready
     everPushed: false, lastPushedAll: false,   // 是否声明过白名单 / 上次声明是否全帧
+    lastPushedSig: null,                       // signature of the whitelist in effect server-side (dedupe, see pushSubscription)
+    pushFlight: null,                          // in-flight POST /subscribe (coalesce, see pushSubscription)
     staleRebuilds: 0,                          // STALE_CONN 连续重建计数（窗口外订阅成功复位）
     lastStaleAt: 0,                            // 最近一次 STALE 重建时间戳（窗口复位判据）
     url: apiUrl(ctxForUrl, EVENTS_PATH),
@@ -264,7 +330,7 @@ function ensureBroker(ctx) {
   };
   b.setConn = (conn) => {
     b.conn = conn;
-    if (!conn) b.pendingPush = desiredTypes(b) !== null;
+    if (!conn) { b.pendingPush = desiredTypes(b) !== null; b.lastPushedSig = null; b.pushFlight = null; }
   };
   b.notifyStatus = (s) => {
     for (const { onStatus } of b.topicHandlers.values()) {
