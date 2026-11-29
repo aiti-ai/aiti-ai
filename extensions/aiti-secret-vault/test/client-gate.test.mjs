@@ -173,9 +173,20 @@ function gateOf(ctx) {
 }
 
 function openDialog() {
-  const dialogs = globalThis.document.body.children.filter((c) => c.tagName === "DIALOG");
+  const dialogs = globalThis.document.body.children.filter(isSvDialog);
   assert.equal(dialogs.length, 1, "one dialog is open");
   return dialogs[0];
+}
+
+/** Dialogs are float-ready masks (mask + panel), not native <dialog> elements — the
+ *  float contract only enhances DOM it can position/keep, so the mask carries the
+ *  data-sv-dialog marker. Keep the lookup in one place. */
+function isSvDialog(node) {
+  return !!node && typeof node.getAttribute === "function" && node.getAttribute("data-sv-dialog") === "1";
+}
+
+function openDialogs() {
+  return globalThis.document.body.children.filter(isSvDialog);
 }
 
 function clickDialog(buttonKey, opts = {}) {
@@ -277,7 +288,7 @@ test("gate: remember=mask auto-masks the following messages", async () => {
 
   const second = await gate("again " + ARK, 0);
   assert.deepEqual(second, { text: "auto " + PH("deadbeef") });
-  assert.equal(globalThis.document.body.children.filter((c) => c.tagName === "DIALOG").length, 0);
+  assert.equal(openDialogs().length, 0);
 });
 
 test("gate: a failed mask cancels instead of sending plaintext", async () => {
@@ -304,7 +315,7 @@ test("gate: already-masked text and non-candidates are left alone", async () => 
   assert.equal(await gate("already " + PH("deadbeef") + " masked", 0), undefined);
   assert.equal(calls.length, 0, "no scan for already-masked text");
   assert.equal(await gate("just a normal sentence", 0), undefined);
-  assert.equal(globalThis.document.body.children.filter((c) => c.tagName === "DIALOG").length, 0);
+  assert.equal(openDialogs().length, 0);
 });
 
 test("gate: panel toggle disables the pre-send check", async () => {
@@ -316,4 +327,29 @@ test("gate: panel toggle disables the pre-send check", async () => {
   const calls = stubFetch({ scan: { ok: true, locked: false, candidates: CANDIDATES } });
   assert.equal(await gate("look " + ARK, 0), undefined);
   assert.equal(calls.length, 0);
+});
+
+test("gate: the decision dialog is float-ready (contract attributes)", async () => {
+  installDom();
+  const ctx = makeCtx();
+  await client(ctx);
+  const gate = gateOf(ctx);
+  stubFetch({ scan: { ok: true, locked: false, candidates: CANDIDATES } });
+  const pending = gate("look " + ARK, 0);
+  await tick();
+  const dlg = openDialog();
+  const panel = dlg.children[0];
+  // aiti-float takes over centering / dragging / small-screen fullscreen from these
+  // attributes; a missing one silently sends the dialog back to the plain absolute
+  // overlay this change replaced (not centered, not movable, unusable on a phone).
+  assert.equal(panel.getAttribute("data-ext-float"), "1");
+  assert.equal(panel.getAttribute("data-ext-float-key"), "aiti-secret-vault:preflight");
+  assert.equal(panel.getAttribute("data-ext-float-w"), "560");
+  assert.equal(panel.getAttribute("data-ext-float-autoh"), "1");
+  assert.equal(panel.getAttribute("data-ext-float-full"), "1");
+  assert.equal(panel.getAttribute("data-ext-float-keepmask"), "1");
+  assert.equal(panel.getAttribute("data-ext-float-persist"), "0");
+  assert.equal(panel.getAttribute("data-ext-float-max"), "0");
+  clickDialog("sv.pf.cancel");
+  assert.deepEqual(await pending, { cancel: true });
 });
