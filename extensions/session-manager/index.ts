@@ -14,6 +14,7 @@ import { bindActivityPublisher, publishSessionActivity, resetActivityBusState } 
 import { getPendingArchive, startPendingArchive, stopPendingArchive, verdictForRun } from "./server/pending-archive.ts";
 import { ensureProviders, resolveExtId } from "./server/ext-sources.ts";
 import { requestIndexVacuum } from "./lib/session-index-async.ts";
+import { indexDbPath } from "./lib/index-db-path.ts";
 import { dirname, join } from "node:path";
 import { enrichForSession, probePlanSvc, writeAgentToolsKillswitch } from "./server/session-enrich.ts";
 
@@ -307,7 +308,7 @@ const ext = {
       async get(params = {}) {
         try {
           // 数据分层：configDir = <extRoot>/config，cache 在 extRoot 下
-          const dbPath = join(dirname(smConfigDir), "cache", "index.sqlite");
+          const dbPath = indexDbPath(smConfigDir);
           const { extractHotwordsFromDBAsync } = await import("./lib/hotwords.ts");
           return extractHotwordsFromDBAsync(dbPath, {
             cnCount: typeof params.cnCount === "number" ? params.cnCount : 20,
@@ -337,7 +338,7 @@ const ext = {
       run: (sctx: { configDir?: string }) => {
         const dir = sctx?.configDir || smConfigDir;
         if (!dir) return;
-        const ok = requestIndexVacuum(join(dirname(dir), "cache", "index.sqlite"));
+        const ok = requestIndexVacuum(indexDbPath(dir));
         if (!ok) console.warn("[session-manager] vacuum 触发失败：索引 worker 不在场（bundle 缺失或已禁用），本轮跳过");
       },
     },
