@@ -1,7 +1,8 @@
-import { buildAtMentionsText } from "./file-fuzzy";
-import { encodeFilePathForApi } from "./file-paths";
+import { buildAtMentionsText } from "./file-fuzzy.ts";
 
-/** Browser side of `POST /api/files/[...path]?type=upload`; mirrors `lib/file-upload.ts`. */
+/** Browser side of `POST /api/files/upload` (reserved segment, target directory in the form
+ *  body); mirrors `lib/file-upload.ts`. The directory is a form field rather than a URL path
+ *  segment so no absolute filesystem path reaches an access log. */
 export type UploadConflictStrategy = "error" | "overwrite" | "skip";
 
 export interface UploadError {
@@ -65,6 +66,9 @@ export function pickedFolderItems(files: readonly File[]): UploadItem[] {
  * @param items The files, each at its path inside that directory
  * @param strategy What the server does with a path that already exists
  * @param onProgress Upload progress in percent, when the browser reports it
+ * @param ensureDir Create the directory on demand (for auto-managed dirs like
+ *   the session's `.pi-attachments/`); the server also drops a `.gitignore`
+ *   (`*`) inside so the directory stays out of `git status`
  * @returns The HTTP status and the parsed response body
  */
 export function uploadFiles(
@@ -72,17 +76,20 @@ export function uploadFiles(
   items: readonly UploadItem[],
   strategy: UploadConflictStrategy,
   onProgress?: (progress: number) => void,
+  ensureDir = false,
 ): Promise<{ status: number; data: UploadResponse }> {
   return new Promise((resolve, reject) => {
     const formData = new FormData();
     for (const item of items) formData.append("files", item.file, item.file.name);
     for (const item of items) formData.append("paths", item.path);
 
+    // The target directory travels as a form field, not in the URL: a catch-all path
+    // segment would put an absolute filesystem path into every access log that sees this
+    // request. `/api/files/upload` is the reserved segment the route dispatches on.
+    formData.append("directory", targetDirectory);
+
     const xhr = new XMLHttpRequest();
-    xhr.open(
-      "POST",
-      `/api/files/${encodeFilePathForApi(targetDirectory)}?type=upload&conflict=${strategy}`,
-    );
+    xhr.open("POST", `/api/files/upload?conflict=${strategy}${ensureDir ? "&ensure=1" : ""}`);
     xhr.upload.onprogress = (event) => {
       if (onProgress && event.lengthComputable && event.total > 0) {
         onProgress(Math.round((event.loaded / event.total) * 100));
