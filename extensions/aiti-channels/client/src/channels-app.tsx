@@ -294,6 +294,39 @@ function Onboarding({ running, installed, botCount, bound, connected }: { runnin
   );
 }
 
+/** Diagnostics rows: stable codes from lib/diagnostics.ts → localized text. */
+function diagText(d: any): { text: string; hint?: string } {
+  const p = d.params || {};
+  const at = String(p.last || "").slice(11, 16);
+  switch (d.code) {
+    case "config.missing":
+      return { text: `${t("缺少必填项：")}${p.field}`, hint: t("cc-connect 启动时会直接报错") };
+    case "config.placeholder":
+      return { text: `${t("仍是占位值：")}${p.field}`, hint: t("向导/复制留下的占位值，鉴权或启动一定失败") };
+    case "config.port":
+      return { text: `${t("端口不合法：")}${p.field} = ${p.value}`, hint: t("需要 1024-65535（<1024 无权限监听）") };
+    case "config.no-platforms":
+      return { text: t("该项目没有配置任何渠道") };
+    case "config.duplicate-project":
+      return { text: t("项目名重复，重启后只有一个生效") };
+    case "runtime.dingtalk-auth":
+      return {
+        text: `${t("钉钉鉴权失败")} ${p.count}${t(" 次")}${at ? ` · ${t("最近")} ${at}` : ""}`,
+        hint: t("检查对应项目的 client_id / client_secret（占位值无效），重启实例后复查"),
+      };
+    case "runtime.bind":
+      return { text: `${t("端口监听失败")} ${p.count}${t(" 次")}`, hint: t("端口被占用或无权限（<1024 需 root）") };
+    case "runtime.panic":
+      return { text: t("进程出现 panic，请查看日志") };
+    case "runtime.agent":
+      return { text: t("存在当前版本不支持的 agent 类型") };
+    case "runtime.error":
+      return { text: `${t("运行日志错误")} ${p.count}${t(" 条")}：${p.msg || ""}` };
+    default:
+      return { text: d.code };
+  }
+}
+
 function TabOverview() {
   const s = state.status || {};
   const running = !!s.running;
@@ -366,6 +399,33 @@ function TabOverview() {
           {running && <button style={btnStyle} disabled={state.busy} title={t("自动重启（保留 pid）")} onClick={() => ccAction("restart-cc", t("重启"))}><Ic size={13} paths={ICON.refresh} />{t("自重启")}</button>}
         </span>
       </div>
+      {/* diagnostics — config problems and log errors must be visible without reading cc-connect.log */}
+      {(() => {
+        const dg = s.diagnostics || { items: [], errors: 0, warnings: 0 };
+        const items: any[] = dg.items || [];
+        if (items.length === 0) return null;
+        const hasErr = (dg.errors || 0) > 0;
+        const tone = hasErr ? "var(--danger, #ef4444)" : "var(--warn, #eab308)";
+        return (
+          <div style={{ ...cardStyle, border: `1px solid color-mix(in srgb, ${tone} 45%, transparent)`, background: `color-mix(in srgb, ${tone} 7%, transparent)`, display: "flex", flexDirection: "column", gap: 6 }}>
+            <div style={{ ...sectionTitle, color: tone }}>{`⚠ ${t("诊断")} · ${t("错误")} ${dg.errors || 0} / ${t("提示")} ${dg.warnings || 0}`}</div>
+            {items.map((d, i) => {
+              const { text, hint } = diagText(d);
+              const c = d.level === "error" ? "var(--danger, #ef4444)" : "var(--warn, #eab308)";
+              return (
+                <div key={i} style={{ display: "flex", flexDirection: "column", gap: 1 }}>
+                  <div style={{ display: "flex", gap: 6, alignItems: "baseline", fontSize: 12 }}>
+                    <span style={{ color: c, flexShrink: 0 }}>{d.level === "error" ? "✕" : "!"}</span>
+                    {d.scope && <span style={{ fontFamily: "var(--font-mono, monospace)", fontSize: 10.5, color: C.muted, flexShrink: 0 }}>{d.scope}</span>}
+                    <span style={{ minWidth: 0, wordBreak: "break-word" }}>{text}</span>
+                  </div>
+                  {hint && <div style={{ marginLeft: 18, fontSize: 10.5, color: C.muted }}>{hint}</div>}
+                </div>
+              );
+            })}
+          </div>
+        );
+      })()}
       {/* stat figures — equal-track grid so rows end flush on narrow panels */}
       <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(132px, 1fr))", gap: 8 }}>
         {stat(t("项目"), projects.length, undefined, "bots")}
