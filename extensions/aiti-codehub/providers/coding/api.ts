@@ -497,6 +497,47 @@ export async function createMR(
   };
 }
 
+/* ───────────────────────────── attachments ───────────────────────────── */
+
+/** Hosts CODING serves work-item files from (team domain + its storage CDN). */
+export const FILE_HOSTS = ["coding.net", "codehub.cn"];
+
+export function fileAuthHeaders(cfg: ProviderConfig): Record<string, string> {
+  return cfg.token ? { authorization: `token ${cfg.token}` } : {};
+}
+
+/**
+ * Ask CODING for a short-lived download URL for one work-item file.
+ * `DescribeIssueFileUrl` keys on the project name + issue code, both of which travel in
+ * the proxy request (workitemId = "<project>/<code>").
+ */
+export async function resolveFileUrl(
+  cfg: ProviderConfig,
+  http: Http,
+  p: { workitemId: string; fileId: string },
+): Promise<{ url: string; name?: string; contentType?: string }> {
+  /* The client forwards `attachment.id` verbatim, and CODING needs project + issue code
+   * to sign a download URL — so the id is "<project>/<issueCode>/<fileId>". A plain
+   * file id falls back to the workitemId hint ("<project>/<issueCode>") when present. */
+  const parts = String(p.fileId || "").split("/").filter(Boolean);
+  const rawWorkitem = String(p.workitemId || "").split("/").filter(Boolean);
+  const fileId = parts.pop() || "";
+  const issueCode = parts.pop() || rawWorkitem.pop() || "";
+  const projectName = parts.length ? parts.join("/") : rawWorkitem.join("/");
+  if (!projectName || !issueCode || !fileId) {
+    throw new ForgeHttpError("CODING attachment id must be \"<project>/<issueCode>/<fileId>\"", { code: "bad_request" });
+  }
+  const d = await call<{ Url?: string; File?: Obj }>(http, "DescribeIssueFileUrl", {
+    ProjectName: projectName,
+    IssueCode: Number(issueCode) || issueCode,
+    FileId: Number(fileId) || fileId,
+  });
+  const file = (d.File || {}) as Obj;
+  const url = str(d.Url) || str(file.Url) || str(file.DownloadUrl);
+  if (!url) throw new ForgeHttpError("CODING returned no download URL for this file", { code: "not_found" });
+  return { url, name: str(file.Name), contentType: str(file.ContentType) };
+}
+
 /* ───────────────────────────── work items ───────────────────────────── */
 
 const TYPE_LABEL: Record<string, string> = {
@@ -642,8 +683,11 @@ export async function getWorkItem(
   const item = mapIssue((d.Issue || {}) as Obj, scope, { teamHost: team.host });
   const files = Array.isArray((d.Issue || {}).Files) ? (((d.Issue || {}).Files) as Obj[]) : [];
   if (files.length) {
+    /* workitemId carries "<project>/<code>" so the proxy can call DescribeIssueFileUrl;
+     * the client passes it through unchanged (see client/src/detail.tsx). */
     item.attachments = files.slice(0, 50).map((f) => ({
-      id: String(str(f.Id) || ""),
+      /* "<project>/<issueCode>/<fileId>": the client passes this back to the proxy. */
+      id: `${item.scope.id}/${item.key}/${String(str(f.Id) || "")}`,
       name: String(str(f.Name) || ""),
       size: Number(f.Size) || undefined,
       suffix: str(f.Suffix),
