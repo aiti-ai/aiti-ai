@@ -15,7 +15,7 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import {
   chmodSync, closeSync, cpSync, existsSync, fstatSync, mkdirSync, mkdtempSync, openSync,
-  readdirSync, readFileSync, readSync, renameSync, rmSync, statSync, writeFileSync,
+  readdirSync, readFileSync, readSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync,
 } from "node:fs";
 import { createDecipheriv, createHash } from "node:crypto";
 import { StringDecoder } from "node:string_decoder";
@@ -302,7 +302,67 @@ export function parseModelRef(ref: string): { providerId: string; modelId: strin
   return { providerId, modelId };
 }
 
+/**
+ * Isolated ZCODE_HOME for the Model Gateway channel.
+ *
+ * The extracted runtime is ZCode 3.11.2, which predates ZCODE_PERSONAL_PROVIDER_CONFIG_FILE
+ * (3.17+ registry registration): it resolves providers from `<home>/v2/config.json`. So the
+ * gateway channel ships its own home: the user's config is cloned with an extra
+ * `gateway` provider (anthropic kind -> the gateway's /v1/messages) and every other entry is
+ * symlinked through, leaving the user's own config untouched.
+ */
+export function prepareZcodeGatewayHome(cacheDir: string, token: string, modelRefs: string[]): string | null {
+  const srcHome = zcodeHome();
+  const home = join(cacheDir, "gateway-home");
+  const v2 = join(home, "v2");
+  try {
+    mkdirSync(v2, { recursive: true });
+    for (const name of readdirSync(srcHome)) {
+      const target = join(home, name);
+      if (name === "v2" || existsSync(target)) continue;
+      try { symlinkSync(join(srcHome, name), target); } catch { /* cross-device */ }
+    }
+    for (const name of readdirSync(join(srcHome, "v2"))) {
+      const target = join(v2, name);
+      if (name === "config.json" || existsSync(target)) continue;
+      try { symlinkSync(join(srcHome, "v2", name), target); } catch { /* cross-device */ }
+    }
+    let config: any = { provider: {} };
+    try {
+      const parsed = JSON.parse(readFileSync(join(srcHome, "v2", "config.json"), "utf8"));
+      if (parsed && typeof parsed === "object") config = parsed;
+    } catch { /* missing */ }
+    if (!config.provider || typeof config.provider !== "object") config.provider = {};
+    const models: Record<string, unknown> = {};
+    for (const ref of modelRefs) models[ref] = {};
+    config.provider["gateway"] = {
+      name: "pi Gateway (Model Gateway)",
+      kind: "anthropic",
+      options: { apiKey: token, baseURL: gatewayBaseUrl() },
+      enabled: true,
+      source: "custom",
+      models,
+    };
+    writeFileSync(join(v2, "config.json"), JSON.stringify(config, null, 2) + "\n", "utf8");
+    return home;
+  } catch (e) {
+    console.warn("[aiti-zcode-agent] gateway home write failed:", e instanceof Error ? e.message : e);
+    return null;
+  }
+}
+
+/** Model Gateway pseudo-channel: pi models served by the local gateway. */
+export const GATEWAY_PROVIDER_ID = "gateway";
+
+/** Gateway base URL (anthropic surface root: the CLI appends /v1/messages). */
+export function gatewayBaseUrl(): string {
+  const port = process.env.PORT || "3000";
+  const basePath = (process.env.PI_WEB_BASE_PATH || "").replace(/\/+$/, "");
+  return `http://127.0.0.1:${port}${basePath}/api/extensions/aiti-model-gateway`;
+}
+
 export function baseUrlFor(providerId: string): string | undefined {
+  if (providerId === GATEWAY_PROVIDER_ID) return gatewayBaseUrl();
   const reg = readProviderRegistry().find((p) => p.channel === providerId && p.baseURL);
   if (reg?.baseURL) return reg.baseURL;
   return PROVIDER_BASE_URL[providerId];
@@ -834,6 +894,7 @@ export function buildZcodeCatalogRefs(): Array<{ id: string; label: string }> {
 /** Channel set accepted when parsing model refs (seed ∪ registry ∪ all plan-cache entries). */
 function knownChannels(): Set<string> {
   return new Set<string>([
+    GATEWAY_PROVIDER_ID,
     ...Object.keys(PROVIDER_BASE_URL),
     ...readProviderRegistry().map((p) => p.channel),
     ...readPlanStatus().map((x) => x.channel),
