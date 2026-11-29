@@ -69,6 +69,11 @@ export interface SessionIndex {
   /** 批量 lastMessageText 兜底（merged 列表用，一条 SQL）。 */
   lastMessageTextBatch(sessionIds: string[]): Map<string, string>;
   getSession(id: string): IndexedSessionRow | undefined;
+  /** Composite ext id → its bound wrapper row (ACP takeover sessions: the index
+   *  row keys the pi wrapper session uuid and only carries the composite id in
+   *  ext_id — no ext row exists under the composite key itself). Prefers the
+   *  live row (archived ASC), so an idempotent re-hide still resolves. */
+  getSessionByExtId(extId: string): (IndexedSessionRow & { agent: string }) | undefined;
   /** 批量 getSession（merged 列表用，一条 SQL）。 */
   getSessionBatch(sessionIds: string[]): Map<string, IndexedSessionRow>;
   /** Archived sessions for the merged list (live list comes from core). */
@@ -916,6 +921,12 @@ function openSessionIndexInner(dbPath: string): SessionIndex {
 
     getSession(id) {
       return db.prepare("SELECT id, path, cwd, name, created, modified, message_count as messageCount, first_message as firstMessage, last_message as lastMessage, archived, archive_ref as archiveRef, ext_id as extId, agent, parent_sid as parentSid FROM sessions WHERE id = ?").get(id) as IndexedSessionRow | undefined;
+    },
+
+    getSessionByExtId(extId) {
+      return db.prepare(
+        "SELECT id, path, cwd, name, created, modified, message_count as messageCount, first_message as firstMessage, last_message as lastMessage, archived, archive_ref as archiveRef, ext_id as extId, agent, parent_sid as parentSid FROM sessions WHERE ext_id = ? ORDER BY archived ASC LIMIT 1",
+      ).get(extId) as (IndexedSessionRow & { agent: string }) | undefined;
     },
 
     /** 批量 getSession：一条 SQL 取全部（merged 列表用，避免 491 条逐会话查询）。 */

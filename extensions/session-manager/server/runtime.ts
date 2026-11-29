@@ -385,7 +385,10 @@ export function restoreArchived(configDir: string, sessionId: string): boolean {
   const restored = restoreFromArchive(configDir, sessionId);
   if (!restored) return false;
   r.index.restoreToLive(sessionId, restored);
-  clearRecentlyRemoved(configDir, [sessionId]); // restored rows must reappear immediately
+  // Clear both spellings: wrapper-bound rows are tombstoned under their composite id
+  // (hideWrapperExtSession), while this restore is addressed by the wrapper uuid —
+  // leaving the composite tombstone would keep the restored row hidden for the window.
+  clearRecentlyRemoved(configDir, row.extId ? [sessionId, row.extId] : [sessionId]);
   return true;
 }
 
@@ -426,6 +429,55 @@ export function unhideExtSession(configDir: string, sessionId: string): boolean 
   if (!row || row.archiveRef !== EXT_ARCHIVE_REF) return false;
   r.index.setExtArchived(sessionId, false);
   return true;
+}
+
+/** "Remove from list" fallback via the wrapper binding (ACP-hosted rows, 2026-11-30).
+ *
+ * ACP-hosted sessions (iflow/claude/gemini… driven through the aiti-acp-agent backends)
+ * display under their composite id ("iflow:<sid>"), but the index row keys the pi wrapper
+ * session uuid and only carries the composite id in the ext_id binding column — no ext
+ * row exists under the composite key, so hideExtSession() always 404s (observed report:
+ * row iflow:27 failed to remove; 81 same-shaped orphan wrapper rows across 15 agents — both
+ * menu actions were broken). Fallback: resolve the wrapper row via ext_id, then hide by
+ * archiving the wrapper session file through the regular pi archive pipeline. Semantics
+ * match the view-layer removal of true ext rows: external source data untouched (the ACP
+ * store keeps its own copy), the row lands in the archive group and is restorable via
+ * the standard restore path (/archive/restore, row id = uuid). A running/open wrapper is
+ * refused by the guard (same rule as pi-row archiving) with a readable error. */
+export async function hideWrapperExtSession(
+  configDir: string,
+  core: ExtCoreLike,
+  extCompositeId: string,
+): Promise<{ ok: boolean; error?: string }> {
+  const r = runtime(configDir);
+  const row = r.index.getSessionByExtId(extCompositeId);
+  if (!row || !row.agent || row.agent === "pi") return { ok: false };
+  if (row.archived) return { ok: true }; // already hidden → idempotent
+  // Wrapper file already gone (stale host scan cache / earlier manual delete): the archive
+  // pipeline would throw ENOENT inside writeArchive. Flip the view-layer bit instead —
+  // removal still succeeds and the row stays restorable (unhide via the EXT_ARCHIVE_REF path).
+  if (!row.path || !existsSync(row.path)) {
+    r.index.setExtArchived(row.id, true);
+    markRecentlyRemoved(configDir, [extCompositeId]);
+    return { ok: true };
+  }
+  let result: Awaited<ReturnType<typeof runArchive>>;
+  try {
+    result = await runArchive(configDir, core, undefined, [row.id]);
+  } catch (e: any) {
+    // Never let an archive-internal failure surface as a 500 — the row must stay put and
+    // the user gets an actionable reason.
+    console.error(`[session-manager] wrapper remove failed for ${extCompositeId}: ${String(e?.message ?? e)}`);
+    return { ok: false, error: "wrapper 会话归档失败（详情见服务端日志）" };
+  }
+  if (result.archivedIds?.includes(row.id) || result.alreadyArchived?.length) {
+    // Tombstone both spellings: runArchive marks the bare uuid, but the live view
+    // displays the composite id (assembly rewrites the row identity via ext_id).
+    markRecentlyRemoved(configDir, [extCompositeId]);
+    return { ok: true };
+  }
+  if (result.skippedIds?.length) return { ok: false, error: "会话正在打开/运行中——先关闭再移除" };
+  return { ok: false, error: "wrapper 会话未能归档" };
 }
 
 // ───────────────────────── A03 真归档管线（ext-archive / ext-restore） ─────────────────────────
@@ -471,7 +523,14 @@ export async function runExtArchive(
   // 源列表必须仍有该会话
   const refs = await adapter.list();
   const ref = refs.find((r) => r.sid === sid);
-  if (!ref) return fail("源中未找到该会话（可能已被删除）");
+  if (!ref) {
+    // ACP-hosted row (the composite id only has a wrapper binding, no adapter source
+    // file): don't misreport it as "already deleted" — point at the view-layer remove.
+    const bound = runtime(configDir).index.getSessionByExtId(id);
+    return fail(bound
+      ? "该会话是 pi-web 托管的外部会话（源应用无独立会话文件）——请用「从列表移除」"
+      : "源中未找到该会话（可能已被删除）");
+  }
   // 不可解析的不动（解析失败的会话无法安全归档）
   const parsed = await adapter.parse(ref);
   if (!parsed) return fail("源会话不可解析——拒绝归档");

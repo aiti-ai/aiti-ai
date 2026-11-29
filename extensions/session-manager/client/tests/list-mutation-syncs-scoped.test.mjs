@@ -185,7 +185,7 @@ test("dock 已挂载：从列表移除后 scoped 列表落地即无该行", asyn
   markPendingRemoval("e1", "live");
 
   calls = [];
-  assert.equal(await hideExtSession("e1", true), true);
+  assert.deepEqual(await hideExtSession("e1", true), { ok: true });
   await settle();
 
   assert.ok(calls.some(isScopedCall),

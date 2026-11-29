@@ -263,8 +263,8 @@ function ArchiveDialog(props: { ids: string[]; onClose: () => void }) {
       for (const id of props.ids) beginOne(id, true);
       const extIds = props.ids.filter((id) => !piIds.includes(id));
       for (const id of extIds) {
-        const ok = await hideExtSession(id, true);
-        if (!ok) { rollbackAll(); setErr(`${id.slice(0, 8)} 移除失败`); return; }
+        const r = await hideExtSession(id, true);
+        if (!r.ok) { rollbackAll(); setErr(`${id.slice(0, 8)} 移除失败${r.error ? `：${r.error}` : ""}`); return; }
       }
       if (piIds.length) {
         const r = await archiveSessions(piIds);
@@ -1639,10 +1639,10 @@ export function SessionsPanel(props: any) {
               rollbacks.set(id, beginOptimisticRemoval(row ? [{ id, bucket: "live", row, to: "archived" }] : [{ id, bucket: "live" }]));
             }
             for (const id of ids) {
-              const ok = await hideExtSession(id, true);
-              if (!ok) {
+              const r = await hideExtSession(id, true);
+              if (!r.ok) {
                 rollbacks.get(id)?.(); rollbacks.delete(id);
-                showToast(`${String(id).slice(0, 8)} 移除失败`);
+                showToast(`${String(id).slice(0, 8)} 移除失败${r.error ? `：${r.error}` : ""}`);
                 break;
               }
             }
