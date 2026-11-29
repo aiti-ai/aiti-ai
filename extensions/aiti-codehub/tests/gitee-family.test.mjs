@@ -6,7 +6,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import * as gitee from "../providers/gitee/api.ts";
-import * as gitcode from "../providers/gitcode/api.ts";
 import * as atomgit from "../providers/atomgit/api.ts";
 import { describeProvider } from "../server/contract.ts";
 import { BUILTIN_PROVIDERS } from "../providers/index.ts";
@@ -37,7 +36,6 @@ const repoRow = { id: 1, full_name: "o/r", name: "r", namespace: { path: "o" }, 
 test("gitee-family: every dialect derives web + clone URLs from its own host", async () => {
   const cases = [
     { api: gitee, host: "gitee.com", orgsPath: "/user/orgs" },
-    { api: gitcode, host: "gitcode.com", orgsPath: "/users/orgs" },
     { api: atomgit, host: "atomgit.com", orgsPath: "/users/orgs" },
   ];
   for (const c of cases) {
@@ -79,7 +77,7 @@ test("gitee-family: org listing falls back to the user's repos when the org 404s
       return [repoRow];
     },
   };
-  const page = await gitcode.listRepos({ token: "t" }, "alice", {}, http);
+  const page = await atomgit.listRepos({ token: "t" }, "alice", {}, http);
   assert.equal(page.items[0].path, "o/r");
   assert.ok(http.calls.includes("/users/alice/repos"));
 });
@@ -102,7 +100,7 @@ test("gitee-family: contents/commits use the vanilla v5 paths", async () => {
     "/repos/o/r/contents/src/a.ts": { content: Buffer.from("hi").toString("base64"), encoding: "base64", size: 2 },
     "/repos/o/r/commits": [{ sha: "abcdef1234", commit: { message: "fix", author: { name: "a", date: "2026-01-01" } } }],
   });
-  const tree = await gitcode.listTree({ token: "t" }, repo, { path: "src" }, http);
+  const tree = await atomgit.listTree({ token: "t" }, repo, { path: "src" }, http);
   assert.equal(tree[0].path, "src/a.ts");
   const file = await atomgit.getFile({ token: "t" }, repo, { path: "src/a.ts" }, http);
   assert.equal(Buffer.from(file.content, "base64").toString(), "hi");
@@ -112,13 +110,23 @@ test("gitee-family: contents/commits use the vanilla v5 paths", async () => {
 });
 
 test("gitee-family: descriptors expose pat auth and repo-scoped work items", () => {
-  for (const id of ["gitcode", "atomgit"]) {
-    const p = BUILTIN_PROVIDERS.find((x) => x.id === id);
-    assert.ok(p, `${id} registered`);
-    const d = describeProvider(p);
-    assert.equal(d.auth.pat.fields[0].kind, "password");
-    assert.equal(d.capabilities.workItems.scope, "repo");
-    assert.equal(d.capabilities.code.mergeRequests, false);
-    assert.deepEqual(p.cloneHosts, [id === "gitcode" ? "gitcode.com" : "atomgit.com"]);
-  }
+  const p = BUILTIN_PROVIDERS.find((x) => x.id === "atomgit");
+  assert.ok(p, "atomgit registered");
+  assert.equal(p.label, "AtomGit | GitCode");
+  const d = describeProvider(p);
+  assert.ok(d.auth.pat.fields.some((f) => f.key === "token" && f.kind === "password"));
+  assert.equal(d.capabilities.workItems.scope, "repo");
+  assert.equal(d.capabilities.code.mergeRequests, false);
+  assert.deepEqual([...p.cloneHosts].sort(), ["atomgit.com", "gitcode.com"]);
+  assert.ok(!BUILTIN_PROVIDERS.some((x) => x.id === "gitcode"), "gitcode is merged into atomgit");
+});
+
+test("gitee-family: the AtomGit dialect follows the mirror host for web URLs", async () => {
+  const row = { id: 1, full_name: "o/r", name: "r", namespace: { path: "o" }, default_branch: "main" };
+  const http = fakeHttp({ "/user/repos": [row] });
+  const onGitCode = await atomgit.listRepos({ token: "t", baseUrl: "https://api.gitcode.com/api/v5" }, undefined, {}, http);
+  assert.equal(onGitCode.items[0].webUrl, "https://gitcode.com/o/r");
+  assert.equal(onGitCode.items[0].cloneHttp, "https://gitcode.com/o/r.git");
+  const onAtomGit = await atomgit.listRepos({ token: "t" }, undefined, {}, http);
+  assert.equal(onAtomGit.items[0].webUrl, "https://atomgit.com/o/r");
 });
