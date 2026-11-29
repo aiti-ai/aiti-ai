@@ -40,6 +40,7 @@ import { PluginsConfig } from "./PluginsConfig.tsx";
 import { McpConfig } from "./McpConfig.tsx";
 import { ConfigButton, ConfigDetailNavigationContext, ConfigSwitch, type ConfigDetailNavigation } from "./SettingsUi.tsx";
 import { FontSettings } from "./FontSettings.tsx";
+import { HttpProxyForm } from "./HttpProxyForm.tsx";
 import {
   PANEL_UI_SCALE_DEFAULT,
   PANEL_UI_SCALE_MAX,
@@ -72,6 +73,17 @@ interface Props {
 // SettingsSectionIcon lives in ./SettingsSectionIcon.tsx (shared with AppShell's
 // synchronous bottom bar); the lazy panel imports it from there.
 
+type QueueMode = "one-at-a-time" | "all";
+type QueueModes = { steeringMode: QueueMode; followUpMode: QueueMode };
+const QUEUE_MODE_SETTINGS = [
+  ["steeringMode", "settings.steeringMode"],
+  ["followUpMode", "settings.followUpMode"],
+] as const;
+const QUEUE_MODES = [
+  ["one-at-a-time", "settings.queueModeOneAtATime"],
+  ["all", "settings.queueModeAll"],
+] as const;
+
 function GeneralSettings({ sessionId, onSessionReloaded, quoteSelectionEnabled, onQuoteSelectionChange }: Pick<Props, "sessionId" | "onSessionReloaded" | "quoteSelectionEnabled" | "onQuoteSelectionChange">) {
   const { locale, setLocale, supportedLocales, t } = useI18n();
   const { preference, setThemePreference } = useTheme();
@@ -84,6 +96,9 @@ function GeneralSettings({ sessionId, onSessionReloaded, quoteSelectionEnabled, 
   const [builtinToolsSaving, setBuiltinToolsSaving] = useState(false);
   const [builtinToolsError, setBuiltinToolsError] = useState<string | null>(null);
   const [thinkingExpanded, setThinkingExpanded] = useState(false);
+  const [queueModes, setQueueModes] = useState<QueueModes | null>(null);
+  const [queueModesSaving, setQueueModesSaving] = useState(false);
+  const [queueModesError, setQueueModesError] = useState<string | null>(null);
   const [pushRegistering, setPushRegistering] = useState(false);
   const [pushStatus, setPushStatus] = useState<{ kind: "ok" | "error"; message: string } | null>(null);
   const [webAuthEnabled, setWebAuthEnabled] = useState(false);
@@ -97,6 +112,37 @@ function GeneralSettings({ sessionId, onSessionReloaded, quoteSelectionEnabled, 
       .then((data: { enabled?: boolean } | null) => setWebAuthEnabled(data?.enabled === true))
       .catch(() => {});
   }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+    void fetch(apiUrl("/api/queue-modes"))
+      .then(async (response) => {
+        const data = await readJsonOrThrow<QueueModes>(response);
+        if (!cancelled) setQueueModes(data);
+      })
+      .catch((cause) => {
+        if (!cancelled) setQueueModesError(cause instanceof Error ? cause.message : String(cause));
+      });
+    return () => { cancelled = true; };
+  }, []);
+
+  // pi's steeringMode (#1771) and followUpMode; the server applies them to the open sessions too.
+  const chooseQueueMode = async (key: keyof QueueModes, mode: QueueMode) => {
+    setQueueModesSaving(true);
+    setQueueModesError(null);
+    try {
+      const response = await fetch(apiUrl("/api/queue-modes"), {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ [key]: mode }),
+      });
+      setQueueModes(await readJsonOrThrow<QueueModes>(response));
+    } catch (cause) {
+      setQueueModesError(cause instanceof Error ? cause.message : String(cause));
+    } finally {
+      setQueueModesSaving(false);
+    }
+  };
 
   const logOut = async () => {
     setLoggingOut(true);
@@ -361,6 +407,28 @@ function GeneralSettings({ sessionId, onSessionReloaded, quoteSelectionEnabled, 
               </label>
             </div>
           </div>
+          {QUEUE_MODE_SETTINGS.map(([key, heading]) => (
+            <div key={key} className="settings-chat-option settings-chat-switch-option" role="radiogroup" aria-label={t(heading)}>
+              <span>{t(heading)}</span>
+              <div className="settings-send-mode-options">
+                {QUEUE_MODES.map(([mode, label]) => (
+                  <label key={mode} className="settings-send-mode-option">
+                    <input
+                      type="radio"
+                      name={key}
+                      value={mode}
+                      checked={queueModes?.[key] === mode}
+                      disabled={queueModes === null || queueModesSaving}
+                      onChange={() => void chooseQueueMode(key, mode)}
+                      className="sr-only"
+                    />
+                    <span className="settings-send-mode-label">{t(label)}</span>
+                  </label>
+                ))}
+              </div>
+            </div>
+          ))}
+          {queueModesError && <p role="alert" className="settings-general-error">{queueModesError}</p>}
         </div>
       </section>
 
@@ -402,6 +470,10 @@ function GeneralSettings({ sessionId, onSessionReloaded, quoteSelectionEnabled, 
           {shellError && <p role="alert" className="settings-general-error">{shellError}</p>}
         </section>
       )}
+
+      <section className="settings-general-section">
+        <HttpProxyForm label={t("settings.httpProxy")} />
+      </section>
 
       <section className="settings-general-section">
         <h3 className="settings-general-heading">{t("settings.pushPermission")}</h3>

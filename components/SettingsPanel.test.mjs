@@ -199,10 +199,19 @@ test("groups fonts, chat font size and width in one section, chat behavior in an
   assert.match(typographySection, /type="range"[\s\S]*?value=\{panelUiScale\}/);
   assert.match(chatSection, /className="settings-chat-options"/);
   assert.doesNotMatch(chatSection, /settings-chat-content/);
-  assert.equal((chatSection.match(/className="settings-chat-option(?: |")/g) ?? []).length, 3);
+  // Four row blocks in source: the fork's three chat options plus one QUEUE_MODE_SETTINGS map
+  // that renders pi's two queue modes (steering/follow-up), wired after the upstream 0.19.0
+  // merge dropped their Settings entry points.
+  assert.equal((chatSection.match(/className="settings-chat-option(?: |")/g) ?? []).length, 4);
   assert.equal((chatSection.match(/<ConfigSwitch/g) ?? []).length, 2);
   for (const key of ["thinkingExpandedDefault", "quoteSelection", "enterSendMode", "enterSendModeEnter", "enterSendModeCtrlEnter"]) {
     assert.match(chatSection, new RegExp(`t\\("settings\\.${key}"\\)`));
+  }
+  // The queue-mode rows render from the module-level maps (their labels live beside the types).
+  assert.match(chatSection, /QUEUE_MODE_SETTINGS\.map/);
+  assert.match(chatSection, /QUEUE_MODES\.map/);
+  for (const key of ["settings.steeringMode", "settings.followUpMode", "settings.queueModeOneAtATime", "settings.queueModeAll"]) {
+    assert.ok(panelSource.includes(`"${key}"`), `${key} label must be wired`);
   }
   assert.doesNotMatch(panelSource, /ThinkingIcon|settings-thinking-/);
   const chatOptionStyles = cssSource.match(/\.settings-chat-option \{[\s\S]*?\}/)?.[0] ?? "";
