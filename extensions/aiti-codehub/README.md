@@ -1,7 +1,7 @@
 # @aiti-ai/aiti-codehub
 
 > Research collaboration hub for pi-web — one meta-model for work items and code
-> across **Yunxiao**, **GitHub**, **Gitee**, **GitLab**, **CODING**, **GitCode**, **AtomGit** and **CNB** (PAT + OAuth), with agent tools
+> across **Yunxiao**, **GitHub**, **Gitee**, **GitLab**, **CODING**, **AtomGit | GitCode** and **CNB** (PAT + OAuth), with agent tools
 > and a "Get a workspace" clone source.
 
 English · [简体中文](./README.zh-CN.md)
@@ -30,7 +30,7 @@ Manual install: place this package at `~/.pi/web/extensions/aiti-codehub/`, run 
 ## What it does
 
 - **Work items surface** — Yunxiao projects/work items and CODING project work items
-  (search, filters, detail, comments, custom fields); GitHub/Gitee/GitLab/GitCode/AtomGit/CNB
+  (search, filters, detail, comments, custom fields); GitHub/Gitee/GitLab/AtomGit|GitCode/CNB
   issues (repo-scoped, list/detail/comments). The
   work-items window opens as a **floating dialog by default**; it can be docked to the
   right/left panel from the float header.
@@ -60,8 +60,7 @@ Manual install: place this package at `~/.pi/web/extensions/aiti-codehub/`, run 
 | GitLab | PAT + device code (shared non-confidential app, 17.1+) | issues | groups/repos/branches | read-only |
 | Jihu GitLab | PAT (fill `https://gitlab.cn` or `https://jihulab.com` as the instance) | issues | groups/repos/branches | read-only |
 | CODING | PAT (`Authorization: token`, 30 req/s per team) | project work items (iteration, custom fields, comments) | project/repos/branches/files/commits | create |
-| GitCode | PAT | issues | org/repos/branches | read-only |
-| AtomGit | PAT | issues | org/repos/branches | read-only |
+| AtomGit | GitCode | PAT (either host: `api.atomgit.com` default, `api.gitcode.com` override) | issues | org/repos/branches | read-only |
 | CNB | PAT (`Bearer`) | repo issues + comments | group/repos/branches/files/commits | read-only |
 
 > **CODING is sunsetting**: the standard plan was retired on 2025-09-01, sales stopped

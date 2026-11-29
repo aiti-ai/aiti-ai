@@ -77,7 +77,10 @@ async function call<T = Obj>(http: Http, action: string, body: Obj = {}): Promis
   const err = payload.Error as CodingError | undefined;
   if (err) {
     const code = String(err.Code || "");
-    throw new ForgeHttpError(String(err.Message || code || "CODING API error"), {
+    const message = (code === "ProjectIssueNotInit" || String(err.Message || "") === "ProjectIssueNotInit")
+      ? "This CODING project has no work-items module enabled (ProjectIssueNotInit)"
+      : String(err.Message || code || "CODING API error");
+    throw new ForgeHttpError(message, {
       code: errorCodeOf(code),
       body: { code, action },
     });

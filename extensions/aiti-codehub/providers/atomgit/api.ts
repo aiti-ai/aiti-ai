@@ -1,16 +1,34 @@
 /**
- * AtomGit adapter — same API family as Gitee (`/api/v5`, `access_token` query param).
- * The OpenAPI document published at api.atomgit.com is byte-identical to GitCode's,
- * so the mapping code lives in `../gitee-family/factory.ts`.
+ * AtomGit | GitCode adapter — one platform since the 2025-11 merge announcement
+ * (unified accounts, co-branded "AtomGit | GitCode").
+ *
+ * The API is the Gitee-v5 family (`/api/v5/...`, `access_token` query parameter), so the
+ * mapping lives in `../gitee-family/factory.ts`; the two public deployments
+ * (`api.atomgit.com` / `api.gitcode.com`) serve the *same* OpenAPI document, and this
+ * dialect accepts either host while deriving web/clone URLs from the one in use.
  */
 import { createV5Api, v5Paths, type V5Dialect } from "../gitee-family/factory.ts";
+import type { ProviderConfig } from "../../server/contract.ts";
+
+const WEB_HOSTS: Array<[string, string]> = [
+  ["api.gitcode.com", "gitcode.com"],
+  ["gitcode.com", "gitcode.com"],
+  ["api.atomgit.com", "atomgit.com"],
+  ["atomgit.com", "atomgit.com"],
+];
 
 export const ATOMGIT_DIALECT: V5Dialect = {
   id: "atomgit",
   defaultBaseUrl: "https://api.atomgit.com/api/v5",
   webHost: "atomgit.com",
-  allowedHosts: ["atomgit.com"],
-  cloneHosts: ["atomgit.com"],
+  /** Mirror deployment: keep web/clone URLs on the host the account is configured for. */
+  webHostOf: (cfg: ProviderConfig) => {
+    const base = String(cfg.baseUrl || "").toLowerCase();
+    for (const [from, to] of WEB_HOSTS) if (base.includes(from)) return to;
+    return undefined;
+  },
+  allowedHosts: ["atomgit.com", "gitcode.com"],
+  cloneHosts: ["atomgit.com", "gitcode.com"],
   paths: {
     ...v5Paths,
     /** AtomGit-family: organisations live under /users/orgs (there is no /user/orgs). */

@@ -1,6 +1,9 @@
 /**
- * AtomGit provider entry (read-only: repos / branches / issues / comments).
- * Mapping is shared with Gitee and GitCode via `../gitee-family/factory.ts`.
+ * AtomGit | GitCode provider entry (read-only: repos / branches / issues / comments).
+ *
+ * AtomGit and GitCode merged in late 2025 (shared accounts, co-branded "AtomGit | GitCode")
+ * and publish the same API, so this is one provider accepting either host
+ * (`api.atomgit.com` by default, `api.gitcode.com` as an instance override).
  */
 import { DEFAULT_TEMPLATES, type ForgeProvider } from "../../server/contract.ts";
 import {
@@ -28,7 +31,7 @@ import {
 
 export const atomgitProvider: ForgeProvider = {
   id: "atomgit",
-  label: "AtomGit",
+  label: "AtomGit | GitCode",
   contract: 1,
   httpFor: (cfg) => httpFor(cfg),
   defaultBaseUrl: DEFAULT_BASE_URL,
@@ -64,12 +67,18 @@ export const atomgitProvider: ForgeProvider = {
     pat: {
       fields: [
         {
+          key: "baseUrl",
+          label: "API base (optional)",
+          kind: "url",
+          placeholder: "https://api.atomgit.com/api/v5 (GitCode mirror: https://api.gitcode.com/api/v5)",
+        },
+        {
           key: "token",
           label: "Token",
           kind: "password",
           required: true,
           helpUrl: "https://atomgit.com/setting/token-classic",
-          helpText: "See the platform token page; read scopes for repositories, issues and merge requests.",
+          helpText: "Token page: atomgit.com or gitcode.com (shared accounts). Leave the API base empty for api.atomgit.com, or set https://api.gitcode.com/api/v5.",
         },
       ],
       validate: (cfg, http) => getUser(cfg, http),
