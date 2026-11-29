@@ -98,6 +98,8 @@ export interface ProviderInfo {
     clientId: string;
     ghHost?: string;
     ghUser?: string;
+    /** Account login/email for Basic-auth platforms (Bitbucket). */
+    username?: string;
     expiry?: number;
   };
   redirectUris: { default?: string; page?: string };

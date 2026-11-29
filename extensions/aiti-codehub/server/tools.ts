@@ -141,7 +141,8 @@ export function agentTools(info: { sessionId: string; cwd: string }): AgentToolD
       name: "aiti_codehub_workitems",
       label: "aiti_codehub_workitems",
       description:
-        "Search/list work items (Yunxiao) or issues (GitHub/Gitee/GitLab). Provide provider + scope (project id for Yunxiao, owner/repo for the others). " +
+        "Search/list work items or issues on any configured platform (Yunxiao and CODING use project-scoped work items; GitHub/Gitee/GitLab/AtomGit|GitCode/CNB/Gitea/Bitbucket use repository-scoped issues). " +
+        "Provide provider + scope (project name/id for project-scoped platforms, owner/repo for the others). " +
         "Returns normalized items with key/title/state/assignee/url and the usage markers recorded in the UI.",
       parameters: {
         type: "object",
@@ -149,12 +150,12 @@ export function agentTools(info: { sessionId: string; cwd: string }): AgentToolD
         properties: {
           provider: { type: "string", description: "Instance id (e.g. \"github\" or \"github~work\") or platform id" },
           account: { type: "string", description: "Account alias/slug when the platform has several accounts (ignored when provider is already an instance id)" },
-          scopeKind: { type: "string", description: "project (Yunxiao) | repo (issues platforms)" },
-          scopeId: { type: "string", description: "Yunxiao project id or owner/repo" },
+          scopeKind: { type: "string", description: "project (Yunxiao, CODING) | repo (issues platforms)" },
+          scopeId: { type: "string", description: "Project id/name (project-scoped platforms) or owner/repo" },
           scopeLabel: { type: "string" },
           keyword: { type: "string", description: "Title/description keyword, or #123 / ABC-123" },
-          types: { type: "array", items: { type: "string" }, description: "Yunxiao category ids (Req/Bug/Task/Risk/SubTask)" },
-          statuses: { type: "array", items: { type: "string" }, description: "Yunxiao status display names" },
+          types: { type: "array", items: { type: "string" }, description: "Work item types (Yunxiao category ids; CODING: ALL/REQUIREMENT/DEFECT/MISSION/EPIC)" },
+          statuses: { type: "array", items: { type: "string" }, description: "Status stage filter (CODING: TODO/PROCESSING/COMPLETED)" },
           states: { type: "array", items: { type: "string" }, description: "Issues: open/closed/all" },
           assignee: { type: "string" },
           labels: { type: "array", items: { type: "string" } },
@@ -196,7 +197,7 @@ export function agentTools(info: { sessionId: string; cwd: string }): AgentToolD
           scopeKind: { type: "string" },
           scopeId: { type: "string" },
           scopeLabel: { type: "string" },
-          id: { type: "string", description: "Yunxiao work item id or issue number" },
+          id: { type: "string", description: "Work item id / issue number (platform key)" },
           comments: { type: "boolean", description: "Include comments (default false)" },
         },
       },
@@ -370,7 +371,7 @@ export function agentTools(info: { sessionId: string; cwd: string }): AgentToolD
     {
       name: "aiti_codehub_mr_create",
       label: "aiti_codehub_mr_create",
-      description: "Create a merge request (Yunxiao only in this version). Requires confirm=true.",
+      description: "Create a merge request (Yunxiao and CODING in this version). Requires confirm=true.",
       parameters: {
         type: "object",
         required: ["provider", "repoPath", "sourceBranch", "targetBranch", "title"],

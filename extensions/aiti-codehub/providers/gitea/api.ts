@@ -430,12 +430,6 @@ export async function listWorkItems(
     .filter((i) => !(i as Obj).pull_request)
     .map((i) => mapIssue(i as Obj, scope));
   if (filter.excludeTerminal) items = items.filter((i) => i.state !== "closed");
-  if (filter.keyword?.trim()) {
-    // Gitea's `q` only matches the title; keep the local guard for issue bodies/IDs.
-    const needle = filter.keyword.trim().toLowerCase();
-    const hit = items.some((i) => `${i.key} ${i.title}`.toLowerCase().includes(needle));
-    if (!hit) items = items.filter((i) => `${i.key} ${i.title}`.toLowerCase().includes(needle));
-  }
   return pageOf(items, res.headers, pageNo, perPage);
 }
 
@@ -475,22 +469,16 @@ export async function counts(
   seenAt: number | undefined,
   http = httpFor(cfg),
 ): Promise<WICounts> {
-  const res = await http.req<Obj[]>(`/repos/${scope.id}/issues`, { query: { state: "open", type: "issues", limit: 1 } });
+  /* One page of 50 open issues is enough for both numbers: the header gives the exact
+   * open count, and the page lets us count recent updates locally. */
+  const res = await http.req<Obj[]>(`/repos/${scope.id}/issues`, { query: { state: "open", type: "issues", limit: 50 } });
+  const rows = (Array.isArray(res.data) ? res.data : []).filter((i) => !(i as Obj).pull_request);
   const total = intHeader(res.headers, "x-total-count");
-  if (total !== undefined) return { open: Math.min(total, 999), changed: seenAt !== undefined ? 0 : Math.min(total, 999) };
-  // No header: count with the page we already fetched (limit 1) — approximate but cheap.
-  const open = Array.isArray(res.data) ? res.data.length : 0;
-  return { open, changed: seenAt !== undefined ? 0 : open };
-}
-
-/** Best-effort detection so the settings hint can name the flavour. */
-export async function serverVersion(cfg: ProviderConfig, http = httpFor(cfg)): Promise<string | undefined> {
-  try {
-    const v = await http.json<Obj>("/version");
-    return str(v.version);
-  } catch {
-    return undefined;
-  }
+  const open = Math.min(total ?? rows.length, 999);
+  const changed = seenAt === undefined
+    ? open
+    : rows.filter((i) => (ts((i as Obj).updated_at) ?? 0) > seenAt).length;
+  return { open, changed, openCapped: total !== undefined ? total > 999 : false };
 }
 
 export const _internals = { parseUnifiedDiff, splitRepo };
