@@ -1395,6 +1395,28 @@ export function readSessionHeader(filePath: string): SessionHeader | null {
   }
 }
 
+/**
+ * Async twin of {@link readSessionHeader} (same bounded 64KB first line, no blocking read).
+ * Hot paths that only need the header identity — e.g. validating a path a live wrapper
+ * reported — must not stall the event loop while a sessions store is being scanned.
+ */
+export async function readSessionHeaderAsync(filePath: string): Promise<SessionHeader | null> {
+  let handle;
+  try {
+    handle = await openFileAsync(filePath, "r");
+    const buffer = Buffer.allocUnsafe(SESSION_HEADER_MAX_BYTES);
+    const { bytesRead } = await handle.read(buffer, 0, buffer.length, 0);
+    const firstLine = buffer.subarray(0, bytesRead).toString("utf8").split("\n")[0]?.trimEnd();
+    if (!firstLine) return null;
+    const header = JSON.parse(firstLine) as SessionHeader;
+    return header.type === "session" ? header : null;
+  } catch {
+    return null;
+  } finally {
+    await handle?.close().catch(() => {});
+  }
+}
+
 /** Responses to a full `get_entries`/`get_messages` RPC travel as ONE JSONL line sized
  *  like the whole session. Past this size the line is doomed before it is sent: the
  *  wrapper tears the client down at 8MB (CLIENT_BUFFER_LIMIT) and the wire line reader
