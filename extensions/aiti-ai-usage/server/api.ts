@@ -270,12 +270,14 @@ function userStat(sp: URLSearchParams) {
     .filter((k) => k.msgs > 0);
 
   const cu = conds("u.");
+  // GROUP BY the COALESCE expression, not the `cwd` alias: a same-named source column (s.cwd)
+  // takes precedence, which split NULL and '' into two rows that both render as unknown.
   const workspaces = db.prepare(`
     SELECT COALESCE(NULLIF(s.cwd,''),'(未知)') cwd, COUNT(*) msgs,
            COALESCE(SUM(CASE WHEN u.quote_lines > 0 THEN 1 ELSE 0 END),0) quoted
     FROM user_msgs u LEFT JOIN sessions s ON s.id = u.session_id
     ${cu.where}
-    GROUP BY cwd ORDER BY msgs DESC LIMIT 12`).all(...cu.params);
+    GROUP BY COALESCE(NULLIF(s.cwd,''),'(未知)') ORDER BY msgs DESC LIMIT 12`).all(...cu.params);
 
   return json({ label: r.label, kind, totals, byKind, series, quoteKinds, workspaces });
 }
