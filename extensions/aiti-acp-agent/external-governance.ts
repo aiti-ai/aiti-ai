@@ -70,7 +70,7 @@ export const CLI_ENV_ALLOW: Record<string, string[]> = {
 		// cline: isolated data dir + provider/model selection
 		"CLINE_DATA_DIR", "CLINE_PROVIDER_SETTINGS_PATH", "CLINE_API_KEY", "CLINE_PROVIDER", "CLINE_MODEL",
 		// iflow: isolated config dir (single provider settings.json)
-		"IFLOW_CONFIG_DIR", "IFLOW_HOME",
+		"IFLOW_CONFIG_DIR", "IFLOW_HOME", "IFLOW_CLI_SYSTEM_SETTINGS_PATH",
 		// kimi-code: isolated config home
 		"KIMI_CODE_HOME",
 		// goose: provider/model selection + host-only endpoint override

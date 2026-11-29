@@ -410,11 +410,11 @@ const GATEWAY_POSTURE: Record<string, "rpc" | "env-restart" | "none"> = {
   // cline: providers.json (openai-compatible) + CLINE_PROVIDER/CLINE_MODEL/CLINE_API_KEY — the
   // ACP gate accepts CLINE_API_KEY, so no Cline account is needed.
   "cline": "env-restart",
-  // iflow: its ACP mode (--experimental-acp) never reads settings.json — proven by pointing
-  // the isolated home's baseUrl at a dead port and still getting a normal answer; the CLI
-  // path does honour it (verified directly). Adapter below stays for the CLI/formats that
-  // do read it, but the gate must stay off until the ACP provider path is understood.
-  // "iflow": "env-restart",
+  // iflow: its ACP mode reads only the REAL ~/.iflow/settings.json (strace-verified: IFLOW_HOME
+  // and the config-dir vars are ignored), but the system-settings layer
+  // (IFLOW_CLI_SYSTEM_SETTINGS_PATH, normally /etc/iflow-cli/settings.json) outranks that file —
+  // so the gateway config rides there and the user's own settings.json is never modified.
+  "iflow": "env-restart",
   // kimi: ~/.kimi-code/config.toml ([providers.<n>] type/api_key/base_url + [models."ref"])
   // with KIMI_CODE_HOME relocation → an isolated home carries the gateway provider.
   "kimi": "env-restart",
@@ -2556,6 +2556,26 @@ async function gatewaySpawnEnv(agentName: string, agentKey: string, modelRef?: s
       env.GEMINI_CLI_TRUST_WORKSPACE = "true";
     } catch (e) {
       console.warn("[aiti-acp-agent] gateway gemini config write failed:", e instanceof Error ? e.message : e);
+    }
+  }
+  if (agentName === "iflow" && ref) {
+    // iflow reads its provider settings from the REAL ~/.iflow/settings.json (IFLOW_HOME is
+    // ignored in --experimental-acp, strace-verified) — but the system-settings layer
+    // (IFLOW_CLI_SYSTEM_SETTINGS_PATH, normally /etc/iflow-cli/settings.json) takes precedence
+    // over the user file, so the gateway config rides there and the user's own file stays intact.
+    const dir = join(catalogCacheDir || process.env.TMPDIR || "/tmp", "gateway-home-iflow");
+    try {
+      mkdirSync(dir, { recursive: true });
+      const file = join(dir, "system-settings.json");
+      writeFileSync(file, JSON.stringify({
+        selectedAuthType: "openai-compatible",
+        apiKey: env.OPENAI_API_KEY || "",
+        baseUrl: `${gatewayBaseUrl()}/v1`,
+        modelName: ref,
+      }, null, 2), "utf8");
+      env.IFLOW_CLI_SYSTEM_SETTINGS_PATH = file;
+    } catch (e) {
+      console.warn("[aiti-acp-agent] gateway iflow config write failed:", e instanceof Error ? e.message : e);
     }
   }
   if (agentName === "codex" && ref) {
