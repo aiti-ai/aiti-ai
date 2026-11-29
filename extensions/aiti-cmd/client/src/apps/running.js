@@ -10,13 +10,14 @@ import { btnStyle, smallStyle } from "../kit.js";
 
 export function createRunningApp(kit, store, deps) {
   const { h, t, api, Ic, ICONS, useState, useEffect } = kit;
-  const { CmdWindow, PiCommandView, tabs, useStore, SOURCE_LABEL } = deps;
+  const { CmdWindow, PiCommandView, SessionInfoView, tabs, useStore, SOURCE_LABEL } = deps;
 
   return function RunningApp() {
     const st = useStore();
     const open = !!st.open.running;
     const filter = st.running.filter || "live";
     const piView = st.running.piView;
+    const sessView = st.running.sessView;
     const [sessions, setSessions] = useState([]);
     const [piCmds, setPiCmds] = useState([]);
     const [records, setRecords] = useState([]);
@@ -46,7 +47,7 @@ export function createRunningApp(kit, store, deps) {
     }, [open, filter]);
     // live frames: sessions + agent command list (event bus only, no polling)
     useEffect(() => {
-      if (!open || filter === "history" || piView) return;
+      if (!open || filter === "history" || piView || sessView) return;
       const sub = kit.ctx?.getExtService?.("aiti-event-bus.subscribe-topics");
       if (!sub) return;
       const s = sub((f) => {
@@ -56,7 +57,7 @@ export function createRunningApp(kit, store, deps) {
       kit.aliveAdd("cmd-sessions", "cmd-pilist");
       s.ready.then(refresh).catch(() => {});
       return () => { try { s.off(); } catch {} kit.aliveDel("cmd-sessions", "cmd-pilist"); };
-    }, [open, filter, piView]);
+    }, [open, filter, piView, sessView]);
     // runtime seconds tick (local re-render only)
     useEffect(() => {
       if (!open) return;
@@ -113,13 +114,13 @@ export function createRunningApp(kit, store, deps) {
     const runningCount = livePi.length + livePty.length;
     const chip = (id, label, active) => h("button", {
       key: id,
-      onClick: () => { store.setIn("running", { filter: id, piView: null }); setSrcFilter(null); },
+      onClick: () => { store.setIn("running", { filter: id, piView: null, sessView: null }); setSrcFilter(null); },
       style: { ...btnStyle, padding: "2px 10px", height: 22, fontSize: 12, background: active ? "color-mix(in srgb, var(--accent) 16%, transparent)" : "transparent", border: "1px solid " + (active ? "var(--accent)" : "var(--border)"), color: active ? "var(--accent)" : "var(--text-muted)", fontWeight: active ? 700 : 400 },
     }, label);
 
     const header = h("div", { style: { display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap", flexShrink: 0 } },
-      piView
-        ? h("button", { onClick: () => store.setIn("running", { piView: null }), style: { ...btnStyle, padding: "2px 10px", height: 22, fontSize: 12 } }, t("cmd.k53"))
+      (piView || sessView)
+        ? (sessView ? null : h("button", { onClick: () => store.setIn("running", { piView: null }), style: { ...btnStyle, padding: "2px 10px", height: 22, fontSize: 12 } }, t("cmd.k53")))
         : [
             chip("live", "● " + t("cmd.k22") + " (" + runningCount + ")", filter === "live"),
             chip("all", t("cmd.app.running.all"), filter === "all"),
@@ -132,6 +133,26 @@ export function createRunningApp(kit, store, deps) {
       err && h("span", { style: { ...smallStyle, color: "var(--danger, #ef4444)", fontSize: 12 } }, err),
     );
 
+    // pi session tag (🤖 <id8>): click opens that session in the host through the pi-web.session
+    // service; ⓘ per row opens the in-app metadata card instead. The tag stays a button so the
+    // row click (open live output) keeps working — both handlers stopPropagation.
+    const openSessionInfo = (id, cwd) => { if (id) store.setIn("running", { sessView: { id: String(id), cwd: cwd || null } }); };
+    // Open a session and close this window: the session is now on screen, so a floating panel
+    // on top of it would only be in the way. View state is reset so the next open starts at the list.
+    const openAndClose = (id) => {
+      if (!id) return false;
+      if (!kit.openPiSession(id)) return false;
+      store.setIn("running", { sessView: null, piView: null });
+      store.closeApp("running");
+      return true;
+    };
+    const sessTag = (id, cwd) => h("button", {
+      type: "button",
+      onClick: (e) => { e.stopPropagation(); if (!openAndClose(id)) openSessionInfo(id, cwd); },
+      title: t("cmd.sess.openHint") + "\n" + String(id || ""),
+      style: { ...btnStyle, padding: "0 6px", height: 18, fontSize: 12, fontFamily: "var(--font-mono)", color: "var(--accent)", borderColor: "color-mix(in srgb, var(--accent) 45%, transparent)", background: "transparent", borderRadius: 5, gap: 3 },
+    }, "🤖 " + String(id || "").slice(0, 8));
+
     // agent command row (🤖): click → in-app live output sub-view
     const piRow = (c) => h("div", {
       key: c.id,
@@ -141,9 +162,12 @@ export function createRunningApp(kit, store, deps) {
       h("span", { style: { fontSize: 13, color: c.status === "running" ? "var(--ok, #4ade80)" : c.isError ? "var(--danger, #f87171)" : "var(--text-muted)" } }, c.status === "running" ? "●" : c.isError ? "⚠" : "■"),
       h("div", { style: { flex: 1, minWidth: 0 } },
         h("code", { style: { fontSize: 13, display: "block", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" } }, "$ " + (c.cmd || t("cmd.k399"))),
-        h("span", { style: { fontSize: 13, color: "var(--text-muted)" } },
-          "🤖 " + String(c.sessionId || "").slice(0, 8) + (c.cwd ? " · " + c.cwd : "") + " · " + (c.status === "running" ? t("cmd.k365") : c.isError ? t("cmd.k115") : t("cmd.k189")) + " · " + ((c.status === "running" ? Date.now() - c.startedTs : c.durationMs || 0) / 1000).toFixed(0) + "s" + (c.bytes ? " · " + (c.bytes / 1024).toFixed(1) + "KB" : "") + (c.truncated ? t("cmd.k5") : "")),
+        h("span", { style: { fontSize: 13, color: "var(--text-muted)", display: "inline-flex", alignItems: "center", gap: 4, flexWrap: "wrap" } },
+          c.sessionId ? sessTag(c.sessionId, c.cwd) : null,
+          h("span", null, (c.cwd ? "· " + c.cwd + " · " : "") + (c.status === "running" ? t("cmd.k365") : c.isError ? t("cmd.k115") : t("cmd.k189")) + " · " + ((c.status === "running" ? Date.now() - c.startedTs : c.durationMs || 0) / 1000).toFixed(0) + "s" + (c.bytes ? " · " + (c.bytes / 1024).toFixed(1) + "KB" : "") + (c.truncated ? t("cmd.k5") : "")),
+        ),
       ),
+      c.sessionId ? h("button", { onClick: (e) => { e.stopPropagation(); openSessionInfo(c.sessionId, c.cwd); }, title: t("cmd.sess.info"), "aria-label": t("cmd.sess.info"), style: { ...btnStyle, padding: "2px 8px" } }, "ⓘ") : null,
       c.status === "running" && h("button", { onClick: (e) => { e.stopPropagation(); killPiCommand(c.id); }, disabled: piKillBusy.has(c.id), title: piKillBusy.has(c.id) ? t("cmd.k322") : t("cmd.k159"), style: { ...btnStyle, color: "var(--danger, #ef4444)", padding: "2px 8px", opacity: piKillBusy.has(c.id) ? 0.6 : 1, cursor: piKillBusy.has(c.id) ? "wait" : "pointer" } }, piKillBusy.has(c.id) ? "⏳" : "⏹"),
     );
 
@@ -164,12 +188,16 @@ export function createRunningApp(kit, store, deps) {
     );
 
     let content;
-    if (piView) {
+    if (sessView) {
+      content = h(SessionInfoView, { sessionId: sessView.id, cwd: sessView.cwd, onBack: () => store.setIn("running", { sessView: null }), onOpen: openAndClose });
+    } else if (piView) {
       content = h("div", { style: { flex: 1, minHeight: 0, display: "flex", flexDirection: "column" } },
         h(PiCommandView, {
           cmdId: piView.id,
           counts: { piRunning: livePi.length, piTotal: piCmds.length, ptyRunning: livePty.length, ptyQueued: 0 },
           onSaveCommand: (p) => store.set({ detail: { cmd: p.cmd, cwd: p.cwd || null }, detailBusy: false }),
+          onSessionInfo: openSessionInfo,
+          onOpenSession: openAndClose,
         }),
       );
     } else if (filter === "history") {
@@ -194,6 +222,7 @@ export function createRunningApp(kit, store, deps) {
                 h("span", { style: { fontSize: 13, color: rec.exit === 0 ? "var(--ok, #4ade80)" : "var(--danger, #f87171)" } }, "exit " + (rec.exit ?? "?")),
                 h("span", { style: { fontSize: 13, color: "var(--text-muted)" } }, ((rec.durationMs || 0) / 1000).toFixed(1) + "s"),
                 h("span", { style: { fontSize: 13, color: "var(--text-muted)" } }, SOURCE_LABEL[rec.source] || rec.source),
+                rec.piSessionId ? sessTag(rec.piSessionId, rec.cwd) : null,
                 rec.danger && rec.danger.length ? h("span", { style: { color: "var(--warn, #f59e0b)", display: "inline-flex" } }, Ic(12, ICONS.alert)) : null,
               ),
               expanded === rec.id && h("pre", { style: { ...smallStyle, background: "#0f172a", color: "#a5f3fc", padding: 8, borderRadius: 6, maxHeight: 220, overflow: "auto", whiteSpace: "pre-wrap", margin: 0, fontFamily: "var(--font-mono)" } }, outputs[rec.id] !== undefined ? outputs[rec.id] : t("cmd.k145")),

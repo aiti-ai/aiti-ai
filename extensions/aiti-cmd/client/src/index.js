@@ -10,6 +10,7 @@
  *   apps/terminal.js          🖥 终端     (aiti-cmd-terminal)
  *   views/terminal-view.js    xterm PTY view (also used by the workspace tab)
  *   views/pi-command-view.js  agent bash live output
+ *   views/session-info.js     session metadata card (id → name/cwd/model/usage; opens the session)
  *   views/command-detail.js   message-recognition command card (aiti-cmd-detail)
  *   views/workspace-terminal.js  terminalDock takeover + tab/dialog ownership state machine
  *   entry.js                  composerTools run-status entry
@@ -24,6 +25,7 @@ import { createStore, createUseStore } from "./state.js";
 import { createWindow } from "./window.js";
 import { createTerminalView } from "./views/terminal-view.js";
 import { createPiCommandView } from "./views/pi-command-view.js";
+import { createSessionInfoView } from "./views/session-info.js";
 import { createCommandDetail } from "./views/command-detail.js";
 import { createTabs } from "./views/workspace-terminal.js";
 import { createFavoritesApp } from "./apps/favorites.js";
@@ -41,11 +43,12 @@ export default function register(ctx) {
 
   const TerminalView = createTerminalView(kit);
   const PiCommandView = createPiCommandView(kit);
+  const SessionInfoView = createSessionInfoView(kit);
   const tabs = createTabs(kit, store, { TerminalView });
   const CommandDetailPanel = createCommandDetail(kit, store, { useStore });
 
   const FavoritesApp = createFavoritesApp(kit, store, { CmdWindow, useStore, SANDBOX: kit.SANDBOX });
-  const RunningApp = createRunningApp(kit, store, { CmdWindow, PiCommandView, tabs, useStore, SOURCE_LABEL: kit.SOURCE_LABEL });
+  const RunningApp = createRunningApp(kit, store, { CmdWindow, PiCommandView, SessionInfoView, tabs, useStore, SOURCE_LABEL: kit.SOURCE_LABEL });
   const TerminalApp = createTerminalApp(kit, store, { CmdWindow, TerminalView, tabs, useStore });
   const RunningEntry = createRunningEntry(kit, store);
 
