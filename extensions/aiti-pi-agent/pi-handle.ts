@@ -11,7 +11,7 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
-import { existsSync } from "node:fs";
+import { closeSync, existsSync, openSync, readSync } from "node:fs";
 import { appendFile, open, stat, truncate } from "node:fs/promises";
 import { RpcChildHost, toInteractionRequest, toExtensionUIResponse, UI_METHODS_NEEDING_ANSWER, shutdownChild, RPC_CTRL_TIMEOUT_MS, type ExtensionUIRequest } from "./fork-rpc/wire.ts";
 // 远端 pi 协议队列 queueManage 适配（共享层 _shared/pi-fork-rpc/remote-queue.ts，副本随扩展部署——改动须双向同步）
@@ -212,6 +212,69 @@ const MAX_PENDING_UI = 32;
 const ATTACH_WARMUP_TIMEOUT_MS = 5_000;
 
 /** pi fork 会话 handle。 */
+/**
+ * Session id of a pi session file, or null when the first line is not a
+ * `{"type":"session"}` header (a truncated/tail file).
+ */
+export function readPiSessionHeader(file: string): { id: string; cwd?: string } | null {
+  let fd;
+  try {
+    fd = openSync(file, "r");
+    const buf = Buffer.alloc(8192);
+    const n = readSync(fd, buf, 0, buf.length, 0);
+    const first = buf.subarray(0, n).toString("utf8").split("\n")[0];
+    const rec = JSON.parse(first) as { type?: unknown; id?: unknown; cwd?: unknown };
+    if (rec?.type !== "session" || typeof rec.id !== "string") return null;
+    return { id: rec.id, cwd: typeof rec.cwd === "string" ? rec.cwd : undefined };
+  } catch {
+    return null;
+  } finally {
+    if (fd !== undefined) closeSync(fd);
+  }
+}
+
+/** Session id of a pi session file (null for a headerless/truncated file). */
+export function readPiSessionId(file: string): string | null {
+  return readPiSessionHeader(file)?.id ?? null;
+}
+
+/**
+ * Resume arguments for one pi process.
+ *
+ * `sessionFile` (the host already located it) wins: `--session <path>` opens exactly that
+ * file in whatever directory it lives in. Only when the caller has no file do we fall back
+ * to `--session-id`, which makes pi search the directory it derives from cwd and — on a
+ * miss — create a NEW empty session under the same id. That silent fallback is how a
+ * session whose file sat in a legacy (home-stripped) directory turned into a blank chat
+ * with the real history untouched next to it (2026-11-29).
+ *
+ * Throws on a missing file, a non-pi file (no header) or an id mismatch, so the caller
+ * sees a clear failure instead of an empty agent that "Continue" can run on the repo.
+ */
+export function resolveSessionLaunch(opts: { sessionId?: string; sessionFile?: string }): {
+  args: string[];
+  sessionId: string;
+} {
+  const requested = opts.sessionId?.trim();
+  const file = opts.sessionFile?.trim();
+  if (!file) {
+    const id = requested || randomUUID();
+    return { args: ["--session-id", id], sessionId: id };
+  }
+  if (!existsSync(file)) throw new Error(`[aiti-pi-agent] session file not found: ${file}`);
+  const fileId = readPiSessionId(file);
+  if (!fileId) {
+    throw new Error(
+      `[aiti-pi-agent] not a pi session file (missing "session" header): ${file} — ` +
+        `refusing to start an agent that would append a new empty history`,
+    );
+  }
+  if (requested && requested !== fileId) {
+    throw new Error(`[aiti-pi-agent] session file id mismatch: ${fileId} != ${requested} (${file})`);
+  }
+  return { args: ["--session", file], sessionId: fileId };
+}
+
 export class PiSpawnHandle extends RpcChildHost {
   readonly source: string;
   readonly capabilities: Record<string, boolean>;
@@ -280,6 +343,13 @@ export class PiSpawnHandle extends RpcChildHost {
   static async start(
     opts: {
       sessionId?: string;
+      /**
+       * Resume this exact file. The host locates the session file (its list/attach path);
+       * passing it here means pi opens THAT file instead of guessing the directory from
+       * cwd. Guessing created blank same-id sessions whenever the file sat in another
+       * directory (legacy home-stripped dirs, 2026-11-29 incident).
+       */
+      sessionFile?: string;
       cwd?: string;
       model?: { provider: string; id: string };
       env?: Record<string, string>;
@@ -299,8 +369,11 @@ export class PiSpawnHandle extends RpcChildHost {
     }
     const argv = [...resolved.args, "--mode", "rpc"];
     // 会话 id 统一（2026-09-13）：pi-web 记档 id = pi 进程落盘 id。
-    const recordId = opts.sessionId?.trim() || randomUUID();
-    argv.push("--session-id", recordId);
+    // An explicit file wins over the id: pi's --session-id only searches the directory it
+    // derives from cwd and silently creates a new file when the lookup misses.
+    const resume = resolveSessionLaunch(opts);
+    const recordId = resume.sessionId;
+    argv.push(...resume.args);
     // cc-switch 语义：pi 系 CLI 原生支持 --provider/--model 启动参数
     if (opts.model?.provider) argv.push("--provider", opts.model.provider);
     if (opts.model?.id) argv.push("--model", opts.model.id);

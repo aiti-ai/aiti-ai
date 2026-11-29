@@ -116,3 +116,17 @@ test("--cwd and --id narrow the selection", async () => {
   const b = JSON.parse((await run(process.execPath, [SCRIPT, "--agent-dir", f.agentDir, "--id", idB, "--json"])).stdout);
   assert.deepEqual(b.plan.map((p) => p.id), [idB]);
 });
+
+test("nested subagent artifacts are not session files (never moved into project buckets)", async () => {
+  const f = fixture();
+  const id = "44444444-4444-4444-8444-444444444444";
+  const artifact = join(f.legacy, "2026-11-29T02-00-00-000Z_" + id, "55555555-5555-4555-8555-555555555555", "run-0", "session.jsonl");
+  writeSession(artifact, "66666666-6666-4666-8666-666666666666", f.cwd, 5);
+
+  const { stdout } = await run(process.execPath, [SCRIPT, "--agent-dir", f.agentDir, "--apply", "--json"]);
+  const report = JSON.parse(stdout);
+
+  assert.ok(existsSync(artifact), "artifact stays in its run directory");
+  assert.ok(!existsSync(join(f.canonical, "session.jsonl")), "no session.jsonl hoisted into the bucket");
+  assert.equal(report.applied.length, 0);
+});
