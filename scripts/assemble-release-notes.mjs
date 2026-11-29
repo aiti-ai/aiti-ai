@@ -28,13 +28,24 @@ function arg(name) {
 
 const flag = (name) => process.argv.slice(2).includes(`--${name}`);
 
+/** Internal markers live in the notes file for tooling (the user-confirmation
+ *  flag, draft meta) and must never reach the public release body. */
+export function stripInternalComments(notes) {
+  return String(notes || "")
+    .replace(/<!--\s*release-notes-confirmed-by-user\s*-->/g, "")
+    .replace(/<!--\s*draft-meta:[\s\S]*?-->/g, "")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
+}
+
 export function buildBody({ tag, version, prev, notes }) {
   const parts = [];
   // The draft flags rewritten ranges (filter-repo events strand old tags off the
   // current history) — the compare page's commit list inflates across the
   // distant merge-base, so point readers at the file diff instead.
   const rewritten = /<!--\s*draft-meta:\s*(?:dedup|rewritten)-range/.test(String(notes || ""));
-  if (notes && notes.trim()) parts.push(notes.trimEnd());
+  const publicNotes = stripInternalComments(notes);
+  if (publicNotes) parts.push(publicNotes);
   const fixed = [];
   fixed.push(`---`);
   fixed.push(``);
