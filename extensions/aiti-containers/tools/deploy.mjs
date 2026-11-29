@@ -1,26 +1,31 @@
 #!/usr/bin/env node
 /**
- * Deploy aiti-containers to both pi-web extension roots (dev + prod directories).
+ * Deploy aiti-containers into the pi-web extension trees.
  *
  * Steps: build client -> copy source/server/skills -> deploy commit per tree -> reload instances.
  *
- * Usage: node tools/deploy.mjs [--no-reload] [--dev-only]
- *   --dev-only   write/commit the dev tree only (prod rollout not approved yet)
+ * Usage: node tools/deploy.mjs [--prod | --dev] [--no-reload]
+ *   (no flag) dev + prod trees;  --prod  prod only;  --dev  dev only
  */
 import { copyFileSync, cpSync, mkdirSync } from "node:fs";
 import { execFileSync } from "node:child_process";
-import { homedir } from "node:os";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+// Relative import: deploy tools run from the repo checkout (the installed
+// @aiti-ai/ext-shared copy may lag behind the workspace source).
+import { deployTrees } from "../../_shared/deploy-target.mjs";
 
 const root = resolve(fileURLToPath(new URL("..", import.meta.url)));
 const name = "aiti-containers";
-const devOnly = process.argv.includes("--dev-only");
-// Canonical dual-tree rollout (same as every other extension). --dev-only keeps the
-// original first-rollout behaviour available when prod approval is missing.
-const targets = (devOnly ? ["web-dev"] : ["web", "web-dev"]).map((tree) =>
-  resolve(homedir(), ".pi", tree, "extensions", name),
-);
+// Canonical target contract shared with deploy-all: default both trees, --prod prod only,
+// --dev dev only (deploy-all forwards the flag it was called with).
+let targets;
+try {
+  targets = deployTrees(name);
+} catch (e) {
+  console.error("[deploy] " + String((e && e.message) || e));
+  process.exit(2);
+}
 
 console.log("[deploy] build client…");
 try {
@@ -30,7 +35,7 @@ try {
   process.exit(1);
 }
 
-for (const extDir of targets) {
+for (const { dir: extDir } of targets) {
   mkdirSync(extDir, { recursive: true });
   for (const f of ["index.ts", "package.json", "icon.svg", "DESC.md", "DESC.en.md", "README.md", "AGENTS.md"]) {
     try {
@@ -50,9 +55,8 @@ for (const extDir of targets) {
 try {
   const { deployCommit } = await import("@aiti-ai/ext-shared/deploy-commit");
   // One deploy-state commit per tree repo (dev and prod are separate git repos).
-  for (const extDir of targets) {
-    const extRepo = resolve(extDir, "..");
-    deployCommit({ repo: extRepo, name, paths: [name], ident: true, log: (m) => console.log("[deploy] " + m) });
+  for (const tree of targets) {
+    deployCommit({ repo: tree.repo, name, paths: [name], ident: true, log: (m) => console.log(`[deploy] ${tree.name} ` + m) });
   }
 } catch (e) {
   console.log("[deploy] deploy commit skipped:", String((e && e.message) || e));
