@@ -408,8 +408,24 @@ export function listSessions(): BridgedSessionInfo[] {
   return readRegistry();
 }
 
+/**
+ * Resolve a bridge runtime by either id domain: our internal key is the
+ * original acpSessionId, but from v0.3.0 the ACP-facing session id IS the pi
+ * session id (cc-connect's AgentSessionID, pi-web UI row and transcript all
+ * agree). acp-server always passes the id the client used, so every entry point
+ * goes through here.
+ */
+export function resolveRuntime(anyId: string): RuntimeSession | undefined {
+  const direct = rt().sessions.get(anyId);
+  if (direct) return direct;
+  for (const runtime of rt().sessions.values()) {
+    if (runtime.info.piSessionId === anyId || runtime.info.acpSessionId === anyId) return runtime;
+  }
+  return undefined;
+}
+
 export function getRuntime(acpSessionId: string): RuntimeSession | undefined {
-  return rt().sessions.get(acpSessionId);
+  return resolveRuntime(acpSessionId);
 }
 
 /** session/new：新建 pi-web 会话（cwd 必须存在） */
@@ -478,11 +494,39 @@ export async function createSession(
 }
 
 /** session/load：按 acpSessionId 重挂（pi-web 重启后 / 已有 runtime 复用） */
-export async function reattach(acpSessionId: string): Promise<RuntimeSession> {
-  const existing = rt().sessions.get(acpSessionId);
+export async function reattach(anyId: string, cwd?: string): Promise<RuntimeSession> {
+  const existing = resolveRuntime(anyId);
   if (existing && existing.wrapper?.isAlive()) return existing;
-  const info = readRegistry().find((x) => x.acpSessionId === acpSessionId);
-  if (!info) throw new Error(`unknown session: ${acpSessionId}`);
+  const registry = readRegistry();
+  const info = registry.find((x) => x.acpSessionId === anyId)
+    ?? registry.find((x) => x.piSessionId === anyId);
+  if (!info) {
+    // Not in the registry (pi-web restart with a wiped data dir, or an IM /switch
+    // to a session the bridge never opened). Ask the host for the file: a pi
+    // session id is enough, and a wrong/unknown id must FAIL here — starting a
+    // fresh session would silently replace the user's conversation with an empty
+    // shell under the same id.
+    const piId = anyId;
+    if (!/^[0-9a-fA-F-]{8,}$/.test(piId)) throw new Error(`unknown session: ${anyId}`);
+    // Host catalogue lookup by id (cwd-agnostic: /switch carries no cwd).
+    const hit = (await hostIndex().list()).find((s) => s.sessionId === piId);
+    if (!hit) throw new Error(`unknown session: ${anyId}（pi-web 里找不到该会话文件）`);
+    const freshInfo: BridgedSessionInfo = {
+      acpSessionId: piId,
+      piSessionId: piId,
+      sessionFile: hit.filePath,
+      cwd: hit.cwd || cwd || "",
+      createdAt: new Date().toISOString(),
+    };
+    const f = factory();
+    const { session: wrapper } = await f.start(freshInfo.piSessionId, freshInfo.sessionFile, freshInfo.cwd || cwd, {});
+    const runtime: RuntimeSession = { info: freshInfo, wrapper: null, unsubscribe: null, emit: null, permissionAsk: null, settle: null, aborted: false, emittedText: false };
+    attach(runtime, wrapper);
+    rt().sessions.set(freshInfo.acpSessionId, runtime);
+    writeRegistry([...readRegistry().filter((x) => x.piSessionId !== freshInfo.piSessionId), freshInfo]);
+    console.log(`[aiti-channels][acp] session reattached by pi id ${piId.slice(0, 8)} cwd=${freshInfo.cwd}`);
+    return runtime;
+  }
   // backend-mode session: reattach through the hosting layer's handle store
   if (info.backend) {
     const bf = backendFactory();
@@ -497,40 +541,416 @@ export async function reattach(acpSessionId: string): Promise<RuntimeSession> {
   }
   // 用真实 piSessionId 作 registry key：UI 已打开同一会话时直接复用其 wrapper
   const f = factory();
-  const { session: wrapper } = await f.start(info.piSessionId, info.sessionFile, undefined, {});
+  const { session: wrapper } = await f.start(info.piSessionId, info.sessionFile, cwd || info.cwd, {});
   const runtime: RuntimeSession = { info, wrapper: null, unsubscribe: null, emit: null, permissionAsk: null, settle: null, aborted: false, emittedText: false };
   attach(runtime, wrapper);
-  rt().sessions.set(acpSessionId, runtime);
+  rt().sessions.set(info.acpSessionId, runtime);
   return runtime;
 }
 
 /** session/prompt：发文本并等一轮结束。emit 接收 ACP update 对象；
- *  permissionAsk 为本轮提供人闸通道（ACP 连接的 session/request_permission 实现）。 */
+ *  permissionAsk is this turn's tool-approval channel (the ACP connection's
+ *  session/request_permission implementation).
+ *
+ *  A busy session no longer surfaces -32000 to the chat: both busy shapes (our
+ *  own turn still settling; a turn started from the pi-web UI, where
+ *  wrapper.isRunning() is true but settle is nil) park the message in the
+ *  followUp queue and answer {queued:true} plus the queue counts, so the IM side
+ *  replies "queued" instead of a JSON-RPC error.
+ */
+export type PromptResult =
+  | { queued: true; queue: QueueCounts }
+  | { queued?: false; stopReason: "end_turn" | "cancelled" | "refusal" };
+
 export async function prompt(
-  acpSessionId: string,
+  anyId: string,
   text: string,
   emit: EmitFn,
   permissionAsk?: PermissionAsk,
-): Promise<{ stopReason: "end_turn" | "cancelled" | "refusal" }> {
-  let runtime = rt().sessions.get(acpSessionId);
-  if (!runtime || !runtime.wrapper?.isAlive()) runtime = await reattach(acpSessionId);
-  if (runtime.settle) throw new Error("session busy：上一轮还没结束（session/cancel 可打断）");
-  console.log(`[aiti-channels][acp] bridge.prompt pi=${runtime.info.piSessionId.slice(0, 12)} running=${runtime.wrapper!.isRunning()} len=${text.length}`);
+): Promise<PromptResult> {
+  let runtime = resolveRuntime(anyId);
+  if (!runtime || !runtime.wrapper?.isAlive()) runtime = await reattach(anyId);
+  const wrapper = runtime.wrapper!;
+  const queued = async (): Promise<PromptResult> => {
+    await wrapper.send({ type: "follow_up", message: text });
+    const counts = await queueCounts(wrapper);
+    console.log(`[aiti-channels][acp] bridge.prompt queued (busy) pi=${runtime!.info.piSessionId.slice(0, 12)} len=${text.length} followUp=${counts.followUpCount}`);
+    return { queued: true, queue: counts };
+  };
+  if (runtime.settle || wrapper.isRunning()) return queued();
+  console.log(`[aiti-channels][acp] bridge.prompt pi=${runtime.info.piSessionId.slice(0, 12)} running=${wrapper.isRunning()} len=${text.length}`);
+  const sid = runtime.info.acpSessionId;
   runtime.emit = emit;
   runtime.permissionAsk = permissionAsk ?? null;
   runtime.aborted = false;
   const done = new Promise<{ stopReason: "end_turn" | "cancelled" | "refusal" }>((resolve) => {
     runtime!.settle = resolve;
   });
-  await runtime.wrapper!.send({ type: "prompt", message: text });
+  try {
+    await wrapper.send({ type: "prompt", message: text });
+  } catch (e) {
+    // Path B: the pi session is running a turn started elsewhere (pi-web UI).
+    // pi rejects the second prompt with "Agent is already processing. Specify
+    // streamingBehavior ('steer' or 'followUp')" — retry once as a queued
+    // followUp instead of surfacing the raw JSON-RPC error to the chat.
+    if (!isBusyError(e)) throw e;
+    runtime.settle = null;
+    runtime.emit = null;
+    runtime.permissionAsk = null;
+    console.log(`[aiti-channels][acp] bridge.prompt busy-retry as followUp (${sid.slice(0, 8)}): ${String((e as Error)?.message ?? e).slice(0, 120)}`);
+    return queued();
+  }
   return done;
 }
 
+/** pi's "session busy" rejection (the raw RPC wording the wrapper throws). */
+export function isBusyError(e: unknown): boolean {
+  const s = e instanceof Error ? e.message : String(e);
+  return /already processing|streamingBehavior/i.test(s);
+}
+
 /** session/cancel：打断当前轮（没在跑则无操作） */
-export async function cancel(acpSessionId: string): Promise<void> {
-  const runtime = rt().sessions.get(acpSessionId);
+export async function cancel(anyId: string): Promise<void> {
+  const runtime = resolveRuntime(anyId);
   if (!runtime?.wrapper) return;
   if (!runtime.settle) return;
   runtime.aborted = true;
   try { await runtime.wrapper.send({ type: "abort" }); } catch { /* 尽力 */ }
+}
+
+// ---------------------------------------------------------------------------
+// pi-web host seam (session index / history / model catalogue)
+// ---------------------------------------------------------------------------
+
+/** Installed by pi-web's lib/rpc-manager (same cross-realm globalThis pattern as
+ *  __piLocalSessionFactory). The IM side never touches pi files: everything below
+ *  is answered in-process and shipped over ACP. */
+type HostSessionIndex = {
+  resolvePath(id: string): Promise<string | null>;
+  list(opts?: { cwd?: string }): Promise<Array<{ sessionId: string; cwd: string; title: string; updatedAt: string; messageCount: number; filePath: string }>>;
+  history(id: string, limit?: number): Promise<Array<{ role: string; text: string; timestamp?: string }> | null>;
+  models(cwd: string): Promise<PiModelsData>;
+};
+
+function hostIndex(): HostSessionIndex {
+  const h = (globalThis as Record<string, unknown>).__piChannelsSessionIndex as HostSessionIndex | undefined;
+  if (!h) throw new Error("__piChannelsSessionIndex 未安装：pi-web 未加载 lib/rpc-manager（主 realm），或 pi-web 未重启使顶层 install 生效");
+  return h;
+}
+
+/** ModelsData shape we consume (subset of lib/models-cache.ts). */
+type PiModelsData = {
+  modelList: Array<{ id: string; name: string; provider: string; providerName?: string; hint?: string }>;
+  defaultModel: { provider: string; modelId: string } | null;
+  defaultThinkingLevel: string | null;
+  thinkingLevels: Record<string, string[]>;
+};
+
+export type PiModelEntry = { value: string; name: string; description?: string; thinkingLevels?: string[] };
+
+export type PiMeta = {
+  version: 1;
+  models: PiModelEntry[];
+  thinkingLevels: string[];
+  defaults: { model?: string; thinkingLevel?: string };
+};
+
+/** Model catalogue for `initialize._meta.pi` (no session needed, no side effects). */
+export async function piMeta(cwd: string): Promise<PiMeta> {
+  const data = await hostIndex().models(cwd);
+  const models: PiModelEntry[] = (data.modelList || []).map((m) => {
+    const value = `${m.provider}/${m.id}`;
+    const levels = data.thinkingLevels?.[`${m.provider}:${m.id}`];
+    return {
+      value,
+      name: m.name || m.id,
+      ...(m.hint ? { description: m.hint } : {}),
+      ...(levels?.length ? { thinkingLevels: levels } : {}),
+    };
+  });
+  const union = new Set<string>();
+  for (const m of models) for (const l of m.thinkingLevels || []) union.add(l);
+  const defaults: PiMeta["defaults"] = {};
+  if (data.defaultModel) defaults.model = `${data.defaultModel.provider}/${data.defaultModel.modelId}`;
+  if (data.defaultThinkingLevel) defaults.thinkingLevel = data.defaultThinkingLevel;
+  return {
+    version: 1,
+    models,
+    thinkingLevels: [...union],
+    defaults,
+  };
+}
+
+/** `session/list` data source: host session catalogue, filtered by cwd. */
+export async function listPiSessions(opts?: { cwd?: string }) {
+  return hostIndex().list(opts);
+}
+
+/** `_pi/history`: transcript rows of a pi session (user/assistant only). */
+export async function history(anyId: string, limit?: number) {
+  const runtime = resolveRuntime(anyId);
+  const piId = runtime?.info.piSessionId || anyId;
+  return hostIndex().history(piId, limit);
+}
+
+/** `_pi/skills`: the live session's enabled skills (pi's resourceLoader via
+ *  get_commands, source === "skill"). No session → empty list. */
+export async function skills(anyId: string): Promise<Array<{ name: string; description: string }>> {
+  const runtime = resolveRuntime(anyId);
+  const wrapper = runtime?.wrapper;
+  if (!wrapper?.isAlive()) return [];
+  try {
+    const res = await wrapper.send({ type: "get_commands" }) as
+      | { commands?: Array<{ name?: string; description?: string; source?: string }> }
+      | null;
+    const out: Array<{ name: string; description: string }> = [];
+    for (const c of res?.commands || []) {
+      if (c.source !== "skill" || !c.name) continue;
+      out.push({ name: String(c.name).replace(/^skill:/, ""), description: String(c.description || "") });
+    }
+    return out;
+  } catch (e) {
+    console.log("[aiti-channels][acp] skills failed:", e instanceof Error ? e.message : e);
+    return [];
+  }
+}
+
+/** `_pi/memory`: pi's instruction files (global agent dir + project cwd). */
+export function memoryPaths(cwd: string): { global: string; project: string } {
+  const agentDir = process.env.PI_CODING_AGENT_DIR || path.join(homedir(), ".pi", "agent");
+  return {
+    global: path.join(agentDir, "AGENTS.md"),
+    project: cwd ? path.join(cwd, "AGENTS.md") : "",
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Session options (model / thinking level): the ACP configOptions surface
+// ---------------------------------------------------------------------------
+
+/** "provider/modelId" → {provider, modelId}; provider never contains '/'. */
+export function splitModelRef(ref: string): { provider: string; modelId: string } | null {
+  const s = String(ref || "").trim();
+  const i = s.indexOf("/");
+  if (i <= 0 || i === s.length - 1) return null;
+  return { provider: s.slice(0, i), modelId: s.slice(i + 1) };
+}
+
+/** Apply model / thinking level to a live pi session (pi RPC commands).
+ *  Each part is best-effort: a rejected model does not block the level. */
+export async function applyOptions(
+  anyId: string,
+  opts: { model?: string; thinkingLevel?: string },
+): Promise<{ model?: boolean; thinkingLevel?: boolean }> {
+  const runtime = resolveRuntime(anyId);
+  const wrapper = runtime?.wrapper;
+  if (!wrapper?.isAlive()) return {};
+  const out: { model?: boolean; thinkingLevel?: boolean } = {};
+  if (opts.model) {
+    const ref = splitModelRef(opts.model);
+    if (!ref) {
+      console.log(`[aiti-channels][acp] applyOptions: 非法模型引用 ${opts.model}`);
+    } else {
+      try {
+        await wrapper.send({ type: "set_model", provider: ref.provider, modelId: ref.modelId });
+        out.model = true;
+        console.log(`[aiti-channels][acp] applyOptions model=${opts.model} pi=${runtime!.info.piSessionId.slice(0, 8)}`);
+      } catch (e) {
+        console.error(`[aiti-channels][acp] applyOptions model failed (${opts.model}):`, e instanceof Error ? e.message : e);
+      }
+    }
+  }
+  if (opts.thinkingLevel) {
+    try {
+      await wrapper.send({ type: "set_thinking_level", level: opts.thinkingLevel });
+      out.thinkingLevel = true;
+      console.log(`[aiti-channels][acp] applyOptions thinking=${opts.thinkingLevel} pi=${runtime!.info.piSessionId.slice(0, 8)}`);
+    } catch (e) {
+      console.error(`[aiti-channels][acp] applyOptions thinking failed (${opts.thinkingLevel}):`, e instanceof Error ? e.message : e);
+    }
+  }
+  return out;
+}
+
+/** Current model / thinking level of a live session (`get_state`), used to fill
+ *  ACP configOptions' currentValue when a session is opened or reattached. */
+export async function sessionState(anyId: string): Promise<{ model?: string; thinkingLevel?: string } | null> {
+  const runtime = resolveRuntime(anyId);
+  const wrapper = runtime?.wrapper;
+  if (!wrapper?.isAlive()) return null;
+  try {
+    const st = await wrapper.send({ type: "get_state" }) as
+      | { model?: { id?: string; provider?: string }; thinkingLevel?: string }
+      | null;
+    const out: { model?: string; thinkingLevel?: string } = {};
+    if (st?.model?.id && st.model.provider) out.model = `${st.model.provider}/${st.model.id}`;
+    if (st?.thinkingLevel) out.thinkingLevel = st.thinkingLevel;
+    return out;
+  } catch (e) {
+    console.log(`[aiti-channels][acp] sessionState failed (${String(anyId).slice(0, 8)}):`, e instanceof Error ? e.message : e);
+    return null;
+  }
+}
+
+/** `/compress`: pi's native compact (never sent as a "/compact" prompt). */
+export async function compact(anyId: string): Promise<boolean> {
+  const runtime = resolveRuntime(anyId);
+  const wrapper = runtime?.wrapper;
+  if (!wrapper?.isAlive()) return false;
+  await wrapper.send({ type: "compact" });
+  console.log(`[aiti-channels][acp] compact pi=${runtime!.info.piSessionId.slice(0, 8)}`);
+  return true;
+}
+
+// ---------------------------------------------------------------------------
+// Queue (pi composer's steer / followUp queue)
+// ---------------------------------------------------------------------------
+
+export type QueueCounts = { steeringCount: number; followUpCount: number };
+export type QueueItem = {
+  id: string;
+  index: number;
+  kind: "steer" | "followUp";
+  text: string;
+  hasImages: boolean;
+  queuedAt: number;
+};
+type QueueView = { steering: QueueItem[]; followUp: QueueItem[] };
+
+/** per-session mutex: pi's queue mutations are clear-all + re-enqueue, so two
+ *  concurrent requests could interleave and lose entries. */
+const queueLocks = new Map<string, Promise<unknown>>();
+function withQueueLock<T>(key: string, fn: () => Promise<T>): Promise<T> {
+  const prev = queueLocks.get(key) ?? Promise.resolve();
+  const next = prev.then(fn, fn);
+  queueLocks.set(key, next.catch(() => undefined));
+  return next;
+}
+
+type RawQueueEntry = { id?: string; kind?: string; text?: string; images?: unknown[]; queuedAt?: number };
+
+async function readQueue(wrapper: WrapperLike): Promise<QueueView> {
+  const raw = await wrapper.send({ type: "export_queue" }) as { live?: RawQueueEntry[] } | null;
+  const live = Array.isArray(raw?.live) ? raw!.live : [];
+  const steering: QueueItem[] = [];
+  const followUp: QueueItem[] = [];
+  for (const e of live) {
+    const kind = e.kind === "steer" ? "steer" : "followUp";
+    const bucket = kind === "steer" ? steering : followUp;
+    bucket.push({
+      id: String(e.id ?? ""),
+      index: bucket.length,
+      kind,
+      text: String(e.text ?? ""),
+      hasImages: Array.isArray(e.images) && e.images.length > 0,
+      queuedAt: Number(e.queuedAt ?? 0),
+    });
+  }
+  return { steering, followUp };
+}
+
+async function queueCounts(wrapper: WrapperLike): Promise<QueueCounts> {
+  try {
+    const q = await readQueue(wrapper);
+    return { steeringCount: q.steering.length, followUpCount: q.followUp.length };
+  } catch {
+    return { steeringCount: 0, followUpCount: 0 };
+  }
+}
+
+export type QueueAction =
+  | { action: "list" }
+  | { action: "get"; id?: string; kind?: "steer" | "followUp"; index?: number }
+  | { action: "remove"; id?: string; kind?: "steer" | "followUp"; index?: number }
+  | { action: "convert"; id?: string; kind?: "steer" | "followUp"; index?: number; targetKind: "steer" | "followUp" }
+  | { action: "steer"; id?: string; kind?: "steer" | "followUp"; index?: number }
+  | { action: "clear" };
+
+export type QueueResult = {
+  steering: QueueItem[];
+  followUp: QueueItem[];
+  counts: QueueCounts;
+  entry?: QueueItem;
+  removed?: QueueItem;
+  delivered?: boolean;
+  cleared?: number;
+};
+
+function pickQueueItem(view: QueueView, req: { id?: string; kind?: "steer" | "followUp"; index?: number }): QueueItem | null {
+  const all = [...view.steering, ...view.followUp];
+  if (req.id) {
+    const byId = all.find((q) => q.id === req.id) ?? all.find((q) => q.id.startsWith(req.id!));
+    if (byId) return byId;
+  }
+  if (typeof req.index === "number" && req.index >= 1) {
+    // 1-based flat index (steering first, then followUp) — what /queue shows.
+    return all[req.index - 1] ?? null;
+  }
+  return null;
+}
+
+/** `_pi/queue`: list / get / remove / convert / steer / clear over ACP. */
+export async function queue(anyId: string, req: QueueAction): Promise<QueueResult> {
+  const runtime = resolveRuntime(anyId);
+  if (!runtime?.wrapper?.isAlive()) throw new Error(`session 不可用：${anyId}`);
+  const wrapper = runtime.wrapper;
+  const key = runtime.info.piSessionId || anyId;
+  return withQueueLock(key, async () => {
+    if (req.action === "clear") {
+      const before = await readQueue(wrapper);
+      const cleared = before.steering.length + before.followUp.length;
+      await wrapper.send({ type: "clear_queue" });
+      const view = await readQueue(wrapper);
+      return { ...view, counts: countsOf(view), cleared };
+    }
+    if (req.action === "list") {
+      const view = await readQueue(wrapper);
+      return { ...view, counts: countsOf(view) };
+    }
+
+    const view = await readQueue(wrapper);
+    const target = pickQueueItem(view, req);
+    if (!target) throw new Error("队列里没有这条消息（队列可能已变化，请重新 /queue）");
+
+    if (req.action === "get") {
+      return { ...view, counts: countsOf(view), entry: target };
+    }
+
+    if (req.action === "remove") {
+      const res = await wrapper.send({ type: "remove_queue_item", kind: target.kind, index: target.index }) as { removed?: QueueItem } | null;
+      const after = await readQueue(wrapper);
+      return { ...after, counts: countsOf(after), removed: res?.removed ?? target };
+    }
+
+    if (req.action === "convert") {
+      if (req.targetKind === target.kind) {
+        return { ...view, counts: countsOf(view), entry: target };
+      }
+      await wrapper.send({ type: "convert_queue_item", kind: target.kind, index: target.index, targetKind: req.targetKind });
+      const after = await readQueue(wrapper);
+      const moved = pickQueueItemAfterConvert(after, target, req.targetKind);
+      return { ...after, counts: countsOf(after), entry: moved ?? target };
+    }
+
+    // steer: consume the queued item, then deliver it into the running turn.
+    // Remove first (permanent: it is being dispatched, not deleted by the user).
+    await wrapper.send({ type: "remove_queue_item", kind: target.kind, index: target.index, permanent: true });
+    await wrapper.send({ type: "steer", message: target.text });
+    const after = await readQueue(wrapper);
+    console.log(`[aiti-channels][acp] queue steer ${target.id.slice(0, 8)} kind=${target.kind} len=${target.text.length}`);
+    return { ...after, counts: countsOf(after), delivered: true, entry: target };
+  });
+}
+
+function countsOf(view: QueueView): QueueCounts {
+  return { steeringCount: view.steering.length, followUpCount: view.followUp.length };
+}
+
+/** The converted entry keeps its id; fall back to matching text when the
+ *  wrapper re-created it (convert = clear + re-enqueue). */
+function pickQueueItemAfterConvert(view: QueueView, before: QueueItem, targetKind: "steer" | "followUp"): QueueItem | null {
+  const bucket = targetKind === "steer" ? view.steering : view.followUp;
+  return bucket.find((q) => q.id === before.id)
+    ?? bucket.find((q) => q.text === before.text)
+    ?? null;
 }

@@ -5693,6 +5693,67 @@ export function installLocalSessionFactory(): void {
       return m.getHandle(id);
     },
   };
+  // Channels ACP server ↔ host session index. The IM side (cc-connect) has no
+  // filesystem knowledge of pi at all: session discovery, history and the
+  // model catalogue are answered here in-process and shipped over ACP
+  // (`session/list`, `_pi/history`, `_meta.pi.models`). Dynamic imports keep
+  // the rpc-manager ↔ session-reader/models-load cycles out of module init.
+  g.__piChannelsSessionIndex = {
+    resolvePath: async (id: string) => resolveSessionPath(id),
+    list: async (opts?: { cwd?: string }) => {
+      const m = await import("./session-reader.ts");
+      const all = await m.listAllSessions();
+      const cwd = opts?.cwd ? String(opts.cwd) : "";
+      return all
+        .filter((s) => !s.parentSessionId && s.relation?.kind !== "subagent" && s.relation?.kind !== "side")
+        .filter((s) => !cwd || s.cwd === cwd)
+        .map((s) => ({
+          sessionId: s.id,
+          cwd: s.cwd,
+          title: s.name || catalogFirstMessage(s.firstMessage || ""),
+          updatedAt: s.modified,
+          messageCount: s.messageCount,
+          filePath: s.path,
+        }));
+    },
+    history: async (id: string, limit?: number) => {
+      const file = await resolveSessionPath(id);
+      if (!file) return null;
+      const m = await import("./session-reader.ts");
+      const entries = m.getSessionEntries(file) as unknown as Array<Record<string, unknown>>;
+      const out: Array<{ role: string; text: string; timestamp?: string }> = [];
+      for (const e of entries) {
+        if (e.type !== "message") continue;
+        const msg = e.message as { role?: string; content?: unknown } | undefined;
+        const role = msg?.role;
+        if (role !== "user" && role !== "assistant") continue;
+        const text = messageTextOf(msg?.content);
+        if (!text) continue;
+        out.push({ role, text, ...(typeof e.timestamp === "string" ? { timestamp: e.timestamp } : {}) });
+      }
+      const n = typeof limit === "number" && limit > 0 ? limit : 0;
+      return n > 0 ? out.slice(-n) : out;
+    },
+    models: async (cwd: string) => {
+      const m = await import("./models-load.ts");
+      return m.loadModelsData(cwd || process.cwd());
+    },
+  };
+}
+
+/** Plain text of a pi message `content` (string or block array). */
+function messageTextOf(content: unknown): string {
+  if (typeof content === "string") return content;
+  if (!Array.isArray(content)) return "";
+  const parts: string[] = [];
+  for (const b of content) {
+    if (typeof b === "string") { parts.push(b); continue; }
+    if (b && typeof b === "object") {
+      const o = b as { type?: string; text?: string };
+      if (typeof o.text === "string") parts.push(o.text);
+    }
+  }
+  return parts.join("\n").trim();
 }
 
 // Installed at module load (idempotent): loading this module in any realm
