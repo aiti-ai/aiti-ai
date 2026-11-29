@@ -457,20 +457,22 @@ export function ProjectDetailPanel({ instance, project, onClose, onAddBot }: { i
     if (await call(`projects/${encodeURIComponent(project)}`, "PATCH", body, t("Settings saved"))) { setDraft({}); setDraftAllow({}); }
   };
 
+  // label above the input: a fixed 200px label column squeezed the input to
+  // nothing inside the phone-width panel
   const F = (key: string, label: string, ph?: string) => (
-    <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-      <span style={{ fontSize: 12, color: "#6b7280", flex: "0 0 200px" }}>{label}</span>
+    <div style={{ display: "flex", flexDirection: "column", gap: 3, minWidth: 0 }}>
+      <span style={{ fontSize: 10, color: "#6b7280" }}>{label}</span>
       <input value={String(draft[key] !== undefined ? draft[key] : (detailVal(key) ?? ""))} placeholder={ph || ""}
-        onChange={(e) => setDraft({ ...draft, [key]: e.target.value })} style={{ ...inp, flex: "0 0 260px" }} />
+        onChange={(e) => setDraft({ ...draft, [key]: e.target.value })} style={{ ...inp, width: "100%", minWidth: 0, boxSizing: "border-box" }} />
     </div>
   );
   const FB = (key: string, label: string) => {
     const cur = draft[key] !== undefined ? draft[key] : detailVal(key);
     return (
-      <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-        <span style={{ fontSize: 12, color: "#6b7280", flex: "0 0 200px" }}>{label}</span>
+      <div style={{ display: "flex", alignItems: "center", gap: 8, minWidth: 0 }}>
+        <span style={{ fontSize: 11, color: "#6b7280", flex: 1, minWidth: 0 }}>{label}</span>
         <select value={String(cur === true || cur === "true")} onChange={(e) => setDraft({ ...draft, [key]: e.target.value === "true" })}
-          style={{ ...inp, flex: "0 0 120px", cursor: "pointer" }}>
+          style={{ ...inp, flex: "0 0 auto", width: 92, cursor: "pointer" }}>
           <option value="true">true</option><option value="false">false</option>
         </select>
       </div>
@@ -492,29 +494,35 @@ export function ProjectDetailPanel({ instance, project, onClose, onAddBot }: { i
 
   const tabBtn = (key: DetailTab, label: string) => (
     <button type="button" onClick={() => setTab(key)}
-      style={{ padding: "6px 12px", borderRadius: 8, border: "1px solid " + (tab === key ? "rgba(99,102,241,0.4)" : "var(--border)"), background: tab === key ? "rgba(99,102,241,0.14)" : "none", color: tab === key ? "#4f46e5" : "inherit", fontSize: 12, cursor: "pointer" }}>
+      style={{ padding: "7px 12px", borderRadius: 8, border: "1px solid " + (tab === key ? "rgba(99,102,241,0.4)" : "var(--border)"), background: tab === key ? "rgba(99,102,241,0.14)" : "none", color: tab === key ? "#4f46e5" : "inherit", fontSize: 12, cursor: "pointer", whiteSpace: "nowrap", flexShrink: 0 }}>
       {label}
     </button>
   );
 
   return (
     <div style={{ ...cardStyle, display: "flex", flexDirection: "column", gap: 10, borderColor: "rgba(99,102,241,0.35)" }}>
-      <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
-        <span style={{ fontSize: 13, fontWeight: 700 }}>{`${t("Project detail")} · ${project}`}</span>
-        <div style={{ display: "flex", gap: 4, marginLeft: 8, flexWrap: "wrap" }}>
+      <div style={{ display: "flex", flexDirection: "column", gap: 8, minWidth: 0 }}>
+        <div style={{ display: "flex", alignItems: "center", gap: 8, minWidth: 0 }}>
+          <span style={{ fontSize: 13, fontWeight: 700, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{`${t("Project detail")} · ${project}`}</span>
+          {onClose && <button style={{ ...btnStyle, marginLeft: "auto", flexShrink: 0, fontSize: 11 }} onClick={onClose}>{t("Collapse")}</button>}
+        </div>
+        {/* tabs wrap as whole buttons (each keeps its label on one line) — all
+            five stay discoverable on a phone instead of scrolling out of view */}
+        <div style={{ display: "flex", gap: 6, rowGap: 6, flexWrap: "wrap", minWidth: 0 }}>
           {tabBtn("overview", t("概览"))}
           {tabBtn("bots", t("Bots"))}
           {tabBtn("settings", t("设置"))}
           {tabBtn("hb", t("Heartbeat"))}
           {tabBtn("ws", t("Workspaces"))}
         </div>
-        <button style={{ ...btnStyle, marginLeft: "auto", ...(dirty ? { background: "rgba(99,102,241,0.14)", color: "#4f46e5", border: "1px solid rgba(99,102,241,0.35)" } : {}) }}
-          disabled={!dirty || busy}
-          onClick={() => void saveSettings()}>
-          {t("Save changes") + (dirty ? ` (${Object.keys(draft).length + Object.keys(draftAllow).length})` : "")}
-        </button>
-        <button style={btnStyle} onClick={() => void reload()}>{t("Refresh")}</button>
-        {onClose && <button style={btnStyle} onClick={onClose}>{t("Collapse")}</button>}
+        <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+          <button style={{ ...btnStyle, ...(dirty ? { background: "rgba(99,102,241,0.14)", color: "#4f46e5", border: "1px solid rgba(99,102,241,0.35)" } : {}) }}
+            disabled={!dirty || busy}
+            onClick={() => void saveSettings()}>
+            {t("Save changes") + (dirty ? ` (${Object.keys(draft).length + Object.keys(draftAllow).length})` : "")}
+          </button>
+          <button style={btnStyle} onClick={() => void reload()}>{t("Refresh")}</button>
+        </div>
       </div>
 
       {err && <div style={{ fontSize: 12, color: "#ea580c" }}>{err}</div>}
@@ -585,10 +593,10 @@ export function ProjectDetailPanel({ instance, project, onClose, onAddBot }: { i
                 const orig = ((detail?.platform_configs || []) as Array<{ type?: string; allow_from?: string }>).find((p) => p.type === pt)?.allow_from ?? "";
                 const cur = draftAllow[pt] !== undefined ? draftAllow[pt] : orig;
                 return (
-                  <div key={pt} style={{ display: "flex", alignItems: "center", gap: 10 }}>
-                    <span style={{ fontSize: 12, color: "#6b7280", flex: "0 0 200px" }}>{`${pt} · ${t("白名单")}`}</span>
+                  <div key={pt} style={{ display: "flex", flexDirection: "column", gap: 3, minWidth: 0 }}>
+                    <span style={{ fontSize: 10, color: "#6b7280" }}>{`${pt} · ${t("白名单")}`}</span>
                     <input value={cur} placeholder="user1,user2（空 = 不限）"
-                      onChange={(e) => setDraftAllow({ ...draftAllow, [pt]: e.target.value })} style={{ ...inp, flex: "0 0 260px" }} />
+                      onChange={(e) => setDraftAllow({ ...draftAllow, [pt]: e.target.value })} style={{ ...inp, width: "100%", minWidth: 0, boxSizing: "border-box" }} />
                   </div>
                 );
               })}
@@ -689,8 +697,8 @@ export function ProjectBotsTab({ instance, project, detail, busy, editBot, setEd
         const isEdit = editing && editBot === p.type;
         const editFields = isEdit ? (platformSchema(p.type)?.fields || []) : [];
         return (
-          <div key={p.type} style={{ ...cardStyle, display: "flex", flexDirection: "column", gap: 6 }}>
-            <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+          <div key={p.type} style={{ ...cardStyle, display: "flex", flexDirection: "column", gap: 6, minWidth: 0 }}>
+            <div style={{ display: "flex", alignItems: "center", gap: 6, rowGap: 6, flexWrap: "wrap", minWidth: 0 }}>
               <span style={chip(p.connected && !p.degraded ? "rgba(34,197,94,0.15)" : "rgba(239,68,68,0.12)", p.connected && !p.degraded ? "#16a34a" : "#dc2626")}>
                 {`${p.type} ${p.connected && !p.degraded ? "✓" : "✗"}`}
               </span>
@@ -712,10 +720,10 @@ export function ProjectBotsTab({ instance, project, detail, busy, editBot, setEd
             {isEdit && (
               <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
                 {editFields.map((f) => (
-                  <div key={f.key} style={{ display: "flex", alignItems: "center", gap: 8 }}>
-                    <span style={{ fontSize: 11, color: "#6b7280", flex: "0 0 200px" }}>{`${f.label}${f.required ? " *" : ""}`}</span>
+                  <div key={f.key} style={{ display: "flex", flexDirection: "column", gap: 3, minWidth: 0 }}>
+                    <span style={{ fontSize: 10, color: "#6b7280" }}>{`${f.label}${f.required ? " *" : ""}`}</span>
                     <input type={f.secret ? "password" : "text"} value={botDraft[f.key] ?? ""} placeholder={f.ph || ""}
-                      onChange={(e) => setBotDraft({ ...botDraft, [f.key]: e.target.value })} style={{ ...inp, flex: "0 0 260px" }} />
+                      onChange={(e) => setBotDraft({ ...botDraft, [f.key]: e.target.value })} style={{ ...inp, width: "100%", minWidth: 0, boxSizing: "border-box" }} />
                   </div>
                 ))}
                 <button type="button" style={{ ...btnStyle, background: "rgba(99,102,241,0.14)", color: "#4f46e5", border: "1px solid rgba(99,102,241,0.35)", alignSelf: "flex-start" }}
