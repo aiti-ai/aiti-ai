@@ -9,7 +9,7 @@
 - `client/src/index.js` = 胶水（register / 插槽 / 服务 / 全局桥 / 消息识别 provider）
 - `client/src/kit.js`（ctx 运行时）· `state.js`（应用 store）· `window.js`（浮窗外壳 + 三应用切换器）
 - `client/src/apps/{favorites,running,terminal}.js`：★命令收藏 / ▶运行中 / 🖥终端 三个独立 dialog
-- `client/src/views/{terminal-view,pi-command-view,command-detail,workspace-terminal}.js`：xterm 视图、agent 命令输出、消息识别命令卡、工作区页签接管与归属状态机
+- `client/src/views/{terminal-view,pi-command-view,command-detail,workspace-terminal,session-info}.js`：xterm 视图、agent 命令输出（头部带可点击的 pi 会话 chip）、消息识别命令卡、工作区页签接管与归属状态机、会话信息卡（id → 名称/cwd/模型/用量，一键打开会话）
 - `client/src/entry.js`：`composerTools` 运行态势入口（与 ops timeline / import 同排）
 - `client/src/sinks.js`：分享中心 `share-sink` 提供方（命令收藏为固定收藏目标）
 - `detach/`（**服务端**）：detached PTY host —— 终端会话的跨 reload/重启存活层，见下

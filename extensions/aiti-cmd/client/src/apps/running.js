@@ -146,12 +146,10 @@ export function createRunningApp(kit, store, deps) {
       store.closeApp("running");
       return true;
     };
-    const sessTag = (id, cwd) => h("button", {
-      type: "button",
-      onClick: (e) => { e.stopPropagation(); if (!openAndClose(id)) openSessionInfo(id, cwd); },
-      title: t("cmd.sess.openHint") + "\n" + String(id || ""),
-      style: { ...btnStyle, padding: "0 6px", height: 18, fontSize: 12, fontFamily: "var(--font-mono)", color: "var(--accent)", borderColor: "color-mix(in srgb, var(--accent) 45%, transparent)", background: "transparent", borderRadius: 5, gap: 3 },
-    }, "🤖 " + String(id || "").slice(0, 8));
+    const sessTag = (id, cwd) => kit.sessionTag(id, (e) => {
+      e.stopPropagation();
+      if (!openAndClose(id)) openSessionInfo(id, cwd);
+    });
 
     // agent command row (🤖): click → in-app live output sub-view
     const piRow = (c) => h("div", {
@@ -216,7 +214,7 @@ export function createRunningApp(kit, store, deps) {
           records.length === 0 ? h("p", { style: smallStyle }, t("cmd.k394"))
           : (srcFilter ? records.filter((r) => r.source === srcFilter) : records).map((rec) =>
             h("div", { key: rec.id, style: { display: "flex", flexDirection: "column", gap: 4, padding: "6px 8px", borderRadius: 8, background: "var(--bg-hover)", border: "1px solid var(--border)", cursor: "pointer" }, onClick: () => expand(rec.id) },
-              h("div", { style: { display: "flex", alignItems: "center", gap: 8 } },
+              h("div", { style: { display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" } },
                 h("span", { style: { fontSize: 13, color: "var(--text-muted)", whiteSpace: "nowrap" } }, new Date(rec.ts).toLocaleString("zh-CN", { hour12: false })),
                 h("code", { style: { flex: 1, fontSize: 13, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" } }, "$ " + rec.cmd),
                 h("span", { style: { fontSize: 13, color: rec.exit === 0 ? "var(--ok, #4ade80)" : "var(--danger, #f87171)" } }, "exit " + (rec.exit ?? "?")),

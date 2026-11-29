@@ -9,7 +9,8 @@
  *                                    tokens / cost / toolCalls) — session ids in the body
  * Both cover disk sessions as well as RPC / attach / handle (bridged) sessions server-side, so
  * external agent ids resolve too. Opened by the 🤖 chip's ⓘ button; the chip itself opens the
- * session in the host (pi-web.session.open). No polling: one fetch per mount.
+ * session in the host (pi-web.session.open). No polling: one fetch per mount and per manual
+ * refresh (the card marks the running command's session, whose usage keeps moving).
  */
 import { btnStyle, smallStyle } from "../kit.js";
 
@@ -38,6 +39,9 @@ export function createSessionInfoView(kit) {
     const [stats, setStats] = useState(null);
     const [loading, setLoading] = useState(true);
     const [copied, setCopied] = useState(false);
+    // reload tick: the card is opened while the command may still be running, so the user can
+    // re-pull usage/meta on demand (same single-shot fetches, no polling)
+    const [tick, setTick] = useState(0);
 
     useEffect(() => {
       let dead = false;
@@ -58,7 +62,7 @@ export function createSessionInfoView(kit) {
         .catch(() => {});
       Promise.allSettled([metaP, statsP]).then(() => { if (!dead) setLoading(false); });
       return () => { dead = true; };
-    }, [sessionId]);
+    }, [sessionId, tick]);
 
     useEffect(() => {
       if (!copied) return;
@@ -67,11 +71,17 @@ export function createSessionInfoView(kit) {
     }, [copied]);
 
     const openSession = () => {
-      if (typeof onOpen === "function" && onOpen(sessionId)) return;
+      // the host embedder (running app) owns the open-then-close sequence; standalone fallback
+      // only applies when this view is mounted without it
+      if (typeof onOpen === "function") { onOpen(sessionId); return; }
       try { kit.ctx?.getExtService?.("pi-web.session")?.open?.(sessionId); } catch { /* old host */ }
     };
     const copyId = () => {
-      try { navigator.clipboard?.writeText?.(sessionId)?.catch?.(() => {}); setCopied(true); } catch { /* no clipboard */ }
+      try {
+        const p = navigator.clipboard?.writeText?.(sessionId);
+        if (p && typeof p.then === "function") { p.then(() => setCopied(true)).catch(() => {}); return; }
+        setCopied(true);
+      } catch { /* no clipboard */ }
     };
 
     const title = (meta && (meta.name || meta.firstMessage)) || (loading ? t("cmd.sess.loading") : t("cmd.sess.untitled"));
@@ -81,7 +91,7 @@ export function createSessionInfoView(kit) {
 
     const field = (key, label, value, opts = {}) => h("div", { key, style: { display: "flex", gap: 8, alignItems: "baseline", minWidth: 0 } },
       h("span", { style: { ...smallStyle, flexShrink: 0, width: 118, whiteSpace: "nowrap", color: "var(--text-muted)" } }, label),
-      h(opts.mono ? "code" : "span", { style: { fontSize: 13, color: "var(--text)", minWidth: 0, overflowWrap: "anywhere", fontFamily: opts.mono ? "var(--font-mono)" : undefined } }, value),
+      h(opts.mono ? "code" : "span", { style: { fontSize: 13, color: opts.warn ? "var(--danger, #ef4444)" : "var(--text)", minWidth: 0, overflowWrap: "anywhere", fontFamily: opts.mono ? "var(--font-mono)" : undefined } }, value),
     );
 
     const card = h("div", { style: { flex: 1, minHeight: 0, overflow: "auto", display: "flex", flexDirection: "column", gap: 8, padding: "2px 2px 8px" } },
@@ -106,7 +116,7 @@ export function createSessionInfoView(kit) {
       tokens ? field("tokens", t("cmd.sess.tokens"), `${fmtTokens(tokens.total)} (in ${fmtTokens(tokens.input)} · out ${fmtTokens(tokens.output)}${tokens.cacheRead ? " · cache " + fmtTokens(tokens.cacheRead) : ""})`) : null,
       stats && stats.cost !== undefined ? field("cost", t("cmd.sess.cost"), "$" + Number(stats.cost).toFixed(4)) : null,
       stats && stats.toolCalls !== undefined ? field("tools", t("cmd.sess.tools"), String(stats.toolCalls)) : null,
-      meta && meta.lastRun ? field("lastRun", t("cmd.sess.lastRun"), String(meta.lastRun.status || meta.lastRun.error || "—")) : null,
+      meta && meta.lastRun ? field("lastRun", t("cmd.sess.lastRun"), String(meta.lastRun.status || meta.lastRun.error || "—"), { warn: ["failed", "interrupted", "aborted"].includes(String(meta.lastRun.status)) }) : null,
       // unresolved metadata: say so instead of showing an empty card
       !loading && !meta ? h("div", { style: { ...smallStyle, color: "var(--warn, #f59e0b)", padding: "2px 4px" } }, t("cmd.sess.unavailable")) : null,
     );
@@ -118,6 +128,7 @@ export function createSessionInfoView(kit) {
         h("div", { style: { flex: 1 } }),
         h("button", { onClick: openSession, title: t("cmd.sess.openHint"), style: { ...btnStyle, padding: "2px 10px", height: 22, fontSize: 12, color: "var(--accent)", borderColor: "var(--accent)" } }, t("cmd.sess.open")),
         h("button", { onClick: copyId, title: sessionId, style: { ...btnStyle, padding: "2px 10px", height: 22, fontSize: 12 } }, copied ? "✓ " + t("cmd.sess.copied") : t("cmd.sess.copyId")),
+        h("button", { onClick: () => setTick((n) => n + 1), title: t("cmd.k55"), "aria-label": t("cmd.k55"), style: { ...btnStyle, padding: "2px 8px", height: 22 } }, "↻"),
       ),
       card,
     );
