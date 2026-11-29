@@ -20,16 +20,20 @@ test("layoutTiers: desktop panel keeps the full column set", () => {
 });
 
 test("layoutTiers: a docked drawer shrinks the row area", () => {
-  // 682px panel - 320px drawer = 362px of rows → compact + no age column.
-  const t = layout.layoutTiers(682, true);
+  // 980px panel - 320px drawer = 660px of rows: full column set survives.
+  const t = layout.layoutTiers(980, true);
   assert.equal(t.narrow, false);
-  assert.equal(t.listW, 362);
-  assert.equal(t.compact, true);
-  assert.equal(t.tiny, true);
-  // Wide enough after the drawer is subtracted: compact columns, age still shown.
-  const wide = layout.layoutTiers(900, true);
-  assert.equal(wide.listW, 580);
-  assert.equal(wide.compact, false);
+  assert.equal(t.listW, 660);
+  assert.equal(t.compact, false);
+  assert.equal(t.tiny, false);
+  // 800px panel - 320px drawer = 480px: compact columns, age still shown.
+  const mid = layout.layoutTiers(800, true);
+  assert.equal(mid.listW, 480);
+  assert.equal(mid.compact, true);
+  assert.equal(mid.tiny, false);
+  // Below 380px of rows the age column goes away.
+  assert.equal(layout.layoutTiers(1200, true).tiny, false);
+  assert.equal(layout.layoutTiers(1200, true).listW, 1200 - 320);
 });
 
 test("layoutTiers: phone panel is a full-cover sheet", () => {
@@ -40,9 +44,21 @@ test("layoutTiers: phone panel is a full-cover sheet", () => {
   assert.equal(t.tiny, false);
 });
 
-test("layoutTiers: sheet breakpoint matches the float full-screen breakpoint", () => {
-  assert.equal(layout.layoutTiers(640, true).narrow, true);
-  assert.equal(layout.layoutTiers(641, true).narrow, false);
+test("layoutTiers: sheet breakpoint keeps the docked band roomy", () => {
+  assert.equal(layout.layoutTiers(760, true).narrow, true);
+  const docked = layout.layoutTiers(761, true);
+  assert.equal(docked.narrow, false);
+  assert.equal(docked.listW, 441);
+  assert.equal(docked.compact, true);
+  assert.equal(docked.tiny, false);
+});
+
+test("layoutTiers: narrowest docked panel fits the deepest rows", () => {
+  const t = layout.layoutTiers(761, true);
+  const m = layout.rowMetrics(t.compact, t.tiny);
+  // Pad + expander + dot + name + four numeric cells + actions + six gaps, depth 5.
+  const deepest = m.padX * 2 + m.indent * 5 + 14 + 7 + m.nameMin + m.pid + m.cpu + m.mem + m.etime + m.actions + m.gap * 6;
+  assert.ok(deepest <= t.listW - 8, `depth-5 row needs ${deepest}px, above the ${t.listW}px docked band`);
 });
 
 test("rowMetrics: compact rows fit the smallest supported panel", () => {
@@ -52,6 +68,8 @@ test("rowMetrics: compact rows fit the smallest supported panel", () => {
   // Compact columns must still hold a 7-digit pid and a 5-digit cpu percentage.
   assert.ok(m.pid >= 46);
   assert.ok(m.cpu >= 38);
+  // The age column is dropped by the caller, never rendered at zero width.
+  assert.ok(m.etime > 0);
 });
 
 test("rowMetrics: full rows expose every numeric column", () => {

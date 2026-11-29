@@ -11,8 +11,11 @@
 export const COMPACT_W = 480;
 /** Drop the age column: name + PID + CPU + memory are what fits. */
 export const TINY_W = 380;
-/** Detail drawer covers the whole panel instead of docking to the right. */
-export const SHEET_W = 640;
+/** Detail drawer covers the whole panel instead of docking to the right.
+ *  Docked mode needs DRAWER_W plus a comfortable row area (~440px); below that
+ *  the drawer would squeeze the table into a horizontal-scroll band, so the
+ *  detail view takes the panel instead. */
+export const SHEET_W = 760;
 /** Width the docked detail drawer takes from the row area. */
 export const DRAWER_W = 320;
 
@@ -33,7 +36,7 @@ export function rowMetrics(compact: boolean, tiny: boolean): RowMetrics {
   // Compact widths are sized so the deepest rows still fit a 360px-wide phone
   // without horizontal overflow (the name shrinks first, age drops on the
   // smallest panels). `tiny` only disables the age column at the call site.
-  return { gap: 4, indent: 12, nameMin: 64, pid: 50, cpu: 42, mem: 44, etime: 40, actions: 20, padX: 6 };
+  return { gap: 4, indent: 12, nameMin: tiny ? 52 : 64, pid: 50, cpu: 42, mem: 44, etime: 40, actions: 20, padX: 6 };
 }
 
 export interface LayoutTiers {
@@ -48,8 +51,8 @@ export interface LayoutTiers {
 /**
  * Derive the tiers from the measured panel width and whether the detail drawer is
  * open. A docked drawer steals DRAWER_W from the row area, so density must follow
- * `listW` — otherwise a 682px panel would render the full column set into a 362px
- * list and blow out the numeric cells.
+ * `listW` — otherwise a 900px panel would render the full column set into a 580px
+ * list (and a 780px one into a 460px list) and blow out the numeric cells.
  */
 export function layoutTiers(panelW: number, drawerOpen: boolean): LayoutTiers {
   const narrow = panelW <= SHEET_W;
