@@ -1073,7 +1073,7 @@ test("archive/ext: ACP wrapper-bound row (composite id, no ext row) resolves thr
     };
     const { runtime } = await import("./runtime.ts");
     await runtime(cfgOf(dir)).index.sync([{ path: file, id: uuid, cwd: "/w" }]);
-    assert.equal(runtime(cfgOf(dir)).index.getSessionByExtId(composite)?.id, uuid, "wrapper binding resolves from the composite id");
+    assert.deepEqual(runtime(cfgOf(dir)).index.getSessionsByExtId(composite).map((r) => r.id), [uuid], "wrapper binding resolves from the composite id");
 
     // The live view really shows the composite id (precondition of the reported bug).
     const listCtx = { configDir: cfgOf(dir), path: ["sessions"], searchParams: new URLSearchParams(), core };
@@ -1141,7 +1141,7 @@ test("archive/ext: wrapper-bound row whose file already vanished still leaves th
     ].join("\n") + "\n");
     await idx.sync([{ path: tmp, id: uuid, cwd: "/w" }]);
     rmSync(tmp);
-    assert.equal(idx.getSessionByExtId(composite)?.path, tmp);
+    assert.equal(idx.getSessionsByExtId(composite)[0]?.path, tmp);
 
     const ctx = { configDir: cfgOf(dir), path: ["archive", "ext"], searchParams: new URLSearchParams(), core };
     const res = await api(req("http://x/", "POST", { sessionId: composite, hidden: true }), ctx);
@@ -1150,6 +1150,102 @@ test("archive/ext: wrapper-bound row whose file already vanished still leaves th
     const row = idx.getSession(uuid);
     assert.equal(row?.archived, 1, "view-layer flip keeps the row restorable");
     assert.equal(row?.archiveRef, "__ext__");
+  } finally {
+    await rmRf(dir, { closeSessionIndex: true, sessionIndexConfigDir: cfgOf(dir) });
+  }
+});
+
+test("archive/ext: multiple wrappers bound to one composite id are removed together", async () => {
+  // Observed shape (prod): a rebind/handoff left TWO live wrapper files bound to the same
+  // ext session, so the list showed the composite id twice. Hiding only one binding would
+  // report success while the row stayed on screen — every live binding must be digested.
+  const dir = mkdtempSync(join(tmpdir(), "sm-ext-wrapper-multi-"));
+  const { writeFileSync } = await import("fs");
+  try {
+    const composite = "zcode:sess_new";
+    const now = new Date().toISOString();
+    const u1 = "11111111-aaaa-bbbb-cccc-111111111111";
+    const u2 = "22222222-aaaa-bbbb-cccc-222222222222";
+    const files = [join(dir, "w1.jsonl"), join(dir, "w2.jsonl")];
+    [u1, u2].forEach((uuid, i) => writeFileSync(files[i], [
+      JSON.stringify({ type: "session", version: 3, id: uuid, timestamp: now, cwd: "/w", agent: "zcode", extId: composite }),
+      JSON.stringify({ type: "session_info", name: "dup", importedFrom: composite, external: true, createdAt: now }),
+    ].join("\n") + "\n"));
+    const core = {
+      async listSessions() {
+        return [u1, u2].map((id, i) => ({ id, path: files[i], cwd: "/w", created: now, modified: now }));
+      },
+      async getRunningSessionIds() { return []; },
+      async getAliveSessionIds() { return []; },
+    };
+    const { runtime } = await import("./runtime.ts");
+    const idx = runtime(cfgOf(dir)).index;
+    await idx.sync([{ path: files[0], id: u1, cwd: "/w" }, { path: files[1], id: u2, cwd: "/w" }]);
+    assert.equal(idx.getSessionsByExtId(composite).length, 2, "precondition: both bindings indexed");
+
+    const ctx = { configDir: cfgOf(dir), path: ["archive", "ext"], searchParams: new URLSearchParams(), core };
+    const res = await api(req("http://x/", "POST", { sessionId: composite, hidden: true }), ctx);
+    assert.equal(res.status, 200);
+    assert.deepEqual(await res.json(), { ok: true });
+    assert.equal(existsSync(files[0]) && existsSync(files[1]), false, "both wrapper files archived");
+    assert.deepEqual(idx.getSessionsByExtId(composite).map((r) => r.archived), [1, 1].sort(), "both bindings hidden");
+  } finally {
+    await rmRf(dir, { closeSessionIndex: true, sessionIndexConfigDir: cfgOf(dir) });
+  }
+});
+
+test("sessions: recreated wrapper file wins over its archived row (no same-id double bucket), ghost handle keeps archive authoritative", async () => {
+  // After "remove from list", resuming/renaming the ACP session rewrites the placeholder
+  // file. The index row stays archived (upsert preserves the bit), the host lists the file
+  // again → without a tie-break the same session showed up in BOTH buckets. Live wins when
+  // the host's file verified exists; a ghost handle (file gone) must keep the archive row
+  // and stay suppressed from live (the 2026-09 behaviour).
+  const dir = mkdtempSync(join(tmpdir(), "sm-wrapper-revive-"));
+  const { writeFileSync } = await import("fs");
+  try {
+    const uuid = "cccc0000-1111-2222-3333-666666666666";
+    const composite = "iflow:dddd0000-1111-2222-3333-777777777777";
+    const now = new Date().toISOString();
+    const file = join(dir, "w.jsonl");
+    const content = [
+      JSON.stringify({ type: "session", version: 3, id: uuid, timestamp: now, cwd: "/w", agent: "iflow", extId: composite }),
+      JSON.stringify({ type: "session_info", name: "hi", importedFrom: composite, external: true, createdAt: now }),
+    ].join("\n") + "\n";
+    writeFileSync(file, content);
+    const dataRoot = dirname(cfgOf(dir));
+    mkdirSync(dataRoot, { recursive: true });
+    writeFileSync(join(dataRoot, "external-session-placeholders.json"), JSON.stringify({
+      version: 1,
+      sessions: [{ uuid, path: file, extId: composite, agent: "iflow", cwd: "/w", created: now }],
+    }));
+    const core = {
+      async listSessions() {
+        // Ghost handle: the host still reports the row but the file is gone.
+        return existsSync(file) ? [{ id: uuid, path: file, cwd: "/w", created: now, modified: now }] : [{ id: uuid, path: file, cwd: "/w", created: now, modified: now }];
+      },
+      async getRunningSessionIds() { return []; },
+      async getAliveSessionIds() { return []; },
+    };
+    const { runtime } = await import("./runtime.ts");
+    const idx = runtime(cfgOf(dir)).index;
+    await idx.sync([{ path: file, id: uuid, cwd: "/w" }]);
+    const ops = { configDir: cfgOf(dir), path: ["archive", "ext"], searchParams: new URLSearchParams(), core };
+    assert.equal((await api(req("http://x/", "POST", { sessionId: composite, hidden: true }), ops)).status, 200);
+    assert.equal(existsSync(file), false);
+
+    // Ghost handle window: file gone, host still reports it → archive stays authoritative.
+    const ghost = await (await api(req("http://x/"), { configDir: cfgOf(dir), path: ["sessions"], searchParams: new URLSearchParams(), core })).json();
+    assert.deepEqual(ghost.sessions.map((r) => r.id), [], "ghost live row suppressed by the archive row");
+    assert.deepEqual(ghost.archived.map((r) => r.id), [uuid], "archive row keeps the session restorable");
+
+    // Placeholder rewritten (resume/rename): session is live again → single live row,
+    // the stale archive row must not linger. (The 20s tombstone has expired by then.)
+    writeFileSync(file, content);
+    const { clearRecentlyRemoved } = await import("./runtime.ts");
+    clearRecentlyRemoved(cfgOf(dir), [composite, uuid]);
+    const back = await (await api(req("http://x/"), { configDir: cfgOf(dir), path: ["sessions"], searchParams: new URLSearchParams(), core })).json();
+    assert.deepEqual(back.sessions.map((r) => r.id), [composite], "live row returns under its composite id");
+    assert.deepEqual(back.archived, [], "no same-id duplicate in the archive bucket");
   } finally {
     await rmRf(dir, { closeSessionIndex: true, sessionIndexConfigDir: cfgOf(dir) });
   }
