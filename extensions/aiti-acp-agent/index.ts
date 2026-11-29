@@ -401,10 +401,10 @@ const GATEWAY_POSTURE: Record<string, "rpc" | "env-restart" | "none"> = {
   "codex": "rpc",
   // reads its provider config (OPENCODE_CONFIG_CONTENT) at process start
   "opencode": "env-restart",
-  // iflow: <config dir>/settings.json is a single provider entry (openai-compatible +
-  // baseUrl/modelName) and IFLOW_CONFIG_DIR relocates it — the CLI honours both, but its
-  // ACP mode still talks to its own cloud (400 "The supported API model names are …") →
-  // adapter kept, not enabled until the ACP path is understood.
+  // iflow: its ACP mode (--experimental-acp) never reads settings.json — proven by pointing
+  // the isolated home's baseUrl at a dead port and still getting a normal answer; the CLI
+  // path does honour it (verified directly). Adapter below stays for the CLI/formats that
+  // do read it, but the gate must stay off until the ACP provider path is understood.
   // "iflow": "env-restart",
   // kimi: ~/.kimi-code/config.toml ([providers.<n>] type/api_key/base_url + [models."ref"])
   // with KIMI_CODE_HOME relocation → an isolated home carries the gateway provider.
@@ -2452,6 +2452,7 @@ async function gatewaySpawnEnv(agentName: string, agentKey: string, modelRef?: s
         baseUrl: `${gatewayBaseUrl()}/v1`,
         modelName: ref,
       }, null, 2), "utf8");
+      env.IFLOW_HOME = dir;
       env.IFLOW_CONFIG_DIR = dir;
     } catch (e) {
       console.warn("[aiti-acp-agent] gateway iflow config write failed:", e instanceof Error ? e.message : e);
