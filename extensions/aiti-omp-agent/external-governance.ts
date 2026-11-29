@@ -61,6 +61,15 @@ export const CLI_ENV_ALLOW: Record<string, string[]> = {
 		"QWEN_API_KEY", "DASHSCOPE_API_KEY", "OPENROUTER_API_KEY",
 		"SILICONFLOW_API_KEY", "XAI_API_KEY", "GROQ_API_KEY", "MISTRAL_API_KEY",
 	],
+	// omp is a pi fork (OMP_SPEC.pathBin === "omp"): it reads its catalog from
+	// PI_CODING_AGENT_DIR/models.json, which the gateway wiring redirects.
+	"omp": [
+		"PI_CODING_AGENT_DIR", "PI_WEB_PKG_DIR", "PI_MODELS_JSON",
+		"ANTHROPIC_API_KEY", "OPENAI_API_KEY", "GOOGLE_API_KEY", "GEMINI_API_KEY",
+		"ZAI_API_KEY", "DEEPSEEK_API_KEY", "MOONSHOT_API_KEY", "KIMI_API_KEY",
+		"QWEN_API_KEY", "DASHSCOPE_API_KEY", "OPENROUTER_API_KEY",
+		"SILICONFLOW_API_KEY", "XAI_API_KEY", "GROQ_API_KEY", "MISTRAL_API_KEY",
+	],
 	"acp": [
 		"ACP_*",
 	],
