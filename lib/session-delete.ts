@@ -80,6 +80,12 @@ export async function deleteSessions(
   for (const id of new Set(ids)) {
     const filePath = await resolveSessionPath(id);
     if (filePath) targets.set(id, filePath);
+    // Live local runtime with no file on disk yet: an empty session keeps only its
+    // in-memory wrapper before the first disk write (upstream #440) — the cached
+    // path is dropped as missing, but the wrapper owns its sessionFile path and
+    // flushes the header at shutdown, so the delete still stops it and removes
+    // that file once it appears.
+    else if (getRpcSession(id)?.sessionFile) targets.set(id, getRpcSession(id)!.sessionFile);
     // Live agent with no file to move: a detached wrapper session, or a provider
     // handle whose backend never wrote a session file (spawn without a first turn).
     else if (wrapper?.describe(id) || getHandle(id)?.alive()) pathless.add(id);

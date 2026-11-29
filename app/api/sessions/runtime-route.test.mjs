@@ -181,6 +181,9 @@ test("deleting an unpersisted session shuts down its runtime and invalidates cac
     globalThis.__piSessions.set(id, {
       isRunning: () => false,
       isAwaitingInput: () => false,
+      // Real AgentSessionWrapper exposes get sessionFile(); the empty session's
+      // path comes from the wrapper (the file itself appears only at shutdown).
+      sessionFile: filePath,
       shutdown: async () => {
         shutdownCalled = true;
         if (persistOnShutdown) await writeFile(filePath, JSON.stringify(manager.getHeader()));
