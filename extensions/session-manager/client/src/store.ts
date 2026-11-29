@@ -1524,8 +1524,12 @@ export async function deleteArchivedSession(id: string) {
   finally { opEnd(id); }
 }
 
-/** ext 源行（zcode/cursor 等只读镜像行）「从列表移除」/恢复：视图层归档，源数据不动。 */
-export async function hideExtSession(id: string, hidden = true) {
+/** ext source rows (read-only mirror rows such as zcode/cursor) "remove from list" /
+ *  restore: view-layer archive, source data untouched.
+ *  Returns the server-side reason on failure: ACP-hosted rows take the wrapper-archive
+ *  fallback and can be refused by the running/open guard — a bare remove-failed message
+ *  gives the user nothing to act on (observed report: row iflow:27 failed to remove). */
+export async function hideExtSession(id: string, hidden = true): Promise<{ ok: boolean; error?: string }> {
   opBegin(id);
   try {
     const res = await fetch(apiUrl("/api/extensions/session-manager/archive/ext"), {
@@ -1533,8 +1537,11 @@ export async function hideExtSession(id: string, hidden = true) {
       body: JSON.stringify({ sessionId: id, hidden }),
     });
     refreshListChannels({ force: true });
-    return res.ok;
-  } catch { return false; }
+    if (res.ok) return { ok: true };
+    const d = await res.json().catch(() => null) as { error?: unknown } | null;
+    const error = typeof d?.error === "string" && d.error ? d.error : undefined;
+    return { ok: false, ...(error ? { error } : {}) };
+  } catch (e: any) { return { ok: false, ...(e?.message ? { error: String(e.message) } : {}) }; }
   finally { opEnd(id); }
 }
 
