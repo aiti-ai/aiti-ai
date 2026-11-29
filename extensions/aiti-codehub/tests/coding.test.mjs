@@ -173,3 +173,13 @@ test("coding: createMR sends branches and returns the merge id", async () => {
   assert.equal(body.SrcBranch, "feat/x");
   assert.equal(body.DestBranch, "master");
 });
+
+test("coding: projects without the work-items module get a readable error", async () => {
+  const http = fakeHttp({
+    DescribeIssueListWithPage: { Response: { Error: { Code: "InvalidParameterValue", Message: "ProjectIssueNotInit" } } },
+  });
+  await assert.rejects(
+    () => coding.listWorkItems({ token: "t" }, { kind: "project", id: "demo", label: "demo" }, {}, {}, http),
+    (e) => /no work-items module/.test(e.message),
+  );
+});

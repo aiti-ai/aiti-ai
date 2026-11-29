@@ -2,7 +2,7 @@
  * aiti-codehub — multi-platform research collaboration hub for pi-web.
  *
  * One package, two independent surfaces (work items / repositories), eight providers
- * (Yunxiao and CODING full; GitHub / Gitee / GitLab / GitCode / AtomGit / CNB read-only),
+ * (Yunxiao and CODING full; GitHub / Gitee / GitLab / AtomGit|GitCode / CNB read-only),
  * PAT + OAuth, agent tools, and a workspace-hub clone source.
  */
 import { startup, shutdown, getRegistry } from "./server/runtime.ts";
@@ -18,7 +18,7 @@ export default {
   category: "code",
   keywords: [
     "codehub", "研发平台", "云效", "yunxiao", "github", "gitee", "gitlab",
-    "coding", "腾讯云 CODING", "gitcode", "atomgit", "cnb", "云原生构建",
+    "coding", "腾讯云 CODING", "atomgit", "gitcode", "AtomGit | GitCode", "cnb", "云原生构建",
     "工作项", "work item", "issue", "repository", "分支", "branch", "merge request",
   ],
   client: "dist/aiti-codehub-client.mjs",

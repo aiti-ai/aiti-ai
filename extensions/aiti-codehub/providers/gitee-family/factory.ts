@@ -30,12 +30,14 @@ import {
 } from "../../server/contract.ts";
 
 export interface V5Dialect {
-  /** Provider id (`gitee` / `gitcode` / `atomgit`). */
+  /** Provider id (`gitee` / `atomgit`; GitCode shares the AtomGit deployment). */
   id: string;
   /** Default API base URL (may be overridden per instance). */
   defaultBaseUrl: string;
   /** Web host used to derive html/clone URLs when the API omits them. */
   webHost: string;
+  /** Optional: pick the web host from the instance base URL (mirrored deployments). */
+  webHostOf?: (cfg: ProviderConfig) => string | undefined;
   /** Hosts accepted as an explicit base URL. */
   allowedHosts: string[];
   /** Hosts accepted for clone URLs. */
@@ -115,9 +117,13 @@ export function createV5Api(dialect: V5Dialect) {
     };
   }
 
-  function mapRepo(raw: Record<string, unknown>): ForgeRepo {
+  function webHostOf(cfg: ProviderConfig): string {
+    return dialect.webHostOf?.(cfg) || dialect.webHost;
+  }
+
+  function mapRepo(raw: Record<string, unknown>, cfg?: ProviderConfig): ForgeRepo {
     const full = String(raw.full_name || raw.path || raw.name || "");
-    const webHost = dialect.webHost;
+    const webHost = cfg ? webHostOf(cfg) : dialect.webHost;
     const html = raw.html_url ? String(raw.html_url) : full ? `https://${webHost}/${full}` : undefined;
     return {
       id: full,
@@ -147,8 +153,9 @@ export function createV5Api(dialect: V5Dialect) {
     page: { q?: string },
     pageNo: number,
     perPage: number,
+    cfg?: ProviderConfig,
   ): Page<ForgeRepo> {
-    const items = (Array.isArray(res.data) ? res.data : []).map((r) => mapRepo(r as Record<string, unknown>));
+    const items = (Array.isArray(res.data) ? res.data : []).map((r) => mapRepo(r as Record<string, unknown>, cfg));
     // Local keyword filter only when the platform has no server-side search.
     const filtered = page.q && !dialect.repoListQ
       ? items.filter((r) => `${r.path} ${r.description || ""}`.toLowerCase().includes(page.q!.toLowerCase()))
@@ -194,28 +201,28 @@ export function createV5Api(dialect: V5Dialect) {
     const perPage = Math.min(100, page.pageSize || 50);
     if (!namespace) {
       const res = await http.req<unknown>(dialect.paths.userRepos, { query: repoListQuery(cfg, pageNo, perPage, page) });
-      return toRepoPage(res, page, pageNo, perPage);
+      return toRepoPage(res, page, pageNo, perPage, cfg);
     }
     try {
       const res = await http.req<unknown>(dialect.paths.orgRepos(namespace), { query: repoListQuery(cfg, pageNo, perPage, page) });
-      return toRepoPage(res, page, pageNo, perPage);
+      return toRepoPage(res, page, pageNo, perPage, cfg);
     } catch (e) {
       // a personal login is not an org: answer is 404 — fall back to that user's repos
       if ((e as { code?: string })?.code !== "not_found") throw e;
     }
     const res = await http.req<unknown>(dialect.paths.reposOf(namespace), { query: repoListQuery(cfg, pageNo, perPage, page) });
-    return toRepoPage(res, page, pageNo, perPage);
+    return toRepoPage(res, page, pageNo, perPage, cfg);
   }
 
   async function getRepo(cfg: ProviderConfig, id: string, http = httpFor(cfg)): Promise<ForgeRepo> {
-    return mapRepo(await http.json<Record<string, unknown>>(dialect.paths.repo(id), { query: tokenQuery(cfg) }));
+    return mapRepo(await http.json<Record<string, unknown>>(dialect.paths.repo(id), { query: tokenQuery(cfg) }), cfg);
   }
 
   async function listStarred(cfg: ProviderConfig, page: { page?: number; pageSize?: number; q?: string } = {}, http = httpFor(cfg)): Promise<Page<ForgeRepo>> {
     const pageNo = page.page || 1;
     const perPage = Math.min(100, page.pageSize || 50);
     const res = await http.req<unknown>(dialect.paths.starred, { query: repoListQuery(cfg, pageNo, perPage, page) });
-    return toRepoPage(res, page, pageNo, perPage);
+    return toRepoPage(res, page, pageNo, perPage, cfg);
   }
 
   async function listForks(cfg: ProviderConfig, page: { page?: number; pageSize?: number; q?: string } = {}, http = httpFor(cfg)): Promise<Page<ForgeRepo>> {
@@ -224,7 +231,7 @@ export function createV5Api(dialect: V5Dialect) {
     const res = await http.req<unknown>(dialect.paths.userRepos, { query: repoListQuery(cfg, pageNo, perPage, page) });
     const items = (Array.isArray(res.data) ? res.data : [])
       .filter((r) => (r as Record<string, unknown>).fork === true)
-      .map((r) => mapRepo(r as Record<string, unknown>));
+      .map((r) => mapRepo(r as Record<string, unknown>, cfg));
     const filtered = page.q && !dialect.repoListQ
       ? items.filter((r) => `${r.path} ${r.description || ""}`.toLowerCase().includes(page.q!.toLowerCase()))
       : items;
@@ -238,7 +245,7 @@ export function createV5Api(dialect: V5Dialect) {
       query: tokenQuery(cfg, { q: q.trim(), page: pageNo, per_page: perPage }),
     });
     const total = intHeader(res.headers, "total_count", "x-total");
-    const items = (Array.isArray(res.data) ? res.data : []).map((r) => mapRepo(r as Record<string, unknown>));
+    const items = (Array.isArray(res.data) ? res.data : []).map((r) => mapRepo(r as Record<string, unknown>, cfg));
     return { items, page: pageNo, pageSize: perPage, total, hasMore: total !== undefined ? pageNo * perPage < total : items.length === perPage };
   }
 

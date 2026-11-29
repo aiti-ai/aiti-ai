@@ -150,3 +150,30 @@ test("cnb: a 403 with errmsg surfaces the readable message", async () => {
     return true;
   });
 });
+
+test("cnb: commit detail prefers the API stats and keeps file patches", async () => {
+  const repo = { id: "acme/repo", name: "repo", path: "acme/repo" };
+  const http = fakeHttp({
+    "/acme/repo/-/git/commits/abc": {
+      sha: "abc",
+      commit: { message: "feat" },
+      parents: [{ sha: "p1" }],
+      stats: { additions: 4, deletions: 106, total: 110 },
+      files: [{ path: "a.ts", status: "modify", additions: 2, deletions: 106, patch: "@@ -1 +1 @@" }],
+    },
+  });
+  const d = await cnb.getCommit({ token: "t" }, repo, { sha: "abc" }, http);
+  assert.deepEqual(d.stats, { additions: 4, deletions: 106, total: 110 });
+  assert.equal(d.files[0].status, "modified");
+  assert.match(d.files[0].patch, /@@/);
+  // the inline files save the compare round-trip
+  assert.equal(http.calls.length, 1);
+});
+
+test("cnb: forked_from_repo marks a repository as a fork", async () => {
+  const http = fakeHttp({
+    "/user/repos": [{ name: "r", path: "me/r", forked_from_repo: { path: "up/r" } }, { name: "own", path: "me/own" }],
+  });
+  const page = await cnb.listForks({ token: "t" }, {}, http);
+  assert.deepEqual(page.items.map((r) => r.path), ["me/r"]);
+});

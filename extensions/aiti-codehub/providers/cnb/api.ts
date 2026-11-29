@@ -91,6 +91,7 @@ export async function getUser(cfg: ProviderConfig, http = httpFor(cfg)): Promise
 
 function mapRepo(raw: Obj): ForgeRepo {
   const path = String(str(raw.path) || "");
+  const forkedFrom = raw.forked_from_repo && typeof raw.forked_from_repo === "object" ? (raw.forked_from_repo as Obj) : null;
   const webUrl = str(raw.web_url) || (path ? `${WEB_BASE}/${path}` : undefined);
   return {
     id: path,
@@ -104,7 +105,8 @@ function mapRepo(raw: Obj): ForgeRepo {
     cloneSsh: path ? `git@cnb.cool:${path}.git` : undefined,
     archived: raw.freeze === true,
     updatedAt: ts(raw.updated_at || raw.last_updated_at),
-  };
+    ...(raw.fork === true || forkedFrom ? { fork: true } : {}),
+  } as ForgeRepo;
 }
 
 export async function listNamespaces(
@@ -187,6 +189,8 @@ export async function listForks(
 ): Promise<Page<ForgeRepo>> {
   const p = await listRepos(cfg, undefined, page, http);
   return { ...p, items: p.items.filter((r) => (r as ForgeRepo & { fork?: boolean }).fork === true) };
+  /* CNB exposes the fork origin as `forked_from_repo` on /user/repos; the list view
+   * above keeps the boolean flag so an empty result never hides repositories. */
 }
 
 export async function searchRepos(
@@ -340,13 +344,7 @@ export async function getCommit(
   const base = `/${repoPathOf(repo)}/-/git`;
   const raw = await http.json<Obj>(`${base}/commits/${encodeURIComponent(q.sha)}`);
   const commit = mapCommit(raw);
-  let files: ForgeCommitFile[] = [];
-  const parent = commit.parents?.[0];
-  if (parent) {
-    try {
-      const cmp = await http.json<Obj>(`${base}/compare/${encodeURIComponent(parent)}...${encodeURIComponent(commit.sha)}`);
-      const rawFiles = Array.isArray(cmp.files) ? (cmp.files as Obj[]) : [];
-      files = rawFiles.slice(0, 300).map((f) => {
+  const toFiles = (rawFiles: Obj[]): ForgeCommitFile[] => rawFiles.slice(0, 300).map((f) => {
         const patch = String(str(f.patch) || "");
         return {
           path: String(str(f.path) || str(f.name) || ""),
@@ -357,15 +355,27 @@ export async function getCommit(
           patch: patch ? (patch.length > 1_000_000 ? patch.slice(0, 1_000_000) + "\n… (truncated)" : patch) : undefined,
         } satisfies ForgeCommitFile;
       });
+
+  /* Newer CNB versions inline `files` + `stats` in the commit payload; older ones do not,
+   * so fall back to comparing against the first parent. */
+  let files: ForgeCommitFile[] = Array.isArray(raw.files) ? toFiles(raw.files as Obj[]) : [];
+  const parent = commit.parents?.[0];
+  if (!files.length && parent) {
+    try {
+      const cmp = await http.json<Obj>(`${base}/compare/${encodeURIComponent(parent)}...${encodeURIComponent(commit.sha)}`);
+      files = toFiles(Array.isArray(cmp.files) ? (cmp.files as Obj[]) : []);
     } catch {
       /* diff is best-effort */
     }
   }
+  const apiStats = raw.stats && typeof raw.stats === "object" ? (raw.stats as Obj) : null;
   return {
     ...commit,
-    stats: files.length
-      ? { additions: files.reduce((n, f) => n + (f.additions || 0), 0), deletions: files.reduce((n, f) => n + (f.deletions || 0), 0), total: files.length }
-      : undefined,
+    stats: apiStats
+      ? { additions: Number(apiStats.additions) || 0, deletions: Number(apiStats.deletions) || 0, total: Number(apiStats.total) || files.length }
+      : files.length
+        ? { additions: files.reduce((n, f) => n + (f.additions || 0), 0), deletions: files.reduce((n, f) => n + (f.deletions || 0), 0), total: files.length }
+        : undefined,
     files,
   };
 }
