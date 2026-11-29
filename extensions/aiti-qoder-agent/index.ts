@@ -32,6 +32,7 @@ import { join } from "node:path";
 import { createClient, type QoderClient } from "./qoder-core.mjs";
 import { qoderIdeSourceApi } from "./qoder-ide-source.ts";
 import { createSessionRecycleApi } from "@aiti-ai/ext-shared/session-recycle";
+import { ensureGatewayToken, gatewayModelEntries, isGatewayModel } from "./gateway-model-group.ts";
 import {
   readExtModelState, readAgentLastUsedModel, readPiModels, renameExtModelState, writeExtModelState,
   mergeModelCatalogs, withCurrentFirst, withLastUsedFirst, type ExtModelEntry,
@@ -2525,19 +2526,106 @@ type QoderScanSlot = {
 // in the known install locations.
 const QODER_INSTALL_HINT = "Qoder standalone CLI (qodercli / qoderclicn — CC-protocol headless agent; `qoder` is the IDE launcher, not this CLI)";
 
+// ── Model Gateway (docs/aiti-model-gateway-newsession-integration-plan.md) ──
+// qoder/qoderclicn read custom providers from settings.json (the schema our qoderclicn
+// integration already uses). QODER_CONFIG_DIR isolates that file from the user's config.
+
+function qoderGatewayBaseUrl() {
+  const port = process.env.PORT || "3000";
+  const basePath = (process.env.PI_WEB_BASE_PATH || "").replace(/\/+$/, "");
+  return `http://127.0.0.1:${port}${basePath}/api/extensions/aiti-model-gateway`;
+}
+
+/** Raw pi models.json (true provider/model refs; the shared reader returns picker shapes). */
+let qoderRawPiCache = null as { at: number; models: unknown } | null;
+async function readPiModelsRaw(): Promise<unknown> {
+  if (qoderRawPiCache && Date.now() - qoderRawPiCache.at < 30_000) return qoderRawPiCache.models;
+  try {
+    const agentDir = process.env.PI_CODING_AGENT_DIR || process.env.HOME + "/.pi/agent";
+    const file = join(agentDir, "models.json");
+    if (existsSync(file)) {
+      const models = JSON.parse(readFileSync(file, "utf8"));
+      qoderRawPiCache = { at: Date.now(), models };
+      return models;
+    }
+  } catch { /* fall through */ }
+  return [];
+}
+
+/** Flat chat models from the pi catalog (provider/id/name + advanced config). */
+function piChatModels(models: any): any[] {
+  const out: any[] = [];
+  const push = (provider: string, m: any) => {
+    if (!m?.id) return;
+    if (m.type && m.type !== "chat") return;
+    const extra: any = {};
+    for (const k of ["contextWindow", "maxTokens", "reasoning", "input", "cost"]) if (m[k] !== undefined) extra[k] = m[k];
+    out.push({ provider, id: String(m.id), ...(m.name ? { name: String(m.name) } : {}), extra });
+  };
+  if (Array.isArray(models)) { for (const m of models) if (m?.provider) push(String(m.provider), m); }
+  else if (models?.providers) {
+    for (const [prov, cfg] of Object.entries(models.providers as any)) {
+      for (const m of (((cfg as any)?.models) ?? [])) push(prov, m);
+    }
+  }
+  return out;
+}
+
+/** Isolated QODER_CONFIG_DIR carrying a `pi-gateway` provider; null when unavailable. */
+async function prepareQoderGatewayConfig(variant: string, cacheDir: string): Promise<any> {
+  const base = qoderGatewayBaseUrl();
+  const token = await ensureGatewayToken({
+    baseUrl: base,
+    cacheDir,
+    name: `qoder-${variant}`,
+    subject: "external", // qoder reports its own credits; token counts stay zero
+  }).catch(() => null);
+  if (!token) return null;
+  const models = piChatModels(await readPiModelsRaw());
+  if (!models.length) return null;
+  const dir = join(cacheDir, "gateway-config");
+  try {
+    mkdirSync(dir, { recursive: true });
+    const refs = models.map((m: any) => `${m.provider}/${m.id}`);
+    const settings = {
+      providers: {
+        "pi-gateway": {
+          protocol: "openai",
+          authType: "bearer",
+          baseUrl: `${base}/v1`,
+          apiKey: token,
+          model: refs[0],
+          models: models.map((m: any, i: number) => ({ model: refs[i], displayName: m.name || m.id })),
+        },
+      },
+      customModels: models.map((m: any, i: number) => ({
+        provider: "pi-gateway",
+        apiKey: token,
+        model: refs[i],
+        displayName: `pi: ${m.name || m.id}`,
+      })),
+    };
+    writeFileSync(join(dir, "settings.json"), JSON.stringify(settings, null, 2) + "\n", "utf8");
+  } catch (e) {
+    console.warn("[aiti-qoder-agent] gateway config write failed:", e instanceof Error ? e.message : e);
+    return null;
+  }
+  return { dir, token };
+}
+
 const mkQoderProvider = (v: QoderVariantInfo, bin: string | null) => ({
   type: v.type,
   label: v.label,
   agentKey: v.agentKey,
   priority: 20, // 高于通用 CC 族驱动的 10：同 agentKey 时优先由本扩展认领
   // 该二进制的实际能力表（steer 只在探针 pass 时开放；宿主按它门控按钮/降级）
-  maxCapabilities: qoderCapabilitiesFor(bin),
+  maxCapabilities: { ...qoderCapabilitiesFor(bin), gateway: "env-restart" as const },
   // Availability snapshot: false = CLI missing → dropdown entry greyed out;
   // refreshed on rescan. createSession fails with an install pointer when
   // invoked without the binary.
   ...(bin ? {} : { available: false as const, installHint: QODER_INSTALL_HINT }),
   // 静态目录（新建页选后端时给选择器供数据；无会话即可取，WASM 未就绪时仅 pi 目录）——上次使用的模型置顶
-  listModels: () => qoderStaticCatalog(sharedClient, v.stateKey),
+  listModels: async () => [...await qoderStaticCatalog(sharedClient, v.stateKey), ...gatewayModelEntries(await readPiModels())],
   // The core may host this backend's `--acp` process in a detachable wrapper; the
   // handle adopts the live process on reattach (see QoderHandle.adopt).
   detachable: true,
@@ -2553,7 +2641,29 @@ const mkQoderProvider = (v: QoderVariantInfo, bin: string | null) => ({
     agentStarter?: AgentStarterLike;
     /** Host recovery: adopt a live process instead of spawning. */
     attached?: AttachedChildOptions;
-  }) => QoderHandle.start({ ...options, variant: v.variant, client: sharedClient }),
+  }) => {
+    // Model Gateway: an isolated QODER_CONFIG_DIR declares the pi-gateway provider and
+    // -m picks it; the user config is untouched. Any failure keeps native behavior.
+    const rawModel = String(options.model?.id ?? "");
+    if (!isGatewayModel(rawModel)) return QoderHandle.start({ ...options, variant: v.variant, client: sharedClient });
+    const ref = rawModel.replace(/^gateway:/, "");
+    const cacheDir = process.env.AITI_QODER_CACHE_DIR || process.env.HOME + "/.cache/aiti-qoder-agent";
+    return (async () => {
+      const cfg = await prepareQoderGatewayConfig(v.variant, cacheDir);
+      if (!cfg) {
+        console.warn("[aiti-qoder-agent] gateway model selected but config unavailable — running native");
+        return QoderHandle.start({ ...options, variant: v.variant, client: sharedClient });
+      }
+      return QoderHandle.start({
+        ...options,
+        model: { provider: "pi-gateway", id: ref },
+        extraArgs: [...(options.extraArgs ?? []), "-m", "pi-gateway/" + ref],
+        launchOverride: { ...((options as any).launchOverride ?? {}), env: { ...(((options as any).launchOverride?.env) ?? {}), QODER_CONFIG_DIR: cfg.dir } },
+        variant: v.variant,
+        client: sharedClient,
+      } as never);
+    })();
+  },
 });
 
 function scanQoderBackends(

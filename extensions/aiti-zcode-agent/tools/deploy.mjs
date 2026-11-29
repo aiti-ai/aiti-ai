@@ -28,7 +28,7 @@ const bases = [
 for (const base of bases) {
   const dest = join(base, "aiti-zcode-agent");
   mkdirSync(dest, { recursive: true });
-  for (const f of ["index.ts","zcode-core.ts","zcode-appserver.ts","package.json","external-governance.ts"]) {
+  for (const f of ["index.ts","zcode-core.ts","zcode-appserver.ts","package.json","external-governance.ts", "gateway-model-group.ts"]) {
     if (existsSync(join(root, f))) cpSync(join(root, f), join(dest, f));
   }
   {

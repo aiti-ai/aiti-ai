@@ -38,6 +38,10 @@ export const CLI_ENV_ALLOW: Record<string, string[]> = {
 		"ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_BASE_URL",
 		"CLAUDE_CODE_OAUTH_TOKEN", "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX",
 		"CLAUDE_CODE_USE_FOUNDRY",
+		// Model-capability declarations (gateway models are unknown to the CLI, which would
+		// otherwise assume a 200k window / 8k output — a silent downgrade):
+		"CLAUDE_CODE_AUTO_COMPACT_WINDOW", "CLAUDE_CODE_MAX_OUTPUT_TOKENS",
+		"MAX_THINKING_TOKENS", "CLAUDE_CODE_DISABLE_UNKNOWN_MODEL_WINDOW_ENFORCEMENT",
 		"AWS_PROFILE", "AWS_REGION", "AWS_DEFAULT_REGION",
 		"AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "AWS_SESSION_TOKEN", "AWS_BEARER_TOKEN_BEDROCK",
 		"GOOGLE_APPLICATION_CREDENTIALS", "CLOUD_ML_REGION", "ANTHROPIC_VERTEX_PROJECT_ID",
@@ -52,6 +56,15 @@ export const CLI_ENV_ALLOW: Record<string, string[]> = {
 		// pi 自身及其 provider 认证走 agent 目录（models.json/auth.json），
 		// 环境变量只留运行时与常见 provider 前缀（防误伤自定义 provider）。
 		"PI_CODING_AGENT_DIR", "PI_WEB_PKG_DIR",
+		"ANTHROPIC_API_KEY", "OPENAI_API_KEY", "GOOGLE_API_KEY", "GEMINI_API_KEY",
+		"ZAI_API_KEY", "DEEPSEEK_API_KEY", "MOONSHOT_API_KEY", "KIMI_API_KEY",
+		"QWEN_API_KEY", "DASHSCOPE_API_KEY", "OPENROUTER_API_KEY",
+		"SILICONFLOW_API_KEY", "XAI_API_KEY", "GROQ_API_KEY", "MISTRAL_API_KEY",
+	],
+	// omp is a pi fork (OMP_SPEC.pathBin === "omp"): it reads its catalog from
+	// PI_CODING_AGENT_DIR/models.json, which the gateway wiring redirects.
+	"omp": [
+		"PI_CODING_AGENT_DIR", "PI_WEB_PKG_DIR", "PI_MODELS_JSON",
 		"ANTHROPIC_API_KEY", "OPENAI_API_KEY", "GOOGLE_API_KEY", "GEMINI_API_KEY",
 		"ZAI_API_KEY", "DEEPSEEK_API_KEY", "MOONSHOT_API_KEY", "KIMI_API_KEY",
 		"QWEN_API_KEY", "DASHSCOPE_API_KEY", "OPENROUTER_API_KEY",

@@ -20,7 +20,7 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { fetchCodexQuota, readCodexCreds } from "./codex-quota.ts";
-import { readFileSync, mkdirSync } from "node:fs";
+import { existsSync, readFileSync, mkdirSync, writeFileSync } from "node:fs";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { whichBin } from "@aiti-ai/ext-shared/exec-async";
@@ -48,6 +48,13 @@ function resolveCodexBin(): string {
 }
 import { homedir, tmpdir } from "node:os";
 import { governanceEnv } from "./external-governance.ts";
+import {
+  ensureGatewayToken,
+  gatewayModelEntries,
+  gatewayModelMeta,
+  gatewayModelRef,
+  isGatewayModel,
+} from "./gateway-model-group.ts";
 import { agentSpawnEnv, spawnEnvFeature, spawnDisplayEnvFeature, spawnCommandFeature, spawnArgsPrefixFeature, spawnEnvList, spawnCommand, spawnArgsPrefix, parseArgsLines, resolveCliLaunch, captureSpawnEnvFeatures, spawnFeatureI18nEn } from "@aiti-ai/ext-shared/agent-spawn-env";
 import type { LaunchOverride } from "@aiti-ai/ext-shared/agent-spawn-env";
 // 队列共享实现层（权威源 pi-web-ext/_shared/backend-queue.ts，副本随扩展部署——改动须双向同步）
@@ -755,6 +762,90 @@ let lastKey: string | null = null;
 /** Provider object captured at startup — rescanBackends flips the availability
  *  snapshot in place (same identity keeps the createSession/listModels closures)
  *  and re-registers it (same registry key overwrites in the host map). */
+/** Model Gateway base URL (extension API path; env-derived like the deploy scripts). */
+function gatewayBaseUrlForCodex(): string {
+  const port = process.env.PORT || "3000";
+  const basePath = (process.env.PI_WEB_BASE_PATH || "").replace(/\/+$/, "");
+  return `http://127.0.0.1:${port}${basePath}/api/extensions/aiti-model-gateway`;
+}
+
+let codexPiModelsCache: { at: number; models: unknown } | null = null;
+
+/** pi model catalog (models.json first — it carries the advanced config — then the host runtime). */
+async function readPiModelsForGateway(): Promise<unknown> {
+  if (codexPiModelsCache && Date.now() - codexPiModelsCache.at < 30_000) return codexPiModelsCache.models;
+  try {
+    const agentDir = process.env.PI_CODING_AGENT_DIR || `${process.env.HOME || ""}/.pi/agent`;
+    const file = `${agentDir}/models.json`;
+    if (existsSync(file)) {
+      const models = JSON.parse(readFileSync(file, "utf8"));
+      codexPiModelsCache = { at: Date.now(), models };
+      return models;
+    }
+  } catch { /* fall through to the host runtime */ }
+  try {
+    const all = (globalThis as any).__piModelRuntime?.getAll?.();
+    if (Array.isArray(all) && all.length) {
+      const models = all.map((m: any) => ({
+        provider: m.provider, id: m.id, name: m.name,
+        contextWindow: m.contextWindow, maxTokens: m.maxTokens,
+        ...(m.reasoning ? { reasoning: true } : {}),
+        ...(Array.isArray(m.input) ? { input: m.input } : {}),
+      }));
+      codexPiModelsCache = { at: Date.now(), models };
+      return models;
+    }
+  } catch { /* no catalog available */ }
+  return [];
+}
+
+
+/**
+ * Build an isolated CODEX_HOME whose config.toml points at the Model Gateway, including the
+ * model's declared window / output cap (codex otherwise assumes its built-in defaults — a
+ * silent downgrade). Returns null when the gateway token is unavailable (native start).
+ */
+async function prepareCodexGatewayHome(ref: string, models: unknown): Promise<{ dir: string; env: Record<string, string> } | null> {
+  const base = gatewayBaseUrlForCodex();
+  const token = await ensureGatewayToken({
+    baseUrl: base,
+    cacheDir: process.env.AITI_CODEX_CACHE_DIR || `${process.env.HOME || ""}/.cache/aiti-codex-agent`,
+    name: "codex-agent",
+    subject: "agent",
+  }).catch(() => null);
+  if (!token) return null;
+  const meta = gatewayModelMeta(models, ref);
+  const slash = ref.indexOf("/");
+  const modelId = slash > 0 ? ref.slice(slash + 1) : ref;
+  const cacheRoot = process.env.AITI_CODEX_CACHE_DIR || `${process.env.HOME || ""}/.cache/aiti-codex-agent`;
+  const dir = `${cacheRoot}/gateway-home`;
+  try {
+    mkdirSync(dir, { recursive: true });
+    const lines = [
+      `model = ${JSON.stringify(modelId)}`,
+      `model_provider = "pi-gateway"`,
+      // Advanced config: declare the real limits instead of letting the CLI guess.
+      ...(meta?.contextWindow ? [`model_context_window = ${meta.contextWindow}`] : []),
+      ...(meta?.contextWindow ? [`model_auto_compact_token_limit = ${Math.floor(meta.contextWindow * 0.9)}`] : []),
+      ...(meta?.maxTokens ? [`model_max_output_tokens = ${meta.maxTokens}`] : []),
+      "",
+      "[model_providers.pi-gateway]",
+      `name = "Model Gateway (pi)"`,
+      `base_url = ${JSON.stringify(base + "/v1")}`,
+      `env_key = "OPENAI_API_KEY"`,
+      `wire_api = "responses"`,
+      "requires_openai_auth = false",
+      "",
+    ];
+    writeFileSync(`${dir}/config.toml`, lines.join("\n"), "utf8");
+    writeFileSync(`${dir}/auth.json`, JSON.stringify({ OPENAI_API_KEY: token }, null, 2), "utf8");
+  } catch (e) {
+    console.warn("[aiti-codex-agent] gateway CODEX_HOME write failed:", e instanceof Error ? e.message : e);
+    return null;
+  }
+  return { dir, env: { CODEX_HOME: dir, OPENAI_API_KEY: token } };
+}
+
 let codexProviderRef: Record<string, unknown> | null = null;
 let counter = 0;
 
@@ -916,16 +1007,38 @@ export default {
         type: "codex",
         label: "OpenAI Codex CLI",
         agentKey: "codex",
-        maxCapabilities: CODEX_CAPABILITIES,
+        // Model Gateway: codex speaks the OpenAI Responses protocol (wire_api="responses");
+        // the generated CODEX_HOME points at the gateway's /v1/responses, and the model
+        // ref travels per turn → rpc posture (hot switch).
+        maxCapabilities: { ...CODEX_CAPABILITIES, gateway: "rpc" as const },
         // Availability snapshot: false = CLI missing → dropdown entry greyed out
         ...(codexReady ? {} : { available: false as const, installHint: "codex CLI (npm i -g @openai/codex)" }),
         // 静态目录（新建页选后端时给选择器供数据；无会话即可取）——上次使用的模型置顶
-        listModels: async () => withLastUsedFirst(await codexCatalog(), (await readAgentLastUsedModel("codex"))?.id),
+        listModels: async () => [
+          ...withLastUsedFirst(await codexCatalog(), (await readAgentLastUsedModel("codex"))?.id),
+          ...gatewayModelEntries(await readPiModelsForGateway()),
+        ],
         createSession: async (options) => {
           const rawSid = options.sessionId ?? "";
           // All Sessions 历史行复活：composite id "codex:<threadId>" → sid 即真实 codex thread id
           const id = rawSid ? `codex:${rawSid}` : `codex:new-${++counter}-${Date.now()}`;
           const handle = new CodexHandle(id, options.cwd ?? process.cwd());
+          if (isGatewayModel((options as any).model?.id)) {
+            const ref = gatewayModelRef(String((options as any).model?.id));
+            const models = await readPiModelsForGateway();
+            const home = await prepareCodexGatewayHome(ref, models);
+            if (home) {
+              // launchOverride carries our env + a clean model id (codex validates names)
+              (handle as any).launchOverride = {
+                ...((handle as any).launchOverride ?? {}),
+                env: { ...((handle as any).launchOverride?.env ?? {}), ...home.env },
+              };
+            } else {
+              console.warn("[aiti-codex-agent] gateway model selected but token/home unavailable — running native");
+            }
+            const slash = ref.indexOf("/");
+            (options as any).model = { provider: slash > 0 ? ref.slice(0, slash) : "codex", id: slash > 0 ? ref.slice(slash + 1) : ref };
+          }
           // 种子模型：显式指定 > 状态文件恢复 > 会话回放真实模型（优先级递减，zcode 同序）
           if (typeof options.model?.id === "string" && options.model.id) {
             handle.model = { id: options.model.id, provider: "codex" };
@@ -990,7 +1103,10 @@ export default {
       ctx.services?.provide?.("aiti-codex-agent.launch", {
         agentKey: "codex",
         capabilities: CODEX_CAPABILITIES,
-        listModels: async () => withLastUsedFirst(await codexCatalog(), (await readAgentLastUsedModel("codex"))?.id),
+        listModels: async () => [
+          ...withLastUsedFirst(await codexCatalog(), (await readAgentLastUsedModel("codex"))?.id),
+          ...gatewayModelEntries(await readPiModelsForGateway()),
+        ],
         createSessionFromLaunch: async (launch: LaunchOverride, options: { sessionId?: string; cwd?: string; model?: { provider: string; id: string } }) => {
           const rawSid = options.sessionId ?? "";
           const id = rawSid ? `codex:${rawSid}` : `codex:new-${++counter}-${Date.now()}`;

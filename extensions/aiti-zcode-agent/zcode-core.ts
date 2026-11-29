@@ -15,7 +15,7 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import {
   chmodSync, closeSync, cpSync, existsSync, fstatSync, mkdirSync, mkdtempSync, openSync,
-  readdirSync, readFileSync, readSync, renameSync, rmSync, statSync, writeFileSync,
+  readdirSync, readFileSync, readSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync,
 } from "node:fs";
 import { createDecipheriv, createHash } from "node:crypto";
 import { StringDecoder } from "node:string_decoder";
@@ -178,10 +178,22 @@ export function providerConfigDocument(opts: {
   baseURL: string;
   apiKey: string;
   models: Array<{ modelId: string; contextWindow?: number }>;
+  /** Wire API for this provider (default anthropic-messages; the gateway channel uses openai-chat-completions). */
+  apiType?: "anthropic-messages" | "openai-chat-completions" | "openai-responses";
   /** Session default model "provider/model" (defaultModelSelection; app-server runs one process per session, this points at the session model). */
   defaultModelRef?: string;
 }): Record<string, unknown> {
   const reasoningValues = ["disabled", "enabled"];
+  // Model selection for personal providers: the runtime ignores defaultModelSelection and
+  // ZCODE_MODEL when resolving a turn, but it honours the provider's `modelOrder` field — the
+  // first entry there is the model every turn runs on (verified on ZCode 4.0.0: array order left
+  // untouched, only modelOrder reordered → the selected ref is what reached the gateway).
+  const wanted = (opts.defaultModelRef ?? "").slice((opts.defaultModelRef ?? "").indexOf("/") + 1);
+  const modelIds = opts.models.map((m) => m.modelId);
+  const modelOrder = wanted ? [wanted, ...modelIds.filter((id) => id !== wanted)] : modelIds;
+  const isGateway = opts.providerId === GATEWAY_PROVIDER_ID;
+  const apiType = opts.apiType ?? (isGateway ? "openai-chat-completions" : "anthropic-messages");
+  const apiBase = isGateway && !/\/v1\/?$/.test(opts.baseURL) ? `${opts.baseURL.replace(/\/+$/, "")}/v1` : opts.baseURL;
   const modelCard = (m: { modelId: string; contextWindow?: number }) => ({
     providerId: opts.providerId,
     modelId: m.modelId,
@@ -200,7 +212,13 @@ export function providerConfigDocument(opts: {
       },
     },
   });
-  const [defProvider, defModel] = (opts.defaultModelRef ?? "").split("/");
+  // Split on the FIRST slash only: the model id itself may contain slashes (pi refs such as
+  // `opencode-go/deepseek-v4.1-flash`), and truncating it makes the runtime ask for a model
+  // that does not exist.
+  const defRef = opts.defaultModelRef ?? "";
+  const defCut = defRef.indexOf("/");
+  const defProvider = defCut > 0 ? defRef.slice(0, defCut) : "";
+  const defModel = defCut > 0 ? defRef.slice(defCut + 1) : "";
   const doc: Record<string, unknown> = {
     schemaVersion: 1,
     config: {
@@ -211,9 +229,10 @@ export function providerConfigDocument(opts: {
             ...(opts.providerName ? { providerName: opts.providerName } : {}),
             config: {
               group: "standard-personal",
-              personalModelIds: opts.models.map((m) => m.modelId),
-              access: { type: "zhipu-coding-plan-api-key", apiKey: opts.apiKey },
-              api: { type: "anthropic-messages", baseUrl: opts.baseURL },
+              personalModelIds: modelIds,
+      modelOrder,
+              access: { type: isGateway ? "api-key" : "zhipu-coding-plan-api-key", apiKey: opts.apiKey },
+              api: { type: apiType, baseUrl: apiBase },
             },
           },
         ],
@@ -222,7 +241,12 @@ export function providerConfigDocument(opts: {
         providerModelRules: [],
         manualProviderModelRules: opts.models.map(modelCard),
       },
-      ...(defProvider && defModel ? { defaultModelSelection: { providerId: defProvider, modelId: defModel } } : {}),
+      // The runtime validates the selection against the model card: a card that declares
+      // optionSpecs.reasoningLevel rejects a selection without options.reasoningLevel and falls
+      // back to the registry's FIRST model, so the tier has to ride along.
+      ...(defProvider && defModel
+        ? { defaultModelSelection: { providerId: defProvider, modelId: defModel, options: { reasoningLevel: ZCODE_REASONING_LEVEL } } }
+        : {}),
     },
   };
   return doc;
@@ -302,7 +326,67 @@ export function parseModelRef(ref: string): { providerId: string; modelId: strin
   return { providerId, modelId };
 }
 
+/**
+ * Isolated ZCODE_HOME for the Model Gateway channel.
+ *
+ * The extracted runtime is ZCode 3.11.2, which predates ZCODE_PERSONAL_PROVIDER_CONFIG_FILE
+ * (3.17+ registry registration): it resolves providers from `<home>/v2/config.json`. So the
+ * gateway channel ships its own home: the user's config is cloned with an extra
+ * `gateway` provider (anthropic kind -> the gateway's /v1/messages) and every other entry is
+ * symlinked through, leaving the user's own config untouched.
+ */
+export function prepareZcodeGatewayHome(cacheDir: string, token: string, modelRefs: string[]): string | null {
+  const srcHome = zcodeHome();
+  const home = join(cacheDir, "gateway-home");
+  const v2 = join(home, "v2");
+  try {
+    mkdirSync(v2, { recursive: true });
+    for (const name of readdirSync(srcHome)) {
+      const target = join(home, name);
+      if (name === "v2" || existsSync(target)) continue;
+      try { symlinkSync(join(srcHome, name), target); } catch { /* cross-device */ }
+    }
+    for (const name of readdirSync(join(srcHome, "v2"))) {
+      const target = join(v2, name);
+      if (name === "config.json" || existsSync(target)) continue;
+      try { symlinkSync(join(srcHome, "v2", name), target); } catch { /* cross-device */ }
+    }
+    let config: any = { provider: {} };
+    try {
+      const parsed = JSON.parse(readFileSync(join(srcHome, "v2", "config.json"), "utf8"));
+      if (parsed && typeof parsed === "object") config = parsed;
+    } catch { /* missing */ }
+    if (!config.provider || typeof config.provider !== "object") config.provider = {};
+    const models: Record<string, unknown> = {};
+    for (const ref of modelRefs) models[ref] = {};
+    config.provider["gateway"] = {
+      name: "pi Gateway (Model Gateway)",
+      kind: "anthropic",
+      options: { apiKey: token, baseURL: gatewayBaseUrl() },
+      enabled: true,
+      source: "custom",
+      models,
+    };
+    writeFileSync(join(v2, "config.json"), JSON.stringify(config, null, 2) + "\n", "utf8");
+    return home;
+  } catch (e) {
+    console.warn("[aiti-zcode-agent] gateway home write failed:", e instanceof Error ? e.message : e);
+    return null;
+  }
+}
+
+/** Model Gateway pseudo-channel: pi models served by the local gateway. */
+export const GATEWAY_PROVIDER_ID = "gateway";
+
+/** Gateway base URL (anthropic surface root: the CLI appends /v1/messages). */
+export function gatewayBaseUrl(): string {
+  const port = process.env.PORT || "3000";
+  const basePath = (process.env.PI_WEB_BASE_PATH || "").replace(/\/+$/, "");
+  return `http://127.0.0.1:${port}${basePath}/api/extensions/aiti-model-gateway`;
+}
+
 export function baseUrlFor(providerId: string): string | undefined {
+  if (providerId === GATEWAY_PROVIDER_ID) return gatewayBaseUrl();
   const reg = readProviderRegistry().find((p) => p.channel === providerId && p.baseURL);
   if (reg?.baseURL) return reg.baseURL;
   return PROVIDER_BASE_URL[providerId];
@@ -834,6 +918,7 @@ export function buildZcodeCatalogRefs(): Array<{ id: string; label: string }> {
 /** Channel set accepted when parsing model refs (seed ∪ registry ∪ all plan-cache entries). */
 function knownChannels(): Set<string> {
   return new Set<string>([
+    GATEWAY_PROVIDER_ID,
     ...Object.keys(PROVIDER_BASE_URL),
     ...readProviderRegistry().map((p) => p.channel),
     ...readPlanStatus().map((x) => x.channel),
@@ -1743,6 +1828,8 @@ export function buildTurnEnv(opts: {
   passthroughEnv: Record<string, string | undefined>;
   /** Overrides ZCODE_BASE_URL (app-server channels pass the platform root; default = provider baseURL direct). */
   baseURL?: string;
+  /** Skip ZCODE_BASE_URL entirely (custom providers carry their endpoint in the provider config). */
+  omitBaseUrl?: boolean;
   /** Absolute runtime zcode.cjs path: injects the 3.17+ provider runtime gate env (providerRuntimeEnv). */
   runtimeCjsPath?: string;
   /** Path of the self-authored personal provider config file: overrides ZCODE_PERSONAL_PROVIDER_CONFIG_FILE
@@ -1755,7 +1842,7 @@ export function buildTurnEnv(opts: {
     ...(opts.personalProviderConfigFile ? { ZCODE_PERSONAL_PROVIDER_CONFIG_FILE: opts.personalProviderConfigFile } : {}),
     ZCODE_MODEL: opts.modelRef,
     // Dynamic channels (*-coding-plan/*-start-plan) use registry endpoints; the static table only covers bigmodel/zai.
-    ZCODE_BASE_URL: opts.baseURL ?? baseUrlFor(opts.providerId) ?? PROVIDER_BASE_URL.bigmodel,
+    ...(opts.omitBaseUrl ? {} : { ZCODE_BASE_URL: opts.baseURL ?? baseUrlFor(opts.providerId) ?? PROVIDER_BASE_URL.bigmodel }),
     ZCODE_API_KEY: opts.apiKey,
     ZCODE_ENV: "production",
     ...(opts.appVersion ? { ZCODE_APP_VERSION: opts.appVersion } : {}),

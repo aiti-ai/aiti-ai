@@ -190,6 +190,9 @@ interface Props {
   onLoadAllModels?: () => void;
   onModelChange?: (provider: string, modelId: string) => void;
   modelSwitching?: boolean;
+  /** Model Gateway posture "env-restart": switching gateway models needs a session restart
+   *  (the gateway env is process-scoped). Shows a persistent hint next to the model chip. */
+  gatewayRestartHint?: boolean;
   /** Current session context percentage (ChatWindow forwards contextUsage?.percent) — drives the urgency coloring of the compact button/dialog dot */
   contextPercent?: number | null;
   /** Full context snapshot (ChatWindow forwards contextUsage) — extra.context data source for the composerTools/modelInfoLead slots (the context-meter extension's ratio bar) */
@@ -1517,7 +1520,7 @@ let pendingFocusHandoff = false;
 
 const ChatInputInner = forwardRef<ChatInputHandle, Props>(function ChatInput({
   sessionId,
-  onSend, onAbort, aborting, onForkNew, onSteer, onSideChat, onFollowUp, onQueueFollowUp, onQueueSteerSend, canContinue, onContinue, onConvertQueueItem, isStreaming, model, isAutoModelSelection, modelNames, modelList, modelError, missingCwd, onForkMissingCwd, modelScopeWarnings, allModelList, onLoadAllModels, onModelChange, modelSwitching, onRefreshModels, modelsRefreshing,
+  onSend, onAbort, aborting, onForkNew, onSteer, onSideChat, onFollowUp, onQueueFollowUp, onQueueSteerSend, canContinue, onContinue, onConvertQueueItem, isStreaming, model, isAutoModelSelection, modelNames, modelList, modelError, missingCwd, onForkMissingCwd, modelScopeWarnings, allModelList, onLoadAllModels, onModelChange, modelSwitching, gatewayRestartHint, onRefreshModels, modelsRefreshing,
   sessionCapabilities, onSwitchPermissionMode, permissionMode,
   contextPercent, contextUsage, onSessionStatsPanelOpen, onCompact, onAbortCompaction, isCompacting, compactError, compactResult, compactQueued, onCancelCompactQueue, modelSwitchPending, toolPreset, onToolPresetChange,  thinkingLevel, isAutoThinkingSelection = false, onThinkingLevelChange, availableThinkingLevels, thinkingLevelMap,
   retryInfo, queuedMessages, tasks, inputHistory = [], onRecallQueue,
@@ -5155,6 +5158,11 @@ const ChatInputInner = forwardRef<ChatInputHandle, Props>(function ChatInput({
                   Hidden in the compact quote box (same condition as the flexible
                   spacer). */}
               {/* Context-meter extension widget: model-info leading slot — shown whenever model info is shown */}
+{gatewayRestartHint ? (
+  <span title={t("chat.gatewayRestartHint")} style={{ fontSize: 10, color: "var(--warn, #f59e0b)", whiteSpace: "nowrap", flexShrink: 0, marginRight: 6 }}>
+    {t("chat.gatewayRestartBadge")}
+  </span>
+) : null}
               {isMobile && mobileExpanded && !compact && onModelChange && (
                 <ExtSlot name="modelInfoLead" extra={modelInfoLeadExtra} />
               )}
