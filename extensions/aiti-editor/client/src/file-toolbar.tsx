@@ -18,6 +18,9 @@
  * (≥ RESTORE_SLACK, larger than any single group) — resize dragging won't oscillate.
  * modes 模式切换（编辑/分栏/预览）默认内联 tabs；空间不够时才变下拉——判据用弹性占位的实测宽度
  * （= 顶栏剩余空间，天然涵盖 git 徽标/保存按钮/信息位等真实占用），带滞回防抖。
+ * Narrow screens (compact): the leading slot (git change badge + view select, up to ~210px) is
+ * moved into the ⋯ menu so the tail (⋯ itself) can never be clipped; the bar also allows
+ * wrapping as a last-resort guard so no button is ever pushed out of the viewport.
  */
 import { useState, useEffect, useRef } from "react";
 import { extSvc, t, getTopicItems } from "./host-shim.ts";
@@ -293,7 +296,7 @@ export function FileToolbar(props: {
   // ⋯ 菜单内容（大屏 = 全量功能入口；小屏额外承载被收敛进来的顶栏按钮）
   const menu = (
     <div style={{ position: "absolute", top: "100%", right: 0, zIndex: 100,
-      display: "flex", flexDirection: "column", gap: 2, padding: 6, minWidth: 170,
+      display: "flex", flexDirection: "column", gap: 2, padding: 6, minWidth: 170, maxWidth: "92vw",
       background: "var(--bg,#fff)", border: "1px solid var(--border,#d0d0d0)", borderRadius: 10,
       boxShadow: "0 4px 12px rgba(0,0,0,0.15)", fontSize: 12 }}>
       {/* ── 菜单单行化重排（2026-11-24，方案 docs/aiti-menu-single-row-plan.md §4.1/§5.4）：
@@ -302,6 +305,14 @@ export function FileToolbar(props: {
        *    浏览/窗口排为「label+图标排」形态（同关闭排规格）；全部项条件渲染保持现状语义。── */}
       {(menuTop || []).map((a, i) => menuItem(a, "menuTop-" + i))}
       {(menuTop || []).length > 0 && divider}
+      {/* Leading slot relocated here on narrow screens (git badge + change-view select): keeps
+          the view switch reachable while the toolbar tail stays inside the viewport. */}
+      {compact && leading ? (
+        <>
+          <div data-ext-leading-menu-row="1" style={{ display: "flex", alignItems: "center", justifyContent: "flex-end", gap: 8, padding: "5px 10px" }}>{leading}</div>
+          {divider}
+        </>
+      ) : null}
       {closeIconRow}
       {closeIconRow && divider}
       {/* 浏览排：🔊 朗读当前文件（onSpeak 恒传时渲染）+ 上/下一文件（hasSibs && nav 才渲染）；
@@ -344,7 +355,7 @@ export function FileToolbar(props: {
   );
 
   return (
-    <div ref={barRef} style={S.bar}>
+    <div ref={barRef} style={compact ? { ...S.bar, flexWrap: "wrap", rowGap: 4 } : S.bar}>
       {/* 状态点 */}
       <span title={(dot && dot.title) || t("只读预览")}
         style={{ width: 7, height: 7, borderRadius: "50%", flexShrink: 0,
@@ -415,8 +426,8 @@ export function FileToolbar(props: {
           )}
         </div>
       )}
-      {/* 左侧插槽（静态自定义元素） */}
-      {leading}
+      {/* left slot (static custom elements); narrow screens move it into the ⋯ menu (see menu) */}
+      {leading && !compact}
       {/* 打开方式（▦，M0 多编辑器仲裁；多 provider 命中时才出现）：行点击=仅本次，★=设为默认 */}
       {openWith && openWith.items.length > 1 && (
         <div data-openwith-dd="1" style={{ position: "relative", flexShrink: 0 }}>
