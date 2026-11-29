@@ -7,20 +7,33 @@ import {
   ALLOW_SCRIPTS,
   MANUAL_COMMAND,
   acquirePrefetchLock,
+  buildCommand,
+  buildEnvironment,
   cleanPrefetch,
   commitArchive,
+  commitGit,
+  commitNpm,
   createOutput,
   describeCommitBlocker,
   fetchLatestArchiveRelease,
   npmInstallArgs,
+  npmInstallRoot,
+  npmPrefetchArgs,
+  planGitUpdate,
   prefetchArchive,
+  prefetchHandlerOptions,
+  prefetchNpm,
   prefetchPaths,
+  readPackageVersion,
   readReleaseVersion,
   releaseSources,
   resolveChannelTag,
   resolveUpdateMode,
   rollbackArchive,
+  rollbackGit,
+  rollbackNpm,
   runUpdate,
+  runningForInstall,
 } from "./pi-web-update.js";
 
 test("npmInstallArgs passes an explicit allow-scripts list after the package spec", () => {
@@ -407,25 +420,289 @@ test("runUpdate --download --json prefetches through the prefetch lock", async (
   assert.match(stderr.text(), /Downloading aiti-web-v0\.2\.0-universal\.tar\.gz/);
 });
 
-test("runUpdate --download on a non-archive install explains the supported path", async (t) => {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), "pi-web-mode-npm-"));
+test("runUpdate --download on an npx install explains the supported path", async (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "pi-web-mode-npx-"));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
-  const pkgDir = path.join(root, "node_modules", "@aiti-ai", "pi-web");
-  fs.mkdirSync(path.join(pkgDir, ".next"), { recursive: true });
-  fs.writeFileSync(path.join(pkgDir, ".next", "BUILD_ID"), "x");
+  const pkgDir = path.join(root, "_npx", "abc123", "node_modules", "@aiti-ai", "pi-web");
+  fs.mkdirSync(pkgDir, { recursive: true });
   const errors = [];
   const code = await runUpdate({
     pkgDir,
     currentVersion: "0.1.0",
     download: true,
-    out: {
-      json: false,
-      log() {},
-      warn() {},
-      emit() {},
-      error: (message) => errors.push(message),
-    },
+    out: { json: false, log() {}, warn() {}, emit() {}, error: (message) => errors.push(message) },
   });
   assert.equal(code, 1);
-  assert.match(errors.join("\n"), /not implemented for npm installs/);
+  assert.match(errors.join("\n"), /npx cache/);
+});
+
+// ---- npm channel ---------------------------------------------------------
+
+function makeNpmInstall(root, version) {
+  const pkgDir = path.join(root, "node_modules", "@aiti-ai", "pi-web");
+  fs.mkdirSync(path.join(pkgDir, "bin"), { recursive: true });
+  fs.mkdirSync(path.join(pkgDir, ".next"), { recursive: true });
+  fs.writeFileSync(path.join(pkgDir, "package.json"), JSON.stringify({ name: "@aiti-ai/pi-web", version }));
+  fs.writeFileSync(path.join(pkgDir, ".next", "BUILD_ID"), `build-${version}\n`);
+  fs.writeFileSync(path.join(pkgDir, "bin", "pi-web.js"), `console.log(${JSON.stringify(version)});\n`);
+  return pkgDir;
+}
+
+// Fake npm: `npm view` reports the target, the staging install writes the nested
+// tree the real command would produce.
+function fakeNpm({ latest = "0.2.0", stageVersion = latest } = {}) {
+  const calls = [];
+  return {
+    calls,
+    spawnSync: (command, args) => {
+      calls.push([command, ...args]);
+      if (args.includes("view")) return { status: 0, stdout: `${latest}\n`, stderr: "" };
+      if (args.includes("config")) return { status: 0, stdout: "https://registry.test/\n", stderr: "" };
+      // prefetchNpm probes the staged tree with `node <staged>/bin/pi-web.js --version`
+      if (args.some((arg) => String(arg).endsWith("pi-web.js"))) return { status: 0, stdout: `${stageVersion}\n`, stderr: "" };
+      return { status: 0, stdout: "", stderr: "" };
+    },
+    runStreaming: async (command, args, { cwd } = {}) => {
+      calls.push([command, ...args]);
+      const prefix = args[args.indexOf("--prefix") + 1];
+      const staged = path.join(prefix, "node_modules", "@aiti-ai", "pi-web");
+      fs.mkdirSync(path.join(staged, ".next"), { recursive: true });
+      fs.mkdirSync(path.join(staged, "bin"), { recursive: true });
+      fs.writeFileSync(path.join(staged, "package.json"), JSON.stringify({ version: stageVersion }));
+      fs.writeFileSync(path.join(staged, ".next", "BUILD_ID"), "x");
+      fs.writeFileSync(path.join(staged, "bin", "pi-web.js"), `console.log(${JSON.stringify(stageVersion)});\n`);
+      void cwd;
+      return { code: 0, tail: "added 1 package" };
+    },
+  };
+}
+
+test("npmPrefetchArgs keeps the nested layout, the shared cache and the registry", () => {
+  const args = npmPrefetchArgs({ spec: "@aiti-ai/pi-web@0.2.0", stagePrefix: "/s", cacheDir: "/c", registry: "https://r/" });
+  assert.deepEqual(args.slice(0, 2), ["install", "--prefix"]);
+  assert.equal(args[args.indexOf("--install-strategy=nested")], "--install-strategy=nested");
+  assert.equal(args[args.indexOf("--cache") + 1], "/c");
+  assert.equal(args[args.indexOf("--registry") + 1], "https://r/");
+  assert.ok(args.includes(`--allow-scripts=${ALLOW_SCRIPTS}`));
+  assert.equal(args.at(-1), "@aiti-ai/pi-web@0.2.0");
+  assert.equal(npmInstallRoot("/prefix/lib/node_modules/@aiti-ai/pi-web"), "/prefix/lib");
+  assert.equal(npmInstallRoot("/proj/node_modules/@aiti-ai/pi-web"), "/proj");
+});
+
+test("prefetchNpm stages a self-contained nested tree next to the install and reuses it", async (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "pi-web-npm-prefetch-"));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const pkgDir = makeNpmInstall(root, "0.1.0");
+  const npm = fakeNpm();
+
+  const first = await prefetchNpm({ pkgDir, currentVersion: "0.1.0", spawnSync: npm.spawnSync, runStreaming: npm.runStreaming, out: quietOutput() });
+  assert.equal(first.ok, true, first.message);
+  assert.equal(first.version, "0.2.0");
+  assert.equal(first.installRoot, root);
+  assert.equal(first.stagedAppDir, path.join(root, ".pi-web-stage", "npm-0.2.0", "node_modules", "@aiti-ai", "pi-web"));
+  assert.equal(readPackageVersion(first.stagedAppDir), "0.2.0");
+  const state = JSON.parse(fs.readFileSync(path.join(root, ".pi-web-stage", "state.json"), "utf8"));
+  assert.equal(state.channel, "npm");
+  assert.equal(state.registry, "https://registry.test/");
+  assert.equal(state.installStrategy, "nested");
+
+  const second = await prefetchNpm({ pkgDir, currentVersion: "0.1.0", spawnSync: npm.spawnSync, runStreaming: npm.runStreaming, out: quietOutput() });
+  assert.equal(second.reused, true);
+  assert.equal(second.durationMs, 0);
+});
+
+test("commitNpm swaps the staged tree in and rollbackNpm restores the previous one", async (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "pi-web-npm-commit-"));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const pkgDir = makeNpmInstall(root, "0.1.0");
+  const npm = fakeNpm();
+  await prefetchNpm({ pkgDir, currentVersion: "0.1.0", spawnSync: npm.spawnSync, runStreaming: npm.runStreaming, out: quietOutput() });
+
+  const committed = await commitNpm({ pkgDir, currentVersion: "0.1.0", spawnSync: () => ({ status: 0, stdout: "", stderr: "" }), out: quietOutput() });
+  assert.equal(committed.ok, true, committed.message);
+  assert.equal(committed.method, "rename");
+  assert.equal(readPackageVersion(pkgDir), "0.2.0");
+  assert.equal(readPackageVersion(committed.backupPath), "0.1.0", "the previous package must survive as rollback capital");
+
+  const rolled = rollbackNpm({ pkgDir, out: quietOutput() });
+  assert.equal(rolled.ok, true, rolled.message);
+  assert.equal(readPackageVersion(pkgDir), "0.1.0");
+});
+
+test("commitNpm refuses a prefetch staged from another version", async (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "pi-web-npm-stale-"));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const pkgDir = makeNpmInstall(root, "0.1.0");
+  const npm = fakeNpm();
+  await prefetchNpm({ pkgDir, currentVersion: "0.1.0", spawnSync: npm.spawnSync, runStreaming: npm.runStreaming, out: quietOutput() });
+  const committed = await commitNpm({ pkgDir, currentVersion: "0.1.1", out: quietOutput() });
+  assert.equal(committed.ok, false);
+  assert.match(committed.message, /staged from 0\.1\.0/);
+  assert.equal(readPackageVersion(pkgDir), "0.1.0");
+});
+
+// ---- git checkout channel -----------------------------------------------
+
+// Fake git decision: `refs.head`/`refs.target` drive the plan, `files` is what
+// the target commit changes, `untracked` are local untracked paths.
+function fakeGitResult({ head = "aaaa111", target = "bbbb222", ahead = 0, behind = 1, dirty = "", untracked = [], changed = ["app/page.tsx"], version = "0.2.0" } = {}) {
+  return (args) => {
+    const joined = args.join(" ");
+    if (joined.startsWith("fetch")) return { code: 0, stdout: "", stderr: "" };
+    if (joined.startsWith("status")) return { code: 0, stdout: dirty, stderr: "" };
+    if (joined.startsWith("rev-list")) return { code: 0, stdout: `${ahead}\t${behind}\n`, stderr: "" };
+    if (joined.startsWith("rev-parse HEAD")) return { code: 0, stdout: head, stderr: "" };
+    if (args[0] === "rev-parse") return { code: 0, stdout: target, stderr: "" };
+    if (joined.startsWith("show")) return { code: 0, stdout: JSON.stringify({ version }), stderr: "" };
+    if (joined.startsWith("diff")) return { code: 0, stdout: changed.join("\n"), stderr: "" };
+    if (joined.startsWith("ls-files")) return { code: 0, stdout: untracked.join("\n"), stderr: "" };
+    if (joined.startsWith("merge")) return { code: 0, stdout: "Fast-forward", stderr: "" };
+    if (joined.startsWith("reset")) return { code: 0, stdout: "HEAD is now", stderr: "" };
+    return { code: 0, stdout: "", stderr: "" };
+  };
+}
+
+// spawnSync-shaped adapter for commitGit/rollbackGit, which call runGitSync.
+function gitSpawn(options) {
+  const decide = fakeGitResult(options);
+  return (_command, args) => {
+    const result = decide(args);
+    return { status: result.code, stdout: result.stdout, stderr: result.stderr };
+  };
+}
+
+// planGitUpdate takes an argv-only git injection point.
+function gitArgs(options) {
+  const decide = fakeGitResult(options);
+  return (args) => decide(args);
+}
+
+function gitRepoFixture(version = "0.1.0") {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "pi-web-git-"));
+  const repo = path.join(root, "aiti-ai");
+  fs.mkdirSync(path.join(repo, ".git"), { recursive: true });
+  fs.mkdirSync(path.join(repo, "bin"), { recursive: true });
+  fs.mkdirSync(path.join(repo, ".next"), { recursive: true });
+  fs.writeFileSync(path.join(repo, "package.json"), JSON.stringify({ name: "@aiti-ai/pi-web", version }));
+  fs.writeFileSync(path.join(repo, ".next", "BUILD_ID"), "current");
+  fs.writeFileSync(path.join(repo, "bin", "pi-web.js"), `console.log(${JSON.stringify(version)});\n`);
+  fs.mkdirSync(path.join(repo, "node_modules", "a"), { recursive: true });
+  fs.writeFileSync(path.join(repo, "node_modules", "a", "index.js"), "// current\n");
+  return { root, repo };
+}
+
+// A staged build the commit step can swap in.
+function makeStagedBuild(repo, version = "0.2.0", commit = "bbbb222") {
+  const staged = path.join(path.dirname(repo), ".pi-web-stage", path.basename(repo), `git-${commit.slice(0, 12)}`, "src");
+  fs.mkdirSync(path.join(staged, "node_modules", "a"), { recursive: true });
+  fs.mkdirSync(path.join(staged, ".next"), { recursive: true });
+  fs.writeFileSync(path.join(staged, "node_modules", "a", "index.js"), "// new\n");
+  fs.writeFileSync(path.join(staged, ".next", "BUILD_ID"), `build-${version}\n`);
+  fs.writeFileSync(path.join(staged, "package.json"), JSON.stringify({ version }));
+  return staged;
+}
+
+test("planGitUpdate: clean+behind is upgradable; dirty, ahead, collisions and up-to-date are not", () => {
+  const { repo } = gitRepoFixture();
+  const run = (options) => planGitUpdate({ repo, fetch: false, git: gitArgs(options) });
+  const ok = run({});
+  assert.equal(ok.ok, true);
+  assert.equal(ok.behind, 1);
+  assert.equal(ok.toCommit, "bbbb222");
+  assert.equal(ok.toVersion, "0.2.0");
+
+  assert.match(run({ dirty: " M app/page.tsx\n" }).message, /uncommitted changes/);
+  assert.match(run({ ahead: 2, behind: 0 }).message, /2 commit\(s\) not on/);
+  assert.equal(run({ behind: 0 }).upToDate, true);
+  assert.match(run({ changed: ["a.ts"], untracked: ["a.ts"] }).message, /untracked file\(s\)/);
+});
+
+test("commitGit fast-forwards then swaps node_modules and .next; rollbackGit restores both", async (t) => {
+  const { root, repo } = gitRepoFixture("0.1.0");
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const staged = makeStagedBuild(repo);
+  const statePath = path.join(path.dirname(repo), ".pi-web-stage", path.basename(repo), "state.json");
+  fs.mkdirSync(path.dirname(statePath), { recursive: true });
+  fs.writeFileSync(statePath, JSON.stringify({
+    schemaVersion: 1,
+    channel: "git",
+    status: "done",
+    version: "0.2.0",
+    fromVersion: "0.1.0",
+    installDir: repo,
+    ref: "origin/main",
+    fromCommit: "aaaa111",
+    toCommit: "bbbb222",
+    stagedSrc: staged,
+    buildCmd: "npm run build",
+  }));
+  const calls = [];
+  const spawn = (command, args) => {
+    calls.push(args.join(" "));
+    return gitSpawn({ behind: 0, head: "aaaa111" })(command, args);
+  };
+  const committed = await commitGit({ pkgDir: repo, currentVersion: "0.1.0", spawnSync: spawn, out: quietOutput() });
+  assert.equal(committed.ok, true, committed.message);
+  assert.ok(calls.some((call) => call === "merge --ff-only bbbb222"), `merge must be issued: ${calls.join(" | ")}`);
+  assert.equal(fs.readFileSync(path.join(repo, ".next", "BUILD_ID"), "utf8").trim(), "build-0.2.0");
+  assert.equal(fs.readFileSync(path.join(repo, "node_modules", "a", "index.js"), "utf8").trim(), "// new");
+  assert.equal(fs.existsSync(committed.backupPath), true);
+
+  const rolled = rollbackGit({ pkgDir: repo, spawnSync: gitSpawn({ behind: 0, head: "bbbb222" }), out: quietOutput() });
+  assert.equal(rolled.ok, true, rolled.message);
+  assert.equal(fs.readFileSync(path.join(repo, ".next", "BUILD_ID"), "utf8").trim(), "current");
+  assert.equal(fs.readFileSync(path.join(repo, "node_modules", "a", "index.js"), "utf8").trim(), "// current");
+});
+
+test("runningForInstall only blocks processes that point into this install", async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "pi-web-guard-"));
+  try {
+    const install = path.join(root, "node_modules", "@aiti-ai", "pi-web");
+    fs.mkdirSync(install, { recursive: true });
+    const records = [{ pid: 111, port: 20341 }, { pid: 222, port: 20399 }, { pid: 333, port: 1 }];
+    const readFile = (file) => {
+      if (file.includes("111")) return ["node", "/other/install/bin/pi-web.js", "--port", "20341", ""].join("\0");
+      if (file.includes("222")) return `node\0${install}/bin/pi-web.js\0`;
+      throw Object.assign(new Error("ENOENT"), { code: "ENOENT" });
+    };
+    const readlink = (file) => {
+      if (file.includes("111")) return "/other/install";
+      if (file.includes("222")) return root;
+      throw Object.assign(new Error("ENOENT"), { code: "ENOENT" });
+    };
+    // 111: another install on this host; 222: ours; 333: pid gone (blocked on the safe side)
+    const kept = await runningForInstall(async () => records, install, { readFile, readlink });
+    assert.deepEqual(kept.map((record) => record.pid), [222, 333]);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("prefetchHandlerOptions maps the CLI --build flag onto buildCmd", () => {
+  assert.equal(prefetchHandlerOptions({ build: "node custom-build.mjs" }).buildCmd, "node custom-build.mjs");
+  assert.equal(prefetchHandlerOptions({ buildCmd: "npm run build:custom", build: "cli" }).buildCmd, "npm run build:custom");
+  assert.equal(prefetchHandlerOptions({}).buildCmd, undefined);
+});
+
+test("buildEnvironment keeps the toolchain and drops dev-server env", () => {
+  const env = buildEnvironment({
+    env: {
+      PATH: "/usr/bin",
+      HOME: "/home/x",
+      PI_WEB_DEV_DIST: "1",
+      PI_WEB_DIST_DIR: ".next-dev",
+      PI_WEB_BASE_PATH: "/dev",
+      TURBOPACK: "1",
+      NODE_ENV: "development",
+    },
+  });
+  assert.equal(env.PATH, "/usr/bin");
+  assert.equal(env.HOME, "/home/x");
+  assert.equal(env.PI_WEB_DEV_DIST, undefined);
+  assert.equal(env.PI_WEB_DIST_DIR, undefined);
+  assert.equal(env.PI_WEB_BASE_PATH, undefined);
+  assert.equal(env.TURBOPACK, undefined);
+  assert.equal(env.NODE_OPTIONS, "--max-old-space-size=8192");
+  assert.deepEqual(buildCommand(undefined), { command: "npm", args: ["run", "build"], spec: "npm run build" });
+  assert.deepEqual(buildCommand("node node_modules/next/dist/bin/next build --turbopack").args, ["node_modules/next/dist/bin/next", "build", "--turbopack"]);
 });

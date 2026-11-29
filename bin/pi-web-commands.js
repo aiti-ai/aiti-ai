@@ -71,6 +71,9 @@ async function runCommand(options, {
   log = console.log,
   error = console.error,
 } = {}) {
+  // A staged updater copy (see pi-web-update.js) runs from a temporary directory:
+  // --pkg-dir points it at the installation it must act on.
+  if (typeof options.pkgDir === "string" && options.pkgDir) pkgDir = options.pkgDir;
   const list = () => records.listRunRecords(runDir, { isAnswering, isOurs });
   switch (options.command) {
     case "version":
@@ -111,6 +114,10 @@ async function runCommand(options, {
         wait: options.wait,
         to: options.to,
         keep: options.keep,
+        ref: options.ref,
+        build: options.build,
+        registry: options.registry,
+        smoke: options.smoke,
         currentVersion: getPackageVersion(pkgDir),
         pkgDir,
         listRecords: list,
