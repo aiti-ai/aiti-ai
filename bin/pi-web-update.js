@@ -394,7 +394,7 @@ async function defaultFetchBuffer(url) {
   return Buffer.from(await response.arrayBuffer());
 }
 
-async function fetchLatestArchiveRelease({ fetchJson: fetchJsonDep = fetchJson, env = process.env } = {}) {
+async function fetchLatestArchiveRelease({ fetchJson: fetchJsonDep = fetchJson, env = process.env, tag: pinnedTag } = {}) {
   let lastError;
   const pick = async (source) => {
     const release = await fetchJsonDep(source.url);
@@ -404,6 +404,20 @@ async function fetchLatestArchiveRelease({ fetchJson: fetchJsonDep = fetchJson, 
     }
     return { source: source.id, tag, assets: release.assets };
   };
+  const refused = typeof pinnedTag === "string" ? pinnedTag.trim() : "";
+  if (refused) {
+    // `pi-web update --download --to <version>`: query that exact release, no
+    // channel resolution — a pinned target must never be silently replaced.
+    if (!/^v\d+\.\d+\.\d+(?:-aiti\.\d+)?$/.test(refused)) throw new Error(`invalid release tag: ${refused}`);
+    for (const source of releaseSources(env, refused)) {
+      try {
+        return await pick(source);
+      } catch (fetchError) {
+        lastError = fetchError;
+      }
+    }
+    throw lastError ?? new Error(`release ${refused} not found on any release source`);
+  }
   const channel = await resolveChannelTag({ fetchJson: fetchJsonDep, env });
   if (channel) {
     for (const source of releaseSources(env, channel.tag)) {
@@ -568,6 +582,583 @@ function repointLauncher(newAppDir, {
   }
 }
 
+// ---- two-phase update: prefetch now, swap inside the stop window ----------
+//
+// An archive install keeps one directory per version plus a launcher symlink,
+// so an update is nothing more than "stage a complete tree next to the current
+// install, then rename it into place". Download, checksum, extraction and the
+// self-checks therefore run while the server keeps serving; the stop window
+// only contains a same-filesystem rename and the launcher update.
+
+const STAGE_DIR_NAME = ".pi-web-stage";
+const STAGE_STATE_FILE = "state.json";
+const ROLLBACK_RECORD_FILE = "rollback.json";
+const PREFETCH_LOCK_FILE = ".pi-web-prefetch.lock";
+const INSTALL_DIR_PATTERN = /^aiti-web-v?\d+\.\d+\.\d+/;
+const PREFETCH_WAIT_TIMEOUT_MS = 60 * 60_000;
+
+// Human output goes to stdout; --json reserves stdout for one machine-readable
+// line and sends progress to stderr, so a caller can parse it without filtering.
+function createOutput({ json = false, stdout = process.stdout, stderr = process.stderr } = {}) {
+  const line = (stream, message) => stream.write(`${message}\n`);
+  return {
+    json,
+    log: (message) => line(json ? stderr : stdout, message),
+    warn: (message) => line(stderr, message),
+    error: (message) => line(stderr, message),
+    emit: (payload) => {
+      if (json) line(stdout, JSON.stringify(payload));
+    },
+  };
+}
+
+function updateOutput(options) {
+  if (options.out) return options.out;
+  const base = createOutput({ json: options.json === true });
+  // Injected writers keep the historical text behaviour; --json always owns
+  // stdout so the single result line stays parseable.
+  if (base.json) return base;
+  return {
+    ...base,
+    log: typeof options.log === "function" ? options.log : base.log,
+    warn: typeof options.warn === "function" ? options.warn : base.warn,
+    error: typeof options.error === "function" ? options.error : base.error,
+  };
+}
+
+function timestampSlug(date = new Date()) {
+  return date.toISOString().replace(/[^0-9]/g, "").slice(0, 15);
+}
+
+function readJsonFile(file, { readFile = fs.readFileSync } = {}) {
+  try {
+    return JSON.parse(readFile(file, "utf8"));
+  } catch {
+    return null;
+  }
+}
+
+// Temp file + rename: a crashed write must never leave a half state file that
+// the next run would act on.
+function writeJsonFile(file, data, { writeFile = fs.writeFileSync, rename = fs.renameSync } = {}) {
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  const temp = `${file}.${process.pid}.tmp`;
+  writeFile(temp, `${JSON.stringify(data, null, 2)}\n`, "utf8");
+  rename(temp, file);
+}
+
+function readdirSafe(dir) {
+  try {
+    return fs.readdirSync(dir);
+  } catch {
+    return [];
+  }
+}
+
+// RELEASE.txt (written by scripts/build-release-archive.mjs) carries
+// `version=<tag without v>`; its presence also marks an archive install.
+function readReleaseVersion(dir, { exists = fs.existsSync, readFile = fs.readFileSync } = {}) {
+  const file = path.join(dir, "RELEASE.txt");
+  if (!exists(file)) return null;
+  try {
+    const match = /^\s*version\s*=\s*(\S+)\s*$/m.exec(readFile(file, "utf8"));
+    return match ? match[1] : null;
+  } catch {
+    return null;
+  }
+}
+
+// Everything the two-phase update writes lives next to the install, never in
+// os.tmpdir(): the staged tree must share a filesystem with its destination or
+// the commit turns into a multi-hundred-MB copy inside the stop window.
+function prefetchPaths(pkgDir, { realpath = fs.realpathSync } = {}) {
+  const installDir = realpathOrSelf(pkgDir, realpath);
+  const installRoot = path.dirname(installDir);
+  const stageRoot = path.join(installRoot, STAGE_DIR_NAME);
+  return {
+    installDir,
+    installRoot,
+    stageRoot,
+    statePath: path.join(stageRoot, STAGE_STATE_FILE),
+    rollbackPath: path.join(stageRoot, ROLLBACK_RECORD_FILE),
+    prefetchLockPath: path.join(installRoot, PREFETCH_LOCK_FILE),
+  };
+}
+
+// Free space at `dir`, or null when the platform cannot tell.
+function freeBytes(dir, { statfs = fs.statfsSync } = {}) {
+  try {
+    const stats = statfs(dir);
+    return Number(stats.bavail) * Number(stats.bsize);
+  } catch {
+    return null;
+  }
+}
+
+function compareAppVersions(left, right) {
+  const a = parseAppVersion(left ?? "");
+  const b = parseAppVersion(right ?? "");
+  if (!a || !b) return 0;
+  for (let index = 0; index < 3; index += 1) {
+    if (a.parts[index] !== b.parts[index]) return a.parts[index] - b.parts[index];
+  }
+  return a.fork - b.fork;
+}
+
+function detectChannel({ pkgDir, exists = fs.existsSync } = {}) {
+  if (isArchiveInstall(pkgDir, exists)) return "archive";
+  if (exists(path.join(pkgDir, ".git"))) return "git";
+  if (pkgDir.split(/[\\/]/).includes("_npx")) return "npx";
+  return "npm";
+}
+
+function unsupportedPrefetchMessage(channel) {
+  if (channel === "git") {
+    return "Two-phase updates are not implemented for git checkouts yet.\n"
+      + "Stop the server and run `pi-web update` (or refresh the checkout and rebuild).";
+  }
+  if (channel === "npx") {
+    return "This pi-web runs from the npx cache; run `npx @aiti-ai/pi-web@latest` instead.";
+  }
+  return "Two-phase updates are not implemented for npm installs yet.\n"
+    + "Stop the server, then run `pi-web update`.";
+}
+
+async function resolveArchiveTarget({
+  currentVersion,
+  to,
+  env = process.env,
+  fetchLatestRelease = fetchLatestArchiveRelease,
+}) {
+  const requested = typeof to === "string" ? to.trim() : "";
+  if (requested && !parseAppVersion(requested)) throw new Error(`invalid version: ${requested}`);
+  const release = await fetchLatestRelease({ env, tag: requested ? `v${requested}` : undefined });
+  const version = release.tag.replace(/^v/, "");
+  return { release, version, newer: isNewerStableVersion(version, currentVersion) };
+}
+
+function stagedVersionProbe(appDir, { spawnSync: spawn = spawnSync, node = process.execPath } = {}) {
+  const result = spawn(node, [path.join(appDir, "bin", "pi-web.js"), "--version"], { encoding: "utf8", timeout: 60_000 });
+  return { ok: result.status === 0, version: (result.stdout || "").trim(), stderr: (result.stderr || "").trim() };
+}
+
+async function prefetchArchive({
+  pkgDir,
+  currentVersion,
+  to,
+  release: knownRelease,
+  env = process.env,
+  platform = process.platform,
+  arch = process.arch,
+  fetchLatestRelease = fetchLatestArchiveRelease,
+  fetchBuffer = defaultFetchBuffer,
+  spawnSync: spawn = spawnSync,
+  exists = fs.existsSync,
+  realpath = fs.realpathSync,
+  extract = extractArchive,
+  checksum = sha256File,
+  out = createOutput(),
+  now = Date.now,
+  reuse = true,
+} = {}) {
+  const paths = prefetchPaths(pkgDir, { realpath });
+  let release = knownRelease;
+  try {
+    if (!release) release = (await resolveArchiveTarget({ currentVersion, to, env, fetchLatestRelease })).release;
+  } catch (fetchError) {
+    return { ok: false, phase: "download", channel: "archive", code: "resolve", message: `Could not fetch the release: ${fetchError.message}` };
+  }
+  const version = release.tag.replace(/^v/, "");
+  if (!isNewerStableVersion(version, currentVersion)) {
+    out.log(`pi-web ${currentVersion} is up to date  (${release.source}, release ${release.tag}).`);
+    return { ok: true, phase: "download", channel: "archive", upToDate: true, version: currentVersion, latest: version, source: release.source };
+  }
+
+  const startedAt = now();
+  const stagedAppDir = path.join(paths.stageRoot, version, "aiti-web");
+  const previous = readJsonFile(paths.statePath);
+  const reusable = previous?.channel === "archive"
+    && previous.status === "done"
+    && previous.version === version
+    && previous.fromVersion === currentVersion
+    && previous.stagedAppDir === stagedAppDir
+    && readReleaseVersion(stagedAppDir, { exists }) === version
+    && exists(path.join(stagedAppDir, ".next", "BUILD_ID"));
+  if (reuse && reusable) {
+    out.log(`Update ${version} is already staged at ${stagedAppDir} — reusing it.`);
+    return {
+      ok: true,
+      phase: "download",
+      channel: "archive",
+      version,
+      installRoot: paths.installRoot,
+      stagedAppDir,
+      assetName: previous.assetName ?? null,
+      split: previous.split ?? 0,
+      checksumVerified: previous.checksumVerified === true,
+      sizeBytes: previous.archiveBytes ?? null,
+      durationMs: 0,
+      reused: true,
+    };
+  }
+
+  const assetName = archiveAssetName(release.tag, { platform, arch });
+  const assetSize = Number(findAsset(release.assets, assetName)?.size);
+  // Extracted trees are ~7x the compressed archive; demand room for the staged
+  // copy on top of the install that stays behind as the rollback capital.
+  const required = (Number.isFinite(assetSize) && assetSize > 0 ? assetSize : 140 * 1024 * 1024) * 12;
+  const free = freeBytes(paths.installRoot);
+  if (free !== null && free < required) {
+    return {
+      ok: false,
+      phase: "download",
+      channel: "archive",
+      code: "disk",
+      message: `not enough free space under ${paths.installRoot}: ${Math.round(free / 1024 / 1024)} MB free,`
+        + ` about ${Math.round(required / 1024 / 1024)} MB needed (run \`pi-web update --clean\` first)`,
+    };
+  }
+
+  const workDir = path.join(paths.stageRoot, `.download-${version}-${process.pid}`);
+  const stageDir = path.join(paths.stageRoot, version);
+  try {
+    fs.mkdirSync(workDir, { recursive: true });
+    out.log(`Downloading ${assetName} ...`);
+    const archivePath = path.join(workDir, assetName);
+    const { split } = await downloadArchiveAsset(release.assets, assetName, archivePath, { fetchBuffer });
+    if (split) out.log(`  reassembled from ${split} part(s)`);
+
+    let checksumVerified = false;
+    const checksumAsset = findAsset(release.assets, "checksums.txt");
+    if (checksumAsset) {
+      const checksums = (await fetchBuffer(checksumAsset.browser_download_url)).toString("utf8");
+      const want = checksums.split(/\r?\n/).find((line) => line.trimEnd().endsWith(assetName));
+      const got = checksum(archivePath, { platform, spawnSync: spawn });
+      if (want && want.split(/\s+/)[0].toLowerCase() !== got) {
+        throw new Error(`sha256 mismatch (want ${want.split(/\s+/)[0]}, got ${got})`);
+      }
+      checksumVerified = true;
+      out.log("sha256 verified");
+    } else {
+      // Older releases predate checksums.txt; keep the download, but record it.
+      out.warn("checksums.txt not published for this release — skipping verification");
+    }
+
+    fs.rmSync(stageDir, { recursive: true, force: true });
+    fs.mkdirSync(stageDir, { recursive: true });
+    out.log(`Extracting into ${stageDir} ...`);
+    extract(archivePath, stageDir, { platform, env, spawnSync: spawn });
+
+    if (!exists(path.join(paths.stageRoot, version, "aiti-web", "bin", "pi-web.js"))) {
+      throw new Error("archive layout unexpected: aiti-web/bin/pi-web.js missing after extract");
+    }
+    const stagedVersion = readReleaseVersion(stagedAppDir, { exists });
+    if (stagedVersion !== version) {
+      throw new Error(`staged RELEASE.txt says ${stagedVersion ?? "nothing"}, expected ${version}`);
+    }
+    if (!exists(path.join(stagedAppDir, ".next", "BUILD_ID"))) {
+      throw new Error("staged archive has no .next/BUILD_ID — it is not a prebuilt release");
+    }
+    const probe = stagedVersionProbe(stagedAppDir, { spawnSync: spawn });
+    if (!probe.ok || probe.version !== version) {
+      throw new Error(`staged tree cannot report its version (got ${probe.version || probe.stderr || "nothing"}, expected ${version})`);
+    }
+
+    const state = {
+      schemaVersion: 1,
+      channel: "archive",
+      status: "done",
+      tag: release.tag,
+      version,
+      fromVersion: currentVersion,
+      installDir: paths.installDir,
+      installRoot: paths.installRoot,
+      stagedAppDir,
+      assetName,
+      split,
+      checksumVerified,
+      archiveBytes: fs.statSync(archivePath).size,
+      source: release.source,
+      createdAt: new Date().toISOString(),
+      durationMs: now() - startedAt,
+    };
+    writeJsonFile(paths.statePath, state);
+    // Older staged trees belong to superseded targets; only the recorded one is usable.
+    for (const entry of readdirSafe(paths.stageRoot)) {
+      if (entry === version || entry === STAGE_STATE_FILE || entry === ROLLBACK_RECORD_FILE) continue;
+      fs.rmSync(path.join(paths.stageRoot, entry), { recursive: true, force: true });
+    }
+    out.log(`Prefetched ${version} into ${stagedAppDir} (${state.archiveBytes} bytes; the server kept running).`);
+    return {
+      ok: true,
+      phase: "download",
+      channel: "archive",
+      version,
+      installRoot: paths.installRoot,
+      stagedAppDir,
+      assetName,
+      split,
+      checksumVerified,
+      sizeBytes: state.archiveBytes,
+      durationMs: state.durationMs,
+      reused: false,
+    };
+  } catch (prefetchError) {
+    // A half-extracted stage must never look reusable to the next run.
+    try {
+      fs.rmSync(stageDir, { recursive: true, force: true });
+    } catch {
+      // best effort: the self-checks below will reject a broken tree anyway
+    }
+    return { ok: false, phase: "download", channel: "archive", code: "prefetch", message: prefetchError.message };
+  } finally {
+    fs.rmSync(workDir, { recursive: true, force: true });
+  }
+}
+
+// Why a recorded prefetch cannot be committed (null when it can). Kept pure so
+// the CLI, tests and the assistant all apply the same rules.
+function describeCommitBlocker(state, { installDir, currentVersion } = {}) {
+  if (!state || typeof state !== "object") return "no prefetched update is recorded";
+  if (state.channel !== "archive") return `the prefetched update belongs to the ${state.channel} channel`;
+  if (state.status !== "done" && state.status !== "committed") {
+    return `the prefetched update is "${state.status ?? "unknown"}", not ready`;
+  }
+  if (state.installDir && installDir && state.installDir !== installDir) {
+    return `the prefetched update was staged for ${state.installDir}`;
+  }
+  if (typeof state.stagedAppDir !== "string") return "the prefetched update has no staged tree";
+  if (state.status === "committed") return null;
+  if (state.fromVersion !== currentVersion) {
+    return `the prefetched update was staged from ${state.fromVersion}, but ${currentVersion} is installed now`
+      + " — run `pi-web update --download` again";
+  }
+  return null;
+}
+
+async function commitArchive({
+  pkgDir,
+  currentVersion,
+  listRecords,
+  formatRecord = (record) => String(record),
+  env = process.env,
+  platform = process.platform,
+  argv1 = process.argv[1],
+  homedir = os.homedir(),
+  exists = fs.existsSync,
+  realpath = fs.realpathSync,
+  repoint = repointLauncher,
+  out = createOutput(),
+  now = Date.now,
+} = {}) {
+  const paths = prefetchPaths(pkgDir, { realpath });
+  const startedAt = now();
+  const state = readJsonFile(paths.statePath);
+  const blocker = describeCommitBlocker(state, { installDir: paths.installDir, currentVersion });
+  if (blocker) return { ok: false, phase: "commit", channel: "archive", code: "state", message: blocker };
+
+  if (typeof listRecords === "function") {
+    const running = await listRecords();
+    if (running.length > 0) {
+      return {
+        ok: false,
+        phase: "commit",
+        channel: "archive",
+        code: "running",
+        message: `pi-web is running:\n${running.map(formatRecord).join("\n")}\nRun \`pi-web stop\` first, then update.`,
+      };
+    }
+  }
+
+  const targetDir = path.join(paths.installRoot, `aiti-web-${state.tag}`);
+  const stagedAppDir = state.stagedAppDir;
+  const stagedReady = exists(stagedAppDir) && readReleaseVersion(stagedAppDir, { exists }) === state.version;
+  const targetReady = exists(targetDir) && readReleaseVersion(targetDir, { exists }) === state.version;
+  if (!stagedReady && !targetReady) {
+    return {
+      ok: false,
+      phase: "commit",
+      channel: "archive",
+      code: "missing",
+      message: `the staged tree for ${state.version} is gone (${stagedAppDir}) — run \`pi-web update --download\` again`,
+    };
+  }
+
+  let method = stagedReady ? "rename" : "already-committed";
+  if (stagedReady) {
+    if (exists(targetDir)) {
+      // A leftover with another version: move it aside, never delete a tree
+      // that this install did not create in this run.
+      const aside = `${targetDir}.stale-${timestampSlug()}`;
+      fs.renameSync(targetDir, aside);
+      out.warn(`Moved the stale ${path.basename(targetDir)} aside to ${aside}.`);
+    }
+    try {
+      fs.renameSync(stagedAppDir, targetDir);
+    } catch (renameError) {
+      if (renameError.code !== "EXDEV") throw renameError;
+      method = "copy";
+      fs.cpSync(stagedAppDir, targetDir, { recursive: true });
+      fs.rmSync(stagedAppDir, { recursive: true, force: true });
+    }
+    try {
+      fs.rmdirSync(path.dirname(stagedAppDir));
+    } catch {
+      // Non-empty or already gone: harmless leftovers, `--clean` removes them.
+    }
+  }
+
+  repoint(targetDir, {
+    platform,
+    argv1,
+    env,
+    homedir,
+    oldEntry: path.join(paths.installDir, "bin", "pi-web.js"),
+    log: out.log,
+  });
+
+  const record = {
+    schemaVersion: 1,
+    channel: "archive",
+    fromVersion: state.fromVersion,
+    toVersion: state.version,
+    fromDir: paths.installDir,
+    toDir: targetDir,
+    committedAt: new Date().toISOString(),
+  };
+  writeJsonFile(paths.rollbackPath, record);
+  writeJsonFile(paths.statePath, { ...state, status: "committed", committedAt: record.committedAt, committedTo: targetDir });
+
+  return {
+    ok: true,
+    phase: "commit",
+    channel: "archive",
+    fromVersion: state.fromVersion,
+    toVersion: state.version,
+    targetDir,
+    backupPath: paths.installDir,
+    method,
+    durationMs: now() - startedAt,
+  };
+}
+
+function rollbackArchive({
+  pkgDir,
+  env = process.env,
+  platform = process.platform,
+  argv1 = process.argv[1],
+  homedir = os.homedir(),
+  exists = fs.existsSync,
+  realpath = fs.realpathSync,
+  repoint = repointLauncher,
+  out = createOutput(),
+} = {}) {
+  const paths = prefetchPaths(pkgDir, { realpath });
+  const record = readJsonFile(paths.rollbackPath);
+  if (!record || record.channel !== "archive") {
+    return { ok: false, phase: "rollback", channel: "archive", code: "record", message: "no archive update has been committed from here" };
+  }
+  if (!exists(record.fromDir) || readReleaseVersion(record.fromDir, { exists }) !== record.fromVersion) {
+    return {
+      ok: false,
+      phase: "rollback",
+      channel: "archive",
+      code: "missing",
+      message: `the previous install ${record.fromDir} (${record.fromVersion}) is no longer usable`,
+    };
+  }
+  repoint(record.fromDir, {
+    platform,
+    argv1,
+    env,
+    homedir,
+    oldEntry: path.join(record.toDir, "bin", "pi-web.js"),
+    log: out.log,
+  });
+  writeJsonFile(paths.rollbackPath, { ...record, rolledBackAt: new Date().toISOString() });
+  return {
+    ok: true,
+    phase: "rollback",
+    channel: "archive",
+    fromVersion: record.toVersion,
+    toVersion: record.fromVersion,
+    restoredDir: record.fromDir,
+    keptDir: record.toDir,
+  };
+}
+
+function describePrefetch({ pkgDir, realpath = fs.realpathSync, exists = fs.existsSync } = {}) {
+  const paths = prefetchPaths(pkgDir, { realpath });
+  const state = readJsonFile(paths.statePath);
+  const rollback = readJsonFile(paths.rollbackPath);
+  const stagedReady = Boolean(state?.stagedAppDir)
+    && exists(state.stagedAppDir)
+    && readReleaseVersion(state.stagedAppDir, { exists }) === state.version;
+  return {
+    ok: true,
+    phase: "status",
+    channel: detectChannel({ pkgDir, exists }),
+    installDir: paths.installDir,
+    statePath: paths.statePath,
+    rollbackPath: paths.rollbackPath,
+    stagedReady,
+    state,
+    rollback,
+  };
+}
+
+// Removes staged downloads and, beyond the newest `keep` installs, the previous
+// version directories kept as rollback capital. The running install and the one
+// named by the rollback record are never touched.
+function cleanPrefetch({
+  pkgDir,
+  keep = 1,
+  realpath = fs.realpathSync,
+  exists = fs.existsSync,
+  out = createOutput(),
+} = {}) {
+  const paths = prefetchPaths(pkgDir, { realpath });
+  const removed = [];
+  const keepCount = Number.isSafeInteger(keep) && keep >= 0 ? keep : 1;
+  const rollback = readJsonFile(paths.rollbackPath);
+  const protectedDirs = new Set([path.resolve(paths.installDir)]);
+  if (rollback && typeof rollback.fromDir === "string") protectedDirs.add(path.resolve(rollback.fromDir));
+
+  for (const entry of readdirSafe(paths.stageRoot)) {
+    if (entry === ROLLBACK_RECORD_FILE) continue;
+    const full = path.join(paths.stageRoot, entry);
+    try {
+      fs.rmSync(full, { recursive: true, force: true });
+      removed.push(full);
+    } catch (cleanError) {
+      out.warn(`Could not remove ${full}: ${cleanError.message}`);
+    }
+  }
+
+  const installs = readdirSafe(paths.installRoot)
+    .filter((entry) => INSTALL_DIR_PATTERN.test(entry))
+    .map((entry) => path.join(paths.installRoot, entry))
+    .filter((dir) => !protectedDirs.has(path.resolve(dir)) && readReleaseVersion(dir, { exists }) !== null)
+    .map((dir) => ({ dir, version: readReleaseVersion(dir, { exists }) }))
+    .sort((left, right) => compareAppVersions(right.version, left.version));
+  const keptInstalls = installs.slice(0, keepCount);
+  for (const { dir } of installs.slice(keepCount)) {
+    try {
+      fs.rmSync(dir, { recursive: true, force: true });
+      removed.push(dir);
+    } catch (cleanError) {
+      out.warn(`Could not remove ${dir}: ${cleanError.message}`);
+    }
+  }
+
+  return {
+    ok: true,
+    phase: "clean",
+    removed,
+    keptInstalls: keptInstalls.map((entry) => entry.dir),
+  };
+}
+
 async function runArchiveUpdate({
   check,
   currentVersion,
@@ -585,88 +1176,50 @@ async function runArchiveUpdate({
   cwd = process.cwd(),
   spawnSync: spawn = spawnSync,
   exists = fs.existsSync,
-  rm = fs.rmSync,
   realpath = fs.realpathSync,
-  log = console.log,
-  error = console.error,
+  log,
+  error,
+  out,
 }) {
+  const output = out ?? updateOutput({ log, error });
   let release;
   try {
     release = await fetchLatestRelease({ env });
   } catch (fetchError) {
-    error(`Could not check for updates: ${fetchError.message}`);
+    output.error(`Could not check for updates: ${fetchError.message}`);
     return 1;
   }
   const latest = release.tag.replace(/^v/, "");
   if (!isNewerStableVersion(latest, currentVersion)) {
-    log(`pi-web ${currentVersion} is up to date  (${release.source}, release ${release.tag}).`);
+    output.log(`pi-web ${currentVersion} is up to date  (${release.source}, release ${release.tag}).`);
     return 0;
   }
-  log(`pi-web ${latest} is available  (${release.source}, release ${release.tag}; installed: ${currentVersion}).`);
+  output.log(`pi-web ${latest} is available  (${release.source}, release ${release.tag}; installed: ${currentVersion}).`);
   if (check) return 0;
 
   // A running `next start` has .next/ open; never replace it underneath.
   const running = await listRecords();
   if (running.length > 0) {
-    error(`pi-web is running:\n${running.map(formatRecord).join("\n")}\nRun \`pi-web stop\` first, then update.`);
+    output.error(`pi-web is running:\n${running.map(formatRecord).join("\n")}\nRun \`pi-web stop\` first, then update.`);
     return 1;
   }
 
-  const assetName = archiveAssetName(release.tag, { platform, arch });
-  if (refuseWhenShellInsideInstall(pkgDir, { platform, cwd, error })) return 1;
-  if (refuseWhenInstallDirInUse(pkgDir, { error, findHolders })) return 1;
-  const workDir = fs.mkdtempSync(path.join(os.tmpdir(), "pi-web-update-"));
-  try {
-    log(`Downloading ${assetName} ...`);
-    const archivePath = path.join(workDir, assetName);
-    const { split } = await downloadArchiveAsset(release.assets, assetName, archivePath, { fetchBuffer });
-    if (split) log(`  reassembled from ${split} part(s)`);
+  if (refuseWhenShellInsideInstall(pkgDir, { platform, cwd, error: output.error })) return 1;
+  if (refuseWhenInstallDirInUse(pkgDir, { error: output.error, findHolders })) return 1;
 
-    const checksumAsset = findAsset(release.assets, "checksums.txt");
-    if (checksumAsset) {
-      const checksums = (await fetchBuffer(checksumAsset.browser_download_url)).toString("utf8");
-      const want = checksums.split(/\r?\n/).find((line) => line.trimEnd().endsWith(assetName));
-      const got = sha256File(archivePath, { platform, spawnSync: spawn });
-      if (want && want.split(/\s+/)[0].toLowerCase() !== got) {
-        throw new Error(`sha256 mismatch (want ${want.split(/\s+/)[0]}, got ${got})`);
-      }
-      log("sha256 verified");
-    } else {
-      log("checksums.txt not published for this release — skipping verification");
-    }
-
-    const extractDir = path.join(workDir, "extract");
-    extractArchive(archivePath, extractDir, { platform, env, spawnSync: spawn });
-    const newAppDir = path.join(extractDir, "aiti-web");
-    if (!exists(path.join(newAppDir, "bin", "pi-web.js"))) {
-      throw new Error("archive layout unexpected: aiti-web/bin/pi-web.js missing after extract");
-    }
-
-    const realPkgDir = realpathOrSelf(pkgDir, realpath);
-    const installRoot = path.dirname(realPkgDir);
-    const targetDir = path.join(installRoot, `aiti-web-${release.tag}`);
-    if (exists(targetDir)) rm(targetDir, { recursive: true, force: true });
-    try {
-      fs.renameSync(newAppDir, targetDir);
-    } catch (renameError) {
-      if (renameError.code !== "EXDEV") throw renameError;
-      fs.cpSync(newAppDir, targetDir, { recursive: true });
-      rm(newAppDir, { recursive: true, force: true });
-    }
-    repointLauncher(targetDir, { platform, argv1, env, homedir, oldEntry: path.join(realPkgDir, "bin", "pi-web.js"), log });
-    try {
-      rm(realPkgDir, { recursive: true, force: true });
-    } catch {
-      log(`Could not remove the previous install at ${realPkgDir} (delete it manually to free ~800 MB).`);
-    }
-    log(`pi-web updated to ${latest}. Start it with: pi-web start`);
-    return 0;
-  } catch (updateError) {
-    error(`Update failed: ${updateError.message}`);
+  const prefetched = await prefetchArchive({ pkgDir, currentVersion, release, env, platform, arch, fetchBuffer, spawnSync: spawn, exists, realpath, out: output });
+  if (!prefetched.ok) {
+    output.error(`Update failed: ${prefetched.message}`);
     return 1;
-  } finally {
-    rm(workDir, { recursive: true, force: true });
   }
+  const committed = await commitArchive({ pkgDir, currentVersion, listRecords: null, env, platform, argv1, homedir, exists, realpath, out: output });
+  if (!committed.ok) {
+    output.error(`Update failed: ${committed.message}`);
+    return 1;
+  }
+  output.log(`pi-web updated to ${latest}. Start it with: pi-web start`);
+  output.log(`The previous install was kept at ${committed.backupPath} (run \`pi-web update --clean\` to remove it).`);
+  return 0;
 }
 
 // ---- update mutex --------------------------------------------------------
@@ -705,7 +1258,7 @@ function findActiveUpdateLock(pkgDir, { isAlive = isProcessAlive, readFile = fs.
   return null;
 }
 
-function acquireUpdateLock(pkgDir, {
+function acquireLock(lockPath, {
   pid = process.pid,
   now = new Date(),
   isAlive = isProcessAlive,
@@ -713,7 +1266,6 @@ function acquireUpdateLock(pkgDir, {
   writeFile = fs.writeFileSync,
   remove = fs.rmSync,
 } = {}) {
-  const lockPath = updateLockPath(pkgDir);
   let holder = null;
   try {
     holder = JSON.parse(readFile(lockPath, "utf8"));
@@ -744,11 +1296,83 @@ function acquireUpdateLock(pkgDir, {
   };
 }
 
-async function runUpdate(options) {
-  const run = () => (isArchiveInstall(options.pkgDir, options.exists)
-    ? runArchiveUpdate(options)
-    : runNpmUpdate(options));
-  if (options.check) return run();
+function acquireUpdateLock(pkgDir, options = {}) {
+  return acquireLock(updateLockPath(pkgDir), options);
+}
+
+// Prefetching runs while the server serves, so it must not take the update lock
+// (`pi-web start` refuses to boot while that one is held). It gets its own lock
+// next to the install: one prefetch per installation at a time.
+function acquirePrefetchLock(pkgDir, { realpath = fs.realpathSync, ...options } = {}) {
+  return acquireLock(prefetchPaths(pkgDir, { realpath }).prefetchLockPath, options);
+}
+
+// Resolves once the lock is gone (true) or the timeout elapsed (false).
+// fs.watch on the lock's directory, not a poll loop: the file is unlinked when
+// the holder finishes, and the single timeout only guards against a hang.
+function waitForLockRelease(lockPath, {
+  isAlive = isProcessAlive,
+  timeoutMs = PREFETCH_WAIT_TIMEOUT_MS,
+  watch = fs.watch,
+  readFile = fs.readFileSync,
+} = {}) {
+  return new Promise((resolve) => {
+    let watcher = null;
+    let timer = null;
+    const finish = (released) => {
+      if (timer) clearTimeout(timer);
+      try {
+        watcher?.close();
+      } catch {
+        // already closed
+      }
+      resolve(released);
+    };
+    const check = () => {
+      let holder = null;
+      try {
+        holder = JSON.parse(readFile(lockPath, "utf8"));
+      } catch {
+        holder = null;
+      }
+      const pid = Number(holder?.pid);
+      if (!Number.isInteger(pid) || !isAlive(pid)) finish(true);
+    };
+    timer = setTimeout(() => finish(false), timeoutMs);
+    timer.unref?.();
+    try {
+      watcher = watch(path.dirname(lockPath));
+      watcher.on("change", (_event, filename) => {
+        if (!filename || path.basename(filename) === path.basename(lockPath)) check();
+      });
+      watcher.on("error", () => finish(false));
+      watcher.unref?.();
+    } catch {
+      finish(false);
+      return;
+    }
+    check();
+  });
+}
+
+// One of: check | install | download | commit | rollback | status | clean.
+function resolveUpdateMode(options = {}) {
+  const phases = [
+    ["download", options.download],
+    ["commit", options.commit],
+    ["rollback", options.rollback],
+    ["status", options.prefetchStatus],
+    ["clean", options.clean],
+  ].filter(([, enabled]) => enabled === true).map(([name]) => name);
+  if (phases.length > 1) throw new Error(`Use only one of ${phases.map((name) => `--${name === "status" ? "prefetch-status" : name}`).join(", ")}.`);
+  if (phases.length === 1) {
+    if (options.check) throw new Error(`--check cannot be combined with --${phases[0] === "status" ? "prefetch-status" : phases[0]}.`);
+    return phases[0];
+  }
+  return options.check ? "check" : "install";
+}
+
+async function withUpdateLock(options, run) {
   const acquire = options.acquireLock ?? ((pkgDir) => acquireUpdateLock(pkgDir));
   const lock = acquire(options.pkgDir);
   if (lock.ok === false) {
@@ -762,6 +1386,158 @@ async function runUpdate(options) {
     return await run();
   } finally {
     lock.release?.();
+  }
+}
+
+async function runDownloadMode(options) {
+  const out = updateOutput(options);
+  const channel = detectChannel(options);
+  if (channel !== "archive") {
+    out.error(unsupportedPrefetchMessage(channel));
+    out.emit({ ok: false, phase: "download", channel, error: "unsupported-channel" });
+    return 1;
+  }
+
+  const acquire = options.acquirePrefetchLock ?? ((pkgDir) => acquirePrefetchLock(pkgDir));
+  let lock = acquire(options.pkgDir);
+  if (lock.ok === false && options.wait) {
+    out.log(`Another prefetch is running (pid ${lock.holder?.pid ?? "?"}); waiting for it to finish ...`);
+    const wait = options.waitForRelease ?? waitForLockRelease;
+    const released = await wait(lock.lockPath, { timeoutMs: options.waitTimeoutMs ?? PREFETCH_WAIT_TIMEOUT_MS });
+    if (!released) {
+      out.error(`The running prefetch did not finish within ${Math.round((options.waitTimeoutMs ?? PREFETCH_WAIT_TIMEOUT_MS) / 60_000)} min.`);
+      out.emit({ ok: false, phase: "download", channel, error: "timeout" });
+      return 1;
+    }
+    lock = acquire(options.pkgDir);
+  }
+  if (lock.ok === false) {
+    out.error(
+      `Another prefetch is running (pid ${lock.holder?.pid ?? "?"}, started ${lock.holder?.startedAt ?? "unknown"}).\n`
+        + `Wait for it to finish (or add --wait), or delete ${lock.lockPath} if it crashed.`,
+    );
+    out.emit({ ok: false, phase: "download", channel, error: "busy", holder: lock.holder ?? null });
+    return 1;
+  }
+  try {
+    const result = await prefetchArchive({ ...options, out });
+    out.emit(result);
+    if (!result.ok) out.error(`Prefetch failed: ${result.message}`);
+    else if (!result.upToDate) {
+      out.log(`Apply it inside the stop window with: pi-web update --commit`);
+    }
+    return result.ok ? 0 : 1;
+  } finally {
+    lock.release?.();
+  }
+}
+
+async function runCommitMode(options) {
+  const out = updateOutput(options);
+  const channel = detectChannel(options);
+  if (channel !== "archive") {
+    out.error(unsupportedPrefetchMessage(channel));
+    out.emit({ ok: false, phase: "commit", channel, error: "unsupported-channel" });
+    return 1;
+  }
+  return withUpdateLock(options, async () => {
+    let result;
+    try {
+      result = await commitArchive({ ...options, out });
+    } catch (commitError) {
+      out.error(`Commit failed: ${commitError.message}`);
+      out.emit({ ok: false, phase: "commit", channel, error: "exception", message: commitError.message });
+      return 1;
+    }
+    out.emit(result);
+    if (!result.ok) {
+      out.error(`Commit failed: ${result.message}`);
+      return 1;
+    }
+    out.log(`pi-web is now on ${result.toVersion}; the previous install stays at ${result.backupPath}.`);
+    out.log("Start it with: pi-web start");
+    return 0;
+  });
+}
+
+async function runRollbackMode(options) {
+  const out = updateOutput(options);
+  const channel = detectChannel(options);
+  if (channel !== "archive") {
+    out.error(unsupportedPrefetchMessage(channel));
+    out.emit({ ok: false, phase: "rollback", channel, error: "unsupported-channel" });
+    return 1;
+  }
+  return withUpdateLock(options, async () => {
+    const result = rollbackArchive({ ...options, out });
+    out.emit(result);
+    if (!result.ok) {
+      out.error(`Rollback failed: ${result.message}`);
+      return 1;
+    }
+    out.log(`Launcher points at ${result.restoredDir} (${result.toVersion}) again; ${result.keptDir} is left in place.`);
+    out.log("Restart the server to finish the rollback: pi-web start");
+    return 0;
+  });
+}
+
+function runStatusMode(options) {
+  const out = updateOutput(options);
+  const status = describePrefetch(options);
+  out.emit(status);
+  if (!status.state) {
+    out.log(`No prefetched update for ${status.installDir}.`);
+  } else {
+    const { state } = status;
+    out.log(`Prefetched update: ${state.version} (from ${state.fromVersion}, ${state.channel}) — ${state.status}${status.stagedReady ? "" : " (staged tree missing)"}`);
+    if (state.stagedAppDir) out.log(`  staged: ${state.stagedAppDir}`);
+    if (Number.isFinite(state.archiveBytes)) out.log(`  size:   ${Math.round(state.archiveBytes / 1024 / 1024)} MB`);
+    if (state.createdAt) out.log(`  at:     ${state.createdAt}`);
+  }
+  if (status.rollback) {
+    out.log(`Last commit: ${status.rollback.fromVersion} -> ${status.rollback.toVersion} at ${status.rollback.committedAt}`
+      + `${status.rollback.rolledBackAt ? ` (rolled back at ${status.rollback.rolledBackAt})` : ""}`);
+  }
+  return 0;
+}
+
+function runCleanMode(options) {
+  const out = updateOutput(options);
+  const result = cleanPrefetch({ ...options, out });
+  out.emit(result);
+  if (result.removed.length === 0) out.log("Nothing to clean.");
+  else {
+    for (const entry of result.removed) out.log(`removed ${entry}`);
+  }
+  return 0;
+}
+
+async function runUpdate(options) {
+  let mode;
+  try {
+    mode = resolveUpdateMode(options);
+  } catch (modeError) {
+    (options.error ?? console.error)(modeError.message);
+    return 1;
+  }
+  switch (mode) {
+    case "status":
+      return runStatusMode(options);
+    case "clean":
+      return runCleanMode(options);
+    case "download":
+      return runDownloadMode(options);
+    case "commit":
+      return runCommitMode(options);
+    case "rollback":
+      return runRollbackMode(options);
+    default: {
+      const run = () => (isArchiveInstall(options.pkgDir, options.exists)
+        ? runArchiveUpdate(options)
+        : runNpmUpdate(options));
+      if (mode === "check") return run();
+      return withUpdateLock(options, run);
+    }
   }
 }
 
@@ -841,8 +1617,17 @@ async function runNpmUpdate({
 module.exports = {
   ALLOW_SCRIPTS,
   MANUAL_COMMAND,
+  PREFETCH_LOCK_FILE,
+  STAGE_DIR_NAME,
+  acquirePrefetchLock,
   acquireUpdateLock,
   archiveAssetName,
+  cleanPrefetch,
+  commitArchive,
+  createOutput,
+  describeCommitBlocker,
+  describePrefetch,
+  detectChannel,
   findActiveUpdateLock,
   findInstallHolders,
   findNpmInvocation,
@@ -852,11 +1637,18 @@ module.exports = {
   isNewerStableVersion,
   isInsideDir,
   npmInstallArgs,
+  prefetchArchive,
+  prefetchPaths,
   readInstalledVersion,
+  readReleaseVersion,
   releasePlatform,
   releaseSources,
+  resolveArchiveTarget,
   resolveChannelTag,
+  resolveUpdateMode,
+  rollbackArchive,
   runNpmInstall,
   runUpdate,
   sha256File,
+  waitForLockRelease,
 };
