@@ -6,10 +6,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { PassThrough } from "node:stream";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { PiSpawnHandle, createHandleForTest, PI_SPEC, readPiSessionHeader, resolveSessionLaunch } from "./pi-handle.ts";
+import { PiSpawnHandle, createHandleForTest, PI_SPEC, findPiSessionFilesById, readPiSessionHeader, resolveSessionLaunch } from "./pi-handle.ts";
 import { capabilitiesFor } from "./fork-rpc/spec.ts";
 
 function fakeChild() {
@@ -676,43 +676,133 @@ test("handle 级：getSessionStats 线命令失败 → undefined（fail-soft，�
 // the backend used to ignore it and pass --session-id, pi searched only its computed
 // dir, missed, and created a NEW empty session with the same id (blank chat).
 
-test("resolveSessionLaunch：显式 sessionFile → --session <path>（不再 --session-id 猜目录）", () => {
+test("resolveSessionLaunch：显式 sessionFile → --session <path>（不再 --session-id 猜目录）", async () => {
   const dir = mkdtempSync(join(tmpdir(), "pi-launch-"));
   try {
     const id = "11111111-1111-4111-8111-111111111111";
     const file = join(dir, `${id}.jsonl`);
     writeFileSync(file, JSON.stringify({ type: "session", version: 3, id, timestamp: new Date().toISOString(), cwd: "/tmp/proj" }) + "\n");
-    assert.deepEqual(resolveSessionLaunch({ sessionId: id, sessionFile: file }), {
+    assert.deepEqual(await resolveSessionLaunch({ sessionId: id, sessionFile: file }), {
       args: ["--session", file],
       sessionId: id,
     });
     // Caller without an id still resumes the file (the header carries the id).
-    assert.deepEqual(resolveSessionLaunch({ sessionFile: file }), { args: ["--session", file], sessionId: id });
+    assert.deepEqual(await resolveSessionLaunch({ sessionFile: file }), { args: ["--session", file], sessionId: id });
     assert.deepEqual(readPiSessionHeader(file), { id, cwd: "/tmp/proj" });
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
 });
 
-test("resolveSessionLaunch：缺失/无头/串号文件直接抛错（绝不静默起空上下文 agent）", () => {
+test("resolveSessionLaunch：缺失/无头/串号文件直接抛错（绝不静默起空上下文 agent）", async () => {
   const dir = mkdtempSync(join(tmpdir(), "pi-launch-bad-"));
   try {
-    assert.throws(() => resolveSessionLaunch({ sessionId: "x", sessionFile: join(dir, "missing.jsonl") }), /not found/);
+    await assert.rejects(() => resolveSessionLaunch({ sessionId: "x", sessionFile: join(dir, "missing.jsonl") }), /not found/);
     const headerless = join(dir, "tail.jsonl");
     writeFileSync(headerless, JSON.stringify({ type: "message", id: "m1" }) + "\n");
-    assert.throws(() => resolveSessionLaunch({ sessionFile: headerless }), /missing "session" header/);
+    await assert.rejects(() => resolveSessionLaunch({ sessionFile: headerless }), /missing "session" header/);
     const ok = join(dir, "ok.jsonl");
     writeFileSync(ok, JSON.stringify({ type: "session", version: 3, id: "a", cwd: "/tmp" }) + "\n");
-    assert.throws(() => resolveSessionLaunch({ sessionId: "b", sessionFile: ok }), /id mismatch/);
+    await assert.rejects(() => resolveSessionLaunch({ sessionId: "b", sessionFile: ok }), /id mismatch/);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
 });
 
-test("resolveSessionLaunch：无文件时保持 --session-id（新会话），未给 id 则铸造一个", () => {
-  assert.deepEqual(resolveSessionLaunch({ sessionId: "abc" }), { args: ["--session-id", "abc"], sessionId: "abc" });
-  const minted = resolveSessionLaunch({});
+test("resolveSessionLaunch：无文件时保持 --session-id（新会话），未给 id 则铸造一个", async () => {
+  const root = mkdtempSync(join(tmpdir(), "pi-sessions-"));
+  try {
+    assert.deepEqual(await resolveSessionLaunch({ sessionId: "abc", sessionsRoot: root }), { args: ["--session-id", "abc"], sessionId: "abc" });
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+  const minted = await resolveSessionLaunch({});
   assert.equal(minted.args[0], "--session-id");
   assert.match(minted.args[1], /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/);
   assert.equal(minted.sessionId, minted.args[1]);
+});
+
+// ── id-only resume: search every project dir before pi guesses ─────────────
+// Regression: the host (wrapper restore / TUI bridge) passes only the id while the file
+// sits in a legacy (home-stripped) project dir. pi searches the dir it derives from cwd,
+// misses, and creates an empty same-id session. The scan finds the real file by header id.
+
+function sessionFile(dir, { id, ts = "2026-11-29T05-00-00-000Z", header = true, body = 1 }) {
+  const mkdirp = (p) => mkdirSync(p, { recursive: true });
+  mkdirp(dir);
+  const file = join(dir, `${ts}_${id}.jsonl`);
+  const lines = header ? [JSON.stringify({ type: "session", version: 3, id, timestamp: ts, cwd: "/tmp/proj" })] : [];
+  for (let i = 0; i < body; i++) lines.push(JSON.stringify({ type: "message", id: `m${i}`, parentId: i ? `m${i - 1}` : null }));
+  writeFileSync(file, lines.join("\n") + "\n");
+  return file;
+}
+
+test("findPiSessionFilesById：跨项目目录按 id 找文件（有无 header 都报）", async () => {
+  const root = mkdtempSync(join(tmpdir(), "pi-sessions-"));
+  try {
+    const id = "22222222-2222-4222-8222-222222222222";
+    const real = sessionFile(join(root, "-workspace-proj"), { id });
+    const tail = sessionFile(join(root, "--home-w-u--proj--"), { id, header: false, ts: "2026-11-29T06-00-00-000Z" });
+    const other = sessionFile(join(root, "-workspace-proj"), { id: "33333333-3333-4333-8333-333333333333" });
+    const found = (await findPiSessionFilesById(root, id)).map((c) => c.file).sort();
+    assert.deepEqual(found, [real, tail].sort());
+    assert.ok(!found.includes(other));
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("resolveSessionLaunch：只给 id 时用全目录扫描到的真身 --session <path>", async () => {
+  const root = mkdtempSync(join(tmpdir(), "pi-sessions-"));
+  try {
+    const id = "44444444-4444-4444-8444-444444444444";
+    const real = sessionFile(join(root, "-workspace-proj"), { id });
+    // A headerless tail in the canonical dir is bigger/newer — still not authoritative.
+    const tail = sessionFile(join(root, "--home-w-u--proj--"), { id, header: false, ts: "2026-11-29T06-00-00-000Z", body: 5 });
+    assert.ok(tail);
+    assert.deepEqual(await resolveSessionLaunch({ sessionId: id, sessionsRoot: root }), {
+      args: ["--session", real],
+      sessionId: id,
+    });
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("resolveSessionLaunch：只有无头尾巴时拒绝启动（绝不 append 隐形半截历史）", async () => {
+  const root = mkdtempSync(join(tmpdir(), "pi-sessions-"));
+  try {
+    const id = "55555555-5555-4555-8555-555555555555";
+    sessionFile(join(root, "--home-w-u--proj--"), { id, header: false });
+    await assert.rejects(() => resolveSessionLaunch({ sessionId: id, sessionsRoot: root }), /only headerless/);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("resolveSessionLaunch：同 id 多份真身 → 选最大的（重复文件不静默）", async () => {
+  const root = mkdtempSync(join(tmpdir(), "pi-sessions-"));
+  try {
+    const id = "66666666-6666-4666-8666-666666666666";
+    sessionFile(join(root, "-workspace-a"), { id, body: 1 });
+    const big = sessionFile(join(root, "-workspace-b"), { id, ts: "2026-11-28T00-00-00-000Z", body: 50 });
+    assert.deepEqual(await resolveSessionLaunch({ sessionId: id, sessionsRoot: root }), {
+      args: ["--session", big],
+      sessionId: id,
+    });
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("resolveSessionLaunch：扫描不到才回退 --session-id", async () => {
+  const root = mkdtempSync(join(tmpdir(), "pi-sessions-"));
+  try {
+    assert.deepEqual(await resolveSessionLaunch({ sessionId: "abc", sessionsRoot: root }), {
+      args: ["--session-id", "abc"],
+      sessionId: "abc",
+    });
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
 });
