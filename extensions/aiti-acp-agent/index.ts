@@ -428,7 +428,7 @@ const GATEWAY_POSTURE: Record<string, "rpc" | "env-restart" | "none"> = {
   // renames it to settings.yaml.imported, and the `--profile acp` route still resolves
   // `deepseek-official` (its own provider route) → not wired yet. Next step: inspect how the
   // ACP profile picks its provider route (profiles/acp storage) and write it there.
-  // "deepseek": "env-restart",
+  "deepseek": "env-restart",
   // Measured NOT wireable through env (2026-11-29) — kept out so the picker never offers
   // an unusable model:
   //   droid    — requires Factory auth (FACTORY_API_KEY); ANTHROPIC_BASE_URL alone is not enough
@@ -2301,12 +2301,14 @@ async function gatewaySpawnEnv(agentName: string, agentKey: string, modelRef?: s
     });
   }
   if (agentName === "deepseek" && ref) {
-    // dsh: generate an isolated DSH home whose settings.yaml declares the gateway provider
-    // (api openai-completions → /v1/chat/completions). The token rides in an env var named
-    // by apiKeyEnv, so the file itself carries no secret.
+    // dsh: the ACP app pins its provider/model in the `acp` loader entry (base bundle:
+    // deepseek-official), and llm-pi-ai supplies OpenAI-compatible providers. Both live in
+    // loader patch layers, so the DSH home gets a home-level cordis.patch.yml that adds a
+    // `gateway` provider and repoints `acp` + `agent-default-model` at it. The token rides
+    // in an env var named by apiKeyEnv, so no secret lands in the file.
     const dir = join(catalogCacheDir || process.env.TMPDIR || "/tmp", "gateway-home-dsh");
     try {
-      mkdirSync(join(dir, "profiles"), { recursive: true });
+      mkdirSync(dir, { recursive: true });
       const provName = "gateway";
       const piModels = piChatModelsFrom(models).map((m) => ({
         id: `${m.provider}/${m.id}`,
@@ -2314,23 +2316,36 @@ async function gatewaySpawnEnv(agentName: string, agentKey: string, modelRef?: s
         ...(Number.isFinite(m.extra?.contextWindow) ? { contextWindow: m.extra.contextWindow } : {}),
       }));
       const lines = [
-        "llm-pi-ai:",
-        "  providers:",
-        `    ${provName}:`,
-        "      displayName: pi Gateway (Model Gateway)",
-        "      apiKeyEnv: AITI_GATEWAY_TOKEN",
-        "      api: openai-completions",
-        `      baseURL: ${JSON.stringify(`${gatewayBaseUrl()}/v1`)}`,
-        "      models:",
-        ...piModels.map((m) => `        - id: ${JSON.stringify(m.id)}\n          name: ${JSON.stringify(m.name)}${m.contextWindow ? `\n          contextWindow: ${m.contextWindow}` : ""}`),
-        "agent-default-model:",
-        `  provider: ${provName}`,
-        `  model: ${JSON.stringify(ref)}`,
+        "# Generated overlay for gateway sessions (the user's own profile is untouched).",
+        "- id: llm-pi-ai",
+        '  name: "@deepseek-ai/dsh-llm-pi-ai"',
+        "  config:",
+        "    providers:",
+        `      ${provName}:`,
+        "        displayName: pi Gateway",
+        "        apiKeyEnv: AITI_GATEWAY_TOKEN",
+        "        api: openai-completions",
+        `        baseURL: ${JSON.stringify(`${gatewayBaseUrl()}/v1`)}`,
+        "        models:",
+        ...piModels.flatMap((m) => [
+          `          - id: ${JSON.stringify(m.id)}`,
+          `            name: ${JSON.stringify(m.name)}`,
+          ...(m.contextWindow ? [`            contextWindow: ${m.contextWindow}`] : []),
+        ]),
+        // the ACP app pins its own provider/model; this is the entry that decides the turn
+        "- id: acp",
+        "  config:",
+        `    provider: ${provName}`,
+        `    model: ${JSON.stringify(ref)}`,
+        "- id: agent-default-model",
+        "  config:",
+        `    provider: ${provName}`,
+        `    model: ${JSON.stringify(ref)}`,
         "",
       ];
-      writeFileSync(join(dir, "settings.yaml"), lines.join("\n"), "utf8");
+      writeFileSync(join(dir, "cordis.patch.yml"), lines.join("\n"), "utf8");
       env.DSH_HOME = dir;
-      env.AITI_GATEWAY_TOKEN = token;
+      env.AITI_GATEWAY_TOKEN = env.OPENAI_API_KEY || "";
     } catch (e) {
       console.warn("[aiti-acp-agent] gateway DSH home write failed:", e instanceof Error ? e.message : e);
     }
