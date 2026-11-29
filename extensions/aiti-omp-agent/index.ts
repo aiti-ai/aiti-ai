@@ -11,7 +11,7 @@
  */
 
 import { join } from "node:path";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { OmpSpawnHandle, OMP_SPEC, type AgentStarterLike, type AttachedChildOptions } from "./omp-handle.ts";
 import { capabilitiesFor } from "./fork-rpc/spec.ts";
 import {
@@ -98,6 +98,7 @@ async function startOmpWithGateway(
   if (!isGatewayModel(options.model?.id)) return OmpSpawnHandle.start(options as never, spec);
   const base = ompGatewayBaseUrl();
   const cacheDir = process.env.AITI_OMP_CACHE_DIR || `${process.env.HOME || ""}/.cache/aiti-omp`;
+  mkdirSync(cacheDir, { recursive: true });
   const token = await ensureGatewayToken({ baseUrl: base, cacheDir, name: "omp-agent", subject: "agent" }).catch(() => null);
   if (!token) {
     console.warn("[aiti-omp-agent] gateway model selected but token unavailable — starting native");
@@ -105,41 +106,69 @@ async function startOmpWithGateway(
   }
   const ref = gatewayModelRef(String(options.model?.id));
   const env = gatewayEnvFor({ baseUrl: base, token, family: "openai", modelRef: ref });
-  // Gateway-shaped models.json: every pi model listed under its real provider name
-  // (omp's picker groups by provider) — the transport is the gateway either way.
-  const models = (await readPiModels()) as any;
-  // Keep the advanced config (window / output cap / reasoning / modalities / cost):
-  // stripping it silently downgraded every model to the fork's defaults.
-  const flat: Array<{ provider: string; id: string; extra: Record<string, unknown> }> = [];
-  if (Array.isArray(models)) {
-    for (const m of models) if (m?.provider && m?.id) flat.push({ provider: String(m.provider), id: String(m.id), extra: advancedFields(m) });
-  } else if (models?.providers) {
-    for (const [prov, cfg] of Object.entries(models.providers as Record<string, any>)) {
-      for (const m of ((cfg as any)?.models ?? [])) if (m?.id) flat.push({ provider: prov, id: String(m.id), extra: advancedFields(m) });
-    }
-  }
-  // Each provider entry carries the GATEWAY baseUrl: omp resolves transport per provider,
-  // so pointing only OPENAI_BASE_URL is not enough for pi-family catalogs.
-  const byProvider: Record<string, any> = {};
-  for (const m of flat) {
-    const bucket = (byProvider[m.provider] ??= { baseUrl: `${base}/v1`, api: "openai-completions", apiKey: token, models: [] });
-    bucket.models.push({ id: m.id, ...m.extra });
-  }
+  // omp ignores PI_MODELS_JSON (measured: zero references in its bundle) and reads
+  // models.json from PI_CODING_AGENT_DIR. Build an isolated agent home: symlink the user's
+  // config entries through (settings/skills/AGENTS preserved) and drop a gateway catalog
+  // plus auth copy on top.
+  const userAgentDir = process.env.PI_CODING_AGENT_DIR || `${process.env.HOME || ""}/.pi/agent`;
+  const home = join(cacheDir, "gw-agent-home");
   try {
-    const dir = join(cacheDir, "gateway-models");
-    mkdirSync(dir, { recursive: true });
-    const modelsPath = join(dir, "models.json");
-    writeFileSync(modelsPath, JSON.stringify({ providers: byProvider }, null, 2), "utf8");
-    env.PI_MODELS_JSON = modelsPath;
+    mkdirSync(home, { recursive: true });
+    for (const name of readdirSync(userAgentDir)) {
+      if (name === "models.json") continue; // ours wins
+      const target = join(home, name);
+      if (!existsSync(target)) {
+        try { symlinkSync(join(userAgentDir, name), target); } catch { /* cross-device / exists */ }
+      }
+    }
+    const models = (await readPiModels()) as any;
+    // Array, not a map: bare model ids collide across providers (glm-5.3 exists in
+    // several), and keying by id silently dropped all but the last one.
+    const catalog: any[] = [];
+    const push = (prov: string, m: any) => {
+      if (!m?.id) return;
+      const entry: Record<string, unknown> = {
+        id: `${prov}/${m.id}`,
+        // The fork indexes models by NAME as well: several providers ship a model called
+        // "GLM-5.3", and duplicates silently collapsed (79 → 60). Keep names unique.
+        name: `${prov}/${m.id}`,
+        ...(Number.isFinite(m.contextWindow) ? { contextWindow: m.contextWindow } : {}),
+        ...(Number.isFinite(m.maxTokens) ? { maxTokens: m.maxTokens } : {}),
+        ...(m.reasoning ? { reasoning: true } : {}),
+        ...(Array.isArray(m.input) ? { input: m.input } : {}),
+      };
+      catalog.push(entry); // ids keep the provider prefix so the gateway resolves exactly
+    };
+    if (Array.isArray(models)) { for (const m of models) if (m?.provider) push(String(m.provider), m); }
+    else if (models?.providers) {
+      for (const [prov, cfg] of Object.entries(models.providers as Record<string, any>)) {
+        for (const m of ((cfg as any)?.models ?? [])) push(prov, m);
+      }
+    }
+    writeFileSync(join(home, "models.json"), JSON.stringify({
+      providers: {
+        gateway: {
+          baseUrl: `${base}/v1`,
+          api: "openai-completions",
+          apiKey: token,
+          models: catalog,
+        },
+      },
+    }, null, 2), "utf8");
+    // The fork persists its model registry in models.db / models.yml and only imports
+    // models.json on first init — a regenerated catalog is otherwise ignored (measured:
+    // 79 models → 60 stale entries). Drop the caches so every spawn re-imports ours.
+    for (const stale of ["models.db", "models.db-shm", "models.db-wal", "models.yml", "agent.db", "agent.db-shm", "agent.db-wal"]) {
+      try { rmSync(join(home, stale), { force: true }); } catch { /* absent */ }
+    }
+    env.PI_CODING_AGENT_DIR = home;
   } catch (e) {
-    console.warn("[aiti-omp-agent] gateway models.json write failed:", e instanceof Error ? e.message : e);
+    console.warn("[aiti-omp-agent] gateway agent-home write failed:", e instanceof Error ? e.message : e);
   }
-  const slash = ref.indexOf("/");
-  const prov = slash > 0 ? ref.slice(0, slash) : "gateway";
-  const modelId = slash > 0 ? ref.slice(slash + 1) : ref;
   return OmpSpawnHandle.start({
     ...options,
-    model: { provider: prov, id: modelId },
+    // catalog ids carry the full pi ref under the single "gateway" provider
+    model: { provider: "gateway", id: ref },
     env: { ...(options as any).env, ...env },
   } as never, spec);
 }
@@ -250,10 +279,9 @@ export default {
         label: spec.label,
         order: spec.order,
         agentKey: spec.agentKey,
-        // Model Gateway: declared "none" — measured that the fork does not route through the
-        // injected catalog/env (prompt accepted, no gateway request ever issued). The
-        // catalog/model-home code below stays ready for a future verified wiring.
-        maxCapabilities: { ...capabilitiesFor(spec), gateway: "none" as const },
+        // Model Gateway: rpc — verified end to end (the fork reads models.json from
+        // PI_CODING_AGENT_DIR, which we redirect to a generated gateway catalog).
+        maxCapabilities: { ...capabilitiesFor(spec), gateway: "rpc" as const },
         // The core may host this backend's process in a detachable wrapper; the
         // handle adopts the live process on reattach (see OmpSpawnHandle.attach).
         detachable: true,
@@ -267,7 +295,7 @@ export default {
         // Model Gateway: pi model group in the picker (omp is a pi fork → "rpc" posture:
         // set_model forwards any ref per turn; PI_MODELS_JSON redirect makes its own
         // catalog consistent too).
-        listModels: undefined as unknown as () => Promise<Array<{ id: string; provider: string; label?: string }>>,
+        listModels: async () => gatewayModelEntries(await readPiModels()),
         createSession: (options) =>
           options.attached
             ? OmpSpawnHandle.attach(options.attached, spec).then(withHostTools)
