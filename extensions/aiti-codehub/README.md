@@ -95,8 +95,9 @@ are never echoed by the API.
 ## Usage
 
 - Toolbar icon → work-items floating dialog (dockable); right-panel tab "代码库" (and "工作项" once docked).
-- Work item detail: copy / write commit box / create branch / send to current session /
-  send to a new session / open in browser.
+- Work item detail: copy / write commit box / create branch / fill the current or a new
+  session composer (never auto-sent; long bodies go to `.codehub` and come back as an @path) /
+  open in browser.
 - Repositories: search, favorite, copy clone URL, clone (opens the clone dialog),
   create merge request (Yunxiao).
 - "Get a workspace" → "代码托管" tab → provider → repo → branch → destination → clone.
