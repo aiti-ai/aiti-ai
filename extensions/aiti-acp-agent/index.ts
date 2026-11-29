@@ -379,11 +379,15 @@ const GATEWAY_POSTURE: Record<string, "rpc" | "env-restart" | "none"> = {
   "codex": "rpc",
   // reads its provider config (OPENCODE_CONFIG_CONTENT) at process start
   "opencode": "env-restart",
+  // gemini-cli lineage (same settings schema as qoderclicn): OPENAI_BASE_URL/API_KEY select
+  // the openai provider; probing end to end before keeping it wired.
+  "qwen": "env-restart",
   // Measured NOT wireable through env (2026-11-29) — kept out so the picker never offers
   // an unusable model:
   //   droid    — requires Factory auth (FACTORY_API_KEY); ANTHROPIC_BASE_URL alone is not enough
   //   goose    — env-only start fails ("Internal error"); it needs config.yaml providers
   //   kimi     — exposes ANTHROPIC_BASE_URL/KIMI_BASE_URL for its own cloud; no gateway request
+  //   iflow    — ignores OPENAI_* env: its own cloud answers 400 "The supported API model ..."
   //   devin    — hosted agent: answered through its own backend, never touched the gateway
   //   auggie   — exposes PROVIDER_BASE_URL but the shape is undocumented; unverified
   //   gemini / qwen / iflow / cline / copilot / cursor / codebuddy / antigravity / grok /
@@ -391,6 +395,13 @@ const GATEWAY_POSTURE: Record<string, "rpc" | "env-restart" | "none"> = {
   //   at all (each needs its own provider config format, or is a hosted service).
   // NOT wired: the "pi" ACP member runs the pi-acp adapter, which shares pi's own config
   // (models.json + auth) — it does not need the gateway at all.
+};
+
+/** Per-backend extra CLI args required in gateway mode (measured). */
+const GATEWAY_EXTRA_ARGS: Record<string, string[]> = {
+  // gemini-cli lineage: the provider is selected by a flag, env alone leaves
+  // "No auth type is selected" in non-interactive/ACP mode.
+  qwen: ["--auth-type", "openai"],
 };
 
 /** Unwired backends get NO pi-model entries: offering a model the CLI cannot consume is
@@ -1919,6 +1930,18 @@ function scanAcpBackends(
             Object.assign(handle.launchEnv, gwEnv);
             // Anthropic-family CLIs take the model from env; OpenAI-family ones from the
             // ACP session model (applied below via applyAcpSeedModel).
+            // Some backends need a CLI flag (not just env) to select the OpenAI provider.
+            const extraArgs = GATEWAY_EXTRA_ARGS[agent.name];
+            if (extraArgs?.length) {
+              (handle as any).launchOverride = {
+                ...((handle as any).launchOverride ?? {}),
+                argsPrefix: [...extraArgs, ...(((handle as any).launchOverride?.argsPrefix) ?? [])],
+              };
+              // These CLIs validate the model name against their own catalog
+              // ("Model 'glm-5.3' not found for authType 'openai'"), so do not seed one:
+              // the CLI keeps its default and the gateway's fallbackModel routes it.
+              seedModel = undefined;
+            }
             handle.launchEnv.ANTHROPIC_MODEL = ref;
             handle.launchEnv.ANTHROPIC_DEFAULT_SONNET_MODEL = ref;
             handle.launchEnv.ANTHROPIC_DEFAULT_OPUS_MODEL = ref;
