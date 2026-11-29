@@ -52,8 +52,10 @@ only for the visible set. Toggle `showUnknown` for a read-only stat-level list.
 Layout follows the panel's own width (ResizeObserver), not the window: the
 floating panel is resizable, and on phones it runs edge-to-edge.
 
-- ≤640px panel: the detail view becomes a full-cover sheet with a back arrow;
-  the system back gesture closes the sheet first, then the panel.
+- Narrow panel (≤760px, i.e. a docked drawer would leave fewer than ~440px of
+  rows): the detail view becomes a full-cover sheet with a back arrow. On
+  phones (≤640px viewport) the system back gesture closes the sheet first,
+  then the panel.
 - ≤480px of row width: compact columns, always-visible row actions, no ⋯
   (tapping the row already opens the detail view).
 - ≤380px: the age column drops; name / PID / CPU / memory keep single-line
