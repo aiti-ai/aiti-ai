@@ -483,7 +483,7 @@ test("npmPrefetchArgs keeps the nested layout, the shared cache and the registry
   assert.equal(args[args.indexOf("--install-strategy=nested")], "--install-strategy=nested");
   assert.equal(args[args.indexOf("--cache") + 1], "/c");
   assert.equal(args[args.indexOf("--registry") + 1], "https://r/");
-  assert.ok(args.includes(`--allow-scripts=${ALLOW_SCRIPTS}`));
+  assert.ok(!args.some((arg) => arg.startsWith("--allow-scripts")));
   assert.equal(args.at(-1), "@aiti-ai/pi-web@0.2.0");
   assert.equal(npmInstallRoot("/prefix/lib/node_modules/@aiti-ai/pi-web"), "/prefix/lib");
   assert.equal(npmInstallRoot("/proj/node_modules/@aiti-ai/pi-web"), "/proj");
