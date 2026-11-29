@@ -851,6 +851,8 @@ export const zhCNLocale: LocalePlugin = {
     "chat.rescanNowAvailable": "重新扫描：{names} 现已可用",
     "chat.rescanNowAvailableMissing": "重新扫描：{names} 现已可用 — {count} 个仍未安装",
     "chat.rescanMissing": "重新扫描：{count} 个未安装 — {details}",
+    "chat.gatewayRestartBadge": "网关 · 重启生效",
+    "chat.gatewayRestartHint": "该后端在进程启动时读取网关配置。切换模型后需重启会话才生效。",
     "chat.rescanAllReady": "重新扫描：所有后端就绪",
     "chat.rescanFailed": "重新扫描失败",
     "chat.loadingSession": "正在加载会话...",

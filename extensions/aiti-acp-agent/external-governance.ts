@@ -38,6 +38,10 @@ export const CLI_ENV_ALLOW: Record<string, string[]> = {
 		"ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_BASE_URL",
 		"CLAUDE_CODE_OAUTH_TOKEN", "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX",
 		"CLAUDE_CODE_USE_FOUNDRY",
+		// Model-capability declarations (gateway models are unknown to the CLI, which would
+		// otherwise assume a 200k window / 8k output — a silent downgrade):
+		"CLAUDE_CODE_AUTO_COMPACT_WINDOW", "CLAUDE_CODE_MAX_OUTPUT_TOKENS",
+		"MAX_THINKING_TOKENS", "CLAUDE_CODE_DISABLE_UNKNOWN_MODEL_WINDOW_ENFORCEMENT",
 		"AWS_PROFILE", "AWS_REGION", "AWS_DEFAULT_REGION",
 		"AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "AWS_SESSION_TOKEN", "AWS_BEARER_TOKEN_BEDROCK",
 		"GOOGLE_APPLICATION_CREDENTIALS", "CLOUD_ML_REGION", "ANTHROPIC_VERTEX_PROJECT_ID",
@@ -59,6 +63,24 @@ export const CLI_ENV_ALLOW: Record<string, string[]> = {
 	],
 	"acp": [
 		"ACP_*",
+		// gemini-cli: isolated home + gateway endpoint/key
+		"GEMINI_CLI_HOME", "GOOGLE_GEMINI_BASE_URL", "GEMINI_API_KEY", "GEMINI_CLI_TRUST_WORKSPACE",
+		// codebuddy: isolated config dir + model endpoint/key overrides
+		"CODEBUDDY_CONFIG_DIR", "CODEBUDDY_BASE_URL", "CODEBUDDY_API_KEY",
+		// cline: isolated data dir + provider/model selection
+		"CLINE_DATA_DIR", "CLINE_PROVIDER_SETTINGS_PATH", "CLINE_API_KEY", "CLINE_PROVIDER", "CLINE_MODEL",
+		// iflow: isolated config dir (single provider settings.json)
+		"IFLOW_CONFIG_DIR", "IFLOW_HOME", "IFLOW_CLI_SYSTEM_SETTINGS_PATH",
+		// kimi-code: isolated config home
+		"KIMI_CODE_HOME",
+		// goose: provider/model selection + host-only endpoint override
+		"GOOSE_PROVIDER", "GOOSE_MODEL", "OPENAI_HOST", "ANTHROPIC_HOST", "GOOSE_MODE",
+		// hermes: isolated home carrying the gateway model entry + its key env
+		"HERMES_HOME", "AITI_GATEWAY_TOKEN",
+		// openclaw: generated config path (gateway provider) + provider key env
+		"OPENCLAW_CONFIG_PATH", "OPENCLAW_AGENT_DIR", "OPENAI_API_KEY",
+		// dsh (DeepSeek CLI) home + the gateway token env its settings.yaml references
+		"DSH_HOME", "DSH_AGENTS_HOME", "AITI_GATEWAY_TOKEN",
 	],
 };
 

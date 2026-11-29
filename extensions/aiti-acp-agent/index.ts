@@ -31,11 +31,22 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { dirname, join } from "node:path";
 import { readFileSync, writeFileSync, existsSync, mkdirSync, accessSync, constants } from "node:fs";
+import { chmod as chmodAsync, mkdir, readdir as readdirAsync, readFile, writeFile } from "node:fs/promises";
 
 /** 队列崩溃恢复 sidecar 根（startup 捕获 <stateDir>；undefined/空 = 不持久化）。 */
 let queueStateDir: string | undefined;
 import { whichBin } from "@aiti-ai/ext-shared/exec-async";
 import { governanceEnv } from "./external-governance.ts";
+import {
+  gatewayEnvFor,
+  gatewayModelEntries,
+  gatewayModelRef,
+  isGatewayModel,
+  ensureGatewayToken,
+  gatewayModelMeta,
+  prepareClaudeGatewayConfigDir,
+  GATEWAY_MODEL_PREFIX,
+} from "./gateway-model-group.ts";
 import { agentSpawnEnv, spawnEnvFeature, spawnDisplayEnvFeature, spawnCommandFeature, spawnArgsPrefixFeature, spawnEnvList, spawnCommand, spawnArgsPrefix, parseArgsLines, resolveCliLaunch, captureSpawnEnvFeatures, spawnFeatureI18nEn } from "@aiti-ai/ext-shared/agent-spawn-env";
 import type { LaunchOverride } from "@aiti-ai/ext-shared/agent-spawn-env";
 import { readAgentLastUsedModel, readExtModelState, withLastUsedFirst, writeExtModelState, type ExtModelEntry } from "@aiti-ai/ext-shared/ext-model-state";
@@ -354,6 +365,109 @@ function which(bin: string): string | null {
   return null;
 }
 
+/**
+ * Model Gateway posture per ACP backend (plan D3+):
+ *   "rpc"         — set_model/…_config_option forwards any model string, and the CLI puts
+ *                   the model in each request → switching gateway models is a hot switch.
+ *                   Verified: claude-code (its request carries the model every turn).
+ *   "env-restart" — env-only CLIs: the gateway env is injected at spawn, so a switch needs
+ *                   a session restart (the UI shows that hint from this bit).
+ *   "none"        — unwired defaults; new backends start here until verified.
+ */
+/** Flat chat models (provider/id/name + advanced meta) from the raw pi catalog. */
+function piChatModelsFrom(models: any): Array<{ provider: string; id: string; name?: string; extra: any }> {
+  const out: Array<{ provider: string; id: string; name?: string; extra: any }> = [];
+  const push = (provider: string, m: any) => {
+    if (!m?.id) return;
+    if (m.type && m.type !== "chat") return;
+    const extra: any = {};
+    for (const k of ["contextWindow", "maxTokens", "reasoning", "input", "cost"]) if (m[k] !== undefined) extra[k] = m[k];
+    out.push({ provider, id: String(m.id), ...(m.name ? { name: String(m.name) } : {}), extra });
+  };
+  if (Array.isArray(models)) { for (const m of models) if (m?.provider) push(String(m.provider), m); }
+  else if (models?.providers) {
+    for (const [prov, cfg] of Object.entries(models.providers as any)) {
+      for (const m of (((cfg as any)?.models) ?? [])) push(prov, m);
+    }
+  }
+  return out;
+}
+
+/** Backends whose own settings declare the model (seeding would name a model they do not know). */
+const GATEWAY_NO_SEED = new Set<string>(["qwen", "deepseek"]);
+
+const GATEWAY_POSTURE: Record<string, "rpc" | "env-restart" | "none"> = {
+  // measured: the CLI carries the model per request, so a switch is a hot switch
+  "claude-code": "rpc",
+  "codex": "rpc",
+  // reads its provider config (OPENCODE_CONFIG_CONTENT) at process start
+  "opencode": "env-restart",
+  // gemini: GOOGLE_GEMINI_BASE_URL (gateway authType) + GEMINI_API_KEY + an isolated
+  // GEMINI_CLI_HOME whose settings.json passes the gemini-api-key validator.
+  "gemini": "env-restart",
+  // codebuddy: settings.json model + CODEBUDDY_BASE_URL (explicit endpoint override) +
+  // CODEBUDDY_API_KEY, all under an isolated CODEBUDDY_CONFIG_DIR.
+  "codebuddy": "env-restart",
+  // cline: providers.json (openai-compatible) + CLINE_PROVIDER/CLINE_MODEL/CLINE_API_KEY — the
+  // ACP gate accepts CLINE_API_KEY, so no Cline account is needed.
+  "cline": "env-restart",
+  // iflow: its ACP mode reads only the REAL ~/.iflow/settings.json (strace-verified: IFLOW_HOME
+  // and the config-dir vars are ignored), but the system-settings layer
+  // (IFLOW_CLI_SYSTEM_SETTINGS_PATH, normally /etc/iflow-cli/settings.json) outranks that file —
+  // so the gateway config rides there and the user's own settings.json is never modified.
+  "iflow": "env-restart",
+  // kimi: ~/.kimi-code/config.toml ([providers.<n>] type/api_key/base_url + [models."ref"])
+  // with KIMI_CODE_HOME relocation → an isolated home carries the gateway provider.
+  "kimi": "env-restart",
+  // goose: GOOSE_PROVIDER/GOOSE_MODEL + OPENAI_HOST/ANTHROPIC_HOST (host without /v1).
+  "goose": "env-restart",
+  // hermes: ~/.hermes/config.yaml has one `model` entry (provider: custom + base_url +
+  // api_key_env + default) and honours HERMES_HOME → an isolated home carries the gateway.
+  "hermes": "env-restart",
+  // openclaw: config shape matches ours (models.providers.<n>.{baseUrl,api,models} +
+  // agents.defaults.model) and OPENCLAW_CONFIG_PATH accepts a generated file, but its ACP
+  // mode bridges through the OpenClaw WebSocket Gateway (127.0.0.1:18789) — without that
+  // daemon every session dies with ECONNREFUSED. Enable once the daemon is a documented
+  // prerequisite for this backend.
+  // "openclaw": "env-restart",
+  // gemini-cli lineage (same settings schema as qoderclicn): OPENAI_BASE_URL/API_KEY select
+  // the openai provider; probing end to end before keeping it wired.
+  "qwen": "env-restart",
+  // dsh: config shape is OURS (llm-pi-ai.providers.<n>.{api,baseURL,apiKeyEnv,models} +
+  // agent-default-model) and it honours DSH_HOME, but it *imports* settings.yaml once and
+  // renames it to settings.yaml.imported, and the `--profile acp` route still resolves
+  // `deepseek-official` (its own provider route) → not wired yet. Next step: inspect how the
+  // ACP profile picks its provider route (profiles/acp storage) and write it there.
+  "deepseek": "env-restart",
+  // Measured NOT wireable through env (2026-11-29) — kept out so the picker never offers
+  // an unusable model:
+  //   droid    — requires Factory auth (FACTORY_API_KEY); ANTHROPIC_BASE_URL alone is not enough
+  //   goose    — env-only start fails ("Internal error"); it needs config.yaml providers
+  //   kimi     — exposes ANTHROPIC_BASE_URL/KIMI_BASE_URL for its own cloud; no gateway request
+  //   iflow    — ignores OPENAI_* env: its own cloud answers 400 "The supported API model ..."
+  //   devin    — hosted agent: answered through its own backend, never touched the gateway
+  //   auggie   — exposes PROVIDER_BASE_URL but the shape is undocumented; unverified
+  //   gemini / qwen / iflow / cline / copilot / cursor / codebuddy / antigravity / grok /
+  //   deepseek / hermes / junie / kiro / mistral / openclaw / qoder — no base-URL override
+  //   at all (each needs its own provider config format, or is a hosted service).
+  // NOT wired: the "pi" ACP member runs the pi-acp adapter, which shares pi's own config
+  // (models.json + auth) — it does not need the gateway at all.
+};
+
+/** Per-backend extra CLI args required in gateway mode (measured). */
+const GATEWAY_EXTRA_ARGS: Record<string, string[]> = {
+  // gemini-cli lineage: the provider is selected by a flag, env alone leaves
+  // "No auth type is selected" in non-interactive/ACP mode.
+  qwen: ["--auth-type", "openai"],
+};
+
+/** Unwired backends get NO pi-model entries: offering a model the CLI cannot consume is
+ *  worse than not offering it (the user would pick it and get an error). Add a backend
+ *  here only after measuring that the injected env actually drives it. */
+function gatewayPostureFor(agentName: string): "rpc" | "env-restart" | "none" {
+  return GATEWAY_POSTURE[agentName] ?? "none";
+}
+
 const ACP_CAPABILITIES: SessionCapabilitiesLike = {
   steer: false,
   followUp: true, // D3：本地 followUp 队列（backend-queue 共享层，settle 后自动续轮，可撤回）
@@ -445,6 +559,8 @@ export class AcpHandle {
   id = "";
 
   readonly agentName: string;
+  /** Extra env merged into the spawn (Model Gateway injection point; empty by default). */
+  launchEnv: Record<string, string> = {};
   readonly agentKey: string;
   readonly cwd: string;
   /** 本进程内累积的对话（prompt 记 user；settled 时把流式缓冲落为 assistant） */
@@ -585,6 +701,8 @@ export class AcpHandle {
       env: {
         ...agentSpawnEnv({ cli: governanceCliFor(this.agentName), governance: governanceEnv, extId: "aiti-acp-agent", envList: spawnEnvList("aiti-acp-agent") }),
         ...(ACP_SPAWN_ENV[this.agentName] ?? {}),
+        // Model Gateway: per-session injection wins over the static backend table.
+        ...this.launchEnv,
       },
       memberEnv: ov?.env,
       bridge: ov?.bridge,
@@ -1824,7 +1942,7 @@ function scanAcpBackends(
       // Same-agent precedence (cursor: ACP beats the legacy print backend) + picker position.
       ...(agent.priority !== undefined ? { priority: agent.priority } : {}),
       ...(agent.order !== undefined ? { order: agent.order } : {}),
-      maxCapabilities: ACP_CAPABILITIES,
+      maxCapabilities: { ...ACP_CAPABILITIES, gateway: gatewayPostureFor(agent.name) },
       // Availability snapshot: false = CLI missing → dropdown entry greyed out;
       // refreshed on rescan. installHint comes from the agent catalog.
       ...(resolved ? {} : { available: false as const, ...(agent.installHint ? { installHint: agent.installHint } : {}) }),
@@ -1854,6 +1972,42 @@ function scanAcpBackends(
         const restored = options.sessionId ? await restoreCwdFn?.(agent.agentKey ?? agent.name, options.sessionId) : undefined;
         const cwd = restored ?? options.cwd ?? process.cwd();
         const handle = new AcpHandle(agent.name, resolved.bin, resolved.args, agent.agentKey ?? agent.name, cwd);
+        // Model Gateway: a "gateway:<provider>/<model>" selection injects the gateway env at
+        // spawn (env is process-scoped → this is the "env-restart" posture). Token failure
+        // (gateway not installed / not running) degrades to native behavior.
+        let seedModel = options.model;
+        if (isGatewayModel(options.model?.id)) {
+          // The ACP session must receive the CLEAN ref: CLIs validate model names and a
+          // "gateway:" prefix fails their check (verified with claude-code-acp).
+          const ref = gatewayModelRef(String(options.model?.id));
+          const slash = ref.indexOf("/");
+          seedModel = { provider: slash > 0 ? ref.slice(0, slash) : "gateway", id: slash > 0 ? ref.slice(slash + 1) : ref };
+          const gwEnv = await gatewaySpawnEnv(agent.name, agent.agentKey ?? agent.name, gatewayModelRef(String(options.model?.id)));
+          if (gwEnv) {
+            Object.assign(handle.launchEnv, gwEnv);
+            // Anthropic-family CLIs take the model from env; OpenAI-family ones from the
+            // ACP session model (applied below via applyAcpSeedModel).
+            // Some backends need a CLI flag (not just env) to select the OpenAI provider.
+            const extraArgs = GATEWAY_EXTRA_ARGS[agent.name];
+            if (extraArgs?.length) {
+              (handle as any).launchOverride = {
+                ...((handle as any).launchOverride ?? {}),
+                argsPrefix: [...extraArgs, ...(((handle as any).launchOverride?.argsPrefix) ?? [])],
+              };
+              // These CLIs validate the model name against their own catalog
+              // ("Model 'glm-5.3' not found for authType 'openai'"), so do not seed one:
+              // the CLI keeps its default and the gateway's fallbackModel routes it.
+              seedModel = undefined;
+            }
+            if (GATEWAY_NO_SEED.has(agent.name)) seedModel = undefined; // settings.yaml carries the model
+            handle.launchEnv.ANTHROPIC_MODEL = ref;
+            handle.launchEnv.ANTHROPIC_DEFAULT_SONNET_MODEL = ref;
+            handle.launchEnv.ANTHROPIC_DEFAULT_OPUS_MODEL = ref;
+            handle.launchEnv.ANTHROPIC_DEFAULT_HAIKU_MODEL = ref;
+          } else {
+            console.warn(`[aiti-acp-agent] gateway model selected for ${agent.name} but the gateway token is unavailable — running native`);
+          }
+        }
         // Resume: key the wrapper registry by the native session id from the
         // start, so a detached switch is discoverable by describe(sid).
         if (options.sessionId) handle.nativeKey = options.sessionId;
@@ -1871,7 +2025,7 @@ function scanAcpBackends(
         await handle.start(cwd);
         if (options.sessionId) await handle.loadSession(options.sessionId, cwd);
         else await handle.newSession(cwd);
-        await applyAcpSeedModel(handle, options.model, { sessionId: options.sessionId });
+        await applyAcpSeedModel(handle, seedModel, { sessionId: options.sessionId });
         return registerAcpHandle(handle as unknown as AcpHandle);
       },
     });
@@ -1915,7 +2069,7 @@ function scanAcpBackends(
         await handle.start(cwd);
         if (options.sessionId) await handle.loadSession(options.sessionId, cwd);
         else await handle.newSession(cwd);
-        await applyAcpSeedModel(handle, options.model, { sessionId: options.sessionId });
+        await applyAcpSeedModel(handle, seedModel, { sessionId: options.sessionId });
         return handle;
       },
     });
@@ -2076,6 +2230,429 @@ const CATALOG_LAZY_WAIT_MS = 15_000;
  * 缺失/过期：in-flight 探测则限时 await；否则返回现有并触发后台刷新（不阻塞新建页）。
  * 始终不回退 pi 本地目录（provider 错配；空 = 前端「跟随 agent 默认」）。
  */
+/**
+ * Model Gateway helpers (docs/aiti-model-gateway-newsession-integration-plan.md).
+ *
+ * Base URL: derived from this host's own API path (the extension is served under
+ * <basePath>/api/extensions/<id>; the gateway sits at .../aiti-model-gateway). Extensions
+ * cannot read apiUrl() server-side, so this reconstructs it from the runtime port/basePath
+ * env — the same values the deploy scripts use.
+ */
+function gatewayBaseUrl(): string {
+  const port = process.env.PORT || "3000";
+  const basePath = (process.env.PI_WEB_BASE_PATH || "").replace(/\/+$/, "");
+  return `http://127.0.0.1:${port}${basePath}/api/extensions/aiti-model-gateway`;
+}
+
+let gatewayModelsCache: { at: number; models: unknown } | null = null;
+
+/** pi models.json (host-side read through the shared model catalog; cached 30s). */
+async function readPiModelsForGateway(): Promise<unknown> {
+  if (gatewayModelsCache && Date.now() - gatewayModelsCache.at < 30_000) return gatewayModelsCache.models;
+  try {
+    const rt = globalThis as unknown as { __piModelRuntime?: { getAll?: () => unknown[] } };
+    const all = rt.__piModelRuntime?.getAll?.();
+    if (Array.isArray(all) && all.length) {
+      const models = all.map((m: any) => ({ provider: m.provider, id: m.id, name: m.name, ...(m.type ? { type: m.type } : {}) }));
+      gatewayModelsCache = { at: Date.now(), models };
+      return models;
+    }
+  } catch { /* fall through to file read */ }
+  try {
+    const agentDir = process.env.PI_CODING_AGENT_DIR || `${process.env.HOME || ""}/.pi/agent`;
+    const path = join(agentDir, "models.json");
+    if (!existsSync(path)) return [];
+    const models = JSON.parse(readFileSync(path, "utf8"));
+    gatewayModelsCache = { at: Date.now(), models };
+    return models;
+  } catch {
+    return [];
+  }
+}
+
+/** Gateway env for one ACP backend, or null (native behavior) when the token is unavailable.
+ *  `modelRef` (when known) lets the env carry the model's window / output cap so the CLI
+ *  never falls back to the 200k/8k assumption for an unknown model.
+ *
+ *  Per-backend extras (measured): codex needs an isolated CODEX_HOME config.toml,
+ *  opencode takes an inline provider config via OPENCODE_CONFIG_CONTENT, pi/omp read
+ *  PI_MODELS_JSON. Everything else falls back to the generic OpenAI + Anthropic groups. */
+async function gatewaySpawnEnv(agentName: string, agentKey: string, modelRef?: string): Promise<Record<string, string> | null> {
+  const token = await ensureGatewayToken({
+    baseUrl: gatewayBaseUrl(),
+    cacheDir: catalogCacheDir || process.env.TMPDIR || "/tmp",
+    name: `acp-${agentKey}`,
+    subject: "agent",
+  }).catch(() => null);
+  if (!token) return null;
+  // "both" families: each CLI picks the keys it understands; unknown keys are inert.
+  const models = await readPiModelsForGateway();
+  const ref = String(modelRef || "");
+  const meta = ref ? gatewayModelMeta(models, ref) : null;
+  const env = gatewayEnvFor({ baseUrl: gatewayBaseUrl(), token, family: "both", ...(modelRef ? { modelRef } : {}), meta });
+
+  // ── per-backend adapters ──
+  if (agentName === "opencode" && ref) {
+    // opencode reads its provider table at process start; an inline config is the only
+    // file-free way to point it at the gateway.
+    const provider = "pi-gateway";
+    const modelId = ref.slice(ref.indexOf("/") + 1);
+    env.OPENCODE_CONFIG_CONTENT = JSON.stringify({
+      $schema: "https://opencode.ai/config.json",
+      model: `${provider}/${modelId}`,
+      provider: {
+        [provider]: {
+          npm: "@ai-sdk/openai-compatible",
+          name: "Model Gateway (pi)",
+          options: { baseURL: `${gatewayBaseUrl()}/v1`, apiKey: token },
+          models: { [modelId]: { name: meta?.contextWindow ? `${modelId} (${Math.round(meta.contextWindow / 1000)}k)` : modelId } },
+        },
+      },
+    });
+  }
+  if (agentName === "deepseek" && ref) {
+    // dsh: the ACP app pins its provider/model in the `acp` loader entry (base bundle:
+    // deepseek-official), and llm-pi-ai supplies OpenAI-compatible providers. Both live in
+    // loader patch layers, so the DSH home gets a home-level cordis.patch.yml that adds a
+    // `gateway` provider and repoints `acp` + `agent-default-model` at it. The token rides
+    // in an env var named by apiKeyEnv, so no secret lands in the file.
+    const dir = join(catalogCacheDir || process.env.TMPDIR || "/tmp", "gateway-home-dsh");
+    try {
+      await mkdir(dir, { recursive: true });
+      const provName = "gateway";
+      const piModels = piChatModelsFrom(models).map((m) => ({
+        id: `${m.provider}/${m.id}`,
+        name: m.name || `${m.provider}/${m.id}`,
+        ...(Number.isFinite(m.extra?.contextWindow) ? { contextWindow: m.extra.contextWindow } : {}),
+      }));
+      const lines = [
+        "# Generated overlay for gateway sessions (the user's own profile is untouched).",
+        "- id: llm-pi-ai",
+        '  name: "@deepseek-ai/dsh-llm-pi-ai"',
+        "  config:",
+        "    providers:",
+        `      ${provName}:`,
+        "        displayName: pi Gateway",
+        "        apiKeyEnv: AITI_GATEWAY_TOKEN",
+        "        api: openai-completions",
+        `        baseURL: ${JSON.stringify(`${gatewayBaseUrl()}/v1`)}`,
+        "        models:",
+        ...piModels.flatMap((m) => [
+          `          - id: ${JSON.stringify(m.id)}`,
+          `            name: ${JSON.stringify(m.name)}`,
+          ...(m.contextWindow ? [`            contextWindow: ${m.contextWindow}`] : []),
+        ]),
+        // the ACP app pins its own provider/model; this is the entry that decides the turn
+        "- id: acp",
+        "  config:",
+        `    provider: ${provName}`,
+        `    model: ${JSON.stringify(ref)}`,
+        "- id: agent-default-model",
+        "  config:",
+        `    provider: ${provName}`,
+        `    model: ${JSON.stringify(ref)}`,
+        "",
+      ];
+      await writeFile(join(dir, "cordis.patch.yml"), lines.join("\n"), "utf8");
+      env.DSH_HOME = dir;
+      env.AITI_GATEWAY_TOKEN = env.OPENAI_API_KEY || "";
+    } catch (e) {
+      console.warn("[aiti-acp-agent] gateway DSH home write failed:", e instanceof Error ? e.message : e);
+    }
+  }
+  if (agentName === "openclaw" && ref) {
+    // Clone the user's config and add a gateway provider + default model; OPENCLAW_CONFIG_PATH
+    // points the spawned CLI at the generated file (user config untouched).
+    const dir = join(catalogCacheDir || process.env.TMPDIR || "/tmp", "gateway-config-openclaw");
+    try {
+      await mkdir(dir, { recursive: true });
+      const srcPath = process.env.OPENCLAW_CONFIG_PATH || join(process.env.HOME || "", ".openclaw", "openclaw.json");
+      let cfg: any = {};
+      try { cfg = JSON.parse(await readFile(srcPath, "utf8")); } catch { cfg = {}; }
+      if (!cfg || typeof cfg !== "object") cfg = {};
+      // provider ids are "provider/model" here, so register one provider per pi provider
+      const byProvider: Record<string, any> = {};
+      for (const m of piChatModelsFrom(models)) {
+        const bucket = (byProvider[m.provider] ??= { baseUrl: `${gatewayBaseUrl()}/v1`, api: "openai-completions", models: [] });
+        bucket.models.push({
+          id: m.id,
+          name: m.name || m.id,
+          ...(Number.isFinite(m.extra?.contextWindow) ? { contextWindow: m.extra.contextWindow } : {}),
+          ...(Number.isFinite(m.extra?.maxTokens) ? { maxTokens: m.extra.maxTokens } : {}),
+          ...(m.extra?.reasoning ? { reasoning: true } : {}),
+          ...(Array.isArray(m.extra?.input) ? { input: m.extra.input } : {}),
+        });
+      }
+      cfg.models = { ...(cfg.models && typeof cfg.models === "object" ? cfg.models : {}), mode: "merge", providers: { ...(cfg.models?.providers ?? {}), ...byProvider } };
+      cfg.agents = { ...(cfg.agents && typeof cfg.agents === "object" ? cfg.agents : {}) };
+      cfg.agents.defaults = { ...(cfg.agents.defaults ?? {}) };
+      cfg.agents.defaults.model = { ...(cfg.agents.defaults.model ?? {}), primary: ref };
+      cfg.agents.defaults.models = { ...(cfg.agents.defaults.models ?? {}) };
+      await writeFile(join(dir, "openclaw.json"), JSON.stringify(cfg, null, 2), "utf8");
+      env.OPENCLAW_CONFIG_PATH = join(dir, "openclaw.json");
+    } catch (e) {
+      console.warn("[aiti-acp-agent] gateway openclaw config write failed:", e instanceof Error ? e.message : e);
+    }
+  }
+  if (agentName === "hermes" && ref) {
+    // hermes: config.yaml carries a single `model` entry; clone it into an isolated HERMES_HOME
+    // with provider=custom pointing at the gateway. The key rides in an env var named by
+    // api_key_env, so the file itself carries no secret.
+    const dir = join(catalogCacheDir || process.env.TMPDIR || "/tmp", "gateway-home-hermes");
+    try {
+      await mkdir(dir, { recursive: true });
+      const srcHome = process.env.HERMES_HOME || join(process.env.HOME || "", ".hermes");
+      let cfg = "";
+      try { cfg = await readFile(join(srcHome, "config.yaml"), "utf8"); } catch { cfg = ""; }
+      const lines = cfg
+        .split("\n")
+        .filter((line) => !/^\s{2}(provider|base_url|default|api_key_env|model)\s*:/.test(line) && !/^model\s*:/.test(line));
+      const modelBlock = [
+        "model:",
+        "  provider: custom",
+        `  base_url: ${JSON.stringify(`${gatewayBaseUrl()}/v1`)}`,
+        `  default: ${JSON.stringify(ref)}`,
+        "  api_key_env: AITI_GATEWAY_TOKEN",
+      ];
+      await writeFile(join(dir, "config.yaml"), [...modelBlock, ...lines].join("\n").replace(/\n{3,}/g, "\n\n"), "utf8");
+      env.HERMES_HOME = dir;
+      env.AITI_GATEWAY_TOKEN = token;
+    } catch (e) {
+      console.warn("[aiti-acp-agent] gateway hermes config write failed:", e instanceof Error ? e.message : e);
+    }
+  }
+  if (agentName === "goose" && ref) {
+    // goose reads its provider/model from GOOSE_* and the endpoint from OPENAI_HOST /
+    // ANTHROPIC_HOST — both take the HOST ONLY (goose appends /v1/chat/completions).
+    env.GOOSE_PROVIDER = "openai";
+    env.GOOSE_MODEL = ref;
+    env.OPENAI_HOST = gatewayBaseUrl();
+    env.OPENAI_API_KEY = env.OPENAI_API_KEY || "";
+  }
+  if (agentName === "kimi" && ref) {
+    // kimi-code reads ~/.kimi-code/config.toml: [providers.<n>] (type/api_key/base_url) plus
+    // [models."<ref>"] entries and default_model. KIMI_CODE_HOME relocates the whole config,
+    // so the generated file leaves the user's own config untouched.
+    const dir = join(catalogCacheDir || process.env.TMPDIR || "/tmp", "gateway-home-kimi");
+    try {
+      await mkdir(dir, { recursive: true });
+      const srcHome = process.env.KIMI_CODE_HOME || join(process.env.HOME || "", ".kimi-code");
+      let base = "";
+      try { base = await readFile(join(srcHome, "config.toml"), "utf8"); } catch { base = ""; }
+      // drop the user's default_model line (ours wins) and keep everything else
+      const kept = base.split("\n").filter((line) => !/^\s*default_model\s*=/.test(line)).join("\n").trimEnd();
+      const piModels = piChatModelsFrom(models);
+      const out: string[] = [
+        `default_model = ${JSON.stringify(ref)}`,
+        "",
+        "[providers.gateway]",
+        'type = "openai"',
+        `api_key = ${JSON.stringify(env.OPENAI_API_KEY || "")}`,
+        `base_url = ${JSON.stringify(`${gatewayBaseUrl()}/v1`)}`,
+        "",
+      ];
+      for (const m of piModels) {
+        out.push(`[models.${JSON.stringify(`${m.provider}/${m.id}`)}]`);
+        out.push('provider = "gateway"');
+        out.push(`model = ${JSON.stringify(`${m.provider}/${m.id}`)}`);
+        if (Number.isFinite(m.extra?.contextWindow)) out.push(`max_context_size = ${m.extra.contextWindow}`);
+        out.push("");
+      }
+      await writeFile(join(dir, "config.toml"), out.join("\n") + (kept ? "\n" + kept + "\n" : ""), "utf8");
+      env.KIMI_CODE_HOME = dir;
+    } catch (e) {
+      console.warn("[aiti-acp-agent] gateway kimi config write failed:", e instanceof Error ? e.message : e);
+    }
+  }
+  if (agentName === "cline" && ref) {
+    // cline keeps its provider choice in <data dir>/settings/providers.json and selects the
+    // ACP provider/model from CLINE_PROVIDER / CLINE_MODEL; the ACP gate also demands either a
+    // restored auth or CLINE_API_KEY. Writing that file plus those env vars gives a gateway
+    // session without ever touching the user's own ~/.cline.
+    const dir = join(catalogCacheDir || process.env.TMPDIR || "/tmp", "gateway-home-cline");
+    try {
+      await mkdir(join(dir, "settings"), { recursive: true });
+      const token = env.OPENAI_API_KEY || "";
+      await writeFile(join(dir, "settings", "providers.json"), JSON.stringify({
+        version: 1,
+        lastUsedProvider: "openai-compatible",
+        modes: {},
+        providers: {
+          "openai-compatible": {
+            settings: {
+              provider: "openai-compatible",
+              apiKey: token,
+              model: ref,
+              baseUrl: `${gatewayBaseUrl()}/v1`,
+            },
+            updatedAt: new Date().toISOString(),
+            tokenSource: "manual",
+          },
+        },
+      }, null, 2), "utf8");
+      env.CLINE_DATA_DIR = dir;
+      env.CLINE_PROVIDER_SETTINGS_PATH = join(dir, "settings", "providers.json");
+      env.CLINE_API_KEY = token;
+      env.CLINE_PROVIDER = "openai-compatible";
+      env.CLINE_MODEL = ref;
+    } catch (e) {
+      console.warn("[aiti-acp-agent] gateway cline config write failed:", e instanceof Error ? e.message : e);
+    }
+  }
+  if (agentName === "codebuddy" && ref) {
+    // codebuddy picks its model from <config dir>/settings.json and its model endpoint from
+    // CODEBUDDY_BASE_URL (an explicit override: the CLI then skips its own gateway failover and
+    // gzip paths), with CODEBUDDY_API_KEY supplying the bearer. CODEBUDDY_CONFIG_DIR relocates
+    // the whole config, so the user's ~/.codebuddy stays untouched.
+    const dir = join(catalogCacheDir || process.env.TMPDIR || "/tmp", "gateway-home-codebuddy");
+    try {
+      await mkdir(dir, { recursive: true });
+      const file = join(dir, "settings.json");
+      let cfg: Record<string, unknown> = {};
+      try { cfg = JSON.parse(await readFile(file, "utf8")) as Record<string, unknown>; } catch { cfg = {}; }
+      cfg.model = ref;
+      await writeFile(file, JSON.stringify(cfg, null, 2), "utf8");
+      env.CODEBUDDY_CONFIG_DIR = dir;
+      env.CODEBUDDY_BASE_URL = `${gatewayBaseUrl()}/v1`;
+      env.CODEBUDDY_API_KEY = env.OPENAI_API_KEY || "";
+    } catch (e) {
+      console.warn("[aiti-acp-agent] gateway codebuddy config write failed:", e instanceof Error ? e.message : e);
+    }
+  }
+  if (agentName === "gemini" && ref) {
+    // gemini-cli: GOOGLE_GEMINI_BASE_URL switches the client to "gateway" authType while
+    // GEMINI_API_KEY (our token) rides in the x-goog-api-key header. Its own startup validator
+    // only accepts oauth-personal|gemini-api-key|vertex-ai|compute-default-credentials, so an
+    // isolated GEMINI_CLI_HOME carries settings.json with selectedType "gemini-api-key".
+    const dir = join(catalogCacheDir || process.env.TMPDIR || "/tmp", "gateway-home-gemini");
+    try {
+      await mkdir(join(dir, ".gemini"), { recursive: true });
+      await writeFile(join(dir, ".gemini", "settings.json"), JSON.stringify({
+        security: { auth: { selectedType: "gemini-api-key" } },
+        model: { name: ref },
+      }, null, 2), "utf8");
+      env.GEMINI_CLI_HOME = dir;
+      env.GOOGLE_GEMINI_BASE_URL = gatewayBaseUrl();
+      env.GEMINI_API_KEY = env.OPENAI_API_KEY || "";
+      // Headless sessions have no interactive trust prompt.
+      env.GEMINI_CLI_TRUST_WORKSPACE = "true";
+    } catch (e) {
+      console.warn("[aiti-acp-agent] gateway gemini config write failed:", e instanceof Error ? e.message : e);
+    }
+  }
+  if (agentName === "iflow" && ref) {
+    // iflow reads its provider settings from the REAL ~/.iflow/settings.json (IFLOW_HOME is
+    // ignored in --experimental-acp, strace-verified) — but the system-settings layer
+    // (IFLOW_CLI_SYSTEM_SETTINGS_PATH, normally /etc/iflow-cli/settings.json) takes precedence
+    // over the user file, so the gateway config rides there and the user's own file stays intact.
+    const dir = join(catalogCacheDir || process.env.TMPDIR || "/tmp", "gateway-home-iflow");
+    try {
+      await mkdir(dir, { recursive: true });
+      const file = join(dir, "system-settings.json");
+      await writeFile(file, JSON.stringify({
+        selectedAuthType: "openai-compatible",
+        apiKey: env.OPENAI_API_KEY || "",
+        baseUrl: `${gatewayBaseUrl()}/v1`,
+        modelName: ref,
+      }, null, 2), "utf8");
+      env.IFLOW_CLI_SYSTEM_SETTINGS_PATH = file;
+    } catch (e) {
+      console.warn("[aiti-acp-agent] gateway iflow config write failed:", e instanceof Error ? e.message : e);
+    }
+  }
+  if (agentName === "codex" && ref) {
+    // codex reads its provider table from config.toml: an isolated CODEX_HOME is the only
+    // way to point it at the gateway without touching the user's own config.
+    const modelId = ref.slice(ref.indexOf("/") + 1);
+    const dir = join(catalogCacheDir || process.env.TMPDIR || "/tmp", "gateway-home-codex");
+    try {
+      await mkdir(dir, { recursive: true });
+      const lines = [
+        `model = ${JSON.stringify(modelId)}`,
+        `model_provider = "pi-gateway"`,
+        ...(meta?.contextWindow ? [`model_context_window = ${meta.contextWindow}`] : []),
+        ...(meta?.contextWindow ? [`model_auto_compact_token_limit = ${Math.floor(meta.contextWindow * 0.9)}`] : []),
+        ...(meta?.maxTokens ? [`model_max_output_tokens = ${meta.maxTokens}`] : []),
+        "",
+        "[model_providers.pi-gateway]",
+        'name = "Model Gateway (pi)"',
+        `base_url = ${JSON.stringify(`${gatewayBaseUrl()}/v1`)}`,
+        'env_key = "OPENAI_API_KEY"',
+        'wire_api = "responses"',
+        "requires_openai_auth = false",
+        "",
+      ];
+      await writeFile(join(dir, "config.toml"), lines.join("\n"), "utf8");
+      await writeFile(join(dir, "auth.json"), JSON.stringify({ OPENAI_API_KEY: token }, null, 2), "utf8");
+      env.CODEX_HOME = dir;
+    } catch (e) {
+      console.warn("[aiti-acp-agent] gateway CODEX_HOME write failed:", e instanceof Error ? e.message : e);
+    }
+  }
+  if ((agentName === "pi" || agentName === "omp") && ref) {
+    // pi-family forks read their catalog from models.json; redirect it at the gateway.
+    const flat: Array<{ provider: string; id: string; extra: Record<string, unknown> }> = [];
+    const src = models as any;
+    const push = (prov: string, m: any) => {
+      if (!m?.id) return;
+      const extra: Record<string, unknown> = { ...(m.name ? { name: String(m.name) } : {}) };
+      for (const k of ["contextWindow", "maxTokens", "reasoning", "input", "cost", "compat", "samplingParams"]) {
+        if (m?.[k] !== undefined) extra[k] = m[k];
+      }
+      flat.push({ provider: prov, id: String(m.id), extra });
+    };
+    if (Array.isArray(src)) { for (const m of src) if (m?.provider) push(String(m.provider), m); }
+    else if (src?.providers) {
+      for (const [prov, cfg] of Object.entries(src.providers as Record<string, any>)) {
+        for (const m of ((cfg as any)?.models ?? [])) push(prov, m);
+      }
+    }
+    const byProvider: Record<string, any> = {};
+    for (const m of flat) {
+      const bucket = (byProvider[m.provider] ??= { baseUrl: `${gatewayBaseUrl()}/v1`, api: "openai-completions", apiKey: token, models: [] });
+      bucket.models.push({ id: m.id, ...m.extra });
+    }
+    try {
+      const dir = join(catalogCacheDir || process.env.TMPDIR || "/tmp", "gateway-models");
+      await mkdir(dir, { recursive: true });
+      const file = join(dir, `models-${agentName}.json`);
+      await writeFile(file, JSON.stringify({ providers: byProvider }, null, 2), "utf8");
+      env.PI_MODELS_JSON = file;
+    } catch (e) {
+      console.warn(`[aiti-acp-agent] gateway models.json write failed (${agentName}):`, e instanceof Error ? e.message : e);
+    }
+  }
+  // Claude-family CLIs read ~/.claude/settings.json whose env block beats process env —
+  // isolate them into a generated config dir so the gateway stays authoritative.
+  const cfgDir = prepareClaudeGatewayConfigDir(
+    (catalogCacheDir || process.env.TMPDIR || "/tmp") + "/gw-" + agentName,
+    env,
+  );
+  if (cfgDir) env.CLAUDE_CONFIG_DIR = cfgDir;
+  // Generated provider files carry the gateway token (some formats only accept an inline key),
+  // so tighten them: dirs 0700, files 0600. Best effort — a failure here must not break a turn.
+  try {
+    const generatedRoot = catalogCacheDir || process.env.TMPDIR || "/tmp";
+    const homes = (await readdirAsync(generatedRoot, { withFileTypes: true }))
+      .filter((entry) => entry.isDirectory() && /^gateway-(home|config|models)/.test(entry.name));
+    // Sequential on purpose: these trees hold a handful of files and this runs once per spawn.
+    for (const entry of homes) {
+      const root = join(generatedRoot, entry.name);
+      await chmodAsync(root, 0o700).catch(() => { /* best effort */ });
+      const nested = await readdirAsync(root, { withFileTypes: true, recursive: true }).catch(() => []);
+      for (const sub of nested) {
+        // Some generated homes (zcode) symlink the user's real config in: chmod follows
+        // symlinks, so touching those would silently re-mode the user's own files.
+        if (sub.isSymbolicLink()) continue;
+        const full = join(sub.parentPath ?? root, sub.name);
+        if (!full.startsWith(root)) continue;
+        await chmodAsync(full, sub.isDirectory() ? 0o700 : 0o600).catch(() => { /* skip */ });
+      }
+    }
+  } catch { /* no generated dirs, or unsupported filesystem */ }
+  return env;
+}
+
 async function catalogListModels(agentName: string, agentKey?: string): Promise<Array<{ id: string; provider: string; label?: string }>> {
   const store = catalogStore;
   if (!store) return [];
@@ -2096,6 +2673,11 @@ async function catalogListModels(agentName: string, agentKey?: string): Promise<
   }
   const cur = store.get(agentName);
   const list = (cur?.models ?? []).map((m) => ({ id: m.id, provider: agentName, ...(m.label ? { label: m.label } : {}) }));
+  // pi model group (gateway): only for backends whose injected env is measured to drive
+  // the CLI (posture !== "none"); offering an unusable model would just fail on selection.
+  if (gatewayPostureFor(agentName) !== "none") {
+    for (const entry of gatewayModelEntries(await readPiModelsForGateway())) list.push(entry);
+  }
   // 上次使用的模型置顶（新建页默认项 = list[0]，默认即该 agent 上次使用；KV 缺/未命中不合成）
   const lastUsed = agentKey ? await readAgentLastUsedModel(`acp-${agentKey}`) : null;
   return withLastUsedFirst(list, lastUsed?.id);
@@ -2121,8 +2703,11 @@ async function catalogRefreshModels(agentName: string, agentKey?: string): Promi
  * backends in turn (unauthenticated CLIs always fail and there was no negative cache → rerun every
  * startup; the qoder probe even pulled Electron) — tens of seconds of pure waste.
  */
+let catalogCacheDir = "";
+
 function initModelCatalog(ctx: { configDir: string; cacheDir?: string }): void {
   const cacheDir = ctx.cacheDir || join(dirname(ctx.configDir), "cache");
+  catalogCacheDir = cacheDir;
   catalogProbeCwd = join(cacheDir, "acp-probe");
   catalogStore = new ModelCatalogStore(cacheDir);
   catalogRefresher = createCatalogRefresher(catalogStore, () => {
@@ -2372,7 +2957,7 @@ export default {
               type: body.name,
               label: `ACP: ${body.name}`,
               agentKey: body.agentKey,
-              maxCapabilities: ACP_CAPABILITIES,
+              maxCapabilities: { ...ACP_CAPABILITIES, gateway: gatewayPostureFor(agent.name) },
               listModels: () => catalogListModels(body.name, body.agentKey ?? body.name),
               refreshModels: () => catalogRefreshModels(body.name, body.agentKey ?? body.name),
               detachable: true, // same adopt path as the builtin providers

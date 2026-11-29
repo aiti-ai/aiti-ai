@@ -850,6 +850,8 @@ export const enLocale: LocalePlugin = {
     "chat.rescanNowAvailable": "rescan: {names} now available",
     "chat.rescanNowAvailableMissing": "rescan: {names} now available — {count} still not installed",
     "chat.rescanMissing": "rescan: {count} not installed — {details}",
+    "chat.gatewayRestartBadge": "gateway · restart to apply",
+    "chat.gatewayRestartHint": "This backend reads the gateway config at process start. Restart the session for a model switch to take effect.",
     "chat.rescanAllReady": "rescan: all backends ready",
     "chat.rescanFailed": "rescan failed",
     "chat.loadingSession": "Loading session...",
