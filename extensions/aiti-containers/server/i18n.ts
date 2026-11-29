@@ -21,7 +21,7 @@ export const I18N: Record<string, Record<string, string>> = {
     "ac.btn.live": "实时",
     "ac.btn.liveOn": "实时 ✓",
     "ac.btn.pruneSystem": "系统清理",
-    "ac.btn.pruneSystemTitle": "system prune（危险）",
+    "ac.btn.pruneSystemTitle": "docker system prune：清理所有已停止容器、未用网络、悬空镜像与构建缓存（不删卷、不动运行中的容器）",
     "ac.btn.close": "关闭",
     "ac.btn.back": "← 返回",
     "ac.tab.containers": "容器",
@@ -60,6 +60,7 @@ export const I18N: Record<string, Record<string, string>> = {
     "ac.action.copy": "复制",
     "ac.action.copyId": "复制 ID",
     "ac.action.reclick": "再点确认",
+    "ac.action.more": "操作",
 
     "ac.form.runTitle": "运行镜像（后台）",
     "ac.form.runTerminalTitle": "运行镜像（终端）",
@@ -148,7 +149,7 @@ export const I18N: Record<string, Record<string, string>> = {
     "ac.btn.live": "Live",
     "ac.btn.liveOn": "Live ✓",
     "ac.btn.pruneSystem": "Prune system",
-    "ac.btn.pruneSystemTitle": "system prune (dangerous)",
+    "ac.btn.pruneSystemTitle": "docker system prune: removes all stopped containers, unused networks, dangling images and build cache (volumes kept, running containers untouched)",
     "ac.btn.close": "Close",
     "ac.btn.back": "← Back",
     "ac.tab.containers": "Containers",
@@ -187,6 +188,7 @@ export const I18N: Record<string, Record<string, string>> = {
     "ac.action.copy": "Copy",
     "ac.action.copyId": "Copy ID",
     "ac.action.reclick": "Click again",
+    "ac.action.more": "Actions",
 
     "ac.form.runTitle": "Run image (detached)",
     "ac.form.runTerminalTitle": "Run image (terminal)",
