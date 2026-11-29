@@ -21,6 +21,29 @@
 - `ctx.dataDir` 已移除（访问即抛）——新代码禁用
 - 本扩展白名单（永不为 cache 的配置文件）见 package.json `aitiConfigs.configFiles`
 
+
+## ACP 方法面（2026-11-29 起，cc-connect piweb 全 socket 会话管理）
+
+pi-web 是 IM 侧的唯一真源：cc-connect **不读任何 pi 文件**，全部经 `<dataDir>/acp/<instance>.sock`（或 TCP）走 ACP。
+
+| 方法 | 方向 | 说明 |
+|---|---|---|
+| `initialize` | 标准 | 广告 `sessionCapabilities.list/resume`；`_meta.pi` 带模型目录（`provider/modelId`、显示名、每模型 thinkingLevels）、思考等级并集、默认值 |
+| `session/list` | 标准 | 宿主会话索引按 cwd 过滤 → `{sessionId(=piSessionId), cwd, title, updatedAt, messageCount}` |
+| `session/new` / `session/load` / `session/resume` | 标准 | 读 `_meta.{model,thinkingLevel}`（IM 的 /model、/reasoning 选择）→ 应用；返回 `sessionId = piSessionId` + `configOptions`（`model` / `thought_level`） |
+| `session/set_config_option` | 标准 | `model` / `thought_level` → `wrapper.send({type:"set_model"|"set_thinking_level"})`，**live 生效不重建** |
+| `session/prompt` | 标准 | 文本为 `/compact`、`/compress` → pi 原生 compact；会话忙（本桥 settle 在跑，或 pi-web UI 起的轮次）→ 入 followUp 队列，回 `{stopReason:"end_turn", _meta:{queued:true, queue}}`，**不再抛 -32000** |
+| `_pi/history` | vendor | `{sessionId, limit}` → `{messages:[{role,text,timestamp}]}` |
+| `_pi/meta` | vendor | `{cwd}` → `{models, thinkingLevels, defaults}`（无会话时的模型清单） |
+| `_pi/skills` | vendor | `{sessionId}` → 该会话启用中的 skill 列表（`get_commands` 的 source=skill） |
+| `_pi/memory` | vendor | `{cwd}` → `{global, project}`（AGENTS.md 路径） |
+| `_pi/queue` | vendor | `{sessionId, action: list\|get\|remove\|convert\|steer\|clear}` → 队列视图（per-session 互斥；`steer` = remove(permanent)+`steer`） |
+
+宿主缝（`lib/rpc-manager.ts`，**属 pi-web 本体，改动需重建+重启 pi-web**）：
+`globalThis.__piChannelsSessionIndex = { resolvePath, list, history, models }`，复用 `resolveSessionPath` / `listAllSessions` / `getSessionEntries` / `lib/models-load.ts`。
+
+兼容性：旧扩展 × 新 cc-connect → 无 `session/list`/`_meta.pi`，`/list` 空、`/model` 报不支持；新扩展 × 旧 cc-connect → 无影响。
+
 ## 红线
 - 禁轮询（setInterval 拉取）；需要等待用事件/回调/SSE（桥的 SSE、aiti-event-bus topics）
 - 禁重启生产服务（pi-web 3002 等 restart 须用户明确同意）
