@@ -401,10 +401,14 @@ const GATEWAY_POSTURE: Record<string, "rpc" | "env-restart" | "none"> = {
   "codex": "rpc",
   // reads its provider config (OPENCODE_CONFIG_CONTENT) at process start
   "opencode": "env-restart",
-  // kimi: config.toml shape matches ours ([providers.<n>] type/api_key/base_url +
-  // [models."ref"]) and KIMI_CODE_HOME relocates it, but the generated home did not take
-  // effect in the ACP run (prompt accepted, no gateway request) → adapter kept, not enabled.
-  // "kimi": "env-restart",
+  // iflow: <config dir>/settings.json is a single provider entry (openai-compatible +
+  // baseUrl/modelName) and IFLOW_CONFIG_DIR relocates it — the CLI honours both, but its
+  // ACP mode still talks to its own cloud (400 "The supported API model names are …") →
+  // adapter kept, not enabled until the ACP path is understood.
+  // "iflow": "env-restart",
+  // kimi: ~/.kimi-code/config.toml ([providers.<n>] type/api_key/base_url + [models."ref"])
+  // with KIMI_CODE_HOME relocation → an isolated home carries the gateway provider.
+  "kimi": "env-restart",
   // goose: GOOSE_PROVIDER/GOOSE_MODEL + OPENAI_HOST/ANTHROPIC_HOST (host without /v1).
   "goose": "env-restart",
   // hermes: ~/.hermes/config.yaml has one `model` entry (provider: custom + base_url +
@@ -2412,7 +2416,7 @@ async function gatewaySpawnEnv(agentName: string, agentKey: string, modelRef?: s
       try { base = readFileSync(join(srcHome, "config.toml"), "utf8"); } catch { base = ""; }
       // drop the user's default_model line (ours wins) and keep everything else
       const kept = base.split("\n").filter((line) => !/^\s*default_model\s*=/.test(line)).join("\n").trimEnd();
-      const models = piChatModelsFrom(models);
+      const piModels = piChatModelsFrom(models);
       const out: string[] = [
         `default_model = ${JSON.stringify(ref)}`,
         "",
@@ -2422,7 +2426,7 @@ async function gatewaySpawnEnv(agentName: string, agentKey: string, modelRef?: s
         `base_url = ${JSON.stringify(`${gatewayBaseUrl()}/v1`)}`,
         "",
       ];
-      for (const m of models) {
+      for (const m of piModels) {
         out.push(`[models.${JSON.stringify(`${m.provider}/${m.id}`)}]`);
         out.push('provider = "gateway"');
         out.push(`model = ${JSON.stringify(`${m.provider}/${m.id}`)}`);
@@ -2433,6 +2437,24 @@ async function gatewaySpawnEnv(agentName: string, agentKey: string, modelRef?: s
       env.KIMI_CODE_HOME = dir;
     } catch (e) {
       console.warn("[aiti-acp-agent] gateway kimi config write failed:", e instanceof Error ? e.message : e);
+    }
+  }
+  if (agentName === "iflow" && ref) {
+    // iflow keeps a single provider config in <config dir>/settings.json
+    // (selectedAuthType "openai-compatible" + apiKey/baseUrl/modelName), and
+    // IFLOW_CONFIG_DIR relocates that directory → an isolated copy carries the gateway.
+    const dir = join(catalogCacheDir || process.env.TMPDIR || "/tmp", "gateway-config-iflow");
+    try {
+      mkdirSync(dir, { recursive: true });
+      writeFileSync(join(dir, "settings.json"), JSON.stringify({
+        selectedAuthType: "openai-compatible",
+        apiKey: env.OPENAI_API_KEY || "",
+        baseUrl: `${gatewayBaseUrl()}/v1`,
+        modelName: ref,
+      }, null, 2), "utf8");
+      env.IFLOW_CONFIG_DIR = dir;
+    } catch (e) {
+      console.warn("[aiti-acp-agent] gateway iflow config write failed:", e instanceof Error ? e.message : e);
     }
   }
   if (agentName === "codex" && ref) {
