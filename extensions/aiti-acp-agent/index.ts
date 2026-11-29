@@ -376,14 +376,11 @@ function which(bin: string): string | null {
 const GATEWAY_POSTURE: Record<string, "rpc" | "env-restart" | "none"> = {
   // measured: the CLI carries the model per request, so a switch is a hot switch
   "claude-code": "rpc",
+  "codex": "rpc",
   // reads its provider config (OPENCODE_CONFIG_CONTENT) at process start
   "opencode": "env-restart",
-  // NOT wired: codex (CLI ≥ 0.5x) dropped wire_api="chat" — it only speaks the OpenAI
-  // Responses API, which this gateway does not implement yet (see the plan's P2 item).
-  // The native aiti-codex-agent keeps its CODEX_HOME recipe for when /v1/responses lands.
-  // NOT wired: the "pi" ACP member runs the pi-acp adapter, which ignores PI_MODELS_JSON
-  // (measured: prompt accepted, no gateway request ever issued). The native pi backends
-  // (aiti-pi-agent / aiti-omp-agent) cover that family instead.
+  // NOT wired: the "pi" ACP member runs the pi-acp adapter, which shares pi's own config
+  // (models.json + auth) — it does not need the gateway at all.
 };
 
 /** Unwired backends get NO pi-model entries: offering a model the CLI cannot consume is
@@ -2240,7 +2237,7 @@ async function gatewaySpawnEnv(agentName: string, agentKey: string, modelRef?: s
         'name = "Model Gateway (pi)"',
         `base_url = ${JSON.stringify(`${gatewayBaseUrl()}/v1`)}`,
         'env_key = "OPENAI_API_KEY"',
-        'wire_api = "chat"',
+        'wire_api = "responses"',
         "requires_openai_auth = false",
         "",
       ];
