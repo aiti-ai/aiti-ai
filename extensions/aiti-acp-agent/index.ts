@@ -373,6 +373,28 @@ function which(bin: string): string | null {
  *                   a session restart (the UI shows that hint from this bit).
  *   "none"        — unwired defaults; new backends start here until verified.
  */
+/** Flat chat models (provider/id/name + advanced meta) from the raw pi catalog. */
+function piChatModelsFrom(models: any): Array<{ provider: string; id: string; name?: string; extra: any }> {
+  const out: Array<{ provider: string; id: string; name?: string; extra: any }> = [];
+  const push = (provider: string, m: any) => {
+    if (!m?.id) return;
+    if (m.type && m.type !== "chat") return;
+    const extra: any = {};
+    for (const k of ["contextWindow", "maxTokens", "reasoning", "input", "cost"]) if (m[k] !== undefined) extra[k] = m[k];
+    out.push({ provider, id: String(m.id), ...(m.name ? { name: String(m.name) } : {}), extra });
+  };
+  if (Array.isArray(models)) { for (const m of models) if (m?.provider) push(String(m.provider), m); }
+  else if (models?.providers) {
+    for (const [prov, cfg] of Object.entries(models.providers as any)) {
+      for (const m of (((cfg as any)?.models) ?? [])) push(prov, m);
+    }
+  }
+  return out;
+}
+
+/** Backends whose own settings declare the model (seeding would name a model they do not know). */
+const GATEWAY_NO_SEED = new Set<string>(["qwen", "deepseek"]);
+
 const GATEWAY_POSTURE: Record<string, "rpc" | "env-restart" | "none"> = {
   // measured: the CLI carries the model per request, so a switch is a hot switch
   "claude-code": "rpc",
@@ -382,6 +404,12 @@ const GATEWAY_POSTURE: Record<string, "rpc" | "env-restart" | "none"> = {
   // gemini-cli lineage (same settings schema as qoderclicn): OPENAI_BASE_URL/API_KEY select
   // the openai provider; probing end to end before keeping it wired.
   "qwen": "env-restart",
+  // dsh: config shape is OURS (llm-pi-ai.providers.<n>.{api,baseURL,apiKeyEnv,models} +
+  // agent-default-model) and it honours DSH_HOME, but it *imports* settings.yaml once and
+  // renames it to settings.yaml.imported, and the `--profile acp` route still resolves
+  // `deepseek-official` (its own provider route) → not wired yet. Next step: inspect how the
+  // ACP profile picks its provider route (profiles/acp storage) and write it there.
+  // "deepseek": "env-restart",
   // Measured NOT wireable through env (2026-11-29) — kept out so the picker never offers
   // an unusable model:
   //   droid    — requires Factory auth (FACTORY_API_KEY); ANTHROPIC_BASE_URL alone is not enough
@@ -1942,6 +1970,7 @@ function scanAcpBackends(
               // the CLI keeps its default and the gateway's fallbackModel routes it.
               seedModel = undefined;
             }
+            if (GATEWAY_NO_SEED.has(agent.name)) seedModel = undefined; // settings.yaml carries the model
             handle.launchEnv.ANTHROPIC_MODEL = ref;
             handle.launchEnv.ANTHROPIC_DEFAULT_SONNET_MODEL = ref;
             handle.launchEnv.ANTHROPIC_DEFAULT_OPUS_MODEL = ref;
@@ -2251,6 +2280,41 @@ async function gatewaySpawnEnv(agentName: string, agentKey: string, modelRef?: s
         },
       },
     });
+  }
+  if (agentName === "deepseek" && ref) {
+    // dsh: generate an isolated DSH home whose settings.yaml declares the gateway provider
+    // (api openai-completions → /v1/chat/completions). The token rides in an env var named
+    // by apiKeyEnv, so the file itself carries no secret.
+    const dir = join(catalogCacheDir || process.env.TMPDIR || "/tmp", "gateway-home-dsh");
+    try {
+      mkdirSync(join(dir, "profiles"), { recursive: true });
+      const provName = "gateway";
+      const piModels = piChatModelsFrom(models).map((m) => ({
+        id: `${m.provider}/${m.id}`,
+        name: m.name || `${m.provider}/${m.id}`,
+        ...(Number.isFinite(m.extra?.contextWindow) ? { contextWindow: m.extra.contextWindow } : {}),
+      }));
+      const lines = [
+        "llm-pi-ai:",
+        "  providers:",
+        `    ${provName}:`,
+        "      displayName: pi Gateway (Model Gateway)",
+        "      apiKeyEnv: AITI_GATEWAY_TOKEN",
+        "      api: openai-completions",
+        `      baseURL: ${JSON.stringify(`${gatewayBaseUrl()}/v1`)}`,
+        "      models:",
+        ...piModels.map((m) => `        - id: ${JSON.stringify(m.id)}\n          name: ${JSON.stringify(m.name)}${m.contextWindow ? `\n          contextWindow: ${m.contextWindow}` : ""}`),
+        "agent-default-model:",
+        `  provider: ${provName}`,
+        `  model: ${JSON.stringify(ref)}`,
+        "",
+      ];
+      writeFileSync(join(dir, "settings.yaml"), lines.join("\n"), "utf8");
+      env.DSH_HOME = dir;
+      env.AITI_GATEWAY_TOKEN = token;
+    } catch (e) {
+      console.warn("[aiti-acp-agent] gateway DSH home write failed:", e instanceof Error ? e.message : e);
+    }
   }
   if (agentName === "codex" && ref) {
     // codex reads its provider table from config.toml: an isolated CODEX_HOME is the only
