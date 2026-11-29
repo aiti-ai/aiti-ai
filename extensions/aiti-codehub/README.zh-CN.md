@@ -1,6 +1,6 @@
 # @aiti-ai/aiti-codehub（研发平台）
 
-> pi-web 的多平台研发协作入口：用同一套元语管理 **云效 / GitHub / Gitee / GitLab** 的工作项与代码库，
+> pi-web 的多平台研发协作入口：用同一套元语管理 **云效 / GitHub / Gitee / GitLab / CODING / GitCode / AtomGit / CNB** 的工作项与代码库，
 > 支持 PAT + OAuth（每个平台可有多个账号）、AI 工具，以及「获取工作区」里的克隆来源。
 
 [English](./README.md) · 简体中文
@@ -28,7 +28,7 @@
 
 ## 功能
 
-- **工作项面**：云效项目/工作项（搜索、筛选、详情、评论、自定义字段）；GitHub/Gitee/GitLab 的 Issues（按仓库，列表/详情/评论）。工作项窗口**默认浮窗**，可从浮窗头行停靠到右栏/左栏。
+- **工作项面**：云效项目/工作项、CODING 项目协同事项（搜索、筛选、详情、评论、自定义字段）；GitHub/Gitee/GitLab/GitCode/AtomGit/CNB 的 Issues（按仓库，列表/详情/评论）。工作项窗口**默认浮窗**，可从浮窗头行停靠到右栏/左栏。
 - **代码面**：命名空间/代码组 → 仓库 → 分支，收藏、克隆地址、合并请求（云效）。
 - **两个独立功能面**：默认停靠右栏，可浮窗或移到左栏；「最近」属于工作项面，「设置」两面共享。
 - **多账号**：同一平台可配多个账号（个人 / 公司 / 机器人）。默认账号 id 就是平台 id（`github`），其余为 `github~work`；别名可改，凭据、收藏、最近、缓存按账号隔离。
@@ -44,6 +44,17 @@
 | GitHub | PAT + 设备码（共享 OAuth App）+ 本机 `gh` CLI | Issues | org/仓库/分支 | 只读 |
 | Gitee | 仅 PAT（本轮） | Issues | 组织/仓库/分支 | 只读 |
 | GitLab | PAT + 设备码（共享 non-confidential 应用，17.1+） | Issues | group/仓库/分支 | 只读 |
+| 极狐 GitLab | PAT（实例地址填 `https://gitlab.cn` 或 `https://jihulab.com`） | Issues | group/仓库/分支 | 只读 |
+| CODING | PAT（`Authorization: token`，单团队 30 请求/秒） | 项目协同事项（迭代、自定义字段、评论） | 项目/仓库/分支/文件/提交 | 创建 |
+| GitCode | PAT | Issues | 组织/仓库/分支 | 只读 |
+| AtomGit | PAT | Issues | 组织/仓库/分支 | 只读 |
+| CNB | PAT（`Bearer`） | 仓库 Issues + 评论 | 组织/仓库/分支/文件/提交 | 只读 |
+
+> **CODING 正在退场**：标准版 2025-09-01 下线、2025-09-30 停止新购，**2028-09-30 停止服务**；
+> 腾讯官方替代是 **CNB**（本扩展同样支持）。CODING 适配保持「只读友好」，不要在其上建长期流程。
+>
+> GitCode 与 AtomGit 发布的是**同一份** OpenAPI 规范，因此与 Gitee 共用同一套 Gitee v5 方言工厂（见 `providers/` 下的 factory 注释），
+> 差别只在域名与「我的组织」接口。
 
 ## 多账号
 
