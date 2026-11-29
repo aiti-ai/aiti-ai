@@ -110,6 +110,18 @@ function colorFor(key: string): string {
 /** 与 git-review/extman 同款小屏判定。 */
 export const SMALL_MQ = "(max-width: 640px)";
 
+/** Live small-screen flag: driven by matchMedia change events only (no polling, no resize timers). */
+function useIsSmall(): boolean {
+  const [small, setSmall] = useState(() => typeof window !== "undefined" && window.matchMedia(SMALL_MQ).matches);
+  useEffect(() => {
+    const mq = window.matchMedia(SMALL_MQ);
+    const onChange = () => setSmall(mq.matches);
+    mq.addEventListener("change", onChange);
+    return () => mq.removeEventListener("change", onChange);
+  }, []);
+  return small;
+}
+
 async function apiGet(path: string): Promise<any> {
   const res = await fetch(apiUrl(`/api/extensions/aiti-ai-usage${path}`), { cache: "no-store" });
   if (!res.ok) throw new Error(`HTTP ${res.status}`);
@@ -291,8 +303,8 @@ function FilterBar({ filters, onChange }: { filters: Filters; onChange: (f: Filt
   const agents: string[] = data?.agents ?? [];
   const hasFilter = !!(filters.provider || filters.model || filters.agent);
   return (
-    <span style={{ display: "inline-flex", gap: 4, alignItems: "center", fontSize: 11, color: "var(--text-dim)" }}>
-      <span>{t("au.filter")}</span>
+    <span style={{ display: "inline-flex", flexWrap: "wrap", minWidth: 0, gap: "4px 6px", alignItems: "center", fontSize: 11, color: "var(--text-dim)" }}>
+      <span style={{ whiteSpace: "nowrap" }}>{t("au.filter")}</span>
       <Dropdown ariaLabel={t("au.filter.allAgents")} value={filters.agent}
         options={[{ value: "", label: t("au.filter.allAgents") }, ...agents.map((a) => ({ value: a, label: a }))]}
         onChange={(v) => onChange({ ...filters, agent: v })} />
@@ -775,7 +787,7 @@ function ModelsTab({ range, custom, filters }: { range: RangeKey; custom: Custom
   const sumTok = Math.max(1, rows.reduce((s: number, r: any) => s + Number(r.totalTokens || 0), 0));
   const denom = ratioMode === "compare" ? maxTok : sumTok;
   return (
-    <div style={{ overflowY: "auto", padding: "8px 16px" }}>
+    <div style={{ overflow: "auto", padding: "8px 16px" }}>
       <table style={{ borderCollapse: "collapse", width: "100%" }}>
         <thead><tr>
           <th style={th}>agent</th><th style={th}>provider</th><th style={th}>model</th>
@@ -842,7 +854,7 @@ function KeysTab({ range, custom, filters }: { range: RangeKey; custom: CustomRa
   const rows = data.rows ?? [];
   const maxReq = Math.max(1, ...rows.map((r: any) => r.reqs));
   return (
-    <div style={{ overflowY: "auto", padding: "8px 16px" }}>
+    <div style={{ overflow: "auto", padding: "8px 16px" }}>
       <div style={{ fontSize: 11, color: "var(--text-dim)", margin: "4px 0 8px" }}>
         代理口径：仅统计经 pi-models-combo 多 key 轮转代理的请求；sessions 列经 client token 归因。
       </div>
@@ -1917,7 +1929,7 @@ function SessionsTab() {
         ))}
         <span style={{ marginLeft: "auto", fontSize: 11, color: "var(--text-dim)" }}>{data.total} 个会话</span>
       </div>
-      <div style={{ overflowY: "auto", padding: "0 16px 12px", flex: 1 }}>
+      <div style={{ overflow: "auto", padding: "0 16px 12px", flex: 1 }}>
         <table style={{ borderCollapse: "collapse", width: "100%" }}>
           <thead><tr>
             <th style={th}></th>
@@ -2145,6 +2157,11 @@ function ReportBody({ inDock = false }: { inDock?: boolean }) {
   const [trendView, setTrendView] = useState<"chart" | "table">("chart");
   const [busy, setBusy] = useState(false);
   const [, force] = useState(0);
+  const small = useIsSmall();
+  // Small screens stack the header into rows (title / tabs / filters) via `order`; wide layouts
+  // keep the original single-row DOM order untouched.
+  const ord = (n: number): React.CSSProperties => (small ? { order: n } : {});
+  const fullRow: React.CSSProperties = small ? { flexBasis: "100%" } : {};
   // 小屏全屏与最大化按钮都由 aiti-float 托管（data-ext-float-full + 自动注入 ⛶/❐）
   const reloadAll = () => force((v) => v + 1);
 
@@ -2168,25 +2185,26 @@ function ReportBody({ inDock = false }: { inDock?: boolean }) {
 
   return (
     <>
-      {/* header：小屏两行换行，关闭按钮恒在右上角 */}
-      <div style={{ display: "flex", flexWrap: "wrap", gap: 8, alignItems: "center", padding: "10px 12px", borderBottom: "1px solid var(--border)", flexShrink: 0 }}>
-        <strong style={{ fontSize: 13, display: "inline-flex", alignItems: "center", gap: 6 }}>
+      {/* header: single row on wide screens; on small screens it stacks into title / tabs / filters rows */}
+      <div style={{ display: "flex", flexWrap: "wrap", gap: small ? 6 : 8, alignItems: "center", padding: small ? "8px 10px" : "10px 12px", borderBottom: "1px solid var(--border)", flexShrink: 0 }}>
+        <strong style={{ fontSize: 13, display: "inline-flex", alignItems: "center", gap: 6, flexShrink: 0, ...ord(1) }}>
           <Ic size={15} paths={ICONS.chart} />{t("au.title")}
         </strong>
-        <div style={{ display: "flex", gap: 4, marginLeft: 8 }}>
+        {/* Tabs never clip: narrow widths wrap onto extra rows instead of scrolling out of sight. */}
+        <div style={{ display: "flex", gap: 4, flexWrap: "wrap", minWidth: 0, marginLeft: small ? 0 : 8, ...ord(3), ...fullRow }}>
           {tabs.map(([id, label]) => (
             <button key={id} onClick={() => setTab(id)}
-              style={{ ...ghostBtn, ...(tab === id ? { background: "var(--bg-hover)", color: "var(--text)", fontWeight: 600 } : {}) }}>
+              style={{ ...ghostBtn, whiteSpace: "nowrap", flexShrink: 0, ...(small ? { padding: "2px 8px" } : {}), ...(tab === id ? { background: "var(--bg-hover)", color: "var(--text)", fontWeight: 600 } : {}) }}>
               {label}
             </button>
           ))}
         </div>
-        <span style={{ width: 1, height: 18, background: "var(--border)", margin: "0 4px" }} />
+        <span style={{ width: 1, height: 18, background: "var(--border)", margin: "0 4px", ...(small ? { display: "none" } : {}) }} />
         {tab !== "sessions" && tab !== "input" && tab !== "catalog" && (
-          <div style={{ display: "flex", gap: 4, flexWrap: "wrap", alignItems: "center" }}>
+          <div style={{ display: "flex", gap: 4, flexWrap: "wrap", alignItems: "center", ...ord(4), ...fullRow }}>
             {ranges.map(([id, label]) => (
               <button key={id} onClick={() => setRange(id)}
-                style={{ ...ghostBtn, ...(range === id ? { background: "var(--bg-hover)", color: "var(--text)" } : {}) }}>
+                style={{ ...ghostBtn, whiteSpace: "nowrap", flexShrink: 0, ...(small ? { padding: "2px 8px" } : {}), ...(range === id ? { background: "var(--bg-hover)", color: "var(--text)" } : {}) }}>
                 {label}
               </button>
             ))}
@@ -2203,7 +2221,7 @@ function ReportBody({ inDock = false }: { inDock?: boolean }) {
             <FilterBar filters={filters} onChange={setFilters} />
           </div>
         )}
-        <span style={{ marginLeft: "auto", display: "flex", gap: 6, alignItems: "center" }}>
+        <span style={{ marginLeft: "auto", display: "flex", gap: 6, alignItems: "center", ...ord(2) }}>
           <button onClick={rescan} disabled={busy} title={t("au.sync")} style={{ ...iconBtn, opacity: busy ? 0.5 : 1 }}>
             <Ic size={13} paths={ICONS.search} />
           </button>
