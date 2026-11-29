@@ -1,11 +1,11 @@
 #!/usr/bin/env node
 /**
- * Deploy aiti-containers to both pi-web extension roots (dev + prod directories;
- * only the dev instance is reloaded for this extension's first rollout).
+ * Deploy aiti-containers to both pi-web extension roots (dev + prod directories).
  *
- * Steps: build client -> copy source/server/skills -> deploy commit -> reload.
+ * Steps: build client -> copy source/server/skills -> deploy commit per tree -> reload instances.
  *
- * Usage: node tools/deploy.mjs [--no-reload]
+ * Usage: node tools/deploy.mjs [--no-reload] [--dev-only]
+ *   --dev-only   write/commit the dev tree only (prod rollout not approved yet)
  */
 import { copyFileSync, cpSync, mkdirSync } from "node:fs";
 import { execFileSync } from "node:child_process";
@@ -15,9 +15,12 @@ import { fileURLToPath } from "node:url";
 
 const root = resolve(fileURLToPath(new URL("..", import.meta.url)));
 const name = "aiti-containers";
-// First rollout is dev-only (prod deployment requires explicit user approval).
-const targets = [resolve(homedir(), ".pi", "web-dev", "extensions", name)];
-const extRepo = resolve(homedir(), ".pi", "web-dev", "extensions");
+const devOnly = process.argv.includes("--dev-only");
+// Canonical dual-tree rollout (same as every other extension). --dev-only keeps the
+// original first-rollout behaviour available when prod approval is missing.
+const targets = (devOnly ? ["web-dev"] : ["web", "web-dev"]).map((tree) =>
+  resolve(homedir(), ".pi", tree, "extensions", name),
+);
 
 console.log("[deploy] build client…");
 try {
@@ -46,22 +49,21 @@ for (const extDir of targets) {
 
 try {
   const { deployCommit } = await import("@aiti-ai/ext-shared/deploy-commit");
-  deployCommit({ repo: extRepo, name, paths: [name], ident: true, log: (m) => console.log("[deploy] " + m) });
+  // One deploy-state commit per tree repo (dev and prod are separate git repos).
+  for (const extDir of targets) {
+    const extRepo = resolve(extDir, "..");
+    deployCommit({ repo: extRepo, name, paths: [name], ident: true, log: (m) => console.log("[deploy] " + m) });
+  }
 } catch (e) {
   console.log("[deploy] deploy commit skipped:", String((e && e.message) || e));
 }
 
 if (!process.argv.includes("--no-reload")) {
-  // Reload the dev instance only (never prod from this script).
-  const port = process.env.AITI_DEV_PORT || "30142";
-  const bp = String(process.env.AITI_DEV_BASE_PATH || "dev").replace(/^\/+|\/+$/g, "");
-  const url = `http://127.0.0.1:${port}/${bp ? bp + "/" : ""}api/extensions/reload`;
   try {
-    const r = await fetch(url, { method: "POST" });
-    console.log("[deploy] reload dev → HTTP " + r.status + (r.ok ? " ✓" : " ⚠"));
+    const { reloadInstances } = await import("@aiti-ai/ext-shared/reload-instances");
+    await reloadInstances();
   } catch (e) {
-    const msg = e && e.cause ? String(e.cause.code || e.cause.message || e.cause) : String((e && e.message) || e);
-    console.log("[deploy] reload dev 不可达（" + msg + "）— 手动 POST " + url);
+    console.log("[deploy] auto reload skipped (" + String((e && e.message) || e) + ") — POST /api/extensions/reload manually");
   }
 }
 
