@@ -1007,16 +1007,15 @@ export default {
         type: "codex",
         label: "OpenAI Codex CLI",
         agentKey: "codex",
-        // Model Gateway posture: codex carries the model per turn and (with the generated
-        // CODEX_HOME toml) points at the gateway → switching pi models is a hot switch.
-        maxCapabilities: { ...CODEX_CAPABILITIES, gateway: "rpc" as const },
+        // Model Gateway: BLOCKED on the OpenAI Responses protocol — codex ≥ 0.5x rejects
+        // wire_api="chat" ("no longer supported"), and /v1/responses is not implemented
+        // yet. Declared "none" so the picker never offers a model this build cannot drive;
+        // the CODEX_HOME recipe below is ready for when Responses lands.
+        maxCapabilities: { ...CODEX_CAPABILITIES, gateway: "none" as const },
         // Availability snapshot: false = CLI missing → dropdown entry greyed out
         ...(codexReady ? {} : { available: false as const, installHint: "codex CLI (npm i -g @openai/codex)" }),
         // 静态目录（新建页选后端时给选择器供数据；无会话即可取）——上次使用的模型置顶
-        listModels: async () => [
-          ...withLastUsedFirst(await codexCatalog(), (await readAgentLastUsedModel("codex"))?.id),
-          ...gatewayModelEntries(await readPiModelsForGateway()),
-        ],
+        listModels: async () => withLastUsedFirst(await codexCatalog(), (await readAgentLastUsedModel("codex"))?.id),
         createSession: async (options) => {
           const rawSid = options.sessionId ?? "";
           // All Sessions 历史行复活：composite id "codex:<threadId>" → sid 即真实 codex thread id
