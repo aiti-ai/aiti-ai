@@ -116,10 +116,10 @@ export function ComposerArchiveButton(props: SlotProps) {
       bucket: "live" as const,
       ...(liveRow ? { row: liveRow, to: "archived" as const } : {}),
     }]);
-    const ok = await hideExtSession(rowId, true);
-    if (!ok) {
+    const r = await hideExtSession(rowId, true);
+    if (!r.ok) {
       rollback();
-      showToast(t("sm.archiveFailed"));
+      showToast(r.error ? `${t("sm.archiveFailed")}：${r.error}` : t("sm.archiveFailed"));
       return;
     }
     resetViewIfArchived(bare, typeof liveRow?.cwd === "string" ? liveRow.cwd : props.cwd ?? undefined);

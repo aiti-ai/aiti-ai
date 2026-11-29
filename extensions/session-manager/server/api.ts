@@ -24,7 +24,7 @@ import {
 } from "../lib/session-tags.ts";
 import {
   archiveStatus, clearArchiveCache, deleteArchived, extractArchived, restoreArchived,
-  guardedSessionIds, hideExtSession, loadSettings, recentRemovedIds, releaseIdleFor, runtime, runArchive, runExtArchive, restoreExtArchive, saveSettings, syncIndex,
+  guardedSessionIds, hideExtSession, hideWrapperExtSession, loadSettings, recentRemovedIds, releaseIdleFor, runtime, runArchive, runExtArchive, restoreExtArchive, saveSettings, syncIndex,
   unhideExtSession,
   type ExtCoreLike,
   type Settings,
@@ -1183,14 +1183,31 @@ async function archiveEndpoint(req: Request, ctx: ExtApiCtx, sub: string | undef
       return ok ? json({ ok: true }) : json({ error: "not found or not archived" }, 404);
     }
     case "ext": {
-      // ext 源行「从列表移除」/恢复（视图层归档，无 .pwarc 包；ZCode 等源数据不动）
+      // ext source rows "remove from list" / restore (view-layer archive, no .pwarc
+      // package; the source app's own data stays untouched). ACP-hosted rows (composite
+      // id exists only as a wrapper binding — see hideWrapperExtSession) fall back to
+      // archiving the wrapper session file (same view-layer semantics: source data
+      // untouched, restorable).
       if (!body || typeof body.sessionId !== "string") return json({ error: "sessionId required" }, 400);
       const hidden = body.hidden !== false;
-      const ok = hidden
-        ? hideExtSession(ctx.configDir, body.sessionId)
-        : unhideExtSession(ctx.configDir, body.sessionId);
+      if (hidden) {
+        let ok = hideExtSession(ctx.configDir, body.sessionId);
+        let fallbackError: string | undefined;
+        if (!ok) {
+          const w = await hideWrapperExtSession(ctx.configDir, ctx.core, body.sessionId);
+          ok = w.ok;
+          if (!ok && w.error) fallbackError = w.error;
+        }
+        if (ok) {
+          dropActivityRows([body.sessionId]);
+          try { getPendingArchive()?.clearFor([body.sessionId]); } catch { /* scheduler absent */ }
+        }
+        return ok
+          ? json({ ok: true })
+          : json({ error: fallbackError ?? "not found or not an ext row" }, fallbackError ? 409 : 404);
+      }
+      const ok = unhideExtSession(ctx.configDir, body.sessionId);
       if (ok) dropActivityRows([body.sessionId]);
-      if (ok && hidden) { try { getPendingArchive()?.clearFor([body.sessionId]); } catch { /* scheduler absent */ } }
       return ok ? json({ ok: true }) : json({ error: "not found or not an ext row" }, 404);
     }
     case "session": {
