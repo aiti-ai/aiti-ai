@@ -42,6 +42,7 @@ import {
   gatewayModelRef,
   isGatewayModel,
   ensureGatewayToken,
+  gatewayModelMeta,
   prepareClaudeGatewayConfigDir,
   GATEWAY_MODEL_PREFIX,
 } from "./gateway-model-group.ts";
@@ -1897,7 +1898,7 @@ function scanAcpBackends(
           const ref = gatewayModelRef(String(options.model?.id));
           const slash = ref.indexOf("/");
           seedModel = { provider: slash > 0 ? ref.slice(0, slash) : "gateway", id: slash > 0 ? ref.slice(slash + 1) : ref };
-          const gwEnv = await gatewaySpawnEnv(agent.agentKey ?? agent.name);
+          const gwEnv = await gatewaySpawnEnv(agent.agentKey ?? agent.name, gatewayModelRef(String(options.model?.id)));
           if (gwEnv) {
             Object.assign(handle.launchEnv, gwEnv);
             // Anthropic-family CLIs take the model from env; OpenAI-family ones from the
@@ -2172,8 +2173,10 @@ async function readPiModelsForGateway(): Promise<unknown> {
   }
 }
 
-/** Gateway env for one ACP backend, or null (native behavior) when the token is unavailable. */
-async function gatewaySpawnEnv(agentName: string): Promise<Record<string, string> | null> {
+/** Gateway env for one ACP backend, or null (native behavior) when the token is unavailable.
+ *  `modelRef` (when known) lets the env carry the model's window / output cap so the CLI
+ *  never falls back to the 200k/8k assumption for an unknown model. */
+async function gatewaySpawnEnv(agentName: string, modelRef?: string): Promise<Record<string, string> | null> {
   const token = await ensureGatewayToken({
     baseUrl: gatewayBaseUrl(),
     cacheDir: catalogCacheDir || process.env.TMPDIR || "/tmp",
@@ -2182,7 +2185,8 @@ async function gatewaySpawnEnv(agentName: string): Promise<Record<string, string
   }).catch(() => null);
   if (!token) return null;
   // "both" families: each CLI picks the keys it understands; unknown keys are inert.
-  const env = gatewayEnvFor({ baseUrl: gatewayBaseUrl(), token, family: "both" });
+  const meta = modelRef ? gatewayModelMeta(await readPiModelsForGateway(), modelRef) : null;
+  const env = gatewayEnvFor({ baseUrl: gatewayBaseUrl(), token, family: "both", ...(modelRef ? { modelRef } : {}), meta });
   // Claude-family CLIs read ~/.claude/settings.json whose env block beats process env —
   // isolate them into a generated config dir so the gateway stays authoritative.
   const cfgDir = prepareClaudeGatewayConfigDir(
