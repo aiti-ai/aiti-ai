@@ -21,5 +21,6 @@
     "deploy": "node tools/deploy.mjs",
     "test": "node --experimental-strip-types --test tests/*.test.mjs"
   },
-  "soul": "Bring your own agent, borrow pi's models."
+  "soul": "Bring your own agent, borrow pi's models.",
+  "contentHash": "142e2309bed9f332"
 }

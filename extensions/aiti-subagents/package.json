@@ -1,6 +1,6 @@
 {
   "name": "@aiti-ai/aiti-subagents",
-  "version": "0.4.17",
+  "version": "0.4.18",
   "description": "Subagent fleet — Fleet observation / run control / agent management / concurrency config — fork engine, tools belong to upstream pi-subagents",
   "displayNameI18n": {
     "en": "Subagents"
@@ -21,7 +21,7 @@
   },
   "aitiExtProtocol": "1.0",
   "license": "MIT",
-  "contentHash": "2631ffe47c702995",
+  "contentHash": "20a8ecb36597657b",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/aiti-ai/aiti-ai.git",
