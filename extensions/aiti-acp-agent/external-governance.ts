@@ -63,6 +63,10 @@ export const CLI_ENV_ALLOW: Record<string, string[]> = {
 	],
 	"acp": [
 		"ACP_*",
+		// kimi-code: isolated config home
+		"KIMI_CODE_HOME",
+		// goose: provider/model selection + host-only endpoint override
+		"GOOSE_PROVIDER", "GOOSE_MODEL", "OPENAI_HOST", "ANTHROPIC_HOST", "GOOSE_MODE",
 		// hermes: isolated home carrying the gateway model entry + its key env
 		"HERMES_HOME", "AITI_GATEWAY_TOKEN",
 		// openclaw: generated config path (gateway provider) + provider key env
