@@ -1074,7 +1074,17 @@ function resolvePathWithinDefaultSessions(
     : null;
 }
 
-async function findSessionPathById(sessionId: string): Promise<string | null> {
+/**
+ * Locate a session JSONL by id across every project bucket under the sessions
+ * root (the bucket name is a directory-encoding detail, not part of the id).
+ * Bounded: only files whose name carries the id are opened, and their header is
+ * authoritative. Returns null when nothing matches or when two buckets hold the
+ * same id (callers then fall back to the full catalogue semantics).
+ *
+ * Exported for spawn-time resolution: a provider that resumes a pi JSONL should
+ * be handed the file instead of guessing a directory from cwd.
+ */
+export async function findSessionPathById(sessionId: string): Promise<string | null> {
   // The filename is only a candidate hint; the bounded header check remains
   // authoritative so future layouts and malformed files use the full fallback.
   if (!SESSION_ID_PATTERN.test(sessionId)) return null;

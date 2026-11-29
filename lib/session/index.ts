@@ -75,7 +75,7 @@ import { BridgeOccupiedError } from "./types.ts";
 import type { SessionCapabilities, SessionHandle } from "./types.ts";
 import { getHandle as lookupHandle, putHandle, putHandleAt, listAllHandles } from "./handle-store.ts";
 import { HandleSessionAdapter, type WrappedSessionLike } from "./handle-adapter.ts";
-import { findBridgeSessionFileById, invalidateSessionListCache, readSessionHeader, resolveSessionPath } from "../session-reader.ts"; // relative path + explicit extension: jiti does not resolve the @/ alias, and ESM requires extensions
+import { findBridgeSessionFileById, findSessionPathById, invalidateSessionListCache, readSessionHeader, resolveSessionPath } from "../session-reader.ts"; // relative path + explicit extension: jiti does not resolve the @/ alias, and ESM requires extensions
 import { describeDetachSupport, getAgentStarters, getDetachedPreference, getWrapperStarter, selectStarter } from "../agent-starter/index.ts";
 import type { DetachSupportInfo } from "../agent-starter/index.ts";
 import type { ChildProcess } from "node:child_process";
@@ -904,6 +904,33 @@ function createSessionFlights(): Map<string, Promise<SessionHandle>> {
   return globalThis.__createSessionHandleInFlight;
 }
 
+/**
+ * Providers that resume a pi session JSONL by path: the builtin local runtime and
+ * the subprocess backend (`spawn`, registered by aiti-pi-agent). Other backends
+ * (ACP and friends) own their storage — handing them a pi file would be wrong.
+ */
+export function resumesPiSessionFiles(type: string, providerType?: string): boolean {
+  return type === DEFAULT_PROVIDER_TYPE || (providerType ?? type) === "spawn";
+}
+
+/**
+ * Spawn-time path resolution: a caller that only knows the session id must not make
+ * the provider guess the project bucket from cwd — the bucket name is a directory
+ * encoding detail that has silently disagreed with pi before. Locate the file by id
+ * (bounded header scan, cached by callers) and hand it to the provider; a miss keeps
+ * the old behaviour (`--session-id`), where the backend has its own fallback.
+ */
+async function withResolvedSessionFile<T extends CreateSessionOptions>(
+  options: T,
+  type: string,
+  providerType?: string,
+): Promise<T> {
+  if (options.sessionFile || !options.sessionId) return options;
+  if (!resumesPiSessionFiles(type, providerType)) return options;
+  const located = await findSessionPathById(options.sessionId).catch(() => null);
+  return located ? { ...options, sessionFile: located } : options;
+}
+
 async function createSessionHandleUncached(
   options: CreateSessionOptions & { providerType?: string },
   type: string,
@@ -915,20 +942,23 @@ async function createSessionHandleUncached(
         (listProviders().length === 0 ? " (none registered — backend extensions not loaded?)" : ""),
     );
   }
+  // Resolve the file once: adoption and spawn must both see it (and the backend
+  // must not derive the project bucket from cwd).
+  const effective = await withResolvedSessionFile(options, type, provider.type);
   // A detached agent may already host this session (extension reload, recycle,
   // a second door into the same id): adopt it instead of starting a second
   // process on the same session file.
   const detached =
-    options.sessionId && type !== DEFAULT_PROVIDER_TYPE
-      ? await attachDetachedSessionOnce(options.sessionId, options.sessionFile)
+    effective.sessionId && type !== DEFAULT_PROVIDER_TYPE
+      ? await attachDetachedSessionOnce(effective.sessionId, effective.sessionFile)
       : ({ status: "none" } as DetachedRecovery);
   if (detached.status === "blocked") {
-    throw new BridgeOccupiedError(options.sessionFile ?? options.sessionId ?? type, detached.reason);
+    throw new BridgeOccupiedError(effective.sessionFile ?? effective.sessionId ?? type, detached.reason);
   }
   const handle =
     detached.status === "attached"
       ? detached.handle
-      : await provider.createSession(await withAgentStarter(provider, options));
+      : await provider.createSession(await withAgentStarter(provider, effective));
   if (type !== DEFAULT_PROVIDER_TYPE) {
     putHandle(handle);
     // A detached wrapper recorded the spawn under the id we asked for; if the
