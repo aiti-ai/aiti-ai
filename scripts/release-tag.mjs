@@ -19,9 +19,11 @@
 //   ② tag v<version> 本地与 origin 均不存在
 //   ③ 工作树干净（--force 豁免）
 //   ④ tag 名只由 package.json 推导，不接受手工传入（防错位版本 / 裸 v* 混入）
-//   ⑤ release notes 文件 releases/v<version>.md 存在且非空（>=3 non-empty lines;
-//      TODO placeholder → soft warning; --skip-notes 豁免并显式警告）——
-//      draft via scripts/draft-release-notes.mjs
+//   ⑤ release notes file releases/v<version>.md exists and is non-empty (>=3 lines),
+//      carries bilingual Highlights (### 中文 + ### English) and the user-confirmation  cjk-ok
+//      marker <!-- release-notes-confirmed-by-user --> (draft first, confirm with the
+//      user, then add it); TODO placeholder → soft warning; --skip-notes waives with
+//      an explicit warning — draft via scripts/draft-release-notes.mjs
 
 import { existsSync, readFileSync } from "node:fs";
 import { execFileSync, spawnSync } from "node:child_process";
@@ -54,17 +56,29 @@ export function nextForkNumber(tags, coreVersion) {
   return max + 1;
 }
 
-// Guard ⑤: release notes file must exist and be non-empty (see draft-release-notes.mjs)
+// Guard ⑤: notes must be bilingual and user-confirmed (see draft-release-notes.mjs)
+export const NOTES_CONFIRM_MARKER = "<!-- release-notes-confirmed-by-user -->";
+const NOTES_CONFIRM_RE = /<!--\s*release-notes-confirmed-by-user\s*-->/;
+const BILINGUAL_ZH_RE = /^###\s*(?:中文|中文（简体）|Chinese)\s*$/m;
+const BILINGUAL_EN_RE = /^###\s*(?:English|英文)\s*$/m;
+
 export function checkNotesFile(content) {
   if (content == null) {
     return { ok: false, reason: `release notes file releases/v<version>.md is missing — draft one with: node scripts/draft-release-notes.mjs (or pass --skip-notes to waive)` };
   }
-  const nonEmpty = String(content).split("\n").filter((l) => l.trim()).length;
+  const text = String(content);
+  const nonEmpty = text.split("\n").filter((l) => l.trim()).length;
   if (nonEmpty < 3) {
     return { ok: false, reason: `release notes file is essentially empty (${nonEmpty} non-empty line(s) < 3) — write real notes or pass --skip-notes` };
   }
+  if (!BILINGUAL_ZH_RE.test(text) || !BILINGUAL_EN_RE.test(text)) {
+    return { ok: false, reason: `Highlights must be bilingual — add "### 中文" and "### English" blocks under ## Highlights (see docs/release.md), or pass --skip-notes` };
+  }
+  if (!NOTES_CONFIRM_RE.test(text)) {
+    return { ok: false, reason: `release notes are not user-confirmed yet — show the draft to the user first, then append ${NOTES_CONFIRM_MARKER} and tag (or pass --skip-notes)` };
+  }
   const warns = [];
-  if (/\bTODO\b/.test(content)) warns.push("draft placeholder (TODO) still present in the notes file — rewrite Highlights before tagging");
+  if (/\bTODO\b/.test(text)) warns.push("draft placeholder (TODO) still present in the notes file — rewrite Highlights before tagging");
   return { ok: true, ...(warns.length ? { warn: warns.join("; ") } : {}) };
 }
 
@@ -122,7 +136,9 @@ Usage:
   -h, --help                                   show this help and exit
 
 Guards (all must pass): version is X.Y.Z-aiti.N, tag is new locally and on origin, worktree is
-clean, version > every existing tag, external dependency floors resolve, releases/<tag>.md exists.`);
+clean, version > every existing tag, external dependency floors resolve, releases/<tag>.md exists
+with bilingual Highlights (### 中文 + ### English) and the user-confirmation marker
+(see docs/release.md).`);
     return;
   }
   for (const a of args) {

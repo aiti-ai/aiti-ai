@@ -165,68 +165,53 @@ curl -s https://registry.npmjs.org/@aiti-ai%2Fpi-web/<version> | head -c 80   # 
 
 Then either move the tag once the fix is on `main`, as above, or release the next patch instead. The second leaves an unpublished `v<version>` tag on origin, as `v0.14.0` was: base the next release notes on the last version that was published, and say there that the skipped tag was never released.
 
-## 4. Generate Release Notes from Commits
+## 4. Draft the Release Notes First (user-confirmed)
 
-Use the previous release tag as the base.
+**Step 0 of every release: write the notes and get the user's explicit confirmation. Do not bump the version, tag, build or publish before that.**
 
 ```bash
-git log --oneline --decorate v<previous>..v<version>
-git log --format='%h%x09%s%n%b' v<previous>..v<version>
-git diff --stat v<previous>..v<version>
+node scripts/draft-release-notes.mjs --tag v<version> --prev v<previous>
 ```
 
-Write the release notes from those commits, not from memory. Include both Chinese and English sections. Keep commit hashes or PR numbers next to each item when useful.
+Fill the bilingual Highlights — `### 中文` first, then `### English` — with 1–5 user-facing items per locale; this block opens the GitHub/Gitee release body. Review the grouped change lists below it and keep commit hashes or PR numbers where useful.
 
-**Public-surface rule:** release notes never describe security incidents — leaked hosts or private address ranges, redaction events, rewritten history, withdrawn/unpublished builds, or vulnerability details (`fix(security)`, CVE ids, bypasses). Describe the user-facing capability instead (e.g. "harden local API boundaries") or leave the item out. `scripts/draft-release-notes.mjs` drops matching commits automatically; `gates/check-release-notes.mjs` in the policy workspace fails on any that slip through. If a note file is already published, regenerate the Release body with `scripts/assemble-release-notes.mjs --tag <tag> --prev <prev>` and apply it with `gh release edit <tag> --notes-file <file>`.
+`scripts/release-tag.mjs` hard-fails when `releases/v<version>.md` lacks either the bilingual Highlights or the confirmation marker `<!-- release-notes-confirmed-by-user -->`. Add the marker **only after the user explicitly confirms** the draft; show the text and wait for the reply. `--skip-notes` is a hotfix-only escape that prints a warning.
 
-- Check commands, flags and setting names against `README.md` and the code before writing them down.
-- Thank outside contributors by name: `git log --format='%h %an | %s' v<previous>..v<version>` lists authors, and the previous release's notes show the style.
-- Open with the install/upgrade command (`npm install -g @aiti-ai/pi-web@latest --allow-scripts=@aiti-ai/pi-web`), as earlier releases did.
-- Write the notes to a file outside the repo (for example `NOTES=$(mktemp)`), or pass them through stdin as shown below. A `release-notes.md` in the repo root is an untracked file in the next release's `git status`.
-
-Suggested structure:
+Structure:
 
 ```markdown
-## 中文
+## Highlights
 
-基于 `v<previous>..v<version>` 的提交整理。
-
-### 新增
+### 中文
 
 - ...
 
-### 修复
+### English
 
 - ...
 
-### 改进
+## Changes
+
+### Features
+### Bug Fixes
+### Performance
 
 - ...
 
-### 内部调整
-
-- 发布 npm 包 `@aiti-ai/pi-web@<version>`。
-
-## English
-
-Prepared from commits in `v<previous>..v<version>`.
-
-### Added
+## Internal
 
 - ...
 
-### Fixed
-
-- ...
-
-### Improved
-
-- ...
-
-### Internal
-
-- Published npm package `@aiti-ai/pi-web@<version>`.
+<!-- release-notes-confirmed-by-user -->
 ```
+
+Rules:
+
+- **Public-surface rule**: release notes never describe security incidents — leaked hosts or private address ranges, redaction events, rewritten history, withdrawn/unpublished builds, or vulnerability details (`fix(security)`, CVE ids, bypasses). Describe the user-facing capability instead (e.g. "harden local API boundaries") or leave the item out. `scripts/draft-release-notes.mjs` drops matching commits automatically and `gates/check-release-notes.mjs` fails on any that still reach a note file.
+- Highlights are bilingual; the change lists stay English (they are commit subjects).
+- Check commands, flags and setting names against `README.md` and the code before writing them down.
+- Thank outside contributors by name: `git log --format='%h %an | %s' v<previous>..v<version>` lists authors.
+- If a published note needs a follow-up edit, regenerate the Release body with `scripts/assemble-release-notes.mjs --tag <tag> --prev <prev> --out /tmp/notes.md` and apply it with `gh release edit <tag> --notes-file /tmp/notes.md`.
 
 ## 5. Create or Update the GitHub Release
 
@@ -252,11 +237,13 @@ You can avoid a temporary file by passing notes through stdin:
 
 ```bash
 gh release edit v<version> --repo aiti-ai/aiti-ai --notes-file - <<'EOF'
-## 中文
+## Highlights
+
+### 中文
 
 ...
 
-## English
+### English
 
 ...
 EOF
