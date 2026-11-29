@@ -261,7 +261,7 @@ function Dropdown({ value, options, onChange, ariaLabel }: {
       {open && (
         <span style={{
           position: "absolute", top: "calc(100% + 4px)", left: 0, zIndex: 60, display: "block",
-          minWidth: "100%", width: "max-content", maxWidth: 320, maxHeight: 320,
+          minWidth: "100%", width: "max-content", maxWidth: "min(320px, calc(100vw - 24px))", maxHeight: 320,
           overflowY: "auto", overscrollBehavior: "contain",
           background: "var(--bg-panel)", border: "1px solid var(--border)", borderRadius: 9,
           boxShadow: "0 10px 32px rgba(0,0,0,0.35)", padding: 3,
@@ -587,6 +587,7 @@ function OverviewTab({ range, custom, trendView, onTrendViewChange, filters }: {
 }) {
   const q = buildQuery(range, custom, filters);
   const { data, err } = useFetch<any>(q === null ? null : `/overview${q}`, [range, q]);
+  const small = useIsSmall();
   if (q === null) return <PickHint />;
   if (err) return <Err msg={err} />;
   if (!data) return <Loading />;
@@ -622,19 +623,42 @@ function OverviewTab({ range, custom, trendView, onTrendViewChange, filters }: {
       <div style={{ ...card, padding: "12px 16px" }}>
         <div style={{ fontSize: 12, fontWeight: 600, marginBottom: 8 }}>Top 模型</div>
         {(data.topModels ?? []).length === 0 ? <Empty /> :
-          dedupeBy(data.topModels ?? [], (m: any) => `${m.agent}/${m.provider}/${m.model}`).map((m: any) => (
-            <div key={`${m.agent}/${m.provider}/${m.model}`} style={{ display: "flex", alignItems: "center", gap: 8, padding: "3px 0", fontSize: 12 }}>
-              {m.agent !== "pi" && <span style={{ color: "var(--accent)", fontSize: 10, border: "1px solid var(--border)", borderRadius: 4, padding: "0 4px", whiteSpace: "nowrap" }}>{m.agent}</span>}
-              <span style={{ color: "var(--text-dim)", width: 110, overflow: "hidden", textOverflow: "ellipsis" }}>{m.provider}</span>
-              <span style={{ fontWeight: 500, flex: 1, overflow: "hidden", textOverflow: "ellipsis" }}>{m.model}</span>
-              <span style={{ color: "var(--text-dim)" }}>{fmtN(m.msgs)} msgs</span>
-              <span style={{ width: 70, textAlign: "right" }}>{fmtN(m.tokens)}</span>
-              <span style={{ width: 64, textAlign: "right" }}>{fmtCost(m.cost)}</span>
-              {Number(m.credits) > 0 && (
-                <span style={{ width: 76, textAlign: "right", color: "var(--text-dim)" }} title={t("au.credits.note")}>{fmtCredits(m.credits)}</span>
-              )}
-            </div>
-          ))}
+          dedupeBy(data.topModels ?? [], (m: any) => `${m.agent}/${m.provider}/${m.model}`).map((m: any) => {
+            const key = `${m.agent}/${m.provider}/${m.model}`;
+            const badge = m.agent !== "pi"
+              ? <span style={{ color: "var(--accent)", fontSize: 10, border: "1px solid var(--border)", borderRadius: 4, padding: "0 4px", whiteSpace: "nowrap", flexShrink: 0 }}>{m.agent}</span>
+              : null;
+            // Narrow screens: fixed metric columns used to squeeze the model name to 0px, so the
+            // name gets its own line and the metrics collapse into a dim sub-row.
+            if (small) {
+              return (
+                <div key={key} style={{ padding: "4px 0", fontSize: 12 }}>
+                  <div style={{ display: "flex", alignItems: "baseline", gap: 6, minWidth: 0 }}>
+                    {badge}
+                    <span style={{ flexShrink: 0, maxWidth: 96, color: "var(--text-dim)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{m.provider}</span>
+                    <span style={{ flex: 1, minWidth: 0, fontWeight: 500, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }} title={m.model}>{m.model}</span>
+                  </div>
+                  <div style={{ fontSize: 11, color: "var(--text-dim)", marginTop: 1 }}>
+                    {fmtN(m.msgs)} msgs · {fmtN(m.tokens)} · {fmtCost(m.cost)}
+                    {Number(m.credits) > 0 ? ` · ${fmtCredits(m.credits)}` : ""}
+                  </div>
+                </div>
+              );
+            }
+            return (
+              <div key={key} style={{ display: "flex", alignItems: "center", gap: 8, padding: "3px 0", fontSize: 12 }}>
+                {badge}
+                <span style={{ color: "var(--text-dim)", width: 110, flexShrink: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{m.provider}</span>
+                <span style={{ fontWeight: 500, flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{m.model}</span>
+                <span style={{ color: "var(--text-dim)", flexShrink: 0 }}>{fmtN(m.msgs)} msgs</span>
+                <span style={{ width: 70, flexShrink: 0, textAlign: "right" }}>{fmtN(m.tokens)}</span>
+                <span style={{ width: 64, flexShrink: 0, textAlign: "right" }}>{fmtCost(m.cost)}</span>
+                {Number(m.credits) > 0 && (
+                  <span style={{ width: 76, flexShrink: 0, textAlign: "right", color: "var(--text-dim)" }} title={t("au.credits.note")}>{fmtCredits(m.credits)}</span>
+                )}
+              </div>
+            );
+          })}
       </div>
     </div>
   );
@@ -1915,15 +1939,15 @@ function SessionsTab() {
   const rows = data.rows ?? [];
   return (
     <div style={{ display: "flex", flexDirection: "column", height: "100%" }}>
-      <div style={{ display: "flex", gap: 8, padding: "10px 16px 6px", alignItems: "center" }}>
+      <div style={{ display: "flex", flexWrap: "wrap", gap: 8, padding: "10px 16px 6px", alignItems: "center" }}>
         <input
           value={q} onChange={(e) => setQ((e.target as HTMLInputElement).value)}
           placeholder="搜索标题 / 目录 / id…"
-          style={{ flex: 1, maxWidth: 320, padding: "4px 10px", borderRadius: 8, border: "1px solid var(--border)", background: "var(--bg-panel)", color: "inherit", fontSize: 12 }}
+          style={{ flex: "1 1 180px", minWidth: 0, maxWidth: 320, padding: "4px 10px", borderRadius: 8, border: "1px solid var(--border)", background: "var(--bg-panel)", color: "inherit", fontSize: 12 }}
         />
         {["", "running", "active", "idle", "ended", "archived"].map((s) => (
           <button key={s || "all"} onClick={() => setState(s)}
-            style={{ ...ghostBtn, ...(state === s ? { background: "var(--bg-hover)", color: "var(--text)" } : {}) }}>
+            style={{ ...ghostBtn, whiteSpace: "nowrap", flexShrink: 0, ...(state === s ? { background: "var(--bg-hover)", color: "var(--text)" } : {}) }}>
             {s ? t(`au.state.${s}`) : t("au.all")}
           </button>
         ))}
@@ -2209,7 +2233,7 @@ function ReportBody({ inDock = false }: { inDock?: boolean }) {
               </button>
             ))}
             {range === "custom" && (
-              <span style={{ display: "inline-flex", alignItems: "center", gap: 4, fontSize: 11, color: "var(--text-dim)" }}>
+              <span style={{ display: "inline-flex", flexWrap: "wrap", alignItems: "center", gap: 4, minWidth: 0, fontSize: 11, color: "var(--text-dim)" }}>
                 <input type="date" value={custom.from} max={custom.to || undefined} onChange={setCustomField("from")}
                   aria-label={t("au.range.from")} title={t("au.range.from")} style={dateInputStyle} />
                 <span>~</span>
