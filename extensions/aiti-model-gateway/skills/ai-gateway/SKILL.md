@@ -39,7 +39,7 @@ Base URL differs per instance (dev adds `/dev`):
 
 ```
 http://127.0.0.1:30142/dev/api/extensions/aiti-model-gateway/v1
-https://pi.alot.pw:57442/dev/api/extensions/aiti-model-gateway/v1   (dev, behind Authelia)
+https://pi.example.com:57442/dev/api/extensions/aiti-model-gateway/v1   (dev, behind your auth proxy)
 ```
 
 Example (OpenAI-compatible CLI):

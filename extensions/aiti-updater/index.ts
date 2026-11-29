@@ -64,7 +64,7 @@ interface UpdaterSettings {
   piWebPort?: number;
   /** Running package dir (PI_WEB_PKG_DIR): the install the two-phase update acts on. */
   pkgDir?: string;
-  /** Self-hosted bore server address for the tunnel expose (e.g. "192.168.5.48").
+  /** Self-hosted bore server address for the tunnel expose (e.g. "192.0.2.10").
    *  Default: bore.pub (community server — may be unreachable from some networks). */
   boreServer?: string;
 }
