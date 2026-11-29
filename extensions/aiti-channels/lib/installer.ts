@@ -237,6 +237,46 @@ export function extractZipToDir(zipPath: string, dest: string): Promise<void> {
   });
 }
 
+/**
+ * Download the release archive and extract the binary.
+ *
+ * A racing downloader can land a truncated archive under a flaky mirror, which
+ * surfaces only when extraction fails, so this retries once from scratch
+ * (bounded by design — no background retry loop).
+ */
+async function downloadAndExtract(
+  github: string,
+  gitee: string,
+  ext: string,
+): Promise<{ found: string; tmpTar: string; extractDir: string }> {
+  let lastErr: unknown = new Error("下载失败");
+  for (let attempt = 1; attempt <= 2; attempt++) {
+    const tmpTar = path.join(managedBinDir(), `.download-${Date.now()}-${attempt}${ext}`);
+    const extractDir = path.join(managedBinDir(), `.extract-${Date.now()}-${attempt}`);
+    try {
+      await justgetDownload(github, gitee, tmpTar);
+      fs.mkdirSync(extractDir, { recursive: true });
+      if (ext === ".tar.gz") {
+        // system tar for tar.gz; zip goes through yauzl (pure JS) because a bare
+        // Windows has no unzip and GNU tar cannot read zip at all
+        await new Promise<void>((res, rej) => {
+          const c = spawn("tar", ["-xzf", tmpTar, "-C", extractDir]);
+          c.on("error", rej); c.on("close", (code) => code === 0 ? res() : rej(new Error("tar 解压失败")));
+        });
+      } else {
+        await extractZipToDir(tmpTar, extractDir);
+      }
+      const found = findBinRecursive(extractDir);
+      if (!found) throw new Error("解压目录未找到 cc-connect 二进制");
+      return { found, tmpTar, extractDir };
+    } catch (e) {
+      lastErr = e;
+      for (const p of [tmpTar, extractDir]) { try { fs.rmSync(p, { recursive: true, force: true }); } catch { /* ignore */ } }
+    }
+  }
+  throw lastErr;
+}
+
 /** 下载 + 解压 + 安装。返回安装信息。 */
 export async function install(tag?: string, opts: { systemBin?: boolean } = {}): Promise<Record<string, any>> {
   const targetTag = tag || (await latestVersion()).tag;
@@ -248,27 +288,11 @@ export async function install(tag?: string, opts: { systemBin?: boolean } = {}):
   const gitee = `${bases.gitee}/${targetTag}/${filename}`;
 
   fs.mkdirSync(managedBinDir(), { recursive: true });
-  const tmpTar = path.join(managedBinDir(), `.download-${Date.now()}${ext}`);
   const backupBin = path.join(managedBinDir(), "cc-connect.bak");
 
-  // 1. justget 竞速下载（github 主源 + gitee 镜像）
-  await justgetDownload(github, gitee, tmpTar);
-
-  // 2. 解压（tar.gz=系统 tar；zip=yauzl 纯 JS——裸 Windows 无 unzip，且 Git 的 GNU tar 不认 zip，都不能依赖外部命令）
-  const extractDir = path.join(managedBinDir(), `.extract-${Date.now()}`);
-  fs.mkdirSync(extractDir, { recursive: true });
+  // 1+2. download (github primary + gitee mirror, raced by justget) + extract
+  const { found, tmpTar, extractDir } = await downloadAndExtract(github, gitee, ext);
   try {
-    if (ext === ".tar.gz") {
-      await new Promise<void>((res, rej) => {
-        const c = spawn("tar", ["-xzf", tmpTar, "-C", extractDir]);
-        c.on("error", rej); c.on("close", (code) => code === 0 ? res() : rej(new Error("tar 解压失败")));
-      });
-    } else {
-      await extractZipToDir(tmpTar, extractDir);
-    }
-    // 找解压出的 cc-connect 二进制
-    const found = findBinRecursive(extractDir);
-    if (!found) throw new Error("解压目录未找到 cc-connect 二进制");
     if (!IS_WIN) fs.chmodSync(found, 0o755);
 
     // 3. 备份旧 + 安装到托管目录（运行中的镜像文件被 OS 锁定：win=EPERM/EBUSY，POSIX=ETXTBSY——
