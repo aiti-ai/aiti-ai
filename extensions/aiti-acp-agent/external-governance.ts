@@ -63,6 +63,8 @@ export const CLI_ENV_ALLOW: Record<string, string[]> = {
 	],
 	"acp": [
 		"ACP_*",
+		// codebuddy: isolated config dir + model endpoint/key overrides
+		"CODEBUDDY_CONFIG_DIR", "CODEBUDDY_BASE_URL", "CODEBUDDY_API_KEY",
 		// cline: isolated data dir + provider/model selection
 		"CLINE_DATA_DIR", "CLINE_PROVIDER_SETTINGS_PATH", "CLINE_API_KEY", "CLINE_PROVIDER", "CLINE_MODEL",
 		// iflow: isolated config dir (single provider settings.json)
