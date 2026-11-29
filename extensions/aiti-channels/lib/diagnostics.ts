@@ -106,7 +106,7 @@ export function configDiagnostics(cfg: CcConfig | null | undefined): Diag[] {
         const value = String(raw ?? "");
         if (value.trim() === "") continue; // covered by the missing check above
         if (isBlankOrPlaceholder(value)) {
-          push({ level: "error", code: "config.placeholder", scope, params: { field: key } });
+          push({ level: "error", code: "config.placeholder", scope, params: { field: key, value } });
         }
       }
 
@@ -173,26 +173,13 @@ export function runtimeDiagnostics(logPath: string, cfg: CcConfig | null | undef
   const out: Diag[] = [];
 
   // --- DingTalk auth failures -------------------------------------------
+  // Only what the log states: how many, and when the last one was. Which bot
+  // is failing is not in the message, so it is not claimed here.
   const authLines = lines.filter((l) => l.includes("authFailed") || l.includes("鉴权失败"));
   if (authLines.length > 0) {
-    // Attribute: a configured stream that never logged "stream connected" is the suspect.
-    const connected = new Set<string>();
-    for (const l of lines) {
-      const m = /stream connected.*?client_id=(\S+)/.exec(l);
-      if (m) connected.add(m[1]);
-    }
-    const suspects: string[] = [];
-    for (const project of cfg?.projects || []) {
-      for (const platform of project.platforms || []) {
-        if (platform.type !== "dingtalk") continue;
-        const cid = String((platform.options || {}).client_id ?? "").trim();
-        if (cid && !connected.has(cid)) suspects.push(project.name);
-      }
-    }
     out.push({
       level: "error",
       code: "runtime.dingtalk-auth",
-      scope: suspects.length ? suspects.join(", ") : undefined,
       params: { count: authLines.length, last: timeOf(authLines[authLines.length - 1]) },
     });
   }
