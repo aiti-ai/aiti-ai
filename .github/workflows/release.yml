@@ -356,7 +356,10 @@ jobs:
   # `node scripts/publish-gitee-mirror.mjs --tag <tag>` (needs AITI_GITEE_TOKEN).
   gitee-mirror:
     needs: release
-    runs-on: ubuntu-latest
+    # Self-hosted runner in the CN network (label self-ubuntu25): a GitHub runner
+    # cannot upload ~230 MB to Gitee without per-file timeouts, while the same
+    # upload finishes in minutes from the mainland host.
+    runs-on: [self-hosted, self-ubuntu25]
     continue-on-error: true
     steps:
       - uses: actions/checkout@v4
