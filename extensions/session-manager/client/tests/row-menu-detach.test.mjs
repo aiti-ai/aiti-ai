@@ -53,6 +53,7 @@ const HOST_SHIM_STUB = `
 export function t() { return undefined; }
 export function apiUrl(p) { return p; }
 export function getCtx() { return undefined; }
+export function getExtService() { return undefined; }
 `;
 const HELPERS_STUB = `
 export function ensureReadability(c) { return c; }
@@ -74,6 +75,9 @@ async function loadRowMenu(t) {
   const src = join(dir, "client", "src");
   mkdirSync(src, { recursive: true });
   writeFileSync(join(src, "row-menu.tsx"), readFileSync(join(srcRoot, "row-menu.tsx"), "utf8"));
+  // row-menu imports the "Insert into chat" token helper from ./sidebar — mirror it too.
+  mkdirSync(join(src, "sidebar"), { recursive: true });
+  writeFileSync(join(src, "sidebar", "session-ref.ts"), readFileSync(join(srcRoot, "sidebar", "session-ref.ts"), "utf8"));
   writeFileSync(join(src, "host-shim.ts"), HOST_SHIM_STUB);
   writeFileSync(join(src, "helpers.ts"), HELPERS_STUB);
   writeFileSync(join(src, "store.ts"), STORE_STUB);
