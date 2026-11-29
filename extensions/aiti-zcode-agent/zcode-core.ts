@@ -184,13 +184,13 @@ export function providerConfigDocument(opts: {
   defaultModelRef?: string;
 }): Record<string, unknown> {
   const reasoningValues = ["disabled", "enabled"];
-  // The runtime resolves the turn's provider model from the FIRST entry of the provider's model
-  // list (it ignores defaultModelSelection / ZCODE_MODEL for personal providers), so the selected
-  // model has to lead the list — otherwise every turn runs on whichever model happens to be #1.
+  // Model selection for personal providers: the runtime ignores defaultModelSelection and
+  // ZCODE_MODEL when resolving a turn, but it honours the provider's `modelOrder` field — the
+  // first entry there is the model every turn runs on (verified on ZCode 4.0.0: array order left
+  // untouched, only modelOrder reordered → the selected ref is what reached the gateway).
   const wanted = (opts.defaultModelRef ?? "").slice((opts.defaultModelRef ?? "").indexOf("/") + 1);
-  const orderedModels = wanted
-    ? [...opts.models].sort((a, b) => (a.modelId === wanted ? -1 : b.modelId === wanted ? 1 : 0))
-    : opts.models;
+  const modelIds = opts.models.map((m) => m.modelId);
+  const modelOrder = wanted ? [wanted, ...modelIds.filter((id) => id !== wanted)] : modelIds;
   const isGateway = opts.providerId === GATEWAY_PROVIDER_ID;
   const apiType = opts.apiType ?? (isGateway ? "openai-chat-completions" : "anthropic-messages");
   const apiBase = isGateway && !/\/v1\/?$/.test(opts.baseURL) ? `${opts.baseURL.replace(/\/+$/, "")}/v1` : opts.baseURL;
@@ -229,7 +229,8 @@ export function providerConfigDocument(opts: {
             ...(opts.providerName ? { providerName: opts.providerName } : {}),
             config: {
               group: "standard-personal",
-              personalModelIds: orderedModels.map((m) => m.modelId),
+              personalModelIds: modelIds,
+      modelOrder,
               access: { type: isGateway ? "api-key" : "zhipu-coding-plan-api-key", apiKey: opts.apiKey },
               api: { type: apiType, baseUrl: apiBase },
             },
@@ -238,9 +239,14 @@ export function providerConfigDocument(opts: {
       },
       modelConfigRules: {
         providerModelRules: [],
-        manualProviderModelRules: orderedModels.map(modelCard),
+        manualProviderModelRules: opts.models.map(modelCard),
       },
-      ...(defProvider && defModel ? { defaultModelSelection: { providerId: defProvider, modelId: defModel } } : {}),
+      // The runtime validates the selection against the model card: a card that declares
+      // optionSpecs.reasoningLevel rejects a selection without options.reasoningLevel and falls
+      // back to the registry's FIRST model, so the tier has to ride along.
+      ...(defProvider && defModel
+        ? { defaultModelSelection: { providerId: defProvider, modelId: defModel, options: { reasoningLevel: ZCODE_REASONING_LEVEL } } }
+        : {}),
     },
   };
   return doc;
