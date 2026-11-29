@@ -47,6 +47,20 @@ only for the visible set. Toggle `showUnknown` for a read-only stat-level list.
   was opened from the dock restores the docked block; closing the block via
   its header menu stays fully closed.
 
+## Small screens
+
+Layout follows the panel's own width (ResizeObserver), not the window: the
+floating panel is resizable, and on phones it runs edge-to-edge.
+
+- ≤640px panel: the detail view becomes a full-cover sheet with a back arrow;
+  the system back gesture closes the sheet first, then the panel.
+- ≤480px of row width: compact columns, always-visible row actions, no ⋯
+  (tapping the row already opens the detail view).
+- ≤380px: the age column drops; name / PID / CPU / memory keep single-line
+  values instead of wrapping.
+- A docked detail drawer (wide panels) reserves its 320px and the table
+  reflows, so no column ever hides underneath it.
+
 ## Features
 
 | id | default | meaning |

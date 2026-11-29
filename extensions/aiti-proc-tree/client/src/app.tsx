@@ -8,7 +8,9 @@
 import { useEffect, useMemo, useState, useRef, apiUrl, t, extFeatures, onFeatureChange, getExtService, ensureMaterialized } from "./host-shim";
 import { usePresent, useBlockCollapsed, DockBody, isSidebarDockState, sidebarZoneOf, declareDockZones, seedDockDefault, seedBlockCollapsedDefault, present, useDockHeaderState, useDockHeaderStateOf, type DockHeaderAction } from "@aiti-ai/ext-shared/ext-float-dock";
 import { uiAlert, uiConfirm } from "@aiti-ai/ext-shared/ui-dialogs";
+import { dismissOnBack } from "@aiti-ai/ext-shared/overlay-back-client";
 import { fmtBytes, fmtCpu, fmtDuration } from "../../core.ts";
+import { DRAWER_W, layoutTiers, rowMetrics } from "./layout.ts";
 
 export const PT_KEY = "aiti-proc-tree:panel";
 
@@ -233,21 +235,26 @@ function Triangle(props: { open: boolean; onClick: (e: any) => void }) {
 
 // ---------------------------------------------------------------- row
 
-/** Compact column mode: below this container width the numeric columns shrink and
- *  the action column collapses into the ⋯ menu (no hover-only buttons on touch). */
-const COMPACT_W = 480;
+// Width tiers and row metrics live in ./layout.ts (pure, unit-tested).
 
-function useCompact(): boolean {
-  const [compact, setCompact] = useState(() => (typeof window !== "undefined" ? window.innerWidth <= COMPACT_W : false));
+/** Measure the panel element (ResizeObserver) — ResizeObserver is event-driven, no polling. */
+function useContainerWidth(): [any, number] {
+  const ref = useRef<any>(null);
+  const [width, setWidth] = useState<number>(() => (typeof window !== "undefined" ? window.innerWidth : 1024));
   useEffect(() => {
-    if (typeof window === "undefined") return;
-    const mq = window.matchMedia("(max-width: " + COMPACT_W + "px)");
-    const on = () => setCompact(mq.matches);
-    on();
-    try { mq.addEventListener("change", on); return () => mq.removeEventListener("change", on); }
-    catch { mq.addListener(on); return () => mq.removeListener(on); }
+    const el = ref.current;
+    if (!el) return;
+    const read = () => setWidth(Math.round(el.getBoundingClientRect().width) || window.innerWidth);
+    read();
+    if (typeof ResizeObserver === "undefined") {
+      window.addEventListener("resize", read);
+      return () => window.removeEventListener("resize", read);
+    }
+    const ro = new ResizeObserver(read);
+    ro.observe(el);
+    return () => ro.disconnect();
   }, []);
-  return compact;
+  return [ref, width];
 }
 
 function ProcRow(props: {
@@ -261,11 +268,13 @@ function ProcRow(props: {
   hasChildren: boolean;
   selected: number | null;
   compact: boolean;
+  tiny: boolean;
 }) {
-  const { node, depth, expanded, toggle, onSelect, onKill, onTerminal, hasChildren, selected, compact } = props;
+  const { node, depth, expanded, toggle, onSelect, onKill, onTerminal, hasChildren, selected, compact, tiny } = props;
   const [hover, setHover] = useState(false);
   const open = expanded.has(node.pid);
   const dim = node.state === "Z" || node.state === "zombie";
+  const m = rowMetrics(compact, tiny);
   return (
     <div
       onMouseEnter={() => setHover(true)}
@@ -273,36 +282,38 @@ function ProcRow(props: {
       onClick={() => { if (node.pid > 0) onSelect(node.pid); }}
       onDoubleClick={() => { if (node.kind === "terminal" && node.sessionId) onTerminal(node); }}
       style={{
-        display: "flex", alignItems: "center", gap: 6, padding: "3px 8px 3px " + (8 + depth * 14) + "px",
+        display: "flex", alignItems: "center", gap: m.gap, padding: "3px " + m.padX + "px 3px " + (m.padX + depth * m.indent) + "px",
         borderBottom: "1px solid color-mix(in srgb, var(--border,#333) 45%, transparent)",
         background: selected === node.pid ? "color-mix(in srgb, var(--accent,#4c8bf5) 14%, transparent)" : hover ? "var(--bg-hover,rgba(255,255,255,0.04))" : "transparent",
-        cursor: "pointer", fontSize: 12, minHeight: 26,
+        cursor: "pointer", fontSize: 12, minHeight: compact ? 30 : 26,
       }}
     >
       {hasChildren ? <Triangle open={open} onClick={(e: any) => { e.stopPropagation(); toggle(node.pid); }} /> : <span style={{ width: 14, flexShrink: 0 }} />}
       <Dot color={kindColor(node.kind)} title={node.kind} />
-      <span style={{ flex: "1 1 auto", minWidth: 90, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", opacity: dim ? 0.55 : 1 }}>
+      <span style={{ flex: "1 1 auto", minWidth: m.nameMin, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", opacity: dim ? 0.55 : 1 }}>
         {node.label}
         {node.instance === "detached" ? <span style={{ marginLeft: 5, fontSize: 9, color: "var(--text-dim,#888)" }}>detached</span> : null}
         {node.attached ? <span style={{ marginLeft: 5, fontSize: 9, color: "var(--text-dim,#888)" }}>attached</span> : null}
         {node.instance === "external" ? <span style={{ marginLeft: 5, fontSize: 9, color: "var(--text-dim,#888)" }}>ext</span> : null}
       </span>
-      <span style={{ width: compact ? 48 : 62, textAlign: "right", fontVariantNumeric: "tabular-nums", color: "var(--text-dim,#9aa0a6)" }}>{node.pid}</span>
-      <span style={{ width: compact ? 40 : 52, textAlign: "right", fontVariantNumeric: "tabular-nums", color: (node.cpu || 0) >= 70 ? "#d4574e" : "var(--text)" }}>{fmtCpu(node.cpu)}</span>
-      <span style={{ width: compact ? 46 : 66, textAlign: "right", fontVariantNumeric: "tabular-nums", color: "var(--text-dim,#9aa0a6)" }}>{compact ? fmtBytes(node.mem, 0) : fmtBytes(node.mem)}</span>
-      <span style={{ width: compact ? 44 : 66, textAlign: "right", fontVariantNumeric: "tabular-nums", color: "var(--text-dim,#9aa0a6)" }}>{compact ? fmtDuration(node.etimeMs).replace(/ \d+s$/, "") : fmtDuration(node.etimeMs)}</span>
-      <span style={{ width: compact ? 22 : 56, display: "flex", justifyContent: "flex-end", gap: 2, flexShrink: 0 }}>
-        {/* Touch: always-visible (hover is unreliable); desktop: hover-only to keep rows calm. */}
-        {compact || hover ? (
-          <>
-            {node.canKill ? (
-              <button type="button" title={t("结束进程")} onClick={(e: any) => { e.stopPropagation(); onKill(node, "single"); }}
-                style={{ width: 20, height: 20, padding: 0, border: "none", borderRadius: 4, background: "none", color: "#d4574e", cursor: "pointer", fontSize: 12 }}>✕</button>
-            ) : null}
-            <button type="button" title={t("查看详情")} onClick={(e: any) => { e.stopPropagation(); onSelect(node.pid); }}
-              style={{ width: 20, height: 20, padding: 0, border: "none", borderRadius: 4, background: "none", color: "var(--text-dim,#888)", cursor: "pointer", fontSize: 12 }}>⋯</button>
-          </>
+      <span style={{ width: m.pid, flexShrink: 0, textAlign: "right", whiteSpace: "nowrap", fontVariantNumeric: "tabular-nums", color: "var(--text-dim,#9aa0a6)" }}>{node.pid}</span>
+      <span style={{ width: m.cpu, flexShrink: 0, textAlign: "right", whiteSpace: "nowrap", fontVariantNumeric: "tabular-nums", color: (node.cpu || 0) >= 70 ? "#d4574e" : "var(--text)" }}>{fmtCpu(node.cpu)}</span>
+      <span style={{ width: m.mem, flexShrink: 0, textAlign: "right", whiteSpace: "nowrap", fontVariantNumeric: "tabular-nums", color: "var(--text-dim,#9aa0a6)" }}>{compact ? fmtBytes(node.mem, 0) : fmtBytes(node.mem)}</span>
+      {tiny ? null : (
+        <span style={{ width: m.etime, flexShrink: 0, textAlign: "right", whiteSpace: "nowrap", fontVariantNumeric: "tabular-nums", color: "var(--text-dim,#9aa0a6)" }}>{compact ? fmtDuration(node.etimeMs).replace(/ \d+s$/, "") : fmtDuration(node.etimeMs)}</span>
+      )}
+      <span style={{ width: m.actions, display: "flex", justifyContent: "flex-end", gap: 2, flexShrink: 0 }}>
+        {/* Touch: always-visible (hover is unreliable); desktop: hover-only to keep rows calm.
+            Compact drops the ⋯ (tapping the row already opens the drawer) so the kill button
+            fits the narrow action cell instead of overflowing it. */}
+        {node.canKill ? (
+          <button type="button" title={t("结束进程")} aria-label={t("结束进程")} onClick={(e: any) => { e.stopPropagation(); onKill(node, "single"); }}
+            style={{ display: compact || hover ? "inline-block" : "none", width: 20, height: 20, padding: 0, border: "none", borderRadius: 4, background: "none", color: "#d4574e", cursor: "pointer", fontSize: 12 }}>✕</button>
         ) : null}
+        {compact ? null : (
+          <button type="button" title={t("查看详情")} onClick={(e: any) => { e.stopPropagation(); onSelect(node.pid); }}
+            style={{ display: hover ? "inline-block" : "none", width: 20, height: 20, padding: 0, border: "none", borderRadius: 4, background: "none", color: "var(--text-dim,#888)", cursor: "pointer", fontSize: 12 }}>⋯</button>
+        )}
       </span>
     </div>
   );
@@ -310,10 +321,14 @@ function ProcRow(props: {
 
 // ---------------------------------------------------------------- detail drawer
 
-function DetailDrawer(props: { pid: number; onClose: () => void; onTerminal: (node: ProcNode) => void; onOpenSession: (node: ProcNode) => void; onKill: (node: ProcNode, mode: "single" | "subtree") => void; onNotify: (msg: string) => void }) {
+function DetailDrawer(props: { pid: number; narrow: boolean; onClose: () => void; onTerminal: (node: ProcNode) => void; onOpenSession: (node: ProcNode) => void; onKill: (node: ProcNode, mode: "single" | "subtree") => void; onNotify: (msg: string) => void }) {
   const [data, setData] = useState<any>(null);
   const [error, setError] = useState<string | null>(null);
   const dataRef = useRef<any>(null);
+  // Phone / narrow panel: the drawer is a full-cover sheet, so the system back
+  // gesture must peel it off first (close the drawer, not the whole panel).
+  // Desktop and wide panels stay inert inside dismissOnBack.
+  useEffect(() => dismissOnBack(() => getExtService<any>("pi-web.overlayBack"), props.onClose), []);
   useEffect(() => {
     let stopped = false;
     setError(null);
@@ -349,25 +364,33 @@ function DetailDrawer(props: { pid: number; onClose: () => void; onTerminal: (no
 
   const node: ProcNode | undefined = data?.node;
   const env: Record<string, string> = data?.detail?.env || {};
+  // Narrow sheet: it has the full panel width, so the label gutter can breathe
+  // ("Working directory" fits) instead of wrapping into two lines.
+  const fw = props.narrow ? 92 : 78;
   return (
-    <div style={{ position: "absolute", top: 0, right: 0, bottom: 0, width: 320, borderLeft: "1px solid var(--border,#333)", background: "var(--bg-panel,var(--bg,elevated))", display: "flex", flexDirection: "column", zIndex: 2, fontSize: 11, opacity: stale ? 0.55 : 1, transition: "opacity 0.15s" }}>
+    <div style={{ position: "absolute", top: props.narrow ? 0 : 36, right: 0, bottom: 0, left: props.narrow ? 0 : undefined, width: props.narrow ? "auto" : DRAWER_W, borderLeft: props.narrow ? "none" : "1px solid var(--border,#333)", background: "var(--bg-panel,var(--bg,elevated))", display: "flex", flexDirection: "column", zIndex: 2, fontSize: 11, opacity: stale ? 0.55 : 1, transition: "opacity 0.15s" }}>
       <div style={{ display: "flex", alignItems: "center", gap: 6, padding: "8px 10px", borderBottom: "1px solid var(--border,#333)" }}>
-        <Dot color={kindColor(node?.kind || "unknown")} />
-        <strong style={{ flex: 1, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{node ? node.label : t("详情")}</strong>
+        {props.narrow ? (
+          <button type="button" aria-label={t("返回")} title={t("返回")} onClick={props.onClose}
+            style={{ width: 26, height: 26, padding: 0, marginLeft: -4, border: "none", borderRadius: 6, background: "none", color: "var(--text)", cursor: "pointer", fontSize: 15, flexShrink: 0 }}>←</button>
+        ) : (
+          <Dot color={kindColor(node?.kind || "unknown")} />
+        )}
+        <strong style={{ flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{node ? node.label : t("详情")}</strong>
         {node && node.kind === "terminal" && node.sessionId ? (
           <ActionChip label={t("打开终端")} icon="terminal" onClick={() => props.onTerminal(node)} />
         ) : null}
         {node && (node.kind === "agent" || node.kind === "helper") && node.sessionId && node.owner === "agent-starter" ? (
           <ActionChip label={data.sessionName || t("打开会话")} icon="chat" title={t("打开对应会话") + (data.sessionName ? " · " + data.sessionName : "")} onClick={() => props.onOpenSession(node)} truncate />
         ) : null}
-        <button type="button" onClick={props.onClose} style={{ fontSize: 12, padding: "0 4px", background: "none", border: "none", cursor: "pointer", color: "var(--text-dim,#888)" }}>✕</button>
+        <button type="button" onClick={props.onClose} aria-label={t("关闭")} title={t("关闭")} style={{ display: props.narrow ? "none" : "inline-block", fontSize: 12, padding: "0 4px", background: "none", border: "none", cursor: "pointer", color: "var(--text-dim,#888)" }}>✕</button>
       </div>
-      <div style={{ flex: 1, overflow: "auto", padding: "8px 10px" }}>
+      <div style={{ flex: 1, overflow: "auto", padding: props.narrow ? "8px" : "8px 10px" }}>
         {error ? <div style={{ color: "#d4574e" }}>{error}</div> : null}
         {!data && !error ? <div style={{ color: "var(--text-dim,#888)" }}>{t("加载中")}</div> : null}
         {data ? (
           <>
-            <Field k={t("PID")} v={String(data.pid)} extra={
+            <Field k={t("PID")} v={String(data.pid)} lw={fw} extra={
               node && node.canKill ? (
                 <span style={{ display: "inline-flex", gap: 4, marginLeft: 6 }}>
                   <button type="button" title={t("确认结束") + " · " + t("TERM→KILL")} onClick={() => props.onKill(node!, "single")}
@@ -385,16 +408,16 @@ function DetailDrawer(props: { pid: number; onClose: () => void; onTerminal: (no
                 </span>
               ) : null
             } />
-            <Field k={t("状态")} v={(data.detail?.state || node?.state || "") + (node?.owner ? " · " + node.owner : "")} />
-            <Field k={t("用户")} v={data.detail?.user || node?.user || ""} />
-            <Field k={t("工作目录")} v={data.detail?.cwd || node?.cwd || ""} />
-            <Field k={t("来源")} v={(node?.source || "") + (node?.transport ? " · " + node.transport : "")} />
-            {data.sessionName ? <Field k={t("会话")} v={data.sessionName} /> : null}
-            {node?.url ? <Field k="URL" v={node.url} /> : null}
-            {node?.socket ? <Field k={t("套接字 / Unit")} v={node.socket} /> : null}
+            <Field k={t("状态")} v={(data.detail?.state || node?.state || "") + (node?.owner ? " · " + node.owner : "")} lw={fw} />
+            <Field k={t("用户")} v={data.detail?.user || node?.user || ""} lw={fw} />
+            <Field k={t("工作目录")} v={data.detail?.cwd || node?.cwd || ""} lw={fw} />
+            <Field k={t("来源")} v={(node?.source || "") + (node?.transport ? " · " + node.transport : "")} lw={fw} />
+            {data.sessionName ? <Field k={t("会话")} v={data.sessionName} lw={fw} /> : null}
+            {node?.url ? <Field k="URL" v={node.url} lw={fw} /> : null}
+            {node?.socket ? <Field k={t("套接字 / Unit")} v={node.socket} lw={fw} /> : null}
             {listen && listen.ports.length ? (
               <div style={{ display: "flex", gap: 8, padding: "2px 0", alignItems: "baseline" }}>
-                <span style={{ color: "var(--text-dim,#888)", width: 78, flexShrink: 0 }}>{t("监听端口")}</span>
+                <span style={{ color: "var(--text-dim,#888)", width: fw, flexShrink: 0 }}>{t("监听端口")}</span>
                 <div style={{ display: "flex", flexDirection: "column", gap: 1, minWidth: 0 }}>
                   {listen.ports.map((p) => (
                     <div key={p.addr} style={{ fontSize: 10, lineHeight: 1.6, wordBreak: "break-all" }}>
@@ -409,7 +432,7 @@ function DetailDrawer(props: { pid: number; onClose: () => void; onTerminal: (no
             ) : null}
             {listen && !listen.ports.length && listen.note ? (
               <div style={{ display: "flex", gap: 8, padding: "2px 0", alignItems: "baseline", flexWrap: "wrap" }}>
-                <span style={{ color: "var(--text-dim,#888)", width: 78, flexShrink: 0 }}>{t("监听端口")}</span>
+                <span style={{ color: "var(--text-dim,#888)", width: fw, flexShrink: 0 }}>{t("监听端口")}</span>
                 <span style={{ wordBreak: "break-all", color: "var(--text-dim,#888)", fontSize: 10 }}>{t("端口扫描不可用")} · {listen.note}</span>
               </div>
             ) : null}
@@ -442,7 +465,7 @@ function DetailDrawer(props: { pid: number; onClose: () => void; onTerminal: (no
                 </div>
               ))}
             </div>
-            {data.parent ? <Field k={t("父进程")} v={data.parent.label + " (" + data.parent.pid + ")"} /> : null}
+            {data.parent ? <Field k={t("父进程")} v={data.parent.label + " (" + data.parent.pid + ")"} lw={fw} /> : null}
             <div style={{ color: "var(--text-dim,#888)", marginTop: 4 }}>{t("子进程")}（{Array.isArray(data.children) ? data.children.length : 0}）</div>
             {(data.children || []).map((c: any) => (
               <div key={c.pid} style={{ padding: "1px 0", opacity: 0.9 }}>{c.label} <span style={{ color: "var(--text-dim,#888)" }}>({c.pid})</span></div>
@@ -593,10 +616,10 @@ interface ListenPort {
   tunnelUrl?: string;
 }
 
-function Field(props: { k: string; v: string; extra?: any }) {
+function Field(props: { k: string; v: string; lw?: number; extra?: any }) {
   return (
     <div style={{ display: "flex", gap: 8, padding: "2px 0", alignItems: "baseline", flexWrap: "wrap" }}>
-      <span style={{ color: "var(--text-dim,#888)", width: 78, flexShrink: 0 }}>{props.k}</span>
+      <span style={{ color: "var(--text-dim,#888)", width: props.lw ?? 78, flexShrink: 0 }}>{props.k}</span>
       <span style={{ wordBreak: "break-all" }}>{props.v || "—"}</span>
       {props.extra || null}
     </div>
@@ -606,7 +629,7 @@ function Field(props: { k: string; v: string; extra?: any }) {
 // ---------------------------------------------------------------- main app
 
 function ProcTreeApp() {
-  const compact = useCompact();
+  const [rootRef, panelW] = useContainerWidth();
   const features = extFeatures();
   const [intervalSec, setIntervalSec] = useState<number>(() => num(features.interval, 2, 1, 30));
   const [limit, setLimit] = useState<number>(() => num(features.limit, 200, 0, 2000));
@@ -624,6 +647,12 @@ function ProcTreeApp() {
   const [selected, setSelected] = useState<number | null>(null);
   const [collapsedGroups, setCollapsedGroups] = useState<Set<string>>(new Set());
   const [toast, setToast] = useState<string | null>(null);
+
+  // Narrow panel (phone sheet or a float dragged thin): the drawer covers the
+  // list instead of squeezing it into a sliver. Tiers follow the width the rows
+  // actually get (a docked drawer steals 320px from them).
+  const { narrow, compact, tiny } = layoutTiers(panelW, selected != null);
+  const m = rowMetrics(compact, tiny);
 
   useEffect(() => {
     const off = onFeatureChange(() => {
@@ -750,6 +779,7 @@ function ProcTreeApp() {
           hasChildren={Boolean(index.children.get(kid.pid)?.length)}
           selected={selected}
           compact={compact}
+          tiny={tiny}
         />,
       );
       if (expanded.has(kid.pid)) out.push(...renderChildren(kid, depth + 1));
@@ -758,7 +788,7 @@ function ProcTreeApp() {
   };
 
   const body = (
-    <div style={{ position: "relative", display: "flex", flexDirection: "column", height: "100%", minHeight: 0 }}>
+    <div ref={rootRef} style={{ position: "relative", display: "flex", flexDirection: "column", height: "100%", minHeight: 0, minWidth: 0 }}>
       <div
         data-ext-float-drag="1"
           style={{
@@ -781,6 +811,9 @@ function ProcTreeApp() {
             style={{ width: 26, height: 26, padding: 0, border: "none", borderRadius: 6, background: "none", color: "var(--text-muted,var(--text-dim,#888))", cursor: "pointer", fontSize: 13, flexShrink: 0 }}
           >✕</button>
       </div>
+      {/* Docked drawer (wide panel): reserve its width so the table reflows instead
+          of sitting hidden underneath. Narrow panels use a full-cover sheet. */}
+      <div style={{ display: "flex", flexDirection: "column", flex: 1, minHeight: 0, paddingRight: selected != null && !narrow ? DRAWER_W : 0, transition: "padding-right 0.15s" }}>
       <div style={{ display: "flex", alignItems: "center", gap: 6, padding: "6px 8px", borderBottom: "1px solid var(--border,#333)", flexWrap: "wrap" }}>
         <input
           value={search}
@@ -803,27 +836,27 @@ function ProcTreeApp() {
         {data && data.nodes.length === 0 ? <div style={{ padding: 10, color: "var(--text-dim,#888)", fontSize: 11 }}>{t("空")}</div> : null}
         {data && data.nodes.length > 0 ? (
           <>
-            <div style={{ display: "flex", alignItems: "center", gap: 6, padding: "3px 8px", fontSize: 10, color: "var(--text-dim,#888)", borderBottom: "1px solid var(--border,#333)", position: "sticky", top: 0, background: "var(--bg,elevated)", zIndex: 1 }}>
+            <div style={{ display: "flex", alignItems: "center", gap: m.gap, padding: "3px " + m.padX + "px", fontSize: 10, color: "var(--text-dim,#888)", borderBottom: "1px solid var(--border,#333)", position: "sticky", top: 0, background: "var(--bg,elevated)", zIndex: 1 }}>
               <span style={{ width: 14, flexShrink: 0 }} />
               <span
                 onClick={() => applySort("name")}
                 title={t("按名称排序")}
-                style={{ flex: "1 1 auto", minWidth: 90, cursor: "pointer", userSelect: "none", display: "inline-flex", alignItems: "center", gap: 2 }}
+                style={{ flex: "1 1 auto", minWidth: m.nameMin, cursor: "pointer", userSelect: "none", display: "inline-flex", alignItems: "center", gap: 2 }}
               >{t("名称")}<SortArrow active={sortKey === "name"} dir={sortDir} /></span>
               {([
-                ["pid", "PID", compact ? 48 : 62, false],
-                ["cpu", "CPU", compact ? 40 : 52, false],
-                ["mem", compact ? t("内存").slice(0, 2) : t("内存"), compact ? 46 : 66, true],
-                ["etime", compact ? t("时长").slice(0, 1) : t("时长"), compact ? 44 : 66, true],
+                ["pid", "PID", m.pid, false],
+                ["cpu", "CPU", m.cpu, false],
+                ["mem", t("内存"), m.mem, true],
+                ...(tiny ? [] : [["etime", t("时长"), m.etime, true]]),
               ] as Array<[SortKey, string, number, boolean]>).map(([key, label, width, right]) => (
                 <span
                   key={key}
                   onClick={() => applySort(key)}
                   title={right ? t("点击排序（再次点击切换升/降序）") : t("点击排序")}
-                  style={{ width, textAlign: "right", cursor: "pointer", userSelect: "none", display: "inline-flex", alignItems: "center", justifyContent: "flex-end", gap: 2 }}
+                  style={{ width, flexShrink: 0, textAlign: "right", whiteSpace: "nowrap", cursor: "pointer", userSelect: "none", display: "inline-flex", alignItems: "center", justifyContent: "flex-end", gap: 2 }}
                 >{label}<SortArrow active={sortKey === key} dir={sortDir} /></span>
               ))}
-              <span style={{ width: compact ? 22 : 56 }} />
+              <span style={{ width: m.actions, flexShrink: 0 }} />
             </div>
             {groups.map((g) => {
               const gcollapsed = collapsedGroups.has(g.key);
@@ -836,7 +869,7 @@ function ProcTreeApp() {
                   </div>
                   {gcollapsed ? null : g.roots.map((root) => (
                     <div key={root.pid}>
-                      <ProcRow node={root} depth={0} expanded={expanded} toggle={toggle} onSelect={setSelected} onKill={doKill} onTerminal={openTerminal} hasChildren={Boolean(index.children.get(root.pid)?.length)} selected={selected} compact={compact} />
+                      <ProcRow node={root} depth={0} expanded={expanded} toggle={toggle} onSelect={setSelected} onKill={doKill} onTerminal={openTerminal} hasChildren={Boolean(index.children.get(root.pid)?.length)} selected={selected} compact={compact} tiny={tiny} />
                       {expanded.has(root.pid) ? renderChildren(root, 1) : null}
                     </div>
                   ))}
@@ -859,12 +892,14 @@ function ProcTreeApp() {
           <span style={{ marginLeft: "auto" }}>{data.instance.mode} · {data.instance.selfPid}</span>
         </div>
       ) : null}
+      </div>
 
       {toast ? <div style={{ position: "absolute", left: 10, bottom: 28, padding: "4px 8px", borderRadius: 6, background: "color-mix(in srgb, var(--accent,#4c8bf5) 20%, transparent)", fontSize: 10 }}>{toast}</div> : null}
 
       {selected != null ? (
         <DetailDrawer
           pid={selected}
+          narrow={narrow}
           onClose={() => setSelected(null)}
           onTerminal={(node) => { openTerminal(node); }}
           onOpenSession={openAgentSession}
@@ -1063,6 +1098,10 @@ export function ProcTreeDockFace() {
 }
 
 /** Floating panel (pages slot, data-ext-float contract). */
+/** Floating panel (pages slot, data-ext-float contract). No inline min-width: a
+ *  fixed 420px floor used to override the float's full-screen width:100%
+ *  !important on a 390px phone, clipping the close button and action column off
+ *  the right edge. The resize floor lives in data-ext-float-min-w instead. */
 export function ProcTreePage() {
   const st = usePresent(PT_KEY);
   if (st !== "floating") return null;
@@ -1072,10 +1111,12 @@ export function ProcTreePage() {
       data-ext-float-key={PT_KEY}
       data-ext-float-w={980}
       data-ext-float-h={640}
+      data-ext-float-min-w={340}
+      data-ext-float-min-h={300}
       data-ext-float-full="1"
       data-ext-float-dock={`${sidebarZoneOf(PT_KEY)} right-panel`}
       data-ext-float-dock-default={sidebarZoneOf(PT_KEY)}
-      style={{ display: "flex", flexDirection: "column", width: "100%", height: "100%", minWidth: 420, minHeight: 320, background: "var(--bg,elevated)", border: "1px solid var(--border,#333)", borderRadius: 10, overflow: "hidden", boxShadow: "0 18px 50px rgba(0,0,0,0.45)" }}
+      style={{ display: "flex", flexDirection: "column", width: "100%", height: "100%", minWidth: 0, background: "var(--bg,elevated)", border: "1px solid var(--border,#333)", borderRadius: 10, overflow: "hidden", boxShadow: "0 18px 50px rgba(0,0,0,0.45)" }}
     >
       <ProcTreeApp />
     </div>
