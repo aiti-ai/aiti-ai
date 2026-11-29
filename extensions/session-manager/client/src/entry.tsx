@@ -78,6 +78,9 @@ import { useGate, usePresent, seedDockDefault } from "@aiti-ai/ext-shared/ext-fl
 import { lazyExtView, createLazyModule } from "@aiti-ai/ext-shared/ext-lazy";
 import { MenuActionRow } from "@aiti-ai/ext-shared/menu-row";
 import type { WorkspaceManageProps } from "./workspace-manage";
+import { ComposerArchiveButton } from "./composer-archive";
+import { PendingRowMeta } from "./pending-row-meta";
+import { ensurePendingWatch } from "./pending-archive-state";
 
 // ---- 懒 chunk 引用（面板/看板/标签树/菜单三件套/工作区管理）----
 const panelRef = createLazyModule(() => import("./sessions-panel"));
@@ -609,6 +612,25 @@ export default function register(ctx: Record<string, unknown>) {
   // 上传能力服务化（v2 Workspace Hub 复用，aiti-quickstart soft-depend）：UploadDialog
   // 开关提为模块级 store（window 事件 + 常驻宿主组件）——第三方 open({onSelect,onClose})
   // 直接驱动既有弹窗，上传零重实现。服务缺席（本扩展禁用）时消费方降级提示。
+  // Composer toolbar archive button (composerTools slot: desktop control row + mobile "+"
+  // panel bottom row). Feature gated so extman can hide it; placement follows the manifest
+  // order, which puts session-manager after aiti-queue-keeper (i.e. right after the queue
+  // import/export button the user pointed at).
+  const applyComposerArchive = () => {
+    const features = typeof ctx.getFeatures === "function" ? ctx.getFeatures() : {};
+    const enabled = features["behavior.composer-archive"] !== false;
+    ctx.disposeItems?.("composerTools", ["archive"]);
+    if (enabled) ctx.registerItems?.("composerTools", [{ id: "archive", render: ComposerArchiveButton }]);
+  };
+  applyComposerArchive();
+  ctx.onFeatureChange?.(applyComposerArchive);
+  // Row chip: the armed session stays visible in the sidebar while another session is open
+  // (the countdown is server-side and session-keyed, not tied to the current view).
+  ctx.registerItems?.("sessionRowMeta", [{ id: "pending-archive", render: PendingRowMeta }]);
+  // Page-level pending watcher: state + notification replay even when no session is open
+  // (feature toggle only hides the button, the archive itself keeps running server-side).
+  ensurePendingWatch();
+
   ctx.registerItems?.("dialogs", [{ id: "upload-dialog-service", render: UploadDialogServiceHost }]);
   const disposeUploadSvc = typeof ctx.registerExtService === "function"
     ? ctx.registerExtService("session-manager.uploadWorkspace", { open: openWorkspaceUploadDialog })
