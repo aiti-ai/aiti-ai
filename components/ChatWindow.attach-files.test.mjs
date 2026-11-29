@@ -6,8 +6,9 @@ import { createJiti } from "jiti";
 import ts from "typescript";
 
 const jiti = createJiti(import.meta.url);
-const { dropMentionText, splitDroppedItems } = await jiti.import("../lib/file-upload-client.ts");
+const { collectDroppedItems, dropMentionText, fileUploadItems, MAX_UPLOAD_TOTAL_BYTES, splitDroppedItems, summarizeNames, uploadTotalBytes } = await jiti.import("../lib/file-upload-client.ts");
 const { buildFileAtMentionsText } = await jiti.import("../lib/file-fuzzy.ts");
+const { formatImageBytes } = await jiti.import("../lib/model-image-limits.ts");
 
 const sourceText = readFileSync(new URL("./ChatWindow.tsx", import.meta.url), "utf8");
 const source = ts.createSourceFile("ChatWindow.tsx", sourceText, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
@@ -29,6 +30,22 @@ const photo = new File(["x"], "photo.png", { type: "image/png" });
 const report = new File(["x"], "report.pdf", { type: "application/pdf" });
 const log = new File(["x"], "server.log", { type: "" });
 
+function folder(name, children) {
+  return {
+    name,
+    isFile: false,
+    isDirectory: true,
+    createReader() {
+      const entries = Object.entries(children).map(([childName, value]) => (
+        value instanceof File
+          ? { name: childName, isFile: true, isDirectory: false, file: (resolve) => resolve(value) }
+          : folder(childName, value)
+      ));
+      return { readEntries: (resolve) => resolve(entries.splice(0, entries.length)) };
+    },
+  };
+}
+
 /** Shared scope stubbing the composer ref, notices, and the upload API. */
 function makeScope({ cwd = "/project", response } = {}) {
   const calls = { images: [], uploads: [], mentions: [], notices: [], refreshed: 0 };
@@ -44,16 +61,22 @@ function makeScope({ cwd = "/project", response } = {}) {
     addNotice: (notice) => calls.notices.push([notice.type, notice.message]),
     t: (key, vars) => (vars ? `${key} ${JSON.stringify(vars)}` : key),
     onFilesUploaded: () => { calls.refreshed += 1; },
+    collectDroppedItems,
+    fileUploadItems,
     splitDroppedItems,
+    summarizeNames,
+    uploadTotalBytes,
+    MAX_UPLOAD_TOTAL_BYTES,
+    formatImageBytes,
     dropMentionText,
     buildFileAtMentionsText,
-    uploadFiles: async (target, uploads, strategy, _onProgress, ensureDir) => {
-      calls.uploads.push([target, uploads.map((file) => file.name), strategy, ensureDir === true]);
+    uploadFiles: async (target, items, strategy, _onProgress, ensureDir) => {
+      calls.uploads.push([target, items.map((item) => item.path), strategy, ensureDir === true]);
       return response;
     },
   };
   scope.uploadAttachedFiles = chatWindowCallback("uploadAttachedFiles", scope);
-  scope.uploadDroppedFiles = chatWindowCallback("uploadDroppedFiles", scope);
+  scope.uploadDroppedItems = chatWindowCallback("uploadDroppedItems", scope);
   scope.onDrop = chatWindowCallback("onDrop", scope);
   scope.onAttachFiles = chatWindowCallback("onAttachFiles", scope);
   return { scope, calls };
@@ -67,10 +90,10 @@ async function attach(files, options) {
   return calls;
 }
 
-/** Drops files onto the chat area. */
-async function drop(files, options) {
+/** Drops files or folders onto the chat area. */
+async function drop(items, options) {
   const { scope, calls } = makeScope(options);
-  scope.onDrop(files.map((file) => ({ kind: "file", file })));
+  scope.onDrop(items.map((item) => (item instanceof File ? { kind: "file", file: item } : item)));
   await new Promise((resolve) => setImmediate(resolve));
   return calls;
 }
@@ -113,6 +136,25 @@ test("drag-and-drop keeps uploading into the project root (#1101)", async () => 
   assert.deepEqual(calls.mentions, ["@report.pdf "]);
   assert.deepEqual(calls.notices, [["success", 'chat.dropUploaded {"count":1}']]);
   assert.equal(calls.refreshed, 1);
+});
+
+test("a dropped folder uploads with its subfolders and is mentioned once (#1786)", async () => {
+  const entry = folder("data", { "a.csv": report, sub: { "b.csv": log }, ".DS_Store": log, "photo.png": photo });
+  const calls = await drop([{ kind: "folder", name: "data", entry }, { kind: "file", file: photo }], {
+    response: { status: 200, data: { uploaded: ["data/a.csv", "data/sub/b.csv", "data/photo.png"], skipped: [] } },
+  });
+  // A top-level image still attaches; one inside the folder is part of the folder.
+  assert.deepEqual(calls.images, [photo]);
+  assert.deepEqual(calls.uploads, [["/project", ["data/a.csv", "data/sub/b.csv", "data/photo.png"], "skip", false]]);
+  assert.deepEqual(calls.mentions, ["@data/ "]);
+});
+
+test("a drop over the upload limit is refused before anything is sent (#1786)", async () => {
+  const big = new File([new Uint8Array(60 * 1024 * 1024)], "big.bin");
+  const other = new File([new Uint8Array(41 * 1024 * 1024)], "other.bin");
+  const calls = await drop([{ kind: "folder", name: "data", entry: folder("data", { "big.bin": big, "other.bin": other }) }]);
+  assert.deepEqual(calls.uploads, []);
+  assert.deepEqual(calls.notices, [["error", 'files.uploadTooLarge {"size":"101 MiB","limit":"100 MiB"}']]);
 });
 
 test("wires the attach handler into the main composer only", () => {
