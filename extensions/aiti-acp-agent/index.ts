@@ -374,14 +374,23 @@ function which(bin: string): string | null {
  *   "none"        — unwired defaults; new backends start here until verified.
  */
 const GATEWAY_POSTURE: Record<string, "rpc" | "env-restart" | "none"> = {
+  // measured: the CLI carries the model per request, so a switch is a hot switch
   "claude-code": "rpc",
-  "codex": "rpc",
-  "qoder": "env-restart",
-  "qodercn": "env-restart",
+  // reads its provider config (OPENCODE_CONFIG_CONTENT) at process start
+  "opencode": "env-restart",
+  // NOT wired: codex (CLI ≥ 0.5x) dropped wire_api="chat" — it only speaks the OpenAI
+  // Responses API, which this gateway does not implement yet (see the plan's P2 item).
+  // The native aiti-codex-agent keeps its CODEX_HOME recipe for when /v1/responses lands.
+  // NOT wired: the "pi" ACP member runs the pi-acp adapter, which ignores PI_MODELS_JSON
+  // (measured: prompt accepted, no gateway request ever issued). The native pi backends
+  // (aiti-pi-agent / aiti-omp-agent) cover that family instead.
 };
 
+/** Unwired backends get NO pi-model entries: offering a model the CLI cannot consume is
+ *  worse than not offering it (the user would pick it and get an error). Add a backend
+ *  here only after measuring that the injected env actually drives it. */
 function gatewayPostureFor(agentName: string): "rpc" | "env-restart" | "none" {
-  return GATEWAY_POSTURE[agentName] ?? "env-restart";
+  return GATEWAY_POSTURE[agentName] ?? "none";
 }
 
 const ACP_CAPABILITIES: SessionCapabilitiesLike = {
@@ -1898,7 +1907,7 @@ function scanAcpBackends(
           const ref = gatewayModelRef(String(options.model?.id));
           const slash = ref.indexOf("/");
           seedModel = { provider: slash > 0 ? ref.slice(0, slash) : "gateway", id: slash > 0 ? ref.slice(slash + 1) : ref };
-          const gwEnv = await gatewaySpawnEnv(agent.agentKey ?? agent.name, gatewayModelRef(String(options.model?.id)));
+          const gwEnv = await gatewaySpawnEnv(agent.name, agent.agentKey ?? agent.name, gatewayModelRef(String(options.model?.id)));
           if (gwEnv) {
             Object.assign(handle.launchEnv, gwEnv);
             // Anthropic-family CLIs take the model from env; OpenAI-family ones from the
@@ -2175,18 +2184,106 @@ async function readPiModelsForGateway(): Promise<unknown> {
 
 /** Gateway env for one ACP backend, or null (native behavior) when the token is unavailable.
  *  `modelRef` (when known) lets the env carry the model's window / output cap so the CLI
- *  never falls back to the 200k/8k assumption for an unknown model. */
-async function gatewaySpawnEnv(agentName: string, modelRef?: string): Promise<Record<string, string> | null> {
+ *  never falls back to the 200k/8k assumption for an unknown model.
+ *
+ *  Per-backend extras (measured): codex needs an isolated CODEX_HOME config.toml,
+ *  opencode takes an inline provider config via OPENCODE_CONFIG_CONTENT, pi/omp read
+ *  PI_MODELS_JSON. Everything else falls back to the generic OpenAI + Anthropic groups. */
+async function gatewaySpawnEnv(agentName: string, agentKey: string, modelRef?: string): Promise<Record<string, string> | null> {
   const token = await ensureGatewayToken({
     baseUrl: gatewayBaseUrl(),
     cacheDir: catalogCacheDir || process.env.TMPDIR || "/tmp",
-    name: `acp-${agentName}`,
+    name: `acp-${agentKey}`,
     subject: "agent",
   }).catch(() => null);
   if (!token) return null;
   // "both" families: each CLI picks the keys it understands; unknown keys are inert.
-  const meta = modelRef ? gatewayModelMeta(await readPiModelsForGateway(), modelRef) : null;
+  const models = await readPiModelsForGateway();
+  const ref = String(modelRef || "");
+  const meta = ref ? gatewayModelMeta(models, ref) : null;
   const env = gatewayEnvFor({ baseUrl: gatewayBaseUrl(), token, family: "both", ...(modelRef ? { modelRef } : {}), meta });
+
+  // ── per-backend adapters ──
+  if (agentName === "opencode" && ref) {
+    // opencode reads its provider table at process start; an inline config is the only
+    // file-free way to point it at the gateway.
+    const provider = "pi-gateway";
+    const modelId = ref.slice(ref.indexOf("/") + 1);
+    env.OPENCODE_CONFIG_CONTENT = JSON.stringify({
+      $schema: "https://opencode.ai/config.json",
+      model: `${provider}/${modelId}`,
+      provider: {
+        [provider]: {
+          npm: "@ai-sdk/openai-compatible",
+          name: "Model Gateway (pi)",
+          options: { baseURL: `${gatewayBaseUrl()}/v1`, apiKey: token },
+          models: { [modelId]: { name: meta?.contextWindow ? `${modelId} (${Math.round(meta.contextWindow / 1000)}k)` : modelId } },
+        },
+      },
+    });
+  }
+  if (agentName === "codex" && ref) {
+    // codex reads its provider table from config.toml: an isolated CODEX_HOME is the only
+    // way to point it at the gateway without touching the user's own config.
+    const modelId = ref.slice(ref.indexOf("/") + 1);
+    const dir = join(catalogCacheDir || process.env.TMPDIR || "/tmp", "gateway-home-codex");
+    try {
+      mkdirSync(dir, { recursive: true });
+      const lines = [
+        `model = ${JSON.stringify(modelId)}`,
+        `model_provider = "pi-gateway"`,
+        ...(meta?.contextWindow ? [`model_context_window = ${meta.contextWindow}`] : []),
+        ...(meta?.contextWindow ? [`model_auto_compact_token_limit = ${Math.floor(meta.contextWindow * 0.9)}`] : []),
+        ...(meta?.maxTokens ? [`model_max_output_tokens = ${meta.maxTokens}`] : []),
+        "",
+        "[model_providers.pi-gateway]",
+        'name = "Model Gateway (pi)"',
+        `base_url = ${JSON.stringify(`${gatewayBaseUrl()}/v1`)}`,
+        'env_key = "OPENAI_API_KEY"',
+        'wire_api = "chat"',
+        "requires_openai_auth = false",
+        "",
+      ];
+      writeFileSync(join(dir, "config.toml"), lines.join("\n"), "utf8");
+      writeFileSync(join(dir, "auth.json"), JSON.stringify({ OPENAI_API_KEY: token }, null, 2), "utf8");
+      env.CODEX_HOME = dir;
+    } catch (e) {
+      console.warn("[aiti-acp-agent] gateway CODEX_HOME write failed:", e instanceof Error ? e.message : e);
+    }
+  }
+  if ((agentName === "pi" || agentName === "omp") && ref) {
+    // pi-family forks read their catalog from models.json; redirect it at the gateway.
+    const flat: Array<{ provider: string; id: string; extra: Record<string, unknown> }> = [];
+    const src = models as any;
+    const push = (prov: string, m: any) => {
+      if (!m?.id) return;
+      const extra: Record<string, unknown> = { ...(m.name ? { name: String(m.name) } : {}) };
+      for (const k of ["contextWindow", "maxTokens", "reasoning", "input", "cost", "compat", "samplingParams"]) {
+        if (m?.[k] !== undefined) extra[k] = m[k];
+      }
+      flat.push({ provider: prov, id: String(m.id), extra });
+    };
+    if (Array.isArray(src)) { for (const m of src) if (m?.provider) push(String(m.provider), m); }
+    else if (src?.providers) {
+      for (const [prov, cfg] of Object.entries(src.providers as Record<string, any>)) {
+        for (const m of ((cfg as any)?.models ?? [])) push(prov, m);
+      }
+    }
+    const byProvider: Record<string, any> = {};
+    for (const m of flat) {
+      const bucket = (byProvider[m.provider] ??= { baseUrl: `${gatewayBaseUrl()}/v1`, api: "openai-completions", apiKey: token, models: [] });
+      bucket.models.push({ id: m.id, ...m.extra });
+    }
+    try {
+      const dir = join(catalogCacheDir || process.env.TMPDIR || "/tmp", "gateway-models");
+      mkdirSync(dir, { recursive: true });
+      const file = join(dir, `models-${agentName}.json`);
+      writeFileSync(file, JSON.stringify({ providers: byProvider }, null, 2), "utf8");
+      env.PI_MODELS_JSON = file;
+    } catch (e) {
+      console.warn(`[aiti-acp-agent] gateway models.json write failed (${agentName}):`, e instanceof Error ? e.message : e);
+    }
+  }
   // Claude-family CLIs read ~/.claude/settings.json whose env block beats process env —
   // isolate them into a generated config dir so the gateway stays authoritative.
   const cfgDir = prepareClaudeGatewayConfigDir(
@@ -2217,9 +2314,11 @@ async function catalogListModels(agentName: string, agentKey?: string): Promise<
   }
   const cur = store.get(agentName);
   const list = (cur?.models ?? []).map((m) => ({ id: m.id, provider: agentName, ...(m.label ? { label: m.label } : {}) }));
-  // pi model group (gateway): appended so the picker offers "pi: <model>" next to the
-  // backend's own models; selecting one makes this session speak through the gateway.
-  for (const entry of gatewayModelEntries(await readPiModelsForGateway())) list.push(entry);
+  // pi model group (gateway): only for backends whose injected env is measured to drive
+  // the CLI (posture !== "none"); offering an unusable model would just fail on selection.
+  if (gatewayPostureFor(agentName) !== "none") {
+    for (const entry of gatewayModelEntries(await readPiModelsForGateway())) list.push(entry);
+  }
   // 上次使用的模型置顶（新建页默认项 = list[0]，默认即该 agent 上次使用；KV 缺/未命中不合成）
   const lastUsed = agentKey ? await readAgentLastUsedModel(`acp-${agentKey}`) : null;
   return withLastUsedFirst(list, lastUsed?.id);
