@@ -1,13 +1,23 @@
 /**
- * session-index-async —— SessionIndex 异步门面：重活（sync/syncExt）派发到
- * dist/index-worker.mjs 后台线程，读/小写留主线程本地连接（照 aiti-doc-center
- * 主读 worker 写的分工先例）。
+ * session-index-async — async facade over the session index.
  *
- * 降级链（全部自动，调用方无感）：worker bundle 缺失 / spawn 失败 / 往返出错 /
- * 非内置适配器（第三方代理源不可进 worker）→ 回落本地实现（行为同旧版，重活回
- * 主线程，只失去后台化）。连续 3 次失败禁用 worker（防 spawn 崩溃循环），重启进程恢复。
+ * Heavy work (sync / syncExt) is dispatched to `dist/index-worker.mjs`; reads and small
+ * writes stay on the main-thread connection (same split as aiti-doc-center: main reads,
+ * worker writes). Only those two async methods are routed here — the other synchronous
+ * read methods keep calling the local implementation unchanged.
  *
- * 只改 sync/syncExt 两个 async 方法的通道；其余 17 个同步读方法的调用点零改动。
+ * Degrade policy (2026-11-29), two clearly separated cases:
+ *   - No worker bundle at all (host gave no extDir, or dist/index-worker.mjs missing):
+ *     there is no worker to talk to, so the facade runs inline. Documented degraded mode
+ *     for hosts/tests that cannot provide the bundle (warning logged once).
+ *   - Bundle present but the roundtrip fails (lock conflict, worker crash): retried with
+ *     backoff, then the round is DEFERRED — never replayed on this thread. Session files
+ *     are unchanged on disk, so the next sync pass picks them up. The old "fall back to
+ *     local on error" path masked a `database is locked` conflict (dev+prod sharing one
+ *     index DB), ran a full-scan FTS delete per session on the host event loop and froze
+ *     the whole web UI for minutes.
+ * Non-builtin adapters are the one inline write path left: their parse closure cannot
+ * cross the thread boundary (per-row rowid deletes keep that cost bounded).
  */
 import { Worker } from "node:worker_threads";
 import { existsSync } from "node:fs";
@@ -29,7 +39,7 @@ export interface IndexFacade extends SessionIndex {
   requestVacuum(): boolean;
 }
 
-export function createIndexFacade(dbPath: string, opts: { workerPath?: string } = {}): IndexFacade {
+export function createIndexFacade(dbPath: string, opts: { workerPath?: string; retryDelaysMs?: number[] } = {}): IndexFacade {
   // Lazy main-thread connection (2026-11-15 "startup: database is locked" incident):
   // when dev/prod share one dataDir (PI_WEB_DATA_DIR), the peer instance's full sync
   // write storm can hold the writer lock past busy_timeout (5s) — a synchronous
@@ -44,6 +54,11 @@ export function createIndexFacade(dbPath: string, opts: { workerPath?: string } 
   };
   let worker: Worker | null = null;
   let workerDisabled = false;
+  /** No bundle configured at all → inline mode (degraded, warning once). */
+  const bundlePresent = !!opts.workerPath && existsSync(opts.workerPath);
+  if (!bundlePresent) {
+    console.warn("[session-manager:index-worker] no index worker bundle (dist/index-worker.mjs) — indexing runs inline on the main thread (degraded)");
+  }
   let spawnFails = 0;
   let seq = 0;
   const pending = new Map<number, { resolve: (v: unknown) => void; reject: (e: Error) => void }>();
@@ -57,7 +72,7 @@ export function createIndexFacade(dbPath: string, opts: { workerPath?: string } 
   function noteFailure(): void {
     if (++spawnFails >= 3) {
       workerDisabled = true;
-      log("连续 3 次失败，禁用 worker——重活回落主线程（重启进程恢复）");
+      log("3 consecutive failures — index worker disabled; heavy sync deferred, reads unaffected (restart to re-enable)");
     }
   }
 
@@ -115,32 +130,61 @@ export function createIndexFacade(dbPath: string, opts: { workerPath?: string } 
     });
   }
 
+  const retryDelays = opts.retryDelaysMs ?? [1000, 4000, 10_000];
+
+  /**
+   * Roundtrip with bounded retry. Returns null when the round is deferred (no worker,
+   * or it kept failing) — the caller must NOT replay the work on this thread.
+   */
+  async function retryRoundtrip<T>(send: () => Promise<T> | null, label: string): Promise<T | null> {
+    for (let attempt = 0; ; attempt++) {
+      let p: Promise<T> | null;
+      try { p = send(); } catch (e) { p = Promise.reject(e as Error); }
+      if (!p) { log(`${label} deferred: index worker unavailable`); return null; }
+      try {
+        return await p;
+      } catch (e) {
+        const msg = e instanceof Error ? e.message : String(e);
+        if (attempt >= retryDelays.length) {
+          log(`${label} deferred after ${attempt + 1} attempts:`, msg, "(next sync pass retries; main thread stays free)");
+          return null;
+        }
+        log(`${label} retry ${attempt + 1}/${retryDelays.length}:`, msg);
+        await new Promise<void>((r) => setTimeout(r, retryDelays[attempt]));
+      }
+    }
+  }
+
   const facade: IndexFacade = {
     ensure: () => local().ensure(),
 
     async sync(sessions) {
-      try {
-        const r = await roundtrip<{ indexed: number; removed: number }>({ cmd: "sync", sessions });
-        if (r) return r;
-      } catch (e) {
-        log("sync worker 往返失败，回落本地：", e instanceof Error ? e.message : e);
-      }
-      return local().sync(sessions);
+      // Degraded mode: no worker bundle in this install — inline is the only option.
+      if (!bundlePresent) return local().sync(sessions);
+      const r = await retryRoundtrip<{ indexed: number; removed: number }>(
+        () => roundtrip({ cmd: "sync", sessions }),
+        "sync",
+      );
+      // Deferred round: nothing was written, the files are still on disk, the next pass
+      // re-runs the stat compare. Never replay it here (that is the outage vector).
+      return r ?? { indexed: 0, removed: 0 };
     },
 
     async syncExt(agent: string, refs: ExtSessionRef[], parse: (ref: ExtSessionRef) => ParsedSessionFile | null) {
-      if (BUILTIN_IDS.has(agent)) {
-        try {
-          const r = await roundtrip<{ indexed: number; removed: number }>({ cmd: "syncExt", agent, refs });
-          if (r) return r;
-        } catch (e) {
-          log(`syncExt(${agent}) worker 往返失败，回落本地：`, e instanceof Error ? e.message : e);
-        }
+      if (BUILTIN_IDS.has(agent) && bundlePresent) {
+        const r = await retryRoundtrip<{ indexed: number; removed: number }>(
+          () => roundtrip({ cmd: "syncExt", agent, refs }),
+          `syncExt(${agent})`,
+        );
+        return r ?? { indexed: 0, removed: 0 };
       }
+      // No bundle, or a third-party adapter whose parse closure the worker cannot resolve
+      // (its deletes are per-row rowid seeks, not index scans).
       return local().syncExt(agent, refs, parse);
     },
 
     requestVacuum(): boolean {
+      if (!bundlePresent) return false;
       const w = ensureWorker();
       if (!w) return false;
       try { w.postMessage({ cmd: "vacuum" }); } catch { return false; }

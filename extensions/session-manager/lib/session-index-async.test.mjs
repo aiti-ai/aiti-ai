@@ -39,31 +39,59 @@ test("facade 构造零 IO：本地连接惰性首开（2026-11-15 'startup: data
   }
 });
 
-test("facade：workerPath 缺失 → sync/syncExt 自动回落本地实现（行为同旧版）", async () => {
+test("facade：worker bundle 缺失 → 降级内联（唯一允许的主线程路径）", async () => {
   const dir = mkdtempSync(join(tmpdir(), "sm-facade-"));
   let facade;
   try {
-    // pi sync 只索引真实存在的文件——造一个最小 jsonl
+    // pi sync only indexes files that exist — build a minimal jsonl
     writeFileSync(join(dir, "x.jsonl"),
       JSON.stringify({ type: "session", version: 3, id: "s1", timestamp: "2026-09-12T00:00:00Z", cwd: dir }) + "\n" +
       JSON.stringify({ type: "message", id: "m1", timestamp: "2026-09-12T00:00:01Z", message: { role: "user", content: [{ type: "text", text: "hello local" }] } }) + "\n");
     facade = createIndexFacade(join(dir, "index.sqlite"), { workerPath: join(dir, "no-such-worker.mjs") });
     const r1 = await facade.sync([{ path: join(dir, "x.jsonl"), id: "s1", cwd: dir }]);
-    assert.equal(r1.indexed, 1);
-    assert.equal(r1.removed, 0);
-    // syncExt 走本地（parse 回调被调用）
+    assert.equal(r1.indexed, 1, "无 bundle → 内联（唯一无 worker 可用的情形）");
+    // builtin adapter runs inline as well when there is no bundle at all
     let called = 0;
     const r2 = await facade.syncExt("zcode", [{ sid: "a", path: "/tmp/db#session:a", rev: 1 }], (ref) => {
       called++;
       return parsed(ref.sid);
     });
     assert.equal(r2.indexed, 1);
-    assert.equal(called, 1, "回落本地时 parse 在主线程执行");
-    // requestVacuum：worker 不在场 → false（绝不本地跑 VACUUM）
+    assert.equal(called, 1, "无 bundle 时 parse 只能在本线程跑");
+    // requestVacuum: no bundle → false (never run VACUUM inline)
     assert.equal(facade.requestVacuum(), false);
     assert.equal(requestIndexVacuum(join(dir, "index.sqlite")), false, "worker 不在场 → false");
   } finally {
     facade?.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("facade：worker 在但往返失败 → 推迟本轮，绝不回落主线程（2026-11-29 冻结回归）", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "sm-facade-defer-"));
+  let facade;
+  try {
+    // A bundle that exists but blows up on load: the facade retries, then defers.
+    const brokenWorker = join(dir, "broken-worker.mjs");
+    writeFileSync(brokenWorker, "throw new Error('boom');\n");
+    writeFileSync(join(dir, "x.jsonl"),
+      JSON.stringify({ type: "session", version: 3, id: "s1", timestamp: "2026-09-12T00:00:00Z", cwd: dir }) + "\n" +
+      JSON.stringify({ type: "message", id: "m1", timestamp: "2026-09-12T00:00:01Z", message: { role: "user", content: [{ type: "text", text: "hello deferred" }] } }) + "\n");
+    facade = createIndexFacade(join(dir, "index.sqlite"), { workerPath: brokenWorker, retryDelaysMs: [1, 1] });
+    const r1 = await facade.sync([{ path: join(dir, "x.jsonl"), id: "s1", cwd: dir }]);
+    assert.equal(r1.indexed, 0, "worker 失败 → 推迟，不在主线程重放");
+    assert.equal(r1.removed, 0);
+    assert.equal(facade.getSession("s1"), undefined, "未落库（推迟到下一轮）");
+    let called = 0;
+    const r2 = await facade.syncExt("zcode", [{ sid: "a", path: "/tmp/db#session:a", rev: 1 }], (ref) => {
+      called++;
+      return parsed(ref.sid);
+    });
+    assert.equal(r2.indexed, 0, "内置适配器同样推迟");
+    assert.equal(called, 0, "parse 绝不在主线程执行");
+  } finally {
+    facade?.close();
+    await new Promise((r) => setTimeout(r, 100));
     rmSync(dir, { recursive: true, force: true });
   }
 });

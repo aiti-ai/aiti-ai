@@ -6,6 +6,7 @@ import { existsSync, readFileSync, writeFileSync, statSync, mkdirSync, unlinkSyn
 import { dirname, join } from "node:path";
 import { EXT_ARCHIVE_REF, type SessionIndex } from "../lib/session-index.ts";
 import { createIndexFacade } from "../lib/session-index-async.ts";
+import { indexDbPath } from "../lib/index-db-path.ts";
 import {
   collectCandidates, writeArchive, writeArchiveFromBytes, deleteOriginals, packageNameFor,
   extractToCache, clearCache, cacheBytes, readArchiveManifest, removeFromArchive,
@@ -88,7 +89,7 @@ export function runtime(configDir: string, opts?: { extDir?: string }): Runtime 
     r = {
       // 异步门面（2026-09-12）：sync/syncExt 重活派发索引 worker（dist/index-worker.mjs，
       // vite 双入口产出），读/小写留主线程；bundle 缺失（未构建/测试环境）自动回落本地实现。
-      index: createIndexFacade(join(dirname(configDir), "cache", "index.sqlite"), {
+      index: createIndexFacade(indexDbPath(configDir), {
         workerPath: opts?.extDir ? join(opts.extDir, "dist", "index-worker.mjs") : undefined,
       }),
       settings: loadSettings(configDir),

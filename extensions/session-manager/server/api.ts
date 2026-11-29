@@ -36,6 +36,7 @@ import { writePiSession, encodeCwd } from "../lib/agents/to-pi.ts";
 import { splitExtId } from "../lib/agents/types.ts";
 import { archiveCapableAgents } from "../lib/agents/registry.ts";
 import { extractHotwordsFromDBAsync } from "../lib/hotwords.ts";
+import { indexDbPath } from "../lib/index-db-path.ts";
 import { encodeSessionsV2 } from "./payload.ts";
 
 function json(body: unknown, status = 200, headers: Record<string, string> = {}): Response {
@@ -1536,7 +1537,7 @@ async function hotwordsEndpoint(ctx: ExtApiCtx, req: Request, body: Record<strin
   const enCount = typeof body?.enCount === "number" && body.enCount > 0 ? Math.floor(body.enCount) : Number(ctx.searchParams.get("enCount") ?? 20);
   const timeWeight = typeof body?.timeWeight === "string" ? body.timeWeight : ctx.searchParams.get("timeWeight") ?? "none";
 
-  const dbPath = join(ctx.cacheDir || join(dirname(ctx.configDir), "cache"), "index.sqlite");
+  const dbPath = indexDbPath(ctx.configDir, ctx.cacheDir);
   if (!existsSync(dbPath)) {
     return json({ ok: false, error: "db_missing", message: "session index db not found" }, 500);
   }

@@ -80,6 +80,12 @@ export interface SessionIndex {
   /** M1: drop every row owned by one external agent source. */
   removeAgentRows(agent: string): void;
   close(): void;
+  /** One-time FTS re-key (schema v2): fts.rowid mirrors messages.rowid, which turns a
+   *  session wipe into per-row rowid seeks instead of a full scan of the whole FTS
+   *  index (2026-11-29 outage: `DELETE ... WHERE session_id` on the UNINDEXED column
+   *  scanned 3.4G of postings per session and froze the host event loop for minutes).
+   *  Chunked + resumable. Never call this on the main thread — run it in the worker. */
+  migrateFtsRowids(opts?: { chunkRows?: number; maxMs?: number }): Promise<{ done: boolean; moved: number }>;
 }
 
 /** ext 源行「从列表移除」的 archive_ref 标记（视图层归档，无 .pwarc 包）。 */
@@ -232,6 +238,21 @@ function openSessionIndexInner(dbPath: string): SessionIndex {
   // wal 收敛上限：长跑防积压（实测 wal 滚到 17M——auto-checkpoint 被推迟时同步
   // fsync 会造成秒级事件循环卡顿，即探活单次失败的毛刺源之一）
   try { db.exec("PRAGMA journal_size_limit = 8388608"); } catch { /* old node */ }
+
+  // FTS re-key state (v2): the schema version lives in PRAGMA user_version, the chunk
+  // cursor in index_meta — an interrupted migration resumes instead of restarting.
+  const FTS_ROWID_VERSION = 2;
+  let ftsRowidReady = false;
+  const schemaVersion = (): number => {
+    const row = db!.prepare("PRAGMA user_version").get() as { user_version?: number } | undefined;
+    return Number(row?.user_version ?? 0);
+  };
+  const metaGet = (key: string): string | undefined =>
+    (db!.prepare("SELECT value FROM index_meta WHERE key = ?").get(key) as { value?: string } | undefined)?.value;
+  const metaSet = (key: string, value: string): void => {
+    db!.prepare("INSERT OR REPLACE INTO index_meta (key, value) VALUES (?, ?)").run(key, value);
+  };
+
   const impl: SessionIndex = {
     ensure() {
       db.exec(`
@@ -274,6 +295,10 @@ function openSessionIndexInner(dbPath: string): SessionIndex {
         CREATE INDEX IF NOT EXISTS idx_sessions_modified ON sessions(modified);
         CREATE INDEX IF NOT EXISTS idx_messages_session ON messages(session_id);
         CREATE INDEX IF NOT EXISTS idx_messages_ts ON messages(ts);
+        CREATE TABLE IF NOT EXISTS index_meta (
+          key TEXT PRIMARY KEY,
+          value TEXT NOT NULL
+        );
       `);
       // §14.4 migration: add last_message to existing DBs (ensure() is a no-op on old schemas).
       const cols = db.prepare("PRAGMA table_info(sessions)").all() as Array<{ name: string }>;
@@ -302,6 +327,12 @@ function openSessionIndexInner(dbPath: string): SessionIndex {
       // 直读改造废弃（refs path 改指源库），残留行永不匹配、纯垃圾。每次 ensure 跑
       // 一条 PK 索引 DELETE，清理完成后为 no-op，成本可忽略。
       db.prepare("DELETE FROM files WHERE path LIKE '/tmp/sm-zcode-cache%' OR path LIKE '/tmp/sm-opencode-cache%'").run();
+      // Fresh index (no messages yet): there is nothing to re-key, so stamp the schema
+      // version right away and skip the worker migration entirely.
+      if (schemaVersion() < FTS_ROWID_VERSION && !db.prepare("SELECT 1 FROM messages LIMIT 1").get()) {
+        db.exec(`PRAGMA user_version = ${FTS_ROWID_VERSION}`);
+        ftsRowidReady = true;
+      }
     },
 
     async sync(sessions) {
@@ -317,11 +348,8 @@ function openSessionIndexInner(dbPath: string): SessionIndex {
           modified=excluded.modified, message_count=excluded.message_count, first_message=excluded.first_message, last_message=excluded.last_message,
           agent=excluded.agent, ext_id=excluded.ext_id;
       `);
-      const deleteMessages = db.prepare("DELETE FROM messages WHERE session_id = ?");
-      const deleteFts = db.prepare("DELETE FROM fts WHERE session_id = ?");
       const upsertFile = db.prepare("INSERT OR REPLACE INTO files (path, mtime_ms, size, indexed_at) VALUES (?, ?, ?, ?)");
       const insertMessage = db.prepare("INSERT OR REPLACE INTO messages (session_id, entry_id, role, ts, model, provider, tool_name, text) VALUES (?, ?, ?, ?, ?, ?, ?, ?)");
-      const insertFts = db.prepare("INSERT INTO fts (session_id, role, text) VALUES (?, ?, ?)");
       const getFile = db.prepare("SELECT mtime_ms, size FROM files WHERE path = ?");
 
       const tx = (fn: () => void) => { db.exec("BEGIN"); try { fn(); db.exec("COMMIT"); } catch (e) { db.exec("ROLLBACK"); throw e; } };
@@ -358,11 +386,10 @@ function openSessionIndexInner(dbPath: string): SessionIndex {
         const m = parsed.meta;
         tx(() => {
           upsertSession.run(m.id, m.path, m.cwd, m.name ?? null, m.created, m.modified, m.messageCount, m.firstMessage, m.lastMessage, m.agent ?? "pi", m.extId ?? null, m.id, m.id);
-          deleteMessages.run(m.id);
-          deleteFts.run(m.id);
+          dropSessionRows(m.id);
           for (const msg of parsed.messages) {
-            insertMessage.run(m.id, msg.entryId, msg.role, msg.ts, msg.model ?? null, msg.provider ?? null, msg.toolName ?? null, msg.text);
-            insertFts.run(m.id, msg.role, msg.text);
+            const ins = insertMessage.run(m.id, msg.entryId, msg.role, msg.ts, msg.model ?? null, msg.provider ?? null, msg.toolName ?? null, msg.text);
+            stmt.insFts.run(Number(ins.lastInsertRowid), m.id, msg.role, msg.text);
           }
           upsertFile.run(m.path, st.mtimeMs, st.size, now);
         });
@@ -421,11 +448,8 @@ function openSessionIndexInner(dbPath: string): SessionIndex {
           first_message=excluded.first_message, last_message=excluded.last_message,
           parent_sid=excluded.parent_sid;
       `);
-      const deleteMessages = db.prepare("DELETE FROM messages WHERE session_id = ?");
-      const deleteFts = db.prepare("DELETE FROM fts WHERE session_id = ?");
       const upsertFile = db.prepare("INSERT OR REPLACE INTO files (path, mtime_ms, size, indexed_at) VALUES (?, ?, ?, ?)");
       const insertMessage = db.prepare("INSERT OR REPLACE INTO messages (session_id, entry_id, role, ts, model, provider, tool_name, text) VALUES (?, ?, ?, ?, ?, ?, ?, ?)");
-      const insertFts = db.prepare("INSERT INTO fts (session_id, role, text) VALUES (?, ?, ?)");
       const getFile = db.prepare("SELECT mtime_ms, size FROM files WHERE path = ?");
 
       const tx = (fn: () => void) => { db.exec("BEGIN"); try { fn(); db.exec("COMMIT"); } catch (e) { db.exec("ROLLBACK"); throw e; } };
@@ -490,11 +514,10 @@ function openSessionIndexInner(dbPath: string): SessionIndex {
         const id = `${agent}:${m.id}`;
         tx(() => {
           upsertSession.run(id, ref.path, m.cwd ?? "", m.name ?? null, m.created, m.modified, m.messageCount, m.firstMessage, m.lastMessage, agent, m.parentSid ?? null);
-          deleteMessages.run(id);
-          deleteFts.run(id);
+          dropSessionRows(id);
           for (const msg of parsed.messages) {
-            insertMessage.run(id, msg.entryId, msg.role, msg.ts, msg.model ?? null, msg.provider ?? null, msg.toolName ?? null, msg.text);
-            insertFts.run(id, msg.role, msg.text);
+            const ins = insertMessage.run(id, msg.entryId, msg.role, msg.ts, msg.model ?? null, msg.provider ?? null, msg.toolName ?? null, msg.text);
+            stmt.insFts.run(Number(ins.lastInsertRowid), id, msg.role, msg.text);
           }
           upsertFile.run(ref.path, mtimeMs, size, now);
         });
@@ -539,15 +562,11 @@ function openSessionIndexInner(dbPath: string): SessionIndex {
             first_message=excluded.first_message, last_message=excluded.last_message,
             parent_sid=excluded.parent_sid;
         `).run(id, refPath, m.cwd ?? "", m.name ?? null, m.created, m.modified, m.messageCount, m.firstMessage, m.lastMessage, agent, m.parentSid ?? null);
-        const deleteMessages = db.prepare("DELETE FROM messages WHERE session_id = ?");
-        const deleteFts = db.prepare("DELETE FROM fts WHERE session_id = ?");
         const insertMessage = db.prepare("INSERT OR REPLACE INTO messages (session_id, entry_id, role, ts, model, provider, tool_name, text) VALUES (?, ?, ?, ?, ?, ?, ?, ?)");
-        const insertFts = db.prepare("INSERT INTO fts (session_id, role, text) VALUES (?, ?, ?)");
-        deleteMessages.run(id);
-        deleteFts.run(id);
+        dropSessionRows(id);
         for (const msg of parsed.messages) {
-          insertMessage.run(id, msg.entryId, msg.role, msg.ts, msg.model ?? null, msg.provider ?? null, msg.toolName ?? null, msg.text);
-          insertFts.run(id, msg.role, msg.text);
+          const ins = insertMessage.run(id, msg.entryId, msg.role, msg.ts, msg.model ?? null, msg.provider ?? null, msg.toolName ?? null, msg.text);
+          stmt.insFts.run(Number(ins.lastInsertRowid), id, msg.role, msg.text);
         }
         db.exec("COMMIT");
       } catch (e) {
@@ -937,8 +956,7 @@ function openSessionIndexInner(dbPath: string): SessionIndex {
     },
 
     removeSession(id) {
-      db.prepare("DELETE FROM fts WHERE session_id = ?").run(id);
-      db.prepare("DELETE FROM messages WHERE session_id = ?").run(id);
+      dropSessionRows(id);
       db.prepare("DELETE FROM sessions WHERE id = ?").run(id);
     },
 
@@ -947,11 +965,86 @@ function openSessionIndexInner(dbPath: string): SessionIndex {
       for (const r of rows) impl.removeSession(r.id);
     },
 
+    /**
+     * One-time FTS re-key (schema v2). Legacy `fts` rows carry auto-assigned rowids that
+     * can never be matched against messages.rowid, so the only correct re-key is a
+     * rebuild from `messages` (it already holds every indexed text). Chunked: one
+     * transaction per chunk, so readers keep working and an interrupted run resumes
+     * from the cursor.
+     */
+    async migrateFtsRowids(opts: { chunkRows?: number; maxMs?: number } = {}) {
+      if (schemaVersion() >= FTS_ROWID_VERSION) { ftsRowidReady = true; return { done: true, moved: 0 }; }
+      const chunkRows = Math.max(200, Math.min(20_000, Math.floor(opts.chunkRows ?? 4000)));
+      const maxMs = Number.isFinite(opts.maxMs) ? Number(opts.maxMs) : 30 * 60_000;
+      const t0 = Date.now();
+      let moved = 0;
+      if (!metaGet("fts_rebuild_started")) {
+        db.exec("BEGIN IMMEDIATE");
+        try {
+          // DROP + recreate resets the shadow tables in one step; the freed pages are
+          // reused by the reinsert below, so the file itself does not grow.
+          db.exec("DROP TABLE IF EXISTS fts");
+          db.exec("CREATE VIRTUAL TABLE fts USING fts5(session_id UNINDEXED, role UNINDEXED, text, tokenize='trigram')");
+          metaSet("fts_rebuild_started", "1");
+          metaSet("fts_rebuild_cursor", "0");
+          db.exec("COMMIT");
+        } catch (e) {
+          try { db.exec("ROLLBACK"); } catch { /* already rolled back */ }
+          throw e;
+        }
+        await new Promise<void>((r) => setImmediate(r));
+      }
+      const pick = db.prepare("SELECT rowid AS rid, session_id AS sid, role, text FROM messages WHERE rowid > ? ORDER BY rowid LIMIT ?");
+      for (;;) {
+        if (Date.now() - t0 > maxMs) return { done: false, moved };
+        const cursor = Number(metaGet("fts_rebuild_cursor") ?? "0");
+        db.exec("BEGIN IMMEDIATE");
+        let rows: Array<{ rid: number; sid: string; role: string; text: string }>;
+        try {
+          rows = pick.all(cursor, chunkRows) as Array<{ rid: number; sid: string; role: string; text: string }>;
+          for (const row of rows) stmt.insFts.run(row.rid, row.sid, row.role, row.text);
+          if (rows.length === 0) {
+            db.exec(`PRAGMA user_version = ${FTS_ROWID_VERSION}`);
+            db.prepare("DELETE FROM index_meta WHERE key LIKE 'fts_rebuild_%'").run();
+            db.exec("COMMIT");
+            ftsRowidReady = true;
+            try { db.exec("PRAGMA wal_checkpoint(PASSIVE)"); } catch { /* busy: next open checkpoints */ }
+            return { done: true, moved };
+          }
+          metaSet("fts_rebuild_cursor", String(rows[rows.length - 1].rid));
+          db.exec("COMMIT");
+        } catch (e) {
+          try { db.exec("ROLLBACK"); } catch { /* already rolled back */ }
+          throw e;
+        }
+        moved += rows.length;
+        await new Promise<void>((r) => setImmediate(r));
+      }
+    },
+
     close() {
       try { db.close(); } catch { /* already closed */ }
     },
   };
-  impl.ensure();
+
+  impl.ensure(); // schema must exist before the shared statements below are prepared
+
+  // Session row wipe: FTS first (its rowids mirror messages.rowid once v2 is applied),
+  // then messages. Legacy (pre-v2) DBs keep the session_id scan until the worker
+  // finishes the re-key — still correct, just slow, and only for one upgrade window.
+  const stmt = {
+    delFtsLegacy: db.prepare("DELETE FROM fts WHERE session_id = ?"),
+    delFtsByRowid: db.prepare("DELETE FROM fts WHERE rowid IN (SELECT rowid FROM messages WHERE session_id = ?)"),
+    delMessages: db.prepare("DELETE FROM messages WHERE session_id = ?"),
+    insFts: db.prepare("INSERT OR REPLACE INTO fts (rowid, session_id, role, text) VALUES (?, ?, ?, ?)"),
+  };
+  const dropSessionRows = (sid: string): void => {
+    if (!ftsRowidReady && schemaVersion() >= FTS_ROWID_VERSION) ftsRowidReady = true;
+    if (ftsRowidReady) stmt.delFtsByRowid.run(sid); else stmt.delFtsLegacy.run(sid);
+    stmt.delMessages.run(sid);
+  };
+
+  ftsRowidReady = schemaVersion() >= FTS_ROWID_VERSION;
   return impl;
 }
 

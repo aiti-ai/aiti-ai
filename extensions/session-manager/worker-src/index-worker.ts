@@ -13,6 +13,9 @@
  * 协议（Worker → Main）：
  *   {type:"ready"} / {type:"done", id, result} / {type:"error", id, message, code?} / {type:"log", msg}
  *
+ * On start the worker first runs the one-time FTS rowid re-key migration (schema v2) —
+ * serialized ahead of every queued command.
+ *
  * 第三方代理适配器不在内置表 → error code:"NO_ADAPTER"，main 侧门面回落本地实现。
  * runCommand / runVacuumOn 导出供单测（parentPort 不存在的 import 环境只定义不启动）。
  */
@@ -133,8 +136,18 @@ if (parentPort) {
   const post = (msg: WorkerReply) => { try { parentPort!.postMessage(msg); } catch { /* ignore */ } };
   const log = (msg: string) => post({ type: "log", msg });
 
-  // 串行队列：单连接上的事务不可交错（sync/syncExt 内部 BEGIN/COMMIT）
-  let chain: Promise<void> = Promise.resolve();
+  // One-time FTS re-key (schema v2) runs first, on this thread only: it is minutes of
+  // FTS5 writes and must never touch the host event loop. Seeding the serial queue with
+  // it also keeps it from interleaving with sync commands on this connection.
+  let chain: Promise<void> = (async () => {
+    try {
+      const r = await index.migrateFtsRowids();
+      if (r.done && r.moved > 0) log(`fts rowid migration done: ${r.moved} rows re-keyed`);
+      else if (!r.done) log(`fts rowid migration paused at ${r.moved} rows (resumes on next start)`);
+    } catch (e) {
+      log(`fts rowid migration failed: ${e instanceof Error ? e.message : e}`);
+    }
+  })();
   parentPort.on("message", (msg: WorkerMsg) => {
     chain = chain.then(async () => {
       try {
