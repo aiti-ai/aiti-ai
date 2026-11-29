@@ -235,6 +235,9 @@ function Triangle(props: { open: boolean; onClick: (e: any) => void }) {
 
 // ---------------------------------------------------------------- row
 
+/** Height of the panel title bar; the docked detail drawer starts below it. */
+const HEADER_H = 36;
+
 // Width tiers and row metrics live in ./layout.ts (pure, unit-tested).
 
 /** Measure the panel element (ResizeObserver) — ResizeObserver is event-driven, no polling. */
@@ -368,7 +371,7 @@ function DetailDrawer(props: { pid: number; narrow: boolean; onClose: () => void
   // ("Working directory" fits) instead of wrapping into two lines.
   const fw = props.narrow ? 92 : 78;
   return (
-    <div style={{ position: "absolute", top: props.narrow ? 0 : 36, right: 0, bottom: 0, left: props.narrow ? 0 : undefined, width: props.narrow ? "auto" : DRAWER_W, borderLeft: props.narrow ? "none" : "1px solid var(--border,#333)", background: "var(--bg-panel,var(--bg,elevated))", display: "flex", flexDirection: "column", zIndex: 2, fontSize: 11, opacity: stale ? 0.55 : 1, transition: "opacity 0.15s" }}>
+    <div style={{ position: "absolute", top: props.narrow ? 0 : HEADER_H, right: 0, bottom: 0, left: props.narrow ? 0 : undefined, width: props.narrow ? "auto" : DRAWER_W, borderLeft: props.narrow ? "none" : "1px solid var(--border,#333)", background: "var(--bg-panel,var(--bg,elevated))", display: "flex", flexDirection: "column", zIndex: 2, fontSize: 11, opacity: stale ? 0.55 : 1, transition: "opacity 0.15s" }}>
       <div style={{ display: "flex", alignItems: "center", gap: 6, padding: "8px 10px", borderBottom: "1px solid var(--border,#333)" }}>
         {props.narrow ? (
           <button type="button" aria-label={t("返回")} title={t("返回")} onClick={props.onClose}
@@ -653,6 +656,13 @@ function ProcTreeApp() {
   // actually get (a docked drawer steals 320px from them).
   const { narrow, compact, tiny } = layoutTiers(panelW, selected != null);
   const m = rowMetrics(compact, tiny);
+  // Header cells and row cells must agree on widths/order (age drops together).
+  const columns: Array<[SortKey, string, number, boolean]> = [
+    ["pid", "PID", m.pid, false],
+    ["cpu", "CPU", m.cpu, false],
+    ["mem", t("内存"), m.mem, true],
+  ];
+  if (!tiny) columns.push(["etime", t("时长"), m.etime, true]);
 
   useEffect(() => {
     const off = onFeatureChange(() => {
@@ -793,13 +803,13 @@ function ProcTreeApp() {
         data-ext-float-drag="1"
           style={{
             display: "flex", alignItems: "center", gap: 8, flexShrink: 0,
-            height: 36, padding: "0 8px 0 12px",
+            height: HEADER_H, padding: "0 8px 0 12px",
             borderBottom: "1px solid var(--border,#333)", cursor: "move", userSelect: "none",
           }}
         >
           <Dot color={kindColor("host")} />
-          <span style={{ fontWeight: 600, fontSize: 12 }}>{t("子进程管理")}</span>
-          <span style={{ color: "var(--text-dim,#888)", fontSize: 10 }}>{data ? data.stats.total + " " + t("个进程") : ""}</span>
+          <span style={{ fontWeight: 600, fontSize: 12, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{t("子进程管理")}</span>
+          <span style={{ color: "var(--text-dim,#888)", fontSize: 10, flexShrink: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{data ? data.stats.total + " " + t("个进程") : ""}</span>
           {/* Spacer keeps the injected chrome (⇱/⛶ from aiti-float, 🔧/🤖 from helpers)
               flush against our close button: schedule's header contract. */}
           <span style={{ flex: 1 }} />
@@ -843,12 +853,7 @@ function ProcTreeApp() {
                 title={t("按名称排序")}
                 style={{ flex: "1 1 auto", minWidth: m.nameMin, cursor: "pointer", userSelect: "none", display: "inline-flex", alignItems: "center", gap: 2 }}
               >{t("名称")}<SortArrow active={sortKey === "name"} dir={sortDir} /></span>
-              {([
-                ["pid", "PID", m.pid, false],
-                ["cpu", "CPU", m.cpu, false],
-                ["mem", t("内存"), m.mem, true],
-                ...(tiny ? [] : [["etime", t("时长"), m.etime, true]]),
-              ] as Array<[SortKey, string, number, boolean]>).map(([key, label, width, right]) => (
+              {columns.map(([key, label, width, right]) => (
                 <span
                   key={key}
                   onClick={() => applySort(key)}
@@ -892,7 +897,7 @@ function ProcTreeApp() {
           <span style={{ marginLeft: "auto" }}>{data.instance.mode} · {data.instance.selfPid}</span>
         </div>
       ) : null}
-      </div>
+      </div>{/* end of the drawer-aware reflow wrapper */}
 
       {toast ? <div style={{ position: "absolute", left: 10, bottom: 28, padding: "4px 8px", borderRadius: 6, background: "color-mix(in srgb, var(--accent,#4c8bf5) 20%, transparent)", fontSize: 10 }}>{toast}</div> : null}
 
@@ -1097,7 +1102,6 @@ export function ProcTreeDockFace() {
   );
 }
 
-/** Floating panel (pages slot, data-ext-float contract). */
 /** Floating panel (pages slot, data-ext-float contract). No inline min-width: a
  *  fixed 420px floor used to override the float's full-screen width:100%
  *  !important on a 390px phone, clipping the close button and action column off
