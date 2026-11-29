@@ -239,6 +239,8 @@ export interface ProviderConfig {
   /** gh CLI mode: host (github.com / GHES) and optional account login. */
   ghHost?: string;
   ghUser?: string;
+  /** Account login / email for providers that authenticate with HTTP Basic (Bitbucket). */
+  username?: string;
   clientId?: string;
   clientSecret?: string;
   redirectUri?: string;
