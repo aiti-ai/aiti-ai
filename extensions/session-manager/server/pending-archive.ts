@@ -50,6 +50,8 @@ export interface PendingItem {
   state: "waiting" | "countdown";
   /** Countdown end (epoch ms); only for state === "countdown". */
   deadline?: number;
+  /** Consecutive archive attempts that failed (bounded retry; reset on the next run end). */
+  attempts?: number;
 }
 
 export interface PendingEvent {
@@ -143,6 +145,10 @@ const EVENT_MAX_AGE_MS = 7 * 24 * 3600 * 1000;
 /** A `waiting` entry older than this can no longer receive a run terminal event (the process
  *  that armed it is gone): cancelled on init instead of lingering forever. */
 const WAITING_SWEEP_MS = 6 * 3600 * 1000;
+/** Consecutive archive failures before the entry gives up (and tells the user). */
+const MAX_ARCHIVE_ATTEMPTS = 3;
+/** Retry delay when another instance holds the deadline lock. */
+const LOCK_RETRY_MS = 30 * 1000;
 /** Safety net for missed terminal events (run ended in another process, extension reload…):
  *  a waiting entry probes the running state once, then with a capped backoff. When the session
  *  is no longer running the countdown starts; the deadline verdict still decides. */
@@ -390,6 +396,21 @@ export function createPendingArchive(opts: PendingArchiveOptions): PendingArchiv
     publish(null);
   }
 
+  /** Archive failed: retry with the probe backoff, but never silently forever. */
+  function retryOrGiveUp(item: PendingItem, logMessage: string): void {
+    const attempts = (item.attempts ?? 0) + 1;
+    item.attempts = attempts;
+    if (attempts >= MAX_ARCHIVE_ATTEMPTS) {
+      cancelInternal(item, "archive-failed");
+      return;
+    }
+    item.state = "waiting";
+    delete item.deadline;
+    save();
+    publish(null);
+    log(`${logMessage} (attempt ${attempts}/${MAX_ARCHIVE_ATTEMPTS})`);
+  }
+
   function cancelInternal(item: PendingItem, reason: CancelReason): void {
     removeItem(item.sessionId);
     const event = pushEvent({ kind: "cancelled", sessionId: item.sessionId, title: item.title, cwd: item.cwd, reason, at: now() });
@@ -407,9 +428,12 @@ export function createPendingArchive(opts: PendingArchiveOptions): PendingArchiv
     firing.add(item.sessionId);
     try {
       if (!acquireLock()) {
-        // Another instance owns the action; drop our timer and let its frame resync us.
-        log(`pending-archive: deadline lock busy for ${item.sessionId.slice(0, 8)}, waiting for the owner`);
+        // Another instance owns the action. Retry shortly (bounded: the lock TTL steals stale
+        // locks) so a loser whose owner bailed does not leave the entry without a timer.
+        log(`pending-archive: deadline lock busy for ${item.sessionId.slice(0, 8)}, retrying`);
         timers.delete(item.sessionId);
+        const live = state.items.find((i) => i.sessionId === item.sessionId);
+        if (live && live.state === "countdown") armTimer(item.sessionId, LOCK_RETRY_MS, live.deadline ?? now() + LOCK_RETRY_MS);
         return;
       }
       try {
@@ -454,14 +478,13 @@ export function createPendingArchive(opts: PendingArchiveOptions): PendingArchiv
           if (live) { live.state = "waiting"; delete live.deadline; save(); publish(null); }
           return;
         }
-        cancelInternal(item, "archive-failed");
+        retryOrGiveUp(item, "pending-archive: archive pipeline did not archive the session");
       } finally {
         releaseLock();
       }
     } catch (e) {
-      log(`pending-archive: deadline action failed (${e instanceof Error ? e.message : String(e)})`);
       const live = state.items.find((i) => i.sessionId === item.sessionId);
-      if (live) { live.state = "waiting"; delete live.deadline; save(); publish(null); }
+      if (live) retryOrGiveUp(live, `pending-archive: deadline action failed (${e instanceof Error ? e.message : String(e)})`);
     } finally {
       firing.delete(sessionId);
       reconcileTimers();
@@ -538,6 +561,7 @@ export function createPendingArchive(opts: PendingArchiveOptions): PendingArchiv
       refreshFromDisk();
       const idx = findIndex(sessionId);
       if (idx < 0) return;
+      state.items[idx].attempts = 0; // a fresh run gets a fresh budget
       startCountdown(state.items[idx], now());
     },
 

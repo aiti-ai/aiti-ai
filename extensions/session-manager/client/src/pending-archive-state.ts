@@ -198,7 +198,10 @@ export function ensurePendingWatch(): void {
       setItems(data.items ?? [], data.seq);
       for (const event of data.events ?? []) seen = applyEvent(event, seen);
     })
-    .catch(() => { /* offline: the next mount retries */ });
+    .catch(() => {
+      // Offline / transient host error: allow the next mount to retry (no polling).
+      watching = false;
+    });
 }
 
 export interface ArmResult {
@@ -228,8 +231,11 @@ export async function armPending(sessionId: string, cwd?: string, title?: string
   }
 }
 
-/** Cancel the pending entry (idempotent; the bus frame confirms across tabs). */
-export async function cancelPending(sessionId: string): Promise<boolean> {
+/**
+ * Cancel the pending entry (idempotent; the bus frame confirms across tabs).
+ * `gone` = it had already been archived/cancelled elsewhere (no error worth a toast).
+ */
+export async function cancelPending(sessionId: string): Promise<"ok" | "gone" | "error"> {
   const bare = canonicalId(sessionId);
   try {
     const res = await fetch(apiUrl(`${API}/cancel`), {
@@ -237,11 +243,11 @@ export async function cancelPending(sessionId: string): Promise<boolean> {
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ sessionId: bare }),
     });
-    if (!res.ok) return false;
+    if (!res.ok) return "error";
     const data = (await res.json()) as { cancelled?: boolean };
-    if (data.cancelled) setItems(state.items.filter((i) => i.sessionId !== bare));
-    return data.cancelled === true;
+    setItems(state.items.filter((i) => i.sessionId !== bare));
+    return data.cancelled === true ? "ok" : "gone";
   } catch {
-    return false;
+    return "error";
   }
 }

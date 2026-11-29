@@ -56,7 +56,7 @@ function rowOf(bare: string): Record<string, unknown> | undefined {
 function graceMinutes(): string {
   const raw = getFeatures()["behavior.pending-archive-grace"];
   const n = typeof raw === "string" ? Number(raw) : Number(raw ?? 3);
-  if (!Number.isFinite(n) || n <= 0) return "3";
+  if (!Number.isFinite(n) || n < 0) return "3";
   return Number.isInteger(n) ? String(n) : String(Math.round(n * 100) / 100);
 }
 
@@ -70,7 +70,9 @@ export function ComposerArchiveButton(props: SlotProps) {
   if (!rawId) return null;
   const bare = canonicalId(rawId);
   const row = rowOf(bare);
-  const isExt = rawId.includes(":") || (typeof row?.agent === "string" && row.agent !== "pi");
+  // pi ids may carry a "pi:" prefix (still a pi session); only other ":"-ids are external.
+  const isExt = (rawId.includes(":") && !rawId.startsWith("pi:"))
+    || (typeof row?.agent === "string" && row.agent !== "pi");
   const kind: ComposerArchiveKind = isExt ? "ext" : "pi";
   const rowId = typeof row?.id === "string" ? row.id : rawId;
   const running = props.streaming === true
@@ -145,8 +147,10 @@ export function ComposerArchiveButton(props: SlotProps) {
     if (action === "cancel") {
       setBusy(true);
       try {
-        const ok = await cancelPending(bare);
-        showToast(ok ? t("sm.pendingCancelledUser") : t("sm.archiveFailed"));
+        const r = await cancelPending(bare);
+        if (r === "ok") showToast(t("sm.pendingCancelledUser"));
+        else if (r === "error") showToast(t("sm.archiveFailed"));
+        // "gone": archived/cancelled elsewhere → the store already dropped it, stay quiet.
       } finally { setBusy(false); }
       return;
     }

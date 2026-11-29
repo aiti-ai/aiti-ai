@@ -330,6 +330,29 @@ test("the probe backs off while the session is still running", async () => {
   } finally { t.cleanup(); }
 });
 
+test("archive failures retry a bounded number of times, then give up with a reason", async () => {
+  const t = setup({ archive: () => { throw new Error("disk full"); } });
+  try {
+    t.calls.running.add("sf");
+    t.row("sf", "completed");
+    await t.instance.arm({ sessionId: "sf" });
+    t.instance.onRunEnd("sf", "completed");
+    t.calls.running.delete("sf"); // the run is over: probes must not back off
+    // attempt 1 → back to waiting (probe re-arms), attempt 2 → waiting, attempt 3 → cancelled
+    for (let i = 0; i < 3; i += 1) {
+      await t.clock.advance(180_000);   // deadline
+      const item = t.instance.snapshot().items[0];
+      if (!item) break;
+      assert.equal(item.state, "waiting", `attempt ${i + 1} returns to waiting`);
+      await t.clock.advance(60_000);    // probe → countdown again
+    }
+    assert.equal(t.instance.snapshot().items.length, 0, "gives up after the cap");
+    const event = t.calls.published.map((p) => p.event).filter(Boolean).pop();
+    assert.equal(event.kind, "cancelled");
+    assert.equal(event.reason, "archive-failed");
+  } finally { t.cleanup(); }
+});
+
 test("a reload re-arms a probe for waiting entries (no stranded pending)", async () => {
   const t = setup();
   try {
