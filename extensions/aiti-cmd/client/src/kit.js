@@ -419,6 +419,15 @@ export function createKit(ctx) {
     return false;
   };
 
+  // clickable pi-session chip (🤖 <id8>) shared by the running list, the agent output header and
+  // the execution log — the caller decides what a click does (open the session vs. show the card).
+  const sessionTag = (id, onClick, hint) => h("button", {
+    type: "button",
+    onClick,
+    title: (hint || t("cmd.sess.openHint")) + "\n" + String(id || ""),
+    style: { ...btnStyle, padding: "0 6px", height: 18, fontSize: 12, fontFamily: "var(--font-mono)", color: "var(--accent)", borderColor: "color-mix(in srgb, var(--accent) 45%, transparent)", background: "transparent", borderRadius: 5, gap: 3, flexShrink: 0 },
+  }, "🤖 " + String(id || "").slice(0, 8));
+
   // host "new pi-web session" channel (AppShell registers pi-web:new-session + __piWebPendingComposer):
   // write the prefill (@ path, same format as the host's @mention) → dispatch. Returns dispatch success.
   const openNewPiSession = (cwd) => {
@@ -434,6 +443,6 @@ export function createKit(ctx) {
     Ic, ICONS: ICON_PATHS, ICON_PATHS, useIsZh,
     SHIFTED, KEYPAD_FN_ROW, KEYPAD_FULL_ROWS, KEYPAD_ROWS, TOOLBAR_LEGEND, TERM_SHORTCUTS,
     SANDBOX, SOURCE_LABEL,
-    aliveAdd, aliveDel, liveCwdOf, openNewPiSession, openPiSession,
+    aliveAdd, aliveDel, liveCwdOf, openNewPiSession, openPiSession, sessionTag,
   };
 }
