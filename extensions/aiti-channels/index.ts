@@ -13,6 +13,7 @@
  */
 import * as manager from "./lib/manager.js";
 import * as installer from "./lib/installer.js";
+import { collectDiagnostics } from "./lib/diagnostics.js";
 import { renderConfig } from "./lib/config-gen.js";
 import { readConfigFile } from "./lib/config.js";
 import { platformSchema } from "./lib/platform-schema.js";
@@ -245,6 +246,27 @@ export default {
       "主源 GitHub：": "Primary source (GitHub): ",
       "镜像 Gitee（国内快，谁快用谁）：": "Gitee mirror (fast in China, whichever is faster): ",
       "已是最新": "Already latest",
+      "诊断": "Diagnostics",
+      "错误": "errors",
+      "提示": "warnings",
+      "缺少必填项：": "Missing required option: ",
+      "cc-connect 启动时会直接报错": "cc-connect fails at startup while this is missing",
+      "仍是占位值：": "Still a placeholder value: ",
+      "向导/复制留下的占位值，鉴权或启动一定失败": "Placeholder left behind by the wizard or a copy/paste — authentication or startup will always fail",
+      "端口不合法：": "Invalid port: ",
+      "需要 1024-65535（<1024 无权限监听）": "must be 1024-65535 (ports below 1024 cannot be bound)",
+      "该项目没有配置任何渠道": "This project has no platform configured",
+      "项目名重复，重启后只有一个生效": "Duplicate project name — only one of them takes effect after a restart",
+      "钉钉鉴权失败": "DingTalk authentication failed",
+      " 次": " time(s)",
+      "最近": "last",
+      "检查对应项目的 client_id / client_secret（占位值无效），重启实例后复查": "Check client_id / client_secret of the project above (placeholders never work), then restart the instance",
+      "端口监听失败": "Listener failed to bind",
+      "端口被占用或无权限（<1024 需 root）": "Port is taken or not permitted (below 1024 needs root)",
+      "进程出现 panic，请查看日志": "The process panicked — check the log",
+      "存在当前版本不支持的 agent 类型": "An agent type is not supported by this build",
+      "运行日志错误": "Errors in the runtime log",
+      " 条": " line(s)",
       "版本自动取最新发布版（无需手动输入）；下载较大（约 50MB 二进制），耗时取决于网络；进度看服务端日志。": "Version auto-fills from the latest release (no manual input); the download is large (~50MB binary) and depends on your network; progress is in the server log.",
       "说明：安装后当前运行进程不受影响；下次重启（♻自重启/restart-cc）会用新版本。安装源是我们的 fork 构建（含上游尚未发布的本地定制），升级前请注意。": "Note: installing does not affect the running process; the new version applies on next restart (♻ auto-restart / restart-cc). Installs come from our fork build (it carries local patches not yet released upstream) — check before upgrading.",
       "实例": "Instances",
@@ -862,6 +884,27 @@ export default {
       "主源 GitHub：": "主源 GitHub：",
       "镜像 Gitee（国内快，谁快用谁）：": "镜像 Gitee（国内快，谁快用谁）：",
       "已是最新": "已是最新",
+      "诊断": "诊断",
+      "错误": "错误",
+      "提示": "提示",
+      "缺少必填项：": "缺少必填项：",
+      "cc-connect 启动时会直接报错": "cc-connect 启动时会直接报错",
+      "仍是占位值：": "仍是占位值：",
+      "向导/复制留下的占位值，鉴权或启动一定失败": "向导/复制留下的占位值，鉴权或启动一定失败",
+      "端口不合法：": "端口不合法：",
+      "需要 1024-65535（<1024 无权限监听）": "需要 1024-65535（<1024 无权限监听）",
+      "该项目没有配置任何渠道": "该项目没有配置任何渠道",
+      "项目名重复，重启后只有一个生效": "项目名重复，重启后只有一个生效",
+      "钉钉鉴权失败": "钉钉鉴权失败",
+      " 次": " 次",
+      "最近": "最近",
+      "检查对应项目的 client_id / client_secret（占位值无效），重启实例后复查": "检查对应项目的 client_id / client_secret（占位值无效），重启实例后复查",
+      "端口监听失败": "端口监听失败",
+      "端口被占用或无权限（<1024 需 root）": "端口被占用或无权限（<1024 需 root）",
+      "进程出现 panic，请查看日志": "进程出现 panic，请查看日志",
+      "存在当前版本不支持的 agent 类型": "存在当前版本不支持的 agent 类型",
+      "运行日志错误": "运行日志错误",
+      " 条": " 条",
       "版本自动取最新发布版（无需手动输入）；下载较大（约 50MB 二进制），耗时取决于网络；进度看服务端日志。": "版本自动取最新发布版（无需手动输入）；下载较大（约 50MB 二进制），耗时取决于网络；进度看服务端日志。",
       "说明：安装后当前运行进程不受影响；下次重启（♻自重启/restart-cc）会用新版本。安装源是我们的 fork 构建（含上游尚未发布的本地定制），升级前请注意。": "说明：安装后当前运行进程不受影响；下次重启（♻自重启/restart-cc）会用新版本。安装源是我们的 fork 构建（含上游尚未发布的本地定制），升级前请注意。",
       "实例": "实例",
@@ -1300,10 +1343,20 @@ export default {
       if (!inst) return json({ ok: false, error: `实例不存在：${instId}` }, 404);
       const mOpts = m.optsFor(inst);
 
-      // Status + probes (process/port/socket/version/config)
+      // Status + probes (process/port/socket/version/config) + diagnostics
+      // (config sanity + tail of the instance log, so the panel can say what is
+      // wrong instead of making the user dig through cc-connect.log)
       if (action === "status") {
         const st = await m.probe(mOpts);
-        return json({ ok: true, instance: instId, instanceName: inst.name, ...st, iframeUrl: deriveAdminUrl(st.cfg, pageOrigin(req), readSettings().adminOrigin) });
+        const diagnostics = collectDiagnostics(st.cfg, mOpts.logFile || manager.DEFAULTS.log);
+        return json({
+          ok: true,
+          instance: instId,
+          instanceName: inst.name,
+          ...st,
+          diagnostics,
+          iframeUrl: deriveAdminUrl(st.cfg, pageOrigin(req), readSettings().adminOrigin),
+        });
       }
 
       // Add-config wizard: name → auto-allocate id/dataDir/port (avoiding existing instances and ports already in use); nothing is written to disk
@@ -1857,7 +1910,12 @@ export default {
       }
 
       // Process hosting
-      if (action === "start" && req.method === "POST") return json(await m.start(mOpts));
+      if (action === "start" && req.method === "POST") {
+        const r = await m.start(mOpts);
+        // Surface problems immediately: a fresh start that cannot authenticate or
+        // bind must not look healthy just because the process is running.
+        return json({ ...r, diagnostics: collectDiagnostics(readConfigFile(mOpts.config), mOpts.logFile || manager.DEFAULTS.log) });
+      }
       if (action === "stop" && req.method === "POST") return json(await m.stop(mOpts));
       if (action === "restart" && req.method === "POST") return json(await m.restart(mOpts));
       if (action === "log") {
