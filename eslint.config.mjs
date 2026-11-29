@@ -18,6 +18,7 @@ const eslintConfig = [
       "**/.next/**",
       "**/.next-*/**", // any PI_WEB_DIST_DIR variant (.next-dev/.next-aiti/...)
       "**/node_modules/**",
+      "dist/**", // local build output (gitignored): extension bundles, offline page assets
       ".docker-build-context/**", // local docker staging mirror (build.sh assembly; never in git/CI)
     ],
   },
