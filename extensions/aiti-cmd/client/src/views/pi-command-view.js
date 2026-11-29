@@ -12,7 +12,7 @@ import { TermLinkConfirm } from "./terminal-view.js";
 export function createPiCommandView(kit) {
   const { h, t, api, useRef, useState, useEffect, useIsZh, aliveAdd, aliveDel } = kit;
 
-  return function PiCommandView({ cmdId, counts, onSaveCommand }) {
+  return function PiCommandView({ cmdId, counts, onSaveCommand, onSessionInfo, onOpenSession }) {
     const isZh = useIsZh();
     const ref = useRef(null);
     const [status, setStatus] = useState("connecting");
@@ -171,6 +171,13 @@ export function createPiCommandView(kit) {
       try { const c = ref.current; if (c) c.scrollTop = c.scrollHeight; } catch {}
       try { termRef.current?.scrollToBottom(); } catch {}
     };
+    // session chip: click opens the agent's pi session in the host; ⓘ falls back to the metadata card
+    const sessTag = (size) => meta?.sessionId ? h("button", {
+      type: "button",
+      onClick: () => { if (!onOpenSession?.(meta.sessionId) && !kit.openPiSession(meta.sessionId)) onSessionInfo?.(meta.sessionId, meta.cwd); },
+      title: t("cmd.sess.openHint") + "\n" + String(meta.sessionId),
+      style: { ...btnStyle, padding: "0 6px", height: 18, fontSize: 12, fontFamily: "var(--font-mono)", color: "var(--accent)", borderColor: "color-mix(in srgb, var(--accent) 45%, transparent)", background: "transparent", borderRadius: 5, gap: 3, flexShrink: 0 },
+    }, "🤖 " + String(meta.sessionId).slice(0, 8)) : h("span", { style: { ...btnStyle, padding: "0 6px", height: 18, fontSize: 12, opacity: 0.6 } }, size === "small" ? "🤖" : "🤖 —");
     return h("div", { style: fs ? { position: "fixed", inset: 0, zIndex: 500, background: "var(--bg-panel)", padding: "10px 12px", display: "flex", flexDirection: "column", gap: 4, boxSizing: "border-box" } : { display: "flex", flexDirection: "column", gap: 4, flex: 1, minHeight: 0 } },
       h("div", { style: { ...smallStyle, display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap" } },
         status === "exit" ? h("span", { style: { display: "inline-flex", alignItems: "center", flexShrink: 0, padding: "1px 8px", borderRadius: 6, fontWeight: 700, fontSize: 11, lineHeight: "16px", color: exitInfo?.swept ? "var(--text)" : exitInfo?.isError ? "#fff" : "var(--ok, #4ade80)", background: exitInfo?.swept ? "var(--bg-hover)" : exitInfo?.isError ? "var(--danger, #ef4444)" : "color-mix(in srgb, var(--ok, #4ade80) 18%, transparent)" } },
@@ -181,7 +188,11 @@ export function createPiCommandView(kit) {
           isSmall
             ? (status === "running" ? "●" : status === "reconnecting" ? "⚠" : "…")
             : (status === "running" ? t("cmd.k60") : status === "reconnecting" ? t("cmd.k382") : t("cmd.k51"))),
-        !isSmall && meta && h("code", { style: smallStyle }, "🤖 " + String(meta.sessionId || "").slice(0, 8) + " $ " + String(meta.cmd || t("cmd.k399")).slice(0, 70)),
+        !isSmall && meta && h("span", { style: { display: "inline-flex", alignItems: "center", gap: 4, minWidth: 0 } },
+          sessTag("large"),
+          h("button", { onClick: () => onSessionInfo?.(meta.sessionId, meta.cwd), disabled: !meta.sessionId, title: t("cmd.sess.info"), "aria-label": t("cmd.sess.info"), style: { ...btnStyle, padding: "2px 6px" } }, "ⓘ"),
+          h("code", { style: { ...smallStyle, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", minWidth: 0 } }, "$ " + String(meta.cmd || t("cmd.k399")).slice(0, 70)),
+        ),
         h("button", { onClick: saveCmd, disabled: !hasSel && !String(meta?.cmd || "").trim(), title: hasSel ? t("cmd.k252") : t("cmd.k250"), "aria-label": t("cmd.k249"), style: { ...btnStyle, padding: isSmall ? "2px 6px" : "2px 10px", opacity: hasSel || String(meta?.cmd || "").trim() ? 1 : 0.5, cursor: hasSel || String(meta?.cmd || "").trim() ? "pointer" : "not-allowed" } }, isSmall ? "＋" : t("cmd.k401")),
         exitInfo && !isSmall && !exitInfo.swept && h("span", { style: { fontWeight: 700, color: exitInfo.isError ? "var(--danger, #ef4444)" : "var(--text-muted)" } }, (exitInfo.isError ? t("cmd.k115") : t("cmd.k189")) + " · " + ((exitInfo.durationMs || 0) / 1000).toFixed(1) + "s"),
         status !== "exit" && h("button", { onClick: killPi, disabled: killBusy, title: killBusy ? t("cmd.k322") : t("cmd.k158"), "aria-label": t("cmd.k323"), style: { ...btnStyle, color: "var(--danger, #ef4444)", padding: isSmall ? "2px 6px" : "2px 10px", opacity: killBusy ? 0.6 : 1, cursor: killBusy ? "wait" : "pointer" } }, killBusy ? (isSmall ? "⏳" : t("cmd.k320")) : (isSmall ? "⏹" : t("cmd.k323"))),
@@ -192,7 +203,8 @@ export function createPiCommandView(kit) {
       // small screens: bottom status bar (meta is always present here)
       isSmall && meta && h("div", { style: { flexShrink: 0, display: "flex", alignItems: "center", gap: 8, fontSize: 12, color: "var(--text-muted)", padding: "4px 6px 0", overflow: "hidden", minHeight: 0, whiteSpace: "nowrap" } },
         counts && h("span", { title: t("cmd.k217"), style: { flexShrink: 0 } }, "🤖" + counts.piRunning + "/" + counts.piTotal + " 🖥" + counts.ptyRunning),
-        h("span", { title: t("cmd.k39"), style: { overflow: "hidden", textOverflow: "ellipsis", minWidth: 0, flexShrink: 1 } }, "🤖 " + String(meta.sessionId || "").slice(0, 8)),
+        h("span", { title: t("cmd.k39"), style: { flexShrink: 0, display: "inline-flex", alignItems: "center", gap: 2 } }, sessTag("small"),
+          h("button", { onClick: () => onSessionInfo?.(meta.sessionId, meta.cwd), disabled: !meta.sessionId, title: t("cmd.sess.info"), "aria-label": t("cmd.sess.info"), style: { ...btnStyle, padding: "1px 4px", fontSize: 12 } }, "ⓘ")),
         h("code", { title: String(meta.cmd), style: { overflow: "hidden", textOverflow: "ellipsis", minWidth: 0, flexShrink: 2, color: "var(--text)" } }, "$ " + String(meta.cmd || t("cmd.k399")).slice(0, 60)),
         exitInfo && h("span", { style: { color: exitInfo.isError ? "var(--danger, #ef4444)" : "var(--text-muted)", flexShrink: 0 } }, exitInfo.swept ? t("cmd.k202") : (exitInfo.isError ? "⚠ " : "✓ ") + ((exitInfo.durationMs || 0) / 1000).toFixed(1) + "s"),
       ),
