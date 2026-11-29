@@ -145,10 +145,18 @@ export type BridgedSessionInfo = {
   createdAt: string;
 };
 
+/** Registry root override. acp-server.setDataDir() sets it so the whole ACP stack
+ *  (sockets + session registry) agrees on one dataDir even when hot reload splits
+ *  the manager module into per-importer copies — otherwise the registry can land
+ *  in the default location while the sockets live elsewhere. */
+let _registryDir = "";
+export function setRegistryDir(dir: string) { _registryDir = dir || ""; }
+
 function registryFile(): string {
-  // fallback 与 acp-server.acpSocketPath 的 homedir 兜底保持一致——相对路径会让
-  // registry 落进 pi-web 进程 cwd（如 ~/workspace/pi-prod/.pi/...）源码树
-  return path.join(getDataDir() || path.join(homedir(), ".pi", "web", "data", "aiti-channels", "config"), "acp", "sessions.json");
+  // Fallback matches acp-server.acpSocketPath's homedir default: a relative path
+  // would drop the registry into the pi-web process cwd (e.g. a source tree).
+  const base = _registryDir || getDataDir() || path.join(homedir(), ".pi", "web", "data", "aiti-channels", "config");
+  return path.join(base, "acp", "sessions.json");
 }
 
 function readRegistry(): BridgedSessionInfo[] {
