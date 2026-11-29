@@ -401,6 +401,9 @@ const GATEWAY_POSTURE: Record<string, "rpc" | "env-restart" | "none"> = {
   "codex": "rpc",
   // reads its provider config (OPENCODE_CONFIG_CONTENT) at process start
   "opencode": "env-restart",
+  // gemini: GOOGLE_GEMINI_BASE_URL (gateway authType) + GEMINI_API_KEY + an isolated
+  // GEMINI_CLI_HOME whose settings.json passes the gemini-api-key validator.
+  "gemini": "env-restart",
   // codebuddy: settings.json model + CODEBUDDY_BASE_URL (explicit endpoint override) +
   // CODEBUDDY_API_KEY, all under an isolated CODEBUDDY_CONFIG_DIR.
   "codebuddy": "env-restart",
@@ -2532,6 +2535,27 @@ async function gatewaySpawnEnv(agentName: string, agentKey: string, modelRef?: s
       env.CODEBUDDY_API_KEY = env.OPENAI_API_KEY || "";
     } catch (e) {
       console.warn("[aiti-acp-agent] gateway codebuddy config write failed:", e instanceof Error ? e.message : e);
+    }
+  }
+  if (agentName === "gemini" && ref) {
+    // gemini-cli: GOOGLE_GEMINI_BASE_URL switches the client to "gateway" authType while
+    // GEMINI_API_KEY (our token) rides in the x-goog-api-key header. Its own startup validator
+    // only accepts oauth-personal|gemini-api-key|vertex-ai|compute-default-credentials, so an
+    // isolated GEMINI_CLI_HOME carries settings.json with selectedType "gemini-api-key".
+    const dir = join(catalogCacheDir || process.env.TMPDIR || "/tmp", "gateway-home-gemini");
+    try {
+      mkdirSync(join(dir, ".gemini"), { recursive: true });
+      writeFileSync(join(dir, ".gemini", "settings.json"), JSON.stringify({
+        security: { auth: { selectedType: "gemini-api-key" } },
+        model: { name: ref },
+      }, null, 2), "utf8");
+      env.GEMINI_CLI_HOME = dir;
+      env.GOOGLE_GEMINI_BASE_URL = gatewayBaseUrl();
+      env.GEMINI_API_KEY = env.OPENAI_API_KEY || "";
+      // Headless sessions have no interactive trust prompt.
+      env.GEMINI_CLI_TRUST_WORKSPACE = "true";
+    } catch (e) {
+      console.warn("[aiti-acp-agent] gateway gemini config write failed:", e instanceof Error ? e.message : e);
     }
   }
   if (agentName === "codex" && ref) {
