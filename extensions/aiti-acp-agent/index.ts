@@ -401,6 +401,9 @@ const GATEWAY_POSTURE: Record<string, "rpc" | "env-restart" | "none"> = {
   "codex": "rpc",
   // reads its provider config (OPENCODE_CONFIG_CONTENT) at process start
   "opencode": "env-restart",
+  // codebuddy: settings.json model + CODEBUDDY_BASE_URL (explicit endpoint override) +
+  // CODEBUDDY_API_KEY, all under an isolated CODEBUDDY_CONFIG_DIR.
+  "codebuddy": "env-restart",
   // cline: providers.json (openai-compatible) + CLINE_PROVIDER/CLINE_MODEL/CLINE_API_KEY — the
   // ACP gate accepts CLINE_API_KEY, so no Cline account is needed.
   "cline": "env-restart",
@@ -2509,6 +2512,26 @@ async function gatewaySpawnEnv(agentName: string, agentKey: string, modelRef?: s
       env.CLINE_MODEL = ref;
     } catch (e) {
       console.warn("[aiti-acp-agent] gateway cline config write failed:", e instanceof Error ? e.message : e);
+    }
+  }
+  if (agentName === "codebuddy" && ref) {
+    // codebuddy picks its model from <config dir>/settings.json and its model endpoint from
+    // CODEBUDDY_BASE_URL (an explicit override: the CLI then skips its own gateway failover and
+    // gzip paths), with CODEBUDDY_API_KEY supplying the bearer. CODEBUDDY_CONFIG_DIR relocates
+    // the whole config, so the user's ~/.codebuddy stays untouched.
+    const dir = join(catalogCacheDir || process.env.TMPDIR || "/tmp", "gateway-home-codebuddy");
+    try {
+      mkdirSync(dir, { recursive: true });
+      const file = join(dir, "settings.json");
+      let cfg: Record<string, unknown> = {};
+      try { cfg = JSON.parse(readFileSync(file, "utf8")) as Record<string, unknown>; } catch { cfg = {}; }
+      cfg.model = ref;
+      writeFileSync(file, JSON.stringify(cfg, null, 2), "utf8");
+      env.CODEBUDDY_CONFIG_DIR = dir;
+      env.CODEBUDDY_BASE_URL = `${gatewayBaseUrl()}/v1`;
+      env.CODEBUDDY_API_KEY = env.OPENAI_API_KEY || "";
+    } catch (e) {
+      console.warn("[aiti-acp-agent] gateway codebuddy config write failed:", e instanceof Error ? e.message : e);
     }
   }
   if (agentName === "codex" && ref) {
