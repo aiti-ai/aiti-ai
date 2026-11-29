@@ -762,19 +762,25 @@ export function TabBots({ instance }: { instance: string }) {
         {bots.length === 0 && <div style={{ ...cardStyle, color: "#6b7280", fontSize: 12 }}>{t("No bots yet — click “New bot” to start")}</div>}
         {bots.map((b) => (
           <div key={b.name} onClick={() => { setSel(sel === b.name ? null : b.name); setWizard(null); }}
-            style={{ ...cardStyle, display: "flex", alignItems: "center", gap: 10, cursor: "pointer", ...(sel === b.name ? { border: "1px solid #6366f1" } : {}) }}>
+            style={{ ...cardStyle, display: "flex", alignItems: "center", gap: 8, rowGap: 6, flexWrap: "wrap", minWidth: 0, cursor: "pointer", ...(sel === b.name ? { border: "1px solid #6366f1" } : {}) }}>
             <span aria-hidden style={{ width: 8, height: 8, borderRadius: 4, background: b.bound ? "var(--ok, #22c55e)" : "var(--warn, #eab308)", flexShrink: 0 }} />
-            <span style={{ fontSize: 13, fontWeight: 700 }}>{b.name}</span>
+            <span style={{ fontSize: 13, fontWeight: 700, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis" }}>{b.name}</span>
             {b.platforms.map((p) => <span key={p} style={chip("rgba(99,102,241,0.12)", "#6366f1")}>{pfName(p)}</span>)}
             <span style={chip(b.bound ? "rgba(34,197,94,0.15)" : "rgba(245,158,11,0.18)", b.bound ? "#16a34a" : "#d97706")}>{b.bound ? t("Bound") : t("Unbound")}</span>
             <span style={chip("rgba(127,127,127,0.12)", "#6b7280")}>{b.card_mode}</span>
-            {b.sessions_count != null && <span style={{ fontSize: 11, color: "#6b7280" }}>{`${t("Sessions")} ${b.sessions_count}`}</span>}
-            <span style={{ marginLeft: "auto", fontSize: 11, color: "#6b7280", fontFamily: "monospace" }}>{b.work_dir || ""}</span>
-            <button style={{ ...btnStyle, fontSize: 11 }} onClick={(e) => { e.stopPropagation(); setManageProj(manageProj === b.name ? null : b.name); }}>{t("项目设置")}</button>
+            {b.sessions_count != null && <span style={{ fontSize: 11, color: "#6b7280", whiteSpace: "nowrap" }}>{`${t("Sessions")} ${b.sessions_count}`}</span>}
+            <span style={{ flex: "1 1 120px", minWidth: 0, fontSize: 11, color: "#6b7280", fontFamily: "monospace", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{b.work_dir || ""}</span>
+            <span style={{ display: "flex", gap: 6, flexShrink: 0 }}>
+              <button style={{ ...btnStyle, fontSize: 11 }} onClick={(e) => { e.stopPropagation(); setManageProj(manageProj === b.name ? null : b.name); }}>{t("项目设置")}</button>
+              <button style={{ ...btnStyle, fontSize: 11, color: "#4f46e5", borderColor: "rgba(99,102,241,0.4)" }} onClick={(e) => { e.stopPropagation(); setManageProj(null); setSel(null); setWizard(null); startCreate(undefined, { addToProject: b.name }); }}>{"+ " + t("Bot")}</button>
+            </span>
           </div>
         ))}
       </div>
-      {manageProj && <ProjectDetailPanel instance={instance} project={manageProj} onClose={() => setManageProj(null)} />}
+      {manageProj && (
+        <ProjectDetailPanel instance={instance} project={manageProj} onClose={() => setManageProj(null)}
+          onAddBot={(pj) => { setManageProj(null); setSel(null); setWizard(null); startCreate(undefined, { addToProject: pj }); }} />
+      )}
 
       {/* create / wizard — five steps, single creation path (plan §3.2) */}
       {wizard && (
