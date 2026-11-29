@@ -33,9 +33,12 @@ const fakeProvider = {
   },
   httpFor: () => ({ baseUrl: "", req: async () => ({ data: {}, status: 200, headers: new Headers() }), json: async () => ({}) }),
   fileProxy: {
-    allowedHosts: [],
-    pathPrefixes: ["/projex/api/workitem/file/"],
-    resolve: async () => ({ url: "data:text/plain;base64,aGVsbG8=", name: "spec.txt", contentType: "text/plain" }),
+    allowedHosts: ["example.com"],
+    pathPrefixes: ["/files/"],
+    resolve: async (_cfg, _http, p) =>
+      String(p.fileId).startsWith("bad")
+        ? { url: "https://evil.test/files/x.txt", name: "x.txt" }
+        : { url: "data:text/plain;base64,aGVsbG8=", name: "spec.txt", contentType: "text/plain" },
   },
   workItems: {
     listScopes: async () => ({ items: [{ id: "o/r", name: "o/r", path: "o/r" }], page: 1, pageSize: 50, hasMore: false }),
@@ -280,6 +283,21 @@ test("workspace note: persists text + proxied files under .codehub", async () =>
   } finally {
     rmSync(cwd, { recursive: true, force: true });
   }
+});
+
+test("file proxy: a resolved URL outside the provider allow-list is refused", async () => {
+  const res = await call("GET", ["file"], { provider: "fake", workitemId: "o/r/1", fileId: "bad-1" });
+  assert.notEqual(res.status, 200);
+  assert.match(String(res.data?.error || ""), /not allow-listed/);
+});
+
+test("file proxy: direct urls still need host + path prefix", async () => {
+  const okPath = await call("GET", ["file"], { provider: "fake", url: "https://example.com/files/a.png" });
+  assert.notEqual(okPath.data?.error ? okPath.data.error : "", "File URL is not allow-listed");
+  const badHost = await call("GET", ["file"], { provider: "fake", url: "https://evil.test/files/a.png" });
+  assert.match(String(badHost.data?.error || ""), /not allow-listed/);
+  const badPath = await call("GET", ["file"], { provider: "fake", url: "https://example.com/other/a.png" });
+  assert.match(String(badPath.data?.error || ""), /not allow-listed/);
 });
 
 test("cleanup", () => {

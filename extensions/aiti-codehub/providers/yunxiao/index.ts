@@ -12,7 +12,9 @@ export const yunxiaoProvider: ForgeProvider = {
   contract: 1,
   httpFor: (cfg) => api.httpFor(cfg),
   fileProxy: {
-    allowedHosts: ["devops.aliyun.com", "openapi-rdc.aliyuncs.com"],
+    /* resolve() returns an OSS URL (storage domains), so both the API host and the
+     * storage suffixes need to be allow-listed — the generic proxy checks the resolved host. */
+    allowedHosts: ["devops.aliyun.com", "openapi-rdc.aliyuncs.com", "aliyuncs.com", "aliyun.com"],
     pathPrefixes: ["/projex/api/workitem/file/"],
     authHeaders: (cfg) => api.authHeaders(cfg),
     resolve: async (cfg, http, p) => {
