@@ -401,6 +401,12 @@ const GATEWAY_POSTURE: Record<string, "rpc" | "env-restart" | "none"> = {
   "codex": "rpc",
   // reads its provider config (OPENCODE_CONFIG_CONTENT) at process start
   "opencode": "env-restart",
+  // kimi: config.toml shape matches ours ([providers.<n>] type/api_key/base_url +
+  // [models."ref"]) and KIMI_CODE_HOME relocates it, but the generated home did not take
+  // effect in the ACP run (prompt accepted, no gateway request) → adapter kept, not enabled.
+  // "kimi": "env-restart",
+  // goose: GOOSE_PROVIDER/GOOSE_MODEL + OPENAI_HOST/ANTHROPIC_HOST (host without /v1).
+  "goose": "env-restart",
   // hermes: ~/.hermes/config.yaml has one `model` entry (provider: custom + base_url +
   // api_key_env + default) and honours HERMES_HOME → an isolated home carries the gateway.
   "hermes": "env-restart",
@@ -2384,6 +2390,49 @@ async function gatewaySpawnEnv(agentName: string, agentKey: string, modelRef?: s
       env.AITI_GATEWAY_TOKEN = token;
     } catch (e) {
       console.warn("[aiti-acp-agent] gateway hermes config write failed:", e instanceof Error ? e.message : e);
+    }
+  }
+  if (agentName === "goose" && ref) {
+    // goose reads its provider/model from GOOSE_* and the endpoint from OPENAI_HOST /
+    // ANTHROPIC_HOST — both take the HOST ONLY (goose appends /v1/chat/completions).
+    env.GOOSE_PROVIDER = "openai";
+    env.GOOSE_MODEL = ref;
+    env.OPENAI_HOST = gatewayBaseUrl();
+    env.OPENAI_API_KEY = env.OPENAI_API_KEY || "";
+  }
+  if (agentName === "kimi" && ref) {
+    // kimi-code reads ~/.kimi-code/config.toml: [providers.<n>] (type/api_key/base_url) plus
+    // [models."<ref>"] entries and default_model. KIMI_CODE_HOME relocates the whole config,
+    // so the generated file leaves the user's own config untouched.
+    const dir = join(catalogCacheDir || process.env.TMPDIR || "/tmp", "gateway-home-kimi");
+    try {
+      mkdirSync(dir, { recursive: true });
+      const srcHome = process.env.KIMI_CODE_HOME || join(process.env.HOME || "", ".kimi-code");
+      let base = "";
+      try { base = readFileSync(join(srcHome, "config.toml"), "utf8"); } catch { base = ""; }
+      // drop the user's default_model line (ours wins) and keep everything else
+      const kept = base.split("\n").filter((line) => !/^\s*default_model\s*=/.test(line)).join("\n").trimEnd();
+      const models = piChatModelsFrom(models);
+      const out: string[] = [
+        `default_model = ${JSON.stringify(ref)}`,
+        "",
+        "[providers.gateway]",
+        'type = "openai"',
+        `api_key = ${JSON.stringify(env.OPENAI_API_KEY || "")}`,
+        `base_url = ${JSON.stringify(`${gatewayBaseUrl()}/v1`)}`,
+        "",
+      ];
+      for (const m of models) {
+        out.push(`[models.${JSON.stringify(`${m.provider}/${m.id}`)}]`);
+        out.push('provider = "gateway"');
+        out.push(`model = ${JSON.stringify(`${m.provider}/${m.id}`)}`);
+        if (Number.isFinite(m.extra?.contextWindow)) out.push(`max_context_size = ${m.extra.contextWindow}`);
+        out.push("");
+      }
+      writeFileSync(join(dir, "config.toml"), out.join("\n") + (kept ? "\n" + kept + "\n" : ""), "utf8");
+      env.KIMI_CODE_HOME = dir;
+    } catch (e) {
+      console.warn("[aiti-acp-agent] gateway kimi config write failed:", e instanceof Error ? e.message : e);
     }
   }
   if (agentName === "codex" && ref) {
