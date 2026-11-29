@@ -397,16 +397,21 @@ function main() {
       }
       if (offset > 0) pending = pending.subarray(offset);
     });
-    sock.on("error", function () {
+    /**
+     * Socket teardown. Only a real writer leaving hands the lifecycle back to
+     * the reaper: the idle clock measures SILENCE, so a liveness probe or a
+     * writer-count query closing must not push the deadline forward (every
+     * probe from the hosting panel used to renew the full timeout — a stale
+     * wrapper then never reaped while any UI was polling it).
+     */
+    function release() {
       if (identifyTimer) { clearTimeout(identifyTimer); identifyTimer = null; }
-      if (clients.delete(record)) broadcastPeers();
+      if (!clients.delete(record)) return;
+      broadcastPeers();
       if (clients.size === 0) armIdle();
-    });
-    sock.on("close", function () {
-      if (identifyTimer) { clearTimeout(identifyTimer); identifyTimer = null; }
-      if (clients.delete(record)) broadcastPeers();
-      if (clients.size === 0) armIdle();
-    });
+    }
+    sock.on("error", release);
+    sock.on("close", release);
     // Compatibility: an older host attaches and only reads (never identifies).
     // Promote it after the grace so its handshake still arrives.
     identifyTimer = setTimeout(promote, IDENTIFY_GRACE_MS);

@@ -29,6 +29,13 @@ export type RunnerKind = "systemd-run" | "plain" | "windows-cim";
 export type SessionEntry = {
   /** Native session id (pi uuid, ACP sid, …) — the recovery routing key. */
   sessionId: string;
+  /**
+   * Ids this hosted process has also been known by: the key it was spawned
+   * under (the pi session id) and every earlier native id. A backend rebind is
+   * one-way (the entry keeps only the latest native id), so without the aliases
+   * a lookup by the id the session layer still holds would miss a live wrapper.
+   */
+  aliases?: string[];
   /** Agent family key ("pi", "claude", …) used to find a provider on attach. */
   agentKey: string;
   /** Registry key (file stem, also the socket file stem). */
@@ -204,21 +211,34 @@ export function listEntries(): SessionEntry[] {
 }
 
 /**
+ * Native id form of a session id that may carry the session layer's provider
+ * prefix ("codex:<sid>" → "<sid>"). Provider handles are spelled composite
+ * (`<agent>:<nativeId>`) while the registry is keyed by the native id, so every
+ * lookup accepts both spellings.
+ */
+export function nativeSessionId(value: string): string {
+  if (!value) return value;
+  const colon = value.indexOf(":");
+  return colon > 0 ? value.slice(colon + 1) : value;
+}
+
+/**
  * Re-key an entry after the backend reported its real native session id
  * (omp/codebuddy style backends learn it only after start). The registry key
  * (socket/log/entry file names) stays unchanged; only `sessionId` moves, so
- * recovery lookups by the native id hit the same hosted process.
+ * recovery lookups by the native id hit the same hosted process. The id it was
+ * known by until now is kept as an alias — callers may still hold it.
  */
 export function rebindEntry(oldSessionId: string, newSessionId: string): boolean {
   if (!oldSessionId || !newSessionId || oldSessionId === newSessionId) return false;
-  // Backends announce the id in handle form ("claude:<sid>") while the registry is
-  // keyed by the native id: accept either spelling on both sides.
-  const nativeId = (value: string) => (value.includes(":") ? value.slice(value.indexOf(":") + 1) : value);
-  const entry = findEntryBySession(oldSessionId) ?? findEntryBySession(nativeId(oldSessionId));
+  const entry = findEntryBySession(oldSessionId);
   if (!entry) return false;
-  const next = nativeId(newSessionId);
+  const next = nativeSessionId(newSessionId);
   if (!next || next === entry.sessionId) return false;
-  writeEntry({ ...entry, sessionId: next });
+  const aliases = new Set<string>([...(entry.aliases ?? []), entry.sessionId, nativeSessionId(oldSessionId)]);
+  aliases.delete(next);
+  const kept = [...aliases].filter(Boolean).slice(-8);
+  writeEntry({ ...entry, sessionId: next, ...(kept.length > 0 ? { aliases: kept } : {}) });
   // The survive-restart marker is keyed by the native id as well; a backend that
   // announces its real id only after start would otherwise keep the marker on the
   // provisional id and lose the detached preference on the next cold open.
@@ -230,11 +250,30 @@ export function rebindEntry(oldSessionId: string, newSessionId: string): boolean
   return true;
 }
 
-/** Registry entry for a native session id (undefined = not managed / already pruned). */
+/**
+ * Registry entry for a session id (undefined = not managed / already pruned).
+ *
+ * Accepts the composite handle spelling the session layer uses ("<agent>:<sid>",
+ * e.g. the `SessionHandle.id` the idle governor passes) as well as any id an
+ * entry was known by before a backend rebind. An exact native match wins, so a
+ * prefixed id can never steal another session's entry.
+ */
 export function findEntryBySession(sessionId: string): SessionEntry | undefined {
   if (!sessionId) return undefined;
-  for (const entry of listEntries()) {
-    if (entry.sessionId === sessionId) return entry;
+  const wanted = new Set([sessionId, nativeSessionId(sessionId)]);
+  const entries = listEntries();
+  for (const entry of entries) {
+    if (wanted.has(entry.sessionId)) return entry;
+  }
+  for (const entry of entries) {
+    if (entry.aliases?.some((alias) => wanted.has(alias) || wanted.has(nativeSessionId(alias)))) return entry;
+  }
+  // Entries written before aliases existed: the key still encodes the id the
+  // wrapper was spawned under (the entry's sessionId may have been rebound since).
+  for (const entry of entries) {
+    for (const id of wanted) {
+      if (entry.key === sessionKey(entry.agentKey, id)) return entry;
+    }
   }
   return undefined;
 }
