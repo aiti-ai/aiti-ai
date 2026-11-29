@@ -11,8 +11,9 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
+import { homedir } from "node:os";
 import { closeSync, existsSync, openSync, readSync } from "node:fs";
-import { appendFile, open, stat, truncate } from "node:fs/promises";
+import { appendFile, open, readdir, stat, truncate } from "node:fs/promises";
 import { RpcChildHost, toInteractionRequest, toExtensionUIResponse, UI_METHODS_NEEDING_ANSWER, shutdownChild, RPC_CTRL_TIMEOUT_MS, type ExtensionUIRequest } from "./fork-rpc/wire.ts";
 // 远端 pi 协议队列 queueManage 适配（共享层 _shared/pi-fork-rpc/remote-queue.ts，副本随扩展部署——改动须双向同步）
 import { createRemotePiQueueSupport } from "./fork-rpc/remote-queue.ts";
@@ -238,6 +239,80 @@ export function readPiSessionId(file: string): string | null {
   return readPiSessionHeader(file)?.id ?? null;
 }
 
+/** Async twin of {@link readPiSessionHeader}: same contract, no blocking read. */
+export async function readPiSessionHeaderAsync(file: string): Promise<{ id: string; cwd?: string } | null> {
+  let fh;
+  try {
+    fh = await open(file, "r");
+    const buf = Buffer.alloc(8192);
+    const { bytesRead } = await fh.read(buf, 0, buf.length, 0);
+    const first = buf.subarray(0, bytesRead).toString("utf8").split("\n")[0];
+    const rec = JSON.parse(first) as { type?: unknown; id?: unknown; cwd?: unknown };
+    if (rec?.type !== "session" || typeof rec.id !== "string") return null;
+    return { id: rec.id, cwd: typeof rec.cwd === "string" ? rec.cwd : undefined };
+  } catch {
+    return null;
+  } finally {
+    await fh?.close().catch(() => {});
+  }
+}
+
+/** Default pi agent dir (honours PI_CODING_AGENT_DIR, like pi itself). */
+function defaultSessionsRoot(): string {
+  const agentDir = process.env.PI_CODING_AGENT_DIR?.trim() || join(homedir(), ".pi", "agent");
+  return join(agentDir, "sessions");
+}
+
+export type PiSessionFileCandidate = {
+  file: string;
+  /** Header id, or null when the file starts mid-history (no session header). */
+  sessionId: string | null;
+  size: number;
+};
+
+/**
+ * Every `<sessionsRoot>/<projectDir>/*_<sessionId>.jsonl` file, regardless of the project
+ * dir encoding. pi only searches the directory it derives from cwd, so a session whose file
+ * lives under another encoding (legacy home-stripped dirs, 2026-11-29 incident) is invisible
+ * there; this scan is the fallback that finds the real history by id anyway.
+ *
+ * Async on purpose: the sessions store holds thousands of files and this runs on host
+ * start paths — a sync scan would stall the event loop for every spawn.
+ */
+export async function findPiSessionFilesById(sessionsRoot: string, sessionId: string): Promise<PiSessionFileCandidate[]> {
+  const out: PiSessionFileCandidate[] = [];
+  const suffix = `_${sessionId}.jsonl`;
+  let projectDirs;
+  try {
+    projectDirs = await readdir(sessionsRoot, { withFileTypes: true });
+  } catch {
+    return out;
+  }
+  for (const dir of projectDirs) {
+    if (!dir.isDirectory()) continue;
+    const dirPath = join(sessionsRoot, dir.name);
+    let files;
+    try {
+      files = await readdir(dirPath, { withFileTypes: true });
+    } catch {
+      continue;
+    }
+    for (const entry of files) {
+      if (!entry.isFile() || !entry.name.endsWith(suffix)) continue;
+      const file = join(dirPath, entry.name);
+      let size = 0;
+      try {
+        size = (await stat(file)).size;
+      } catch {
+        continue;
+      }
+      const header = await readPiSessionHeaderAsync(file);
+      out.push({ file, sessionId: header?.id ?? null, size });
+    }
+  }
+  return out;
+}
+
 /**
  * Resume arguments for one pi process.
  *
@@ -250,19 +325,45 @@ export function readPiSessionId(file: string): string | null {
  *
  * Throws on a missing file, a non-pi file (no header) or an id mismatch, so the caller
  * sees a clear failure instead of an empty agent that "Continue" can run on the repo.
+ *
+ * With an id and no file the scan below looks for the history in EVERY project dir first
+ * (the host may not know the file — wrapper restore, TUI bridge, fresh spawn). A miss then
+ * falls back to `--session-id` (genuinely new session); a headerless tail alone is a hard
+ * error, because appending to it would keep growing an invisible half-history.
  */
-export function resolveSessionLaunch(opts: { sessionId?: string; sessionFile?: string }): {
+export async function resolveSessionLaunch(opts: { sessionId?: string; sessionFile?: string; sessionsRoot?: string }): Promise<{
   args: string[];
   sessionId: string;
-} {
+}> {
   const requested = opts.sessionId?.trim();
   const file = opts.sessionFile?.trim();
   if (!file) {
     const id = requested || randomUUID();
+    if (requested) {
+      const candidates = await findPiSessionFilesById(opts.sessionsRoot ?? defaultSessionsRoot(), requested);
+      const real = candidates
+        .filter((c) => c.sessionId === requested)
+        .sort((a, b) => b.size - a.size);
+      if (real.length > 0) {
+        if (real.length > 1) {
+          console.warn(
+            `[aiti-pi-agent] duplicate session files for ${requested}; resuming the largest ` +
+              `(${real[0].file}, ${real.length - 1} more)`,
+          );
+        }
+        return { args: ["--session", real[0].file], sessionId: requested };
+      }
+      if (candidates.length > 0) {
+        throw new Error(
+          `[aiti-pi-agent] refusing to resume ${requested}: only headerless file(s) found ` +
+            `(${candidates.map((c) => c.file).join(", ")}); restore or merge the real history first`,
+        );
+      }
+    }
     return { args: ["--session-id", id], sessionId: id };
   }
   if (!existsSync(file)) throw new Error(`[aiti-pi-agent] session file not found: ${file}`);
-  const fileId = readPiSessionId(file);
+  const fileId = (await readPiSessionHeaderAsync(file))?.id ?? null;
   if (!fileId) {
     throw new Error(
       `[aiti-pi-agent] not a pi session file (missing "session" header): ${file} — ` +
@@ -371,7 +472,7 @@ export class PiSpawnHandle extends RpcChildHost {
     // 会话 id 统一（2026-09-13）：pi-web 记档 id = pi 进程落盘 id。
     // An explicit file wins over the id: pi's --session-id only searches the directory it
     // derives from cwd and silently creates a new file when the lookup misses.
-    const resume = resolveSessionLaunch(opts);
+    const resume = await resolveSessionLaunch(opts);
     const recordId = resume.sessionId;
     argv.push(...resume.args);
     // cc-switch 语义：pi 系 CLI 原生支持 --provider/--model 启动参数
