@@ -89,7 +89,7 @@ export async function getUser(cfg: ProviderConfig, http = httpFor(cfg)): Promise
 
 /* ───────────────────────────── repositories ───────────────────────────── */
 
-function mapRepo(raw: Obj): ForgeRepo {
+function mapRepo(raw: Obj): ForgeRepo & { fork?: boolean } {
   const path = String(str(raw.path) || "");
   const forkedFrom = raw.forked_from_repo && typeof raw.forked_from_repo === "object" ? (raw.forked_from_repo as Obj) : null;
   const webUrl = str(raw.web_url) || (path ? `${WEB_BASE}/${path}` : undefined);
@@ -106,7 +106,7 @@ function mapRepo(raw: Obj): ForgeRepo {
     archived: raw.freeze === true,
     updatedAt: ts(raw.updated_at || raw.last_updated_at),
     ...(raw.fork === true || forkedFrom ? { fork: true } : {}),
-  } as ForgeRepo;
+  } satisfies ForgeRepo & { fork?: boolean };
 }
 
 export async function listNamespaces(
@@ -483,8 +483,10 @@ export async function counts(
   let changed = 0;
   let capped = false;
   for (let page = 1; page <= MAX_PAGES; page++) {
+    /* CNB rejects an unsupported `order_by` with 400 — the endpoint already sorts by
+     * last activity, which is what the badge needs. */
     const raw = await http.json<Obj[]>(`/${scope.id}/-/issues`, {
-      query: { page, page_size: 100, state: "open", order_by: "updated_at" },
+      query: { page, page_size: 100, state: "open" },
     });
     const items = Array.isArray(raw) ? raw : [];
     for (const i of items) {

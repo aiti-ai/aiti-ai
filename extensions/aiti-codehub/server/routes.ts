@@ -175,6 +175,7 @@ function configPayload(req: Request): Record<string, unknown> {
         clientId: cfg.clientId || "",
         ghHost: cfg.ghHost || "",
         ghUser: cfg.ghUser || "",
+        username: cfg.username || "",
         hasClientSecret: !!cfg.clientSecret,
         alias: cfg.alias || "",
         aliasAuto: cfg.aliasAuto !== false,
