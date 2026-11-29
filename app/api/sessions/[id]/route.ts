@@ -436,7 +436,12 @@ export async function GET(
 
     const sm = liveRpc?.inner.sessionManager ?? openSessionManager(resolvedPath!);
     perf?.span("open");
-    const filePath = liveRpc?.sessionFile || sm.getSessionFile() || resolvedPath || "";
+    // A live wrapper keeps the file path it was spawned with. When a migration moved the
+    // file, that path is gone — reporting it sends the UI (and the next resume) back to
+    // the stale location, where pi recreates a headerless session file next to the real
+    // history. Report a path that exists; fall back to the resolved on-disk one.
+    const managerFile = sm.getSessionFile() ?? "";
+    const filePath = [liveRpc?.sessionFile ?? "", managerFile].find((p) => p && existsSync(p)) || resolvedPath || "";
     const entries = sm.getEntries();
     const leafId = sm.getLeafId();
     const summaryTree = searchParams.get("tree") === "summary";
