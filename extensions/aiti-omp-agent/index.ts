@@ -11,8 +11,16 @@
  */
 
 import { join } from "node:path";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { OmpSpawnHandle, OMP_SPEC, type AgentStarterLike, type AttachedChildOptions } from "./omp-handle.ts";
 import { capabilitiesFor } from "./fork-rpc/spec.ts";
+import {
+  ensureGatewayToken,
+  gatewayEnvFor,
+  gatewayModelEntries,
+  gatewayModelRef,
+  isGatewayModel,
+} from "./gateway-model-group.ts";
 import { resolveForkCli } from "./fork-rpc/cli-resolve.ts";
 import { spawnEnvFeature, spawnDisplayEnvFeature, spawnCommandFeature, spawnArgsPrefixFeature, captureSpawnEnvFeatures, spawnFeatureI18nEn } from "@aiti-ai/ext-shared/agent-spawn-env";
 import { hostToolsAllowFeature, hostToolsAllowFeatureI18nEn } from "@aiti-ai/ext-shared/host-tools-allow";
@@ -25,6 +33,97 @@ interface SessionCapabilitiesLike extends Record<string, boolean> {}
 /** 会话 recycle（D8）：存量 OmpSpawnHandle 升级到当前扩展代码。
  *  ⚠ omp 无 --session-id，重建即新会话（记档 id 保留；仅 dispose 语义）。 */
 let recycleApi: ReturnType<typeof createSessionRecycleApi> | null = null;
+
+// ── Model Gateway (docs/aiti-model-gateway-newsession-integration-plan.md) ──
+// omp is a pi fork: PI_MODELS_JSON redirects its model catalog, so a gateway-shaped
+// models.json (every pi model, served by the local gateway) keeps omp's own picker
+// consistent with the host's.
+
+function ompGatewayBaseUrl(): string {
+  const port = process.env.PORT || "3000";
+  const basePath = (process.env.PI_WEB_BASE_PATH || "").replace(/\/+$/, "");
+  return `http://127.0.0.1:${port}${basePath}/api/extensions/aiti-model-gateway`;
+}
+
+let piModelsCache: { at: number; models: unknown } | null = null;
+
+/** pi model catalog for the picker (host model runtime first, models.json fallback). */
+async function readPiModels(): Promise<unknown> {
+  if (piModelsCache && Date.now() - piModelsCache.at < 30_000) return piModelsCache.models;
+  try {
+    const all = (globalThis as any).__piModelRuntime?.getAll?.();
+    if (Array.isArray(all) && all.length) {
+      const models = all.map((m: any) => ({ provider: m.provider, id: m.id, name: m.name }));
+      piModelsCache = { at: Date.now(), models };
+      return models;
+    }
+  } catch { /* fall through */ }
+  try {
+    const agentDir = process.env.PI_CODING_AGENT_DIR || `${process.env.HOME || ""}/.pi/agent`;
+    const file = join(agentDir, "models.json");
+    if (!existsSync(file)) return [];
+    const models = JSON.parse(readFileSync(file, "utf8"));
+    piModelsCache = { at: Date.now(), models };
+    return models;
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * Start omp; a "gateway:<ref>" selection redirects its catalog + env to the gateway.
+ * Token failure → native start (fail-soft).
+ */
+async function startOmpWithGateway(
+  options: { sessionId?: string; cwd?: string; model?: { provider: string; id: string } },
+  spec: any,
+): Promise<OmpSpawnHandle> {
+  if (!isGatewayModel(options.model?.id)) return OmpSpawnHandle.start(options as never, spec);
+  const base = ompGatewayBaseUrl();
+  const cacheDir = process.env.AITI_OMP_CACHE_DIR || `${process.env.HOME || ""}/.cache/aiti-omp`;
+  const token = await ensureGatewayToken({ baseUrl: base, cacheDir, name: "omp-agent", subject: "agent" }).catch(() => null);
+  if (!token) {
+    console.warn("[aiti-omp-agent] gateway model selected but token unavailable — starting native");
+    return OmpSpawnHandle.start(options as never, spec);
+  }
+  const ref = gatewayModelRef(String(options.model?.id));
+  const env = gatewayEnvFor({ baseUrl: base, token, family: "openai", modelRef: ref });
+  // Gateway-shaped models.json: every pi model listed under its real provider name
+  // (omp's picker groups by provider) — the transport is the gateway either way.
+  const models = (await readPiModels()) as any;
+  const flat: Array<{ provider: string; id: string; name?: string }> = [];
+  if (Array.isArray(models)) {
+    for (const m of models) if (m?.provider && m?.id) flat.push({ provider: String(m.provider), id: String(m.id), ...(m.name ? { name: String(m.name) } : {}) });
+  } else if (models?.providers) {
+    for (const [prov, cfg] of Object.entries(models.providers as Record<string, any>)) {
+      for (const m of ((cfg as any)?.models ?? [])) if (m?.id) flat.push({ provider: prov, id: String(m.id), ...(m.name ? { name: String(m.name) } : {}) });
+    }
+  }
+  // Each provider entry carries the GATEWAY baseUrl: omp resolves transport per provider,
+  // so pointing only OPENAI_BASE_URL is not enough for pi-family catalogs.
+  const byProvider: Record<string, any> = {};
+  for (const m of flat) {
+    const bucket = (byProvider[m.provider] ??= { baseUrl: `${base}/v1`, api: "openai-completions", apiKey: token, models: [] });
+    bucket.models.push({ id: m.id, name: m.name || m.id });
+  }
+  try {
+    const dir = join(cacheDir, "gateway-models");
+    mkdirSync(dir, { recursive: true });
+    const modelsPath = join(dir, "models.json");
+    writeFileSync(modelsPath, JSON.stringify({ providers: byProvider }, null, 2), "utf8");
+    env.PI_MODELS_JSON = modelsPath;
+  } catch (e) {
+    console.warn("[aiti-omp-agent] gateway models.json write failed:", e instanceof Error ? e.message : e);
+  }
+  const slash = ref.indexOf("/");
+  const prov = slash > 0 ? ref.slice(0, slash) : "gateway";
+  const modelId = slash > 0 ? ref.slice(slash + 1) : ref;
+  return OmpSpawnHandle.start({
+    ...options,
+    model: { provider: prov, id: modelId },
+    env: { ...(options as any).env, ...env },
+  } as never, spec);
+}
 /** Provider object captured at startup — rescanBackends flips the availability
  *  snapshot in place (same identity keeps the wireB4Rebind/withHostTools closures)
  *  and re-registers it. */
@@ -132,7 +231,7 @@ export default {
         label: spec.label,
         order: spec.order,
         agentKey: spec.agentKey,
-        maxCapabilities: capabilitiesFor(spec),
+        maxCapabilities: { ...capabilitiesFor(spec), gateway: "rpc" as const },
         // The core may host this backend's process in a detachable wrapper; the
         // handle adopts the live process on reattach (see OmpSpawnHandle.attach).
         detachable: true,
@@ -143,10 +242,14 @@ export default {
         // through to the core's local-runtime path (known limitation).
         // Availability snapshot: false = CLI missing → dropdown entry greyed out
         ...(ompReady ? {} : { available: false as const, installHint: "bun install -g @oh-my-pi/pi-coding-agent (bun ≥ 1.3.14, or OMP_CLI env)" }),
+        // Model Gateway: pi model group in the picker (omp is a pi fork → "rpc" posture:
+        // set_model forwards any ref per turn; PI_MODELS_JSON redirect makes its own
+        // catalog consistent too).
+        listModels: async () => gatewayModelEntries(await readPiModels()),
         createSession: (options) =>
           options.attached
             ? OmpSpawnHandle.attach(options.attached, spec).then(withHostTools)
-            : wireB4Rebind(OmpSpawnHandle.start(options, spec).then(withHostTools), options),
+            : wireB4Rebind(startOmpWithGateway(options, spec).then(withHostTools), options),
       };
       ompProviderRef = ompProvider;
       ctx.sessionProviders.register(ompProvider);

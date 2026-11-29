@@ -28,10 +28,18 @@ import { randomUUID } from "node:crypto";
 import { fetchClaudeQuota, readClaudeCreds } from "./claude-quota.ts";
 import { whichBin } from "@aiti-ai/ext-shared/exec-async";
 import { readFile, readdir } from "node:fs/promises";
-import { existsSync, mkdirSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { homedir } from "node:os";
 import { governanceEnv } from "./external-governance.ts";
+import {
+  ensureGatewayToken,
+  gatewayEnvFor,
+  gatewayModelEntries,
+  gatewayModelRef,
+  isGatewayModel,
+  prepareClaudeGatewayConfigDir,
+} from "./gateway-model-group.ts";
 import { agentSpawnEnv, spawnEnvFeature, spawnDisplayEnvFeature, spawnCommandFeature, spawnArgsPrefixFeature, spawnEnvList, spawnCommand, spawnArgsPrefix, parseArgsLines, resolveCliLaunch, captureSpawnEnvFeatures, spawnFeatureI18nEn } from "@aiti-ai/ext-shared/agent-spawn-env";
 import type { LaunchOverride } from "@aiti-ai/ext-shared/agent-spawn-env";
 // 队列共享实现层（权威源 pi-web-ext/_shared/backend-queue.ts，副本随扩展部署——改动须双向同步）
@@ -155,6 +163,39 @@ function summarizeToolInput(input: unknown): string {
     return s.length > 120 ? `${s.slice(0, 120)}…` : s;
   } catch {
     return "";
+  }
+}
+
+/**
+/** Model Gateway base URL (extension API path; env-derived like the deploy scripts). */
+function gatewayBaseUrlForCli(): string {
+  const port = process.env.PORT || "3000";
+  const basePath = (process.env.PI_WEB_BASE_PATH || "").replace(/\/+$/, "");
+  return `http://127.0.0.1:${port}${basePath}/api/extensions/aiti-model-gateway`;
+}
+
+let clawModelsCache: { at: number; models: unknown } | null = null;
+
+/** pi model catalog (host model runtime first, models.json fallback; 30s cache). */
+async function readPiModelsForGateway(): Promise<unknown> {
+  if (clawModelsCache && Date.now() - clawModelsCache.at < 30_000) return clawModelsCache.models;
+  try {
+    const all = (globalThis as any).__piModelRuntime?.getAll?.();
+    if (Array.isArray(all) && all.length) {
+      const models = all.map((m: any) => ({ provider: m.provider, id: m.id, name: m.name }));
+      clawModelsCache = { at: Date.now(), models };
+      return models;
+    }
+  } catch { /* fall through */ }
+  try {
+    const agentDir = process.env.PI_CODING_AGENT_DIR || `${process.env.HOME || ""}/.pi/agent`;
+    const file = `${agentDir}/models.json`;
+    if (!existsSync(file)) return [];
+    const models = JSON.parse(readFileSync(file, "utf8"));
+    clawModelsCache = { at: Date.now(), models };
+    return models;
+  } catch {
+    return [];
   }
 }
 
@@ -1289,13 +1330,19 @@ function scanCcBackends(
       // The core may host this backend's process in a detachable wrapper; the
       // handle adopts the live process on reattach (see ClaudeCodeHandle.adopt).
       detachable: true,
-      maxCapabilities: capsFor(member),
+      // Model Gateway posture: claude carries the model in every request and set_model
+      // forwards any string → switching gateway models is a hot switch ("rpc").
+      maxCapabilities: { ...capsFor(member), gateway: "rpc" as const },
       // Availability snapshot: false = CLI missing → dropdown entry greyed out;
       // refreshed on rescan.
       ...(bin ? {} : { available: false as const, installHint: "claude CLI (npm i -g @anthropic-ai/claude-code)" }),
       // 静态目录（新建页选后端时给选择器供数据；无会话即可取）——上次使用的模型置顶，
       // 前端默认选中它（list[0]），新建会话即默认该 agent 上次使用的模型
-      listModels: async () => withLastUsedFirst(await claudeCodeCatalog(), (await readAgentLastUsedModel("claude"))?.id),
+      listModels: async () => {
+        const own = withLastUsedFirst(await claudeCodeCatalog(), (await readAgentLastUsedModel("claude"))?.id);
+        // pi model group (gateway): claude speaks anthropic messages → fully supported.
+        return [...own, ...gatewayModelEntries(await readPiModelsForGateway())];
+      },
       // cc-switch 档案清单（~/.claude/<name>.json；内容含凭证不出服务端）
       ...(member.profilesDir
         ? {
@@ -1322,6 +1369,29 @@ function scanCcBackends(
       // ENOENT 打不开会话，比空白更糟），此时 spawn 落显式/兜底 cwd，历史回放仍按
       // 原目录找 jsonl（historyCwd 与 spawn cwd 解耦）。
       createSession: async (options) => {
+        // Model Gateway: inject the anthropic env at spawn when a pi model is selected.
+        // (Claude carries the model per request, so a later hot switch also works — the
+        // env only fixes the endpoint + initial model.)
+        let gatewayEnv: Record<string, string> | null = null;
+        if (isGatewayModel((options as any).model?.id)) {
+          const base = gatewayBaseUrlForCli();
+          const token = await ensureGatewayToken({
+            baseUrl: base,
+            cacheDir: process.env.AITI_CLAUDE_CACHE_DIR || `${process.env.HOME || ""}/.cache/aiti-claude-code-agent`,
+            name: "claude-code-agent",
+            subject: "agent",
+          }).catch(() => null);
+          if (token) {
+            gatewayEnv = gatewayEnvFor({ baseUrl: base, token, family: "anthropic", modelRef: gatewayModelRef(String((options as any).model?.id)) });
+            // ~/.claude/settings.json env beats process env → isolate into a generated dir.
+            const cfgDir = prepareClaudeGatewayConfigDir(
+              (process.env.AITI_CLAUDE_CACHE_DIR || `${process.env.HOME || ""}/.cache/aiti-claude-code-agent`) + "/gw",
+              gatewayEnv,
+            );
+            if (cfgDir) gatewayEnv.CLAUDE_CONFIG_DIR = cfgDir;
+          }
+          else console.warn("[aiti-claude-code-agent] gateway model selected but token unavailable — running native");
+        }
         let cwd = options.cwd;
         let historyCwd: string | undefined;
         if (!cwd && options.sessionId) {
@@ -1335,8 +1405,17 @@ function scanCcBackends(
           ...options,
           ...(cwd ? { cwd } : {}),
           ...(historyCwd ? { historyCwd } : {}),
+          // The CLI validates model names: hand it the CLEAN ref (no "gateway:" prefix).
+          ...(gatewayEnv ? {
+            env: { ...(options as any).env, ...gatewayEnv },
+            model: (() => {
+              const ref = gatewayModelRef(String((options as any).model?.id));
+              const slash = ref.indexOf("/");
+              return { provider: slash > 0 ? ref.slice(0, slash) : "gateway", id: slash > 0 ? ref.slice(slash + 1) : ref };
+            })(),
+          } : {}),
           bin: member.bin,
-          caps: capsFor(member),
+          caps: { ...capsFor(member), gateway: "rpc" as const },
         });
       },
     });

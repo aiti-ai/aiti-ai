@@ -14,7 +14,7 @@ const bases = [
   ...(prod ? [] : [join(home, ".pi", process.env.PI_WEB_DEV_DIR ? `web-${process.env.PI_WEB_DEV_DIR}` : "web-dev", "extensions")]),
   ...(devOnly ? [] : [join(home, ".pi", "web", "extensions")]),
 ];
-const FILES = ["index.ts", "omp-handle.ts", "host-tools-bridge.ts", "external-governance.ts", "package.json"];
+const FILES = ["index.ts", "omp-handle.ts", "host-tools-bridge.ts", "external-governance.ts", "gateway-model-group.ts", "package.json"];
 const FORK_DIR = "fork-rpc";
 for (const base of bases) {
   const dest = join(base, "aiti-omp-agent");

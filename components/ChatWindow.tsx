@@ -633,6 +633,15 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
     sessionCapabilities ? (sessionCapabilities[k] ?? false) : fallback,
   [sessionCapabilities]);
 
+  /**
+   * Model Gateway posture (plan D3+): "rpc" = the backend forwards the model per
+   * request, so switching to/from a pi model is a hot switch; "env-restart" = the
+   * gateway env is process-scoped → the composer tells the user to restart the
+   * session for the switch to take effect.
+   */
+  const gatewayPosture = (sessionCapabilities as { gateway?: "none" | "env-restart" | "rpc" } | null)?.gateway ?? "none";
+  const gatewayRestartHint = gatewayPosture === "env-restart";
+
   // The new session starts with the forked message in its composer, ready to send again or change.
   const forkFromMessage = useCallback((entryId: string, message: UserMessage) => {
     void handleFork(entryId, { value: getUserMessageText(message), images: getUserMessageDraftImages(message) });
@@ -1732,6 +1741,7 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
           : handleModelChange
       }
       modelSwitching={modelSwitching}
+      gatewayRestartHint={gatewayRestartHint}
       contextPercent={contextUsage?.percent ?? null}
       // Context-meter extension seam: full context snapshot + session panel entry (§4.1 of the context-meter plan doc)
       contextUsage={contextUsage}
