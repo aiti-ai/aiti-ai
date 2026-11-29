@@ -63,6 +63,8 @@ export const CLI_ENV_ALLOW: Record<string, string[]> = {
 	],
 	"acp": [
 		"ACP_*",
+		// hermes: isolated home carrying the gateway model entry + its key env
+		"HERMES_HOME", "AITI_GATEWAY_TOKEN",
 		// openclaw: generated config path (gateway provider) + provider key env
 		"OPENCLAW_CONFIG_PATH", "OPENCLAW_AGENT_DIR", "OPENAI_API_KEY",
 		// dsh (DeepSeek CLI) home + the gateway token env its settings.yaml references

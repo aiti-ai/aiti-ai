@@ -401,6 +401,9 @@ const GATEWAY_POSTURE: Record<string, "rpc" | "env-restart" | "none"> = {
   "codex": "rpc",
   // reads its provider config (OPENCODE_CONFIG_CONTENT) at process start
   "opencode": "env-restart",
+  // hermes: ~/.hermes/config.yaml has one `model` entry (provider: custom + base_url +
+  // api_key_env + default) and honours HERMES_HOME → an isolated home carries the gateway.
+  "hermes": "env-restart",
   // openclaw: config shape matches ours (models.providers.<n>.{baseUrl,api,models} +
   // agents.defaults.model) and OPENCLAW_CONFIG_PATH accepts a generated file, but its ACP
   // mode bridges through the OpenClaw WebSocket Gateway (127.0.0.1:18789) — without that
@@ -2354,6 +2357,33 @@ async function gatewaySpawnEnv(agentName: string, agentKey: string, modelRef?: s
       env.OPENCLAW_CONFIG_PATH = join(dir, "openclaw.json");
     } catch (e) {
       console.warn("[aiti-acp-agent] gateway openclaw config write failed:", e instanceof Error ? e.message : e);
+    }
+  }
+  if (agentName === "hermes" && ref) {
+    // hermes: config.yaml carries a single `model` entry; clone it into an isolated HERMES_HOME
+    // with provider=custom pointing at the gateway. The key rides in an env var named by
+    // api_key_env, so the file itself carries no secret.
+    const dir = join(catalogCacheDir || process.env.TMPDIR || "/tmp", "gateway-home-hermes");
+    try {
+      mkdirSync(dir, { recursive: true });
+      const srcHome = process.env.HERMES_HOME || join(process.env.HOME || "", ".hermes");
+      let cfg = "";
+      try { cfg = readFileSync(join(srcHome, "config.yaml"), "utf8"); } catch { cfg = ""; }
+      const lines = cfg
+        .split("\n")
+        .filter((line) => !/^\s{2}(provider|base_url|default|api_key_env|model)\s*:/.test(line) && !/^model\s*:/.test(line));
+      const modelBlock = [
+        "model:",
+        "  provider: custom",
+        `  base_url: ${JSON.stringify(`${gatewayBaseUrl()}/v1`)}`,
+        `  default: ${JSON.stringify(ref)}`,
+        "  api_key_env: AITI_GATEWAY_TOKEN",
+      ];
+      writeFileSync(join(dir, "config.yaml"), [...modelBlock, ...lines].join("\n").replace(/\n{3,}/g, "\n\n"), "utf8");
+      env.HERMES_HOME = dir;
+      env.AITI_GATEWAY_TOKEN = token;
+    } catch (e) {
+      console.warn("[aiti-acp-agent] gateway hermes config write failed:", e instanceof Error ? e.message : e);
     }
   }
   if (agentName === "codex" && ref) {
