@@ -401,6 +401,12 @@ const GATEWAY_POSTURE: Record<string, "rpc" | "env-restart" | "none"> = {
   "codex": "rpc",
   // reads its provider config (OPENCODE_CONFIG_CONTENT) at process start
   "opencode": "env-restart",
+  // openclaw: config shape matches ours (models.providers.<n>.{baseUrl,api,models} +
+  // agents.defaults.model) and OPENCLAW_CONFIG_PATH accepts a generated file, but its ACP
+  // mode bridges through the OpenClaw WebSocket Gateway (127.0.0.1:18789) — without that
+  // daemon every session dies with ECONNREFUSED. Enable once the daemon is a documented
+  // prerequisite for this backend.
+  // "openclaw": "env-restart",
   // gemini-cli lineage (same settings schema as qoderclicn): OPENAI_BASE_URL/API_KEY select
   // the openai provider; probing end to end before keeping it wired.
   "qwen": "env-restart",
@@ -2314,6 +2320,40 @@ async function gatewaySpawnEnv(agentName: string, agentKey: string, modelRef?: s
       env.AITI_GATEWAY_TOKEN = token;
     } catch (e) {
       console.warn("[aiti-acp-agent] gateway DSH home write failed:", e instanceof Error ? e.message : e);
+    }
+  }
+  if (agentName === "openclaw" && ref) {
+    // Clone the user's config and add a gateway provider + default model; OPENCLAW_CONFIG_PATH
+    // points the spawned CLI at the generated file (user config untouched).
+    const dir = join(catalogCacheDir || process.env.TMPDIR || "/tmp", "gateway-config-openclaw");
+    try {
+      mkdirSync(dir, { recursive: true });
+      const srcPath = process.env.OPENCLAW_CONFIG_PATH || join(process.env.HOME || "", ".openclaw", "openclaw.json");
+      let cfg: any = {};
+      try { cfg = JSON.parse(readFileSync(srcPath, "utf8")); } catch { cfg = {}; }
+      if (!cfg || typeof cfg !== "object") cfg = {};
+      // provider ids are "provider/model" here, so register one provider per pi provider
+      const byProvider: Record<string, any> = {};
+      for (const m of piChatModelsFrom(models)) {
+        const bucket = (byProvider[m.provider] ??= { baseUrl: `${gatewayBaseUrl()}/v1`, api: "openai-completions", models: [] });
+        bucket.models.push({
+          id: m.id,
+          name: m.name || m.id,
+          ...(Number.isFinite(m.extra?.contextWindow) ? { contextWindow: m.extra.contextWindow } : {}),
+          ...(Number.isFinite(m.extra?.maxTokens) ? { maxTokens: m.extra.maxTokens } : {}),
+          ...(m.extra?.reasoning ? { reasoning: true } : {}),
+          ...(Array.isArray(m.extra?.input) ? { input: m.extra.input } : {}),
+        });
+      }
+      cfg.models = { ...(cfg.models && typeof cfg.models === "object" ? cfg.models : {}), mode: "merge", providers: { ...(cfg.models?.providers ?? {}), ...byProvider } };
+      cfg.agents = { ...(cfg.agents && typeof cfg.agents === "object" ? cfg.agents : {}) };
+      cfg.agents.defaults = { ...(cfg.agents.defaults ?? {}) };
+      cfg.agents.defaults.model = { ...(cfg.agents.defaults.model ?? {}), primary: ref };
+      cfg.agents.defaults.models = { ...(cfg.agents.defaults.models ?? {}) };
+      writeFileSync(join(dir, "openclaw.json"), JSON.stringify(cfg, null, 2), "utf8");
+      env.OPENCLAW_CONFIG_PATH = join(dir, "openclaw.json");
+    } catch (e) {
+      console.warn("[aiti-acp-agent] gateway openclaw config write failed:", e instanceof Error ? e.message : e);
     }
   }
   if (agentName === "codex" && ref) {
