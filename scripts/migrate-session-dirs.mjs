@@ -124,22 +124,31 @@ function inUse(file) {
   }
 }
 
+/**
+ * Session files pi can open: `<sessions>/<encoded-dir>/*.jsonl` (plus files directly under
+ * the root, defensively). Subagent artifacts live in nested directories
+ * (`<session>/<run>/run-0/session.jsonl`) and are NOT sessions — recursing into them used
+ * to move/rename them into project buckets (2026-11-29), so this walk is depth-limited.
+ */
 function listSessionFiles(root) {
   const out = [];
-  const walk = (dir) => {
+  const pushFiles = (dir) => {
     let entries;
     try {
       entries = readdirSync(dir, { withFileTypes: true });
     } catch {
       return;
     }
-    for (const e of entries) {
-      const p = join(dir, e.name);
-      if (e.isDirectory()) walk(p);
-      else if (e.isFile() && e.name.endsWith(".jsonl")) out.push(p);
-    }
+    for (const e of entries) if (e.isFile() && e.name.endsWith(".jsonl")) out.push(join(dir, e.name));
   };
-  walk(root);
+  pushFiles(root);
+  let dirs = [];
+  try {
+    dirs = readdirSync(root, { withFileTypes: true });
+  } catch {
+    return out;
+  }
+  for (const e of dirs) if (e.isDirectory()) pushFiles(join(root, e.name));
   return out;
 }
 
@@ -168,15 +177,20 @@ function main() {
     const canonicalDir = join(sessionsRoot, encodeSessionDir(header.cwd));
     const size = statSync(file).size;
     const rec = { id: header.id, cwd: header.cwd, file, size, canonicalDir, canonical: dirname(file) === canonicalDir };
-    const list = byId.get(header.id) ?? [];
+    // Duplicates are per (id, cwd): pi's lookup is scoped to the project it computes from
+    // the header cwd, so the same id in two DIFFERENT projects is a fork artifact, not a
+    // split — each copy just moves to its own bucket.
+    const key = `${header.id}\u0000${header.cwd}`;
+    const list = byId.get(key) ?? [];
     list.push(rec);
-    byId.set(header.id, list);
+    byId.set(key, list);
   }
 
   /** Planned operations: { kind: "move"|"quarantine", from, to, id, size } */
   const plan = [];
   const warnings = [];
-  for (const [id, list] of byId) {
+  for (const [key, list] of byId) {
+    const id = list[0].id;
     if (list.length === 1) {
       const only = list[0];
       if (!only.canonical) {
@@ -242,6 +256,9 @@ function main() {
       skipped.push({ file: op.from, reason: String(error?.message ?? error) });
     }
   }
+  // An empty plan still writes a manifest: create the root so --apply on a clean tree
+  // (nothing to move) exits 0 instead of failing on a missing directory.
+  mkdirSync(backupRoot, { recursive: true });
   writeFileSync(join(backupRoot, "MANIFEST.json"), JSON.stringify({ at: new Date().toISOString(), sessionsRoot, manifest }, null, 2));
 
   if (args.json) console.log(JSON.stringify(report, null, 2));
