@@ -33,7 +33,7 @@ const DEFAULTS: Settings = {
 };
 
 export interface ExtCoreLike {
-  listSessions(options?: { refresh?: boolean }): Promise<Array<{ id: string; path: string; cwd: string; modified: string; name?: string; messageCount?: number; firstMessage?: string }>>;
+  listSessions(options?: { refresh?: boolean }): Promise<Array<{ id: string; path: string; cwd: string; modified: string; name?: string; messageCount?: number; firstMessage?: string; lastRun?: { status?: string; at?: string; error?: string } }>>;
   getRunningSessionIds(): Promise<string[]>;
   /** Attached (alive, possibly idle) rpc sessions — optional for old cores; guards fall back to running-only. */
   getAliveSessionIds?(): Promise<string[]>;
