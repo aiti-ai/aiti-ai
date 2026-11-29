@@ -6,6 +6,11 @@
 // Run it AFTER the release is verified locally (chrome devtools MCP smoke etc.) —
 // this script is step ⑦ of the release order (pi-work AGENTS.md / AGENTS.md).
 //
+// Sandbox testing: exercise channel logic against a throwaway registry from
+// `scripts/sandbox-npm-registry.mjs` (http://127.0.0.1:4899), never the shared private
+// registry (127.0.0.1:4873). Test cleanup may stop only the process it started; a sandbox
+// must not take the shared registry down with it.
+//
 // Usage:
 //   node scripts/promote-release.mjs --tag v0.19.0-aiti.2 [options]
 //
