@@ -645,7 +645,9 @@ export async function DELETE(
     // wrapper leaves the registry) before deleting the file — no longer requires closing the page
     // first.
     if (getAliveRpcSessionIds().includes(id)) {
-      const stopResult = await stopIdleRpcSession(id);
+      // Explicit user delete: an idle handle that never finishes closing must not block the
+      // delete forever — bound the graceful shutdown, then force-destroy it.
+      const stopResult = await stopIdleRpcSession(id, { force: true });
       if (stopResult === "running") {
         return NextResponse.json({ error: "Session is running — stop it before deleting" }, { status: 409 });
       }

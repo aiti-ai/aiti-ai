@@ -250,9 +250,11 @@ export interface ExtCoreApi {
   /** Actively release an alive-but-idle rpc session (clear the handle before touching disk on
    *  explicit user archive/delete). Running sessions are untouched (returns "running"); externally
    *  held ones such as a TUI bridge return "missing".
+   *  `opts.force` bounds the graceful shutdown and destroys an idle wrapper whose close never
+   *  settles (an archive must not be blocked by a hung idle handle).
    *  Absent = older core without this capability (the extension keeps its original guard / asks
    *  the user to close it). */
-  stopAliveSession?(id: string): Promise<"stopped" | "running" | "not-alive" | "missing" | "still-alive">;
+  stopAliveSession?(id: string, opts?: { force?: boolean; timeoutMs?: number }): Promise<"stopped" | "running" | "not-alive" | "missing" | "still-alive">;
   getHomeDir(): Promise<string>;
   /** Full session context (messages + entry ids) for a session id; null when missing. */
   readSession(id: string): Promise<unknown | null>;

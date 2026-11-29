@@ -4803,17 +4803,59 @@ export function getAwaitingInputRpcSessionIds(): string[] {
  */
 export async function stopIdleRpcSession(
   sessionId: string,
-): Promise<"stopped" | "running" | "not-alive" | "missing" | "still-alive"> {
+  opts: StopIdleOptions = {},
+): Promise<StopIdleVerdict> {
   const wrapper = getRpcSession(sessionId);
   if (!wrapper) return "missing";
   if (!wrapper.isAlive()) return "not-alive";
   if (wrapper.isRunning()) return "running";
-  try {
-    await wrapper.shutdown("shutdown");
-  } catch (error) {
+  const shutdown = wrapper.shutdown("shutdown").catch((error: unknown) => {
     console.error("[pi-web] stopIdleRpcSession shutdown failed:", error instanceof Error ? error.message : error);
+  });
+  if (!opts.force) {
+    await shutdown;
+    return wrapper.isAlive() ? "still-alive" : "stopped";
+  }
+  // Forced release of an idle handle: a shutdown that never settles (a wedged attach, a stuck
+  // extension shutdown hook) used to keep the session "alive" forever, so an explicit archive
+  // was refused with "session is open" even though nothing was running. Give the graceful path
+  // a bounded window, then destroy the wrapper anyway and drop every registry alias so the
+  // alive set stops reporting it. Running sessions are still refused above (never killed).
+  const timeoutMs = Math.max(0, opts.timeoutMs ?? 3000);
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  await Promise.race([
+    shutdown,
+    new Promise<void>((resolve) => {
+      timer = setTimeout(resolve, timeoutMs);
+      (timer as { unref?: () => void }).unref?.();
+    }),
+  ]);
+  if (timer) clearTimeout(timer);
+  if (!wrapper.isAlive()) return "stopped";
+  console.warn(`[pi-web] force-releasing idle session ${sessionId}: shutdown did not settle within ${timeoutMs}ms`);
+  try {
+    wrapper.destroy("shutdown");
+  } catch (error) {
+    console.error("[pi-web] force release destroy failed:", error instanceof Error ? error.message : error);
+  }
+  const registry = getRegistry();
+  for (const [key, handle] of registry) {
+    if (handle === wrapper) registry.delete(key);
   }
   return wrapper.isAlive() ? "still-alive" : "stopped";
+}
+
+/** Verdict of stopIdleRpcSession (disk-mutation guards act on it). */
+export type StopIdleVerdict = "stopped" | "running" | "not-alive" | "missing" | "still-alive";
+
+/** Options for stopIdleRpcSession. */
+export interface StopIdleOptions {
+  /** Force-release an idle wrapper: bound the graceful shutdown, then destroy it and drop its
+   *  registry aliases. Used by explicit user archive/delete — an idle-but-open handle must not
+   *  block disk changes forever. Running sessions are never affected. */
+  force?: boolean;
+  /** Graceful window before the forced destroy (force only). Default 3000 ms. */
+  timeoutMs?: number;
 }
 
 /** One registered wrapper as the debug panel reads it (lib/debug-snapshot.ts). */

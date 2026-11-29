@@ -91,7 +91,7 @@ export type HostingDeps = {
   getProvider(type: string): { label?: string } | undefined;
   startRpcSession(id: string, sessionFile: string, cwd?: string, options?: Record<string, unknown>): Promise<unknown>;
   createSessionHandle(options: Record<string, unknown>): Promise<unknown>;
-  stopIdleRpcSession(id: string): Promise<"stopped" | "running" | "not-alive" | "missing" | "still-alive">;
+  stopIdleRpcSession(id: string, opts?: { force?: boolean; timeoutMs?: number }): Promise<"stopped" | "running" | "not-alive" | "missing" | "still-alive">;
   removeHandle(id: string): void;
   /** Register an existing handle under an additional lookup key (native / page id). */
   aliasHandle(id: string, handle: unknown): void;
