@@ -18,7 +18,6 @@ test.after(() => {
 
 const jiti = createJiti(import.meta.url, { alias: { "@": process.cwd() }, interopDefault: true });
 const { POST } = await jiti.import("./[...path]/route.ts");
-const { encodeFilePathForApi } = await jiti.import("../../../lib/file-paths.ts");
 const { NextRequest } = await jiti.import("next/server");
 
 function fixture(...extraRoots) {
@@ -34,12 +33,13 @@ function fixture(...extraRoots) {
 }
 
 async function call(target, type, body = {}) {
-  const encoded = encodeFilePathForApi(target);
-  const response = await POST(new NextRequest(`http://localhost/api/files/${encoded}?type=${type}`, {
+  // The path travels in the body: a catch-all segment would put an absolute
+  // filesystem path into every access log (the fork's file API contract).
+  const response = await POST(new NextRequest("http://localhost/api/files/manage", {
     method: "POST",
     headers: { host: "localhost", "content-type": "application/json" },
-    body: JSON.stringify(body),
-  }), { params: Promise.resolve({ path: encoded.split("/").map(decodeURIComponent) }) });
+    body: JSON.stringify({ path: target, type, ...body }),
+  }), { params: Promise.resolve({ path: ["manage"] }) });
   return { status: response.status, data: await response.json() };
 }
 

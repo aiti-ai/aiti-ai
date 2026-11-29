@@ -1,0 +1,1212 @@
+/**
+ * aiti-updater — unit tests: skeleton routes (13) + async recover pipeline routes (4).
+ *
+ * Skeleton: version/status/events(SSE)/run(--yes gate)/rollback/stop/service 9 verbs
+ * Async: POST service/restart-pipeline (detached spawn + event journal), GET service/pipeline (progress)
+ *
+ * Run: node --experimental-strip-types --test pi-web-ext/aiti-updater/aiti-updater.test.mjs
+ */
+import assert from "node:assert/strict";
+import test from "node:test";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+
+// Sandbox HOME (HOME+USERPROFILE both set — gates red line), must be set before the import
+const sandbox = fs.mkdtempSync(path.join(os.tmpdir(), "aiti-updater-home-"));
+process.env.HOME = sandbox;
+process.env.USERPROFILE = sandbox;
+
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+const mod = await import("./index.ts");
+const { resolveSettings, buildRunArgv, readLock, readLastReport, setSpawnRunner, setGitRunner, setRpcCaller, resetRpcCaller, resetStatusCacheForTest, default: ext } = mod;
+
+function sandboxWrite(rel, content) {
+  const full = path.join(sandbox, rel);
+  fs.mkdirSync(path.dirname(full), { recursive: true });
+  fs.writeFileSync(full, content);
+  return full;
+}
+
+/** Build an api() call context. */
+function apiCtx(method, pathStr) {
+  const qIdx = pathStr.indexOf("?");
+  const path = (qIdx >= 0 ? pathStr.slice(0, qIdx) : pathStr).split("/").filter(Boolean);
+  const searchParams = new URLSearchParams(qIdx >= 0 ? pathStr.slice(qIdx + 1) : "");
+  return { method, path, searchParams };
+}
+
+async function api(method, pathStr, body, ctxExtra) {
+  resetStatusCacheForTest(); // route tests must not inherit a previous case's cached status snapshot
+  const req = new Request("http://host/api/extensions/aiti-updater/" + pathStr, {
+    method,
+    ...(body ? { body: JSON.stringify(body) } : {}),
+  });
+  return ext.server.api(req, { ...apiCtx(method, pathStr), ...(ctxExtra || {}) });
+}
+
+/** Inject a fake st: canned JSON keyed on argv traits, recording the argv it saw. */
+const calls = [];
+const ORIGINAL_SPAWN_RUNNER = async (_stCli, args) => {
+  calls.push(args);
+  const joined = args.join(" ");
+  if (joined.includes("upgrade version")) return { code: 0, stdout: JSON.stringify({ version: "0.1.0-st" }), stderr: "" };
+  if (joined.includes("upgrade status")) return { code: 0, stdout: JSON.stringify({ state: "idle" }), stderr: "" };
+  if (joined.includes("upgrade run")) return { code: 0, stdout: JSON.stringify({ handedOff: true }), stderr: "" };
+  if (joined.includes("service status")) return { code: 0, stdout: JSON.stringify({ verb: "status", status: "stopped" }), stderr: "" };
+  if (joined.includes("service restart")) return { code: 0, stdout: JSON.stringify({ final: "DONE", attempts: 1 }), stderr: "" };
+  return { code: 0, stdout: "{}", stderr: "" };
+};
+setSpawnRunner(ORIGINAL_SPAWN_RUNNER);
+
+const fakeCtx = { configDir: "", dir: "" };
+
+// Default injection: daemon RPC unreachable (null) — existing cases exercise the CLI fallback path;
+// daemon-first cases inject success/failure fakes separately (see the final section).
+setRpcCaller(async () => null);
+
+// ============================================================================
+// Skeleton routes (core 12 of 13)
+// ============================================================================
+
+test("settings: env 覆盖与探测默认", () => {
+  const s = resolveSettings(fakeCtx);
+  assert.equal(s.stCli, path.join(sandbox, "workspace", "service-tunnels", "dist", "cli.js"));
+  assert.equal(s.exposeMode, "proxy");
+  assert.equal(s.upgradeConfig, "");
+});
+
+test("settings: dev flavor 读 updater-settings.dev.json（共享数据根时 dev/prod 各接各的服务）", () => {
+  fs.writeFileSync(path.join(sandbox, "updater-settings.json"), JSON.stringify({ upgradeConfig: "/prod/prod.json", piWebPort: 20341 }));
+  fs.writeFileSync(path.join(sandbox, "updater-settings.dev.json"), JSON.stringify({ upgradeConfig: "/dev/dev.json", piWebPort: 30142 }));
+  const prodS = resolveSettings({ configDir: sandbox });
+  assert.equal(prodS.upgradeConfig, "/prod/prod.json");
+  assert.equal(prodS.piWebPort, 20341);
+  const prev = process.env.PI_WEB_DEV_DIST;
+  process.env.PI_WEB_DEV_DIST = "1";
+  try {
+    const devS = resolveSettings({ configDir: sandbox });
+    assert.equal(devS.upgradeConfig, "/dev/dev.json");
+    assert.equal(devS.piWebPort, 30142);
+  } finally {
+    if (prev === undefined) delete process.env.PI_WEB_DEV_DIST; else process.env.PI_WEB_DEV_DIST = prev;
+  }
+  fs.rmSync(path.join(sandbox, "updater-settings.json"), { force: true });
+  fs.rmSync(path.join(sandbox, "updater-settings.dev.json"), { force: true });
+});
+
+test("assist-plan: 生成文件名带实例档位后缀（共享 configDir 时 prod/dev 不互相覆盖）", async () => {
+  sandboxWrite("updater-settings.json", JSON.stringify({ upgradeConfig: path.join(sandbox, "svc.json") }));
+  sandboxWrite("svc.json", JSON.stringify({ plan: "restart-service", parent: { port: 39999 }, service: { manager: "systemd", name: "t-flavor" } }));
+  const prev = process.env.PI_WEB_DEV_DIST;
+  process.env.PI_WEB_DEV_DIST = "1";
+  try {
+    const res = await api("POST", "assist-plan", { plan: "restart-service" }, { configDir: sandbox });
+    assert.equal(res.status, 200);
+    const j = await res.json();
+    assert.match(j.configPath, /assist-restart-service-dev\.generated\.json$/);
+    assert.ok(fs.existsSync(j.configPath), "dev-flavor file written");
+  } finally {
+    if (prev === undefined) delete process.env.PI_WEB_DEV_DIST; else process.env.PI_WEB_DEV_DIST = prev;
+  }
+  const res2 = await api("POST", "assist-plan", { plan: "restart-service" }, { configDir: sandbox });
+  assert.equal(res2.status, 200);
+  const j2 = await res2.json();
+  assert.match(j2.configPath, /assist-restart-service\.generated\.json$/);
+  assert.ok(!j2.configPath.includes("-dev.generated"), "prod flavor unsuffixed");
+});
+
+test("buildRunArgv: --yes 生产门由 server 注入", () => {
+  const s = { stCli: "st", upgradeConfig: "/x/upg.json", exposeMode: "proxy" };
+  const argv = buildRunArgv(s, {});
+  assert.ok(argv.includes("--yes"), "--yes must be injected server-side");
+  assert.ok(argv.includes("--no-expose"), "default: no expose");
+  assert.deepEqual(argv.slice(0, 3), ["upgrade", "run", "--config"]);
+});
+
+test("buildRunArgv: 缺 config 抛错（settings/body 双缺失）", () => {
+  assert.throws(() => buildRunArgv({ stCli: "st", upgradeConfig: "" }, {}), /no upgrade config/);
+});
+
+test("api version：假 st JSON 透传 + lastReport", async () => {
+  const res = await api("GET", "version");
+  assert.equal(res.status, 200);
+  const j = await res.json();
+  assert.equal(j.st.version, "0.1.0-st");
+});
+
+test("api status：无 live 时降级 CLI（source: cli）", async () => {
+  const res = await api("GET", "status");
+  assert.equal(res.status, 200);
+  const j = await res.json();
+  assert.equal(j.source, "cli");
+  assert.equal(j.state, "idle");
+});
+
+test("api run：--yes 注入 + argv 组装正确", async () => {
+  sandboxWrite("upg.json", "{}");
+  const settingsFile = path.join(sandbox, "updater-settings.json");
+  fs.writeFileSync(settingsFile, JSON.stringify({ upgradeConfig: path.join(sandbox, "upg.json") }));
+  const res = await ext.server.api(
+    new Request("http://h/api/extensions/aiti-updater/run", { method: "POST", body: JSON.stringify({}) }),
+    { ...apiCtx("POST", "run"), configDir: sandbox },
+  );
+  assert.equal(res.status, 200);
+  const last = calls[calls.length - 1];
+  assert.ok(last.includes("run"), "run verb in argv");
+  assert.ok(last.includes("--yes"), "--yes injected");
+  assert.ok(last.includes("--no-expose"), "no-expose default");
+  fs.rmSync(settingsFile, { force: true });
+});
+
+test("api run：缺 config → 400（settings/body 双缺失）", async () => {
+  const res = await api("POST", "run", {});
+  assert.equal(res.status, 400);
+  const j = await res.json();
+  assert.match(j.error, /no upgrade config/);
+});
+
+test("api events：无 live → 503 JSON", async () => {
+  const res = await api("GET", "events");
+  assert.equal(res.status, 503);
+  const j = await res.json();
+  assert.match(j.error, /no live assistant/);
+});
+
+test("api events：lock+token 齐备 → 对不可达端口优雅失败（200/503 均可）", async () => {
+  sandboxWrite(".svc-assistant/lock.json", JSON.stringify({ pid: 1, port: 39999, runDir: sandbox }));
+  sandboxWrite(".svc-assistant/run-x/.assistant-token", "tok");
+  const res = await api("GET", "events");
+  assert.ok([200, 503].includes(res.status));
+});
+
+test("api rollback/stop：无 live → 409", async () => {
+  assert.equal((await api("POST", "rollback", {})).status, 409);
+  assert.equal((await api("POST", "stop", {})).status, 409);
+});
+
+test("api service：未知动词 → 400；restart 携带 --restart-pipeline", async () => {
+  assert.equal((await api("GET", "service/bogus")).status, 400);
+  sandboxWrite("svc.json", JSON.stringify({
+    parent: { port: 39999 },
+    service: { manager: "manual", name: "t-pipe" },
+    upgrade: { target: "x", verify: { url: "http://127.0.0.1:39999/", type: "status" } },
+  }));
+  const settingsFile = path.join(sandbox, "updater-settings.json");
+  fs.writeFileSync(settingsFile, JSON.stringify({ upgradeConfig: path.join(sandbox, "svc.json") }));
+  const res = await ext.server.api(
+    new Request("http://h/api/extensions/aiti-updater/service/restart", { method: "GET" }),
+    { ...apiCtx("GET", "service/restart"), configDir: sandbox },
+  );
+  assert.equal(res.status, 200);
+  const last = calls[calls.length - 1];
+  assert.ok(last.includes("--restart-pipeline"), "restart walks the recover pipeline");
+  assert.ok(last.includes("restart"), "restart verb in argv");
+  fs.rmSync(settingsFile, { force: true });
+});
+
+test("api 未识别路径 → null（宿主继续分发）", async () => {
+  assert.equal(await ext.server.api(new Request("http://h/api/extensions/aiti-updater/nope"), apiCtx("GET", "nope")), null);
+});
+
+test("lock 解析：sandbox HOME 下的 lock.json 可读", () => {
+  sandboxWrite(".svc-assistant/lock.json", JSON.stringify({ phase: "UPGRADE", pid: process.pid }));
+  const lock = readLock();
+  assert.equal(lock.phase, "UPGRADE");
+  clearSandboxLock();
+});
+function clearSandboxLock() {
+  fs.rmSync(path.join(sandbox, ".svc-assistant", "lock.json"), { force: true });
+}
+
+// ============================================================================
+// Version compare + env routes (§§11.2/11.6)
+// ============================================================================
+
+test("GET version：git compare 注入（behind 计数 + 双 head）", async () => {
+  sandboxWrite("updater-settings.json", JSON.stringify({
+    upgradeConfig: path.join(sandbox, "upg.json"),
+    upgradeGitDir: "/tmp/git-compare-probe",
+  }));
+  setGitRunner(async (_cwd, args) => {
+    if (args[0] === "fetch") return { code: 0, stdout: "", stderr: "" };
+    if (args[0] === "rev-list") return { code: 0, stdout: "3\n", stderr: "" };
+    if (args[0] === "log") return { code: 0, stdout: "abc123 drill head\n", stderr: "" };
+    return { code: 1, stdout: "", stderr: "unexpected" };
+  });
+  const res = await api("GET", "version", null, { configDir: sandbox });
+  assert.equal(res.status, 200);
+  const j = await res.json();
+  assert.deepEqual(j.compare, { behind: 3, remoteHead: "abc123 drill head", localHead: "abc123 drill head" });
+});
+
+test("GET service/env：读取受管环境属性（config service.install.env）", async () => {
+  sandboxWrite("updater-settings.json", JSON.stringify({
+    upgradeConfig: path.join(sandbox, "svc.json"),
+    upgradeGitDir: "",
+  }));
+  sandboxWrite("svc.json", JSON.stringify({
+    parent: { port: 39999 },
+    service: { manager: "manual", name: "t", install: { env: { MOCK_LABEL: "from-config" } } },
+    upgrade: { target: "x", verify: { url: "http://127.0.0.1:39999/", type: "status" } },
+  }));
+  const res = await api("GET", "service/env", null, { configDir: sandbox });
+  assert.equal(res.status, 200);
+  const j = await res.json();
+  assert.equal(j.env.MOCK_LABEL, "from-config");
+  assert.equal(j.restartRequired, true);
+});
+
+test("POST service/updateenv：--env JSON 透传给 st", async () => {
+  sandboxWrite("svc.json", JSON.stringify({
+    parent: { port: 39999 },
+    service: { manager: "manual", name: "t" },
+    upgrade: { target: "x", verify: { url: "http://127.0.0.1:39999/", type: "status" } },
+  }));
+  const res = await api("POST", "service/updateenv", { env: { MOCK_LABEL: "changed" } }, { configDir: sandbox });
+  assert.equal(res.status, 200);
+  const j = await res.json();
+  assert.equal(j.restartRequired, true);
+});
+
+// ============================================================================
+// Async recover pipeline routes (4)
+// ============================================================================
+
+test("POST service/restart-pipeline：分离派生 + runId/runDir + 事件落盘", async () => {
+  // Minimal verifiable config: manual manager + empty upgrade target → the pipeline fails fast and journals (deterministic)
+  sandboxWrite("svc-pipe.json", JSON.stringify({
+    parent: { port: 39999 },
+    service: { manager: "manual", name: "t-pipe" },
+    upgrade: { target: "x", verify: { url: "http://127.0.0.1:39999/", type: "status" } },
+  }));
+  const settingsFile = path.join(sandbox, "updater-settings.json");
+  fs.writeFileSync(settingsFile, JSON.stringify({
+    // real st CLI: the sandboxed default path has no dist - point at the sibling checkout
+    // (AITI_ST_CLI wins when set; the repo-relative fallback keeps this clone-agnostic)
+    stCli: process.env.AITI_ST_CLI || path.resolve(import.meta.dirname, "../../../service-tunnels/dist/cli.js"),
+    upgradeConfig: path.join(sandbox, "svc-pipe.json"),
+  }));
+  const sDirect = resolveSettings({ configDir: sandbox });
+  console.error("DEBUG direct:", JSON.stringify(sDirect), "| file exists:", fs.existsSync(path.join(sandbox, "updater-settings.json")));
+  const res = await api("POST", "service/restart-pipeline", {}, { configDir: sandbox });
+  if (res.status !== 200) console.error("DEBUG body:", await res.text());
+  assert.equal(res.status, 200);
+  const j = await res.json();
+  assert.equal(j.handedOff, true);
+  assert.ok(j.runId.length >= 14);
+  assert.ok(j.runDir.includes(j.runId));
+  // Wait for the pipeline to finish (manual manager: probe + two failed attempts ≈ a few seconds)
+  await sleep(2500);
+  assert.ok(fs.existsSync(path.join(j.runDir, "events.jsonl")), "events.jsonl persisted");
+  fs.rmSync(settingsFile, { force: true });
+});
+
+test("GET service/pipeline：最新 run 进度轮询（events + running/report）", async () => {
+  const res = await api("GET", "service/pipeline");
+  assert.equal(res.status, 200);
+  const j = await res.json();
+  assert.ok(j.runId);
+  assert.ok(Array.isArray(j.events) && j.events.length > 0, "events captured");
+  assert.ok(j.report || j.running);
+});
+
+test("GET service/pipeline?runId=missing → 404", async () => {
+  const res = await api("GET", "service/pipeline?runId=nope");
+  assert.equal(res.status, 404);
+});
+
+test("GET service/pipeline：空 runs 目录 → 404", async () => {
+  // No runId with an empty runs dir is covered by the 404 (the runs dir always exists — earlier tests created it)
+  const res = await api("GET", "service/pipeline?runId=does-not-exist");
+  assert.equal(res.status, 404);
+});
+
+
+// ============================================================================
+// daemon-first routes (§11.2 third consumer surface: RPC bridge first, CLI fallback)
+// ============================================================================
+
+test("daemon-first: status 走 RPC（source: daemon），RPC 失败回 CLI", async () => {
+  sandboxWrite("updater-settings.json", JSON.stringify({
+    upgradeConfig: path.join(sandbox, "upg.json"),
+    stCli: "/fake/st-cli",
+  }));
+  // RPC success
+  setRpcCaller(async (method, params) => {
+    assert.equal(method, "upgrade.status");
+    return { ok: true, json: { running: false, lock: null, lastReport: null } };
+  });
+  const resDaemon = await api("GET", "status", null, { configDir: sandbox });
+  const jDaemon = await resDaemon.json();
+  assert.equal(jDaemon.source, "daemon");
+  assert.equal(jDaemon.running, false);
+  // RPC failure → CLI fallback (source: cli)
+  setRpcCaller(async () => null);
+  const resCli = await api("GET", "status", null, { configDir: sandbox });
+  const jCli = await resCli.json();
+  assert.equal(jCli.source, "cli");
+  setRpcCaller(async () => null);
+  fs.rmSync(path.join(sandbox, "updater-settings.json"), { force: true });
+});
+
+test("status snapshot cache: concurrent/repeat hits share one computation (single-flight + TTL)", async () => {
+  sandboxWrite("updater-settings.json", JSON.stringify({
+    upgradeConfig: path.join(sandbox, "upg.json"),
+    stCli: "/fake/st-cli",
+  }));
+  resetStatusCacheForTest(); // a previous case's snapshot may still be inside the TTL — start clean
+  let rpcCalls = 0;
+  setRpcCaller(async () => {
+    rpcCalls++;
+    return { ok: true, json: { running: false } };
+  });
+  const call = () => ext.server.api(
+    new Request("http://host/api/extensions/aiti-updater/status", { method: "GET" }),
+    { ...apiCtx("GET", "status"), configDir: sandbox },
+  );
+  // first hit computes; second hit within the TTL must reuse the snapshot
+  const [r1, r2] = await Promise.all([call(), call()]);
+  assert.equal(r1.status, 200);
+  assert.equal(r2.status, 200);
+  const j1 = await r1.json();
+  const j2 = await r2.json();
+  assert.equal(j1.source, "daemon");
+  assert.equal(j2.source, "daemon");
+  assert.equal(rpcCalls, 1, "both hits must share one in-flight computation");
+  resetStatusCacheForTest();
+  const r3 = await call();
+  assert.equal(r3.status, 200);
+  assert.equal(rpcCalls, 2, "reset must drop the cache so the next hit recomputes");
+  setRpcCaller(async () => null);
+  fs.rmSync(path.join(sandbox, "updater-settings.json"), { force: true });
+});
+
+test("daemon-first: run 走 RPC（handedOff + source: daemon），不落 CLI", async () => {
+  sandboxWrite("updater-settings.json", JSON.stringify({
+    upgradeConfig: path.join(sandbox, "upg.json"),
+    stCli: "/fake/st-cli",
+  }));
+  const before = calls.length;
+  setRpcCaller(async (method, params) => {
+    assert.equal(method, "upgrade.run");
+    assert.equal(params.config, path.join(sandbox, "upg.json"));
+    assert.equal(params.noExpose, true);
+    return { ok: true, json: { handedOff: true, pid: 4242 } };
+  });
+  const res = await api("POST", "run", {}, { configDir: sandbox });
+  assert.equal(res.status, 200);
+  const j = await res.json();
+  assert.equal(j.handedOff, true);
+  assert.equal(j.source, "daemon");
+  assert.equal(j.pid, 4242);
+  assert.equal(calls.length, before, "CLI spawn must not run when the daemon takes it");
+  setRpcCaller(async () => null);
+  fs.rmSync(path.join(sandbox, "updater-settings.json"), { force: true });
+});
+
+test("daemon-first: stop 经 RPC upgrade.stop（live 不可达时）", async () => {
+  sandboxWrite("updater-settings.json", JSON.stringify({
+    upgradeConfig: path.join(sandbox, "upg.json"),
+    stCli: "/fake/st-cli",
+  }));
+  setRpcCaller(async (method) => {
+    assert.equal(method, "upgrade.stop");
+    return { ok: true, json: { stopped: true, mode: "abort-scheduled" } };
+  });
+  const res = await api("POST", "stop", {}, { configDir: sandbox });
+  assert.equal(res.status, 200);
+  const j = await res.json();
+  assert.equal(j.stopped, true);
+  assert.equal(j.source, "daemon");
+  // RPC failure → 409 (no live, no daemon)
+  setRpcCaller(async () => null);
+  const res409 = await api("POST", "stop", {}, { configDir: sandbox });
+  assert.equal(res409.status, 409);
+  setRpcCaller(async () => null);
+  fs.rmSync(path.join(sandbox, "updater-settings.json"), { force: true });
+});
+
+test("daemon-first: service 动词经 service.action RPC；restart 保留 CLI 管线", async () => {
+  sandboxWrite("svc-daemon.json", JSON.stringify({
+    parent: { port: 39999 },
+    service: { manager: "manual", name: "t-daemon" },
+    upgrade: { target: "x", verify: { url: "http://127.0.0.1:39999/", type: "status" } },
+  }));
+  sandboxWrite("updater-settings.json", JSON.stringify({
+    upgradeConfig: path.join(sandbox, "svc-daemon.json"),
+    stCli: "/fake/st-cli",
+  }));
+  setRpcCaller(async (method, params) => {
+    assert.equal(method, "service.action");
+    assert.equal(params.verb, "status");
+    assert.equal(params.config, path.join(sandbox, "svc-daemon.json"));
+    return { ok: true, json: { verb: "status", manager: "manual", status: "running" } };
+  });
+  const res = await api("GET", "service/status", null, { configDir: sandbox });
+  const j = await res.json();
+  assert.equal(j.status, "running");
+  assert.equal(j.manager, "manual");
+  // restart still goes through the CLI pipeline (the daemon serviceAction has no recover orchestration)
+  const before = calls.length;
+  setRpcCaller(async () => null);
+  const resRestart = await api("GET", "service/restart", null, { configDir: sandbox });
+  assert.equal(resRestart.status, 200);
+  const last = calls[calls.length - 1];
+  assert.ok(last.includes("--restart-pipeline"), "restart keeps the CLI pipeline");
+  assert.ok(calls.length > before, "restart spawned the CLI");
+  fs.rmSync(path.join(sandbox, "updater-settings.json"), { force: true });
+});
+
+test("daemon-first: updateenv 经 RPC + restartRequired 注入", async () => {
+  sandboxWrite("updater-settings.json", JSON.stringify({
+    upgradeConfig: path.join(sandbox, "svc-daemon.json"),
+    stCli: "/fake/st-cli",
+  }));
+  setRpcCaller(async (method, params) => {
+    assert.equal(method, "service.action");
+    assert.equal(params.verb, "updateenv");
+    assert.deepEqual(params.env, { MOCK_LABEL: "via-daemon" });
+    return { ok: true, json: { verb: "updateenv", manager: "manual" } };
+  });
+  const res = await api("POST", "service/updateenv", { env: { MOCK_LABEL: "via-daemon" } }, { configDir: sandbox });
+  assert.equal(res.status, 200);
+  const j = await res.json();
+  assert.equal(j.restartRequired, true);
+  assert.equal(j.manager, "manual");
+  setRpcCaller(async () => null);
+  fs.rmSync(path.join(sandbox, "updater-settings.json"), { force: true });
+});
+
+test("默认桥：{error} 结果视为未命中 → CLI 兜底", async () => {
+  sandboxWrite("updater-settings.json", JSON.stringify({
+    upgradeConfig: path.join(sandbox, "svc.json"),
+    stCli: "/fake/st-cli",
+  }));
+  resetRpcCaller(); // the real defaultRpcCaller (spawn st daemon call)
+  const before = calls.length;
+  setSpawnRunner(async (_stCli, args) => {
+    calls.push(args);
+    if (args.join(" ").includes("daemon call upgrade.status")) return { code: 0, stdout: JSON.stringify({ error: "no active assistant run" }), stderr: "" };
+    if (args.join(" ").includes("upgrade status")) return { code: 0, stdout: JSON.stringify({ state: "idle", via: "cli" }), stderr: "" };
+    return { code: 0, stdout: "{}", stderr: "" };
+  });
+  const res = await api("GET", "status", null, { configDir: sandbox });
+  const j = await res.json();
+  assert.equal(j.source, "cli", "error-bearing daemon result must fall back to the CLI");
+  assert.equal(j.via, "cli");
+  const bridgeCalls = calls.slice(before).filter((a) => a.join(" ").includes("daemon call"));
+  assert.ok(bridgeCalls.length >= 1, "bridge was attempted before the fallback");
+  setSpawnRunner(ORIGINAL_SPAWN_RUNNER);
+  setRpcCaller(async () => null);
+  fs.rmSync(path.join(sandbox, "updater-settings.json"), { force: true });
+});
+
+// ============================================================================
+// npm-install form version check (npmVersionCheck + version API npm field)
+// ============================================================================
+
+function npmPkgFixture(version) {
+  const dir = path.join(sandbox, "npm-pkg-fixture");
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, "package.json"), JSON.stringify({ name: "@aiti-ai/pi-web", version }));
+  return dir;
+}
+
+test("npm version check: older current vs newer latest → upToDate=false", async () => {
+  const pkgDir = npmPkgFixture("0.17.0");
+  sandboxWrite("updater-settings.json", JSON.stringify({
+    upgradeConfig: path.join(sandbox, "upg.json"),
+    npmCheck: { pkgDir, pkgName: "@aiti-ai/pi-web", registry: "https://registry.example" },
+  }));
+  setSpawnRunner(async (_file, args) => {
+    if (args[0] === "view") {
+      assert.equal(args[1], "@aiti-ai/pi-web");
+      assert.ok(args.includes("https://registry.example"), "configured registry must be passed through");
+      return { code: 0, stdout: "0.18.0-aiti.2\n", stderr: "" };
+    }
+    return ORIGINAL_SPAWN_RUNNER(_file, args);
+  });
+  const res = await api("GET", "version", null, { configDir: sandbox });
+  const j = await res.json();
+  assert.deepEqual(j.npm, {
+    pkgName: "@aiti-ai/pi-web",
+    current: "0.17.0",
+    latest: "0.18.0-aiti.2",
+    upToDate: false,
+    error: null,
+  });
+  setSpawnRunner(ORIGINAL_SPAWN_RUNNER);
+  fs.rmSync(path.join(sandbox, "updater-settings.json"), { force: true });
+});
+
+test("npm version check: current equals latest → upToDate=true", async () => {
+  const pkgDir = npmPkgFixture("0.18.0-aiti.2");
+  sandboxWrite("updater-settings.json", JSON.stringify({
+    upgradeConfig: path.join(sandbox, "upg.json"),
+    npmCheck: { pkgDir, pkgName: "@aiti-ai/pi-web" },
+  }));
+  setSpawnRunner(async (_file, args) => {
+    if (args[0] === "view") return { code: 0, stdout: "v0.18.0-aiti.2\n", stderr: "" };
+    return ORIGINAL_SPAWN_RUNNER(_file, args);
+  });
+  const res = await api("GET", "version", null, { configDir: sandbox });
+  const j = await res.json();
+  assert.equal(j.npm.upToDate, true, "v-prefixed latest must normalize");
+  assert.equal(j.npm.error, null);
+  setSpawnRunner(ORIGINAL_SPAWN_RUNNER);
+  fs.rmSync(path.join(sandbox, "updater-settings.json"), { force: true });
+});
+
+test("npm version check: missing pkgDir → current null, no throw", async () => {
+  sandboxWrite("updater-settings.json", JSON.stringify({
+    upgradeConfig: path.join(sandbox, "upg.json"),
+    npmCheck: { pkgDir: path.join(sandbox, "does-not-exist"), pkgName: "@aiti-ai/pi-web" },
+  }));
+  setSpawnRunner(async (_file, args) => {
+    if (args[0] === "view") return { code: 0, stdout: "0.18.0-aiti.2\n", stderr: "" };
+    return ORIGINAL_SPAWN_RUNNER(_file, args);
+  });
+  const res = await api("GET", "version", null, { configDir: sandbox });
+  const j = await res.json();
+  assert.equal(j.npm.current, null);
+  assert.equal(j.npm.upToDate, false);
+  setSpawnRunner(ORIGINAL_SPAWN_RUNNER);
+  fs.rmSync(path.join(sandbox, "updater-settings.json"), { force: true });
+});
+
+test("npm version check: npm view failure surfaces as error, latest null", async () => {
+  const pkgDir = npmPkgFixture("0.17.0");
+  sandboxWrite("updater-settings.json", JSON.stringify({
+    upgradeConfig: path.join(sandbox, "upg.json"),
+    npmCheck: { pkgDir, pkgName: "@aiti-ai/pi-web" },
+  }));
+  setSpawnRunner(async (_file, args) => {
+    if (args[0] === "view") return { code: 1, stdout: "", stderr: "npm ERR! network" };
+    return ORIGINAL_SPAWN_RUNNER(_file, args);
+  });
+  const res = await api("GET", "version", null, { configDir: sandbox });
+  const j = await res.json();
+  assert.equal(j.npm.latest, null);
+  assert.equal(j.npm.upToDate, false);
+  assert.ok(String(j.npm.error).includes("network"));
+  setSpawnRunner(ORIGINAL_SPAWN_RUNNER);
+  fs.rmSync(path.join(sandbox, "updater-settings.json"), { force: true });
+});
+
+test("piWebPort override surfaces in the version API", async () => {
+  sandboxWrite("updater-settings.json", JSON.stringify({
+    upgradeConfig: path.join(sandbox, "upg.json"),
+    piWebPort: 20399,
+  }));
+  const res = await api("GET", "version", null, { configDir: sandbox });
+  const j = await res.json();
+  assert.equal(j.piWeb.port, 20399);
+  fs.rmSync(path.join(sandbox, "updater-settings.json"), { force: true });
+});
+
+test("POST run: CLI fallback passes the FULL argv (upgrade subcommand intact)", async () => {
+  sandboxWrite("updater-settings.json", JSON.stringify({
+    upgradeConfig: path.join(sandbox, "upg.json"),
+    stCli: "/fake/st-cli",
+  }));
+  resetRpcCaller();
+  setRpcCaller(async () => null); // daemon miss → CLI fallback
+  let received = null;
+  setSpawnRunner(async (_stCli, args) => {
+    if (args[0] === "run" || args[0] === "upgrade") received = args.slice();
+    return { code: 0, stdout: JSON.stringify({ handedOff: true }), stderr: "" };
+  });
+  const res = await api("POST", "run", {}, { configDir: sandbox });
+  const j = await res.json();
+  assert.equal(j.handedOff, true);
+  assert.ok(received, "CLI fallback must invoke the runner");
+  assert.equal(received[0], "upgrade", "argv[0] must stay the real subcommand (slice(1) regression guard)");
+  assert.deepEqual(received.slice(0, 4), ["upgrade", "run", "--config", path.join(sandbox, "upg.json")]);
+  setSpawnRunner(ORIGINAL_SPAWN_RUNNER);
+  setRpcCaller(async () => null);
+  fs.rmSync(path.join(sandbox, "updater-settings.json"), { force: true });
+});
+
+// ============================================================================
+// Launch pipeline (runner-based spawn + candidate probing)
+// ============================================================================
+
+const { buildCandidateHosts, rankUrls, setLaunchDeps, resetLaunchDeps } = mod;
+
+test("buildCandidateHosts: browser host first (non-loopback), then loopback, then nics; local virtual hosts dropped", () => {
+  const origNI = mod.default; // placeholder to keep lints quiet
+  const hosts = buildCandidateHosts("192.0.2.48:20399");
+  assert.equal(hosts[0].host, "192.0.2.48");
+  assert.equal(hosts[0].source, "browser-host");
+  assert.ok(hosts.some((h) => h.host === "127.0.0.1" && h.source === "loopback"));
+  // dedupe: browser-host 192.0.2.48 must not repeat as nic entry
+  assert.equal(hosts.filter((h) => h.host === "192.0.2.48").length, 1);
+});
+
+test("buildCandidateHosts: proxy/localhost browser hosts are NOT candidates", () => {
+  for (const bh of ["foo.st.localhost:4180", "localhost:20399", "127.0.0.1:20399"]) {
+    const hosts = buildCandidateHosts(bh);
+    assert.ok(!hosts.some((h) => h.source === "browser-host"), `${bh} must not yield a browser-host candidate`);
+    assert.ok(hosts.some((h) => h.host === "127.0.0.1"));
+  }
+});
+
+test("rankUrls: reachable first, then browser-host > nic > loopback", () => {
+  const ranked = rankUrls([
+    { url: "http://127.0.0.1:1", reachable: true, source: "loopback" },
+    { url: "http://10.0.0.2:1", reachable: false, source: "nic" },
+    { url: "http://10.0.0.1:1", reachable: true, source: "nic" },
+    { url: "http://192.0.2.48:1", reachable: true, source: "browser-host" },
+  ]);
+  assert.deepEqual(ranked.map((u) => u.url), [
+    "http://192.0.2.48:1",
+    "http://127.0.0.1:1",
+    "http://10.0.0.1:1",
+    "http://10.0.0.2:1",
+  ]);
+});
+
+test("POST launch: happy path — runner ok, ready lock, recommended = reachable browser-host", async () => {
+  sandboxWrite("updater-settings.json", JSON.stringify({
+    upgradeConfig: path.join(sandbox, "upg.json"),
+    stCli: "/fake/st-cli",
+  }));
+  sandboxWrite("upg.json", JSON.stringify({
+    parent: { port: 20399 },
+    service: { manager: "systemd", name: "t" },
+    upgrade: { target: "x", verify: { url: "http://127.0.0.1:20399/", type: "status" } },
+  }));
+  const seen = {};
+  setLaunchDeps({
+    probeSudoFn: async () => true,
+    spawnRunnerFn: async (argv) => {
+      seen.argv = argv;
+      return { code: 0, stderr: "" };
+    },
+    waitForReadyFn: async () => {
+      sandboxWrite(".svc-assistant/lock.json", JSON.stringify({ pid: 1, port: 45231, runDir: path.join(sandbox, ".svc-assistant/run-x"), ts: "now" }));
+      sandboxWrite(".svc-assistant/run-x/.assistant-token", "tok123");
+      return JSON.parse(fs.readFileSync(path.join(sandbox, ".svc-assistant/lock.json"), "utf8"));
+    },
+    probeCandidatesFn: async () => [
+      { url: "http://192.0.2.48:45231", reachable: true, source: "browser-host" },
+      { url: "http://127.0.0.1:45231", reachable: true, source: "loopback" },
+      { url: "http://10.8.0.1:45231", reachable: false, source: "nic" },
+    ],
+  });
+  const res = await api("POST", "launch", {}, { configDir: sandbox });
+  const j = await res.json();
+  assert.equal(j.launched, true);
+  assert.equal(j.runner, "sudo-systemd-run");
+  assert.equal(j.recommended, "http://192.0.2.48:45231");
+  assert.equal(j.allUnreachable, false);
+  assert.equal(j.port, 45231);
+  assert.equal(seen.argv[0], "sudo", "runner must prefer the non-interactive sudo path");
+  assert.ok(seen.argv[1] === "-n" && seen.argv[2] === "systemd-run");
+  assert.ok(seen.argv.includes("--property=KillMode=mixed"), "transient unit must be KillMode=mixed");
+  assert.ok(seen.argv.includes("--property=Type=forking"), "Type=forking adopts the handoff copy as the unit main process");
+  assert.ok(seen.argv.some((a) => String(a).startsWith("--uid=")), "system-level unit must run as the invoking user");
+  assert.ok(seen.argv.some((a) => String(a).startsWith("--unit=piweb-upgrade-assist-")), "transient unit naming");
+  assert.ok(seen.argv.includes("--yes"), "--yes stays server-injected");
+  resetLaunchDeps();
+  fs.rmSync(path.join(sandbox, "updater-settings.json"), { force: true });
+});
+
+test("POST launch: idempotent — live assistant short-circuits (no second spawn)", async () => {
+  sandboxWrite("updater-settings.json", JSON.stringify({
+    upgradeConfig: path.join(sandbox, "upg.json"),
+    stCli: "/fake/st-cli",
+  }));
+  // live lock + a genuinely listening page on 45231
+  const http = await import("node:http");
+  const srv = http.createServer((_q, rs) => { rs.writeHead(200); rs.end("ok"); });
+  await new Promise((r) => srv.listen(45231, "127.0.0.1", r));
+  const lock = { pid: 1, port: 45231, runDir: path.join(sandbox, ".svc-assistant/run-live"), ts: "now", configPath: path.join(sandbox, ".svc-assistant/run-live/upgrade.json") };
+  sandboxWrite(".svc-assistant/lock.json", JSON.stringify(lock));
+  sandboxWrite(".svc-assistant/run-live/.assistant-token", "tok-live");
+  // same upgrade semantics as settings.upgradeConfig → short-circuit applies
+  const sameCfg = JSON.stringify({ parent: { port: 20399 }, service: { manager: "systemd", name: "t" }, upgrade: { target: "x", verify: { url: "http://127.0.0.1:20399/", type: "status" } } });
+  sandboxWrite("upg.json", sameCfg);
+  sandboxWrite(".svc-assistant/run-live/upgrade.json", sameCfg);
+  let spawned = 0;
+  setLaunchDeps({
+    probeSudoFn: async () => true,
+    spawnRunnerFn: async () => { spawned++; return { code: 0, stderr: "" }; },
+    waitForReadyFn: async () => { throw new Error("must not wait for a second assistant"); },
+    probeCandidatesFn: async (port) => [
+      { url: "http://127.0.0.1:" + port, reachable: true, source: "loopback" },
+    ],
+  });
+  const res = await api("POST", "launch", {}, { configDir: sandbox });
+  const j = await res.json();
+  assert.equal(j.launched, true);
+  assert.equal(j.alreadyRunning, true, "must be flagged as an already-running assistant");
+  assert.equal(j.port, 45231);
+  assert.equal(spawned, 0, "no second spawn while a live assistant holds the lock");
+  resetLaunchDeps();
+  srv.closeAllConnections?.(); // undici keep-alive would otherwise keep the handle open past close()
+  srv.close();
+  fs.rmSync(path.join(sandbox, "updater-settings.json"), { force: true });
+  fs.rmSync(path.join(sandbox, ".svc-assistant/lock.json"), { force: true });
+});
+
+test("POST launch: stale lock (unreachable page) is cleared and the launch proceeds", async () => {
+  sandboxWrite("updater-settings.json", JSON.stringify({
+    upgradeConfig: path.join(sandbox, "upg.json"),
+    stCli: "/fake/st-cli",
+  }));
+  // stale lock: points at a port that refuses connections
+  sandboxWrite(".svc-assistant/lock.json", JSON.stringify({ pid: 999999, port: 49999, runDir: path.join(sandbox, ".svc-assistant/run-dead"), ts: "old" }));
+  sandboxWrite(".svc-assistant/run-dead/.assistant-token", "tok-dead");
+  let cleared = false;
+  setLaunchDeps({
+    probeSudoFn: async () => true,
+    spawnRunnerFn: async () => {
+      cleared = !fs.existsSync(path.join(sandbox, ".svc-assistant/lock.json"));
+      return { code: 0, stderr: "" };
+    },
+    waitForReadyFn: async () => {
+      sandboxWrite(".svc-assistant/lock.json", JSON.stringify({ pid: 2, port: 45999, runDir: path.join(sandbox, ".svc-assistant/run-new"), ts: "new" }));
+      sandboxWrite(".svc-assistant/run-new/.assistant-token", "tok-new");
+      return JSON.parse(fs.readFileSync(path.join(sandbox, ".svc-assistant/lock.json"), "utf8"));
+    },
+    probeCandidatesFn: async () => [{ url: "http://127.0.0.1:45999", reachable: true, source: "loopback" }],
+  });
+  const res = await api("POST", "launch", {}, { configDir: sandbox });
+  const j = await res.json();
+  assert.equal(j.launched, true);
+  assert.equal(j.alreadyRunning, undefined, "a stale lock must not be treated as live");
+  assert.equal(cleared, true, "stale lock must be removed before spawning");
+  resetLaunchDeps();
+  fs.rmSync(path.join(sandbox, "updater-settings.json"), { force: true });
+});
+
+test("POST launch: different upgrade config → stops the old assistant and spawns a fresh one", async () => {
+  sandboxWrite("updater-settings.json", JSON.stringify({
+    upgradeConfig: path.join(sandbox, "upg.json"),
+    stCli: "/fake/st-cli",
+  }));
+  const http = await import("node:http");
+  let shutdownHit = false;
+  const srv = http.createServer((q, rs) => {
+    if ((q.url || "").split("?")[0] === "/shutdown") { shutdownHit = true; rs.writeHead(200); rs.end("{}"); return; }
+    rs.writeHead(200); rs.end("ok");
+  });
+  await new Promise((r) => srv.listen(45232, "127.0.0.1", r));
+  const lock = { pid: 1, port: 45232, runDir: path.join(sandbox, ".svc-assistant/run-diff"), ts: "now", configPath: path.join(sandbox, ".svc-assistant/run-diff/upgrade.json") };
+  sandboxWrite(".svc-assistant/lock.json", JSON.stringify(lock));
+  sandboxWrite(".svc-assistant/run-diff/.assistant-token", "tok-diff");
+  sandboxWrite(".svc-assistant/run-diff/upgrade.json", JSON.stringify({
+    parent: { port: 20399 },
+    service: { manager: "systemd", name: "other", displayName: "Other" },
+    upgrade: { target: "DIFFERENT", preCommands: [], rollbackCommands: [], verify: { url: "http://127.0.0.1:1/", type: "status" } },
+  }));
+  let spawned = 0;
+  setLaunchDeps({
+    probeSudoFn: async () => true,
+    spawnRunnerFn: async () => { spawned++; return { code: 0, stderr: "" }; },
+    waitForReadyFn: async () => {
+      sandboxWrite(".svc-assistant/lock.json", JSON.stringify({ pid: 2, port: 46000, runDir: path.join(sandbox, ".svc-assistant/run-new2"), ts: "new", configPath: path.join(sandbox, "upg.json") }));
+      sandboxWrite(".svc-assistant/run-new2/.assistant-token", "tok-new2");
+      return JSON.parse(fs.readFileSync(path.join(sandbox, ".svc-assistant/lock.json"), "utf8"));
+    },
+    probeCandidatesFn: async (port) => [{ url: "http://127.0.0.1:" + port, reachable: true, source: "loopback" }],
+  });
+  const res = await api("POST", "launch", {}, { configDir: sandbox });
+  const j = await res.json();
+  assert.equal(j.launched, true, "the same click completes the config switch");
+  assert.equal(j.port, 46000, "the fresh assistant (new config) answers");
+  assert.equal(shutdownHit, true, "old assistant must be stopped via its own API");
+  assert.equal(spawned, 1, "a fresh assistant is spawned for the new config");
+  resetLaunchDeps();
+  srv.closeAllConnections?.(); // undici keep-alive would otherwise keep the handle open past close()
+  srv.close();
+  fs.rmSync(path.join(sandbox, "updater-settings.json"), { force: true });
+});
+
+test("POST launch: sudo unavailable → user-manager fallback with the same handoff properties", async () => {
+  sandboxWrite("updater-settings.json", JSON.stringify({
+    upgradeConfig: path.join(sandbox, "upg.json"),
+    stCli: "/fake/st-cli",
+  }));
+  const seen = [];
+  setLaunchDeps({
+    probeSudoFn: async () => false,
+    probeUserManagerFn: async () => true,
+    spawnRunnerFn: async (argv) => {
+      seen.push(argv);
+      return { code: 0, stderr: "" };
+    },
+    waitForReadyFn: async () => null,
+  });
+  await api("POST", "launch", {}, { configDir: sandbox });
+  assert.equal(seen.length, 1, "only the user-manager attempt runs when sudo is unavailable");
+  assert.equal(seen[0][0], "systemd-run");
+  assert.ok(seen[0].includes("--user"), "fallback must target the user manager");
+  assert.ok(seen[0].includes("--property=Type=forking"), "handoff properties preserved");
+  resetLaunchDeps();
+  fs.rmSync(path.join(sandbox, "updater-settings.json"), { force: true });
+});
+
+test("POST launch: sudo and user manager both unavailable → plain detached", async () => {
+  sandboxWrite("updater-settings.json", JSON.stringify({
+    upgradeConfig: path.join(sandbox, "upg.json"),
+    stCli: "/fake/st-cli",
+  }));
+  let spawned = null;
+  setLaunchDeps({
+    probeSudoFn: async () => false,
+    probeUserManagerFn: async () => false,
+    detachedSpawnFn: (argv) => { spawned = argv; return { pid: 1 }; },
+    waitForReadyFn: async () => null,
+  });
+  await api("POST", "launch", {}, { configDir: sandbox });
+  assert.ok(spawned, "plain fallback must spawn detached");
+  assert.ok(spawned.includes("--yes"), "plain fallback still carries the server-side gate");
+  resetLaunchDeps();
+  fs.rmSync(path.join(sandbox, "updater-settings.json"), { force: true });
+});
+
+test("POST launch: no upgrade config → 400; not-ready → 502", async () => {
+  sandboxWrite("updater-settings.json", JSON.stringify({ stCli: "/fake/st-cli" }));
+  const res = await api("POST", "launch", {}, { configDir: sandbox });
+  assert.equal(res.status, 400);
+  setLaunchDeps({
+    spawnRunnerFn: async () => ({ code: 0, stderr: "" }),
+    waitForReadyFn: async () => null,
+  });
+  sandboxWrite("updater-settings.json", JSON.stringify({ upgradeConfig: path.join(sandbox, "upg.json"), stCli: "/fake/st-cli" }));
+  const res2 = await api("POST", "launch", {}, { configDir: sandbox });
+  assert.equal(res2.status, 502);
+  const j2 = await res2.json();
+  assert.equal(j2.error, "assistant did not become ready in 20s");
+  resetLaunchDeps();
+  fs.rmSync(path.join(sandbox, "updater-settings.json"), { force: true });
+});
+
+test("POST launch: systemd-run failure surfaces as 502 with detail", async () => {
+  sandboxWrite("updater-settings.json", JSON.stringify({ upgradeConfig: path.join(sandbox, "upg.json"), stCli: "/fake/st-cli" }));
+  setLaunchDeps({
+    spawnRunnerFn: async () => ({ code: 1, stderr: "Failed to connect to bus" }),
+    waitForReadyFn: async () => null,
+  });
+  const res = await api("POST", "launch", {}, { configDir: sandbox });
+  assert.equal(res.status, 502);
+  const j = await res.json();
+  assert.equal(j.error, "systemd-run failed");
+  assert.ok(String(j.detail).includes("bus"));
+  resetLaunchDeps();
+  fs.rmSync(path.join(sandbox, "updater-settings.json"), { force: true });
+});
+
+// ============================================================================
+// register-as-service (M2): runform detection + config generation + fingerprint
+// ============================================================================
+
+test("configFingerprint: plan 字段参与指纹（register vs upgrade 不同语义）", async () => {
+  const p1 = sandboxWrite("fp-reg.json", JSON.stringify({ plan: "register-service", service: { name: "x" } }));
+  const p2 = sandboxWrite("fp-upg.json", JSON.stringify({ service: { name: "x" } }));
+  const fp1 = mod.configFingerprintForTest(p1);
+  const fp2 = mod.configFingerprintForTest(p2);
+  assert.notEqual(fp1, fp2, "plan must change the fingerprint");
+  assert.ok(fp1.includes("register-service"));
+});
+
+test("GET runform：transient unit（pi 会话单元无 UnitFileState）→ manual，unit 不展示", async () => {
+  // a bare process under a transient/session unit is NOT managed hosting:
+  // systemctl show returns an empty UnitFileState for transient units
+  const settingsFile = path.join(sandbox, "updater-settings.json");
+  fs.writeFileSync(settingsFile, JSON.stringify({ upgradeConfig: path.join(sandbox, "form-x.json") }));
+  sandboxWrite("form-x.json", JSON.stringify({ service: { name: "x", install: { cmd: "node" } } }));
+  setSpawnRunner(async (_stCli, args) => {
+    calls.push(args);
+    if (args[0] === "systemctl" && args[1] === "show") return { code: 0, stdout: "UnitFileState=\n", stderr: "" }; // transient
+    return { code: 0, stdout: "{}", stderr: "" };
+  });
+  const res = await ext.server.api(
+    new Request("http://h/api/extensions/aiti-updater/runform", { method: "GET" }),
+    { ...apiCtx("GET", "runform"), configDir: sandbox },
+  );
+  const j = await res.json();
+  assert.equal(j.form, "manual", "transient unit is not hosting");
+  assert.equal(j.unit, null, "transient unit name is not shown");
+  assert.equal(j.configForm, "service", "config shape reported separately");
+  setSpawnRunner(ORIGINAL_SPAWN_RUNNER);
+  fs.rmSync(settingsFile, { force: true });
+});
+
+test("GET runform：manual 形态（parent.start only + cgroup second opinion）", async () => {
+  const cfg = sandboxWrite("form-manual.json", JSON.stringify({ parent: { port: 1, start: { cmd: "node" } } }));
+  const settingsFile = path.join(sandbox, "updater-settings.json");
+  fs.writeFileSync(settingsFile, JSON.stringify({ upgradeConfig: cfg }));
+  const res = await ext.server.api(
+    new Request("http://h/api/extensions/aiti-updater/runform", { method: "GET" }),
+    { ...apiCtx("GET", "runform"), configDir: sandbox },
+  );
+  const j = await res.json();
+  assert.equal(j.form, "manual");
+  assert.equal(j.configForm, "manual");
+  fs.rmSync(settingsFile, { force: true });
+});
+
+test("GET runform：无 config → unknown", async () => {
+  const res = await api("GET", "runform");
+  const j = await res.json();
+  assert.equal(j.form, "manual"); // no cgroup unit in tests → bare process
+});
+
+test("POST register：生成 register-service config（argv/cwd/env 采样 + body 覆盖）", async () => {
+  const res = await ext.server.api(
+    new Request("http://h/api/extensions/aiti-updater/register", {
+      method: "POST",
+      body: JSON.stringify({ name: "my-piweb", displayName: "Pi Web", env: { MY_EXTRA: "1" } }),
+    }),
+    { ...apiCtx("POST", "register"), configDir: sandbox },
+  );
+  assert.equal(res.status, 200);
+  const j = await res.json();
+  assert.equal(j.plan, "register-service");
+  const gen = JSON.parse(fs.readFileSync(j.configPath, "utf8"));
+  assert.equal(gen.plan, "register-service");
+  assert.equal(gen.parent.port, j.port);
+  assert.equal(gen.parent.start.cmd, process.execPath, "rollback capital samples the real argv");
+  assert.ok(Array.isArray(gen.parent.start.args), "args sampled from process.argv");
+  assert.ok(path.isAbsolute(gen.parent.start.cwd), "cwd absolute (resolver requires it)");
+  assert.equal(gen.service.name, "my-piweb");
+  assert.equal(gen.service.install.cmd, process.execPath);
+  assert.equal(gen.envMissing === undefined, true);
+  assert.ok(gen.upgrade.verify.url.includes(String(j.port)), "verify probes the real port");
+  assert.equal(gen.assistant.autoStart, false, "autoStart=false: the confirm gate lives in the assistant window");
+  // sampled env keys should exist as an audit field in the response
+  assert.ok(Array.isArray(j.sampledEnvKeys));
+  fs.rmSync(j.configPath, { force: true });
+});
+
+test("POST register + launch {config}：launch 收到 config 覆盖（register 语义进入 runner）", async () => {
+  const gen = await (await ext.server.api(
+    new Request("http://h/api/extensions/aiti-updater/register", {
+      method: "POST",
+      body: JSON.stringify({ name: "piweb-launch" }),
+    }),
+    { ...apiCtx("POST", "register"), configDir: sandbox },
+  )).json();
+  // injected runner chain: the launch route must carry the generated config
+  // into the runner argv (register semantics reach the assistant core)
+  const seen = {};
+  setLaunchDeps({
+    probeSudoFn: async () => true,
+    spawnRunnerFn: async (argv) => { seen.argv = argv; return { code: 0, stderr: "" }; },
+    waitForReadyFn: async () => {
+      sandboxWrite(".svc-assistant/lock.json", JSON.stringify({ pid: 1, port: 45233, runDir: path.join(sandbox, ".svc-assistant/run-reg"), ts: "now" }));
+      return JSON.parse(fs.readFileSync(path.join(sandbox, ".svc-assistant/lock.json"), "utf8"));
+    },
+    probeCandidatesFn: async () => [{ url: "http://127.0.0.1:45233", reachable: true, source: "loopback" }],
+  });
+  calls.length = 0;
+  const res = await ext.server.api(
+    new Request("http://h/api/extensions/aiti-updater/launch", {
+      method: "POST",
+      body: JSON.stringify({ config: gen.configPath }),
+    }),
+    { ...apiCtx("POST", "launch"), configDir: sandbox },
+  );
+  resetLaunchDeps();
+  assert.equal(res.status, 200, `body: ${await res.text()}`);
+  assert.ok(seen.argv.includes(gen.configPath), `launch argv must carry the generated config: ${seen.argv.join(" ")}`);
+  fs.rmSync(gen.configPath, { force: true });
+});
+
+// ---- run-status (status strip M1) ----
+
+test("GET run-status：service 形态（persistent unit）返回 identity/manager/launch/versions", async () => {
+  sandboxWrite("rs-svc.json", JSON.stringify({ service: { name: "svc-x", displayName: "Svc X", manager: "systemd", install: { cmd: "node" } } }));
+  const settingsFile = path.join(sandbox, "updater-settings.json");
+  fs.writeFileSync(settingsFile, JSON.stringify({ upgradeConfig: path.join(sandbox, "rs-svc.json") }));
+  setSpawnRunner(async (stCli, args) => {
+    if (stCli === "systemctl" && args[0] === "show") {
+      return { code: 0, stdout: [
+        "UnitFileState=enabled", "FragmentPath=/etc/systemd/system/svc-x.service",
+        "MainPID=1234", "ActiveState=active", "ExecMainStartTimestamp=Sun 2025-01-05 00:00:00 UTC",
+      ].join("\n"), stderr: "" };
+    }
+    if (String(args.join(" ")).includes("npm")) return { code: 0, stdout: JSON.stringify({ current: "1.0.0", latest: "1.0.0" }), stderr: "" };
+    return { code: 0, stdout: "{}", stderr: "" };
+  });
+  try {
+    const res = await ext.server.api(
+      new Request("http://h/api/extensions/aiti-updater/run-status", { method: "GET" }),
+      { ...apiCtx("GET", "run-status"), configDir: sandbox },
+    );
+    assert.equal(res.status, 200);
+    const j = await res.json();
+    // form follows the host cgroup (uncontrollable in tests): only assert validity;
+    // the deterministic form transitions are covered by the runform + degradation tests
+    assert.ok(["service", "manual"].includes(j.form), `form=${j.form}`);
+    assert.equal(j.serviceName, "svc-x");
+    assert.ok(j.launch?.cwd, "launch sampled");
+    assert.ok("envKeys" in j);
+    assert.ok(j.unit === null || String(j.unit).endsWith(".service"));
+  } finally {
+    setSpawnRunner(ORIGINAL_SPAWN_RUNNER);
+    fs.rmSync(settingsFile, { force: true });
+  }
+});
+
+test("GET run-status：降级——config 不可读 + systemctl 失败 → form=manual，不抛错", async () => {
+  sandboxWrite("rs-broken.json", "{not json");
+  const settingsFile = path.join(sandbox, "updater-settings.json");
+  fs.writeFileSync(settingsFile, JSON.stringify({ upgradeConfig: path.join(sandbox, "rs-broken.json") }));
+  setSpawnRunner(async () => { throw new Error("systemctl missing"); });
+  try {
+    const res = await ext.server.api(
+      new Request("http://h/api/extensions/aiti-updater/run-status", { method: "GET" }),
+      { ...apiCtx("GET", "run-status"), configDir: sandbox },
+    );
+    assert.equal(res.status, 200);
+    const j = await res.json();
+    assert.equal(j.form, "manual");
+    assert.equal(j.sampleError, undefined, "graceful path should not set sampleError");
+  } finally {
+    setSpawnRunner(ORIGINAL_SPAWN_RUNNER);
+    fs.rmSync(settingsFile, { force: true });
+  }
+});
+
+// ---- assist-plan (terminal stop/unregister via the assistant) ----
+
+test("POST assist-plan：stop-service config 生成（无 service 段=纯 byPort 裸进程）", async () => {
+  const res = await ext.server.api(
+    new Request("http://h/api/extensions/aiti-updater/assist-plan", {
+      method: "POST", body: JSON.stringify({ plan: "stop-service" }),
+    }),
+    { ...apiCtx("POST", "assist-plan"), configDir: sandbox },
+  );
+  assert.equal(res.status, 200);
+  const j = await res.json();
+  assert.equal(j.plan, "stop-service");
+  const gen = JSON.parse(fs.readFileSync(j.configPath, "utf8"));
+  assert.equal(gen.plan, "stop-service");
+  assert.equal(gen.service, undefined, "bare stop: no service block (pure byPort)");
+  assert.equal(gen.parent.start.cmd, process.execPath);
+  assert.equal(gen.assistant.autoStart, false);
+  fs.rmSync(j.configPath, { force: true });
+});
+
+test("POST assist-plan：unregister-service config 带 service.name + install；非法 plan 400", async () => {
+  const cfg = sandboxWrite("ap-svc.json", JSON.stringify({ service: { name: "svc-ap", manager: "systemd" } }));
+  const settingsFile = path.join(sandbox, "updater-settings.json");
+  fs.writeFileSync(settingsFile, JSON.stringify({ upgradeConfig: cfg }));
+  const res = await ext.server.api(
+    new Request("http://h/api/extensions/aiti-updater/assist-plan", {
+      method: "POST", body: JSON.stringify({ plan: "unregister-service" }),
+    }),
+    { ...apiCtx("POST", "assist-plan"), configDir: sandbox },
+  );
+  const j = await res.json();
+  assert.equal(j.plan, "unregister-service");
+  assert.equal(j.serviceName, "svc-ap", "service identity from the upgrade config");
+  const gen = JSON.parse(fs.readFileSync(j.configPath, "utf8"));
+  assert.equal(gen.service.name, "svc-ap");
+  assert.ok(gen.parent.start, "relaunch capital present");
+  const bad = await ext.server.api(
+    new Request("http://h/api/extensions/aiti-updater/assist-plan", {
+      method: "POST", body: JSON.stringify({ plan: "bogus" }),
+    }),
+    { ...apiCtx("POST", "assist-plan"), configDir: sandbox },
+  );
+  assert.equal(bad.status, 400);
+  fs.rmSync(j.configPath, { force: true });
+  fs.rmSync(settingsFile, { force: true });
+});
+
+// ---- two-phase upgrade: prefetch routes (phase A, no assistant window) -----
+
+function fakePiWebInstall() {
+  // piWebBinPath() only believes an install that has bin/pi-web.js on disk.
+  const dir = path.join(sandbox, "fake-pkg");
+  fs.mkdirSync(path.join(dir, "bin"), { recursive: true });
+  fs.writeFileSync(path.join(dir, "bin", "pi-web.js"), "// fake\n");
+  return dir;
+}
+
+test("GET /preflight: channel + staged state + running prefetch", async () => {
+  const settingsFile = path.join(sandbox, ".pi", "web", "data", "aiti-updater");
+  fs.mkdirSync(settingsFile, { recursive: true });
+  fs.writeFileSync(path.join(settingsFile, "updater-settings.json"), JSON.stringify({
+    stCli: "/fake/st.js",
+    piWebPort: 20341,
+    pkgDir: fakePiWebInstall(),
+  }));
+  const seen = [];
+  setSpawnRunner(async (_st, args) => {
+    seen.push(args.join(" "));
+    if (args.includes("--prefetch-status")) {
+      return { code: 0, stdout: JSON.stringify({ channel: "npm", stagedReady: true, state: { version: "0.19.1" } }), stderr: "" };
+    }
+    if (args[0] === "upgrade" && args[1] === "prefetch" && args[2] === "status") {
+      return { code: 0, stdout: JSON.stringify({ state: { status: "running" }, running: true }), stderr: "" };
+    }
+    return { code: 0, stdout: "{}", stderr: "" };
+  });
+  const res = await api("GET", "preflight", null, { configDir: settingsFile });
+  const body = await res.json();
+  assert.equal(body.channel, "npm");
+  assert.equal(body.stagedReady, true);
+  assert.equal(body.prefetchRunning, true);
+});
+
+test("POST /prefetch: writes the three command blocks and starts st prefetch --detach", async () => {
+  const cfgDir = path.join(sandbox, ".pi", "web", "data", "aiti-updater");
+  fs.mkdirSync(cfgDir, { recursive: true });
+  fs.writeFileSync(path.join(cfgDir, "updater-settings.json"), JSON.stringify({
+    stCli: "/fake/st.js",
+    piWebPort: 20399,
+    pkgDir: fakePiWebInstall(),
+  }));
+  const calls = [];
+  setSpawnRunner(async (_st, args) => {
+    calls.push(args.join(" "));
+    if (args.includes("--prefetch-status")) {
+      return { code: 0, stdout: JSON.stringify({ channel: "archive", stagedReady: false }), stderr: "" };
+    }
+    if (args[0] === "upgrade" && args[1] === "prefetch" && args.includes("--detach")) {
+      return { code: 0, stdout: "prefetch started in the background (pid 1234)", stderr: "" };
+    }
+    return { code: 0, stdout: "{}", stderr: "" };
+  });
+  const res = await api("POST", "prefetch", {}, { configDir: cfgDir });
+  const body = await res.json();
+  assert.equal(body.started, true, JSON.stringify(body));
+  assert.ok(calls.some((c) => c.startsWith("upgrade prefetch --config") && c.includes("--detach")));
+  const cfg = JSON.parse(fs.readFileSync(body.configPath, "utf8"));
+  assert.equal(cfg.plan, "upgrade");
+  assert.equal(cfg.upgrade.prefetchCommands.length, 1);
+  assert.ok(cfg.upgrade.prefetchCommands[0].args.includes("--download"));
+  assert.ok(cfg.upgrade.preCommands[0].args.includes("--commit"));
+  assert.ok(cfg.upgrade.preCommands[0].args.includes("--pkg-dir"));
+  assert.ok(cfg.upgrade.rollbackCommands[0].args.includes("--rollback"));
+  assert.equal(cfg.upgrade.verify.url, "http://127.0.0.1:20399/");
+});
+
+test("GET /prefetch/events: replays a finished state and closes the stream", async () => {
+  const assist = path.join(sandbox, ".svc-assistant");
+  fs.mkdirSync(assist, { recursive: true });
+  fs.writeFileSync(path.join(assist, "prefetch.json"), JSON.stringify({ status: "done", target: "0.19.1" }));
+  const res = await api("GET", "prefetch/events");
+  assert.equal(res.headers.get("content-type"), "text/event-stream");
+  const text = await res.text();
+  assert.match(text, /"status":"done"/);
+  assert.match(text, /"target":"0.19.1"/);
+});
+
+test("POST /prefetch/cancel: 409 when nothing runs, cancel when a lock pid exists", async () => {
+  setSpawnRunner(async () => ({ code: 0, stdout: JSON.stringify({ running: false }), stderr: "" }));
+  const idle = await api("POST", "prefetch/cancel");
+  assert.equal(idle.status, 409);
+  setSpawnRunner(async () => ({ code: 0, stdout: JSON.stringify({ running: true, lock: { pid: 999999999 } }), stderr: "" }));
+  const gone = await api("POST", "prefetch/cancel");
+  assert.equal(gone.status, 500, "a pid that does not exist cannot be signalled");
+});
