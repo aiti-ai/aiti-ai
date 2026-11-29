@@ -172,12 +172,10 @@ export function createPiCommandView(kit) {
       try { termRef.current?.scrollToBottom(); } catch {}
     };
     // session chip: click opens the agent's pi session in the host; ⓘ falls back to the metadata card
-    const sessTag = (size) => meta?.sessionId ? h("button", {
-      type: "button",
-      onClick: () => { if (!onOpenSession?.(meta.sessionId) && !kit.openPiSession(meta.sessionId)) onSessionInfo?.(meta.sessionId, meta.cwd); },
-      title: t("cmd.sess.openHint") + "\n" + String(meta.sessionId),
-      style: { ...btnStyle, padding: "0 6px", height: 18, fontSize: 12, fontFamily: "var(--font-mono)", color: "var(--accent)", borderColor: "color-mix(in srgb, var(--accent) 45%, transparent)", background: "transparent", borderRadius: 5, gap: 3, flexShrink: 0 },
-    }, "🤖 " + String(meta.sessionId).slice(0, 8)) : h("span", { style: { ...btnStyle, padding: "0 6px", height: 18, fontSize: 12, opacity: 0.6 } }, size === "small" ? "🤖" : "🤖 —");
+    const sessTag = (size) => meta?.sessionId ? kit.sessionTag(meta.sessionId, () => {
+      const ok = onOpenSession ? onOpenSession(meta.sessionId) : kit.openPiSession(meta.sessionId);
+      if (!ok) onSessionInfo?.(meta.sessionId, meta.cwd);
+    }) : h("span", { style: { ...btnStyle, padding: "0 6px", height: 18, fontSize: 12, opacity: 0.6 } }, size === "small" ? "🤖" : "🤖 —");
     return h("div", { style: fs ? { position: "fixed", inset: 0, zIndex: 500, background: "var(--bg-panel)", padding: "10px 12px", display: "flex", flexDirection: "column", gap: 4, boxSizing: "border-box" } : { display: "flex", flexDirection: "column", gap: 4, flex: 1, minHeight: 0 } },
       h("div", { style: { ...smallStyle, display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap" } },
         status === "exit" ? h("span", { style: { display: "inline-flex", alignItems: "center", flexShrink: 0, padding: "1px 8px", borderRadius: 6, fontWeight: 700, fontSize: 11, lineHeight: "16px", color: exitInfo?.swept ? "var(--text)" : exitInfo?.isError ? "#fff" : "var(--ok, #4ade80)", background: exitInfo?.swept ? "var(--bg-hover)" : exitInfo?.isError ? "var(--danger, #ef4444)" : "color-mix(in srgb, var(--ok, #4ade80) 18%, transparent)" } },
