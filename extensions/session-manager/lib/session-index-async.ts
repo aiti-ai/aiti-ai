@@ -207,7 +207,7 @@ export function createIndexFacade(dbPath: string, opts: { workerPath?: string; r
     lastMessageText: (sessionId) => local().lastMessageText(sessionId),
     lastMessageTextBatch: (sessionIds) => local().lastMessageTextBatch(sessionIds),
     getSession: (id) => local().getSession(id) as IndexedSessionRow | undefined,
-    getSessionByExtId: (extId) => local().getSessionByExtId(extId),
+    getSessionsByExtId: (extId) => local().getSessionsByExtId(extId),
     getSessionBatch: (sessionIds) => local().getSessionBatch(sessionIds),
     archivedRows: () => local().archivedRows(),
     restoreToLive: (id, path) => local().restoreToLive(id, path),
