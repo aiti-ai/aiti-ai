@@ -5,7 +5,7 @@ import { useEffect, useState, t } from "./host-shim";
 import { closePanel, openFloat, useGate } from "../../../_shared/ext-float-dock-lite";
 import { getComments, getWorkItem, markUsage, type Scope, type WorkItem } from "./api";
 import { aliasOf, loadConfig, platformLabelOf } from "./store";
-import { apiUrl, currentCwd, extSvc, sendChat, setComposer, stageNewSession } from "./host-shim";
+import { apiUrl, currentCwd, extSvc, setComposer, stageNewSession } from "./host-shim";
 import { submitPick, usePickMode } from "./workitem-picker";
 import { formatBranchName, formatWorkItemText } from "../../server/format.ts";
 import { Btn, clip, ErrBox, FloatShell, friendlyError, fmtTime, Ic, ICONS, S, Spinner, StateBadge, Tag, toast, useLocaleTick } from "./ui";
@@ -147,84 +147,83 @@ export function DetailBody(p: { target: DetailTarget; onBack?: () => void }) {
     }
   }
 
-  async function sendCurrent(): Promise<void> {
-    if (!item) return;
-    const tpl = await templates();
-    const text = formatWorkItemText(item, platformLabelOf(provider), tpl.ai, aliasOf(provider));
-    if (sendChat(text, "followUp")) {
-      const u = await markUsage(provider, item.id, "ai").catch(() => null);
-      if (u?.usage) setUsage(u.usage);
-      toast(t("ch.detail.sentCurrent"));
-      return;
-    }
-    if (setComposer(text)) {
-      toast(t("ch.detail.composerFilled"));
-      return;
-    }
-    await clip(text);
+  /** Fill the composer (never sends). `delayMs` waits out a host remount — the
+   * new-session flow remounts the composer on setCwd, so the write lands one tick later.
+   * `fallback` is what the clipboard receives when no composer service is present. */
+  function fillComposer(text: string, delayMs = 0, fallback = text): void {
+    const put = (): void => { if (!setComposer(text)) void clip(fallback); };
+    if (delayMs > 0) setTimeout(put, delayMs);
+    else put();
   }
 
-  /** Stage the content into the fresh new-session composer (no session is created): the
-   * host remounts the composer on setCwd, so the write lands one tick later. */
-  function fillStagedComposer(text: string): void {
-    setTimeout(() => { if (!setComposer(text)) void clip(text); }, 120);
-  }
-
-  async function sendNew(): Promise<void> {
-    if (!item) return;
+  /** Keep the composer lean: long bodies and image/attachment payloads are persisted
+   * into the workspace and referenced via @path. Returns the reference, `inline` when
+   * the text fits, or `failed` (the caller falls back to the inline text). */
+  async function persistNote(
+    it: WorkItem,
+    text: string,
+  ): Promise<{ status: "note"; ref: string } | { status: "inline" } | { status: "failed" }> {
     const cwd = currentCwd();
-    if (!cwd) { toast(t("ch.detail.needWorkspace")); return; }
-    const tpl = await templates();
-    let text = formatWorkItemText(item, platformLabelOf(provider), tpl.ai, aliasOf(provider));
-    /* Trailing platform URL — the same link the Open button opens. */
-    const url = item?.webUrl || stub.webUrl;
-    if (url) text += `\n\n${url}`;
-
-    if (!stageNewSession(cwd)) {
-      /* Old host without pi-web.newSession: still never auto-creates a session —
-       * fill whatever composer is present and let the user pick the target. */
-      setComposer(text);
-      toast(t("ch.detail.newPrepared"));
-      return;
-    }
-
-    /* File mode when the body is long or carries images/attachments: persist into
-     * the workspace (attachments downloaded alongside) and reference it via @path. */
-    const imgRefs = (item.images || [])
+    if (!cwd) return { status: "inline" };
+    const imgRefs = (it.images || [])
       .map((src) => ({ src, fileId: fileIdentifierOf(src) }))
       .filter((r): r is { src: string; fileId: string } => !!r.fileId);
-    const attFiles = (item.attachments || []).map((a) => ({ fileId: a.id, name: a.name, kind: "attachment" }));
+    const attFiles = (it.attachments || []).map((a) => ({ fileId: a.id, name: a.name, kind: "attachment" }));
     const files = [
       ...imgRefs.map((r, i) => ({ fileId: r.fileId, src: r.src, name: `image-${i + 1}.png`, kind: "image" })),
       ...attFiles,
     ];
     const heavy = files.length > 0 || text.length > 1500;
-    try {
-      if (heavy) {
-        setBusy("note");
-        const r = await fetch(apiUrl("/api/extensions/aiti-codehub/note"), {
-          method: "POST",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify({
-            provider,
-            cwd,
-            id: item.key || item.id,
-            title: item.title || `${item.type} ${item.key}`,
-            text,
-            files,
-          }),
-        });
-        const d = await r.json().catch(() => null);
-        if (!r.ok || !d?.ok) {
-          toast(d?.error || t("ch.detail.noteFail", { err: String(d?.error || r.status) }));
-          fillStagedComposer(text);
-          return;
-        }
-        fillStagedComposer(`@${String(d.relPath)}`);
-        toast(t("ch.detail.noteSaved", { path: String(d.relPath) }));
-      } else {
-        fillStagedComposer(text);
+    if (!heavy) return { status: "inline" };
+    const r = await fetch(apiUrl("/api/extensions/aiti-codehub/note"), {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        provider,
+        cwd,
+        id: it.key || it.id,
+        title: it.title || `${it.type} ${it.key}`,
+        text,
+        files,
+      }),
+    });
+    const d = await r.json().catch(() => null);
+    if (!r.ok || !d?.ok) {
+      toast(d?.error || t("ch.detail.noteFail", { err: String(d?.error || r.status) }));
+      return { status: "failed" };
+    }
+    toast(t("ch.detail.noteSaved", { path: String(d.relPath) }));
+    return { status: "note", ref: `@${String(d.relPath)}` };
+  }
+
+  /** Stage the work item into a composer without sending. Current session and new
+   * session share one path: same note persistence, same inline fallback, same usage mark. */
+  async function stageItem(kind: "current" | "new"): Promise<void> {
+    if (!item) return;
+    const cwd = currentCwd();
+    const tpl = await templates();
+    let text = formatWorkItemText(item, platformLabelOf(provider), tpl.ai, aliasOf(provider));
+    if (kind === "new") {
+      /* Trailing platform URL — the same link the Open button opens. */
+      const url = item.webUrl || stub.webUrl;
+      if (url) text += `\n\n${url}`;
+    }
+    if (kind === "new") {
+      if (!cwd) { toast(t("ch.detail.needWorkspace")); return; }
+      if (!stageNewSession(cwd)) {
+        /* Old host without pi-web.newSession: still never auto-creates a session —
+         * fill whatever composer is present and let the user pick the target. */
+        fillComposer(text);
         toast(t("ch.detail.newPrepared"));
+        return;
+      }
+    }
+    setBusy("note");
+    try {
+      const prepared = await persistNote(item, text);
+      fillComposer(prepared.status === "note" ? prepared.ref : text, kind === "new" ? 120 : 0, text);
+      if (prepared.status !== "note") {
+        toast(t(kind === "new" ? "ch.detail.newPrepared" : "ch.detail.composerFilled"));
       }
       const u = await markUsage(provider, item.id, "ai").catch(() => null);
       if (u?.usage) setUsage(u.usage);
@@ -250,8 +249,8 @@ export function DetailBody(p: { target: DetailTarget; onBack?: () => void }) {
         <Btn small onClick={() => void writeCommit()}><Ic paths={ICONS.commit} /> {t("ch.detail.writeCommit")}</Btn>
         <Btn small onClick={() => void createBranch()} disabled={busy === "branch"}><Ic paths={ICONS.branch} /> {busy === "branch" ? t("ch.detail.branchCreating") : t("ch.detail.branchCreate")}</Btn>
         <span style={{ width: 1, height: 18, background: "var(--border, #3a3a3a)", margin: "0 2px" }} />
-        <Btn small onClick={() => void sendCurrent()} disabled={busy === "note"}><Ic paths={ICONS.send} /> {t("ch.detail.sendCurrent")}</Btn>
-        <Btn small onClick={() => void sendNew()} disabled={busy === "note"}><Ic paths={ICONS.robot} /> {busy === "note" ? t("ch.detail.preparing") : t("ch.detail.sendNew")}</Btn>
+        <Btn small onClick={() => void stageItem("current")} disabled={busy === "note"}><Ic paths={ICONS.send} /> {busy === "note" ? t("ch.detail.preparing") : t("ch.detail.sendCurrent")}</Btn>
+        <Btn small onClick={() => void stageItem("new")} disabled={busy === "note"}><Ic paths={ICONS.robot} /> {busy === "note" ? t("ch.detail.preparing") : t("ch.detail.sendNew")}</Btn>
         <span style={{ flex: 1 }} />
         {usage?.sentToAIAt ? <Tag title={t("ch.wi.tagSentAI")}>{t("ch.detail.tagSentAI")}</Tag> : null}
         {usage?.pastedAt ? <Tag title={t("ch.wi.tagPasted")}>{t("ch.detail.tagWritten")}</Tag> : null}
