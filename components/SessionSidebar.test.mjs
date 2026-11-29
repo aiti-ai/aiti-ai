@@ -226,7 +226,7 @@ test("the files tab's head holds the picker and its six buttons, always the same
   assert.deepEqual(labels, [
     "Open workspace terminal",
     "Open in file manager",
-    "Upload files to project root",
+    "Upload to project root",
     "Refresh file list",
     "Show ignored files pressed=false",
     "0 changed files (disabled) pressed=false",

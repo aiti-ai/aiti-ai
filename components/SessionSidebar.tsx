@@ -267,7 +267,7 @@ interface Props {
   explorerRefreshKey?: number;
   onExplorerRefresh?: () => void;
   onAtMention?: (relativePath: string, isDir: boolean) => void;
-  onAtMentions?: (relativePaths: string[]) => void;
+  onAtMentions?: (entries: Array<{ path: string; isDir: boolean }>) => void;
   /** Full selected session object — used to render a client-side draft row when
    *  its id isn't on disk yet (aiti fork). pi only persists the .jsonl on the first assistant
    *  reply (SessionManager._persist returns early without an assistant message),
@@ -2871,7 +2871,7 @@ export function SessionSidebar({ selectedSessionId, selectedSession, onSelectSes
                 <FolderIcon size={14} />
               </ToolbarIconButton>
               <ToolbarIconButton
-                onClick={() => fileExplorerRef.current?.openUploadPicker()}
+                onClick={() => fileExplorerRef.current?.openUploadPicker("files")}
                 disabled={explorerUploadBusy}
                 title={t("sidebar.uploadFilesTitle")}
               >

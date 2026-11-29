@@ -20,7 +20,8 @@ import { formatTurnDuration, getTurnDurationMs } from "@/lib/turn-duration";
 import { summarizeCacheMisses, type CacheMissSummary } from "@/lib/transcript-notices";
 import { cacheMissSummaryText } from "./TranscriptNotices.tsx";
 import { buildQuotedSelection } from "@/lib/quoted-selection";
-import { dropMentionText, splitDroppedItems, uploadFiles, type DroppedItem } from "@/lib/file-upload-client";
+import { collectDroppedItems, dropMentionText, fileUploadItems, MAX_UPLOAD_TOTAL_BYTES, splitDroppedItems, summarizeNames, uploadFiles, uploadTotalBytes, type DroppedItem } from "@/lib/file-upload-client";
+import { formatImageBytes } from "@/lib/model-image-limits";
 import { buildFileAtMentionsText } from "@/lib/file-fuzzy";
 import type { FileLinkTarget } from "@/lib/file-links";
 import type { SessionReferenceTarget } from "@/lib/session-reference-target";
@@ -1409,32 +1410,45 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
   }, [displayModelKey, onDisplayModelChange]);
   useEffect(() => () => { onDisplayModelChange?.(null); }, [onDisplayModelChange]);
 
-  // Images attach to the prompt. Other files go through the file explorer's
-  // upload into the working directory, never replacing a file already there,
-  // and come back as @mentions. The composer's attach button takes the same
-  // path, for phones that cannot drop files.
-  const uploadDroppedFiles = useCallback(async (files: File[]) => {
+  // Images attach to the prompt. Other files and folders go through the file
+  // explorer's upload into the working directory, never replacing a file
+  // already there, and come back as @mentions (a folder as `@folder/`). The
+  // composer's attach button takes the same path, for phones that cannot drop files.
+  const uploadDroppedItems = useCallback(async (dropped: DroppedItem[]) => {
     const cwd = session?.cwd ?? newSessionCwd;
     if (!cwd) {
       addNotice({ type: "warning", message: t("chat.dropNeedsCwd") });
       return;
     }
+    const names = (list: string[]) => summarizeNames(list, (count) => t("files.moreNames", { count }));
     try {
-      const { status, data } = await uploadFiles(cwd, files, "skip");
+      const { items, empty, failed } = await collectDroppedItems(dropped);
+      if (failed.length > 0) {
+        addNotice({ type: "error", message: t("chat.dropFailed", { message: names(failed.map((item) => `${item.name}: ${item.error}`)) }) });
+      }
+      if (empty.length > 0) addNotice({ type: "warning", message: t("files.folderEmpty", { names: empty.join(", ") }) });
+      if (items.length === 0) return;
+      const total = uploadTotalBytes(items);
+      if (total > MAX_UPLOAD_TOTAL_BYTES) {
+        addNotice({ type: "error", message: t("files.uploadTooLarge", { size: formatImageBytes(total), limit: formatImageBytes(MAX_UPLOAD_TOTAL_BYTES) }) });
+        return;
+      }
+      const { status, data } = await uploadFiles(cwd, items, "skip");
       if (status !== 200 && status !== 207) throw new Error(data.error ?? `HTTP ${status}`);
       const uploaded = data.uploaded ?? [];
       const skipped = data.skipped ?? [];
-      const mentions = dropMentionText(files, [...uploaded, ...skipped]);
+      const mentions = dropMentionText(items, [...uploaded, ...skipped]);
       if (mentions) chatInputRef?.current?.insertText(mentions);
       if (uploaded.length > 0) {
         addNotice({ type: "success", message: t("chat.dropUploaded", { count: uploaded.length }) });
         onFilesUploaded?.();
       }
       if (skipped.length > 0) {
-        addNotice({ type: "warning", message: t("chat.dropAlreadyExists", { names: skipped.join(", ") }) });
+        addNotice({ type: "warning", message: t("chat.dropAlreadyExists", { names: names(skipped) }) });
       }
-      for (const failure of data.errors ?? []) {
-        addNotice({ type: "error", message: t("chat.dropFailed", { message: `${failure.name}: ${failure.error}` }) });
+      const errors = data.errors ?? [];
+      if (errors.length > 0) {
+        addNotice({ type: "error", message: t("chat.dropFailed", { message: names(errors.map((failure) => `${failure.name}: ${failure.error}`)) }) });
       }
     } catch (uploadError) {
       addNotice({ type: "error", message: t("chat.dropFailed", { message: errorMessage(uploadError) }) });
@@ -1442,13 +1456,10 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
   }, [addNotice, chatInputRef, newSessionCwd, onFilesUploaded, session?.cwd, t]);
 
   const onDrop = useCallback((items: DroppedItem[]) => {
-    const { images, files, folders } = splitDroppedItems(items);
+    const { images, uploads } = splitDroppedItems(items);
     if (images.length > 0) chatInputRef?.current?.addImages(images);
-    if (folders.length > 0) {
-      addNotice({ type: "warning", message: t("chat.dropFoldersUnsupported", { names: folders.join(", ") }) });
-    }
-    if (files.length > 0) void uploadDroppedFiles(files);
-  }, [addNotice, chatInputRef, t, uploadDroppedFiles]);
+    if (uploads.length > 0) void uploadDroppedItems(uploads);
+  }, [chatInputRef, uploadDroppedItems]);
 
   // 📎 document attachments mean "show this to the session", not "add to my
   // project": they land in <cwd>/.pi-attachments (auto-created on the server,
@@ -1463,7 +1474,7 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
     }
     try {
       const attachmentsDir = `${cwd.replace(/\/+$/, "")}/.pi-attachments`;
-      const { status, data } = await uploadFiles(attachmentsDir, files, "skip", undefined, true);
+      const { status, data } = await uploadFiles(attachmentsDir, fileUploadItems(files), "skip", undefined, true);
       if (status !== 200 && status !== 207) throw new Error(data.error ?? `HTTP ${status}`);
       const uploaded = data.uploaded ?? [];
       const skipped = data.skipped ?? [];
@@ -1484,7 +1495,8 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
   }, [addNotice, chatInputRef, newSessionCwd, session?.cwd, t]);
 
   const onAttachFiles = useCallback((files: File[]) => {
-    const { images, files: docs } = splitDroppedItems(files.map((file) => ({ kind: "file", file })));
+    const images = files.filter((file) => file.type.startsWith("image/"));
+    const docs = files.filter((file) => !file.type.startsWith("image/"));
     if (images.length > 0) chatInputRef?.current?.addImages(images);
     if (docs.length > 0) void uploadAttachedFiles(docs);
   }, [chatInputRef, uploadAttachedFiles]);
