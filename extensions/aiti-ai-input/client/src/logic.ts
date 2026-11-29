@@ -30,6 +30,7 @@
 // ---------- 模块级状态（跨组件共享；listener 模式） ----------
 import { extSvc, getCtx, t } from "./host-shim";
 import { uiAlert, uiConfirm } from "@aiti-ai/ext-shared/ui-dialogs";
+import { sessionReferenceToken } from "../../server/session-reference.mjs";
 
 let voicePending = false;
 // 语音段边界 {prefix, suffix}：语音输入作用前输入框中已存在的内容（语音插入位置之前/之后）
@@ -244,7 +245,7 @@ function acHideBar() { if (!ACbar) return; ACbar.innerHTML = ""; ACbar.style.dis
 // 渲染、点按全部按统一规则处理，不因来源分叉。
 const BARP = { items: [], markMap: {}, marks: [] }; // marks: [{mark,name,text,type,id}] 已插入待选区（供 chips 展示与发送展开）
 // 建议/候选标签（i18n：suggest.* 词条，t() 渲染时现查 locale 表——切语言后下次渲染即新）
-const BARP_LABEL_KEYS = { ai: "suggest.tagAi", voice: "suggest.tagVoice", prompt: "suggest.tagPrompt", cmd: "suggest.tagCmd", "suggest-empty": "suggest.tagEmpty", local: "suggest.tagLocal", history: "suggest.tagHistory", app: "suggest.tagApp", newline: "suggest.tagNewline" };
+const BARP_LABEL_KEYS = { ai: "suggest.tagAi", voice: "suggest.tagVoice", prompt: "suggest.tagPrompt", cmd: "suggest.tagCmd", "suggest-empty": "suggest.tagEmpty", local: "suggest.tagLocal", history: "suggest.tagHistory", app: "suggest.tagApp", newline: "suggest.tagNewline", session: "suggest.sessionRef" };
 function barLabel(type) { const k = BARP_LABEL_KEYS[type] || ""; const v = k ? t(k) : ""; return v && v !== k ? v : (type === "suggest-empty" ? "AI" : String(type)); }
 // 收藏/命令 的点按分派由 register 内注入（其依赖 SUG 闭包状态，不能在模块级直调）；
 // 注入实现：短→填入 · 长→[short] 占位。
@@ -302,6 +303,7 @@ function barPick(it) {
   else if (it.type === "voice") { voiceFixApply(it.item); }
   else if (it.type === "suggest-empty" && pickEmptyUser) pickEmptyUser();
   else if (it.type === "app" && runAppUser) runAppUser(it.item); // 小屏胶囊：点击 = 直接执行（不填入；条件清空见 sugRunApp）
+  else if (it.type === "session" && it.item) sugApply(it.item); // compact capsule: session reference → insert [title](#session:uuid)
   else if (pickPromptUser) pickPromptUser(it); // prompt/cmd：由 register 注入的实现分派（短→填入 · 长→占位）
 }
 function barRender() {
@@ -657,6 +659,8 @@ function syncAcFeatures() {
     suggestRun: map["ai-input.suggestRun"] === true,
     // 应用命令提示（app-center 应用清单；默认开——与 suggest 相互独立的开关）
     commandHints: map["ai-input.commandHints"] !== false,
+    // `#` session reference (on by default; when off, # only runs normal suggestions)
+    sessionReference: map["suggest.sessionReference"] !== false,
     ctx: map["autocomplete.ctx.large"] === true ? "large" : map["autocomplete.ctx.small"] === true ? "small" : "medium",
     // 顶级总闸：语音输入法（🎤 贴在输入框上的按钮）——**默认关**（未完全测好，显式开启才挂按钮）
     voiceEnabled: map["voice.enabled"] === true,
@@ -1134,6 +1138,8 @@ export function resetAppSvcAttempt() { appSvcAttempted = false; }
 
 export function initSuggest(apiUrl: (p: string) => string) {
   const SUG_DEBOUNCE = 350; // 开页方案 §6：150→350ms（与 L0 同思路，输入停顿才发建议请求）
+  // Same cap as the host composer (lib/session-reference-target.ts MAX_SESSION_REFERENCES).
+  const MAX_SESSION_REFERENCES = 8;
   const SUG = {
     ta: null, items: [], idx: 0, q: "", anchorStart: 0, anchorCaret: 0,
     popup: null, moved: false, timer: null, aborter: null, apiUrl,
@@ -1149,9 +1155,44 @@ export function initSuggest(apiUrl: (p: string) => string) {
   };
   const sugWordAt = (value, caret) => {
     const head = value.slice(0, caret);
+    // `#` session reference: a `#` at line start or after whitespace opens the session picker.
+    // A space right after the hashes is a Markdown heading (`# `, `## `), not a search, and a
+    // token never spans a line break. The rule mirrors the host's session-fuzzy helper.
+    const hash = /(?:^|\s)#([^\n]*)$/.exec(head);
+    if (hash) {
+      const query = hash[1];
+      if (!/^#*\s/.test(query)) {
+        return { kind: "session", word: query, start: head.length - (query.length + 1) };
+      }
+    }
     const m = /([\u4e00-\u9fa5A-Za-z0-9_\-]{1,24})$/.exec(head);
     return m ? { word: m[1], start: caret - m[1].length } : null;
   };
+  // `#` session picker data: the extension's own endpoint (ctx.core.listSessions on the server).
+  async function sugFetchSessions(q) {
+    try {
+      const cwd = (AC.extra && AC.extra.cwd) || "";
+      const res = await fetch(SUG.apiUrl("/api/extensions/aiti-ai-input/sessions"), {
+        method: "POST",
+        headers: { "content-type": "application/json", accept: "application/json" },
+        body: JSON.stringify({ q: q || "", cwd }),
+      });
+      if (!res.ok) return [];
+      const data = await res.json().catch(() => null);
+      const rows = data && Array.isArray(data.sessions) ? data.sessions : [];
+      return rows
+        .map((s) => ({
+          kind: "session",
+          id: String((s && s.id) || ""),
+          name: String((s && s.title) || (s && s.id) || ""),
+          text: "",
+          cwd: String((s && s.cwd) || ""),
+          messageCount: Number((s && s.messageCount) || 0),
+          modified: String((s && s.modified) || ""),
+        }))
+        .filter((s) => s.id);
+    } catch (e) { return []; }
+  }
   async function sugFetch(q) {
     // 开页方案 §6：同词 10s 内复用缓存 + 在途合流（删除重打同词不再打服务端）
     const cached = reqCacheGet("sug", q);
@@ -1211,6 +1252,7 @@ export function initSuggest(apiUrl: (p: string) => string) {
       return;
     }
     const list = SUG.items.map((x, i) => {
+      if (x.kind === "session") return { type: "session", short: x.name, full: "", hot: i === SUG.idx, item: x }; // small-screen pill: click inserts the token
       if (x.kind === "app") return { type: "app", short: x.name, full: "", hot: i === SUG.idx, item: x.item }; // small-screen pill: click = run (dispatched by barPick)
       const t = x.kind === "cmd" ? (x.cmd || "") : (x.text || "");
       return { type: x.kind === "cmd" ? "cmd" : "prompt", short: x.name, full: t, hot: i === SUG.idx, item: x };
@@ -1350,6 +1392,37 @@ export function initSuggest(apiUrl: (p: string) => string) {
     row.addEventListener("touchend", (e) => { e.preventDefault(); e.stopPropagation(); }, { passive: false });
     return row;
   }
+  // `#` session candidate row (desktop popup): badge + title + project · message count.
+  function sugSessionRow(it, i) {
+    const row = document.createElement("div");
+    row.style.cssText = "padding:7px 12px;borderRadius:8px;cursor:pointer;min-width:0;font-size:13px;line-height:1.5;touch-action:manipulation;transition:background .12s;display:flex;gap:8px;align-items:center;";
+    if (i === SUG.idx) row.style.background = "color-mix(in srgb, var(--accent, #2563eb) 18%, transparent)";
+    row.addEventListener("mouseenter", () => { if (i !== SUG.idx) row.style.background = "color-mix(in srgb, var(--accent, #2563eb) 10%, transparent)"; });
+    row.addEventListener("mouseleave", () => { if (i !== SUG.idx) row.style.background = ""; });
+    const badge = document.createElement("span");
+    badge.textContent = barLabel("session");
+    badge.style.cssText = "flex-shrink:0;font-size:11px;color:var(--text-dim,#9ca3af);border:1px solid var(--border,#e0e0e0);border-radius:999px;padding:1px 7px;white-space:nowrap;";
+    row.appendChild(badge);
+    const main = document.createElement("span");
+    main.textContent = it.name || it.id.slice(0, 8);
+    main.title = it.name || it.id;
+    main.style.cssText = "font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0;";
+    row.appendChild(main);
+    const project = String(it.cwd || "").split(/[\\/]/).filter(Boolean).pop() || "";
+    const count = t("suggest.sessionRefMsgs").replace("{n}", String(it.messageCount || 0));
+    const sub = [project, count].filter(Boolean).join(" · ");
+    if (sub) {
+      const subEl = document.createElement("span");
+      subEl.textContent = sub;
+      subEl.style.cssText = "flex-shrink:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px;color:var(--text-dim,#9ca3af);margin-left:auto;";
+      row.appendChild(subEl);
+    }
+    // Same pointerdown contract as the other suggest rows: no synthetic click passing through.
+    const swallow = (e) => { e.preventDefault(); e.stopPropagation(); };
+    row.addEventListener("pointerdown", (e) => { swallow(e); sugApply(it); });
+    row.addEventListener("touchend", (e) => { e.preventDefault(); e.stopPropagation(); }, { passive: false });
+    return row;
+  }
   function sugBuildPopup() {
     const ta = SUG.ta; if (!ta) return;
     if (!SUG.items.length) {
@@ -1370,6 +1443,8 @@ export function initSuggest(apiUrl: (p: string) => string) {
     let hotRow: HTMLElement | null = null;   // highlighted row (scrolled into view after positioning)
     document.body.appendChild(pop);
       SUG.items.forEach((it, i) => {
+        // `#` session reference row: badge + title + project · message count; click inserts the token.
+        if (it.kind === "session") { const r = sugSessionRow(it, i); if (i === SUG.idx) hotRow = r; pop.appendChild(r); return; }
         // 应用命令候选：独立行渲染（徽标+图标+执行），不走填入路径
         if (it.kind === "app") { const r = sugAppRow(it, i); if (i === SUG.idx) hotRow = r; pop.appendChild(r); return; }
         // 候选已在上层（sugTrigger）过滤「业已完成输入」；此处直接渲染
@@ -1461,12 +1536,23 @@ export function initSuggest(apiUrl: (p: string) => string) {
     sugBuildPopup();
     // 高亮跟随（重建后重设 idx 项背景——简化：重建即高亮 idx）
   }
-  async function sugTrigger(q, ta, anchorStart, caret) {
+  async function sugTrigger(q, ta, anchorStart, caret, kind) {
     SUG.q = q; SUG.ta = ta; SUG.anchorStart = anchorStart; SUG.anchorCaret = caret;
     // idx=-1: never preselect a candidate (the choice always belongs to the user) — moved is set
     // only by explicit ↑↓/Tab selection; Enter honors moved only, so a plain Enter = normal send
     // (popup open too, e.g. a single candidate the user doesn't want to complete with).
     SUG.idx = -1; SUG.moved = false;
+    if (kind === "session") {
+      // `#` session reference: the picker lists sessions only — no prompt/command/app candidates.
+      const hits = await sugFetchSessions(q);
+      if (SUG.q !== q || SUG.ta !== ta) return; // a newer trigger superseded this one
+      SUG.items = hits;
+      if (!SUG.items.length) { sugClose(); return; }
+      sugActive = true;
+      acClearGhost();
+      sugRender();
+      return;
+    }
     const wantHttp = AC.feats.suggest;
     const wantApps = AC.feats.commandHints;
     // 并行聚合：收藏/命令（HTTP /suggest，suggest 开）+ 应用命令（前端进程内，commandHints 开）。
@@ -1529,7 +1615,33 @@ export function initSuggest(apiUrl: (p: string) => string) {
     } catch (e) { el.value = value; }
     requestAnimationFrame(() => { try { el.setSelectionRange(caret, caret); } catch (e) {} });
   }
+  // `#` session reference: replace the `#query` with the token the host expands at send time.
+  function sugApplySession(it) {
+    const ta = SUG.ta || sugActiveTa();
+    if (!ta || !it || !it.id) return;
+    const value = ta.value || "";
+    // The host expands each token into a quoted transcript (lib/session-reference.ts):
+    // the same session twice would quote it twice, and a message takes at most
+    // MAX_SESSION_REFERENCES (8) references — the host composer enforces both.
+    if (value.includes(`](#session:${it.id})`)) {
+      void uiAlert({ message: t("suggest.sessionRefDuplicate") }).catch(() => {});
+      return;
+    }
+    const used = (value.match(/\]\(#session:/g) || []).length;
+    if (used >= MAX_SESSION_REFERENCES) {
+      void uiAlert({ message: t("suggest.sessionRefLimit") }).catch(() => {});
+      return;
+    }
+    const token = sessionReferenceToken(it.id, it.name);
+    const start = SUG.anchorStart != null ? SUG.anchorStart : (ta.selectionStart ?? 0);
+    const end = SUG.anchorCaret != null ? SUG.anchorCaret : (ta.selectionStart ?? ta.value.length);
+    const next = ta.value.slice(0, start) + token + " " + ta.value.slice(end);
+    acClearGhost();
+    sugClose();
+    sugSetTa(next, start + token.length + 1, ta);
+  }
   function sugApply(it) {
+    if (it.kind === "session") { sugApplySession(it); return; }
     if (it.kind === "app") { sugRunApp(it); return; } // 应用命令候选：直接执行，不填入（键盘 ↑↓+Enter 显式选中路径）
     const ta = SUG.ta; if (!ta) return;
     const insert = it.kind === "cmd" ? (it.cmd || it.name) : (it.text || it.name);
@@ -1660,7 +1772,16 @@ export function initSuggest(apiUrl: (p: string) => string) {
     SUG.timer = setTimeout(() => {
       const caret = ta.selectionStart ?? ta.value.length;
       const w = sugWordAt(ta.value, caret);
-      if (!w || w.word.length < 1) { sugClose(); return; }
+      if (!w) { sugClose(); return; }
+      // `#` session search: no minimum-length gate (an empty query lists the most recent
+      // sessions) and the session picker owns the word until it closes.
+      if (w.kind === "session") {
+        if (AC.feats.sessionReference === false) { sugClose(); return; }
+        acClearGhost();
+        sugTrigger(w.word, ta, w.start, caret, "session");
+        return;
+      }
+      if (w.word.length < 1) { sugClose(); return; }
       // 客户端最小长度门（开页方案 §6，与服务端 SUGGEST_MIN_WEIGHT=3 同口径：CJK/全角 1.5 加权；
       // q 超宽松阈值 10 时服务端本就全放行，客户端同口径放行）——短词服务端必过滤为空，
       // 拦在客户端省一次往返；q.trim 后服务端还会做 per-候选覆盖度过滤，此处只挡「必空」的
@@ -1679,7 +1800,7 @@ export function initSuggest(apiUrl: (p: string) => string) {
     if (!isChatInput(ta)) return;
     if (AC.extra && AC.extra.menuOpen) { sugClose(); return; }  // leave slash/@/history pickers alone while open (no SUG during @file input)
     await acFeatures(false); // make sure features are ready first (avoids a first-input race: intercepting before the suggest flag arrives)
-    if (!AC.feats.suggest && !AC.feats.commandHints) { sugClose(); return; } // popup suppressed only when BOTH favorite-suggest and command-hints are off (independent switches)
+    if (!AC.feats.suggest && !AC.feats.commandHints && !AC.feats.sessionReference) { sugClose(); return; } // suppressed only when suggest, command hints AND the # session picker are all off
     // input during IME composition (isComposing=true): don't schedule, but clear the debounce;
     // compositionend re-schedules (real IME commits emit no input:N)
     if (e.isComposing) { if (SUG.timer) clearTimeout(SUG.timer); return; }

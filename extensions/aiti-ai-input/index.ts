@@ -36,6 +36,7 @@ import {
   asrProviderCfg, asrProviderId, asrProviderReady, asrProviderSpec, asrProviderView, asrMergeProviderCfg, encodeMultipart,
 } from "./asr-providers.ts";
 import { ensureXfBridge, xfBridgePort } from "./xfyun-bridge.ts";
+import { sessionCatalogue } from "./server/session-reference.mjs";
 import { readSeries, readUsage, recordUsage, resetUsage, setUsageDir, setUsagePrice } from "./asr-usage.ts";
 
 let configDir = "";
@@ -995,6 +996,11 @@ export default {
         "suggest.tagLocal": "收藏",
         "suggest.tagHistory": "历史",
         "suggest.tagApp": "应用",
+        "suggest.sessionRef": "会话",
+        "suggest.sessionRefDesc": "引用此会话",
+        "suggest.sessionRefMsgs": "{n} 条消息",
+        "suggest.sessionRefDuplicate": "这条消息已经引用了该会话。",
+        "suggest.sessionRefLimit": "一条消息最多引用 8 个会话。",
         "suggest.tagNewline": "换行",
         "suggest.appToggleOn": "开",
         "suggest.appToggleOff": "关",
@@ -1106,6 +1112,11 @@ export default {
         "suggest.tagLocal": "Saved",
         "suggest.tagHistory": "History",
         "suggest.tagApp": "App",
+        "suggest.sessionRef": "Session",
+        "suggest.sessionRefDesc": "Reference this session",
+        "suggest.sessionRefMsgs": "{n} messages",
+        "suggest.sessionRefDuplicate": "This message already references that session.",
+        "suggest.sessionRefLimit": "A message can reference at most 8 sessions.",
         "suggest.tagNewline": "New line",
         "suggest.appToggleOn": "on",
         "suggest.appToggleOff": "off",
@@ -1144,6 +1155,8 @@ export default {
     { id: "suggest.enabled", label: "收藏/命令联想（建议区显示）", group: "suggest", default: true },
     // 应用命令提示（应用中心清单 → suggest kind="app" 候选：点击/↑↓+Enter 直接执行；方案 docs/aiti-ai-input-app-command-hints-plan.md）
     { id: "ai-input.commandHints", label: "应用命令提示（输入时联想应用中心的应用/面板/开关，点击直接执行）", group: "suggest", default: true, description: "与收藏/命令联想独立的开关：输入词命中应用清单（工具条动作/面板/管理入口/功能开关）时在联想弹窗尾部追加「应用」候选，点击或 ↑↓/Tab 选中后回车直接执行，不向输入框插入文本。→ 自动接受会跳过应用候选（防误执行）。" },
+    // `#` session reference (typing # at line start / after whitespace → session picker; picking inserts [title](#session:uuid), expanded by the host on send)
+    { id: "suggest.sessionReference", label: "会话引用（输入 # 选择其他会话）", group: "suggest", default: true, description: "输入 #（行首或空格后）弹出会话选择器，选中把 [标题](#session:uuid) 写入输入框；发送时宿主展开为引用块，不占模型上下文以外的副作用。# 后紧跟空格按 Markdown 标题处理、不触发。" },
     // 短输入严格模式阈值：查询不超过该字符数时走严格过滤（防 1-2 字符英文/中文 substring 命中大量长尾候选）
     { id: "suggest.looseLen", type: "string", label: "短输入严格过滤阈值（字符数，超过才宽松匹配）", group: "suggest", value: "10", placeholder: "10", description: "查询长度 ≤ 该值时走严格过滤：英文≥3字符/中文≥2字，且查询需达标题或内容长度的 1/4 才弹出（防短词命中长正文噪音）；> 该值按 substring 宽松匹配。0=关闭严格过滤。" },
     // suggest ⚡ 一键执行（aiti-cmd-exec-integration-plan.md §3.4；默认关——联想出的命令不自动跑，
@@ -1271,6 +1284,19 @@ export default {
         return json({ ok: true, text, ...(diff.length ? { diff } : {}), provider: res.provider, model: res.model, usage: res.usage }); // 记账在 core，此处仅透传 usage
       }
 
+      // POST /sessions { q, cwd } → session catalogue for the composer's `#` reference picker.
+      // Data only (id/title/cwd/modified/messageCount); the client inserts a
+      // `[token](#session:<uuid>)` that the host expands into a quoted transcript at send time.
+      // POST with a JSON body: the composer's cwd is an absolute path and must never travel
+      // in a request URL (access logs/proxy logs keep URLs verbatim).
+      if (p[0] === "sessions" && p.length === 1 && req.method === "POST") {
+        const body = await req.json().catch(() => null);
+        const q = body && typeof body.q === "string" ? body.q.trim() : "";
+        const cwd = body && typeof body.cwd === "string" ? body.cwd : "";
+        const sessions = await sessionCatalogue(ctx.core as never, q, cwd);
+        return json({ ok: true, sessions });
+      }
+
       // GET /features → 自动补全相关 feature 状态（client 启动读取；extman 改完 5s 内重拉生效）
       if (p[0] === "features" && p.length === 1) {
         // DI 方案 P1：feature 读收口走 featureGet（ctx.features 优先 + 旧通道兜底）
@@ -1286,7 +1312,7 @@ export default {
         const asrEngines = pv.providers.map((e) => ({ id: e.id, label: e.label, ready: e.ready }));
         return json({ ok: true, asrProvider: pv.provider, asrProviderReady: pv.providerReady, asrEngines, autoComplete: enabled("autocomplete.enabled", true), localOnly: enabled("autocomplete.localOnly", false), suggest: enabled("suggest.enabled", false), suggestRun: featureGet("ai-input.suggestRun", false) === true, ctx: size, minChars: Number.isFinite(minCharsParsed) && minCharsParsed >= 0 ? minCharsParsed : 3, voiceFix: enabled("voice.fix", false), voiceIndicator: enabled("voice.indicator", false), asrStreaming: enabled("asr.streaming", true), asrVad: enabled("asr.vad", true), asrSplit: enabled("asr.split", true), asrPass2: enabled("asr.pass2", true), asrHotwordsCount: Number.isFinite(hwCountRaw) && hwCountRaw >= 0 ? hwCountRaw : 100, asrHotwordsIncludeUser: enabled("asr.hotwords.includeUser", true), asrHotwordsIncludeAi: enabled("asr.hotwords.includeAi", true), toolbar: enabled("toolbar.enabled", false), voiceInput: enabled("voice.enabled", false), asrModelStream: sval("asr.model.stream") || "iic/SenseVoiceSmall", asrModelOffline: sval("asr.model.offline") || "Qwen/Qwen3-ASR-0.6B",
         // 小声识别辅助：静音判定阈值 + 输入增益（面板「通用配置」可调）
-        asrVadRms: sval("asr.vad.rms") || "0.005", asrInputGain: sval("asr.inputGain") || "1" });
+        asrVadRms: sval("asr.vad.rms") || "0.005", asrInputGain: sval("asr.inputGain") || "1", sessionReference: enabled("suggest.sessionReference", true) });
       }
 
       // ---------- ASR 二次识别代理（2-pass 第二遍，离线精修，最终文本） ----------
