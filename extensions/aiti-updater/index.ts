@@ -1,0 +1,1712 @@
+/**
+ * aiti-updater — pi-web host upgrade panel extension.
+ *
+ * Talks to service-tunnels (st CLI) over API and provides, inside the pi-web UI:
+ *   - version check (current vs latest, npm compare)
+ *   - upgrade trigger (--yes production gate injected server-side; never visible to the browser)
+ *
+ * Panel UI shows ONLY version state + two actions (check again / upgrade that
+ * opens the assistant window) — no progress stepper, no SSE, no run history:
+ * a stale lock.json from a finished upgrade used to render as a fake progress
+ * list. Live-run observation stays in the assistant's own status page (and the
+ * /events + /status routes remain for tooling/rollback flows).
+ *
+ * Backup channel: the standalone st upgrade page (st proxy + ?tk=). During the pi-web
+ * self-upgrade downtime window it takes over observation and recover (plan §11.4).
+ *
+ * Runtime dependency: a local st (default ~/workspace/service-tunnels/dist/cli.js,
+ * overridable via updater-settings.json (dev flavor: updater-settings.dev.json) / AITI_ST_CLI). Routes are daemon-first:
+ * status/run/stop/service verbs go through the `st daemon call` RPC bridge (§11.2;
+ * daemon unreachable → CLI subprocess fallback); SSE/rollback hit the live assistant directly.
+ *
+ * Out-of-tree extension: no host type imports — structured contracts only (experiment-area convention).
+ */
+
+import { execFile, spawn } from "node:child_process";
+import { existsSync, readFileSync, readdirSync, statSync, unlinkSync, watch, writeFileSync } from "node:fs";
+import { readFile, readdir } from "node:fs/promises";
+import { basename, dirname, join } from "node:path";
+import { networkInterfaces, userInfo } from "node:os";
+
+// ============================================================================
+// Structured contracts (mirror of the used surface of lib/ext/types.ts)
+// ============================================================================
+
+interface ExtApiContext {
+  method: string;
+  path: string[];
+  searchParams: URLSearchParams;
+}
+
+interface ExtServerContext {
+  configDir?: string;
+  dir?: string;
+}
+
+interface ExtServerHooks {
+  startup?(ctx: ExtServerContext): Promise<void> | void;
+  shutdown?(ctx: ExtServerContext): Promise<void> | void;
+  api?(req: Request, ctx: ExtApiContext): Promise<Response | null | undefined> | Response | null | undefined;
+}
+
+interface UpdaterSettings {
+  /** st CLI entry (dist/cli.js). */
+  stCli: string;
+  /** upgrade.json path (launch.json-style upgrade/service config). */
+  upgradeConfig: string;
+  /** Expose mode (proxy/tunnel/portmap), default proxy. */
+  exposeMode?: string;
+  /** Git repo being upgraded (fetch/rev-list dir for the version compare). */
+  upgradeGitDir?: string;
+  /** npm-install form version check: current = package.json in pkgDir, latest = npm view. */
+  npmCheck?: { pkgDir: string; pkgName: string; registry?: string };
+  /** Port shown by the version API (display only; default 20341). */
+  piWebPort?: number;
+  /** Running package dir (PI_WEB_PKG_DIR): the install the two-phase update acts on. */
+  pkgDir?: string;
+  /** Self-hosted bore server address for the tunnel expose (e.g. "192.168.5.48").
+   *  Default: bore.pub (community server — may be unreachable from some networks). */
+  boreServer?: string;
+}
+
+interface LockShape {
+  pid?: number;
+  phase?: string;
+  runDir?: string;
+  port?: number;
+  ts?: string;
+}
+
+// ============================================================================
+// Settings resolution (settings file > env > probed default)
+// ============================================================================
+
+/** Settings file name per instance flavor: dev servers (PI_WEB_DEV_DIST=1) read
+ *  updater-settings.dev.json. Hosts that share one data root between dev and prod
+ *  (PI_WEB_DATA_DIR pointing at the production data dir) would otherwise share a
+ *  single settings file — and the dev card's service verbs would act on the
+ *  production unit. Per-flavor files keep each instance wired to its own service. */
+function settingsFileName(): string {
+  return process.env.PI_WEB_DEV_DIST === "1" ? "updater-settings.dev.json" : "updater-settings.json";
+}
+
+/** Instance flavor suffix for generated one-shot configs. Dev and prod share one
+ *  configDir on hosts where PI_WEB_DATA_DIR points at the production data root —
+ *  unsuffixed names would let the two instances overwrite each other's generated
+ *  config between generation and launch (dev could hijack a prod orchestration). */
+function genFlavor(): string {
+  return process.env.PI_WEB_DEV_DIST === "1" ? "-dev" : "";
+}
+
+export function resolveSettings(ctx?: ExtServerContext): UpdaterSettings {
+  let fileCfg: Partial<UpdaterSettings> = {};
+  const cfgDir = ctx?.configDir || "";
+  if (cfgDir) {
+    try {
+      fileCfg = JSON.parse(readFileSync(join(cfgDir, settingsFileName()), "utf8")) as Partial<UpdaterSettings>;
+      if (process.env.AITI_UPDATER_DEBUG) console.error("[settings-dbg] cfgDir:", cfgDir, "fileCfg:", JSON.stringify(fileCfg));
+    } catch (e) {
+      if (process.env.AITI_UPDATER_DEBUG) console.error("[settings-dbg] read failed:", (e as Error).message);
+    }
+  }
+  return finishSettings(fileCfg);
+}
+
+/** Async variant of resolveSettings — same semantics, reads the settings file
+ *  via fs/promises so polling routes never block the event loop on disk IO. */
+export async function resolveSettingsAsync(ctx?: ExtServerContext): Promise<UpdaterSettings> {
+  let fileCfg: Partial<UpdaterSettings> = {};
+  const cfgDir = ctx?.configDir || "";
+  if (cfgDir) {
+    try {
+      fileCfg = JSON.parse(await readFile(join(cfgDir, settingsFileName()), "utf8")) as Partial<UpdaterSettings>;
+      if (process.env.AITI_UPDATER_DEBUG) console.error("[settings-dbg] cfgDir:", cfgDir, "fileCfg:", JSON.stringify(fileCfg));
+    } catch (e) {
+      if (process.env.AITI_UPDATER_DEBUG) console.error("[settings-dbg] read failed:", (e as Error).message);
+    }
+  }
+  return finishSettings(fileCfg);
+}
+
+function finishSettings(fileCfg: Partial<UpdaterSettings>): UpdaterSettings {
+  const home = homeDir();
+  const stCli =
+    fileCfg.stCli ||
+    process.env.AITI_ST_CLI ||
+    join(home, "workspace", "service-tunnels", "dist", "cli.js");
+  const upgradeConfig = fileCfg.upgradeConfig || process.env.AITI_UPDATER_CONFIG || "";
+  const npmCheck = fileCfg.npmCheck
+    || (process.env.AITI_UPDATER_NPM_PKG_DIR
+      ? {
+          pkgDir: process.env.AITI_UPDATER_NPM_PKG_DIR,
+          pkgName: process.env.AITI_UPDATER_NPM_PKG_NAME || "@aiti-ai/pi-web",
+          registry: process.env.AITI_UPDATER_NPM_REGISTRY || undefined,
+        }
+      : probeNpmCheckFromHostEnv());
+  const boreServer = fileCfg.boreServer || process.env.AITI_UPDATER_BORE_SERVER || "";
+  const piWebPort = fileCfg.piWebPort
+    ?? (process.env.AITI_UPDATER_PIWEB_PORT ? Number(process.env.AITI_UPDATER_PIWEB_PORT) : 20341);
+  return {
+    stCli,
+    upgradeConfig,
+    pkgDir: fileCfg.pkgDir || process.env.PI_WEB_PKG_DIR || (npmCheck ? npmCheck.pkgDir : undefined),
+    exposeMode: fileCfg.exposeMode || process.env.AITI_UPDATER_EXPOSE_MODE || "proxy",
+    upgradeGitDir: fileCfg.upgradeGitDir || process.env.AITI_UPDATER_GIT_DIR || "",
+    npmCheck,
+    piWebPort,
+    boreServer,
+  };
+}
+
+function homeDir(): string {
+  return process.env.HOME || process.env.USERPROFILE || "";
+}
+
+/** Auto-detect the version-compare target from the host's own env: pi-web injects
+ * PI_WEB_PKG_DIR (the running package dir, npm-global or repo checkout alike). When
+ * it carries a readable package.json with a name, use it — this is what makes the
+ * service card's up-to-date flag work without a hand-written updater-settings.json.
+ * Silent undefined when the env is absent or the dir is not a package. */
+function probeNpmCheckFromHostEnv(): { pkgDir: string; pkgName: string; registry?: string } | undefined {
+  const pkgDir = process.env.PI_WEB_PKG_DIR || "";
+  if (!pkgDir) return undefined;
+  try {
+    const pkg = JSON.parse(readFileSync(join(pkgDir, "package.json"), "utf8")) as { name?: string };
+    if (!pkg.name) return undefined;
+    return { pkgDir, pkgName: pkg.name, registry: process.env.AITI_UPDATER_NPM_REGISTRY || undefined };
+  } catch {
+    return undefined;
+  }
+}
+
+// ============================================================================
+// Pure helpers (unit-test surface)
+// ============================================================================
+
+export function buildRunArgv(settings: UpdaterSettings, opts: { config?: string; expose?: boolean; exposeMode?: string }): string[] {
+  const cfg = opts.config || settings.upgradeConfig;
+  if (!cfg) throw new Error("no upgrade config (settings.upgradeConfig empty)");
+  const argv = ["upgrade", "run", "--config", cfg, "--yes"];
+  if (!opts.expose) argv.push("--no-expose");
+  const mode = opts.exposeMode || (opts.expose ? settings.exposeMode : undefined);
+  if (opts.expose && mode) argv.push("--expose", mode); // st CLI flag is --expose <mode>
+  return argv;
+}
+
+function svcAssistDir(): string {
+  return join(homeDir(), ".svc-assistant");
+}
+
+// ============================================================================
+// Launch pipeline (ui-takeover plan): runner-based spawn + ready wait + candidate probing
+// ============================================================================
+
+export type LaunchDeps = {
+  probeSudoFn?: () => Promise<boolean>;
+  probeUserManagerFn?: () => Promise<boolean>;
+  spawnRunnerFn?: (argv: string[], opts: { env?: Record<string, string> }) => Promise<{ code: number; stderr: string }>;
+  detachedSpawnFn?: (argv: string[]) => { pid: number };
+  waitForReadyFn?: (prevLockMtime: number) => Promise<LockShape | null>;
+  probeCandidatesFn?: (port: number, tk: string | null, browserHost: string | null) => Promise<UrlCandidate[]>;
+};
+const launchDeps: LaunchDeps = {};
+/** Test injection point: all three external effects of the launch pipeline are replaceable. */
+export function setLaunchDeps(d: LaunchDeps): void {
+  launchDeps.probeSudoFn = d.probeSudoFn;
+  launchDeps.probeUserManagerFn = d.probeUserManagerFn;
+  launchDeps.spawnRunnerFn = d.spawnRunnerFn;
+  launchDeps.detachedSpawnFn = d.detachedSpawnFn;
+  launchDeps.waitForReadyFn = d.waitForReadyFn;
+  launchDeps.probeCandidatesFn = d.probeCandidatesFn;
+}
+export function resetLaunchDeps(): void {
+  launchDeps.probeSudoFn = undefined;
+  launchDeps.probeUserManagerFn = undefined;
+  launchDeps.spawnRunnerFn = undefined;
+  launchDeps.detachedSpawnFn = undefined;
+  launchDeps.waitForReadyFn = undefined;
+  launchDeps.probeCandidatesFn = undefined;
+}
+
+export type UrlCandidate = { url: string; reachable: boolean; source: "browser-host" | "nic" | "loopback" };
+
+/** Candidate hosts: browser origin first (non-loopback, non-local-virtual-host), then loopback, then NIC IPv4s. */
+export function buildCandidateHosts(browserHost: string | null): { host: string; source: UrlCandidate["source"] }[] {
+  const out: { host: string; source: UrlCandidate["source"] }[] = [];
+  const seen = new Set<string>();
+  const push = (host: string, source: UrlCandidate["source"]) => {
+    const h = host.toLowerCase();
+    if (!h || seen.has(h)) return;
+    seen.add(h);
+    out.push({ host, source });
+  };
+  const bh = (browserHost || "").split(":").slice(0, -1).join(":").replace(/^\[|\]$/g, "").trim();
+  const isLocalVirtual = /^[\w.-]*\.?(localhost|st\.localhost)$/i.test(bh);
+  if (bh && bh !== "127.0.0.1" && bh !== "::1" && !isLocalVirtual) push(bh, "browser-host");
+  push("127.0.0.1", "loopback");
+  for (const ifs of Object.values(networkInterfaces())) {
+    for (const a of ifs || []) {
+      if (a.family === "IPv4" && !a.internal) push(a.address, "nic");
+    }
+  }
+  return out;
+}
+
+/** Rank: reachable first, then browser-host > loopback > nic (plan §6 priority). */
+export function rankUrls(urls: UrlCandidate[]): UrlCandidate[] {
+  const w: Record<UrlCandidate["source"], number> = { "browser-host": 0, loopback: 1, nic: 2 };
+  return [...urls].sort((a, b) => (b.reachable ? 1 : 0) - (a.reachable ? 1 : 0) || w[a.source] - w[b.source]);
+}
+
+function userMgrEnv(): Record<string, string> {
+  const uid = typeof process.getuid === "function" ? process.getuid() : 1000;
+  const runtimeDir = process.env.XDG_RUNTIME_DIR || `/run/user/${uid}`;
+  return { XDG_RUNTIME_DIR: runtimeDir, DBUS_SESSION_BUS_ADDRESS: process.env.DBUS_SESSION_BUS_ADDRESS || `unix:path=${join(runtimeDir, "bus")}` };
+}
+
+/** Passwordless sudo probe (`sudo -n true`): the non-interactive-safe path for
+ *  remote/headless hosts. On success we launch a SYSTEM-level transient unit via
+ *  sudo — no polkit dialog can appear (the polkit prompt of `systemd-run --user`
+ *  fired from a system service context is unanswerable over remote sessions). */
+function probeSudoNonInteractive(): Promise<boolean> {
+  // double-probe: sudo intermittently fails once (PAM/session rate limits after
+  // many sudo calls) then works again — a single false negative would silently
+  // downgrade the whole launch to the plain runner
+  return new Promise((resolve) => {
+    execFile("sudo", ["-n", "true"], { timeout: 5000 }, (err) => {
+      if (!err) return resolve(true);
+      setTimeout(() => execFile("sudo", ["-n", "true"], { timeout: 5000 }, (err2) => resolve(!err2)), 400);
+    });
+  });
+}
+
+/** User manager probe (same semantics as agent-starter/runner.ts: degraded/starting count as usable). */
+function probeUserManager(): Promise<boolean> {
+  return new Promise((resolve) => {
+    execFile("systemctl", ["--user", "is-system-running"], { env: { ...process.env, ...userMgrEnv() }, timeout: 4000 }, (err, stdout) => {
+      if (err) {
+        const state = String(stdout ?? "").trim();
+        resolve(state === "degraded" || state === "starting");
+        return;
+      }
+      resolve(true);
+    });
+  });
+}
+
+async function defaultSpawnRunner(argv: string[], opts: { env?: Record<string, string> }): Promise<{ code: number; stderr: string }> {
+  return new Promise((resolve) => {
+    execFile(argv[0], argv.slice(1), { env: { ...process.env, ...(opts.env || {}) }, timeout: 15000 }, (err, _stdout, stderr) => {
+      const code = err && typeof err.code === "number" ? err.code : err ? 1 : 0;
+      resolve({ code, stderr: String(stderr || "") });
+    });
+  });
+}
+
+function defaultDetachedSpawn(argv: string[]): { pid: number } {
+  const child = spawn(argv[0], argv.slice(1), { detached: true, stdio: "ignore" });
+  child.unref();
+  return { pid: child.pid ?? 0 };
+}
+
+/** Orchestrator launch decision chain:
+ *  1. passwordless sudo → SYSTEM-level transient unit (`sudo -n systemd-run --uid=<user>`):
+ *     fully non-interactive — no polkit dialog, safe over remote sessions, immune to
+ *     the parent cgroup kill (sibling unit in the system manager). The preferred path.
+ *  2. user manager (`systemd-run --user`): local-desktop fallback. May raise a polkit
+ *     prompt that only a locally-seated user can answer — documented, not remote-safe.
+ *  3. plain detached: last resort (survives restarts, not a cgroup-wide kill). */
+async function runnerLaunch(stCli: string, argv: string[], extraEnv?: Record<string, string>): Promise<{ runner: "sudo-systemd-run" | "systemd-run" | "plain"; pid?: number; stderr?: string }> {
+  const js = /\.(js|mjs|cjs)$/.test(stCli);
+  const full = js ? [process.execPath, stCli, ...argv] : [stCli, ...argv];
+  const unit = `piweb-upgrade-assist-${new Date().toISOString().replace(/[-:T]/g, "").replace(/\..+$/, "")}`;
+  // Type=forking is the handoff semantics: the CLI copies itself to run-<ts>/,
+  // spawns the detached orchestrator copy and exits — systemd then adopts the
+  // copy as the unit's main process (with plain Type the unit exiting kills
+  // the whole cgroup, copy included). KillMode=mixed keeps external stops
+  // from reaching it; --collect reaps the unit when the assistant self-stops.
+  const props = ["--property=KillMode=mixed", "--property=Type=forking"];
+  if (await (launchDeps.probeSudoFn || probeSudoNonInteractive)()) {
+    let uid = "root";
+    try { uid = userInfo().username || uid; } catch { /* keep root */ }
+    const setenvFlags = Object.entries(extraEnv || {}).map(([k, v]) => `--setenv=${k}=${v}`);
+    const r = await (launchDeps.spawnRunnerFn || defaultSpawnRunner)(
+      ["sudo", "-n", "systemd-run", `--unit=${unit}`, "--collect", ...props, ...setenvFlags, `--uid=${uid}`, ...full],
+      {},
+    );
+    if (r.code === 0) return { runner: "sudo-systemd-run" };
+    // fall through to the user-manager path on failure
+  }
+  if (await (launchDeps.probeUserManagerFn || probeUserManager)()) {
+    const r = await (launchDeps.spawnRunnerFn || defaultSpawnRunner)(
+      ["systemd-run", "--user", `--unit=${unit}`, "--collect", ...props, ...full],
+      { env: userMgrEnv() },
+    );
+    if (r.code === 0) return { runner: "systemd-run" };
+    return { runner: "systemd-run", stderr: r.stderr.slice(0, 200) };
+  }
+  const r = (launchDeps.detachedSpawnFn || defaultDetachedSpawn)(full);
+  return { runner: "plain", pid: r.pid };
+}
+
+/** Ready wait: fs.watch on lock.json (event-driven, no polling) + a one-shot 20s timeout. prevLockMtime ignores stale locks. */
+function defaultWaitForReady(prevLockMtime: number, timeoutMs = 20000): Promise<LockShape | null> {
+  return new Promise((resolve) => {
+    let settled = false;
+    const dir = svcAssistDir();
+    let watcher: ReturnType<typeof watch> | null = null;
+    const finish = (v: LockShape | null) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      try { watcher?.close(); } catch { /* already closed */ }
+      resolve(v);
+    };
+    const check = () => {
+      try {
+        const p = join(dir, "lock.json");
+        const st = statSync(p);
+        if (st.mtimeMs <= prevLockMtime) return;
+        const lock = readLock();
+        if (lock && lock.port && lock.runDir) finish(lock);
+      } catch { /* not there yet */ }
+    };
+    check(); // raced-fast case: lock already fresh
+    try {
+      watcher = watch(dir, (_ev, file) => { if (!file || String(file) === "lock.json") check(); });
+    } catch { /* dir missing — timeout path still works */ }
+    const timer = setTimeout(() => finish(null), timeoutMs);
+  });
+}
+
+/** Upgrade-semantics fingerprint of an upgrade.json (plan/target/service/parent/commands/
+ *  verify — core-injected meta fields excluded). Null when unreadable. */
+/** Test seam: the fingerprint is module-private; tests import this wrapper. */
+export function configFingerprintForTest(p: string): string | null {
+  return configFingerprint(p);
+}
+
+function configFingerprint(cfgPath: string | undefined | null): string | null {
+  try {
+    const c = JSON.parse(readFileSync(String(cfgPath), "utf8")) as Record<string, any>;
+    return JSON.stringify({
+      plan: c?.plan ?? null,
+      target: c?.upgrade?.target ?? null,
+      service: c?.service ?? null,
+      parent: c?.parent ?? null,
+      preCommands: c?.upgrade?.preCommands ?? null,
+      rollbackCommands: c?.upgrade?.rollbackCommands ?? null,
+      verify: c?.upgrade?.verify ?? null,
+    });
+  } catch {
+    return null;
+  }
+}
+
+/** Candidate probing: GET / per candidate with a 2.5s timeout (the page itself has no token gate — enough for reachability);
+ * the URLs returned to the frontend popup MUST carry ?tk= — the status page stores the token
+ * in sessionStorage from it; without it the in-window confirm hits POST /upgrade 401 bad token. */
+async function defaultProbeCandidates(port: number, tk: string | null, browserHost: string | null): Promise<UrlCandidate[]> {
+  const hosts = buildCandidateHosts(browserHost);
+  const results = await Promise.all(hosts.map(async ({ host, source }) => {
+    const probeUrl = `http://${host}:${port}/`;
+    let reachable = false;
+    try {
+      const res = await fetch(probeUrl, { signal: AbortSignal.timeout(2500) });
+      reachable = res.status >= 200 && res.status < 500;
+    } catch { /* unreachable */ }
+    const shown = `http://${host}:${port}/${tk ? `?tk=${tk}` : ""}`;
+    return { url: shown, reachable, source };
+  }));
+  return rankUrls(results);
+}
+
+export function readLock(): LockShape | null {
+  try {
+    return JSON.parse(readFileSync(join(svcAssistDir(), "lock.json"), "utf8")) as LockShape;
+  } catch {
+    return null;
+  }
+}
+
+/** Async variant of readLock — hot-path polling routes use this. */
+export async function readLockAsync(): Promise<LockShape | null> {
+  try {
+    return JSON.parse(await readFile(join(svcAssistDir(), "lock.json"), "utf8")) as LockShape;
+  } catch {
+    return null;
+  }
+}
+
+export function readLastReport(): Record<string, unknown> | null {
+  try {
+    const histDir = join(svcAssistDir(), "history");
+    const files = readdirSync(histDir).filter((f) => f.endsWith(".json")).sort().reverse();
+    if (!files[0]) return null;
+    return JSON.parse(readFileSync(join(histDir, files[0]), "utf8")) as Record<string, unknown>;
+  } catch {
+    return null;
+  }
+}
+
+/** Async variant of readLastReport — hot-path routes use this. */
+export async function readLastReportAsync(): Promise<Record<string, unknown> | null> {
+  try {
+    const histDir = join(svcAssistDir(), "history");
+    const files = (await readdir(histDir)).filter((f) => f.endsWith(".json")).sort().reverse();
+    if (!files[0]) return null;
+    return JSON.parse(await readFile(join(histDir, files[0]), "utf8")) as Record<string, unknown>;
+  } catch {
+    return null;
+  }
+}
+
+function assistantToken(lock: LockShape): string | null {
+  if (!lock.runDir || !lock.port) return null;
+  try {
+    return readFileSync(join(lock.runDir, ".assistant-token"), "utf8").trim();
+  } catch {
+    return null;
+  }
+}
+
+/** Async variant of assistantToken — hot-path routes use this. */
+async function assistantTokenAsync(lock: LockShape): Promise<string | null> {
+  if (!lock.runDir || !lock.port) return null;
+  try {
+    return (await readFile(join(lock.runDir, ".assistant-token"), "utf8")).trim();
+  } catch {
+    return null;
+  }
+}
+
+/** Live assistant (the isolated orchestrator copy) HTTP request: token/port from lock + runDir. */
+export async function liveRequest(
+  method: string,
+  apiPath: string,
+  body?: unknown,
+): Promise<{ status: number; json: unknown } | null> {
+  const lock = await readLockAsync();
+  const token = lock ? await assistantTokenAsync(lock) : null;
+  if (!token || !lock?.port) return null;
+  // leftover-lock fast skip: a dead pid means the port is not ours anymore —
+  // skip the fetch instead of burning a socket wait on it (EPERM still counts
+  // as alive: the process exists but is owned by another user)
+  if (lock.pid) {
+    try {
+      process.kill(lock.pid, 0);
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException)?.code !== "EPERM") return null;
+    }
+  }
+  try {
+    const res = await fetch(`http://127.0.0.1:${lock.port}${apiPath}`, {
+      method,
+      headers: { "X-Assistant-Token": token, ...(body ? { "Content-Type": "application/json" } : {}) },
+      ...(body ? { body: JSON.stringify(body) } : {}),
+      signal: AbortSignal.timeout(8000),
+    });
+    const json = await res.json().catch(() => null);
+    return { status: res.status, json };
+  } catch {
+    return null;
+  }
+}
+
+/** Live SSE passthrough: returns the upstream Response (streaming body) or null (no live run). */
+export async function liveEventsStream(): Promise<Response | null> {
+  const lock = await readLockAsync();
+  const token = lock ? await assistantTokenAsync(lock) : null;
+  if (!token || !lock?.port) return null;
+  try {
+    const res = await fetch(`http://127.0.0.1:${lock.port}/events?tk=${encodeURIComponent(token)}`, {
+      headers: { Accept: "text/event-stream" },
+      signal: AbortSignal.timeout(5000),
+    });
+    if (!res.ok || !res.body) return null;
+    return new Response(res.body, {
+      status: 200,
+      headers: { "Content-Type": "text/event-stream", "Cache-Control": "no-store", Connection: "keep-alive" },
+    });
+  } catch {
+    return null;
+  }
+}
+
+// ============================================================================
+// st subprocess executor (replaceable for unit tests)
+// ============================================================================
+
+export type SpawnRunner = (
+  stCli: string,
+  args: string[],
+) => Promise<{ code: number; stdout: string; stderr: string }>;
+
+let spawnRunner: SpawnRunner = defaultRunner;
+
+function defaultRunner(stCli: string, args: string[]): Promise<{ code: number; stdout: string; stderr: string }> {
+  return new Promise((resolve) => {
+    // JS entry (dist/cli.js): exec via node — the file carries a shebang but
+    // local checkouts are usually NOT +x (published bin shims are)
+    const isJs = /\.(js|mjs|cjs)$/.test(stCli);
+    const [cmd, argv] = isJs ? [process.execPath, [stCli, ...args]] : [stCli, args];
+    execFile(cmd, argv, { encoding: "utf8", timeout: 120000, windowsHide: true }, (err, stdout, stderr) => {
+      const code = err && typeof err.code === "number" ? err.code : err ? 1 : 0;
+      resolve({ code, stdout: String(stdout || ""), stderr: String(stderr || "") });
+    });
+  });
+}
+
+/** Inject a fake st for unit tests. */
+export function setSpawnRunner(r: SpawnRunner): void {
+  spawnRunner = r;
+}
+
+function stResponse(r: { code: number; stdout: string; stderr: string }, json = true): Response {
+  const raw = (r.stdout || r.stderr || "").trim();
+  if (json) {
+    try {
+      return jsonResponse(JSON.parse(raw || "{}"), r.code === 0 ? 200 : 500);
+    } catch {
+      return jsonResponse({ code: r.code, raw: raw.slice(0, 800) }, r.code === 0 ? 200 : 500);
+    }
+  }
+  return jsonResponse({ code: r.code, output: raw.slice(0, 2000) }, r.code === 0 ? 200 : 500);
+}
+
+function jsonResponse(v: unknown, status = 200): Response {
+  return new Response(JSON.stringify(v, null, 2), {
+    status,
+    headers: { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" },
+  });
+}
+
+// ============================================================================
+// status snapshot cache: single-flight + TTL
+// ============================================================================
+// The status route falls back to spawning up to two st CLI child processes per
+// miss (~0.5s of CPU each). Polling tabs fire it every few seconds and two
+// instances double that — cache the computed snapshot briefly and share one
+// in-flight computation across concurrent hits instead of re-spawning per hit.
+type StatusSnapshot = { status: number; body: Record<string, unknown> };
+const STATUS_CACHE_TTL_MS = 5000;
+let statusCache: { at: number; promise: Promise<StatusSnapshot> } | null = null;
+
+/** Test seam: clear the cache so route-level tests stay independent. */
+export function resetStatusCacheForTest(): void {
+  statusCache = null;
+}
+
+async function computeStatusSnapshot(ctx?: ExtServerContext): Promise<StatusSnapshot> {
+  const live = await liveRequest("GET", "/status");
+  if (live && live.status === 200) {
+    return { status: 200, body: { source: "live", ...(live.json as Record<string, unknown>) } };
+  }
+  const settings = await resolveSettingsAsync(ctx);
+  const rpc = await rpcCaller("upgrade.status", undefined, settings);
+  if (rpc?.ok) {
+    return { status: 200, body: { source: "daemon", ...(rpc.json as Record<string, unknown>) } };
+  }
+  const r = await spawnRunner(settings.stCli, ["upgrade", "status"]);
+  let parsed: Record<string, unknown>;
+  try {
+    parsed = JSON.parse((r.stdout || "{}").trim() || "{}") as Record<string, unknown>;
+  } catch {
+    parsed = { raw: (r.stdout || r.stderr || "").trim().slice(0, 400) };
+  }
+  return { status: 200, body: { source: "cli", ...parsed } };
+}
+
+/** Shared status snapshot: TTL-bounded cache + single in-flight computation. */
+function statusSnapshotShared(ctx?: ExtServerContext): Promise<StatusSnapshot> {
+  const now = Date.now();
+  if (!statusCache || now - statusCache.at > STATUS_CACHE_TTL_MS) {
+    const p = computeStatusSnapshot(ctx);
+    statusCache = { at: now, promise: p };
+    // a failed computation must not poison the cache: drop it so the next hit retries
+    p.catch(() => {
+      if (statusCache?.promise === p) statusCache = null;
+    });
+  }
+  return statusCache.promise;
+}
+
+// ============================================================================
+// st daemon RPC bridge (§11.2 third consumer surface: daemon-first, CLI fallback on miss)
+// ============================================================================
+
+export type RpcCaller = (
+  method: string,
+  params?: unknown,
+  settings?: UpdaterSettings,
+) => Promise<{ ok: boolean; json: unknown } | null>;
+
+let rpcCaller: RpcCaller = defaultRpcCaller;
+
+/** Default bridge: spawn `st daemon call <method> --params <json>` (daemon unreachable → null).
+ * settings are passed in by the route layer (resolveSettings reads updater-settings.json
+ * via ctx.configDir — without ctx only env/defaults apply and the file is silently missed). */
+async function defaultRpcCaller(
+  method: string,
+  params?: unknown,
+  settings?: UpdaterSettings,
+): Promise<{ ok: boolean; json: unknown } | null> {
+  const s = settings ?? resolveSettings();
+  const args = ["daemon", "call", method];
+  if (params !== undefined) args.push("--params", JSON.stringify(params));
+  const r = await spawnRunner(s.stCli, args);
+  if (r.code !== 0) return null;
+  try {
+    const json: unknown = JSON.parse((r.stdout || "").trim() || "null");
+    // daemon unreachable → null; an {error}-shaped result counts as a miss (caller falls back to the CLI)
+    if (json === null || typeof json !== "object") return null;
+    if ("error" in (json as Record<string, unknown>)) return null;
+    return { ok: true, json };
+  } catch {
+    return null;
+  }
+}
+
+/** Inject a fake RPC bridge for unit tests. */
+export function setRpcCaller(r: RpcCaller): void {
+  rpcCaller = r;
+}
+
+/** Restore the default bridge (spawn st daemon call) for unit tests. */
+export function resetRpcCaller(): void {
+  rpcCaller = defaultRpcCaller;
+}
+
+// ============================================================================
+// Version compare: git fetch (read-only) + rev-list count (injectable runner for unit tests)
+// ============================================================================
+
+export type GitRunner = (cwd: string, args: string[]) => Promise<{ code: number; stdout: string; stderr: string }>;
+let gitRunner: GitRunner = defaultGitRunner;
+function defaultGitRunner(cwd: string, args: string[]): Promise<{ code: number; stdout: string; stderr: string }> {
+  return new Promise((resolve) => {
+    execFile("git", args, { encoding: "utf8", timeout: 60000, cwd, windowsHide: true }, (err, stdout, stderr) => {
+      const code = err && typeof err.code === "number" ? err.code : err ? 1 : 0;
+      resolve({ code, stdout: String(stdout || ""), stderr: String(stderr || "") });
+    });
+  });
+}
+/** Inject a fake git for unit tests. */
+export function setGitRunner(r: GitRunner): void { gitRunner = r; }
+
+export async function gitCompare(gitDir: string): Promise<{ behind: number; remoteHead: string; localHead: string } | null> {
+  try {
+    await gitRunner(gitDir, ["fetch", "origin", "main"]);
+    const behind = await gitRunner(gitDir, ["rev-list", "--count", "main..origin/main"]);
+    const head = await gitRunner(gitDir, ["log", "-1", "--format=%h %s", "origin/main"]);
+    const local = await gitRunner(gitDir, ["log", "-1", "--format=%h %s", "main"]);
+    if (behind.code !== 0) return null;
+    return {
+      behind: parseInt((behind.stdout || "0").trim(), 10) || 0,
+      remoteHead: (head.stdout || "").trim(),
+      localHead: (local.stdout || "").trim(),
+    };
+  } catch {
+    return null;
+  }
+}
+
+function pathJoin2(...parts: string[]): string {
+  return parts.filter(Boolean).join("/").replace(/\/+/g, "/");
+}
+void pathJoin2;
+
+/** npm-install form version check: current = package.json in pkgDir, latest = `npm view`.
+ * Plain string comparison (no semver range logic) — enough for the panel's up-to-date flag.
+ * Result is cached for NPM_CHECK_TTL_MS: run-status and /version both call this, and the
+ * service card polls run-status on focus — an uncached `npm view` (~0.5s child process)
+ * per poll would be wasteful. */
+const NPM_CHECK_TTL_MS = 10 * 60 * 1000;
+let npmCheckCache: { at: number; key: string; promise: Promise<Record<string, unknown> | null> } | null = null;
+export async function npmVersionCheck(cfg: NonNullable<UpdaterSettings["npmCheck"]>): Promise<Record<string, unknown> | null> {
+  const key = `${cfg.pkgDir}|${cfg.pkgName}|${cfg.registry || ""}`;
+  if (npmCheckCache && npmCheckCache.key === key && Date.now() - npmCheckCache.at < NPM_CHECK_TTL_MS) {
+    return npmCheckCache.promise;
+  }
+  const p = npmVersionCheckUncached(cfg).finally(() => { setTimeout(() => { if (npmCheckCache?.promise === p) npmCheckCache = null; }, NPM_CHECK_TTL_MS).unref?.(); });
+  npmCheckCache = { at: Date.now(), key, promise: p };
+  return p;
+}
+async function npmVersionCheckUncached(cfg: NonNullable<UpdaterSettings["npmCheck"]>): Promise<Record<string, unknown> | null> {
+  let current: string | null = null;
+  try {
+    const pkg = JSON.parse(readFileSync(join(cfg.pkgDir, "package.json"), "utf8")) as { version?: string };
+    current = pkg.version ?? null;
+  } catch {
+    // missing install / unreadable package.json → current stays null
+  }
+  const args = ["view", cfg.pkgName, "version"];
+  if (cfg.registry) args.push("--registry", cfg.registry);
+  const r = await spawnRunner("npm", args);
+  const latest = (r.stdout || "").trim().split("\n").pop()?.replace(/^v/, "") || "";
+  const ok = r.code === 0 && /^\d/.test(latest);
+  const norm = (s: string | null) => (s || "").replace(/^v/, "");
+  return {
+    pkgName: cfg.pkgName,
+    current,
+    latest: ok ? latest : null,
+    upToDate: ok && current != null && norm(current) === norm(latest),
+    error: ok ? null : (r.stderr || r.stdout || "npm view failed").trim().slice(0, 200),
+  };
+}
+
+
+
+// ============================================================================
+// Two-phase upgrade (prefetch -> commit) helpers
+// ============================================================================
+//
+// Phase A (`pi-web update --download`) runs while the server keeps serving and
+// is intentionally independent of the assistant: the panel starts it through
+// `st upgrade prefetch`, which runs the config's prefetchCommands detached and
+// reports progress through ~/.svc-assistant/prefetch.json.
+
+type PiWebUpdateStatus = {
+  channel?: string;
+  state?: {
+    status?: string;
+    version?: string;
+    fromVersion?: string;
+    cliPath?: string | null;
+    stagedAppDir?: string;
+    stagedSrc?: string;
+    stagedBytes?: number;
+    durationMs?: number;
+  } | null;
+  stagedReady?: boolean;
+};
+
+function piWebBinPath(settings: UpdaterSettings): string | null {
+  const dir = settings.pkgDir || "";
+  if (!dir) return null;
+  const bin = join(dir, "bin", "pi-web.js");
+  return existsSync(bin) ? bin : null;
+}
+
+/** `pi-web update --prefetch-status --json` from the running install. */
+async function readUpdateStatus(settings: UpdaterSettings): Promise<PiWebUpdateStatus | null> {
+  const bin = piWebBinPath(settings);
+  if (!bin) return null;
+  const r = await spawnRunner(process.execPath, [bin, "update", "--prefetch-status", "--json"]);
+  const line = (r.stdout || "").trim().split("\n").filter(Boolean).pop() || "";
+  try {
+    return JSON.parse(line) as PiWebUpdateStatus;
+  } catch {
+    return null;
+  }
+}
+
+/** `st upgrade prefetch status --json` (phase-A progress/state). */
+async function readPrefetchStatus(settings: UpdaterSettings): Promise<Record<string, unknown> | null> {
+  const r = await spawnRunner(settings.stCli, ["upgrade", "prefetch", "status", "--json"]);
+  const line = (r.stdout || "").trim().split("\n").filter(Boolean).pop() || "";
+  try {
+    return JSON.parse(line) as Record<string, unknown>;
+  } catch {
+    return null;
+  }
+}
+
+function prefetchStateFile(): string {
+  return join(svcAssistDir(), "prefetch.json");
+}
+
+/** The update commands the assistant runs inside the stop window. The staged CLI
+ *  snapshot is preferred: after the swap the new tree may predate these flags. */
+function upgradeCommandBlocks(settings: UpdaterSettings, status: PiWebUpdateStatus | null) {
+  const bin = piWebBinPath(settings);
+  const installDir = settings.pkgDir || "";
+  const cli = status?.state?.cliPath && existsSync(status.state.cliPath) ? status.state.cliPath : bin;
+  if (!cli) return null;
+  const node = process.execPath;
+  const registry = settings.npmCheck?.registry ? ["--registry", settings.npmCheck.registry] : [];
+  return {
+    prefetch: { cmd: node, args: [bin, "update", "--download", "--json", ...registry] },
+    commit: { cmd: node, args: [cli, "update", "--commit", "--pkg-dir", installDir, "--json"] },
+    rollback: { cmd: node, args: [cli, "update", "--rollback", "--pkg-dir", installDir, "--json"] },
+  };
+}
+
+async function generateUpgradeConfig(settings: UpdaterSettings, ctx: ExtServerContext, blocks: NonNullable<ReturnType<typeof upgradeCommandBlocks>>) {
+  const port = settings.piWebPort || 20341;
+  let svcName = "piweb";
+  let svcManager: string | undefined;
+  try {
+    const c = settings.upgradeConfig ? JSON.parse(readFileSync(settings.upgradeConfig, "utf8")) as Record<string, any> : null;
+    if (c?.service?.name) { svcName = c.service.name; svcManager = c.service.manager; }
+  } catch { /* unreadable → sampled defaults */ }
+  const basePath = process.env.PI_WEB_BASE_PATH || "";
+  const outPath = join(ctx.configDir || homeDir(), `assist-upgrade${genFlavor()}.generated.json`);
+  const cfg = {
+    plan: "upgrade",
+    parent: { port },
+    service: { name: svcName, ...(svcManager ? { manager: svcManager } : {}) },
+    upgrade: {
+      target: "prefetched",
+      prefetchCommands: [{ ...blocks.prefetch, timeout: "45m" }],
+      preCommands: [{ ...blocks.commit, timeout: "10m" }],
+      rollbackCommands: [{ ...blocks.rollback, timeout: "5m" }],
+      verify: { url: `http://127.0.0.1:${port}${basePath}/`, type: "status", timeout: "120s", interval: "2s" },
+    },
+    assistant: { autoStart: false, maxRuntime: "20m" },
+  };
+  writeFileSync(outPath, JSON.stringify(cfg, null, 2));
+  return outPath;
+}
+
+const SERVICE_VERBS = ["install", "uninstall", "start", "stop", "restart", "status", "logs", "enable", "disable"];
+
+const ext = {
+  id: "aiti-updater",
+
+  // client bundle + static UI slot declarations (host renders the toolbar button
+  // and dialog from this manifest; the client registers the actual renderers).
+  // i18n: zh-CN identity keys are the raw copy strings; en hand-translated (sysmon pattern).
+  client: "dist/aiti-updater-client-v2.mjs",
+  ui: {
+    // Eager batch: the lazy-client path resolves static labels against a trimmed
+    // manifest (no ui.i18n) — "i18n:" labels stay untranslated for lazy entries.
+    // Eager keeps the full manifest (labels follow the UI locale) and the client
+    // in the batch bundle (36KB, acceptable for an ops panel).
+    clientImmediately: true,
+    toolbar: [{ id: "aiti-updater-open", label: "i18n:up.toolbar.label", title: "i18n:up.toolbar.title", icon: "icons/refresh.svg" }],
+    dialogs: [{ id: "aiti-updater-panel", label: "i18n:up.panel.label" }],
+    i18n: {
+      "zh-CN": {
+        "up.toolbar.label": "升级助手",
+        "up.toolbar.title": "pi-web 更新面板（版本 / 更新）",
+        "up.panel.label": "升级助手",
+        "ext.displayName": "升级助手",
+        "升级助手": "升级助手",
+        "立刻更新": "立刻更新",
+        "更新中…": "更新中…",
+        "关闭": "关闭",
+        "升级完成（v{version}）—— 刷新页面查看新版本": "升级完成（v{version}）—— 刷新页面查看新版本",
+        "当前版本": "当前版本",
+        "最新版本": "最新版本",
+        "已是最新版本": "已是最新版本",
+        "有可用更新": "有可用更新",
+        "检查更新": "检查更新",
+        "检查中…": "检查中…",
+        "检查失败": "检查失败",
+        "安装并重启": "安装并重启",
+        "下载更新": "下载更新",
+        "预下载并构建": "预下载并构建",
+        "下载中…": "下载中…",
+        "已就绪": "已就绪",
+        "下载失败": "下载失败",
+        "该安装形态暂不支持先下载（npx/dev 或旧版本 CLI）": "该安装形态暂不支持先下载（npx/dev 或旧版本 CLI）",
+        "后台下载中，服务照常可用；完成后按钮变为“安装并重启”": "后台下载中，服务照常可用；完成后按钮变为“安装并重启”",
+        "服务管理": "服务管理",
+        "运行形态 / 注册服务 / 重启 / 停止 / 注销都在服务端口面板的 Pi-web 页": "运行形态 / 注册服务 / 重启 / 停止 / 注销都在服务端口面板的 Pi-web 页",
+      },
+      en: {
+        "up.toolbar.label": "Updater",
+        "up.toolbar.title": "pi-web update panel (version / update)",
+        "up.panel.label": "pi-web Updater",
+        "ext.displayName": "Upgrade Assistant",
+        "升级助手": "Upgrade Assistant",
+        "立刻更新": "Update now",
+        "更新中…": "Updating…",
+        "关闭": "Close",
+        "升级完成（v{version}）—— 刷新页面查看新版本": "Upgrade done (v{version}) — refresh to see the new version",
+        "当前版本": "Current",
+        "最新版本": "Latest",
+        "已是最新版本": "Up to date",
+        "有可用更新": "Update available",
+        "检查更新": "Check again",
+        "检查中…": "Checking…",
+        "检查失败": "Version check failed",
+        "安装并重启": "Install and restart",
+        "下载更新": "Download update",
+        "预下载并构建": "Prefetch and build",
+        "下载中…": "Downloading…",
+        "已就绪": "Ready",
+        "下载失败": "Download failed",
+        "该安装形态暂不支持先下载（npx/dev 或旧版本 CLI）": "This install shape cannot prefetch yet (npx/dev or an older CLI)",
+        "后台下载中，服务照常可用；完成后按钮变为“安装并重启”": "Downloading in the background — the server stays available; the button switches to Install and restart when done",
+        "服务管理": "Service management",
+        "运行形态 / 注册服务 / 重启 / 停止 / 注销都在服务端口面板的 Pi-web 页": "Run form / register / restart / stop / unregister all live on the Pi-web tab of the service ports panel",
+      },
+    },
+  },
+
+  server: {
+    async startup(_ctx: ExtServerContext): Promise<void> {
+      // No startup action for now; settings resolve per request (hot settings-file updates).
+    },
+
+    async shutdown(_ctx: ExtServerContext): Promise<void> {},
+
+    async api(req: Request, ctx: ExtApiContext): Promise<Response | null> {
+      const seg = ctx.path[0] ?? "";
+      const method = ctx.method.toUpperCase();
+      if (process.env.AITI_UPDATER_DEBUG) console.error("[api-dbg]", method, ctx.path.join("/"), "cfgDir:", ctx.configDir ?? "(none)");
+
+      // ---- run-form detection + register-as-service (M2) ----
+      // GET /runform: how is THIS pi-web running? The ground truth is the
+      // process cgroup: a persistent unit (UnitFileState non-empty) = managed
+      // ("service"); a transient/session unit (pi sessions, systemd-run, ssh)
+      // or no unit at all = bare process ("manual"). The config shape is
+      // reported separately (configForm) since it describes the upgrade
+      // default, not the current process.
+      if (seg === "runform" && method === "GET") {
+        const settings = resolveSettings(ctx);
+        let form: "service" | "manual" | "unknown" = "unknown";
+        let unit: string | null = null;
+        let configForm: string | null = null;
+        let plan: string | null = null;
+        if (settings.upgradeConfig) {
+          try {
+            const c = JSON.parse(readFileSync(settings.upgradeConfig, "utf8")) as Record<string, any>;
+            plan = c?.plan ?? null;
+            if (c?.service && !c?.parent?.start) configForm = "service";
+            else if (c?.parent?.start && !c?.service) configForm = "manual";
+          } catch { /* unreadable config */ }
+        }
+        if (process.platform === "linux") {
+          try {
+            const cg = readFileSync("/proc/self/cgroup", "utf8").trim();
+            const last = cg.split("/").pop() || "";
+            if (last.endsWith(".service") && !last.startsWith("session-")) unit = last;
+          } catch { /* not linux or no cgroup */ }
+        }
+        if (unit) {
+          // transient units have NO unit file: UnitFileState comes back empty.
+          // Only persistent units (enabled/disabled/static) really host us.
+          try {
+            const r = await spawnRunner("systemctl", ["show", unit, "--property=UnitFileState", "--no-pager"]);
+            const m = String(r.stdout || "").match(/UnitFileState=(\S+)/);
+            form = m ? "service" : "manual";
+            if (!m) unit = null; // transient unit: not a hosting unit, don't show it
+          } catch { form = "manual"; unit = null; }
+        } else {
+          form = "manual";
+        }
+        return jsonResponse({ form, unit, configForm, plan, port: settings.piWebPort ?? null });
+      }
+
+      // POST /register: generate a register-service config from THIS running
+      // process (rollback capital = how to bring the bare process back) + body
+      // overrides, then let the caller launch it via POST /launch {config}.
+      if (seg === "register" && method === "POST") {
+        const settings = resolveSettings(ctx);
+        if (!settings.stCli) return jsonResponse({ error: "no st cli configured" }, 400);
+        const body = (await readJson(req).catch(() => ({}))) ?? {};
+        const port = Number(body.port) || settings.piWebPort || 20341;
+        // env whitelist: the variables pi-web needs at runtime (the deployment
+        // env of the hosting unit / launcher) + caller-supplied pairs
+        const ENV_KEYS = [
+          "PORT", "NODE_ENV", "PI_WEB_HOSTNAME",
+          "PI_WEB_BASE_PATH", "PI_WEB_BUILD_BASEPATH", "PI_WEB_DEV_DIST", "PI_WEB_DIST_DIR",
+          "PI_WEB_BUNDLED_EXTENSIONS_DIR", "PI_WEB_EXTENSIONS_DIR", "PI_WEB_DATA_DIR", "PI_WEB_PKG_DIR",
+          "PI_WEB_DEFER_RELOAD", "AITI_DEV_PORT", "AITI_PROD_PORT",
+        ];
+        const sampledEnv: Record<string, string> = {};
+        for (const k of ENV_KEYS) if (process.env[k] !== undefined) sampledEnv[k] = process.env[k] as string;
+        const bodyEnv = (body.env && typeof body.env === "object") ? body.env as Record<string, string> : {};
+        const env = { ...sampledEnv, ...bodyEnv };
+        // launch sampling: process.argv inside the extension server is NEXT's
+        // argv (next start spawns the server) — not the host launcher. Prefer,
+        // in order: explicit body.launch; the pkg-dir assembly (npm/unit
+        // deployments: node <pkgDir>/bin/pi-web.js from the repo root); last
+        // resort process.argv.
+        let launch: { cmd: string; args: string[]; cwd: string };
+        const bLaunch = (body.launch && typeof body.launch === "object") ? body.launch as any : null;
+        if (bLaunch?.cmd && bLaunch.cwd) {
+          launch = { cmd: String(bLaunch.cmd), args: Array.isArray(bLaunch.args) ? bLaunch.args.map(String) : [], cwd: String(bLaunch.cwd) };
+        } else if (process.env.PI_WEB_PKG_DIR) {
+          const pkgDir = process.env.PI_WEB_PKG_DIR;
+          // walk up through @scope / node_modules segments to the install root
+          // (scoped: pkg/@aiti-ai/pi-web -> repo root; plain: pkg/node_modules/pi-web -> repo root)
+          let root = dirname(pkgDir);
+          while (basename(root) === "node_modules" || basename(root).startsWith("@")) root = dirname(root);
+          launch = {
+            cmd: process.execPath,
+            args: [join(pkgDir, "bin", "pi-web.js")],
+            cwd: root,
+          };
+        } else {
+          launch = { cmd: process.execPath, args: process.argv.slice(1), cwd: process.cwd() };
+        }
+        if (!existsSync(launch.cwd)) return jsonResponse({ error: `sampled cwd does not exist: ${launch.cwd}` }, 500);
+        const basePath = process.env.PI_WEB_BASE_PATH || "";
+        const name = String(body.name || "piweb").replace(/[^\w.-]/g, "").slice(0, 48) || "piweb";
+        const cfgDir = ctx.configDir || homeDir();
+        const outPath = join(cfgDir, `register-service${genFlavor()}.generated.json`);
+        // owner of the bare process (the user it currently runs as): st stat %U
+        // resolves the username from the uid — flows into service.user so the
+        // registered unit carries User= instead of defaulting to root when the
+        // registering assistant itself ran privileged
+        const owner = await new Promise<string>((resolve) => {
+          execFile("stat", ["-c", "%U", launch.cwd], { timeout: 5000 }, (err, stdout) => {
+            const u = String(stdout || "").trim();
+            resolve(u && /^[a-z_][a-z0-9_-]{0,31}$/i.test(u) ? u : process.env.USER || process.env.LOGNAME || "");
+          });
+        });
+        const gen = {
+          plan: "register-service",
+          parent: { port, start: { cmd: launch.cmd, args: launch.args, cwd: launch.cwd, env } },
+          service: {
+            name,
+            ...(body.displayName ? { displayName: String(body.displayName) } : {}),
+            ...(body.manager ? { manager: String(body.manager) } : {}),
+            ...(body.replace ? { replace: true } : {}),
+            ...(owner ? { user: owner } : {}),
+            install: { cmd: launch.cmd, args: launch.args, cwd: launch.cwd, env, description: body.displayName || `pi-web ${name}` },
+          },
+          upgrade: { verify: { url: `http://127.0.0.1:${port}${basePath}/`, type: "status", timeout: "60s", interval: "1s" } },
+          assistant: { autoStart: false, maxRuntime: "15m" },
+        };
+        writeFileSync(outPath, JSON.stringify(gen, null, 2));
+        return jsonResponse({ configPath: outPath, name, port, launch, owner, sampledEnvKeys: Object.keys(sampledEnv), plan: "register-service" });
+      }
+
+      // GET /run-status: everything the header strip renders — form detection
+      // (runform logic) + identity/params (manager, service name, launch cmd,
+      // unit path, port/basePath, pid) + versions + last health. Degrades to
+      // form:"unknown" on sampling failure; never throws.
+      if (seg === "run-status" && method === "GET") {
+        const settings = resolveSettings(ctx);
+        const out: Record<string, unknown> = { form: "unknown", port: settings.piWebPort ?? null };
+        try {
+          // ---- form (same logic as /runform) ----
+          let unit: string | null = null;
+          let configForm: string | null = null;
+          let plan: string | null = null;
+          let cfgService: Record<string, any> | null = null;
+          if (settings.upgradeConfig) {
+            try {
+              const c = JSON.parse(readFileSync(settings.upgradeConfig, "utf8")) as Record<string, any>;
+              plan = c?.plan ?? null;
+              cfgService = c?.service ?? null;
+              if (c?.service && !c?.parent?.start) configForm = "service";
+              else if (c?.parent?.start && !c?.service) configForm = "manual";
+            } catch { /* unreadable config */ }
+          }
+          if (process.platform === "linux") {
+            try {
+              const cg = readFileSync("/proc/self/cgroup", "utf8").trim();
+              const last = cg.split("/").pop() || "";
+              if (last.endsWith(".service") && !last.startsWith("session-")) unit = last;
+            } catch { /* no cgroup */ }
+          }
+          let form: "service" | "manual" = "manual";
+          if (unit) {
+            try {
+              const r = await spawnRunner("systemctl", ["show", unit, "--property=UnitFileState,FragmentPath,MainPID,ActiveState,ExecMainStartTimestamp", "--no-pager"]);
+              const txt = String(r.stdout || "");
+              const ufs = txt.match(/UnitFileState=(\S+)/);
+              if (!ufs) { unit = null; }
+              else {
+                form = "service";
+                out.unit = unit;
+                out.unitFile = (txt.match(/FragmentPath=(\S+)/) || [])[1] || null;
+                out.unitState = (txt.match(/ActiveState=(\S+)/) || [])[1] || null;
+                out.unitEnabled = ufs[1];
+                const mp = txt.match(/MainPID=(\d+)/);
+                out.pid = mp && mp[1] !== "0" ? Number(mp[1]) : null;
+                const st = txt.match(/ExecMainStartTimestamp=(.+)/);
+                if (st && st[1].trim()) {
+                  const t0 = Date.parse(st[1].trim());
+                  if (!Number.isNaN(t0) && Date.now() - t0 > 0) out.uptimeMs = Date.now() - t0; // negative/garbage → omit
+                }
+              }
+            } catch { unit = null; }
+          }
+          out.form = form;
+          out.configForm = configForm;
+          out.plan = plan;
+          // ---- identity/params ----
+          out.serviceName = cfgService?.name ?? null;
+          out.displayName = cfgService?.displayName ?? null;
+          out.manager = form === "service" ? (cfgService?.manager || (unit ? "systemd" : null)) : null;
+          out.basePath = process.env.PI_WEB_BASE_PATH || "/";
+          // launch sampling (same precedence as /register)
+          const ENV_KEYS = ["PORT", "NODE_ENV", "PI_WEB_HOSTNAME", "PI_WEB_BASE_PATH", "PI_WEB_BUILD_BASEPATH", "PI_WEB_DEV_DIST", "PI_WEB_DIST_DIR", "PI_WEB_BUNDLED_EXTENSIONS_DIR", "PI_WEB_EXTENSIONS_DIR", "PI_WEB_DATA_DIR", "PI_WEB_PKG_DIR", "PI_WEB_DEFER_RELOAD", "AITI_DEV_PORT", "AITI_PROD_PORT"];
+          const envKeys = ENV_KEYS.filter((k) => process.env[k] !== undefined);
+          out.envKeys = envKeys;
+          let launch: Record<string, unknown> | null = null;
+          if (process.env.PI_WEB_PKG_DIR) {
+            const pkgDir = process.env.PI_WEB_PKG_DIR;
+            let root = dirname(pkgDir);
+            while (basename(root) === "node_modules" || basename(root).startsWith("@")) root = dirname(root);
+            launch = { cmd: process.execPath, args: [join(pkgDir, "bin", "pi-web.js")], cwd: root };
+          } else {
+            launch = { cmd: process.execPath, args: process.argv.slice(1), cwd: process.cwd() };
+          }
+          out.launch = launch;
+          if (!out.pid) out.pid = process.pid;
+          // ---- versions (same data the app-update banner uses) ----
+          try {
+            const npm = settings.npmCheck ? await npmVersionCheck(settings.npmCheck) : null;
+            if (npm) out.versions = { current: (npm as any).current ?? null, latest: (npm as any).latest ?? null, upToDate: (npm as any).upToDate ?? null };
+          } catch { /* version check optional */ }
+        } catch (e) {
+          out.sampleError = String((e as Error).message || e).slice(0, 160);
+        }
+        return jsonResponse(out);
+      }
+
+      // GET /register-preflight: three-state conflict detection before the
+      // register flow. State is decided from the port occupier's cgroup:
+      //   free        — nobody listens on the port
+      //   self-managed — the occupier runs inside a PERSISTENT unit whose name
+      //                  matches the target service AND whose ExecStart/cwd
+      //                  match the sampled launch (same-condition hosting)
+      //   conflict    — a persistent unit with a DIFFERENT name, or any other
+      //                  non-matching persistent occupier
+      //   bare        — transient unit / no unit (a plain bare process; safe
+      //                  to stop-and-take-over)
+      if (seg === "register-preflight" && method === "GET") {
+        const settings = resolveSettings(ctx);
+        const port = settings.piWebPort || 20341;
+        const out: Record<string, unknown> = { port, state: "free", occupier: null };
+        try {
+          // sample the current launch (same precedence as /register)
+          let launch: { cmd: string; args: string[]; cwd: string };
+          if (process.env.PI_WEB_PKG_DIR) {
+            const pkgDir = process.env.PI_WEB_PKG_DIR;
+            let root = dirname(pkgDir);
+            while (basename(root) === "node_modules" || basename(root).startsWith("@")) root = dirname(root);
+            launch = { cmd: process.execPath, args: [join(pkgDir, "bin", "pi-web.js")], cwd: root };
+          } else {
+            launch = { cmd: process.execPath, args: process.argv.slice(1), cwd: process.cwd() };
+          }
+          out.launch = launch;
+
+          // target identity from the upgrade config
+          let targetName: string | null = null;
+          try {
+            const c = settings.upgradeConfig ? JSON.parse(readFileSync(settings.upgradeConfig, "utf8")) as Record<string, any> : null;
+            if (c?.service?.name) targetName = c.service.name;
+          } catch { /* unreadable */ }
+          out.targetName = targetName;
+
+          // occupier pid
+          const { execFile } = await import("node:child_process");
+          const pid = await new Promise<number | null>((resolve) => {
+            // ss-based pid lookup is linux-specific; reuse the util the assistant uses
+            execFile("bash", ["-c", `ss -tlnp 2>/dev/null | grep ":${port} " | grep -oP 'pid=\\K[0-9]+' | head -1`], { timeout: 5000 }, (err, stdout) => {
+              const v = String(stdout || "").trim();
+              resolve(v ? Number(v) : null);
+            });
+          });
+          if (!pid) return jsonResponse({ ...out, state: "free" });
+          out.occupierPid = pid;
+
+          // occupier unit from its cgroup
+          let unit: string | null = null;
+          try {
+            const cg = readFileSync(`/proc/${pid}/cgroup`, "utf8").trim();
+            const last = cg.split("/").pop() || "";
+            if (last.endsWith(".service") && !last.startsWith("session-")) unit = last;
+          } catch { /* gone */ }
+          out.occupierUnit = unit;
+
+          if (!unit) { out.state = "bare"; return jsonResponse(out); }
+
+          // persistent unit? (UnitFileState non-empty)
+          const show = await new Promise<string>((resolve) => {
+            execFile("systemctl", ["show", unit, "--property=UnitFileState,FragmentPath,ExecStart,ActiveState", "--no-pager"], { timeout: 5000 }, (err, stdout) => resolve(String(stdout || "")));
+          });
+          const ufs = show.match(/UnitFileState=(\S+)/);
+          const frag = (show.match(/FragmentPath=(\S+)/) || [])[1] || null;
+          const active = (show.match(/ActiveState=(\S+)/) || [])[1] || null;
+          const execStart = ((show.match(/ExecStart={2}([^\n]*)/) || [])[1] || "").trim();
+          out.occupierUnitFile = frag;
+          out.occupierActive = active;
+
+          if (!ufs) { out.state = "bare"; out.occupierUnit = null; return jsonResponse(out); } // transient → bare
+
+          // same-condition check: unit name matches target AND the unit's cwd/cmd
+          // fragment matches the sampled launch (loose: first path segment + cwd)
+          const unitBase = unit.replace(/\.service$/, "");
+          const nameMatch = !targetName || unitBase === targetName;
+          const fragMatchesLaunch = !!(frag && launch.cwd && (frag.includes(launch.cwd.split("/").slice(-2).join("/")) || frag.includes(unitBase)));
+          const launchPathMatches = Array.isArray(launch.args) && launch.args[0] && String(execStart).includes(String(launch.args[0]).split("/").slice(-3).join("/").split("/")[0] || "pi-web");
+          out.matchesCurrent = nameMatch && (fragMatchesLaunch || launchPathMatches);
+          out.state = nameMatch ? "self-managed" : "conflict";
+          out.occupierExecStart = execStart.slice(0, 200);
+          return jsonResponse(out);
+        } catch (e) {
+          out.preflightError = String((e as Error).message || e).slice(0, 160);
+          return jsonResponse(out);
+        }
+      }
+
+      if (seg === "assist-plan" && method === "POST") {
+        const settings = resolveSettings(ctx);
+        const body = (await readJson(req).catch(() => ({}))) ?? {};
+        const plan = String(body.plan || "");
+        if (!"stop-service,unregister-service,restart-service".split(",").includes(plan)) return jsonResponse({ error: `plan must be stop-service | unregister-service | restart-service` }, 400);
+        const port = settings.piWebPort || 20341;
+        // reuse the /register sampling (launch + env)
+        const ENV_KEYS = ["PORT", "NODE_ENV", "PI_WEB_HOSTNAME", "PI_WEB_BASE_PATH", "PI_WEB_BUILD_BASEPATH", "PI_WEB_DEV_DIST", "PI_WEB_DIST_DIR", "PI_WEB_BUNDLED_EXTENSIONS_DIR", "PI_WEB_EXTENSIONS_DIR", "PI_WEB_DATA_DIR", "PI_WEB_PKG_DIR", "PI_WEB_DEFER_RELOAD", "AITI_DEV_PORT", "AITI_PROD_PORT"];
+        const sampledEnv: Record<string, string> = {};
+        for (const k of ENV_KEYS) if (process.env[k] !== undefined) sampledEnv[k] = process.env[k] as string;
+        let launch: { cmd: string; args: string[]; cwd: string };
+        if (process.env.PI_WEB_PKG_DIR) {
+          const pkgDir = process.env.PI_WEB_PKG_DIR;
+          let root = dirname(pkgDir);
+          while (basename(root) === "node_modules" || basename(root).startsWith("@")) root = dirname(root);
+          launch = { cmd: process.execPath, args: [join(pkgDir, "bin", "pi-web.js")], cwd: root };
+        } else {
+          launch = { cmd: process.execPath, args: process.argv.slice(1), cwd: process.cwd() };
+        }
+        // service identity: from the upgrade config's service block (managed form)
+        let svcName = String(body.name || "piweb").replace(/[^\w.-]/g, "").slice(0, 48) || "piweb";
+        let svcManager: string | undefined;
+        try {
+          const c = settings.upgradeConfig ? JSON.parse(readFileSync(settings.upgradeConfig, "utf8")) as Record<string, any> : null;
+          if (c?.service?.name) { svcName = c.service.name; svcManager = c.service.manager; }
+        } catch { /* config unreadable → sampled defaults */ }
+        const cfgDir = ctx.configDir || homeDir();
+        const outPath = join(cfgDir, `assist-${plan}${genFlavor()}.generated.json`);
+        const gen: Record<string, unknown> = {
+          plan,
+          parent: { port, start: { cmd: launch.cmd, args: launch.args, cwd: launch.cwd, env: sampledEnv } },
+          assistant: { autoStart: false, maxRuntime: "15m" },
+        };
+        if (plan === "unregister-service") {
+          gen.service = { name: svcName, ...(svcManager ? { manager: svcManager } : {}), install: { cmd: launch.cmd, args: launch.args, cwd: launch.cwd, env: sampledEnv } };
+        } else if (svcManager) {
+          gen.service = { name: svcName, manager: svcManager };
+        }
+        writeFileSync(outPath, JSON.stringify(gen, null, 2));
+        return jsonResponse({ configPath: outPath, plan, port, serviceName: svcName });
+      }
+
+      // ---- two-phase upgrade: phase A (prefetch) without the assistant window ----
+      // POST /prefetch: build the upgrade config (prefetch/commit/rollback command
+      // blocks) and start `st upgrade prefetch --detach`. No assistant, no port, no
+      // parent interaction: the server keeps serving while the payload downloads.
+      if (seg === "prefetch" && method === "POST" && !ctx.path[1]) {
+        const settings = resolveSettings(ctx);
+        const body = (await readJson(req).catch(() => ({}))) ?? {};
+        const status = await readUpdateStatus(settings);
+        const blocks = upgradeCommandBlocks(settings, status);
+        if (!blocks) return jsonResponse({ error: "no pi-web launcher found (PI_WEB_PKG_DIR)" }, 400);
+        if (body.to && typeof body.to === "string") {
+          blocks.prefetch.args = [...blocks.prefetch.args.slice(0, 3), "--to", String(body.to), ...blocks.prefetch.args.slice(3)];
+        }
+        if (body.ref && typeof body.ref === "string") {
+          blocks.prefetch.args.push("--ref", String(body.ref));
+        }
+        const configPath = await generateUpgradeConfig(settings, ctx, blocks);
+        const r = await spawnRunner(settings.stCli, ["upgrade", "prefetch", "--config", configPath, "--detach"]);
+        const started = r.code === 0 && /started|running/i.test(r.stdout || "");
+        return jsonResponse({
+          started,
+          configPath,
+          channel: status?.channel ?? null,
+          stagedReady: status?.stagedReady === true,
+          target: status?.state?.version ?? null,
+          output: (r.stdout || r.stderr || "").trim().slice(0, 400),
+        }, started ? 200 : 502);
+      }
+
+      // GET /prefetch: phase-A state (pi-web's own prefetch state + st's progress).
+      if (seg === "prefetch" && method === "GET" && !ctx.path[1]) {
+        const settings = resolveSettings(ctx);
+        const [status, st] = await Promise.all([readUpdateStatus(settings), readPrefetchStatus(settings)]);
+        return jsonResponse({
+          channel: status?.channel ?? null,
+          stagedReady: status?.stagedReady === true,
+          state: status?.state ?? null,
+          prefetch: st ?? null,
+        });
+      }
+
+      // GET /prefetch/events: SSE tail of the prefetch state file. One snapshot on
+      // connect, then fs.watch events (never a poll loop); the stream closes when
+      // the prefetch reaches done/failed.
+      if (seg === "prefetch" && method === "GET" && ctx.path[1] === "events") {
+        const file = prefetchStateFile();
+        const encoder = new TextEncoder();
+        const stream = new ReadableStream<Uint8Array>({
+          start(controller) {
+            let closed = false;
+            let watcher: ReturnType<typeof watch> | null = null;
+            let timer: ReturnType<typeof setInterval> | null = null;
+            const send = (payload: unknown) => {
+              if (closed) return;
+              try { controller.enqueue(encoder.encode(`data: ${JSON.stringify(payload)}\n\n`)); } catch { closed = true; }
+            };
+            const close = () => {
+              if (closed) { if (timer) clearInterval(timer); return; }
+              closed = true;
+              if (timer) clearInterval(timer);
+              try { watcher?.close(); } catch { /* already closed */ }
+              try { controller.close(); } catch { /* already closed */ }
+            };
+            const read = () => {
+              try {
+                const state = JSON.parse(readFileSync(file, "utf8")) as Record<string, unknown>;
+                send(state);
+                if (state?.status === "done" || state?.status === "failed") close();
+                return state;
+              } catch {
+                send({ status: "idle" });
+                return null;
+              }
+            };
+            const state = read();
+            if (state?.status === "done" || state?.status === "failed") { close(); return; }
+            try {
+              watcher = watch(dirname(file), (_event, name) => {
+                if (!name || String(name) === "prefetch.json") read();
+              });
+              watcher.on("error", close);
+            } catch {
+              close();
+              return;
+            }
+            // Keepalive comment so a proxy does not drop an idle stream.
+            timer = setInterval(() => {
+              if (closed) return;
+              try { controller.enqueue(encoder.encode(": keepalive\n\n")); } catch { close(); }
+            }, 15_000);
+            timer.unref?.();
+          },
+        });
+        return new Response(stream, {
+          status: 200,
+          headers: { "Content-Type": "text/event-stream", "Cache-Control": "no-store", Connection: "keep-alive" },
+        });
+      }
+
+      // POST /prefetch/cancel: stop the detached prefetch (exact pid from the lock).
+      if (seg === "prefetch" && method === "POST" && ctx.path[1] === "cancel") {
+        const settings = resolveSettings(ctx);
+        const st = await readPrefetchStatus(settings);
+        const pid = Number((st?.lock as Record<string, unknown> | undefined)?.pid);
+        if (!Number.isInteger(pid) || pid <= 0) return jsonResponse({ cancelled: false, reason: "no running prefetch" }, 409);
+        try {
+          process.kill(pid, "SIGTERM");
+          return jsonResponse({ cancelled: true, pid });
+        } catch (e) {
+          return jsonResponse({ cancelled: false, reason: String((e as Error).message || e) }, 500);
+        }
+      }
+
+      // GET /preflight: what the panel needs to label its buttons — is a prefetch
+      // possible (channel), what blocks it, and is a staged update ready?
+      if (seg === "preflight" && method === "GET") {
+        const settings = resolveSettings(ctx);
+        const status = await readUpdateStatus(settings);
+        const st = await readPrefetchStatus(settings);
+        const state = status?.state ?? null;
+        return jsonResponse({
+          channel: status?.channel ?? null,
+          stagedReady: status?.stagedReady === true,
+          target: state?.version ?? null,
+          fromVersion: state?.fromVersion ?? null,
+          cliPath: state?.cliPath ?? null,
+          prefetchRunning: Boolean((st as Record<string, unknown> | null)?.running),
+          prefetch: (st as Record<string, unknown> | null)?.state ?? null,
+          canPrefetch: status !== null,
+        });
+      }
+
+      if (seg === "version" && method === "GET") {
+        const settings = resolveSettings(ctx);
+        const r = await spawnRunner(settings.stCli, ["upgrade", "version"]);
+        const live = await liveRequest("GET", "/status");
+        const compare = settings.upgradeGitDir ? await gitCompare(settings.upgradeGitDir) : null;
+        const npm = settings.npmCheck ? await npmVersionCheck(settings.npmCheck) : null;
+        return jsonResponse({
+          st: stResponse(r, true).ok ? JSON.parse((r.stdout || "{}").trim() || "{}") : { raw: (r.stderr || r.stdout || "").trim().slice(0, 200) },
+          piWeb: { port: settings.piWebPort ?? 20341 },
+          live: live ? { phase: (live.json as Record<string, unknown>)?.phase ?? null } : null,
+          lastReport: await readLastReportAsync(),
+          compare,
+          npm,
+        });
+      }
+
+      if (seg === "status" && method === "GET") {
+        const snap = await statusSnapshotShared(ctx);
+        return jsonResponse(snap.body, snap.status);
+      }
+
+      if (seg === "events" && method === "GET") {
+        const stream = await liveEventsStream();
+        if (stream) return stream;
+        return jsonResponse({ error: "no live assistant (check lock / run dir)" }, 503);
+      }
+
+      // Launch pipeline (ui-takeover M1): runner-based spawn → ready wait (event-driven) →
+      // candidate probing → frontend window.open(recommended). autoStart=false is enforced
+      // drill/orchestration-side: the assistant boots into the ARMED gate and parent stops only after the user confirms there.
+      if (seg === "launch" && method === "POST") {
+        const settings = resolveSettings(ctx);
+        let providerConfigured: boolean | undefined = undefined;
+        const launchBodyEarly = await readJson(req).catch(() => ({}));
+        // config override: the register flow generates a one-shot config and
+        // launches with it (settings.upgradeConfig stays the upgrade default)
+        const cfgOverride = ((launchBodyEarly as any)?.config as string | undefined) || "";
+        const activeConfig = cfgOverride || settings.upgradeConfig;
+        if (!activeConfig) return jsonResponse({ error: "no upgrade config (settings.upgradeConfig)" }, 400);
+        const launchBody = launchBodyEarly;
+        const exposeMode = (launchBody as any)?.exposeMode as string | undefined;
+        // Normalize: the chooser sends the bare provider ("bore") — the st core
+        // wants "tunnel:<provider>" (it splits on ":" and passes --tunnel <p>).
+        if (exposeMode && !/^(tunnel|proxy|portmap|both|ipv6)(:|$)/.test(exposeMode)) {
+          exposeMode = exposeMode === "portmap" ? "portmap" : `tunnel:${exposeMode}`;
+        }
+        // Idempotent re-open: when an ARMED/live assistant is already up and its
+        // page answers, return its URL instead of spawning a second one (the st
+        // core refuses concurrent runs — repeated Update clicks must reopen the
+        // existing assistant window, not fail).
+        const respondWithUrls = async (runner: string, lock: LockShape, alreadyRunning: boolean, exposedUrl?: { kind: string; url: string }) => {
+          const tk = assistantToken(lock);
+          const browserHost = req.headers.get("host");
+          const urls = await (launchDeps.probeCandidatesFn || defaultProbeCandidates)(lock.port!, tk, browserHost);
+          if (exposedUrl) urls.unshift({ url: exposedUrl.url, reachable: true, source: "expose" } as any);
+          const rec = urls.find((u) => u.reachable);
+          return jsonResponse({
+            launched: true,
+            runner,
+            port: lock.port,
+            urls,
+            recommended: rec?.url ?? null,
+            allUnreachable: !rec,
+            providerConfigured,
+            ...(alreadyRunning ? { alreadyRunning: true } : {}),
+          });
+        };
+        const existing = readLock();
+        if (existing?.port) {
+          const alive = await fetch(`http://127.0.0.1:${existing.port}/`, { signal: AbortSignal.timeout(1500) })
+            .then((r) => r.status < 500).catch(() => false);
+          if (alive && !exposeMode) {
+            // Idempotent reopen ONLY when no expose mode was requested and the
+            // live assistant runs the SAME upgrade semantics — reopening an
+            // assistant with different semantics would run the wrong upgrade.
+            const same = configFingerprint(existing.configPath) !== null
+              && configFingerprint(existing.configPath) === configFingerprint(activeConfig);
+            if (same) return respondWithUrls("existing", existing, true);
+            // Different config: gracefully stop the old assistant via its own
+            // management API, then fall through and spawn a fresh one.
+            const tk = assistantToken(existing);
+            await fetch(`http://127.0.0.1:${existing.port}/shutdown`, {
+              method: "POST",
+              headers: tk ? { "X-Assistant-Token": tk } : {},
+              signal: AbortSignal.timeout(3000),
+            }).catch(() => { /* it may already be gone */ });
+            // bounded settle: the assistant process exits and clears its lock;
+            // then fall through and spawn the fresh one in the same click (the
+            // placeholder window stays on "launching" until the new one is ready)
+            await new Promise((r) => setTimeout(r, 1500));
+            try { unlinkSync(join(svcAssistDir(), "lock.json")); } catch { /* core may have cleared it */ }
+          }
+          // stale lock (dead pid / unreachable page): the st core refuses to start
+          // while any lock file exists — clear it so this launch can proceed.
+          try { unlinkSync(join(svcAssistDir(), "lock.json")); } catch { /* best-effort */ }
+        }
+        const prevMtime = (() => { try { return statSync(join(svcAssistDir(), "lock.json")).mtimeMs; } catch { return 0; } })();
+        // provider preset check — same config source the service-tunnels panel
+        // reads (~/.config/service-tunnels/tunnels.json), so the panel and this
+        // chooser always agree. Types that work without a preset (bore/serveo/
+        // localtunnel/cloudflared with defaults) skip the check.
+        const provider = exposeMode?.startsWith("tunnel:") ? exposeMode.slice("tunnel:".length) : undefined;
+        if (provider && !["bore", "serveo", "localtunnel", "cloudflared"].includes(provider)) {
+          try {
+            const stCfg = JSON.parse(readFileSync(join(homeDir(), ".config", "service-tunnels", "tunnels.json"), "utf8")) as any[];
+            providerConfigured = Array.isArray(stCfg) && stCfg.some((t) => t.name === provider);
+          } catch { providerConfigured = false; /* unreadable → prompt for setup */ }
+        }
+        // unconfigured credential-gated provider → 422 with a setup hint (the
+        // frontend opens the service-tunnels panel; no wasted spawn)
+        if (provider && providerConfigured === false) {
+          return jsonResponse({
+            error: `tunnel:${provider} is not configured`,
+            provider,
+            setupHint: true,
+          }, 422);
+        }
+        const argvForRun = buildRunArgv(settings, { config: activeConfig, expose: !!exposeMode, exposeMode });
+        // tunnel via bore: point it at the self-hosted server when configured
+        // (default bore.pub is a community server that may be unreachable)
+        let extraEnv = exposeMode?.startsWith("tunnel") && settings.boreServer
+          ? { SERVICE_TUNNELS_BORE_SERVER: settings.boreServer }
+          : undefined;
+        // source page (url + title of the pi-web page the user launched from):
+        // shown on the assistant status page as a clickable back-link to the origin page. Sanitized
+        // to sane lengths; rides systemd-run --setenv into the assistant env.
+        const src = (launchBodyEarly as any)?.source as { url?: string; title?: string } | undefined;
+        if (src?.url || src?.title) {
+          extraEnv = { ...(extraEnv || {}), ASSISTANT_SOURCE_URL: String(src.url || "").slice(0, 500), ASSISTANT_SOURCE_TITLE: String(src.title || "").slice(0, 200) };
+        }
+        const launched = await runnerLaunch(settings.stCli, argvForRun, extraEnv);
+        if (launched.runner === "systemd-run" && launched.stderr) {
+          return jsonResponse({ error: "systemd-run failed", detail: launched.stderr }, 502);
+        }
+        const lock = await (launchDeps.waitForReadyFn || defaultWaitForReady)(prevMtime);
+        if (!lock?.port) return jsonResponse({ error: "assistant did not become ready in 20s", runner: launched.runner }, 502);
+        // With an explicit expose mode the tunnel/portmap URL lands ASYNCHRONOUSLY
+        // (~10-25s after boot: bore/cloudflared handshake). Bounded wait on
+        // /status until a non-local URL appears so the launch response carries it
+        // (bounded probe, not a poll loop — the user explicitly requested expose).
+        let exposedUrl: { kind: string; url: string } | undefined;
+        if (exposeMode) {
+          // the tunnel/portmap URL lands asynchronously (~10-25s after boot):
+          // bounded wait on /status until a non-local URL appears, then merge it
+          // into the candidate list (this is a bounded probe, not a poll loop —
+          // the user explicitly requested expose)
+          for (let i = 0; i < 8; i++) {
+            await new Promise((r) => setTimeout(r, 3000));
+            const st = await fetch(`http://127.0.0.1:${lock.port}/status`, { signal: AbortSignal.timeout(2000) })
+              .then((r) => r.json()).catch(() => null);
+            exposedUrl = (st?.urls || []).find((u: any) => u.kind && u.kind !== "local");
+            if (exposedUrl) break;
+          }
+        }
+        return respondWithUrls(launched.runner, lock, false, exposedUrl);
+      }
+
+      if (seg === "run" && method === "POST") {
+        const body = (await readJson(req)) ?? {};
+        const settings = resolveSettings(ctx);
+        const cfg = (body.config as string) || settings.upgradeConfig;
+        if (!cfg) return jsonResponse({ error: "no upgrade config (settings/body)" }, 400);
+        // daemon-first: the daemon's upgrade.run derives the vendored core detached (§11.2);
+        // self-host isolation semantics unchanged; the --yes gate is fixed on the daemon handler side.
+        const rpc = await rpcCaller("upgrade.run", { config: cfg, noExpose: body.expose !== true }, settings);
+        if (rpc?.ok) {
+          return jsonResponse({ handedOff: true, source: "daemon", ...(rpc.json as Record<string, unknown>) });
+        }
+        let argv: string[];
+        try {
+          argv = buildRunArgv(settings, { config: body.config as string, expose: body.expose === true });
+        } catch (e) {
+          return jsonResponse({ error: (e as Error).message }, 400);
+        }
+        // Production gate: --yes injected server-side (never visible to the browser); the host UI already double-confirmed.
+        // argv[0] is the real "upgrade" subcommand, not a placeholder — pass the full argv
+        // (slice(1) dropped it: st received an orphan "run" and printed usage, exit 2).
+        const r = await spawnRunner(settings.stCli, argv);
+        // Return at handoff: the isolated copy runs detached; progress flows via SSE/status.
+        return jsonResponse({ handedOff: true, code: r.code, output: (r.stdout || r.stderr || "").trim().slice(0, 500) });
+      }
+
+      if (seg === "rollback" && method === "POST") {
+        const live = await liveRequest("POST", "/rollback");
+        if (!live) return jsonResponse({ error: "no live assistant to roll back" }, 409);
+        return jsonResponse(live.json, live.status);
+      }
+
+      if (seg === "stop" && method === "POST") {
+        const live = await liveRequest("POST", "/shutdown");
+        if (live) return jsonResponse(live.json, live.status);
+        // Live unreachable (downtime window/recover): the daemon holds lock port+token and forwards the shutdown
+        const rpc = await rpcCaller("upgrade.stop", undefined, resolveSettings(ctx));
+        if (rpc?.ok) {
+          return jsonResponse({ source: "daemon", ...(rpc.json as Record<string, unknown>) });
+        }
+        return jsonResponse({ error: "no live assistant to stop" }, 409);
+      }
+
+      // async recover pipeline: detached child writes service-runs/<runId>/events.jsonl
+      if (seg === "service" && method === "POST" && ctx.path[1] === "restart-pipeline") {
+        const settings = resolveSettings(ctx);
+        if (!settings.upgradeConfig) return jsonResponse({ error: "no upgrade config (settings.upgradeConfig)" }, 400);
+        const runId = new Date().toISOString().replace(/[-:T]/g, "").replace(/\..+$/, "");
+        const runDir = join(homeDir(), ".svc-assistant", "service-runs", runId);
+        const child = spawn(process.execPath, [settings.stCli, "service", "__pipeline-run",
+          "--config", settings.upgradeConfig, "--run-id", runId], { detached: true, stdio: "ignore" });
+        child.unref();
+        return jsonResponse({ handedOff: true, runId, runDir });
+      }
+
+      // pipeline progress poll: events + report of the latest (or given) run
+      if (seg === "service" && method === "GET" && ctx.path[1] === "pipeline") {
+        const runId = ctx.searchParams.get("runId");
+        const runsDir = join(homeDir(), ".svc-assistant", "service-runs");
+        let dir: string | null = null;
+        try {
+          dir = runId ? join(runsDir, runId) : readdirSync(runsDir).sort().reverse().map((n) => join(runsDir, n))[0] ?? null;
+        } catch {
+          dir = null;
+        }
+        if (!dir || !existsSync(dir)) return jsonResponse({ error: "no pipeline runs" }, 404);
+        let events: unknown[] = [];
+        let report: unknown = null;
+        try {
+          events = readFileSync(join(dir, "events.jsonl"), "utf8").split("\n").filter(Boolean)
+            .map((l) => { try { return JSON.parse(l) as unknown; } catch { return null; } }).filter(Boolean);
+        } catch { /* no events yet */ }
+        try { report = JSON.parse(readFileSync(join(dir, "report.json"), "utf8")); } catch { /* running */ }
+        return jsonResponse({ runId: basename(dir), events, report, running: !report });
+      }
+
+      if (seg === "service" && method === "GET" && ctx.path[1] === "env") {
+        // S3: current managed env (from the config's service.install.env) — the edit
+        // surface for the panel's key-value form; updateEnv applies + asks restart
+        try {
+          const cfg = JSON.parse(readFileSync(pathJoin2(resolveSettings(ctx).upgradeConfig), "utf8")) as Record<string, any>;
+          const env = { ...(cfg.service?.install?.env || {}), ...(cfg.service?.env || {}) };
+          return jsonResponse({ env, restartRequired: true });
+        } catch (e) {
+          return jsonResponse({ error: String((e as Error).message) }, 500);
+        }
+      }
+
+      if (seg === "service" && method === "POST" && ctx.path[1] === "updateenv") {
+        const body = (await readJson(req)) ?? {};
+        const env = (body.env && typeof body.env === "object") ? body.env as Record<string, string> : null;
+        if (!env) return jsonResponse({ error: "env key-value object required" }, 400);
+        const settings = resolveSettings(ctx);
+        // daemon-first: service.action updateenv (the daemon handler passes env through)
+        const rpc = await rpcCaller("service.action", { verb: "updateenv", config: settings.upgradeConfig, env }, settings);
+        if (rpc?.ok) {
+          // Forced restart ask after the change (§11.6) — the panel gets restartRequired and prompts; the pipeline route handles it
+          return jsonResponse({ ...(rpc.json as Record<string, unknown>), restartRequired: true });
+        }
+        const r = await spawnRunner(settings.stCli, ["service", "updateenv", "--config", settings.upgradeConfig, "--env", JSON.stringify(env)]);
+        return jsonResponse({ ...(JSON.parse((r.stdout || "{}").trim() || "{}") as Record<string, unknown>), restartRequired: true, manager: (JSON.parse((r.stdout || "{}").trim() || "{}") as any).manager }, r.code === 0 ? 200 : 500);
+      }
+
+      if (seg === "service" && (method === "GET" || method === "POST")) {
+        const verb = ctx.path[1] ?? "";
+        if (!SERVICE_VERBS.includes(verb)) return jsonResponse({ error: `unknown service verb: ${verb}` }, 400);
+        const settings = resolveSettings(ctx);
+        if (!settings.upgradeConfig) return jsonResponse({ error: "no upgrade config (settings.upgradeConfig)" }, 400);
+        // restart keeps the CLI pipeline (recover semantics: stop→verify→start→verify; the daemon's
+        // serviceAction has no pipeline orchestration); other verbs are daemon-first with CLI fallback.
+        const tailParam = verb === "logs" ? ctx.searchParams.get("tail") : null;
+        const rpc = await rpcCaller("service.action", {
+          verb,
+          config: settings.upgradeConfig,
+          ...(tailParam ? { tail: parseInt(tailParam, 10) || undefined } : {}),
+        }, settings);
+        if (rpc?.ok) return jsonResponse(rpc.json);
+        const argv = ["service", verb, "--config", settings.upgradeConfig];
+        if (verb === "restart") {
+          // Standalone service restart: the recover pipeline (stop→verify→start→verify, auto recover-restart)
+          argv.push("--restart-pipeline");
+        }
+        if (verb === "logs" && ctx.searchParams.get("tail")) argv.push("--tail", ctx.searchParams.get("tail")!);
+        return stResponse(await spawnRunner(settings.stCli, argv), true);
+      }
+
+      return null; // not our path → the host keeps dispatching
+    },
+  },
+};
+
+async function readJson(req: Request): Promise<Record<string, unknown> | null> {
+  try {
+    return JSON.parse(await req.text()) as Record<string, unknown>;
+  } catch {
+    return null;
+  }
+}
+
+export default ext;
