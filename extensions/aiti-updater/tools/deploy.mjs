@@ -42,7 +42,7 @@ try {
 
 for (const extDir of targets) {
   mkdirSync(extDir, { recursive: true });
-  for (const f of ["package.json", "index.ts"]) {
+  for (const f of ["package.json", "index.ts", "README.md", "README.zh-CN.md"]) {
     copyFileSync(resolve(root, f), resolve(extDir, f));
   }
   const distDir = resolve(extDir, "dist");
