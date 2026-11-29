@@ -37,6 +37,7 @@ Fork releases use the Debian/Ubuntu-style build suffix, never bare versions:
 - tag = `v<version>`; the npm package version and the `latest` dist-tag carry the same string.
 - The **sole release entry point** is `node scripts/release-tag.mjs` (guard: version must be `X.Y.Z-aiti.N`, tag must not exist anywhere, working tree must be clean; `--dry-run` / `--suggest` / `--force` to exempt a dirty tree). Never `git tag` by hand.
 - Full design and rationale: `docs/aiti-ai-fork-build-suffix-versioning-plan.md` lives in the private source workspace.
+- **Release notes are public**: write user-facing capability text only. Never describe security incidents (leaked hosts, redaction events, rewritten history), withdrawn/unpublished builds, or vulnerability details (`fix(security)`, CVE ids, bypasses). `scripts/draft-release-notes.mjs` drops such commits automatically, and the policy gate `gates/check-release-notes.mjs` (run from the policy workspace via `gate-all`) fails the build when a published note file mentions them.
 - npm publishing: the official registry (registry.npmjs.org) goes through GitHub Actions (`publish.yml` / `publish-npm.yml`, OIDC trusted publishing); the private registry is published locally — always with `--tag latest`.
 
 ---
