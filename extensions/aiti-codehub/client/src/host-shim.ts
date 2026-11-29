@@ -117,13 +117,6 @@ export function subscribeBus(handler: (frame: any) => void, topics: string[]): (
   }
 }
 
-/** Send a message through the host chat path (same hooks as user input). */
-export function sendChat(text: string, mode: "steer" | "followUp" = "followUp"): boolean {
-  const fn = _ctx?.sendChatMessage as ((t: string, m: string) => void) | undefined;
-  if (typeof fn !== "function") return false;
-  try { fn(text, mode); return true; } catch { return false; }
-}
-
 /** Prefill the composer through the host composer service (no send). The service
  * is a capability query ("get(name)") per host-ui-contract — fields are not
  * exposed as direct properties. */

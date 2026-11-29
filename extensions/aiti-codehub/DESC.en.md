@@ -1,6 +1,6 @@
 **CodeHub** — one hub for work items and repositories across Yunxiao, GitHub, Gitee and GitLab.
 
-- Work items: search/filter/detail/comments; copy templates, write the commit box, create a branch from the template, send to the AI (current or new session).
+- Work items: search/filter/detail/comments; copy templates, write the commit box, create a branch from the template, fill the current or a new session composer (never auto-sent; long bodies become a file reference).
 - Repositories: namespace → repo → branches; favorites, clone (integrated into *Get a workspace*), merge requests (Yunxiao).
 - Two independent surfaces: right dock by default, floatable / left dock; Recent + shared settings.
 - AI: `aiti_codehub_*` tools + three skills; write tools are off by default.

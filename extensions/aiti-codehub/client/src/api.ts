@@ -227,6 +227,7 @@ export interface WorkItem {
   descriptionFormat?: "markdown" | "richtext" | "text";
   descriptionHtml?: string;
   images?: string[];
+  attachments?: Array<{ id: string; name: string; size?: number; suffix?: string }>;
   createdAt?: number;
   updatedAt?: number;
   webUrl?: string;
