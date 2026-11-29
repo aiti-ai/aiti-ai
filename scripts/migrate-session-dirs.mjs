@@ -21,6 +21,17 @@
  * This script moves the real history into the computed directory (same file
  * name), quarantines the duplicate shells, and verifies every byte by sha256.
  *
+ * Two traps seen in production (2026-11-29) — read before trusting a past run:
+ *   1. A full --apply was rolled back 56 minutes later: the manifest recorded 1295
+ *      applied moves, yet 1289 files were back in their legacy dirs (legacy dir
+ *      mtimes refreshed, journals show no actor — an out-of-process manual/script
+ *      revert). "I ran --apply" is not evidence: right after the run, check that
+ *      no *.jsonl is left under a single-dash legacy dir, and compare the manifest
+ *      entries against where the files actually are.
+ *   2. Some session files start with a host-written {"type":"title"} line, pushing
+ *      the {"type":"session"} header to line 2. Reading only line 1 reports them as
+ *      "no session header" and leaves them in place (pi's discovery misses them too).
+ *
  * Usage
  *   node scripts/migrate-session-dirs.mjs                 # dry run (plan only)
  *   node scripts/migrate-session-dirs.mjs --apply         # do it (backup first)
