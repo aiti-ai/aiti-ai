@@ -294,36 +294,34 @@ function Onboarding({ running, installed, botCount, bound, connected }: { runnin
   );
 }
 
-/** Diagnostics rows: stable codes from lib/diagnostics.ts → localized text. */
-function diagText(d: any): { text: string; hint?: string } {
+/** Diagnostics rows: stable codes from lib/diagnostics.ts → localized text.
+ *  Facts only — what was observed, where, how many times. No inferred causes. */
+function diagText(d: any): string {
   const p = d.params || {};
   const at = String(p.last || "").slice(11, 16);
   switch (d.code) {
     case "config.missing":
-      return { text: `${t("缺少必填项：")}${p.field}`, hint: t("cc-connect 启动时会直接报错") };
+      return `${t("缺少必填项：")}${p.field}`;
     case "config.placeholder":
-      return { text: `${t("仍是占位值：")}${p.field}`, hint: t("向导/复制留下的占位值，鉴权或启动一定失败") };
+      return `${t("占位值：")}${p.field} = "${p.value ?? ""}"`;
     case "config.port":
-      return { text: `${t("端口不合法：")}${p.field} = ${p.value}`, hint: t("需要 1024-65535（<1024 无权限监听）") };
+      return `${t("端口超出范围：")}${p.field} = ${p.value}`;
     case "config.no-platforms":
-      return { text: t("该项目没有配置任何渠道") };
+      return t("该项目没有配置任何渠道");
     case "config.duplicate-project":
-      return { text: t("项目名重复，重启后只有一个生效") };
+      return t("项目名重复");
     case "runtime.dingtalk-auth":
-      return {
-        text: `${t("钉钉鉴权失败")} ${p.count}${t(" 次")}${at ? ` · ${t("最近")} ${at}` : ""}`,
-        hint: t("检查对应项目的 client_id / client_secret（占位值无效），重启实例后复查"),
-      };
+      return `${t("钉钉鉴权失败")}${p.count}${t(" 次")}${at ? ` · ${t("最近")} ${at}` : ""}`;
     case "runtime.bind":
-      return { text: `${t("端口监听失败")} ${p.count}${t(" 次")}`, hint: t("端口被占用或无权限（<1024 需 root）") };
+      return `${t("端口监听失败")}${p.count}${t(" 次")}${at ? ` · ${t("最近")} ${at}` : ""}`;
     case "runtime.panic":
-      return { text: t("进程出现 panic，请查看日志") };
+      return `${t("日志出现 panic")}${p.count}${t(" 条")}`;
     case "runtime.agent":
-      return { text: t("存在当前版本不支持的 agent 类型") };
+      return `${t("日志出现不支持 agent 类型的提示")}${p.count}${t(" 条")}`;
     case "runtime.error":
-      return { text: `${t("运行日志错误")} ${p.count}${t(" 条")}：${p.msg || ""}` };
+      return `${t("日志错误")}${p.count}${t(" 条")}：${p.msg || ""}`;
     default:
-      return { text: d.code };
+      return d.code;
   }
 }
 
@@ -410,16 +408,12 @@ function TabOverview() {
           <div style={{ ...cardStyle, border: `1px solid color-mix(in srgb, ${tone} 45%, transparent)`, background: `color-mix(in srgb, ${tone} 7%, transparent)`, display: "flex", flexDirection: "column", gap: 6 }}>
             <div style={{ ...sectionTitle, color: tone }}>{`⚠ ${t("诊断")} · ${t("错误")} ${dg.errors || 0} / ${t("提示")} ${dg.warnings || 0}`}</div>
             {items.map((d, i) => {
-              const { text, hint } = diagText(d);
               const c = d.level === "error" ? "var(--danger, #ef4444)" : "var(--warn, #eab308)";
               return (
-                <div key={i} style={{ display: "flex", flexDirection: "column", gap: 1 }}>
-                  <div style={{ display: "flex", gap: 6, alignItems: "baseline", fontSize: 12 }}>
-                    <span style={{ color: c, flexShrink: 0 }}>{d.level === "error" ? "✕" : "!"}</span>
-                    {d.scope && <span style={{ fontFamily: "var(--font-mono, monospace)", fontSize: 10.5, color: C.muted, flexShrink: 0 }}>{d.scope}</span>}
-                    <span style={{ minWidth: 0, wordBreak: "break-word" }}>{text}</span>
-                  </div>
-                  {hint && <div style={{ marginLeft: 18, fontSize: 10.5, color: C.muted }}>{hint}</div>}
+                <div key={i} style={{ display: "flex", gap: 6, alignItems: "baseline", fontSize: 12 }}>
+                  <span style={{ color: c, flexShrink: 0 }}>{d.level === "error" ? "✕" : "!"}</span>
+                  {d.scope && <span style={{ fontFamily: "var(--font-mono, monospace)", fontSize: 10.5, color: C.muted, flexShrink: 0 }}>{d.scope}</span>}
+                  <span style={{ minWidth: 0, wordBreak: "break-word" }}>{diagText(d)}</span>
                 </div>
               );
             })}
@@ -463,7 +457,7 @@ function TabOverview() {
       {/* 快捷入口 */}
       <div style={{ ...cardStyle, display: "flex", flexDirection: "column", gap: 6 }}>
         <div style={sectionTitle}>{t("快捷操作")}</div>
-        <Onboarding running={running} installed={!!(inst && (inst as any).currentVersion)} botCount={botStat.count} bound={botStat.bound} connected={dash.connected} />
+        <Onboarding running={running} installed={!!(inst && inst.current)} botCount={botStat.count} bound={botStat.bound} connected={dash.connected} />
         <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
           {[["projects", "folder", t("新建项目")], ["bots", "bot", t("机器人管理")], ["chat", "msg", t("聊天")], ["sessions", "msg", t("发消息")], ["msglog", "scroll", t("消息日志")], ["config", "fileEdit", t("编辑配置")], ["original", "monitor", t("打开管理台")]].map(([k, icon, l]) =>
             <button key={k} style={{ ...btnStyle, flex: 1, minWidth: 100 }} onClick={() => setState({ tab: k })}>{l}</button>)}
@@ -1398,6 +1392,12 @@ export function ToolbarButton() {
 function SubscribedPanel({ face }: { face?: string }) {
   const [, force] = useState(0);
   useEffect(() => { const l = () => force((x) => x + 1); listeners.add(l); return () => { listeners.delete(l); }; }, []);
+  // A restored panel (page reload, dock/float re-open) starts from the module
+  // store, which can be empty or stale — the panel then claims "not installed"
+  // and shows zeros while the instance is healthy. Pull the real state on mount.
+  useEffect(() => {
+    void refreshStatus(); void refreshSessions(); void refreshMsgLog(); void refreshInstall(); void refreshConfig(); void refreshInstances();
+  }, []);
   return <ChannelsPanel face={face} />;
 }
 

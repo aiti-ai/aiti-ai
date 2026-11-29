@@ -26,6 +26,7 @@ test("config: placeholder credentials are errors", () => {
   ]));
   const fields = items.filter((i) => i.code === "config.placeholder").map((i) => i.params.field).sort();
   assert.deepEqual(fields, ["agent_id", "client_id", "client_secret"]);
+  assert.ok(items.filter((i) => i.code === "config.placeholder").every((i) => i.params.value === "1"));
   assert.ok(items.every((i) => i.level === "error"));
   assert.equal(items[0].scope, "demo · dingtalk");
 });
@@ -61,7 +62,7 @@ test("config: empty project and duplicate names are warnings", () => {
   assert.ok(items.every((i) => i.level === "warn"));
 });
 
-test("runtime: auth failures are attributed to the stream that never connected", () => {
+test("runtime: auth failures report count and time only (no attribution)", () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "cc-diag-"));
   const log = path.join(dir, "cc-connect.log");
   fs.writeFileSync(log, [
@@ -77,8 +78,8 @@ test("runtime: auth failures are attributed to the stream that never connected",
   assert.ok(auth, JSON.stringify(items));
   assert.equal(auth.level, "error");
   assert.equal(auth.params.count, 2);
-  assert.equal(auth.scope, "junk");
   assert.match(auth.params.last, /^2026-11-29T01:00:05/);
+  assert.equal(auth.scope, undefined, "which bot failed is not in the log — do not claim it");
   fs.rmSync(dir, { recursive: true, force: true });
 });
 
