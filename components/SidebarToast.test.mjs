@@ -72,7 +72,7 @@ test("each toast id is its own element, so its timer and entrance run once", () 
   // The timer pauses while hovered (by a mouse) or focused, and reads onDismiss from a ref,
   // so a parent re-render with a new callback does not restart it.
   assert.match(source, /const paused = hovered \|\| focused;/);
-  assert.match(source, /if \(paused\) return;\s*const timer = window\.setTimeout\(\(\) => onDismissRef\.current\(\), durationMs\);\s*return \(\) => window\.clearTimeout\(timer\);/);
+  assert.match(source, /if \(paused \|\| toast\.sticky\) return;\s*const timer = window\.setTimeout\(\(\) => onDismissRef\.current\(\), durationMs\);\s*return \(\) => window\.clearTimeout\(timer\);/);
   assert.match(source, /if \(event\.pointerType === "mouse"\) setHovered\(true\);/);
   assert.match(source, /if \(!event\.currentTarget\.contains\(event\.relatedTarget as Node \| null\)\) setFocused\(false\);/);
   // An action dismisses the toast first, so a toast it shows itself survives.

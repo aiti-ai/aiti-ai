@@ -1231,3 +1231,105 @@
 @media (prefers-reduced-motion: reduce) {
   .takeover-skeleton-row { animation: none; opacity: 0.55; }
 }
+
+/* The file tree's rows and actions (FileExplorer): rows behave as the session
+   rows — the hover's fill, the buttons after the name shown on hover, keyboard
+   focus or while the row's menu is open, the git marks giving way; on a phone
+   or a screen without hover ⋯ stays. The buttons are the compact size's. */
+.file-tree-row:hover {
+  background: var(--bg-hover);
+}
+
+.file-tree-actions,
+.file-tree-meta {
+  display: flex;
+  flex: none;
+  align-items: center;
+}
+
+.file-tree-action,
+.file-tree-view-toggle {
+  display: none;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  width: calc(var(--row-button-compact, 20px) + 4px);
+  height: calc(var(--row-button-compact, 20px) + 4px);
+  padding: 2px;
+  border: 0;
+  border-radius: 8px;
+  background-clip: content-box;
+  background-color: transparent;
+  color: var(--text-dim);
+  cursor: pointer;
+  text-decoration: none;
+}
+
+.file-tree-view-toggle {
+  display: flex;
+}
+
+.file-tree-action:last-child,
+.file-tree-view-toggle {
+  margin-right: -2px;
+}
+
+.file-tree-action:hover,
+.file-tree-action.is-active,
+.file-tree-view-toggle:hover {
+  background-color: var(--bg-selected);
+  color: var(--text);
+}
+
+.file-tree-row:hover .file-tree-action,
+.file-tree-row.is-menu-open .file-tree-more-action,
+.file-tree-row:has(:focus-visible) .file-tree-action {
+  display: flex;
+}
+
+.file-tree-row:hover .file-tree-meta,
+.file-tree-row.is-menu-open .file-tree-meta {
+  display: none;
+}
+
+.file-tree.is-mobile .file-tree-more-action,
+.file-tree.is-mobile .file-tree-change-mention {
+  display: flex;
+}
+
+.file-tree.is-mobile .file-tree-row:hover .file-tree-meta,
+.file-tree.is-mobile .file-tree-row.is-menu-open .file-tree-meta {
+  display: flex;
+}
+
+@media (hover: none) {
+  .file-tree-more-action,
+  .file-tree-change-mention {
+    display: flex;
+  }
+}
+
+.file-tree-action:focus-visible,
+.file-tree-view-toggle:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+/* A file row's rename / new-folder field, as tall as the row's button. */
+.file-tree-rename {
+  flex: 1;
+  min-width: 0;
+  height: var(--row-button-compact, 20px);
+  padding: 0 8px;
+  box-sizing: border-box;
+  border: 1px solid var(--accent);
+  border-radius: 5px;
+  outline: none;
+  background: var(--bg);
+  color: var(--text);
+  font: inherit;
+  font-size: 12px;
+  user-select: text;
+  -webkit-user-select: text;
+}
