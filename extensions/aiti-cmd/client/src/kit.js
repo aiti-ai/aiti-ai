@@ -407,6 +407,18 @@ export function createKit(ctx) {
     return fallbackCwd || undefined;
   };
 
+  // host session navigation: open a pi session by id through the host's `pi-web.session` service
+  // (the same handle the sidebar uses; external/composite ids resolve server-side). Degrades
+  // silently on old hosts that do not expose the service.
+  const openPiSession = (id) => {
+    if (!id) return false;
+    try {
+      const svc = ctx.getExtService?.("pi-web.session");
+      if (svc && typeof svc.open === "function") { svc.open(String(id)); return true; }
+    } catch { /* old host / service absent */ }
+    return false;
+  };
+
   // host "new pi-web session" channel (AppShell registers pi-web:new-session + __piWebPendingComposer):
   // write the prefill (@ path, same format as the host's @mention) → dispatch. Returns dispatch success.
   const openNewPiSession = (cwd) => {
@@ -422,6 +434,6 @@ export function createKit(ctx) {
     Ic, ICONS: ICON_PATHS, ICON_PATHS, useIsZh,
     SHIFTED, KEYPAD_FN_ROW, KEYPAD_FULL_ROWS, KEYPAD_ROWS, TOOLBAR_LEGEND, TERM_SHORTCUTS,
     SANDBOX, SOURCE_LABEL,
-    aliveAdd, aliveDel, liveCwdOf, openNewPiSession,
+    aliveAdd, aliveDel, liveCwdOf, openNewPiSession, openPiSession,
   };
 }
