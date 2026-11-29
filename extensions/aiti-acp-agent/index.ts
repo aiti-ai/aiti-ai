@@ -248,6 +248,21 @@ export const ACP_AGENTS: Array<{
   { name: "devin", bin: "devin", args: ["acp"], agentKey: "devin", installHint: "Devin CLI (cli.devin.ai)" },
 ];
 
+/**
+ * Per-agent spawn env for stderr noise that must not count as work.
+ *
+ * Devin (Rust/chisel) logs INFO to stderr every few seconds even while the
+ * session sits idle, and writes the same stream to its own log file already
+ * (~/.local/share/devin/cli/logs/). The detached wrapper measures silence by
+ * output, so that chatter kept idle devin agents alive for 11+ hours after
+ * their client was gone. RUST_LOG is chisel's own filter: warnings and errors
+ * still reach the per-session log, INFO does not.
+ * A member env (custom-agent launch override) is merged later and still wins.
+ */
+export const ACP_SPAWN_ENV: Record<string, Record<string, string>> = {
+  devin: { RUST_LOG: "warn" },
+};
+
 /** npm 的 npx-cli.js：nvm/unix 布局 <node目录>/../lib/node_modules/npm/bin/npx-cli.js；
  *  Windows 布局 <node目录>/node_modules/npm/bin/npx-cli.js。CODEBUDDY_NPX_PATH 可覆盖。 */
 function npxCliJsPath(): string {
@@ -567,7 +582,10 @@ export class AcpHandle {
       command: ov?.command?.trim() || spawnCommand("aiti-acp-agent") || undefined,
       argsPrefix: ov?.argsPrefix?.length ? ov.argsPrefix : parseArgsLines(spawnArgsPrefix("aiti-acp-agent")).args,
       driverArgs: this.binArgs,
-      env: agentSpawnEnv({ cli: governanceCliFor(this.agentName), governance: governanceEnv, extId: "aiti-acp-agent", envList: spawnEnvList("aiti-acp-agent") }),
+      env: {
+        ...agentSpawnEnv({ cli: governanceCliFor(this.agentName), governance: governanceEnv, extId: "aiti-acp-agent", envList: spawnEnvList("aiti-acp-agent") }),
+        ...(ACP_SPAWN_ENV[this.agentName] ?? {}),
+      },
       memberEnv: ov?.env,
       bridge: ov?.bridge,
       cwd,
