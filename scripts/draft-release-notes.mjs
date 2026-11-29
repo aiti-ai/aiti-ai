@@ -128,8 +128,15 @@ export function renderDraft({ tag, range, commits, rewritten = false, truncated 
   }
   lines.push(`## Highlights`);
   lines.push("");
-  lines.push(`<!-- Write 1-5 user-facing highlights; delete this comment when done. -->`);
-  lines.push(`- TODO: ...`);
+  lines.push(`<!-- 先写中文摘要，再写英文摘要；写完后把草案给用户确认，确认后才加确认标记并打 tag（见 docs/release.md）。 -->`);
+  lines.push("");
+  lines.push(`### 中文`);
+  lines.push("");
+  lines.push(`- TODO: 1-5 条用户可感知的功能 / 修复摘要`);
+  lines.push("");
+  lines.push(`### English`);
+  lines.push("");
+  lines.push(`- TODO: 1-5 user-facing highlights`);
   lines.push("");
   lines.push(`## Changes`);
   for (const g of groups) {
@@ -234,7 +241,7 @@ async function main() {
   mkdirSync(dirname(outPath), { recursive: true });
   writeFileSync(outPath, body);
   console.log(`[draft-notes] ✓ written ${outPath}`);
-  console.log(`[draft-notes] next: rewrite Highlights (drop the TODO placeholder), review grouping, then commit and run scripts/release-tag.mjs`);
+  console.log(`[draft-notes] next: rewrite the bilingual Highlights, show the draft to the user, and only after confirmation add the marker and run scripts/release-tag.mjs`);
 }
 
 const isMain = process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href;
