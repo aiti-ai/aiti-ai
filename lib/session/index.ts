@@ -621,16 +621,26 @@ export async function attachIfBridged(
   // alive-handle lookup picks it up on a later request.
   const attachTimeoutMs = create ? 60_000 : 15_000;
   const __callSite = new Error("attach-call-site").stack;
+  // A settled flight must not be reported as timed out. The timer below used to
+  // fire once after EVERY attach — success path included — logging a live
+  // session as "timeout, serving the disk view" hundreds of times an hour
+  // (prod: ~1.8k/24h, >50% of its journal volume). Clearing the timer when the
+  // race settles closes that path: the finally microtask always precedes the
+  // timer's macrotask, so only a genuinely pending flight can reach the log.
+  let timeoutTimer: ReturnType<typeof setTimeout> | undefined;
   const bounded = Promise.race([
     flight,
-    new Promise<undefined>((resolve) => setTimeout(() => {
-      console.error(
-        `[pi-web] attach timeout: flight ${flightKey} pending >${attachTimeoutMs}ms (create=${create}) — serving the disk view\ncallstack:\n${__callSite}`,
-      );
-      resolve(undefined);
-    }, attachTimeoutMs)),
+    new Promise<undefined>((resolve) => {
+      timeoutTimer = setTimeout(() => {
+        console.error(
+          `[pi-web] attach timeout: flight ${flightKey} pending >${attachTimeoutMs}ms (create=${create}) — serving the disk view\ncallstack:\n${__callSite}`,
+        );
+        resolve(undefined);
+      }, attachTimeoutMs);
+    }),
   ]);
   bounded.finally(() => {
+    if (timeoutTimer !== undefined) clearTimeout(timeoutTimer);
     // Only clear while this flight is still the registered one (a newer flight
     // must not be dropped by a late settler).
     if (attachInflight().get(flightKey) === flight) attachInflight().delete(flightKey);
