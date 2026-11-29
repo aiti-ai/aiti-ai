@@ -250,7 +250,10 @@ export default {
         label: spec.label,
         order: spec.order,
         agentKey: spec.agentKey,
-        maxCapabilities: { ...capabilitiesFor(spec), gateway: "rpc" as const },
+        // Model Gateway: declared "none" — measured that the fork does not route through the
+        // injected catalog/env (prompt accepted, no gateway request ever issued). The
+        // catalog/model-home code below stays ready for a future verified wiring.
+        maxCapabilities: { ...capabilitiesFor(spec), gateway: "none" as const },
         // The core may host this backend's process in a detachable wrapper; the
         // handle adopts the live process on reattach (see OmpSpawnHandle.attach).
         detachable: true,
@@ -264,7 +267,7 @@ export default {
         // Model Gateway: pi model group in the picker (omp is a pi fork → "rpc" posture:
         // set_model forwards any ref per turn; PI_MODELS_JSON redirect makes its own
         // catalog consistent too).
-        listModels: async () => gatewayModelEntries(await readPiModels()),
+        listModels: undefined as unknown as () => Promise<Array<{ id: string; provider: string; label?: string }>>,
         createSession: (options) =>
           options.attached
             ? OmpSpawnHandle.attach(options.attached, spec).then(withHostTools)
