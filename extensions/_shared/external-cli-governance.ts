@@ -41,6 +41,10 @@ export const CLI_ENV_ALLOW: Record<string, string[]> = {
 		"ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_BASE_URL",
 		"CLAUDE_CODE_OAUTH_TOKEN", "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX",
 		"CLAUDE_CODE_USE_FOUNDRY",
+		// Gateway wiring: the CLI reads its context window and thinking budget from
+		// env, so a redirected backend needs them to keep the same model semantics.
+		"CLAUDE_CODE_AUTO_COMPACT_WINDOW", "CLAUDE_CODE_MAX_OUTPUT_TOKENS",
+		"MAX_THINKING_TOKENS", "CLAUDE_CODE_DISABLE_UNKNOWN_MODEL_WINDOW_ENFORCEMENT",
 		"AWS_PROFILE", "AWS_REGION", "AWS_DEFAULT_REGION",
 		"AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "AWS_SESSION_TOKEN", "AWS_BEARER_TOKEN_BEDROCK",
 		"GOOGLE_APPLICATION_CREDENTIALS", "CLOUD_ML_REGION", "ANTHROPIC_VERTEX_PROJECT_ID",
@@ -60,15 +64,43 @@ export const CLI_ENV_ALLOW: Record<string, string[]> = {
 		"QWEN_API_KEY", "DASHSCOPE_API_KEY", "OPENROUTER_API_KEY",
 		"SILICONFLOW_API_KEY", "XAI_API_KEY", "GROQ_API_KEY", "MISTRAL_API_KEY",
 	],
+	"omp": [
+		// omp is a pi fork (OMP_SPEC.pathBin === "omp"): it reads its catalog from
+		// PI_CODING_AGENT_DIR/models.json, which the gateway wiring redirects.
+		"PI_CODING_AGENT_DIR", "PI_WEB_PKG_DIR", "PI_MODELS_JSON",
+		"ANTHROPIC_API_KEY", "OPENAI_API_KEY", "GOOGLE_API_KEY", "GEMINI_API_KEY",
+		"ZAI_API_KEY", "DEEPSEEK_API_KEY", "MOONSHOT_API_KEY", "KIMI_API_KEY",
+		"QWEN_API_KEY", "DASHSCOPE_API_KEY", "OPENROUTER_API_KEY",
+		"SILICONFLOW_API_KEY", "XAI_API_KEY", "GROQ_API_KEY", "MISTRAL_API_KEY",
+	],
 	"acp": [
 		"ACP_*",
+		// gemini-cli: isolated home + gateway endpoint/key
+		"GEMINI_CLI_HOME", "GOOGLE_GEMINI_BASE_URL", "GEMINI_API_KEY", "GEMINI_CLI_TRUST_WORKSPACE",
+		// codebuddy: isolated config dir + model endpoint/key overrides
+		"CODEBUDDY_CONFIG_DIR", "CODEBUDDY_BASE_URL", "CODEBUDDY_API_KEY",
+		// cline: isolated data dir + provider/model selection
+		"CLINE_DATA_DIR", "CLINE_PROVIDER_SETTINGS_PATH", "CLINE_API_KEY", "CLINE_PROVIDER", "CLINE_MODEL",
+		// iflow: isolated config dir (single provider settings.json)
+		"IFLOW_CONFIG_DIR", "IFLOW_HOME", "IFLOW_CLI_SYSTEM_SETTINGS_PATH",
+		// kimi-code: isolated config home
+		"KIMI_CODE_HOME",
+		// goose: provider/model selection + host-only endpoint override
+		"GOOSE_PROVIDER", "GOOSE_MODEL", "OPENAI_HOST", "ANTHROPIC_HOST", "GOOSE_MODE",
+		// hermes: isolated home carrying the gateway model entry + its key env
+		"HERMES_HOME", "AITI_GATEWAY_TOKEN",
+		// openclaw: generated config path (gateway provider) + provider key env
+		"OPENCLAW_CONFIG_PATH", "OPENCLAW_AGENT_DIR", "OPENAI_API_KEY",
+		// dsh (DeepSeek CLI) home + the gateway token env its settings.yaml references
+		"DSH_HOME", "DSH_AGENTS_HOME", "AITI_GATEWAY_TOKEN",
 	],
 	"zcode": [
 		// Official env injection channel (research: docs/zcode-desktop-cli-agent-analysis.md §5.1/§8.6):
 		// model/endpoint/key all via env, ~/.zcode/cli/config.json stays unwritten;
 		// UA/fingerprint/tool definitions are built by the official CLI itself, the extension only drives the protocol layer.
 		"ZCODE_MODEL", "ZCODE_BASE_URL", "ZCODE_API_KEY", "ZCODE_APP_VERSION", "ZCODE_ENV",
-		"ZCODE_STORAGE_DIR", "ZCODE_SESSION_DB_PATH", "ZCODE_HTTP_PROXY", "ZCODE_NO_PROXY",
+		"ZCODE_HOME",
+		"ZCODE_STORAGE_DIR", "ZCODE_SESSION_DB_PATH", "ZCODE_HOME", "ZCODE_HTTP_PROXY", "ZCODE_NO_PROXY",
 	],
 	"codebuddy": [
 		// Official env direct-read channel (iam.md precedence CODEBUDDY_AUTH_TOKEN > apiKeyHelper > CODEBUDDY_API_KEY;

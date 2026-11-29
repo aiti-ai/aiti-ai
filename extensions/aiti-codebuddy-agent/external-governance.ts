@@ -65,7 +65,7 @@ export const CLI_ENV_ALLOW: Record<string, string[]> = {
 		// 模型/端点/key 全走 env，不写 ~/.zcode/cli/config.json；
 		// UA/指纹/工具定义全由官方 CLI 本体构造，扩展只做协议层驱动。
 		"ZCODE_MODEL", "ZCODE_BASE_URL", "ZCODE_API_KEY", "ZCODE_APP_VERSION", "ZCODE_ENV",
-		"ZCODE_STORAGE_DIR", "ZCODE_SESSION_DB_PATH", "ZCODE_HTTP_PROXY", "ZCODE_NO_PROXY",
+		"ZCODE_STORAGE_DIR", "ZCODE_SESSION_DB_PATH", "ZCODE_HOME", "ZCODE_HTTP_PROXY", "ZCODE_NO_PROXY",
 	],
 	"codebuddy": [
 		// 官方 env 直读通道（iam.md 优先级 CODEBUDDY_AUTH_TOKEN > apiKeyHelper > CODEBUDDY_API_KEY；

@@ -229,7 +229,13 @@ test("providerConfigDocument: 3.17+ 全必填形状（group/personalModelIds/ena
   assert.deepEqual(m0.config.optionSpecs.reasoningLevel.values, ["disabled", "enabled"]);
   assert.equal(m0.config.optionSpecs.reasoningLevel.map, "{}");
   assert.equal(m0.config.optionSpecs.maxOutputTokens.max, 128000);
-  assert.deepEqual(doc.config.defaultModelSelection, { providerId: "bigmodel", modelId: "GLM-5.3-Flash" });
+  // The tier rides along: optionSpecs.reasoningLevel rejects a selection without
+  // options.reasoningLevel and falls back to the registry's first model.
+  assert.deepEqual(doc.config.defaultModelSelection, {
+    providerId: "bigmodel",
+    modelId: "GLM-5.3-Flash",
+    options: { reasoningLevel: core.ZCODE_REASONING_LEVEL },
+  });
 });
 
 test("writeProviderConfigFile: 合并桌面 personal config（保留其它 provider）+ 0600 + 同 providerId 覆盖不重复", () => {
