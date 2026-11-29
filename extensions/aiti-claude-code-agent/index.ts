@@ -38,6 +38,7 @@ import {
   gatewayModelEntries,
   gatewayModelRef,
   isGatewayModel,
+  gatewayModelMeta,
   prepareClaudeGatewayConfigDir,
 } from "./gateway-model-group.ts";
 import { agentSpawnEnv, spawnEnvFeature, spawnDisplayEnvFeature, spawnCommandFeature, spawnArgsPrefixFeature, spawnEnvList, spawnCommand, spawnArgsPrefix, parseArgsLines, resolveCliLaunch, captureSpawnEnvFeatures, spawnFeatureI18nEn } from "@aiti-ai/ext-shared/agent-spawn-env";
@@ -179,14 +180,10 @@ let clawModelsCache: { at: number; models: unknown } | null = null;
 /** pi model catalog (host model runtime first, models.json fallback; 30s cache). */
 async function readPiModelsForGateway(): Promise<unknown> {
   if (clawModelsCache && Date.now() - clawModelsCache.at < 30_000) return clawModelsCache.models;
-  try {
-    const all = (globalThis as any).__piModelRuntime?.getAll?.();
-    if (Array.isArray(all) && all.length) {
-      const models = all.map((m: any) => ({ provider: m.provider, id: m.id, name: m.name }));
-      clawModelsCache = { at: Date.now(), models };
-      return models;
-    }
-  } catch { /* fall through */ }
+
+  // models.json first: it is the source of truth and carries the advanced config
+  // (contextWindow / maxTokens / reasoning / input) the CLIs need.
+try {
   try {
     const agentDir = process.env.PI_CODING_AGENT_DIR || `${process.env.HOME || ""}/.pi/agent`;
     const file = `${agentDir}/models.json`;
@@ -197,6 +194,17 @@ async function readPiModelsForGateway(): Promise<unknown> {
   } catch {
     return [];
   }
+  } catch { /* fall through to the host runtime */ }
+  try {
+    const all = (globalThis as any).__piModelRuntime?.getAll?.();
+    if (Array.isArray(all) && all.length) {
+      const models = all.map((m: any) => ({ provider: m.provider, id: m.id, name: m.name }));
+      clawModelsCache = { at: Date.now(), models };
+      return models;
+    }
+  
+  } catch { /* no catalog available */ }
+  return [];
 }
 
 /**
@@ -1382,7 +1390,13 @@ function scanCcBackends(
             subject: "agent",
           }).catch(() => null);
           if (token) {
-            gatewayEnv = gatewayEnvFor({ baseUrl: base, token, family: "anthropic", modelRef: gatewayModelRef(String((options as any).model?.id)) });
+            const ref = gatewayModelRef(String((options as any).model?.id));
+            gatewayEnv = gatewayEnvFor({
+              baseUrl: base, token, family: "anthropic", modelRef: ref,
+              // Window / output cap from pi's catalog: without them Claude Code assumes
+              // 200k / 8k for an unknown model (a silent downgrade).
+              meta: gatewayModelMeta(await readPiModelsForGateway(), ref),
+            });
             // ~/.claude/settings.json env beats process env → isolate into a generated dir.
             const cfgDir = prepareClaudeGatewayConfigDir(
               (process.env.AITI_CLAUDE_CACHE_DIR || `${process.env.HOME || ""}/.cache/aiti-claude-code-agent`) + "/gw",

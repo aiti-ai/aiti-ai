@@ -47,17 +47,23 @@ function ompGatewayBaseUrl(): string {
 
 let piModelsCache: { at: number; models: unknown } | null = null;
 
+/** Advanced per-model fields the fork understands (kept verbatim from models.json). */
+function advancedFields(m: any): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  if (m?.name) out.name = String(m.name);
+  for (const k of ["contextWindow", "maxTokens", "reasoning", "input", "cost", "compat", "samplingParams"]) {
+    if (m?.[k] !== undefined) out[k] = m[k];
+  }
+  return out;
+}
+
 /** pi model catalog for the picker (host model runtime first, models.json fallback). */
 async function readPiModels(): Promise<unknown> {
   if (piModelsCache && Date.now() - piModelsCache.at < 30_000) return piModelsCache.models;
-  try {
-    const all = (globalThis as any).__piModelRuntime?.getAll?.();
-    if (Array.isArray(all) && all.length) {
-      const models = all.map((m: any) => ({ provider: m.provider, id: m.id, name: m.name }));
-      piModelsCache = { at: Date.now(), models };
-      return models;
-    }
-  } catch { /* fall through */ }
+
+  // models.json first: it is the source of truth and carries the advanced config
+  // (contextWindow / maxTokens / reasoning / input) the CLIs need.
+try {
   try {
     const agentDir = process.env.PI_CODING_AGENT_DIR || `${process.env.HOME || ""}/.pi/agent`;
     const file = join(agentDir, "models.json");
@@ -68,6 +74,17 @@ async function readPiModels(): Promise<unknown> {
   } catch {
     return [];
   }
+  } catch { /* fall through to the host runtime */ }
+  try {
+    const all = (globalThis as any).__piModelRuntime?.getAll?.();
+    if (Array.isArray(all) && all.length) {
+      const models = all.map((m: any) => ({ provider: m.provider, id: m.id, name: m.name }));
+      piModelsCache = { at: Date.now(), models };
+      return models;
+    }
+  
+  } catch { /* no catalog available */ }
+  return [];
 }
 
 /**
@@ -91,12 +108,14 @@ async function startOmpWithGateway(
   // Gateway-shaped models.json: every pi model listed under its real provider name
   // (omp's picker groups by provider) — the transport is the gateway either way.
   const models = (await readPiModels()) as any;
-  const flat: Array<{ provider: string; id: string; name?: string }> = [];
+  // Keep the advanced config (window / output cap / reasoning / modalities / cost):
+  // stripping it silently downgraded every model to the fork's defaults.
+  const flat: Array<{ provider: string; id: string; extra: Record<string, unknown> }> = [];
   if (Array.isArray(models)) {
-    for (const m of models) if (m?.provider && m?.id) flat.push({ provider: String(m.provider), id: String(m.id), ...(m.name ? { name: String(m.name) } : {}) });
+    for (const m of models) if (m?.provider && m?.id) flat.push({ provider: String(m.provider), id: String(m.id), extra: advancedFields(m) });
   } else if (models?.providers) {
     for (const [prov, cfg] of Object.entries(models.providers as Record<string, any>)) {
-      for (const m of ((cfg as any)?.models ?? [])) if (m?.id) flat.push({ provider: prov, id: String(m.id), ...(m.name ? { name: String(m.name) } : {}) });
+      for (const m of ((cfg as any)?.models ?? [])) if (m?.id) flat.push({ provider: prov, id: String(m.id), extra: advancedFields(m) });
     }
   }
   // Each provider entry carries the GATEWAY baseUrl: omp resolves transport per provider,
@@ -104,7 +123,7 @@ async function startOmpWithGateway(
   const byProvider: Record<string, any> = {};
   for (const m of flat) {
     const bucket = (byProvider[m.provider] ??= { baseUrl: `${base}/v1`, api: "openai-completions", apiKey: token, models: [] });
-    bucket.models.push({ id: m.id, name: m.name || m.id });
+    bucket.models.push({ id: m.id, ...m.extra });
   }
   try {
     const dir = join(cacheDir, "gateway-models");

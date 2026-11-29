@@ -95,6 +95,8 @@ export interface GatewayEnvOptions {
   token: string;
   /** The pi model ref for this session (provider/modelId). */
   modelRef?: string;
+  /** Advanced metadata for modelRef (window / output cap / reasoning / modalities). */
+  meta?: GatewayModelMeta | null;
   family?: GatewayEnvFamily;
 }
 
@@ -114,6 +116,11 @@ export function gatewayEnvFor(opts: GatewayEnvOptions): Record<string, string> {
   if (family === "anthropic" || family === "both") {
     env.ANTHROPIC_BASE_URL = base;
     env.ANTHROPIC_AUTH_TOKEN = opts.token;
+    // Model discovery + declared limits: without these Claude Code assumes an unknown
+    // model is 200k/8k (a silent downgrade for long-context or small-window models).
+    env.CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY = "1";
+    if (opts.meta?.contextWindow) env.CLAUDE_CODE_AUTO_COMPACT_WINDOW = String(opts.meta.contextWindow);
+    if (opts.meta?.maxTokens) env.CLAUDE_CODE_MAX_OUTPUT_TOKENS = String(opts.meta.maxTokens);
     if (opts.modelRef) {
       // Claude Code routes by tier internally; point every tier at the chosen pi model.
       env.ANTHROPIC_MODEL = opts.modelRef;
@@ -200,4 +207,46 @@ export function prepareClaudeGatewayConfigDir(cacheDir: string, env: Record<stri
   } catch {
     return null;
   }
+}
+
+/** Advanced model metadata pi knows and external CLIs need (window, output cap, reasoning). */
+export interface GatewayModelMeta {
+  contextWindow?: number;
+  maxTokens?: number;
+  reasoning?: boolean;
+  input?: string[];
+  cost?: unknown;
+}
+
+/** Look up a model ref ("provider/modelId") in the pi catalog (models.json shape or flat list). */
+export function gatewayModelMeta(models: unknown, ref: string): GatewayModelMeta | null {
+  const wanted = String(ref || "").trim();
+  if (!wanted) return null;
+  const src = models as any;
+  const match = (provider: string, model: any): GatewayModelMeta | null => {
+    if (!model || `${provider}/${model.id}` !== wanted) return null;
+    return {
+      ...(Number.isFinite(model.contextWindow) ? { contextWindow: Number(model.contextWindow) } : {}),
+      ...(Number.isFinite(model.maxTokens) ? { maxTokens: Number(model.maxTokens) } : {}),
+      ...(model.reasoning === true ? { reasoning: true } : {}),
+      ...(Array.isArray(model.input) ? { input: model.input.map(String) } : {}),
+      ...(model.cost && typeof model.cost === "object" ? { cost: model.cost } : {}),
+    };
+  };
+  if (Array.isArray(src)) {
+    for (const m of src) {
+      const hit = m?.provider && m?.id ? match(String(m.provider), m) : null;
+      if (hit) return hit;
+    }
+    return null;
+  }
+  if (src?.providers && typeof src.providers === "object") {
+    for (const [provider, cfg] of Object.entries(src.providers as Record<string, any>)) {
+      for (const model of ((cfg as any)?.models ?? [])) {
+        const hit = match(provider, model);
+        if (hit) return hit;
+      }
+    }
+  }
+  return null;
 }
