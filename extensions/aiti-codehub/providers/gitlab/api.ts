@@ -19,7 +19,7 @@ import {
 } from "../../server/contract.ts";
 
 export const DEFAULT_BASE_URL = "https://gitlab.com";
-export const ALLOWED_HOSTS = ["gitlab.com"];
+export const ALLOWED_HOSTS = ["gitlab.com", "gitlab.cn", "jihulab.com"];
 
 export function webBase(cfg: ProviderConfig): string {
   return (cfg.baseUrl || DEFAULT_BASE_URL).replace(/\/+$/, "").replace(/\/api\/v4$/, "");

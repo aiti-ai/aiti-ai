@@ -172,7 +172,7 @@ test("gitlab repos and branches mapping (self-hosted base)", async () => {
 
 test("builtin providers expose a consistent contract", () => {
   const ids = BUILTIN_PROVIDERS.map((p) => p.id);
-  assert.deepEqual(ids, ["yunxiao", "github", "gitee", "gitlab"]);
+  assert.deepEqual(ids, ["yunxiao", "github", "gitee", "gitlab", "coding", "gitcode", "atomgit", "cnb"]);
   for (const p of BUILTIN_PROVIDERS) {
     assert.equal(p.contract, 1);
     assert.ok(p.capabilities.auth.includes("pat"), `${p.id} supports PAT`);

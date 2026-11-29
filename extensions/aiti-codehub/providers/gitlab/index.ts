@@ -33,7 +33,7 @@ export const gitlabProvider: ForgeProvider = {
   defaultBaseUrl: DEFAULT_BASE_URL,
   allowedHosts: ALLOWED_HOSTS,
   allowsCustomBaseUrl: true,
-  cloneHosts: ["gitlab.com"],
+  cloneHosts: ["gitlab.com", "gitlab.cn", "jihulab.com"],
 
   capabilities: {
     workItems: {
