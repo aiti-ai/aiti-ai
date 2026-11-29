@@ -43,7 +43,12 @@ const IS_WIN = platform() === "win32";
  *  registry resolution to fallbacks. index.ts calls setDataDir() at load;
  *  before that the conventional cache layout applies. */
 let _dataDir = "";
-export function setDataDir(d: string) { _dataDir = d || ""; }
+export function setDataDir(d: string) {
+  _dataDir = d || "";
+  // Keep the session registry on the same root as the sockets (see
+  // acp-bridge.setRegistryDir: a split manager-module copy used to disagree).
+  bridge.setRegistryDir(_dataDir);
+}
 function dataDir(): string {
   return _dataDir || path.join(homedir(), ".pi", "web", "data", "aiti-channels", "cache");
 }
