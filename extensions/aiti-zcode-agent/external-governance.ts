@@ -69,7 +69,7 @@ export const CLI_ENV_ALLOW: Record<string, string[]> = {
 		// model/endpoint/key all go through env instead of ~/.zcode/cli/config.json;
 		// UA/fingerprint/tool definitions are built by the official CLI itself — the extension only drives the protocol layer.
 		"ZCODE_MODEL", "ZCODE_BASE_URL", "ZCODE_API_KEY", "ZCODE_APP_VERSION", "ZCODE_ENV",
-		"ZCODE_STORAGE_DIR", "ZCODE_SESSION_DB_PATH", "ZCODE_HTTP_PROXY", "ZCODE_NO_PROXY",
+		"ZCODE_STORAGE_DIR", "ZCODE_SESSION_DB_PATH", "ZCODE_HOME", "ZCODE_HTTP_PROXY", "ZCODE_NO_PROXY",
 	],
 };
 
