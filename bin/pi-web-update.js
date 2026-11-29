@@ -813,6 +813,7 @@ async function prefetchArchive({
 
   const startedAt = now();
   const stagedAppDir = path.join(paths.stageRoot, version, "aiti-web");
+  const cliPath = stageUpdaterCli({ pkgDir, paths, out });
   const previous = readJsonFile(paths.statePath);
   const reusable = previous?.channel === "archive"
     && previous.status === "done"
@@ -901,7 +902,6 @@ async function prefetchArchive({
       throw new Error(`staged tree cannot report its version (got ${probe.version || probe.stderr || "nothing"}, expected ${version})`);
     }
 
-    const cliPath = stageUpdaterCli({ pkgDir, paths, out });
     const state = {
       schemaVersion: 1,
       channel: "archive",
@@ -924,7 +924,7 @@ async function prefetchArchive({
     writeJsonFile(paths.statePath, state);
     // Older staged trees belong to superseded targets; only the recorded one is usable.
     for (const entry of readdirSafe(paths.stageRoot)) {
-      if (entry === version || entry === STAGE_STATE_FILE || entry === ROLLBACK_RECORD_FILE) continue;
+      if (entry === version || entry === "cli" || entry === STAGE_STATE_FILE || entry === ROLLBACK_RECORD_FILE) continue;
       fs.rmSync(path.join(paths.stageRoot, entry), { recursive: true, force: true });
     }
     out.log(`Prefetched ${version} into ${stagedAppDir} (${state.archiveBytes} bytes; the server kept running).`);
@@ -1339,10 +1339,9 @@ function npmPrefetchArgs({ spec, stagePrefix, cacheDir, registry }) {
   ];
   if (cacheDir) args.push("--cache", cacheDir);
   if (registry) args.push("--registry", registry);
-  // npm >= 11.16 gates install scripts behind an allowlist; pi-web's postinstall
-  // (terminal prep + patch-package) has to run in the staged tree. Older npm
-  // ignores the flag.
-  args.push(`--allow-scripts=${ALLOW_SCRIPTS}`);
+  // No --allow-scripts here: npm rejects it for project-scoped installs
+  // (EALLOWSCRIPTS, npm 11.6) — the staged install is project-scoped, and its
+  // root package lifecycle scripts (pi-web's postinstall) run by default.
   args.push(spec);
   return args;
 }
@@ -1442,6 +1441,7 @@ async function prefetchNpm({
   const stagePrefix = path.join(paths.stageRoot, `npm-${version}`);
   const stagedAppDir = path.join(stagePrefix, "node_modules", "@aiti-ai", "pi-web");
   const cacheDir = path.join(paths.stageRoot, "npm-cache");
+  const cliPath = stageUpdaterCli({ pkgDir, paths, out });
   const previous = readJsonFile(paths.statePath);
   const reusable = previous?.channel === "npm"
     && previous.status === "done"
@@ -1518,7 +1518,6 @@ async function prefetchNpm({
       throw new Error(`staged tree cannot report its version (got ${probe.version || probe.stderr || "nothing"}, expected ${version})`);
     }
     const stagedBytes = dirSizeBytes(stagedAppDir, { exists });
-    const cliPath = stageUpdaterCli({ pkgDir, paths, out });
     const state = {
       schemaVersion: 1,
       channel: "npm",
@@ -1540,7 +1539,7 @@ async function prefetchNpm({
     };
     writeJsonFile(paths.statePath, state);
     for (const entry of readdirSafe(paths.stageRoot)) {
-      if (entry === path.basename(stagePrefix) || entry === "npm-cache" || entry === STAGE_STATE_FILE || entry === ROLLBACK_RECORD_FILE) continue;
+      if (entry === path.basename(stagePrefix) || entry === "npm-cache" || entry === "cli" || entry === STAGE_STATE_FILE || entry === ROLLBACK_RECORD_FILE) continue;
       fs.rmSync(path.join(paths.stageRoot, entry), { recursive: true, force: true });
     }
     out.log(`Prefetched ${version} into ${stagedAppDir} (${Math.round(stagedBytes / 1024 / 1024)} MB; the server kept running).`);
@@ -2051,6 +2050,7 @@ async function prefetchGit({
     return { ok: false, phase: "download", channel: "git", code: "build", message: buildError.message };
   }
   const stagedSrc = path.join(paths.stageRoot, `git-${plan.toCommit.slice(0, 12)}`, "src");
+  const cliPath = stageUpdaterCli({ pkgDir, paths, out });
   const previous = readJsonFile(paths.statePath);
   const reusable = previous?.channel === "git"
     && previous.status === "done"
@@ -2143,7 +2143,6 @@ async function prefetchGit({
       out.log(`Smoke boot OK (port ${smokeResult.port}).`);
     }
 
-    const cliPath = stageUpdaterCli({ pkgDir, paths, out });
     const state = {
       schemaVersion: 1,
       channel: "git",
@@ -2420,6 +2419,7 @@ async function runArchiveUpdate({
   pkgDir,
   listRecords,
   formatRecord,
+  runningForInstall: findRunning = runningForInstall,
   env = process.env,
   platform = process.platform,
   arch = process.arch,
@@ -2453,7 +2453,7 @@ async function runArchiveUpdate({
   if (check) return 0;
 
   // A running `next start` has .next/ open; never replace it underneath.
-  const running = await runningForInstall(listRecords, pkgDir);
+  const running = await findRunning(listRecords, pkgDir);
   if (running.length > 0) {
     output.error(`pi-web is running:\n${running.map(formatRecord).join("\n")}\nRun \`pi-web stop\` first, then update.`);
     return 1;
@@ -2821,6 +2821,7 @@ async function runNpmUpdate({
   pkgDir,
   listRecords,
   formatRecord,
+  runningForInstall: findRunning = runningForInstall,
   fetchLatest = fetchLatestVersion,
   getNpmRoot = getGlobalNpmRoot,
   install = runNpmInstall,
@@ -2846,7 +2847,7 @@ async function runNpmUpdate({
   if (check) return 0;
 
   // A running `next start` has .next/ open; never replace it underneath.
-  const running = await runningForInstall(listRecords, pkgDir);
+  const running = await findRunning(listRecords, pkgDir);
   if (running.length > 0) {
     error(`pi-web is running:\n${running.map(formatRecord).join("\n")}\nRun \`pi-web stop\` first, then update.`);
     return 1;
@@ -2930,6 +2931,7 @@ module.exports = {
   readInstalledVersion,
   readPackageVersion,
   readReleaseVersion,
+  recordReferencesInstall,
   releasePlatform,
   releaseSources,
   resolveArchiveTarget,
