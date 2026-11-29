@@ -56,7 +56,6 @@ test("anthropic env: window and output cap are declared, base has no /v1", () =>
   assert.equal(env.ANTHROPIC_BASE_URL, "http://gw/api/extensions/aiti-model-gateway", "no /v1 suffix");
   assert.equal(env.CLAUDE_CODE_AUTO_COMPACT_WINDOW, "1000000");
   assert.equal(env.CLAUDE_CODE_MAX_OUTPUT_TOKENS, "131072");
-  assert.equal(env.CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY, "1");
   assert.equal(env.ANTHROPIC_MODEL, "opencode-go/glm-5.3");
 });
 

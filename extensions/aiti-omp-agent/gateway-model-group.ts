@@ -116,9 +116,9 @@ export function gatewayEnvFor(opts: GatewayEnvOptions): Record<string, string> {
   if (family === "anthropic" || family === "both") {
     env.ANTHROPIC_BASE_URL = base;
     env.ANTHROPIC_AUTH_TOKEN = opts.token;
-    // Model discovery + declared limits: without these Claude Code assumes an unknown
-    // model is 200k/8k (a silent downgrade for long-context or small-window models).
-    env.CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY = "1";
+    // Declared limits are the ONE correct path: without them Claude Code assumes an
+    // unknown model is 200k/8k (a silent downgrade). Its gateway model discovery only
+    // yields ids/display names (no window), so we do not rely on it.
     if (opts.meta?.contextWindow) env.CLAUDE_CODE_AUTO_COMPACT_WINDOW = String(opts.meta.contextWindow);
     if (opts.meta?.maxTokens) env.CLAUDE_CODE_MAX_OUTPUT_TOKENS = String(opts.meta.maxTokens);
     if (opts.modelRef) {
