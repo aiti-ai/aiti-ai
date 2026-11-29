@@ -461,8 +461,8 @@ function TabInstall() {
       <div style={{ ...cardStyle, fontSize: 12, lineHeight: 1.8, display: "flex", flexDirection: "column", gap: 2 }}>
         <div style={sectionTitle}>{t("下载方式")}</div>
         <div style={{ display: "flex", alignItems: "center", gap: 5 }}><Ic size={11} paths={ICON.wrench} />{t(" 下载器：justget（多源竞速分块下载） — ") + (inst.justgetCli || "-")}</div>
-        <div style={{ display: "flex", alignItems: "center", gap: 5 }}><Ic size={10} paths={ICON.circle} />{t("主源 GitHub：https://github.com/chenhg5/cc-connect/releases")}</div>
-        <div>{t("镜像 Gitee：https://gitee.com/cg33/cc-connect/releases/download/（国内快，谁快用谁）")}</div>
+        <div style={{ display: "flex", alignItems: "center", gap: 5 }}><Ic size={10} paths={ICON.circle} />{t("主源 GitHub：") + (inst.sources?.github || "-")}</div>
+        <div>{t("镜像 Gitee（国内快，谁快用谁）：") + (inst.sources?.gitee || "-")}</div>
         <div style={{ color: C.muted }}><Ic size={12} paths={ICON.package} />{t(" 安装位置：") + (inst.managedBin || "-") + t("（免 sudo；sudo 可用时同步 /usr/local/bin/cc-connect）")}</div>
       </div>
       {/* 安装表单 */}
@@ -480,7 +480,7 @@ function TabInstall() {
       </form>
       {/* 提示 */}
       {inst.error && <div style={{ fontSize: 11, color: "#ea580c" }}>{t("版本检测告警：") + inst.error}</div>}
-      <div style={{ ...cardStyle, fontSize: 11, color: C.muted, lineHeight: 1.7 }}>{t("说明：安装后当前运行进程不受影响；下次重启（♻自重启/restart-cc）会用新版本。官方 release 不含本地源码定制（如小屏适配），升级前请注意。")}</div>
+      <div style={{ ...cardStyle, fontSize: 11, color: C.muted, lineHeight: 1.7 }}>{t("说明：安装后当前运行进程不受影响；下次重启（♻自重启/restart-cc）会用新版本。安装源是我们的 fork 构建（含上游尚未发布的本地定制），升级前请注意。")}</div>
     </div>
   );
 }

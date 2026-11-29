@@ -154,3 +154,42 @@ test("DEFAULTS.bin 走 managedBin 单一出口（win32 必带 .exe；POSIX 无�
     );
   }
 });
+
+// --- Release source (fork line) -------------------------------------------
+// Installs follow our fork release line until the patches land upstream. These
+// assertions pin the switch points so a stray edit cannot silently send users
+// back to an upstream build that lacks them.
+test("release source defaults to the fork line", () => {
+  assert.equal(installer.DEFAULT_GH_REPO, "aiti-ai/cc-connect");
+  assert.equal(installer.DEFAULT_GITEE_REPO, "aiti-ai/cc-connect");
+  assert.deepEqual(installer.releaseSources(), {
+    github: "aiti-ai/cc-connect",
+    gitee: "aiti-ai/cc-connect",
+  });
+  assert.equal(installer.latestApis().github, "https://api.github.com/repos/aiti-ai/cc-connect/releases/latest");
+  assert.equal(installer.latestApis().gitee, "https://gitee.com/api/v5/repos/aiti-ai/cc-connect/releases/latest");
+  assert.equal(installer.downloadBases().github, "https://github.com/aiti-ai/cc-connect/releases/download");
+  assert.equal(installer.downloadBases().gitee, "https://gitee.com/aiti-ai/cc-connect/releases/download");
+  assert.deepEqual(installer.sourceUrls(), {
+    github: "https://github.com/aiti-ai/cc-connect/releases",
+    gitee: "https://gitee.com/aiti-ai/cc-connect/releases/download",
+  });
+});
+
+test("env override repoints the release source (rollback / testing path)", () => {
+  process.env.CC_CONNECT_GH_REPO = "chenhg5/cc-connect";
+  process.env.CC_CONNECT_GITEE_REPO = "cg33/cc-connect";
+  try {
+    assert.deepEqual(installer.releaseSources(), {
+      github: "chenhg5/cc-connect",
+      gitee: "cg33/cc-connect",
+    });
+    assert.match(installer.latestApis().gitee, /cg33\/cc-connect\/releases\/latest$/);
+    assert.match(installer.downloadBases().github, /^https:\/\/github\.com\/chenhg5\/cc-connect\/releases\/download$/);
+  } finally {
+    delete process.env.CC_CONNECT_GH_REPO;
+    delete process.env.CC_CONNECT_GITEE_REPO;
+  }
+  // Falls back to the fork defaults once the env is gone.
+  assert.equal(installer.releaseSources().github, "aiti-ai/cc-connect");
+});
