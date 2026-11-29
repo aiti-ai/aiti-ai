@@ -66,7 +66,7 @@ function errorMessageOf(data: unknown, status: number): string {
   if (typeof data === "string" && data.trim()) return sanitizeErrorText(data);
   if (data && typeof data === "object") {
     const o = data as Record<string, unknown>;
-    for (const key of ["errorMessage", "message", "error_description", "error", "msg"]) {
+    for (const key of ["errorMessage", "message", "errmsg", "error_description", "error", "msg"]) {
       const v = o[key];
       if (typeof v === "string" && v.trim()) return sanitizeErrorText(v);
       if (v && typeof v === "object") {

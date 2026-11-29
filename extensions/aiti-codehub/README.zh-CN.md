@@ -53,6 +53,10 @@
 > **CODING 正在退场**：标准版 2025-09-01 下线、2025-09-30 停止新购，**2028-09-30 停止服务**；
 > 腾讯官方替代是 **CNB**（本扩展同样支持）。CODING 适配保持「只读友好」，不要在其上建长期流程。
 >
+> CNB 令牌按接口分权限，需在 <https://cnb.cool/profile/token> 勾选：`account-profile:r`（账号）、
+> `account-engage:r`（我的仓库）、`repo-basic-info:r`（仓库信息/搜索）、`repo-code:r`（分支/文件/提交）、
+> `issue:r`（事项/评论）。缺权限时接口返回 403 并列出缺失的 scope 名。
+>
 > GitCode 与 AtomGit 发布的是**同一份** OpenAPI 规范，因此与 Gitee 共用同一套 Gitee v5 方言工厂（见 `providers/` 下的 factory 注释），
 > 差别只在域名与「我的组织」接口。
 

@@ -134,3 +134,19 @@ test("cnb: issue detail keeps the markdown body and comments map authors", async
   assert.equal(comments[0].author, "carol");
   assert.equal(comments[0].body, "looks good");
 });
+
+test("cnb: a 403 with errmsg surfaces the readable message", async () => {
+  const { createHttp } = await import("../server/http.ts");
+  const fetchImpl = async () =>
+    new Response(JSON.stringify({ errcode: 10023, errmsg: "The token's authorization scope does not match this request." }), {
+      status: 403,
+      headers: { "content-type": "application/json" },
+    });
+  const http = createHttp("https://api.cnb.cool", { headers: { authorization: "Bearer t" }, fetchImpl });
+  await assert.rejects(() => http.json("/user"), (e) => {
+    assert.equal(e.status, 403);
+    assert.equal(e.code, "forbidden");
+    assert.match(e.message, /authorization scope does not match/);
+    return true;
+  });
+});
