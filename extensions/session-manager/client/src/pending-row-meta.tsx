@@ -22,8 +22,13 @@ export function PendingRowMeta(props: SlotProps) {
   const countdown = item.state === "countdown" && typeof item.deadline === "number";
   const leftMs = countdown ? Math.max(0, (item.deadline as number) - Date.now()) : 0;
   const leftMin = Math.max(1, Math.ceil(leftMs / 60_000));
+  // The chip text is computed at render (rows re-render on activity frames); the absolute
+  // clock time keeps the tooltip truthful even when the render is a few minutes old.
+  const at = countdown
+    ? new Date(item.deadline as number).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" })
+    : "";
   const title = countdown
-    ? t("sm.rowPendingCountdown", { minutes: leftMin })
+    ? `${t("sm.rowPendingCountdown", { minutes: leftMin })} (${at})`
     : t("sm.rowPendingWaiting");
   return (
     <span
