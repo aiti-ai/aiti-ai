@@ -284,8 +284,9 @@ test("POST service/restart-pipeline：分离派生 + runId/runDir + 事件落盘
   }));
   const settingsFile = path.join(sandbox, "updater-settings.json");
   fs.writeFileSync(settingsFile, JSON.stringify({
-    // real st CLI: the sandboxed default path has no dist - point at the checkout
-    stCli: "/home/wind/workspace/service-tunnels/dist/cli.js",
+    // real st CLI: the sandboxed default path has no dist - point at the sibling checkout
+    // (AITI_ST_CLI wins when set; the repo-relative fallback keeps this clone-agnostic)
+    stCli: process.env.AITI_ST_CLI || path.resolve(import.meta.dirname, "../../../service-tunnels/dist/cli.js"),
     upgradeConfig: path.join(sandbox, "svc-pipe.json"),
   }));
   const sDirect = resolveSettings({ configDir: sandbox });
@@ -637,12 +638,12 @@ const { buildCandidateHosts, rankUrls, setLaunchDeps, resetLaunchDeps } = mod;
 
 test("buildCandidateHosts: browser host first (non-loopback), then loopback, then nics; local virtual hosts dropped", () => {
   const origNI = mod.default; // placeholder to keep lints quiet
-  const hosts = buildCandidateHosts("192.168.5.48:20399");
-  assert.equal(hosts[0].host, "192.168.5.48");
+  const hosts = buildCandidateHosts("192.0.2.48:20399");
+  assert.equal(hosts[0].host, "192.0.2.48");
   assert.equal(hosts[0].source, "browser-host");
   assert.ok(hosts.some((h) => h.host === "127.0.0.1" && h.source === "loopback"));
-  // dedupe: browser-host 192.168.5.48 must not repeat as nic entry
-  assert.equal(hosts.filter((h) => h.host === "192.168.5.48").length, 1);
+  // dedupe: browser-host 192.0.2.48 must not repeat as nic entry
+  assert.equal(hosts.filter((h) => h.host === "192.0.2.48").length, 1);
 });
 
 test("buildCandidateHosts: proxy/localhost browser hosts are NOT candidates", () => {
@@ -658,10 +659,10 @@ test("rankUrls: reachable first, then browser-host > nic > loopback", () => {
     { url: "http://127.0.0.1:1", reachable: true, source: "loopback" },
     { url: "http://10.0.0.2:1", reachable: false, source: "nic" },
     { url: "http://10.0.0.1:1", reachable: true, source: "nic" },
-    { url: "http://192.168.5.48:1", reachable: true, source: "browser-host" },
+    { url: "http://192.0.2.48:1", reachable: true, source: "browser-host" },
   ]);
   assert.deepEqual(ranked.map((u) => u.url), [
-    "http://192.168.5.48:1",
+    "http://192.0.2.48:1",
     "http://127.0.0.1:1",
     "http://10.0.0.1:1",
     "http://10.0.0.2:1",
@@ -691,7 +692,7 @@ test("POST launch: happy path — runner ok, ready lock, recommended = reachable
       return JSON.parse(fs.readFileSync(path.join(sandbox, ".svc-assistant/lock.json"), "utf8"));
     },
     probeCandidatesFn: async () => [
-      { url: "http://192.168.5.48:45231", reachable: true, source: "browser-host" },
+      { url: "http://192.0.2.48:45231", reachable: true, source: "browser-host" },
       { url: "http://127.0.0.1:45231", reachable: true, source: "loopback" },
       { url: "http://10.8.0.1:45231", reachable: false, source: "nic" },
     ],
@@ -700,7 +701,7 @@ test("POST launch: happy path — runner ok, ready lock, recommended = reachable
   const j = await res.json();
   assert.equal(j.launched, true);
   assert.equal(j.runner, "sudo-systemd-run");
-  assert.equal(j.recommended, "http://192.168.5.48:45231");
+  assert.equal(j.recommended, "http://192.0.2.48:45231");
   assert.equal(j.allUnreachable, false);
   assert.equal(j.port, 45231);
   assert.equal(seen.argv[0], "sudo", "runner must prefer the non-interactive sudo path");
