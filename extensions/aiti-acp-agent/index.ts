@@ -401,6 +401,9 @@ const GATEWAY_POSTURE: Record<string, "rpc" | "env-restart" | "none"> = {
   "codex": "rpc",
   // reads its provider config (OPENCODE_CONFIG_CONTENT) at process start
   "opencode": "env-restart",
+  // cline: providers.json (openai-compatible) + CLINE_PROVIDER/CLINE_MODEL/CLINE_API_KEY — the
+  // ACP gate accepts CLINE_API_KEY, so no Cline account is needed.
+  "cline": "env-restart",
   // iflow: its ACP mode (--experimental-acp) never reads settings.json — proven by pointing
   // the isolated home's baseUrl at a dead port and still getting a normal answer; the CLI
   // path does honour it (verified directly). Adapter below stays for the CLI/formats that
@@ -2471,6 +2474,41 @@ async function gatewaySpawnEnv(agentName: string, agentKey: string, modelRef?: s
       env.IFLOW_CONFIG_DIR = dir;
     } catch (e) {
       console.warn("[aiti-acp-agent] gateway iflow config write failed:", e instanceof Error ? e.message : e);
+    }
+  }
+  if (agentName === "cline" && ref) {
+    // cline keeps its provider choice in <data dir>/settings/providers.json and selects the
+    // ACP provider/model from CLINE_PROVIDER / CLINE_MODEL; the ACP gate also demands either a
+    // restored auth or CLINE_API_KEY. Writing that file plus those env vars gives a gateway
+    // session without ever touching the user's own ~/.cline.
+    const dir = join(catalogCacheDir || process.env.TMPDIR || "/tmp", "gateway-home-cline");
+    try {
+      mkdirSync(join(dir, "settings"), { recursive: true });
+      const token = env.OPENAI_API_KEY || "";
+      writeFileSync(join(dir, "settings", "providers.json"), JSON.stringify({
+        version: 1,
+        lastUsedProvider: "openai-compatible",
+        modes: {},
+        providers: {
+          "openai-compatible": {
+            settings: {
+              provider: "openai-compatible",
+              apiKey: token,
+              model: ref,
+              baseUrl: `${gatewayBaseUrl()}/v1`,
+            },
+            updatedAt: new Date().toISOString(),
+            tokenSource: "manual",
+          },
+        },
+      }, null, 2), "utf8");
+      env.CLINE_DATA_DIR = dir;
+      env.CLINE_PROVIDER_SETTINGS_PATH = join(dir, "settings", "providers.json");
+      env.CLINE_API_KEY = token;
+      env.CLINE_PROVIDER = "openai-compatible";
+      env.CLINE_MODEL = ref;
+    } catch (e) {
+      console.warn("[aiti-acp-agent] gateway cline config write failed:", e instanceof Error ? e.message : e);
     }
   }
   if (agentName === "codex" && ref) {

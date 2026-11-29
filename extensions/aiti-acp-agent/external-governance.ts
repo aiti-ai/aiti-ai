@@ -63,6 +63,8 @@ export const CLI_ENV_ALLOW: Record<string, string[]> = {
 	],
 	"acp": [
 		"ACP_*",
+		// cline: isolated data dir + provider/model selection
+		"CLINE_DATA_DIR", "CLINE_PROVIDER_SETTINGS_PATH", "CLINE_API_KEY", "CLINE_PROVIDER", "CLINE_MODEL",
 		// iflow: isolated config dir (single provider settings.json)
 		"IFLOW_CONFIG_DIR", "IFLOW_HOME",
 		// kimi-code: isolated config home
