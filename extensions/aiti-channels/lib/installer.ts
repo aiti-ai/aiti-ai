@@ -1,21 +1,27 @@
 /**
- * aiti-channels · cc-connect 安装/更新（justget 多源竞速下载 + gitee 镜像）
+ * aiti-channels · cc-connect install/update (justget racing download + Gitee mirror)
  *
- * 用 justget（多源竞速分块下载器）下载 cc-connect release：
- *   主源 GitHub  release（https://github.com/chenhg5/cc-connect/releases/download/<tag>/…）
- *   镜像 Gitee  release（https://gitee.com/cg33/cc-connect/releases/download/<tag>/…）
- * 谁快用谁，单源失败自动切换（justget 竞速语义）。
+ * Downloads the cc-connect binary from a GitHub release with the Gitee release
+ * mirror as the second source: justget races both and falls back automatically.
  *
- * 下载通道两级（2026-09-19 起）：
- *   主：npm 依赖 justget 进程内 download()（纯 JS 三平台同构，免外部 CLI/免 spawn/shell；
- *       依赖声明进 package.json，经 extman reconcile 装进共享根 <webRoot>/node_modules）
- *   兜底：外部 justget CLI（env > workspace > 全局含 %APPDATA%\npm 逐级探测 → npx），
- *       覆盖「包尚未 reconcile」的窗口期；win32 下 npx 是 .cmd shim，spawn 必须 shell:true
- *       （lessons §0.1）。
+ * Release source (2026-11-29): installs come from our fork release line, which
+ * carries patches that upstream has not released yet. When those patches land
+ * upstream and upstream ships a release, the switch back is a two-line edit —
+ * DEFAULT_GH_REPO / DEFAULT_GITEE_REPO below. CC_CONNECT_GH_REPO and
+ * CC_CONNECT_GITEE_REPO override the source (either line) for testing.
  *
- * 下载后解压（tar.gz=系统 tar；zip=yauzl 纯 JS，Windows 产物即 zip）→ 安装二进制到托管
- * bin 目录（免 sudo；Windows 落 cc-connect.exe），并在 sudo 可用时同步到
- * /usr/local/bin/cc-connect（与现有启动路径一致；Windows 跳过）。
+ * Two download channels:
+ *   primary  — the justget npm dependency, in-process download(): no CLI, no
+ *              spawn, same code on all three platforms;
+ *   fallback — an external justget CLI (env > workspace > global incl.
+ *              %APPDATA%\npm → npx) for the window where the package has not
+ *              been reconciled into <webRoot>/node_modules. npx is a .cmd shim
+ *              on win32, so spawn needs shell:true there.
+ *
+ * Extraction: tar.gz via system tar, zip via yauzl (pure JS — Windows artifacts
+ * are zip and there is no unzip on a bare Windows). The binary is installed into
+ * the managed bin dir (no sudo) and, when sudo is available, also synced to
+ * /usr/local/bin/cc-connect.
  */
 import { spawn } from "node:child_process";
 import { createRequire } from "node:module";
@@ -29,10 +35,44 @@ const IS_WIN = platform() === "win32";
 // walk-up 命中扩展本地或共享根 <webRoot>/node_modules。
 const require_ = createRequire(import.meta.url);
 
-export const GITHUB_API = "https://api.github.com/repos/chenhg5/cc-connect/releases/latest";
-export const GITEE_API = "https://gitee.com/api/v5/repos/cg33/cc-connect/releases/latest";
-const GITHUB_DL = "https://github.com/chenhg5/cc-connect/releases/download";
-const GITEE_DL = "https://gitee.com/cg33/cc-connect/releases/download";
+/** Default release repos (fork line). Read the file header before changing these. */
+export const DEFAULT_GH_REPO = "aiti-ai/cc-connect";
+export const DEFAULT_GITEE_REPO = "aiti-ai/cc-connect";
+
+/** Active release repos: env override → defaults. */
+export function releaseSources(): { github: string; gitee: string } {
+  return {
+    github: process.env.CC_CONNECT_GH_REPO || DEFAULT_GH_REPO,
+    gitee: process.env.CC_CONNECT_GITEE_REPO || DEFAULT_GITEE_REPO,
+  };
+}
+
+/** Latest-release API endpoints for the active sources (GitHub first, Gitee fallback). */
+export function latestApis(): { github: string; gitee: string } {
+  const s = releaseSources();
+  return {
+    github: `https://api.github.com/repos/${s.github}/releases/latest`,
+    gitee: `https://gitee.com/api/v5/repos/${s.gitee}/releases/latest`,
+  };
+}
+
+/** Human-facing source URLs (what the panel shows next to the version). */
+export function sourceUrls(): { github: string; gitee: string } {
+  const s = releaseSources();
+  return {
+    github: `https://github.com/${s.github}/releases`,
+    gitee: `https://gitee.com/${s.gitee}/releases/download`,
+  };
+}
+
+/** Release download bases for the active sources (justget primary + mirror). */
+export function downloadBases(): { github: string; gitee: string } {
+  const s = releaseSources();
+  return {
+    github: `https://github.com/${s.github}/releases/download`,
+    gitee: `https://gitee.com/${s.gitee}/releases/download`,
+  };
+}
 
 /** 托管 bin 目录（免 sudo）：~/.pi/web/data/aiti-channels/cache/bin/cc-connect（数据分层：可再下载 → cache） */
 export function managedBinDir(): string {
@@ -72,7 +112,8 @@ export async function currentVersion(): Promise<{ version: string | null; bin: s
 
 /** 最新 release 版本（GitHub API，失败回退 Gitee API） */
 export async function latestVersion(): Promise<{ tag: string; source: string }> {
-  for (const [source, api] of [["github", GITHUB_API], ["gitee", GITEE_API]] as const) {
+  const apis = latestApis();
+  for (const [source, api] of [["github", apis.github], ["gitee", apis.gitee]] as const) {
     try {
       const r = await fetch(api, { signal: AbortSignal.timeout(12000), headers: source === "github" ? { "user-agent": "aiti-channels" } : {} });
       if (!r.ok) continue;
@@ -202,8 +243,9 @@ export async function install(tag?: string, opts: { systemBin?: boolean } = {}):
   const triple = sysTriple();
   const ext = triple.startsWith("windows") ? ".zip" : ".tar.gz";
   const filename = `cc-connect-${targetTag}-${triple}${ext}`;
-  const github = `${GITHUB_DL}/${targetTag}/${filename}`;
-  const gitee = `${GITEE_DL}/${targetTag}/${filename}`;
+  const bases = downloadBases();
+  const github = `${bases.github}/${targetTag}/${filename}`;
+  const gitee = `${bases.gitee}/${targetTag}/${filename}`;
 
   fs.mkdirSync(managedBinDir(), { recursive: true });
   const tmpTar = path.join(managedBinDir(), `.download-${Date.now()}${ext}`);

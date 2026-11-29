@@ -30,7 +30,7 @@ action:
 2. 判断：
    - 用户明确要装某版本 → `tag` 填该版本（如 `v1.5.0`）。
    - 用户要最新 → 若 `needUpdate: true`，`tag` 填 `latest`；若已是最新，`tag` 留空并在 `note` 说明「当前已是最新，无需安装」。
-3. 提醒用户风险（如需在 SKILL 正文或输出里说明）：官方 release 不含本地源码定制（如小屏适配）；**cc-connect 正在运行时安装/更新会被拒绝**（运行中的镜像文件被 OS 锁定）——先用面板 ⏹ 或 stop API 停止实例再装，装完 ▶启动。Windows 无系统 bin 同步（systemBin 忽略）。
+3. 提醒用户风险（如需在 SKILL 正文或输出里说明）：安装源是我们的 fork release 构建（含上游尚未发布的本地定制，如小屏适配/piweb TCP）；**cc-connect 正在运行时安装/更新会被拒绝**（运行中的镜像文件被 OS 锁定）——先用面板 ⏹ 或 stop API 停止实例再装，装完 ▶启动。Windows 无系统 bin 同步（systemBin 忽略）。
 4. 严格按 outputs 字段输出 JSON。
 
 ## 输出格式
@@ -45,4 +45,4 @@ action:
 
 ## 落地
 
-前端把 JSON 通过 `POST {basePath}/api/extensions/aiti-channels/install` 执行（mapping：tag/systemBin）。下载走 justget（主源 GitHub + 镜像 Gitee 竞速），装到托管 bin（免 sudo），sudo 可用时同步系统 bin。
+前端把 JSON 通过 `POST {basePath}/api/extensions/aiti-channels/install` 执行（mapping：tag/systemBin）。下载走 justget（主源 GitHub + 镜像 Gitee 竞速，两个源都由 `install-status.sources` 给出），装到托管 bin（免 sudo），sudo 可用时同步系统 bin。
