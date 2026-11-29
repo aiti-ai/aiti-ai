@@ -261,10 +261,10 @@ export async function listRepos(
   }
 
   const projectId = await projectIdOf(cfg, namespace, http);
-  const d = await call<{ Data?: Obj }>(http, "DescribeProjectDepots", {
-    ...(projectId ? { ProjectId: Number(projectId) } : {}),
-    ...(projectId ? {} : { DepotPath: namespace }),
-  });
+  if (!projectId) {
+    throw new ForgeHttpError(`CODING project not found: ${namespace}`, { code: "not_found" });
+  }
+  const d = await call<{ Data?: Obj }>(http, "DescribeProjectDepots", { ProjectId: Number(projectId) });
   const raw = Array.isArray((d.Data || {}).DepotList) ? ((d.Data || {}).DepotList as Obj[]) : [];
   let items = raw.map((r) => mapDepot(r, { projectName: namespace, teamHost: team.host }));
   if (page.q) {
@@ -312,9 +312,12 @@ export async function searchRepos(
 
 /* ───────────────────────────── branches / browsing ───────────────────────────── */
 
-function depotIdOf(repo: ForgeRepo): number | undefined {
+function depotIdOf(repo: ForgeRepo): number {
   const n = Number(repo.id);
-  return Number.isFinite(n) && n > 0 ? n : undefined;
+  if (!Number.isFinite(n) || n <= 0) {
+    throw new ForgeHttpError(`CODING repository id is missing (got "${repo.id}")`, { code: "bad_request" });
+  }
+  return n;
 }
 
 export async function listBranches(

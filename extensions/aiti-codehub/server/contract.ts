@@ -350,6 +350,8 @@ export interface HttpResponse<T> {
   data: T;
   status: number;
   headers: Headers;
+  /** Raw body when the request asked for `binary` (needed for repository blobs). */
+  bytes?: Uint8Array;
 }
 
 export interface HttpRequestOptions {
@@ -358,6 +360,8 @@ export interface HttpRequestOptions {
   body?: unknown;
   headers?: Record<string, string>;
   timeoutMs?: number;
+  /** Read the body as bytes instead of text (binary blobs). */
+  binary?: boolean;
   /** Fetch implementation override (tests). */
   fetchImpl?: typeof fetch;
 }

@@ -10,7 +10,7 @@
  * Note: the global `/2.0/repositories` and `/2.0/teams` endpoints were removed, so
  * repositories are always listed through a workspace (`/2.0/repositories/{workspace}`).
  */
-import { createHttp } from "../../server/http.ts";
+import { ForgeHttpError, createHttp } from "../../server/http.ts";
 import {
   type ForgeAccount,
   type ForgeBranch,
@@ -88,7 +88,21 @@ function linkOf(raw: Obj, key: string): string | undefined {
 }
 
 export async function getUser(cfg: ProviderConfig, http = httpFor(cfg)): Promise<ForgeAccount> {
-  const u = await http.json<Obj>("/user");
+  if (!String(cfg.username || "").trim()) {
+    throw new ForgeHttpError("Bitbucket needs the Atlassian account email next to the API token", { code: "auth" });
+  }
+  let u: Obj;
+  try {
+    u = await http.json<Obj>("/user");
+  } catch (e) {
+    if ((e as { code?: string })?.code === "auth") {
+      throw new ForgeHttpError("Bitbucket rejected the credentials: use an Atlassian API token (app passwords are retired) with the account email", {
+        code: "auth",
+        status: (e as { status?: number }).status,
+      });
+    }
+    throw e;
+  }
   return {
     provider: "bitbucket",
     userId: String(str(u.uuid) ?? ""),
@@ -174,31 +188,6 @@ export async function getRepo(cfg: ProviderConfig, id: string, http = httpFor(cf
   return mapRepo(await http.json<Obj>(`/repositories/${id}`));
 }
 
-export async function listStarred(
-  cfg: ProviderConfig,
-  page: { page?: number; pageSize?: number; q?: string } = {},
-  http = httpFor(cfg),
-): Promise<Page<ForgeRepo>> {
-  const perPage = Math.min(100, page.pageSize || 50);
-  const res = await http.req<{ values?: Obj[]; next?: string }>("/user/permissions/repositories", {
-    query: { pagelen: perPage, role: "owner", sort: "-updated_on" },
-  });
-  const items = (Array.isArray(res.data?.values) ? res.data!.values! : []).map((x) => mapRepo((x.repository || x) as Obj));
-  return { items, page: 1, pageSize: perPage, hasMore: !!res.data?.next };
-}
-
-export async function listForks(
-  cfg: ProviderConfig,
-  page: { page?: number; pageSize?: number; q?: string } = {},
-  http = httpFor(cfg),
-): Promise<Page<ForgeRepo>> {
-  const me = await http.json<Obj>("/user");
-  const ws = str(me.username);
-  if (!ws) return { items: [], page: 1, pageSize: 50, hasMore: false };
-  const base = await listRepos(cfg, ws, { ...page, pageSize: Math.min(100, page.pageSize || 50) }, http);
-  return base;
-}
-
 export async function searchRepos(
   cfg: ProviderConfig,
   q: string,
@@ -272,13 +261,13 @@ export async function getFile(
 ): Promise<ForgeFileContent> {
   const ref = q.ref || repo.defaultBranch || "HEAD";
   const path = `/repositories/${repo.path}/src/${encodeURIComponent(ref)}/${encPath(q.path)}`;
-  const res = await http.req<string>(path, { headers: { accept: "*/*" } });
-  const text = typeof res.data === "string" ? res.data : JSON.stringify(res.data);
+  const res = await http.req<Uint8Array | string>(path, { headers: { accept: "*/*" }, binary: true });
+  const bytes = res.bytes || (typeof res.data === "string" ? new TextEncoder().encode(res.data) : new Uint8Array(0));
   return {
-    content: Buffer.from(text, "utf8").toString("base64"),
+    content: Buffer.from(bytes).toString("base64"),
     encoding: "base64",
-    size: Buffer.byteLength(text, "utf8"),
-    contentType: "text/plain",
+    size: bytes.byteLength,
+    contentType: String(res.headers.get("content-type") || "application/octet-stream").split(";")[0],
   };
 }
 

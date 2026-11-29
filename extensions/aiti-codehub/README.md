@@ -30,15 +30,16 @@ Manual install: place this package at `~/.pi/web/extensions/aiti-codehub/`, run 
 ## What it does
 
 - **Work items surface** — Yunxiao projects/work items and CODING project work items
-  (search, filters, detail, comments, custom fields); GitHub/Gitee/GitLab/AtomGit|GitCode/CNB
-  issues (repo-scoped, list/detail/comments). The
+  (search, filters, detail, comments, custom fields); GitHub / Gitee / GitLab / AtomGit|GitCode /
+  CNB / Gitea / Bitbucket issues (repo-scoped, list/detail/comments; Gitea pull requests are
+  filtered out of the issue list). The
   work-items window opens as a **floating dialog by default**; it can be docked to the
   right/left panel from the float header.
 - **Rich descriptions** — RICHTEXT (sanitized HTML) and Markdown bodies are rendered with
   formatting; images and attachments inside Yunxiao work items are proxied through the
   extension (the PAT never reaches the browser).
-- **Repositories surface** — namespaces/groups → repositories → branches, favorites,
-  clone URLs, and merge-request creation (Yunxiao).
+- **Repositories surface** — namespaces/groups → repositories → branches → files/commits,
+  favorites, clone URLs, and merge-request creation (Yunxiao, CODING).
 - **Two independent surfaces** — each docks in the right panel by default and can be
   floated or moved to the left sidebar; "Recent" belongs to the work-items surface and
   "Settings" is shared.

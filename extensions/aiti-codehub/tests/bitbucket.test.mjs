@@ -175,3 +175,42 @@ test("bitbucket: the PAT form asks for the account + API token", () => {
   assert.equal(fields[0].required, true);
   assert.equal(fields[1].kind, "password");
 });
+
+test("bitbucket: file reads are binary-safe (bytes → base64)", async () => {
+  const { createHttp } = await import("../server/http.ts");
+  const png = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x00, 0xff]);
+  const fetchImpl = async () => new Response(png, { status: 200, headers: { "content-type": "image/png" } });
+  const http = createHttp("https://api.bitbucket.org/2.0", { fetchImpl });
+  const file = await bb.getFile({ username: "u", token: "t" }, repo, { path: "logo.png" }, http);
+  assert.equal(file.encoding, "base64");
+  assert.equal(file.size, png.byteLength);
+  assert.equal(Buffer.from(file.content, "base64").toString("hex"), Buffer.from(png).toString("hex"));
+  assert.equal(file.contentType, "image/png");
+});
+
+test("bitbucket: no starred/forks views are advertised (Cloud has neither endpoint)", () => {
+  const views = bitbucketProvider.capabilities.code.views || {};
+  assert.equal(views.starred, undefined);
+  assert.equal(views.forks, undefined);
+  assert.equal(views.search, true);
+  assert.equal(typeof bitbucketProvider.code.listStarred, "undefined");
+  assert.equal(typeof bitbucketProvider.code.listForks, "undefined");
+});
+
+test("bitbucket: a 401 becomes an actionable credential hint", async () => {
+  const err = new Error("HTTP 401");
+  err.code = "auth";
+  const http = {
+    async req() { throw err; },
+    async json() { throw err; },
+  };
+  await assert.rejects(
+    () => bb.getUser({ username: "me@example.com", token: "bad" }, http),
+    (e) => e.code === "auth" && /API token/.test(e.message) && /app passwords are retired/.test(e.message),
+  );
+});
+
+test("bitbucket: a missing account email fails before hitting the network", async () => {
+  const http = { async req() { throw new Error("should not be called"); }, async json() { throw new Error("should not be called"); } };
+  await assert.rejects(() => bb.getUser({ token: "t" }, http), /Atlassian account email/);
+});
