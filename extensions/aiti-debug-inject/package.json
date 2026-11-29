@@ -1,6 +1,6 @@
 {
   "name": "@aiti-ai/aiti-debug-inject",
-  "version": "0.3.13",
+  "version": "0.3.14",
   "description": "Minimal remote-debug injection — injects another pi-web instance's debugger into this instance's pages; the service URL is a text feature in extman, off by default",
   "displayNameI18n": {
     "en": "Remote Debug Inject"
@@ -17,7 +17,7 @@
   },
   "aitiExtProtocol": "1.0",
   "license": "MIT",
-  "contentHash": "51d7bf3b90bc11c4",
+  "contentHash": "f8e3c757e9cc92d6",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/aiti-ai/aiti-ai.git",
