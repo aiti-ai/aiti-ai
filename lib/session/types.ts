@@ -64,6 +64,16 @@ export interface SessionCapabilities {
   contextUsage: boolean;
   /** Switch the active model at runtime. */
   setModel: boolean;
+  /**
+   * Model Gateway (aiti-model-gateway) posture for this backend:
+   *   "none"        — not wired (no pi-model entries, no env injection);
+   *   "env-restart" — gateway env is injected at spawn; switching gateway models needs a
+   *                   restart of the session (the env is process-scoped);
+   *   "rpc"         — the backend forwards the new gateway model ref per request
+   *                   (setModel hot-switch works without a restart).
+   * Absent = "none" (older extensions keep their behavior).
+   */
+  gateway?: "none" | "env-restart" | "rpc";
   /** Switch thinking level (clamped to model capability). */
   setThinkingLevel: boolean;
   /** Fork the session from an entry into a new session file. */
