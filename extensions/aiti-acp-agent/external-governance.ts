@@ -63,6 +63,8 @@ export const CLI_ENV_ALLOW: Record<string, string[]> = {
 	],
 	"acp": [
 		"ACP_*",
+		// gemini-cli: isolated home + gateway endpoint/key
+		"GEMINI_CLI_HOME", "GOOGLE_GEMINI_BASE_URL", "GEMINI_API_KEY", "GEMINI_CLI_TRUST_WORKSPACE",
 		// codebuddy: isolated config dir + model endpoint/key overrides
 		"CODEBUDDY_CONFIG_DIR", "CODEBUDDY_BASE_URL", "CODEBUDDY_API_KEY",
 		// cline: isolated data dir + provider/model selection
