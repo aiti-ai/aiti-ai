@@ -33,7 +33,7 @@ const targets = [
 
 for (const target of targets) {
   mkdirSync(target, { recursive: true });
-  for (const file of ["package.json", "index.ts", "icon.svg", "README.md"]) {
+  for (const file of ["package.json", "index.ts", "icon.svg", "README.md", "README.zh-CN.md"]) {
     copyFileSync(join(root, file), join(target, file));
   }
   for (const dir of ["server", "skills", "client"]) {
