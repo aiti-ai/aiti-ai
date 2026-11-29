@@ -30,7 +30,7 @@
 
 import { spawn, type ChildProcess } from "node:child_process";
 import { dirname, join } from "node:path";
-import { readFileSync, writeFileSync, existsSync, mkdirSync, accessSync, constants } from "node:fs";
+import { readFileSync, writeFileSync, existsSync, mkdirSync, accessSync, symlinkSync, constants } from "node:fs";
 import { chmod as chmodAsync, mkdir, readdir as readdirAsync, readFile, writeFile } from "node:fs/promises";
 
 /** 队列崩溃恢复 sidecar 根（startup 捕获 <stateDir>；undefined/空 = 不持久化）。 */
@@ -2462,6 +2462,118 @@ async function gatewaySpawnEnv(agentName: string, agentKey: string, modelRef?: s
       env.KIMI_CODE_HOME = dir;
     } catch (e) {
       console.warn("[aiti-acp-agent] gateway kimi config write failed:", e instanceof Error ? e.message : e);
+    }
+  }
+  if (agentName === "cline" && ref) {
+    // cline keeps its provider choice in <data dir>/settings/providers.json and selects the
+    // ACP provider/model from CLINE_PROVIDER / CLINE_MODEL; the ACP gate also demands either a
+    // restored auth or CLINE_API_KEY. Writing that file plus those env vars gives a gateway
+    // session without ever touching the user's own ~/.cline.
+    const dir = join(catalogCacheDir || process.env.TMPDIR || "/tmp", "gateway-home-cline");
+    try {
+      await mkdir(join(dir, "settings"), { recursive: true });
+      const token = env.OPENAI_API_KEY || "";
+      await writeFile(join(dir, "settings", "providers.json"), JSON.stringify({
+        version: 1,
+        lastUsedProvider: "openai-compatible",
+        modes: {},
+        providers: {
+          "openai-compatible": {
+            settings: {
+              provider: "openai-compatible",
+              apiKey: token,
+              model: ref,
+              baseUrl: `${gatewayBaseUrl()}/v1`,
+            },
+            updatedAt: new Date().toISOString(),
+            tokenSource: "manual",
+          },
+        },
+      }, null, 2), "utf8");
+      env.CLINE_DATA_DIR = dir;
+      env.CLINE_PROVIDER_SETTINGS_PATH = join(dir, "settings", "providers.json");
+      env.CLINE_API_KEY = token;
+      env.CLINE_PROVIDER = "openai-compatible";
+      env.CLINE_MODEL = ref;
+    } catch (e) {
+      console.warn("[aiti-acp-agent] gateway cline config write failed:", e instanceof Error ? e.message : e);
+    }
+  }
+  if (agentName === "codebuddy" && ref) {
+    // codebuddy picks its model from <config dir>/settings.json and its model endpoint from
+    // CODEBUDDY_BASE_URL (an explicit override: the CLI then skips its own gateway failover and
+    // gzip paths), with CODEBUDDY_API_KEY supplying the bearer. CODEBUDDY_CONFIG_DIR relocates
+    // the whole config, so the user's ~/.codebuddy stays untouched.
+    const dir = join(catalogCacheDir || process.env.TMPDIR || "/tmp", "gateway-home-codebuddy");
+    try {
+      await mkdir(dir, { recursive: true });
+      const file = join(dir, "settings.json");
+      let cfg: Record<string, unknown> = {};
+      try { cfg = JSON.parse(await readFile(file, "utf8")) as Record<string, unknown>; } catch { cfg = {}; }
+      cfg.model = ref;
+      await writeFile(file, JSON.stringify(cfg, null, 2), "utf8");
+      env.CODEBUDDY_CONFIG_DIR = dir;
+      env.CODEBUDDY_BASE_URL = `${gatewayBaseUrl()}/v1`;
+      env.CODEBUDDY_API_KEY = env.OPENAI_API_KEY || "";
+    } catch (e) {
+      console.warn("[aiti-acp-agent] gateway codebuddy config write failed:", e instanceof Error ? e.message : e);
+    }
+  }
+  if (agentName === "gemini" && ref) {
+    // gemini-cli: GOOGLE_GEMINI_BASE_URL switches the client to "gateway" authType while
+    // GEMINI_API_KEY (our token) rides in the x-goog-api-key header. Its own startup validator
+    // only accepts oauth-personal|gemini-api-key|vertex-ai|compute-default-credentials, so an
+    // isolated GEMINI_CLI_HOME carries settings.json with selectedType "gemini-api-key".
+    const dir = join(catalogCacheDir || process.env.TMPDIR || "/tmp", "gateway-home-gemini");
+    try {
+      await mkdir(join(dir, ".gemini"), { recursive: true });
+      await writeFile(join(dir, ".gemini", "settings.json"), JSON.stringify({
+        security: { auth: { selectedType: "gemini-api-key" } },
+        model: { name: ref },
+      }, null, 2), "utf8");
+      env.GEMINI_CLI_HOME = dir;
+      env.GOOGLE_GEMINI_BASE_URL = gatewayBaseUrl();
+      env.GEMINI_API_KEY = env.OPENAI_API_KEY || "";
+      // Headless sessions have no interactive trust prompt.
+      env.GEMINI_CLI_TRUST_WORKSPACE = "true";
+    } catch (e) {
+      console.warn("[aiti-acp-agent] gateway gemini config write failed:", e instanceof Error ? e.message : e);
+    }
+  }
+  if (agentName === "iflow" && ref) {
+    // iflow resolves its provider settings from <HOME>/.iflow/settings.json and ignores
+    // IFLOW_HOME / IFLOW_CONFIG_DIR in --experimental-acp (strace-verified). The system-settings
+    // layer (IFLOW_CLI_SYSTEM_SETTINGS_PATH) only acts as a fallback, so it cannot redirect a
+    // user who already has a working config — HOME is the lever that actually wins.
+    // The isolated home mirrors the real one through symlinks (everything except .iflow, and
+    // inside .iflow everything except settings.json), so credentials/state stay reachable while
+    // only the provider entry is ours.
+    const home = join(catalogCacheDir || process.env.TMPDIR || "/tmp", "gateway-home-iflow");
+    try {
+      const realHome = process.env.HOME || process.env.USERPROFILE || "";
+      await mkdir(join(home, ".iflow"), { recursive: true });
+      for (const name of await readdirAsync(realHome).catch(() => [])) {
+        if (name === ".iflow") continue;
+        const target = join(home, name);
+        if (existsSync(target)) continue;
+        try { symlinkSync(join(realHome, name), target); } catch { /* cross-device / existing */ }
+      }
+      for (const name of await readdirAsync(join(realHome, ".iflow")).catch(() => [])) {
+        if (name === "settings.json") continue;
+        const target = join(home, ".iflow", name);
+        if (existsSync(target)) continue;
+        try { symlinkSync(join(realHome, ".iflow", name), target); } catch { /* cross-device / existing */ }
+      }
+      await writeFile(join(home, ".iflow", "settings.json"), JSON.stringify({
+        selectedAuthType: "openai-compatible",
+        apiKey: env.OPENAI_API_KEY || "",
+        baseUrl: `${gatewayBaseUrl()}/v1`,
+        modelName: ref,
+      }, null, 2), "utf8");
+      env.HOME = home;
+      env.USERPROFILE = home;
+    } catch (e) {
+      console.warn("[aiti-acp-agent] gateway iflow config write failed:", e instanceof Error ? e.message : e);
     }
   }
   if (agentName === "cline" && ref) {
