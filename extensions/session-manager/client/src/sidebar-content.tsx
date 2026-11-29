@@ -202,6 +202,23 @@ export function SidebarContentDock(props: Record<string, any>) {
     refreshTimerRef.current = setTimeout(() => setRefreshState("idle"), 2000);
   }, []);
 
+  /* ── Session list view: projects ↔ dates, toggled from the header clock cell (current project only) ── */
+  const [listMode, setListMode] = useState<"projects" | "dates">(() => {
+    try { return localStorage.getItem("pi:sm-list-mode") === "dates" ? "dates" : "projects"; } catch { return "projects"; }
+  });
+  const toggleListMode = useCallback(() => {
+    setListMode((prev) => {
+      const next = prev === "dates" ? "projects" : "dates";
+      try { localStorage.setItem("pi:sm-list-mode", next); } catch { /* storage off */ }
+      return next;
+    });
+  }, []);
+  const clockButtonIcon = (
+    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <circle cx="12" cy="12" r="9" /><path d="M12 7v5l3 2" />
+    </svg>
+  );
+
   /* ── 选中 cwd（SidebarList 内部持有 + 头部新建按钮联动经桥）── */
   const [cwdState, setCwdState] = useState<string | null>(cwdProp ?? null);
   const cwdRef = useRef<string | null>(cwdProp ?? null);
@@ -532,7 +549,11 @@ export function SidebarContentDock(props: Record<string, any>) {
       fill: true,
       render: () => (
         <DockBody itemKey="projects" blockKey="projects" title={t("sm.dockProjects")} icon="aiti-ai-logo" headerHint={t("sm.dockProjectsHint")} chrome="section" kind="reserved"
-          headerActions={hasOtherActivity ? [{ id: "projects-activity", title: t("sidebar.newActivity"), icon: activityDotEl, visibility: "always", onClick: () => openProjectsAndPicker() }] : undefined}
+          headerActions={[
+            // Clock cell: the session list's dates view (current project, grouped by local day).
+            { id: "projects-list-mode", title: listMode === "dates" ? t("sm.sortByProject") : t("sm.sortByDate"), icon: clockButtonIcon, active: listMode === "dates", visibility: "always", onClick: toggleListMode },
+            ...(hasOtherActivity ? [{ id: "projects-activity", title: t("sidebar.newActivity"), icon: activityDotEl, visibility: "always" as const, onClick: () => openProjectsAndPicker() }] : []),
+          ]}
           extraMenuItems={[
             // 折叠态 ⋮ 也有常用出口（2026-11-15）：「全部会话」面板 + 手动刷新。项目区块是
             // 常驻核心（无独立恢复入口），不提供「关闭」——折叠即收起，右端箭头同义。
@@ -541,6 +562,7 @@ export function SidebarContentDock(props: Record<string, any>) {
           ]}>
           <div style={{ display: "flex", flexDirection: "column", flex: 1, minHeight: 0, overflow: "hidden" }}>
             <SidebarList
+              listMode={listMode}
               initialSessionId={initialSessionId ?? null}
               cwd={cwdState ?? undefined}
               homeDir={homeDir}

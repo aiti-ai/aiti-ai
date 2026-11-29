@@ -17,7 +17,7 @@
  * 边界：自包含——不 import 宿主源码（vite @/ alias 已废除依赖）；react hooks 经
  * host-shim 委托宿主；全部原版 JSX 手工复制自 52cf228 基线。
  */
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { apiUrl, t, getLocale } from "./host-shim";
 import { useStore, refreshSessions, refreshListChannels, refreshWorkspaces, refreshProjectSessions, isProjectSessionsLoaded, noteDraftSession, removePendingDraft, ensureTags, togglePinSession, togglePinProject, hidePendingRow, hasLoadedSessionsOnce, subscribePendingRemovals, collapsePanelIfCovering, type WorkspaceEntry } from "./store";
 import { matchesTags, tagPath } from "./helpers";
@@ -42,8 +42,10 @@ import {
   workspaceKeyOf,
   type ProjectSelection,
   type SessionInfo,
+  type SessionTreeNode,
 } from "./sidebar/pure";
 import { SessionTreeItem } from "./sidebar/session-row";
+import { groupSessionsByDate, type DateBucket, type DateGroup } from "./sidebar/date-buckets";
 import { SessionSearchDock } from "./sidebar/session-search";
 import { SidebarCwdPicker } from "./sidebar/picker";
 import { useWorktree, type WorktreeRuntime } from "./sidebar/use-worktree";
@@ -94,6 +96,9 @@ export interface SidebarDockProps {
   chipBadge?: unknown;
   /** 绑定「打开项目下拉」的回调（折叠头活动蓝点点击用——蓝点只报信，看哪里有事靠下拉里的 ● 徽标） */
   bindPickerOpener?: (fn: () => void) => void;
+  /** Sidebar list view: "projects" (default, the fork's tree) or "dates" (current project,
+   *  grouped by the root session's local day — the header clock cell toggles it). */
+  listMode?: "projects" | "dates";
 }
 
 declare global {
@@ -493,6 +498,36 @@ export function SidebarList(props: SidebarDockProps) {
   const pinnedIds = useMemo(() => pinnedSessionIds(store.tagData), [store.tagData]);
   const sessionTree = useMemo(() => buildSessionTree(sessionsForTree, pinnedIds), [sessionsForTree, pinnedIds]);
 
+  // Dates view (current project only, toggled from the header clock cell): pinned roots stay
+  // on top; every other root falls into the local-day bucket of its own `modified`, and its
+  // branch children follow it (a tree is never split across buckets).
+  const dateGroups = useMemo((): { pinned: SessionTreeNode[]; groups: DateGroup<SessionTreeNode>[] } | null => {
+    if (props.listMode !== "dates") return null;
+    const pinned: SessionTreeNode[] = [];
+    const rest: SessionTreeNode[] = [];
+    for (const node of sessionTree) (pinnedIds.has(node.session.id) ? pinned : rest).push(node);
+    return { pinned, groups: groupSessionsByDate(rest, (node) => node.session.modified) };
+  }, [props.listMode, sessionTree, pinnedIds]);
+  const [dateCollapsed, setDateCollapsed] = useState<Set<string>>(() => {
+    try {
+      const raw = localStorage.getItem("pi:sm-date-collapsed");
+      const parsed = raw ? JSON.parse(raw) : [];
+      return new Set(Array.isArray(parsed) ? parsed.filter((value: unknown): value is string => typeof value === "string") : []);
+    } catch { return new Set(); }
+  });
+  const toggleDateBucket = useCallback((bucket: string) => {
+    setDateCollapsed((prev) => {
+      const next = new Set(prev);
+      if (next.has(bucket)) next.delete(bucket); else next.add(bucket);
+      try { localStorage.setItem("pi:sm-date-collapsed", JSON.stringify([...next])); } catch { /* storage off */ }
+      return next;
+    });
+  }, []);
+  const dateBucketLabel = useCallback((bucket: DateBucket) => {
+    const key = bucket === "today" ? "sm.dateToday" : bucket === "yesterday" ? "sm.dateYesterday" : bucket === "previous7" ? "sm.datePrevious7" : "sm.dateEarlier";
+    return t(key) !== key ? t(key) : bucket;
+  }, []);
+
   // ── worktree 推导已上提（use-worktree hook；独立行删除，UI 在共享 BranchPanel）──
 
   // ── handlers（宿主同构）──
@@ -590,6 +625,45 @@ export function SidebarList(props: SidebarDockProps) {
     if (!selectedCwd) return;
     onNewSession?.();
   }, [selectedCwd, onNewSession]);
+
+  const datesMode = props.listMode === "dates";
+  // One session tree row (used by both views): the virtualized projects list positions it
+  // absolutely; the dates view lays the rows out in flow under its bucket headers.
+  const renderTreeRow = (row: { node: SessionTreeNode; depth: number }, style?: CSSProperties) => (
+    <div
+      key={row.node.session.id}
+      onFocus={() => setFocusedSessionId(row.node.session.id)}
+      onBlur={() => setFocusedSessionId(null)}
+      style={style}
+    >
+      <SessionTreeItem
+        node={row.node}
+        depth={row.depth}
+        selectedSessionId={selectedSessionId}
+        runningSessionIds={runningSessionIds}
+        unreadSessionIds={unreadSessionIds}
+        onSelectSession={handleSelectSessionFromList}
+        onRenamed={() => void refreshSessions()}
+        onSessionDeleted={(id) => {
+          removePendingDraft(id);
+          onSessionDeleted?.(id);
+          refreshListChannels(); // the dock renders the scoped bucket: refresh it or the removed row lingers
+        }}
+        isDraft={draftIds.has(row.node.session.id)}
+        collapsed={collapsedIds.has(row.node.session.id)}
+        onToggleCollapse={() => toggleSessionCollapsed(row.node.session.id)}
+        locale={locale}
+        isPinned={pinnedIds.has(row.node.session.id)}
+        onTogglePin={() => void togglePinSession(row.node.session.id)}
+      />
+    </div>
+  );
+  const dateBucketHeaderStyle: CSSProperties = {
+    display: "flex", alignItems: "center", gap: 6, padding: "7px 12px 3px",
+    fontSize: 10, fontWeight: 600, letterSpacing: "0.04em", textTransform: "uppercase",
+    color: "var(--text-dim, #9ca3af)", background: "transparent", border: "none",
+    width: "100%", cursor: "pointer", textAlign: "left",
+  };
 
   // ── 渲染（内容本体；折叠头行归调用方的 DockBody/SidebarDock 壳）──
   return (
@@ -811,7 +885,30 @@ export function SidebarList(props: SidebarDockProps) {
                   {t("sidebar.noSessions")}
                 </div>
               )}
-              {(() => {
+              {datesMode ? (
+                <div>
+                  {dateGroups && dateGroups.pinned.length > 0 && (
+                    <div>
+                      <div style={dateBucketHeaderStyle}>{t("sm.datePinned")}</div>
+                      {flattenSessionTree(dateGroups.pinned, 0, collapsedIds).map((row) => renderTreeRow(row))}
+                    </div>
+                  )}
+                  {dateGroups && dateGroups.groups.map((group) => (
+                    <div key={group.bucket}>
+                      <button
+                        type="button"
+                        onClick={() => toggleDateBucket(group.bucket)}
+                        aria-expanded={!dateCollapsed.has(group.bucket)}
+                        style={dateBucketHeaderStyle}
+                      >
+                        <span aria-hidden="true">{dateCollapsed.has(group.bucket) ? "▸" : "▾"}</span>
+                        <span>{dateBucketLabel(group.bucket)}</span>
+                      </button>
+                      {!dateCollapsed.has(group.bucket) && flattenSessionTree(group.sessions, 0, collapsedIds).map((row) => renderTreeRow(row))}
+                    </div>
+                  ))}
+                </div>
+              ) : (() => {
                 // 树虚拟化：DFS 拍平成可见行数组（折叠子树不展开），窗口只挂载可见 ± overscan 行
                 const flatRows = flattenSessionTree(sessionTree, 0, collapsedIds);
                 const indices = getSessionListIndices(
@@ -822,38 +919,9 @@ export function SidebarList(props: SidebarDockProps) {
                 );
                 return (
                   <div style={{ position: "relative", height: flatRows.length * SESSION_LIST_ITEM_HEIGHT }}>
-                    {indices.map((index) => {
-                      const row = flatRows[index];
-                      return (
-                        <div
-                          key={row.node.session.id}
-                          onFocus={() => setFocusedSessionId(row.node.session.id)}
-                          onBlur={() => setFocusedSessionId(null)}
-                          style={{ position: "absolute", top: index * SESSION_LIST_ITEM_HEIGHT, left: 0, right: 0 }}
-                        >
-                          <SessionTreeItem
-                            node={row.node}
-                            depth={row.depth}
-                            selectedSessionId={selectedSessionId}
-                            runningSessionIds={runningSessionIds}
-                            unreadSessionIds={unreadSessionIds}
-                            onSelectSession={handleSelectSessionFromList}
-                            onRenamed={() => void refreshSessions()}
-                            onSessionDeleted={(id) => {
-                              removePendingDraft(id);
-                              onSessionDeleted?.(id);
-                              refreshListChannels(); // 左栏渲染 scoped 桶，只刷全量则删掉的行残留
-                            }}
-                            isDraft={draftIds.has(row.node.session.id)}
-                            collapsed={collapsedIds.has(row.node.session.id)}
-                            onToggleCollapse={() => toggleSessionCollapsed(row.node.session.id)}
-                            locale={locale}
-                            isPinned={pinnedIds.has(row.node.session.id)}
-                            onTogglePin={() => void togglePinSession(row.node.session.id)}
-                          />
-                        </div>
-                      );
-                    })}
+                    {indices.map((index) => renderTreeRow(flatRows[index], {
+                      position: "absolute", top: index * SESSION_LIST_ITEM_HEIGHT, left: 0, right: 0,
+                    }))}
                   </div>
                 );
               })()}
