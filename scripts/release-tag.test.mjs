@@ -42,18 +42,24 @@ test("planRelease: guards — bare version / existing tag / dirty tree", () => {
   assert.deepEqual(ok, { ok: true, tag: "v0.16.0-aiti.2", version: "0.16.0-aiti.2" });
 });
 
-test("checkNotesFile: missing / too short / TODO warn / clean pass", () => {
+test("checkNotesFile: missing / too short / bilingual / confirmation / TODO", () => {
   assert.match(checkNotesFile(null).reason, /is missing/);
   assert.match(checkNotesFile("## Highlights\n\n- one line\n").reason, /essentially empty/);
-  assert.equal(checkNotesFile("## Highlights\n\n- a\n- b\n- c\n").ok, true);
-  const todo = checkNotesFile("## Highlights\n\n<!-- c -->\n- TODO: ...\n- another entry here\n- and one more\n");
+  assert.match(checkNotesFile("## Highlights\n\n- a\n- b\n- c\n").reason, /bilingual/);
+  const confirmed = "## Highlights\n\n### 中文\n\n- 摘要\n\n### English\n\n- summary\n\n<!-- release-notes-confirmed-by-user -->\n";
+  assert.equal(checkNotesFile(confirmed).ok, true);
+  const noMarker = confirmed.replace("<!-- release-notes-confirmed-by-user -->\n", "");
+  assert.match(checkNotesFile(noMarker).reason, /not user-confirmed/);
+  const todo = checkNotesFile(confirmed.replace("- 摘要", "- TODO: 摘要"));
   assert.equal(todo.ok, true, "TODO is a soft warning, not a rejection");
   assert.match(todo.warn, /TODO/);
 });
 
 // ---- 子进程端到端：真实 git fixture 仓 ----
 
-function makeFixtureRepo(t, version, notes = "## Highlights\n\n- Shipped the thing.\n- Fixed the other thing.\n", extra = null) {
+const FIXTURE_NOTES = "## Highlights\n\n### 中文\n\n- 发布内容\n\n### English\n\n- Shipped the thing.\n\n<!-- release-notes-confirmed-by-user -->\n";
+
+function makeFixtureRepo(t, version, notes = FIXTURE_NOTES, extra = null) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "release-tag-fix-"));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const git = (...args) => execFileSync("git", args, { cwd: dir, encoding: "utf8" });
@@ -148,7 +154,7 @@ test("end-to-end: missing notes file refused unless --skip-notes", (t) => {
 });
 
 test("end-to-end: TODO placeholder in notes passes with a soft warning", (t) => {
-  const dir = makeFixtureRepo(t, "0.16.0-aiti.1", "## Highlights\n\n- TODO: ...\n- another entry here\n- and one more\n");
+  const dir = makeFixtureRepo(t, "0.16.0-aiti.1", FIXTURE_NOTES.replace("- 发布内容", "- TODO: ..."));
   const r = spawnSync(process.execPath, [SCRIPT, "--dry-run"], { cwd: dir, encoding: "utf8" });
   assert.equal(r.status, 0, "TODO is a soft warning, must pass");
   const out = r.stdout + r.stderr; // soft warning goes to stderr
