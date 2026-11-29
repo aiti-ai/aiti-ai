@@ -56,6 +56,20 @@ function useOpen(): boolean {
   return v;
 }
 
+// ---------- narrow viewport (mobile): collapse row actions behind a "..." toggle ----------
+const NARROW_MQ = "(max-width: 640px)";
+function useNarrow(): boolean {
+  const [narrow, setNarrow] = H.useState(() => (typeof window !== "undefined" && typeof window.matchMedia === "function" ? window.matchMedia(NARROW_MQ).matches : false));
+  H.useEffect(() => {
+    if (typeof window === "undefined" || typeof window.matchMedia !== "function") return;
+    const mq = window.matchMedia(NARROW_MQ);
+    const on = (e: any) => setNarrow(e.matches);
+    mq.addEventListener("change", on);
+    return () => mq.removeEventListener("change", on);
+  }, []);
+  return narrow;
+}
+
 // ---------- live stats (frames arrive on the shared page event bus; no dedicated SSE) ----------
 const STATS_CLIENT_ID = "c" + Math.random().toString(36).slice(2, 10) + Date.now().toString(36);
 let liveLeaseActive = false;
@@ -359,6 +373,8 @@ function Panel() {
   const [copied, setCopied] = useState<string | null>(null);
   const [portContainer, setPortContainer] = useState("");
   const [focus, setFocus] = useState<any>(null);
+  const narrow = useNarrow();
+  const [expandedRow, setExpandedRow] = useState<string | null>(null);
   const [stats, setStats] = useState<Record<string, any>>({});
   const [usage, setUsage] = useState<any[]>([]);
   const subRef = H.useRef<any>(null);
@@ -790,12 +806,22 @@ function Panel() {
     return nodes;
   };
 
+  /** Wide screens: inline action cluster. Narrow screens: a "..." toggle that
+   *  expands the actions onto a wrapped second line inside the row. */
+  const rowActions = (key: string, buttons: any[]) => {
+    if (!narrow) return h("div", { style: { display: "flex", gap: 4, flex: "none" } }, buttons);
+    return h("button", { style: btn(), title: t("ac.action.more"), onClick: () => setExpandedRow((cur: any) => (cur === key ? null : key)) }, "⋯");
+  };
+  const rowActionsBelow = (key: string, buttons: any[]) =>
+    narrow && expandedRow === key ? h("div", { style: { display: "flex", gap: 4, flexWrap: "wrap", flexBasis: "100%", justifyContent: "flex-end" } }, buttons) : null;
+  const rowStyleN = narrow ? { ...rowStyle, flexWrap: "wrap" } : rowStyle;
+
   const containerRow = (c: any) => {
     const st = live ? stats[c.name] : null;
     const sub = [c.image, c.status, c.ports, st ? "CPU " + st.cpu + " · MEM " + st.memPerc : ""].filter(Boolean).join(" · ");
     return h(
       "div",
-      { key: c.id, style: rowStyle, onMouseEnter: (e: any) => (e.currentTarget.style.background = "rgba(255,255,255,0.035)"), onMouseLeave: (e: any) => (e.currentTarget.style.background = "transparent") },
+      { key: c.id, style: rowStyleN, onMouseEnter: (e: any) => (e.currentTarget.style.background = "rgba(255,255,255,0.035)"), onMouseLeave: (e: any) => (e.currentTarget.style.background = "transparent") },
       h("span", { style: dot(stateColor(c)) }),
       h(
         "div",
@@ -804,7 +830,8 @@ function Panel() {
         h("div", { style: { fontSize: 10.5, color: "var(--text-muted, #9aa0aa)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" } }, sub),
       ),
       c.compose && c.compose.service ? h("span", { style: chip }, c.compose.service) : null,
-      h("div", { style: { display: "flex", gap: 4, flex: "none" } }, actionButtons(c)),
+      rowActions("c:" + c.id, actionButtons(c)),
+      rowActionsBelow("c:" + c.id, actionButtons(c)),
     );
   };
 
@@ -861,10 +888,16 @@ function Panel() {
     if (!filteredImages.length) nodes.push(h("div", { style: emptyStyle }, loading ? t("ac.loading") : filter ? t("ac.noMatch") : t("ac.empty.images")));
     for (const im of filteredImages) {
       const key = "images.remove:" + (im.dangling ? im.id : im.ref);
+      const actions = [
+        h("button", { key: "run", style: btn(), title: t("ac.action.run"), onClick: () => { loadRunDefaults(); setView({ kind: "run", interactive: false, reference: im.ref }); setDraft((d) => ({ ...d, runRef: im.ref })); } }, t("ac.action.run")),
+        h("button", { key: "run-t", style: btn(), title: t("ac.action.runTerminal"), onClick: () => { loadRunDefaults(); setView({ kind: "run", interactive: true, reference: im.ref }); setDraft((d) => ({ ...d, runRef: im.ref })); } }, t("ac.action.runTerminal")),
+        h("button", { key: "details", style: btn(), onClick: () => openDetails("images", im) }, t("ac.action.details")),
+        h("button", { key: "rm", style: btn(true), onClick: () => act("images", "remove", { id: im.id }) }, pending && pending.key === key ? t("ac.action.reclick") : t("ac.action.remove")),
+      ];
       nodes.push(
         h(
           "div",
-          { key: im.id + im.ref, style: rowStyle },
+          { key: im.id + im.ref, style: rowStyleN },
           h("span", { style: dot(im.dangling ? "#e8b34a" : "#7aa2f7") }),
           h(
             "div",
@@ -872,10 +905,8 @@ function Panel() {
             h("div", { style: { fontSize: 12, fontWeight: 600, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" } }, im.ref),
             h("div", { style: { fontSize: 10.5, color: "var(--text-muted, #9aa0aa)" } }, [im.size, im.dangling ? "dangling" : "", shortText(im.id, 19)].filter(Boolean).join(" · ")),
           ),
-          h("button", { style: btn(), title: t("ac.action.run"), onClick: () => { loadRunDefaults(); setView({ kind: "run", interactive: false, reference: im.ref }); setDraft((d) => ({ ...d, runRef: im.ref })); } }, t("ac.action.run")),
-          h("button", { style: btn(), title: t("ac.action.runTerminal"), onClick: () => { loadRunDefaults(); setView({ kind: "run", interactive: true, reference: im.ref }); setDraft((d) => ({ ...d, runRef: im.ref })); } }, t("ac.action.runTerminal")),
-          h("button", { style: btn(), onClick: () => openDetails("images", im) }, t("ac.action.details")),
-          h("button", { style: btn(true), onClick: () => act("images", "remove", { id: im.id }) }, pending && pending.key === key ? t("ac.action.reclick") : t("ac.action.remove")),
+          rowActions("i:" + im.id, actions),
+          rowActionsBelow("i:" + im.id, actions),
         ),
       );
     }
@@ -896,14 +927,18 @@ function Panel() {
     if (!filteredVolumes.length) nodes.push(h("div", { style: emptyStyle }, loading ? t("ac.loading") : filter ? t("ac.noMatch") : t("ac.empty.volumes")));
     for (const v of filteredVolumes) {
       const key = "volumes.remove:" + v.name;
+      const actions = [
+        h("button", { key: "details", style: btn(), onClick: () => openDetails("volumes", v) }, t("ac.action.details")),
+        h("button", { key: "rm", style: btn(true), onClick: () => act("volumes", "remove", { id: v.name }) }, pending && pending.key === key ? t("ac.action.reclick") : t("ac.action.remove")),
+      ];
       nodes.push(
         h(
           "div",
-          { key: v.name, style: rowStyle },
+          { key: v.name, style: rowStyleN },
           h("span", { style: dot("#7aa2f7") }),
           h("div", { style: { flex: 1, minWidth: 0 } }, h("div", { style: { fontSize: 12, fontWeight: 600 } }, v.name), h("div", { style: { fontSize: 10.5, color: "var(--text-muted, #9aa0aa)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" } }, [v.driver, v.mountpoint].filter(Boolean).join(" · "))),
-          h("button", { style: btn(), onClick: () => openDetails("volumes", v) }, t("ac.action.details")),
-          h("button", { style: btn(true), onClick: () => act("volumes", "remove", { id: v.name }) }, pending && pending.key === key ? t("ac.action.reclick") : t("ac.action.remove")),
+          rowActions("v:" + v.name, actions),
+          rowActionsBelow("v:" + v.name, actions),
         ),
       );
     }
@@ -924,14 +959,18 @@ function Panel() {
     if (!filteredNetworks.length) nodes.push(h("div", { style: emptyStyle }, loading ? t("ac.loading") : filter ? t("ac.noMatch") : t("ac.empty.networks")));
     for (const n of filteredNetworks) {
       const key = "networks.remove:" + n.id;
+      const actions = [
+        h("button", { key: "details", style: btn(), onClick: () => openDetails("networks", n) }, t("ac.action.details")),
+        h("button", { key: "rm", style: btn(true), onClick: () => act("networks", "remove", { id: n.id }) }, pending && pending.key === key ? t("ac.action.reclick") : t("ac.action.remove")),
+      ];
       nodes.push(
         h(
           "div",
-          { key: n.id, style: rowStyle },
+          { key: n.id, style: rowStyleN },
           h("span", { style: dot(n.name === "bridge" || n.name === "host" || n.name === "none" ? "#8b8f98" : "#7aa2f7") }),
           h("div", { style: { flex: 1, minWidth: 0 } }, h("div", { style: { fontSize: 12, fontWeight: 600 } }, n.name), h("div", { style: { fontSize: 10.5, color: "var(--text-muted, #9aa0aa)" } }, [n.driver, n.scope, n.ipv6 ? "IPv6" : ""].filter(Boolean).join(" · "))),
-          h("button", { style: btn(), onClick: () => openDetails("networks", n) }, t("ac.action.details")),
-          h("button", { style: btn(true), onClick: () => act("networks", "remove", { id: n.id }) }, pending && pending.key === key ? t("ac.action.reclick") : t("ac.action.remove")),
+          rowActions("n:" + n.id, actions),
+          rowActionsBelow("n:" + n.id, actions),
         ),
       );
     }
@@ -955,10 +994,18 @@ function Panel() {
     if (!tunnelsAvailable) nodes.push(h("div", { style: { ...emptyStyle, color: "#e8b34a" } }, t("ac.port.tunnelsOff")));
     if (!filteredPorts.length) nodes.push(h("div", { style: emptyStyle }, filter ? t("ac.noMatch") : t("ac.empty.ports")));
     for (const p of filteredPorts) {
+      const rowKey = "p:" + p.port + "/" + p.proto;
+      const actions = [
+        h("button", { key: "only", style: btn(), title: t("ac.filter.container", { name: p.container }), onClick: () => setPortContainer(String(p.container)) }, t("ac.filter.only")),
+        p.enrolled
+          ? h("button", { key: "unenroll", style: btn(), title: t("ac.action.unenroll"), onClick: () => enroll(p.port, "unenroll") }, t("ac.action.unenroll"))
+          : h("button", { key: "enroll", style: btn(), title: t("ac.action.enroll"), disabled: !tunnelsAvailable, onClick: () => enroll(p.port, "enroll") }, t("ac.action.enroll")),
+        h("button", { key: "expose", style: btn(), title: t("ac.port.publicHint"), disabled: !tunnelsAvailable, onClick: () => exposePort(p) }, t("ac.action.expose")),
+      ];
       nodes.push(
         h(
           "div",
-          { key: p.port + "/" + p.proto, style: rowStyle },
+          { key: p.port + "/" + p.proto, style: rowStyleN },
           h("span", { style: dot(p.enrolled ? "#3ecf8e" : "#7aa2f7") }),
           h(
             "div",
@@ -975,12 +1022,9 @@ function Panel() {
             ),
             h("div", { style: { fontSize: 10.5, color: "var(--text-muted, #9aa0aa)" } }, [p.image, p.project ? p.project + "/" + (p.service || "") : "", p.hostIp].filter(Boolean).join(" · ")),
           ),
-          h("button", { style: btn(), title: t("ac.filter.container", { name: p.container }), onClick: () => setPortContainer(String(p.container)) }, t("ac.filter.only")),
+          rowActions(rowKey, actions),
           h("span", { style: { ...chip, color: p.enrolled ? "#3ecf8e" : undefined } }, p.enrolled ? t("ac.port.enrolled") : t("ac.port.notEnrolled")),
-          p.enrolled
-            ? h("button", { style: btn(), title: t("ac.action.unenroll"), onClick: () => enroll(p.port, "unenroll") }, t("ac.action.unenroll"))
-            : h("button", { style: btn(), title: t("ac.action.enroll"), disabled: !tunnelsAvailable, onClick: () => enroll(p.port, "enroll") }, t("ac.action.enroll")),
-          h("button", { style: btn(), title: t("ac.port.publicHint"), disabled: !tunnelsAvailable, onClick: () => exposePort(p) }, t("ac.action.expose")),
+          rowActionsBelow(rowKey, actions),
         ),
       );
     }
@@ -1139,7 +1183,12 @@ function Panel() {
         "div",
         { style: headStyle },
         h("span", { style: { fontSize: 15 } }, "📦"),
-        h("div", { style: { flex: 1, minWidth: 0 } }, h("div", { style: { fontSize: 13, fontWeight: 700 } }, t("ac.title")), h("div", { style: { fontSize: 10.5, color: "var(--text-muted, #9aa0aa)" } }, t("ac.subtitle"))),
+        h(
+          "div",
+          { style: { flex: 1, minWidth: 0 } },
+          h("div", { style: { fontSize: 13, fontWeight: 700 } }, t("ac.title")),
+          narrow ? null : h("div", { style: { fontSize: 10.5, color: "var(--text-muted, #9aa0aa)" } }, t("ac.subtitle")),
+        ),
         runtimeBadge(),
         h("button", { style: btn(), title: t("ac.btn.refresh"), onClick: () => load(true), disabled: loading }, loading ? "…" : t("ac.btn.refresh")),
         h("button", { style: { ...btn(), border: "none", background: "none", fontSize: 14 }, title: t("ac.btn.close"), onClick: () => setOpen(false) }, "✕"),
@@ -1150,9 +1199,9 @@ function Panel() {
         h(
           "div",
           { style: tabsStyle },
-          ...tabDefs.map(([id, label]) => h("button", { key: id, style: tabBtn(!view && tab === id), onClick: () => { setView(null); setTab(id); setFilter(""); } }, label + " " + String(counts[id] ?? 0))),
+          ...tabDefs.map(([id, label]) => h("button", { key: id, style: tabBtn(!view && tab === id), onClick: () => { setView(null); setTab(id); setFilter(""); setExpandedRow(null); } }, label + " " + String(counts[id] ?? 0))),
           h("div", { style: { flex: 1 } }),
-          h("input", { style: { ...inputStyle, minWidth: 140 }, placeholder: t("ac.filter.placeholder"), value: filter, onInput: (e: any) => setFilter(e.target.value) }),
+          h("input", { style: narrow ? { ...inputStyle, flex: 1, minWidth: 90 } : { ...inputStyle, minWidth: 140 }, placeholder: t("ac.filter.placeholder"), value: filter, onInput: (e: any) => setFilter(e.target.value) }),
           h("button", { style: btn(live), title: t("ac.btn.live"), onClick: () => (live ? stopLive() : startLive()) }, live ? t("ac.btn.liveOn") : t("ac.btn.live")),
           h("button", { style: btn(true), title: t("ac.btn.pruneSystemTitle"), onClick: () => act("system", "prune", {}) }, pending && pending.key === "system.prune:" ? t("ac.action.reclick") : t("ac.btn.pruneSystem")),
         ),
