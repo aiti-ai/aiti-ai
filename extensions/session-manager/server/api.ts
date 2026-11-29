@@ -688,7 +688,20 @@ async function mergedSessionsEndpoint(ctx: ExtApiCtx, req?: Request, body?: Reco
     rec.id = extId;
   }
   if (missingExt.length > 0) void enrichExtPlaceholders(ctx.configDir, idx as never, missingExt);
-  const archIdsList = scoped ? archRowsNow.filter((r) => normalizeWorkspaceKeyServer(r.projectRoot ?? r.cwd) === projectFilter) : archRowsNow; // P0-2：archivedRows 已在 memo 判定处查询（archFp），此处复用不重查
+  // Same id must not live in both buckets: when the host really has a file on disk for an
+  // archived row, the session has been regenerated (see livePathById) — drop it from the
+  // archive bucket so the row cannot render twice.
+  const bareId = (id: string): string => { const c = id.indexOf(":"); return c > 0 ? id.slice(c + 1) : id; };
+  const livePathById = new Map<string, string>();
+  for (const s of liveWithId) {
+    const p = (s as { path?: unknown }).path;
+    if (typeof p === "string" && p) livePathById.set(bareId(String(s.id)), p);
+  }
+  const archIdsList = (scoped ? archRowsNow.filter((r) => normalizeWorkspaceKeyServer(r.projectRoot ?? r.cwd) === projectFilter) : archRowsNow)
+    .filter((r) => {
+      const p = livePathById.get(String(r.id));
+      return !(p && existsSync(p));
+    }); // P0-2: archRowsNow was already queried for the memo key (archFp); reuse it here
   const archMeta = idx.lastMetaBatch(archIdsList.map((r) => r.id));
   const archText = idx.lastMessageTextBatch(archIdsList.map((r) => r.id));
   const archived = archIdsList.map((r) => pickRow({
@@ -738,16 +751,18 @@ async function mergedSessionsEndpoint(ctx: ExtApiCtx, req?: Request, body?: Reco
   // 归档拆分（dock 归档残留修复，2026-09-07）：sessions 只装 live+外部行，归档行
   // 独立 archived 数组返回——消费方（dock/看板/回灌宿主）拿 sessions 即纯在册列表，
   // 归档视图由面板按需合并，不再依赖各消费方自行过滤 archived 字段。
-  // 同 id 不跨桶共存（归档=live 桶移出、archived 桶移入）。归档权威优先：宿主
-  // core.listSessions() 有 5s 扫描缓存，归档后缓存未过期仍会报该会话——必须按
-  // archivedRows 剔除，否则双桶共存 → 客户端全量应用后 dock 残留归档行（实测复现）。
+  // Exception (2026-11-30): the host really has a file on disk for the same id again —
+  // a removed ACP wrapper placeholder gets rewritten on resume/rename, so the session is
+  // live again while its archived row lingers → same id in both buckets (double row).
+  // Live wins only when the file verified exists (filtered out of archIdsList above);
+  // a ghost handle (reopened archived pi session, file gone) or the ≤5s scan cache keeps
+  // the archive authoritative.
   const archIdSet = new Set(archived.map((r) => String(r.id)));
   // Host rows carry composite ids ("pi:<uuid>") while the archive index keys bare uuids —
   // exact-match filtering missed ghost rows: an archived session reopened via its old URL
   // keeps a live composite-id row in the host's active list (same-id empty wrapper session),
   // and the double-bucket coexistence resurrected it on every refresh. Match both spellings;
   // the tombstone belt gets the same treatment (markRecentlyRemoved stores bare ids).
-  const bareId = (id: string): string => { const c = id.indexOf(":"); return c > 0 ? id.slice(c + 1) : id; };
   const suppressed = (id: unknown, set: Set<string>): boolean => {
     const s = String(id);
     return set.has(s) || set.has(bareId(s));
