@@ -618,10 +618,10 @@ test("a dragged header stays mounted, its release's click is eaten, and its ghos
   // The ghost is a child of .session-tree after the scroll box: inside
   // .session-tree-inner it would add to the scroll height and auto-scroll
   // would chase it into empty space.
-  const scrollEnd = source.indexOf("{ghostProject && (");
+  const scrollEnd = source.indexOf("{ghostRow && ghostProject && (");
   assert.ok(scrollEnd > source.indexOf('{dropLineY !== null && <div className="session-tree-drop-line"'));
   assert.match(source.slice(source.indexOf("{dropLineY !== null"), scrollEnd), /<\/div>\s*\)\}\s*<\/div>\s*$/, "after the inner box and the scroll box close");
-  assert.match(source, /<div ref=\{ghostRef\} className="session-tree-drag-ghost" aria-hidden="true">/);
+  assert.match(source, /<div ref=\{ghostRef\} className="session-tree-row session-tree-group session-tree-drag-ghost" aria-hidden="true">/);
   assert.match(source, /className="session-tree-drag-source"\s*aria-hidden="true"/);
   assert.match(cssRule(".session-tree"), /position: relative;/);
   // Auto-scroll stops at the rows' own height, never scrollHeight.
@@ -660,7 +660,7 @@ test("drag styles stay flat and themed; headers never select text or open the iO
   assert.ok(22 < SIDEBAR_ROW_HEIGHTS.desktop.group, "shorter than a header");
   assert.match(ghost, /font-size: 12px;[\s\S]*white-space: nowrap;\s*opacity: 0\.92;/);
   assert.doesNotMatch(ghost, /\n\s*width: /, "as wide as the name, up to max-width");
-  assert.match(source, /<div ref=\{ghostRef\} className="session-tree-drag-ghost" aria-hidden="true">\s*<span className="session-tree-group-name">\{ghostProject\.name\}<\/span>\s*<\/div>/);
+  assert.match(source, /<div ref=\{ghostRef\} className="session-tree-row session-tree-group session-tree-drag-ghost" aria-hidden="true">[\s\S]*?<span className="session-tree-group-name">\{ghostProject\.name\}<\/span>[\s\S]*?<\/div>/);
   assert.match(cssRule(".session-tree-group-name"), /overflow: hidden;\s*text-overflow: ellipsis;/);
   // Placed by the hook: clear of the pointer and the line, at the rows' left inset, never under the finger.
   assert.match(dragSource, /const top = ghostTopFor\(\{/);

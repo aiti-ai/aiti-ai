@@ -23,7 +23,7 @@ test("renders search results with the existing expandable file tree", () => {
 
 test("search result rows offer mention and download actions like the file tree", () => {
   assert.match(source, /onAtMention\(getRelativeFilePath\(node\.fullPath, cwd\), node\.isDir\)/);
-  assert.match(source, /<MentionIcon \/>/);
+  assert.match(source, /<MentionIcon(?: size=\{\d+\})? \/>/);
   // Downloads were upgraded from the direct ?type=download link to two-step ticketed downloads
   // (POST /api/files/ticket → GET /api/files/_t/<ticket>); search result rows and the file tree
   // both go through downloadViaTicket. Assert the action wiring here plus that the ticket

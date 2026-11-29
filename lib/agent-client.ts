@@ -66,6 +66,7 @@ export function agentStatusUrl(sessionId: string): string {
 export async function sendAgentCommand<T = unknown>(
   sessionId: string,
   command: Record<string, unknown>,
+  options?: { signal?: AbortSignal },
 ): Promise<T> {
   // Transport failures pass through untouched (existing contract: distinguishable from
   // HTTP semantic errors, see agent-client.test.mjs)
@@ -73,6 +74,7 @@ export async function sendAgentCommand<T = unknown>(
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(command),
+    signal: options?.signal,
   });
   const body = (await res.json().catch(() => ({}))) as {
     success?: boolean;
