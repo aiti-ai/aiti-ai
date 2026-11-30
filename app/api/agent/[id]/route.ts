@@ -6,7 +6,6 @@ import { applyQueuedFlag, cancelCompactQueue, parkCompactIfBusy, type CompactQue
 import { resolveAnySession, resolveAttachBySessionId, resolveDetachedSession, attachIfBridged, resolvePlaceholderSession, resolveExternalCompositeSession, openDetachedPreferred, prefersDetached, resolveProviderOwnedSession } from "@/lib/session";
 import { HandleSessionAdapter } from "@/lib/session";
 import { sendWithAcceptWindow, PROMPT_FAMILY_TYPES } from "@/lib/agent-command-accept";
-import { EXTENSION_REPORTED_CODE } from "@/lib/agent-client";
 import { errorMessage } from "@/lib/errors";
 import { startSession } from "@/lib/session/start-command";
 
@@ -283,7 +282,9 @@ export async function POST(
     return NextResponse.json({
       error: errorMessage(error),
       ...(missingCwd ? cwdMissingBody(missingCwd) : {}),
-      ...((error as { code?: unknown } | null)?.code === EXTENSION_REPORTED_CODE ? { code: EXTENSION_REPORTED_CODE } : {}),
+...(typeof (error as { code?: unknown } | null)?.code === "string"
+        ? { code: (error as { code: string }).code }
+        : {}),
       ...(commandType === "prompt" && !promptAccepted
         ? { code: "prompt_rejected", accepted: false }
         : {}),

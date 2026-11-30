@@ -1547,6 +1547,10 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       }
       const d = await res.json() as SessionData;
       if (sessionIdRef.current !== sid) return null;
+      // E16: a cold read that was in flight when the user started the backend
+      // must never overwrite the freshly loaded live history. Reads are
+      // sequenced; an older response is discarded wholesale.
+      if (readSeq < (lastReadContextRef.current?.seq ?? 0) && lastReadContextRef.current?.sid === sid) return null;
       // Placeholder/alias id canonicalization: when the server resolves new-*/aliases into the real composite id,
       // the client migrates its selection and URL accordingly (an in-flight chat is not reset; dual registration
       // keeps old-id requests hitting).
@@ -1767,6 +1771,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const d = await res.json() as { context: SessionData["context"] };
       if (sessionIdRef.current !== sid || options?.signal?.aborted || !sessionHookMountedRef.current) return;
+      if (readSeq < (lastReadContextRef.current?.seq ?? 0) && lastReadContextRef.current?.sid === sid) return;
       setHistoryCursor(d.context.oldestEntryId);
       setHasEarlierMessages(d.context.hasMore);
       setEarlierTurnCount(d.context.turnsBefore ?? 0);
