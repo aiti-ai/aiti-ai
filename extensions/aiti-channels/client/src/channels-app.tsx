@@ -1346,6 +1346,14 @@ function openRemote() {
   setState({ tab: "remote", open: true, error: null, msg: null });
 }
 
+/** Cross-extension deep link (aiti-channels.ui.openTab): open the panel onto any
+ *  tab. Other extensions use it to hand the user to the exact fix — e.g. the phone
+ *  card's Bot Channels column sends a "cc-connect not installed" click to System
+ *  (install/start lives there). Legacy tab keys go through normalizeTab. */
+export function openTabNew(tab: string) {
+  setState({ tab: normalizeTab(tab), open: true, error: null, msg: null });
+}
+
 // ---------- register 辅助（entry.tsx 调用；matchMedia 导航模式监听与手写版同位） ----------
 export function setupNavMediaQuery() {
   if (typeof window !== "undefined" && window.matchMedia) {
