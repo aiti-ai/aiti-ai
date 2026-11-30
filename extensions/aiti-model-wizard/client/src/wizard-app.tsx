@@ -562,15 +562,11 @@ function ProbeOut({ r }: { r: any }) {
   );
 }
 
-/** 模型参数浮窗（旧入口）：浮层 + 浮动面板，内核是 ParamPanel（B 阶段起也可内联进双栏详情）。 */
+/** Model-params float window (legacy entry): ParamPanel already renders its own overlay + float
+ *  panel in the non-embedded branch — no second wrapper here (two same-key data-ext-float layers
+ *  each got enhanced, producing duplicate ⛶/⇱ buttons). */
 function ParamDialog(props: { data: any; onClose: () => void; onSaved?: (resp?: any) => void; dialogEl?: HTMLElement | null }) {
-  return (
-    <div className="amw-overlay" onClick={(e) => { if (e.target === e.currentTarget) props.onClose(); }}>
-      <div {...PARAM_FLOAT_PROPS} data-amw-param-dock="1" onClick={(e) => e.stopPropagation()} className="amw-float-panel" style={{ width: "min(620px, 100%)", maxHeight: "84dvh", padding: 14 }}>
-        <ParamPanel {...props} />
-      </div>
-    </div>
-  );
+  return <ParamPanel {...props} />;
 }
 
 /** 模型参数面板（读/编一体）。embedded=true → 内联于双栏详情右侧（B 阶段）；否则作为浮层面板内容。
