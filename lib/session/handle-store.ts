@@ -354,6 +354,9 @@ export function getHandleSessionInfos(): Array<{
 export function removeHandle(id: string): void {
   disarmHandleIdle(id);
   const h = store().get(id);
+  // Drop an open run window before the handle leaves the store: its timer would
+  // otherwise keep the handle object alive until it fires (up to 30 minutes).
+  if (h) setHandleRunIntent(h, false);
   if (h) void h.dispose().catch(() => {});
   store().delete(id);
   notifyHandleStoreChange();
