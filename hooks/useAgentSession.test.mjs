@@ -1370,3 +1370,34 @@ test("an adopted backend's readiness agent_start does not claim a run (no stuck 
   assert.ok(guardEnd > 0, "the guard must precede the run-start bookkeeping");
   assert.ok(branch.indexOf("resumed") < guardEnd);
 });
+
+test("running reconciliation covers the idle→busy direction: frame-driven adoption, no idle polling", () => {
+  // Root cause: reconcileAgentState quit on `!agentRunningRef.current`, so a view
+  // that settled early (early agent_settled, a connected frame sampled in a
+  // teardown gap, a queue/retry continuation) never adopted the server's real run.
+  // The opposite direction must stay event-driven: no ticker may run while idle
+  // (project rule: no polling for waiting/refresh).
+  const reconcileFn = source.slice(
+    source.indexOf("const reconcileAgentState = useCallback"),
+    source.indexOf("// Recovery net for missed SSE events"),
+  );
+  assert.match(reconcileFn, /const locallyRunning = agentRunningRef\.current;/);
+  assert.match(reconcileFn, /if \(!locallyRunning\) \{[\s\S]*?void maintainEventsConnected\(sid\);/);
+  assert.match(reconcileFn, /if \(busy && state\)/);
+  assert.match(reconcileFn, /agentRunningRef\.current = true;/);
+
+  // The running→idle ticker still exists only while running.
+  const effect = source.slice(
+    source.indexOf("// Recovery net for missed SSE events"),
+    source.indexOf("// The connection layer's onTrouble"),
+  );
+  assert.match(effect, /useEffect\(\(\) => \{\s*if \(!agentRunning\) return;/);
+  assert.match(effect, /setInterval\(reconcile, AGENT_STATE_RECONCILE_MS\)/);
+
+  // Idle→busy rides the server's running-set frame (authoritative, change-driven).
+  assert.match(effect, /subscribeRunningEvents\(\(kind, data\) => \{/);
+  assert.match(effect, /if \(!sid \|\| agentRunningRef\.current\) return;/);
+  assert.match(effect, /data\.runningSessionIds\.includes\(sid\)/);
+  assert.match(effect, /void reconcileAgentState\(sid\);/);
+  assert.doesNotMatch(effect, /setInterval\([^)]*reconcileAgentState/);
+});
