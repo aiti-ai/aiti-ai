@@ -37,6 +37,41 @@ function pickI(hp: any, field: string): string {
 }
 import { dismissOnBack } from "@aiti-ai/ext-shared/overlay-back-client";
 import { extDisplayName } from "@aiti-ai/ext-shared/ext-display-names";
+import { usePresent, present, closePanel as closeDockPanel, dockTo, dockPref, setDockPref, clearDockPref, onPresentChange } from "@aiti-ai/ext-shared/ext-float-dock-lite";
+
+/** Right-panel dock itemKey (rightFileDock registration id "dialog" → composite aiti-helper:dialog).
+ *  The helper panel has two faces: the legacy self-drawn float dialog (pages slot) and the host
+ *  right-panel tab face (rightFileDock). Both are gated by the same present state. */
+export const HELPER_KEY = "aiti-helper:dialog";
+const SMALL_MQ = "(max-width: 640px)";
+function isSmallViewport(): boolean {
+  try { return !!window.matchMedia?.(SMALL_MQ).matches; } catch { return false; }
+}
+/** The host right panel is present in the page (collapsed panels stay in the DOM). Auto-docking
+ *  without it would hide the panel entirely (e.g. the standalone AI window). */
+function hasHostRightPanel(): boolean {
+  try { return !!document.querySelector('[data-ext-float-dock-zone="right-panel"]'); } catch { return false; }
+}
+/** Auto dock without memorizing a user preference (the automatic param-fill flow docks the helper
+ *  so it does not cover the invoking dialog; a later plain open still floats). */
+function dockWithoutPref(key: string): void {
+  let prev: string | null = null;
+  try { prev = dockPref(key); } catch { /* ignore */ }
+  present(key, "dock:right-panel", { auto: true });
+  try { if (prev == null) clearDockPref(key); else setDockPref(key, prev as any); } catch { /* ignore */ }
+}
+/** Host session-state snapshot (pi-web.session service): the rightFileDock slot gets no session
+ *  props, so the dock face reads the active session here (service absent → null, degrade). */
+function useHostSessionSnapshot(): any {
+  const get = () => { try { return extSvc<any>("pi-web.session")?.get?.() || null; } catch { return null; } };
+  const [snap, setSnap] = useState<any>(get);
+  useEffect(() => {
+    let off: (() => void) | undefined;
+    try { off = extSvc<any>("pi-web.session")?.subscribe?.((s: any) => setSnap(s)); } catch { /* service absent */ }
+    return () => { try { off?.(); } catch { /* ignore */ } };
+  }, []);
+  return snap;
+}
 
 declare global {
   interface Window {
@@ -55,6 +90,9 @@ export interface HelperInvokeOpts {
   helperId?: string;
   cwd?: string;
   dialogEl?: HTMLElement | null;
+  /** Resolved at fill time (preferred over dialogEl): the fill target may live outside the
+   *  invoking dialog, e.g. a params panel docked to the host right panel. */
+  fillTarget?: (() => HTMLElement | null) | null;
   extId?: string;
   extName?: string;
   /** 预填主输入框的提示词（外部 invoke 用，如模型缺参数时预填“帮我补全这些模型的参数…”） */
@@ -78,6 +116,7 @@ export const _state = {
   historyId: null as string | null,   // 当前结果对应历史记录 id（落地时回传标记）
   sessionId: null as string | null,   // 当前结果对应的 agent 会话 id（追问 steer 同一会话，上下文完整延续）
   dialogEl: null as HTMLElement | null, // 触发本次 invoke 的弹窗元素（fill 回填用）
+  fillTarget: null as (() => HTMLElement | null) | null, // fill target resolved lazily (a docked panel lives in the host tree, outside the invoking dialog)
   pageId: null as string | null,      // 当前发起页面在 aiti-devtools 桥里的 pageId——预取后随 invoke 报告
   isAiWin: false,                     // 是否 AI 主窗口（xxx/ai）
   pos: { x: null as number | null, y: null as number | null }, // 弹窗位置（null=默认右上角）
@@ -87,7 +126,39 @@ export const _state = {
 };
 const _listeners = new Set<() => void>();
 export const notify = () => _listeners.forEach((fn) => fn());
-export const closePanel = () => { _state.open = false; notify(); };
+export const closePanel = () => { _state.open = false; try { closeDockPanel(HELPER_KEY); } catch { /* ignore */ } notify(); };
+
+// ---- Shared panel UI state (float face ↔ right-dock face) ----
+// The pages-slot float face stays mounted while docked (rendering null) and the dock face is a
+// separate React tree: drafts / turns / the selected skill / the live monitor live in one module
+// store, so a float↔dock switch never loses in-progress input or the running progress view.
+const _ui = {
+  input: "",
+  followup: "",
+  turns: [] as any[],
+  selHelper: null as any,
+  monitor: null as any,
+};
+const _uiSubs = new Set<() => void>();
+function uiSet(patch: Partial<typeof _ui>): void {
+  Object.assign(_ui, patch);
+  for (const cb of _uiSubs) { try { cb(); } catch { /* ignore */ } }
+}
+function useUiShared(): typeof _ui {
+  const [, force] = useState(0);
+  useEffect(() => {
+    const cb = () => force((n: number) => n + 1);
+    _uiSubs.add(cb);
+    return () => { _uiSubs.delete(cb); };
+  }, []);
+  return _ui;
+}
+function uiSetter<K extends keyof typeof _ui>(key: K): (v: any) => void {
+  return (v: any) => uiSet({ [key]: typeof v === "function" ? v(_ui[key]) : v } as any);
+}
+/** Auto-send guard is module level too: both faces mount their own effect against the same
+ *  _state.opts — a per-component ref would let both fire (double invoke). */
+let autoSentOpts: HelperInvokeOpts | null = null;
 
 // lucide 图标（与系统内建线条图标同风格）
 const Ic = ({ size, paths }: { size: number; paths: string[] }) => (
@@ -112,6 +183,8 @@ const ICONS = {
   wrench: ["M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"],
   // lucide "tag" — used by the header context label (passive source chip)
   tag: ["M12.586 2.586A2 2 0 0 0 11.172 2H4a2 2 0 0 0-2 2v7.172a2 2 0 0 0 .586 1.414l8.704 8.704a2.426 2.426 0 0 0 3.42 0l6.58-6.58a2.426 2.426 0 0 0 0-3.42z", "M7.5 7.5h.01"],
+  // lucide panel-right — dock this window to the host right panel
+  panelRight: ["M5 3h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z", "M15 3v18"],
 };
 
 /** 计算一个不遮挡源弹窗的面板位置（4 角候选 → 选与源弹窗重叠面积最小的） */
@@ -157,9 +230,15 @@ export function installInvokeEntry(): (opts: HelperInvokeOpts) => boolean {
     _state.dim = false;
     // opts.dialogEl：从弹窗 AI 按钮唤起时带上目标弹窗（fill 回填用）+ 避让定位（不遮源弹窗）
     _state.dialogEl = opts.dialogEl || null;
+    _state.fillTarget = typeof opts.fillTarget === "function" ? opts.fillTarget : null;
     const avoid = opts.dialogEl ? computeAvoidingPos(opts.dialogEl) : null;
     if (avoid) { _state.pos = { x: avoid.x, y: avoid.y }; _state.compact = true; }
     else { _state.pos = { x: null, y: null }; _state.compact = false; }   // 默认右上
+    // Presence goes through the dock state machine (the single gate for both faces):
+    // dockRight = automatic param-fill flow → right panel (desktop); otherwise open per the
+    // user's remembered landing (float unless they explicitly docked before).
+    if (opts.dockRight && !isSmallViewport() && hasHostRightPanel()) dockWithoutPref(HELPER_KEY);
+    else present(HELPER_KEY, "open");
     notify();
     return true;
   };
@@ -181,7 +260,21 @@ export function mountHeavyUI(): (opts: HelperInvokeOpts) => boolean {
   const ctx = hostCtx();
   // dialog → pages（不随 session 切换卸载——满足「点击其他 session 弹窗不关闭」）
   ctx?.registerItems?.("pages", [{ id: "aiti-helper-dialog", render: AiHelperDialog }]);
+  // Right-panel dock face (tab): the dock affordance of the helper window
+  // (⇱ position menu on the float header + automatic param-fill flows dock there).
+  ctx?.registerItems?.("rightFileDock", [{ id: "dialog", render: AiHelperDockFace, meta: { title: "i18n:helper.open.label", icon: "icons/sparkles.svg" } }]);
+  // Host-side close (right tab ✕ / position menu) lands in the state machine: clear the
+  // invoke flag so both faces hide (the float face is a pages-slot item that stays mounted).
+  onPresentChange((d) => {
+    if (d.key === HELPER_KEY && d.state === "closed" && _state.open) { _state.open = false; notify(); }
+  });
   return installInvokeEntry();
+}
+
+/** Right-panel dock face (rightFileDock item "dialog" → composite id = HELPER_KEY).
+ *  Rendered inside the host right panel as a tab; content = the same panel in embedded layout. */
+export function AiHelperDockFace(props: Record<string, any>) {
+  return <AiHelperDialog {...props} embedded />;
 }
 
 function tabStyle(active: boolean) {
@@ -261,7 +354,27 @@ export function AiHelperDialog(props: Record<string, any>) {
   }, []);
 
   const isOpen = _state.open;
+  const embedded = !!props.embedded;
+  const helperPresent = usePresent(HELPER_KEY);
   const opts = (_state.opts || {}) as HelperInvokeOpts;
+  // The rightFileDock slot passes no session props; resolve the active session from the host
+  // session-state service so docked invokes still carry session id/cwd/name context.
+  const hostSnap = useHostSessionSnapshot();
+  const hostSession = embedded ? hostSnap?.session : null;
+
+  // Shared UI store: both faces (float dialog / right dock tab) read the same drafts, turns,
+  // selected skill and live monitor, so switching faces never loses in-progress work.
+  const ui = useUiShared();
+  const input = ui.input;
+  const followup = ui.followup;
+  const turns = ui.turns;
+  const selHelper = ui.selHelper;
+  const monitor = ui.monitor;
+  const setInput = uiSetter("input");
+  const setFollowup = uiSetter("followup");
+  const setTurns = uiSetter("turns");
+  const setSelHelper = uiSetter("selHelper");
+  const setMonitor = uiSetter("monitor");
 
   // 小屏系统返回关闭本面板（共享接线层 dismissOnBack，方案 docs/pi-web-mobile-back-dismiss-coverage-plan.md）：
   // 旧宿主/服务缺席/桌面（>640px）自动降级。独立 AI 窗（本面板即整个页面）不接：那里返回应
@@ -269,15 +382,14 @@ export function AiHelperDialog(props: Record<string, any>) {
   // 被桥 self 页回填，会把普通页误判成 AI 窗、导致第二次打开不再注册）。
   useEffect(() => {
     if (!isOpen) return;
+    // Only the active face registers system-back handling (both faces stay mounted; a hidden
+    // face must not stack a second back handler).
+    if (embedded ? helperPresent !== "docked:right-panel" : helperPresent !== "floating") return;
     try {
       if (window.name === "aiti-ai-popup" || !!window.__AITI_AI_WIN__) return;
     } catch { /* 沙箱环境取 window.name 失败：视作普通页 */ }
     return dismissOnBack(() => extSvc("pi-web.overlayBack"), closePanel);
-  }, [isOpen]);
-
-  const [input, setInput] = useState("");
-  const [followup, setFollowup] = useState("");   // 追问输入
-  const [turns, setTurns] = useState<any[]>([]);  // 多轮对话历史 [{message, result, system}]（不含当前轮）
+  }, [isOpen, embedded, helperPresent]);
 
   const [helpers, setHelpers] = useState<any[] | null>(null);
   // 扩展元数据（id → { icon }，来自 /api/extensions/manifest）：分组头显示扩展 logo 用
@@ -301,7 +413,6 @@ export function AiHelperDialog(props: Record<string, any>) {
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [_state.opts, helpers]);
-  const [selHelper, setSelHelper] = useState<any>(null);
   const [viewingSkill, setViewingSkill] = useState<any>(null);   // 正在查看的 skill 说明
   const [skillLoading, setSkillLoading] = useState(false);
   const [showSkillForm, setShowSkillForm] = useState(false);     // 新增 skill 表单显隐
@@ -312,8 +423,7 @@ export function AiHelperDialog(props: Record<string, any>) {
   // skills 分组展开/收起：collapsedGroups[groupKey]=true 表示该组被收起；缺省时默认收起、搜索强制展开
   const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({});
   const [skillSearch, setSkillSearch] = useState("");
-  // 流式监听：monitor = { status, text, thinking, tools[], startedAt } | null。loading 期间在输入框下展示 AI 实时进度
-  const [monitor, setMonitor] = useState<any | null>(null);
+  // Live monitor lives in the shared UI store (both faces stay in sync); rendered under the input while loading
   // 总线不可用降级提示（有值时显示「无实时推送 + 打开会话」条；拍板：不做任何轮询）
   const [degraded, setDegraded] = useState<string | null>(null);
   // 总线订阅句柄（v2：aiti-event-bus topics helper-<sid>，替代旧 per-session EventSource）
@@ -389,9 +499,9 @@ export function AiHelperDialog(props: Record<string, any>) {
   // 收集当前会话完整上下文（传给新 AI session）
   // dialog 挂 pages slot：props.activeCwd = 当前会话工作目录（toolbar slot 只有 currentSession:null）
   const sessionCtx = {
-    sessionId: props.currentSession?.id || props.sessionId || null,
-    cwd: opts.cwd || props.activeCwd || props.currentSession?.cwd || props.cwd || null,
-    sessionName: props.currentSession?.name || props.sessionName || null,
+    sessionId: props.currentSession?.id || props.sessionId || hostSession?.id || null,
+    cwd: opts.cwd || props.activeCwd || props.currentSession?.cwd || hostSession?.cwd || props.cwd || null,
+    sessionName: props.currentSession?.name || props.sessionName || hostSession?.name || null,
     model: props.model || null,
     inputValue: props.inputValue || null,
     isStreaming: props.isStreaming || false,
@@ -514,6 +624,7 @@ export function AiHelperDialog(props: Record<string, any>) {
     const sid = _state.sessionId;
     if (monitorRef.current) { try { monitorRef.current.off(); } catch {} monitorRef.current = null; }   // 退订总线（会话不停）
     _state.open = false;
+    try { closeDockPanel(HELPER_KEY); } catch { /* ignore */ }
     notify();
     try {
       const n = new Notification(t("dlg.notif.bg.title"), { body: t("dlg.notif.bg.body", { sid: String(sid).slice(0, 8) }) });
@@ -656,15 +767,14 @@ export function AiHelperDialog(props: Record<string, any>) {
   }, [input, followup, turns, result, loading, opts, sessionCtx, selHelper, openMonitor]);
 
   // 自动发送：外部 invoke 带 opts.autoSend 时，message 预填落位后自动 doInvoke 一次（同一 opts 只发一次）
-  const autoSentRef = useRef<HelperInvokeOpts | null>(null);
   useEffect(() => {
     const o = _state.opts;
     if (!o || !o.autoSend) return;
-    if (autoSentRef.current === o) return;   // 已自动发过
+    if (autoSentOpts === o) return;   // already auto-sent (module level: both faces share the guard, no double invoke)
     if (!o.message) return;
     // 关键：必须等预填落位——input 已等于 opts.message 才发，否则弹窗若被复用（input 残留旧内容）会误发旧输入
     if (input !== String(o.message)) return;
-    autoSentRef.current = o;
+    autoSentOpts = o;
     void doInvoke();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [input, _state.opts]);
@@ -738,7 +848,10 @@ export function AiHelperDialog(props: Record<string, any>) {
   // 回填弹窗表单：AI JSON { field: value } → 按 label 匹配填充
   // action.fields 结构：数组（字符串=直接当 label 匹配）或 [{ key, label }]（AI key → 表单 label）
   const doFill = useCallback((parsed: Record<string, unknown>, action: any) => {
-    const dialog = _state.dialogEl;
+    // Fill target resolved at click time (preferred) so a params panel docked to the host right
+    // panel — outside the invoking dialog's subtree — is still findable.
+    let dialog: HTMLElement | null = null;
+    try { dialog = _state.fillTarget?.() || _state.dialogEl; } catch { dialog = _state.dialogEl; }
     if (!dialog || !document.body.contains(dialog)) { setLanding({ status: "err", msg: t("dlg.err.dialogGone") }); return 0; }
     const fields = action.fields || null;
     const mapping = action.mapping || null;   // 兼容：{ aiKey: label }
@@ -929,6 +1042,9 @@ export function AiHelperDialog(props: Record<string, any>) {
   }, []);
 
   if (!isOpen) return null;
+  // Face gate (the dock state machine is the single presence source): the float face renders only
+  // in the floating state; the right-panel dock face only in the docked:right-panel state.
+  if (embedded ? helperPresent !== "docked:right-panel" : helperPresent !== "floating") return null;
 
   const fmtTime = (ts: number) => {
     const d = new Date(ts);
@@ -1023,11 +1139,16 @@ export function AiHelperDialog(props: Record<string, any>) {
   );
 
   return (
-    <div style={{ position: "fixed", inset: 0, zIndex: 2147483647, pointerEvents: "none" }} onClick={onOverlayClick}>
-      {/* dialog 面板（独立置顶，无遮罩） */}
+    <div style={embedded
+      ? { position: "relative", width: "100%", height: "100%", display: "flex", flexDirection: "column", overflow: "hidden" }
+      : { position: "fixed", inset: 0, zIndex: 2147483647, pointerEvents: "none" }} onClick={embedded ? undefined : onOverlayClick}>
+      {/* dialog panel (top-most, no backdrop; embedded = right-panel dock tab filling the container) */}
       <div ref={panelRef}
-        onMouseDown={onDragStart}
-        style={{
+        onMouseDown={embedded ? undefined : onDragStart}
+        style={embedded ? {
+          position: "relative", width: "100%", height: "100%", minHeight: 0, display: "flex", flexDirection: "column",
+          background: "var(--bg,#fff)", color: "var(--text,#1a1a1a)", overflow: "hidden",
+        } : {
           position: "fixed", zIndex: 2147483647,
           left: panelLeft != null ? panelLeft + "px" : "auto",
           top: panelTop != null ? panelTop + "px" : "72px",
@@ -1039,14 +1160,16 @@ export function AiHelperDialog(props: Record<string, any>) {
           opacity: dim ? 0.45 : 1, transition: "opacity .2s",
           pointerEvents: "auto", overflow: "hidden",
         }}>
-        {/* 标题栏（可拖拽） */}
-        <div key="header" style={{ display: "flex", alignItems: "center", gap: 8, cursor: "move",
-          padding: "10px 14px", borderBottom: "1px solid var(--border,#e0e0e0)", flexShrink: 0, userSelect: "none" }}>
-          <span style={{ fontWeight: 600, fontSize: 13, whiteSpace: "nowrap", display: "inline-flex", alignItems: "center", gap: 5 }}>
-            <SparkIcon size={15} />{" "}AI Helper
-          </span>
+        {/* header (drag handle in float mode; no drag in dock-tab mode) */}
+        <div key="header" style={{ display: "flex", alignItems: "center", gap: 8, cursor: embedded ? "default" : "move",
+          padding: embedded ? "8px 12px" : "10px 14px", borderBottom: "1px solid var(--border,#e0e0e0)", flexShrink: 0, userSelect: "none" }}>
+          {embedded ? null : (
+            <span style={{ fontWeight: 600, fontSize: 13, whiteSpace: "nowrap", display: "inline-flex", alignItems: "center", gap: 5 }}>
+              <SparkIcon size={15} />{" "}AI Helper
+            </span>
+          )}
           {/* tab 切换 */}
-          <div key="tabs" style={{ display: "flex", gap: 2, marginLeft: 12 }}>
+          <div key="tabs" style={{ display: "flex", gap: 2, marginLeft: embedded ? 0 : 12 }}>
             <button key="ai" onClick={() => { _state.activeTab = "ai"; notify(); }} title={t("dlg.tab.ai.title")} style={tabStyle(activeTab === "ai")}>
               {t("dlg.tab.ai")}
             </button>
@@ -1084,9 +1207,16 @@ export function AiHelperDialog(props: Record<string, any>) {
               <Ic size={14} paths={ICONS.plus} />
             </button>
           ) : null}
-          <button key="close" onClick={closePanel} title={t("dlg.close.title")} style={closeBtnStyle()}>
-            <Ic size={12} paths={ICONS.x} />
-          </button>
+          {embedded || !hasHostRightPanel() ? null : (
+            <button key="dock" onClick={() => { dockTo(HELPER_KEY, "right-panel"); notify(); }} title={t("dlg.dockRight.title")} style={closeBtnStyle()}>
+              <Ic size={13} paths={ICONS.panelRight} />
+            </button>
+          )}
+          {embedded ? null : (
+            <button key="close" onClick={closePanel} title={t("dlg.close.title")} style={closeBtnStyle()}>
+              <Ic size={12} paths={ICONS.x} />
+            </button>
+          )}
         </div>
         {/* 内容区 */}
         <div key="body" style={{ padding: 14, display: "flex", flexDirection: "column", gap: 10, overflow: "auto", flex: 1 }}>
