@@ -143,6 +143,47 @@ test("门控开 + promptQueueing：运行中 steer 并发一条 session/prompt�
   await h.dispose();
 });
 
+test("主轮先收口 + 注入长期无响应：宽限窗后按已消费收口，不重复入队", async () => {
+  applySteerProbeBook(PROBE_ON);
+  const saved = QoderHandle.STEER_GRACE_MS;
+  QoderHandle.STEER_GRACE_MS = 30; // shrink the grace window so the test does not wait 20s
+  try {
+    const { h, events, stub } = await makeReadyHandle(QoderHandle, {
+      stubOpts: { autoAnswerPrompt: false, cliVersion: "1.1.102" },
+      handleOpts: { cliPath: CLI },
+    });
+    h.prompt("主轮").catch(() => {});
+    await flush();
+    await h.steer("长轮里的注入");
+    await flush();
+    assert.equal(prompts(stub).length, 2, "注入 = 并发第二条 session/prompt");
+    assert.deepEqual(queueUpdates(events).at(-1)?.steering, ["长轮里的注入"]);
+
+    // Primary settles first while the injected request is still open (NEXT semantics reply at turn end)
+    stub.answerPrompt({ stopReason: "end_turn" }, 0);
+    await flush();
+    assert.equal(events.filter((e) => e.type === "agent_settled").length, 0, "注入仍挂着 → 整轮不收口");
+
+    // Grace window expires -> settle once as "already consumed" (never re-queue)
+    await new Promise((r) => setTimeout(r, 80));
+    await flush();
+    assert.equal(events.filter((e) => e.type === "agent_settled").length, 1, "宽限窗后收口一次");
+    assert.equal(h.isRunning(), false);
+    assert.deepEqual(queueUpdates(events).at(-1)?.steering, [], "镜像出队");
+    assert.deepEqual(queueUpdates(events).at(-1)?.followUp, [], "不得重复入队（CLI 已在迭代边界 drain）");
+    const users = h.getMessages().filter((m) => m?.role === "user");
+    assert.deepEqual(users.map((m) => m.content), ["主轮", "长轮里的注入"], "气泡保留（模型确实看过）");
+
+    // A late response must not settle the turn twice
+    stub.answerPrompt({ stopReason: "end_turn" }, 0);
+    await flush();
+    assert.equal(events.filter((e) => e.type === "agent_settled").length, 1, "迟到响应不再收口");
+    await h.dispose();
+  } finally {
+    QoderHandle.STEER_GRACE_MS = saved;
+  }
+});
+
 test("门控开但 CLI 未自报 promptQueueing：注入拒绝 → 降级入本地 followUp 队列", async () => {
   applySteerProbeBook(PROBE_ON);
   const { h, events, stub } = await makeReadyHandle(QoderHandle, {
