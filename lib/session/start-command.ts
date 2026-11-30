@@ -10,7 +10,7 @@ import { existsSync } from "node:fs";
 import { getRpcSession, startRpcSession } from "../rpc-manager.ts";
 import { readSessionHeader, resolveSessionPath } from "../session-reader.ts";
 import { getPlaceholder } from "./placeholder.ts";
-import { findAliveHandleById, openExternalSession, resolveAnySession } from "./index.ts";
+import { findAliveHandleById, openExternalSession } from "./index.ts";
 import { putHandleAt } from "./handle-store.ts";
 import { waitSessionReady } from "./ready.ts";
 import { findProvidersForAgent, type SessionProvider } from "./providers.ts";
