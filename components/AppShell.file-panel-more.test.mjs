@@ -17,6 +17,8 @@ test("the more button sits between expand and hide-panel in the right panel head
   assert.match(source, /data-panel-more-vertical="1"/);
   assert.match(source, /<circle cx="12" cy="5"/, "the more icon is vertical, not horizontal");
   assert.match(menu, /role="menuitem"/);
+  // The expand toggle must only render for a truncated section.
+  assert.match(menu, /count > MENU_SECTION_LIMIT \? \(/);
 });
 
 test("blank state offers the working directory plus both recent lists", () => {
