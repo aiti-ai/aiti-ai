@@ -589,6 +589,7 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
     slashCommands, slashCommandsLoading, queuedMessages, sessionTasks,
     pendingRecovery, recoveryIsImport, resolveRecovery, exportQueueData, importQueueData, stageImport, moveQueuedMessage, convertQueuedMessage, recallQueuedMessage, requeueAt, removeQueuedMessage, queueTrash, restoreQueueItem, purgeQueueTrash, trashComposerInput, restoreComposerTrash,
     notices, extensionDialog, waitingExtensionDialogCount, extensionCustomUi, waitingExtensionCustomUiCount, extensionStatuses, extensionWidgets, respondToExtensionUi, sendExtensionCustomInput, setNoticePaused, dismissNotice,
+    sessionAlive,
     switchPermissionMode, sessionCapabilities, backendSource, backendUsage, refreshBackendUsage,
     sessionRequest, respondToSessionRequest,
     isAutoModelSelection,
@@ -1737,7 +1738,114 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
     ? (modelThinkingLevelMaps[`${displayModelValue.provider}:${displayModelValue.modelId}`] ?? null)
     : null;
 
+  // ── Cold external session start veil (plan §5.2③): covers the composer only.
+  // History stays readable; a click (or the first keystroke) is the ONLY automatic
+  // process-start entry. Status comes from the lease reply (E8), never from opening.
+  const [coldDismissedId, setColdDismissedId] = useState<string | null>(null);
+  const [coldStarting, setColdStarting] = useState(false);
+  const [coldFailure, setColdFailure] = useState<{ message: string; noBackend: boolean } | null>(null);
+  const coldAliveConfirmedRef = useRef(false);
+  useEffect(() => {
+    setColdDismissedId(null);
+    setColdFailure(null);
+    coldAliveConfirmedRef.current = false;
+  }, [session?.id]);
+  // E8: after a GC / external termination the lease reports alive:false again —
+  // re-arm the veil (only after having seen this session alive once).
+  useEffect(() => {
+    if (sessionAlive === true) coldAliveConfirmedRef.current = true;
+    else if (sessionAlive === false && coldAliveConfirmedRef.current && !coldStarting) {
+      coldAliveConfirmedRef.current = false;
+      setColdDismissedId(null);
+      setColdFailure(null);
+    }
+  }, [sessionAlive, coldStarting]);
+  const showColdVeil = Boolean(
+    session?.id && !isNew && sessionAlive === false && !agentRunning && !sessionBusy
+    && coldDismissedId !== session.id,
+  );
+  const startColdSession = useCallback(async (seed?: string) => {
+    const sid = session?.id;
+    if (!sid || coldStarting) return;
+    setColdStarting(true);
+    setColdFailure(null);
+    try {
+      const response = await fetch(apiUrl(`/api/agent/${encodeURIComponent(sid)}`), {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ type: "start" }),
+      });
+      const json = await response.json().catch(() => ({})) as { success?: boolean; error?: string; code?: string };
+      if (!response.ok || !json.success) {
+        setColdFailure({ message: json.error || "The session backend could not start", noBackend: json.code === "no_backend" });
+        return;
+      }
+      setColdDismissedId(sid);
+      if (seed) requestAnimationFrame(() => chatInputRef?.current?.insertText(seed));
+      requestAnimationFrame(() => chatInputRef?.current?.focus());
+    } catch (e) {
+      setColdFailure({ message: e instanceof Error ? e.message : String(e), noBackend: false });
+    } finally {
+      setColdStarting(false);
+    }
+  }, [session?.id, coldStarting, chatInputRef]);
+
   const chatInputElement = (
+    <div style={{ position: "relative" }}>
+      {showColdVeil && (
+        <div style={{
+          position: "absolute", inset: 0, zIndex: 40,
+          display: "flex", alignItems: "center", justifyContent: "center",
+          background: "var(--bg-panel)", border: "1px solid var(--border)", borderRadius: 10,
+        }}>
+          {coldFailure ? (
+            <div style={{ display: "flex", flexDirection: "column", gap: 8, alignItems: "center", padding: 12, maxWidth: "100%" }}>
+              <span style={{ fontSize: 12, color: "var(--text-muted)" }}>{coldFailure.message}</span>
+              <div style={{ display: "flex", gap: 8, flexWrap: "wrap", justifyContent: "center" }}>
+                {coldFailure.noBackend && (
+                  <button type="button" onClick={() => {
+                    const open = getExtClientService<(query?: string) => void>("aiti-extman.open");
+                    open?.(session?.agent || "");
+                  }} style={{ fontSize: 12, padding: "4px 10px", cursor: "pointer" }}>
+                    Find available agent
+                  </button>
+                )}
+                <button type="button" onClick={() => void startColdSession()} style={{ fontSize: 12, padding: "4px 10px", cursor: "pointer" }}>Retry</button>
+                <button type="button" onClick={() => { setColdDismissedId(session?.id ?? null); setColdFailure(null); }} style={{ fontSize: 12, padding: "4px 10px", cursor: "pointer" }}>
+                  Keep viewing
+                </button>
+              </div>
+            </div>
+          ) : (
+            <div style={{ display: "flex", alignItems: "center", gap: 12, padding: "0 12px", minWidth: 0 }}>
+              {/* Hidden focus target: first keystroke starts and keeps the char (plan §5.2 key behavior B). */}
+              <input
+                aria-label="Start session"
+                autoFocus
+                value=""
+                onChange={() => {}}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") { e.preventDefault(); void startColdSession(); return; }
+                  if (e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey) {
+                    e.preventDefault();
+                    void startColdSession(e.key);
+                  }
+                }}
+                style={{ position: "absolute", opacity: 0, width: 1, height: 1, pointerEvents: "none" }}
+              />
+              <button type="button" disabled={coldStarting} onClick={() => void startColdSession()} style={{
+                border: "1px solid var(--border)", background: "var(--accent)", color: "var(--bg)",
+                borderRadius: 8, padding: "6px 14px", cursor: coldStarting ? "wait" : "pointer", fontSize: 12, fontWeight: 600,
+              }}>
+                {coldStarting ? "Starting…" : "Start session"}
+              </button>
+              <span style={{ fontSize: 11, color: "var(--text-dim)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                {session?.name || session?.agent || "Session"} · a few seconds · no tokens consumed
+              </span>
+            </div>
+          )}
+        </div>
+      )}
     <ChatInput
       ref={chatInputRef}
       sessionId={session?.id ?? null}
@@ -1856,6 +1964,7 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
       onAttachFiles={onAttachFiles}
       docFilesToUpload={docFilesToUpload}
     />
+    </div>
   );
 
   if (loading) {
