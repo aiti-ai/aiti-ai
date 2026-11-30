@@ -333,6 +333,8 @@ export class AgentEventConnection {
 
 /** What `POST /api/agent/[id]/lease` answers besides keeping the session alive. */
 export interface SessionLeaseReply {
+  /** E8: false = dormant backend, show the cold start veil. */
+  alive?: boolean;
   running?: boolean;
   awaitingInput?: boolean;
   subagentsActive?: boolean;

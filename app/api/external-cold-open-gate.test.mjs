@@ -1,0 +1,44 @@
+/**
+ * Cold-open route gates (plan E3/E7/E8/E18/E19).
+ * Structural assertions mirror the existing lazy-open-attach-gate test style.
+ */
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import test from "node:test";
+
+const read = (rel) => readFile(new URL(rel, import.meta.url), "utf8");
+const detail = await read("./sessions/[id]/route.ts");
+const context = await read("./sessions/[id]/context/route.ts");
+const events = await read("./agent/[id]/events/route.ts");
+const agent = await read("./agent/[id]/route.ts");
+const lease = await read("./agent/[id]/lease/route.ts");
+const rpc = await read("../../lib/rpc-manager.ts");
+
+test("detail + context routes consult externalHistory before any spawn", () => {
+  for (const [name, src] of [["detail", detail], ["context", context]]) {
+    assert.match(src, /hasExternalHistoryService\(\)/, `${name}: service gate`);
+    assert.match(src, /readExternalColdHistory\(/, `${name}: cold read`);
+    assert.match(src, /historyUnavailable/, `${name}: empty cold page marker`);
+  }
+  // The spawn doors must sit BEHIND the cold gate in the same route.
+  assert.ok(detail.indexOf("readExternalColdHistory") < detail.indexOf("openExternalSession(id"));
+  assert.ok(context.indexOf("readExternalColdHistory") < context.indexOf("resolveExternalCompositeSession(id)"));
+});
+
+test("SSE never resumes a cold placeholder / composite id", () => {
+  assert.doesNotMatch(events, /resolvePlaceholderSession\(/);
+  assert.doesNotMatch(events, /resolveExternalCompositeSession\(/);
+  assert.match(events, /waitForLiveSessionById\(id, onReady\)/);
+});
+
+test("explicit start is the single spawn entry; lease renews handles and reports alive", () => {
+  assert.match(agent, /commandType === "start"/);
+  assert.match(agent, /startSession\(id\)/);
+  assert.match(lease, /renewHandleIdle\(id\)/);
+  assert.match(lease, /alive,/);
+});
+
+test("startRpcSession refuses placeholder anchors", () => {
+  assert.match(rpc, /error\.code = "placeholder_session"/);
+  assert.match(rpc, /header\?\.extId/);
+});

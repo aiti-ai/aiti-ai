@@ -218,6 +218,13 @@ export interface SessionProvider {
   readonly detachable?: boolean;
 
   /**
+   * E6/E13: the provider really spawns a process of its own (ACP / CLI
+   * spawners). Such handles are reaped after the shared idle timeout;
+   * desktop/socket attachments (`attachOnly`) must leave this false.
+   */
+  readonly reapable?: boolean;
+
+  /**
    * Tear down any provider-global resources (socket servers, connection
    * pools). Called on server shutdown.
    */
