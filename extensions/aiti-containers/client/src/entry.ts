@@ -284,6 +284,20 @@ function parsePortLines(text: string): { ok: boolean; ports: Array<{ host: numbe
   return { ok: true, ports };
 }
 
+/** Human-readable byte count matching docker's SI units ("1.14GB"). */
+function fmtBytes(n: unknown): string {
+  const v = Number(n);
+  if (!Number.isFinite(v) || v <= 0) return "0B";
+  const units = ["B", "kB", "MB", "GB", "TB"];
+  let i = 0;
+  let x = v;
+  while (x >= 1000 && i < units.length - 1) {
+    x /= 1000;
+    i++;
+  }
+  return (x >= 100 ? Math.round(x) : x >= 10 ? x.toFixed(1) : x.toFixed(2)) + units[i];
+}
+
 /** Extract a compact, human-readable summary from `docker inspect` JSON. */
 function detailRows(kind: string, raw: any): Array<[string, string]> {
   const d = Array.isArray(raw) ? raw[0] || {} : raw || {};
@@ -331,6 +345,12 @@ function detailRows(kind: string, raw: any): Array<[string, string]> {
   return rows;
 }
 
+/** Identity key of a prune-candidate image row: dangling rows are addressed by
+ *  image id, tagged rows by repo:tag (what `rmi` accepts for each). */
+function pruneImageKey(im: any): string {
+  return im && im.dangling ? String(im.id || "") : String(im.ref || im.id || "");
+}
+
 // ---------- toolbar button ----------
 function ToolbarButton() {
   const { h } = H;
@@ -375,6 +395,12 @@ function Panel() {
   const [focus, setFocus] = useState<any>(null);
   const narrow = useNarrow();
   const [expandedRow, setExpandedRow] = useState<string | null>(null);
+  const [prune, setPrune] = useState<any>(null);
+  const [pruneSel, setPruneSel] = useState<Record<string, boolean>>({});
+  const [pruneCache, setPruneCache] = useState(false);
+  const [pruneArm, setPruneArm] = useState(false);
+  const [pruneRun, setPruneRun] = useState<{ done: number; total: number } | null>(null);
+  const [pruneNote, setPruneNote] = useState("");
   const [stats, setStats] = useState<Record<string, any>>({});
   const [usage, setUsage] = useState<any[]>([]);
   const subRef = H.useRef<any>(null);
@@ -510,6 +536,36 @@ function Panel() {
   useEffect(() => {
     if (tab === "ports") loadPorts();
   }, [tab]);
+
+  // ---------- system prune: selection dialog (candidates loaded on open) ----------
+  const loadPrune = (withDefaults: boolean) => {
+    setPruneArm(false);
+    fetch(api("/api/extensions/" + EXT + "/prune-candidates"), { cache: "no-store" })
+      .then((r) => r.json())
+      .then((d) => {
+        setPrune(d || null);
+        // On open, defaults mirror the old `system prune` scope: stopped containers,
+        // dangling images, unused networks and build cache. After a run the remaining
+        // items load unchecked (no accidental second pass). Tagged images / volumes opt in.
+        const sel: Record<string, boolean> = {};
+        if (withDefaults) {
+          for (const c of (d && d.containers) || []) sel["c:" + c.id] = true;
+          for (const im of (d && d.images) || []) if (im.dangling) sel["i:" + pruneImageKey(im)] = true;
+          for (const n of (d && d.networks) || []) sel["n:" + n.id] = true;
+          setPruneCache(!!(d && d.cache));
+        } else {
+          setPruneCache(false);
+        }
+        setPruneSel(sel);
+      })
+      .catch((e) => setPrune({ ok: false, error: String((e && e.message) || e) }));
+  };
+  useEffect(() => {
+    if (view && view.kind === "prune") {
+      setPruneNote("");
+      loadPrune(true);
+    }
+  }, [view && view.kind]);
 
   const enroll = (port: number, mode: "enroll" | "unenroll") => {
     setError("");
@@ -1156,6 +1212,203 @@ function Panel() {
     );
   };
 
+  // ---------- system prune: selection dialog ----------
+  const setSel = (key: string, v: boolean) => {
+    setPruneArm(false);
+    setPruneSel((s: any) => ({ ...s, [key]: v }));
+  };
+  const catAll = (keys: string[], v: boolean) => {
+    setPruneArm(false);
+    setPruneSel((s: any) => {
+      const n = { ...s };
+      for (const k of keys) n[k] = v;
+      return n;
+    });
+  };
+
+  const pruneSum = () => {
+    if (!prune) return { count: 0, bytes: 0, known: true };
+    let bytes = 0;
+    let known = true;
+    let count = 0;
+    const add = (b: unknown) => {
+      if (typeof b === "number" && b >= 0) bytes += b;
+      else known = false;
+    };
+    for (const c of prune.containers || [])
+      if (pruneSel["c:" + c.id]) {
+        count++;
+        add(c.sizeBytes);
+      }
+    for (const im of prune.images || [])
+      if (pruneSel["i:" + pruneImageKey(im)]) {
+        count++;
+        add(typeof im.uniqueSizeBytes === "number" ? im.uniqueSizeBytes : im.sizeBytes);
+      }
+    for (const v of prune.volumes || [])
+      if (pruneSel["v:" + v.name]) {
+        count++;
+        add(v.sizeBytes);
+      }
+    for (const n of prune.networks || []) if (pruneSel["n:" + n.id]) count++;
+    if (pruneCache && prune.cache) {
+      count++;
+      add(prune.cache.sizeBytes);
+    }
+    return { count, bytes, known };
+  };
+
+  const runPrune = () => {
+    if (!prune || pruneRun) return;
+    const jobs: Array<{ kind: string; action: string; extra: Record<string, unknown>; label: string }> = [];
+    for (const c of prune.containers || [])
+      if (pruneSel["c:" + c.id]) jobs.push({ kind: "containers", action: "remove", extra: { id: c.id, force: true }, label: String(c.name) });
+    for (const im of prune.images || []) {
+      const key = pruneImageKey(im);
+      if (pruneSel["i:" + key]) jobs.push({ kind: "images", action: "remove", extra: { id: key }, label: String(im.ref || im.id) });
+    }
+    for (const v of prune.volumes || [])
+      if (pruneSel["v:" + v.name]) jobs.push({ kind: "volumes", action: "remove", extra: { id: v.name }, label: String(v.name) });
+    for (const n of prune.networks || [])
+      if (pruneSel["n:" + n.id]) jobs.push({ kind: "networks", action: "remove", extra: { id: n.id }, label: String(n.name) });
+    if (pruneCache && prune.cache) jobs.push({ kind: "system", action: "pruneCache", extra: {}, label: t("ac.prune.cat.cache") });
+    if (!jobs.length) return;
+
+    setPruneArm(false);
+    const fails: string[] = [];
+    let done = 0;
+    let okCount = 0;
+    setPruneRun({ done: 0, total: jobs.length });
+    const next = async () => {
+      if (done >= jobs.length) {
+        setPruneRun(null);
+        setPruneNote(
+          t("ac.prune.done", { ok: okCount }) +
+            (fails.length ? "  " + t("ac.prune.failed", { count: fails.length, first: fails.slice(0, 2).join("；") }) : ""),
+        );
+        load(true);
+        loadPrune(false);
+        return;
+      }
+      const j = jobs[done++];
+      try {
+        const r = await fetch(api("/api/extensions/" + EXT + "/action"), {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ kind: j.kind, action: j.action, confirm: true, ...j.extra }),
+        }).then((x) => x.json());
+        if (r && r.ok === false) fails.push(String(j.label) + "：" + String((r && r.error) || ""));
+        else okCount++;
+      } catch (e) {
+        fails.push(String(j.label) + "：" + String((e && (e as any).message) || e));
+      }
+      setPruneRun({ done, total: jobs.length });
+      void next();
+    };
+    void next();
+  };
+
+  const pruneCat = (title: string, entries: Array<{ selKey: string; label: string; sub?: string; size?: string; sizeBytes?: number | null }>) => {
+    if (!entries.length) return null;
+    const allOn = entries.every((x) => !!pruneSel[x.selKey]);
+    let sum = 0;
+    const sizeKnown = entries.every((x) => typeof x.sizeBytes === "number");
+    if (sizeKnown) for (const x of entries) sum += Number(x.sizeBytes || 0);
+    const nodes: any[] = [
+      h(
+        "div",
+        { style: { display: "flex", alignItems: "center", gap: 7, marginTop: 10 } },
+        h("input", { type: "checkbox", checked: allOn, onChange: (e: any) => catAll(entries.map((x) => x.selKey), e.target.checked) }),
+        h("span", { style: { fontSize: 11.5, fontWeight: 700 } }, title),
+        h("span", { style: chip }, String(entries.length) + (sizeKnown && sum > 0 ? " · " + fmtBytes(sum) : "")),
+      ),
+    ];
+    for (const x of entries) {
+      nodes.push(
+        h(
+          "label",
+          { style: { display: "flex", alignItems: "center", gap: 7, padding: "3px 6px", borderRadius: 6, cursor: "pointer" } },
+          h("input", { type: "checkbox", checked: !!pruneSel[x.selKey], onChange: (e: any) => setSel(x.selKey, e.target.checked) }),
+          h(
+            "div",
+            { style: { flex: 1, minWidth: 0 } },
+            h("div", { style: { fontSize: 11.5, fontWeight: 600, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" } }, x.label),
+            x.sub ? h("div", { style: { fontSize: 10, color: "var(--text-muted, #9aa0aa)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" } }, x.sub) : null,
+          ),
+          x.size ? h("span", { style: { ...chip, flex: "none" } }, x.size) : null,
+        ),
+      );
+    }
+    return nodes;
+  };
+
+  const pruneView = () => {
+    if (!prune) return h("div", { style: emptyStyle }, t("ac.loading"));
+    const dangling = (prune.images || []).filter((im: any) => im.dangling);
+    const tagged = (prune.images || []).filter((im: any) => !im.dangling);
+    const cats: any[] = [];
+    const push = (nodes: any[] | null) => {
+      if (nodes && nodes.length) cats.push(...nodes);
+    };
+    push(pruneCat(t("ac.prune.cat.containers"), (prune.containers || []).map((c: any) => ({ selKey: "c:" + c.id, label: String(c.name), sub: String(c.image || ""), size: String(c.size || ""), sizeBytes: c.sizeBytes }))));
+    push(pruneCat(t("ac.prune.cat.dangling"), dangling.map((im: any) => ({ selKey: "i:" + pruneImageKey(im), label: String(im.id), size: String(im.size || ""), sizeBytes: typeof im.uniqueSizeBytes === "number" ? im.uniqueSizeBytes : im.sizeBytes }))));
+    push(pruneCat(t("ac.prune.cat.images"), tagged.map((im: any) => ({ selKey: "i:" + pruneImageKey(im), label: String(im.ref), sub: String(im.id), size: String(im.size || ""), sizeBytes: typeof im.uniqueSizeBytes === "number" ? im.uniqueSizeBytes : im.sizeBytes }))));
+    push(pruneCat(t("ac.prune.cat.volumes"), (prune.volumes || []).map((v: any) => ({ selKey: "v:" + v.name, label: String(v.name), size: String(v.size || ""), sizeBytes: v.sizeBytes }))));
+    push(pruneCat(t("ac.prune.cat.networks"), (prune.networks || []).map((n: any) => ({ selKey: "n:" + n.id, label: String(n.name), sub: String(n.id), size: "", sizeBytes: null }))));
+    if (prune.cache) {
+      cats.push(
+        h(
+          "label",
+          { style: { display: "flex", alignItems: "center", gap: 7, padding: "6px", marginTop: 10, borderRadius: 6, cursor: "pointer", border: "1px solid var(--border, #2c2e36)" } },
+          h("input", { type: "checkbox", checked: pruneCache, onChange: (e: any) => { setPruneArm(false); setPruneCache(e.target.checked); } }),
+          h(
+            "div",
+            { style: { flex: 1, minWidth: 0 } },
+            h("div", { style: { fontSize: 11.5, fontWeight: 700 } }, t("ac.prune.cat.cache")),
+            h("div", { style: { fontSize: 10, color: "var(--text-muted, #9aa0aa)" } }, t("ac.prune.cacheHint")),
+          ),
+          h("span", { style: { ...chip, flex: "none" } }, prune.cache.size || (typeof prune.cache.sizeBytes === "number" ? fmtBytes(prune.cache.sizeBytes) : "—")),
+        ),
+      );
+    }
+    const sum = pruneSum();
+    const hasAny = sum.count > 0;
+    return h(
+      "div",
+      { style: { display: "flex", flexDirection: "column", gap: 8 } },
+      h(
+        "div",
+        { style: { display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" } },
+        h("button", { style: btn(), onClick: () => setView(null) }, t("ac.btn.back")),
+        h("span", { style: { fontSize: 12, fontWeight: 700 } }, t("ac.prune.title")),
+        h("div", { style: { flex: 1 } }),
+        h(
+          "span",
+          { style: chip },
+          sum.count > 0
+            ? t("ac.prune.selected", { count: sum.count, size: sum.known ? fmtBytes(sum.bytes) : "—" })
+            : t("ac.prune.selectedNoSize", { count: 0 }),
+        ),
+      ),
+      h("div", { style: { fontSize: 10.5, color: "var(--text-muted, #9aa0aa)" } }, t("ac.prune.hint") + (prune.degraded ? " " + t("ac.prune.degraded") : "")),
+      prune.ok === false ? h("div", { style: { ...emptyStyle, color: "#ff8a80" } }, String(prune.error || "")) : null,
+      !hasAny && prune.ok !== false ? h("div", { style: emptyStyle }, t("ac.prune.empty")) : null,
+      ...cats,
+      pruneRun ? h("div", { style: { fontSize: 11, color: "#e8b34a" } }, t("ac.prune.running", { done: pruneRun.done, total: pruneRun.total })) : null,
+      pruneNote ? h("div", { style: { fontSize: 10.5, color: "var(--text-muted, #9aa0aa)" } }, pruneNote) : null,
+      hasAny
+        ? h(
+            "div",
+            { style: { display: "flex", gap: 6, marginTop: 6 } },
+            pruneRun
+              ? h("button", { style: btn(true), disabled: true }, t("ac.prune.run") + "…")
+              : h("button", { style: btn(true), onClick: () => (pruneArm ? runPrune() : setPruneArm(true)) }, pruneArm ? t("ac.action.reclick") : t("ac.prune.run")),
+            h("button", { style: btn(), onClick: () => setView(null) }, t("ac.btn.close")),
+          )
+        : null,
+    );
+  };
+
   const runtimeBadge = () => {
     if (!rt) return loading ? h("span", { style: chip }, t("ac.loading")) : null;
     if (!rt.ok) return h("span", { style: { ...chip, color: "#ff8a80", borderColor: "rgba(220,60,60,0.45)" } }, "CLI ✗");
@@ -1171,7 +1424,24 @@ function Panel() {
     ["ports", t("ac.tab.ports")],
   ];
 
-  const content = view && view.kind === "logs" ? logsView() : view && view.kind === "details" ? detailsView() : view && view.kind === "run" ? runView() : tab === "containers" ? containersView() : tab === "images" ? imagesView() : tab === "volumes" ? volumesView() : tab === "networks" ? networksView() : portsView();
+  const content =
+    view && view.kind === "logs"
+      ? logsView()
+      : view && view.kind === "details"
+        ? detailsView()
+        : view && view.kind === "run"
+          ? runView()
+          : view && view.kind === "prune"
+            ? pruneView()
+            : tab === "containers"
+              ? containersView()
+              : tab === "images"
+                ? imagesView()
+                : tab === "volumes"
+                  ? volumesView()
+                  : tab === "networks"
+                    ? networksView()
+                    : portsView();
 
   return h(
     "div",
@@ -1203,7 +1473,7 @@ function Panel() {
           h("div", { style: { flex: 1 } }),
           h("input", { style: narrow ? { ...inputStyle, flex: 1, minWidth: 90 } : { ...inputStyle, minWidth: 140 }, placeholder: t("ac.filter.placeholder"), value: filter, onInput: (e: any) => setFilter(e.target.value) }),
           h("button", { style: btn(live), title: t("ac.btn.live"), onClick: () => (live ? stopLive() : startLive()) }, live ? t("ac.btn.liveOn") : t("ac.btn.live")),
-          h("button", { style: btn(true), title: t("ac.btn.pruneSystemTitle"), onClick: () => act("system", "prune", {}) }, pending && pending.key === "system.prune:" ? t("ac.action.reclick") : t("ac.btn.pruneSystem")),
+          h("button", { style: btn(true), title: t("ac.btn.pruneSystemTitle"), onClick: () => setView({ kind: "prune" }) }, t("ac.btn.pruneSystem")),
         ),
         h(
           "div",
