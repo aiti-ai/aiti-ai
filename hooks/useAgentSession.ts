@@ -4314,8 +4314,15 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       if (d?.state && sessionHookMountedRef.current && sessionIdRef.current === sid) syncLiveModel(d.state);
     };
     try {
-      const selected = await sendAgentCommand<{ provider: string; id: string }>(sid, { type: "set_model", provider, modelId });
-      setLiveModel({ provider: selected.provider, modelId: selected.id });
+      const selected = await sendAgentCommand<{ provider: string; id: string } | null>(sid, { type: "set_model", provider, modelId });
+      // External backends answer a set_model with nothing (the handle applied it
+      // and has no echo): keep the requested target instead of dereferencing
+      // null. A pi runtime always echoes {provider,id}, so it keeps priority.
+      setLiveModel(
+        selected?.provider && selected?.id
+          ? { provider: selected.provider, modelId: selected.id }
+          : { provider, modelId },
+      );
       setCurrentModelOverride({ provider, modelId });
       // Switching mid-run only takes effect next turn (the in-flight request
       // still uses the old model). Surface this so the user isn't confused by
