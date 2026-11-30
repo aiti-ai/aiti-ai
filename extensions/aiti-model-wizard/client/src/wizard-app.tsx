@@ -17,10 +17,86 @@ import { MultiKeyStatusSummary, MultiKeyStatusDialog, MultiKeyStatusRows } from 
 import { EnabledScopeBlock, resyncEnabledModels } from "./enabled-scope";
 import { ensureStyles } from "./amw-styles";
 // aiti-float dock v3（P1 批）：显隐收口展示状态机 + 右栏停靠容器
-import { useGate, DockBody, openFloat, closePanel } from "@aiti-ai/ext-shared/ext-float-dock";
+import { useGate, usePresent, DockBody, openFloat, closePanel, present, declareDockZones, dockPref, setDockPref, clearDockPref, onPresentChange } from "@aiti-ai/ext-shared/ext-float-dock";
 
-/** 面板 itemKey（浮窗壳 data-ext-float-key 既有值；rightFileDock 注册 raw itemId "shell-v2" 拼后一致） */
+/** Panel itemKey (float shell data-ext-float-key value; rightFileDock raw itemId "shell-v2" composes to it) */
 export const WIZARD_KEY = "aiti-model-wizard:shell-v2";
+
+/** Model-params panel itemKey (the PARAM_FLOAT_PROPS float key; rightFileDock itemId "param-dialog" composes to it).
+ *  The view/edit-model-params panel is dockable to the right panel: the float face (inside the wizard tree)
+ *  and the dock face (host right-panel tab) are gated separately by the same present state. */
+export const PARAM_KEY = "aiti-model-wizard:param-dialog";
+/** Params saved → broadcast (float face / right dock face / inline two-pane face share one refresh semantic; the App consumes it) */
+const PARAM_SAVED_EVENT = "aiti-model-wizard:param-saved";
+const SMALL_MQ = "(max-width: 640px)";
+function isSmallViewport(): boolean {
+  try { return !!window.matchMedia?.(SMALL_MQ).matches; } catch { return false; }
+}
+/** Host right panel exists (collapsed panels stay in the DOM); docking without it would hide the panel. */
+function hasHostRightPanel(): boolean {
+  try { return !!document.querySelector('[data-ext-float-dock-zone="right-panel"]'); } catch { return false; }
+}
+
+/** Auto-flow dock: do NOT memorize a user preference (auto keeps the small-screen drawer down;
+ *  on desktop the host still expands the right panel). Only an explicit user dock (⇱ menu) writes dockpref. */
+function dockWithoutPref(key: string): void {
+  let prev: string | null = null;
+  try { prev = dockPref(key); } catch { /* ignore */ }
+  present(key, "dock:right-panel", { auto: true });
+  try { if (prev == null) clearDockPref(key); else setDockPref(key, prev as any); } catch { /* ignore */ }
+}
+
+/* Params panel payload (module level): the float face lives inside the wizard tree while the right dock face
+ * lives in the host tree (rightFileDock); two React trees cannot share props, so the current
+ * {provider,id,params,...} snapshot lives here and both faces subscribe to the same source. */
+let paramViewValue: any = null;
+const paramViewSubs = new Set<() => void>();
+function setParamView(v: any): void {
+  paramViewValue = v;
+  for (const cb of paramViewSubs) { try { cb(); } catch { /* ignore */ } }
+}
+function useParamView(): any {
+  const [, force] = useState(0);
+  useEffect(() => {
+    const cb = () => force((n) => n + 1);
+    paramViewSubs.add(cb);
+    return () => { paramViewSubs.delete(cb); };
+  }, []);
+  return paramViewValue;
+}
+
+/** View/edit a model's params (models.json + builtin catalog merged) → float window or right dock panel.
+ *  autoEdit=true enters edit mode directly (AI param-fill backfill); dock=true auto-docks to the right panel
+ *  (the automatic param-fill flow must not cover the wizard). embedded=true renders inline in the two-pane detail. */
+async function viewModelParams(provider: string, id: string, autoEdit?: boolean, embedded?: boolean, dock?: boolean): Promise<void> {
+  setParamView({ provider, id, params: null, loading: true, error: null, readOnly: false, autoEdit: !!autoEdit, embedded: !!embedded });
+  if (!embedded) {
+    if (dock && !isSmallViewport() && hasHostRightPanel()) dockWithoutPref(PARAM_KEY);
+    else present(PARAM_KEY, "open"); // keeps an existing dock preference/state (open is idempotent + activates the right tab)
+  }
+  try {
+    const d = srvFix(await (await api("/modelParams?provider=" + encodeURIComponent(provider) + "&id=" + encodeURIComponent(id))).json());
+    const found = d && d.models && d.models.find((m: any) => m.id === id);
+    setParamView({ provider, id, params: found || null, baseUrl: d && d.baseUrl, api: d && d.api, readOnly: !!(d && d.readOnly), crossFrom: d && d.crossFilled ? d.crossFilled[id] : undefined, loading: false, error: d && d.error, autoEdit: !!autoEdit, embedded: !!embedded });
+  } catch (e: any) {
+    setParamView({ provider, id, params: null, loading: false, error: (e && e.message) || String(e), readOnly: false, autoEdit: !!autoEdit, embedded: !!embedded });
+  }
+}
+
+/** Params saved (shared by all three faces): the App listener refreshes the missing-params banner / status / probes.
+ *  The panel itself closes on save (ParamPanel calls onSaved then onClose), so no reopen here. */
+function notifyParamSaved(provider: string, id: string, resp: any): void {
+  try { window.dispatchEvent(new CustomEvent(PARAM_SAVED_EVENT, { detail: { provider, id, missingParams: resp && resp.missingParams } })); } catch { /* ignore */ }
+}
+
+/** AI fill-back target (helper doFill fallback): prefer the currently visible model-params panel —
+ *  when docked to the right panel it lives in the host tree, outside the wizard root node. */
+function currentParamPanelEl(): HTMLElement | null {
+  try {
+    const list = [...document.querySelectorAll<HTMLElement>("[data-amw-param-dock=\"1\"]")];
+    return list.find((el) => el.isConnected && el.getClientRects().length > 0) || list[0] || null;
+  } catch { return null; }
+}
 
 // cleanupEdit 信箱（DI 方案 P2：entry 经 services 通道注册 deposit；App 挂载前 deposit 也不丢）
 let cleanupEditMailbox: any = null;
@@ -129,6 +205,12 @@ function invokeAiHelperForMissing(provider: string, missing: { id: string; name?
       placeholder: ti("mw.a.19"),
       contextLabel: ti("mw.a.20") + provider + " · " + ids,
       dialogEl: dialogEl || null,
+      // Params-fill flow: dock the helper to the right panel so neither window covers the wizard
+      // (the helper ignores this on small screens, where the right panel is a full-screen drawer).
+      dockRight: true,
+      // Fill-back target resolved at click time: the params panel may be docked (host tree) instead of
+      // sitting inside the wizard root, so `dialogEl` alone would miss it.
+      fillTarget: () => currentParamPanelEl() || dialogEl || null,
     });
     return true;
   } catch { return false; }
@@ -415,9 +497,11 @@ const THINKING_LEVELS = ["off", "minimal", "low", "medium", "high", "xhigh", "ma
 const API_OVERRIDE_OPTIONS = ["openai-completions", "anthropic-messages", "openai-responses", "google-generative-ai"];
 // 模型参数二次窗口的 aiti-float 契约：独立持久化键（嵌套在向导弹窗内，不能沿用父级 data-ext-item 的键）、
 // 初始宽 620、autoh 自适应高度（只读清单/编辑表单内容高度不定）、小屏全屏（data-ext-float-full 托管）。
+// Dockable to the right panel (⇱ menu): the dock face is rendered by rightFileDock item "param-dialog" (PARAM_KEY).
 const PARAM_FLOAT_PROPS: any = {
   "data-ext-float": "1",
-  "data-ext-float-key": "aiti-model-wizard:param-dialog",
+  "data-ext-float-key": PARAM_KEY,
+  "data-ext-float-dock": "right-panel",
   "data-ext-float-w": 620,
   "data-ext-float-autoh": "1",
   "data-ext-float-full": "1",
@@ -482,7 +566,7 @@ function ProbeOut({ r }: { r: any }) {
 function ParamDialog(props: { data: any; onClose: () => void; onSaved?: (resp?: any) => void; dialogEl?: HTMLElement | null }) {
   return (
     <div className="amw-overlay" onClick={(e) => { if (e.target === e.currentTarget) props.onClose(); }}>
-      <div {...PARAM_FLOAT_PROPS} onClick={(e) => e.stopPropagation()} className="amw-float-panel" style={{ width: "min(620px, 100%)", maxHeight: "84dvh", padding: 14 }}>
+      <div {...PARAM_FLOAT_PROPS} data-amw-param-dock="1" onClick={(e) => e.stopPropagation()} className="amw-float-panel" style={{ width: "min(620px, 100%)", maxHeight: "84dvh", padding: 14 }}>
         <ParamPanel {...props} />
       </div>
     </div>
@@ -547,10 +631,10 @@ function ParamPanel({ data, onClose, onSaved, dialogEl, embedded }: { data: any;
         ) : null}
       </>
     );
-    if (embedded) return <div style={{ padding: 14 }}>{inner}</div>;
+    if (embedded) return <div data-amw-param-dock="1" style={{ padding: 14 }}>{inner}</div>;
     return (
       <div className="amw-overlay" onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}>
-        <div className="amw-float-panel" style={{ width: "min(420px, 100%)", padding: 14 }}>{inner}</div>
+        <div data-amw-param-dock="1" className="amw-float-panel" style={{ width: "min(420px, 100%)", padding: 14 }}>{inner}</div>
       </div>
     );
   }
@@ -766,11 +850,11 @@ function ParamPanel({ data, onClose, onSaved, dialogEl, embedded }: { data: any;
     </>
   );
   if (embedded) {
-    return <div style={{ display: "flex", flexDirection: "column", flex: 1, minHeight: 0, padding: 14 }}>{panel}</div>;
+    return <div data-amw-param-dock="1" style={{ display: "flex", flexDirection: "column", flex: 1, minHeight: 0, padding: 14 }}>{panel}</div>;
   }
   return (
     <div className="amw-overlay" onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}>
-      <div {...PARAM_FLOAT_PROPS} onClick={(e) => e.stopPropagation()} className="amw-float-panel" style={{ width: "min(620px, 100%)", maxHeight: "84dvh", padding: 14 }}>
+      <div {...PARAM_FLOAT_PROPS} data-amw-param-dock="1" onClick={(e) => e.stopPropagation()} className="amw-float-panel" style={{ width: "min(620px, 100%)", maxHeight: "84dvh", padding: 14 }}>
         {panel}
       </div>
     </div>
@@ -1217,6 +1301,25 @@ export function App({ open, onClose, initialTab, initialProvider, embedded, vari
     }
     loadStatus(); // 校正已回写 models.json → 刷新卡片
   }, [loadStatus]);
+  // Params saved from ANY face (float / right dock / inline detail): refresh the missing-params banner
+  // and re-probe the saved model's real caps (the panel itself closes on save, see notifyParamSaved).
+  useEffect(() => {
+    const onSaved = (e: Event) => {
+      const d = (e as CustomEvent<any>).detail || {};
+      const savedId = d.id;
+      const left = Array.isArray(d.missingParams) ? d.missingParams.map((x: any) => x && x.id).filter(Boolean) : [];
+      setMissingInfo((prev: any) => {
+        if (!prev || !savedId) return prev;
+        if (left.includes(savedId)) return prev;
+        const models = (prev.models || []).filter((x: any) => x.id !== savedId);
+        return models.length ? { ...prev, models } : null;
+      });
+      loadStatus();
+      if (d.provider && d.id) void runProbeCaps(d.provider, [d.id]);
+    };
+    window.addEventListener(PARAM_SAVED_EVENT, onSaved);
+    return () => window.removeEventListener(PARAM_SAVED_EVENT, onSaved);
+  }, [loadStatus, runProbeCaps]);
   // 一级撤销：上次保存可回滚（保存成功后置位，撤销/新保存覆盖后失效）。
   // 另在进入「已配置」页时查一次 /undo-status：页面刷新后 in-session 状态丢了但服务端快照还在
   const [undoInfo, setUndoInfo] = useState<string | null>(null); // 提示文案（受影响 provider）
@@ -1322,18 +1425,11 @@ export function App({ open, onClose, initialTab, initialProvider, embedded, vari
     const det = browseDetail[p.id];
     pickProvider(det && det.models && det.models.length ? { ...p, models: det.models } : p);
   };
-  // 查看某模型完整参数（models.json + 内置目录合并）→ 弹只读窗口；autoEdit=true 直接进编辑态（AI 补参数回填用）
-  const [viewParam, setViewParam] = useState<any>(null); // { provider, id, params, baseUrl, api, readOnly, loading, error, autoEdit }
-  const viewModelParams = useCallback(async (provider: string, id: string, autoEdit?: boolean, embedded?: boolean) => {
-    setViewParam({ provider, id, params: null, loading: true, error: null, readOnly: false, autoEdit: !!autoEdit, embedded: !!embedded });
-    try {
-      const d = srvFix(await (await api("/modelParams?provider=" + encodeURIComponent(provider) + "&id=" + encodeURIComponent(id))).json());
-      const found = d && d.models && d.models.find((m: any) => m.id === id);
-      setViewParam({ provider, id, params: found || null, baseUrl: d && d.baseUrl, api: d && d.api, readOnly: !!(d && d.readOnly), crossFrom: d && d.crossFilled ? d.crossFilled[id] : undefined, loading: false, error: d && d.error, autoEdit: !!autoEdit, embedded: !!embedded });
-    } catch (e: any) {
-      setViewParam({ provider, id, params: null, loading: false, error: (e && e.message) || String(e), readOnly: false, autoEdit: !!autoEdit, embedded: !!embedded });
-    }
-  }, []);
+  // View the full params of a model (models.json + builtin catalog merged); autoEdit=true enters edit mode
+  // directly (AI param-fill backfill). The payload + face state live in the module store/viewModelParams above
+  // so the right-panel dock face renders the same snapshot.
+  const viewParam = useParamView();
+  const paramPresent = usePresent(PARAM_KEY);
 
   const loadRecommend = useCallback(async () => {
     try { const d = srvFix(await (await api("/recommend")).json()); setRec(d.cards || []); } catch {}
@@ -1660,7 +1756,9 @@ export function App({ open, onClose, initialTab, initialProvider, embedded, vari
           setMissingInfo({ provider: d.provider, models: miss });
           const first = miss[0];
           setTimeout(() => {
-            if (first) void viewModelParams(d.provider, first.id, true);
+            // Auto param-fill flow: the edit dialog + AI helper both dock to the right panel so the
+            // wizard stays usable (auto dock does not memorize a dock preference).
+            if (first) void viewModelParams(d.provider, first.id, true, false, true);
             invokeAiHelperForMissing(d.provider, miss, rootRef.current);
           }, 250);
         } else setMissingInfo(null);
@@ -1747,7 +1845,7 @@ export function App({ open, onClose, initialTab, initialProvider, embedded, vari
           setMissingInfo({ provider: newName, models: miss });
           const first = miss[0];
           setTimeout(() => {
-            if (first) void viewModelParams(newName, first.id, true);
+            if (first) void viewModelParams(newName, first.id, true, false, true);
             invokeAiHelperForMissing(newName, miss, rootRef.current);
           }, 250);
         } else setMissingInfo(null); // 无缺参 → 清残留 banner（与 doSave 对称）
@@ -3162,7 +3260,7 @@ export function App({ open, onClose, initialTab, initialProvider, embedded, vari
     } else if (node?.type === "model") {
       void viewModelParams(node.provider, node.id, false, true); // embedded=true：进详情面板而非浮窗
     } else {
-      setViewParam((prev: any) => (prev && prev.embedded ? null : prev)); // 只清内联态，不动浮窗
+      setParamView((prev: any) => (prev && prev.embedded ? null : prev)); // clear the inline state only; keep float/dock
     }
   };
 
@@ -3372,17 +3470,8 @@ export function App({ open, onClose, initialTab, initialProvider, embedded, vari
             dialogEl={rootRef.current}
             onClose={() => selectNode({ type: "provider", provider: selNode.provider })}
             onSaved={(resp: any) => {
-              // 参数保存成功 → 同步缺参 banner（与主渲染 ParamDialog 的 onSaved 同语义）
-              const savedId = selNode.id;
-              const left = resp && Array.isArray(resp.missingParams) ? resp.missingParams.map((x: any) => x && x.id).filter(Boolean) : [];
-              setMissingInfo((prev: any) => {
-                if (!prev || !savedId) return prev;
-                if (left.includes(savedId)) return prev;
-                const models = (prev.models || []).filter((x: any) => x.id !== savedId);
-                return models.length ? { ...prev, models } : null;
-              });
-              loadStatus();
-              if (savedId) void runProbeCaps(selNode.provider, [savedId]);
+              // Inline two-pane detail: refresh banner/status/health only (the panel stays mounted).
+              notifyParamSaved(selNode.provider, selNode.id, resp);
             }}
           />
         </div>
@@ -4369,25 +4458,12 @@ export function App({ open, onClose, initialTab, initialProvider, embedded, vari
       {toast ? (
         <div style={{ position: "fixed", top: 6, left: "50%", transform: "translateX(-50%)", zIndex: 2147483199, width: "max-content", maxWidth: "calc(100vw - 20px)", padding: "7px 14px", borderRadius: 10, fontSize: 13, fontWeight: 600, boxShadow: "0 8px 24px rgba(0,0,0,.25)", background: toast.ok ? "rgba(22,163,74,.97)" : "rgba(220,38,38,.97)", color: "#fff", display: "flex", alignItems: "center", gap: 6 }}>{toast.msg}</div>
       ) : null}
-      {viewParam && !viewParam.embedded ? (
+      {viewParam && !viewParam.embedded && paramPresent === "floating" ? (
         <ParamDialog
           data={viewParam}
           dialogEl={rootRef.current}
-          onClose={() => setViewParam(null)}
-          onSaved={(resp: any) => {
-            // 参数保存成功 → 按响应刷新缺参 banner：本模型已补齐则从列表移除，仍缺则保留（不会误清其它仍缺的模型）
-            const savedId = viewParam.id;
-            const left = resp && Array.isArray(resp.missingParams) ? resp.missingParams.map((x: any) => x && x.id).filter(Boolean) : [];
-            setMissingInfo((prev: any) => {
-              if (!prev || !savedId) return prev;
-              if (left.includes(savedId)) return prev;
-              const models = (prev.models || []).filter((x: any) => x.id !== savedId);
-              return models.length ? { ...prev, models } : null;
-            });
-            viewModelParams(viewParam.provider, viewParam.id);
-            loadStatus();
-            if (viewParam.id) void runProbeCaps(viewParam.provider, [viewParam.id]);
-          }}
+          onClose={() => { setParamView(null); closePanel(PARAM_KEY); }}
+          onSaved={(resp: any) => notifyParamSaved(viewParam.provider, viewParam.id, resp)}
         />
       ) : null}
     </div>
@@ -4446,6 +4522,15 @@ export function WizardButton() {
 }
 
 // pages dialog（dock v3：显隐收口状态机——mailbox/service/薄壳桥全部 openFloat，onClose 走 closePanel）
+
+/** Close the wizard together with its child params panel (float + right dock faces): a docked
+ *  params tab must not outlive the wizard that owns it. */
+function closeWizard(): void {
+  setParamView(null);
+  closePanel(PARAM_KEY);
+  closePanel(WIZARD_KEY);
+}
+
 export function WizardDialog() {
   const open = useGate(WIZARD_KEY, "float");
   const [initTab, setInitTab] = useState("status");
@@ -4463,7 +4548,7 @@ export function WizardDialog() {
     return () => { try { d1?.(); d2?.(); } catch {} delete window.__aitiModelWizardOpen; delete window.__aitiModelWizardOpenTab; };
   }, []);
   if (!open) return null;
-  return <App open={true} initialTab={initTab} initialProvider={initProvider} onClose={() => closePanel(WIZARD_KEY)} />;
+  return <App open={true} initialTab={initTab} initialProvider={initProvider} onClose={closeWizard} />;
 }
 
 /** 停靠 face（rightFileDock item "shell-v2" → 复合 id = WIZARD_KEY）：仅 docked:right-panel 渲染。
@@ -4474,7 +4559,26 @@ export function WizardDockFace() {
   return (
     <DockBody itemKey={WIZARD_KEY} zone="right-panel" title={ti("mw.a.614")} chrome="tab"
       zones={["right-panel"]} defaultZone="right-panel">
-      <App open={true} initialTab="status" initialProvider={null} embedded onClose={() => closePanel(WIZARD_KEY)} />
+      <App open={true} initialTab="status" initialProvider={null} embedded onClose={closeWizard} />
+    </DockBody>
+  );
+}
+
+/** Params dock face (rightFileDock item "param-dialog" → composite id = PARAM_KEY): renders only in
+ *  the docked:right-panel state. Shares the module params snapshot with the float face; saving
+ *  refreshes the banner/status/probes through PARAM_SAVED_EVENT. */
+export function ParamDockFace() {
+  const docked = useGate(PARAM_KEY, { dock: "right-panel" });
+  const data = useParamView();
+  if (!docked || !data) return null;
+  return (
+    <DockBody itemKey={PARAM_KEY} zone="right-panel" title={ti("it.param.title")} chrome="tab" zones={["right-panel"]}>
+      <ParamPanel
+        data={data}
+        embedded
+        onClose={() => { setParamView(null); closePanel(PARAM_KEY); }}
+        onSaved={(resp: any) => notifyParamSaved(data.provider, data.id, resp)}
+      />
     </DockBody>
   );
 }
@@ -4504,7 +4608,20 @@ export function initHeavySlots(ctx: any): void {
       localStorage.setItem("aiti-model-wizard:default-float-migrated", "1");
     }
   } catch { /* ignore */ }
-  ctx.registerItems?.("rightFileDock", [{ id: "shell-v2", render: WizardDockFace, meta: { title: "i18n:it.shell.title" } }]);
+  ctx.registerItems?.("rightFileDock", [
+    { id: "shell-v2", render: WizardDockFace, meta: { title: "i18n:it.shell.title" } },
+    // View/edit model-params panel: dockable to the right panel (float face inside the wizard tree
+    // declares data-ext-float-dock, so the ⇱ picker offers "right panel").
+    { id: "param-dialog", render: ParamDockFace, meta: { title: "i18n:it.param.title" } },
+  ]);
+  declareDockZones(PARAM_KEY, ["right-panel"]);
+  // Host-side close (right tab ✕ / position menu) lands in the state machine: clear the payload so
+  // both faces unmount (same semantics as the face ✕).
+  onPresentChange((d) => {
+    if (d.key === PARAM_KEY && d.state === "closed") setParamView(null);
+    // Closing the wizard from the host TabBar (dock mode) must also retire its child params tab.
+    if (d.key === WIZARD_KEY && d.state === "closed") { setParamView(null); closePanel(PARAM_KEY); }
+  });
   ctx.registerItems?.("pages", [{ id: "aiti-model-wizard-reminder", render: ReminderToast }]);
   ctx.registerItems?.("banners", [{ id: "aiti-model-wizard-banner", render: Banner }]);
   ctx.registerItems?.("sessionStats", [{ id: "aiti-model-wizard-multikey-status", render: MultiKeyStatusRows, meta: { label: "i18n:it.multikey-status.label.2" } }]); // same id as the thin-shell entry's slot entry: registerExtUiItems idempotently overwrites/upgrades (thin-shell direct version → full version); duplicate registrations converge naturally

@@ -54,6 +54,10 @@
  * 注意：声明 data-ext-float 的面板，left/top/width/height 归本扩展管（!important 写入，
  * 防 React 重渲染冲掉）；未安装/禁用本扩展时面板回退普通居中弹窗（自身 style 兜底）。
  * 已有自绘拖拽逻辑的弹窗（如 ai-helper 的避让定位）不要接入，两套手势会打架。
+ * Panels that keep their own drag logic (e.g. ai-helper's collision-avoiding placement) must not
+ * join the float contract, but they can still join the DOCK state machine (present/dockTo + a
+ * rightFileDock face) — e.g. ai-helper's header dock button docks it to the right panel without
+ * any gesture conflict.
  */
 export default {
   id: "aiti-float",
