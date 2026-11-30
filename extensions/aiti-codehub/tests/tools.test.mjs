@@ -81,6 +81,43 @@ test("account resolves to the instance and unknown accounts fail", async () => {
   assert.match(badData.error, /unknown account/);
 });
 
+test("workitem_activity tool merges timeline and filters by kind", async () => {
+  const plain = await tool("aiti_codehub_workitem_activity").execute("id", { provider: "fake", scopeKind: "repo", scopeId: "o/r", scopeLabel: "o/r", id: "1" });
+  const data = JSON.parse(plain.content[0].text);
+  assert.equal(data.ok, true);
+  assert.equal(data.capabilities.activities, false);
+  assert.equal(data.activities.length, 0);
+
+  const provider = registry.get("fake");
+  const originalGet = provider.workItems.get;
+  provider.workItems.get = async (_c, _h, scope, id) => ({ id, key: id, title: "t", type: "Issue", status: "open", state: "open", tags: [], scope });
+  provider.workItems.activities = async () => [
+    { id: "e1", kind: "event", action: "created", createdAt: 1000 },
+    { id: "e2", kind: "event", action: "labeled", createdAt: 3000, fields: [{ label: "label", newValue: "bug" }] },
+  ];
+  provider.workItems.timelineIncludesComments = false;
+  provider.workItems.comments = async () => [{ id: "c1", author: "alice", body: "hi", bodyFormat: "text", createdAt: 2000 }];
+  try {
+    const all = JSON.parse((await tool("aiti_codehub_workitem_activity").execute("id", { provider: "fake", scopeKind: "repo", scopeId: "o/r", id: "1" })).content[0].text);
+    assert.deepEqual(all.activities.map((a) => a.kind), ["event", "comment", "event"]);
+    assert.equal(all.total, 3);
+    assert.equal(all.capabilities.activities, true);
+
+    const onlyComments = JSON.parse((await tool("aiti_codehub_workitem_activity").execute("id", { provider: "fake", scopeKind: "repo", scopeId: "o/r", id: "1", kind: "comment" })).content[0].text);
+    assert.deepEqual(onlyComments.activities.map((a) => a.kind), ["comment"]);
+
+    const limited = JSON.parse((await tool("aiti_codehub_workitem_activity").execute("id", { provider: "fake", scopeKind: "repo", scopeId: "o/r", id: "1", limit: 1 })).content[0].text);
+    assert.equal(limited.returned, 1);
+    assert.equal(limited.truncated, true);
+    assert.equal(limited.activities[0].kind, "event");
+  } finally {
+    provider.workItems.get = originalGet;
+    delete provider.workItems.activities;
+    delete provider.workItems.timelineIncludesComments;
+    provider.workItems.comments = async () => [];
+  }
+});
+
 test("cleanup", () => {
   shutdown();
   rmSync(root, { recursive: true, force: true });

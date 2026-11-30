@@ -8,6 +8,8 @@
 import { createHttp, intHeader } from "../../server/http.ts";
 import {
   emptyPage,
+  type ForgeActivity,
+  type ForgeActivityField,
   type ForgeBranch,
   type ForgeComment,
   type ForgeMR,
@@ -346,6 +348,62 @@ export async function listComments(cfg: ProviderConfig, item: ForgeWorkItem, htt
       updatedAt: ts(c.gmtModified),
       top: c.top === true,
     };
+  });
+}
+
+/* ───────────────────────────── work-item activity ───────────────────────────── */
+
+function activityAction(eventType: unknown): string {
+  const raw = String(eventType || "");
+  if (raw === "workitem.created") return "created";
+  if (raw === "workitem.transitioned") return "transitioned";
+  if (raw === "workitem.association.changed") return "associated";
+  if (raw === "workitem.attachment.changed") return "attachment_changed";
+  if (raw === "workitem.updated") return "updated";
+  return "other";
+}
+
+function activityValues(value: unknown): string[] {
+  const rows = Array.isArray(value) ? value : value ? [value] : [];
+  return rows.map((v) => {
+    if (v && typeof v === "object") {
+      const o = v as Record<string, unknown>;
+      return String(o.displayValue ?? o.displayName ?? o.plainValue ?? o.identifier ?? "");
+    }
+    return String(v ?? "");
+  }).filter(Boolean);
+}
+
+export async function listActivities(cfg: ProviderConfig, item: ForgeWorkItem, http = httpFor(cfg)): Promise<ForgeActivity[]> {
+  const org = orgIdOf(cfg);
+  const raw = await http.json<unknown>(`/oapi/v1/projex/organizations/${encodeURIComponent(org)}/workitems/${encodeURIComponent(item.id)}/activities`);
+  return asArray<Record<string, unknown>>(raw).map((a, i) => {
+    const operator = (a.operator || {}) as Record<string, unknown>;
+    const property = (a.property || {}) as Record<string, unknown>;
+    const related = (a.relatedResource || {}) as Record<string, unknown>;
+    const label = String(property.displayName ?? property.propertyName ?? property.propertyId ?? "") || undefined;
+    const oldValue = activityValues(a.oldValue).join(", ");
+    const newValue = activityValues(a.newValue).join(", ");
+    const fields: ForgeActivityField[] = [];
+    if (oldValue || newValue) {
+      fields.push({ label: label || "field", ...(oldValue ? { oldValue } : {}), ...(newValue ? { newValue } : {}) });
+    }
+    if (related.resourceType || related.resourceId) {
+      fields.push({
+        label: `related(${String(related.resourceType || "resource")})`,
+        newValue: String(related.resourceId || ""),
+      });
+    }
+    const action = activityAction(a.eventType);
+    return {
+      id: `activity:${String(a.eventId ?? i)}`,
+      kind: "event",
+      action,
+      rawAction: String(a.eventType || ""),
+      ...(operator.name || operator.id ? { actor: String(operator.name ?? operator.id) } : {}),
+      ...(a.eventTime !== undefined ? { createdAt: ts(a.eventTime) } : {}),
+      ...(fields.length ? { fields } : {}),
+    } satisfies ForgeActivity;
   });
 }
 
