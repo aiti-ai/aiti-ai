@@ -7,7 +7,7 @@
 // checksum-verify against checksums.txt exactly as on GitHub.
 //
 // Usage:
-//   node scripts/publish-gitee-mirror.mjs --tag v0.16.0-aiti.1 [--assets-dir DIR] [--repo ghOwner/ghRepo] [--gitee owner/repo]
+//   node scripts/publish-gitee-mirror.mjs --tag v0.16.0-aiti.1 [--assets-dir DIR] [--repo ghOwner/ghRepo] [--gitee owner/repo] [--body-only]
 // Env: AITI_GITEE_TOKEN (required), GITHUB_TOKEN (optional, raises GH rate limits)
 // --assets-dir DIR reuses pre-downloaded release files instead of downloading
 // from GitHub (large archives: prefer aria2 -x16 beforehand).
@@ -31,6 +31,7 @@ if (!TOKEN) {
   process.exit(1);
 }
 const PART_SIZE = 95 * 1024 * 1024; // 95 MiB — under Gitee's 100 MB cap with headroom
+const BODY_ONLY = args.includes("--body-only");
 const WORK = resolve(opt("--work") || join("tmp", "gitee-mirror-work"));
 
 const API_BASE = (process.env.AITI_GITEE_API_BASE || "https://gitee.com/api/v5").replace(/\/$/, ""); // overridable for sandbox tests
@@ -84,10 +85,20 @@ console.log(`[gitee] release id=${rel.id} tag=${rel.tag_name}`);
 const pr = await api(`/releases/${rel.id}`, {
   method: "PATCH",
   headers: { "Content-Type": "application/x-www-form-urlencoded" },
-  body: new URLSearchParams({ access_token: TOKEN, body: mirrorBody }),
+  body: new URLSearchParams({ access_token: TOKEN, body: mirrorBody, tag_name: TAG, name: `aiti-web ${TAG}` }),
 });
 if (pr.ok) console.log(`[gitee] body synced (${mirrorBody.length} chars${ghBody ? ", from GitHub notes" : ", mirror note only"})`);
-else console.error(`[gitee] ⚠ body PATCH failed: HTTP ${pr.status} — release keeps its previous body`);
+else {
+  let detail = "";
+  try { detail = (await pr.text()).slice(0, 400); } catch { /* no body */ }
+  console.error(`[gitee] ⚠ body PATCH failed: HTTP ${pr.status}${detail ? ` — ${detail}` : ""} — release keeps its previous body`);
+}
+
+if (BODY_ONLY) {
+  if (!pr.ok) process.exit(1);
+  console.log("[gitee] body-only run — assets untouched");
+  process.exit(0);
+}
 
 // ---- gather assets ----
 let files = [];
