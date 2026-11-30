@@ -28,12 +28,11 @@ test("agent SSE reuses one TextEncoder per stream", () => {
   assert.match(agentEventStreamSource, /controller\.enqueue\(encoder\.encode\(/);
 });
 
-test("composite external ids (zcode:sess_x etc.) get a cold-recovery fallback over the registry gap instead of 404", () => {
-  // events: the SSE opens immediately, sessionPromise cold-recovers asynchronously;
-  // failures surface the real reason via startup_error
-  assert.match(agentEventsSource, /sessionPromise = resolveExternalCompositeSession\(id\)\.then/);
-  assert.match(agentEventsSource, /Session backend unavailable/);
-  assert.doesNotMatch(agentEventsSource, /await resolveExternalCompositeSession/);
+test("composite external ids (zcode:sess_x etc.) stay pending on open instead of spawning a backend", () => {
+  // E3: SSE opens immediately and attaches when the user explicitly starts the
+  // session (handle-store broadcast); opening alone never cold-recovers a process.
+  assert.doesNotMatch(agentEventsSource, /resolveExternalCompositeSession/);
+  assert.match(agentEventsSource, /createPendingAgentSessionHandle\(\s*\(onReady\) => waitForLiveSessionById\(id, onReady\),?\s*\)/);
   // POST: try cold recovery before the 404; only 404 with the real reason +
   // prompt_rejected semantics when that still fails
   assert.match(agentPostSource, /const ext = await resolveExternalCompositeSession\(id\)/);

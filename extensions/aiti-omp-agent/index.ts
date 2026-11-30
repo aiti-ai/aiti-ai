@@ -279,6 +279,7 @@ export default {
         label: spec.label,
         order: spec.order,
         agentKey: spec.agentKey,
+        reapable: true, // CLI process spawned by pi-web (idle reap, E6)
         // Model Gateway: rpc — verified end to end (the fork reads models.json from
         // PI_CODING_AGENT_DIR, which we redirect to a generated gateway catalog).
         maxCapabilities: { ...capabilitiesFor(spec), gateway: "rpc" as const },

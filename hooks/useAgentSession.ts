@@ -1019,6 +1019,9 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
   const [eventStreamReattachCount, setEventStreamReattachCount] = useState(0);
   // The lease request in flight: the renewal tick and the release check share it.
   const leaseRequestRef = useRef<{ sid: string; promise: Promise<SessionLeaseOutcome> } | null>(null);
+  // E8: backend liveness from the 30s lease reply. null = unknown (no reply yet).
+  // Drives the cold-session start veil; no extra request is introduced here.
+  const [sessionAlive, setSessionAlive] = useState<boolean | null>(null);
   const reattachEventStreamRef = useRef<(sid: string, reason: "visible" | "activity") => void>(() => {});
   // What the debug panel reads (readDebugSnapshot below): written beside the
   // timers and requests they describe, read by nothing that decides anything.
@@ -2136,6 +2139,9 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         const response = await fetch(sessionLeaseUrl(sid), { method: "POST", cache: "no-store", signal: controller.signal });
         httpStatus = response.status;
         result = response.ok ? await response.json() as SessionLeaseReply : null;
+        if (result && typeof result.alive === "boolean" && leaseRequestRef.current === request) {
+          setSessionAlive(result.alive);
+        }
         return result;
       } catch (error) {
         // Timed out (queued behind open streams) or no network. A body that is no
@@ -2180,6 +2186,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
   useEffect(() => {
     const sid = session?.id;
     if (!sid) return;
+    setSessionAlive(null); // new session: liveness unknown until its first lease reply
     let disposed = false;
     const renew = async () => {
       const reply = await requestLease(sid);
@@ -6159,6 +6166,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     promptAnchorActive,
     showScrollToBottom,
     // Refs
+    sessionAlive,
     sessionIdRef, messagesEndRef, scrollContainerRef, runStartedAtRef, userScrolledAwayRef,
     lastUserMsgRef, pendingScrollToUserRef, initialScrollDoneRef,
     // Actions

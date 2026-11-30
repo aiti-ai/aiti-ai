@@ -5082,6 +5082,20 @@ async function startReservedRpcSession(
   options: RpcSessionStartOptions,
   releaseLock: () => void,
 ): Promise<{ session: AgentSessionWrapper; realSessionId: string }> {
+  // E18: a placeholder file is an external-session anchor (header + session_info
+  // only). Opening it with the local pi runtime would create a second writer and
+  // pollute the external session with pi messages. auto-name / fork / start must
+  // all be refused here at the API boundary. Kept inside the reserved flight so
+  // concurrent callers still share the same promise.
+  if (sessionFile) {
+    const header = await readSessionHeaderAsync(sessionFile).catch(() => null) as { agent?: string; extId?: string } | null;
+    if (header?.extId || (header?.agent && header.agent !== "pi")) {
+      const error = new Error("This is an external session anchor; open it through its agent backend") as Error & { status?: number; code?: string };
+      error.status = 400;
+      error.code = "placeholder_session";
+      throw error;
+    }
+  }
   const { toolNames, initialModel, allowInitialModelFallback, thinkingLevel } = options;
   // Brand-new creation (empty sessionFile = the SessionManager.create branch)
   // vs opening/resuming an existing session.
