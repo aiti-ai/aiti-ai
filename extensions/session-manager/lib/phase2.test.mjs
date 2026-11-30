@@ -4,7 +4,7 @@
  */
 import assert from "node:assert/strict";
 import test from "node:test";
-import { mkdtempSync, mkdirSync, writeFileSync, appendFileSync, rmSync, existsSync, readFileSync, statSync, unlinkSync, utimesSync } from "fs";
+import { mkdtempSync, mkdirSync, writeFileSync, appendFileSync, rmSync, existsSync, readFileSync, statSync, unlinkSync, utimesSync, renameSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
 
@@ -133,6 +133,56 @@ test("session-index: incremental sync + FTS5 search (live)", async () => {
     assert.equal(r3.indexed, 1);
     assert.equal(index.search("abc", 10).length, 1);
 
+    index.close();
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("session-index: watermark self-heal — path migration cycle drops the row, stale watermark must not skip reindex", async () => {
+  // 2026-11-30 incident replay (1617 sessions deadlocked, archive refused with
+  // "unindexed"): file migrates old-path -> new-path -> back; each hop re-syncs,
+  // sessions.path ends pointing at the vanished path while the watermark on the
+  // live path still matches mtime/size -> GC drops the row -> the unchanged fast
+  // path skips the file forever. The guard re-parses when the row is missing.
+  const dir = mkdtempSync(join(tmpdir(), "sm-heal-"));
+  try {
+    const index = openSessionIndex(join(dir, "index.sqlite"));
+    const oldDir = join(dir, "old"); const newDir = join(dir, "new");
+    mkdirSync(oldDir); mkdirSync(newDir);
+    const fOld = join(oldDir, "a.jsonl"); const fNew = join(newDir, "a.jsonl");
+    const raw = makeSessionRaw("s1", "/work", "2026-01-01T00:00:00.000Z", [
+      userMsg("m1", "2026-01-01T00:00:01.000Z", "迁移自愈验证 hello"),
+      asstMsg("m2", "2026-01-01T00:00:02.000Z", "done"),
+    ]);
+    writeFileSync(fOld, raw);
+    // round 1: indexed at the old path (mtime pinned old — never hits the quiet window)
+    utimesSync(fOld, new Date(Date.now() - 61_000), new Date(Date.now() - 61_000));
+    await index.sync([{ path: fOld, id: "s1", cwd: "/work" }]);
+    assert.ok(index.getSession("s1"));
+    // round 2 (migration window): file lives at the new path now — sessions.path flips
+    // to it, the old-path watermark stays behind (stale but harmless so far)
+    renameSync(fOld, fNew);
+    await index.sync([{ path: fNew, id: "s1", cwd: "/work" }]);
+    assert.ok(index.getSession("s1"));
+    // round 3 (migrated back): file at the old path again, content unchanged ->
+    // old watermark matches -> unchanged skip; GC sees sessions.path (new) gone ->
+    // drops the row (and, with the fix, its watermark too). Pre-fix this is the
+    // deadlock: row gone, old-path watermark intact and matching forever.
+    renameSync(fNew, fOld);
+    await index.sync([{ path: fOld, id: "s1", cwd: "/work" }]);
+    assert.equal(index.getSession("s1"), undefined, "GC dropped the row (deadlock state)");
+    // round 4: same input again — the self-heal guard must NOT take the unchanged
+    // fast path (watermark matches but the row is gone) and must rebuild it.
+    const r4 = await index.sync([{ path: fOld, id: "s1", cwd: "/work" }]);
+    assert.equal(r4.indexed, 1, "row missing -> re-parsed despite matching watermark");
+    const row = index.getSession("s1");
+    assert.ok(row, "row rebuilt");
+    assert.equal(row.path, fOld);
+    assert.ok(index.search("迁移自愈", 10).some((h) => h.sessionId === "s1"), "FTS rebuilt");
+    // round 5: steady state — back to a no-op
+    const r5 = await index.sync([{ path: fOld, id: "s1", cwd: "/work" }]);
+    assert.equal(r5.indexed, 0);
     index.close();
   } finally {
     rmSync(dir, { recursive: true, force: true });
