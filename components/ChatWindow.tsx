@@ -1829,11 +1829,14 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
       setColdFailure(null);
     }
   }, [sessionAlive, coldStarting]);
-  const showColdVeil = Boolean(
-    session?.id && !isNew && sessionAlive === false && !agentRunning && !sessionBusy
-    && !coldDirect && coldDismissedId !== session.id,
+  const isColdSession = Boolean(
+    session?.id && !isNew && sessionAlive === false && !agentRunning && !sessionBusy,
   );
-  useEffect(() => { onColdSessionChange?.(showColdVeil); }, [showColdVeil, onColdSessionChange]);
+  const showColdVeil = isColdSession && !coldDirect && coldDismissedId !== session?.id;
+  // Report dormancy, not veil visibility: the top-bar placeholders must stay
+  // even when the user opted out of the veil or dismissed it for this session.
+  useEffect(() => { onColdSessionChange?.(isColdSession); }, [isColdSession, onColdSessionChange]);
+  useEffect(() => () => onColdSessionChange?.(false), [onColdSessionChange]);
   const startColdSession = useCallback(async (seed?: string): Promise<boolean> => {
     const sid = session?.id;
     if (!sid || coldStarting) return false;
