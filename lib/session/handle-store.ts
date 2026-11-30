@@ -16,6 +16,58 @@ import { getWrapperStarter } from "../agent-starter/index.ts";
 import { canonicalCompositeId } from "./hosting-core.ts";
 import { listProviders } from "./providers.ts";
 
+/**
+ * Backend run intent — a real agent_start/turn_start frame observed by a
+ * HandleSessionAdapter and not yet closed by agent_settled. Backend isRunning()
+ * flags are cleared at different points (some on agent_end, some on an error
+ * frame) and can go idle while the run is still unwinding or retrying. The
+ * intent is shared per handle on globalThis: adapters are per-request objects,
+ * so a WeakMap owned by a module would be recreated by Next HMR while live
+ * handles survive.
+ */
+interface HandleRunIntent { timer: ReturnType<typeof setTimeout> | null }
+const runIntentGlobal = globalThis as { __aitiHandleRunIntents?: WeakMap<SessionHandle, HandleRunIntent> };
+const runIntents = (runIntentGlobal.__aitiHandleRunIntents ??= new WeakMap<SessionHandle, HandleRunIntent>());
+
+const DEFAULT_HANDLE_RUN_INTENT_MAX_MS = 30 * 60 * 1000;
+function handleRunIntentMaxMs(): number {
+  const raw = process.env.PI_WEB_RUN_INTENT_MAX_MS;
+  if (raw === undefined || raw.trim() === "") return DEFAULT_HANDLE_RUN_INTENT_MAX_MS;
+  const parsed = Number(raw);
+  return Number.isFinite(parsed) && parsed >= 0 && parsed <= 2_147_483_647 ? parsed : DEFAULT_HANDLE_RUN_INTENT_MAX_MS;
+}
+
+/** Open a run-intent window for this handle. Idempotent; broadcasts the merged running set. */
+export function setHandleRunIntent(handle: SessionHandle, active: boolean): void {
+  if (active) {
+    if (runIntents.has(handle)) return;
+    const entry: HandleRunIntent = { timer: null };
+    runIntents.set(handle, entry);
+    const maxMs = handleRunIntentMaxMs();
+    if (maxMs > 0) {
+      entry.timer = setTimeout(() => {
+        entry.timer = null;
+        if (runIntents.get(handle) !== entry) return;
+        console.warn(`[pi-web] handle ${handle.id}: run intent still open after ${maxMs}ms without agent_settled; clearing`);
+        runIntents.delete(handle);
+        notifyHandleRunningChange();
+      }, maxMs);
+      entry.timer.unref?.();
+    }
+  } else {
+    const entry = runIntents.get(handle);
+    if (!entry) return;
+    if (entry.timer) clearTimeout(entry.timer);
+    runIntents.delete(handle);
+  }
+  notifyHandleRunningChange();
+}
+
+/** Whether an observed backend run has not reached its agent_settled boundary yet. */
+export function isHandleRunIntentActive(handle: SessionHandle): boolean {
+  return runIntents.has(handle);
+}
+
 // ============================================================================
 // firstMessage lazy cache (2026-09-14)
 //
@@ -327,7 +379,7 @@ export function listHandleIds(): string[] {
 export function getRunningHandleIds(): string[] {
   const ids = new Set<string>();
   for (const [key, h] of store()) {
-    if (!h.alive() || !h.isRunning()) continue;
+    if (!h.alive() || (!h.isRunning() && !isHandleRunIntentActive(h))) continue;
     if (!key.startsWith("/")) ids.add(key);
     if (h.id && !h.id.startsWith("/")) ids.add(h.id);
   }
@@ -535,8 +587,11 @@ async function reapIdleHandle(handle: SessionHandle): Promise<void> {
   }
   // Mid-turn guard, same as the in-process GC's isRunning re-arm: a turn that
   // streamed nothing for the whole timeout (a long silent tool call) must not
-  // be cut off; re-arm and let the next fire (or its events) decide.
-  if (typeof handle.isRunning === "function" && handle.isRunning()) {
+  // be cut off; re-arm and let the next fire (or its events) decide. A run
+  // intent (an observed agent_start/turn_start without agent_settled yet)
+  // counts too: backends clear isRunning() at different points, some before
+  // the run finishes unwinding.
+  if (isHandleRunIntentActive(handle) || (typeof handle.isRunning === "function" && handle.isRunning())) {
     armHandleIdle(handle);
     return;
   }
