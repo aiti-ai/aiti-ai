@@ -44,11 +44,28 @@ const MARKER = ".bundled-reconcile.json";
 const FAIL_COOLDOWN_MS = 30 * 60_000;
 const N = (s) => (s || "").trim();
 
+// Same precedence as the host reader (lib/ext/bundled-reconcile.ts): an explicit
+// PI_WEB_EXTENSIONS_ROOT, then a host-dir override (docker ENV, sandboxed instance),
+// then the home default with the dev/prod split. Leaving PI_WEB_EXTENSIONS_DIR out
+// here made an instance whose extensions live elsewhere install and mark into the
+// home root: with a shared HOME another instance reads that marker as its own.
 function webRootFor(pkgDir) {
-  if (process.env.PI_WEB_DEV_DIST === "1") return path.join(require("os").homedir(), ".pi", "web-dev");
   const custom = N(process.env.PI_WEB_EXTENSIONS_ROOT);
   if (custom) return path.dirname(path.resolve(custom));
-  return path.join(require("os").homedir(), ".pi", "web");
+  const hostDir = N(process.env.PI_WEB_EXTENSIONS_DIR);
+  if (hostDir) return path.dirname(path.resolve(hostDir));
+  return process.env.PI_WEB_DEV_DIST === "1"
+    ? path.join(require("os").homedir(), ".pi", "web-dev")
+    : path.join(require("os").homedir(), ".pi", "web");
+}
+
+// The two roots a developer's own instances own. Tests build fake packages in
+// tmpdir but inherit the ambient HOME, so a missing env override used to write a
+// manifest and a failed marker into the real ~/.pi/web — the running instance then
+// reported a broken bundled-dependency install that never happened there.
+function isAmbientHomeRoot(root) {
+  const home = require("os").homedir();
+  return root === path.join(home, ".pi", "web") || root === path.join(home, ".pi", "web-dev");
 }
 
 function listExtensionDirs(pkgDir) {
@@ -313,7 +330,16 @@ async function reconcileBundledExtensions(pkgDir) {
   }
   for (const name of Object.keys(reuse)) delete depsUnion[name];
 
-  const sharedRoot = path.join(webRootFor(pkgDir), "node_modules");
+  const webRootDir = webRootFor(pkgDir);
+  // node:test marks its file processes with NODE_TEST_CONTEXT. Refuse to touch the
+  // ambient home root from there: the fixture packages live in tmpdir, so writing
+  // into ~/.pi/web can only be a missing env override — and it would scar the
+  // developer's live instance. The test fails loudly with the `test-guard` skip.
+  if (process.env.NODE_TEST_CONTEXT && isAmbientHomeRoot(webRootDir)) {
+    process.stderr.write(`[pi-web] bundled reconcile refused the ambient web root during a test run: ${webRootDir}\n`);
+    return { ran: false, installed: false, skipped: "test-guard", count: withDeps, reuse: Object.keys(reuse).length };
+  }
+  const sharedRoot = path.join(webRootDir, "node_modules");
 
   // Walk-up resolution guarantee (runs on the fingerprint-match path too): bundled
   // extensions live at <pkgDir>/extensions/<id>/ and their resolution chain is
@@ -405,6 +431,7 @@ if (require.main === module) {
       else if (res.skipped === "reuse-only") console.log(`[pi-web] bundled 扩展依赖全部复用主包（${res.count} 个扩展，reuse ${res.reuse} 项）`);
       else if (res.skipped === "fingerprint-match") console.log(`[pi-web] bundled 扩展依赖指纹未变，跳过 reconcile（reuse ${res.reuse} 项）`);
       else if (res.skipped === "failed-cooldown") console.log("[pi-web] bundled 扩展依赖上次安装失败，冷却期内跳过重试（可清 marker 或由宿主重试入口立即重试）");
+      else if (res.skipped === "test-guard") console.log("[pi-web] 测试进程拒绝写入用户真实 web root（缺少 PI_WEB_EXTENSIONS_ROOT/PI_WEB_EXTENSIONS_DIR 隔离），跳过 reconcile");
       else if (res.skipped === "failed") process.exitCode = 1;
     })
     .catch((error) => {
