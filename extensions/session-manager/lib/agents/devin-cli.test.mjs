@@ -50,6 +50,9 @@ function buildDb() {
     db.prepare("INSERT INTO message_nodes VALUES (?,?,?,?,?,?)").run(
       rid, sid, nid, parent, JSON.stringify({ role, content }), created);
   }
+  // Reasoning on the assistant node itself (older local builds carry it inline).
+  db.prepare("UPDATE message_nodes SET chat_message = ? WHERE row_id = 3").run(
+    JSON.stringify({ role: "assistant", content: "当前在 /home/pi/proj", reasoning: "先跑 pwd 看目录" }));
   // hidden session
   db.prepare("INSERT INTO sessions VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)").run(
     "sess_hidden", "/tmp", "windsurf", "swe-2-flash-medium", "accept-edits",
@@ -104,6 +107,8 @@ test("parse：活跃链遍历（废弃分支/空文本不入），role 映射与
   assert.equal(msgs[0].text, "运行 pwd");
   assert.equal(msgs[2].text.includes("AGENTS.md"), true, "tool result text within the 2000-char cap");
   const asst = msgs[1];
+  assert.equal(asst.thinking, "先跑 pwd 看目录", "thinking 节点挂到其后第一条 assistant，不单独成行");
+  assert.equal(msgs[0].thinking, undefined, "user 行无思考");
   assert.equal(asst.model, "swe-2-flash-medium");
   assert.equal(asst.provider, "devin");
   assert.equal(parsed.meta.cwd, "/home/pi/proj");
@@ -136,4 +141,43 @@ test("只读：不挂 archive primitives（共享库按 artifact 删 = 删整库
   assert.equal(adapter.capabilities, undefined, "capabilities 缺省 = 纯只读");
   assert.equal(adapter.removeSession, undefined);
   assert.equal(adapter.snapshot, undefined);
+});
+
+test("parse：thinking 角色节点挂到链上其后第一条 assistant，不单独成行", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "devin-thinking-"));
+  const prev = process.env.AITI_DEVIN_CLI_HOME;
+  process.env.AITI_DEVIN_CLI_HOME = dir;
+  const dbPath = join(dir, "sessions.db");
+  const db = new DatabaseSync(dbPath);
+  db.exec(`
+    CREATE TABLE sessions (id text primary key, working_directory text, backend_type text, model text, agent_mode text,
+      created_at integer, last_activity_at integer, title text, main_chain_id integer, shell_last_seen_index integer,
+      cogs_json text, workspace_dirs text, hidden integer, metadata text);
+    CREATE TABLE message_nodes (row_id integer primary key, session_id text, node_id integer,
+      parent_node_id integer, chat_message text, created_at integer);
+  `);
+  db.prepare("INSERT INTO sessions VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)").run(
+    "sess_th", "/home/pi/proj", "windsurf", "swe-2-flash-medium", "accept-edits",
+    1795872000, 1795872600, "Think", 2, 0, "[]", "[]", 0, "{}");
+  const nodes = [
+    [1, 0, null, "user", "查一下 hook"],
+    [2, 1, 0, "thinking", "先看 hook 文档"],
+    [3, 2, 1, "assistant", "有，大致这样"],
+  ];
+  for (const [rid, nid, parent, role, content] of nodes) {
+    db.prepare("INSERT INTO message_nodes VALUES (?,?,?,?,?,?)").run(
+      rid, "sess_th", nid, parent, JSON.stringify({ role, content }), 1795872000 + rid);
+  }
+  db.close();
+  try {
+    const { createDevinCliAdapter } = await import("./devin-cli.ts");
+    const parsed = await createDevinCliAdapter().parse({ sid: "sess_th", path: dbPath });
+    assert.ok(parsed);
+    assert.deepEqual(parsed.messages.map((m) => m.role), ["user", "assistant"], "thinking 不单独成行");
+    assert.equal(parsed.messages[1].text, "有，大致这样", "thinking 不混进正文");
+    assert.equal(parsed.messages[1].thinking, "先看 hook 文档");
+  } finally {
+    if (prev === undefined) delete process.env.AITI_DEVIN_CLI_HOME; else process.env.AITI_DEVIN_CLI_HOME = prev;
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
