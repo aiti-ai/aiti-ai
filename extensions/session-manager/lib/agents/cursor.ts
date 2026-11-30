@@ -151,7 +151,14 @@ export function createCursorAdapter(): AgentAdapter {
           ? comp.fullConversationHeadersOnly as Array<{ bubbleId: string }>
           : [];
 
-        interface Bubble { text?: string; type?: number; toolFormerData?: { name?: string }; timingInfo?: number }
+        interface Bubble {
+          text?: string;
+          type?: number;
+          toolFormerData?: { name?: string };
+          timingInfo?: number;
+          /** Reasoning bubble payload (observed as `{text}`); may also be a bare string. */
+          thinking?: { text?: string } | string;
+        }
         const bubbles = new Map<string, Bubble>();
         const rows = db.prepare(
           "SELECT key, value FROM cursorDiskKV WHERE key LIKE ?",
@@ -170,10 +177,14 @@ export function createCursorAdapter(): AgentAdapter {
 
         let seq = 0, firstMessage = "", lastMessage = "";
         const messages: IndexedMessage[] = [];
+        // Reasoning precedes the answer in cursor's stream; it rides on that answer's row.
+        let pendingThinking = "";
         for (const { bid, b } of ordered as Array<{ bid: string; b: Bubble }>) {
           // even type ≈ user, odd ≈ assistant in cursor's convention (defensive:
           // fall back to presence of text prefix)
           const role = (b!.type ?? 1) % 2 === 0 ? "user" : "assistant";
+          const thought = typeof b!.thinking === "string" ? b!.thinking : b!.thinking?.text ?? "";
+          if (thought.trim()) pendingThinking += (pendingThinking ? "\n\n" : "") + thought.trim();
           let text = typeof b!.text === "string" ? b!.text : "";
           if (b!.toolFormerData?.name) {
             const args = typeof b!.toolFormerData.args === "string"
@@ -184,7 +195,14 @@ export function createCursorAdapter(): AgentAdapter {
           seq++;
           if (!firstMessage && role === "user") firstMessage = text.slice(0, 500);
           lastMessage = text;
-          messages.push({ entryId: `${seq}`, role, ts: null, text });
+          messages.push({
+            entryId: `${seq}`,
+            role,
+            ts: null,
+            ...(role === "assistant" && pendingThinking ? { thinking: pendingThinking } : {}),
+            text,
+          });
+          if (role === "assistant") pendingThinking = "";
         }
 
         if (!messages.length) return null;
