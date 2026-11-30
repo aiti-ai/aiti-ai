@@ -31,7 +31,7 @@ import { parseExternalEntryId } from "../external-session-paging.ts";
 import { entryToUiMessage, cacheSessionPath, invalidateSessionListCache, openSessionManager, resolveSessionPath } from "../session-reader.ts";
 import { forkSessionBranch, readForkSourceTitle } from "../session-fork.ts";
 import { notifySessionCreated } from "../session-created-notify.ts";
-import { listAllHandles, removeHandle } from "./handle-store.ts";
+import { isHandleRunIntentActive, listAllHandles, removeHandle, setHandleRunIntent } from "./handle-store.ts";
 import { releaseReboundWrapper } from "../agent-starter/index.ts";
 import { inheritForkHosting } from "./fork-hosting.ts";
 
@@ -179,12 +179,23 @@ export class HandleSessionAdapter implements WrappedSessionLike {
     // Track streaming state for the SSE surface
     if (type === "agent_start" || type === "turn_start") {
       this._isStreaming = true;
+      setHandleRunIntent(this.handle, true);
       // ??= semantics: replayed/duplicate agent_start does not reset to zero;
       // settled already cleared it, so the next turn naturally starts a new point
       if (!runStartedAtByHandle.has(this.handle)) runStartedAtByHandle.set(this.handle, Date.now());
     }
-    if (type === "agent_settled") runStartedAtByHandle.delete(this.handle);
+    if (type === "agent_settled") {
+      runStartedAtByHandle.delete(this.handle);
+      setHandleRunIntent(this.handle, false);
+    }
     if (type === "agent_settled" || type === "agent_end") this._isStreaming = false;
+    if (type === "agent_end" && (event as { willRetry?: unknown }).willRetry !== true) {
+      // agent_end closes a turn, not necessarily the run: pi emits willRetry:true
+      // when it is about to retry an error. Other backends' plain agent_end is a
+      // genuine terminal boundary — keeping the intent past it would be a fake
+      // running indicator, so only an explicit continuation holds the window.
+      setHandleRunIntent(this.handle, false);
+    }
     if (type === "session_backend_dead") {
       // D4: remember why the backend died so get_state can tell the page (and
       // the user) what happened instead of a bare "not running".
@@ -508,7 +519,7 @@ export class HandleSessionAdapter implements WrappedSessionLike {
           // /api/agent/running): the handle's own busy flag, plus the adapter
           // having observed agent_start from the event stream (tolerates the
           // handle flag lagging behind).
-          isRunning: this.isRunning() || this._isStreaming,
+          isRunning: this.isRunning() || this._isStreaming || isHandleRunIntentActive(this.handle),
           isPromptRunning: this._isStreaming,
           // Timer start of the current turn (lets the frontend resume after a
           // page reload; undefined when idle or no agent_start was seen)
