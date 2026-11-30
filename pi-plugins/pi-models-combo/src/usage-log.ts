@@ -9,9 +9,14 @@
  *
  * Line shape:
  *   { ts, provider, model, key, status, attempts,
- *     input?, output?, cacheRead?, cacheWrite?, reasoning? }
+ *     input?, output?, cacheRead?, cacheWrite?, reasoning?,
+ *     coolSlot?, coolUntil?, coolReason?, coolUpstreamSec?, coolCapped?,
+ *     penalty?, penaltyClear? }
  * Token fields are omitted when they cannot be parsed from the response
- * (e.g. openai streaming without stream_options.include_usage).
+ * (e.g. openai streaming without stream_options.include_usage). The optional
+ * decision fields are the cross-process shared-state channel (see
+ * shared-state.ts); they are only written on the request row that produced
+ * the decision (cooldown / timeout penalty / penalty clear).
  *
  * Consumers (aiti-ai-usage aiti-ai extension) tail this file incrementally — the
  * log is the ONLY source of per-key attribution: session JSONL records
@@ -41,6 +46,20 @@ export interface KeyUsageRecord {
   combo?: string;
   /** 粘性指针切换事件（成员/槽位身份变化；独立行、无用量，不参与 token 统计） */
   switch?: { from: string; to: string; reason: string };
+  /** Shared decision: cooldown slot key (identical to ProxyServer.#coolKey). */
+  coolSlot?: string;
+  /** Shared decision: cooldown deadline (epoch ms, already capped). */
+  coolUntil?: number;
+  /** Shared decision: cooldown kind (429 rate limit vs upstream error). */
+  coolReason?: "ratelimit" | "error";
+  /** Shared decision: upstream retry-after seconds before the internal cap. */
+  coolUpstreamSec?: number;
+  /** Shared decision: upstream retry-after was truncated by the internal cap. */
+  coolCapped?: boolean;
+  /** Shared decision: member key put on the timeout weight penalty (0.5x). */
+  penalty?: string;
+  /** Shared decision: member key whose timeout penalty was cleared by a real success. */
+  penaltyClear?: string;
 }
 
 /** Truncate a dummy token to a safe correlation key (never the full secret). */
@@ -109,18 +128,21 @@ export function usageLogEnabled(): boolean {
   return process.env.PMC_USAGE_LOG !== "0";
 }
 
-export function defaultUsageFilePath(): string {
-  if (process.env.PMC_USAGE_FILE) return process.env.PMC_USAGE_FILE;
-  // <agentDir>/model-usage/key-requests.jsonl — agentDir resolution without
-  // importing the pi SDK here (proxy.ts stays dependency-free).
+export function defaultAgentDir(): string {
   // PI_CODING_AGENT_DIR 优先（pi SDK 同款 env，Docker/Windows 数据根独立于 ~/.pi）；
   // 未设 = 旧 PI_DIR / HOME 链原行为。
-  const agentDir = process.env.PI_CODING_AGENT_DIR
+  return process.env.PI_CODING_AGENT_DIR
     ? process.env.PI_CODING_AGENT_DIR
     : process.env.PI_DIR
       ? path.join(process.env.PI_DIR, "agent")
       : path.join(process.env.HOME || process.env.USERPROFILE || ".", ".pi", "agent");
-  return path.join(agentDir, "model-usage", "key-requests.jsonl");
+}
+
+export function defaultUsageFilePath(): string {
+  if (process.env.PMC_USAGE_FILE) return process.env.PMC_USAGE_FILE;
+  // <agentDir>/model-usage/key-requests.jsonl — agentDir resolution without
+  // importing the pi SDK here (proxy.ts stays dependency-free).
+  return path.join(defaultAgentDir(), "model-usage", "key-requests.jsonl");
 }
 
 let usageFilePath: string | null = null;
@@ -148,6 +170,37 @@ export function setUsageLogFile(file: string, opts?: RotationOpts): void {
  *  (hosts that construct ProxyServer directly without the entry hook). */
 export function appendUsageRecord(rec: KeyUsageRecord): void {
   appendRawRecord(rec as unknown as Record<string, unknown>);
+}
+
+/** Directory holding the usage log (same semantics as the writer). */
+export function usageLogDir(): string {
+  return path.dirname(usageFilePath || defaultUsageFilePath());
+}
+
+/** File that receives the record with `ts` (monthly rotation aware). */
+export function usageLogFileFor(ts: number): string {
+  if (process.env.PMC_USAGE_FILE) return process.env.PMC_USAGE_FILE;
+  const base = usageFilePath || defaultUsageFilePath();
+  return rotation?.monthly
+    ? path.join(path.dirname(base), `key-requests-${monthOf(ts)}.jsonl`)
+    : base;
+}
+
+/** Current reader target: fixed file, or this month's rotating file. */
+export function usageLogCurrentFile(now = Date.now()): string {
+  return usageLogFileFor(now);
+}
+
+/** Files the readers aggregate: legacy fixed file + the current month file.
+ *  Missing files are returned too; readers skip ENOENT (they may appear later).
+ *  Gzip-compressed historical months are intentionally excluded. */
+export function usageLogFiles(now = Date.now()): string[] {
+  if (process.env.PMC_USAGE_FILE) return [process.env.PMC_USAGE_FILE];
+  const dir = usageLogDir();
+  return [
+    path.join(dir, "key-requests.jsonl"),
+    path.join(dir, `key-requests-${monthOf(now)}.jsonl`),
+  ];
 }
 
 // ---------------------------------------------------------------------

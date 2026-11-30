@@ -11,8 +11,8 @@
  *   - MultiKeyStatusDialog   点汇总打开的详情弹窗（整窗滚动看具体数据）
  *
  * 刷新时机一律「打开拉一次 + 手动刷新按钮」，零轮询。
- * 显示：每 provider 代理 —— 槽位标识 / 冷却状态（含剩余秒数）/ 进程内累计统计
- * （ok/429/4xx/5xx/timeout + token 流量 ↑输入·↓输出·↻缓存）/ 当前粘住会话数；▶ 标记最近在用槽位。
+ * Display: per provider — slot label / cooldown (seconds left) / cross-process usage stats
+ * (ok/429/4xx/5xx/timeout + token traffic input/output/cache) / pinned sessions; ▶ marks the most recently used slot.
  *
  * 样式：阶段 A 迁移到自持 amw-* 类（amw-styles.ts；主题跟随 var(--x,兜底)），
  * 动态取值（尺寸/颜色计算）保留少量内联。
@@ -34,13 +34,19 @@ interface SlotStatus {
     kind: "ratelimit" | "error"; secondsLeft: number;
     /** 上游原始 retry-after 秒数（未封顶；429 限流冷却才有）——面板显示「上游给了多少秒」 */
     upstreamSec?: number; capped?: boolean; hint?: string;
+    /** Contributed by another process (shared usage log); this process never observed it directly. */
+    shared?: boolean;
   } | null;
   stats: SlotStat;
   pinned: number;
+  /** This process's own sticky bindings (pinned is cross-process; kept for comparison). */
+  pinnedLocal?: number;
+  /** Stats source: shared request log / this process's memory. */
+  statsSource?: "usage-log" | "in-memory";
 }
 interface ProviderStatus {
   provider: string; port: number; upstream: string; api?: string;
-  isCombo?: boolean; sticky?: boolean; entries: SlotStatus[];
+  isCombo?: boolean; sticky?: boolean; stickyTtlMin?: number; entries: SlotStatus[];
   /** 懒建 combo 尚未触发（从未被请求过）：status 里无 entries，仅提示存在 */
   built?: boolean; configModels?: number;
   /** 未构建且成员解析失败（如成员 provider 未配置/未注册）：永远无法懒建，需修复配置 */
@@ -49,8 +55,12 @@ interface ProviderStatus {
   saturation?: { pool: string; seconds: number }[];
   saturationTerminalMs?: number; retryAfterCapSec?: number;
 }
+interface StatusMeta {
+  shared?: { enabled?: boolean; file?: string; offset?: number; coolEntries?: number; penalties?: number; lastDrainAt?: number; degraded?: string };
+  usage?: { enabled?: boolean; files?: string[]; bytes?: number; lines?: number; slots?: number; updatedAt?: number; degraded?: string };
+}
 interface StatusData {
-  ok: boolean; loaded: boolean; present?: boolean; status: ProviderStatus[]; ts: number;
+  ok: boolean; loaded: boolean; present?: boolean; status: ProviderStatus[]; meta?: StatusMeta | null; ts: number;
 }
 
 const ZERO_STAT: SlotStat = { ok: 0, err429: 0, err4xx: 0, err5xx: 0, timeout: 0, other: 0, tin: 0, tout: 0, tcr: 0, tcw: 0, lastUsedAt: 0, lastStatus: 0 };
@@ -96,7 +106,7 @@ const flatStats = (e: SlotStatus): SlotStat => e.stats ?? ZERO_STAT;
 const reqsOf = (st: SlotStat) => st.ok + st.err429 + st.err4xx + st.err5xx + st.timeout + st.other;
 
 /** 槽位健康态：cooling=冷却窗口内；failing=近期全 429；stale=观测过时（无新数据≠正常，不画绿点）；ok=正常。 */
-const RECENT_MS = 10 * 60_000; // 统计为进程内累计：超过此时长无新观测 → stale（旧观测不能冒充当前状态）
+const RECENT_MS = 10 * 60_000; // Cross-process stats: no new observation for this long -> stale (old data must not masquerade as current).
 function slotHealth(e: SlotStatus): "cooling" | "failing" | "stale" | "ok" {
   if (e.cooldown) return "cooling";
   const st = flatStats(e);
@@ -176,19 +186,21 @@ const emptyText = (d: StatusData) =>
       ? t("mw.st.emptyPresent")
       : t("mw.st.emptyNotLoaded");
 
-/** 打开时拉一次 + 🔄 手动刷新（零轮询） */
-function useProxyStatus() {
+/** Open = fetch once + manual refresh (no polling).
+ *  sessionId is pass-through only (reserved for P1 per-session detail; the server tolerating it is enough). */
+function useProxyStatus(sessionId?: string | null) {
   const [data, setData] = useState<StatusData | null>(null);
   const [spin, setSpin] = useState(false);
   const [failed, setFailed] = useState(false);
   const load = useCallback(() => {
     setSpin(true);
-    api("/proxy-status")
+    const q = sessionId ? `?sessionId=${encodeURIComponent(sessionId)}` : "";
+    api("/proxy-status" + q)
       .then((r) => (r.ok ? r.json() : null))
       .then((d) => { if (d && d.ok) { setData(d); setFailed(false); } else setFailed(true); })
       .catch(() => setFailed(true))
       .finally(() => setSpin(false));
-  }, []);
+  }, [sessionId]);
   useEffect(() => { void load(); }, [load]);
   return { data, spin, failed, load };
 }
@@ -284,16 +296,16 @@ function StatusProviders({ status }: { status: ProviderStatus[] }) {
                         {m.cooldown ? (() => {
                           const isRl = m.cooldown.kind === "ratelimit";
                           const up = isRl ? m.cooldown.upstreamSec : undefined;
-                          const tip = isRl
+                          const tip = (isRl
                             ? (up
                               ? t("mw.st.coolUpstream", { up, clock: fmtClock(Date.now() + up * 1000), eta: fmtEta(up) })
                                 + (m.cooldown.capped ? " · " + t("mw.st.coolCapped") : "")
                                 + (m.cooldown.hint ? " · " + m.cooldown.hint : "")
                               : t("mw.st.coolNoRetryAfter", { s: m.cooldown.secondsLeft }))
-                            : t("mw.st.coolError");
+                            : t("mw.st.coolError")) + (m.cooldown.shared ? " · " + t("mw.st.sharedCool") : "");
                           return (
                             <span className={"amw-chip " + (isRl ? "is-warn" : "is-err")} title={tip}>
-                              🧊{isRl ? t("mw.st.429cool") : t("mw.st.errCool")}{up ? " · " + fmtEta(up) + (m.cooldown.capped ? "⚠" : "") : m.cooldown.secondsLeft + "s"}{m.linked ? t("mw.st.linked") : ""}
+                              🧊{isRl ? t("mw.st.429cool") : t("mw.st.errCool")}{up ? " · " + fmtEta(up) + (m.cooldown.capped ? "⚠" : "") : m.cooldown.secondsLeft + "s"}{m.cooldown.shared ? "⇄" : ""}{m.linked ? t("mw.st.linked") : ""}
                             </span>
                           );
                         })() : m.health === "failing" ? (
@@ -334,13 +346,20 @@ function StatusProviders({ status }: { status: ProviderStatus[] }) {
 // ① 会话信息下拉条目（sessionStats 插槽）——紧凑；不限高，随宿主面板滚动条整体滚动
 // ------------------------------------------------------------------
 export function MultiKeyStatusRows(props: Record<string, unknown>) {
-  const { data, spin, failed, load } = useProxyStatus();
+  const sessionId = typeof props.sessionId === "string" ? props.sessionId : null;
+  const { data, spin, failed, load } = useProxyStatus(sessionId);
   const sum = summaryOf(data);
   return (
     <div className="amw-st-rows">
       <div className="amw-st-head-row">
         <span style={{ fontSize: 11, fontWeight: 700, color: "var(--text)" }}>{t("mw.st.title")}</span>
         <RefreshBtn load={load} spin={spin} />
+        {data?.meta?.shared?.enabled && (
+          <span className="amw-chip" style={{ fontSize: 10 }} title={t("mw.st.sharedTip")}>⇄ {t("mw.st.shared")}</span>
+        )}
+        {data?.meta?.shared?.degraded && (
+          <span className="amw-chip is-err" style={{ fontSize: 10 }} title={String(data.meta.shared.degraded)}>⇄ {t("mw.st.sharedDegraded")}</span>
+        )}
         {data && (
           <span className="amw-hint" style={{ marginLeft: "auto", whiteSpace: "nowrap" }}>
             {t("mw.st.proxiesSlots", { proxies: sum!.proxies, slots: sum!.slots })}{sum!.reqs > 0 ? ` · ${fmtN(sum!.ok)}✓/${fmtN(sum!.reqs)}` : ""}{tokSummary(sum!)}

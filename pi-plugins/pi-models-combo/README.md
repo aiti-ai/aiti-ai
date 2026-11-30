@@ -133,6 +133,32 @@ Protocol anchors stay untranslated by design: the `error.type` field,
 the terminal-400 `[quota exceeded: …]` marker (pi-ai NON_RETRYABLE matching
 relies on it) and the `upstream timeout` / `upstream error` log anchors.
 
+### 5. Cross-process shared state (CLI + pi-web)
+
+Every pi process (CLI/TUI and each pi-web instance) runs its own proxy, but they
+all append to the same `<agentDir>/model-usage/key-requests-<YYYY-MM>.jsonl`.
+That log is used as a **single shared stream** for cross-process decisions:
+
+- a 429/error cooldown writes `coolSlot` / `coolUntil` / `coolReason` (plus the
+  upstream `coolUpstreamSec` / `coolCapped`) on the request row;
+- a timeout writes `penalty`; the next real success writes `penaltyClear`;
+- each process replays the log tail at startup (4 MB by default) and tails new
+  appends with `fs.watch` (event-driven, no polling) into a small overlay;
+- ProxyServer health checks consult the overlay, so a key cooled by the CLI is
+  also skipped by pi-web (and vice versa); the status panel aggregates usage
+  stats and `pinned` counts from the same log across all processes.
+
+Not shared (by design): sticky pointers are per session, and `rpm` / interval
+throttles remain per process. The decision fields contain key names / member
+IDs / status / timestamps only — never key material.
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `PMC_SHARED_STATE=0` | on | Disable the cross-process decision overlay (local behavior only). |
+| `PMC_USAGE_LOG=0` | on | Disables the shared log, which also disables decision sharing. |
+| `PMC_SHARED_TAIL_BYTES` | `4194304` | Startup replay window (64 KB–64 MB). |
+| `PMC_PENALTY_TTL_MS` | `21600000` | Upper bound for a remote timeout penalty (6 h). |
+
 ## Install
 
 ```sh
