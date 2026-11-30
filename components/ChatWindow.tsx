@@ -1800,6 +1800,9 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
   const [coldDismissedId, setColdDismissedId] = useState<string | null>(null);
   const [coldDirect, setColdDirect] = useState(false);
   const [coldStarting, setColdStarting] = useState(false);
+  const [coldSlowStart, setColdSlowStart] = useState(false);
+  const coldSlowTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => () => { if (coldSlowTimerRef.current) clearTimeout(coldSlowTimerRef.current); }, []);
   const [coldFailure, setColdFailure] = useState<{ message: string; noBackend: boolean } | null>(null);
   const coldAliveConfirmedRef = useRef(false);
   useEffect(() => {
@@ -1836,6 +1839,8 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
     if (!sid || coldStarting) return false;
     setColdStarting(true);
     setColdFailure(null);
+    setColdSlowStart(false);
+    coldSlowTimerRef.current = setTimeout(() => setColdSlowStart(true), 60_000);
     try {
       const response = await fetch(apiUrl(`/api/agent/${encodeURIComponent(sid)}`), {
         method: "POST",
@@ -1848,6 +1853,9 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
         return false;
       }
       setColdDismissedId(sid);
+      // E16: a successful start wins over any in-flight cold read — force a
+      // fresh read so the live history is what the view shows.
+      void reloadCurrentSession();
       if (seed) requestAnimationFrame(() => chatInputRef?.current?.insertText(seed));
       requestAnimationFrame(() => chatInputRef?.current?.focus());
       return true;
@@ -1855,9 +1863,10 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
       setColdFailure({ message: e instanceof Error ? e.message : String(e), noBackend: false });
       return false;
     } finally {
+      if (coldSlowTimerRef.current) clearTimeout(coldSlowTimerRef.current);
       setColdStarting(false);
     }
-  }, [session?.id, coldStarting, chatInputRef]);
+  }, [session?.id, coldStarting, chatInputRef, reloadCurrentSession]);
   coldVeilRef.current = showColdVeil;
   coldStarterRef.current = startColdSession;
 
@@ -1973,11 +1982,11 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
                 }}
                 style={{ position: "absolute", opacity: 0, width: 1, height: 1, pointerEvents: "none" }}
               />
-              <button type="button" disabled={coldStarting} onClick={() => void startColdSession()} style={{
+              <button type="button" disabled={coldStarting && !coldSlowStart} onClick={() => void startColdSession()} style={{
                 border: "1px solid var(--border)", background: "var(--accent)", color: "var(--bg)",
-                borderRadius: 8, padding: "6px 14px", cursor: coldStarting ? "wait" : "pointer", fontSize: 12, fontWeight: 600,
+                borderRadius: 8, padding: "6px 14px", cursor: coldStarting && !coldSlowStart ? "wait" : "pointer", fontSize: 12, fontWeight: 600,
               }}>
-                {coldStarting ? "Starting…" : "Start session"}
+                {coldStarting ? (coldSlowStart ? "Still starting (retry)" : "Starting…") : "Start session"}
               </button>
               <span style={{ fontSize: 11, color: "var(--text-dim)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
                 {session?.name || session?.agent || "Session"} · a few seconds · no tokens consumed
