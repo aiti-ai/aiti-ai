@@ -1,7 +1,7 @@
 /**
  * Shared UI primitives + tokens for the CodeHub panels.
  */
-import { extSvc, getLocale, t, useSyncExternalStore } from "./host-shim";
+import { extSvc, getLocale, t, useEffect, useState, useSyncExternalStore } from "./host-shim";
 
 export const S = {
   panel: {
@@ -88,6 +88,7 @@ export function Btn(p: {
         background: p.primary ? "var(--accent, #2563eb)" : "transparent",
         border: p.primary ? "1px solid var(--accent, #2563eb)" : "1px solid var(--border, #3a3a3a)",
         fontFamily: "inherit",
+        whiteSpace: "nowrap",
         ...(p.style || {}),
       }}
     >
@@ -448,6 +449,31 @@ export function useLocaleTick(): number {
     },
     () => localeTick,
   );
+}
+
+/** Narrow viewport (phone): panels stack controls / metadata instead of squeezing
+ * them. Event-driven (matchMedia change), no polling. */
+export const NARROW_MQ = "(max-width: 640px)";
+export function useNarrow(): boolean {
+  const [narrow, setNarrow] = useState<boolean>(() => {
+    try {
+      return typeof window !== "undefined" && typeof window.matchMedia === "function" && window.matchMedia(NARROW_MQ).matches;
+    } catch {
+      return false;
+    }
+  });
+  useEffect(() => {
+    try {
+      if (typeof window === "undefined" || typeof window.matchMedia !== "function") return;
+      const mq = window.matchMedia(NARROW_MQ);
+      const on = (e: any) => setNarrow(!!e.matches);
+      mq.addEventListener("change", on);
+      return () => mq.removeEventListener("change", on);
+    } catch {
+      return;
+    }
+  }, []);
+  return narrow;
 }
 
 /** t() with a caller fallback: dictionary miss returns the bare key, so this

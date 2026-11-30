@@ -23,7 +23,7 @@ import { openWorkItem } from "./detail";
 import { ScopeTreeSelect, type ScopeCount } from "./scope-tree";
 import { SettingsPanel } from "./settings";
 import { YUNXIAO_STATUS_KEY } from "../../ui-i18n";
-import { Btn, Empty, ErrBox, friendlyError, fmtTime, Ic, ICONS, Input, Section, S, Spinner, StateBadge, Tabs, Tag, tf, toast, useLocaleTick } from "./ui";
+import { Btn, Empty, ErrBox, friendlyError, fmtTime, Ic, ICONS, Input, Section, S, Spinner, StateBadge, Tabs, Tag, tf, toast, useLocaleTick, useNarrow } from "./ui";
 
 type TabId = "items" | "recent" | "settings";
 
@@ -52,6 +52,7 @@ function filterOptLabel(providerId: string, f: { key: string }, o: { value: stri
 
 export function WorkItemsPanel() {
   useLocaleTick();
+  const narrow = useNarrow();
   const picking = usePickMode();
   const { providers, groups, providerId, setProviderId, reload: reloadProviders, loading: providersLoading, error: providersError, authRev } = useProviders("workitems");
   const provider: ProviderInfo | undefined = providers.find((p) => p.id === providerId);
@@ -297,7 +298,7 @@ export function WorkItemsPanel() {
     <div style={S.panel}>
       <div style={S.bar}>
         {providers.length > 1 ? (
-          <InstanceSelect value={providerId} onChange={(v) => switchProviderSurface(v)} instances={providers} groups={groups} style={{ width: 160 }} />
+          <InstanceSelect value={providerId} onChange={(v) => switchProviderSurface(v)} instances={providers} groups={groups} style={{ width: narrow ? "100%" : 160 }} />
         ) : providers.length === 1 ? (
           <span style={{ ...S.muted, whiteSpace: "nowrap" }} title={instanceTitle(providerId)}>{instanceTitle(providerId)}</span>
         ) : null}
@@ -312,7 +313,7 @@ export function WorkItemsPanel() {
           providerId={providerId}
           counts={countsMap}
           onOpen={() => void refreshCounts()}
-          style={{ flex: 1, minWidth: 120 }}
+          style={{ flex: 1, minWidth: narrow ? 0 : 120 }}
         />
         {scope?.kind === "project" ? (
           <Btn small title={favProjects.includes(scope.id) ? t("ch.wi.favProjectRemove") : t("ch.wi.favProjectAdd")} onClick={() => void starProject()}>
@@ -363,7 +364,7 @@ export function WorkItemsPanel() {
                       const cur = selected[f.key] || [];
                       const single = f.key === "state";
                       return (
-                        <span key={f.key} style={{ display: "inline-flex", gap: 4, flexWrap: "wrap", alignItems: "center" }}>
+                        <span key={f.key} style={{ display: "inline-flex", gap: 4, flexWrap: "wrap", alignItems: "center", ...(narrow ? { flexBasis: "100%" } : null) }}>
                           <span style={{ ...S.dim, marginRight: 2 }}>{filterLabel(providerId, f)}:</span>
                           {f.options.map((o: any) => {
                             const on = cur.includes(o.value);
@@ -400,17 +401,17 @@ export function WorkItemsPanel() {
                     }
                     if (f.kind === "user") {
                       return (
-                        <span key={f.key} style={{ display: "inline-flex", alignItems: "center", gap: 4 }}>
+                        <span key={f.key} style={{ display: "inline-flex", alignItems: "center", gap: 4, ...(narrow ? { flexBasis: "100%" } : null) }}>
                           <span style={S.dim}>{filterLabel(providerId, f)}:</span>
-                          <Input value={assignee} onChange={setAssignee} placeholder={t("ch.wi.assigneePh")} style={{ width: 110 }} onEnter={() => void loadItems(1, false)} />
+                          <Input value={assignee} onChange={setAssignee} placeholder={t("ch.wi.assigneePh")} style={narrow ? { width: "auto", flex: 1, minWidth: 0 } : { width: 110 }} onEnter={() => void loadItems(1, false)} />
                         </span>
                       );
                     }
                     if (f.kind === "tags") {
                       return (
-                        <span key={f.key} style={{ display: "inline-flex", alignItems: "center", gap: 4 }}>
+                        <span key={f.key} style={{ display: "inline-flex", alignItems: "center", gap: 4, ...(narrow ? { flexBasis: "100%" } : null) }}>
                           <span style={S.dim}>{filterLabel(providerId, f)}:</span>
-                          <Input value={labels} onChange={setLabels} placeholder={t("ch.wi.labelsPh")} style={{ width: 130 }} onEnter={() => void loadItems(1, false)} />
+                          <Input value={labels} onChange={setLabels} placeholder={t("ch.wi.labelsPh")} style={narrow ? { width: "auto", flex: 1, minWidth: 0 } : { width: 130 }} onEnter={() => void loadItems(1, false)} />
                         </span>
                       );
                     }
@@ -428,7 +429,7 @@ export function WorkItemsPanel() {
               <Empty text={scope ? t("ch.wi.noMatch") : t("ch.wi.pickScopeFirst")} />
             ) : null}
             {data?.items.map((item) => (
-              <WorkItemRow key={`${item.scope?.id}:${item.id}`} item={item} usage={usageMap[`${providerId}:${item.id}`]} onClick={() => openDetail(item)} onPick={picking ? () => pickRow(item) : undefined} />
+              <WorkItemRow key={`${item.scope?.id}:${item.id}`} item={item} usage={usageMap[`${providerId}:${item.id}`]} narrow={narrow} onClick={() => openDetail(item)} onPick={picking ? () => pickRow(item) : undefined} />
             ))}
             {data?.hasMore ? (
               <div style={{ display: "flex", justifyContent: "center", padding: "8px 0" }}>
@@ -483,9 +484,20 @@ export function WorkItemsPanel() {
   );
 }
 
-function WorkItemRow(p: { item: WorkItem; usage?: any; onClick: () => void; onPick?: () => void }) {
+function WorkItemRow(p: { item: WorkItem; usage?: any; narrow?: boolean; onClick: () => void; onPick?: () => void }) {
   const it = p.item;
-  /* narrow screens: meta tags / time wrap to a second line (pure CSS, no media queries) */
+  /* Narrow screens: the meta cluster (type / state / usage / assignee / time)
+   * moves to its own wrapped second line so the title keeps the full width. */
+  const meta = (
+    <>
+      {it.type ? <Tag>{it.type}</Tag> : null}
+      <StateBadge state={it.state} status={it.status} />
+      {p.usage?.sentToAIAt ? <Tag title={t("ch.wi.tagSentAI")}>AI</Tag> : null}
+      {p.usage?.pastedAt ? <Tag title={t("ch.wi.tagPasted")}>✎</Tag> : null}
+      {p.usage?.branch ? <Tag title={t("ch.wi.tagBranch", { name: p.usage.branch })}>⎇</Tag> : null}
+      {it.assignee ? <Tag title={it.assignee}>{it.assignee}</Tag> : null}
+    </>
+  );
   return (
     <div
       style={{ ...S.row, flexWrap: "wrap", rowGap: 3 }}
@@ -495,14 +507,19 @@ function WorkItemRow(p: { item: WorkItem; usage?: any; onClick: () => void; onPi
     >
       <span style={{ fontFamily: "ui-monospace, SFMono-Regular, monospace", fontSize: 11, color: "var(--text-muted, #999)", minWidth: 58 }}>#{it.key}</span>
       <span style={{ flex: 1, minWidth: 130, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }} title={it.title}>{it.title}</span>
-      {it.type ? <Tag>{it.type}</Tag> : null}
-      <StateBadge state={it.state} status={it.status} />
-      {p.usage?.sentToAIAt ? <Tag title={t("ch.wi.tagSentAI")}>AI</Tag> : null}
-      {p.usage?.pastedAt ? <Tag title={t("ch.wi.tagPasted")}>✎</Tag> : null}
-      {p.usage?.branch ? <Tag title={t("ch.wi.tagBranch", { name: p.usage.branch })}>⎇</Tag> : null}
-      {it.assignee ? <Tag title={it.assignee}>{it.assignee}</Tag> : null}
-      <span style={{ ...S.dim, marginLeft: "auto", whiteSpace: "nowrap" }}>{fmtTime(it.updatedAt || it.createdAt)}</span>
-      {p.onPick ? <Btn small primary onClick={(e: any) => { e.stopPropagation(); p.onPick?.(); }}>{t("ch.pick.choose")}</Btn> : null}
+      {p.narrow ? (
+        <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap", rowGap: 3, flexBasis: "100%", paddingLeft: 58 }}>
+          {meta}
+          <span style={{ ...S.dim, marginLeft: "auto", whiteSpace: "nowrap" }}>{fmtTime(it.updatedAt || it.createdAt)}</span>
+          {p.onPick ? <Btn small primary onClick={(e: any) => { e.stopPropagation(); p.onPick?.(); }}>{t("ch.pick.choose")}</Btn> : null}
+        </div>
+      ) : (
+        <>
+          {meta}
+          <span style={{ ...S.dim, marginLeft: "auto", whiteSpace: "nowrap" }}>{fmtTime(it.updatedAt || it.createdAt)}</span>
+          {p.onPick ? <Btn small primary onClick={(e: any) => { e.stopPropagation(); p.onPick?.(); }}>{t("ch.pick.choose")}</Btn> : null}
+        </>
+      )}
     </div>
   );
 }
