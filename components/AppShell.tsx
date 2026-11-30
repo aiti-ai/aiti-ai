@@ -3,6 +3,7 @@
 import { useState, useCallback, useRef, useEffect, useLayoutEffect, useMemo, useSyncExternalStore, type ReactNode } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { apiUrl, inAppPathname, withBasePath } from "@/lib/base-path";
+import { COLD_DIRECT_PREF_EVENT, getColdDirectPref, setColdDirectPref } from "@/lib/cold-start-pref";
 import { openViewerWindowHost } from "@/lib/open-viewer-window-host";
 import { fmtMoney, fmtMoneySmall, fxNote, useMoneySynced } from "@/lib/money";
 import { homeDirService } from "@/lib/home-dir";
@@ -409,6 +410,25 @@ function apiHasDraft(key: string): boolean {
 function lastAgentTabId(tabs: readonly { sessionId: string }[]): string | null {
   const last = tabs.at(-1);
   return last ? `agent:${last.sessionId}` : null;
+}
+
+/** E5.3: System/Tools panels are runtime-only — show a dormant-state placeholder. */
+function ColdPanelPlaceholder({ title, starting, onStart, onClose }: {
+  title: string; starting: boolean; onStart: () => void; onClose: () => void;
+}) {
+  return (
+    <div style={{ padding: "16px", display: "flex", flexDirection: "column", gap: 10 }}>
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+        <strong style={{ fontSize: 12 }}>{title}</strong>
+        <button type="button" onClick={onClose} aria-label="Close" style={{ background: "none", border: "none", cursor: "pointer", color: "var(--text-muted)" }}>✕</button>
+      </div>
+      <span style={{ fontSize: 12, color: "var(--text-dim)" }}>Available after the session starts. History stays readable while dormant.</span>
+      <button type="button" disabled={starting} onClick={onStart} style={{
+        alignSelf: "flex-start", fontSize: 12, padding: "5px 12px", borderRadius: 7, cursor: starting ? "wait" : "pointer",
+        background: "var(--accent)", color: "var(--bg)", border: "1px solid var(--border)",
+      }}>{starting ? "Starting…" : "Start session"}</button>
+    </div>
+  );
 }
 
 export function AppShell({ extSlotDeclarations }: { extSlotDeclarations?: Record<string, string[]> | null } = {}) {
@@ -973,6 +993,37 @@ const renderAgentsBadge = (badge: { count: number; running: boolean }, mobile: b
     setBackendUsageInfo(info);
   }, []);
   const activeBackendUsage = selectedSession && backendUsageInfo?.sessionId === selectedSession.id ? backendUsageInfo : null;
+
+  // E5.2/E5.3: the chat reports whether the selected session is behind the cold veil.
+  const [coldExternalSession, setColdExternalSession] = useState(false);
+  const [coldStarting, setColdStarting] = useState(false);
+  const [coldDirect, setColdDirect] = useState(() => getColdDirectPref());
+  const handleColdSessionChange = useCallback((cold: boolean) => setColdExternalSession(cold), []);
+  useEffect(() => { setColdExternalSession(false); }, [selectedSession?.id]);
+  const startColdFromPanel = useCallback(async () => {
+    const sid = selectedSession?.id;
+    if (!sid || coldStarting) return;
+    setColdStarting(true);
+    try {
+      const response = await fetch(apiUrl(`/api/agent/${encodeURIComponent(sid)}`), {
+        method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ type: "start" }),
+      });
+      if (response.ok) setActiveTopPanel(null);
+    } catch { /* the veil shows the start failure; the panel just stays open */ }
+    finally { setColdStarting(false); }
+  }, [selectedSession?.id, coldStarting]);
+  const toggleColdDirect = useCallback((direct: boolean) => {
+    setColdDirectPref(direct);
+    setColdDirect(direct);
+  }, []);
+  useEffect(() => {
+    const sync = (e: Event) => {
+      const direct = (e as CustomEvent<{ direct?: boolean }>).detail?.direct;
+      setColdDirect(typeof direct === "boolean" ? direct : getColdDirectPref());
+    };
+    globalThis.addEventListener?.(COLD_DIRECT_PREF_EVENT, sync);
+    return () => globalThis.removeEventListener?.(COLD_DIRECT_PREF_EVENT, sync);
+  }, []);
 
   // Single active panel — only one dropdown open at a time
   const [activeTopPanel, setActiveTopPanel] = useState<"agents" | "branches" | "system" | "tools" | "session" | "language" | "theme" | "debug" | null>(null);
@@ -5706,7 +5757,10 @@ const renderAgentsBadge = (badge: { count: number; running: boolean }, mobile: b
                   onDeleteSideChat={(sessionId) => handleDeleteSideChat(sessionId, activeSessionFamily.root)}
                 />
               )}
-              {activeTopPanel === "system" && (
+              {activeTopPanel === "system" && coldExternalSession && (
+                <ColdPanelPlaceholder title="System prompt" starting={coldStarting} onStart={() => void startColdFromPanel()} onClose={() => setActiveTopPanel(null)} />
+              )}
+              {activeTopPanel === "system" && !coldExternalSession && (
                 <SystemPromptPanel
                   loading={systemInfoLoading}
                   prompt={systemPrompt}
@@ -5714,7 +5768,10 @@ const renderAgentsBadge = (badge: { count: number; running: boolean }, mobile: b
                   onClose={() => setActiveTopPanel(null)}
                 />
               )}
-              {activeTopPanel === "tools" && (
+              {activeTopPanel === "tools" && coldExternalSession && (
+                <ColdPanelPlaceholder title="Tools" starting={coldStarting} onStart={() => void startColdFromPanel()} onClose={() => setActiveTopPanel(null)} />
+              )}
+              {activeTopPanel === "tools" && !coldExternalSession && (
                 <ToolDefinitionsPanel
                   loading={systemInfoLoading}
                   tools={systemTools}
@@ -5732,6 +5789,21 @@ const renderAgentsBadge = (badge: { count: number; running: boolean }, mobile: b
                   flexDirection: "column",
                   gap: 10,
                 }}>
+                  {coldExternalSession && (
+                    <div style={{ display: "flex", flexDirection: "column", gap: 8, padding: "8px 10px", background: "var(--bg-hover)", borderRadius: 8, fontSize: 12 }}>
+                      <span style={{ color: "var(--text-dim)" }}>Tokens, cost and context usage are available after the session starts.</span>
+                      <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
+                        <button type="button" disabled={coldStarting} onClick={() => void startColdFromPanel()} style={{
+                          fontSize: 12, padding: "4px 10px", borderRadius: 7, cursor: coldStarting ? "wait" : "pointer",
+                          background: "var(--accent)", color: "var(--bg)", border: "1px solid var(--border)",
+                        }}>{coldStarting ? "Starting…" : "Start session"}</button>
+                        <label style={{ display: "inline-flex", alignItems: "center", gap: 5, color: "var(--text-dim)" }}>
+                          <input type="checkbox" checked={!coldDirect} onChange={(e) => toggleColdDirect(!e.target.checked)} />
+                          Show start veil on cold sessions
+                        </label>
+                      </div>
+                    </div>
+                  )}
                   {/* Top bar: title + close at the top-right (sticky + panel
                       overflow:clip — the outer dropdown is the actual scroll container,
                       so this row stays visible and clickable while content scrolls;
@@ -6325,6 +6397,7 @@ const renderAgentsBadge = (badge: { count: number; running: boolean }, mobile: b
               initialPromptImages={pendingQuotePrompt?.sessionId === selectedSession?.id ? pendingQuotePrompt?.images : undefined}
               modelsRefreshKey={modelsRefreshKey}
               chatInputRef={chatInputRef}
+              onColdSessionChange={handleColdSessionChange}
               onBranchDataChange={handleBranchDataChange}
               onSystemPromptChange={handleSystemPromptChange}
               onSystemToolsChange={handleSystemToolsChange}
