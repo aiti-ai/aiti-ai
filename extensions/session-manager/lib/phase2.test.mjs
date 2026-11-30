@@ -206,6 +206,68 @@ test("session-index: archived sessions survive live-file removal", async () => {
   }
 });
 
+test("session-index: stale watermark with a missing sessions row self-heals on the next sync", async () => {
+  // The 2026-11-30 incident: path migration left a files watermark on a live file
+  // whose sessions row had been GC'd. mtime/size still matched, so the unchanged
+  // fast path skipped the file forever (1617 sessions unsearchable / unarchivable).
+  const dir = mkdtempSync(join(tmpdir(), "sm-idx-heal-"));
+  try {
+    const index = openSessionIndex(join(dir, "index.sqlite"));
+    const f = join(dir, "a.jsonl");
+    writeFileSync(f, makeSessionRaw("s1", "/work", "2026-01-01T00:00:00.000Z", [
+      userMsg("m1", "2026-01-01T00:00:01.000Z", "watermark selfheal keyword"),
+    ]));
+    await index.sync([{ path: f, id: "s1", cwd: "/work" }]);
+    assert.ok(index.getSession("s1"));
+
+    // Exact failure state: remove the sessions row, keep the watermark and the file bytes.
+    index.removeSession("s1");
+    assert.equal(index.getSession("s1"), undefined);
+    assert.equal(index.search("selfheal", 10).length, 0);
+    const st = statSync(f);
+
+    // Same mtime/size, no writes in between: the row-missing guard must fall through.
+    await index.sync([{ path: f, id: "s1", cwd: "/work" }]);
+    const st2 = statSync(f);
+    assert.equal(st2.mtimeMs, st.mtimeMs, "fixture: watermark still matches");
+    assert.equal(st2.size, st.size, "fixture: watermark still matches");
+    assert.ok(index.getSession("s1"), "sessions row rebuilt despite the watermark hit");
+    assert.equal(index.search("selfheal", 10).length, 1, "messages/FTS rebuilt as well");
+    index.close();
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("session-index: GC drops the files watermark together with the vanished row", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "sm-idx-gcwmark-"));
+  try {
+    const dbPath = join(dir, "index.sqlite");
+    const index = openSessionIndex(dbPath);
+    const f = join(dir, "gone.jsonl");
+    writeFileSync(f, makeSessionRaw("s1", "/work", "2026-01-01T00:00:00.000Z", [
+      userMsg("m1", "2026-01-01T00:00:01.000Z", "gc watermark"),
+    ]));
+    await index.sync([{ path: f, id: "s1", cwd: "/work" }]);
+    rmSync(f);
+    await index.sync([]); // GC the row
+    assert.equal(index.getSession("s1"), undefined);
+
+    // Raw check: no stale watermark left behind for the removed path.
+    const { DatabaseSync } = await import("node:sqlite");
+    const raw = new DatabaseSync(dbPath, { readOnly: true });
+    try {
+      const rows = raw.prepare("SELECT path FROM files WHERE path = ?").all(f);
+      assert.equal(rows.length, 0, "files watermark must not outlive the sessions row");
+    } finally {
+      raw.close();
+    }
+    index.close();
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("restoreToLive: archived row flips back live WITHOUT dropping messages/FTS (search works instantly)", async () => {
   const dir = mkdtempSync(join(tmpdir(), "sm-rst-"));
   try {
