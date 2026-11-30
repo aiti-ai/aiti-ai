@@ -77,7 +77,9 @@ export const MiRefresh = mkMenuIcon(() => <><polyline points="23 4 23 10 17 10"/
 export const MiPinOff = mkMenuIcon(() => <><line x1="12" y1="17" x2="12" y2="22"/><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16h14v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V6h1a2 2 0 0 0 0-4H8a2 2 0 0 0 0 4h1v4.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24Z"/><line x1="2" y1="2" x2="22" y2="22"/></>);
 
 const S: Record<string, any> = {
-  bar: { display: "flex", alignItems: "center", gap: 8, padding: "5px 12px",
+  // Use column/row gaps instead of the `gap` shorthand: the compact variant overrides only
+  // rowGap, and mixing a shorthand with a longhand across renders makes React warn/drop values.
+  bar: { display: "flex", alignItems: "center", columnGap: 8, rowGap: 8, padding: "5px 12px",
     borderBottom: "1px solid var(--border,#e0e0e0)", fontSize: 11,
     color: "var(--text-dim,#666)", background: "var(--bg,#fff)", flexShrink: 0 },
   path: { fontFamily: "var(--font-mono, ui-monospace, monospace)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" },
