@@ -17,6 +17,7 @@ import { requestIndexVacuum } from "./lib/session-index-async.ts";
 import { indexDbPath } from "./lib/index-db-path.ts";
 import { dirname, join } from "node:path";
 import { enrichForSession, probePlanSvc, writeAgentToolsKillswitch } from "./server/session-enrich.ts";
+import { createExternalHistoryService } from "./server/external-history.ts";
 
 let archiveTimer: ReturnType<typeof setInterval> | null = null;
 let smConfigDir = ""; // services.tags 出口用（startup 时填充）
@@ -306,6 +307,14 @@ const ext = {
         },
       };
     },
+    /** Cold external-session history: adapter read → live-shaped messages, zero process spawn (plan E1/E2). */
+    get externalHistory() {
+      return createExternalHistoryService((id) => ext.services.sessions.parseSession(id), {
+        configDir: smConfigDir,
+        homeDir: () => (smCoreRef as unknown as { getHomeDir?: () => string | Promise<string> } | null)?.getHomeDir?.() ?? process.env.HOME ?? "",
+        core: smCoreRef,
+      });
+    },
     get tags() {
       return {
         /** TagData 全量（{version, tags, sessionTags}）；version 为乐观锁，消费方做缓存 key */
@@ -435,6 +444,7 @@ const ext = {
       // 方法闭包引用模块变量，热重载/索引就绪均安全）；旧通道（__piWebExt.byId 穿透）
       // 双轨保留至消费方迁完。hotwords 仅 ai-helper 经 HTTP 聚合，不经 services。
       ctx.services?.provide?.("session-manager.sessions", ext.services.sessions);
+      ctx.services?.provide?.("session-manager.externalHistory", ext.services.externalHistory);
       ctx.services?.provide?.("session-manager.tags", ext.services.tags);
       ctx.services?.provide?.("session-manager.hotwords", ext.services.hotwords); // aiti-ai-input 消费
       // 首次同步在全量会话场景下实测 ~4s（跨项目全量扫描）：不阻塞全局 startAll（每

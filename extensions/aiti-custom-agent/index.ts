@@ -236,6 +236,7 @@ function providerFor(m: CustomAgentSpec, launch?: LaunchServiceLike) {
 			type: m.id,
 			label: m.label,
 			agentKey: launch!.agentKey,
+			reapable: true, // spawned CLI (idle reap, E6)
 			priority: 5, // 低于基础扩展自家 provider（认领/恢复直连优先）；别名仅作包装入口
 			order: m.order,
 			maxCapabilities: launch!.capabilities,
@@ -258,6 +259,7 @@ function providerFor(m: CustomAgentSpec, launch?: LaunchServiceLike) {
 		label: m.label,
 		order: m.order,
 		maxCapabilities: GENERIC_CAPABILITIES,
+		reapable: true, // spawned CLI (idle reap, E6)
 		createSession: (options: CreateSessionOptionsLike) =>
 			new GenericAgentHandle({
 				member: m,

@@ -440,6 +440,9 @@ export interface SessionHandle {
    */
   readonly source: string;
 
+  /** Whether idle reaping may dispose this handle's process (E6/E13). Default false. */
+  readonly reapable?: boolean;
+
   /** Declared capability set. Checked before calling optional methods. */
   readonly capabilities: SessionCapabilities;
 
