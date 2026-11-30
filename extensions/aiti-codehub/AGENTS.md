@@ -21,6 +21,10 @@
   - `runtime.ts` — startup/shutdown, storage, registry, event publishing.
 - `providers/<id>/` — API mapping only (`api.ts`), OAuth driver (`oauth.ts`), provider
   object (`index.ts`). **No provider-specific branching above this layer.**
+  - Pure work-item adapters (`jira` / `linear` / `azureboards` / `tapd` / `youtrack` /
+    `feishu-project`) declare workItems only, `clone: []` and no `code`; the client
+    hides repository surfaces by capability. Design notes:
+    `docs/aiti-codehub-workitem-only-platforms-survey.md` §9.
 - `client/src/` — entry, two surfaces (`workitems.tsx`, `code.tsx`), dialogs
   (`detail.tsx`, `settings.tsx`, `mr.tsx`, `clone.tsx`), hub source, UI primitives.
 - `tests/` — contract / format / store / http / oauth / routes / provider mapping /
@@ -48,6 +52,11 @@
   ids must be stable and prefixed with their kind (`comment:` / `event:` / `log:` /
   `note:` / `label:` / `state:`); the collector adds the platform prefix. The `/activity`
   cache key includes the scope id — issue numbers repeat across repos.
+- Work-item-only platforms: Jira (Cloud v3 / DC v2 edition auto-detect + `edition` override),
+  Linear (GraphQL, uuid→name metadata), Azure Boards (dedicated `/comments` resource;
+  `System.History` is an event body), TAPD (typed ids `story:`/`bug:`/`task:`), YouTrack
+  (activities exclude `CommentsCategory`), Feishu Project (community API paths; tenant
+  verification still required). None implement `code`.
 - Platforms that removed their issue tracker (Bitbucket Cloud, 2026-08-20) declare
   `capabilities.workItems.activities: false` and no `activities()`; the route then returns
   `platformNote: "issues_removed"` instead of pretending the item has no activity.
