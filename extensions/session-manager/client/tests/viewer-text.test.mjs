@@ -118,4 +118,5 @@ test("searchHaystack：结构化 tool 的名字/输入/输出都可搜；普通�
   assert.ok(hay.includes("grep") && hay.includes("needle") && hay.includes("found"));
   assert.equal(searchHaystack({ role: "user", text: "hello" }), "hello");
   assert.equal(searchHaystack({ role: "user" }), "");
+  assert.ok(searchHaystack({ role: "assistant", text: "答案", thinking: "推理过程" }).includes("推理过程"), "思考正文可搜");
 });

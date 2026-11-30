@@ -112,5 +112,12 @@ export function extId(agent: string, sid: string): string {
 export function splitExtId(id: string): { agent: string; sid: string } {
   const i = id.indexOf(":");
   if (i <= 0) return { agent: "pi", sid: id };
-  return { agent: id.slice(0, i), sid: id.slice(i + 1) };
+  const agent = id.slice(0, i);
+  // A client can round-trip a composite id through another prefixing layer
+  // ("qodercn:qodercn:<uuid>"); the repeated prefix is not part of the native
+  // session id and must not reach the adapter lookup.
+  let sid = id.slice(i + 1);
+  const repeated = `${agent}:`;
+  while (sid.startsWith(repeated)) sid = sid.slice(repeated.length);
+  return { agent, sid };
 }

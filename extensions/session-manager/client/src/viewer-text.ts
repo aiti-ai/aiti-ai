@@ -10,6 +10,7 @@ export interface ViewerMsgLike {
   ts?: string | null;
   model?: string;
   text?: string;
+  thinking?: string;
   tool?: { name: string; input: Record<string, unknown> | null; output?: string; isError?: boolean } | null;
 }
 
@@ -113,9 +114,10 @@ export function toolCardText(m: ViewerMsgLike): { inText: string; outText: strin
   return { inText, outText, full };
 }
 
-/** 搜索匹配的文本面（结构化 tool 把名字/输入/输出都算进去） */
+/** Text surface searched per message (a structured tool contributes name/input/output; thinking is searchable too) */
 export function searchHaystack(m: ViewerMsgLike): string {
-  return m.tool
+  const base = m.tool
     ? `${m.tool.name}\n${safeJson(m.tool.input)}\n${m.tool.output ?? ""}\n${m.text ?? ""}`
     : String(m.text ?? "");
+  return m.thinking ? `${base}\n${m.thinking}` : base;
 }
