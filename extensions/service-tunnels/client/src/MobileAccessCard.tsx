@@ -108,16 +108,6 @@ export function MobileAccessCard({ onClose, onOpenPorts, onOpenSelf, launch }: P
   const [toast, setToast] = useState("");
   const recoRef = useRef<Reco | null>(null);
   const aliveRef = useRef(true);
-  // Bot Channels column: shown only when aiti-channels responds (graceful
-  // absence → the card stays the original 400px single column)
-  const [botsAvail, setBotsAvail] = useState(false);
-  useEffect(() => {
-    let alive = true;
-    fetch(apiUrl("/api/extensions/aiti-channels/bots"), { cache: "no-store", signal: AbortSignal.timeout(6000) })
-      .then((r) => { if (alive) setBotsAvail(r.ok); })
-      .catch(() => { if (alive) setBotsAvail(false); });
-    return () => { alive = false; };
-  }, []);
 
   // —— QR source switch (sources-and-service plan §3.1, v3: entry/page/ports) ——
   // link only appears when launched with {url}; a bare open applies memory
@@ -654,11 +644,12 @@ export function MobileAccessCard({ onClose, onOpenPorts, onOpenSelf, launch }: P
             </div>
           )}
           </div>
-          {botsAvail && (
-            <div style={{ ...(narrow ? { borderTop: "1px solid var(--border)" } : { width: 340, flexShrink: 0, borderLeft: "1px solid var(--border)" }), padding: "12px 12px 14px", background: "var(--bg-elevated, rgba(127,127,127,0.04))", display: "flex", flexDirection: "column" }}>
-              <BotChannelsColumn />
-            </div>
-          )}
+          {/* Bot Channels column: always rendered — an absent/stopped aiti-channels
+              still explains what to install or start there (2026-11-29 report: the
+              column used to vanish, or show a bare title with nothing under it). */}
+          <div style={{ ...(narrow ? { borderTop: "1px solid var(--border)" } : { width: 340, flexShrink: 0, borderLeft: "1px solid var(--border)" }), padding: "12px 12px 14px", background: "var(--bg-elevated, rgba(127,127,127,0.04))", display: "flex", flexDirection: "column" }}>
+            <BotChannelsColumn />
+          </div>
         </div>
       </div>
     </div>
