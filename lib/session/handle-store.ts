@@ -13,6 +13,7 @@
 import type { SessionHandle } from "./types.ts";
 import { hasPlaceholder } from "./placeholder.ts";
 import { getWrapperStarter } from "../agent-starter/index.ts";
+import { canonicalCompositeId } from "./hosting-core.ts";
 
 // ============================================================================
 // firstMessage lazy cache (2026-09-14)
@@ -259,9 +260,17 @@ export function getHandleSessionInfos(): Array<{
   transient: boolean;
 }> {
   const seen = new Set<SessionHandle>();
+  const seenIds = new Set<string>();
   const out: Array<ReturnType<typeof getHandleSessionInfos>[number] & { agent?: string }> = [];
   for (const [key, h] of store()) {
     if (!h.alive() || seen.has(h)) continue;
+    // One row per canonical session id: a repeated-prefix alias
+    // ("qodercn:qodercn:<uuid>") and, in the twin-handle case, a second handle
+    // object for the same backend session must not produce a second row whose
+    // stale spelling is then used by the prompt route.
+    const canonicalKey = canonicalCompositeId(key);
+    if (seenIds.has(canonicalKey)) continue;
+    seenIds.add(canonicalKey);
     seen.add(h);
     // Placeholder files now own list display (the disk-scan section) —
     // transient rows bow out to avoid duplicate rows for one session.
@@ -272,7 +281,7 @@ export function getHandleSessionInfos(): Array<{
     const agent = h.source.includes("/") ? h.source.split("/")[1] : h.source;
     out.push({
       path: "",
-      id: key,
+      id: canonicalKey,
       cwd: h.cwd ?? "",
       name: undefined,
       created: new Date().toISOString(),
