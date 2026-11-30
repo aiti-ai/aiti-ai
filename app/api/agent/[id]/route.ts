@@ -8,6 +8,7 @@ import { HandleSessionAdapter } from "@/lib/session";
 import { sendWithAcceptWindow, PROMPT_FAMILY_TYPES } from "@/lib/agent-command-accept";
 import { EXTENSION_REPORTED_CODE } from "@/lib/agent-client";
 import { errorMessage } from "@/lib/errors";
+import { startSession } from "@/lib/session/start-command";
 
 /**
  * Accept-style sending for prompt-family commands: settles within the window → original-semantics
@@ -92,6 +93,29 @@ export async function POST(
       throw new Error("toolNames must be an array of strings");
     }
     const toolNames = requestedToolNames as string[] | undefined;
+
+    // E7 explicit start: the ONLY automatic process-start entry. Idempotent when
+    // a handle already exists; cold sessions get a backend (or a no-backend reason
+    // for the choice panel) without any implicit start from read routes.
+    if (commandType === "start") {
+      const result = await startSession(id);
+      if (result.noBackend) {
+        return NextResponse.json({ success: false, error: result.reason, code: "no_backend" }, { status: 503 });
+      }
+      if (!result.state && result.reason) {
+        return NextResponse.json({ success: false, error: result.reason, code: "start_failed" }, { status: 400 });
+      }
+      return NextResponse.json({
+        success: true,
+        data: {
+          state: result.state,
+          ...(result.capabilities !== undefined ? { capabilities: result.capabilities } : {}),
+          ...(result.model !== undefined ? { model: result.model } : {}),
+          ...(result.alreadyRunning ? { alreadyRunning: true } : {}),
+        },
+        via: "start",
+      });
+    }
 
     const filePath = await resolveSessionPath(id);
 
@@ -310,7 +334,9 @@ export async function GET(
       ?? (await resolveAttachBySessionId(id))
       ?? (getRpcSession(id)?.isAlive() ? getRpcSession(id) : resolveAnySession(id));
     if (!session || !session.isAlive()) {
-      return NextResponse.json({ running: false });
+      // E8: the page uses `alive` to decide whether to show the start veil.
+      const { sessionAlive } = await import("@/lib/session/start-command");
+      return NextResponse.json({ running: false, alive: sessionAlive(id) });
     }
 
     const state = await session.send({ type: "get_state" }) as Record<string, unknown>;

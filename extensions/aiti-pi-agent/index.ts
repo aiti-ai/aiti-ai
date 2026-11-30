@@ -233,6 +233,7 @@ export default {
           // not to a parallel-session ACP identity.
           priority: 10,
           agentKey: spec.agentKey,
+          reapable: true, // pi subprocess spawned by pi-web (idle reap, E6)
           // The core may host this backend's process in a detachable wrapper; the
           // handle adopts the live process on reattach (see PiSpawnHandle.attach).
           detachable: true,

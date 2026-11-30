@@ -973,6 +973,7 @@ export default {
         type: "cursor-agent",
         label: "Cursor Agent CLI (legacy)",
         agentKey: "cursor",
+        reapable: true, // CLI process spawned by pi-web (idle reap, E6)
         priority: 10,
         // The core may host this backend's process in a detachable wrapper (an
         // in-flight CLI turn then survives a restart); adoption via `attached`.
