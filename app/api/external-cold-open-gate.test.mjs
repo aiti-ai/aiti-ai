@@ -53,6 +53,12 @@ test("E10/E20 import and portable JSON export proxy the extension service", () =
   assert.match(exportJsonRoute, /importToo/);
 });
 
+test("cold list_models is answered from static catalogs, no backend spawn", () => {
+  assert.match(agent, /body\.type === "list_models" && !existing\?\.isAlive\(\)/);
+  assert.match(agent, /provider\.listModels/);
+  assert.match(hook, /\?light=1/); // E8 initial liveness (veil before the first lease tick)
+});
+
 test("E16: stale cold reads are discarded when a newer read/start has landed", () => {
   assert.match(hook, /readSeq < \(lastReadContextRef\.current\?\.seq \?\? 0\)/);
 });

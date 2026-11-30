@@ -531,11 +531,10 @@ async function reapIdleHandle(handle: SessionHandle): Promise<void> {
     const wrapper = await getWrapperStarter().catch(() => undefined);
     if (wrapper?.describe(handle.id)) {
       await wrapper.kill(handle.id).catch(() => false);
-    } else if (isReapableHandle(handle)) {
-      // Direct child / ACP spawner: dispose is our own teardown, never a
-      // desktop process we merely attached to.
-      await handle.dispose();
     }
+    // A reapable direct child needs no extra call here: removeHandleEverywhere()
+    // below disposes it (our own process — E6/E13), and doing both would run
+    // dispose twice (harmless for real handles, but a misleading contract).
   } catch { /* best effort — the removal below still runs */ }
   removeHandleEverywhere(handle);
 }

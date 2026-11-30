@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { resolveSessionPath } from "@/lib/session-reader";
+import { resolveSessionPath, readSessionHeader } from "@/lib/session-reader";
 import { getOfflineSessionStats, startRpcSession, getRpcSession, setRpcSessionTools } from "@/lib/rpc-manager";
 import { cwdMissingBody, missingCwdFromBody } from "@/lib/missing-cwd";
 import { applyQueuedFlag, cancelCompactQueue, parkCompactIfBusy, type CompactQueueWrapper } from "@/lib/compact-queue";
@@ -8,6 +8,7 @@ import { HandleSessionAdapter } from "@/lib/session";
 import { sendWithAcceptWindow, PROMPT_FAMILY_TYPES } from "@/lib/agent-command-accept";
 import { errorMessage } from "@/lib/errors";
 import { startSession } from "@/lib/session/start-command";
+import { findProvidersForAgent } from "@/lib/session/providers";
 
 /**
  * Accept-style sending for prompt-family commands: settles within the window → original-semantics
@@ -161,6 +162,28 @@ export async function POST(
     if (body.type === "get_usage" && !existing?.isAlive()) {
       return NextResponse.json({ success: true, data: { usage: null } });
     }
+    // E4-lite / cold-open guard: the composer asks for list_models on mount. For a
+    // dormant external session that POST used to resume the backend just to fill a
+    // picker hidden behind the start veil. Answer from provider static catalogs
+    // (no process) instead; an empty list simply leaves the picker empty until start.
+    if (body.type === "list_models" && !existing?.isAlive()) {
+      const header = filePath ? readSessionHeader(filePath) as unknown as { extId?: string } | null : null;
+      const extId = header?.extId ?? (id.includes(":") && !id.startsWith("pi:") ? id : null);
+      const agent = extId ? extId.slice(0, extId.indexOf(":")) : "";
+      if (extId && agent !== "pi") {
+        for (const provider of findProvidersForAgent(agent)) {
+          if (typeof provider.listModels !== "function") continue;
+          try {
+            const models = await provider.listModels();
+            return NextResponse.json({ success: true, data: { models: models ?? [] } });
+          } catch {
+            // static probe failed → try the next candidate, then answer empty
+          }
+        }
+        return NextResponse.json({ success: true, data: { models: [] } });
+      }
+    }
+
     // Placeholder uuid (the persistent pi anchor for external agent sessions): on a registry miss,
     // route to the real backend via the placeholder file — never start a local runtime for a
     // placeholder file (that would run it as an empty-shell pi session).
