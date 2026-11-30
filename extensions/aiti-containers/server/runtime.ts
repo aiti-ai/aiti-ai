@@ -380,3 +380,130 @@ export function parseSystemUsage(stdout: string): SystemUsageRow[] {
     reclaimable: trim(r.Reclaimable),
   }));
 }
+
+/** Docker-style human size ("1.14GB", "964kB", "0B") -> bytes; null when unparseable. */
+export function sizeBytes(text: string): number | null {
+  const m = String(text || "").trim().match(/^([\d.]+)\s*(B|kB|KB|MB|GB|TB)?$/i);
+  if (!m) return null;
+  const v = Number(m[1]);
+  if (!Number.isFinite(v)) return null;
+  const unit = (m[2] || "B").toUpperCase();
+  const mult = unit === "B" ? 1 : unit === "KB" ? 1e3 : unit === "MB" ? 1e6 : unit === "GB" ? 1e9 : 1e12;
+  return Math.round(v * mult);
+}
+
+export interface DfContainerRow {
+  id: string;
+  name: string;
+  image: string;
+  size: string;
+  sizeBytes: number | null;
+  running: boolean;
+}
+
+export interface DfImageRow {
+  id: string;
+  ref: string;
+  dangling: boolean;
+  size: string;
+  sizeBytes: number | null;
+  /** UNIQUE SIZE: bytes actually freed when this image is removed (shared layers stay). */
+  uniqueSize: string;
+  uniqueSizeBytes: number | null;
+  inUse: boolean;
+}
+
+export interface DfVolumeRow {
+  name: string;
+  size: string;
+  sizeBytes: number | null;
+  links: number;
+}
+
+export interface DfVerbose {
+  containers: DfContainerRow[];
+  images: DfImageRow[];
+  volumes: DfVolumeRow[];
+  cacheSizeBytes: number | null;
+}
+
+const splitCols = (line: string): string[] => line.trim().split(/\s{2,}/).filter(Boolean);
+
+const looksLikeId = (v: string): boolean => {
+  const s = String(v || "").replace(/^sha256:/, "");
+  return /^[0-9a-f]{6,}$/i.test(s);
+};
+
+/**
+ * Parse `docker system df -v`: four tabwriter tables (containers / images /
+ * volumes / build cache). Columns are mapped by the header row, so column
+ * order changes between CLI versions are tolerated; rows whose identity field
+ * does not look sane are skipped (guards against values containing 2+ spaces).
+ */
+export function parseSystemDfVerbose(stdout: string): DfVerbose {
+  const lines = String(stdout || "").split(/\r?\n/);
+  const out: DfVerbose = { containers: [], images: [], volumes: [], cacheSizeBytes: null };
+  let section = "";
+  let head: string[] = [];
+  for (const raw of lines) {
+    const line = raw.trim();
+    if (!line) continue;
+    if (/space usage:$/i.test(line)) {
+      section = /containers/i.test(line) ? "containers" : /images/i.test(line) ? "images" : /volumes/i.test(line) ? "volumes" : "";
+      head = [];
+      continue;
+    }
+    if (/^build cache usage:/i.test(line)) {
+      section = "cache";
+      const m = line.match(/build cache usage:\s*(.+)$/i);
+      out.cacheSizeBytes = m ? sizeBytes(m[1]) : null;
+      continue;
+    }
+    if (!section || section === "cache") continue;
+    if (!head.length) {
+      const cols = splitCols(line);
+      if (cols.length >= 2) head = cols;
+      continue;
+    }
+    const cells = splitCols(line);
+    if (cells.length < head.length) continue;
+    const at = (name: string): string => {
+      const i = head.indexOf(name);
+      return i >= 0 && i < cells.length ? cells[i] : "";
+    };
+    if (section === "containers") {
+      const id = at("CONTAINER ID");
+      const name = at("NAMES");
+      const status = at("STATUS");
+      if (!looksLikeId(id) || !name) continue;
+      const size = at("SIZE");
+      out.containers.push({ id, name, image: at("IMAGE"), size, sizeBytes: sizeBytes(size), running: /^up\b/i.test(status.trim()) });
+    } else if (section === "images") {
+      const id = at("IMAGE ID");
+      if (!looksLikeId(id)) continue;
+      const repo = at("REPOSITORY");
+      const tag = at("TAG");
+      const dangling = !repo || repo === "<none>";
+      const size = at("SIZE");
+      const uniqueSize = at("UNIQUE SIZE");
+      const inUse = Number(at("CONTAINERS")) > 0;
+      out.images.push({
+        id,
+        ref: dangling ? id : repo + (tag && tag !== "<none>" ? ":" + tag : ""),
+        dangling,
+        size,
+        sizeBytes: sizeBytes(size),
+        uniqueSize,
+        uniqueSizeBytes: sizeBytes(uniqueSize),
+        inUse,
+      });
+    } else if (section === "volumes") {
+      const name = at("VOLUME NAME");
+      const links = Number(at("LINKS"));
+      if (!name || !Number.isFinite(links)) continue;
+      const size = at("SIZE");
+      out.volumes.push({ name, size, sizeBytes: sizeBytes(size), links });
+    }
+  }
+  return out;
+}
