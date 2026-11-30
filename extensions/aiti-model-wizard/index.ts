@@ -779,7 +779,7 @@ export default {
       "mw.st.satNear": "即将终态报错",
       "mw.st.intervalAuto": "间隔auto",
       "mw.st.intervalS": "间隔{s}s",
-      "mw.st.pinnedTitle": "当前有会话粘住此槽位",
+      "mw.st.pinnedTitle": "粘性 TTL 窗口内使用过此槽位的不同会话数（跨进程近似）",
       "mw.st.pinned": "粘×{n}",
       "mw.st.normal": "正常",
       "mw.st.429cool": "429 冷却",
@@ -794,10 +794,14 @@ export default {
       "mw.st.coolCapped": "超出内部封顶已截断，实际按 cap 雪藏后重试（上游配额可能尚未恢复）",
       "mw.st.coolNoRetryAfter": "上游未给出 retry-after，按默认冷却：{s}s 后重试",
       "mw.st.coolError": "上游连续错误，按错误冷却冻结",
-      "mw.st.tokTitle": "token 流量（进程内累计）：↑ 输入 · ↓ 输出",
+      "mw.st.tokTitle": "token 流量（跨进程、当前日志周期）：↑ 输入 · ↓ 输出",
       "mw.st.tokCache": "↻ 缓存读+写",
-      "mw.st.cumulative": "进程内累计（重启清零）",
-      "mw.st.legend": "▶=最近在用槽位 · 粘×N=当前粘住该槽位的会话数 · 🧊429 冷却带「约 X 后」= 上游 retry-after 的相对剩余（鼠标悬停看最早恢复日期时间；⚠=超出内部封顶已截断，实际按 cap 提前重试）· ⛔=近期全部 429 或全池持续限流 · ◌=观测过时（无新数据）· ・联=同 key 其他代理联动（按最新观测）· ↑↓↻=token 流量（输入/输出/缓存读+写，成功响应解析，无 usage 的上游不计）· 统计为引擎进程内累计，不落盘",
+      "mw.st.cumulative": "跨进程累计（当前日志周期）",
+      "mw.st.shared": "跨进程",
+      "mw.st.sharedTip": "冷却/降权/用量来自共享 usage log（pi CLI + pi-web 各进程）；粘性指针与 rpm 仍按进程",
+      "mw.st.sharedCool": "跨进程共享冷却",
+      "mw.st.sharedDegraded": "共享降级",
+      "mw.st.legend": "▶=最近在用槽位 · 粘×N=粘性 TTL 窗口内使用过该槽位的不同 client 数（跨进程近似） · 🧊429 冷却带「约 X 后」= 上游 retry-after 的相对剩余（鼠标悬停看最早恢复日期时间；⚠=超出内部封顶已截断，实际按 cap 提前重试）· 🧊…⇄=冷却由其他进程观测到（共享） · ⛔=近期全部 429 或全池持续限流 · ◌=观测过时（无新数据）· ・联=同 key 其他代理联动（按最新观测）· ↑↓↻=token 流量（输入/输出/缓存读+写，成功响应解析，无 usage 的上游不计）· 统计为跨进程当前日志周期累计（来源共享 usage log），rpm 仍为单进程限速",
       "mw.st.ago.sec": "{s}s前",
       "mw.st.ago.min": "{m}m前",
       "mw.st.ago.hour": "{h}h前",
@@ -1843,7 +1847,7 @@ export default {
       "mw.st.satNear": "terminal error imminent",
       "mw.st.intervalAuto": "interval auto",
       "mw.st.intervalS": "interval {s}s",
-      "mw.st.pinnedTitle": "A session is currently pinned to this slot",
+      "mw.st.pinnedTitle": "Distinct sessions that used this slot within the sticky TTL (cross-process approximation)",
       "mw.st.pinned": "pin×{n}",
       "mw.st.normal": "OK",
       "mw.st.429cool": "429 cooldown",
@@ -1858,10 +1862,14 @@ export default {
       "mw.st.coolCapped": "exceeds internal cap, truncated — actually retries after cap quarantine (upstream quota may not have recovered)",
       "mw.st.coolNoRetryAfter": "no upstream retry-after; default cooldown: retry in {s}s",
       "mw.st.coolError": "upstream consecutive errors; frozen on error cooldown",
-      "mw.st.tokTitle": "token traffic (in-process cumulative): ↑ input · ↓ output",
+      "mw.st.tokTitle": "token traffic (cross-process, current log period): ↑ input · ↓ output",
       "mw.st.tokCache": "↻ cache read+write",
-      "mw.st.cumulative": "in-process cumulative (reset on restart)",
-      "mw.st.legend": "▶=most-recently-used slot · pin×N=current sessions pinned to the slot · 🧊429 cooldown with 「~X」= relative remaining of upstream retry-after (hover for earliest recovery datetime; ⚠=exceeds internal cap and truncated, actually retried early per cap) · ⛔=recent all-429 or sustained pool-wide rate-limit · ◌=stale observation (no new data) · ·linked=linked with other proxies sharing the same key (latest observation) · ↑↓↻=token traffic (input/output/cache read+write, parsed from successful responses; upstreams without usage are not counted) · stats are in-process cumulative, not persisted",
+      "mw.st.cumulative": "cross-process cumulative (current log period)",
+      "mw.st.shared": "cross-proc",
+      "mw.st.sharedTip": "cooldowns/penalties/usage come from the shared usage log (pi CLI + pi-web processes); sticky pointers and rpm remain per-process",
+      "mw.st.sharedCool": "cross-process shared cooldown",
+      "mw.st.sharedDegraded": "sharing degraded",
+      "mw.st.legend": "▶=most-recently-used slot · pin×N=distinct clients that used the slot within the sticky TTL (cross-process approximation) · 🧊429 cooldown with 「~X」= relative remaining of upstream retry-after (hover for earliest recovery datetime; ⚠=exceeds internal cap and truncated, actually retried early per cap) · 🧊…⇄=cooldown observed by another process (shared) · ⛔=recent all-429 or sustained pool-wide rate-limit · ◌=stale observation (no new data) · ·linked=linked with other proxies sharing the same key (latest observation) · ↑↓↻=token traffic (input/output/cache read+write, parsed from successful responses; upstreams without usage are not counted) · stats are cross-process cumulative for the current log period (shared usage log); rpm remains per-process",
       "mw.st.ago.sec": "{s}s ago",
       "mw.st.ago.min": "{m}m ago",
       "mw.st.ago.hour": "{h}h ago",
@@ -3888,22 +3896,32 @@ export default {
       // GET /proxy-status → 聚合 / 多 key 代理运行时状态（pi-models-combo 引擎 globalThis 共享状态）
       //   返回：loaded=status() 入口是否就绪（引擎新版本已加载）；present=引擎状态对象是否在（旧版本引擎在跑但无 status 入口）
       //   status=各 provider 代理的槽位健康/冷却/统计（无任何 key 明文）。刷新按钮按需重拉，不轮询。
+      //   meta=cross-process shared state / usage aggregation snapshot (newer engines; absent on older ones).
       if (p[0] === "proxy-status" && req.method === "GET") {
         let status: unknown = null;
+        let meta: unknown = null;
         let loaded = false;
         let present = false;
         try {
           const g = globalThis as any;
           present = !!g?.__piModelsCombo;
+          // Newer engines expose statusReady: await the async usage-log aggregation
+          // before taking the snapshot (single open = fresh cross-process numbers).
+          const ready = g?.__piModelsCombo?.statusReady;
+          if (typeof ready === "function") { try { await ready(); } catch { /* degrade to last snapshot */ } }
           const fn = g?.__piModelsCombo?.status;
           loaded = typeof fn === "function";
-          if (loaded) status = fn();
-        } catch {}
+          const sessionId = String(ctx.searchParams.get("sessionId") || "").trim();
+          if (loaded) status = fn(sessionId ? { sessionId } : undefined);
+          const metaFn = g?.__piModelsCombo?.statusMeta;
+          if (typeof metaFn === "function") meta = metaFn();
+        } catch { /* keep the partial response */ }
         return json({
           ok: true,
           loaded,
           present,
           status: Array.isArray(status) ? status : [],
+          meta,
           ts: Date.now(),
         });
       }

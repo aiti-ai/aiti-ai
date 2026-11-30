@@ -1,6 +1,19 @@
 // 测试共享工具：free port、假上游、断言计数器
+import fs from "node:fs";
 import http from "node:http";
 import net from "node:net";
+import os from "node:os";
+import path from "node:path";
+
+// Test isolation: never let a test proxy append to the real agent data dir.
+// Tests that need their own agent dir override this after importing util.
+if (!process.env.PI_CODING_AGENT_DIR) {
+  process.env.PI_CODING_AGENT_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "pmc-test-agent-"));
+}
+// Cross-process decision sharing is off by default in tests: most scenarios reuse
+// provider/slot names across cases, and a cooldown from one case must not leak
+// into the next. Shared-state tests explicitly delete/override this switch.
+if (process.env.PMC_SHARED_STATE === undefined) process.env.PMC_SHARED_STATE = "0";
 
 /** 拿一个真实可用空闲端口（listen(0) → close → 复用） */
 export const freeP = () =>
