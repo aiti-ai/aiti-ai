@@ -209,7 +209,7 @@ const GUARDS = [
     ],
   },
   {
-    name: "\"New session\" silent background fork (composer button: fork_branch the current leaf + background prompt, no session switch)",
+    name: "Composer Fork button (host file copy): present for pi sessions with a draft, no capability gate",
     file: "./ChatInput.tsx",
     must: [
       /onForkNew/,                                     // button contract (shown only when the composer has content)
@@ -241,20 +241,36 @@ const GUARDS = [
     ],
   },
   {
-    name: "\"New session\" fork starts in the background without switching away (busy waits for acceptance; single success toast, error toast on failure)",
+    name: "Composer Fork runs on the host (forkSessionCopy): a file copy that never starts, attaches or wakes the source runtime",
     file: "../hooks/useAgentSession.ts",
     must: [
-      /type: "fork_branch"/,
-      /await sendAgentCommand\(newSessionId,[\s\S]*?type: "prompt"/, // wait for acceptance (busy covers through successful creation)
-      /t\("session\.forkStartFailed", \{ error: msg \}\)/,   // startup failure = error toast + keep input
-      /t\("session\.forkBackgroundOk"\)/,                    // the single toast on success
+      /const forkSessionCopy = useCallback/,                      // the only composer-fork entry point
+      /`\/api\/sessions\/\$\{encodeURIComponent\(sid\)\}\/fork`/, // POSTs the sidebar's file-fork route
+      /forkFailureMessage\(data\.code/,                          // refusal codes localized (not_found/unsaved/empty/side)
+    ],
+    not: [
+      /type: "fork_branch"/,                                       // the agent-command path cold-started the source (idle spawn/BridgeOccupied)
+      /session\.forkBackgroundOk/,                                 // old background-only toast (the fork now switches)
     ],
   },
   {
-    name: "ChatWindow: new-session fork button wiring (fresh draft sessions/external backends don't wire it — local pi sessions only)",
+    name: "Composer Fork switches to the copy and sends the draft there (handoff pipe + source draft cleared)",
     file: "./ChatWindow.tsx",
     must: [
-      /onForkNew=\{isNew \|\| sessionCapabilities \? undefined : handleForkNew\}/,
+      /canForkSessionInComposer\(\{/,                              // the pi-file policy decides, not `capabilities`
+      /getDraftApi\(\)\?\.clearAllDrafts\(session\.id\)/,        // the draft was consumed by the copy
+      /onForkHandoff\(\{ sessionId: created\.sessionId, message, images, session: created\.session \}\)/,
+    ],
+    not: [
+      /onForkNew=\{isNew \|\| sessionCapabilities \? undefined : handleForkNew\}/, // the old capability gate hid every pi subprocess session
+    ],
+  },
+  {
+    name: "Capability declarations are per session: a switch clears them (a stale external backend must not gate local pi controls)",
+    file: "../hooks/useAgentSession.ts",
+    must: [
+      /const capabilitySessionId = opts\.session\?\.id \?\? null;/,
+      /setSessionCapabilities\(null\);\n\s*setBackendSource\(undefined\);/, // clears both on the switch
     ],
   },
   {

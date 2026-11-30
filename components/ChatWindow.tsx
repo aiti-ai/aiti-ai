@@ -40,6 +40,9 @@ import type { NewSessionPreparer } from "@/hooks/new-session-preparers";
 import type { PendingRecoveryItem, QueueEntry } from "@/lib/queue-store";
 import { useRecoveryProviderItems, routeRecoveryResolve } from "@/lib/composer/recovery";
 import { runSessionForkGates } from "@/lib/ext/fork-gates";
+import { canForkSessionInComposer } from "@/lib/composer-fork-policy";
+import { getDraftApi } from "@/lib/composer/draft-api";
+import { setDraft } from "@/lib/draft-store";
 import { ExtensionStatusBar, ExtensionStatusToast } from "./ExtensionStatusBar.tsx";
 import { AnsiText } from "./AnsiText.tsx";
 import { useI18n } from "@/hooks/useI18n";
@@ -102,6 +105,11 @@ interface Props {
   onSessionForked?: (newSessionId: string, session?: SessionInfo) => void;
   /** "Edit from here" on forkRebindHandoff backends (pi spawn): switch the shell to the branched child session and auto-send there. */
   onEditFromHereHandoff?: (handoff: { sessionId: string; message: string; images?: AttachedImage[] }) => void;
+  /**
+   * The composer's Fork: switch to the copy and send the draft there (same pipe as the
+   * edit-from-here handoff — the new session loads, then its own send path runs).
+   */
+  onForkHandoff?: (handoff: { sessionId: string; message: string; images?: AttachedImage[]; session?: SessionInfo }) => void;
   /** External-session placeholder/alias ids resolved by the server into real composite ids (e.g. zcode:new-* → zcode:sess_*). */
   onSessionIdCanonicalized?: (previousId: string, canonicalId: string) => void;
   /** A subagent's or side chat's tab beside the main chat: the page's global shortcuts stay with the main chat. */
@@ -438,7 +446,7 @@ export interface CompactControls {
  * inputs collapse their full JSON into the details view.
  */
 
-export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initialScrollPosition, onScrollPositionChange, sessionRunning, newSessionCwd, newSessionWorkspace = null, workspaceOptions = [], onNewSessionWorkspaceChange, newSessionDraftKey, newSessionContextBar, initialNewSessionChoices, onNewSessionChoicesChange, onAgentEnd, onSessionEnded, onToolEnd, onAttentionNeeded, onSessionCreated, onSessionForked, onEditFromHereHandoff, panel = false, onSideSession, onSessionIdCanonicalized, modelsRefreshKey, chatInputRef, onBranchDataChange, onSystemPromptChange, onSystemToolsChange, onSystemInfoLoaderChange, onDebugSnapshotReaderChange, onSessionStatsChange, onSessionStatsPanelOpen, onSessionStatsRefresherRegister, onBackendUsageRefresherRegister, onCompactControlsRegister, onOpenSettings, onContextUsageChange, onBackendUsageChange, onDisplayModelChange, onOpenFile, onFilesUploaded, onOpenSubagent, onExportQueue, onOpenSession, onAskInNewChat, quoteSelectionEnabled = false, initialPrompt, initialPromptImages, onInitialPromptConsumed, soundEnabled = true, onSoundToggle, playDoneSound = () => {}, unlockAudio, holdAudio }: Props) {
+export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initialScrollPosition, onScrollPositionChange, sessionRunning, newSessionCwd, newSessionWorkspace = null, workspaceOptions = [], onNewSessionWorkspaceChange, newSessionDraftKey, newSessionContextBar, initialNewSessionChoices, onNewSessionChoicesChange, onAgentEnd, onSessionEnded, onToolEnd, onAttentionNeeded, onSessionCreated, onSessionForked, onEditFromHereHandoff, onForkHandoff, panel = false, onSideSession, onSessionIdCanonicalized, modelsRefreshKey, chatInputRef, onBranchDataChange, onSystemPromptChange, onSystemToolsChange, onSystemInfoLoaderChange, onDebugSnapshotReaderChange, onSessionStatsChange, onSessionStatsPanelOpen, onSessionStatsRefresherRegister, onBackendUsageRefresherRegister, onCompactControlsRegister, onOpenSettings, onContextUsageChange, onBackendUsageChange, onDisplayModelChange, onOpenFile, onFilesUploaded, onOpenSubagent, onExportQueue, onOpenSession, onAskInNewChat, quoteSelectionEnabled = false, initialPrompt, initialPromptImages, onInitialPromptConsumed, soundEnabled = true, onSoundToggle, playDoneSound = () => {}, unlockAudio, holdAudio }: Props) {
   const { t } = useI18n();
   const isMobile = useIsMobile();
   const isCompact = useIsCompact();
@@ -594,7 +602,7 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
     lastUserMsgRef, promptAnchorActive,
     editEntryId, cancelEdit,
     showScrollToBottom,
-    handleSend, handleAbort, startSideChat, handleFork, handleForkNew, forkIntoCwd, handleNavigate, handleEditFromStartSend, handleModelChange,
+    handleSend, handleAbort, startSideChat, handleFork, forkSessionCopy, forkIntoCwd, handleNavigate, handleEditFromStartSend, handleModelChange,
     handleCompact, handleSteer, handleFollowUp, handlePromptWithStreamingBehavior, handleAbortCompaction,
     dismissCompactError,
     refreshSessionStats,
@@ -647,6 +655,27 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
   const forkFromMessage = useCallback((entryId: string, message: UserMessage) => {
     void handleFork(entryId, { value: getUserMessageText(message), images: getUserMessageDraftImages(message) });
   }, [handleFork]);
+
+  /**
+   * Composer Fork: copy this session's branch on disk (forkSessionCopy() — no runtime is
+   * started or woken on the source, so an idle or subprocess-hosted session forks fine),
+   * then switch to the copy and send the draft there. The draft is consumed by the copy,
+   * so the source's draft slots are cleared; the handoff pipe sends it once the new
+   * session has loaded (a switch with no handoff wiring keeps the draft instead).
+   */
+  const handleForkNew = useCallback(async (message: string, images?: AttachedImage[]): Promise<boolean> => {
+    const created = await forkSessionCopy();
+    if (!created) return false;
+    if (!onForkHandoff) {
+      // A future caller without the handoff pipe still gets the draft on the copy.
+      setDraft(created.sessionId, { value: message, images: images ?? [] });
+      onSessionForked?.(created.sessionId, created.session);
+      return false;
+    }
+    if (session?.id) getDraftApi()?.clearAllDrafts(session.id);
+    onForkHandoff({ sessionId: created.sessionId, message, images, session: created.session });
+    return true;
+  }, [forkSessionCopy, onForkHandoff, onSessionForked, session?.id]);
 
   // While this session's run is under way its chime may come with the phone
   // locked, where a suspended context cannot start again (#1157).
@@ -1715,10 +1744,17 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
       onSend={handleSendWrapped}
       onAbort={handleAbortRequest}
       aborting={aborting}
-      // Fork-new-session is only available for local pi sessions (non-empty
-      // sessionCapabilities = external backend; the handle adapter has no fork_branch);
-      // fresh draft sessions with nothing to copy don't wire it either.
-      onForkNew={isNew || sessionCapabilities ? undefined : handleForkNew}
+      // Fork copies the session on disk (the sidebar's engine): available to every pi
+      // session — in-process, spawn/subprocess and TUI-bridge — running or idle, since no
+      // backend command is involved. External agents, side chats, subagents and the
+      // fresh-session composer have no pi file to copy (lib/composer-fork-policy.ts).
+      onForkNew={canForkSessionInComposer({
+        isNew,
+        missingCwd: Boolean(missingCwd),
+        relationKind: session?.relation?.kind,
+        agent: session?.agent,
+        sessionId: session?.id,
+      }) ? handleForkNew : undefined}
       // Steer needs a mid-run injection surface the backend actually has: gate it by
       // capability like setModel/compact do, otherwise the button appears on every
       // steer:false backend (qoder/codex/cursor/…) and silently enqueues a follow-up.

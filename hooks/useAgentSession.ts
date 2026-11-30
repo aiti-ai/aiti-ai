@@ -990,6 +990,15 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
   /** Backend session's latest-run usage (fetched from the API when the get_usage capability exists) */
   const [backendUsage, setBackendUsage] = useState<{ inputTokens?: number; outputTokens?: number; costUsd?: number; credits?: { remaining?: number; usedPercent?: number; unit?: string }; quotaExceeded?: boolean; buckets?: Array<{ name: string; remaining?: number; total?: number }> } | null>(null);
   const [backendSource, setBackendSource] = useState<string | undefined>(undefined);
+  // A capability declaration belongs to the session it was read from: a switch must
+  // clear it. Left stale, an external backend opened earlier (qoder/zcode) kept gating
+  // the next local pi session as if it were that backend — composer Fork, compact,
+  // steer and setModel all read this object.
+  const capabilitySessionId = opts.session?.id ?? null;
+  useEffect(() => {
+    setSessionCapabilities(null);
+    setBackendSource(undefined);
+  }, [capabilitySessionId]);
   const [pendingRecovery, setPendingRecovery] = useState<PendingRecoveryItem[]>([]);
   const [queueTrash, setQueueTrash] = useState<QueueTrashItem[]>([]);
   /** True when the current pending-recovery list came from an import (not a
@@ -4063,55 +4072,44 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     }
   }, [addNotice, onSessionForked, t]);
 
-  /** Fork a new session (composer "new session" button, silent and in the
-   *  background): copy the branch from the current leaf (full context, also
-   *  usable while running — fork_branch neither replaces nor closes the source
-   *  session), then start the new session in the background with the input as
-   *  its first user message. Does not switch the current selection — the user
-   *  stays in the original session; the new session enters the sidebar via the
-   *  running broadcast. Returns false = not created (nothing to copy / backend
-   *  unsupported); the notice has already been surfaced. */
-  const handleForkNew = useCallback(async (message: string, images?: AttachedImage[]): Promise<boolean> => {
+  /**
+   * The composer's Fork, executed on the HOST: copies the session's current branch
+   * (full context) to a new pi session file next to it (POST /api/sessions/[id]/fork,
+   * the sidebar's Fork engine). No AgentSession is started, attached or woken — an idle
+   * source stays idle and a source held by another instance does not 409. Everything
+   * after the copy (switch, draft delivery) is the caller's business.
+   *
+   * Returns the copy's id and catalogue row, or null when nothing was created (the
+   * refusal/error notice has already been surfaced).
+   */
+  const forkSessionCopy = useCallback(async (): Promise<{ sessionId: string; session: SessionInfo } | null> => {
     const sid = sessionIdRef.current;
-    if (!sid) return false;
-    let newSessionId: string | undefined;
+    if (!sid) return null;
     try {
-      // No entryId passed → the server uses the current leaf (full context).
-      const result = await sendAgentCommand<{ cancelled?: boolean; newSessionId?: string }>(sid, {
-        type: "fork_branch",
+      const res = await fetch(apiUrl(`/api/sessions/${encodeURIComponent(sid)}/fork`), {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: "{}",
       });
-      const { cancelled, newSessionId: created } = result ?? {};
-      if (cancelled || !created) {
-        addNotice({ type: "error", message: t("session.forkNoHistory") });
-        return false;
+      const data = await res.json().catch(() => ({})) as {
+        sessionId?: string;
+        session?: SessionInfo;
+        code?: string;
+        error?: string;
+      };
+      if (!res.ok || !data.sessionId || !data.session) {
+        const { key, params } = forkFailureMessage(data.code, data.error ?? `HTTP ${res.status}`);
+        addNotice({ type: "error", message: translate(key, params) });
+        return null;
       }
-      newSessionId = created;
+      return { sessionId: data.sessionId, session: data.session };
     } catch (e) {
-      console.error("Fork new session failed:", e);
+      console.error("Fork session failed:", e);
       const msg = e instanceof Error ? e.message : String(e);
-      addNotice({ type: "error", message: `Failed to fork session: ${msg}` });
-      return false;
+      addNotice({ type: "error", message: t("session.forkFailed", { error: msg }) });
+      return null;
     }
-    // Silent background start: deliver the first prompt to the new session (the /api/agent route cold-starts the
-    // wrapper from the session file) without switching the current selection. Wait for acceptance (forking a new
-    // session is heavy: extension loading / agent process, acceptance window capped at 10s) — the button's busy
-    // state covers up to this point; the first toast pops only on success, an error toast on failure.
-    const piImages = images?.map((img) => ({ type: "image" as const, data: img.data, mimeType: img.mimeType }));
-    try {
-      await sendAgentCommand(newSessionId, {
-        type: "prompt",
-        message,
-        ...(piImages?.length ? { images: piImages } : {}),
-      });
-    } catch (e) {
-      console.error("Fork new session: background start failed:", e);
-      const msg = e instanceof Error ? e.message : String(e);
-      addNotice({ type: "error", message: t("session.forkStartFailed", { error: msg }) });
-      return false;
-    }
-    addNotice({ type: "success", message: t("session.forkBackgroundOk") });
-    return true;
-  }, [addNotice, t]);
+  }, [addNotice, t, translate]);
 
   /**
    * pi's Fork for a session whose folder is gone (pi 1.5.2): the whole session
@@ -6164,7 +6162,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     sessionIdRef, messagesEndRef, scrollContainerRef, runStartedAtRef, userScrolledAwayRef,
     lastUserMsgRef, pendingScrollToUserRef, initialScrollDoneRef,
     // Actions
-    handleSend, handleAbort, startSideChat, handleFork, handleForkNew, forkIntoCwd, handleNavigate, handleEditFromStartSend, handleModelChange,
+    handleSend, handleAbort, startSideChat, handleFork, forkSessionCopy, forkIntoCwd, handleNavigate, handleEditFromStartSend, handleModelChange,
     handleCompact, handleSteer, handleFollowUp, handlePromptWithStreamingBehavior, handleAbortCompaction,
     dismissCompactError,
     handleRecallQueue,
