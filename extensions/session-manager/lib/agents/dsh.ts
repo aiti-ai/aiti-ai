@@ -163,9 +163,11 @@ export function createDshAdapter(): AgentAdapter {
           const msg = d?.message as Record<string, unknown> | undefined;
           const content = Array.isArray(msg?.content) ? msg!.content as Array<Record<string, unknown>> : [];
           const texts: string[] = [];
+          const thoughts: string[] = [];
           for (const c of content) {
             if (c.type === "text" && typeof c.text === "string" && c.text.trim()) texts.push(c.text);
-            // reasoning blocks kept out of the timeline (viewer noise)
+            // Reasoning rides on this message row (its own row would be an empty bubble).
+            else if (c.type === "reasoning" && typeof c.text === "string" && c.text.trim()) thoughts.push(c.text);
           }
           const text = texts.join("\n").trim();
           if (!text) continue;
@@ -175,6 +177,7 @@ export function createDshAdapter(): AgentAdapter {
             entryId: `${seq}`, role: "assistant",
             ts: e.time ? new Date(e.time).toISOString() : null,
             model: typeof msg?.model === "string" ? msg.model : undefined,
+            ...(thoughts.length ? { thinking: thoughts.join("\n\n") } : {}),
             text,
           });
           continue;
