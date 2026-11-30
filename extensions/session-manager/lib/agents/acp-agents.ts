@@ -431,24 +431,43 @@ export function createGrokAdapter(): AgentAdapter {
 	function messagesFromUpdates(path: string): IndexedMessage[] {
 		let raw = ""; try { raw = readFileSync(path, "utf8"); } catch { return []; }
 		const messages: IndexedMessage[] = [];
+		// Thought chunks precede the answer they belong to; they ride on that assistant row
+		// (a row of their own would render an empty bubble and inflate messageCount).
+		let pendingThinking = "";
 		for (const line of raw.split("\n")) {
 			if (!line.trim()) continue;
 			let e: { params?: { update?: { sessionUpdate?: string; contentBlock?: { text?: unknown }; content?: { text?: unknown } } } };
 			try { e = JSON.parse(line) as typeof e; } catch { continue; }
 			const kind = e.params?.update?.sessionUpdate ?? "";
-			const role = kind === "user_message_chunk" ? "user" : kind === "agent_message_chunk" ? "assistant" : null;
-			if (!role) continue; // thought_chunk / tool_call / tool_call_update 不进文本面
-			// ACP content 可以是单 block 对象（{type:"text",text}）或 string/数组 —— textOf 只吃后两种
 			const block = e.params?.update?.contentBlock ?? e.params?.update?.content;
-			const text = (block && typeof block === "object" && !Array.isArray(block)
-				? typeof (block as { text?: unknown }).text === "string" ? (block as { text: string }).text : ""
-				: textOf(block)).trim();
+			const blockText = (b: unknown): string => (b && typeof b === "object" && !Array.isArray(b)
+				? typeof (b as { text?: unknown }).text === "string" ? (b as { text: string }).text : ""
+				: textOf(b)).trim();
+			if (kind === "agent_thought_chunk") {
+				const thought = blockText(block);
+				if (thought) pendingThinking += (pendingThinking ? "\n\n" : "") + thought;
+				continue;
+			}
+			const role = kind === "user_message_chunk" ? "user" : kind === "agent_message_chunk" ? "assistant" : null;
+			if (!role) continue; // only text chunks belong in the text surface (tool frames skipped)
+			const text = blockText(block);
 			if (!text) continue;
 			// system-reminder 注入帧（grok CLI 把上下文注入当 user chunk 写盘）不进会话文本面（kimi 同款先例）
 			if (role === "user" && text.includes("<system-reminder>")) continue;
 			const last = messages[messages.length - 1];
-			if (last && last.role === role) last.text += (last.text ? "\n" : "") + text;
-			else messages.push({ entryId: `${messages.length + 1}`, role, ts: null, text });
+			if (last && last.role === role) {
+				last.text += (last.text ? "\n" : "") + text;
+				if (role === "assistant" && pendingThinking) { last.thinking = pendingThinking; pendingThinking = ""; }
+			} else {
+				messages.push({
+					entryId: `${messages.length + 1}`,
+					role,
+					ts: null,
+					...(role === "assistant" && pendingThinking ? { thinking: pendingThinking } : {}),
+					text,
+				});
+				if (role === "assistant") pendingThinking = "";
+			}
 		}
 		return messages;
 	}
