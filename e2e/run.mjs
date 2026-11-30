@@ -298,6 +298,10 @@ try {
       style.textContent = hideDock + (window.matchMedia("(max-width: 640px)").matches ? hideSidebar : "");
       document.addEventListener("DOMContentLoaded", () => document.head.append(style));
       if (document.head) document.head.append(style);
+      // The cold-start veil deliberately covers the composer until the first click;
+      // these checks target upstream interaction points, so opt into the "type
+      // directly" preference (the veil itself is covered by scripts/e2e-cold-open.mjs).
+      try { localStorage.setItem("pi-web:cold-start-direct", "1"); } catch {}
     });
     // A cold Turbopack compile plus extension manifest loading can exceed 30s
     // on a busy developer machine; the first session-state wait is the victim.
