@@ -20,7 +20,10 @@ import { movePanelTab, orderPanelTabs } from "@/lib/panel-tab-order";
 import { openFileTab, openFolderTab, saveFileViewerState, findDormantFileFacePath, saveParkedFileViewerState, switchFileWorkspace, type ParkedFileWorkspace } from "./file-tab-state.ts";
 import { SettingsSectionIcon } from "./SettingsSectionIcon.tsx";
 import dynamic from "next/dynamic";
-import { ExtSlotsProvider, ExtSlot, TakeoverSlot, useExtSlotItems, useExtMetas, dispatchChatSend, ExtItemBoundary, registerExtClientService, ensureExtMaterialized, translateExtItemText } from "./ExtSlots.tsx";
+import { ExtSlotsProvider, ExtSlot, TakeoverSlot, useExtSlotItems, useExtMetas, dispatchChatSend, ExtItemBoundary, registerExtClientService, getExtClientService, ensureExtMaterialized, translateExtItemText } from "./ExtSlots.tsx";
+import { FilePanelMoreMenu, RecentList, type CloseAction } from "./FilePanelMoreMenu.tsx";
+import { FILE_RECENTS_EVENT, clearRecents, fetchRecents, forgetRecent, recordRecent } from "@/lib/file-recents-client";
+import type { RecentEntry, RecentKind } from "@/lib/file-recents-shared";
 import type { BackendUsageSnapshot } from "@/lib/ext/types";
 import { decorateTitle, openFullHistory } from "@/lib/demo-seam";
 /** Lazy-loaded SessionSidebar (unified dock plan §7-2): in takeover mode (sidebarContent
@@ -632,6 +635,45 @@ const renderAgentsBadge = (badge: { count: number; running: boolean }, mobile: b
   // width unchanged) → "full" (full-width overlay) → back to "dock". Plan:
   // right-panel tri-state expand design.
   const [rightPanelSizeMode, setRightPanelSizeMode] = useState<"dock" | "wide" | "full">("dock");
+  // Server-owned MRU list for the right dock's recent files/folders. No polling:
+  // one GET on mount, then every mutation's response replaces the state.
+  const [fileRecents, setFileRecents] = useState<RecentEntry[]>([]);
+  const [panelMoreOpen, setPanelMoreOpen] = useState(false);
+  const [emptyRecentKind, setEmptyRecentKind] = useState<RecentKind | null>(null);
+  const panelHeaderRef = useRef<HTMLDivElement | null>(null);
+  const closePanelMore = useCallback(() => setPanelMoreOpen(false), []);
+  useEffect(() => {
+    if (!emptyRecentKind) return;
+    const onPointer = (event: PointerEvent) => {
+      if (!(event.target as Element | null)?.closest?.("[data-empty-recent]")) setEmptyRecentKind(null);
+    };
+    const onKey = (event: KeyboardEvent) => { if (event.key === "Escape") setEmptyRecentKind(null); };
+    document.addEventListener("pointerdown", onPointer);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("pointerdown", onPointer);
+      document.removeEventListener("keydown", onKey);
+    };
+  }, [emptyRecentKind]);
+  useEffect(() => {
+    void fetchRecents().then((entries) => { if (entries) setFileRecents(entries); });
+    const onChanged = (event: Event) => {
+      const entries = (event as CustomEvent<{ entries?: RecentEntry[] }>).detail?.entries;
+      if (Array.isArray(entries)) setFileRecents(entries);
+    };
+    const onAdd = (event: Event) => {
+      const detail = (event as CustomEvent<{ path?: string; kind?: RecentKind }>).detail;
+      if (typeof detail?.path === "string" && (detail.kind === "file" || detail.kind === "folder")) {
+        void recordRecent(detail.path, detail.kind).then((entries) => { if (entries) setFileRecents(entries); });
+      }
+    };
+    window.addEventListener(FILE_RECENTS_EVENT, onChanged);
+    window.addEventListener("pi-web:file-recents-add", onAdd);
+    return () => {
+      window.removeEventListener(FILE_RECENTS_EVENT, onChanged);
+      window.removeEventListener("pi-web:file-recents-add", onAdd);
+    };
+  }, []);
   const rightPanelFullWidth = rightPanelOpen && rightPanelSizeMode === "full" && !isMobile;
   // Snapshot taken when entering "wide"; restored when leaving it (sidebar open
   // state + the user's right-panel width) so the wide layout never persists.
@@ -2748,6 +2790,11 @@ const renderAgentsBadge = (badge: { count: number; running: boolean }, mobile: b
     fileName: string,
     options?: { sourceSessionId?: string | null; modeHint?: "diff"; select?: boolean; page?: number; atRevision?: RevisionRef; target?: FileLinkTarget },
   ) => {
+    // User-initiated opens feed the server-side MRU; restorative opens and
+    // revision views are deliberately excluded.
+    if (options?.select !== false && !options?.atRevision) {
+      void recordRecent(filePath, "file").then((entries) => { if (entries) setFileRecents(entries); });
+    }
     // Revision views are host tabs only: the file-editor dock face guards below match by
     // path alone and would hijack a historical blob into a working-tree editor face.
     if (options?.atRevision) {
@@ -2821,6 +2868,9 @@ const renderAgentsBadge = (badge: { count: number; running: boolean }, mobile: b
     folderName: string,
     options?: { select?: boolean },
   ) => {
+    if (options?.select !== false) {
+      void recordRecent(folderPath, "folder").then((entries) => { if (entries) setFileRecents(entries); });
+    }
     // Folder dock face first (folders uniformly go through the dock state machine —
     // the right-panel dock tab carries the full ⇱ position menu / ✕ / double-click
     // detach; the legacy folder tab has none of these controls). Falls back to the
@@ -2870,6 +2920,33 @@ const renderAgentsBadge = (badge: { count: number; running: boolean }, mobile: b
       })
       .catch(() => {});
   }, [activeCwd, handleCwdChange, handleOpenFolder]);
+
+  // The editor's close family is only offered when the active tab is a real
+  // file; batch left/right are relative to that editor, so the path is required.
+  const activePanelFilePath = useMemo(() => {
+    const id = activeFileTabId ?? "";
+    if (id.startsWith("dock:aiti-editor:file:")) return id.slice("dock:aiti-editor:file:".length);
+    if (id.startsWith("file:")) return id.slice(5);
+    return null;
+  }, [activeFileTabId]);
+  const panelCloseService = getExtClientService<{
+    close: (action: CloseAction, path: string) => Promise<boolean>;
+    support?: (action: CloseAction, path: string) => boolean;
+  }>("aiti-editor.panel-actions");
+  const panelCloseAvailable = Boolean(activePanelFilePath && typeof panelCloseService?.close === "function");
+  const handlePanelCloseAction = useCallback((action: CloseAction) => {
+    if (!activePanelFilePath || !panelCloseService) return;
+    void panelCloseService.close(action, activePanelFilePath);
+  }, [activePanelFilePath, panelCloseService]);
+  const panelCloseSupports = useCallback((action: CloseAction) => {
+    if (!activePanelFilePath || !panelCloseService) return false;
+    return panelCloseService.support
+      ? panelCloseService.support(action, activePanelFilePath)
+      : true; // older extension builds: keep the previous all-four behavior
+  }, [activePanelFilePath, panelCloseService]);
+  // A real folder picker is only available when an extension took over the
+  // pathPicker slot; the host fallback merely reopens the CWD.
+  const hasPathPicker = pathPickerItems.some(hasExtRender);
 
   // ── Generic primitives (policy-free): low-level tab count/pin/bulk-close
   //    capabilities for extensions ──
@@ -6373,7 +6450,7 @@ const renderAgentsBadge = (badge: { count: number; running: boolean }, mobile: b
       >
         {/* Right panel tab bar — same structure as the main top bar: 36px container
             (divider drawn with inset box-shadow, no content-area cost) */}
-        <div style={{
+        <div ref={panelHeaderRef} style={{
           display: "flex",
           alignItems: "center",
           flexShrink: 0,
@@ -6396,6 +6473,7 @@ const renderAgentsBadge = (badge: { count: number; running: boolean }, mobile: b
               onReorderTab={(source, target, after) => setPanelTabOrder(movePanelTab(panelTabs.map((tab) => tab.id), source, target, after))}
             />
           </div>
+          <div data-path-picker="1" style={{ display: "flex", flexShrink: 0 }}>
           {(() => {
             // pathPicker capability (FolderSwitcher from the folder extension); the
             // fallback button opens the CWD when no takeover exists.
@@ -6434,6 +6512,7 @@ const renderAgentsBadge = (badge: { count: number; running: boolean }, mobile: b
               </button>
             );
           })()}
+          </div>
           <button
             type="button"
             className="file-panel-expand-button"
@@ -6459,6 +6538,38 @@ const renderAgentsBadge = (badge: { count: number; running: boolean }, mobile: b
                 : "M8 3H3v5m13-5h5v5M3 16v5h5m13-5v5h-5M3 3l6 6m12-6-6 6M3 21l6-6m12 6-6-6"} />
             </svg>
           </button>
+          <div style={{ position: "relative", flexShrink: 0 }}>
+            <button
+              type="button"
+              data-panel-more-button="1"
+              data-panel-more-vertical="1"
+              aria-haspopup="menu"
+              aria-expanded={panelMoreOpen}
+              aria-controls="file-panel"
+              onClick={() => setPanelMoreOpen((open) => !open)}
+              title={translate("files.panelMore")}
+              aria-label={translate("files.panelMore")}
+              className="file-panel-more-button"
+            >
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                <circle cx="12" cy="5" r="1.8" /><circle cx="12" cy="12" r="1.8" /><circle cx="12" cy="19" r="1.8" />
+              </svg>
+            </button>
+            {panelMoreOpen ? (
+              <FilePanelMoreMenu
+                entries={fileRecents}
+                t={translate}
+                onClose={closePanelMore}
+                onOpenFile={(path) => { setPanelMoreOpen(false); handleOpenFile(path, getFileName(path)); }}
+                onOpenFolder={(path) => { setPanelMoreOpen(false); handleOpenFolder(path, getFileName(path)); }}
+                onOpenCwd={handleOpenCurrentWorkspace}
+                onPickFolder={hasPathPicker ? () => { panelHeaderRef.current?.querySelector<HTMLButtonElement>("[data-path-picker] button")?.click(); } : undefined}
+                onForget={(path, kind) => { void forgetRecent(path, kind).then((entries) => { if (entries) setFileRecents(entries); }); }}
+                onClear={() => { void clearRecents().then((entries) => { if (entries) setFileRecents(entries); }); }}
+                close={panelCloseAvailable ? { onAction: handlePanelCloseAction, support: panelCloseSupports } : undefined}
+              />
+            ) : null}
+          </div>
           <button
             type="button"
             onClick={() => setRightPanelOpen(false)}
@@ -6508,23 +6619,73 @@ const renderAgentsBadge = (badge: { count: number; running: boolean }, mobile: b
                  ? translate("files.clickTabToOpen")
                  : <>
                      <span>{translate("files.noneOpen")}</span>
-                     <button
-                       type="button"
-                       onClick={handleOpenCurrentWorkspace}
-                       title={translate("files.openCwd")}
-                       style={{
-                         display: "flex", alignItems: "center", gap: 6,
-                         padding: "6px 12px",
-                         background: "var(--bg-hover)", border: "1px solid var(--border)",
-                         borderRadius: 6, color: "var(--accent)", cursor: "pointer",
-                         fontSize: 12, fontWeight: 600,
-                       }}
-                     >
-                       <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                         <path d="M4 20h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.93a2 2 0 0 1-1.66-.9l-.82-1.2A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13c0 1.1.9 2 2 2Z" />
-                       </svg>
-                       {translate("files.openCwd")}
-                     </button>
+                     <div style={{ display: "flex", alignItems: "flex-start", gap: 8, flexWrap: "wrap", justifyContent: "center", maxWidth: "100%" }}>
+                       <button
+                         type="button"
+                         onClick={handleOpenCurrentWorkspace}
+                         title={translate("files.openCwd")}
+                         style={{
+                           display: "flex", alignItems: "center", gap: 6,
+                           padding: "6px 12px",
+                           background: "var(--bg-hover)", border: "1px solid var(--border)",
+                           borderRadius: 6, color: "var(--accent)", cursor: "pointer",
+                           fontSize: 12, fontWeight: 600,
+                         }}
+                       >
+                         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                           <path d="M4 20h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.93a2 2 0 0 1-1.66-.9l-.82-1.2A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13c0 1.1.9 2 2 2Z" />
+                         </svg>
+                         {translate("files.openCwd")}
+                       </button>
+                       {(["file", "folder"] as const).map((kind) => (
+                         <div key={kind} data-empty-recent="1" style={{ position: "relative" }}>
+                           <button
+                             type="button"
+                             aria-expanded={emptyRecentKind === kind}
+                             onClick={() => setEmptyRecentKind((current) => current === kind ? null : kind)}
+                             title={translate(kind === "file" ? "files.recentFiles" : "files.recentFolders")}
+                             style={{
+                               display: "flex", alignItems: "center", gap: 6,
+                               padding: "6px 12px",
+                               background: "var(--bg-hover)", border: "1px solid var(--border)",
+                               borderRadius: 6, color: "var(--text)", cursor: "pointer",
+                               fontSize: 12, fontWeight: 600,
+                             }}
+                           >
+                             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                               {kind === "file"
+                                 ? <><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8Z" /><path d="M14 3v5h5" /></>
+                                 : <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z" />}
+                             </svg>
+                             {translate(kind === "file" ? "files.recentFiles" : "files.recentFolders")}
+                             <span aria-hidden="true" style={{ fontSize: 10, color: "var(--text-muted, #888)" }}>▾</span>
+                           </button>
+                           {emptyRecentKind === kind ? (
+                             <div style={{
+                               position: "absolute", top: "100%", right: 0, zIndex: 300,
+                               minWidth: 280, maxWidth: "min(340px, 90vw)", maxHeight: "50vh", overflowY: "auto",
+                               padding: 6, background: "var(--bg, #fff)", border: "1px solid var(--border, #ddd)",
+                               borderRadius: 10, boxShadow: "0 8px 24px rgba(0,0,0,0.18)",
+                             }}>
+                               <RecentList
+                                 entries={fileRecents}
+                                 kind={kind}
+                                 t={translate}
+                                 limit={10}
+                                 onOpen={(path) => {
+                                   setEmptyRecentKind(null);
+                                   if (kind === "file") handleOpenFile(path, getFileName(path));
+                                   else handleOpenFolder(path, getFileName(path));
+                                 }}
+                                 onForget={(path, entryKind) => {
+                                   void forgetRecent(path, entryKind).then((entries) => { if (entries) setFileRecents(entries); });
+                                 }}
+                               />
+                             </div>
+                           ) : null}
+                         </div>
+                       ))}
+                     </div>
                    </>}
             </div>
           ) : null}

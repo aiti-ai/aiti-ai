@@ -2458,6 +2458,24 @@ export function EditorApp(props: Record<string, any>) {
     right: () => { void batchClose("right"); },
     all: () => { void batchClose("all"); },
   };
+  // Expose the exact same actions to the host's right-panel header menu.
+  // A ref keeps the registration stable across re-renders while always
+  // invoking the latest component closures.
+  const closeActionsRef = useRef(closeActions);
+  closeActionsRef.current = closeActions;
+  useEffect(() => {
+    const A = (window as any).__aitiEditor;
+    const owner = () => {};
+    const isVisible = () => !!containerRef.current && !(containerRef.current as any).closest?.("[hidden]");
+    // Only register actions this editor actually owns: dock faces expose just
+    // "self", so the host must not offer left/right/all that silently no-op.
+    const actions: Record<string, () => void> = {};
+    for (const [action, run] of Object.entries(closeActionsRef.current)) {
+      if (typeof run === "function") actions[action] = () => run();
+    }
+    A?._setPanelActionsHandler?.(owner, { path: filePath, isVisible, actions });
+    return () => { A?._clearPanelActionsHandler?.(owner); };
+  }, [filePath]);
   // 批量关闭未保存确认浮层（fixed 居中，任意视图可用）
   const batchAskModal = batchAsk ? (
     <div style={{ position: "fixed", inset: 0, zIndex: 900, display: "flex", alignItems: "center", justifyContent: "center", background: "rgba(0,0,0,0.35)" }}>

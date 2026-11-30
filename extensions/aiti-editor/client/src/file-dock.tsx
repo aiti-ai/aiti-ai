@@ -53,6 +53,13 @@ export function fileItemKey(path: string): string {
 function fileRawId(path: string): string {
   return `file:${normPath(path)}`;
 }
+/** Report an explicit user open to the host's server-side recent list. */
+function noteRecentOpen(path: string): void {
+  try {
+    window.dispatchEvent(new CustomEvent("pi-web:file-recents-add", { detail: { path, kind: "file" } }));
+  } catch { /* ignore */ }
+}
+
 function fileNameOf(path: string): string {
   const p = normPath(path);
   return p.split(/[\\/]/).pop() || p || "…";
@@ -104,6 +111,7 @@ export function openFileFace(path: string, opts?: { auto?: boolean }): void {
   const p = normPath(path);
   if (!p) return;
   addFileInstance(p);
+  if (!opts?.auto) noteRecentOpen(p);
   try { present(fileItemKey(p), "open", opts); } catch { /* ignore */ }
 }
 
@@ -117,6 +125,7 @@ export function dockFile(path: string, zone: DockZone | "sidebar" = "right-panel
   const key = fileItemKey(p);
   const realZone: DockZone = zone === "sidebar" ? sidebarZoneOf(key) : zone;
   addFileInstance(p);
+  noteRecentOpen(p);
   try {
     const closeTabs = fileDockCtx?.closeFileTabs as ((ids: string[]) => void) | undefined;
     if (typeof closeTabs === "function") closeTabs([fileRawId(p)]);

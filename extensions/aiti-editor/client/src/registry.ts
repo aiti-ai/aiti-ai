@@ -34,6 +34,14 @@ export function setupRegistry(ctx: Record<string, any>): void {
     // 脏关闭走 resolve(true) 被静默放行（docs/aiti-editor-right-dock-keepalive-plan.md §9.3）。
     // 改属主 Map——keyed by handler 引用，卸载只删自己的注册（compare-and-clear），互不误伤。
     const askCloseHandlers = new Map<any, { path: string; handle: any; isVisible?: () => boolean }>();
+    // Owner-keyed registry for the right-panel header's close actions. Same
+    // lifetime rule as askCloseHandlers: each EditorApp registers itself and
+    // removes only its own entry on unmount (keep-alive pool safety).
+    const panelActionHandlers = new Map<any, {
+      path: string;
+      isVisible?: () => boolean;
+      actions: Record<string, () => void>;
+    }>();
     // 跨 tab 缓存通知监听器（同病同修：旧单例槽在多实例下只有最后一个挂载的编辑器收得到）
     const cacheUpdateListeners = new Set<(msg: any) => void>();
     const _serverHasOriginal: Record<string, boolean> = {}; // 服务端已存 original 基线标记
@@ -423,6 +431,33 @@ const loadDmp = (): Promise<any> => {
       },
       /** 内部：属主注销——只删自己这份注册，不碰其他编辑器（修单例误清，§9.3） */
       _clearAskCloseHandler(h: any) { askCloseHandlers.delete(h); },
+      /** Whether the exact visible editor for this path exposes a given close action. */
+      closeSupport(action: string, path: string): boolean {
+        const target = [...panelActionHandlers.values()].find((r) =>
+          r.path === String(path) && (!r.isVisible || r.isVisible()));
+        return typeof target?.actions?.[action] === "function";
+      },
+      /** Dispatches a panel-header close action to the exact visible editor for this path. */
+      closeVisible(action: string, path: string): Promise<boolean> {
+        const target = [...panelActionHandlers.values()].find((r) =>
+          r.path === String(path) && (!r.isVisible || r.isVisible()));
+        const run = target?.actions?.[action];
+        if (!run) return Promise.resolve(false);
+        try {
+          return Promise.resolve(run()).then(() => true, () => false);
+        } catch {
+          return Promise.resolve(false);
+        }
+      },
+      /** Internal: EditorApp registers its close actions; unmount removes only its own entry. */
+      _setPanelActionsHandler(h: any, meta?: { path?: string; isVisible?: () => boolean; actions?: Record<string, () => void> }) {
+        panelActionHandlers.set(h, {
+          path: meta?.path ?? "",
+          isVisible: meta?.isVisible,
+          actions: meta?.actions ?? {},
+        });
+      },
+      _clearPanelActionsHandler(h: any) { panelActionHandlers.delete(h); },
       /** 内部：编辑内容缓存（切回继续编辑 / 磁盘变更检测） */
       _cacheGet,
       _cacheSet, _writeServerCache, _hashContent, loadDmp,

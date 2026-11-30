@@ -2932,6 +2932,28 @@ span.token.table {
 .file-panel-expand-button[aria-pressed="true"] {
   color: var(--accent);
 }
+.file-panel-more-button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: var(--top-bar-height);
+  height: var(--top-bar-height);
+  padding: 0;
+  background: var(--bg-selected);
+  border: none;
+  border-left: 1px solid var(--border);
+  color: var(--text);
+  cursor: pointer;
+}
+.file-panel-more-button:hover,
+.file-panel-more-button[aria-expanded="true"] {
+  color: var(--accent);
+}
+.file-panel-more-button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -3px;
+}
 .file-panel-expand-button:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: -3px;

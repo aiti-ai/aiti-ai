@@ -227,10 +227,18 @@ export function syncFolderForCwd(cwd: string | null | undefined): void {
 }
 
 /** ＋ 选择器/添加入口：不存在则加（含配额），已存在则按用户偏好重新带到面前。 */
+/** Report an explicit user open to the host's server-side recent list. */
+function noteRecentOpen(path: string): void {
+  try {
+    window.dispatchEvent(new CustomEvent("pi-web:file-recents-add", { detail: { path, kind: "folder" } }));
+  } catch { /* ignore */ }
+}
+
 export function openFolderInstance(path: string, opts?: { auto?: boolean }): void {
   const p = (path || "").trim();
   if (!p) return;
   addFolderInstance(p);
+  if (!opts?.auto) noteRecentOpen(p);
   try { present(folderItemKey(p), "open", opts); } catch { /* ignore */ }
 }
 
@@ -242,6 +250,7 @@ export function openFolderDocked(path: string, zone: DockZone = "right-panel", o
   const p = (path || "").trim();
   if (!p) return;
   addFolderInstance(p);
+  if (!opts?.auto) noteRecentOpen(p);
   try { present(folderItemKey(p), `dock:${zone}`, opts); } catch { /* ignore */ }
 }
 
