@@ -50,7 +50,13 @@
 - 注入实现（`index.ts`）：`steer()` → 共享层 `routePrompt` → `injectSteer()` → `sendPromptTurn(..., "steer")`。`promptsInFlight` 计数归零才 `finishTurn`（注入可能另起一段 loop，UI 不得中途闪回空闲）；注入失败自动降级入本地队列。
 - CLI 未自报 `promptQueueing` 时注入会 fail-loud → 共享层降级入队（能力位是账本级的，运行时能力是二次闸）。
 - **禁手改账本伪造 pass**：键是二进制路径、值是行为级判据（注入后模型当轮改口），假证据=假按钮复发；`index.ts` 的 `QODER_CAPABILITIES` 基表也保持 `steer:false`。
-- 当前账实（2026-11-20 24 机 Windows 帧级取证）：**steer 保持关闭**。qoderclicn 1.1.87 / 1.1.93（CN 通道最新，2026-11-19 发布）ACP 实跑探针均未过 C2——CLI 自报 `promptQueueing:true`，但主轮 `session/prompt` 在途时注入第二条，**CLI 大多数轮次对注入请求零回应**（300s 无 result 也无 error，违反 JSON-RPC 请求必须有响应；`--frames-out` 帧实锤：同通道 id=1-4 正常往返、仅注入 id 悬空），少数轮次能当轮工具间隙吸收（判据全过）。另 CLI 把标准 ACP `initialized` 通知报 `Method not found`（-32601），其 ACP 层实现粗糙。升级 CLI 后重跑 `tools/steer-probe-acp.mjs --record` 即可（pass 自动覆盖 fail 开门）；探针已支持 `--frames-out` 双向帧采集 + 收口 dump CLI stderr 尾部（`[MessageQueue]` 日志），挂死可归因。
+- 当前账实（2026-11-30 本机复核，48 机 Linux）：**qoderclicn 1.1.102（CN 通道最新）→ steer=on**（`tools/steer-probe-acp.mjs --record`：4 轮 3 pass = PASS，证据键 `<home>/.qoder-cn/bin/qoderclicn/qoderclicn-1.1.102`；dev 30142 + prod 20341 reload 后 `GET /api/session-backends` 均 `qodercn steer=true`）。**qodercli（intl）仍 steer=off**（无 1.1.102 的 ACP 证据）。
+  - **注入语义 = NEXT（不是 NOW）**：ACP 的 `session/prompt` schema 没有 priority 字段，CLI 内部 `toCommand()` 给并发 prompt 补 `priority:"next"`（SDK 文档 `SendPriority`：NOW=尽快 / NEXT=当前处理中这条之后 / LATER=所有排队之后）。实测它在**下一个 loop iteration 边界**靠 `[AgentLoop] Mid-turn drain` 并入**同一个 turn**（CLI 日志逐条可对：`[thread-session] user message queued` → `Mid-turn drain: 1 consumed command(s)` → 同 turn id 的 `loop.iteration.started` 里 `request_message_count` +3）。**由此：注入排队时已经在跑的那个工具调用必然跑完**，用户可感知延迟 ≈ 一个工具调用；这不是注入失败。
+  - **1.1.87 才是真坏的**：注入照样被 drain（模型当轮能看到并回 marker），但**第二条请求永不回响应**（客户端挂死）——1.1.96 changelog "修复 ACP 会话执行期间追加的并发输入已被处理却始终无响应的问题"。intl/CN 通用规律：**< 1.1.96 不许开 steer**。
+  - **探针判据已改（2026-11-30）**：`C0` 自报 / `C1` 注入早于主轮收口 / `C2` 注入请求拿到响应（判挂死）/ `C3` 当轮出现 marker（跨 chunk 拼接判定）且 marker 后无新 tool_call 且 marker 早于主轮响应。旧判据要求"注入后不得有任何 tool_call"，与 NEXT 语义矛盾 → 会把好版本判成 FAIL（1.1.102 曾因此被误判）。注入后 1 个在途 tool_call 记 `lagToolCallsAfterInject` 作为时延证据；两请求收口后无 marker 则 2s 收口不再白等到 deadline。
+  - **`_meta.qoder.priority` 实验（2026-11-30）**：`--meta-priority now|next|later` 三档实测行为**完全一致**（都 1 个在途 tool_call、时间线同形）→ 1.1.102 **忽略**该 `_meta`；ACP 面无法请求 NOW（要「抢在当前工具前」只能自己 `session/cancel` + 重发，那是打断语义、且丢当前工具结果）。
+  - **行为层风险（非传输问题）**：注入指令偶尔被模型当"提示注入"拒掉（实测 1/4 轮出现「treating it as an injected instruction rather than following it」并继续原任务）——marker 判据会把这种轮次判 FAIL，正是要的行为级证据。
+  - 另 CLI 仍把标准 ACP `initialized` 通知报 `Method not found`（-32601），ACP 层实现粗糙；升级 CLI 后重跑 `tools/steer-probe-acp.mjs --record` 即可（pass 覆盖 fail 开门，换二进制后旧证据自动失效）。
 - 探针 Windows 兼容：动态 import 必须走 `pathToFileURL().href`（裸 `D:\` 路径不是合法 ESM specifier）；Node 原生类型剥离不给 node_modules 下的 `.ts` 用——源码仓跑探针需把 `extensions/aiti-qoder-agent/node_modules/@aiti-ai/ext-shared` junction 到**源码** `_shared`（realpath 不含 node_modules 段即可剥离），部署共享根的拷贝不行。
 - 协议取证细节 → `docs/aiti-qoder-steer-injection-plan.md`（stream-json 时代判据，ACP 版判据见 `tools/steer-probe-acp.mjs` 头注释）。
 
@@ -63,7 +69,7 @@
 - **开门**：`node tools/compact-probe-acp.mjs --record`（流程：initialize → session/new → 空会话先发 `/compact`（不认的 CLI 在此 2s 内拒绝，零 credits）→ 只在不被拒时才跑一条 `Reply with exactly: OK` 预热回合 → 再发 `/compact`，等 transcript 出现 `compact_boundary`；判据 C0 命令是否被广告 / C1 未被 ACP 拒绝 / C2 CLI 侧压缩实证）→ reload 扩展 → **新开会话**。
 - **执行实现**（`index.ts`）：`compact(customInstructions?)` → `/compact[ 额外指令]` 当普通 `session_prompt` 发（`sendPromptTurn(..., "primary")`）；回复含拒绝文案 → **原话抛错**（绝不静默成功）；真压缩 → 数字取本次 `compact_boundary` 的 `preTokens/postTokens` 返回（宿主横幅显示真实节省），旧 boundary 不复用（`timestamp` 早于本次调用即丢弃）。
 - **CLI 自动压缩不受门控影响**：本机真会话 transcript 里 `trigger:"auto"` 的 boundary 一直在（~168k → ~4k），手动压缩只是“不用等它自己压”。
-- 当前账实（本机 2026-11-26）：`qoderclicn 1.1.87 → compact=on`（探针 pass + 宿主现网实测 `{tokensBefore:22329, estimatedTokensAfter:673}`）；`qodercli 1.1.83 → compact=off`（探针 fail 留痕）。升级 CLI 后重跑探针即可（pass 覆盖 fail）。
+- 当前账实（本机 2026-11-30）：`qoderclicn 1.1.102 → compact=on`（`tools/compact-probe-acp.mjs --record` PASS：空会话先回「Nothing to compress yet」不耗额度，预热一轮后 `/compact` 28s 落 `compact_boundary` 0→1；dev+prod reload 后 `qodercn compact=true`）；`qodercli 1.1.83 → compact=off`（探针 fail 留痕）。注意**升 CLI 会连带失掉 compact 能力**（证据键含二进制路径，旧版本证据不继承），升级后 steer/compact 两个探针都要重跑。升级 CLI 后重跑探针即可（pass 覆盖 fail）。
 
 ## 红线
 - 禁轮询（setInterval 拉取）；需要等待用事件/回调/SSE（桥的 SSE、aiti-event-bus topics）
