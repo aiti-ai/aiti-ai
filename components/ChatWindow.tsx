@@ -11,6 +11,7 @@ import { splitNoticeLinks, splitNoticeText } from "@/lib/notice-text";
 import { EXTENSION_DIALOG_BASE_WIDTH, fitExtensionDialogWidth } from "@/lib/extension-dialog-fit";
 import { apiUrl, withBasePath } from "@/lib/base-path";
 import { remapColdEntryId, type ColdMessageView } from "@/lib/cold-entry-remap";
+import { COLD_DIRECT_PREF_EVENT, getColdDirectPref, setColdDirectPref } from "@/lib/cold-start-pref";
 
 type ColdAction = (id: string) => boolean | void | Promise<boolean | void>;
 import { useMoneySynced } from "@/lib/money";
@@ -121,6 +122,8 @@ interface Props {
   onSideSession?: (session: SessionInfo, prompt: string | null) => void;
   modelsRefreshKey?: number;
   chatInputRef?: React.RefObject<ChatInputHandle | null>;
+  /** Reports whether this session is currently behind the cold-start veil (top-bar placeholders). */
+  onColdSessionChange?: (cold: boolean) => void;
   onBranchDataChange?: (tree: SessionTreeNode[], activeLeafId: string | null, onLeafChange: (leafId: string | null) => void, locked: boolean) => void;
   onSystemPromptChange?: (prompt: string | null) => void;
   onSystemToolsChange?: (tools: ToolEntry[] | null) => void;
@@ -449,7 +452,7 @@ export interface CompactControls {
  * inputs collapse their full JSON into the details view.
  */
 
-export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initialScrollPosition, onScrollPositionChange, sessionRunning, newSessionCwd, newSessionWorkspace = null, workspaceOptions = [], onNewSessionWorkspaceChange, newSessionDraftKey, newSessionContextBar, initialNewSessionChoices, onNewSessionChoicesChange, onAgentEnd, onSessionEnded, onToolEnd, onAttentionNeeded, onSessionCreated, onSessionForked, onEditFromHereHandoff, onForkHandoff, panel = false, onSideSession, onSessionIdCanonicalized, modelsRefreshKey, chatInputRef, onBranchDataChange, onSystemPromptChange, onSystemToolsChange, onSystemInfoLoaderChange, onDebugSnapshotReaderChange, onSessionStatsChange, onSessionStatsPanelOpen, onSessionStatsRefresherRegister, onBackendUsageRefresherRegister, onCompactControlsRegister, onOpenSettings, onContextUsageChange, onBackendUsageChange, onDisplayModelChange, onOpenFile, onFilesUploaded, onOpenSubagent, onExportQueue, onOpenSession, onAskInNewChat, quoteSelectionEnabled = false, initialPrompt, initialPromptImages, onInitialPromptConsumed, soundEnabled = true, onSoundToggle, playDoneSound = () => {}, unlockAudio, holdAudio }: Props) {
+export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initialScrollPosition, onScrollPositionChange, sessionRunning, newSessionCwd, newSessionWorkspace = null, workspaceOptions = [], onNewSessionWorkspaceChange, newSessionDraftKey, newSessionContextBar, initialNewSessionChoices, onNewSessionChoicesChange, onAgentEnd, onSessionEnded, onToolEnd, onAttentionNeeded, onSessionCreated, onSessionForked, onEditFromHereHandoff, onForkHandoff, panel = false, onSideSession, onSessionIdCanonicalized, modelsRefreshKey, chatInputRef, onColdSessionChange, onBranchDataChange, onSystemPromptChange, onSystemToolsChange, onSystemInfoLoaderChange, onDebugSnapshotReaderChange, onSessionStatsChange, onSessionStatsPanelOpen, onSessionStatsRefresherRegister, onBackendUsageRefresherRegister, onCompactControlsRegister, onOpenSettings, onContextUsageChange, onBackendUsageChange, onDisplayModelChange, onOpenFile, onFilesUploaded, onOpenSubagent, onExportQueue, onOpenSession, onAskInNewChat, quoteSelectionEnabled = false, initialPrompt, initialPromptImages, onInitialPromptConsumed, soundEnabled = true, onSoundToggle, playDoneSound = () => {}, unlockAudio, holdAudio }: Props) {
   const { t } = useI18n();
   const isMobile = useIsMobile();
   const isCompact = useIsCompact();
@@ -1795,6 +1798,7 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
   // History stays readable; a click (or the first keystroke) is the ONLY automatic
   // process-start entry. Status comes from the lease reply (E8), never from opening.
   const [coldDismissedId, setColdDismissedId] = useState<string | null>(null);
+  const [coldDirect, setColdDirect] = useState(false);
   const [coldStarting, setColdStarting] = useState(false);
   const [coldFailure, setColdFailure] = useState<{ message: string; noBackend: boolean } | null>(null);
   const coldAliveConfirmedRef = useRef(false);
@@ -1802,7 +1806,16 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
     setColdDismissedId(null);
     setColdFailure(null);
     coldAliveConfirmedRef.current = false;
+    setColdDirect(getColdDirectPref());
   }, [session?.id]);
+  useEffect(() => {
+    const sync = (e: Event) => {
+      const direct = (e as CustomEvent<{ direct?: boolean }>).detail?.direct;
+      setColdDirect(typeof direct === "boolean" ? direct : getColdDirectPref());
+    };
+    globalThis.addEventListener?.(COLD_DIRECT_PREF_EVENT, sync);
+    return () => globalThis.removeEventListener?.(COLD_DIRECT_PREF_EVENT, sync);
+  }, []);
   // E8: after a GC / external termination the lease reports alive:false again —
   // re-arm the veil (only after having seen this session alive once).
   useEffect(() => {
@@ -1815,8 +1828,9 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
   }, [sessionAlive, coldStarting]);
   const showColdVeil = Boolean(
     session?.id && !isNew && sessionAlive === false && !agentRunning && !sessionBusy
-    && coldDismissedId !== session.id,
+    && !coldDirect && coldDismissedId !== session.id,
   );
+  useEffect(() => { onColdSessionChange?.(showColdVeil); }, [showColdVeil, onColdSessionChange]);
   const startColdSession = useCallback(async (seed?: string): Promise<boolean> => {
     const sid = session?.id;
     if (!sid || coldStarting) return false;
@@ -1938,6 +1952,14 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
               <span style={{ fontSize: 11, color: "var(--text-dim)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
                 {session?.name || session?.agent || "Session"} · a few seconds · no tokens consumed
               </span>
+              <label style={{ display: "inline-flex", alignItems: "center", gap: 4, fontSize: 11, color: "var(--text-dim)", whiteSpace: "nowrap" }}>
+                <input
+                  type="checkbox"
+                  checked={coldDirect}
+                  onChange={(e) => { setColdDirectPref(e.target.checked); setColdDirect(e.target.checked); }}
+                />
+                Type directly (auto-start on send)
+              </label>
             </div>
           )}
         </div>
