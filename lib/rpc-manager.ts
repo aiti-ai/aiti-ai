@@ -284,6 +284,22 @@ export function resolveSessionIdleTimeoutMs(
 /** Resolved once: the debug panel reads it rather than resolving the variable again, which warns. */
 export const SESSION_IDLE_TIMEOUT_MS = resolveSessionIdleTimeoutMs();
 
+/**
+ * Upper bound for the agent_start → agent_settled window (see AgentSessionWrapper.armRunIntent).
+ * A settled frame lost to an extension failure must not pin the running marker (and block idle
+ * reaping) forever. 0 disables the guard for unusually long runs.
+ */
+const DEFAULT_RUN_INTENT_MAX_MS = 30 * 60 * 1000;
+function resolveRunIntentMaxMs(): number {
+  const raw = process.env.PI_WEB_RUN_INTENT_MAX_MS;
+  if (raw === undefined || raw.trim() === "") return DEFAULT_RUN_INTENT_MAX_MS;
+  const parsed = Number(raw);
+  if (Number.isFinite(parsed) && parsed >= 0 && parsed <= 2_147_483_647) return parsed;
+  console.warn(`[pi-web] invalid PI_WEB_RUN_INTENT_MAX_MS "${raw}", falling back to 30 minutes`);
+  return DEFAULT_RUN_INTENT_MAX_MS;
+}
+const RUN_INTENT_MAX_MS = resolveRunIntentMaxMs();
+
 const DEFAULT_SESSION_SHUTDOWN_DEADLINE_MS = 5_000;
 
 /**
@@ -461,6 +477,14 @@ export class AgentSessionWrapper {
   private extensionWidgetGenerations = new Map<string, number>();
   private extensionWidgetsResetting = false;
   private pendingPromptCount = 0;
+  /**
+   * Authoritative run boundary: set on agent_start, cleared on agent_settled. The SDK can drop
+   * isStreaming before the run is truly settled (post-run teardown, boundary hooks, an error frame
+   * followed by a retry/continuation), and pendingPromptCount can reach zero while the run is still
+   * unwinding — relying on those alone made the sidebar and the chat flip to idle mid-run.
+   */
+  private runIntent = false;
+  private runIntentTimer: ReturnType<typeof setTimeout> | null = null;
   /** True while runAgentContinue is delivering a queued follow-up as a prompt. */
   private promptRunning = false;
   /** Prompts that reached send() and wait on the extensions or their admission, not counted yet. */
@@ -689,7 +713,7 @@ export class AgentSessionWrapper {
   }
 
   isRunning(): boolean {
-    return this._alive && (this.pendingPromptCount > 0 || this.promptRunning || this.inner.isStreaming || this.inner.isCompacting || this.manualCompactionWork.size > 0 || this.shellRunning);
+    return this._alive && (this.runIntent || this.pendingPromptCount > 0 || this.promptRunning || this.inner.isStreaming || this.inner.isCompacting || this.manualCompactionWork.size > 0 || this.shellRunning);
   }
 
   /** This run's final state (last assistant message, judged in memory) —
@@ -826,8 +850,12 @@ export class AgentSessionWrapper {
       if (event.type === "agent_start") {
         this.agentRunNeedsCompletion = true;
         this.lastRunAborted = false;
+        this.armRunIntent();
       }
-      if (event.type === "agent_settled") this.lastRunAborted = event.aborted === true;
+      if (event.type === "agent_settled") {
+        this.lastRunAborted = event.aborted === true;
+        this.clearRunIntent();
+      }
       if (event.type === "agent_end") {
         invalidateSessionListCache();
         // Every tool call of the run has finished; nothing is left to replay.
@@ -1282,6 +1310,36 @@ export class AgentSessionWrapper {
         if (id.startsWith(nestedPrefix)) this.activeToolEvents.delete(id);
       }
     }
+  }
+
+  /** Start the agent_start → agent_settled intent window; broadcast so the running set lights up. */
+  private armRunIntent(): void {
+    if (this.runIntent) return;
+    this.runIntent = true;
+    notifyRunningChange();
+    this.clearRunIntentTimer();
+    if (RUN_INTENT_MAX_MS <= 0) return;
+    this.runIntentTimer = setTimeout(() => {
+      this.runIntentTimer = null;
+      if (!this.runIntent || !this._alive) return;
+      console.warn(`[pi-web] ${this.sessionId}: agent run intent still active after ${RUN_INTENT_MAX_MS}ms without agent_settled; clearing`);
+      this.runIntent = false;
+      notifyRunningChange();
+    }, RUN_INTENT_MAX_MS);
+    this.runIntentTimer.unref?.();
+  }
+
+  /** agent_settled is the only terminal frame of the whole run loop (retries included). */
+  private clearRunIntent(): void {
+    if (!this.runIntent) return;
+    this.runIntent = false;
+    this.clearRunIntentTimer();
+    notifyRunningChange();
+  }
+
+  private clearRunIntentTimer(): void {
+    if (this.runIntentTimer) clearTimeout(this.runIntentTimer);
+    this.runIntentTimer = null;
   }
 
   private notifyAgentRunCompleteIfIdle(): void {
@@ -3410,6 +3468,8 @@ export class AgentSessionWrapper {
     // EventSource errors and reconnects instead of staying OPEN on a dead wrapper.
     if (!this.extensionShutdownRequested) this.emit({ type: "session_shutdown" });
     if (this.idleTimer) clearTimeout(this.idleTimer);
+    this.clearRunIntentTimer();
+    this.runIntent = false;
     this.idleDeadlineAt = null;
     if (this.inner.isBashRunning) this.inner.abortBash();
     this.unsubscribe?.();

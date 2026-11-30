@@ -24,6 +24,7 @@ import type { PendingRecoveryItem, QueueEntry, QueueEntryInput, QueueTrashItem }
 import { readCachedModels, writeCachedModels } from "@/lib/models-client-cache";
 import { createSideChat, SIDE_REFUSAL_MESSAGES } from "@/lib/side-chat-client";
 import { missingCwdFromBody } from "@/lib/missing-cwd";
+import { subscribeRunningEvents } from "@/lib/agent-running-events";
 import { forkFailureMessage } from "@/lib/sidebar-actions";
 import {
   deleteSessionViewSnapshot,
@@ -2683,7 +2684,10 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
   // If the server reports idle while we still think it's running, finish
   // through the same settlement path used by non-streaming prompts.
   const reconcileAgentState = useCallback(async (sid: string) => {
-    if (!agentRunningRef.current || sessionIdRef.current !== sid) return;
+    if (sessionIdRef.current !== sid) return;
+    // Snapshot the local verdict before the round trip: a late reply must be judged
+    // against the view that requested it, not one a user action changed meanwhile.
+    const locallyRunning = agentRunningRef.current;
     const runId = promptRunIdRef.current;
     const usageRequestId = ++contextUsageRequestIdRef.current;
     try {
@@ -2692,8 +2696,9 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       const data = await res.json() as { running?: boolean; state?: AgentStateResponse };
       // A slow response can straddle a run boundary (previous run finished
       // and the user already started the next one while this request was in
-      // flight) — everything in it is stale, drop it.
-      if (sessionIdRef.current !== sid || promptRunIdRef.current !== runId) return;
+      // flight) — everything in it is stale, drop it. On the idle probe there is
+      // no run of ours in flight, so a changed local run id is not a conflict.
+      if (sessionIdRef.current !== sid || (locallyRunning && promptRunIdRef.current !== runId)) return;
       const state = data.state;
       applyLiveUsage(state, sid, runId, usageRequestId);
       syncLiveModel(state);
@@ -2713,6 +2718,24 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       // isStreaming (compaction aborts, queued dispatch); stateIsActive falls
       // back to the raw flags when older servers lack the field.
       const busy = data.running && !!state && stateIsActive(state);
+      if (!locallyRunning) {
+        // Reverse direction: the view settled early (agent_settled ahead of the
+        // real teardown, a connected frame sampled mid-gap, a queue/retry
+        // continuation with no new frame reaching this tab) while the server is
+        // genuinely busy. Adopt that run instead of leaving the composer idle.
+        if (busy && state) {
+          sdkAgentActiveRef.current = Boolean(state.isStreaming);
+          rpcPromptPendingRef.current = Boolean(state.isPromptRunning);
+          agentRunningRef.current = true;
+          adoptRunStartedAt(state.runStartedAt);
+          setAgentRunning(true);
+          setAgentPhase(state.isStreaming ? { kind: "waiting_model" } : state.isCompacting ? { kind: "compacting" } : { kind: "running_command" });
+          dispatchStream({ type: "resume" });
+          void maintainEventsConnected(sid);
+          if (!state.isStreaming && state.isPromptRunning) void waitForPromptSettlement(sid);
+        }
+        return;
+      }
       if (busy) {
         sdkAgentActiveRef.current = Boolean(state.isStreaming);
         rpcPromptPendingRef.current = Boolean(state.isPromptRunning);
@@ -2735,11 +2758,12 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     } catch {
       // Network still down — the next poll / visibility / online tick retries.
     }
-  }, [applyLiveUsage, applyQueuedSnapshot, finishPromptWithoutStream, syncLiveModel]);
+  }, [adoptRunStartedAt, applyLiveUsage, applyQueuedSnapshot, dispatchStream, finishPromptWithoutStream, maintainEventsConnected, syncLiveModel, waitForPromptSettlement]);
 
   // Recovery net for missed SSE events: while the agent is running, verify
   // against the server periodically and whenever the tab returns to the
-  // foreground or the network comes back.
+  // foreground or the network comes back. (The opposite direction — a run the
+  // server has and this view does not — is frame-driven; see below.)
   useEffect(() => {
     if (!agentRunning) return;
     const reconcile = () => {
@@ -2757,6 +2781,8 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       // heartbeat loss / half-open dead link — a reliable verdict) or a connection error (onTrouble zeroed the
       // stamp + immediate reconcile) actually hits the server; a zero activity stamp (connection never established /
       // first tick) keeps the baseline frequency.
+      // This throttle belongs to the running→idle direction only; the idle→busy direction is
+      // driven by the running-set frame (see the subscription below), never by this ticker.
       if (Date.now() - lastSseActivityRef.current < SSE_ACTIVITY_IDLE_RECONCILE_MS) return;
       lastReconcileAtRef.current = Date.now();
       void reconcileAgentState(sid);
@@ -2782,6 +2808,22 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       window.removeEventListener("online", onOnline);
     };
   }, [agentRunning, reconcileAgentState]);
+
+  // The idle→busy direction of reconciliation is event-driven, not polled: the server's
+  // running-set frame is its authoritative "this session is running" statement. A run that
+  // starts while this view has already settled (a queued follow-up continuation, an error
+  // retry, a run resumed from recovery or a schedule) changes the set, so the frame arrives
+  // here and the view adopts it. Zero timers: no ticker runs while idle.
+  useEffect(() => {
+    return subscribeRunningEvents((kind, data) => {
+      if (kind !== "message" || !data) return;
+      if (!Array.isArray(data.runningSessionIds)) return;
+      const sid = sessionIdRef.current;
+      if (!sid || agentRunningRef.current) return;
+      if (!data.runningSessionIds.includes(sid)) return;
+      void reconcileAgentState(sid);
+    });
+  }, [reconcileAgentState]);
 
   // The connection layer's onTrouble needs the latest reconcileAgentState (its closure is created once during render).
   reconcileNowRef.current = () => {
