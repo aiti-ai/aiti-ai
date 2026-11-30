@@ -33,6 +33,17 @@ export default function register(ctx: Record<string, any>) {
   setupRegistry(ctx);
 
   // FileExplorer 右键「打开方式」（M0 位置 C）：document 级监听，仅多编辑器候选文件拦截
+  // Right-panel header menu: delegates to the host-visible editor's own
+  // close actions (dirty confirmation included). Missing API -> false.
+  try {
+    ctx.registerExtService?.("aiti-editor.panel-actions", {
+      close: (action: string, path: string): Promise<boolean> =>
+        (window as any).__aitiEditor?.closeVisible?.(action, path) ?? Promise.resolve(false),
+      support: (action: string, path: string): boolean =>
+        Boolean((window as any).__aitiEditor?.closeSupport?.(action, path)),
+    });
+  } catch { /* older hosts have no client service registry */ }
+
   initOpenWithContextMenu();
 
   ctx.registerItems?.("fileViewer", [{
