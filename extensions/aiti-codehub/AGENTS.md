@@ -14,6 +14,9 @@
   - `store.ts` — config (0600) / state / cache / recents scoring.
   - `oauth.ts` — generic OAuth orchestration (state, PKCE, DCR, refresh, event bus).
   - `routes.ts` — `/api/extensions/aiti-codehub/*` (provider-agnostic).
+  - `activity.ts` — work-item timeline merge (comments + events, id namespacing, 200 cap,
+    per-source partial failures). Shared by the `/workitems/:id/activity` route and the
+    `aiti_codehub_workitem_activity` tool so the two can never drift.
   - `tools.ts` — `aiti_codehub_*` agent tools (write tools gated + confirm).
   - `runtime.ts` — startup/shutdown, storage, registry, event publishing.
 - `providers/<id>/` — API mapping only (`api.ts`), OAuth driver (`oauth.ts`), provider
@@ -21,7 +24,8 @@
 - `client/src/` — entry, two surfaces (`workitems.tsx`, `code.tsx`), dialogs
   (`detail.tsx`, `settings.tsx`, `mr.tsx`, `clone.tsx`), hub source, UI primitives.
 - `tests/` — contract / format / store / http / oauth / routes / provider mapping /
-  instances (ids, alias rules, delete cascade, two-account isolation).
+  instances (ids, alias rules, delete cascade, two-account isolation) / activity
+  (timeline merge, namespace ids, scope-scoped cache, truncation, partial failures).
 
 ## Invariants
 
@@ -38,6 +42,15 @@
   config/state/cache by the platform id. `metaFor()`'s OAuth metadata cache is the one
   exception (platform-scoped, keyed by baseUrl). Client code branches on `platform` or
   capabilities, never on `instance.id === "yunxiao"`.
+- Work-item timeline: `ProviderWorkItems.activities` returns events only; set
+  `timelineIncludesComments: true` when the provider timeline already carries comments
+  (GitHub/Gitea/GitLab/CNB) so the collector does not duplicate them. Provider activity
+  ids must be stable and prefixed with their kind (`comment:` / `event:` / `log:` /
+  `note:` / `label:` / `state:`); the collector adds the platform prefix. The `/activity`
+  cache key includes the scope id — issue numbers repeat across repos.
+- Platforms that removed their issue tracker (Bitbucket Cloud, 2026-08-20) declare
+  `capabilities.workItems.activities: false` and no `activities()`; the route then returns
+  `platformNote: "issues_removed"` instead of pretending the item has no activity.
 - Agent tools: reads on, writes off by default (`tool.<name>` feature) and `confirm: true`.
 - Client bundle: no React imports (vite aliases `react` → `client/src/host-shim.ts`).
 

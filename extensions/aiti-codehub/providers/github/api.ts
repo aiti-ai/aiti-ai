@@ -5,6 +5,8 @@ import { createHttp, intHeader, parseLinkLastPage, parseLinkNext } from "../../s
 import {
   emptyPage,
   type ForgeAccount,
+  type ForgeActivity,
+  type ForgeActivityField,
   type ForgeBranch,
   type ForgeComment,
   type ForgeNamespace,
@@ -399,6 +401,70 @@ export async function listComments(cfg: ProviderConfig, item: ForgeWorkItem, htt
       createdAt: ts(o.created_at),
       updatedAt: ts(o.updated_at),
     } satisfies ForgeComment;
+  });
+}
+
+/* ───────────────────────────── work-item activity ───────────────────────────── */
+
+const TIMELINE_EVENTS = new Set([
+  "assigned", "unassigned", "labeled", "unlabeled", "closed", "reopened",
+  "renamed", "referenced", "committed", "commented", "subscribed", "other",
+]);
+
+function timelineFields(o: Record<string, unknown>): ForgeActivityField[] {
+  const fields: ForgeActivityField[] = [];
+  const label = (o.label || {}) as Record<string, unknown>;
+  if (label.name) fields.push({ label: "label", newValue: String(label.name) });
+  const rename = (o.rename || {}) as Record<string, unknown>;
+  if (rename.from || rename.to) {
+    fields.push({ label: "title", ...(rename.from ? { oldValue: String(rename.from) } : {}), ...(rename.to ? { newValue: String(rename.to) } : {}) });
+  }
+  if (o.commit_id) fields.push({ label: "commit", newValue: String(o.commit_id).slice(0, 12) });
+  if (o.assignee && typeof o.assignee === "object") {
+    fields.push({ label: "assignee", newValue: String((o.assignee as Record<string, unknown>).login || "") });
+  }
+  return fields;
+}
+
+export async function listActivities(cfg: ProviderConfig, item: ForgeWorkItem, http = httpFor(cfg)): Promise<ForgeActivity[]> {
+  const { owner, repo } = splitRepo(item.scope.id);
+  const rows: Record<string, unknown>[] = [];
+  for (let page = 1; page <= 2; page++) {
+    const res = await http.req<unknown>(`/repos/${owner}/${repo}/issues/${encodeURIComponent(item.key)}/timeline`, {
+      query: { per_page: 100, page },
+    });
+    if (Array.isArray(res.data)) rows.push(...(res.data as Record<string, unknown>[]));
+    if (!parseLinkNext(res.headers.get("link"))) break;
+  }
+  return rows.map((o) => {
+    const event = String(o.event || "");
+    const isComment = event === "commented" || (!event && typeof o.body === "string");
+    const user = (o.user || o.actor || {}) as Record<string, unknown>;
+    const created = ts(String(o.created_at || ""));
+    if (isComment) {
+      return {
+        id: `comment:${String(o.id || "")}`,
+        kind: "comment",
+        action: "commented",
+        rawAction: event || "comment",
+        ...(user.login ? { actor: String(user.login) } : {}),
+        ...(created !== undefined ? { createdAt: created } : {}),
+        body: String(o.body || ""),
+        bodyFormat: "markdown",
+        ...(o.html_url ? { webUrl: String(o.html_url) } : {}),
+      } satisfies ForgeActivity;
+    }
+    const fields = timelineFields(o);
+    return {
+      id: `event:${String(o.id || "")}`,
+      kind: "event",
+      action: TIMELINE_EVENTS.has(event) ? event : "other",
+      rawAction: event || "unknown",
+      ...(user.login ? { actor: String(user.login) } : {}),
+      ...(created !== undefined ? { createdAt: created } : {}),
+      ...(fields.length ? { fields } : {}),
+      ...(o.html_url ? { webUrl: String(o.html_url) } : {}),
+    } satisfies ForgeActivity;
   });
 }
 

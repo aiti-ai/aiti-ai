@@ -285,8 +285,38 @@ export async function getWorkItem(provider: string, scope: Scope, id: string): P
   return request(`/workitems/${encodeURIComponent(id)}${qs({ provider, scopeKind: scope.kind, scopeId: scope.id, scopeLabel: scope.label })}`);
 }
 
-export async function getComments(provider: string, scope: Scope, id: string): Promise<{ comments: any[] }> {
-  return request(`/workitems/${encodeURIComponent(id)}/comments${qs({ provider, scopeKind: scope.kind, scopeId: scope.id, scopeLabel: scope.label })}`);
+export interface ActivityField {
+  label: string;
+  oldValue?: string;
+  newValue?: string;
+}
+
+export interface Activity {
+  id: string;
+  kind: "comment" | "event";
+  action: string;
+  rawAction?: string;
+  actor?: string;
+  createdAt?: number;
+  body?: string;
+  bodyFormat?: "markdown" | "richtext" | "text";
+  bodyHtml?: string;
+  fields?: ActivityField[];
+  webUrl?: string;
+}
+
+export interface ActivityPayload {
+  ok: boolean;
+  activities: Activity[];
+  capabilities: { activities: boolean; timelineIncludesComments: boolean };
+  partial?: { comments?: string; activities?: string };
+  truncated?: boolean;
+  platformNote?: string;
+  cached?: boolean;
+}
+
+export async function getActivity(provider: string, scope: Scope, id: string, refresh = false): Promise<ActivityPayload> {
+  return request(`/workitems/${encodeURIComponent(id)}/activity${qs({ provider, scopeKind: scope.kind, scopeId: scope.id, scopeLabel: scope.label, refresh: refresh ? "1" : undefined })}`);
 }
 
 /* ── code ── */

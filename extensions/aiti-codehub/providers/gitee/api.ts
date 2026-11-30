@@ -17,6 +17,8 @@ export const GITEE_DIALECT: V5Dialect = {
     ...v5Paths,
     /** Gitee: `access_token` may be sent on any request, including the org listing. */
     userOrgs: "/user/orgs",
+    /** Gitee's issue operation log is keyed by owner only (no repo segment). */
+    operateLogs: (repoPath: string, id: string) => `/repos/${encodeURIComponent(String(repoPath).split("/")[0])}/issues/${encodeURIComponent(id)}/operate_logs`,
     orgRepos: (org: string) => `/orgs/${encodeURIComponent(org)}/repos`,
     reposOf: (owner: string) => `/users/${encodeURIComponent(owner)}/repos`,
   },
@@ -41,6 +43,7 @@ export const listWorkItems = api.listWorkItems;
 export const getWorkItem = api.getWorkItem;
 export const counts = api.counts;
 export const listComments = api.listComments;
+export const listActivities = api.listActivities;
 export const listTree = api.listTree;
 export const getFile = api.getFile;
 export const listCommits = api.listCommits;

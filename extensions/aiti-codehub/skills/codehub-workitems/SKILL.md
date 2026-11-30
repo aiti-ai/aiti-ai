@@ -19,6 +19,7 @@ outputs:
 | `aiti_codehub_providers` | 平台清单 + 已配置账号（`platforms` / `instances`：是否已登录、能力） |
 | `aiti_codehub_workitems` | 列表/搜索（provider + scope + 筛选 + 分页） |
 | `aiti_codehub_workitem` | 详情 + 描述 + 图片 + 评论（`comments: true`） |
+| `aiti_codehub_workitem_activity` | 沟通/操作记录时间线（评论 + 状态/标签/指派等系统事件；`kind` 过滤、`limit` 取尾部） |
 | `aiti_codehub_branch_create` | 按模板在当前 cwd 建分支（需 `confirm: true`，默认 feature 关闭） |
 | `aiti_codehub_mr_create` | 创建合并请求（仅云效；需 `confirm: true`，默认 feature 关闭） |
 
@@ -53,6 +54,7 @@ outputs:
 
 1. **列工作项**：`aiti_codehub_workitems {provider, scopeKind, scopeId, ...}`。
 2. **看详情**：`aiti_codehub_workitem {..., id, comments: true}`。描述是纯文本，图片在 `images`。
+2b. **看沟通/操作记录**：`aiti_codehub_workitem_activity {..., id, kind?, limit?}`——评论（`kind:"comment"`）与系统事件（`kind:"event"`：状态流转/标签/指派/关联提交等）按时间升序；`truncated: true` 表示只返回了尾部若干条；`partial` 标明哪一侧失败（评论或操作记录）。若 `capabilities.activities=false`（如 Bitbucket 原生 Issues 已下线）则只有评论。
 3. **建分支**（需用户同意）：
    - 先确认 cwd 是 git 仓库（用户当前工作区）。
    - `aiti_codehub_branch_create {provider, scopeKind, scopeId, id, confirm: true}`；
