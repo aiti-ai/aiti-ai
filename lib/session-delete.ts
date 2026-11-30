@@ -34,6 +34,7 @@ import type { SessionEntry } from "./types.ts";
 import { errorMessage } from "./errors.ts";
 import { removeQueue } from "./queue-store.ts";
 import { trashFileSync } from "./session-trash.ts";
+import { canonicalCompositeId } from "./session/hosting-core.ts";
 import { clearDetachedPreference, getWrapperStarter } from "./agent-starter/index.ts";
 import { getHandle, removeHandle } from "./session/handle-store.ts";
 
@@ -283,11 +284,21 @@ export async function deleteSessions(
     const candidates = new Set<string>();
     for (const id of deletedSessionIds) {
       candidates.add(id);
+      // Every spelling the hosted process may be keyed by: the raw id, the canonical
+      // composite id and the bare native id (a repeated agent prefix in a URL or a
+      // placeholder header must not leave the detached agent running).
+      const canonicalId = canonicalCompositeId(id);
+      candidates.add(canonicalId);
+      if (canonicalId.includes(":")) candidates.add(canonicalId.slice(canonicalId.indexOf(":") + 1));
       const headerPath = deletedPaths.get(id);
       if (!headerPath) continue;
       try {
         const extId = readSessionHeader(headerPath)?.extId;
-        if (typeof extId === "string" && extId.includes(":")) candidates.add(extId.slice(extId.indexOf(":") + 1));
+        if (typeof extId === "string" && extId.includes(":")) {
+          const canonicalExt = canonicalCompositeId(extId);
+          candidates.add(canonicalExt);
+          candidates.add(canonicalExt.slice(canonicalExt.indexOf(":") + 1));
+        }
       } catch {
         /* empty or in-flight file: the requested id still gets its chance */
       }
