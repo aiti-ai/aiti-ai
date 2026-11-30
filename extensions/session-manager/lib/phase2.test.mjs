@@ -451,3 +451,26 @@ test("collectCandidates: excludes running, includes old/oversized", () => {
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("parseSessionFile: assistant thinking 块挂到该条消息（不混正文、不单独成条）", () => {
+  const raw = makeSessionRaw("s-think", "/work", "2026-01-01T00:00:00.000Z", [
+    userMsg("m1", "2026-01-01T00:00:01.000Z", "查一下 hook"),
+    {
+      type: "message", id: "m2", parentId: "m1", timestamp: "2026-01-01T00:00:02.000Z",
+      message: {
+        role: "assistant", model: "m1", provider: "p1",
+        content: [
+          { type: "thinking", thinking: "先看 hook 文档" },
+          { type: "thinking", thinking: "再搜代码" },
+          { type: "text", text: "有，大致这样" },
+        ],
+      },
+    },
+  ]);
+  const parsed = parseSessionFile("/tmp/t.jsonl", raw);
+  assert.ok(parsed);
+  assert.equal(parsed.messages.length, 2, "thinking 不单独成条");
+  assert.equal(parsed.messages[1].text, "有，大致这样", "thinking 不混进正文");
+  assert.equal(parsed.messages[1].thinking, "先看 hook 文档\n\n再搜代码", "多条思考按出现顺序合并");
+  assert.equal(parsed.messages[0].thinking, undefined, "user 行无思考字段");
+});
