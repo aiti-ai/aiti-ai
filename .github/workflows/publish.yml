@@ -138,8 +138,19 @@ jobs:
             [ $ok -eq 1 ] || failed="$failed ${ext}"
           done
           if [ -n "$failed" ]; then echo "::error::extension build failed:$failed"; exit 1; fi
-      # (no materialize step: the publish tree is self-contained — extensions
+      # (no materialize step for the shared layer: the publish tree is self-contained — extensions
       #      resolve shared helpers via the @aiti-ai/ext-shared package)
+      #
+      # Monaco AMD assets are served verbatim by the host asset route (/api/extensions/aiti-editor/
+      # assets/monaco/...), are not part of any client bundle, and are gitignored — the npm
+      # tarball only carries them when this step materializes them. The guard below is the
+      # release-time assertion for it (and for every client:"dist/…" declaration).
+      - name: Materialize extension assets (Monaco)
+        run: |
+          node extensions/aiti-editor/tools/materialize-monaco.mjs
+          test -f extensions/aiti-editor/monaco/vs/loader.js
+      - name: Check packaged assets (client bundles + Monaco)
+        run: node scripts/check-packaged-assets.mjs --root .
       - name: Remove build symlinks before publish
         run: rm -f extensions/node_modules
       - run: npm publish --tag next --access public

@@ -2107,6 +2107,8 @@ export const enLocale: LocalePlugin = {
     "extPanel.startupFailed": "Startup failed",
     "extPanel.shutdownFailed": "Shutdown failed",
     "extPanel.loadFailed": "Load failed",
+    "extPanel.retryInstall": "Retry install",
+    "extPanel.retryInstallTitle": "Retry the bundled-extension dependency install (fix the environment first, e.g. install build tools)",
     "extPanel.clientMissing": "Client bundle missing",
     "extPanel.clientMissingMsg": "Extension {ext} has no browser client bundle (usually deployed without building the extension's client). Affected UI has fallen back to the built-in version — build it (npm run build:client in the extension dir) or reinstall the extension.",
     "extPanel.kindUncaught": "Uncaught error",
