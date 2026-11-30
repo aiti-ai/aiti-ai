@@ -219,7 +219,15 @@ export function listEntries(): SessionEntry[] {
 export function nativeSessionId(value: string): string {
   if (!value) return value;
   const colon = value.indexOf(":");
-  return colon > 0 ? value.slice(colon + 1) : value;
+  if (colon <= 0) return value;
+  const prefix = `${value.slice(0, colon)}:`;
+  let native = value.slice(colon + 1);
+  // A client can round-trip a composite id through another prefixing layer
+  // ("qodercn:qodercn:<uuid>"). The repeated prefix is never part of a native id and
+  // the registry keys sockets/entries by the native one, so only the bare id is left;
+  // otherwise describe/kill/attach miss the hosted process and it is orphaned.
+  while (native.startsWith(prefix)) native = native.slice(prefix.length);
+  return native || value;
 }
 
 /**

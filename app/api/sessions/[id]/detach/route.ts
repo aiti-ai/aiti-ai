@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { resolveSessionPath, readSessionHeader } from "@/lib/session-reader";
 import { getRpcSession } from "@/lib/rpc-manager";
 import {
+  canonicalCompositeId,
   createSessionHandle,
   detachSupport,
   findProvidersForAgent,
@@ -53,8 +54,9 @@ export async function POST(
     }
     const header = readSessionHeader(filePath) as { extId?: string; cwd?: string } | null;
     // External agent sessions carry their backend in the placeholder header
-    // (extId "claude:<sid>"); plain pi sessions have neither.
-    const composite = typeof header?.extId === "string" && header.extId.includes(":") ? header.extId : undefined;
+    // (extId "claude:<sid>"); plain pi sessions have neither. A legacy placeholder
+    // can carry a repeated agent prefix — the detached wrapper is keyed by the bare sid.
+    const composite = typeof header?.extId === "string" && header.extId.includes(":") ? canonicalCompositeId(header.extId) : undefined;
     const agentKey = composite ? composite.slice(0, composite.indexOf(":")) : "pi";
     const sessionId = composite ? composite.slice(composite.indexOf(":") + 1) : id;
 

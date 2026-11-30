@@ -46,6 +46,7 @@ import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { dataRoot } from "../ext/data-dir.ts";
 import { trashFileSync } from "../session-trash.ts";
+import { canonicalCompositeId } from "./hosting-core.ts";
 
 export interface ExternalPlaceholder {
   /** Local placeholder session id (= trailing uuid of the file name = header.id). The sidebar row's outward identity. */
@@ -148,7 +149,8 @@ function line(obj: unknown): string {
 }
 
 function displayName(agent: string, extId: string, name?: string): string {
-  const sid = extId.slice(extId.indexOf(":") + 1) || extId;
+  const canonical = canonicalCompositeId(extId);
+  const sid = canonical.slice(canonical.indexOf(":") + 1) || canonical;
   return name?.trim() ? name : `[${agent}] ${sid.slice(0, 24)}`;
 }
 

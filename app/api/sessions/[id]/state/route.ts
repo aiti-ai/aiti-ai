@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { getRpcSession } from "@/lib/rpc-manager";
-import { resolveAnySession, attachIfBridged } from "@/lib/session";
+import { resolveAnySession, attachIfBridged, canonicalCompositeId } from "@/lib/session";
 import { resolveSessionPath } from "@/lib/session-reader";
 import { getPlaceholder } from "@/lib/session/placeholder";
 import { waitForHostingSwitch } from "@/lib/session/hosting-lock";
@@ -71,7 +71,7 @@ export async function GET(
       const state = (await wrapped.send({ type: "get_state" })) as Record<string, unknown> | null;
       applyQueuedFlag(id, state);
       const wrappedId = (wrapped as { sessionId?: string }).sessionId;
-      const cached = cachedSessionHistory([id, wrappedId ?? ""]);
+      const cached = cachedSessionHistory([id, canonicalCompositeId(id), wrappedId ?? ""]);
       if (state && cached && cached.length > Number(state.messageCount ?? 0)) state.messageCount = cached.length;
       return NextResponse.json({
         running: true,
@@ -113,7 +113,9 @@ export async function GET(
       // them, so this is "idle", not a missing session.
       let placeholderKnown = false;
       try {
-        placeholderKnown = id.includes(":") && !!getPlaceholder(id);
+        // A legacy URL can carry a repeated agent prefix; the registry is keyed by the
+        // canonical composite id.
+        placeholderKnown = id.includes(":") && !!(getPlaceholder(id) ?? getPlaceholder(canonicalCompositeId(id)));
       } catch { /* registry unavailable → normal 404 */ }
       if (!placeholderKnown) {
         return NextResponse.json({ error: "Session not found" }, { status: 404 });

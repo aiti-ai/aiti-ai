@@ -693,7 +693,8 @@ export async function DELETE(
       // External sessions can be hosted by a detached wrapper (agent-starter): stop
       // that process here — this branch bypasses the shared cascade engine, which is
       // where the ordinary delete stops wrapper-hosted agents.
-      const sid = deleteHeader.extId.includes(":") ? deleteHeader.extId.slice(deleteHeader.extId.indexOf(":") + 1) : "";
+      const extId = deleteHeader.extId.includes(":") ? canonicalExternalId(deleteHeader.extId) : "";
+      const sid = extId ? extId.slice(extId.indexOf(":") + 1) : "";
       if (sid) await stopDetachedSession(sid).catch(() => false);
       removePlaceholderByUuid(id); // includes unlinking the placeholder file
       removeHandle(id); // retire the live handle (prevents a zombie transient row)
