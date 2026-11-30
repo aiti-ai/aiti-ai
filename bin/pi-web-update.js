@@ -447,16 +447,17 @@ async function fetchLatestArchiveRelease({ fetchJson: fetchJsonDep = fetchJson, 
   throw lastError ?? new Error("no release source configured");
 }
 
-// Asset naming must match scripts/build-release-archive.mjs: one universal
-// archive covers every OS/arch (native binaries either dropped or shipped for
-// all platforms). win32 keeps its short name ("win").
+// win32 keeps its short name ("win") in labels/paths (kept for the CLI output).
 function releasePlatform(platform = process.platform) {
   return platform === "win32" ? "win" : platform;
 }
 
-function archiveAssetName(tag, { platform = process.platform, arch = process.arch } = {}) {
-  const ext = platform === "win32" ? "zip" : "tar.gz";
-  return `aiti-web-${tag}-universal.${ext}`;
+// Asset naming must match scripts/build-release-archive.mjs: one universal
+// .tar.xz covers every OS/arch (native binaries either dropped or shipped for
+// all platforms). bsdtar (Windows 10 1803+ / macOS) and GNU tar on Linux all
+// read xz with `tar -xf` — no external 7-Zip/xz needed on the consumer side.
+function archiveAssetName(tag) {
+  return `aiti-web-${tag}-universal.tar.xz`;
 }
 
 function findAsset(assets, name) {
@@ -510,8 +511,9 @@ function sha256File(file, { platform = process.platform, spawnSync: spawn = spaw
 function extractArchive(archivePath, destDir, { platform = process.platform, env = process.env, spawnSync: spawn = spawnSync } = {}) {
   fs.mkdirSync(destDir, { recursive: true });
   // bsdtar (System32 tar on Windows, /usr/bin/tar on macOS) auto-detects the
-  // format from the bytes, so -xf handles both tar.gz and zip. GNU tar on
-  // Linux auto-detects compression with -xf as well.
+  // format from the bytes, so -xf handles tar.xz (and the legacy tar.gz/zip
+  // archives of older releases). GNU tar on Linux auto-detects compression
+  // with -xf too (it shells out to xz).
   const tar =
     platform === "win32"
       ? path.join(env.SystemRoot || "C:\\Windows", "System32", "tar.exe")

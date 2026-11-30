@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // build-release-archive.mjs —— GitHub Releases 预构建产物打包（npm 渠道之外的第二分发渠道）。
 //
-// 产物 = 单一 universal 压缩包（aiti-web-v<ver>-universal.tar.gz + -universal.zip），
+// Output = one universal archive (aiti-web-v<ver>-universal.tar.xz),
 // 一个包通吃全部支持平台（linux/darwin x64+arm64、win32 x64+arm64），解压即用、零 npm。
 //
 // 内容 = npm 包内容（bin/extensions(.next dist)/public/patches/…，npm pack 权威过滤）
@@ -322,27 +322,22 @@ writeFileSync(join(appDir, "RELEASE.txt"), [
   `node=${process.version}`,
 ].join("\n") + "\n");
 
-// ---- 6) archive：单包双格式。顶层目录固定 aiti-web/。tgz 给 linux/darwin（tar 习惯），
-// zip 给 windows（Expand-Archive 只认 zip）；内容逐字节相同。zip 用 zip 命令生成
-// （POSIX 分隔符——Compress-Archive 的 '\\' 分隔符在非 Windows 解压工具下会解析残缺；
-// 目录参数不带尾斜杠，否则 Info-ZIP 把它当裸目录条目报 "Nothing to do"）。
+// ---- 6) archive: one universal .tar.xz. One package for every platform — xz is 44%
+// smaller than tar.gz and 53% smaller than zip, and unpacking needs nothing extra:
+// Windows 10 1803+ bsdtar and macOS bsdtar carry liblzma, Linux GNU tar (-J) shells
+// out to xz. XZ_OPT makes GNU tar's -J compress multi-threaded (bsdtar uses its
+// built-in liblzma and ignores it).
 const outBase = `aiti-web-v${VERSION}-universal`;
 const outDir = OUT_DIR ? abs(OUT_DIR) : REPO;
-const appBase = appDir.split("/").pop().split("\\").pop(); // tar/zip 的打包根（全流程恒为 aiti-web）
+const appBase = appDir.split("/").pop().split("\\").pop(); // tar packing root (always aiti-web)
 mkdirSync(outDir, { recursive: true });
 
-run(`tar czf ${JSON.stringify(join(outDir, `${outBase}.tar.gz`))} ${JSON.stringify(appBase)}`, dirname(appDir), `tar.gz → ${outBase}.tar.gz`);
-
-let zipPath = join(outDir, `${outBase}.zip`);
-if (nodePlatform === "win32") {
-  // 开发者本地（windows）fallback：System32 bsdtar -a 按扩展名出 zip（POSIX 分隔符）
-  run(`${process.env.SystemRoot || "C:\\Windows"}\\System32\\tar.exe -a -cf ${JSON.stringify(zipPath)} ${JSON.stringify(appBase)}`, dirname(appDir), `zip(bsdtar) → ${outBase}.zip`);
-} else {
-  run(`zip -qr ${JSON.stringify(zipPath)} ${JSON.stringify(appBase)}`, dirname(appDir), `zip → ${outBase}.zip`);
-}
+const tarXzPath = join(outDir, `${outBase}.tar.xz`);
+process.env.XZ_OPT = process.env.XZ_OPT || "-9 -T0";
+run(`tar -cJf ${JSON.stringify(tarXzPath)} ${JSON.stringify(appBase)}`, dirname(appDir), `tar.xz → ${outBase}.tar.xz`);
 
 // ---- 7) sha256（随资产上传，release job 合并为 checksums.txt；更新器下载时校验）----
-for (const asset of [join(outDir, `${outBase}.tar.gz`), zipPath]) {
+for (const asset of [tarXzPath]) {
   if (!existsSync(asset)) continue;
   const sha = spawnSync(`sha256sum ${JSON.stringify(asset)}`, { encoding: "utf8", shell: true });
   if (sha.status !== 0) throw new Error(`sha256sum failed for ${asset}`);
@@ -350,7 +345,7 @@ for (const asset of [join(outDir, `${outBase}.tar.gz`), zipPath]) {
   console.log(`[release] ${(sha.stdout.match(/^[0-9a-f]+/) || ["sha?"])[0].slice(0, 16)}…  ${asset.split("/").pop().split("\\").pop()}`);
 }
 
-const sizes = [join(outDir, `${outBase}.tar.gz`), zipPath].filter(existsSync).map((p) => `${p.split("/").pop().split("\\").pop()} ${fmt(dirSize(p))}`);
+const sizes = [tarXzPath].filter(existsSync).map((p) => `${p.split("/").pop().split("\\").pop()} ${fmt(dirSize(p))}`);
 console.log(`\n[release] 完成: ${sizes.join(" · ")}（总耗时 ${((Date.now() - t0) / 60000).toFixed(1)} min）`);
 
 // staging（staging/appDir 内含 800MB+ 闭包）在产物落 outDir 后已无价值，总是清理
