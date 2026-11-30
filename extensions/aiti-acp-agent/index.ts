@@ -534,8 +534,24 @@ export interface AttachedChildOptions {
 /** Core signal: the wrapper's journal replay ended, live frames start here. */
 const REPLAY_END_EVENT = "replay_end";
 
-type SourceHistoryMessage = { role?: unknown; text?: unknown; model?: unknown; provider?: unknown; tool?: unknown };
+type SourceHistoryMessage = { role?: unknown; text?: unknown; thinking?: unknown; model?: unknown; provider?: unknown; tool?: unknown };
 let hostSvc: { get?(key: string): unknown } | null = null;
+
+/**
+ * Bare native ACP session id: collapses a repeated agent prefix
+ * ("qodercn:qodercn:<uuid>"). The repeated prefix is a client round-trip artifact,
+ * never part of a native id; forwarded to session/load the host rejects the session
+ * and every reopen-spawned CLI is orphaned.
+ */
+function bareNativeSid(id: string | undefined): string | undefined {
+  if (!id) return undefined;
+  const colon = id.indexOf(":");
+  if (colon <= 0) return id;
+  const repeated = `${id.slice(0, colon)}:`;
+  let native = id.slice(colon + 1);
+  while (native.startsWith(repeated)) native = native.slice(repeated.length);
+  return native || undefined;
+}
 
 /** Source-index history for a resumed external session (best effort; session-manager is the reader). */
 async function parseExternalHistory(agentKey: string, sessionId: string): Promise<SourceHistoryMessage[] | null> {
@@ -600,6 +616,9 @@ export class AcpHandle {
   /** session/load 历史回放窗口（期间 update 不发 live 增量，静默采集进 liveHistory）。 */
   private loading = false;
   private replayAssistant = "";
+  /** Thinking collected during the replay window (thinking only exists in the live stream —
+   *  dropping it here erased every thinking block from the transcript on each reopen). */
+  private replayThinking = "";
   private model: { id: string; provider: string } | undefined;
   /** configId of the Model item under the new protocol (claude-agent-acp 0.100.0+; recorded from
    *  configOptions by applySessionMeta); absent on legacy-protocol hosts. */
@@ -1026,6 +1045,10 @@ export class AcpHandle {
   async loadSession(sessionId: string, cwd: string): Promise<void> {
     this.loading = true;
     this.replayAssistant = "";
+    this.replayThinking = "";
+    // session/load only accepts the bare native id (a repeated agent prefix is rejected and
+    // orphans the CLI) — normalize here as the single choke point for every caller.
+    sessionId = bareNativeSid(sessionId) ?? sessionId;
     try {
       const result = (await this.rpc("session/load", { sessionId, cwd, mcpServers: [] }, 150_000)) as {
         models?: { availableModels?: Array<{ modelId: string; name?: string }>; currentModelId?: string };
@@ -1067,11 +1090,14 @@ export class AcpHandle {
       const role = message.role === "assistant" ? "assistant" : "user";
       const text = typeof message.text === "string" ? message.text : "";
       if (!text.trim()) continue;
-      this.liveHistory.push(
-        role === "assistant"
-          ? { role, content: [{ type: "text", text }], ...(typeof message.model === "string" && message.model ? { model: message.model } : {}), ...(typeof message.provider === "string" && message.provider ? { provider: message.provider } : {}) }
-          : { role, content: text },
-      );
+      const stamp = {
+        ...(typeof message.model === "string" && message.model ? { model: message.model } : {}),
+        ...(typeof message.provider === "string" && message.provider ? { provider: message.provider } : {}),
+      };
+      // Thinking first, mirroring the live stream (bubble before the text/tool card).
+      const thinking = role === "assistant" && typeof message.thinking === "string" ? message.thinking : "";
+      if (thinking.trim()) this.liveHistory.push({ role, content: [{ type: "thinking", thinking }], ...stamp });
+      this.liveHistory.push(role === "assistant" ? { role, content: [{ type: "text", text }], ...stamp } : { role, content: text });
     }
   }
 
@@ -1102,6 +1128,16 @@ export class AcpHandle {
 
   /** 回放 assistant 文本冲刷（下一条 user 回放或加载收口时落 liveHistory）。 */
   private flushReplayAssistant(): void {
+    // Thinking first: a live turn emits the thinking bubble before the text bubble.
+    if (this.replayThinking.trim()) {
+      this.liveHistory.push({
+        role: "assistant",
+        content: [{ type: "thinking", thinking: this.replayThinking }],
+        ...(this.model?.id ? { model: this.model.id } : {}),
+        provider: this.source,
+      });
+    }
+    this.replayThinking = "";
     if (this.replayAssistant.trim()) {
       // 带 model 戳（与实时帧一致）：缺 model 的 assistant 消息曾把前端整页打崩
       // （MessageView 元信息行读 model.toLowerCase；2026-09-12 事故）。
@@ -1238,7 +1274,12 @@ export class AcpHandle {
             }
           }
         } else if (kind === "agent_thought_chunk") {
-          if (!this.loading && typeof block.text === "string") this.emit({ type: "message_update", delta: block.text });
+          if (typeof block.text === "string") {
+            // Replay window: collect silently. Thinking only arrives through the stream, so
+            // dropping it here lost the reasoning on every reopen / restart attach.
+            if (this.loading) this.replayThinking += block.text;
+            else this.emit({ type: "message_update", delta: block.text });
+          }
         } else if (kind === "tool_call" || kind === "tool_call_update") {
           // 方案 X：工具调用 → pi 原生条目（调用一条 + 结果一条；回放期只入 liveHistory）
           this.onToolCallUpdate(update);
@@ -1541,7 +1582,7 @@ export class AcpHandle {
   }
 
   get sessionId(): string | undefined {
-    return this.id.includes(":") ? this.id.slice(this.id.indexOf(":") + 1) : undefined;
+    return bareNativeSid(this.id);
   }
 
   /**
@@ -1966,6 +2007,9 @@ function scanAcpBackends(
       // handle (hosting switch verification).
       hostingSwitch: true,
       async createSession(options) {
+        // Callers can echo the requested composite id back as sessionId; every handoff below
+        // (session/load, source-index lookup, model state) needs the bare native id.
+        options = { ...options, sessionId: bareNativeSid(options.sessionId) };
         // 接管既有会话：以原 cwd 优先（session/load）；新会话用宿主 cwd。
         // cwd 先算后构造：handle 信息面（/api/sessions info.cwd）在 start 完成前的
         // 观察窗口也能拿到真实 cwd（2026-11-09 接管/URL 恢复拆除根因之一）。
@@ -3074,6 +3118,8 @@ export default {
               refreshModels: () => catalogRefreshModels(body.name, body.agentKey ?? body.name),
               detachable: true, // same adopt path as the builtin providers
               createSession: async (opts) => {
+                // Same normalization as the built-in block above (bare native id only).
+                opts = { ...opts, sessionId: bareNativeSid(opts.sessionId) };
                 const handle = new AcpHandle(body.name, binPath, body.args ?? [], body.agentKey ?? body.name);
                 const restored = opts.sessionId ? await restoreCwdFn?.(body.agentKey ?? body.name, opts.sessionId) : undefined;
                 const cwd = restored ?? opts.cwd ?? process.cwd();

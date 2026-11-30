@@ -699,6 +699,16 @@ export class ClaudeCodeHandle {
     if (opts.profile && !existsSync(settingsPath!)) {
       throw new Error(`[aiti-claude-code-agent] profile not found: ${opts.profile}`);
     }
+    // A caller can echo the requested composite id back as sessionId. --resume only knows
+    // the bare native id; a repeated agent prefix makes the CLI open a new session and
+    // orphans the old one, so collapse it once for every consumer below.
+    if (opts.sessionId && opts.sessionId.includes(":")) {
+      const colon = opts.sessionId.indexOf(":");
+      const repeated = `${opts.sessionId.slice(0, colon)}:`;
+      let native = opts.sessionId.slice(colon + 1);
+      while (native.startsWith(repeated)) native = native.slice(repeated.length);
+      opts = { ...opts, sessionId: native || opts.sessionId };
+    }
     const args = [
       cli,
       "-p",
