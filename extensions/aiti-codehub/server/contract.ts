@@ -125,6 +125,32 @@ export interface ForgeComment {
   top?: boolean;
 }
 
+/** One field change inside a work-item activity event. */
+export interface ForgeActivityField {
+  label: string;
+  oldValue?: string;
+  newValue?: string;
+}
+
+/** A normalized entry in a work-item's conversation/activity timeline. */
+export interface ForgeActivity {
+  id: string;
+  kind: "comment" | "event";
+  /** Normalized action (created / updated / labeled / transitioned / commented / other ...). */
+  action: string;
+  /** Provider action name, kept for diagnostics and i18n fallback. */
+  rawAction?: string;
+  actor?: string;
+  createdAt?: number;
+  /** Comment body; follows the same rich-text semantics as ForgeComment. */
+  body?: string;
+  bodyFormat?: "markdown" | "richtext" | "text";
+  bodyHtml?: string;
+  /** Field changes for system events (e.g. status: open -> closed). */
+  fields?: ForgeActivityField[];
+  webUrl?: string;
+}
+
 export interface ForgeTreeEntry {
   name: string;
   path: string;
@@ -379,6 +405,8 @@ export interface ProviderCapabilities {
     scope: "project" | "repo" | "both";
     filters: FilterSpec[];
     comments: boolean;
+    /** Work-item activity timeline support (false for platforms that removed it). */
+    activities?: boolean;
   };
   code?: {
     namespaces: boolean;
@@ -407,6 +435,10 @@ export interface ProviderWorkItems {
   list(cfg: ProviderConfig, http: Http, scope: ForgeWorkItemScope, filter: WorkItemFilter, page?: { page?: number; pageSize?: number }): Promise<Page<ForgeWorkItem>>;
   get(cfg: ProviderConfig, http: Http, scope: ForgeWorkItemScope, id: string): Promise<ForgeWorkItem>;
   comments(cfg: ProviderConfig, http: Http, item: ForgeWorkItem): Promise<ForgeComment[]>;
+  /** Work-item activity timeline. May include comments when timelineIncludesComments is true. */
+  activities?(cfg: ProviderConfig, http: Http, item: ForgeWorkItem): Promise<ForgeActivity[]>;
+  /** True when activities() already includes comments; the route must not call comments() again. */
+  timelineIncludesComments?: boolean;
   /** Open count + changes since the last seen mark (optional; tree badges fall back to hiding without it). */
   counts?(cfg: ProviderConfig, http: Http, scope: ForgeWorkItemScope, seenAt?: number): Promise<WICounts>;
 }

@@ -19,6 +19,7 @@ import type {
 import { cancelDevice, deviceStatus } from "./device.ts";
 import { ghCli, withGhToken } from "./gh-cli.ts";
 import { basePath, finishOAuth, landingUrl, manualOAuth, oauthStatus, pageOriginForConfig, refreshIfNeeded, startOAuth } from "./oauth.ts";
+import { ACTIVITY_TTL, collectActivity } from "./activity.ts";
 import { getRegistry, getStore, publish, runtime } from "./runtime.ts";
 import { issueBlobToken, resolveBlobToken } from "./blob-tokens.ts";
 import { findLocalClone } from "./local.ts";
@@ -552,7 +553,7 @@ export async function api(req: Request, ctx: { path?: string[]; searchParams?: U
       };
       const safeFile = (v: string) => String(v || "").replace(/[\\/:*?"<>|\r\n\t]+/g, "_").replace(/\s+/g, "_").slice(0, 120) || "file";
       const id = safeSeg(String(body.id || ""), "item");
-      const alias = safeSeg(inst.alias || inst.id, "account");
+      const alias = safeSeg(inst.id, "account");
       const title = safeSeg(String(body.title || ""), id);
       const text = String(body.text || "");
       const dir = join(cwd, ".codehub", alias, id);
@@ -580,7 +581,7 @@ export async function api(req: Request, ctx: { path?: string[]; searchParams?: U
           n += 1;
           const ext = ref.kind === "image" ? ".png"
             : (String(ref.name || resolved.name || "").match(/\.[A-Za-z0-9]{1,8}$/)?.[0] || "");
-          const base = ref.kind === "image" ? `image-${n}` : safeFile(ref.name || resolved.name || `file-${n}`);
+          const base = ref.kind === "image" ? `image-${n}` : safeFile(String(ref.name || resolved.name || `file-${n}`));
           const fname = ref.kind === "image" ? `image-${n}${ext}` : `${n}-${base}`;
           writeFileSync(join(filesDir, fname), buf);
           const rel = `files/${fname}`;
@@ -721,6 +722,32 @@ export async function api(req: Request, ctx: { path?: string[]; searchParams?: U
         await Promise.all(Array.from({ length: Math.min(CONC, Math.max(1, ids.length)) }, worker));
         const partial = Object.values(results).some((r) => r && typeof r === "object" && "error" in (r as Record<string, unknown>));
         return json({ ok: true, counts: results, partial });
+      }
+      if (second && third === "activity" && req.method === "GET") {
+        const inst = bind(q.get("provider") || "", q.get("account") || undefined);
+        const provider = inst.adapter;
+        if (!provider.workItems) throw new ForgeHttpError("This platform does not support work items", { status: 400, code: "bad_request" });
+        const cfg = await cfgOf(inst, { refresh: true });
+        const http = provider.httpFor(cfg);
+        const scope = scopeOf(q);
+        const item = await provider.workItems.get(cfg, http, scope, second);
+        /* Scope is part of the key: issue numbers repeat across repos. */
+        const cacheKey = `activity:${scope.kind}:${scope.id}:${item.id}`;
+        const refresh = q.get("refresh") === "1";
+        if (!refresh) {
+          const hit = getStore().cacheGet<Record<string, unknown>>(inst.id, cfg.token, cacheKey, ACTIVITY_TTL);
+          if (hit) return json({ ok: true, ...hit, cached: true });
+        }
+        const collected = await collectActivity({ provider, cfg, http, item, platform: inst.platform || provider.id });
+        const payload: Record<string, unknown> = {
+          activities: collected.activities,
+          capabilities: collected.capabilities,
+          ...(Object.keys(collected.partial).length ? { partial: collected.partial } : {}),
+          ...(collected.truncated ? { truncated: true } : {}),
+          ...(collected.platformNote ? { platformNote: collected.platformNote } : {}),
+        };
+        getStore().cacheSet(inst.id, cfg.token, cacheKey, payload);
+        return json({ ok: true, ...payload });
       }
       if (second && third === "comments" && req.method === "GET") {
         const inst = bind(q.get("provider") || "", q.get("account") || undefined);

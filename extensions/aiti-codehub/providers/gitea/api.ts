@@ -8,6 +8,8 @@
 import { createHttp, intHeader } from "../../server/http.ts";
 import {
   type ForgeAccount,
+  type ForgeActivity,
+  type ForgeActivityField,
   type ForgeBranch,
   type ForgeComment,
   type ForgeCommit,
@@ -460,6 +462,63 @@ export async function listComments(
       createdAt: ts(c.created_at),
       updatedAt: ts(c.updated_at),
     } satisfies ForgeComment;
+  });
+}
+
+function timelineFields(o: Obj): ForgeActivityField[] {
+  const fields: ForgeActivityField[] = [];
+  for (const [key, value] of Object.entries(o)) {
+    const match = /^old_(.+)$/.exec(key);
+    if (!match) continue;
+    const current = match[1];
+    const next = o[current] ?? o[`new_${current}`];
+    if (value === undefined && next === undefined) continue;
+    fields.push({
+      label: current.replace(/_/g, " "),
+      ...(value !== undefined ? { oldValue: String(value) } : {}),
+      ...(next !== undefined ? { newValue: String(next) } : {}),
+    });
+  }
+  return fields;
+}
+
+export async function listActivities(
+  cfg: ProviderConfig,
+  item: ForgeWorkItem,
+  http = httpFor(cfg),
+): Promise<ForgeActivity[]> {
+  const raw = await http.json<Obj[]>(`/repos/${item.scope.id}/issues/${encodeURIComponent(item.key)}/timeline`, {
+    query: { limit: 100 },
+  });
+  return (Array.isArray(raw) ? raw : []).map((o) => {
+    const type = String(str(o.type) || "");
+    const user = (o.user || {}) as Obj;
+    const actor = str(user.login) || str(user.full_name);
+    const created = ts(o.created_at);
+    if (type === "comment") {
+      return {
+        id: `comment:${String(str(o.id) ?? "")}`,
+        kind: "comment",
+        action: "commented",
+        rawAction: type,
+        ...(actor ? { actor } : {}),
+        ...(created !== undefined ? { createdAt: created } : {}),
+        body: String(str(o.body) || ""),
+        bodyFormat: "markdown",
+        ...(o.html_url ? { webUrl: String(o.html_url) } : {}),
+      } satisfies ForgeActivity;
+    }
+    const fields = timelineFields(o);
+    return {
+      id: `event:${String(str(o.id) ?? "")}`,
+      kind: "event",
+      action: type || "other",
+      rawAction: type || "unknown",
+      ...(actor ? { actor } : {}),
+      ...(created !== undefined ? { createdAt: created } : {}),
+      ...(fields.length ? { fields } : {}),
+      ...(o.html_url ? { webUrl: String(o.html_url) } : {}),
+    } satisfies ForgeActivity;
   });
 }
 

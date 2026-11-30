@@ -11,6 +11,8 @@
 import { createHttp, intHeader, parseLinkNext } from "../../server/http.ts";
 import {
   type ForgeAccount,
+  type ForgeActivity,
+  type ForgeActivityField,
   type ForgeBranch,
   type ForgeComment,
   type ForgeCommit,
@@ -54,6 +56,10 @@ export interface V5Dialect {
     issues: (repoPath: string) => string;
     issue: (repoPath: string, id: string) => string;
     issueComments: (repoPath: string, id: string) => string;
+    /** Issue operation log; Gitee uses an owner-only path, AtomGit uses the full repo path. */
+    operateLogs: (repoPath: string, id: string) => string;
+    /** Optional: issue content snapshots (AtomGit only; Gitee answers 404). */
+    issueModifyHistory?: (repoPath: string, id: string) => string;
     pulls: (repoPath: string) => string;
     contents: (repoPath: string, path?: string) => string;
     commits: (repoPath: string) => string;
@@ -82,6 +88,23 @@ function encPath(path: string): string {
 function splitRepo(path: string): { owner: string; repo: string } {
   const [owner, repo] = String(path || "").split("/");
   return { owner: owner || "", repo: repo || "" };
+}
+
+function plainText(value: unknown): string {
+  let s = String(value ?? "");
+  const entities: Record<string, string> = { nbsp: " ", amp: "&", lt: "<", gt: ">", quot: '"', apos: "'" };
+  s = s.replace(/&([a-z]+);/gi, (all, name: string) => entities[name.toLowerCase()] ?? all);
+  return s.replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim().slice(0, 1000);
+}
+
+function logAction(actionType: unknown): string {
+  const raw = String(actionType || "").toLowerCase();
+  if (raw === "create" || raw === "created") return "created";
+  if (raw.includes("label")) return "labeled";
+  if (raw.includes("link") || raw.includes("associat")) return "associated";
+  if (raw.includes("milestone")) return "milestone";
+  if (raw.includes("delete")) return "deleted";
+  return raw || "other";
 }
 
 const COUNTS_MAX_PAGES = 10;
@@ -406,6 +429,66 @@ export function createV5Api(dialect: V5Dialect) {
     });
   }
 
+  async function listActivities(cfg: ProviderConfig, item: ForgeWorkItem, http = httpFor(cfg)): Promise<ForgeActivity[]> {
+    const raw = await http.json<unknown>(dialect.paths.operateLogs(item.scope.id, item.key), {
+      query: tokenQuery(cfg, { per_page: 100 }),
+    });
+    const rows: ForgeActivity[] = (Array.isArray(raw) ? raw : []).map((entry) => {
+      const o = entry as Record<string, unknown>;
+      const user = (o.user || {}) as Record<string, unknown>;
+      const actor = String(user.login ?? user.name ?? "") || undefined;
+      const fields: ForgeActivityField[] = [];
+      const before = plainText(o.before_change_value);
+      const after = plainText(o.after_change_value);
+      const content = plainText(o.content);
+      if (before || after) {
+        fields.push({ label: logAction(o.action_type), ...(before ? { oldValue: before } : {}), ...(after ? { newValue: after } : {}) });
+      } else if (content) {
+        fields.push({ label: logAction(o.action_type), newValue: content });
+      }
+      return {
+        id: `log:${String(o.id ?? "")}`,
+        kind: "event",
+        action: logAction(o.action_type),
+        rawAction: String(o.action_type || ""),
+        ...(actor ? { actor } : {}),
+        ...(o.created_at !== undefined ? { createdAt: ts(o.created_at) } : {}),
+        ...(fields.length ? { fields } : {}),
+      } satisfies ForgeActivity;
+    });
+    /* Content snapshots are a secondary source: keep only entries the operation log does not
+     * already cover (same actor + same minute), so descriptions do not show up twice. */
+    const historyPath = dialect.paths.issueModifyHistory;
+    if (historyPath) {
+      const seen = new Set(rows.map((r) => `${r.actor || ""}|${Math.floor((r.createdAt || 0) / 60000)}`));
+      const result = await Promise.allSettled([
+        http.json<unknown>(historyPath(item.scope.id, item.key), { query: tokenQuery(cfg, { per_page: 100 }) }),
+      ]);
+      const [history] = result;
+      if (history.status === "fulfilled" && Array.isArray(history.value)) {
+        for (const entry of history.value as Record<string, unknown>[]) {
+          const user = (entry.user || {}) as Record<string, unknown>;
+          const actor = String(user.login ?? user.name ?? "") || undefined;
+          const created = ts(entry.created_at || entry.updated_at);
+          const key = `${actor || ""}|${Math.floor((created || 0) / 60000)}`;
+          if (seen.has(key)) continue;
+          seen.add(key);
+          const excerpt = plainText(entry.content).slice(0, 300);
+          rows.push({
+            id: `history:${String(entry.id ?? "")}`,
+            kind: "event",
+            action: entry.created === true ? "created" : "content_edited",
+            rawAction: "modify_history",
+            ...(actor ? { actor } : {}),
+            ...(created !== undefined ? { createdAt: created } : {}),
+            ...(excerpt ? { fields: [{ label: "content", newValue: excerpt }] } : {}),
+          } satisfies ForgeActivity);
+        }
+      }
+    }
+    return rows;
+  }
+
   async function listTree(
     cfg: ProviderConfig,
     repo: ForgeRepo,
@@ -535,6 +618,7 @@ export function createV5Api(dialect: V5Dialect) {
     getWorkItem,
     counts,
     listComments,
+    listActivities,
     listTree,
     getFile,
     listCommits,
@@ -553,6 +637,7 @@ export const v5Paths = {
   issues: (repoPath: string) => `/repos/${repoPath}/issues`,
   issue: (repoPath: string, id: string) => `/repos/${repoPath}/issues/${encodeURIComponent(id)}`,
   issueComments: (repoPath: string, id: string) => `/repos/${repoPath}/issues/${encodeURIComponent(id)}/comments`,
+  operateLogs: (repoPath: string, id: string) => `/repos/${repoPath}/issues/${encodeURIComponent(id)}/operate_logs`,
   pulls: (repoPath: string) => `/repos/${repoPath}/pulls`,
   contents: (repoPath: string, path?: string) => {
     const p = encPath(path || "");

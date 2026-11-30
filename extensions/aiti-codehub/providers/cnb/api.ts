@@ -11,6 +11,8 @@
 import { createHttp } from "../../server/http.ts";
 import {
   type ForgeAccount,
+  type ForgeActivity,
+  type ForgeActivityField,
   type ForgeBranch,
   type ForgeComment,
   type ForgeCommit,
@@ -470,6 +472,70 @@ export async function listComments(
     createdAt: ts(c.created_at),
     updatedAt: ts(c.updated_at),
   }));
+}
+
+function payloadOf(value: unknown): Obj {
+  return value && typeof value === "object" && !Array.isArray(value) ? (value as Obj) : {};
+}
+
+function activityTime(row: Obj): number | undefined {
+  const value = row.submitted_at ?? row.created_at;
+  const parsed = ts(value);
+  if (parsed === undefined || !Number.isFinite(parsed) || parsed < 1_000_000_000_000) return undefined;
+  return parsed;
+}
+
+export async function listActivities(
+  cfg: ProviderConfig,
+  item: ForgeWorkItem,
+  http = httpFor(cfg),
+): Promise<ForgeActivity[]> {
+  const path = `/${item.scope.id}/-/issues/${encodeURIComponent(item.key)}/activities`;
+  const rows: Obj[] = [];
+  for (let page = 1; page <= 2; page++) {
+    const raw = await http.json<Obj[]>(path, { query: { page, page_size: 100 } });
+    if (!Array.isArray(raw) || raw.length === 0) break;
+    rows.push(...raw);
+    if (raw.length < 100) break;
+  }
+  return rows.map((o) => {
+    const type = String(str(o.type) || "");
+    const actorObj = payloadOf(o.actor);
+    const actor = str(actorObj.nickname) || str(actorObj.username);
+    const created = activityTime(o);
+    const payload = payloadOf(o.payload);
+    if (type === "commented") {
+      const commentId = String(str(payload.comment_id) ?? str(o.id) ?? "");
+      return {
+        id: `comment:${commentId}`,
+        kind: "comment",
+        action: "commented",
+        rawAction: type,
+        ...(actor ? { actor } : {}),
+        ...(created !== undefined ? { createdAt: created } : {}),
+        body: String(str(payload.body) || ""),
+        bodyFormat: "markdown",
+      } satisfies ForgeActivity;
+    }
+    const fields: ForgeActivityField[] = [];
+    if (type === "title") {
+      fields.push({ label: "title", oldValue: str(payload.old_title), newValue: str(payload.new_title) });
+    } else if (type === "assign") {
+      if (payload.add_assignee) fields.push({ label: "assignee", newValue: String(payload.add_assignee) });
+      if (payload.remove_assignee) fields.push({ label: "assignee", oldValue: String(payload.remove_assignee) });
+    } else if (payload.resource_title) {
+      fields.push({ label: "reference", newValue: String(payload.resource_title) });
+    }
+    return {
+      id: `event:${String(str(o.id) ?? "")}`,
+      kind: "event",
+      action: type || "other",
+      rawAction: type || "unknown",
+      ...(actor ? { actor } : {}),
+      ...(created !== undefined ? { createdAt: created } : {}),
+      ...(fields.length ? { fields } : {}),
+    } satisfies ForgeActivity;
+  });
 }
 
 export async function counts(

@@ -15,6 +15,8 @@
 import { ForgeHttpError, createHttp } from "../../server/http.ts";
 import {
   type ForgeAccount,
+  type ForgeActivity,
+  type ForgeActivityField,
   type ForgeBranch,
   type ForgeComment,
   type ForgeCommit,
@@ -495,6 +497,62 @@ export async function createMR(
     targetBranch: input.targetBranch,
     state: "open",
   };
+}
+
+/* ───────────────────────────── work-item activity ───────────────────────────── */
+
+const LOG_FIELDS = ["status", "priority", "labels", "assignee", "assignees", "description", "name", "due_date"];
+
+function logAction(actionType: unknown): string {
+  const raw = String(actionType || "").toUpperCase();
+  if (raw === "CREATE") return "created";
+  if (raw === "UPDATE") return "updated";
+  if (raw.includes("TRANSITION") || raw.includes("STATUS")) return "transitioned";
+  if (raw.includes("DELETE")) return "deleted";
+  return "other";
+}
+
+function logFields(content: unknown, targetName: string): ForgeActivityField[] {
+  let snapshot: Obj = {};
+  if (typeof content === "string") {
+    try { snapshot = JSON.parse(content) as Obj; } catch { snapshot = {}; }
+  } else if (content && typeof content === "object") {
+    snapshot = content as Obj;
+  }
+  const fields: ForgeActivityField[] = targetName ? [{ label: "item", newValue: targetName }] : [];
+  for (const key of LOG_FIELDS) {
+    const value = snapshot[key];
+    if (value === undefined || value === null || value === "") continue;
+    const text = typeof value === "object" ? JSON.stringify(value) : String(value);
+    fields.push({ label: key.replace(/_/g, " "), newValue: text.slice(0, 500) });
+  }
+  return fields;
+}
+
+export async function listActivities(
+  cfg: ProviderConfig,
+  item: ForgeWorkItem,
+  http = httpFor(cfg),
+): Promise<ForgeActivity[]> {
+  const d = await call<{ issueLogList?: Obj[] }>(http, "DescribeIssueLogList", {
+    ProjectName: item.scope.id,
+    IssueCode: Number(item.key) || item.key,
+  });
+  const raw = Array.isArray(d.issueLogList) ? d.issueLogList : [];
+  return raw.slice(0, 200).map((l) => {
+    const created = ts(l.CreateAt);
+    const creator = str(l.Creator);
+    const fields = logFields(l.Content, String(str(l.TargetName) || ""));
+    return {
+      id: `log:${String(str(l.LogId) ?? "")}`,
+      kind: "event",
+      action: logAction(l.ActionType),
+      rawAction: String(str(l.ActionType) || ""),
+      ...(creator ? { actor: `#${creator}` } : {}),
+      ...(created !== undefined ? { createdAt: created } : {}),
+      ...(fields.length ? { fields } : {}),
+    } satisfies ForgeActivity;
+  });
 }
 
 /* ───────────────────────────── attachments ───────────────────────────── */

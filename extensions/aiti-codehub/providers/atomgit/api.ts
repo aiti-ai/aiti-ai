@@ -33,6 +33,8 @@ export const ATOMGIT_DIALECT: V5Dialect = {
     ...v5Paths,
     /** AtomGit-family: organisations live under /users/orgs (there is no /user/orgs). */
     userOrgs: "/users/orgs",
+    /** AtomGit keeps issue content snapshots; Gitee has no equivalent endpoint. */
+    issueModifyHistory: (repoPath: string, id: string) => `/repos/${repoPath}/issues/${encodeURIComponent(id)}/modify_history`,
     orgRepos: (org: string) => `/orgs/${encodeURIComponent(org)}/repos`,
     reposOf: (owner: string) => `/users/${encodeURIComponent(owner)}/repos`,
   },
@@ -59,6 +61,7 @@ export const listWorkItems = api.listWorkItems;
 export const getWorkItem = api.getWorkItem;
 export const counts = api.counts;
 export const listComments = api.listComments;
+export const listActivities = api.listActivities;
 export const listTree = api.listTree;
 export const getFile = api.getFile;
 export const listCommits = api.listCommits;

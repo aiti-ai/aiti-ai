@@ -5,6 +5,8 @@
 import { createHttp, intHeader, parseLinkNext } from "../../server/http.ts";
 import {
   type ForgeAccount,
+  type ForgeActivity,
+  type ForgeActivityField,
   type ForgeBranch,
   type ForgeComment,
   type ForgeNamespace,
@@ -361,6 +363,121 @@ export async function listComments(cfg: ProviderConfig, item: ForgeWorkItem, htt
       top: o.system === true ? false : undefined,
     } satisfies ForgeComment;
   });
+}
+
+/* ───────────────────────────── work-item activity ───────────────────────────── */
+
+function plainText(value: unknown): string {
+  return String(value || "").replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim().slice(0, 1000);
+}
+
+function systemAction(body: string): string {
+  if (/\bclosed\b/i.test(body)) return "closed";
+  if (/\breopened\b/i.test(body)) return "reopened";
+  if (/\badded\b/i.test(body)) return "labeled";
+  if (/\bremoved\b/i.test(body)) return "unlabeled";
+  if (/\bassigned\b/i.test(body)) return "assigned";
+  if (/\bchanged title\b/i.test(body)) return "renamed";
+  return "updated";
+}
+
+export async function listActivities(cfg: ProviderConfig, item: ForgeWorkItem, http = httpFor(cfg)): Promise<ForgeActivity[]> {
+  const prefix = `/projects/${encodeURIComponent(item.scope.id)}/issues/${encodeURIComponent(item.key)}`;
+  const raw = await http.json<unknown>(`${prefix}/notes`, { query: { per_page: 100, sort: "asc", order_by: "created_at" } });
+  const notes = (Array.isArray(raw) ? raw : []) as Record<string, unknown>[];
+  const rows: ForgeActivity[] = notes.map((n) => {
+    const author = (n.author || {}) as Record<string, unknown>;
+    const actor = String(author.username ?? author.name ?? "") || undefined;
+    const created = ts(n.created_at);
+    if (n.system !== true) {
+      return {
+        id: `note:${String(n.id || "")}`,
+        kind: "comment",
+        action: "commented",
+        rawAction: "note",
+        ...(actor ? { actor } : {}),
+        ...(created !== undefined ? { createdAt: created } : {}),
+        body: String(n.body || ""),
+        bodyFormat: "text",
+      } satisfies ForgeActivity;
+    }
+    const body = plainText(n.body);
+    return {
+      id: `note:${String(n.id || "")}`,
+      kind: "event",
+      action: systemAction(body),
+      rawAction: "system",
+      ...(actor ? { actor } : {}),
+      ...(created !== undefined ? { createdAt: created } : {}),
+      body,
+      bodyFormat: "text",
+    } satisfies ForgeActivity;
+  });
+  // Resource events live outside the notes API; losing them must not lose the conversation.
+  const [labelResult, stateResult, milestoneResult, weightResult, iterationResult] = await Promise.allSettled([
+    http.json<unknown>(`${prefix}/resource_label_events`, { query: { per_page: 100 } }),
+    http.json<unknown>(`${prefix}/resource_state_events`, { query: { per_page: 100 } }),
+    http.json<unknown>(`${prefix}/resource_milestone_events`, { query: { per_page: 100 } }),
+    http.json<unknown>(`${prefix}/resource_weight_events`, { query: { per_page: 100 } }),
+    http.json<unknown>(`${prefix}/resource_iteration_events`, { query: { per_page: 100 } }),
+  ]);
+  if (labelResult.status === "fulfilled" && Array.isArray(labelResult.value)) {
+    for (const e of labelResult.value as Record<string, unknown>[]) {
+      const user = (e.user || {}) as Record<string, unknown>;
+      const label = (e.label || {}) as Record<string, unknown>;
+      const created = ts(e.created_at);
+      const fields: ForgeActivityField[] = [{ label: "label", newValue: String(label.name || "") }];
+      rows.push({
+        id: `label:${String(e.id || "")}`,
+        kind: "event",
+        action: e.action === "remove" ? "unlabeled" : "labeled",
+        rawAction: String(e.action || "add"),
+        ...(user.username ? { actor: String(user.username) } : {}),
+        ...(created !== undefined ? { createdAt: created } : {}),
+        fields,
+      });
+    }
+  }
+  if (stateResult.status === "fulfilled" && Array.isArray(stateResult.value)) {
+    for (const e of stateResult.value as Record<string, unknown>[]) {
+      const user = (e.user || {}) as Record<string, unknown>;
+      const created = ts(e.created_at);
+      rows.push({
+        id: `state:${String(e.id || "")}`,
+        kind: "event",
+        action: String(e.state || "") === "closed" ? "closed" : "reopened",
+        rawAction: String(e.state || ""),
+        ...(user.username ? { actor: String(user.username) } : {}),
+        ...(created !== undefined ? { createdAt: created } : {}),
+        fields: [{ label: "status", newValue: String(e.state || "") }],
+      });
+    }
+  }
+  const resourceEvents: Array<[PromiseSettledResult<unknown>, string, string]> = [
+    [milestoneResult, "milestone", "milestone"],
+    [weightResult, "weight", "weight"],
+    [iterationResult, "iteration", "iteration"],
+  ];
+  for (const [result, prefixId, label] of resourceEvents) {
+    if (result.status !== "fulfilled" || !Array.isArray(result.value)) continue;
+    for (const e of result.value as Record<string, unknown>[]) {
+      const user = (e.user || {}) as Record<string, unknown>;
+      const created = ts(e.created_at);
+      const target = (e[label] || {}) as Record<string, unknown>;
+      const value = target.title ?? target.name ?? e.weight ?? e.iteration_id ?? e.milestone_id ?? "";
+      const fields: ForgeActivityField[] = value === "" ? [] : [{ label, newValue: String(value) }];
+      rows.push({
+        id: `${prefixId}:${String(e.id || "")}`,
+        kind: "event",
+        action: label === "milestone" ? "milestone" : "updated",
+        rawAction: `resource_${prefixId}`,
+        ...(user.username ? { actor: String(user.username) } : {}),
+        ...(created !== undefined ? { createdAt: created } : {}),
+        ...(fields.length ? { fields } : {}),
+      });
+    }
+  }
+  return rows;
 }
 
 /* ───────────────────────────── read-only browsing ───────────────────────────── */

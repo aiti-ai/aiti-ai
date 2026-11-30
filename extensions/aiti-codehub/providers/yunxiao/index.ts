@@ -33,7 +33,7 @@ export const yunxiaoProvider: ForgeProvider = {
   cloneHosts: ["codeup.aliyun.com"],
 
   capabilities: {
-    workItems: { scope: "project", filters: FILTERS, comments: true },
+    workItems: { scope: "project", filters: FILTERS, comments: true, activities: true },
     code: { namespaces: true, repos: true, branches: true, mergeRequests: "write" },
     auth: ["pat", "oauth"],
     clone: ["ssh", "https"],
@@ -86,6 +86,7 @@ export const yunxiaoProvider: ForgeProvider = {
     list: (cfg, http, scope, filter, page) => api.listWorkItems(cfg, scope, filter, page || {}, http),
     get: (cfg, http, scope, id) => api.getWorkItem(cfg, scope, id, http),
     comments: (cfg, http, item) => api.listComments(cfg, item, http),
+    activities: (cfg, http, item) => api.listActivities(cfg, item, http),
     counts: (cfg, http, scope, seenAt) => api.counts(cfg, scope, seenAt, http),
   },
 
