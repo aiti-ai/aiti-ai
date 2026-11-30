@@ -128,7 +128,8 @@ export function indexedToRawMessages(
 /** Small process-local LRU keyed by normalized ref; keeps cold paging cheap (E12). */
 const MAX_ENTRIES = 2000;
 const MAX_BYTES = 64 * 1024 * 1024;
-const cache = new Map<string, { value: ExternalHistoryResult; bytes: number }>();
+const CACHE_TTL_MS = 5 * 60_000; // E12 fallback TTL for sources without rev/mtime
+const cache = new Map<string, { value: ExternalHistoryResult; bytes: number; at: number }>();
 
 function cacheKey(ref: string, deferMedia: boolean): string {
   return `${deferMedia ? "d" : "f"}:${ref}`;
@@ -141,13 +142,14 @@ function estimatedBytes(v: ExternalHistoryResult): number {
 function cacheGet(key: string): ExternalHistoryResult | undefined {
   const hit = cache.get(key);
   if (!hit) return undefined;
+  if (Date.now() - hit.at > CACHE_TTL_MS) { cache.delete(key); return undefined; }
   cache.delete(key);
   cache.set(key, hit); // LRU touch
   return hit.value;
 }
 
 function cacheSet(key: string, value: ExternalHistoryResult): void {
-  cache.set(key, { value, bytes: estimatedBytes(value) });
+  cache.set(key, { value, bytes: estimatedBytes(value), at: Date.now() });
   let total = 0;
   for (const [k, entry] of cache) {
     total += entry.bytes;

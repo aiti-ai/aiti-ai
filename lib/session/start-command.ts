@@ -14,6 +14,7 @@ import { findAliveHandleById, openExternalSession, resolveAnySession } from "./i
 import { putHandleAt } from "./handle-store.ts";
 import { waitSessionReady } from "./ready.ts";
 import { findProvidersForAgent, type SessionProvider } from "./providers.ts";
+import { getBridgeRunningIds } from "./bridge-running.ts";
 
 export interface StartResult {
   state: Record<string, unknown> | null;
@@ -143,6 +144,10 @@ export async function sessionAliases(id: string): Promise<string[]> {
 
 /** Live signal for the cold-session veil (E8): any backend / rpc / wrapper holding any alias. */
 export function sessionAliveSync(ids: string[]): { alive: boolean; rpc?: ReturnType<typeof getRpcSession>; handle?: ReturnType<typeof findAliveHandleById> } {
+  // E8 third source: a TUI bridge driving one of these ids (the file is
+  // occupied by a terminal process; web reads attach instead of spawning).
+  const bridgeIds = new Set(getBridgeRunningIds());
+  if (ids.some((id) => bridgeIds.has(id))) return { alive: true };
   for (const alias of ids) {
     const rpc = getRpcSession(alias);
     if (rpc?.isAlive()) return { alive: true, rpc };

@@ -16,6 +16,7 @@ const importRoute = await read("./sessions/[id]/import/route.ts");
 const exportRoute = await read("./sessions/[id]/export/route.ts");
 const exportJsonRoute = await read("./sessions/[id]/export-json/route.ts");
 const rpc = await read("../../lib/rpc-manager.ts");
+const hook = await read("../../hooks/useAgentSession.ts");
 
 test("detail + context routes consult externalHistory before any spawn", () => {
   for (const [name, src] of [["detail", detail], ["context", context]]) {
@@ -50,6 +51,10 @@ test("E10/E20 import and portable JSON export proxy the extension service", () =
   assert.match(exportRoute, /contentDisposition\(/);
   assert.match(exportJsonRoute, /exportExternalSession\(/);
   assert.match(exportJsonRoute, /importToo/);
+});
+
+test("E16: stale cold reads are discarded when a newer read/start has landed", () => {
+  assert.match(hook, /readSeq < \(lastReadContextRef\.current\?\.seq \?\? 0\)/);
 });
 
 test("startRpcSession refuses placeholder anchors", () => {
