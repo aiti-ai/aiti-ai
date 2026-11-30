@@ -9,7 +9,7 @@
  * Build: npm run build:client · Deploy: node tools/deploy.mjs
  */
 import { __setCtx } from "./host-shim";
-import { CHANNELS_KEY, ChannelsPanelSlot, setupNavMediaQuery, openFromToolbar } from "./channels-app";
+import { CHANNELS_KEY, ChannelsPanelSlot, setupNavMediaQuery, openFromToolbar, openTabNew } from "./channels-app";
 import { openBotsNew } from "./bots";
 import { regSvc } from "./host-shim";
 
@@ -37,8 +37,10 @@ export default function register(ctx: Record<string, unknown>) {
 
   // Cross-extension UI service (DI plan P2): lets other extensions (e.g.
   // service-tunnels' phone card Bot Channels column) open this panel straight
-  // onto the bots tab, wizard preselected for the platform when given.
+  // onto the bots tab, wizard preselected for the platform when given; openTab
+  // hands the user to any other tab (install/start lives in System).
   regSvc("aiti-channels.ui", {
     openBots: (platform?: string) => openBotsNew(platform),
+    openTab: (tab: string) => openTabNew(tab),
   });
 }
