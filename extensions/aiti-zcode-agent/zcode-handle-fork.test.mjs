@@ -214,3 +214,29 @@ test("fork 运行中拒绝：prompt 未收口时 fork 报人话错误", async ()
     await handle.dispose();
   }
 });
+
+test("seedHistory：thinking 落独立气泡条目，排在工具卡之前", async () => {
+  const handle = await registered.createSession({ cwd: ROOT });
+  try {
+    handle.seedHistory([
+      { role: "user", text: "q" },
+      {
+        role: "assistant",
+        text: "🛠 ls",
+        thinking: "先看目录",
+        model: "bigmodel/GLM-5.3",
+        provider: "zcode",
+        tool: { callID: "c-think", name: "ls", input: {} },
+      },
+    ]);
+    const msgs = await handle.getMessages();
+    const thinkingIdx = msgs.findIndex((m) => m?.content?.[0]?.type === "thinking");
+    assert.ok(thinkingIdx > 0, "thinking 条目在场");
+    assert.deepEqual(msgs[thinkingIdx].content, [{ type: "thinking", thinking: "先看目录" }]);
+    assert.equal(msgs[thinkingIdx].model, "bigmodel/GLM-5.3", "thinking 气泡带模型戳");
+    const toolIdx = msgs.findIndex((m) => m?.content?.[0]?.type === "toolCall");
+    assert.ok(toolIdx > thinkingIdx, "思考气泡排在工具卡之前（与实时流同序）");
+  } finally {
+    await handle.dispose();
+  }
+});

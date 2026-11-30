@@ -180,7 +180,10 @@ function sessionReadTool(currentSid: string) {
         const label = params.entry ? "" : `[${(params.offset ?? 0) + i + 1}/${total}] `;
         const meta = m.toolName ? ` (tool:${m.toolName})` : "";
         const more = m.truncated ? " …continue with offset/maxChars" : "";
-        return `${label}${m.ts ?? "?"} ${m.role}${meta}: ${m.text}${more}`;
+        // Reasoning stays a separate field (it is not part of the message text): keep it
+        // readable for the agent without pretending it was spoken.
+        const thinking = m.thinking ? `\n  thinking: ${m.thinking}` : "";
+        return `${label}${m.ts ?? "?"} ${m.role}${meta}: ${m.text}${thinking}${more}`;
       });
       const text = `${head}\n${body.join("\n\n")}`;
       return { content: [{ type: "text", text }] } as never;

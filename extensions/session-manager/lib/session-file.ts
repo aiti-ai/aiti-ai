@@ -66,6 +66,22 @@ export interface ParsedSessionFile {
   files: string[];
 }
 
+/**
+ * Thinking blocks of one pi message. pi stores reasoning as its own content block
+ * (`{type:"thinking", thinking}`); dropping it here left the index, the archived
+ * viewer and cross-session search without any reasoning for local sessions.
+ */
+function extractThinking(m: unknown): string {
+  const content = (m as { content?: unknown }).content;
+  if (!Array.isArray(content)) return "";
+  return content
+    .filter((b) => b && typeof b === "object" && (b as { type?: string }).type === "thinking"
+      && typeof (b as { thinking?: unknown }).thinking === "string")
+    .map((b) => (b as { thinking: string }).thinking)
+    .filter((t) => t.trim())
+    .join("\n\n");
+}
+
 function isMessageWithContent(m: unknown): boolean {
   return typeof m === "object" && m !== null && typeof (m as { role?: unknown }).role === "string" && "content" in m;
 }
@@ -194,12 +210,14 @@ export function parseSessionFile(filePath: string, raw: string): ParsedSessionFi
         if (text) {
           if (!firstMessage && role === "user") firstMessage = text;
           lastMessage = text;
+          const thinking = role === "assistant" ? extractThinking(msg) : "";
           messages.push({
             entryId: typeof entry.id === "string" ? entry.id : "",
             role,
             ts: tsStr ?? (tsNum !== undefined ? new Date(tsNum).toISOString() : null),
             model: typeof msg.model === "string" ? msg.model : undefined,
             provider: typeof msg.provider === "string" ? msg.provider : undefined,
+            ...(thinking ? { thinking } : {}),
             text,
           });
         }

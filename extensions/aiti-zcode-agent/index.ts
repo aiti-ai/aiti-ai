@@ -531,10 +531,22 @@ class ZcodeHandle {
    * assistant messages carry model/provider — modelID/providerID passed through verbatim from the source store (no normalization, no rewriting);
    * model label rendering on messages depends on these two fields.
    */
-  seedHistory(messages: Array<{ role?: unknown; text?: unknown; model?: unknown; provider?: unknown; images?: Array<{ mime?: unknown; dataUrl?: unknown }> | unknown[]; tool?: unknown }>): void {
+  seedHistory(messages: Array<{ role?: unknown; text?: unknown; thinking?: unknown; model?: unknown; provider?: unknown; images?: Array<{ mime?: unknown; dataUrl?: unknown }> | unknown[]; tool?: unknown }>): void {
     const replay = createSeedToolReplay("zcode-tool");
     for (const m of messages) {
       const role = m.role === "assistant" ? "assistant" : "user";
+      // Thinking rides as its own entry BEFORE the text/tool rows (same order as a live
+      // turn): session-manager attaches IndexedMessage.thinking to the message's first row.
+      const thinking = role === "assistant" && typeof m.thinking === "string" ? m.thinking : "";
+      if (thinking.trim()) {
+        const m0 = typeof m.model === "string" && m.model ? m.model : undefined;
+        const p0 = typeof m.provider === "string" && m.provider ? m.provider : undefined;
+        this.liveHistory.push({
+          role: "assistant",
+          content: [{ type: "thinking", thinking }],
+          ...(m0 ? { model: m0, ...(p0 ? { provider: p0 } : {}) } : {}),
+        });
+      }
       // Structured tool rows take priority (a stable id is synthesized when callID is absent, only for frontend result pairing)
       const tool = role === "assistant"
         ? replay.entries(m.tool, {

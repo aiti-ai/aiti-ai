@@ -184,8 +184,14 @@ export interface SessionMessageRow {
   model: string | null;
   toolName: string | null;
   text: string;
+  /** Reasoning body attached to this row (assistant side); null when the source has none. */
+  thinking: string | null;
   truncated: boolean;
 }
+
+/** FTS text: the body plus its thinking, so cross-session search matches reasoning too. */
+const ftsTextOf = (m: { text: string; thinking?: string | null }): string =>
+  m.thinking ? `${m.text}\n${m.thinking}` : m.text;
 
 /** 只读文件头部 n 字节（自愈嗅探用，避免大文件全量读取）。 */
 function readHead(path: string, n: number): string {
@@ -291,6 +297,7 @@ function openSessionIndexInner(dbPath: string): SessionIndex {
           provider TEXT,
           tool_name TEXT,
           text TEXT NOT NULL,
+          thinking TEXT,
           PRIMARY KEY (session_id, entry_id)
         );
         CREATE VIRTUAL TABLE IF NOT EXISTS fts USING fts5(
@@ -307,6 +314,13 @@ function openSessionIndexInner(dbPath: string): SessionIndex {
           value TEXT NOT NULL
         );
       `);
+      // Thinking column: IndexedMessage.thinking must survive in the index (the
+      // session_read tool and FTS search read it back from here; archived sessions
+      // whose source cannot be re-parsed rely on the copy).
+      const msgCols = db.prepare("PRAGMA table_info(messages)").all() as Array<{ name: string }>;
+      if (!msgCols.some((c) => c.name === "thinking")) {
+        db.exec("ALTER TABLE messages ADD COLUMN thinking TEXT");
+      }
       // §14.4 migration: add last_message to existing DBs (ensure() is a no-op on old schemas).
       const cols = db.prepare("PRAGMA table_info(sessions)").all() as Array<{ name: string }>;
       if (!cols.some((c) => c.name === "last_message")) {
@@ -356,7 +370,7 @@ function openSessionIndexInner(dbPath: string): SessionIndex {
           agent=excluded.agent, ext_id=excluded.ext_id;
       `);
       const upsertFile = db.prepare("INSERT OR REPLACE INTO files (path, mtime_ms, size, indexed_at) VALUES (?, ?, ?, ?)");
-      const insertMessage = db.prepare("INSERT OR REPLACE INTO messages (session_id, entry_id, role, ts, model, provider, tool_name, text) VALUES (?, ?, ?, ?, ?, ?, ?, ?)");
+      const insertMessage = db.prepare("INSERT OR REPLACE INTO messages (session_id, entry_id, role, ts, model, provider, tool_name, text, thinking) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)");
       const getFile = db.prepare("SELECT mtime_ms, size FROM files WHERE path = ?");
       const rowExists = db.prepare("SELECT 1 FROM sessions WHERE id = ?");
       const delFile = db.prepare("DELETE FROM files WHERE path = ?");
@@ -410,8 +424,8 @@ function openSessionIndexInner(dbPath: string): SessionIndex {
           upsertSession.run(m.id, m.path, m.cwd, m.name ?? null, m.created, m.modified, m.messageCount, m.firstMessage, m.lastMessage, m.agent ?? "pi", m.extId ?? null, m.id, m.id);
           dropSessionRows(m.id);
           for (const msg of parsed.messages) {
-            const ins = insertMessage.run(m.id, msg.entryId, msg.role, msg.ts, msg.model ?? null, msg.provider ?? null, msg.toolName ?? null, msg.text);
-            stmt.insFts.run(Number(ins.lastInsertRowid), m.id, msg.role, msg.text);
+            const ins = insertMessage.run(m.id, msg.entryId, msg.role, msg.ts, msg.model ?? null, msg.provider ?? null, msg.toolName ?? null, msg.text, msg.thinking ?? null);
+            stmt.insFts.run(Number(ins.lastInsertRowid), m.id, msg.role, ftsTextOf(msg));
           }
           upsertFile.run(m.path, st.mtimeMs, st.size, now);
         });
@@ -475,7 +489,7 @@ function openSessionIndexInner(dbPath: string): SessionIndex {
           parent_sid=excluded.parent_sid;
       `);
       const upsertFile = db.prepare("INSERT OR REPLACE INTO files (path, mtime_ms, size, indexed_at) VALUES (?, ?, ?, ?)");
-      const insertMessage = db.prepare("INSERT OR REPLACE INTO messages (session_id, entry_id, role, ts, model, provider, tool_name, text) VALUES (?, ?, ?, ?, ?, ?, ?, ?)");
+      const insertMessage = db.prepare("INSERT OR REPLACE INTO messages (session_id, entry_id, role, ts, model, provider, tool_name, text, thinking) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)");
       const getFile = db.prepare("SELECT mtime_ms, size FROM files WHERE path = ?");
 
       const tx = (fn: () => void) => { db.exec("BEGIN"); try { fn(); db.exec("COMMIT"); } catch (e) { db.exec("ROLLBACK"); throw e; } };
@@ -542,8 +556,8 @@ function openSessionIndexInner(dbPath: string): SessionIndex {
           upsertSession.run(id, ref.path, m.cwd ?? "", m.name ?? null, m.created, m.modified, m.messageCount, m.firstMessage, m.lastMessage, agent, m.parentSid ?? null);
           dropSessionRows(id);
           for (const msg of parsed.messages) {
-            const ins = insertMessage.run(id, msg.entryId, msg.role, msg.ts, msg.model ?? null, msg.provider ?? null, msg.toolName ?? null, msg.text);
-            stmt.insFts.run(Number(ins.lastInsertRowid), id, msg.role, msg.text);
+            const ins = insertMessage.run(id, msg.entryId, msg.role, msg.ts, msg.model ?? null, msg.provider ?? null, msg.toolName ?? null, msg.text, msg.thinking ?? null);
+            stmt.insFts.run(Number(ins.lastInsertRowid), id, msg.role, ftsTextOf(msg));
           }
           upsertFile.run(ref.path, mtimeMs, size, now);
         });
@@ -588,11 +602,11 @@ function openSessionIndexInner(dbPath: string): SessionIndex {
             first_message=excluded.first_message, last_message=excluded.last_message,
             parent_sid=excluded.parent_sid;
         `).run(id, refPath, m.cwd ?? "", m.name ?? null, m.created, m.modified, m.messageCount, m.firstMessage, m.lastMessage, agent, m.parentSid ?? null);
-        const insertMessage = db.prepare("INSERT OR REPLACE INTO messages (session_id, entry_id, role, ts, model, provider, tool_name, text) VALUES (?, ?, ?, ?, ?, ?, ?, ?)");
+        const insertMessage = db.prepare("INSERT OR REPLACE INTO messages (session_id, entry_id, role, ts, model, provider, tool_name, text, thinking) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)");
         dropSessionRows(id);
         for (const msg of parsed.messages) {
-          const ins = insertMessage.run(id, msg.entryId, msg.role, msg.ts, msg.model ?? null, msg.provider ?? null, msg.toolName ?? null, msg.text);
-          stmt.insFts.run(Number(ins.lastInsertRowid), id, msg.role, msg.text);
+          const ins = insertMessage.run(id, msg.entryId, msg.role, msg.ts, msg.model ?? null, msg.provider ?? null, msg.toolName ?? null, msg.text, msg.thinking ?? null);
+          stmt.insFts.run(Number(ins.lastInsertRowid), id, msg.role, ftsTextOf(msg));
         }
         db.exec("COMMIT");
       } catch (e) {
@@ -872,20 +886,21 @@ function openSessionIndexInner(dbPath: string): SessionIndex {
 
       const total = (db.prepare(`SELECT COUNT(*) AS n FROM messages ${whereSql}`).get(...params) as { n: number }).n;
       const rows = db.prepare(
-        `SELECT entry_id, role, ts, model, tool_name, text FROM messages ${whereSql}
+        `SELECT entry_id, role, ts, model, tool_name, text, thinking FROM messages ${whereSql}
          ORDER BY rowid LIMIT ? OFFSET ?`,
       ).all(...params, opts?.entryId ? 1 : limit, opts?.entryId ? 0 : offset) as
-        Array<{ entry_id: string; role: string; ts: string | null; model: string | null; tool_name: string | null; text: string }>;
+        Array<{ entry_id: string; role: string; ts: string | null; model: string | null; tool_name: string | null; text: string; thinking: string | null }>;
 
       const messages: SessionMessageRow[] = rows.map((r) => {
-        const truncated = r.text.length > maxChars;
+        const truncated = r.text.length > maxChars || (r.thinking?.length ?? 0) > maxChars;
         return {
           entryId: r.entry_id,
           role: r.role,
           ts: r.ts,
           model: r.model,
           toolName: r.tool_name,
-          text: truncated ? r.text.slice(0, maxChars) + "…[truncated]" : r.text,
+          text: truncated && r.text.length > maxChars ? r.text.slice(0, maxChars) + "…[truncated]" : r.text,
+          thinking: r.thinking ? (r.thinking.length > maxChars ? r.thinking.slice(0, maxChars) + "…[truncated]" : r.thinking) : null,
           truncated,
         };
       });
@@ -1026,15 +1041,15 @@ function openSessionIndexInner(dbPath: string): SessionIndex {
         }
         await new Promise<void>((r) => setImmediate(r));
       }
-      const pick = db.prepare("SELECT rowid AS rid, session_id AS sid, role, text FROM messages WHERE rowid > ? ORDER BY rowid LIMIT ?");
+      const pick = db.prepare("SELECT rowid AS rid, session_id AS sid, role, text, thinking FROM messages WHERE rowid > ? ORDER BY rowid LIMIT ?");
       for (;;) {
         if (Date.now() - t0 > maxMs) return { done: false, moved };
         const cursor = Number(metaGet("fts_rebuild_cursor") ?? "0");
         db.exec("BEGIN IMMEDIATE");
-        let rows: Array<{ rid: number; sid: string; role: string; text: string }>;
+        let rows: Array<{ rid: number; sid: string; role: string; text: string; thinking: string | null }>;
         try {
-          rows = pick.all(cursor, chunkRows) as Array<{ rid: number; sid: string; role: string; text: string }>;
-          for (const row of rows) stmt.insFts.run(row.rid, row.sid, row.role, row.text);
+          rows = pick.all(cursor, chunkRows) as Array<{ rid: number; sid: string; role: string; text: string; thinking: string | null }>;
+          for (const row of rows) stmt.insFts.run(row.rid, row.sid, row.role, ftsTextOf(row));
           if (rows.length === 0) {
             db.exec(`PRAGMA user_version = ${FTS_ROWID_VERSION}`);
             db.prepare("DELETE FROM index_meta WHERE key LIKE 'fts_rebuild_%'").run();
@@ -1082,5 +1097,7 @@ function openSessionIndexInner(dbPath: string): SessionIndex {
 
 /** Reusable helpers for the archive pipeline. */
 export function sessionMessages(db: DatabaseSync, sessionId: string): Array<IndexedMessage & { session_id: string }> {
-  return db.prepare("SELECT session_id, entry_id as entryId, role, ts, model, provider, tool_name as toolName, text FROM messages WHERE session_id = ? ORDER BY rowid").all(sessionId) as never;
+  // thinking rides along: the archive export is a portable copy, and a source that is
+  // gone afterwards cannot be re-parsed to recover the reasoning.
+  return db.prepare("SELECT session_id, entry_id as entryId, role, ts, model, provider, tool_name as toolName, text, thinking FROM messages WHERE session_id = ? ORDER BY rowid").all(sessionId) as never;
 }

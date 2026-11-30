@@ -727,10 +727,21 @@ class CodexHandle {
    * 🛠 文本行只作结构化缺席时的兜底（交棒上下文语义：老索引不丢内容）。
    * assistant 消息带 model/provider（前端消息模型标签渲染依赖这两字段）。
    */
-  seedHistory(messages: Array<{ role?: unknown; text?: unknown; model?: unknown; provider?: unknown; tool?: unknown }>): void {
+  seedHistory(messages: Array<{ role?: unknown; text?: unknown; thinking?: unknown; model?: unknown; provider?: unknown; tool?: unknown }>): void {
     const replay = createSeedToolReplay("codex-tool");
     for (const m of messages) {
       const role = m.role === "assistant" ? "assistant" : "user";
+      // Thinking rides as its own entry BEFORE the text/tool rows (same order as a live
+      // turn): session-manager attaches IndexedMessage.thinking to the message's first row.
+      const thinking = role === "assistant" && typeof m.thinking === "string" ? m.thinking : "";
+      if (thinking.trim()) {
+        this.liveHistory.push({
+          role: "assistant",
+          content: [{ type: "thinking", thinking }],
+          ...(typeof m.model === "string" && m.model ? { model: m.model } : {}),
+          ...(typeof m.provider === "string" && m.provider ? { provider: m.provider } : {}),
+        });
+      }
       const tool = role === "assistant"
         ? replay.entries(m.tool, {
           model: typeof m.model === "string" && m.model ? m.model : undefined,

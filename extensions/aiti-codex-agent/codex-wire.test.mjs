@@ -218,6 +218,7 @@ test("handle wire: createSession 接管回放 seedHistory + meta.model 恢复（
                       role: "assistant",
                       text: '🛠 exec_command {"cmd":"ls"}',
                       toolName: "exec_command",
+                      thinking: "先看目录",
                       tool: { callID: "call-1", name: "exec_command", input: { cmd: "ls" }, output: "a.txt" },
                     },
                     { role: "assistant", text: "历史回答", model: "gpt-5.1-codex", provider: "codex" },
@@ -231,17 +232,19 @@ test("handle wire: createSession 接管回放 seedHistory + meta.model 恢复（
   };
   const h3 = await registered.createSession({ cwd: ROOT, sessionId: "thread-abc" });
   const msgs = await h3.getMessages();
-  assert.equal(msgs.length, 4, "历史回填四条（工具行展开成调用+结果两条）");
+  assert.equal(msgs.length, 5, "历史回填五条（thinking 一条 + 工具行展开成调用+结果两条）");
   assert.deepEqual(msgs[0], { role: "user", content: "历史问题" });
-  assert.deepEqual(msgs[1], {
+  assert.deepEqual(msgs[1], { role: "assistant", content: [{ type: "thinking", thinking: "先看目录" }] },
+    "thinking 落独立气泡条目（工具卡之前，与实时流同序）");
+  assert.deepEqual(msgs[2], {
     role: "assistant",
     content: [{ type: "toolCall", toolCallId: "call-1", toolName: "exec_command", input: { cmd: "ls" } }],
   }, "结构化工具行 → pi 原生 toolCall（宿主渲成工具卡片，不是 🛠 文本）");
-  assert.equal(msgs[2].role, "toolResult");
-  assert.equal(msgs[2].toolCallId, "call-1", "结果按 callID 与调用配对");
-  assert.deepEqual(msgs[2].content, [{ type: "text", text: "a.txt" }]);
-  assert.equal(msgs[3].content[0].text, "历史回答");
-  assert.equal(msgs[3].model, "gpt-5.1-codex", "assistant 带 model（消息模型标签）");
+  assert.equal(msgs[3].role, "toolResult");
+  assert.equal(msgs[3].toolCallId, "call-1", "结果按 callID 与调用配对");
+  assert.deepEqual(msgs[3].content, [{ type: "text", text: "a.txt" }]);
+  assert.equal(msgs[4].content[0].text, "历史回答");
+  assert.equal(msgs[4].model, "gpt-5.1-codex", "assistant 带 model（消息模型标签）");
   assert.equal(h3.getModel()?.id, "gpt-5.1-codex", "meta.model 恢复（无 init 帧后端的选择器真实模型源）");
   await h3.dispose();
 
