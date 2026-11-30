@@ -48,6 +48,7 @@ export function builtinAdapters(): AgentAdapter[] {
     createCursorCliAdapter(),
     createCursorAdapter(),
     createTraeAdapter(),
+    createTraeAdapter("trae-cn", "Trae CN"),
     createDshAdapter(),
     // cc-connect 家族：iFlow CLI 用 Claude-Code 同构 jsonl（projects/<key>/<sid>.jsonl）
     createClaudeLikeAdapter("iflow", "iFlow", ".iflow", "projects"),
