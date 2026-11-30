@@ -183,7 +183,10 @@ jobs:
           # exist at each gate or C9 false-rejects (2026-11-11 run 43047588826).
           for ext in extensions/*/; do
             [ -f "${ext}package.json" ] || continue
-            S=$(node -p "try{require('./${ext}package.json').scripts['build:client']||''}catch{}" 2>/dev/null) || true
+            # scripts may be absent: an empty catch{} makes `node -p` print
+            # "undefined", which is non-empty and ran npm for every script-less
+            # extension (Missing script warnings). Optional chaining yields ''.
+            S=$(node -p "require('./${ext}package.json').scripts?.['build:client']||''" 2>/dev/null) || true
             [ -n "$S" ] && [ "$S" != "true" ] || continue
             (cd "$ext" && npm run build:client --loglevel=error) || echo "::warning::build:client failed for $ext"
           done
