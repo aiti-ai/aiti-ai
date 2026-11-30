@@ -93,6 +93,10 @@ export interface SessionIndex {
    *  scanned 3.4G of postings per session and froze the host event loop for minutes).
    *  Chunked + resumable. Never call this on the main thread — run it in the worker. */
   migrateFtsRowids(opts?: { chunkRows?: number; maxMs?: number }): Promise<{ done: boolean; moved: number }>;
+  /** One-time FTS backfill for rows that carry thinking: the FTS text is body + thinking,
+   *  and rows indexed before the thinking column existed never saw the reasoning part.
+   *  Chunked + resumable; requires the rowid re-key above (no-op until it is done). */
+  backfillFtsThinking(opts?: { chunkRows?: number; maxMs?: number }): Promise<{ done: boolean; moved: number }>;
 }
 
 /** ext 源行「从列表移除」的 archive_ref 标记（视图层归档，无 .pwarc 包）。 */
@@ -1069,6 +1073,47 @@ function openSessionIndexInner(dbPath: string): SessionIndex {
       }
     },
 
+    /**
+     * One-time FTS backfill for thinking rows: an FTS row holds body + thinking, and
+     * rows indexed before the thinking column existed carry the body only — without
+     * this pass, cross-session search would keep missing reasoning in old sessions.
+     * Chunked by rowid with a resumable cursor; skipped until the rowid re-key is done
+     * (writing by rowid before that would not line up with messages.rowid).
+     */
+    async backfillFtsThinking(opts = {}) {
+      if (!ftsRowidReady && schemaVersion() >= FTS_ROWID_VERSION) ftsRowidReady = true;
+      if (!ftsRowidReady) return { done: false, moved: 0 };
+      if (metaGet("fts_thinking_version") === "1") return { done: true, moved: 0 };
+      const chunkRows = Math.max(100, Math.min(20_000, Math.floor(opts.chunkRows ?? 2000)));
+      const maxMs = Number.isFinite(opts.maxMs) ? Number(opts.maxMs) : 5 * 60_000;
+      const t0 = Date.now();
+      let moved = 0;
+      const pick = db.prepare("SELECT rowid AS rid, session_id AS sid, role, text, thinking FROM messages WHERE thinking IS NOT NULL AND rowid > ? ORDER BY rowid LIMIT ?");
+      for (;;) {
+        if (Date.now() - t0 > maxMs) return { done: false, moved };
+        const cursor = Number(metaGet("fts_thinking_cursor") ?? "0");
+        let rows: Array<{ rid: number; sid: string; role: string; text: string; thinking: string | null }>;
+        db.exec("BEGIN IMMEDIATE");
+        try {
+          rows = pick.all(cursor, chunkRows) as typeof rows;
+          for (const row of rows) stmt.insFts.run(row.rid, row.sid, row.role, ftsTextOf(row));
+          if (rows.length === 0) {
+            metaSet("fts_thinking_version", "1");
+            db.prepare("DELETE FROM index_meta WHERE key = 'fts_thinking_cursor'").run();
+            db.exec("COMMIT");
+            return { done: true, moved };
+          }
+          metaSet("fts_thinking_cursor", String(rows[rows.length - 1].rid));
+          db.exec("COMMIT");
+        } catch (e) {
+          try { db.exec("ROLLBACK"); } catch { /* already rolled back */ }
+          throw e;
+        }
+        moved += rows.length;
+        await new Promise<void>((r) => setImmediate(r));
+      }
+    },
+
     close() {
       try { db.close(); } catch { /* already closed */ }
     },
@@ -1090,6 +1135,47 @@ function openSessionIndexInner(dbPath: string): SessionIndex {
     if (ftsRowidReady) stmt.delFtsByRowid.run(sid); else stmt.delFtsLegacy.run(sid);
     stmt.delMessages.run(sid);
   };
+
+  /**
+   * One-time FTS backfill for thinking rows. An FTS row holds body + thinking, and
+   * rows indexed before the thinking column existed carry the body only — without
+   * this pass, cross-session search would keep missing reasoning in old sessions.
+   * Chunked by rowid with a resumable cursor; skipped until the rowid re-key is done
+   * (writing by rowid before that would not line up with messages.rowid).
+   */
+  impl.backfillFtsThinking = async function backfillFtsThinking(opts = {}) {
+    if (!ftsRowidReady && schemaVersion() >= FTS_ROWID_VERSION) ftsRowidReady = true;
+    if (!ftsRowidReady) return { done: false, moved: 0 };
+    if (metaGet("fts_thinking_version") === "1") return { done: true, moved: 0 };
+    const chunkRows = Math.max(100, Math.min(20_000, Math.floor(opts.chunkRows ?? 2000)));
+    const maxMs = Number.isFinite(opts.maxMs) ? Number(opts.maxMs) : 5 * 60_000;
+    const t0 = Date.now();
+    let moved = 0;
+    const pick = db.prepare("SELECT rowid AS rid, session_id AS sid, role, text, thinking FROM messages WHERE thinking IS NOT NULL AND rowid > ? ORDER BY rowid LIMIT ?");
+    for (;;) {
+      if (Date.now() - t0 > maxMs) return { done: false, moved };
+      const cursor = Number(metaGet("fts_thinking_cursor") ?? "0");
+      let rows: Array<{ rid: number; sid: string; role: string; text: string; thinking: string | null }>;
+      db.exec("BEGIN IMMEDIATE");
+      try {
+        rows = pick.all(cursor, chunkRows) as typeof rows;
+        for (const row of rows) stmt.insFts.run(row.rid, row.sid, row.role, ftsTextOf(row));
+        if (rows.length === 0) {
+          metaSet("fts_thinking_version", "1");
+          db.prepare("DELETE FROM index_meta WHERE key = 'fts_thinking_cursor'").run();
+          db.exec("COMMIT");
+          return { done: true, moved };
+        }
+        metaSet("fts_thinking_cursor", String(rows[rows.length - 1].rid));
+        db.exec("COMMIT");
+      } catch (e) {
+        try { db.exec("ROLLBACK"); } catch { /* already rolled back */ }
+        throw e;
+      }
+      moved += rows.length;
+      await new Promise<void>((r) => setImmediate(r));
+    }
+  } as SessionIndex["backfillFtsThinking"];
 
   ftsRowidReady = schemaVersion() >= FTS_ROWID_VERSION;
   return impl;
