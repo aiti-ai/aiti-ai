@@ -228,6 +228,92 @@ function summarizeToolInput(input: unknown): string {
   }
 }
 
+/** An edit as the host's split-diff renderer reads it. */
+type ToolEdit = { oldText: string; newText: string };
+
+function isToolEdit(value: unknown): value is ToolEdit {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+  const rec = value as Record<string, unknown>;
+  return typeof rec.oldText === "string" && typeof rec.newText === "string";
+}
+
+/**
+ * The CLI sends the full edit payload in the tool_call frame's `content` diff
+ * block (`{type:"diff", path, oldText, newText}`), not only in `rawInput`.
+ * Some producers nest the block under `content`; accept both shapes.
+ */
+function toolDiffContent(u: Record<string, unknown>): { path?: string; edits: ToolEdit[] } {
+  const blocks = Array.isArray(u.content) ? u.content as Array<Record<string, unknown>> : [];
+  const edits: ToolEdit[] = [];
+  let path: string | undefined;
+  for (const raw of blocks) {
+    if (!raw || typeof raw !== "object") continue;
+    const nested = raw.content && typeof raw.content === "object" && !Array.isArray(raw.content)
+      ? raw.content as Record<string, unknown> : raw;
+    if (nested.type !== "diff") continue;
+    if (!path && typeof nested.path === "string" && nested.path) path = nested.path;
+    if (isToolEdit(nested)) edits.push({ oldText: nested.oldText, newText: nested.newText });
+  }
+  return { ...(path ? { path } : {}), edits };
+}
+
+/** Edits recoverable from tool arguments when no ACP diff block was sent. */
+function editsFromArgs(input: Record<string, unknown>): ToolEdit[] {
+  if (Array.isArray(input.edits) && input.edits.every(isToolEdit)) return input.edits as ToolEdit[];
+  const oldText = typeof input.oldText === "string" ? input.oldText
+    : typeof input.old_string === "string" ? input.old_string : undefined;
+  const newText = typeof input.newText === "string" ? input.newText
+    : typeof input.new_string === "string" ? input.new_string : undefined;
+  return oldText !== undefined && newText !== undefined ? [{ oldText, newText }] : [];
+}
+
+/** Same names the host treats as edit cards; other tools keep their arguments untouched. */
+function isEditLike(name: string): boolean {
+  const n = name.toLowerCase();
+  return n === "edit" || n.startsWith("edit_") || n.endsWith(".edit") || n.endsWith("_edit")
+    || n.includes("str_replace") || n.includes("replace_editor");
+}
+
+/** Tool arguments plus the edits the host needs to draw an edit card. */
+function toolInputEdits(rawInput: unknown, diff: { edits: ToolEdit[] }, name: string): { input: Record<string, unknown>; edits: ToolEdit[] } {
+  const input: Record<string, unknown> = rawInput && typeof rawInput === "object" && !Array.isArray(rawInput)
+    ? { ...(rawInput as Record<string, unknown>) } : {};
+  if (!isEditLike(name)) return { input, edits: [] };
+  const edits = diff.edits.length ? diff.edits : editsFromArgs(input);
+  if (edits.length) input.edits = edits;
+  return { input, edits };
+}
+
+function patchLines(text: string): string[] {
+  const lines = text.split(/\r?\n/);
+  if (lines.length > 1 && lines[lines.length - 1] === "") lines.pop();
+  return lines;
+}
+
+/** A unified patch built from the captured edits, in the shape `getResultDiff()` reads. */
+function editsPatch(path: string | undefined, edits: ToolEdit[]): string | null {
+  if (!edits.length) return null;
+  const hunks: string[] = [];
+  for (const { oldText, newText } of edits) {
+    const before = patchLines(oldText);
+    const after = patchLines(newText);
+    let start = 0;
+    while (start < before.length && start < after.length && before[start] === after[start]) start++;
+    let oldEnd = before.length;
+    let newEnd = after.length;
+    while (oldEnd > start && newEnd > start && before[oldEnd - 1] === after[newEnd - 1]) { oldEnd--; newEnd--; }
+    const removed = before.slice(start, oldEnd);
+    const added = after.slice(start, newEnd);
+    if (!removed.length && !added.length) continue;
+    hunks.push(`@@ -${start + 1},${removed.length} +${start + 1},${added.length} @@`);
+    for (const line of removed) hunks.push(`-${line}`);
+    for (const line of added) hunks.push(`+${line}`);
+  }
+  if (!hunks.length) return null;
+  const file = path || "file";
+  return `--- ${file}\n+++ ${file}\n${hunks.join("\n")}\n`;
+}
+
 /**
  * 占位会话 id 标记：`<prefix>:new-<uuid>`（收到 system/init 前无从得知真实 sid）。
  * recycle 与 id 换绑都以此判「从没真正建立过的空会话」。
@@ -867,8 +953,8 @@ export class QoderHandle {
   static CANCEL_SETTLE_TIMEOUT_MS = 5_000;
   /** 硬杀宽限（SIGTERM → 该时长后 SIGKILL）；测试可覆盖 */
   static HARD_KILL_GRACE_MS = 1_000;
-  /** 直播期工具调用账本：toolCallId → 工具/入参（tool_call_update completed 回填结果，方案 X） */
-  private toolCallOpen = new Map<string, { name: string; input: unknown }>();
+  /** Live tool-call ledger: toolCallId → name/args + the ACP diff content needed for the result patch. */
+  private toolCallOpen = new Map<string, { name: string; input: Record<string, unknown>; edits: ToolEdit[]; path?: string }>();
   /**
    * 未决应答账本（共享层 agent-interaction）：session/request_permission 进、respondInteraction 出。
    * 键集即「仍在等待应答的请求」——turn 收口 / markDead 时逐个 interaction_expired
@@ -1233,9 +1319,10 @@ export class QoderHandle {
     const name = typeof qmeta.toolName === "string" && qmeta.toolName ? qmeta.toolName
       : typeof u.title === "string" && u.title ? u.title : "tool";
     if (isCall) {
-      const input = (u.rawInput ?? {}) as Record<string, unknown>;
+      const diff = toolDiffContent(u);
+      const { input, edits } = toolInputEdits(u.rawInput, diff, name);
       const alreadyCarded = id ? this.toolCallOpen.has(id) : false;
-      if (id && !alreadyCarded) this.toolCallOpen.set(id, { name, input });
+      if (id && !alreadyCarded) this.toolCallOpen.set(id, { name, input, edits, path: diff.path });
       // 任务列表主通道：TodoWrite 族工具入参（协议兜底；ACP 原生 plan 帧是第一通道）
       this.tasks.fromToolEvent(name, input);
       const status = String(u.status ?? "pending");
@@ -1255,7 +1342,7 @@ export class QoderHandle {
       }
       if (status === "completed" || status === "failed") {
         this.toolCallOpen.delete(id);
-        this.emitToolResult(id, name, input, u);
+        this.emitToolResult(id, name, input, u, edits, diff.path);
       }
       return;
     }
@@ -1264,17 +1351,20 @@ export class QoderHandle {
     if (status !== "completed" && status !== "failed") return; // in_progress etc.
     const open = this.toolCallOpen.get(id);
     this.toolCallOpen.delete(id);
-    this.emitToolResult(id, open?.name ?? name, open?.input ?? {}, u);
+    this.emitToolResult(id, open?.name ?? name, open?.input ?? {}, u, open?.edits ?? [], open?.path);
   }
 
-  private emitToolResult(id: string, name: string, input: unknown, u: Record<string, unknown>): void {
+  private emitToolResult(id: string, name: string, input: unknown, u: Record<string, unknown>, edits: ToolEdit[] = [], path?: string): void {
     // content[] blocks (text/diff) or rawOutput — same fallback chain as the old tool_result path.
     const blocks = Array.isArray(u.content) ? u.content as Array<Record<string, unknown>> : [];
+    const resultDiff = toolDiffContent(u);
     const texts: string[] = [];
     for (const b of blocks) {
+      if (!b || typeof b !== "object") continue;
       const inner = (b.content ?? b) as Record<string, unknown>;
       if (typeof inner.text === "string") texts.push(inner.text);
       else if (typeof b.rawText === "string") texts.push(b.rawText);
+      else if (inner.type === "diff" && isToolEdit(inner)) continue; // drawn as a patch below
       else if (b.type === "diff") texts.push(`[diff] ${typeof b.path === "string" ? b.path : ""}`);
     }
     if (!texts.length && typeof u.rawOutput === "string") texts.push(u.rawOutput);
@@ -1282,11 +1372,16 @@ export class QoderHandle {
     const isError = u.status === "failed";
     // 任务列表第二通道（input 优先、output 兜底）：部分 CLI 把新列表回显在结果里
     this.tasks.fromToolEvent(name, input, outText);
+    // The host hides an edit card's arguments once its result arrives and draws the
+    // result's diff instead — without a patch the user sees only the CLI's one-line text.
+    const patch = isError || !isEditLike(name) ? null
+      : editsPatch(path ?? resultDiff.path, edits.length ? edits : resultDiff.edits);
     const resultMsg = {
       role: "toolResult",
       ...(id ? { toolCallId: id } : {}),
       ...(name ? { toolName: name } : {}),
       content: [{ type: "text", text: (outText || (isError ? EMPTY_TOOL_ERROR : EMPTY_TOOL_OUTPUT)).slice(0, 4000) }],
+      ...(patch ? { details: { patch } } : {}),
       ...(isError ? { isError: true } : {}),
       timestamp: Date.now(),
     };
