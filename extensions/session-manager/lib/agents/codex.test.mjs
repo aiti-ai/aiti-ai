@@ -171,3 +171,28 @@ test("AITI_CODEX_HOME 决定会话根：roots/list 按 YYYY/MM/DD 递归取 roll
 });
 
 test.after(() => { rmSync(ROOT, { recursive: true, force: true }); });
+
+test("reasoning 行挂到其后首条 assistant 行（工具行也算），不单独成行", () => {
+  const parsed = parse([
+    MSG("user", "查一下 hook"),
+    { type: "response_item", timestamp: TS, payload: { type: "reasoning", summary: [{ type: "summary_text", text: "先看 hook 文档" }] } },
+    { type: "response_item", timestamp: TS, payload: { type: "reasoning", summary: [{ type: "summary_text", text: "再搜代码" }] } },
+    CALL({ call_id: "c9", name: "exec_command", arguments: '{"cmd":"rg hook"}' }),
+    OUTPUT({ call_id: "c9", output: "hook.ts" }),
+    MSG("assistant", "有，大致这样"),
+  ]);
+  assert.deepEqual(parsed.messages.map((m) => m.role), ["user", "assistant", "assistant"], "reasoning 不单独成行");
+  assert.equal(parsed.messages[1].toolName, "exec_command");
+  assert.equal(parsed.messages[1].thinking, "先看 hook 文档\n\n再搜代码", "多条思考按出现顺序合并");
+  assert.equal(parsed.messages[2].thinking, undefined, "思考只归属一次");
+  assert.ok(!parsed.messages[2].text.includes("先看 hook 文档"), "思考不进正文");
+});
+
+test("reasoning 只有 encrypted_content（无 summary/content）→ 不产生思考文本", () => {
+  const parsed = parse([
+    { type: "response_item", timestamp: TS, payload: { type: "reasoning", encrypted_content: "opaque" } },
+    MSG("assistant", "答"),
+  ]);
+  assert.equal(parsed.messages.length, 1);
+  assert.equal(parsed.messages[0].thinking, undefined);
+});
