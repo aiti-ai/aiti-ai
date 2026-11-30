@@ -10,6 +10,9 @@ import { normalizeCustomPanelLines, stripAnsi } from "@/lib/ansi";
 import { splitNoticeLinks, splitNoticeText } from "@/lib/notice-text";
 import { EXTENSION_DIALOG_BASE_WIDTH, fitExtensionDialogWidth } from "@/lib/extension-dialog-fit";
 import { apiUrl, withBasePath } from "@/lib/base-path";
+import { remapColdEntryId, type ColdMessageView } from "@/lib/cold-entry-remap";
+
+type ColdAction = (id: string) => boolean | void | Promise<boolean | void>;
 import { useMoneySynced } from "@/lib/money";
 import { dedupeFetch } from "@/lib/dedupe-fetch";
 import { asBracketedPaste, toTerminalKeyData } from "@/lib/terminal-input";
@@ -603,7 +606,7 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
     lastUserMsgRef, promptAnchorActive,
     editEntryId, cancelEdit,
     showScrollToBottom,
-    handleSend, handleAbort, startSideChat, handleFork, forkSessionCopy, forkIntoCwd, handleNavigate, handleEditFromStartSend, handleModelChange,
+    handleSend, handleAbort, startSideChat, handleFork, forkSessionCopy, forkIntoCwd, handleNavigate: handleNavigateLive, handleEditFromStartSend, handleModelChange,
     handleCompact, handleSteer, handleFollowUp, handlePromptWithStreamingBehavior, handleAbortCompaction,
     dismissCompactError,
     refreshSessionStats,
@@ -652,10 +655,53 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
   const gatewayPosture = (sessionCapabilities as { gateway?: "none" | "env-restart" | "rpc" } | null)?.gateway ?? "none";
   const gatewayRestartHint = gatewayPosture === "env-restart";
 
+  // ── E11: cold message actions ───────────────────────────────────────────────
+  // A cold `ext-N` id is a projection, not a backend id. When the session is
+  // dormant, actions first start it, re-read history and remap the id (turn
+  // ordinal + role + content hash) before delegating to the real action.
+  const coldVeilRef = useRef(false);
+  const coldStarterRef = useRef<(seed?: string) => Promise<boolean>>(async () => false);
+  const coldViewRef = useRef<ColdMessageView>({ entryIds: [], messages: [] });
+  useEffect(() => {
+    coldViewRef.current = { entryIds, messages: messages as ColdMessageView["messages"] };
+  }, [entryIds, messages]);
+  const pendingColdActionRef = useRef<{ entryId: string; apply: ColdAction; resolve: (ok: boolean) => void } | null>(null);
+  const runColdAction = useCallback((entryId: string | undefined, apply: ColdAction): Promise<boolean> => {
+    if (!entryId) return Promise.resolve(false);
+    if (!coldVeilRef.current) return Promise.resolve(apply(entryId) === true);
+    return new Promise<boolean>((resolve) => {
+      pendingColdActionRef.current = { entryId, apply, resolve };
+      void (async () => {
+        const started = await coldStarterRef.current();
+        if (!started) { pendingColdActionRef.current?.resolve(false); pendingColdActionRef.current = null; return; }
+        const before = coldViewRef.current;
+        await reloadCurrentSession();
+        await new Promise<void>((r) => requestAnimationFrame(() => requestAnimationFrame(() => r())));
+        const after = coldViewRef.current;
+        const pending = pendingColdActionRef.current;
+        pendingColdActionRef.current = null;
+        if (!pending) return;
+        const mapped = remapColdEntryId(pending.entryId, before, after);
+        if (!mapped) {
+          addNotice({ type: "warning", message: "History changed — please select the message again" });
+          pending.resolve(false);
+          return;
+        }
+        const outcome = await pending.apply(mapped);
+        if (mapped !== pending.entryId) addNotice({ type: "info", message: "History updated — action applied at the latest position" });
+        pending.resolve(outcome === true);
+      })();
+    });
+  }, [reloadCurrentSession, addNotice]);
+  const handleNavigate = useCallback((entryId: string) => runColdAction(entryId, (mapped) => handleNavigateLive(mapped)), [runColdAction, handleNavigateLive]);
+
   // The new session starts with the forked message in its composer, ready to send again or change.
-  const forkFromMessage = useCallback((entryId: string, message: UserMessage) => {
+  const forkFromMessageInner = useCallback((entryId: string, message: UserMessage) => {
     void handleFork(entryId, { value: getUserMessageText(message), images: getUserMessageDraftImages(message) });
   }, [handleFork]);
+  const forkFromMessage = useCallback((entryId: string, message: UserMessage) => {
+    void runColdAction(entryId, (mapped) => forkFromMessageInner(mapped, message));
+  }, [runColdAction, forkFromMessageInner]);
 
   /**
    * Composer Fork: copy this session's branch on disk (forkSessionCopy() — no runtime is
@@ -963,6 +1009,13 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
   // decide whether to roll back file changes in that range; cancelling aborts the marking
   // (forking a new session doesn't touch the original one, so the gate doesn't apply).
   const handleEditFromHereMark = useCallback(async (entryId: string, message: UserMessage, branchPointId: string | null) => {
+    // E11: start + re-read + remap a cold ext-N before any branch action.
+    if (coldVeilRef.current) {
+      let mapped: string | null = null;
+      const ok = await runColdAction(entryId, (id) => { mapped = id; return true; });
+      if (!ok || !mapped) return;
+      entryId = mapped;
+    }
     // The quiet pre-check runs before the gate: with composer text and no marker we would
     // silently abort anyway — popping the revert gate first would waste the user's answer.
     const hasPending = editFromHerePendingRef.current != null;
@@ -1764,9 +1817,9 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
     session?.id && !isNew && sessionAlive === false && !agentRunning && !sessionBusy
     && coldDismissedId !== session.id,
   );
-  const startColdSession = useCallback(async (seed?: string) => {
+  const startColdSession = useCallback(async (seed?: string): Promise<boolean> => {
     const sid = session?.id;
-    if (!sid || coldStarting) return;
+    if (!sid || coldStarting) return false;
     setColdStarting(true);
     setColdFailure(null);
     try {
@@ -1778,17 +1831,53 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
       const json = await response.json().catch(() => ({})) as { success?: boolean; error?: string; code?: string };
       if (!response.ok || !json.success) {
         setColdFailure({ message: json.error || "The session backend could not start", noBackend: json.code === "no_backend" });
-        return;
+        return false;
       }
       setColdDismissedId(sid);
       if (seed) requestAnimationFrame(() => chatInputRef?.current?.insertText(seed));
       requestAnimationFrame(() => chatInputRef?.current?.focus());
+      return true;
     } catch (e) {
       setColdFailure({ message: e instanceof Error ? e.message : String(e), noBackend: false });
+      return false;
     } finally {
       setColdStarting(false);
     }
   }, [session?.id, coldStarting, chatInputRef]);
+  coldVeilRef.current = showColdVeil;
+  coldStarterRef.current = startColdSession;
+
+  // E10/E20: read-only exits from the choice panel — import as a pi session
+  // (snapshot; tools degrade to text) and browser-side portable JSON download.
+  const [coldActionBusy, setColdActionBusy] = useState(false);
+  const [coldActionError, setColdActionError] = useState<string | null>(null);
+  const importColdSession = useCallback(async () => {
+    const sid = session?.id;
+    if (!sid || coldActionBusy) return;
+    setColdActionBusy(true);
+    setColdActionError(null);
+    try {
+      const response = await fetch(apiUrl(`/api/sessions/${encodeURIComponent(sid)}/import`), { method: "POST" });
+      const json = await response.json().catch(() => ({})) as { sessionId?: string; error?: string };
+      if (!response.ok || !json.sessionId) throw new Error(json.error || "Import failed");
+      if (onOpenSession) onOpenSession(json.sessionId);
+      else window.location.href = apiUrl(`/?session=${encodeURIComponent(json.sessionId)}`);
+    } catch (e) {
+      setColdActionError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setColdActionBusy(false);
+    }
+  }, [session?.id, coldActionBusy, onOpenSession]);
+  const downloadColdSession = useCallback(() => {
+    const sid = session?.id;
+    if (!sid) return;
+    const link = document.createElement("a");
+    link.href = apiUrl(`/api/sessions/${encodeURIComponent(sid)}/export?format=json`);
+    link.download = `${session?.agent || "session"}-${sid.slice(0, 8)}.json`;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+  }, [session?.id, session?.agent]);
 
   const chatInputElement = (
     <div style={{ position: "relative" }}>
@@ -1801,7 +1890,14 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
           {coldFailure ? (
             <div style={{ display: "flex", flexDirection: "column", gap: 8, alignItems: "center", padding: 12, maxWidth: "100%" }}>
               <span style={{ fontSize: 12, color: "var(--text-muted)" }}>{coldFailure.message}</span>
+              {coldActionError && <span style={{ fontSize: 11, color: "var(--danger)" }}>{coldActionError}</span>}
               <div style={{ display: "flex", gap: 8, flexWrap: "wrap", justifyContent: "center" }}>
+                <button type="button" disabled={coldActionBusy} onClick={() => void importColdSession()} style={{ fontSize: 12, padding: "4px 10px", cursor: coldActionBusy ? "wait" : "pointer" }}>
+                  Import as pi session
+                </button>
+                <button type="button" onClick={downloadColdSession} style={{ fontSize: 12, padding: "4px 10px", cursor: "pointer" }}>
+                  Download JSON
+                </button>
                 {coldFailure.noBackend && (
                   <button type="button" onClick={() => {
                     const open = getExtClientService<(query?: string) => void>("aiti-extman.open");

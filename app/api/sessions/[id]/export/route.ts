@@ -6,8 +6,9 @@ import { basename, dirname, join } from "path";
 import { promisify } from "util";
 import { fileURLToPath, pathToFileURL } from "url";
 import { NextResponse } from "next/server";
-import { resolveSessionPath } from "@/lib/session-reader";
+import { resolveSessionPath, readSessionHeader } from "@/lib/session-reader";
 import { contentDisposition } from "@/lib/content-disposition";
+import { exportExternalSession } from "@/lib/external-cold-read";
 
 const execFileAsync = promisify(execFile);
 
@@ -99,9 +100,34 @@ export async function GET(
   { params }: { params: Promise<{ id: string }> }
 ) {
   const { id } = await params;
-  const inline = new URL(req.url).searchParams.get("inline") === "1";
+  const paramsUrl = new URL(req.url).searchParams;
+  const inline = paramsUrl.get("inline") === "1";
 
   try {
+    // E20-2: portable JSON for a cold external session — no backend process,
+    // no HTML CLI export. Falls through to the pi HTML exporter for pi sessions.
+    if (paramsUrl.get("format") === "json") {
+      const file = await resolveSessionPath(id).catch(() => null);
+      const header = file ? readSessionHeader(file) as unknown as { extId?: string } | null : null;
+      const extId = header?.extId ?? (id.includes(":") && !id.startsWith("pi:") ? id : null);
+      if (extId) {
+        const sid = extId.slice(extId.indexOf(":") + 1);
+        const payload = await exportExternalSession([extId, id, sid]);
+        if (payload) {
+          const name = `${extId.replace(/[^\w-]+/g, "-")}.json`;
+          return new Response(JSON.stringify(payload, null, 2), {
+            headers: {
+              "Content-Type": "application/json; charset=utf-8",
+              "Content-Disposition": contentDisposition(inline ? "inline" : "attachment", name, "session.json"),
+              "Cache-Control": "no-store",
+              "X-Content-Type-Options": "nosniff",
+            },
+          });
+        }
+        return NextResponse.json({ error: "Source history is unavailable for export" }, { status: 400 });
+      }
+    }
+
     const filePath = await resolveSessionPath(id);
     if (!filePath) {
       return NextResponse.json({ error: "Session not found" }, { status: 404 });

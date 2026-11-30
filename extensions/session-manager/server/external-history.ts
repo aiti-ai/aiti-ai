@@ -11,8 +11,13 @@
  * The caller passes a composite `agent:sid` id (or any ref the index resolves).
  * Core never learns an agent's storage format.
  */
+import { existsSync } from "node:fs";
+import { join } from "node:path";
 import { createSeedToolReplay } from "@aiti-ai/ext-shared/seed-tool";
 import type { IndexedMessage, SessionFileMeta } from "../lib/session-file.ts";
+import { ensureProviders, resolveExtId } from "./ext-sources.ts";
+import { loadSettings, runtime, saveSettings, syncIndex, type ExtCoreLike } from "./runtime.ts";
+import { writePiSession } from "../lib/agents/to-pi.ts";
 
 export interface ExternalHistoryResult {
   /** pi-AgentMessage-shaped entries, same shape as handle `get_messages`. */
@@ -154,11 +159,36 @@ export function clearExternalHistoryCacheForTest(): void {
   cache.clear();
 }
 
+export interface ExternalHistoryDeps {
+  configDir?: string;
+  homeDir?: () => string | Promise<string>;
+  core?: ExtCoreLike | null;
+}
+
+type ParseResult = { meta: Record<string, unknown>; messages: Array<Record<string, unknown>> } | null;
+
+/** Portable export payload (`pi-web/session-export@1`) built from the adapter result. */
+function exportPayload(id: string, parsed: NonNullable<ParseResult>, sourceFile: string | null) {
+  return {
+    format: "pi-web/session-export@1",
+    exportedAt: new Date().toISOString(),
+    kind: "ext",
+    source: { id, file: sourceFile },
+    meta: parsed.meta,
+    messageCount: parsed.messages.length,
+    messages: parsed.messages,
+    note: "Read-only export of a session (pi-web / session-manager).",
+  };
+}
+
 /**
  * Service implementation factory. `parseSession` is the existing
  * `session-manager.sessions.parseSession` (adapter reader with path fallback).
  */
-export function createExternalHistoryService(parseSession: (id: string) => Promise<{ meta: Record<string, unknown>; messages: Array<Record<string, unknown>> } | null>) {
+export function createExternalHistoryService(
+  parseSession: (id: string) => Promise<ParseResult>,
+  deps: ExternalHistoryDeps = {},
+) {
   return {
     async read(ref: string, opts?: { deferMedia?: boolean; force?: boolean }): Promise<ExternalHistoryResult | null> {
       if (!ref || typeof ref !== "string") return null;
@@ -184,6 +214,80 @@ export function createExternalHistoryService(parseSession: (id: string) => Promi
         ...(typeof meta.name === "string" && meta.name ? { name: meta.name } : {}),
       };
       if (!opts?.force) cacheSet(key, result);
+      return result;
+    },
+
+    /** E20: browser-downloadable portable JSON (or index fallback when the source is gone). */
+    async export(ref: string): Promise<Record<string, unknown> | null> {
+      if (!deps.configDir) return null;
+      await ensureProviders(deps.configDir);
+      const resolved = resolveExtId(deps.configDir, ref);
+      const parsed = await parseSession(ref).catch(() => null);
+      if (parsed) {
+        let sourceFile: string | null = null;
+        try {
+          const refs = await resolved?.adapter.list();
+          sourceFile = refs?.find((r) => r.sid === resolved?.sid)?.path ?? null;
+        } catch { /* best effort */ }
+        return exportPayload(ref, parsed, sourceFile);
+      }
+      // E20-3: source deleted/archived → degrade to the 771k-row index (text + meta).
+      try {
+        const row = runtime(deps.configDir).index.sessionMessages(ref, { limit: 2000 });
+        if (!row?.messages.length) return null;
+        return {
+          format: "pi-web/session-export@1",
+          exportedAt: new Date().toISOString(),
+          kind: "ext",
+          source: { id: ref, file: null },
+          meta: { ...(row.row as Record<string, unknown>), cwd: (row.row as { cwd?: string }).cwd ?? "" },
+          messageCount: row.total,
+          messages: row.messages.map((m) => ({ role: m.role, content: [{ type: "text", text: m.text }], timestamp: m.ts ?? undefined })),
+          degraded: true,
+          note: "Degraded export from the local index; the original agent source is no longer available.",
+        };
+      } catch {
+        return null;
+      }
+    },
+
+    /** E10 option 2 / E20-4: import as a native pi session (idempotent via extImports). */
+    async import(ref: string): Promise<{ sessionId: string; path: string; alreadyImported?: boolean } | null> {
+      if (!deps.configDir) return null;
+      await ensureProviders(deps.configDir);
+      const resolved = resolveExtId(deps.configDir, ref);
+      if (!resolved) return null;
+      let sourceRef;
+      try {
+        sourceRef = (await resolved.adapter.list()).find((r) => r.sid === resolved.sid);
+      } catch { return null; }
+      if (!sourceRef) return null;
+      const parsed = await resolved.adapter.parse(sourceRef);
+      if (!parsed) return null;
+      const rt = runtime(deps.configDir);
+      const imports = rt.settings.extImports ??= {};
+      const prior = imports[ref];
+      if (prior?.sessionId && existsSync(prior.path)) return { ...prior, alreadyImported: true };
+      const homeDir = String(await (deps.homeDir?.() ?? process.env.HOME ?? ""));
+      if (!homeDir) return null;
+      const result = writePiSession(parsed, {
+        homeDir,
+        agentId: resolved.adapter.id,
+        sourceSid: resolved.sid,
+        sourcePath: sourceRef.path,
+        fallbackCwd: join(homeDir, `imported-${resolved.adapter.id}`),
+      });
+      if (!result) return null;
+      imports[ref] = { sessionId: result.sessionId, path: result.path };
+      // Keep extSources / registered-provider watermarks from the disk snapshot
+      // (same rule as the existing session-manager import route).
+      const disk = loadSettings(deps.configDir);
+      saveSettings(deps.configDir, {
+        ...rt.settings,
+        extSources: disk.extSources,
+        extRegisteredProviders: (disk as unknown as { extRegisteredProviders?: string[] }).extRegisteredProviders,
+      } as typeof rt.settings);
+      if (deps.core) await syncIndex(deps.configDir, deps.core).catch(() => {});
       return result;
     },
   };

@@ -21,6 +21,14 @@ export interface ExternalColdResult {
 
 interface ExternalHistoryService {
   read?(ref: string, opts?: { deferMedia?: boolean; force?: boolean }): Promise<ExternalColdResult | null>;
+  export?(ref: string): Promise<Record<string, unknown> | null>;
+  import?(ref: string): Promise<{ sessionId: string; path: string; alreadyImported?: boolean } | null>;
+}
+
+export interface ExternalImportResult {
+  sessionId: string;
+  path: string;
+  alreadyImported?: boolean;
 }
 
 const DEFAULT_TIMEOUT_MS = 3000;
@@ -64,47 +72,78 @@ export function hasExternalHistoryService(): boolean {
  * then aliases (uuid / native sid). The service is expected to accept the
  * first ref it can resolve; core never guesses an agent storage path.
  */
-export async function readExternalColdHistory(
-  refs: string[],
-  opts: { deferMedia?: boolean; force?: boolean; timeoutMs?: number } = {},
-): Promise<ExternalColdResult | null> {
-  if (process.env.PI_WEB_EXTERNAL_COLD_READ === "0") return null;
-  let impl: ExternalHistoryService | undefined;
+function findService(method: "read" | "export" | "import"): ExternalHistoryService | null {
   try {
     const services = getRegistry().services;
     for (const entry of services.list()) {
       if (!entry.key.endsWith(".externalHistory")) continue;
       const candidate = services.get<ExternalHistoryService>(entry.key);
-      if (candidate && typeof candidate.read === "function") {
-        impl = candidate;
-        break;
-      }
+      if (candidate && typeof candidate[method] === "function") return candidate;
     }
-  } catch {
-    return null;
-  }
-  if (!impl?.read) return null;
-  const read = impl.read;
-  const timeoutMs = opts.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+  } catch { /* registry not bootstrapped */ }
+  return null;
+}
+
+/** Shared timeout / multi-alias resolution for every externalHistory call. */
+async function callService<T>(
+  method: "read" | "export" | "import",
+  refs: string[],
+  invoke: (impl: ExternalHistoryService, ref: string) => Promise<T | null>,
+  accept: (value: T) => boolean,
+  timeoutMs = DEFAULT_TIMEOUT_MS,
+): Promise<T | null> {
+  const impl = findService(method);
+  if (!impl) return null;
   for (const ref of [...new Set(refs.filter((r) => typeof r === "string" && r))]) {
     let timer: NodeJS.Timeout | undefined;
     try {
       const result = await Promise.race([
-        Promise.resolve(read.call(impl, ref, { deferMedia: opts.deferMedia, force: opts.force })),
+        invoke(impl, ref),
         new Promise<null>((_, reject) => {
-          timer = setTimeout(() => reject(new Error("externalHistory timeout")), timeoutMs);
+          timer = setTimeout(() => reject(new Error(`externalHistory.${method} timeout`)), timeoutMs);
           timer.unref?.();
         }),
       ]);
       if (timer) clearTimeout(timer);
-      if (result && Array.isArray(result.messages)) {
-        console.debug(`[external-cold-read] ${ref}: ${result.messages.length} messages`);
-        return result;
-      }
-      console.debug(`[external-cold-read] ${ref}: no data`);
+      if (result && accept(result)) return result;
+      console.debug(`[external-cold-read] ${method} ${ref}: no data`);
     } catch (e) {
-      console.warn(`[external-cold-read] ${ref}: ${e instanceof Error ? e.message : String(e)}`);
+      console.warn(`[external-cold-read] ${method} ${ref}: ${e instanceof Error ? e.message : String(e)}`);
     }
   }
   return null;
+}
+
+export async function readExternalColdHistory(
+  refs: string[],
+  opts: { deferMedia?: boolean; force?: boolean; timeoutMs?: number } = {},
+): Promise<ExternalColdResult | null> {
+  if (process.env.PI_WEB_EXTERNAL_COLD_READ === "0") return null;
+  return callService<ExternalColdResult>(
+    "read", refs,
+    (impl, ref) => Promise.resolve(impl.read!(ref, { deferMedia: opts.deferMedia, force: opts.force })),
+    (v) => Array.isArray(v.messages),
+    opts.timeoutMs,
+  ).then((result) => {
+    if (result) console.debug(`[external-cold-read] ${result.messages.length} messages`);
+    return result;
+  });
+}
+
+/** E20: portable JSON payload for a cold external session (no backend process). */
+export function exportExternalSession(refs: string[]): Promise<Record<string, unknown> | null> {
+  return callService<Record<string, unknown>>(
+    "export", refs,
+    (impl, ref) => Promise.resolve(impl.export!(ref)),
+    (v) => typeof v === "object" && String(v.format ?? "").startsWith("pi-web/session-export"),
+  );
+}
+
+/** E10 option 2: import a cold external session as a local pi session. */
+export function importExternalSession(refs: string[]): Promise<ExternalImportResult | null> {
+  return callService<ExternalImportResult>(
+    "import", refs,
+    (impl, ref) => Promise.resolve(impl.import!(ref)),
+    (v) => typeof v.sessionId === "string" && typeof v.path === "string",
+  );
 }

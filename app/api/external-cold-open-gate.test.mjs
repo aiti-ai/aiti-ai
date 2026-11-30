@@ -12,6 +12,8 @@ const context = await read("./sessions/[id]/context/route.ts");
 const events = await read("./agent/[id]/events/route.ts");
 const agent = await read("./agent/[id]/route.ts");
 const lease = await read("./agent/[id]/lease/route.ts");
+const importRoute = await read("./sessions/[id]/import/route.ts");
+const exportRoute = await read("./sessions/[id]/export/route.ts");
 const rpc = await read("../../lib/rpc-manager.ts");
 
 test("detail + context routes consult externalHistory before any spawn", () => {
@@ -36,6 +38,14 @@ test("explicit start is the single spawn entry; lease renews handles and reports
   assert.match(agent, /startSession\(id\)/);
   assert.match(lease, /renewHandleIdle\(id\)/);
   assert.match(lease, /alive,/);
+});
+
+test("E10/E20 import and portable JSON export proxy the extension service", () => {
+  assert.match(importRoute, /importExternalSession\(/);
+  assert.match(importRoute, /POST/);
+  assert.match(exportRoute, /format.*json/);
+  assert.match(exportRoute, /exportExternalSession\(/);
+  assert.match(exportRoute, /contentDisposition\(/);
 });
 
 test("startRpcSession refuses placeholder anchors", () => {

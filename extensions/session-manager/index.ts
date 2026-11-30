@@ -309,7 +309,11 @@ const ext = {
     },
     /** Cold external-session history: adapter read → live-shaped messages, zero process spawn (plan E1/E2). */
     get externalHistory() {
-      return createExternalHistoryService((id) => ext.services.sessions.parseSession(id));
+      return createExternalHistoryService((id) => ext.services.sessions.parseSession(id), {
+        configDir: smConfigDir,
+        homeDir: () => (smCoreRef as unknown as { getHomeDir?: () => string | Promise<string> } | null)?.getHomeDir?.() ?? process.env.HOME ?? "",
+        core: smCoreRef,
+      });
     },
     get tags() {
       return {
