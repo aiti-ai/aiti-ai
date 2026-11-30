@@ -11,9 +11,20 @@ import { splitNoticeLinks, splitNoticeText } from "@/lib/notice-text";
 import { EXTENSION_DIALOG_BASE_WIDTH, fitExtensionDialogWidth } from "@/lib/extension-dialog-fit";
 import { apiUrl, withBasePath } from "@/lib/base-path";
 import { remapColdEntryId, type ColdMessageView } from "@/lib/cold-entry-remap";
-import { COLD_DIRECT_PREF_EVENT, getColdDirectPref, setColdDirectPref } from "@/lib/cold-start-pref";
+import { COLD_DIRECT_PREF_EVENT, getColdDirectPref } from "@/lib/cold-start-pref";
 
 type ColdAction = (id: string) => boolean | void | Promise<boolean | void>;
+
+/** Compact action button for the cold-start failure row (visually secondary). */
+function coldRowBtn(primary = false, busy = false): React.CSSProperties {
+  return {
+    fontSize: 11, padding: "2px 8px", borderRadius: 6,
+    cursor: busy ? "wait" : "pointer", whiteSpace: "nowrap",
+    ...(primary
+      ? { background: "var(--accent)", color: "var(--bg)", border: "1px solid var(--border)", fontWeight: 600 }
+      : { background: "transparent", color: "var(--text-muted)", border: "1px solid var(--border)" }),
+  };
+}
 import { useMoneySynced } from "@/lib/money";
 import { dedupeFetch } from "@/lib/dedupe-fetch";
 import { asBracketedPaste, toTerminalKeyData } from "@/lib/terminal-input";
@@ -1928,81 +1939,83 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
     link.remove();
   }, [session?.id, session?.agent]);
 
+  const coldVeilFocusRef = useRef<HTMLDivElement | null>(null);
+  // The veil is invisible: the real composer keeps its normal look underneath and
+  // this transparent layer only catches the first click/keystroke. Focusing it once
+  // (not on every render) keeps IME/selection from jumping.
+  useEffect(() => {
+    if (showColdVeil) coldVeilFocusRef.current?.focus({ preventScroll: true });
+  }, [showColdVeil, session?.id]);
+
   const chatInputElement = (
     <div style={{ position: "relative" }}>
-      {showColdVeil && (
+      {/* E9/E10: a FAILED start is the only state with visible chrome — a compact
+          inline row above the composer, not a panel over it. */}
+      {showColdVeil && coldFailure && (
         <div style={{
-          position: "absolute", inset: 0, zIndex: 40,
-          display: "flex", alignItems: "center", justifyContent: "center",
-          background: "var(--bg-panel)", border: "1px solid var(--border)", borderRadius: 10,
+          display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap",
+          padding: "5px 8px", margin: "0 0 6px 0", fontSize: 11, lineHeight: 1.5,
+          background: "var(--bg-panel)", border: "1px solid var(--border)", borderRadius: 8,
         }}>
-          {coldFailure ? (
-            <div style={{ display: "flex", flexDirection: "column", gap: 8, alignItems: "center", padding: 12, maxWidth: "100%" }}>
-              <span style={{ fontSize: 12, color: "var(--text-muted)" }}>{coldFailure.message}</span>
-              {coldActionError && <span style={{ fontSize: 11, color: "var(--danger)" }}>{coldActionError}</span>}
-              <div style={{ display: "flex", gap: 8, flexWrap: "wrap", justifyContent: "center" }}>
-                <button type="button" disabled={coldActionBusy} onClick={() => void importColdSession()} style={{ fontSize: 12, padding: "4px 10px", cursor: coldActionBusy ? "wait" : "pointer" }}>
-                  Import as pi session
-                </button>
-                <button type="button" onClick={downloadColdSession} style={{ fontSize: 12, padding: "4px 10px", cursor: "pointer" }}>
-                  Download JSON
-                </button>
-                <button type="button" onClick={() => setColdExportPickerOpen(true)} style={{ fontSize: 12, padding: "4px 10px", cursor: "pointer" }}>
-                  Export to folder…
-                </button>
-                <label style={{ display: "inline-flex", alignItems: "center", gap: 4, fontSize: 11, color: "var(--text-dim)" }}>
-                  <input type="checkbox" checked={coldImportToo} onChange={(e) => setColdImportToo(e.target.checked)} />
-                  Also import as pi session
-                </label>
-                {coldFailure.noBackend && (
-                  <button type="button" onClick={() => {
-                    const open = getExtClientService<(query?: string) => void>("aiti-extman.open");
-                    open?.(session?.agent || "");
-                  }} style={{ fontSize: 12, padding: "4px 10px", cursor: "pointer" }}>
-                    Find available agent
-                  </button>
-                )}
-                <button type="button" onClick={() => void startColdSession()} style={{ fontSize: 12, padding: "4px 10px", cursor: "pointer" }}>Retry</button>
-                <button type="button" onClick={() => { setColdDismissedId(session?.id ?? null); setColdFailure(null); }} style={{ fontSize: 12, padding: "4px 10px", cursor: "pointer" }}>
-                  Keep viewing
-                </button>
-              </div>
-            </div>
-          ) : (
-            <div style={{ display: "flex", alignItems: "center", gap: 12, padding: "0 12px", minWidth: 0 }}>
-              {/* Hidden focus target: first keystroke starts and keeps the char (plan §5.2 key behavior B). */}
-              <input
-                aria-label="Start session"
-                autoFocus
-                value=""
-                onChange={() => {}}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter") { e.preventDefault(); void startColdSession(); return; }
-                  if (e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey) {
-                    e.preventDefault();
-                    void startColdSession(e.key);
-                  }
-                }}
-                style={{ position: "absolute", opacity: 0, width: 1, height: 1, pointerEvents: "none" }}
-              />
-              <button type="button" disabled={coldStarting && !coldSlowStart} onClick={() => void startColdSession()} style={{
-                border: "1px solid var(--border)", background: "var(--accent)", color: "var(--bg)",
-                borderRadius: 8, padding: "6px 14px", cursor: coldStarting && !coldSlowStart ? "wait" : "pointer", fontSize: 12, fontWeight: 600,
-              }}>
-                {coldStarting ? (coldSlowStart ? "Still starting (retry)" : "Starting…") : "Start session"}
-              </button>
-              <span style={{ fontSize: 11, color: "var(--text-dim)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-                {session?.name || session?.agent || "Session"} · a few seconds · no tokens consumed
-              </span>
-              <label style={{ display: "inline-flex", alignItems: "center", gap: 4, fontSize: 11, color: "var(--text-dim)", whiteSpace: "nowrap" }}>
-                <input
-                  type="checkbox"
-                  checked={coldDirect}
-                  onChange={(e) => { setColdDirectPref(e.target.checked); setColdDirect(e.target.checked); }}
-                />
-                Type directly (auto-start on send)
-              </label>
-            </div>
+          <span
+            title={coldFailure.message}
+            style={{ color: "var(--danger)", flex: "1 1 220px", minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}
+          >
+            {coldFailure.message}{coldActionError ? ` · ${coldActionError}` : ""}
+          </span>
+          <button type="button" onClick={() => void startColdSession()} style={coldRowBtn(true)}>Retry</button>
+          {coldFailure.noBackend && (
+            <button type="button" onClick={() => {
+              const open = getExtClientService<(query?: string) => void>("aiti-extman.open");
+              open?.(session?.agent || "");
+            }} style={coldRowBtn()}>Find agent</button>
+          )}
+          <button type="button" disabled={coldActionBusy} onClick={() => void importColdSession()} style={coldRowBtn(false, coldActionBusy)}>Import as pi</button>
+          <button type="button" onClick={downloadColdSession} style={coldRowBtn()}>Download</button>
+          <button type="button" onClick={() => setColdExportPickerOpen(true)} style={coldRowBtn()}>Export…</button>
+          <button type="button" onClick={() => { setColdDismissedId(session?.id ?? null); setColdFailure(null); }} style={coldRowBtn()}>Keep viewing</button>
+          <label style={{ display: "inline-flex", alignItems: "center", gap: 4, color: "var(--text-dim)", whiteSpace: "nowrap" }}>
+            <input type="checkbox" checked={coldImportToo} onChange={(e) => setColdImportToo(e.target.checked)} />also import
+          </label>
+        </div>
+      )}
+      {showColdVeil && (
+        <div
+          ref={coldVeilFocusRef}
+          tabIndex={0}
+          aria-label="Session is dormant — click or type to wake it up"
+          onClick={() => void startColdSession()}
+          onKeyDown={(e) => {
+            if (e.key === "Escape") return;
+            if (e.key === "Enter") { e.preventDefault(); void startColdSession(); return; }
+            // Key behavior B (plan §5.2): the first key starts the backend AND
+            // keeps the character, so typing into a dormant session never drops it.
+            if (e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey) {
+              e.preventDefault();
+              void startColdSession(e.key);
+            }
+          }}
+          style={{
+            // Transparent skin: no background, no border, no copy. The composer
+            // underneath looks exactly like a live one; the cursor says "type".
+            position: "absolute", inset: 0, zIndex: 40,
+            background: "transparent", cursor: "text", outline: "none",
+          }}
+        >
+          {coldStarting && (
+            // Looks like the composer's own placeholder turning into a status line:
+            // dim, small, same position — nothing jumps, nothing covers.
+            <span style={{
+              position: "absolute", left: 16, bottom: 14, fontSize: 13,
+              color: "var(--text-dim)", pointerEvents: "none",
+              display: "inline-flex", alignItems: "center", gap: 6,
+            }}>
+              <span aria-hidden="true" style={{
+                width: 6, height: 6, borderRadius: "50%", background: "var(--accent)",
+                animation: "pi-cold-pulse 1.1s ease-in-out infinite",
+              }} />
+              {coldSlowStart ? "Still waking up — click to retry" : "Waking up…"}
+            </span>
           )}
         </div>
       )}
