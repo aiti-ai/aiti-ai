@@ -781,6 +781,16 @@ function historyUserContent(
   return content;
 }
 
+/** Bare native id of a handle id, collapsing a repeated agent prefix ("qodercn:qodercn:<uuid>"). */
+function nativeIdOfComposite(id: string): string {
+  const colon = id.indexOf(":");
+  if (colon <= 0) return id;
+  const repeated = `${id.slice(0, colon)}:`;
+  let native = id.slice(colon + 1);
+  while (native.startsWith(repeated)) native = native.slice(repeated.length);
+  return native;
+}
+
 /** Peer session/prompt blocks → the liveHistory user-entry shape historyUserContent builds. */
 function qoderPeerPromptContent(prompt: unknown): string | Array<Record<string, unknown>> {
   const blocks = Array.isArray(prompt) ? (prompt as Array<Record<string, unknown>>) : [];
@@ -1457,7 +1467,7 @@ export class QoderHandle {
     if (!msg || typeof msg !== "object") return;
     if (msg.method !== "session/prompt") return;
     const params = (msg.params ?? {}) as { sessionId?: string; prompt?: unknown };
-    const nativeId = this.id.includes(":") ? this.id.slice(this.id.indexOf(":") + 1) : this.id;
+    const nativeId = nativeIdOfComposite(this.id);
     if (nativeId && params.sessionId && params.sessionId !== nativeId) return;
     this.flushReplayAssistant();
     const content = qoderPeerPromptContent(params.prompt);
