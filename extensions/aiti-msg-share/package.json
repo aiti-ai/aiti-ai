@@ -1,6 +1,6 @@
 {
   "name": "@aiti-ai/aiti-msg-share",
-  "version": "0.1.15",
+  "version": "0.1.16",
   "type": "module",
   "description": "Share sessions, messages, selections, files and images through pluggable targets with secret redaction and QR codes",
   "displayNameI18n": {
@@ -37,5 +37,5 @@
   "bugs": {
     "url": "https://github.com/aiti-ai/aiti-ai/issues"
   },
-  "contentHash": "31168e49bba17ce5"
+  "contentHash": "45073204e61c37eb"
 }
