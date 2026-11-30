@@ -39,6 +39,7 @@ export const bitbucketProvider: ForgeProvider = {
     workItems: {
       scope: "repo",
       comments: true,
+      activities: false,
       filters: [
         { key: "keyword", kind: "text", label: "Keyword / ID" },
         {

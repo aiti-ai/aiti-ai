@@ -1,9 +1,11 @@
 /**
  * Work item detail dialog (floating). Opened from the list/recent/hub via openWorkItem().
  */
-import { useEffect, useState, t } from "./host-shim";
+import { useEffect, useRef, useState, t } from "./host-shim";
 import { closePanel, openFloat, useGate } from "../../../_shared/ext-float-dock-lite";
-import { getComments, getWorkItem, markUsage, type Scope, type WorkItem } from "./api";
+/* In-page confirm (never window.confirm): a git write must be an explicit choice. */
+import { uiConfirm } from "../../../_shared/ui-dialogs";
+import { getActivity, getWorkItem, markUsage, type Activity, type Scope, type WorkItem } from "./api";
 import { aliasOf, loadConfig, platformLabelOf } from "./store";
 import { apiUrl, currentCwd, extSvc, setComposer, stageNewSession } from "./host-shim";
 import { submitPick, usePickMode } from "./workitem-picker";
@@ -59,29 +61,49 @@ export function DetailBody(p: { target: DetailTarget; onBack?: () => void }) {
   const picking = usePickMode();
   const { provider, scope, item: stub } = p.target;
   const [item, setItem] = useState<WorkItem | null>(null);
-  const [comments, setComments] = useState<any[]>([]);
+  const [activities, setActivities] = useState<Activity[]>([]);
+  const [kind, setKind] = useState<"all" | "comment" | "event">("all");
+  const [caps, setCaps] = useState<{ activities: boolean; timelineIncludesComments: boolean } | null>(null);
+  const [partial, setPartial] = useState<{ comments?: string; activities?: string }>({});
+  const [platformNote, setPlatformNote] = useState<string | null>(null);
+  const [truncated, setTruncated] = useState(false);
   const [loading, setLoading] = useState(true);
   const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [branch, setBranch] = useState<string | null>(null);
   const [usage, setUsage] = useState<any>(null);
+  const aliveRef = useRef(true);
 
-  async function load(): Promise<void> {
+  async function load(refresh = false): Promise<void> {
     setLoading(true);
     setErr(null);
+    setPartial({});
+    setPlatformNote(null);
     try {
-      const [a, b] = await Promise.all([getWorkItem(provider, scope, stub.id), getComments(provider, scope, stub.id).catch(() => ({ comments: [] }))]);
+      const [a, b] = await Promise.all([
+        getWorkItem(provider, scope, stub.id),
+        getActivity(provider, scope, stub.id, refresh),
+      ]);
+      if (!aliveRef.current) return;
       setItem(a.item);
       setUsage(a.usage || null);
-      setComments(b.comments || []);
+      setActivities(b.activities || []);
+      setCaps(b.capabilities || null);
+      setPartial(b.partial || {});
+      setPlatformNote(b.platformNote || null);
+      setTruncated(!!b.truncated);
     } catch (e) {
-      setErr(friendlyError(e));
+      if (aliveRef.current) setErr(friendlyError(e));
     } finally {
-      setLoading(false);
+      if (aliveRef.current) setLoading(false);
     }
   }
 
-  useEffect(() => { void load(); }, []);
+  useEffect(() => {
+    aliveRef.current = true;
+    void load();
+    return () => { aliveRef.current = false; };
+  }, []);
 
   async function templates(): Promise<{ paste: string; ai: string; branch: string }> {
     try {
@@ -124,10 +146,18 @@ export function DetailBody(p: { target: DetailTarget; onBack?: () => void }) {
     if (!item) return;
     const cwd = currentCwd();
     if (!cwd) { toast(t("ch.detail.needWorkspace")); return; }
+    const tpl = await templates();
+    const name = formatBranchName(item, platformLabelOf(provider), tpl.branch, aliasOf(provider));
+    /* git write: show the exact branch name (taken from the template) before touching the repo. */
+    const confirmed = await uiConfirm({
+      title: t("ch.detail.branchConfirmTitle"),
+      message: t("ch.detail.branchConfirm", { name }),
+      detail: cwd,
+      confirmText: t("ch.detail.branchConfirmYes"),
+    });
+    if (!confirmed) return;
     setBusy("branch");
     try {
-      const tpl = await templates();
-      const name = formatBranchName(item, platformLabelOf(provider), tpl.branch, aliasOf(provider));
       const r = await fetch(apiUrl("/api/extensions/aiti-git-ops/git/branch-create"), {
         method: "POST",
         headers: { "content-type": "application/json" },
@@ -245,18 +275,18 @@ export function DetailBody(p: { target: DetailTarget; onBack?: () => void }) {
       <div style={{ display: "flex", gap: 6, padding: "4px 14px 8px", flexWrap: "wrap", alignItems: "center", borderBottom: "1px solid var(--border, #3a3a3a)" }}>
         {p.onBack ? <Btn small onClick={() => p.onBack?.()}>{t("ch.pick.back")}</Btn> : null}
         {picking ? <Btn small primary disabled={loading && !item} onClick={() => void submitPick(it, provider)}>{t("ch.pick.choose")}</Btn> : null}
-        <Btn small primary onClick={() => void copyMessage()}><Ic paths={ICONS.copy} /> {t("ch.detail.copy")}</Btn>
-        <Btn small onClick={() => void writeCommit()}><Ic paths={ICONS.commit} /> {t("ch.detail.writeCommit")}</Btn>
-        <Btn small onClick={() => void createBranch()} disabled={busy === "branch"}><Ic paths={ICONS.branch} /> {busy === "branch" ? t("ch.detail.branchCreating") : t("ch.detail.branchCreate")}</Btn>
+        <Btn small primary onClick={() => void copyMessage()} title={t("ch.detail.copyTip")}><Ic paths={ICONS.copy} /> {t("ch.detail.copy")}</Btn>
+        <Btn small onClick={() => void writeCommit()} title={t("ch.detail.writeCommitTip")}><Ic paths={ICONS.commit} /> {t("ch.detail.writeCommit")}</Btn>
+        <Btn small onClick={() => void createBranch()} disabled={busy === "branch"} title={t("ch.detail.branchTip")}><Ic paths={ICONS.branch} /> {busy === "branch" ? t("ch.detail.branchCreating") : t("ch.detail.branchCreate")}</Btn>
         <span style={{ width: 1, height: 18, background: "var(--border, #3a3a3a)", margin: "0 2px" }} />
-        <Btn small onClick={() => void stageItem("current")} disabled={busy === "note"}><Ic paths={ICONS.send} /> {busy === "note" ? t("ch.detail.preparing") : t("ch.detail.sendCurrent")}</Btn>
-        <Btn small onClick={() => void stageItem("new")} disabled={busy === "note"}><Ic paths={ICONS.robot} /> {busy === "note" ? t("ch.detail.preparing") : t("ch.detail.sendNew")}</Btn>
+        <Btn small onClick={() => void stageItem("current")} disabled={busy === "note"} title={t("ch.detail.sendCurrentTip")}><Ic paths={ICONS.send} /> {busy === "note" ? t("ch.detail.preparing") : t("ch.detail.sendCurrent")}</Btn>
+        <Btn small onClick={() => void stageItem("new")} disabled={busy === "note"} title={t("ch.detail.sendNewTip")}><Ic paths={ICONS.robot} /> {busy === "note" ? t("ch.detail.preparing") : t("ch.detail.sendNew")}</Btn>
         <span style={{ flex: 1 }} />
         {usage?.sentToAIAt ? <Tag title={t("ch.wi.tagSentAI")}>{t("ch.detail.tagSentAI")}</Tag> : null}
         {usage?.pastedAt ? <Tag title={t("ch.wi.tagPasted")}>{t("ch.detail.tagWritten")}</Tag> : null}
         {branch || usage?.branch ? <Tag title={t("ch.detail.tagBranch")}>⎇ {branch || usage.branch}</Tag> : null}
-        <Btn small onClick={openWeb}><Ic paths={ICONS.external} /> {t("ch.common.open")}</Btn>
-        <Btn small onClick={() => void load()} disabled={loading}><Ic paths={ICONS.refresh} /></Btn>
+        <Btn small onClick={openWeb} title={t("ch.detail.openWebTip")}><Ic paths={ICONS.external} /> {t("ch.common.open")}</Btn>
+        <Btn small onClick={() => void load(true)} disabled={loading} title={t("ch.activity.refresh")}><Ic paths={ICONS.refresh} /></Btn>
       </div>
 
       <div style={{ flex: 1, minHeight: 0, overflowY: "auto", padding: "10px 16px 18px" }}>
@@ -310,21 +340,51 @@ export function DetailBody(p: { target: DetailTarget; onBack?: () => void }) {
           </div>
         ) : null}
 
-        <div style={{ ...S.sectionTitle, marginTop: 14 }}>{t("ch.detail.comments", { n: comments.length })}</div>
-        {comments.length === 0 ? <div style={S.muted}>{t("ch.detail.noComments")}</div> : null}
-        {comments.map((c) => (
-          <div key={c.id} style={{ padding: "7px 9px", border: "1px solid var(--border, #3a3a3a)", borderRadius: 7, marginBottom: 6 }}>
-            <div style={{ display: "flex", gap: 8, ...S.dim, marginBottom: 3 }}>
-              <span style={{ color: "var(--text-muted, #bbb)" }}>{c.author || "?"}</span>
-              <span>{fmtTime(c.createdAt)}</span>
-              {c.top ? <span style={{ color: "var(--accent, #2563eb)" }}>{t("ch.detail.pinned")}</span> : null}
+        <div style={{ ...S.sectionTitle, marginTop: 14 }}>{t("ch.activity.title", { n: activities.length })}</div>
+        <div style={{ display: "flex", gap: 4, marginBottom: 8 }}>
+          {([["all", "ch.activity.all"], ["comment", "ch.activity.comments"], ["event", "ch.activity.events"]] as const).map(([id, key]) => (
+            <Btn key={id} small primary={kind === id} onClick={() => setKind(id)}>{t(key)}</Btn>
+          ))}
+        </div>
+        {platformNote === "issues_removed" ? <ErrBox text={t("ch.activity.issuesRemoved")} /> : null}
+        {partial.comments ? <ErrBox text={t("ch.activity.commentError", { err: partial.comments })} onRetry={() => void load(true)} /> : null}
+        {partial.activities ? <ErrBox text={t("ch.activity.activityError", { err: partial.activities })} onRetry={() => void load(true)} /> : null}
+        {caps && caps.activities === false && !platformNote ? <div style={S.muted}>{t("ch.activity.noActivity")}</div> : null}
+        {activities.filter((a) => kind === "all" || a.kind === kind).length === 0 ? (
+          <div style={S.muted}>{kind === "comment" ? t("ch.detail.noComments") : kind === "event" ? t("ch.activity.noEvents") : t("ch.activity.empty")}</div>
+        ) : null}
+        {activities.filter((a) => kind === "all" || a.kind === kind).map((a) => (
+          <div key={a.id} style={{ padding: "7px 9px", border: "1px solid var(--border, #3a3a3a)", borderRadius: 7, marginBottom: 6 }}>
+            <div style={{ display: "flex", gap: 8, ...S.dim, marginBottom: 3, flexWrap: "wrap" }}>
+              <span style={{ color: "var(--accent, #2563eb)" }}>{activityLabel(a)}</span>
+              <span style={{ color: "var(--text-muted, #bbb)" }}>{a.actor || "?"}</span>
+              <span>{fmtTime(a.createdAt)}</span>
+              {a.webUrl ? <a href={a.webUrl} target="_blank" rel="noreferrer" style={{ color: "var(--accent, #2563eb)" }}>{t("ch.common.open")}</a> : null}
             </div>
-            <RichBody text={c.body} html={c.bodyHtml} format={c.bodyFormat} workitemId={it.id} instance={provider} />
+            {a.kind === "comment" ? (
+              <RichBody text={a.body || ""} html={a.bodyHtml} format={a.bodyFormat} workitemId={it.id} instance={provider} />
+            ) : (
+              <>
+                {a.body ? <div style={{ fontSize: 12, whiteSpace: "pre-wrap", wordBreak: "break-word" }}>{a.body}</div> : null}
+                {(a.fields || []).map((f, i) => (
+                  <div key={`${f.label}-${i}`} style={{ fontSize: 12, marginTop: 2 }}>
+                    <b>{f.label}</b>{f.oldValue ? `: ${f.oldValue} → ` : ": "}{f.newValue || "—"}
+                  </div>
+                ))}
+              </>
+            )}
           </div>
         ))}
+        {truncated ? <div style={S.muted}>{t("ch.activity.truncated")}</div> : null}
       </div>
     </div>
   );
+}
+
+function activityLabel(a: Activity): string {
+  const key = `ch.activity.action.${a.action}`;
+  const label = t(key);
+  return label === key ? (a.rawAction || t("ch.activity.action.other")) : label;
 }
 
 function Field(p: { label: string; value: string }) {

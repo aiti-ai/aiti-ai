@@ -16,6 +16,7 @@ import {
   getWorkItem,
   httpFor,
   listBranches,
+  listActivities,
   listComments,
   listCommits,
   listForks,
@@ -42,6 +43,7 @@ export const giteaProvider: ForgeProvider = {
     workItems: {
       scope: "repo",
       comments: true,
+      activities: true,
       filters: [
         { key: "keyword", kind: "text", label: "Keyword / ID" },
         {
@@ -92,6 +94,8 @@ export const giteaProvider: ForgeProvider = {
     list: (cfg, http, scope, filter, page) => listWorkItems(cfg, scope, filter, page || {}, http),
     get: (cfg, http, scope, id) => getWorkItem(cfg, scope, id, http),
     comments: (cfg, http, item) => listComments(cfg, item, http),
+    activities: (cfg, http, item) => listActivities(cfg, item, http),
+    timelineIncludesComments: true,
     counts: (cfg, http, scope, seenAt) => counts(cfg, scope, seenAt, http),
   },
 

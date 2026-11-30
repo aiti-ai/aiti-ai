@@ -3,6 +3,7 @@
  * (tool.<name>; managed by the extension manager, default off).
  */
 import type { ForgeRepo, ForgeWorkItem, ForgeWorkItemScope, WorkItemFilter } from "./contract.ts";
+import { activityForAgent, collectActivity } from "./activity.ts";
 import { bind, type InstanceBinding } from "./binding.ts";
 import { instanceLabel } from "./instances.ts";
 import { ForgeHttpError } from "./http.ts";
@@ -225,6 +226,58 @@ export function agentTools(info: { sessionId: string; cwd: string }): AgentToolD
               comments,
             },
             usage: getStore().usage(inst.id, item.id),
+          });
+        } catch (e) {
+          return fail({ ok: false, error: msg(e) });
+        }
+      },
+    },
+
+    {
+      name: "aiti_codehub_workitem_activity",
+      label: "aiti_codehub_workitem_activity",
+      description:
+        "Read a work item's conversation and activity timeline (comments + system events such as status/label/assignee changes), newest last. Read-only.",
+      parameters: {
+        type: "object",
+        required: ["provider", "scopeId", "id"],
+        properties: {
+          provider: { type: "string", description: "Instance id (e.g. \"github\" or \"github~work\") or platform id" },
+          account: { type: "string", description: "Account alias/slug when the platform has several accounts (ignored when provider is already an instance id)" },
+          scopeKind: { type: "string" },
+          scopeId: { type: "string" },
+          scopeLabel: { type: "string" },
+          id: { type: "string", description: "Work item id / issue number (platform key)" },
+          kind: { type: "string", description: "Filter: all (default), comment or event" },
+          limit: { type: "number", description: "Max entries returned from the tail of the timeline (default 50, max 200)" },
+        },
+      },
+      async execute(_id, params) {
+        try {
+          const inst = target(params);
+          const p = inst.adapter;
+          if (!p.workItems) return fail({ ok: false, error: "provider has no work items" });
+          const cfg = await cfgOf(inst);
+          const http = p.httpFor(cfg);
+          const scope = scopeOf(params);
+          const item = await p.workItems.get(cfg, http, scope, String(params?.id || ""));
+          const collected = await collectActivity({ provider: p, cfg, http, item, platform: inst.platform || p.id });
+          const kind = params?.kind === "comment" || params?.kind === "event" ? params.kind : "all";
+          /* The tool works on the merged timeline: the caller can filter by kind and take the
+           * tail (a clean error message is more useful than silently dropping the newest rows). */
+          const filtered = kind === "all" ? collected.activities : collected.activities.filter((r) => r.kind === kind);
+          const limit = Math.min(200, Math.max(1, Number(params?.limit) || 50));
+          const tail = filtered.slice(-limit);
+          return ok({
+            ok: true,
+            item: summary(item),
+            capabilities: collected.capabilities,
+            total: filtered.length,
+            returned: tail.length,
+            truncated: tail.length < filtered.length || collected.truncated,
+            ...(Object.keys(collected.partial).length ? { partial: collected.partial } : {}),
+            ...(collected.platformNote ? { platformNote: collected.platformNote } : {}),
+            activities: tail.map(activityForAgent),
           });
         } catch (e) {
           return fail({ ok: false, error: msg(e) });
