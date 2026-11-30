@@ -52,6 +52,21 @@ export function mergeSubmission(text, images, curText, curImages) {
   return { value, images: mergedImages };
 }
 
+/** Shallow-compare two image arrays (null/undefined and [] both mean "no images").
+ *  Used by onChange's no-contribution guard: image-only drafts (no text) and
+ *  image add/remove while text is unchanged must still count as changes. */
+export function sameImages(a, b) {
+  const x = Array.isArray(a) ? a : [];
+  const y = Array.isArray(b) ? b : [];
+  if (x.length !== y.length) return false;
+  for (let i = 0; i < x.length; i++) {
+    const p = x[i], q = y[i];
+    if (!p || !q) { if (p !== q) return false; continue; }
+    if (p.data !== q.data || p.mimeType !== q.mimeType) return false;
+  }
+  return true;
+}
+
 // ---------- 状态机 ----------
 
 export function createKeeperCore(opts) {
@@ -72,6 +87,7 @@ export function createKeeperCore(opts) {
   const drafts = new Map();      // key -> {value,images} 内存未落盘副本
   const flushTimers = new Map(); // key -> timer
   const known = new Map();       // key -> 本页最后显示/写入的 value（null=未显示过）
+  const knownImages = new Map(); // key -> last-snapshotted images on this page (null = never seen; guards the no-contribution rule and the clear path)
   const aliases = new Map();     // provisionalKey(new:…) -> sid   会话提升映射
   const clearTimers = new Map(); // key -> timer（清空确认；回调闭包捕获 key，防误清新 key）
   let currentKey;                // keeper 内部唯一真相（core 的 draftKey prop 只是提示）
@@ -162,6 +178,7 @@ export function createKeeperCore(opts) {
 
   function applyRestore(key, draft) {
     known.set(key, draft.value); // 恢复不清暂存（known = 恢复值，随后 onChange 一致 → 不写）
+    knownImages.set(key, Array.isArray(draft.images) ? draft.images.map((im) => ({ ...im })) : null);
     stagedRestore = { value: draft.value, images: draft.images };
     const ok = onRestore({ value: draft.value, images: draft.images });
     log("applyRestore ok=" + ok + " v=" + draft.value.slice(0, 15));
@@ -186,8 +203,11 @@ export function createKeeperCore(opts) {
       }
       return false;
     }
-    // 框空：有暂存且非本页已知 → 静默恢复
-    if (slotVal && slotVal !== knownVal) return applyRestore(key, entry.draft);
+    // Empty box: slot has content (text OR images) and it is not what this page
+    // already shows -> silent restore. An image-only draft has value "" (falsy),
+    // so a truthiness check would silently skip it — images must be checked too.
+    const slotImgs = entry && Array.isArray(entry.draft.images) ? entry.draft.images : [];
+    if ((slotVal || slotImgs.length > 0) && slotVal !== knownVal) return applyRestore(key, entry.draft);
     return false;
   }
 
@@ -231,12 +251,24 @@ export function createKeeperCore(opts) {
       }
       if (!currentKey || snap.suppress) return;
       const knownVal = known.get(currentKey) ?? null;
-      if (snap.value === knownVal) return; // ★ 无贡献不回写
-      if (snap.value === "") {
-        // 清空/发走 → 清暂存（known 非空才清；打开时空框不清）。
-        // 延迟确认防陈旧实例空快照误清；回调闭包捕获 key（期间换 key 不误清新 key 槽位）。
+      const snapImages = Array.isArray(snap.images) ? snap.images : [];
+      // ★ No contribution, no write: neither text nor images changed (image
+      // add/remove while text is unchanged still counts; an image-only draft
+      // has a constant value of "" and relies entirely on images here)
+      if (snap.value === knownVal && sameImages(knownImages.get(currentKey) ?? null, snapImages)) return;
+      if (snap.value === "" && snapImages.length === 0) {
+        // Cleared/sent -> drop the memo (only when both text and images are empty;
+        // clear when there was text before, or images — either counts as content).
+        // Delayed confirmation guards against stale-instance empty snapshots;
+        // the callback closure captures the key (a key switch during the window
+        // must not clear the new key's slot).
+        // Image-only draft: known="" (empty string) but knownImages has images —
+        // deleting the last image must still enter the clear-confirmation chain,
+        // or the slot survives and the image resurrects on switch-back.
+        const hadImages = (knownImages.get(currentKey) ?? []).length > 0;
         known.set(currentKey, null);
-        if (knownVal) {
+        knownImages.set(currentKey, null);
+        if (knownVal || hadImages) {
           const clearedKey = currentKey;
           // ★ 立即删内存副本 + 挂起的 flush 定时器：确认窗口（clearConfirmMs）内任何
           // flushAll（切换/隐藏/键变化）都不得把已清除的草稿写回 —— 否则发送后残留
@@ -257,8 +289,9 @@ export function createKeeperCore(opts) {
         return;
       }
       // ★ 有贡献才写（currentKey 已被 sessionCreated 重定向时自然落 sid 槽位）
-      setDraft(currentKey, { value: snap.value, images: snap.images ?? [] });
+      setDraft(currentKey, { value: snap.value, images: snapImages });
       known.set(currentKey, snap.value);
+      knownImages.set(currentKey, snapImages.map((im) => ({ ...im })));
       log("WRITE v=" + snap.value.slice(0, 15));
     } catch (e) {
       log("onChange ERR: " + (e && e.message));
@@ -278,7 +311,7 @@ export function createKeeperCore(opts) {
         drafts.delete(prev);
         const ft = flushTimers.get(prev);
         if (ft) { timers.clearTimeout(ft); flushTimers.delete(prev); }
-        if (!clearTimers.has(prev)) known.delete(prev);
+        if (!clearTimers.has(prev)) { known.delete(prev); knownImages.delete(prev); }
       }
       currentKey = next;
       // 切换/重挂后 ChatInput 的 [draftKey] effect 会清屏（setValue("")）——
@@ -287,7 +320,7 @@ export function createKeeperCore(opts) {
       // 既不恢复，又让随后的空快照走清空确认链把槽位删掉（「切换丢草稿」根因）。
       // 置 null：清屏快照到达时槽内草稿视作可恢复；正常发送清槽不受影响
       // （发送不走 onKeyChange，clearTimers 否决 + 空值分支语义不变）。
-      if (next) known.set(next, null);
+      if (next) { known.set(next, null); knownImages.set(next, null); }
       pendingScan = true; // 等清屏后的第一次 onChange 再扫描
       scheduleScan();
     } catch (e) {
@@ -318,6 +351,7 @@ export function createKeeperCore(opts) {
         // 稍后跑到也只会对已空的槽位重复清除，无副作用）
         clearSlot(pk);
         known.set(pk, null);
+        knownImages.set(pk, null);
         if (currentKey === pk) {
           // 重定向：promote 后、core 的 draftKey prop 切换前，用户已开始的新输入
           // 自然落 sid 槽位（不再写回 provisional 造成「已发送消息残留」）
@@ -335,6 +369,7 @@ export function createKeeperCore(opts) {
         const merged = mergeSubmission(intent.text, intent.images, curText, curImages);
         setDraft(resolvedKey, merged);
         known.set(resolvedKey, merged.value);
+        knownImages.set(resolvedKey, Array.isArray(merged.images) ? merged.images.map((im) => ({ ...im })) : null);
         // 目标是当前框（含经 alias 重定向）→ 写回框内让用户重试
         const effectiveCurrent = aliases.get(currentKey) ?? currentKey;
         if (resolvedKey === effectiveCurrent) {
@@ -390,8 +425,8 @@ export function createKeeperCore(opts) {
 
   // ---------- deprecated（v1 兼容：未升级的旧 core 直调；新 core 不再使用）----------
 
-  function saveDraft(key, draft) { setDraft(key, draft); known.set(key, draft.value); }
-  function clearDraft(key) { clearSlot(aliases.get(key) ?? key); known.set(key, null); }
+  function saveDraft(key, draft) { setDraft(key, draft); known.set(key, draft.value); knownImages.set(key, Array.isArray(draft.images) ? draft.images.map((im) => ({ ...im })) : null); }
+  function clearDraft(key) { clearSlot(aliases.get(key) ?? key); known.set(key, null); knownImages.set(key, null); }
   function rekeyDraft(previousKey, nextKey, currentDraft) {
     if (previousKey === nextKey) return currentDraft ?? getDraft(nextKey);
     const prevEntry = currentDraft && (currentDraft.value || currentDraft.images.length)
@@ -410,6 +445,7 @@ export function createKeeperCore(opts) {
       : prevEntry.draft;
     setDraft(nextKey, merged);
     known.set(nextKey, merged.value);
+    knownImages.set(nextKey, Array.isArray(merged.images) ? merged.images.map((im) => ({ ...im })) : null);
     return { ...merged };
   }
   function restoreSubmission(key, text, images) {
@@ -418,6 +454,7 @@ export function createKeeperCore(opts) {
     const merged = mergeSubmission(text, images, cur?.draft.value ?? "", cur?.draft.images ?? []);
     setDraft(resolvedKey, merged);
     known.set(resolvedKey, merged.value);
+    knownImages.set(resolvedKey, Array.isArray(merged.images) ? merged.images.map((im) => ({ ...im })) : null);
     return { ...merged };
   }
 
