@@ -115,11 +115,19 @@ export function createKimiAdapter(): AgentAdapter {
       let firstMessage = "", lastMessage = "";
       const messages: IndexedMessage[] = [];
       let seq = 0;
+      // Reasoning rows ride on the next assistant row (never a user row, never their own).
+      let pendingThinking = "";
       for (const line of raw.split("\n")) {
         if (!line.trim()) continue;
         let e: TranscriptEntry;
         try { e = JSON.parse(line) as TranscriptEntry; } catch { continue; }
-        const role = (e.message?.role ?? e.role) === "assistant" ? "assistant" : "user";
+        const rawRole = String(e.message?.role ?? e.role ?? "").toLowerCase();
+        if (rawRole === "reasoning" || rawRole === "thinking" || rawRole === "thought") {
+          const thought = entryText(e.message?.content ?? e.content).trim();
+          if (thought) pendingThinking += (pendingThinking ? "\n\n" : "") + thought;
+          continue;
+        }
+        const role = rawRole === "assistant" ? "assistant" : "user";
         let text = entryText(e.message?.content ?? e.content).trim();
         if (!text) continue;
         if (role === "user") {
@@ -129,7 +137,14 @@ export function createKimiAdapter(): AgentAdapter {
         seq++;
         if (!firstMessage && role === "user") firstMessage = text.slice(0, 500);
         lastMessage = text;
-        messages.push({ entryId: `${seq}`, role, ts: null, text });
+        messages.push({
+          entryId: `${seq}`,
+          role,
+          ts: null,
+          ...(role === "assistant" && pendingThinking ? { thinking: pendingThinking } : {}),
+          text,
+        });
+        if (role === "assistant") pendingThinking = "";
       }
 
       if (!messages.length) return null;
