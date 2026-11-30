@@ -1,6 +1,6 @@
 {
   "name": "@aiti-ai/aiti-omp-agent",
-  "version": "0.1.16",
+  "version": "0.1.17",
   "description": "Oh My Pi (omp.sh) — RPC spawn backend for pi's largest fork (split from aiti-pi-agent to specialize in omp): `omp --mode rpc` child process + ready handshake / get_state capability surface / host tools / login / branch",
   "displayNameI18n": {
     "en": "Oh My Pi (omp subprocess backend)"
@@ -17,7 +17,7 @@
     "@aiti-ai/ext-shared": "^0.1.12"
   },
   "license": "MIT",
-  "contentHash": "db34fc4ae60c36a5",
+  "contentHash": "8ccea43bfcfeaf8b",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/aiti-ai/aiti-ai.git",
