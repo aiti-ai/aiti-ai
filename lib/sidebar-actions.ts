@@ -95,6 +95,9 @@ export function forkFailureMessage(code: string | undefined, error: string): { k
     case "unsaved": return { key: "sidebar.forkUnsaved" };
     case "empty": return { key: "sidebar.forkEmpty" };
     case "subagent":
+    // A side chat is the parent session's scratchpad (ADR 0007); its own copy would
+    // leak the parent's context into a visible session, so the route refuses it too.
+    case "side":
     case "request-denied":
       return { key: "sidebar.forkUnavailable" };
     default: return { key: "sidebar.forkFailed", params: { error } };

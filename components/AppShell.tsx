@@ -2685,12 +2685,13 @@ const renderAgentsBadge = (badge: { count: number; running: boolean }, mobile: b
     replaceLocationIfChanged(router, `?session=${encodeURIComponent(newSessionId)}`, { scroll: false });
   }, [handleSelectSession, invalidateWorkspaceRestore, router, hydrateSelectedSession]);
 
-  // "Edit from here" on rebind-fork backends (pi spawn): the fork moved the session record
-  // to a branched child id, so the shell switches over and auto-sends the edited message
-  // there (same pipe as quote-fork: pendingQuotePrompt → initialPrompt on the new session).
-  const handleEditFromHereHandoff = useCallback((h: { sessionId: string; message: string; images?: AttachedImage[] }) => {
+  // A session change that must land with its first message: "edit from here" on
+  // rebind-fork backends (pi spawn) and the composer's Fork. The shell switches to the
+  // target and the new session's own send path runs the message once it has loaded
+  // (pendingQuotePrompt → initialPrompt; a rejected send restores the draft there).
+  const handoffToSession = useCallback((h: { sessionId: string; message: string; images?: AttachedImage[]; session?: SessionInfo }) => {
     setPendingQuotePrompt({ sessionId: h.sessionId, text: h.message, images: h.images });
-    handleSessionForked(h.sessionId);
+    handleSessionForked(h.sessionId, h.session);
   }, [handleSessionForked]);
 
   // The sidebar calls this when the initial session is not in its list.
@@ -6314,7 +6315,8 @@ const renderAgentsBadge = (badge: { count: number; running: boolean }, mobile: b
               onAttentionNeeded={handleAttentionNeeded}
               onSessionCreated={handleSessionCreated}
               onSessionForked={handleSessionForked}
-              onEditFromHereHandoff={handleEditFromHereHandoff}
+              onEditFromHereHandoff={handoffToSession}
+              onForkHandoff={handoffToSession}
               onSessionIdCanonicalized={handleSessionIdCanonicalized}
               onInitialPromptConsumed={() => setPendingQuotePrompt((prev) => (prev && prev.sessionId === selectedSession?.id ? null : prev))}
               onSideSession={handleSideSession}
@@ -6727,7 +6729,11 @@ const renderAgentsBadge = (badge: { count: number; running: boolean }, mobile: b
               }}
               onEditFromHereHandoff={(h) => {
                 if (isMobile) setRightPanelOpen(false);
-                handleEditFromHereHandoff(h);
+                handoffToSession(h);
+              }}
+              onForkHandoff={(h) => {
+                if (isMobile) setRightPanelOpen(false);
+                handoffToSession(h);
               }}
               onOpenSettings={openSettingsSection}
               onToolEnd={handleToolEnd}
