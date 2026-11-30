@@ -394,3 +394,84 @@ export function compactTableRows(md: string): string {
   }
   return out.join("\n");
 }
+
+/* ───────────────────────── Atlassian Document Format ───────────────────────── */
+
+/**
+ * ADF (Jira Cloud v3 comment/description bodies) → Markdown-ish text.
+ * Pure recursion: no DOM, no provider-specific state. Images are returned as URLs
+ * so callers can put them in `ForgeWorkItem.images` without trusting provider HTML.
+ */
+export function adfToMarkdown(doc: unknown): { text: string; images: string[] } {
+  const images: string[] = [];
+  const out: string[] = [];
+  type Obj = Record<string, unknown>;
+
+  const walk = (node: unknown, depth = 0): void => {
+    if (node === null || node === undefined || depth > 30) return;
+    if (typeof node === "string" || typeof node === "number") {
+      out.push(String(node));
+      return;
+    }
+    if (!Array.isArray(node) && typeof node !== "object") return;
+    const arr = Array.isArray(node) ? node : [node];
+    for (const n of arr) {
+      if (n === null || typeof n !== "object") continue;
+      const o = n as Obj;
+      const type = String(o.type || "");
+      const attrs = (o.attrs && typeof o.attrs === "object" ? o.attrs : {}) as Obj;
+      const kids = Array.isArray(o.content) ? o.content : [];
+      if (type === "text") {
+        let t = String(o.text || "");
+        const marks = Array.isArray(o.marks) ? (o.marks as Obj[]) : [];
+        if (marks.some((m) => m?.type === "strong")) t = `**${t}**`;
+        if (marks.some((m) => m?.type === "em")) t = `*${t}*`;
+        if (marks.some((m) => m?.type === "code")) t = `\`${t}\``;
+        const link = marks.find((m) => m?.type === "link");
+        const href = link && (link.attrs as Obj | undefined)?.href;
+        if (typeof href === "string" && href) t = `[${t}](${href})`;
+        out.push(t);
+        continue;
+      }
+      if (type === "hardBreak") { out.push("\n"); continue; }
+      if (type === "media") {
+        const id = String(attrs.id || "");
+        const url = typeof attrs.url === "string" ? attrs.url : id ? `attachment:${id}` : "";
+        if (url) images.push(url);
+        continue;
+      }
+      if (type === "emoji") { out.push(String(attrs.shortName || "")); continue; }
+      if (type === "paragraph" || type === "heading") {
+        for (const k of kids) walk(k, depth + 1);
+        out.push("\n");
+        continue;
+      }
+      if (type === "bulletList" || type === "orderedList") {
+        kids.forEach((k, i) => {
+          out.push(type === "bulletList" ? "\n• " : `\n${i + 1}. `);
+          walk(k, depth + 1);
+        });
+        out.push("\n");
+        continue;
+      }
+      if (type === "listItem" || type === "blockquote" || type === "codeBlock") {
+        if (type === "codeBlock") out.push("\n```\n");
+        for (const k of kids) walk(k, depth + 1);
+        if (type === "codeBlock") out.push("\n```\n");
+        continue;
+      }
+      if (type === "table") {
+        for (const row of kids) {
+          for (const cell of Array.isArray((row as Obj).content) ? (row as Obj).content as unknown[] : []) walk(cell, depth + 1);
+          out.push("\n");
+        }
+        continue;
+      }
+      for (const k of kids) walk(k, depth + 1);
+    }
+  };
+  walk(doc);
+  const text = out.join("").replace(/[ \t]+\n/g, "\n").replace(/\n{3,}/g, "\n\n").trim();
+  return { text, images };
+}
+

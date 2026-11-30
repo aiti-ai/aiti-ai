@@ -1,7 +1,7 @@
 ---
 name: codehub-workitems
-title: 工作项检索与开发动作（云效 / GitHub / Gitee / GitLab）
-title.en: "Work items and dev actions (Yunxiao / GitHub / Gitee / GitLab)"
+title: 工作项检索与开发动作（云效 / GitHub / GitLab / Jira / Linear / Azure Boards / TAPD / YouTrack / 飞书项目）
+title.en: "Work items and dev actions (Yunxiao / GitHub / GitLab / Jira / Linear / Azure Boards / TAPD / YouTrack / Feishu Project)"
 placeholder: 例：查一下云效 CEXP 项目里我负责的未完成缺陷，按模板建分支并写提交信息…
 placeholder.en: "e.g. list my open bugs in the CEXP Yunxiao project, create a branch from the template, and write the commit message…"
 summary: 用 aiti_codehub_* 工具跨平台查工作项/Issues、取详情与评论、按模板建分支、创建合并请求
@@ -41,12 +41,14 @@ outputs:
   不知道项目 id 时，先用 `aiti_codehub_workitems` 之前的前置列表接口不可用——
   让用户从面板选项目，或请用户给出项目名；面板里能看到项目 id。
 - **GitHub / Gitee / GitLab**：作用域是**仓库**（`scopeKind: "repo"`，`scopeId` 是 `owner/repo` 或 GitLab 的 `group/project`）。
+- **Jira / Linear / Azure Boards / TAPD / YouTrack / 飞书项目**：作用域是**项目/团队/空间**（`scopeKind: "project"`）；这些平台不托管代码，仓库面不可用，但 `branch_create` 仍可在本地 git 仓库按工作项模板建分支。TAPD 的 id 带类型前缀（`story:123` / `bug:123` / `task:123`）。
 
 ## 筛选语义
 
 - 云效：`keyword`（标题/描述，或 `#123` / `ABC-123` 精确编号）、`types`（`Req/Bug/Task/Risk/SubTask`）、
   `statuses`（状态显示名）、`assignee`、`excludeTerminal`（默认排除已完成/已取消）。
 - Issues 平台：`keyword`、`states`（`open` / `closed` / `all`）、`labels`、`assignee`。
+- 纯工作项平台：`keyword`、`types`（TAPD story/bug/task；飞书项目工作项类型）、`statuses`/`state`、`assignee`、`excludeTerminal`；Jira 支持 JQL 文本。
 - 分页：`page` / `pageSize`（默认 50）；返回 `hasMore`。
 - 云效列表的 `status` 是显示名；`state` 是归一化的 `open/closed/other`，用它做条件判断。
 

@@ -11,6 +11,12 @@ import { atomgitProvider } from "./atomgit/index.ts";
 import { cnbProvider } from "./cnb/index.ts";
 import { giteaProvider } from "./gitea/index.ts";
 import { bitbucketProvider } from "./bitbucket/index.ts";
+import { jiraProvider } from "./jira/index.ts";
+import { linearProvider } from "./linear/index.ts";
+import { azureboardsProvider } from "./azureboards/index.ts";
+import { tapdProvider } from "./tapd/index.ts";
+import { youtrackProvider } from "./youtrack/index.ts";
+import { feishuProjectProvider } from "./feishu-project/index.ts";
 
 export const BUILTIN_PROVIDERS: ForgeProvider[] = [
   yunxiaoProvider,
@@ -22,4 +28,10 @@ export const BUILTIN_PROVIDERS: ForgeProvider[] = [
   cnbProvider,
   giteaProvider,
   bitbucketProvider,
+  jiraProvider,
+  linearProvider,
+  azureboardsProvider,
+  tapdProvider,
+  youtrackProvider,
+  feishuProjectProvider,
 ];
