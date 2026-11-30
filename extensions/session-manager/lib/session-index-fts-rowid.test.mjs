@@ -102,3 +102,43 @@ test("migrateFtsRowids: legacy rows rebuilt from messages, v2 stamped, resumable
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("backfillFtsThinking: 旧行回填后 reasoning 可被搜索，幂等且可续跑", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "sm-fts-thinking-"));
+  try {
+    const dbPath = join(dir, "index.sqlite");
+    const idx = openSessionIndex(dbPath);
+    // Simulate a pre-thinking row: thinking present in messages, FTS text body-only.
+    const p = {
+      meta: {
+        path: "virtual://f1", id: "f1", cwd: "/tmp/proj", name: "s-f1",
+        created: "2026-11-29T00:00:00.000Z", modified: "2026-11-29T00:01:00.000Z",
+        messageCount: 2, firstMessage: "ask", lastMessage: "answer",
+      },
+      messages: [
+        { entryId: "e0", role: "user", ts: null, text: "ask f1" },
+        { entryId: "e1", role: "assistant", ts: null, text: "answer f1", thinking: "旧的推理正文" },
+      ],
+      files: [],
+    };
+    // Sync writes body+thinking today; roll the FTS copy back to the legacy shape.
+    await idx.syncExt("zcode", [{ sid: "f1", path: "/tmp/fake/db.sqlite#session:f1", rev: 1 }], () => p);
+    idx.close();
+
+    const db = new DatabaseSync(dbPath);
+    db.prepare("INSERT OR REPLACE INTO fts (rowid, session_id, role, text) SELECT rowid, session_id, role, text FROM messages WHERE thinking IS NOT NULL").run();
+    assert.equal(db.prepare("SELECT COUNT(*) AS n FROM fts WHERE text LIKE '%旧的推理正文%'").get().n, 0, "precondition: FTS has no reasoning");
+    db.close();
+
+    const idx2 = openSessionIndex(dbPath);
+    const r = await idx2.backfillFtsThinking({ chunkRows: 100 });
+    assert.equal(r.done, true);
+    assert.ok(r.moved >= 1);
+    const hits = idx2.search("旧的推理正文", 10);
+    assert.equal(hits.length, 1, "backfill makes the reasoning searchable");
+    assert.deepEqual(await idx2.backfillFtsThinking(), { done: true, moved: 0 }, "idempotent once stamped");
+    idx2.close();
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
