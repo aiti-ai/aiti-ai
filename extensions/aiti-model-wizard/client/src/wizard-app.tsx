@@ -3437,7 +3437,7 @@ export function App({ open, onClose, initialTab, initialProvider, embedded, vari
       return (
         <div className="amw-detail" style={{ flex: 1, minWidth: 0, padding: 0, display: "flex", flexDirection: "column" }}>
           {back}
-          <div style={{ display: "flex", alignItems: "center", gap: 8, padding: "8px 14px", borderBottom: "1px solid var(--border,#eee)", flexShrink: 0 }}>
+          <div style={{ display: "flex", alignItems: "center", gap: 8, padding: "8px 14px", borderBottom: "1px solid var(--border,#eee)", flexShrink: 0, flexWrap: "wrap" }}>
             <span className="amw-mono" style={{ fontWeight: 650, fontSize: 12.5 }}>{selNode.id}</span>
             {probing ? <span style={{ fontSize: 11, color: "var(--warn, #f59e0b)" }}>{ti("mw.a.126")}</span>
               : checkAvail === false ? <span style={{ fontSize: 11, color: "var(--warn, #d97706)" }}>{ti("mw.tx.119")}</span>
@@ -3499,9 +3499,9 @@ export function App({ open, onClose, initialTab, initialProvider, embedded, vari
       <div className="amw-detail" style={{ flex: 1, minWidth: 0, padding: 0, display: "flex", flexDirection: "column" }}>
         {back}
         <div style={{ flex: 1, minHeight: 0, overflowY: "auto", padding: "14px 16px", display: "flex", flexDirection: "column", gap: 14 }}>
-          <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
+          <div className="amw-prov-head">
             <ProviderAvatar id={p.provider} name={p.provider} size={34} radius={10} />
-            <div style={{ flex: 1, minWidth: 0 }}>
+            <div className="amw-prov-info">
               <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
                 <span className="amw-detail-title">{p.provider}</span>
                 {p.combo ? <span className="amw-tag is-combo">{ti("mw.a.596")}</span> : null}
@@ -3578,18 +3578,20 @@ export function App({ open, onClose, initialTab, initialProvider, embedded, vari
                 })()}
               </div>
             </div>
-            <button className="amw-btn" style={{ padding: "3px 8px" }} disabled={checkAvail === false || !!probeBusy[p.provider]} title={checkAvail === false ? ti("mw.a.461") : ti("mw.a.490")} onClick={() => void runCheck(p.provider)}>
-              {probeBusy[p.provider] ? ti("mw.a.126") : (<><Ic size={12} paths={ICONS.stethoscope} /> {ti("mw.tx.120")}</>)}
-            </button>
-            {p.runtime ? null : <button className="amw-btn" style={{ padding: "3px 8px" }} title={ti("mw.a.491")} onClick={() => doRefreshProxies(p.provider)}><Ic size={12} paths={ICONS.refresh} /></button>}
-            {p.runtime || p.authType === "oauth" ? null : (
-              <button className="amw-btn" style={{ padding: "3px 8px", ...(p.enabled === false ? { color: "var(--warn, #b45309)", borderColor: "var(--warn, #f59e0b)", background: "color-mix(in srgb, var(--warn, #f59e0b) 12%, transparent)" } : {}) }}
-                title={p.enabled === false ? ti("mw.a.492") : ti("mw.a.493")}
-                onClick={() => doToggleProvider(p.provider, p.enabled === false)}>
-                {p.enabled === false ? ti("mw.a.494") : ti("mw.a.495")}
+            <div className="amw-prov-actions">
+              <button className="amw-btn" style={{ padding: "3px 8px" }} disabled={checkAvail === false || !!probeBusy[p.provider]} title={checkAvail === false ? ti("mw.a.461") : ti("mw.a.490")} onClick={() => void runCheck(p.provider)}>
+                {probeBusy[p.provider] ? ti("mw.a.126") : (<><Ic size={12} paths={ICONS.stethoscope} /> {ti("mw.tx.120")}</>)}
               </button>
-            )}
-            {p.runtime || p.authType === "oauth" ? null : <button className="amw-btn is-danger" style={{ padding: "3px 8px" }} title={ti("mw.a.496")} onClick={() => doDelete(p.provider)}><Ic size={12} paths={ICONS.trash} /></button>}
+              {p.runtime ? null : <button className="amw-btn" style={{ padding: "3px 8px" }} title={ti("mw.a.491")} onClick={() => doRefreshProxies(p.provider)}><Ic size={12} paths={ICONS.refresh} /></button>}
+              {p.runtime || p.authType === "oauth" ? null : (
+                <button className="amw-btn" style={{ padding: "3px 8px", ...(p.enabled === false ? { color: "var(--warn, #b45309)", borderColor: "var(--warn, #f59e0b)", background: "color-mix(in srgb, var(--warn, #f59e0b) 12%, transparent)" } : {}) }}
+                  title={p.enabled === false ? ti("mw.a.492") : ti("mw.a.493")}
+                  onClick={() => doToggleProvider(p.provider, p.enabled === false)}>
+                  {p.enabled === false ? ti("mw.a.494") : ti("mw.a.495")}
+                </button>
+              )}
+              {p.runtime || p.authType === "oauth" ? null : <button className="amw-btn is-danger" style={{ padding: "3px 8px" }} title={ti("mw.a.496")} onClick={() => doDelete(p.provider)}><Ic size={12} paths={ICONS.trash} /></button>}
+            </div>
           </div>
           {p.combo ? (
             <div className="amw-note" style={{ marginBottom: 0, display: "flex", alignItems: "center", gap: 8 }}>
@@ -3792,7 +3794,7 @@ export function App({ open, onClose, initialTab, initialProvider, embedded, vari
             onClick={runCheckup}>
             {(checkupSt && checkupSt.running) ? ti("mw.a.439") : ti("mw.a.23")}
           </button>
-          <span style={{ color: "var(--text-dim,#666)", fontSize: 11, flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{ti("mw.a.525") + st.providers.length + ti("mw.a.526") + st.file}</span>
+          <span className="amw-stat-line">{ti("mw.a.525") + st.providers.length + ti("mw.a.526") + st.file}</span>
           {undoInfo ? <button className="amw-btn" style={{ padding: "2px 10px", fontSize: 11, color: "var(--warn, #b45309)" }} title={ti("mw.a.527") + undoInfo + ti("mw.a.528")} onClick={undoSave}>{ti("mw.tx.141")}</button> : null}
           <button className="amw-btn" title={ti("mw.a.529")} onClick={() => doRefreshProxies()}><Ic size={12} paths={ICONS.refresh} /> {ti("mw.tx.142")}</button>
           <button className="amw-btn" onClick={loadStatus} disabled={busy}>{ti("mw.tx.33")}</button>
