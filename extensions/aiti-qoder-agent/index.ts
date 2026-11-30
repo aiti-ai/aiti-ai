@@ -959,8 +959,10 @@ export class QoderHandle {
   private lastContextUsage: { tokens: number; contextWindow: number } | undefined;
   /** 会话累计用量（有 usage 帧才累加；getUsageTotals 数据源） */
   private usageTotals = { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, turns: 0 };
-  /** session/cancel 后等待 prompt 收口的时长；超时转硬杀（测试可覆盖） */
-  static CANCEL_SETTLE_TIMEOUT_MS = 5_000;
+  /** How long `session/cancel` may take to settle a prompt before the CLI is hard-stopped
+   *  (tests may override). A long tool call can take well over 5s to acknowledge a cancel;
+   *  killing the CLI there ends the whole session, so the window is 30s. */
+  static CANCEL_SETTLE_TIMEOUT_MS = 30_000;
   /** 硬杀宽限（SIGTERM → 该时长后 SIGKILL）；测试可覆盖 */
   static HARD_KILL_GRACE_MS = 1_000;
   /** Live tool-call ledger: toolCallId → name/args + the ACP diff content needed for the result patch. */
