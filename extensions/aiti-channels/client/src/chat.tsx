@@ -166,12 +166,12 @@ export function TabChat({ instance, projects }: { instance: string; projects?: s
         )}
         <button style={{ ...btnStyle, marginLeft: "auto" }} onClick={() => { void loadSessions(project); }}>{t("Refresh")}</button>
       </div>
-      {projList.length === 0 && <div style={{ ...cardStyle, fontSize: 12, color: "#6b7280" }}>{t("No projects yet (create one in Bots/Config first)")}</div>}
+      {projList.length === 0 && <div style={{ ...cardStyle, fontSize: 12, color: "var(--text-muted, #6b7280)" }}>{t("No projects yet (create one in Bots/Config first)")}</div>}
       {project && (
         <div style={{ display: "grid", gridTemplateColumns: "minmax(180px, 240px) 1fr", gap: 10, flex: 1, minHeight: 0 }}>
           {/* sessions */}
           <div style={{ ...cardStyle, overflowY: "auto", maxHeight: "60vh", display: "flex", flexDirection: "column", gap: 6 }}>
-            {sessions.length === 0 && <div style={{ fontSize: 11, color: "#6b7280" }}>{t("No sessions — sending a message creates one (bridge:web-admin mode)")}</div>}
+            {sessions.length === 0 && <div style={{ fontSize: 11, color: "var(--text-muted, #6b7280)" }}>{t("No sessions — sending a message creates one (bridge:web-admin mode)")}</div>}
             {sessions.map((s) => (
               <div key={s.id || s.session_key} onClick={() => { setSelKey(s.session_key || s.id); setSelId(s.id || s.session_key); }}
                 style={{ padding: "7px 9px", borderRadius: 9, cursor: "pointer", fontSize: 12,
@@ -181,7 +181,7 @@ export function TabChat({ instance, projects }: { instance: string; projects?: s
                   {s.name || s.chat_name || s.session_key.slice(0, 24)}
                   {s.active && <span style={chip("rgba(34,197,94,0.15)", "#16a34a")}>{t("active")}</span>}
                 </div>
-                <div style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 10, color: "#6b7280", marginTop: 2 }}>
+                <div style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 10, color: "var(--text-muted, #6b7280)", marginTop: 2 }}>
                   <span style={{ flex: 1 }}>{`${s.platform || "im"} · ${s.history_count ?? 0} msgs`}</span>
                   {selId === s.id && (
                     <button type="button" title={t("删除会话")} style={{ border: "none", background: "none", cursor: "pointer", color: "#dc2626", fontSize: 11, padding: "0 4px" }}
@@ -201,7 +201,7 @@ export function TabChat({ instance, projects }: { instance: string; projects?: s
             {/* web-admin session shortcut */}
             {!sessions.some((s) => s.session_key === `bridge:web-admin:${project}`) && (
               <div onClick={() => { setSelKey(`bridge:web-admin:${project}`); setSelId(""); }}
-                style={{ padding: "7px 9px", borderRadius: 9, cursor: "pointer", fontSize: 12, border: "1px dashed var(--border, rgba(127,127,127,0.3))", color: "#6b7280" }}>
+                style={{ padding: "7px 9px", borderRadius: 9, cursor: "pointer", fontSize: 12, border: "1px dashed var(--border, rgba(127,127,127,0.3))", color: "var(--text-muted, #6b7280)" }}>
                 {"+ " + t("Web-admin session (bridge:web-admin)")}
               </div>
             )}
@@ -209,18 +209,18 @@ export function TabChat({ instance, projects }: { instance: string; projects?: s
           {/* chat window */}
           <div style={{ ...cardStyle, display: "flex", flexDirection: "column", minHeight: 0 }}>
             <div ref={scroller} style={{ flex: 1, overflowY: "auto", display: "flex", flexDirection: "column", gap: 8, minHeight: 220, maxHeight: "52vh", padding: "4px 2px" }}>
-              {!selKey && <div style={{ fontSize: 11.5, color: "#6b7280" }}>{t("Pick a session on the left, or just type below (defaults to the web-admin session)")}</div>}
-              {loading && <div style={{ fontSize: 11, color: "#6366f1" }}>{t("Loading history…")}</div>}
+              {!selKey && <div style={{ fontSize: 11.5, color: "var(--text-muted, #6b7280)" }}>{t("Pick a session on the left, or just type below (defaults to the web-admin session)")}</div>}
+              {loading && <div style={{ fontSize: 11, color: "var(--accent, #6366f1)" }}>{t("Loading history…")}</div>}
               {history.map((m, i) => <ChatBubble key={i} role={m.role} text={m.content} />)}
               {live && <ChatBubble role="assistant" text={live.text} />}
-              {typing && <div style={{ fontSize: 11, color: "#6366f1" }}>{t("typing…")}</div>}
+              {typing && <div style={{ fontSize: 11, color: "var(--accent, #6366f1)" }}>{t("typing…")}</div>}
             </div>
             <div style={{ display: "flex", gap: 8, borderTop: "1px solid var(--border, rgba(127,127,127,0.15))", paddingTop: 8 }}>
               <input value={input} placeholder={`${t("Send to")} ${selKey || `bridge:web-admin:${project}`}`}
                 onChange={(e) => setInput(e.target.value)}
                 onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); void send(); } }}
                 style={inp} />
-              <button style={{ ...btnStyle, background: "rgba(99,102,241,0.16)", color: "#4f46e5", border: "1px solid rgba(99,102,241,0.4)" }}
+              <button style={{ ...btnStyle, background: "rgba(99,102,241,0.16)", color: "var(--accent, #4f46e5)", border: "1px solid rgba(99,102,241,0.4)" }}
                 disabled={!input.trim() || !project} onClick={() => void send()}>{t("Send")}</button>
             </div>
             {err && <div style={{ fontSize: 11.5, color: "#ea580c", marginTop: 4 }}>{t("Failed: ") + err}</div>}

@@ -123,10 +123,10 @@ export function chip(bg: string, fg: string) {
   return { fontSize: 10, padding: "2px 8px", borderRadius: 10, background: bg, color: fg, whiteSpace: "nowrap", flexShrink: 0 };
 }
 export const cardStyle = {
-  background: "var(--bg-elevated, #ffffff)", border: C.border, borderRadius: 12,
+  background: "var(--bg-panel, #ffffff)", border: C.border, borderRadius: 12,
   padding: "12px 14px", boxShadow: "0 1px 3px rgba(0,0,0,0.05)",
 };
-export const inp = { padding: "7px 10px", border: "1px solid var(--border, rgba(127,127,127,0.2))", borderRadius: 8, fontSize: 13, background: "var(--bg-elevated, #fff)", color: "var(--text, #111)", outline: "none", flex: 1, minWidth: 120 };
+export const inp = { padding: "7px 10px", border: "1px solid var(--border, rgba(127,127,127,0.2))", borderRadius: 8, fontSize: 13, background: "var(--bg-panel, #fff)", color: "var(--text, #111)", outline: "none", flex: 1, minWidth: 120 };
 export const sectionTitle = { fontSize: 13, fontWeight: 700, marginBottom: 8, display: "flex", alignItems: "center", gap: 6 };
 
 // ---------- 数据 ----------
@@ -285,9 +285,9 @@ function Onboarding({ running, installed, botCount, bound, connected }: { runnin
   return (
     <div style={{ fontSize: 12, lineHeight: 1.8, background: "rgba(99,102,241,0.07)", border: "1px solid rgba(99,102,241,0.25)", borderRadius: 10, padding: "10px 12px", display: "flex", flexDirection: "column", gap: 4 }}>
       <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-        <span style={{ fontSize: 11, fontWeight: 700, color: "#4f46e5" }}>{`${t("下一步")}（${step + 1}/5）`}</span>
+        <span style={{ fontSize: 11, fontWeight: 700, color: "var(--accent, #4f46e5)" }}>{`${t("下一步")}（${step + 1}/5）`}</span>
         <span style={{ fontWeight: 700 }}>{cur.label}</span>
-        <button style={{ ...btnStyle, marginLeft: "auto", background: "rgba(99,102,241,0.14)", color: "#4f46e5", border: "1px solid rgba(99,102,241,0.35)" }} onClick={cur.go}>{cur.cta}</button>
+        <button style={{ ...btnStyle, marginLeft: "auto", background: "rgba(99,102,241,0.14)", color: "var(--accent, #4f46e5)", border: "1px solid rgba(99,102,241,0.35)" }} onClick={cur.go}>{cur.cta}</button>
       </div>
       <div style={{ fontSize: 11, color: C.muted }}>{cur.hint}</div>
     </div>
@@ -528,7 +528,7 @@ function TabInstall() {
           </div>
           {isLatest
             ? <button type="button" style={{ ...btnStyle, background: "color-mix(in srgb, var(--ok, #22c55e) 12%, transparent)", color: "#16a34a", border: "1px solid color-mix(in srgb, var(--ok, #22c55e) 30%, transparent)" }} disabled>{t("已是最新")}</button>
-            : <button type="submit" style={{ ...btnStyle, background: C.accent, color: "#fff", border: "none" }} disabled={state.busy || !latest}>{state.busy ? t("下载中…") : t("安装 / 更新")}</button>}
+            : <button type="submit" style={{ ...btnStyle, background: C.accent, color: "var(--accent-contrast, #fff)", border: "none" }} disabled={state.busy || !latest}>{state.busy ? t("下载中…") : t("安装 / 更新")}</button>}
         </div>
         <div style={{ fontSize: 10, color: C.muted }}>{t("版本自动取最新发布版（无需手动输入）；下载较大（约 50MB 二进制），耗时取决于网络；进度看服务端日志。")}</div>
       </form>
@@ -717,7 +717,7 @@ function TabConfig() {
           ) : (
             <div style={{ display: "flex", gap: 6, flexWrap: "wrap", alignItems: "center" }}>
               <input autoFocus placeholder={t("配置名（如 my-im、atest）")} value={state.addCfg.name} onChange={(e) => setState({ addCfg: { ...state.addCfg, name: e.target.value } })} onKeyDown={(e: any) => e.key === "Enter" && addCfgRun()} style={{ ...inp, flex: 1, minWidth: 160 }} />
-              <button style={{ ...btnStyle, background: C.accent, color: "#fff", border: "none" }} disabled={state.busy} onClick={addCfgRun}>{t("自动创建（id/dataDir/端口全自动）")}</button>
+              <button style={{ ...btnStyle, background: C.accent, color: "var(--accent-contrast, #fff)", border: "none" }} disabled={state.busy} onClick={addCfgRun}>{t("自动创建（id/dataDir/端口全自动）")}</button>
               <button style={btnStyle} onClick={() => addCfgOpen(false)}>{t("取消")}</button>
               <span style={{ fontSize: 10, color: C.muted, flexBasis: "100%" }}>{t("创建后默认带一个 piweb（pi-web 会话）项目 + 钉钉 IM 壳，填路径和凭证即可用")}</span>
             </div>
@@ -882,7 +882,7 @@ function TabProjects() {
       <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
         <div style={sectionTitle}><Ic size={12} paths={ICON.folder} />{t(" 项目（") + projects.length + "）"}</div>
         <span style={{ fontSize: 11, color: C.muted, marginLeft: "auto" }}>{t("使用流程：新建项目 → 接平台（机器人 tab 扫码/Token）→ 聊天/会话交互")}</span>
-        <button style={{ ...btnStyle, background: "rgba(99,102,241,0.14)", color: "#4f46e5", border: "1px solid rgba(99,102,241,0.35)" }} onClick={() => setCreating(!creating)}>{creating ? t("收起") : "＋ " + t("新建项目")}</button>
+        <button style={{ ...btnStyle, background: "rgba(99,102,241,0.14)", color: "var(--accent, #4f46e5)", border: "1px solid rgba(99,102,241,0.35)" }} onClick={() => setCreating(!creating)}>{creating ? t("收起") : "＋ " + t("新建项目")}</button>
       </div>
       {creating && (
         <div style={{ ...cardStyle, display: "flex", flexDirection: "column", gap: 8 }}>
@@ -905,7 +905,7 @@ function TabProjects() {
             </div>
           ))}
           <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-            <button style={{ ...btnStyle, background: "rgba(99,102,241,0.16)", color: "#4f46e5", border: "1px solid rgba(99,102,241,0.4)" }} disabled={busy} onClick={() => void create()}>{t("创建项目（add-platform + reload 热应用）")}</button>
+            <button style={{ ...btnStyle, background: "rgba(99,102,241,0.16)", color: "var(--accent, #4f46e5)", border: "1px solid rgba(99,102,241,0.4)" }} disabled={busy} onClick={() => void create()}>{t("创建项目（add-platform + reload 热应用）")}</button>
             <button style={btnStyle} onClick={() => setCreating(false)}>{t("取消")}</button>
             {(form.type === "feishu" || form.type === "lark" || form.type === "weixin") && <span style={{ fontSize: 11, color: "#d97706", alignSelf: "center" }}>{t("扫码接入更顺：到 机器人 tab 新建机器人")}</span>}
           </div>
@@ -1038,7 +1038,7 @@ function TabSessions() {
           <input placeholder={t("session_key（点下方会话填充）")} value={f.session_key} onChange={(e) => setState({ sendForm: { ...f, session_key: e.target.value } })} style={{ ...inp, flex: 1.5 }} />
         </div>
         <textarea placeholder={t("消息内容…")} rows={2} value={f.message} onChange={(e) => setState({ sendForm: { ...f, message: e.target.value } })} style={{ ...inp, resize: "vertical" }} />
-        <button type="submit" style={{ ...btnStyle, background: C.accent, color: "#fff", border: "none" }} disabled={state.busy || !f.project || !f.message}>{t("发送")}</button>
+        <button type="submit" style={{ ...btnStyle, background: C.accent, color: "var(--accent-contrast, #fff)", border: "none" }} disabled={state.busy || !f.project || !f.message}>{t("发送")}</button>
       </form>
       {/* 会话列表 */}
       <div style={sectionTitle}>{`${t("活跃会话（")}${sessions.length}）`}</div>
@@ -1198,7 +1198,7 @@ function TabSystemView() {
       <span style={{ fontSize: 11, color: C.muted }}>
         {st.runner ? t("面板托管（systemd transient unit，cgroup 树杀）") : st.running ? t("外部进程（手工 systemd unit / nohup），面板不管理其生命周期") : t("未运行")}
       </span>
-      {adoptable && <button style={{ ...btnStyle, marginLeft: "auto", background: "rgba(99,102,241,0.14)", color: "#4f46e5", border: "1px solid rgba(99,102,241,0.35)" }} disabled={adopting} onClick={() => void adopt()}>{adopting ? t("接管中…") : t("接管到面板托管")}</button>}
+      {adoptable && <button style={{ ...btnStyle, marginLeft: "auto", background: "rgba(99,102,241,0.14)", color: "var(--accent, #4f46e5)", border: "1px solid rgba(99,102,241,0.35)" }} disabled={adopting} onClick={() => void adopt()}>{adopting ? t("接管中…") : t("接管到面板托管")}</button>}
       {adoptMsg && <span style={{ fontSize: 11, color: adoptMsg.indexOf(t("失败")) >= 0 ? "#ea580c" : "#16a34a" }}>{adoptMsg}</span>}
     </div>
   ) : null;
@@ -1208,14 +1208,14 @@ function TabSystemView() {
       <div style={{ display: "flex", gap: 4, flexWrap: "wrap" }}>
         {SEGS.map(([k, label]) => (
           <button key={k} onClick={() => setSeg(k)}
-            style={{ ...btnStyle, ...(seg === k ? { background: "rgba(99,102,241,0.14)", color: "#4f46e5", borderColor: "rgba(99,102,241,0.35)" } : {}) }}>{label}</button>
+            style={{ ...btnStyle, ...(seg === k ? { background: "rgba(99,102,241,0.14)", color: "var(--accent, #4f46e5)", borderColor: "rgba(99,102,241,0.35)" } : {}) }}>{label}</button>
         ))}
       </div>
       {seg === "install" && <>{adoptCard}<TabInstall /></>}
       {seg === "settings" && <>{adoptCard}<TabSystem instance={state.curInstance} /></>}
       {seg === "config" && (
         <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
-          <div style={{ fontSize: 12, lineHeight: 1.7, background: "rgba(245,158,11,0.1)", border: "1px solid rgba(245,158,11,0.35)", borderRadius: 10, padding: "10px 12px", color: "#92400e" }}>
+          <div style={{ fontSize: 12, lineHeight: 1.7, background: "rgba(245,158,11,0.1)", border: "1px solid rgba(245,158,11,0.35)", borderRadius: 10, padding: "10px 12px", color: "var(--warn, #92400e)" }}>
             {t("批量生成工具：整份重写 config.toml，会覆盖手工/向导做的修改。日常加机器人用机器人 tab 的向导；这里只用于多实例批量装机。")}
           </div>
           <TabConfig />
@@ -1274,7 +1274,7 @@ function TopBar() {
     </>
   );
   return (
-    <div ref={hostRef} style={{ display: "flex", alignItems: "center", gap: 8, padding: "8px 12px", borderBottom: C.border, background: "rgba(255,255,255,0.92)", backdropFilter: "blur(8px)", flexShrink: 0, flexWrap: "wrap" }}>
+    <div ref={hostRef} style={{ display: "flex", alignItems: "center", gap: 8, padding: "8px 12px", borderBottom: C.border, background: "var(--bg-panel, rgba(255,255,255,0.92))", backdropFilter: "blur(8px)", flexShrink: 0, flexWrap: "wrap" }}>
       <span title={running ? t("运行中") : t("未运行")} style={{ width: 10, height: 10, borderRadius: "50%", background: statusColor, flexShrink: 0 }} />
       <span style={{ fontSize: 12, fontWeight: 700, display: "inline-flex", alignItems: "center", gap: 5 }}><Ic size={13} paths={ICON.msg} />{t("IM 渠道 & cc-connect")}</span>
       <span style={{ fontSize: 11, color: C.muted }}>{s.version || ""}</span>
@@ -1319,7 +1319,7 @@ function ChannelsPanel({ face = "float" }: { face?: string }) {
         </div>
       </div>
       {!leftNav && (
-        <nav style={{ display: "flex", gap: 2, padding: "6px 8px calc(6px + env(safe-area-inset-bottom, 0px))", borderTop: C.border, background: "rgba(255,255,255,0.95)", overflowX: "auto", flexShrink: 0 }}>
+        <nav style={{ display: "flex", gap: 2, padding: "6px 8px calc(6px + env(safe-area-inset-bottom, 0px))", borderTop: C.border, background: "var(--bg-panel, rgba(255,255,255,0.95))", overflowX: "auto", flexShrink: 0 }}>
           <NavButtons vertical={false} />
         </nav>
       )}

@@ -233,14 +233,14 @@ function WizSelect({ value, options, onChange, width = 240, disabled = false }: 
       <button type="button" disabled={disabled} onClick={() => setOpen((o) => !o)}
         style={{ ...inp, width, cursor: "pointer", display: "flex", alignItems: "center", justifyContent: "space-between", gap: 6, textAlign: "left" }}>
         <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", minWidth: 0 }}>{cur?.label || "\u2014"}</span>
-        <span style={{ color: "#6b7280", fontSize: 10, flexShrink: 0 }}>▾</span>
+        <span style={{ color: "var(--text-muted, #6b7280)", fontSize: 10, flexShrink: 0 }}>▾</span>
       </button>
       {open && (
         <div ref={listRef}
-          style={{ position: "absolute", top: "calc(100% + 4px)", ...(flip ? { right: 0 } : { left: 0 }), zIndex: 30, width, maxHeight: 260, overflowY: "auto", background: "var(--panel-bg,#ffffff)", border: "1px solid var(--border,#d4d4d8)", borderRadius: 8, boxShadow: "0 8px 24px rgba(0,0,0,0.18)", padding: 4 }}>
+          style={{ position: "absolute", top: "calc(100% + 4px)", ...(flip ? { right: 0 } : { left: 0 }), zIndex: 30, width, maxHeight: 260, overflowY: "auto", background: "var(--bg-panel, #ffffff)", border: "1px solid var(--border,#d4d4d8)", borderRadius: 8, boxShadow: "0 8px 24px rgba(0,0,0,0.18)", padding: 4 }}>
           {options.map((o) => (
             <button key={o.value} type="button" onClick={() => { onChange(o.value); setOpen(false); }}
-              style={{ display: "block", width: "100%", textAlign: "left", padding: "6px 8px", fontSize: 12, borderRadius: 6, border: "none", cursor: "pointer", background: o.value === value ? "rgba(99,102,241,0.14)" : "transparent", color: o.value === value ? "#4f46e5" : "inherit" }}>
+              style={{ display: "block", width: "100%", textAlign: "left", padding: "6px 8px", fontSize: 12, borderRadius: 6, border: "none", cursor: "pointer", background: o.value === value ? "rgba(99,102,241,0.14)" : "transparent", color: o.value === value ? "var(--accent, #4f46e5)" : "inherit" }}>
               {o.label}
             </button>
           ))}
@@ -471,8 +471,8 @@ function BotWizard({ instance, prefill, onDone, onClose }: { instance: string; p
     return (
       <button type="button" disabled={!clickable} onClick={() => { if (clickable) setStep(n); }}
         title={clickable ? undefined : t("创建后可回跳")}
-        style={{ display: "inline-flex", alignItems: "center", gap: 4, fontSize: 11, fontWeight: step === n ? 700 : 500, color: step === n ? "#4f46e5" : clickable ? "#374151" : "#9ca3af", background: "none", border: "none", cursor: clickable ? "pointer" : "default", padding: "2px 4px", borderRadius: 6 }}>
-        <span style={{ width: 16, height: 16, borderRadius: 8, background: step === n ? "#6366f1" : clickable ? "rgba(99,102,241,0.18)" : "rgba(127,127,127,0.15)", color: step === n ? "#fff" : clickable ? "#4f46e5" : "#9ca3af", fontSize: 10, display: "inline-flex", alignItems: "center", justifyContent: "center" }}>{n}</span>
+        style={{ display: "inline-flex", alignItems: "center", gap: 4, fontSize: 11, fontWeight: step === n ? 700 : 500, color: step === n ? "var(--accent, #4f46e5)" : clickable ? "var(--text, #374151)" : "var(--text-muted, #9ca3af)", background: "none", border: "none", cursor: clickable ? "pointer" : "default", padding: "2px 4px", borderRadius: 6 }}>
+        <span style={{ width: 16, height: 16, borderRadius: 8, background: step === n ? "var(--accent, #6366f1)" : clickable ? "rgba(99,102,241,0.18)" : "rgba(127,127,127,0.15)", color: step === n ? "#fff" : clickable ? "var(--accent, #4f46e5)" : "var(--text-muted, #9ca3af)", fontSize: 10, display: "inline-flex", alignItems: "center", justifyContent: "center" }}>{n}</span>
         {label}
       </button>
     );
@@ -517,13 +517,13 @@ function BotWizard({ instance, prefill, onDone, onClose }: { instance: string; p
               options={(agentList || [PREFERRED_AGENT, "claudecode", "codex", "cursor", "gemini", "opencode", "qoder"]).map((a) => ({ value: a, label: a }))} />
           </div>
           <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
-            <button style={{ ...btnStyle, background: "rgba(99,102,241,0.14)", color: "#4f46e5", border: "1px solid rgba(99,102,241,0.35)" }}
+            <button style={{ ...btnStyle, background: "rgba(99,102,241,0.14)", color: "var(--accent, #4f46e5)", border: "1px solid rgba(99,102,241,0.35)" }}
               onClick={() => void pickWorkDir()}>{t("选择工作目录…")}</button>
-            <span style={{ fontSize: 11, color: "#6b7280" }}>{t("或直接输入路径")}</span>
+            <span style={{ fontSize: 11, color: "var(--text-muted, #6b7280)" }}>{t("或直接输入路径")}</span>
           </div>
           <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
             {base.agentType === "piweb" && (
-              <span style={{ display: "inline-flex", alignItems: "center", gap: 6, fontSize: 11, color: "#6b7280" }}>
+              <span style={{ display: "inline-flex", alignItems: "center", gap: 6, fontSize: 11, color: "var(--text-muted, #6b7280)" }}>
                 {t("Backend")}
                 <WizSelect value={backendSel} onChange={(v) => { setBackendSel(v); setModelSel(""); }}
                   options={[{ value: "", label: t("Pi 本地进程（默认）") }, ...backends.map((b) => ({ value: b.type, label: b.label }))]} />
@@ -531,13 +531,13 @@ function BotWizard({ instance, prefill, onDone, onClose }: { instance: string; p
             )}
             {base.agentType === "piweb" || base.agentType === "pi" ? (
               <>
-                <span style={{ display: "inline-flex", alignItems: "center", gap: 6, fontSize: 11, color: "#6b7280" }}>
+                <span style={{ display: "inline-flex", alignItems: "center", gap: 6, fontSize: 11, color: "var(--text-muted, #6b7280)" }}>
                   {t("Model")}
                   <WizSelect value={modelSel} onChange={(v) => { setModelSel(v); if (!v) setThinkingSel(""); }}
                     options={[{ value: "", label: base.agentType === "piweb" ? t("跟随 pi-web 默认") : t("跟随 pi CLI 默认") }, ...modelList.map((m) => ({ value: base.agentType === "pi" ? m.id : `${m.provider}:${m.id}`, label: `${m.providerName || m.provider} — ${m.name}` }))]} />
                 </span>
                 {modelSel && thinkingLevelsForSel.length > 0 && (
-                  <span style={{ display: "inline-flex", alignItems: "center", gap: 6, fontSize: 11, color: "#6b7280" }}>
+                  <span style={{ display: "inline-flex", alignItems: "center", gap: 6, fontSize: 11, color: "var(--text-muted, #6b7280)" }}>
                     {t("Thinking")}
                     <WizSelect width={140} value={thinkingSel} onChange={(v) => setThinkingSel(v)}
                       options={[{ value: "", label: t("默认") }, ...thinkingLevelsForSel.map((lv) => ({ value: lv, label: lv }))]} />
@@ -545,15 +545,15 @@ function BotWizard({ instance, prefill, onDone, onClose }: { instance: string; p
                 )}
               </>
             ) : (
-              <span style={{ display: "inline-flex", alignItems: "center", gap: 6, fontSize: 11, color: "#6b7280" }}>
+              <span style={{ display: "inline-flex", alignItems: "center", gap: 6, fontSize: 11, color: "var(--text-muted, #6b7280)" }}>
                 {t("Model")}
                 <input value={cliModel} onChange={(e) => setCliModel(e.target.value)} placeholder={CLI_MODEL_HINT[base.agentType] || t("模型名以 CLI 自身的命名为准")} style={{ ...inp, flex: "0 0 240px" }} />
               </span>
             )}
           </div>
-          <div style={{ fontSize: 11, color: "#6b7280" }}>{t("机器人名 = cc-connect 项目名（1:1）。work_dir 留空 = 当前工作区。")}</div>
+          <div style={{ fontSize: 11, color: "var(--text-muted, #6b7280)" }}>{t("机器人名 = cc-connect 项目名（1:1）。work_dir 留空 = 当前工作区。")}</div>
           <div style={{ display: "flex", gap: 8 }}>
-            <button style={{ ...btnStyle, background: "rgba(99,102,241,0.14)", color: "#4f46e5", border: "1px solid rgba(99,102,241,0.35)" }}
+            <button style={{ ...btnStyle, background: "rgba(99,102,241,0.14)", color: "var(--accent, #4f46e5)", border: "1px solid rgba(99,102,241,0.35)" }}
               disabled={!base.project.trim() || busy}
               onClick={() => {
                 if (prefill.skipPlatform) { void createTokenBot(); return; }
@@ -571,20 +571,20 @@ function BotWizard({ instance, prefill, onDone, onClose }: { instance: string; p
 
       {step === 2 && (
         <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-          <div style={{ fontSize: 11, color: "#6b7280" }}>{t("扫码直建（确认页显示 OpenClaw 字样属预期）")}：</div>
+          <div style={{ fontSize: 11, color: "var(--text-muted, #6b7280)" }}>{t("扫码直建（确认页显示 OpenClaw 字样属预期）")}：</div>
           <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
             {SCAN_PLATFORMS.map((p) => (
               <button key={p} onClick={() => { resetWiz(); resetToml(); setPlatform(p); setStep(3); }}
-                style={{ ...btnStyle, ...(platform === p ? { background: "rgba(99,102,241,0.14)", color: "#4f46e5", borderColor: "rgba(99,102,241,0.35)" } : {}) }}>
+                style={{ ...btnStyle, ...(platform === p ? { background: "rgba(99,102,241,0.14)", color: "var(--accent, #4f46e5)", borderColor: "rgba(99,102,241,0.35)" } : {}) }}>
                 {pfName(p)}
               </button>
             ))}
           </div>
-          <div style={{ fontSize: 11, color: "#6b7280", marginTop: 4 }}>{t("Token 表单平台")}：</div>
+          <div style={{ fontSize: 11, color: "var(--text-muted, #6b7280)", marginTop: 4 }}>{t("Token 表单平台")}：</div>
           <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
             {PLATFORM_SCHEMAS.filter((p) => !SCAN_PLATFORMS.includes(p.type)).map((p) => (
               <button key={p.type} onClick={() => { resetWiz(); resetToml(); setPlatform(p.type); setFields({}); setStep(3); }}
-                style={{ ...btnStyle, fontSize: 11, ...(platform === p.type ? { background: "rgba(99,102,241,0.14)", color: "#4f46e5", borderColor: "rgba(99,102,241,0.35)" } : {}) }}>
+                style={{ ...btnStyle, fontSize: 11, ...(platform === p.type ? { background: "rgba(99,102,241,0.14)", color: "var(--accent, #4f46e5)", borderColor: "rgba(99,102,241,0.35)" } : {}) }}>
                 {pfName(p.type)}
               </button>
             ))}
@@ -600,7 +600,7 @@ function BotWizard({ instance, prefill, onDone, onClose }: { instance: string; p
         <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
           <div style={{ fontSize: 12, fontWeight: 700 }}>{pfName(platform)}</div>
           {platform === "weixin" && (
-            <div style={{ fontSize: 11, color: "#92400e", background: "rgba(245,158,11,0.1)", border: "1px solid rgba(245,158,11,0.3)", borderRadius: 8, padding: "7px 10px", lineHeight: 1.6 }}>
+            <div style={{ fontSize: 11, color: "var(--warn, #92400e)", background: "rgba(245,158,11,0.1)", border: "1px solid rgba(245,158,11,0.3)", borderRadius: 8, padding: "7px 10px", lineHeight: 1.6 }}>
               {t(OPENCLAW_NOTE)}
             {toml !== null && (
               <TomlPreview toml={toml} dirty={tomlDirty} busy={tomlBusy || busy} inp={inp} t={t}
@@ -608,14 +608,14 @@ function BotWizard({ instance, prefill, onDone, onClose }: { instance: string; p
             </div>
           )}
           {sch && (
-            <div style={{ fontSize: 11, color: "#6b7280", lineHeight: 1.7 }}>
+            <div style={{ fontSize: 11, color: "var(--text-muted, #6b7280)", lineHeight: 1.7 }}>
               {sch.guide.steps.map((g, i) => <div key={i}>{`${i + 1}. ${g}`}</div>)}
-              {sch.guide.link && <div><a href={sch.guide.link.url} target="_blank" rel="noreferrer" style={{ color: "#6366f1" }}>{sch.guide.link.label} ↗</a></div>}
+              {sch.guide.link && <div><a href={sch.guide.link.url} target="_blank" rel="noreferrer" style={{ color: "var(--accent, #6366f1)" }}>{sch.guide.link.label} ↗</a></div>}
             </div>
           )}
           {scanning ? (
             <div style={{ display: "flex", gap: 8 }}>
-              <button style={{ ...btnStyle, background: "rgba(99,102,241,0.14)", color: "#4f46e5", border: "1px solid rgba(99,102,241,0.35)" }}
+              <button style={{ ...btnStyle, background: "rgba(99,102,241,0.14)", color: "var(--accent, #4f46e5)", border: "1px solid rgba(99,102,241,0.35)" }}
                 disabled={busy || wiz?.phase === "scanning"} onClick={() => void setup(platform, base.project.trim(), base.workDir.trim())}>
                 {wiz?.phase === "scanning" ? t("Waiting for scan confirmation…") : <span style={{ display: "inline-flex", alignItems: "center", gap: 4 }}><Ic size={13} paths={ICON.mobile} />{t("Scan & create")}</span>}
               </button>
@@ -625,13 +625,13 @@ function BotWizard({ instance, prefill, onDone, onClose }: { instance: string; p
             <>
               {sch && sch.fields.map((f) => (
                 <div key={f.key} style={{ display: "flex", flexDirection: "column", gap: 3 }}>
-                  <span style={{ fontSize: 10, color: "#6b7280" }}>{`${f.label}${f.required ? " *" : ""}`}</span>
+                  <span style={{ fontSize: 10, color: "var(--text-muted, #6b7280)" }}>{`${f.label}${f.required ? " *" : ""}`}</span>
                   <input type={f.secret ? "password" : "text"} placeholder={f.ph || ""} value={fields[f.key] || ""}
                     onChange={(e) => setFields({ ...fields, [f.key]: e.target.value })} style={inp} />
                 </div>
               ))}
               <div style={{ display: "flex", gap: 8 }}>
-                <button style={{ ...btnStyle, background: "rgba(99,102,241,0.14)", color: "#4f46e5", border: "1px solid rgba(99,102,241,0.35)" }}
+                <button style={{ ...btnStyle, background: "rgba(99,102,241,0.14)", color: "var(--accent, #4f46e5)", border: "1px solid rgba(99,102,241,0.35)" }}
                   disabled={busy} onClick={() => void createTokenBot()}>{t("Create (applies after restart)")}</button>
                 <button style={btnStyle} disabled={busy || tomlBusy} onClick={() => void previewToml()}>{tomlBusy ? t("Loading…") : t("预览 TOML")}</button>
                 <button style={btnStyle} onClick={() => { resetToml(); resetWiz(); setStep(2); }}>{t("上一步")}</button>
@@ -645,13 +645,13 @@ function BotWizard({ instance, prefill, onDone, onClose }: { instance: string; p
           {wiz && wiz.phase !== "idle" && (
             <div style={{ background: "var(--bg-hover, rgba(127,127,127,0.08))", borderRadius: 10, padding: 12, display: "flex", gap: 14, alignItems: "flex-start", flexWrap: "wrap" }}>
               {wiz.qrImg && <img src={wiz.qrImg} alt="QR" width={150} height={150} style={{ borderRadius: 8, background: "#fff" }} />}
-              <div style={{ fontSize: 12, color: "#6b7280", lineHeight: 1.8, flex: 1, minWidth: 200 }}>
+              <div style={{ fontSize: 12, color: "var(--text-muted, #6b7280)", lineHeight: 1.8, flex: 1, minWidth: 200 }}>
                 {wiz.phase === "loading" && <span>{t("Fetching QR code…")}</span>}
                 {wiz.phase === "scanning" && <>
                   <div>{`${t("Scan with")} ${pfName(wiz.platform)} ${t("and confirm")}`}</div>
-                  {wiz.fallbackUrl && <div><a href={wiz.fallbackUrl} target="_blank" rel="noreferrer" style={{ color: "#6366f1" }}>{t("Cannot scan? Open the link on your phone")}</a></div>}
+                  {wiz.fallbackUrl && <div><a href={wiz.fallbackUrl} target="_blank" rel="noreferrer" style={{ color: "var(--accent, #6366f1)" }}>{t("Cannot scan? Open the link on your phone")}</a></div>}
                 </>}
-                {wiz.phase === "saving" && <div style={{ color: "#6366f1" }}>{t("Authorized — saving credentials and creating the project…")}</div>}
+                {wiz.phase === "saving" && <div style={{ color: "var(--accent, #6366f1)" }}>{t("Authorized — saving credentials and creating the project…")}</div>}
                 {wiz.phase === "error" && <div style={{ color: "#ea580c" }}>{t("Failed: ") + (wiz.err || "")}</div>}
               </div>
             </div>
@@ -661,15 +661,15 @@ function BotWizard({ instance, prefill, onDone, onClose }: { instance: string; p
 
       {step === 4 && (
         <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-          {!apply && <div style={{ fontSize: 12, color: "#6b7280" }}>{t("纯项目创建：项目写入 config 后需一次 reload 热应用。")}</div>}
+          {!apply && <div style={{ fontSize: 12, color: "var(--text-muted, #6b7280)" }}>{t("纯项目创建：项目写入 config 后需一次 reload 热应用。")}</div>}
           {apply && <div style={{ fontSize: 12, color: "#16a34a" }}>{apply.done ? t("已生效。") : apply.kind === "restart" ? t("凭据已保存——需要重启实例让平台连上（restart_required）。") : t("项目已创建——reload 即可热应用。")}</div>}
           <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-            {!apply && <button style={{ ...btnStyle, background: "rgba(99,102,241,0.14)", color: "#4f46e5", border: "1px solid rgba(99,102,241,0.35)" }} disabled={busy}
+            {!apply && <button style={{ ...btnStyle, background: "rgba(99,102,241,0.14)", color: "var(--accent, #4f46e5)", border: "1px solid rgba(99,102,241,0.35)" }} disabled={busy}
               onClick={() => setApply({ kind: "reload", done: false })}>{t("热应用 reload")}</button>}
-            {apply && !apply.done && <button style={{ ...btnStyle, background: "rgba(99,102,241,0.14)", color: "#4f46e5", border: "1px solid rgba(99,102,241,0.35)" }} disabled={busy}
+            {apply && !apply.done && <button style={{ ...btnStyle, background: "rgba(99,102,241,0.14)", color: "var(--accent, #4f46e5)", border: "1px solid rgba(99,102,241,0.35)" }} disabled={busy}
               onClick={() => void doApply()}>{apply.kind === "restart" ? t("重启实例（restart-cc）") : t("热应用 reload")}</button>}
             {apply && !apply.done && <button style={btnStyle} disabled={busy} onClick={() => setStep(5)}>{t("稍后手动生效")}</button>}
-            {apply?.done && <button style={{ ...btnStyle, background: "rgba(99,102,241,0.14)", color: "#4f46e5", border: "1px solid rgba(99,102,241,0.35)" }} onClick={() => setStep(5)}>{t("下一步：验证")}</button>}
+            {apply?.done && <button style={{ ...btnStyle, background: "rgba(99,102,241,0.14)", color: "var(--accent, #4f46e5)", border: "1px solid rgba(99,102,241,0.35)" }} onClick={() => setStep(5)}>{t("下一步：验证")}</button>}
             {step > 1 && <button style={btnStyle} onClick={() => setStep(1)}>{t("回到基础")}</button>}
           </div>
         </div>
@@ -677,16 +677,16 @@ function BotWizard({ instance, prefill, onDone, onClose }: { instance: string; p
 
       {step === 5 && (
         <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-          <div style={{ fontSize: 12, color: "#6b7280" }}>{t("验证步：向新项目发一条测试消息（mgmt send；新项目需先在 IM 里激活一次会话）。")}</div>
+          <div style={{ fontSize: 12, color: "var(--text-muted, #6b7280)" }}>{t("验证步：向新项目发一条测试消息（mgmt send；新项目需先在 IM 里激活一次会话）。")}</div>
           <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-            <button style={{ ...btnStyle, background: "rgba(99,102,241,0.14)", color: "#4f46e5", border: "1px solid rgba(99,102,241,0.35)" }} disabled={busy}
+            <button style={{ ...btnStyle, background: "rgba(99,102,241,0.14)", color: "var(--accent, #4f46e5)", border: "1px solid rgba(99,102,241,0.35)" }} disabled={busy}
               onClick={() => void sendTest()}>{busy ? t("Sending…") : <span style={{ display: "inline-flex", alignItems: "center", gap: 4 }}><Ic size={13} paths={ICON.send} />{t("发测试消息")}</span>}</button>
             <button style={btnStyle} onClick={() => { setStatePub({ tab: "chat" }); }}>{t("去对话 tab 实时看")}</button>
             <button style={btnStyle} onClick={() => { resetWiz(); onClose(); }}>{t("完成")}</button>
             <button style={btnStyle} onClick={() => setStep(4)}>{t("上一步")}</button>
           </div>
           {verify && (
-            <div style={{ fontSize: 12, lineHeight: 1.7, borderRadius: 8, padding: "8px 10px", color: verify.state === "ok" ? "#16a34a" : verify.state === "warn" ? "#92400e" : "#ea580c", background: verify.state === "ok" ? "rgba(34,197,94,0.1)" : verify.state === "warn" ? "rgba(245,158,11,0.1)" : "rgba(239,68,68,0.08)", border: `1px solid ${verify.state === "ok" ? "rgba(34,197,94,0.3)" : verify.state === "warn" ? "rgba(245,158,11,0.3)" : "rgba(239,68,68,0.3)"}` }}>
+            <div style={{ fontSize: 12, lineHeight: 1.7, borderRadius: 8, padding: "8px 10px", color: verify.state === "ok" ? "#16a34a" : verify.state === "warn" ? "var(--warn, #92400e)" : "#ea580c", background: verify.state === "ok" ? "rgba(34,197,94,0.1)" : verify.state === "warn" ? "rgba(245,158,11,0.1)" : "rgba(239,68,68,0.08)", border: `1px solid ${verify.state === "ok" ? "rgba(34,197,94,0.3)" : verify.state === "warn" ? "rgba(245,158,11,0.3)" : "rgba(239,68,68,0.3)"}` }}>
               {verify.detail}
             </div>
           )}
@@ -750,29 +750,29 @@ export function TabBots({ instance }: { instance: string }) {
           bots dialog before, i.e. unreachable); opens the create form in place */}
       <div style={{ ...cardStyle, display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
         <span style={{ fontSize: 13, fontWeight: 700 }}>{t("Bots")}</span>
-        <span style={chip("rgba(99,102,241,0.12)", "#6366f1")}>{`${meta.version || t("unknown")} · ${meta.running ? t("running") : t("not running")}`}</span>
+        <span style={chip("rgba(99,102,241,0.12)", "var(--accent, #6366f1)")}>{`${meta.version || t("unknown")} · ${meta.running ? t("running") : t("not running")}`}</span>
         {!meta.mgmtReachable && meta.mgmtError && <span style={{ fontSize: 11, color: "#ea580c" }}>{meta.mgmtError}</span>}
-        <button style={{ ...btnStyle, marginLeft: "auto", color: "#4f46e5" }} onClick={() => startCreate("telegram")}>{"+ " + t("新建机器人")}</button>
+        <button style={{ ...btnStyle, marginLeft: "auto", color: "var(--accent, #4f46e5)" }} onClick={() => startCreate("telegram")}>{"+ " + t("新建机器人")}</button>
         <button style={{ ...btnStyle }} onClick={() => startCreate(undefined, { skipPlatform: true })}>{"+ " + t("纯项目")}</button>
         <button style={{ ...btnStyle }} onClick={() => void reload()}>{t("刷新")}</button>
       </div>
 
       {/* bot list */}
       <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
-        {bots.length === 0 && <div style={{ ...cardStyle, color: "#6b7280", fontSize: 12 }}>{t("No bots yet — click “New bot” to start")}</div>}
+        {bots.length === 0 && <div style={{ ...cardStyle, color: "var(--text-muted, #6b7280)", fontSize: 12 }}>{t("No bots yet — click “New bot” to start")}</div>}
         {bots.map((b) => (
           <div key={b.name} onClick={() => { setSel(sel === b.name ? null : b.name); setWizard(null); }}
             style={{ ...cardStyle, display: "flex", alignItems: "center", gap: 8, rowGap: 6, flexWrap: "wrap", minWidth: 0, cursor: "pointer", ...(sel === b.name ? { border: "1px solid #6366f1" } : {}) }}>
             <span aria-hidden style={{ width: 8, height: 8, borderRadius: 4, background: b.bound ? "var(--ok, #22c55e)" : "var(--warn, #eab308)", flexShrink: 0 }} />
             <span style={{ fontSize: 13, fontWeight: 700, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis" }}>{b.name}</span>
-            {b.platforms.map((p) => <span key={p} style={chip("rgba(99,102,241,0.12)", "#6366f1")}>{pfName(p)}</span>)}
+            {b.platforms.map((p) => <span key={p} style={chip("rgba(99,102,241,0.12)", "var(--accent, #6366f1)")}>{pfName(p)}</span>)}
             <span style={chip(b.bound ? "rgba(34,197,94,0.15)" : "rgba(245,158,11,0.18)", b.bound ? "#16a34a" : "#d97706")}>{b.bound ? t("Bound") : t("Unbound")}</span>
-            <span style={chip("rgba(127,127,127,0.12)", "#6b7280")}>{b.card_mode}</span>
-            {b.sessions_count != null && <span style={{ fontSize: 11, color: "#6b7280", whiteSpace: "nowrap" }}>{`${t("Sessions")} ${b.sessions_count}`}</span>}
-            <span style={{ flex: "1 1 120px", minWidth: 0, fontSize: 11, color: "#6b7280", fontFamily: "monospace", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{b.work_dir || ""}</span>
+            <span style={chip("rgba(127,127,127,0.12)", "var(--text-muted, #6b7280)")}>{b.card_mode}</span>
+            {b.sessions_count != null && <span style={{ fontSize: 11, color: "var(--text-muted, #6b7280)", whiteSpace: "nowrap" }}>{`${t("Sessions")} ${b.sessions_count}`}</span>}
+            <span style={{ flex: "1 1 120px", minWidth: 0, fontSize: 11, color: "var(--text-muted, #6b7280)", fontFamily: "monospace", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{b.work_dir || ""}</span>
             <span style={{ display: "flex", gap: 6, flexShrink: 0 }}>
               <button style={{ ...btnStyle, fontSize: 11 }} onClick={(e) => { e.stopPropagation(); setManageProj(manageProj === b.name ? null : b.name); }}>{t("项目设置")}</button>
-              <button style={{ ...btnStyle, fontSize: 11, color: "#4f46e5", borderColor: "rgba(99,102,241,0.4)" }} onClick={(e) => { e.stopPropagation(); setManageProj(null); setSel(null); setWizard(null); startCreate(undefined, { addToProject: b.name }); }}>{"+ " + t("Bot")}</button>
+              <button style={{ ...btnStyle, fontSize: 11, color: "var(--accent, #4f46e5)", borderColor: "rgba(99,102,241,0.4)" }} onClick={(e) => { e.stopPropagation(); setManageProj(null); setSel(null); setWizard(null); startCreate(undefined, { addToProject: b.name }); }}>{"+ " + t("Bot")}</button>
             </span>
           </div>
         ))}
@@ -795,11 +795,11 @@ export function TabBots({ instance }: { instance: string }) {
             <div style={{ ...cardStyle, display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
               <div style={{ flex: 1, minWidth: 220 }}>
                 <div style={{ fontSize: 13, fontWeight: 700 }}>{t("Link bot")}</div>
-                <div style={{ fontSize: 11, color: "#6b7280", marginTop: 2, lineHeight: 1.6 }}>
+                <div style={{ fontSize: 11, color: "var(--text-muted, #6b7280)", marginTop: 2, lineHeight: 1.6 }}>
                   {selBot.platforms.includes("weixin") ? t("WeChat scan signs in via the ilink gateway (OpenClaw wording on the confirm page is expected) — rescan to switch accounts.") : t("Feishu/Lark official device flow — rescan to switch apps.")}
                 </div>
               </div>
-              <button style={{ ...btnStyle, background: "rgba(99,102,241,0.14)", color: "#4f46e5", border: "1px solid rgba(99,102,241,0.35)" }}
+              <button style={{ ...btnStyle, background: "rgba(99,102,241,0.14)", color: "var(--accent, #4f46e5)", border: "1px solid rgba(99,102,241,0.35)" }}
                 onClick={() => { setSel(null); setWizard({ project: selBot.name, platform: selBot.platforms.find((p) => SCAN_PLATFORMS.includes(p)) || "feishu", workDir: selBot.work_dir || "" }); }}>
                 {"▣ " + t("Rescan")}
               </button>
@@ -809,7 +809,7 @@ export function TabBots({ instance }: { instance: string }) {
           <div style={{ ...cardStyle, display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
             <div style={{ flex: 1, minWidth: 220 }}>
               <div style={{ fontSize: 13, fontWeight: 700 }}>{t("Reply granularity")}</div>
-              <div style={{ fontSize: 11, color: "#6b7280", marginTop: 2, lineHeight: 1.6 }}>
+              <div style={{ fontSize: 11, color: "var(--text-muted, #6b7280)", marginTop: 2, lineHeight: 1.6 }}>
                 {granSupported ? t("Feishu/Lark supports streaming cards (Card JSON 2.0); tool calls show as collapsed summaries.") : t("This platform only supports standard replies (card_mode=legacy).")}
               </div>
             </div>
@@ -824,7 +824,7 @@ export function TabBots({ instance }: { instance: string }) {
           <div style={{ ...cardStyle, display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
             <div style={{ flex: 1, minWidth: 220 }}>
               <div style={{ fontSize: 13, fontWeight: 700 }}>{t("Project access scope")}</div>
-              <div style={{ fontSize: 11, color: "#6b7280", marginTop: 2, fontFamily: "monospace", wordBreak: "break-all" }}>{selBot.work_dir || t("(not set; instance default applies)")}</div>
+              <div style={{ fontSize: 11, color: "var(--text-muted, #6b7280)", marginTop: 2, fontFamily: "monospace", wordBreak: "break-all" }}>{selBot.work_dir || t("(not set; instance default applies)")}</div>
             </div>
             <button style={btnStyle} onClick={() => {
               const v = window.prompt(t("work_dir (bot ↔ project 1:1)"), selBot.work_dir || "");
@@ -835,7 +835,7 @@ export function TabBots({ instance }: { instance: string }) {
           <div style={{ ...cardStyle, display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap", borderColor: "rgba(239,68,68,0.35)" }}>
             <div style={{ flex: 1, minWidth: 220 }}>
               <div style={{ fontSize: 13, fontWeight: 700 }}>{t("Delete bot")}</div>
-              <div style={{ fontSize: 11, color: "#6b7280", marginTop: 2 }}>{t("Remove this bot (DELETE project; applies after instance restart).")}</div>
+              <div style={{ fontSize: 11, color: "var(--text-muted, #6b7280)", marginTop: 2 }}>{t("Remove this bot (DELETE project; applies after instance restart).")}</div>
             </div>
             <button style={{ ...btnStyle, color: "#dc2626", borderColor: "rgba(239,68,68,0.4)" }} disabled={busy}
               onClick={() => { if (window.confirm(`${t("Confirm bot deletion")} "${selBot.name}"?`)) { void call("bot-delete", { project: selBot.name }); setSel(null); } }}>
@@ -891,7 +891,7 @@ export function RemoteView() {
         <span style={{ display: "inline-flex" }}><Ic size={18} paths={ICON.mobile} /></span>
         <div>
           <div style={{ fontSize: 14, fontWeight: 700 }}>{t("移动端远程控制")}</div>
-          <div style={{ fontSize: 11.5, color: "#6b7280", marginTop: 2 }}>{t("扫码或在手机上打开链接，远程控制此工作台。")}</div>
+          <div style={{ fontSize: 11.5, color: "var(--text-muted, #6b7280)", marginTop: 2 }}>{t("扫码或在手机上打开链接，远程控制此工作台。")}</div>
         </div>
         <button style={{ ...btnStyle, marginLeft: "auto" }} onClick={() => openBotsNew()}>{t("配置机器人通道 →")}</button>
       </div>
@@ -899,33 +899,33 @@ export function RemoteView() {
         {/* left: scan to open */}
         <div style={{ ...cardStyle, display: "flex", flexDirection: "column", gap: 8 }}>
           <div style={{ fontSize: 13, fontWeight: 700 }}><span style={{ display: "inline-flex", alignItems: "center", gap: 5 }}><Ic size={13} paths={ICON.mobile} />{t("扫码连接")}</span></div>
-          <div style={{ fontSize: 11.5, color: "#6b7280", lineHeight: 1.6 }}>{t("用手机相机扫码，在移动端打开此工作台（登录后接管当前会话）。")}</div>
+          <div style={{ fontSize: 11.5, color: "var(--text-muted, #6b7280)", lineHeight: 1.6 }}>{t("用手机相机扫码，在移动端打开此工作台（登录后接管当前会话）。")}</div>
           <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
             <span style={{ width: 8, height: 8, borderRadius: 8, background: "#22c55e" }} />
             <span style={{ fontSize: 12 }}>{(sessionId ? t("携带当前会话") : t("工作台首页")) + " · " + t("扫码或复制链接")}</span>
             <button style={{ ...btnStyle, marginLeft: "auto" }} onClick={copy}>{<Ic size={13} paths={ICON.clipboard} /> }</button>
           </div>
           <div style={{ background: "#fff", borderRadius: 12, width: 216, height: 216, margin: "8px auto", display: "flex", alignItems: "center", justifyContent: "center" }}>
-            {qr ? <img src={qr} alt="QR" width={188} height={188} style={{ borderRadius: 6 }} /> : <span style={{ color: "#9ca3af", fontSize: 11 }}>{t("二维码生成中…")}</span>}
+            {qr ? <img src={qr} alt="QR" width={188} height={188} style={{ borderRadius: 6 }} /> : <span style={{ color: "var(--text-muted, #9ca3af)", fontSize: 11 }}>{t("二维码生成中…")}</span>}
           </div>
-          <div style={{ fontSize: 10.5, color: "#6b7280", textAlign: "center", lineHeight: 1.6, wordBreak: "break-all" }}>{deepLink}</div>
+          <div style={{ fontSize: 10.5, color: "var(--text-muted, #6b7280)", textAlign: "center", lineHeight: 1.6, wordBreak: "break-all" }}>{deepLink}</div>
           <button style={{ ...btnStyle }} onClick={openPhoneCard}>{t("打开手机访问卡（service-tunnels）")}</button>
         </div>
         {/* right: bot channel */}
         <div style={{ ...cardStyle, display: "flex", flexDirection: "column", gap: 8 }}>
           <div style={{ fontSize: 13, fontWeight: 700 }}><span style={{ display: "inline-flex", alignItems: "center", gap: 5 }}><Ic size={13} paths={ICON.bot} />{t("用机器人通道")}</span></div>
-          <div style={{ fontSize: 11.5, color: "#6b7280", lineHeight: 1.6 }}>{t("连接一个聊天机器人，适合长时移动接入。")}</div>
+          <div style={{ fontSize: 11.5, color: "var(--text-muted, #6b7280)", lineHeight: 1.6 }}>{t("连接一个聊天机器人，适合长时移动接入。")}</div>
           {quick.map((p) => (
             <div key={p} style={{ display: "flex", alignItems: "center", gap: 10, background: "var(--bg-hover, rgba(127,127,127,0.06))", borderRadius: 10, padding: "8px 10px" }}>
               
               <div style={{ flex: 1, minWidth: 0 }}>
                 <div style={{ fontSize: 12.5, fontWeight: 700 }}>{pfName(p)}</div>
-                <div style={{ fontSize: 10.5, color: "#6b7280", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{t(PLATFORM_SRC[p]?.src || "")}</div>
+                <div style={{ fontSize: 10.5, color: "var(--text-muted, #6b7280)", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{t(PLATFORM_SRC[p]?.src || "")}</div>
               </div>
-              <button style={{ ...btnStyle, color: "#4f46e5" }} onClick={() => openBotsNew(p)}>{t("去配置")}</button>
+              <button style={{ ...btnStyle, color: "var(--accent, #4f46e5)" }} onClick={() => openBotsNew(p)}>{t("去配置")}</button>
             </div>
           ))}
-          <div style={{ fontSize: 10.5, color: "#6b7280", lineHeight: 1.6, background: "rgba(245,158,11,0.08)", border: "1px solid rgba(245,158,11,0.25)", borderRadius: 8, padding: "6px 8px" }}>
+          <div style={{ fontSize: 10.5, color: "var(--text-muted, #6b7280)", lineHeight: 1.6, background: "rgba(245,158,11,0.08)", border: "1px solid rgba(245,158,11,0.25)", borderRadius: 8, padding: "6px 8px" }}>
             {t("通道来源：所有渠道经 cc-connect 走官方平台 API；微信扫码页出现 OpenClaw 字样 = 与 OpenClaw 插件共用的 ilink 网关——属预期行为。")}
           </div>
           <button style={{ ...btnStyle, marginTop: "auto" }} onClick={() => openBotsNew()}><span style={{ display: "inline-flex", alignItems: "center", gap: 4 }}><Ic size={13} paths={ICON.bot} />{t("机器人管理")}</span></button>
@@ -951,7 +951,7 @@ function TomlPreview({ toml, dirty, busy, inp, t, onEdit, onReset }: {
 }) {
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
-      <span style={{ fontSize: 10, color: "#6b7280" }}>{dirty ? t("TOML 预览 — 已编辑，创建时以此为准（须含 projects 段且项目名一致）") : t("TOML 预览 — 可直接编辑，创建时以此为准")}</span>
+      <span style={{ fontSize: 10, color: "var(--text-muted, #6b7280)" }}>{dirty ? t("TOML 预览 — 已编辑，创建时以此为准（须含 projects 段且项目名一致）") : t("TOML 预览 — 可直接编辑，创建时以此为准")}</span>
       <textarea value={toml} rows={12}
         onChange={(e) => onEdit(e.target.value)}
         spellCheck={false}
