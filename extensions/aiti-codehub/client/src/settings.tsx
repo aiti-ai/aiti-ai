@@ -7,7 +7,7 @@ import {
   cancelDevice, createInstance, deleteInstance, saveConfig, testAuth, logout, startOAuth, deviceStatus,
   ghStatus, ghRefresh, type ConfigPayload, type ProviderInfo, type GhStatusResult,
 } from "./api";
-import { Btn, ErrBox, friendlyError, Ic, ICONS, Input, Select, Section, S, Spinner, tf, toast, useLocaleTick } from "./ui";
+import { Btn, ErrBox, friendlyError, Ic, ICONS, Input, Select, Section, S, Spinner, tf, toast, useLocaleTick, useNarrow } from "./ui";
 import { extSvc, subscribeBus } from "./host-shim";
 import { InstanceTree, instanceStatusText } from "./instance-picker";
 import { SETTINGS_PROVIDER_KEY } from "./keys";
@@ -15,6 +15,10 @@ import { applyConfig, emitChanged, instanceTitle, loadConfig } from "./store";
 
 export function SettingsPanel(p: { compact?: boolean }) {
   useLocaleTick();
+  /* Narrow screens cannot hold the master/detail split (220px list + form):
+   * the list and the account form become two full-width views with a back link. */
+  const narrow = useNarrow();
+  const [detailOpen, setDetailOpen] = useState(false);
   const [config, setConfig] = useState<ConfigPayload | null>(null);
   const [loading, setLoading] = useState(true);
   const [err, setErr] = useState<string | null>(null);
@@ -140,6 +144,7 @@ export function SettingsPanel(p: { compact?: boolean }) {
       const next = list.find((x) => x.platform === currentPlatform) || list[0];
       if (next) switchProvider(next.id);
       setConfirmDelete(false);
+      setDetailOpen(false);
       toast(t("ch.settings.deletedAccount", { name: current.alias || current.id }));
     } catch (e) {
       setErr(friendlyError(e));
@@ -373,6 +378,9 @@ export function SettingsPanel(p: { compact?: boolean }) {
   return (
     <div style={{ ...S.panel, height: "100%" }}>
       <div style={S.bar}>
+        {narrow && detailOpen ? (
+          <Btn small onClick={() => { setDetailOpen(false); setCreating(null); setConfirmDelete(false); }}>{t("ch.pick.back")}</Btn>
+        ) : null}
         <span style={{ ...S.muted, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
           {current
             ? (current.alias && current.alias !== (current.platformLabel || current.label)
@@ -385,21 +393,22 @@ export function SettingsPanel(p: { compact?: boolean }) {
         <Btn small onClick={() => void load()} title={t("ch.settings.refreshStatus")}>{t("ch.common.refresh")}</Btn>
       </div>
       <div style={{ display: "flex", flex: 1, minHeight: 0 }}>
-        <div style={{ width: 220, flexShrink: 0, overflowY: "auto", borderRight: "1px solid var(--border, #3a3a3a)", padding: "8px 6px" }}>
+        <div style={{ width: narrow ? "100%" : 220, flexShrink: 0, overflowY: "auto", borderRight: narrow ? "none" : "1px solid var(--border, #3a3a3a)", padding: "8px 6px", display: narrow && detailOpen ? "none" : undefined }}>
           <InstanceTree
             instances={instances}
             value={current?.id || ""}
-            onSelect={(id) => { switchProvider(id); setConfirmDelete(false); }}
+            onSelect={(id) => { switchProvider(id); setConfirmDelete(false); if (narrow) setDetailOpen(true); }}
             onAdd={(platform) => {
               const pl = platforms.find((x) => String(x.id) === platform);
               setCreating({ platform, label: String(pl?.label || platform) });
               setNewAlias("");
+              setDetailOpen(true);
             }}
-            onRename={(it) => { switchProvider(it.id); toast(t("ch.settings.renameHint")); }}
-            onDelete={(it) => { switchProvider(it.id); setConfirmDelete(true); }}
+            onRename={(it) => { switchProvider(it.id); toast(t("ch.settings.renameHint")); if (narrow) setDetailOpen(true); }}
+            onDelete={(it) => { switchProvider(it.id); setConfirmDelete(true); if (narrow) setDetailOpen(true); }}
           />
         </div>
-        <div style={{ ...S.body, flex: 1, minWidth: 0, padding: "10px 12px" }}>
+        <div style={{ ...S.body, flex: 1, minWidth: 0, padding: "10px 12px", display: narrow && !detailOpen ? "none" : undefined }}>
         {err ? <ErrBox text={err} /> : null}
 
         {creating ? (
@@ -411,7 +420,7 @@ export function SettingsPanel(p: { compact?: boolean }) {
             <Input value={newAlias} onChange={setNewAlias} placeholder={t("ch.settings.aliasPh", { platform: creating.label })} />
             <div style={{ display: "flex", gap: 8, marginTop: 8 }}>
               <Btn primary small onClick={() => void addAccount()} disabled={busy === "create"}>{t("ch.settings.createConfig")}</Btn>
-              <Btn small onClick={() => { setCreating(null); setNewAlias(""); }}>{t("ch.common.cancel")}</Btn>
+              <Btn small onClick={() => { setCreating(null); setNewAlias(""); if (narrow) setDetailOpen(false); }}>{t("ch.common.cancel")}</Btn>
             </div>
           </Section>
         ) : null}
@@ -521,7 +530,7 @@ export function SettingsPanel(p: { compact?: boolean }) {
                       </div>
                     )
                   ) : null}
-                  <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
+                  <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
                     <Btn primary small onClick={async () => { const ok = await saveProvider(); if (ok) void test(); }} disabled={busy === "save"}>{t("ch.settings.saveAndUse")}</Btn>
                     <span style={S.dim}>{t("ch.settings.saveTestHint")}</span>
                   </div>
