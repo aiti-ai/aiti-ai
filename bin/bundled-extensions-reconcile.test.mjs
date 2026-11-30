@@ -13,7 +13,7 @@
  */
 import assert from "node:assert/strict";
 import test from "node:test";
-import { lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -34,21 +34,112 @@ function makePkg({ deps, installed }) {
   return root;
 }
 
-function withWebRoot(fn) {
+// The callback is async: restore the ambient env only after its last await.
+// A sync `finally` here would hand later reconcile calls the real web root and
+// let the fake-package test write a failed marker into ~/.pi/web/node_modules.
+// HOME/USERPROFILE are sandboxed too: if the root override is ever lost again the
+// fallback lands in this temp home, never in the developer's own ~/.pi/web.
+async function withWebRoot(fn) {
   const shared = mkdtempSync(join(tmpdir(), "ber-shared-"));
   const prev = process.env.PI_WEB_EXTENSIONS_ROOT;
   const prevDev = process.env.PI_WEB_DEV_DIST;
+  const prevHome = process.env.HOME;
+  const prevProfile = process.env.USERPROFILE;
   process.env.PI_WEB_EXTENSIONS_ROOT = join(shared, "extensions");
+  process.env.HOME = shared;
+  process.env.USERPROFILE = shared;
   delete process.env.PI_WEB_DEV_DIST;
   try {
-    return fn(shared);
+    return await fn(shared);
   } finally {
     if (prev === undefined) delete process.env.PI_WEB_EXTENSIONS_ROOT;
     else process.env.PI_WEB_EXTENSIONS_ROOT = prev;
+    if (prevHome === undefined) delete process.env.HOME;
+    else process.env.HOME = prevHome;
+    if (prevProfile === undefined) delete process.env.USERPROFILE;
+    else process.env.USERPROFILE = prevProfile;
     if (prevDev === undefined) delete process.env.PI_WEB_DEV_DIST;
     else process.env.PI_WEB_DEV_DIST = prevDev;
   }
 }
+
+test("withWebRoot keeps the isolated root across awaits and restores the ambient env", async () => {
+  const prev = process.env.PI_WEB_EXTENSIONS_ROOT;
+  process.env.PI_WEB_EXTENSIONS_ROOT = "/ambient/extensions";
+  let shared;
+  let seenInside;
+  let restored;
+  try {
+    shared = await withWebRoot(async (dir) => {
+      await new Promise((resolve) => setImmediate(resolve));
+      seenInside = process.env.PI_WEB_EXTENSIONS_ROOT;
+      return dir;
+    });
+    restored = process.env.PI_WEB_EXTENSIONS_ROOT;
+  } finally {
+    if (shared) rmSync(shared, { recursive: true, force: true });
+    if (prev === undefined) delete process.env.PI_WEB_EXTENSIONS_ROOT;
+    else process.env.PI_WEB_EXTENSIONS_ROOT = prev;
+  }
+  assert.equal(seenInside, join(shared, "extensions"), "env stays isolated after an await");
+  assert.equal(restored, "/ambient/extensions", "ambient env restored");
+});
+
+test("writer root resolution honors the host-dir override (PI_WEB_EXTENSIONS_DIR)", async () => {
+  const pkg = makePkg({ deps: { "node-pty": "1.2.0-beta.15" }, installed: { "node-pty": "1.2.0-beta.15" } });
+  const root = mkdtempSync(join(tmpdir(), "ber-hostdir-"));
+  const prevRoot = process.env.PI_WEB_EXTENSIONS_ROOT;
+  const prevDir = process.env.PI_WEB_EXTENSIONS_DIR;
+  const prevDev = process.env.PI_WEB_DEV_DIST;
+  delete process.env.PI_WEB_EXTENSIONS_ROOT;
+  delete process.env.PI_WEB_DEV_DIST;
+  process.env.PI_WEB_EXTENSIONS_DIR = join(root, "extensions");
+  try {
+    const r = await reconcileBundledExtensions(pkg);
+    assert.equal(r.skipped, "reuse-only");
+    const marker = JSON.parse(readFileSync(join(root, "node_modules", ".bundled-reconcile.json"), "utf8"));
+    assert.equal(marker.reused, 1, "marker lands next to the host-dir override, not in the home root");
+    assert.equal(existsSync(join(root, "package.json")), true, "manifest written under the override root");
+  } finally {
+    if (prevRoot === undefined) delete process.env.PI_WEB_EXTENSIONS_ROOT; else process.env.PI_WEB_EXTENSIONS_ROOT = prevRoot;
+    if (prevDir === undefined) delete process.env.PI_WEB_EXTENSIONS_DIR; else process.env.PI_WEB_EXTENSIONS_DIR = prevDir;
+    if (prevDev === undefined) delete process.env.PI_WEB_DEV_DIST; else process.env.PI_WEB_DEV_DIST = prevDev;
+    rmSync(pkg, { recursive: true, force: true });
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("a test process refuses the ambient home web root instead of polluting it", async () => {
+  const pkg = makePkg({ deps: { "definitely-not-installed-pkg": "^1.0.0" } });
+  const home = mkdtempSync(join(tmpdir(), "ber-home-"));
+  const prevRoot = process.env.PI_WEB_EXTENSIONS_ROOT;
+  const prevDir = process.env.PI_WEB_EXTENSIONS_DIR;
+  const prevDev = process.env.PI_WEB_DEV_DIST;
+  const prevHome = process.env.HOME;
+  const prevProfile = process.env.USERPROFILE;
+  const prevCtx = process.env.NODE_TEST_CONTEXT;
+  delete process.env.PI_WEB_EXTENSIONS_ROOT;
+  delete process.env.PI_WEB_EXTENSIONS_DIR;
+  delete process.env.PI_WEB_DEV_DIST;
+  process.env.HOME = home;
+  process.env.USERPROFILE = home;
+  process.env.NODE_TEST_CONTEXT = prevCtx ?? "child-v8";
+  try {
+    const r = await reconcileBundledExtensions(pkg);
+    assert.equal(r.skipped, "test-guard", "the fixture package may not reconcile into an ambient home root");
+    assert.equal(existsSync(join(home, ".pi", "web", "package.json")), false, "no manifest in the home root");
+    assert.equal(existsSync(join(home, ".pi", "web", "node_modules", ".bundled-reconcile.json")), false, "no marker in the home root");
+  } finally {
+    if (prevRoot === undefined) delete process.env.PI_WEB_EXTENSIONS_ROOT; else process.env.PI_WEB_EXTENSIONS_ROOT = prevRoot;
+    if (prevDir === undefined) delete process.env.PI_WEB_EXTENSIONS_DIR; else process.env.PI_WEB_EXTENSIONS_DIR = prevDir;
+    if (prevDev === undefined) delete process.env.PI_WEB_DEV_DIST; else process.env.PI_WEB_DEV_DIST = prevDev;
+    if (prevHome === undefined) delete process.env.HOME; else process.env.HOME = prevHome;
+    if (prevProfile === undefined) delete process.env.USERPROFILE; else process.env.USERPROFILE = prevProfile;
+    if (prevCtx === undefined) delete process.env.NODE_TEST_CONTEXT; else process.env.NODE_TEST_CONTEXT = prevCtx;
+    rmSync(pkg, { recursive: true, force: true });
+    rmSync(home, { recursive: true, force: true });
+  }
+});
 
 test("satisfies: exact prerelease matches, plain ranges do not accept prereleases", () => {
   assert.equal(satisfies("1.2.0-beta.15", "1.2.0-beta.15"), true);
@@ -71,7 +162,7 @@ test("reuse-only reconcile links the main package's copy and records it in the m
   const pkg = makePkg({ deps: { "node-pty": "1.2.0-beta.15" }, installed: { "node-pty": "1.2.0-beta.15" } });
   let shared = "";
   try {
-    const { r, shared: dir } = await withWebRoot((sh) => reconcileBundledExtensions(pkg).then((rr) => ({ r: rr, shared: sh })));
+    const { r, shared: dir } = await withWebRoot(async (sh) => ({ r: await reconcileBundledExtensions(pkg), shared: sh }));
     shared = dir;
     assert.equal(r.installed, false);
     assert.equal(r.skipped, "reuse-only");
