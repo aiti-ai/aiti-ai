@@ -55,6 +55,9 @@ export {
   DEFAULT_PROVIDER_TYPE,
 } from "./providers.ts";
 
+// Composite-id canonicalization (shared with the routes and the handle store)
+export { canonicalCompositeId } from "./hosting-core.ts";
+
 // Live handle store (provider-created sessions)
 export { putHandle, putHandleAt, getHandle, removeHandle, listHandleIds, listAllHandles, getHandleSessionInfos, getRunningHandleIds, extractFirstUserText, warmHandleFirstMessages } from "./handle-store.ts";
 
@@ -780,14 +783,23 @@ async function attachIfBridgedUncached(
 /** Find an alive handle by plain, native or composite id (detached provider handles may be keyed any of these). */
 export function findAliveHandleById(id: string): SessionHandle | undefined {
   if (!id) return undefined;
-  const direct = lookupHandle(id);
-  if (direct?.alive()) return direct;
-  const native = id.includes(":") ? id.slice(id.indexOf(":") + 1) : id;
-  if (!native) return undefined;
+  // Every spelling a caller may hand over: the raw id, its canonical composite form and
+  // the bare native id (a repeated agent prefix must not hide a live process).
+  const canonical = canonicalCompositeId(id);
+  const wanted = new Set<string>([id, canonical]);
+  const colon = canonical.indexOf(":");
+  if (colon > 0) wanted.add(canonical.slice(colon + 1));
+  for (const candidate of wanted) {
+    const direct = lookupHandle(candidate);
+    if (direct?.alive()) return direct;
+  }
   for (const [key, handle] of listAllHandles()) {
     if (!handle?.alive()) continue;
-    if (key === native || key === id || handle.id === native || handle.id === id) return handle;
-    if (key.endsWith(`:${native}`) || handle.id.endsWith(`:${native}`)) return handle;
+    for (const candidate of wanted) {
+      if (!candidate) continue;
+      if (key === candidate || handle.id === candidate) return handle;
+      if (key.endsWith(`:${candidate}`) || handle.id.endsWith(`:${candidate}`)) return handle;
+    }
   }
   return undefined;
 }
@@ -833,8 +845,10 @@ export async function resolveDetachedSession(id: string): Promise<WrappedSession
   const existing = lookupHandle(id);
   if (existing?.alive()) return new HandleSessionAdapter(existing);
   // Routes see composite ids ("claude:<sid>") while the registry is keyed by the
-  // native id — try both spellings before giving up.
-  const candidates = id.includes(":") ? [id, id.slice(id.indexOf(":") + 1)] : [id];
+  // native id — try every spelling (raw, canonical composite, bare native) before giving up.
+  const canonical = canonicalCompositeId(id);
+  const native = canonical.includes(":") ? canonical.slice(canonical.indexOf(":") + 1) : canonical;
+  const candidates = [...new Set([id, canonical, native].filter(Boolean))];
   for (const candidate of candidates) {
     if (!candidate) continue;
     const existingForCandidate = lookupHandle(candidate);
