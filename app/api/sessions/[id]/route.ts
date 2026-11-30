@@ -14,7 +14,7 @@ import {
   invalidateSessionPathCache,
 } from "@/lib/session-reader";
 import { getLiveRpcSession, getRpcSession, getAliveRpcSessionIds, renameRpcSession, stopIdleRpcSession, subagentDisplayStatus } from "@/lib/rpc-manager";
-import { resolveAnySession, attachIfBridged, handleModelToClient, extractFirstUserText } from "@/lib/session";
+import { resolveAnySession, attachIfBridged, handleModelToClient, extractFirstUserText, splitHandleId } from "@/lib/session";
 import { normalizeRawMessages } from "@/lib/normalize";
 import { buildExternalPagedContext, clampTailParam } from "@/lib/external-session-paging";
 import { listProviders } from "@/lib/session/providers";
@@ -43,7 +43,34 @@ import { attachTranscriptNotices, readSessionTranscriptNotices } from "@/lib/tra
  * when there is no resolution.
  */
 function canonicalExternalId(requested: string, handleSessionId?: string): string {
-  return handleSessionId || requested;
+  const value = handleSessionId || requested;
+  if (!value.includes(":")) return value;
+  // Collapse a repeated agent prefix ("qodercn:qodercn:<uuid>"): answering with
+  // the stale spelling would make the client keep it as the row/URL id.
+  const { agent, sid } = splitHandleId(value);
+  return sid ? `${agent}:${sid}` : value;
+}
+
+/**
+ * Swap in the switch-time history snapshot when it is longer than the handle's page.
+ *
+ * The snapshot's ids are `cached-<i>`, which no `ext-*` cursor can address, so the
+ * page must not advertise an oldest cursor or more pages: pairing a cached body with
+ * the handle's `ext-*` cursor makes the client page the shorter handle copy and
+ * prepend duplicates.
+ */
+function withCachedHistory(
+  cached: unknown[] | undefined,
+  page: ReturnType<typeof buildExternalPagedContext>,
+): ReturnType<typeof buildExternalPagedContext> {
+  if (!cached || cached.length <= page.messages.length) return page;
+  return {
+    messages: cached as ReturnType<typeof buildExternalPagedContext>["messages"],
+    entryIds: cached.map((_, index) => `cached-${index}`),
+    hasMore: false,
+    oldestEntryId: null,
+    totalCount: cached.length,
+  };
 }
 
 /**
@@ -172,19 +199,17 @@ export async function GET(
       const ph = await resolvePlaceholderSession(id).catch(() => undefined);
       if (ph?.isAlive()) {
         await waitSessionReady(ph);
-        let paged = { messages: [] as unknown[], entryIds: [] as string[], oldestEntryId: null as string | null, hasMore: false, totalCount: 0 };
+        let paged: ReturnType<typeof buildExternalPagedContext> = { messages: [], entryIds: [], oldestEntryId: null, hasMore: false, totalCount: 0 };
         try {
           const r = (await ph.send({ type: "get_messages" })) as { entries?: unknown[] } | null;
           paged = buildExternalPagedContext(r?.entries ?? [], { tail: extTail, before: extBefore });
         } catch { /* get_messages unavailable → empty */ }
-        let { messages } = paged;
-        let entryIds = paged.entryIds;
         const phHeader = readSessionHeader(fpEarly) as unknown as { agent?: string; extId?: string } | null;
-        const cached = cachedSessionHistory([id, phHeader?.extId ?? "", phHeader?.extId?.split(":")[1] ?? ""]);
-        if (cached && cached.length > messages.length) {
-          messages = cached as typeof messages;
-          entryIds = cached.map((_, index) => `cached-${index}`);
-        }
+        // A legacy placeholder can carry the repeated agent prefix; the history cache is keyed
+        // by the canonical composite id and the bare native sid, so normalize before keying.
+        const phExtId = phHeader?.extId ? canonicalExternalId(phHeader.extId) : "";
+        paged = withCachedHistory(cachedSessionHistory([id, phExtId, phExtId.split(":")[1] ?? ""]), paged);
+        const { messages, entryIds } = paged;
         const firstText = extractFirstUserText(messages) || "(backend session)";
         // real placeholder title (registry extId → name; written at open-live/replay)
         const phName = phHeader?.extId ? getPlaceholder(phHeader.extId)?.name : undefined;
@@ -197,7 +222,7 @@ export async function GET(
         // placeholder-uuid requests are canonicalized to the real composite id too: in takeover
         // mode, list rows are identified by the composite id, and selecting the uuid would pin an
         // extra Draft row in the dock (the same backend session appearing twice).
-        const cid = phHeader?.extId && phHeader.extId.includes(":") ? phHeader.extId : id;
+        const cid = phHeader?.extId && phHeader.extId.includes(":") ? canonicalExternalId(phHeader.extId) : id;
         return NextResponse.json({
           sessionId: cid,
           filePath: "",
@@ -248,7 +273,7 @@ export async function GET(
         // History replay: pull entries through the handle's get_messages
         // (capability-gated; backends without it serve an empty context and
         // the live SSE stream covers new turns).
-        let paged = { messages: [] as unknown[], entryIds: [] as string[], oldestEntryId: null as string | null, hasMore: false, totalCount: 0 };
+        let paged: ReturnType<typeof buildExternalPagedContext> = { messages: [], entryIds: [], oldestEntryId: null, hasMore: false, totalCount: 0 };
         let readFailed = false;
         try {
           const r = (await wrapped.send({ type: "get_messages" })) as { entries?: unknown[] } | null;
@@ -264,14 +289,9 @@ export async function GET(
         if (readFailed && fpEarly) {
           // intentionally empty: the disk branch below serves the history
         } else {
-        let { messages } = paged;
-        let entryIds = paged.entryIds;
         const cid = canonicalExternalId(id, wrapped.sessionId);
-        const cached = cachedSessionHistory([id, cid, wrapped.sessionId]);
-        if (cached && cached.length > messages.length) {
-          messages = cached as typeof messages;
-          entryIds = cached.map((_, index) => `cached-${index}`);
-        }
+        paged = withCachedHistory(cachedSessionHistory([id, cid, wrapped.sessionId]), paged);
+        const { messages, entryIds } = paged;
         const firstText = extractFirstUserText(messages) || "(backend session)";
         return NextResponse.json({
           sessionId: cid,
@@ -343,8 +363,10 @@ export async function GET(
       let externalOpenError = "";
       if (id.includes(":")) {
         try {
-          const { openExternalSession, resolveAnySession: resolveHandle } = await import("@/lib/session");
-          const sid = id.slice(id.indexOf(":") + 1);
+          const { openExternalSession, resolveAnySession: resolveHandle, splitHandleId } = await import("@/lib/session");
+          // Collapse a repeated agent prefix: the double id cannot be handed to the
+          // backend as sessionId (session/load rejects it and orphans the child).
+          const { sid } = splitHandleId(id);
           const handle = await openExternalSession(id, { sessionId: sid || undefined }).catch((e: unknown) => {
             externalOpenError = e instanceof Error ? e.message : String(e);
             return undefined;
@@ -353,18 +375,13 @@ export async function GET(
           if (handle && wrappedAfterOpen?.isAlive()) {
             await waitSessionReady(wrappedAfterOpen);
             const cid = canonicalExternalId(id, handle.id);
-            let paged = { messages: [] as unknown[], entryIds: [] as string[], oldestEntryId: null as string | null, hasMore: false, totalCount: 0 };
+            let paged: ReturnType<typeof buildExternalPagedContext> = { messages: [], entryIds: [], oldestEntryId: null, hasMore: false, totalCount: 0 };
             try {
               const r = (await wrappedAfterOpen.send({ type: "get_messages" })) as { entries?: unknown[] } | null;
               paged = buildExternalPagedContext(r?.entries ?? [], { tail: extTail, before: extBefore });
             } catch { /* get_messages unavailable → empty */ }
-            let { messages } = paged;
-            let entryIds = paged.entryIds;
-            const cached = cachedSessionHistory([id, cid, sid]);
-            if (cached && cached.length > messages.length) {
-              messages = cached as typeof messages;
-              entryIds = cached.map((_, index) => `cached-${index}`);
-            }
+            paged = withCachedHistory(cachedSessionHistory([id, cid, sid]), paged);
+            const { messages, entryIds } = paged;
             return NextResponse.json({
               sessionId: cid,
               filePath: "",

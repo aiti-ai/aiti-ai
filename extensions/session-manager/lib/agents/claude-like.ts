@@ -61,10 +61,11 @@ function toolInput(input: unknown): Record<string, unknown> | null {
   return null;
 }
 
-function blockText(content: unknown): { text: string; toolName?: string; tool?: IndexedMessage["tool"] } {
+function blockText(content: unknown): { text: string; thinking?: string; toolName?: string; tool?: IndexedMessage["tool"] } {
   if (typeof content === "string") return { text: content };
   if (!Array.isArray(content)) return { text: "" };
   const parts: string[] = [];
+  const thoughts: string[] = [];
   let toolName: string | undefined;
   let tool: IndexedMessage["tool"] | undefined;
   let toolCount = 0;
@@ -75,6 +76,8 @@ function blockText(content: unknown): { text: string; toolName?: string; tool?: 
     if (blk.type === "text" && typeof blk.text === "string") {
       parts.push(blk.text);
       hasText = true;
+    } else if (blk.type === "thinking" && typeof blk.thinking === "string" && blk.thinking.trim()) {
+      thoughts.push(blk.thinking);
     } else if (blk.type === "tool_use" && typeof blk.name === "string") {
       toolCount++;
       toolName ??= blk.name;
@@ -86,12 +89,16 @@ function blockText(content: unknown): { text: string; toolName?: string; tool?: 
         input: toolInput(blk.input) ?? {},
       };
     }
-    // tool_result/thinking/image blocks intentionally skipped on assistant rows;
-    // user-side tool results are handled by the caller via role mapping.
+    // tool_result/image blocks are handled by the caller (tool pairing / imageAttachments).
   }
   // 单工具且该行无正文才带 tool：消费方（seedHistory）命中 tool 就跳过 text，混排行带上
   // 会把正文丢掉。CC 族实测从不混排（2026-09-21 抽样 40 个会话 2596 条工具行 0 例）。
-  return { text: parts.join("\n"), ...(toolName ? { toolName } : {}), ...(toolCount === 1 && !hasText ? { tool } : {}) };
+  return {
+    text: parts.join("\n"),
+    ...(thoughts.length ? { thinking: thoughts.join("\n\n") } : {}),
+    ...(toolName ? { toolName } : {}),
+    ...(toolCount === 1 && !hasText ? { tool } : {}),
+  };
 }
 
 /** Per-row inline image cap: the parsed rows land in the index/cache, and one full-page
@@ -232,6 +239,10 @@ export function createClaudeLikeAdapter(id: string, label: string, homeSubpath: 
       const messages: IndexedMessage[] = [];
       // callID → 已发出的结构化工具行（tool_result 落在其后的 user 行，回填 output/isError）。
       const openTools = new Map<string, IndexedMessage["tool"]>();
+      // A thinking row carries no body text: attach it to the next assistant row that has
+      // content (a tool row counts — the thought precedes that call/answer). A row of its own
+      // would render an empty bubble in the viewer and inflate messageCount.
+      let pendingThinking: string[] = [];
 
       for (const line of raw.split("\n")) {
         if (!line.trim()) continue;
@@ -264,11 +275,18 @@ export function createClaudeLikeAdapter(id: string, label: string, homeSubpath: 
         const role = e.message.role === "assistant" ? "assistant" : "user";
         // 会话真实模型：最近一条 assistant 行的 message.model（CC jsonl 实测带，如 "glm-5.2"）
         if (role === "assistant" && typeof e.message.model === "string" && e.message.model) model = e.message.model;
-        const { text, toolName, tool } = blockText(e.message.content);
+        const { text, thinking, toolName, tool } = blockText(e.message.content);
+        if (thinking) {
+          if (role === "assistant") pendingThinking.push(thinking);
+        }
         // An image-only prompt (pasted screenshot, no caption) is a real row: dropping it on
         // "no text" took the user's message out of the transcript entirely.
         const images = imageAttachments(e.message.content);
         if (!text.trim() && !images?.length) continue;
+        // A user row does not consume pending thoughts (they belong to the assistant side);
+        // an assistant row without any thinking of its own inherits what came before it.
+        const attached = role === "assistant" && pendingThinking.length ? pendingThinking.join("\n\n") : "";
+        if (attached) pendingThinking = [];
         messageCount++;
         if (!firstMessage && role === "user") firstMessage = (text || "[image]").slice(0, 500);
         if (text) lastMessage = text;
@@ -277,6 +295,7 @@ export function createClaudeLikeAdapter(id: string, label: string, homeSubpath: 
           role,
           ts: e.timestamp ?? null,
           text,
+          ...(attached ? { thinking: attached } : {}),
           ...(images ? { images } : {}),
           ...(toolName ? { toolName } : {}),
           ...(tool ? { tool } : {}),

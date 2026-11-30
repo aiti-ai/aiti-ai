@@ -40,6 +40,11 @@ export interface IndexedMessage {
   provider?: string;
   toolName?: string;
   text: string;
+  /** Thinking body belonging to this row (claude-like agents emit thinking as its own row;
+   *  it is attached to the next assistant row that has content). Never a row of its own: it
+   *  has no text, so a standalone row renders an empty viewer bubble, inflates
+   *  messageCount and leaves an empty FTS row. */
+  thinking?: string;
   /** 消息内嵌图片（zcode 附件等；dataUrl 完整 data: URL）。预览/回放共用。 */
   images?: Array<{ mime: string; filename?: string; dataUrl: string }>;
   /** 结构化工具调用（opencode 系 + claude-like 系 + codex 系 adapter 携带；seedHistory 回放成 pi 形状

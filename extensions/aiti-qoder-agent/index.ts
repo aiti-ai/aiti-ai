@@ -359,11 +359,14 @@ const TASK_SNAPSHOT_SID_RE = /^[A-Za-z0-9._-]{1,128}$/;
 function realSidOf(compositeId: string): string | null {
   if (typeof compositeId !== "string") return null;
   let raw = compositeId;
-  for (const prefix of ["qodercn:", "qoder:"]) {
-    if (compositeId.startsWith(prefix)) {
-      raw = compositeId.slice(prefix.length);
-      break;
-    }
+  // Strip the agent prefix, repeatedly: a client can echo the composite id back
+  // with the prefix doubled ("qodercn:qodercn:<uuid>"). The CLI only knows the
+  // bare uuid; rejecting the doubled spelling made prompts on such a handle fail
+  // with "session not ready" although the reopened page and history worked.
+  for (;;) {
+    const prefix = ["qodercn:", "qoder:"].find((p) => raw.startsWith(p));
+    if (!prefix) break;
+    raw = raw.slice(prefix.length);
   }
   if (raw.includes(":")) return null; // 其他后端的复合 id（pi:/claude:…）不认领
   return raw && !isPlaceholderSid(raw) && TASK_SNAPSHOT_SID_RE.test(raw) ? raw : null;
@@ -868,6 +871,8 @@ type SeedHistoryMessage = {
   model?: unknown;
   provider?: unknown;
   tool?: unknown;
+  /** session-manager `IndexedMessage.thinking`: the reasoning that preceded this row. */
+  thinking?: unknown;
   /** session-manager `IndexedMessage.images` ({mime, dataUrl}): data: URL or remote URL. */
   images?: unknown;
 };
@@ -889,6 +894,11 @@ function seedHistoryEntries(messages: SeedHistoryMessage[], fallbackModel?: stri
     const role = m.role === "assistant" ? "assistant" : "user";
     const model = (typeof m.model === "string" && m.model) || fallbackModel || "";
     const provider = typeof m.provider === "string" && m.provider ? m.provider : "aiti-qoder-agent";
+    // Reasoning first, mirroring the live stream (thinking bubble before the text/tool card).
+    const thinking = role === "assistant" && typeof m.thinking === "string" ? m.thinking : "";
+    if (thinking.trim()) {
+      out.push({ role, content: [{ type: "thinking", thinking }], model, provider });
+    }
     const tool = role === "assistant" ? replay.entries(m.tool, { model, provider }) : null;
     if (tool) {
       out.push(...tool);
@@ -1012,6 +1022,10 @@ export class QoderHandle {
   private releaseHistoryReady: (() => void) | null = null;
   /** session/load 历史回放的 assistant 文本累积（回放完成时落一条 liveHistory）。 */
   private replayAssistant = "";
+  /** Thinking accumulated during replay. Dropping it erased every thinking block from the
+   *  history on each reconnect/reopen: thinking only exists in the live stream (the replay
+   *  gate used to collect the body text only). */
+  private replayThinking = "";
   /** session/new|load 响应的 ACP 目录快照（权限档 + 模型清单）。 */
   private acpModes: { availableModes: Array<{ id: string; name?: string; description?: string }>; currentModeId?: string } | null = null;
   private acpModels: Array<{ modelId: string; name?: string; description?: string }> = [];
@@ -1222,7 +1236,10 @@ export class QoderHandle {
       if (!text) return;
       if (this.loading) {
         // session/load replay: silently accumulate into liveHistory, no live frames.
+        // Thoughts accumulate too: dropping them erased every thinking block from the
+        // transcript on each reopen (they never arrive again outside the live stream).
         if (kind === "agent_message_chunk") this.replayAssistant += text;
+        else this.replayThinking += text;
         return;
       }
       if (kind === "agent_message_chunk") {
@@ -1448,8 +1465,18 @@ export class QoderHandle {
 
   /** session/load replay tail: accumulated assistant text lands as one liveHistory entry. */
   private flushReplayAssistant(): void {
+    const model = this.effectiveModel();
+    // Thinking first: live flushes emit the thinking bubble before the text bubble for a turn.
+    if (this.replayThinking.trim()) {
+      this.liveHistory.push({
+        role: "assistant",
+        content: [{ type: "thinking", thinking: this.replayThinking }],
+        model: model?.id ?? "",
+        provider: model?.provider ?? "aiti-qoder-agent",
+      });
+    }
+    this.replayThinking = "";
     if (this.replayAssistant.trim()) {
-      const model = this.effectiveModel();
       this.liveHistory.push({
         role: "assistant",
         content: [{ type: "text", text: this.replayAssistant }],
@@ -1549,22 +1576,31 @@ export class QoderHandle {
     // env 覆盖 > PATH > 安装位兜底（Windows qoderclicn 常不在 PATH）；均未命中留约定名让 spawn fail-loud
     const cli = resolveQoderCli(opts.variant) ?? qoderLoginBin(opts.variant);
     const { agentKey, stateKey } = qoderVariant(opts.variant);
+    // Callers hand back the requested composite id as sessionId when it was
+    // itself double-prefixed ("qodercn:qodercn:<uuid>"). The CLI only knows the
+    // bare uuid: forwarding the prefix makes session/load reject the session and
+    // every reopen spawns another orphaned process.
+    let loadSid = opts.sessionId;
+    if (loadSid) {
+      const repeated = `${agentKey}:`;
+      while (loadSid.startsWith(repeated)) loadSid = loadSid.slice(repeated.length);
+    }
     // 种子模型：显式指定 > 状态文件恢复（重开会话不丢上次切换）；同族 CC CLI，--model 同款
     let seedModel = opts.model?.id;
-    if (!seedModel && opts.sessionId) {
-      const restored = await readExtModelState(stateKey, `${agentKey}:${opts.sessionId}`);
+    if (!seedModel && loadSid) {
+      const restored = await readExtModelState(stateKey, `${agentKey}:${loadSid}`);
       if (restored?.selected?.id) seedModel = restored.selected.id;
     }
     // 新会话（无显式模型/无同会话恢复）→ 该 agent 上次使用的模型（per-agent last used）
     // ⚠ 仅新会话：resume 会话模型以 CLI 自身为准，不用 agent 级默认覆盖
-    if (!seedModel && !opts.sessionId) {
+    if (!seedModel && !loadSid) {
       const lastUsed = await readAgentLastUsedModel(stateKey);
       if (lastUsed?.id) seedModel = lastUsed.id;
     }
     // 接管既有会话：一次读取（session-manager 权威存储）同时拿到「原 cwd」与「历史」。
     // cwd 必须以原会话归属为准——qodercli 的 --resume 只在 cwd 对应的项目目录里找历史，
     // 回退到 pi-web 进程 cwd 会报「会话不存在」（URL 直开 / ?session= 恢复都不带 cwd）。
-    const external = opts.sessionId ? await parseExternalSession(`${agentKey}:${opts.sessionId}`) : null;
+    const external = loadSid ? await parseExternalSession(`${agentKey}:${loadSid}`) : null;
     const metaCwd = typeof external?.meta?.cwd === "string" ? external.meta.cwd.trim() : "";
     const cwd = opts.cwd || metaCwd || process.cwd();
     // ACP 驱动（qoderclicn 1.1.81+ 移除 stream-json SDK worker 的入站控制通道）：
@@ -1591,7 +1627,7 @@ export class QoderHandle {
     });
     // One native key shared by the detached registry and the provisional handle id
     // (the ACP session id only arrives with the session/new response).
-    const nativeKey = opts.sessionId ?? `${PLACEHOLDER_MARK}${randomUUID()}`;
+    const nativeKey = loadSid ?? `${PLACEHOLDER_MARK}${randomUUID()}`;
     const child = opts.agentStarter
       ? await opts.agentStarter.spawn(launch.command, launch.args, {
           cwd,
@@ -1619,7 +1655,7 @@ export class QoderHandle {
     // 启动即写状态文件（pi 目录快照 + selected），引导外部 agent
     handle.persistModelState();
     // ACP 握手 + 会话引导（异步不阻塞 start 返回；失败 → markDead → 前端复位）
-    void handle.startSession({ sessionId: opts.sessionId, seedModel });
+    void handle.startSession({ sessionId: loadSid, seedModel });
     return handle;
   }
 
@@ -1750,6 +1786,7 @@ export class QoderHandle {
         // releasing that session. One short retry avoids leaving the reopened
         // session dead on the first attempt (observed 2026-11-23).
         for (let attempt = 0; attempt < 2; attempt++) {
+          const replayMark = this.liveHistory.length;
           try {
             res = await this.acp.request(
               "session/load", { sessionId: opts.sessionId, cwd: this.cwd || undefined, mcpServers: [] }, 150_000,
@@ -1758,6 +1795,13 @@ export class QoderHandle {
           } catch (error) {
             const message = error instanceof Error ? error.message : String(error);
             if (attempt === 0 && /aborted|locked|busy|conflict/i.test(message)) {
+              // The failed attempt may already have streamed part of its replay into
+              // liveHistory (the CLI emits updates before settling the request). Drop
+              // that partial copy, or the retry's replay duplicates the transcript.
+              this.liveHistory.length = replayMark;
+              this.toolCallOpen.clear();
+              this.replayAssistant = "";
+              this.replayThinking = "";
               await new Promise((resolve) => setTimeout(resolve, 1500));
               continue;
             }
@@ -1768,7 +1812,7 @@ export class QoderHandle {
         this.loading = false;
         this.flushStreamMessages();
         this.flushReplayAssistant();
-        this.seedSourceHistoryIfEmpty();
+        this.mergeSourceHistory(opts.sessionId);
       } else {
         const res = await this.acp.request(
           "session/new", { cwd: this.cwd || undefined, mcpServers: [] }, 60_000,
@@ -1812,12 +1856,24 @@ export class QoderHandle {
     }
   }
 
-  /** Seed the source index when the CLI did not replay any history. */
-  private seedSourceHistoryIfEmpty(): void {
+  /**
+   * session/load's replay is a bounded tail (observed: the last ~78 updates, starting
+   * mid-turn), so a non-empty replay is NOT the whole transcript. The source index
+   * parsed by session-manager holds every turn; mirror adopt(): keep whichever copy is
+   * longer. Seeding only when the replay was empty left the page with one user prompt
+   * and dropped the earlier turns entirely.
+   */
+  private mergeSourceHistory(nativeSessionId?: string): void {
     const source = this.sourceHistory;
     this.sourceHistory = null;
-    if (!source?.length || this.liveHistory.length > 0) return;
-    this.seedHistory(source);
+    if (!source?.length) return;
+    if (this.liveHistory.length === 0) {
+      this.seedHistory(source);
+      return;
+    }
+    const fallbackModel = nativeSessionId ? readNativeSessionUsage(nativeSessionId)?.model : undefined;
+    const mapped = seedHistoryEntries(source, fallbackModel);
+    if (mapped.length > this.liveHistory.length) this.restoreHistory(mapped);
   }
 
   /** session/new|load 响应的目录快照（权限档清单 + 模型清单）。 */

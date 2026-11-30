@@ -149,3 +149,78 @@ test("图片行没有可渲染来源时不产出空块（坏索引直接跳过�
   assert.equal(out.length, 1, "无文字且无可用图的行走不进回放");
   assert.equal(out[0].content, "只有文字");
 });
+
+test("session/load 的有界回放被更长的源索引替换（不丢早期提问）", () => {
+  // The CLI replays only the last ~78 updates (observed mid-turn start), so a
+  // non-empty replay must not win over the complete source index.
+  const h = makeHandle();
+  h.getLiveHistory().push({ role: "user", content: "replayed tail" });
+  h.sourceHistory = [
+    { role: "user", text: "第一个提问" },
+    { role: "assistant", text: "第一次回答" },
+    { role: "user", text: "最后一个提问" },
+    { role: "assistant", text: "最后一次回答" },
+  ];
+  h.mergeSourceHistory("test-native-sid");
+  const out = h.getMessages();
+  assert.equal(out.length, 4, "完整源索引胜出");
+  assert.equal(out[0].content, "第一个提问");
+  assert.equal(h.sourceHistory, null, "源索引只用一次");
+});
+
+test("源索引更短时保留 CLI 回放", () => {
+  const h = makeHandle();
+  h.getLiveHistory().push(
+    { role: "assistant", content: [{ type: "text", text: "r1" }] },
+    { role: "assistant", content: [{ type: "text", text: "r2" }] },
+  );
+  h.sourceHistory = [{ role: "user", text: "只有一行" }];
+  h.mergeSourceHistory();
+  const out = h.getMessages();
+  assert.equal(out.length, 2);
+  assert.equal(out[0].content[0].text, "r1");
+});
+
+test("回放为空时用源索引 (seed) 填充", () => {
+  const h = makeHandle();
+  h.sourceHistory = [{ role: "user", text: "hi" }];
+  h.mergeSourceHistory();
+  assert.equal(h.getMessages().length, 1);
+  assert.equal(h.getMessages()[0].content, "hi");
+});
+
+test("session/load 回放的 thinking 落成独立气泡，且排在正文之前", () => {
+  // Thinking only arrives through the live stream; the replay path used to drop
+  // agent_thought_chunk, so every reopen erased the transcript's thinking blocks.
+  const h = makeHandle();
+  h.loading = true;
+  h.onSessionUpdate({ sessionUpdate: "agent_thought_chunk", content: { text: "先看看" } });
+  h.onSessionUpdate({ sessionUpdate: "agent_thought_chunk", content: { text: "再想想" } });
+  h.onSessionUpdate({ sessionUpdate: "agent_message_chunk", content: { text: "答复正文" } });
+  h.flushReplayAssistant();
+  const out = h.getMessages();
+  assert.equal(out.length, 2);
+  assert.deepEqual(out[0].content, [{ type: "thinking", thinking: "先看看再想想" }]);
+  assert.deepEqual(out[1].content, [{ type: "text", text: "答复正文" }]);
+  assert.equal(h.replayThinking, "", "回放累积只在 flush 时消费");
+});
+
+test("源索引的 thinking 回放成正文/工具卡之前的独立思考气泡", () => {
+  // session-manager attaches thinking to the next content row; a replayed thinking bubble must
+  // come before that row (tool card or text bubble), matching the live-stream order.
+  const out = rows([
+    { role: "user", text: "继续" },
+    {
+      role: "assistant",
+      text: "🛠 Bash ls",
+      thinking: "先看一眼目录",
+      tool: { callID: "c1", name: "Bash", input: { command: "ls" }, output: "a" },
+    },
+    { role: "assistant", text: "好了", thinking: "收尾" },
+  ]);
+  assert.deepEqual(out.map((m) => m.role), ["user", "assistant", "assistant", "toolResult", "assistant", "assistant"]);
+  assert.deepEqual(out[1].content, [{ type: "thinking", thinking: "先看一眼目录" }]);
+  assert.equal(out[2].content[0].type, "toolCall");
+  assert.deepEqual(out[4].content, [{ type: "thinking", thinking: "收尾" }]);
+  assert.deepEqual(out[5].content, [{ type: "text", text: "好了" }]);
+});

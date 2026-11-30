@@ -139,4 +139,36 @@ test("首个 user 行只有图时 firstMessage 是占位（会话列表不空白
   assert.deepEqual(parsed.messages[0].images, [{ mime: "image/webp", dataUrl: "https://x.test/a.webp" }]);
 });
 
+test("thinking 行挂到其后第一条 assistant 行（工具行也算），不单独成行", () => {
+  // qoder emits thinking as its own text-less row. A standalone row gives the viewer an empty
+  // bubble and inflates messageCount; dropping it hides all reasoning from the history. Attach
+  // it to the next content row instead.
+  const parsed = parse([
+    LINE("user", "user", "查一下"),
+    LINE("assistant", "assistant", [{ type: "thinking", thinking: "先看 hook 文档", signature: "s" }]),
+    LINE("assistant", "assistant", [{ type: "thinking", thinking: "再搜代码", signature: "s" }]),
+    CALL("tu_1", "Bash", { command: "rg hook" }),
+    RESULT("tu_1", "ok"),
+    LINE("assistant", "assistant", [{ type: "text", text: "有，大致这样" }]),
+  ]);
+  assert.equal(parsed.messages.length, 3, "thinking 不单独成行");
+  assert.equal(parsed.messages[1].toolName, "Bash");
+  assert.equal(parsed.messages[1].thinking, "先看 hook 文档\n\n再搜代码", "多条思考按出现顺序合并");
+  assert.equal(parsed.messages[2].text, "有，大致这样");
+  assert.equal(parsed.messages[2].thinking, undefined, "思考只归属一次");
+  assert.equal(parsed.meta.messageCount, 3);
+});
+
+test("thinking 与正文同一条目时随行带出", () => {
+  const parsed = parse([
+    LINE("assistant", "assistant", [
+      { type: "thinking", thinking: "算一下", signature: "s" },
+      { type: "text", text: "结果是 4" },
+    ]),
+  ]);
+  assert.equal(parsed.messages.length, 1);
+  assert.equal(parsed.messages[0].text, "结果是 4");
+  assert.equal(parsed.messages[0].thinking, "算一下");
+});
+
 test.after(() => { rmSync(ROOT, { recursive: true, force: true }); });

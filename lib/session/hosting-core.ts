@@ -192,6 +192,24 @@ function readHeader(deps: HostingDeps, file: string): SessionHeaderLike | null {
   }
 }
 
+/**
+ * Canonical composite id: collapses a repeated agent prefix
+ * ("qodercn:qodercn:<uuid>" → "qodercn:<uuid>"). The repeated prefix is a
+ * client round-trip artifact, never part of a native session id; storing it as
+ * a handle key or placeholder extId makes the same backend session appear under
+ * two ids (duplicate sidebar rows, prompts routed to a handle whose id the
+ * backend cannot parse).
+ */
+export function canonicalCompositeId(id: string): string {
+  const colon = id.indexOf(":");
+  if (colon <= 0) return id;
+  const agent = id.slice(0, colon);
+  let sid = id.slice(colon + 1);
+  const repeated = `${agent}:`;
+  while (sid.startsWith(repeated)) sid = sid.slice(repeated.length);
+  return sid ? `${agent}:${sid}` : id;
+}
+
 /** Composite-id / placeholder-header identity resolution (no filesystem assumption). */
 export function resolveSessionIdentity(id: string, header: SessionHeaderLike | null): {
   agent: string;
@@ -201,20 +219,26 @@ export function resolveSessionIdentity(id: string, header: SessionHeaderLike | n
   const colon = id.indexOf(":");
   if (colon > 0) {
     const prefix = id.slice(0, colon);
+    // A client can round-trip a composite id through another prefixing layer
+    // ("qodercn:qodercn:<uuid>"). The repeated prefix is not part of the native
+    // session id; forwarding it breaks session/load and the preference/cache keys.
+    let native = id.slice(colon + 1);
+    const repeated = `${prefix}:`;
+    while (native.startsWith(repeated)) native = native.slice(repeated.length);
     // "pi:<uuid>" is a local pi reference, not an external agent.
     if (prefix === "pi") {
-      return { agent: "pi", nativeSessionId: id.slice(colon + 1), external: false };
+      return { agent: "pi", nativeSessionId: native, external: false };
     }
-    return { agent: prefix, nativeSessionId: id.slice(colon + 1), external: true };
+    return { agent: prefix, nativeSessionId: native, external: true };
   }
   const extId = typeof header?.extId === "string" ? header.extId : "";
   const extColon = extId.indexOf(":");
   if (extColon > 0) {
-    return {
-      agent: extId.slice(0, extColon),
-      nativeSessionId: extId.slice(extColon + 1),
-      external: true,
-    };
+    const agent = extId.slice(0, extColon);
+    let native = extId.slice(extColon + 1);
+    const repeated = `${agent}:`;
+    while (native.startsWith(repeated)) native = native.slice(repeated.length);
+    return { agent, nativeSessionId: native, external: true };
   }
   const headerAgent = typeof header?.agent === "string" && header.agent ? header.agent : "pi";
   return { agent: headerAgent, nativeSessionId: id, external: headerAgent !== "pi" };

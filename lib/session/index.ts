@@ -80,6 +80,7 @@ import { describeDetachSupport, getAgentStarters, getDetachedPreference, getWrap
 import type { DetachSupportInfo } from "../agent-starter/index.ts";
 import type { ChildProcess } from "node:child_process";
 import { ensurePlaceholder, rebindPlaceholder, aliasPlaceholder, getPlaceholder, isProvisionalExtSid } from "./placeholder.ts";
+import { canonicalCompositeId } from "./hosting-core.ts";
 
 function listProviderNames(): string[] {
   return listProviders().map((p) => p.type);
@@ -116,11 +117,17 @@ export function listProviderInfos(): ProviderInfo[] {
  * Split an all-sessions composite id ("claude:<uuid>") into its parts.
  * Plain ids are host-native pi sessions (agent "pi"). Same convention as
  * session-manager's lib/agents/types.ts splitExtId — keep both in sync.
+ *
+ * A client that round-trips a composite id through another layer prefixes the
+ * agent again ("qodercn:qodercn:<uuid>"); the repeated prefix is never part of
+ * a native session id, and passing it to session/load makes the CLI reject the
+ * session and leaves provider processes orphaned.
  */
 export function splitHandleId(id: string): { agent: string; sid: string } {
-  const i = id.indexOf(":");
-  if (i <= 0) return { agent: "pi", sid: id };
-  return { agent: id.slice(0, i), sid: id.slice(i + 1) };
+  const canonical = canonicalCompositeId(id);
+  const i = canonical.indexOf(":");
+  if (i <= 0) return { agent: "pi", sid: canonical };
+  return { agent: canonical.slice(0, i), sid: canonical.slice(i + 1) };
 }
 
 /**
@@ -350,9 +357,18 @@ export async function openExternalSession(
   compositeId: string,
   options: Omit<CreateSessionOptions, "sessionFile"> & { sessionId?: string; /** Placeholder-file display name (the real title, passed when taking over from All Sessions) */ name?: string } = {},
 ): Promise<SessionHandle | undefined> {
-  const requestedId = compositeId;
-  const { agent } = splitHandleId(compositeId);
-  let sid = splitHandleId(compositeId).sid;
+  const requestedId = canonicalCompositeId(compositeId);
+  compositeId = requestedId;
+  const { agent, sid: parsedSid } = splitHandleId(compositeId);
+  let sid = parsedSid;
+  // Callers that echo the requested composite id back as sessionId hand over the
+  // repeated agent prefix too; providers must only ever see the bare native id.
+  if (options.sessionId) {
+    const repeated = `${agent}:`;
+    let next = options.sessionId;
+    while (next.startsWith(repeated)) next = next.slice(repeated.length);
+    if (next !== options.sessionId) options = { ...options, sessionId: next };
+  }
   // Resume-without-cwd recovery (composite-id URL restore after a host restart): the
   // caller only knows the session id — the workspace lives in the session file header.
   // Resolve it once so backend children spawn in the session's real workspace instead
@@ -392,7 +408,7 @@ export async function openExternalSession(
   if (isProvisionalExtSid(sid)) {
     const alias = getPlaceholder(compositeId);
     if (!alias || alias.extId === compositeId) return undefined;
-    compositeId = alias.extId;
+    compositeId = canonicalCompositeId(alias.extId);
     sid = splitHandleId(compositeId).sid;
     options = { ...options, sessionId: sid }; // the caller-supplied placeholder sid is voided
   }
@@ -1069,10 +1085,13 @@ export async function resolvePlaceholderSession(id: string): Promise<WrappedSess
   if (!fp) return undefined;
   const header = readSessionHeader(fp) as unknown as { extId?: string } | null;
   if (!header?.extId || !header.extId.includes(":")) return undefined;
+  // Legacy placeholders may carry the repeated agent prefix; normalize so the
+  // alias key and child lookup stay canonical.
+  const extId = canonicalCompositeId(header.extId);
   const existing = resolveAnySession(id);
   if (existing?.isAlive()) return existing;
-  const sid = header.extId.slice(header.extId.indexOf(":") + 1);
-  const handle = await openExternalSession(header.extId, { ...(sid ? { sessionId: sid } : {}) }).catch(() => undefined);
+  const sid = extId.slice(extId.indexOf(":") + 1);
+  const handle = await openExternalSession(extId, { ...(sid ? { sessionId: sid } : {}) }).catch(() => undefined);
   if (!handle?.alive()) return undefined;
   putHandleAt(id, handle);
   return resolveAnySession(id);
@@ -1086,15 +1105,17 @@ export async function resolvePlaceholderSession(id: string): Promise<WrappedSess
  * placeholder sid, no provider able to drive the agent, or the backend won't open.
  */
 export async function resolveExternalCompositeSession(id: string): Promise<WrappedSessionLike | undefined> {
-  if (!id.includes(":") || id.startsWith("pi:")) return undefined;
-  const existing = resolveAnySession(id);
+  const canonical = canonicalCompositeId(id);
+  if (!canonical.includes(":") || canonical.startsWith("pi:")) return undefined;
+  const existing = resolveAnySession(canonical) ?? resolveAnySession(id);
   if (existing?.isAlive()) return existing;
-  const { sid } = splitHandleId(id);
+  const { sid } = splitHandleId(canonical);
   if (!sid || isProvisionalExtSid(sid)) return undefined;
-  const handle = await openExternalSession(id, { sessionId: sid }).catch(() => undefined);
+  const handle = await openExternalSession(canonical, { sessionId: sid }).catch(() => undefined);
   if (!handle?.alive()) return undefined;
-  putHandleAt(id, handle);
-  return resolveAnySession(id);
+  putHandleAt(canonical, handle);
+  if (id !== canonical) putHandleAt(id, handle);
+  return resolveAnySession(canonical);
 }
 
 /** The registry key a handle was first stored under (identity compare). */

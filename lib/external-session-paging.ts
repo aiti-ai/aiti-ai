@@ -49,6 +49,12 @@ export function buildExternalPagedContext(
   const all = normalizeRawMessages(rawEntries);
   const tail = opts.tail && opts.tail > 0 ? Math.min(opts.tail, 1000) : all.length;
   const beforeIdx = parseExternalEntryId(opts.before);
+  if (opts.before && beforeIdx === null) {
+    // A cursor this source cannot address (a cached-* snapshot replaced the page,
+    // or a stale session-view cursor): falling back to the tail would re-send
+    // messages the client already holds and the prepend duplicates the transcript.
+    return { messages: [], entryIds: [], oldestEntryId: null, hasMore: false, totalCount: all.length };
+  }
   const end = beforeIdx !== null ? Math.min(beforeIdx, all.length) : all.length;
   const start = Math.max(0, end - tail);
   const messages = all.slice(start, end);
