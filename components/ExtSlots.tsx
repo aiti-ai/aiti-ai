@@ -1213,6 +1213,9 @@ function ExtErrorIndicator() {
   const { t } = useI18n();
   const [open, setOpen] = useState(false);
   const [copiedId, setCopiedId] = useState<string | null>(null);
+  // Bundled-extension dependency retry (the synthetic pi-web:bundled-reconcile entry):
+  // POST starts the install in the background; the button guards against double clicks.
+  const [retryingDepInstall, setRetryingDepInstall] = useState(false);
   const copyTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const btnRef = useRef<HTMLButtonElement>(null);
   const [pos, setPos] = useState<{ left: number; top: number } | null>(null);
@@ -1418,6 +1421,22 @@ function ExtErrorIndicator() {
             ) : null}
             <span style={{ marginLeft: "auto" }} />
             <button onClick={() => copy(cur)} title={t("extPanel.copyTitle")} style={btn}>{copiedId === cur.id ? t("extPanel.copied") : t("extPanel.copy")}</button>
+            {cur.id === "ext-load-pi-web:bundled-reconcile" && (
+              <button
+                disabled={retryingDepInstall}
+                onClick={async () => {
+                  setRetryingDepInstall(true);
+                  try {
+                    await fetch(apiUrl("/api/extensions/reconcile-deps"), { method: "POST" });
+                  } catch { /* the failure stays in the marker; the panel is refreshed on reload */ }
+                  setRetryingDepInstall(false);
+                }}
+                title={t("extPanel.retryInstallTitle")}
+                style={{ ...btn, opacity: retryingDepInstall ? 0.5 : 1 }}
+              >
+                {t("extPanel.retryInstall")}
+              </button>
+            )}
             {cur.kind === "render" && (
               <button onClick={() => { unregisterExtSlotError(cur.id); cur.reset(); }} title={t("extPanel.dismissTitle")} style={btn}>{t("extPanel.dismiss")}</button>
             )}
