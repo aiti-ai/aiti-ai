@@ -1018,6 +1018,7 @@ export default {
         type: "codex",
         label: "OpenAI Codex CLI",
         agentKey: "codex",
+        reapable: true, // CLI process spawned by pi-web (idle reap, E6)
         // Model Gateway: codex speaks the OpenAI Responses protocol (wire_api="responses");
         // the generated CODEX_HOME points at the gateway's /v1/responses, and the model
         // ref travels per turn → rpc posture (hot switch).

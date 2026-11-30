@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
-import { resolveSessionPath, openSessionManager, buildSessionContext, preferDiskHistory } from "@/lib/session-reader";
+import { resolveSessionPath, openSessionManager, buildSessionContext, preferDiskHistory, readSessionHeader } from "@/lib/session-reader";
+import { externalColdReadEnabled, hasExternalHistoryService, isExternalCompositeId, readExternalColdHistory } from "@/lib/external-cold-read";
 import { getRpcSession } from "@/lib/rpc-manager";
 import { resolveAttachBySessionId, attachIfBridged, handleModelToClient, resolveAnySession, resolveExternalCompositeSession } from "@/lib/session";
 import { buildExternalPagedContext } from "@/lib/external-session-paging";
@@ -57,6 +58,38 @@ export async function GET(
   const before = url.searchParams.get("before") ?? undefined;
 
   try {
+    // E3: external sessions with no live handle are paged from the cold index —
+    // scrolling history must never resume the backend process. The check runs
+    // before resolveAttachBySessionId / resolveExternalCompositeSession (both may spawn).
+    const earlyFile = await resolveSessionPath(id);
+    const earlyHeader = earlyFile ? readSessionHeader(earlyFile) as unknown as { agent?: string; extId?: string } | null : null;
+    const extId = earlyHeader?.extId ?? (isExternalCompositeId(id) ? id : undefined);
+    const extAgent = earlyHeader?.agent || (extId ? extId.slice(0, extId.indexOf(":")) : "");
+    const liveAnywhere = getRpcSession(id)?.isAlive()
+      || resolveAnySession(id)?.isAlive()
+      || (extId ? resolveAnySession(extId)?.isAlive() : false);
+    if (extId && !liveAnywhere && extAgent !== "pi" && externalColdReadEnabled(extAgent) && hasExternalHistoryService()) {
+      const cold = await readExternalColdHistory([extId, id, extId.slice(extId.indexOf(":") + 1)], {
+        deferMedia: deferToolResultImages,
+        force: url.searchParams.get("force") === "1",
+      });
+      const paged = buildExternalPagedContext(cold?.messages ?? [], { tail, before });
+      return NextResponse.json({
+        context: {
+          messages: paged.messages,
+          entryIds: paged.entryIds,
+          oldestEntryId: paged.oldestEntryId,
+          hasMore: paged.hasMore,
+          model: cold?.model ? { provider: cold.model.provider, modelId: cold.model.id } : null,
+          thinkingLevel: "off",
+        },
+        ...(cold?.sourceEntryIds ? { sourceEntryIds: cold.sourceEntryIds } : {}),
+        ...(cold ? {} : { historyUnavailable: true }),
+        tail,
+        before: before ?? null,
+      });
+    }
+
     // Bridge-occupancy detection comes first (same as sessions/[id]): when the file is
     // claimed by a TUI bridge the context goes through the bridge's get_messages -- the
     // disk file may lag the bridge's in-memory state (an in-progress turn not yet
