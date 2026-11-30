@@ -388,11 +388,12 @@ export function watchHandleRunning(handle: { id: string; subscribe(listener: (e:
   if (runningWatched.has(handle)) return;
   runningWatched.add(handle);
   handle.subscribe((event) => {
-    // Any event means the hosted process just produced output — the idle
-    // governor treats that as activity and re-arms (same contract as the
-    // wrapper-side reaper, which also resets on output).
-    noteHandleActivity(handle.id);
     const t = event.type;
+    // Only a turn boundary re-arms the clock: it guards the race where a turn
+    // starts exactly while the timer fires (isRunning() may not be set yet).
+    // Endpoint telemetry (message_update, resource samples, lifecycle
+    // notifications) deliberately does not — see the governor header.
+    if (t === "agent_start" || t === "turn_start") noteHandleActivity(handle.id);
     if (t === "agent_start" || t === "agent_end" || t === "agent_settled" || t === "turn_start" || t === "turn_end") {
       notifyHandleRunningChange();
       // Common backend-extension timing (verified on zcode/codex/claude-code/
@@ -413,13 +414,21 @@ export function watchHandleRunning(handle: { id: string; subscribe(listener: (e:
 // Idle governor (2026-11-19) — unified lifecycle for wrapper-hosted sessions.
 //
 // Mirrors the in-process rpc wrapper GC (rpc-manager resetIdleTimer) with the
-// SAME env knob (PI_WEB_IDLE_TIMEOUT_MS): activity re-arms a full timeout, a
-// fire while the session runs re-arms, and a fire while idle really stops the
-// agent process. Scope: only handles the wrapper registry knows (spawn-type
-// backends hosted by agent-starter) — those are the ones that can outlive
-// pi-web and linger forever. Bridge handles (keyed by a file path), external
-// desktop backends (zcode/codex own their processes) and plain direct children
-// (they die with pi-web) are not pi-web's to reap.
+// SAME env knob (PI_WEB_IDLE_TIMEOUT_MS): a page lease renewal or a fresh
+// handle re-arms a full timeout, a fire while the session runs re-arms, and a
+// fire while idle really stops the agent process. Scope: only handles the
+// wrapper registry knows (spawn-type backends hosted by agent-starter) — those
+// are the ones that can outlive pi-web and linger forever. Bridge handles
+// (keyed by a file path), external desktop backends (zcode/codex own their
+// processes) and plain direct children (they die with pi-web) are not pi-web's
+// to reap.
+//
+// Endpoint events do NOT re-arm the timer (2026-11-30): every wrapper-hosted
+// ACP backend streams telemetry (zcode emits a `process/resourceSample`
+// notification every 60s), so the old "any event = activity" rule kept silent
+// sessions alive past every window; the same heartbeat also defeated the
+// wrapper-side reaper. Liveness = a page lease (renewHandleIdle), a turn
+// start (guards the fire/starter race), plus the mid-turn guard at fire time.
 //
 // The stop MUST go through wrapper.kill: handle.dispose() on a detachable
 // child only RELEASES it (detach), which leaves the process running — exactly
@@ -470,7 +479,11 @@ function isReapableHandle(handle: SessionHandle): boolean {
   return listProviders().some((p) => p.type === handle.source && p.reapable === true);
 }
 
-/** Start/re-start the idle clock for one handle (putHandle and every activity). */
+/**
+ * Start/re-start the idle clock for one handle: putHandle (a fresh handle) and
+ * a page lease renewal. Endpoint events deliberately do not come here — see
+ * the governor header (telemetry heartbeats are not user activity).
+ */
 function armHandleIdle(handle: SessionHandle): void {
   const timeoutMs = resolveHandleIdleTimeoutMs();
   if (!(timeoutMs > 0)) return;
@@ -496,7 +509,7 @@ function disarmHandleIdle(id: string): void {
   globalThis.__handleIdleTimers?.delete(id);
 }
 
-/** Any handle event = the hosted process produced output → re-arm. */
+/** A turn just started: re-arm so the mid-run guard never races the timer. */
 function noteHandleActivity(id: string): void {
   const entry = globalThis.__handleIdleTimers?.get(id);
   if (entry) armHandleIdle(entry.handle);

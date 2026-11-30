@@ -14,12 +14,16 @@
  *      agent and mirrors to the other clients (ch4) — the explicit replacement
  *      for terminal echo, since conversational protocols do not echo prompts,
  *   5. clean up (socket, ready marker, registry entry) when the agent is gone,
- *   6. idle reap: with no client attached, an agent that produces no output
- *      for cfg.idleTimeoutMs is stopped (SIGTERM, then SIGKILL after the kill
- *      grace). Any client attached disables the reaper. Output resets the
- *      timer, so a streaming turn keeps the process alive; a silent stretch
- *      longer than the timeout ends in a SIGTERM, which the agent treats as an
- *      orderly shutdown (pending work finishes first).
+ *   6. idle reap: with no client attached, the agent is stopped once it has
+ *      been abandoned for cfg.idleTimeoutMs — unless that window carried real
+ *      work (output above a byte-rate floor, i.e. a turn in flight), which
+ *      buys one more window; a hard cap (2× the timeout from the last detach)
+ *      ends even an honestly streaming orphan. Any client attached disables
+ *      the reaper. Byte volume, not message identity, is the signal: the
+ *      wrapper never parses the agent's protocol, and backends stream
+ *      telemetry heartbeats (zcode: a resource sample every 60s) that would
+ *      otherwise renew the deadline forever. The SIGTERM lets a mid-turn
+ *      agent finish orderly before the SIGKILL grace.
  *
  * Framing: [1 byte channel][4 byte BE length][payload]
  *   ch0 stdin (client -> agent, mirrored as ch4), ch1 stdout, ch2 stderr,
@@ -41,7 +45,18 @@ const LOG_LIMIT = 4 * 1024 * 1024;
 const CLIENT_BUFFER_LIMIT = 8 * 1024 * 1024;
 const EXIT_LINGER_MS = 15000;
 const KILL_GRACE_MS = 3000;
-const IDLE_LOG_MARK = "wrapper: idle reap (no output, no client)\n";
+const IDLE_LOG_MARK = "wrapper: idle reap (no client)\n";
+// Idle activity gate (see the idle reap note). An orphaned agent is kept alive
+// only by output dense enough to be a turn in flight: telemetry heartbeats
+// trickle (zcode: 271 B/min ≈ 4.5 B/s) while a token stream is orders of
+// magnitude denser. Byte volume rather than message identity — the wrapper
+// never parses the agent's protocol, and heartbeat payloads carry counters
+// (uptime, elapsedMs), so identical repeats are rare anyway.
+const IDLE_ACTIVE_MIN_BPS = 16;
+const IDLE_ACTIVE_MIN_BYTES = 512;
+// Hard cap from the last detach: even an honestly streaming orphan is stopped
+// after this many idle timeouts, because nobody can be reading it.
+const IDLE_MAX_WITHOUT_CLIENT_FACTOR = 2;
 
 function parseArgs(argv) {
   let config = "";
@@ -179,23 +194,47 @@ function main() {
   // handshakeSent, terminalSent }. A liveness probe never joins this set.
   const clients = new Set();
 
-  // ---- idle reap (no client attached, no output) ---------------------------
-  // Same lifecycle contract as pi-web's in-process session GC: while a client
-  // (pi-web) is attached the host manages the agent, so the reaper is
-  // disarmed; the moment the last client goes away the timer starts, every
-  // output byte re-arms it, and a fire stops the agent. The SIGTERM lets a
-  // mid-turn agent finish orderly before the SIGKILL grace.
+  // ---- idle reap (no client attached) -------------------------------------
+  // While a client (pi-web) is attached the host manages the agent, so the
+  // reaper is disarmed. When the last client goes away a window of
+  // idleTimeoutMs starts; a fire reaps unless the window carried real work —
+  // at least IDLE_ACTIVE_MIN_BYTES and IDLE_ACTIVE_MIN_BPS of output. Byte
+  // volume is the only signal available here (the wrapper never parses the
+  // agent's protocol), and it separates the two cases cleanly: ACP backends
+  // trickle telemetry (zcode's `process/resourceSample`, 271 B every 60s)
+  // while a streaming turn is far denser. A qualifying window buys exactly one
+  // more window; IDLE_MAX_WITHOUT_CLIENT_FACTOR caps the total, so an
+  // abandoned wrapper always ends. The SIGTERM lets a mid-turn agent finish
+  // orderly before the SIGKILL grace.
+  let idleSince = 0;          // when the last client detached (0 = a client is attached)
+  let windowBytes = 0;        // agent output bytes within the current window
+  let windowStartedAt = 0;
+  const idleMaxWithoutClientMs = idleTimeoutMs * IDLE_MAX_WITHOUT_CLIENT_FACTOR;
+
   function disarmIdle() {
     if (idleTimer) { clearTimeout(idleTimer); idleTimer = null; }
   }
   function armIdle() {
     disarmIdle();
     if (!idleTimeoutMs || shuttingDown || !child || exitInfo) return;
+    const now = Date.now();
+    if (!idleSince) idleSince = now;
+    windowBytes = 0;
+    windowStartedAt = now;
     idleTimer = setTimeout(function () { idleTimer = null; reapIdle(); }, idleTimeoutMs);
     idleTimer.unref();
   }
   function reapIdle() {
     if (clients.size > 0 || shuttingDown || !child || exitInfo) return;
+    const now = Date.now();
+    const windowMs = Math.max(1, now - windowStartedAt);
+    const minBytes = Math.max(IDLE_ACTIVE_MIN_BYTES, Math.ceil((windowMs / 1000) * IDLE_ACTIVE_MIN_BPS));
+    const abandonedMs = idleSince ? now - idleSince : windowMs;
+    // Still streaming and still inside the cap: one more window.
+    if (windowBytes >= minBytes && abandonedMs < idleMaxWithoutClientMs) {
+      armIdle();
+      return;
+    }
     appendLog(Buffer.from(IDLE_LOG_MARK, "utf8"));
     try { child.kill("SIGTERM"); } catch (e) { /* already gone */ }
     killGraceTimer = setTimeout(function () {
@@ -346,6 +385,7 @@ function main() {
       // Multi-writer: join the set; nobody is superseded (the legacy
       // single-writer promote used to end the previous client here).
       clients.add(record);
+      idleSince = 0;
       broadcastPeers();
       // Handshake at join time: the journal replay is current (frames emitted
       // while this socket was pending are in it, not lost to a gap).
@@ -399,7 +439,7 @@ function main() {
     });
     /**
      * Socket teardown. Only a real writer leaving hands the lifecycle back to
-     * the reaper: the idle clock measures SILENCE, so a liveness probe or a
+     * the reaper: the idle clock measures ATTACHMENT, so a liveness probe or a
      * writer-count query closing must not push the deadline forward (every
      * probe from the hosting panel used to renew the full timeout — a stale
      * wrapper then never reaped while any UI was polling it).
@@ -534,7 +574,7 @@ function main() {
     if (child.stdout) {
       child.stdout.on("data", function (buf) {
         appendJournal(CH_STDOUT, buf);
-        if (clients.size === 0) armIdle();
+        if (clients.size === 0) windowBytes += buf.length;
         if (clients.size > 0) writeAllClients(encodeFrame(CH_STDOUT, buf));
       });
       child.stdout.on("error", function () { /* child died mid-read */ });
@@ -543,7 +583,7 @@ function main() {
       child.stderr.on("data", function (buf) {
         appendLog(buf);
         appendJournal(CH_STDERR, buf);
-        if (clients.size === 0) armIdle();
+        if (clients.size === 0) windowBytes += buf.length;
         if (clients.size > 0) writeAllClients(encodeFrame(CH_STDERR, buf));
       });
       child.stderr.on("error", function () { /* child died mid-read */ });
