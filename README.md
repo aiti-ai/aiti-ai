@@ -56,6 +56,16 @@ Want to look around first? A static, backend-free copy of this UI is live at **[
 
 Pi Web requires Node.js 22.19.0 or newer. Check your version with `node --version`, then run:
 
+> **Linux build tools (first start):** Pi Web installs the runtime dependencies of its bundled
+extensions into `~/.pi/web/node_modules` on first launch. Some of them are native modules
+(notably `node-pty`), so install the toolchain first:
+>`sudo apt-get install -y build-essential python3` (Debian/Ubuntu), the equivalent for your
+distribution, or `xcode-select --install` on macOS. Without it that install fails and the
+dependent extensions stay unavailable; the page shows the npm error plus the retry entry
+(`POST /api/extensions/reconcile-deps`) instead of hiding them. The install runs in the
+background — if it finishes after the server came up, reload the page or use **Reload all**
+in the Extensions panel.
+
 ```bash
 npx @aiti-ai/pi-web@latest
 ```
