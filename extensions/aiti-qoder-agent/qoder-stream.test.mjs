@@ -99,6 +99,70 @@ test("tool_call → assistant toolCall 卡（_meta.qoder.toolName 优先）；co
   await h.dispose();
 });
 
+test("edit call keeps the ACP diff block and attaches a patch the host can draw", async () => {
+  const { h, events, stub } = await makeReadyHandle(QoderHandle);
+  stub.notify({
+    sessionUpdate: "tool_call",
+    toolCallId: "call_edit_1",
+    status: "pending",
+    title: "Edit D:/work/A.java",
+    kind: "edit",
+    rawInput: { file_path: "D:/work/A.java" },
+    content: [{ type: "diff", path: "D:/work/A.java", oldText: "int a = 1;", newText: "int a = 2;" }],
+    _meta: { qoder: { toolName: "Edit" } },
+  });
+  await flush();
+  const card = events.filter((e) => e.type === "message_end").map((e) => e.message)
+    .find((m) => m?.content?.[0]?.type === "toolCall");
+  assert.deepEqual(card?.content?.[0]?.input?.edits, [{ oldText: "int a = 1;", newText: "int a = 2;" }]);
+
+  stub.notify({
+    sessionUpdate: "tool_call_update",
+    toolCallId: "call_edit_1",
+    status: "completed",
+    content: [{ type: "content", content: { type: "text", text: "Successfully modified file: D:/work/A.java (1 replacements)." } }],
+  });
+  await flush();
+  const result = events.filter((e) => e.type === "message_end").map((e) => e.message)
+    .find((m) => m?.role === "toolResult");
+  assert.equal(result?.toolCallId, "call_edit_1");
+  assert.equal(result?.content?.[0]?.text, "Successfully modified file: D:/work/A.java (1 replacements).");
+  assert.match(result?.details?.patch ?? "", /^--- D:\/work\/A\.java$/m);
+  assert.match(result?.details?.patch ?? "", /^-int a = 1;$/m);
+  assert.match(result?.details?.patch ?? "", /^\+int a = 2;$/m);
+  await h.dispose();
+});
+
+test("edit args with old_string/new_string still produce a patch without a diff block", async () => {
+  const { h, events, stub } = await makeReadyHandle(QoderHandle);
+  stub.notify({
+    sessionUpdate: "tool_call",
+    toolCallId: "call_edit_2",
+    status: "in_progress",
+    title: "Edit B.java",
+    rawInput: { file_path: "B.java", old_string: "before", new_string: "after" },
+    _meta: { qoder: { toolName: "Edit" } },
+  });
+  await flush();
+  const card = events.filter((e) => e.type === "message_end").map((e) => e.message)
+    .find((m) => m?.content?.[0]?.type === "toolCall");
+  assert.deepEqual(card?.content?.[0]?.input?.edits, [{ oldText: "before", newText: "after" }]);
+
+  stub.notify({
+    sessionUpdate: "tool_call_update",
+    toolCallId: "call_edit_2",
+    status: "completed",
+    content: [{ type: "diff", path: "B.java", oldText: "before", newText: "after" }],
+    rawOutput: "ok",
+  });
+  await flush();
+  const result = events.filter((e) => e.type === "message_end").map((e) => e.message)
+    .find((m) => m?.role === "toolResult");
+  assert.match(result?.details?.patch ?? "", /^\+after$/m);
+  assert.equal(result?.content?.[0]?.text, "ok", "a diff block does not replace the result text");
+  await h.dispose();
+});
+
 test("回放单帧 completed tool_call：卡 + 结果两条都落 liveHistory（不留匿名结果）", async () => {
   const sid = "sid-replay-1";
   const { h, stub } = await makeReadyHandle(QoderHandle, { sessionId: sid, stubOpts: { sessionId: sid } });
