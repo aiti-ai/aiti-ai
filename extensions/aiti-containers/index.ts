@@ -14,6 +14,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import {
   MAX_TAIL,
+  collectPruneCandidates,
   collectState,
   collectUsage,
   fetchInspect,
@@ -347,6 +348,10 @@ export default {
             return json({ ok: false, error: msg(e) }, 500);
           }
         }
+        if (req.method === "GET" && p[0] === "prune-candidates") {
+          const rt = await getRuntime(ctx);
+          return json({ ...(await collectPruneCandidates(rt)), ts: Date.now() });
+        }
         if (req.method === "POST" && p[0] === "action") {
           const body = (await req.json().catch(() => ({}))) as ActionRequest;
           const r = await performAction(ctx, body);
@@ -421,8 +426,9 @@ export default {
             description:
               "对容器资源执行白名单动作。kind=containers|images|volumes|networks|compose|system；" +
               "action：containers=start|stop|restart|remove；images=pull|remove|prune；volumes=create|remove|prune；" +
-              "networks=create|remove|prune；compose=up|down|restart|stop；system=prune。" +
-              "危险动作（remove/prune/compose down/system prune）必须先向用户展示动作原文并获得明确同意，再以 confirm:true 重调。",
+              "networks=create|remove|prune；compose=up|down|restart|stop；system=prune|pruneCache。" +
+              "危险动作（remove/prune/compose down/system prune/pruneCache）必须先向用户展示动作原文并获得明确同意，再以 confirm:true 重调。" +
+              "pruneCache=清空构建缓存（docker builder prune -f，无法逐条选择）。",
             parameters: {
               type: "object",
               properties: {
