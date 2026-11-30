@@ -76,10 +76,21 @@ export function createWindsurfAdapter(): AgentAdapter {
         const rows = db.prepare("SELECT kind, payload FROM messages ORDER BY position").all() as AcpRow[];
         const messages: IndexedMessage[] = [];
         let firstMessage = "", lastMessage = "";
+        let pendingThinking = "";
 
         for (const r of rows) {
-          // skip agent_thought (reasoning) — keep the timeline clean
-          if (r.kind !== "agent_message") continue;
+          if (r.kind !== "agent_message") {
+            // agent_thought rows are reasoning: collect them and attach to the next message
+            // row (a standalone thought row would render an empty bubble).
+            if (r.kind === "agent_thought") {
+              try {
+                const thought = JSON.parse(r.payload) as AcpPayload;
+                const t = (thought.content ?? []).map((c) => c.content?.text ?? "").join("").trim();
+                if (t) pendingThinking += (pendingThinking ? "\n\n" : "") + t;
+              } catch { /* malformed row */ }
+            }
+            continue;
+          }
           let p: AcpPayload;
           try { p = JSON.parse(r.payload) as AcpPayload; } catch { continue; }
           const text = (p.content ?? [])
@@ -87,7 +98,14 @@ export function createWindsurfAdapter(): AgentAdapter {
             .join("")
             .trim();
           if (!text) continue;
-          messages.push({ entryId: `${messages.length + 1}`, role: "assistant", ts: null, text });
+          messages.push({
+            entryId: `${messages.length + 1}`,
+            role: "assistant",
+            ts: null,
+            ...(pendingThinking ? { thinking: pendingThinking } : {}),
+            text,
+          });
+          pendingThinking = "";
           lastMessage = text;
         }
 

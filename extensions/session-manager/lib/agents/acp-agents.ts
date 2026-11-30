@@ -301,18 +301,32 @@ export function createAuggieAdapter(): AgentAdapter {
 	}
 
 	/** Flatten the three known container shapes (turns[].chunks[] / chatHistory[] / messages[]) into role-tagged entries. */
-	function entriesOf(doc: AuggieDoc): Array<{ role: "user" | "assistant"; text: string; ts: string | null }> {
-		const out: Array<{ role: "user" | "assistant"; text: string; ts: string | null }> = [];
+	function entriesOf(doc: AuggieDoc): Array<{ role: "user" | "assistant"; text: string; ts: string | null; thinking?: string }> {
+		const out: Array<{ role: "user" | "assistant"; text: string; ts: string | null; thinking?: string }> = [];
+		// Reasoning chunks are collected and ride on the next assistant row (a standalone
+		// thought row would render as an empty bubble and inflate messageCount).
+		let pendingThinking = "";
 		const pushChunk = (c: AuggieChunk | undefined, turnRole?: string): void => {
 			if (!c || typeof c !== "object") return;
 			// 非消息块（工具调用/推理/系统注入）不进会话文本面
 			const ct = typeof c.type === "string" ? c.type.toLowerCase() : "";
-			if (ct.includes("tool") || ct.includes("thinking") || ct.includes("reasoning") || ct === "system") return;
+			if (ct.includes("thinking") || ct.includes("reasoning")) {
+				const thought = blocksText(c.text ?? c.content ?? c.message?.content).trim();
+				if (thought) pendingThinking += (pendingThinking ? "\n\n" : "") + thought;
+				return;
+			}
+			if (ct.includes("tool") || ct === "system") return;
 			const role = auggieRoleOf(c.role, c.type, turnRole, c.message?.role);
 			if (!role) return;
 			const text = blocksText(c.text ?? c.content ?? c.message?.content);
 			if (!text) return;
-			out.push({ role, text, ts: null });
+			out.push({
+				role,
+				text,
+				ts: null,
+				...(role === "assistant" && pendingThinking ? { thinking: pendingThinking } : {}),
+			});
+			if (role === "assistant") pendingThinking = "";
 		};
 		for (const t of doc.turns ?? []) {
 			if (!t || typeof t !== "object") continue;
@@ -345,7 +359,13 @@ export function createAuggieAdapter(): AgentAdapter {
 			try { doc = JSON.parse(readFileSync(ref.path, "utf8")) as AuggieDoc; } catch { return null; }
 			const entries = entriesOf(doc);
 			if (!entries.length) return null;
-			const messages: IndexedMessage[] = entries.map((e, i) => ({ entryId: `${i + 1}`, role: e.role, ts: e.ts, text: e.text }));
+			const messages: IndexedMessage[] = entries.map((e, i) => ({
+				entryId: `${i + 1}`,
+				role: e.role,
+				ts: e.ts,
+				...(e.thinking ? { thinking: e.thinking } : {}),
+				text: e.text,
+			}));
 			const modified = mtimeIso(ref.path);
 			return {
 				meta: {
