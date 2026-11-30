@@ -312,6 +312,21 @@ export const STYLES = `
 .amw-footer-status { flex: 1; min-width: 0; overflow: hidden; color: var(--text-dim, #6b7280); font-size: 11px; }
 .amw-footer-actions { display: flex; flex-shrink: 0; align-items: center; justify-content: flex-end; gap: 8px; }
 
+/* ===== Provider detail head (avatar + info + actions): info carries a flex-basis floor so the
+   action group wraps as a whole on narrow panes instead of crushing the info block to a
+   few-px column (which broke every text line word-by-word). Pure flex rules — also reacts
+   to float-panel resize, no media queries needed. ===== */
+.amw-prov-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.amw-prov-info { flex: 1 1 260px; min-width: 0; }
+.amw-prov-actions { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin-left: auto; }
+/* Tree-view summary line ("Configured N providers · path"): squeezed last on wide rows,
+   full-width trailing row on small screens (order pushes it after the action buttons). */
+.amw-stat-line { flex: 1 1 auto; min-width: 120px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-dim, #666); font-size: 11px; }
+@media (max-width: 640px) {
+  .amw-prov-actions { margin-left: 0; }
+  .amw-stat-line { order: 99; flex-basis: 100%; }
+}
+
 /* ===== 多 key / 聚合运行状态（multi-key-status 专用） ===== */
 .amw-st-rows { min-width: 0; border-top: 1px solid var(--border, #e0e0e0); margin-top: 4px; padding-top: 10px; }
 .amw-st-head-row { display: flex; align-items: center; gap: 6px; margin-bottom: 4px; }
