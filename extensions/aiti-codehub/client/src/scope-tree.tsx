@@ -81,7 +81,12 @@ export function ScopeTreeSelect(p: {
   const [open, setOpen] = useState(false);
   const [filter, setFilter] = useState("");
   const [openMap, setOpenMap] = useState<Record<string, boolean>>({});
+  /* popover box in trigger-relative coordinates: on narrow triggers (phone drawer,
+   * docked sidebar) the list must be wider than the trigger and still stay inside
+   * the hosting panel — measured on open, never polled. */
+  const [pop, setPop] = useState<{ width: number; left: number } | null>(null);
   const rootRef = useRef<HTMLDivElement | null>(null);
+  const triggerRef = useRef<HTMLButtonElement | null>(null);
 
   /* load persisted collapse state when the provider changes */
   useEffect(() => {
@@ -136,9 +141,35 @@ export function ScopeTreeSelect(p: {
 
   function toggle(): void {
     const next = !open;
+    if (next) measurePopover();
     setOpen(next);
     if (next) p.onOpen?.();
   }
+
+  /** Size/align the popover: at least 260px (or the trigger, when wider), clamped
+   * to the hosting float panel (or the viewport outside a dialog) with an 8px inset. */
+  function measurePopover(): void {
+    const el = triggerRef.current;
+    if (!el || typeof window === "undefined") return;
+    const r = el.getBoundingClientRect();
+    const host = (el.closest("[data-ext-float]") as HTMLElement | null)?.getBoundingClientRect();
+    const minX = Math.max(0, host ? host.left : 0) + 8;
+    const maxX = Math.min(window.innerWidth, host ? host.right : window.innerWidth) - 8;
+    const width = Math.round(Math.min(Math.max(r.width, 260), Math.max(120, maxX - minX)));
+    /* left offset relative to the trigger: 0 = left-aligned; negative shifts the
+     * popover left so its right edge stays inside the host panel */
+    const left = Math.round(Math.max(minX - r.left, Math.min(0, maxX - width - r.left)));
+    setPop({ width, left });
+  }
+
+  /* keep the measured box in sync while open (rotation / panel resize) */
+  useEffect(() => {
+    if (!open) return;
+    const on = () => measurePopover();
+    window.addEventListener("resize", on);
+    return () => window.removeEventListener("resize", on);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open]);
 
   function pick(id: string): void {
     p.onChange(id);
@@ -230,6 +261,7 @@ export function ScopeTreeSelect(p: {
     <div ref={rootRef} style={{ position: "relative", ...(p.style || {}) }}>
       <button
         type="button"
+        ref={triggerRef}
         onClick={toggle}
         style={{
           ...S.input, display: "flex", alignItems: "center", gap: 6,
@@ -241,8 +273,12 @@ export function ScopeTreeSelect(p: {
       </button>
       {open ? (
         <div
+          /* opt-out: this popover carries its own ✕ but is not a dialog — the
+           * helper's dialog-button scanner must not mount 🔧/🤖 into it */
+          data-aiti-no-dialog-ai="1"
           style={{
-            position: "absolute", top: "calc(100% + 4px)", left: 0, right: 0, zIndex: 60,
+            position: "absolute", top: "calc(100% + 4px)", right: "auto", zIndex: 60,
+            left: pop ? pop.left : 0, width: pop ? pop.width : undefined,
             background: "var(--bg-panel, #141414)", border: "1px solid var(--border, #3a3a3a)",
             borderRadius: 8, boxShadow: "0 8px 24px rgba(0,0,0,0.35)",
             maxHeight: 360, overflowY: "auto", padding: 4, display: "flex", flexDirection: "column", gap: 1,
@@ -250,7 +286,7 @@ export function ScopeTreeSelect(p: {
         >
           <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
             <div style={{ flex: 1, minWidth: 0 }}>
-              {p.scopes.length >= 8 ? <Input value={filter} onChange={setFilter} placeholder={t("ch.scope.filterPh")} style={{ marginBottom: 0 }} /> : <span style={{ ...S.dim, fontSize: 11 }}>{t("ch.scope.clickHint")}</span>}
+              {p.scopes.length >= 8 ? <Input value={filter} onChange={setFilter} placeholder={t("ch.scope.filterPh")} style={{ marginBottom: 0 }} /> : <span style={{ ...S.dim, fontSize: 11, display: "block", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{t("ch.scope.clickHint")}</span>}
             </div>
             <button
               type="button"
