@@ -5,7 +5,7 @@
  */
 import assert from "node:assert/strict";
 import test from "node:test";
-import { createKeeperCore, mergeSubmission } from "./core.mjs";
+import { createKeeperCore, mergeSubmission, sameImages } from "./core.mjs";
 
 const DELAYS = { flushMs: 5, scanMs: 5, clearConfirmMs: 10 };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -45,6 +45,15 @@ const snap = (value, extra = {}) => ({
   imageCount: 0,
   hasInput: value.length > 0,
   ...extra,
+});
+
+const IMG_A = { data: "aGVsbG8=", mimeType: "image/png" };
+const IMG_B = { data: "d29ybGQ=", mimeType: "image/jpeg" };
+const snapImgs = (imgs) => ({
+  value: "",
+  images: imgs,
+  imageCount: imgs.length,
+  hasInput: imgs.length > 0,
 });
 
 test("输入落盘（debounce 后 WRITE）", async () => {
@@ -267,6 +276,16 @@ test("mergeSubmission 语义：提交在前、原稿在后、重复不加", () =
   assert.equal(mergeSubmission("only", [], "", []).value, "only");
 });
 
+test("sameImages 语义：null/[] 同义、内容浅比较", () => {
+  assert.ok(sameImages(null, []));
+  assert.ok(sameImages(undefined, null));
+  assert.ok(sameImages([IMG_A], [{ ...IMG_A }]));
+  assert.ok(!sameImages(null, [IMG_A]));
+  assert.ok(!sameImages([IMG_A], [IMG_A, IMG_B]));
+  assert.ok(!sameImages([IMG_A], [IMG_B]));
+  assert.ok(!sameImages([IMG_A], [{ data: "aGVsbG8=", mimeType: "image/webp" }]));
+});
+
 test("suppress 快照不写不清", async () => {
   const st = mockStorage();
   const { core } = makeCore(st);
@@ -448,6 +467,92 @@ test("废弃 new:* 内存副本随 onKeyChange 清理：切回经 scan 恢复仍
   await sleep(40);
   assert.ok(restoreCalls.some((r) => r.value === "keep me"), "切回应经 scan 恢复，不丢草稿");
   assert.match(decodeStored(st.getItem("crashrestore-new:/tmp/ws")) ?? "", /keep me/, "恢复后槽位保留");
+});
+
+test("纯图片草稿（没打字）：落盘 + 切走切回不丢（用户场景回归）", async () => {
+  // Regression: onChange used to look only at snap.value — an image-only draft
+  // (value="") fell into the clear branch, setDraft was never called, images
+  // never hit storage; switching away and back left the slot empty -> lost.
+  const st = mockStorage();
+  const { core, restoreCalls } = makeCore(st);
+  const pk = "new:img1:/tmp/ws";
+  core.onKeyChange(undefined, pk);
+  core.onChange(snapImgs([IMG_A])); // paste image only, no text
+  await sleep(20);
+  const stored = JSON.parse(decodeStored(st.getItem("crashrestore-new:/tmp/ws")) ?? "{}");
+  assert.equal(stored.images?.length, 1, "纯图片草稿必须落盘");
+  assert.equal(stored.images[0].data, IMG_A.data);
+
+  // switch away (flushAll) -> other session empty box -> switch back (new draftId, same cwd)
+  core.onKeyChange(pk, "sid-other");
+  core.onChange(snap(""));
+  await sleep(30);
+  assert.ok(st.getItem("crashrestore-new:/tmp/ws"), "切走后槽位保留");
+  core.onKeyChange("sid-other", "new:img2:/tmp/ws");
+  core.onChange(snap("")); // clear-screen snapshot -> scan
+  await sleep(40);
+  const restored = restoreCalls.find((r) => !r.value && r.images?.length);
+  assert.ok(restored, "scan 应恢复纯图片草稿进框");
+  assert.equal(restored.images[0].data, IMG_A.data);
+});
+
+test("文本不变时贴图/删图：images 变化也算贡献，落盘更新", async () => {
+  // Regression: snap.value === knownVal used to return early — image changes
+  // while text was unchanged were silently dropped.
+  const st = mockStorage();
+  const { core } = makeCore(st);
+  core.onKeyChange(undefined, "sid-i1");
+  core.onChange(snap("text stays"));
+  await sleep(20);
+  core.onChange(snap("text stays", { images: [IMG_A], imageCount: 1 })); // same text + paste image
+  await sleep(20);
+  let stored = JSON.parse(decodeStored(st.getItem("crashrestore-sid-i1")) ?? "{}");
+  assert.equal(stored.images?.length, 1, "同文本贴图必须落盘");
+  core.onChange(snap("text stays", { images: [IMG_A, IMG_B], imageCount: 2 })); // add one more
+  await sleep(20);
+  stored = JSON.parse(decodeStored(st.getItem("crashrestore-sid-i1")) ?? "{}");
+  assert.equal(stored.images?.length, 2, "追加图片必须更新落盘");
+  core.onChange(snap("text stays")); // remove all images (text kept)
+  await sleep(20);
+  stored = JSON.parse(decodeStored(st.getItem("crashrestore-sid-i1")) ?? "{}");
+  assert.equal(stored.images?.length ?? 0, 0, "删图必须更新落盘（文本保留）");
+  assert.match(stored.value ?? "", /text stays/);
+});
+
+test("纯图片草稿删光图：走清空确认链清槽，切回不复活", async () => {
+  const st = mockStorage();
+  const { core, restoreCalls } = makeCore(st);
+  const pk = "new:img3:/tmp/ws";
+  core.onKeyChange(undefined, pk);
+  core.onChange(snapImgs([IMG_A]));
+  await sleep(20);
+  assert.ok(st.getItem("crashrestore-new:/tmp/ws"));
+  // delete the only image (value was already "", known is "" — empty string)
+  // must be equivalent to a clear
+  core.onChange(snap(""));
+  await sleep(30);
+  assert.equal(st.getItem("crashrestore-new:/tmp/ws"), null, "删光图片后确认链应清槽");
+  // switch back: no resurrection
+  core.onKeyChange(pk, "new:img4:/tmp/ws");
+  core.onChange(snap(""));
+  await sleep(40);
+  assert.ok(!restoreCalls.some((r) => r.images?.length), "已删光的图片草稿不得复活");
+});
+
+test("纯图片草稿刷新恢复：新实例 scan 进框", async () => {
+  const st = mockStorage();
+  const { core: coreA } = makeCore(st);
+  coreA.onKeyChange(undefined, "new:r1:/tmp/ws");
+  coreA.onChange(snapImgs([IMG_B]));
+  await sleep(20);
+  coreA.dispose();
+  const { core: coreB, restoreCalls } = makeCore(st);
+  coreB.onKeyChange(undefined, "new:r2:/tmp/ws");
+  coreB.onChange(snap(""));
+  await sleep(30);
+  const restored = restoreCalls.find((r) => r.images?.length);
+  assert.ok(restored, "刷新后应恢复纯图片草稿");
+  assert.equal(restored.images[0].mimeType, IMG_B.mimeType);
 });
 
 test("中文/混合草稿编码无损（TextEncoder→btoa 链路）", async () => {
