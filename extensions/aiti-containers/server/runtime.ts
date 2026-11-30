@@ -420,11 +420,50 @@ export interface DfVolumeRow {
   links: number;
 }
 
+export interface DfCacheRow {
+  id: string;
+  size: string;
+  sizeBytes: number | null;
+  lastUsedAt: string;
+  description: string;
+  inUse: boolean;
+}
+
 export interface DfVerbose {
   containers: DfContainerRow[];
   images: DfImageRow[];
   volumes: DfVolumeRow[];
   cacheSizeBytes: number | null;
+  cacheRows: DfCacheRow[];
+}
+
+/**
+ * Parse the JSON form (`system df -v --format '{{json .}}'`), which carries exact
+ * timestamps and per-row cache sizes — the tabwriter form only has relative ages.
+ * Used for the build-cache age buckets in the prune dialog.
+ */
+export function parseSystemDfVerboseJson(stdout: string): { cache: DfCacheRow[]; cacheSizeBytes: number | null } {
+  const rows = parseJsonLines(stdout);
+  const cache: DfCacheRow[] = [];
+  let cacheSizeBytes = 0;
+  for (const r of rows) {
+    const list = r.BuildCache;
+    if (Array.isArray(list)) {
+      for (const item of list as Record<string, unknown>[]) {
+        const size = trim(item.Size);
+        cache.push({
+          id: trim(item.ID),
+          size,
+          sizeBytes: sizeBytes(size),
+          lastUsedAt: trim(item.LastUsedAt),
+          description: trim(item.Description),
+          inUse: asBool(item.InUse),
+        });
+        cacheSizeBytes += sizeBytes(size) || 0;
+      }
+    }
+  }
+  return { cache, cacheSizeBytes: cache.length ? cacheSizeBytes : null };
 }
 
 const splitCols = (line: string): string[] => line.trim().split(/\s{2,}/).filter(Boolean);
@@ -442,7 +481,7 @@ const looksLikeId = (v: string): boolean => {
  */
 export function parseSystemDfVerbose(stdout: string): DfVerbose {
   const lines = String(stdout || "").split(/\r?\n/);
-  const out: DfVerbose = { containers: [], images: [], volumes: [], cacheSizeBytes: null };
+  const out: DfVerbose = { containers: [], images: [], volumes: [], cacheSizeBytes: null, cacheRows: [] };
   let section = "";
   let head: string[] = [];
   for (const raw of lines) {

@@ -14,6 +14,7 @@ import {
   parseLabels,
   parseNetworks,
   parseSystemDfVerbose,
+  parseSystemDfVerboseJson,
   parseSystemUsage,
   parseVolumes,
   parseJsonLines,
@@ -194,6 +195,34 @@ test("parseSystemDfVerbose maps the four df -v tables", () => {
   assert.deepEqual(df.volumes.map((x) => x.links), [1, 0]);
   assert.equal(df.volumes[1].sizeBytes, 41590);
   assert.equal(df.cacheSizeBytes, 330300000000);
+});
+
+test("parseSystemDfVerboseJson reads exact cache timestamps", () => {
+  const d = parseSystemDfVerboseJson(
+    JSON.stringify({
+      BuildCache: [
+        { ID: "abc", Size: "745MB", LastUsedAt: "2023-07-18 00:28:36.415 +0800 CST", Description: "pulled", InUse: "false" },
+        { ID: "def", Size: "1.2GB", LastUsedAt: "2026-11-29 10:00:00.000 +0800 CST", Description: "built", InUse: "true" },
+      ],
+    }),
+  );
+  assert.equal(d.cache.length, 2);
+  assert.equal(d.cache[0].sizeBytes, 745000000);
+  assert.equal(d.cache[0].lastUsedAt, "2023-07-18 00:28:36.415 +0800 CST");
+  assert.equal(d.cache[0].inUse, false);
+  assert.equal(d.cache[1].inUse, true);
+  assert.equal(d.cacheSizeBytes, 1945000000);
+});
+
+test("build cache prune actions are whitelisted with strict days format", async () => {
+  const { runAction } = await import("./ops.ts");
+  assert.equal(isKnownAction("system", "pruneCacheUntil"), true);
+  assert.equal(needsConfirm("system", "pruneCacheUntil"), true);
+  // Invalid day values are rejected before the CLI is invoked.
+  const rt = { ok: true, bin: "docker", kind: "docker", version: "", compose: false, composeVersion: "", psJson: true, error: "", preference: "auto", probedAt: 0 };
+  const r = await runAction(rt, { kind: "system", action: "pruneCacheUntil", days: 1.5 });
+  assert.equal(r.ok, false);
+  assert.match(String(r.error), /days/);
 });
 
 test("parseSystemDfVerbose tolerates unknown sections and skewed rows", () => {
