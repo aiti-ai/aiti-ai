@@ -398,6 +398,7 @@ function Panel() {
   const [prune, setPrune] = useState<any>(null);
   const [pruneSel, setPruneSel] = useState<Record<string, boolean>>({});
   const [pruneCache, setPruneCache] = useState(false);
+  const [cacheBucketSel, setCacheBucketSel] = useState<Record<string, boolean>>({});
   const [pruneArm, setPruneArm] = useState(false);
   const [pruneRun, setPruneRun] = useState<{ done: number; total: number } | null>(null);
   const [pruneNote, setPruneNote] = useState("");
@@ -553,8 +554,12 @@ function Panel() {
           for (const im of (d && d.images) || []) if (im.dangling) sel["i:" + pruneImageKey(im)] = true;
           for (const n of (d && d.networks) || []) sel["n:" + n.id] = true;
           setPruneCache(!!(d && d.cache));
+          const cb: Record<string, boolean> = {};
+          if ((d && d.cacheBuckets || []).some((b: any) => b.key === "year")) cb.year = true;
+          setCacheBucketSel(cb);
         } else {
           setPruneCache(false);
+          setCacheBucketSel({});
         }
         setPruneSel(sel);
       })
@@ -1252,8 +1257,17 @@ function Panel() {
       }
     for (const n of prune.networks || []) if (pruneSel["n:" + n.id]) count++;
     if (pruneCache && prune.cache) {
-      count++;
-      add(prune.cache.sizeBytes);
+      const chosen = (prune.cacheBuckets || []).filter((b: any) => cacheBucketSel[b.key]);
+      // Age buckets are cumulative: one prune with the widest (largest days)
+      // boundary covers all selected buckets.
+      if (chosen.length) {
+        const widest = chosen.reduce((a: any, b: any) => (a.days > b.days ? a : b));
+        count++;
+        add(widest.sizeBytes);
+      } else {
+        count++;
+        add(prune.cache.sizeBytes);
+      }
     }
     return { count, bytes, known };
   };
@@ -1271,7 +1285,15 @@ function Panel() {
       if (pruneSel["v:" + v.name]) jobs.push({ kind: "volumes", action: "remove", extra: { id: v.name }, label: String(v.name) });
     for (const n of prune.networks || [])
       if (pruneSel["n:" + n.id]) jobs.push({ kind: "networks", action: "remove", extra: { id: n.id }, label: String(n.name) });
-    if (pruneCache && prune.cache) jobs.push({ kind: "system", action: "pruneCache", extra: {}, label: t("ac.prune.cat.cache") });
+    if (pruneCache && prune.cache) {
+      const chosen = (prune.cacheBuckets || []).filter((b: any) => cacheBucketSel[b.key]);
+      if (chosen.length) {
+        const widest = chosen.reduce((a: any, b: any) => (a.days > b.days ? a : b));
+        jobs.push({ kind: "system", action: "pruneCacheUntil", extra: { days: widest.days }, label: t("ac.prune.cacheOlder", { age: t("ac.prune.age." + widest.key) }) });
+      } else {
+        jobs.push({ kind: "system", action: "pruneCache", extra: {}, label: t("ac.prune.cat.cache") });
+      }
+    }
     if (!jobs.length) return;
 
     setPruneArm(false);
@@ -1356,18 +1378,39 @@ function Panel() {
     push(pruneCat(t("ac.prune.cat.volumes"), (prune.volumes || []).map((v: any) => ({ selKey: "v:" + v.name, label: String(v.name), size: String(v.size || ""), sizeBytes: v.sizeBytes }))));
     push(pruneCat(t("ac.prune.cat.networks"), (prune.networks || []).map((n: any) => ({ selKey: "n:" + n.id, label: String(n.name), sub: String(n.id), size: "", sizeBytes: null }))));
     if (prune.cache) {
+      const buckets: any[] = prune.cacheBuckets || [];
       cats.push(
         h(
-          "label",
-          { style: { display: "flex", alignItems: "center", gap: 7, padding: "6px", marginTop: 10, borderRadius: 6, cursor: "pointer", border: "1px solid var(--border, #2c2e36)" } },
-          h("input", { type: "checkbox", checked: pruneCache, onChange: (e: any) => { setPruneArm(false); setPruneCache(e.target.checked); } }),
+          "div",
+          { style: { marginTop: 10, border: "1px solid var(--border, #2c2e36)", borderRadius: 6, padding: "6px 8px" } },
           h(
             "div",
-            { style: { flex: 1, minWidth: 0 } },
-            h("div", { style: { fontSize: 11.5, fontWeight: 700 } }, t("ac.prune.cat.cache")),
-            h("div", { style: { fontSize: 10, color: "var(--text-muted, #9aa0aa)" } }, t("ac.prune.cacheHint")),
+            { style: { display: "flex", alignItems: "center", gap: 7 } },
+            h("input", { type: "checkbox", checked: pruneCache, onChange: (e: any) => { setPruneArm(false); setPruneCache(e.target.checked); } }),
+            h(
+              "div",
+              { style: { flex: 1, minWidth: 0 } },
+              h("div", { style: { fontSize: 11.5, fontWeight: 700 } }, t("ac.prune.cat.cache")),
+              h("div", { style: { fontSize: 10, color: "var(--text-muted, #9aa0aa)" } }, t("ac.prune.cacheHint")),
+            ),
+            h("span", { style: { ...chip, flex: "none" } }, prune.cache.size || (typeof prune.cache.sizeBytes === "number" ? fmtBytes(prune.cache.sizeBytes) : "—")),
           ),
-          h("span", { style: { ...chip, flex: "none" } }, prune.cache.size || (typeof prune.cache.sizeBytes === "number" ? fmtBytes(prune.cache.sizeBytes) : "—")),
+          buckets.length
+            ? h(
+                "div",
+                { style: { marginTop: 6 } },
+                h("div", { style: { fontSize: 10, color: "var(--text-muted, #9aa0aa)", marginBottom: 4 } }, t("ac.prune.cacheBucketsHint")),
+                ...buckets.map((b: any) =>
+                  h(
+                    "label",
+                    { style: { display: "flex", alignItems: "center", gap: 7, padding: "3px 4px", cursor: "pointer" } },
+                    h("input", { type: "checkbox", checked: !!cacheBucketSel[b.key], onChange: (e: any) => { setPruneArm(false); setCacheBucketSel((s: any) => ({ ...s, [b.key]: e.target.checked })); } }),
+                    h("span", { style: { flex: 1, fontSize: 11 } }, t("ac.prune.cacheOlder", { age: t("ac.prune.age." + b.key) })),
+                    h("span", { style: chip }, String(b.count) + " · " + fmtBytes(b.sizeBytes)),
+                  ),
+                ),
+              )
+            : null,
         ),
       );
     }

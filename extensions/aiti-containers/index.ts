@@ -426,9 +426,9 @@ export default {
             description:
               "对容器资源执行白名单动作。kind=containers|images|volumes|networks|compose|system；" +
               "action：containers=start|stop|restart|remove；images=pull|remove|prune；volumes=create|remove|prune；" +
-              "networks=create|remove|prune；compose=up|down|restart|stop；system=prune|pruneCache。" +
-              "危险动作（remove/prune/compose down/system prune/pruneCache）必须先向用户展示动作原文并获得明确同意，再以 confirm:true 重调。" +
-              "pruneCache=清空构建缓存（docker builder prune -f，无法逐条选择）。",
+              "networks=create|remove|prune；compose=up|down|restart|stop；system=prune|pruneCache|pruneCacheUntil。" +
+              "危险动作（remove/prune/compose down/system prune/pruneCache/pruneCacheUntil）必须先向用户展示动作原文并获得明确同意，再以 confirm:true 重调。" +
+              "pruneCache=清空构建缓存（docker builder prune -f）；pruneCacheUntil { days }=只清最后使用超过 N 天的缓存（按时间分桶清理）。",
             parameters: {
               type: "object",
               properties: {
