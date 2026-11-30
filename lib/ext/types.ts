@@ -100,6 +100,8 @@ export interface ExtSessionProviderRegistration {
    * this flag a provider is skipped on read-only attaches.
    */
   attachOnly?: boolean;
+  /** True when createSession spawns a child process that pi-web owns (idle reaping, E6/E13). Default false. */
+  reapable?: boolean;
   /** Manual model catalog refresh (force probe bypassing the cache; data source for the "refresh model list" button on the new-session page). Optional; the button is hidden when absent. */
   refreshModels?(): Promise<Array<{ id: string; provider: string; label?: string }>>;
   createSession(options: {

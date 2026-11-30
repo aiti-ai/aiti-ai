@@ -10,6 +10,21 @@ import { normalizeCustomPanelLines, stripAnsi } from "@/lib/ansi";
 import { splitNoticeLinks, splitNoticeText } from "@/lib/notice-text";
 import { EXTENSION_DIALOG_BASE_WIDTH, fitExtensionDialogWidth } from "@/lib/extension-dialog-fit";
 import { apiUrl, withBasePath } from "@/lib/base-path";
+import { remapColdEntryId, type ColdMessageView } from "@/lib/cold-entry-remap";
+import { COLD_DIRECT_PREF_EVENT, getColdDirectPref } from "@/lib/cold-start-pref";
+
+type ColdAction = (id: string) => boolean | void | Promise<boolean | void>;
+
+/** Compact action button for the cold-start failure row (visually secondary). */
+function coldRowBtn(primary = false, busy = false): React.CSSProperties {
+  return {
+    fontSize: 11, padding: "2px 8px", borderRadius: 6,
+    cursor: busy ? "wait" : "pointer", whiteSpace: "nowrap",
+    ...(primary
+      ? { background: "var(--accent)", color: "var(--bg)", border: "1px solid var(--border)", fontWeight: 600 }
+      : { background: "transparent", color: "var(--text-muted)", border: "1px solid var(--border)" }),
+  };
+}
 import { useMoneySynced } from "@/lib/money";
 import { dedupeFetch } from "@/lib/dedupe-fetch";
 import { asBracketedPaste, toTerminalKeyData } from "@/lib/terminal-input";
@@ -118,6 +133,8 @@ interface Props {
   onSideSession?: (session: SessionInfo, prompt: string | null) => void;
   modelsRefreshKey?: number;
   chatInputRef?: React.RefObject<ChatInputHandle | null>;
+  /** Reports whether this session is currently behind the cold-start veil (top-bar placeholders). */
+  onColdSessionChange?: (cold: boolean) => void;
   onBranchDataChange?: (tree: SessionTreeNode[], activeLeafId: string | null, onLeafChange: (leafId: string | null) => void, locked: boolean) => void;
   onSystemPromptChange?: (prompt: string | null) => void;
   onSystemToolsChange?: (tools: ToolEntry[] | null) => void;
@@ -446,7 +463,7 @@ export interface CompactControls {
  * inputs collapse their full JSON into the details view.
  */
 
-export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initialScrollPosition, onScrollPositionChange, sessionRunning, newSessionCwd, newSessionWorkspace = null, workspaceOptions = [], onNewSessionWorkspaceChange, newSessionDraftKey, newSessionContextBar, initialNewSessionChoices, onNewSessionChoicesChange, onAgentEnd, onSessionEnded, onToolEnd, onAttentionNeeded, onSessionCreated, onSessionForked, onEditFromHereHandoff, onForkHandoff, panel = false, onSideSession, onSessionIdCanonicalized, modelsRefreshKey, chatInputRef, onBranchDataChange, onSystemPromptChange, onSystemToolsChange, onSystemInfoLoaderChange, onDebugSnapshotReaderChange, onSessionStatsChange, onSessionStatsPanelOpen, onSessionStatsRefresherRegister, onBackendUsageRefresherRegister, onCompactControlsRegister, onOpenSettings, onContextUsageChange, onBackendUsageChange, onDisplayModelChange, onOpenFile, onFilesUploaded, onOpenSubagent, onExportQueue, onOpenSession, onAskInNewChat, quoteSelectionEnabled = false, initialPrompt, initialPromptImages, onInitialPromptConsumed, soundEnabled = true, onSoundToggle, playDoneSound = () => {}, unlockAudio, holdAudio }: Props) {
+export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initialScrollPosition, onScrollPositionChange, sessionRunning, newSessionCwd, newSessionWorkspace = null, workspaceOptions = [], onNewSessionWorkspaceChange, newSessionDraftKey, newSessionContextBar, initialNewSessionChoices, onNewSessionChoicesChange, onAgentEnd, onSessionEnded, onToolEnd, onAttentionNeeded, onSessionCreated, onSessionForked, onEditFromHereHandoff, onForkHandoff, panel = false, onSideSession, onSessionIdCanonicalized, modelsRefreshKey, chatInputRef, onColdSessionChange, onBranchDataChange, onSystemPromptChange, onSystemToolsChange, onSystemInfoLoaderChange, onDebugSnapshotReaderChange, onSessionStatsChange, onSessionStatsPanelOpen, onSessionStatsRefresherRegister, onBackendUsageRefresherRegister, onCompactControlsRegister, onOpenSettings, onContextUsageChange, onBackendUsageChange, onDisplayModelChange, onOpenFile, onFilesUploaded, onOpenSubagent, onExportQueue, onOpenSession, onAskInNewChat, quoteSelectionEnabled = false, initialPrompt, initialPromptImages, onInitialPromptConsumed, soundEnabled = true, onSoundToggle, playDoneSound = () => {}, unlockAudio, holdAudio }: Props) {
   const { t } = useI18n();
   const isMobile = useIsMobile();
   const isCompact = useIsCompact();
@@ -589,6 +606,7 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
     slashCommands, slashCommandsLoading, queuedMessages, sessionTasks,
     pendingRecovery, recoveryIsImport, resolveRecovery, exportQueueData, importQueueData, stageImport, moveQueuedMessage, convertQueuedMessage, recallQueuedMessage, requeueAt, removeQueuedMessage, queueTrash, restoreQueueItem, purgeQueueTrash, trashComposerInput, restoreComposerTrash,
     notices, extensionDialog, waitingExtensionDialogCount, extensionCustomUi, waitingExtensionCustomUiCount, extensionStatuses, extensionWidgets, respondToExtensionUi, sendExtensionCustomInput, setNoticePaused, dismissNotice,
+    sessionAlive,
     switchPermissionMode, sessionCapabilities, backendSource, backendUsage, refreshBackendUsage,
     sessionRequest, respondToSessionRequest,
     isAutoModelSelection,
@@ -602,7 +620,7 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
     lastUserMsgRef, promptAnchorActive,
     editEntryId, cancelEdit,
     showScrollToBottom,
-    handleSend, handleAbort, startSideChat, handleFork, forkSessionCopy, forkIntoCwd, handleNavigate, handleEditFromStartSend, handleModelChange,
+    handleSend, handleAbort, startSideChat, handleFork, forkSessionCopy, forkIntoCwd, handleNavigate: handleNavigateLive, handleEditFromStartSend, handleModelChange,
     handleCompact, handleSteer, handleFollowUp, handlePromptWithStreamingBehavior, handleAbortCompaction,
     dismissCompactError,
     refreshSessionStats,
@@ -651,10 +669,53 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
   const gatewayPosture = (sessionCapabilities as { gateway?: "none" | "env-restart" | "rpc" } | null)?.gateway ?? "none";
   const gatewayRestartHint = gatewayPosture === "env-restart";
 
+  // ── E11: cold message actions ───────────────────────────────────────────────
+  // A cold `ext-N` id is a projection, not a backend id. When the session is
+  // dormant, actions first start it, re-read history and remap the id (turn
+  // ordinal + role + content hash) before delegating to the real action.
+  const coldVeilRef = useRef(false);
+  const coldStarterRef = useRef<(seed?: string) => Promise<boolean>>(async () => false);
+  const coldViewRef = useRef<ColdMessageView>({ entryIds: [], messages: [] });
+  useEffect(() => {
+    coldViewRef.current = { entryIds, messages: messages as ColdMessageView["messages"] };
+  }, [entryIds, messages]);
+  const pendingColdActionRef = useRef<{ entryId: string; apply: ColdAction; resolve: (ok: boolean) => void } | null>(null);
+  const runColdAction = useCallback((entryId: string | undefined, apply: ColdAction): Promise<boolean> => {
+    if (!entryId) return Promise.resolve(false);
+    if (!coldVeilRef.current) return Promise.resolve(apply(entryId) === true);
+    return new Promise<boolean>((resolve) => {
+      pendingColdActionRef.current = { entryId, apply, resolve };
+      void (async () => {
+        const started = await coldStarterRef.current();
+        if (!started) { pendingColdActionRef.current?.resolve(false); pendingColdActionRef.current = null; return; }
+        const before = coldViewRef.current;
+        await reloadCurrentSession();
+        await new Promise<void>((r) => requestAnimationFrame(() => requestAnimationFrame(() => r())));
+        const after = coldViewRef.current;
+        const pending = pendingColdActionRef.current;
+        pendingColdActionRef.current = null;
+        if (!pending) return;
+        const mapped = remapColdEntryId(pending.entryId, before, after);
+        if (!mapped) {
+          addNotice({ type: "warning", message: "History changed — please select the message again" });
+          pending.resolve(false);
+          return;
+        }
+        const outcome = await pending.apply(mapped);
+        if (mapped !== pending.entryId) addNotice({ type: "info", message: "History updated — action applied at the latest position" });
+        pending.resolve(outcome === true);
+      })();
+    });
+  }, [reloadCurrentSession, addNotice]);
+  const handleNavigate = useCallback((entryId: string) => runColdAction(entryId, (mapped) => handleNavigateLive(mapped)), [runColdAction, handleNavigateLive]);
+
   // The new session starts with the forked message in its composer, ready to send again or change.
-  const forkFromMessage = useCallback((entryId: string, message: UserMessage) => {
+  const forkFromMessageInner = useCallback((entryId: string, message: UserMessage) => {
     void handleFork(entryId, { value: getUserMessageText(message), images: getUserMessageDraftImages(message) });
   }, [handleFork]);
+  const forkFromMessage = useCallback((entryId: string, message: UserMessage) => {
+    void runColdAction(entryId, (mapped) => forkFromMessageInner(mapped, message));
+  }, [runColdAction, forkFromMessageInner]);
 
   /**
    * Composer Fork: copy this session's branch on disk (forkSessionCopy() — no runtime is
@@ -962,6 +1023,13 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
   // decide whether to roll back file changes in that range; cancelling aborts the marking
   // (forking a new session doesn't touch the original one, so the gate doesn't apply).
   const handleEditFromHereMark = useCallback(async (entryId: string, message: UserMessage, branchPointId: string | null) => {
+    // E11: start + re-read + remap a cold ext-N before any branch action.
+    if (coldVeilRef.current) {
+      let mapped: string | null = null;
+      const ok = await runColdAction(entryId, (id) => { mapped = id; return true; });
+      if (!ok || !mapped) return;
+      entryId = mapped;
+    }
     // The quiet pre-check runs before the gate: with composer text and no marker we would
     // silently abort anyway — popping the revert gate first would waste the user's answer.
     const hasPending = editFromHerePendingRef.current != null;
@@ -1737,7 +1805,220 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
     ? (modelThinkingLevelMaps[`${displayModelValue.provider}:${displayModelValue.modelId}`] ?? null)
     : null;
 
+  // ── Cold external session start veil (plan §5.2③): covers the composer only.
+  // History stays readable; a click (or the first keystroke) is the ONLY automatic
+  // process-start entry. Status comes from the lease reply (E8), never from opening.
+  const [coldDismissedId, setColdDismissedId] = useState<string | null>(null);
+  const [coldDirect, setColdDirect] = useState(false);
+  const [coldStarting, setColdStarting] = useState(false);
+  const [coldSlowStart, setColdSlowStart] = useState(false);
+  const coldSlowTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => () => { if (coldSlowTimerRef.current) clearTimeout(coldSlowTimerRef.current); }, []);
+  const [coldFailure, setColdFailure] = useState<{ message: string; noBackend: boolean } | null>(null);
+  const coldAliveConfirmedRef = useRef(false);
+  useEffect(() => {
+    setColdDismissedId(null);
+    setColdFailure(null);
+    coldAliveConfirmedRef.current = false;
+    setColdDirect(getColdDirectPref());
+  }, [session?.id]);
+  useEffect(() => {
+    const sync = (e: Event) => {
+      const direct = (e as CustomEvent<{ direct?: boolean }>).detail?.direct;
+      setColdDirect(typeof direct === "boolean" ? direct : getColdDirectPref());
+    };
+    globalThis.addEventListener?.(COLD_DIRECT_PREF_EVENT, sync);
+    return () => globalThis.removeEventListener?.(COLD_DIRECT_PREF_EVENT, sync);
+  }, []);
+  // E8: after a GC / external termination the lease reports alive:false again —
+  // re-arm the veil (only after having seen this session alive once).
+  useEffect(() => {
+    if (sessionAlive === true) coldAliveConfirmedRef.current = true;
+    else if (sessionAlive === false && coldAliveConfirmedRef.current && !coldStarting) {
+      coldAliveConfirmedRef.current = false;
+      setColdDismissedId(null);
+      setColdFailure(null);
+    }
+  }, [sessionAlive, coldStarting]);
+  const isColdSession = Boolean(
+    session?.id && !isNew && sessionAlive === false && !agentRunning && !sessionBusy,
+  );
+  const showColdVeil = isColdSession && !coldDirect && coldDismissedId !== session?.id;
+  // Report dormancy, not veil visibility: the top-bar placeholders must stay
+  // even when the user opted out of the veil or dismissed it for this session.
+  useEffect(() => { onColdSessionChange?.(isColdSession); }, [isColdSession, onColdSessionChange]);
+  useEffect(() => () => onColdSessionChange?.(false), [onColdSessionChange]);
+  const startColdSession = useCallback(async (seed?: string): Promise<boolean> => {
+    const sid = session?.id;
+    if (!sid || coldStarting) return false;
+    setColdStarting(true);
+    setColdFailure(null);
+    setColdSlowStart(false);
+    coldSlowTimerRef.current = setTimeout(() => setColdSlowStart(true), 60_000);
+    try {
+      const response = await fetch(apiUrl(`/api/agent/${encodeURIComponent(sid)}`), {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ type: "start" }),
+      });
+      const json = await response.json().catch(() => ({})) as { success?: boolean; error?: string; code?: string };
+      if (!response.ok || !json.success) {
+        setColdFailure({ message: json.error || "The session backend could not start", noBackend: json.code === "no_backend" });
+        return false;
+      }
+      setColdDismissedId(sid);
+      // E16: a successful start wins over any in-flight cold read — force a
+      // fresh read so the live history is what the view shows.
+      void reloadCurrentSession();
+      if (seed) requestAnimationFrame(() => chatInputRef?.current?.insertText(seed));
+      requestAnimationFrame(() => chatInputRef?.current?.focus());
+      return true;
+    } catch (e) {
+      setColdFailure({ message: e instanceof Error ? e.message : String(e), noBackend: false });
+      return false;
+    } finally {
+      if (coldSlowTimerRef.current) clearTimeout(coldSlowTimerRef.current);
+      setColdStarting(false);
+    }
+  }, [session?.id, coldStarting, chatInputRef, reloadCurrentSession]);
+  coldVeilRef.current = showColdVeil;
+  coldStarterRef.current = startColdSession;
+
+  // E10/E20: read-only exits from the choice panel — import as a pi session
+  // (snapshot; tools degrade to text) and browser-side portable JSON download.
+  const [coldActionBusy, setColdActionBusy] = useState(false);
+  const [coldActionError, setColdActionError] = useState<string | null>(null);
+  const [coldExportPickerOpen, setColdExportPickerOpen] = useState(false);
+  const [coldImportToo, setColdImportToo] = useState(false);
+  const exportColdToDir = useCallback(async (dir: string) => {
+    const sid = session?.id;
+    if (!sid || coldActionBusy) return;
+    setColdActionBusy(true);
+    setColdActionError(null);
+    try {
+      const response = await fetch(apiUrl(`/api/sessions/${encodeURIComponent(sid)}/export-json`), {
+        method: "POST", headers: { "content-type": "application/json" },
+        body: JSON.stringify({ dir, importToo: coldImportToo }),
+      });
+      const json = await response.json().catch(() => ({})) as { error?: string; path?: string; imported?: { sessionId?: string } };
+      if (!response.ok || !json.path) throw new Error(json.error || "Export failed");
+      setColdExportPickerOpen(false);
+      addNotice({ type: "info", message: `Exported to ${json.path}` });
+      if (json.imported?.sessionId && onOpenSession) onOpenSession(json.imported.sessionId);
+    } catch (e) {
+      setColdActionError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setColdActionBusy(false);
+    }
+  }, [session?.id, coldActionBusy, coldImportToo, onOpenSession, addNotice]);
+  const importColdSession = useCallback(async () => {
+    const sid = session?.id;
+    if (!sid || coldActionBusy) return;
+    setColdActionBusy(true);
+    setColdActionError(null);
+    try {
+      const response = await fetch(apiUrl(`/api/sessions/${encodeURIComponent(sid)}/import`), { method: "POST" });
+      const json = await response.json().catch(() => ({})) as { sessionId?: string; error?: string };
+      if (!response.ok || !json.sessionId) throw new Error(json.error || "Import failed");
+      if (onOpenSession) onOpenSession(json.sessionId);
+      else window.location.href = apiUrl(`/?session=${encodeURIComponent(json.sessionId)}`);
+    } catch (e) {
+      setColdActionError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setColdActionBusy(false);
+    }
+  }, [session?.id, coldActionBusy, onOpenSession]);
+  const downloadColdSession = useCallback(() => {
+    const sid = session?.id;
+    if (!sid) return;
+    const link = document.createElement("a");
+    link.href = apiUrl(`/api/sessions/${encodeURIComponent(sid)}/export?format=json`);
+    link.download = `${session?.agent || "session"}-${sid.slice(0, 8)}.json`;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+  }, [session?.id, session?.agent]);
+
+  const coldVeilFocusRef = useRef<HTMLDivElement | null>(null);
+  // The veil is invisible: the real composer keeps its normal look underneath and
+  // this transparent layer only catches the first click/keystroke. Focusing it once
+  // (not on every render) keeps IME/selection from jumping.
+  useEffect(() => {
+    if (showColdVeil) coldVeilFocusRef.current?.focus({ preventScroll: true });
+  }, [showColdVeil, session?.id]);
+
   const chatInputElement = (
+    <div style={{ position: "relative" }}>
+      {/* E9/E10: a FAILED start is the only state with visible chrome — a compact
+          inline row above the composer, not a panel over it. */}
+      {showColdVeil && coldFailure && (
+        <div style={{
+          display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap",
+          padding: "5px 8px", margin: "0 0 6px 0", fontSize: 11, lineHeight: 1.5,
+          background: "var(--bg-panel)", border: "1px solid var(--border)", borderRadius: 8,
+        }}>
+          <span
+            title={coldFailure.message}
+            style={{ color: "var(--danger)", flex: "1 1 220px", minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}
+          >
+            {coldFailure.message}{coldActionError ? ` · ${coldActionError}` : ""}
+          </span>
+          <button type="button" onClick={() => void startColdSession()} style={coldRowBtn(true)}>Retry</button>
+          {coldFailure.noBackend && (
+            <button type="button" onClick={() => {
+              const open = getExtClientService<(query?: string) => void>("aiti-extman.open");
+              open?.(session?.agent || "");
+            }} style={coldRowBtn()}>Find agent</button>
+          )}
+          <button type="button" disabled={coldActionBusy} onClick={() => void importColdSession()} style={coldRowBtn(false, coldActionBusy)}>Import as pi</button>
+          <button type="button" onClick={downloadColdSession} style={coldRowBtn()}>Download</button>
+          <button type="button" onClick={() => setColdExportPickerOpen(true)} style={coldRowBtn()}>Export…</button>
+          <button type="button" onClick={() => { setColdDismissedId(session?.id ?? null); setColdFailure(null); }} style={coldRowBtn()}>Keep viewing</button>
+          <label style={{ display: "inline-flex", alignItems: "center", gap: 4, color: "var(--text-dim)", whiteSpace: "nowrap" }}>
+            <input type="checkbox" checked={coldImportToo} onChange={(e) => setColdImportToo(e.target.checked)} />also import
+          </label>
+        </div>
+      )}
+      {showColdVeil && (
+        <div
+          ref={coldVeilFocusRef}
+          tabIndex={0}
+          aria-label="Session is dormant — click or type to wake it up"
+          onClick={() => void startColdSession()}
+          onKeyDown={(e) => {
+            if (e.key === "Escape") return;
+            if (e.key === "Enter") { e.preventDefault(); void startColdSession(); return; }
+            // Key behavior B (plan §5.2): the first key starts the backend AND
+            // keeps the character, so typing into a dormant session never drops it.
+            if (e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey) {
+              e.preventDefault();
+              void startColdSession(e.key);
+            }
+          }}
+          style={{
+            // Transparent skin: no background, no border, no copy. The composer
+            // underneath looks exactly like a live one; the cursor says "type".
+            position: "absolute", inset: 0, zIndex: 40,
+            background: "transparent", cursor: "text", outline: "none",
+          }}
+        >
+          {coldStarting && (
+            // Looks like the composer's own placeholder turning into a status line:
+            // dim, small, same position — nothing jumps, nothing covers.
+            <span style={{
+              position: "absolute", left: 16, bottom: 14, fontSize: 13,
+              color: "var(--text-dim)", pointerEvents: "none",
+              display: "inline-flex", alignItems: "center", gap: 6,
+            }}>
+              <span aria-hidden="true" style={{
+                width: 6, height: 6, borderRadius: "50%", background: "var(--accent)",
+                animation: "pi-cold-pulse 1.1s ease-in-out infinite",
+              }} />
+              {coldSlowStart ? "Still waking up — click to retry" : "Waking up…"}
+            </span>
+          )}
+        </div>
+      )}
     <ChatInput
       ref={chatInputRef}
       sessionId={session?.id ?? null}
@@ -1856,6 +2137,7 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
       onAttachFiles={onAttachFiles}
       docFilesToUpload={docFilesToUpload}
     />
+    </div>
   );
 
   if (loading) {
@@ -2710,6 +2992,15 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
           ? <ExtensionStatusToast statuses={extensionStatuses} />
           : <ExtensionStatusBar statuses={extensionStatuses} widgets={extensionWidgets} onCommand={handleSend} commandsDisabled={sessionBusy} />}
       </div>
+      {coldExportPickerOpen && (
+        <DirectoryPicker
+          busy={coldActionBusy}
+          error={coldActionError}
+          initialPath={session?.cwd || undefined}
+          onCancel={() => { setColdExportPickerOpen(false); setColdActionError(null); }}
+          onSelect={(path) => void exportColdToDir(path)}
+        />
+      )}
       {forkPickerOpen && (
         <DirectoryPicker
           busy={forkPickerBusy}

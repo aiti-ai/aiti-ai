@@ -712,6 +712,7 @@ export default {
         type: "codebuddy",
         label: "CodeBuddy Code (腾讯)",
         agentKey: "codebuddy",
+        reapable: true, // CLI process spawned by pi-web (idle reap, E6)
         priority: 10, // 原生 CLI 驱动优先于通用 ACP 驱动（aiti-acp-agent 的 codebuddy 后端 priority 0）
         maxCapabilities: CBC_CAPABILITIES,
         // 静态目录（新建页选后端时供选择器；无会话即可取）——上次使用的模型置顶

@@ -1019,6 +1019,9 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
   const [eventStreamReattachCount, setEventStreamReattachCount] = useState(0);
   // The lease request in flight: the renewal tick and the release check share it.
   const leaseRequestRef = useRef<{ sid: string; promise: Promise<SessionLeaseOutcome> } | null>(null);
+  // E8: backend liveness from the 30s lease reply. null = unknown (no reply yet).
+  // Drives the cold-session start veil; no extra request is introduced here.
+  const [sessionAlive, setSessionAlive] = useState<boolean | null>(null);
   const reattachEventStreamRef = useRef<(sid: string, reason: "visible" | "activity") => void>(() => {});
   // What the debug panel reads (readDebugSnapshot below): written beside the
   // timers and requests they describe, read by nothing that decides anything.
@@ -1544,6 +1547,10 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       }
       const d = await res.json() as SessionData;
       if (sessionIdRef.current !== sid) return null;
+      // E16: a cold read that was in flight when the user started the backend
+      // must never overwrite the freshly loaded live history. Reads are
+      // sequenced; an older response is discarded wholesale.
+      if (readSeq < (lastReadContextRef.current?.seq ?? 0) && lastReadContextRef.current?.sid === sid) return null;
       // Placeholder/alias id canonicalization: when the server resolves new-*/aliases into the real composite id,
       // the client migrates its selection and URL accordingly (an in-flight chat is not reset; dual registration
       // keeps old-id requests hitting).
@@ -1764,6 +1771,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const d = await res.json() as { context: SessionData["context"] };
       if (sessionIdRef.current !== sid || options?.signal?.aborted || !sessionHookMountedRef.current) return;
+      if (readSeq < (lastReadContextRef.current?.seq ?? 0) && lastReadContextRef.current?.sid === sid) return;
       setHistoryCursor(d.context.oldestEntryId);
       setHasEarlierMessages(d.context.hasMore);
       setEarlierTurnCount(d.context.turnsBefore ?? 0);
@@ -2136,6 +2144,9 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         const response = await fetch(sessionLeaseUrl(sid), { method: "POST", cache: "no-store", signal: controller.signal });
         httpStatus = response.status;
         result = response.ok ? await response.json() as SessionLeaseReply : null;
+        if (result && typeof result.alive === "boolean" && leaseRequestRef.current === request) {
+          setSessionAlive(result.alive);
+        }
         return result;
       } catch (error) {
         // Timed out (queued behind open streams) or no network. A body that is no
@@ -2172,6 +2183,25 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     return request.promise;
   }, []);
 
+  // E8 initial liveness: a session switch/URL restore changes the outward id
+  // (uuid → composite), and the first lease may be 30 s away. The lightweight
+  // agent-state GET already answers `alive`; use it so the cold veil appears
+  // immediately instead of only after the first lease tick.
+  useEffect(() => {
+    const sid = session?.id;
+    if (!sid) return;
+    const controller = new AbortController();
+    void fetch(apiUrl(`/api/agent/${encodeURIComponent(sid)}?light=1`), { signal: controller.signal })
+      .then((r) => (r.ok ? r.json() as Promise<{ alive?: boolean }> : null))
+      .then((d) => {
+        if (!controller.signal.aborted && sessionIdRef.current === sid && typeof d?.alive === "boolean") {
+          setSessionAlive(d.alive);
+        }
+      })
+      .catch(() => { /* lease tick will supply it */ });
+    return () => controller.abort();
+  }, [session?.id]);
+
   // Fork: the 30s lease renewal loop, now driving upstream's single-flight
   // requestLease() (one shared in-flight request for the interval tick, the
   // visibility bounce and the hidden-page release check). Upstream semantics:
@@ -2180,6 +2210,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
   useEffect(() => {
     const sid = session?.id;
     if (!sid) return;
+    setSessionAlive(null); // new session: liveness unknown until its first lease reply
     let disposed = false;
     const renew = async () => {
       const reply = await requestLease(sid);
@@ -4283,8 +4314,15 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       if (d?.state && sessionHookMountedRef.current && sessionIdRef.current === sid) syncLiveModel(d.state);
     };
     try {
-      const selected = await sendAgentCommand<{ provider: string; id: string }>(sid, { type: "set_model", provider, modelId });
-      setLiveModel({ provider: selected.provider, modelId: selected.id });
+      const selected = await sendAgentCommand<{ provider: string; id: string } | null>(sid, { type: "set_model", provider, modelId });
+      // External backends answer a set_model with nothing (the handle applied it
+      // and has no echo): keep the requested target instead of dereferencing
+      // null. A pi runtime always echoes {provider,id}, so it keeps priority.
+      setLiveModel(
+        selected?.provider && selected?.id
+          ? { provider: selected.provider, modelId: selected.id }
+          : { provider, modelId },
+      );
       setCurrentModelOverride({ provider, modelId });
       // Switching mid-run only takes effect next turn (the in-flight request
       // still uses the old model). Surface this so the user isn't confused by
@@ -6159,6 +6197,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     promptAnchorActive,
     showScrollToBottom,
     // Refs
+    sessionAlive,
     sessionIdRef, messagesEndRef, scrollContainerRef, runStartedAtRef, userScrolledAwayRef,
     lastUserMsgRef, pendingScrollToUserRef, initialScrollDoneRef,
     // Actions

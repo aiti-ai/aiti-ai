@@ -1,13 +1,14 @@
 import { NextResponse } from "next/server";
-import { resolveSessionPath } from "@/lib/session-reader";
+import { resolveSessionPath, readSessionHeader } from "@/lib/session-reader";
 import { getOfflineSessionStats, startRpcSession, getRpcSession, setRpcSessionTools } from "@/lib/rpc-manager";
 import { cwdMissingBody, missingCwdFromBody } from "@/lib/missing-cwd";
 import { applyQueuedFlag, cancelCompactQueue, parkCompactIfBusy, type CompactQueueWrapper } from "@/lib/compact-queue";
 import { resolveAnySession, resolveAttachBySessionId, resolveDetachedSession, attachIfBridged, resolvePlaceholderSession, resolveExternalCompositeSession, openDetachedPreferred, prefersDetached, resolveProviderOwnedSession } from "@/lib/session";
 import { HandleSessionAdapter } from "@/lib/session";
 import { sendWithAcceptWindow, PROMPT_FAMILY_TYPES } from "@/lib/agent-command-accept";
-import { EXTENSION_REPORTED_CODE } from "@/lib/agent-client";
 import { errorMessage } from "@/lib/errors";
+import { startSession } from "@/lib/session/start-command";
+import { findProvidersForAgent } from "@/lib/session/providers";
 
 /**
  * Accept-style sending for prompt-family commands: settles within the window → original-semantics
@@ -93,6 +94,29 @@ export async function POST(
     }
     const toolNames = requestedToolNames as string[] | undefined;
 
+    // E7 explicit start: the ONLY automatic process-start entry. Idempotent when
+    // a handle already exists; cold sessions get a backend (or a no-backend reason
+    // for the choice panel) without any implicit start from read routes.
+    if (commandType === "start") {
+      const result = await startSession(id);
+      if (result.noBackend) {
+        return NextResponse.json({ success: false, error: result.reason, code: "no_backend" }, { status: 503 });
+      }
+      if (!result.state && result.reason) {
+        return NextResponse.json({ success: false, error: result.reason, code: "start_failed" }, { status: 400 });
+      }
+      return NextResponse.json({
+        success: true,
+        data: {
+          state: result.state,
+          ...(result.capabilities !== undefined ? { capabilities: result.capabilities } : {}),
+          ...(result.model !== undefined ? { model: result.model } : {}),
+          ...(result.alreadyRunning ? { alreadyRunning: true } : {}),
+        },
+        via: "start",
+      });
+    }
+
     const filePath = await resolveSessionPath(id);
 
     // ── Bridge-occupancy detection (single-writer hard rule, runs first) ──────────────────────────────
@@ -138,6 +162,28 @@ export async function POST(
     if (body.type === "get_usage" && !existing?.isAlive()) {
       return NextResponse.json({ success: true, data: { usage: null } });
     }
+    // E4-lite / cold-open guard: the composer asks for list_models on mount. For a
+    // dormant external session that POST used to resume the backend just to fill a
+    // picker hidden behind the start veil. Answer from provider static catalogs
+    // (no process) instead; an empty list simply leaves the picker empty until start.
+    if (body.type === "list_models" && !existing?.isAlive()) {
+      const header = filePath ? readSessionHeader(filePath) as unknown as { extId?: string } | null : null;
+      const extId = header?.extId ?? (id.includes(":") && !id.startsWith("pi:") ? id : null);
+      const agent = extId ? extId.slice(0, extId.indexOf(":")) : "";
+      if (extId && agent !== "pi") {
+        for (const provider of findProvidersForAgent(agent)) {
+          if (typeof provider.listModels !== "function") continue;
+          try {
+            const models = await provider.listModels();
+            return NextResponse.json({ success: true, data: { models: models ?? [] } });
+          } catch {
+            // static probe failed → try the next candidate, then answer empty
+          }
+        }
+        return NextResponse.json({ success: true, data: { models: [] } });
+      }
+    }
+
     // Placeholder uuid (the persistent pi anchor for external agent sessions): on a registry miss,
     // route to the real backend via the placeholder file — never start a local runtime for a
     // placeholder file (that would run it as an empty-shell pi session).
@@ -259,7 +305,9 @@ export async function POST(
     return NextResponse.json({
       error: errorMessage(error),
       ...(missingCwd ? cwdMissingBody(missingCwd) : {}),
-      ...((error as { code?: unknown } | null)?.code === EXTENSION_REPORTED_CODE ? { code: EXTENSION_REPORTED_CODE } : {}),
+...(typeof (error as { code?: unknown } | null)?.code === "string"
+        ? { code: (error as { code: string }).code }
+        : {}),
       ...(commandType === "prompt" && !promptAccepted
         ? { code: "prompt_rejected", accepted: false }
         : {}),
@@ -310,7 +358,9 @@ export async function GET(
       ?? (await resolveAttachBySessionId(id))
       ?? (getRpcSession(id)?.isAlive() ? getRpcSession(id) : resolveAnySession(id));
     if (!session || !session.isAlive()) {
-      return NextResponse.json({ running: false });
+      // E8: the page uses `alive` to decide whether to show the start veil.
+      const { sessionAlive } = await import("@/lib/session/start-command");
+      return NextResponse.json({ running: false, alive: await sessionAlive(id) });
     }
 
     const state = await session.send({ type: "get_state" }) as Record<string, unknown>;
