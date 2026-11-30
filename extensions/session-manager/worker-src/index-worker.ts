@@ -147,6 +147,15 @@ if (parentPort) {
     } catch (e) {
       log(`fts rowid migration failed: ${e instanceof Error ? e.message : e}`);
     }
+    // Same thread, same one-time budget: rows indexed before the thinking column existed
+    // carry body-only FTS text, so reasoning would never match a search.
+    try {
+      const r = await index.backfillFtsThinking();
+      if (r.done && r.moved > 0) log(`fts thinking backfill done: ${r.moved} rows`);
+      else if (!r.done) log(`fts thinking backfill paused at ${r.moved} rows (resumes on next start)`);
+    } catch (e) {
+      log(`fts thinking backfill failed: ${e instanceof Error ? e.message : e}`);
+    }
   })();
   parentPort.on("message", (msg: WorkerMsg) => {
     chain = chain.then(async () => {
