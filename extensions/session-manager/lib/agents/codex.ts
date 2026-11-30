@@ -75,6 +75,22 @@ function extractText(content: unknown): string {
 /** 工具结果进回放的上限（同 claude-like：接管时整段历史一次性进 handle 内存）。 */
 const TOOL_RESULT_MAX = 4000;
 
+/**
+ * `reasoning` response_item → visible text. Codex writes a summary block (summary_text)
+ * and, for models that expose it, the raw reasoning_text content; encrypted-only rows
+ * have neither and contribute nothing.
+ */
+function reasoningText(payload: Record<string, unknown>): string {
+  const parts: string[] = [];
+  const summary = Array.isArray(payload.summary) ? payload.summary as Array<Record<string, unknown>> : [];
+  for (const s of summary) if (typeof s?.text === "string" && s.text.trim()) parts.push(s.text);
+  if (!parts.length) {
+    const content = Array.isArray(payload.content) ? payload.content as Array<Record<string, unknown>> : [];
+    for (const c of content) if (typeof c?.text === "string" && c.text.trim()) parts.push(c.text);
+  }
+  return parts.join("\n\n").trim();
+}
+
 /** function_call_output.output：字符串或 content 块数组（FunctionCallOutputBody）→ 纯文本。 */
 function toolOutputText(output: unknown): string {
   if (typeof output === "string") return output;
@@ -152,6 +168,13 @@ export function createCodexAdapter(): AgentAdapter {
       const messages: IndexedMessage[] = [];
       // call_id → 已发出的结构化工具行（结果行在其后，回填 output；同 claude-like 账本）。
       const openTools = new Map<string, NonNullable<IndexedMessage["tool"]>>();
+      // Reasoning rides on the next assistant row (its own row would be an empty bubble).
+      const pendingThinking: string[] = [];
+      const takeThinking = (role: "user" | "assistant") => {
+        if (role !== "assistant" || !pendingThinking.length) return {};
+        const thinking = pendingThinking.splice(0).join("\n\n");
+        return thinking ? { thinking } : {};
+      };
 
       for (const line of raw.split("\n")) {
         if (!line.trim()) continue;
@@ -173,6 +196,11 @@ export function createCodexAdapter(): AgentAdapter {
         // 结果行按 call_id 回填到那条的 tool.output —— 消费方（seedHistory）据此回放原生工具卡。
         if (e.type === "response_item" && e.payload) {
           const pt = e.payload.type;
+          if (pt === "reasoning") {
+            const thought = reasoningText(e.payload);
+            if (thought) pendingThinking.push(thought);
+            continue;
+          }
           if (pt === "function_call" || pt === "custom_tool_call") {
             const name = typeof e.payload.name === "string" && e.payload.name ? e.payload.name : String(pt);
             const rawArgs = pt === "custom_tool_call" ? e.payload.input : e.payload.arguments;
@@ -187,6 +215,7 @@ export function createCodexAdapter(): AgentAdapter {
             lastMessage = `🛠 ${name}${argsStr ? ` ${argsStr.slice(0, 400)}` : ""}`;
             messages.push({
               entryId: `${messageCount}`, role: "assistant", ts: e.timestamp ?? null,
+              ...takeThinking("assistant"),
               text: lastMessage, toolName: name, tool,
             });
             if (callId) openTools.set(callId, tool);
@@ -218,7 +247,7 @@ export function createCodexAdapter(): AgentAdapter {
         messageCount++;
         if (!firstMessage && role === "user") firstMessage = text.slice(0, 500);
         lastMessage = text;
-        messages.push({ entryId: `${messageCount}`, role, ts: e.timestamp ?? null, text });
+        messages.push({ entryId: `${messageCount}`, role, ts: e.timestamp ?? null, ...takeThinking(role), text });
       }
 
       if (!messages.length) return null;

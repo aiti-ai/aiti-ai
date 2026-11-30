@@ -32,7 +32,7 @@ function buildModernDb() {
     JSON.stringify({ role: "user", parts: [{ type: "text", text: "直读测试" }] }), 1788660010000);
   db.prepare("INSERT INTO session_message VALUES (?,?,?,?,?)").run(
     "msg_2", "ses_1", 1,
-    JSON.stringify({ role: "assistant", parts: [{ type: "text", text: "收到" }] }), 1788660020000);
+    JSON.stringify({ role: "assistant", parts: [{ type: "reasoning", text: "先想一下" }, { type: "text", text: "收到" }] }), 1788660020000);
   db.close();
 }
 
@@ -58,6 +58,9 @@ test("opencode modern db：list 直读 + rev refs + parse 直开源库", async (
   assert.equal(parsed.meta.name, "modern 会话");
   assert.equal(parsed.meta.messageCount, 2);
   assert.equal(parsed.meta.firstMessage, "直读测试");
+  const assistant = parsed.messages.find((m) => m.role === "assistant");
+  assert.equal(assistant?.thinking, "先想一下", "a reasoning part rides on the message row");
+  assert.ok(!(assistant?.text ?? "").includes("先想一下"), "reasoning never merges into the body text");
 });
 
 test("opencode modern db：rev 水位联动——time_updated 变 → refs.rev 变 → syncExt 只重解析它", async () => {

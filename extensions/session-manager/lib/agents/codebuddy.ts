@@ -48,6 +48,19 @@ interface CbcLine {
   output?: { type?: unknown; text?: unknown } | unknown;
   providerData?: { model?: unknown; modelId?: unknown; error?: { message?: unknown } };
   message?: { role?: unknown; content?: unknown; model?: unknown };
+  /** Raw blocks of a reasoning row (observed `[{type:"reasoning_text",text}]`) — the reasoning text source. */
+  rawContent?: unknown;
+}
+
+/** Reasoning line → visible text (`rawContent` reasoning_text blocks first, then `content`). */
+function reasoningText(line: CbcLine): string {
+  const parts: string[] = [];
+  const blocks = [
+    ...(Array.isArray(line.rawContent) ? line.rawContent as Array<Record<string, unknown>> : []),
+    ...(Array.isArray(line.content) ? line.content as Array<Record<string, unknown>> : []),
+  ];
+  for (const b of blocks) if (typeof b?.text === "string" && b.text.trim()) parts.push(b.text);
+  return parts.join("\n\n").trim();
 }
 
 /** 数字毫秒 / ISO 字符串双吃 → ISO（解析失败返回 null，调用方跳过该时间戳）。 */
@@ -178,6 +191,13 @@ export function createCodebuddyAdapter(): AgentAdapter {
       const messages: IndexedMessage[] = [];
       // function_call.callId → 该行（function_call_result 折叠 output 用）
       const pendingToolOutput = new Map<string, IndexedMessage>();
+      // Reasoning rides on the next assistant row (its own row would be an empty bubble).
+      const pendingThinking: string[] = [];
+      const takeThinking = (role: string) => {
+        if (role !== "assistant" || !pendingThinking.length) return {};
+        const thinking = pendingThinking.splice(0).join("\n\n");
+        return thinking ? { thinking } : {};
+      };
 
       for (const line of raw.split("\n")) {
         if (!line.trim()) continue;
@@ -207,6 +227,7 @@ export function createCodebuddyAdapter(): AgentAdapter {
             role: "assistant",
             ts,
             ...(m ? { model: m } : {}),
+            ...takeThinking("assistant"),
             toolName: name,
             text: `🛠 ${name}${argsStr ? ` ${argsStr.slice(0, 400)}` : ""}`,
             tool: { ...(callId ? { callID: callId } : {}), name, input: args },
@@ -240,6 +261,8 @@ export function createCodebuddyAdapter(): AgentAdapter {
         if (e.type === "reasoning") {
           const m = rowModel(e);
           if (m) model = m; // 思维行不进时间线，但携带真实模型
+          const thought = reasoningText(e);
+          if (thought) pendingThinking.push(thought);
           continue;
         }
         if (e.type !== "message") continue; // file-history-snapshot / status 等跳过
@@ -258,6 +281,7 @@ export function createCodebuddyAdapter(): AgentAdapter {
           role,
           ts,
           ...(role === "assistant" && m ? { model: m } : {}),
+          ...takeThinking(role),
           ...(toolName ? { toolName } : {}),
           text,
         });

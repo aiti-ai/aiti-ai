@@ -86,7 +86,7 @@ test("auggie: turns[].chunks[] 主形状 + chatHistory[] 兜底", () => {
 		createdAt: "2026-11-08T08:00:00Z",
 		turns: [
 			{ role: "user", chunks: [{ type: "user_message", text: "Fix the typo" }] },
-			{ role: "assistant", chunks: [{ type: "assistant_message", text: "Fixed." }, { type: "tool_call", text: "should-not-count" }] },
+			{ role: "assistant", chunks: [{ type: "thinking", text: "先看 typo" }, { type: "assistant_message", text: "Fixed." }, { type: "tool_call", text: "should-not-count" }] },
 		],
 	}));
 	writeFileSync(join(root, "99999999-8888-4777-8666-555555555555.json"), JSON.stringify({
@@ -101,6 +101,8 @@ test("auggie: turns[].chunks[] 主形状 + chatHistory[] 兜底", () => {
 	assert.ok(p);
 	assert.equal(p.meta.messageCount, 2, "tool_call 块不计入");
 	assert.equal(p.messages[0].text, "Fix the typo");
+	assert.equal(p.messages[1].thinking, "先看 typo", "a thinking chunk rides on the next assistant row");
+	assert.equal(p.messages[1].text, "Fixed.", "thinking never merges into the body");
 	const p2 = a.parse(a.list().find((r) => r.sid.startsWith("99999999")));
 	assert.ok(p2);
 	assert.equal(p2.meta.messageCount, 2, "chatHistory 兜底形状");

@@ -167,7 +167,8 @@ test("真实工具会话行型：function_call/result 折叠 + reasoning 模型�
   assert.equal(messages[1].toolName, "Bash");
   assert.ok(messages[1].text.startsWith("🛠 Bash"));
   assert.deepEqual(messages[1].tool, { callID: "chatcmpl-tool-1", name: "Bash", input: { command: "sleep 30", timeout: 60000 }, output: "Command: sleep 30\nExit Code: 0" });
-  assert.ok(!JSON.stringify(messages).includes("内部推理"), "reasoning 文本不进时间线");
+  assert.ok(!messages.some((m) => m.text.includes("内部推理")), "reasoning text never merges into the body");
+  assert.equal(messages[1].thinking, "内部推理", "thinking rides on the next assistant row (a tool row counts)");
   assert.equal(meta.lastMessage, "done");
 });
 

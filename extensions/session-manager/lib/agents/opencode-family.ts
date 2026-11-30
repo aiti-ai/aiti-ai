@@ -69,6 +69,8 @@ export interface FoldedMessageParts {
   textAll: string;
   /** 消息内嵌图片。 */
   images: OpencodeFamilyImage[];
+  /** Reasoning text of this message (reasoning parts folded; it rides on the first row the message emits). */
+  thinkingAll: string;
   /** 是否存在任何可展示内容（文本/工具行/图片）。 */
   hasContent: boolean;
 }
@@ -79,6 +81,7 @@ export function foldOpencodeFamilyParts(
 ): FoldedMessageParts {
   const toolLines: FoldedMessageParts["toolLines"] = [];
   let textAll = "";
+  let thinkingAll = "";
   const images: OpencodeFamilyImage[] = [];
   const appendText = (t: string) => {
     textAll += (textAll ? "\n" : "") + t;
@@ -89,7 +92,10 @@ export function foldOpencodeFamilyParts(
     if (t === "text" && typeof p.text === "string") {
       appendText(p.text);
     } else if (t === "reasoning") {
-      continue; // 保持 viewer 干净（opencode 同款）
+      // Not its own row: a text-less row renders an empty bubble and inflates messageCount.
+      // Fold it into the message and attach to the first row this message emits.
+      const reasoning = typeof p.text === "string" ? p.text : "";
+      if (reasoning.trim()) thinkingAll += (thinkingAll ? "\n\n" : "") + reasoning;
     } else if (t === "tool" && (typeof p.tool === "string" || typeof (p.state as Record<string, unknown> | undefined)?.title === "string")) {
       const toolName = typeof p.tool === "string" ? p.tool : String((p.state as Record<string, unknown>).title);
       const state = p.state as Record<string, unknown> | undefined;
@@ -109,6 +115,7 @@ export function foldOpencodeFamilyParts(
     toolLines,
     textAll,
     images,
+    thinkingAll,
     hasContent: toolLines.length > 0 || textAll.trim().length > 0 || images.length > 0,
   };
 }
@@ -120,6 +127,8 @@ export function foldedPartsToMessages(
 ): { messages: IndexedMessage[]; nextSeq: number } {
   const messages: IndexedMessage[] = [];
   let seq = base.seqStart;
+  // Reasoning belongs to the assistant side and rides on the first row it produced.
+  let thinking = base.role === "assistant" ? folded.thinkingAll : "";
   const push = (text: string, toolName?: string, tool?: OpencodeFamilyToolCall) => {
     seq++;
     messages.push({
@@ -128,11 +137,13 @@ export function foldedPartsToMessages(
       ts: base.ts,
       ...(base.model ? { model: base.model } : {}),
       ...(base.provider ? { provider: base.provider } : {}),
+      ...(thinking ? { thinking } : {}),
       ...(toolName ? { toolName } : {}),
       ...(tool ? { tool } : {}),
       text,
       ...(toolName || folded.images.length === 0 ? {} : { images: [...folded.images] }),
     });
+    thinking = "";
   };
   for (const line of folded.toolLines) push(line.text, line.toolName, line.tool);
   if (folded.textAll.trim() || (!folded.toolLines.length && folded.images.length > 0)) {
