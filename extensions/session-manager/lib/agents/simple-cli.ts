@@ -29,6 +29,17 @@ function textOf(v: unknown): string {
   return "";
 }
 
+/**
+ * Reasoning row → its text, or null when the row is a normal message. Several of these
+ * CLIs spell the reasoning role rather than sending a separate stream, and defaulting it
+ * to "user" made the agent look like it was quoting the user.
+ */
+function reasoningOf(role: unknown, content: unknown): string | null {
+  if (!/^(reasoning|thinking|thought)$/i.test(String(role ?? ""))) return null;
+  const blocks = Array.isArray(content) ? content as Array<{ text?: unknown }> : [];
+  return (blocks.length ? blocks.filter((b) => typeof b?.text === "string").map((b) => String(b.text)).join("\n") : textOf(content)).trim();
+}
+
 function buildMeta(ref: ExtSessionRef, cwd: string, name: string | undefined, created: string | undefined, modifiedIso: string, messages: IndexedMessage[]): ParsedExtSessionLike | null {
   if (!messages.length) return null;
   return {
@@ -83,14 +94,26 @@ export function createGooseAdapter(): AgentAdapter {
       let raw = ""; try { raw = readFileSync(ref.path, "utf8"); } catch { return null; }
       const messages: IndexedMessage[] = [];
       let created: string | undefined;
+      // Reasoning rides on the next assistant row (never a user row, never its own).
+      let pendingThinking = "";
       for (const line of raw.split("\n")) {
         if (!line.trim()) continue;
         let e: GooseLine; try { e = JSON.parse(line) as GooseLine; } catch { continue; }
+        const thought = reasoningOf(e.role, e.content);
+        if (thought !== null) {
+          if (thought) pendingThinking += (pendingThinking ? "\n\n" : "") + thought;
+          continue;
+        }
         const role = e.role === "assistant" ? "assistant" : "user";
         const text = textOf(e.content).trim();
         if (!text) continue;
         if (e.created && !created) created = new Date(e.created * 1000).toISOString();
-        messages.push({ entryId: `${messages.length + 1}`, role, ts: e.created ? new Date(e.created * 1000).toISOString() : null, text });
+        messages.push({
+          entryId: `${messages.length + 1}`, role, ts: e.created ? new Date(e.created * 1000).toISOString() : null,
+          ...(role === "assistant" && pendingThinking ? { thinking: pendingThinking } : {}),
+          text,
+        });
+        if (role === "assistant") pendingThinking = "";
       }
       const mtimeIso = (() => { try { return statSync(ref.path).mtime.toISOString(); } catch { return new Date().toISOString(); } })();
       return buildMeta(ref, "", undefined, created, mtimeIso, messages);
