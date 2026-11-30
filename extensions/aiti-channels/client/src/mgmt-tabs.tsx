@@ -45,7 +45,7 @@ function useMgmtTab(instance: string, loader: (instance: string) => Promise<void
   return { loading, err, setErr, msg, setMsg, reload: load };
 }
 
-const hintBox = { fontSize: 11, color: "#6b7280", lineHeight: 1.6 } as Record<string, string>;
+const hintBox = { fontSize: 11, color: "var(--text-muted, #6b7280)", lineHeight: 1.6 } as Record<string, string>;
 const noteStyle = (ok: boolean) => ({ fontSize: 12, color: ok ? "#16a34a" : "#ea580c", padding: "0 2px" });
 
 // ================= TabCron =================
@@ -76,7 +76,7 @@ export function TabCron({ instance }: { instance: string }) {
     <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
       <div style={{ ...cardStyle, display: "flex", alignItems: "center", gap: 8 }}>
         <span style={{ fontSize: 13, fontWeight: 700 }}>{t("Cron jobs")}</span>
-        <span style={chip("rgba(99,102,241,0.12)", "#6366f1")}>{String(jobs.length)}</span>
+        <span style={chip("rgba(99,102,241,0.12)", "var(--accent, #6366f1)")}>{String(jobs.length)}</span>
         <button style={{ ...btnStyle, marginLeft: "auto" }} onClick={() => setOpenNew(!openNew)}>{openNew ? t("Collapse") : "+ " + t("New")}</button>
         <button style={btnStyle} onClick={() => void tab.reload()}>{t("Refresh")}</button>
       </div>
@@ -87,7 +87,7 @@ export function TabCron({ instance }: { instance: string }) {
             <input placeholder='cron expression (e.g. "30 6,18 * * *")' value={form.cron_expr} onChange={(e) => setForm({ ...form, cron_expr: e.target.value })} style={inp} />
           </div>
           <textarea placeholder={t("prompt (sent to the agent on schedule)")} value={form.prompt} onChange={(e) => setForm({ ...form, prompt: e.target.value })} style={{ ...inp, minHeight: 60 }} />
-          <button style={{ ...btnStyle, alignSelf: "flex-start", background: "rgba(99,102,241,0.14)", color: "#4f46e5", border: "1px solid rgba(99,102,241,0.35)" }}
+          <button style={{ ...btnStyle, alignSelf: "flex-start", background: "rgba(99,102,241,0.14)", color: "var(--accent, #4f46e5)", border: "1px solid rgba(99,102,241,0.35)" }}
             onClick={async () => {
               if (!form.project || !form.cron_expr || !form.prompt) { tab.setErr(t("project + cron + prompt required")); return; }
               const r = await mgmt(instance, "POST", "cron", { project: form.project, cron_expr: form.cron_expr, prompt: form.prompt });
@@ -101,8 +101,8 @@ export function TabCron({ instance }: { instance: string }) {
         <div key={j.id} style={{ ...cardStyle, display: "flex", flexDirection: "column", gap: 4 }}>
           <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
             <span style={{ fontSize: 13, fontWeight: 700 }}>{j.project}</span>
-            <span style={chip("rgba(99,102,241,0.12)", "#6366f1")}>{j.cron_expr}</span>
-            <span style={chip(j.enabled ? "rgba(34,197,94,0.15)" : "rgba(127,127,127,0.14)", j.enabled ? "#16a34a" : "#6b7280")}>{j.enabled ? t("active") : t("paused")}</span>
+            <span style={chip("rgba(99,102,241,0.12)", "var(--accent, #6366f1)")}>{j.cron_expr}</span>
+            <span style={chip(j.enabled ? "rgba(34,197,94,0.15)" : "rgba(127,127,127,0.14)", j.enabled ? "#16a34a" : "var(--text-muted, #6b7280)")}>{j.enabled ? t("active") : t("paused")}</span>
             {j.last_error && <span style={{ fontSize: 11, color: "#ea580c", flex: 1, minWidth: 160, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{j.last_error}</span>}
             <span style={{ marginLeft: "auto", display: "flex", gap: 6 }}>
               <button style={btnStyle} onClick={() => {
@@ -163,7 +163,7 @@ export function TabProviders({ instance, projects }: { instance: string; project
     <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
       <div style={{ ...cardStyle, display: "flex", alignItems: "center", gap: 8 }}>
         <span style={{ fontSize: 13, fontWeight: 700 }}>{t("Model providers")}</span>
-        <span style={chip("rgba(99,102,241,0.12)", "#6366f1")}>{`${t("Global")} ${store.global.length}`}</span>
+        <span style={chip("rgba(99,102,241,0.12)", "var(--accent, #6366f1)")}>{`${t("Global")} ${store.global.length}`}</span>
         <button style={{ ...btnStyle, marginLeft: "auto" }} onClick={() => setOpenAdd(!openAdd)}>{openAdd ? t("Collapse") : "+ " + t("New global")}</button>
         <button style={btnStyle} onClick={() => void tab.reload()}>{t("Refresh")}</button>
       </div>
@@ -171,7 +171,7 @@ export function TabProviders({ instance, projects }: { instance: string; project
         <div style={{ ...cardStyle, display: "flex", flexDirection: "column", gap: 8 }}>
           {presets.length > 0 && (
             <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
-              <span style={{ fontSize: 11, color: "#6b7280" }}>{t("Prefill from preset:")}</span>
+              <span style={{ fontSize: 11, color: "var(--text-muted, #6b7280)" }}>{t("Prefill from preset:")}</span>
               <select style={{ ...inp, flex: "0 0 220px", cursor: "pointer" }} value="" onChange={(e) => e.target.value && prefill(e.target.value)}>
                 <option value="">{`${t("preset catalog")} (${presets.length})`}</option>
                 {presets.map((p) => <option key={p.name} value={p.name}>{p.display_name || p.name}</option>)}
@@ -184,7 +184,7 @@ export function TabProviders({ instance, projects }: { instance: string; project
             <input placeholder={t("Default model")} value={addForm.model} onChange={(e) => setAddForm({ ...addForm, model: e.target.value })} style={inp} />
             <input placeholder="api_key" type="password" value={addForm.api_key} onChange={(e) => setAddForm({ ...addForm, api_key: e.target.value })} style={inp} />
           </div>
-          <button style={{ ...btnStyle, alignSelf: "flex-start", background: "rgba(99,102,241,0.14)", color: "#4f46e5", border: "1px solid rgba(99,102,241,0.35)" }}
+          <button style={{ ...btnStyle, alignSelf: "flex-start", background: "rgba(99,102,241,0.14)", color: "var(--accent, #4f46e5)", border: "1px solid rgba(99,102,241,0.35)" }}
             onClick={() => void call(async () => {
               if (!addForm.name) return { ok: false, error: t("name required"), status: 400 };
               const body: any = { name: addForm.name };
@@ -199,7 +199,7 @@ export function TabProviders({ instance, projects }: { instance: string; project
       {store.global.map((p) => (
         <div key={p.name} style={{ ...cardStyle, display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
           <span style={{ fontSize: 13, fontWeight: 700 }}>{p.name}</span>
-          {p.model && <span style={chip("rgba(127,127,127,0.12)", "#6b7280")}>{p.model}</span>}
+          {p.model && <span style={chip("rgba(127,127,127,0.12)", "var(--text-muted, #6b7280)")}>{p.model}</span>}
           {p.base_url && <span style={{ ...hintBox, fontFamily: "monospace" }}>{p.base_url}</span>}
           <button style={{ ...btnStyle, marginLeft: "auto", color: "#dc2626" }}
             onClick={() => { if (window.confirm(`${t("Delete global provider")} ${p.name}?`)) void call(() => mgmt(instance, "DELETE", `providers/${encodeURIComponent(p.name)}`), t("Deleted")); }}><Ic size={13} paths={ICON.trash} /></button>
@@ -213,7 +213,7 @@ export function TabProviders({ instance, projects }: { instance: string; project
           {info.providers.map((p) => (
             <div key={p.name} style={{ display: "flex", alignItems: "center", gap: 8 }}>
               <span style={{ fontSize: 12.5 }}>{p.name}</span>
-              {p.model && <span style={chip("rgba(127,127,127,0.12)", "#6b7280")}>{p.model}</span>}
+              {p.model && <span style={chip("rgba(127,127,127,0.12)", "var(--text-muted, #6b7280)")}>{p.model}</span>}
               {info.active === p.name && <span style={chip("rgba(34,197,94,0.15)", "#16a34a")}>{t("active")}</span>}
               <span style={{ marginLeft: "auto", display: "flex", gap: 6 }}>
                 {info.active !== p.name && <button style={btnStyle} onClick={() => void call(() => mgmt(instance, "POST", `projects/${encodeURIComponent(pj)}/providers/${encodeURIComponent(p.name)}/activate`), t("Activated"))}>{t("Activate")}</button>}
@@ -262,8 +262,8 @@ export function TabSkills({ instance }: { instance: string }) {
     <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
       <div style={{ ...cardStyle, display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
         <span style={{ fontSize: 13, fontWeight: 700 }}>{t("Skills")}</span>
-        <span style={chip("rgba(99,102,241,0.12)", "#6366f1")}>{`${t("installed")} ${installedCount}`}</span>
-        <span style={chip("rgba(127,127,127,0.12)", "#6b7280")}>{`${t("presets")} ${store.presets.length}`}</span>
+        <span style={chip("rgba(99,102,241,0.12)", "var(--accent, #6366f1)")}>{`${t("installed")} ${installedCount}`}</span>
+        <span style={chip("rgba(127,127,127,0.12)", "var(--text-muted, #6b7280)")}>{`${t("presets")} ${store.presets.length}`}</span>
         <input placeholder={t("Search skills & presets…")} value={q} onChange={(e) => setQ(e.target.value)} style={{ ...inp, flex: "0 0 200px", marginLeft: "auto" }} />
         <button style={btnStyle} onClick={() => void tab.reload()}>{t("Refresh")}</button>
       </div>
@@ -284,7 +284,7 @@ export function TabSkills({ instance }: { instance: string }) {
       {presets.slice(0, 40).map((p) => (
         <div key={p.name} style={{ ...cardStyle, display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
           <span style={{ fontSize: 12.5, fontWeight: 700 }}>{p.display_name || p.name}</span>
-          {(p.tags || []).slice(0, 4).map((tg) => <span key={tg} style={chip("rgba(99,102,241,0.12)", "#6366f1")}>{tg}</span>)}
+          {(p.tags || []).slice(0, 4).map((tg) => <span key={tg} style={chip("rgba(99,102,241,0.12)", "var(--accent, #6366f1)")}>{tg}</span>)}
           <span style={{ ...hintBox, flex: 1, minWidth: 200, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{p.description_zh || p.description || ""}</span>
           {p.featured && <span style={chip("rgba(245,158,11,0.16)", "#d97706")}>{t("Featured")}</span>}
         </div>
@@ -330,7 +330,7 @@ export function TabSystem({ instance }: { instance: string }) {
     <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
       <div style={{ ...cardStyle, display: "flex", alignItems: "center", gap: 8 }}>
         <span style={{ fontSize: 13, fontWeight: 700 }}>{t("Global settings (/settings)")}</span>
-        <button style={{ ...btnStyle, marginLeft: "auto", ...(dirty ? { background: "rgba(99,102,241,0.14)", color: "#4f46e5", border: "1px solid rgba(99,102,241,0.35)" } : {}) }}
+        <button style={{ ...btnStyle, marginLeft: "auto", ...(dirty ? { background: "rgba(99,102,241,0.14)", color: "var(--accent, #4f46e5)", border: "1px solid rgba(99,102,241,0.35)" } : {}) }}
           disabled={!dirty || tab.loading}
           onClick={async () => {
             const r = await mgmt(instance, "PATCH", "settings", draft);
@@ -343,7 +343,7 @@ export function TabSystem({ instance }: { instance: string }) {
           const cur = draft[key] !== undefined ? draft[key] : store.settings[key];
           return (
             <div key={key} style={{ display: "flex", alignItems: "center", gap: 10 }}>
-              <span style={{ fontSize: 12, color: "#6b7280", flex: "0 0 240px" }}>{t(label)}</span>
+              <span style={{ fontSize: 12, color: "var(--text-muted, #6b7280)", flex: "0 0 240px" }}>{t(label)}</span>
               {typeof cur === "boolean" || store.settings[key] === undefined || typeof store.settings[key] === "boolean" ? (
                 <select
                   value={String(cur === true || cur === "true")}
@@ -370,7 +370,7 @@ export function TabSystem({ instance }: { instance: string }) {
       {store.adapters.map((a, i) => (
         <div key={i} style={{ ...cardStyle, display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
           <span style={{ fontSize: 12.5, fontWeight: 700 }}>{a.platform}</span>
-          <span style={chip("rgba(99,102,241,0.12)", "#6366f1")}>{a.project}</span>
+          <span style={chip("rgba(99,102,241,0.12)", "var(--accent, #6366f1)")}>{a.project}</span>
           {(a.capabilities || []).map((c) => <span key={c} style={chip("rgba(34,197,94,0.12)", "#16a34a")}>{c}</span>)}
           <span style={{ ...hintBox, marginLeft: "auto" }}>{a.connected_at || ""}</span>
         </div>
@@ -461,7 +461,7 @@ export function ProjectDetailPanel({ instance, project, onClose, onAddBot }: { i
   // nothing inside the phone-width panel
   const F = (key: string, label: string, ph?: string) => (
     <div style={{ display: "flex", flexDirection: "column", gap: 3, minWidth: 0 }}>
-      <span style={{ fontSize: 10, color: "#6b7280" }}>{label}</span>
+      <span style={{ fontSize: 10, color: "var(--text-muted, #6b7280)" }}>{label}</span>
       <input value={String(draft[key] !== undefined ? draft[key] : (detailVal(key) ?? ""))} placeholder={ph || ""}
         onChange={(e) => setDraft({ ...draft, [key]: e.target.value })} style={{ ...inp, width: "100%", minWidth: 0, boxSizing: "border-box" }} />
     </div>
@@ -470,7 +470,7 @@ export function ProjectDetailPanel({ instance, project, onClose, onAddBot }: { i
     const cur = draft[key] !== undefined ? draft[key] : detailVal(key);
     return (
       <div style={{ display: "flex", alignItems: "center", gap: 8, minWidth: 0 }}>
-        <span style={{ fontSize: 11, color: "#6b7280", flex: 1, minWidth: 0 }}>{label}</span>
+        <span style={{ fontSize: 11, color: "var(--text-muted, #6b7280)", flex: 1, minWidth: 0 }}>{label}</span>
         <select value={String(cur === true || cur === "true")} onChange={(e) => setDraft({ ...draft, [key]: e.target.value === "true" })}
           style={{ ...inp, flex: "0 0 auto", width: 92, cursor: "pointer" }}>
           <option value="true">true</option><option value="false">false</option>
@@ -494,7 +494,7 @@ export function ProjectDetailPanel({ instance, project, onClose, onAddBot }: { i
 
   const tabBtn = (key: DetailTab, label: string) => (
     <button type="button" onClick={() => setTab(key)}
-      style={{ padding: "7px 12px", borderRadius: 8, border: "1px solid " + (tab === key ? "rgba(99,102,241,0.4)" : "var(--border)"), background: tab === key ? "rgba(99,102,241,0.14)" : "none", color: tab === key ? "#4f46e5" : "inherit", fontSize: 12, cursor: "pointer", whiteSpace: "nowrap", flexShrink: 0 }}>
+      style={{ padding: "7px 12px", borderRadius: 8, border: "1px solid " + (tab === key ? "rgba(99,102,241,0.4)" : "var(--border)"), background: tab === key ? "rgba(99,102,241,0.14)" : "none", color: tab === key ? "var(--accent, #4f46e5)" : "inherit", fontSize: 12, cursor: "pointer", whiteSpace: "nowrap", flexShrink: 0 }}>
       {label}
     </button>
   );
@@ -516,7 +516,7 @@ export function ProjectDetailPanel({ instance, project, onClose, onAddBot }: { i
           {tabBtn("ws", t("Workspaces"))}
         </div>
         <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
-          <button style={{ ...btnStyle, ...(dirty ? { background: "rgba(99,102,241,0.14)", color: "#4f46e5", border: "1px solid rgba(99,102,241,0.35)" } : {}) }}
+          <button style={{ ...btnStyle, ...(dirty ? { background: "rgba(99,102,241,0.14)", color: "var(--accent, #4f46e5)", border: "1px solid rgba(99,102,241,0.35)" } : {}) }}
             disabled={!dirty || busy}
             onClick={() => void saveSettings()}>
             {t("Save changes") + (dirty ? ` (${Object.keys(draft).length + Object.keys(draftAllow).length})` : "")}
@@ -543,10 +543,10 @@ export function ProjectDetailPanel({ instance, project, onClose, onAddBot }: { i
           </div>
           <div style={{ ...cardStyle, display: "flex", flexDirection: "column", gap: 6 }}>
             <div style={{ fontSize: 12, fontWeight: 700 }}>{t("Sessions")}</div>
-            <div style={{ fontSize: 12, color: "#6b7280" }}>{`${sessionsCount} ${t("Sessions").toLowerCase()}`}</div>
+            <div style={{ fontSize: 12, color: "var(--text-muted, #6b7280)" }}>{`${sessionsCount} ${t("Sessions").toLowerCase()}`}</div>
             {activeKeys.length > 0 && (
               <div style={{ display: "flex", gap: 4, flexWrap: "wrap" }}>
-                {activeKeys.map((k) => <span key={k} style={chip("rgba(127,127,127,0.12)", "#6b7280")}>{k}</span>)}
+                {activeKeys.map((k) => <span key={k} style={chip("rgba(127,127,127,0.12)", "var(--text-muted, #6b7280)")}>{k}</span>)}
               </div>
             )}
           </div>
@@ -594,7 +594,7 @@ export function ProjectDetailPanel({ instance, project, onClose, onAddBot }: { i
                 const cur = draftAllow[pt] !== undefined ? draftAllow[pt] : orig;
                 return (
                   <div key={pt} style={{ display: "flex", flexDirection: "column", gap: 3, minWidth: 0 }}>
-                    <span style={{ fontSize: 10, color: "#6b7280" }}>{`${pt} · ${t("白名单")}`}</span>
+                    <span style={{ fontSize: 10, color: "var(--text-muted, #6b7280)" }}>{`${pt} · ${t("白名单")}`}</span>
                     <input value={cur} placeholder="user1,user2（空 = 不限）"
                       onChange={(e) => setDraftAllow({ ...draftAllow, [pt]: e.target.value })} style={{ ...inp, width: "100%", minWidth: 0, boxSizing: "border-box" }} />
                   </div>
@@ -609,7 +609,7 @@ export function ProjectDetailPanel({ instance, project, onClose, onAddBot }: { i
         <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
           <div style={{ fontSize: 12, fontWeight: 700 }}>{t("Heartbeat")}</div>
           <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
-            <span style={chip(hb.enabled ? "rgba(34,197,94,0.15)" : "rgba(127,127,127,0.14)", hb.enabled ? "#16a34a" : "#6b7280")}>{hb.enabled ? t("Enabled") : t("Not configured")}</span>
+            <span style={chip(hb.enabled ? "rgba(34,197,94,0.15)" : "rgba(127,127,127,0.14)", hb.enabled ? "#16a34a" : "var(--text-muted, #6b7280)")}>{hb.enabled ? t("Enabled") : t("Not configured")}</span>
             {hb.enabled && <span style={chip(hb.paused ? "rgba(245,158,11,0.16)" : "rgba(34,197,94,0.12)", hb.paused ? "#d97706" : "#16a34a")}>{hb.paused ? t("Paused") : t("running")}</span>}
             <span style={hintBox}>{`interval ${hb.interval_mins ?? "-"} min · last ${hb.last_run || "-"}`}</span>
             {hb.enabled && <>
@@ -634,7 +634,7 @@ export function ProjectDetailPanel({ instance, project, onClose, onAddBot }: { i
           {wsBindings.map((b) => (
             <div key={b.channel_key} style={{ display: "flex", alignItems: "center", gap: 8 }}>
               <span style={{ fontSize: 12 }}>{b.channel_name || b.channel_key}</span>
-              <span style={chip("rgba(99,102,241,0.12)", "#6366f1")}>{b.workspace}</span>
+              <span style={chip("rgba(99,102,241,0.12)", "var(--accent, #6366f1)")}>{b.workspace}</span>
               <button style={{ ...btnStyle, marginLeft: "auto", color: "#dc2626" }}
                 onClick={() => { if (window.confirm(`${t("Unbind")} ${b.channel_key}?`)) void call(`projects/${encodeURIComponent(project)}/workspaces/${encodeURIComponent(b.channel_key)}`, "DELETE", undefined, t("Unbound")); }}>{t("Unbind")}</button>
             </div>
@@ -648,7 +648,7 @@ export function ProjectDetailPanel({ instance, project, onClose, onAddBot }: { i
         </div>
       )}
       {tab === "ws" && detail?.workspace_mode === undefined && (
-        <div style={{ ...cardStyle, color: "#6b7280", fontSize: 12 }}>{t("此项目未启用多工作区模式")}</div>
+        <div style={{ ...cardStyle, color: "var(--text-muted, #6b7280)", fontSize: 12 }}>{t("此项目未启用多工作区模式")}</div>
       )}
 
       {/* danger */}
@@ -691,7 +691,7 @@ export function ProjectBotsTab({ instance, project, detail, busy, editBot, setEd
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
       <div style={{ fontSize: 12, fontWeight: 700 }}>{t("Bots（平台绑定）")}</div>
-      {platforms.length === 0 && <div style={{ ...cardStyle, color: "#6b7280", fontSize: 12 }}>{t("此项目还没有 Bot")}</div>}
+      {platforms.length === 0 && <div style={{ ...cardStyle, color: "var(--text-muted, #6b7280)", fontSize: 12 }}>{t("此项目还没有 Bot")}</div>}
       {platforms.map((p) => {
         const cfgP: any = (platConfigs as any[]).find((x: any) => x.type === p.type);
         const isEdit = editing && editBot === p.type;
@@ -702,7 +702,7 @@ export function ProjectBotsTab({ instance, project, detail, busy, editBot, setEd
               <span style={chip(p.connected && !p.degraded ? "rgba(34,197,94,0.15)" : "rgba(239,68,68,0.12)", p.connected && !p.degraded ? "#16a34a" : "#dc2626")}>
                 {`${p.type} ${p.connected && !p.degraded ? "✓" : "✗"}`}
               </span>
-              <span style={{ fontSize: 11, color: "#6b7280" }}>{cfgP?.allow_from ? `${t("白名单")}: ${cfgP.allow_from}` : t("白名单：不限")}</span>
+              <span style={{ fontSize: 11, color: "var(--text-muted, #6b7280)" }}>{cfgP?.allow_from ? `${t("白名单")}: ${cfgP.allow_from}` : t("白名单：不限")}</span>
               <button type="button" style={{ ...btnStyle, marginLeft: "auto", fontSize: 11 }}
                 onClick={() => { if (editing) { setEditBot(null); return; } setEditBot(p.type); setBotDraft({});
                     void (async () => {
@@ -721,12 +721,12 @@ export function ProjectBotsTab({ instance, project, detail, busy, editBot, setEd
               <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
                 {editFields.map((f) => (
                   <div key={f.key} style={{ display: "flex", flexDirection: "column", gap: 3, minWidth: 0 }}>
-                    <span style={{ fontSize: 10, color: "#6b7280" }}>{`${f.label}${f.required ? " *" : ""}`}</span>
+                    <span style={{ fontSize: 10, color: "var(--text-muted, #6b7280)" }}>{`${f.label}${f.required ? " *" : ""}`}</span>
                     <input type={f.secret ? "password" : "text"} value={botDraft[f.key] ?? ""} placeholder={f.ph || ""}
                       onChange={(e) => setBotDraft({ ...botDraft, [f.key]: e.target.value })} style={{ ...inp, width: "100%", minWidth: 0, boxSizing: "border-box" }} />
                   </div>
                 ))}
-                <button type="button" style={{ ...btnStyle, background: "rgba(99,102,241,0.14)", color: "#4f46e5", border: "1px solid rgba(99,102,241,0.35)", alignSelf: "flex-start" }}
+                <button type="button" style={{ ...btnStyle, background: "rgba(99,102,241,0.14)", color: "var(--accent, #4f46e5)", border: "1px solid rgba(99,102,241,0.35)", alignSelf: "flex-start" }}
                   disabled={busy}
                   onClick={async () => {
                     const missing = editFields.filter((f) => f.required && !(botDraft[f.key] || "").trim()).map((f) => f.label);
@@ -743,12 +743,12 @@ export function ProjectBotsTab({ instance, project, detail, busy, editBot, setEd
         );
       })}
       {onAddBot && (
-        <button type="button" style={{ ...btnStyle, background: "rgba(99,102,241,0.14)", color: "#4f46e5", border: "1px solid rgba(99,102,241,0.35)", alignSelf: "flex-start" }}
+        <button type="button" style={{ ...btnStyle, background: "rgba(99,102,241,0.14)", color: "var(--accent, #4f46e5)", border: "1px solid rgba(99,102,241,0.35)", alignSelf: "flex-start" }}
           onClick={() => onAddBot(project)}>
           {t("添加 Bot")}
         </button>
       )}
-      {!onAddBot && <div style={{ fontSize: 11, color: "#6b7280" }}>{t("添加新 Bot：关闭此面板，从项目列表上方的入口进入向导并选平台（本项目名自动带入）")}</div>}
+      {!onAddBot && <div style={{ fontSize: 11, color: "var(--text-muted, #6b7280)" }}>{t("添加新 Bot：关闭此面板，从项目列表上方的入口进入向导并选平台（本项目名自动带入）")}</div>}
     </div>
   );
 }
