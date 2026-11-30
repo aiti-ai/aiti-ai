@@ -56,6 +56,7 @@ import type { PendingRecoveryItem, QueueEntry } from "@/lib/queue-store";
 import { useRecoveryProviderItems, routeRecoveryResolve } from "@/lib/composer/recovery";
 import { runSessionForkGates } from "@/lib/ext/fork-gates";
 import { canForkSessionInComposer } from "@/lib/composer-fork-policy";
+import { shouldDeliverInitialPrompt } from "@/lib/composer-handoff";
 import { getDraftApi } from "@/lib/composer/draft-api";
 import { setDraft } from "@/lib/draft-store";
 import { ExtensionStatusBar, ExtensionStatusToast } from "./ExtensionStatusBar.tsx";
@@ -733,7 +734,10 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
       onSessionForked?.(created.sessionId, created.session);
       return false;
     }
-    if (session?.id) getDraftApi()?.clearAllDrafts(session.id);
+    // The copy's row carries its origin: clearing through it cannot hit another
+    // session's draft slots when the selection moved under the click.
+    const sourceId = created.session.parentSessionId ?? session?.id;
+    if (sourceId) getDraftApi()?.clearAllDrafts(sourceId);
     onForkHandoff({ sessionId: created.sessionId, message, images, session: created.session });
     return true;
   }, [forkSessionCopy, onForkHandoff, onSessionForked, session?.id]);
@@ -982,10 +986,13 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
 
   const initialPromptSentRef = useRef(false);
   useEffect(() => {
-    if (loading || error || !initialPrompt || initialPromptSentRef.current) return;
+    if (loading || error || initialPromptSentRef.current) return;
+    // An image-only handoff (the composer's Fork on a draft holding pictures but no
+    // text) is still a message: the send path accepts it, so must this gate.
+    if (!shouldDeliverInitialPrompt(initialPrompt, initialPromptImages)) return;
     initialPromptSentRef.current = true;
     onInitialPromptConsumed?.();
-    void handleSend(initialPrompt, initialPromptImages);
+    void handleSend(initialPrompt ?? "", initialPromptImages);
   }, [initialPrompt, initialPromptImages, loading, error, handleSend, onInitialPromptConsumed]);
 
   // ── "Edit from here" pending-send marker (frontend-only, takes effect on send) ────────

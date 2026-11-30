@@ -29,8 +29,16 @@ export interface ComposerForkSubject {
   sessionId?: string;
 }
 
-/** pi-family agent labels whose session lives in a pi session file. */
-const PI_FILE_AGENTS = new Set(["pi", "tui-bridge"]);
+/**
+ * pi-family agent labels whose session lives in a pi session file.
+ *
+ * `SessionInfo.agent` is a display tag with more than one spelling for the same
+ * hosting: the session list and the detail route label a wrapper-backed pi spawn
+ * session `"pi"` (handleAgentLabel) or `"spawn"` (the provider segment of the
+ * handle source, `<extId>/spawn`), and an attached TUI session `"tui-bridge"`.
+ * All of them point at a pi file, so all of them may use the file-level fork.
+ */
+const PI_FILE_AGENTS = new Set(["pi", "spawn", "tui-bridge"]);
 
 /** `<provider>:<sid>` — an external backend's composite id (resolveSessionPath() has no file). */
 const COMPOSITE_ID = /^[a-z][\w-]*:/;

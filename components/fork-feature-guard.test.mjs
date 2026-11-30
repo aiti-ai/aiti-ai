@@ -258,11 +258,28 @@ const GUARDS = [
     file: "./ChatWindow.tsx",
     must: [
       /canForkSessionInComposer\(\{/,                              // the pi-file policy decides, not `capabilities`
-      /getDraftApi\(\)\?\.clearAllDrafts\(session\.id\)/,        // the draft was consumed by the copy
+      /getDraftApi\(\)\?\.clearAllDrafts\(sourceId\)/,        // the draft was consumed by the copy (source resolved from the copy's row)
       /onForkHandoff\(\{ sessionId: created\.sessionId, message, images, session: created\.session \}\)/,
     ],
     not: [
       /onForkNew=\{isNew \|\| sessionCapabilities \? undefined : handleForkNew\}/, // the old capability gate hid every pi subprocess session
+    ],
+  },
+  {
+    name: "An image-only handoff is delivered: the initial-prompt gate must not drop pictures the composer accepts",
+    file: "./ChatWindow.tsx",
+    must: [
+      /shouldDeliverInitialPrompt\(initialPrompt, initialPromptImages\)/,
+    ],
+  },
+  {
+    name: "Dormant-session veil must not swallow the Fork button: file-level fork does not start the backend, so it stays clickable above the overlay (z-index 40)",
+    file: "./ChatInput.tsx",
+    must: [
+      /lift \? \{ zIndex: 45 \} : \{\}/,                            // lifted above the veil (desktop buttons)
+      /lift \? \{ position: "relative" as const, zIndex: 45 \}/,   // lifted above the veil (mobile buttons)
+      /fg="rgba\(37,99,235,1\)"\n\s*lift/,                        // desktop idle + running groups
+      /color=\{forkingNew \? "var\(--text-dim\)" : "rgba\(37,99,235,1\)"\}\n\s*lift/, // mobile
     ],
   },
   {

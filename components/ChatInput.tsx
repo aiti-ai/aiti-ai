@@ -1153,7 +1153,7 @@ export function ModelScopeWarningBanner({ warnings }: { warnings?: string[] }) {
  *  the meaning lives in the popup (popup-only styling), the button itself stays a
  *  fixed square that never changes width. */
 function StreamingActionButton({
-  label, hint, disabled, onClick, bg, border, fg, children,
+  label, hint, disabled, onClick, bg, border, fg, lift, children,
 }: {
   label: string;
   hint?: string;
@@ -1162,6 +1162,13 @@ function StreamingActionButton({
   bg: string;
   border: string;
   fg: string;
+  /**
+   * Keep the button clickable above the dormant-session veil (z-index 40), which
+   * covers the whole composer to turn a click or the first keystroke into a
+   * process start. An action that must not start the backend (the file-level
+   * Fork) sets this so the veil does not swallow its click.
+   */
+  lift?: boolean;
   children: React.ReactNode;
 }) {
   const [open, setOpen] = useState(false);
@@ -1172,7 +1179,7 @@ function StreamingActionButton({
   const iconScale = size / 30;
   return (
     <span
-      style={{ position: "relative", display: "inline-flex" }}
+      style={{ position: "relative", display: "inline-flex", ...(lift ? { zIndex: 45 } : {}) }}
       onMouseEnter={() => setOpen(true)}
       onMouseLeave={() => setOpen(false)}
     >
@@ -1364,13 +1371,15 @@ export function computeQueueOnlyBackend(caps: Record<string, boolean> | null | u
 /** Mobile matrix icon button: 32×32 hit area, no background, 120ms fade-in on
  *  entry (a lightweight take on the WeChat "＋↔send" transition). Pure display
  *  component; enable state and tint come from the caller. */
-function MobileIconButton({ label, title, onClick, disabled, color, onPointerDown, children }: {
+function MobileIconButton({ label, title, onClick, disabled, color, onPointerDown, lift, children }: {
   label: string;
   title?: string;
   onClick: () => void;
   disabled?: boolean;
   color?: string;
   onPointerDown?: React.PointerEventHandler<HTMLButtonElement>;
+  /** Keep the button clickable above the dormant-session veil (see StreamingActionButton). */
+  lift?: boolean;
   children: React.ReactNode;
 }) {
   return (
@@ -1397,6 +1406,7 @@ function MobileIconButton({ label, title, onClick, disabled, color, onPointerDow
         opacity: disabled ? 0.4 : 1,
         cursor: disabled ? "not-allowed" : "pointer",
         transition: "opacity 0.12s, color 0.12s",
+        ...(lift ? { position: "relative" as const, zIndex: 45 } : {}),
       }}
     >
       {children}
@@ -5227,6 +5237,7 @@ const ChatInputInner = forwardRef<ChatInputHandle, Props>(function ChatInput({
                     disabled={forkingNew}
                     onClick={() => { void handleForkNew(); refocusInput(); }}
                     color={forkingNew ? "var(--text-dim)" : "rgba(37,99,235,1)"}
+                    lift
                   >
                     <span style={{ display: "inline-flex", ...(forkingNew ? { animation: "spin 1s linear infinite" } : {}) }}>
                       <ForkNewIcon size={15} />
@@ -5323,6 +5334,7 @@ const ChatInputInner = forwardRef<ChatInputHandle, Props>(function ChatInput({
                   bg="rgba(37,99,235,0.12)"
                   border="rgba(37,99,235,0.35)"
                   fg="rgba(37,99,235,1)"
+                  lift
                 >
                   <span style={{ display: "inline-flex", ...(forkingNew ? { animation: "spin 1s linear infinite" } : {}) }}>
                     <ForkNewIcon />
@@ -5443,6 +5455,7 @@ const ChatInputInner = forwardRef<ChatInputHandle, Props>(function ChatInput({
                   bg="rgba(37,99,235,0.12)"
                   border="rgba(37,99,235,0.35)"
                   fg="rgba(37,99,235,1)"
+                  lift
                 >
                   <span style={{ display: "inline-flex", ...(forkingNew ? { animation: "spin 1s linear infinite" } : {}) }}>
                     <ForkNewIcon />
