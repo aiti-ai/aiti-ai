@@ -14,6 +14,7 @@ const agent = await read("./agent/[id]/route.ts");
 const lease = await read("./agent/[id]/lease/route.ts");
 const importRoute = await read("./sessions/[id]/import/route.ts");
 const exportRoute = await read("./sessions/[id]/export/route.ts");
+const exportJsonRoute = await read("./sessions/[id]/export-json/route.ts");
 const rpc = await read("../../lib/rpc-manager.ts");
 
 test("detail + context routes consult externalHistory before any spawn", () => {
@@ -47,6 +48,8 @@ test("E10/E20 import and portable JSON export proxy the extension service", () =
   assert.match(exportRoute, /format.*json/);
   assert.match(exportRoute, /exportExternalSession\(/);
   assert.match(exportRoute, /contentDisposition\(/);
+  assert.match(exportJsonRoute, /exportExternalSession\(/);
+  assert.match(exportJsonRoute, /importToo/);
 });
 
 test("startRpcSession refuses placeholder anchors", () => {

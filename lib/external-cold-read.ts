@@ -21,7 +21,7 @@ export interface ExternalColdResult {
 
 interface ExternalHistoryService {
   read?(ref: string, opts?: { deferMedia?: boolean; force?: boolean }): Promise<ExternalColdResult | null>;
-  export?(ref: string): Promise<Record<string, unknown> | null>;
+  export?(ref: string, opts?: { dir?: string; filename?: string }): Promise<Record<string, unknown> | null>;
   import?(ref: string): Promise<{ sessionId: string; path: string; alreadyImported?: boolean } | null>;
 }
 
@@ -131,10 +131,13 @@ export async function readExternalColdHistory(
 }
 
 /** E20: portable JSON payload for a cold external session (no backend process). */
-export function exportExternalSession(refs: string[]): Promise<Record<string, unknown> | null> {
+export function exportExternalSession(
+  refs: string[],
+  opts?: { dir?: string; filename?: string },
+): Promise<Record<string, unknown> | null> {
   return callService<Record<string, unknown>>(
     "export", refs,
-    (impl, ref) => Promise.resolve(impl.export!(ref)),
+    (impl, ref) => Promise.resolve(impl.export!(ref, opts)),
     (v) => typeof v === "object" && String(v.format ?? "").startsWith("pi-web/session-export"),
   );
 }

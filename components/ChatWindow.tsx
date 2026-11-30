@@ -1865,6 +1865,29 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
   // (snapshot; tools degrade to text) and browser-side portable JSON download.
   const [coldActionBusy, setColdActionBusy] = useState(false);
   const [coldActionError, setColdActionError] = useState<string | null>(null);
+  const [coldExportPickerOpen, setColdExportPickerOpen] = useState(false);
+  const [coldImportToo, setColdImportToo] = useState(false);
+  const exportColdToDir = useCallback(async (dir: string) => {
+    const sid = session?.id;
+    if (!sid || coldActionBusy) return;
+    setColdActionBusy(true);
+    setColdActionError(null);
+    try {
+      const response = await fetch(apiUrl(`/api/sessions/${encodeURIComponent(sid)}/export-json`), {
+        method: "POST", headers: { "content-type": "application/json" },
+        body: JSON.stringify({ dir, importToo: coldImportToo }),
+      });
+      const json = await response.json().catch(() => ({})) as { error?: string; path?: string; imported?: { sessionId?: string } };
+      if (!response.ok || !json.path) throw new Error(json.error || "Export failed");
+      setColdExportPickerOpen(false);
+      addNotice({ type: "info", message: `Exported to ${json.path}` });
+      if (json.imported?.sessionId && onOpenSession) onOpenSession(json.imported.sessionId);
+    } catch (e) {
+      setColdActionError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setColdActionBusy(false);
+    }
+  }, [session?.id, coldActionBusy, coldImportToo, onOpenSession, addNotice]);
   const importColdSession = useCallback(async () => {
     const sid = session?.id;
     if (!sid || coldActionBusy) return;
@@ -1912,6 +1935,13 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
                 <button type="button" onClick={downloadColdSession} style={{ fontSize: 12, padding: "4px 10px", cursor: "pointer" }}>
                   Download JSON
                 </button>
+                <button type="button" onClick={() => setColdExportPickerOpen(true)} style={{ fontSize: 12, padding: "4px 10px", cursor: "pointer" }}>
+                  Export to folder…
+                </button>
+                <label style={{ display: "inline-flex", alignItems: "center", gap: 4, fontSize: 11, color: "var(--text-dim)" }}>
+                  <input type="checkbox" checked={coldImportToo} onChange={(e) => setColdImportToo(e.target.checked)} />
+                  Also import as pi session
+                </label>
                 {coldFailure.noBackend && (
                   <button type="button" onClick={() => {
                     const open = getExtClientService<(query?: string) => void>("aiti-extman.open");
@@ -2937,6 +2967,15 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
           ? <ExtensionStatusToast statuses={extensionStatuses} />
           : <ExtensionStatusBar statuses={extensionStatuses} widgets={extensionWidgets} onCommand={handleSend} commandsDisabled={sessionBusy} />}
       </div>
+      {coldExportPickerOpen && (
+        <DirectoryPicker
+          busy={coldActionBusy}
+          error={coldActionError}
+          initialPath={session?.cwd || undefined}
+          onCancel={() => { setColdExportPickerOpen(false); setColdActionError(null); }}
+          onSelect={(path) => void exportColdToDir(path)}
+        />
+      )}
       {forkPickerOpen && (
         <DirectoryPicker
           busy={forkPickerBusy}

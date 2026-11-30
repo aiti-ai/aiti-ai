@@ -12,7 +12,8 @@
  * Core never learns an agent's storage format.
  */
 import { existsSync } from "node:fs";
-import { join } from "node:path";
+import fsp from "node:fs/promises";
+import { join, resolve } from "node:path";
 import { createSeedToolReplay } from "@aiti-ai/ext-shared/seed-tool";
 import type { IndexedMessage, SessionFileMeta } from "../lib/session-file.ts";
 import { ensureProviders, resolveExtId } from "./ext-sources.ts";
@@ -217,38 +218,54 @@ export function createExternalHistoryService(
       return result;
     },
 
-    /** E20: browser-downloadable portable JSON (or index fallback when the source is gone). */
-    async export(ref: string): Promise<Record<string, unknown> | null> {
+    /** E20: portable JSON payload, optionally written into a user-picked folder. */
+    async export(ref: string, opts?: { dir?: string; filename?: string }): Promise<Record<string, unknown> | null> {
       if (!deps.configDir) return null;
       await ensureProviders(deps.configDir);
       const resolved = resolveExtId(deps.configDir, ref);
       const parsed = await parseSession(ref).catch(() => null);
+      let payload: Record<string, unknown> | null = null;
       if (parsed) {
         let sourceFile: string | null = null;
         try {
           const refs = await resolved?.adapter.list();
           sourceFile = refs?.find((r) => r.sid === resolved?.sid)?.path ?? null;
         } catch { /* best effort */ }
-        return exportPayload(ref, parsed, sourceFile);
+        payload = exportPayload(ref, parsed, sourceFile);
       }
       // E20-3: source deleted/archived → degrade to the 771k-row index (text + meta).
-      try {
-        const row = runtime(deps.configDir).index.sessionMessages(ref, { limit: 2000 });
-        if (!row?.messages.length) return null;
-        return {
-          format: "pi-web/session-export@1",
-          exportedAt: new Date().toISOString(),
-          kind: "ext",
-          source: { id: ref, file: null },
-          meta: { ...(row.row as Record<string, unknown>), cwd: (row.row as { cwd?: string }).cwd ?? "" },
-          messageCount: row.total,
-          messages: row.messages.map((m) => ({ role: m.role, content: [{ type: "text", text: m.text }], timestamp: m.ts ?? undefined })),
-          degraded: true,
-          note: "Degraded export from the local index; the original agent source is no longer available.",
-        };
-      } catch {
-        return null;
+      if (!payload) {
+        try {
+          const row = runtime(deps.configDir).index.sessionMessages(ref, { limit: 2000 });
+          if (row?.messages.length) {
+            payload = {
+              format: "pi-web/session-export@1",
+              exportedAt: new Date().toISOString(),
+              kind: "ext",
+              source: { id: ref, file: null },
+              meta: { ...(row.row as Record<string, unknown>), cwd: (row.row as { cwd?: string }).cwd ?? "" },
+              messageCount: row.total,
+              messages: row.messages.map((m) => ({ role: m.role, content: [{ type: "text", text: m.text }], timestamp: m.ts ?? undefined })),
+              degraded: true,
+              note: "Degraded export from the local index; the original agent source is no longer available.",
+            };
+          }
+        } catch { /* no fallback → null below */ }
       }
+      if (!payload) return null;
+      if (!opts?.dir) return payload;
+      // E10 option 4: write into a user-picked folder. Filename is sanitized to
+      // a plain basename — no traversal / separators / reserved characters.
+      const cleaned = String(opts.filename || `${ref.replace(/[^\w-]+/g, "-")}.json`)
+        .replace(/[\\/:*?"<>|\u0000-\u001f]+/g, "_").replace(/^[.\s]+/, "").trim();
+      if (!cleaned) return null;
+      const filename = /\.json$/i.test(cleaned) ? cleaned : `${cleaned}.json`;
+      const dir = resolve(opts.dir);
+      const stat = await fsp.stat(dir).catch(() => null);
+      if (!stat?.isDirectory()) return null;
+      const target = join(dir, filename);
+      await fsp.writeFile(target, JSON.stringify(payload, null, 2) + "\n", "utf8");
+      return { ...payload, path: target };
     },
 
     /** E10 option 2 / E20-4: import as a native pi session (idempotent via extImports). */
