@@ -5088,6 +5088,9 @@ async function startReservedRpcSession(
   // all be refused here at the API boundary. Kept inside the reserved flight so
   // concurrent callers still share the same promise.
   if (sessionFile) {
+    // E18: only refuse a REAL placeholder anchor. "" is the brand-new session
+    // marker (the chat-only creation path), and a session_info-only file with no
+    // header lines must not trip the guard either.
     const header = await readSessionHeaderAsync(sessionFile).catch(() => null) as { agent?: string; extId?: string } | null;
     if (header?.extId || (header?.agent && header.agent !== "pi")) {
       const error = new Error("This is an external session anchor; open it through its agent backend") as Error & { status?: number; code?: string };

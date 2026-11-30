@@ -2183,6 +2183,25 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     return request.promise;
   }, []);
 
+  // E8 initial liveness: a session switch/URL restore changes the outward id
+  // (uuid → composite), and the first lease may be 30 s away. The lightweight
+  // agent-state GET already answers `alive`; use it so the cold veil appears
+  // immediately instead of only after the first lease tick.
+  useEffect(() => {
+    const sid = session?.id;
+    if (!sid) return;
+    const controller = new AbortController();
+    void fetch(apiUrl(`/api/agent/${encodeURIComponent(sid)}?light=1`), { signal: controller.signal })
+      .then((r) => (r.ok ? r.json() as Promise<{ alive?: boolean }> : null))
+      .then((d) => {
+        if (!controller.signal.aborted && sessionIdRef.current === sid && typeof d?.alive === "boolean") {
+          setSessionAlive(d.alive);
+        }
+      })
+      .catch(() => { /* lease tick will supply it */ });
+    return () => controller.abort();
+  }, [session?.id]);
+
   // Fork: the 30s lease renewal loop, now driving upstream's single-flight
   // requestLease() (one shared in-flight request for the interval tick, the
   // visibility bounce and the hidden-page release check). Upstream semantics:
