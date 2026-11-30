@@ -26,6 +26,7 @@ export interface ViewerMsg {
   provider?: string;
   toolName?: string;
   text?: string;
+  thinking?: string;
   images?: Array<{ mime: string; filename?: string; dataUrl: string }>;
   tool?: { callID?: string; name: string; input: Record<string, unknown> | null; output?: string; isError?: boolean };
 }
@@ -172,6 +173,25 @@ function MsgText(props: { text: string; q: string }) {
   );
 }
 
+/** Thinking block: collapsed by default (one-line summary), auto-expanded while searching — same behavior as the tool card. */
+function ThinkingBlock(props: { text: string; q: string }) {
+  if (!props.text.trim()) return null;
+  return (
+    <details open={props.q ? true : undefined} style={{
+      background: "var(--bg-subtle)", border: "1px solid var(--border)", borderRadius: 6,
+      padding: "3px 8px", maxWidth: 520, marginBottom: 4,
+    } as any}>
+      <summary style={{ cursor: "pointer", fontSize: 10.5, color: "var(--text-dim)", userSelect: "none" } as any}>
+        {t("sm.viewer.thinking")}
+      </summary>
+      <div
+        style={{ ...proseStyle, color: "var(--text-muted)", marginTop: 4 }}
+        dangerouslySetInnerHTML={{ __html: highlight(props.text, props.q) }}
+      />
+    </details>
+  );
+}
+
 /** 工具卡：默认折叠（工具名 · N 行 · 首行预览），点头部展开；搜索态自动展开 */
 function ToolCard(props: { m: ViewerMsg; q: string }) {
   const [open, setOpen] = useState(false);
@@ -252,7 +272,10 @@ function MsgRow(props: { m: ViewerMsg; q: string; agent?: string }) {
   if (isToolCard(m)) {
     return (
       <div style={{ ...rowStyle, display: "flex", justifyContent: "flex-start", paddingLeft: AVATAR + AVATAR_GAP }}>
-        <ToolCard m={m} q={props.q} />
+        <div style={{ display: "flex", flexDirection: "column", alignItems: "flex-start", gap: 4, minWidth: 0, maxWidth: "88%" }}>
+          <ThinkingBlock text={String(m.thinking ?? "")} q={props.q} />
+          <ToolCard m={m} q={props.q} />
+        </div>
       </div>
     );
   }
@@ -284,6 +307,7 @@ function MsgRow(props: { m: ViewerMsg; q: string; agent?: string }) {
         maxWidth: "88%", minWidth: 0, background: "var(--assistant-bg)", border: "1px solid var(--border)",
         borderRadius: "12px 12px 12px 4px", padding: "7px 11px",
       } as any}>
+        <ThinkingBlock text={String(m.thinking ?? "")} q={props.q} />
         <Images images={m.images} />
         <MsgText text={text} q={props.q} />
         <div style={metaRow}>
