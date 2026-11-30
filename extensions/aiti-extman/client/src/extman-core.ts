@@ -170,6 +170,8 @@ export const state = {
   pendingDependents: null as any,
   // 依赖与能力模型视图：exts=扩展列表（现状）|caps=能力视图|conflicts=冲突/版本管理
   view: "exts" as "exts" | "caps" | "conflicts",
+  // Update-list filter (toggled by the header "Update (N)" button): left list shows only updatable rows.
+  updateFilter: false,
   // 能力视图选中项（能力名）；冲突视图选中项（"multi:<id>" | "takeover:<cap>"）
   selCap: null as string | null,
   selConflict: null as string | null,
@@ -671,12 +673,19 @@ export async function refreshStatus() {
   }
 }
 
-export function sortedLocalIds(status: any) {
+/**
+ * Left-list order: updatable (enabled) extensions first, then enabled alphabetically,
+ * then disabled ones. Disabled stays a trailing group regardless of updates — a disabled
+ * extension that happens to be outdated must not jump above the active ones.
+ * `isUpdatable` comes from the caller so ordering and the list badge share one verdict.
+ */
+export function sortedLocalIds(status: any, isUpdatable?: ((id: string) => boolean) | null) {
   const exts = (status && status.extensions) || {};
+  const updRank = (id: string) => (isUpdatable && isUpdatable(id) && exts[id].enabled !== false ? 0 : 1);
   return Object.keys(exts).sort((a, b) => {
     const da = exts[a].enabled === false ? 1 : 0;
     const db = exts[b].enabled === false ? 1 : 0;
-    return da - db || a.localeCompare(b);
+    return updRank(a) - updRank(b) || da - db || a.localeCompare(b);
   });
 }
 
