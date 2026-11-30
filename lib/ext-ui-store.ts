@@ -37,6 +37,11 @@ export interface ExtUiItemRegistered {
    *  by the host as a zero-bundle entry before the client materializes. Once a
    *  registered item with the same (extId,id) shows up, the static item retires. */
   static?: boolean;
+  /** [lazy-loading v2] Static declaration is a dynamic-instance family base id
+   *  (see ExtUiItem.dynamic): keep it for slot discovery, never render it and never
+   *  report a static/registered mismatch when the client only registers `<id>:<suffix>`
+   *  instances (possibly zero). */
+  dynamic?: boolean;
   /** [lazy-loading v2] Static item click-through load in progress (ExtToolbarIconButton
    *  shows a loading state and guards against double clicks). */
   pending?: boolean;
@@ -434,9 +439,12 @@ export function getExtUiItems(slot: ExtSlotName): ExtUiItemRegistered[] {
         const regKeys = new Set(registered.map((it) => `${it.extId ?? ""}\u0000${it.id}`));
         // A per-instance face id (`<static id>:<instance>`, e.g. aiti-editor:file:<path>)
         // materializes the extension's static declaration of its base id: the face IS the
-        // static entry, so it must not leave a second (empty) button behind.
+        // static entry, so it must not leave a second (empty) button behind. Declarations
+        // marked `dynamic` are discoverability-only family bases (there may be zero live
+        // instances, e.g. no file docked yet) — they are never rendered themselves.
         const tail = statics.filter((st) =>
-          !regKeys.has(`${st.extId ?? ""}\u0000${st.id}`)
+          !st.dynamic
+          && !regKeys.has(`${st.extId ?? ""}\u0000${st.id}`)
           && !registered.some((it) => it.id.startsWith(`${st.id}:`)));
         if (tail.length > 0) {
           merged = [...registered, ...tail];

@@ -2107,6 +2107,8 @@ export const zhCNLocale: LocalePlugin = {
     "extPanel.startupFailed": "启动失败",
     "extPanel.shutdownFailed": "关闭失败",
     "extPanel.loadFailed": "加载失败",
+    "extPanel.retryInstall": "重试安装",
+    "extPanel.retryInstallTitle": "重试 bundled 扩展依赖安装（先修复环境，例如安装构建工具）",
     "extPanel.clientMissing": "客户端缺失",
     "extPanel.clientMissingMsg": "扩展 {ext} 缺少浏览器端文件（通常是部署时未构建扩展客户端），相关界面已回退到内置版本。请在扩展目录执行 npm run build:client 重新构建，或重装该扩展。",
     "extPanel.kindUncaught": "未捕获错误",

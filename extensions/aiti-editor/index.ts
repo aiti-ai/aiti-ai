@@ -850,9 +850,13 @@ export default {
     // 文件 dock faces（file-dock.tsx 按实例动态注册）+ 图片预览浮层（image-float.tsx 固定条目）：
     // 此静态声明供宿主懒加载清单发现——刷新后存在 docked 文件实例时，消费这些插槽才知道
     // 要物化本扩展回归 face；图片浮层条目同理（dialogs 是宿主常挂插槽）。
-    dialogs: [{ id: "file", label: "i18n:it.file.label" }, { id: "image-preview", label: "i18n:it.image-preview.label" }],
-    sidebarExplorerDock: [{ id: "file", label: "i18n:ed.file.label", icon: "file" }],
-    rightFileDock: [{ id: "file", label: "i18n:ed.file.label" }, { id: "image-preview", label: "i18n:ed.image.label" }],
+    // `dynamic: true` = dynamic-instance family base: discovery only. The host does not
+    // render the base button and does not warn about a static/registered mismatch (with
+    // no live instances only image-preview is registered — the base must not leave a
+    // dead button behind).
+    dialogs: [{ id: "file", label: "i18n:it.file.label", dynamic: true }, { id: "image-preview", label: "i18n:it.image-preview.label" }],
+    sidebarExplorerDock: [{ id: "file", label: "i18n:ed.file.label", icon: "file", dynamic: true }],
+    rightFileDock: [{ id: "file", label: "i18n:ed.file.label", dynamic: true }, { id: "image-preview", label: "i18n:ed.image.label" }],
     i18n: {
       // Full i18n table (2026-11-17 ext-i18n convention): client copy uses Chinese raw text as the
       // t() key — zh-CN table is identity (mandatory, prevents the cascade ui18n[loc] ?? short ?? en ??

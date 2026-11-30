@@ -28,6 +28,7 @@ docker run -d --name aiti --init \
 
 - First launch: sidebar "Select project → Use default directory" (= /workspace) → "New session" → "Settings" at the bottom to configure a model key → chat.
 - Data lives in two volumes: `aiti_data` (extension runtime data) and `aiti_agent` (pi sessions / model config) — **upgrading the image keeps your data**.
+- First launch installs the bundled extensions' runtime dependencies in the background. If some extensions look missing right after start, reload the page (or **Reload all** in the Extensions panel) once the install finished. The image ships the build toolchain, so native modules compile in-container; a failure is shown in the bottom-left ⚠ indicator with the npm output and a retry entry.
 - ⚠ Mount only sub-paths of `/opt/aiti`, **never the whole `/opt/aiti`**: a named volume is populated once, so mounting the root would make image upgrades ineffective forever (see test report O22).
 
 ## 2. Choosing an image

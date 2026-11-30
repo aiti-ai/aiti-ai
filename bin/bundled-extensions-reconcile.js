@@ -1,21 +1,33 @@
 "use strict";
 
-// bundled-extensions-reconcile.js —— 主包预打包扩展（bundled）的运行时依赖 reconcile。
+// bundled-extensions-reconcile.js — runtime dependency reconcile for the bundled
+// extensions shipped inside the @aiti-ai/pi-web npm package.
 //
-// 背景：npm 主包的 files 含 extensions/（bundled 全量扩展随包分发），但 npm 只装主包
-// 自身的 dependencies——bundled 扩展各自 package.json 声明的 server 运行时依赖
-//（@aiti-ai/ext-shared、command-exists、node-pty…）不会自动安装，扩展加载即
-// Cannot find module。docker 场景由部署脚本做 webRoot reconcile；npm 安装场景
-// 由本模块在 CLI 启动流里补齐同一语义：把全部 bundled 扩展的 dependencies 并集
-// 一次 npm install 进共享根 <webRoot>/node_modules（jiti 从扩展目录向上 walk-up
-// 解析命中）。
+// The main package's `files` field ships extensions/, but npm installs only the
+// main package's own dependencies — each extension's package.json dependencies
+// (@aiti-ai/ext-shared, command-exists, node-pty, ...) would be missing and every
+// jiti load would fail with "Cannot find module". This module installs their
+// union into the shared root <webRoot>/node_modules (jiti resolves it through the
+// extensions/node_modules symlink created below); the docker entrypoint runs the
+// same script for the /opt/aiti layout.
 //
-// 幂等：<webRoot>/node_modules/.bundled-reconcile.json 记录上次安装的依赖集指纹，
-// 依赖集未变则跳过（二次启动零开销）。失败不阻塞启动（扩展按缺失依赖各自降级，
-// 下次启动重试），仅 stderr 提示。
+// Two properties this module guarantees:
 //
-// webRoot 与宿主同款语义：PI_WEB_DEV_DIST=1 → ~/.pi/web-dev，否则 ~/.pi/web；
-// PI_WEB_EXTENSIONS_ROOT 指定时以其父目录为准（自定义部署）。
+//  1) Reuse of what the main package already installed. When <pkgDir>/node_modules
+//     has a version satisfying the extension's declared range, the shared root gets
+//     a link to that copy instead of a second npm install. This removes duplicate
+//     native builds (node-pty!) and the version skew between the app's own dependency
+//     tree and the one the extensions resolve through the shared root.
+//  2) Actionable failures. A failed install records the npm output tail in the
+//     fingerprint marker; the host surfaces it in the extension error indicator
+//     (lib/ext/bundled-reconcile.ts) together with the fix + retry instructions,
+//     instead of the previous stderr-only line that left the UI silently incomplete.
+//
+// Idempotent: <webRoot>/node_modules/.bundled-reconcile.json stores the dependency
+// union fingerprint plus the reused set; a later boot with the same set is a no-op.
+//
+// webRoot semantics match the host: PI_WEB_DEV_DIST=1 → ~/.pi/web-dev, otherwise
+// ~/.pi/web; a custom PI_WEB_EXTENSIONS_ROOT means "parent of that directory".
 
 const fs = require("fs");
 const path = require("path");
@@ -27,8 +39,9 @@ const MARKER = ".bundled-reconcile.json";
 // that does not exist anywhere, offline machine) would otherwise re-run npm and
 // stall diagnostics on every single startup. Within the cool-down window the
 // retry is skipped; a dependency-set change (new fingerprint) always retries.
+// The host's "retry dependency install" action clears the marker, so an operator
+// who just fixed the environment does not have to wait it out.
 const FAIL_COOLDOWN_MS = 30 * 60_000;
-const EXCLUDED_DIRS = new Set(["node_modules", ".git", "__pycache__", "vendor", "dist"]);
 const N = (s) => (s || "").trim();
 
 function webRootFor(pkgDir) {
@@ -42,8 +55,9 @@ function listExtensionDirs(pkgDir) {
   const root = path.join(pkgDir, "extensions");
   let entries;
   try { entries = fs.readdirSync(root, { withFileTypes: true }); } catch { return []; }
-  // 点目录（.build-root 等构建脚手架）不是扩展——其 package.json 可含 CI 绝对路径的
-  // file: 依赖（共享构建根），union 进来会在用户机 ENOENT
+  // Dot directories (.build-root etc.) are build scaffolding, not extensions: their
+  // package.json may carry CI-absolute file: dependencies (shared build root) and a
+  // union including those would fail with ENOENT on a user machine.
   return entries.filter((e) => e.isDirectory() && !e.name.startsWith(".")).map((e) => path.join(root, e.name));
 }
 
@@ -54,9 +68,114 @@ function readDeps(extDir) {
   } catch { return null; }
 }
 
-function depsFingerprint(depsUnion) {
+function readPkgVersion(pkgDir) {
+  try {
+    const p = JSON.parse(fs.readFileSync(path.join(pkgDir, "package.json"), "utf8"));
+    return typeof p.version === "string" ? p.version : "";
+  } catch { return ""; }
+}
+
+// ── Minimal semver range matcher (conservative: unparsable → false) ──────────────
+// Only used to decide "may we reuse the main package's installed copy instead of
+// installing again". A false negative just falls back to the normal install, so
+// this stays deliberately small: exact / ^ / ~ / comparison / partial / * / ||.
+// Prerelease versions only match a comparator that names the same major.minor.patch
+// with a prerelease tag (npm semantics — ^1.1.0 must NOT satisfy 1.2.0-beta.15).
+
+function parseVersion(text) {
+  const m = /^v?(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?$/.exec(String(text).trim());
+  if (!m) return null;
+  return { major: +m[1], minor: +m[2], patch: +m[3], pre: m[4] ? m[4].split(".") : [] };
+}
+
+function cmpVersion(a, b) {
+  for (const key of ["major", "minor", "patch"]) {
+    if (a[key] !== b[key]) return a[key] < b[key] ? -1 : 1;
+  }
+  if (!a.pre.length && !b.pre.length) return 0;
+  if (!a.pre.length) return 1;   // 1.0.0 > 1.0.0-beta
+  if (!b.pre.length) return -1;
+  for (let i = 0; i < Math.max(a.pre.length, b.pre.length); i++) {
+    const x = a.pre[i], y = b.pre[i];
+    if (x === undefined) return -1;
+    if (y === undefined) return 1;
+    const nx = /^\d+$/.test(x), ny = /^\d+$/.test(y);
+    if (nx && ny) { if (+x !== +y) return +x < +y ? -1 : 1; }
+    else if (nx) return -1;
+    else if (ny) return 1;
+    else if (x !== y) return x < y ? -1 : 1;
+  }
+  return 0;
+}
+
+function parseComparator(text) {
+  const m = /^(>=|<=|>|<|=|\^|~)?\s*v?(\d+|x|\*)(?:\.(\d+|x|\*))?(?:\.(\d+|x|\*))?(?:-([0-9A-Za-z.-]+))?$/.exec(text);
+  if (!m) return null;
+  const part = (v) => (v === undefined || v === "x" || v === "*") ? null : +v;
+  const major = part(m[2]);
+  if (major === null) return { op: "*" };
+  return { op: m[1] || "=", major, minor: part(m[3]), patch: part(m[4]), pre: m[5] || "" };
+}
+
+function testComparator(v, c) {
+  if (c.op === "*") return true;
+  const base = { major: c.major, minor: c.minor ?? 0, patch: c.patch ?? 0, pre: c.pre ? c.pre.split(".") : [] };
+  if (c.op === "=") {
+    if (c.minor == null) return v.major === c.major;
+    if (c.patch == null) return v.major === c.major && v.minor === c.minor;
+    return cmpVersion(v, base) === 0;
+  }
+  if (c.op === ">") return cmpVersion(v, base) > 0;
+  if (c.op === ">=") return cmpVersion(v, base) >= 0;
+  if (c.op === "<") return cmpVersion(v, base) < 0;
+  if (c.op === "<=") return cmpVersion(v, base) <= 0;
+  if (c.op === "~") {
+    // ~1.2.3 → >=1.2.3 <1.3.0 ; ~1.2 → >=1.2.0 <1.3.0 ; ~1 → >=1.0.0 <2.0.0
+    if (cmpVersion(v, base) < 0) return false;
+    if (c.minor == null) return v.major === c.major;
+    return v.major === c.major && v.minor === c.minor;
+  }
+  if (c.op === "^") {
+    // ^1.2.3 → >=1.2.3 <2.0.0 ; ^0.2.3 → >=0.2.3 <0.3.0 ; ^0.0.3 → >=0.0.3 <0.0.4
+    if (cmpVersion(v, base) < 0) return false;
+    if (c.major > 0) return v.major === c.major;
+    if ((c.minor ?? 0) > 0) return v.major === 0 && v.minor === c.minor;
+    if ((c.patch ?? 0) > 0) return v.major === 0 && v.minor === 0 && v.patch === c.patch;
+    return v.major === 0 && v.minor === 0 && v.patch === 0;
+  }
+  return false;
+}
+
+function satisfies(version, range) {
+  const v = parseVersion(version);
+  if (!v) return false;
+  const groups = String(range ?? "").split("||").map((s) => s.trim()).filter(Boolean);
+  if (!groups.length) return false;
+  return groups.some((group) => {
+    const comps = group.split(/\s+/).filter(Boolean).map(parseComparator);
+    if (!comps.length || comps.some((c) => !c)) return false; // unparsable range → do not reuse
+    if (v.pre.length) {
+      const namesSameTriple = comps.some((c) =>
+        c !== null && c.pre && c.major === v.major && (c.minor ?? 0) === v.minor && (c.patch ?? 0) === v.patch);
+      if (!namesSameTriple) return false;
+    }
+    return comps.every((c) => testComparator(v, c));
+  });
+}
+
+/** Version of `<pkgDir>/node_modules/<name>` (scoped names supported), or null. */
+function readInstalledVersion(pkgDir, name) {
+  try {
+    const p = JSON.parse(fs.readFileSync(path.join(pkgDir, "node_modules", ...name.split("/"), "package.json"), "utf8"));
+    return typeof p.version === "string" ? p.version : null;
+  } catch { return null; }
+}
+
+function depsFingerprint(deps, reuse, pkgVersion) {
   const hash = createHash("sha256");
-  for (const name of Object.keys(depsUnion).sort()) hash.update(`${name}@${depsUnion[name]}\n`);
+  for (const name of Object.keys(deps).sort()) hash.update(`install:${name}@${deps[name]}\n`);
+  for (const name of Object.keys(reuse).sort()) hash.update(`reuse:${name}@${reuse[name]}\n`);
+  hash.update(`pkg:${pkgVersion}\n`);
   return hash.digest("hex").slice(0, 16);
 }
 
@@ -87,9 +206,87 @@ function spawnShell(cmdLine, timeoutMs) {
 }
 
 /**
+ * Sync the shared root's manifest for the dependency names the bundled extensions
+ * declare:
+ *   - installed this run → the declared spec (so npm keeps them in the tree);
+ *   - reused from the app → removed (the shared root gets a link, an installed copy
+ *     would shadow it — `npm install --prefix` reads this manifest and would bring
+ *     back the old source-compiled node-pty).
+ * Entries owned by other flows (extman-managed shared packages such as the bridge or
+ * vendor libs) are left untouched — this manifest is shared, not ours alone.
+ */
+function writeManifest(sharedRoot, deps, reuse) {
+  const manifest = path.join(path.dirname(sharedRoot), "package.json");
+  let pj = {};
+  try { pj = JSON.parse(fs.readFileSync(manifest, "utf8")); } catch {}
+  if (!pj || typeof pj !== "object" || Array.isArray(pj)) pj = {};
+  const depsMap = { ...(pj.dependencies ?? {}) };
+  for (const name of Object.keys(deps)) depsMap[name] = deps[name];
+  for (const name of Object.keys(reuse)) delete depsMap[name];
+  pj.private = true;
+  pj.dependencies = depsMap;
+  try { fs.writeFileSync(manifest, JSON.stringify(pj, null, 2) + "\n"); } catch { /* best-effort */ }
+}
+
+function lstatOrNull(p) {
+  try { return fs.lstatSync(p); } catch { return null; }
+}
+
+/**
+ * Point the shared root at the main package's copy for every reused dependency.
+ * Idempotent and safe to call on every boot (also on the fingerprint-match path —
+ * a previous install may have left a different version behind). A real directory
+ * with a matching version is kept as-is; a mismatching one is moved aside
+ * (`.reconcile-bak-<ts>`) and replaced by a link. Failures never abort the boot:
+ * the caller's npm install still covers whatever could not be linked.
+ */
+function ensureReuseLinks(sharedRoot, pkgDir, reuse) {
+  const linked = [];
+  for (const [name, version] of Object.entries(reuse)) {
+    const from = path.join(pkgDir, "node_modules", ...name.split("/"));
+    const to = path.join(sharedRoot, ...name.split("/"));
+    if (path.resolve(from) === path.resolve(to)) continue; // shared root IS the app tree (docker layout)
+    let current = null;
+    try { current = JSON.parse(fs.readFileSync(path.join(to, "package.json"), "utf8")).version; } catch {}
+    const st = lstatOrNull(to);
+    if (st && !st.isSymbolicLink()) {
+      if (current === version) continue;           // already correct
+      try {
+        fs.renameSync(to, `${to}.reconcile-bak-${Date.now()}`);
+      } catch {
+        continue;                                   // locked (Windows/in-use) → leave it; install covers the rest
+      }
+    } else if (st && st.isSymbolicLink()) {
+      let target = "";
+      try { target = fs.realpathSync(to); } catch { try { target = fs.readlinkSync(to); } catch {} }
+      let fromReal = from;
+      try { fromReal = fs.realpathSync(from); } catch {}
+      if (target === fromReal) continue;
+      try { fs.unlinkSync(to); } catch { continue; }
+    }
+    try {
+      fs.mkdirSync(path.dirname(to), { recursive: true });
+      fs.symlinkSync(from, to, process.platform === "win32" ? "junction" : "dir");
+      linked.push(name);
+    } catch {
+      // Windows without symlink privilege: the normal install path below still runs.
+    }
+  }
+  return linked;
+}
+
+function writeMarker(markerPath, value) {
+  try { fs.writeFileSync(markerPath, JSON.stringify(value)); } catch { /* best-effort */ }
+}
+
+function readMarker(markerPath) {
+  try { return JSON.parse(fs.readFileSync(markerPath, "utf8")); } catch { return null; }
+}
+
+/**
  * Reconcile bundled extensions' runtime dependencies into the shared root.
  * Async: the npm install runs without blocking the caller (server boot).
- * @returns {Promise<{ran:boolean, installed:boolean, skipped:string, count:number}|null>} null = nothing to do
+ * @returns {Promise<{ran:boolean, installed:boolean, skipped:string, count:number, reuse:number}|null>} null = nothing to do
  */
 async function reconcileBundledExtensions(pkgDir) {
   const extDirs = listExtensionDirs(pkgDir);
@@ -101,26 +298,34 @@ async function reconcileBundledExtensions(pkgDir) {
     if (!deps) continue;
     withDeps++;
     for (const [name, spec] of Object.entries(deps)) {
-      // 同名依赖取并集里更宽松的语义（重复声明一致时无感；冲突时保留先见者，扩展间
-      // 依赖冲突极为罕见——共享根单版本语义与 extman reconcile 一致）
+      // Same-name dependency: first declaration wins (conflicts are rare; the shared
+      // root keeps single-version semantics, matching extman's reconcile).
       if (!depsUnion[name]) depsUnion[name] = spec;
     }
   }
+
+  // Reuse what the main package already installed when it satisfies the range.
+  const pkgVersion = readPkgVersion(pkgDir);
+  const reuse = {};
+  for (const name of Object.keys(depsUnion)) {
+    const installed = readInstalledVersion(pkgDir, name);
+    if (installed && satisfies(installed, depsUnion[name])) reuse[name] = installed;
+  }
+  for (const name of Object.keys(reuse)) delete depsUnion[name];
+
   const sharedRoot = path.join(webRootFor(pkgDir), "node_modules");
 
-  // walk-up 命中保障（所有路径都要做——包括指纹命中秒过路径）：npm 主包场景扩展位于
-  // <pkgDir>/extensions/<id>/，其依赖解析 walk-up 链为 extensions/<id> → extensions →
-  // <pkgDir> → …，不经过 ~/.pi/web。在 extensions/ 下放一个 node_modules symlink 指向
-  // 共享根——该位点就在链上，Node/jiti 的模块解析对祖先 node_modules 的目录 symlink
-  // 是跟随的（monorepo workspace 同原理）。已存在（上次创建/用户自管）则跳过。
+  // Walk-up resolution guarantee (runs on the fingerprint-match path too): bundled
+  // extensions live at <pkgDir>/extensions/<id>/ and their resolution chain is
+  // extensions/<id> → extensions → <pkgDir> → … which never passes through
+  // ~/.pi/web. A node_modules symlink under extensions/ sits on that chain; Node/jiti
+  // follow directory symlinks for ancestor node_modules lookups (monorepo semantics).
   const linkPath = path.join(pkgDir, "extensions", "node_modules");
   try {
     if (!fs.existsSync(linkPath)) {
-      // Windows: "dir" symlinks require SeCreateSymbolicLinkPrivilege (admin
-      // process or Developer Mode) — a plain user shell gets EPERM. A junction
-      // needs no privilege, resolves identically for Node/jiti module walking,
-      // and libuv accepts a dangling (not-yet-created) target, which matters
-      // because the shared root below may not exist on first launch.
+      // Windows: "dir" symlinks require SeCreateSymbolicLinkPrivilege — a junction needs
+      // no privilege, resolves identically, and accepts a dangling target (the shared
+      // root may not exist yet on first launch).
       const type = process.platform === "win32" ? "junction" : "dir";
       fs.symlinkSync(sharedRoot, linkPath, type);
       process.stderr.write(`[pi-web] extensions/node_modules → ${sharedRoot} (${type})\n`);
@@ -132,51 +337,62 @@ async function reconcileBundledExtensions(pkgDir) {
     process.stderr.write(`[pi-web] extensions/node_modules link 创建失败（${hint}）: ${e.message}\n`);
   }
 
+  fs.mkdirSync(sharedRoot, { recursive: true });
+  writeManifest(sharedRoot, depsUnion, reuse);
+
   const markerPath = path.join(sharedRoot, MARKER);
-  const fingerprint = depsFingerprint(depsUnion);
-  let prev = null;
-  try { prev = JSON.parse(fs.readFileSync(markerPath, "utf8")); } catch {}
+  const fingerprint = depsFingerprint(depsUnion, reuse, pkgVersion);
+  const prev = readMarker(markerPath);
   if (prev && prev.fingerprint === fingerprint) {
     if (!prev.failed) {
-      return { ran: true, installed: false, skipped: "fingerprint-match", count: withDeps };
+      ensureReuseLinks(sharedRoot, pkgDir, reuse);
+      return { ran: true, installed: false, skipped: "fingerprint-match", count: withDeps, reuse: Object.keys(reuse).length };
     }
     const age = prev.at ? Date.now() - new Date(prev.at).getTime() : Infinity;
     if (age < FAIL_COOLDOWN_MS) {
-      return { ran: false, installed: false, skipped: "failed-cooldown", count: withDeps };
+      return { ran: false, installed: false, skipped: "failed-cooldown", count: withDeps, reuse: Object.keys(reuse).length };
     }
     // cool-down expired — fall through and retry
   }
 
-  fs.mkdirSync(sharedRoot, { recursive: true });
   const names = Object.keys(depsUnion).sort();
+  if (names.length === 0) {
+    // Everything resolves to the main package's own tree — nothing to install.
+    ensureReuseLinks(sharedRoot, pkgDir, reuse);
+    writeMarker(markerPath, { fingerprint, at: new Date().toISOString(), count: 0, reused: Object.keys(reuse).length, pkg: pkgVersion });
+    return { ran: true, installed: false, skipped: "reuse-only", count: withDeps, reuse: Object.keys(reuse).length };
+  }
+
   // Windows cannot use an args array with shell:true here: the array is joined
   // with spaces and handed to cmd.exe, which eats the "^" in semver ranges as an
   // escape character (^0.2.4 → 0.2.4), degrading the range into an exact version.
   // When the registry lacks that exact version the whole shared-root install fails
   // (ETARGET). Build a single command-line string instead, double-quoting every
   // argument: cmd and sh treat "^" inside quotes literally, so npm receives the
-  // full range; this also removes the DEP0190 deprecation warning (no more args
-  // array combined with shell:true).
+  // full range; this also removes the DEP0190 deprecation warning.
   const SAFE_SPEC = /^[A-Za-z0-9@/._^~><=*+-]+$/; // name@range whitelist: keep dirty package.json data out of the shell
   const specs = names.map((n) => {
     const spec = `${n}@${depsUnion[n]}`;
     if (!SAFE_SPEC.test(spec)) throw new Error(`unsafe dependency spec skipped install: ${spec}`);
     return `"${spec}"`;
   });
-  const cmdLine = `npm install --prefix "${path.dirname(sharedRoot)}" --omit=dev --legacy-peer-deps --no-audit --no-fund --loglevel=error ${specs.join(" ")}`;
+  const cmdLine = `npm install --prefix "${path.dirname(sharedRoot)}" --omit=dev --legacy-peer-deps --no-save --no-audit --no-fund --loglevel=error ${specs.join(" ")}`;
   const shell = await spawnShell(cmdLine, 10 * 60_000);
   if (shell.status !== 0) {
-    process.stderr.write(`[pi-web] bundled 扩展依赖 reconcile 失败（扩展将按缺失依赖降级，30 分钟后下次启动重试）:\n${(shell.stderr || shell.stdout || "").slice(-600)}\n`);
-    try { fs.writeFileSync(markerPath, JSON.stringify({ fingerprint, failed: true, at: new Date().toISOString() })); } catch {}
-    return { ran: true, installed: false, skipped: "failed", count: withDeps };
+    const tail = (shell.stderr || shell.stdout || "").trim().split("\n").slice(-12).join("\n").slice(-1200);
+    process.stderr.write(`[pi-web] bundled 扩展依赖 reconcile 失败（扩展将按缺失依赖降级）:\n${tail}\n`);
+    writeMarker(markerPath, { fingerprint, failed: true, at: new Date().toISOString(), error: tail });
+    return { ran: true, installed: false, skipped: "failed", count: withDeps, reuse: Object.keys(reuse).length };
   }
-  try { fs.writeFileSync(markerPath, JSON.stringify({ fingerprint, at: new Date().toISOString(), count: names.length })); } catch {}
-  return { ran: true, installed: true, skipped: "", count: withDeps, deps: names.length };
+  ensureReuseLinks(sharedRoot, pkgDir, reuse);
+  writeMarker(markerPath, { fingerprint, at: new Date().toISOString(), count: names.length, reused: Object.keys(reuse).length, pkg: pkgVersion, installed: names });
+  return { ran: true, installed: true, skipped: "", count: withDeps, deps: names.length, reuse: Object.keys(reuse).length };
 }
 
-module.exports = { reconcileBundledExtensions };
+module.exports = { reconcileBundledExtensions, _internal: { satisfies, depsFingerprint } };
 
-// CLI 直跑（bin/pi-web.js 内部使用；亦支持 node bundled-extensions-reconcile.js 手动触发）
+// CLI direct run (bin/pi-web.js, the docker entrypoint, and manual ops use this —
+// node bin/bundled-extensions-reconcile.js).
 if (require.main === module) {
   // Manual runs (container entrypoint, ops) may point at a layout where the app
   // and the bundled extensions/ are sibling dirs — honor the same env the host uses.
@@ -185,9 +401,10 @@ if (require.main === module) {
   reconcileBundledExtensions(pkgDir)
     .then((res) => {
       if (!res) { console.log("[pi-web] 无 bundled 扩展，跳过 reconcile"); return; }
-      if (res.installed) console.log(`[pi-web] bundled 扩展依赖已 reconcile（${res.count} 个扩展，${((Date.now() - t0) / 1000).toFixed(1)}s）`);
-      else if (res.skipped === "fingerprint-match") console.log("[pi-web] bundled 扩展依赖指纹未变，跳过 reconcile");
-      else if (res.skipped === "failed-cooldown") console.log("[pi-web] bundled 扩展依赖上次安装失败，冷却期内跳过重试");
+      if (res.installed) console.log(`[pi-web] bundled 扩展依赖已 reconcile（${res.count} 个扩展，install ${res.deps ?? 0} 项，reuse ${res.reuse} 项，${((Date.now() - t0) / 1000).toFixed(1)}s）`);
+      else if (res.skipped === "reuse-only") console.log(`[pi-web] bundled 扩展依赖全部复用主包（${res.count} 个扩展，reuse ${res.reuse} 项）`);
+      else if (res.skipped === "fingerprint-match") console.log(`[pi-web] bundled 扩展依赖指纹未变，跳过 reconcile（reuse ${res.reuse} 项）`);
+      else if (res.skipped === "failed-cooldown") console.log("[pi-web] bundled 扩展依赖上次安装失败，冷却期内跳过重试（可清 marker 或由宿主重试入口立即重试）");
       else if (res.skipped === "failed") process.exitCode = 1;
     })
     .catch((error) => {

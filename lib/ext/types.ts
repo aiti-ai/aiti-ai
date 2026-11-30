@@ -507,6 +507,15 @@ export interface ExtUiItem {
    *  item's own feature takes over gating. Only meaningful for two-phase lazy items (manifest ui[slot][]
    *  declaration + client-registered onClick). */
   feature?: string;
+  /**
+   * [Lazy-load v2] Dynamic-instance family base id. This static declaration only
+   * makes the extension discoverable for the slot (the host materializes it when the
+   * slot has a consumer); the client registers per-instance items whose raw id is
+   * `<id>:<suffix>` (e.g. aiti-editor `file:<path>`). The host never renders the base
+   * id itself and never reports a static/registered mismatch for it — without this
+   * flag an empty instance list would leave a dead button plus a double-button warning.
+   */
+  dynamic?: boolean;
   /** Search keywords / aliases for this entry (optional): bilingual synonyms, abbreviations, model/domain
    *  vocabulary. Consumed by the app center's app + command search, so an extension declares its own
    *  vocabulary instead of depending on the app center's hard-coded override table. Item-level keywords are

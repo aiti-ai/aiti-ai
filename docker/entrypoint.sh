@@ -120,8 +120,16 @@ start_bridge() {
 start_reconcile() {
   [ -d /opt/aiti/extensions ] || return 0
   [ -f /opt/aiti/app/bin/bundled-extensions-reconcile.js ] || return 0
-  as_aiti env PI_WEB_PKG_DIR=/opt/aiti PI_WEB_EXTENSIONS_ROOT=/opt/aiti/extensions \
-    node /opt/aiti/app/bin/bundled-extensions-reconcile.js &
+  (
+    as_aiti env PI_WEB_PKG_DIR=/opt/aiti PI_WEB_EXTENSIONS_ROOT=/opt/aiti/extensions \
+      node /opt/aiti/app/bin/bundled-extensions-reconcile.js
+    # First boot only: the bundled extensions are loaded while this install is still
+    # running, so the affected ones were skipped. One reload attempt after it settles
+    # makes them appear without waiting for the next restart. Deliberately not a retry
+    # loop — if the server is not ready yet, the Extensions panel's "Reload all" (or the
+    # next boot) converges; the marker keeps failures visible in the error indicator.
+    curl -fsS -X POST "http://127.0.0.1:${AITI_PIWEB_PORT:-30142}/api/extensions/reload" >/dev/null 2>&1 || true
+  ) &
   CHILD_PIDS+=("$!")
   echo "[entrypoint] bundled-ext reconcile (background → /opt/aiti/node_modules)"
 }
@@ -174,7 +182,9 @@ start_term() {
 # forwarding per pid is the only reliable way.
 CHILD_PIDS=()
 want bridge && start_bridge
-want piweb  && { start_reconcile; start_piweb; }
+# piweb first: the reconcile's one-shot reload needs a listening server, and the
+# background install must never delay the first page.
+want piweb  && { start_piweb; start_reconcile; }
 want gui    && start_gui
 want asr    && start_asr
 want term   && start_term

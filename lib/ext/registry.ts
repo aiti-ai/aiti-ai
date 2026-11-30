@@ -30,6 +30,7 @@ import { registerDynamicUsageAdapter, unregisterDynamicUsageAdapter, unregisterD
 import { dataRoot, extensionsRoot, bundledExtensionsRoot, devExtensionsRoot, extraExtensionsRoots } from "./data-dir.ts";
 import { loadExtensionFromDir, scanExtensionDirs, compareExtVersions, snapshotJitiCache, countRetranspiled } from "./loader.ts";
 import { healCandidate, syncSharedLayerFromRepo } from "./shared-layer-heal.ts";
+import { bundledReconcileFailure, readBundledReconcileStatus } from "./bundled-reconcile.ts";
 import { extProtocolInfo, EXT_PROTOCOL_VERSION, EXT_PROTOCOL_MIN_MAJOR, EXT_PROTOCOL_STRICT_BLOCKED, type ExtProtocolInfo } from "./protocol.ts";
 import { buildBootGraph, type PiWebBootGraph } from "./client-modules.ts";
 import { buildClientBundle, emptyClientBundleCode, usesImportMeta, type ClientBundleEntry } from "./client-bundle.ts";
@@ -944,7 +945,13 @@ export class ExtRegistryImpl {
    *  (ExtSlots registers it into the bottom-left error indicator) — visible as
    *  soon as a page opens, without opening the extension manager's /status. */
   loadFailures(): Array<{ id: string; error: string }> {
-    return [...this.errors].map(([id, error]) => ({ id, error }));
+    const failures = [...this.errors].map(([id, error]) => ({ id, error }));
+    // Bundled-extension dependency install failure: a synthetic entry so it reaches
+    // the same bottom-left error indicator as extension load failures (otherwise
+    // the affected extensions are silently skipped by the best-effort bundled tier).
+    const reconcileFailure = bundledReconcileFailure();
+    if (reconcileFailure) failures.push(reconcileFailure);
+    return failures;
   }
 
   /**
@@ -1085,6 +1092,8 @@ export class ExtRegistryImpl {
     pins: { devPriority: boolean; pins: Record<string, string> };
     /** Protocol version baseline (docs/pi-web-ext-protocol.md; consumed by the extension manager/frontend). */
     protocol: { current: string; minMajor: number; minSupported: string };
+    /** Last bundled-extension dependency reconcile run (marker read; null when it never ran). */
+    bundledReconcile: ReturnType<typeof readBundledReconcileStatus>;
   } {
     return {
       loaded: this.isLoaded(),
@@ -1099,6 +1108,7 @@ export class ExtRegistryImpl {
       multiSource: this.multiSourceView(),
       pins: { devPriority: this.devPriorityEnabled(), pins: { ...(this.extPins().pins ?? {}) } },
       protocol: { current: EXT_PROTOCOL_VERSION, minMajor: EXT_PROTOCOL_MIN_MAJOR, minSupported: `${EXT_PROTOCOL_MIN_MAJOR}.0` },
+      bundledReconcile: readBundledReconcileStatus(),
     };
   }
 
