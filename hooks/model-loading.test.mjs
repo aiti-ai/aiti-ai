@@ -69,13 +69,16 @@ function setup(fetchImpl, opts = {}) {
   context.modelsShared = script(`(${sharedMapDecl.initializer.getText(source)})`).runInNewContext(context);
   context.MODELS_SHARED_TTL_MS = script(`(${sharedTtlDecl.initializer.getText(source)})`).runInNewContext(context);
   context.fetchModelsShared = script(`(${sharedFn.getText(source)})`).runInNewContext(context);
-  for (const name of ["ModelError", "ModelsMissingCwd", "ModelNames", "ModelScopeWarnings", "IsModelScopeActive", "AllModelList", "ModelThinkingLevels", "ModelThinkingLevelMaps", "ModelList", "NewSessionDefaultModel", "NewSessionDefaultThinkingLevel", "SavedDefaultThinkingLevel", "NewSessionModel"]) {
+  for (const name of ["ModelError", "ModelsMissingCwd", "ModelNames", "ModelScopeWarnings", "IsModelScopeActive", "AllModelList", "ModelThinkingLevels", "ModelThinkingLevelMaps", "ModelList", "NewSessionDefaultModel", "NewSessionDefaultThinkingLevel", "SavedDefaultThinkingLevel", "NewSessionModel", "ModelsRefreshable"]) {
     context[`set${name}`] = (value) => writes.push([name, value]);
   }
   // Client-side cache layer: by default no cache hits / no writes (existing tests unaffected);
   // tests can inject hit/write probes.
   context.readCachedModels = opts.readCachedModels ?? (() => null);
   context.writeCachedModels = opts.writeCachedModels ?? (() => {});
+  // Backend catalog cache layer (new-session page with a selected backend): same defaults.
+  context.readBackendModels = opts.readBackendModels ?? (() => []);
+  context.writeBackendModels = opts.writeBackendModels ?? (() => {});
   if (applyScript) context.applyModelsResponse = applyScript.runInNewContext(context);
   context.loadModels = loadScript.runInNewContext(context);
   return { context, writes, delays, run: () => retryScript.runInNewContext(context) };
@@ -308,4 +311,72 @@ test("tui-bridge sessions keep the backend catalog (socket attach, no spawn)", a
   await state.run();
   assert.deepEqual(calls, ["list_models"]);
   assert.ok(state.writes.some(([name, value]) => name === "ModelList" && value[0]?.id === "bridge-model"));
+});
+
+test("new-session backend catalog: cached list replays first, network result overwrites and rewrites the cache", async () => {
+  const reads = [];
+  const cacheWrites = [];
+  const state = setup(async (url) => {
+    assert.equal(url, "/api/session-backends?provider=aiti-acp-agent%2Fclaude-code");
+    return Response.json({
+      models: [
+        { id: "net-model", provider: "claude-code", label: "Net Model" },
+        { id: "net-model-2", provider: "claude-code", label: "Net Model 2", hint: "hint" },
+      ],
+      refreshable: true,
+    });
+  }, {
+    newSessionBackend: "aiti-acp-agent/claude-code",
+    readBackendModels: (p) => { reads.push(p); return [{ id: "cached-model", provider: "claude-code", label: "Cached Model" }]; },
+    writeBackendModels: (p, models) => { cacheWrites.push({ p, models }); },
+  });
+  await state.run();
+  assert.deepEqual(reads, ["aiti-acp-agent/claude-code"]);
+  // Show-first: the replay renders before the network result arrives
+  const listWrites = state.writes.filter(([name]) => name === "ModelList").map(([, value]) => value[0]?.name);
+  assert.deepEqual(listWrites, ["Cached Model", "Net Model"]);
+  // Non-empty answer rewrites the cache with the network rows (extras included)
+  assert.equal(cacheWrites.length, 1);
+  assert.equal(cacheWrites[0].p, "aiti-acp-agent/claude-code");
+  assert.equal(cacheWrites[0].models[0].id, "net-model");
+  assert.equal(cacheWrites[0].models[1].hint, "hint");
+  assert.ok(state.writes.some(([name, value]) => name === "ModelsRefreshable" && value === true));
+  assert.ok(state.writes.some(([name, value]) => name === "NewSessionDefaultModel" && value?.modelId === "net-model"));
+});
+
+test("new-session backend catalog: an empty server answer keeps the replayed cache (background probe not landed yet)", async () => {
+  const state = setup(async () => Response.json({ models: [], refreshable: true }), {
+    newSessionBackend: "aiti-acp-agent/claude-code",
+    readBackendModels: () => [{ id: "cached-model", provider: "claude-code", label: "Cached Model" }],
+    writeBackendModels: () => { throw new Error("an empty answer must not rewrite the cache"); },
+  });
+  await state.run();
+  const listWrites = state.writes.filter(([name]) => name === "ModelList").map(([, value]) => value[0]?.name);
+  assert.deepEqual(listWrites, ["Cached Model"]);
+  assert.ok(!state.writes.some(([name, value]) => name === "ModelError" && value));
+  assert.ok(!state.writes.some(([name, value]) => name === "NewSessionDefaultModel" && value === null));
+});
+
+test("new-session backend catalog: an empty answer with no cache still surfaces the empty state", async () => {
+  const state = setup(async () => Response.json({ models: [] }), {
+    newSessionBackend: "aiti-acp-agent/claude-code",
+  });
+  await state.run();
+  assert.ok(state.writes.some(([name, value]) => name === "ModelList" && Array.isArray(value) && value.length === 0));
+  assert.ok(state.writes.some(([name, value]) => name === "ModelError" && /No models available/.test(String(value))));
+  assert.ok(state.writes.some(([name, value]) => name === "NewSessionDefaultModel" && value === null));
+});
+
+test("new-session backend catalog: a network failure keeps the replayed cache (no local-list fallback)", async () => {
+  const requests = [];
+  const state = setup(async (url) => { requests.push(url); throw new TypeError("Failed to fetch"); }, {
+    newSessionBackend: "aiti-acp-agent/claude-code",
+    readBackendModels: () => [{ id: "cached-model", provider: "claude-code", label: "Cached Model" }],
+  });
+  await state.run();
+  assert.ok(state.writes.some(([name, value]) => name === "ModelList" && value[0]?.name === "Cached Model"));
+  // No error surfaced and no retry: the cache stays visible, a later mount revalidates
+  assert.ok(!state.writes.some(([name, value]) => name === "ModelError" && value));
+  assert.deepEqual(state.delays, []);
+  assert.ok(requests.every((url) => url.startsWith("/api/session-backends?provider=")));
 });
