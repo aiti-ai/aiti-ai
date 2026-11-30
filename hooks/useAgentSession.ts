@@ -22,6 +22,7 @@ import type { ChatDraftImage } from "@/lib/composer/draft-api";
 import { applyDraftIntent } from "@/lib/composer/draft-api";
 import type { PendingRecoveryItem, QueueEntry, QueueEntryInput, QueueTrashItem } from "@/lib/queue-store";
 import { readCachedModels, writeCachedModels } from "@/lib/models-client-cache";
+import { readBackendModels, writeBackendModels } from "@/lib/backend-models-client-cache";
 import { createSideChat, SIDE_REFUSAL_MESSAGES } from "@/lib/side-chat-client";
 import { missingCwdFromBody } from "@/lib/missing-cwd";
 import { subscribeRunningEvents } from "@/lib/agent-running-events";
@@ -4534,12 +4535,33 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     //    (available without a session).
     //    - models: non-empty array → show it (the backend owns the model universe from here on).
     //    - models: empty array → the provider answered but has nothing usable (CLI missing / not logged
-    //      in): show an empty picker with a hint instead of silently falling back to the pi list — the
-    //      composer would otherwise advertise pi models that the chosen backend will never use.
+    //      in / its background probe has not landed yet): keep a replayed cached catalog when there is
+    //      one, otherwise show an empty picker with a hint instead of silently falling back to the pi
+    //      list — the composer would otherwise advertise pi models that the chosen backend will never use.
     //    - models: null (no static catalog — the pi-family backends share pi's model universe) or network
-    //      failure → fall back to the local list. (Forced refresh uses refreshModels' separate path: the
-    //      route's &refresh=1; not coupled to this function.)
+    //      failure (with no cached replay) → fall back to the local list. (Forced refresh uses
+    //      refreshModels' separate path: the route's &refresh=1; not coupled to this function.)
+    //    A cached catalog (localStorage, slotted by provider type) is replayed synchronously first
+    //    (stale-while-revalidate): the picker renders on first paint; the network result overwrites
+    //    it on arrival and a non-empty answer rewrites the cache.
+    const applyBackendCatalog = (raw: Array<{ id: string; provider: string; label?: string; hint?: string; disabled?: boolean; badge?: { en: string; zh: string } }>) => {
+      const list = raw.map((m) => ({ id: m.id, name: m.label ?? m.id, provider: m.provider, ...(m.hint ? { hint: m.hint } : {}), ...(m.disabled ? { disabled: true } : {}), ...(m.badge ? { badge: m.badge } : {}) }));
+      setModelList(list);
+      setModelNames(Object.fromEntries(list.map((m) => [m.id, m.name])));
+      setModelError(null);
+      setModelScopeWarnings([]);
+      setNewSessionDefaultModel({ provider: list[0].provider, modelId: list[0].id });
+    };
     if (isNew && newSessionBackend && !sessionIdRef.current) {
+      // Show-first (stale-while-revalidate, 2026-11-30): replay the per-backend localStorage
+      // catalog synchronously so the picker renders on first paint instead of "loading" —
+      // the round trip measures 0.6~5.8s over the public internet and the server may also
+      // still be running its background availability probe. The network result below
+      // overwrites the replay on arrival.
+      const cachedBackendModels = readBackendModels(newSessionBackend);
+      if (cachedBackendModels.length > 0) {
+        applyBackendCatalog(cachedBackendModels);
+      }
       try {
         const res = await fetch(
           apiUrl(`/api/session-backends?provider=${encodeURIComponent(newSessionBackend)}`),
@@ -4549,23 +4571,30 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         setModelsRefreshable(Boolean(d.refreshable));
         if (Array.isArray(d.models)) {
           if (d.models.length > 0) {
-            const list = d.models.map((m) => ({ id: m.id, name: m.label ?? m.id, provider: m.provider, ...(m.hint ? { hint: m.hint } : {}), ...(m.disabled ? { disabled: true } : {}), ...(m.badge ? { badge: m.badge } : {}) }));
-            setModelList(list);
-            setModelNames(Object.fromEntries(list.map((m) => [m.id, m.name])));
-            setModelError(null);
-            setModelScopeWarnings([]);
-            setNewSessionDefaultModel({ provider: list[0].provider, modelId: list[0].id });
+            applyBackendCatalog(d.models);
+            writeBackendModels(newSessionBackend, d.models);
             return;
           }
-          // Provider answered with an empty catalog: not a pi-model situation.
-          setModelList([]);
-          setModelNames({});
-          setModelError("No models available for this backend — check that its CLI is installed and logged in.");
-          setModelScopeWarnings([]);
-          setNewSessionDefaultModel(null);
+          // Provider answered with an empty catalog: not a pi-model situation — but a replayed
+          // cache keeps showing while the server's background probe may still land (an empty
+          // answer usually means "probe has not finished yet", not "no models"); show the empty
+          // state only when nothing was replayed.
+          if (cachedBackendModels.length === 0) {
+            setModelList([]);
+            setModelNames({});
+            setModelError("No models available for this backend — check that its CLI is installed and logged in.");
+            setModelScopeWarnings([]);
+            setNewSessionDefaultModel(null);
+          }
           return;
         }
-      } catch { /* network failure → fall back to the local list */ }
+        // models:null (no static catalog) → fall through to the local list below.
+      } catch {
+        // Network failure: a replayed cache keeps showing (falling through to the pi list
+        // would advertise models the chosen backend will never use); without one, fall back
+        // to the local list as before.
+        if (cachedBackendModels.length > 0) return;
+      }
     }
     // ── Backend sessions (attach/spawn/extension): the model list comes from the list_models capability, not the
     //    local /api/models. Switching reuses the existing set_model command (adapter mapping).
@@ -4649,6 +4678,8 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       setModelError(null);
       setModelScopeWarnings([]);
       setNewSessionDefaultModel({ provider: list[0].provider, modelId: list[0].id });
+      // Authoritative answer (forced probe) → refresh the stale-while-revalidate cache too.
+      writeBackendModels(newSessionBackend, d.models);
     } catch (e) {
       addNotice({ type: "error", message: t("session.modelRefreshFailed", { error: e instanceof Error ? e.message : String(e) }) });
     } finally {

@@ -2268,13 +2268,16 @@ function noteSessionCatalog(agentName: string, models: Array<{ id: string; label
   });
 }
 
-const CATALOG_LAZY_WAIT_MS = 15_000;
+// Cold-start wait bound: only a request with NO cached entry at all may wait for an
+// already-running probe, and only for this long. Fast CLI catalogs (cbc --help /
+// opencode models) land well inside it; slow ACP pre-start probes (spawn + initialize
+// up to 30s + session/new up to 60s) never do and must not hold the new-session page.
+// Stale-while-revalidate (2026-11-30): a cached entry — even an expired one — is
+// returned immediately with a purely background refresh; this wait is the
+// no-cache-only branch (it replaced a 15s await that also fired for stale entries
+// and hung the model picker for the full window on every second request).
+const CATALOG_COLD_WAIT_MS = 5_000;
 
-/**
- * provider listModels 出口：缓存条目 → `{id, provider: agentName, label}`。
- * 缺失/过期：in-flight 探测则限时 await；否则返回现有并触发后台刷新（不阻塞新建页）。
- * 始终不回退 pi 本地目录（provider 错配；空 = 前端「跟随 agent 默认」）。
- */
 /**
  * Model Gateway helpers (docs/aiti-model-gateway-newsession-integration-plan.md).
  *
@@ -2810,19 +2813,33 @@ async function gatewaySpawnEnv(agentName: string, agentKey: string, modelRef?: s
   return env;
 }
 
+/**
+ * provider listModels exit: cache entry → `{id, provider: agentName, label}`.
+ * Stale-while-revalidate: any cached entry (even expired) returns immediately and
+ * the refresh runs purely in the background — the new-session page shows first and
+ * never waits for a probe (ACP pre-start probes can take 30-90s). Only a completely
+ * missing entry waits, bounded above on an in-flight probe (CATALOG_COLD_WAIT_MS);
+ * without one in flight the probe is triggered in the background and the (empty) list
+ * returns immediately. Never falls back to the pi local catalog (provider mismatch;
+ * empty = frontend "follow the agent's default").
+ */
 async function catalogListModels(agentName: string, agentKey?: string): Promise<Array<{ id: string; provider: string; label?: string }>> {
   const store = catalogStore;
   if (!store) return [];
   const entry = store.get(agentName);
-  // Missing/expired and not in the negative-cache window: await briefly if a probe is in flight;
-  // otherwise refresh in the background (never blocks the new-session page).
-  // Within the negative-cache window no automatic probe is issued (unauthenticated backends fail
-  // deterministically; a manual "refresh model list" force is exempt).
+  // Stale-while-revalidate: show first, detect later (2026-11-30).
+  //   - Any cached entry (fresh or expired) returns immediately; the refresh runs
+  //     purely in the background (awaiting a probe here hung the new-session picker
+  //     for up to 15s on every request while an ACP pre-start probe was in flight).
+  //   - No entry at all: bounded wait on an already-running probe only (a fast CLI
+  //     catalog can still land in time); without one in flight, trigger and return.
+  // Within the negative-cache window no automatic probe is issued (unauthenticated
+  // backends fail deterministically; a manual "refresh model list" force is exempt).
   if ((!entry || !store.isFresh(agentName)) && !store.probeSuppressed(agentName)) {
-    if (catalogRefresher?.inFlight(agentName)) {
+    if (!entry && catalogRefresher?.inFlight(agentName)) {
       await Promise.race([
         catalogRefresher.refresh(agentName).catch(() => null),
-        new Promise((r) => setTimeout(r, CATALOG_LAZY_WAIT_MS)),
+        new Promise((r) => setTimeout(r, CATALOG_COLD_WAIT_MS)),
       ]);
     } else {
       void catalogRefresher?.refresh(agentName).catch(() => null);
