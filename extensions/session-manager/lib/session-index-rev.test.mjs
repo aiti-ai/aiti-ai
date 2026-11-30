@@ -131,3 +131,28 @@ test("ensure：旧 copyDb 副本水位行一次性清理", async () => {
   rmSync(dir, { recursive: true, force: true });
   void EXT_ARCHIVE_REF;
 });
+
+test("thinking 持久化：messages 落库、session_read 回读、FTS 跨会话可搜", async () => {
+  const { dir, idx } = tmpDb();
+  try {
+    const p = parsed("t1", 2);
+    p.messages[1].thinking = "先看 hook 文档，再搜代码";
+    const r = await idx.syncExt("zcode", [{ sid: "t1", path: "/tmp/fake/db.sqlite#session:t1", rev: 1000 }], () => p);
+    assert.equal(r.indexed, 1);
+
+    // session_read tool: the thinking column survives the round trip
+    const read = idx.sessionMessages("zcode:t1");
+    assert.ok(read, "行可解析");
+    const assistant = read.messages.find((m) => m.role === "assistant");
+    assert.equal(assistant?.thinking, "先看 hook 文档，再搜代码", "thinking 从索引回读");
+    assert.equal(assistant?.text, "msg 1 t1", "thinking 不混进正文");
+
+    // cross-session search: FTS text carries the thinking body (trigram MATCH)
+    const hits = idx.search("再搜代码", 10);
+    assert.equal(hits.length, 1);
+    assert.equal(hits[0].sessionId, "zcode:t1");
+  } finally {
+    idx.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
