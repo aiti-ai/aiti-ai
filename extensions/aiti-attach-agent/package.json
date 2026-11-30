@@ -1,6 +1,6 @@
 {
   "name": "@aiti-ai/aiti-attach-agent",
-  "version": "0.1.14",
+  "version": "0.1.15",
   "description": "; supports full automation via environment variables (PI_WEB_BRIDGE_AUTO=1 auto-bridges any CLI session); followUp queue echo + image attachment passthrough + idle time",
   "displayNameI18n": {
     "en": "Attach Session Backend"
@@ -17,7 +17,7 @@
     "@aiti-ai/ext-shared": "^0.1.17"
   },
   "license": "MIT",
-  "contentHash": "682bf8c4a0c1a913",
+  "contentHash": "8a06d5a9743a5896",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/aiti-ai/aiti-ai.git",
