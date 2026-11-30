@@ -10,7 +10,7 @@ import { existsSync } from "node:fs";
 import { getRpcSession, startRpcSession } from "../rpc-manager.ts";
 import { readSessionHeader, resolveSessionPath } from "../session-reader.ts";
 import { getPlaceholder } from "./placeholder.ts";
-import { findAliveHandleById, openExternalSession } from "./index.ts";
+import { findAliveHandleById, openExternalSession, resolveProviderOwnedSession } from "./index.ts";
 import { putHandleAt } from "./handle-store.ts";
 import { waitSessionReady } from "./ready.ts";
 import { findProvidersForAgent, type SessionProvider } from "./providers.ts";
@@ -110,6 +110,25 @@ async function doStart(id: string): Promise<StartResult> {
 
   // Plain local pi session.
   if (!filePath) return { state: null, reason: "Session not found" };
+  // A pi file claimed by a provider (aiti-pi-agent/spawn: spawned by this backend
+  // earlier, then idle-GC'd / reaped) must come back THROUGH that provider:
+  // startRpcSession is refused by the ownsFile single-writer gate ("claimed by
+  // backend …"). Without this step every explicit start on such a session failed
+  // with the occupancy error even though an ordinary read (get_state) resumed it
+  // via the provider path (2026-11-30, the 7ddcece1 start-vs-reload mismatch).
+  const owned = await resolveProviderOwnedSession(id, filePath).catch(() => undefined);
+  if (owned?.isAlive()) {
+    await waitSessionReady(owned);
+    const state = await owned.send({ type: "get_state" }).catch(() => null) as Record<string, unknown> | null ?? null;
+    const declared = owned as unknown as { capabilities?: unknown; handle?: { capabilities?: unknown } };
+    const ownedCapabilities = declared.handle?.capabilities ?? declared.capabilities;
+    return {
+      state,
+      ...(ownedCapabilities ? { capabilities: ownedCapabilities } : {}),
+      ...(owned.getModel ? { model: owned.getModel() ?? null } : {}),
+      alreadyRunning: false,
+    };
+  }
   const { session } = await startRpcSession(id, filePath, undefined);
   const state = await session.send({ type: "get_state" }).catch(() => null) as Record<string, unknown> | null;
   return { state, alreadyRunning: false };
