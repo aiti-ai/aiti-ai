@@ -55,6 +55,13 @@ import {
   shortClient,
   type ParsedUsage,
 } from "./usage-log.ts";
+import {
+  isRemotePenalized,
+  notePenaltyClear,
+  remoteCoolInfo,
+  remoteCoolUntil,
+  remotePenaltyFactor,
+} from "./shared-state.ts";
 import { resolveProviderModels, findModel, normModelId } from "./effective-models.cjs";
 
 /** Response tail kept for usage parsing (SSE usage frames live at the end). */
@@ -322,6 +329,7 @@ export class ProxyServer {
   /** key 层粘性（v0.3）：同一 client 稳定用一把 key 直到 TTL/冷却/rpm 长等待。 */
   #sticky: boolean;
   #stickyRouter: StickyRouter;
+  #stickyTtlMin: number;
 
   // ── 组合模型（扁平化槽位）：同一套代理骨架，只是每个槽位自带目标地址 ──
   /** 存在带 group 的槽位即为组合代理 */
@@ -419,7 +427,9 @@ export class ProxyServer {
     this.#cooldown = new Map();
     this.#reqTimes = new Map();
     this.#sticky = stickyKeys !== false;
-    this.#stickyRouter = new StickyRouter({ ttlMin: stickyTtlMin });
+    const ttl = Number(stickyTtlMin);
+    this.#stickyTtlMin = Number.isFinite(ttl) && ttl > 0 ? ttl : 15;
+    this.#stickyRouter = new StickyRouter({ ttlMin: this.#stickyTtlMin });
   }
 
   get uParsed(): URL {
@@ -566,8 +576,8 @@ export class ProxyServer {
     const nowK = Date.now();
     const kinds = this.#candidates(ctx)
       .map((i) => this.#coolKey(this.#entries[i]))
-      .filter((n) => { const t2 = this.#cooldown.get(n); return t2 != null && nowK < t2; })
-      .map((n) => this.#coolKind.get(n));
+      .filter((n) => this.#isCooling(n, nowK))
+      .map((n) => this.#coolKindOf(n));
     const allRateLimit = kinds.length > 0 && kinds.every((k) => k === "ratelimit");
     if (!allRateLimit) {
       res.writeHead(502, { "content-type": "application/json" });
@@ -638,7 +648,7 @@ export class ProxyServer {
   #healthyAt(ctx: ReqCtx, idx: number, now: number): boolean {
     const e = this.#entries[idx];
     const ck = this.#coolKey(e);
-    if (this.#cooldown.has(ck) && now < this.#cooldown.get(ck)!) return false;
+    if (this.#isCooling(ck, now)) return false;
     if (ctx.contentClasses.includes("vision") && !e.vision) return false; // 带图请求避开无 vision 的槽位（能力过滤）
     if (!this.#slotAccepts(e, ctx.contentClasses)) return false; // 分工路由：成员 types 白名单不覆盖请求类别
     return true;
@@ -679,7 +689,7 @@ export class ProxyServer {
       const idx = cand[gi];
       const e = this.#entries[idx];
       const ck = this.#coolKey(e);
-      if (this.#cooldown.has(ck) && now < this.#cooldown.get(ck)!) anyCooling = true;
+      if (this.#isCooling(ck, now)) anyCooling = true;
       if (this.#healthyAt(ctx, idx, now)) healthy.push(idx);
     }
     if (healthy.length === 0) return { anyCooling };
@@ -698,8 +708,8 @@ export class ProxyServer {
       // 正常配置下同成员各槽位权重一致，此处即成员权重；超时罚因子直接乘上（乘后保底 1）
       const ws = gks.map((g) => {
         const rep = Math.max(...byMember.get(g)!.map((i) => this.#entries[i].weight ?? DEFAULT_SLOT_WEIGHT));
-        const pen = this.#weightPenalty.get(g);
-        return pen != null && pen < 1 ? Math.max(1, rep * pen) : rep;
+        const pen = this.#penaltyFactor(g);
+        return pen < 1 ? Math.max(1, rep * pen) : rep;
       });
       if (new Set(ws).size > 1) {
         idx = byMember.get(gks[weightedPick(gks.map((_, i) => i), ws, Math.random())])![0];
@@ -768,7 +778,10 @@ export class ProxyServer {
   }
 
   #allCoolingWait(now: number) {
-    const earliest = Math.min(...this.#cooldown.values());
+    const untils = this.#entries
+      .map((e) => this.#coolUntil(this.#coolKey(e)))
+      .filter((t) => t > now);
+    const earliest = untils.length > 0 ? Math.min(...untils) : now + 1000;
     return { wait: Math.max(100, earliest - now + 1000) };
   }
 
@@ -814,7 +827,28 @@ export class ProxyServer {
   }
 
 
-  setCooldown(e: { name: string; member?: string; model?: string }, retryAfterSec: number | null, hint = "") {
+  /** Cooldown deadline combining local state with the cross-process overlay. */
+  #coolUntil(ck: string): number {
+    return Math.max(this.#cooldown.get(ck) ?? 0, remoteCoolUntil(this.#provider, ck) ?? 0);
+  }
+
+  #isCooling(ck: string, now = Date.now()): boolean {
+    return this.#coolUntil(ck) > now;
+  }
+
+  /** Cooldown kind for the structured all-cooling response (local wins, remote fallback). */
+  #coolKindOf(ck: string): "ratelimit" | "error" {
+    const local = this.#cooldown.get(ck);
+    if (local != null && local > Date.now()) return this.#coolKind.get(ck) ?? "ratelimit";
+    return remoteCoolInfo(this.#provider, ck)?.reason ?? "ratelimit";
+  }
+
+  /** Effective timeout-penalty factor (local and remote penalties converge to the smaller one). */
+  #penaltyFactor(member: string): number {
+    return Math.min(this.#weightPenalty.get(member) ?? 1, remotePenaltyFactor(this.#provider, member));
+  }
+
+  setCooldown(e: { name: string; member?: string; model?: string }, retryAfterSec: number | null, hint = ""): { slot: string; until: number; reason: "ratelimit" | "error"; upstreamSec?: number; capped?: boolean } {
     const k = this.#coolKey(e);
     // 记录上游原始值（封顶前）供状态面板展示；null = 上游未给 retry-after（落到默认冷却）
     const raw = retryAfterSec != null && retryAfterSec > 0 ? retryAfterSec : null;
@@ -828,16 +862,25 @@ export class ProxyServer {
       capped = true;
     }
     sec = Math.max(sec, MIN_COOLDOWN);
-    this.#cooldown.set(k, Date.now() + sec * 1000);
+    const until = Date.now() + sec * 1000;
+    this.#cooldown.set(k, until);
     this.#coolKind.set(k, "ratelimit");
     this.#upstreamRl.set(k, { retryAfterSec: raw, capped, hint });
+    return {
+      slot: k,
+      until,
+      reason: "ratelimit",
+      ...(raw != null ? { upstreamSec: raw } : {}),
+      ...(capped ? { capped: true } : {}),
+    };
   }
 
   /** 错误冷却（网络错/超时/槽位故障，区别于 429 限流冷却——组合模式全冷却时的结构化响应不同） */
-  setErrorCooldown(e: { name: string; member?: string; model?: string }, retryAfterSec: number | null = null) {
+  setErrorCooldown(e: { name: string; member?: string; model?: string }, retryAfterSec: number | null = null): { slot: string; until: number; reason: "error"; upstreamSec?: number; capped?: boolean } {
     const k = this.#coolKey(e);
-    this.setCooldown(e, retryAfterSec);
+    const r = this.setCooldown(e, retryAfterSec);
     this.#coolKind.set(k, "error");
+    return { ...r, reason: "error" as const };
   }
 
   /** poolDeadlineMs 解析：显式 0 = 关闭；正数 = 毫秒；未配 → env PMC_POOL_DEADLINE_MS → 默认。 */
@@ -848,12 +891,14 @@ export class ProxyServer {
     return DEFAULT_POOL_DEADLINE_MS;
   }
 
-  /** 超时降权：TTFB/流空闲/总时长任一超时 → 成员权重 ×TIMEOUT_WEIGHT_FACTOR（1/2），
-   *  该成员下次真实成功自动恢复（#teeAndLog 成功路径解除）。配错误冷却 = 「冻结一段时间 + 降权」。 */
-  #penalizeTimeout(e: { name: string; member?: string; model?: string }, why: string, cooldownSec: number) {
+  /** Timeout penalty: any TTFB/idle/total timeout multiplies the member weight by TIMEOUT_WEIGHT_FACTOR (1/2);
+   *  the next real success restores it (cleared in #teeAndLog). Paired with an error cooldown = "freeze + down-weight".
+   *  Returns the member key for the shared-state row. */
+  #penalizeTimeout(e: { name: string; member?: string; model?: string }, why: string, cooldownSec: number): string {
     const k = e.member ?? e.name;
     this.#weightPenalty.set(k, TIMEOUT_WEIGHT_FACTOR);
     this.log(t("timeout.penalize", { k, why, dur: fmtDur(Math.max(1, Math.round(cooldownSec))), f: TIMEOUT_WEIGHT_FACTOR }));
+    return k;
   }
 
   /** 从 429 响应头提取上游给出的原始冷却时间（方案抄 aiti-model-check 的 extractRateLimit 头解析：
@@ -1005,6 +1050,7 @@ export class ProxyServer {
       api: this.#api || undefined,
       isCombo: this.#isCombo,
       sticky: this.#sticky,
+      stickyTtlMin: this.#stickyTtlMin,
       retryAfterCapSec: this.#retryAfterCapSec,
       saturationTerminalMs: this.#saturationTerminalMs,
       poolDeadlineMs: this.#timeouts.poolDeadlineMs,
@@ -1015,10 +1061,20 @@ export class ProxyServer {
       })),
       entries: this.#entries.map((e) => {
         const ck = this.#coolKey(e);
-        const c = this.#cooldown.get(ck);
-        const cooling = c != null && now < c;
-        const kind = this.#coolKind.get(ck) ?? "ratelimit";
-        const upRl = kind === "ratelimit" ? (this.#upstreamRl.get(ck) ?? null) : null;
+        const localUntil = this.#cooldown.get(ck) ?? 0;
+        const localCooling = localUntil > now;
+        const remote = remoteCoolInfo(this.#provider, ck);
+        const remoteUntil = remote?.until ?? 0;
+        const remoteCooling = remoteUntil > now;
+        const until = Math.max(localCooling ? localUntil : 0, remoteCooling ? remoteUntil : 0);
+        const cooling = until > now;
+        const kind = localCooling ? (this.#coolKind.get(ck) ?? "ratelimit") : (remote?.reason ?? "ratelimit");
+        const upRl = localCooling && kind === "ratelimit" ? (this.#upstreamRl.get(ck) ?? null) : null;
+        // When the remote deadline is the one keeping the slot closed, surface its
+        // upstream retry-after metadata; otherwise the local record wins.
+        const remoteMeta = remoteCooling && remoteUntil >= localUntil ? remote : null;
+        const member = e.member ?? e.name;
+        const penFactor = this.#penaltyFactor(member);
         return {
           name: e.name,
           member: e.member,
@@ -1027,23 +1083,29 @@ export class ProxyServer {
           vision: !!e.vision,
           types: e.types,
           weight: e.weight,
-          effectiveWeight: Math.max(1, Math.round((e.weight ?? DEFAULT_SLOT_WEIGHT) * (this.#weightPenalty.get(e.member ?? e.name) ?? 1))),
-          timeoutPenalized: this.#weightPenalty.has(e.member ?? e.name) || undefined,
+          effectiveWeight: Math.max(1, Math.round((e.weight ?? DEFAULT_SLOT_WEIGHT) * penFactor)),
+          timeoutPenalized: penFactor < 1 || undefined,
           rpm: e.rpm,
           minIntervalMs: e.minIntervalMs,
           upstream: ProxyServer.safeUpstream(e.upstream),
           cooldown: cooling
             ? {
                 kind,
-                secondsLeft: Math.max(0, Math.round((c! - now) / 1000)),
+                secondsLeft: Math.max(0, Math.round((until - now) / 1000)),
+                ...(remoteCooling && remoteUntil > localUntil ? { shared: true } : {}),
                 // 上游原始冷却时间（429 时才附，区别于内部封顶后的实际冷却）：供面板显示「上游给了多少秒」
-                ...(kind === "ratelimit" && upRl
-                  ? { upstreamSec: upRl.retryAfterSec ?? undefined, capped: upRl.capped, hint: upRl.hint || undefined }
+                ...(kind === "ratelimit"
+                  ? remoteMeta
+                    ? { upstreamSec: remoteMeta.upstreamSec, capped: remoteMeta.capped }
+                    : upRl
+                      ? { upstreamSec: upRl.retryAfterSec ?? undefined, capped: upRl.capped, hint: upRl.hint || undefined }
+                      : {}
                   : {}),
               }
             : null,
           stats: this.#stats.get(this.#reportKey(e)) ?? zeroStat(),
           pinned: bindings[e.name] ?? 0,
+          pinnedLocal: bindings[e.name] ?? 0,
         };
       }),
     };
@@ -1464,8 +1526,11 @@ export class ProxyServer {
       const abortStream = (why: string) => {
         clearStreamTimers();
         this.log(t("stream.abort", { k: name, why }));
-        this.setErrorCooldown(entry);
-        this.#penalizeTimeout(entry, why, DEFAULT_COOLDOWN);
+        const cool = this.setErrorCooldown(entry);
+        const penalty = this.#penalizeTimeout(entry, why, DEFAULT_COOLDOWN);
+        // Previously stream idle/total aborts set state without a request row;
+        // log a 504 so usage accounting and the shared decision row stay complete.
+        this.#logRequest({ key: name, member: entry?.member, status: 504, client: ctx.client, model: ctx.model, cool, penalty });
         if (upstreamRes) upstreamRes.destroy();
         res.destroy();
       };
@@ -1506,8 +1571,8 @@ export class ProxyServer {
           proxiedRes.resume();
           const rl = this.parseRateLimitHeaders(proxiedRes.headers);
           const ra = rl.retryAfterSec;
-          this.setCooldown(entry, ra, rl.hint);
-          this.#logRequest({ key: name, member: entry?.member, status: 429, client: ctx.client, model: ctx.model });
+          const cool = this.setCooldown(entry, ra, rl.hint);
+          this.#logRequest({ key: name, member: entry?.member, status: 429, client: ctx.client, model: ctx.model, cool });
           attempt++;
           // 组合模式：成员=独立上游/独立配额 → 单个成员 429 只说明它自己限流，与其它成员无关。
           // 必须继续换成员重试到「无健康候选可换」为止：3 死 1 活的池子，死的先碰 429 时立即接力到活的，
@@ -1591,7 +1656,6 @@ export class ProxyServer {
         }
 
         if (proxiedRes.statusCode! >= 400) {
-          this.#logRequest({ key: name, member: entry?.member, status: proxiedRes.statusCode!, client: ctx.client, model: ctx.model });
           // 错误状态码 → 该槽位粘性立即到期：清指针；多槽位时上冷却并换槽重试。
           // 429 已有专门路径；401/402/403（key 失效）与 5xx（上游故障）视为槽位故障；
           // combo 成员的 404 = 上游下架该模型（成员是配置写死的，与客户端参数无关）→ 同槽位故障
@@ -1601,8 +1665,11 @@ export class ProxyServer {
           const code = proxiedRes.statusCode!;
           const slotFault = code === 401 || code === 402 || code === 403 || code >= 500 || (this.#isCombo && code === 404);
           const multiSlot = this.#candidates(ctx).length > 1;
+          const cool = slotFault && multiSlot && !res.headersSent
+            ? this.setErrorCooldown(entry, code >= 500 ? null : 60)
+            : null;
+          this.#logRequest({ key: name, member: entry?.member, status: code, client: ctx.client, model: ctx.model, cool });
           if (slotFault && multiSlot && !res.headersSent) {
-            this.setErrorCooldown(entry, code >= 500 ? null : 60);
             attempt++;
             if (attempt < this.#maxRetries) {
               proxiedRes.resume();
@@ -1675,23 +1742,26 @@ export class ProxyServer {
       proxied.on("error", (err: any) => {
         clearTimers();
         const isTimeout = err?.name === "TimeoutError" || err?.code === "ABORT_ERR" || String(err?.message || "").includes("pmc-ttfb-timeout");
+        const early = res.headersSent || res.writableEnded;
+        // Pre-first-byte failure (connection refused / TTFB timeout) -> cool the slot and retry the next one;
+        // same semantics for combo and plain multi-key. Exhausted: combo -> structured 502; plain -> 502/504.
+        const cool = early ? null : this.setErrorCooldown(entry, isTimeout ? this.#timeouts.ttfbMs / 1000 : null);
+        const penalty = !early && isTimeout
+          ? this.#penalizeTimeout(entry, t("ttfb.reason", { s: Math.round(this.#timeouts.ttfbMs / 1000) }), this.#timeouts.ttfbMs / 1000)
+          : null;
         if (isTimeout) {
           this.log(`upstream timeout (${entry.member ?? name})`);
-          this.#logRequest({ key: servedKey || undefined, member: entry?.member, status: 504, client: ctx.client, model: ctx.model });
+          this.#logRequest({ key: servedKey || undefined, member: entry?.member, status: 504, client: ctx.client, model: ctx.model, cool, penalty });
         } else {
           this.log(`upstream error (${entry.member ?? name}): ${err.message}`);
-          this.#logRequest({ key: servedKey || undefined, member: entry?.member, status: 502, client: ctx.client, model: ctx.model });
+          this.#logRequest({ key: servedKey || undefined, member: entry?.member, status: 502, client: ctx.client, model: ctx.model, cool });
         }
-        if (res.headersSent || res.writableEnded) {
+        if (early) {
           // 流已开始：无法透明重试——双端立即中止，让 pi 端拿到中断错误自行重试（远好于无限挂起）
           if (upstreamRes) upstreamRes.destroy();
           res.destroy();
           return;
         }
-        // 首字节前失败（连接拒绝/TTFB 超时）→ 该槽位冷却并换下一槽位重试；
-        // 组合与普通多 key 同语义。耗尽：组合→结构化 502；普通→502/504。
-        this.setErrorCooldown(entry, isTimeout ? this.#timeouts.ttfbMs / 1000 : null);
-        if (isTimeout) this.#penalizeTimeout(entry, t("ttfb.reason", { s: Math.round(this.#timeouts.ttfbMs / 1000) }), this.#timeouts.ttfbMs / 1000);
         this.#stickyRouter.take(ctx.stickyKey, () => false); // 清除指向死槽位的粘性指针
         attempt++;
         if (attempt < this.#maxRetries) {
@@ -1896,7 +1966,7 @@ export class ProxyServer {
     return this.#candidates(ctx).map((i) => {
       const e = this.#entries[i];
       const ck = this.#coolKey(e);
-      const cooling = this.#cooldown.has(ck) && now < this.#cooldown.get(ck)!;
+      const cooling = this.#isCooling(ck, now);
       const noVision = ctx.contentClasses.includes("vision") && !e.vision;
       const noRole = !noVision && !this.#slotAccepts(e, ctx.contentClasses);
       return `${e.member ?? e.name}${cooling ? t("detail.cooling") : ""}${noVision ? t("detail.novision") : noRole ? t("detail.norole") : ""}`;
@@ -1907,8 +1977,18 @@ export class ProxyServer {
   #reqModel: string | null = null;
 
   /** Append one key-attempt record to the usage log (best-effort).
-   *  One line per upstream attempt: rotation/429 counts stay exact per key. */
-  #logRequest(opts: { key?: string; member?: string; status: number; usage?: Record<string, number>; client?: string; model?: string | null }) {
+   *  One line per upstream attempt: rotation/429 counts stay exact per key.
+   *  Decision fields ride on the same row (single-stream cross-process IPC). */
+  #logRequest(opts: {
+    key?: string;
+    member?: string;
+    status: number;
+    usage?: Record<string, number>;
+    client?: string;
+    model?: string | null;
+    cool?: { slot: string; until: number; reason: "ratelimit" | "error"; upstreamSec?: number; capped?: boolean } | null;
+    penalty?: string | null;
+  }) {
     this.#bumpStat(opts.member || opts.key || "", opts.status);
     appendUsageRecord({
       ts: Date.now(),
@@ -1917,8 +1997,19 @@ export class ProxyServer {
       key: opts.key || "",
       status: opts.status,
       ...((opts.client ?? this.#reqClient) ? { client: opts.client ?? this.#reqClient } : {}),
+      ...(opts.member ? { combo: opts.member } : {}),
       ...(opts.usage ?? {}),
-    });
+      ...(opts.cool
+        ? {
+            coolSlot: opts.cool.slot,
+            coolUntil: opts.cool.until,
+            coolReason: opts.cool.reason,
+            ...(opts.cool.upstreamSec != null ? { coolUpstreamSec: opts.cool.upstreamSec } : {}),
+            ...(opts.cool.capped ? { coolCapped: true } : {}),
+          }
+        : {}),
+      ...(opts.penalty ? { penalty: opts.penalty } : {}),
+    } as any);
   }
 
   /** Pipe `src` to the client while keeping a bounded tail; on end, parse
@@ -1938,8 +2029,16 @@ export class ProxyServer {
     });
     src.on("end", () => {
       const rk = entry ? (entry.member ?? entry.name) : keyName;
-      // 上游真成功（完整 <400 响应）→ 解除该成员的超时降权（权重恢复）
-      if (this.#weightPenalty.delete(rk)) this.log(t("penalty.clear", { k: rk }));
+      // Real upstream success (complete <400 response) -> clear the member's timeout penalty (restore weight).
+      // Remote penalties converge too: the success row carries penaltyClear.
+      const localPenalized = this.#weightPenalty.delete(rk);
+      // Evaluate both sources: a short-circuit would leave this process's
+      // remote overlay entry stale until the watcher reads its own success row.
+      const remotePenalized = isRemotePenalized(this.#provider, rk);
+      if (localPenalized || remotePenalized) {
+        if (remotePenalized) notePenaltyClear(this.#provider, rk);
+        this.log(t("penalty.clear", { k: rk }));
+      }
       this.#bumpStat(rk, 200);
       const parsed = extractUsageFromBody(Buffer.concat(tailChunks).toString("utf8"));
       this.#bumpUsage(rk, parsed);
@@ -1952,6 +2051,7 @@ export class ProxyServer {
         status: 200,
         ...(entry?.group ? { combo: entry.member ?? `${entry.group}/${entry.model}` } : {}),
         ...(ctx.client ? { client: ctx.client } : {}),
+        ...((localPenalized || remotePenalized) ? { penaltyClear: rk } : {}),
         ...(parsed ?? undefined),
       } as any);
       if (ctx.switchEvt) {

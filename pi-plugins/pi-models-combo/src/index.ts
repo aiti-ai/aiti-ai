@@ -72,6 +72,14 @@ import {
   shortClient,
   usageLogEnabled,
 } from "./usage-log.ts";
+import { initSharedState, sharedStateHealth } from "./shared-state.ts";
+import {
+  kickUsageStatsRefresh,
+  readUsageStats,
+  recentClientCount,
+  refreshUsageStats,
+  usageStatsMeta,
+} from "./usage-stats.ts";
 
 const MODELS_PATH = join(getAgentDir(), "models.json");
 const ORIG = "__piModelsComboOrig";
@@ -81,8 +89,11 @@ const RUNTIME_PROVIDERS_KEY = "__piModelsComboRuntimeProviders";
  *  v5（2026-08-27）：新增 status() 运行时状态查询（proxyStatus / globalThis.__piModelsCombo.status）。
  *  v6（2026-08-28）：SlotStat 增加 token 流量累计（tin/tout/tcr/tcw，成功响应解析 usage）。
  *  v7（2026-09-07）：proxyStatus() 补报未构建 combo（built:false + configError 探测）。
- *  v8（2026-09-07）：临时禁用（enabled:false）——provider 级（不建代理/模型隐藏）、key 级（不入轮转）、模型级（隐藏/组合成员跳过）。 */
-const ENGINE_VERSION = 8;
+ *  v8 (2026-09-07): temporary disable (enabled:false) — provider (no proxy/models hidden), key (out of rotation), model (hidden/skipped as combo member).
+ *  v9 (2026-11-30): cross-process sharing — request rows may carry cool/penalty/penaltyClear decision fields;
+ *      status() merges remote cooldowns/penalties and adds stickyTtlMin / statsSource / pinnedLocal;
+ *      globalThis gains statusReady / statusMeta. */
+const ENGINE_VERSION = 9;
 /** combo provider 的识别标记（models.json provider 级 "combo": true）。 */
 
 // --------------------------------------------------------------------
@@ -323,17 +334,40 @@ export function bustModelsJsonCache(): void {
  * 运行状态查询：globalThis 共享状态里各 provider 代理的槽位健康/冷却/统计快照。
  * 供向导「聚合 / 多 key 信息」面板等外部消费者；引擎未装载/无代理返回空数组。
  * 不返回任何 key 明文（key 永远只进 models.json 与代理内存）。
+ *
+ * stats come from the shared usage log (cross-process, current log period);
+ * fall back to local counters when no snapshot/log is available.
  */
-export function proxyStatus(): Array<Record<string, unknown>> {
+export function proxyStatus(_opts?: { sessionId?: string }): Array<Record<string, unknown>> {
   const s: RespectState | undefined = (globalThis as any)[STATE_KEY];
   if (!s) return [];
+  // Warm the cross-process overlay lazily; the panel handler awaits statusReady separately.
+  initSharedState();
+  kickUsageStatsRefresh();
+  const usage = readUsageStats();
   const out: Array<Record<string, unknown>> = [];
   const built = new Set<string>();
   for (const [pid, entry] of s.proxies) {
     try {
       const fn = (entry.proxy as { status?: () => Record<string, unknown> }).status;
       const st = typeof fn === "function" ? fn.call(entry.proxy) : null;
-      if (st) { out.push({ provider: pid, built: true, ...st }); built.add(pid); }
+      if (st) {
+        const ttlMs = Math.max(1, Number((st as any).stickyTtlMin) || 15) * 60_000;
+        const entries = Array.isArray((st as any).entries) ? (st as any).entries as Array<Record<string, any>> : [];
+        for (const e of entries) {
+          const slotKey = `${pid}\u0000${e.member ?? e.name}`;
+          const u = usage.get(slotKey);
+          if (u) {
+            e.stats = u.stats;
+            e.statsSource = "usage-log";
+            e.pinned = recentClientCount(u.clients, ttlMs);
+          } else {
+            e.statsSource = "in-memory";
+          }
+        }
+        out.push({ provider: pid, built: true, ...st });
+        built.add(pid);
+      }
     } catch { /* 单 provider 状态读取失败不影响其他 */ }
   }
   // 已配置但未构建的 combo：combo 代理是懒建（首次请求才 ensureComboProxyLazy），
@@ -383,6 +417,9 @@ function mountRefreshToGlobal(): void {
     const s = state();
     (s as any).refresh = refreshProviderProxies;
     (s as any).status = proxyStatus;
+    // Panel contract: await statusReady before reading status (async usage aggregation).
+    (s as any).statusReady = refreshUsageStats;
+    (s as any).statusMeta = () => ({ shared: sharedStateHealth(), usage: usageStatsMeta() });
   } catch { /* 极端情况：状态未就绪则下次 session 创建时重挂 */ }
 }
 
@@ -920,6 +957,9 @@ export default function piModelsCombo(_pi: any) {
       process.env.PMC_USAGE_FILE ? undefined : { monthly: true },
     );
   }
+  // 0b. Cross-process decision overlay rides the same usage log (single-stream IPC);
+  //     replay its tail now so the first request already sees remote cooldowns/penalties.
+  initSharedState();
 
   // 0.5 Per-run correlation token: every factory run (= every CLI invocation /
   //     aiti-ai RPC session) gets its own dummy token. Requests through the
