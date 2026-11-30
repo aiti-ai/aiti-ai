@@ -358,6 +358,8 @@ function openSessionIndexInner(dbPath: string): SessionIndex {
       const upsertFile = db.prepare("INSERT OR REPLACE INTO files (path, mtime_ms, size, indexed_at) VALUES (?, ?, ?, ?)");
       const insertMessage = db.prepare("INSERT OR REPLACE INTO messages (session_id, entry_id, role, ts, model, provider, tool_name, text) VALUES (?, ?, ?, ?, ?, ?, ?, ?)");
       const getFile = db.prepare("SELECT mtime_ms, size FROM files WHERE path = ?");
+      const rowExists = db.prepare("SELECT 1 FROM sessions WHERE id = ?");
+      const delFile = db.prepare("DELETE FROM files WHERE path = ?");
 
       const tx = (fn: () => void) => { db.exec("BEGIN"); try { fn(); db.exec("COMMIT"); } catch (e) { db.exec("ROLLBACK"); throw e; } };
 
@@ -376,10 +378,23 @@ function openSessionIndexInner(dbPath: string): SessionIndex {
         livePaths.add(s.path);
         const st = statSync(s.path);
         const row = getFile.get(s.path) as { mtime_ms: number; size: number } | undefined;
-        if (row && row.mtime_ms === st.mtimeMs && row.size === st.size) { unchangedPaths.add(s.path); continue; } // unchanged
+        const missingRow = row ? !rowExists.get(s.id) : false;
+        if (row && row.mtime_ms === st.mtimeMs && row.size === st.size) {
+          // Self-heal guard (2026-11-30 incident): a watermark hit does NOT mean the
+          // sessions row exists. Path migration/rename cycles rewrote sessions.path to a
+          // path that later vanished -> the GC pass below dropped the row while stale
+          // watermarks stayed behind on the live path (mtime/size intact) -> this fast
+          // path skipped the file forever (1617 sessions deadlocked: the unindexed guard
+          // refused archiving, search missed them). Row missing -> fall through and
+          // re-parse + upsert to rebuild it, watermark match notwithstanding.
+          if (!missingRow) { unchangedPaths.add(s.path); continue; }
+        } // unchanged
         // 静默期只挡「已索引过但又变了」的复索引（高频全量重索引正是这个场景）；
         // 首次见到的文件（无水位行）立即索引，新会话不受 60s 延迟。
-        if (row && nowMs - st.mtimeMs < QUIET_MS) continue; // 活跃写入中：本轮跳过，静默后收敛
+        // The quiet window only throttles re-indexing of already-indexed files that
+        // changed (the high-frequency full re-index case). A missing row is data loss:
+        // rebuild immediately even for a freshly written file.
+        if (row && !missingRow && nowMs - st.mtimeMs < QUIET_MS) continue; // active writes: skip this round, converge once quiet
         const raw = readFileSync(s.path, "utf8");
         const parsed = parseSessionFile(s.path, raw);
         if (!parsed) continue;
@@ -434,6 +449,10 @@ function openSessionIndexInner(dbPath: string): SessionIndex {
           if (row.archived) continue;
           if (!row.path || (!livePaths.has(row.path) && !existsSync(row.path))) {
             impl.removeSession(row.id);
+            // Drop the watermark with the row: a files row left behind after the sessions
+            // row is gone is exactly what wedges the unchanged fast path above (path
+            // unchanged on disk + row gone = permanent skip). Same lifetime for both.
+            if (row.path) try { delFile.run(row.path); } catch { /* best effort */ }
           }
         }
       });
