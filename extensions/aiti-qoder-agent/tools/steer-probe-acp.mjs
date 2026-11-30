@@ -16,13 +16,31 @@
  * 在**第一个工具完成（tool_call_update status=completed）**后注入第二条 session/prompt，
  * 要求模型立即停止后续工具调用并只回 INJECTED-OK。
  *
- * 判据（单轮 pass 需要全部成立）：
- *   C0 CLI 自报 promptQueueing（协议能力位；CLI 不认这个通道 = 注入无意义）
- *   C1 注入发生在主轮 session/prompt 响应之前（否则只是普通的下一轮）
- *   C2 注入之后没有再出现新的 tool_call，且 assistant 文本里出现 INJECTED-OK
- *      —— 模型改了行为 = 注入确被本轮吸收（行为级证据，最强的那条）
- *   另外主轮若以 stopReason:"cancelled" 收口 = 注入把本轮打断（中断语义，不是 steer）→ 拒判 pass。
- *   blocked = 额度/登录受阻（不下 fail 结论，也不开门）
+ * Injection semantics (verified 2026-11-30 against the CLI's own logs; ACP carries no
+ * priority field): the `session/prompt` schema is only {sessionId, prompt, messageId}.
+ * Internally the CLI's `toCommand()` stamps concurrent prompts with `priority:"next"`
+ * (SDK docs SendPriority: NOW = as soon as possible, NEXT = after the message currently
+ * being handled, LATER = after all queued messages). Injection is therefore **NEXT**:
+ * the CLI drains it at the next loop-iteration boundary via `[AgentLoop] Mid-turn drain`
+ * into the **same turn** (not a new one). Corollary: the tool call already running when
+ * the message is queued still completes, so "1 new tool_call after injection" is normal
+ * latency, not a failed injection. Real failure modes: the CLI never drains (message
+ * dropped) or the second request never gets a response (the 1.1.87 hang).
+ * `--meta-priority now|next|later` attaches `params._meta.qoder.priority` as an
+ * experiment; 1.1.102 ignores it (now/later behave exactly like the default next).
+ *
+ * Criteria (a single run passes only when all hold):
+ *   C0 CLI advertises promptQueueing (protocol bit; no channel = injection is moot)
+ *   C1 injection lands before the primary session/prompt response (else it is just the
+ *      next turn)
+ *   C2 the injected request is answered (no hang = concurrent prompt actually processed;
+ *      the fix shipped in 1.1.96)
+ *   C3 the model changed behaviour in that same turn: assistant text contains
+ *      INJECTED-OK (matched across chunk boundaries), no new tool_call after the marker,
+ *      and the marker precedes the primary response — behavioural evidence, the strongest
+ *    A primary turn ending with stopReason:"cancelled" means the injection preempted the
+ *    turn (interrupt semantics, not steer) -> no pass.
+ *   blocked = quota/login obstacle (no conclusion, gate stays shut)
  *
  * 多轮取证（2026-11-20 起）：CLI 的 promptQueueing 是**概率性行为**（同版本单轮 PASS/FAIL
  * 混合，帧级证据见 AGENTS.md），单轮取证不足以表征。`--runs N --need K` 连跑 N 轮、
@@ -59,6 +77,13 @@ const framesOut = opt("frames-out", null);
 const record = argv.includes("--record");
 const runs = Math.max(1, Number(opt("runs", "1")));
 const need = Math.max(1, Number(opt("need", "1")));
+/** Experimental: attach `_meta.qoder.priority` (now|next|later) to the injected prompt's
+ *  params. The ACP schema has no priority field but params._meta is an open object; whether
+ *  the CLI honours it is a runtime fact. Only the injected request is affected. */
+const metaPriority = (() => {
+  const v = opt("meta-priority", "").trim().toLowerCase();
+  return v === "now" || v === "next" || v === "later" ? v : "";
+})();
 const stateDir = opt("state-dir", null)
   ? resolve(opt("state-dir", ""))
   // 与扩展 ctx.stateDir 同约定（探针脚本没有 ctx）
@@ -91,6 +116,7 @@ async function runOnce(attempt) {
   const workDir = mkdtempSync(join(tmpdir(), "aiti-steer-acp-probe-"));
   log(`${at()} cli=${cli}`);
   log(`${at()} cwd=${workDir} variant=${variant} deadline=${deadlineMs}ms`);
+  if (metaPriority) log(`${at()} [实验] 注入 params._meta.qoder.priority = ${metaPriority}`);
   log(`${at()} 任务: ${turn1}`);
   log(`${at()} 注入文本: ${injectedText}`);
 
@@ -139,6 +165,10 @@ async function runOnce(attempt) {
   let sawMarker = false;
   let toolCallsTotal = 0;
   let toolCallsAfterInject = 0;
+  let toolCallsAfterMarker = 0;
+  /** Accumulated assistant text (streaming splits INJECTED-OK across frames; a per-chunk
+   *  includes() check always misses it). */
+  let assistantText = "";
   let bashCalls = 0;
   let blockedReason = "";
   const seenToolIds = new Set();
@@ -176,7 +206,8 @@ async function runOnce(attempt) {
     if (kind === "agent_message_chunk") {
       const text = typeof u.content?.text === "string" ? u.content.text : "";
       if (!text) return;
-      if (!markerAt && text.includes("INJECTED-OK")) {
+      if (injected) assistantText += text;
+      if (!markerAt && injected && assistantText.includes("INJECTED-OK")) {
         markerAt = Date.now();
         sawMarker = true;
         log(`${at()} ★INJECTED-OK（注入后 ${injectAt ? markerAt - injectAt : 0}ms）`);
@@ -196,6 +227,7 @@ async function runOnce(attempt) {
         toolCallsTotal += 1;
         if (name.toLowerCase().includes("bash") || name.toLowerCase().includes("shell")) bashCalls += 1;
         if (injected) toolCallsAfterInject += 1;
+        if (markerAt) toolCallsAfterMarker += 1;
         log(`${at()} tool_call ${name} status=${status || "?"}`);
       }
       // 同一 tool_call 帧也可能直接带终态（部分 ACP 实现把结果并进调用帧）
@@ -211,15 +243,21 @@ async function runOnce(attempt) {
   function maybeInject() {
     injected = true;
     injectAt = Date.now();
+    assistantText = ""; // only model output produced after the injection counts
     log(`${at()} ★注入（主轮 session/prompt 在途）`);
     const p = rpc.request(
       "session/prompt",
-      { sessionId, prompt: [{ type: "text", text: injectedText }] },
+      {
+        sessionId,
+        prompt: [{ type: "text", text: injectedText }],
+        ...(metaPriority ? { _meta: { qoder: { priority: metaPriority } } } : {}),
+      },
       deadlineMs,
     );
     p.then((r) => {
       injectedDoneAt = Date.now();
       log(`${at()} 注入请求响应 stopReason=${r?.stopReason ?? "?"}`);
+      scheduleSettledFinish();
     }).catch((e) => {
       injectedDoneAt = Date.now();
       injectError = e instanceof Error ? e.message : String(e);
@@ -228,6 +266,13 @@ async function runOnce(attempt) {
   }
 
   // ---- finish control ----
+  /** Both requests settled without a marker: give a 2s tail-frame window, then stop
+   *  instead of idling until the deadline. */
+  function scheduleSettledFinish() {
+    if (!injected || !injectedDoneAt || !primaryDoneAt || sawMarker) return;
+    const t = setTimeout(() => finish("no-marker（两请求已收口但模型未按注入改行为）"), 2_000);
+    t.unref?.();
+  }
   let done = false;
   let settled;
   const finished = new Promise((r) => { settled = r; });
@@ -274,6 +319,7 @@ async function runOnce(attempt) {
       primaryStopReason = String(r?.stopReason ?? "");
       log(`${at()} 主轮响应 stopReason=${primaryStopReason}`);
       if (!injected) finish("no-gap（主轮收口前没有工具间隙）");
+      else scheduleSettledFinish();
     }).catch((e) => {
       primaryDoneAt = Date.now();
       primaryError = e instanceof Error ? e.message : String(e);
@@ -295,39 +341,53 @@ async function runOnce(attempt) {
 
   // ---- verdict ----
   const C1 = injected && primaryDoneAt > 0 && injectAt < primaryDoneAt;
-  const C2 = C1 && toolCallsAfterInject === 0 && sawMarker;
-  const sameTurn = C2 && primaryDoneAt > 0 && markerAt < primaryDoneAt;
+  const C2 = injectedDoneAt > 0 && !injectError; // concurrent prompt answered (no hang)
+  const C3 = sawMarker && markerAt > 0 && markerAt <= (primaryDoneAt || Infinity) + 500 && toolCallsAfterMarker === 0;
+  const sameTurn = sawMarker && primaryDoneAt > 0 && markerAt < primaryDoneAt;
   const interruptLike = primaryStopReason === "cancelled";
   const verdict = blockedReason ? "blocked"
-    : C2 && !interruptLike && promptQueueing ? "pass"
+    : C1 && C2 && C3 && !interruptLike && promptQueueing ? "pass"
       : "fail";
   const evidence = {
     driver: "acp",
+    /** Queue priority the CLI ends up using for the concurrent prompt (ACP has no priority
+     *  field, so toCommand defaults to next; --meta-priority is an experimental value). */
+    injectPriority: metaPriority || "next",
     promptQueueing,
     C0_prompt_queueing_advertised: promptQueueing,
     C1_injected_before_turn_end: C1,
-    C2_early_stop_with_marker: C2,
-    C2a_marker_before_primary_response: sameTurn,
+    C2_injected_request_answered: C2,
+    C3_early_stop_with_marker: C3,
+    C3a_marker_before_primary_response: sameTurn,
     interrupt_like: interruptLike,
     primaryStopReason: primaryStopReason || undefined,
     injectedResponseOk: injectedDoneAt > 0 && !injectError ? true : injectError ? false : undefined,
     injectError: injectError || undefined,
     toolCallsTotal,
     bashCalls,
-    toolCallsAfterInject,
+    /** Tool calls between the injection and the marker: under NEXT semantics the in-flight
+     *  tool completes, so 1 is normal latency. */
+    lagToolCallsAfterInject: toolCallsAfterInject,
+    /** Tool calls after the marker = the model did not act on the injection. */
+    toolCallsAfterMarker,
     sawInjectedOk: sawMarker,
     injectedAtMs: injectAt ? injectAt - t0 : 0,
     markerAtMs: markerAt ? markerAt - t0 : 0,
     primaryDoneAtMs: primaryDoneAt ? primaryDoneAt - t0 : 0,
     injectedDoneAtMs: injectedDoneAt ? injectedDoneAt - t0 : 0,
     cliVersion: cliVersion || undefined,
+    /** No marker: keep the tail as evidence (the model may have rejected the injection as a
+     *  prompt-injection attempt — a behavioural failure, not a transport one). */
+    ...(!sawMarker && assistantText.trim() ? { assistantTextTail: assistantText.trim().slice(-400) } : {}),
     ...(blockedReason ? { blockedReason } : {}),
   };
 
   log("");
   log(`C0  CLI 自报 promptQueueing : ${promptQueueing ? "✔" : "✘"}（initialize agentCapabilities._meta.qoder）`);
   log(`C1  注入早于主轮收口     : ${C1 ? "✔" : "✘"}（inject=${evidence.injectedAtMs}ms → 主轮 ${evidence.primaryDoneAtMs}ms）`);
-  log(`C2  早停 + INJECTED-OK   : ${C2 ? "✔" : "✘"}（注入后新 tool_call=${toolCallsAfterInject}，marker=${markerAt ? `✔ ${markerAt - t0}ms` : "✘"}）`);
+  log(`C2  注入请求有响应       : ${C2 ? "✔" : "✘"}（${injectedDoneAt ? `${evidence.injectedDoneAtMs}ms` : "无响应/挂死"}${injectError ? ` / ${injectError}` : ""}）`);
+  log(`C3  早停 + INJECTED-OK   : ${C3 ? "✔" : "✘"}（marker=${markerAt ? `✔ ${evidence.markerAtMs}ms` : "✘"}，marker 后新 tool_call=${toolCallsAfterMarker}）`);
+  log(`    NEXT 时延            : 注入后、marker 前 tool_call=${toolCallsAfterInject}（NEXT 语义下 1 个在途工具属正常）`);
   log(`    同轮 marker 证据      : ${sameTurn ? "✔" : "✘"}（marker ${evidence.markerAtMs}ms vs 主轮 ${evidence.primaryDoneAtMs}ms）`);
   log(`    主轮收口形态          : ${primaryStopReason || "?"}${interruptLike ? "（中断语义：注入把本轮抢停）" : ""}`);
   if (blockedReason) log(`blocked 原因: ${blockedReason}`);
