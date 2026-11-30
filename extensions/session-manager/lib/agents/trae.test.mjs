@@ -5,7 +5,7 @@
  */
 import assert from "node:assert/strict";
 import test from "node:test";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { DatabaseSync } from "node:sqlite";
@@ -15,19 +15,31 @@ const { createTraeAdapter, stripSystemReminder, stripToolWrapper, stripUserInput
 
 const ROOT = mkdtempSync(join(tmpdir(), "trae-adapter-test-"));
 
-/** 按实测 schema 造最小明文库（parse() 只读这些列）。 */
-function buildPlainDb(path) {
+/** Minimal plain-text db per the observed schema (parse() reads only these
+ * columns). withParent=false builds a legacy db without parent_session_id
+ * (degradation path); the fork fixture inserts a forked session row. */
+function buildPlainDb(path, { withParent = true } = {}) {
   const db = new DatabaseSync(path);
   db.exec(`
     CREATE TABLE chat_session (session_id text primary key, session_title text, project_id text,
-      created_at integer, updated_at integer, deleted_at integer default 0);
+      created_at integer, updated_at integer, deleted_at integer default 0${withParent ? ", parent_session_id text" : ""});
     CREATE TABLE project (project_id text primary key, absolute_path text);
     CREATE TABLE history_v2 (id integer primary key, session_id text not null,
       messages text, created_at integer, deleted_at integer default 0);
   `);
   db.prepare("INSERT INTO project VALUES (?,?)").run("p1", "/home/pi/proj");
-  db.prepare("INSERT INTO chat_session VALUES (?,?,?,?,?,?)").run(
-    "sess_a1", "Greeting", "p1", 1788660000, 1788660500, 0);
+  if (withParent) {
+    db.prepare("INSERT INTO chat_session (session_id, session_title, project_id, created_at, updated_at, deleted_at) VALUES (?,?,?,?,?,?)").run(
+      "sess_a1", "Greeting", "p1", 1788660000, 1788660500, 0);
+    // fork chain: child.parent_session_id → parent (Trae UI/CLI fork lineage)
+    db.prepare("INSERT INTO chat_session (session_id, session_title, project_id, created_at, updated_at, deleted_at, parent_session_id) VALUES (?,?,?,?,?,?,?)").run(
+      "sess_a2", "Greeting (fork)", "p1", 1788661000, 1788661500, 0, "sess_a1");
+    db.prepare("INSERT INTO history_v2 (session_id, messages, created_at, deleted_at) VALUES (?,?,?,0)").run(
+      "sess_a2", JSON.stringify({ raw_messages: [{ role: "user", content: [{ type: "text", text: "forked turn" }] }] }), 1788661010);
+  } else {
+    db.prepare("INSERT INTO chat_session VALUES (?,?,?,?,?,?)").run(
+      "sess_a1", "Greeting", "p1", 1788660000, 1788660500, 0);
+  }
   // turns: user(wrapper) → assistant(+tool_calls) → tool(wrapper) → pure-reminder user turn
   const turns = [
     {
@@ -73,12 +85,45 @@ test("parse() reads decrypted plain db: user unwrapped, reminder-only turns drop
   assert.equal(p.meta.name, "Greeting");
   assert.equal(p.meta.cwd, "/home/pi/proj");
   assert.equal(p.meta.firstMessage, "hi");
+  assert.equal(p.meta.parentSid, undefined, "non-forked session carries no parentSid");
   const roles = p.messages.map((m) => m.role);
   assert.deepEqual(roles, ["user", "assistant", "toolResult"], "pure-reminder turn must be dropped");
   assert.equal(p.messages[1].text, "Hi there! 👋\n🛠 RunCommand {\"command\":\"pwd\"}");
   assert.equal(p.messages[2].text, "/home/pi/proj");
   // parse with unknown sid → null（不抛）
   assert.equal(await adapter.parse({ sid: "nope", path: `${dbPath}#session:nope` }), null);
+});
+
+test("parse() exposes fork chain: parent_session_id → meta.parentSid", async () => {
+  const dbPath = join(ROOT, "trae-fork-plain.sqlite");
+  buildPlainDb(dbPath);
+  const adapter = createTraeAdapter("trae-cn", "Trae CN");
+  const p = await adapter.parse({ sid: "sess_a2", path: `${dbPath}#session:sess_a2` });
+  assert.ok(p, "forked session should parse");
+  assert.equal(p.meta.name, "Greeting (fork)");
+  assert.equal(p.meta.parentSid, "sess_a1", "fork child must point at its parent session");
+});
+
+test("parse() degrades on legacy db without parent_session_id column", async () => {
+  const dbPath = join(ROOT, "trae-legacy-plain.sqlite");
+  buildPlainDb(dbPath, { withParent: false });
+  const adapter = createTraeAdapter();
+  const p = await adapter.parse({ sid: "sess_a1", path: `${dbPath}#session:sess_a1` });
+  assert.ok(p, "legacy db (pre-fork-era) must still parse");
+  assert.equal(p.meta.name, "Greeting");
+  assert.equal(p.meta.parentSid, undefined);
+});
+
+test("parameterized adapter: id/label propagate; injected dbs drive roots()", () => {
+  const home = join(ROOT, "Trae CN", "ModularData", "ai-agent");
+  mkdirSync(home, { recursive: true });
+  writeFileSync(join(home, "database.db"), "x");
+  const dbs = [join(home, "database.db")];
+  const a = createTraeAdapter("trae-cn", "Trae CN", dbs);
+  assert.equal(a.id, "trae-cn");
+  assert.equal(a.label, "Trae CN");
+  assert.deepEqual(a.roots(), [join(ROOT, "Trae CN")]);
+  assert.deepEqual(createTraeAdapter("trae-cn", "Trae CN", [join(ROOT, "absent.db")]).roots(), []);
 });
 
 test("parse() returns null for non-session marker", async () => {
