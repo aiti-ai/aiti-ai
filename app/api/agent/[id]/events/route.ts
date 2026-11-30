@@ -4,7 +4,7 @@ import { getRpcSession, startRpcSession } from "@/lib/rpc-manager";
 import { waitForLiveSessionById } from "@/lib/session/live-wait";
 import { isValidLivenessHolder } from "@/lib/session-liveness";
 import { describeStreamClient } from "@/lib/stream-client";
-import { resolveAnySession, resolveAttachBySessionId, attachIfBridged, resolvePlaceholderSession, resolveExternalCompositeSession } from "@/lib/session";
+import { resolveAnySession, resolveAttachBySessionId, attachIfBridged } from "@/lib/session";
 
 export const dynamic = "force-dynamic";
 
@@ -62,35 +62,20 @@ export async function GET(
   if (live?.isAlive()) {
     sessionPromise = Promise.resolve(live);
   } else if (filePath) {
-    // Placeholder uuid (the pi persistence anchor for external agent sessions): route to the real backend; never
-    // start a local runtime for the placeholder file (that would run it as an empty-shell pi session).
-    const ph = await resolvePlaceholderSession(id).catch(() => undefined);
-    if (ph?.isAlive()) {
-      sessionPromise = Promise.resolve(ph);
-    } else {
-      // Lazy runtime creation (2026-09-15): opening a session page no longer cold-starts a full agent —
-      // read-only browsing/stats panels (get_session_stats can already answer offline) need no runtime;
-      // real interaction (send/steer etc.) triggers startRpcSession, and the running broadcast wakes this
-      // stream to attach automatically. Ready as "idle" and send connected first, so the client's 60s
-      // readiness timeout does not misfire.
-      // Provider-owned sessions: the backend handle (putHandle) is the wake signal —
-      // waitForLiveSessionById covers both the local running set and the handle store.
-      sessionPromise = Promise.resolve(createPendingAgentSessionHandle(
-        (onReady) => waitForLiveSessionById(id, onReady),
-      ));
-    }
+    // E3: a placeholder uuid is an external anchor, never a local pi session.
+    // Opening the page (SSE included) must not resume the backend: stay pending
+    // until an explicit start/send registers a handle (waitForLiveSessionById).
+    sessionPromise = Promise.resolve(createPendingAgentSessionHandle(
+      (onReady) => waitForLiveSessionById(id, onReady),
+    ));
   } else if (/^[a-z][\w-]*:/.test(id) && !id.startsWith("pi:")) {
-    // Composite external ids (zcode:sess_x etc.) have no placeholder file to look up: in the window after a
-    // process restart / extension reload where the handle registry is empty, don't 404 — cold-recover the
-    // backend directly. The SSE opens immediately; on failure the real reason reaches the frontend via
-    // startup_error (the 60s readiness timeout is enough to cover the app-server spin-up).
+    // Composite external ids (zcode:sess_x etc.) follow the same rule: SSE opens
+    // immediately and attaches when the user starts the session. No backend spawn
+    // on open (plan E3/E8).
     if (req.signal.aborted) return new Response(null, { status: 204 });
-    sessionPromise = resolveExternalCompositeSession(id).then((s) => {
-      if (!s?.isAlive()) {
-        throw new Error(`Session backend unavailable: ${id} (the service may have just restarted, the agent provider is not ready, or the session can no longer be resumed)`);
-      }
-      return s;
-    });
+    sessionPromise = Promise.resolve(createPendingAgentSessionHandle(
+      (onReady) => waitForLiveSessionById(id, onReady),
+    ));
   } else {
     return new Response("Session not found", { status: 404 });
   }

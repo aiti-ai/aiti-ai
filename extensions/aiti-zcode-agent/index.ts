@@ -2111,6 +2111,8 @@ export default {
           // (fail-soft — a runtime/credential resolution failure must not block opening;
           // the next prompt's ensureAppServer/ensureReady retries).
           if (options.attached) {
+            // E13: a desktop app-server the user started is not ours to reap.
+            (handle as { reapable?: boolean }).reapable = false;
             void handle.reattachNow().catch((e) =>
               console.warn("[aiti-zcode-agent] adopt warm-up failed (retried on prompt):", e instanceof Error ? e.message : String(e)));
           }
@@ -2120,6 +2122,7 @@ export default {
         type: "zcode",
         label: "ZCode CLI (智谱)",
         agentKey: "zcode",
+        reapable: true, // CLI/app-server spawned by pi-web (idle reap, E6)
         maxCapabilities: zcodeCapabilities(),
         // Detachable-hosting opt-in (getter: follows the transport — only the long-lived
         // app-server channel can cross restarts; oneshot spawns a fresh process per turn so

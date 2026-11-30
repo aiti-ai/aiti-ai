@@ -1978,6 +1978,7 @@ function scanAcpBackends(
       type: agent.name,
       label: `ACP: ${agent.name}`,
       agentKey: agent.agentKey,
+      reapable: true, // ACP CLI spawned by pi-web (idle reap, E6)
       // claude-code 保持 Backend 下拉第一位（方案 aiti-pi-family-multi-fork-rpc-plan §3.2）
       ...(agent.name === "claude-code" ? { order: 10 } : {}),
       // Same-agent precedence (cursor: ACP beats the legacy print backend) + picker position.
@@ -3113,6 +3114,7 @@ export default {
               type: body.name,
               label: `ACP: ${body.name}`,
               agentKey: body.agentKey,
+              reapable: true, // ACP CLI spawned by pi-web (idle reap, E6)
               maxCapabilities: { ...ACP_CAPABILITIES, gateway: gatewayPostureFor(agent.name) },
               listModels: () => catalogListModels(body.name, body.agentKey ?? body.name),
               refreshModels: () => catalogRefreshModels(body.name, body.agentKey ?? body.name),

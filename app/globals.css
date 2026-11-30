@@ -1088,6 +1088,13 @@ html[data-keyboard-open] .terminal-extra-keys {
   to { opacity: 0.06; }
 }
 
+/* Cold-session wake indicator: a dim dot beside the composer's own placeholder.
+   The transparent veil itself paints nothing (see ChatWindow cold veil). */
+@keyframes pi-cold-pulse {
+  0%, 100% { opacity: 0.25; }
+  50% { opacity: 1; }
+}
+
 button.extension-widget-trigger {
   cursor: pointer;
   transition: background 0.12s, color 0.12s;

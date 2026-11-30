@@ -14,6 +14,7 @@ import type { SessionHandle } from "./types.ts";
 import { hasPlaceholder } from "./placeholder.ts";
 import { getWrapperStarter } from "../agent-starter/index.ts";
 import { canonicalCompositeId } from "./hosting-core.ts";
+import { listProviders } from "./providers.ts";
 
 // ============================================================================
 // firstMessage lazy cache (2026-09-14)
@@ -459,15 +460,26 @@ export function resolveHandleIdleTimeoutMs(rawValue: string | undefined = proces
   return 10 * 60 * 1000;
 }
 
+/**
+ * E6/E13: only processes pi-web itself spawned may be reaped. Provider-level
+ * `reapable` is authoritative; desktop / socket attachments stay untouched.
+ */
+function isReapableHandle(handle: SessionHandle): boolean {
+  if (handle.reapable === false) return false;
+  if (handle.reapable === true) return true;
+  return listProviders().some((p) => p.type === handle.source && p.reapable === true);
+}
+
 /** Start/re-start the idle clock for one handle (putHandle and every activity). */
 function armHandleIdle(handle: SessionHandle): void {
   const timeoutMs = resolveHandleIdleTimeoutMs();
   if (!(timeoutMs > 0)) return;
-  // Wrapper-hosted only (see the section comment for the scope rationale).
+  // Wrapper-hosted OR explicitly reapable (a process we spawned ourselves).
   void getWrapperStarter()
     .catch(() => undefined)
     .then((wrapper) => {
-      if (!wrapper?.describe(handle.id)) return;
+      const wrapped = Boolean(wrapper?.describe(handle.id));
+      if (!wrapped && !isReapableHandle(handle)) return;
       const prev = idleMap().get(handle.id);
       if (prev?.timer) clearTimeout(prev.timer);
       const timer = setTimeout(() => {
@@ -490,6 +502,17 @@ function noteHandleActivity(id: string): void {
   if (entry) armHandleIdle(entry.handle);
 }
 
+/**
+ * Page lease renewal for provider handles (E19): an open page keeps its backend
+ * alive exactly as it keeps a local rpc wrapper alive — no implicit spawn.
+ */
+export function renewHandleIdle(id: string): boolean {
+  const handle = getHandle(id) ?? [...store().values()].find((h) => h.id === id && h.alive());
+  if (!handle?.alive()) return false;
+  armHandleIdle(handle);
+  return true;
+}
+
 /** Fire while idle: really stop the hosted process and drop the handle. */
 async function reapIdleHandle(handle: SessionHandle): Promise<void> {
   idleMap().delete(handle.id);
@@ -506,7 +529,12 @@ async function reapIdleHandle(handle: SessionHandle): Promise<void> {
   }
   try {
     const wrapper = await getWrapperStarter().catch(() => undefined);
-    if (wrapper?.describe(handle.id)) await wrapper.kill(handle.id).catch(() => false);
+    if (wrapper?.describe(handle.id)) {
+      await wrapper.kill(handle.id).catch(() => false);
+    }
+    // A reapable direct child needs no extra call here: removeHandleEverywhere()
+    // below disposes it (our own process — E6/E13), and doing both would run
+    // dispose twice (harmless for real handles, but a misleading contract).
   } catch { /* best effort — the removal below still runs */ }
   removeHandleEverywhere(handle);
 }

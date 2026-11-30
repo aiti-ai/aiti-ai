@@ -34,6 +34,7 @@ import { waitForHostingSwitch } from "@/lib/session/hosting-lock";
 import { waitSessionReady } from "@/lib/session/ready";
 import { cachedSessionHistory } from "@/lib/session/history-cache";
 import { attachTranscriptNotices, readSessionTranscriptNotices } from "@/lib/transcript-notices-server";
+import { externalColdReadEnabled, hasExternalHistoryService, isExternalCompositeId, readExternalColdHistory, type ExternalColdResult } from "@/lib/external-cold-read";
 
 /**
  * External composite id → canonical id: the real composite id resolved from a lazy-init
@@ -94,6 +95,50 @@ function handleAgentLabel(source: string | undefined): string {
  */
 function bridgedFirstMessageFor(agent: string): string {
   return agent === "tui-bridge" ? "(bridged session)" : "(backend session)";
+}
+
+/** SessionData for a cold external read (E3): no process, no writes, same paged wire shape. */
+function coldExternalDetail(opts: {
+  cid: string;
+  agent: string;
+  cold: ExternalColdResult | null;
+  cwd?: string;
+  name?: string;
+  created?: string;
+  tail: number;
+  before: string | null;
+}): NextResponse {
+  const paged = buildExternalPagedContext(opts.cold?.messages ?? [], { tail: opts.tail, before: opts.before });
+  const firstText = extractFirstUserText(paged.messages);
+  return NextResponse.json({
+    sessionId: opts.cid,
+    filePath: "",
+    info: {
+      path: "",
+      id: opts.cid,
+      cwd: opts.cwd || "",
+      name: opts.name,
+      created: opts.created || new Date().toISOString(),
+      modified: new Date().toISOString(),
+      messageCount: paged.totalCount,
+      firstMessage: firstText.slice(0, 80) || "(backend session)",
+      transient: true,
+      agent: opts.agent,
+    },
+    leafId: null,
+    tree: [],
+    context: {
+      messages: paged.messages,
+      entryIds: paged.entryIds,
+      oldestEntryId: paged.oldestEntryId,
+      hasMore: paged.hasMore,
+      thinkingLevel: "off",
+      model: opts.cold?.model ? handleModelToClient(opts.cold.model) : null,
+    },
+    ...(opts.cold?.sourceEntryIds ? { sourceEntryIds: opts.cold.sourceEntryIds } : {}),
+    ...(opts.cold ? {} : { historyUnavailable: true }),
+    totalActiveMs: 0,
+  });
 }
 
 /** Fixed response for bridged sessions (attach detection goes by socket/registry; the file is only for history replay). */
@@ -196,7 +241,32 @@ export async function GET(
     // Only on failure (backend extension absent / external source unavailable) fall back to the
     // local path so at least the placeholder metadata is visible.
     if (fpEarly) {
-      const ph = await resolvePlaceholderSession(id).catch(() => undefined);
+      const phHeader = readSessionHeader(fpEarly) as unknown as { agent?: string; extId?: string } | null;
+      const extId = phHeader?.extId;
+      const extAgent = phHeader?.agent || (extId ? extId.slice(0, extId.indexOf(":")) : "");
+      // E3: an external placeholder with no LIVE handle is served cold — from the
+      // session-manager adapter index, never by opening the backend (6–9 s + 300 MB).
+      // Live handles (in-process / wrapper / bridge) keep the existing live path.
+      const livePh = resolveAnySession(id) ?? (extId ? resolveAnySession(extId) : undefined);
+      if (extId && !livePh?.isAlive() && extAgent !== "pi" && externalColdReadEnabled(extAgent) && hasExternalHistoryService()) {
+        const nativeSid = extId.slice(extId.indexOf(":") + 1);
+        const cold = await readExternalColdHistory([extId, id, nativeSid], {
+          deferMedia: extParams.has("deferMedia"),
+          force: fresh,
+        });
+        const meta = getPlaceholder(extId);
+        return coldExternalDetail({
+          cid: extId.includes(":") ? extId : id,
+          agent: extAgent,
+          cold,
+          cwd: meta?.cwd,
+          name: cold?.name || meta?.name,
+          created: meta?.created,
+          tail: extTail,
+          before: extBefore,
+        });
+      }
+      const ph = livePh ?? await resolvePlaceholderSession(id).catch(() => undefined);
       if (ph?.isAlive()) {
         await waitSessionReady(ph);
         let paged: ReturnType<typeof buildExternalPagedContext> = { messages: [], entryIds: [], oldestEntryId: null, hasMore: false, totalCount: 0 };
@@ -360,6 +430,29 @@ export async function GET(
       // (e.g. after a service restart) recover via openExternalSession by id (provider --resume),
       // then return through the wrapped branch; only a failed recovery 404s. Local pi session ids
       // have no ":", so this is skipped at zero cost.
+      // Cold composite ids (agent:sid without a placeholder row): serve from the index
+      // instead of resuming the backend just to render history (plan E3).
+      if (isExternalCompositeId(id) && !resolveAnySession(id)?.isAlive()) {
+        const agent = id.slice(0, id.indexOf(":"));
+        if (externalColdReadEnabled(agent) && hasExternalHistoryService()) {
+          const sid = id.slice(id.indexOf(":") + 1);
+          const cold = await readExternalColdHistory([id, sid], {
+            deferMedia: extParams.has("deferMedia"),
+            force: fresh,
+          });
+          const meta = getPlaceholder(id);
+          return coldExternalDetail({
+            cid: id,
+            agent,
+            cold,
+            cwd: meta?.cwd,
+            name: cold?.name || meta?.name,
+            created: meta?.created,
+            tail: extTail,
+            before: extBefore,
+          });
+        }
+      }
       let externalOpenError = "";
       if (id.includes(":")) {
         try {
