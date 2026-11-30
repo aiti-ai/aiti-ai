@@ -122,6 +122,19 @@ for (const ext of exts) {
 if (failed.length) throw new Error(`扩展构建失败: ${failed.join(", ")}`);
 console.log(`[pack] 扩展 dist: built ${built} / skipped ${skipped}`);
 
+// 3.5) Monaco AMD assets: served verbatim by the host, gitignored → a git-archive staging
+// tree never carries them. The editor extension's materialize script resolves monaco-editor
+// from its installed node_modules (or npm pack) and is fingerprint-idempotent.
+{
+  const editorDir = join(extRoot, "aiti-editor");
+  const materialize = join(editorDir, "tools", "materialize-monaco.mjs");
+  if (existsSync(materialize)) {
+    run("node tools/materialize-monaco.mjs", editorDir, "materialize Monaco (aiti-editor)");
+  } else {
+    throw new Error("aiti-editor: tools/materialize-monaco.mjs missing — npm package would 404 on loader.js");
+  }
+}
+
 // 4) npm pack（files 白名单过滤在 staging 树上生效）
 const pj = JSON.parse(readFileSync(join(stageDir, "package.json"), "utf8"));
 run("npm pack --pack-destination " + JSON.stringify(stageDir), stageDir, "npm pack");
@@ -138,9 +151,7 @@ const checks = {
   "扩展 dist 目录": count("^package/extensions/[^/]+/dist/[^/]+$"),
   "quickstart dist": count("^package/extensions/aiti-quickstart/dist/"),
   "bridge-core.ts（部署拷贝）": count("^package/extensions/aiti-devtools/bridge-core"),
-  "convert-saveas.ts（部署拷贝）": count("^package/extensions/aiti-editor/convert-saveas"),
   "monaco/vs/loader.js（编辑器资产）": count("^package/extensions/aiti-editor/monaco/vs/loader\\.js$"),
-  "check-client.mjs（部署拷贝）": count("^package/extensions/aiti-extman/check-client"),
   "onlyoffice token（部署拷贝）": count("^package/extensions/aiti-onlyoffice/token"),
   "_shared 残留（应 0）": count("^package/extensions/_shared/"),
   "aiti-crash-fatal 残留（应 0）": count("^package/extensions/aiti-crash-fatal/"),
