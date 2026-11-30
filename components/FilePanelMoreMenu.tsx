@@ -169,20 +169,26 @@ export function FilePanelMoreMenu(props: FilePanelMoreMenuProps) {
   }, [onClose]);
 
   const divider = <div role="separator" style={{ height: 1, background: "var(--border, #eee)", margin: "4px 6px" }} />;
-  const section = (kind: RecentKind, title: string, onOpen: (path: string) => void) => (
-    <>
-      <div style={{ display: "flex", alignItems: "center", padding: "3px 10px 2px", color: "var(--text-dim, #888)", fontSize: 11 }}>
-        <Icon name={kind === "file" ? "file" : "folder"} size={12} />
-        <span style={{ marginLeft: 6, flex: 1, fontWeight: 600 }}>{title}</span>
-        <MenuButton compact style={{ ...muted, padding: "2px 4px" }}
-          onClick={() => setExpanded((current) => current === kind ? null : kind)}>
-          {expanded === kind ? t("files.showLess") : t("files.viewAll")}
-        </MenuButton>
-      </div>
-      <RecentList entries={entries} kind={kind} t={t} onOpen={onOpen} onForget={onForget}
-        limit={expanded === kind ? FULL_LIMIT : MENU_SECTION_LIMIT} />
-    </>
-  );
+  const section = (kind: RecentKind, title: string, onOpen: (path: string) => void) => {
+    // "View all" only means something when the section is actually truncated.
+    const count = entries.filter((entry) => entry.kind === kind).length;
+    return (
+      <>
+        <div style={{ display: "flex", alignItems: "center", padding: "3px 10px 2px", color: "var(--text-dim, #888)", fontSize: 11 }}>
+          <Icon name={kind === "file" ? "file" : "folder"} size={12} />
+          <span style={{ marginLeft: 6, flex: 1, fontWeight: 600 }}>{title}</span>
+          {count > MENU_SECTION_LIMIT ? (
+            <MenuButton compact style={{ ...muted, padding: "2px 4px" }}
+              onClick={() => setExpanded((current) => current === kind ? null : kind)}>
+              {expanded === kind ? t("files.showLess") : t("files.viewAll")}
+            </MenuButton>
+          ) : null}
+        </div>
+        <RecentList entries={entries} kind={kind} t={t} onOpen={onOpen} onForget={onForget}
+          limit={expanded === kind ? FULL_LIMIT : MENU_SECTION_LIMIT} />
+      </>
+    );
+  };
 
   return (
     <div ref={ref} role="menu" aria-label={t("files.panelMore")} style={{
