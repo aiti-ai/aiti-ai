@@ -2195,7 +2195,6 @@ export const enLocale: LocalePlugin = {
     "session.cwdMissing": "Directory does not exist: {path} — it may have been moved or deleted; switch to a valid directory in the sidebar and retry",
     "session.toolAuth": "Tool requires authorization: {tool}",
     "session.relayUsage": "Usage: /relay <session-id> <message> (target must be a live backend session)",
-    "session.forkNoHistory": "Cannot fork: the current session has no full conversation to copy yet",
     "session.forkFailed": "Fork failed: {error}",
     "session.editHereFailed": "Edit-from-here failed: {error}",
     "session.editHereRollbackFailed": "Edit-from-here: session rollback failed, please retry",
