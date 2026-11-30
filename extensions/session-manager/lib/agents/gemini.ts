@@ -22,6 +22,8 @@ interface GeminiMessage {
   content?: unknown;
   timestamp?: string;
   chunks?: Array<{ content?: unknown }>;
+  /** Reasoning text a newer CLI build keeps beside the message. */
+  thoughts?: unknown;
 }
 
 interface GeminiDoc {
@@ -94,15 +96,32 @@ export function createGeminiAdapter(dirName = ".gemini", id = "gemini", label = 
       const modified = doc.lastUpdated ?? created;
       const messages: IndexedMessage[] = [];
       let messageCount = 0;
+      let pendingThinking = "";
 
       for (const m of msgs) {
+        const type = String(m.type ?? "").toLowerCase();
+        // Reasoning rows must not fall into the assistant lane as body text.
+        if (type === "reasoning" || type === "thinking" || type === "thought") {
+          const thought = msgText({ content: m.content }).trim();
+          if (thought) pendingThinking += (pendingThinking ? "\n\n" : "") + thought;
+          continue;
+        }
         const role = m.type === "user" ? "user" : "assistant";
         const text = msgText(m);
         if (!text.trim()) continue;
         messageCount++;
         if (!firstMessage && role === "user") firstMessage = text.slice(0, 500);
         lastMessage = text;
-        messages.push({ entryId: `${messageCount}`, role, ts: m.timestamp ?? null, text });
+        const inline = role === "assistant" ? msgText({ content: m.thoughts }).trim() : "";
+        const thinking = role === "assistant" ? (pendingThinking || inline) : "";
+        if (role === "assistant") pendingThinking = "";
+        messages.push({
+          entryId: `${messageCount}`,
+          role,
+          ts: m.timestamp ?? null,
+          ...(thinking ? { thinking } : {}),
+          text,
+        });
       }
 
       if (!messages.length) return null;

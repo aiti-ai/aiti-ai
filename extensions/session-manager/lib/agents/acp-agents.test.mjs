@@ -143,6 +143,7 @@ test("qwen: ~/.qwen/tmp/<hash>/chats/session-*.json（gemini 形状复用）", (
 		lastUpdated: "2026-11-08T07:01:00Z",
 		messages: [
 			{ type: "user", content: "explain qwen store" },
+			{ type: "reasoning", content: "先看目录布局" },
 			{ type: "gemini", content: "Same as gemini tmp layout" },
 		],
 	}));
@@ -154,6 +155,8 @@ test("qwen: ~/.qwen/tmp/<hash>/chats/session-*.json（gemini 形状复用）", (
 	assert.ok(p);
 	assert.equal(p.meta.messageCount, 2);
 	assert.equal(p.messages[1].role, "assistant");
+	assert.equal(p.messages[1].thinking, "先看目录布局", "reasoning 行挂到其后 assistant，不进正文");
+	assert.ok(!p.messages[1].text.includes("先看目录布局"), "reasoning 不混入正文");
 });
 
 /* ── grok（真机 2026-11-09 登录会话形状）── */
