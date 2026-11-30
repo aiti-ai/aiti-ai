@@ -13,7 +13,8 @@ test("offers compact quoting controls and sends branch questions through the mai
   assert.match(shellSource, /type: "fork_branch"/);
   assert.match(shellSource, /initialPrompt=\{pendingQuotePrompt\?\.sessionId === selectedSession\?\.id/);
   assert.equal((shellSource.match(/<ChatWindow\b/g) ?? []).length, 1);
-  assert.match(chatSource, /onInitialPromptConsumed\?\.\(\);\s*void handleSend\(initialPrompt, initialPromptImages\)/);
+  // The fork/image-only handoff passes an explicit fallback so `handleSend` receives a string.
+  assert.match(chatSource, /onInitialPromptConsumed\?\.\(\);\s*void handleSend\(initialPrompt(?:\s*\?\?\s*"")?, initialPromptImages\)/);
   assert.match(chatSource, /role=\{quoteInputOpen \? "dialog" : "toolbar"\}/);
 });
 
