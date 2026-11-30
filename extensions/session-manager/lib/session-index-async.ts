@@ -214,6 +214,11 @@ export function createIndexFacade(dbPath: string, opts: { workerPath?: string; r
     removeSession: (id) => local().removeSession(id),
     removeAgentRows: (agent) => local().removeAgentRows(agent),
 
+    // One-time FTS migrations belong to the worker's startup chain (minutes of FTS5
+    // writes; the host event loop must never run them). The facade is not the place.
+    async migrateFtsRowids() { return { done: false, moved: 0 }; },
+    async backfillFtsThinking() { return { done: false, moved: 0 }; },
+
     close() {
       try { void worker?.terminate(); } catch { /* already gone */ }
       worker = null;
