@@ -13,9 +13,11 @@ import {
   parseImages,
   parseLabels,
   parseNetworks,
+  parseSystemDfVerbose,
   parseSystemUsage,
   parseVolumes,
   parseJsonLines,
+  sizeBytes,
 } from "./runtime.ts";
 import { MAX_TAIL, deriveComposeProjects, isKnownAction, needsConfirm } from "./ops.ts";
 
@@ -128,6 +130,7 @@ test("action whitelist and danger policy", () => {
   assert.equal(isKnownAction("containers", "nuke"), false);
   assert.equal(isKnownAction("compose", "up"), true);
   assert.equal(isKnownAction("system", "prune"), true);
+  assert.equal(isKnownAction("system", "pruneCache"), true);
   assert.equal(isKnownAction("system", "rm"), false);
 
   assert.equal(needsConfirm("containers", "remove"), true);
@@ -135,6 +138,70 @@ test("action whitelist and danger policy", () => {
   assert.equal(needsConfirm("compose", "down"), true);
   assert.equal(needsConfirm("compose", "up"), false);
   assert.equal(needsConfirm("system", "prune"), true);
+  assert.equal(needsConfirm("system", "pruneCache"), true);
+});
+
+test("sizeBytes parses docker human sizes", () => {
+  assert.equal(sizeBytes("0B"), 0);
+  assert.equal(sizeBytes("964kB"), 964000);
+  assert.equal(sizeBytes("10.1kB"), 10100);
+  assert.equal(sizeBytes("1.14GB"), 1140000000);
+  assert.equal(sizeBytes("330.3GB"), 330300000000);
+  assert.equal(sizeBytes(""), null);
+  assert.equal(sizeBytes("2 units"), null);
+});
+
+test("parseSystemDfVerbose maps the four df -v tables", () => {
+  const fixture = [
+    "Images space usage:",
+    "",
+    "REPOSITORY                    TAG            IMAGE ID       CREATED        SIZE      SHARED SIZE   UNIQUE SIZE   CONTAINERS",
+    "mysql                         8              9cffaceb9b62   4 months ago   813MB     0B            813MB         2",
+    "<none>                        <none>         abc123def456   3 weeks ago    1.2GB     0B            1.2GB         0",
+    "hello-world                   latest         e2ac70e7319a   8 months ago   10.1kB    0B            10.07kB       0",
+    "",
+    "Containers space usage:",
+    "",
+    "CONTAINER ID   IMAGE          COMMAND                  LOCAL VOLUMES   SIZE      CREATED        STATUS                    NAMES",
+    "4cdabe8c63de   mysql:8        \"/entrypoint mysqld…\"   0               964kB     10 days ago    Up 45 hours (healthy)     web",
+    "ba7add880728   mysql:8        \"/entrypoint mysqld…\"   1               0B        3 weeks ago    Exited (0) 13 days ago    old-db",
+    "",
+    "Local Volumes space usage:",
+    "",
+    "VOLUME NAME                                                        LINKS     SIZE",
+    "new-api-data                                                       1         269.1MB",
+    "ef41a20c6ecb                                                      0         41.59kB",
+    "",
+    "Build cache usage: 330.3GB",
+    "",
+    "CACHE ID       CACHE TYPE     SIZE      CREATED         LAST USED       USAGE     SHARED",
+    "kalp4m1z6als   regular        0B        3 years ago     3 years ago     1         true",
+    "",
+  ].join("\n");
+  const df = parseSystemDfVerbose(fixture);
+  assert.equal(df.images.length, 3);
+  assert.deepEqual(df.images.map((x) => x.inUse), [true, false, false]);
+  assert.deepEqual(df.images.map((x) => x.dangling), [false, true, false]);
+  assert.equal(df.images[0].ref, "mysql:8");
+  assert.equal(df.images[0].uniqueSizeBytes, 813000000);
+  assert.equal(df.images[1].ref, "abc123def456");
+  assert.equal(df.images[2].sizeBytes, 10100);
+  assert.equal(df.containers.length, 2);
+  assert.deepEqual(df.containers.map((x) => x.running), [true, false]);
+  assert.equal(df.containers[1].name, "old-db");
+  assert.equal(df.containers[1].sizeBytes, 0);
+  assert.equal(df.volumes.length, 2);
+  assert.deepEqual(df.volumes.map((x) => x.links), [1, 0]);
+  assert.equal(df.volumes[1].sizeBytes, 41590);
+  assert.equal(df.cacheSizeBytes, 330300000000);
+});
+
+test("parseSystemDfVerbose tolerates unknown sections and skewed rows", () => {
+  const df = parseSystemDfVerbose(["Something else usage:", "A   B", "x   y", "Containers space usage:", "", "CONTAINER ID   NAMES", "nothexid   ", "abcd1234ef90   fine"].join("\n"));
+  // the skewed row is dropped (id must look sane), the valid one is kept
+  assert.equal(df.containers.length, 1);
+  assert.equal(df.containers[0].name, "fine");
+  assert.equal(df.containers[0].id, "abcd1234ef90");
 });
 
 test("MAX_TAIL caps at 2000", () => {

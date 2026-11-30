@@ -66,7 +66,7 @@ aiti_containers_exec { "id": "<id>", "command": "ps aux; cat /etc/hosts", "confi
 | 临时停服 | `containers.stop` | 否 |
 | 重建容器 | `containers.remove` + 用户自行 run/compose up | **是** |
 | 拉新镜像 | `images.pull { reference }` | 否 |
-| 磁盘不足 | `images.prune` / `volumes.prune` / `system.prune` | **是** |
+| 磁盘不足 | `images.prune` / `volumes.prune` / `system.pruneCache`（仅构建缓存）/ `system.prune` | **是** |
 | compose 变更 | `compose.up { project, dir }` | 否 |
 | compose 整体停掉 | `compose.down { project, dir }` | **是** |
 
@@ -80,7 +80,7 @@ aiti_containers_exec { "id": "<id>", "command": "ps aux; cat /etc/hosts", "confi
 | 容器反复重启 | `state` 的 `status` + `logs` | 启动命令错误 / 依赖服务未就绪 / 端口占用 |
 | 端口冲突 | `state` 的 `ports`（多个容器映射同一端口） | 停掉旧容器或改映射 |
 | 镜像拉取失败 | `images.pull` 的 stderr | 认证 / 网络 / tag 不存在 |
-| 磁盘满 | `state` 的 `usage`（reclaimable） | `system.prune`（需确认） |
+| 磁盘满 | `state` 的 `usage`（reclaimable） | 建议用户打开面板「系统清理」逐类勾选；仅构建缓存可 `system.pruneCache`（需确认） |
 | compose 找不到项目 | `composeProjects` 为空 | 容器不是本机 compose 起的；直接用容器级操作 |
 | 权限错误 | `runtime.error` | 用户不在 docker 组 / socket 不可达 |
 

@@ -11,10 +11,13 @@ import {
   mergedOutput,
   parseContainers,
   parseImages,
+  parseJsonLines,
   parseNetworks,
+  parseSystemDfVerbose,
   parseSystemUsage,
   parseVolumes,
   runCli,
+  sizeBytes,
   type RuntimeInfo,
 } from "./runtime.ts";
 
@@ -59,7 +62,7 @@ export const DANGER: Record<string, string[]> = {
   volumes: ["remove", "prune"],
   networks: ["remove", "prune"],
   compose: ["down"],
-  system: ["prune"],
+  system: ["prune", "pruneCache"],
 };
 
 function tailOf(v: unknown): number {
@@ -127,6 +130,9 @@ const BUILDERS: Record<string, Record<string, Builder>> = {
   },
   system: {
     prune: () => ["system", "prune", "-f"],
+    // Build cache only (`docker builder prune`): the granular counterpart of the
+    // selection dialog — everything else is removed per-object, cache is all-or-nothing.
+    pruneCache: () => ["builder", "prune", "-f"],
   },
 };
 
@@ -342,7 +348,9 @@ export async function runAction(rt: RuntimeInfo, req: ActionRequest): Promise<Ac
   if (!Array.isArray(built)) return { ok: false, ts, error: String((built as { error: string }).error) };
 
   const timeout =
-    (kind === "images" && (action === "pull" || action === "run")) || (kind === "compose" && action === "up") ? 180000 : 60000;
+    (kind === "images" && (action === "pull" || action === "run")) || (kind === "compose" && action === "up") || (kind === "system" && action === "pruneCache")
+      ? 180000
+      : 60000;
   const r = await runCli(rt.bin, built, { timeout });
   // Quote argv items that contain whitespace/shell-ish characters so the echoed
   // command reads unambiguously (it is still an argv array, never a shell string).
@@ -367,6 +375,92 @@ export async function collectUsage(rt: RuntimeInfo): Promise<{ ok: boolean; usag
   const rows = parseSystemUsage(r.stdout);
   usageCache = { at: Date.now(), bin: rt.bin, rows };
   return { ok: true, usage: rows };
+}
+
+// ---------------------------------------------------------------------------
+// System prune selection: per-category reclaimable candidates
+// ---------------------------------------------------------------------------
+
+export interface PruneCandidatesPayload {
+  ok: boolean;
+  /** True when `system df -v` was unavailable: sizes and volume/image usage are incomplete. */
+  degraded: boolean;
+  containers: Array<{ id: string; name: string; image: string; size: string; sizeBytes: number | null }>;
+  images: Array<{ id: string; ref: string; dangling: boolean; size: string; sizeBytes: number | null; uniqueSizeBytes: number | null }>;
+  volumes: Array<{ name: string; size: string; sizeBytes: number | null }>;
+  networks: Array<{ id: string; name: string }>;
+  cache: { size: string; sizeBytes: number | null } | null;
+  error?: string;
+}
+
+/** Networks `docker network prune` never removes (predefined, cannot be deleted). */
+const PREDEFINED_NETWORKS = new Set(["bridge", "host", "none"]);
+
+/**
+ * Reclaimable candidates for the prune-selection dialog:
+ *  - stopped containers, unused images (dangling + unreferenced tags), unused volumes
+ *    and the build-cache total come from `system df -v` (authoritative sizes/counts);
+ *  - networks are derived from `network ls` + one batched `network inspect`
+ *    (in-use = the inspect shows attached containers).
+ * When `df -v` is unsupported (older podman / nerdctl) the payload degrades to
+ * state-derived stopped containers and dangling images without sizes.
+ */
+export async function collectPruneCandidates(rt: RuntimeInfo): Promise<PruneCandidatesPayload> {
+  if (!rt.ok) {
+    return { ok: false, degraded: true, containers: [], images: [], volumes: [], networks: [], cache: null, error: rt.error };
+  }
+
+  const [dfv, nets] = await Promise.all([
+    runCli(rt.bin, ["system", "df", "-v"], { timeout: 60000 }),
+    runCli(rt.bin, ["network", "ls", "--format", "{{json .}}"]),
+  ]);
+  const df = dfv.code === 0 ? parseSystemDfVerbose(dfv.stdout) : null;
+
+  // Networks: batch-inspect every user-defined network; no attached containers = unused.
+  const networks: Array<{ id: string; name: string }> = [];
+  const allNets = nets.code === 0 ? parseNetworks(nets.stdout) : [];
+  const checkable = allNets.filter((n) => n.name && !PREDEFINED_NETWORKS.has(n.name));
+  for (let i = 0; i < checkable.length; i += 50) {
+    const slice = checkable.slice(i, i + 50);
+    const r = await runCli(rt.bin, ["network", "inspect", "--format", "{{json .}}", ...slice.map((n) => n.name)], { timeout: 20000 });
+    // Inspect exits non-zero when any name is unknown, but still emits the valid rows.
+    for (const row of parseJsonLines(r.stdout)) {
+      const name = String(row.Name || "").trim();
+      const target = slice.find((n) => n.name === name);
+      if (!target) continue;
+      const attached = row.Containers && typeof row.Containers === "object" ? Object.keys(row.Containers as Record<string, unknown>) : [];
+      if (attached.length === 0) networks.push({ id: target.id, name: target.name });
+    }
+  }
+
+  const out: PruneCandidatesPayload = { ok: true, degraded: false, containers: [], images: [], volumes: [], networks, cache: null };
+  if (df) {
+    out.containers = df.containers
+      .filter((c) => !c.running && c.name)
+      .map((c) => ({ id: c.id, name: c.name, image: c.image, size: c.size, sizeBytes: c.sizeBytes }));
+    out.images = df.images
+      .filter((im) => !im.inUse && im.id)
+      .map((im) => ({ id: im.id, ref: im.ref, dangling: im.dangling, size: im.size, sizeBytes: im.sizeBytes, uniqueSizeBytes: im.uniqueSizeBytes }));
+    out.volumes = df.volumes
+      .filter((v) => v.links === 0 && v.name)
+      .map((v) => ({ name: v.name, size: v.size, sizeBytes: v.sizeBytes }));
+    out.cache = df.cacheSizeBytes !== null ? { size: "", sizeBytes: df.cacheSizeBytes } : null;
+    return out;
+  }
+
+  // Degraded mode: `system df -v` unsupported — derive what plain listings can prove.
+  out.degraded = true;
+  const state = await collectState(rt, "all");
+  const containers = state.containers as Array<Record<string, any>>;
+  out.containers = containers
+    .filter((c) => !c.running)
+    .map((c) => ({ id: String(c.shortId || c.id), name: String(c.name), image: String(c.image || ""), size: "", sizeBytes: null }));
+  out.images = (state.images as Array<Record<string, any>>)
+    .filter((im) => im.dangling)
+    .map((im) => ({ id: String(im.id), ref: String(im.ref), dangling: true, size: String(im.size || ""), sizeBytes: sizeBytes(String(im.size || "")), uniqueSizeBytes: sizeBytes(String(im.size || "")) }));
+  // Volume usage cannot be proven without `df -v` (or per-container inspects): keep the
+  // category empty rather than offering volume names that might still be mounted.
+  return out;
 }
 
 // ---------------------------------------------------------------------------
