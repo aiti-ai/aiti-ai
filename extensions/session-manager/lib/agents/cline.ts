@@ -149,7 +149,14 @@ export function createClineFamilyAdapter(): AgentAdapter {
       let firstMessage = "", lastMessage = "";
       const messages: IndexedMessage[] = [];
       let seq = 0;
+      // Reasoning rides on the next assistant row (never a user row, never its own).
+      let pendingThinking = "";
       for (const item of items) {
+        if (/^(reasoning|thinking|thought)$/i.test(String(item.role ?? ""))) {
+          const thought = blockText(item.content).trim();
+          if (thought) pendingThinking += (pendingThinking ? "\n\n" : "") + thought;
+          continue;
+        }
         const role = item.role === "assistant" ? "assistant" : "user";
         const text = blockText(item.content).trim();
         if (!text) continue;
@@ -158,9 +165,11 @@ export function createClineFamilyAdapter(): AgentAdapter {
         lastMessage = text;
         messages.push({
           entryId: `${seq}`, role, ts: null,
+          ...(role === "assistant" && pendingThinking ? { thinking: pendingThinking } : {}),
           model: role === "assistant" ? item.modelInfo?.modelId : undefined,
           text,
         });
+        if (role === "assistant") pendingThinking = "";
       }
 
       if (!messages.length) return null;
