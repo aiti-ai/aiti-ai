@@ -63,7 +63,7 @@ const RELEASES_JSON = {
   releases: [],
 };
 
-const ghRelease = (tag) => ({ tag_name: tag, assets: [{ name: `aiti-web-${tag}-universal.tar.gz`, browser_download_url: "https://example/x" }] });
+const ghRelease = (tag) => ({ tag_name: tag, assets: [{ name: `aiti-web-${tag}-universal.tar.xz`, browser_download_url: "https://example/x" }] });
 
 function fakeFetch(routes) {
   const calls = [];
@@ -162,7 +162,7 @@ function fakeRelease(tag, size = 1024 * 1024) {
     source: "GitHub (test)",
     tag,
     assets: [
-      { name: `aiti-web-${tag}-universal.tar.gz`, browser_download_url: "https://example/archive", size },
+      { name: `aiti-web-${tag}-universal.tar.xz`, browser_download_url: "https://example/archive", size },
       { name: "checksums.txt", browser_download_url: "https://example/checksums.txt" },
     ],
   };
@@ -182,7 +182,7 @@ function fakeExtract(version) {
 
 function fakeFetchBuffer(checksum = "deadbeef") {
   return async (url) => Buffer.from(url.endsWith("checksums.txt")
-    ? `${checksum}  aiti-web-v0.2.0-universal.tar.gz\n`
+    ? `${checksum}  aiti-web-v0.2.0-universal.tar.xz\n`
     : "archive-bytes");
 }
 
@@ -417,7 +417,7 @@ test("runUpdate --download --json prefetches through the prefetch lock", async (
   assert.equal(payload.reused, false);
   assert.equal(locks.length, 1);
   assert.equal(fs.existsSync(path.join(root, ".pi-web-prefetch.lock")), false, "the lock must be released");
-  assert.match(stderr.text(), /Downloading aiti-web-v0\.2\.0-universal\.tar\.gz/);
+  assert.match(stderr.text(), /Downloading aiti-web-v0\.2\.0-universal\.tar\.xz/);
 });
 
 test("runUpdate --download on an npx install explains the supported path", async (t) => {
