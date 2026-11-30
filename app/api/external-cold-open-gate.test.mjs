@@ -36,7 +36,8 @@ test("SSE never resumes a cold placeholder / composite id", () => {
 test("explicit start is the single spawn entry; lease renews handles and reports alive", () => {
   assert.match(agent, /commandType === "start"/);
   assert.match(agent, /startSession\(id\)/);
-  assert.match(lease, /renewHandleIdle\(id\)/);
+  assert.match(lease, /sessionAliases\(id\)/);
+  assert.match(lease, /renewHandleIdle\(alias\)/);
   assert.match(lease, /alive,/);
 });
 

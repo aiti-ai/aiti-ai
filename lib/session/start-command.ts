@@ -7,7 +7,7 @@
  * id, placeholder uuid) so SSE / send / state all converge on it.
  */
 import { existsSync } from "node:fs";
-import { startRpcSession } from "../rpc-manager.ts";
+import { getRpcSession, startRpcSession } from "../rpc-manager.ts";
 import { readSessionHeader, resolveSessionPath } from "../session-reader.ts";
 import { getPlaceholder } from "./placeholder.ts";
 import { findAliveHandleById, openExternalSession, resolveAnySession } from "./index.ts";
@@ -58,9 +58,26 @@ async function doStart(id: string): Promise<StartResult> {
     if (!nativeFile || !existsSync(nativeFile)) {
       return { state: null, reason: "source session file does not exist" };
     }
-    const { session } = await startRpcSession(sid, nativeFile, undefined);
-    const state = await session.send({ type: "get_state" }).catch(() => null) as Record<string, unknown> | null;
-    return { state, alreadyRunning: false };
+    // The native pi file may be claimed by aiti-pi-agent/spawn: startRpcSession
+    // would refuse it as a second writer. Drive the local pi provider through
+    // its composite id instead (still a pi subprocess, never an external agent).
+    const composite = extId && extId.includes(":") ? extId : `pi:${sid}`;
+    const handle = await openExternalSession(composite, { sessionId: sid, cwd: undefined }).catch(() => undefined);
+    if (!handle?.alive()) {
+      const { session } = await startRpcSession(sid, nativeFile, undefined);
+      const state = await session.send({ type: "get_state" }).catch(() => null) as Record<string, unknown> | null;
+      return { state, alreadyRunning: false };
+    }
+    if (id !== composite) putHandleAt(id, handle);
+    putHandleAt(sid, handle);
+    await waitSessionReady(handle);
+    const state = await handle.send?.({ type: "get_state" }).catch(() => null) as Record<string, unknown> | null ?? null;
+    return {
+      state,
+      ...(handle.capabilities ? { capabilities: handle.capabilities } : {}),
+      ...(handle.getModel ? { model: handle.getModel() ?? null } : {}),
+      alreadyRunning: false,
+    };
   }
 
   if (extId && !agentAvailable(agent)) {
@@ -110,9 +127,33 @@ export function startSession(id: string): Promise<StartResult> {
   return flight;
 }
 
-/** Live signal for the cold-session veil (E8): any backend / rpc / wrapper holding this id. */
-export function sessionAlive(id: string): boolean {
-  if (findAliveHandleById(id)?.alive()) return true;
-  const wrapped = resolveAnySession(id);
-  return Boolean(wrapped?.isAlive());
+/** Every outward id a session may be addressed by (E14): uuid / composite / native. */
+export async function sessionAliases(id: string): Promise<string[]> {
+  const aliases = [id];
+  try {
+    const file = await resolveSessionPath(id).catch(() => null);
+    const header = file ? readSessionHeader(file) as unknown as { extId?: string } | null : null;
+    const extId = header?.extId ?? (id.includes(":") && !id.startsWith("pi:") ? id : null);
+    if (extId) aliases.push(extId);
+    if (id.includes(":")) aliases.push(id.slice(id.indexOf(":") + 1));
+    if (extId?.includes(":")) aliases.push(extId.slice(extId.indexOf(":") + 1));
+  } catch { /* header read is best effort */ }
+  return [...new Set(aliases.filter(Boolean))];
+}
+
+/** Live signal for the cold-session veil (E8): any backend / rpc / wrapper holding any alias. */
+export function sessionAliveSync(ids: string[]): { alive: boolean; rpc?: ReturnType<typeof getRpcSession>; handle?: ReturnType<typeof findAliveHandleById> } {
+  for (const alias of ids) {
+    const rpc = getRpcSession(alias);
+    if (rpc?.isAlive()) return { alive: true, rpc };
+  }
+  for (const alias of ids) {
+    const handle = findAliveHandleById(alias);
+    if (handle?.alive()) return { alive: true, handle };
+  }
+  return { alive: false };
+}
+
+export async function sessionAlive(id: string): Promise<boolean> {
+  return sessionAliveSync(await sessionAliases(id)).alive;
 }

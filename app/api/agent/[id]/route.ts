@@ -336,7 +336,7 @@ export async function GET(
     if (!session || !session.isAlive()) {
       // E8: the page uses `alive` to decide whether to show the start veil.
       const { sessionAlive } = await import("@/lib/session/start-command");
-      return NextResponse.json({ running: false, alive: sessionAlive(id) });
+      return NextResponse.json({ running: false, alive: await sessionAlive(id) });
     }
 
     const state = await session.send({ type: "get_state" }) as Record<string, unknown>;
