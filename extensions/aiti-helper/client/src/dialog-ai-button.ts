@@ -93,6 +93,15 @@ function isRemoveAction(btn: Element): boolean {
   return !!s && REMOVE_RE.test(s);
 }
 
+// Inline popovers inside an extension dialog (dropdown pickers / menus) often carry
+// their own ✕ that closes the popover, not the dialog. They are not dialogs: mark the
+// whole subtree with data-aiti-no-dialog-ai and the scanner skips it, so 🔧/🤖 never
+// land inside a dropdown's header row (that squeezed codehub's repo picker into columns).
+const NO_AI_ATTR = "data-aiti-no-dialog-ai";
+function isNoAiRegion(el: Element): boolean {
+  try { return !!el.closest("[" + NO_AI_ATTR + "]"); } catch { return false; }
+}
+
 // 在 root 子树里找关闭按钮：① aria-label/类名含 close ② 文本是 ×/✕/✖
 function findCloseBtn(root: Element | null): HTMLElement | null {
   if (!root) return null;
@@ -111,6 +120,7 @@ function findCloseBtn(root: Element | null): HTMLElement | null {
     const rect = b.getBoundingClientRect();
     if (rect.width > 0 && rect.height > 0) {
       if (isRemoveAction(b)) continue;   // 移除/删除类按钮不当关闭按钮
+      if (isNoAiRegion(b)) continue;     // popover's own ✕, not a dialog close button
       anyExplicitClose = true;
       if (!b.hasAttribute(HOST_ATTR)) return b as HTMLElement;
     }
@@ -122,6 +132,7 @@ function findCloseBtn(root: Element | null): HTMLElement | null {
   for (const b of root.querySelectorAll("button")) {
     if (b.hasAttribute(HOST_ATTR)) continue;
     if (isRemoveAction(b)) continue;
+    if (isNoAiRegion(b)) continue;
     const t = (b.textContent || "").trim();
     if (t === "×" || t === "✕" || t === "✖") {
       const rect = b.getBoundingClientRect();

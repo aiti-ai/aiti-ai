@@ -4367,7 +4367,7 @@ export function App({ open, onClose, initialTab, initialProvider, embedded, vari
       ) : null}
       {cfgOpen ? <SettingsDialog onClose={() => setCfgOpen(false)} /> : null}
       {toast ? (
-        <div style={{ position: "fixed", top: 6, left: "50%", transform: "translateX(-50%)", zIndex: 2147483199, maxWidth: "calc(100vw - 20px)", padding: "7px 14px", borderRadius: 10, fontSize: 13, fontWeight: 600, boxShadow: "0 8px 24px rgba(0,0,0,.25)", background: toast.ok ? "rgba(22,163,74,.97)" : "rgba(220,38,38,.97)", color: "#fff", display: "flex", alignItems: "center", gap: 6 }}>{toast.msg}</div>
+        <div style={{ position: "fixed", top: 6, left: "50%", transform: "translateX(-50%)", zIndex: 2147483199, width: "max-content", maxWidth: "calc(100vw - 20px)", padding: "7px 14px", borderRadius: 10, fontSize: 13, fontWeight: 600, boxShadow: "0 8px 24px rgba(0,0,0,.25)", background: toast.ok ? "rgba(22,163,74,.97)" : "rgba(220,38,38,.97)", color: "#fff", display: "flex", alignItems: "center", gap: 6 }}>{toast.msg}</div>
       ) : null}
       {viewParam && !viewParam.embedded ? (
         <ParamDialog
@@ -4650,13 +4650,19 @@ export function ReminderToast() {
   return (
     <div
       onClick={() => { setToast(null); try { window.__aitiModelWizardOpenTab && window.__aitiModelWizardOpenTab("status"); } catch {} }}
-      style={{ position: "fixed", top: 12, left: "50%", transform: "translateX(-50%)", zIndex: 2147483999, maxWidth: "calc(100vw - 24px)",
+      style={{ position: "fixed", top: 12, left: "50%", transform: "translateX(-50%)", zIndex: 2147483999,
+        /* width:max-content — a fixed element with only `left:50%` gets just the
+         * remaining half viewport as available width, which squeezed the message
+         * into a character column on phones. */
+        width: "max-content", maxWidth: "calc(100vw - 24px)",
         padding: "10px 12px 10px 16px", borderRadius: 12, fontSize: 13, fontWeight: 600, cursor: "pointer",
         background: "rgba(22,163,74,.97)", color: "#fff", boxShadow: "0 10px 32px rgba(0,0,0,.3)",
-        display: "flex", alignItems: "center", gap: 8, animation: "aitiToastIn .25s ease" }}
+        /* Narrow screens: let the message take its own line instead of being
+         * squeezed into a one-character column by the action cluster. */
+        display: "flex", alignItems: "center", flexWrap: "wrap", columnGap: 8, rowGap: 6, animation: "aitiToastIn .25s ease" }}
     >
-      <Ic size={15} paths={ICONS.sparkles} />
-      <span>{toast}</span>
+      <span style={{ display: "inline-flex", flexShrink: 0 }}><Ic size={15} paths={ICONS.sparkles} /></span>
+      <span style={{ flex: "1 1 200px", minWidth: 0, lineHeight: 1.35, overflowWrap: "anywhere" }}>{toast}</span>
       <span style={{ fontSize: 11, fontWeight: 500, opacity: .85, whiteSpace: "nowrap" }}>{ti("mw.tx.182")}</span>
       <button
         title={ti("mw.a.625")} aria-label={ti("mw.a.625")}
