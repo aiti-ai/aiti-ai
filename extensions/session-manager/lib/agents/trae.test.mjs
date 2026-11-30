@@ -51,6 +51,7 @@ function buildPlainDb(path, { withParent = true } = {}) {
     },
     {
       role: "assistant",
+      reasoning_content: "先问个路",
       content: [{ type: "text", text: "Hi there! 👋" }],
       tool_calls: [{ function_call: { name: "RunCommand", arguments: "{\"command\":\"pwd\"}" } }],
     },
@@ -89,6 +90,7 @@ test("parse() reads decrypted plain db: user unwrapped, reminder-only turns drop
   const roles = p.messages.map((m) => m.role);
   assert.deepEqual(roles, ["user", "assistant", "toolResult"], "pure-reminder turn must be dropped");
   assert.equal(p.messages[1].text, "Hi there! 👋\n🛠 RunCommand {\"command\":\"pwd\"}");
+  assert.equal(p.messages[1].thinking, "先问个路", "行内 reasoning 挂到该 assistant 行，不进正文");
   assert.equal(p.messages[2].text, "/home/pi/proj");
   // parse with unknown sid → null（不抛）
   assert.equal(await adapter.parse({ sid: "nope", path: `${dbPath}#session:nope` }), null);
@@ -132,3 +134,34 @@ test("parse() returns null for non-session marker", async () => {
 });
 
 test.after(() => rmSync(ROOT, { recursive: true, force: true }));
+
+test("reasoning 角色行挂到其后 assistant，不落成 toolResult", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "trae-thinking-"));
+  const dbPath = join(dir, "trae-think.sqlite");
+  const db = new DatabaseSync(dbPath);
+  db.exec(`CREATE TABLE chat_session (session_id text primary key, session_title text, project_id text,
+    created_at integer, updated_at integer, deleted_at integer default 0, parent_session_id text);
+CREATE TABLE project (project_id text primary key, absolute_path text);
+CREATE TABLE history_v2 (id integer primary key, session_id text not null,
+  messages text, created_at integer, deleted_at integer default 0);`);
+  db.prepare("INSERT INTO project VALUES (?,?)").run("p1", "/tmp/proj");
+  db.prepare("INSERT INTO chat_session (session_id, session_title, project_id, created_at, updated_at, deleted_at) VALUES (?,?,?,?,?,0)").run(
+    "sess_th", "Think", "p1", 1788660000, 1788661000);
+  db.prepare("INSERT INTO history_v2 (session_id, messages, created_at, deleted_at) VALUES (?,?,?,0)").run("sess_th", JSON.stringify({
+    raw_messages: [
+      { role: "user", content: [{ type: "text", text: "查一下 hook" }] },
+      { role: "reasoning", content: [{ type: "text", text: "先看 hook 文档" }] },
+      { role: "assistant", content: [{ type: "text", text: "有，大致这样" }] },
+    ],
+  }), 1788660010);
+  db.close();
+  try {
+    const p = await createTraeAdapter().parse({ sid: "sess_th", path: `${dbPath}#session:sess_th` });
+    assert.ok(p);
+    assert.deepEqual(p.messages.map((m) => m.role), ["user", "assistant"], "reasoning 行不落成 toolResult");
+    assert.equal(p.messages[1].text, "有，大致这样");
+    assert.equal(p.messages[1].thinking, "先看 hook 文档");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

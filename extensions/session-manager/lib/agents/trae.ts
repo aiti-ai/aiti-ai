@@ -133,6 +133,9 @@ interface RawMessage {
   role?: string;
   content?: Array<{ type?: string; text?: string }> | string;
   tool_calls?: Array<{ function_call?: { name?: string; arguments?: string }; name?: string }>;
+  /** Reasoning carried on the row (newer Trae builds) — not part of the visible body. */
+  reasoning_content?: string;
+  reasoning?: string;
 }
 
 /** Trae wraps user turns in per-block <system-reminder> chunks (date/terminals etc.); strip them and keep the rest. */
@@ -248,13 +251,26 @@ export function createTraeAdapter(id = "trae", label = "Trae", dbs?: string[]): 
           "SELECT messages, created_at FROM history_v2 WHERE session_id = ? AND deleted_at = 0 ORDER BY id",
         ).all(sid) as Array<{ messages: string | null; created_at?: number }>;
 
-        interface ChatMsg { role: "user" | "assistant" | "toolResult"; ts: number | null; model?: string; toolName?: string; text: string }
+        interface ChatMsg { role: "user" | "assistant" | "toolResult"; ts: number | null; model?: string; toolName?: string; text: string; thinking?: string }
         const out: ChatMsg[] = [];
+        // Reasoning rides on the next assistant row (a row of its own would be an empty bubble).
+        let pendingThinking = "";
         for (const row of histRows) {
           if (!row.messages) continue;
           let doc: { raw_messages?: RawMessage[] };
           try { doc = JSON.parse(row.messages) as { raw_messages?: RawMessage[] }; } catch { continue; }
           for (const rm of doc.raw_messages ?? []) {
+            const rowRole = typeof rm.role === "string" ? rm.role.toLowerCase() : "";
+            // A reasoning row must not fall through to the toolResult branch (it would be
+            // rendered as a tool output). Collect it and attach to the next assistant row.
+            if (rowRole === "reasoning" || rowRole === "thinking" || rowRole === "thought") {
+              const thought = (typeof rm.reasoning_content === "string" ? rm.reasoning_content : "")
+                || (typeof rm.reasoning === "string" ? rm.reasoning : "")
+                || (typeof rm.content === "string" ? rm.content
+                  : Array.isArray(rm.content) ? rm.content.filter((c) => typeof c.text === "string").map((c) => c.text).join("\n") : "");
+              if (thought.trim()) pendingThinking += (pendingThinking ? "\n\n" : "") + thought.trim();
+              continue;
+            }
             const role = rm.role === "assistant" ? "assistant" : rm.role === "user" ? "user" : "toolResult";
             let text = "";
             if (role === "user") {
@@ -287,7 +303,16 @@ export function createTraeAdapter(id = "trae", label = "Trae", dbs?: string[]): 
               }
               if (!text.trim()) continue;
             }
-            out.push({ role, ts: row.created_at ? new Date(row.created_at * 1000).toISOString() : null, text });
+            const inlineReasoning = typeof rm.reasoning_content === "string" ? rm.reasoning_content
+              : typeof rm.reasoning === "string" ? rm.reasoning : "";
+            const thinking = role === "assistant" ? (pendingThinking || inlineReasoning) : "";
+            if (role === "assistant") pendingThinking = "";
+            out.push({
+              role,
+              ts: row.created_at ? new Date(row.created_at * 1000).toISOString() : null,
+              ...(thinking.trim() ? { thinking: thinking.trim() } : {}),
+              text,
+            });
           }
         }
         if (!out.length) return null;
@@ -310,7 +335,7 @@ export function createTraeAdapter(id = "trae", label = "Trae", dbs?: string[]): 
               ? { parentSid: sessRow.parent_session_id }
               : {}),
           },
-          messages: out.map((m, i) => ({ entryId: String(i + 1), role: m.role, ts: m.ts, model: m.model, toolName: m.toolName, text: m.text })),
+          messages: out.map((m, i) => ({ entryId: String(i + 1), role: m.role, ts: m.ts, model: m.model, toolName: m.toolName, ...(m.thinking ? { thinking: m.thinking } : {}), text: m.text })),
         };
       } finally { db.close(); }
     },
