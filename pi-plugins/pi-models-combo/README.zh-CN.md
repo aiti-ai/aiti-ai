@@ -163,6 +163,27 @@ provider 级可选覆盖：
 协议层锚点不翻译：`error.type` 字段、终态 400 的 `[quota exceeded: …]`
 （pi-ai NON_RETRYABLE 匹配依赖）、日志锚点 `upstream timeout` / `upstream error`。
 
+## 4.2 跨进程共享决策与用量（CLI + pi-web）
+
+每个 pi 进程（CLI/TUI、pi-web 各实例）各自起代理，但都写同一个
+`<agentDir>/model-usage/key-requests-<YYYY-MM>.jsonl`。该日志同时作为**单流 IPC**：
+
+- 429/错误冷却写 `coolSlot` / `coolUntil` / `coolReason`（及上游原始值 `coolUpstreamSec` / `coolCapped`）；
+- 超时写 `penalty`，下一次真实成功写 `penaltyClear`；
+- 每个进程启动时回放日志尾部（默认 4MB），之后用 `fs.watch` 事件驱动增量（零轮询）维护 overlay；
+- 代理健康判定读取 overlay：CLI 里被冷却的 key，pi-web 也会跳过（反之亦然）；
+  状态面板的用量统计与 `pinned` 也从同一日志跨进程汇总。
+
+设计上不共享：粘性指针（按会话）、`rpm` / 等间距限速（按进程）。决策字段只含 key 名 / 成员 id /
+状态 / 时间戳，**绝不含 key 明文**。
+
+| 环境变量 | 默认 | 含义 |
+|---|---|---|
+| `PMC_SHARED_STATE=0` | 开 | 关闭跨进程决策 overlay（退回纯本地行为）。 |
+| `PMC_USAGE_LOG=0` | 开 | 关闭共享日志，同时关闭决策共享。 |
+| `PMC_SHARED_TAIL_BYTES` | `4194304` | 启动回放窗口（64KB–64MB）。 |
+| `PMC_PENALTY_TTL_MS` | `21600000` | 远端超时降权的上限（6 小时）。 |
+
 ## 5. 429 冷却与饱和闸门
 
 免费池配额耗尽时常返回**天级 `retry-after`**（实测见过 1600000s≈18.5 天）。照单全收会把槽位
