@@ -72,3 +72,33 @@ test("goose: reasoning 行挂到其后 assistant，不落成 user 行", () => {
   assert.equal(parsed.messages[1].text, "有，大致这样");
   assert.equal(parsed.messages[1].thinking, "先看 hook 文档");
 });
+
+test("zed: {Thinking} 内容块挂到该 Agent 行，不进正文", async () => {
+  const { zstdCompressSync } = await import("node:zlib");
+  const { DatabaseSync } = await import("node:sqlite");
+  const { createZedAdapter } = await import("./zed.ts");
+  const dir = mkdtempSync(join(tmpdir(), "zed-think-"));
+  const dbPath = join(dir, "threads.db");
+  const db = new DatabaseSync(dbPath);
+  db.exec("CREATE TABLE threads (id text primary key, summary text, data_type text, data blob, created_at integer, updated_at integer)");
+  const payload = {
+    title: "Think",
+    messages: [
+      { User: { id: "u1", content: [{ Text: "查一下 hook" }] } },
+      { Agent: { id: "a1", content: [{ Thinking: "先看 hook 文档" }, { Text: "有，大致这样" }], tool_results: {} } },
+    ],
+  };
+  db.prepare("INSERT INTO threads VALUES (?,?,?,?,?,?)").run(
+    "th-1", "Think", "zstd", zstdCompressSync(Buffer.from(JSON.stringify(payload), "utf8")), 1795872000, 1795872600);
+  db.close();
+  try {
+    const adapter = createZedAdapter(dbPath);
+    const parsed = adapter.parse({ sid: "th-1", path: `${dbPath}#thread:th-1` });
+    assert.ok(parsed);
+    assert.deepEqual(parsed.messages.map((m) => m.role), ["user", "assistant"], "Thinking 块不单独成行");
+    assert.equal(parsed.messages[1].text, "有，大致这样", "正文不含思考");
+    assert.equal(parsed.messages[1].thinking, "先看 hook 文档");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

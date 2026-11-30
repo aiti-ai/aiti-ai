@@ -36,6 +36,18 @@ interface ZedThread {
   }>>;
 }
 
+/** A `{Thinking}` content block → its text; the value is a string in observed threads. */
+function zedThinkingText(block: ZedContentBlock): string {
+  const raw = block?.Thinking;
+  if (typeof raw === "string") return raw;
+  if (raw && typeof raw === "object") {
+    const rec = raw as Record<string, unknown>;
+    if (typeof rec.Text === "string") return rec.Text;
+    if (typeof rec.text === "string") return rec.text;
+  }
+  return "";
+}
+
 export function createZedAdapter(dbPathOverride?: string): AgentAdapter {
   const DB = () => dbPathOverride ?? join(homedir(), ".local", "share", "zed", "threads", "threads.db");
   return {
@@ -96,21 +108,37 @@ export function createZedAdapter(dbPathOverride?: string): AgentAdapter {
       let firstMessage = "", lastMessage = "";
       const messages: IndexedMessage[] = [];
       let seq = 0;
+      // Reasoning rides on the assistant row that owns it.
+      let pendingThinking = "";
 
       for (const wrap of thread.messages ?? []) {
         for (const [kind, body] of Object.entries(wrap)) {
-          const role = kind === "User" ? "user" : "assistant";
           const content = Array.isArray(body?.content) ? body!.content : [];
           const text = content
             .filter((c) => typeof c.Text === "string")
             .map((c) => c.Text as string)
             .join("\n")
             .trim();
+          // Zed keeps reasoning as a {Thinking} content block on the Agent message.
+          const thought = content.map(zedThinkingText).filter(Boolean).join("\n\n").trim();
+          if (thought) pendingThinking += (pendingThinking ? "\n\n" : "") + thought;
           if (!text) continue;
+          if (/^(reasoning|thinking|thought)$/i.test(kind)) {
+            pendingThinking += (pendingThinking ? "\n\n" : "") + text;
+            continue;
+          }
+          const role = kind === "User" ? "user" : "assistant";
           seq++;
           if (!firstMessage && role === "user") firstMessage = text.slice(0, 500);
           lastMessage = text;
-          messages.push({ entryId: `${seq}`, role, ts: null, text });
+          messages.push({
+            entryId: `${seq}`,
+            role,
+            ts: null,
+            ...(role === "assistant" && pendingThinking ? { thinking: pendingThinking } : {}),
+            text,
+          });
+          if (role === "assistant") pendingThinking = "";
         }
       }
 
