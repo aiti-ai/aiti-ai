@@ -823,7 +823,9 @@ function ExtManContent(): any {
   const isMobile = state.isMobile;
   const q = state.q;
   const hasQuery = q.trim().length > 0;
-  const localIds = sortedLocalIds(status).filter((id) => !hasQuery || localMatches(id, status.extensions[id], q.trim()));
+  // Left-list order: updatable (enabled) rows first; updateFilter keeps only those (search still applies).
+  const orderedIds = sortedLocalIds(status, isUpdatable);
+  const localIdsAll = orderedIds.filter((id) => !hasQuery || localMatches(id, status.extensions[id], q.trim()));
 
   // 在线命中（排除已安装——已安装的在本地区显示标记；同 id 时保留本地视图）。
   const regExts = (state.registryData && state.registryData.extensions) || [];
@@ -834,11 +836,35 @@ function ExtManContent(): any {
   const registryById: Record<string, any> = {};
   for (const ext of regExts) registryById[ext.id] = ext;
 
+  /** Single source of truth for "row has an update" (list badge / grouping / filter / button). */
+  function isUpdatable(id: string): boolean {
+    const upd = state.updates && state.updates[id];
+    if (upd) return !!upd.hasUpdate;
+    // Registry fallback only before the dual-source verdict exists (old server / partial phase).
+    const reg = registryById[id];
+    const e = status && status.extensions[id];
+    return !state.updatesPartial && !!(reg && reg.version && e && e.version && semverGt(reg.version, e.version));
+  }
+  const updateIds = orderedIds.filter(isUpdatable);
+  const localIds = state.updateFilter ? localIdsAll.filter((id) => updateIds.indexOf(id) >= 0) : localIdsAll;
+
   const busyAny = state.busyKey !== null;
-  const updateCount = state.updates
-    ? Object.keys(state.updates).filter((k) => state.updates && state.updates[k] && state.updates[k].hasUpdate).length
-    : 0;
+  const updateCount = updateIds.length;
   const updatingAll = state.busyKey === "*" && !!state.applying;
+
+  /** Header "Update (N)": open/close the update-list view (focus the first updatable row; never auto-install). */
+  function toggleUpdateFilter() {
+    const next = !state.updateFilter;
+    const first = next ? updateIds[0] : null;
+    setState({
+      updateFilter: next,
+      view: next ? ("exts" as const) : state.view,
+      q: next ? "" : state.q,
+      ...(next && first ? { selected: { kind: "local", id: first }, error: null, message: null } : {}),
+      ...(next && state.isMobile ? { mobileView: "list" as const } : {}),
+    });
+    if (next) void loadUpdates();
+  }
 
   // 底部 roots 摘要：单行 chip 徽章（label 着色 + 路径），完整清单在 title tooltip。
   const rootChips: { label: string; value: string }[] = status ? [
@@ -910,11 +936,16 @@ function ExtManContent(): any {
               <button type="button" disabled={busyAny} onClick={() => void runOp("reload", {})} style={{ ...btnStyle, flex: 1 } as React.CSSProperties}>
                 {state.busyKey === "reload:" ? "…" : t("ext.reload")}
               </button>
-              {updateCount > 0 && (
+              {(updateCount > 0 || state.updateFilter) && (
                 <button type="button" disabled={busyAny}
-                  title={t("ext.updateAllHint")}
-                  onClick={async () => { if (await uiConfirm({ message: t("ext.updateAllConfirm", { count: String(updateCount) }) })) void updateAll(); }}
-                  style={{ ...btnStyle, flex: 1, background: "var(--accent)", color: "white", borderColor: "var(--accent)" } as React.CSSProperties}>
+                  title={t("ext.updatesHint")}
+                  onClick={toggleUpdateFilter}
+                  style={{
+                    ...btnStyle, flex: 1,
+                    background: state.updateFilter ? "var(--accent)" : "color-mix(in srgb, var(--accent) 12%, transparent)",
+                    color: state.updateFilter ? "white" : "var(--accent)",
+                    borderColor: state.updateFilter ? "var(--accent)" : "color-mix(in srgb, var(--accent) 45%, transparent)",
+                  } as React.CSSProperties}>
                   {updatingAll ? "…" : t("ext.updateAll", { count: String(updateCount) })}
                 </button>
               )}
@@ -942,11 +973,16 @@ function ExtManContent(): any {
               <button type="button" disabled={busyAny} onClick={() => void runOp("reload", {})} style={btnStyle as React.CSSProperties}>
                 {state.busyKey === "reload:" ? "…" : t("ext.reload")}
               </button>
-              {updateCount > 0 && (
+              {(updateCount > 0 || state.updateFilter) && (
                 <button type="button" disabled={busyAny}
-                  title={t("ext.updateAllHint")}
-                  onClick={async () => { if (await uiConfirm({ message: t("ext.updateAllConfirm", { count: String(updateCount) }) })) void updateAll(); }}
-                  style={{ ...btnStyle, background: "var(--accent)", color: "white", borderColor: "var(--accent)" } as React.CSSProperties}>
+                  title={t("ext.updatesHint")}
+                  onClick={toggleUpdateFilter}
+                  style={{
+                    ...btnStyle,
+                    background: state.updateFilter ? "var(--accent)" : "color-mix(in srgb, var(--accent) 12%, transparent)",
+                    color: state.updateFilter ? "white" : "var(--accent)",
+                    borderColor: state.updateFilter ? "var(--accent)" : "color-mix(in srgb, var(--accent) 45%, transparent)",
+                  } as React.CSSProperties}>
                   {updatingAll ? "…" : t("ext.updateAll", { count: String(updateCount) })}
                 </button>
               )}
@@ -1011,6 +1047,31 @@ function ExtManContent(): any {
                     }}>{label}</button>
                 ))}
               </div>,
+              state.view === "exts" && state.updateFilter && (
+                <div key="updbar" style={{
+                  display: "flex", alignItems: "center", gap: 6, padding: "6px 8px",
+                  borderBottom: "1px solid var(--border)", flexShrink: 0,
+                  background: UPDATE_WARN.bg,
+                }}>
+                  <span title={t("ext.updatesHint")} style={{
+                    flex: 1, minWidth: 0, fontSize: 11, fontWeight: 600, color: UPDATE_WARN.color,
+                    overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap",
+                  }}>
+                    {t("ext.updatesOnly", { count: String(updateCount) })}
+                  </span>
+                  <button type="button" disabled={busyAny || updateCount === 0}
+                    onClick={async () => { if (await uiConfirm({ message: t("ext.updateAllConfirm", { count: String(updateCount) }) })) void updateAll(); }}
+                    title={t("ext.updateAllHint")}
+                    style={{ ...btnStyle, background: "var(--accent)", color: "white", borderColor: "var(--accent)", flexShrink: 0 } as React.CSSProperties}>
+                    {updatingAll ? "…" : t("ext.updateAllNow")}
+                  </button>
+                  <button type="button" onClick={() => setState({ updateFilter: false })}
+                    title={t("ext.showAllExts")}
+                    style={{ ...btnStyle, flexShrink: 0 } as React.CSSProperties}>
+                    {t("ext.showAllExts")}
+                  </button>
+                </div>
+              ),
               <div key="search" style={{ padding: "8px 8px 6px", borderBottom: "1px solid var(--border)", flexShrink: 0 }}>
                 <div style={{ position: "relative", width: "100%" }}>
                   <span style={{
@@ -1069,7 +1130,12 @@ function ExtManContent(): any {
                       </button>
                     </div>
                   ),
-                  /* ② 本地 */
+                  /* Local rows (updateFilter narrows them to updatable ones; empty state below) */
+                  state.updateFilter && localIds.length === 0 && (
+                    <div key="upd-empty" style={{ padding: "12px 8px", fontSize: 12, color: "var(--text-muted)" }}>
+                      {t("ext.updatesNone")}
+                    </div>
+                  ),
                   ...localIds.map((id, i) => {
                     const e = status.extensions[id];
                     const isSel = rowSelected("local", id);
@@ -1078,16 +1144,18 @@ function ExtManContent(): any {
                     // registry catalog only when the server has no entry yet (old server / partial
                     // phase): a stale catalog version must never win over a newer npm one.
                     const upd = state.updates && state.updates[id];
-                    const regUpd = !upd && !state.updatesPartial && reg && reg.version && e.version && semverGt(reg.version, e.version);
-                    const updatable = upd ? upd.hasUpdate : !!regUpd;
+                    const updatable = isUpdatable(id);
                     const upVer = upd ? upd.latest : (reg && reg.version) || "";
                     const upSource = upd ? updateSourceLabel(upd.source) : "site";
                     const protoChip = protocolChipSpec(e.protocol);
                     const showDivider = !hasQuery && e.enabled === false && (i === 0 || status.extensions[localIds[i - 1]].enabled !== false);
+                    // Section header for the updatable block at the top (hidden in updateFilter — the whole list is updates).
+                    const showUpdHeader = !hasQuery && !state.updateFilter && updatable && (i === 0 || !isUpdatable(localIds[i - 1]));
                     const hovered = state.hoverLocal === id;
                     const rowBusy = state.busyKey === "enable:" + id || state.busyKey === "disable:" + id;
                     return (
                       <div key={"l:" + id}>
+                        {showUpdHeader && <div style={{ padding: i === 0 ? "2px 8px 3px" : "8px 8px 3px", fontSize: 10, fontWeight: 700, color: UPDATE_WARN.color, textTransform: "uppercase", borderTop: i === 0 ? "none" : "1px solid var(--border)", marginTop: i === 0 ? 0 : 6 }}>{t("ext.updatesSection", { count: String(updateCount) })}</div>}
                         {showDivider && <div style={{ padding: "8px 8px 3px", fontSize: 10, fontWeight: 700, color: "var(--danger, #ef4444)", textTransform: "uppercase", borderTop: "1px solid var(--border)", marginTop: 6 }}>{t("ext.disabled")}</div>}
                         <div data-ext-row={"l:" + id} onClick={() => setState({ selected: { kind: "local", id }, error: null, message: null, mobileView: isMobile ? "detail" : state.mobileView })}
                           style={{
@@ -2230,7 +2298,7 @@ function SourceDetail({ source }: { source: string }) {
 export function openExtmanPanel(): void {
   // 打开即重置最大化：小屏全屏由 aiti-float 的 data-ext-float-full 标记自动接管；
   // 列表折叠保持用户上次选择
-  setState({ open: true, maximized: false, error: null, message: null, zBack: false });
+  setState({ open: true, maximized: false, error: null, message: null, zBack: false, updateFilter: false });
   void refreshStatus();
   void refreshTrusted();
   void loadUpdates(); // npm 更新检查（打开面板查一次，非轮询）
