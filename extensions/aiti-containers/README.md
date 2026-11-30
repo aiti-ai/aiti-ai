@@ -11,7 +11,7 @@
 - **compose 项目**：按 `com.docker.compose.project` 分组，整组 up / restart / down / logs。
 - **镜像**：列表（dangling 标记）、pull / remove / prune。
 - **卷 / 网络**：列表、create / remove / prune。
-- **系统**：`system df` 占用概览 + 选择式清理（按分类勾选已停止容器 / 悬空镜像 / 未使用镜像 / 未使用卷 / 未使用网络，构建缓存整块清除；数据来自 `system df -v`，默认勾选 = 原 `system prune` 范围，危险二次确认）。
+- **系统**：`system df` 占用概览 + 选择式清理（按分类勾选已停止容器 / 悬空镜像 / 未使用镜像 / 未使用卷 / 未使用网络；构建缓存按最后使用时间分年龄桶，如「一年前 / 半年前 / 30 天前 / 7 天前」，BuildKit 不支持按缓存 ID 逐条删除；默认只勾选一年前的缓存 + 原 `system prune` 范围，危险二次确认）。
 - **容器内执行**：从工具或面板触发（危险确认）。
 - **AI 工具**：`aiti_containers_state` / `aiti_containers_logs` / `aiti_containers_action` / `aiti_containers_exec`，配套 `containers-ops` 排障手册。
 

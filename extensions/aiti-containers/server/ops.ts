@@ -14,6 +14,7 @@ import {
   parseJsonLines,
   parseNetworks,
   parseSystemDfVerbose,
+  parseSystemDfVerboseJson,
   parseSystemUsage,
   parseVolumes,
   runCli,
@@ -40,6 +41,8 @@ export interface ActionRequest {
   tail?: number;
   force?: boolean;
   confirm?: boolean;
+  /** Age in days for system.pruneCacheUntil (BuildKit `until=<days*24>h`). */
+  days?: number;
   /** `images.run`: port mappings / env / --rm (validated by buildRunArgs). */
   ports?: Array<{ host?: number | string; container?: number | string }>;
   env?: string[];
@@ -62,7 +65,7 @@ export const DANGER: Record<string, string[]> = {
   volumes: ["remove", "prune"],
   networks: ["remove", "prune"],
   compose: ["down"],
-  system: ["prune", "pruneCache"],
+  system: ["prune", "pruneCache", "pruneCacheUntil"],
 };
 
 function tailOf(v: unknown): number {
@@ -133,6 +136,15 @@ const BUILDERS: Record<string, Record<string, Builder>> = {
     // Build cache only (`docker builder prune`): the granular counterpart of the
     // selection dialog — everything else is removed per-object, cache is all-or-nothing.
     pruneCache: () => ["builder", "prune", "-f"],
+    // Age-scoped cache cleanup: BuildKit can only filter by last-used time,
+    // never by cache id — the dialog exposes age buckets instead of single rows.
+    pruneCacheUntil: (r) => {
+      // BuildKit's `until` filter takes a duration (e.g. 8760h), not an ISO
+      // timestamp — several Docker versions reject absolute times outright.
+      const days = Number(r.days);
+      if (!Number.isInteger(days) || days < 1 || days > 36500) return { error: "days 必须是 1-36500 的整数" };
+      return ["builder", "prune", "-f", "--filter", "until=" + days * 24 + "h"];
+    },
   },
 };
 
@@ -348,7 +360,9 @@ export async function runAction(rt: RuntimeInfo, req: ActionRequest): Promise<Ac
   if (!Array.isArray(built)) return { ok: false, ts, error: String((built as { error: string }).error) };
 
   const timeout =
-    (kind === "images" && (action === "pull" || action === "run")) || (kind === "compose" && action === "up") || (kind === "system" && action === "pruneCache")
+    (kind === "images" && (action === "pull" || action === "run")) ||
+      (kind === "compose" && action === "up") ||
+      (kind === "system" && (action === "pruneCache" || action === "pruneCacheUntil"))
       ? 180000
       : 60000;
   const r = await runCli(rt.bin, built, { timeout });
@@ -390,6 +404,8 @@ export interface PruneCandidatesPayload {
   volumes: Array<{ name: string; size: string; sizeBytes: number | null }>;
   networks: Array<{ id: string; name: string }>;
   cache: { size: string; sizeBytes: number | null } | null;
+  /** Build cache rows grouped by last-used age (BuildKit prunes by `until=<ts>` only). */
+  cacheBuckets: Array<{ key: string; days: number; count: number; sizeBytes: number }>;
   error?: string;
 }
 
@@ -407,14 +423,16 @@ const PREDEFINED_NETWORKS = new Set(["bridge", "host", "none"]);
  */
 export async function collectPruneCandidates(rt: RuntimeInfo): Promise<PruneCandidatesPayload> {
   if (!rt.ok) {
-    return { ok: false, degraded: true, containers: [], images: [], volumes: [], networks: [], cache: null, error: rt.error };
+    return { ok: false, degraded: true, containers: [], images: [], volumes: [], networks: [], cache: null, cacheBuckets: [], error: rt.error };
   }
 
-  const [dfv, nets] = await Promise.all([
+  const [dfv, dfJsonResp, nets] = await Promise.all([
     runCli(rt.bin, ["system", "df", "-v"], { timeout: 60000 }),
+    runCli(rt.bin, ["system", "df", "-v", "--format", "{{json .}}"], { timeout: 60000 }),
     runCli(rt.bin, ["network", "ls", "--format", "{{json .}}"]),
   ]);
   const df = dfv.code === 0 ? parseSystemDfVerbose(dfv.stdout) : null;
+  const dfJson = dfJsonResp.code === 0 ? parseSystemDfVerboseJson(dfJsonResp.stdout) : null;
 
   // Networks: batch-inspect every user-defined network; no attached containers = unused.
   const networks: Array<{ id: string; name: string }> = [];
@@ -433,7 +451,41 @@ export async function collectPruneCandidates(rt: RuntimeInfo): Promise<PruneCand
     }
   }
 
-  const out: PruneCandidatesPayload = { ok: true, degraded: false, containers: [], images: [], volumes: [], networks, cache: null };
+  const out: PruneCandidatesPayload = { ok: true, degraded: false, containers: [], images: [], volumes: [], networks, cache: null, cacheBuckets: [] };
+  if (dfJson && dfJson.cache.length) {
+    // Buckets are cumulative by last-used age; `days` maps to the CLI's
+    // `builder prune --filter until=<days*24>h`. Rows without a parseable
+    // timestamp are omitted (they cannot be filtered safely).
+    const bounds: Array<{ key: string; days: number }> = [
+      { key: "year", days: 365 },
+      { key: "half", days: 180 },
+      { key: "month", days: 30 },
+      { key: "week", days: 7 },
+    ];
+    const now = Date.now();
+    const buckets = new Map<string, { key: string; days: number; count: number; sizeBytes: number }>();
+    for (const b of bounds) buckets.set(b.key, { ...b, count: 0, sizeBytes: 0 });
+    for (const row of dfJson.cache) {
+      if (!row.lastUsedAt || row.inUse) continue;
+      // df reports local times like "2023-07-18 00:28:36.415 +0800 CST".
+      // Convert to an explicit ISO offset: relying on Date.parse's "CST" would
+      // read it as US Central Time (6h off).
+      const normalized = row.lastUsedAt
+        .replace(/\.\d+/, "")
+        .replace(/\s+([+-])(\d{2})(\d{2})\s+[A-Z]+$/, "$1$2:$3")
+        .replace(" ", "T");
+      const t = Date.parse(normalized);
+      if (!Number.isFinite(t)) continue;
+      const ageDays = (now - t) / 86400000;
+      for (const b of buckets.values()) {
+        if (ageDays > b.days) {
+          b.count++;
+          b.sizeBytes += row.sizeBytes || 0;
+        }
+      }
+    }
+    out.cacheBuckets = Array.from(buckets.values()).filter((b) => b.count > 0);
+  }
   if (df) {
     out.containers = df.containers
       .filter((c) => !c.running && c.name)
