@@ -957,6 +957,11 @@ export class QoderHandle {
   private promptsInFlight = 0;
   /** 注入序号（steer 镜像 id 用；协议无 ack，镜像随该请求响应出队）。 */
   private steerSeq = 0;
+  /** Injections still awaiting a response, keyed by mirror id. `abandoned` means the grace
+   *  window expired and the turn was already settled — a late response must not re-settle. */
+  private pendingSteers = new Map<string, { abandoned: boolean }>();
+  /** Grace timer armed when the primary prompt settles while injections are still open. */
+  private steerGraceTimer: ReturnType<typeof setTimeout> | null = null;
   /** CLI 在 initialize 里自报的 ACP prompt queueing 能力（`_meta.qoder.promptQueueing`）。 */
   private promptQueueing = false;
   private model: { id: string; provider: string } | undefined;
@@ -1160,6 +1165,8 @@ export class QoderHandle {
     this.detachPeerReader = undefined;
     this.acp?.close();
     this.promptsInFlight = 0; // 传输已关：在途请求永远不会再响应
+    this.clearSteerGrace();
+    this.pendingSteers.clear(); // injections die with the transport (reconnect resumes via the CLI's own queue)
     for (const w of this.readyWaiters.splice(0)) w(); // 挂起的 prompt 放行 → 后半段 aliveFlag 检查抛错
     
     // 未决权限请求随进程一起作废（resolve cancelled，避免 CLI 侧悬挂等响应）
@@ -1970,10 +1977,19 @@ export class QoderHandle {
 
   /** session/prompt 应答上限：一次回合可跨数十次工具调用，按小时计；超时按传输失败收口。 */
   static PROMPT_TIMEOUT_MS = 6 * 60 * 60 * 1000;
-  /** Steer injection uses a short timeout: a healthy CLI replies in ~5s (probe-measured),
-   *  so 90s is ~18x headroom — a hang must fall back to the local queue fast, not tie
-   *  the turn up for PROMPT_TIMEOUT_MS. */
-  static STEER_TIMEOUT_MS = 90_000;
+  /**
+   * Injection patience, measured from the moment the **primary** prompt settles.
+   *
+   * Under the CLI's NEXT queue semantics an injected `session/prompt` response is only
+   * written when the turn ends (probe-measured: injected result and primary result arrive
+   * in the same millisecond), so a fixed request timeout would fire in the middle of any
+   * long turn and misreport a delivered message as failed. Instead the injection rides the
+   * primary request (PROMPT_TIMEOUT_MS) and, once the primary settles, stragglers get this
+   * grace window before silence is read as "already consumed": the mirror leaves the panel,
+   * the bubble stays (the model saw it — the CLI drains it at an iteration boundary), and
+   * nothing is re-queued (re-queueing would send the same text twice).
+   */
+  static STEER_GRACE_MS = 20_000;
 
   /**
    * 发一条 session/prompt 并记账（主轮与运行中注入共用）：
@@ -2021,9 +2037,17 @@ export class QoderHandle {
     failure: string | null,
     steer?: { text: string; images?: Array<{ data: string; mimeType: string }>; mirrorId: string; historyEntry: unknown },
   ): void {
+    // A late response for an injection the grace window already gave up on: the turn was
+    // settled and promptsInFlight already credited, so touching it again would double-count.
+    if (steer && this.pendingSteers.get(steer.mirrorId)?.abandoned) {
+      this.pendingSteers.delete(steer.mirrorId);
+      return;
+    }
     this.promptsInFlight = Math.max(0, this.promptsInFlight - 1);
     if (steer) {
-      // 协议无认领帧：请求响应 = CLI 已处理该条 → 镜像出队；失败则撤回气泡、转本地队列。
+      this.pendingSteers.delete(steer.mirrorId);
+      // No ack frame in the protocol: the response means the CLI processed it -> mirror leaves the
+      // panel; a transport failure withdraws the bubble and hands the text to the local queue.
       this.q.drainSteer([steer.mirrorId]);
       if (failure) {
         const i = this.liveHistory.indexOf(steer.historyEntry);
@@ -2033,7 +2057,13 @@ export class QoderHandle {
     }
     // 本段 loop 结束：先把流式气泡落成消息（注入轮可能在主轮后继续，各段边界都收一次）
     this.flushStreamMessages();
-    if (this.promptsInFlight > 0) return; // 还有注入在途：收口等最后一个响应
+    if (this.promptsInFlight > 0) {
+      // Primary already settled, injections still open: their responses come at turn end,
+      // so start the grace window instead of waiting forever.
+      if (kind === "primary") this.armSteerGrace(result);
+      return; // injections still open: wait for their responses before settling
+    }
+    this.clearSteerGrace();
     if (failure !== null) {
       this.running = false;
       console.warn(`[aiti-qoder-agent] session/prompt failed${kind === "steer" ? " (steer)" : ""}: ${failure}`);
@@ -2072,7 +2102,48 @@ export class QoderHandle {
     this.liveHistory.push(historyEntry);
     const mirrorId = `acp-steer-${++this.steerSeq}`;
     this.q.registerSteer(mirrorId, text);
-    void this.sendPromptTurn(prompt, "steer", { text, images, mirrorId, historyEntry }, QoderHandle.STEER_TIMEOUT_MS);
+    this.pendingSteers.set(mirrorId, { abandoned: false });
+    void this.sendPromptTurn(
+      prompt,
+      "steer",
+      { text, images, mirrorId, historyEntry },
+      QoderHandle.PROMPT_TIMEOUT_MS,
+    );
+  }
+
+  /**
+   * Arm the post-primary grace window for injections that have not been answered yet.
+   * Expiry = silence is read as "consumed": mirror leaves the panel, bubble stays, and
+   * the turn settles — no re-queue, because the CLI already drained the text mid-turn
+   * (probe-measured) and re-sending it would duplicate the message.
+   */
+  private armSteerGrace(primaryResult: Record<string, unknown> | null): void {
+    if (this.steerGraceTimer) return;
+    this.steerGraceTimer = setTimeout(() => {
+      this.steerGraceTimer = null;
+      let abandoned = 0;
+      for (const [mirrorId, rec] of this.pendingSteers) {
+        if (rec.abandoned) continue;
+        rec.abandoned = true;
+        abandoned += 1;
+        this.q.drainSteer([mirrorId]);
+      }
+      if (!abandoned) return;
+      this.promptsInFlight = Math.max(0, this.promptsInFlight - abandoned);
+      console.warn(
+        `[aiti-qoder-agent] ${abandoned} steer 注入在整轮收口后 ${QoderHandle.STEER_GRACE_MS}ms 内无响应：`
+        + "CLI 已在迭代边界 drain（NEXT 语义），按已消费处理，不重复入队",
+      );
+      if (this.promptsInFlight > 0) return;
+      this.finishTurn(primaryResult);
+    }, QoderHandle.STEER_GRACE_MS);
+    this.steerGraceTimer.unref?.();
+  }
+
+  private clearSteerGrace(): void {
+    if (!this.steerGraceTimer) return;
+    clearTimeout(this.steerGraceTimer);
+    this.steerGraceTimer = null;
   }
 
   /**
@@ -2081,6 +2152,7 @@ export class QoderHandle {
    * (cancelled → stopReason "aborted", the host abort semantics) and drains the queue.
    */
   private finishTurn(result: Record<string, unknown> | null): void {
+    this.clearSteerGrace();
     this.running = false;
     this.flushStreamMessages();
     const stopReason = String(result?.stopReason ?? "end_turn");
