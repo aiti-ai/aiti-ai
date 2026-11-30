@@ -172,18 +172,24 @@ test("gitlab repos and branches mapping (self-hosted base)", async () => {
 
 test("builtin providers expose a consistent contract", () => {
   const ids = BUILTIN_PROVIDERS.map((p) => p.id);
-  assert.deepEqual(ids, ["yunxiao", "github", "gitee", "gitlab", "coding", "atomgit", "cnb", "gitea", "bitbucket"]);
+  assert.deepEqual(ids, ["yunxiao", "github", "gitee", "gitlab", "coding", "atomgit", "cnb", "gitea", "bitbucket",
+    "jira", "linear", "azureboards", "tapd", "youtrack", "feishu-project"]);
   for (const p of BUILTIN_PROVIDERS) {
     assert.equal(p.contract, 1);
     assert.ok(p.capabilities.auth.includes("pat"), `${p.id} supports PAT`);
     assert.equal(typeof p.httpFor, "function");
     assert.ok(p.capabilities.workItems, `${p.id} has work items`);
-    assert.ok(p.capabilities.code, `${p.id} has code`);
+    /* Pure work-item platforms intentionally have no code capability. */
+    if (p.capabilities.code) assert.equal(typeof p.httpFor, "function", `${p.id} has httpFor`);
+    else {
+      assert.ok(p.capabilities.workItems, `${p.id} has work items without code`);
+      assert.deepEqual(p.capabilities.clone, [], `${p.id} has no clone methods`);
+    }
     for (const f of p.capabilities.workItems.filters) {
       assert.ok(["text", "multi", "user", "tags", "bool", "range"].includes(f.kind));
       if (f.kind === "multi") assert.ok(Array.isArray(f.options) && f.options.length > 0);
     }
-    if (p.capabilities.code.mergeRequests === "write") assert.equal(typeof p.code.createMR, "function");
+    if (p.capabilities.code?.mergeRequests === "write") assert.equal(typeof p.code.createMR, "function");
     const d = describeProvider(p);
     assert.equal(d.id, p.id);
     assert.equal(d.defaults.branch, "{type}_{id}");

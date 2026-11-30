@@ -20,6 +20,7 @@ export default {
     "codehub", "研发平台", "云效", "yunxiao", "github", "gitee", "gitlab",
     "coding", "腾讯云 CODING", "atomgit", "gitcode", "AtomGit | GitCode", "cnb", "云原生构建",
     "gitea", "forgejo", "codeberg", "bitbucket", "sourceforge",
+    "jira", "linear", "azureboards", "azure boards", "tapd", "youtrack", "feishu-project", "飞书项目",
     "工作项", "work item", "issue", "repository", "分支", "branch", "merge request",
   ],
   client: "dist/aiti-codehub-client.mjs",
@@ -71,7 +72,7 @@ export default {
 
   ai: {
     manage: true,
-    intro: "AI 能帮我查云效 / GitHub / Gitee / GitLab 的工作项、仓库与分支，按工作项建分支，创建合并请求",
+    intro: "AI can read work items and timelines across Yunxiao, GitHub, Gitee, GitLab, Jira, Linear, Azure Boards, TAPD, YouTrack and Feishu Project, browse repos where the platform hosts code, create local branches from work items, and open merge requests where supported",
     skills: "skills",
   },
 
