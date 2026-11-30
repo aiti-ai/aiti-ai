@@ -231,14 +231,18 @@ export function createKeeperCore(opts) {
   function onChange(snap) {
     try {
       lastSnap = snap;
-      // 水合窗口补偿：恢复过的文本若被 hydration 重渲染清空（框空），重放
+      // Hydration-window compensation: text/images that were restored and then
+      // wiped by a hydration re-render (empty box) get replayed. An image-only
+      // draft always has value "" — comparing text alone would mistake
+      // "images were wiped" for "the box already shows the restore" and drop
+      // the stage, so images must be compared too.
       if (stagedRestore) {
         if (snap.hasInput) {
           stagedRestore = null; // 用户已有输入：本页最大，放弃 stage
-        } else if (snap.value !== stagedRestore.value) {
+        } else if (snap.value !== stagedRestore.value || !sameImages(Array.isArray(snap.images) ? snap.images : [], stagedRestore.images ?? [])) {
           if (onRestore({ value: stagedRestore.value, images: stagedRestore.images })) stagedRestore = null;
         } else {
-          stagedRestore = null; // 框内已是恢复值
+          stagedRestore = null; // box already shows the restore (text AND images match)
         }
       }
       if (pendingScan && currentKey) {

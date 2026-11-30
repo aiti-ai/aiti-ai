@@ -555,6 +555,69 @@ test("纯图片草稿刷新恢复：新实例 scan 进框", async () => {
   assert.equal(restored.images[0].mimeType, IMG_B.mimeType);
 });
 
+test("水合窗口竞态：纯图片草稿被 hydration 抹掉后重放（不因文本恒空而丢 stage）", async () => {
+  // Regression: the staged-restore hydration compensation used to compare
+  // text only. An image-only draft always has value "", so a cleared-box
+  // snapshot matched the staged text and consumed the stage without
+  // replaying — the image was lost to the hydration race.
+  const st = mockStorage();
+  const { core, restoreCalls } = makeCore(st);
+  const pk = "new:hyd:/tmp/ws";
+  core.onKeyChange(undefined, pk);
+  core.onChange(snapImgs([IMG_A]));
+  await sleep(20);
+  // simulate switch-back / remount: pendingScan fires on the clear-screen snapshot
+  core.onKeyChange(pk, pk);
+  core.onChange(snap("")); // empty box -> scan -> applyRestore (image-only, stage kept)
+  assert.equal(restoreCalls.filter((r) => r.images?.length).length, 1, "scan 应恢复纯图片草稿");
+  // hydration re-render wipes the box IMMEDIATELY (still no text — value stays ""):
+  // must replay before the scheduleScan fallback timer consumes the stage
+  core.onChange(snap(""));
+  assert.equal(restoreCalls.filter((r) => r.images?.length).length, 2, "图片被 hydration 抹掉后必须重放（不能只比文本消费 stage）");
+  // once the box shows the restored images, no more replays (stage consumed / hasInput)
+  await sleep(20); // let the scheduleScan fallback timer run out on a consumed stage
+  core.onChange(snapImgs([IMG_A]));
+  assert.equal(restoreCalls.filter((r) => r.images?.length).length, 2, "框内已是恢复值后不得再重放");
+});
+
+test("rekeyDraft（宿主 park 链路）搬移纯图片草稿不丢", async () => {
+  const st = mockStorage();
+  const { core } = makeCore(st);
+  core.onKeyChange(undefined, "new:p1:/tmp/ws");
+  core.onChange(snapImgs([IMG_A]));
+  await sleep(20);
+  // host parks the fresh composer draft when leaving for a session (AppShell)
+  core.rekeyDraft("new:p1:/tmp/ws", "parked-new:/tmp/ws");
+  await sleep(20); // setDraft debounces to storage via flushMs
+  assert.equal(st.getItem("crashrestore-new:/tmp/ws"), null, "原槽位应已搬走");
+  const parked = JSON.parse(decodeStored(st.getItem("crashrestore-parked-new:/tmp/ws")) ?? "{}");
+  assert.equal(parked.images?.length, 1, "parked 槽位必须携带图片");
+  // "New" later: parked draft comes back to the fresh composer slot
+  const back = core.rekeyDraft("parked-new:/tmp/ws", "new:p2:/tmp/ws");
+  assert.equal(back?.images?.length, 1, "rekey 回搬必须带回图片");
+  await sleep(20);
+  const restored = JSON.parse(decodeStored(st.getItem("crashrestore-new:/tmp/ws")) ?? "{}");
+  assert.equal(restored.images?.length, 1, "切回后共享槽位应有图片");
+});
+
+test("恢复后同内容快照不回写不清槽（known/knownImages 同步无贡献）", async () => {
+  const st = mockStorage();
+  const { core } = makeCore(st);
+  core.onKeyChange(undefined, "sid-sync");
+  core.onChange(snapImgs([IMG_A]));
+  await sleep(20);
+  const bodyBefore = decodeStored(st.getItem("crashrestore-sid-sync"));
+  // remount: scan restores the image-only draft into the box,
+  // then the broadcast lands with the same images -> no contribution, no write
+  core.onKeyChange("sid-sync", "sid-sync");
+  core.onChange(snap("")); // clear-screen snapshot -> scan restore
+  await sleep(10);
+  core.onChange(snapImgs([IMG_A])); // box now shows the restored images
+  await sleep(30);
+  const bodyAfter = decodeStored(st.getItem("crashrestore-sid-sync"));
+  assert.equal(bodyAfter, bodyBefore, "无贡献快照不得改写槽位内容（flushAll 重写仅刷 ts，体不得变）");
+});
+
 test("中文/混合草稿编码无损（TextEncoder→btoa 链路）", async () => {
   const st = mockStorage();
   const cn = "外部 agent 的 modesl切换支持。1、拿到外部的models 🤖 emoji too";
