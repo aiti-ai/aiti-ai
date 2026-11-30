@@ -44,7 +44,7 @@ interface DevinSessionRow {
   main_chain_id: number | null;
 }
 interface DevinNodeRow { node_id: number; parent_node_id: number | null; chat_message: string | null; created_at: number | null }
-interface DevinMessage { role?: string; content?: unknown }
+interface DevinMessage { role?: string; content?: unknown; reasoning?: unknown; thinking?: unknown }
 
 function isoSeconds(sec: number | null | undefined): string {
   if (!sec || sec <= 0) return new Date(0).toISOString();
@@ -61,6 +61,19 @@ function contentText(content: unknown): string {
       .trim();
   }
   return "";
+}
+
+/** Reasoning carried on the message itself (older local builds) or as thinking blocks. */
+function reasoningText(m: DevinMessage): string {
+  const own = typeof m.reasoning === "string" ? m.reasoning : typeof m.thinking === "string" ? m.thinking : "";
+  if (own.trim()) return own;
+  if (!Array.isArray(m.content)) return "";
+  return m.content
+    .filter((b) => b && typeof b === "object" && /^(thinking|reasoning)$/.test(String((b as { type?: unknown }).type ?? ""))
+      && typeof (b as { text?: unknown }).text === "string")
+    .map((b) => (b as { text: string }).text)
+    .filter((t) => t.trim())
+    .join("\n\n");
 }
 
 function openDb(): DatabaseSync | null {
@@ -159,13 +172,24 @@ export function createDevinCliAdapter(): AgentAdapter {
 
         const messages: IndexedMessage[] = [];
         let firstUser = "", lastMessage = "";
+        // Thinking-only nodes are reasoning: attach to the next assistant node (a row of
+        // their own would be an empty bubble).
+        let pendingThinking = "";
         for (const n of ordered) {
           if (!n.chat_message) continue;
           let m: DevinMessage;
           try { m = JSON.parse(n.chat_message) as DevinMessage; } catch { continue; }
           const role = m.role;
-          if (role !== "user" && role !== "assistant" && role !== "tool") continue; // system/thinking etc. stay off the timeline
+          if (role !== "user" && role !== "assistant" && role !== "tool") {
+            // A reasoning node carries its text as content (string or blocks) or on the
+            // message itself; both shapes land here.
+            const isThought = /^(thinking|reasoning|thought)$/i.test(String(role ?? ""));
+            const thought = reasoningText(m) || (isThought ? contentText(m.content) : "");
+            if (thought) pendingThinking += (pendingThinking ? "\n\n" : "") + thought;
+            continue; // system rows stay off the timeline
+          }
           const text = contentText(m.content);
+          const thought = role === "assistant" ? (pendingThinking || reasoningText(m)) : "";
           if (!text) continue;
           if (role === "tool") {
             messages.push({ entryId: `${messages.length + 1}`, role: "toolResult", ts: isoSeconds(n.created_at), text: text.slice(0, 2000) });
@@ -174,9 +198,11 @@ export function createDevinCliAdapter(): AgentAdapter {
               entryId: `${messages.length + 1}`,
               role,
               ts: isoSeconds(n.created_at),
+              ...(role === "assistant" && thought ? { thinking: thought } : {}),
               text,
               ...(role === "assistant" && row.model ? { model: row.model, provider: "devin" } : {}),
             });
+            if (role === "assistant") pendingThinking = "";
           }
           if (role === "user" && !firstUser) firstUser = text;
           lastMessage = text;

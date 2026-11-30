@@ -157,7 +157,7 @@ test("qwen: ~/.qwen/tmp/<hash>/chats/session-*.json（gemini 形状复用）", (
 });
 
 /* ── grok（真机 2026-11-09 登录会话形状）── */
-test("grok: <enc-cwd>/<uuid>/summary.json + updates.jsonl ACP 帧（thought 不进文本）", () => {
+test("grok: <enc-cwd>/<uuid>/summary.json + updates.jsonl ACP 帧（thought 挂到答复行，不进正文）", () => {
 	const sid = "01a1c031-57a9-7682-806f-0746d8f3c23f";
 	const dir = join(homedir(), ".grok", "sessions", "%2Ftmp%2Fproj", sid);
 	mkdirSync(dir, { recursive: true });
@@ -181,7 +181,8 @@ test("grok: <enc-cwd>/<uuid>/summary.json + updates.jsonl ACP 帧（thought 不�
 	assert.ok(p);
 	assert.equal(p.meta.cwd, "/tmp/proj", "cwd 来自 summary.info（真实路径非编码目录名）");
 	assert.equal(p.meta.messageCount, 2, "thought 块不计入");
-	assert.equal(p.messages[1].text, "PONG");
+	assert.equal(p.messages[1].text, "PONG", "thought 不混进正文");
+	assert.equal(p.messages[1].thinking, "should not count", "thought 挂到它其后那条答复行");
 });
 
 /* ── hermes（state.db SQLite，真机 2026-11-09 PONG 会话形状）── */
