@@ -59,6 +59,11 @@ export type SwitchResult = {
   info: HostingInfo;
 };
 
+export type StopResult = {
+  ok: true;
+  info: HostingInfo;
+};
+
 /** Normalized account quota from a backend's get_usage capability (e.g. qoder credits + buckets). */
 export type BackendUsage = {
   provider?: string;
@@ -96,9 +101,10 @@ export type HostingState = {
   loading: boolean;
   error: string | null;
   switching: HostingMode | null;
+  stopping: boolean;
 };
 
-const EMPTY: HostingState = { info: null, loading: false, error: null, switching: null };
+const EMPTY: HostingState = { info: null, loading: false, error: null, switching: null, stopping: false };
 
 export function localizeText(value: LocalizedText | undefined, locale: string): string | undefined {
   if (typeof value === "string") return value || undefined;
@@ -130,6 +136,15 @@ export async function switchHosting(sessionId: string, mode: HostingMode): Promi
     body: JSON.stringify({ mode }),
   });
   return (await readJson(response)) as SwitchResult;
+}
+
+/** Stop the session's live agent process (idle only; the session file/history is kept). */
+export async function stopHosting(sessionId: string): Promise<StopResult> {
+  const response = await fetch(apiUrl(`/api/sessions/${encodeURIComponent(sessionId)}/hosting`), {
+    method: "DELETE",
+    headers: { accept: "application/json" },
+  });
+  return (await readJson(response)) as StopResult;
 }
 
 type SubscribeTopics = (
@@ -216,7 +231,21 @@ export function useHosting(sessionId: string | null | undefined) {
     }
   }, [sessionId]);
 
-  return { ...state, refresh, switchMode };
+  const stopProcess = useCallback(async (): Promise<{ ok: boolean; error?: string }> => {
+    if (!sessionId) return { ok: false, error: "session id is missing" };
+    setState((prev) => ({ ...prev, stopping: true, error: null }));
+    try {
+      const result = await stopHosting(sessionId);
+      setState((prev) => ({ ...prev, info: result.info ?? prev.info, stopping: false, error: null }));
+      return { ok: true };
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      setState((prev) => ({ ...prev, stopping: false, error: message }));
+      return { ok: false, error: message };
+    }
+  }, [sessionId]);
+
+  return { ...state, refresh, switchMode, stopProcess };
 }
 
 export type HostingController = ReturnType<typeof useHosting>;

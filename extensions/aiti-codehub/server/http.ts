@@ -40,6 +40,24 @@ export function sanitizeErrorText(input: string): string {
   return s.slice(0, 600);
 }
 
+/**
+ * Recognize ForgeHttpError-shaped errors across package boundaries: third-party
+ * providers shipped as separate extensions cannot import this class, so their
+ * errors are recognized structurally (same class name + a valid code + message)
+ * and mapped by routes.ts exactly like built-in ones.
+ */
+const HTTP_ERROR_CODES = new Set<string>(["auth", "forbidden", "rate_limited", "not_found", "bad_request", "network", "server", "unknown"]);
+
+export function isForgeHttpError(e: unknown): e is ForgeHttpError {
+  if (e instanceof ForgeHttpError) return true;
+  if (!e || typeof e !== "object") return false;
+  const o = e as { name?: unknown; code?: unknown; message?: unknown };
+  return o.name === "ForgeHttpError"
+    && typeof o.message === "string"
+    && typeof o.code === "string"
+    && HTTP_ERROR_CODES.has(o.code);
+}
+
 function statusCode(status: number): ForgeHttpError["code"] {
   if (status === 401) return "auth";
   if (status === 403) return "forbidden";

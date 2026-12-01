@@ -1,7 +1,7 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { ensureReadability, agentMeta, agentShort } from "./agent-meta";
 import { fetchBackendUsage, localizeText, type BackendUsage, type HostingController, type HostingInfo, type HostingMode, type HostingModeOption } from "./hosting-client";
-import { getLocale, showToast, t } from "./host-shim";
+import { ensureMaterialized, getLocale, onExtSvcChange, showToast, t, extSvc } from "./host-shim";
 
 function tOr(key: string, fallback: string): string {
   const value = t(key);
@@ -24,6 +24,50 @@ function pidHint(info: HostingInfo): string {
     ? ` · ${tOr("badge.pid.wrapper", "wrapper {pid}").replace("{pid}", String(info.wrapperPid))}`
     : "";
   return `${scope}${wrapper}`;
+}
+
+/** Clickable PID: opens the proc-tree extension's detail drawer for the process
+ * (cross-extension client service; rendered as plain text when it is absent).
+ * aiti-proc-tree is lazily loaded: on first render the service is usually not
+ * registered yet, so we pull its bundle (ensureMaterialized) and re-render as
+ * soon as the service comes up. */
+function PidValue(props: { pid: number; hint: string }) {
+  const [openProcDetails, setOpenProcDetails] = useState<((pid: number) => void) | undefined>(() => extSvc<(pid: number) => void>("aiti-proc-tree.openPid"));
+  useEffect(() => {
+    if (openProcDetails) return;
+    ensureMaterialized("aiti-proc-tree");
+    // Re-render when the lazy provider registers (host service-change events;
+    // hosts without them keep the plain-text PID — fail-honest, no polling).
+    const off = onExtSvcChange((key, phase) => {
+      if (key === "aiti-proc-tree.openPid") setOpenProcDetails(phase === "up" ? extSvc<(pid: number) => void>(key) : undefined);
+    });
+    return () => { off?.(); };
+  }, [openProcDetails]);
+  if (!openProcDetails) return <>{props.pid}</>;
+  return (
+    <button
+      type="button"
+      data-agent-badge-pid="1"
+      title={`${tOr("badge.pid.open", "Open process details")} — ${props.hint}`}
+      onClick={() => {
+        try { openProcDetails(props.pid); } catch { /* panel may have just unloaded */ }
+      }}
+      style={{
+        background: "none",
+        border: "none",
+        padding: 0,
+        margin: 0,
+        color: "var(--accent, #4c8bf5)",
+        cursor: "pointer",
+        font: "inherit",
+        letterSpacing: "inherit",
+        textDecoration: "underline dotted",
+        textUnderlineOffset: 2,
+      }}
+    >
+      {props.pid}
+    </button>
+  );
 }
 
 function reasonText(option: HostingModeOption, controller: HostingController): string {
@@ -69,15 +113,17 @@ const rowValueStyle = {
 };
 
 /** Renders as two grid items of the surrounding `rowsGridStyle` container. */
-function Row(props: { label: string; value: string; title?: string; mono?: boolean }) {
+function Row(props: { label: string; value: ReactNode; title?: string; mono?: boolean; action?: ReactNode }) {
+  const title = props.title ?? (typeof props.value === "string" || typeof props.value === "number" ? String(props.value) : undefined);
   return (
     <>
       <span style={rowLabelStyle}>{props.label}</span>
       <span
         style={{ ...rowValueStyle, ...(props.mono ? { fontFamily: "var(--font-mono, monospace)", fontSize: 11 } : {}) }}
-        title={props.title ?? props.value}
+        title={title}
       >
         {props.value}
+        {props.action}
       </span>
     </>
   );
@@ -86,10 +132,28 @@ function Row(props: { label: string; value: string; title?: string; mono?: boole
 const fmtNum = (n: number): string => n.toLocaleString(undefined, { maximumFractionDigits: 2 });
 
 /**
+ * Mirror a fresh quota read into the host's stats-row chip: the host keeps its own
+ * backendUsage snapshot (refreshed only on state arrival / run end), so a quota read
+ * in this panel would otherwise leave the stats chip showing a stale number.
+ * `pi-web.session.refreshBackendUsage()` re-runs the host's get_usage immediately;
+ * it lands on the same server-side shared cache (in-flight promise / 60s TTL) this
+ * panel just populated, so the nudge adds zero extra upstream API traffic.
+ * Guarded to the host's *current* session (the chip only shows that one) and fully
+ * optional-member safe (old hosts / no mounted wrapper are no-ops).
+ */
+function syncHostUsage(sessionId: string): void {
+  const svc = extSvc<{ get?(): { sessionId?: string | null }; refreshBackendUsage?(): void }>("pi-web.session");
+  if (!svc || svc.get?.()?.sessionId !== sessionId) return;
+  try { svc.refreshBackendUsage?.(); } catch { /* best-effort by contract */ }
+}
+
+/**
  * Account quota row for backend sessions (get_usage capability; qoder credits/buckets today).
  * Fetches once on mount, click-to-refresh; no polling. Failure semantics: never fetched → the
  * row renders nothing; fetched before but refresh failed → last value dims with the fetch time
  * in the title (data courtesy of the backend extension, so a stale number beats no number).
+ * Every successful read also nudges the host's stats-row chip via syncHostUsage, so the
+ * ◈-chip and this row always agree without any extra upstream query.
  */
 function QuotaRow(props: { sessionId: string }) {
   const [usage, setUsage] = useState<BackendUsage | null>(null);
@@ -106,6 +170,7 @@ function QuotaRow(props: { sessionId: string }) {
         setUsage(u);
         setFetchedAt(Date.now());
         setStale(false);
+        syncHostUsage(props.sessionId);
       } else {
         setStale(true); // never fetched → stays hidden below; had a value → keep it dimmed
       }
@@ -140,12 +205,68 @@ function QuotaRow(props: { sessionId: string }) {
         role="button"
         tabIndex={0}
         title={title}
-        onClick={() => { if (!busy) { setStale(false); void fetchBackendUsage(props.sessionId).then((u) => { if (u) { setUsage(u); setFetchedAt(Date.now()); } else { setStale(true); } }); } }}
+        onClick={() => { if (!busy) { setStale(false); void fetchBackendUsage(props.sessionId).then((u) => { if (u) { setUsage(u); setFetchedAt(Date.now()); syncHostUsage(props.sessionId); } else { setStale(true); } }); } }}
         style={{ ...rowValueStyle, cursor: busy ? "default" : "pointer", color: exceeded ? "var(--danger, #ef4444)" : stale ? "var(--text-dim, #777)" : "var(--text, #ddd)", opacity: stale ? 0.75 : 1 }}
       >
         {parts.join(" · ")}{exceeded ? ` · ${tOr("badge.quota.exceeded", "quota exhausted")}` : ""}
       </span>
     </>
+  );
+}
+
+/** Stop button rendered right after the PID value: an idle process can be stopped
+ * here — the exact state where no other stop entry exists on the web side.
+ * Running turns disable it (the composer's stop owns the turn); TUI-owned
+ * sessions are stopped in the terminal. Goes through the hosting layer
+ * (wrapper.kill / handle.dispose / rpc shutdown), not a raw pid signal. */
+function StopProcessButton(props: {
+  info: HostingInfo;
+  controller: HostingController;
+  onResult: (ok: boolean, message: string) => void;
+}) {
+  const { info, controller } = props;
+  const busy = controller.stopping;
+  const disabled = busy || info.running || info.mode === "tui-bridge";
+  const title = busy
+    ? tOr("badge.stopping", "Stopping…")
+    : info.running
+      ? tOr("badge.stop.runningHint", "Running — stop the turn first")
+      : info.mode === "tui-bridge"
+        ? t("badge.bridgeNotice")
+        : info.mode === "in-process"
+          ? tOr("badge.stop.inProcess", "Stop the in-process runtime (pi-web itself is not affected)")
+          : tOr("badge.stop.title", "Stop process");
+  return (
+    <button
+      type="button"
+      data-agent-badge-stop="1"
+      aria-label={title}
+      title={title}
+      disabled={disabled}
+      onClick={() => {
+        void controller.stopProcess().then((result) => {
+          if (result.ok) props.onResult(true, tOr("badge.stop.done", "Process stopped"));
+          else props.onResult(false, tOr("badge.stop.failed", "Stop failed: {error}").replace("{error}", result.error || "unknown"));
+        });
+      }}
+      style={{
+        display: "inline-block",
+        marginLeft: 8,
+        padding: "1px 7px",
+        borderRadius: 5,
+        border: `1px solid ${disabled ? "var(--border, #444)" : "var(--danger, #ef4444)66"}`,
+        background: "none",
+        color: disabled ? "var(--text-dim, #777)" : "var(--danger, #ef4444)",
+        cursor: disabled ? "default" : "pointer",
+        fontSize: 9.5,
+        lineHeight: 1.7,
+        fontFamily: "inherit",
+        opacity: disabled ? 0.55 : 1,
+        verticalAlign: "middle",
+      }}
+    >
+      {busy ? tOr("badge.stopping", "Stopping…") : tOr("badge.stop.short", "Stop")}
+    </button>
   );
 }
 
@@ -481,7 +602,21 @@ export function HostingPanel(props: {
               <Row label={t("badge.field.agent")} value={agent} mono />
               <Row label={t("badge.field.backend")} value={backend} />
               <Row label={t("badge.mode.title")} value={modeText} />
-              {info.pid ? <Row label={t("badge.field.pid")} value={String(info.pid)} mono title={pidHint(info)} /> : null}
+              {info.pid ? (
+                <Row
+                  label={t("badge.field.pid")}
+                  value={<PidValue pid={info.pid} hint={pidHint(info)} />}
+                  mono
+                  title={pidHint(info)}
+                  action={info.alive ? (
+                    <StopProcessButton
+                      info={info}
+                      controller={controller}
+                      onResult={(ok, message) => { setNotice(ok ? null : message); showToast(message); }}
+                    />
+                  ) : undefined}
+                />
+              ) : null}
               {info.runner ? <Row label={t("badge.field.detachRunner")} value={info.runner} /> : null}
               {info.alive ? <Row label={t("badge.field.detached")} value={detached ? t("badge.yes") : t("badge.no")} /> : null}
               {info.writers !== undefined ? <Row label={t("badge.field.writers")} value={tOr("badge.writers.count", "{count} connections").replace("{count}", String(info.writers))} /> : null}

@@ -76,6 +76,17 @@ export function extSvc<T = any>(key: string): T | undefined {
   return _ctx?.getExtService?.(key);
 }
 
+/** Subscribe to cross-extension client services coming up/down (lazy providers). */
+export function onExtSvcChange(cb: (key: string, phase: "up" | "down") => void): (() => void) | undefined {
+  const fn = _ctx?.onExtServiceChange;
+  return typeof fn === "function" ? fn(cb) : undefined;
+}
+
+/** Pull a lazy extension's client bundle in (e.g. aiti-proc-tree before its service appears). */
+export function ensureMaterialized(extId: string): void {
+  try { _ctx?.ensureMaterialized?.(extId); } catch { /* old host */ }
+}
+
 export function showToast(text: string): void {
   try {
     extSvc("pi-web.toast")?.show?.(text);
