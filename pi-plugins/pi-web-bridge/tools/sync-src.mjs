@@ -14,6 +14,7 @@
 //
 // Usage: node tools/sync-src.mjs   (wired as the package `prepack` script)
 import { copyFileSync, mkdirSync, readFileSync, writeFileSync, existsSync } from "node:fs";
+import { spawnSync } from "node:child_process";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -74,9 +75,15 @@ if (existsSync(guardTypes)) copyFileSync(guardTypes, join(pkg, "src", "registrat
 
 mkdirSync(join(pkg, "dist"), { recursive: true });
 if (!existsSync(bundleSrc)) {
-  console.error(`[pi-web-bridge] connector bundle missing: ${bundleSrc}`);
-  console.error("[pi-web-bridge] build it first: node packages/aiti-devtools-pi/tools/build.mjs");
-  process.exit(1);
+  // CI checkouts carry no packages/*/dist (untracked) — build the bundle here
+  // instead of failing; the repo-root node_modules (npm ci) provides esbuild.
+  console.log(`[pi-web-bridge] connector bundle missing: ${bundleSrc} — building`);
+  const built = spawnSync(process.execPath, [join(repo, "packages", "aiti-devtools-pi", "tools", "build.mjs")], { stdio: "inherit" });
+  if (built.status !== 0 || !existsSync(bundleSrc)) {
+    console.error(`[pi-web-bridge] connector bundle could not be built: ${bundleSrc}`);
+    console.error("[pi-web-bridge] build it manually: node packages/aiti-devtools-pi/tools/build.mjs");
+    process.exit(1);
+  }
 }
 copyFileSync(bundleSrc, join(pkg, "dist", "aiti-devtools-pi.js"));
 
