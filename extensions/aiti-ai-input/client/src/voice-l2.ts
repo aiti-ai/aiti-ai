@@ -46,6 +46,7 @@ try {
   let l2Chunks: Blob[] = [];
   let l2Mime = "audio/webm";
   let l2Visualizer: HTMLCanvasElement | null = null;
+  let l2CandRow: HTMLDivElement | null = null;   // 合并面板的文本行（波形 + 文本同窗）
   let l2CandPanel: HTMLDivElement | null = null;
   let l2AudioContext: AudioContext | null = null;
   let l2Analyser: AnalyserNode | null = null;
@@ -236,8 +237,8 @@ try {
 
   // 候选面板内容（实时候选词）：状态圆点 + 文本
   const l2Cand = (html: string) => {
-    if (!l2CandPanel) return;
-    l2CandPanel.innerHTML = '<div style="width:8px;height:8px;border-radius:50%;background:var(--ok, #10b981);display:inline-block;margin-right:7px;flex:0 0 auto" aria-hidden="true"></div><div style="flex:1 1 auto;min-width:0;line-height:1.45;word-break:break-all">' + html + '</div>';
+    if (!l2CandRow) return;
+    l2CandRow.innerHTML = '<div style="width:8px;height:8px;border-radius:50%;background:var(--ok, #10b981);display:inline-block;margin-right:7px;flex:0 0 auto" aria-hidden="true"></div><div style="flex:1 1 auto;min-width:0;line-height:1.45;word-break:break-all">' + html + '</div>';
   };
 
   // 候选面板 +（可选）声纹窗口锚定在录音按钮上方；无 canvas（小屏）时面板也照常定位
@@ -284,10 +285,15 @@ try {
     l2CandPanel = document.createElement("div");
     l2CandPanel.id = "aiti-voice-candidates";
     Object.assign(l2CandPanel.style, {
-      position: "fixed", width: "300px", minHeight: "42px", boxSizing: "border-box", padding: "10px 12px",
-      background: "rgba(17,24,39,.96)", borderRadius: "14px", border: "1px solid #374151", zIndex: "2147483647",
-      boxShadow: "0 10px 30px rgba(0,0,0,.35)", color: "#e5e7eb", fontSize: "15px", display: "flex", alignItems: "center",
+      position: "fixed", width: "300px", boxSizing: "border-box",
+      background: "rgba(17,24,39,.96)", borderRadius: "16px", border: "1px solid #374151", zIndex: "2147483647",
+      boxShadow: "0 10px 30px rgba(0,0,0,.35)", color: "#e5e7eb", fontSize: "15px",
+      display: "flex", flexDirection: "column", alignItems: "stretch", overflow: "hidden",
     } as Partial<CSSStyleDeclaration>);
+    // 合并面板：波形槽（音频图成功时插入）+ 文本行（状态点 + 实时文本/候选）——单窗单锚点
+    l2CandRow = document.createElement("div");
+    l2CandRow.style.cssText = "display:flex;align-items:center;padding:10px 12px;min-height:42px";
+    l2CandPanel.appendChild(l2CandRow);
     l2Cand('<span style="color:var(--text-dim, #9ca3af)">' + (streaming ? "实时识别中…" : "识别中…") + '</span>');
     // 音频图：显式锁 16k context（浏览器内部重采样硬件流）——曾依赖默认采样率 + 线性重采样，
     //   16k 原生麦克风设备下 Chrome 回调内容标称错位 → 时长膨胀 3 倍（慢放人声）→ VAD 切不出句/识别全空；
@@ -362,12 +368,9 @@ try {
     if (ok) {
       l2Visualizer = document.createElement("canvas");
       l2Visualizer.id = "aiti-voice-visualizer";
-      Object.assign(l2Visualizer.style, {
-        position: "fixed", width: "300px", height: "90px", background: "#111827", borderRadius: "16px",
-        border: "1px solid #374151", zIndex: "2147483647", boxShadow: "0 10px 30px rgba(0,0,0,.35)", display: "block",
-      } as Partial<CSSStyleDeclaration>);
-      l2Visualizer.width = 600; l2Visualizer.height = 180;
-      document.body.appendChild(l2Visualizer);
+      Object.assign(l2Visualizer.style, { width: "100%", height: "84px", display: "block", background: "transparent" });
+      l2Visualizer.width = 600; l2Visualizer.height = 168;
+      l2CandPanel.insertBefore(l2Visualizer, l2CandRow); // 波形在上、识别文本在下
     }
     document.body.appendChild(l2CandPanel);
     l2AnchorVisualizer(); // 先挂 DOM 再定位，offsetHeight 才准（不再监听 resize，避免移动端 resize 风暴）
