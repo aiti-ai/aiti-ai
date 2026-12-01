@@ -730,6 +730,7 @@ try {
   let l2WebRec: any = null;
   let l2VisStream: MediaStream | null = null;   // webapi 通道的并行取流：只喂波形，不参与识别
   const l2StartWebApi = async (gen: number, fallback?: () => void) => {
+    l2PanelKind = "webapi"; // 引擎 chip 显示「浏览器引擎」
     const SR = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
     if (!SR) {
       // 浏览器不支持 → 直接回退配置引擎（不弹面板打扰）
