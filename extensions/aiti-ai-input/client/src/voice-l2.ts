@@ -842,11 +842,13 @@ try {
     // abort 并回退配置引擎（一次 round 一次，避免回退后再次误判）
     let sawResult = false;
     const sawResultMark = () => { sawResult = true; };
-    rec.addEventListener("result", sawResultMark);
-    rec.addEventListener("error", sawResultMark);
+    const prevOnResult = rec.onresult;
+    const prevOnError = rec.onerror;
+    rec.onresult = (ev: any) => { sawResultMark(); prevOnResult && prevOnResult(ev); };
+    rec.onerror = (ev: any) => { sawResultMark(); prevOnError && prevOnError(ev); };
     const timeoutFallback = setTimeout(() => {
-      rec.removeEventListener("result", sawResultMark);
-      rec.removeEventListener("error", sawResultMark);
+      rec.onresult = prevOnResult;
+      rec.onerror = prevOnError;
       if (gen !== l2Gen || sawResult || l2Canceled) return;
       try { l2Cand('<span style="color:var(--text-dim, #9ca3af)">浏览器识别无响应，已切换到配置引擎…</span>'); } catch {}
       try { rec.abort(); } catch {}
@@ -891,6 +893,7 @@ try {
     if (opts?.mode) l2Mode = opts.mode;
     l2Starting = true;
     l2StopRequested = false;
+    l2Canceled = false;   // 新轮复位：上一轮的取消标记不得污染本轮广播（否则按钮卡「已取消」黄态）
     l2Canceled = false;
     l2StreamReady = false;
     // 实时引擎决策：asr.model.stream = SenseVoice（默认）→ 伪实时分句（VAD 切句+秒出），
@@ -1079,11 +1082,12 @@ try {
     if (l2WebRec) {
       try { (cancel ? l2WebRec.abort() : l2WebRec.stop()); } catch {}
       l2WebRec = null;
-      l2Recording = false;
-      l2Starting = false;
-      // Chrome continuous 模式 stop()/abort() 不保证 onend —— 同步收尾（面板/波形/流），不赌事件
+      // Chrome continuous 模式 stop()/abort() 不保证 onend —— 同步收尾（面板/波形/流），
+      // 且 l2StopVisualizer 内部广播 recording=false（必须在提前复位前调用，否则触发组件视觉卡死）
       if (l2VisStream) { try { l2VisStream.getTracks().forEach((t) => t.stop()); } catch {} l2VisStream = null; }
       l2StopVisualizer();
+      l2Recording = false;
+      l2Starting = false;
       return;
     }
     l2StopRequested = true;
@@ -1148,14 +1152,14 @@ try {
 
   const l2CancelRecord = () => {
     // 同步强收尾：Chrome 的 continuous SR 在 abort() 后不保证触发 onend —— 若只 abort 并等
-    // onend，l2Recording 会卡死在 true（下次 🎤 按不动）且「已取消」面板永久残留。这里立即
-    // 复位状态并整体摘面板，取消不给残留任何机会。
+    // onend，l2Recording 会卡死在 true（下次 🎤 按不动）且「已取消」面板永久残留。这里先
+    // 广播（l2StopVisualizer 内部，wasRecording 仍 true）再整体摘面板与复位。
     l2Canceled = true;
     if (l2WebRec) { try { l2WebRec.abort(); } catch {} l2WebRec = null; }
     if (l2VisStream) { try { l2VisStream.getTracks().forEach((t) => t.stop()); } catch {} l2VisStream = null; }
+    l2StopVisualizer();
     l2Recording = false;
     l2Starting = false;
-    l2StopVisualizer();
   };
   // 强一致力收尾（同步）：立即摘声纹窗口 + 停录音 + 关 WS，不等在途流程（press-to-talk 释放用）
   const l2Cleanup = () => {
