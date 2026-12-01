@@ -10,9 +10,9 @@
 
 import { spawn, type ChildProcess } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { join } from "node:path";
-import { homedir } from "node:os";
-import { closeSync, existsSync, openSync, readSync } from "node:fs";
+import { join, resolve } from "node:path";
+import { homedir, tmpdir } from "node:os";
+import { closeSync, existsSync, mkdirSync, openSync, readFileSync, readSync, renameSync, writeFileSync } from "node:fs";
 import { appendFile, open, readdir, stat, truncate } from "node:fs/promises";
 import { RpcChildHost, toInteractionRequest, toExtensionUIResponse, UI_METHODS_NEEDING_ANSWER, shutdownChild, RPC_CTRL_TIMEOUT_MS, type ExtensionUIRequest } from "./fork-rpc/wire.ts";
 // 远端 pi 协议队列 queueManage 适配（共享层 _shared/pi-fork-rpc/remote-queue.ts，副本随扩展部署——改动须双向同步）
@@ -141,6 +141,38 @@ const PI_COMMANDS: PiForkCommands = {
   hasLogin: false,
   hasSubagents: false, // pi RPC 无 subagent 面（A09）
 };
+
+/**
+ * Bridge MCP config for the pi subprocess (`--mcp-config`): a single enabled `aiti`
+ * stdio shim entry, so the child agent connects to the pi-web bridge MCP face and gets
+ * the extension-contributed tools (e.g. aiti_video_transcribe). The bridge URL is NOT
+ * in the file — the shim inherits AITI_BRIDGE_URL from the spawn env (agent-spawn-env
+ * auto-injects it from the pi-web instance itself). The global agent mcp.json entry
+ * stays untouched (merge semantics make the --mcp-config entry win for this child
+ * only). Opt out with AITI_PI_SUBPROCESS_BRIDGE_MCP=0.
+ * Returns the config file path, or null when the shim cannot be found / opt-out.
+ */
+export function bridgeMcpConfigFile(env: Record<string, string | undefined> = process.env): string | null {
+  if (env.AITI_PI_SUBPROCESS_BRIDGE_MCP === "0") return null;
+  const home = env.HOME || homedir();
+  const candidates = [
+    env.AITI_WEB_ROOT ? resolve(env.AITI_WEB_ROOT, "node_modules/@aiti-ai/aiti-bridge/bin/aiti-mcp-shim.cjs") : "",
+    resolve(home, ".pi/web/node_modules/@aiti-ai/aiti-bridge/bin/aiti-mcp-shim.cjs"),
+    resolve(home, ".pi/web-dev/node_modules/@aiti-ai/aiti-bridge/bin/aiti-mcp-shim.cjs"),
+  ].filter(Boolean);
+  let shim = "";
+  for (const p of candidates) { try { readFileSync(p); shim = p; break; } catch { /* next */ } }
+  if (!shim) return null;
+  const file = join(tmpdir(), "aiti-pi-agent-mcp-bridge.json");
+  const content = JSON.stringify({ mcpServers: { aiti: { type: "stdio", command: "node", args: [shim], env: {} } } }, null, 2);
+  try {
+    mkdirSync(tmpdir(), { recursive: true });
+    const tmp = `${file}.tmp-${process.pid}`;
+    writeFileSync(tmp, content, "utf8");
+    renameSync(tmp, file); // atomic: concurrent spawns write identical content
+  } catch { return null; }
+  return file;
+}
 
 /** pi fork 声明（唯一成员）。 */
 export const PI_SPEC: PiForkSpec = {
@@ -475,6 +507,9 @@ export class PiSpawnHandle extends RpcChildHost {
     const resume = await resolveSessionLaunch(opts);
     const recordId = resume.sessionId;
     argv.push(...resume.args);
+    // Bridge MCP face for the subprocess (extension-contributed tools; no global config change):
+    const bridgeMcpCfg = bridgeMcpConfigFile();
+    if (bridgeMcpCfg) argv.push("--mcp-config", bridgeMcpCfg);
     // cc-switch 语义：pi 系 CLI 原生支持 --provider/--model 启动参数
     if (opts.model?.provider) argv.push("--provider", opts.model.provider);
     if (opts.model?.id) argv.push("--model", opts.model.id);
