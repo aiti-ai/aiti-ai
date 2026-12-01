@@ -13,7 +13,7 @@ export type NodeStatus = "on" | "off" | "hidden" | "warn";
 
 /** Actionable identity of a node — the panel turns this into buttons via actions.ts. */
 export interface NodeMeta {
-  kind: "tool" | "mcp" | "skill" | "helper" | "repo" | "app";
+  kind: "tool" | "mcp" | "skill" | "helper" | "repo" | "mcpRegistry" | "app";
   /** Registered tool name / skill name / helper id. */
   name?: string;
   /** MCP server of an `mcp__<server>__<tool>` registration. */
@@ -30,6 +30,17 @@ export interface NodeMeta {
   installed?: boolean;
   /** app-center action runner. */
   run?: () => void;
+  // MCP registry entries (official registry.modelcontextprotocol.io).
+  /** Short mcp.json name derived from the registry name. */
+  serverName?: string;
+  /** First remote endpoint URL (remote servers only). */
+  remoteUrl?: string;
+  /** Remote transport type (streamable-http / sse). */
+  transport?: string;
+  websiteUrl?: string;
+  repositoryUrl?: string;
+  /** `npm:name@version` labels, when the server ships stdio packages. */
+  packages?: string[];
 }
 
 export interface ParamField {
@@ -44,8 +55,15 @@ export interface Detail {
   params?: ParamField[];
   /** Manual body (SKILL.md) when the node can show one. */
   body?: string;
-  /** Loads the manual on demand (skills / help points). */
-  loadBody?: () => Promise<string>;
+  /** Loads the manual on demand (skills / help points / registry previews). */
+  loadBody?: () => Promise<string | LoadedBody>;
+}
+
+/** A manual load that also carries rows to append to the detail table (e.g. the
+ *  registry preview's description, which only exists after the fetch). */
+export interface LoadedBody {
+  text: string;
+  extraRows?: Array<{ label: string; value: string }>;
 }
 
 export interface ToolboxNode {
@@ -461,9 +479,93 @@ export async function searchRegistry(query: string): Promise<TabData> {
         { label: "installs", value: item.installs || "—" },
         { label: "url", value: item.url || "—" },
       ],
+      // The search API has no description: the manual (and the description
+      // row inside it) loads on demand through the same CLI the install uses.
+      loadBody: async () => {
+        const body = await postJson(apiUrl("/api/skills/preview"), { package: item.package });
+        const description = typeof (body as { description?: unknown })?.description === "string"
+          ? (body as { description: string }).description
+          : "";
+        const text = typeof (body as { body?: unknown })?.body === "string" ? (body as { body: string }).body : "";
+        return {
+          text,
+          extraRows: description ? [{ label: "description", value: description }] : undefined,
+        } satisfies LoadedBody;
+      },
     },
   }));
   return nodes.length ? { groups: [{ id: "repo", label: tOr("tb.group.repo", "仓库结果"), nodes }] } : { groups: [], note: tOr("tb.noMatch", "无匹配条目") };
+}
+
+// ── MCP registry (official registry.modelcontextprotocol.io) ───────────────
+
+export interface McpRegistryResult {
+  name: string;
+  title?: string;
+  description?: string;
+  version?: string;
+  websiteUrl?: string;
+  repository?: string;
+  remote?: { type?: string; url?: string } | null;
+  packages?: string[];
+  status?: string;
+  updatedAt?: string;
+}
+
+export async function searchMcpRegistry(query: string): Promise<TabData> {
+  if (!query.trim()) {
+    return { groups: [], note: tOr("tb.mcp.repoHint", "搜索 MCP 官方仓库 registry.modelcontextprotocol.io（回车开始搜索）") };
+  }
+  const body = await postJson(apiUrl("/api/mcp/search"), { query: query.trim() });
+  const results = (body as { results?: unknown })?.results;
+  const list = Array.isArray(results) ? (results as McpRegistryResult[]) : [];
+  const nodes: ToolboxNode[] = list.map((item) => {
+    const short = (item.name.split("/").pop() ?? item.name).replace(/[^a-zA-Z0-9_-]+/g, "-").replace(/^-+|-+$/g, "");
+    const transport = item.remote?.type || "";
+    return {
+      key: `mcprepo:${item.name}`,
+      label: item.name,
+      sub: item.description || item.title || "",
+      search: `${item.name} ${item.title ?? ""} ${item.description ?? ""} ${item.remote?.url ?? ""} ${item.repository ?? ""}`,
+      meta: {
+        kind: "mcpRegistry",
+        name: item.name,
+        serverName: short || undefined,
+        remoteUrl: item.remote?.url || undefined,
+        transport: transport || undefined,
+        websiteUrl: item.websiteUrl || undefined,
+        repositoryUrl: item.repository || undefined,
+        packages: item.packages,
+      },
+      detail: {
+        rows: [
+          { label: "name", value: item.name },
+          ...(item.description ? [{ label: "description", value: item.description }] : []),
+          ...(item.title ? [{ label: "title", value: item.title }] : []),
+          ...(item.version ? [{ label: "version", value: item.version }] : []),
+          ...(transport ? [{ label: "transport", value: transport }] : []),
+          ...(item.remote?.url ? [{ label: "url", value: item.remote.url }] : []),
+          ...(item.repository ? [{ label: "repository", value: item.repository }] : []),
+          ...(item.websiteUrl ? [{ label: "website", value: item.websiteUrl }] : []),
+          ...(item.packages?.length ? [{ label: "packages", value: item.packages.join("\n") }] : []),
+          ...(item.status ? [{ label: "status", value: item.status }] : []),
+        ],
+      },
+    };
+  });
+  return nodes.length
+    ? { groups: [{ id: "mcp-repo", label: tOr("tb.group.mcpRepo", "MCP 仓库结果"), nodes }] }
+    : { groups: [], note: tOr("tb.noMatch", "无匹配条目") };
+}
+
+/** Local mcp.json server names, for the registry tab's "connected" marks. */
+export async function connectedMcpServers(cwd: string | null): Promise<Set<string>> {
+  try {
+    const servers = await fetchMcpServers(cwd);
+    return new Set(servers.map((s) => s.name));
+  } catch {
+    return new Set();
+  }
 }
 
 export async function installRegistryPackage(pkg: string, scope: "global" | "project", cwd: string | null): Promise<void> {

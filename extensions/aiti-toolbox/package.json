@@ -1,6 +1,6 @@
 {
   "name": "@aiti-ai/aiti-toolbox",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "type": "module",
   "description": "Toolbox for the composer: one panel that browses and invokes every capability — built-in tools, extension tools, MCP tools, skills, AI-helper help points, the skills registry and app-center actions — with per-case one-click prompt prefills into the input box (never auto-sent).",
   "displayNameI18n": {
