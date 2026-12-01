@@ -761,6 +761,16 @@ function loadState(configDir) {
   try { return JSON.parse(fs.readFileSync(stateFile(configDir), "utf8")) || { updatedAt: 0, models: {} }; }
   catch (e) { return { updatedAt: 0, models: {} }; }
 }
+// Async twin of loadState for the periodic watch sentinel: the state file can
+// reach ~2MB and a sync read+parse (~10-20ms) lands on the event loop every
+// watch tick. Only the watch path uses this; UI routes keep the sync version
+// (on-demand, single-shot).
+async function loadStateAsync(configDir) {
+  try {
+    const raw = await fs.promises.readFile(stateFile(configDir), "utf8");
+    return JSON.parse(raw) || { updatedAt: 0, models: {} };
+  } catch (e) { return { updatedAt: 0, models: {} }; }
+}
 function saveState(configDir, state) {
   // 原子写：先写临时文件再 rename（POSIX 原子），避免并发读者（UI/loadState/轮询）读到半截 JSON。
   // 正式路径带 _ 前缀 → 与 stateFile() 返回的正式路径再拼同名 `.tmp`，同目录保证 rename 同文件系统。
@@ -770,6 +780,17 @@ function saveState(configDir, state) {
     const tmp = path.join(configDir, path.basename(f) + ".tmp");
     fs.writeFileSync(tmp, JSON.stringify(state, null, 2) + "\n");
     fs.renameSync(tmp, f);
+    return true;
+  } catch (e) { return false; }
+}
+// Async twin of saveState (same tmp+rename atomicity, promise-based) for the watch path.
+async function saveStateAsync(configDir, state) {
+  try {
+    await fs.promises.mkdir(configDir, { recursive: true });
+    const f = stateFile(configDir);
+    const tmp = path.join(configDir, path.basename(f) + ".tmp");
+    await fs.promises.writeFile(tmp, JSON.stringify(state, null, 2) + "\n");
+    await fs.promises.rename(tmp, f);
     return true;
   } catch (e) { return false; }
 }
@@ -1654,6 +1675,7 @@ module.exports = {
   loadAuthCredentials, loadSubscriptionEntries, subscriptionCheckInfo, checkSubscription,
   buildRequest, extractRateLimit, extractResponseText,
   historyFile, stateFile, recordHistory, trimHistory, loadState, saveState, applyToState,
+  loadStateAsync, saveStateAsync,
   readHistory, buildSummary, statusOf, lastOkTs,
   isRateLimitError, recordBlockedExecution, markBlocked, allUnavailable, availability,
   recoverThresholdMs, recoverNotifyEnabled, dueRecoverAlerts, pendingRecoverChecks, markRecoverAlertsNotified, migrateLimitedSince, buildRecoverSummary,

@@ -496,7 +496,9 @@ function applyWatcher() {
   watcher = setInterval(async () => {
     try {
       watchCycle++;
-      const state = core.loadState(configDir);
+      // Async state read (loadStateAsync): the ~2MB state file must not be
+      // read+parsed synchronously on the event loop every tick (load-perf D2).
+      const state = await core.loadStateAsync(configDir);
       const nowMs = Date.now();
       const candidates = Object.values(state.models || {}).filter((m: any) => {
         if (!m.lastProbedAt || m.lastOk) return false;
@@ -511,13 +513,15 @@ function applyWatcher() {
       const lm = core.loadModels(cfg);
       const entries = lm.entries.filter((e: any) => candidates.some((m: any) => m.provider === e.provider && m.model === e.model));
       if (!entries.length) return;
-      // 逐个 provider 复测，每探完一个立即落盘/通知（恢复可用尽早通知）
+      // Re-probe provider by provider; persist and notify right after each one lands
+      // (an availability recovery is reported as early as possible). Writes go through
+      // async atomic saves
       const results = await core.probeByProvider(entries, cfg, {
-        onProviderDone: (provider: string, pResults: any[]) => {
+        onProviderDone: async (provider: string, pResults: any[]) => {
           core.recordHistory(configDir, pResults);
-          const st = core.loadState(configDir);
+          const st = await core.loadStateAsync(configDir);
           for (const r of pResults) core.applyToState(st, r, cfg);
-          core.saveState(configDir, st);
+          await core.saveStateAsync(configDir, st);
           notifyAvailability();
         },
       });
