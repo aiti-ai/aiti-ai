@@ -17,6 +17,7 @@ import {
   describeCommitBlocker,
   fetchLatestArchiveRelease,
   npmInstallArgs,
+  npmChildEnv,
   npmInstallRoot,
   npmPrefetchArgs,
   planGitUpdate,
@@ -35,6 +36,28 @@ import {
   runUpdate,
   runningForInstall,
 } from "./pi-web-update.js";
+
+// Scrubbed envs (service/scheduler-started servers) lack APPDATA; npm's stock
+// builtin config is `prefix=${APPDATA}\npm`, so every npm child must go out with
+// a derived per-user APPDATA or global installs land in a nonexistent tree.
+test("npmChildEnv derives APPDATA/LOCALAPPDATA when the env lacks them (Windows stock prefix expansion)", () => {
+  const home = os.homedir();
+  const derived = npmChildEnv({ PATH: "/x" }, () => home);
+  assert.equal(derived.PATH, "/x");
+  assert.equal(derived.APPDATA, path.join(home, "AppData", "Roaming"));
+  assert.equal(derived.LOCALAPPDATA, path.join(home, "AppData", "Local"));
+});
+
+test("npmChildEnv never overwrites APPDATA/LOCALAPPDATA already present", () => {
+  const env = npmChildEnv({ APPDATA: "\\custom\\roaming", LOCALAPPDATA: "\\custom\\local" }, () => os.homedir());
+  assert.equal(env.APPDATA, "\\custom\\roaming");
+  assert.equal(env.LOCALAPPDATA, "\\custom\\local");
+});
+
+test("npmChildEnv prefers USERPROFILE over the process homedir", () => {
+  const derived = npmChildEnv({ USERPROFILE: "\\users\\someone" }, () => "\\home-should-not-win");
+  assert.equal(derived.APPDATA, path.join("\\users\\someone", "AppData", "Roaming"));
+});
 
 test("npmInstallArgs passes an explicit allow-scripts list after the package spec", () => {
   const args = npmInstallArgs("@aiti-ai/pi-web@0.18.0-aiti.1");
@@ -465,6 +488,13 @@ function fakeNpm({ latest = "0.2.0", stageVersion = latest } = {}) {
     runStreaming: async (command, args, { cwd } = {}) => {
       calls.push([command, ...args]);
       const prefix = args[args.indexOf("--prefix") + 1];
+      if (args.includes("--omit=dev")) {
+        // dependency hoist pass: materializes the default-hoisted resolution
+        // surface at the package root (bare imports from .next resolve there)
+        fs.mkdirSync(path.join(prefix, "node_modules", "jiti"), { recursive: true });
+        fs.writeFileSync(path.join(prefix, "node_modules", "jiti", "package.json"), JSON.stringify({ version: "2.7.0" }));
+        return { code: 0, tail: "added 1 package" };
+      }
       const staged = path.join(prefix, "node_modules", "@aiti-ai", "pi-web");
       fs.mkdirSync(path.join(staged, ".next"), { recursive: true });
       fs.mkdirSync(path.join(staged, "bin"), { recursive: true });
@@ -501,6 +531,10 @@ test("prefetchNpm stages a self-contained nested tree next to the install and re
   assert.equal(first.installRoot, root);
   assert.equal(first.stagedAppDir, path.join(root, ".pi-web-stage", "npm-0.2.0", "node_modules", "@aiti-ai", "pi-web"));
   assert.equal(readPackageVersion(first.stagedAppDir), "0.2.0");
+  // hoist pass: transitive deps (jiti etc.) must surface at the package root —
+  // bare imports in the prebuilt .next tree resolve there, and the nested
+  // install buries them under their parents
+  assert.equal(fs.existsSync(path.join(first.stagedAppDir, "node_modules", "jiti", "package.json")), true, "hoisted resolution surface must exist in the staged tree");
   const state = JSON.parse(fs.readFileSync(path.join(root, ".pi-web-stage", "state.json"), "utf8"));
   assert.equal(state.channel, "npm");
   assert.equal(state.registry, "https://registry.test/");
