@@ -578,6 +578,7 @@ var LEGACY_TOKEN = "dev";
 var BRIDGE_TOOLS = [
   {
     name: "page_exec",
+    risk: "write",
     description: "Run a CDP-like command on a connected page (DOM/CSS/Input/Page/Runtime/Storage/Performance/Browser domains). pageId defaults to the latest AI main window (self:true); an explicit pageId wins. Dangerous commands / browser-restricted operations pop a user confirmation first; Page.captureScreenshot first pops a prep card stating the screenshot intent (args.reason — always describe in one sentence what you want to capture), the user adjusts the page before capture starts, and a preview confirmation pops afterwards (large images are written to disk and returned as a file path); the confirmation countdown is tunable via args.timeout (ms, default 280000, the server-side safety net adds +30s). Messages from a debugged page (inject) carry a [发自: <pageId> · <url>] source annotation — pass that pageId value to the pageId parameter to operate that page.\n\niframe support: Page.getFrameTree inspects the frame tree (iframe src/name/title, same-origin includes url/readyState); pass contextId to Runtime.evaluate (iframe index starting at 1, same-origin eval) to run in an iframe context.",
     inputSchema: { type: "object", properties: {
       cmd: { type: "string" },
@@ -585,17 +586,18 @@ var BRIDGE_TOOLS = [
       pageId: { type: "string", description: "Full ID of the target page — from an AI message's [发自: xxx] annotation (e.g. 3001/host); also queryable via /bridge/sessions" }
     }, required: ["cmd"] }
   },
-  { name: "page_snapshot", description: "Pull the basic live state of a connected page (URL / selection / emulation overrides). pageId defaults to the latest AI main window (self:true); an explicit pageId wins.", inputSchema: { type: "object", properties: { pageId: { type: "string" } } } },
-  { name: "self_ui", description: "Scan the target page (default: AI main window xxx/ai) for currently open dialogs / forms / fields / buttons — used by ai-helper to locate fields for backfill. Returns {dialogs:[{title, fields:[{label,selector,type}], buttons}]}; dialogs is empty when none are open.", inputSchema: { type: "object", properties: { pageId: { type: "string", description: "Defaults to the AI main window (xxx/ai); other pages allowed" } } } },
-  { name: "form_fill", description: "Backfill field values into a dialog/form on the target page (default: AI main window xxx/ai) — the AI directly operates extension dialog forms (React-compatible: native value setter + dispatched input/change). Pair with self_ui: first self_ui to get field label/selector, then form_fill to fill. Params: dialog (dialog id: title substring or 0-based index; defaults to the largest visible dialog), fields[{selector|label, value}], button (optional, button text to click after backfill, e.g. 'Save'). Returns {foundDialog, title, filled, missed, clicked}.", inputSchema: { type: "object", properties: {
+  { name: "page_snapshot", risk: "readonly", description: "Pull the basic live state of a connected page (URL / selection / emulation overrides). pageId defaults to the latest AI main window (self:true); an explicit pageId wins.", inputSchema: { type: "object", properties: { pageId: { type: "string" } } } },
+  { name: "self_ui", risk: "readonly", description: "Scan the target page (default: AI main window xxx/ai) for currently open dialogs / forms / fields / buttons — used by ai-helper to locate fields for backfill. Returns {dialogs:[{title, fields:[{label,selector,type}], buttons}]}; dialogs is empty when none are open.", inputSchema: { type: "object", properties: { pageId: { type: "string", description: "Defaults to the AI main window (xxx/ai); other pages allowed" } } } },
+  { name: "form_fill", risk: "write", description: "Backfill field values into a dialog/form on the target page (default: AI main window xxx/ai) — the AI directly operates extension dialog forms (React-compatible: native value setter + dispatched input/change). Pair with self_ui: first self_ui to get field label/selector, then form_fill to fill. Params: dialog (dialog id: title substring or 0-based index; defaults to the largest visible dialog), fields[{selector|label, value}], button (optional, button text to click after backfill, e.g. 'Save'). Returns {foundDialog, title, filled, missed, clicked}.", inputSchema: { type: "object", properties: {
     pageId: { type: "string", description: "Defaults to the AI main window (xxx/ai); other pages allowed" },
     dialog: { type: "string", description: "Dialog id: title substring or 0-based index; defaults to the largest visible dialog" },
     fields: { type: "array", items: { type: "object", properties: { selector: { type: "string", description: "CSS selector (preferred)" }, label: { type: "string", description: "In-dialog text match (label[for]/wrapping/contains)" }, value: { type: "string", description: "Value to fill" } }, required: ["value"] }, description: "Fields to fill" },
     button: { type: "string", description: "Button text to click after backfill (e.g. 'Save', 'OK')" }
   } } },
-  { name: "bridge_status", description: "Query every device on the bridge (devices unified view: kind=page injected pages (pageId/url/title + device browser·OS·screen) / kind=agent agent sessions (with cwd) / kind=pair web devices like phones) + connected page details (sessions) and pending requests. When the user mentions a page title or URL, match pageId by title/url; when they mention a phone/device, pick from devices (pass its id or name to aiti_pair_send/aiti_pair_file to exchange messages/files).", inputSchema: { type: "object", properties: {} } },
+  { name: "bridge_status", risk: "readonly", description: "Query every device on the bridge (devices unified view: kind=page injected pages (pageId/url/title + device browser·OS·screen) / kind=agent agent sessions (with cwd) / kind=pair web devices like phones) + connected page details (sessions) and pending requests. When the user mentions a page title or URL, match pageId by title/url; when they mention a phone/device, pick from devices (pass its id or name to aiti_pair_send/aiti_pair_file to exchange messages/files).", inputSchema: { type: "object", properties: {} } },
   {
     name: "page_logs",
+    risk: "readonly",
     description: "Pull locally buffered console logs from the target page (log/debug/info/warn/error, full ring; CDP Runtime.evaluate reads window.__dbg.__consoleRing). pageId defaults to the latest AI main window (self:true); an explicit pageId wins. First choice for page-error triage: start at warn/error, then widen. Returns {logs:[{ts,level,text,count}], bufferSize}.",
     inputSchema: { type: "object", properties: {
       pageId: { type: "string", description: "Full ID of the target page ([发自: xxx] annotation or /bridge/sessions)" },
@@ -607,6 +609,7 @@ var BRIDGE_TOOLS = [
   },
   {
     name: "page_network",
+    risk: "readonly",
     description: "Pull locally buffered ajax/fetch request completions from the target page (CDP Runtime.evaluate reads window.__dbg.__netRing). pageId defaults to the latest AI main window (self:true); an explicit pageId wins. For failure triage pass status 400 or errorOnly:true. Note: static asset loads are not included (that is CDP Network's territory). Returns {requests:[{kind,method,url,status,statusText,durationMs,size,error,ts}], bufferSize}.",
     inputSchema: { type: "object", properties: {
       pageId: { type: "string" },
@@ -624,6 +627,7 @@ var BRIDGE_TOOLS = [
   // 响应信封：{ status:'answered'|'rejected'|'timeout'|'error', value?, reason?, error?, tookMs, timeoutMs }
   {
     name: "user_pick_element",
+    risk: "readonly",
     description: "Ask the human user of the current page to pick a page element (auto-enters Inspector pick mode, collapses the AI window, pops the pick panel; the user can confirm or decline). Returns the element payload {tag,rect,xpath,text,attributes,framework,selector}.",
     inputSchema: { type: "object", properties: {
       prompt: { type: "string", description: "Explanation shown to the user (why this element is needed)" },
@@ -635,6 +639,7 @@ var BRIDGE_TOOLS = [
   },
   {
     name: "user_confirm",
+    risk: "readonly",
     description: 'Ask the human user a yes/no question in the AI window (e.g. "confirm this action?" "continue?"); the user answers via ✅/❌ and may attach a free-text note (value.comment); a fixed "none of these fit" option leads to a custom answer (approved:null, custom). Returns {status, approved, comment?, custom?, reason?}.',
     inputSchema: { type: "object", properties: {
       prompt: { type: "string", description: "The question text" },
@@ -646,6 +651,7 @@ var BRIDGE_TOOLS = [
   },
   {
     name: "user_choose",
+    risk: "readonly",
     description: 'Offer the human user a set of options in the AI window (e.g. fix plans A/B/C). Single choice (default) → value:{index,label}; multiple:true → value:{indexes,labels}. The user may attach a free-text note (value.comment); a fixed "none of these fit" option leads to a custom answer (index:-1, custom:true). Returns {status, value, reason?}.',
     inputSchema: { type: "object", properties: {
       prompt: { type: "string" },
@@ -659,6 +665,7 @@ var BRIDGE_TOOLS = [
   },
   {
     name: "user_input",
+    risk: "readonly",
     description: "Ask the human user to type a piece of text in the AI window (e.g. desired copy, a config value, a scenario description); sent on Enter/click. Returns {status, value:{text}, reason?}.",
     inputSchema: { type: "object", properties: {
       prompt: { type: "string" },
@@ -671,6 +678,7 @@ var BRIDGE_TOOLS = [
   },
   {
     name: "user_presence",
+    risk: "readonly",
     description: 'Probe whether the human user is present/online (confirm before starting a long task that needs their cooperation); the user taps "here / later" and may attach a note (value.comment). Returns {status, present, comment?}; timeout means not present.',
     inputSchema: { type: "object", properties: {
       prompt: { type: "string", description: 'Question text (default "are you there? I need your help to continue")' },
@@ -681,6 +689,7 @@ var BRIDGE_TOOLS = [
   },
   {
     name: "user_notify",
+    risk: "readonly",
     description: 'Non-blocking notification: tell the user something via a browser Notification (e.g. "fix done, please refresh and verify") without waiting for an answer. Returns {notified:true}.',
     inputSchema: { type: "object", properties: {
       title: { type: "string", description: "Notification title" },
@@ -693,6 +702,7 @@ var BRIDGE_TOOLS = [
   // ---- 方案 G · P2：agent 接入 + 消息主通道 ----
   {
     name: "aiti_hello",
+    risk: "readonly",
     description: "Agent self-introduction/registration: override agentId (default clientInfo.name) and sessionId (default Mcp-Session-Id or bridge-random), bind the default target pageId, subscribe page events (page_error). Note: page_log/page_network are no longer pushed live — pull them on demand with the page_logs/page_network tools. Call once at session start — once registered, messages can be routed to this session (agentKey=agentId/sessionId).",
     inputSchema: { type: "object", properties: {
       agentId: { type: "string", description: "Custom agent id (e.g. pi / cc / qoder; defaults to clientInfo.name)" },
@@ -705,6 +715,7 @@ var BRIDGE_TOOLS = [
   },
   {
     name: "file_stat",
+    risk: "readonly",
     description: "Check file existence/type/size/mtime (absolute path; for locating component source / call sites, and as the pre-check for the AI window's backend/frontend open). Non-existent or invalid paths return {exists:false}.",
     inputSchema: { type: "object", properties: {
       path: { type: "string", description: "Absolute path (e.g. /home/user/src/App.vue)" }
@@ -712,6 +723,7 @@ var BRIDGE_TOOLS = [
   },
   {
     name: "aiti_inbox",
+    risk: "readonly",
     description: "Main message channel: pull messages addressed to this agent session (human-initiated user_message / async user_* answers user_answer / subscribed page events). Call it when starting a new round or needing fresh info; after processing, pass the message ids in the ack param to confirm (marks consumed; history is kept). Returns agentKey (agentId/sessionId); when unregistered it suggests calling aiti_hello first.",
     inputSchema: { type: "object", properties: {
       agentId: { type: "string", description: "Agent id (defaults to the aiti_hello registration or clientInfo.name)" },
@@ -722,6 +734,7 @@ var BRIDGE_TOOLS = [
   // ---- pair device interconnect (temporary chat / file transfer; device discovery via bridge_status's devices view) ----
   {
     name: "aiti_pair_send",
+    risk: "write",
     description: "Send a text message to another device on the bridge (a page / another agent session / a pair web device like a phone). Pass the device id or name in to (fuzzy match; a unique hit sends, multiple/no hits return a candidate list); omitting to or passing 'all' = all pages (not cross-kind); 'agents' = all agents; 'pairs' = all pair devices. For file transfer use aiti_pair_file.",
     inputSchema: { type: "object", properties: {
       to: { type: "string", description: "Target device id or name (pick from bridge_status devices; default/'all'=all pages; 'agents'=all agents; 'pairs'=all pair devices)" },
@@ -730,6 +743,7 @@ var BRIDGE_TOOLS = [
   },
   {
     name: "aiti_pair_file",
+    risk: "write",
     description: "Push a local file on the bridge's machine to another device (pair web devices download it directly in the browser; agents receive file-meta and fetch it back with aiti_pair_fetch). Pass the device id or name in to. Per-file cap 200MB, relay keeps it for 1 hour.",
     inputSchema: { type: "object", properties: {
       to: { type: "string", description: "Target device id or name" },
@@ -738,6 +752,7 @@ var BRIDGE_TOOLS = [
   },
   {
     name: "aiti_pair_fetch",
+    risk: "write",
     description: "Fetch a received pair file back onto the bridge machine's disk (fileId comes from an aiti_inbox message payload.file.fileId). Defaults to dataDir/aiti-bridge/pair-inbox/<original name> and returns a readable path; pass savePath to choose the destination.",
     inputSchema: { type: "object", properties: {
       fileId: { type: "string", description: "File id (aiti_inbox message payload.file.fileId)" },
@@ -750,6 +765,39 @@ function createBridge(dataDir = "", opts = {}) {
   const DISPLAY_NAME = opts.name || "aiti-devtools";
   const TAG = "[" + BRIDGE_NAME + "]";
   const busPublish = opts.busPublish || null;
+  const extraToolsFn = opts.extraTools || null;
+  const extraWarned = /* @__PURE__ */ new Set();
+  function extraToolsList() {
+    if (!extraToolsFn) return [];
+    let list = [];
+    try {
+      list = extraToolsFn() || [];
+    } catch (e) {
+      console.warn(`${TAG} extraTools provider failed:`, e?.message || e);
+      return [];
+    }
+    const out = [];
+    for (const t of list) {
+      if (!t || !t.name || typeof t.execute !== "function") continue;
+      if (TOOLS.some((s) => s.name === t.name)) {
+        if (!extraWarned.has(t.name)) {
+          extraWarned.add(t.name);
+          console.warn(`${TAG} extra tool "${t.name}" collides with a static tool — skipped`);
+        }
+        continue;
+      }
+      if (t.risk !== "readonly" && t.risk !== "write") {
+        if (!extraWarned.has(t.name)) {
+          extraWarned.add(t.name);
+          console.warn(`${TAG} extra tool "${t.name}" has no risk class — treated as "write"`);
+        }
+        out.push({ ...t, risk: "write" });
+        continue;
+      }
+      out.push(t);
+    }
+    return out;
+  }
   const BUS_CONN_TTL = parseInt(process.env.AITI_BUS_CONN_TTL || "150000", 10);
   const idRegistry = /* @__PURE__ */ new Map();
   const pages = /* @__PURE__ */ new Map();
@@ -2042,7 +2090,8 @@ ${String(pl.stack).slice(0, 400)}` : "");
       case "ping":
         return {};
       case "tools/list":
-        return { tools: TOOLS };
+        return { tools: [...TOOLS, ...extraToolsList().map(({ execute, ...def }) => def)] };
+      // entries carry risk (G1)
       case "resources/list":
         return { resources: [] };
       case "tools/call": {
@@ -2419,6 +2468,13 @@ ${String(pl.stack).slice(0, 400)}` : "");
           for (const w of aiConns) w.write({ type: "event", from: "agent", event: "inbox_status", payload: { agentKey: key, queueSize: agent.outbox.filter((x) => x.status !== "consumed").length } });
           const guide = agent.registered ? "" : " ⚠ not explicitly registered (random session) — call aiti_hello with agentId/sessionId to register so messages can be routed to this session reliably";
           return { content: [{ type: "text", text: JSON.stringify({ agentKey: key, registered: agent.registered, messages: out, queueSize: agent.outbox.filter((x) => x.status !== "consumed").length, guide }) }], isError: false };
+        }
+        const extraTool = extraToolsList().find((t) => t.name === params.name);
+        if (extraTool) {
+          return Promise.resolve().then(() => extraTool.execute(a)).then(
+            (text) => ({ content: [{ type: "text", text: String(text ?? "").slice(0, 4e4) || "(empty result)" }], isError: false }),
+            (e) => ({ content: [{ type: "text", text: "error: " + String(e?.message || e).slice(0, 500) }], isError: true })
+          );
         }
         return { content: [{ type: "text", text: "unknown tool: " + params.name }], isError: true };
       }
@@ -3463,7 +3519,7 @@ ${String(pl.stack).slice(0, 400)}` : "");
     }
     return { ok: true, delivered: n };
   };
-  return { handle, sessions: () => listSessions(), devices: () => listDevices(), routePairSend, pair: () => pair, tools: () => TOOLS, callTool, registerAgent: registerAgent2, bindAgentPage, setAgentSink, answer, clearAgent, pushAiEvent, close };
+  return { handle, sessions: () => listSessions(), devices: () => listDevices(), routePairSend, pair: () => pair, tools: () => [...TOOLS, ...extraToolsList().map(({ execute, ...def }) => def)], callTool, registerAgent: registerAgent2, bindAgentPage, setAgentSink, answer, clearAgent, pushAiEvent, close };
 }
 
 // ../aiti-devtools-core/src/mcp-config.ts
