@@ -200,8 +200,15 @@ export default function register(ctx: Record<string, any>) {
   // Cross-extension client service: host-side takeover entry (consumed by the native ChatWindow branch;
   // without this extension the host falls back to UpdateGuideDialog). The host ctx's registerExtService
   // requires the full key ("<extId>.<name>" anti-impersonation assert) — no automatic prefixing.
+  // REJECTS on failure (not-configured host, spawn error): the host's native branch opens its own
+  // update-guide dialog on a rejected launcher — "the click never dead-ends silently". Resolving
+  // with an error payload would look like success and leave the button doing nothing.
   ctx.registerExtService?.("aiti-updater.launch", () =>
-    fetch(apiUrl(EXT_API + "/launch"), { method: "POST" }).then((r: any) => r.json()));
+    fetch(apiUrl(EXT_API + "/launch"), { method: "POST" }).then(async (r: any) => {
+      const j = await r.json().catch(() => null);
+      if (!j || j.error) throw new Error(j?.error || `launch failed (HTTP ${r.status})`);
+      return j;
+    }));
 
   // Toolbar entry: opens the panel through the aiti-float present state machine
   // (data-ext-float="1" on the panel root is already picked up by aiti-float;
@@ -255,7 +262,17 @@ export default function register(ctx: Record<string, any>) {
     { id: "aiti-updater-panel", render: UpdaterPanelSlot },
   ]);
 
-  takeoverUpdateButton(apiUrl(EXT_API + "/launch"));
+  // Arm the DOM-layer takeover ONLY when the st upgrade path is configured on
+  // this host (settings file or env). Unconfigured hosts (plain npm/docker
+  // installs) must keep the built-in Update flow: /launch would only 400 with
+  // "no upgrade config" and the takeover would dead-end the button with a raw
+  // alert instead of the host's update-guide dialog. Pre-0.19 hosts without the
+  // native branch simply fall through to the built-in default — the guide
+  // dialog itself, which is exactly the right fallback there.
+  void fetch(apiUrl(EXT_API + "/preflight"), { headers: { accept: "application/json" } })
+    .then((r: any) => r.json())
+    .then((j: any) => { if (j?.configured) takeoverUpdateButton(apiUrl(EXT_API + "/launch")); })
+    .catch(() => { /* probe failed → leave the built-in Update flow untouched */ });
 
   // Upgrade-done relay: the assistant page (possibly a tunnel URL = different
   // origin) posts "upgrade-done" to its opener when the upgrade finishes; the
