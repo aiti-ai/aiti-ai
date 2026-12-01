@@ -361,6 +361,10 @@ test("api preflight：自管主机（可生成）→ configured=true，无需手
 test("api launch：无手写 settings 时就地生成 assist-upgrade 配置并复用（自管主机零配置两阶段）", async () => {
   // no updater-settings.json at all — generation must come from the self run
   // record (port) + the running install (command blocks)
+  // Pin the run form to bare: the dev host's own cgroup can sit inside a
+  // systemd user unit, which would steer generation to the systemd manager
+  // and omit the direct start/stop commands this test asserts on.
+  setSelfFormProbe(() => null);
   writeSelfRunRecord(30141);
   const seen = {};
   setLaunchDeps({
@@ -387,6 +391,7 @@ test("api launch：无手写 settings 时就地生成 assist-upgrade 配置并�
     assert.ok(String(cfg.upgrade.verify.url).includes(":30141/"), "verify URL must target the real port");
   } finally {
     resetLaunchDeps();
+    setSelfFormProbe(null);
     cleanSelfRunRecord();
     fs.rmSync(path.join(sandbox, "assist-upgrade.generated.json"), { force: true });
     fs.rmSync(path.join(sandbox, ".svc-assistant/lock.json"), { force: true });
