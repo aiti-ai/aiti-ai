@@ -35,7 +35,7 @@ function cleanSelfRunRecord() {
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 const mod = await import("./index.ts");
-const { resolveSettings, buildRunArgv, readLock, readLastReport, setSpawnRunner, setGitRunner, setRpcCaller, resetRpcCaller, resetStatusCacheForTest, setSelfFormProbe, buildWinServiceProbeScript, default: ext } = mod;
+const { resolveSettings, buildRunArgv, readLock, readLastReport, setSpawnRunner, setGitRunner, setRpcCaller, resetRpcCaller, resetStatusCacheForTest, setSelfFormProbe, stCliAutoCandidates, buildWinServiceProbeScript, default: ext } = mod;
 
 function sandboxWrite(rel, content) {
   const full = path.join(sandbox, rel);
@@ -175,6 +175,39 @@ test("api status：无 live 时降级 CLI（source: cli）", async () => {
   const j = await res.json();
   assert.equal(j.source, "cli");
   assert.equal(j.state, "idle");
+});
+
+test("api status：spawn 失败时 error 浮现（不再空 success）", async () => {
+  // A host whose stCli points at a non-executable file: the spawn fails and the
+  // status body must carry the error instead of an empty success. Covers the
+  // "discovered CLI never exists" case end-to-end (Windows hosts with no
+  // dev-clone fallback used to render an empty {source:"cli"}).
+  sandboxWrite("st-cli-fake.exe", "not a real executable");
+  sandboxWrite("updater-settings.json", JSON.stringify({ stCli: path.join(sandbox, "st-cli-fake.exe") }));
+  setSpawnRunner(async () => ({ code: 1, stdout: "", stderr: "exec format error" }));
+  const res = await api("GET", "status", null, { configDir: sandbox });
+  setSpawnRunner(ORIGINAL_SPAWN_RUNNER);
+  assert.equal(res.status, 200);
+  const j = await res.json();
+  assert.equal(j.source, "cli");
+  assert.ok(j.error, "spawn failure must surface an error");
+  assert.equal(j.state, undefined, "no state without a real CLI");
+});
+
+test("stCliAutoCandidates：npm-global 宿主的包根与兄弟依赖布局都在候选内", () => {
+  const prev = process.env.PI_WEB_PKG_DIR;
+  // Build with path.join so the expectation matches the implementation's own
+  // path.dirname/join semantics on the platform the test runs on.
+  const pkgDir = path.join("C:", "npm", "node_modules", "@aiti-ai", "pi-web");
+  process.env.PI_WEB_PKG_DIR = pkgDir;
+  try {
+    const cands = stCliAutoCandidates(undefined).map((p) => p.replace(/\\/g, "/").toLowerCase());
+    const norm = (p) => path.join(p).replace(/\\/g, "/").toLowerCase();
+    assert.ok(cands.some((p) => p === norm("C:/npm/node_modules/@aiti-ai/pi-web/node_modules/service-tunnels/dist/cli.js")), "own tree");
+    assert.ok(cands.some((p) => p === norm("C:/npm/node_modules/@aiti-ai/service-tunnels/dist/cli.js")), "sibling layout");
+  } finally {
+    if (prev !== undefined) process.env.PI_WEB_PKG_DIR = prev; else delete process.env.PI_WEB_PKG_DIR;
+  }
 });
 
 test("api run：--yes 注入 + argv 组装正确", async () => {
