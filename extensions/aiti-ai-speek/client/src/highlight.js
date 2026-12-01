@@ -147,6 +147,39 @@ export function scoreRowMatch(curText, rowText) {
   return a.length ? bestL / a.length : 0;
 }
 
+/** Start-anchor match (read-aloud "start where I'm looking / where I selected"):
+ *  given candidate segments ({match?, text?}, match = DOM-side raw text preferred) and a start
+ *  text (selection snippet / first visible block), return the matched seg index. Scoring is
+ *  scoreRowMatch (unified normalization), threshold ≥0.6 — below it return -1 (caller falls back
+ *  to the default start). Pure function, node-testable.
+ *  Punctuation-tolerant retry: verbalized segs add/swap punctuation vs the DOM (a prefix before
+ *  table-summary sentences, ideonomic commas between clauses) which shatters the longest-common-
+ *  substring — strip punctuation on both sides and re-score so a visible table row still matches
+ *  its verbalized counterpart. */
+const PUNCT_RE = /[\p{P}\p{S}]/gu;
+function stripPunct(s) { return normKey(String(s || "")).replace(PUNCT_RE, ""); }
+export function pickStartSegIndex(items, startText) {
+  const key = normKey(startText);
+  if (!key || !Array.isArray(items)) return -1;
+  const pk = stripPunct(key);
+  let best = -1, bestScore = 0;
+  for (let i = 0; i < items.length; i++) {
+    const it = items[i] || {};
+    const cand = normKey(String(it.match || it.text || ""));
+    if (!cand) continue;
+    let sc = scoreRowMatch(key, cand);
+    if (sc < 0.6 && pk) {
+      const pc = stripPunct(cand);
+      if (pc) sc = Math.max(sc, scoreRowMatch(pk, pc));
+    }
+    // earliest-wins on near-ties: a DOM row can span two verbalized segs (table summary split in
+    // two); the earlier seg aligns with the row start, so read from there — only a clearly better
+    // (>0.02) later seg replaces it.
+    if (best < 0 || sc > bestScore + 0.02) { bestScore = Math.max(bestScore, sc); best = i; }
+  }
+  return bestScore >= 0.6 ? best : -1;
+}
+
 function locateInMessages(text, sourceId, rawMarkdown) {
   if (sourceId && rawMarkdown) {
     const el = document.querySelector('[data-entry-id="' + sourceId + '"]');
@@ -169,15 +202,34 @@ function locateInMessages(text, sourceId, rawMarkdown) {
               startNode: null,
               body: step2.body
             };
-          } else {
           }
         }
       }
     }
     // 兜底：朗读目标在折叠块内（未展开、行不可见）→ 高亮消息内可见的折叠头
-    // （如「处理详情 · 37 条消息 · 36 次工具调用」）——找不到折叠头才放弃
+    // （如「处理详情 · 37 条消息 · 36 次工具调用」；找不到折叠头才走消息级兜底） cjk-ok
     const toggle = findVisibleCollapsedHeader(el);
     if (toggle) return toggle;
+    // Fallback: row match missed (summary segment / long sentence across rows) but the message is
+    // visible → message-level highlight clipped to the viewport: follow-read at least brings the
+    // viewport to the message body instead of "no highlight and no scroll"
+    // (old code gave up entirely on miss — a major source of the "not following" feel).
+    try {
+      const mbEl = el.querySelector(".markdown-body") || el;
+      const mr = mbEl.getBoundingClientRect();
+      const vh = window.innerHeight || mr.height;
+      const vTop = Math.max(mr.top, 0);
+      const vBottom = Math.min(mr.bottom, vh);
+      if (mr.width > 0 && vBottom > vTop) {
+        return {
+          rects: [{ left: mr.left, top: vTop, width: mr.width, height: vBottom - vTop }],
+          rowElement: mbEl,
+          startNode: null,
+          body: mbEl,
+          messageLevel: true,
+        };
+      }
+    } catch { /* noop */ }
   }
   return null;
 }
@@ -285,8 +337,19 @@ function drawLayer(rects) {
 // ── 智能滚动跟随（可点击进度/设置三态：smart|always|off）──────────────────────
 let lastUserScrollAt = 0;
 let programmaticScrollFlag = false;
-/** 漂移锁存：用户滚远（朗读行距视口 ≥1 屏）后持续「不自动拉回」，直到 a/b 跳回 / 读本页 / 行回到视口附近 */
-let driftLatched = false;
+/** Scroll pause window (ms): after a user scroll, follow-read holds off this long before
+ *  re-engaging (audiobook-app semantics: respect the user while they interact, then grab back).
+ *  Old behavior was "one user scroll disables auto-follow forever" — the root cause of
+ *  "follow-read basically never scrolls to the position being read". */
+export const SCROLL_PAUSE_MS = 8000;
+/** Scroll pause window check (pure-ish, testable): within the window = user just scrolled →
+ *  follow yields; past the window = auto-follow resumes. */
+export function isScrollPaused(now) {
+  if (!lastUserScrollAt) return false;
+  const delta = (now || Date.now()) - lastUserScrollAt;
+  if (delta < 0) return false; // clock skew (time went backwards): treat as not paused
+  return delta < SCROLL_PAUSE_MS;
+}
 /** 用户滚动上报（scroll 事件）：程序滚动后 150ms 内视为程序自身，不算用户操作 */
 export function noteUserScroll() {
   if (programmaticScrollFlag) { programmaticScrollFlag = false; return; }
@@ -314,11 +377,11 @@ export function smartScrollToRow(rowEl, mode) {
   try {
     const vh = window.innerHeight;
     const r = rowEl.getBoundingClientRect();
+    if (r.width <= 0 && r.height <= 0) return false; // row detached (virtualized out): nothing to scroll to
     const inView = r.height > 0 && r.bottom > 0 && r.top < vh;
     if (mode === "smart") {
       if (inView) return false;                 // 可见：不动（不打扰阅读）
-      if (lastUserScrollAt > 0) return false;   // 用户手动滚动过：永不自动拉回（尊重播放/阅读历史）
-      if (driftLatched) return false;           // 漂移锁存：不自动拉回（等 a/b 跳回 / 读本页）
+      if (isScrollPaused()) return false;       // user just scrolled: hold off within the 8s window, resume after
     }
     scrollProgrammatic();
     const container = findScrollableContainer(rowEl);
@@ -333,24 +396,22 @@ export function smartScrollToRow(rowEl, mode) {
   } catch { /* noop */ }
   return false;
 }
-/** 用户滚远判定（锁存）：进入 = 用户手动滚过 + 当前朗读行距视口 ≥1 屏；
- *  行不在 DOM（虚拟列表窗口外 = 不在视口）时：用户手动滚动过 → 视为滚远（显示跳回/读本页）
- *  锁存后持续为 true（smart 不再自动拉回）；解除 = 行回到视口附近（自动） / resolveDrift（a/b 跳回/读本页）
- *  手动导航期（上一条/下一条/进度跳转后 4s）→ 不视为漂移：目标行是用户要去的位置，自动跟随 */
+/** User drift check (scroll-pause-window semantics): inside the window + the row actually out of
+ *  viewport = user is browsing on their own (show the a/b jump + read-this-page controls); past the
+ *  window auto-follow resumes (isUserDrifted flips false naturally and smartScrollToRow pulls the
+ *  viewport back to the row being read).
+ *  Row not in DOM (virtualized list window = off-screen): inside the window counts as drifted.
+ *  Manual navigation (prev/next/progress jump, 4s) → never drifted: the target row is where the
+ *  user asked to go, auto-follow applies. */
 export function isUserDrifted(currentRowEl) {
   const manualNavAt = (typeof window !== "undefined" && window.__speekManualNav) || 0;
-  if (Date.now() - manualNavAt < 4000) { driftLatched = false; return false; }
-  if (!currentRowEl) {
-    // 行不在 DOM：虚拟窗口外=不在视口。用户手动滚动过 → 滚远（否则跟随窗口会自动滚过去，不打扰）
-    return lastUserScrollAt > 0;
-  }
-  if (!isFarFromViewport(currentRowEl)) { driftLatched = false; return false; }
-  if (lastUserScrollAt > 0) driftLatched = true; // 用户有手动滚动 → 锁存漂移
-  return driftLatched;
+  if (Date.now() - manualNavAt < 4000) return false;
+  if (!isScrollPaused()) return false; // past the window: follow already resumed, no drift
+  if (!currentRowEl) return true;
+  return isFarFromViewport(currentRowEl);
 }
-/** 解除漂移锁（a/b 跳回 / 读本页 / 停止跟读时调用） */
+/** Resume following immediately (a/b jump-back / read-this-page / stop follow): clear the scroll pause window */
 export function resolveDrift() {
-  driftLatched = false;
   lastUserScrollAt = 0;
 }
 
@@ -436,12 +497,12 @@ export function ensureEntryVisible(sourceId, list) {
     const step = () => {
       const el = document.querySelector('[data-entry-id="' + sourceId + '"]');
       if (el) return resolve({ el, moved: tries > 0 });
-      // 尊重用户：滚动跟随 off / 用户手动滚动过（lastUserScrollAt>0）/ 已漂移锁存 → 绝不自动切窗口滚动
-      // （否则高亮 miss 时每句都把手动滚动拽走——「谁在阻止我滚动」的根因）。
-      // 手动导航期（上一条/下一条/进度跳转后 4s）除外：用户自己点了跳哪就滚到哪。
+      // Respect the user: follow mode off / inside the user's scroll pause window (8s) → no automatic
+      // window-switch scrolling (follow resumes past the window).
+      // Manual navigation (prev/next/progress jump, 4s) is exempt: the user clicked there, scroll there.
       const manualNavAt = (typeof window !== "undefined" && window.__speekManualNav) || 0;
       const mode = typeof window !== "undefined" ? (window.__speekScrollMode || "smart") : "smart";
-      if (Date.now() - manualNavAt >= 4000 && (mode === "off" || lastUserScrollAt > 0 || driftLatched)) {
+      if (Date.now() - manualNavAt >= 4000 && (mode === "off" || isScrollPaused())) {
         return resolve({ el: null, moved: false });
       }
       const container = findMessageContainer();
@@ -458,17 +519,24 @@ export function ensureEntryVisible(sourceId, list) {
       const curIdx = list.findIndex((m) => m.id === sourceId);
       const inWin = idxs.length && idxs[0] <= curIdx && curIdx <= idxs[idxs.length - 1];
       if (inWin) { if (++tries < 12) { setTimeout(step, 250); return; } return resolve({ el: null, moved: false }); }
-      // 未在窗口 → 滚动：手动导航期首跳按索引比例大跳（一次基本到位，跳远不渐进耗时）；
-      // 后续微调；普通跟随按方向滚一屏（近似）；再等重渲染
+      // Not in window → scroll: first jump during manual navigation uses an index-ratio big jump
+      // (lands in one hop; gradual stepping wastes time for far jumps); small adjustments after;
+      // normal follow scrolls one viewport in the direction (approximate); then wait for re-render.
+      // ⚠ Mark scrollProgrammatic before each programmatic scroll: otherwise the scroll event we
+      // trigger ourselves is treated as a user scroll, refreshing the scroll-pause window → the
+      // window never expires → the next round gives up again (flaky follow-resume root cause).
       const manualNavActive = Date.now() - manualNavAt < 4000;
       if (manualNavActive && tries === 0 && list.length > 1) {
+        scrollProgrammatic();
         const ratio = Math.max(0, Math.min(1, curIdx / (list.length - 1)));
         container.scrollTop = Math.max(0, Math.round(ratio * (container.scrollHeight - container.clientHeight)));
       } else if (!idxs.length) { // 窗口探测不到 → 按页码估算方向：默认先向下跳一屏宽
         if (++tries > 30) return resolve({ el: null, moved: false });
+        scrollProgrammatic();
         container.scrollTop += container.clientHeight * 0.9;
       } else {
         if (++tries > 30) return resolve({ el: null, moved: false });
+        scrollProgrammatic();
         const dir = curIdx < idxs[0] ? -1 : 1;
         container.scrollTop += dir * container.clientHeight * 0.9;
       }

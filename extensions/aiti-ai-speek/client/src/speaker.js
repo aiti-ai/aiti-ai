@@ -15,6 +15,7 @@
 
 import { toSpeechSegments, filterSegments, chunkFileForSpeech } from "./toSpeechText.js";
 import { extSvc, t } from "./host-shim.ts";
+import { pickStartSegIndex } from "./highlight.js";
 
 const LS_SETTINGS = "aiti-ai-speek:settings";
 const LS_FOLLOW = "aiti-ai-speek:follow";
@@ -674,6 +675,69 @@ function visibleEntryId() {
   }
 }
 
+/** Start hint for "read from where the user is looking" (follow toggle / read-this-page /
+ *  session-switch resume):
+ *  ① selection first: user highlighted text → start at the selection (sourceId = the assistant
+ *     message containing it, startTexts = [first 120 chars of the selection]);
+ *  ② viewport alignment: first assistant message intersecting the viewport + its visible blocks
+ *     (document order, cap 5). Why several: after verbalization (tables/lists summarized into
+ *     speech sentences) the topmost visible block (e.g. a table row just scrolled past) may have
+ *     no spoken counterpart — later visible blocks do, so the caller tries them in order until
+ *     one anchors (anchor-list semantics).
+ *  Returns { sourceId, startTexts }; null when the DOM is unusable / nothing locatable (caller
+ *  falls back to lastReadPos / the last message). */
+export function visibleStartHint() {
+  try {
+    const vh = window.innerHeight || 1;
+    // ① selection first: user highlighted text → start reading at the selection
+    const sel = typeof window.getSelection === "function" ? window.getSelection() : null;
+    if (sel && !sel.isCollapsed && sel.rangeCount > 0) {
+      const r0 = sel.getRangeAt(0);
+      const host = r0.startContainer.nodeType === 1 ? r0.startContainer : r0.startContainer.parentElement;
+      const mb = host ? host.closest(".markdown-body:not(.markdown-user-message)") : null;
+      const wrap = mb ? mb.closest("[data-entry-id]") : null;
+      const txt = String(sel.toString() || "").trim();
+      if (wrap && txt) {
+        return { sourceId: wrap.getAttribute("data-entry-id"), startTexts: [txt.slice(0, 120)] };
+      }
+    }
+    // ② first assistant message intersecting the viewport + its visible blocks (document order, cap 5)
+    const bodies = Array.from(document.querySelectorAll(".markdown-body:not(.markdown-user-message)"));
+    let hitBody = null;
+    for (const b of bodies) {
+      const r = b.getBoundingClientRect();
+      if (r.height > 0 && r.bottom > 0 && r.top < vh) { hitBody = b; break; }
+    }
+    if (!hitBody) {
+      for (const b of bodies) {
+        const r = b.getBoundingClientRect();
+        if (r.height > 0) { hitBody = b; break; }
+      }
+    }
+    if (!hitBody) return null;
+    const wrap = hitBody.closest("[data-entry-id]") || hitBody;
+    const sourceId = wrap.getAttribute ? wrap.getAttribute("data-entry-id") : null;
+    const startTexts = [];
+    const blocks = hitBody.querySelectorAll("p,li,h1,h2,h3,h4,h5,h6,pre,tr,td");
+    for (const bl of blocks) {
+      if (startTexts.length >= 5) break;
+      const br = bl.getBoundingClientRect();
+      if (br.height > 0 && br.bottom > 0) { // block reaching into the viewport (partial visibility counts)
+        const tx = String(bl.textContent || "").trim();
+        if (tx && tx !== startTexts[startTexts.length - 1]) startTexts.push(tx.slice(0, 160));
+      }
+    }
+    if (!startTexts.length) {
+      const tx = String(hitBody.textContent || "").trim();
+      if (tx) startTexts.push(tx.slice(0, 160));
+    }
+    if (!sourceId && !startTexts.length) return null;
+    return { sourceId, startTexts };
+  } catch {
+    return null;
+  }
+}
+
 /** 清除率 (速度裁剪) */
 function clampRate(r) { const n = parseFloat(r) || 1; return Math.min(2, Math.max(0.5, n)); }
 
@@ -804,12 +868,28 @@ function loadRangeIntoCur(sessionId, from, token, opts) {
     // 切到 first seg（按 progress 续读）。⚠ 只在「续读该消息」时恢复句级进度：
     //   lastReadPos == firstId（上次读到/停在该消息 = resume 语义）才从 progress 的句继续；
     //   否则（显式点读/跳转/新开始）从头读该消息（progress 留给「上次停在这」的续读）
+    // anchorTexts (visibleStartHint): user asked to "read from where I'm looking / my selection" —
+    // bypass the progress/e branches (history must not drag the start away); try the anchor list in
+    // order within allSegs (after verbalization the topmost visible block may have no spoken
+    // counterpart, a later visible block does); all-miss falls back to the message head.
+    const anchorTexts = opts && Array.isArray(opts.startTexts) ? opts.startTexts : [];
     const firstId = idOrder[0];
     const firstSegStart = segStartMap[firstId] || 0;
     let startSeg = firstSegStart;
-    // 读完标记 "e"（9e=该消息全部句已读完）：仅【续读该消息】（lastReadPos==firstId）时跳过不重读；
-    // 点读/跳转（lastReadPos≠）→ 清 e 从头读该消息（用户明确要读它）
-    if (firstId && progress[firstId] === "e") {
+    if (anchorTexts.length) {
+      for (const t of anchorTexts) {
+        const anchorIdx = pickStartSegIndex(allSegs, t);
+        if (anchorIdx >= 0) {
+          startSeg = anchorIdx;
+          const anchorMsgId = allSegs[anchorIdx] && allSegs[anchorIdx]._id;
+          if (anchorMsgId && progress[anchorMsgId] === "e") { delete progress[anchorMsgId]; saveProgress(); } // re-read the anchor message
+          break;
+        }
+      }
+    } else if (firstId && progress[firstId] === "e") {
+      // Read-done marker "e" (9e = all sentences of the message already read): skip only when
+      // [resuming that message] (lastReadPos==firstId); explicit click-read/jump (lastReadPos≠)
+      // clears e and reads it from the head (the user explicitly asked for it)
       if (lastReadPos[sessionId] === firstId) {
         const next = from + 1;
         if (next >= 0 && next < list.length) { loadRangeIntoCur(sessionId, next, token, opts); return; }
@@ -820,8 +900,7 @@ function loadRangeIntoCur(sessionId, from, token, opts) {
         return;
       }
       delete progress[firstId]; saveProgress(); // 点读/跳转：清 e，从头读
-    }
-    if (firstId && progress[firstId] != null && lastReadPos[sessionId] === firstId) {
+    } else if (firstId && progress[firstId] != null && lastReadPos[sessionId] === firstId) {
       // 该消息在本批内的句数 = 下一消息的 segStart（或批末）− 本消息 segStart；钳位防越界
       const segEnd = (idOrder[1] != null && segStartMap[idOrder[1]] != null)
         ? segStartMap[idOrder[1]]
@@ -921,21 +1000,34 @@ export async function readFileText(payload) {
 export function resumeSessionFromLastPos(sessionId) {
   if (!sessionId) return;
   lastIntentionalStartAt = Date.now(); // 主动恢复——settle 不抢
+  // Where the user is looking wins (selection/visible row); fall back to lastReadPos only when the
+  // DOM is unusable. The old behavior unconditionally resumed at the head of the last-read message —
+  // the user could be looking somewhere else and get yanked back to re-read old content on toggle.
+  const hint = visibleStartHint();
+  if (hint && hint.sourceId) {
+    playAtSourceId(sessionId, hint.sourceId, { startTexts: hint.startTexts, noMinChars: true });
+    return;
+  }
   const lastPos = lastReadPos[sessionId];
   if (lastPos) playAtSourceId(sessionId, lastPos);
   else startFollowFromPageTop(sessionId);
 }
 
-/** 跟读按钮：从当前页可见的第一条 assistant 消息开始读 */
+/** Follow toggle / read-this-page: start reading at where the user currently is — selection first
+ *  (highlighted text = start at the selection), else the first visible block of the first assistant
+ *  message intersecting the viewport (read the row being looked at, not the message head) */
 export function startFollowFromPageTop(sessionId) {
   if (!sessionId) return;
   ensureSessionLoaded(sessionId).then(() => {
-    // DOM 就绪重试：消息流未渲染完时 visibleEntryId 拿不到（页面刚加载）
+    // DOM-ready retry: hint is unavailable while the message stream has not rendered yet (fresh page)
     // → 等几个 tick 再取，避免误兑底到「最后一条」（220/220 而非视口的 214/220）
     let tries = 0;
     const pick = () => {
-      const vis = visibleEntryId();
-      if (vis) { playAtSourceId(sessionId, vis); return; }
+      const hint = visibleStartHint();
+      if (hint && hint.sourceId) {
+        playAtSourceId(sessionId, hint.sourceId, { startTexts: hint.startTexts, noMinChars: true });
+        return;
+      }
       if (++tries < 6) { setTimeout(pick, 200); return; }
       if (state.msgList[sessionId] && state.msgList[sessionId].length) {
         playAtSourceId(sessionId, state.msgList[sessionId][state.msgList[sessionId].length - 1].id);
@@ -982,7 +1074,12 @@ export function playAtSourceId(sessionId, sourceId, opts) {
     if (from < 0) from = Math.max(0, list.length - READ_LIMIT);
     console.log('[speek][playAtSourceId] from', from);
     // opts.noMinChars（仅用户主动点读）：短消息也读 + 目标无内容时向后继续找；自动跟读不传（minChars 生效）
-    loadRangeIntoCur(sessionId, from, tok, opts && opts.noMinChars ? { noMinChars: true, direction: 1 } : undefined);
+    // opts.startTexts: visible-block/selection anchor list — reading starts at the sentence the user sees (visibleStartHint, tried in order)
+    const loadOpts = {};
+    if (opts && opts.noMinChars) { loadOpts.noMinChars = true; loadOpts.direction = 1; }
+    if (opts && Array.isArray(opts.startTexts) && opts.startTexts.length) loadOpts.startTexts = opts.startTexts.map(String);
+    else if (opts && opts.startText) loadOpts.startTexts = [String(opts.startText)];
+    loadRangeIntoCur(sessionId, from, tok, Object.keys(loadOpts).length ? loadOpts : undefined);
   }).catch((e) => { console.log('[speek][playAtSourceId] err', e); });
 }
 
