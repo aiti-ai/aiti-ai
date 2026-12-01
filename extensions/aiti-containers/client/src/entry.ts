@@ -900,7 +900,7 @@ function Panel() {
     const isCollapsed = !!collapsed[key];
     return h(
       "div",
-      { style: { display: "flex", alignItems: "center", gap: 6, padding: "8px 4px 4px", marginTop: 6, flexWrap: "wrap" } },
+      { key, style: { display: "flex", alignItems: "center", gap: 6, padding: "8px 4px 4px", marginTop: 6, flexWrap: "wrap" } },
       h("button", { style: { ...btn(), border: "none", background: "none", padding: "0 2px", fontSize: 11 }, title: isCollapsed ? "▸" : "▾", onClick: () => setCollapsed((m) => ({ ...m, [key]: !m[key] })) }, isCollapsed ? "▸" : "▾"),
       h("span", { style: { fontSize: 11.5, fontWeight: 700, letterSpacing: 0.2 } }, title),
       h("span", { style: chip }, badge),
@@ -940,13 +940,13 @@ function Panel() {
     const nodes: any[] = [
       h(
         "div",
-        { style: { display: "flex", gap: 6, marginBottom: 8, flexWrap: "wrap" } },
+        { key: "toolbar", style: { display: "flex", gap: 6, marginBottom: 8, flexWrap: "wrap" } },
         h("input", { style: { ...inputStyle, minWidth: 220 }, placeholder: "nginx:alpine", value: draft.pull || "", onInput: (e: any) => setDraft((d) => ({ ...d, pull: e.target.value })) }),
         h("button", { style: btn(), onClick: () => (draft.pull || "").trim() && act("images", "pull", { reference: (draft.pull || "").trim() }) }, t("ac.action.pull")),
         h("button", { style: btn(), onClick: () => act("images", "prune", {}) }, pending && pending.key === "images.prune:" ? t("ac.action.reclick") : t("ac.action.pruneDangling")),
       ),
     ];
-    if (!filteredImages.length) nodes.push(h("div", { style: emptyStyle }, loading ? t("ac.loading") : filter ? t("ac.noMatch") : t("ac.empty.images")));
+    if (!filteredImages.length) nodes.push(h("div", { key: "empty", style: emptyStyle }, loading ? t("ac.loading") : filter ? t("ac.noMatch") : t("ac.empty.images")));
     for (const im of filteredImages) {
       const key = "images.remove:" + (im.dangling ? im.id : im.ref);
       const actions = [
@@ -979,13 +979,13 @@ function Panel() {
     const nodes: any[] = [
       h(
         "div",
-        { style: { display: "flex", gap: 6, marginBottom: 8, flexWrap: "wrap" } },
+        { key: "toolbar", style: { display: "flex", gap: 6, marginBottom: 8, flexWrap: "wrap" } },
         h("input", { style: inputStyle, placeholder: t("ac.form.name"), value: name, onInput: (e: any) => setDraft((d) => ({ ...d, volume: e.target.value })) }),
         h("button", { style: btn(), onClick: () => name.trim() && act("volumes", "create", { name: name.trim() }) }, t("ac.action.create")),
         h("button", { style: btn(), onClick: () => act("volumes", "prune", {}) }, pending && pending.key === "volumes.prune:" ? t("ac.action.reclick") : t("ac.action.pruneVolumes")),
       ),
     ];
-    if (!filteredVolumes.length) nodes.push(h("div", { style: emptyStyle }, loading ? t("ac.loading") : filter ? t("ac.noMatch") : t("ac.empty.volumes")));
+    if (!filteredVolumes.length) nodes.push(h("div", { key: "empty", style: emptyStyle }, loading ? t("ac.loading") : filter ? t("ac.noMatch") : t("ac.empty.volumes")));
     for (const v of filteredVolumes) {
       const key = "volumes.remove:" + v.name;
       const actions = [
@@ -1011,13 +1011,13 @@ function Panel() {
     const nodes: any[] = [
       h(
         "div",
-        { style: { display: "flex", gap: 6, marginBottom: 8, flexWrap: "wrap" } },
+        { key: "toolbar", style: { display: "flex", gap: 6, marginBottom: 8, flexWrap: "wrap" } },
         h("input", { style: inputStyle, placeholder: t("ac.form.name"), value: name, onInput: (e: any) => setDraft((d) => ({ ...d, network: e.target.value })) }),
         h("button", { style: btn(), onClick: () => name.trim() && act("networks", "create", { name: name.trim() }) }, t("ac.action.create")),
         h("button", { style: btn(), onClick: () => act("networks", "prune", {}) }, pending && pending.key === "networks.prune:" ? t("ac.action.reclick") : t("ac.action.pruneNetworks")),
       ),
     ];
-    if (!filteredNetworks.length) nodes.push(h("div", { style: emptyStyle }, loading ? t("ac.loading") : filter ? t("ac.noMatch") : t("ac.empty.networks")));
+    if (!filteredNetworks.length) nodes.push(h("div", { key: "empty", style: emptyStyle }, loading ? t("ac.loading") : filter ? t("ac.noMatch") : t("ac.empty.networks")));
     for (const n of filteredNetworks) {
       const key = "networks.remove:" + n.id;
       const actions = [
@@ -1046,14 +1046,14 @@ function Panel() {
       nodes.push(
         h(
           "div",
-          { style: { display: "flex", alignItems: "center", gap: 6, marginBottom: 6 } },
+          { key: "filter", style: { display: "flex", alignItems: "center", gap: 6, marginBottom: 6 } },
           h("span", { style: { ...chip, borderColor: "var(--accent, #4f8cff)", color: "var(--accent, #4f8cff)" } }, t("ac.filter.container", { name: portContainer })),
           h("button", { style: btn(), onClick: () => setPortContainer("") }, t("ac.filter.clear")),
         ),
       );
     }
-    if (!tunnelsAvailable) nodes.push(h("div", { style: { ...emptyStyle, color: "#e8b34a" } }, t("ac.port.tunnelsOff")));
-    if (!filteredPorts.length) nodes.push(h("div", { style: emptyStyle }, filter ? t("ac.noMatch") : t("ac.empty.ports")));
+    if (!tunnelsAvailable) nodes.push(h("div", { key: "hint", style: { ...emptyStyle, color: "#e8b34a" } }, t("ac.port.tunnelsOff")));
+    if (!filteredPorts.length) nodes.push(h("div", { key: "empty", style: emptyStyle }, filter ? t("ac.noMatch") : t("ac.empty.ports")));
     for (const p of filteredPorts) {
       const rowKey = "p:" + p.port + "/" + p.proto;
       const actions = [
@@ -1089,7 +1089,7 @@ function Panel() {
         ),
       );
     }
-    if (tunnelsAvailable && filteredPorts.length) nodes.push(h("div", { style: { ...emptyStyle, fontSize: 10.5 } }, t("ac.port.publicHint")));
+    if (tunnelsAvailable && filteredPorts.length) nodes.push(h("div", { key: "hint", style: { ...emptyStyle, fontSize: 10.5 } }, t("ac.port.publicHint")));
     return nodes;
   };
 
@@ -1339,7 +1339,7 @@ function Panel() {
     const nodes: any[] = [
       h(
         "div",
-        { style: { display: "flex", alignItems: "center", gap: 7, marginTop: 10 } },
+        { key: "head", style: { display: "flex", alignItems: "center", gap: 7, marginTop: 10 } },
         h("input", { type: "checkbox", checked: allOn, onChange: (e: any) => catAll(entries.map((x) => x.selKey), e.target.checked) }),
         h("span", { style: { fontSize: 11.5, fontWeight: 700 } }, title),
         h("span", { style: chip }, String(entries.length) + (sizeKnown && sum > 0 ? " · " + fmtBytes(sum) : "")),
@@ -1349,7 +1349,7 @@ function Panel() {
       nodes.push(
         h(
           "label",
-          { style: { display: "flex", alignItems: "center", gap: 7, padding: "3px 6px", borderRadius: 6, cursor: "pointer" } },
+          { key: x.selKey, style: { display: "flex", alignItems: "center", gap: 7, padding: "3px 6px", borderRadius: 6, cursor: "pointer" } },
           h("input", { type: "checkbox", checked: !!pruneSel[x.selKey], onChange: (e: any) => setSel(x.selKey, e.target.checked) }),
           h(
             "div",
