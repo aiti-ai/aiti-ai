@@ -122,6 +122,28 @@ function shQuote(token) {
   return /[\s"&|<>^()]/.test(token) ? `"${token}"` : token;
 }
 
+/**
+ * Ensure `link` is a symlink/junction pointing at `target`. A real directory
+ * occupying the slot (npm can materialize a junction into a real dir during
+ * installs on Windows) shadows the shared root and breaks ancestor node_modules
+ * resolution — park it aside instead of deleting, then recreate the link.
+ */
+function ensureLinkSlot(link, target) {
+  let stat = null;
+  try {
+    stat = lstatSync(link);
+  } catch {
+    /* missing */
+  }
+  if (stat?.isSymbolicLink()) return; // good; dangling is fine (target is created right after)
+  if (stat) {
+    const aside = `${link}.stale-${Date.now()}`;
+    warn(`${link} is not a link — parking it at ${aside} and re-linking`);
+    renameSync(link, aside);
+  }
+  symlinkSync(target, link, SYMDIR);
+}
+
 /** Run a child with piped output; resolve { code, output } (never throws). */
 function run(cmd, args, { cwd = REPO, env = process.env } = {}) {
   return new Promise((resolveRun) => {
@@ -399,14 +421,12 @@ async function installSharedDepsDegraded() {
   const sharedRoot = join(homedir(), ".pi", "web-dev"); // reconcile runs with PI_WEB_DEV_DIST=1
   const modules = join(sharedRoot, "node_modules");
   const link = join(EXT_ROOT, "node_modules");
-  if (!existsSync(link)) {
-    try {
-      mkdirSync(sharedRoot, { recursive: true });
-      symlinkSync(modules, link, SYMDIR);
-    } catch (e) {
-      warn(`cannot link ${link}: ${e.message}`);
-      return;
-    }
+  try {
+    mkdirSync(sharedRoot, { recursive: true });
+    ensureLinkSlot(link, modules);
+  } catch (e) {
+    warn(`cannot link ${link}: ${e.message}`);
+    return;
   }
   const deps = collectExtDeps();
   const skipped = new Set();

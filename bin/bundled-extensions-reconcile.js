@@ -348,7 +348,22 @@ async function reconcileBundledExtensions(pkgDir) {
   // follow directory symlinks for ancestor node_modules lookups (monorepo semantics).
   const linkPath = path.join(pkgDir, "extensions", "node_modules");
   try {
-    if (!fs.existsSync(linkPath)) {
+    let linkStat = null;
+    try {
+      linkStat = fs.lstatSync(linkPath);
+    } catch {
+      /* missing */
+    }
+    if (linkStat && !linkStat.isSymbolicLink()) {
+      // Windows gotcha: npm can materialize a junction into a real directory
+      // during installs. A real node_modules here shadows the shared root and
+      // breaks walk-up resolution — park it aside, never silently delete.
+      const aside = `${linkPath}.stale-${Date.now()}`;
+      fs.renameSync(linkPath, aside);
+      process.stderr.write(`[pi-web] extensions/node_modules was a real directory — parked at ${path.basename(aside)}\n`);
+      linkStat = null;
+    }
+    if (!linkStat) {
       // Windows: "dir" symlinks require SeCreateSymbolicLinkPrivilege — a junction needs
       // no privilege, resolves identically, and accepts a dangling target (the shared
       // root may not exist yet on first launch).
