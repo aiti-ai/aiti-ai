@@ -177,7 +177,7 @@ const AC = {
   anchor: null, // 灰字显示时的输入框视口快照（scroll 时比对锚点是否真移动）
   // features（extman 管理）：host 统一维护共享 store（manifest 一次拉取，ctx.getFeatures 读）；
   // extman 变更 → host patch store → ctx.onFeatureChange 通知 → 重读——零请求/零轮询。
-  feats: { autoComplete: true, localOnly: false, minChars: 3, suggest: false, suggestRun: false, commandHints: true, ctx: "medium", voiceEnabled: false, voiceFix: false, voiceIndicator: false, asrStreaming: true, asrVad: true, asrSplit: true, asrPass2: true, asrModelStream: "iic/SenseVoiceSmall" },
+  feats: { autoComplete: true, localOnly: false, minChars: 3, suggest: false, suggestRun: false, commandHints: true, ctx: "medium", voiceEnabled: false, voiceFix: false, voiceIndicator: false, asrStreaming: true, asrVad: true, asrSplit: true, asrPass2: true, asrWebapi: true, asrModelStream: "iic/SenseVoiceSmall" },
   getFeatures: null, onFeatureChange: null,
 };
 // 当前会话模型（跟聊天界面的 model 走，不写死）：ChatInput props → AC.extra.model
@@ -669,6 +669,8 @@ function syncAcFeatures() {
     voiceFix: map["voice.fix"] === true,
     voiceIndicator: map["voice.indicator"] === true,
     asrStreaming: map["asr.streaming"] !== false,
+    // 优先浏览器内置语音识别（asr.webapi，默认开；不支持/失败自动回退配置引擎）
+    asrWebapi: map["asr.webapi"] !== false,
     asrModelStream: String(map["asr.model.stream"] || "") || "iic/SenseVoiceSmall",
     asrVad: map["asr.vad"] !== false,
     asrSplit: map["asr.split"] !== false,
