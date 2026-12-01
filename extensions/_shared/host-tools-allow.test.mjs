@@ -13,16 +13,17 @@ const TOOLS = [
   { name: "page_exec" }, { name: "form_fill" },
 ];
 
-test("parse: empty/readonly->read-only subset; */all->everything; list->exact set; bad input falls back to readonly", () => {
-  assert.equal(parseHostToolsAllow(null), "readonly");
-  assert.equal(parseHostToolsAllow(""), "readonly");
+test("parse: empty/unset->everything (open by default); readonly->read-only subset; list->exact set; separators-only falls back to all", () => {
+  // default flipped to open-by-default (2026-12-01 operator decision); "readonly" narrows explicitly
+  assert.equal(parseHostToolsAllow(null), "all");
+  assert.equal(parseHostToolsAllow(""), "all");
   assert.equal(parseHostToolsAllow("  readonly "), "readonly");
   assert.equal(parseHostToolsAllow("*"), "all");
   assert.equal(parseHostToolsAllow("all"), "all");
   const custom = parseHostToolsAllow("aiti_inbox, page_exec;; page_logs");
   assert.ok(custom instanceof Set);
   assert.deepEqual([...custom].sort(), ["aiti_inbox", "page_exec", "page_logs"]);
-  assert.equal(parseHostToolsAllow("  ,  ;; "), "readonly"); // separators only -> fall back to the default
+  assert.equal(parseHostToolsAllow("  ,  ;; "), "all"); // separators only -> fall back to the default (all)
 });
 
 test("filter: the read-only subset excludes write-class (page_exec/form_fill); everything passes as-is; list is exact", () => {

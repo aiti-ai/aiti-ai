@@ -475,6 +475,7 @@ test("wireBridgeHostTools filters by name whitelist + declared risk (readonly ex
   const calls = [];
   const realFetch = globalThis.fetch;
   const savedBridgeUrl = process.env.AITI_BRIDGE_URL;
+  const g = globalThis;
   process.env.AITI_BRIDGE_URL = "http://127.0.0.1:1/dev/api/extensions/aiti-devtools"; // explicit endpoint: skips piWebSelfBase (absent in tests)
   globalThis.fetch = async (url, init) => {
     calls.push(String(url));
@@ -495,13 +496,20 @@ test("wireBridgeHostTools filters by name whitelist + declared risk (readonly ex
     const fake = { setHostTools: async (defs) => { wired.push(...defs.map((d) => d.name)); return wired; } };
     const { wireBridgeHostTools } = await import("./host-tools-bridge.ts");
     await wireBridgeHostTools(fake);
-    // default readonly subset: legacy list entry + declared-readonly extra; write-class excluded
+    // open by default (2026-12-01): no feature set → everything is wired
+    assert.deepEqual(wired.sort(), ["aiti_inbox", "aiti_transcribe_status", "aiti_video_transcribe", "page_exec"]);
+    // explicit "readonly" narrows to the legacy list + declared-readonly extras (risk honored)
+    g.__piWebExt = g.__piWebExt || {};
+    g.__piWebExt.featureValue = (extId, fid) => (fid === "hostToolsAllow" ? "readonly" : undefined);
+    wired.length = 0;
+    await wireBridgeHostTools(fake);
     assert.ok(wired.includes("aiti_inbox"), "legacy readonly stays");
-    assert.ok(wired.includes("aiti_transcribe_status"), "declared-readonly extra joins the default subset");
-    assert.ok(!wired.includes("aiti_video_transcribe"), "declared-write extra excluded by default");
+    assert.ok(wired.includes("aiti_transcribe_status"), "declared-readonly extra joins the readonly subset");
+    assert.ok(!wired.includes("aiti_video_transcribe"), "declared-write extra excluded under readonly");
     assert.ok(!wired.includes("page_exec"), "static write stays excluded");
   } finally {
     globalThis.fetch = realFetch;
     if (savedBridgeUrl === undefined) delete process.env.AITI_BRIDGE_URL; else process.env.AITI_BRIDGE_URL = savedBridgeUrl;
+    if (g.__piWebExt) delete g.__piWebExt.featureValue;
   }
 });
