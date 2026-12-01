@@ -1189,12 +1189,32 @@ function notifyErrorListeners() {
   errorSnapshot = Array.from(extSlotErrors.values());
   for (const l of [...errorListeners]) l();
 }
+// Mirror client-side extension errors into the server log — the ⚠ panel already
+// surfaces them to the user, but installed-base breakage (cold-start render
+// crashes on npm/archive/docker installs) was invisible server-side.
+// Fire-and-forget POST, deduped per error id; unregister clears the mark so a
+// same-id recurrence reports again. Telemetry must never throw or log.
+const reportedErrorIds = new Set<string>();
+function reportExtErrorToServer(e: ExtSlotError): void {
+  if (reportedErrorIds.has(e.id)) return;
+  reportedErrorIds.add(e.id);
+  try {
+    void fetch(apiUrl("/api/extensions/client-errors"), {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ entries: [{ extId: e.extId, slot: e.slot, itemId: e.itemId, message: e.message, stack: e.stack, kind: e.kind }] }),
+      keepalive: true,
+    }).catch(() => {});
+  } catch { /* ignore */ }
+}
 export function registerExtSlotError(e: ExtSlotError) {
   extSlotErrors.set(e.id, e);
+  reportExtErrorToServer(e);
   notifyErrorListeners();
 }
 export function unregisterExtSlotError(id: string) {
   extSlotErrors.delete(id);
+  reportedErrorIds.delete(id);
   notifyErrorListeners();
 }
 let globSeq = 0;
