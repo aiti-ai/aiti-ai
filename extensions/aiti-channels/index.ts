@@ -1471,7 +1471,9 @@ export default {
         const st = await m.probe(mOpts);
         if (!st.running) return json({ ok: false, error: "实例未运行：先启动实例再扫码/保存（或手填凭证走完整面板）" }, 409);
         const r = await mgmtApi(mOpts, "POST", `setup/${ccPlatform}/${op}`, body, 60000);
-        if (r.status === 0) return json({ ok: false, error: r.error }, 502);
+        // status 0 = instance not configured / not reachable — a business empty state,
+        // not a gateway error: return 200 + ok:false (the panel reads the body only).
+        if (r.status === 0) return json({ ok: false, error: r.error }, 200);
         return json({ ok: r.status >= 200 && r.status < 300, status: r.status, data: r.data });
       }
 
@@ -1489,7 +1491,7 @@ export default {
         const qs = fwd.toString();
         const body = ["GET", "HEAD"].includes(method) ? undefined : await req.text().catch(() => undefined);
         const r = await mgmtApi(mOpts, method, sub + (qs ? `?${qs}` : ""), body === undefined || body === "" ? undefined : body);
-        if (r.status === 0) return json({ ok: false, error: r.error }, 502);
+        if (r.status === 0) return json({ ok: false, error: r.error }, 200);
         return new Response(typeof r.data === "string" ? r.data : JSON.stringify(r.data), {
           status: r.status,
           headers: { "content-type": "application/json", "cache-control": "no-store" },
@@ -1738,7 +1740,7 @@ export default {
           const r = await mgmtApi(mOpts, "POST", `projects/${encodeURIComponent(project)}/add-platform`, {
             type, options: opts,
           }, 30000);
-          if (r.status === 0) return json({ ok: false, error: r.error }, 502);
+          if (r.status === 0) return json({ ok: false, error: r.error }, 200);
           const rr = !!(r.data?.restart_required ?? r.data?.data?.restart_required);
           return json({ ok: r.status >= 200 && r.status < 300, status: r.status, data: r.data, restart_required: true, via: "add-platform", note: "Bot 已加入项目；重启实例后生效" });
         }
@@ -1802,7 +1804,7 @@ export default {
           work_dir: b.work_dir ? String(b.work_dir) : undefined,
           agent_type: b.agent_type ? String(b.agent_type) : undefined,
         }, 30000);
-        if (r.status === 0) return json({ ok: false, error: r.error }, 502);
+        if (r.status === 0) return json({ ok: false, error: r.error }, 200);
         return json({ ok: r.status >= 200 && r.status < 300, status: r.status, data: r.data, restart_required: true });
       }
 
@@ -1814,7 +1816,7 @@ export default {
         const st = await m.probe(mOpts);
         if (!st.running) return json({ ok: false, error: "实例未运行：先启动实例" }, 409);
         const r = await mgmtApi(mOpts, "DELETE", `projects/${encodeURIComponent(project)}`);
-        if (r.status === 0) return json({ ok: false, error: r.error }, 502);
+        if (r.status === 0) return json({ ok: false, error: r.error }, 200);
         return json({ ok: r.status >= 200 && r.status < 300, status: r.status, data: r.data });
       }
 
@@ -2059,7 +2061,7 @@ export default {
       // projects — the api.sock branch is retired; action name kept for clients.
       if (action === "sessions") {
         const r = await mgmtApi(mOpts, "GET", "projects");
-        if (r.status !== 200) return json({ ok: false, error: r.data?.message || r.error || `mgmt ${r.status}`, data: [] }, r.status === 0 ? 502 : r.status);
+        if (r.status !== 200) return json({ ok: false, error: r.data?.message || r.error || `mgmt ${r.status}`, data: [] }, r.status === 0 ? 200 : r.status);
         const payload = r.data?.data ?? r.data;
         const projects: any[] = Array.isArray(payload?.projects) ? payload.projects : [];
         const all: any[] = [];
