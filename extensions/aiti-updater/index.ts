@@ -104,7 +104,7 @@ function genFlavor(): string {
  *  dependency or in the webRoot node_modules tree; the legacy path is a dev
  *  clone of the repo. Probing these is what makes the updater work on full
  *  installs without a hand-written updater-settings.json. */
-function stCliAutoCandidates(ctx?: ExtServerContext): string[] {
+export function stCliAutoCandidates(ctx?: ExtServerContext): string[] {
   const candidates: string[] = [];
   if (ctx?.dir) candidates.push(join(dirname(ctx.dir), "service-tunnels", "node_modules", "service-tunnels", "dist", "cli.js"));
   // npm-global installs: the running package root (same root npmCheck uses) may
