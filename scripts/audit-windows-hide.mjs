@@ -12,7 +12,7 @@ import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 
-const ROOTS = ["lib", "app", "bin", "components", "hooks", "extensions", "packages", "scripts"];
+const ROOTS = ["lib", "app", "bin", "components", "hooks", "extensions", "packages", "scripts", "pi-plugins"];
 const SKIP_DIRS = new Set([
   "node_modules", "vendor", ".next", ".git", "dist", "build",
   ".pipeline-dist", ".local-pkgs", ".build-root", "coverage",
