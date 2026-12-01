@@ -50,6 +50,9 @@ const LOCAL_DIR = join(REPO, ".pi", "local");
 const DIST_DIR = ".next-local";
 const DEFAULT_PORT = 30141;
 const NPM = process.platform === "win32" ? "npm.cmd" : "npm";
+// Windows directory symlinks need SeCreateSymbolicLinkPrivilege (admin or
+// Developer Mode); junctions are free and may point across local drives.
+const SYMDIR = process.platform === "win32" ? "junction" : "dir";
 
 // ── args ────────────────────────────────────────────────────────────────────
 const argv = process.argv.slice(2);
@@ -114,15 +117,35 @@ function writeJsonAtomic(file, value) {
   renameSync(tmp, file);
 }
 
+/** Quote one token for cmd.exe when it contains spaces or shell-active chars. */
+function shQuote(token) {
+  return /[\s"&|<>^()]/.test(token) ? `"${token}"` : token;
+}
+
 /** Run a child with piped output; resolve { code, output } (never throws). */
 function run(cmd, args, { cwd = REPO, env = process.env } = {}) {
   return new Promise((resolveRun) => {
-    const child = spawn(cmd, args, {
-      cwd,
-      env,
-      shell: process.platform === "win32",
-      stdio: ["ignore", "pipe", "pipe"],
-    });
+    let child;
+    if (process.platform === "win32") {
+      // cmd.exe joins cmd + args with plain spaces and no quoting: an unquoted
+      // "C:\Program Files\..." executable breaks, and a bare "^" in semver
+      // specs is eaten as an escape character. Quote every token ourselves
+      // ("^" inside double quotes stays literal) and pass a single line so no
+      // args-array + shell:true joining happens (also avoids DEP0190).
+      const line = [cmd, ...args].map(shQuote).join(" ");
+      child = spawn(line, {
+        cwd,
+        env,
+        shell: true,
+        stdio: ["ignore", "pipe", "pipe"],
+      });
+    } else {
+      child = spawn(cmd, args, {
+        cwd,
+        env,
+        stdio: ["ignore", "pipe", "pipe"],
+      });
+    }
     let output = "";
     child.stdout.on("data", (d) => {
       output += d;
@@ -379,7 +402,7 @@ async function installSharedDepsDegraded() {
   if (!existsSync(link)) {
     try {
       mkdirSync(sharedRoot, { recursive: true });
-      symlinkSync(modules, link, "dir");
+      symlinkSync(modules, link, SYMDIR);
     } catch (e) {
       warn(`cannot link ${link}: ${e.message}`);
       return;
@@ -447,7 +470,7 @@ function linkLocalExtShared() {
     try {
       mkdirSync(dirname(dest), { recursive: true });
       if (existsSync(dest)) rmSync(dest, { recursive: true, force: true });
-      symlinkSync(src, dest, "dir");
+      symlinkSync(src, dest, SYMDIR);
       log(`link ${pkg.name} → ${src} (in-repo source wins)`);
     } catch (e) {
       warn(`cannot link ${pkg.name}: ${e.message}`);
@@ -476,7 +499,7 @@ function linkLocalExtShared() {
     try {
       rmSync(local, { recursive: true, force: true });
       mkdirSync(dirname(local), { recursive: true });
-      symlinkSync(src, local, "dir");
+      symlinkSync(src, local, SYMDIR);
       log(`link ${pkg.name} → ${src} (${ext.id})`);
     } catch (e) {
       warn(`cannot link ${pkg.name} in ${ext.id}: ${e.message}`);
