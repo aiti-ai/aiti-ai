@@ -39,6 +39,9 @@ const DEFAULT_SESSION_META = {
 export function createAcpChild(opts = {}) {
   const stdout = new PassThrough();
   const stdin = new PassThrough();
+  // Multi-writer facade surface: the wrapper broadcasts peer clients' stdin here
+  // (onPeerLine reads peer session/prompt requests from it).
+  const peerStdin = new PassThrough();
   const sid = opts.sessionId ?? "sid-stub-1";
   const sent = [];
   const agentRequests = [];
@@ -120,6 +123,7 @@ export function createAcpChild(opts = {}) {
       stderr: { on() {} },
       once() {},
       stdin,
+      peerStdin,
       kill() {},
       exitCode: null,
     },
@@ -145,6 +149,10 @@ export function createAcpChild(opts = {}) {
       pendingPrompts.splice(index, 1);
       respond(p.id, result ?? { stopReason: "end_turn", usage: { inputTokens: 1, outputTokens: 1, totalTokens: 2 } });
       return true;
+    },
+    /** Simulate a peer client (another pi-web end on the same wrapper) sending a prompt: peer stdin broadcast. */
+    peerPrompt(params) {
+      peerStdin.write(JSON.stringify({ jsonrpc: "2.0", method: "session/prompt", params }) + "\n");
     },
   };
 }
