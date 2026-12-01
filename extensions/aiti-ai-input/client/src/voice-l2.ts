@@ -771,6 +771,17 @@ try {
   let l2WebRec: any = null;
   let l2WebInterim = "";      // webapi 尚未提交的 interim 文本（松手兜底上屏用）
   let l2WebProbeTimer: ReturnType<typeof setTimeout> | null = null;  // 无响应判定 timer（stop/cancel 时清除）
+  const WEBAPI_OFF_KEY = "pi:aiti-input:webapi-unavailable";
+  const WEBAPI_OFF_TTL = 60 * 60 * 1000;   // 失败记忆 1 小时：期间 🎤 直接走配置引擎（不再反复尝试+切换）；到时自动重试一次
+  const webapiUnavailable = (): boolean => {
+    try {
+      const until = Number(localStorage.getItem(WEBAPI_OFF_KEY) || 0);
+      return Number.isFinite(until) && until > Date.now();
+    } catch { return false; }
+  };
+  const markWebapiUnavailable = (): void => {
+    try { localStorage.setItem(WEBAPI_OFF_KEY, String(Date.now() + WEBAPI_OFF_TTL)); } catch { /* private mode */ }
+  };
   let l2WebClosed = false;     // webapi 收尾守卫：abort 后迟到的 result 事件不再上屏
   let l2VisStream: MediaStream | null = null;   // webapi 通道的并行取流：只喂波形，不参与识别
   const l2StartWebApi = async (gen: number, fallback?: () => void) => {
@@ -815,8 +826,11 @@ try {
       if (err === "no-speech" || err === "aborted") return;
       // 权限/网络/服务不可达 → 自动回退配置引擎（权限类另发事件弹配置面板引导）
       try { l2WebRec = null; l2Recording = false; l2Starting = false; } catch {}
-      if (err === "not-allowed" || err === "service-not-allowed") {
-        try { window.dispatchEvent(new CustomEvent("aiti-voice-input:error", { detail: { reason: "mic" } })); } catch {}
+      if (err === "not-allowed" || err === "service-not-allowed" || err === "network") {
+        markWebapiUnavailable();
+        if (err === "not-allowed" || err === "service-not-allowed") {
+          try { window.dispatchEvent(new CustomEvent("aiti-voice-input:error", { detail: { reason: "mic" } })); } catch {}
+        }
       }
       l2StopVisualizer();
       try { fallback?.(); } catch {}
@@ -859,7 +873,8 @@ try {
       rec.onresult = prevOnResult;
       rec.onerror = prevOnError;
       if (gen !== l2Gen || sawResult || l2Canceled) return;
-      try { l2Cand('<span style="color:var(--text-dim, #9ca3af)">浏览器识别无响应，已切换到配置引擎…</span>'); } catch {}
+      markWebapiUnavailable();   // 本设备 1h 内不再尝试浏览器识别（extman 关/开 asr.webapi 可立即清除记忆）
+      try { l2Cand('<span style="color:var(--text-dim, #9ca3af)">浏览器识别无响应，已切换到配置引擎（本次不再尝试）</span>'); } catch {}
       try { rec.abort(); } catch {}
       try { fallback?.(); } catch {}
     }, 1500);
@@ -872,7 +887,7 @@ try {
     l2Canceled = false;   // 新轮复位：取消标记不得污染本轮（互斥检查误判放弃 + 广播带 canceled）
     // webapi 优先（asr.webapi 默认开）：浏览器支持时先试内置识别；失败自动回退下方配置引擎
     const SR = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
-    if ((AC.feats as any).asrWebapi !== false && SR) {
+    if ((AC.feats as any).asrWebapi !== false && SR && !webapiUnavailable()) {
       const gen = ++l2Gen;
       const ta = document.querySelector("textarea[data-chat-input]");
       if (!ta) { l2Starting = false; return; }
