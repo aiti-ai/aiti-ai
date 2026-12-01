@@ -6,6 +6,7 @@ import {
 } from "./agent-event-wire.ts";
 import type { DebugEventStream } from "./debug-types.ts";
 import { errorMessage } from "./errors.ts";
+import { canonicalCompositeId } from "./session/hosting-core.ts";
 import { acquireSessionLivenessLease } from "./session-liveness.ts";
 import { withoutMessageSignatures } from "./message-signatures.ts";
 
@@ -427,9 +428,13 @@ export function createAgentEventStream(
           // rows for the same session: the real one + the draft one). The wrapper carries sessionId,
           // the extension handle carries id; echo only when obtainable and different from the requested id.
           const asIded = session as { sessionId?: unknown; id?: unknown };
-          const canonicalId = typeof asIded.sessionId === "string" && asIded.sessionId
+          // Collapse stacked agent prefixes before echoing: a handle adopted under a
+          // composite spelling could carry "agent:agent:<uuid>" — the client would
+          // migrate its URL/rows to the doubled id and stack one more layer per open.
+          const rawCanonicalId = typeof asIded.sessionId === "string" && asIded.sessionId
             ? asIded.sessionId
             : typeof asIded.id === "string" && asIded.id ? asIded.id : undefined;
+          const canonicalId = rawCanonicalId ? canonicalCompositeId(rawCanonicalId) : undefined;
           encode({
             type: "connected",
             sessionId,
