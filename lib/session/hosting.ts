@@ -9,7 +9,7 @@ import { resolveSessionPath, readSessionHeader, findBridgeSessionFileById } from
 import { getRpcSession, startRpcSession, stopIdleRpcSession } from "../rpc-manager.ts";
 import { getHandle, listAllHandles, putHandleAt, removeHandle } from "./handle-store.ts";
 import { createSessionHandle, detachSupport, findAliveHandleById, openExternalSession } from "./index.ts";
-import { getBridgeRunningIds } from "./bridge-running.ts";
+import { getBridgeRunningIds, bridgePidForSession } from "./bridge-running.ts";
 import { findProvidersForAgent, getProvider, listProviders } from "./providers.ts";
 import {
   clearDetachedPreference,
@@ -81,6 +81,7 @@ const defaultDeps: HostingDeps = {
   getHandle: findAliveHandleById,
   getWrapperStarter,
   getBridgeRunningIds,
+  bridgePid: bridgePidForSession,
   getDetachedPreference,
   setDetachedPreference,
   clearDetachedPreference,

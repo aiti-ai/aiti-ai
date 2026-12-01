@@ -46,7 +46,7 @@ export function AgentBadge(props: { sessionId?: string | null; isMobile?: boolea
       ? t("badge.status.idle")
       : t("badge.status.cold");
   const mode = info ? modeText(info.mode, info.nextStartMode) : "";
-  const title = `${label} · ${status}${mode ? " · " + mode : ""}`;
+  const title = `${label} · ${status}${mode ? " · " + mode : ""}${info?.pid ? ` · #${info.pid}` : ""}`;
 
   return (
     <>
