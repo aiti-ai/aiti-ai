@@ -132,10 +132,28 @@ function Row(props: { label: string; value: ReactNode; title?: string; mono?: bo
 const fmtNum = (n: number): string => n.toLocaleString(undefined, { maximumFractionDigits: 2 });
 
 /**
+ * Mirror a fresh quota read into the host's stats-row chip: the host keeps its own
+ * backendUsage snapshot (refreshed only on state arrival / run end), so a quota read
+ * in this panel would otherwise leave the stats chip showing a stale number.
+ * `pi-web.session.refreshBackendUsage()` re-runs the host's get_usage immediately;
+ * it lands on the same server-side shared cache (in-flight promise / 60s TTL) this
+ * panel just populated, so the nudge adds zero extra upstream API traffic.
+ * Guarded to the host's *current* session (the chip only shows that one) and fully
+ * optional-member safe (old hosts / no mounted wrapper are no-ops).
+ */
+function syncHostUsage(sessionId: string): void {
+  const svc = extSvc<{ get?(): { sessionId?: string | null }; refreshBackendUsage?(): void }>("pi-web.session");
+  if (!svc || svc.get?.()?.sessionId !== sessionId) return;
+  try { svc.refreshBackendUsage?.(); } catch { /* best-effort by contract */ }
+}
+
+/**
  * Account quota row for backend sessions (get_usage capability; qoder credits/buckets today).
  * Fetches once on mount, click-to-refresh; no polling. Failure semantics: never fetched → the
  * row renders nothing; fetched before but refresh failed → last value dims with the fetch time
  * in the title (data courtesy of the backend extension, so a stale number beats no number).
+ * Every successful read also nudges the host's stats-row chip via syncHostUsage, so the
+ * ◈-chip and this row always agree without any extra upstream query.
  */
 function QuotaRow(props: { sessionId: string }) {
   const [usage, setUsage] = useState<BackendUsage | null>(null);
@@ -152,6 +170,7 @@ function QuotaRow(props: { sessionId: string }) {
         setUsage(u);
         setFetchedAt(Date.now());
         setStale(false);
+        syncHostUsage(props.sessionId);
       } else {
         setStale(true); // never fetched → stays hidden below; had a value → keep it dimmed
       }
@@ -186,7 +205,7 @@ function QuotaRow(props: { sessionId: string }) {
         role="button"
         tabIndex={0}
         title={title}
-        onClick={() => { if (!busy) { setStale(false); void fetchBackendUsage(props.sessionId).then((u) => { if (u) { setUsage(u); setFetchedAt(Date.now()); } else { setStale(true); } }); } }}
+        onClick={() => { if (!busy) { setStale(false); void fetchBackendUsage(props.sessionId).then((u) => { if (u) { setUsage(u); setFetchedAt(Date.now()); syncHostUsage(props.sessionId); } else { setStale(true); } }); } }}
         style={{ ...rowValueStyle, cursor: busy ? "default" : "pointer", color: exceeded ? "var(--danger, #ef4444)" : stale ? "var(--text-dim, #777)" : "var(--text, #ddd)", opacity: stale ? 0.75 : 1 }}
       >
         {parts.join(" · ")}{exceeded ? ` · ${tOr("badge.quota.exceeded", "quota exhausted")}` : ""}
