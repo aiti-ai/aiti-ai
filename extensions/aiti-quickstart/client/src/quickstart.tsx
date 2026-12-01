@@ -21,6 +21,7 @@
  */
 import { useState, useEffect, t, extSvc, apiUrl, onExtServiceChange } from "./host-shim";
 import { MenuActionRow } from "@aiti-ai/ext-shared/menu-row";
+import { dedupeFetch } from "@aiti-ai/ext-shared/dedupe-fetch";
 import { readSidebarDismissed, writeSidebarDismissed, resolveQuickstartCwd, topRecentRoot, deriveOnboardingState, splitKbdHint, RUNTIME_ROWS, assembleExampleChips, normalizeExamplesConfig, shuffle, type ExamplesMode, type ExampleChip, type ExamplePromptItem, type OnboardingState } from "./quickstart-logic";
 
 /* ── 公共样式（CSS vars 带兜底，照 app-center 卡片写法；紧凑化 2026-11-12；
@@ -131,7 +132,7 @@ async function fetchHome(): Promise<string | null> {
 /** 最近项目根 top1（/api/sessions → topRecentRoot；失败 null）。 */
 async function fetchRecentRoot(): Promise<string | null> {
   try {
-    const res = await fetch(apiUrl("/api/sessions"), { headers: { accept: "application/json" } });
+    const res = await dedupeFetch(apiUrl("/api/sessions"), { headers: { accept: "application/json" } });
     const d = (await res.json()) as { sessions?: Array<{ cwd?: string; projectRoot?: string | null; modified?: string }> };
     return topRecentRoot(d.sessions ?? []);
   } catch {
@@ -200,7 +201,7 @@ function useVitals(cwdFromExtra?: string | null): Vitals {
       let modelCount = 0;
       let modelsOk = false;
       try {
-        const res = await fetch(apiUrl("/api/sessions"), { headers: { accept: "application/json" } });
+        const res = await dedupeFetch(apiUrl("/api/sessions"), { headers: { accept: "application/json" } });
         const d = (await res.json()) as { sessions?: Array<{ cwd?: string; projectRoot?: string | null }> };
         const roots = new Set<string>();
         for (const s of d.sessions ?? []) {
@@ -335,7 +336,7 @@ function useRecentRoots(): Array<{ root: string; name: string }> {
     const scan = async () => {
       const best = new Map<string, number>();
       try {
-        const res = await fetch(apiUrl("/api/sessions"), { headers: { accept: "application/json" } });
+        const res = await dedupeFetch(apiUrl("/api/sessions"), { headers: { accept: "application/json" } });
         const d = (await res.json()) as { sessions?: Array<{ cwd?: string; projectRoot?: string | null; modified?: string }> };
         for (const s of d.sessions ?? []) {
           const r = (s.projectRoot && String(s.projectRoot).trim()) || (s.cwd && String(s.cwd).trim()) || "";
