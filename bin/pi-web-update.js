@@ -51,6 +51,14 @@ function parseStableVersion(version) {
   return parseAppVersion(version);
 }
 
+/** True when `version` parses under our own scheme. An unparsable local
+ *  version (a local build tag such as "0.19.9-uptest.1", a distro rebuild, ...)
+ *  used to make every newer-release check answer "up to date", which silently
+ *  traps that install forever. Callers surface it instead of guessing. */
+function isParsableAppVersion(version) {
+  return parseAppVersion(version) !== null;
+}
+
 function isNewerStableVersion(candidate, current) {
   const candidateParsed = parseAppVersion(candidate);
   const currentParsed = parseAppVersion(current);
@@ -1448,6 +1456,15 @@ async function prefetchNpm({
     version = await resolveNpmTarget({ to, registry: registryValue, spawnSync: spawn });
   } catch (resolveError) {
     return { ok: false, phase: "download", channel: "npm", code: "resolve", message: `Could not resolve @aiti-ai/pi-web: ${resolveError.message}` };
+  }
+  if (!isParsableAppVersion(currentVersion)) {
+    return {
+      ok: false,
+      phase: "download",
+      channel: "npm",
+      code: "version-unparsable",
+      message: `cannot compare local version "${currentVersion}" with ${version} (unrecognised version scheme — expected X.Y.Z or X.Y.Z-aiti.N); install explicitly with: npm install -g @aiti-ai/pi-web@${version}`,
+    };
   }
   if (!isNewerStableVersion(version, currentVersion)) {
     out.log(`pi-web ${currentVersion} is up to date (npm latest: ${version}).`);
@@ -2964,6 +2981,7 @@ module.exports = {
   isArchiveInstall,
   isGitWorkTree,
   isNewerStableVersion,
+  isParsableAppVersion,
   isInsideDir,
   npmInstallArgs,
   npmInstallRoot,
