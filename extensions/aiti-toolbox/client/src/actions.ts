@@ -223,7 +223,7 @@ export function buildActions(meta: NodeMeta, opts: BuildOptions = {}): NodeActio
         {
           id: "refer",
           label: tOr("tb.action.referNoInstall", "不安装直接用"),
-          run: () => prefillComposer(callTemplate("tb.tpl.repo.refer", "请参照 {url} 完成任务：", { url: meta.url || pkg })),
+          run: () => prefillComposer(callTemplate("tb.tpl.repo.refer", "请用 npx -y skills use {pkg} 直接使用该 skill（不安装），按其手册完成任务：", { pkg })),
         },
         {
           id: "installAndUse",
