@@ -65,7 +65,7 @@ const PROD = has("--prod");
 const BUILD_ONLY = has("--build-only");
 const SKIP_BUILD = has("--skip-build");
 const FORCE_BUILD = has("--force-build");
-const TURBOPACK = has("--turbopack");
+const WEBPACK = has("--webpack"); // opt back into the release-parity engine (needs a big heap)
 const NO_INSTALL = has("--no-install");
 const NO_PLUGINS = has("--no-plugins");
 const RESTORE_PLUGINS = has("--restore-plugins");
@@ -78,13 +78,13 @@ const PORT = Number(opt("--port", String(DEFAULT_PORT))) || DEFAULT_PORT;
 if (has("-h") || has("--help")) {
   console.log(`Usage: npm run local [-- options]
 
-  --prod              build (next build --webpack) and start
+  --prod              build (turbopack by default, --webpack for release parity) and start
   --port <n>          listen port (default ${DEFAULT_PORT})
   --build-only        run init + client builds, do not start a server
   --only a,b          build only these extension ids
   --skip-build        do not build extension clients
   --force-build       rebuild even when products look up to date
-  --turbopack         prod build via turbopack (much lighter than webpack; recommended on ≤16 GB machines)
+  --webpack           prod build via webpack (release-parity engine; needs a big heap — default is turbopack)
   --no-install        skip npm install / extension dependency reconcile
   --no-plugins        do not write pi-plugins local paths into settings.json
   --restore-plugins   remove plugin entries previously added by this script
@@ -778,7 +778,7 @@ async function start() {
   const bin = nextBin();
 
   if (PROD) {
-    step(5, `next build (${TURBOPACK ? "turbopack" : "webpack"})`);
+    step(5, `next build (${WEBPACK ? "webpack" : "turbopack"})`);
     // webpack needs far more than the ~4 GB default V8 heap on this repo; size
     // the build child from physical memory unless the caller manages NODE_OPTIONS.
     const buildEnv = { ...env };
@@ -786,12 +786,12 @@ async function start() {
       const totalGb = totalmem() / 2 ** 30;
       const heapGb = Math.max(6, Math.min(24, Math.round(totalGb * 0.6)));
       buildEnv.NODE_OPTIONS = `${process.env.NODE_OPTIONS ?? ""} --max-old-space-size=${heapGb * 1024}`.trim();
-      if (!TURBOPACK && totalGb < 16) {
-        warn(`webpack build with ~${heapGb} GB heap on a ${Math.round(totalGb)} GB machine — if it still runs out of memory, retry with --turbopack`);
+      if (WEBPACK && totalGb < 16) {
+        warn(`webpack build with ~${heapGb} GB heap on a ${Math.round(totalGb)} GB machine — if it runs out of memory, rerun without --webpack (turbopack is much lighter)`);
       }
     }
     const build = await new Promise((resolveBuild) => {
-      const child = spawn(process.execPath, [bin, "build", TURBOPACK ? "--turbopack" : "--webpack"], {
+      const child = spawn(process.execPath, [bin, "build", WEBPACK ? "--webpack" : "--turbopack"], {
         cwd: REPO,
         env: buildEnv,
         stdio: "inherit",
@@ -799,7 +799,7 @@ async function start() {
       child.on("close", (code) => resolveBuild(code ?? -1));
       child.on("error", () => resolveBuild(-1));
     });
-    if (build !== 0) fail(TURBOPACK ? "next build failed" : "next build failed — retry with --turbopack for a much lighter build");
+    if (build !== 0) fail(WEBPACK ? "next build failed — rerun without --webpack (turbopack is much lighter)" : "next build failed");
   }
 
   step(PROD ? 6 : 5, PROD ? "next start" : "next dev");
