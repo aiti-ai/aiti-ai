@@ -5,10 +5,14 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 const SCRIPT = fileURLToPath(new URL("./release-tag.mjs", import.meta.url));
-const { FORK_VERSION_PATTERN, parseReleaseVersion, nextForkNumber, planRelease, checkNotesFile } = await import(SCRIPT);
+const { FORK_VERSION_PATTERN, parseReleaseVersion, nextForkNumber, planRelease, checkNotesFile } = await import(
+  // pathToFileURL: an absolute Windows path ("D:\...") as an import specifier parses
+  // the drive letter as a URL scheme (ERR_UNSUPPORTED_ESM_URL_SCHEME).
+  pathToFileURL(SCRIPT).href,
+);
 
 test("parseReleaseVersion: accepts X.Y.Z-aiti.N, rejects bare and malformed", () => {
   assert.deepEqual(parseReleaseVersion("0.16.0-aiti.1"), {
