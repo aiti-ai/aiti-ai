@@ -86,8 +86,9 @@ aiti-desktop-widget --help
 All core options are CLI flags (`--url/--html/--root/--width/--height/--x/--y/--display/
 --center/--title/--decorations/--transparent/--always-on-top/--skip-taskbar/--focusable/
 --shadow/--resizable/--click-through/--draggable/--drag-region/--all-workspaces/--zoom/
---allow-remote`). A config file is optional; if both a positional URL and `--url` are given,
-or `--url` and `--html` are given, the process exits with code 2.
+--allow-remote/--icon/--tray/--persist-geometry/--state-file`). A config file is optional;
+if both a positional URL and `--url` are given, or `--url` and `--html` are given, the
+process exits with code 2.
 
 Run-time config file (`CLI > --config > defaults`):
 
@@ -128,6 +129,38 @@ aiti-desktop-widget --config widget.json --x 200
   "window": { "width": 220, "height": 220, "display": "HDMI-A-0", "draggable": true }
 }
 ```
+
+### Desktop-app profile (0.3.0)
+
+The overlay defaults serve widget use cases; a normal application window flips them:
+
+```bash
+aiti-desktop-widget http://127.0.0.1:8000/ \
+  --decorations true --transparent false --always-on-top false --skip-taskbar false \
+  --focusable true --shadow true --resizable true --all-workspaces false \
+  --icon ./app.png --tray true --persist-geometry true
+```
+
+- `--icon <png/ico>` sets the window/taskbar icon (the embedded default applies otherwise).
+- `--tray true` creates a system tray icon (same image as `--icon`, else the default)
+  with a Show/Hide/Quit menu; left click toggles the window. Menu actions are also
+  reported on stdout (`{"t":"tray","id":"main-tray","action":"show|hide|quit"}`).
+- `--persist-geometry true` remembers window size/position per window title across runs
+  (state file: `--state-file` or `<app config dir>/geometry.json`). The shell stays
+  stateless unless this flag is on. Restores are validated against the current monitors;
+  a stale geometry (unplugged display) falls back to centering. An explicit CLI
+  `--x/--y/--display/--center` disables the restore for that run.
+- `ready` additionally carries the current `x/y/width/height` (best-effort right after
+  show; the `moved`/`resized` events are authoritative).
+- If the app config dir (chosen by the identifier in `tauri.conf.json`) contains a
+  `default.json`, it is loaded as user-level defaults: CLI > `--config`/`--config-json`
+  > `default.json` > built-in defaults. Installers can ship settings without wrapping
+  the binary. Avoid `center/display/x/y` in `default.json` when combining it with
+  `persistGeometry`.
+
+Loopback pages can also build their own tray via the page-control capability
+(`window.__TAURI__.tray`), which is how richer app menus are implemented; keep one owner
+per window (shell tray or page tray) to avoid double icons.
 
 Defaults: `decorations=false`, `transparent=true`, `alwaysOnTop=true`, `skipTaskbar=true`,
 `focusable=false`, `clickThrough=false`, `draggable=false`, `resizable=false`,

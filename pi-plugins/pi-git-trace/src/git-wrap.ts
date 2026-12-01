@@ -78,6 +78,7 @@ export function execFileAsync(
         encoding: "utf8",
         maxBuffer: opts.maxBuffer ?? 64 * 1024 * 1024,
         timeout: opts.timeoutMs ?? 120_000,
+        windowsHide: true,
       },
       (err, stdout, stderr) => {
         if (err) {

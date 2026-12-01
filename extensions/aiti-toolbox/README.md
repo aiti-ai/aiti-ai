@@ -24,7 +24,7 @@ sheet) opens a floating panel with six tabs:
 | MCP | MCP tools grouped per server; config-known-but-not-connected servers show as off |
 | Skills | pi skills (global / project / npm-installed) with "model invocation disabled" marks and install sources |
 | Help | Declarative skills aggregated by `aiti-helper`, grouped by owning extension |
-| Registry | skills.sh aggregate-index search + install from any source: GitHub repos, `owner/repo@skill`, npm packages, any URL |
+| Registry | Two registry sources behind one search box: skills.sh (search + install from any source: GitHub repos, `owner/repo@skill`, npm packages, any URL; per-package manual preview) and the official MCP registry (`registry.modelcontextprotocol.io`, one-click connect for remote servers) |
 | Actions | The app center embedded as-is (category chips, icon card grid, toggles view) |
 
 **Global search**: the top search box searches all six tabs at once and renders
