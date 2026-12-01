@@ -2185,7 +2185,7 @@
      whatever Back says; a long title is cut short in its own column. */
   .settings-dialog-header {
     display: grid;
-    grid-template-columns: minmax(0, 1fr) minmax(0, 1.8fr) minmax(0, 1fr);
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.8fr) auto auto auto;
     align-items: center;
     padding: 0 4px;
   }
@@ -2194,6 +2194,13 @@
     grid-column: 1;
     justify-self: start;
   }
+
+  /* Corner buttons injected by extensions (🤖 AI helper / 🔧 extman dialog-button contract)
+     are bare buttons appended straight into this header. Pin them and the close button to a
+     single trailing row, otherwise grid auto-placement spills them onto a second line. */
+  .settings-dialog-header > [data-aiti-extman-btn] { grid-column: 3; grid-row: 1; justify-self: end; }
+  .settings-dialog-header > [data-aiti-ai-btn] { grid-column: 4; grid-row: 1; justify-self: end; }
+  .settings-dialog-close { grid-column: 5; grid-row: 1; justify-self: end; }
 
   .settings-dialog-title {
     grid-column: 2;
