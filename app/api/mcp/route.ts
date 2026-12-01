@@ -102,9 +102,11 @@ async function validateProject(value: unknown): Promise<Project | Refusal> {
   return isMcpEntryRefusal(result) ? asRefusal(result) : result;
 }
 
-// GET /api/mcp?cwd=<absolute project folder>
+// GET /api/mcp — the project folder travels in the `x-mcp-cwd` request header
+// (never the URL: access logs / proxy logs / browser history keep URLs verbatim).
+// The `?cwd=` query param stays as a fallback for callers predating the header.
 export async function GET(req: Request) {
-  const value = new URL(req.url).searchParams.get("cwd");
+  const value = req.headers.get("x-mcp-cwd") ?? new URL(req.url).searchParams.get("cwd");
   let project: Project | undefined;
   if (value !== null) {
     const result = await validateProject(value);
