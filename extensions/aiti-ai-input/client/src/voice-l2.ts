@@ -51,6 +51,15 @@ try {
   let l2StartAt = 0;                             // 面板计时起点
   let l2PanelTimer: ReturnType<typeof setInterval> | null = null;
   let l2PanelKind: "server" | "webapi" = "server";   // 当前面板由哪条通道打开（决定引擎 chip 文案）
+
+  // ---- 状态广播（唯一事实源）：触发组件经 aiti-voice-state 事件镜像按钮视觉 ----
+  const l2EmitState = () => {
+    try {
+      window.dispatchEvent(new CustomEvent("aiti-voice-state", {
+        detail: { recording: l2Recording, canceled: l2Canceled, mode: l2Mode, engine: l2PanelKind },
+      }));
+    } catch { /* host page gone */ }
+  };
   let l2CandPanel: HTMLDivElement | null = null;
   let l2AudioContext: AudioContext | null = null;
   let l2Analyser: AnalyserNode | null = null;
@@ -474,6 +483,10 @@ try {
   const l2StopVisualizer = () => {
     if (l2AnimFrame) { try { cancelAnimationFrame(l2AnimFrame); } catch {} l2AnimFrame = null; }
     if (l2PanelTimer) { clearInterval(l2PanelTimer); l2PanelTimer = null; }
+    const wasRecording = l2Recording;
+    l2Recording = false;
+    l2Starting = false;
+    if (wasRecording) l2EmitState();
     if (l2Visualizer) { try { l2Visualizer.remove(); } catch {} l2Visualizer = null; }
     if (l2CandPanel) { try { l2CandPanel.remove(); } catch {} l2CandPanel = null; }
     // 兜底清扫：引用可能已被下一轮替换（遗留节点用 remove 引用删不掉），按 id 全清
@@ -784,6 +797,8 @@ try {
       document.body.appendChild(l2CandPanel!);
       l2AnchorVisualizer();
     }
+    l2Recording = true;
+    l2EmitState();
     rec.onresult = (ev: any) => {
       if (gen !== l2Gen || l2Canceled) return;
       let interim = "";
@@ -819,6 +834,21 @@ try {
     l2Recording = true;
     l2Starting = false;
     try { rec.start(); } catch { l2WebRec = null; l2Recording = false; l2Starting = false; }
+    l2EmitState();
+    // 无结果超时回退：SR 起了但 4s 内无任何结果/错误（厂商服务不可达的典型表现）→
+    // abort 并回退配置引擎（一次 round 一次，避免回退后再次误判）
+    let sawResult = false;
+    const sawResultMark = () => { sawResult = true; };
+    rec.addEventListener("result", sawResultMark);
+    rec.addEventListener("error", sawResultMark);
+    const timeoutFallback = setTimeout(() => {
+      rec.removeEventListener("result", sawResultMark);
+      rec.removeEventListener("error", sawResultMark);
+      if (gen !== l2Gen || sawResult || l2Canceled) return;
+      try { l2Cand('<span style="color:var(--text-dim, #9ca3af)">浏览器识别无响应，已切换到配置引擎…</span>'); } catch {}
+      try { rec.abort(); } catch {}
+      try { fallback?.(); } catch {}
+    }, 4000);
   };
 
   const l2StartRecord = async (opts?: { mode?: "hold" | "toggle" }) => {
@@ -1096,6 +1126,15 @@ try {
     } catch {}
   };
 
+  const l2SetMode = (mode: "hold" | "toggle") => {
+    l2Mode = mode;
+    l2EmitState();
+    try {
+      const hint = document.getElementById("aiti-voice-panel-hint");
+      if (hint) hint.textContent = mode === "toggle" ? "点 🎤 或任意处结束 · Esc 取消" : "上滑取消";
+    } catch {}
+  };
+
   /** 触发组件通知面板切换模式提示文案（如触摸快速点按转 toggle 后）。 */
   const l2SetHint = (text: string) => {
     try {
@@ -1126,6 +1165,7 @@ try {
     start: (opts?: { mode?: "hold" | "toggle" }) => l2StartRecord(opts),
     stop: l2StopRecord,
     cancel: l2CancelRecord,
+    setMode: l2SetMode,
     setHint: l2SetHint,
     setCancelHint: l2SetCancelHint,
     recording: () => l2Recording,

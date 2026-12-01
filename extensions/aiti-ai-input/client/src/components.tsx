@@ -331,155 +331,139 @@ export function AuxAiUsageRows({ locale, sessionId }: { locale?: string; session
 
 export function VoiceAffixButton() {
   const [featOn, setFeatOn] = useState(AC.feats.voiceEnabled === true);
-  const [rec, setRec] = useState<{ cancel: boolean; mode: "hold" | "toggle" } | null>(null);
+  // 视觉态只镜像 voice-l2 的状态广播（aiti-voice-state）——触发组件不再自持录音状态机。
+  const [rec, setRec] = useState<{ mode: "hold" | "toggle"; canceled: boolean } | null>(null);
   const btnRef = useRef<HTMLButtonElement>(null);
-  const startRef = useRef(0);
-  const stRef = useRef({ active: false, startY: 0, cancel: false, done: false, mode: "hold" as "hold" | "toggle" });
+  const downAtRef = useRef(0);
+  const holdRef = useRef(false);   // 触摸长按在途（模式 hold）
 
   useEffect(() => {
     if (!AC.onFeatureChange) return;
     (AC.onFeatureChange as unknown as (fn: () => void) => void)(() => setFeatOn(AC.feats.voiceEnabled === true));
   }, []);
 
-  // 识别失败（麦克风权限/引擎不支持等）→ 自动打开 ASR 配置面板引导处理
+  // ── 状态订阅：voice-l2 是唯一事实源（start 成功 / stop / cancel / fallback 都会广播）──
   useEffect(() => {
-    const onErr = () => { try { (window as any).__aitiVoiceInputOpenPanel?.(); } catch { /* noop */ } };
-    window.addEventListener("aiti-voice-input:error", onErr);
-    return () => window.removeEventListener("aiti-voice-input:error", onErr);
+    const onState = (e: Event) => {
+      const d = (e as CustomEvent).detail || {} as { recording?: boolean; mode?: "hold" | "toggle"; canceled?: boolean };
+      setRec(d.recording ? { mode: (d.mode as "hold" | "toggle") || "toggle", canceled: !!d.canceled } : null);
+    };
+    window.addEventListener("aiti-voice-state", onState as EventListener);
+    return () => window.removeEventListener("aiti-voice-state", onState as EventListener);
   }, []);
 
+  const l2 = () => (window as any).__aitiVoiceInputL2 as
+    { start?: (o?: { mode?: "hold" | "toggle" }) => void; stop?: () => void; cancel?: () => void;
+      recording?: () => boolean; setCancelHint?: (c: boolean) => void; setHint?: (t: string) => void } | undefined;
+
+  // ── 触发器：只调引擎入口，不判引擎内部状态之外的东西 ──
+  const triggerMouse = () => {
+    const e = l2();
+    if (!e?.start) { try { (window as any).__aitiVoiceInputOpenPanel?.(); } catch {} return; }
+    if (e.recording?.()) e.stop();       // toggle：再点（含点其它处后的任何状态）结束
+    else e.start({ mode: "toggle" });    // 点击开始（任意处点击结束 / Esc 取消）
+  };
+  const triggerTouchStart = () => {
+    const e = l2();
+    if (!e?.start) { try { (window as any).__aitiVoiceInputOpenPanel?.(); } catch {} return; }
+    if (e.recording?.()) return;         // hold 在途：忽略重复触摸
+    downAtRef.current = Date.now();
+    holdRef.current = true;
+    e.start({ mode: "hold" });           // 按下即录；松手时按时长判定（<300ms 转 toggle 续录）
+  };
+  const triggerTouchEnd = () => {
+    const e = l2();
+    if (!e?.recording?.()) return;
+    if (holdRef.current) {
+      const dt = Date.now() - downAtRef.current;
+      if (dt < 300) {
+        holdRef.current = false;
+        e.setMode?.("toggle");           // 快速点按 → 转开关式续录（不结束）
+        try { e.setHint?.("点 🎤 或任意处结束 · Esc 取消"); } catch {}
+        return;
+      }
+    }
+    holdRef.current = false;
+    e.stop();                            // 长按松手结束
+  };
   useEffect(() => {
     if (!featOn) return;
     const el = btnRef.current;
     if (!el) return;
-    const st = stRef.current;
-    const pointY = (e: any) => (e.touches && e.touches[0] ? e.touches[0].clientY : e.clientY) || 0;
-    const notify = () => setRec(st.active && !st.done ? { cancel: st.cancel, mode: st.mode } : null);
-    const press = (e: Event) => {
-      const isMouse = e.type === "mousedown";
-      // 触发统一（2026-12-01）：录音中任意再触发（鼠标点击 / 触摸点按）→ 结束；
-      // 首次触发：鼠标 = toggle（再点结束）；触摸 = 先按 hold 语义开录，松手时按时长判定
-      // （<300ms 算"点击"→ 转 toggle 续录，再点结束；≥300ms 是长按 → 松手结束）。
-      if (st.active && !st.done) {
-        if (st.mode === "toggle") { finish(); return; }
-        return; // hold 录音中重复 touchstart 忽略
-      }
-      // 孤儿面板防御：上一轮异常退出（SR onend 未触发等）残留的候选窗先清掉
-      try { document.getElementById("aiti-voice-candidates")?.remove(); } catch {}
+
+    // 孤儿面板防御：上一轮异常退出残留的候选窗先清掉
+    try { document.getElementById("aiti-voice-candidates")?.remove(); } catch {}
+
+    let touchStartY = 0;
+    const onTouchStart = (e: Event) => {
       const ce = e as Event & { cancelable: boolean };
       if (ce.cancelable) { try { ce.preventDefault(); } catch {} }
       try { ce.stopPropagation(); } catch {}
-      // 薄壳拆分（§5.2）：手势先行置态（move/finish 语义不变），引擎 chunk 就绪后 start——
-      // 首次按住有一次 chunk 加载延迟（本地文件，毫秒级）；松手早于就绪的兜底见 ensure 回调。
-      st.done = false; st.active = true; st.cancel = false; st.startY = pointY(ce);
-      st.mode = isMouse ? "toggle" : "hold";
-      startRef.current = Date.now();
-      notify();
-      void ensureVoiceL2().then(() => {
-        const l2 = (window as any).__aitiVoiceInputL2 as
-          { start: (opts?: { mode?: "hold" | "toggle" }) => void; stop: () => void; cleanup?: () => void } | undefined;
-        if (!l2) {
-          // 引擎 chunk 加载失败（罕见）→ 打开 ASR 配置面板引导
-          try { (window as any).__aitiVoiceInputOpenPanel?.(); } catch {}
-          return;
-        }
-        if (st.active && !st.done) { l2.start({ mode: st.mode }); return; }
-        if (st.done && !st.cancel) { try { l2.start({ mode: st.mode }); l2.stop(); } catch { /* 引擎收尾自洽 */ } }
-        // done && cancel：取消手势，引擎无需启动
-      });
+      const t = (e as TouchEvent).touches?.[0];
+      touchStartY = t ? t.clientY : 0;
+      triggerTouchStart();
     };
-    const move = (e: Event) => {
-      if (!st.active || st.done || st.mode !== "hold") return;
+    const onTouchMove = (e: Event) => {
       const ce = e as Event & { cancelable: boolean };
       if (ce.cancelable) { try { ce.preventDefault(); } catch {} }
-      const shouldCancel = pointY(ce) - st.startY < -50;
-      if (st.cancel !== shouldCancel) {
-        st.cancel = shouldCancel;
-        notify();
-        // 面板提示行实时翻转（松开取消 ⇄ 上滑取消）——按钮黄色之外的面板内反馈
-        try { ((window as any).__aitiVoiceInputL2 as { setCancelHint?: (c: boolean) => void } | undefined)?.setCancelHint?.(shouldCancel); } catch {}
-      }
-    };
-    const finish = (e?: Event) => {
-      if (!st.active || st.done) return;
-      st.done = true; st.active = false;
-      if (e) {
-        const ce = e as Event & { cancelable: boolean };
-        if (ce.cancelable) { try { ce.preventDefault(); } catch {} }
-        try { e.stopPropagation(); } catch {}
-      }
-      const l2 = (window as any).__aitiVoiceInputL2;
-      const cancel = st.cancel;
-      st.cancel = false;
-      if (l2) {
-        if (cancel) {
-          try { l2.cancel(); } catch {}
-          // 取消：立即摘声纹窗口 + 候选面板（与桌面浮层同语义）
-          try { l2.cleanup && l2.cleanup(); } catch {}
-        } else {
-          try { l2.stop(); } catch {}
-        }
-      }
-      notify();
-    };
-    // ⓘ sheet 打开等宿主互斥信号：录音中 → 先取消（S28）
-    const onHostCancel = () => { if (st.active && !st.done) { st.cancel = true; finish(); } };
-    const onCtx = (e: Event) => { try { e.preventDefault(); e.stopPropagation(); } catch {} };
-    el.addEventListener("touchstart", press, { passive: false } as AddEventListenerOptions);
-    el.addEventListener("touchmove", move, { passive: false } as AddEventListenerOptions);
-        el.addEventListener("touchend", (e) => {
-      if (!st.active || st.done) return;
-      const dt = Date.now() - startRef.current;
-      if (st.mode === "hold" && dt < 300) {
-        // 快速点按 → 转 toggle 续录（不结束）：提示行切换为点按语义
-        st.mode = "toggle";
-        notify();
-        try { ((window as any).__aitiVoiceInputL2 as { setHint?: (t: string) => void } | undefined)?.setHint?.("点 🎤 或任意处结束 · Esc 取消"); } catch {}
+      const t = (e as TouchEvent).touches?.[0];
+      const y = t ? t.clientY : 0;
+      if (holdRef.current && touchStartY && touchStartY - y > 50) {
+        holdRef.current = false;
+        try { l2()?.cancel?.(); } catch {}   // 上滑取消：引擎同步收尾并广播状态
         return;
       }
-      finish(e);
-    });
-    el.addEventListener("touchcancel", (e) => finish(e));
-    el.addEventListener("mousedown", press);
-    el.addEventListener("contextmenu", onCtx, { passive: false } as AddEventListenerOptions);
-    // 桌面鼠标通道：move/up 挂 window 捕获（与小屏 touch 通道同语义：上滑取消、松手发送）
-    const onWinMove = (e: MouseEvent) => { if (st.active && !st.done && st.mode === "hold") move(e); };
-    const onWinUp = (e: MouseEvent) => { if (st.active && !st.done && st.mode === "hold") finish(e); };
-    // toggle 模式：Esc 取消（录音中）
-    const onWinKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape" && st.active && !st.done && st.mode === "toggle") { st.cancel = true; finish(); }
     };
-    // toggle 模式：点任意处结束（含 Send——本次点击被吞掉，防止识别文本未上屏就发出空消息）
+    const onTouchEnd = (e: Event) => { try { e.stopPropagation(); } catch {} triggerTouchEnd(); };
+    const onMouseDown = (e: Event) => {
+      const ce = e as Event & { cancelable: boolean };
+      if (ce.cancelable) { try { ce.preventDefault(); } catch {} }
+      try { ce.stopPropagation(); } catch {}
+      triggerMouse();
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      // toggle 录音中 Esc 取消（点按模式专用；触摸 hold 松手即结束）
+      const e2 = l2();
+      if (e.key === "Escape" && e2?.recording?.()) { try { e2.cancel?.(); } catch {} }
+    };
+    // toggle 模式：点任意处结束（🎤/面板内豁免；本次点击被吞——防 Send 空发）
     const onWinClickCapture = (e: MouseEvent) => {
-      if (st.active && !st.done && st.mode === "toggle") {
-        // 录音 UI 本体（🎤 按钮 / 面板 ✕ ⚙）的点击豁免——由各自处理器负责
-        const target = e.target as Element | null;
-        if (target && typeof target.closest === "function" && target.closest("#aiti-voice-candidates, #aiti-voice-affix, #aiti-voice-inline")) return;
-        try { e.stopPropagation(); e.preventDefault(); } catch {}
-        finish();
-      }
+      const e2 = l2();
+      if (!e2?.recording?.()) return;
+      const target = e.target as Element | null;
+      if (target && typeof target.closest === "function" && target.closest("#aiti-voice-candidates, #aiti-voice-affix, #aiti-voice-inline")) return;
+      try { e.stopPropagation(); e.preventDefault(); } catch {}
+      e2.stop();
     };
-    window.addEventListener("mousemove", onWinMove, true);
-    window.addEventListener("mouseup", onWinUp, true);
-    window.addEventListener("keydown", onWinKeyDown, true);
+    const onCtx = (e: Event) => { try { e.preventDefault(); e.stopPropagation(); } catch {} };
+    const onHostCancel = () => { try { if (l2()?.recording?.()) l2()?.cancel?.(); } catch {} };
+
+    el.addEventListener("touchstart", onTouchStart, { passive: false } as AddEventListenerOptions);
+    el.addEventListener("touchmove", onTouchMove, { passive: false } as AddEventListenerOptions);
+    el.addEventListener("touchend", onTouchEnd);
+    el.addEventListener("touchcancel", onTouchEnd);
+    el.addEventListener("mousedown", onMouseDown);
+    el.addEventListener("contextmenu", onCtx, { passive: false } as AddEventListenerOptions);
+    window.addEventListener("keydown", onKeyDown, true);
     window.addEventListener("click", onWinClickCapture, true);
     window.addEventListener("pi-web:composer-affix-cancel", onHostCancel);
     return () => {
-      // 卸载（feature 关/插槽消失）：在途录音先收尾，防麦克风常开
-      if (st.active && !st.done) { st.cancel = true; finish(); }
-      el.removeEventListener("touchstart", press);
-      el.removeEventListener("touchmove", move);
-      el.removeEventListener("mousedown", press);
+      el.removeEventListener("touchstart", onTouchStart);
+      el.removeEventListener("touchmove", onTouchMove);
+      el.removeEventListener("touchend", onTouchEnd);
+      el.removeEventListener("touchcancel", onTouchEnd);
+      el.removeEventListener("mousedown", onMouseDown);
       el.removeEventListener("contextmenu", onCtx);
-      window.removeEventListener("mousemove", onWinMove, true);
-      window.removeEventListener("mouseup", onWinUp, true);
-      window.removeEventListener("keydown", onWinKeyDown, true);
+      window.removeEventListener("keydown", onKeyDown, true);
       window.removeEventListener("click", onWinClickCapture, true);
       window.removeEventListener("pi-web:composer-affix-cancel", onHostCancel);
     };
   }, [featOn]);
 
-  // 录音状态（计时/操作提示）已并入 voice-l2 的合并面板——这里只保留按钮本体的红脉动锚点。
+  // 按钮视觉：红脉动 = 录音中（voice-l2 状态广播驱动）；取消瞬间黄色
+  const recording = !!rec && !rec.canceled;
+  const idleHint = typeof matchMedia === "function" && matchMedia("(pointer: coarse)").matches ? t("asr.holdToTalk") : t("asr.clickToTalk");
+  const hint = rec ? (rec.canceled ? "已取消" : rec.mode === "toggle" ? "点击任意处结束 · Esc 取消" : "松手结束 · 上滑取消") : idleHint;
 
   if (!featOn) return null;
   return (
@@ -488,29 +472,14 @@ export function VoiceAffixButton() {
       type="button"
       id="aiti-voice-affix"
       data-composer-affix="1"
-      aria-label={rec
-        ? (rec.cancel ? "已取消" : rec.mode === "toggle" ? "点击结束 · Esc 取消" : "松手结束")
-        : (typeof matchMedia === "function" && matchMedia("(pointer: coarse)").matches ? t("asr.holdToTalk") : t("asr.clickToTalk"))}
-      title={rec
-        ? (rec.cancel ? "已取消" : rec.mode === "toggle" ? "点击结束 · Esc 取消" : "松手结束")
-        : (typeof matchMedia === "function" && matchMedia("(pointer: coarse)").matches ? t("asr.holdToTalk") : t("asr.clickToTalk"))}
+      aria-label={hint}
+      title={hint}
       style={{
-        width: 32,
-        height: 32,
-        display: "flex",
-        alignItems: "center",
-        justifyContent: "center",
-        padding: 0,
-        background: "none",
-        border: "none",
-        borderRadius: 9,
-        color: rec ? (rec.cancel ? "var(--warn, #f59e0b)" : "var(--danger, #ef4444)") : "var(--text-muted)",
-        cursor: "pointer",
-        touchAction: "none",
-        userSelect: "none",
-        WebkitUserSelect: "none",
-        WebkitTouchCallout: "none",
-        animation: rec && !rec.cancel ? "aiti-voice-pulse 1.2s infinite" : undefined,
+        width: 32, height: 32, display: "flex", alignItems: "center", justifyContent: "center", padding: 0,
+        background: "none", border: "none", borderRadius: 9,
+        color: rec ? (rec.canceled ? "var(--warn, #f59e0b)" : "var(--danger, #ef4444)") : "var(--text-muted)",
+        cursor: "pointer", touchAction: "none", userSelect: "none", WebkitUserSelect: "none", WebkitTouchCallout: "none",
+        animation: recording ? "aiti-voice-pulse 1.2s infinite" : undefined,
         transition: "color 0.12s",
       } as React.CSSProperties}
     >
@@ -522,3 +491,4 @@ export function VoiceAffixButton() {
     </button>
   );
 }
+
