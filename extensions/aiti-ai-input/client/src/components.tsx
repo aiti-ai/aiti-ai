@@ -334,8 +334,6 @@ export function VoiceAffixButton() {
   // 视觉态只镜像 voice-l2 的状态广播（aiti-voice-state）——触发组件不再自持录音状态机。
   const [rec, setRec] = useState<{ mode: "hold" | "toggle"; canceled: boolean } | null>(null);
   const btnRef = useRef<HTMLButtonElement>(null);
-  const downAtRef = useRef(0);
-  const holdRef = useRef(false);   // 触摸长按在途（模式 hold）
 
   useEffect(() => {
     if (!AC.onFeatureChange) return;
@@ -354,40 +352,54 @@ export function VoiceAffixButton() {
 
   const l2 = () => (window as any).__aitiVoiceInputL2 as
     { start?: (o?: { mode?: "hold" | "toggle" }) => void; stop?: () => void; cancel?: () => void;
-      recording?: () => boolean; setCancelHint?: (c: boolean) => void; setHint?: (t: string) => void } | undefined;
+      recording?: () => boolean; setMode?: (m: "hold" | "toggle") => void;
+      setCancelHint?: (c: boolean) => void; setHint?: (t: string) => void } | undefined;
 
-  // ── 触发器：先确保引擎 chunk 已安装（懒加载），只调引擎入口 ──
-  const triggerMouse = async () => {
-    await ensureVoiceL2();
+  // ── 统一手势语义（全设备一致）：短按（<300ms）= 开关式（开始/再点结束）；长按 = 按住说话、松手结束 ──
+  // 按下瞬间即开始录音（零丢失）；模式在松手时按时长判定。按住态=本次 down 触发的录音（手/键还在）。
+  const heldRef = useRef(false);       // 本次 down 触发的录音且指针仍在按住
+  const downAtRef = useRef(0);
+  const abortBeforeStartRef = useRef(false);  // 引擎懒装完成前已松手（长按极短/快速点击序列）→ 装好后不启动
+
+
+  // down（mousedown / touchstart 共用）：开关式中 → 结束；否则开始录音（按住态）
+  const onDown = () => {
     const e = l2();
-    if (!e?.start) { try { (window as any).__aitiVoiceInputOpenPanel?.(); } catch {} return; }
-    if (e.recording?.()) e.stop();       // toggle：再点（含点其它处后的任何状态）结束
-    else e.start({ mode: "toggle" });    // 点击开始（任意处点击结束 / Esc 取消）
-  };
-  const triggerTouchStart = async () => {
-    await ensureVoiceL2();
-    const e = l2();
-    if (!e?.start) { try { (window as any).__aitiVoiceInputOpenPanel?.(); } catch {} return; }
-    if (e.recording?.()) return;         // hold 在途：忽略重复触摸
+    if (e?.recording?.()) { e.stop(); return; }   // 开关式中再按 → 结束
+    abortBeforeStartRef.current = false;
     downAtRef.current = Date.now();
-    holdRef.current = true;
-    e.start({ mode: "hold" });           // 按下即录；松手时按时长判定（<300ms 转 toggle 续录）
+    heldRef.current = true;
+    // 引擎懒装 + 启动（幂等；已装则立即 start）。装好后的模式按当时按住态决定：
+    void ensureVoiceL2().then(() => {
+      const e2 = l2();
+      if (!e2?.start) { try { (window as any).__aitiVoiceInputOpenPanel?.(); } catch {} return; }
+      if (abortBeforeStartRef.current) { heldRef.current = false; return; }   // 手已松（长按判定已走完）
+      if (!e2.recording?.()) e2.start({ mode: heldRef.current ? "hold" : "toggle" });
+    });
+    // 引擎已装时立即 start（零延迟；未装则上面的 then 负责）
+    try {
+      const ee = l2();
+      if (ee?.start && !ee.recording?.()) ee.start({ mode: heldRef.current ? "hold" : "toggle" });
+    } catch { /* not installed yet */ }
   };
-  const triggerTouchEnd = () => {
+
+  // up（mouseup / touchend 共用）：按住态 → 按时长判定（短按转开关式 / 长按松手结束）
+  const onUp = () => {
+    if (!heldRef.current) return;
+    heldRef.current = false;
+    const dt = Date.now() - downAtRef.current;
     const e = l2();
-    if (!e?.recording?.()) return;
-    if (holdRef.current) {
-      const dt = Date.now() - downAtRef.current;
-      if (dt < 300) {
-        holdRef.current = false;
-        e.setMode?.("toggle");           // 快速点按 → 转开关式续录（不结束）
-        try { e.setHint?.("点 🎤 或任意处结束 · Esc 取消"); } catch {}
-        return;
-      }
+    if (dt < 300) {
+      // 短按 → 开关式续录（引擎起没起都成立：未起则装好后以 toggle 模式启动）
+      e?.setMode?.("toggle");
+      try { e?.setHint?.("点 🎤 或任意处结束 · Esc 取消"); } catch {}
+      return;
     }
-    holdRef.current = false;
-    e.stop();                            // 长按松手结束
+    e?.stop?.();   // 长按松手结束（含松手兜底上屏）
   };
+
+  const triggerCancel = () => { try { l2()?.cancel?.(); } catch {} };
+
   useEffect(() => {
     if (!featOn) return;
     const el = btnRef.current;
@@ -403,26 +415,28 @@ export function VoiceAffixButton() {
       try { ce.stopPropagation(); } catch {}
       const t = (e as TouchEvent).touches?.[0];
       touchStartY = t ? t.clientY : 0;
-      void triggerTouchStart();
+      onDown();
     };
     const onTouchMove = (e: Event) => {
       const ce = e as Event & { cancelable: boolean };
       if (ce.cancelable) { try { ce.preventDefault(); } catch {} }
       const t = (e as TouchEvent).touches?.[0];
       const y = t ? t.clientY : 0;
-      if (holdRef.current && touchStartY && touchStartY - y > 50) {
-        holdRef.current = false;
+      if (heldRef.current && touchStartY && touchStartY - y > 50) {
+        heldRef.current = false;
         try { l2()?.cancel?.(); } catch {}   // 上滑取消：引擎同步收尾并广播状态
         return;
       }
     };
-    const onTouchEnd = (e: Event) => { try { e.stopPropagation(); } catch {} triggerTouchEnd(); };
+    const onTouchEnd = (e: Event) => { try { e.stopPropagation(); } catch {} onUp(); };
     const onMouseDown = (e: Event) => {
       const ce = e as Event & { cancelable: boolean };
       if (ce.cancelable) { try { ce.preventDefault(); } catch {} }
       try { ce.stopPropagation(); } catch {}
-      void triggerMouse();
+      onDown();
     };
+    // 鼠标长按：按住态松开（窗口级捕获——按住时指针可移出按钮）
+    const onWinMouseUp = () => onUp();
     const onKeyDown = (e: KeyboardEvent) => {
       // toggle 录音中 Esc 取消（点按模式专用；触摸 hold 松手即结束）
       const e2 = l2();
@@ -450,6 +464,7 @@ export function VoiceAffixButton() {
     el.addEventListener("touchcancel", onTouchEnd);
     el.addEventListener("mousedown", onMouseDown);
     el.addEventListener("contextmenu", onCtx, { passive: false } as AddEventListenerOptions);
+    window.addEventListener("mouseup", onWinMouseUp, true);
     window.addEventListener("keydown", onKeyDown, true);
     window.addEventListener("click", onWinClickCapture, true);
     window.addEventListener("pi-web:composer-affix-cancel", onHostCancel);
@@ -460,6 +475,7 @@ export function VoiceAffixButton() {
       el.removeEventListener("touchcancel", onTouchEnd);
       el.removeEventListener("mousedown", onMouseDown);
       el.removeEventListener("contextmenu", onCtx);
+      window.removeEventListener("mouseup", onWinMouseUp, true);
       window.removeEventListener("keydown", onKeyDown, true);
       window.removeEventListener("click", onWinClickCapture, true);
       window.removeEventListener("pi-web:composer-affix-cancel", onHostCancel);
