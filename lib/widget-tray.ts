@@ -119,8 +119,12 @@ async function loadTrayIcon(tauri: TauriGlobal): Promise<unknown | null> {
 }
 
 async function setupWidgetTray(): Promise<void> {
-  const tauri = (window as unknown as { __TAURI__?: TauriGlobal }).__TAURI__;
-  if (!isTauriLoopbackPage(tauri, window.location.href)) return;
+  // The guard takes the window-like scope (it reads scope.__TAURI__), not the
+  // Tauri global itself; narrow the global afterwards for the API calls below.
+  const scope = window as unknown as { __TAURI__?: unknown };
+  if (!isTauriLoopbackPage(scope, window.location.href)) return;
+  const tauri = scope.__TAURI__ as TauriGlobal | undefined;
+  if (!tauri) return;
   // ACL sanity: the cheapest core command. If the capability is absent the tray
   // would silently do nothing, so bail out here instead.
   await tauri.app.getVersion();
