@@ -41,6 +41,8 @@ export type LiveRpc = {
 export type LiveHandle = {
   /** Handle's own id (composite / native). */
   readonly id?: string;
+  /** Agent process pid, when the backend exposes one (absent → the badge PID row hides). */
+  readonly pid?: number;
   alive(): boolean;
   isRunning?(): boolean;
   dispose?(): Promise<void>;
@@ -57,6 +59,10 @@ export type WrapperEntry = {
   providerType?: string;
   agentKey?: string;
   cwd?: string;
+  /** Agent process pid (registry hello-frame backfill). */
+  pid?: number;
+  /** Wrapper shim pid (orphan hunting). */
+  wrapperPid?: number;
 };
 
 export type WrapperProbe = {
@@ -83,6 +89,8 @@ export type HostingDeps = {
   getHandle(id: string): LiveHandle | undefined;
   getWrapperStarter(): Promise<WrapperProbe | undefined>;
   getBridgeRunningIds(): string[];
+  /** TUI bridge connector pid for a session file (undefined = not bridged / process gone). */
+  bridgePid?(sessionFile: string): number | undefined;
   getDetachedPreference(id: string): HostingPreference | undefined;
   setDetachedPreference(id: string, meta: HostingPreference): void;
   clearDetachedPreference(id: string): void;
@@ -145,6 +153,10 @@ export type HostingInfo = {
   providerLabel?: string;
   alive: boolean;
   running: boolean;
+  /** Live agent process pid; in-process mode reports the pi-web host pid. Absent when cold/unknown. */
+  pid?: number;
+  /** Detached mode only: the wrapper shim process pid. */
+  wrapperPid?: number;
   mode: HostingModeState;
   detached: boolean;
   /** Multi-writer sharing: attached instance/writer count of the detached wrapper. */
@@ -275,6 +287,15 @@ async function detachProbe(deps: HostingDeps): Promise<{ available: boolean; run
   }
 }
 
+/** Best-effort agent pid from a live handle: a direct `pid` field or the wrapped RPC child process. */
+function pidOfHandle(handle: LiveHandle | undefined): number | undefined {
+  if (!handle) return undefined;
+  const candidate = handle as { pid?: unknown; child?: { pid?: unknown } };
+  if (typeof candidate.pid === "number" && candidate.pid > 0) return candidate.pid;
+  const childPid = candidate.child?.pid;
+  return typeof childPid === "number" && childPid > 0 ? childPid : undefined;
+}
+
 /**
  * Inspect one session. Read-only: never attaches a wrapper, never starts a
  * runtime, never mutates a preference marker.
@@ -337,6 +358,23 @@ export async function describeHostingWith(deps: HostingDeps, id: string): Promis
   const alive = rpcAlive || handleAlive || detachedAlive || !!bridgeFile;
   const running = rpcRunning || handleRunning || bridgeRunning;
 
+  // Process identity for the badge panel: the agent pid when the hosting layer
+  // knows one, the pi-web host pid for in-process, the TUI connector pid for
+  // bridge mode. Cold sessions have no process → the field stays absent.
+  const pid = mode === "in-process"
+    ? process.pid
+    : mode === "subprocess-detached"
+      ? (typeof wrapperEntry?.pid === "number" && wrapperEntry.pid > 0 ? wrapperEntry.pid : pidOfHandle(handle))
+      : mode === "subprocess"
+        ? pidOfHandle(handle)
+        : mode === "tui-bridge"
+          ? (bridgeFile ? deps.bridgePid?.(bridgeFile) : undefined)
+          : undefined;
+  const wrapperPid = mode === "subprocess-detached"
+    && typeof wrapperEntry?.wrapperPid === "number" && wrapperEntry.wrapperPid > 0
+    ? wrapperEntry.wrapperPid
+    : undefined;
+
   const cwd = (typeof header?.cwd === "string" && header.cwd)
     || (wrapperEntry?.cwd)
     || (handle?.cwd)
@@ -398,6 +436,8 @@ export async function describeHostingWith(deps: HostingDeps, id: string): Promis
     ...(providerLabelOf(deps, providerType) ? { providerLabel: providerLabelOf(deps, providerType) } : {}),
     alive,
     running,
+    ...(pid !== undefined ? { pid } : {}),
+    ...(wrapperPid !== undefined ? { wrapperPid } : {}),
     mode,
     detached: detachedAlive,
     ...(detachedAlive && detachedWriters !== undefined ? { writers: detachedWriters } : {}),

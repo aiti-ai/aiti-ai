@@ -66,7 +66,7 @@ function isPidAlive(pid: number): boolean {
   try { process.kill(pid, 0); return true; } catch { return false; }
 }
 
-interface RegistryRow { sessionFile: string; socket: string; sessionId: string }
+interface RegistryRow { sessionFile: string; socket: string; sessionId: string; pid: number }
 
 /** Read the registry and filter by pid liveness (format/self-healing semantics mirror the attach-agent extension's bridge-registry.readBridgeRegistry) */
 function readRegistryRows(): RegistryRow[] {
@@ -85,12 +85,18 @@ function readRegistryRows(): RegistryRow[] {
       // seeds with get_state to learn the authoritative session id (bridge-runningSeed).
       if (!socket) continue;
       if (pid && !isPidAlive(pid)) continue;
-      rows.push({ sessionFile, socket, sessionId: m ? m[1] : "" });
+      rows.push({ sessionFile, socket, sessionId: m ? m[1] : "", pid });
     }
     return rows;
   } catch {
     return []; // no registry / parse failure → no bridge
   }
+}
+
+/** Connector (TUI) pid for one bridged session file (undefined = not bridged / process gone). Feeds the hosting snapshot's PID row. */
+export function bridgePidForSession(sessionFile: string): number | undefined {
+  const row = readRegistryRows().find((candidate) => candidate.sessionFile === sessionFile);
+  return row && row.pid > 0 ? row.pid : undefined;
 }
 
 /** Attach a read-only listener to one registry entry: send one get_state seed on connect, then rely purely on broadcast frames. */
