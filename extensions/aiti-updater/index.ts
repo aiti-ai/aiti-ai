@@ -107,8 +107,15 @@ function genFlavor(): string {
 function stCliAutoCandidates(ctx?: ExtServerContext): string[] {
   const candidates: string[] = [];
   if (ctx?.dir) candidates.push(join(dirname(ctx.dir), "service-tunnels", "node_modules", "service-tunnels", "dist", "cli.js"));
-  const webRoot = process.env.PI_WEB_PKG_DIR || "";
-  if (webRoot) candidates.push(join(webRoot, "node_modules", "service-tunnels", "dist", "cli.js"));
+  // npm-global installs: the running package root (same root npmCheck uses) may
+  // carry service-tunnels as a plain dependency; a host started by a service or
+  // task has no PI_WEB_PKG_DIR, so the package's own root has to be probed too.
+  const roots = [process.env.PI_WEB_PKG_DIR || "", process.env.__PI_WEB_SELF_PKG_DIR || ""];
+  for (const webRoot of roots) {
+    if (!webRoot) continue;
+    candidates.push(join(webRoot, "node_modules", "service-tunnels", "dist", "cli.js"));
+    candidates.push(join(dirname(webRoot), "service-tunnels", "dist", "cli.js"));
+  }
   candidates.push(join(homeDir(), "workspace", "service-tunnels", "dist", "cli.js"));
   return candidates;
 }
@@ -672,6 +679,13 @@ async function computeStatusSnapshot(ctx?: ExtServerContext): Promise<StatusSnap
   if (rpc?.ok) {
     return { status: 200, body: { source: "daemon", ...(rpc.json as Record<string, unknown>) } };
   }
+  if (!settings.stCli) {
+    // Honest failure instead of an empty {}: a host whose st CLI was auto-discovered
+    // to a non-existent candidate used to render as "up to date" with no version data,
+    // which hides the real reason the update button does nothing. An explicitly
+    // configured path is trusted to the spawn (its own error lands in `error`).
+    return { status: 200, body: { source: "cli", error: "st cli not found", stCli: null } };
+  }
   const r = await spawnRunner(settings.stCli, ["upgrade", "status"]);
   let parsed: Record<string, unknown>;
   try {
@@ -679,6 +693,7 @@ async function computeStatusSnapshot(ctx?: ExtServerContext): Promise<StatusSnap
   } catch {
     parsed = { raw: (r.stdout || r.stderr || "").trim().slice(0, 400) };
   }
+  if (r.code !== 0 && !parsed.error) parsed.error = (r.stderr || "").trim().slice(0, 300) || `st cli exited ${r.code}`;
   return { status: 200, body: { source: "cli", ...parsed } };
 }
 
