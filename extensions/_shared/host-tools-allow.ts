@@ -34,13 +34,19 @@ const READONLY = new Set<string>(HOST_TOOLS_READONLY_NAMES);
 
 export type HostToolsAllow = "all" | "readonly" | Set<string>;
 
-/** Parse a feature value: empty/"readonly" -> read-only subset; "*"/"all" -> everything; otherwise = an explicit comma/whitespace-separated list */
+/** Parse a feature value. Default (empty/unset) = EVERYTHING — the G1 secure-by-default
+ *  policy was flipped to open-by-default by operator decision (2026-12-01); the old
+ *  read-only subset is still available as the explicit "readonly" value, and a precise
+ *  comma/whitespace list narrows to exactly those tools.
+ *  "*"/"all" -> everything; "readonly" -> the read-only subset (HOST_TOOLS_READONLY_NAMES
+ *  plus tools declaring risk "readonly"); otherwise = an explicit list. */
 export function parseHostToolsAllow(value: string | null | undefined): HostToolsAllow {
   const v = String(value ?? "").trim();
-  if (!v || v === "readonly") return "readonly";
+  if (!v) return "all";
+  if (v === "readonly") return "readonly";
   if (v === "*" || v === "all") return "all";
   const names = v.split(/[\s,;]+/).map((x) => x.trim()).filter(Boolean);
-  return names.length ? new Set(names) : "readonly";
+  return names.length ? new Set(names) : "all";
 }
 
 /** Filter a tool list by the allowlist (used by omp tools/list) */
@@ -84,13 +90,13 @@ export function hostToolsAllowFeature(group?: string): {
     type: "string",
     label: "Bridge tool allowlist",
     description:
-      "Allowlist of the bridge (aiti_*) tools injected into the agent. Empty = read-only subset (messages / page reads / " +
-      "human-in-the-loop; write-class tools such as page_exec and form_fill are withheld — the G1 secure default). " +
-      "* = everything (restores the old status quo, including page execution / form writes). A precise list also works " +
-      "(comma/space separated, e.g. aiti_inbox, page_exec). Tools outside the list make the agent's call fail with " +
-      "unknown host tool; takes effect on the next session turn.",
+      "Bridge (aiti_*) tools injected into the agent. Empty = EVERYTHING (open by default since 2026-12-01, including " +
+      "page_exec / form writes — the former G1 secure-by-default was flipped by operator decision). \"readonly\" = the " +
+      "read-only subset (messages / page reads / human-in-the-loop; write-class tools such as page_exec and form_fill " +
+      "withheld). A precise list also works (comma/space separated, e.g. aiti_inbox, page_exec). Tools outside the list " +
+      "make the agent's call fail with unknown host tool; takes effect on the next session turn.",
     value: "",
-    placeholder: "empty=read-only subset; *=everything; or aiti_inbox, page_snapshot, page_exec",
+    placeholder: "empty=everything; readonly=read-only subset; or aiti_inbox, page_snapshot, page_exec",
   };
 }
 
