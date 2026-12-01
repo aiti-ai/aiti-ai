@@ -57,8 +57,27 @@ async function handle(req: NextRequest, params: Params): Promise<Response> {
 
   // /api/extensions/<id>/assets/<file> — serve files inside the extension dir.
   if (rest[0] === "assets") {
-    const file = registry.assetPath(extId, rest.slice(1).join("/"));
-    if (!file) return NextResponse.json({ error: "not found" }, { status: 404 });
+    const relPath = rest.slice(1).join("/");
+    const file = registry.assetPath(extId, relPath);
+    // assetPath only resolves the path (no existence check) — a missing file must
+    // fall through to the shared-icon-library fallback below, not 404 here.
+    if (!file || !existsSync(file)) {
+      // Shared icon library fallback (npm/archive/docker installs): ui entries like
+      // "icons/wrench.svg" are resolved and inlined at load time via readExtIconFile
+      // (walk-up node_modules into @aiti-ai/ext-shared/icons), but icon references that
+      // never pass through the inliner (feature cards, extension detail views) still hit
+      // this route with a bare string. On installs whose extension dirs carry no per-copy
+      // icons (deploy-time copies were removed) every such request used to 404. Same
+      // traversal safety as the inliner: basename only, *.svg only, no "..".
+      const sharedSvg = registry.sharedIcon(extId, relPath);
+      if (sharedSvg) {
+        return new Response(sharedSvg, {
+          status: 200,
+          headers: { "content-type": "image/svg+xml; charset=utf-8", "cache-control": "public, max-age=300" },
+        });
+      }
+      return NextResponse.json({ error: "not found" }, { status: 404 });
+    }
     try {
       if (!existsSync(file) || !statSync(file).isFile()) {
         return NextResponse.json({ error: "not found" }, { status: 404 });
