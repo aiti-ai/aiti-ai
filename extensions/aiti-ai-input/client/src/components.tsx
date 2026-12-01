@@ -450,6 +450,9 @@ export function VoiceAffixButton() {
     // toggle 模式：点任意处结束（含 Send——本次点击被吞掉，防止识别文本未上屏就发出空消息）
     const onWinClickCapture = (e: MouseEvent) => {
       if (st.active && !st.done && st.mode === "toggle") {
+        // 面板内点击（✕ 取消 / ⚙ 设置）是录音 UI 本体——豁免，交给按钮处理器
+        const target = e.target as Element | null;
+        if (target && typeof target.closest === "function" && target.closest("#aiti-voice-candidates")) return;
         try { e.stopPropagation(); e.preventDefault(); } catch {}
         finish();
       }
