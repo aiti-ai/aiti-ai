@@ -503,6 +503,15 @@ test("POST service/updateenv：--env JSON 透传给 st", async () => {
 // Async recover pipeline routes (4)
 // ============================================================================
 
+// Real-CLI integration chain: needs a BUILT sibling service-tunnels checkout
+// (dist/cli.js). Fresh clones (e.g. Windows workspaces without a dist build)
+// skip the whole chain — the pipeline semantics themselves stay covered by the
+// mocked drills. Both chain members gate on the same probe so the polling
+// drill never runs without the run its predecessor created.
+function siblingStCli() {
+  return process.env.AITI_ST_CLI || path.resolve(import.meta.dirname, "../../../service-tunnels/dist/cli.js");
+}
+
 test("POST service/restart-pipeline：分离派生 + runId/runDir + 事件落盘", async () => {
   // Minimal verifiable config: manual manager + empty upgrade target → the pipeline fails fast and journals (deterministic)
   sandboxWrite("svc-pipe.json", JSON.stringify({
@@ -511,10 +520,7 @@ test("POST service/restart-pipeline：分离派生 + runId/runDir + 事件落盘
     upgrade: { target: "x", verify: { url: "http://127.0.0.1:39999/", type: "status" } },
   }));
   const settingsFile = path.join(sandbox, "updater-settings.json");
-  // Real-CLI integration drill: needs a BUILT sibling service-tunnels checkout.
-  // Fresh clones (e.g. Windows workspaces without a dist build) skip — the
-  // pipeline semantics themselves stay covered by the mocked drills.
-  const stCli = process.env.AITI_ST_CLI || path.resolve(import.meta.dirname, "../../../service-tunnels/dist/cli.js");
+  const stCli = siblingStCli();
   if (!fs.existsSync(stCli)) return;
   fs.writeFileSync(settingsFile, JSON.stringify({
     stCli,
@@ -533,6 +539,7 @@ test("POST service/restart-pipeline：分离派生 + runId/runDir + 事件落盘
 });
 
 test("GET service/pipeline：最新 run 进度轮询（events + running/report）", async () => {
+  if (!fs.existsSync(siblingStCli())) return; // chain gate: needs the run the drill above created
   const res = await api("GET", "service/pipeline");
   assert.equal(res.status, 200);
   const j = await res.json();
