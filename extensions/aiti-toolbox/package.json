@@ -23,5 +23,10 @@
     "type": "git",
     "url": "git+https://github.com/aiti-ai/aiti-ai.git",
     "directory": "extensions/aiti-toolbox"
-  }
+  },
+  "homepage": "https://github.com/aiti-ai/aiti-ai#readme",
+  "bugs": {
+    "url": "https://github.com/aiti-ai/aiti-ai/issues"
+  },
+  "contentHash": "a1d61480a84a3fc3"
 }

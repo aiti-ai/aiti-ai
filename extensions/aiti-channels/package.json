@@ -1,6 +1,6 @@
 {
   "name": "@aiti-ai/aiti-channels",
-  "version": "0.1.17",
+  "version": "0.1.18",
   "description": "IM channel integration + a full frontend shell for cc-connect — hosts the cc-connect process, overview/projects/channels/sessions panels, and a socket API for outbound messaging",
   "displayNameI18n": {
     "en": "IM Channels"
@@ -34,7 +34,7 @@
     "justget": "^0.2.4",
     "yauzl": "^2.10.0"
   },
-  "contentHash": "63dcd27035e04c65",
+  "contentHash": "02468091b8f5747e",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/aiti-ai/aiti-ai.git",
