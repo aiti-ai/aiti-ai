@@ -71,6 +71,7 @@ export function EnabledScopeBlock({ providerId, cwd }: { providerId: string; cwd
   const [catBusy, setCatBusy] = useState(false);
   const [catNote, setCatNote] = useState<string>("");
   const [reloadKey, setReloadKey] = useState(0);
+  const [scopeOpen, setScopeOpen] = useState(false); // collapsed by default: the summary line carries the essentials
   const pendingRef = useRef<string | null>(null);
   const queuedRef = useRef<{ key: string; body: any } | null>(null);
   const deadRef = useRef(false);
@@ -340,8 +341,29 @@ export function EnabledScopeBlock({ providerId, cwd }: { providerId: string; cwd
 
   return (
     <div style={{ marginTop: 12, borderTop: "1px solid var(--border,#eee)", paddingTop: 8 }}>
-      {banner}
-      {section}
+      {/* Collapsed by default: one self-explanatory summary line; tap to reveal the management UI. */}
+      {(() => {
+        const prov = view ? view.providers.find((p) => p.id === providerId) : null;
+        const self = prov ? prov.enabledCount + "/" + prov.models.length : "–";
+        const glob = !view ? "" : view.allEnabled ? "all" : view.enabledTotal + "/" + view.availableTotal;
+        const stale = view ? view.stalePatterns.length : 0;
+        const meta = loading && !view ? ti("mw.eb.32")
+          : !view ? ""
+          : self + " enabled" + (glob ? " · global " + glob : "") + (stale ? " · " + stale + (stale === 1 ? " stale" : " stale") : "");
+        return (
+          <button className="amw-scope-summary" aria-expanded={scopeOpen} onClick={() => setScopeOpen((v) => !v)}>
+            <span>{ti("mw.eb.36")}</span>
+            <span className="amw-edit-summary-meta">{meta}</span>
+            <span className="amw-edit-summary-chev">{scopeOpen ? "▾" : "▸"}</span>
+          </button>
+        );
+      })()}
+      {scopeOpen ? (
+        <>
+          {banner}
+          {section}
+        </>
+      ) : null}
     </div>
   );
 }
