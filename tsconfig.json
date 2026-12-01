@@ -77,7 +77,9 @@
     ".next-prod-new/types/**/*.ts",
     ".next-prod-new/dev/types/**/*.ts",
     ".next-build/types/**/*.ts",
-    ".next-build/dev/types/**/*.ts"
+    ".next-build/dev/types/**/*.ts",
+    ".next-dev-iso/types/**/*.ts",
+    ".next-dev-iso/dev/types/**/*.ts"
   ],
   "exclude": [
     "node_modules",
