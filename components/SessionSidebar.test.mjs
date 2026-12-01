@@ -13,6 +13,7 @@ const { SessionSidebar, sameIdsOr } = await jiti.import("./SessionSidebar.tsx");
 const { buildSessionTree, getRowOffsets, getVisibleRowIndices } = await jiti.import("@/lib/session-tree.ts");
 
 const source = await readFile(new URL("./SessionSidebar.tsx", import.meta.url), "utf8");
+const sessionsClientSource = await readFile(new URL("../lib/sessions-client.ts", import.meta.url), "utf8");
 const treeSource = await readFile(new URL("./SessionTree.tsx", import.meta.url), "utf8");
 const searchSource = await readFile(new URL("./SessionSearch.tsx", import.meta.url), "utf8");
 const globalStyles = await readFile(new URL("../app/globals.css", import.meta.url), "utf8");
@@ -623,10 +624,17 @@ test("lifecycle refreshes bypass the cache while cross-window polling reuses it"
   // share one request, repeats within the TTL reuse the result, and a forced refresh bypasses
   // both (the summary payload is never served as a full-list cache; ETag/304 only on it).
   assert.match(source, /fetchSessionsList\(sessionListUrl\(summary, force\), force\)/);
-  assert.match(source, /const SESSIONS_LIST_TTL_MS = 3000;/);
-  assert.match(source, /url\.includes\("summary=1"\)/);
-  assert.match(source, /"if-none-match": etag/);
-  assert.match(source, /res\.status === 304 && lastData/);
+  // The transport itself lives in lib/sessions-client since the shared list network layer
+  // was extracted (the sidebar, the AppShell restore fallback and the welcome widget all
+  // call it) — coalescing, TTL, summary/force bypass and ETag/304 assertions moved with it.
+  assert.match(sessionsClientSource, /const SESSIONS_LIST_TTL_MS = 3000;/);
+  assert.match(sessionsClientSource, /cache: "no-store"/);
+  assert.match(sessionsClientSource, /url\.includes\("summary=1"\)/);
+  assert.match(sessionsClientSource, /"if-none-match": etag/);
+  assert.match(sessionsClientSource, /res\.status === 304 && lastData/);
+  // Concurrent triggers share one in-flight promise instead of firing parallel fetches.
+  assert.match(sessionsClientSource, /const slInFlight = new Map/);
+  assert.match(sessionsClientSource, /slInFlight\.set\(url, req\);[\s\S]*?finally \{ slInFlight\.delete\(url\); \}/);
 });
 
 test("a cwd prop that went away and came back still moves the sidebar", () => {

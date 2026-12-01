@@ -129,6 +129,9 @@ test("New restores the draft after session navigation and workspace auto-restore
         useEffect: () => {}, useCallback: (fn) => fn, useMemo: (fn) => fn(), useState: (v) => [{ current: typeof v === "function" ? v() : v }, () => {}],
         replaceLocationIfChanged() {}, normPath: (value) => value, sessionSourceRef: { current: null }, urlRestoredSessionRef: { current: null }, invalidateWorkspaceRestore() {}, inAppPathname: (p) => p, workspaceKeyOf: (v) => (v && typeof v === "object" ? v.projectKey ?? v.cwd : v),
         apiUrl: (p) => p,
+        // vm stub: the auto-restore path calls the shared list network layer — bridge it
+        // to this test's fetch double so it observes the session the test resolves with
+        fetchSessionsList: () => Promise.resolve(response.promise).then((res) => res.json()),
         apiRekeyDraft: (from, to) => { const d = draftStore.getDraft(from); if (d) { draftStore.setDraft(to, d); draftStore.clearDraft(from); } },
         apiHasDraft: (key) => Boolean(draftStore.getDraft(key)),
         getDraftApi: () => ({
@@ -254,6 +257,8 @@ test("New in another project adopts it up front and parks the composer's draft",
         useEffect: () => {}, useCallback: (fn) => fn, useMemo: (fn) => fn(), useState: (v) => [{ current: typeof v === "function" ? v() : v }, () => {}],
         replaceLocationIfChanged() {}, sessionSourceRef: { current: null }, urlRestoredSessionRef: { current: null }, invalidateWorkspaceRestore() {}, inAppPathname: (p) => p, workspaceKeyOf: (v) => (v && typeof v === "object" ? v.projectKey ?? v.cwd : v),
         apiUrl: (p) => p,
+        // vm stub: callback slices call the shared list network layer directly
+        fetchSessionsList: () => Promise.resolve({ sessions: [], sessionListVersion: 0 }),
         apiRekeyDraft: (from, to) => { const d = draftStore.getDraft(from); if (d) { draftStore.setDraft(to, d); draftStore.clearDraft(from); } },
         apiHasDraft: (key) => Boolean(draftStore.getDraft(key)),
         getDraftApi: () => ({
@@ -356,6 +361,8 @@ test("the composer's bar moves the fresh composer's draft and model picks instea
         useEffect: () => {}, useCallback: (fn) => fn, useMemo: (fn) => fn(), useState: (v) => [{ current: typeof v === "function" ? v() : v }, () => {}],
         replaceLocationIfChanged() {}, sessionSourceRef: { current: null }, urlRestoredSessionRef: { current: null }, invalidateWorkspaceRestore() {}, inAppPathname: (p) => p, workspaceKeyOf: (v) => (v && typeof v === "object" ? v.projectKey ?? v.cwd : v),
         apiUrl: (p) => p,
+        // vm stub: callback slices call the shared list network layer directly
+        fetchSessionsList: () => Promise.resolve({ sessions: [], sessionListVersion: 0 }),
         apiRekeyDraft: (from, to) => { const d = draftStore.getDraft(from); if (d) { draftStore.setDraft(to, d); draftStore.clearDraft(from); } },
         apiHasDraft: (key) => Boolean(draftStore.getDraft(key)),
         getDraftApi: () => ({
