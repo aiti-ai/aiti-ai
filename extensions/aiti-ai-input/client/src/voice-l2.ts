@@ -316,11 +316,11 @@ try {
     textEl.style.cssText = "flex:1 1 auto;min-width:0;line-height:1.45;word-break:break-all";
     const engineChip = document.createElement("span");
     engineChip.id = "aiti-voice-panel-engine";
-    engineChip.style.cssText = "flex:0 0 auto;font-size:11px;color:var(--text-dim, #9ca3af);border:1px solid var(--border,#374151);border-radius:8px;padding:1px 7px;max-width:110px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap";
+    engineChip.style.cssText = "flex:0 0 auto;font-size:11px;color:#cbd5e1;background:rgba(148,163,184,.16);border:none;border-radius:999px;padding:2px 9px;max-width:110px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:500"
     engineChip.textContent = l2PanelKind === "webapi" ? "浏览器引擎" : "";
     const timerSpan = document.createElement("span");
     timerSpan.id = "aiti-voice-panel-timer";
-    timerSpan.style.cssText = "flex:0 0 auto;font-size:12px;color:var(--text-dim, #9ca3af);font-variant-numeric:tabular-nums";
+    timerSpan.style.cssText = "flex:0 0 auto;font-size:12px;color:#94a3b8;font-variant-numeric:tabular-nums";
     timerSpan.textContent = "00:00";
     l2CandRow.appendChild(dotEl);
     l2CandRow.appendChild(textEl);
