@@ -2278,7 +2278,7 @@ export function App({ open, onClose, initialTab, initialProvider, embedded, vari
         {keyTests[p.provider] && keyTests[p.provider].results ? testBadge({ multiKey: true, results: keyTests[p.provider].results, passCount: keyTests[p.provider].passCount, total: keyTests[p.provider].total }) : null}
         {renderEditKeys(p)}
         {/* ── 操作 ── */}
-        <div style={{ display: "flex", gap: 6, marginTop: 10 }}>
+        <div className="amw-edit-actions" style={{ display: "flex", gap: 6, marginTop: 10 }}>
           <button className="amw-btn is-ok" onClick={() => doSaveEdit(p.provider, p)} disabled={busy}>{ti("mw.tx.52")}</button>
           <button className="amw-btn" onClick={() => { setEditFields((prev: any) => { const { [p.provider]: _drop, ...rest } = prev; return rest; }); setEditAvail((prev: any) => { const { [p.provider]: _drop2, ...rest } = prev; return rest; }); setEditModels((prev: any) => { const { [p.provider]: _drop3, ...rest } = prev; return rest; }); }}>{ti("mw.tx.12")}</button>
         </div>
@@ -3675,11 +3675,23 @@ export function App({ open, onClose, initialTab, initialProvider, embedded, vari
               {apiKeyRow(p.provider, p.provider, true, true)}
             </div>
           ) : null}
-          {!p.combo ? renderEditControls(p) : null}
-          {/* G1+G2 启用作用域（G5 cwd 由宿主 settingsModels 契约透传；浮窗态 cwd=null=全局 scope） */}
-          {/* Combo groups own no key and their virtual models are provided by the runtime engine;
-              the host enabled-models view cannot list them, so the empty state here was misleading. */}
-          {p.combo ? null : <EnabledScopeBlock providerId={p.provider} cwd={cwd ?? null} />}
+          {small ? (
+            // Phone drill-in order: overview → enabled-scope management → (collapsed) edit form.
+            // Scope is the higher-frequency action and keeping the form last lets its sticky
+            // Save bar pin to the true bottom of the scroll area.
+            <>
+              {p.combo ? null : <EnabledScopeBlock providerId={p.provider} cwd={cwd ?? null} />}
+              {!p.combo ? renderEditControls(p) : null}
+            </>
+          ) : (
+            <>
+              {!p.combo ? renderEditControls(p) : null}
+              {/* G1+G2 enabled-scope (G5 cwd is passed through by the host settingsModels contract; float face cwd=null=global scope) */}
+              {/* Combo groups own no key and their virtual models are provided by the runtime engine;
+                  the host enabled-models view cannot list them, so the empty state here was misleading. */}
+              {p.combo ? null : <EnabledScopeBlock providerId={p.provider} cwd={cwd ?? null} />}
+            </>
+          )}
         </div>
       </div>
     );
