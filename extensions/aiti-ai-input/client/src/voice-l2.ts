@@ -770,6 +770,7 @@ try {
   // 复用合并面板与 l2Commit 上屏；无波形（无音频流）、无 2-pass。
   let l2WebRec: any = null;
   let l2WebInterim = "";      // webapi 尚未提交的 interim 文本（松手兜底上屏用）
+  let l2WebProbeTimer: ReturnType<typeof setTimeout> | null = null;  // 无响应判定 timer（stop/cancel 时清除）
   let l2WebClosed = false;     // webapi 收尾守卫：abort 后迟到的 result 事件不再上屏
   let l2VisStream: MediaStream | null = null;   // webapi 通道的并行取流：只喂波形，不参与识别
   const l2StartWebApi = async (gen: number, fallback?: () => void) => {
@@ -852,14 +853,16 @@ try {
     const prevOnError = rec.onerror;
     rec.onresult = (ev: any) => { sawResultMark(); prevOnResult && prevOnResult(ev); };
     rec.onerror = (ev: any) => { sawResultMark(); prevOnError && prevOnError(ev); };
+    if (l2WebProbeTimer) { clearTimeout(l2WebProbeTimer); }
     const timeoutFallback = setTimeout(() => {
+      l2WebProbeTimer = null;
       rec.onresult = prevOnResult;
       rec.onerror = prevOnError;
       if (gen !== l2Gen || sawResult || l2Canceled) return;
       try { l2Cand('<span style="color:var(--text-dim, #9ca3af)">浏览器识别无响应，已切换到配置引擎…</span>'); } catch {}
       try { rec.abort(); } catch {}
       try { fallback?.(); } catch {}
-    }, 4000);
+    }, 1500);
   };
 
   const l2StartRecord = async (opts?: { mode?: "hold" | "toggle" }) => {
@@ -1087,6 +1090,7 @@ try {
 
   const l2StopRecord = (cancel = false) => {
     if (l2WebRec) {
+      if (l2WebProbeTimer) { clearTimeout(l2WebProbeTimer); l2WebProbeTimer = null; } // 主动结束：不触发延迟回退
       if (cancel) {
         // 取消：丢弃未提交文本，直接终止
         l2WebClosed = true;
