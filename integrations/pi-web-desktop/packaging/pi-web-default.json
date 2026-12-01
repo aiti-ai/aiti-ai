@@ -1,0 +1,21 @@
+{
+  "schema": 1,
+  "url": "http://127.0.0.1:20341/",
+  "allowRemote": false,
+  "tray": true,
+  "persistGeometry": true,
+  "icon": "/usr/share/pi-web-desktop/icon-512.png",
+  "window": {
+    "decorations": true,
+    "transparent": false,
+    "alwaysOnTop": false,
+    "skipTaskbar": false,
+    "focusable": true,
+    "shadow": true,
+    "resizable": true,
+    "allWorkspaces": false,
+    "width": 1280,
+    "height": 800,
+    "title": "pi-web"
+  }
+}
