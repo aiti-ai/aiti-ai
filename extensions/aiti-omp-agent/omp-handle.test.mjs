@@ -469,3 +469,39 @@ test("host_tool_cancel 帧中止执行中的调用", async () => {
   const result = child.frames().find((f) => f.type === "host_tool_result" && f.id === "hc-4");
   assert.equal(result.result.isError, true);
 });
+// ---------- G1 risk-tagged bridge tools (declared-readonly extras join the default subset) ----------
+
+test("wireBridgeHostTools filters by name whitelist + declared risk (readonly extra joins default)", async () => {
+  const calls = [];
+  const realFetch = globalThis.fetch;
+  const savedBridgeUrl = process.env.AITI_BRIDGE_URL;
+  process.env.AITI_BRIDGE_URL = "http://127.0.0.1:1/dev/api/extensions/aiti-devtools"; // explicit endpoint: skips piWebSelfBase (absent in tests)
+  globalThis.fetch = async (url, init) => {
+    calls.push(String(url));
+    const body = JSON.parse(init.body);
+    let result;
+    if (body.method === "tools/list") {
+      result = { tools: [
+        { name: "aiti_inbox", description: "static readonly (in legacy list)" },
+        { name: "aiti_video_transcribe", description: "extra, declared write", risk: "write" },
+        { name: "aiti_transcribe_status", description: "extra, declared readonly", risk: "readonly" },
+        { name: "page_exec", description: "static write" },
+      ] };
+    } else { result = {}; }
+    return { ok: true, headers: { get: () => "application/json" }, text: () => JSON.stringify({ jsonrpc: "2.0", id: body.id, result }) };
+  };
+  try {
+    const wired = [];
+    const fake = { setHostTools: async (defs) => { wired.push(...defs.map((d) => d.name)); return wired; } };
+    const { wireBridgeHostTools } = await import("./host-tools-bridge.ts");
+    await wireBridgeHostTools(fake);
+    // default readonly subset: legacy list entry + declared-readonly extra; write-class excluded
+    assert.ok(wired.includes("aiti_inbox"), "legacy readonly stays");
+    assert.ok(wired.includes("aiti_transcribe_status"), "declared-readonly extra joins the default subset");
+    assert.ok(!wired.includes("aiti_video_transcribe"), "declared-write extra excluded by default");
+    assert.ok(!wired.includes("page_exec"), "static write stays excluded");
+  } finally {
+    globalThis.fetch = realFetch;
+    if (savedBridgeUrl === undefined) delete process.env.AITI_BRIDGE_URL; else process.env.AITI_BRIDGE_URL = savedBridgeUrl;
+  }
+});
