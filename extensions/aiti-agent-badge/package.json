@@ -32,7 +32,7 @@
   "bugs": {
     "url": "https://github.com/aiti-ai/aiti-ai/issues"
   },
-  "contentHash": "20064327ba81c065",
+  "contentHash": "c4b94a390279cea7",
   "dependencies": {
     "@aiti-ai/ext-shared": "^0.1.22"
   }

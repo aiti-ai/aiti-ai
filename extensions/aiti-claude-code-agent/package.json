@@ -1,6 +1,6 @@
 {
   "name": "@aiti-ai/aiti-claude-code-agent",
-  "version": "0.1.16",
+  "version": "0.1.17",
   "description": "Drives Claude Code CLI sessions — restores history rows from All Sessions (agentKey: claude); claude 2.1.318+ keyring credentials with a three-tier login-state adjudication",
   "displayNameI18n": {
     "en": "Claude Code Session Backend"
@@ -26,7 +26,7 @@
     "@aiti-ai/ext-shared": "^0.1.12"
   },
   "license": "MIT",
-  "contentHash": "a28d0047d185270a",
+  "contentHash": "87e3804ff1bf6a1a",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/aiti-ai/aiti-ai.git",
