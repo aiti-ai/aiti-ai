@@ -1200,6 +1200,30 @@ try {
     } catch {}
   };
 
+  // Absolute kill switch (idempotent): unconditionally tear down every channel,
+  // reset every flag, remove the panel and broadcast false — any stop path that
+  // misses a piece (async teardown pending, event never firing, flag not reset)
+  // is ultimately caught here.
+  const l2ForceStop = () => {
+    l2WebRoundEnded = true;
+    l2WebClosed = true;
+    l2WebInterim = "";
+    if (l2WebProbeTimer) { clearTimeout(l2WebProbeTimer); l2WebProbeTimer = null; }
+    if (l2WebRec) { try { l2WebRec.abort(); } catch {} l2WebRec = null; }
+    if (l2VisStream) { try { l2VisStream.getTracks().forEach((t) => t.stop()); } catch {} l2VisStream = null; }
+    l2StopRequested = true;
+    l2Canceled = true;
+    try {
+      if (l2VadWs && l2VadWs.readyState === WebSocket.OPEN) l2VadWs.send(JSON.stringify({ type: "reset" }));
+      if (l2Ws && l2Ws.readyState === WebSocket.OPEN) l2Ws.send(JSON.stringify({ type: "reset" }));
+    } catch {}
+    if (l2MediaRecorder && l2MediaRecorder.state === "recording") { try { l2MediaRecorder.stop(); } catch {} }
+    l2CloseWs();
+    l2StopVisualizer();
+    l2Recording = false;
+    l2Starting = false;
+  };
+
   const l2CancelRecord = () => {
     // 同步强收尾：Chrome 的 continuous SR 在 abort() 后不保证触发 onend —— 若只 abort 并等
     // onend，l2Recording 会卡死在 true（下次 🎤 按不动）且「已取消」面板永久残留。这里先
@@ -1223,6 +1247,7 @@ try {
     start: (opts?: { mode?: "hold" | "toggle" }) => l2StartRecord(opts),
     stop: l2StopRecord,
     cancel: l2CancelRecord,
+    forceStop: l2ForceStop,
     setMode: l2SetMode,
     setHint: l2SetHint,
     setCancelHint: l2SetCancelHint,
