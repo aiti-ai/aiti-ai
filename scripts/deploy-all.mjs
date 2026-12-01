@@ -15,8 +15,12 @@
  *                       the legacy ~/.pi/agent/extensions dir away instead of registering
  *                       the same plugin twice;
  *                       packages/aiti-devtools-core 有变更时附带 systemctl restart aiti-bridge（独立桥跑仓库源码）
+ *      - secret-cores    packages/secret-{mask,vault}-core dist builds — runtime deps of the
+ *                        directly-mounted pi-secret-vault/mask plugins (always-on, mtime-idempotent)
  *   C. 直连条目（只提示，不部署）：
  *      - pi-git-trace   settings.json 本地路径直连，改源码即生效
+ *      - pi-secret-vault / pi-secret-mask  settings.json direct mounts (their core dists are
+ *                        kept buildable by the secret-cores entry above)
  *      - pi-subagents 独立仓（npm:@aiti-ai/pi-subagents），不在本仓
  *
  * 变更检测（增量默认开）：
@@ -217,12 +221,28 @@ const pluginEntries = [
   },
 ];
 
+// In-repo core build outputs consumed in place by directly-mounted pi plugins. That dist output
+// is untracked: a fresh checkout is git-clean yet pi fails at startup with
+// "Cannot find module .../dist/index.js". always: true bypasses git change detection — the
+// entry runs on EVERY deploy-all invocation; scripts/ensure-core-dists.mjs owns idempotency
+// (mtime check, instant no-op when the dists are fresh).
+const coreEntries = [
+  {
+    name: "secret-cores", group: "core", always: true,
+    title: "packages/secret-{mask,vault}-core dist 构建（直连 pi 插件的运行时依赖；幂等，fresh 即跳过）",
+    cmd: [NODE, join(REPO, "scripts", "ensure-core-dists.mjs")],
+    paths: ["packages/secret-mask-core", "packages/secret-vault-core"],
+  },
+];
+
 // C. 直连条目（只提示，不部署）
 const directEntries = [
   { name: "pi-git-trace", group: "direct", title: "settings.json 本地路径直连——改源码即生效，无需部署", paths: ["pi-plugins/pi-git-trace"] },
+  { name: "pi-secret-vault", group: "direct", title: "settings.json 直连——改源码即生效；core dist 由 secret-cores 条目保证", paths: ["pi-plugins/pi-secret-vault"] },
+  { name: "pi-secret-mask", group: "direct", title: "settings.json 直连（当前未挂载）——core dist 由 secret-cores 条目保证", paths: ["pi-plugins/pi-secret-mask"] },
 ];
 
-const ENTRIES = [...extEntries, ...pluginEntries, ...directEntries];
+const ENTRIES = [...extEntries, ...pluginEntries, ...coreEntries, ...directEntries];
 
 // ---------- 共享依赖联动 ----------
 const SHARED_TRIGGERS = [
@@ -261,7 +281,9 @@ function computeChanged(state, head) {
   const map = new Map();
   for (const e of ENTRIES) {
     if (e.group === "direct") { map.set(e.name, false); continue; }
-    if (ALL || (ONLY && ONLY.includes(e.name))) { map.set(e.name, true); continue; }
+    // always: bypass git change detection (a fresh checkout is a clean tree with no dist);
+    // idempotency is owned by the entry's script via mtime checks instead.
+    if (e.always || ALL || (ONLY && ONLY.includes(e.name))) { map.set(e.name, true); continue; }
     let ch = pathChanged(e.name, e.paths, state, head);
     if (!ch && sharedHit.length) ch = sharedHit.some((t) => t.affects(e));
     map.set(e.name, ch);
@@ -309,6 +331,7 @@ function syncDeclaredIcons(extName) {
 function reportTargetCoverage(targets) {
   if (!TARGET_ARG.length) return;
   const deaf = targets.filter((t) => {
+    if (t.group === "core") return false; // in-repo builds, no deployment tree involved
     const script = t.cmd && t.cmd[1];
     if (!script || !script.endsWith(".mjs")) return false;
     try {
@@ -395,7 +418,7 @@ async function mainAsync() {
     for (const e of ENTRIES) {
       if (e.group === "direct") { console.log(`  ○ ${e.name.padEnd(22)} 直连·无需部署 — ${e.title}`); continue; }
       const ch = changed.get(e.name);
-      const mark = ch ? "● 变更" : "  无变更";
+      const mark = e.always ? "◆ 必跑" : ch ? "● 变更" : "  无变更";
       const sel = ONLY && !ONLY.includes(e.name) ? "（--only 未选）" : SKIP.includes(e.name) ? "（--skip）" : "";
       console.log(`  ${mark}  ${e.name.padEnd(22)} ${sel}${e.title}`);
     }
@@ -432,7 +455,10 @@ async function mainAsync() {
 
   // ── 批次合并热重载（收尾统一执行）：子条目部署脚本被 PI_WEB_DEFER_RELOAD=1 defer 掉的 reload ──
   // 只发一轮（dev+prod 各 1 次 POST）；允许失败永不影响退出码。无实际部署（list/dry-run）不触发。
-  if (!LIST && !DRY && targets.length > 0) {
+  // Core-group entries only build in-repo dist outputs (consumed in place, no deployed tree
+  // changes) — a run whose targets are all core entries must not fire the batch reload round.
+  const needsReload = targets.some((t) => t.group !== "core");
+  if (!LIST && !DRY && targets.length > 0 && needsReload) {
     try {
       const { reloadInstances } = await import("../extensions/_shared/reload-instances.mjs");
       await reloadInstances("[deploy-all] ");
