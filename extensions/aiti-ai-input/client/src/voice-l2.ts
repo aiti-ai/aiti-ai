@@ -242,6 +242,7 @@ try {
   const l2Cand = (html: string) => {
     if (!l2CandRow) return;
     l2CandRow.innerHTML = '<div style="width:8px;height:8px;border-radius:50%;background:var(--ok, #10b981);display:inline-block;margin-right:7px;flex:0 0 auto" aria-hidden="true"></div><div style="flex:1 1 auto;min-width:0;line-height:1.45;word-break:break-all">' + html + '</div>';
+    l2AnchorVisualizer(); // 文本变化 → 面板高度可能变化 → 重锚（bottom 对齐，向上生长）
   };
 
   // 候选面板 +（可选）声纹窗口锚定在录音按钮上方；无 canvas（小屏）时面板也照常定位
@@ -905,6 +906,14 @@ try {
     } catch {}
   };
 
+  /** 触发组件通知面板切换模式提示文案（如触摸快速点按转 toggle 后）。 */
+  const l2SetHint = (text: string) => {
+    try {
+      const hint = document.getElementById("aiti-voice-panel-hint");
+      if (hint) { hint.textContent = text; hint.style.color = ""; }
+    } catch {}
+  };
+
   const l2CancelRecord = () => {
     try {
       const hint = document.getElementById("aiti-voice-panel-hint");
@@ -926,6 +935,7 @@ try {
     start: (opts?: { mode?: "hold" | "toggle" }) => l2StartRecord(opts),
     stop: l2StopRecord,
     cancel: l2CancelRecord,
+    setHint: l2SetHint,
     setCancelHint: l2SetCancelHint,
     recording: () => l2Recording,
     cleanup: l2Cleanup,
