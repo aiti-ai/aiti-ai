@@ -99,21 +99,29 @@ jobs:
         run: |
           set -e
           # Same scheme as release.yml prepare: /tmp scaffold, deps+devDeps union shared root.
-          # Dependency source = the npm registry (versions published by "NPM Publish"), so the
-          # bundled dists are built against what installs will resolve at runtime.
-          # Exceptions (vendored from this same tree):
+          # The @aiti-ai/* shared layer (ext-shared / aiti-bridge / aiti-devtools-core) is
+          # vendored from this same tree (same release train): CI runners have repeatedly
+          # resolved stale npmjs packuments (ext-shared 0.1.27 without
+          # ./ext-manifest-client while 0.1.30 was already published), so registry
+          # resolution cannot be trusted here. Same recipe as publish-npm.yml's prepare.
+          # Exceptions still vendored for coverage reasons:
           #   - @aiti-ti/ddns — not on npmjs at all, always the vendor tgz
           #   - secret-* cores — move with the aiti-secret-vault extension inside one release
           #     train, so their official publish can legitimately trail this workflow; vendoring
-          #     the same-tree tgz keeps the main release self-sufficient (same mechanism as the
-          #     "Prepare shared build root" step in publish-npm.yml)
+          #     the same-tree tgz keeps the main release self-sufficient
           BUILD=/tmp/aiti-build-root
           PKGS=/tmp/aiti-local-pkgs
           mkdir -p "$BUILD" "$PKGS"
+          (cd extensions/_shared && npm pack --pack-destination "$PKGS")
+          (cd packages/aiti-bridge && npm pack --pack-destination "$PKGS")
+          (cd packages/aiti-devtools-core && npm pack --pack-destination "$PKGS")
           (cd packages/secret-mask-core && npm pack --pack-destination "$PKGS")
           (cd packages/secret-vault-core && npm pack --pack-destination "$PKGS")
           node scripts/collect-extension-deps.mjs --out "$BUILD/package.json" \
             --file "@aiti-ti/ddns=$PWD/vendor/npm/aiti-ti-ddns-0.2.0.tgz" \
+            --file "@aiti-ai/ext-shared=$(ls "$PKGS"/aiti-ai-ext-shared-*.tgz | head -1)" \
+            --file "@aiti-ai/aiti-bridge=$(ls "$PKGS"/aiti-ai-aiti-bridge-*.tgz | head -1)" \
+            --file "@aiti-ai/aiti-devtools-core=$(ls "$PKGS"/aiti-ai-aiti-devtools-core-*.tgz | head -1)" \
             --file "@aiti-ai/secret-mask-core=$(ls "$PKGS"/aiti-ai-secret-mask-core-*.tgz | head -1)" \
             --file "@aiti-ai/secret-vault-core=$(ls "$PKGS"/aiti-ai-secret-vault-core-*.tgz | head -1)"
           npm install --prefix "$BUILD" --legacy-peer-deps --no-audit --no-fund --loglevel=error
