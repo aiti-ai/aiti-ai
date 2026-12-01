@@ -378,7 +378,12 @@ export function VoiceAffixButton() {
       const ce = e as Event & { cancelable: boolean };
       if (ce.cancelable) { try { ce.preventDefault(); } catch {} }
       const shouldCancel = pointY(ce) - st.startY < -50;
-      if (st.cancel !== shouldCancel) { st.cancel = shouldCancel; notify(); }
+      if (st.cancel !== shouldCancel) {
+        st.cancel = shouldCancel;
+        notify();
+        // 面板提示行实时翻转（松开取消 ⇄ 上滑取消）——按钮黄色之外的面板内反馈
+        try { ((window as any).__aitiVoiceInputL2 as { setCancelHint?: (c: boolean) => void } | undefined)?.setCancelHint?.(shouldCancel); } catch {}
+      }
     };
     const finish = (e?: Event) => {
       if (!st.active || st.done) return;
