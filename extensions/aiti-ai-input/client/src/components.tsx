@@ -423,9 +423,17 @@ export function VoiceAffixButton() {
     const onWinKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape" && st.active && !st.done && st.mode === "toggle") { st.cancel = true; finish(); }
     };
+    // toggle 模式：点任意处结束（含 Send——本次点击被吞掉，防止识别文本未上屏就发出空消息）
+    const onWinClickCapture = (e: MouseEvent) => {
+      if (st.active && !st.done && st.mode === "toggle") {
+        try { e.stopPropagation(); e.preventDefault(); } catch {}
+        finish();
+      }
+    };
     window.addEventListener("mousemove", onWinMove, true);
     window.addEventListener("mouseup", onWinUp, true);
     window.addEventListener("keydown", onWinKeyDown, true);
+    window.addEventListener("click", onWinClickCapture, true);
     window.addEventListener("pi-web:composer-affix-cancel", onHostCancel);
     return () => {
       // 卸载（feature 关/插槽消失）：在途录音先收尾，防麦克风常开
@@ -437,6 +445,7 @@ export function VoiceAffixButton() {
       window.removeEventListener("mousemove", onWinMove, true);
       window.removeEventListener("mouseup", onWinUp, true);
       window.removeEventListener("keydown", onWinKeyDown, true);
+      window.removeEventListener("click", onWinClickCapture, true);
       window.removeEventListener("pi-web:composer-affix-cancel", onHostCancel);
     };
   }, [featOn]);
