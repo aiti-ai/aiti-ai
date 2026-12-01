@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { ensureReadability, agentMeta, agentShort } from "./agent-meta";
 import { fetchBackendUsage, localizeText, type BackendUsage, type HostingController, type HostingInfo, type HostingMode, type HostingModeOption } from "./hosting-client";
-import { getLocale, showToast, t } from "./host-shim";
+import { ensureMaterialized, getLocale, onExtSvcChange, showToast, t, extSvc } from "./host-shim";
 
 function tOr(key: string, fallback: string): string {
   const value = t(key);
@@ -24,6 +24,50 @@ function pidHint(info: HostingInfo): string {
     ? ` · ${tOr("badge.pid.wrapper", "wrapper {pid}").replace("{pid}", String(info.wrapperPid))}`
     : "";
   return `${scope}${wrapper}`;
+}
+
+/** Clickable PID: opens the proc-tree extension's detail drawer for the process
+ * (cross-extension client service; rendered as plain text when it is absent).
+ * aiti-proc-tree is lazily loaded: on first render the service is usually not
+ * registered yet, so we pull its bundle (ensureMaterialized) and re-render as
+ * soon as the service comes up. */
+function PidValue(props: { pid: number; hint: string }) {
+  const [openProcDetails, setOpenProcDetails] = useState<((pid: number) => void) | undefined>(() => extSvc<(pid: number) => void>("aiti-proc-tree.openPid"));
+  useEffect(() => {
+    if (openProcDetails) return;
+    ensureMaterialized("aiti-proc-tree");
+    // Re-render when the lazy provider registers (host service-change events;
+    // hosts without them keep the plain-text PID — fail-honest, no polling).
+    const off = onExtSvcChange((key, phase) => {
+      if (key === "aiti-proc-tree.openPid") setOpenProcDetails(phase === "up" ? extSvc<(pid: number) => void>(key) : undefined);
+    });
+    return () => { off?.(); };
+  }, [openProcDetails]);
+  if (!openProcDetails) return <>{props.pid}</>;
+  return (
+    <button
+      type="button"
+      data-agent-badge-pid="1"
+      title={`${tOr("badge.pid.open", "Open process details")} — ${props.hint}`}
+      onClick={() => {
+        try { openProcDetails(props.pid); } catch { /* panel may have just unloaded */ }
+      }}
+      style={{
+        background: "none",
+        border: "none",
+        padding: 0,
+        margin: 0,
+        color: "var(--accent, #4c8bf5)",
+        cursor: "pointer",
+        font: "inherit",
+        letterSpacing: "inherit",
+        textDecoration: "underline dotted",
+        textUnderlineOffset: 2,
+      }}
+    >
+      {props.pid}
+    </button>
+  );
 }
 
 function reasonText(option: HostingModeOption, controller: HostingController): string {
@@ -69,13 +113,14 @@ const rowValueStyle = {
 };
 
 /** Renders as two grid items of the surrounding `rowsGridStyle` container. */
-function Row(props: { label: string; value: string; title?: string; mono?: boolean; action?: ReactNode }) {
+function Row(props: { label: string; value: ReactNode; title?: string; mono?: boolean; action?: ReactNode }) {
+  const title = props.title ?? (typeof props.value === "string" || typeof props.value === "number" ? String(props.value) : undefined);
   return (
     <>
       <span style={rowLabelStyle}>{props.label}</span>
       <span
         style={{ ...rowValueStyle, ...(props.mono ? { fontFamily: "var(--font-mono, monospace)", fontSize: 11 } : {}) }}
-        title={props.title ?? props.value}
+        title={title}
       >
         {props.value}
         {props.action}
@@ -541,7 +586,7 @@ export function HostingPanel(props: {
               {info.pid ? (
                 <Row
                   label={t("badge.field.pid")}
-                  value={String(info.pid)}
+                  value={<PidValue pid={info.pid} hint={pidHint(info)} />}
                   mono
                   title={pidHint(info)}
                   action={info.alive ? (

@@ -14,6 +14,7 @@ import {
   declareDockZones, readBlockDismissed, FLOAT_INSTALLED_EVENT,
 } from "@aiti-ai/ext-shared/ext-float-dock";
 import { ProcTreeDockFace, ProcTreePage, PT_KEY, ptIconUrl } from "./app";
+import { PID_FILTER_EVENT, type OpenPidService } from "./proc-focus";
 
 const DOCK_STACK_SERVICE = "aiti-float.dockstack";
 
@@ -79,6 +80,19 @@ export default function register(ctx: Record<string, any>) {
   // Kept for programmatic open (app center / other extensions may call it).
   if (typeof ctx.registerExtService === "function") {
     try { ctx.registerExtService("aiti-proc-tree.open", openPanel); } catch { /* old host */ }
+    // Open + filter one pid (agent badge's PID row): the pid rides on the
+    // service impl object (registry singleton — a panel mounting later reads
+    // it) and on a window event for an already-mounted panel.
+    try {
+      const openPid = ((pid: number) => {
+        const value = Number(pid);
+        if (!Number.isFinite(value) || value <= 0) return;
+        (openPid as OpenPidService).lastPid = value;
+        try { present(PT_KEY, "float"); } catch { /* ignore */ }
+        window.dispatchEvent(new CustomEvent(PID_FILTER_EVENT, { detail: value }));
+      }) as OpenPidService;
+      ctx.registerExtService("aiti-proc-tree.openPid", openPid);
+    } catch { /* old host */ }
   }
 
   // Float roundtrip: the dock face's header button hands the block to the floating
