@@ -886,6 +886,8 @@ export const zhCNLocale: LocalePlugin = {
     "chat.rescanAllReady": "重新扫描：所有后端就绪",
     "chat.rescanFailed": "重新扫描失败",
     "chat.loadingSession": "正在加载会话...",
+    "chat.sessionLoadNetworkError": "网络请求失败——后端可能正在重启，恢复后会自动重试",
+    "chat.sessionLoadRetry": "重试",
     "chat.noticeAskAi": "问 AI",
     "chat.noticeAskAiTitle": "把这条提示带给 AI 分析",
     "chat.noticeAskAiPrompt": "页面刚弹出一条系统提示：\n{message}\n\n请分析原因并给出处理步骤；涉及配置改动或执行命令的，先列出方案让我确认。",

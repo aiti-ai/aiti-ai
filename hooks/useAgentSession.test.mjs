@@ -228,7 +228,9 @@ test("only the session-mount load probes disk for external appends", () => {
   // 2026-11-12 merge: upstream's idle-message read forces a disk probe after a
   // run ends (to see entries written beyond the window), so the legitimate
   // sites are now two: the session mount and that run-end read.
-  assert.equal([...source.matchAll(/loadSession\([^)]*\{ force: true \}\)/g)].length, 2);
+  // Session-load recovery adds the third: the retry entry re-runs a failed read
+  // with force so it observes post-restart reality instead of joining an old flight.
+  assert.equal([...source.matchAll(/loadSession\([^)]*\{ force: true \}\)/g)].length, 3);
 });
 
 test("forking stays available during a run while in-session branch switches wait for it", () => {

@@ -885,6 +885,8 @@ export const enLocale: LocalePlugin = {
     "chat.rescanAllReady": "rescan: all backends ready",
     "chat.rescanFailed": "rescan failed",
     "chat.loadingSession": "Loading session...",
+    "chat.sessionLoadNetworkError": "Network request failed — the backend may be restarting. The page retries automatically once it is back.",
+    "chat.sessionLoadRetry": "Retry",
     "chat.noticeAskAi": "Ask AI",
     "chat.noticeAskAiTitle": "Send this notice to AI for analysis",
     "chat.noticeAskAiPrompt": "A system notice just appeared on the page:\n{message}\n\nPlease analyze the cause and propose how to handle it; for anything that changes configuration or runs commands, list a plan for my confirmation first.",

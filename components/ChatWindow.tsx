@@ -26,6 +26,7 @@ function coldRowBtn(primary = false, busy = false): React.CSSProperties {
   };
 }
 import { useMoneySynced } from "@/lib/money";
+import { isTransportLoadError } from "@/lib/agent-client";
 import { dedupeFetch } from "@/lib/dedupe-fetch";
 import { asBracketedPaste, toTerminalKeyData } from "@/lib/terminal-input";
 import { collapsesProcessDetails, countToolCallBlocks, getDisplayableAssistantBlocks, getTurnAnchors, hasAssistantAnswer, hasTurnRef, isHiddenCustomMessage, splitFinalAssistantBlocks, liveOutputPreview, LIVE_OUTPUT_PREVIEW_LINES, sumCost } from "@/lib/message-display";
@@ -629,7 +630,7 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
     handleRecallQueue, handleContinueQueue,
     handleBuiltinSlashCommand,
     handleToolPresetChange, handleThinkingLevelChange, loadSlashCommands, loadAllModels, scrollToBottom, scrollUserMsgToTop,
-    loadContext, activeLeafId, scrollToMessage, reloadCurrentSession, addNotice,
+    loadContext, activeLeafId, scrollToMessage, reloadCurrentSession, retrySessionLoad, addNotice,
   } = useAgentSession({
     session, sessionRunning, newSessionCwd, newSessionBackend: sessionBackend,
     newSessionDetach: detachNewSession, newSessionPreparers, newSessionDraftKey, initialNewSessionChoices, onNewSessionChoicesChange, onAgentEnd: wrappedOnAgentEnd, onToolEnd, onAttentionNeeded, onSessionCreated, onSessionForked, onEditFromHereHandoff, onSessionIdCanonicalized, onSideSession,
@@ -2156,9 +2157,21 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
   }
 
   if (error) {
+    // Session-read failure: transport errors (backend restarting / network down) get the
+    // friendly localized line instead of the raw "TypeError: Failed to fetch", and every
+    // failure gets an in-page retry (the hook also auto-retries on SSE data / visible / online).
+    const transport = isTransportLoadError(error);
     return (
-      <div className="flex h-full items-center justify-center text-red-400">
-        {error}
+      <div className="flex h-full flex-col items-center justify-center gap-3 px-6 text-center">
+        <div
+          className="max-w-[560px] text-[13.5px] leading-relaxed"
+          style={{ color: transport ? "var(--text-muted)" : "var(--danger, #f87171)" }}
+        >
+          {transport ? t("chat.sessionLoadNetworkError") : error}
+        </div>
+        <button type="button" onClick={() => void retrySessionLoad()} style={coldRowBtn(true)}>
+          {t("chat.sessionLoadRetry")}
+        </button>
       </div>
     );
   }
