@@ -361,6 +361,19 @@ export const STYLES = `
   /* Single-row header: tabs share the row with the compact toolbar (☰ ＋ ⛶ ✕) and scroll
      horizontally within the leftover width — tabs stay visible/reachable, just narrower. */
   .amw-tabs { flex: 1 1 150px; }
+  /* Long edit form: the summary bar stays pinned under the header so it is always one tap
+     from collapsing back to the overview; Save/Reset pin to the bottom edge. */
+  .amw-edit-summary { position: sticky; top: 0; z-index: 3; }
+  .amw-edit-summary[aria-expanded="true"] {
+    border-color: color-mix(in srgb, var(--accent, #2563eb) 45%, var(--border, #e0e0e0));
+    background: var(--bg, #fff);
+    box-shadow: 0 4px 14px rgba(0, 0, 0, 0.08);
+  }
+  .amw-edit-actions {
+    position: sticky; bottom: 0; z-index: 3;
+    margin: 10px -16px -14px; padding: 8px 16px 14px;
+    background: var(--bg, #fff); border-top: 1px solid var(--border, #e0e0e0);
+  }
 }
 
 /* ===== 多 key / 聚合运行状态（multi-key-status 专用） ===== */
