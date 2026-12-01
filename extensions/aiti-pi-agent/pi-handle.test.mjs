@@ -836,3 +836,45 @@ test("bridgeMcpConfigFile: writes the aiti shim entry, honors opt-out and AITI_W
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+// ---------- CLI capability probe (--mcp-config must never reach a CLI that lacks it) ----------
+
+test("helpDeclaresFlag: own line and alias lists match, lookalikes and other flags do not", async () => {
+  const { helpDeclaresFlag } = await import("./pi-handle.ts");
+  const realHelp = [
+    "  --no-mcp                       Disable built-in MCP support: no servers connect and no MCP tools",
+    "  --fork <path|id>               Fork a session by file path or full/partial ID",
+    "",
+  ].join("\n");
+  // today's pi: no such flag
+  assert.equal(helpDeclaresFlag(realHelp, "--mcp-config"), false);
+  assert.equal(helpDeclaresFlag(realHelp, "--no-mcp"), true);
+  // own line, with and without a value placeholder
+  assert.equal(helpDeclaresFlag("  --mcp-config <file>  Per-run MCP config", "--mcp-config"), true);
+  assert.equal(helpDeclaresFlag("  --mcp-config", "--mcp-config"), true);
+  // alias list forms
+  assert.equal(helpDeclaresFlag("  --mcp-config, -m <path>  Use this config", "--mcp-config"), true);
+  assert.equal(helpDeclaresFlag("  -m, --mcp-config <path>  Use this config", "--mcp-config"), true);
+  // prefix collisions must not match
+  assert.equal(helpDeclaresFlag("  --mcp-configs <list>", "--mcp-config"), false);
+  assert.equal(helpDeclaresFlag("mention --mcp-configx here", "--mcp-config"), false);
+});
+
+test("cliDeclaresFlag: probes the real CLI once, fails closed when it cannot run", async () => {
+  const { cliDeclaresFlag } = await import("./pi-handle.ts");
+  const dir = mkdtempSync(join(tmpdir(), "pi-flag-probe-"));
+  try {
+    // fixture "CLI": prints a help text regardless of argv (the probe appends --help)
+    const withFlag = join(dir, "with-flag.cjs");
+    writeFileSync(withFlag, "process.stdout.end('  --mcp-config <file>  Per-run MCP config\\n');\n");
+    const noFlag = join(dir, "no-flag.cjs");
+    writeFileSync(noFlag, "process.stdout.end('  --no-mcp  Disable MCP\\n');\n");
+    const launch = (cli) => ({ command: process.execPath, args: [cli], env: { ...process.env } });
+    assert.equal(await cliDeclaresFlag(`test::${withFlag}`, launch(withFlag), "--mcp-config"), true);
+    assert.equal(await cliDeclaresFlag(`test::${noFlag}`, launch(noFlag), "--mcp-config"), false);
+    // spawn error / nonzero exit without the flag → false (fail closed), never a throw
+    assert.equal(await cliDeclaresFlag("test::missing-cli", launch(join(dir, "does-not-exist.cjs")), "--mcp-config"), false);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

@@ -150,6 +150,9 @@ const PI_COMMANDS: PiForkCommands = {
  * auto-injects it from the pi-web instance itself). The global agent mcp.json entry
  * stays untouched (merge semantics make the --mcp-config entry win for this child
  * only). Opt out with AITI_PI_SUBPROCESS_BRIDGE_MCP=0.
+ * The caller only passes the flag when the CLI itself declares it (cliDeclaresFlag):
+ * pi ≤ 1.7.0 (upstream main too) has no per-run MCP config flag, and an unknown option
+ * kills the child before RPC mode starts.
  * Returns the config file path, or null when the shim cannot be found / opt-out.
  */
 export function bridgeMcpConfigFile(env: Record<string, string | undefined> = process.env): string | null {
@@ -174,6 +177,87 @@ export function bridgeMcpConfigFile(env: Record<string, string | undefined> = pr
   return file;
 }
 
+// ---------- subprocess CLI capability probe (per-run MCP config flag) ----------
+
+function escapeRegExp(s: string): string {
+  return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+/**
+ * Pure: does a CLI `--help` text declare this flag? Matches the flag on its own help
+ * line or inside an alias list (`--mcp-config, -m <path>`); rejects lookalikes
+ * (`--no-mcp`, `--mcp-configs`). Extensions may register additional flags, so the
+ * help text is the real contract — not a CLI version table.
+ */
+export function helpDeclaresFlag(help: string, flag: string): boolean {
+  return new RegExp(`(?:^|[\\s,])${escapeRegExp(flag)}(?=[\\s,]|$)`).test(help);
+}
+
+interface FlagProbeRecord { supports: boolean; probedAt: number }
+
+// In-process memo, persisted to tmpdir (shared per user): `pi --help` costs ~2-3s
+// (extension loading), and the first spawn of every pi-web process must not pay that
+// on the session-creation path. Stale entries re-probe after two weeks, so a CLI
+// update that adds or removes the flag is picked up without manual cache clearing.
+const flagProbeMemo = new Map<string, FlagProbeRecord>();
+const FLAG_PROBE_TTL_MS = 14 * 24 * 60 * 60 * 1000;
+const FLAG_PROBE_TIMEOUT_MS = 15_000;
+
+function flagProbeCachePath(): string {
+  return join(tmpdir(), "aiti-pi-agent-cli-flag-probe.json");
+}
+
+function readFlagProbeCache(): Record<string, FlagProbeRecord> {
+  try { return JSON.parse(readFileSync(flagProbeCachePath(), "utf8")); } catch { return {}; }
+}
+
+function writeFlagProbeCache(record: FlagProbeRecord, identity: string): void {
+  try {
+    mkdirSync(tmpdir(), { recursive: true });
+    const tmp = `${flagProbeCachePath()}.tmp-${process.pid}`;
+    writeFileSync(tmp, JSON.stringify({ ...readFlagProbeCache(), [identity]: record }), "utf8");
+    renameSync(tmp, flagProbeCachePath()); // atomic: concurrent spawns probe in parallel
+  } catch { /* cache only — the probe result already applies for this process */ }
+}
+
+/**
+ * Does the CLI behind this launch actually declare `flag`? Probes `<cli> --help` once
+ * (cached in-process + tmpdir, TTL-refreshed). Fails closed: a working spawn beats a
+ * bridge tools face, and an unrecognized option can kill the child outright.
+ * Exported for tests (and future adopters, e.g. an omp face that grows the same flag).
+ */
+export async function cliDeclaresFlag(
+  identity: string,
+  probeLaunch: { command: string; args: string[]; env: Record<string, string>; shell?: boolean },
+  flag: string,
+): Promise<boolean> {
+  const memo = flagProbeMemo.get(identity);
+  if (memo && Date.now() - memo.probedAt < FLAG_PROBE_TTL_MS) return memo.supports;
+  const persisted = readFlagProbeCache()[identity];
+  if (persisted && Date.now() - persisted.probedAt < FLAG_PROBE_TTL_MS) {
+    flagProbeMemo.set(identity, persisted);
+    return persisted.supports;
+  }
+  const supports = await new Promise<boolean>((resolveProbe) => {
+    const child = spawn(probeLaunch.command, [...probeLaunch.args, "--help"], {
+      windowsHide: true,
+      shell: probeLaunch.shell,
+      env: probeLaunch.env,
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    let out = "";
+    child.stdout?.on("data", (d: Buffer) => { out += d.toString(); });
+    child.stderr?.on("data", (d: Buffer) => { out += d.toString(); }); // extensions may log on either stream
+    const timer = setTimeout(() => { try { child.kill(); } catch { /* already gone */ } }, FLAG_PROBE_TIMEOUT_MS);
+    child.on("error", () => { clearTimeout(timer); resolveProbe(false); });
+    child.on("close", () => { clearTimeout(timer); resolveProbe(helpDeclaresFlag(out, flag)); });
+  });
+  const record: FlagProbeRecord = { supports, probedAt: Date.now() };
+  flagProbeMemo.set(identity, record);
+  writeFlagProbeCache(record, identity);
+  return supports;
+}
+
 /** pi fork 声明（唯一成员）。 */
 export const PI_SPEC: PiForkSpec = {
   id: "pi",
@@ -184,7 +268,11 @@ export const PI_SPEC: PiForkSpec = {
   pathBin: "pi",
   cliEnvVar: "PI_WEB_PI_CLI",
   bundledCli() {
-    const pkgDir = process.env.PI_WEB_PKG_DIR;
+    // bin/pi-web.js sets PI_WEB_PKG_DIR; dev servers (`next dev`/`next start` from a
+    // repo checkout) run without it — mirror lib/ext data-dir's pkgDir() fallback so
+    // the SDK is still found at the project root instead of falling back to a PATH
+    // shim (npm's extensionless `pi` is a sh script node cannot execute).
+    const pkgDir = process.env.PI_WEB_PKG_DIR || process.cwd();
     if (pkgDir) {
       const rel = join("@earendil-works", "pi-coding-agent", "dist", "cli.js");
       // Source-repo layout: pkgDir is the repo root, deps hoisted at <root>/node_modules.
@@ -508,19 +596,11 @@ export class PiSpawnHandle extends RpcChildHost {
     const resume = await resolveSessionLaunch(opts);
     const recordId = resume.sessionId;
     argv.push(...resume.args);
-    // Bridge MCP face for the subprocess (extension-contributed tools; no global config change):
-    const bridgeMcpCfg = bridgeMcpConfigFile();
-    if (bridgeMcpCfg) argv.push("--mcp-config", bridgeMcpCfg);
-    // cc-switch 语义：pi 系 CLI 原生支持 --provider/--model 启动参数
-    if (opts.model?.provider) argv.push("--provider", opts.model.provider);
-    if (opts.model?.id) argv.push("--model", opts.model.id);
-
     const ov = opts.launchOverride;
-    const launch = resolveCliLaunch({
+    const launchBase = {
       defaultCommand: resolved.runner,
       command: ov?.command?.trim() || spawnCommand("aiti-pi-agent") || undefined,
       argsPrefix: ov?.argsPrefix?.length ? ov.argsPrefix : parseArgsLines(spawnArgsPrefix("aiti-pi-agent")).args,
-      driverArgs: argv,
       env: agentSpawnEnv({
         cli: spec.pathBin,
         governance: governanceEnv,
@@ -531,8 +611,26 @@ export class PiSpawnHandle extends RpcChildHost {
       memberEnv: ov?.env,
       bridge: ov?.bridge,
       cwd: opts.cwd || process.cwd(),
-      warn: (m) => console.log(`[aiti-pi-agent] ${m}`),
-    });
+      warn: (m: string) => console.log(`[aiti-pi-agent] ${m}`),
+    };
+    // Bridge MCP face for the subprocess (extension-contributed tools; no global config
+    // change) — only when the CLI itself declares --mcp-config. pi (≤1.7.0, upstream
+    // main included) has no per-run MCP config flag, and an unrecognized option kills
+    // the child before RPC mode starts (spawn outage of 2026-12-04).
+    const bridgeMcpCfg = bridgeMcpConfigFile();
+    if (bridgeMcpCfg) {
+      const probe = resolveCliLaunch({ ...launchBase, driverArgs: [...resolved.args, "--help"], warn: undefined });
+      if (await cliDeclaresFlag(`${probe.command}::${resolved.args.join(" ")}`, probe, "--mcp-config")) {
+        argv.push("--mcp-config", bridgeMcpCfg);
+      } else {
+        console.log(`[aiti-pi-agent] ${spec.pathBin} CLI does not declare --mcp-config; spawning without the bridge MCP face`);
+      }
+    }
+    // cc-switch 语义：pi 系 CLI 原生支持 --provider/--model 启动参数
+    if (opts.model?.provider) argv.push("--provider", opts.model.provider);
+    if (opts.model?.id) argv.push("--model", opts.model.id);
+
+    const launch = resolveCliLaunch({ ...launchBase, driverArgs: argv });
     // Process strategy comes from the host (agent-starter injection). Without it
     // (older pi-web) this is the historical child_process.spawn.
     const child = opts.agentStarter
