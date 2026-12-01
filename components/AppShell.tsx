@@ -3,6 +3,7 @@
 import { useState, useCallback, useRef, useEffect, useLayoutEffect, useMemo, useSyncExternalStore, type ReactNode } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { apiUrl, inAppPathname, withBasePath } from "@/lib/base-path";
+import { fetchSessionsList } from "@/lib/sessions-client";
 import { COLD_DIRECT_PREF_EVENT, getColdDirectPref, setColdDirectPref } from "@/lib/cold-start-pref";
 import { openViewerWindowHost } from "@/lib/open-viewer-window-host";
 import { fmtMoney, fmtMoneySmall, fxNote, useMoneySynced } from "@/lib/money";
@@ -1903,8 +1904,9 @@ const renderAgentsBadge = (badge: { count: number; running: boolean }, mobile: b
       adopt({ sessions: sessionCatalog });
       return;
     }
-    void fetch(apiUrl("/api/sessions"))
-      .then((r) => (r.ok ? (r.json() as Promise<{ sessions: SessionInfo[] }>) : null))
+    // Shared list network layer (coalescing + 3s TTL + ETag/304): this fallback
+    // used to fire its own bare full-list fetch alongside the sidebar's.
+    void fetchSessionsList("/api/sessions")
       .then(adopt)
       .catch(() => {
         // Network hiccup: keep the remembered session for a later retry.

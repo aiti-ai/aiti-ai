@@ -21,7 +21,7 @@
  */
 import { useCallback, useEffect, useMemo, useState, type CSSProperties, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { apiUrl } from "@/lib/base-path";
+import { fetchSessionsList } from "@/lib/sessions-client";
 import { ExtSlot, useExtMetas, useExtSlotItems } from "./ExtSlots.tsx";
 import {
   normalizeWidgetItem,
@@ -167,11 +167,13 @@ function RecentSessionsWidget() {
   const { t } = useI18n();
   const [sessions, setSessions] = useState<Pick<SessionInfo, "id" | "cwd" | "name" | "firstMessage">[] | null>(null);
   // One-shot fetch (same data source as the top-bar history, no polling);
-  // only fires when the welcome page mounts.
+  // only fires when the welcome page mounts. Goes through the shared list
+  // network layer so a welcome-page mount never pulls its own full ~2MB
+  // copy alongside the sidebar's — concurrent triggers share one request
+  // and a recent 3s result is reused.
   useEffect(() => {
     let alive = true;
-    void fetch(apiUrl("/api/sessions"))
-      .then((r) => (r.ok ? (r.json() as Promise<{ sessions?: SessionInfo[] }>) : null))
+    void fetchSessionsList("/api/sessions")
       .then((d) => {
         if (!alive) return;
         const list = (d?.sessions ?? [])
@@ -191,7 +193,18 @@ function RecentSessionsWidget() {
   const mutedStyle = { fontSize: 11, color: "var(--text-dim)", fontFamily: "var(--font-mono)", padding: "2px 0" } as const;
 
   const body = (() => {
-    if (sessions === null) return <span style={mutedStyle}>…</span>;
+    if (sessions === null) {
+      // Skeleton with the loaded pill-row height: the welcome composer is
+      // bottom-anchored, so a late populate used to push it up (~0.05 CLS).
+      // Reserving the final height while loading removes the jump; an empty
+      // account settles a few px once — acceptable.
+      return (
+        <div aria-hidden="true" style={{ display: "flex", alignItems: "center", gap: 6, padding: "2px 0", height: 28, flex: 1, minHeight: 0 }}>
+          <span style={{ height: 24, borderRadius: 999, background: "var(--border)", opacity: 0.45, width: 180, flexShrink: 0 }} />
+          <span style={{ height: 24, borderRadius: 999, background: "var(--border)", opacity: 0.3, width: 120, flexShrink: 0 }} />
+        </div>
+      );
+    }
     if (sessions.length === 0) return <span style={mutedStyle}>{t("nsw.recentEmpty")}</span>;
     return (
       <div

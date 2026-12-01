@@ -11,6 +11,7 @@ import { loadHiddenWorkspaces, WORKSPACES_CHANGED_EVENT } from "@/lib/workspace-
 import { ExtSlot, useExtProvides, useExtSlotItems } from "./ExtSlots.tsx";
 import { EXT_PROVIDES, type WorkspacePickerActionsProps } from "@/lib/ext/types";
 import { apiUrl } from "@/lib/base-path";
+import { fetchSessionsList } from "@/lib/sessions-client";
 import { getDraftApi } from "@/lib/composer/draft-api";
 import { dedupeFetch } from "@/lib/dedupe-fetch";
 import { ensureHomeDir, getHomeDir } from "@/lib/home-dir";
@@ -192,52 +193,9 @@ export interface SelectSessionOptions {
   keepSidebarOpen?: boolean;
 }
 
-/** Full-list response shape (loadSessions network layer). */
-interface SessionsListPayload {
-  sessions: SessionInfo[];
-  sessionListVersion: number;
-  runningSessionIds?: string[];
-  awaitingInputSessionIds?: string[];
-  completionNotificationSuppressedSessionIds?: string[];
-}
-// Module-level coalescing + short TTL + ETag/304 (aiti fork): loadSessions trigger points are
-// scattered (running snapshot rehydration, SSE change frames, fallback-mode callbacks), and the
-// first load can concurrently fire multiple full /api/sessions within the same second.
-// Concurrent triggers at the same moment share one fetch; repeated triggers within 3s reuse the
-// last result (the server also has a 5s scan cache, so data barely changes within the window);
-// non-forced full requests send If-None-Match, and an unchanged list → 304 empty transfer.
-const SESSIONS_LIST_TTL_MS = 3000;
-const slInFlight = new Map<string, Promise<SessionsListPayload>>();
-const slLastAt = new Map<string, number>();
-const slEtag = new Map<string, string>();
-const slLastData = new Map<string, SessionsListPayload>();
-async function fetchSessionsList(url: string, forceRefresh = false): Promise<SessionsListPayload> {
-  const inflight = slInFlight.get(url);
-  if (inflight) return inflight;
-  const canReuse = !forceRefresh
-    && !url.includes("summary=1") // the summary first-paint payload lacks the details fields; never serve it as a full-list cache
-    && !url.includes("force=1");
-  const lastAt = slLastAt.get(url) ?? 0;
-  const lastData = slLastData.get(url);
-  if (canReuse && lastData && Date.now() - lastAt < SESSIONS_LIST_TTL_MS) return lastData;
-  const etag = slEtag.get(url) ?? "";
-  const req = (async (): Promise<SessionsListPayload> => {
-    const res = await fetch(apiUrl(url), {
-      headers: etag && canReuse ? { "if-none-match": etag } : undefined,
-      cache: "no-store",
-    });
-    if (res.status === 304 && lastData) { slLastAt.set(url, Date.now()); return lastData; }
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    const data = await res.json() as SessionsListPayload;
-    slEtag.set(url, res.headers.get("etag") ?? "");
-    slLastData.set(url, data);
-    slLastAt.set(url, Date.now());
-    return data;
-  })();
-  slInFlight.set(url, req);
-  try { return await req; } finally { slInFlight.delete(url); }
-}
-
+/** Full-list response shape lives in the shared network layer (`@/lib/sessions-client`):
+ *  AppShell's restore fallback and the welcome page's recent-sessions widget share the
+ *  same coalescing/TTL/ETag layer instead of firing their own bare full-list fetches. */
 interface Props {
   selectedSessionId: string | null;
   onSelectSession: (session: SessionInfo, isRestore?: boolean, entryId?: string, blockIndex?: number, options?: SelectSessionOptions) => void;
