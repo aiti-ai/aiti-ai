@@ -251,13 +251,13 @@ try {
       if (r && r.width && r.height) {
         if (l2Visualizer) {
           l2Visualizer.style.left = Math.max(8, Math.min(r.left + r.width / 2 - 150, W - 308)) + "px";
-          l2Visualizer.style.top = Math.max(12, r.top - 100 - panH) + "px";
+          l2Visualizer.style.top = Math.max(12, r.top - 152 - panH) + "px"; // lifted clear of the composer/mouse anchor
           l2Visualizer.style.bottom = "";
           l2Visualizer.style.transform = "";
         }
         if (l2CandPanel) {
           l2CandPanel.style.left = Math.max(8, Math.min(r.left + r.width / 2 - 150, W - 308)) + "px";
-          l2CandPanel.style.top = Math.max(12, r.top - panH - 8) + "px";
+          l2CandPanel.style.top = Math.max(12, r.top - panH - 60) + "px"; // lifted clear of the composer/mouse anchor
           l2CandPanel.style.bottom = "";
           l2CandPanel.style.transform = "";
         }
