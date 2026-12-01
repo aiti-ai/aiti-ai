@@ -356,14 +356,16 @@ export function VoiceAffixButton() {
     { start?: (o?: { mode?: "hold" | "toggle" }) => void; stop?: () => void; cancel?: () => void;
       recording?: () => boolean; setCancelHint?: (c: boolean) => void; setHint?: (t: string) => void } | undefined;
 
-  // ── 触发器：只调引擎入口，不判引擎内部状态之外的东西 ──
-  const triggerMouse = () => {
+  // ── 触发器：先确保引擎 chunk 已安装（懒加载），只调引擎入口 ──
+  const triggerMouse = async () => {
+    await ensureVoiceL2();
     const e = l2();
     if (!e?.start) { try { (window as any).__aitiVoiceInputOpenPanel?.(); } catch {} return; }
     if (e.recording?.()) e.stop();       // toggle：再点（含点其它处后的任何状态）结束
     else e.start({ mode: "toggle" });    // 点击开始（任意处点击结束 / Esc 取消）
   };
-  const triggerTouchStart = () => {
+  const triggerTouchStart = async () => {
+    await ensureVoiceL2();
     const e = l2();
     if (!e?.start) { try { (window as any).__aitiVoiceInputOpenPanel?.(); } catch {} return; }
     if (e.recording?.()) return;         // hold 在途：忽略重复触摸
@@ -401,7 +403,7 @@ export function VoiceAffixButton() {
       try { ce.stopPropagation(); } catch {}
       const t = (e as TouchEvent).touches?.[0];
       touchStartY = t ? t.clientY : 0;
-      triggerTouchStart();
+      void triggerTouchStart();
     };
     const onTouchMove = (e: Event) => {
       const ce = e as Event & { cancelable: boolean };
@@ -419,7 +421,7 @@ export function VoiceAffixButton() {
       const ce = e as Event & { cancelable: boolean };
       if (ce.cancelable) { try { ce.preventDefault(); } catch {} }
       try { ce.stopPropagation(); } catch {}
-      triggerMouse();
+      void triggerMouse();
     };
     const onKeyDown = (e: KeyboardEvent) => {
       // toggle 录音中 Esc 取消（点按模式专用；触摸 hold 松手即结束）
