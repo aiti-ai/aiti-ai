@@ -127,6 +127,17 @@ export class AcpRpc {
     }
   }
 
+  /**
+   * Write a response to an agent→client request directly by id, bypassing the resolver promise
+   * chain. Used after a handle rebuild: the rebuilt instance never saw the original request
+   * frame (the old transport consumed it), so the pending permission ask restored from the
+   * sidecar must answer through the current transport. Unknown/late ids are harmlessly ignored
+   * by the agent (same contract as "response for unknown id dropped").
+   */
+  respond(id: number, result: unknown): boolean {
+    return this.writeRaw({ jsonrpc: "2.0", id, result: result ?? {} });
+  }
+
   /** Write a request and await its response. Rejects on error response / timeout / dead pipe. */
   request(method: string, params: unknown, timeoutMs = 150_000): Promise<unknown> {
     if (this.dead) return Promise.reject(new Error("[acp] transport closed"));
@@ -157,11 +168,15 @@ export class AcpRpc {
 
   private writeRaw(payload: Record<string, unknown>): boolean {
     const stdin = this.child.stdin;
-    if (!stdin?.writable || this.dead) return false;
+    if (!stdin?.writable || this.dead) {
+      this.log(`writeRaw dropped (${this.dead ? "dead" : "stdin unwritable"}): ${JSON.stringify(payload).slice(0, 200)}`);
+      return false;
+    }
     try {
       stdin.write(JSON.stringify(payload) + "\n");
       return true;
-    } catch {
+    } catch (e) {
+      this.log(`writeRaw threw: ${e instanceof Error ? e.message : String(e)}`);
       return false;
     }
   }

@@ -938,7 +938,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
    */
   const [interactionRequest, setInteractionRequest] = useState<{
     requestId: string;
-    kind: "plan_approval" | "ask_user" | "permission" | "open_url" | "generic";
+    kind: "plan_approval" | "ask_user" | "tool_auth" | "permission" | "open_url" | "generic";
     toolName?: string;
     prompt?: string;
     plan?: string;
@@ -3619,9 +3619,13 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         // Interaction primitives (zcode plan approval / question asking; one at a time, later arrivals overwrite the older pending one)
         setInteractionRequest({
           requestId: String(event.requestId ?? ""),
-          kind: event.kind === "plan_approval" || event.kind === "ask_user" || event.kind === "permission" || event.kind === "open_url" || event.kind === "generic"
+          // tool_auth (CC-family tool authorization, e.g. qoder/EnterPlanMode) is a first-class kind —
+          // it keeps its name so the cards render the tool-auth title; "permission" is the
+          // legacy alias for the same thing and maps onto it instead of degrading to generic.
+          kind: event.kind === "plan_approval" || event.kind === "ask_user" || event.kind === "tool_auth"
+            || event.kind === "open_url" || event.kind === "generic"
             ? event.kind
-            : "generic",
+            : event.kind === "permission" ? "tool_auth" : "generic",
           toolName: typeof event.toolName === "string" ? event.toolName : undefined,
           prompt: typeof event.prompt === "string" ? event.prompt : undefined,
           plan: typeof event.plan === "string" ? event.plan : undefined,

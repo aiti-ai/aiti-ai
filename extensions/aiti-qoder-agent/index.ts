@@ -24,11 +24,11 @@
 
 import { spawn, type ChildProcess } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { agentSpawnEnv, spawnEnvFeature, spawnDisplayEnvFeature, spawnCommandFeature, spawnArgsPrefixFeature, spawnEnvList, spawnCommand, spawnArgsPrefix, parseArgsLines, resolveCliLaunch, captureSpawnEnvFeatures, spawnFeatureI18nEn } from "@aiti-ai/ext-shared/agent-spawn-env";
 import type { LaunchOverride } from "@aiti-ai/ext-shared/agent-spawn-env";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { createClient, type QoderClient } from "./qoder-core.mjs";
 import { qoderIdeSourceApi } from "./qoder-ide-source.ts";
 import { createSessionRecycleApi } from "@aiti-ai/ext-shared/session-recycle";
@@ -997,14 +997,65 @@ export class QoderHandle {
    */
   private interactions = createInteractionLedger({
     emit: (e) => this.emit(e as unknown as Record<string, unknown>),
-    sidecarFile: () => (interactionDir && realSidOf(this.id) ? join(interactionDir, sidecarBase(this.id)) : undefined),
+    // QODER_EXT_STATE_DIR pins the interactions root directly (tests/seeds: registration never ran).
+    sidecarFile: () => {
+      const root = process.env.QODER_EXT_STATE_DIR || interactionDir;
+      return root && realSidOf(this.id) ? join(root, sidecarBase(this.id)) : undefined;
+    },
     record: (n) => this.recordInteractionCustom(n),
   });
-  /** 未决权限请求（interaction requestId → JSON-RPC id + 选项 + response resolver）。 */
+  /** Pending permission asks (interaction requestId → JSON-RPC id + options + response resolver).
+   *  restored=true = waiter rebuilt from the wire sidecar after a handle rebuild: the original
+   *  promise chain is dead, so the answer must go through the current transport (acp.respond). */
   private permissionWaiters = new Map<string, {
     rawId: number; allowOpt?: string; denyOpt?: string;
     resolve: (result: unknown) => void;
+    restored?: boolean;
   }>();
+  /** Wire map of pending permission asks (requestId → rawId + allow/deny optionId), persisted
+   *  next to the interaction sidecar. After a handle rebuild (extension reload / idle-GC rebuild /
+   *  backend-restart adopt) the new instance never saw the original request_permission frame (the
+   *  old transport consumed it) — without this map the replayed card is unanswerable: observed
+   *  2026-12-01, markDead answered the CLI "cancelled", the replayed card silently swallowed
+   *  clicks and the turn stayed pinned until the user interrupted. */
+  private permissionWire = new Map<string, { rawId: number; allowOpt?: string; denyOpt?: string }>();
+
+  private wireFile(): string | undefined {
+    // Same root as the ledger sidecarFile: QODER_EXT_STATE_DIR (tests/seeds) wins, prod uses interactionDir.
+    const root = process.env.QODER_EXT_STATE_DIR || interactionDir;
+    if (!root || !realSidOf(this.id)) return undefined;
+    return join(root, sidecarBase(this.id).replace(/\.json$/, ".wire.json"));
+  }
+
+  private flushWire(): void {
+    const file = this.wireFile();
+    if (!file) return;
+    try {
+      if (this.permissionWire.size === 0) {
+        try { rmSync(file, { force: true }); } catch { /* absent is fine */ }
+        return;
+      }
+      mkdirSync(dirname(file), { recursive: true });
+      writeFileSync(file, JSON.stringify(Object.fromEntries(this.permissionWire)), "utf8");
+    } catch (e) {
+      console.warn(`[aiti-qoder-agent] wire sidecar write failed: ${e instanceof Error ? e.message : String(e)}`);
+    }
+  }
+
+  /** Restore pending permission waiters after a rebuild: only for asks the shared ledger still
+   *  tracks (sidecar not invalidated). */
+  private restoreWireWaiters(): void {
+    const file = this.wireFile();
+    if (!file) return;
+    let wire: Record<string, { rawId: number; allowOpt?: string; denyOpt?: string }>;
+    try { wire = JSON.parse(readFileSync(file, "utf8")) as typeof wire; } catch { return; }
+    const pending = new Set(this.interactions.pending().map((a) => a.requestId));
+    for (const [requestId, entry] of Object.entries(wire)) {
+      if (!pending.has(requestId) || !Number.isFinite(entry?.rawId)) continue;
+      this.permissionWire.set(requestId, entry);
+      this.permissionWaiters.set(requestId, { ...entry, resolve: () => {}, restored: true });
+    }
+  }
   /** 流式气泡双线（agent_thought_chunk / agent_message_chunk 各一条），收口时落 message_end。 */
   private thinkingAcc: { contentIndex: number; text: string } | null = null;
   private textAcc: { contentIndex: number; text: string } | null = null;
@@ -1168,9 +1219,12 @@ export class QoderHandle {
     // 未决应答随会话恢复（上次进程被硬杀、没走到 markDead 收口的残留）：
     // 只读盘不发卡，卡片由 subscribe 时定向 replay 投递
     this.interactions.load();
+    // Wire-map restore: a rebuilt instance knows nothing of the original request_permission frame;
+    // without it the replayed card cannot be answered.
+    this.restoreWireWaiters();
   }
 
-  private markDead(reason: string): void {
+  private markDead(reason: string, opts?: { preservePending?: boolean }): void {
     if (!this.aliveFlag) return;
     this.aliveFlag = false;
     this.detachPeerReader?.();
@@ -1181,11 +1235,21 @@ export class QoderHandle {
     this.pendingSteers.clear(); // injections die with the transport (reconnect resumes via the CLI's own queue)
     for (const w of this.readyWaiters.splice(0)) w(); // 挂起的 prompt 放行 → 后半段 aliveFlag 检查抛错
     
+    if (opts?.preservePending) {
+      // Instance replacement (detach: the child survives, a new instance adopts it) is NOT process
+      // death: keep the pending asks in the sidecar + wire map so the adopting instance can still
+      // answer them after restoreWireWaiters. Never write "cancelled" to the CLI here — that would
+      // turn an authorization the user never gave into a denial.
+      this.emit({ type: "session_backend_dead", reason });
+      return;
+    }
     // 未决权限请求随进程一起作废（resolve cancelled，避免 CLI 侧悬挂等响应）
     for (const [, w] of [...this.permissionWaiters.entries()]) {
       try { w.resolve({ outcome: { outcome: "cancelled" } }); } catch { /* 桩响应失败无害 */ }
     }
     this.permissionWaiters.clear();
+    this.permissionWire.clear();
+    this.flushWire();
     // 未决应答随进程一起作废：必须通知前端解锁（否则批准对话框挂在死会话上）
     this.interactions.failPending("dead");
     // 流式/工具账本清零：进程已死，未闭合的块与未配对的 tool_use 不再有未来（Map 留着是泄漏）
@@ -1612,9 +1676,16 @@ export class QoderHandle {
     const plan = typeof (input as Record<string, unknown> | undefined)?.plan === "string"
       ? ((input as Record<string, unknown>).plan as string)
       : undefined;
+    // One line per ask: the options table drives allow/deny mapping — when the CLI sends
+    // non-standard kinds (neither allow* nor deny*/reject*), both stay undefined and every
+    // answer degrades to "cancelled" (CLI auto-denies). This log makes that instantly visible.
+    console.log(`[aiti-qoder-agent] request_permission id=${rawId} tool=${toolName ?? "?"} kind=${kind} options=${JSON.stringify(options)}`);
     this.interactions.open({ requestId, kind, toolName, input, ...(questions ? { questions } : {}), ...(plan ? { plan } : {}) });
+    const waiterEntry = { rawId, allowOpt, denyOpt };
+    this.permissionWire.set(requestId, waiterEntry);
+    this.flushWire();
     return new Promise<unknown>((resolve) => {
-      this.permissionWaiters.set(requestId, { rawId, allowOpt, denyOpt, resolve });
+      this.permissionWaiters.set(requestId, { ...waiterEntry, resolve });
     });
   }
 
@@ -2217,6 +2288,8 @@ export class QoderHandle {
       try { w.resolve({ outcome: { outcome: "cancelled" } }); } catch { /* 无害 */ }
     }
     this.permissionWaiters.clear();
+    this.permissionWire.clear();
+    this.flushWire();
     this.interactions.failPending("turn_end");
     const aborted = stopReason === "cancelled";
     const errorText = aborted ? undefined
@@ -2467,19 +2540,29 @@ export class QoderHandle {
     const waiter = this.permissionWaiters.get(requestId);
     if (!waiter) return false;
     this.permissionWaiters.delete(requestId);
-    // ACP outcome mapping: accept → allow option (deny 档无 allow 项时 cancelled fail-safe)；
-    // decline → deny option（无则 cancelled）。optionId 显式指定优先。
-    let outcome: Record<string, unknown>;
-    const optionId = answer.optionId ?? (answer.action === "accept" ? waiter.allowOpt : waiter.denyOpt);
-    if (answer.action === "accept" && waiter.allowOpt && !answer.optionId) {
-      outcome = { outcome: "allow_selected", optionId: waiter.allowOpt };
-    } else if (optionId) {
-      outcome = { outcome: "allow_selected", optionId };
-    } else {
-      outcome = { outcome: "cancelled" };
-    }
+    this.permissionWire.delete(requestId);
+    this.flushWire();
+    // qoderclicn dialect (1.1.102 zod schema, verified in the binary — standard ACP
+    // "allow_selected" appears NOWHERE in any shipped build): an answered option is
+    // {outcome:"selected", optionId}; no matching option = {outcome:"cancelled"} (fail-closed).
+    // Sending "allow_selected" parsed as invalid → the CLI auto-denied every ask (~60-70s
+    // keep_ask timeout), which is exactly the "interaction requests cannot be confirmed" incident.
+    const optionId = answer.optionId
+      ?? (answer.action === "accept" ? waiter.allowOpt : waiter.denyOpt);
+    const outcome: Record<string, unknown> = optionId
+      ? { outcome: "selected", optionId }
+      : { outcome: "cancelled" };
     try {
-      waiter.resolve({ outcome });
+      // restored waiter = the original promise chain died with the old instance: answer through the
+      // current transport; live waiters go through resolve (AcpRpc writes the frame).
+      const frame = { jsonrpc: "2.0" as const, id: waiter.rawId, result: { outcome } };
+      console.log(`[aiti-qoder-agent] perm answer ${requestId} restored=${Boolean(waiter.restored)} action=${answer.action} frame=${JSON.stringify(frame.result)}`);
+      if (waiter.restored) {
+        const wrote = this.acp?.respond(waiter.rawId, { outcome });
+        if (!wrote) console.log(`[aiti-qoder-agent] perm answer NOT delivered (transport closed)`);
+      } else {
+        waiter.resolve({ outcome });
+      }
       return true;
     } catch {
       return false;
@@ -2510,7 +2593,7 @@ export class QoderHandle {
     if (facade.detachable === true && typeof facade.release === "function") {
       this.acp?.close();
       facade.release();
-      this.markDead("detached");
+      this.markDead("detached", { preservePending: true });
       return;
     }
     this.acp?.close();
@@ -3049,8 +3132,10 @@ export default {
       hostSvc = (ctx as any)?.services ?? null; // DI 方案 P1
       captureSpawnEnvFeatures((ctx as any)?.features ?? null); // D1：spawn.env feature 捕获（否则 spawnEnvList 恒空）
       // 队列崩溃恢复 sidecar 根（<stateDir>/queues/<sessionId>.json，与 claude-code 后端同配方）
-      queueStateDir = (ctx as { stateDir?: string }).stateDir
-        ?? join((ctx as { configDir?: string }).configDir ?? extDataDir(), "state");
+      // QODER_EXT_STATE_DIR pins the sidecar root for tests/seeds (see wireFile/sidecarFile).
+      queueStateDir = process.env.QODER_EXT_STATE_DIR
+        || ((ctx as { stateDir?: string }).stateDir
+          ?? join((ctx as { configDir?: string }).configDir ?? extDataDir(), "state"));
       try { mkdirSync(join(queueStateDir, "queues"), { recursive: true }); } catch { /* exists */ }
       // 任务快照根（<stateDir>/task-lists/<sid>.json）：handle 被空闲 GC/进程重启后，
       // 打开历史会话时 core state 路由经下面的休眠兜底服务读最近一次 task_update。
