@@ -17,7 +17,7 @@ import type {
 } from "@/lib/types";
 import { isBlockingExtensionUiRequest } from "@/lib/browser-notifications";
 import { normalizeToolCalls } from "@/lib/normalize";
-import { AgentCommandError, agentStatusUrl, EXTENSION_REPORTED_CODE, describeAgentCommandError, isPromptRejectedError, sendAgentCommand } from "@/lib/agent-client";
+import { AgentCommandError, agentStatusUrl, EXTENSION_REPORTED_CODE, describeAgentCommandError, isPromptRejectedError, isTransportLoadError, sendAgentCommand } from "@/lib/agent-client";
 import type { ChatDraftImage } from "@/lib/composer/draft-api";
 import { applyDraftIntent } from "@/lib/composer/draft-api";
 import type { PendingRecoveryItem, QueueEntry, QueueEntryInput, QueueTrashItem } from "@/lib/queue-store";
@@ -1008,6 +1008,15 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
   const [recoveryIsImport, setRecoveryIsImport] = useState(false);
 
   const eventConnectionRef = useRef<AgentEventConnection | null>(null);
+  /** Latest load error (mirror of the `error` state), read from callbacks that must not
+   *  depend on render scope: the SSE onActivity hook and the recovery event listeners. */
+  const sessionLoadErrorRef = useRef<string | null>(null);
+  /** Guards concurrent auto/manual retries of a failed session read (visibility + online
+   *  + SSE activity can all fire within the same restart-recovery moment). */
+  const loadRetryInFlightRef = useRef(false);
+  /** Render-scope bridge to autoRetrySessionLoad for the AgentEventConnection callbacks
+   *  (built before the callback exists; same pattern as handleAgentEventRef). */
+  const sessionLoadAutoRetryRef = useRef<(() => void) | null>(null);
   /** Mirror of the connection-pool starvation state (anti-deadlock): the yield gate inside shouldMaintain; see the piwe-conn-starve listener */
   const connStarvedRef = useRef(false);
   const eventStreamGraceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -1214,8 +1223,14 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       reconnectDelayMs: EVENT_STREAM_RECONNECT_DELAY_MS,
       // Callbacks below fire on SSE events only (never during render) — Date.now() is safe;
       // the compiler's purity pass flags closures built inside useMemo conservatively.
-      // eslint-disable-next-line react-hooks/purity
-      onActivity: () => { lastSseActivityRef.current = Date.now(); },
+      onActivity: () => {
+        // eslint-disable-next-line react-hooks/purity -- SSE event callback, never render
+        lastSseActivityRef.current = Date.now();
+        // Backend-alive signal (any event, heartbeats included): when a session read is
+        // stuck on a transport failure, the SSE stream delivering data again IS the
+        // recovery signal — retry the read now (event-driven, zero polling).
+        sessionLoadAutoRetryRef.current?.();
+      },
       onTrouble: () => {
         // Connection error: the dropped-events window is open and reconciliation should happen ASAP, but the
         // disconnect retry loop fires this callback repeatedly — throttle immediate reconciliation to at least one
@@ -1734,6 +1749,9 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         return null;
       }
     } catch (e) {
+      // Keep the raw message: ChatWindow maps transport failures (backend restarting /
+      // network down) to a friendly localized line plus a retry button, and the recovery
+      // watcher below recognizes the same class via isTransportLoadError.
       setError(String(e));
       return "error";
     } finally {
@@ -1768,6 +1786,49 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       eventConnectionRef.current?.maintain(sid);
     }
   }, [loadSession]);
+
+  // ── Session-load recovery ────────────────────────────────────────────────
+  // A session read that dies on a transport failure (backend restarting, network down)
+  // used to leave the chat frozen on the raw "TypeError: Failed to fetch" forever: no
+  // manual retry and no automatic recovery. Recovery now rides signals that already
+  // exist (event-driven, zero polling): the SSE reconnect loop delivering data again,
+  // the page becoming visible, and the browser's online event.
+  /** Re-run the failed read for the current session. Shared by the manual retry button
+   *  and the auto-recovery signals; showLoading so the retry visibly replaces the error page. */
+  const retrySessionLoad = useCallback(async () => {
+    const sid = sessionIdRef.current;
+    if (!sid || loadRetryInFlightRef.current) return;
+    loadRetryInFlightRef.current = true;
+    try {
+      await loadSession(sid, true, true, { force: true });
+    } finally {
+      loadRetryInFlightRef.current = false;
+    }
+  }, [loadSession]);
+
+  /** Automatic recovery: only transport-level failures self-heal (the backend was down
+   *  and something just said it is back); other errors keep their own remedies. */
+  const autoRetrySessionLoad = useCallback(() => {
+    if (!isTransportLoadError(sessionLoadErrorRef.current)) return;
+    void retrySessionLoad();
+  }, [retrySessionLoad]);
+  sessionLoadAutoRetryRef.current = autoRetrySessionLoad;
+
+  useEffect(() => {
+    sessionLoadErrorRef.current = error;
+  }, [error]);
+
+  useEffect(() => {
+    const onVisibilityChange = () => {
+      if (document.visibilityState === "visible") autoRetrySessionLoad();
+    };
+    document.addEventListener("visibilitychange", onVisibilityChange);
+    window.addEventListener("online", autoRetrySessionLoad);
+    return () => {
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+      window.removeEventListener("online", autoRetrySessionLoad);
+    };
+  }, [autoRetrySessionLoad]);
 
   const loadContext = useCallback(async (sid: string, leafId: string | null, before?: string | null, options?: { tail?: number; signal?: AbortSignal }) => {
     try {
@@ -6299,6 +6360,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     refreshSessionStats,
     handleToolPresetChange, handleThinkingLevelChange, handleSetDefaultModel, handleSetDefaultThinkingLevel, loadTools, loadSlashCommands, requestArgumentCompletions, loadAllModels, setActiveLeafId, setData, setMessages, loadContext,
     reloadCurrentSession,
+    retrySessionLoad,
     scrollToBottom, scrollUserMsgToTop, scrollToMessage,
     dispatch, setAgentRunning, setForkingEntryId,
     aborting,

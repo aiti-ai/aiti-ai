@@ -53,6 +53,17 @@ export function describeAgentCommandError(error: unknown): string {
   return "Network request failed — the backend may be restarting; refresh the page and retry shortly";
 }
 
+/** Transport-level failure: fetch threw before any HTTP status ("TypeError: Failed to
+ *  fetch" when the backend is restarting and refusing connections, Safari's "Load failed",
+ *  Firefox's "NetworkError"), or one of the bare gateway statuses nginx serves during the
+ *  same restart window. These are the errors a retry can fix once the backend is back;
+ *  the chat's load recovery (manual retry button + event-driven auto-retry) keys off this. */
+const TRANSPORT_LOAD_ERROR_RE = /failed to fetch|fetch failed|load failed|network ?error|networkerror|err_(connection|network|internet)|connection (refused|reset|closed)|\bhttp 5(02|03|04)\b/i;
+
+export function isTransportLoadError(message: string | null | undefined): boolean {
+  return Boolean(message && TRANSPORT_LOAD_ERROR_RE.test(message));
+}
+
 /**
  * GET /api/agent/[id] without the system prompt, for status reads: the usage read after each
  * reply and on every stream connect, the settle and reconcile polls. None of them shows the
