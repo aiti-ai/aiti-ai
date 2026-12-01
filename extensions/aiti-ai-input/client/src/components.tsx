@@ -375,8 +375,12 @@ export function VoiceAffixButton() {
       notify();
       void ensureVoiceL2().then(() => {
         const l2 = (window as any).__aitiVoiceInputL2 as
-          { start: () => void; stop: () => void; cleanup?: () => void } | undefined;
-        if (!l2) return;
+          { start: (opts?: { mode?: "hold" | "toggle" }) => void; stop: () => void; cleanup?: () => void } | undefined;
+        if (!l2) {
+          // 引擎 chunk 加载失败（罕见）→ 打开 ASR 配置面板引导
+          try { (window as any).__aitiVoiceInputOpenPanel?.(); } catch {}
+          return;
+        }
         if (st.active && !st.done) { l2.start({ mode: st.mode }); return; }
         if (st.done && !st.cancel) { try { l2.start({ mode: st.mode }); l2.stop(); } catch { /* 引擎收尾自洽 */ } }
         // done && cancel：取消手势，引擎无需启动
