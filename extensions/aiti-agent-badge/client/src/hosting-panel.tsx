@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { ensureReadability, agentMeta, agentShort } from "./agent-meta";
 import { fetchBackendUsage, localizeText, type BackendUsage, type HostingController, type HostingInfo, type HostingMode, type HostingModeOption } from "./hosting-client";
 import { getLocale, showToast, t } from "./host-shim";
@@ -69,7 +69,7 @@ const rowValueStyle = {
 };
 
 /** Renders as two grid items of the surrounding `rowsGridStyle` container. */
-function Row(props: { label: string; value: string; title?: string; mono?: boolean }) {
+function Row(props: { label: string; value: string; title?: string; mono?: boolean; action?: ReactNode }) {
   return (
     <>
       <span style={rowLabelStyle}>{props.label}</span>
@@ -78,6 +78,7 @@ function Row(props: { label: string; value: string; title?: string; mono?: boole
         title={props.title ?? props.value}
       >
         {props.value}
+        {props.action}
       </span>
     </>
   );
@@ -146,6 +147,62 @@ function QuotaRow(props: { sessionId: string }) {
         {parts.join(" · ")}{exceeded ? ` · ${tOr("badge.quota.exceeded", "quota exhausted")}` : ""}
       </span>
     </>
+  );
+}
+
+/** Stop button rendered right after the PID value: an idle process can be stopped
+ * here — the exact state where no other stop entry exists on the web side.
+ * Running turns disable it (the composer's stop owns the turn); TUI-owned
+ * sessions are stopped in the terminal. Goes through the hosting layer
+ * (wrapper.kill / handle.dispose / rpc shutdown), not a raw pid signal. */
+function StopProcessButton(props: {
+  info: HostingInfo;
+  controller: HostingController;
+  onResult: (ok: boolean, message: string) => void;
+}) {
+  const { info, controller } = props;
+  const busy = controller.stopping;
+  const disabled = busy || info.running || info.mode === "tui-bridge";
+  const title = busy
+    ? tOr("badge.stopping", "Stopping…")
+    : info.running
+      ? tOr("badge.stop.runningHint", "Running — stop the turn first")
+      : info.mode === "tui-bridge"
+        ? t("badge.bridgeNotice")
+        : info.mode === "in-process"
+          ? tOr("badge.stop.inProcess", "Stop the in-process runtime (pi-web itself is not affected)")
+          : tOr("badge.stop.title", "Stop process");
+  return (
+    <button
+      type="button"
+      data-agent-badge-stop="1"
+      aria-label={title}
+      title={title}
+      disabled={disabled}
+      onClick={() => {
+        void controller.stopProcess().then((result) => {
+          if (result.ok) props.onResult(true, tOr("badge.stop.done", "Process stopped"));
+          else props.onResult(false, tOr("badge.stop.failed", "Stop failed: {error}").replace("{error}", result.error || "unknown"));
+        });
+      }}
+      style={{
+        display: "inline-block",
+        marginLeft: 8,
+        padding: "1px 7px",
+        borderRadius: 5,
+        border: `1px solid ${disabled ? "var(--border, #444)" : "var(--danger, #ef4444)66"}`,
+        background: "none",
+        color: disabled ? "var(--text-dim, #777)" : "var(--danger, #ef4444)",
+        cursor: disabled ? "default" : "pointer",
+        fontSize: 9.5,
+        lineHeight: 1.7,
+        fontFamily: "inherit",
+        opacity: disabled ? 0.55 : 1,
+        verticalAlign: "middle",
+      }}
+    >
+      {busy ? tOr("badge.stopping", "Stopping…") : tOr("badge.stop.short", "Stop")}
+    </button>
   );
 }
 
@@ -481,7 +538,21 @@ export function HostingPanel(props: {
               <Row label={t("badge.field.agent")} value={agent} mono />
               <Row label={t("badge.field.backend")} value={backend} />
               <Row label={t("badge.mode.title")} value={modeText} />
-              {info.pid ? <Row label={t("badge.field.pid")} value={String(info.pid)} mono title={pidHint(info)} /> : null}
+              {info.pid ? (
+                <Row
+                  label={t("badge.field.pid")}
+                  value={String(info.pid)}
+                  mono
+                  title={pidHint(info)}
+                  action={info.alive ? (
+                    <StopProcessButton
+                      info={info}
+                      controller={controller}
+                      onResult={(ok, message) => { setNotice(ok ? null : message); showToast(message); }}
+                    />
+                  ) : undefined}
+                />
+              ) : null}
               {info.runner ? <Row label={t("badge.field.detachRunner")} value={info.runner} /> : null}
               {info.alive ? <Row label={t("badge.field.detached")} value={detached ? t("badge.yes") : t("badge.no")} /> : null}
               {info.writers !== undefined ? <Row label={t("badge.field.writers")} value={tOr("badge.writers.count", "{count} connections").replace("{count}", String(info.writers))} /> : null}

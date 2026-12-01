@@ -38,6 +38,12 @@ export async function switchSessionHosting(id, mode) {
   if (s.postError) throw new HostingError(s.postError.status, s.postError.code, s.postError.message);
   return s.switchResult ?? { ok: true, mode, info: { ok: true, sessionId: id } };
 }
+export async function stopSessionHosting(id) {
+  const s = globalThis.__hostingRouteStub ?? {};
+  s.lastStop = { id };
+  if (s.stopError) throw new HostingError(s.stopError.status, s.stopError.code, s.stopError.message);
+  return s.stopResult ?? { ok: true, info: { ok: true, sessionId: id } };
+}
 `);
 
 const jiti = createJiti(import.meta.url, {
@@ -48,7 +54,7 @@ const jiti = createJiti(import.meta.url, {
   interopDefault: true,
   moduleCache: false,
 });
-const { GET, POST } = await jiti.import("./route.ts");
+const { GET, POST, DELETE } = await jiti.import("./route.ts");
 
 function reset(patch = {}) {
   globalThis.__hostingRouteStub = { ...patch };
@@ -122,4 +128,27 @@ test("POST with an unreadable body is reported as invalid_mode", async () => {
   );
   assert.equal(response.status, 400);
   assert.equal((await response.json()).code, "invalid_mode");
+});
+
+test("DELETE stops the process and returns the refreshed snapshot", async () => {
+  reset({ stopResult: { ok: true, info: { ok: true, sessionId: "session-1", mode: null } } });
+  const response = await DELETE(
+    new Request("http://localhost/api/sessions/session-1/hosting", { method: "DELETE" }),
+    { params: Promise.resolve({ id: "session-1" }) },
+  );
+  assert.equal(response.status, 200);
+  const body = await response.json();
+  assert.equal(body.ok, true);
+  assert.equal(body.info.mode, null);
+  assert.deepEqual(globalThis.__hostingRouteStub.lastStop, { id: "session-1" });
+});
+
+test("DELETE maps a running-session rejection to HTTP 409", async () => {
+  reset({ stopError: { status: 409, code: "session_running", message: "the session is running" } });
+  const response = await DELETE(
+    new Request("http://localhost/api/sessions/session-1/hosting", { method: "DELETE" }),
+    { params: Promise.resolve({ id: "session-1" }) },
+  );
+  assert.equal(response.status, 409);
+  assert.equal((await response.json()).code, "session_running");
 });
