@@ -769,9 +769,13 @@ try {
   // webapi 通道：浏览器 SpeechRecognition（Chrome/Edge/Safari 内建；Chrome 走厂商云，需可访问）。
   // 复用合并面板与 l2Commit 上屏；无波形（无音频流）、无 2-pass。
   let l2WebRec: any = null;
+  let l2WebInterim = "";      // webapi 尚未提交的 interim 文本（松手兜底上屏用）
+  let l2WebClosed = false;     // webapi 收尾守卫：abort 后迟到的 result 事件不再上屏
   let l2VisStream: MediaStream | null = null;   // webapi 通道的并行取流：只喂波形，不参与识别
   const l2StartWebApi = async (gen: number, fallback?: () => void) => {
     l2PanelKind = "webapi"; // 引擎 chip 显示「浏览器引擎」
+    l2WebClosed = false;    // 新轮复位：上一轮收尾守卫不得拦截本轮识别事件
+    l2WebInterim = "";
     const SR = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
     if (!SR) {
       // 浏览器不支持 → 直接回退配置引擎（不弹面板打扰）
@@ -790,7 +794,7 @@ try {
     l2Recording = true;
     l2EmitState();
     rec.onresult = (ev: any) => {
-      if (gen !== l2Gen || l2Canceled) return;
+      if (l2WebClosed || gen !== l2Gen || l2Canceled) return;
       let interim = "";
       for (let i = ev.resultIndex; i < ev.results.length; i++) {
         const res = ev.results[i];
@@ -798,10 +802,12 @@ try {
         if (!text) continue;
         if (res.isFinal) {
           l2Commit(text, true);
+          l2WebInterim = "";
           l2Cand('<span style="color:var(--text-dim, #9ca3af)">已上屏（继续说可接续）…</span>');
         } else interim += text;
       }
-      if (interim) l2Cand(interim.replace(/&/g, "&amp;").replace(/</g, "&lt;"));
+      if (interim) { l2WebInterim = interim; l2Cand(interim.replace(/&/g, "&amp;").replace(/</g, "&lt;")); }
+      else l2WebInterim = "";
     };
     rec.onerror = (ev: any) => {
       const err = String(ev?.error || "");
@@ -1081,7 +1087,22 @@ try {
 
   const l2StopRecord = (cancel = false) => {
     if (l2WebRec) {
-      try { (cancel ? l2WebRec.abort() : l2WebRec.stop()); } catch {}
+      if (cancel) {
+        // 取消：丢弃未提交文本，直接终止
+        l2WebClosed = true;
+        l2WebInterim = "";
+        try { l2WebRec.abort(); } catch {}
+        l2WebRec = null;
+      } else {
+        // 松手/结束：Chrome 的 stop() 不保证再发最后一轮 final（interim 已发时常见直接 end）
+        // → 先把面板里的未提交 interim 上屏，再 abort 终止（迟到事件由 l2WebClosed 守卫拦截）
+        const pending = l2WebInterim;
+        l2WebClosed = true;
+        l2WebInterim = "";
+        if (pending) l2Commit(pending, true);
+        try { l2WebRec.abort(); } catch {}
+        l2WebRec = null;
+      }
       l2WebRec = null;
       // Chrome continuous 模式 stop()/abort() 不保证 onend —— 同步收尾（面板/波形/流），
       // 且 l2StopVisualizer 内部广播 recording=false（必须在提前复位前调用，否则触发组件视觉卡死）
