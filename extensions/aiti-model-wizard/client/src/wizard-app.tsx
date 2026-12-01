@@ -1804,6 +1804,7 @@ export function App({ open, onClose, initialTab, initialProvider, embedded, vari
     const draft = editModels[provider];
     let models: any[], replaced = false;
     let listExtras: any[] = [];
+    let droppedStale = 0;
     if (avail) {
       // 厂商 /models 富字段（discoverStored 返回的 contextWindow/maxTokens）作为独立反填源透传，
       // 不塞进 models（保持 incoming 干净，服务端优先级：existing > store > listExtras > md > 兜底）
@@ -1813,6 +1814,14 @@ export function App({ open, onClose, initialTab, initialProvider, embedded, vari
         if (o && (o.contextWindow || o.maxTokens)) listExtras.push({ id, contextWindow: o.contextWindow, maxTokens: o.maxTokens });
         return { id };
       });
+      // Catalog-cleaned count: configured ids the provider no longer lists are dropped
+      // by this save silently (they are not in the checkbox list at all) — surface them
+      // in the save toast for visibility; the behavior itself stays.
+      const availableIds = new Set<string>(avail.models || []);
+      droppedStale = (p.models || []).filter((m: any) => {
+        const id = typeof m === "string" ? m : m && m.id;
+        return id && !availableIds.has(String(id));
+      }).length;
       replaced = true;
     }
     else if (Array.isArray(draft)) { models = draft.map((m: any) => ({ id: typeof m === "string" ? m : m.id })); replaced = true; }
@@ -1829,7 +1838,7 @@ export function App({ open, onClose, initialTab, initialProvider, embedded, vari
     const apiType = f.api !== undefined ? f.api : (p.api || "openai-completions");
     try {
       const d = srvFix(await (await api("/save", { method: "POST", ...jsonBody({ provider: newName, renameFrom: provider, baseUrl, api: apiType, keepKey: !newTok, models, replaceModels: replaced, ...(hdrDraft ? { headers: hdrDraft, ...(Array.isArray(hdrMasked) ? { maskedHeaders: hdrMasked } : {}) } : {}), ...(listExtras.length ? { listExtras } : {}), ...(newTok ? { apiKey: newTok } : {}) }) })).json());
-      setMsg(d.ok ? ti("mw.a.197") + newName + "（" + models.length + ti("mw.a.207") + (newTok ? ti("mw.a.208") : "") + (newName !== provider ? ti("mw.a.209") + provider + ti("mw.a.210") : "") + (summarizeFills(d.fills) ? " · " + summarizeFills(d.fills) : "") + "）" : ti("mw.a.205") + (d.error || ""));
+      setMsg(d.ok ? ti("mw.a.197") + newName + "（" + models.length + ti("mw.a.207") + (newTok ? ti("mw.a.208") : "") + (newName !== provider ? ti("mw.a.209") + provider + ti("mw.a.210") : "") + (summarizeFills(d.fills) ? " · " + summarizeFills(d.fills) : "") + (droppedStale ? " · " + ti("mw.a.640") + droppedStale + ti("mw.a.641") : "") + "）" : ti("mw.a.205") + (d.error || ""));
       if (d.ok) {
         setUndoInfo(ti("mw.a.211") + newName + "」");
         const ids = models.map((m: any) => m.id);
