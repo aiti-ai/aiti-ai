@@ -2546,7 +2546,7 @@ ${String(pl.stack).slice(0, 400)}` : "");
       const { exe, args: cmdArgs } = cmdRaw ? parseCmdStr(cmdRaw) : { exe: "", args: [] };
       const defaultOpen = (f) => {
         if (isWin) return spawn("cmd", ["/c", "start", "", f], { detached: true, stdio: "ignore", windowsHide: true, env: { ...process.env, ...desktopEnv() } });
-        return spawn(platform === "darwin" ? "open" : "xdg-open", [f], { detached: true, stdio: "ignore", env: { ...process.env, ...desktopEnv() } });
+        return spawn(platform === "darwin" ? "open" : "xdg-open", [f], { windowsHide: true, detached: true, stdio: "ignore", env: { ...process.env, ...desktopEnv() } });
       };
       let child;
       if (exe) {
@@ -4321,6 +4321,7 @@ function spawnBridge(script, host, port) {
   try {
     const log = openSync2(join5(getAgentDir(), "aiti-bridge.log"), "a");
     const child = spawn2(process.execPath, [script, "--host", host, "--port", String(port)], {
+      windowsHide: true,
       detached: true,
       stdio: ["ignore", log, log],
       env: { ...process.env, AITI_BRIDGE_HOST: host, AITI_BRIDGE_PORT: String(port) }

@@ -9,7 +9,7 @@
  *
  * Templates are i18n strings from index.ts, so the wording is data, not logic.
  */
-import { getExtService, tOr } from "./host-shim";
+import { apiUrl, getExtService, tOr } from "./host-shim";
 import type { NodeMeta } from "./data";
 
 export interface ActionResult {
@@ -90,6 +90,52 @@ function copyName(name: string): ActionResult {
   }
 }
 
+/** Adds an MCP registry server to the local config through the host's own
+ *  add pipeline (`POST /api/mcp { action: "add" }`): the URL goes through the
+ *  same importer, validation and name-derivation as a paste in Settings › MCP,
+ *  so nothing is written that the host would refuse there. Servers that need
+ *  auth headers/env fields come back as a refusal — those belong in the
+ *  settings panel, and the message says so. */
+async function addRegistryMcpServer(meta: NodeMeta, opts: BuildOptions): Promise<ActionResult> {
+  const url = meta.remoteUrl ?? "";
+  if (!url) return { ok: false, message: tOr("tb.mcp.noRemote", "该 server 没有远程端点，请用命令行/包方式接入") };
+  const scope = opts.scope === "project" ? "project" : "global";
+  const body: Record<string, unknown> = {
+    action: "add",
+    text: url,
+    scope,
+    values: {},
+    secretReferences: {},
+    confirmHostEnv: [],
+    ...(meta.serverName ? { name: meta.serverName } : {}),
+    ...(scope === "project" && opts.cwd ? { cwd: opts.cwd } : {}),
+  };
+  try {
+    const res = await fetch(apiUrl("/api/mcp"), {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    const payload = await res.json().catch(() => null) as { error?: string; fields?: string[]; added?: { name?: string } } | null;
+    if (!res.ok) {
+      const base = payload?.error ?? `HTTP ${res.status}`;
+      const hint = payload?.fields?.length
+        ? " " + tOr("tb.mcp.add.fieldsHint", "（需要认证字段，请到 设置 › MCP 添加）")
+        : "";
+      return { ok: false, message: `${base}${hint}` };
+    }
+    return {
+      ok: true,
+      message: tOr("tb.mcp.add.ok", "已接入 MCP server「{name}」（{scope}）；MCP 页签刷新可见", {
+        name: payload?.added?.name ?? meta.serverName ?? meta.name ?? "",
+        scope: scope === "project" ? tOr("tb.scope.project", "项目") : tOr("tb.scope.global", "全局"),
+      }),
+    };
+  } catch (error) {
+    return { ok: false, message: String((error as Error)?.message ?? error) };
+  }
+}
+
 /** "Open helper" — the AI-helper extension exposes its dialog as a client service;
  *  the fallback is the global it publishes for the same purpose. */
 function invokeHelper(helperId: string): ActionResult {
@@ -115,6 +161,12 @@ export interface BuildOptions {
   installed?: boolean;
   /** The node's current state (drives the "enable first" / "refer file" wording). */
   status?: "on" | "off" | "hidden" | "warn";
+  /** MCP registry entry already present in the local mcp.json. */
+  connected?: boolean;
+  /** Install/connect scope shared with the panel's scope toggle. */
+  scope?: "global" | "project";
+  /** The panel's working directory (required for a project-scope connect). */
+  cwd?: string | null;
 }
 
 /**
@@ -232,6 +284,55 @@ export function buildActions(meta: NodeMeta, opts: BuildOptions = {}): NodeActio
           run: () => prefillComposer(callTemplate("tb.tpl.repo.installAndUse", "请安装 skills 包 {pkg} 并使用其 skills 完成：", { pkg })),
         },
       ];
+    }
+    case "mcpRegistry": {
+      const fullName = meta.name ?? "";
+      const short = meta.serverName ?? fullName;
+      const url = meta.remoteUrl ?? "";
+      const scope = opts.scope === "project" ? "project" : "global";
+      if (opts.connected) {
+        return [
+          { id: "copy", label: tOr("tb.copy", "复制名称"), run: () => copyName(fullName) },
+          ...(url ? [{ id: "copyUrl", label: tOr("tb.copyUrl", "复制 URL"), run: () => copyName(url) }] : []),
+        ];
+      }
+      // The prompt for the agent covers both shapes: a remote endpoint URL, or
+      // (stdio-only entries) the first npm package as a command line.
+      const packageCommand = meta.packages?.find((p) => p.startsWith("npm:"))?.slice(4) ?? "";
+      const howTo = url
+        ? tOr("tb.tpl.mcp.addRefer", "请把 MCP server {name} 接入 pi 的 mcp.json（{scope}）：远程 URL {url}，传输 {transport}。", {
+            name: fullName,
+            url,
+            transport: meta.transport ?? "streamable-http",
+            scope: scope === "project" ? tOr("tb.scope.project", "项目") : tOr("tb.scope.global", "全局"),
+          })
+        : packageCommand
+          ? tOr("tb.tpl.mcp.addReferPkg", "请把 MCP server {name} 接入 pi 的 mcp.json（{scope}）：命令 `npx -y {command}`。", {
+              name: fullName,
+              command: packageCommand,
+              scope: scope === "project" ? tOr("tb.scope.project", "项目") : tOr("tb.scope.global", "全局"),
+            })
+          : "";
+      const actions: NodeAction[] = [];
+      if (url) {
+        actions.push({
+          id: "add",
+          label: tOr("tb.action.add", "接入"),
+          primary: true,
+          run: () => addRegistryMcpServer(meta, opts),
+        });
+      }
+      if (howTo) {
+        actions.push({
+          id: "addRefer",
+          label: tOr("tb.action.addRefer", "参照接入"),
+          primary: !url,
+          run: () => prefillComposer(howTo),
+        });
+      }
+      actions.push({ id: "copy", label: tOr("tb.copy", "复制名称"), run: () => copyName(fullName) });
+      if (url) actions.push({ id: "copyUrl", label: tOr("tb.copyUrl", "复制 URL"), run: () => copyName(url) });
+      return actions;
     }
     case "app": {
       return [

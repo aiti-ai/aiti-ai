@@ -8,6 +8,7 @@ import { COLD_DIRECT_PREF_EVENT, getColdDirectPref, setColdDirectPref } from "@/
 import { openViewerWindowHost } from "@/lib/open-viewer-window-host";
 import { fmtMoney, fmtMoneySmall, fxNote, useMoneySynced } from "@/lib/money";
 import { homeDirService } from "@/lib/home-dir";
+import { initWidgetTray } from "@/lib/widget-tray";
 
 import { useGlobalKeyboardShortcuts } from "@/hooks/useKeyboardShortcuts";
 import { PiWebTitle } from "./PiWebTitle.tsx";
@@ -440,6 +441,11 @@ export function AppShell({ extSlotDeclarations }: { extSlotDeclarations?: Record
   useEffect(() => {
     (window as unknown as { __piWebHydrated?: boolean }).__piWebHydrated = true;
     window.dispatchEvent(new Event("pi-web:hydrated"));
+  }, []);
+  // Desktop-shell tray (aiti-desktop-widget loopback pages only; strict no-op in
+  // ordinary browsers). Idempotent, never throws into React.
+  useEffect(() => {
+    void initWidgetTray();
   }, []);
   const router = useRouter();
   const searchParams = useSearchParams();

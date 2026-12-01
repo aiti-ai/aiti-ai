@@ -86,10 +86,23 @@ setRpcCaller(async () => null);
 // ============================================================================
 
 test("settings: env 覆盖与探测默认", () => {
-  const s = resolveSettings(fakeCtx);
-  assert.equal(s.stCli, path.join(sandbox, "workspace", "service-tunnels", "dist", "cli.js"));
-  assert.equal(s.exposeMode, "proxy");
-  assert.equal(s.upgradeConfig, "");
+  // Auto-discovery probes the host package root from these env vars; a
+  // session spawned inside a repo checkout carries PI_WEB_PKG_DIR and a
+  // sibling service-tunnels really exists there — scrub both so the
+  // assertion stays on the legacy sandbox fallback candidate.
+  const prevPkgDir = process.env.PI_WEB_PKG_DIR;
+  const prevSelfPkgDir = process.env.__PI_WEB_SELF_PKG_DIR;
+  delete process.env.PI_WEB_PKG_DIR;
+  delete process.env.__PI_WEB_SELF_PKG_DIR;
+  try {
+    const s = resolveSettings(fakeCtx);
+    assert.equal(s.stCli, path.join(sandbox, "workspace", "service-tunnels", "dist", "cli.js"));
+    assert.equal(s.exposeMode, "proxy");
+    assert.equal(s.upgradeConfig, "");
+  } finally {
+    if (prevPkgDir !== undefined) process.env.PI_WEB_PKG_DIR = prevPkgDir;
+    if (prevSelfPkgDir !== undefined) process.env.__PI_WEB_SELF_PKG_DIR = prevSelfPkgDir;
+  }
 });
 
 test("settings: dev flavor 读 updater-settings.dev.json（共享数据根时 dev/prod 各接各的服务）", () => {
