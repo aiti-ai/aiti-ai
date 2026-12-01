@@ -338,7 +338,7 @@ try {
     }, 500);
   };
 
-  const l2StartVisualizer = (stream: MediaStream, streaming: boolean) => {
+  const l2StartVisualizer = (stream: MediaStream, streaming: boolean, visualizeOnly = false) => {
     l2CreatePanel(streaming);
     // 音频图：显式锁 16k context（浏览器内部重采样硬件流）——曾依赖默认采样率 + 线性重采样，
     //   16k 原生麦克风设备下 Chrome 回调内容标称错位 → 时长膨胀 3 倍（慢放人声）→ VAD 切不出句/识别全空；
@@ -349,6 +349,7 @@ try {
       catch { l2AudioContext = new (window.AudioContext || (window as any).webkitAudioContext)(); }
       const srcRate = l2AudioContext.sampleRate || 48000;
       const source = l2AudioContext.createMediaStreamSource(stream);
+      if (!visualizeOnly) {
       // PCM 采集无条件进行（2-pass 精修用 l2PcmChunks 建 wav）；streaming 只控制额外发 WS 实时出字
       l2Processor = l2AudioContext.createScriptProcessor(4096, 1, 1);
       const mute = l2AudioContext.createGain(); mute.gain.value = 0;
@@ -401,6 +402,7 @@ try {
           }
         }
       };
+      } // end !visualizeOnly (PCM pipeline skipped: waveform-only mode has no side effects)
       l2Analyser = l2AudioContext.createAnalyser();
       l2Analyser.fftSize = 2048;
       source.connect(l2Analyser);
@@ -726,19 +728,15 @@ try {
     } catch {
       try { l2VisStream = await navigator.mediaDevices.getUserMedia({ audio: true }); } catch { l2VisStream = null; }
     }
-    l2CreatePanel(false);
-    document.body.appendChild(l2CandPanel!);
     if (l2VisStream) {
-      try {
-        l2AudioContext = new AudioContext({ sampleRate: 16000 });
-        const srcRateV = l2AudioContext.sampleRate || 48000;
-        const sourceV = l2AudioContext.createMediaStreamSource(l2VisStream);
-        l2Analyser = l2AudioContext.createAnalyser();
-        sourceV.connect(l2Analyser);
-        void srcRateV; // 仅可视化：无 onaudioprocess → 无 PCM/WS/VAD 副作用
-      } catch { l2Analyser = null; }
+      // visualize-only：波形 canvas + analyser + 绘制循环全部复用 server 引擎的链路，
+      // 但跳过 onaudioprocess（无 PCM 采集 → 无 WS/2-pass/VAD 副作用）
+      l2StartVisualizer(l2VisStream, false, true);
+    } else {
+      l2CreatePanel(false);
+      document.body.appendChild(l2CandPanel!);
+      l2AnchorVisualizer();
     }
-    l2AnchorVisualizer();
     rec.onresult = (ev: any) => {
       if (gen !== l2Gen || l2Canceled) return;
       let interim = "";
@@ -789,10 +787,19 @@ try {
       l2Starting = false;
       l2StartWebApi(gen, () => {
         if (gen !== l2Gen) return;
-        try {
-          const hint = document.getElementById("aiti-voice-panel-hint");
-          if (hint) hint.textContent = "浏览器识别不可用，已切换到配置引擎";
-        } catch {}
+        // 回退提示带具体引擎名（配置面 fetch label；失败则通用文案）
+        void (async () => {
+          let label = "配置引擎";
+          try {
+            const r = await fetch("/api/extensions/aiti-ai-input/asr/config");
+            const d = await r.json().catch(() => null) as { provider?: string; providers?: Record<string, { label?: string }> } | null;
+            label = String(d?.providers?.[String(d?.provider)]?.label || d?.provider || label);
+          } catch {}
+          try {
+            const hint = document.getElementById("aiti-voice-panel-hint");
+            if (hint) hint.textContent = `浏览器识别不可用 · 已切换：${label}`;
+          } catch {}
+        })();
         void l2StartServerEngine({ mode: l2Mode });
       });
       return;
@@ -993,8 +1000,11 @@ try {
     if (l2WebRec) {
       try { (cancel ? l2WebRec.abort() : l2WebRec.stop()); } catch {}
       l2WebRec = null;
-      l2Recording = false; // abort 在 continuous 模式不保证 onend —— 状态同步复位，不赌事件
+      l2Recording = false;
+      l2Starting = false;
+      // Chrome continuous 模式 stop()/abort() 不保证 onend —— 同步收尾（面板/波形/流），不赌事件
       if (l2VisStream) { try { l2VisStream.getTracks().forEach((t) => t.stop()); } catch {} l2VisStream = null; }
+      l2StopVisualizer();
       return;
     }
     l2StopRequested = true;
