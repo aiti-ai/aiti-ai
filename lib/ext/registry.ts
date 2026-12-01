@@ -291,6 +291,12 @@ export class ExtRegistryImpl {
   private readonly bundledExtensionsRootOverride?: string;
   private readonly dataRootOverride?: string;
   private extensions = new Map<string, LoadedExtension>();
+  /** Extensions that declare server.middleware — derived once per loadAll so
+   *  the per-request middleware chain (proxy.ts runs it on every request,
+   *  static assets included) iterates the handful of hooks instead of every
+   *  loaded extension. The extensions map only mutates inside loadAll, so
+   *  this stays consistent. */
+  private middlewareExts: LoadedExtension[] = [];
   /** Same-id arbitration result (filled by loadAll): id → winning candidate. status() reuses it to keep shadowing consistent. */
   private winners = new Map<string, { dir: string; source: ExtensionSource }>();
   /** Multi-source candidate groups for the same id (filled by loadAll, only ids with >1 candidates; multiSource panel data source). */
@@ -829,6 +835,7 @@ export class ExtRegistryImpl {
       }
     }
     this.buildCapabilityIndex();
+    this.middlewareExts = [...this.extensions.values()].filter((h) => h.ext.server?.middleware);
     this.loaded = true;
     // Shared-layer self-heal (see shared-layer-heal.ts for the 2026-11-23 outage
     // forensics): module-graph failures that look like missing shared exports, a
@@ -1847,9 +1854,10 @@ export class ExtRegistryImpl {
    * Throwing extensions are fail-closed by the caller (proxy.ts returns 403).
    */
   async middleware(req: Request): Promise<ExtMiddlewareResult> {
-    for (const ext of this.extensions.values()) {
-      if (!ext.ext.server?.middleware) continue;
-      const result = await withMiddlewareTimeout(ext.id, req, ext.ext.server.middleware(req));
+    for (const ext of this.middlewareExts) {
+      const hook = ext.ext.server?.middleware;
+      if (!hook) continue; // narrow for the compiler; the list is pre-filtered
+      const result = await withMiddlewareTimeout(ext.id, req, hook(req));
       if (result && result.handled) return result;
     }
     return { handled: false };
