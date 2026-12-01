@@ -103,7 +103,8 @@ export const repoTopic = (repo: string) => "aiti-git-ops:changed:" + createHash(
 export async function repoRoot(cwd: string): Promise<string> {
   if (!cwd || typeof cwd !== "string" || !isAbsolute(cwd)) fail(400, "cwd 必须是绝对路径");
   try {
-    const out = await execFileAsync("git", ["rev-parse", "--show-toplevel"], { cwd, timeoutMs: 15_000 });
+    const out = await execFileAsync("git", ["rev-parse", "--show-toplevel"], {
+ windowsHide: true, cwd, timeoutMs: 15_000 });
     const root = out.trim();
     if (!root) fail(400, "不是 git 仓库: " + cwd);
     return root;
@@ -114,7 +115,8 @@ export async function repoRoot(cwd: string): Promise<string> {
 }
 
 const run = (repo: string, args: string[], timeoutMs = 120_000) =>
-  execFileAsync("git", args, { cwd: repo, timeoutMs });
+  execFileAsync("git", args, {
+ windowsHide: true, cwd: repo, timeoutMs });
 
 /** 路径穿越防护（拷自 aiti-git-review 生产验证实现） */
 export function safeRel(base: string, target: string): string {

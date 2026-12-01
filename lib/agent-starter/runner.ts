@@ -47,7 +47,8 @@ function userManagerEnv(): Record<string, string> | undefined {
 
 function probeSystemdRun(env: Record<string, string>): Promise<boolean> {
   return new Promise((resolve) => {
-    execFile("systemctl", ["--user", "is-system-running"], { env: { ...process.env, ...env }, timeout: 4000 }, (err, stdout) => {
+    execFile("systemctl", ["--user", "is-system-running"], {
+ windowsHide: true, env: { ...process.env, ...env }, timeout: 4000 }, (err, stdout) => {
       if (err) {
         // "degraded" still means the manager answers D-Bus; only a hard failure
         // (no bus / no manager) disqualifies the runner.
@@ -106,7 +107,8 @@ export function unitBusy(unit: string, env: Record<string, string> = {}): Promis
     execFile(
       "systemctl",
       ["--user", "is-active", unit],
-      { env: { ...process.env, ...env }, timeout: 4000 },
+      {
+ windowsHide: true, env: { ...process.env, ...env }, timeout: 4000 },
       (_err, stdout) => {
         const state = String(stdout ?? "").trim();
         resolve(state === "active" || state === "activating" || state === "reloading" || state === "deactivating");
@@ -149,7 +151,8 @@ export function launchWrapper(options: {
       execFile(
         "systemd-run",
         args,
-        { env: { ...process.env, ...env }, timeout: 15000 },
+        {
+ windowsHide: true, env: { ...process.env, ...env }, timeout: 15000 },
         (err, _stdout, stderr) => {
           if (err) {
             reject(new Error(`systemd-run failed: ${err.message}${stderr ? ` (${String(stderr).trim()})` : ""}`));
@@ -171,7 +174,8 @@ export function launchWrapper(options: {
       "Write-Output $r.ProcessId",
     ].join("; ");
     return new Promise((resolve, reject) => {
-      execFile("powershell", ["-NoProfile", "-NonInteractive", "-Command", ps], { timeout: 20000 }, (err, stdout, stderr) => {
+      execFile("powershell", ["-NoProfile", "-NonInteractive", "-Command", ps], {
+ windowsHide: true, timeout: 20000 }, (err, stdout, stderr) => {
         if (err) {
           reject(new Error(`Win32_Process.Create failed: ${err.message}${stderr ? ` (${String(stderr).trim()})` : ""}`));
           return;
@@ -182,6 +186,7 @@ export function launchWrapper(options: {
     });
   }
   const child = spawn(nodePath, [...wrapperArgs, "--config", configPath], {
+    windowsHide: true,
     detached: true,
     stdio: "ignore",
     cwd: "/",
@@ -194,7 +199,8 @@ export function launchWrapper(options: {
 /** Stop a transient unit and wait for systemctl to accept the stop (kill/teardown paths). */
 export function stopUnitAndWait(unit: string, env: Record<string, string> = {}): Promise<void> {
   return new Promise((resolve) => {
-    execFile("systemctl", ["--user", "stop", unit], { timeout: 10_000, env: { ...process.env, ...env } }, () => resolve());
+    execFile("systemctl", ["--user", "stop", unit], {
+ windowsHide: true, timeout: 10_000, env: { ...process.env, ...env } }, () => resolve());
   });
 }
 
@@ -206,7 +212,8 @@ export function stopLauncher(
   env: Record<string, string> = {},
 ): void {
   if (runner === "systemd-run" && unit) {
-    execFile("systemctl", ["--user", "stop", unit], { timeout: 5000, env: { ...process.env, ...env } }, () => {
+    execFile("systemctl", ["--user", "stop", unit], {
+ windowsHide: true, timeout: 5000, env: { ...process.env, ...env } }, () => {
       /* best effort: the unit may already be gone */
     });
     return;

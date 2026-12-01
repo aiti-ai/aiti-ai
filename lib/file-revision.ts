@@ -87,7 +87,8 @@ export async function revisionBlobSize(gitDir: string, ref: string, relPath: str
   const { stdout } = await execFileAsync(
     "git",
     ["--git-dir", gitDir, "cat-file", "-s", `${ref}:${relPath}`],
-    { timeout: 10_000, maxBuffer: 1024 * 1024 },
+    {
+ windowsHide: true, timeout: 10_000, maxBuffer: 1024 * 1024 },
   );
   return Number.parseInt(stdout.trim(), 10);
 }
@@ -99,7 +100,8 @@ export async function revisionBlobContent(gitDir: string, ref: string, relPath: 
   const { stdout } = await execFileAsync(
     "git",
     ["--git-dir", gitDir, "cat-file", "-p", `${ref}:${relPath}`],
-    { timeout: 15_000, maxBuffer: REVISION_DOWNLOAD_MAX_BYTES + 1024 * 1024, encoding: "buffer" as BufferEncoding },
+    {
+ windowsHide: true, timeout: 15_000, maxBuffer: REVISION_DOWNLOAD_MAX_BYTES + 1024 * 1024, encoding: "buffer" as BufferEncoding },
   );
   return stdout as unknown as Buffer;
 }

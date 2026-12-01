@@ -146,7 +146,8 @@ export function preflightCli(bin: string, opts: { versionArgs?: string[]; timeou
 			: { ok: false, version: null, error: cached.version ?? `${bin} 探测失败` });
 	}
 	return new Promise((resolve) => {
-		execFile(bin, opts.versionArgs ?? ["--version"], { timeout: opts.timeoutMs ?? 5_000 }, (err, stdout) => {
+		execFile(bin, opts.versionArgs ?? ["--version"], {
+ windowsHide: true, timeout: opts.timeoutMs ?? 5_000 }, (err, stdout) => {
 			if (err) {
 				const msg = String((err as NodeJS.ErrnoException).code) === "ENOENT"
 					? `${bin} 未安装或不在 PATH`

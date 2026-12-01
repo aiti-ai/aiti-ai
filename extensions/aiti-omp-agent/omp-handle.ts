@@ -31,6 +31,7 @@ export interface AgentStarterLike {
     command: string,
     args: string[],
     options?: {
+      windowsHide: true,
       env?: Record<string, string>;
       cwd?: string;
       shell?: boolean | string;
@@ -192,6 +193,7 @@ export class OmpSpawnHandle extends RpcChildHost {
     // (older pi-web) this is the historical child_process.spawn.
     const child = opts.agentStarter
       ? await opts.agentStarter.spawn(launch.command, launch.args, {
+          windowsHide: true,
           shell: launch.shell,
           cwd: opts.cwd || process.cwd(),
           env: launch.env as Record<string, string>,
@@ -199,6 +201,7 @@ export class OmpSpawnHandle extends RpcChildHost {
           sessionId: recordId,
         })
       : spawn(launch.command, launch.args, {
+          windowsHide: true,
           shell: launch.shell,
           cwd: opts.cwd || process.cwd(),
           stdio: ["pipe", "pipe", "pipe"],

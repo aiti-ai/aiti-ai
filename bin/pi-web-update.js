@@ -517,7 +517,7 @@ function sha256File(file, { platform = process.platform, spawnSync: spawn = spaw
       ? [["certutil", ["-hashfile", file, "SHA256"]]]
       : [["sha256sum", [file]], ["shasum", ["-a", "256", file]]];
   for (const [command, args] of attempts) {
-    const result = spawn(command, args, { encoding: "utf8" });
+    const result = spawn(command, args, { encoding: "utf8", windowsHide: true });
     if (result.status !== 0) continue;
     if (command === "certutil") {
       const hex = (result.stdout || "").replace(/\s/g, "");
@@ -541,7 +541,7 @@ function extractArchive(archivePath, destDir, { platform = process.platform, env
     platform === "win32"
       ? path.join(env.SystemRoot || "C:\\Windows", "System32", "tar.exe")
       : "tar";
-  const result = spawn(tar, ["-xf", archivePath, "-C", destDir], { encoding: "utf8" });
+  const result = spawn(tar, ["-xf", archivePath, "-C", destDir], { encoding: "utf8", windowsHide: true });
   if (result.status !== 0) {
     throw new Error(`extract failed: ${(result.stderr || result.stdout || `tar exited ${result.status}`).trim().slice(-300)}`);
   }
@@ -800,7 +800,7 @@ async function resolveArchiveTarget({
 }
 
 function stagedVersionProbe(appDir, { spawnSync: spawn = spawnSync, node = process.execPath } = {}) {
-  const result = spawn(node, [path.join(appDir, "bin", "pi-web.js"), "--version"], { encoding: "utf8", timeout: 60_000 });
+  const result = spawn(node, [path.join(appDir, "bin", "pi-web.js"), "--version"], { encoding: "utf8", timeout: 60_000, windowsHide: true });
   return { ok: result.status === 0, version: (result.stdout || "").trim(), stderr: (result.stderr || "").trim() };
 }
 

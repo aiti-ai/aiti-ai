@@ -47,6 +47,7 @@ async function git(repo: string, args: string[], opts?: GitOpts): Promise<string
   if (!READ_ONLY.has(cmd)) throw new Error("only read-only git commands allowed: " + cmd);
   try {
     const out = await execFileAsync("git", fullArgs, {
+      windowsHide: true,
       cwd: repo,
       maxBuffer: 64 * 1024 * 1024,
     });

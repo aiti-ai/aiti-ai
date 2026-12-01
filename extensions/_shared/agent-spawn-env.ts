@@ -415,7 +415,8 @@ export interface CliLaunchInput {
 	warn?: (msg: string) => void;
 }
 
-/** Launch resolution output: the final spawn(command, args, { env }) triple + warnings */
+/** Launch resolution output: the final spawn(command, args, {
+ windowsHide: true, env }) triple + warnings */
 export interface ResolvedLaunch {
 	command: string;
 	args: string[];

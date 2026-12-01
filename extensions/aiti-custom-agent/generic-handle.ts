@@ -130,6 +130,7 @@ export class GenericAgentHandle {
 			let child: ReturnType<typeof cpSpawn>;
 			try {
 				child = this.deps.spawn(launch.command, launch.args, {
+										windowsHide: true,
 										shell: launch.shell,
 cwd: this.cwd,
 					env: launch.env,

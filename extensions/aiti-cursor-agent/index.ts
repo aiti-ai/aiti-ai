@@ -179,6 +179,7 @@ export interface AgentStarterLike {
     command: string,
     args: string[],
     options?: {
+      windowsHide: true,
       env?: Record<string, string>;
       cwd?: string;
       shell?: boolean | string;
@@ -450,6 +451,7 @@ class CursorHandle {
     });
     const child = this.starter
       ? await this.starter.spawn(launch.command, launch.args, {
+          windowsHide: true,
           shell: launch.shell,
           cwd: this.cwd || process.cwd(),
           env: launch.env as Record<string, string>,
@@ -457,6 +459,7 @@ class CursorHandle {
           sessionId: this.nativeKey,
         })
       : spawn(launch.command, launch.args, {
+          windowsHide: true,
           shell: launch.shell,
           cwd: this.cwd || process.cwd(),
           stdio: ["pipe", "pipe", "pipe"],
