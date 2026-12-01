@@ -1567,7 +1567,7 @@ export default {
       if (p[0] === "asr" && p[1] === "set-feature" && p.length === 2 && req.method === "POST") {
         const body = await req.json().catch(() => null);
         const fid = body && typeof body.featureId === "string" ? body.featureId : "";
-        const ALLOWED = new Set(["asr.hotwords.count", "asr.hotwords.includeUser", "asr.hotwords.includeAi", "asr.streaming", "asr.vad", "asr.split", "asr.pass2", "asr.model.stream", "asr.model.offline", "asr.vad.rms", "asr.inputGain"]);
+        const ALLOWED = new Set(["asr.hotwords.count", "asr.hotwords.includeUser", "asr.hotwords.includeAi", "asr.streaming", "asr.vad", "asr.split", "asr.pass2", "asr.model.stream", "asr.model.offline", "asr.vad.rms", "asr.inputGain", "asr.webapi"]);
         if (!ALLOWED.has(fid)) return json({ ok: false, error: "featureId 不在可改清单" }, 400);
         const reg = (globalThis as Record<string, unknown>).__piWebExt as {
           setFeatureValue?: (extId: string, fid: string, v: boolean | string) => boolean | string;

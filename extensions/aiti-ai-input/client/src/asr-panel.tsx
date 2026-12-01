@@ -153,6 +153,67 @@ interface AsrUsageView {
   price?: Record<string, number>; lastAt?: Record<string, number>; hint?: string;
 }
 
+// ⚡ 浏览器优先开关（面板首项）：开=🎤 优先浏览器内置识别（免配置），失败/无响应自动回退下方引擎；
+// 与 extman 的 asr.webapi 同一数据源（经 /asr/set-feature 直写，宿主广播 → 全局 feats 同步）。
+const WEBAPI_OFF_KEY = "pi:aiti-input:webapi-unavailable";
+
+function WebapiPrefCard({ asrWebapi }: { asrWebapi: boolean }) {
+  const [busy, setBusy] = useState(false);
+  const [on, setOn] = useState(asrWebapi);
+  useEffect(() => { setOn(asrWebapi); }, [asrWebapi]);   // 外部（extman）变更同步
+  const toggle = async () => {
+    setBusy(true);
+    const next = !on;
+    try {
+      const r = await fetch(api("/api/extensions/aiti-ai-input/asr/set-feature"), {
+        method: "POST", headers: { "content-type": "application/json" },
+        body: JSON.stringify({ featureId: "asr.webapi", enabled: next }),
+      });
+      const d = await r.json().catch(() => null);
+      if (d?.ok) {
+        setOn(next);
+        // 开启时清失败记忆（用户显式重开 = 立即重试浏览器识别）；广播让全局 feats 同步
+        if (next) { try { localStorage.removeItem(WEBAPI_OFF_KEY); } catch {} }
+        try { window.dispatchEvent(new CustomEvent("pi-web:ext-features-changed", { detail: { extId: "aiti-ai-input", featureId: "asr.webapi", enabled: next } })); } catch {}
+        try { window.dispatchEvent(new CustomEvent("pi-web:ext-features-changed", { detail: { extId: "aiti-ai-input", featureId: "voice.enabled" } })); } catch {}
+      }
+    } catch { /* offline */ }
+    finally { setBusy(false); }
+  };
+  return (
+    <div style={{ ...ST.section(), borderColor: "rgba(37,99,235,.35)", background: "rgba(37,99,235,.06)" }}>
+      <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+        <div style={{ fontWeight: 600, fontSize: 13 }}>⚡ 浏览器优先</div>
+        <div style={{ marginLeft: "auto" }}>
+          <button
+            type="button"
+            role="switch"
+            aria-checked={on}
+            disabled={busy}
+            onClick={() => void toggle()}
+            style={{
+              width: 38, height: 20, borderRadius: 999, border: "none", cursor: busy ? "wait" : "pointer",
+              position: "relative", padding: 0,
+              background: on ? "var(--accent,#2563eb)" : "var(--border,#9ca3af)",
+              transition: "background 0.15s",
+            }}
+          >
+            <span style={{
+              position: "absolute", top: 2, left: on ? 20 : 2, width: 16, height: 16,
+              borderRadius: "50%", background: "#fff", boxShadow: "0 1px 3px rgba(0,0,0,.3)",
+              transition: "left 0.15s",
+            }} />
+          </button>
+        </div>
+      </div>
+      <div style={{ ...ST.muted(), fontSize: 11.5, lineHeight: 1.5 }}>
+        开启且浏览器支持时，🎤 语音输入优先使用<strong>浏览器内置识别</strong>（免配置、即点即用）；
+        无响应/失败自动回退下方引擎。不支持或曾失败的设备会记住并直接走下方引擎（extman 重开此开关可重试）。
+      </div>
+    </div>
+  );
+}
+
 // ① 引擎切换（模块级组件：内联组件每次渲染新类型 → 子树重建 → 输入失焦）
 
 // 讯飞免费包提示卡：官方政策为新用户默认 500 次/日，控制台可领一次性免费包 5 万次（90 天）+ 等级升级送百万次；
@@ -817,6 +878,9 @@ function renderAsrPanel(face?: string) {
           {/* 刷新已下沉到「引擎配置」区块的按钮行（顶部 ⟳ 看着像自建专属，实为整面板刷新） */}
           {st.msg ? <span style={{ fontSize: 12, color: "var(--accent,#2563eb)" }}>{st.msg}</span> : null}
         </div>
+
+        {/* ⚡ 浏览器优先（面板首项） */}
+        <WebapiPrefCard asrWebapi={AC.feats.asrWebapi !== false} />
 
         {/* ① 引擎切换 */}
         <ProviderCards cfg={cfg} onPick={onPickProvider} busy={cfgBusy} />
