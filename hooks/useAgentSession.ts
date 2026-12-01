@@ -1620,6 +1620,16 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         // Mirror synchronously (don't wait for useEffect): the running adoption later in this same flow (the mount
         // agentState.then, state fetches) must immediately use this message batch to derive the elapsed-time origin.
         messagesRef.current = persistedMessages;
+        // The pagination fields move with the same read. A second forced read landing before
+        // this render (React StrictMode's double-invoked mount effect, or any back-to-back
+        // bypass read) otherwise stores a snapshot of half-updated refs — this read's messages
+        // beside the previous one's empty entryIds — and the misaligned cache then breaks the
+        // wider-window restore on switch-back (#1836). The render loop below assigns the same
+        // values again, so these mirrors never diverge from state.
+        entryIdsRef.current = next.entryIds;
+        historyCursorRef.current = d.context.oldestEntryId;
+        hasEarlierMessagesRef.current = d.context.hasMore;
+        earlierTurnCountRef.current = d.context.turnsBefore ?? 0;
         setEntryIds(next.entryIds);
         if ((lastReadContextRef.current?.seq ?? 0) < readSeq) {
           lastReadContextRef.current = { sid, seq: readSeq, messages: d.context.messages, entryIds: d.context.entryIds ?? [] };
