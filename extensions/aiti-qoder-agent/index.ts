@@ -855,6 +855,7 @@ export interface AgentStarterLike {
     command: string,
     args: string[],
     options?: {
+      windowsHide: true,
       env?: Record<string, string>;
       cwd?: string;
       shell?: boolean | string;
@@ -955,6 +956,12 @@ export class QoderHandle {
    * agent loop——计数器归零才算整轮收口（agent_settled 只发一次，UI 不会在中途闪回空闲）。
    */
   private promptsInFlight = 0;
+  /**
+   * A turn another client of this wrapper is driving (multi-end access): adopted from live
+   * session/update frames, settled by that client's own prompt response, which reaches us
+   * as an unknown-id response (AcpRpc.onForeignResponse). Never set for our own turns.
+   */
+  private foreignTurn = false;
   /** 注入序号（steer 镜像 id 用；协议无 ack，镜像随该请求响应出队）。 */
   private steerSeq = 0;
   /** Injections still awaiting a response, keyed by mirror id. `abandoned` means the grace
@@ -1139,6 +1146,11 @@ export class QoderHandle {
     this.acp = new AcpRpc(child, {
       onRequest: (method, params, rawId) => this.onAcpRequest(method, params, rawId),
       onNotification: (method, params) => this.onAcpNotification(method, params),
+      // Multi-end access (one wrapper, several pi-web instances) broadcasts the agent's
+      // stdout to every client, so another instance's session/prompt response lands here
+      // with an id this connection never issued. That response is the only settlement
+      // signal for a turn we adopted without sending it (see adoptForeignTurn).
+      onForeignResponse: (msg) => this.onForeignResponse(msg),
     }, (m) => console.log(`[aiti-qoder-agent] ${m}`));
     // 三个流必须挂 error 监听（加固 A2）：ECONNRESET/EPIPE 无监听器会崩宿主进程。
     child.stdout?.on("error", (err) => this.markDead(`stdout error: ${err.message}`));
@@ -1247,6 +1259,32 @@ export class QoderHandle {
     // Unknown notifications (session/set_model_confirm etc.) are ignored.
   }
 
+  /**
+   * A turn we did not start is live on this wrapper: claim it so the running set, the
+   * chat's streaming state and the elapsed timer all reflect reality. `foreignTurn`
+   * makes the settlement path accept the response that belongs to another client.
+   */
+  private adoptForeignTurn(): void {
+    this.running = true;
+    this.foreignTurn = true;
+    // Plain (not `resumed`): a real run start as far as every consumer is concerned.
+    this.emit({ type: "agent_start", sessionId: this.id, model: this.model });
+  }
+
+  /**
+   * A response for an id this connection never issued. Only a prompt response carries a
+   * stopReason; anything else (set_model, session/load issued by another client) is not a
+   * turn boundary and must leave the adopted turn alone.
+   */
+  private onForeignResponse(msg: { result?: unknown; error?: unknown }): void {
+    if (!this.foreignTurn) return;
+    const result = (msg.result ?? null) as Record<string, unknown> | null;
+    const stopReason = result && typeof result.stopReason === "string" ? result.stopReason : null;
+    if (!stopReason && !msg.error) return;
+    this.foreignTurn = false;
+    this.finishTurn(result);
+  }
+
   private onSessionUpdate(u: Record<string, unknown>): void {
     const kind = String(u.sessionUpdate ?? "");
     if (kind === "agent_message_chunk" || kind === "agent_thought_chunk") {
@@ -1262,8 +1300,10 @@ export class QoderHandle {
         return;
       }
       if (kind === "agent_message_chunk") {
-        // 不在这里置 running：回合由 sendPromptTurn 置真、响应收口；超时后 CLI 仍会
-        // 推迟到 chunk，置真会让已放弃的回合永远「运行中」（无后续帧可收口）。
+        // No running flag here: our own turn is set by sendPromptTurn and settled by its
+        // response (a timed-out turn keeps streaming chunks, and claiming it then would
+        // pin "running" forever — the bound is the response). A turn ANOTHER client is
+        // driving was already adopted above, where a settlement path exists.
         if (this.compactTurnText !== null) this.compactTurnText += text;
         this.appendChunk("text", text);
       } else {
@@ -1476,6 +1516,12 @@ export class QoderHandle {
     const params = (msg.params ?? {}) as { sessionId?: string; prompt?: unknown };
     const nativeId = nativeIdOfComposite(this.id);
     if (nativeId && params.sessionId && params.sessionId !== nativeId) return;
+    // A peer client started a turn on this shared wrapper (multi-end access): adopt it
+    // so running/streaming reflect reality even though the request — and its response —
+    // belong to the peer. The response reaches us as an unknown-id stdout frame and
+    // settles the adopted turn (onForeignResponse → finishTurn). Never during a
+    // session/load replay (`loading` = history, not live).
+    if (!this.loading && !this.running) this.adoptForeignTurn();
     this.flushReplayAssistant();
     const content = qoderPeerPromptContent(params.prompt);
     this.liveHistory.push({ role: "user", content });
@@ -1649,12 +1695,14 @@ export class QoderHandle {
     const nativeKey = loadSid ?? `${PLACEHOLDER_MARK}${randomUUID()}`;
     const child = opts.agentStarter
       ? await opts.agentStarter.spawn(launch.command, launch.args, {
+          windowsHide: true,
           cwd,
           env: launch.env as Record<string, string>,
           agentKey,
           sessionId: nativeKey,
         })
       : spawn(launch.command, launch.args, {
+          windowsHide: true,
           cwd,
           stdio: ["pipe", "pipe", "pipe"],
           env: launch.env,
@@ -2160,6 +2208,7 @@ export class QoderHandle {
   private finishTurn(result: Record<string, unknown> | null): void {
     this.clearSteerGrace();
     this.running = false;
+    this.foreignTurn = false;
     this.flushStreamMessages();
     const stopReason = String(result?.stopReason ?? "end_turn");
     this.extractUsage(result);

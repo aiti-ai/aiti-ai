@@ -70,5 +70,5 @@ export function resolveEsbuildSpawn(esbuildPath: string): { cmd: string; prefix:
 /** Run the esbuild CLI once (args passed through verbatim, e.g. `["entry.ts", "--bundle", "--outfile=..."]`). */
 export function runEsbuild(esbuildPath: string, args: string[], opts: ExecAsyncOpts = {}): Promise<string> {
   const { cmd, prefix } = resolveEsbuildSpawn(esbuildPath);
-  return execFileAsync(cmd, [...prefix, ...args], opts);
+  return execFileAsync(cmd, [...prefix, ...args], { windowsHide: true, ...opts });
 }

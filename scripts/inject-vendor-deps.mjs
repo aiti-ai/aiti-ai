@@ -15,6 +15,7 @@ const p = JSON.parse(readFileSync(pjPath, "utf8"));
 const map = {};
 for (const t of readdirSync(vendorDir).filter((f) => f.endsWith(".tgz"))) {
   const out = execSync(`tar xzf ${JSON.stringify(join(vendorDir, t))} -O package/package.json`, {
+    windowsHide: true,
     encoding: "utf8", shell: true,
   });
   map[JSON.parse(out).name] = `file:${join(vendorDir, t)}`;

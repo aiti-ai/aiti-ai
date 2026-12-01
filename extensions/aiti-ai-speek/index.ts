@@ -183,7 +183,8 @@ function listEdgeVoices(_force = false): { id: string; label: string; sample: st
 /** 异步 execFile（Promise 化；/voices 冷路径用，避免 execFileSync 冻结主线程）。 */
 function execFileP(bin: string, args: string[], timeoutMs: number): Promise<string> {
   return new Promise((resolve, reject) => {
-    execFile(bin, args, { encoding: "utf8", timeout: timeoutMs, maxBuffer: 8 * 1024 * 1024 }, (err, stdout) => (err ? reject(err) : resolve(String(stdout || ""))));
+    execFile(bin, args, {
+ windowsHide: true, encoding: "utf8", timeout: timeoutMs, maxBuffer: 8 * 1024 * 1024 }, (err, stdout) => (err ? reject(err) : resolve(String(stdout || ""))));
   });
 }
 
@@ -455,7 +456,8 @@ async function edgeSynthToCache(
   try {
     mkdirSync(cacheDir, { recursive: true });
     await new Promise<void>((resolve, reject) => {
-      execFile(bin, ["--voice", voice, "--rate=" + ratePercent(rate), "--text", clean, "--write-media", file], { timeout: 30000 }, (err) => (err ? reject(err) : resolve()));
+      execFile(bin, ["--voice", voice, "--rate=" + ratePercent(rate), "--text", clean, "--write-media", file], {
+ windowsHide: true, timeout: 30000 }, (err) => (err ? reject(err) : resolve()));
     });
   } catch (e) {
     return { ok: false, error: "edge-tts synthesis failed: " + String(e) };
@@ -1872,7 +1874,8 @@ export default {
         try {
           mkdirSync(cacheDir, { recursive: true });
           await new Promise<void>((resolve, reject) => {
-            execFile(bin, ["--voice", voice, "--rate=" + ratePercent(rate), "--text", text, "--write-media", file], { timeout: 30000 }, (err) => (err ? reject(err) : resolve()));
+            execFile(bin, ["--voice", voice, "--rate=" + ratePercent(rate), "--text", text, "--write-media", file], {
+ windowsHide: true, timeout: 30000 }, (err) => (err ? reject(err) : resolve()));
           });
         } catch (e) {
           return json({ ok: false, error: "edge-tts 合成失败: " + String(e) }, 500);
@@ -1966,7 +1969,8 @@ export default {
           let cursor = 0;
           const synthOne = (text: string, v: string, r: number, out: string) =>
             new Promise<void>((resolve, reject) => {
-              execFile(bin, ["--voice", v, "--rate=" + ratePercent(r), "--text", text, "--write-media", out], { timeout: 30000 }, (err) => (err ? reject(err) : resolve()));
+              execFile(bin, ["--voice", v, "--rate=" + ratePercent(r), "--text", text, "--write-media", out], {
+ windowsHide: true, timeout: 30000 }, (err) => (err ? reject(err) : resolve()));
             });
           const worker = async () => {
             while (cursor < missing.length) {
