@@ -17,6 +17,7 @@ import {
   describeCommitBlocker,
   fetchLatestArchiveRelease,
   npmInstallArgs,
+  isParsableAppVersion,
   npmChildEnv,
   npmInstallRoot,
   npmPrefetchArgs,
@@ -747,4 +748,32 @@ test("buildEnvironment keeps the toolchain and drops dev-server env", () => {
   assert.equal(env.NODE_OPTIONS, "--max-old-space-size=8192");
   assert.deepEqual(buildCommand(undefined), { command: "npm", args: ["run", "build"], spec: "npm run build" });
   assert.deepEqual(buildCommand("node node_modules/next/dist/bin/next build --turbopack").args, ["node_modules/next/dist/bin/next", "build", "--turbopack"]);
+});
+
+test("isParsableAppVersion: local build tags outside the release scheme are detected", () => {
+  // The release scheme is X.Y.Z or X.Y.Z-aiti.N. A locally built tag (e.g. a
+  // drill build) does not parse, and every newer-release comparison against it
+  // answers "no" — the prefetch used to report "up to date" and trap the host.
+  assert.equal(isParsableAppVersion("0.20.0-aiti.1"), true);
+  assert.equal(isParsableAppVersion("0.19.9"), true);
+  assert.equal(isParsableAppVersion("0.19.9-uptest.1"), false);
+  assert.equal(isParsableAppVersion("0.19.9-beta"), false);
+  assert.equal(isParsableAppVersion("garbage"), false);
+});
+
+test("prefetchNpm refuses to claim 'up to date' for an unparsable local version", async (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "pi-web-unparsable-"));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const pkgDir = makeNpmInstall(root, "0.19.9-uptest.1");
+  const lines = [];
+  const out = createOutput({ log: (s) => lines.push(String(s)), json: false });
+  const result = await prefetchNpm({
+    pkgDir, currentVersion: "0.19.9-uptest.1", to: "0.20.0-aiti.1", registry: "https://r/",
+    out, spawnSync: () => ({ status: 0, stdout: "0.20.0-aiti.1\n", stderr: "" }),
+    resolveNpmTarget: async () => "0.20.0-aiti.1",
+  });
+  assert.equal(result.ok, false, "must not report success for an uncomparable version");
+  assert.equal(result.code, "version-unparsable");
+  assert.match(result.message, /0\.19\.9-uptest\.1/);
+  assert.ok(!lines.join("\n").includes("up to date"), "must not claim up to date");
 });
