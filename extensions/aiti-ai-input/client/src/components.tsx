@@ -331,10 +331,10 @@ export function AuxAiUsageRows({ locale, sessionId }: { locale?: string; session
 
 export function VoiceAffixButton() {
   const [featOn, setFeatOn] = useState(AC.feats.voiceEnabled === true);
-  const [rec, setRec] = useState<{ cancel: boolean } | null>(null);
+  const [rec, setRec] = useState<{ cancel: boolean; mode: "hold" | "toggle" } | null>(null);
   const btnRef = useRef<HTMLButtonElement>(null);
   const startRef = useRef(0);
-  const stRef = useRef({ active: false, startY: 0, cancel: false, done: false });
+  const stRef = useRef({ active: false, startY: 0, cancel: false, done: false, mode: "hold" as "hold" | "toggle" });
 
   useEffect(() => {
     if (!AC.onFeatureChange) return;
@@ -347,15 +347,21 @@ export function VoiceAffixButton() {
     if (!el) return;
     const st = stRef.current;
     const pointY = (e: any) => (e.touches && e.touches[0] ? e.touches[0].clientY : e.clientY) || 0;
-    const notify = () => setRec(st.active && !st.done ? { cancel: st.cancel } : null);
+    const notify = () => setRec(st.active && !st.done ? { cancel: st.cancel, mode: st.mode } : null);
     const press = (e: Event) => {
-      if (st.active) return;
+      const isMouse = e.type === "mousedown";
+      // 大屏鼠标通道 = 点按开关（2026-12-01）：录音中再点 → 结束发送；触摸通道保持按住语义。
+      if (st.active && !st.done) {
+        if (isMouse && st.mode === "toggle") finish();
+        return;
+      }
       const ce = e as Event & { cancelable: boolean };
       if (ce.cancelable) { try { ce.preventDefault(); } catch {} }
       try { ce.stopPropagation(); } catch {}
       // 薄壳拆分（§5.2）：手势先行置态（move/finish 语义不变），引擎 chunk 就绪后 start——
       // 首次按住有一次 chunk 加载延迟（本地文件，毫秒级）；松手早于就绪的兜底见 ensure 回调。
       st.done = false; st.active = true; st.cancel = false; st.startY = pointY(ce);
+      st.mode = isMouse ? "toggle" : "hold";
       startRef.current = Date.now();
       notify();
       void ensureVoiceL2().then(() => {
@@ -368,7 +374,7 @@ export function VoiceAffixButton() {
       });
     };
     const move = (e: Event) => {
-      if (!st.active || st.done) return;
+      if (!st.active || st.done || st.mode !== "hold") return;
       const ce = e as Event & { cancelable: boolean };
       if (ce.cancelable) { try { ce.preventDefault(); } catch {} }
       const shouldCancel = pointY(ce) - st.startY < -50;
@@ -406,10 +412,15 @@ export function VoiceAffixButton() {
     el.addEventListener("mousedown", press);
     el.addEventListener("contextmenu", onCtx, { passive: false } as AddEventListenerOptions);
     // 桌面鼠标通道：move/up 挂 window 捕获（与小屏 touch 通道同语义：上滑取消、松手发送）
-    const onWinMove = (e: MouseEvent) => { if (st.active && !st.done) move(e); };
-    const onWinUp = (e: MouseEvent) => { if (st.active && !st.done) finish(e); };
+    const onWinMove = (e: MouseEvent) => { if (st.active && !st.done && st.mode === "hold") move(e); };
+    const onWinUp = (e: MouseEvent) => { if (st.active && !st.done && st.mode === "hold") finish(e); };
+    // toggle 模式：Esc 取消（录音中）
+    const onWinKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && st.active && !st.done && st.mode === "toggle") { st.cancel = true; finish(); }
+    };
     window.addEventListener("mousemove", onWinMove, true);
     window.addEventListener("mouseup", onWinUp, true);
+    window.addEventListener("keydown", onWinKeyDown, true);
     window.addEventListener("pi-web:composer-affix-cancel", onHostCancel);
     return () => {
       // 卸载（feature 关/插槽消失）：在途录音先收尾，防麦克风常开
@@ -420,6 +431,7 @@ export function VoiceAffixButton() {
       el.removeEventListener("contextmenu", onCtx);
       window.removeEventListener("mousemove", onWinMove, true);
       window.removeEventListener("mouseup", onWinUp, true);
+      window.removeEventListener("keydown", onWinKeyDown, true);
       window.removeEventListener("pi-web:composer-affix-cancel", onHostCancel);
     };
   }, [featOn]);
@@ -433,16 +445,21 @@ export function VoiceAffixButton() {
     pill.setAttribute("role", "status");
     Object.assign(pill.style, {
       position: "fixed", zIndex: "2147483000", left: "50%", top: "calc(100vh - 170px)",
-      transform: "translateX(-50%)", width: cancel ? "240px" : "220px", height: "52px",
+      transform: "translateX(-50%)", width: cancel ? "240px" : rec?.mode === "toggle" ? "320px" : "220px", height: "52px",
       borderRadius: "26px", background: cancel ? "var(--warn, #f59e0b)" : "var(--danger, #ef4444)", color: "#fff",
       display: "inline-flex", alignItems: "center", justifyContent: "center", gap: "8px",
       fontSize: "14px", lineHeight: "52px", whiteSpace: "nowrap", textAlign: "center",
       boxShadow: "0 6px 24px rgba(0,0,0,0.25)",
       animation: cancel ? "" : "aiti-voice-pulse 1.2s infinite",
     } as Partial<CSSStyleDeclaration>);
-    pill.innerHTML = (cancel
-      ? '<span style="font-size:18px">👆</span> 松手取消'
-      : '<span class="aiti-voice-wave"><span></span><span></span><span></span><span></span><span></span></span> <span id="aiti-voice-affix-timer">录音中 00:00</span> 上移取消');
+    // 文案按输入模式：触摸=按住（上移取消）；鼠标=点按开关（再点结束 / Esc 取消）
+    pill.innerHTML = cancel
+      ? (rec?.mode === "toggle"
+        ? '<span style="font-size:18px">🚫</span> 已取消'
+        : '<span style="font-size:18px">👆</span> 松手取消')
+      : rec?.mode === "toggle"
+        ? '<span class="aiti-voice-wave"><span></span><span></span><span></span><span></span><span></span></span> <span id="aiti-voice-affix-timer">录音中 00:00</span> 点 🎤 结束 · Esc 取消'
+        : '<span class="aiti-voice-wave"><span></span><span></span><span></span><span></span><span></span></span> <span id="aiti-voice-affix-timer">录音中 00:00</span> 上移取消';
     document.body.appendChild(pill);
     let raf = 0;
     let lastSec = -1;
@@ -468,8 +485,12 @@ export function VoiceAffixButton() {
       type="button"
       id="aiti-voice-affix"
       data-composer-affix="1"
-      aria-label={t("asr.holdToTalk")}
-      title={t("asr.holdToTalk")}
+      aria-label={rec
+        ? (rec.cancel ? "已取消" : rec.mode === "toggle" ? "点击结束 · Esc 取消" : "松手结束")
+        : (typeof matchMedia === "function" && matchMedia("(pointer: coarse)").matches ? t("asr.holdToTalk") : t("asr.clickToTalk"))}
+      title={rec
+        ? (rec.cancel ? "已取消" : rec.mode === "toggle" ? "点击结束 · Esc 取消" : "松手结束")
+        : (typeof matchMedia === "function" && matchMedia("(pointer: coarse)").matches ? t("asr.holdToTalk") : t("asr.clickToTalk"))}
       style={{
         width: 32,
         height: 32,
