@@ -203,6 +203,7 @@ function spawnShell(cmdLine, timeoutMs) {
   return new Promise((resolve) => {
     const child = spawn(cmdLine, {
       shell: true,
+      windowsHide: true, // console-less parents (mintty, GUI launch) would otherwise pop a cmd.exe window per install
       env: { ...process.env, npm_config_update_notifier: "false" },
       stdio: ["ignore", "pipe", "pipe"],
     });

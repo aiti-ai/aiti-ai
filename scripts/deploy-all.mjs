@@ -153,7 +153,7 @@ const STATE_FILE = join(process.env.XDG_CACHE_HOME || join(AGENT, ".cache"), "ai
 
 // ---------- git 辅助 ----------
 function git(outArgs, { cwd = REPO } = {}) {
-  const r = spawnSync("git", outArgs, { cwd, encoding: "utf8" });
+  const r = spawnSync("git", outArgs, { windowsHide: true, cwd, encoding: "utf8" });
   return r.status === 0 ? r.stdout : null;
 }
 const headRev = () => (git(["rev-parse", "HEAD"]) || "").trim() || null;
@@ -181,7 +181,7 @@ function diffPaths(from, to, paths) {
 function scanConflicts(paths) {
   const r = spawnSync(
     "git", ["grep", "-nE", "^(<<<<<<<|=======|>>>>>>>)( |$)", "--", ...paths],
-    { cwd: REPO, encoding: "utf8" },
+    { windowsHide: true, cwd: REPO, encoding: "utf8" },
   );
   if (r.status === 1) return []; // 无匹配
   if (r.status !== 0) {
@@ -351,6 +351,7 @@ function runEntry(e) {
   // PI_WEB_DEFER_RELOAD=1：子部署脚本末尾的 reloadInstances 跳过（打印 defer），
   // 由本脚本收尾统一执行一轮——批次合并，避免 N 条目逐个全量热重载。
   const r = spawnSync(e.cmd[0], e.cmd.slice(1), {
+    windowsHide: true,
     cwd: REPO,
     stdio: "inherit",
     env: { ...process.env, PI_WEB_DEFER_RELOAD: "1" },
@@ -383,7 +384,7 @@ async function mainAsync() {
     // Optional external quality gates (a separate policy repo on dev machines); unset → precheck skipped.
     const gatesDir = process.env.AITI_GATES_DIR || "";
     if (!gatesDir || !existsSync(join(gatesDir, "check-ext-protocol.mjs"))) throw new Error("no gates");
-    const r = spawnSync(NODE, [join(gatesDir, "check-ext-protocol.mjs"), "--json", "--warn"], { cwd: REPO, encoding: "utf8" });
+    const r = spawnSync(NODE, [join(gatesDir, "check-ext-protocol.mjs"), "--json", "--warn"], { windowsHide: true, cwd: REPO, encoding: "utf8" });
     const j = JSON.parse(r.stdout || "{}");
     if (j && j.ok === false && j.summary) {
       const s = j.summary;

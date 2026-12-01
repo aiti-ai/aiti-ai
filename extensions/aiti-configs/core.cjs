@@ -12,9 +12,11 @@ const { execFile } = require("node:child_process");
 // ⚠ 性能红线（2026-09-12 execSync→async 改造）：core.cjs 是 CJS，无法 import ESM 的
 // _shared/exec-async.ts，故内嵌同语义实现（错误形态对齐 execFileSync，调用侧 catch(e) 不变）。
 // 任何人不得在本文件重新引入 execFileSync/spawnSync/execSync。
-function execFileAsync(bin, args, opts = {}) {
+function execFileAsync(bin, args, opts = {
+ windowsHide: true,}) {
   return new Promise((resolve, reject) => {
     execFile(bin, args, {
+      windowsHide: true,
       cwd: opts.cwd, encoding: "utf8",
       maxBuffer: opts.maxBuffer || 16 * 1024 * 1024,
       timeout: opts.timeout || 120000,
@@ -292,7 +294,8 @@ function matchesAny(relPath, patterns) {
 async function git(repo, argsArr, opts = {}) {
   const argsList = Array.isArray(argsArr) ? argsArr : String(argsArr).split(/\s+/).filter(Boolean);
   try {
-    const out = await execFileAsync("git", argsList, { cwd: repo, maxBuffer: 16 * 1024 * 1024, ...opts });
+    const out = await execFileAsync("git", argsList, {
+ windowsHide: true, cwd: repo, maxBuffer: 16 * 1024 * 1024, ...opts });
     return { ok: true, out: String(out || "") };
   } catch (e) {
     return { ok: false, out: String((e.stderr && e.stderr.toString()) || e.message || "") };

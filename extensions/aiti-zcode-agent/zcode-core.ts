@@ -530,6 +530,7 @@ export function execZcodeTurn(opts: {
       warn: (m) => console.log(`[aiti-zcode-agent] ${m}`),
     });
     const child = spawn(launch.command, launch.args, {
+            windowsHide: true,
             shell: launch.shell,
 cwd: opts.cwd,
       stdio: ["ignore", "pipe", "pipe"],
@@ -1471,7 +1472,8 @@ export async function extractAppimage(appImage: string, configDir: string, versi
     // Try pattern extraction first (glob built into the AppImage runtime); old runtimes without pattern support fall back to full
     for (const args of [["--appimage-extract", "resources/glm/*"], ["--appimage-extract"]]) {
       const ok = await new Promise<boolean>((resolve) => {
-        const child = spawn(appImage, args, { cwd: work, stdio: "ignore" });
+        const child = spawn(appImage, args, {
+ windowsHide: true, cwd: work, stdio: "ignore" });
         child.once("error", () => resolve(false));
         child.once("exit", (code) => resolve(code === 0));
       });
@@ -1484,7 +1486,8 @@ export async function extractAppimage(appImage: string, configDir: string, versi
           const work2 = mkdtempSync(join(tmpdir(), "zcode-extract-cfg-"));
           try {
             const ok2 = await new Promise<boolean>((resolve) => {
-              const c2 = spawn(appImage, ["--appimage-extract", "resources/config/*"], { cwd: work2, stdio: "ignore" });
+              const c2 = spawn(appImage, ["--appimage-extract", "resources/config/*"], {
+ windowsHide: true, cwd: work2, stdio: "ignore" });
               c2.once("error", () => resolve(false));
               c2.once("exit", (code) => resolve(code === 0));
             });
