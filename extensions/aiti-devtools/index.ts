@@ -79,12 +79,31 @@ function readFedConfig() {
 // 惰性总线出口（统一 SSE 端口适配）：startup 时由 ctx 构造并置入；单例桥永远经最新
 // ctx.services 现取（"aiti-event-bus.publish"）——reload 后 services 重新 provide 仍命中。
 let busPublishFn: ((type: string, data?: Record<string, unknown>) => void) | null = null;
+let servicesRef: any = null; // startup 捕获 ctx.services（桥 extraTools 现取源：extension-contributed tools）
+
+/** Extension-contributed bridge tools, fetched live from the contributing extensions'
+ *  services (currently: aiti-video-studio.transcribe → aiti_video_transcribe/_status).
+ *  Absent service / provider error → empty list (tools simply missing from the bridge).
+ *  扩展式扩展点：新贡献者提供一个 "<extId>.<name>" 服务 { tools(), call(name,args) } 并在
+ *  此处加一行映射即可（重名由 core 去重跳过）。 */
+function bridgeExtraTools() {
+  const svc = servicesRef?.get?.("aiti-video-studio.transcribe") as { tools?: () => Array<{ name: string; description?: string; inputSchema?: Record<string, unknown> }>; call?: (name: string, args: Record<string, unknown>) => Promise<string> | string } | undefined;
+  if (!svc || typeof svc.tools !== "function" || typeof svc.call !== "function") return [];
+  try {
+    return (svc.tools() || []).map((t) => ({
+      name: String(t.name),
+      description: String(t.description || ""),
+      inputSchema: (t.inputSchema && typeof t.inputSchema === "object" ? t.inputSchema : { type: "object", properties: {} }) as Record<string, unknown>,
+      execute: async (args: Record<string, unknown>) => String(await svc.call!(String(t.name), args || {})),
+    }));
+  } catch (e) { console.warn("[aiti-devtools] extra tools provider failed:", (e as Error)?.message || e); return []; }
+}
 
 function getOrCreateBridge(cacheDir: string) {
   const g = globalThis;
   if (!g.__aitiBridges) g.__aitiBridges = {};
   const key = String(cacheDir || "");
-  if (!g.__aitiBridges[key]) g.__aitiBridges[key] = createBridge(cacheDir, (type, data) => busPublishFn?.(type, data));
+  if (!g.__aitiBridges[key]) g.__aitiBridges[key] = createBridge(cacheDir, (type, data) => busPublishFn?.(type, data), () => bridgeExtraTools());
   return g.__aitiBridges[key];
 }
 
@@ -248,6 +267,7 @@ export default {
     startup(ctx) {
       // 方案 M：不再写外部 MCP 配置文件——agent 工具经 server.agent 进程内注入（零配置）
       dataDirCache = (ctx && ctx.cacheDir) || "";
+      servicesRef = (ctx as any)?.services ?? null; // 桥 extraTools 现取源（贡献服务每次 list/call 现取，兼容器更换手/晚启动）
       // 统一 SSE 端口适配：接通桥下行 → event-bus（惰性现取服务出口——总线扩展
       // startupPriority=100 必先 startup，出口已 provide；现取兼容器更换手）。
       busPublishFn = (type, data) => {
