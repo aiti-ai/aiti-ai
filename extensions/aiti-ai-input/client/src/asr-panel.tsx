@@ -156,6 +156,8 @@ interface AsrUsageView {
 // ⚡ 浏览器优先开关（面板首项）：开=🎤 优先浏览器内置识别（免配置），失败/无响应自动回退下方引擎；
 // 与 extman 的 asr.webapi 同一数据源（经 /asr/set-feature 直写，宿主广播 → 全局 feats 同步）。
 const WEBAPI_OFF_KEY = "pi:aiti-input:webapi-unavailable";
+// 模块级 api（WebapiPrefCard 用；组件内的同名局部 api 是各自作用域的 shadow，不冲突）
+const api = (p: string) => { const f = apiUrl; return typeof f === "function" ? f(p) : p; };
 
 function WebapiPrefCard({ asrWebapi }: { asrWebapi: boolean }) {
   const [busy, setBusy] = useState(false);
