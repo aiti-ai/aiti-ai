@@ -11,7 +11,7 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { join, resolve } from "node:path";
-import { homedir, tmpdir } from "node:os";
+import { homedir } from "node:os";
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync, readSync, renameSync, writeFileSync } from "node:fs";
 import { appendFile, open, readdir, stat, truncate } from "node:fs/promises";
 import { RpcChildHost, toInteractionRequest, toExtensionUIResponse, UI_METHODS_NEEDING_ANSWER, shutdownChild, RPC_CTRL_TIMEOUT_MS, type ExtensionUIRequest } from "./fork-rpc/wire.ts";
@@ -143,17 +143,33 @@ const PI_COMMANDS: PiForkCommands = {
 };
 
 /**
- * Bridge MCP config for the pi subprocess (`--mcp-config`): a single enabled `aiti`
- * stdio shim entry, so the child agent connects to the pi-web bridge MCP face and gets
- * the extension-contributed tools (e.g. aiti_video_transcribe). The bridge URL is NOT
- * in the file — the shim inherits AITI_BRIDGE_URL from the spawn env (agent-spawn-env
- * auto-injects it from the pi-web instance itself). The global agent mcp.json entry
- * stays untouched (merge semantics make the --mcp-config entry win for this child
- * only). Opt out with AITI_PI_SUBPROCESS_BRIDGE_MCP=0.
- * Returns the config file path, or null when the shim cannot be found / opt-out.
+ * Bridge MCP face for the pi subprocess: idempotently ensure the global agent
+ * `mcp.json` (`<agentDir>/mcp.json`, honouring PI_CODING_AGENT_DIR like pi
+ * itself) carries the `aiti` stdio shim entry, so the child agent connects to
+ * the pi-web bridge MCP face and gets the extension-contributed tools (e.g.
+ * aiti_video_transcribe).
+ *
+ * Why a config entry instead of the historical `--mcp-config` CLI flag: that
+ * flag is not a built-in pi option — it only parses when a loaded extension
+ * claims it (pi-mcp-adapter does; stock pi does not). On machines without such
+ * an extension pi exits with "Unknown option: --mcp-config" and every
+ * subprocess session dies (npm-installed pi-web without pi-mcp-adapter,
+ * 2026-12-02 incident). The global entry is the pi-native channel: the
+ * built-in MCP extension loads `<agentDir>/mcp.json` unconditionally and
+ * pi-mcp-adapter reads the same file, so both stacks pick the shim up.
+ *
+ * The bridge URL is NOT in the entry — the shim inherits AITI_BRIDGE_URL from
+ * the spawn env (agent-spawn-env auto-injects it from the pi-web instance).
+ *
+ * Semantics mirror aiti-bridge's aiti-mcp-register.mjs: an existing `aiti`
+ * entry is only rewritten when its shim path or recorded AITI_SHIM_VERSION is
+ * stale; the rewrite spreads the old entry, so user fields (notably
+ * `enabled: false` — an explicitly disabled entry stays disabled) and user env
+ * vars are preserved. A malformed mcp.json is never touched. Opt out with
+ * AITI_PI_SUBPROCESS_BRIDGE_MCP=0.
  */
-export function bridgeMcpConfigFile(env: Record<string, string | undefined> = process.env): string | null {
-  if (env.AITI_PI_SUBPROCESS_BRIDGE_MCP === "0") return null;
+export function ensureBridgeMcpEntry(env: Record<string, string | undefined> = process.env): void {
+  if (env.AITI_PI_SUBPROCESS_BRIDGE_MCP === "0") return;
   const home = env.HOME || homedir();
   const candidates = [
     env.AITI_WEB_ROOT ? resolve(env.AITI_WEB_ROOT, "node_modules/@aiti-ai/aiti-bridge/bin/aiti-mcp-shim.cjs") : "",
@@ -161,17 +177,64 @@ export function bridgeMcpConfigFile(env: Record<string, string | undefined> = pr
     resolve(home, ".pi/web-dev/node_modules/@aiti-ai/aiti-bridge/bin/aiti-mcp-shim.cjs"),
   ].filter(Boolean);
   let shim = "";
-  for (const p of candidates) { try { readFileSync(p); shim = p; break; } catch { /* next */ } }
-  if (!shim) return null;
-  const file = join(tmpdir(), "aiti-pi-agent-mcp-bridge.json");
-  const content = JSON.stringify({ mcpServers: { aiti: { type: "stdio", command: "node", args: [shim], env: {} } } }, null, 2);
+  let shimVersion = 1;
+  for (const p of candidates) {
+    try {
+      const src = readFileSync(p, "utf8");
+      shim = p;
+      shimVersion = parseInt(/SHIM_VERSION\s*=\s*(\d+)/.exec(src)?.[1] ?? "1", 10) || 1;
+      break;
+    } catch { /* next candidate */ }
+  }
+  if (!shim) return;
+  const agentDir = env.PI_CODING_AGENT_DIR?.trim() || join(home, ".pi", "agent");
+  const file = join(agentDir, "mcp.json");
+  let root: Record<string, unknown>;
   try {
-    mkdirSync(tmpdir(), { recursive: true });
+    const parsed: unknown = JSON.parse(readFileSync(file, "utf8"));
+    if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
+      console.log(`[aiti-pi-agent] bridge mcp entry skipped: ${file} is not a JSON object`);
+      return;
+    }
+    root = parsed as Record<string, unknown>;
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException)?.code !== "ENOENT") {
+      console.log(`[aiti-pi-agent] bridge mcp entry skipped: ${file} is not valid JSON (${(e as Error).message})`);
+      return;
+    }
+    root = {}; // first registration — create the file below
+  }
+  if (root.mcpServers !== undefined && !isPlainRecord(root.mcpServers)) {
+    console.log(`[aiti-pi-agent] bridge mcp entry skipped: ${file} has a non-object "mcpServers"`);
+    return;
+  }
+  const servers = (isPlainRecord(root.mcpServers) ? root.mcpServers : (root.mcpServers = {})) as Record<string, unknown>;
+  const existing = isPlainRecord(servers.aiti) ? ({ ...servers.aiti } as Record<string, unknown>) : null;
+  const prevEnv = existing && isPlainRecord(existing.env) ? ({ ...existing.env } as Record<string, unknown>) : {};
+  const recordedVer = parseInt(String(prevEnv.AITI_SHIM_VERSION ?? "0"), 10) || 0;
+  const recordedShim = Array.isArray(existing?.args) && typeof existing.args[0] === "string" ? existing.args[0] : undefined;
+  const stale = !existing || recordedShim !== shim || recordedVer < shimVersion;
+  if (!stale) return; // up to date — nothing written, `enabled` etc. stay as the user set them
+  const entry: Record<string, unknown> = { ...(existing ?? { type: "stdio", command: "node" }), args: [shim] };
+  delete entry.url; // legacy http shape must not mix with the stdio shim
+  entry.env = { ...prevEnv, AITI_SHIM_VERSION: String(shimVersion) }; // user env vars merged and preserved
+  servers.aiti = entry;
+  try {
+    mkdirSync(agentDir, { recursive: true });
     const tmp = `${file}.tmp-${process.pid}`;
-    writeFileSync(tmp, content, "utf8");
+    writeFileSync(tmp, JSON.stringify(root, null, 2) + "\n", "utf8");
     renameSync(tmp, file); // atomic: concurrent spawns write identical content
-  } catch { return null; }
-  return file;
+    console.log(`[aiti-pi-agent] bridge mcp entry ${existing ? "updated" : "created"} in ${file} (shim v${shimVersion})`);
+    if (entry.enabled === false) {
+      console.log(`[aiti-pi-agent] note: the aiti mcp entry is disabled in ${file} — bridge tools stay unavailable in pi subprocesses until it is enabled`);
+    }
+  } catch (e) {
+    console.log(`[aiti-pi-agent] bridge mcp entry write failed (${file}): ${(e as Error).message}`);
+  }
+}
+
+function isPlainRecord(v: unknown): v is Record<string, unknown> {
+  return typeof v === "object" && v !== null && !Array.isArray(v);
 }
 
 /** pi fork 声明（唯一成员）。 */
@@ -508,9 +571,10 @@ export class PiSpawnHandle extends RpcChildHost {
     const resume = await resolveSessionLaunch(opts);
     const recordId = resume.sessionId;
     argv.push(...resume.args);
-    // Bridge MCP face for the subprocess (extension-contributed tools; no global config change):
-    const bridgeMcpCfg = bridgeMcpConfigFile();
-    if (bridgeMcpCfg) argv.push("--mcp-config", bridgeMcpCfg);
+    // Bridge MCP face for the subprocess (extension-contributed tools): the
+    // pi-native channel is the global agent mcp.json entry — never a CLI flag
+    // (an unclaimed --mcp-config makes stock pi exit; see ensureBridgeMcpEntry).
+    ensureBridgeMcpEntry();
     // cc-switch 语义：pi 系 CLI 原生支持 --provider/--model 启动参数
     if (opts.model?.provider) argv.push("--provider", opts.model.provider);
     if (opts.model?.id) argv.push("--model", opts.model.id);
