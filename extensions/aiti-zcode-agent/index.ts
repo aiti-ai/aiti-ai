@@ -58,6 +58,31 @@ import { createControlledLogin, mountControlledLoginApi } from "@aiti-ai/ext-sha
 type Listener = (event: Record<string, unknown>) => void;
 interface SessionCapabilitiesLike extends Record<string, boolean> {}
 
+/**
+ * Collapse any id spelling to the bare native zcode sid — THE single normalization
+ * point for this extension (2026-11-30 blank-history incident: a composite slipped
+ * into createSession, failed the startsWith("sess_") gate, skipped the history seed
+ * and registered a double-prefixed handle). Callers hand over whatever spelling they
+ * were addressed by: bare native ("sess_x"), the session layer's composite
+ * ("zcode:sess_x"), client round-trip artifacts ("zcode:zcode:sess_x"), or
+ * foreign-prefixed delegation forms ("member:zcode:sess_x"). Leading tokens are
+ * stripped only while the residue keeps a zcode-native shape ("sess_*" or another
+ * strippable prefix); anything else flows through verbatim (provisional "new-*" ids
+ * and genuinely foreign ids must not be silently rewritten).
+ */
+function nativeZcodeSid(value: string): string {
+  let sid = String(value ?? "");
+  for (;;) {
+    if (sid.startsWith("zcode:")) { sid = sid.slice("zcode:".length); continue; }
+    const colon = sid.indexOf(":");
+    if (colon < 0) break;
+    const tail = sid.slice(colon + 1);
+    if (tail.startsWith("sess_") || tail.startsWith("zcode:")) { sid = tail; continue; }
+    break;
+  }
+  return sid;
+}
+
 /** Read-only probe of the zcode session store (WAL-safe for concurrent reads; same contract as the session-manager zcode adapter).
  *  Returns the session's time_updated (epoch ms) as the "external write watermark"; missing db / write lock / read failure → null
  *  (the caller skips the sync, keeps the status quo, retries next turn). */
@@ -516,7 +541,11 @@ class ZcodeHandle {
    * and rebuild from the store (the authoritative zcode db), healing that window.
    */
   anchorHistoryAtSourceRev(): void {
-    if (!this.sessId) return;
+    // Never anchor an EMPTY seed: the watermark would read as "current" on the first
+    // sync and the blank liveHistory would stay locked until the next external write
+    // (any transient seed failure at revival would be unrecoverable for an idle
+    // session). Leaving the anchor at 0 lets syncExternalHistoryIfChanged backfill.
+    if (!this.sessId || this.liveHistory.length === 0) return;
     const rev = readZcodeSessionUpdatedMs(this.sessId);
     if (rev !== null) this.historySeedRevMs = rev;
   }
@@ -1650,7 +1679,19 @@ class ZcodeHandle {
       try {
         const rev = readZcodeSessionUpdatedMs(this.sessId!);
         if (rev === null) return; // db unreadable (missing store / write-lock moment) → skip, retry next turn
-        if (this.historySeedRevMs === 0) { this.historySeedRevMs = rev; return; } // anchor on the first run (the seed taken at handle creation was the latest then)
+        if (this.historySeedRevMs === 0) {
+          // First sync after seeding: with a non-empty seed just anchor (the seed taken
+          // at handle creation was the latest then). An EMPTY seed must backfill from
+          // the source instead — anchoring would pin the blank view (2026-11-30).
+          if (this.liveHistory.length > 0) { this.historySeedRevMs = rev; return; }
+          const parsed0 = await this.parseSessionSvc();
+          if (parsed0?.messages?.length) {
+            this.liveHistory = [];
+            this.seedHistory(parsed0.messages as never[]);
+          }
+          this.historySeedRevMs = rev;
+          return;
+        }
         if (rev <= this.historySeedRevMs) return; // no external advancement
         const parsed = await this.parseSessionSvc();
         if (parsed?.messages?.length) {
@@ -1738,10 +1779,13 @@ async function recycleApi(req: Request, ctx: { path: string[]; method: string })
       { status: 409 },
     );
   }
-  const realSid = id.startsWith("zcode:sess_") ? id.slice("zcode:".length) : "";
+  // Same normalization as createSession: any spelling (double-prefixed round-trips
+  // included) must yield the native sid, or the recreate-below branch silently
+  // degrades to a dispose-only reply.
+  const realSid = nativeZcodeSid(id);
   const cwd = typeof (old as { cwd?: string }).cwd === "string" ? (old as { cwd?: string }).cwd : "";
   try { await old.dispose(); } catch { /* tolerate already-dead */ }
-  if (!realSid) {
+  if (!realSid.startsWith("sess_")) {
     return Response.json({ recycled: true, recreated: false, id, note: "占位会话已释放（未发过消息的空会话），前端下次访问按需重建" });
   }
   const base = recycleSelfBase(req);
@@ -2024,7 +2068,10 @@ export default {
         },
         launchOverride?: LaunchOverride,
       ): Promise<ZcodeHandle> => {
-          const rawSid = options.sessionId ?? "";
+          // Id normalization is centralized HERE (never patched per call site): collapse
+          // every caller spelling to the bare native sid before any gate / id / service
+          // call (see nativeZcodeSid).
+          const rawSid = nativeZcodeSid(options.sessionId ?? "");
           // All Sessions history-row revival: composite id "zcode:sess_xxx" → sid is the real zcode session id
           const isRealSid = rawSid.startsWith("sess_");
           const id = rawSid ? `zcode:${rawSid}` : `zcode:new-${++counter}-${Date.now()}`;
@@ -2070,8 +2117,8 @@ export default {
               throw new Error(START_PLAN_UNSUPPORTED);
             }
             handle.model = { id: seedModelId, provider: "zcode" };
-          } else if (options.sessionId) {
-            const restored = await readExtModelState("zcode", `zcode:${options.sessionId}`);
+          } else if (rawSid) {
+            const restored = await readExtModelState("zcode", `zcode:${rawSid}`);
             if (restored?.selected?.id && parseModelRef(restored.selected.id)) {
               const pid = restored.selected.id.split("/")[0];
               if (channelUsable(pid)) {

@@ -79,7 +79,7 @@ import type { SessionCapabilities, SessionHandle } from "./types.ts";
 import { getHandle as lookupHandle, putHandle, putHandleAt, listAllHandles } from "./handle-store.ts";
 import { HandleSessionAdapter, type WrappedSessionLike } from "./handle-adapter.ts";
 import { findBridgeSessionFileById, findSessionPathById, invalidateSessionListCache, readSessionHeader, resolveSessionPath } from "../session-reader.ts"; // relative path + explicit extension: jiti does not resolve the @/ alias, and ESM requires extensions
-import { describeDetachSupport, getAgentStarters, getDetachedPreference, getWrapperStarter, selectStarter } from "../agent-starter/index.ts";
+import { describeDetachSupport, getAgentStarters, getDetachedPreference, getWrapperStarter, nativeSessionId, selectStarter } from "../agent-starter/index.ts";
 import type { DetachSupportInfo } from "../agent-starter/index.ts";
 import type { ChildProcess } from "node:child_process";
 import { ensurePlaceholder, rebindPlaceholder, aliasPlaceholder, getPlaceholder, isProvisionalExtSid } from "./placeholder.ts";
@@ -270,12 +270,17 @@ function attachDetachedSessionOnce(
   sessionFile?: string,
 ): Promise<DetachedRecovery> {
   const map = attachDetachedInFlightMap();
-  const inflight = map.get(sessionId);
+  // Dedupe by native id: "zcode:sess_x" and "sess_x" are the same hosted process, and
+  // callers race in with different spellings. Two parallel flights would each attach the
+  // wrapper (the second supersedes the first's connection) and the loser handle dies
+  // mid-handshake — one flight per native session, always.
+  const dedupeKey = nativeSessionId(sessionId);
+  const inflight = map.get(dedupeKey);
   if (inflight) return inflight;
   const attempt = attachDetachedSession(sessionId, sessionFile).finally(() => {
-    map.delete(sessionId);
+    map.delete(dedupeKey);
   });
-  map.set(sessionId, attempt);
+  map.set(dedupeKey, attempt);
   return attempt;
 }
 
@@ -286,9 +291,15 @@ async function attachDetachedSession(
   if (!sessionId) return { status: "none" };
   const wrapper = await getWrapperStarter();
   if (!wrapper) return { status: "none" };
-  const entry = wrapper.describe(sessionId);
+  // THE id-contract boundary for detached adoption: providers receive the BARE native
+  // id, no matter which spelling the caller was addressed by (bare / composite /
+  // double-prefixed round-trip). The registry normalizes internally, but a composite
+  // leaking into createSession made the zcode revival build a double-prefixed handle
+  // id and skip its history seed entirely (2026-11-30 blank-history incident).
+  const nativeId = nativeSessionId(sessionId);
+  const entry = wrapper.describe(nativeId);
   if (!entry) return { status: "none" };
-  if (!(await wrapper.holds(sessionId))) return { status: "none" };
+  if (!(await wrapper.holds(nativeId))) return { status: "none" };
   // Exact provider first (the one that spawned the process), then other
   // providers that opted into detachable hosting. A backend that ignores
   // `attached` would spawn a SECOND agent on the same session file — never
@@ -308,12 +319,12 @@ async function attachDetachedSession(
 
   let child: ChildProcess | undefined;
   try {
-    child = await wrapper.attach(sessionId);
+    child = await wrapper.attach(nativeId);
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
     // The wrapper may have exited between the probe and the attach → the file
     // resume path is correct after all.
-    if (!(await wrapper.holds(sessionId))) return { status: "none" };
+    if (!(await wrapper.holds(nativeId))) return { status: "none" };
     return { status: "blocked", reason: `detached attach failed: ${message}` };
   }
   let lastError: unknown;
@@ -321,9 +332,9 @@ async function attachDetachedSession(
     try {
       const handle = await provider.createSession({
         ...(sessionFile ? { sessionFile } : {}),
-        sessionId,
+        sessionId: nativeId,
         ...(entry.cwd ? { cwd: entry.cwd } : {}),
-        attached: { child, sessionId, agentKey: entry.agentKey, ...(entry.cwd ? { cwd: entry.cwd } : {}) },
+        attached: { child, sessionId: nativeId, agentKey: entry.agentKey, ...(entry.cwd ? { cwd: entry.cwd } : {}) },
       });
       // A backend that learns its native id late may announce it right after the
       // adopt (omp): keep the registry entry addressable by that id.
@@ -842,7 +853,10 @@ export async function resolveAttachBySessionId(id: string): Promise<WrappedSessi
  */
 export async function resolveDetachedSession(id: string): Promise<WrappedSessionLike | undefined> {
   if (!id) return undefined;
-  const existing = lookupHandle(id);
+  // Reuse across every spelling first (raw / canonical / native / suffix match): a live
+  // handle for this session means the wrapper is already claimed — re-attaching would
+  // supersede its connection (attach war + replay storm) for zero gain.
+  const existing = findAliveHandleById(id);
   if (existing?.alive()) return new HandleSessionAdapter(existing);
   // Routes see composite ids ("claude:<sid>") while the registry is keyed by the
   // native id — try every spelling (raw, canonical composite, bare native) before giving up.
