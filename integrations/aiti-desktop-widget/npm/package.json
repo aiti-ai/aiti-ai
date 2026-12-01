@@ -1,6 +1,6 @@
 {
   "name": "@aiti-ai/aiti-desktop-widget",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Cross-platform frameless desktop widget shell — native binary fetched on first run with justget multi-source racing",
   "type": "module",
   "bin": {

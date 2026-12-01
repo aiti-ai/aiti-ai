@@ -10,9 +10,11 @@
 //! Build: `cargo build --release` (or `npx tauri build` when bundling).
 
 mod display;
+mod geometry;
 mod local_server;
 
 use std::io::{BufRead, Write};
+use std::path::{Path, PathBuf};
 
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -88,6 +90,14 @@ struct Config {
     /// Static root for `html` (default: the HTML file's directory).
     root: String,
     allow_remote: bool,
+    /// Window/taskbar icon (png or ico); empty = the embedded default icon.
+    icon: String,
+    /// Create a system tray icon with a Show/Hide/Quit menu.
+    tray: bool,
+    /// Remember and restore the window geometry across runs.
+    persist_geometry: bool,
+    /// Geometry state file (default: the app config dir's geometry.json).
+    state_file: String,
     window: WindowCfg,
 }
 
@@ -99,6 +109,10 @@ impl Default for Config {
             html: String::new(),
             root: String::new(),
             allow_remote: false,
+            icon: String::new(),
+            tray: false,
+            persist_geometry: false,
+            state_file: String::new(),
             window: WindowCfg::default(),
         }
     }
@@ -196,6 +210,10 @@ fn apply_cli(cfg: &mut Config, key: &str, value: &str) {
         "drag-region" => win.drag_region = value.to_string(),
         "all-workspaces" => win.all_workspaces = need_bool(key, value),
         "allow-remote" => cfg.allow_remote = need_bool(key, value),
+        "icon" => cfg.icon = value.to_string(),
+        "tray" => cfg.tray = need_bool(key, value),
+        "persist-geometry" => cfg.persist_geometry = need_bool(key, value),
+        "state-file" => cfg.state_file = value.to_string(),
         other => die(&format!("unknown option --{other}")),
     }
 }
@@ -318,7 +336,23 @@ fn main() {
         i += 1;
     }
 
+    let context: tauri::Context<tauri::Wry> = tauri::generate_context!();
     let mut merged = Value::Object(Default::default());
+    // User-level defaults: the app config dir's default.json (installers create it;
+    // bare binaries usually have none). Lowest precedence of the file layers — CLI
+    // and --config/--config-json always win.
+    if let Some(dir) = app_config_dir(&context.config().identifier) {
+        let default_path = dir.join("default.json");
+        if default_path.is_file() {
+            match std::fs::read_to_string(&default_path) {
+                Ok(text) => match serde_json::from_str::<Value>(&text) {
+                    Ok(value) => merge(&mut merged, value),
+                    Err(e) => eprintln!("aiti-desktop-widget: ignoring invalid default.json: {e}"),
+                },
+                Err(e) => eprintln!("aiti-desktop-widget: cannot read default.json: {e}"),
+            }
+        }
+    }
     if let Some(path) = &config_file {
         let text = std::fs::read_to_string(path)
             .unwrap_or_else(|e| die(&format!("cannot read config {path:?}: {e}")));
@@ -412,7 +446,28 @@ fn main() {
         die("--click-through and --draggable are mutually exclusive (a click-through window cannot receive drag events)");
     }
 
-    run(cfg);
+    let state_path: Option<PathBuf> = if !cfg.state_file.trim().is_empty() {
+        Some(PathBuf::from(cfg.state_file.trim()))
+    } else if cfg.persist_geometry {
+        app_config_dir(&context.config().identifier).map(|dir| dir.join("geometry.json"))
+    } else {
+        None
+    };
+    // An explicit CLI placement wins over the persisted geometry: passing x/y/display/
+    // center on the CLI means the caller knows where the window belongs this time.
+    let restore_geometry = cfg.persist_geometry
+        && !cli
+            .iter()
+            .any(|(key, _)| matches!(key.as_str(), "x" | "y" | "display" | "center"));
+    let icon = if cfg.icon.trim().is_empty() {
+        None
+    } else {
+        Some(match load_icon(cfg.icon.trim()) {
+            Ok(image) => image,
+            Err(e) => die(&e),
+        })
+    };
+    run(cfg, state_path, restore_geometry, icon);
 }
 
 fn print_help() {
@@ -457,6 +512,10 @@ fn print_help() {
     println!("  --resizable <bool>       default false (size locked via min=max constraints)");
     println!("  --zoom <factor>          page zoom 0.1..5.0 (default 1.0; macOS 11+)");
     println!("  --allow-remote <bool>    allow non-localhost URLs (default false)");
+    println!("  --icon <path>            window/taskbar icon (png or ico)");
+    println!("  --tray <bool>            system tray icon with Show/Hide/Quit (default false)");
+    println!("  --persist-geometry <bool>  remember/restore size & position (default false)");
+    println!("  --state-file <path>      geometry state file (default <config dir>/geometry.json)");
     println!("  --config <path>          runtime JSON config");
     println!("  --config-json <json>     inline runtime JSON config");
     println!("  -h, --help               show this help");
@@ -464,10 +523,17 @@ fn print_help() {
     println!();
     println!("Precedence: CLI > --config / --config-json > defaults.");
     println!("stdin JSONL: {{\"cmd\":\"move\",\"x\":..,\"y\":..}} / move+display / center / resize / navigate / set / displays / close");
-    println!("stdout JSONL: ready (url, display, monitors) / displays / moved / resized / closed");
+    println!(
+        "stdout JSONL: ready (url, display, monitors, x, y, width, height) / displays / moved / resized / tray / closed"
+    );
 }
 
-fn run(cfg: Config) {
+fn run(
+    cfg: Config,
+    state_path: Option<PathBuf>,
+    restore_geometry: bool,
+    icon: Option<tauri::image::Image<'static>>,
+) {
     let init_script = if cfg.window.draggable {
         Some(drag_script(&cfg.window.drag_region))
     } else {
@@ -479,8 +545,30 @@ fn run(cfg: Config) {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .setup(move |app| {
-            let win = &cfg.window;
+            let mut win = cfg.window.clone();
             let displays = displays_from_app(app.handle());
+            // Restore persisted geometry (opt-in). If the saved geometry no longer
+            // lands on any current monitor (unplugged display, resolution change),
+            // fall back to centering instead of restoring an off-screen window.
+            if restore_geometry {
+                if let Some(path) = &state_path {
+                    if let Some(saved) = geometry::load_entry(path, &win.title) {
+                        if saved.restorable_on(&displays) {
+                            win.width = saved.width;
+                            win.height = saved.height;
+                            win.x = Some(saved.x);
+                            win.y = Some(saved.y);
+                            win.display = None;
+                            win.center = false;
+                        } else {
+                            win.x = None;
+                            win.y = None;
+                            win.display = None;
+                            win.center = true;
+                        }
+                    }
+                }
+            }
             let selected = if win.display.is_some() || win.center {
                 match display::select_display(&displays, win.display.as_deref()) {
                     Ok(index) => Some(index),
@@ -521,6 +609,14 @@ fn run(cfg: Config) {
             if let Some(script) = &init_script {
                 builder = builder.initialization_script(script.clone());
             }
+            if let Some(image) = &icon {
+                // The image data was already decoded successfully in load_icon; a
+                // failure here means the platform rejected a valid image, which is
+                // fatal (the builder is consumed by icon() and cannot be recovered).
+                builder = builder
+                    .icon(image.clone())
+                    .map_err(|e| format!("icon rejected: {e}"))?;
+            }
             let window = builder.build()?;
             // Position before show() so a placement on a secondary monitor never flashes
             // at the default location. Physical coordinates avoid mixed-DPI scaling errors
@@ -554,14 +650,32 @@ fn run(cfg: Config) {
             if win.click_through {
                 let _ = window.set_ignore_cursor_events(true);
             }
-            emit(json!({
+            if cfg.tray {
+                if let Err(e) = build_tray(app.handle(), icon.as_ref()) {
+                    eprintln!("aiti-desktop-widget: tray unavailable: {e}");
+                }
+            }
+            let writer = match (&state_path, cfg.persist_geometry) {
+                (Some(path), true) => {
+                    Some(geometry::GeometryWriter::spawn(path.clone()))
+                }
+                _ => None,
+            };
+            let mut ready = json!({
                 "t": "ready",
                 "label": "main",
                 "url": initial_url,
                 "display": selected,
                 "monitors": monitors_json(&displays),
-            }));
-            watch_events(window.clone());
+            });
+            if let Some(g) = capture_geometry(&window) {
+                ready["x"] = json!(g.x);
+                ready["y"] = json!(g.y);
+                ready["width"] = json!(g.width);
+                ready["height"] = json!(g.height);
+            }
+            emit(ready);
+            watch_events(window.clone(), writer, state_path, win.title.clone());
             start_stdin(window, allow_remote, !win.resizable, win.width, win.height);
             Ok(())
         })
@@ -652,7 +766,12 @@ fn current_display(window: &WebviewWindow, displays: &[display::DisplayInfo]) ->
     display::display_at(displays, cx, cy)
 }
 
-fn watch_events(window: WebviewWindow) {
+fn watch_events(
+    window: WebviewWindow,
+    writer: Option<geometry::GeometryWriter>,
+    state_path: Option<PathBuf>,
+    title: String,
+) {
     let handle = window.clone();
     window.on_window_event(move |event| match event {
         tauri::WindowEvent::Moved(pos) => {
@@ -662,6 +781,11 @@ fn watch_events(window: WebviewWindow) {
                 "x": f64::from(pos.x) / scale,
                 "y": f64::from(pos.y) / scale,
             }));
+            if let Some(writer) = &writer {
+                if let Some(g) = capture_geometry(&handle) {
+                    writer.update(&title, g);
+                }
+            }
         }
         tauri::WindowEvent::Resized(size) => {
             let scale = handle.scale_factor().unwrap_or(1.0);
@@ -670,8 +794,22 @@ fn watch_events(window: WebviewWindow) {
                 "width": f64::from(size.width) / scale,
                 "height": f64::from(size.height) / scale,
             }));
+            if let Some(writer) = &writer {
+                if let Some(g) = capture_geometry(&handle) {
+                    writer.update(&title, g);
+                }
+            }
         }
-        tauri::WindowEvent::CloseRequested { .. } => emit(json!({ "t": "closed" })),
+        tauri::WindowEvent::CloseRequested { .. } => {
+            // Last write wins synchronously: the debounced writer may still have the
+            // pre-close state queued while the process is about to exit.
+            if let Some(path) = &state_path {
+                if let Some(g) = capture_geometry(&handle) {
+                    let _ = geometry::save_entry(path, &title, &g);
+                }
+            }
+            emit(json!({ "t": "closed" }));
+        }
         tauri::WindowEvent::Destroyed => emit(json!({ "t": "destroyed" })),
         _ => {}
     });
@@ -838,6 +976,127 @@ fn place_on_display(
     window
         .set_position(PhysicalPosition::new(px, py))
         .map_err(|e| e.to_string())
+}
+
+/// Current window geometry in logical screen coordinates — the same units the
+/// moved/resized events and the persisted state use, so restore and save stay
+/// symmetric across DPI scales.
+fn capture_geometry(window: &WebviewWindow) -> Option<geometry::Geometry> {
+    let scale = window.scale_factor().ok()?;
+    let position = window.outer_position().ok()?;
+    let size = window.outer_size().ok()?;
+    Some(geometry::Geometry {
+        width: f64::from(size.width) / scale,
+        height: f64::from(size.height) / scale,
+        x: f64::from(position.x) / scale,
+        y: f64::from(position.y) / scale,
+    })
+}
+
+/// App config dir computed from the identifier in tauri.conf.json (the same location
+/// Tauri's path resolver would use): Linux `~/.config/<id>`, macOS
+/// `~/Library/Application Support/<id>`, Windows `%APPDATA%\<id>`. Computed by hand
+/// so `default.json` can be found before the Tauri app is built.
+fn app_config_dir(identifier: &str) -> Option<PathBuf> {
+    let base = if cfg!(target_os = "windows") {
+        PathBuf::from(std::env::var_os("APPDATA")?)
+    } else if cfg!(target_os = "macos") {
+        PathBuf::from(std::env::var_os("HOME")?)
+            .join("Library")
+            .join("Application Support")
+    } else {
+        match std::env::var_os("XDG_CONFIG_HOME") {
+            Some(dir) if Path::new(&dir).is_absolute() => PathBuf::from(dir),
+            _ => PathBuf::from(std::env::var_os("HOME")?).join(".config"),
+        }
+    };
+    Some(base.join(identifier))
+}
+
+/// Decode a png/ico icon into an owned image (safe to keep for the tray lifetime).
+fn load_icon(path: &str) -> Result<tauri::image::Image<'static>, String> {
+    let bytes = std::fs::read(path).map_err(|e| format!("cannot read icon {path:?}: {e}"))?;
+    let image = tauri::image::Image::from_bytes(&bytes)
+        .map_err(|e| format!("cannot decode icon {path:?}: {e}"))?;
+    Ok(tauri::image::Image::new_owned(
+        image.rgba().to_vec(),
+        image.width(),
+        image.height(),
+    ))
+}
+
+/// Shell-side tray (opt-in `--tray true`): a generic Show/Hide/Quit menu so any page
+/// gets tray controls even when it cannot build its own (remote URLs get no core
+/// permissions). Menu actions are also reported on stdout for scripting.
+fn build_tray(
+    app: &tauri::AppHandle,
+    icon: Option<&tauri::image::Image<'static>>,
+) -> Result<(), String> {
+    use tauri::Manager;
+    use tauri::menu::{Menu, MenuItem};
+    use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
+
+    let show = MenuItem::with_id(app, "widget-tray-show", "Show", true, None::<&str>)
+        .map_err(|e| e.to_string())?;
+    let hide = MenuItem::with_id(app, "widget-tray-hide", "Hide", true, None::<&str>)
+        .map_err(|e| e.to_string())?;
+    let quit = MenuItem::with_id(app, "widget-tray-quit", "Quit", true, None::<&str>)
+        .map_err(|e| e.to_string())?;
+    let menu = Menu::with_items(app, &[&show, &hide, &quit]).map_err(|e| e.to_string())?;
+
+    let mut builder = TrayIconBuilder::with_id("main-tray")
+        .menu(&menu)
+        .show_menu_on_left_click(false)
+        .on_menu_event(|app, event| {
+            let id = event.id().as_ref();
+            let Some(window) = app.get_webview_window("main") else {
+                return;
+            };
+            match id {
+                "widget-tray-show" => {
+                    let _ = window.show();
+                    let _ = window.set_focus();
+                    emit(json!({ "t": "tray", "id": "main-tray", "action": "show" }));
+                }
+                "widget-tray-hide" => {
+                    let _ = window.hide();
+                    emit(json!({ "t": "tray", "id": "main-tray", "action": "hide" }));
+                }
+                "widget-tray-quit" => {
+                    emit(json!({ "t": "tray", "id": "main-tray", "action": "quit" }));
+                    app.exit(0);
+                }
+                _ => {}
+            }
+        })
+        .on_tray_icon_event(|tray, event| {
+            // Left click toggles the window; right click opens the menu.
+            if let TrayIconEvent::Click {
+                button: MouseButton::Left,
+                button_state: MouseButtonState::Up,
+                ..
+            } = event
+            {
+                let app = tray.app_handle();
+                if let Some(window) = app.get_webview_window("main") {
+                    if window.is_visible().unwrap_or(true) {
+                        let _ = window.hide();
+                    } else {
+                        let _ = window.show();
+                        let _ = window.set_focus();
+                    }
+                }
+            }
+        });
+    builder = match icon {
+        Some(image) => builder.icon(image.clone()),
+        None => match app.default_window_icon() {
+            Some(image) => builder.icon(image.clone()),
+            None => builder,
+        },
+    };
+    builder.build(app).map_err(|e| e.to_string())?;
+    Ok(())
 }
 
 /// Inject a drag handle. Priority: page-provided `data-tauri-drag-region` > `--drag-region`
