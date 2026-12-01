@@ -31,7 +31,8 @@ const alive = (pid) => { try { process.kill(pid, 0); return true; } catch { retu
 console.log("▶ I2-A socket 未就绪：重试窗内存活 + 缓冲；耗尽后 exit(1)");
 {
   const missing = path.join(TMP, "never-listening.sock");
-  const proc = spawn(process.execPath, [CONNECTOR, "--socket", missing], { stdio: ["pipe", "pipe", "pipe"] });
+  const proc = spawn(process.execPath, [CONNECTOR, "--socket", missing], {
+ windowsHide: true, stdio: ["pipe", "pipe", "pipe"] });
   let stderr = "";
   proc.stderr.on("data", (d) => { stderr += d.toString(); });
   await new Promise((r) => setTimeout(r, 2000));
@@ -56,7 +57,8 @@ console.log("▶ I2-B 已连通后 socket 被对端关闭 → stdout EOF，宿�
     c.once("data", () => c.destroy());
   });
   await new Promise((r) => server.listen(sockPath, r));
-  const proc = spawn(process.execPath, [CONNECTOR, "--socket", sockPath], { stdio: ["pipe", "pipe", "pipe"] });
+  const proc = spawn(process.execPath, [CONNECTOR, "--socket", sockPath], {
+ windowsHide: true, stdio: ["pipe", "pipe", "pipe"] });
   let stdoutEnded = false;
   proc.stdout.on("end", () => { stdoutEnded = true; });
   await new Promise((r) => setTimeout(r, 500)); // 等 connect

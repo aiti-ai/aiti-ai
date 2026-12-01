@@ -52,6 +52,7 @@ export async function scan(): Promise<{ raw: Map<number, RawProc>; details: Map<
   const { stdout } = await exec("ps", ["-axo", "pid=,ppid=,pcpu=,rss=,stat=,etime=,uid=,command="], {
     maxBuffer: 16 * 1024 * 1024,
     timeout: 8000,
+    windowsHide: true,
   });
   const raw = new Map<number, RawProc>();
   const details = new Map<number, ProcDetail>();
@@ -110,6 +111,7 @@ export async function listenByPid(): Promise<{ map: Map<number, string[]>; note?
     const { stdout } = await exec("lsof", ["-nP", "-a", "-iTCP", "-sTCP:LISTEN"], {
       maxBuffer: 4 * 1024 * 1024,
       timeout: 8000,
+      windowsHide: true,
     });
     return { map: core.parseLsofListen(String(stdout || "")) };
   } catch (e: any) {

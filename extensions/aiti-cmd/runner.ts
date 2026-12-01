@@ -429,6 +429,7 @@ export function createRunner(audit: { append: (r: AuditRecord) => void; writeOut
         }
         const startPty = () => {
           const p = ptyMod.spawn(prog, args, {
+            windowsHide: true,
             name: "xterm-256color",
             cols: 100, rows: 30,
             cwd,
@@ -481,6 +482,7 @@ export function createRunner(audit: { append: (r: AuditRecord) => void; writeOut
       ? ["-q", "/dev/null", command]
       : ["-qec", command, "/dev/null"];
     const child = spawn("script", args, {
+      windowsHide: true,
       cwd: cwd || undefined,
       env: { ...process.env, ...(env || {}), TERM: "xterm-256color" },
       stdio: ["pipe", "pipe", "inherit"],

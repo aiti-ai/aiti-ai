@@ -50,7 +50,7 @@ if (target === "both") {
   }
   let rc = 0;
   for (const t of ["staging", "official"]) {
-    const r = spawnSync(process.execPath, [self, "--target", t, ...rest], { stdio: "inherit" });
+    const r = spawnSync(process.execPath, [self, "--target", t, ...rest], { windowsHide: true, stdio: "inherit" });
     if (r.status) rc = r.status;
   }
   process.exit(rc);

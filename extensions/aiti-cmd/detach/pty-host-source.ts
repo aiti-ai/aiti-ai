@@ -185,6 +185,7 @@ function main() {
     const req = createRequire(path.join(nodeModules || process.cwd(), "index.js"));
     const ptyMod = req("node-pty");
     pty = ptyMod.spawn(String(cfg.file || process.env.SHELL || "/bin/bash"), Array.isArray(cfg.args) ? cfg.args : [], {
+      windowsHide: true,
       name: "xterm-256color",
       cols: Math.max(2, Number(cfg.cols) || 80),
       rows: Math.max(2, Number(cfg.rows) || 24),

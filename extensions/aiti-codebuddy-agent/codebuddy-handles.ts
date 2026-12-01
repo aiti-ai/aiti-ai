@@ -97,6 +97,7 @@ export interface AgentStarterLike {
     command: string,
     args: string[],
     options?: {
+      windowsHide: true,
       env?: Record<string, string>;
       cwd?: string;
       shell?: boolean | string;
@@ -645,6 +646,7 @@ export class CodebuddyStreamHandle extends CodebuddyHandleBase {
     });
     const child = init.agentStarter
       ? await init.agentStarter.spawn(launch.command, launch.args, {
+          windowsHide: true,
           shell: launch.shell,
           cwd: init.cwd || process.cwd(),
           env: launch.env as Record<string, string>,
@@ -652,6 +654,7 @@ export class CodebuddyStreamHandle extends CodebuddyHandleBase {
           sessionId: nativeKey,
         })
       : spawn(launch.command, launch.args, {
+          windowsHide: true,
           shell: launch.shell,
           cwd: init.cwd || process.cwd(),
           stdio: ["pipe", "pipe", "pipe"],
