@@ -47,7 +47,8 @@ export interface CliCommand {
 /** Generic CLI capture (full stdout + kill on timeout; reused by probes such as opencode models). */
 export function runCliCapture(cmd: string, args: string[], opts: { timeoutMs: number; env?: Record<string, string> }): Promise<{ stdout: string; code: number | null; timedOut: boolean }> {
   return new Promise((resolve) => {
-    const child = spawn(cmd, args, { stdio: ["ignore", "pipe", "pipe"], env: opts.env });
+    const child = spawn(cmd, args, {
+ windowsHide: true, stdio: ["ignore", "pipe", "pipe"], env: opts.env });
     let stdout = "";
     let settled = false;
     const timer = setTimeout(() => {

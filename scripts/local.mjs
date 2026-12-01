@@ -161,12 +161,14 @@ function run(cmd, args, { cwd = REPO, env = process.env } = {}) {
         cwd,
         env,
         shell: true,
+        windowsHide: true, // console-less parents (mintty, GUI launch) would otherwise pop a cmd.exe window per child
         stdio: ["ignore", "pipe", "pipe"],
       });
     } else {
       child = spawn(cmd, args, {
         cwd,
         env,
+        windowsHide: true,
         stdio: ["ignore", "pipe", "pipe"],
       });
     }
@@ -216,6 +218,7 @@ async function ensureRootDeps() {
       cwd: REPO,
       env: process.env,
       shell: process.platform === "win32",
+      windowsHide: true,
       stdio: "inherit",
     });
     child.on("close", (code) => resolveRun(code ?? -1));
@@ -794,6 +797,7 @@ async function start() {
       const child = spawn(process.execPath, [bin, "build", WEBPACK ? "--webpack" : "--turbopack"], {
         cwd: REPO,
         env: buildEnv,
+        windowsHide: true,
         stdio: "inherit",
       });
       child.on("close", (code) => resolveBuild(code ?? -1));
@@ -806,7 +810,7 @@ async function start() {
   const child = spawn(
     process.execPath,
     [bin, PROD ? "start" : "dev", "-H", "127.0.0.1", "-p", String(PORT)],
-    { cwd: REPO, env, stdio: "inherit" },
+    { cwd: REPO, env, windowsHide: true, stdio: "inherit" },
   );
   child.on("error", (e) => fail(`failed to start next: ${e.message}`));
   child.on("close", (code) => process.exit(code ?? 0));

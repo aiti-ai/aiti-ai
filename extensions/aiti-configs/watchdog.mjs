@@ -38,7 +38,7 @@ for (const a of rest.slice(1)) {
 const ctx = { configDir: dataDir }; // 数据分层：dataDir 参数语义=扩展配置区（legacyDir，供旧配置一次性迁移）
 
 function gitRun(repo, args2) {
-  return execSync("git " + args2, { cwd: repo, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).toString().trim();
+  return execSync("git " + args2, { cwd: repo, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], windowsHide: true }).toString().trim();
 }
 function p(title, body) { console.log("\n### " + title + "\n" + (body === "" ? "（空）" : body)); }
 function jsonOrText(v) {

@@ -494,7 +494,8 @@ export default {
         // detached 启动单个候选；ENOENT 等经 error 事件 reject → 调用方换下一个候选
         const trySpawn = (cmd: string, args: string[]) => new Promise<void>((resolve, reject) => {
           try {
-            const child = spawn(cmd, args, { detached: true, stdio: "ignore" });
+            const child = spawn(cmd, args, {
+ windowsHide: true, detached: true, stdio: "ignore" });
             child.once("error", reject);
             child.once("spawn", () => resolve());
             child.unref();
@@ -817,7 +818,8 @@ export default {
         return new Response(
           new ReadableStream({
             start(controller) {
-              const proc = spawn("tar", ["czf", "-", "-C", parent, name], { stdio: ["ignore", "pipe", "pipe"] });
+              const proc = spawn("tar", ["czf", "-", "-C", parent, name], {
+ windowsHide: true, stdio: ["ignore", "pipe", "pipe"] });
               const errBuf: Buffer[] = [];
               proc.stderr.on("data", (d) => errBuf.push(d));
               proc.stdout.on("data", (chunk: Buffer) => controller.enqueue(new Uint8Array(chunk)));

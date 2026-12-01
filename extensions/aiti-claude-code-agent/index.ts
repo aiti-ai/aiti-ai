@@ -284,6 +284,7 @@ export interface AgentStarterLike {
     command: string,
     args: string[],
     options?: {
+      windowsHide: true,
       env?: Record<string, string>;
       cwd?: string;
       shell?: boolean | string;
@@ -502,7 +503,11 @@ export class ClaudeCodeHandle {
           source: "skill" as const,
         }));
       }
-      this.emit({ type: "agent_start", sessionId: this.id, model: this.model });
+      // `resumed`: readiness announcement after the CLI init handshake, NOT a run
+      // start (CC stream-json emits init at every process start, cold open included).
+      // The frontend (since 2026-11-23) and the host adapter both claim no run for it;
+      // unflagged it opened the adapter's run-intent window on a mere session open.
+      this.emit({ type: "agent_start", sessionId: this.id, model: this.model, resumed: true });
       return;
     }
 
@@ -753,6 +758,7 @@ export class ClaudeCodeHandle {
     const spawnSessionId = opts.sessionId ?? `new-${randomUUID()}`;
     const child = opts.agentStarter
       ? await opts.agentStarter.spawn(launch.command, launch.args, {
+          windowsHide: true,
           shell: launch.shell,
           cwd: opts.cwd || process.cwd(),
           env: launch.env as Record<string, string>,
@@ -760,6 +766,7 @@ export class ClaudeCodeHandle {
           sessionId: spawnSessionId,
         })
       : spawn(launch.command, launch.args, {
+          windowsHide: true,
           shell: launch.shell,
           cwd: opts.cwd || process.cwd(),
           stdio: ["pipe", "pipe", "pipe"],

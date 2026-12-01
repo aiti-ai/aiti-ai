@@ -36,7 +36,8 @@ function cachePath(configDir: string, ...segments: string[]): string {
 export function macExec(cmd: string, args: string[], timeoutMs = 5000): Promise<{ out: string; code: number }> {
   return new Promise((resolve) => {
     try {
-      execFile(cmd, args, { timeout: timeoutMs, encoding: "utf8", maxBuffer: 4 << 20 },
+      execFile(cmd, args, {
+ windowsHide: true, timeout: timeoutMs, encoding: "utf8", maxBuffer: 4 << 20 },
         (err: (Error & { code?: number }) | null, stdout: string) =>
           resolve({ out: String(stdout || ""), code: err ? ((typeof (err as any).code === "number" ? (err as any).code : 1)) : 0 }));
     } catch {

@@ -28,6 +28,7 @@ async function git(cwd: string, args: string[], maxBuffer = GIT_STATUS_MAX_BUFFE
   // stat cache (index.lock) on every call — a write into .git that directory
   // watchers see as a change, and that wakes every other tool watching the repo.
   const { stdout } = await execFileAsync("git", ["--no-optional-locks", "-C", cwd, ...args], {
+    windowsHide: true,
     timeout: GIT_TIMEOUT_MS,
     maxBuffer,
     env: projectGitEnvironment(),

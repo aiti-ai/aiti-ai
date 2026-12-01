@@ -113,7 +113,8 @@ async function findRunning(configPath?: string): Promise<{ pid: number; cmdline:
       const out = await execFileAsync("powershell.exe", [
         "-NoProfile", "-NonInteractive", "-Command",
         'Get-CimInstance Win32_Process | ForEach-Object { "$($_.ProcessId)`t$($_.Name)`t$($_.CommandLine)" }',
-      ], { timeoutMs: 15000 });
+      ], {
+ windowsHide: true, timeoutMs: 15000 });
       for (const r of parseCimTable(out)) {
         if (!/^cc-connect(\.exe)?$/i.test(r.name)) continue;
         if (configPath && !r.cmdline.includes(configPath)) continue;
@@ -123,7 +124,8 @@ async function findRunning(configPath?: string): Promise<{ pid: number; cmdline:
     return null;
   }
   try {
-    const out = await execFileAsync("ps", ["-eo", "pid,args"], { timeoutMs: 10000 });
+    const out = await execFileAsync("ps", ["-eo", "pid,args"], {
+ windowsHide: true, timeoutMs: 10000 });
     for (const line of out.split("\n")) {
       const m = line.trim().match(/^(\d+)\s+(.+)$/);
       if (!m) continue;
@@ -425,7 +427,8 @@ export async function stop(m: ManagerOpts): Promise<{ ok: boolean; error?: strin
     // Windows 无 POSIX 信号（process.kill SIGTERM 实为 TerminateProcess 硬杀且不杀子进程）——
     // lessons §0.2 样板：taskkill /T /F 树杀；无优雅退出（flush 丢与否取决于上游），note 里注明
     try {
-      await execFileAsync("taskkill", ["/PID", String(pid), "/T", "/F"], { timeoutMs: 8000 });
+      await execFileAsync("taskkill", ["/PID", String(pid), "/T", "/F"], {
+ windowsHide: true, timeoutMs: 8000 });
       proc.clearRuntime(m.dataDir);
       return { ok: true, note: `已树杀（pid ${pid}，Windows taskkill 强杀，无优雅退出）` };
     } catch (e: any) {

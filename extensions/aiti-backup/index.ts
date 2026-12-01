@@ -143,7 +143,8 @@ async function startRun(sourceId: string) {
     "--keep-count",
     String(cfg.keepCount ?? 7),
   ];
-  const child = spawn(process.execPath, args, { stdio: ["ignore", "pipe", "pipe"] });
+  const child = spawn(process.execPath, args, {
+ windowsHide: true, stdio: ["ignore", "pipe", "pipe"] });
   current = { sourceId, child, startedAt: Date.now(), summary: null, errorMessage: null };
 
   let buf = "";

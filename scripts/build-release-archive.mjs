@@ -69,7 +69,7 @@ const run = (cmd, cwd, label) => {
   // 变成 dev 形态产物（distDir=.next-dev、路由带 /dev 前缀）；CI 干净环境不受影响，剔除后两端一致。
   const env = { ...process.env, NODE_OPTIONS };
   for (const k of ["PI_WEB_DEV_DIST", "PI_WEB_BASE_PATH", "PI_WEB_BUILD_BASEPATH", "PI_WEB_DIST_DIR"]) delete env[k];
-  const r = spawnSync(cmd, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], shell: true, env });
+  const r = spawnSync(cmd, { windowsHide: true, cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], shell: true, env });
   if (r.status !== 0) {
     console.error((r.stderr || "").slice(-1500));
     throw new Error(`${label || cmd} 失败 (exit ${r.status})`);
@@ -79,7 +79,7 @@ const run = (cmd, cwd, label) => {
 
 const dirSize = (p) => {
   try {
-    const out = execSync(`du -sk ${JSON.stringify(p)}`, { encoding: "utf8", shell: true }).trim();
+    const out = execSync(`du -sk ${JSON.stringify(p)}`, { windowsHide: true, encoding: "utf8", shell: true }).trim();
     return Number(out.split("\t")[0]) * 1024;
   } catch {
     return 0; // du 缺失（如 win32 本地跑）时退化为 0，只影响日志展示
@@ -294,7 +294,7 @@ if (!POSTPROCESS_ONLY) {
 postProcessUniversal(appDir);
 
 // ---- 5) 自检：关键构件齐全（扩展 dist / .next / patches / 无 node_modules 嵌套残留）----
-const listing = execSync(`find . -path ./node_modules -prune -o -type f -print`, { cwd: appDir, encoding: "utf8", shell: true });
+const listing = execSync(`find . -path ./node_modules -prune -o -type f -print`, { windowsHide: true, cwd: appDir, encoding: "utf8", shell: true });
 const count = (re) => (listing.match(new RegExp(re, "gm")) || []).length;
 const checks = {
   "扩展 dist 文件": count("^\\./extensions/[^/]+/dist/[^/]+$"),
@@ -339,7 +339,7 @@ run(`tar -cJf ${JSON.stringify(tarXzPath)} ${JSON.stringify(appBase)}`, dirname(
 // ---- 7) sha256（随资产上传，release job 合并为 checksums.txt；更新器下载时校验）----
 for (const asset of [tarXzPath]) {
   if (!existsSync(asset)) continue;
-  const sha = spawnSync(`sha256sum ${JSON.stringify(asset)}`, { encoding: "utf8", shell: true });
+  const sha = spawnSync(`sha256sum ${JSON.stringify(asset)}`, { windowsHide: true, encoding: "utf8", shell: true });
   if (sha.status !== 0) throw new Error(`sha256sum failed for ${asset}`);
   writeFileSync(`${asset}.sha256`, sha.stdout);
   console.log(`[release] ${(sha.stdout.match(/^[0-9a-f]+/) || ["sha?"])[0].slice(0, 16)}…  ${asset.split("/").pop().split("\\").pop()}`);

@@ -402,7 +402,8 @@ function runJustget(url, mirrors, outPath, timeoutMs) {
     const cmd = jg.endsWith(".js") || jg.endsWith(".mjs") ? process.execPath : jg;
     const cli = jg.endsWith(".js") || jg.endsWith(".mjs") ? args : args.slice(1);
     try {
-      const child = execFile(cmd, cli, { timeout: (timeoutMs || 60000) + 15000, maxBuffer: 1 << 24 }, (err, stdout, stderr) => {
+      const child = execFile(cmd, cli, {
+ windowsHide: true, timeout: (timeoutMs || 60000) + 15000, maxBuffer: 1 << 24 }, (err, stdout, stderr) => {
         if (err) return resolve({ ok: false, error: String(stderr || err.message || "").slice(0, 300) });
         resolve({ ok: true, output: String(stdout || "").slice(0, 500) });
       });

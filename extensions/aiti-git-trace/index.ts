@@ -172,7 +172,8 @@ function compactRepos(dryRun: boolean): void {
   if (dryRun) args.push("--dry-run");
   try {
     const { spawn } = require("node:child_process") as typeof import("node:child_process");
-    const child = spawn(process.execPath, args, { detached: true, stdio: "ignore" });
+    const child = spawn(process.execPath, args, {
+ windowsHide: true, detached: true, stdio: "ignore" });
     child.on("error", (e) => console.warn("[aiti-git-trace·compact] 子进程失败:", e.message));
     child.unref();
     console.log("[aiti-git-trace·compact] 已派发子进程" + (dryRun ? "（dry-run）" : "") + "：" + script);

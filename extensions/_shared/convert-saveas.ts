@@ -24,7 +24,8 @@ import { basename, dirname, isAbsolute, join, normalize, sep } from "node:path";
  *  version keeps the semantics without occupying the main thread. */
 function execFileP(bin: string, args: string[], timeoutMs: number): Promise<void> {
   return new Promise((resolve, reject) => {
-    execFile(bin, args, { timeout: timeoutMs, maxBuffer: 16 * 1024 * 1024, stdio: ["ignore", "ignore", "pipe"] }, (err) => (err ? reject(err) : resolve()));
+    execFile(bin, args, {
+ windowsHide: true, timeout: timeoutMs, maxBuffer: 16 * 1024 * 1024, stdio: ["ignore", "ignore", "pipe"] }, (err) => (err ? reject(err) : resolve()));
   });
 }
 
