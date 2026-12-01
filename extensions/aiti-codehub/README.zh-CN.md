@@ -51,6 +51,10 @@
 | Gitea / Forgejo | PAT + 实例地址（Codeberg 可直接用） | Issues（已剔除 PR） | 仓库/分支/文件/提交 | 只读 |
 | Bitbucket Cloud | Atlassian 邮箱 + API token（HTTP Basic） | Issues | workspace/仓库/分支/文件/提交 | 只读 |
 
+**第三方 provider 插件**：平台也可以做成独立扩展，运行时经 server 服务 `aiti-codehub.provider` 注册（同一
+`ForgeProvider` 形态，见 `providers/_template/README.md`）。[`aiti-codehub-joplin`](../aiti-codehub-joplin/)
+是参考实现：经 Web Clipper API 把 Joplin 笔记本/笔记/todo 接入为只读工作项。
+
 > **CODING 正在退场**：标准版 2025-09-01 下线、2025-09-30 停止新购，**2028-09-30 停止服务**；
 > 腾讯官方替代是 **CNB**（本扩展同样支持）。CODING 适配保持「只读友好」，不要在其上建长期流程。
 >

@@ -5,7 +5,7 @@
  * the adapter maps its API to the shared meta-model, and this file only validates
  * inputs, reads/writes storage and maps errors.
  */
-import { ForgeHttpError, sanitizeErrorText } from "./http.ts";
+import { ForgeHttpError, isForgeHttpError, sanitizeErrorText } from "./http.ts";
 import { bind, type InstanceBinding } from "./binding.ts";
 import { instanceLabel, isDefaultInstanceId, sameAlias } from "./instances.ts";
 import type {
@@ -206,7 +206,9 @@ function configPayload(req: Request): Record<string, unknown> {
 }
 
 function errorResponse(e: unknown): Response {
-  if (e instanceof ForgeHttpError) {
+  // Third-party provider plugins throw their own ForgeHttpError-shaped errors
+  // (they cannot import this class); isForgeHttpError recognizes both.
+  if (isForgeHttpError(e)) {
     const status = e.code === "auth" ? 401
       : e.code === "forbidden" ? 403
         : e.code === "rate_limited" ? 429
