@@ -437,7 +437,11 @@ export function VoiceAffixButton() {
       try { e.stopPropagation(); e.preventDefault(); } catch {}
       e2.stop();
     };
-    const onCtx = (e: Event) => { try { e.preventDefault(); e.stopPropagation(); } catch {} };
+    // 右键 🎤 = 打开语音配置面板（消除语义混淆：左键录音，右键设置）
+    const onCtx = (e: Event) => {
+      try { e.preventDefault(); e.stopPropagation(); } catch {}
+      try { (window as any).__aitiVoiceInputOpenPanel?.(); } catch {}
+    };
     const onHostCancel = () => { try { if (l2()?.recording?.()) l2()?.cancel?.(); } catch {} };
 
     el.addEventListener("touchstart", onTouchStart, { passive: false } as AddEventListenerOptions);
@@ -464,7 +468,8 @@ export function VoiceAffixButton() {
 
   // 按钮视觉：红脉动 = 录音中（voice-l2 状态广播驱动）；取消瞬间黄色
   const recording = !!rec && !rec.canceled;
-  const idleHint = typeof matchMedia === "function" && matchMedia("(pointer: coarse)").matches ? t("asr.holdToTalk") : t("asr.clickToTalk");
+  const coarse = typeof matchMedia === "function" && matchMedia("(pointer: coarse)").matches;
+  const idleHint = coarse ? t("asr.holdToTalk") : t("asr.clickToTalk") + (coarse ? "" : " · 右键设置");
   const hint = rec ? (rec.canceled ? "已取消" : rec.mode === "toggle" ? "点击任意处结束 · Esc 取消" : "松手结束 · 上滑取消") : idleHint;
 
   if (!featOn) return null;
