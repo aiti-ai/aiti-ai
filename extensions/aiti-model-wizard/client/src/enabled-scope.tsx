@@ -225,24 +225,28 @@ export function EnabledScopeBlock({ providerId, cwd }: { providerId: string; cwd
 
   // 横幅：作用域生效或存在失配时显示（原生 EnabledModelsBanner 同判据）
   const banner = view && (scoped || stale > 0) ? (
-    <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", padding: "5px 9px", marginBottom: 8, borderRadius: 8, background: "rgba(37,99,235,.08)", border: "1px solid rgba(37,99,235,.22)", fontSize: 11 }}>
-      <code style={{ fontWeight: 650 }} title={view.settingsPath}>{view.settingsPath.split("/").slice(-2).join("/")}</code>
-      <code style={{ color: "var(--text-dim,#666)" }} title={view.settingsPath}>
-        {"· enabledModels " + view.enabledTotal + "/" + view.availableTotal}
-        {stale > 0 ? " · " + stale + ti("mw.eb.10") : ""}
-      </code>
-      <div style={{ marginLeft: "auto", display: "flex", gap: 6 }}>
-        {editable && stale > 0 ? (
-          <button className="amw-btn" style={{ padding: "2px 9px", fontSize: 11 }} disabled={busy}
-            title={ti("mw.eb.11")}
-            onClick={() => mutate("prune", { op: "prune" })}>{ti("mw.eb.33")}</button>
-        ) : null}
-        {editable && scoped ? (
-          <button className="amw-btn" style={{ padding: "2px 9px", fontSize: 11 }} disabled={busy}
-            title={ti("mw.eb.12")}
-            onClick={() => mutate("clear", { op: "clear" })}>{ti("mw.eb.34")}</button>
-        ) : null}
+    <div style={{ padding: "6px 9px", marginBottom: 8, borderRadius: 8, background: "rgba(37,99,235,.08)", border: "1px solid rgba(37,99,235,.22)", fontSize: 11 }}>
+      <div style={{ fontWeight: 650, marginBottom: 2 }}>{ti("mw.eb.44")}</div>
+      <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+        <code title={view.settingsPath}>{view.settingsPath.split("/").slice(-2).join("/")}</code>
+        <code style={{ color: "var(--text-dim,#666)" }} title={view.settingsPath}>
+          {"· " + view.enabledTotal + " of " + view.availableTotal + " models enabled"}
+          {stale > 0 ? " · " + stale + (stale === 1 ? " stale entry" : " stale entries") : ""}
+        </code>
+        <div style={{ marginLeft: "auto", display: "flex", gap: 6 }}>
+          {editable && stale > 0 ? (
+            <button className="amw-btn" style={{ padding: "2px 9px", fontSize: 11 }} disabled={busy}
+              title={ti("mw.eb.11")}
+              onClick={() => mutate("prune", { op: "prune" })}>{ti("mw.eb.33")}</button>
+          ) : null}
+          {editable && scoped ? (
+            <button className="amw-btn" style={{ padding: "2px 9px", fontSize: 11 }} disabled={busy}
+              title={ti("mw.eb.12")}
+              onClick={() => mutate("clear", { op: "clear" })}>{ti("mw.eb.34")}</button>
+          ) : null}
+        </div>
       </div>
+      <div style={{ fontSize: 10.5, color: "var(--text-dim,#666)", marginTop: 3 }}>{ti("mw.eb.43")}</div>
     </div>
   ) : null;
 
