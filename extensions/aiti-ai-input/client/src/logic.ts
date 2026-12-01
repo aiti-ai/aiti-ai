@@ -30,6 +30,7 @@
 // ---------- 模块级状态（跨组件共享；listener 模式） ----------
 import { extSvc, getCtx, t } from "./host-shim";
 import { uiAlert, uiConfirm } from "@aiti-ai/ext-shared/ui-dialogs";
+import { fetchExtManifest } from "@aiti-ai/ext-shared/ext-manifest-client";
 import { sessionReferenceToken } from "../../server/session-reference.mjs";
 
 let voicePending = false;
@@ -1338,8 +1339,7 @@ export function initSuggest(apiUrl: (p: string) => string) {
     if (extIconCache.at && Date.now() - extIconCache.at < EXT_ICON_TTL) return Promise.resolve();
     extIconCache.inflight = (async () => {
       try {
-        const r = await fetch(apiUrl("/api/extensions/manifest"), { cache: "no-store" });
-        const d = r.ok ? await r.json() : null;
+        const d = await fetchExtManifest({ apiUrl });
         const rows = d && Array.isArray(d.extensions) ? d.extensions : [];
         const map = new Map<string, { icon: string; name: string }>();
         for (const e of rows) {
