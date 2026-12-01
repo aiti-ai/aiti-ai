@@ -50,6 +50,7 @@ try {
   let l2Mode: "hold" | "toggle" = "toggle";      // 触发模式：触摸=hold（上滑取消）/ 鼠标=toggle（再点结束/Esc）
   let l2StartAt = 0;                             // 面板计时起点
   let l2PanelTimer: ReturnType<typeof setInterval> | null = null;
+  let l2PanelKind: "server" | "webapi" = "server";   // 当前面板由哪条通道打开（决定引擎 chip 文案）
   let l2CandPanel: HTMLDivElement | null = null;
   let l2AudioContext: AudioContext | null = null;
   let l2Analyser: AnalyserNode | null = null;
@@ -298,7 +299,27 @@ try {
     // 合并面板：波形槽（音频图成功时插入）+ 文本行（状态点 + 实时文本 + 计时）+ 提示行——单窗单锚点
     l2CandRow = document.createElement("div");
     l2CandRow.style.cssText = "display:flex;align-items:center;padding:10px 12px 4px 12px;min-height:42px";
-    l2CandRow.innerHTML += '<span style="margin-left:auto;flex:0 0 auto;font-size:12px;color:var(--text-dim, #9ca3af);font-variant-numeric:tabular-nums" id="aiti-voice-panel-timer">00:00</span>';
+    // 引擎 chip：「浏览器引擎」（webapi）或配置面 label（讯飞/FunASR/…，异步取）
+    const engineChip = document.createElement("span");
+    engineChip.id = "aiti-voice-panel-engine";
+    engineChip.style.cssText = "margin-left:auto;flex:0 0 auto;font-size:11px;color:var(--text-dim, #9ca3af);border:1px solid var(--border,#374151);border-radius:8px;padding:1px 7px;max-width:110px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap";
+    engineChip.textContent = l2PanelKind === "webapi" ? "浏览器引擎" : "";
+    l2CandRow.appendChild(engineChip);
+    const timerSpan = document.createElement("span");
+    timerSpan.id = "aiti-voice-panel-timer";
+    timerSpan.style.cssText = "flex:0 0 auto;font-size:12px;color:var(--text-dim, #9ca3af);font-variant-numeric:tabular-nums";
+    timerSpan.textContent = "00:00";
+    l2CandRow.appendChild(timerSpan);
+    if (l2PanelKind !== "webapi") {
+      void (async () => {
+        try {
+          const r = await fetch("/api/extensions/aiti-ai-input/asr/config");
+          const d = await r.json().catch(() => null) as { provider?: string; providers?: Record<string, { label?: string }> } | null;
+          const label = String(d?.providers?.[String(d?.provider)]?.label || d?.provider || "");
+          if (label) engineChip.textContent = label;
+        } catch { /* config unreachable: chip stays empty */ }
+      })();
+    }
     l2CandPanel.appendChild(l2CandRow);
     const hintRow = document.createElement("div");
     hintRow.id = "aiti-voice-panel-hint";
@@ -339,6 +360,7 @@ try {
   };
 
   const l2StartVisualizer = (stream: MediaStream, streaming: boolean, visualizeOnly = false) => {
+    l2PanelKind = "server";
     l2CreatePanel(streaming);
     // 音频图：显式锁 16k context（浏览器内部重采样硬件流）——曾依赖默认采样率 + 线性重采样，
     //   16k 原生麦克风设备下 Chrome 回调内容标称错位 → 时长膨胀 3 倍（慢放人声）→ VAD 切不出句/识别全空；
