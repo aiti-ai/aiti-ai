@@ -444,7 +444,7 @@ export function VoiceAffixButton() {
     pill.id = "aiti-voice-affix-pill";
     pill.setAttribute("role", "status");
     Object.assign(pill.style, {
-      position: "fixed", zIndex: "2147483000", left: "50%", top: "calc(100vh - 170px)",
+      position: "fixed", zIndex: "2147483000", left: "50%", top: "calc(100vh - 260px)",
       transform: "translateX(-50%)", width: cancel ? "240px" : rec?.mode === "toggle" ? "320px" : "220px", height: "52px",
       borderRadius: "26px", background: cancel ? "var(--warn, #f59e0b)" : "var(--danger, #ef4444)", color: "#fff",
       display: "inline-flex", alignItems: "center", justifyContent: "center", gap: "8px",
