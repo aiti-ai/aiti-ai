@@ -23,7 +23,7 @@
 | MCP | 按 server 分组的 MCP 工具树；配置里有但没连上的 server 标 off |
 | Skills | pi skills（全局 / 项目 / npm 安装），含「已禁用模型调用」标记与安装来源 |
 | 帮助点 | aiti-helper 聚合的各扩展声明式 skills，按归属扩展分组 |
-| 仓库 | skills.sh 聚合索引搜索 + 直接安装任意源：GitHub 仓库 / `owner/repo@skill` / npm 包 / 任意 URL |
+| 仓库 | 双数据源一个搜索框：skills.sh（搜索 + 任意源安装：GitHub 仓库 / `owner/repo@skill` / npm 包 / 任意 URL，按包预览 SKILL.md 手册）与 MCP 官方仓库（registry.modelcontextprotocol.io，远程 server 一键接入） |
 | 功能 | 内嵌应用中心原界面（分类 chips、图标卡片网格、开关视图） |
 
 **全局搜索**：顶部搜索框跨全部六个页签同时检索，结果为一棵完整树（页签 → 分组 → 条目），每一级显示「命中数/总数」徽章；命中枝自动展开，零命中枝置灰折叠但保留可见——一眼看清哪个分类有货。
@@ -36,6 +36,8 @@
 - 帮助点 → 直接唤起 AI Helper 弹窗并预选该帮助点
 - 仓库条目（未装）→ 不安装直接用（`npx -y skills use`）/ 安装并使用 / 直接安装（global / project scope）
 - 仓库条目（已装）→ `使用 skill <名称>：`
+- MCP 仓库条目（未接入）→ 接入（走宿主 add 通道）/ 参照接入；远程 server 无认证字段时可一键写入 mcp.json，需要认证字段的提示到「设置 › MCP」添加
+- MCP 仓库条目（已接入）→ 复制名称 / 复制 URL
 
 「复制名称」复制注册名供他处引用。详情区展示描述、参数 schema 表、SKILL.md 正文（按需加载）、安装来源。
 

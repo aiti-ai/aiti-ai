@@ -118,16 +118,27 @@ jobs:
           # registry resolution.
           (cd packages/secret-mask-core && npm pack --pack-destination "$PKGS")
           (cd packages/secret-vault-core && npm pack --pack-destination "$PKGS")
+          # @aiti-ai/* shared layer is vendored from this same tree (same release
+          # train): CI runners have repeatedly resolved stale npmjs packuments
+          # (ext-shared 0.1.27 without ./ext-manifest-client while 0.1.30 was
+          # already published), so registry resolution cannot be trusted here.
+          # Same recipe as publish-npm.yml's prepare.
+          (cd extensions/_shared && npm pack --pack-destination "$PKGS")
+          (cd packages/aiti-bridge && npm pack --pack-destination "$PKGS")
+          (cd packages/aiti-devtools-core && npm pack --pack-destination "$PKGS")
           node scripts/collect-extension-deps.mjs --out "$BUILD/package.json" \
             --file "@aiti-ti/ddns=$PWD/vendor/npm/aiti-ti-ddns-0.2.0.tgz" \
+            --file "@aiti-ai/ext-shared=$(ls "$PKGS"/aiti-ai-ext-shared-*.tgz | head -1)" \
+            --file "@aiti-ai/aiti-bridge=$(ls "$PKGS"/aiti-ai-aiti-bridge-*.tgz | head -1)" \
+            --file "@aiti-ai/aiti-devtools-core=$(ls "$PKGS"/aiti-ai-aiti-devtools-core-*.tgz | head -1)" \
             --file "@aiti-ai/secret-mask-core=$(ls "$PKGS"/aiti-ai-secret-mask-core-*.tgz | head -1)" \
             --file "@aiti-ai/secret-vault-core=$(ls "$PKGS"/aiti-ai-secret-vault-core-*.tgz | head -1)"
-          # @aiti-ai/ext-shared / aiti-bridge / aiti-devtools-core / justget / service-tunnels
-          # resolve from the registry (versions released by NPM Publish;
-          # service-tunnels exports ./i18n ./ui-shared, so subpath imports work —
-          # the old private-registry 0.3.9 problem no longer applies)
-          npm install --prefix "$BUILD" --legacy-peer-deps --no-audit --no-fund --loglevel=error
+          npm install --prefix "$BUILD" --prefer-online --legacy-peer-deps --no-audit --no-fund --loglevel=error
           ln -s "$BUILD/node_modules" extensions/node_modules
+          # Probe: which ext-shared did the build root actually install? The
+          # ext-manifest-client client builds resolve this exact copy — print it
+          # so a stale-resolution failure is diagnosable from the log.
+          node -p "const p=require('/tmp/aiti-build-root/node_modules/@aiti-ai/ext-shared/package.json'); '[probe] ext-shared ' + p.version + ' manifest-export=' + Boolean(p.exports && p.exports['./ext-manifest-client'])"
 
       - name: Build extension dists (platform-agnostic JS, walk-up resolve)
         run: |
