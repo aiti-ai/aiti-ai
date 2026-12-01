@@ -368,11 +368,9 @@ try {
       return b;
     };
     hintRow.appendChild(mkBtn("✕ 取消", "丢弃本次录音", () => l2CancelRecord()));
-    hintRow.appendChild(mkBtn("⚙ 设置", "语音识别配置（引擎/热词/权限）", () => {
-      try {
-        if (l2Recording || l2Starting) l2CancelRecord();
-        (window as any).__aitiVoiceInputOpenPanel?.();
-      } catch { /* panel opener absent */ }
+    // ⚙ 设置与录音完全隔离：当前轮继续用原引擎跑完，配置改动下一轮生效——不停录音、不碰状态机
+    hintRow.appendChild(mkBtn("⚙ 设置", "语音识别配置（改动对下一轮录音生效）", () => {
+      try { (window as any).__aitiVoiceInputOpenPanel?.(); } catch { /* panel opener absent */ }
     }));
     l2CandPanel.appendChild(hintRow);
     l2Cand('<span style="color:var(--text-dim, #9ca3af)">' + (streaming ? "实时识别中…" : "识别中…") + '</span>');
