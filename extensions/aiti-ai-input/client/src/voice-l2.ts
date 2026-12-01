@@ -883,11 +883,11 @@ try {
   const l2StartRecord = async (opts?: { mode?: "hold" | "toggle" }) => {
     if (l2Recording || l2Starting) return;
     l2Mode = opts?.mode === "hold" ? "hold" : "toggle";
-    l2Starting = true;
     l2Canceled = false;   // 新轮复位：取消标记不得污染本轮（互斥检查误判放弃 + 广播带 canceled）
     // webapi 优先（asr.webapi 默认开）：浏览器支持时先试内置识别；失败自动回退下方配置引擎
     const SR = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
     if ((AC.feats as any).asrWebapi !== false && SR && !webapiUnavailable()) {
+      l2Starting = true;   // 仅 webapi 异步窗口需要该互斥门闩；server 直调有自己的互斥
       const gen = ++l2Gen;
       const ta = document.querySelector("textarea[data-chat-input]");
       if (!ta) { l2Starting = false; return; }
