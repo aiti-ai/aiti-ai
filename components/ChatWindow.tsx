@@ -1852,16 +1852,44 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
     session?.id && !isNew && sessionAlive === false && !agentRunning && !sessionBusy,
   );
   const showColdVeil = isColdSession && !coldDirect && coldDismissedId !== session?.id;
+  // Vertical anchor for the waking chip: hover it just ABOVE the input box (the
+  // user's explicit ask — the status must never cover what is being typed). The
+  // area below the composer has a variable-height status shelf / notch row, so a
+  // fixed bottom offset drifts; measuring the composer box keeps it pinned.
+  const [coldChipBottom, setColdChipBottom] = useState<number | null>(null);
+  useLayoutEffect(() => {
+    if (!showColdVeil || !coldStarting) { setColdChipBottom(null); return; }
+    const veil = coldVeilFocusRef.current;
+    const box = document.querySelector(".chat-composer-row");
+    const ta = document.querySelector("[data-chat-input]");
+    const anchor = box ?? ta;
+    if (!veil || !anchor) { setColdChipBottom(null); return; }
+    const vr = veil.getBoundingClientRect();
+    const ar = anchor.getBoundingClientRect();
+    // Box top for the composer box; textarea top minus the box's own padding as fallback.
+    const anchorTop = box ? ar.top : ar.top - 10;
+    setColdChipBottom(Math.max(8, vr.bottom - anchorTop + 8));
+  }, [showColdVeil, coldStarting, coldSlowStart, session?.id]);
   // Report dormancy, not veil visibility: the top-bar placeholders must stay
   // even when the user opted out of the veil or dismissed it for this session.
   useEffect(() => { onColdSessionChange?.(isColdSession); }, [isColdSession, onColdSessionChange]);
   useEffect(() => () => onColdSessionChange?.(false), [onColdSessionChange]);
-  const startColdSession = useCallback(async (seed?: string): Promise<boolean> => {
+  // Re-entry guard: concurrent attempts are keyed by an epoch so a slow-start
+  // retry can supersede the hung attempt without its late result clobbering state.
+  const coldStartEpochRef = useRef(0);
+  const startColdSession = useCallback(async (): Promise<boolean> => {
     const sid = session?.id;
-    if (!sid || coldStarting) return false;
+    if (!sid) return false;
+    // Double-start guard: triggers inside the normal waking window are idempotent
+    // no-ops (the pulsing chip is the feedback). A SLOW start is different — the
+    // chip then reads "click to retry", so that click must actually fire a fresh
+    // attempt; a silently swallowed click reads as a dead page.
+    if (coldStarting && !coldSlowStart) return false;
+    const epoch = ++coldStartEpochRef.current;
     setColdStarting(true);
     setColdFailure(null);
     setColdSlowStart(false);
+    if (coldSlowTimerRef.current) clearTimeout(coldSlowTimerRef.current);
     coldSlowTimerRef.current = setTimeout(() => setColdSlowStart(true), 60_000);
     try {
       const response = await fetch(apiUrl(`/api/agent/${encodeURIComponent(sid)}`), {
@@ -1870,6 +1898,7 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
         body: JSON.stringify({ type: "start" }),
       });
       const json = await response.json().catch(() => ({})) as { success?: boolean; error?: string; code?: string };
+      if (epoch !== coldStartEpochRef.current) return false; // a newer attempt owns the veil
       if (!response.ok || !json.success) {
         setColdFailure({ message: json.error || t("chat.cold.startFailedFallback"), noBackend: json.code === "no_backend" });
         return false;
@@ -1878,17 +1907,21 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
       // E16: a successful start wins over any in-flight cold read — force a
       // fresh read so the live history is what the view shows.
       void reloadCurrentSession();
-      if (seed) requestAnimationFrame(() => chatInputRef?.current?.insertText(seed));
       requestAnimationFrame(() => chatInputRef?.current?.focus());
       return true;
     } catch (e) {
+      if (epoch !== coldStartEpochRef.current) return false;
       setColdFailure({ message: e instanceof Error ? e.message : String(e), noBackend: false });
       return false;
     } finally {
-      if (coldSlowTimerRef.current) clearTimeout(coldSlowTimerRef.current);
-      setColdStarting(false);
+      // Only the attempt that currently owns the veil may tear the state down;
+      // a superseded attempt must not clear the newer one's in-flight flag/timer.
+      if (epoch === coldStartEpochRef.current) {
+        if (coldSlowTimerRef.current) clearTimeout(coldSlowTimerRef.current);
+        setColdStarting(false);
+      }
     }
-  }, [session?.id, coldStarting, chatInputRef, reloadCurrentSession, t]);
+  }, [session?.id, coldStarting, coldSlowStart, chatInputRef, reloadCurrentSession, t]);
   coldVeilRef.current = showColdVeil;
   coldStarterRef.current = startColdSession;
 
@@ -1992,37 +2025,71 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
           ref={coldVeilFocusRef}
           tabIndex={0}
           aria-label={t("chat.cold.veilAria")}
-          onClick={() => void startColdSession()}
+          onClick={() => {
+            // Click = wake. Focus hands off to the real composer immediately: the
+            // moment the start begins the veil goes pointer-transparent (style
+            // below), so the caret sits in the input box and the user keeps
+            // typing/clicking with nothing blocked behind the waking status.
+            void startColdSession();
+            chatInputRef?.current?.focus();
+          }}
           onKeyDown={(e) => {
             if (e.key === "Escape") return;
-            if (e.key === "Enter") { e.preventDefault(); void startColdSession(); return; }
+            if (e.key === "Enter" && !(e.nativeEvent as KeyboardEvent).isComposing) {
+              e.preventDefault();
+              void startColdSession();
+              chatInputRef?.current?.focus();
+              return;
+            }
             // Key behavior B (plan §5.2): the first key starts the backend AND
-            // keeps the character, so typing into a dormant session never drops it.
+            // keeps the character — it goes straight into the real composer, so
+            // typing into a dormant session never drops it and never pauses.
             if (e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey) {
               e.preventDefault();
-              void startColdSession(e.key);
+              void startColdSession();
+              chatInputRef?.current?.focus();
+              chatInputRef?.current?.insertText(e.key);
             }
           }}
           style={{
             // Transparent skin: no background, no border, no copy. The composer
             // underneath looks exactly like a live one; the cursor says "type".
+            // Dormant, it intercepts the first click/keystroke (the explicit
+            // process-start consent). The instant the start begins it turns
+            // pointer-transparent: everything that works without the backend
+            // (typing, voice, attach, panel folds) keeps working while waking;
+            // backend-dependent controls degrade through the same transparent-
+            // start server path instead of being blocked.
             position: "absolute", inset: 0, zIndex: 40,
             background: "transparent", cursor: "text", outline: "none",
+            pointerEvents: coldStarting ? "none" : "auto",
           }}
         >
           {coldStarting && (
-            // A small status chip on the composer's right side, next to the
-            // voice-input/send buttons where the user's eyes already are. The old
-            // bottom-left corner read like dead placeholder text and went unseen.
-            <span style={{
-              position: "absolute", right: 68, bottom: 8, fontSize: 12,
-              color: "var(--text)", pointerEvents: "none",
-              display: "inline-flex", alignItems: "center", gap: 7,
-              background: "var(--bg-panel)", border: "1px solid var(--border)",
-              borderRadius: 999, padding: "3px 11px", maxWidth: "72%",
-              boxShadow: "0 2px 10px rgba(0,0,0,.14)",
-              whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis",
-            }}>
+            // Floating status chip: horizontally centered on the composer column
+            // (same centerline as the messages) and hovering just ABOVE the input
+            // box, so the waking status never covers what is being typed. The area
+            // below the composer has a variable-height status shelf / notch row, so
+            // the anchor is measured against the live composer box. Clicking it
+            // retries (real retry once the start is slow; idempotent no-op before).
+            // The column mirrors ChatInput's asymmetric side padding (16 left / 52
+            // right on desktop for the minimap), hence the centerline offset.
+            <span
+              role="status"
+              onClick={() => void startColdSession()}
+              style={{
+                position: "absolute",
+                left: `calc(50% + ${(isMobile || isCompact ? 0 : -18)}px)`,
+                transform: "translateX(-50%)",
+                bottom: coldChipBottom ?? 64, fontSize: 12,
+                color: "var(--text)", pointerEvents: "auto", cursor: "pointer",
+                display: "inline-flex", alignItems: "center", gap: 7,
+                background: "var(--bg-panel)", border: "1px solid var(--border)",
+                borderRadius: 999, padding: "3px 11px", maxWidth: "72%",
+                boxShadow: "0 2px 10px rgba(0,0,0,.14)",
+                whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis",
+              }}
+            >
               <span aria-hidden="true" style={{
                 width: 6, height: 6, borderRadius: "50%", background: "var(--accent)",
                 animation: "pi-cold-pulse 1.1s ease-in-out infinite", flexShrink: 0,

@@ -21,6 +21,9 @@ import { join } from "node:path";
 const sandbox = mkdtempSync(join(tmpdir(), "qoder-interaction-"));
 process.env.EXT_MODEL_STATE_DIR = join(sandbox, "ext-agents");
 process.env.PI_MODELS_CONFIG_PATH = join(sandbox, "models.json");
+// The permission wire-map sidecar (rebuild answering) shares the ledger sidecar directory and
+// must point at the sandbox too.
+process.env.QODER_EXT_STATE_DIR = join(sandbox, "interactions");
 
 const { QoderHandle } = await import("./index.ts");
 const { makeReadyHandle, flush } = await import("./qoder-acp-stub.mjs");
@@ -79,7 +82,9 @@ test("respondInteraction：accept/deny 按 JSON-RPC id 精确应答；对不上�
   // 桩收到且仅收到两条 response（id 精确对应）
   const responses = stub.sent.filter((f) => f.id === id1 || f.id === id2).filter((f) => f.method === undefined);
   assert.deepEqual(responses.map((f) => f.id), [id1, id2]);
+  assert.equal(responses[0].result.outcome.outcome, "selected");
   assert.equal(responses[0].result.outcome.optionId, "opt-allow");
+  assert.equal(responses[1].result.outcome.outcome, "selected");
   assert.equal(responses[1].result.outcome.optionId, "opt-deny");
   await h.dispose();
 });
@@ -159,4 +164,36 @@ test("current_mode_update → permission_mode_changed 徽标；setPermissionMode
   assert.equal(await h.setPermissionMode("plan"), false, "plan 档在 ACP 面不可用");
   await assert.rejects(() => h.setPermissionMode("nope"), /非法权限模式/);
   await h.dispose();
+});
+
+test("handle 重建（扩展 reload / 空闲 GC 重建）后未决权限仍可应答：wire sidecar 还原 rawId 直写", async () => {
+  // Real sid (not a new-* placeholder): the wire sidecar persists only for real session ids.
+  const { h, events, stub } = await makeReadyHandle(QoderHandle, {
+    sessionId: "sid-rebuild-1",
+    stubOpts: { sessionId: "sid-rebuild-1" },
+  });
+  const jsonId = PERM(stub, 1, "EnterPlanMode", { reason: "plan first" });
+  await flush();
+  assert.equal(asks(events, "tool_auth").length, 1);
+
+  // Simulate instance replacement (dispose detach semantics: child survives, sidecars kept):
+  // the new instance never saw the original request_permission frame and restores the waiter
+  // from the wire sidecar in its constructor.
+  const rebuilt = new QoderHandle("qodercn:sid-rebuild-1", stub.child, null, "/tmp", "cn", "/tmp/cli");
+  const replayed = [];
+  rebuilt.subscribe((e) => replayed.push(e));
+  await flush();
+  // The ledger replay re-delivers the card to the new subscriber (same requestId), answerable.
+  assert.equal(replayed.filter((e) => e.type === "interaction_request" && e.requestId === `perm-${jsonId}`).length, 1);
+
+  const ok = await rebuilt.respondInteraction(`perm-${jsonId}`, { action: "accept" });
+  assert.equal(ok, true, "重建实例必须能应答（否则卡是僵尸，CLI 永挂）");
+  await flush();
+  // The answer is written to the current transport under the ORIGINAL JSON-RPC id (allow option)
+  const resp = stub.sent.find((f) => f.id === jsonId && f.method === undefined);
+  assert.ok(resp, "wire 映射丢失 = 无人应答 CLI");
+  assert.equal(resp.result.outcome.outcome, "selected");
+  assert.equal(resp.result.outcome.optionId, "opt-allow");
+  // Wire sidecar is cleared after the answer
+  await rebuilt.dispose();
 });

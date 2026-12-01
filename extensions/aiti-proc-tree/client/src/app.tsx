@@ -11,6 +11,7 @@ import { uiAlert, uiConfirm } from "@aiti-ai/ext-shared/ui-dialogs";
 import { dismissOnBack } from "@aiti-ai/ext-shared/overlay-back-client";
 import { fmtBytes, fmtCpu, fmtDuration } from "../../core.ts";
 import { DRAWER_W, layoutTiers, rowMetrics } from "./layout.ts";
+import { listenPidFilter, PID_FILTER_EVENT, type OpenPidService } from "./proc-focus";
 
 export const PT_KEY = "aiti-proc-tree:panel";
 
@@ -637,7 +638,7 @@ function ProcTreeApp() {
   const [intervalSec, setIntervalSec] = useState<number>(() => num(features.interval, 2, 1, 30));
   const [limit, setLimit] = useState<number>(() => num(features.limit, 200, 0, 2000));
   const [paused, setPaused] = useState(false);
-  const [search, setSearch] = useState("");
+  const [search, setSearch] = useState<string>("");
   const [sortKey, setSortKey] = useState<SortKey>("cpu");
   const [sortDir, setSortDir] = useState<1 | -1>(-1);
   const applySort = (key: SortKey) => {
@@ -650,6 +651,9 @@ function ProcTreeApp() {
   const [selected, setSelected] = useState<number | null>(null);
   const [collapsedGroups, setCollapsedGroups] = useState<Set<string>>(new Set());
   const [toast, setToast] = useState<string | null>(null);
+  // NOTE: the programmatic-focus effects live right after useSnapshot() below —
+  // they read `data`, and a dependency array referencing it before its
+  // declaration crashes with a TDZ ReferenceError during render.
 
   // Narrow panel (phone sheet or a float dragged thin): the drawer covers the
   // list instead of squeezing it into a sliver. Tiers follow the width the rows
@@ -675,6 +679,18 @@ function ProcTreeApp() {
 
   const enabled = !paused;
   const { data, error } = useSnapshot(enabled, intervalSec, limit);
+
+  // Programmatic filter (aiti-proc-tree.openPid, agent badge's PID row): the
+  // pid lands in the search box so the tree shows the process plus its
+  // ancestor chain (filterVisible). Two channels cover both orderings — the
+  // service impl's lastPid for a panel that mounts after the request, and the
+  // window event for a panel that is already open.
+  useEffect(() => {
+    const apply = (pid: number) => setSearch(String(pid));
+    const svc = getExtService<OpenPidService>("aiti-proc-tree.openPid");
+    if (svc?.lastPid != null) apply(svc.lastPid);
+    return listenPidFilter(apply);
+  }, []);
 
   // First data arrival: expand depth 0 and 1 once so the tree is not a flat list.
   useEffect(() => {

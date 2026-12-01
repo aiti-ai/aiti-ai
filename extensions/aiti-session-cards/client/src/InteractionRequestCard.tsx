@@ -73,9 +73,12 @@ export default function InteractionRequestCard({ request, respond }: SessionRequ
   const isToolAuth = request.kind === "interaction:tool_auth";
   const isGeneric = request.kind === "interaction:generic";
   const isOpenUrl = request.kind === "interaction:open_url";
-  /** 无专属正文的形态（tool_auth/generic，以及 plan 缺方案正文）→ input 摘要兜住，卡不空跑。 */
+  /** Body-less shapes (tool_auth/generic, and plan without a body) → input summary keeps the card alive.
+   *  Unknown kinds (new backend adapter kinds this card doesn't know yet) fall to summary + default
+   *  actions too — never a buttonless dead-end card. */
+  const isUnknownKind = !isPlan && !isAsk && !isToolAuth && !isGeneric && !isOpenUrl;
   const summaryText = askSummary(request.input);
-  const showSummary = !!summaryText && (isToolAuth || isGeneric || (isPlan && !request.plan));
+  const showSummary = !!summaryText && (isToolAuth || isGeneric || isUnknownKind || (isPlan && !request.plan));
   /** 打开登录页用完整 URL；复制优先本机短链（长 OAuth URL 手抄易截断）。 */
   const openUrlTarget = request.url ?? request.launchUrl;
   const copyUrlTarget = request.launchUrl ?? request.url;
@@ -116,6 +119,20 @@ export default function InteractionRequestCard({ request, respond }: SessionRequ
   };
 
   const buttonBase = "cursor-pointer rounded-lg border px-3 py-1.5 text-xs font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-50";
+
+/**
+ * Button color variants as inline styles. Arbitrary-value Tailwind classes containing a space
+ * (bg-[var(--ok, #22c55e)]) can never match a generated rule — candidates are split on
+ * whitespace — so the confirm button rendered transparent-bg + white text = INVISIBLE on the
+ * light theme ("no confirm button, only reject" incident, 2026-12-01). Layout utilities stay
+ * in buttonBase (their literals exist in the host source, so the rules are generated).
+ */
+const buttonColors = {
+  primary: { background: "var(--ok, #22c55e)", borderColor: "transparent", color: "#fff" },
+  danger: { background: "transparent", borderColor: "#ef444466", color: "var(--danger, #ef4444)" },
+  warn: { background: "transparent", borderColor: "#f59e0b66", color: "var(--warn, #f59e0b)" },
+  neutral: { background: "transparent", borderColor: "var(--border)", color: "var(--text-muted)" },
+} as const;
 
   return (
     <div
@@ -336,7 +353,7 @@ export default function InteractionRequestCard({ request, respond }: SessionRequ
               type="button"
               disabled={busy}
               onClick={() => setPlanFeedback("")}
-              className={`${buttonBase} border-[#f59e0b66] text-[var(--warn, #f59e0b)] hover:bg-[#f59e0b11]`}
+              className={buttonBase} style={buttonColors.warn}
             >
               反馈修改意见
             </button>
@@ -346,7 +363,7 @@ export default function InteractionRequestCard({ request, respond }: SessionRequ
               disabled={busy || !planFeedback.trim()}
               title={!planFeedback.trim() ? "请填写反馈内容" : "作为拒绝理由回给 agent 继续修改方案"}
               onClick={() => void respondWith("accept", { message: planFeedback.trim() })}
-              className={`${buttonBase} border-[#f59e0b66] text-[var(--warn, #f59e0b)] hover:bg-[#f59e0b11]`}
+              className={buttonBase} style={buttonColors.warn}
             >
               提交反馈
             </button>
@@ -358,7 +375,7 @@ export default function InteractionRequestCard({ request, respond }: SessionRequ
             disabled={busy}
             title="拒绝回答（agent 会收到拒绝）"
             onClick={() => void respondWith("decline")}
-            className={`${buttonBase} border-[#ef444466] text-[var(--danger, #ef4444)] hover:bg-[#ef444411]`}
+            className={buttonBase} style={buttonColors.danger}
           >
             跳过
           </button>
@@ -369,7 +386,7 @@ export default function InteractionRequestCard({ request, respond }: SessionRequ
             disabled={busy || !allAnswered}
             title={!allAnswered ? "请先完成所有问题的选择" : undefined}
             onClick={() => void respondWith("accept", { answers: picks, message: note.trim() || undefined })}
-            className={`${buttonBase} border-transparent bg-[var(--ok, #22c55e)] text-white hover:bg-[#16a34a]`}
+            className={buttonBase} style={buttonColors.primary}
           >
             提交回答
           </button>
@@ -381,7 +398,7 @@ export default function InteractionRequestCard({ request, respond }: SessionRequ
               disabled={busy}
               title="拒绝本次工具调用（agent 收到拒绝理由后继续）"
               onClick={() => void respondWith("decline")}
-              className={`${buttonBase} border-[#ef444466] text-[var(--danger, #ef4444)] hover:bg-[#ef444411]`}
+              className={buttonBase} style={buttonColors.danger}
             >
               拒绝
             </button>
@@ -390,7 +407,7 @@ export default function InteractionRequestCard({ request, respond }: SessionRequ
               disabled={busy}
               title="允许 agent 执行该工具并继续"
               onClick={() => void respondWith("accept")}
-              className={`${buttonBase} border-transparent bg-[var(--ok, #22c55e)] text-white hover:bg-[#16a34a]`}
+              className={buttonBase} style={buttonColors.primary}
             >
               允许
             </button>
@@ -401,7 +418,7 @@ export default function InteractionRequestCard({ request, respond }: SessionRequ
             type="button"
             disabled={busy}
             onClick={() => void respondWith("decline")}
-            className={`${buttonBase} border-[#ef444466] text-[var(--danger, #ef4444)] hover:bg-[#ef444411]`}
+            className={buttonBase} style={buttonColors.danger}
           >
             拒绝
           </button>
@@ -411,7 +428,7 @@ export default function InteractionRequestCard({ request, respond }: SessionRequ
             type="button"
             disabled={busy}
             onClick={() => void respondWith("accept")}
-            className={`${buttonBase} border-transparent bg-[var(--ok, #22c55e)] text-white hover:bg-[#16a34a]`}
+            className={buttonBase} style={buttonColors.primary}
           >
             批准方案
           </button>
@@ -428,7 +445,7 @@ export default function InteractionRequestCard({ request, respond }: SessionRequ
                 setCopied(true);
                 window.setTimeout(() => setCopied(false), 1500);
               }}
-              className={`${buttonBase} border-[var(--border)] text-[var(--text-muted)] hover:bg-[#3b82f611]`}
+              className={buttonBase} style={buttonColors.neutral}
             >
               {copied ? "已复制 ✓" : "复制链接"}
             </button>
@@ -437,7 +454,7 @@ export default function InteractionRequestCard({ request, respond }: SessionRequ
               disabled={busy}
               title="仅清掉本卡；agent 检测到授权完成会自动继续"
               onClick={() => void respondWith("accept")}
-              className={`${buttonBase} border-[var(--border)] text-[var(--text-muted)] hover:bg-[#3b82f611]`}
+              className={buttonBase} style={buttonColors.neutral}
             >
               关闭
             </button>
@@ -446,7 +463,7 @@ export default function InteractionRequestCard({ request, respond }: SessionRequ
               disabled={busy || !openUrlTarget}
               title={openUrlTarget ?? undefined}
               onClick={() => openUrlTarget && window.open(openUrlTarget, "_blank", "noopener,noreferrer")}
-              className={`${buttonBase} border-transparent bg-[var(--ok, #22c55e)] text-white hover:bg-[#16a34a]`}
+              className={buttonBase} style={buttonColors.primary}
             >
               打开登录页
             </button>
@@ -458,7 +475,7 @@ export default function InteractionRequestCard({ request, respond }: SessionRequ
               type="button"
               disabled={busy}
               onClick={() => void respondWith("decline")}
-              className={`${buttonBase} border-[#ef444466] text-[var(--danger, #ef4444)] hover:bg-[#ef444411]`}
+              className={buttonBase} style={buttonColors.danger}
             >
               拒绝
             </button>
@@ -466,7 +483,28 @@ export default function InteractionRequestCard({ request, respond }: SessionRequ
               type="button"
               disabled={busy}
               onClick={() => void respondWith("accept")}
-              className={`${buttonBase} border-transparent bg-[var(--ok, #22c55e)] text-white hover:bg-[#16a34a]`}
+              className={buttonBase} style={buttonColors.primary}
+            >
+              接受
+            </button>
+          </>
+        )}
+        {isUnknownKind && (
+          // Unknown-kind fallback actions: same deny/accept pair as generic (fail-open, never a dead card)
+          <>
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => void respondWith("decline")}
+              className={buttonBase} style={buttonColors.danger}
+            >
+              拒绝
+            </button>
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => void respondWith("accept")}
+              className={buttonBase} style={buttonColors.primary}
             >
               接受
             </button>

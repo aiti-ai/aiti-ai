@@ -149,10 +149,12 @@ export function MinimalRequestCard({ request, onRespond }: {
   const freeTextQuestion = isAsk ? (request.questions ?? []).find((q) => (Array.isArray(q.options) ? q.options.length : 0) === 0) : undefined;
   const [freeTextValue, setFreeTextValue] = useState("");
   const freeTextReady = !freeTextQuestion || freeTextValue.trim().length > 0;
-  /** 无专属正文的形态（tool_auth/generic/plan 缺方案正文）→ input 摘要兜底，卡不空跑。 */
-  const showSummary = isToolAuth || isGeneric || (isPlan && !request.plan);
-  /** 没有专属作答动作的形态，一律给默认 拒绝/允许——挂起的 ask 不能没有出口。 */
-  const defaultActions = isToolAuth || isGeneric;
+  /** Body-less shapes (tool_auth/generic/unknown kind/plan without a plan body) → input summary so the card never runs empty. */
+  const showSummary = isToolAuth || isGeneric || (!isPlan && !isAsk && !isOpenUrl) || (isPlan && !request.plan);
+  /** Shapes without dedicated actions always get default deny/allow — a pending ask must have an exit;
+   *  unknown kinds (new backend adapter kinds the card doesn't know yet) land here too, never a
+   *  buttonless dead-end card (2026-12-01 incident). */
+  const defaultActions = isToolAuth || isGeneric || (!isPlan && !isAsk && !isOpenUrl);
   const openUrlTarget = request.url ?? request.launchUrl;
   const copyUrlTarget = request.launchUrl ?? request.url;
   const { t } = useI18n();
