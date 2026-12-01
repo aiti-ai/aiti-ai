@@ -1120,17 +1120,26 @@ test("POST launch: no generatable config → 400; not-ready → 502", async () =
 
 test("POST launch: systemd-run failure surfaces as 502 with detail", async () => {
   sandboxWrite("updater-settings.json", JSON.stringify({ upgradeConfig: path.join(sandbox, "upg.json"), stCli: "/fake/st-cli" }));
+  // Pin BOTH systemd probes to true: the real probes return false on non-systemd
+  // hosts (e.g. win32), which would bypass the mocks and fall through to the
+  // platform's real handoff spawn. With both probes pinned, the mocked
+  // spawnRunner failure is exercised identically on every platform.
   setLaunchDeps({
+    probeSudoFn: async () => true,
+    probeUserManagerFn: async () => true,
     spawnRunnerFn: async () => ({ code: 1, stderr: "Failed to connect to bus" }),
     waitForReadyFn: async () => null,
   });
-  const res = await api("POST", "launch", {}, { configDir: sandbox });
-  assert.equal(res.status, 502);
-  const j = await res.json();
-  assert.equal(j.error, "systemd-run failed");
-  assert.ok(String(j.detail).includes("bus"));
-  resetLaunchDeps();
-  fs.rmSync(path.join(sandbox, "updater-settings.json"), { force: true });
+  try {
+    const res = await api("POST", "launch", {}, { configDir: sandbox });
+    assert.equal(res.status, 502);
+    const j = await res.json();
+    assert.equal(j.error, "systemd-run failed");
+    assert.ok(String(j.detail).includes("bus"));
+  } finally {
+    resetLaunchDeps();
+    fs.rmSync(path.join(sandbox, "updater-settings.json"), { force: true });
+  }
 });
 
 // ============================================================================
@@ -1273,13 +1282,15 @@ test("GET run-status：service 形态（persistent unit）返回 identity/manage
     );
     assert.equal(res.status, 200);
     const j = await res.json();
-    // form follows the host cgroup (uncontrollable in tests): only assert validity;
+    // form follows the host (uncontrollable in tests): only assert validity;
     // the deterministic form transitions are covered by the runform + degradation tests
     assert.ok(["service", "manual"].includes(j.form), `form=${j.form}`);
     assert.equal(j.serviceName, "svc-x");
     assert.ok(j.launch?.cwd, "launch sampled");
     assert.ok("envKeys" in j);
-    assert.ok(j.unit === null || String(j.unit).endsWith(".service"));
+    // unit: a systemd host surfaces the hosting .service unit; win32 hosts leave
+    // it unset (undefined) — no SCM probe is mocked here
+    assert.ok(j.unit == null || String(j.unit).endsWith(".service"), `unit=${j.unit}`);
   } finally {
     setSpawnRunner(ORIGINAL_SPAWN_RUNNER);
     fs.rmSync(settingsFile, { force: true });

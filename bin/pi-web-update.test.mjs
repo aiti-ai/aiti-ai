@@ -704,8 +704,10 @@ test("runningForInstall only blocks processes that point into this install", asy
       if (file.includes("222")) return root;
       throw Object.assign(new Error("ENOENT"), { code: "ENOENT" });
     };
-    // 111: another install on this host; 222: ours; 333: pid gone (blocked on the safe side)
-    const kept = await runningForInstall(async () => records, install, { readFile, readlink });
+    // 111: another install on this host; 222: ours; 333: pid gone (blocked on the safe side).
+    // The platform is pinned explicitly so the /proc-inspection semantics and the
+    // win32 conservative-blocking semantics are both exercised on every host.
+    const kept = await runningForInstall(async () => records, install, { platform: "linux", readFile, readlink });
     assert.deepEqual(kept.map((record) => record.pid), [222, 333]);
     // win32 has no /proc: recordReferencesInstall conservatively blocks every
     // record — the update guard stays safe on hosts where inspection is impossible.
