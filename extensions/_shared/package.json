@@ -28,6 +28,7 @@
     "./esbuild-bin": "./esbuild-bin.ts",
     "./exec-async": "./exec-async.ts",
     "./ext-display-names": "./ext-display-names.ts",
+    "./ext-manifest-client": "./ext-manifest-client.ts",
     "./ext-float-dock": "./ext-float-dock.ts",
     "./ext-float-dock-core": "./ext-float-dock-core.ts",
     "./ext-float-dock-lite": "./ext-float-dock-lite.ts",

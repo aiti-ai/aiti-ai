@@ -25,6 +25,7 @@ import {
   type AppDescriptor,
 } from "./app-registry.ts";
 import { present, presentState, dockPref } from "@aiti-ai/ext-shared/ext-float-dock-core";
+import { fetchExtManifest } from "@aiti-ai/ext-shared/ext-manifest-client";
 
 /** manifest 扩展条目子集（buildApps 输入面）。 */
 interface ManifestExt {
@@ -73,7 +74,10 @@ export function openPanel(key: string): void {
   } catch { /* ignore */ }
 }
 
-/* ── manifest 缓存（TTL 30s + in-flight 合流；entry 注册时 prime 后台预热） ── */
+/* ── Manifest cache (30s TTL + in-flight coalescing; primed in the background at
+   entry registration). The network layer goes through _shared/ext-manifest-client
+   (this module's 30s TTL still applies on top; the shared layer adds 3s reuse +
+   ETag/304, so the boot window never re-pulls the whole pack — load-perf plan A2). */
 
 const MANIFEST_TTL_MS = 30_000;
 let extsCache: { at: number; exts: ManifestExt[] } | null = null;
@@ -87,8 +91,7 @@ async function loadExts(): Promise<ManifestExt[]> {
   if (extsInflight) return extsInflight;
   extsInflight = (async () => {
     try {
-      const res = await fetch(apiUrl("/api/extensions/manifest"));
-      const d = await res.json();
+      const d = await fetchExtManifest({ apiUrl, force: !extsCache });
       const exts = Array.isArray(d?.extensions) ? (d.extensions as ManifestExt[]) : [];
       extsCache = { at: Date.now(), exts };
       return exts;

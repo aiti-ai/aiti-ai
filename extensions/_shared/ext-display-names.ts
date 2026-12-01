@@ -18,6 +18,8 @@
  * etc.) go through here.
  */
 
+import { fetchExtManifest } from "./ext-manifest-client.ts";
+
 /** Current UI locale (localStorage pi-locale, same source as host useI18n; defaults to en). */
 export function currentUiLocale(): "zh-CN" | "zh-TW" | "en" {
   try {
@@ -36,18 +38,20 @@ let registryPrimed = false;
 let registryApiUrl: ((p: string) => string) | null = null;
 const listeners = new Set<() => void>();
 
-/** Inject the fetch primitive and prime the manifest cache (called once per extension at register; idempotent). */
+/** Inject the fetch primitive and prime the manifest cache (called once per extension at register; idempotent).
+ *  The network layer goes through ./ext-manifest-client (in-flight + 3s reuse + ETag/304 via the
+ *  host's localStorage cache) so a register-time prime no longer pulls another full ~1.1MB manifest
+ *  right after the host's boot fetch (load-perf plan A2). */
 export function primeExtRegistry(apiUrlFn?: (p: string) => string): void {
   if (apiUrlFn) registryApiUrl = apiUrlFn;
   if (registryPrimed || typeof window === "undefined") return;
   const urlFn = registryApiUrl;
   if (!urlFn) return; // fetch primitive not injected → consumers fall back to fallback
   registryPrimed = true;
-  fetch(urlFn("/api/extensions/manifest"))
-    .then((r) => r.json())
+  fetchExtManifest({ apiUrl: urlFn })
     .then((d) => {
       const map: Record<string, ExtManifestEntry> = {};
-      for (const e of d?.extensions ?? []) if (e?.id) map[e.id] = e;
+      for (const e of d?.extensions ?? []) if (e?.id) map[e.id] = e as ExtManifestEntry;
       registry = map;
       for (const l of [...listeners]) { try { l(); } catch { /* ignore */ } }
     })
