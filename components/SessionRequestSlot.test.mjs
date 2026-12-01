@@ -193,3 +193,22 @@ test("MinimalRequestCard: ask_user free text (empty options) renders a text fiel
   })));
   assert.match(legacyHtml, /<input/);
 });
+
+test("MinimalRequestCard: unknown interaction kind never renders a dead card (summary + deny/accept always present)", () => {
+  const respond = async () => true;
+  // Regression (2026-12-01): a request whose kind no card branch claims (e.g. a legacy
+  // "interaction:permission" passthrough) used to render title + body with NO action
+  // buttons — the pending ask had no exit and the turn hung until the user interrupted.
+  const html = renderToStaticMarkup(React.createElement(I18nProvider, null, React.createElement(MinimalRequestCard, {
+    request: {
+      requestId: "u1", kind: "interaction:permission", family: "interaction", capability: "respondInteraction",
+      toolName: "EnterPlanMode",
+      input: { reason: "confirm the plan before editing" },
+    },
+    onRespond: respond,
+  })));
+  assert.match(html, /EnterPlanMode/);
+  assert.match(html, /reason: confirm the plan before editing/, "未知 kind 也必须给出摘要正文");
+  assert.match(html, /Deny|拒绝/, "拒绝出口必须在");
+  assert.match(html, /Accept|Allow|允许|接受/, "确认出口必须在（死卡回归）");
+});

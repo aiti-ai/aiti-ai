@@ -159,13 +159,14 @@ test("权限请求：interaction_request 开卡 + respondInteraction 按 JSON-RP
   const ask = events.find((e) => e.type === "interaction_request");
   assert.ok(ask, "权限请求应上卡");
   assert.equal(ask.kind, "tool_auth");
-  // respondInteraction(allow) → 桩应收到对该 rawId 的 JSON-RPC response（allow_selected + allow optionId）
+  // respondInteraction(allow) → the stub receives the JSON-RPC response for that rawId
+  // (qoderclicn dialect outcome "selected" + allow optionId)
   const ok = await h.respondInteraction(ask.requestId, { action: "accept" });
   assert.equal(ok, true);
   await flush();
   const resp = stub.sent.find((f) => f.id === rawId && f.result);
   assert.ok(resp, "CLI 的 request 必须收到 response");
-  assert.equal(resp.result.outcome.outcome, "allow_selected");
+  assert.equal(resp.result.outcome.outcome, "selected");
   assert.equal(resp.result.outcome.optionId, "opt-allow");
   // 对不上的 requestId 不应答
   assert.equal(await h.respondInteraction("perm-404", { action: "decline" }), false);
