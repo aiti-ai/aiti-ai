@@ -228,6 +228,7 @@ async function startServer({ port, hostname, openBrowser }) {
   // domains are configured separately via PI_WEB_BASE_DOMAIN so overriding it
   // here is safe (IP literals are never treated as virtual-host suffixes).
   const child = spawn(process.execPath, getNextNodeArgs(nextBin, nextArgs), {
+    windowsHide: true,
     cwd: pkgDir,
     stdio: ["inherit", "pipe", "inherit"],
     // PI_WEB_PKG_DIR: root for the bundled extensions (<pkgDir>/extensions) when

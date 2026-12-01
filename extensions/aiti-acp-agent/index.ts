@@ -515,6 +515,7 @@ export interface AgentStarterLike {
     command: string,
     args: string[],
     options?: {
+      windowsHide: true,
       env?: Record<string, string>;
       cwd?: string;
       shell?: boolean | string;
@@ -732,6 +733,7 @@ export class AcpHandle {
     this.nativeKey ||= `${this.agentName}-${Date.now().toString(36)}`;
     const child = this.starter
       ? await this.starter.spawn(launch.command, launch.args, {
+          windowsHide: true,
           shell: launch.shell,
           cwd,
           env: launch.env as Record<string, string>,
@@ -739,6 +741,7 @@ export class AcpHandle {
           sessionId: this.nativeKey,
         })
       : spawn(launch.command, launch.args, {
+          windowsHide: true,
           shell: launch.shell,
           cwd,
           stdio: ["pipe", "pipe", "pipe"],
@@ -1032,7 +1035,11 @@ export class AcpHandle {
     }
     this.applySessionMeta(result);
     await this.applyTrustMode();
-    this.emit({ type: "agent_start", sessionId: this.id, backend: this.agentName });
+    // `resumed`: readiness announcement after the session/new bootstrap, NOT a run
+    // start — the frontend (since 2026-11-23) and the host adapter both claim no run
+    // for it. Unflagged it opened the adapter's run-intent window: merely CREATING a
+    // session pinned "running" on the session until agent_settled capped it out.
+    this.emit({ type: "agent_start", sessionId: this.id, backend: this.agentName, resumed: true });
     this.markReady();
   }
 
@@ -1075,7 +1082,9 @@ export class AcpHandle {
       this.flushReplayAssistant();
       this.seedSourceHistoryIfShort();
       await this.applyTrustMode();
-      this.emit({ type: "agent_start", sessionId: this.id, backend: this.agentName });
+      // `resumed`: readiness announcement after the session/load replay, NOT a run
+      // start (same contract as the session/new bootstrap emit above).
+      this.emit({ type: "agent_start", sessionId: this.id, backend: this.agentName, resumed: true });
       this.markReady();
     } finally {
       this.loading = false;

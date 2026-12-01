@@ -100,7 +100,8 @@ export function probeDetach(): Promise<DetachProbe> {
     if (!existsSync("/usr/bin/systemd-run") && !existsSync("/bin/systemd-run")) return plain("systemd-run not installed");
     if (!env.XDG_RUNTIME_DIR) return plain("systemd user manager unreachable (no /run/user/<uid>/bus)");
     const alive = await new Promise<boolean>((resolve) => {
-      execFile("systemctl", ["--user", "is-system-running"], { env: { ...process.env, ...env }, timeout: 4000 }, (err, stdout) => {
+      execFile("systemctl", ["--user", "is-system-running"], {
+ windowsHide: true, env: { ...process.env, ...env }, timeout: 4000 }, (err, stdout) => {
         if (err) { const state = String(stdout ?? "").trim(); resolve(state === "degraded" || state === "starting"); return; }
         resolve(true);
       });
@@ -273,13 +274,15 @@ export async function spawnHost(opts: SpawnHostOptions): Promise<HostEntry> {
       // (which kills the service cgroup, not the user manager's units).
       const args1 = ["--user", "--collect", "--quiet", "--unit", unit, "--service-type=simple", "--", nodeBin, hostProgram, "--config", launchPath];
       await new Promise<void>((resolve, reject) => {
-        execFile("systemd-run", args1, { env: spawnEnv, timeout: 8000 }, (err, _stdout, stderr) => {
+        execFile("systemd-run", args1, {
+ windowsHide: true, env: spawnEnv, timeout: 8000 }, (err, _stdout, stderr) => {
           if (err) reject(new Error(String(stderr || err.message).trim() || "systemd-run failed"));
           else resolve();
         });
       });
     } else {
-      const child = spawn(nodeBin, [hostProgram, "--config", launchPath], { env: spawnEnv, detached: true, stdio: "ignore" });
+      const child = spawn(nodeBin, [hostProgram, "--config", launchPath], {
+ windowsHide: true, env: spawnEnv, detached: true, stdio: "ignore" });
       child.unref();
       if (child.pid) entry.wrapperPid = child.pid;
     }

@@ -61,6 +61,7 @@ function getNpmRootAsync(): Promise<string | null> {
     if (!invocation) return null;
     try {
       const { stdout } = await execFileAsync(invocation.command, invocation.args, {
+        windowsHide: true,
         timeout: 30_000,
         env: binUpdateModule?.npmChildEnv?.() ?? undefined,
       });

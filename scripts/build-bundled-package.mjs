@@ -44,7 +44,7 @@ const stage = (name) => {
 };
 const run = (cmd, cwd, label) => {
   console.log(`\n[pack] ${label || cmd}`);
-  const r = spawnSync("bash", ["-c", cmd], { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], env: { ...process.env, NODE_OPTIONS } });
+  const r = spawnSync("bash", ["-c", cmd], { windowsHide: true, cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], env: { ...process.env, NODE_OPTIONS } });
   if (r.status !== 0) {
     console.error((r.stderr || "").slice(-1500));
     throw new Error(`${label || cmd} 失败 (exit ${r.status})`);
@@ -145,7 +145,7 @@ if (!existsSync(tgzStage)) throw new Error(`pack 产物缺失: ${tgzStage}`);
 // 5) 产物落位 + 内容自检（dist/部署拷贝文件/无 node_modules 残留/_shared 排除）
 const outPath = OUT || join(REPO, tgzName);
 cpSync(tgzStage, outPath);
-const listing = execSync(`tar tzf ${JSON.stringify(outPath)}`, { encoding: "utf8" });
+const listing = execSync(`tar tzf ${JSON.stringify(outPath)}`, { windowsHide: true, encoding: "utf8" });
 const count = (re) => (listing.match(new RegExp(re, "gm")) || []).length;
 const checks = {
   "扩展 dist 目录": count("^package/extensions/[^/]+/dist/[^/]+$"),
@@ -207,7 +207,7 @@ for (const [k, v] of Object.entries(checks)) {
     for (const g of greps) {
       const hits = execSync(
         `tar xzOf ${JSON.stringify(outPath)} | grep -c ${JSON.stringify(g)} || true`,
-        { encoding: "utf8", maxBuffer: 256 * 1024 * 1024 },
+        { windowsHide: true, encoding: "utf8", maxBuffer: 256 * 1024 * 1024 },
       ).trim();
       total += Number(hits) || 0;
     }

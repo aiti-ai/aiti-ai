@@ -56,7 +56,7 @@ let hadMissing = false;
 for (const file of files) {
   let diff;
   try {
-    diff = execSync(`git diff ${base} ${upstream} -- ${file}`, { encoding: "utf8", maxBuffer: 1e8 });
+    diff = execSync(`git diff ${base} ${upstream} -- ${file}`, { windowsHide: true, encoding: "utf8", maxBuffer: 1e8 });
   } catch {
     console.log(`=== ${file}: skipped (git diff failed) ===`);
     continue;

@@ -199,6 +199,7 @@ export function findBrokenImports(files) {
 /** Pack the local plugin dir in memory (npm pack --dry-run) and return packaged text files. */
 export function packLocal(dir) {
   const res = spawnSync("npm", ["pack", "--dry-run", "--json", "--ignore-scripts"], {
+    windowsHide: true,
     cwd: dir, encoding: "utf8", timeout: 120_000,
   });
   if (res.status !== 0) throw new Error(`npm pack failed in ${dir}: ${(res.stderr || "").trim().split("\n")[0]}`);

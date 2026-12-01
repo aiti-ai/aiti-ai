@@ -329,10 +329,12 @@ class CodexHandle {
     let child: ChildProcess;
     if (opts?.signal === "resume" && this.threadId) {
       const l = codexLaunch([...argv, "resume", this.threadId, PROMPT_STDIN]);
-      child = spawn(l.command, l.args, { cwd: this.cwd, stdio: ["pipe", "pipe", "pipe"], env: l.env });
+      child = spawn(l.command, l.args, {
+ windowsHide: true, cwd: this.cwd, stdio: ["pipe", "pipe", "pipe"], env: l.env });
     } else {
       const l = codexLaunch([...argv, PROMPT_STDIN]);
-      child = spawn(l.command, l.args, { cwd: this.cwd, stdio: ["pipe", "pipe", "pipe"], env: l.env });
+      child = spawn(l.command, l.args, {
+ windowsHide: true, cwd: this.cwd, stdio: ["pipe", "pipe", "pipe"], env: l.env });
     }
     this.child = child;
     child.stdin?.on("error", () => { /* 子进程提前退出 EPIPE 属正常 */ });
@@ -1022,7 +1024,8 @@ export default {
         // Model Gateway: codex speaks the OpenAI Responses protocol (wire_api="responses");
         // the generated CODEX_HOME points at the gateway's /v1/responses, and the model
         // ref travels per turn → rpc posture (hot switch).
-        maxCapabilities: { ...CODEX_CAPABILITIES, gateway: "rpc" as const },
+        maxCapabilities: {
+ windowsHide: true, ...CODEX_CAPABILITIES, gateway: "rpc" as const },
         // Availability snapshot: false = CLI missing → dropdown entry greyed out
         ...(codexReady ? {} : { available: false as const, installHint: "codex CLI (npm i -g @openai/codex)" }),
         // 静态目录（新建页选后端时给选择器供数据；无会话即可取）——上次使用的模型置顶

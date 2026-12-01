@@ -39,7 +39,8 @@ function resolveRg(): Promise<string | null> {
     let pending = candidates.length;
     let found: string | null = null;
     for (const c of candidates) {
-      const p = spawn(c, ["--version"], { stdio: "ignore" });
+      const p = spawn(c, ["--version"], {
+ windowsHide: true, stdio: "ignore" });
       p.on("error", () => { if (--pending === 0) { rgPath = found; resolve(rgPath); } });
       p.on("exit", (code) => {
         if (code === 0 && !found) found = c;
@@ -67,7 +68,8 @@ export function runContentSearch(root: string, query: string): Promise<ContentSe
       ];
       let child;
       try {
-        child = spawn(rg, args, { stdio: ["ignore", "pipe", "pipe"] });
+        child = spawn(rg, args, {
+ windowsHide: true, stdio: ["ignore", "pipe", "pipe"] });
       } catch (e) {
         resolve({ ok: false, error: "ripgrep 启动失败: " + String((e as Error)?.message || e), rgMissing: true });
         return;

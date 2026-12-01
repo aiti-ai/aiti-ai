@@ -78,7 +78,8 @@ function spawnStream(
   onLine: (line: string) => void,
 ): Promise<SpawnResult> {
   return new Promise((resolvePromise) => {
-    const child = spawn(bin, args, { cwd: opts.cwd, stdio: ["ignore", "ignore", "pipe"] });
+    const child = spawn(bin, args, {
+ windowsHide: true, cwd: opts.cwd, stdio: ["ignore", "ignore", "pipe"] });
     let stderrTail = "";
     let settled = false;
     const timer = opts.timeoutMs

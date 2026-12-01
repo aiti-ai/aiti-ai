@@ -126,6 +126,7 @@ async function resolveGitTreeHash(install: SkillInstallInfo): Promise<string> {
 
   try {
     await execFileAsync("git", ["init", "--bare", gitDir], {
+      windowsHide: true,
       timeout: GIT_CHECK_TIMEOUT_MS,
     });
     await execFileAsync("git", [
@@ -136,12 +137,14 @@ async function resolveGitTreeHash(install: SkillInstallInfo): Promise<string> {
       "--no-tags",
       repository,
       ref,
-    ], { timeout: GIT_CHECK_TIMEOUT_MS });
+    ], {
+ windowsHide: true, timeout: GIT_CHECK_TIMEOUT_MS });
     const revision = folder ? `FETCH_HEAD:${folder}` : "FETCH_HEAD^{tree}";
     const { stdout } = await execFileAsync(
       "git",
       [`--git-dir=${gitDir}`, "rev-parse", revision],
-      { timeout: GIT_CHECK_TIMEOUT_MS },
+      {
+ windowsHide: true, timeout: GIT_CHECK_TIMEOUT_MS },
     );
     const hash = stdout.trim();
     if (!/^[0-9a-f]{40}$/i.test(hash)) throw new Error("Invalid Git tree hash");

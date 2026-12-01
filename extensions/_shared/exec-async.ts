@@ -49,6 +49,7 @@ const DEFAULT_TIMEOUT_MS = 120_000;
 export function execFileAsync(bin: string, args: string[], opts: ExecAsyncOpts = {}): Promise<string> {
   return new Promise((resolve, reject) => {
     const child = spawn(bin, args, {
+      windowsHide: true,
       ...(opts.cwd ? { cwd: opts.cwd } : {}),
       ...(opts.env ? { env: opts.env } : {}),
       ...(opts.shell ? { shell: true } : {}),

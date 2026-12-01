@@ -20,7 +20,8 @@ const CONNECTOR = path.resolve(TESTS_DIR, "..", "bin", "aiti-acp-connector.mjs")
 const SOCK = process.argv[2] || path.join(os.homedir(), ".pi", "web", "data", "aiti-channels", "cache", "acp", "default.sock");
 const CWD = path.join(os.homedir(), "workspace", "atest");
 
-const proc = spawn(process.execPath, [CONNECTOR, "--socket", SOCK], { stdio: ["pipe", "pipe", "pipe"] });
+const proc = spawn(process.execPath, [CONNECTOR, "--socket", SOCK], {
+ windowsHide: true, stdio: ["pipe", "pipe", "pipe"] });
 let buf = "";
 let failed = false;
 const step = (name, ok, detail = "") => {

@@ -533,6 +533,7 @@ function main() {
       cwd: cfg.cwd || process.cwd(),
       env: cfg.env && typeof cfg.env === "object" ? cfg.env : process.env,
       stdio: ["pipe", "pipe", "pipe"],
+      windowsHide: true, // console-less parents would otherwise pop a console window per agent
     };
     if (cfg.shell) opts.shell = cfg.shell === true ? true : cfg.shell;
     try {

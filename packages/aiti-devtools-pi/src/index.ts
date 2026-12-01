@@ -150,6 +150,7 @@ function spawnBridge(script: string, host: string, port: number): boolean {
   try {
     const log = openSync(join(getAgentDir(), "aiti-bridge.log"), "a");
     const child = spawn(process.execPath, [script, "--host", host, "--port", String(port)], {
+      windowsHide: true,
       detached: true, stdio: ["ignore", log, log],
       env: { ...process.env, AITI_BRIDGE_HOST: host, AITI_BRIDGE_PORT: String(port) },
     });

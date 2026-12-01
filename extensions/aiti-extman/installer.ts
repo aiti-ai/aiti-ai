@@ -149,6 +149,7 @@ export async function runNpm(
     ? { command: execPath, commandArgs: [npmCli, ...args] }
     : { command: "npm", commandArgs: args };
   return execFileAsync(command, commandArgs, {
+    windowsHide: true,
     timeout: options?.timeoutMs ?? 180_000,
     cwd,
     maxBuffer: 16 * 1024 * 1024,
@@ -190,18 +191,21 @@ export async function gitUpdateInfo(
   const env = options?.env ?? { ...process.env, GIT_TERMINAL_PROMPT: "0" };
   const cwd = dir;
   try {
-    const { stdout } = await execFileAsync("git", ["rev-parse", "HEAD"], { cwd, env, timeout });
+    const { stdout } = await execFileAsync("git", ["rev-parse", "HEAD"], {
+ windowsHide: true, cwd, env, timeout });
     const head = stdout.trim();
     if (!head) return null;
     let ref = "HEAD";
     try {
-      const { stdout: up } = await execFileAsync("git", ["rev-parse", "--abbrev-ref", "@{upstream}"], { cwd, env, timeout });
+      const { stdout: up } = await execFileAsync("git", ["rev-parse", "--abbrev-ref", "@{upstream}"], {
+ windowsHide: true, cwd, env, timeout });
       const name = up.trim();
       if (name.startsWith("origin/")) ref = `refs/heads/${name.slice("origin/".length)}`;
     } catch {
       // No upstream configured: fall back to origin/HEAD.
     }
-    const { stdout: remoteOut } = await execFileAsync("git", ["ls-remote", "origin", ref], { cwd, env, timeout });
+    const { stdout: remoteOut } = await execFileAsync("git", ["ls-remote", "origin", ref], {
+ windowsHide: true, cwd, env, timeout });
     const match = /^([0-9a-f]{40,64})\s+/m.exec(remoteOut);
     return { head, remote: match?.[1] ?? null };
   } catch {
@@ -421,14 +425,16 @@ export async function installExtension(source: string, explicitId?: string, docs
       const args = ["clone", "--depth", "1"];
       if (plan.branch) args.push("--branch", plan.branch);
       args.push(plan.ref, srcDir);
-      await execFileAsync("git", args, { timeout: 180_000 });
+      await execFileAsync("git", args, {
+ windowsHide: true, timeout: 180_000 });
     } else if (plan.kind === "npm") {
       await runNpm(["pack", plan.ref, "--json", "--pack-destination", tmp], tmp);
       const tgz = readdirSync(tmp).find((f) => f.endsWith(".tgz"));
       if (!tgz) throw new Error(`npm pack 未产出 tarball（${plan.ref}）`);
       const extract = join(tmp, "pkg");
       mkdirSync(extract);
-      await execFileAsync("tar", ["-xzf", join(tmp, tgz), "-C", extract, "--strip-components", "1"], { timeout: 60_000 });
+      await execFileAsync("tar", ["-xzf", join(tmp, tgz), "-C", extract, "--strip-components", "1"], {
+ windowsHide: true, timeout: 60_000 });
       srcDir = extract;
     } else {
       if (!existsSync(plan.ref) || !statSync(plan.ref).isDirectory()) {

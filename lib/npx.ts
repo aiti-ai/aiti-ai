@@ -34,6 +34,7 @@ export function npxEnvironment(base: NodeJS.ProcessEnv = process.env): NodeJS.Pr
 export async function runNpx(args: string[], opts: RunNpxOptions = {}): Promise<RunNpxResult> {
   const { command, args: commandArgs } = nodeCliInvocation("npx", args);
   return execFileAsync(command, commandArgs, {
+    windowsHide: true,
     timeout: opts.timeout,
     cwd: opts.cwd,
     env: npxEnvironment(),

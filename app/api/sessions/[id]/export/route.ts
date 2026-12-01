@@ -72,6 +72,7 @@ async function exportSession(filePath: string, outputPath: string): Promise<void
   const cliPath = await getPiCliPath();
   if (cliPath) {
     await execFileAsync(process.execPath, [cliPath, "--export", filePath, outputPath], {
+      windowsHide: true,
       cwd: process.cwd(),
       timeout: 30_000,
       env: {
