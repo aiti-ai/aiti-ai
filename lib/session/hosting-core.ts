@@ -177,6 +177,11 @@ export type SwitchResult = {
   info: HostingInfo;
 };
 
+export type StopResult = {
+  ok: true;
+  info: HostingInfo;
+};
+
 export class HostingError extends Error {
   status: number;
   code: string;
@@ -487,6 +492,39 @@ async function stopLiveIdle(deps: HostingDeps, info: HostingInfo): Promise<void>
   // The direct-mode handle lookup may have missed aliases; remove the canonical ids too.
   deps.removeHandle(native);
   if (info.sessionId !== native) deps.removeHandle(info.sessionId);
+}
+
+/**
+ * Stop a session's live agent process (the session file/history is kept).
+ *
+ * This backs the hosting panel's stop button next to the PID row: an idle
+ * subprocess or detached wrapper has no other kill entry on the web side.
+ * Stop goes through the hosting layer — wrapper.kill() (control frame +
+ * registry/socket/unit cleanup), handle.dispose(), stopIdleRpcSession() — not
+ * a raw pid signal, so no stale registry entries or orphaned wrappers are
+ * left behind. Running turns are rejected: abort the turn first (the
+ * composer's stop button owns that); TUI-owned sessions must be stopped in
+ * the terminal.
+ */
+export async function stopHostingWith(deps: HostingDeps, id: string): Promise<StopResult> {
+  const info = await describeHostingWith(deps, id);
+  if (info.running) {
+    throw new HostingError(409, "session_running", "the session is running; stop the current turn before stopping the process");
+  }
+  if (!info.alive) {
+    throw new HostingError(409, "not_alive", "the session has no live process to stop");
+  }
+  if (info.mode === "tui-bridge") {
+    throw new HostingError(409, "tui_bridge", "the session is owned by a TUI terminal; stop it in the terminal");
+  }
+  await stopLiveIdle(deps, info);
+  // Even when the cached mode says direct, a stale wrapper may still hold the
+  // native session (same rationale as the switch path).
+  const wrapperState = await deps.killWrapperFor(info.nativeSessionId);
+  if (wrapperState === "failed") {
+    throw new HostingError(503, "stop_failed", "the detached agent process did not stop");
+  }
+  return { ok: true, info: await describeHostingWith(deps, id) };
 }
 
 /**

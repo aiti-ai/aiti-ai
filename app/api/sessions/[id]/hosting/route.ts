@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import {
   describeSessionHosting,
   switchSessionHosting,
+  stopSessionHosting,
   HostingError,
   type HostingMode,
 } from "@/lib/session/hosting";
@@ -17,6 +18,10 @@ export const runtime = "nodejs";
  * POST /api/sessions/[id]/hosting { mode }
  *   Switch a cold/idle pi session to in-process / subprocess / subprocess-detached.
  *   Running sessions are rejected (the hosting strategy is fixed at spawn time).
+ *
+ * DELETE /api/sessions/[id]/hosting
+ *   Stop the session's live agent process (idle only; the session file/history
+ *   is kept). Backs the badge panel's stop button next to the PID row.
  */
 
 function failure(error: unknown): Response {
@@ -61,6 +66,18 @@ export async function POST(
       );
     }
     return NextResponse.json(await switchSessionHosting(id, mode as HostingMode));
+  } catch (error) {
+    return failure(error);
+  }
+}
+
+export async function DELETE(
+  _req: Request,
+  { params }: { params: Promise<{ id: string }> },
+) {
+  const { id } = await params;
+  try {
+    return NextResponse.json(await stopSessionHosting(id));
   } catch (error) {
     return failure(error);
   }

@@ -22,17 +22,20 @@ import { hostingSwitchFlight, trackHostingSwitch } from "./hosting-lock.ts";
 import { rememberSessionHistory } from "./history-cache.ts";
 import {
   describeHostingWith,
+  stopHostingWith,
   switchHostingWith,
   HostingError,
   type HostingDeps,
   type HostingInfo,
   type HostingMode,
   type LocalizedText,
+  type StopResult,
   type SwitchResult,
 } from "./hosting-core.ts";
 
 export {
   describeHostingWith,
+  stopHostingWith,
   switchHostingWith,
   HostingError,
 };
@@ -43,6 +46,7 @@ export type {
   HostingModeOption,
   HostingModeState,
   LocalizedText,
+  StopResult,
   SwitchResult,
 } from "./hosting-core.ts";
 
@@ -202,4 +206,8 @@ export function switchSessionHosting(id: string, mode: HostingMode): Promise<Swi
   const flight = switchHostingWith(defaultDeps, id, mode);
   trackHostingSwitch(id, flight);
   return flight;
+}
+
+export function stopSessionHosting(id: string): Promise<StopResult> {
+  return stopHostingWith(defaultDeps, id);
 }
