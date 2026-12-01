@@ -12,6 +12,8 @@ if (!isNodeVersionSupported(process.versions.node)) {
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 const { spawn } = require("child_process");
 // eslint-disable-next-line @typescript-eslint/no-require-imports
+const os = require("os");
+// eslint-disable-next-line @typescript-eslint/no-require-imports
 const path = require("path");
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 const fs = require("fs");
@@ -93,6 +95,23 @@ function main() {
 function exitWhenIdle(code) {
   process.exitCode = code;
   setTimeout(() => process.exit(code), 2_000).unref();
+}
+
+// Windows: servers started by services/schedulers inherit a scrubbed env, and
+// npm's stock builtin config is `prefix=${APPDATA}\npm` — with APPDATA missing,
+// every npm child (update flow, bundled-extension reconcile, agent shells)
+// resolves a literal `${APPDATA}` prefix against the cwd and global installs
+// would land in a nonexistent tree. Ensure the standard per-user variables
+// exist for the server process tree; values already present are never
+// overwritten. No-op on other platforms.
+function windowsUserEnvBaseline(env = process.env) {
+  if (process.platform !== "win32") return env;
+  const home = env.USERPROFILE || os.homedir();
+  return {
+    ...env,
+    APPDATA: env.APPDATA || path.join(home, "AppData", "Roaming"),
+    LOCALAPPDATA: env.LOCALAPPDATA || path.join(home, "AppData", "Local"),
+  };
 }
 
 async function startServer({ port, hostname, openBrowser }) {
@@ -215,7 +234,7 @@ async function startServer({ port, hostname, openBrowser }) {
     // resolving dependencies — the next process cwd can be changed by systemd or
     // other launch methods, so injecting it explicitly is safer than relying on
     // cwd semantics.
-    env: { ...process.env, PI_WEB_HOSTNAME: hostname, PI_WEB_PKG_DIR: pkgDir },
+    env: { ...windowsUserEnvBaseline(), PI_WEB_HOSTNAME: hostname, PI_WEB_PKG_DIR: pkgDir },
   });
   wireChildProcessLifecycle(child);
 

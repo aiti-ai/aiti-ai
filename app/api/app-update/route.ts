@@ -34,6 +34,10 @@ const PKG_DIR = process.env.PI_WEB_PKG_DIR || process.cwd();
 interface BinUpdateModule {
   findNpmInvocation: (args: string[]) => { command: string; args: string[] } | null;
   getInstallKind: (options: { pkgDir: string; npmRoot: string | null }) => "global" | "npx" | "other";
+  /** Baseline env for npm children (Windows: npm's stock `prefix=${APPDATA}\npm`
+   *  needs APPDATA, which scrubbed/service envs lack — without it `npm root -g`
+   *  resolves a bogus prefix and the install shape misclassifies as "other"). */
+  npmChildEnv?: (extraEnv?: NodeJS.ProcessEnv) => NodeJS.ProcessEnv;
 }
 
 let binUpdateModule: BinUpdateModule | null | undefined;
@@ -56,7 +60,10 @@ function getNpmRootAsync(): Promise<string | null> {
     const invocation = loadBinUpdateModule()?.findNpmInvocation(["root", "-g"]);
     if (!invocation) return null;
     try {
-      const { stdout } = await execFileAsync(invocation.command, invocation.args, { timeout: 30_000 });
+      const { stdout } = await execFileAsync(invocation.command, invocation.args, {
+        timeout: 30_000,
+        env: binUpdateModule?.npmChildEnv?.() ?? undefined,
+      });
       return stdout.trim() || null;
     } catch {
       return null;
