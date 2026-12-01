@@ -811,12 +811,13 @@ test("resolveSessionLaunch：扫描不到才回退 --session-id", async () => {
 
 test("bridgeMcpConfigFile: writes the aiti shim entry, honors opt-out and AITI_WEB_ROOT", async () => {
   const { bridgeMcpConfigFile } = await import("./pi-handle.ts");
-  const { mkdtempSync, readFileSync, rmSync, mkdirSync, copyFileSync } = await import("node:fs");
+  const { mkdtempSync, readFileSync, rmSync, mkdirSync, writeFileSync } = await import("node:fs");
   const { tmpdir } = await import("node:os");
   const { join } = await import("node:path");
   const dir = mkdtempSync(join(tmpdir(), "pi-bridge-mcp-"));
   mkdirSync(join(dir, "node_modules", "@aiti-ai", "aiti-bridge", "bin"), { recursive: true });
-  copyFileSync("/home/wind/.pi/web/node_modules/@aiti-ai/aiti-bridge/bin/aiti-mcp-shim.cjs", join(dir, "node_modules", "@aiti-ai", "aiti-bridge", "bin", "aiti-mcp-shim.cjs"));
+  // stub shim — the config path resolution only needs the file to exist
+  writeFileSync(join(dir, "node_modules", "@aiti-ai", "aiti-bridge", "bin", "aiti-mcp-shim.cjs"), "module.exports = {};\n");
   try {
     // opt-out wins
     assert.equal(bridgeMcpConfigFile({ AITI_PI_SUBPROCESS_BRIDGE_MCP: "0" }), null);
