@@ -89,6 +89,21 @@ function findNpmInvocation(args, nodeDir = path.dirname(process.execPath), platf
   return platform === "win32" ? null : { command: "npm", args };
 }
 
+// Windows: npm's stock builtin config is `prefix=${APPDATA}\npm`. When npm runs
+// from an env without APPDATA (service/scheduler-started servers, scrubbed CI
+// envs), the literal `${APPDATA}` resolves against the cwd and `npm root -g`
+// reports a bogus prefix — which misclassifies the install shape and would send
+// global installs into a nonexistent tree. Every npm invocation here goes out
+// with a derived APPDATA/LOCALAPPDATA so the stock expansion always lands in
+// the user's real profile. Values already present are never overwritten.
+function npmChildEnv(extraEnv = process.env, homedirFn = os.homedir) {
+  const env = { ...extraEnv };
+  const home = env.USERPROFILE || homedirFn();
+  if (!env.APPDATA) env.APPDATA = path.join(home, "AppData", "Roaming");
+  if (!env.LOCALAPPDATA) env.LOCALAPPDATA = path.join(home, "AppData", "Local");
+  return env;
+}
+
 function realpathOrSelf(target, realpath = fs.realpathSync) {
   try {
     return realpath(target);
@@ -113,7 +128,7 @@ function getGlobalNpmRoot() {
   const invocation = findNpmInvocation(["root", "-g"]);
   if (!invocation) return null;
   try {
-    return execFileSync(invocation.command, invocation.args, { encoding: "utf8", timeout: 30_000 }).trim();
+    return execFileSync(invocation.command, invocation.args, { encoding: "utf8", timeout: 30_000, env: npmChildEnv() }).trim();
   } catch {
     return null;
   }
@@ -144,7 +159,7 @@ function spawnNpmOnce(invocation, {
     };
     let child;
     try {
-      child = spawnChild(invocation.command, invocation.args, { stdio: ["inherit", "pipe", "pipe"] });
+      child = spawnChild(invocation.command, invocation.args, { stdio: ["inherit", "pipe", "pipe"], env: npmChildEnv() });
     } catch (error) {
       resolve({ code: 1, output: error.message });
       return;
@@ -1307,7 +1322,7 @@ function resolveNpmRegistry({ env = process.env, spawnSync: spawn = spawnSync } 
   if (override) return override;
   const invocation = findNpmInvocation(["config", "get", "registry"]);
   if (invocation) {
-    const result = spawn(invocation.command, invocation.args, { encoding: "utf8", timeout: 30_000, windowsHide: true });
+    const result = spawn(invocation.command, invocation.args, { encoding: "utf8", timeout: 30_000, windowsHide: true, env: npmChildEnv(env) });
     const value = (result.stdout || "").trim();
     if (result.status === 0 && /^https?:\/\//.test(value)) return value;
   }
@@ -1320,7 +1335,7 @@ async function resolveNpmTarget({ to, registry, spawnSync: spawn = spawnSync } =
   if (requested) return requested;
   const invocation = findNpmInvocation(["view", "@aiti-ai/pi-web", "version", "--registry", registry]);
   if (!invocation) throw new Error("could not find npm");
-  const result = spawn(invocation.command, invocation.args, { encoding: "utf8", timeout: 120_000, windowsHide: true });
+  const result = spawn(invocation.command, invocation.args, { encoding: "utf8", timeout: 120_000, windowsHide: true, env: npmChildEnv() });
   const latest = (result.stdout || "").trim().split("\n").pop()?.replace(/^v/, "") || "";
   if (result.status !== 0 || !parseAppVersion(latest)) {
     throw new Error((result.stderr || result.stdout || "npm view failed").trim().slice(0, 300));
@@ -1501,7 +1516,7 @@ async function prefetchNpm({
     fs.rmSync(stagePrefix, { recursive: true, force: true });
     out.log(`Downloading @aiti-ai/pi-web@${version} into ${stagePrefix} (nested layout, registry ${registryValue}) ...`);
     const result = await stream(invocation.command, invocation.args, {
-      env,
+      env: npmChildEnv(env),
       timeoutMs: NPM_PREFETCH_TIMEOUT_MS,
       onLine: (line) => out.log(`  ${line}`),
     });
@@ -1518,6 +1533,34 @@ async function prefetchNpm({
     const probe = stagedVersionProbe(stagedAppDir, { spawnSync: spawn });
     if (!probe.ok || probe.version !== version) {
       throw new Error(`staged tree cannot report its version (got ${probe.version || probe.stderr || "nothing"}, expected ${version})`);
+    }
+    // Bare imports in the prebuilt .next tree (e.g. .next/server/instrumentation
+    // importing jiti) resolve against the PACKAGE ROOT's node_modules. The
+    // nested stage install buries transitive deps under their parents (jiti
+    // inside @earendil-works/pi-coding-agent/node_modules), so the committed
+    // tree would fail its very first request with ERR_MODULE_NOT_FOUND — the
+    // server comes up, answers 500 everywhere, and NSSM keeps restarting it.
+    // Re-install the package's own dependency tree at the package root: npm
+    // materializes the default-hoisted resolution surface there — the same
+    // layout the prebuilt .next was built against. Fatal on failure: committing
+    // an unresolvable tree is what broke the served app.
+    const hoistInvocation = findNpmInvocation([
+      "install", "--prefix", stagedAppDir,
+      "--omit=dev", "--no-audit", "--no-fund", "--loglevel=error",
+      ...(cacheDir ? ["--cache", cacheDir] : []),
+      ...(registryValue ? ["--registry", registryValue] : []),
+    ]);
+    if (!hoistInvocation) {
+      throw new Error("could not find npm for the dependency hoist pass");
+    }
+    out.log("Materializing the runtime dependency surface at the package root (bare .next imports resolve there) ...");
+    const hoist = await stream(hoistInvocation.command, hoistInvocation.args, {
+      env: npmChildEnv(env),
+      timeoutMs: NPM_PREFETCH_TIMEOUT_MS,
+      onLine: (line) => out.log(`  ${line}`),
+    });
+    if (hoist.code !== 0) {
+      throw new Error(`dependency hoist install exited ${hoist.code}: ${hoist.tail.trim().split("\n").slice(-4).join(" | ").slice(-400)}`);
     }
     const stagedBytes = dirSizeBytes(stagedAppDir, { exists });
     const state = {
@@ -1661,7 +1704,7 @@ async function commitNpm({
     const invocation = findNpmInvocation(["install", "-g", "--package-lock-only", "--offline", "--no-audit", "--no-fund"]);
     if (invocation) {
       try {
-        spawn(invocation.command, invocation.args, { timeout: 120_000, windowsHide: true, encoding: "utf8" });
+        spawn(invocation.command, invocation.args, { timeout: 120_000, windowsHide: true, encoding: "utf8", env: npmChildEnv() });
       } catch {
         out.warn("could not refresh npm's global lockfile (cosmetic only)");
       }
@@ -2925,6 +2968,7 @@ module.exports = {
   npmInstallArgs,
   npmInstallRoot,
   npmPrefetchArgs,
+  npmChildEnv,
   planGitUpdate,
   prefetchArchive,
   prefetchGit,
