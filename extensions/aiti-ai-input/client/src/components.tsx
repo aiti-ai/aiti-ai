@@ -364,6 +364,8 @@ export function VoiceAffixButton() {
         if (st.mode === "toggle") { finish(); return; }
         return; // hold 录音中重复 touchstart 忽略
       }
+      // 孤儿面板防御：上一轮异常退出（SR onend 未触发等）残留的候选窗先清掉
+      try { document.getElementById("aiti-voice-candidates")?.remove(); } catch {}
       const ce = e as Event & { cancelable: boolean };
       if (ce.cancelable) { try { ce.preventDefault(); } catch {} }
       try { ce.stopPropagation(); } catch {}
