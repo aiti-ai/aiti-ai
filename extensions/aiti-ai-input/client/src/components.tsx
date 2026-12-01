@@ -350,10 +350,12 @@ export function VoiceAffixButton() {
     const notify = () => setRec(st.active && !st.done ? { cancel: st.cancel, mode: st.mode } : null);
     const press = (e: Event) => {
       const isMouse = e.type === "mousedown";
-      // 大屏鼠标通道 = 点按开关（2026-12-01）：录音中再点 → 结束发送；触摸通道保持按住语义。
+      // 触发统一（2026-12-01）：录音中任意再触发（鼠标点击 / 触摸点按）→ 结束；
+      // 首次触发：鼠标 = toggle（再点结束）；触摸 = 先按 hold 语义开录，松手时按时长判定
+      // （<300ms 算"点击"→ 转 toggle 续录，再点结束；≥300ms 是长按 → 松手结束）。
       if (st.active && !st.done) {
-        if (isMouse && st.mode === "toggle") finish();
-        return;
+        if (st.mode === "toggle") { finish(); return; }
+        return; // hold 录音中重复 touchstart 忽略
       }
       const ce = e as Event & { cancelable: boolean };
       if (ce.cancelable) { try { ce.preventDefault(); } catch {} }
@@ -412,7 +414,18 @@ export function VoiceAffixButton() {
     const onCtx = (e: Event) => { try { e.preventDefault(); e.stopPropagation(); } catch {} };
     el.addEventListener("touchstart", press, { passive: false } as AddEventListenerOptions);
     el.addEventListener("touchmove", move, { passive: false } as AddEventListenerOptions);
-    el.addEventListener("touchend", (e) => finish(e));
+        el.addEventListener("touchend", (e) => {
+      if (!st.active || st.done) return;
+      const dt = Date.now() - startRef.current;
+      if (st.mode === "hold" && dt < 300) {
+        // 快速点按 → 转 toggle 续录（不结束）：提示行切换为点按语义
+        st.mode = "toggle";
+        notify();
+        try { ((window as any).__aitiVoiceInputL2 as { setHint?: (t: string) => void } | undefined)?.setHint?.("点 🎤 或任意处结束 · Esc 取消"); } catch {}
+        return;
+      }
+      finish(e);
+    });
     el.addEventListener("touchcancel", (e) => finish(e));
     el.addEventListener("mousedown", press);
     el.addEventListener("contextmenu", onCtx, { passive: false } as AddEventListenerOptions);
