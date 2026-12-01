@@ -146,6 +146,16 @@ export default function register(ctx: Record<string, unknown>) {
   };
   // voice-l2（候选窗 ⚙ 按钮 / 识别失败自动引导）打开 ASR 面板的桥
   try { (window as any).__aitiVoiceInputOpenPanel = openAsrPanel; } catch { /* noop */ }
+
+  // asr.webapi 关→开：清除浏览器识别不可用记忆（用户显式重开 = 立即重试浏览器识别）
+  window.addEventListener("pi-web:ext-features-changed", (e: Event) => {
+    try {
+      const d = (e as CustomEvent).detail || {} as { extId?: string; featureId?: string; enabled?: boolean; value?: string };
+      if (d.extId === "aiti-ai-input" && d.featureId === "asr.webapi" && (d.enabled !== false || (d.value !== undefined && d.value !== "" && d.value !== "false"))) {
+        localStorage.removeItem("pi:aiti-input:webapi-unavailable");
+      }
+    } catch { /* noop */ }
+  });
   ctx.registerItems?.("toolbar", [{
     id: "aiti-asr-open",
     feature: "toolbar.enabled", // 顶级总闸：关→宿主统一不渲染顶部 🎙️ 图标（旧 asr.hotwords.panel 已提升换名）
