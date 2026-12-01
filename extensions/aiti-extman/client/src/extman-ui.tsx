@@ -823,18 +823,20 @@ function ExtManContent(): any {
   const isMobile = state.isMobile;
   const q = state.q;
   const hasQuery = q.trim().length > 0;
-  // Left-list order: updatable (enabled) rows first; updateFilter keeps only those (search still applies).
-  const orderedIds = sortedLocalIds(status, isUpdatable);
-  const localIdsAll = orderedIds.filter((id) => !hasQuery || localMatches(id, status.extensions[id], q.trim()));
-
   // 在线命中（排除已安装——已安装的在本地区显示标记；同 id 时保留本地视图）。
   const regExts = (state.registryData && state.registryData.extensions) || [];
+  // 本地已安装且注册表里有新版本 → 更新标记。
+  // Initialized before sortedLocalIds below: its sort predicate (isUpdatable,
+  // hoisted) reads this map synchronously, so it must exist by call time.
+  const registryById: Record<string, any> = {};
+  for (const ext of regExts) registryById[ext.id] = ext;
   const onlineHits = hasQuery
     ? regExts.filter((ext: any) => onlineMatches(ext, q.trim()) && !(status && status.extensions[ext.id]))
     : [];
-  // 本地已安装且注册表里有新版本 → 更新标记。
-  const registryById: Record<string, any> = {};
-  for (const ext of regExts) registryById[ext.id] = ext;
+
+  // Left-list order: updatable (enabled) rows first; updateFilter keeps only those (search still applies).
+  const orderedIds = sortedLocalIds(status, isUpdatable);
+  const localIdsAll = orderedIds.filter((id) => !hasQuery || localMatches(id, status.extensions[id], q.trim()));
 
   /** Single source of truth for "row has an update" (list badge / grouping / filter / button). */
   function isUpdatable(id: string): boolean {
