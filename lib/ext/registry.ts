@@ -28,7 +28,7 @@ import type {
 import { registerImageProvider as registerImageProviderForExt, unregisterImageProviders } from "../image-generation.ts";
 import { registerDynamicUsageAdapter, unregisterDynamicUsageAdapter, unregisterDynamicUsageAdapters, listUsageAdaptersWithOwners } from "../provider-usage/registry.ts";
 import { dataRoot, extensionsRoot, bundledExtensionsRoot, devExtensionsRoot, extraExtensionsRoots } from "./data-dir.ts";
-import { loadExtensionFromDir, scanExtensionDirs, compareExtVersions, snapshotJitiCache, countRetranspiled } from "./loader.ts";
+import { loadExtensionFromDir, scanExtensionDirs, compareExtVersions, snapshotJitiCache, countRetranspiled, readExtIconFile } from "./loader.ts";
 import { healCandidate, syncSharedLayerFromRepo } from "./shared-layer-heal.ts";
 import { bundledReconcileFailure, readBundledReconcileStatus } from "./bundled-reconcile.ts";
 import { extProtocolInfo, EXT_PROTOCOL_VERSION, EXT_PROTOCOL_MIN_MAJOR, EXT_PROTOCOL_STRICT_BLOCKED, type ExtProtocolInfo } from "./protocol.ts";
@@ -1874,6 +1874,22 @@ export class ExtRegistryImpl {
     const resolved = join(ext.dir, relPath);
     if (!resolved.startsWith(ext.dir + sep)) return null;
     return resolved;
+  }
+
+  /** Shared icon library fallback for asset serving (npm/archive/docker installs):
+   *  "icons/<name>.svg" entries whose file lives only in @aiti-ai/ext-shared are
+   *  inlined into the manifest at load time, but icon references that never pass
+   *  through the inliner (feature cards, extension detail views) still reach the
+   *  assets route as bare strings. Reads via the same walk-up resolution the
+   *  inliner uses; returns the svg content or null. */
+  sharedIcon(extId: string, relPath: string): string | null {
+    const ext = this.extensions.get(extId);
+    if (!ext) return null;
+    try {
+      return readExtIconFile(ext.dir, relPath);
+    } catch {
+      return null;
+    }
   }
 
   /** Whether the request path hits the extension's declared public API paths
