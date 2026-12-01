@@ -5,7 +5,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
-  parseHostToolsAllow, filterHostToolsByAllow, hostToolAllowed, HOST_TOOLS_READONLY_NAMES,
+  parseHostToolsAllow, filterHostToolsByAllow, hostToolAllowed, HOST_TOOLS_READONLY_NAMES, readHostToolsAllow,
 } from "./host-tools-allow.ts";
 
 const TOOLS = [
@@ -43,4 +43,28 @@ test("hostToolAllowed: single-tool decision (attach forwarding-check semantics)"
   assert.equal(hostToolAllowed("page_exec", "all"), true);
   assert.equal(hostToolAllowed("page_exec", new Set(["page_exec"])), true);
   assert.equal(hostToolAllowed("aiti_inbox", new Set(["page_exec"])), false);
+});
+
+// ---------- two-level resolution (2026-12-01 unification) ----------
+
+test("readHostToolsAllow falls back to the bridge-level aiti-devtools feature", () => {
+  const g = globalThis;
+  g.__piWebExt = g.__piWebExt || {};
+  const reg = g.__piWebExt;
+  const saved = reg.featureValue;
+  const values = { "aiti-devtools:hostToolsAllow": "aiti_video_transcribe" };
+  reg.featureValue = (extId, fid) => values[`${extId}:${fid}`];
+  try {
+    // consumer unset → bridge-level value
+    assert.equal(readHostToolsAllow("aiti-omp-agent"), "aiti_video_transcribe");
+    // explicit consumer value wins
+    values["aiti-omp-agent:hostToolsAllow"] = "*";
+    assert.equal(readHostToolsAllow("aiti-omp-agent"), "*");
+    // both unset → null (default readonly subset)
+    delete values["aiti-devtools:hostToolsAllow"];
+    delete values["aiti-omp-agent:hostToolsAllow"];
+    assert.equal(readHostToolsAllow("aiti-omp-agent"), null);
+  } finally {
+    if (saved === undefined) delete reg.featureValue; else reg.featureValue = saved;
+  }
 });

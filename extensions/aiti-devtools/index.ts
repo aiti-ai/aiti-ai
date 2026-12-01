@@ -12,7 +12,7 @@
  * 用法：把 aiti-launcher.js 加进任意页面 <script> 即自动启用调试器；
  *       AI 界面地址自动推断为同目录 ai.html（本扩展 /api/extensions/aiti-devtools/ai.html）。
  */
-import { createBridgeExt as createBridge } from "./bridge.js"; // 薄适配层 → core（bridge-core.ts）
+import { createBridgeExt as createBridge } from "./bridge.js"; // 薄适配层 → core 共享包（@aiti-ai/aiti-devtools-core）
 import { createInjector } from "./inject.js";
 import { createPairFed } from "./pair-fed.js"; // pair 跨桥联邦代理（M3.2；feature 门控默认关）
 
@@ -80,20 +80,24 @@ function readFedConfig() {
 // ctx.services 现取（"aiti-event-bus.publish"）——reload 后 services 重新 provide 仍命中。
 let busPublishFn: ((type: string, data?: Record<string, unknown>) => void) | null = null;
 let servicesRef: any = null; // startup 捕获 ctx.services（桥 extraTools 现取源：extension-contributed tools）
+let bridgeFeatures: any = null; // startup 捕获 ctx.features（bridge.extras 总开关读取）
 
 /** Extension-contributed bridge tools, fetched live from the contributing extensions'
  *  services (currently: aiti-video-studio.transcribe → aiti_video_transcribe/_status).
+ *  Gated by the extman feature `aiti-devtools.bridge.extras` (off → empty list).
  *  Absent service / provider error → empty list (tools simply missing from the bridge).
  *  扩展式扩展点：新贡献者提供一个 "<extId>.<name>" 服务 { tools(), call(name,args) } 并在
- *  此处加一行映射即可（重名由 core 去重跳过）。 */
+ *  此处加一行映射即可（重名由 core 去重跳过；工具定义带 risk 字段供 G1 分级）。 */
 function bridgeExtraTools() {
-  const svc = servicesRef?.get?.("aiti-video-studio.transcribe") as { tools?: () => Array<{ name: string; description?: string; inputSchema?: Record<string, unknown> }>; call?: (name: string, args: Record<string, unknown>) => Promise<string> | string } | undefined;
+  try { if (bridgeFeatures?.get?.("aiti-devtools", "bridge.extras") === false) return []; } catch { /* feature read absent → default on */ }
+  const svc = servicesRef?.get?.("aiti-video-studio.transcribe") as { tools?: () => Array<{ name: string; description?: string; inputSchema?: Record<string, unknown>; risk?: "readonly" | "write" }>; call?: (name: string, args: Record<string, unknown>) => Promise<string> | string } | undefined;
   if (!svc || typeof svc.tools !== "function" || typeof svc.call !== "function") return [];
   try {
     return (svc.tools() || []).map((t) => ({
       name: String(t.name),
       description: String(t.description || ""),
       inputSchema: (t.inputSchema && typeof t.inputSchema === "object" ? t.inputSchema : { type: "object", properties: {} }) as Record<string, unknown>,
+      risk: t.risk === "readonly" ? "readonly" as const : "write" as const,
       execute: async (args: Record<string, unknown>) => String(await svc.call!(String(t.name), args || {})),
     }));
   } catch (e) { console.warn("[aiti-devtools] extra tools provider failed:", (e as Error)?.message || e); return []; }
@@ -179,6 +183,9 @@ export default {
   // core 在 collectAgentTools 时自动过滤禁用项并包装 execute（注入不出现 + 调用即拒绝）。
   // 与 bridge TOOLS（packages/aiti-devtools-core/src/bridge.ts）保持同步：新增/改名工具时更新此处。
   features: [
+    // ── 桥工具面治理（bridge tools governance）──
+    { id: "bridge.extras", type: "boolean", label: "桥工具 · 扩展贡献面", group: "桥工具", description: "关闭后扩展贡献的桥 MCP 工具（如 aiti_video_transcribe）从 tools/list 消失；桥本体页面调试工具不受影响", default: true },
+    { id: "hostToolsAllow", type: "string", label: "桥工具 · hostToolsAllow（桥级统一）", group: "桥工具", description: "G1 白名单桥级统一配置：空 = 缺省只读子集（含各消费方自带只读标签的工具）；* = 全量；逗号分隔名单 = 精确集合。omp/attach 未设自身 feature 时回退读这里——一处配置全消费方生效", value: "", placeholder: "aiti_video_transcribe 或 * 或 a, b" },
     // ── pair 设备互连（跨桥联邦，默认关）──
     { id: "pairFed.enabled", type: "boolean", label: "pairFed · 跨桥联邦", group: "pair 设备互连", description: "开启后本实例 pair 面板/agent 工具可见并发消息/文件给权威桥（默认 127.0.0.1:8777）的设备（fed: 前缀）；权威桥用户经「pi-web 桥」设备向本实例广播", default: false },
     { id: "pairFed.url", type: "string", label: "pairFed · 权威桥 pair base", group: "pair 设备互连", description: "默认 http://127.0.0.1:8777/aiti", placeholder: "http://127.0.0.1:8777/aiti" },
@@ -268,6 +275,7 @@ export default {
       // 方案 M：不再写外部 MCP 配置文件——agent 工具经 server.agent 进程内注入（零配置）
       dataDirCache = (ctx && ctx.cacheDir) || "";
       servicesRef = (ctx as any)?.services ?? null; // 桥 extraTools 现取源（贡献服务每次 list/call 现取，兼容器更换手/晚启动）
+      bridgeFeatures = (ctx as any)?.features ?? null; // bridge.extras 总开关（startup 捕获；extman 改动经 features 通道生效）
       // 统一 SSE 端口适配：接通桥下行 → event-bus（惰性现取服务出口——总线扩展
       // startupPriority=100 必先 startup，出口已 provide；现取兼容器更换手）。
       busPublishFn = (type, data) => {

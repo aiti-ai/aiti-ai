@@ -10,7 +10,7 @@
  *
  * 任何宿主（其他 AI 控制台/iframe 平台）接入都可参照本文件的薄适配方式。
  */
-import { createBridge, type BridgeExtraTool } from "./bridge-core.js";
+import { createBridge, type BridgeExtraTool } from "@aiti-ai/aiti-devtools-core";
 
 export function createBridgeExt(cacheDir = "", busPublish?: (type: string, data?: Record<string, unknown>) => void, extraTools?: () => BridgeExtraTool[] | undefined) {
   // busPublish（统一 SSE 端口适配）：宿主 event-bus publish 出口——传入后页面可经

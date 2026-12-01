@@ -78,7 +78,6 @@ const only = wantProd ? 'prod' : wantDev ? 'dev' : 'both';
 const root = resolve(import.meta.dirname, '..', '..', '..'); // repo root
 const injectRoot = resolve(root, 'packages/aiti-devtools-inject');
 const injectDist = resolve(injectRoot, 'dist');
-const coreSrc = resolve(root, 'packages/aiti-devtools-core/src');
 // Extension sources live under extensions/ in this repo (older layout nested them under pi-web-ext/).
 const extSrc = existsSync(resolve(root, 'extensions/aiti-devtools')) ? resolve(root, 'extensions/aiti-devtools') : resolve(root, 'pi-web-ext/aiti-devtools');
 const TARGETS = [
@@ -92,14 +91,15 @@ execSync('node ' + resolve(injectRoot, 'tools/build.mjs'), { cwd: injectRoot, st
 
 for (const t of TARGETS) {
   const extDir = resolve(t.extRepo, 'aiti-devtools');
-  // 2) 拷贝扩展源码（bridge.ts 是薄适配层；桥核心来自 core，拷为 bridge-core.ts 同目录相对导入——不依赖宿主装 aiti-devtools-core）
+  // 2) 拷贝扩展源码（bridge.ts 薄适配层；桥核心经共享依赖 @aiti-ai/aiti-devtools-core 由 reconcile 装入）
   mkdirSync(extDir, { recursive: true });
   for (const f of ['index.ts', 'bridge.ts', 'inject.ts', 'icon.svg', 'package.json', 'DESC.md', 'DESC.en.md']) {
     copyFileSync(resolve(extSrc, f), resolve(extDir, f));
   }
-  copyFileSync(resolve(coreSrc, 'bridge.ts'), resolve(extDir, 'bridge-core.ts'));
-  copyIfPresent(resolve(coreSrc, 'pair.ts'), resolve(extDir, 'pair.ts'), 'pair.ts'); // pair 设备互连模块（bridge-core.ts 相对导入）
-  copyIfPresent(resolve(coreSrc, 'ua-parse.js'), resolve(extDir, 'ua-parse.js'), 'ua-parse.js'); // UA/client-hint 解析（bridge-core.ts 相对导入；host-protocol.js 资产自带同算法副本）
+  const coreSrc = resolve(root, 'packages/aiti-devtools-core/src'); // host-protocol.js 等资产仍取自 core src
+
+// bridge-core/pair/ua-parse 副本已退役（2026-12-01）：薄壳直接 import 共享依赖 @aiti-ai/aiti-devtools-core
+  //（reconcile 装入 webRoot/node_modules；版本由 dependencies 语义化，npm/tar 安装同样走 reconcile）
   copyFileSync(resolve(extSrc, 'server', 'pair-fed.ts'), resolve(extDir, 'pair-fed.ts')); // 跨桥联邦代理（index.ts 相对导入）
   // jiti 转译缓存对内容变化不失效（实测坑：deploy 后 reload/restart 仍跑旧转译产物）——服务端源码有变时清之
   const jitiCache = resolve(process.env.PI_WEB_DEV_WEBROOT || resolve(homedir(), '.pi', 'web-dev'), '.cache', 'jiti');
@@ -120,7 +120,7 @@ for (const t of TARGETS) {
   copyFileSync(resolve(injectDist, 'cdp-core.js'), resolve(extDir, 'assets', 'cdp-core.js'));
   copyFileSync(resolve(coreSrc, 'host-protocol.js'), resolve(extDir, 'assets', 'host-protocol.js'));
   copyIfPresent(resolve(coreSrc, 'pair-client.js'), resolve(extDir, 'assets', 'pair-client.js'), 'assets/pair-client.js'); // pair 公共库（widget）
-  console.log('[deploy] ' + t.name + ' → ' + extDir + '（源码/bridge-core/client/assets）');
+  console.log('[deploy] ' + t.name + ' → ' + extDir + '（源码/client/assets；桥核心走共享依赖 @aiti-ai/aiti-devtools-core）');
 }
 console.log('[deploy] 完成。pi-web 热重载：POST /api/extensions/reload（dev basePath /dev 前缀）；或重启 pi-web');
 
