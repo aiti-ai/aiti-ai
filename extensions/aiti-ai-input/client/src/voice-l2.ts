@@ -301,7 +301,7 @@ try {
     const hintRow = document.createElement("div");
     hintRow.id = "aiti-voice-panel-hint";
     hintRow.style.cssText = "padding:0 12px 9px 12px;font-size:11px;color:var(--text-dim, #9ca3af);line-height:1.4";
-    hintRow.textContent = l2Mode === "toggle" ? "点 🎤 结束 · Esc 取消" : "上滑取消";
+    hintRow.textContent = l2Mode === "toggle" ? "点击任意处结束 · Esc 取消" : "上滑取消";
     l2CandPanel.appendChild(hintRow);
     l2Cand('<span style="color:var(--text-dim, #9ca3af)">' + (streaming ? "实时识别中…" : "识别中…") + '</span>');
     l2StartAt = Date.now();
