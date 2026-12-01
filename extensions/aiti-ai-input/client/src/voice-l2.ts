@@ -47,6 +47,9 @@ try {
   let l2Mime = "audio/webm";
   let l2Visualizer: HTMLCanvasElement | null = null;
   let l2CandRow: HTMLDivElement | null = null;   // 合并面板的文本行（波形 + 文本同窗）
+  let l2Mode: "hold" | "toggle" = "toggle";      // 触发模式：触摸=hold（上滑取消）/ 鼠标=toggle（再点结束/Esc）
+  let l2StartAt = 0;                             // 面板计时起点
+  let l2PanelTimer: ReturnType<typeof setInterval> | null = null;
   let l2CandPanel: HTMLDivElement | null = null;
   let l2AudioContext: AudioContext | null = null;
   let l2Analyser: AnalyserNode | null = null;
@@ -290,11 +293,25 @@ try {
       boxShadow: "0 10px 30px rgba(0,0,0,.35)", color: "#e5e7eb", fontSize: "15px",
       display: "flex", flexDirection: "column", alignItems: "stretch", overflow: "hidden",
     } as Partial<CSSStyleDeclaration>);
-    // 合并面板：波形槽（音频图成功时插入）+ 文本行（状态点 + 实时文本/候选）——单窗单锚点
+    // 合并面板：波形槽（音频图成功时插入）+ 文本行（状态点 + 实时文本 + 计时）+ 提示行——单窗单锚点
     l2CandRow = document.createElement("div");
-    l2CandRow.style.cssText = "display:flex;align-items:center;padding:10px 12px;min-height:42px";
+    l2CandRow.style.cssText = "display:flex;align-items:center;padding:10px 12px 4px 12px;min-height:42px";
+    l2CandRow.innerHTML += '<span style="margin-left:auto;flex:0 0 auto;font-size:12px;color:var(--text-dim, #9ca3af);font-variant-numeric:tabular-nums" id="aiti-voice-panel-timer">00:00</span>';
     l2CandPanel.appendChild(l2CandRow);
+    const hintRow = document.createElement("div");
+    hintRow.id = "aiti-voice-panel-hint";
+    hintRow.style.cssText = "padding:0 12px 9px 12px;font-size:11px;color:var(--text-dim, #9ca3af);line-height:1.4";
+    hintRow.textContent = l2Mode === "toggle" ? "点 🎤 结束 · Esc 取消" : "上滑取消";
+    l2CandPanel.appendChild(hintRow);
     l2Cand('<span style="color:var(--text-dim, #9ca3af)">' + (streaming ? "实时识别中…" : "识别中…") + '</span>');
+    l2StartAt = Date.now();
+    if (l2PanelTimer) { clearInterval(l2PanelTimer); }
+    l2PanelTimer = setInterval(() => {
+      const span = document.getElementById("aiti-voice-panel-timer");
+      if (!span) return;
+      const sec = Math.floor((Date.now() - l2StartAt) / 1000);
+      span.textContent = `${String(Math.floor(sec / 60)).padStart(2, "0")}:${String(sec % 60).padStart(2, "0")}`;
+    }, 500);
     // 音频图：显式锁 16k context（浏览器内部重采样硬件流）——曾依赖默认采样率 + 线性重采样，
     //   16k 原生麦克风设备下 Chrome 回调内容标称错位 → 时长膨胀 3 倍（慢放人声）→ VAD 切不出句/识别全空；
     //   部分手机浏览器对该字典参数抛错 → 回退无参数创建（l2Resample16k 兼容任意 srcRate）。
@@ -386,6 +403,7 @@ try {
 
   const l2StopVisualizer = () => {
     if (l2AnimFrame) { try { cancelAnimationFrame(l2AnimFrame); } catch {} l2AnimFrame = null; }
+    if (l2PanelTimer) { clearInterval(l2PanelTimer); l2PanelTimer = null; }
     if (l2Visualizer) { try { l2Visualizer.remove(); } catch {} l2Visualizer = null; }
     if (l2CandPanel) { try { l2CandPanel.remove(); } catch {} l2CandPanel = null; }
     // 兜底清扫：引用可能已被下一轮替换（遗留节点用 remove 引用删不掉），按 id 全清
@@ -655,8 +673,9 @@ try {
     }
   };
 
-  const l2StartRecord = async () => {
+  const l2StartRecord = async (opts?: { mode?: "hold" | "toggle" }) => {
     if (l2Recording || l2Starting) return;
+    l2Mode = opts?.mode === "hold" ? "hold" : "toggle";
     l2Starting = true;
     l2StopRequested = false;
     l2Canceled = false;
@@ -875,7 +894,16 @@ try {
       }, 6000);
     }
   };
-  const l2CancelRecord = () => l2StopRecord(true);
+  const l2CancelRecord = () => {
+    try {
+      const hint = document.getElementById("aiti-voice-panel-hint");
+      if (hint) hint.textContent = "已取消";
+      if (l2CandRow) l2Cand('<span style="color:var(--text-dim, #9ca3af)">🚫 已取消</span>');
+      const t = document.getElementById("aiti-voice-panel-timer");
+      if (t) t.remove();
+    } catch {}
+    l2StopRecord(true);
+  };
   // 强一致力收尾（同步）：立即摘声纹窗口 + 停录音 + 关 WS，不等在途流程（press-to-talk 释放用）
   const l2Cleanup = () => {
     l2StopRequested = true;
@@ -884,7 +912,7 @@ try {
     l2StopVisualizer();
   };
   (window as any).__aitiVoiceInputL2 = {
-    start: l2StartRecord,
+    start: (opts?: { mode?: "hold" | "toggle" }) => l2StartRecord(opts),
     stop: l2StopRecord,
     cancel: l2CancelRecord,
     recording: () => l2Recording,
