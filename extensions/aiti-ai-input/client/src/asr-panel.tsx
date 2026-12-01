@@ -155,17 +155,71 @@ interface AsrUsageView {
 
 // ⚡ 浏览器优先开关（面板首项）：开=🎤 优先浏览器内置识别（免配置），失败/无响应自动回退下方引擎；
 // 与 extman 的 asr.webapi 同一数据源（经 /asr/set-feature 直写，宿主广播 → 全局 feats 同步）。
+// Default off; enabling runs a real recognition probe first (probeWebapiAsr) — the feature
+// turns on only when the browser actually recognizes speech; on failure it stays off.
 const WEBAPI_OFF_KEY = "pi:aiti-input:webapi-unavailable";
 // 模块级 api（WebapiPrefCard 用；组件内的同名局部 api 是各自作用域的 shadow，不冲突）
 const api = (p: string) => { const f = apiUrl; return typeof f === "function" ? f(p) : p; };
 
+// Probe real browser SpeechRecognition once: success only when the engine actually recognizes
+// speech (any non-empty transcript, interim included). Error / empty end / no result within
+// budget → unavailable. Gates the "browser first" toggle: enabling requires a passed probe.
+type WebapiProbeResult = { ok: boolean; reason?: string; text?: string };
+const WEBAPI_PROBE_TIMEOUT_MS = 12000; // single-shot budget: time to speak + engine round-trip
+
+function probeWebapiAsr(lang?: string): Promise<WebapiProbeResult> {
+  return new Promise((resolve) => {
+    const SR = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
+    if (!SR) { resolve({ ok: false, reason: "当前浏览器不支持内置语音识别" }); return; }
+    let rec: any;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    let done = false;
+    let text = "";
+    const finish = (r: WebapiProbeResult) => {
+      if (done) return;
+      done = true;
+      if (timer) { clearTimeout(timer); timer = null; }
+      try { rec?.abort?.(); } catch { /* already stopped */ }
+      resolve(r);
+    };
+    try { rec = new SR(); } catch { finish({ ok: false, reason: "识别对象创建失败" }); return; }
+    rec.lang = lang || (navigator.language || "zh-CN");
+    rec.interimResults = true;   // interim counts: engine producing text = pipeline works
+    rec.maxAlternatives = 1;
+    rec.continuous = false;
+    rec.onresult = (ev: any) => {
+      for (let i = ev.resultIndex; i < ev.results.length; i++) {
+        const t = String(ev.results[i]?.[0]?.transcript || "").trim();
+        if (t) { text = t; break; }
+      }
+      if (text) finish({ ok: true, text });
+    };
+    rec.onerror = (ev: any) => {
+      const err = String(ev?.error || "");
+      const map: Record<string, string> = {
+        "not-allowed": "麦克风权限被拒",
+        "service-not-allowed": "浏览器语音服务被拒（权限/策略）",
+        "audio-capture": "无法访问麦克风",
+        "network": "浏览器语音服务网络不可达",
+        "no-speech": "没听到语音（请靠近麦克风说话后重试）",
+        "aborted": "识别被中断",
+        "language-not-supported": "该语言不被浏览器识别支持",
+      };
+      finish({ ok: false, reason: map[err] || (err ? `错误 ${err}` : "未知错误") });
+    };
+    rec.onend = () => { if (!text) finish({ ok: false, reason: "识别结束但未收到任何结果" }); };
+    timer = setTimeout(() => finish({ ok: false, reason: "测试超时：未收到任何识别结果（浏览器语音服务无响应）" }), WEBAPI_PROBE_TIMEOUT_MS);
+    try { rec.start(); } catch { finish({ ok: false, reason: "识别启动失败" }); }
+  });
+}
+
 function WebapiPrefCard({ asrWebapi }: { asrWebapi: boolean }) {
   const [busy, setBusy] = useState(false);
   const [on, setOn] = useState(asrWebapi);
+  const [testing, setTesting] = useState(false);
+  const [msg, setMsg] = useState<{ kind: "info" | "fail" | "ok"; text: string } | null>(null);
   useEffect(() => { setOn(asrWebapi); }, [asrWebapi]);   // 外部（extman）变更同步
-  const toggle = async () => {
-    setBusy(true);
-    const next = !on;
+  const setEnabled = async (next: boolean): Promise<boolean> => {
     try {
       const r = await fetch(api("/api/extensions/aiti-ai-input/asr/set-feature"), {
         method: "POST", headers: { "content-type": "application/json" },
@@ -178,9 +232,25 @@ function WebapiPrefCard({ asrWebapi }: { asrWebapi: boolean }) {
         if (next) { try { localStorage.removeItem(WEBAPI_OFF_KEY); } catch {} }
         try { window.dispatchEvent(new CustomEvent("pi-web:ext-features-changed", { detail: { extId: "aiti-ai-input", featureId: "asr.webapi", enabled: next } })); } catch {}
         try { window.dispatchEvent(new CustomEvent("pi-web:ext-features-changed", { detail: { extId: "aiti-ai-input", featureId: "voice.enabled" } })); } catch {}
+        return true;
       }
     } catch { /* offline */ }
-    finally { setBusy(false); }
+    return false;
+  };
+  const toggle = async () => {
+    if (busy || testing) return;
+    if (on) { setBusy(true); const ok = await setEnabled(false); setBusy(false); if (ok) setMsg(null); return; }
+    // Probe before enabling: the toggle only turns on when the browser truly recognizes speech (default is off; this is the gate)
+    setTesting(true);
+    setMsg({ kind: "info", text: "正在测试浏览器识别…请对麦克风说一句话（如「你好」）" });
+    let res: WebapiProbeResult;
+    try { res = await probeWebapiAsr(); } catch { res = { ok: false, reason: "测试异常" }; }
+    setTesting(false);
+    if (!res.ok) { setMsg({ kind: "fail", text: `测试未通过：${res.reason}。开关保持关闭，处理后可再试。` }); return; }
+    setBusy(true);
+    const ok = await setEnabled(true);
+    setBusy(false);
+    setMsg(ok ? { kind: "ok", text: `测试通过（识别到「${res.text}」），已开启浏览器优先。` } : { kind: "fail", text: "测试通过，但写入失败（服务暂不可达），请稍后重试。" });
   };
   return (
     <div style={{ ...ST.section(), borderColor: "rgba(37,99,235,.35)", background: "rgba(37,99,235,.06)" }}>
@@ -191,12 +261,12 @@ function WebapiPrefCard({ asrWebapi }: { asrWebapi: boolean }) {
             type="button"
             role="switch"
             aria-checked={on}
-            disabled={busy}
+            disabled={busy || testing}
             onClick={() => void toggle()}
             style={{
-              width: 38, height: 20, borderRadius: 999, border: "none", cursor: busy ? "wait" : "pointer",
+              width: 38, height: 20, borderRadius: 999, border: "none", cursor: (busy || testing) ? "wait" : "pointer",
               position: "relative", padding: 0,
-              background: on ? "var(--accent,#2563eb)" : "var(--border,#9ca3af)",
+              background: testing ? "rgba(245,166,35,.8)" : on ? "var(--accent,#2563eb)" : "var(--border,#9ca3af)",
               transition: "background 0.15s",
             }}
           >
@@ -208,9 +278,14 @@ function WebapiPrefCard({ asrWebapi }: { asrWebapi: boolean }) {
           </button>
         </div>
       </div>
-      <div style={{ ...ST.muted(), fontSize: 11.5, lineHeight: 1.5 }}>
-        开启且浏览器支持时，🎤 语音输入优先使用<strong>浏览器内置识别</strong>（免配置、即点即用）；
-        无响应/失败自动回退下方引擎。不支持或曾失败的设备会记住并直接走下方引擎（extman 重开此开关可重试）。
+      {msg && (
+        <div style={{ fontSize: 11.5, lineHeight: 1.5, marginTop: 4, color: msg.kind === "fail" ? "var(--color-danger,#dc2626)" : msg.kind === "ok" ? "var(--accent,#2563eb)" : "inherit" }}>
+          {msg.text}
+        </div>
+      )}
+      <div style={{ ...ST.muted(), fontSize: 11.5, lineHeight: 1.5, marginTop: msg ? 0 : 4 }}>
+        开启前先做<strong>识别测试</strong>：对麦克风说一句话，只有浏览器真的识别到语音才启用（默认关）。
+        开启后 🎤 语音输入优先使用<strong>浏览器内置识别</strong>（免配置、即点即用）；无响应/失败自动回退下方引擎。
       </div>
     </div>
   );
@@ -882,7 +957,7 @@ function renderAsrPanel(face?: string) {
         </div>
 
         {/* ⚡ 浏览器优先（面板首项） */}
-        <WebapiPrefCard asrWebapi={AC.feats.asrWebapi !== false} />
+        <WebapiPrefCard asrWebapi={AC.feats.asrWebapi === true} />
 
         {/* ① 引擎切换 */}
         <ProviderCards cfg={cfg} onPick={onPickProvider} busy={cfgBusy} />
