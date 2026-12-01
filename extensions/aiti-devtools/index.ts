@@ -185,7 +185,7 @@ export default {
   features: [
     // ── 桥工具面治理（bridge tools governance）──
     { id: "bridge.extras", type: "boolean", label: "桥工具 · 扩展贡献面", group: "桥工具", description: "关闭后扩展贡献的桥 MCP 工具（如 aiti_video_transcribe）从 tools/list 消失；桥本体页面调试工具不受影响", default: true },
-    { id: "hostToolsAllow", type: "string", label: "桥工具 · hostToolsAllow（桥级统一）", group: "桥工具", description: "G1 白名单桥级统一配置：空 = 缺省只读子集（含各消费方自带只读标签的工具）；* = 全量；逗号分隔名单 = 精确集合。omp/attach 未设自身 feature 时回退读这里——一处配置全消费方生效", value: "", placeholder: "aiti_video_transcribe 或 * 或 a, b" },
+    { id: "hostToolsAllow", type: "string", label: "桥工具 · hostToolsAllow（桥级统一）", group: "桥工具", description: "桥工具注入白名单（桥级统一，omp/attach 未设自身 feature 时回退读这里）：空 = 全量（2026-12-01 起缺省放开，含 page_exec/form_fill 等写类）；readonly = 收紧为只读子集；逗号分隔名单 = 精确集合。一处配置全消费方生效", value: "", placeholder: "留空=全量；readonly=只读子集；或 aiti_inbox, page_snapshot, page_exec" },
     // ── pair 设备互连（跨桥联邦，默认关）──
     { id: "pairFed.enabled", type: "boolean", label: "pairFed · 跨桥联邦", group: "pair 设备互连", description: "开启后本实例 pair 面板/agent 工具可见并发消息/文件给权威桥（默认 127.0.0.1:8777）的设备（fed: 前缀）；权威桥用户经「pi-web 桥」设备向本实例广播", default: false },
     { id: "pairFed.url", type: "string", label: "pairFed · 权威桥 pair base", group: "pair 设备互连", description: "默认 http://127.0.0.1:8777/aiti", placeholder: "http://127.0.0.1:8777/aiti" },
