@@ -713,7 +713,7 @@ try {
     }
     let rec: any;
     try { rec = new SR(); } catch { l2Starting = false; return; }
-    rec.lang = l2ProvCache?.lang || "zh-CN";
+    rec.lang = "zh-CN"; // Web Speech 听写语言（浏览器内置引擎；多语言可后续扩展 feature）
     rec.continuous = true;
     rec.interimResults = true;
     l2CreatePanel(false);
