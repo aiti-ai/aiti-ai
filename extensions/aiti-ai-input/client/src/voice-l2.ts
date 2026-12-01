@@ -490,10 +490,9 @@ try {
   const l2StopVisualizer = () => {
     if (l2AnimFrame) { try { cancelAnimationFrame(l2AnimFrame); } catch {} l2AnimFrame = null; }
     if (l2PanelTimer) { clearInterval(l2PanelTimer); l2PanelTimer = null; }
-    const wasRecording = l2Recording;
     l2Recording = false;
     l2Starting = false;
-    if (wasRecording) l2EmitState();
+    l2EmitState();   // 无条件最终广播（幂等）：补任何漏掉的广播窗口
     if (l2Visualizer) { try { l2Visualizer.remove(); } catch {} l2Visualizer = null; }
     if (l2CandPanel) { try { l2CandPanel.remove(); } catch {} l2CandPanel = null; }
     // 兜底清扫：引用可能已被下一轮替换（遗留节点用 remove 引用删不掉），按 id 全清
