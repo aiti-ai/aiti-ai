@@ -894,6 +894,17 @@ try {
       }, 6000);
     }
   };
+  /** hold 手势的实时取消反馈：上滑 → 面板提示行翻黄（松开取消），回落还原（VoiceAffixButton 的 move 调）。 */
+  const l2SetCancelHint = (cancel: boolean) => {
+    try {
+      const hint = document.getElementById("aiti-voice-panel-hint");
+      if (hint && l2Mode === "hold") {
+        hint.textContent = cancel ? "松开取消" : "上滑取消";
+        hint.style.color = cancel ? "var(--warn, #f59e0b)" : "";
+      }
+    } catch {}
+  };
+
   const l2CancelRecord = () => {
     try {
       const hint = document.getElementById("aiti-voice-panel-hint");
@@ -915,6 +926,7 @@ try {
     start: (opts?: { mode?: "hold" | "toggle" }) => l2StartRecord(opts),
     stop: l2StopRecord,
     cancel: l2CancelRecord,
+    setCancelHint: l2SetCancelHint,
     recording: () => l2Recording,
     cleanup: l2Cleanup,
   };
