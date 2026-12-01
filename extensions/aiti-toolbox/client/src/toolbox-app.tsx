@@ -13,11 +13,14 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { getExtService, getLocale, onExtServiceChange, tOr } from "./host-shim";
 import {
   checkRegistryUpdates,
+  connectedMcpServers,
   installRegistryPackage,
   installedPackages,
   loadApps,
   loadTab,
+  searchMcpRegistry,
   searchRegistry,
+  type LoadedBody,
   type TabData,
   type TabId,
   type ToolboxNode,
@@ -145,6 +148,7 @@ export function ToolboxPanel({ sessionId, cwd, onClose }: {
 }) {
   const isMobile = useIsMobile();
   const [tab, setTab] = useState<TabId>("tools");
+  const [repoSource, setRepoSource] = useState<"skills" | "mcp">("skills");
   const [query, setQuery] = useState("");
   const [data, setData] = useState<Partial<Record<TabId, TabData>>>({});
   const [loadingTab, setLoadingTab] = useState<TabId | null>(null);
@@ -154,7 +158,9 @@ export function ToolboxPanel({ sessionId, cwd, onClose }: {
   const [toast, setToast] = useState<string | null>(null);
   const [bodyView, setBodyView] = useState<{ key: string; text: string } | null>(null);
   const [bodyLoading, setBodyLoading] = useState(false);
+  const [detailExtraRows, setDetailExtraRows] = useState<Record<string, Array<{ label: string; value: string }>>>({});
   const [installed, setInstalled] = useState<Set<string>>(new Set());
+  const [mcpConnected, setMcpConnected] = useState<Set<string>>(new Set());
   const [scope, setScope] = useState<"global" | "project">("global");
   const [installing, setInstalling] = useState<string | null>(null);
   const [directPkg, setDirectPkg] = useState("");
@@ -185,10 +191,11 @@ export function ToolboxPanel({ sessionId, cwd, onClose }: {
     return () => { cancelled = true; };
   }, [tab, sessionId, cwd, data, refreshKey]);
 
-  // ── installed packages (registry "installed" marks + skills cross-reference) ──
+  // ── installed packages + connected MCP servers (registry marks) ──
   useEffect(() => {
     let cancelled = false;
     installedPackages(cwd).then((set) => { if (!cancelled) setInstalled(set); }).catch(() => { /* offline */ });
+    connectedMcpServers(cwd).then((set) => { if (!cancelled) setMcpConnected(set); }).catch(() => { /* offline */ });
     return () => { cancelled = true; };
   }, [cwd, refreshKey]);
 
@@ -199,7 +206,7 @@ export function ToolboxPanel({ sessionId, cwd, onClose }: {
   // tree renders with per-level matched/total badges: hit roots expand, empty
   // roots grey out and collapse (but stay visible, so it is obvious which
   // category has matches).
-  const [serverHits, setServerHits] = useState<{ apps?: TabData; repo?: TabData }>({});
+  const [serverHits, setServerHits] = useState<{ apps?: TabData; repo?: TabData; mcp?: TabData }>({});
   const [searchPending, setSearchPending] = useState(false);
 
   const runServerSearch = useCallback((raw: string) => {
@@ -207,12 +214,13 @@ export function ToolboxPanel({ sessionId, cwd, onClose }: {
     if (!q) return;
     let cancelled = false;
     setSearchPending(true);
-    Promise.allSettled([loadApps(q), searchRegistry(q)])
-      .then(([apps, repo]) => {
+    Promise.allSettled([loadApps(q), searchRegistry(q), searchMcpRegistry(q)])
+      .then(([apps, repo, mcp]) => {
         if (cancelled) return;
         setServerHits({
           apps: apps.status === "fulfilled" ? apps.value : { groups: [], error: String(apps.reason) },
           repo: repo.status === "fulfilled" ? repo.value : { groups: [], error: String(repo.reason) },
+          mcp: mcp.status === "fulfilled" ? mcp.value : { groups: [], error: String(mcp.reason) },
         });
       })
       .finally(() => { if (!cancelled) setSearchPending(false); });
@@ -266,8 +274,9 @@ export function ToolboxPanel({ sessionId, cwd, onClose }: {
         groups: gs,
       });
     }
+    const activeRegistry = repoSource === "mcp" ? serverHits.mcp : serverHits.repo;
     for (const [key, label, result] of [
-      ["repo", tOr("tb.tab.repo", "仓库"), serverHits.repo],
+      ["repo", repoSource === "mcp" ? tOr("tb.repo.source.mcp", "MCP 仓库") : tOr("tb.tab.repo", "仓库"), activeRegistry],
       ["apps", tOr("tb.tab.apps", "功能"), serverHits.apps],
     ] as const) {
       if (!result) { roots.push({ key, label, hits: 0, total: null, loading: true, groups: [] }); continue; }
@@ -281,7 +290,7 @@ export function ToolboxPanel({ sessionId, cwd, onClose }: {
       roots.push({ key, label, hits: gs.reduce((n, g) => n + g.hits.length, 0), total: null, groups: gs });
     }
     return roots;
-  }, [data, serverHits, query]);
+  }, [data, serverHits, query, repoSource]);
 
   // Local tabs not yet cached are fetched the first time a search happens.
   useEffect(() => {
@@ -458,9 +467,14 @@ export function ToolboxPanel({ sessionId, cwd, onClose }: {
   // ── detail block (shared by the desktop right column and the mobile accordion) ──
   const renderDetail = (node: ToolboxNode) => {
     const isRepo = node.meta.kind === "repo";
+    const isMcpRegistry = node.meta.kind === "mcpRegistry";
+    const connected = isMcpRegistry && mcpConnected.has(node.meta.serverName ?? "");
     const actions = buildActions(node.meta, {
       installed: isRepo && installed.has(node.meta.pkg ?? ""),
       status: node.status,
+      connected,
+      scope,
+      cwd,
     });
     const detail = node.detail;
     return (
@@ -475,6 +489,9 @@ export function ToolboxPanel({ sessionId, cwd, onClose }: {
           ) : null}
           {isRepo && installed.has(node.meta.pkg ?? "") ? (
             <span style={{ fontSize: 11, color: "var(--accent)" }}>{tOr("tb.installedBadge", "已装")}</span>
+          ) : null}
+          {connected ? (
+            <span style={{ fontSize: 11, color: "var(--accent)" }}>{tOr("tb.mcp.connectedBadge", "已接入")}</span>
           ) : null}
         </div>
 
@@ -514,7 +531,7 @@ export function ToolboxPanel({ sessionId, cwd, onClose }: {
           ) : null}
         </div>
 
-        {isRepo && !installed.has(node.meta.pkg ?? "") ? (
+        {(isRepo ? !installed.has(node.meta.pkg ?? "") : isMcpRegistry && !connected) ? (
           <div style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 11.5, color: "var(--text-muted)" }}>
             <span>{tOr("tb.scope", "安装到")}</span>
             {(["global", "project"] as const).map((value) => (
@@ -537,7 +554,7 @@ export function ToolboxPanel({ sessionId, cwd, onClose }: {
         ) : null}
 
         <div style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: 12 }}>
-          {detail.rows.map((row) => (
+          {[...detail.rows, ...(detailExtraRows[node.key] ?? [])].map((row) => (
             <div key={row.label} style={{ display: "flex", gap: 8 }}>
               <span style={{ flex: "0 0 96px", color: "var(--text-muted)" }}>{row.label}</span>
               <span style={{ flex: 1, wordBreak: "break-word", whiteSpace: "pre-wrap" }}>{row.value}</span>
@@ -570,8 +587,12 @@ export function ToolboxPanel({ sessionId, cwd, onClose }: {
                 if (bodyView?.key === node.key) { setBodyView(null); return; }
                 setBodyLoading(true);
                 try {
-                  const text = await detail.loadBody!();
-                  setBodyView({ key: node.key, text });
+                  const loaded = await detail.loadBody!();
+                  const result: LoadedBody = typeof loaded === "string" ? { text: loaded } : loaded;
+                  setBodyView({ key: node.key, text: result.text });
+                  if (result.extraRows?.length) {
+                    setDetailExtraRows((prev) => ({ ...prev, [node.key]: result.extraRows! }));
+                  }
                 } catch (error) {
                   showToast(String((error as Error)?.message ?? error));
                 } finally {
@@ -703,9 +724,32 @@ export function ToolboxPanel({ sessionId, cwd, onClose }: {
               </div>
             ) : (
             <>
-            {/* registry tab: install any source (GitHub repo / @skill / npm / URL) */}
+            {/* registry tab: source switch (skills.sh / MCP registry), then the
+                skills-only "install any source" box */}
             {tab === "repo" ? (
               <div style={{ display: "flex", flexDirection: "column", gap: 4, flexShrink: 0 }}>
+                <div style={{ display: "flex", gap: 6, alignItems: "center" }}>
+                  <span style={{ fontSize: 11.5, color: "var(--text-muted)" }}>{tOr("tb.repo.source", "数据源")}</span>
+                  {(["skills", "mcp"] as const).map((value) => (
+                    <button
+                      key={value}
+                      type="button"
+                      onClick={() => setRepoSource(value)}
+                      style={{
+                        ...btnBase,
+                        padding: "4px 10px",
+                        fontSize: 11.5,
+                        fontWeight: 500,
+                        ...(repoSource === value ? { borderColor: "var(--accent)", color: "var(--accent)" } : null),
+                      }}
+                    >
+                      {value === "skills"
+                        ? tOr("tb.repo.source.skills", "Skills（skills.sh）")
+                        : tOr("tb.repo.source.mcp", "MCP 官方仓库")}
+                    </button>
+                  ))}
+                </div>
+                {repoSource === "skills" ? (
                 <div style={{ display: "flex", gap: 6, alignItems: "center" }}>
                   <input
                     value={directPkg}
@@ -746,8 +790,11 @@ export function ToolboxPanel({ sessionId, cwd, onClose }: {
                     {directInstalling != null ? tOr("tb.installing", "安装中…") : tOr("tb.install", "安装")}
                   </button>
                 </div>
+                ) : null}
                 <div style={{ fontSize: 10.5, color: "var(--text-dim)" }}>
-                  {tOr("tb.repo.sourceHint", "支持：GitHub 仓库（owner/repo、可 @指定单 skill）、npm 包、任意 URL；skills.sh 只是聚合索引之一")}
+                  {repoSource === "skills"
+                    ? tOr("tb.repo.sourceHint", "支持：GitHub 仓库（owner/repo、可 @指定单 skill）、npm 包、任意 URL；skills.sh 只是聚合索引之一")
+                    : tOr("tb.mcp.sourceHint", "搜索官方 MCP Registry（registry.modelcontextprotocol.io）：远程 server 可一键接入，含认证字段的请到 设置 › MCP 添加")}
                 </div>
               </div>
             ) : null}
@@ -775,7 +822,9 @@ export function ToolboxPanel({ sessionId, cwd, onClose }: {
               ) : null}
               {current && groups.length === 0 ? (
                 <div style={{ fontSize: 12, color: "var(--text-muted)", padding: 8 }}>
-                  {current.note ?? tOr("tb.noMatch", "无匹配条目")}
+                  {tab === "repo" && repoSource === "mcp"
+                    ? tOr("tb.mcp.repoHint", "搜索 MCP 官方仓库 registry.modelcontextprotocol.io（回车开始搜索）")
+                    : (current.note ?? tOr("tb.noMatch", "无匹配条目"))}
                 </div>
               ) : null}
               {groups.map((group) => {
