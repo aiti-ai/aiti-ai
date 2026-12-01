@@ -8,13 +8,14 @@
 // @aiti-ai scope), so the promote set is exactly the publish set.
 //
 // Two modes:
-//   default  — promote when the package's dist-tags.next equals the tag version
-//              (the staged-channels contract; skips stale/mismatched next tags so a
-//              never-verified version can't be promoted by accident)
-//   --pin    — promote when the tag version exists on the registry and latest differs
-//              (backfill/repair for packages published before the staged-channel
-//              pipeline existed; also the rollback path: point latest back at an
-//              older verified version)
+//   default  — per-package next -> latest: every package the train's "NPM Publish"
+//              run shipped rides next under its OWN version (extension versions
+//              differ from the release version), so latest follows each package's
+//              next tag whenever it is semver-higher; latest is never regressed.
+//   --pin    — point latest at the tag version by existence (backfill/repair for
+//              packages published before the staged-channel pipeline existed;
+//              also the rollback path: point latest back at an
+//              older verified version — may move latest backward on purpose)
 //
 // Usage:
 //   node scripts/promote-npm-disttags.mjs --tag v0.19.0-aiti.2 [--pin] [--dry-run]
@@ -180,17 +181,30 @@ for (const { dir, fullName } of pkgs) {
   const latest = distTags.latest || null;
   const next = distTags.next || null;
 
-  if (!versions.has(VERSION)) { stats.notPublished++; continue; }
-  if (latest === VERSION) { stats.alreadyLatest++; continue; }
-
+  let target = null;
   let reason = null;
-  if (PIN) reason = "pin";
-  else if (next === VERSION) reason = "next";
-  else if (!next) stats.noNext++;
-  else stats.mismatch++;
+  if (PIN) {
+    // --pin: point latest at the tag version explicitly — backfill for
+    // pre-staged-channel packages, or rollback (may move latest backward
+    // on purpose; that is the point).
+    if (!versions.has(VERSION)) { stats.notPublished++; continue; }
+    if (latest === VERSION) { stats.alreadyLatest++; continue; }
+    target = VERSION; reason = "pin";
+  } else {
+    // default: per-package next -> latest. Every package published by the
+    // train's "NPM Publish" run rides next under its OWN version (extension
+    // versions differ from the release version), so the promote must follow
+    // each package's next tag, not the release version. Never regress:
+    // a next older than latest is a stale leftover, not a promote target.
+    if (latest !== null && next !== null && latest === next) { stats.alreadyLatest++; continue; }
+    if (next && (!latest || cmpVersion(next, latest) > 0)) { target = next; reason = "next"; }
+    else if (!next && versions.has(VERSION) && latest !== VERSION) { target = VERSION; reason = "version"; }
+    else if (!next) { stats.noNext++; continue; }
+    else { stats.mismatch++; continue; }
+  }
 
-  if (reason) {
-    plan.push({ dir, fullName, latest, next, reason });
+  if (target) {
+    plan.push({ dir, fullName, latest, next, target, reason });
     stats.promote++;
   }
 }
@@ -198,11 +212,11 @@ for (const { dir, fullName } of pkgs) {
 console.log(`[promote-npm] tag=${TAG} version=${VERSION} registry=${REGISTRY} mode=${PIN ? "pin" : "next"}${DRY ? " [dry-run]" : ""}`);
 console.log(`[promote-npm] enumerated=${pkgs.length} promote=${stats.promote} alreadyLatest=${stats.alreadyLatest} notPublished=${stats.notPublished} noNext=${stats.noNext} nextMismatch=${stats.mismatch}`);
 for (const p of plan) {
-  console.log(`  → ${p.fullName} (${p.reason}) latest: ${p.latest || "-"} → ${VERSION}${p.next ? ` [next was ${p.next}]` : ""}`);
+  console.log(`  → ${p.fullName} (${p.reason}) latest: ${p.latest || "-"} → ${p.target}${p.next ? ` [next was ${p.next}]` : ""}`);
 }
 
 if (DRY) {
-  console.log(`[promote-npm] dry-run — nothing written. ${plan.length} package(s) would move to latest ${VERSION}.`);
+  console.log(`[promote-npm] dry-run — nothing written. ${plan.length} package(s) would move latest.`);
   process.exit(0);
 }
 
@@ -214,10 +228,10 @@ if (plan.length === 0) {
 let failed = 0;
 for (const p of plan) {
   try {
-    execFileSync("npm", ["dist-tag", "add", `${p.fullName}@${VERSION}`, "latest", "--registry", REGISTRY], {
+    execFileSync("npm", ["dist-tag", "add", `${p.fullName}@${p.target}`, "latest", "--registry", REGISTRY], {
       stdio: "inherit", timeout: 60_000,
     });
-    console.log(`[promote-npm] + ${p.fullName}@${VERSION} → latest`);
+    console.log(`[promote-npm] + ${p.fullName}@${p.target} → latest`);
   } catch (e) {
     failed++;
     console.error(`[promote-npm] ✗ ${p.fullName}: ${e.message?.split("\n")[0]}`);
@@ -228,4 +242,4 @@ if (failed > 0) {
   console.error(`[promote-npm] ${failed} package(s) failed — re-run with the same arguments (idempotent)`);
   process.exit(1);
 }
-console.log(`[promote-npm] done: ${plan.length} package(s) now point latest at ${VERSION}`);
+console.log(`[promote-npm] done: ${plan.length} package(s) promoted.`);
