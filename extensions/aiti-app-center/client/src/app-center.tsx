@@ -24,6 +24,7 @@ import {
   type AppDescriptor, type ToggleGroup,
 } from "./app-registry";
 import { openPanel } from "./commands";
+import { fetchExtManifest } from "@aiti-ai/ext-shared/ext-manifest-client";
 
 /** 触屏（无 hover）：卡片右上角 ☆/? 常显（方案 §5.2）。 */
 const IS_TOUCH = typeof matchMedia === "function" && matchMedia("(hover: none)").matches;
@@ -36,14 +37,17 @@ const DISABLE_PROTECT: Record<string, string> = {
 
 /** 面板打开原语 openPanel 上提至 ./commands（应用命令提示服务同源消费；本组件改 import）。 */
 
-/** manifest 一次拉取（304 缓存同宿主）；refresh = 禁用后重拉（nonce 变更触发 effect，非轮询）。 */
+/** Manifest fetched once (304 cache like the host); refresh = refetch after a
+ *  disable (nonce change triggers the effect, no polling). Goes through the
+ *  shared _shared/ext-manifest-client layer: the host already pulled the full
+ *  manifest on boot, so this only needs the 304/reuse path instead of another
+ *  full transfer (load-perf plan A2). */
 function useManifestExts(): { exts: Array<Record<string, any>>; refresh: () => void } {
   const [exts, setExts] = useState<Array<Record<string, any>>>([]);
   const [nonce, setNonce] = useState(0);
   useEffect(() => {
     let alive = true;
-    fetch(apiUrl("/api/extensions/manifest"))
-      .then((r) => r.json())
+    fetchExtManifest({ apiUrl, force: nonce > 0 })
       .then((d) => { if (alive && d && Array.isArray(d.extensions)) setExts(d.extensions); })
       .catch(() => { /* ignore */ });
     return () => { alive = false; };

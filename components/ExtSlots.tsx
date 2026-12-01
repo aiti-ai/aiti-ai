@@ -700,7 +700,10 @@ function loadManifestCache(): { etag: string; data: ManifestData } | null {
   } catch { return null; }
 }
 function saveManifestCache(etag: string, data: ManifestData): void {
-  try { localStorage.setItem(MANIFEST_CACHE_KEY, JSON.stringify({ etag, data })); } catch { /* quota */ }
+  // `at` stamps the fetch time — extension clients (ext-manifest-client) read it
+  // to serve this copy directly within their short TTL window, which closes the
+  // cross-bundle race where an extension's prime fires before this write lands.
+  try { localStorage.setItem(MANIFEST_CACHE_KEY, JSON.stringify({ etag, data, at: Date.now() })); } catch { /* quota */ }
 }
 
 /** Fetches the manifest and refreshes the client-side caches (manifestCache
