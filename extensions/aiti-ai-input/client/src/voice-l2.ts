@@ -920,6 +920,8 @@ try {
     l2StopRequested = false;
     l2Canceled = false;   // 新轮复位：上一轮的取消标记不得污染本轮广播（否则按钮卡「已取消」黄态）
     l2Canceled = false;
+    l2Recording = true;   // 视觉先行：按下即反馈（红脉动），getUserMedia 失败再广播纠正
+    l2EmitState();
     l2StreamReady = false;
     // 实时引擎决策：asr.model.stream = SenseVoice（默认）→ 伪实时分句（VAD 切句+秒出），
     // 不开 WS；= paraformer → 老 chunk WS 流式（asr.streaming 开时）。
