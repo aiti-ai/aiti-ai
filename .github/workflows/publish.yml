@@ -118,6 +118,10 @@ jobs:
             --file "@aiti-ai/secret-vault-core=$(ls "$PKGS"/aiti-ai-secret-vault-core-*.tgz | head -1)"
           npm install --prefix "$BUILD" --legacy-peer-deps --no-audit --no-fund --loglevel=error
           ln -s "$BUILD/node_modules" extensions/node_modules
+          # Probe: which ext-shared did the build root actually install? The
+          # ext-manifest-client client builds resolve this exact copy — print it
+          # so a stale-resolution failure is diagnosable from the log.
+          node -p "const p=require('/tmp/aiti-build-root/node_modules/@aiti-ai/ext-shared/package.json'); '[probe] ext-shared ' + p.version + ' manifest-export=' + Boolean(p.exports && p.exports['./ext-manifest-client'])"
       - name: Build extension dists (client + server worker bundles, walk-up resolve)
         run: |
           failed=""
