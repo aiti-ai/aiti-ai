@@ -1425,3 +1425,88 @@ test("handle wire: 外部写入推进（桌面端另写同一会话）→ getMes
   process.env.AITI_ZCODE_HOME = prevHome;
   rmSync(home, { recursive: true, force: true });
 });
+
+// 2026-11-30 blank-history incident regression: a composite/double-prefixed sessionId
+// ("zcode:zcode:sess_x" — the URL round-trip spelling) slipped past the
+// startsWith("sess_") gate, skipped the history seed and registered a double-prefixed
+// handle whose get_messages stayed empty forever. createSession must collapse every
+// spelling to the native sid BEFORE any gate / id construction / service call.
+test("handle wire: composite/double-prefixed sessionId 仍走历史回放（2026-11-30 空历史回归）", async () => {
+  const stubDir = join(ROOT, "cspell-stubs");
+  mkdirSync(stubDir, { recursive: true });
+  const stub = makeStub(stubDir, "ok.cjs", { session: "sess_cspell-1", response: "新轮回答" });
+  const { registered } = await setupExtension({ runtimeStub: stub });
+  const seenServiceIds = [];
+  globalThis.__piWebExt.byId = () => ({
+    ext: { services: { sessions: { async parseSession(id) {
+      seenServiceIds.push(id);
+      return { meta: {}, messages: [
+        { role: "user", text: "历史问题" },
+        { role: "assistant", text: "历史回答", model: "GLM-5.3", provider: "bigmodel" },
+      ] };
+    } } } },
+  });
+  const spellings = [
+    "sess_cspell-1",
+    "zcode:sess_cspell-1",
+    "zcode:zcode:sess_cspell-1",
+    "member:zcode:sess_cspell-1", // custom-agent delegation form
+  ];
+  for (const spelling of spellings) {
+    const handle = await registered.createSession({ cwd: ROOT, sessionId: spelling });
+    assert.equal(handle.id, "zcode:sess_cspell-1", `handle id canonicalized for ${spelling}`);
+    const msgs = await handle.getMessages();
+    assert.equal(msgs.length, 2, `history seeded for ${spelling}`);
+    assert.equal(msgs[0].content[0].text, "历史问题");
+    await handle.dispose();
+  }
+  assert.ok(
+    seenServiceIds.length > 0 && seenServiceIds.every((id) => id === "zcode:sess_cspell-1"),
+    `service outlet always gets the canonical composite: ${seenServiceIds.join(",")}`,
+  );
+  delete globalThis.__piWebExt.byId;
+});
+
+// Empty-seed lockout: any transient seed failure at revival (source db write-locked,
+// service absent) used to anchor the watermark on the first getMessages, pinning the
+// blank view until the next external write. An empty seed must backfill instead.
+test("handle wire: seed 为空时首次读取从源回填（不锚定空水位）", async () => {
+  const { DatabaseSync } = await import("node:sqlite");
+  const prevHome = process.env.AITI_ZCODE_HOME;
+  const home = join(ROOT, "ext-backfill-home");
+  process.env.AITI_ZCODE_HOME = home;
+  const dbPath = join(home, "cli", "db", "db.sqlite");
+  mkdirSync(dirname(dbPath), { recursive: true });
+  const db = new DatabaseSync(dbPath);
+  try {
+    db.exec("CREATE TABLE IF NOT EXISTS session (id TEXT PRIMARY KEY, time_updated INTEGER)");
+    db.prepare("INSERT OR REPLACE INTO session (id, time_updated) VALUES (?, ?)").run("sess_backfill-1", 1_000_000);
+  } finally { db.close(); }
+
+  const stubDir = join(ROOT, "backfill-stubs");
+  mkdirSync(stubDir, { recursive: true });
+  const stub = makeStub(stubDir, "ok.cjs", { session: "sess_backfill-1" });
+  let parseCalls = 0;
+  globalThis.__piWebExt.byId = () => ({
+    ext: { services: { sessions: { async parseSession() {
+      parseCalls += 1;
+      // Phase 1 (seed at revival): transient empty — e.g. the desktop app holds the db.
+      // Phase 2 (first getMessages): the store is readable again.
+      return parseCalls === 1
+        ? { meta: {}, messages: [] }
+        : { meta: {}, messages: [{ role: "user", text: "历史问题" }] };
+    } } } },
+  });
+  const { registered } = await setupExtension({ runtimeStub: stub });
+  const handle = await registered.createSession({ cwd: ROOT, sessionId: "sess_backfill-1" });
+  const msgs = await handle.getMessages();
+  assert.equal(msgs.length, 1, "empty seed healed by a source backfill on first read");
+  assert.equal(msgs[0].content[0].text, "历史问题");
+  assert.equal(parseCalls, 2, "seed parse + one backfill parse");
+  await handle.getMessages();
+  assert.equal(parseCalls, 2, "anchored after backfill — no re-parse on idle reads");
+  await handle.dispose();
+  delete globalThis.__piWebExt.byId;
+  process.env.AITI_ZCODE_HOME = prevHome;
+  rmSync(home, { recursive: true, force: true });
+});

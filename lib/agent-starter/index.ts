@@ -45,6 +45,7 @@ export {
   launchDir,
   prefsDir,
   sessionKey,
+  nativeSessionId,
   listEntries,
   findEntryBySession,
   pruneDeadEntries,
