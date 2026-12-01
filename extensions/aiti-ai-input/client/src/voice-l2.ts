@@ -386,7 +386,28 @@ try {
     }, 500);
   };
 
-  const l2StartVisualizer = (stream: MediaStream, streaming: boolean, visualizeOnly = false) => {
+  // 波形挂接（visualize-only 音频图：仅 analyser，无 onaudioprocess → 零 PCM/WS/VAD 副作用）
+  const l2AttachWaveform = (stream: MediaStream) => {
+    try {
+      l2AudioContext = new AudioContext({ sampleRate: 16000 });
+      const source = l2AudioContext.createMediaStreamSource(stream);
+      l2Analyser = l2AudioContext.createAnalyser();
+      l2Analyser.fftSize = 2048;
+      source.connect(l2Analyser);
+      if (l2CandPanel && l2CandRow) {
+        l2Visualizer = document.createElement("canvas");
+        l2Visualizer.id = "aiti-voice-visualizer";
+        Object.assign(l2Visualizer.style, { width: "100%", height: "84px", display: "block", background: "transparent" });
+        l2Visualizer.width = 600; l2Visualizer.height = 168;
+        l2CandPanel.insertBefore(l2Visualizer, l2CandRow); // 波形在上、识别文本在下
+        l2DrawWaveform();
+        l2AnchorVisualizer();
+      }
+    } catch (e) { try { console.warn("[AI input] 波形挂接失败（面板保持纯文本）", e); } catch {} }
+  };
+
+  // 服务端引擎可视化：完整音频图（PCM 采集 → 2-pass/WS/VAD）+ 波形
+  const l2StartVisualizer = (stream: MediaStream, streaming: boolean) => {
     l2PanelKind = "server";
     l2CreatePanel(streaming);
     // 音频图：显式锁 16k context（浏览器内部重采样硬件流）——曾依赖默认采样率 + 线性重采样，
@@ -398,7 +419,6 @@ try {
       catch { l2AudioContext = new (window.AudioContext || (window as any).webkitAudioContext)(); }
       const srcRate = l2AudioContext.sampleRate || 48000;
       const source = l2AudioContext.createMediaStreamSource(stream);
-      if (!visualizeOnly) {
       // PCM 采集无条件进行（2-pass 精修用 l2PcmChunks 建 wav）；streaming 只控制额外发 WS 实时出字
       l2Processor = l2AudioContext.createScriptProcessor(4096, 1, 1);
       const mute = l2AudioContext.createGain(); mute.gain.value = 0;
@@ -451,22 +471,11 @@ try {
           }
         }
       };
-      } // end !visualizeOnly (PCM pipeline skipped: waveform-only mode has no side effects)
-      l2Analyser = l2AudioContext.createAnalyser();
-      l2Analyser.fftSize = 2048;
-      source.connect(l2Analyser);
+      l2AttachWaveform(stream); // 波形 + analyser（共享容器/锚点）
       ok = true;
     } catch (e) {
       try { console.warn("[AI input] L2 ASR 音频图初始化失败，改走 webm 兑底", e); } catch {}
       l2UseStreaming = false; // 流式采集不可用 → 松手走 webm 兑底，杜绝「什么都没发生」
-    }
-    // 声纹 canvas：小屏也显示（已限帧≈24fps + try/catch 自保，不会卡死）；只在音频图成功时建
-    if (ok) {
-      l2Visualizer = document.createElement("canvas");
-      l2Visualizer.id = "aiti-voice-visualizer";
-      Object.assign(l2Visualizer.style, { width: "100%", height: "84px", display: "block", background: "transparent" });
-      l2Visualizer.width = 600; l2Visualizer.height = 168;
-      l2CandPanel.insertBefore(l2Visualizer, l2CandRow); // 波形在上、识别文本在下
     }
     document.body.appendChild(l2CandPanel);
     l2AnchorVisualizer(); // 先挂 DOM 再定位，offsetHeight 才准（不再监听 resize，避免移动端 resize 风暴）
@@ -493,6 +502,7 @@ try {
     try { document.querySelectorAll("#aiti-voice-candidates, #aiti-voice-visualizer").forEach((n) => n.remove()); } catch {}
     if (l2Processor) { try { (l2Processor as any).onaudioprocess = null; l2Processor.disconnect(); } catch {} l2Processor = null; }
     if (l2AudioContext && l2AudioContext.state !== "closed") { try { l2AudioContext.close(); } catch {} l2AudioContext = null; l2Analyser = null; }
+    if (l2VisStream) { try { l2VisStream.getTracks().forEach((t) => t.stop()); } catch {} l2VisStream = null; }
     l2CloseWs();
     if (l2DismissTimer) { clearTimeout(l2DismissTimer); l2DismissTimer = null; }
     if (l2SafetyTimer) { clearTimeout(l2SafetyTimer); l2SafetyTimer = null; }
@@ -773,30 +783,10 @@ try {
     rec.lang = "zh-CN"; // Web Speech 听写语言（浏览器内置引擎；多语言可后续扩展 feature）
     rec.continuous = true;
     rec.interimResults = true;
-    // 并行取流：仅用于波形可视化（SpeechRecognition 自己管识别输入，两路共存合法）；
-    // 采集失败（权限/并发限制）→ 无波形降级，识别照常。
-    try {
-      l2VisStream = await navigator.mediaDevices.getUserMedia({
-        audio: { noiseSuppression: true, echoCancellation: true, autoGainControl: true },
-      });
-    } catch {
-      try { l2VisStream = await navigator.mediaDevices.getUserMedia({ audio: true }); } catch { l2VisStream = null; }
-    }
-    // 取流在途期间用户已结束/取消（互斥窗口）→ 放弃本轮启动
-    if (l2StopRequested || l2Canceled) {
-      if (l2VisStream) { try { l2VisStream.getTracks().forEach((t) => t.stop()); } catch {} l2VisStream = null; }
-      l2Starting = false;
-      return;
-    }
-    if (l2VisStream) {
-      // visualize-only：波形 canvas + analyser + 绘制循环全部复用 server 引擎的链路，
-      // 但跳过 onaudioprocess（无 PCM 采集 → 无 WS/2-pass/VAD 副作用）
-      l2StartVisualizer(l2VisStream, false, true);
-    } else {
-      l2CreatePanel(false);
-      document.body.appendChild(l2CandPanel!);
-      l2AnchorVisualizer();
-    }
+    // 面板先行（同步）：rec.start 后录音态立即确立，不被取流/权限弹窗阻塞
+    l2CreatePanel(false);
+    document.body.appendChild(l2CandPanel!);
+    l2AnchorVisualizer();
     l2Recording = true;
     l2EmitState();
     rec.onresult = (ev: any) => {
@@ -835,6 +825,19 @@ try {
     l2Starting = false;
     try { rec.start(); } catch { l2WebRec = null; l2Recording = false; l2Starting = false; }
     l2EmitState();
+    // 后台波形：并行取流只喂可视化（不阻塞录音态确立；失败 = 无波形，识别照常）。
+    // gen/cancel 守卫：用户已结束 → 流直接停。
+    void (async () => {
+      try {
+        l2VisStream = await navigator.mediaDevices.getUserMedia({
+          audio: { noiseSuppression: true, echoCancellation: true, autoGainControl: true },
+        });
+      } catch {
+        try { l2VisStream = await navigator.mediaDevices.getUserMedia({ audio: true }); } catch { l2VisStream = null; }
+      }
+      if (l2VisStream && gen === l2Gen && !l2Canceled) l2AttachWaveform(l2VisStream);
+      else if (l2VisStream) { try { l2VisStream.getTracks().forEach((t) => t.stop()); } catch {} l2VisStream = null; }
+    })();
     // 无结果超时回退：SR 起了但 4s 内无任何结果/错误（厂商服务不可达的典型表现）→
     // abort 并回退配置引擎（一次 round 一次，避免回退后再次误判）
     let sawResult = false;
