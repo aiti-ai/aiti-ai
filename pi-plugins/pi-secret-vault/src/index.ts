@@ -744,7 +744,7 @@ export default async function (pi: ExtensionAPI): Promise<void> {
           try {
             void import("node:child_process").then((cp) => {
               const cmd = process.platform === "darwin" ? "pbcopy" : process.platform === "win32" ? "clip" : "xclip -selection clipboard";
-              const child = cp.spawn(cmd, { shell: true, stdio: ["pipe", "ignore", "ignore"] });
+              const child = cp.spawn(cmd, { shell: true, stdio: ["pipe", "ignore", "ignore"], windowsHide: true });
               child.stdin?.end(value);
             });
           } catch {}

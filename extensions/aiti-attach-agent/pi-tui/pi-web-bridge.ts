@@ -219,12 +219,9 @@ function applyBridgeDomainEnv(flags: { base?: string; url?: string; basePath?: s
 }
 
 function openBrowser(url: string): void {
-  if (platform() === "win32") spawn("cmd", ["/c", "start", "", url], {
- windowsHide: true, detached: true, stdio: "ignore" }).unref();
-  else if (platform() === "darwin") spawn("open", [url], {
- windowsHide: true, detached: true, stdio: "ignore" }).unref();
-  else spawn("xdg-open", [url], {
- windowsHide: true, detached: true, stdio: "ignore" }).unref();
+  if (platform() === "win32") spawn("cmd", ["/c", "start", "", url], { windowsHide: true, detached: true, stdio: "ignore" }).unref();
+  else if (platform() === "darwin") spawn("open", [url], { windowsHide: true, detached: true, stdio: "ignore" }).unref();
+  else spawn("xdg-open", [url], { windowsHide: true, detached: true, stdio: "ignore" }).unref();
 }
 
 export default function (pi: ExtensionAPI) {
