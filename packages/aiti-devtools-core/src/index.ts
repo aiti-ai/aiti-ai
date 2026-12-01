@@ -15,6 +15,7 @@
  *   registerMcp / unregisterMcp    —— MCP 配置注册（常见 agent 工具；vite/CLI/扩展三处复用）
  */
 export { createBridge, BRIDGE_TOOLS } from "./bridge.ts";
+export type { BridgeExtraTool } from "./bridge.ts";
 export {
   rewriteMessage, withSourceTag, stripOrphanTags, replaceTag, clipUrl,
   PLACEHOLDER_RE, ORPHAN_NOTICE,

@@ -57,15 +57,21 @@ export function hostToolAllowed(name: string, allow: HostToolsAllow): boolean {
   return allow.has(name);
 }
 
-/** Read the extman feature `<extId>.hostToolsAllow` (at runtime via the host featureValue; absent = the default read-only subset) */
+/** Read the host-tools allowlist, two-level (2026-12-01 unification):
+ *  1. the consumer's own extman feature `<extId>.hostToolsAllow` (explicit per-consumer override wins);
+ *  2. otherwise the bridge-level feature `aiti-devtools.hostToolsAllow` (one place configures every consumer);
+ *  3. absent everywhere = the default read-only subset. */
 export function readHostToolsAllow(extId: string): string | null {
-  try {
-    const reg = (globalThis as { __piWebExt?: { featureValue?: (extId: string, fid: string) => boolean | string } }).__piWebExt;
-    const v = reg?.featureValue?.(extId, "hostToolsAllow");
-    if (typeof v === "string" && v.trim()) return v.trim();
-    if (v === true) return "*";
-  } catch { /* host absent: treat as default */ }
-  return null;
+  const read = (id: string): string | null => {
+    try {
+      const reg = (globalThis as { __piWebExt?: { featureValue?: (extId: string, fid: string) => boolean | string } }).__piWebExt;
+      const v = reg?.featureValue?.(id, "hostToolsAllow");
+      if (typeof v === "string" && v.trim()) return v.trim();
+      if (v === true) return "*";
+    } catch { /* host absent: treat as default */ }
+    return null;
+  };
+  return read(extId) ?? read("aiti-devtools");
 }
 
 /** extman feature declaration (each consumer extension appends it to its features array; pass a group name like "Omp") */

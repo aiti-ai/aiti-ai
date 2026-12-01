@@ -10,7 +10,7 @@
  */
 
 import { bridgeEnv } from "@aiti-ai/ext-shared/agent-spawn-env";
-import { filterHostToolsByAllow, parseHostToolsAllow, readHostToolsAllow } from "@aiti-ai/ext-shared/host-tools-allow";
+import { parseHostToolsAllow, readHostToolsAllow, hostToolAllowed } from "@aiti-ai/ext-shared/host-tools-allow";
 import type { HostToolDefinition } from "./fork-rpc/spec.ts";
 
 interface McpTool {
@@ -57,8 +57,13 @@ export async function wireBridgeHostTools(handle: {
     const result = await mcpRpc("tools/list");
     const all = Array.isArray(result?.tools) ? (result!.tools as McpTool[]) : [];
     // G1 白名单（docs/pi-web-ext-host-tools-gate-plan.md §G1）：缺省只读子集；feature `hostToolsAllow`=* 恢复全量
+    // 两级解析（2026-12-01）：aiti-omp-agent.hostToolsAllow 覆盖 → 桥级 aiti-devtools.hostToolsAllow → readonly
+    // 自带 risk 的工具（桥 tools/list 条目）不受旧名单限制：readonly 标签即入缺省集（名单兜底旧版本桥）
     const allow = parseHostToolsAllow(readHostToolsAllow("aiti-omp-agent"));
-    const tools = filterHostToolsByAllow(all, allow);
+    const riskOf = (t: McpTool): string => (typeof (t as { risk?: unknown }).risk === "string" ? String((t as { risk?: unknown }).risk) : "");
+    const tools = allow === "all"
+      ? all
+      : all.filter((t) => hostToolAllowed(t.name, allow) || (allow === "readonly" && riskOf(t) === "readonly"));
     if (!tools.length) return [];
     if (tools.length !== all.length) {
       console.log(`[aiti-omp-agent] G1 host tools allow=${allow === "all" ? "*" : allow === "readonly" ? "readonly" : "custom"}: ${tools.length}/${all.length} wired`);
