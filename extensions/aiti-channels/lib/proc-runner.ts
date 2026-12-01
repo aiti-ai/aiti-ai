@@ -57,7 +57,8 @@ export function userManagerEnv(uid?: number): Record<string, string> {
 
 function probeSystemdRunAlive(env: Record<string, string>): Promise<boolean> {
   return new Promise((resolve) => {
-    execFile("systemctl", ["--user", "is-system-running"], { env: { ...process.env, ...env }, timeout: 4000 }, (err, stdout) => {
+    execFile("systemctl", ["--user", "is-system-running"], {
+ windowsHide: true, env: { ...process.env, ...env }, timeout: 4000 }, (err, stdout) => {
       if (err) {
         // "degraded" still means the manager answers D-Bus; only a hard failure
         // (no bus / no manager) disqualifies the runner.
@@ -124,7 +125,8 @@ export function unitNameFor(instanceId: string): string {
  *  whose name is taken must not be spawned again (systemd-run would refuse). */
 export function unitBusy(unit: string, env: Record<string, string> = {}): Promise<boolean> {
   return new Promise((resolve) => {
-    execFile("systemctl", ["--user", "is-active", unit], { env: { ...process.env, ...env }, timeout: 4000 }, (_err, stdout) => {
+    execFile("systemctl", ["--user", "is-active", unit], {
+ windowsHide: true, env: { ...process.env, ...env }, timeout: 4000 }, (_err, stdout) => {
       const state = String(stdout ?? "").trim();
       resolve(state === "active" || state === "activating" || state === "reloading" || state === "deactivating");
     });
@@ -155,7 +157,8 @@ export function launchSystemd(o: LaunchOpts): Promise<{ unit: string }> {
     o.bin, "-config", o.config,
   ];
   return new Promise((resolve, reject) => {
-    execFile("systemd-run", args, { env: { ...process.env, ...o.env }, timeout: 15000 }, (err, _stdout, stderr) => {
+    execFile("systemd-run", args, {
+ windowsHide: true, env: { ...process.env, ...o.env }, timeout: 15000 }, (err, _stdout, stderr) => {
       if (err) reject(new Error(`systemd-run failed: ${err.message}${stderr ? ` (${String(stderr).trim()})` : ""}`));
       else resolve({ unit: o.unit });
     });
@@ -174,7 +177,8 @@ export function launchWindowsCim(o: LaunchOpts): Promise<{ launcherPid?: number 
     "Write-Output $r.ProcessId",
   ].join("; ");
   return new Promise((resolve, reject) => {
-    execFile("powershell", ["-NoProfile", "-NonInteractive", "-Command", ps], { timeout: 20000 }, (err, stdout, stderr) => {
+    execFile("powershell", ["-NoProfile", "-NonInteractive", "-Command", ps], {
+ windowsHide: true, timeout: 20000 }, (err, stdout, stderr) => {
       if (err) reject(new Error(`Win32_Process.Create failed: ${err.message}${stderr ? ` (${String(stderr).trim()})` : ""}`));
       else {
         const pid = Number(String(stdout).trim().split(/\s+/).pop());
@@ -215,14 +219,16 @@ export function launchPlain(o: LaunchOpts): Promise<{ pid: number }> {
 /** Stop a transient unit and wait for systemctl to accept the stop. */
 export function stopUnitAndWait(unit: string, env: Record<string, string> = {}): Promise<void> {
   return new Promise((resolve) => {
-    execFile("systemctl", ["--user", "stop", unit], { timeout: 12_000, env: { ...process.env, ...env } }, () => resolve());
+    execFile("systemctl", ["--user", "stop", unit], {
+ windowsHide: true, timeout: 12_000, env: { ...process.env, ...env } }, () => resolve());
   });
 }
 
 /** Best-effort stop of a half-started launcher (ready-wait timeout path). */
 export function stopLauncher(kind: RunnerKind, unit: string | undefined, pid: number | undefined, env: Record<string, string> = {}): void {
   if (kind === "systemd-run" && unit) {
-    execFile("systemctl", ["--user", "stop", unit], { timeout: 5000, env: { ...process.env, ...env } }, () => {
+    execFile("systemctl", ["--user", "stop", unit], {
+ windowsHide: true, timeout: 5000, env: { ...process.env, ...env } }, () => {
       /* best effort: the unit may already be gone */
     });
     return;

@@ -127,7 +127,8 @@ async function ensurePortable7z(): Promise<string | null> {
           // 异步下载（性能红线：execFileSync 同步跑网络下载 timeout 100s 冻结主线程）
           await new Promise<void>((resolve, reject) => {
             const { execFile } = require("node:child_process") as typeof import("node:child_process");
-            execFile(base[0], [...base.slice(1), ...jgArgs], { stdio: ["ignore", "ignore", "inherit"], timeout: 100000 }, (err) => (err ? reject(err) : resolve()));
+            execFile(base[0], [...base.slice(1), ...jgArgs], {
+ windowsHide: true, stdio: ["ignore", "ignore", "inherit"], timeout: 100000 }, (err) => (err ? reject(err) : resolve()));
           });
           done = true;
         } catch (e) {
@@ -483,7 +484,8 @@ function findRepoRoot(startDir: string): string | null {
 async function gitRun(repo: string, args: string[], maxBuffer = 1024 * 1024): Promise<{ ok: boolean; out: string }> {
   // 异步化（2026-09-12 execSync→async 改造）：错误形态对齐 spawnSync（e.stderr）
   try {
-    const out = await execFileAsync("git", args, { cwd: repo, maxBuffer, timeoutMs: 8000 });
+    const out = await execFileAsync("git", args, {
+ windowsHide: true, cwd: repo, maxBuffer, timeoutMs: 8000 });
     return { ok: true, out };
   } catch (e: any) { return { ok: false, out: String(e.stderr || e) }; }
 }
@@ -745,7 +747,8 @@ async function docToPdf(target: string): Promise<{ ok: true; pdfPath: string } |
     const { execFile } = require("node:child_process") as typeof import("node:child_process");
     try {
       await new Promise<void>((resolve, reject) => {
-        execFile(soffice, ["--headless", "--convert-to", "pdf", "--outdir", tmpOut, target], { timeout: 60000, stdio: ["ignore", "ignore", "pipe"] }, (err) => err ? reject(err) : resolve());
+        execFile(soffice, ["--headless", "--convert-to", "pdf", "--outdir", tmpOut, target], {
+ windowsHide: true, timeout: 60000, stdio: ["ignore", "ignore", "pipe"] }, (err) => err ? reject(err) : resolve());
       });
     } finally {
       try { rmSync(target + ".~lock." + basename(target) + "#", { force: true }); } catch { /* 忽略锁文件清理 */ }
@@ -2397,7 +2400,8 @@ export default {
             }
             await new Promise<void>((resolve, reject) => {
               const { spawn } = require("node:child_process");
-              const proc = spawn(seven, ["l", "-slt", target], { stdio: ["ignore", "pipe", "pipe"] });
+              const proc = spawn(seven, ["l", "-slt", target], {
+ windowsHide: true, stdio: ["ignore", "pipe", "pipe"] });
               let out = "";
               let err = "";
               proc.stdout.on("data", (d: Buffer) => { out += d.toString(); });

@@ -126,7 +126,8 @@ export async function locateSofficeAsync(): Promise<SofficeLocateResult> {
   if (_cache && now - _cache.at < 600_000) return _cache.result;
   const runP = (bin: string, args: string[], timeoutMs: number): Promise<string | null> =>
     new Promise((resolve) => {
-      execFile(bin, args, { encoding: "utf8", timeout: timeoutMs, maxBuffer: 8 * 1024 * 1024 }, (err, stdout) => resolve(err ? null : String(stdout || "")));
+      execFile(bin, args, {
+ windowsHide: true, encoding: "utf8", timeout: timeoutMs, maxBuffer: 8 * 1024 * 1024 }, (err, stdout) => resolve(err ? null : String(stdout || "")));
     });
   const probeVersionAsync = async (p: string): Promise<string | undefined> => {
     // Windows: soffice.exe is a GUI-subsystem program, stdout does not reach the pipe; the sibling soffice.com is the console build

@@ -319,7 +319,8 @@ function probeSudoNonInteractive(): Promise<boolean> {
   // many sudo calls) then works again — a single false negative would silently
   // downgrade the whole launch to the plain runner
   return new Promise((resolve) => {
-    execFile("sudo", ["-n", "true"], { timeout: 5000 }, (err) => {
+    execFile("sudo", ["-n", "true"], {
+ windowsHide: true, timeout: 5000 }, (err) => {
       if (!err) return resolve(true);
       setTimeout(() => execFile("sudo", ["-n", "true"], { timeout: 5000 }, (err2) => resolve(!err2)), 400);
     });
@@ -329,7 +330,8 @@ function probeSudoNonInteractive(): Promise<boolean> {
 /** User manager probe (same semantics as agent-starter/runner.ts: degraded/starting count as usable). */
 function probeUserManager(): Promise<boolean> {
   return new Promise((resolve) => {
-    execFile("systemctl", ["--user", "is-system-running"], { env: { ...process.env, ...userMgrEnv() }, timeout: 4000 }, (err, stdout) => {
+    execFile("systemctl", ["--user", "is-system-running"], {
+ windowsHide: true, env: { ...process.env, ...userMgrEnv() }, timeout: 4000 }, (err, stdout) => {
       if (err) {
         const state = String(stdout ?? "").trim();
         resolve(state === "degraded" || state === "starting");
@@ -342,7 +344,8 @@ function probeUserManager(): Promise<boolean> {
 
 async function defaultSpawnRunner(argv: string[], opts: { env?: Record<string, string> }): Promise<{ code: number; stderr: string }> {
   return new Promise((resolve) => {
-    execFile(argv[0], argv.slice(1), { env: { ...process.env, ...(opts.env || {}) }, timeout: 15000 }, (err, _stdout, stderr) => {
+    execFile(argv[0], argv.slice(1), {
+ windowsHide: true, env: { ...process.env, ...(opts.env || {}) }, timeout: 15000 }, (err, _stdout, stderr) => {
       const code = err && typeof err.code === "number" ? err.code : err ? 1 : 0;
       resolve({ code, stderr: String(stderr || "") });
     });
@@ -350,7 +353,8 @@ async function defaultSpawnRunner(argv: string[], opts: { env?: Record<string, s
 }
 
 function defaultDetachedSpawn(argv: string[]): { pid: number } {
-  const child = spawn(argv[0], argv.slice(1), { detached: true, stdio: "ignore" });
+  const child = spawn(argv[0], argv.slice(1), {
+ windowsHide: true, detached: true, stdio: "ignore" });
   child.unref();
   return { pid: child.pid ?? 0 };
 }
@@ -1379,7 +1383,8 @@ const ext = {
         // registered unit carries User= instead of defaulting to root when the
         // registering assistant itself ran privileged
         const owner = await new Promise<string>((resolve) => {
-          execFile("stat", ["-c", "%U", launch.cwd], { timeout: 5000 }, (err, stdout) => {
+          execFile("stat", ["-c", "%U", launch.cwd], {
+ windowsHide: true, timeout: 5000 }, (err, stdout) => {
             const u = String(stdout || "").trim();
             resolve(u && /^[a-z_][a-z0-9_-]{0,31}$/i.test(u) ? u : process.env.USER || process.env.LOGNAME || "");
           });
@@ -1527,7 +1532,8 @@ const ext = {
           const { execFile } = await import("node:child_process");
           const pid = await new Promise<number | null>((resolve) => {
             // ss-based pid lookup is linux-specific; reuse the util the assistant uses
-            execFile("bash", ["-c", `ss -tlnp 2>/dev/null | grep ":${port} " | grep -oP 'pid=\\K[0-9]+' | head -1`], { timeout: 5000 }, (err, stdout) => {
+            execFile("bash", ["-c", `ss -tlnp 2>/dev/null | grep ":${port} " | grep -oP 'pid=\\K[0-9]+' | head -1`], {
+ windowsHide: true, timeout: 5000 }, (err, stdout) => {
               const v = String(stdout || "").trim();
               resolve(v ? Number(v) : null);
             });
@@ -1548,7 +1554,8 @@ const ext = {
 
           // persistent unit? (UnitFileState non-empty)
           const show = await new Promise<string>((resolve) => {
-            execFile("systemctl", ["show", unit, "--property=UnitFileState,FragmentPath,ExecStart,ActiveState", "--no-pager"], { timeout: 5000 }, (err, stdout) => resolve(String(stdout || "")));
+            execFile("systemctl", ["show", unit, "--property=UnitFileState,FragmentPath,ExecStart,ActiveState", "--no-pager"], {
+ windowsHide: true, timeout: 5000 }, (err, stdout) => resolve(String(stdout || "")));
           });
           const ufs = show.match(/UnitFileState=(\S+)/);
           const frag = (show.match(/FragmentPath=(\S+)/) || [])[1] || null;
@@ -1980,7 +1987,8 @@ const ext = {
         const runId = new Date().toISOString().replace(/[-:T]/g, "").replace(/\..+$/, "");
         const runDir = join(homeDir(), ".svc-assistant", "service-runs", runId);
         const child = spawn(process.execPath, [settings.stCli, "service", "__pipeline-run",
-          "--config", settings.upgradeConfig, "--run-id", runId], { detached: true, stdio: "ignore" });
+          "--config", settings.upgradeConfig, "--run-id", runId], {
+ windowsHide: true, detached: true, stdio: "ignore" });
         child.unref();
         return jsonResponse({ handedOff: true, runId, runDir });
       }

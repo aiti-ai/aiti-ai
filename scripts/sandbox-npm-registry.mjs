@@ -159,6 +159,7 @@ if (cmd === "start") {
   writeConfig();
   const bin = verdaccioBin();
   const child = spawn(bin, ["-c", CONFIG, "-l", `127.0.0.1:${PORT}`], {
+    windowsHide: true,
     cwd: DIR,
     detached: true,
     stdio: ["ignore", "ignore", "ignore"],

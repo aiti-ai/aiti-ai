@@ -26,7 +26,7 @@ if (!priv || !Array.isArray(priv.scan)) {
 }
 const patterns = priv.scan.map((r) => [new RegExp(r.pattern, "gm"), r.label || ""]);
 const listing = JSON.parse(
-  execSync("npm pack --dry-run --json --ignore-scripts", { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 }),
+  execSync("npm pack --dry-run --json --ignore-scripts", { windowsHide: true, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 }),
 );
 const files = (listing[0] && listing[0].files || []).map((f) => f.path);
 let hits = 0;

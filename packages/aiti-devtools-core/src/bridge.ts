@@ -1814,7 +1814,8 @@ export function createBridge(dataDir = "", opts: { name?: string; busPublish?: (
       // 系统默认打开器（按文件类型）：linux xdg-open / mac open / win start（cmd /c start "" "file"）——注入桌面环境（systemd 无 DISPLAY 时探测用户会话）
       const defaultOpen = (f: string) => {
         if (isWin) return spawn("cmd", ["/c", "start", "", f], { detached: true, stdio: "ignore", windowsHide: true, env: { ...process.env, ...desktopEnv() } });
-        return spawn(platform === "darwin" ? "open" : "xdg-open", [f], { detached: true, stdio: "ignore", env: { ...process.env, ...desktopEnv() } });
+        return spawn(platform === "darwin" ? "open" : "xdg-open", [f], {
+ windowsHide: true, detached: true, stdio: "ignore", env: { ...process.env, ...desktopEnv() } });
       };
       let child: any;
       if (exe) {

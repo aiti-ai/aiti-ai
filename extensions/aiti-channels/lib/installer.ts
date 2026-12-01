@@ -100,7 +100,8 @@ export async function currentVersion(): Promise<{ version: string | null; bin: s
   for (const bin of [managedBin(), SYSTEM_BIN]) {
     if (!fs.existsSync(bin)) continue;
     try {
-      const out = await execFileAsync(bin, ["--version"], { timeoutMs: 5000 });
+      const out = await execFileAsync(bin, ["--version"], {
+ windowsHide: true, timeoutMs: 5000 });
       // keep the prerelease suffix (v1.5.2-beta.1): /v[\d.]+/ alone truncates it to
       // "v1.5.2", which breaks needUpdate comparisons against a stable latest tag
       const m = out.match(/v[\d.]+(?:-[0-9A-Za-z.-]+)?/);
@@ -312,8 +313,10 @@ export async function install(tag?: string, opts: { systemBin?: boolean } = {}):
     let systemInstalled = false;
     if (!IS_WIN && opts.systemBin !== false) {
       try {
-        await execFileAsync("sudo", ["-n", "cp", managedBin(), SYSTEM_BIN], { timeoutMs: 8000 });
-        await execFileAsync("sudo", ["-n", "chmod", "755", SYSTEM_BIN], { timeoutMs: 8000 });
+        await execFileAsync("sudo", ["-n", "cp", managedBin(), SYSTEM_BIN], {
+ windowsHide: true, timeoutMs: 8000 });
+        await execFileAsync("sudo", ["-n", "chmod", "755", SYSTEM_BIN], {
+ windowsHide: true, timeoutMs: 8000 });
         systemInstalled = true;
       } catch { systemInstalled = false; }
     }

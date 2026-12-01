@@ -181,7 +181,8 @@ let cnfCache = new Map<string, string>();
 function cnfExec(first: string): Promise<string> {
   return new Promise((resolve) => {
     import("node:child_process").then(({ execFile }) => {
-      execFile("/usr/lib/command-not-found", [first], { encoding: "utf8", timeout: 5000, maxBuffer: 8 * 1024 * 1024 }, (err, stdout, stderr) => {
+      execFile("/usr/lib/command-not-found", [first], {
+ windowsHide: true, encoding: "utf8", timeout: 5000, maxBuffer: 8 * 1024 * 1024 }, (err, stdout, stderr) => {
         resolve(String((err ? ((err as any).stdout || "") + ((err as any).stderr || "") : stdout) || ""));
       });
     }).catch(() => resolve(""));

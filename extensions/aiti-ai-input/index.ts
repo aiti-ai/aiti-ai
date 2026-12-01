@@ -407,7 +407,8 @@ async function _asrStopByPort(): Promise<void> {
     const script = process.platform === "win32" ? `${ASR_SERVER_DIR}/start-stream.ps1` : `${ASR_SERVER_DIR}/start-stream.sh`;
     const cmd = process.platform === "win32" ? "powershell" : "bash";
     await new Promise<void>((resolve) => {
-      execFile(cmd, [script, "stop"], { cwd: ASR_SERVER_DIR }, () => resolve());
+      execFile(cmd, [script, "stop"], {
+ windowsHide: true, cwd: ASR_SERVER_DIR }, () => resolve());
     });
   } catch { /* 忽略 */ }
 }
@@ -1532,7 +1533,8 @@ export default {
           try {
             const { execFile } = await import("node:child_process");
             await new Promise<void>((resolve) => {
-              execFile(ASR_CTL_CMD, [join(ASR_SERVER_DIR, ASR_CTL_SCRIPT), "stop"], { timeout: 25000 }, () => resolve());
+              execFile(ASR_CTL_CMD, [join(ASR_SERVER_DIR, ASR_CTL_SCRIPT), "stop"], {
+ windowsHide: true, timeout: 25000 }, () => resolve());
             });
             killed = 1;
           } catch { /* 脚本执行失败：继续走会话 kill */ }

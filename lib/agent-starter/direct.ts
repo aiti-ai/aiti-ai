@@ -15,6 +15,7 @@ export class DirectStarter implements AgentStarter {
 
   async spawn(command: string, args: string[], options: AgentStarterSpawnOptions = {}): Promise<ChildProcess> {
     return spawn(command, args, {
+      windowsHide: true,
       ...(options.cwd ? { cwd: options.cwd } : {}),
       ...(options.env ? { env: options.env as NodeJS.ProcessEnv } : {}),
       ...(options.shell !== undefined ? { shell: options.shell } : {}),
