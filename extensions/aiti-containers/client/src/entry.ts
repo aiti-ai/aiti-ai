@@ -1403,7 +1403,7 @@ function Panel() {
                 ...buckets.map((b: any) =>
                   h(
                     "label",
-                    { style: { display: "flex", alignItems: "center", gap: 7, padding: "3px 4px", cursor: "pointer" } },
+                    { key: b.key, style: { display: "flex", alignItems: "center", gap: 7, padding: "3px 4px", cursor: "pointer" } },
                     h("input", { type: "checkbox", checked: !!cacheBucketSel[b.key], onChange: (e: any) => { setPruneArm(false); setCacheBucketSel((s: any) => ({ ...s, [b.key]: e.target.checked })); } }),
                     h("span", { style: { flex: 1, fontSize: 11 } }, t("ac.prune.cacheOlder", { age: t("ac.prune.age." + b.key) })),
                     h("span", { style: chip }, String(b.count) + " · " + fmtBytes(b.sizeBytes)),
