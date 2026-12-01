@@ -1,10 +1,11 @@
 // draft-release-notes.test.mjs — public-safety filter for release-note wording
 import assert from "node:assert/strict";
 import test from "node:test";
-import { fileURLToPath } from "node:url";
 
 const { groupCommits, isSensitiveSubject } = await import(
-  fileURLToPath(new URL("./draft-release-notes.mjs", import.meta.url))
+  // .href, not fileURLToPath: an absolute Windows path as an import specifier parses
+  // the drive letter as a URL scheme (ERR_UNSUPPORTED_ESM_URL_SCHEME).
+  new URL("./draft-release-notes.mjs", import.meta.url).href
 );
 
 test("isSensitiveSubject: incident wording is filtered out", () => {

@@ -52,6 +52,7 @@ import { createHash } from "node:crypto";
 import { closeSync, copyFileSync, existsSync, mkdirSync, openSync, readSync, readdirSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
+import { pathToFileURL } from "node:url";
 
 /** A duplicate is only treated as "real history + shell" when the size ratio is decisive. */
 const SHELL_RATIO = 4;
@@ -294,7 +295,10 @@ function printPlan(report, afterApply = false) {
   if (report.applied?.length) console.log(`[migrate-session-dirs] applied ${report.applied.length} operation(s)`);
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+// pathToFileURL: the naive `file://${argv[1]}` spelling never matches on Windows
+// (import.meta.url is "file:///D:/a.mjs" with forward slashes, argv[1] "D:\a.mjs"),
+// so main() silently never ran there.
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   try {
     main();
   } catch (error) {
