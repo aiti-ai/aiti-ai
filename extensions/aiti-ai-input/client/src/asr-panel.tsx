@@ -151,6 +151,33 @@ interface AsrUsageView {
 }
 
 // ① 引擎切换（模块级组件：内联组件每次渲染新类型 → 子树重建 → 输入失焦）
+
+// 讯飞免费包提示卡：官方政策为新用户默认 500 次/日，控制台可领一次性免费包 5 万次（90 天）+ 等级升级送百万次；
+// 领取是控制台 Web 操作（需登录态/风控，扩展无公开 API 不能代领）——提供一键直达 + 不再提示（localStorage）。
+const XFYUN_PACK_KEY = "pi:aiti-input:xfyun-pack-tip";
+
+function XfyunPackCard() {
+  const [hidden, setHidden] = useState(() => { try { return localStorage.getItem(XFYUN_PACK_KEY) === "off"; } catch { return false; } });
+  if (hidden) return null;
+  const dismiss = () => { try { localStorage.setItem(XFYUN_PACK_KEY, "off"); } catch { /* private mode */ } setHidden(true); };
+  return (
+    <div style={{ ...ST.section(), borderColor: "rgba(245,166,35,.5)", background: "rgba(245,166,35,.09)" }}>
+      <div style={{ fontWeight: 600, fontSize: 12.5 }}>🎁 讯飞免费包（建议领取）</div>
+      <div style={{ ...ST.muted(), fontSize: 11.5, lineHeight: 1.55 }}>
+        新用户默认 <b>500 次/日</b>；控制台可领一次性免费包 <b>5 万次</b>（90 天有效），用户等级升级还可领百万次。
+        领取需在讯飞控制台手动操作（需登录态，扩展无法代领），余量同页可查。
+      </div>
+      <div style={{ display: "flex", gap: 6 }}>
+        <button style={{ ...ST.btn(), ...ST.btnPrimary(), fontSize: 12, padding: "4px 10px" }}
+          onClick={() => { try { window.open("https://console.xfyun.cn/services/iat", "_blank"); } catch { /* popup blocked */ } }}>
+          打开控制台领取 ↗
+        </button>
+        <button style={{ ...ST.btn(), fontSize: 12, padding: "4px 10px" }} onClick={dismiss}>不再提示</button>
+      </div>
+    </div>
+  );
+}
+
 function ProviderCards({ cfg, onPick, busy }: { cfg: AsrCfgView | null; onPick: (id: string) => void; busy?: boolean }) {
   if (!cfg) {
     return (
@@ -790,6 +817,9 @@ function renderAsrPanel(face?: string) {
 
         {/* ① 引擎切换 */}
         <ProviderCards cfg={cfg} onPick={onPickProvider} busy={cfgBusy} />
+
+        {/* 讯飞免费包引导：切到讯飞引擎时显示（一次性提示，可关闭） */}
+        {cfg?.provider === "xfyun" ? <XfyunPackCard /> : null}
 
         {/* ② 当前引擎配置 */}
         {builtin ? (
