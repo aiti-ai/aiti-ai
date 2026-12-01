@@ -368,8 +368,8 @@ export function VoiceAffixButton() {
         const l2 = (window as any).__aitiVoiceInputL2 as
           { start: () => void; stop: () => void; cleanup?: () => void } | undefined;
         if (!l2) return;
-        if (st.active && !st.done) { l2.start(); return; }
-        if (st.done && !st.cancel) { try { l2.start(); l2.stop(); } catch { /* 引擎收尾自洽 */ } }
+        if (st.active && !st.done) { l2.start({ mode: st.mode }); return; }
+        if (st.done && !st.cancel) { try { l2.start({ mode: st.mode }); l2.stop(); } catch { /* 引擎收尾自洽 */ } }
         // done && cancel：取消手势，引擎无需启动
       });
     };
@@ -436,47 +436,7 @@ export function VoiceAffixButton() {
     };
   }, [featOn]);
 
-  // 录音 pill：body 级原生 DOM（原生创建/销毁，不进宿主 React 容器）；rAF 每秒直写计时
-  useEffect(() => {
-    if (!rec) return;
-    const cancel = rec.cancel;
-    const pill = document.createElement("div");
-    pill.id = "aiti-voice-affix-pill";
-    pill.setAttribute("role", "status");
-    Object.assign(pill.style, {
-      position: "fixed", zIndex: "2147483000", left: "50%", top: "calc(100vh - 260px)",
-      transform: "translateX(-50%)", width: cancel ? "240px" : rec?.mode === "toggle" ? "320px" : "220px", height: "52px",
-      borderRadius: "26px", background: cancel ? "var(--warn, #f59e0b)" : "var(--danger, #ef4444)", color: "#fff",
-      display: "inline-flex", alignItems: "center", justifyContent: "center", gap: "8px",
-      fontSize: "14px", lineHeight: "52px", whiteSpace: "nowrap", textAlign: "center",
-      boxShadow: "0 6px 24px rgba(0,0,0,0.25)",
-      animation: cancel ? "" : "aiti-voice-pulse 1.2s infinite",
-    } as Partial<CSSStyleDeclaration>);
-    // 文案按输入模式：触摸=按住（上移取消）；鼠标=点按开关（再点结束 / Esc 取消）
-    pill.innerHTML = cancel
-      ? (rec?.mode === "toggle"
-        ? '<span style="font-size:18px">🚫</span> 已取消'
-        : '<span style="font-size:18px">👆</span> 松手取消')
-      : rec?.mode === "toggle"
-        ? '<span class="aiti-voice-wave"><span></span><span></span><span></span><span></span><span></span></span> <span id="aiti-voice-affix-timer">录音中 00:00</span> 点 🎤 结束 · Esc 取消'
-        : '<span class="aiti-voice-wave"><span></span><span></span><span></span><span></span><span></span></span> <span id="aiti-voice-affix-timer">录音中 00:00</span> 上移取消';
-    document.body.appendChild(pill);
-    let raf = 0;
-    let lastSec = -1;
-    const tick = () => {
-      const span = document.getElementById("aiti-voice-affix-timer");
-      if (span) {
-        const sec = Math.floor((Date.now() - startRef.current) / 1000);
-        if (sec !== lastSec) {
-          lastSec = sec;
-          span.textContent = `录音中 ${String(Math.floor(sec / 60)).padStart(2, "0")}:${String(sec % 60).padStart(2, "0")}`;
-        }
-      }
-      raf = requestAnimationFrame(tick);
-    };
-    raf = requestAnimationFrame(tick);
-    return () => { try { cancelAnimationFrame(raf); } catch {} try { pill.remove(); } catch {} };
-  }, [rec]);
+  // 录音状态（计时/操作提示）已并入 voice-l2 的合并面板——这里只保留按钮本体的红脉动锚点。
 
   if (!featOn) return null;
   return (
