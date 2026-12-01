@@ -23,6 +23,9 @@ import { ASR_KEY, asrOpenSet, usageOpenSet } from "./entry";
 // 系统样式基准（对齐 aiti-model-check / 宿主 globals：全部 var(--*) 带兜底，杜绝逐扩展硬编码漂移）
 const ST = {
   panel: ({ w }: { w?: string }): Record<string, string> => ({
+    // 兜底定位（右下 fixed）：aiti-float 接管时由其托管定位覆盖；未接管（扩展未装/禁用/时序）
+    // 时面板至少固定在视口内可见——不再是文档流里的「打不开」。
+    position: "fixed", right: "20px", bottom: "96px",
     display: "flex", flexDirection: "column", zIndex: 2147483101,
     background: "var(--bg,#fff)", color: "var(--text,#1a1a1a)",
     border: "1px solid var(--border,#e0e0e0)", borderRadius: 16,
