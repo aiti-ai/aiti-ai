@@ -1,6 +1,6 @@
 {
   "name": "@aiti-ai/aiti-codehub-joplin",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "type": "module",
   "description": "Joplin work items for aiti-codehub — a standalone third-party provider plugin that registers a read-only `joplin` provider (notebooks -> scopes, notes and todos -> work items) via the Joplin Web Clipper API at runtime",
   "displayNameI18n": {
@@ -23,5 +23,5 @@
   "bugs": {
     "url": "https://github.com/aiti-ai/aiti-ai/issues"
   },
-  "contentHash": "3c1c12930213022a"
+  "contentHash": "06dba7a8122c379f"
 }
