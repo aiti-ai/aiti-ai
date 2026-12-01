@@ -18,17 +18,29 @@ export interface ResolvedForkCli {
 
 /**
  * Resolve the fork CLI. Resolution order:
- *   1) spec.cliEnvVar explicitly set (absolute path, handed to the runtime interpreter)
+ *   1) spec.cliEnvVar explicitly set (absolute path)
  *   2) spec.bundledCli() (pi: the SDK cli.js inside the pi-web package, interpreted by node)
- *   3) spec.pathBin on PATH (absolute path → runtime interpreter; not found → null)
+ *   3) spec.pathBin on PATH (not found → null)
+ *
+ * A .js/.cjs/.mjs entry runs under the runtime interpreter (node / bun); anything
+ * else (a native binary, an npm shim script) is spawned directly — piping a .cmd
+ * or #!/bin/sh shim through node/bun fails with a SyntaxError (not JavaScript).
+ * resolveCliLaunch's shell:true covers .cmd/.bat commands on Windows.
  *
  * Returns null when the fork is not installed: the provider still registers, and createSession
  * reports a clear error (the list is not blocked).
  */
+function resolveEntry(path: string, spec: PiForkSpec, origin: string): ResolvedForkCli {
+  if (/\.(mjs|cjs|js)$/i.test(path)) {
+    return { runner: spec.runtime === "bun" ? resolveBun() : process.execPath, args: [path], origin };
+  }
+  return { runner: path, args: [], origin };
+}
+
 export function resolveForkCli(spec: PiForkSpec): ResolvedForkCli | null {
   const explicit = process.env[spec.cliEnvVar];
   if (explicit && existsSync(explicit)) {
-    return { runner: spec.runtime === "bun" ? resolveBun() : process.execPath, args: [explicit], origin: `env ${spec.cliEnvVar}` };
+    return resolveEntry(explicit, spec, `env ${spec.cliEnvVar}`);
   }
   const bundled = spec.bundledCli?.();
   if (bundled) {
@@ -36,7 +48,7 @@ export function resolveForkCli(spec: PiForkSpec): ResolvedForkCli | null {
   }
   const onPath = which(spec.pathBin);
   if (onPath) {
-    return { runner: spec.runtime === "bun" ? resolveBun() : process.execPath, args: [onPath], origin: `PATH ${spec.pathBin}` };
+    return resolveEntry(onPath, spec, `PATH ${spec.pathBin}`);
   }
   // Fallback: the bun global install directory (service processes such as systemd usually lack ~/.bun/bin on PATH)
   const bunGlobalBin = join(process.env.HOME || "", ".bun", "bin", spec.pathBin);
@@ -56,8 +68,10 @@ export function resolveBun(): string {
 export function which(bin: string): string | undefined {
   const isWin = process.platform === "win32";
   const pathDirs = (process.env.PATH ?? "").split(isWin ? ";" : ":").filter(Boolean);
-  // Windows also tries PATHEXT suffixes (pi.cmd / pi.exe …); the leading empty string = exact name first
-  const exts = isWin ? ["", ...(process.env.PATHEXT ?? ".COM;.EXE;.BAT;.CMD").split(";")] : [""];
+  // Windows: PATHEXT suffixes only (.exe/.cmd/…). The extensionless exact name is
+  // npm's sh shim, which CreateProcess cannot run (and piping it through node
+  // fails — it is not JavaScript); npm always pairs it with a .cmd sibling.
+  const exts = isWin ? (process.env.PATHEXT ?? ".COM;.EXE;.BAT;.CMD").split(";") : [""];
   for (const dir of pathDirs) {
     for (const ext of exts) {
       const candidate = join(dir, bin + ext);

@@ -195,7 +195,7 @@ test("confirm：accept→confirmed true，选取消→confirmed false，decline�
 
   feed(h, { type: "extension_ui_request", id: "ui-3", method: "confirm", title: "删除?", message: "不可撤销" });
   await later();
-  await h.respondInteraction("ui-3", { action: "accept", answers: { "删除?\n不可撤销": "取消" } });
+  await h.respondInteraction("ui-3", { action: "accept", answers: { "删除?\n不可撤销": "Cancel" } });
   assert.deepEqual(child.frames().pop(), { type: "extension_ui_response", id: "ui-3", confirmed: false });
 
   feed(h, { type: "extension_ui_request", id: "ui-4", method: "confirm", title: "t", message: "m" });
@@ -378,15 +378,19 @@ test("resolveForkCli：OMP_CLI 显式优先；PATH 命中；双缺 → null", ()
     // 显式路径用 process.execPath：恒存在（/bin/sh 在 Windows 不存在，existsSync 拦下整条分支）
     process.env.OMP_CLI = process.execPath;
     const r = resolveForkCli(OMP_SPEC);
-    assert.equal(r.runner, "bun");
-    assert.deepEqual(r.args, [process.execPath]);
+    // Non-.js entries run directly under the new resolveEntry contract (runner = the entry
+    // itself, args empty): piping an npm sh shim / native binary through node/bun just SyntaxErrors
+    assert.equal(r.runner, process.execPath);
+    assert.deepEqual(r.args, []);
     assert.equal(r.origin, "env OMP_CLI");
     delete process.env.OMP_CLI;
     const onPath = resolveForkCli(OMP_SPEC);
     if (onPath === null) {
       assert.equal(onPath, null);
     } else {
-      assert.ok(onPath.args[0].includes("omp"), "PATH/bun-global 解析应指向 omp");
+      // direct-run entries carry the path in runner; only .js entries land in args[0]
+      const entry = onPath.args[0] ?? onPath.runner;
+      assert.ok(String(entry).includes("omp"), "PATH/bun-global 解析应指向 omp");
     }
   } finally {
     if (saved === undefined) delete process.env.OMP_CLI;
