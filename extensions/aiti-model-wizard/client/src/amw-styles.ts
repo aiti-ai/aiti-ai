@@ -350,6 +350,14 @@ export const STYLES = `
 }
 .amw-edit-summary-meta { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-muted, #5f6b7a); font-weight: 400; }
 .amw-edit-summary-chev { flex: 0 0 auto; color: var(--text-dim, #9ca3af); }
+/* Enabled-scope collapsed summary: same visual family as the edit summary, but never sticky
+   (it sits above the edit bar in the scroll flow and must not fight it for the top slot). */
+.amw-scope-summary {
+  display: flex; align-items: center; gap: 6px; width: 100%;
+  padding: 7px 10px; border: 1px solid var(--border, #e0e0e0); border-radius: 6px;
+  background: var(--bg-panel, #fafafa); color: var(--text, #1a1a1a);
+  font-family: inherit; font-size: 12px; font-weight: 600; text-align: left; cursor: pointer;
+}
 /* Tree-view summary line ("Configured N providers · path"): squeezed last on wide rows,
    full-width trailing row on small screens (order pushes it after the action buttons). */
 .amw-stat-line { flex: 1 1 auto; min-width: 120px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-dim, #666); font-size: 11px; }
