@@ -35,6 +35,10 @@ export type HostingInfo = {
   providerLabel?: string;
   alive: boolean;
   running: boolean;
+  /** Live agent process pid (in-process mode: pi-web host pid); absent when cold/unknown. */
+  pid?: number;
+  /** Detached mode only: wrapper shim process pid. */
+  wrapperPid?: number;
   mode: HostingModeState;
   /** Multi-writer sharing: attached instance/writer count of the detached wrapper. */
   writers?: number;

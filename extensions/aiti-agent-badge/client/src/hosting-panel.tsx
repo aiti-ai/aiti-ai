@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { ensureReadability, agentMeta, agentShort } from "./agent-meta";
-import { fetchBackendUsage, localizeText, type BackendUsage, type HostingController, type HostingMode, type HostingModeOption } from "./hosting-client";
+import { fetchBackendUsage, localizeText, type BackendUsage, type HostingController, type HostingInfo, type HostingMode, type HostingModeOption } from "./hosting-client";
 import { getLocale, showToast, t } from "./host-shim";
 
 function tOr(key: string, fallback: string): string {
@@ -11,6 +11,19 @@ function tOr(key: string, fallback: string): string {
 function modeLabel(mode: HostingMode | "external" | "tui-bridge" | null): string {
   if (!mode) return t("badge.mode.cold");
   return tOr(`badge.mode.${mode}`, mode);
+}
+
+/** Tooltip for the PID row: which process the number identifies (+ the wrapper shim pid in detached mode). */
+function pidHint(info: HostingInfo): string {
+  const scope = info.mode === "in-process"
+    ? tOr("badge.pid.host", "pi-web host process")
+    : info.mode === "tui-bridge"
+      ? tOr("badge.pid.tui", "TUI connector process")
+      : tOr("badge.pid.agent", "agent process");
+  const wrapper = info.wrapperPid
+    ? ` · ${tOr("badge.pid.wrapper", "wrapper {pid}").replace("{pid}", String(info.wrapperPid))}`
+    : "";
+  return `${scope}${wrapper}`;
 }
 
 function reasonText(option: HostingModeOption, controller: HostingController): string {
@@ -468,6 +481,7 @@ export function HostingPanel(props: {
               <Row label={t("badge.field.agent")} value={agent} mono />
               <Row label={t("badge.field.backend")} value={backend} />
               <Row label={t("badge.mode.title")} value={modeText} />
+              {info.pid ? <Row label={t("badge.field.pid")} value={String(info.pid)} mono title={pidHint(info)} /> : null}
               {info.runner ? <Row label={t("badge.field.detachRunner")} value={info.runner} /> : null}
               {info.alive ? <Row label={t("badge.field.detached")} value={detached ? t("badge.yes") : t("badge.no")} /> : null}
               {info.writers !== undefined ? <Row label={t("badge.field.writers")} value={tOr("badge.writers.count", "{count} connections").replace("{count}", String(info.writers))} /> : null}
