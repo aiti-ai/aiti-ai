@@ -144,6 +144,8 @@ export default function register(ctx: Record<string, unknown>) {
     // dialogs 插槽的懒包装在 gate 开启后自行加载。
     asrOpenSet(true);
   };
+  // voice-l2（候选窗 ⚙ 按钮 / 识别失败自动引导）打开 ASR 面板的桥
+  try { (window as any).__aitiVoiceInputOpenPanel = openAsrPanel; } catch { /* noop */ }
   ctx.registerItems?.("toolbar", [{
     id: "aiti-asr-open",
     feature: "toolbar.enabled", // 顶级总闸：关→宿主统一不渲染顶部 🎙️ 图标（旧 asr.hotwords.panel 已提升换名）

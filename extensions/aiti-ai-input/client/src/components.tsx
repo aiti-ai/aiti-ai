@@ -341,6 +341,13 @@ export function VoiceAffixButton() {
     (AC.onFeatureChange as unknown as (fn: () => void) => void)(() => setFeatOn(AC.feats.voiceEnabled === true));
   }, []);
 
+  // 识别失败（麦克风权限/引擎不支持等）→ 自动打开 ASR 配置面板引导处理
+  useEffect(() => {
+    const onErr = () => { try { (window as any).__aitiVoiceInputOpenPanel?.(); } catch { /* noop */ } };
+    window.addEventListener("aiti-voice-input:error", onErr);
+    return () => window.removeEventListener("aiti-voice-input:error", onErr);
+  }, []);
+
   useEffect(() => {
     if (!featOn) return;
     const el = btnRef.current;

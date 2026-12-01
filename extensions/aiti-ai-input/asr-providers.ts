@@ -483,6 +483,7 @@ const xfyun: AsrProviderSpec = {
 
 // ---------------------------------------------------------------- 注册表与配置读写（纯函数）
 
+
 export const ASR_PROVIDERS: AsrProviderSpec[] = [builtin, xfyun, baidu, siliconflow, openai, azure];
 export const ASR_PROVIDER_DEFAULT = "builtin";
 

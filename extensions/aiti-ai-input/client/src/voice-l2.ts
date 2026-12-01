@@ -273,7 +273,8 @@ try {
     } catch {}
   };
 
-  const l2StartVisualizer = (stream: MediaStream, streaming: boolean) => {
+  // 面板创建（清扫旧轮 + 建容器/文本行/提示行/计时）——音频图与波形由 l2StartVisualizer 续建
+  const l2CreatePanel = (streaming: boolean) => {
     // 新轮开始前先清历史残留（防残留/双面板）：旧轮的 dismiss 定时器带 l2Gen 守卫，
     // 新轮 l2Gen++ 后失效；l2CandPanel/l2Visualizer 引用已被旧面板占用——不清理则
     // 旧面板永远挂着（录音结束仍可见）。按 id 清扫不依赖引用链，
@@ -301,8 +302,24 @@ try {
     l2CandPanel.appendChild(l2CandRow);
     const hintRow = document.createElement("div");
     hintRow.id = "aiti-voice-panel-hint";
-    hintRow.style.cssText = "padding:0 12px 9px 12px;font-size:11px;color:var(--text-dim, #9ca3af);line-height:1.4";
-    hintRow.textContent = l2Mode === "toggle" ? "点击任意处结束 · Esc 取消" : "上滑取消";
+    hintRow.style.cssText = "display:flex;align-items:center;gap:8px;padding:0 12px 9px 12px;font-size:11px;color:var(--text-dim, #9ca3af);line-height:1.4";
+    const hintText = document.createElement("span");
+    hintText.style.cssText = "flex:1 1 auto;min-width:0";
+    hintText.textContent = l2Mode === "toggle" ? "点击任意处结束 · Esc 取消" : "上滑取消";
+    hintRow.appendChild(hintText);
+    // ⚙ 语音配置：停掉本轮录音并打开 ASR 面板（引擎/key/权限都在那里处理）
+    const gearBtn = document.createElement("button");
+    gearBtn.type = "button";
+    gearBtn.title = "语音识别配置";
+    gearBtn.textContent = "⚙";
+    gearBtn.style.cssText = "flex:0 0 auto;background:none;border:none;cursor:pointer;font-size:13px;color:var(--text-dim, #9ca3af);padding:0 2px;line-height:1";
+    gearBtn.addEventListener("click", () => {
+      try {
+        if (l2Recording || l2Starting) l2CancelRecord();
+        (window as any).__aitiVoiceInputOpenPanel?.();
+      } catch { /* panel opener absent */ }
+    });
+    hintRow.appendChild(gearBtn);
     l2CandPanel.appendChild(hintRow);
     l2Cand('<span style="color:var(--text-dim, #9ca3af)">' + (streaming ? "实时识别中…" : "识别中…") + '</span>');
     l2StartAt = Date.now();
@@ -313,6 +330,10 @@ try {
       const sec = Math.floor((Date.now() - l2StartAt) / 1000);
       span.textContent = `${String(Math.floor(sec / 60)).padStart(2, "0")}:${String(sec % 60).padStart(2, "0")}`;
     }, 500);
+  };
+
+  const l2StartVisualizer = (stream: MediaStream, streaming: boolean) => {
+    l2CreatePanel(streaming);
     // 音频图：显式锁 16k context（浏览器内部重采样硬件流）——曾依赖默认采样率 + 线性重采样，
     //   16k 原生麦克风设备下 Chrome 回调内容标称错位 → 时长膨胀 3 倍（慢放人声）→ VAD 切不出句/识别全空；
     //   部分手机浏览器对该字典参数抛错 → 回退无参数创建（l2Resample16k 兼容任意 srcRate）。
@@ -674,9 +695,87 @@ try {
     }
   };
 
+  // webapi 通道：浏览器 SpeechRecognition（Chrome/Edge/Safari 内建；Chrome 走厂商云，需可访问）。
+  // 复用合并面板与 l2Commit 上屏；无波形（无音频流）、无 2-pass。
+  let l2WebRec: any = null;
+  const l2StartWebApi = (gen: number, fallback?: () => void) => {
+    const SR = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
+    if (!SR) {
+      // 浏览器不支持 → 直接回退配置引擎（不弹面板打扰）
+      try { fallback?.(); } catch {}
+      return;
+    }
+    let rec: any;
+    try { rec = new SR(); } catch { l2Starting = false; return; }
+    rec.lang = l2ProvCache?.lang || "zh-CN";
+    rec.continuous = true;
+    rec.interimResults = true;
+    l2CreatePanel(false);
+    document.body.appendChild(l2CandPanel!);
+    l2AnchorVisualizer();
+    rec.onresult = (ev: any) => {
+      if (gen !== l2Gen || l2Canceled) return;
+      let interim = "";
+      for (let i = ev.resultIndex; i < ev.results.length; i++) {
+        const res = ev.results[i];
+        const text = String(res[0]?.transcript || "").trim();
+        if (!text) continue;
+        if (res.isFinal) {
+          l2Commit(text, true);
+          l2Cand('<span style="color:var(--text-dim, #9ca3af)">已上屏（继续说可接续）…</span>');
+        } else interim += text;
+      }
+      if (interim) l2Cand(interim.replace(/&/g, "&amp;").replace(/</g, "&lt;"));
+    };
+    rec.onerror = (ev: any) => {
+      const err = String(ev?.error || "");
+      if (err === "no-speech" || err === "aborted") return;
+      // 权限/网络/服务不可达 → 自动回退配置引擎（权限类另发事件弹配置面板引导）
+      try { l2WebRec = null; l2Recording = false; l2Starting = false; } catch {}
+      if (err === "not-allowed" || err === "service-not-allowed") {
+        try { window.dispatchEvent(new CustomEvent("aiti-voice-input:error", { detail: { reason: "mic" } })); } catch {}
+      }
+      l2StopVisualizer();
+      try { fallback?.(); } catch {}
+    };
+    rec.onend = () => {
+      l2WebRec = null;
+      l2Recording = false;
+      if (gen === l2Gen && !l2Canceled) l2ScheduleDismiss(gen);
+    };
+    l2WebRec = rec;
+    l2Recording = true;
+    l2Starting = false;
+    try { rec.start(); } catch { l2WebRec = null; l2Recording = false; l2Starting = false; }
+  };
+
   const l2StartRecord = async (opts?: { mode?: "hold" | "toggle" }) => {
     if (l2Recording || l2Starting) return;
     l2Mode = opts?.mode === "hold" ? "hold" : "toggle";
+    l2Starting = true;
+    // webapi 优先（asr.webapi 默认开）：浏览器支持时先试内置识别；失败自动回退下方配置引擎
+    const SR = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
+    if ((AC.feats as any).asrWebapi !== false && SR) {
+      const gen = ++l2Gen;
+      const ta = document.querySelector("textarea[data-chat-input]");
+      if (!ta) { l2Starting = false; return; }
+      l2Starting = false;
+      l2StartWebApi(gen, () => {
+        if (gen !== l2Gen) return;
+        try {
+          const hint = document.getElementById("aiti-voice-panel-hint");
+          if (hint) hint.textContent = "浏览器识别不可用，已切换到配置引擎";
+        } catch {}
+        void l2StartServerEngine({ mode: l2Mode });
+      });
+      return;
+    }
+    await l2StartServerEngine(opts);
+  };
+
+  const l2StartServerEngine = async (opts?: { mode?: "hold" | "toggle" }) => {
+    if (l2Recording || l2Starting) return;
+    if (opts?.mode) l2Mode = opts.mode;
     l2Starting = true;
     l2StopRequested = false;
     l2Canceled = false;
@@ -724,6 +823,7 @@ try {
       } catch (e2) {
         try { console.warn("[AI input] L2 ASR 录音权限被拒", e2); } catch {}
         l2Starting = false;
+        try { window.dispatchEvent(new CustomEvent("aiti-voice-input:error", { detail: { reason: "mic" } })); } catch {}
         return;
       }
     }
@@ -863,6 +963,10 @@ try {
   };
 
   const l2StopRecord = (cancel = false) => {
+    if (l2WebRec) {
+      try { (force ? l2WebRec.abort() : l2WebRec.stop()); } catch {}
+      return; // onend 收尾面板
+    }
     l2StopRequested = true;
     if (cancel) l2Canceled = true;
     const gen = l2Gen;

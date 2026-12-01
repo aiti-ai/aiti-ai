@@ -1143,7 +1143,7 @@ export default {
     //    提到顶级并换 id；旧 id 的显式设置由 startup 里 migrateToolbarFeatureId 一次性搬迁，用户状态不丢。
     { id: "toolbar.enabled", label: "顶部工具条图标（语音识别引擎管理入口）", default: false, description: "控制页面顶部工具条是否出现图标按钮（点开 = 引擎切换 + 引擎参数 + 通用配置（链路开关/环境变量））。关掉只收起这个入口，不影响语音输入本身（见 voice.enabled）。" },
     // ② 语音输入法（🎤 按钮贴在输入框上，按住说话）
-    { id: "voice.enabled", label: "语音输入法（按钮，贴在输入框上）", default: false, description: "控制输入框上的 🎤 语音输入按钮（按住说话 → 实时识别/二次识别上屏整条录入链路）。**未完全测好→默认关**，需到 extman 手动开；关闭时按钮不挂载、也不会申请麦克风；转写文本的拼写修复另有 voice.fix 开关。" },
+    { id: "voice.enabled", label: "语音输入法（按钮，贴在输入框上）", default: true, description: "控制输入框上的 🎤 语音输入按钮（点按=开关式录音、长按=松手结束、上滑取消，触摸/鼠标自动适配 → 实时识别/二次识别上屏整条录入链路）。关闭时按钮不挂载、也不会申请麦克风；转写文本的拼写修复另有 voice.fix 开关。" },
     // 组：自动补全
     { id: "autocomplete.enabled", label: "AI 行内自动补全", group: "auto-complete", default: true },
     { id: "autocomplete.localOnly", label: "仅本地补全（不用模型，0 出网）", group: "auto-complete", default: false },
@@ -1168,6 +1168,7 @@ export default {
     { id: "voice.fix", label: "语音与高速输入拼写修复（识别到语音或高速输入后修复错字/代码词音译）", group: "voice", default: false },
     { id: "voice.indicator", label: "语音/高速输入感知条（识别到语音或高速输入时顶部提示正在修复）", group: "voice", default: false },
     // 组：语音 ASR（实时流式 + 二次识别，见 docs/aiti-voice-input-realtime-asr-plan.md）
+    { id: "asr.webapi", label: "优先浏览器内置语音识别（Chrome/Edge/Safari）", group: "voice/asr", default: true, description: "开启且浏览器支持时，🎤 语音输入优先走浏览器内置识别（免配置、即点即用；Chrome/Edge 走浏览器厂商语音服务需可访问）——不支持或识别失败自动回退下方配置的引擎；关闭则始终走下方引擎。" },
     { id: "asr.streaming", label: "实时识别（按住麦克风边说边出；SenseVoice 伪实时分句秒出 / paraformer WS）", group: "voice/asr", default: true, description: "实时识别开。流式模型选 SenseVoice（默认）= VAD 停顿分句 + SenseVoice 秒出逐句上屏（快，纯中文好）；选 paraformer = 老 WS 逐 chunk 实时（质量差）。" },
     { id: "asr.vad", label: "VAD 自动切句（说话停顿自动切句识别）", group: "voice/asr", default: true, description: "按住 🎤 说话，停顿约 0.7s 自动切句并识别上屏；不需要时可关。" },
     { id: "asr.vad.rms", type: "string", label: "静音判定阈值（RMS，越小越灵敏）", group: "voice/asr", value: "0.005", placeholder: "0.005", description: "本地 VAD 切句的静音判据：某帧 RMS 低于该值即算静音。实测参考：正常说话 RMS≈0.02~0.10，小声/离麦远≈0.010，很低声≈0.003，安静房间底噪≈0.002~0.003。默认 0.005：够灵敏又高于底噪；安静环境可 0.003，嘈杂/键盘声多改 0.01~0.02。只影响「本地切句」链路（云引擎 + 伪实时分句），走服务端 /ws/vad 时由服务端判定。" },
