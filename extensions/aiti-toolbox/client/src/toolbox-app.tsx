@@ -10,7 +10,7 @@
  * persistence and the small-screen full-screen switch.
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { getLocale, tOr } from "./host-shim";
+import { getExtService, getLocale, onExtServiceChange, tOr } from "./host-shim";
 import {
   checkRegistryUpdates,
   installRegistryPackage,
@@ -103,6 +103,41 @@ function ActionButton({ action, onResult }: { action: NodeAction; onResult: (r: 
   );
 }
 
+/**
+ * Default (no-query) Apps tab: embedded app-center UI.
+ *
+ * The app-center extension exposes its full component (icon grid, pinned,
+ * two-section mode, toggles view) as a client service — the same seam
+ * session-manager's sidebar filler uses. We render its element directly, so
+ * the tab looks and behaves exactly like the app center itself. Searching
+ * still goes through `aiti-app-center.commands` (see loadApps).
+ */
+function AppsEmbedded() {
+  const [el, setEl] = useState<unknown>(null);
+  const [absent, setAbsent] = useState(false);
+  useEffect(() => {
+    let disposed = false;
+    const probe = () => {
+      const api = getExtService<{ renderAppCenter?: (opts?: { header?: unknown }) => unknown }>("aiti-app-center.api");
+      if (api && typeof api.renderAppCenter === "function") {
+        if (!disposed) { setEl(api.renderAppCenter()); setAbsent(false); }
+      } else if (!disposed) {
+        setAbsent(true);
+      }
+    };
+    probe();
+    const off = onExtServiceChange((key) => { if (key === "aiti-app-center.api") probe(); });
+    return () => { disposed = true; off(); };
+  }, []);
+  if (absent) {
+    return <div style={{ fontSize: 12, color: "var(--text-muted)", padding: 8 }}>{tOr("tb.empty.noAppCenter", "未安装 aiti-app-center（功能不可用）")}</div>;
+  }
+  if (!el) {
+    return <div style={{ fontSize: 12, color: "var(--text-muted)", padding: 8 }}>{tOr("tb.loading", "加载中…")}</div>;
+  }
+  return <div style={{ minHeight: 0, height: "100%", overflowY: "auto", paddingRight: 2 }}>{el}</div>;
+}
+
 export function ToolboxPanel({ sessionId, cwd, onClose }: {
   sessionId: string | null;
   cwd: string | null;
@@ -122,6 +157,8 @@ export function ToolboxPanel({ sessionId, cwd, onClose }: {
   const [installed, setInstalled] = useState<Set<string>>(new Set());
   const [scope, setScope] = useState<"global" | "project">("global");
   const [installing, setInstalling] = useState<string | null>(null);
+  const [directPkg, setDirectPkg] = useState("");
+  const [directInstalling, setDirectInstalling] = useState<string | null>(null);
   const [checking, setChecking] = useState(false);
   const [refreshKey, setRefreshKey] = useState(0);
   const searchRef = useRef<HTMLInputElement | null>(null);
@@ -155,53 +192,151 @@ export function ToolboxPanel({ sessionId, cwd, onClose }: {
     return () => { cancelled = true; };
   }, [cwd, refreshKey]);
 
-  // ── registry / actions search: debounced + Enter, never on an empty query
-  //    (an empty Actions query is covered by the tab's own initial load = pinned set) ──
-  useEffect(() => {
-    if (tab !== "repo" && tab !== "apps") return;
-    const q = query.trim();
+  // ── global search: one box, every tab ──
+  // Typing searches all six tabs at once. Local tabs (tools/mcp/skills/helpers)
+  // are matched against their cached full datasets (fetched on the first search);
+  // registry + actions go through their server-side search, debounced. The whole
+  // tree renders with per-level matched/total badges: hit roots expand, empty
+  // roots grey out and collapse (but stay visible, so it is obvious which
+  // category has matches).
+  const [serverHits, setServerHits] = useState<{ apps?: TabData; repo?: TabData }>({});
+  const [searchPending, setSearchPending] = useState(false);
+
+  const runServerSearch = useCallback((raw: string) => {
+    const q = raw.trim();
     if (!q) return;
     let cancelled = false;
-    const timer = setTimeout(() => {
-      setLoadingTab(tab);
-      const request = tab === "repo" ? searchRegistry(q) : loadApps(q);
-      request
-        .then((result) => { if (!cancelled) setData((prev) => ({ ...prev, [tab]: result })); })
-        .catch((error) => {
-          if (!cancelled) {
-            setData((prev) => ({ ...prev, [tab]: { groups: [], error: String((error as Error)?.message ?? error) } }));
-          }
-        })
-        .finally(() => { if (!cancelled) setLoadingTab((current) => (current === tab ? null : current)); });
-    }, 350);
-    return () => { cancelled = true; clearTimeout(timer); };
-  }, [tab, query]);
+    setSearchPending(true);
+    Promise.allSettled([loadApps(q), searchRegistry(q)])
+      .then(([apps, repo]) => {
+        if (cancelled) return;
+        setServerHits({
+          apps: apps.status === "fulfilled" ? apps.value : { groups: [], error: String(apps.reason) },
+          repo: repo.status === "fulfilled" ? repo.value : { groups: [], error: String(repo.reason) },
+        });
+      })
+      .finally(() => { if (!cancelled) setSearchPending(false); });
+    return () => { cancelled = true; };
+  }, []);
+
+  useEffect(() => {
+    if (!query.trim()) { setServerHits({}); setSearchPending(false); return; }
+    let dispose = () => {};
+    const timer = setTimeout(() => { dispose = runServerSearch(query) ?? dispose; }, 350);
+    return () => { clearTimeout(timer); dispose(); };
+  }, [query, runServerSearch]);
 
   const current = data[tab];
-  const groups = useMemo(() => {
-    if (!current) return [];
-    const q = query.trim().toLowerCase();
-    // Registry results are already server-filtered; filtering again would hide valid hits.
-    if (!q || tab === "repo") return current.groups;
-    return current.groups
-      .map((group) => ({
-        ...group,
-        nodes: group.nodes.filter((node) =>
-          node.label.toLowerCase().includes(q) || node.search.toLowerCase().includes(q) || group.label.toLowerCase().includes(q)),
-      }))
-      .filter((group) => group.nodes.length > 0);
-  }, [current, query, tab]);
+  const searching = !!query.trim();
 
-  const allNodes = useMemo(() => groups.flatMap((group) => group.nodes), [groups]);
+  const matchNode = (node: ToolboxNode, groupLabel: string, q: string) =>
+    node.label.toLowerCase().includes(q) || node.search.toLowerCase().includes(q) || groupLabel.toLowerCase().includes(q);
+
+  // Non-search view: the active tab's groups (plain total badge).
+  const groups = useMemo(
+    () => (current ? current.groups.map((group) => ({ ...group, total: group.nodes.length, hits: group.nodes })) : []),
+    [current],
+  );
+
+  interface SearchGroup { id: string; label: string; total: number; hits: ToolboxNode[] }
+  interface SearchRoot { key: string; label: string; hits: number; total: number | null; loading?: boolean; error?: string; groups: SearchGroup[] }
+
+  // Combined search tree: one root per tab, every level carrying hit counts.
+  const searchRoots = useMemo<SearchRoot[]>(() => {
+    const q = query.trim().toLowerCase();
+    if (!q) return [];
+    const roots: SearchRoot[] = [];
+    for (const t of ["tools", "mcp", "skills", "helpers"] as TabId[]) {
+      const meta = TABS.find((entry) => entry.id === t)!;
+      const label = tOr(meta.labelKey, meta.fallback);
+      const d = data[t];
+      if (!d) { roots.push({ key: t, label, hits: 0, total: null, loading: true, groups: [] }); continue; }
+      if (d.error) { roots.push({ key: t, label, hits: 0, total: null, error: d.error, groups: [] }); continue; }
+      const gs: SearchGroup[] = d.groups.map((group) => ({
+        id: `${t}:${group.id}`,
+        label: group.label,
+        total: group.nodes.length,
+        hits: group.nodes.filter((node) => matchNode(node, group.label, q)),
+      }));
+      roots.push({
+        key: t,
+        label,
+        hits: gs.reduce((n, g) => n + g.hits.length, 0),
+        total: gs.reduce((n, g) => n + g.total, 0),
+        groups: gs,
+      });
+    }
+    for (const [key, label, result] of [
+      ["repo", tOr("tb.tab.repo", "仓库"), serverHits.repo],
+      ["apps", tOr("tb.tab.apps", "功能"), serverHits.apps],
+    ] as const) {
+      if (!result) { roots.push({ key, label, hits: 0, total: null, loading: true, groups: [] }); continue; }
+      if (result.error) { roots.push({ key, label, hits: 0, total: null, error: result.error, groups: [] }); continue; }
+      const gs: SearchGroup[] = result.groups.map((group) => ({
+        id: `${key}:${group.id}`,
+        label: group.label,
+        total: group.nodes.length,
+        hits: group.nodes,
+      }));
+      roots.push({ key, label, hits: gs.reduce((n, g) => n + g.hits.length, 0), total: null, groups: gs });
+    }
+    return roots;
+  }, [data, serverHits, query]);
+
+  // Local tabs not yet cached are fetched the first time a search happens.
+  useEffect(() => {
+    if (!searching) return;
+    const missing = (["tools", "mcp", "skills", "helpers"] as TabId[]).filter((t) => !data[t]);
+    if (!missing.length) return;
+    let cancelled = false;
+    void Promise.allSettled(missing.map((t) => loadTab(t, sessionId, cwd).then((r) => ({ t, r }))))
+      .then((results) => {
+        if (cancelled) return;
+        setData((prev) => {
+          const next = { ...prev };
+          for (const result of results) {
+            if (result.status === "fulfilled") next[result.value.t] = result.value.r;
+            else next[result.value.t] = { groups: [], error: String(result.reason) };
+          }
+          return next;
+        });
+      });
+    return () => { cancelled = true; };
+  }, [searching, data, sessionId, cwd]);
+
+  const allNodes = useMemo(
+    () => (searching ? searchRoots.flatMap((root) => root.groups.flatMap((g) => g.hits)) : groups.flatMap((group) => group.hits)),
+    [searching, searchRoots, groups],
+  );
   const selected = useMemo(
-    () => allNodes.find((node) => node.key === selectedKey) ?? allNodes[0] ?? null,
-    [allNodes, selectedKey],
+    () => allNodes.find((node) => node.key === selectedKey) ?? (searching ? null : allNodes[0] ?? null),
+    [allNodes, selectedKey, searching],
   );
 
   const refresh = useCallback(() => {
     setData((prev) => { const next = { ...prev }; delete next[tab]; return next; });
     setRefreshKey((n) => n + 1);
   }, [tab]);
+
+  /** Install whatever the user typed: owner/repo · @skill · npm name · URL — the host
+   *  install API passes the string straight to `npx skills add`, so every source
+   *  form the upstream CLI supports works through this one path. */
+  const installDirect = useCallback(async () => {
+    const pkg = directPkg.trim();
+    if (!pkg || directInstalling != null) return;
+    setDirectInstalling(pkg);
+    try {
+      await installRegistryPackage(pkg, scope, cwd);
+      setInstalled((prev) => new Set(prev).add(pkg));
+      showToast(tOr("tb.installed", "已安装"));
+      setData((prev) => { const next = { ...prev }; delete next.skills; return next; });
+      setRefreshKey((n) => n + 1);
+    } catch (error) {
+      showToast(String((error as Error)?.message ?? error));
+    } finally {
+      setDirectInstalling(null);
+    }
+  }, [directPkg, directInstalling, scope, cwd, showToast]);
 
   useEffect(() => { setBodyView(null); }, [selected?.key]);
 
@@ -228,6 +363,96 @@ export function ToolboxPanel({ sessionId, cwd, onClose }: {
       return next;
     });
     setSelectedKey(key);
+  };
+
+  // ── row (shared by the per-tab tree and the combined search tree) ──
+  const renderRow = (node: ToolboxNode, active: boolean) => (
+    <div key={node.key}>
+      <button
+        type="button"
+        onClick={() => (isMobile ? toggleRow(node.key) : setSelectedKey(node.key))}
+        style={{
+          display: "flex", alignItems: "center", gap: 8, width: "100%",
+          padding: "6px 8px", border: "none", borderRadius: 7, cursor: "pointer",
+          background: active ? "var(--bg-hover)" : "none",
+          textAlign: "left", color: "var(--text)",
+        }}
+      >
+        <span style={{
+          width: 7, height: 7, borderRadius: 99, flexShrink: 0,
+          background: statusColor(node.status),
+          border: node.status ? "none" : "1px solid var(--text-dim)",
+        }} />
+        <span style={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column", gap: 1 }}>
+          <span style={{ fontSize: 12.5, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{node.label}</span>
+          {node.sub ? (
+            <span style={{ fontSize: 10.5, color: "var(--text-muted)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+              {node.sub}
+            </span>
+          ) : null}
+        </span>
+        {isMobile ? <span style={{ color: "var(--text-dim)", fontSize: 11 }}>{active ? "▴" : "▾"}</span> : null}
+      </button>
+      {isMobile && active ? (
+        <div style={{
+          margin: "4px 0 10px", padding: 10,
+          background: "var(--bg)", border: "1px solid var(--border)", borderRadius: 9,
+        }}>
+          {renderDetail(node)}
+        </div>
+      ) : null}
+    </div>
+  );
+
+  // ── combined search tree: tab roots → group roots → rows, all hit-counted ──
+  const renderSearchTree = () => {
+    const anyHit = searchRoots.some((root) => root.hits > 0);
+    return (
+      <>
+        {searchPending && !anyHit ? (
+          <div style={{ fontSize: 12, color: "var(--text-muted)", padding: 8 }}>{tOr("tb.loading", "加载中…")}</div>
+        ) : null}
+        {searchRoots.map((root) => {
+          const dim = !root.loading && root.hits === 0;
+          const open = root.loading || root.hits > 0;
+          return (
+            <div key={root.key} style={{ marginBottom: 6, opacity: dim ? 0.45 : 1 }}>
+              <div style={{ display: "flex", alignItems: "center", gap: 6, padding: "7px 6px 3px", fontSize: 12.5, fontWeight: 800, color: dim ? "var(--text-dim)" : "var(--text)" }}>
+                <span style={{ width: 10, display: "inline-block", fontWeight: 400 }}>{open && !dim ? "▾" : "▸"}</span>
+                <span style={{ flex: 1, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{root.label}</span>
+                {root.loading ? (
+                  <span style={{ color: "var(--text-muted)", fontWeight: 500 }}>…</span>
+                ) : (
+                  <span style={{ color: root.hits > 0 ? "var(--accent)" : "var(--text-dim)", fontWeight: 700 }}>
+                    {root.total != null ? `${root.hits}/${root.total}` : `${root.hits}`}
+                  </span>
+                )}
+              </div>
+              {root.error ? (
+                <div style={{ fontSize: 11, color: "var(--warn, #f59e0b)", padding: "0 6px 4px 22px", wordBreak: "break-word" }}>{root.error}</div>
+              ) : null}
+              {open ? root.groups.map((group) => {
+                const gDim = group.hits.length === 0;
+                const gOpen = group.hits.length > 0;
+                return (
+                  <div key={group.id} style={{ marginLeft: 14, marginBottom: 3, opacity: gDim ? 0.45 : 1 }}>
+                    <div style={{ display: "flex", alignItems: "center", gap: 6, padding: "3px 6px", fontSize: 11, fontWeight: 700, color: gDim ? "var(--text-dim)" : "var(--text-muted)" }}>
+                      <span style={{ width: 9, display: "inline-block", fontWeight: 400 }}>{gOpen ? "▾" : "▸"}</span>
+                      <span style={{ flex: 1, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{group.label}</span>
+                      <span style={{ color: group.hits.length > 0 ? "var(--accent)" : "var(--text-dim)" }}>{group.hits.length}/{group.total}</span>
+                    </div>
+                    {gOpen ? group.hits.map((node) => renderRow(node, isMobile ? expanded.has(node.key) : node.key === (selected?.key ?? ""))) : null}
+                  </div>
+                );
+              }) : null}
+            </div>
+          );
+        })}
+        {!searchPending && searchRoots.length > 0 && !anyHit ? (
+          <div style={{ fontSize: 12, color: "var(--text-muted)", padding: 8 }}>{tOr("tb.noMatch", "无匹配条目")}</div>
+        ) : null}
+      </>
+    );
   };
 
   // ── detail block (shared by the desktop right column and the mobile accordion) ──
@@ -376,8 +601,6 @@ export function ToolboxPanel({ sessionId, cwd, onClose }: {
     return tOr(meta.labelKey, meta.fallback);
   };
 
-  const bodyHeight = isMobile ? "calc(100dvh - 96px)" : 470;
-
   return (
     <>
       <div
@@ -420,18 +643,10 @@ export function ToolboxPanel({ sessionId, cwd, onClose }: {
               value={query}
               onChange={(event) => setQuery(event.target.value)}
               onKeyDown={(event) => {
-                if (event.key === "Enter" && (tab === "repo" || tab === "apps")) {
-                  const q = query.trim();
-                  if (!q) return;
-                  setLoadingTab(tab);
-                  const request = tab === "repo" ? searchRegistry(q) : loadApps(q);
-                  request
-                    .then((result) => setData((prev) => ({ ...prev, [tab]: result })))
-                    .catch((error) => setData((prev) => ({ ...prev, [tab]: { groups: [], error: String((error as Error)?.message ?? error) } })))
-                    .finally(() => setLoadingTab((current) => (current === tab ? null : current)));
-                }
+                // Enter: skip the debounce and run the server-side searches at once.
+                if (event.key === "Enter") runServerSearch(query);
               }}
-              placeholder={tOr("tb.search.ph", "搜索…（名称 / 说明 / 分组）")}
+              placeholder={tOr("tb.search.ph", "搜索…（跨全部页签：名称 / 说明 / 分组）")}
               style={{
                 flex: 1, minWidth: 0, height: 30, padding: "0 10px",
                 background: "var(--bg)", border: "1px solid var(--border)",
@@ -479,15 +694,76 @@ export function ToolboxPanel({ sessionId, cwd, onClose }: {
           </div>
 
           {/* body */}
-          <div style={{ display: "flex", flex: 1, minHeight: 0, padding: 12, gap: 12 }}>
+          <div style={{ display: "flex", flexDirection: "column", flex: 1, minHeight: 0, padding: 12, gap: 12, overflow: "hidden" }}>
+            {/* Apps tab, no query: the embedded app-center UI takes the whole body
+                (it is a self-contained grid — the two-column browse layout does not apply). */}
+            {tab === "apps" && !searching ? (
+              <div style={{ flex: 1, minHeight: 0, overflow: "hidden" }}>
+                <AppsEmbedded />
+              </div>
+            ) : (
+            <>
+            {/* registry tab: install any source (GitHub repo / @skill / npm / URL) */}
+            {tab === "repo" ? (
+              <div style={{ display: "flex", flexDirection: "column", gap: 4, flexShrink: 0 }}>
+                <div style={{ display: "flex", gap: 6, alignItems: "center" }}>
+                  <input
+                    value={directPkg}
+                    onChange={(event) => setDirectPkg(event.target.value)}
+                    onKeyDown={(event) => {
+                      if (event.key === "Enter" && directPkg.trim() && directInstalling == null) void installDirect();
+                    }}
+                    placeholder={tOr("tb.repo.directInstall.ph", "owner/repo · owner/repo@skill · npm 包名 · 任意 URL")}
+                    style={{
+                      flex: 1, minWidth: 0, height: 30, padding: "0 10px",
+                      background: "var(--bg)", border: "1px solid var(--border)",
+                      borderRadius: 8, color: "var(--text)", fontSize: 12.5, outline: "none",
+                    }}
+                  />
+                  {(["global", "project"] as const).map((value) => (
+                    <button
+                      key={value}
+                      type="button"
+                      onClick={() => setScope(value)}
+                      style={{
+                        ...btnBase, padding: "4px 8px", fontSize: 11.5,
+                        ...(scope === value ? { borderColor: "var(--accent)", color: "var(--accent)" } : null),
+                      }}
+                    >
+                      {value === "global" ? tOr("tb.scope.global", "全局") : tOr("tb.scope.project", "项目")}
+                    </button>
+                  ))}
+                  <button
+                    type="button"
+                    disabled={!directPkg.trim() || directInstalling != null}
+                    onClick={() => void installDirect()}
+                    style={{
+                      ...btnBase,
+                      background: "var(--bg-hover)", borderColor: "var(--accent)", color: "var(--accent)",
+                      opacity: !directPkg.trim() || directInstalling != null ? 0.5 : 1,
+                    }}
+                  >
+                    {directInstalling != null ? tOr("tb.installing", "安装中…") : tOr("tb.install", "安装")}
+                  </button>
+                </div>
+                <div style={{ fontSize: 10.5, color: "var(--text-dim)" }}>
+                  {tOr("tb.repo.sourceHint", "支持：GitHub 仓库（owner/repo、可 @指定单 skill）、npm 包、任意 URL；skills.sh 只是聚合索引之一")}
+                </div>
+              </div>
+            ) : null}
+            {/* columns row (the registry block above is a sibling, so this row stays
+                a clean two-column flex: list + detail side by side) */}
+            <div style={{ display: "flex", flex: 1, minHeight: 0, gap: 12, overflow: "hidden", width: "100%" }}>
             {/* list column */}
             <div style={{
               flex: isMobile ? "1 1 100%" : "1 1 55%",
               minWidth: 0, minHeight: 0, overflowY: "auto",
               borderRight: isMobile ? "none" : "1px solid var(--border)",
               paddingRight: isMobile ? 0 : 10,
-              height: bodyHeight,
+              height: "100%",
             }}>
+              {searching ? renderSearchTree() : (
+              <>
               {loadingTab === tab ? (
                 <div style={{ fontSize: 12, color: "var(--text-muted)", padding: 8 }}>{tOr("tb.loading", "加载中…")}</div>
               ) : null}
@@ -518,61 +794,27 @@ export function ToolboxPanel({ sessionId, cwd, onClose }: {
                     >
                       <span style={{ width: 10, display: "inline-block" }}>{isCollapsed ? "▸" : "▾"}</span>
                       <span style={{ flex: 1, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{group.label}</span>
-                      <span style={{ opacity: 0.7 }}>{group.nodes.length}</span>
+                      <span style={{ opacity: 0.85 }}>{group.total}</span>
                     </button>
-                    {!isCollapsed ? group.nodes.map((node) => {
-                      const active = isMobile ? expanded.has(node.key) : node.key === (selected?.key ?? "");
-                      return (
-                        <div key={node.key}>
-                          <button
-                            type="button"
-                            onClick={() => (isMobile ? toggleRow(node.key) : setSelectedKey(node.key))}
-                            style={{
-                              display: "flex", alignItems: "center", gap: 8, width: "100%",
-                              padding: "6px 8px", border: "none", borderRadius: 7, cursor: "pointer",
-                              background: active ? "var(--bg-hover)" : "none",
-                              textAlign: "left", color: "var(--text)",
-                            }}
-                          >
-                            <span style={{
-                              width: 7, height: 7, borderRadius: 99, flexShrink: 0,
-                              background: statusColor(node.status),
-                              border: node.status ? "none" : "1px solid var(--text-dim)",
-                            }} />
-                            <span style={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column", gap: 1 }}>
-                              <span style={{ fontSize: 12.5, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{node.label}</span>
-                              {node.sub ? (
-                                <span style={{ fontSize: 10.5, color: "var(--text-muted)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-                                  {node.sub}
-                                </span>
-                              ) : null}
-                            </span>
-                            {isMobile ? <span style={{ color: "var(--text-dim)", fontSize: 11 }}>{active ? "▴" : "▾"}</span> : null}
-                          </button>
-                          {isMobile && active ? (
-                            <div style={{
-                              margin: "4px 0 10px", padding: 10,
-                              background: "var(--bg)", border: "1px solid var(--border)", borderRadius: 9,
-                            }}>
-                              {renderDetail(node)}
-                            </div>
-                          ) : null}
-                        </div>
-                      );
-                    }) : null}
+                    {!isCollapsed ? group.hits.map((node) => renderRow(node, isMobile ? expanded.has(node.key) : node.key === (selected?.key ?? ""))) : null}
                   </div>
                 );
               })}
+              </>
+              )}
             </div>
 
             {/* detail column (desktop only) */}
             {!isMobile ? (
-              <div style={{ flex: "1 1 45%", minWidth: 0, minHeight: 0, overflowY: "auto", height: bodyHeight }}>
+              <div style={{ flex: "1 1 45%", minWidth: 0, minHeight: 0, overflowY: "auto", height: "100%" }}>
                 {selected ? renderDetail(selected) : (
-                  <div style={{ fontSize: 12, color: "var(--text-muted)" }}>{tOr("tb.noMatch", "无匹配条目")}</div>
+                  <div style={{ fontSize: 12, color: "var(--text-muted)" }}>{searching ? tOr("tb.detail.pick", "点击左侧条目查看详情") : tOr("tb.noMatch", "无匹配条目")}</div>
                 )}
               </div>
             ) : null}
+            </div>
+            </>
+            )}
           </div>
 
           {/* footer: session context */}
