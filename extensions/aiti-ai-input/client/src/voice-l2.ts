@@ -309,7 +309,7 @@ try {
     } as Partial<CSSStyleDeclaration>);
     // 合并面板：波形槽（音频图成功时插入）+ 文本行（状态点 + 文本 + 引擎 chip + 计时，固定子结构）+ 提示行——单窗单锚点
     l2CandRow = document.createElement("div");
-    l2CandRow.style.cssText = "display:flex;align-items:center;gap:7px;padding:10px 12px 4px 12px;min-height:42px";
+    l2CandRow.style.cssText = "display:flex;align-items:center;gap:7px;padding:9px 12px 5px 12px;min-height:42px;border-top:1px solid rgba(255,255,255,.08)"
     const dotEl = document.createElement("div");
     dotEl.style.cssText = "width:8px;height:8px;border-radius:50%;background:var(--ok, #10b981);display:inline-block;flex:0 0 auto";
     const textEl = document.createElement("div");
