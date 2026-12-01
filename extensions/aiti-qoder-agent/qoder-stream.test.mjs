@@ -221,6 +221,31 @@ test("迟到 chunk 不复活已收口回合（session/prompt 超时失步兜底�
   await h.dispose();
 });
 
+test("multi-end access: a peer-initiated turn is adopted, then closed by the peer's response", async () => {
+  // One wrapper can be attached by several pi-web ends at once (stdout is broadcast
+  // to every client): a session/prompt sent by another end arrives here via the
+  // peerStdin broadcast, and its response comes back as an unknown-id frame.
+  // Adoption keeps this end's running state / streaming render aligned with the
+  // real turn (previously this end always showed idle).
+  const { h, events, stub } = await makeReadyHandle(QoderHandle);
+  assert.equal(h.isRunning(), false);
+
+  stub.peerPrompt({ sessionId: stub.sid, prompt: [{ type: "text", text: "来自另一端" }] });
+  await flush();
+  assert.equal(h.isRunning(), true, "peer prompt → adopted as running");
+  assert.equal(events.some((e) => e.type === "agent_start"), true, "agent_start broadcast (no resumed: a real run)");
+
+  // The peer's response arrives under an id this end never sent (stdout broadcast)
+  stub.writeFrame({ jsonrpc: "2.0", id: 424242, result: { stopReason: "end_turn" } });
+  await flush();
+  assert.equal(h.isRunning(), false, "peer response closes the adopted turn");
+  assert.equal(events.some((e) => e.type === "agent_settled"), true, "agent_settled closes the turn (UI resets)");
+
+  // The peer turn's user bubble landed in this end's history (multi-end history consistency)
+  assert.equal(h.getLiveHistory().some((m) => m?.role === "user"), true);
+  await h.dispose();
+});
+
 test("failed 工具更新 → toolResult 带 isError + 空输出占位文案", async () => {
   const { h, events, stub } = await makeReadyHandle(QoderHandle);
   stub.notify({ sessionUpdate: "tool_call", toolCallId: "call_x", status: "pending", title: "Bash", rawInput: {} });
