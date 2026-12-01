@@ -365,6 +365,10 @@ test("api launch：无手写 settings 时就地生成 assist-upgrade 配置并�
   // systemd user unit, which would steer generation to the systemd manager
   // and omit the direct start/stop commands this test asserts on.
   setSelfFormProbe(() => null);
+  // Pin the install root too: the bare form needs a resolvable pi-web bin and
+  // hosts whose env lacks PI_WEB_PKG_DIR would otherwise fail generation.
+  const prevPkgDir = process.env.PI_WEB_PKG_DIR;
+  process.env.PI_WEB_PKG_DIR = fakePiWebInstall();
   writeSelfRunRecord(30141);
   const seen = {};
   setLaunchDeps({
@@ -392,6 +396,7 @@ test("api launch：无手写 settings 时就地生成 assist-upgrade 配置并�
   } finally {
     resetLaunchDeps();
     setSelfFormProbe(null);
+    if (prevPkgDir !== undefined) process.env.PI_WEB_PKG_DIR = prevPkgDir; else delete process.env.PI_WEB_PKG_DIR;
     cleanSelfRunRecord();
     fs.rmSync(path.join(sandbox, "assist-upgrade.generated.json"), { force: true });
     fs.rmSync(path.join(sandbox, ".svc-assistant/lock.json"), { force: true });
@@ -506,16 +511,16 @@ test("POST service/restart-pipeline：分离派生 + runId/runDir + 事件落盘
     upgrade: { target: "x", verify: { url: "http://127.0.0.1:39999/", type: "status" } },
   }));
   const settingsFile = path.join(sandbox, "updater-settings.json");
+  // Real-CLI integration drill: needs a BUILT sibling service-tunnels checkout.
+  // Fresh clones (e.g. Windows workspaces without a dist build) skip — the
+  // pipeline semantics themselves stay covered by the mocked drills.
+  const stCli = process.env.AITI_ST_CLI || path.resolve(import.meta.dirname, "../../../service-tunnels/dist/cli.js");
+  if (!fs.existsSync(stCli)) return;
   fs.writeFileSync(settingsFile, JSON.stringify({
-    // real st CLI: the sandboxed default path has no dist - point at the sibling checkout
-    // (AITI_ST_CLI wins when set; the repo-relative fallback keeps this clone-agnostic)
-    stCli: process.env.AITI_ST_CLI || path.resolve(import.meta.dirname, "../../../service-tunnels/dist/cli.js"),
+    stCli,
     upgradeConfig: path.join(sandbox, "svc-pipe.json"),
   }));
-  const sDirect = resolveSettings({ configDir: sandbox });
-  console.error("DEBUG direct:", JSON.stringify(sDirect), "| file exists:", fs.existsSync(path.join(sandbox, "updater-settings.json")));
   const res = await api("POST", "service/restart-pipeline", {}, { configDir: sandbox });
-  if (res.status !== 200) console.error("DEBUG body:", await res.text());
   assert.equal(res.status, 200);
   const j = await res.json();
   assert.equal(j.handedOff, true);

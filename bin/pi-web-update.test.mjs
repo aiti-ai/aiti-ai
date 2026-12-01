@@ -515,8 +515,10 @@ test("npmPrefetchArgs keeps the nested layout, the shared cache and the registry
   assert.equal(args[args.indexOf("--registry") + 1], "https://r/");
   assert.ok(!args.some((arg) => arg.startsWith("--allow-scripts")));
   assert.equal(args.at(-1), "@aiti-ai/pi-web@0.2.0");
-  assert.equal(npmInstallRoot("/prefix/lib/node_modules/@aiti-ai/pi-web"), "/prefix/lib");
-  assert.equal(npmInstallRoot("/proj/node_modules/@aiti-ai/pi-web"), "/proj");
+  // Expect the path resolved with the SAME platform semantics npmInstallRoot uses
+  // (path.resolve + path.sep): POSIX keeps the literal form, win32 drives it off cwd.
+  assert.equal(npmInstallRoot("/prefix/lib/node_modules/@aiti-ai/pi-web"), path.resolve("/prefix/lib"));
+  assert.equal(npmInstallRoot("/proj/node_modules/@aiti-ai/pi-web"), path.resolve("/proj"));
 });
 
 test("prefetchNpm stages a self-contained nested tree next to the install and reuses it", async (t) => {
