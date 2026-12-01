@@ -1871,7 +1871,7 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
       });
       const json = await response.json().catch(() => ({})) as { success?: boolean; error?: string; code?: string };
       if (!response.ok || !json.success) {
-        setColdFailure({ message: json.error || "The session backend could not start", noBackend: json.code === "no_backend" });
+        setColdFailure({ message: json.error || t("chat.cold.startFailedFallback"), noBackend: json.code === "no_backend" });
         return false;
       }
       setColdDismissedId(sid);
@@ -1888,7 +1888,7 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
       if (coldSlowTimerRef.current) clearTimeout(coldSlowTimerRef.current);
       setColdStarting(false);
     }
-  }, [session?.id, coldStarting, chatInputRef, reloadCurrentSession]);
+  }, [session?.id, coldStarting, chatInputRef, reloadCurrentSession, t]);
   coldVeilRef.current = showColdVeil;
   coldStarterRef.current = startColdSession;
 
@@ -1909,16 +1909,16 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
         body: JSON.stringify({ dir, importToo: coldImportToo }),
       });
       const json = await response.json().catch(() => ({})) as { error?: string; path?: string; imported?: { sessionId?: string } };
-      if (!response.ok || !json.path) throw new Error(json.error || "Export failed");
+      if (!response.ok || !json.path) throw new Error(json.error || t("chat.cold.exportFailed"));
       setColdExportPickerOpen(false);
-      addNotice({ type: "info", message: `Exported to ${json.path}` });
+      addNotice({ type: "info", message: t("chat.cold.exportedTo", { path: json.path }) });
       if (json.imported?.sessionId && onOpenSession) onOpenSession(json.imported.sessionId);
     } catch (e) {
       setColdActionError(e instanceof Error ? e.message : String(e));
     } finally {
       setColdActionBusy(false);
     }
-  }, [session?.id, coldActionBusy, coldImportToo, onOpenSession, addNotice]);
+  }, [session?.id, coldActionBusy, coldImportToo, onOpenSession, addNotice, t]);
   const importColdSession = useCallback(async () => {
     const sid = session?.id;
     if (!sid || coldActionBusy) return;
@@ -1927,7 +1927,7 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
     try {
       const response = await fetch(apiUrl(`/api/sessions/${encodeURIComponent(sid)}/import`), { method: "POST" });
       const json = await response.json().catch(() => ({})) as { sessionId?: string; error?: string };
-      if (!response.ok || !json.sessionId) throw new Error(json.error || "Import failed");
+      if (!response.ok || !json.sessionId) throw new Error(json.error || t("chat.cold.importFailed"));
       if (onOpenSession) onOpenSession(json.sessionId);
       else window.location.href = apiUrl(`/?session=${encodeURIComponent(json.sessionId)}`);
     } catch (e) {
@@ -1935,7 +1935,7 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
     } finally {
       setColdActionBusy(false);
     }
-  }, [session?.id, coldActionBusy, onOpenSession]);
+  }, [session?.id, coldActionBusy, onOpenSession, t]);
   const downloadColdSession = useCallback(() => {
     const sid = session?.id;
     if (!sid) return;
@@ -1971,19 +1971,19 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
           >
             {coldFailure.message}{coldActionError ? ` · ${coldActionError}` : ""}
           </span>
-          <button type="button" onClick={() => void startColdSession()} style={coldRowBtn(true)}>Retry</button>
+          <button type="button" onClick={() => void startColdSession()} style={coldRowBtn(true)}>{t("chat.cold.retry")}</button>
           {coldFailure.noBackend && (
             <button type="button" onClick={() => {
               const open = getExtClientService<(query?: string) => void>("aiti-extman.open");
               open?.(session?.agent || "");
-            }} style={coldRowBtn()}>Find agent</button>
+            }} style={coldRowBtn()}>{t("chat.cold.findAgent")}</button>
           )}
-          <button type="button" disabled={coldActionBusy} onClick={() => void importColdSession()} style={coldRowBtn(false, coldActionBusy)}>Import as pi</button>
-          <button type="button" onClick={downloadColdSession} style={coldRowBtn()}>Download</button>
-          <button type="button" onClick={() => setColdExportPickerOpen(true)} style={coldRowBtn()}>Export…</button>
-          <button type="button" onClick={() => { setColdDismissedId(session?.id ?? null); setColdFailure(null); }} style={coldRowBtn()}>Keep viewing</button>
+          <button type="button" disabled={coldActionBusy} onClick={() => void importColdSession()} style={coldRowBtn(false, coldActionBusy)}>{t("chat.cold.importAsPi")}</button>
+          <button type="button" onClick={downloadColdSession} style={coldRowBtn()}>{t("chat.cold.download")}</button>
+          <button type="button" onClick={() => setColdExportPickerOpen(true)} style={coldRowBtn()}>{t("chat.cold.export")}</button>
+          <button type="button" onClick={() => { setColdDismissedId(session?.id ?? null); setColdFailure(null); }} style={coldRowBtn()}>{t("chat.cold.keepViewing")}</button>
           <label style={{ display: "inline-flex", alignItems: "center", gap: 4, color: "var(--text-dim)", whiteSpace: "nowrap" }}>
-            <input type="checkbox" checked={coldImportToo} onChange={(e) => setColdImportToo(e.target.checked)} />also import
+            <input type="checkbox" checked={coldImportToo} onChange={(e) => setColdImportToo(e.target.checked)} />{t("chat.cold.alsoImport")}
           </label>
         </div>
       )}
@@ -1991,7 +1991,7 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
         <div
           ref={coldVeilFocusRef}
           tabIndex={0}
-          aria-label="Session is dormant — click or type to wake it up"
+          aria-label={t("chat.cold.veilAria")}
           onClick={() => void startColdSession()}
           onKeyDown={(e) => {
             if (e.key === "Escape") return;
@@ -2011,18 +2011,23 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
           }}
         >
           {coldStarting && (
-            // Looks like the composer's own placeholder turning into a status line:
-            // dim, small, same position — nothing jumps, nothing covers.
+            // A small status chip on the composer's right side, next to the
+            // voice-input/send buttons where the user's eyes already are. The old
+            // bottom-left corner read like dead placeholder text and went unseen.
             <span style={{
-              position: "absolute", left: 16, bottom: 14, fontSize: 13,
-              color: "var(--text-dim)", pointerEvents: "none",
-              display: "inline-flex", alignItems: "center", gap: 6,
+              position: "absolute", right: 68, bottom: 8, fontSize: 12,
+              color: "var(--text)", pointerEvents: "none",
+              display: "inline-flex", alignItems: "center", gap: 7,
+              background: "var(--bg-panel)", border: "1px solid var(--border)",
+              borderRadius: 999, padding: "3px 11px", maxWidth: "72%",
+              boxShadow: "0 2px 10px rgba(0,0,0,.14)",
+              whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis",
             }}>
               <span aria-hidden="true" style={{
                 width: 6, height: 6, borderRadius: "50%", background: "var(--accent)",
-                animation: "pi-cold-pulse 1.1s ease-in-out infinite",
+                animation: "pi-cold-pulse 1.1s ease-in-out infinite", flexShrink: 0,
               }} />
-              {coldSlowStart ? "Still waking up — click to retry" : "Waking up…"}
+              {coldSlowStart ? t("chat.cold.stillWakingUp") : t("chat.cold.wakingUp")}
             </span>
           )}
         </div>
