@@ -1,6 +1,6 @@
 {
   "name": "@aiti-ai/aiti-extman",
-  "version": "0.1.19",
+  "version": "0.1.20",
   "description": "Extension manager — search / enable-disable / install / online registry",
   "displayNameI18n": {
     "en": "Extension Manager"
