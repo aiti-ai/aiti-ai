@@ -9,6 +9,7 @@ import { cachedSessionHistory } from "@/lib/session/history-cache";
 import { getRegistry } from "@/lib/ext/registry";
 import { applyQueuedFlag } from "@/lib/compact-queue";
 import { mergeHandleState } from "@/lib/session/handle-state";
+import { externalColdReadEnabled, isExternalCompositeId, readExternalColdHistory } from "@/lib/external-cold-read";
 
 export async function GET(
   _req: Request,
@@ -118,6 +119,33 @@ export async function GET(
         placeholderKnown = id.includes(":") && !!(getPlaceholder(id) ?? getPlaceholder(canonicalCompositeId(id)));
       } catch { /* registry unavailable → normal 404 */ }
       if (!placeholderKnown) {
+        // Cold external composite ids (a fresh instance has neither a handle nor a
+        // placeholder row yet — plan E3 serves their history straight from the index):
+        // when the index knows the session, answer an authoritative idle state instead
+        // of a 404. The page's loadSession surfaces a failed state read as a console
+        // error, and the session IS openable — its backend spawns on the first send,
+        // not on open, so idle is the true state. A session the index does not know
+        // (deleted / foreign id) still 404s below.
+        if (isExternalCompositeId(id) && externalColdReadEnabled(id.slice(0, id.indexOf(":")))) {
+          const cold = await readExternalColdHistory([id, id.slice(id.indexOf(":") + 1)], { deferMedia: true }).catch(() => null);
+          if (cold) {
+            return NextResponse.json({
+              running: false,
+              state: {
+                sessionId: id,
+                isStreaming: false,
+                isRunning: false,
+                isBashRunning: false,
+                isCompacting: false,
+                messageCount: cold.messages.length,
+                queuedMessages: { steering: [], followUp: [] },
+                tasks: [],
+                // No capabilities/model/systemPrompt: the backend is not running yet —
+                // the page treats absent fields as "not provided this time".
+              },
+            });
+          }
+        }
         return NextResponse.json({ error: "Session not found" }, { status: 404 });
       }
     }

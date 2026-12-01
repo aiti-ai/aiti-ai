@@ -9,6 +9,7 @@ import test from "node:test";
 const read = (rel) => readFile(new URL(rel, import.meta.url), "utf8");
 const detail = await read("./sessions/[id]/route.ts");
 const context = await read("./sessions/[id]/context/route.ts");
+const state = await read("./sessions/[id]/state/route.ts");
 const events = await read("./agent/[id]/events/route.ts");
 const agent = await read("./agent/[id]/route.ts");
 const lease = await read("./agent/[id]/lease/route.ts");
@@ -27,6 +28,16 @@ test("detail + context routes consult externalHistory before any spawn", () => {
   // The spawn doors must sit BEHIND the cold gate in the same route.
   assert.ok(detail.indexOf("readExternalColdHistory") < detail.indexOf("openExternalSession(id"));
   assert.ok(context.indexOf("readExternalColdHistory") < context.indexOf("resolveExternalCompositeSession(id)"));
+});
+
+test("state route answers a cold composite id with authoritative idle, never a 404 or spawn", () => {
+  assert.match(state, /isExternalCompositeId\(/, "composite-id gate");
+  assert.match(state, /externalColdReadEnabled\(/, "per-agent kill switch");
+  assert.match(state, /readExternalColdHistory\(/, "cold read");
+  assert.match(state, /deferMedia: true/, "media stays deferred (state only counts messages)");
+  assert.match(state, /running: false/, "authoritative idle body");
+  // The cold answer must sit BEFORE the not-found return in the same route.
+  assert.ok(state.lastIndexOf("readExternalColdHistory(") < state.indexOf("Session not found"));
 });
 
 test("SSE never resumes a cold placeholder / composite id", () => {
