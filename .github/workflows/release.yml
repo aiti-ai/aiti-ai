@@ -126,8 +126,12 @@ jobs:
           # resolve from the registry (versions released by NPM Publish;
           # service-tunnels exports ./i18n ./ui-shared, so subpath imports work —
           # the old private-registry 0.3.9 problem no longer applies)
-          npm install --prefix "$BUILD" --legacy-peer-deps --no-audit --no-fund --loglevel=error
+          npm install --prefix "$BUILD" --prefer-online --legacy-peer-deps --no-audit --no-fund --loglevel=error
           ln -s "$BUILD/node_modules" extensions/node_modules
+          # Probe: which ext-shared did the build root actually install? The
+          # ext-manifest-client client builds resolve this exact copy — print it
+          # so a stale-resolution failure is diagnosable from the log.
+          node -p "const p=require('/tmp/aiti-build-root/node_modules/@aiti-ai/ext-shared/package.json'); '[probe] ext-shared ' + p.version + ' manifest-export=' + Boolean(p.exports && p.exports['./ext-manifest-client'])"
 
       - name: Build extension dists (platform-agnostic JS, walk-up resolve)
         run: |
