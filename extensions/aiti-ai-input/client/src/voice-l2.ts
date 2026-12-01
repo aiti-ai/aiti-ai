@@ -770,6 +770,9 @@ try {
   let l2WebInterim = "";      // webapi 尚未提交的 interim 文本（松手兜底上屏用）
   let l2WebProbeTimer: ReturnType<typeof setTimeout> | null = null;  // 无响应判定 timer 句柄（stop/cancel 时清除）
   let l2WebRoundEnded = false;   // 本轮已被用户主动结束（松手/取消/任意处）→ 延迟回调一律不动作
+  const vdbg = (...a: unknown[]) => {
+    try { if (localStorage.getItem("pi:aiti-input:voice-debug") === "1") console.log("[voice-dbg]", ...a); } catch {}
+  };
   const WEBAPI_OFF_KEY = "pi:aiti-input:webapi-unavailable";
   const WEBAPI_OFF_TTL = 60 * 60 * 1000;   // 失败记忆 1 小时：期间 🎤 直接走配置引擎（不再反复尝试+切换）；到时自动重试一次
   const webapiUnavailable = (): boolean => {
@@ -805,6 +808,7 @@ try {
     l2AnchorVisualizer();
     l2Recording = true;
     l2EmitState();
+    vdbg("webapi recording=true, SR.start");
     rec.onresult = (ev: any) => {
       if (l2WebClosed || gen !== l2Gen || l2Canceled) return;
       let interim = "";
@@ -922,6 +926,7 @@ try {
     l2Canceled = false;
     l2Recording = true;   // 视觉先行：按下即反馈（红脉动），getUserMedia 失败再广播纠正
     l2EmitState();
+    vdbg("server recording=true (visual-first)");
     l2StreamReady = false;
     // 实时引擎决策：asr.model.stream = SenseVoice（默认）→ 伪实时分句（VAD 切句+秒出），
     // 不开 WS；= paraformer → 老 chunk WS 流式（asr.streaming 开时）。
@@ -1108,6 +1113,7 @@ try {
   const l2StopRecord = (cancel = false) => {
     if (l2WebRec) {
       l2WebRoundEnded = true;   // 用户主动结束：延迟回调（无响应回退等）一律不动作
+      vdbg("stop(webRec) entry, cancel=", cancel);
       if (l2WebProbeTimer) { clearTimeout(l2WebProbeTimer); l2WebProbeTimer = null; }
       if (cancel) {
         // 取消：丢弃未提交文本，直接终止
@@ -1135,6 +1141,7 @@ try {
       return;
     }
     l2StopRequested = true;
+    vdbg("stop(server) entry, cancel=", cancel, "vadWs=", l2VadWs ? l2VadWs.readyState : "null");
     if (cancel) l2Canceled = true;
     const gen = l2Gen;
     // 服务端 VAD 一体化：stop → 服务端收尾（done 由 onmessage 处理并上屏）；cancel → reset 丢弃。
