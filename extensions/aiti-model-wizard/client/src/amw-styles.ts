@@ -74,9 +74,14 @@ export const STYLES = `
 /* ===== 头部功能菜单（辅助操作弹出） ===== */
 .amw-menu {
   position: absolute; right: 0; top: calc(100% + 6px);
-  min-width: 240px; padding: 5px; z-index: 30;
+  min-width: 240px; max-height: calc(100dvh - 110px); overflow-y: auto; padding: 5px; z-index: 30;
   background: var(--bg, #fff); border: 1px solid var(--border, #e0e0e0);
   border-radius: 8px; box-shadow: 0 8px 32px rgba(0, 0, 0, 0.18);
+}
+/* Menu footer line carrying the tree summary ("Configured N providers · file") on small screens */
+.amw-menu-stat {
+  padding: 6px 9px 4px; color: var(--text-dim, #9ca3af); font-size: 10.5px;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
 .amw-menu-item {
   display: flex; align-items: center; gap: 8px; width: 100%;
@@ -312,19 +317,50 @@ export const STYLES = `
 .amw-footer-status { flex: 1; min-width: 0; overflow: hidden; color: var(--text-dim, #6b7280); font-size: 11px; }
 .amw-footer-actions { display: flex; flex-shrink: 0; align-items: center; justify-content: flex-end; gap: 8px; }
 
-/* ===== Provider detail head (avatar + info + actions): info carries a flex-basis floor so the
+/* ===== Provider detail head (avatar+info+actions): info carries a flex-basis floor so the
    action group wraps as a whole on narrow panes instead of crushing the info block to a
    few-px column (which broke every text line word-by-word). Pure flex rules — also reacts
    to float-panel resize, no media queries needed. ===== */
 .amw-prov-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .amw-prov-info { flex: 1 1 260px; min-width: 0; }
 .amw-prov-actions { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin-left: auto; }
+/* Small-screen header context row (drill-in): back + name/tags + provider actions on the
+   header's second line; flex-basis 100% wraps it below the tabs/toolbar row. */
+.amw-ctxbar { flex-basis: 100%; display: flex; align-items: center; gap: 6px; min-width: 0; padding-top: 2px; }
+.amw-ctxbar-name {
+  display: inline-flex; align-items: center; gap: 5px; flex: 0 1 auto; min-width: 0;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  font-weight: 650; font-size: 13px; color: var(--text, #1a1a1a);
+}
+.amw-ctxbar-tags { display: inline-flex; align-items: center; gap: 4px; flex: 0 0 auto; }
+.amw-ctxbar-actions { display: inline-flex; align-items: center; gap: 4px; flex: 0 0 auto; }
+/* Tree filter bar: wraps on wide viewports; a single scrollable row on small screens
+   (low-frequency global actions live in the ☰ menu there). */
+.amw-filterbar { display: flex; align-items: center; gap: 6px; margin-bottom: 8px; flex-wrap: wrap; min-width: 0; }
+.amw-filterbar.is-small { flex-wrap: nowrap; overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: none; }
+.amw-filterbar.is-small::-webkit-scrollbar { display: none; }
+.amw-filterbar.is-small > * { flex: 0 0 auto; }
+/* Collapsed edit-section summary (small screens): one-line affordance, tap to expand.
+   ✱ in the meta slot marks an unsaved draft so it cannot be forgotten while collapsed. */
+.amw-edit-summary {
+  display: flex; align-items: center; gap: 6px; width: 100%;
+  padding: 7px 10px; margin-top: 10px; border: 1px solid var(--border, #e0e0e0); border-radius: 6px;
+  background: var(--bg-panel, #fafafa); color: var(--text, #1a1a1a);
+  font-family: inherit; font-size: 12px; font-weight: 600; text-align: left; cursor: pointer;
+}
+.amw-edit-summary-meta { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-muted, #5f6b7a); font-weight: 400; }
+.amw-edit-summary-chev { flex: 0 0 auto; color: var(--text-dim, #9ca3af); }
 /* Tree-view summary line ("Configured N providers · path"): squeezed last on wide rows,
    full-width trailing row on small screens (order pushes it after the action buttons). */
 .amw-stat-line { flex: 1 1 auto; min-width: 120px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-dim, #666); font-size: 11px; }
 @media (max-width: 640px) {
   .amw-prov-actions { margin-left: 0; }
   .amw-stat-line { order: 99; flex-basis: 100%; }
+  .amw-sidebar-search { padding: 6px 8px 2px; }
+  .amw-sidebar-search .amw-input { padding: 4px 8px; font-size: 12px; }
+  /* Single-row header: tabs share the row with the compact toolbar (☰ ＋ ⛶ ✕) and scroll
+     horizontally within the leftover width — tabs stay visible/reachable, just narrower. */
+  .amw-tabs { flex: 1 1 150px; }
 }
 
 /* ===== 多 key / 聚合运行状态（multi-key-status 专用） ===== */

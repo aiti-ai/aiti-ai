@@ -1008,6 +1008,7 @@ export function App({ open, onClose, initialTab, initialProvider, embedded, vari
   const [st, setSt] = useState<any>(null);
   const [editTok, setEditTok] = useState<any>({});
   const [editModels, setEditModels] = useState<any>({});   // provider → 模型草稿数组（未展开时用 p.models）
+  const [editOpen, setEditOpen] = useState<any>({});       // provider → small-screen edit section expanded (collapsed to a one-line summary by default)
   const [editFields, setEditFields] = useState<any>({});   // provider → { baseUrl?, api? } 字段草稿
   const [newModel, setNewModel] = useState("");       // 待添加模型 id 输入
   const [busy, setBusy] = useState(false);
@@ -2189,7 +2190,7 @@ export function App({ open, onClose, initialTab, initialProvider, embedded, vari
     const availIds = avail ? editAvailList(p.provider) : [];
     const availChecked = avail ? avail.checked : [];
     const availNew = avail ? (avail.newModels || []) : [];
-    return (
+    const editBody = (
       <div data-amw-edit="1" style={{ marginTop: 10, borderTop: "1px solid var(--border,#eee)", paddingTop: 10 }}>
         {/* ── 名称（改名）── */}
         <div className="amw-section" style={{margin: "0 0 6px"}}>{ti("mw.tx.37")}</div>
@@ -2282,6 +2283,21 @@ export function App({ open, onClose, initialTab, initialProvider, embedded, vari
           <button className="amw-btn" onClick={() => { setEditFields((prev: any) => { const { [p.provider]: _drop, ...rest } = prev; return rest; }); setEditAvail((prev: any) => { const { [p.provider]: _drop2, ...rest } = prev; return rest; }); setEditModels((prev: any) => { const { [p.provider]: _drop3, ...rest } = prev; return rest; }); }}>{ti("mw.tx.12")}</button>
         </div>
       </div>
+    );
+    // Small screens: collapse the whole edit section (NAME / MODELS / CONNECTION) into a one-line
+    // summary so the notes + enabled-scope above stay visible; actions live in the header ctx bar.
+    // ✱ marks an unsaved draft so it cannot be forgotten while collapsed.
+    if (!small) return editBody;
+    const open = !!editOpen[p.provider];
+    return (
+      <>
+        <button className="amw-edit-summary" aria-expanded={open} onClick={() => setEditOpen((prev: any) => ({ ...prev, [p.provider]: !open }))}>
+          <span>✎ {ti("mw.tx.17")}</span>
+          <span className="amw-edit-summary-meta">{draft.length + ti("mw.a.9")}{p.hasKey ? " · key ✓" : ""}{editModels[p.provider] ? " · ✱" : ""}</span>
+          <span className="amw-edit-summary-chev">{open ? "▾" : "▸"}</span>
+        </button>
+        {open ? editBody : null}
+      </>
     );
   };
   // 小屏：整屏编辑视图（带返回）
@@ -3412,6 +3428,62 @@ export function App({ open, onClose, initialTab, initialProvider, embedded, vari
     );
   };
 
+  // Shared provider action buttons: detail head on wide viewports, header context bar on small screens.
+  const provActionBtns = (p: any, compact?: boolean) => (
+    <>
+      <button className="amw-btn" style={{ padding: "3px 8px" }} disabled={checkAvail === false || !!probeBusy[p.provider]} title={checkAvail === false ? ti("mw.a.461") : ti("mw.a.490")} onClick={() => void runCheck(p.provider)}>
+        {probeBusy[p.provider] ? ti("mw.a.126") : compact ? <Ic size={12} paths={ICONS.stethoscope} /> : (<><Ic size={12} paths={ICONS.stethoscope} /> {ti("mw.tx.120")}</>)}
+      </button>
+      {p.runtime ? null : <button className="amw-btn" style={{ padding: "3px 8px" }} title={ti("mw.a.491")} onClick={() => doRefreshProxies(p.provider)}><Ic size={12} paths={ICONS.refresh} /></button>}
+      {p.runtime || p.authType === "oauth" ? null : (
+        <button className="amw-btn" style={{ padding: "3px 8px", ...(p.enabled === false ? { color: "var(--warn, #b45309)", borderColor: "var(--warn, #f59e0b)", background: "color-mix(in srgb, var(--warn, #f59e0b) 12%, transparent)" } : {}) }}
+          title={p.enabled === false ? ti("mw.a.492") : ti("mw.a.493")}
+          onClick={() => doToggleProvider(p.provider, p.enabled === false)}>
+          {p.enabled === false ? ti("mw.a.494") : ti("mw.a.495")}
+        </button>
+      )}
+      {p.runtime || p.authType === "oauth" ? null : <button className="amw-btn is-danger" style={{ padding: "3px 8px" }} title={ti("mw.a.496")} onClick={() => doDelete(p.provider)}><Ic size={12} paths={ICONS.trash} /></button>}
+    </>
+  );
+  // Provider tags (combo / oauth / readonly / +new): detail title row and small-screen context bar share them.
+  const provTags = (p: any) => {
+    const ni = newInfo && newInfo.providers ? newInfo.providers[p.provider] : null;
+    return (
+      <>
+        {p.combo ? <span className="amw-tag is-combo">{ti("mw.a.596")}</span> : null}
+        {p.authType === "oauth" ? <span className="amw-tag is-oauth">{ti("mw.a.593")}</span> : null}
+        {p.runtime ? <span className="amw-tag is-ro">{ti("mw.tx.121")}</span> : null}
+        {ni && ni.count > 0 ? <span className="amw-tag is-new">{"+" + ni.count}</span> : null}
+      </>
+    );
+  };
+  // Small-screen drill-in context row: header second line with back + name/tags + actions
+  // (replaces the old in-body back bar and the detail-head action row; saves ~80px vertical).
+  const wizardCtxBar = () => {
+    if (!selNode) return null;
+    const p = selNode.type === "provider" ? (st?.providers || []).find((x: any) => x.provider === selNode.provider) : null;
+    const isModel = selNode.type === "model";
+    const probing = isModel && !!probeBusy[selNode.provider + "/" + selNode.id];
+    const label = isModel ? selNode.id : (p ? p.provider : selNode.provider);
+    return (
+      <div className="amw-ctxbar">
+        <button className="amw-btn" style={{ padding: "3px 9px" }} title={ti("mw.tx.14")} onClick={() => selectNode(isModel ? { type: "provider", provider: selNode.provider } : null)}>←</button>
+        <span className="amw-ctxbar-name" title={label}>
+          {label}
+          {!isModel && p ? <span className="amw-ctxbar-tags">{provTags(p)}</span> : null}
+        </span>
+        <span style={{ flex: 1, minWidth: 0 }} />
+        {isModel ? (
+          <button className="amw-btn" style={{ padding: "3px 8px" }} disabled={checkAvail === false || probing} title={checkAvail === false ? ti("mw.a.461") : ti("mw.a.462")} onClick={() => void runCheck(selNode.provider, selNode.id)}>
+            {probing ? ti("mw.a.126") : <Ic size={12} paths={ICONS.stethoscope} />}
+          </button>
+        ) : p ? (
+          <span className="amw-ctxbar-actions">{provActionBtns(p, true)}</span>
+        ) : null}
+      </div>
+    );
+  };
+
   const renderDetailPane = () => {
     const p = selNode ? (st?.providers || []).find((x: any) => x.provider === selNode.provider) : null;
     if (!selNode || !p) {
@@ -3421,13 +3493,7 @@ export function App({ open, onClose, initialTab, initialProvider, embedded, vari
         </div>
       );
     }
-    // 小屏钻取返回条（大屏无）
-    const back = !small ? null : (
-      <div className="amw-header" style={{ padding: "6px 10px" }}>
-        <button className="amw-btn" onClick={() => selectNode(selNode.type === "model" ? { type: "provider", provider: selNode.provider } : null)}>{ti("mw.tx.14")}</button>
-        <span style={{ fontWeight: 650, fontSize: 13, flex: 1, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{selNode.type === "model" ? selNode.id : selNode.provider}</span>
-      </div>
-    );
+    // Small-screen drill-in back bar moved into the header context row (wizardCtxBar) — saves a full row here.
     // 模型详情：内联 ParamPanel（不再是浮窗）
     if (selNode.type === "model") {
       const fresh = viewParam && viewParam.provider === selNode.provider && viewParam.id === selNode.id;
@@ -3436,9 +3502,8 @@ export function App({ open, onClose, initialTab, initialProvider, embedded, vari
       const probing = !!probeBusy[mk];
       return (
         <div className="amw-detail" style={{ flex: 1, minWidth: 0, padding: 0, display: "flex", flexDirection: "column" }}>
-          {back}
           <div style={{ display: "flex", alignItems: "center", gap: 8, padding: "8px 14px", borderBottom: "1px solid var(--border,#eee)", flexShrink: 0, flexWrap: "wrap" }}>
-            <span className="amw-mono" style={{ fontWeight: 650, fontSize: 12.5 }}>{selNode.id}</span>
+            {!small ? <span className="amw-mono" style={{ fontWeight: 650, fontSize: 12.5 }}>{selNode.id}</span> : null}
             {probing ? <span style={{ fontSize: 11, color: "var(--warn, #f59e0b)" }}>{ti("mw.a.126")}</span>
               : checkAvail === false ? <span style={{ fontSize: 11, color: "var(--warn, #d97706)" }}>{ti("mw.tx.119")}</span>
               : ck ? <span style={{ fontSize: 11, fontWeight: 600, color: ck.lastOk ? "var(--ok, #16a34a)" : ck.rateLimited ? "var(--warn, #f59e0b)" : "var(--danger, #ef4444)" }}>{ck.lastOk ? ti("mw.a.457") : ck.rateLimited ? ti("mw.a.458") : ti("mw.a.459")}</span>
@@ -3456,9 +3521,11 @@ export function App({ open, onClose, initialTab, initialProvider, embedded, vari
               );
  })()}
             <div style={{ flex: 1 }} />
-            <button className="amw-btn" style={{ padding: "3px 8px" }} disabled={checkAvail === false || probing} title={checkAvail === false ? ti("mw.a.461") : ti("mw.a.462")} onClick={() => void runCheck(selNode.provider, selNode.id)}>
-              {probing ? ti("mw.a.126") : (<><Ic size={12} paths={ICONS.stethoscope} /> {ti("mw.tx.120")}</>)}
-            </button>
+            {!small ? (
+              <button className="amw-btn" style={{ padding: "3px 8px" }} disabled={checkAvail === false || probing} title={checkAvail === false ? ti("mw.a.461") : ti("mw.a.462")} onClick={() => void runCheck(selNode.provider, selNode.id)}>
+                {probing ? ti("mw.a.126") : (<><Ic size={12} paths={ICONS.stethoscope} /> {ti("mw.tx.120")}</>)}
+              </button>
+            ) : null}
           </div>
           <ParamPanel
             embedded
@@ -3497,18 +3564,16 @@ export function App({ open, onClose, initialTab, initialProvider, embedded, vari
     const ids = (p.models || []).map((m: any) => (typeof m === "string" ? m : m.id));
     return (
       <div className="amw-detail" style={{ flex: 1, minWidth: 0, padding: 0, display: "flex", flexDirection: "column" }}>
-        {back}
         <div style={{ flex: 1, minHeight: 0, overflowY: "auto", padding: "14px 16px", display: "flex", flexDirection: "column", gap: 14 }}>
           <div className="amw-prov-head">
-            <ProviderAvatar id={p.provider} name={p.provider} size={34} radius={10} />
+            {!small ? <ProviderAvatar id={p.provider} name={p.provider} size={34} radius={10} /> : null}
             <div className="amw-prov-info">
-              <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
-                <span className="amw-detail-title">{p.provider}</span>
-                {p.combo ? <span className="amw-tag is-combo">{ti("mw.a.596")}</span> : null}
-                {p.authType === "oauth" ? <span className="amw-tag is-oauth">{ti("mw.a.593")}</span> : null}
-                {p.runtime ? <span className="amw-tag is-ro">{ti("mw.tx.121")}</span> : null}
-                {ni && ni.count > 0 ? <span className="amw-tag is-new">{"+" + ni.count}</span> : null}
-              </div>
+              {!small ? (
+                <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                  <span className="amw-detail-title">{p.provider}</span>
+                  {provTags(p)}
+                </div>
+              ) : null}
               <div style={{ fontSize: 11, display: "flex", gap: 6, flexWrap: "wrap", marginTop: 2 }}>
                 {segs.length ? segs.map((s, i) => <span key={i} style={{ color: s.c, fontWeight: 600 }}>{(i ? " · " : "") + s.t}</span>) : checkAvail === false ? <span style={{ color: "var(--warn, #d97706)" }}>{ti("mw.tx.122")}</span> : <span style={{ color: "var(--text-dim,#999)" }}>{ti("mw.tx.123")}</span>}
                 <span style={{ color: "var(--text-dim,#999)" }}>{p.runtime ? ids.length + ti("mw.a.467") : ids.length + ti("mw.a.468") + (p.hasKey ? (p.keyCount > 1 ? p.keyCount + " keys" : ti("mw.a.469")) : ti("mw.a.470"))}</span>
@@ -3578,20 +3643,9 @@ export function App({ open, onClose, initialTab, initialProvider, embedded, vari
                 })()}
               </div>
             </div>
-            <div className="amw-prov-actions">
-              <button className="amw-btn" style={{ padding: "3px 8px" }} disabled={checkAvail === false || !!probeBusy[p.provider]} title={checkAvail === false ? ti("mw.a.461") : ti("mw.a.490")} onClick={() => void runCheck(p.provider)}>
-                {probeBusy[p.provider] ? ti("mw.a.126") : (<><Ic size={12} paths={ICONS.stethoscope} /> {ti("mw.tx.120")}</>)}
-              </button>
-              {p.runtime ? null : <button className="amw-btn" style={{ padding: "3px 8px" }} title={ti("mw.a.491")} onClick={() => doRefreshProxies(p.provider)}><Ic size={12} paths={ICONS.refresh} /></button>}
-              {p.runtime || p.authType === "oauth" ? null : (
-                <button className="amw-btn" style={{ padding: "3px 8px", ...(p.enabled === false ? { color: "var(--warn, #b45309)", borderColor: "var(--warn, #f59e0b)", background: "color-mix(in srgb, var(--warn, #f59e0b) 12%, transparent)" } : {}) }}
-                  title={p.enabled === false ? ti("mw.a.492") : ti("mw.a.493")}
-                  onClick={() => doToggleProvider(p.provider, p.enabled === false)}>
-                  {p.enabled === false ? ti("mw.a.494") : ti("mw.a.495")}
-                </button>
-              )}
-              {p.runtime || p.authType === "oauth" ? null : <button className="amw-btn is-danger" style={{ padding: "3px 8px" }} title={ti("mw.a.496")} onClick={() => doDelete(p.provider)}><Ic size={12} paths={ICONS.trash} /></button>}
-            </div>
+            {!small ? (
+              <div className="amw-prov-actions">{provActionBtns(p)}</div>
+            ) : null}
           </div>
           {p.combo ? (
             <div className="amw-note" style={{ marginBottom: 0, display: "flex", alignItems: "center", gap: 8 }}>
@@ -3661,6 +3715,7 @@ export function App({ open, onClose, initialTab, initialProvider, embedded, vari
     const selNoneNew = (prov: string) => setNmSel((prev: any) => ({ ...prev, [prov]: [] }));
     const openEdit = (prov: string) => {
       selectNode({ type: "provider", provider: prov });
+      setEditOpen((prev: any) => ({ ...prev, [prov]: true })); // small screens: expand the collapsed edit section so the highlight below can land
       // 反馈保障：从新模型 toast 打开向导时 C4 已自动选中首个新模型 provider，此处再点「编辑」selNode
       // 不变 → 视觉零反馈，像「按钮无效」（旧版整屏编辑视图必有反馈，重构后同 provider 重复选中就丢了）。
       // 补：滚动详情面板到可视区并定位到编辑区 + 高亮脉冲，保证任何情况下点了都有明确回应。
@@ -3780,7 +3835,9 @@ export function App({ open, onClose, initialTab, initialProvider, embedded, vari
             })}
           </div>
         ) : null}
-        <div style={{ display: "flex", alignItems: "center", gap: 6, marginBottom: 8, flexWrap: "wrap" }}>
+        {/* Tree filter chips: hidden on the small-screen drill-in detail view (they filter the tree only) */}
+        {!(small && selNode) ? (
+        <div className={"amw-filterbar" + (small ? " is-small" : "")}>
           {([["ok", ti("mw.a.66"), "var(--ok, #16a34a)", ti("mw.a.127")], ["rl", ti("mw.a.103"), "var(--warn, #f59e0b)", ti("mw.a.128")], ["bad", ti("mw.tx.114"), "var(--danger, #ef4444)", ti("mw.a.129")], ["rt", ti("mw.tx.115"), "var(--warn, #d97706)", ti("mw.a.442")], ["untested", ti("mw.a.475"), "var(--text-dim,#9ca3af)", ti("mw.tx.116")]] as [string, string, string, string][]).map(([key, label, color, tip]) => (
             <button key={key} className="amw-legend-chip" aria-pressed={treeStatusFilter === key}
               title={tip}
@@ -3794,11 +3851,16 @@ export function App({ open, onClose, initialTab, initialProvider, embedded, vari
             onClick={runCheckup}>
             {(checkupSt && checkupSt.running) ? ti("mw.a.439") : ti("mw.a.23")}
           </button>
-          <span className="amw-stat-line">{ti("mw.a.525") + st.providers.length + ti("mw.a.526") + st.file}</span>
-          {undoInfo ? <button className="amw-btn" style={{ padding: "2px 10px", fontSize: 11, color: "var(--warn, #b45309)" }} title={ti("mw.a.527") + undoInfo + ti("mw.a.528")} onClick={undoSave}>{ti("mw.tx.141")}</button> : null}
-          <button className="amw-btn" title={ti("mw.a.529")} onClick={() => doRefreshProxies()}><Ic size={12} paths={ICONS.refresh} /> {ti("mw.tx.142")}</button>
-          <button className="amw-btn" onClick={loadStatus} disabled={busy}>{ti("mw.tx.33")}</button>
+          {!small ? (
+            <>
+              <span className="amw-stat-line">{ti("mw.a.525") + st.providers.length + ti("mw.a.526") + st.file}</span>
+              {undoInfo ? <button className="amw-btn" style={{ padding: "2px 10px", fontSize: 11, color: "var(--warn, #b45309)" }} title={ti("mw.a.527") + undoInfo + ti("mw.a.528")} onClick={undoSave}>{ti("mw.tx.141")}</button> : null}
+              <button className="amw-btn" title={ti("mw.a.529")} onClick={() => doRefreshProxies()}><Ic size={12} paths={ICONS.refresh} /> {ti("mw.tx.142")}</button>
+              <button className="amw-btn" onClick={loadStatus} disabled={busy}>{ti("mw.tx.33")}</button>
+            </>
+          ) : null}
         </div>
+        ) : null}
         {small ? (
           // B4 小屏钻取：无选中 → 整屏树；有选中 → 整屏详情（带返回条）；高度由 CSS 小屏媒体查询弹性填充（aiti-float 全屏同断点）
           selNode ? renderDetailPane() : (
@@ -4385,6 +4447,42 @@ export function App({ open, onClose, initialTab, initialProvider, embedded, vari
             <span style={{ flex: 1, textAlign: "left" }}>{ti("mw.tx.173")}</span>
             <span className="amw-menu-hint">{ti("mw.tx.174")}</span>
           </button>
+          {small ? (
+            // Small screens absorb the toolbar/legend-row low-frequency actions (⚙ ⇩ ⇪ ＋ undo refresh stats)
+            // that were dropped from the header second row / filter bar.
+            <>
+              <div className="amw-menu-sep" />
+              <button role="menuitem" className="amw-menu-item" onClick={() => { setMenuOpen(false); setCfgOpen(true); }}>
+                <span style={{ width: 18, display: "flex", justifyContent: "center" }}><Ic size={14} paths={ICONS.settings} /></span>
+                <span style={{ flex: 1, textAlign: "left" }}>{ti("mw.a.605")}</span>
+              </button>
+              <button role="menuitem" className="amw-menu-item" onClick={() => { setMenuOpen(false); doExport(); }}>
+                <span style={{ width: 18, display: "flex", justifyContent: "center" }}>⇩</span>
+                <span style={{ flex: 1, textAlign: "left" }}>{ti("mw.tx.175")}</span>
+              </button>
+              <button role="menuitem" className="amw-menu-item" onClick={() => { setMenuOpen(false); setImpDlg({ phase: "paste", text: "" }); }}>
+                <span style={{ width: 18, display: "flex", justifyContent: "center" }}>⇪</span>
+                <span style={{ flex: 1, textAlign: "left" }}>{ti("mw.tx.176")}</span>
+              </button>
+              {selNode && tab !== "add" ? (
+                <button role="menuitem" className="amw-menu-item" onClick={() => { setMenuOpen(false); setTab("add"); setMsg(""); }}>
+                  <span style={{ width: 18, display: "flex", justifyContent: "center" }}><Ic size={14} paths={ICONS.plus} /></span>
+                  <span style={{ flex: 1, textAlign: "left" }}>{ti("mw.tx.178")}</span>
+                </button>
+              ) : null}
+              {undoInfo ? (
+                <button role="menuitem" className="amw-menu-item" onClick={() => { setMenuOpen(false); undoSave(); }}>
+                  <span style={{ width: 18, display: "flex", justifyContent: "center" }}>↩</span>
+                  <span style={{ flex: 1, textAlign: "left" }}>{ti("mw.tx.141")}</span>
+                </button>
+              ) : null}
+              <button role="menuitem" className="amw-menu-item" disabled={busy} onClick={() => { setMenuOpen(false); loadStatus(); }}>
+                <span style={{ width: 18, display: "flex", justifyContent: "center" }}><Ic size={14} paths={ICONS.refresh} /></span>
+                <span style={{ flex: 1, textAlign: "left" }}>{ti("mw.tx.33")}</span>
+              </button>
+              {st ? <div className="amw-menu-stat">{ti("mw.a.525") + st.providers.length + ti("mw.a.526") + st.file}</div> : null}
+            </>
+          ) : null}
         </div>
       ) : null}
     </div>
@@ -4404,18 +4502,19 @@ export function App({ open, onClose, initialTab, initialProvider, embedded, vari
   return (
     <div className="amw-shell" {...floatProps} {...(embedded ? { "data-amw-embedded": "1" } : {})} ref={rootRef}>
       <div className="amw-header" style={headStyle}>
-        <span className="amw-title"><Ic size={15} paths={ICONS.wand} />{small ? null : <span className="amw-title-text">{ti("mw.a.614")}</span>}</span>
+        {small ? null : <span className="amw-title"><Ic size={15} paths={ICONS.wand} /><span className="amw-title-text">{ti("mw.a.614")}</span></span>}
         <div className="amw-tabs">
           {[["status", ti("mw.a.589"), ICONS.list], ["subs", ti("mw.a.601"), ICONS.key], ["free", ti("mw.a.602"), ICONS.gift], ["combo", ti("mw.a.603"), ICONS.layers], ["check", ti("mw.a.604"), ICONS.stethoscope]].map(([k, label, icon]: any) => (
             <button key={k} className={"amw-tab" + (tab === k ? " is-on" : "")} onClick={() => { setTab(k); setMsg(""); if (k === "status") { loadNewInfo(); loadCheck(); } if (k === "subs") loadSubs(); if (k === "free") loadFree(); if (k === "combo") loadCombos(); if (k === "check") loadCheck(); }}><Ic size={11} paths={icon} />{label}</button>
           ))}
         </div>
         <div style={{ marginLeft: "auto", display: "flex", alignItems: "center", gap: 6, flexShrink: 0 }}>
-          <button className="amw-btn amw-tb-btn" title={ti("mw.a.605")} onClick={() => setCfgOpen(true)}><Ic size={13} paths={ICONS.settings} /></button>
-          <button className="amw-btn amw-tb-btn" title={ti("mw.a.606")} onClick={() => void doExport()}>⇩<span className="amw-tb-label">{ti("mw.tx.175")}</span></button>
-          <button className="amw-btn amw-tb-btn" title={ti("mw.a.607")} onClick={() => setImpDlg({ phase: "paste", text: "" })}>⇪<span className="amw-tb-label">{ti("mw.tx.176")}</span></button>
+          {small ? null : <button className="amw-btn amw-tb-btn" title={ti("mw.a.605")} onClick={() => setCfgOpen(true)}><Ic size={13} paths={ICONS.settings} /></button>}
+          {small ? null : <button className="amw-btn amw-tb-btn" title={ti("mw.a.606")} onClick={() => void doExport()}>⇩<span className="amw-tb-label">{ti("mw.tx.175")}</span></button>}
+          {small ? null : <button className="amw-btn amw-tb-btn" title={ti("mw.a.607")} onClick={() => setImpDlg({ phase: "paste", text: "" })}>⇪<span className="amw-tb-label">{ti("mw.tx.176")}</span></button>}
           {funcMenu()}
-          {tab === "add" ? (
+          {/* Small drill-in: the primary Add button lives in the ☰ menu; the tree view keeps it inline */}
+          {small && selNode && tab !== "add" ? null : tab === "add" ? (
             <button className="amw-btn is-primary amw-tb-btn" title={ti("mw.a.608")} onClick={() => { setTab("status"); setMsg(""); }} style={{ boxShadow: "inset 0 0 0 2px rgba(255,255,255,.5)" }}>
               ✓<span className="amw-tb-label"> {ti("mw.tx.177")}</span>
             </button>
@@ -4426,6 +4525,7 @@ export function App({ open, onClose, initialTab, initialProvider, embedded, vari
           )}
           {isSettings ? null : <button className="amw-btn" onClick={onClose} aria-label={ti("mw.a.25")} title={ti("mw.a.610")}><Ic size={12} paths={ICONS.x} /></button>}
         </div>
+        {small && selNode ? wizardCtxBar() : null}
       </div>
       <div key={"body-" + tab} className="amw-body" style={bodyStyle}>
         {busy ? <div style={{ color: "var(--text-dim,#666)", marginBottom: 6 }}>{ti("mw.tx.179")}</div> : null}
