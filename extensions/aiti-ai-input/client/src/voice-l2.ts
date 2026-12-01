@@ -704,7 +704,8 @@ try {
   // webapi 通道：浏览器 SpeechRecognition（Chrome/Edge/Safari 内建；Chrome 走厂商云，需可访问）。
   // 复用合并面板与 l2Commit 上屏；无波形（无音频流）、无 2-pass。
   let l2WebRec: any = null;
-  const l2StartWebApi = (gen: number, fallback?: () => void) => {
+  let l2VisStream: MediaStream | null = null;   // webapi 通道的并行取流：只喂波形，不参与识别
+  const l2StartWebApi = async (gen: number, fallback?: () => void) => {
     const SR = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
     if (!SR) {
       // 浏览器不支持 → 直接回退配置引擎（不弹面板打扰）
@@ -716,8 +717,27 @@ try {
     rec.lang = "zh-CN"; // Web Speech 听写语言（浏览器内置引擎；多语言可后续扩展 feature）
     rec.continuous = true;
     rec.interimResults = true;
+    // 并行取流：仅用于波形可视化（SpeechRecognition 自己管识别输入，两路共存合法）；
+    // 采集失败（权限/并发限制）→ 无波形降级，识别照常。
+    try {
+      l2VisStream = await navigator.mediaDevices.getUserMedia({
+        audio: { noiseSuppression: true, echoCancellation: true, autoGainControl: true },
+      });
+    } catch {
+      try { l2VisStream = await navigator.mediaDevices.getUserMedia({ audio: true }); } catch { l2VisStream = null; }
+    }
     l2CreatePanel(false);
     document.body.appendChild(l2CandPanel!);
+    if (l2VisStream) {
+      try {
+        l2AudioContext = new AudioContext({ sampleRate: 16000 });
+        const srcRateV = l2AudioContext.sampleRate || 48000;
+        const sourceV = l2AudioContext.createMediaStreamSource(l2VisStream);
+        l2Analyser = l2AudioContext.createAnalyser();
+        sourceV.connect(l2Analyser);
+        void srcRateV; // 仅可视化：无 onaudioprocess → 无 PCM/WS/VAD 副作用
+      } catch { l2Analyser = null; }
+    }
     l2AnchorVisualizer();
     rec.onresult = (ev: any) => {
       if (gen !== l2Gen || l2Canceled) return;
@@ -747,6 +767,7 @@ try {
     rec.onend = () => {
       l2WebRec = null;
       l2Recording = false;
+      if (l2VisStream) { try { l2VisStream.getTracks().forEach((t) => t.stop()); } catch {} l2VisStream = null; }
       if (gen === l2Gen && !l2Canceled) l2ScheduleDismiss(gen);
     };
     l2WebRec = rec;
@@ -970,8 +991,11 @@ try {
 
   const l2StopRecord = (cancel = false) => {
     if (l2WebRec) {
-      try { (force ? l2WebRec.abort() : l2WebRec.stop()); } catch {}
-      return; // onend 收尾面板
+      try { (cancel ? l2WebRec.abort() : l2WebRec.stop()); } catch {}
+      l2WebRec = null;
+      l2Recording = false; // abort 在 continuous 模式不保证 onend —— 状态同步复位，不赌事件
+      if (l2VisStream) { try { l2VisStream.getTracks().forEach((t) => t.stop()); } catch {} l2VisStream = null; }
+      return;
     }
     l2StopRequested = true;
     if (cancel) l2Canceled = true;
@@ -1025,14 +1049,15 @@ try {
   };
 
   const l2CancelRecord = () => {
-    try {
-      const hint = document.getElementById("aiti-voice-panel-hint");
-      if (hint) hint.textContent = "已取消";
-      if (l2CandRow) l2Cand('<span style="color:var(--text-dim, #9ca3af)">🚫 已取消</span>');
-      const t = document.getElementById("aiti-voice-panel-timer");
-      if (t) t.remove();
-    } catch {}
-    l2StopRecord(true);
+    // 同步强收尾：Chrome 的 continuous SR 在 abort() 后不保证触发 onend —— 若只 abort 并等
+    // onend，l2Recording 会卡死在 true（下次 🎤 按不动）且「已取消」面板永久残留。这里立即
+    // 复位状态并整体摘面板，取消不给残留任何机会。
+    l2Canceled = true;
+    if (l2WebRec) { try { l2WebRec.abort(); } catch {} l2WebRec = null; }
+    if (l2VisStream) { try { l2VisStream.getTracks().forEach((t) => t.stop()); } catch {} l2VisStream = null; }
+    l2Recording = false;
+    l2Starting = false;
+    l2StopVisualizer();
   };
   // 强一致力收尾（同步）：立即摘声纹窗口 + 停录音 + 关 WS，不等在途流程（press-to-talk 释放用）
   const l2Cleanup = () => {
