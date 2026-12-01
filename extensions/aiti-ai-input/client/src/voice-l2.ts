@@ -242,7 +242,9 @@ try {
   // 候选面板内容（实时候选词）：状态圆点 + 文本
   const l2Cand = (html: string) => {
     if (!l2CandRow) return;
-    l2CandRow.innerHTML = '<div style="width:8px;height:8px;border-radius:50%;background:var(--ok, #10b981);display:inline-block;margin-right:7px;flex:0 0 auto" aria-hidden="true"></div><div style="flex:1 1 auto;min-width:0;line-height:1.45;word-break:break-all">' + html + '</div>';
+    // 只更新文本节点——引擎 chip 与计时是行内固定子结构，不能被 innerHTML 覆盖清掉
+    const textEl = l2CandRow.children[1] as HTMLDivElement | undefined;
+    if (textEl) textEl.innerHTML = html;
     l2AnchorVisualizer(); // 文本变化 → 面板高度可能变化 → 重锚（bottom 对齐，向上生长）
   };
 
@@ -296,19 +298,35 @@ try {
       boxShadow: "0 10px 30px rgba(0,0,0,.35)", color: "#e5e7eb", fontSize: "15px",
       display: "flex", flexDirection: "column", alignItems: "stretch", overflow: "hidden",
     } as Partial<CSSStyleDeclaration>);
-    // 合并面板：波形槽（音频图成功时插入）+ 文本行（状态点 + 实时文本 + 计时）+ 提示行——单窗单锚点
+    // 合并面板：波形槽（音频图成功时插入）+ 文本行（状态点 + 文本 + 引擎 chip + 计时，固定子结构）+ 提示行——单窗单锚点
     l2CandRow = document.createElement("div");
-    l2CandRow.style.cssText = "display:flex;align-items:center;padding:10px 12px 4px 12px;min-height:42px";
-    // 引擎 chip：「浏览器引擎」（webapi）或配置面 label（讯飞/FunASR/…，异步取）
+    l2CandRow.style.cssText = "display:flex;align-items:center;gap:7px;padding:10px 12px 4px 12px;min-height:42px";
+    const dotEl = document.createElement("div");
+    dotEl.style.cssText = "width:8px;height:8px;border-radius:50%;background:var(--ok, #10b981);display:inline-block;flex:0 0 auto";
+    const textEl = document.createElement("div");
+    textEl.style.cssText = "flex:1 1 auto;min-width:0;line-height:1.45;word-break:break-all";
     const engineChip = document.createElement("span");
     engineChip.id = "aiti-voice-panel-engine";
-    engineChip.style.cssText = "margin-left:auto;flex:0 0 auto;font-size:11px;color:var(--text-dim, #9ca3af);border:1px solid var(--border,#374151);border-radius:8px;padding:1px 7px;max-width:110px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap";
+    engineChip.style.cssText = "flex:0 0 auto;font-size:11px;color:var(--text-dim, #9ca3af);border:1px solid var(--border,#374151);border-radius:8px;padding:1px 7px;max-width:110px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap";
     engineChip.textContent = l2PanelKind === "webapi" ? "浏览器引擎" : "";
-    l2CandRow.appendChild(engineChip);
     const timerSpan = document.createElement("span");
     timerSpan.id = "aiti-voice-panel-timer";
     timerSpan.style.cssText = "flex:0 0 auto;font-size:12px;color:var(--text-dim, #9ca3af);font-variant-numeric:tabular-nums";
     timerSpan.textContent = "00:00";
+    l2CandRow.appendChild(dotEl);
+    l2CandRow.appendChild(textEl);
+    l2CandRow.appendChild(engineChip);
+    l2CandRow.appendChild(timerSpan);
+    if (l2PanelKind !== "webapi") {
+      void (async () => {
+        try {
+          const r = await fetch("/api/extensions/aiti-ai-input/asr/config");
+          const d = await r.json().catch(() => null) as { provider?: string; providers?: Record<string, { label?: string }> } | null;
+          const label = String(d?.providers?.[String(d?.provider)]?.label || d?.provider || "");
+          if (label) engineChip.textContent = label;
+        } catch { /* config unreachable: chip stays empty */ }
+      })();
+    }
     l2CandRow.appendChild(timerSpan);
     if (l2PanelKind !== "webapi") {
       void (async () => {
@@ -751,6 +769,12 @@ try {
     } catch {
       try { l2VisStream = await navigator.mediaDevices.getUserMedia({ audio: true }); } catch { l2VisStream = null; }
     }
+    // 取流在途期间用户已结束/取消（互斥窗口）→ 放弃本轮启动
+    if (l2StopRequested || l2Canceled) {
+      if (l2VisStream) { try { l2VisStream.getTracks().forEach((t) => t.stop()); } catch {} l2VisStream = null; }
+      l2Starting = false;
+      return;
+    }
     if (l2VisStream) {
       // visualize-only：波形 canvas + analyser + 绘制循环全部复用 server 引擎的链路，
       // 但跳过 onaudioprocess（无 PCM 采集 → 无 WS/2-pass/VAD 副作用）
@@ -807,7 +831,6 @@ try {
       const gen = ++l2Gen;
       const ta = document.querySelector("textarea[data-chat-input]");
       if (!ta) { l2Starting = false; return; }
-      l2Starting = false;
       l2StartWebApi(gen, () => {
         if (gen !== l2Gen) return;
         // 回退提示带具体引擎名（配置面 fetch label；失败则通用文案）
