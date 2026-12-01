@@ -61,6 +61,12 @@ export function renderHook(hook, props) {
     rerender(next) { if (next) instance.props = next; render(); },
     flush() { if (instance.dirty) render(); },
     unmount() { for (const entry of instance.slots) if (entry?.effect) entry.cleanup?.(); },
+    // React StrictMode's dev-only double invoke: cleanup runs, then every effect runs
+    // again on the SAME instance — refs keep their values across the two runs.
+    remount() {
+      for (const entry of instance.slots) if (entry?.effect) entry.cleanup?.();
+      for (const entry of instance.slots) if (entry?.effect) entry.cleanup = entry.fn() ?? undefined;
+    },
   };
 }
 

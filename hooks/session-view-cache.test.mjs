@@ -177,6 +177,38 @@ test("paging upward survives a session switch without corrupting cached entry al
   }
 });
 
+test("a StrictMode-style remount's second forced read stores an aligned snapshot", async () => {
+  const env = setup();
+  let hook;
+  try {
+    // StrictMode (dev) double-invokes the mount effect on the same instance —
+    // cleanup, then the effect again — before either forced read resolves. Both
+    // reads share the refs, and the second's revision-unchanged refresh must
+    // not store the first read's messages beside the not-yet-rendered
+    // pagination refs (empty entryIds, null cursor): that misaligned snapshot
+    // broke the wider-window restore on switch-back.
+    hook = renderHook(useAgentSession, {
+      session: { id: "A", cwd: "/project", path: "/A.jsonl", name: "A" },
+      newSessionCwd: null,
+      newSessionDraftKey: null,
+      t: (key) => key,
+      onBranchDataChange: (_tree, _leaf, change) => { env.server.leafChange = change; },
+    });
+    hook.remount();
+    await settle();
+    const snapshot = getSessionViewSnapshot("A");
+    assert.ok(snapshot, "the interleaved reads store a snapshot");
+    assert.equal(snapshot.messages.length, snapshot.entryIds.length, "messages and entryIds stay aligned");
+    assert.deepEqual(snapshot.entryIds, ["e3", "e4"]);
+    assert.equal(snapshot.oldestEntryId, "e3");
+    assert.equal(snapshot.hasMore, true);
+    assert.equal(snapshot.loadedEntryIds.length, snapshot.entryIds.length);
+  } finally {
+    hook?.unmount();
+    env.cleanup();
+  }
+});
+
 test("unchanged background refresh never overwrites a wider cached snapshot with tail entryIds", async () => {
   const env = setup();
   let mounted;
