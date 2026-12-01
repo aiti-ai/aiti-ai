@@ -178,11 +178,23 @@ export class HandleSessionAdapter implements WrappedSessionLike {
     const type = String(event.type ?? "");
     // Track streaming state for the SSE surface
     if (type === "agent_start" || type === "turn_start") {
-      this._isStreaming = true;
-      setHandleRunIntent(this.handle, true);
-      // ??= semantics: replayed/duplicate agent_start does not reset to zero;
-      // settled already cleared it, so the next turn naturally starts a new point
-      if (!runStartedAtByHandle.has(this.handle)) runStartedAtByHandle.set(this.handle, Date.now());
+      // A `resumed` agent_start is an adoption/bootstrap readiness announcement, not a
+      // run start (qoder emits one after every attach — even for an idle backend; zcode
+      // only when a turn was still running at adoption). The frontend's SSE handler
+      // already claims no run for it; the adapter must agree, or get_state/connected
+      // frames report a phantom run and a session that was merely OPENED shows "running"
+      // forever (observed 2026-12-01: opening an old qodercn session lit the pulse chip
+      // with a timer that never settled — the idle reconcile is throttled while the SSE
+      // heartbeats, and the missing agent_end never arrives). Still count it when the
+      // handle itself says a turn is running: zcode's adopt-mid-turn keeps its real run
+      // (and timer origin) visible through its own isRunning flag.
+      if ((event as { resumed?: unknown }).resumed !== true || this.handle.isRunning()) {
+        this._isStreaming = true;
+        setHandleRunIntent(this.handle, true);
+        // ??= semantics: replayed/duplicate agent_start does not reset to zero;
+        // settled already cleared it, so the next turn naturally starts a new point
+        if (!runStartedAtByHandle.has(this.handle)) runStartedAtByHandle.set(this.handle, Date.now());
+      }
     }
     if (type === "agent_settled") {
       runStartedAtByHandle.delete(this.handle);
