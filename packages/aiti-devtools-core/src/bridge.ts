@@ -152,7 +152,15 @@ export const BRIDGE_TOOLS = [
 ];
 
 
-export function createBridge(dataDir = "", opts: { name?: string; busPublish?: (type: string, data?: Record<string, unknown>) => void } = {}) {
+export interface BridgeExtraTool {
+  name: string;
+  description: string;
+  inputSchema: Record<string, unknown>;
+  /** Returns the tool result text; thrown errors become an MCP isError result. */
+  execute(args: Record<string, unknown>): Promise<string> | string;
+}
+
+export function createBridge(dataDir = "", opts: { name?: string; busPublish?: (type: string, data?: Record<string, unknown>) => void; /** Extension-contributed tools; the provider is invoked live on every list/call (contributors may start late or reload — absent simply means these tools are missing from the listing). */ extraTools?: () => BridgeExtraTool[] } = {}) {
   const BRIDGE_NAME = opts.name || "aiti-mcp"; // 标识名（日志前缀；默认兼容旧 aiti-mcp）
   const DISPLAY_NAME = opts.name || "aiti-devtools"; // 展示名（srcLabel/serverInfo）
   const TAG = "[" + BRIDGE_NAME + "]";
@@ -161,6 +169,28 @@ export function createBridge(dataDir = "", opts: { name?: string; busPublish?: (
   // 把连接注册为「总线型 writer」——下行全部经 w.write() 的既有推送点自动改投总线专属
   // topic（bridge-<instanceId>），不再占一条独立 EventSource 连接。
   const busPublish = opts.busPublish || null;
+  // ---------------- Extra tools: extension-contributed MCP tools ----------------
+  // The provider is called live on every list/call — never cached at create time — so a
+  // contributing extension may start up late or reload without touching this bridge
+  // instance (which is a globalThis singleton across reloads). Name collisions with the
+  // static TOOLS are skipped once with a warning; provider errors degrade to an empty list.
+  const extraToolsFn = opts.extraTools || null;
+  const extraWarned = new Set<string>();
+  function extraToolsList(): BridgeExtraTool[] {
+    if (!extraToolsFn) return [];
+    let list: BridgeExtraTool[] = [];
+    try { list = extraToolsFn() || []; } catch (e) { console.warn(`${TAG} extraTools provider failed:`, (e as Error)?.message || e); return []; }
+    const out: BridgeExtraTool[] = [];
+    for (const t of list) {
+      if (!t || !t.name || typeof t.execute !== "function") continue;
+      if (TOOLS.some((s) => s.name === t.name)) {
+        if (!extraWarned.has(t.name)) { extraWarned.add(t.name); console.warn(`${TAG} extra tool "${t.name}" collides with a static tool — skipped`); }
+        continue;
+      }
+      out.push(t);
+    }
+    return out;
+  }
   const BUS_CONN_TTL = parseInt(process.env.AITI_BUS_CONN_TTL || "150000", 10); // 总线型连接无心跳超时（开页方案 §8：90→150s——客户端 45s 一跳，原 90s < 2×45s 漏一拍即被摘除）
   // ---------------- 会话状态 ----------------
   const idRegistry = new Map(); // instanceId -> { pageKey, secret, lastSeen }
@@ -1363,7 +1393,7 @@ export function createBridge(dataDir = "", opts: { name?: string; busPublish?: (
         return null;
       }
       case "ping": return {};
-      case "tools/list": return { tools: TOOLS };
+      case "tools/list": return { tools: [...TOOLS, ...extraToolsList().map(({ execute, ...def }) => def)] };
       case "resources/list": return { resources: [] };
       case "tools/call": {
         // 通用容错：AI 拼错参数一律兼容——cmd/pageId 误放 args（扁平化）、args 是 JSON 字符串、cmd 小写
@@ -1686,6 +1716,13 @@ export function createBridge(dataDir = "", opts: { name?: string; busPublish?: (
           for (const w of aiConns) w.write({ type: "event", from: "agent", event: "inbox_status", payload: { agentKey: key, queueSize: agent.outbox.filter((x) => x.status !== "consumed").length } });
       const guide = agent.registered ? "" : " ⚠ not explicitly registered (random session) — call aiti_hello with agentId/sessionId to register so messages can be routed to this session reliably";
           return { content: [{ type: "text", text: JSON.stringify({ agentKey: key, registered: agent.registered, messages: out, queueSize: agent.outbox.filter((x) => x.status !== "consumed").length, guide }) }], isError: false };
+        }
+        const extraTool = extraToolsList().find((t) => t.name === params.name);
+        if (extraTool) {
+          return Promise.resolve().then(() => extraTool.execute(a)).then(
+            (text) => ({ content: [{ type: "text", text: String(text ?? "").slice(0, 40000) || "(empty result)" }], isError: false }),
+            (e) => ({ content: [{ type: "text", text: "error: " + String((e as Error)?.message || e).slice(0, 500) }], isError: true }),
+          );
         }
         return { content: [{ type: "text", text: "unknown tool: " + params.name }], isError: true };
       }
@@ -2767,5 +2804,5 @@ export function createBridge(dataDir = "", opts: { name?: string; busPublish?: (
     return { ok: true, delivered: n };
   };
 
-  return { handle, sessions: () => listSessions(), devices: () => listDevices(), routePairSend, pair: () => pair, tools: () => TOOLS, callTool, registerAgent, bindAgentPage, setAgentSink, answer, clearAgent, pushAiEvent, close };
+  return { handle, sessions: () => listSessions(), devices: () => listDevices(), routePairSend, pair: () => pair, tools: () => [...TOOLS, ...extraToolsList().map(({ execute, ...def }) => def)], callTool, registerAgent, bindAgentPage, setAgentSink, answer, clearAgent, pushAiEvent, close };
 }

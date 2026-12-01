@@ -806,3 +806,32 @@ test("resolveSessionLaunch：扫描不到才回退 --session-id", async () => {
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+// ---------- bridge MCP config for the subprocess (--mcp-config injection) ----------
+
+test("bridgeMcpConfigFile: writes the aiti shim entry, honors opt-out and AITI_WEB_ROOT", async () => {
+  const { bridgeMcpConfigFile } = await import("./pi-handle.ts");
+  const { mkdtempSync, readFileSync, rmSync, mkdirSync, copyFileSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const dir = mkdtempSync(join(tmpdir(), "pi-bridge-mcp-"));
+  mkdirSync(join(dir, "node_modules", "@aiti-ai", "aiti-bridge", "bin"), { recursive: true });
+  copyFileSync("/home/wind/.pi/web/node_modules/@aiti-ai/aiti-bridge/bin/aiti-mcp-shim.cjs", join(dir, "node_modules", "@aiti-ai", "aiti-bridge", "bin", "aiti-mcp-shim.cjs"));
+  try {
+    // opt-out wins
+    assert.equal(bridgeMcpConfigFile({ AITI_PI_SUBPROCESS_BRIDGE_MCP: "0" }), null);
+    // AITI_WEB_ROOT points at the fixture → shim resolved there
+    const file = bridgeMcpConfigFile({ AITI_WEB_ROOT: dir, HOME: join(dir, "no-home") });
+    assert.ok(file, "config path returned");
+    const parsed = JSON.parse(readFileSync(file, "utf8"));
+    const entry = parsed.mcpServers.aiti;
+    assert.equal(entry.type, "stdio");
+    assert.equal(entry.command, "node");
+    assert.equal(entry.args[0], join(dir, "node_modules", "@aiti-ai", "aiti-bridge", "bin", "aiti-mcp-shim.cjs"));
+    // no shim anywhere (bogus roots, no HOME fallback match) → null
+    const none = bridgeMcpConfigFile({ AITI_WEB_ROOT: join(dir, "missing"), HOME: join(dir, "no-home") });
+    assert.equal(none, null);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

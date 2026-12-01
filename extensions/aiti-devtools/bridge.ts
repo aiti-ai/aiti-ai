@@ -10,13 +10,15 @@
  *
  * 任何宿主（其他 AI 控制台/iframe 平台）接入都可参照本文件的薄适配方式。
  */
-import { createBridge } from "./bridge-core.js";
+import { createBridge, type BridgeExtraTool } from "./bridge-core.js";
 
-export function createBridgeExt(cacheDir = "", busPublish?: (type: string, data?: Record<string, unknown>) => void) {
+export function createBridgeExt(cacheDir = "", busPublish?: (type: string, data?: Record<string, unknown>) => void, extraTools?: () => BridgeExtraTool[] | undefined) {
   // busPublish（统一 SSE 端口适配）：宿主 event-bus publish 出口——传入后页面可经
   // POST /bridge/attach-bus 把桥下行流注册到总线专属 topic（bridge-<instanceId>），
   // 少占一条独立 EventSource；不传（独立桥/未接线）= 自带 SSE，零变化。
-  const bridge = createBridge(cacheDir, { name: "aiti-devtools", busPublish });
+  // extraTools（扩展贡献工具面）：provider 每次 tools/list 与 tools/call 时由 core 现取
+  // （如 aiti-video-studio 贡献的转写工具）；缺席/报错 = 工具缺席，桥其余功能零影响。
+  const bridge = createBridge(cacheDir, { name: "aiti-devtools", busPublish, extraTools });
   return {
     handle: bridge.handle,
     sessions: bridge.sessions,
