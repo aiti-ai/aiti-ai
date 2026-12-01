@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { createHttp, ForgeHttpError, intHeader, parseLinkNext, sanitizeErrorText } from "../server/http.ts";
+import { createHttp, ForgeHttpError, intHeader, isForgeHttpError, parseLinkNext, sanitizeErrorText } from "../server/http.ts";
 
 function mockFetch(handler) {
   const calls = [];
@@ -87,4 +87,15 @@ test("pagination helpers", () => {
   assert.equal(intHeader(h, "x-total"), 42);
   assert.equal(intHeader(h, "x-total-pages"), 3);
   assert.equal(intHeader(h, "missing"), undefined);
+});
+
+test("isForgeHttpError recognizes duck-typed errors from third-party provider plugins", () => {
+  assert.ok(isForgeHttpError(new ForgeHttpError("invalid token", { code: "auth" })));
+  // A separate extension cannot import the class; same name + valid code + message is enough.
+  const foreign = Object.assign(new Error("Invalid \"token\" parameter"), { name: "ForgeHttpError", code: "auth" });
+  assert.ok(isForgeHttpError(foreign));
+  assert.ok(!isForgeHttpError(new Error("boom")));
+  assert.ok(!isForgeHttpError({ name: "ForgeHttpError", code: "nonsense", message: "x" }));
+  assert.ok(!isForgeHttpError({ name: "ForgeHttpError", code: "auth" }));
+  assert.ok(!isForgeHttpError(null));
 });

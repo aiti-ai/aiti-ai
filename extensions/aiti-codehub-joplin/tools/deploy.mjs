@@ -1,0 +1,62 @@
+#!/usr/bin/env node
+/**
+ * aiti-codehub-joplin · deploy to ~/.pi/web{,-dev}/extensions/ (no client bundle, server-only).
+ *
+ * Activation: POST /api/extensions/reload (automatic).
+ */
+import { copyFileSync, mkdirSync } from "node:fs";
+import { resolve } from "node:path";
+import { homedir } from "node:os";
+import { deployCommit } from "@aiti-ai/ext-shared/deploy-commit";
+
+const root = resolve(import.meta.dirname, "..");
+const files = [
+  "package.json",
+  "index.ts",
+  "icon.svg",
+  "provider/api.ts",
+  "provider/http.ts",
+  "provider/index.ts",
+  "provider/types.ts",
+  "README.md",
+  "README.zh-CN.md",
+];
+
+const targets = [
+  resolve(homedir(), ".pi/web/extensions/aiti-codehub-joplin"),
+  resolve(homedir(), ".pi/web-dev/extensions/aiti-codehub-joplin"),
+];
+for (const dir of targets) {
+  mkdirSync(dir, { recursive: true });
+  for (const f of files) copyFileSync(resolve(root, f), resolve(dir, f));
+  console.log(`[deploy] -> ${dir}`);
+}
+
+const extRepo = resolve(homedir(), ".pi", "web", "extensions");
+deployCommit({ repo: extRepo, name: "aiti-codehub-joplin", paths: ["aiti-codehub-joplin"], log: (m) => console.log("[deploy] " + m) });
+
+console.log("[deploy] done. Activation: POST /api/extensions/reload");
+
+// Shared-dependency reconcile (package.json dependencies -> <webRoot>/node_modules) - failure is fine, next install aligns.
+try {
+  const { notifyReconcile } = await import("@aiti-ai/ext-shared/reconcile-deps");
+  await notifyReconcile();
+} catch (e) {
+  console.log("[deploy] reconcile notify skipped (" + String((e && e.message) || e) + ")");
+}
+
+// Dual-instance hot reload - failure is fine, does not affect the exit code.
+try {
+  const { reloadInstances } = await import("@aiti-ai/ext-shared/reload-instances");
+  await reloadInstances();
+} catch (e) {
+  console.log("[deploy] auto reload skipped (" + String((e && e.message) || e) + ") - POST /api/extensions/reload manually");
+}
+
+// Dev-pack - failure is fine.
+try {
+  const { packDevPack } = await import("@aiti-ai/ext-shared/dev-pack");
+  packDevPack({ extRoot: root, log: (m) => console.log("[deploy] " + m) });
+} catch (e) {
+  console.log("[deploy] dev-pack skipped (" + String((e && e.message) || e) + ")");
+}

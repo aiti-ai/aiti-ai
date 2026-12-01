@@ -66,6 +66,11 @@ Manual install: place this package at `~/.pi/web/extensions/aiti-codehub/`, run 
 | Gitea / Forgejo | PAT + instance URL (Codeberg works as-is) | issues (PRs excluded) | repos/branches/files/commits | read-only |
 | Bitbucket Cloud | Atlassian email + API token (HTTP Basic) | issues | workspace/repos/branches/files/commits | read-only |
 
+**Third-party provider plugins**: a provider can also ship as its own extension and register at
+runtime through the server service `aiti-codehub.provider` (same `ForgeProvider` shape, see
+`providers/_template/README.md`). [`aiti-codehub-joplin`](../aiti-codehub-joplin/) is the reference
+implementation: Joplin notebooks/notes/todos as read-only work items via the Web Clipper API.
+
 > **CODING is sunsetting**: the standard plan was retired on 2025-09-01, sales stopped
 > on 2025-09-30 and the service ends on **2028-09-30**. Tencent points customers at
 > **CNB** (supported here as its own provider) as the successor. Keep the adapter
