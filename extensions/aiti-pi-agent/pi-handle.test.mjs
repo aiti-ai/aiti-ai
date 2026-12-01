@@ -807,31 +807,63 @@ test("resolveSessionLaunch：扫描不到才回退 --session-id", async () => {
   }
 });
 
-// ---------- bridge MCP config for the subprocess (--mcp-config injection) ----------
+// ---------- bridge MCP face: global agent mcp.json entry (never a CLI flag) ----------
 
-test("bridgeMcpConfigFile: writes the aiti shim entry, honors opt-out and AITI_WEB_ROOT", async () => {
-  const { bridgeMcpConfigFile } = await import("./pi-handle.ts");
-  const { mkdtempSync, readFileSync, rmSync, mkdirSync, writeFileSync } = await import("node:fs");
+test("ensureBridgeMcpEntry: creates the aiti shim entry, honors opt-out, PI_CODING_AGENT_DIR and AITI_WEB_ROOT", async () => {
+  const { ensureBridgeMcpEntry } = await import("./pi-handle.ts");
+  const { mkdtempSync, readFileSync, rmSync, mkdirSync, writeFileSync, existsSync } = await import("node:fs");
   const { tmpdir } = await import("node:os");
   const { join } = await import("node:path");
   const dir = mkdtempSync(join(tmpdir(), "pi-bridge-mcp-"));
+  const shim = join(dir, "node_modules", "@aiti-ai", "aiti-bridge", "bin", "aiti-mcp-shim.cjs");
   mkdirSync(join(dir, "node_modules", "@aiti-ai", "aiti-bridge", "bin"), { recursive: true });
-  // stub shim — the config path resolution only needs the file to exist
-  writeFileSync(join(dir, "node_modules", "@aiti-ai", "aiti-bridge", "bin", "aiti-mcp-shim.cjs"), "module.exports = {};\n");
+  // stub shim with a version constant — entry env must record it
+  writeFileSync(shim, "const SHIM_VERSION = 3;\nmodule.exports = {};\n");
+  const agentDir = join(dir, "agent");
+  const mcpFile = join(agentDir, "mcp.json");
+  const env = { AITI_WEB_ROOT: dir, HOME: join(dir, "no-home"), PI_CODING_AGENT_DIR: agentDir };
   try {
-    // opt-out wins
-    assert.equal(bridgeMcpConfigFile({ AITI_PI_SUBPROCESS_BRIDGE_MCP: "0" }), null);
-    // AITI_WEB_ROOT points at the fixture → shim resolved there
-    const file = bridgeMcpConfigFile({ AITI_WEB_ROOT: dir, HOME: join(dir, "no-home") });
-    assert.ok(file, "config path returned");
-    const parsed = JSON.parse(readFileSync(file, "utf8"));
-    const entry = parsed.mcpServers.aiti;
-    assert.equal(entry.type, "stdio");
-    assert.equal(entry.command, "node");
-    assert.equal(entry.args[0], join(dir, "node_modules", "@aiti-ai", "aiti-bridge", "bin", "aiti-mcp-shim.cjs"));
-    // no shim anywhere (bogus roots, no HOME fallback match) → null
-    const none = bridgeMcpConfigFile({ AITI_WEB_ROOT: join(dir, "missing"), HOME: join(dir, "no-home") });
-    assert.equal(none, null);
+    // opt-out wins: nothing is written
+    ensureBridgeMcpEntry({ ...env, AITI_PI_SUBPROCESS_BRIDGE_MCP: "0" });
+    assert.equal(existsSync(mcpFile), false);
+    // no shim anywhere (bogus root, no HOME fallback match) → nothing written
+    ensureBridgeMcpEntry({ ...env, AITI_WEB_ROOT: join(dir, "missing") });
+    assert.equal(existsSync(mcpFile), false);
+    // first run: entry created from the fixture shim, version read from the shim source
+    ensureBridgeMcpEntry(env);
+    assert.equal(existsSync(mcpFile), true);
+    const created = JSON.parse(readFileSync(mcpFile, "utf8")).mcpServers.aiti;
+    assert.equal(created.type, "stdio");
+    assert.equal(created.command, "node");
+    assert.deepEqual(created.args, [shim]);
+    assert.equal(created.env.AITI_SHIM_VERSION, "3");
+    // idempotent: an up-to-date entry is left byte-identical
+    const before = readFileSync(mcpFile, "utf8");
+    ensureBridgeMcpEntry(env);
+    assert.equal(readFileSync(mcpFile, "utf8"), before);
+    // stale path/version is upgraded; user fields survive (enabled:false stays false,
+    // user env vars merge, legacy url shape is dropped)
+    const manual = JSON.parse(before);
+    manual.mcpServers.aiti.enabled = false;
+    manual.mcpServers.aiti.url = "http://old-shape";
+    manual.mcpServers.aiti.env = { MY_TOKEN: "keep-me" };
+    manual.mcpServers.aiti.args = [join(dir, "old-shim.cjs")];
+    writeFileSync(mcpFile, JSON.stringify(manual, null, 2));
+    ensureBridgeMcpEntry(env);
+    const upgraded = JSON.parse(readFileSync(mcpFile, "utf8")).mcpServers.aiti;
+    assert.deepEqual(upgraded.args, [shim]);
+    assert.equal(upgraded.enabled, false);
+    assert.equal(upgraded.env.MY_TOKEN, "keep-me");
+    assert.equal(upgraded.env.AITI_SHIM_VERSION, "3");
+    assert.equal(upgraded.url, undefined);
+    // malformed mcp.json is never touched
+    writeFileSync(mcpFile, "{broken");
+    ensureBridgeMcpEntry(env);
+    assert.equal(readFileSync(mcpFile, "utf8"), "{broken");
+    // non-object mcpServers is never touched either
+    writeFileSync(mcpFile, JSON.stringify({ mcpServers: ["nope"] }));
+    ensureBridgeMcpEntry(env);
+    assert.deepEqual(JSON.parse(readFileSync(mcpFile, "utf8")).mcpServers, ["nope"]);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
