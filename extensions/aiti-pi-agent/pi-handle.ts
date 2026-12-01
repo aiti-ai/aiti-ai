@@ -11,7 +11,7 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { join, resolve } from "node:path";
-import { homedir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync, readSync, renameSync, writeFileSync } from "node:fs";
 import { appendFile, open, readdir, stat, truncate } from "node:fs/promises";
 import { RpcChildHost, toInteractionRequest, toExtensionUIResponse, UI_METHODS_NEEDING_ANSWER, shutdownChild, RPC_CTRL_TIMEOUT_MS, type ExtensionUIRequest } from "./fork-rpc/wire.ts";
@@ -143,50 +143,38 @@ const PI_COMMANDS: PiForkCommands = {
 };
 
 /**
- * Bridge MCP face for the pi subprocess: idempotently ensure the global agent
- * `mcp.json` (`<agentDir>/mcp.json`, honouring PI_CODING_AGENT_DIR like pi
- * itself) carries the `aiti` stdio shim entry, so the child agent connects to
- * the pi-web bridge MCP face and gets the extension-contributed tools (e.g.
+ * Bridge MCP face for the pi subprocess, tier 2 (bare CLI): idempotently ensure the
+ * global agent `mcp.json` (`<agentDir>/mcp.json`, honouring PI_CODING_AGENT_DIR like
+ * pi itself) carries the `aiti` stdio shim entry, so the child agent connects to the
+ * pi-web bridge MCP face and gets the extension-contributed tools (e.g.
  * aiti_video_transcribe).
  *
- * Why a config entry instead of the historical `--mcp-config` CLI flag: that
- * flag is not a built-in pi option — it only parses when a loaded extension
- * claims it (pi-mcp-adapter does; stock pi does not). On machines without such
- * an extension pi exits with "Unknown option: --mcp-config" and every
- * subprocess session dies (npm-installed pi-web without pi-mcp-adapter,
- * 2026-12-02 incident). The global entry is the pi-native channel: the
- * built-in MCP extension loads `<agentDir>/mcp.json` unconditionally and
- * pi-mcp-adapter reads the same file, so both stacks pick the shim up.
+ * The spawn path prefers tier 1 (the `--mcp-config` flag via bridgeMcpConfigFile)
+ * whenever a capability probe shows the CLI declares it (pi-mcp-adapter claims the
+ * flag today, a future pi may ship it natively) — the flag gives this child a
+ * per-run face without touching any global file. This config-entry tier exists for
+ * the bare case: the flag is not a built-in pi option, stock pi exits with
+ * "Unknown option: --mcp-config" before RPC mode starts (2026-12-02 incident), and
+ * its built-in MCP extension loads `<agentDir>/mcp.json` unconditionally
+ * (pi-mcp-adapter reads the same file), so the entry is the only channel it picks
+ * up.
  *
- * The bridge URL is NOT in the entry — the shim inherits AITI_BRIDGE_URL from
- * the spawn env (agent-spawn-env auto-injects it from the pi-web instance).
+ * The bridge URL is NOT in the entry — the shim inherits AITI_BRIDGE_URL from the
+ * spawn env (agent-spawn-env auto-injects it from the pi-web instance).
  *
- * Semantics mirror aiti-bridge's aiti-mcp-register.mjs: an existing `aiti`
- * entry is only rewritten when its shim path or recorded AITI_SHIM_VERSION is
- * stale; the rewrite spreads the old entry, so user fields (notably
- * `enabled: false` — an explicitly disabled entry stays disabled) and user env
- * vars are preserved. A malformed mcp.json is never touched. Opt out with
+ * Semantics mirror aiti-bridge's aiti-mcp-register.mjs: an existing `aiti` entry is
+ * only rewritten when its shim path or recorded AITI_SHIM_VERSION is stale; the
+ * rewrite spreads the old entry, so user fields (notably `enabled: false` — an
+ * explicitly disabled entry stays disabled) and user env vars are preserved. A
+ * malformed mcp.json is never touched. Opt out of the whole face with
  * AITI_PI_SUBPROCESS_BRIDGE_MCP=0.
  */
 export function ensureBridgeMcpEntry(env: Record<string, string | undefined> = process.env): void {
   if (env.AITI_PI_SUBPROCESS_BRIDGE_MCP === "0") return;
-  const home = env.HOME || homedir();
-  const candidates = [
-    env.AITI_WEB_ROOT ? resolve(env.AITI_WEB_ROOT, "node_modules/@aiti-ai/aiti-bridge/bin/aiti-mcp-shim.cjs") : "",
-    resolve(home, ".pi/web/node_modules/@aiti-ai/aiti-bridge/bin/aiti-mcp-shim.cjs"),
-    resolve(home, ".pi/web-dev/node_modules/@aiti-ai/aiti-bridge/bin/aiti-mcp-shim.cjs"),
-  ].filter(Boolean);
-  let shim = "";
-  let shimVersion = 1;
-  for (const p of candidates) {
-    try {
-      const src = readFileSync(p, "utf8");
-      shim = p;
-      shimVersion = parseInt(/SHIM_VERSION\s*=\s*(\d+)/.exec(src)?.[1] ?? "1", 10) || 1;
-      break;
-    } catch { /* next candidate */ }
-  }
-  if (!shim) return;
+  const shimEntry = resolveAitiShim(env);
+  if (!shimEntry) return;
+  const shim = shimEntry.path;
+  const shimVersion = shimEntry.version;
   const agentDir = env.PI_CODING_AGENT_DIR?.trim() || join(home, ".pi", "agent");
   const file = join(agentDir, "mcp.json");
   let root: Record<string, unknown>;
@@ -237,6 +225,129 @@ function isPlainRecord(v: unknown): v is Record<string, unknown> {
   return typeof v === "object" && v !== null && !Array.isArray(v);
 }
 
+/** Resolve the aiti MCP shim (installed web root first, then HOME fallbacks) plus its SHIM_VERSION. */
+function resolveAitiShim(env: Record<string, string | undefined>): { path: string; version: number } | null {
+  const home = env.HOME || homedir();
+  const candidates = [
+    env.AITI_WEB_ROOT ? resolve(env.AITI_WEB_ROOT, "node_modules/@aiti-ai/aiti-bridge/bin/aiti-mcp-shim.cjs") : "",
+    resolve(home, ".pi/web/node_modules/@aiti-ai/aiti-bridge/bin/aiti-mcp-shim.cjs"),
+    resolve(home, ".pi/web-dev/node_modules/@aiti-ai/aiti-bridge/bin/aiti-mcp-shim.cjs"),
+  ].filter(Boolean);
+  for (const p of candidates) {
+    try {
+      const src = readFileSync(p, "utf8");
+      return { path: p, version: parseInt(/SHIM_VERSION\s*=\s*(\d+)/.exec(src)?.[1] ?? "1", 10) || 1 };
+    } catch { /* next candidate */ }
+  }
+  return null;
+}
+
+/**
+ * Bridge MCP face for the pi subprocess, tier 1 (the CLI declares `--mcp-config`):
+ * write a single enabled `aiti` stdio shim entry to a tmpfile and return its path,
+ * so the flag gives THIS child the pi-web bridge face (merge semantics make the
+ * --mcp-config entry win for this child only) without touching the global agent
+ * mcp.json. The bridge URL is NOT in the file — the shim inherits AITI_BRIDGE_URL
+ * from the spawn env (agent-spawn-env auto-injects it from the pi-web instance).
+ * Returns the config file path, or null on opt-out / when the shim cannot be found
+ * (tier 2 in ensureBridgeMcpEntry then covers the face via the global entry).
+ */
+export function bridgeMcpConfigFile(env: Record<string, string | undefined> = process.env): string | null {
+  if (env.AITI_PI_SUBPROCESS_BRIDGE_MCP === "0") return null;
+  const shimEntry = resolveAitiShim(env);
+  if (!shimEntry) return null;
+  const file = join(tmpdir(), "aiti-pi-agent-mcp-bridge.json");
+  const content = JSON.stringify({ mcpServers: { aiti: { type: "stdio", command: "node", args: [shimEntry.path], env: {} } } }, null, 2);
+  try {
+    mkdirSync(tmpdir(), { recursive: true });
+    const tmp = `${file}.tmp-${process.pid}`;
+    writeFileSync(tmp, content, "utf8");
+    renameSync(tmp, file); // atomic: concurrent spawns write identical content
+  } catch { return null; }
+  return file;
+}
+
+// ---------- subprocess CLI capability probe (per-run MCP config flag) ----------
+
+function escapeRegExp(s: string): string {
+  return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+/**
+ * Pure: does a CLI `--help` text declare this flag? Matches the flag on its own help
+ * line or inside an alias list (`--mcp-config, -m <path>`); rejects lookalikes
+ * (`--no-mcp`, `--mcp-configs`). Extensions may register additional flags, so the
+ * help text is the real contract — not a CLI version table.
+ */
+export function helpDeclaresFlag(help: string, flag: string): boolean {
+  return new RegExp(`(?:^|[\\s,])${escapeRegExp(flag)}(?=[\\s,]|$)`).test(help);
+}
+
+interface FlagProbeRecord { supports: boolean; probedAt: number }
+
+// In-process memo, persisted to tmpdir (shared per user): `pi --help` costs ~2-3s
+// (extension loading), and the first spawn of every pi-web process must not pay that
+// on the session-creation path. Stale entries re-probe after two weeks, so a CLI
+// update that adds or removes the flag is picked up without manual cache clearing.
+const flagProbeMemo = new Map<string, FlagProbeRecord>();
+const FLAG_PROBE_TTL_MS = 14 * 24 * 60 * 60 * 1000;
+const FLAG_PROBE_TIMEOUT_MS = 15_000;
+
+function flagProbeCachePath(): string {
+  return join(tmpdir(), "aiti-pi-agent-cli-flag-probe.json");
+}
+
+function readFlagProbeCache(): Record<string, FlagProbeRecord> {
+  try { return JSON.parse(readFileSync(flagProbeCachePath(), "utf8")); } catch { return {}; }
+}
+
+function writeFlagProbeCache(record: FlagProbeRecord, identity: string): void {
+  try {
+    mkdirSync(tmpdir(), { recursive: true });
+    const tmp = `${flagProbeCachePath()}.tmp-${process.pid}`;
+    writeFileSync(tmp, JSON.stringify({ ...readFlagProbeCache(), [identity]: record }), "utf8");
+    renameSync(tmp, flagProbeCachePath()); // atomic: concurrent spawns probe in parallel
+  } catch { /* cache only — the probe result already applies for this process */ }
+}
+
+/**
+ * Does the CLI behind this launch actually declare `flag`? Probes `<cli> --help` once
+ * (cached in-process + tmpdir, TTL-refreshed). Fails closed: a working spawn beats a
+ * bridge tools face, and an unrecognized option can kill the child outright.
+ * Exported for tests (and future adopters, e.g. an omp face that grows the same flag).
+ */
+export async function cliDeclaresFlag(
+  identity: string,
+  probeLaunch: { command: string; args: string[]; env: Record<string, string>; shell?: boolean },
+  flag: string,
+): Promise<boolean> {
+  const memo = flagProbeMemo.get(identity);
+  if (memo && Date.now() - memo.probedAt < FLAG_PROBE_TTL_MS) return memo.supports;
+  const persisted = readFlagProbeCache()[identity];
+  if (persisted && Date.now() - persisted.probedAt < FLAG_PROBE_TTL_MS) {
+    flagProbeMemo.set(identity, persisted);
+    return persisted.supports;
+  }
+  const supports = await new Promise<boolean>((resolveProbe) => {
+    const child = spawn(probeLaunch.command, [...probeLaunch.args, "--help"], {
+      windowsHide: true,
+      shell: probeLaunch.shell,
+      env: probeLaunch.env,
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    let out = "";
+    child.stdout?.on("data", (d: Buffer) => { out += d.toString(); });
+    child.stderr?.on("data", (d: Buffer) => { out += d.toString(); }); // extensions may log on either stream
+    const timer = setTimeout(() => { try { child.kill(); } catch { /* already gone */ } }, FLAG_PROBE_TIMEOUT_MS);
+    child.on("error", () => { clearTimeout(timer); resolveProbe(false); });
+    child.on("close", () => { clearTimeout(timer); resolveProbe(helpDeclaresFlag(out, flag)); });
+  });
+  const record: FlagProbeRecord = { supports, probedAt: Date.now() };
+  flagProbeMemo.set(identity, record);
+  writeFlagProbeCache(record, identity);
+  return supports;
+}
+
 /** pi fork 声明（唯一成员）。 */
 export const PI_SPEC: PiForkSpec = {
   id: "pi",
@@ -247,7 +358,11 @@ export const PI_SPEC: PiForkSpec = {
   pathBin: "pi",
   cliEnvVar: "PI_WEB_PI_CLI",
   bundledCli() {
-    const pkgDir = process.env.PI_WEB_PKG_DIR;
+    // bin/pi-web.js sets PI_WEB_PKG_DIR; dev servers (`next dev`/`next start` from a
+    // repo checkout) run without it — mirror lib/ext data-dir's pkgDir() fallback so
+    // the SDK is still found at the project root instead of falling back to a PATH
+    // shim (npm's extensionless `pi` is a sh script node cannot execute).
+    const pkgDir = process.env.PI_WEB_PKG_DIR || process.cwd();
     if (pkgDir) {
       const rel = join("@earendil-works", "pi-coding-agent", "dist", "cli.js");
       // Source-repo layout: pkgDir is the repo root, deps hoisted at <root>/node_modules.
@@ -571,20 +686,12 @@ export class PiSpawnHandle extends RpcChildHost {
     const resume = await resolveSessionLaunch(opts);
     const recordId = resume.sessionId;
     argv.push(...resume.args);
-    // Bridge MCP face for the subprocess (extension-contributed tools): the
-    // pi-native channel is the global agent mcp.json entry — never a CLI flag
-    // (an unclaimed --mcp-config makes stock pi exit; see ensureBridgeMcpEntry).
-    ensureBridgeMcpEntry();
-    // cc-switch 语义：pi 系 CLI 原生支持 --provider/--model 启动参数
-    if (opts.model?.provider) argv.push("--provider", opts.model.provider);
-    if (opts.model?.id) argv.push("--model", opts.model.id);
 
     const ov = opts.launchOverride;
-    const launch = resolveCliLaunch({
+    const launchBase = {
       defaultCommand: resolved.runner,
       command: ov?.command?.trim() || spawnCommand("aiti-pi-agent") || undefined,
       argsPrefix: ov?.argsPrefix?.length ? ov.argsPrefix : parseArgsLines(spawnArgsPrefix("aiti-pi-agent")).args,
-      driverArgs: argv,
       env: agentSpawnEnv({
         cli: spec.pathBin,
         governance: governanceEnv,
@@ -595,8 +702,30 @@ export class PiSpawnHandle extends RpcChildHost {
       memberEnv: ov?.env,
       bridge: ov?.bridge,
       cwd: opts.cwd || process.cwd(),
-      warn: (m) => console.log(`[aiti-pi-agent] ${m}`),
-    });
+      warn: (m: string) => console.log(`[aiti-pi-agent] ${m}`),
+    };
+    // Bridge MCP face for the subprocess (extension-contributed tools), tiered by
+    // what the CLI supports: probe `<cli> --help` once — when it declares
+    // --mcp-config (pi-mcp-adapter claims the flag today, a future pi may ship it
+    // natively) inject the per-run flag (zero global writes); on a bare CLI the
+    // flag would kill the child before RPC mode starts (spawn outage of
+    // 2026-12-04), so fall back to ensuring the aiti entry in the global agent
+    // mcp.json — the only channel the built-in MCP extension picks up.
+    // AITI_PI_SUBPROCESS_BRIDGE_MCP=0 disables the face entirely.
+    if (process.env.AITI_PI_SUBPROCESS_BRIDGE_MCP !== "0") {
+      const probe = resolveCliLaunch({ ...launchBase, driverArgs: [...resolved.args, "--help"], warn: undefined });
+      if (await cliDeclaresFlag(`${probe.command}::${resolved.args.join(" ")}`, probe, "--mcp-config")) {
+        const bridgeMcpCfg = bridgeMcpConfigFile();
+        if (bridgeMcpCfg) argv.push("--mcp-config", bridgeMcpCfg);
+      } else {
+        ensureBridgeMcpEntry();
+      }
+    }
+    // cc-switch semantics: pi-family CLIs natively take --provider/--model launch args
+    if (opts.model?.provider) argv.push("--provider", opts.model.provider);
+    if (opts.model?.id) argv.push("--model", opts.model.id);
+
+    const launch = resolveCliLaunch({ ...launchBase, driverArgs: argv });
     // Process strategy comes from the host (agent-starter injection). Without it
     // (older pi-web) this is the historical child_process.spawn.
     const child = opts.agentStarter
