@@ -1867,7 +1867,13 @@ export class QoderHandle {
       }
       this.sessionReady = true;
       for (const w of this.readyWaiters.splice(0)) w();
-      this.emit({ type: "agent_start", sessionId: this.id, model: this.model });
+      // `resumed`: readiness announcement after the session/load bootstrap, NOT a run
+      // start — same contract as the adopt path's endReplay emit. Unflagged, every
+      // consumer counted it as a run: merely OPENING an old session lit the chat's
+      // running chip with a timer that never settled (no turn follows a mere open;
+      // observed 2026-12-01), because the idle reconcile is throttled while the SSE
+      // heartbeats and nothing ever delivers the missing agent_end.
+      this.emit({ type: "agent_start", sessionId: this.id, model: this.model, resumed: true });
       // bootstrap 期间经共享层入队的 prompt（创建即发/早到消息）在此放行（幂等，空队列无害）
       this.q.scheduleDrain();
     } catch (e) {
