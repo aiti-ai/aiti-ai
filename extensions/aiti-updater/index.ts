@@ -98,6 +98,42 @@ function genFlavor(): string {
   return process.env.PI_WEB_DEV_DIST === "1" ? "-dev" : "";
 }
 
+/** st CLI auto-discovery, AFTER explicit settings/env: the auto-install
+ *  mechanism (extman reconcile / deploy tooling) lands the service-tunnels
+ *  package — CLI included — either as the sibling service-tunnels extension's
+ *  dependency or in the webRoot node_modules tree; the legacy path is a dev
+ *  clone of the repo. Probing these is what makes the updater work on full
+ *  installs without a hand-written updater-settings.json. */
+function stCliAutoCandidates(ctx?: ExtServerContext): string[] {
+  const candidates: string[] = [];
+  if (ctx?.dir) candidates.push(join(dirname(ctx.dir), "service-tunnels", "node_modules", "service-tunnels", "dist", "cli.js"));
+  const webRoot = process.env.PI_WEB_PKG_DIR || "";
+  if (webRoot) candidates.push(join(webRoot, "node_modules", "service-tunnels", "dist", "cli.js"));
+  candidates.push(join(homeDir(), "workspace", "service-tunnels", "dist", "cli.js"));
+  return candidates;
+}
+
+/** Path of the one-shot upgrade config the /prefetch route generates for
+ *  self-managed installs (npm/archive): the launch falls back to it so the
+ *  two-phase flow needs zero hand configuration. */
+function generatedUpgradeConfigPath(ctx?: ExtServerContext): string {
+  return join(ctx?.configDir || homeDir(), `assist-upgrade${genFlavor()}.generated.json`);
+}
+
+/** True when this host can actually run the st upgrade flow: the CLI is
+ *  discoverable AND upgrade semantics exist — hand settings, the generated
+ *  assist config from a prior prefetch, or generable on the fly from the
+ *  running install's shape (self-managed npm/archive hosts). Drives the
+ *  preflight `configured` flag — the client arms the Update-button takeover
+ *  and enables the panel's phase buttons only when this is true. */
+function upgradeCapable(settings: UpdaterSettings, ctx: ExtServerContext | undefined, status: PiWebUpdateStatus | null): boolean {
+  if (!settings.stCli || !existsSync(settings.stCli)) return false;
+  if (settings.upgradeConfig || existsSync(generatedUpgradeConfigPath(ctx))) return true;
+  // generable on the fly needs BOTH a discoverable install and a resolvable
+  // self port (generation refuses to blind-guess the port)
+  return Boolean(settings.piWebPort || resolveSelfRun()) && upgradeCommandBlocks(settings, status) !== null;
+}
+
 export function resolveSettings(ctx?: ExtServerContext): UpdaterSettings {
   let fileCfg: Partial<UpdaterSettings> = {};
   const cfgDir = ctx?.configDir || "";
@@ -109,7 +145,7 @@ export function resolveSettings(ctx?: ExtServerContext): UpdaterSettings {
       if (process.env.AITI_UPDATER_DEBUG) console.error("[settings-dbg] read failed:", (e as Error).message);
     }
   }
-  return finishSettings(fileCfg);
+  return finishSettings(fileCfg, ctx);
 }
 
 /** Async variant of resolveSettings — same semantics, reads the settings file
@@ -125,15 +161,16 @@ export async function resolveSettingsAsync(ctx?: ExtServerContext): Promise<Upda
       if (process.env.AITI_UPDATER_DEBUG) console.error("[settings-dbg] read failed:", (e as Error).message);
     }
   }
-  return finishSettings(fileCfg);
+  return finishSettings(fileCfg, ctx);
 }
 
-function finishSettings(fileCfg: Partial<UpdaterSettings>): UpdaterSettings {
-  const home = homeDir();
-  const stCli =
-    fileCfg.stCli ||
-    process.env.AITI_ST_CLI ||
-    join(home, "workspace", "service-tunnels", "dist", "cli.js");
+/** Settings file > env > auto-discovery (see stCliAutoCandidates). */
+function finishSettings(fileCfg: Partial<UpdaterSettings>, ctx?: ExtServerContext): UpdaterSettings {
+  let stCli = fileCfg.stCli || process.env.AITI_ST_CLI || "";
+  if (!stCli) {
+    const candidates = stCliAutoCandidates(ctx);
+    stCli = candidates.find((p) => existsSync(p)) || candidates[candidates.length - 1];
+  }
   const upgradeConfig = fileCfg.upgradeConfig || process.env.AITI_UPDATER_CONFIG || "";
   const npmCheck = fileCfg.npmCheck
     || (process.env.AITI_UPDATER_NPM_PKG_DIR
@@ -144,8 +181,10 @@ function finishSettings(fileCfg: Partial<UpdaterSettings>): UpdaterSettings {
         }
       : probeNpmCheckFromHostEnv());
   const boreServer = fileCfg.boreServer || process.env.AITI_UPDATER_BORE_SERVER || "";
+  // Display default only — upgrade-config generation must NOT fall back to a
+  // hardcoded port; it resolves the real one from pi-web's run records instead.
   const piWebPort = fileCfg.piWebPort
-    ?? (process.env.AITI_UPDATER_PIWEB_PORT ? Number(process.env.AITI_UPDATER_PIWEB_PORT) : 20341);
+    ?? (process.env.AITI_UPDATER_PIWEB_PORT ? Number(process.env.AITI_UPDATER_PIWEB_PORT) : undefined);
   return {
     stCli,
     upgradeConfig,
@@ -345,7 +384,19 @@ async function runnerLaunch(stCli: string, argv: string[], extraEnv?: Record<str
     if (r.code === 0) return { runner: "systemd-run" };
     return { runner: "systemd-run", stderr: r.stderr.slice(0, 200) };
   }
-  const r = (launchDeps.detachedSpawnFn || defaultDetachedSpawn)(full);
+  if (launchDeps.detachedSpawnFn) {
+    // test hook: the plain-detached spawn is replaced wholesale
+    const r = launchDeps.detachedSpawnFn(full);
+    return { runner: "plain", pid: r.pid };
+  }
+  if (process.platform === "win32") {
+    // The CLI self-hands-off via a one-shot scheduled task, which fails under
+    // service contexts (SYSTEM): /RL HIGHEST without /RU cannot map the
+    // implicit account. Capture the attempt and repair the handoff with the
+    // explicit SYSTEM principal when (and only when) that exact failure fires.
+    return await windowsHandoffSpawn(full);
+  }
+  const r = defaultDetachedSpawn(full);
   return { runner: "plain", pid: r.pid };
 }
 
@@ -401,6 +452,20 @@ function configFingerprint(cfgPath: string | undefined | null): string | null {
   } catch {
     return null;
   }
+}
+
+/** Same upgrade semantics for the idempotent reopen: prefer the resolved
+ *  copy's _meta.resolvedFrom (byte-level fingerprints always differ —
+ *  loadConfig materializes defaults into the copy); fall back to the
+ *  field-level fingerprint for copies without provenance. */
+function sameUpgradeSemantics(existingCopyPath: string | undefined | null, activeConfig: string): boolean {
+  try {
+    const copy = JSON.parse(readFileSync(String(existingCopyPath), "utf8")) as { _meta?: { resolvedFrom?: string } };
+    const from = copy?._meta?.resolvedFrom;
+    if (from && String(from).toLowerCase() === String(activeConfig).toLowerCase()) return true;
+  } catch { /* unreadable copy → fingerprint compare */ }
+  const fpExisting = configFingerprint(existingCopyPath);
+  return fpExisting !== null && fpExisting === configFingerprint(activeConfig);
 }
 
 /** Candidate probing: GET / per candidate with a 2.5s timeout (the page itself has no token gate — enough for reachability);
@@ -742,7 +807,11 @@ async function npmVersionCheckUncached(cfg: NonNullable<UpdaterSettings["npmChec
   }
   const args = ["view", cfg.pkgName, "version"];
   if (cfg.registry) args.push("--registry", cfg.registry);
-  const r = await spawnRunner("npm", args);
+  // Windows: bare "npm" is npm.cmd — a shell-less spawn ENOENTs. Resolve
+  // node + npm-cli.js directly (PATH-independent), same approach as
+  // pi-web-update's findNpmInvocation; plain "npm" stays the POSIX fallback.
+  const invocation = npmInvocation();
+  const r = await spawnRunner(invocation.command, [...invocation.args, ...args]);
   const latest = (r.stdout || "").trim().split("\n").pop()?.replace(/^v/, "") || "";
   const ok = r.code === 0 && /^\d/.test(latest);
   const norm = (s: string | null) => (s || "").replace(/^v/, "");
@@ -832,20 +901,256 @@ function upgradeCommandBlocks(settings: UpdaterSettings, status: PiWebUpdateStat
   };
 }
 
-async function generateUpgradeConfig(settings: UpdaterSettings, ctx: ExtServerContext, blocks: NonNullable<ReturnType<typeof upgradeCommandBlocks>>) {
-  const port = settings.piWebPort || 20341;
+/** This server's own port/hostname from pi-web's run records: the extension
+ *  host lives inside the Next server process, and the launcher's run record
+ *  keys the server by nextPid. Returns null when nothing matches (then the
+ *  caller must NOT blind-guess a port — verify/stop would hit the wrong
+ *  server, or worse, roll back a healthy upgrade). */
+function resolveSelfRun(): { port: number; hostname: string; launcherPid?: number } | null {
+  const configured = process.env.PI_CODING_AGENT_DIR;
+  const agentDir = configured
+    ? (configured.startsWith("~") ? join(homeDir(), configured.slice(1)) : configured)
+    : join(homeDir(), ".pi", "agent");
+  let entries: string[] = [];
+  try { entries = readdirSync(join(agentDir, "pi-web-run")); } catch { return null; }
+  for (const f of entries) {
+    if (!f.endsWith(".json")) continue;
+    try {
+      const r = JSON.parse(readFileSync(join(agentDir, "pi-web-run", f), "utf8")) as { pid?: number; nextPid?: number; port?: number; hostname?: string };
+      if ((r.nextPid === process.pid || r.pid === process.pid) && Number.isInteger(r.port) && r.port > 0) {
+        // pid = the launcher; nextPid = the Next.js server this extension host lives in.
+        return { port: r.port, hostname: r.hostname || "127.0.0.1", launcherPid: r.pid };
+      }
+    } catch { /* unreadable record → skip */ }
+  }
+  return null;
+}
+
+// ---- Self run-form detection (drives the generated upgrade config) ----
+
+export interface SelfRunForm {
+  kind: "windows-service" | "systemd" | "manual";
+  /** SCM service name (windows-service) or systemd unit (systemd). */
+  serviceName?: string;
+}
+
+type SelfFormProbe = () => SelfRunForm | null | Promise<SelfRunForm | null>;
+let selfFormProbe: SelfFormProbe | null = null;
+let selfFormCache: SelfRunForm | null | undefined;
+/** Test hook: override run-form detection (like setSpawnRunner). */
+export function setSelfFormProbe(fn: SelfFormProbe | null) { selfFormProbe = fn; selfFormCache = undefined; }
+
+let isSystemCache: boolean | undefined;
+/** True when this process runs under the local SYSTEM account. The USERDOMAIN
+ *  fast-path covers domain-joined hosts; WORKGROUP machines report the machine
+ *  domain instead, so the reliable check is the process SID — S-1-5-18 is the
+ *  well-known LocalSystem account. Cached: the answer never changes. */
+async function isSystemContext(): Promise<boolean> {
+  if (isSystemCache !== undefined) return isSystemCache;
+  let result = false;
+  if ((process.env.USERDOMAIN || "").toLowerCase() === "nt authority") {
+    result = true;
+  } else {
+    const out = await new Promise<string>((resolve) => {
+      execFile("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", "[System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value"], { timeout: 10_000, windowsHide: true }, (err, stdout) => resolve(err ? "" : String(stdout || "")));
+    });
+    result = out.trim() === "S-1-5-18";
+  }
+  isSystemCache = result;
+  return result;
+}
+
+/** Windows handoff spawn with SYSTEM repair: the st CLI's own one-shot
+ *  scheduled-task handoff fails under service contexts (SYSTEM) — schtasks
+ *  /Create with /RL HIGHEST and no /RU cannot map the implicit account — and
+ *  the CLI exits leaving run-<ts>/ materialized but never booted. This spawn
+ *  captures the CLI output, detects that exact failure and re-creates the same
+ *  task with the explicit SYSTEM principal, runs it, then leaves the ready-wait
+ *  to the caller. Desktop sessions never enter the repair path (their own
+ *  create succeeds). */
+async function windowsHandoffSpawn(full: string[]): Promise<{ pid: number }> {
+  const esc = (s: string) => (/\s/.test(s) ? `"${s}"` : s);
+  let output = "";
+  try {
+    output = await new Promise<string>((resolve) => {
+      const child = spawn(full[0], full.slice(1), { stdio: ["ignore", "pipe", "pipe"], windowsHide: true });
+      let buf = "";
+      const grab = (s: Buffer) => { buf += s.toString("utf8"); };
+      child.stdout?.on("data", grab);
+      child.stderr?.on("data", grab);
+      const timer = setTimeout(() => { try { child.kill(); } catch { /* already gone */ } resolve(buf); }, 60_000);
+      child.on("exit", () => { clearTimeout(timer); resolve(buf); });
+      child.on("error", () => { clearTimeout(timer); resolve(buf); });
+    });
+  } catch { /* capture failed → nothing to salvage from */ }
+  if (!output.includes("handoff task create failed")) {
+    // the CLI's own handoff worked (or failed for another reason the ready-wait
+    // will surface honestly)
+    return { pid: 0 };
+  }
+  if (!(await isSystemContext())) return { pid: 0 }; // non-SYSTEM failures are honest
+  const base = svcAssistDir();
+  let runDir: string | null = null;
+  try {
+    const runs = readdirSync(base).filter((f) => f.startsWith("run-")).sort();
+    for (let i = runs.length - 1; i >= 0; i--) {
+      const dir = join(base, runs[i]);
+      if (existsSync(join(dir, "core.js")) && existsSync(join(dir, "upgrade.json"))) { runDir = dir; break; }
+    }
+  } catch { runDir = null; }
+  if (!runDir) return { pid: 0 };
+  // carried flags from the original argv (everything after "--config <cfg>"),
+  // pairwise: --expose-mode <v> / --tunnel <v> carry their value along
+  const carryFlags: string[] = [];
+  for (let i = 6; i < full.length; i++) {
+    if (!full[i].startsWith("--")) continue;
+    carryFlags.push(full[i]);
+    if (i + 1 < full.length && !full[i + 1].startsWith("--")) carryFlags.push(full[i + 1]);
+  }
+  const tr = (() => {
+    // The task runs under SYSTEM's default env — HOME/USERPROFILE point at the
+    // systemprofile, which would send the assistant's BASE_DIR (lock.json!) to
+    // systemprofile\.svc-assistant while this extension watches the server's
+    // real home. Carry the FULL current process env via a set-lines .bat (same
+    // pattern as the core's win-task plugin), so the assistant sees exactly the
+    // environment the server sees.
+    const batPath = join(runDir, "handoff.bat");
+    const sets = Object.entries(process.env)
+      .filter((entry): entry is [string, string] => typeof entry[1] === "string")
+      .map(([k, v]) => `set "${k}=${v}"`);
+    const cmdPart = [process.execPath, join(runDir, "core.js"), "--isolated", "--config", join(runDir, "upgrade.json"), ...carryFlags]
+      .map(esc)
+      .join(" ");
+    const lines = ["@echo off", ...sets, `${cmdPart} >> "${join(runDir, "boot-task.log")}" 2>&1`, ""];
+    try { writeFileSync(batPath, lines.join("\r\n"), "utf8"); } catch { return ""; }
+    return esc(batPath);
+  })();
+  if (!tr) return { pid: 0 };
+  // purge leftover definitions from previous attempts (a /Delete issued while
+  // the instance ran can leave the definition behind; ONCE tasks would re-fire
+  // at their scheduled time otherwise)
+  try {
+    execFile("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command",
+      "Get-ScheduledTask | Where-Object { $_.TaskName -like 'svc-assistant-run-*' -and $_.State -ne 'Running' } | Unregister-ScheduledTask -Confirm:$false"],
+      { timeout: 15_000, windowsHide: true }, () => { /* best-effort */ });
+  } catch { /* best-effort */ }
+  const taskName = `svc-assistant-run-${Date.now()}`;
+  const schtasks = (args: string[]) => new Promise<{ code: number }>((resolve) => {
+    execFile("schtasks.exe", args, { timeout: 15_000, windowsHide: true }, (err) => resolve({ code: err ? 1 : 0 }));
+  });
+  const mk = await schtasks(["/Create", "/TN", taskName, "/TR", tr, "/SC", "ONCE", "/ST", "23:59", "/RL", "HIGHEST", "/RU", "SYSTEM", "/F"]);
+  if (mk.code !== 0) return { pid: 0 }; // honest failure — ready-wait reports it
+  const rn = await schtasks(["/Run", "/TN", taskName]);
+  await schtasks(["/Delete", "/TN", taskName]); // definition removal keeps the running instance
+  void rn;
+  return { pid: 0 }; // pid unknown by design (the task scheduler owns the process)
+}
+
+/** Build the PowerShell that finds the SCM service owning this server: walk
+ *  the ancestor chain (bounded) collecting pid→image, then match the service
+ *  whose ProcessId is one of the chain's OWN processes. Shared infrastructure
+ *  hosts are EXCLUDED from the match — a schtasks-launched server's chain
+ *  reaches the Task Scheduler's shared svchost, and matching it would
+ *  attribute the "Schedule" service (sc stop Schedule = disaster). NSSM /
+ *  native services own a dedicated process (nssm.exe / the server itself) and
+ *  still match. */
+export function buildWinServiceProbeScript(startPid: number): string {
+  const infra = ["services.exe", "smss.exe", "csrss.exe", "wininit.exe", "winlogon.exe", "lsass.exe", "svchost.exe"];
+  return [
+    `$excl = @('${infra.join("','")}')`,
+    "$chain = @{}",
+    `$cur = ${startPid}`,
+    "for ($i = 0; $i -lt 8 -and $cur; $i++) {",
+    '  $proc = Get-CimInstance Win32_Process -Filter "ProcessId=$cur" | Select-Object -First 1',
+    "  if (-not $proc) { break }",
+    '  $chain[[string]$proc.ProcessId] = [string]$proc.Name',
+    "  $cur = $proc.ParentProcessId",
+    "}",
+    "$ids = @($chain.Keys | Where-Object { $excl -notcontains $chain[$_] } | ForEach-Object { [int]$_ })",
+    "Get-CimInstance Win32_Service | Where-Object { $ids -contains [int]$_.ProcessId } | Select-Object -First 1 Name, State | ConvertTo-Json -Compress",
+  ].join("; ");
+}
+
+/** Detect how THIS server is run, so the generated upgrade config manages it
+ *  through its real supervisor instead of blind pi-web stop/start commands:
+ *  win32 → SCM service owning the server/launcher pid (NSSM or native — the
+ *  st core's win-service manager handles both); linux → the systemd unit this
+ *  cgroup belongs to; anything else → manual (direct commands). */
+async function detectSelfRunForm(): Promise<SelfRunForm | null> {
+  if (selfFormProbe) return await selfFormProbe();
+  if (selfFormCache !== undefined) return selfFormCache;
+  const form = await (async () => {
+    if (process.platform === "win32") {
+      const script = buildWinServiceProbeScript(process.pid);
+      const out = await new Promise<string>((resolve) => {
+        execFile("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", script], { timeout: 20_000, windowsHide: true }, (err, stdout) => resolve(err ? "" : String(stdout || "")));
+      });
+      try {
+        const j = JSON.parse(out.trim()) as { Name?: string } | Array<{ Name?: string }>;
+        const svc = Array.isArray(j) ? j[0] : j;
+        if (svc?.Name) return { kind: "windows-service" as const, serviceName: svc.Name };
+      } catch { /* no owning service → manual */ }
+      return null;
+    }
+    if (process.platform === "linux") {
+      try {
+        const cgroup = readFileSync("/proc/self/cgroup", "utf8");
+        const m = /\/([\w.@.-]+\.service)(?:\/|$)/.exec(cgroup);
+        if (m) return { kind: "systemd" as const, serviceName: m[1] };
+      } catch { /* no cgroup → manual */ }
+      return null;
+    }
+    return null;
+  })();
+  selfFormCache = form;
+  return form;
+}
+
+async function generateUpgradeConfig(settings: UpdaterSettings, ctx: ExtServerContext, blocks: NonNullable<ReturnType<typeof upgradeCommandBlocks>>, launcherPid?: number): Promise<string | null> {
+  // Never blind-guess the port: an explicit piWebPort (settings/env) wins,
+  // otherwise the self run-record match is the authority. Unresolvable →
+  // generation fails and the caller degrades (400 → update-guide fallback).
+  const self = settings.piWebPort
+    ? { port: settings.piWebPort, hostname: "127.0.0.1", launcherPid: undefined as number | undefined }
+    : resolveSelfRun();
+  if (!self) return null;
+  const port = self.port;
+  const cli = piWebBinPath(settings) || "";
+  const node = process.execPath;
   let svcName = "piweb";
   let svcManager: string | undefined;
   try {
     const c = settings.upgradeConfig ? JSON.parse(readFileSync(settings.upgradeConfig, "utf8")) as Record<string, any> : null;
     if (c?.service?.name) { svcName = c.service.name; svcManager = c.service.manager; }
   } catch { /* unreadable → sampled defaults */ }
+  // Managed hosts (service.manager sampled from the hand-written config): the
+  // st core drives stop/start through the manager. Otherwise the REAL run form
+  // decides how the stop window manages the server: SCM service (NSSM/native)
+  // → win-service manager; systemd unit → systemd manager; bare process →
+  // pi-web's own stop/start verbs (start runs detached from the assistant, so
+  // the server survives the assistant exiting).
+  const service: Record<string, unknown> = { name: svcName };
+  const form = svcManager ? null : await detectSelfRunForm();
+  if (svcManager) {
+    service.manager = svcManager;
+  } else if (form?.kind === "windows-service" && form.serviceName) {
+    service.manager = "win-service";
+    service.name = form.serviceName;
+  } else if (form?.kind === "systemd" && form.serviceName) {
+    service.manager = "systemd";
+    service.name = form.serviceName;
+  } else if (cli) {
+    service.stop = { cmd: node, args: [cli, "stop", "--port", String(port)], timeout: "60s" };
+    service.start = { cmd: node, args: [cli, "start", "-p", String(port), "-H", self.hostname, "--no-open"], timeout: "120s" };
+  } else {
+    return null; // no supervisor identified and no CLI to drive — cannot orchestrate
+  }
   const basePath = process.env.PI_WEB_BASE_PATH || "";
   const outPath = join(ctx.configDir || homeDir(), `assist-upgrade${genFlavor()}.generated.json`);
   const cfg = {
     plan: "upgrade",
     parent: { port },
-    service: { name: svcName, ...(svcManager ? { manager: svcManager } : {}) },
+    service,
     upgrade: {
       target: "prefetched",
       prefetchCommands: [{ ...blocks.prefetch, timeout: "45m" }],
@@ -857,6 +1162,21 @@ async function generateUpgradeConfig(settings: UpdaterSettings, ctx: ExtServerCo
   };
   writeFileSync(outPath, JSON.stringify(cfg, null, 2));
   return outPath;
+}
+
+/** node + npm-cli.js invocation resolved from the running node's install dir
+ *  (PATH-independent — server envs may not carry npm on PATH, and Windows
+ *  cannot spawn npm.cmd without a shell). Falls back to bare "npm" on POSIX
+ *  or unusual layouts. */
+function npmInvocation(): { command: string; args: string[] } {
+  const nodeDir = dirname(process.execPath);
+  for (const script of [
+    join(nodeDir, "node_modules", "npm", "bin", "npm-cli.js"),
+    join(nodeDir, "..", "lib", "node_modules", "npm", "bin", "npm-cli.js"),
+  ]) {
+    if (existsSync(script)) return { command: process.execPath, args: [script] };
+  }
+  return { command: "npm", args: [] };
 }
 
 const SERVICE_VERBS = ["install", "uninstall", "start", "stop", "restart", "status", "logs", "enable", "disable"];
@@ -1298,7 +1618,8 @@ const ext = {
         if (body.ref && typeof body.ref === "string") {
           blocks.prefetch.args.push("--ref", String(body.ref));
         }
-        const configPath = await generateUpgradeConfig(settings, ctx, blocks);
+        const configPath = await generateUpgradeConfig(settings, ctx, blocks, resolveSelfRun()?.pid);
+        if (!configPath) return jsonResponse({ error: "cannot resolve this server's port (no matching run record) — set piWebPort in updater-settings.json" }, 400);
         const r = await spawnRunner(settings.stCli, ["upgrade", "prefetch", "--config", configPath, "--detach"]);
         const started = r.code === 0 && /started|running/i.test(r.stdout || "");
         return jsonResponse({
@@ -1404,6 +1725,12 @@ const ext = {
         const state = status?.state ?? null;
         return jsonResponse({
           channel: status?.channel ?? null,
+          // Whether the st upgrade flow can actually run on this host: the CLI
+          // is discoverable (auto-install locations included) AND upgrade
+          // semantics exist (hand settings or the generated assist config).
+          // The client arms the Update-button takeover / enables the panel's
+          // phase buttons only when this is true — see upgradeCapable().
+          configured: upgradeCapable(settings, ctx, status),
           stagedReady: status?.stagedReady === true,
           target: state?.version ?? null,
           fromVersion: state?.fromVersion ?? null,
@@ -1448,11 +1775,25 @@ const ext = {
         const settings = resolveSettings(ctx);
         let providerConfigured: boolean | undefined = undefined;
         const launchBodyEarly = await readJson(req).catch(() => ({}));
-        // config override: the register flow generates a one-shot config and
-        // launches with it (settings.upgradeConfig stays the upgrade default)
         const cfgOverride = ((launchBodyEarly as any)?.config as string | undefined) || "";
-        const activeConfig = cfgOverride || settings.upgradeConfig;
-        if (!activeConfig) return jsonResponse({ error: "no upgrade config (settings.upgradeConfig)" }, 400);
+        // config override: the register flow generates a one-shot config and
+        // launches with it (settings.upgradeConfig stays the upgrade default).
+        // Self-managed installs (npm/archive) have no hand-written settings:
+        // ALWAYS regenerate fresh — reusing a previous generation could carry
+        // a stale port/target and would replay the very failure a previous
+        // attempt died on. The assistant's ARMED gate still owns the
+        // confirmation — nothing runs without the user pressing it there.
+        const generatedCfg = generatedUpgradeConfigPath(ctx);
+        let activeConfig = cfgOverride || settings.upgradeConfig || "";
+        if (!activeConfig) {
+          const status = await readUpdateStatus(settings);
+          const blocks = upgradeCommandBlocks(settings, status);
+          if (blocks) await generateUpgradeConfig(settings, ctx, blocks, resolveSelfRun()?.pid);
+          if (existsSync(generatedCfg)) activeConfig = generatedCfg;
+        }
+        // code marker: the client's launcher rejects on it so the host's native
+        // Update-button branch falls back to its own update-guide dialog.
+        if (!activeConfig) return jsonResponse({ error: "no upgrade config (settings.upgradeConfig)", code: "updater-not-configured" }, 400);
         const launchBody = launchBodyEarly;
         const exposeMode = (launchBody as any)?.exposeMode as string | undefined;
         // Normalize: the chooser sends the bare provider ("bore") — the st core
@@ -1489,8 +1830,12 @@ const ext = {
             // Idempotent reopen ONLY when no expose mode was requested and the
             // live assistant runs the SAME upgrade semantics — reopening an
             // assistant with different semantics would run the wrong upgrade.
-            const same = configFingerprint(existing.configPath) !== null
-              && configFingerprint(existing.configPath) === configFingerprint(activeConfig);
+            // The st CLI writes the resolved copy with _meta.resolvedFrom = the
+            // source path: a copy resolved from the SAME source we are about to
+            // launch is same-semantics even though loadConfig materializes
+            // defaults (raw fingerprint would always differ and thrash —
+            // every click would kill and reboot the assistant).
+            const same = sameUpgradeSemantics(existing.configPath, activeConfig);
             if (same) return respondWithUrls("existing", existing, true);
             // Different config: gracefully stop the old assistant via its own
             // management API, then fall through and spawn a fresh one.
@@ -1575,7 +1920,7 @@ const ext = {
         const body = (await readJson(req)) ?? {};
         const settings = resolveSettings(ctx);
         const cfg = (body.config as string) || settings.upgradeConfig;
-        if (!cfg) return jsonResponse({ error: "no upgrade config (settings/body)" }, 400);
+        if (!cfg) return jsonResponse({ error: "no upgrade config (settings/body)", code: "updater-not-configured" }, 400);
         // daemon-first: the daemon's upgrade.run derives the vendored core detached (§11.2);
         // self-host isolation semantics unchanged; the --yes gate is fixed on the daemon handler side.
         const rpc = await rpcCaller("upgrade.run", { config: cfg, noExpose: body.expose !== true }, settings);

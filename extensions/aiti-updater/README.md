@@ -77,8 +77,8 @@ Optional `<configDir>/updater-settings.json` — settings file > env > probed de
 
 | Field | Meaning | Default |
 |---|---|---|
-| `stCli` | path to the service-tunnels CLI entry | `~/workspace/service-tunnels/dist/cli.js` |
-| `upgradeConfig` | launch.json-style upgrade/service config | — |
+| `stCli` | path to the service-tunnels CLI entry | auto-discovered: sibling service-tunnels extension's node_modules → webRoot node_modules → `~/workspace/service-tunnels/dist/cli.js` |
+| `upgradeConfig` | launch.json-style upgrade/service config | falls back to the one-shot config `/prefetch` generates (`assist-upgrade.generated.json`) |
 | `exposeMode` | proxy / tunnel / portmap | `proxy` |
 | `upgradeGitDir` | repo dir for the git-based version compare | — |
 | `npmCheck` | `{ pkgDir, pkgName, registry? }` for the npm version compare | auto-detected from `PI_WEB_PKG_DIR` |

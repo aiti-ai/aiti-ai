@@ -153,6 +153,11 @@ export function UpdaterPanelSlot(props?: any): any {
   const staged = pre?.stagedReady === true || dl?.status === "done";
   const canPrefetch = pre?.canPrefetch !== false;
   const prefetchRunning = dl?.status === "running" || pre?.prefetchRunning === true;
+  // Unconfigured host: no st upgrade path (settings.upgradeConfig empty) —
+  // phase A/B would only 400 with "no upgrade config". Degrade to read-only:
+  // version state stays useful, the update itself belongs to the host's
+  // built-in Update flow (update-guide dialog).
+  const notConfigured = pre !== null && pre.configured === false;
 
   // closed under aiti-float → render nothing (the host mount point stays empty)
   if (gated) return null;
@@ -215,15 +220,20 @@ export function UpdaterPanelSlot(props?: any): any {
         <div style={{ display: "flex", gap: "8px", alignItems: "center", flexWrap: "wrap" }}>
           <button style={secondary} disabled={verLoading || busy} onClick={() => { loadVersion(); loadPreflight(); }}>{verLoading ? t("检查中…") : t("检查更新")}</button>
           {staged ? (
-            <button className="primary" style={{ ...primary, ...(busy ? { opacity: 0.6 } : null) }} disabled={busy} onClick={launch}>
+            <button className="primary" style={{ ...primary, ...((busy || notConfigured) ? { opacity: 0.6 } : null) }} disabled={busy || notConfigured} onClick={launch}>
               {busy ? t("更新中…") : "② " + t("安装并重启") + (dl?.version ? `（v${dl.version}）` : "")}
             </button>
           ) : (
-            <button className="primary" style={{ ...primary, ...((noUpdate || !canPrefetch) ? { opacity: 0.45, cursor: "not-allowed" } : null) }} disabled={busy || noUpdate || !canPrefetch || prefetchRunning} onClick={startPrefetch}>
+            <button className="primary" style={{ ...primary, ...((noUpdate || !canPrefetch || notConfigured) ? { opacity: 0.45, cursor: "not-allowed" } : null) }} disabled={busy || noUpdate || !canPrefetch || prefetchRunning || notConfigured} onClick={startPrefetch}>
               {prefetchRunning ? t("下载中…") : "① " + (pre?.channel === "git" ? t("预下载并构建") : t("下载更新"))}
             </button>
           )}
         </div>
+        {notConfigured ? (
+          <div style={{ fontSize: 11, color: "var(--text-muted)", lineHeight: 1.5 }}>
+            {t("本机缺少两阶段升级组件（service-tunnels/st CLI）—— 请使用内置「更新」流程升级")}
+          </div>
+        ) : null}
         {!canPrefetch ? (
           <div style={{ fontSize: 11, color: "var(--text-muted)" }}>
             {t("该安装形态暂不支持先下载（npx/dev 或旧版本 CLI）")}

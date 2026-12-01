@@ -68,8 +68,8 @@ tunnel/portmap 选项（bore、serveo、localtunnel、cloudflared 等）。
 
 | 字段 | 含义 | 默认值 |
 |---|---|---|
-| `stCli` | service-tunnels CLI 入口路径 | `~/workspace/service-tunnels/dist/cli.js` |
-| `upgradeConfig` | launch.json 形态的升级/服务配置 | — |
+| `stCli` | service-tunnels CLI 入口路径 | 自动发现：兄弟 service-tunnels 扩展的 node_modules → webRoot node_modules → `~/workspace/service-tunnels/dist/cli.js` |
+| `upgradeConfig` | launch.json 形态的升级/服务配置 | 兜底用 `/prefetch` 生成的一次性配置（`assist-upgrade.generated.json`） |
 | `exposeMode` | proxy / tunnel / portmap | `proxy` |
 | `upgradeGitDir` | git 形态版本比较的仓库目录 | — |
 | `npmCheck` | npm 版本比较的 `{ pkgDir, pkgName, registry? }` | 从 `PI_WEB_PKG_DIR` 自动探测 |

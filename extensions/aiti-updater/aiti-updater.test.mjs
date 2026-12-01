@@ -18,10 +18,24 @@ process.env.HOME = sandbox;
 process.env.USERPROFILE = sandbox;
 
 
+function writeSelfRunRecord(port) {
+  // pi-web launcher run record keyed by nextPid = the process the extension
+  // host lives in (resolveSelfPort matches on it)
+  const dir = path.join(sandbox, ".pi", "agent", "pi-web-run");
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, `record-${process.pid}.json`), JSON.stringify({
+    pid: 999999, nextPid: process.pid, port, hostname: "127.0.0.1", url: `http://127.0.0.1:${port}`,
+  }));
+}
+
+function cleanSelfRunRecord() {
+  fs.rmSync(path.join(sandbox, ".pi", "agent", "pi-web-run"), { recursive: true, force: true });
+}
+
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 const mod = await import("./index.ts");
-const { resolveSettings, buildRunArgv, readLock, readLastReport, setSpawnRunner, setGitRunner, setRpcCaller, resetRpcCaller, resetStatusCacheForTest, default: ext } = mod;
+const { resolveSettings, buildRunArgv, readLock, readLastReport, setSpawnRunner, setGitRunner, setRpcCaller, resetRpcCaller, resetStatusCacheForTest, setSelfFormProbe, buildWinServiceProbeScript, default: ext } = mod;
 
 function sandboxWrite(rel, content) {
   const full = path.join(sandbox, rel);
@@ -137,6 +151,24 @@ test("api version：假 st JSON 透传 + lastReport", async () => {
   assert.equal(j.st.version, "0.1.0-st");
 });
 
+test("npmVersionCheck：node + npm-cli.js 直调（Windows 无 shell 不能 spawn npm.cmd）", async () => {
+  const cfgDir = path.join(sandbox, "npmv");
+  fs.mkdirSync(cfgDir, { recursive: true });
+  const seen = [];
+  setSpawnRunner(async (cmd, args) => {
+    seen.push({ cmd, args: [...args] });
+    if (args[0] === "upgrade") return { code: 0, stdout: "{}", stderr: "" };
+    return { code: 0, stdout: "0.20.0-aiti.1\n", stderr: "" };
+  });
+  const r = await mod.npmVersionCheck({ pkgDir: cfgDir, pkgName: "@aiti-ai/pi-web" });
+  const call = seen.find((s) => s.args.includes("view"));
+  assert.ok(call, "npm view must be spawned");
+  assert.equal(call.cmd, process.execPath, "must run node directly, not bare npm");
+  assert.ok(call.args[0].endsWith("npm-cli.js"), "first arg must be the npm-cli.js entry");
+  assert.equal(r.latest, "0.20.0-aiti.1");
+  setSpawnRunner(ORIGINAL_SPAWN_RUNNER);
+});
+
 test("api status：无 live 时降级 CLI（source: cli）", async () => {
   const res = await api("GET", "status");
   assert.equal(res.status, 200);
@@ -173,6 +205,192 @@ test("api events：无 live → 503 JSON", async () => {
   assert.equal(res.status, 503);
   const j = await res.json();
   assert.match(j.error, /no live assistant/);
+});
+
+test("api launch：无任何可用 config（不可生成）→ 400 + updater-not-configured code", async () => {
+  // generation needs a discoverable install (PI_WEB_PKG_DIR); scrub it so the
+  // sandbox has no upgrade semantics at all
+  const prev = process.env.PI_WEB_PKG_DIR;
+  delete process.env.PI_WEB_PKG_DIR;
+  try {
+    const res = await api("POST", "launch", {});
+    assert.equal(res.status, 400);
+    const j = await res.json();
+    assert.match(j.error, /no upgrade config/);
+    assert.equal(j.code, "updater-not-configured");
+  } finally {
+    if (prev !== undefined) process.env.PI_WEB_PKG_DIR = prev;
+  }
+});
+
+test("api launch：无任何 config 时就地生成 assist-upgrade 配置（内置更新按钮零配置两阶段）", async () => {
+  const prev = process.env.PI_WEB_PKG_DIR;
+  process.env.PI_WEB_PKG_DIR = fakePiWebInstall();
+  writeSelfRunRecord(30141);
+  const seen = {};
+  setLaunchDeps({
+    probeSudoFn: async () => true,
+    spawnRunnerFn: async (argv) => { seen.argv = argv; return { code: 0, stderr: "" }; },
+    waitForReadyFn: async () => {
+      sandboxWrite(".svc-assistant/lock.json", JSON.stringify({ pid: 1, port: 45231, runDir: path.join(sandbox, ".svc-assistant/run-z"), ts: "now" }));
+      sandboxWrite(".svc-assistant/run-z/.assistant-token", "tok-z");
+      return JSON.parse(fs.readFileSync(path.join(sandbox, ".svc-assistant/lock.json"), "utf8"));
+    },
+    probeCandidatesFn: async () => [{ url: "http://127.0.0.1:45231", reachable: true, source: "loopback" }],
+  });
+  try {
+    const res = await api("POST", "launch", {}, { configDir: sandbox });
+    const j = await res.json();
+    assert.equal(j.launched, true, "launch must self-generate the upgrade config");
+    const generatedPath = path.join(sandbox, "assist-upgrade.generated.json");
+    assert.ok(fs.existsSync(generatedPath), "generated config written to configDir");
+    assert.ok(String(seen.argv || []).includes(generatedPath), "spawned argv must reference the generated config");
+    const cfg = JSON.parse(fs.readFileSync(generatedPath, "utf8"));
+    assert.equal(cfg.plan, "upgrade");
+    assert.ok(Array.isArray(cfg.upgrade?.prefetchCommands) && cfg.upgrade.prefetchCommands.length > 0, "npm-channel prefetch commands embedded");
+  } finally {
+    resetLaunchDeps();
+    setSelfFormProbe(null);
+    if (prev !== undefined) process.env.PI_WEB_PKG_DIR = prev; else delete process.env.PI_WEB_PKG_DIR;
+    cleanSelfRunRecord();
+    fs.rmSync(path.join(sandbox, "assist-upgrade.generated.json"), { force: true });
+    fs.rmSync(path.join(sandbox, ".svc-assistant/lock.json"), { force: true });
+  }
+});
+
+test("api launch：识别为 Windows 服务（SCM 按 PID 反查）→ config 用 win-service 管理器", async () => {
+  const prev = process.env.PI_WEB_PKG_DIR;
+  process.env.PI_WEB_PKG_DIR = fakePiWebInstall();
+  writeSelfRunRecord(30141);
+  setSelfFormProbe(() => ({ kind: "windows-service", serviceName: "piweb-nssm" }));
+  const seen = {};
+  setLaunchDeps({
+    probeSudoFn: async () => true,
+    spawnRunnerFn: async (argv) => { seen.argv = argv; return { code: 0, stderr: "" }; },
+    waitForReadyFn: async () => {
+      sandboxWrite(".svc-assistant/lock.json", JSON.stringify({ pid: 1, port: 45231, runDir: path.join(sandbox, ".svc-assistant/run-s"), ts: "now" }));
+      sandboxWrite(".svc-assistant/run-s/.assistant-token", "tok-s");
+      return JSON.parse(fs.readFileSync(path.join(sandbox, ".svc-assistant/lock.json"), "utf8"));
+    },
+    probeCandidatesFn: async () => [{ url: "http://127.0.0.1:45231", reachable: true, source: "loopback" }],
+  });
+  try {
+    const res = await api("POST", "launch", {}, { configDir: sandbox });
+    const j = await res.json();
+    assert.equal(j.launched, true);
+    const cfg = JSON.parse(fs.readFileSync(path.join(sandbox, "assist-upgrade.generated.json"), "utf8"));
+    assert.equal(cfg.service.manager, "win-service", "NSSM/SCM service must use the win-service manager");
+    assert.equal(cfg.service.name, "piweb-nssm", "service name must come from auto-detection");
+    assert.equal(cfg.service.stop, undefined, "manager form must not carry direct commands (validator: not both)");
+  } finally {
+    resetLaunchDeps();
+    setSelfFormProbe(null);
+    if (prev !== undefined) process.env.PI_WEB_PKG_DIR = prev; else delete process.env.PI_WEB_PKG_DIR;
+    cleanSelfRunRecord();
+    fs.rmSync(path.join(sandbox, "assist-upgrade.generated.json"), { force: true });
+    fs.rmSync(path.join(sandbox, ".svc-assistant/lock.json"), { force: true });
+  }
+});
+
+test("api launch：识别为 systemd 单元 → config 用 systemd 管理器", async () => {
+  const prev = process.env.PI_WEB_PKG_DIR;
+  process.env.PI_WEB_PKG_DIR = fakePiWebInstall();
+  writeSelfRunRecord(30141);
+  setSelfFormProbe(() => ({ kind: "systemd", serviceName: "piweb.service" }));
+  const seen = {};
+  setLaunchDeps({
+    probeSudoFn: async () => true,
+    spawnRunnerFn: async (argv) => { seen.argv = argv; return { code: 0, stderr: "" }; },
+    waitForReadyFn: async () => {
+      sandboxWrite(".svc-assistant/lock.json", JSON.stringify({ pid: 1, port: 45231, runDir: path.join(sandbox, ".svc-assistant/run-d"), ts: "now" }));
+      sandboxWrite(".svc-assistant/run-d/.assistant-token", "tok-d");
+      return JSON.parse(fs.readFileSync(path.join(sandbox, ".svc-assistant/lock.json"), "utf8"));
+    },
+    probeCandidatesFn: async () => [{ url: "http://127.0.0.1:45231", reachable: true, source: "loopback" }],
+  });
+  try {
+    const res = await api("POST", "launch", {}, { configDir: sandbox });
+    const j = await res.json();
+    assert.equal(j.launched, true);
+    const cfg = JSON.parse(fs.readFileSync(path.join(sandbox, "assist-upgrade.generated.json"), "utf8"));
+    assert.equal(cfg.service.manager, "systemd");
+    assert.equal(cfg.service.name, "piweb.service");
+  } finally {
+    resetLaunchDeps();
+    setSelfFormProbe(null);
+    if (prev !== undefined) process.env.PI_WEB_PKG_DIR = prev; else delete process.env.PI_WEB_PKG_DIR;
+    cleanSelfRunRecord();
+    fs.rmSync(path.join(sandbox, "assist-upgrade.generated.json"), { force: true });
+    fs.rmSync(path.join(sandbox, ".svc-assistant/lock.json"), { force: true });
+  }
+});
+
+test("buildWinServiceProbeScript：排除基础设施宿主（svchost/schtask 链不误匹配 Schedule 服务）", () => {
+  const script = mod.buildWinServiceProbeScript(12345);
+  assert.ok(script.includes("svchost.exe"), "exclusion list present");
+  assert.ok(script.includes("Get-CimInstance Win32_Service"));
+  assert.ok(script.includes("$cur = 12345"));
+});
+
+test("api preflight：自管主机（可生成）→ configured=true，无需手写 settings", async () => {
+  const cfgDir = path.join(sandbox, "preflight-selfmanaged");
+  fs.mkdirSync(cfgDir, { recursive: true });
+  const stCli = path.join(cfgDir, "st.js");
+  fs.writeFileSync(stCli, "");
+  fs.writeFileSync(path.join(cfgDir, "updater-settings.json"), JSON.stringify({
+    stCli,
+    piWebPort: 20399,
+    pkgDir: fakePiWebInstall(),
+  }));
+  const prev = process.env.PI_WEB_PKG_DIR;
+  delete process.env.PI_WEB_PKG_DIR; // generation must come from settings.pkgDir alone
+  setSpawnRunner(async (_st, args) => {
+    if (args.includes("--prefetch-status")) return { code: 0, stdout: JSON.stringify({ channel: "npm", stagedReady: false }), stderr: "" };
+    return { code: 0, stdout: "{}", stderr: "" };
+  });
+  try {
+    const res = await api("GET", "preflight", null, { configDir: cfgDir });
+    const body = await res.json();
+    assert.equal(body.configured, true, "generable upgrade semantics count as configured");
+  } finally {
+    if (prev !== undefined) process.env.PI_WEB_PKG_DIR = prev;
+    setSpawnRunner(ORIGINAL_SPAWN_RUNNER);
+  }
+});
+
+test("api launch：无手写 settings 时就地生成 assist-upgrade 配置并复用（自管主机零配置两阶段）", async () => {
+  // no updater-settings.json at all — generation must come from the self run
+  // record (port) + the running install (command blocks)
+  writeSelfRunRecord(30141);
+  const seen = {};
+  setLaunchDeps({
+    probeSudoFn: async () => true,
+    spawnRunnerFn: async (argv) => { seen.argv = argv; return { code: 0, stderr: "" }; },
+    waitForReadyFn: async () => {
+      sandboxWrite(".svc-assistant/lock.json", JSON.stringify({ pid: 1, port: 45231, runDir: path.join(sandbox, ".svc-assistant/run-g"), ts: "now" }));
+      sandboxWrite(".svc-assistant/run-g/.assistant-token", "tok-g");
+      return JSON.parse(fs.readFileSync(path.join(sandbox, ".svc-assistant/lock.json"), "utf8"));
+    },
+    probeCandidatesFn: async () => [{ url: "http://127.0.0.1:45231", reachable: true, source: "loopback" }],
+  });
+  try {
+    const res = await api("POST", "launch", {}, { configDir: sandbox });
+    const j = await res.json();
+    assert.equal(j.launched, true, "generated assist config must launch the assistant");
+    const generatedPath = path.join(sandbox, "assist-upgrade.generated.json");
+    assert.ok(String(seen.argv || []).includes(generatedPath), "spawned argv must reference the generated config");
+    const cfg = JSON.parse(fs.readFileSync(generatedPath, "utf8"));
+    assert.equal(cfg.plan, "upgrade");
+    assert.equal(cfg.parent.port, 30141, "port must come from the self run record, not a hardcoded default");
+    assert.ok(cfg.service.start, "bare install needs a direct start command (no manager)");
+    assert.ok(cfg.service.stop, "bare install needs a direct stop command (validator requirement)");
+    assert.ok(String(cfg.upgrade.verify.url).includes(":30141/"), "verify URL must target the real port");
+  } finally {
+    resetLaunchDeps();
+    cleanSelfRunRecord();
+    fs.rmSync(path.join(sandbox, "assist-upgrade.generated.json"), { force: true });
+    fs.rmSync(path.join(sandbox, ".svc-assistant/lock.json"), { force: true });
+  }
 });
 
 test("api events：lock+token 齐备 → 对不可达端口优雅失败（200/503 均可）", async () => {
@@ -522,8 +740,9 @@ test("npm version check: older current vs newer latest → upToDate=false", asyn
     npmCheck: { pkgDir, pkgName: "@aiti-ai/pi-web", registry: "https://registry.example" },
   }));
   setSpawnRunner(async (_file, args) => {
-    if (args[0] === "view") {
-      assert.equal(args[1], "@aiti-ai/pi-web");
+    const vi = args.indexOf("view");
+    if (vi !== -1) {
+      assert.equal(args[vi + 1], "@aiti-ai/pi-web");
       assert.ok(args.includes("https://registry.example"), "configured registry must be passed through");
       return { code: 0, stdout: "0.18.0-aiti.2\n", stderr: "" };
     }
@@ -549,7 +768,7 @@ test("npm version check: current equals latest → upToDate=true", async () => {
     npmCheck: { pkgDir, pkgName: "@aiti-ai/pi-web" },
   }));
   setSpawnRunner(async (_file, args) => {
-    if (args[0] === "view") return { code: 0, stdout: "v0.18.0-aiti.2\n", stderr: "" };
+    if (args.includes("view")) return { code: 0, stdout: "v0.18.0-aiti.2\n", stderr: "" };
     return ORIGINAL_SPAWN_RUNNER(_file, args);
   });
   const res = await api("GET", "version", null, { configDir: sandbox });
@@ -584,7 +803,7 @@ test("npm version check: npm view failure surfaces as error, latest null", async
     npmCheck: { pkgDir, pkgName: "@aiti-ai/pi-web" },
   }));
   setSpawnRunner(async (_file, args) => {
-    if (args[0] === "view") return { code: 1, stdout: "", stderr: "npm ERR! network" };
+    if (args.includes("view")) return { code: 1, stdout: "", stderr: "npm ERR! network" };
     return ORIGINAL_SPAWN_RUNNER(_file, args);
   });
   const res = await api("GET", "version", null, { configDir: sandbox });
@@ -870,21 +1089,28 @@ test("POST launch: sudo and user manager both unavailable → plain detached", a
   fs.rmSync(path.join(sandbox, "updater-settings.json"), { force: true });
 });
 
-test("POST launch: no upgrade config → 400; not-ready → 502", async () => {
-  sandboxWrite("updater-settings.json", JSON.stringify({ stCli: "/fake/st-cli" }));
-  const res = await api("POST", "launch", {}, { configDir: sandbox });
-  assert.equal(res.status, 400);
-  setLaunchDeps({
-    spawnRunnerFn: async () => ({ code: 0, stderr: "" }),
-    waitForReadyFn: async () => null,
-  });
-  sandboxWrite("updater-settings.json", JSON.stringify({ upgradeConfig: path.join(sandbox, "upg.json"), stCli: "/fake/st-cli" }));
-  const res2 = await api("POST", "launch", {}, { configDir: sandbox });
-  assert.equal(res2.status, 502);
-  const j2 = await res2.json();
-  assert.equal(j2.error, "assistant did not become ready in 20s");
-  resetLaunchDeps();
-  fs.rmSync(path.join(sandbox, "updater-settings.json"), { force: true });
+test("POST launch: no generatable config → 400; not-ready → 502", async () => {
+  // no settings.upgradeConfig AND no discoverable install → nothing generable
+  const prev = process.env.PI_WEB_PKG_DIR;
+  delete process.env.PI_WEB_PKG_DIR;
+  try {
+    sandboxWrite("updater-settings.json", JSON.stringify({ stCli: "/fake/st-cli" }));
+    const res = await api("POST", "launch", {}, { configDir: sandbox });
+    assert.equal(res.status, 400);
+    setLaunchDeps({
+      spawnRunnerFn: async () => ({ code: 0, stderr: "" }),
+      waitForReadyFn: async () => null,
+    });
+    sandboxWrite("updater-settings.json", JSON.stringify({ upgradeConfig: path.join(sandbox, "upg.json"), stCli: "/fake/st-cli" }));
+    const res2 = await api("POST", "launch", {}, { configDir: sandbox });
+    assert.equal(res2.status, 502);
+    const j2 = await res2.json();
+    assert.equal(j2.error, "assistant did not become ready in 20s");
+  } finally {
+    resetLaunchDeps();
+    if (prev !== undefined) process.env.PI_WEB_PKG_DIR = prev;
+    fs.rmSync(path.join(sandbox, "updater-settings.json"), { force: true });
+  }
 });
 
 test("POST launch: systemd-run failure surfaces as 502 with detail", async () => {
@@ -1156,6 +1382,55 @@ test("GET /preflight: channel + staged state + running prefetch", async () => {
   assert.equal(body.channel, "npm");
   assert.equal(body.stagedReady, true);
   assert.equal(body.prefetchRunning, true);
+  // settings file has no upgradeConfig → the st upgrade path is unconfigured:
+  // the client must not arm the Update-button takeover or enable phase buttons.
+  assert.equal(body.configured, false);
+});
+
+test("GET /preflight: configured=true when the st upgrade flow is runnable (real stCli + upgradeConfig)", async () => {
+  const cfgDir = path.join(sandbox, "preflight-configured");
+  fs.mkdirSync(cfgDir, { recursive: true });
+  const stCli = path.join(cfgDir, "st.js");
+  fs.writeFileSync(stCli, "");
+  fs.writeFileSync(path.join(cfgDir, "updater-settings.json"), JSON.stringify({
+    stCli,
+    upgradeConfig: path.join(sandbox, "upg.json"),
+    pkgDir: fakePiWebInstall(),
+  }));
+  setSpawnRunner(async () => ({ code: 0, stdout: "{}", stderr: "" }));
+  const res = await api("GET", "preflight", null, { configDir: cfgDir });
+  const body = await res.json();
+  assert.equal(body.configured, true);
+});
+
+test("stCli 自动发现：兄弟扩展的 node_modules（自动安装机制的落包位置）", () => {
+  const extsDir = path.join(sandbox, "exts");
+  const updaterDir = path.join(extsDir, "aiti-updater");
+  const stCli = path.join(extsDir, "service-tunnels", "node_modules", "service-tunnels", "dist", "cli.js");
+  fs.mkdirSync(path.dirname(stCli), { recursive: true });
+  fs.writeFileSync(stCli, "");
+  const s = resolveSettings({ configDir: path.join(updaterDir, "config"), dir: updaterDir });
+  assert.equal(s.stCli, stCli, "sibling service-tunnels extension dependency must be discovered");
+});
+
+test("stCli 自动发现：webRoot node_modules 兜底 + 显式配置不被覆盖", () => {
+  const webRoot = path.join(sandbox, "webroot");
+  const stCli = path.join(webRoot, "node_modules", "service-tunnels", "dist", "cli.js");
+  fs.mkdirSync(path.dirname(stCli), { recursive: true });
+  fs.writeFileSync(stCli, "");
+  const prev = process.env.PI_WEB_PKG_DIR;
+  process.env.PI_WEB_PKG_DIR = webRoot;
+  try {
+    const s = resolveSettings({ configDir: path.join(sandbox, "no-sibling", "config"), dir: path.join(sandbox, "no-sibling") });
+    assert.equal(s.stCli, stCli, "webRoot node_modules must be discovered when no sibling exists");
+    // explicit settings file wins over discovery
+    fs.mkdirSync(path.join(sandbox, "explicit", "config"), { recursive: true });
+    fs.writeFileSync(path.join(sandbox, "explicit", "config", "updater-settings.json"), JSON.stringify({ stCli: "\\custom\\st.js" }));
+    const s2 = resolveSettings({ configDir: path.join(sandbox, "explicit", "config") });
+    assert.equal(s2.stCli, "\\custom\\st.js", "explicit settings file must not be overridden by discovery");
+  } finally {
+    if (prev === undefined) delete process.env.PI_WEB_PKG_DIR; else process.env.PI_WEB_PKG_DIR = prev;
+  }
 });
 
 test("POST /prefetch: writes the three command blocks and starts st prefetch --detach", async () => {
