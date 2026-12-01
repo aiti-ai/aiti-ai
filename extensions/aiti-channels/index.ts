@@ -192,7 +192,8 @@ async function journalTail(unit: string, n: number): Promise<string[]> {
   return new Promise((resolve) => {
     procRunner.probeRunner().then((probe) => {
       execFile("journalctl", ["--user", "-u", unit, "-n", String(n), "--no-pager", "-o", "cat"],
-        { timeout: 5000, env: { ...process.env, ...probe.env }, encoding: "utf8", maxBuffer: 2 * 1024 * 1024 },
+        {
+ windowsHide: true, timeout: 5000, env: { ...process.env, ...probe.env }, encoding: "utf8", maxBuffer: 2 * 1024 * 1024 },
         (err, stdout) => resolve(err ? [] : String(stdout).split(/\r?\n/).filter(Boolean)));
     }).catch(() => resolve([]));
   });

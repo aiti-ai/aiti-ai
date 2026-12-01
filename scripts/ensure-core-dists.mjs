@@ -60,6 +60,7 @@ for (const rel of CORES) {
   const reason = distMtime === 0 ? "dist missing" : "dist stale (a build input is newer)";
   console.log(`[ensure-core-dists] ${rel}: ${reason} → npm run build`);
   const r = spawnSync("npm", ["run", "build"], {
+    windowsHide: true,
     cwd: pkgDir,
     stdio: "inherit",
     shell: process.platform === "win32", // npm.cmd needs a shell on Windows

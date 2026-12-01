@@ -212,7 +212,7 @@ with bilingual Highlights (### 中文 + ### English) and the user-confirmation m
   const skipExternal = args.includes("--skip-external");
   const checker = join(REPO, "scripts", "check-external-deps.mjs");
   if (!skipExternal && existsSync(checker)) {
-    const r = spawnSync(process.execPath, [checker, "--target", "official"], { cwd: REPO, encoding: "utf8" });
+    const r = spawnSync(process.execPath, [checker, "--target", "official"], { windowsHide: true, cwd: REPO, encoding: "utf8" });
     if (r.status !== 0) {
       const detail = `${r.stdout || ""}${r.stderr || ""}`.trim().split("\n").slice(-14).join("\n");
       console.error(`[release-tag] ✗ external dependency floors are not satisfied on npmjs:\n${detail}`);

@@ -70,6 +70,7 @@ export async function runGit(store, args, opts = {}) {
   const { args: prefix, env } = gitPrefix(store);
   try {
     const stdout = await execFileAsync("git", [...prefix, ...args], {
+      windowsHide: true,
       cwd: store.workTree,
       env,
       // stdin 仅在需要 input 时接管道（update-ref --stdin 等）；否则 ignore——

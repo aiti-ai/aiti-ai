@@ -254,6 +254,7 @@ export async function stopService(paths: ServicePaths): Promise<{ ok: boolean; e
   const { cmd, file, args } = scriptFor();
   return new Promise((resolveP) => {
     execFile(cmd, [...args, file, "stop"], {
+      windowsHide: true,
       cwd: SERVICE_DIR,
       env: { ...process.env, AITI_TTS_HOME: paths.home },
       timeout: 30000,
@@ -345,7 +346,8 @@ function findFfmpeg(): string | null {
 
 function runFfmpeg(args: string[]): Promise<void> {
   return new Promise((resolveP, reject) => {
-    execFile(findFfmpeg() || "ffmpeg", args, { timeout: 60000 }, (err, _out, stderr) => {
+    execFile(findFfmpeg() || "ffmpeg", args, {
+ windowsHide: true, timeout: 60000 }, (err, _out, stderr) => {
       if (err) reject(new Error(String(stderr || err.message).slice(-400)));
       else resolveP();
     });
@@ -356,7 +358,8 @@ function runFfmpeg(args: string[]): Promise<void> {
 function probeDuration(file: string): Promise<number | null> {
   return new Promise((resolveP) => {
     const exe = findFfmpeg()?.replace(/ffmpeg(\.exe)?$/, process.platform === "win32" ? "ffprobe.exe" : "ffprobe") || "ffprobe";
-    execFile(exe, ["-v", "error", "-show_entries", "format=duration", "-of", "default=nw=1:nk=1", file], { timeout: 15000 },
+    execFile(exe, ["-v", "error", "-show_entries", "format=duration", "-of", "default=nw=1:nk=1", file], {
+ windowsHide: true, timeout: 15000 },
       (err, stdout) => {
         if (err) return resolveP(null);
         const n = parseFloat(String(stdout).trim());

@@ -415,6 +415,7 @@ export function execCbcTurn(opts: {
   });
   return new Promise((resolve, reject) => {
     const child = spawn(launch.command, launch.args, {
+            windowsHide: true,
             shell: launch.shell,
 cwd: opts.cwd,
       stdio: ["ignore", "pipe", "pipe"],

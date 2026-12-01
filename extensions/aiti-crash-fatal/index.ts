@@ -201,7 +201,7 @@ export default {
         } catch { /* no bak */ }
         if (!content) {
           // bak 缺失/空 → 从 git 已提交版兑底（app/page.tsx 是已提交文件，git show 必得原版）
-          content = execSync("git show HEAD:app/page.tsx", { cwd: process.cwd(), encoding: "utf8" });
+          content = execSync("git show HEAD:app/page.tsx", { cwd: process.cwd(), encoding: "utf8", windowsHide: true });
         }
         await fs.writeFile(TARGET, content, "utf8");
         await fs.unlink(BAK).catch(() => {});
@@ -249,7 +249,7 @@ export default {
         } catch { /* no bak */ }
         if (!content) {
           // bak 缺失/被污染 → git 已提交版兑底（AppShell.tsx 是已提交文件）
-          content = execSync("git show HEAD:components/AppShell.tsx", { cwd: process.cwd(), encoding: "utf8" });
+          content = execSync("git show HEAD:components/AppShell.tsx", { cwd: process.cwd(), encoding: "utf8", windowsHide: true });
         }
         await fs.writeFile(BUILD_TARGET, content, "utf8");
         await fs.unlink(BUILD_BAK).catch(() => {});

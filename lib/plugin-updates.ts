@@ -103,6 +103,7 @@ async function runCommand(
   // spawn (CVE-2024-27980); run the bundled `npm-cli.js` through `node`.
   const invocation = command === "npm" ? nodeCliInvocation("npm", args) : { command, args };
   const { stdout } = await execFileAsync(invocation.command, invocation.args, {
+    windowsHide: true,
     cwd: options.cwd,
     env: updateCheckEnvironment(options.env),
     encoding: "utf8",

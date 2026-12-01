@@ -20,6 +20,13 @@ export interface AcpRpcHandlers {
   onRequest(method: string, params: unknown, rawId: number): Promise<unknown> | unknown;
   /** Notification listener (session/update, session/current_mode_update, ...). */
   onNotification?(method: string, params: unknown): void;
+  /**
+   * A response arrived for an id this connection never issued. Multi-client wrappers
+   * broadcast the agent's stdout to every attached client, so another pi-web instance's
+   * request settles here too — this is the only signal that a turn driven elsewhere
+   * ended (the prompt response is addressed to its requester).
+   */
+  onForeignResponse?(msg: { result?: unknown; error?: unknown }): void;
 }
 
 interface PendingEntry {
@@ -78,6 +85,10 @@ export class AcpRpc {
         // that distinguishes "agent never replied" from "replied after our timeout".
         const hint = msg.error?.message ?? msg.result?.stopReason ?? "no-payload";
         this.log(`response for unknown id=${id} dropped (${String(hint)})`);
+        // Another client's request settled (multi-attach wrapper broadcasting stdout).
+        try {
+          this.handlers.onForeignResponse?.({ result: msg.result, error: msg.error });
+        } catch { /* a consumer bug must not break the transport */ }
         return;
       }
       this.pending.delete(id);

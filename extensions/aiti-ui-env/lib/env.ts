@@ -97,7 +97,8 @@ export interface RunResult {
 
 function runCmd(cmd: string, args: string[], timeoutMs = 3000): Promise<string> {
   return new Promise((resolve) => {
-    execFile(cmd, args, { timeout: timeoutMs, encoding: "utf8", maxBuffer: 1 << 20 },
+    execFile(cmd, args, {
+ windowsHide: true, timeout: timeoutMs, encoding: "utf8", maxBuffer: 1 << 20 },
       (err: Error | null, stdout: string) => resolve(err ? "" : String(stdout)));
   });
 }
@@ -105,7 +106,8 @@ function runCmd(cmd: string, args: string[], timeoutMs = 3000): Promise<string> 
 /** 执行并拿二进制输出（VNC 密码文件是 8 字节二进制，utf8 会损坏）；可喂 stdin。 */
 function runCmdBuf(cmd: string, args: string[], input?: Buffer, timeoutMs = 8000): Promise<{ ok: boolean; out: Buffer }> {
   return new Promise((resolve) => {
-    const child = spawn(cmd, args, { timeout: timeoutMs, stdio: [input ? "pipe" : "ignore", "pipe", "ignore"] });
+    const child = spawn(cmd, args, {
+ windowsHide: true, timeout: timeoutMs, stdio: [input ? "pipe" : "ignore", "pipe", "ignore"] });
     const chunks: Buffer[] = [];
     let done = false;
     const fin = (ok: boolean) => { if (!done) { done = true; resolve({ ok, out: Buffer.concat(chunks) }); } };
@@ -987,7 +989,8 @@ async function detectSurvivorMode(): Promise<SurvivorMode> {
     if (!fs.existsSync(busPath) || !(await resolveBin("systemd-run"))) return survivorMode;
     const ok = await new Promise<boolean>((res) => {
       const p = spawn("systemd-run", ["--user", `--unit=ui-env-probe-${Date.now().toString(36)}`, "--collect", "--", "true"],
-        { detached: true, stdio: "ignore", env: { ...process.env, ...userManagerEnv() } });
+        {
+ windowsHide: true, detached: true, stdio: "ignore", env: { ...process.env, ...userManagerEnv() } });
       p.on("exit", (c) => res(c === 0));
       p.on("error", () => res(false));
       setTimeout(() => res(false), 6000).unref();
@@ -1017,13 +1020,15 @@ async function spawnSurvivor(name: string, shLine: string, env: Record<string, s
   try {
     const u = await survivorUnitArgs(name, env);
     if (u) {
-      const c = spawn(u.sd, [...u.pre, "sh", "-c", shLine], { detached: true, stdio: "ignore", env: { ...process.env, ...userManagerEnv() } });
+      const c = spawn(u.sd, [...u.pre, "sh", "-c", shLine], {
+ windowsHide: true, detached: true, stdio: "ignore", env: { ...process.env, ...userManagerEnv() } });
       c.on("error", () => { /* probe already validated the unit path */ });
       c.unref();
       return;
     }
   } catch { /* fall back */ }
-  const c = spawn("sh", ["-c", shLine], { detached: true, stdio: "ignore", env: { ...process.env, ...env } });
+  const c = spawn("sh", ["-c", shLine], {
+ windowsHide: true, detached: true, stdio: "ignore", env: { ...process.env, ...env } });
   c.on("error", () => {});
   c.unref();
 }
@@ -1033,13 +1038,15 @@ async function spawnSurvivorArgv(name: string, exe: string, args: string[], env:
   try {
     const u = await survivorUnitArgs(name, env);
     if (u) {
-      const c = spawn(u.sd, [...u.pre, exe, ...args], { detached: true, stdio: "ignore", env: { ...process.env, ...userManagerEnv() } });
+      const c = spawn(u.sd, [...u.pre, exe, ...args], {
+ windowsHide: true, detached: true, stdio: "ignore", env: { ...process.env, ...userManagerEnv() } });
       c.on("error", () => {});
       c.unref();
       return;
     }
   } catch { /* fall back */ }
-  const c = spawn(exe, args, { detached: true, stdio: ["ignore", "ignore", "ignore"], env: { ...process.env, ...env } });
+  const c = spawn(exe, args, {
+ windowsHide: true, detached: true, stdio: ["ignore", "ignore", "ignore"], env: { ...process.env, ...env } });
   c.on("error", () => {});
   c.unref();
 }
@@ -1061,7 +1068,8 @@ async function spawnSurvivorPid(name: string, exe: string, args: string[], env: 
     const u = await survivorUnitArgs(name, env);
     if (u) {
       const inner = `exec ${shq(exe)} ${args.map(shq).join(" ")}` + (logFile ? ` >> ${shq(logFile)} 2>&1` : "");
-      const c = spawn(u.sd, [...u.pre, "sh", "-c", inner], { detached: true, stdio: "ignore", env: { ...process.env, ...userManagerEnv() } });
+      const c = spawn(u.sd, [...u.pre, "sh", "-c", inner], {
+ windowsHide: true, detached: true, stdio: "ignore", env: { ...process.env, ...userManagerEnv() } });
       c.on("error", () => {});
       c.unref();
       for (let i = 0; i < 3; i++) { await sleep(400); const pid = await unitMainPid(u.unit); if (pid) return pid; }
@@ -1073,7 +1081,8 @@ async function spawnSurvivorPid(name: string, exe: string, args: string[], env: 
   if (logFile) {
     try { logFd = fs.openSync(logFile, "a"); stdio = ["ignore", logFd, logFd]; } catch { /* ignore */ }
   }
-  const p = spawn(exe, args, { detached: true, stdio, env: { ...process.env, ...env } });
+  const p = spawn(exe, args, {
+ windowsHide: true, detached: true, stdio, env: { ...process.env, ...env } });
   p.on("error", () => { /* missing binary etc.: port re-probe decides */ });
   p.unref();
   return p.pid ?? null;
@@ -1581,7 +1590,8 @@ function sleep(ms: number): Promise<void> { return new Promise((r) => setTimeout
 
 function execFilePromise(cmd: string, args: string[], timeoutMs: number, env?: Record<string, string>): Promise<{ err: Error | null; out: string }> {
   return new Promise((resolve) => {
-    execFile(cmd, args, { timeout: timeoutMs, encoding: "utf8", ...(env ? { env: { ...process.env, ...env } } : {}) }, (err, stdout) => resolve({ err, out: String(stdout) }));
+    execFile(cmd, args, {
+ windowsHide: true, timeout: timeoutMs, encoding: "utf8", ...(env ? { env: { ...process.env, ...env } } : {}) }, (err, stdout) => resolve({ err, out: String(stdout) }));
   });
 }
 
@@ -2147,7 +2157,8 @@ async function readXClipboard(display: string, auth?: string | null): Promise<st
   if (auth) env.XAUTHORITY = auth; else delete env.XAUTHORITY;
   for (const sel of ["clipboard", "primary"]) {
     const text = await new Promise<string | null>((resolve) => {
-      execFile("xclip", ["-selection", sel, "-o"], { timeout: 3000, encoding: "utf8", maxBuffer: 1 << 20, env },
+      execFile("xclip", ["-selection", sel, "-o"], {
+ windowsHide: true, timeout: 3000, encoding: "utf8", maxBuffer: 1 << 20, env },
         (err: Error | null, stdout: unknown) => resolve(err ? null : String(stdout ?? "")));
     });
     if (text) return text;
@@ -2243,7 +2254,8 @@ async function writeXClipboard(display: string, auth: string | null | undefined,
     let settled = false;
     const done = (ok: boolean) => { if (!settled) { settled = true; resolve(ok); } };
     try {
-      const p = spawn("xclip", ["-selection", "clipboard", "-in"], { env, stdio: ["pipe", "ignore", "ignore"], detached: true });
+      const p = spawn("xclip", ["-selection", "clipboard", "-in"], {
+ windowsHide: true, env, stdio: ["pipe", "ignore", "ignore"], detached: true });
       p.on("error", () => done(false));
       p.on("exit", (code) => done(code === 0));
       try { p.stdin.on("error", () => { /* 进程提前退出等 */ }); p.stdin.end(text, "utf8"); } catch { done(false); }
@@ -2601,7 +2613,8 @@ export async function checkDeps(refresh = false, locale?: string | null): Promis
 /** 大缓冲执行（apt/dnf 输出可能超 1MB） */
 function installExec(cmd: string, args: string[], timeoutMs: number): Promise<string> {
   return new Promise((resolve) => {
-    execFile(cmd, args, { timeout: timeoutMs, encoding: "utf8", maxBuffer: 16 << 20 }, (err, stdout) => resolve(String(stdout || "") + (err ? `\n[exit ${(err as any).code ?? "err"}]` : "")));
+    execFile(cmd, args, {
+ windowsHide: true, timeout: timeoutMs, encoding: "utf8", maxBuffer: 16 << 20 }, (err, stdout) => resolve(String(stdout || "") + (err ? `\n[exit ${(err as any).code ?? "err"}]` : "")));
   });
 }
 

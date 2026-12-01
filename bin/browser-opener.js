@@ -24,11 +24,13 @@ function openInBrowser(url, platform = process.platform) {
     // `start` is a cmd.exe built-in, so invoke cmd directly. The empty
     // title argument is required by `start` before the target URL.
     opener = spawn(process.env.ComSpec || "cmd.exe", ["/c", "start", "", url], {
+      windowsHide: true,
       stdio: "ignore",
       detached: true,
     });
   } else {
     opener = spawn(platform === "darwin" ? "open" : "xdg-open", [url], {
+      windowsHide: true,
       stdio: "ignore",
       detached: true,
     });

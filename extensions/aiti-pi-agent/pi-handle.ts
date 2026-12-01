@@ -215,6 +215,7 @@ export interface AgentStarterLike {
     command: string,
     args: string[],
     options?: {
+      windowsHide: true,
       env?: Record<string, string>;
       cwd?: string;
       shell?: boolean | string;
@@ -536,6 +537,7 @@ export class PiSpawnHandle extends RpcChildHost {
     // (older pi-web) this is the historical child_process.spawn.
     const child = opts.agentStarter
       ? await opts.agentStarter.spawn(launch.command, launch.args, {
+          windowsHide: true,
           shell: launch.shell,
           cwd: opts.cwd || process.cwd(),
           env: launch.env as Record<string, string>,
@@ -543,6 +545,7 @@ export class PiSpawnHandle extends RpcChildHost {
           sessionId: recordId,
         })
       : spawn(launch.command, launch.args, {
+          windowsHide: true,
           shell: launch.shell,
           cwd: opts.cwd || process.cwd(),
           stdio: ["pipe", "pipe", "pipe"],
@@ -928,7 +931,8 @@ export class PiSpawnHandle extends RpcChildHost {
    * source was refused and the copy could get a second agent). Kept for callers that
    * explicitly want pi's own fork semantics.
    */
-  async fork(entryId: string, opts?: { reset?: boolean; editEntryId?: string }): Promise<{ cancelled: boolean; newSessionFile?: string }> {
+  async fork(entryId: string, opts?: {
+ windowsHide: true, reset?: boolean; editEntryId?: string }): Promise<{ cancelled: boolean; newSessionFile?: string }> {
     const requested = opts?.reset && opts.editEntryId ? opts.editEntryId : entryId;
     const target = await this.resolveForkTarget(requested);
     const d = await this.request<{ cancelled?: boolean }>({ type: "fork", entryId: target }, { timeoutMs: RPC_CTRL_TIMEOUT_MS });

@@ -56,6 +56,7 @@ export interface ZcodeAgentStarterLike {
     command: string,
     args: string[],
     options?: {
+      windowsHide: true,
       env?: Record<string, string>;
       cwd?: string;
       shell?: boolean | string;
@@ -222,12 +223,14 @@ export class ZcodeAppServerConnection {
     // registry); absent = plain spawn.
     const child = this.opts.agentStarter
       ? await this.opts.agentStarter.spawn(launch.command, launch.args, {
+        windowsHide: true,
         cwd: this.opts.cwd,
         env: launch.env as Record<string, string>,
         agentKey: "zcode",
         sessionId: this.opts.registryKey || "",
       })
       : spawn(launch.command, launch.args, {
+        windowsHide: true,
         cwd: this.opts.cwd,
         stdio: ["pipe", "pipe", "pipe"],
         env: launch.env,

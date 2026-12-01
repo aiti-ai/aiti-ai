@@ -121,7 +121,8 @@ async function decryptedCopy(src: string, id: string, key: string): Promise<stri
     try { unlinkSync(dst); } catch { /* absent */ }
     // sqlcipher: open encrypted copy → export plaintext via sqlcipher_export
     const script = `PRAGMA key = "x'${key}'";\nATTACH DATABASE '${dst}' AS plain KEY '';\nSELECT sqlcipher_export('plain');\nDETACH plain;\n`;
-    await execFileAsync("sqlcipher", [tmpEnc], { input: script });
+    await execFileAsync("sqlcipher", [tmpEnc], {
+ windowsHide: true, input: script });
     try { unlinkSync(tmpEnc); unlinkSync(tmpEnc + "-wal"); unlinkSync(tmpEnc + "-shm"); } catch { /* best effort */ }
     return existsSync(dst) ? dst : null;
   } catch {
