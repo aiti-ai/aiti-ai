@@ -774,10 +774,12 @@ async function loadStateAsync(configDir) {
 function saveState(configDir, state) {
   // 原子写：先写临时文件再 rename（POSIX 原子），避免并发读者（UI/loadState/轮询）读到半截 JSON。
   // 正式路径带 _ 前缀 → 与 stateFile() 返回的正式路径再拼同名 `.tmp`，同目录保证 rename 同文件系统。
+  // mkdir 的是 cacheBase（state 的目标目录）而非 configDir：tmp 与目标都在 cache/ 下，
+  // cache/ 缺席时 rename 会 ENOENT（2026-12-01 验证发现，同步/异步两版同修）。
   try {
-    fs.mkdirSync(configDir, { recursive: true });
     const f = stateFile(configDir);
-    const tmp = path.join(configDir, path.basename(f) + ".tmp");
+    fs.mkdirSync(path.dirname(f), { recursive: true });
+    const tmp = f + ".tmp";
     fs.writeFileSync(tmp, JSON.stringify(state, null, 2) + "\n");
     fs.renameSync(tmp, f);
     return true;
@@ -786,9 +788,9 @@ function saveState(configDir, state) {
 // Async twin of saveState (same tmp+rename atomicity, promise-based) for the watch path.
 async function saveStateAsync(configDir, state) {
   try {
-    await fs.promises.mkdir(configDir, { recursive: true });
     const f = stateFile(configDir);
-    const tmp = path.join(configDir, path.basename(f) + ".tmp");
+    await fs.promises.mkdir(path.dirname(f), { recursive: true });
+    const tmp = f + ".tmp";
     await fs.promises.writeFile(tmp, JSON.stringify(state, null, 2) + "\n");
     await fs.promises.rename(tmp, f);
     return true;
