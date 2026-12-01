@@ -37,6 +37,7 @@ function pickI(hp: any, field: string): string {
 }
 import { dismissOnBack } from "@aiti-ai/ext-shared/overlay-back-client";
 import { extDisplayName } from "@aiti-ai/ext-shared/ext-display-names";
+import { fetchExtManifest } from "@aiti-ai/ext-shared/ext-manifest-client";
 import { usePresent, present, closePanel as closeDockPanel, dockTo, dockPref, setDockPref, clearDockPref, onPresentChange } from "@aiti-ai/ext-shared/ext-float-dock-lite";
 
 /** Right-panel dock itemKey (rightFileDock registration id "dialog" → composite aiti-helper:dialog).
@@ -464,9 +465,10 @@ export function AiHelperDialog(props: Record<string, any>) {
       .then((r) => r.json())
       .then((d) => { if (alive && d.ok) setHelpers(d.helpers || []); })
       .catch(() => {});
-    // 扩展清单（拿各扩展 icon 声明，分组头显示 logo）
-    fetch(apiUrl("/api/extensions/manifest"), { cache: "no-store" })
-      .then((r) => r.json())
+    // Extension manifest (each extension's declared icon, group header logos) —
+    // through the shared accessor: the host already pulled the full manifest on
+    // boot, so this rides the 304/reuse path instead of another full transfer.
+    fetchExtManifest({ apiUrl })
       .then((d) => {
         if (!alive || !d || !Array.isArray(d.extensions)) return;
         const m: Record<string, { icon?: string | null }> = {};
