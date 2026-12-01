@@ -768,7 +768,8 @@ try {
   // 复用合并面板与 l2Commit 上屏；无波形（无音频流）、无 2-pass。
   let l2WebRec: any = null;
   let l2WebInterim = "";      // webapi 尚未提交的 interim 文本（松手兜底上屏用）
-  let l2WebProbeTimer: ReturnType<typeof setTimeout> | null = null;  // 无响应判定 timer（stop/cancel 时清除）
+  let l2WebProbeTimer: ReturnType<typeof setTimeout> | null = null;  // 无响应判定 timer 句柄（stop/cancel 时清除）
+  let l2WebRoundEnded = false;   // 本轮已被用户主动结束（松手/取消/任意处）→ 延迟回调一律不动作
   const WEBAPI_OFF_KEY = "pi:aiti-input:webapi-unavailable";
   const WEBAPI_OFF_TTL = 60 * 60 * 1000;   // 失败记忆 1 小时：期间 🎤 直接走配置引擎（不再反复尝试+切换）；到时自动重试一次
   const webapiUnavailable = (): boolean => {
@@ -786,6 +787,7 @@ try {
     l2PanelKind = "webapi"; // 引擎 chip 显示「浏览器引擎」
     l2WebClosed = false;    // 新轮复位：上一轮收尾守卫不得拦截本轮识别事件
     l2WebInterim = "";
+    l2WebRoundEnded = false;
     const SR = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
     if (!SR) {
       // 浏览器不支持 → 直接回退配置引擎（不弹面板打扰）
@@ -866,7 +868,7 @@ try {
     rec.onresult = (ev: any) => { sawResultMark(); prevOnResult && prevOnResult(ev); };
     rec.onerror = (ev: any) => { sawResultMark(); prevOnError && prevOnError(ev); };
     if (l2WebProbeTimer) { clearTimeout(l2WebProbeTimer); }
-    const timeoutFallback = setTimeout(() => {
+    l2WebProbeTimer = setTimeout(() => {
       l2WebProbeTimer = null;
       rec.onresult = prevOnResult;
       rec.onerror = prevOnError;
@@ -1103,7 +1105,8 @@ try {
 
   const l2StopRecord = (cancel = false) => {
     if (l2WebRec) {
-      if (l2WebProbeTimer) { clearTimeout(l2WebProbeTimer); l2WebProbeTimer = null; } // 主动结束：不触发延迟回退
+      l2WebRoundEnded = true;   // 用户主动结束：延迟回调（无响应回退等）一律不动作
+      if (l2WebProbeTimer) { clearTimeout(l2WebProbeTimer); l2WebProbeTimer = null; }
       if (cancel) {
         // 取消：丢弃未提交文本，直接终止
         l2WebClosed = true;
@@ -1194,6 +1197,7 @@ try {
     // onend，l2Recording 会卡死在 true（下次 🎤 按不动）且「已取消」面板永久残留。这里先
     // 广播（l2StopVisualizer 内部，wasRecording 仍 true）再整体摘面板与复位。
     l2Canceled = true;
+    l2WebRoundEnded = true;
     if (l2WebRec) { try { l2WebRec.abort(); } catch {} l2WebRec = null; }
     if (l2VisStream) { try { l2VisStream.getTracks().forEach((t) => t.stop()); } catch {} l2VisStream = null; }
     l2StopVisualizer();
