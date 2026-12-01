@@ -305,21 +305,27 @@ try {
     hintRow.style.cssText = "display:flex;align-items:center;gap:8px;padding:0 12px 9px 12px;font-size:11px;color:var(--text-dim, #9ca3af);line-height:1.4";
     const hintText = document.createElement("span");
     hintText.style.cssText = "flex:1 1 auto;min-width:0";
-    hintText.textContent = l2Mode === "toggle" ? "点击任意处结束 · Esc 取消" : "上滑取消";
+    hintText.textContent = l2Mode === "toggle" ? "点击任意处结束" : "上滑取消";
     hintRow.appendChild(hintText);
-    // ⚙ 语音配置：停掉本轮录音并打开 ASR 面板（引擎/key/权限都在那里处理）
-    const gearBtn = document.createElement("button");
-    gearBtn.type = "button";
-    gearBtn.title = "语音识别配置";
-    gearBtn.textContent = "⚙";
-    gearBtn.style.cssText = "flex:0 0 auto;background:none;border:none;cursor:pointer;font-size:13px;color:var(--text-dim, #9ca3af);padding:0 2px;line-height:1";
-    gearBtn.addEventListener("click", () => {
+    // 右下角操作：✕ 取消（丢弃本轮）· ⚙ 配置（停本轮并打开 ASR 面板）
+    const mkBtn = (label: string, title: string, onClick: () => void) => {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.title = title;
+      b.textContent = label;
+      b.style.cssText = "flex:0 0 auto;background:none;border:none;cursor:pointer;font-size:12px;color:var(--text-dim, #9ca3af);padding:2px 4px;line-height:1;border-radius:6px";
+      b.addEventListener("mouseenter", () => { b.style.color = "var(--text,#e5e7eb)"; });
+      b.addEventListener("mouseleave", () => { b.style.color = "var(--text-dim, #9ca3af)"; });
+      b.addEventListener("click", onClick);
+      return b;
+    };
+    hintRow.appendChild(mkBtn("✕ 取消", "丢弃本次录音", () => l2CancelRecord()));
+    hintRow.appendChild(mkBtn("⚙ 设置", "语音识别配置（引擎/热词/权限）", () => {
       try {
         if (l2Recording || l2Starting) l2CancelRecord();
         (window as any).__aitiVoiceInputOpenPanel?.();
       } catch { /* panel opener absent */ }
-    });
-    hintRow.appendChild(gearBtn);
+    }));
     l2CandPanel.appendChild(hintRow);
     l2Cand('<span style="color:var(--text-dim, #9ca3af)">' + (streaming ? "实时识别中…" : "识别中…") + '</span>');
     l2StartAt = Date.now();
