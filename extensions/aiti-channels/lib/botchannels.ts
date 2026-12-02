@@ -11,7 +11,7 @@
  * （renderConfig 表单形状所限）；config 注释不保留。
  */
 import { spawn } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { closeSync, existsSync, mkdirSync, openSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { compareVersionTags, currentVersion } from "./installer.js";
 import { parseConfig, readConfigFile, type CcConfig, type CcProject } from "./config.js";
@@ -268,8 +268,13 @@ export function weixinSetupStart(ctx: BotChannelsCtx, project: string): { pid?: 
   const outPath = path.join(ctx.dataDir, "weixin-setup-out.txt");
   const errPath = path.join(ctx.dataDir, "weixin-setup-err.txt");
   mkdirSync(ctx.dataDir, { recursive: true });
+  // stdio 需要 fd 数字：spawn 的 stdio 数组不接受路径字符串
+  const outFd = openSync(outPath, "a");
+  const errFd = openSync(errPath, "a");
   const child = spawn(ctx.bin, ["weixin", "setup", "--config", ctx.configPath, "--project", project,
-    "--qr-image", qrPath, "--timeout", "600"], { detached: true, stdio: ["ignore", outPath, errPath] as any });
+    "--qr-image", qrPath, "--timeout", "600"], { detached: true, stdio: ["ignore", outFd, errFd] });
+  closeSync(outFd);
+  closeSync(errFd);
   child.unref();
   setupStates.set(ctx.instId, { pid: child.pid, qrPath, outPath, errPath, startedAt: Date.now() });
   return { pid: child.pid };
