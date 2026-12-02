@@ -58,6 +58,9 @@ export interface WorkspaceManageProps {
   hiddenWorkspaces: ReadonlySet<string>;
   onSelect: (root: string) => void;
   onClose: () => void;
+  /** Decoupled hosts: the entry button only signals; the dialog mounts at the picker
+   *  level and outlives the dropdown (which may close on an outside press anytime). */
+  onOpenManage?: () => void;
 }
 
 /** CWD picker 下拉底部的「⚙ 管理」入口。 */
@@ -76,7 +79,7 @@ export function WorkspaceManageEntry(props: WorkspaceManageProps) {
         )}
         label={t("sm.manageWorkspaces")}
         title={t("sm.manageWorkspacesTitle")}
-        onClick={() => setOpen(true)}
+        onClick={() => (props.onOpenManage ? props.onOpenManage() : setOpen(true))}
       />
     );
   }
@@ -250,7 +253,7 @@ export function ManageDialog(props: WorkspaceManageProps & { onCloseDialog: () =
   // 脱离该祖先链，fixed 恒相对视口。aiti-float（data-ext-float）按面板自身 DOM 接管，
   // 不受 portal 影响；真模态框保留 data-ext-float-keepmask（点外关闭随之失效）。
   return createPortal(
-    <div style={overlayStyle} onClick={close}>
+    <div style={overlayStyle}>
       <div
         onClick={(e) => e.stopPropagation()}
         data-ext-float="1" data-ext-float-w={560} data-ext-float-h={560} data-ext-float-full="1"
