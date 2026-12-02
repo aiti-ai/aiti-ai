@@ -89,6 +89,9 @@ export function BotChannelsColumn() {
     return d;
   };
 
+  /** go：跑一个就地动作，失败时把 failKey 文案放进错误条（面板跳转兜底共用）。 */
+  const go = (fn: () => Promise<boolean>, failKey: string) => () => { void (async () => { if (!(await fn())) setErr(t(failKey)); })(); };
+
   /** probe：既有 phase 机 + ready 时拉 config-read（项目/通道管理数据面）。 */
   const probe = async () => {
     const gen = ++genRef.current;
@@ -271,7 +274,6 @@ export function BotChannelsColumn() {
 
   // —— 非 ready：状态说明 + 就地动作（v2：needBin/needConfig 就地完成）——
   if (state.phase !== "ready") {
-    const go = (fn: () => Promise<boolean>, failKey: string) => () => { void (async () => { if (!(await fn())) setErr(t(failKey)); })(); };
     const meta: { label: string; run: () => void } =
       state.phase === "absent" ? { label: t("mobile.botsInstallExt"), run: go(openExtman, "mobile.botsNoExtman") }
       : state.phase === "disabled" ? { label: t("mobile.botsEnableExt"), run: go(openExtman, "mobile.botsNoExtman") }
