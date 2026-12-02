@@ -873,6 +873,7 @@ async function queueCounts(wrapper: WrapperLike): Promise<QueueCounts> {
 
 export type QueueAction =
   | { action: "list" }
+  | { action: "add"; text: string }
   | { action: "get"; id?: string; kind?: "steer" | "followUp"; index?: number }
   | { action: "remove"; id?: string; kind?: "steer" | "followUp"; index?: number }
   | { action: "convert"; id?: string; kind?: "steer" | "followUp"; index?: number; targetKind: "steer" | "followUp" }
@@ -919,6 +920,20 @@ export async function queue(anyId: string, req: QueueAction): Promise<QueueResul
     if (req.action === "list") {
       const view = await readQueue(wrapper);
       return { ...view, counts: countsOf(view) };
+    }
+
+    // add: park a busy-arrived message (cc-connect engine forward) as a
+    // follow-up WITHOUT starting a turn — pi's agent loop consumes it when
+    // the current turn ends, and /queue + pi-web's queue panel see it at
+    // once. Attachments are already serialized into `text` by the Go side
+    // (file path refs), matching what prompt would deliver.
+    if (req.action === "add") {
+      const text = String(req.text ?? "").trim();
+      if (!text) throw new Error("queue add requires non-empty text");
+      await wrapper.send({ type: "follow_up", message: req.text });
+      const after = await readQueue(wrapper);
+      console.log(`[aiti-channels][acp] queue add len=${req.text.length} followUp=${after.followUp.length}`);
+      return { ...after, counts: countsOf(after) };
     }
 
     const view = await readQueue(wrapper);
