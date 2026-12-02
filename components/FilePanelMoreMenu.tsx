@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState, type ButtonHTMLAttributes, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ButtonHTMLAttributes, type ReactNode } from "react";
 import { FileTypeIcon } from "@aiti-ai/ext-shared/file-type-icons";
 // The shared module is JSX-free (createElement-based, returns unknown for host
 // framework neutrality); adapt it once for host JSX typing.
@@ -73,6 +73,55 @@ export interface RecentListProps {
   onForget?: (path: string, kind: RecentKind) => void;
   limit?: number;
   emptyText?: string;
+}
+
+/**
+ * Anchored dropdown for the blank-screen "Recent files/folders" popovers.
+ * Renders below its trigger wrapper (the positioned parent) and, once mounted,
+ * re-clamps into the viewport: plain `right: 0` anchoring pushed the panel past
+ * the left edge on narrow (mobile) screens, clipping the rows. Position switches
+ * to fixed inside a layout effect, so the re-clamp lands before first paint.
+ */
+export function RecentDropdown({ children }: { children: ReactNode }) {
+  const ref = useRef<HTMLDivElement | null>(null);
+  const [clamped, setClamped] = useState<React.CSSProperties | null>(null);
+  useLayoutEffect(() => {
+    const el = ref.current;
+    const trigger = el?.parentElement;
+    if (!el || !trigger) return;
+    const apply = () => {
+      const rect = trigger.getBoundingClientRect();
+      // Trigger not laid out yet (panel mid-open / keep-alive restore reports a
+      // zero rect): bail and let the caller retry on a later frame; until then
+      // the legacy anchored placement stays.
+      if (!rect.width && !rect.height) return false;
+      const vw = window.innerWidth;
+      const vh = window.innerHeight;
+      const width = el.offsetWidth;
+      const left = Math.max(8, Math.min(rect.right - width, vw - width - 8));
+      const maxHeight = Math.max(160, Math.min(vh * 0.5, vh - rect.bottom - 12));
+      setClamped({ position: "fixed", top: rect.bottom + 6, left, right: "auto", maxHeight });
+      return true;
+    };
+    if (apply()) return;
+    let raf = 0;
+    let tries = 0;
+    const tick = () => { if (apply() || ++tries > 20) return; raf = requestAnimationFrame(tick); };
+    raf = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(raf);
+  }, []);
+  return (
+    <div
+      ref={ref}
+      style={{
+        position: "absolute", top: "100%", right: 0, zIndex: 300,
+        minWidth: 280, maxWidth: "min(340px, 90vw)", maxHeight: "50vh", overflowY: "auto",
+        padding: 6, background: "var(--bg, #fff)", border: "1px solid var(--border, #ddd)",
+        borderRadius: 10, boxShadow: "0 8px 24px rgba(0,0,0,0.18)",
+        ...(clamped ?? {}),
+      }}
+    >{children}</div>
+  );
 }
 
 /** One kind's MRU rows, shared by the header menu and the empty-state popovers. */
