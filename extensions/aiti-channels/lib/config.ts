@@ -29,6 +29,10 @@ export type CcConfig = {
   /** Top-level api_addr (cc-connect api_addr patch): TCP listen addr of the internal
    *  API server, e.g. "127.0.0.1:9375". Empty = unix socket (unreachable on Windows). */
   apiAddr: string;
+  /** Top-level data_dir — needed so model→renderConfig regeneration keeps it. */
+  dataDir: string;
+  /** Top-level language. */
+  language: string;
   management: { enabled: boolean; port: number; token: string };
   bridge: { enabled: boolean; port: number; token: string; path: string };
   logLevel: string;
@@ -52,6 +56,8 @@ function parseScalar(v: string): string | number | boolean {
 export function parseConfig(raw: string): Omit<CcConfig, "path" | "raw"> {
   const cfg = {
     apiAddr: "",
+    dataDir: "",
+    language: "zh",
     management: { enabled: false, port: 9820, token: "" },
     bridge: { enabled: false, port: 9810, token: "", path: "/bridge/ws" },
     logLevel: "info",
@@ -77,6 +83,10 @@ export function parseConfig(raw: string): Omit<CcConfig, "path" | "raw"> {
     if (section === "") {
       const m = /^api_addr\s*=\s*(.+)$/.exec(line);
       if (m) { cfg.apiAddr = String(parseScalar(m[1])); continue; }
+      const md = /^data_dir\s*=\s*(.+)$/.exec(line);
+      if (md) { cfg.dataDir = String(parseScalar(md[1])); continue; }
+      const ml = /^language\s*=\s*(.+)$/.exec(line);
+      if (ml) { cfg.language = String(parseScalar(ml[1])); continue; }
       if (/^\[/.test(line)) { /* 落到下方段头处理 */ }
     }
 
