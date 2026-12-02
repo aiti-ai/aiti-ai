@@ -3,6 +3,7 @@
 import type { ReactNode } from "react";
 import { getFileIcon, FolderIcon } from "./FileIcons.tsx";
 import { tabDisplayLabel } from "./TabBar.tsx";
+import { TAIL_KEEP_INNER_STYLE, TAIL_KEEP_STYLE } from "@aiti-ai/ext-shared/file-name";
 import type { Tab } from "./TabBar.tsx";
 
 /**
@@ -86,10 +87,10 @@ export function DetachedTabWindow({
           ) : getFileIcon(tab.label, 13)}
         </span>
         <span
-          style={{ flex: 1, fontSize: 12, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}
+          style={{ flex: 1, fontSize: 12, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", ...TAIL_KEEP_STYLE }}
           title={tab.filePath}
         >
-          {tabDisplayLabel(tab)}
+          <span style={TAIL_KEEP_INNER_STYLE}>{tabDisplayLabel(tab)}</span>
         </span>
         <button
           type="button"

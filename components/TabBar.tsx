@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { getFileIcon, FolderIcon } from "./FileIcons.tsx";
-import { middleEllipsisName } from "@aiti-ai/ext-shared/file-name";
+import { middleEllipsisName, TAIL_KEEP_INNER_STYLE, TAIL_KEEP_STYLE } from "@aiti-ai/ext-shared/file-name";
 import { renderExtItemIcon } from "./ExtItemIcon.tsx";
 import type { ExtUiItemIcon } from "@/lib/ext/types";
 import { useI18n } from "@/hooks/useI18n";
@@ -602,10 +602,12 @@ export function TabBar({ tabs, activeTabId, onSelectTab, onCloseTab, onDetachTab
                 textOverflow: "ellipsis",
                 flex: 1,
                 fontWeight: isActive ? 500 : 400,
+                // Narrow tabs (mobile): clip the LEFT side so tail+extension survive.
+                ...TAIL_KEEP_STYLE,
               }}
               title={tab.filePath}
             >
-              {tabDisplayLabel(tab)}
+              <span style={TAIL_KEEP_INNER_STYLE}>{tabDisplayLabel(tab)}</span>
             </span>
             {tab.kind === "dock" && (
               /* v3.1 position picker: dock tab ⇱ → piwe-float-dock-menu event (menu rendered by
