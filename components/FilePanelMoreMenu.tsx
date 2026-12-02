@@ -1,6 +1,10 @@
 "use client";
 
 import { useEffect, useRef, useState, type ButtonHTMLAttributes, type ReactNode } from "react";
+import { FileTypeIcon } from "@aiti-ai/ext-shared/file-type-icons";
+// The shared module is JSX-free (createElement-based, returns unknown for host
+// framework neutrality); adapt it once for host JSX typing.
+const FileTypeIconEl = FileTypeIcon as unknown as React.FC<{ name: string; size?: number; dir?: boolean; tint?: boolean }>;
 import type { RecentEntry, RecentKind } from "@/lib/file-recents-shared";
 
 /**
@@ -84,7 +88,9 @@ export function RecentList({ entries, kind, t, onOpen, onForget, limit, emptyTex
         return (
           <div key={`${entry.kind}:${entry.path}`} style={{ display: "flex", alignItems: "center", gap: 2, minWidth: 0 }}>
             <MenuButton title={entry.path} onClick={() => onOpen(entry.path)}>
-              <Icon name={entry.kind} size={15} />
+              {entry.kind === "file"
+                ? <FileTypeIconEl name={name} size={15} />
+                : <Icon name={entry.kind} size={15} />}
               <span style={{ display: "flex", flexDirection: "column", minWidth: 0, flex: 1, overflow: "hidden" }}>
                 <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", lineHeight: "16px" }}>{name}</span>
                 <span style={{ ...muted, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", lineHeight: "14px" }}>{entry.path}</span>
