@@ -869,6 +869,30 @@ test("ensureBridgeMcpEntry: creates the aiti shim entry, honors opt-out, PI_CODI
   }
 });
 
+test("ensureBridgeMcpEntry: PI_CODING_AGENT_DIR unset falls back to HOME/.pi/agent", async () => {
+  const { ensureBridgeMcpEntry } = await import("./pi-handle.ts");
+  const { mkdtempSync, readFileSync, rmSync, mkdirSync, writeFileSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const dir = mkdtempSync(join(tmpdir(), "pi-bridge-mcp-home-"));
+  const shim = join(dir, "node_modules", "@aiti-ai", "aiti-bridge", "bin", "aiti-mcp-shim.cjs");
+  mkdirSync(join(dir, "node_modules", "@aiti-ai", "aiti-bridge", "bin"), { recursive: true });
+  writeFileSync(shim, "const SHIM_VERSION = 5;\nmodule.exports = {};\n");
+  const home = join(dir, "home");
+  const mcpFile = join(home, ".pi", "agent", "mcp.json");
+  try {
+    // The production crash path (2026-12-06: ReferenceError `home` after the
+    // resolveAitiShim extraction) only fired here — with PI_CODING_AGENT_DIR unset the
+    // agent dir derives from HOME, and that fallback must resolve on its own.
+    ensureBridgeMcpEntry({ AITI_WEB_ROOT: dir, HOME: home });
+    const entry = JSON.parse(readFileSync(mcpFile, "utf8")).mcpServers.aiti;
+    assert.deepEqual(entry.args, [shim]);
+    assert.equal(entry.env.AITI_SHIM_VERSION, "5");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 // ---------- CLI capability probe (--mcp-config must never reach a CLI that lacks it) ----------
 
 test("helpDeclaresFlag: own line and alias lists match, lookalikes and other flags do not", async () => {
