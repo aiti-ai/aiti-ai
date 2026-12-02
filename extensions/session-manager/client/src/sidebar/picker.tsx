@@ -34,6 +34,9 @@ export interface PickerProps {
   onSelectProject: (root: string) => void;
   onDefaultCwd: () => void;
   onCustomPathClick: () => void;
+  /** Open the manage-workspaces dialog at the glue level (decoupled from this dropdown's
+   *  lifecycle — the dialog must outlive the dropdown, which closes on outside presses). */
+  onOpenManage?: () => void;
   hiddenWorkspaces: ReadonlySet<string>;
   /** Project pins: pinned order (visibleProjects is already ordered) + toggle callback. Omitted = read-only list (no pin button). */
   pinnedKeys?: readonly string[];
@@ -44,14 +47,17 @@ export function SidebarCwdPicker(p: PickerProps) {
   const showProjectFilter = p.recentProjects.length > 8;
 
   // Close on outside press and reset the filter; the glue lives here (not in the caller) so
-  // every mount point behaves the same (2026-09-17: a popup mount forgot it once).
+  // every mount point behaves the same (2026-09-17: a popup mount forgot it once). A press
+  // inside an extension float panel (data-ext-float — e.g. a dialog portaled to the body)
+  // is not "outside".
   useEffect(() => {
     if (!p.dropdownOpen) return;
     const onDown = (e: MouseEvent) => {
-      if (p.dropdownRef.current && !p.dropdownRef.current.contains(e.target as Node)) {
-        p.setDropdownOpen(false);
-        p.setProjectFilter("");
-      }
+      const target = e.target as Element | null;
+      if (p.dropdownRef.current?.contains(e.target as Node)) return;
+      if (target && typeof target.closest === "function" && target.closest("[data-ext-float]")) return;
+      p.setDropdownOpen(false);
+      p.setProjectFilter("");
     };
     document.addEventListener("mousedown", onDown);
     return () => document.removeEventListener("mousedown", onDown);
@@ -176,6 +182,7 @@ export function SidebarCwdPicker(p: PickerProps) {
               hiddenWorkspaces: p.hiddenWorkspaces,
               onSelect: p.onSelectProject,
               onClose: () => p.setDropdownOpen(false),
+              onOpenManage: () => { p.setDropdownOpen(false); p.setProjectFilter(""); p.onOpenManage?.(); },
             } as never,
           })}
         />
