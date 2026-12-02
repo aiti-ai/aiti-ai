@@ -31,6 +31,7 @@ import { fetchHomeDir } from "./home-dir";
 import { showToast } from "./toast";
 
 const dirPickerRef = createLazyModule(() => import("./sidebar/directory-picker"));
+const manageRef = createLazyModule(() => import("./workspace-manage"));
 
 export interface NewSessionWorkspacePickerProps {
   /** New-session target cwd the host is rendering (null = undecided). */
@@ -77,6 +78,9 @@ export function NewSessionWorkspacePicker(props: NewSessionWorkspacePickerProps)
 
   const [open, setOpen] = useState(false);
   const [browseOpen, setBrowseOpen] = useState(false);
+  // Manage-workspaces dialog: mounted HERE (not inside the dropdown) — decoupled from the
+  // dropdown's lifecycle, which keeps closing on any outside press like any normal popup.
+  const [manageOpen, setManageOpen] = useState(false);
   const [filter, setFilter] = useState("");
   const [homeDir, setHomeDir] = useState("");
   const [hidden, setHidden] = useState<ReadonlySet<string>>(() => loadHiddenWorkspaces());
@@ -222,6 +226,20 @@ export function NewSessionWorkspacePicker(props: NewSessionWorkspacePickerProps)
       onSelect: (path: string) => void browse(path),
     },
   });
+  const manageDialog = lazyExtView({
+    active: manageOpen,
+    load: manageRef,
+    pick: "ManageDialog",
+    props: {
+      projects: visibleProjects.map((project) => ({ key: project.key, root: project.root })),
+      allProjects: projects.map((project) => ({ key: project.key, root: project.root })),
+      selectedCwd: current,
+      hiddenWorkspaces: hidden,
+      onSelect: stage,
+      onClose: () => setOpen(false),
+      onCloseDialog: () => setManageOpen(false),
+    },
+  });
 
   return (
     <>
@@ -308,6 +326,7 @@ export function NewSessionWorkspacePicker(props: NewSessionWorkspacePickerProps)
                 hiddenWorkspaces: hidden,
                 onSelect: stage,
                 onClose: () => setOpen(false),
+                onOpenManage: () => { setOpen(false); setFilter(""); setManageOpen(true); },
               },
             })}
           />
@@ -316,6 +335,7 @@ export function NewSessionWorkspacePicker(props: NewSessionWorkspacePickerProps)
       )}
 
       {dialog}
+      {manageDialog}
     </>
   );
 }
