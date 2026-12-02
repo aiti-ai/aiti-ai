@@ -66,7 +66,7 @@ const OMP_COMMANDS: PiForkCommands = {
 /** omp fork 声明（唯一成员）。 */
 export const OMP_SPEC: PiForkSpec = {
   id: "omp",
-  label: "Oh My Pi (omp.sh) — pi 最大 fork",
+  label: "Oh My Pi (omp.sh) — pi fork",
   order: 30,
   // omp 会话落 ~/.omp/agent/sessions，与 pi 历史不互认——不设 agentKey。
   runtime: "bun",
