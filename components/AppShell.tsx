@@ -24,7 +24,7 @@ import { openFileTab, openFolderTab, saveFileViewerState, findDormantFileFacePat
 import { SettingsSectionIcon } from "./SettingsSectionIcon.tsx";
 import dynamic from "next/dynamic";
 import { ExtSlotsProvider, ExtSlot, TakeoverSlot, useExtSlotItems, useExtMetas, dispatchChatSend, ExtItemBoundary, registerExtClientService, getExtClientService, ensureExtMaterialized, translateExtItemText } from "./ExtSlots.tsx";
-import { FilePanelMoreMenu, RecentList, type CloseAction } from "./FilePanelMoreMenu.tsx";
+import { FilePanelMoreMenu, RecentList, RecentDropdown, type CloseAction } from "./FilePanelMoreMenu.tsx";
 import { FILE_RECENTS_EVENT, clearRecents, fetchRecents, forgetRecent, recordRecent } from "@/lib/file-recents-client";
 import type { RecentEntry, RecentKind } from "@/lib/file-recents-shared";
 import type { BackendUsageSnapshot } from "@/lib/ext/types";
@@ -6744,12 +6744,7 @@ const renderAgentsBadge = (badge: { count: number; running: boolean }, mobile: b
                              <span aria-hidden="true" style={{ fontSize: 10, color: "var(--text-muted, #888)" }}>▾</span>
                            </button>
                            {emptyRecentKind === kind ? (
-                             <div style={{
-                               position: "absolute", top: "100%", right: 0, zIndex: 300,
-                               minWidth: 280, maxWidth: "min(340px, 90vw)", maxHeight: "50vh", overflowY: "auto",
-                               padding: 6, background: "var(--bg, #fff)", border: "1px solid var(--border, #ddd)",
-                               borderRadius: 10, boxShadow: "0 8px 24px rgba(0,0,0,0.18)",
-                             }}>
+                             <RecentDropdown>
                                <RecentList
                                  entries={fileRecents}
                                  kind={kind}
@@ -6764,7 +6759,7 @@ const renderAgentsBadge = (badge: { count: number; running: boolean }, mobile: b
                                    void forgetRecent(path, entryKind).then((entries) => { if (entries) setFileRecents(entries); });
                                  }}
                                />
-                             </div>
+                             </RecentDropdown>
                            ) : null}
                          </div>
                        ))}
