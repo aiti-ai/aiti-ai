@@ -1953,16 +1953,21 @@ export default {
       if (p[p.length - 1] === "ticket" && req.method === "POST") {
         const body = await req.json().catch(() => null) as { filePath?: unknown; root?: unknown; wantWatch?: unknown } | null;
         const fp = typeof body?.filePath === "string" ? body.filePath : "";
-        if (!fp || !(await resolveAllowedWrite(fp))) return json({ ok: false, error: "Path is not in the allowlist" }, 400);
+        // Store the expanded absolute path, not the raw client string: `~/…` inputs stay literal here
+        // while consumers use rec.fp directly (the preview route does dirname/resolve on it) — a raw
+        // tilde path would resolve under the process cwd and 404 ("Resource not found").
+        const fpAbs = await resolveAllowedWrite(fp);
+        if (!fpAbs) return json({ ok: false, error: "Path is not in the allowlist" }, 400);
         let root = "";
         if (typeof body?.root === "string" && body.root) {
-          if (!(await resolveAllowedWrite(body.root))) return json({ ok: false, error: "root is not in the allowlist" }, 400);
-          root = body.root;
+          const rootAbs = await resolveAllowedWrite(body.root);
+          if (!rootAbs) return json({ ok: false, error: "root is not in the allowlist" }, 400);
+          root = rootAbs;
         }
-        const out: any = { ok: true, ticket: issueEditorTicket(fp, root), expiresIn: 3600 };
+        const out: any = { ok: true, ticket: issueEditorTicket(fpAbs, root), expiresIn: 3600 };
         if (body?.wantWatch === true) {
           const watchId = "ew-" + randomBytes(12).toString("hex");
-          startEditorWatch(watchId, (await resolveAllowedWrite(fp)) as string);
+          startEditorWatch(watchId, fpAbs);
           out.watchId = watchId;
         }
         return json(out);
