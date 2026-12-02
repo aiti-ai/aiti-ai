@@ -175,6 +175,10 @@ export function ensureBridgeMcpEntry(env: Record<string, string | undefined> = p
   if (!shimEntry) return;
   const shim = shimEntry.path;
   const shimVersion = shimEntry.version;
+  // The shim lookup lives in resolveAitiShim (which owns its own `home`); this
+  // function still resolves the agent dir itself (2026-12-06 regression: after the
+  // resolveAitiShim extraction a bare `home` here threw on every tier-2 spawn).
+  const home = env.HOME || homedir();
   const agentDir = env.PI_CODING_AGENT_DIR?.trim() || join(home, ".pi", "agent");
   const file = join(agentDir, "mcp.json");
   let root: Record<string, unknown>;
