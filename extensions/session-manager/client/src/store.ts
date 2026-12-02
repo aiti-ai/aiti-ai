@@ -851,7 +851,14 @@ export function isWorkspacesLanded(): boolean {
   return workspacesLanded;
 }
 export async function refreshWorkspaces(unreadIds?: Set<string>, force = false): Promise<void> {
-  if (workspacesInFlight) return workspacesInFlight;
+  if (workspacesInFlight) {
+    if (!force) return workspacesInFlight;
+    // force must not reuse the in-flight request: it may have been sent BEFORE a mutation
+    // (e.g. an archive) completed, so landing it would paint pre-mutation data over the
+    // post-mutation list — exactly the staleness force is meant to repair. Wait for it to
+    // settle, then run an unconditional re-fetch.
+    await workspacesInFlight.catch(() => {});
+  }
   const since = Date.now() - workspacesLastAt;
   if (!force && workspacesLanded && since < WORKSPACES_MIN_INTERVAL_MS) return;
   if (unreadIds) workspacesLastUnreadIds = unreadIds;
@@ -1586,6 +1593,7 @@ export async function moveBatchSession(ids: string[], cwd: string): Promise<{ ok
     const d = await res.json().catch(() => ({}));
     if (!res.ok) return { ok: false, movedCount: 0, skippedCount: 0, error: (d as { error?: string }).error ?? `HTTP ${res.status}` };
     refreshListChannels({ force: true });
+    void refreshWorkspaces(undefined, true); // emptied projects drop out of the /workspaces list immediately
     return { ok: true, movedCount: (d as { movedCount?: number }).movedCount ?? 0, skippedCount: (d as { skippedCount?: number }).skippedCount ?? 0 };
   } catch (e) {
     return { ok: false, movedCount: 0, skippedCount: 0, error: e instanceof Error ? e.message : String(e) };
@@ -1623,6 +1631,7 @@ export async function archiveBatchSession(ids: string[]): Promise<{ ok: boolean;
     const d = await res.json().catch(() => ({}));
     if (!res.ok) return { ok: false, archived: 0, skipped: 0, skippedIds: [] };
     refreshListChannels({ force: true });
+    void refreshWorkspaces(undefined, true); // emptied projects drop out of the /workspaces list immediately
     const skippedIds = Array.isArray((d as { skippedIds?: string[] }).skippedIds) ? (d as { skippedIds: string[] }).skippedIds : [];
     return { ok: true, archived: (d as { archived?: number }).archived ?? 0, skipped: skippedIds.length, skippedIds };
   } catch {
