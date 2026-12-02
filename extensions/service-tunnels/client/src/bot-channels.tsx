@@ -65,7 +65,8 @@ export function BotChannelsColumn() {
   const [err, setErr] = useState("");
   const [msg, setMsg] = useState("");
   // ready 态的本地导航：null = 项目列表；{project, type} = 通道详情；{bind: type} = 绑定流
-  const [view, setView] = useState<{ project?: string; channel?: string; bind?: string } | null>(null);
+  const [view, setView] = useState<{ project?: string; channel?: string; bind?: string; settings?: boolean; picker?: boolean } | null>(null);
+  const [draft, setDraft] = useState<{ name?: string; work_dir?: string }>({});
   // weixin QR 机
   const [qr, setQr] = useState<{ phase: "idle" | "waiting" | "done" | "error"; data?: string | null; note?: string; formState?: Record<string, string> }>({ phase: "idle" });
   const genRef = useRef(0);
@@ -317,19 +318,28 @@ export function BotChannelsColumn() {
     <>
       {projects.map((p) => (
         <div key={p.name} style={{ border: "1px solid var(--border)", borderRadius: 10, padding: "10px 12px", background: "var(--bg)" }}>
-          <button type="button" onClick={() => { setView({ project: p.name }); setErr(""); setMsg(""); }}
-            style={{ background: "none", border: "none", color: "var(--text)", textAlign: "left", width: "100%", cursor: "pointer", padding: 0 }}>
-            <div style={{ fontSize: 13, fontWeight: 600 }}>{p.name}</div>
-            <div style={{ fontSize: 11, color: "var(--text-muted)", fontFamily: "var(--font-mono)" }}>{p.work_dir || "—"}</div>
-            <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginTop: 6 }}>
-              {p.platforms.filter((c) => c.bound).map((c) => (
-                <span key={c.type} style={{ ...chip, background: "var(--ok-bg, #e7f5ec)", color: "#1a7f37", borderColor: "transparent" }}>{c.type} ✓</span>
-              ))}
-              {p.platforms.filter((c) => !c.bound).map((c) => (
-                <span key={c.type} style={{ ...chip, color: "var(--text-muted)" }}>{c.type} · 未配置</span>
-              ))}
-            </div>
-          </button>
+          <div style={{ display: "flex", alignItems: "flex-start", gap: 4 }}>
+            <button type="button" onClick={() => { setView({ project: p.name, settings: true }); setErr(""); setMsg(""); setDraft({ name: p.name, work_dir: p.work_dir || "" }); }}
+              style={{ background: "none", border: "none", color: "var(--text)", textAlign: "left", width: "100%", cursor: "pointer", padding: 0 }}>
+              <div style={{ fontSize: 13, fontWeight: 600 }}>{p.name}</div>
+              <div style={{ fontSize: 11, color: "var(--text-muted)", fontFamily: "var(--font-mono)" }}>{p.work_dir || "—"}</div>
+            </button>
+            <button type="button" title={t("mobile.bcProjectSettings")}
+              style={{ background: "none", border: "none", color: "var(--text-muted)", cursor: "pointer", padding: "0 4px", flexShrink: 0 }}
+              onClick={() => { setView({ project: p.name, settings: true }); setDraft({ name: p.name, work_dir: p.work_dir || "" }); }}>⚙</button>
+          </div>
+          <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginTop: 6 }}>
+            {p.platforms.filter((c) => c.bound).map((c) => (
+              <button key={c.type} type="button" title={t("mobile.bcManageChannel")}
+                style={{ ...chip, background: "var(--ok-bg, #e7f5ec)", color: "#1a7f37", borderColor: "transparent", padding: "4px 8px" }}
+                onClick={() => { setView({ project: p.name, channel: c.type }); setErr(""); setMsg(""); }}>
+                {c.type} ✓
+              </button>
+            ))}
+            {p.platforms.filter((c) => !c.bound).map((c) => (
+              <span key={c.type} style={{ ...chip, color: "var(--text-muted)" }}>{c.type} · 未配置</span>
+            ))}
+          </div>
         </div>
       ))}
       {projects.length === 0 && <div style={hint}>{t("mobile.botsNoConfig")}</div>}
@@ -438,6 +448,36 @@ export function BotChannelsColumn() {
     );
   }
 
+  // —— 项目设置视图：改名 / workspace（project-patch → 重启生效） ——
+  if (openProject && view?.settings) {
+    return (
+      <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+        {heading}
+        <button type="button" onClick={() => { setView(null); setErr(""); setMsg(""); }}
+          style={{ background: "none", border: "none", color: "var(--accent)", fontSize: 12, cursor: "pointer", textAlign: "left", padding: 0 }}>
+          ‹ {t("mobile.bcBackToList")}
+        </button>
+        {feedback}
+        <div style={{ border: "1px solid var(--border)", borderRadius: 10, padding: 12, display: "flex", flexDirection: "column", gap: 8 }}>
+          <div style={{ fontSize: 13, fontWeight: 600 }}>{t("mobile.bcProjectSettings")}</div>
+          <div>
+            <div style={label}>{t("mobile.bcProjectName")}</div>
+            <input style={input} value={draft.name ?? ""} onChange={(e) => setDraft({ ...draft, name: e.target.value })} />
+          </div>
+          <div>
+            <div style={label}>{t("mobile.bcWorkspace")}</div>
+            <input style={input} value={draft.work_dir ?? ""} onChange={(e) => setDraft({ ...draft, work_dir: e.target.value })} />
+          </div>
+          <button type="button" style={cta} disabled={busy}
+            onClick={() => { const patch: any = {}; if (draft.name && draft.name !== openProject.name) patch.name = draft.name; if (draft.work_dir && draft.work_dir !== openProject.work_dir) patch.work_dir = draft.work_dir; if (Object.keys(patch).length) void patchProject(openProject.name, patch); }}>
+            {t("mobile.bcSaveRestart")}
+          </button>
+          <div style={hint}>{t("mobile.bcPatchHint")}</div>
+        </div>
+      </div>
+    );
+  }
+
   // —— ready 主视图：项目卡 + 选择器 ——
   const picker = view?.picker;
   const pickerList = pickerPlatforms;
@@ -448,7 +488,7 @@ export function BotChannelsColumn() {
       {projectCards}
       <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
         <button type="button" style={{ ...chip, borderStyle: "dashed", color: "var(--accent)" }}
-          onClick={() => { setView({ picker: true }); setErr(""); setMsg(""); }}>
+          onClick={() => { setView({ picker: true, project: projects[0]?.name }); setErr(""); setMsg(""); }}>
           + {t("mobile.bcBindChannel")}
         </button>
         <button type="button" style={chip} onClick={() => void restartInstance()}>{t("mobile.bcRestart")}</button>
@@ -461,8 +501,8 @@ export function BotChannelsColumn() {
           <div style={{ fontSize: 12, fontWeight: 600 }}>{t("mobile.bcPickPlatform")}</div>
           {pickerList.length === 0 && <div style={hint}>{t("mobile.botsNoPlatforms")}</div>}
           {pickerList.map((p) => (
-            <button key={p} type="button" style={btn} onClick={() => { setView({ bind: p }); setQr({ phase: "idle" }); }}>
-              {p}{PLATFORM_FIELDS[p] ? "" : " · 扫码"}
+            <button key={p} type="button" style={btn} onClick={() => { setView({ project: view.project ?? projects[0]?.name, bind: p }); setQr({ phase: "idle" }); }}>
+              {p}{PLATFORM_FIELDS[p] ? " · 手填" : " · 扫码"}
             </button>
           ))}
           <button type="button" style={btn} onClick={() => { setView(null); }}>‹ {t("mobile.bcBackToList")}</button>
