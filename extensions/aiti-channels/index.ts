@@ -15,6 +15,7 @@ import * as manager from "./lib/manager.js";
 import * as installer from "./lib/installer.js";
 import { collectDiagnostics } from "./lib/diagnostics.js";
 import { renderConfig } from "./lib/config-gen.js";
+import * as botchannels from "./lib/botchannels.js";
 import { readConfigFile } from "./lib/config.js";
 import { platformSchema } from "./lib/platform-schema.js";
 import { readCardModes, setCardMode } from "./lib/bot-edit.js";
@@ -1453,6 +1454,92 @@ export default {
           fs.writeFileSync(inst.config, toml, "utf8");
           return json({ ok: true, path: inst.config, note: "配置已生成，点 ▶启动 或 ♻重启 生效" });
         } catch (e: any) { return json({ ok: false, error: "配置生成失败：" + e.message }, 500); }
+      }
+
+      // Bot Channels v2（2026-12-03）：冷启动一键 + 配置模型变更 + weixin setup 三件套。
+      // 配置变更 = parseConfig 解析 → 改模型 → renderConfig 重生成（botchannels.ts 原子写+备份）。
+      const bcCtx = () => ({
+        configPath: mOpts.config, dataDir: mOpts.dataDir, instId,
+        acp: { connector: acp.connectorBin(), socketPath: acp.primaryEndpoint(instId).socket, connectorSocket: acp.acpSocketPath(instId) },
+        bin: mOpts.bin || manager.DEFAULTS.bin,
+      });
+
+      // 一键冷启动：版本门禁（weixin 占位需要 ≥ v1.5.4-aiti.3）→ suggest → 实例 →
+      // config-gen（当前工作区项目 + weixin 占位）→ 启动（存活确认在 manager.start 内）。
+      if (action === "bootstrap" && req.method === "POST") {
+        const b = await parseBody(req).catch(() => ({}) as any);
+        const workDir = String(b.work_dir || process.cwd());
+        const r = await botchannels.bootstrap(bcCtx(), {
+          renderConfig: (form: any) => renderConfig(form),
+          suggest: () => {
+            const used = new Set<number>();
+            for (const it of m.listInstances()) {
+              try { const c = readConfigFile(it.config); if (c?.management?.port) used.add(Number(c.management.port)); if (c?.bridge?.port) used.add(Number(c.bridge.port)); } catch { /* skip */ }
+            }
+            const freePort = (from: number, to: number): number => { for (let p = from; p <= to; p++) { if (!used.has(p)) return p; } return from; };
+            const mgmt = freePort(9821, 9849); used.add(mgmt);
+            const bridge = freePort(9811, 9839); used.add(bridge);
+            const token = randomUUID().replace(/-/g, "").slice(0, 24);
+            const idBase = (String(b.name || instId).replace(/[^a-zA-Z0-9_-]/g, "-").replace(/^-+|-+$/g, "") || instId);
+            return { id: instId, dataDir: b.dataDir || path.join(homedir(), ".cc-connect"), managementPort: mgmt, bridgePort: bridge, token };
+          },
+          ensureInstance: (rec) => {
+            const prev = m.listInstances().find((i: any) => i.id === rec.id);
+            m.saveInstance({ id: rec.id, name: prev?.name || rec.id, config: rec.config, dataDir: rec.dataDir, ...(prev?.bin ? { bin: prev.bin } : {}), ...(prev?.logFile ? { logFile: prev.logFile } : {}) });
+          },
+          startInstance: async () => {
+            const r = await m.start(mOpts);
+            return { ok: r.ok, error: r.error };
+          },
+          workDir,
+        });
+        return json(r, r.ok ? 200 : 400);
+      }
+
+      // 配置读取（token/secret 掩码）：ready 态管理 UI 的数据面。
+      if (action === "config-read") {
+        const model = botchannels.readConfigMasked(bcCtx());
+        if (!model) return json({ ok: false, error: "实例配置不存在（先 bootstrap）" }, 404);
+        return json({ ok: true, ...model });
+      }
+
+      // 平台绑定/换凭证：按 project+type 定位 platform options，原子写+备份。
+      if (action === "platform-save" && req.method === "POST") {
+        const b = await parseBody(req);
+        try {
+          botchannels.upsertPlatform(bcCtx(), (form: any) => renderConfig(form), String(b.project || ""), String(b.type || ""), (b.options && typeof b.options === "object") ? Object.fromEntries(Object.entries(b.options).map(([k, v]) => [k, String(v ?? "")])) : {});
+          return json({ ok: true, note: "已写入配置；重启实例生效" });
+        } catch (e: any) { return json({ ok: false, error: e.message }, 400); }
+      }
+
+      // 平台解绑（危险区确认后调用）：移除 platform 条目，凭证与绑定删除，实例保留。
+      if (action === "platform-unbind" && req.method === "POST") {
+        const b = await parseBody(req);
+        try {
+          botchannels.removePlatform(bcCtx(), (form: any) => renderConfig(form), String(b.project || ""), String(b.type || ""));
+          return json({ ok: true, note: "已解绑；重启实例生效" });
+        } catch (e: any) { return json({ ok: false, error: e.message }, 400); }
+      }
+
+      // 项目改名 / workspace 修改（改名后旧会话不跟随——前端需显著提示）。
+      if (action === "project-patch" && req.method === "POST") {
+        const b = await parseBody(req);
+        try {
+          botchannels.patchProject(bcCtx(), (form: any) => renderConfig(form), String(b.project || ""), {
+            ...(b.name ? { name: String(b.name) } : {}),
+            ...(b.work_dir ? { work_dir: String(b.work_dir) } : {}),
+          });
+          return json({ ok: true, note: "已写入配置；重启实例生效" });
+        } catch (e: any) { return json({ ok: false, error: e.message }, 400); }
+      }
+
+      // weixin setup 三件套：spawn 独立 setup 子命令（不需要实例运行）→ 卡片内出码。
+      if (action === "weixin-setup" && req.method === "POST") {
+        const b = await parseBody(req).catch(() => ({}) as any);
+        return json({ ok: true, ...botchannels.weixinSetupStart(bcCtx(), String(b.project || inst && inst.name || "aiti-ai")) });
+      }
+      if (action === "weixin-setup-status") {
+        return json({ ok: true, ...botchannels.weixinSetupStatus(bcCtx()) });
       }
 
       // Scan-to-create proxy (v2): feishu/lark/weixin — begin|poll|save passthrough.
