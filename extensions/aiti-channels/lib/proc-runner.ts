@@ -170,7 +170,12 @@ export function launchSystemd(o: LaunchOpts): Promise<{ unit: string }> {
 export function launchWindowsCim(o: LaunchOpts): Promise<{ launcherPid?: number }> {
   const quote = (arg: string) => `"${arg.replace(/"/g, '\\"')}"`;
   const inner = [quote(o.bin), "-config", quote(o.config), ">>", quote(o.logFile), "2>&1"].join(" ");
-  const commandLine = `cmd /c ${inner}`;
+  // cmd /c quote handling (2026-12-02 win/24 log-redirect matrix): with a
+  // single outer pair (`cmd /c "bin" args >> "log"`) the redirect silently
+  // never materializes; the classic DOUBLE outer pair makes cmd strip one
+  // level and run the line with redirects intact (v2 in the on-host matrix —
+  // the only form whose log file actually appeared).
+  const commandLine = `cmd /c "${inner}"`;
   const ps = [
     "$ErrorActionPreference='Stop'",
     `$r = Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{ CommandLine = '${commandLine.replace(/'/g, "''")}' }`,

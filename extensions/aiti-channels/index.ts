@@ -2112,7 +2112,12 @@ export default {
         let latest: { tag: string; source: string } | null = null;
         let err: string | null = null;
         try { latest = await installer.latestVersion(); } catch (e: any) { err = e.message; }
-        const needUpdate = !!(latest && cur.version && latest.tag !== cur.version);
+        // Semver-aware: only a strictly newer remote tag counts as an update;
+        // a local build ahead of the release line (e.g. aiti.3-win-e2e vs
+        // aiti.2) is "local newer", not "update available".
+        const cmp = latest && cur.version ? installer.compareVersionTags(latest.tag, cur.version) : null;
+        const needUpdate = !!(latest && cur.version && cmp !== null && cmp > 0);
+        const localNewer = !!(latest && cur.version && cmp !== null && cmp < 0);
         return json({
           ok: true,
           current: cur.version,
@@ -2120,6 +2125,7 @@ export default {
           latest: latest ? latest.tag : null,
           latestSource: latest ? latest.source : null,
           needUpdate,
+          localNewer,
           managedBin: installer.managedBin(),
           sources: installer.sourceUrls(),
           justgetCli: installer.resolveJustgetCli(),

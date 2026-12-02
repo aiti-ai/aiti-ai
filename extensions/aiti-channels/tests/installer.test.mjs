@@ -193,3 +193,21 @@ test("env override repoints the release source (rollback / testing path)", () =>
   // Falls back to the fork defaults once the env is gone.
   assert.equal(installer.releaseSources().github, "aiti-ai/cc-connect");
 });
+
+// --- compareVersionTags（2026-12-02：本地领先不得误报「有新版本」） ---
+test("compareVersionTags: semver core + prerelease ordering", async () => {
+  const { compareVersionTags } = await import("../lib/installer.ts");
+  // the exact incident: local build ahead of the release line
+  assert.ok(compareVersionTags("v1.5.4-aiti.2", "v1.5.4-aiti.3-win-e2e") < 0, "aiti.2 < aiti.3-win-e2e");
+  assert.ok(compareVersionTags("v1.5.4-aiti.3-win-e2e", "v1.5.4-aiti.2") > 0);
+  assert.equal(compareVersionTags("v1.5.4-aiti.2", "v1.5.4-aiti.2"), 0);
+  // numeric prerelease identifiers compare numerically (aiti.9 < aiti.10)
+  assert.ok(compareVersionTags("v1.5.4-aiti.9", "v1.5.4-aiti.10") < 0);
+  // release outranks prerelease of the same core
+  assert.ok(compareVersionTags("v1.5.4-aiti.3", "v1.5.4") < 0);
+  // core dominates
+  assert.ok(compareVersionTags("v1.5.4", "v1.5.5-aiti.1") < 0);
+  // unparseable falls back to inequality
+  assert.ok(compareVersionTags("x", "v1.5.4") !== 0);
+  assert.equal(compareVersionTags("same", "same"), 0);
+});
