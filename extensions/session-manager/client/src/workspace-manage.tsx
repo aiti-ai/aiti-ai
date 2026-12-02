@@ -14,7 +14,7 @@
 import { useState, useEffect, useMemo } from "react";
 import { createPortal } from "react-dom";
 import { t, apiUrl } from "./host-shim";
-import { store, useStore, displayCwd, moveBatchSession, archiveBatchSession, beginOptimisticRemoval, ensureTags, togglePinProject, movePinnedProject, unpinProject } from "./store";
+import { store, useStore, displayCwd, moveBatchSession, archiveBatchSession, hideExtSession, beginOptimisticRemoval, ensureTags, refreshWorkspaces, togglePinProject, movePinnedProject, unpinProject } from "./store";
 import { orderProjects, pinnedProjectKeys } from "./sidebar/pure";
 import { ghostBtn, miniBtn, inputStyle, ensureReadability, SIc } from "./helpers";
 import { MoveCwdPicker } from "./move-cwd-picker";
@@ -44,6 +44,11 @@ function saveHidden(roots: readonly string[]): void {
 function sessionsInProject(root: string): any[] {
   // agent==="pi" = aiti-pi-agent rpc sessions — real pi session files, treated as native here.
   return (store.sessions as any[]).filter((s) => !s.archived && (!s.agent || s.agent === "pi") && (s.projectRoot ?? s.cwd) === root);
+}
+
+/** Live external-agent rows under a root (qoder/iflow/zcode/…; pi rows are sessionsInProject's). */
+function extSessionsInProject(root: string): any[] {
+  return (store.sessions as any[]).filter((s) => !s.archived && !!s.agent && s.agent !== "pi" && (s.projectRoot ?? s.cwd) === root);
 }
 
 const overlayStyle: Record<string, string | number> = {
@@ -89,8 +94,9 @@ export function WorkspaceManageEntry(props: WorkspaceManageProps) {
 /** 弹窗本体（薄壳拆分后由 entry 触发按钮经懒 chunk 挂载）。 */
 export function ManageDialog(props: WorkspaceManageProps & { onCloseDialog: () => void }) {
   const [hidden, setHidden] = useState<Set<string>>(() => loadHidden());
-  const [deleting, setDeleting] = useState<{ keys: string[]; roots: string[]; sessions: any[] } | null>(null);
+  const [deleting, setDeleting] = useState<{ keys: string[]; roots: string[]; sessions: any[]; ext: any[] } | null>(null);
   const [moving, setMoving] = useState<{ target: string } | null>(null);
+  const [extRemoving, setExtRemoving] = useState(false);
   const [archiving, setArchiving] = useState(false);
   const [busy, setBusy] = useState(false);
   const [pinning, setPinning] = useState(false);
@@ -105,6 +111,11 @@ export function ManageDialog(props: WorkspaceManageProps & { onCloseDialog: () =
 
   // 钉住判断依赖 tagData（面板直开、侧栏未挂载时也要能显示 📌 态）
   useEffect(() => { void ensureTags(); }, []);
+
+  // Freshen the workspaces aggregate on open: other windows/instances may have archived
+  // or hidden rows meanwhile — the list must reflect the server's current aggregation,
+  // not the last landed snapshot.
+  useEffect(() => { void refreshWorkspaces(undefined, true); }, []);
 
   // 外部（核心或其他 tab）改了隐藏列表 → 同步
   useEffect(() => {
@@ -133,6 +144,7 @@ export function ManageDialog(props: WorkspaceManageProps & { onCloseDialog: () =
   // Selected rows resolved against the full list (not just the filtered view).
   const selProjects = props.allProjects.filter((p) => sel.has(p.key));
   const selSessions = selProjects.flatMap((p) => sessionsInProject(p.root));
+  const selExtSessions = selProjects.flatMap((p) => extSessionsInProject(p.root));
 
   const toggleSel = (key: string) => {
     setSel((prev) => { const n = new Set(prev); if (n.has(key)) n.delete(key); else n.add(key); return n; });
@@ -169,13 +181,42 @@ export function ManageDialog(props: WorkspaceManageProps & { onCloseDialog: () =
   };
 
   const confirmDelete = (root: string, key: string) => {
-    setDeleting({ keys: [key], roots: [root], sessions: sessionsInProject(root) });
+    setDeleting({ keys: [key], roots: [root], sessions: sessionsInProject(root), ext: extSessionsInProject(root) });
   };
-  // Batch delete = the single-workspace flow (move all / archive all) applied to every
-  // selected workspace at once.
+  // Batch delete = the single-workspace flow (move all / archive all / remove external
+  // rows) applied to every selected workspace at once.
   const confirmBatchDelete = () => {
-    if (!selSessions.length) return;
-    setDeleting({ keys: selProjects.map((p) => p.key), roots: selProjects.map((p) => p.root), sessions: selSessions });
+    if (!selSessions.length && !selExtSessions.length) return;
+    setDeleting({ keys: selProjects.map((p) => p.key), roots: selProjects.map((p) => p.root), sessions: selSessions, ext: selExtSessions });
+  };
+
+  // External-agent rows have no pi session files: move/archive do not apply. Removal from
+  // every list is the server-side ext registry (view-layer, recoverable; the agents' own
+  // data stays untouched).
+  const doExtRemove = async () => {
+    if (!deleting || busy) return;
+    setBusy(true); setExtRemoving(true);
+    // Optimistic removal (same as the sessions-panel ext-hide): rows vanish on click;
+    // restore per failed id + notice.
+    const rowOf = (id: string) => (store.sessions as any[]).find((r) => String(r.id) === String(id)) as Record<string, unknown> | undefined;
+    const rollbacks = new Map<string, () => void>();
+    for (const s of deleting.ext) {
+      const row = rowOf(s.id);
+      rollbacks.set(s.id, beginOptimisticRemoval(row ? [{ id: s.id, bucket: "live", row, to: "archived" }] : [{ id: s.id, bucket: "live" }]));
+    }
+    let removed = 0;
+    let failed = 0;
+    for (const s of deleting.ext) {
+      const r = await hideExtSession(s.id, true);
+      if (r.ok) removed++; else { failed++; rollbacks.get(s.id)?.(); rollbacks.delete(s.id); }
+    }
+    rollbacks.clear();
+    setBusy(false); setExtRemoving(false);
+    if (removed) setSel(new Set()); // rows drop out of the list once the refresh lands
+    window.alert?.(
+      t("sm.manageExtRemoved", { removed }) + (failed ? ` ${t("sm.manageExtRemoveFailedNote", { count: failed })}` : ""),
+    );
+    setDeleting(null);
   };
 
   const doMove = async () => {
@@ -298,7 +339,7 @@ export function ManageDialog(props: WorkspaceManageProps & { onCloseDialog: () =
           {visibleRows.map((p) => {
             const isHidden = hidden.has(p.root);
             const isSelected = p.root === props.selectedCwd;
-            const sessionCount = sessionsInProject(p.root).length;
+            const sessionCount = sessionsInProject(p.root).length + extSessionsInProject(p.root).length;
             const isPinned = pinnedKeys.includes(p.key);
             const pinAt = listedPinned.findIndex((x) => x.key === p.key);
             return (
@@ -373,7 +414,7 @@ export function ManageDialog(props: WorkspaceManageProps & { onCloseDialog: () =
             <button
               type="button"
               onClick={confirmBatchDelete}
-              disabled={busy || !selSessions.length}
+              disabled={busy || (!selSessions.length && !selExtSessions.length)}
               style={{ ...(miniBtn as React.CSSProperties), color: "var(--danger, #f87171)" }}
               title={t("sm.manageDelete")}
             >{t("sm.manageBatchDelete", { count: selProjects.length })}</button>
@@ -402,9 +443,22 @@ export function ManageDialog(props: WorkspaceManageProps & { onCloseDialog: () =
             </div>
             <div style={{ fontSize: 11, color: "var(--text-muted)", marginBottom: 12, lineHeight: 1.6, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
               {deleting.roots.length === 1
-                ? `${displayCwd(deleting.roots[0])} · ${t("sm.manageDeleteCount", { count: deleting.sessions.length })}`
-                : t("sm.manageBatchScope", { workspaces: deleting.roots.length, count: deleting.sessions.length })}
+                ? `${displayCwd(deleting.roots[0])} · ${deleting.sessions.length > 0
+                  ? t("sm.manageDeleteCount", { count: deleting.sessions.length })
+                  : t("sm.manageExtCount", { count: deleting.ext.length })}`
+                : t("sm.manageBatchScope", { workspaces: deleting.roots.length, count: deleting.sessions.length + deleting.ext.length })}
             </div>
+            {deleting.ext.length > 0 && (
+              <button
+                type="button"
+                onClick={() => void doExtRemove()}
+                disabled={busy}
+                style={{ ...(ghostBtn as React.CSSProperties), textAlign: "left", color: "var(--text)", lineHeight: 1.5, marginBottom: 8 }}
+              >
+                {extRemoving ? "…" : "📋"}{t("sm.manageRemoveExt")}
+                <div style={{ fontSize: 10, color: "var(--text-muted)", marginTop: 2 }}>{t("sm.manageRemoveExtHint")}</div>
+              </button>
+            )}
             <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
               <button
                 type="button"
@@ -450,8 +504,10 @@ export function ManageDialog(props: WorkspaceManageProps & { onCloseDialog: () =
             </div>
             <div style={{ fontSize: 11, color: "var(--text-muted)", marginBottom: 10 }}>
               {deleting && (deleting.roots.length === 1
-                ? `${displayCwd(deleting.roots[0])} · ${t("sm.manageDeleteCount", { count: deleting.sessions.length })}`
-                : t("sm.manageBatchScope", { workspaces: deleting.roots.length, count: deleting.sessions.length }))}
+                ? `${displayCwd(deleting.roots[0])} · ${deleting.sessions.length > 0
+                  ? t("sm.manageDeleteCount", { count: deleting.sessions.length })
+                  : t("sm.manageExtCount", { count: deleting.ext.length })}`
+                : t("sm.manageBatchScope", { workspaces: deleting.roots.length, count: deleting.sessions.length + deleting.ext.length }))}
             </div>
             <label style={{ fontSize: 10, color: "var(--text-muted)", textTransform: "uppercase", letterSpacing: "0.04em", marginBottom: 4 }}>
               {t("sm.moveTarget") ?? "目标目录（cwd）"}
