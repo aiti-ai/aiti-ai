@@ -9,6 +9,7 @@
 import { useState, useEffect, useCallback, useRef } from "react";
 import { apiUrl, extSvc, t } from "./host-shim.ts";
 import { dedupeFetch } from "@aiti-ai/ext-shared/dedupe-fetch";
+import { middleEllipsisName } from "@aiti-ai/ext-shared/file-name";
 import { dismissOnBack } from "@aiti-ai/ext-shared/overlay-back-client";
 
 // ── 轻量路径工具（lib.ts 无现成，内联）──
@@ -113,7 +114,7 @@ export function MoveToDialog(props: {
         {/* 标题 */}
         <div style={{ display: "flex", alignItems: "center", gap: 8, padding: "8px 12px", borderBottom: "1px solid var(--border)", background: "var(--bg)", flexShrink: 0 }}>
           <span style={{ fontSize: 13, fontWeight: 600, color: "var(--text)" }}>{t("移动到")}</span>
-          <span style={{ flex: 1, minWidth: 0, fontFamily: "var(--font-mono,ui-monospace,monospace)", fontSize: 12, color: "var(--text-dim)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }} title={filePath}>{srcName}</span>
+          <span style={{ flex: 1, minWidth: 0, fontFamily: "var(--font-mono,ui-monospace,monospace)", fontSize: 12, color: "var(--text-dim)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }} title={filePath}>{middleEllipsisName(srcName, 28)}</span>
           <button onClick={() => { if (!busy) onClose(); }} title={t("关闭")} style={{ height: 26, padding: "0 10px", border: "1px solid var(--border)", borderRadius: 5, background: "var(--bg-panel)", color: "var(--text)", cursor: "pointer", fontSize: 12, flexShrink: 0 }}>✕</button>
         </div>
         {/* 一级：workspace */}
@@ -149,7 +150,7 @@ export function MoveToDialog(props: {
           {(!loading && !error) ? dirs.map((d: any) => (
             <button key={d.path} onClick={() => loadBrowse(d.path)} title={d.path} style={rowStyle}>
               <FolderIcon open={false} />
-              <span style={{ flex: 1, fontSize: 12, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{d.name}</span>
+              <span style={{ flex: 1, fontSize: 12, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{middleEllipsisName(d.name, 24)}</span>
               <span style={{ fontSize: 10, color: "var(--text-dim)" }}>→</span>
             </button>
           )) : null}
