@@ -172,6 +172,40 @@ function npmView(spec, fields) {
   }
 }
 
+// semver compare (a > b -> 1, a < b -> -1, equal -> 0). Prerelease rules per semver:
+// release > prerelease; numeric identifiers compare numerically and rank below
+// alphanumeric ones; a longer prerelease wins when all shared fields are equal.
+function cmpVersion(a, b) {
+  const parse = (v) => {
+    const m = /^v?(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?$/.exec(String(v ?? "").trim());
+    if (!m) return null;
+    return { core: [Number(m[1]), Number(m[2]), Number(m[3])], pre: m[4] ? m[4].split(".") : null };
+  };
+  const pa = parse(a);
+  const pb = parse(b);
+  if (!pa || !pb) return String(a) === String(b) ? 0 : String(a) > String(b) ? 1 : -1;
+  for (let i = 0; i < 3; i++) {
+    if (pa.core[i] !== pb.core[i]) return pa.core[i] > pb.core[i] ? 1 : -1;
+  }
+  if (!pa.pre && !pb.pre) return 0;
+  if (!pa.pre) return 1;
+  if (!pb.pre) return -1;
+  const len = Math.max(pa.pre.length, pb.pre.length);
+  for (let i = 0; i < len; i++) {
+    const x = pa.pre[i];
+    const y = pb.pre[i];
+    if (x === undefined) return 1;
+    if (y === undefined) return -1;
+    const nx = /^\d+$/.test(x);
+    const ny = /^\d+$/.test(y);
+    if (nx && ny) { const d = Number(x) - Number(y); if (d) return d > 0 ? 1 : -1; }
+    else if (nx) return -1;
+    else if (ny) return 1;
+    else if (x !== y) return x > y ? 1 : -1;
+  }
+  return 0;
+}
+
 const plan = [];
 const stats = { promote: 0, alreadyLatest: 0, notPublished: 0, noNext: 0, mismatch: 0 };
 for (const { dir, fullName } of pkgs) {
