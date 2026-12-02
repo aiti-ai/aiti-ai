@@ -239,11 +239,20 @@ export function FileToolbar(props: {
   const squeezeRef = useRef(0);
   const forceCompactAtRef = useRef(0); // exit width threshold for forced compact (ratchets up only on overflow)
   squeezeRef.current = squeeze;
-  const spacerRef = useRef<any>(null);
+  const nameRef = useRef<any>(null);
+  const nameTextRef = useRef<any>(null);
   const measure = () => {
     const el = barRef.current;
     if (!el) return;
-    const sp = spacerRef.current ? spacerRef.current.clientWidth : 0;
+    // Slack source: the filename box's own headroom (allocated width minus text width).
+    // It used to be the flex spacer's width, but the filename now grows to absorb the
+    // remaining space itself (so no dead whitespace sits before the action buttons),
+    // and this measurement is semantically identical: positive = spare px before the
+    // name would clip, negative = clipped amount. minWidth does not count as slack.
+    const nameEl = nameRef.current;
+    const sp = nameEl && nameTextRef.current
+      ? Math.max(0, nameEl.clientWidth - nameTextRef.current.getBoundingClientRect().width)
+      : 8;
     const overflow = el.scrollWidth > el.clientWidth + 1;
     // Squeeze state machine (pure fn, see toolbar-squeeze.ts): overflow strips one group per
     // tick / still-overflowing at max forces compact with a ratcheted exit threshold / hysteresis
@@ -420,7 +429,12 @@ export function FileToolbar(props: {
           BEFORE shrinking, so the content-sized basis would otherwise push the tail (⋮) onto a
           second row on ordinary phones; the 40px basis keeps everything on one line and the item
           grows back up to its 42% cap within the line. */}
-      <span style={{ ...S.path, flex: compact ? "1 1 40px" : "1 1 auto", minWidth: 40, maxWidth: "42%" }} title={filePath}>{filePath.split(/[\\/]/).pop() || filePath}</span>
+      {/* Filename grows to absorb ALL remaining toolbar space (no dead whitespace before
+          the action cluster); CSS clips its tail when narrower than the full name. The
+          inner span measures the text width for the squeeze/modes slack budget. */}
+      <span ref={nameRef} style={{ ...S.path, flex: "1 1 0", minWidth: 40 }} title={filePath}>
+        <span ref={nameTextRef} style={{ whiteSpace: "nowrap" }}>{filePath.split(/[\\/]/).pop() || filePath}</span>
+      </span>
       {/* ‹› same-dir deep walk (squeeze L3 / compact: collapsed into the menu "browse" row) */}
       {nav && !compact && squeeze < 3 && (
         <div style={{ display: "flex", gap: 2, flexShrink: 0 }}>
@@ -442,8 +456,6 @@ export function FileToolbar(props: {
       )}
       {/* 信息位：类型 · 大小 · 时长 · 实时态（紧随文件名/‹›遍历之后） */}
       {infoAfterNav}
-      {/* 弹性占位：把右侧按钮簇推到最右；宽度即顶栏剩余空间，供 modes 内联↔下拉判据实测 */}
-      <span ref={spacerRef} style={{ flex: "1 1 auto", minWidth: 8 }} />
       {/* 通知（可收缩：行宽不够时自身省略号收敛，绝不把右侧按钮簇/⋮ 顶出可视区） */}
       {notice && <span style={{ color: notice.kind === "err" ? "var(--danger, #f87171)" : notice.kind === "ok" ? "var(--ok, #4ade80)" : "var(--warn, #f59e0b)", marginRight: 8, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", maxWidth: compact ? 90 : 160, flexShrink: 1, minWidth: 0 }}>{notice.text}</span>}
       {/* 模式切换（编辑/分栏/预览等）：空间足够（弹性占位实测）内联 tabs；挤不下才变下拉进一步省空间 */}
