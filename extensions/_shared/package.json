@@ -37,6 +37,8 @@
     "./ext-protocol": "./ext-protocol.mjs",
     "./ext-session-usage": "./ext-session-usage.ts",
     "./external-cli-governance": "./external-cli-governance.ts",
+    "./file-name": "./file-name.ts",
+    "./file-type-icons": "./file-type-icons.ts",
     "./host-tools-allow": "./host-tools-allow.ts",
     "./ignore-semantics": "./ignore-semantics.ts",
     "./lazy-loading-metrics": "./lazy-loading-metrics.mjs",

@@ -131,7 +131,9 @@ const nextConfig: NextConfig = {
   },
   // Node modules keep the syntax they ship unless listed here, and mermaid's
   // lazy diagram chunks are full of class `static {}` blocks (#753).
-  transpilePackages: ["mermaid", "@mermaid-js/parser"],
+  // @aiti-ai/ext-shared ships raw TS sources (symlinked extensions/_shared) — host
+  // components (TabBar) import its helper modules directly, so it must transpile.
+  transpilePackages: ["mermaid", "@mermaid-js/parser", "@aiti-ai/ext-shared"],
   serverExternalPackages: [
     "node-pty",
     "undici",

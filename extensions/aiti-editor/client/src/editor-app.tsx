@@ -19,6 +19,8 @@ import { getPopover, previewClickInfo, registerSelectionContainer, unregisterSel
 import { openViewerWindow } from "@aiti-ai/ext-shared/open-viewer-window";
 import { openNewSessionWithExtSvc } from "@aiti-ai/ext-shared/new-session-cwd";
 import { uiConfirm, uiPrompt } from "@aiti-ai/ext-shared/ui-dialogs";
+import { middleEllipsisName } from "@aiti-ai/ext-shared/file-name";
+import { FileTypeIcon } from "@aiti-ai/ext-shared/file-type-icons";
 import { ImageViewer } from "./image-viewer";
 import { HtmlPreviewPane } from "./html-preview";
 import { LargeFileInfo, LargeFileViewer } from "./large-file";
@@ -2604,8 +2606,9 @@ export function EditorApp(props: Record<string, any>) {
                         })
                         .catch((e) => setArchiveErr(String(e)));
                     }}>
+                    <span style={{ flexShrink: 0, display: "inline-flex", marginRight: 2 }}><FileTypeIcon name={f.name} dir={f.name.endsWith("/")} size={13} /></span>
                     <span style={{ flex: "1 1 auto", minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", color: f.name.endsWith("/") ? "var(--text-dim,#888)" : "inherit" }}>
-                      {f.name.endsWith("/") ? (f.name.slice(0, -1) + "/") : f.name}
+                      {middleEllipsisName(f.name.replace(/\/$/, ""), 28) + (f.name.endsWith("/") ? "/" : "")}
                     </span>
                     <span style={{ flex: "0 0 80px", textAlign: "right", color: "var(--text-dim,#888)" }}>{f.size > 0 ? formatSize(f.size) : ""}</span>
                     <span style={{ flex: "0 0 140px", textAlign: "right", color: "var(--text-dim,#888)", paddingRight: 8 }}>{f.date || ""}</span>

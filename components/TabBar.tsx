@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { getFileIcon, FolderIcon } from "./FileIcons.tsx";
+import { middleEllipsisName } from "@aiti-ai/ext-shared/file-name";
 import { renderExtItemIcon } from "./ExtItemIcon.tsx";
 import type { ExtUiItemIcon } from "@/lib/ext/types";
 import { useI18n } from "@/hooks/useI18n";
@@ -140,6 +141,16 @@ function PosIconButton({ item, onPick }: { item: FilePosMenuItem; onPick: () => 
       <DockPosIcon name={item.icon} />
     </button>
   );
+}
+
+/** Tab label display: file/folder/dock tabs (name-like labels) abbreviate with the
+ *  shared head+…+tail cut that keeps the extension visible; other kinds render as-is.
+ *  Full name stays in the title tooltip (tab.filePath / entry title). */
+export function tabDisplayLabel(tab: Tab): string {
+  const kind = tab.kind ?? "file";
+  return kind === "file" || kind === "folder" || kind === "dock"
+    ? middleEllipsisName(tab.label, 24)
+    : tab.label;
 }
 
 export interface Tab {
@@ -594,7 +605,7 @@ export function TabBar({ tabs, activeTabId, onSelectTab, onCloseTab, onDetachTab
               }}
               title={tab.filePath}
             >
-              {tab.label}
+              {tabDisplayLabel(tab)}
             </span>
             {tab.kind === "dock" && (
               /* v3.1 position picker: dock tab ⇱ → piwe-float-dock-menu event (menu rendered by

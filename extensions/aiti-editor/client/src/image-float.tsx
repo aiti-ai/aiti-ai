@@ -24,6 +24,8 @@ import {
   DockBody, present, presentState, useGate, clearDockPref, declareDockZones,
 } from "@aiti-ai/ext-shared/ext-float-dock";
 import { ImageViewer } from "./image-viewer";
+import { middleEllipsisName } from "@aiti-ai/ext-shared/file-name";
+import { FileTypeIcon } from "@aiti-ai/ext-shared/file-type-icons";
 import { estimateDataUrlBytes, guessImageExt } from "./lib";
 
 const FLOAT_KEY = "aiti-editor:image-preview";
@@ -137,7 +139,8 @@ export function ImageFloatFace() {
       >
         <div style={{ display: "flex", alignItems: "center", gap: 8, padding: "10px 14px 6px", flexShrink: 0 }}>
           <h3 style={{ margin: 0, fontSize: 14, fontWeight: 600, flex: 1, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }} title={titleOf(img)}>
-            {titleOf(img)}
+            <span style={{ display: "inline-flex", verticalAlign: "-3px", marginRight: 6 }}><FileTypeIcon name={titleOf(img)} size={14} /></span>
+            {middleEllipsisName(titleOf(img), 32)}
           </h3>
           {/* External image-viewer actions via editor-image-action topic (e.g. share).
               icon: plain string renders as text; { svg } renders as a 13px currentColor
