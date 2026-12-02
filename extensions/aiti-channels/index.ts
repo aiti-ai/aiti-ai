@@ -1538,6 +1538,9 @@ export default {
         const b = await parseBody(req).catch(() => ({}) as any);
         return json({ ok: true, ...botchannels.weixinSetupStart(bcCtx(), String(b.project || inst && inst.name || "aiti-ai")) });
       }
+      if (action === "weixin-setup" && req.method === "GET") {
+        return json({ ok: true, ...botchannels.weixinSetupStatus(bcCtx()) });
+      }
       if (action === "weixin-setup-status") {
         return json({ ok: true, ...botchannels.weixinSetupStatus(bcCtx()) });
       }
