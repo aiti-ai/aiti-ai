@@ -488,7 +488,7 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
     }
   });
   // Whether any extension declares a backend rescan hook (GET response field).
-  // When true the dropdown renders even with zero extension backends ("Pi (local)"
+  // When true the dropdown renders even with zero extension backends ("Pi (built-in)"
   // + the rescan entry) so newly installed CLIs can be picked up without a restart.
   const [backendRescanable, setBackendRescanable] = useState(false);
   const [backendsRescanning, setBackendsRescanning] = useState(false);
@@ -3008,7 +3008,7 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
                     }}
                     style={NEW_SESSION_SELECT_STYLE}
                   >
-                    <option value="">{t("chat.backendPiLocal")}</option>
+                    <option value="">{t("chat.backendPiBuiltIn")}</option>
                     {backendOptions.map((b) => (
                       <option key={b.type} value={b.type} disabled={b.available === false} title={b.installHint}>
                         {b.available === false ? t("chat.backendNotInstalled", { label: b.label }) : b.label}

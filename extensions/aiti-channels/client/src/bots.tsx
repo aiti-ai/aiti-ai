@@ -323,13 +323,13 @@ function BotWizard({ instance, prefill, onDone, onClose }: { instance: string; p
     return () => { alive = false; };
   }, []);
   // Phase B: pi-web session backends for the Backend dropdown — standalone effect:
-  // a failure only empties this dropdown (= Pi local only), it does not affect the models fetch
+  // a failure only empties this dropdown (= Pi built-in only), it does not affect the models fetch
   const fetchBackends = useCallback(async () => {
     try {
       const r = await fetch(apiUrl("/api/session-backends"), { cache: "no-store" });
       const d = await r.json();
       if (Array.isArray(d.providers)) setBackends(d.providers.map((p: any) => ({ type: p.type, label: p.label || p.type })));
-    } catch { /* endpoint unreachable → dropdown stays Pi-local-only */ }
+    } catch { /* endpoint unreachable → dropdown stays Pi built-in only */ }
   }, []);
   useEffect(() => { void fetchBackends(); }, [fetchBackends]);
 
@@ -526,7 +526,7 @@ function BotWizard({ instance, prefill, onDone, onClose }: { instance: string; p
               <span style={{ display: "inline-flex", alignItems: "center", gap: 6, fontSize: 11, color: "var(--text-muted, #6b7280)" }}>
                 {t("Backend")}
                 <WizSelect value={backendSel} onChange={(v) => { setBackendSel(v); setModelSel(""); }}
-                  options={[{ value: "", label: t("Pi 本地进程（默认）") }, ...backends.map((b) => ({ value: b.type, label: b.label }))]} />
+                  options={[{ value: "", label: t("Pi 内置（默认）") }, ...backends.map((b) => ({ value: b.type, label: b.label }))]} />
               </span>
             )}
             {base.agentType === "piweb" || base.agentType === "pi" ? (
