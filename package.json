@@ -52,7 +52,7 @@
     "!extensions/.build-root"
   ],
   "scripts": {
-    "postinstall": "node bin/prepare-terminal.js && patch-package",
+    "postinstall": "node bin/prepare-terminal.js && patch-package && node scripts/link-shared-deps.mjs",
     "dev": "next dev -H 127.0.0.1 -p 30141",
     "dev:lan": "next dev -H 0.0.0.0 -p 30141",
     "build": "next build --webpack",
