@@ -191,7 +191,7 @@ export function BotChannelsColumn() {
   const pollQr = (gen: number) => {
     const tick = async () => {
       if (!mounted.current || gen !== genRef.current) return;
-      const st = await get("/api/extensions/aiti-channels/weixin-setup-status");
+      const st = await get("/api/extensions/aiti-channels/weixin-setup");
       if (!st || !mounted.current || gen !== genRef.current) return;
       if (st.phase === "done") {
         setQr({ phase: "done", note: t("mobile.bcScanDone") });
