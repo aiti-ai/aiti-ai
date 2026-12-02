@@ -871,7 +871,7 @@ export const enLocale: LocalePlugin = {
     "chat.moreControls": "More controls",
     "chat.newSessionWorkspace": "Workspace",
     "chat.newSessionBackend": "Backend",
-    "chat.backendPiLocal": "Pi (local)",
+    "chat.backendPiBuiltIn": "Pi (built-in)",
     "chat.backendNotInstalled": "{label} — not installed",
     "chat.rescanBackends": "⟳ Rescan backends (pick up new CLIs)",
     "chat.rescanningBackends": "Rescanning backends…",

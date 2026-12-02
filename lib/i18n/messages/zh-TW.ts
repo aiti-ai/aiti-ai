@@ -805,7 +805,7 @@ export const zhTWLocale: LocalePlugin = {
     "chat.moreControls": "更多控制項",
     "chat.newSessionWorkspace": "工作區",
     "chat.newSessionBackend": "後端",
-    "chat.backendPiLocal": "Pi（本機）",
+    "chat.backendPiBuiltIn": "Pi（內建）",
     "chat.backendNotInstalled": "{label} — 未安裝",
     "chat.rescanBackends": "⟳ 重新掃描後端（發現新安裝的 CLI）",
     "chat.rescanningBackends": "正在重新掃描後端…",

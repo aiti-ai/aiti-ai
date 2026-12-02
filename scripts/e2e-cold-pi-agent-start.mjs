@@ -4,7 +4,7 @@
  * the extension panel sweep).
  *
  * Creates a REAL local pi session on a cold-install sandbox instance —
- * POST /api/agent/new, the exact path every "Pi (local)" session takes —
+ * POST /api/agent/new, the exact path every "Pi (built-in)" session takes —
  * and asserts the subprocess runtime actually came up:
  *   - the route must answer 200 with success:true and a sessionId.
  *     startRpcSession awaits the wrapper spawn AND a get_state RPC round-trip,

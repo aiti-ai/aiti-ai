@@ -872,7 +872,7 @@ export const zhCNLocale: LocalePlugin = {
     "chat.moreControls": "更多控件",
     "chat.newSessionWorkspace": "工作区",
     "chat.newSessionBackend": "后端",
-    "chat.backendPiLocal": "Pi（本机）",
+    "chat.backendPiBuiltIn": "Pi（内置）",
     "chat.backendNotInstalled": "{label} — 未安装",
     "chat.rescanBackends": "⟳ 重新扫描后端（发现新安装的 CLI）",
     "chat.rescanningBackends": "正在重新扫描后端…",
