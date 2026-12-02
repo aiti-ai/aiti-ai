@@ -51,10 +51,12 @@ const VIEW_CLASS = "aiti-docx-preview-body";
 export function renderDocxPreviewView(host: any, ctx: { filePath: string }): { el: HTMLElement; dispose(): void } {
   const el = document.createElement("div");
   el.style.cssText = "display:flex;flex-direction:column;height:100%;overflow:hidden;background:var(--bg,#fff);position:relative;";
-  // 顶条：来源说明
+  // Top bar: source label (left, ellipsis on narrow screens) + zoom controls (right)
   const bar = document.createElement("div");
   bar.style.cssText = "display:flex;align-items:center;gap:8px;padding:5px 12px;font-size:11px;color:var(--text-dim,#888);border-bottom:1px solid var(--border,#e0e0e0);flex-shrink:0;";
-  bar.textContent = "Word 文档（docx-preview 高保真预览 · 只读）";
+  const barLabel = document.createElement("div");
+  barLabel.style.cssText = "flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;";
+  barLabel.textContent = "Word 文档(docx-preview 高保真预览 · 只读)";
   const viewport = document.createElement("div");
   viewport.style.cssText = "flex:1;min-height:0;overflow:auto;position:relative;";
   el.append(bar, viewport);
@@ -63,16 +65,78 @@ export function renderDocxPreviewView(host: any, ctx: { filePath: string }): { e
   let dead = false;
   let blobUrls: string[] = [];
 
+  // Render container: docx-preview injects its own paginated wrapper (.docx-wrapper);
+  // styles go into a hidden styleContainer. Flex column keeps the page centered, and
+  // "safe center" falls back to start when zoomed content overflows so it stays scrollable.
+  const body = document.createElement("div");
+  body.className = VIEW_CLASS;
+  body.style.cssText = "display:flex;flex-direction:column;align-items:safe center;padding:10px 10px 48px;";
+  const styleHost = document.createElement("div");
+  styleHost.style.display = "none";
+
+  // Zoom: fit-to-width by default (fixed-width Word pages scale down on narrow/mobile
+  // viewports instead of being clipped); +/- steps 10%, range 30%..300%.
+  let zoomMode: number | "fit" = "fit";
+  let docWidth = 0;
+  let applied = 1;
+  let wrapperEl: HTMLElement | null = null;
+  let resizeObs: ResizeObserver | null = null;
+
+  function applyZoom(): void {
+    if (!wrapperEl) return;
+    // Measure intrinsic width once, before any zoom is applied (offsetWidth reflects zoom after)
+    if (!docWidth) docWidth = wrapperEl.offsetWidth || 794;
+    const avail = Math.max(120, viewport.clientWidth - 20);
+    const target = zoomMode === "fit" ? Math.min(1, avail / docWidth) : zoomMode;
+    applied = target;
+    (wrapperEl.style as any).zoom = String(target);
+    pctLabel.textContent = `${Math.round(applied * 100)}%`;
+    const active = zoomMode === "fit";
+    btnFit.style.background = active ? "var(--primary,#6366f1)" : "transparent";
+    btnFit.style.color = active ? "#fff" : "var(--text,#333)";
+    btnFit.style.borderColor = active ? "var(--primary,#6366f1)" : "var(--border,#e0e0e0)";
+  }
+
+  function stepZoom(delta: number): void {
+    zoomMode = Math.min(3, Math.max(0.3, Math.round((applied + delta) * 10) / 10));
+    applyZoom();
+  }
+
+  const pctLabel = document.createElement("span");
+  pctLabel.style.cssText = "min-width:34px;text-align:center;color:var(--text,#333);";
+  pctLabel.textContent = "100%";
+  const mkBtn = (text: string, title: string): HTMLButtonElement => {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.title = title;
+    b.style.cssText = "width:22px;height:20px;line-height:1;border:1px solid var(--border,#e0e0e0);border-radius:4px;background:transparent;color:var(--text,#333);font-size:13px;padding:0;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;";
+    b.textContent = text;
+    return b;
+  };
+  const btnOut = mkBtn("−", "缩小");
+  const btnIn = mkBtn("+", "放大");
+  const btnFit = mkBtn("适应", "适应宽度(窗口变化时自动重算)");
+  btnFit.style.width = "auto";
+  btnFit.style.padding = "0 6px";
+  btnFit.style.fontSize = "11px";
+  const zoomBox = document.createElement("div");
+  zoomBox.style.cssText = "display:flex;align-items:center;gap:3px;flex-shrink:0;";
+  zoomBox.append(btnOut, pctLabel, btnIn, btnFit);
+  bar.append(barLabel, zoomBox);
+
+  btnOut.addEventListener("click", () => stepZoom(-0.1));
+  btnIn.addEventListener("click", () => stepZoom(0.1));
+  btnFit.addEventListener("click", () => { zoomMode = "fit"; applyZoom(); });
+  // Re-fit when the viewport resizes (rotation, panel drag, window resize)
+  resizeObs = new ResizeObserver(() => { if (zoomMode === "fit") applyZoom(); });
+  resizeObs.observe(viewport);
+
   (async () => {
     const read = await host.readFile();
     if (dead) return;
     const docx = await loadDocxPreview();
     if (dead) return;
     clearLoading(viewport);
-    // 渲染容器：docx-preview 自带分页 wrapper（.docx-wrapper），样式注入 styleContainer
-    const body = document.createElement("div");
-    body.className = VIEW_CLASS;
-    const styleHost = document.createElement("div");
     viewport.append(styleHost, body);
     await docx.renderAsync(read.data, body, styleHost, {
       inWrapper: true,
@@ -86,7 +150,15 @@ export function renderDocxPreviewView(host: any, ctx: { filePath: string }): { e
       experimental: true,
     });
     if (dead) return;
-    // 收集渲染产物的 blob: URL（图片等），dispose 时统一回收
+    // Fit-to-width: constrain the wrapper to its intrinsic width (max-content),
+    // measure it pre-zoom, then scale to the viewport (see applyZoom above).
+    const wrapper = body.querySelector(".docx-wrapper") as HTMLElement | null;
+    if (wrapper) {
+      wrapperEl = wrapper;
+      wrapper.style.width = "max-content";
+      applyZoom();
+    }
+    // Collect blob: URLs produced by rendering (images etc.), revoke on dispose
     body.querySelectorAll("img").forEach((img) => {
       const src = (img as HTMLImageElement).src || "";
       if (src.startsWith("blob:")) blobUrls.push(src);
@@ -102,7 +174,8 @@ export function renderDocxPreviewView(host: any, ctx: { filePath: string }): { e
     el,
     dispose() {
       dead = true;
-      for (const u of blobUrls) { try { URL.revokeObjectURL(u); } catch { /* 忽略 */ } }
+      try { resizeObs?.disconnect(); } catch { /* ignore */ }
+      for (const u of blobUrls) { try { URL.revokeObjectURL(u); } catch { /* ignore */ } }
       blobUrls = [];
     },
   };
