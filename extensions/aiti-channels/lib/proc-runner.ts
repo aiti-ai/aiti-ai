@@ -153,6 +153,11 @@ export function launchSystemd(o: LaunchOpts): Promise<{ unit: string }> {
     "--property", "KillMode=mixed",
     "--property", `StandardOutput=append:${o.logFile}`,
     "--property", `StandardError=append:${o.logFile}`,
+    // Pin PATH from the caller (pi-web env carries the user bin dirs: claude,
+    // codex, …). The systemd user manager's own PATH is the distro default and
+    // resets whenever the manager restarts — an agent CLI then goes missing and
+    // the instance dies at agent creation (2026-12-02 win-k4, claudecode).
+    ...(process.env.PATH ? ["--setenv", "PATH", process.env.PATH] : []),
     "--",
     o.bin, "-config", o.config,
   ];
