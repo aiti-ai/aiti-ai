@@ -450,6 +450,9 @@ export function BotChannelsColumn() {
           + {t("mobile.bcBindChannel")}
         </button>
         <button type="button" style={chip} onClick={() => void restartInstance()}>{t("mobile.bcRestart")}</button>
+        <button type="button" style={chip} onClick={go(() => openPanel("bots"), "mobile.botsNeedChannels")}>
+          {t("mobile.bcMoreManagement")}
+        </button>
       </div>
       {picker && (
         <div style={{ border: "1px solid var(--border)", borderRadius: 10, padding: "8px 10px", display: "flex", flexDirection: "column", gap: 6 }}>
