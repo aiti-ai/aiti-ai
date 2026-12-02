@@ -53,8 +53,9 @@ import { useBranchChip } from "./sidebar/branch-chip";
 // Thin-shell split (§5.1): directory-picker lazy chunk — gated by customPathOpen
 // (LazyMount renders null without importing). Exported so sidebar-content's "Add folder"
 // reuses the same ref: one singleton/chunk, an identical dialog in both places.
-import { createLazyModule, LazyMount } from "@aiti-ai/ext-shared/ext-lazy";
+import { createLazyModule, lazyExtView, LazyMount } from "@aiti-ai/ext-shared/ext-lazy";
 export const dirPickerRef = createLazyModule(() => import("./sidebar/directory-picker"));
+export const manageRef = createLazyModule(() => import("./workspace-manage"));
 
 export interface SidebarDockProps {
   cwd?: string;
@@ -199,6 +200,9 @@ export function SidebarList(props: SidebarDockProps) {
   const [selectedCwd, setSelectedCwd] = useState<string | null>(selectedCwdProp ?? null);
   useEffect(() => { setSelectedCwd(selectedCwdProp ?? null); }, [selectedCwdProp]);
   const [dropdownOpen, setDropdownOpen] = useState(false);
+  // Manage-workspaces dialog: mounted at this level (not inside the dropdown) — decoupled
+  // from the dropdown's lifecycle, which keeps closing on any outside press like normal.
+  const [manageOpen, setManageOpen] = useState(false);
   const [projectFilter, setProjectFilter] = useState("");
   const [hiddenWorkspaces, setHiddenWorkspaces] = useState<ReadonlySet<string>>(() => loadHiddenWorkspaces());
   const [customPathOpen, setCustomPathOpen] = useState(false);
@@ -707,8 +711,23 @@ export function SidebarList(props: SidebarDockProps) {
               hiddenWorkspaces={hiddenWorkspaces}
               pinnedKeys={pinnedProjKeys}
               onTogglePinProject={togglePinProject}
+              onOpenManage={() => { setDropdownOpen(false); setProjectFilter(""); setManageOpen(true); }}
               rightSlot={chipBadge}
             />
+            {lazyExtView({
+              active: manageOpen,
+              load: manageRef,
+              pick: "ManageDialog",
+              props: {
+                projects: visibleProjects.map((x) => ({ key: x.key, root: x.root })),
+                allProjects: recentProjects.map((x) => ({ key: x.key, root: x.root })),
+                selectedCwd,
+                hiddenWorkspaces,
+                onSelect: handleSelectProject,
+                onClose: () => setDropdownOpen(false),
+                onCloseDialog: () => setManageOpen(false),
+              },
+            })}
 
             {searchOpen && (
               <div style={{ display: "flex", alignItems: "center", gap: 4, marginTop: 6 }}>

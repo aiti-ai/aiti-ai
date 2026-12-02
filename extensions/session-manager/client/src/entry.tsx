@@ -383,7 +383,7 @@ function WorkspaceManageEntryLazy(props: WorkspaceManageProps) {
         )}
         label={t("sm.manageWorkspaces")}
         title={t("sm.manageWorkspacesTitle")}
-        onClick={() => setOpen(true)}
+        onClick={() => (props.onOpenManage ? props.onOpenManage() : setOpen(true))}
       />
     );
   }
