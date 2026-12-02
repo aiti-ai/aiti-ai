@@ -1544,10 +1544,13 @@ export async function hideExtSession(id: string, hidden = true): Promise<{ ok: b
       body: JSON.stringify({ sessionId: id, hidden }),
     });
     refreshListChannels({ force: true });
-    if (res.ok) return { ok: true };
-    const d = await res.json().catch(() => null) as { error?: unknown } | null;
-    const error = typeof d?.error === "string" && d.error ? d.error : undefined;
-    return { ok: false, ...(error ? { error } : {}) };
+    void refreshWorkspaces(undefined, true); // removed rows drop out of the /workspaces aggregate immediately
+    if (!res.ok) {
+      const d = await res.json().catch(() => null) as { error?: unknown } | null;
+      const error = typeof d?.error === "string" && d.error ? d.error : undefined;
+      return { ok: false, ...(error ? { error } : {}) };
+    }
+    return { ok: true };
   } catch (e: any) { return { ok: false, ...(e?.message ? { error: String(e.message) } : {}) }; }
   finally { opEnd(id); }
 }
