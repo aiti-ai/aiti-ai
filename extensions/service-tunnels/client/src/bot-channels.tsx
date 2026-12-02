@@ -1,41 +1,62 @@
 /**
- * BotChannelsColumn — right column of the "Open on phone" card: IM bot channels.
+ * BotChannelsColumn v2 — right column of the "Open on phone" card: cc-connect
+ * bootstrap, platform binding and per-channel management, all in place.
  *
- * Data plane: aiti-channels bot-meta (dynamic platform/agent list) + bots (bound
- * bots). Tapping a platform preselects it in the panel wizard (openBots); tapping
- * a bound bot opens the panel.
+ * Phase machine (unchanged contract): loading / absent / disabled / failed /
+ * needBin / needConfig / stopped / ready. v2 turns the panel-jump actions into
+ * in-place ones:
+ *   needBin    → install in place (managed bin, GitHub+Gitee sources)
+ *   needConfig → one-click bootstrap (bin version gate; weixin placeholder needs
+ *                ≥ v1.5.4-aiti.3), current pi-web workspace as the project's
+ *                work_dir, folder name as the project name
+ *   stopped    → start (the server confirms liveness before answering ok)
+ *   ready      → project cards (rename / workspace via project-patch, restart),
+ *                channels with credentials management (masked config-read,
+ *                platform-save merge semantics), weixin QR binding via the
+ *                standalone setup command, unbind danger zone
  *
- * The column is ALWAYS rendered and every state carries its next action — never a
- * silent blank (2026-11-29 report: while aiti-channels was absent or its instance
- * was down, the column showed a bare title with nothing under it, so there was no
- * way to tell what to install or where to click):
- *   loading    → probing
- *   absent     → extension not installed   → "Install extension" (extman, preselected)
- *   disabled   → extension disabled        → "Enable"
- *   failed     → extension failed to load  → "Open ext manager"
- *   needBin    → cc-connect not installed  → "Go install" (IM Channels panel, System)
- *   needConfig → instance has no config    → "Go set up" (same panel)
- *   stopped    → ready but not running     → "Start" (POST start, brings it up in place)
- *   ready      → bound bots + all platform chips
+ * Everything degrades to the panel jump when an in-place call fails.
  */
 import { useState, useEffect, useRef } from "react";
 import { useI18n, apiUrl, extSvc, ensureMaterialized } from "./host-shim";
 
 type BotRow = { name: string; platforms: string[]; bound: boolean };
+type ChannelInfo = { type: string; bound: boolean; options: Record<string, string> };
+type ProjectInfo = { name: string; agent: string; work_dir: string; platforms: ChannelInfo[] };
 
 type Phase =
-  | "loading"     // first probe
-  | "absent"      // aiti-channels not installed
-  | "disabled"    // installed but listed in disabled-extensions.json
-  | "failed"      // installed but not loaded / API unreachable
-  | "needBin"     // extension present, cc-connect binary missing
-  | "needConfig"  // cc-connect present, instance has no config yet
-  | "stopped"     // instance ready but not running
-  | "ready";      // instance running: bots + platforms
+  | "loading" | "absent" | "disabled" | "failed"
+  | "needBin" | "needConfig" | "stopped" | "ready";
 
-type Snapshot = { phase: Phase; bots: BotRow[]; platforms: string[]; note: string };
+type Snapshot = { phase: Phase; bots: BotRow[]; platforms: string[]; note: string; projects?: ProjectInfo[] };
 
 const INITIAL: Snapshot = { phase: "loading", bots: [], platforms: [], note: "" };
+
+/** 扫码型排前，其余按固定序；未知平台殿后。 */
+const PLATFORM_ORDER = ["weixin", "qq", "dingtalk", "feishu", "telegram", "wecom", "slack", "discord", "matrix", "line", "max", "webex", "googlechat", "wps-xiezuo", "wps-agentspace", "yuanbao", "qqbot", "weibo", "tuitui"];
+
+/** 凭证型平台的字段（schema 驱动的最小内联集）；weixin 不在此表（走扫码）。 */
+const PLATFORM_FIELDS: Record<string, { key: string; label: string; secret?: boolean }[]> = {
+  dingtalk: [{ key: "client_id", label: "client_id" }, { key: "client_secret", label: "client_secret", secret: true }, { key: "agent_id", label: "agent_id" }],
+  feishu: [{ key: "app_id", label: "app_id" }, { key: "app_secret", label: "app_secret", secret: true }],
+  telegram: [{ key: "token", label: "bot token", secret: true }],
+  wecom: [{ key: "corp_id", label: "corp_id" }, { key: "corp_secret", label: "corp_secret", secret: true }, { key: "agent_id", label: "agent_id" }],
+  slack: [{ key: "bot_token", label: "bot token", secret: true }, { key: "app_token", label: "app token", secret: true }],
+};
+
+const PLATFORM_DOCS: Record<string, string> = {
+  dingtalk: "https://open.dingtalk.com/document/",
+  feishu: "https://open.feishu.cn/document/home/introduction-to-springboard-and-common-specifications/create-a-custom-app",
+  telegram: "https://core.telegram.org/bots/tutorial",
+  wecom: "https://developer.work.weixin.qq.com/document/path/90664",
+  slack: "https://api.slack.com/quickstart",
+};
+
+const sortPlatforms = (list: string[]): string[] =>
+  [...list].sort((a, b) => {
+    const ia = PLATFORM_ORDER.indexOf(a), ib = PLATFORM_ORDER.indexOf(b);
+    return (ia < 0 ? 999 : ia) - (ib < 0 ? 999 : ib) || a.localeCompare(b);
+  });
 
 export function BotChannelsColumn() {
   const { t } = useI18n();
@@ -43,50 +64,64 @@ export function BotChannelsColumn() {
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
   const [msg, setMsg] = useState("");
-  // generation counter: a newer probe supersedes an older in-flight one (React
-  // StrictMode double-mounts effects in dev — a boolean "alive" flag would keep
-  // the second probe's result from ever landing and the column would stay at
-  // "checking…" forever).
+  // ready 态的本地导航：null = 项目列表；{project, type} = 通道详情；{bind: type} = 绑定流
+  const [view, setView] = useState<{ project?: string; channel?: string; bind?: string } | null>(null);
+  // weixin QR 机
+  const [qr, setQr] = useState<{ phase: "idle" | "waiting" | "done" | "error"; data?: string | null; note?: string; formState?: Record<string, string> }>({ phase: "idle" });
   const genRef = useRef(0);
   const mounted = useRef(true);
 
-  /** one probe round: framework status decides installed/disabled/failed, the
-   *  bot API carries bots + running, /status carries bin/config presence (only
-   *  fetched when stopped — the ready path stays at two requests). */
+  const fresh = () => mounted.current && genRef.current === gen;
+  const get = async (path: string): Promise<any> => {
+    try {
+      const r = await fetch(apiUrl(path), { cache: "no-store", signal: AbortSignal.timeout(6000) });
+      if (!r.ok) return null;
+      return await r.json();
+    } catch { return null; }
+  };
+  const post = async (path: string, body?: any, timeoutMs = 60000): Promise<any> => {
+    const r = await fetch(apiUrl(path), {
+      method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify(body ?? {}), signal: AbortSignal.timeout(timeoutMs),
+    });
+    const d = await r.json().catch(() => ({ ok: false, error: `HTTP ${r.status}` }));
+    if (!r.ok || d.ok === false) throw new Error(d.error || `HTTP ${r.status}`);
+    return d;
+  };
+
+  /** probe：既有 phase 机 + ready 时拉 config-read（项目/通道管理数据面）。 */
   const probe = async () => {
     const gen = ++genRef.current;
-    const fresh = () => mounted.current && gen === genRef.current;
-    const get = async (path: string): Promise<any> => {
-      try {
-        const r = await fetch(apiUrl(path), { cache: "no-store", signal: AbortSignal.timeout(6000) });
-        if (!r.ok) return null;
-        return await r.json();
-      } catch { return null; }
-    };
+    const isFresh = () => mounted.current && gen === genRef.current;
     const [framework, botsData] = await Promise.all([
       get("/api/extensions/status"),
       get("/api/extensions/aiti-channels/bots"),
     ]);
-    if (!fresh()) return;
+    if (!isFresh()) return;
     if (botsData && botsData.ok) {
       const bots: BotRow[] = [...(botsData.bots || []), ...(botsData.configOnly || [])].map((b: any) => ({
         name: b.name, platforms: b.platforms || [], bound: !!b.bound,
       }));
       if (!botsData.running) {
         const st = await get("/api/extensions/aiti-channels/status");
-        if (!fresh()) return;
+        if (!isFresh()) return;
         const phase: Phase = st && st.existsBin === false ? "needBin" : st && st.existsConfig === false ? "needConfig" : "stopped";
         setState({ phase, bots, platforms: [], note: String(botsData.mgmtError || st?.mgmtError || "") });
         return;
       }
-      const meta = await get("/api/extensions/aiti-channels/bot-meta");
-      if (!fresh()) return;
-      setState({ phase: "ready", bots, platforms: Array.isArray(meta?.platforms) ? meta.platforms : [], note: "" });
+      const [meta, cfgRead] = await Promise.all([
+        get("/api/extensions/aiti-channels/bot-meta"),
+        get("/api/extensions/aiti-channels/config-read"),
+      ]);
+      if (!isFresh()) return;
+      setState({
+        phase: "ready", bots, platforms: Array.isArray(meta?.platforms) ? meta.platforms : [], note: "",
+        projects: Array.isArray(cfgRead?.projects) ? cfgRead.projects : [],
+      });
       return;
     }
-    // bot API unusable → say why (framework status knows installed/enabled/loaded)
-    const entry = framework?.extensions?.["aiti-channels"] as { enabled?: boolean; loaded?: boolean; error?: string } | undefined;
-    if (!fresh()) return;
+    const entry = framework?.extensions?.["aiti-channels"];
+    if (!isFresh()) return;
     if (entry) {
       setState({ phase: entry.enabled === false ? "disabled" : "failed", bots: [], platforms: [], note: String(entry.error || "") });
       return;
@@ -101,15 +136,12 @@ export function BotChannelsColumn() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  /** open the aiti-channels panel (LAZY extension: its client service only
-   *  registers after the UI first loads → always materialize first, or the click
-   *  silently does nothing). `tab` deep-links to a specific panel tab. */
   const openPanel = async (tab?: string): Promise<boolean> => {
     type Svc = { openBots?: (platform?: string) => void; openTab?: (tab: string) => void };
     let svc = extSvc<Svc>("aiti-channels.ui");
     if (!svc) {
       const mat = ensureMaterialized("aiti-channels");
-      if (mat) { try { await mat; } catch { /* materialization failure → svc stays empty */ } }
+      if (mat) { try { await mat; } catch { /* ignore */ } }
       svc = extSvc<Svc>("aiti-channels.ui");
     }
     if (tab && typeof svc?.openTab === "function") { svc.openTab(tab); return true; }
@@ -117,61 +149,104 @@ export function BotChannelsColumn() {
     return false;
   };
 
-  const openBots = async (platform?: string) => {
-    setErr("");
-    type Svc = { openBots?: (platform?: string) => void };
-    let svc = extSvc<Svc>("aiti-channels.ui");
-    if (!svc) {
-      const mat = ensureMaterialized("aiti-channels");
-      if (mat) { try { await mat; } catch { /* svc stays empty */ } }
-      svc = extSvc<Svc>("aiti-channels.ui");
+  // —— 一键 bootstrap（needConfig 就地） ——
+  const doBootstrap = async () => {
+    setBusy(true); setErr(""); setMsg("");
+    try {
+      await post("/api/extensions/aiti-channels/bootstrap", {}, 90000);
+      setMsg(t("mobile.bcPrepared"));
+      await probe();
+    } catch (e: any) {
+      setErr(e.message);
+      await probe();
     }
-    if (typeof svc?.openBots === "function") { svc.openBots(platform); return; }
-    // aiti-channels truly absent (not installed) → tell the user instead of a dead click
-    setErr(t("mobile.botsNeedChannels"));
+    setBusy(false);
   };
 
-  /** extension manager, preselected on aiti-channels (install / enable / inspect). */
-  const openExtman = async (): Promise<boolean> => {
-    const key = "aiti-extman.open";
-    let fn = extSvc<(id?: string) => void>(key);
-    if (typeof fn !== "function") {
-      const mat = ensureMaterialized("aiti-extman");
-      if (mat) { try { await mat; } catch { /* extman absent too */ } }
-      fn = extSvc<(id?: string) => void>(key);
-    }
-    if (typeof fn !== "function") return false;
-    fn("aiti-channels");
-    return true;
+  // —— needBin 就地安装 ——
+  const doInstall = async () => {
+    setBusy(true); setErr(""); setMsg(t("mobile.bcInstalling"));
+    try {
+      await post("/api/extensions/aiti-channels/install", {}, 300000);
+      setMsg("");
+      await probe();
+    } catch (e: any) { setErr(e.message); setBusy(false); }
   };
 
   const startInstance = async () => {
+    setBusy(true); setErr("");
+    try { await post("/api/extensions/aiti-channels/start", {}, 45000); await probe(); }
+    catch (e: any) { setErr(e.message); }
+    setBusy(false);
+  };
+
+  const restartInstance = async () => {
+    setBusy(true); setErr(""); setMsg(t("mobile.bcRestarting"));
+    try { await post("/api/extensions/aiti-channels/restart", {}, 45000); await probe(); }
+    catch (e: any) { setErr(e.message); }
+    setBusy(false);
+  };
+
+  // —— weixin 扫码机 ——
+  const pollQr = (gen: number) => {
+    const tick = async () => {
+      if (!mounted.current || gen !== genRef.current) return;
+      const st = await get("/api/extensions/aiti-channels/weixin-setup-status");
+      if (!st || !mounted.current || gen !== genRef.current) return;
+      if (st.phase === "done") {
+        setQr({ phase: "done", note: t("mobile.bcScanDone") });
+        setMsg(t("mobile.bcRestartNote"));
+        return;
+      }
+      if (st.phase === "error") {
+        setQr({ phase: "error", note: String(st.tail || "").slice(-200) || t("mobile.bcScanError") });
+        return;
+      }
+      if (st.qr) setQr({ phase: "waiting", data: st.qr });
+      setTimeout(() => void pollQr(gen), 2500);
+    };
+    void tick();
+  };
+
+  const startWeixinSetup = async (project: string) => {
+    setBusy(true); setErr(""); setMsg("");
+    setQr({ phase: "waiting", data: null });
+    const gen = genRef.current;
+    try {
+      await post("/api/extensions/aiti-channels/weixin-setup", { project });
+      setBusy(false);
+      pollQr(gen);
+    } catch (e: any) { setErr(e.message); setBusy(false); }
+  };
+
+  // —— 模型变更：凭证保存 / 解绑 / 项目设置 ——
+  const saveCredentials = async (project: string, type: string, fields: Record<string, string>) => {
     setBusy(true); setErr(""); setMsg("");
     try {
-      const r = await fetch(apiUrl("/api/extensions/aiti-channels/start"), {
-        method: "POST", headers: { "content-type": "application/json" },
-        signal: AbortSignal.timeout(30000),
-      });
-      const d = await r.json();
-      if (!d.ok) throw new Error(d.error || `HTTP ${r.status}`);
-      setMsg(d.note || t("mobile.botsStarted"));
-      await probe();
+      await post("/api/extensions/aiti-channels/platform-save", { project, type, options: fields });
+      setMsg(t("mobile.bcSavedRestart"));
+      await restartInstance();
     } catch (e: any) { setErr(e.message); }
     setBusy(false);
   };
 
-  const doAddPlatform = async (project: string, platform: string) => {
+  const unbindChannel = async (project: string, type: string) => {
+    if (!window.confirm(t("mobile.bcUnbindConfirm"))) return;
+    setBusy(true); setErr("");
+    try {
+      await post("/api/extensions/aiti-channels/platform-unbind", { project, type });
+      setMsg(t("mobile.bcUnbound"));
+      await restartInstance();
+    } catch (e: any) { setErr(e.message); }
+    setBusy(false);
+  };
+
+  const patchProject = async (project: string, patch: { name?: string; work_dir?: string }) => {
     setBusy(true); setErr(""); setMsg("");
     try {
-      const r = await fetch(apiUrl("/api/extensions/aiti-channels/bot-create-token"), {
-        method: "POST", headers: { "content-type": "application/json" },
-        body: JSON.stringify({ project, type: platform, options: {}, agent_type: "piweb" }),
-        signal: AbortSignal.timeout(30000),
-      });
-      const d = await r.json();
-      if (!d.ok && d.status !== 201) throw new Error(d.error || `HTTP ${r.status}`);
-      setMsg(`${project} + ${platform} ✓`);
-      await probe();
+      await post("/api/extensions/aiti-channels/project-patch", { project, ...patch });
+      setMsg(t("mobile.bcSavedRestart"));
+      await restartInstance();
     } catch (e: any) { setErr(e.message); }
     setBusy(false);
   };
@@ -183,7 +258,9 @@ export function BotChannelsColumn() {
   const btn: React.CSSProperties = { padding: "7px 10px", borderRadius: 8, border: "1px solid var(--border)", background: "var(--bg-hover)", color: "var(--text)", fontSize: 12, cursor: "pointer", textAlign: "left" };
   const chip: React.CSSProperties = { ...btn, fontSize: 11, padding: "5px 9px", textAlign: "center" };
   const hint: React.CSSProperties = { fontSize: 11, color: "var(--text-muted)", lineHeight: 1.7, wordBreak: "break-word" };
-  const ctaStyle: React.CSSProperties = { ...btn, background: "var(--accent)", borderColor: "var(--accent)", color: "#fff", fontWeight: 600 };
+  const cta: React.CSSProperties = { ...btn, background: "var(--accent)", borderColor: "var(--accent)", color: "#fff", fontWeight: 600, textAlign: "center" };
+  const input: React.CSSProperties = { width: "100%", border: "1px solid var(--border)", borderRadius: 7, fontSize: 12, padding: "6px 8px", fontFamily: "var(--font-mono)", color: "var(--text)", background: "var(--bg)" };
+  const label: React.CSSProperties = { fontSize: 11, color: "var(--text-muted)", margin: "8px 0 3px" };
   const heading = <div style={{ fontSize: 13, fontWeight: 600, color: "var(--text)" }}>{t("mobile.botChannels")}</div>;
   const feedback = (
     <>
@@ -192,15 +269,15 @@ export function BotChannelsColumn() {
     </>
   );
 
-  // —— not ready: title + state explanation + the next action (install/enable/setup/start) ——
+  // —— 非 ready：状态说明 + 就地动作（v2：needBin/needConfig 就地完成）——
   if (state.phase !== "ready") {
     const go = (fn: () => Promise<boolean>, failKey: string) => () => { void (async () => { if (!(await fn())) setErr(t(failKey)); })(); };
-    const action: { label: string; run: () => void } =
+    const meta: { label: string; run: () => void } =
       state.phase === "absent" ? { label: t("mobile.botsInstallExt"), run: go(openExtman, "mobile.botsNoExtman") }
       : state.phase === "disabled" ? { label: t("mobile.botsEnableExt"), run: go(openExtman, "mobile.botsNoExtman") }
       : state.phase === "failed" ? { label: t("mobile.botsOpenExtman"), run: go(openExtman, "mobile.botsNoExtman") }
-      : state.phase === "needBin" ? { label: t("mobile.botsGoInstall"), run: go(() => openPanel("system"), "mobile.botsNeedChannels") }
-      : state.phase === "needConfig" ? { label: t("mobile.botsGoSetup"), run: go(() => openPanel("system"), "mobile.botsNeedChannels") }
+      : state.phase === "needBin" ? { label: t("mobile.botsGoInstall"), run: () => void doInstall() }
+      : state.phase === "needConfig" ? { label: t("mobile.bcPrepareBtn"), run: () => void doBootstrap() }
       : { label: t("mobile.botsStart"), run: () => void startInstance() };
     const text =
       state.phase === "absent" ? t("mobile.botsNotInstalled")
@@ -209,74 +286,183 @@ export function BotChannelsColumn() {
       : state.phase === "needBin" ? t("mobile.botsNoBin")
       : state.phase === "needConfig" ? t("mobile.botsNoConfig")
       : t("mobile.botsNotRunning");
-    const canOpenPanel = state.phase === "needBin" || state.phase === "needConfig" || state.phase === "stopped";
     return (
       <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
         {heading}
         <div style={hint}>{text}</div>
         {state.note && <div style={{ ...hint, fontFamily: "var(--font-mono)", fontSize: 10 }}>{state.note}</div>}
         {feedback}
-        <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
-          <button type="button" style={ctaStyle} disabled={busy} onClick={action.run}>
-            {busy ? t("mobile.botsStarting") : action.label}
+        <button type="button" style={cta} disabled={busy} onClick={meta.run}>
+          {busy ? (state.phase === "needBin" ? t("mobile.bcInstalling") : state.phase === "needConfig" ? t("mobile.bcPreparing") : t("mobile.botsStarting")) : meta.label}
+        </button>
+        {(state.phase === "needBin" || state.phase === "needConfig" || state.phase === "stopped") && (
+          <button type="button" style={btn} onClick={go(() => openPanel(), "mobile.botsNeedChannels")}>{t("mobile.botsOpenPanel")}</button>
+        )}
+      </div>
+    );
+  }
+
+  // —— ready：项目/通道管理 ——
+  const projects = state.projects || [];
+  const boundTypes = new Set(projects.flatMap((p) => p.platforms.filter((c) => c.bound).map((c) => c.type)));
+  const pickerPlatforms = sortPlatforms(state.platforms).filter((p) => !boundTypes.has(p));
+  const openProject = view?.project && projects.find((p) => p.name === view.project);
+  const openChannel = openProject?.platforms.find((c) => c.type === view?.channel && c.bound);
+  const bindType = view?.bind;
+
+  // 项目卡
+  const projectCards = (
+    <>
+      {projects.map((p) => (
+        <div key={p.name} style={{ border: "1px solid var(--border)", borderRadius: 10, padding: "10px 12px", background: "var(--bg)" }}>
+          <button type="button" onClick={() => { setView({ project: p.name }); setErr(""); setMsg(""); }}
+            style={{ background: "none", border: "none", color: "var(--text)", textAlign: "left", width: "100%", cursor: "pointer", padding: 0 }}>
+            <div style={{ fontSize: 13, fontWeight: 600 }}>{p.name}</div>
+            <div style={{ fontSize: 11, color: "var(--text-muted)", fontFamily: "var(--font-mono)" }}>{p.work_dir || "—"}</div>
+            <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginTop: 6 }}>
+              {p.platforms.filter((c) => c.bound).map((c) => (
+                <span key={c.type} style={{ ...chip, background: "var(--ok-bg, #e7f5ec)", color: "#1a7f37", borderColor: "transparent" }}>{c.type} ✓</span>
+              ))}
+              {p.platforms.filter((c) => !c.bound).map((c) => (
+                <span key={c.type} style={{ ...chip, color: "var(--text-muted)" }}>{c.type} · 未配置</span>
+              ))}
+            </div>
           </button>
-          {canOpenPanel && (
-            <button type="button" style={btn} onClick={go(() => openPanel(), "mobile.botsNeedChannels")}>{t("mobile.botsOpenPanel")}</button>
-          )}
+        </div>
+      ))}
+      {projects.length === 0 && <div style={hint}>{t("mobile.botsNoConfig")}</div>}
+    </>
+  );
+
+  // —— 详情视图：已绑定通道 ——
+  if (openProject && openChannel) {
+    const masked = openChannel.options || {};
+    const isWeixin = openChannel.type === "weixin";
+    return (
+      <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+        {heading}
+        <button type="button" onClick={() => { setView(null); setErr(""); setMsg(""); }}
+          style={{ background: "none", border: "none", color: "var(--accent)", fontSize: 12, cursor: "pointer", textAlign: "left", padding: 0 }}>
+          ‹ {t("mobile.bcBackToList")}
+        </button>
+        {feedback}
+        <div style={{ border: "1px solid var(--border)", borderRadius: 10, padding: "10px 12px" }}>
+          <div style={{ fontSize: 13, fontWeight: 600 }}>{openChannel.type} <span style={{ fontSize: 10, color: "#16a34a" }}>· {t("mobile.bcBoundState")}</span></div>
+          {Object.entries(masked).map(([k, v]) => (
+            <div key={k} className="mono" style={{ fontSize: 10.5, color: "var(--text-muted)", marginTop: 4, wordBreak: "break-all" }}>{k} = {v}</div>
+          ))}
+        </div>
+        {isWeixin && (
+          <button type="button" style={btn} disabled={busy || qr.phase === "waiting"}
+            onClick={() => void startWeixinSetup(openProject.name)}>
+            {qr.phase === "waiting" ? t("mobile.bcWaitingScan") : t("mobile.bcUpdateCredsScan")}
+          </button>
+        )}
+        {!isWeixin && (PLATFORM_FIELDS[openChannel.type] || [{ key: "token", label: "token", secret: true }]).map((f) => (
+          <div key={f.key}>
+            <div style={label}>{f.label}{f.secret ? "（留空 = 保持不变）" : ""}</div>
+            <input type={f.secret ? "password" : "text"} style={input} value={qr.formState?.[f.key] ?? ""}
+              onChange={(e) => setQr((q) => ({ ...q, formState: { ...(q.formState || {}), [f.key]: e.target.value } }))} />
+          </div>
+        ))}
+        {!isWeixin && (
+          <button type="button" style={cta} disabled={busy}
+            onClick={() => { const fs2 = PLATFORM_FIELDS[openChannel.type] || []; const fields: Record<string, string> = {}; for (const f of fs2) { const v = qr.formState?.[f.key]; if (v) fields[f.key] = v; } void saveCredentials(openProject.name, openChannel.type, fields); }}>
+            {t("mobile.bcSaveCreds")}
+          </button>
+        )}
+        {qr.data && <img src={qr.data} alt="QR" style={{ width: 180, height: 180, borderRadius: 10, border: "1px solid var(--border)", alignSelf: "center" }} />}
+        {qr.note && <div style={hint}>{qr.note}</div>}
+        <div style={{ border: "1px solid #f1c9c4", borderRadius: 10, padding: "10px 12px", background: "#fdf3f2" }}>
+          <div style={{ fontSize: 12, fontWeight: 600, color: "#b42318" }}>{t("mobile.bcDangerZone")}</div>
+          <button type="button" style={{ ...btn, color: "#b42318", borderColor: "#f1c9c4", marginTop: 6 }}
+            disabled={busy}
+            onClick={() => void unbindChannel(openProject.name, openChannel.type)}>
+            {t("mobile.bcUnbind")}
+          </button>
+          <div style={{ ...hint, marginTop: 6 }}>{t("mobile.bcUnbindNote")}</div>
         </div>
       </div>
     );
   }
 
-  const bound = state.bots.filter((b) => b.bound);
-  const unbound = state.bots.filter((b) => !b.bound);
+  // —— 绑定视图：内联扫码（weixin）或凭证表单（其他） ——
+  if (openProject && bindType) {
+    const fields = PLATFORM_FIELDS[bindType];
+    const docs = PLATFORM_DOCS[bindType];
+    const project = openProject.name;
+    return (
+      <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+        {heading}
+        <button type="button" onClick={() => { setView(null); setErr(""); setMsg(""); setQr({ phase: "idle" }); }}
+          style={{ background: "none", border: "none", color: "var(--accent)", fontSize: 12, cursor: "pointer", textAlign: "left", padding: 0 }}>
+          ‹ {t("mobile.bcBackToPicker")}
+        </button>
+        {feedback}
+        {bindType === "weixin" ? (
+          <>
+            <div style={{ border: "1px solid var(--border)", borderRadius: 10, padding: 12, textAlign: "center" }}>
+              <div style={{ fontSize: 12, color: qr.phase === "done" ? "#16a34a" : "var(--text-muted)", marginBottom: 8 }}>
+                {qr.phase === "done" ? t("mobile.bcScanDone") : qr.data ? t("mobile.bcScanWait") : t("mobile.bcScanStarting")}
+              </div>
+              {qr.data && <img src={qr.data} alt="QR" style={{ width: 200, height: 200, borderRadius: 10, border: "1px solid var(--border)" }} />}
+            </div>
+            {qr.phase === "done" && (
+              <button type="button" style={cta} onClick={() => void restartInstance()}>{t("mobile.bcSaveRestart")}</button>
+            )}
+            <button type="button" style={btn} onClick={() => void startWeixinSetup(project)}>{t("mobile.bcScanRegen")}</button>
+          </>
+        ) : (
+          <div style={{ border: "1px solid var(--border)", borderRadius: 10, padding: 12, display: "flex", flexDirection: "column", gap: 8 }}>
+            <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+              <div style={{ fontSize: 13, fontWeight: 600 }}>{bindType}</div>
+              {docs && <a href={docs} target="_blank" rel="noopener noreferrer" style={{ marginLeft: "auto", fontSize: 11, color: "var(--accent)" }}>{t("mobile.bcGetCreds")} ↗</a>}
+            </div>
+            {(fields || [{ key: "token", label: "token", secret: true }]).map((f) => (
+              <div key={f.key}>
+                <div style={label}>{f.label}</div>
+                <input type={f.secret ? "password" : "text"} style={input} value={qr.formState?.[f.key] ?? ""}
+                  onChange={(e) => setQr((q) => ({ ...q, formState: { ...(q.formState || {}), [f.key]: e.target.value } }))} />
+              </div>
+            ))}
+            <button type="button" style={cta} disabled={busy}
+              onClick={() => { const fs2 = fields || [{ key: "token", secret: true }]; const opts: Record<string, string> = {}; for (const f of fs2) { const v = qr.formState?.[f.key]; if (v) opts[f.key] = v; } void saveCredentials(project, bindType, opts); }}>
+              {t("mobile.bcSaveAndBind")}
+            </button>
+            <div style={hint}>{t("mobile.bcCredsHint")}</div>
+          </div>
+        )}
+      </div>
+    );
+  }
 
+  // —— ready 主视图：项目卡 + 选择器 ——
+  const picker = view?.picker;
+  const pickerList = pickerPlatforms;
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 8, height: "100%" }}>
-      <button type="button" onClick={() => void openBots()}
-        style={{ fontSize: 13, fontWeight: 600, color: "var(--text)", background: "none", border: "none", cursor: "pointer", textAlign: "left", padding: 0 }}>
-        {t("mobile.botChannels")}
-      </button>
+      {heading}
       {feedback}
-
-      {/* bound bots */}
-      {bound.map((b) => (
-        <button key={b.name} type="button" style={{ ...btn, display: "flex", alignItems: "center", gap: 6 }}
-          onClick={() => void openBots()}>
-          <span style={{ flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-            {b.platforms.join("/") || "—"}
-            {" · "}{b.name}
-          </span>
-          <span style={{ fontSize: 10, color: "#16a34a", flexShrink: 0 }}>✓</span>
+      {projectCards}
+      <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+        <button type="button" style={{ ...chip, borderStyle: "dashed", color: "var(--accent)" }}
+          onClick={() => { setView({ picker: true }); setErr(""); setMsg(""); }}>
+          + {t("mobile.bcBindChannel")}
         </button>
-      ))}
-
-      {/* platform chips — all cc-connect platforms, tap = open panel wizard preselected */}
-      {state.platforms.length > 0 ? (
-        <>
-          <div style={{ fontSize: 11, color: "var(--text-muted)" }}>{t("mobile.createBotOn")}</div>
-          <div style={{ display: "flex", gap: 6, flexWrap: "wrap", maxHeight: 220, overflowY: "auto" }}>
-            {state.platforms.map((p) => (
-              <button key={p} type="button" style={{ ...chip }}
-                onClick={() => void openBots(p)}>{p}</button>
-            ))}
-          </div>
-        </>
-      ) : (
-        // running but no platform list back (mgmt hiccup / fresh install)
-        <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
-          <div style={hint}>{t("mobile.botsNoPlatforms")}</div>
-          <button type="button" style={{ ...btn, alignSelf: "flex-start" }}
-            onClick={go(() => openPanel("bots"), "mobile.botsNeedChannels")}>{t("mobile.botsOpenPanel")}</button>
+        <button type="button" style={chip} onClick={() => void restartInstance()}>{t("mobile.bcRestart")}</button>
+      </div>
+      {picker && (
+        <div style={{ border: "1px solid var(--border)", borderRadius: 10, padding: "8px 10px", display: "flex", flexDirection: "column", gap: 6 }}>
+          <div style={{ fontSize: 12, fontWeight: 600 }}>{t("mobile.bcPickPlatform")}</div>
+          {pickerList.length === 0 && <div style={hint}>{t("mobile.botsNoPlatforms")}</div>}
+          {pickerList.map((p) => (
+            <button key={p} type="button" style={btn} onClick={() => { setView({ bind: p }); setQr({ phase: "idle" }); }}>
+              {p}{PLATFORM_FIELDS[p] ? "" : " · 扫码"}
+            </button>
+          ))}
+          <button type="button" style={btn} onClick={() => { setView(null); }}>‹ {t("mobile.bcBackToList")}</button>
         </div>
       )}
-
-      <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
-        {unbound.map((b) => (
-          <button key={b.name} type="button" style={{ ...chip, fontSize: 10 }}
-            onClick={() => void doAddPlatform(b.name, b.platforms[0] || "telegram")}>{`+ ${b.name}`}</button>
-        ))}
-      </div>
     </div>
   );
 }
