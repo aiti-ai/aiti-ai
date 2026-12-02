@@ -12,9 +12,6 @@ export function dirOf(p?: string) { const s = normSlash(p || "").replace(/\/+$/,
 export function fileDir(p: string) { const s = normSlash(p); const i = s.lastIndexOf("/"); return i >= 0 ? s.slice(0, i) : s; }
 
 // ── 简易文件图标数据（按扩展名着色，不引核心 FileIcons）──
-export const EXT_LANG: Record<string, string> = { ts:"typescript",tsx:"typescript",js:"javascript",jsx:"javascript",mjs:"javascript",json:"json",css:"css",scss:"scss",html:"html",md:"markdown",yml:"yaml",yaml:"yaml",xml:"xml",svg:"xml",py:"python",go:"go",rs:"rust",java:"java",c:"c",cpp:"cpp",sh:"shell",sql:"sql",toml:"toml" };
-export const LANG_COLOR: Record<string, string> = { typescript:"#3178c6", javascript:"#f1dd2f", json:"#a0a0a0", css:"#42a5f5", scss:"#cd6799", html:"#e44d26", markdown:"#999", yaml:"#cb171e", xml:"#e37935", python:"#3572a5", go:"#00add8", rust:"#dea584", java:"#b07219", c:"#555", cpp:"#f34b7d", shell:"#89e051", sql:"#e38c00", toml:"#9c4221" };
-
 // ── 未读/项目聚合 ──
 const UNREAD_KEY = "pi-web:unread-session-ids";
 export function loadUnread(): Set<string> { try { const r = localStorage.getItem(UNREAD_KEY); const a = r?JSON.parse(r):[]; return new Set(Array.isArray(a)?a:[]); } catch { return new Set(); } }

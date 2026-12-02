@@ -1,7 +1,7 @@
 /**
  * aiti-folder · 线条图标与小组件（自手写版迁移，一比一）
  */
-import { lastSeg, EXT_LANG, LANG_COLOR, GIT_COLORS, GIT_KEYS } from "./lib";
+import { GIT_COLORS, GIT_KEYS } from "./lib";
 
 type TFn = (key: string, params?: Record<string, unknown>) => string;
 
@@ -12,13 +12,6 @@ export function FileIcon() {
       <polyline points="14 2 14 8 20 8" />
     </svg>
   );
-}
-
-export function FileLangDot({ name }: { name: string }) {
-  const ext = (lastSeg(name)!.split(".").pop() || "").toLowerCase();
-  const lang = EXT_LANG[ext]; if (!lang) return null;
-  const c = LANG_COLOR[lang]; if (!c) return null;
-  return <span style={{ width:6, height:6, borderRadius:2, background:c, flexShrink:0, display:"inline-block" }} />;
 }
 
 export function FolderIcon({ open, size }: { open?: boolean; size?: number }) {

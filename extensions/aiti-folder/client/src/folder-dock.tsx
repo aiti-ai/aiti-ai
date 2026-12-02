@@ -18,6 +18,7 @@ import { useState, useEffect } from "react";
 import { openFile, openFolder, getFeatures, apiUrl, t } from "./host-shim";
 import { ct } from "./comp-i18n";
 import { lastSeg } from "./lib";
+import { middleEllipsisName } from "@aiti-ai/ext-shared/file-name";
 import { FolderIcon, CaretIcon, MiSearch, MiRefresh, CheckIcon, PlusIcon, TerminalIcon, ChangesIcon, MiEye, SelIcon } from "./icons";
 import { WorkspaceDropdown } from "./folder-switcher";
 import {
@@ -396,7 +397,7 @@ function FolderTitleSwitcher(props: { path: string; hasParent: boolean; onPick: 
         style={{ display: "inline-flex", alignItems: "center", gap: 5, minWidth: 0, maxWidth: 170, padding: "2px 4px 2px 0", background: "none", border: "none", borderRadius: 5, color: "var(--text, #222)", cursor: "pointer", fontSize: 13, fontWeight: 500, fontFamily: "inherit" }}
       >
         <FolderIcon open={true} size={13} />
-        <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", lineHeight: 1 }}>{name}</span>
+        <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", lineHeight: 1 }}>{middleEllipsisName(name, 20)}</span>
         <CaretIcon />
       </button>
       {open ? (
@@ -566,7 +567,7 @@ export function FolderFloatFace(props: FolderFaceProps) {
         onClick={(e: any) => e.stopPropagation()}
       >
         <div style={{ display: "flex", alignItems: "center", gap: 8, padding: "10px 14px 6px", flexShrink: 0 }}>
-          <h3 style={{ margin: 0, fontSize: 14, fontWeight: 600, flex: 1, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{lastSeg(norm) || norm}</h3>
+          <h3 style={{ margin: 0, fontSize: 14, fontWeight: 600, flex: 1, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }} title={norm}>{middleEllipsisName(lastSeg(norm) || norm, 32)}</h3>
           <button
             type="button" aria-label={ct("files.showIgnored")} title={showIgnored ? ct("files.hideIgnored") : ct("files.showIgnored")}
             onClick={() => toggleShowIgnored(props.path)}

@@ -11,8 +11,9 @@ import { useDockCommands, useDockHeaderState, useDockHeaderMenuItems, writeBlock
 import type { DockMenuItem } from "@aiti-ai/ext-shared/ext-float-dock";
 import { lastSeg, normSlash, dirOf, relTo, relFromBase, joinPath, buildGitByPath, buildChangedDirs, fetchEntries, peekEntries, fetchList, peekList, recentProjects, displayCwd, buildSearchTree, invalidateEntries, groupContentMatches, type SearchTreeNode } from "./lib";
 import { watchDir } from "./folder-watch";
-import { GitBadge, FolderIcon, FileIcon, CaretIcon, CheckIcon, MiRefresh, MiExternal, MiPencil, MiMove, MiAt, MiInfo, MiDownload, MiUpload, MiTrash, MiFilePlus, MiFolderPlus, MiFolderUp, MiCopy, MiCopyTo, MiArrowUp, MiSearch, MiPin, MiPinOff, MiEyeOff, MiPlus, MiMinus, MiGitCompare, MiUndo, MiX, MiCloseLeft, MiCloseRight, MiCloseAll, MiFolderOpen, PlusIcon, TerminalIcon, ChangesIcon } from "./icons";
-import { EXT_LANG, LANG_COLOR } from "./lib";
+import { GitBadge, FolderIcon, CaretIcon, CheckIcon, MiRefresh, MiExternal, MiPencil, MiMove, MiAt, MiInfo, MiDownload, MiUpload, MiTrash, MiFilePlus, MiFolderPlus, MiFolderUp, MiCopy, MiCopyTo, MiArrowUp, MiSearch, MiPin, MiPinOff, MiEyeOff, MiPlus, MiMinus, MiGitCompare, MiUndo, MiX, MiCloseLeft, MiCloseRight, MiCloseAll, MiFolderOpen, PlusIcon, TerminalIcon, ChangesIcon } from "./icons";
+import { middleEllipsisName, middleEllipsisPath } from "@aiti-ai/ext-shared/file-name";
+import { FileTypeIcon } from "@aiti-ai/ext-shared/file-type-icons";
 import { FolderSwitcher } from "./folder-switcher";
 import { isFolderPinned, toggleFolderPin, folderItemKey, removeFolderInstance } from "./folder-dock";
 import { DirectoryPicker } from "./directory-picker";
@@ -77,15 +78,6 @@ function loadExpandedSnapshot(rootPath?: string): Set<string> | null {
 // 左栏区块 / 右栏 dock tab / 浮窗三面同状态同展示（一个定义一个展示，用户拍板）；
 // 旧式独立 fileViewer folder tab（不进清单）不再有独立内存钉住。
 const folderTabId = (p: string) => "folder:" + p;
-
-// 文件行图标：语言色点（无匹配扩展名时回退通用文件图标）
-function NodeIcon({ name }: { name: string }) {
-  const ext = (lastSeg(name)!.split(".").pop() || "").toLowerCase();
-  const lang = EXT_LANG[ext]; const c = lang ? LANG_COLOR[lang] : null;
-  return c
-    ? <span style={{ width:6, height:6, borderRadius:2, background:c, flexShrink:0, display:"inline-block" }} />
-    : <FileIcon />;
-}
 
 type TFn = (key: string, params?: Record<string, unknown>) => string;
 
@@ -347,7 +339,7 @@ function TransferDialog(props: { path: string; cwd: string; root: string; mode?:
           {(!loading && !error) ? dirs.map((d:any)=> (
             <button key={d.path} onClick={()=>loadBrowse(d.path)} title={d.path} style={rowStyle}>
               <FolderIcon open={false} />
-              <span style={{ flex:1, fontSize:12, overflow:"hidden", textOverflow:"ellipsis", whiteSpace:"nowrap" }}>{d.name}</span>
+              <span style={{ flex:1, fontSize:12, overflow:"hidden", textOverflow:"ellipsis", whiteSpace:"nowrap" }}>{middleEllipsisName(d.name, 24)}</span>
               <span style={{fontSize:10,color:"var(--text-dim)"}}>→</span>
             </button>
           )) : null}
@@ -816,7 +808,7 @@ function ChangedFileRow(o: { st: any; root: string; cwd: string; onOpenFile: (p:
       onMouseEnter={()=>setHovered(true)} onMouseLeave={()=>setHovered(false)}
       style={{ position:"relative", display:"flex", alignItems:"center", gap:6, paddingLeft:10, paddingRight:8, height:24, cursor:"pointer", borderRadius:4, userSelect:"none", background:hovered?"var(--bg-hover)":"transparent" }}>
       <GitBadge status={st} t={tt} />
-      <span style={{fontSize:12,color:"var(--text)",overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap",flex:1}}>{rel}</span>
+      <span style={{fontSize:12,color:"var(--text)",overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap",flex:1}}>{middleEllipsisPath(rel, 28)}</span>
       {/* hover = git 快捷钮（＋/diff/✕，2026-11-24 用户拍板恢复）+ ⋮（文件动作全量菜单，快捷钮 @/🗑/⬇ 隐藏防叠压） */}
       {gitOp ? (
         <span data-fileops style={{ display:"flex", alignItems:"center", gap:2, opacity:hovered?1:0, transition:"opacity 0.12s", flexShrink:0 }}>
@@ -1282,8 +1274,8 @@ function TreeNode(o: any) {
         {node.isDir ? (
           <svg width={10} height={10} viewBox="0 0 10 10" fill="none" stroke="var(--text-dim)" strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round" style={{flexShrink:0, transform:open?"rotate(90deg)":"none", transition:"transform 0.1s"}}><polyline points="3 2 7 5 3 8"/></svg>
         ) : <span style={{width:10,flexShrink:0}} />}
-        <span style={{flexShrink:0, display:"flex", alignItems:"center"}}>{node.isDir?<FolderIcon open={open}/>:(<NodeIcon name={node.name}/>)}</span>
-        <span style={{fontSize:12, color: node.ignored ? "var(--text-dim, #777)" : "var(--text)", fontStyle: node.ignored ? "italic" : "normal", opacity: node.ignored ? 0.75 : 1, overflow:"hidden", textOverflow:"ellipsis", whiteSpace:"nowrap", flex:1}} title={node.ignored ? (node.name === ".git" ? ct("files.ignoredGitInternalTip", { path: node.fullPath }) : ct("files.ignoredByRulesTip", { path: node.fullPath })) : node.fullPath}>{node.name}</span>
+        <span style={{flexShrink:0, display:"flex", alignItems:"center"}}>{node.isDir?<FolderIcon open={open}/>:(<FileTypeIcon name={node.name} size={13}/>)}</span>
+        <span style={{fontSize:12, color: node.ignored ? "var(--text-dim, #777)" : "var(--text)", fontStyle: node.ignored ? "italic" : "normal", opacity: node.ignored ? 0.75 : 1, overflow:"hidden", textOverflow:"ellipsis", whiteSpace:"nowrap", flex:1}} title={node.ignored ? (node.name === ".git" ? ct("files.ignoredGitInternalTip", { path: node.fullPath }) : ct("files.ignoredByRulesTip", { path: node.fullPath })) : node.fullPath}>{middleEllipsisName(node.name, 18)}</span>
         {loading ? <svg width={10} height={10} viewBox="0 0 24 24" fill="none" stroke="var(--text-dim)" strokeWidth={2} strokeLinecap="round" style={{animation:"spin 0.8s linear infinite"}}><path d="M21 12a9 9 0 1 1-5.7-8.4"/></svg> : null}
         {(!hovered && !node.isDir && git) ? <GitBadge status={git} t={tt} /> : null}
         {(!hovered && containsGit) ? (
@@ -2302,7 +2294,7 @@ export function FolderBrowser(props: any) {
                         style={{ display:"flex", flexDirection:"column", gap:1, padding:"3px 10px", cursor:"pointer", borderRadius:4, userSelect:"none" }}
                         onMouseEnter={e=>(e.currentTarget.style.background="var(--bg-hover)")} onMouseLeave={e=>(e.currentTarget.style.background="transparent")}>
                         <div style={{ display:"flex", alignItems:"baseline", gap:6 }}>
-                          <span style={{ fontSize:12, color:"var(--text)", overflow:"hidden", textOverflow:"ellipsis", whiteSpace:"nowrap", flex:1 }}>{d.title || lastSeg(d.path)}</span>
+                          <span style={{ fontSize:12, color:"var(--text)", overflow:"hidden", textOverflow:"ellipsis", whiteSpace:"nowrap", flex:1 }}>{middleEllipsisName(d.title || lastSeg(d.path), 24)}</span>
                           {d.mtimeMs ? <span style={{ fontSize:9, color:"var(--text-dim)", flexShrink:0 }}>{new Date(d.mtimeMs).toLocaleDateString()}</span> : null}
                         </div>
                         <span style={{ fontSize:10, color:"var(--text-dim)", overflow:"hidden", textOverflow:"ellipsis", whiteSpace:"nowrap" }}>{relTo(d.path, root) || d.path}</span>
