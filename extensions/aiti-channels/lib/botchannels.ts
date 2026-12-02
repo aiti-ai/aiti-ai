@@ -227,7 +227,7 @@ export function upsertPlatform(ctx: BotChannelsCtx, renderConfig: (form: any) =>
     const proj = model.projects.find((p) => p.name === project);
     if (!proj) throw new Error(`project not found: ${project}`);
     const existing = proj.platforms.find((pp) => pp.type === type);
-    if (existing) existing.options = { ...options };
+    if (existing) existing.options = { ...existing.options, ...options }; // merge: provided keys overwrite, kept secrets survive masked round-trips
     else proj.platforms.push({ type, options: { ...options } });
   });
 }
