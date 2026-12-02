@@ -72,10 +72,26 @@ function atomicWrite(ctx: BotChannelsCtx, content: string): void {
   renameSync(tmp, ctx.configPath);
 }
 
-/** 变更模型 → 重生成整份配置（原子写）。mutator 直接改 model。 */
-async function regenerate(ctx: BotChannelsCtx, renderConfig: (form: any) => string, mutate: (model: Model) => void): Promise<void> {
-  const model = loadModel(ctx);
-  if (!model) throw new Error("config 不存在或不可解析（先走 bootstrap 生成）");
+function emptyModel(ctx: BotChannelsCtx): Model {
+  return {
+    apiAddr: "",
+    dataDir: ctx.dataDir,
+    language: "zh",
+    management: { enabled: false, port: 0, token: "" },
+    bridge: { enabled: false, port: 0, token: "" },
+    logLevel: "info",
+    projects: [],
+  };
+}
+
+/** 变更模型 → 重生成整份配置（原子写）。mutator 直接改 model。
+ *  fresh=true（bootstrap）：配置不存在时从空模型开始，而不是报错。 */
+async function regenerate(ctx: BotChannelsCtx, renderConfig: (form: any) => string, mutate: (model: Model) => void, fresh = false): Promise<void> {
+  let model = loadModel(ctx);
+  if (!model) {
+    if (!fresh) throw new Error("config 不存在或不可解析");
+    model = emptyModel(ctx);
+  }
   mutate(model);
   const form = modelToForm(model, ctx);
   const toml = renderConfig(form);
@@ -158,7 +174,7 @@ export async function bootstrap(ctx: BotChannelsCtx, deps: {
       agentOptions: { work_dir: workDir, socket: ctx.acp.socketPath, display_name: "AITI Agent" },
       platforms: [{ type: "weixin", options: {} }],
     });
-  });
+  }, true);
 
   const run = await deps.startInstance();
   if (!run.ok) return { ...step("start"), ok: false, error: run.error, project: projectName };
