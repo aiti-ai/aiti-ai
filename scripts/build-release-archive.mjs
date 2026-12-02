@@ -189,19 +189,31 @@ function postProcessUniversal(appDir) {
   let maps = 0;
   let dtypes = 0;
   let devJs = 0;
+  let pdbs = 0;
+  let extLocks = 0;
   walk(nm, (p) => {
     if (p.endsWith(".map")) (rmFile(p), maps++);
+    else if (p.endsWith(".pdb")) (rmFile(p), pdbs++);
     else if (p.endsWith(".d.ts") || p.endsWith(".d.mts") || p.endsWith(".d.cts")) (rmFile(p), dtypes++);
     else if (p.startsWith(join(nm, "next")) && p.endsWith(".dev.js")) (rmFile(p), devJs++);
   });
   walk(join(appDir, ".next"), (p) => {
     if (p.endsWith(".map")) (rmFile(p), maps++);
   });
+  // extensions subtree: same sourcemap/pdb pruning, plus the sprawling dev-time
+  // lock files (nothing reads them at runtime — install reconcile parses
+  // package.json declarations). The archive-root package-lock.json is the
+  // reconcile input and must stay, so only prune inside the extensions subtree.
+  walk(join(appDir, "extensions"), (p) => {
+    if (p.endsWith(".map")) (rmFile(p), maps++);
+    else if (p.endsWith(".pdb")) (rmFile(p), pdbs++);
+    else if (p.endsWith("package-lock.json")) (rmFile(p), extLocks++);
+  });
   rmTree("@types");
   rmTree("undici-types");
   rmTree(join("next", "dist", "docs"));
   rmTree(join("openai", "src"));
-  console.log(`[release] 死重清理: ${maps} .map, ${dtypes} .d.ts, ${devJs} next dev bundles, @types/undici-types/docs/openai-src`);
+  console.log(`[release] 死重清理: ${maps} .map, ${dtypes} .d.ts, ${devJs} next dev bundles, ${pdbs} .pdb, ${extLocks} ext package-lock, @types/undici-types/docs/openai-src`);
 
   const sizeAfter = dirSize(appDir);
   console.log(`[release] app 目录: ${fmt(sizeBefore)} → ${fmt(sizeAfter)}（-${fmt(sizeBefore - sizeAfter)}）`);
