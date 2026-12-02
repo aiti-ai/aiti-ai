@@ -322,6 +322,22 @@ test("_pi/queue lists, removes, converts and steers through wrapper commands", a
   });
 });
 
+test("_pi/queue add parks a busy-arrived message as a follow_up without starting a turn", async () => {
+  await withServer({}, async (client, state, cwd) => {
+    await client.call("session/new", { cwd: cwd, mcpServers: [] });
+    const wrapper = state.wrappers[0];
+
+    const res = await client.call("_pi/queue", { sessionId: PI1, action: "add", text: "parked text" });
+    assert.ok(wrapper.sent.some((c) => c.type === "follow_up" && c.message === "parked text"));
+    assert.equal(typeof res.counts.followUpCount, "number");
+
+    await assert.rejects(
+      client.call("_pi/queue", { sessionId: PI1, action: "add", text: "   " }),
+      /non-empty text/,
+    );
+  });
+});
+
 test("session/load finds a session the bridge never opened via the host index", async () => {
   await withServer({}, async (client, state, cwd) => {
     const res = await client.call("session/load", { sessionId: PI1, cwd: cwd });
