@@ -108,19 +108,26 @@ export function parseCimTable(out: string): Array<{ pid: number; name: string; c
 /** 找正在运行的 cc-connect 进程——按 config 路径精确匹配（多实例互不误杀）。 */
 async function findRunning(configPath?: string): Promise<{ pid: number; cmdline: string } | null> {
   if (IS_WIN) {
-    // Windows 无 ps：一次 Get-CimInstance 全表（async——红线禁 execFileSync 秒级外部程序）
-    try {
-      const out = await execFileAsync("powershell.exe", [
-        "-NoProfile", "-NonInteractive", "-Command",
-        'Get-CimInstance Win32_Process | ForEach-Object { "$($_.ProcessId)`t$($_.Name)`t$($_.CommandLine)" }',
-      ], {
- windowsHide: true, timeoutMs: 15000 });
-      for (const r of parseCimTable(out)) {
-        if (!/^cc-connect(\.exe)?$/i.test(r.name)) continue;
-        if (configPath && !r.cmdline.includes(configPath)) continue;
-        return { pid: r.pid, cmdline: r.cmdline || r.name };
+    // Windows 无 ps：一次 Get-CimInstance 全表（async——红线禁 execFileSync 秒级外部程序）。
+    // 全表扫描偶发超时/抖动（2026-12-02 win/24 在 pi-web 内失败、独立 node 同查询 626ms 成功）
+    // —— 失败重试一次；仍失败由 probe 的 mgmt 握手权威信号兜底。
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        const out = await execFileAsync("powershell.exe", [
+          "-NoProfile", "-NonInteractive", "-Command",
+          'Get-CimInstance Win32_Process | ForEach-Object { "$($_.ProcessId)`t$($_.Name)`t$($_.CommandLine)" }',
+        ], {
+          windowsHide: true, timeoutMs: 20000 });
+        for (const r of parseCimTable(out)) {
+          if (!/^cc-connect(\.exe)?$/i.test(r.name)) continue;
+          if (configPath && !r.cmdline.includes(configPath)) continue;
+          return { pid: r.pid, cmdline: r.cmdline || r.name };
+        }
+        break; // query succeeded but no match — no point retrying
+      } catch {
+        if (attempt === 1) return null; // both attempts failed (ignore)
       }
-    } catch { /* ignore */ }
+    }
     return null;
   }
   try {
@@ -338,6 +345,14 @@ export async function probe(m: ManagerOpts): Promise<Record<string, any>> {
   }
   s.version = version;
   s.mgmtError = mgmtError;
+  // Authoritative liveness: the CIM full-table scan is slow and flaky inside
+  // pi-web (timeouts swallowed by findRunning's catch — 2026-12-02 win/24 the
+  // panel showed "not running" for a healthy instance). A successful
+  // management-port handshake IS the instance, regardless of process listing.
+  if (pMgmt && token && version && !s.running) {
+    s.running = true;
+    s.pidSource = "mgmt-handshake";
+  }
   return s;
 }
 
@@ -347,6 +362,45 @@ export async function start(m: ManagerOpts): Promise<{ ok: boolean; pid?: number
   const logFile = resolveLog(m);
   if (!fs.existsSync(bin)) return { ok: false, error: `cc-connect 二进制不存在：${bin}` };
   if (await findRunning(config)) return { ok: false, error: "cc-connect 已在运行（不重复启动）", note: "如需重启请用 restart" };
+
+  // Post-spawn liveness confirmation (2026-12-02: a spawn that dies instantly —
+  // bad config, missing CLI in PATH — used to report 已启动 while the instance
+  // was already gone). After launch, wait for the management port + token
+  // handshake (when a management section is configured); if it never comes up,
+  // fail with the log tail so the reason is visible in the panel.
+  const confirmLiveness = async (): Promise<{ up: boolean; tail: string }> => {
+    const cfgFile = readConfigFile(config);
+    const mgmtPort = Number(cfgFile?.management?.port) || 0;
+    const mgmtToken = String(cfgFile?.management?.token || "");
+    const deadline = Date.now() + 10000;
+    while (Date.now() < deadline) {
+      await new Promise((r) => setTimeout(r, 1000));
+      if (!mgmtPort) {
+        // no management section: fall back to process presence
+        if (await findRunning(config)) return { up: true, tail: "" };
+        continue;
+      }
+      const okUp = await tcpProbe(mgmtPort);
+      if (okUp && mgmtToken) {
+        try {
+          const res = await fetch(`http://127.0.0.1:${mgmtPort}/api/v1/status`, {
+            headers: { authorization: `Bearer ${mgmtToken}` },
+            signal: AbortSignal.timeout(1500),
+          });
+          if (res.ok) return { up: true, tail: "" };
+        } catch { /* keep waiting */ }
+      } else if (okUp) {
+        return { up: true, tail: "" };
+      }
+    }
+    let tail = "";
+    try {
+      if (fs.existsSync(logFile)) {
+        tail = fs.readFileSync(logFile, "utf8").split(/\r?\n/).slice(-15).join("\n");
+      }
+    } catch { /* log tail best-effort */ }
+    return { up: false, tail };
+  };
 
   fs.mkdirSync(path.dirname(logFile), { recursive: true });
   fs.mkdirSync(m.dataDir, { recursive: true });
@@ -365,6 +419,8 @@ export async function start(m: ManagerOpts): Promise<{ ok: boolean; pid?: number
       await proc.launchSystemd({ bin, config, logFile, unit, env: probe.env });
       proc.writeRuntime(m.dataDir, { runner: "systemd-run", unit, startedAt: new Date().toISOString() });
       console.log(`[aiti-channels] started via systemd-run unit ${unit} (${probe.detail})`);
+      const live = await confirmLiveness();
+      if (!live.up) return { ok: false, error: `实例启动后未就绪（管理端口未监听）${live.tail ? "\n日志尾部：\n" + live.tail : ""}` };
       return { ok: true, note: `已启动（systemd 单元 ${unit}，免疫 pi-web 重启），日志 ${logFile}` };
     }
     if (probe.kind === "windows-cim") {
@@ -372,6 +428,8 @@ export async function start(m: ManagerOpts): Promise<{ ok: boolean; pid?: number
       proc.writeRuntime(m.dataDir, { runner: "windows-cim", pid: r.launcherPid, startedAt: new Date().toISOString() });
       if (r.launcherPid) writePidFile(m.dataDir, r.launcherPid);
       console.log(`[aiti-channels] started via Win32_Process.Create (${probe.detail})`);
+      const live = await confirmLiveness();
+      if (!live.up) return { ok: false, pid: r.launcherPid, error: `实例启动后未就绪（管理端口未监听，spawn pid ${r.launcherPid ?? "?"}）${live.tail ? "\n日志尾部：\n" + live.tail : ""}` };
       return { ok: true, pid: r.launcherPid, note: `已启动（Win32_Process.Create，pid ${r.launcherPid ?? "?"}），日志 ${logFile}` };
     }
   } catch (e: any) {
@@ -380,6 +438,8 @@ export async function start(m: ManagerOpts): Promise<{ ok: boolean; pid?: number
   const r = await proc.launchPlain({ bin, config, logFile, unit, env: probe.env });
   proc.writeRuntime(m.dataDir, { runner: "plain", pid: r.pid, startedAt: new Date().toISOString() });
   writePidFile(m.dataDir, r.pid);
+  const live = await confirmLiveness();
+  if (!live.up) return { ok: false, pid: r.pid, error: `实例启动后未就绪（管理端口未监听）${live.tail ? "\n日志尾部：\n" + live.tail : ""}` };
   return { ok: true, pid: r.pid, note: `已启动（pid ${r.pid}，plain detached），日志 ${logFile}` };
 }
 

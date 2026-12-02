@@ -40,6 +40,51 @@ export const DEFAULT_GH_REPO = "aiti-ai/cc-connect";
 export const DEFAULT_GITEE_REPO = "aiti-ai/cc-connect";
 
 /** Active release repos: env override → defaults. */
+/**
+ * Compare two version tags ("v1.5.4-aiti.2", "v1.5.4-aiti.3-win-e2e").
+ * Returns >0 when a is newer, <0 when b is newer, 0 when equal. Semver core
+ * compares numerically; the prerelease follows semver rules (numeric
+ * identifiers numerically, others ASCII; a version without prerelease
+ * outranks one with it). Build metadata after "+" is ignored.
+ */
+export function compareVersionTags(a: string, b: string): number {
+  const parse = (v: string): { core: number[]; pre: string[] | null } | null => {
+    const m = /^v?(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?(?:\+.*)?$/.exec(v.trim());
+    if (!m) return null;
+    return { core: [Number(m[1]), Number(m[2]), Number(m[3])], pre: m[4] ? m[4].split(".") : null };
+  };
+  const pa = parse(a);
+  const pb = parse(b);
+  if (!pa || !pb) {
+    // Unparseable on either side: fall back to plain inequality so the old
+    // "tag differs" behavior is preserved for exotic tags.
+    return a === b ? 0 : a < b ? -1 : 1;
+  }
+  for (let i = 0; i < 3; i++) {
+    if (pa.core[i] !== pb.core[i]) return pa.core[i] - pb.core[i];
+  }
+  if (pa.pre === null && pb.pre === null) return 0;
+  if (pa.pre === null) return 1; // release outranks prerelease
+  if (pb.pre === null) return -1;
+  const n = Math.max(pa.pre.length, pb.pre.length);
+  for (let i = 0; i < n; i++) {
+    const x = pa.pre[i];
+    const y = pb.pre[i];
+    if (x === undefined) return -1; // fewer identifiers = older
+    if (y === undefined) return 1;
+    const nx = /^\d+$/.test(x) ? Number(x) : null;
+    const ny = /^\d+$/.test(y) ? Number(y) : null;
+    if (nx !== null && ny !== null) {
+      if (nx !== ny) return nx - ny;
+    } else if (nx !== null || ny !== null) {
+      return nx !== null ? -1 : 1; // numeric identifiers outrank alphanumeric
+    } else if (x !== y) {
+      return x < y ? -1 : 1;
+    }
+  }
+  return 0;
+}
+
 export function releaseSources(): { github: string; gitee: string } {
   return {
     github: process.env.CC_CONNECT_GH_REPO || DEFAULT_GH_REPO,

@@ -450,6 +450,7 @@ function TabOverview() {
           <span style={{ fontSize: 12, fontWeight: 700 }}><Ic size={12} paths={ICON.package} />{t("版本")}</span>
           <span style={{ fontFamily: "var(--font-mono, monospace)", fontSize: 11, color: inst.current ? C.muted : "var(--danger, #ef4444)" }}>{`${t("当前")} ${inst.current || t("未安装")}`}</span>
           {inst.latest && <span style={{ fontFamily: "var(--font-mono, monospace)", fontSize: 11, color: C.muted }}>{`${t("最新")} ${inst.latest}`}</span>}
+          {inst.localNewer && <span style={{ fontSize: 11, color: "#2563eb" }}>{t("本地版本更新")}</span>}
           {inst.needUpdate && <span style={{ fontSize: 11, color: "#ea580c" }}><Ic size={12} paths={ICON.upRight} />{t("有新版本")}</span>}
           <button style={{ ...btnStyle, marginLeft: "auto" }} onClick={() => setState({ tab: "install" })}>{t("去安装")}</button>
         </div>
