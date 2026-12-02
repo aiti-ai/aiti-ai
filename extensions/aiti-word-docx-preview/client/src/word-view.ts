@@ -76,20 +76,30 @@ export function renderDocxPreviewView(host: any, ctx: { filePath: string }): { e
 
   // Zoom: fit-to-width by default (fixed-width Word pages scale down on narrow/mobile
   // viewports instead of being clipped); +/- steps 10%, range 30%..300%.
+  // Implemented with transform: scale() + a sizer div that reserves the scaled
+  // layout box — CSS zoom is inconsistent on some mobile engines (layout not
+  // scaled with the paint → phantom horizontal scrollbars).
   let zoomMode: number | "fit" = "fit";
   let docWidth = 0;
+  let docHeight = 0;
   let applied = 1;
   let wrapperEl: HTMLElement | null = null;
+  let sizerEl: HTMLElement | null = null;
   let resizeObs: ResizeObserver | null = null;
 
   function applyZoom(): void {
-    if (!wrapperEl) return;
-    // Measure intrinsic width once, before any zoom is applied (offsetWidth reflects zoom after)
+    if (!wrapperEl || !sizerEl) return;
+    // Intrinsic size measured once after render, before any transform (layout
+    // size never changes with transform, so this stays valid across re-fits)
     if (!docWidth) docWidth = wrapperEl.offsetWidth || 794;
-    const avail = Math.max(120, viewport.clientWidth - 20);
+    if (!docHeight) docHeight = wrapperEl.offsetHeight || 1123;
+    const avail = Math.max(120, viewport.clientWidth - 24);
     const target = zoomMode === "fit" ? Math.min(1, avail / docWidth) : zoomMode;
     applied = target;
-    (wrapperEl.style as any).zoom = String(target);
+    wrapperEl.style.transform = `scale(${target})`;
+    wrapperEl.style.transformOrigin = "top left";
+    sizerEl.style.width = `${Math.round(docWidth * target)}px`;
+    sizerEl.style.height = `${Math.round(docHeight * target)}px`;
     pctLabel.textContent = `${Math.round(applied * 100)}%`;
     const active = zoomMode === "fit";
     btnFit.style.background = active ? "var(--primary,#6366f1)" : "transparent";
@@ -163,6 +173,15 @@ export function renderDocxPreviewView(host: any, ctx: { filePath: string }): { e
       wrapper.querySelectorAll("section").forEach((s) => {
         (s as HTMLElement).style.boxShadow = "0 1px 4px rgba(0,0,0,0.14), 0 0 1px rgba(0,0,0,0.10)";
       });
+      // Wrap the wrapper in a sizer: transform leaves layout size untouched, so the
+      // sizer reserves the scaled box (width/height set in applyZoom) and the flex
+      // parent centers it; when zoomed-in past the viewport it scrolls normally.
+      sizerEl = document.createElement("div");
+      sizerEl.style.cssText = "margin:0 auto;width:max-content;";
+      wrapper.replaceWith(sizerEl);
+      sizerEl.appendChild(wrapper);
+      docWidth = wrapper.offsetWidth || 794;
+      docHeight = wrapper.offsetHeight || 1123;
       applyZoom();
     }
     // Collect blob: URLs produced by rendering (images etc.), revoke on dispose
