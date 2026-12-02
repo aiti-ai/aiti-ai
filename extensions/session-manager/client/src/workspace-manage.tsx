@@ -16,7 +16,7 @@ import { createPortal } from "react-dom";
 import { t, apiUrl } from "./host-shim";
 import { store, useStore, displayCwd, moveBatchSession, archiveBatchSession, beginOptimisticRemoval, ensureTags, togglePinProject, movePinnedProject, unpinProject } from "./store";
 import { orderProjects, pinnedProjectKeys } from "./sidebar/pure";
-import { ghostBtn, miniBtn, ensureReadability, SIc } from "./helpers";
+import { ghostBtn, miniBtn, inputStyle, ensureReadability, SIc } from "./helpers";
 import { MoveCwdPicker } from "./move-cwd-picker";
 import { MenuActionRow } from "@aiti-ai/ext-shared/menu-row";
 
@@ -91,6 +91,10 @@ export function ManageDialog(props: WorkspaceManageProps & { onCloseDialog: () =
   const [archiving, setArchiving] = useState(false);
   const [busy, setBusy] = useState(false);
   const [pinning, setPinning] = useState(false);
+  const [query, setQuery] = useState("");
+  // Batch mode: selection is a set of project keys; kept across filter changes, acted on as a whole.
+  const [sel, setSel] = useState<Set<string>>(new Set());
+  const [batchConfirm, setBatchConfirm] = useState<{ projects: { key: string; root: string }[]; sessions: any[] } | null>(null);
   const s = useStore(); // 钉住态在 tagData 里（服务端共享）：act/actPut 后 emit → 列表即时重排
   void s;
 
@@ -112,6 +116,36 @@ export function ManageDialog(props: WorkspaceManageProps & { onCloseDialog: () =
   const pinnedKeys = pinnedProjectKeys(store.tagData);
   const listed = orderProjects(props.allProjects, pinnedKeys);
   const listedPinned = listed.filter((p) => pinnedKeys.includes(p.key));
+
+  // Filter row by path substring (raw root or ~-shortened display form, case-insensitive).
+  const q = query.trim().toLowerCase();
+  const filtered = q
+    ? listed.filter((p) => p.root.toLowerCase().includes(q) || displayCwd(p.root).toLowerCase().includes(q))
+    : listed;
+  // Selected rows resolved against the full list (not just the filtered view).
+  const selProjects = props.allProjects.filter((p) => sel.has(p.key));
+  const selSessions = selProjects.flatMap((p) => sessionsInProject(p.root));
+
+  const toggleSel = (key: string) => {
+    setSel((prev) => { const n = new Set(prev); if (n.has(key)) n.delete(key); else n.add(key); return n; });
+  };
+  const selectAllFiltered = () => {
+    setSel((prev) => { const n = new Set(prev); for (const p of filtered) n.add(p.key); return n; });
+  };
+  // Invert within the filtered view only; selections outside the current filter are untouched.
+  const invertSelFiltered = () => {
+    setSel((prev) => {
+      const n = new Set(prev);
+      for (const p of filtered) { if (n.has(p.key)) n.delete(p.key); else n.add(p.key); }
+      return n;
+    });
+  };
+  const batchSetHidden = (hide: boolean) => {
+    const next = new Set(hidden);
+    for (const p of selProjects) { if (hide) next.add(p.root); else next.delete(p.root); }
+    setHidden(next);
+    saveHidden([...next]);
+  };
 
   const withPinBusy = (fn: () => Promise<unknown>) => async () => {
     if (pinning) return;
@@ -170,10 +204,42 @@ export function ManageDialog(props: WorkspaceManageProps & { onCloseDialog: () =
     setBusy(false); setArchiving(false);
     window.alert?.(
       res.ok
-        ? t("sm.manageArchived", { archived: res.archived }) + (res.skipped ? `（${res.skipped} 个运行中/打开中已跳过）` : "")
+        ? t("sm.manageArchived", { archived: res.archived }) + (res.skipped ? ` ${t("sm.manageSkippedNote", { count: res.skipped })}` : "")
         : t("sm.manageArchiveFailed"),
     );
     setDeleting(null);
+  };
+
+  // Batch archive: all live pi sessions of the selected workspaces in one /archive/run call.
+  // (Move makes no sense across mixed roots, so batch offers archive only — hide covers the rest.)
+  const doBatchArchive = async () => {
+    if (!batchConfirm || busy) return;
+    const ids = batchConfirm.sessions.map((x) => x.id);
+    // Optimistic removal (same as single delete): involved rows vanish on click; restore on failure / per skipped row
+    const rowOf = (id: string) => (store.sessions as any[]).find((r) => String(r.id) === String(id)) as Record<string, unknown> | undefined;
+    const rollbacks = new Map<string, () => void>();
+    for (const id of ids) {
+      const row = rowOf(id);
+      rollbacks.set(id, beginOptimisticRemoval(row ? [{ id, bucket: "live", row, to: "archived" }] : [{ id, bucket: "live" }]));
+    }
+    setBusy(true); setArchiving(true);
+    const res = await archiveBatchSession(ids);
+    if (!res.ok) {
+      for (const rb of rollbacks.values()) rb();
+      rollbacks.clear();
+    } else {
+      for (const sid of res.skippedIds) { rollbacks.get(sid)?.(); rollbacks.delete(sid); }
+      rollbacks.clear();
+      for (const p of batchConfirm.projects) await unpinProject(p.key); // emptied projects drop their pins too
+    }
+    setBusy(false); setArchiving(false);
+    window.alert?.(
+      res.ok
+        ? t("sm.manageArchived", { archived: res.archived }) + (res.skipped ? ` ${t("sm.manageSkippedNote", { count: res.skipped })}` : "")
+        : t("sm.manageArchiveFailed"),
+    );
+    setBatchConfirm(null);
+    setSel(new Set()); // archived projects may vanish from the list — drop stale selections
   };
 
   const close = () => { if (!busy) props.onCloseDialog(); };
@@ -205,6 +271,20 @@ export function ManageDialog(props: WorkspaceManageProps & { onCloseDialog: () =
           {t("sm.manageWorkspacesHint")}
         </div>
 
+        {/* filter + batch-select toolbar (All / Invert act on the filtered rows) */}
+        <div style={{ display: "flex", alignItems: "center", gap: 6, padding: "0 16px 8px" }}>
+          <input
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            placeholder={t("sm.manageSearch")}
+            spellCheck={false}
+            style={{ ...(inputStyle as React.CSSProperties), flex: 1, minWidth: 0, fontSize: 11, padding: "4px 9px" }}
+          />
+          <button type="button" onClick={selectAllFiltered} disabled={!filtered.length} style={miniBtn as React.CSSProperties} title={t("sm.manageSelAll")}>{t("sm.manageSelAll")}</button>
+          <button type="button" onClick={invertSelFiltered} disabled={!filtered.length} style={miniBtn as React.CSSProperties} title={t("sm.manageSelInv")}>{t("sm.manageSelInv")}</button>
+          <button type="button" onClick={() => setSel(new Set())} disabled={!sel.size} style={miniBtn as React.CSSProperties} title={t("sm.manageSelNone")}>{t("sm.manageSelNone")}</button>
+        </div>
+
         {/* 项目列表 */}
         <div style={{ flex: 1, overflowY: "auto", padding: "4px 8px 8px" }}>
           {props.allProjects.length === 0 && (
@@ -212,7 +292,12 @@ export function ManageDialog(props: WorkspaceManageProps & { onCloseDialog: () =
               {t("sm.manageNoWorkspaces")}
             </div>
           )}
-          {listed.map((p) => {
+          {props.allProjects.length > 0 && filtered.length === 0 && (
+            <div style={{ padding: "16px 10px", fontSize: 11, color: "var(--text-dim)", textAlign: "center" }}>
+              {t("sm.manageNoMatch")}
+            </div>
+          )}
+          {filtered.map((p) => {
             const isHidden = hidden.has(p.root);
             const isSelected = p.root === props.selectedCwd;
             const sessionCount = sessionsInProject(p.root).length;
@@ -229,6 +314,13 @@ export function ManageDialog(props: WorkspaceManageProps & { onCloseDialog: () =
                   marginBottom: 4,
                 }}
               >
+                <input
+                  type="checkbox"
+                  checked={sel.has(p.key)}
+                  onChange={() => toggleSel(p.key)}
+                  aria-label={displayCwd(p.root)}
+                  style={{ margin: 0, width: 13, height: 13, flexShrink: 0, cursor: "pointer", accentColor: "var(--accent, #2563eb)" }}
+                />
                 <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" style={{ flexShrink: 0, color: "var(--text-dim)" }}>
                   <path d="M4 20h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.93a2 2 0 0 1-1.66-.9l-.82-1.2A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13c0 1.1.9 2 2 2Z" />
                 </svg>
@@ -271,6 +363,24 @@ export function ManageDialog(props: WorkspaceManageProps & { onCloseDialog: () =
             );
           })}
         </div>
+
+        {/* batch action bar (visible while selection is non-empty) */}
+        {sel.size > 0 && (
+          <div style={{ padding: "6px 16px", borderTop: "1px solid var(--border)", display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
+            <span style={{ fontSize: 11, color: "var(--text-muted)", flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+              {t("sm.manageSelCount", { count: sel.size })}
+            </span>
+            <button type="button" onClick={() => batchSetHidden(true)} style={miniBtn as React.CSSProperties} title={t("sm.manageHide")}>{t("sm.manageBatchHide", { count: sel.size })}</button>
+            <button type="button" onClick={() => batchSetHidden(false)} style={miniBtn as React.CSSProperties} title={t("sm.manageShow")}>{t("sm.manageBatchShow", { count: sel.size })}</button>
+            <button
+              type="button"
+              onClick={() => { if (selSessions.length) setBatchConfirm({ projects: selProjects, sessions: selSessions }); }}
+              disabled={busy || !selSessions.length}
+              style={{ ...(miniBtn as React.CSSProperties), color: "var(--danger, #f87171)" }}
+              title={t("sm.manageArchiveAll")}
+            >{t("sm.manageBatchArchive", { count: selProjects.length })}</button>
+          </div>
+        )}
 
         <div style={{ padding: "8px 16px 12px", borderTop: "1px solid var(--border)", display: "flex", justifyContent: "flex-end", gap: 8 }}>
           <button onClick={close} disabled={busy} style={ghostBtn as React.CSSProperties}>{t("sm.close") ?? "关闭"}</button>
@@ -317,6 +427,41 @@ export function ManageDialog(props: WorkspaceManageProps & { onCloseDialog: () =
             </div>
             <div style={{ display: "flex", gap: 8, justifyContent: "flex-end", marginTop: 14 }}>
               <button onClick={() => { if (!busy) { setDeleting(null); setMoving(null); } }} disabled={busy} style={ghostBtn as React.CSSProperties}>{t("sm.close") ?? "关闭"}</button>
+            </div>
+          </div>
+        </div>,
+        document.body,
+      )}
+
+      {/* batch archive confirm (N workspaces at once) */}
+      {batchConfirm && createPortal(
+        <div style={overlayStyle}>
+          <div
+            onClick={(e) => e.stopPropagation()}
+            data-ext-float="1" data-ext-float-w={460} data-ext-float-h={280} data-ext-float-keepmask="1"
+            style={{
+              width: "min(460px, 92vw)", display: "flex", flexDirection: "column",
+              background: "var(--bg-panel)", border: "1px solid var(--border)", borderRadius: 14,
+              overflow: "hidden", boxShadow: "0 18px 60px rgba(0,0,0,0.4)", padding: 16,
+            }}
+          >
+            <div style={{ fontSize: 13, fontWeight: 600, marginBottom: 8 }}>
+              🗑 {t("sm.manageBatchArchiveTitle", { count: batchConfirm.projects.length })}
+            </div>
+            <div style={{ fontSize: 11, color: "var(--text-muted)", marginBottom: 12, lineHeight: 1.6 }}>
+              {t("sm.manageBatchDeleteCount", { count: batchConfirm.sessions.length })}
+            </div>
+            <button
+              type="button"
+              onClick={() => void doBatchArchive()}
+              disabled={busy}
+              style={{ ...(ghostBtn as React.CSSProperties), textAlign: "left", color: "var(--text)", lineHeight: 1.5 }}
+            >
+              {archiving ? "…" : "🗜 "}{t("sm.manageArchiveAll")}
+              <div style={{ fontSize: 10, color: "var(--text-muted)", marginTop: 2 }}>{t("sm.manageArchiveAllHint")}</div>
+            </button>
+            <div style={{ display: "flex", gap: 8, justifyContent: "flex-end", marginTop: 14 }}>
+              <button onClick={() => { if (!busy) setBatchConfirm(null); }} disabled={busy} style={ghostBtn as React.CSSProperties}>{t("sm.close") ?? "Close"}</button>
             </div>
           </div>
         </div>,
