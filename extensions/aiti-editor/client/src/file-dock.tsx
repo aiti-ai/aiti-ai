@@ -23,7 +23,8 @@ import {
   declareDockWindowOpener, clearDockPref,
 } from "@aiti-ai/ext-shared/ext-float-dock";
 import { openViewerWindow } from "@aiti-ai/ext-shared/open-viewer-window";
-import { dockIconDecl } from "@aiti-ai/ext-shared/dock-icons";
+import { middleEllipsisName } from "@aiti-ai/ext-shared/file-name";
+import { fileTypeIconDecl, FileTypeIcon } from "@aiti-ai/ext-shared/file-type-icons";
 import type { DockZone } from "@aiti-ai/ext-shared/ext-float-dock";
 
 /* ── 多实例清单（正在以 face 形态存续的文件；路径不带尾斜杠）── */
@@ -256,7 +257,7 @@ export function FileDockBlock(props: FileFaceProps) {
       itemKey={key}
       blockKey={key}
       title={fileNameOf(path)}
-      icon="file"
+      icon={fileTypeIconDecl(fileNameOf(path))}
       chrome="section"
       kind="dockable"
       zones={[sidebarZoneOf(key), "right-panel"]}
@@ -295,7 +296,10 @@ export function FileFloatFace(props: FileFaceProps) {
         onClick={(e: any) => e.stopPropagation()}
       >
         <div style={{ display: "flex", alignItems: "center", gap: 8, padding: "10px 14px 6px", flexShrink: 0 }}>
-          <h3 style={{ margin: 0, fontSize: 14, fontWeight: 600, flex: 1, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }} title={path}>{fileNameOf(path)}</h3>
+          <h3 style={{ margin: 0, fontSize: 14, fontWeight: 600, flex: 1, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }} title={path}>
+            <span style={{ display: "inline-flex", verticalAlign: "-3px", marginRight: 6 }}><FileTypeIcon name={fileNameOf(path)} size={14} /></span>
+            {middleEllipsisName(fileNameOf(path), 32)}
+          </h3>
           <button
             type="button" aria-label={t("关闭")} title={t("关闭")} onClick={() => closeFileFace(path)}
             style={{ background: "none", border: "none", color: "var(--text-muted, #888)", cursor: "pointer", fontSize: 14, padding: "2px 8px", fontFamily: "inherit" }}
@@ -367,8 +371,8 @@ export function syncFileDockFaces(ctx: Record<string, unknown>): void {
     rightItems.push({
       id: rawId,
       render: (rp: any) => <FileDockRightFace {...(faceOf(rp) as any)} />,
-      // Semantic tab icon (host TabBar renders meta.icon)
-      meta: { title, icon: dockIconDecl("file") },
+      // Type-aware semantic tab icon (host TabBar renders meta.icon)
+      meta: { title, icon: fileTypeIconDecl(fileNameOf(p)) },
     });
   }
   if (prevFacePaths) {

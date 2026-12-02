@@ -2,6 +2,7 @@
 
 import type { ReactNode } from "react";
 import { getFileIcon, FolderIcon } from "./FileIcons.tsx";
+import { tabDisplayLabel } from "./TabBar.tsx";
 import type { Tab } from "./TabBar.tsx";
 
 /**
@@ -88,7 +89,7 @@ export function DetachedTabWindow({
           style={{ flex: 1, fontSize: 12, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}
           title={tab.filePath}
         >
-          {tab.label}
+          {tabDisplayLabel(tab)}
         </span>
         <button
           type="button"

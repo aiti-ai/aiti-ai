@@ -31,6 +31,7 @@
 import { useState, useEffect, useRef } from "react";
 import { extSvc, t, getTopicItems } from "./host-shim.ts";
 import { dismissOnBack } from "@aiti-ai/ext-shared/overlay-back-client";
+import { middleEllipsisName } from "@aiti-ai/ext-shared/file-name";
 import { squeezeStep } from "./toolbar-squeeze.ts";
 
 export type MenuAction = { label: string; title?: string; /** 可选图标（ReactNode，如 aiti-git-review 的统一 GrEyeIcon）；渲染在文案左侧 */ icon?: any; onClick: () => void };
@@ -420,7 +421,7 @@ export function FileToolbar(props: {
           BEFORE shrinking, so the content-sized basis would otherwise push the tail (⋮) onto a
           second row on ordinary phones; the 40px basis keeps everything on one line and the item
           grows back up to its 42% cap within the line. */}
-      <span style={{ ...S.path, flex: compact ? "1 1 40px" : "0 1 auto", minWidth: 40, maxWidth: "42%" }} title={filePath}>{filePath.split(/[\\/]/).pop() || filePath}</span>
+      <span style={{ ...S.path, flex: compact ? "1 1 40px" : "0 1 auto", minWidth: 40, maxWidth: "42%" }} title={filePath}>{middleEllipsisName(filePath.split(/[\\/]/).pop() || filePath, 24)}</span>
       {/* ‹› same-dir deep walk (squeeze L3 / compact: collapsed into the menu "browse" row) */}
       {nav && !compact && squeeze < 3 && (
         <div style={{ display: "flex", gap: 2, flexShrink: 0 }}>
