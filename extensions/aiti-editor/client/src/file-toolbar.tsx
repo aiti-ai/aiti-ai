@@ -20,7 +20,13 @@
  * （= 顶栏剩余空间，天然涵盖 git 徽标/保存按钮/信息位等真实占用），带滞回防抖。
  * Narrow screens (compact): the leading slot (git change badge + view select, up to ~210px) is
  * moved into the ⋯ menu so the tail (⋯ itself) can never be clipped; the bar also allows
- * wrapping as a last-resort guard so no button is ever pushed out of the viewport.
+ * wrapping as a last-resort guard so no button is ever pushed out of the viewport. The filename
+ * flex basis drops to 40px in compact so line-breaking sees a tiny item and wrap only kicks in
+ * below ~300px (a wrapping flex container sizes lines BEFORE shrinking, so a content-sized
+ * filename would otherwise force the tail onto a second row on ordinary phones).
+ * Dropdown panels (⋯ / open-with / mode select) are viewport-clamped fixed-position: absolute
+ * left/right:0 anchoring renders almost entirely off-screen when the trigger sits near the
+ * opposite viewport edge (wrapped row, narrow split pane, mobile) — see clampedMenuPos().
  */
 import { useState, useEffect, useRef } from "react";
 import { extSvc, t, getTopicItems } from "./host-shim.ts";
@@ -35,6 +41,27 @@ export type MenuAction = { label: string; title?: string; /** 可选图标（Rea
  *  两阈值间隔大于切换带来的宽度差 → 滞回，来回拖拽不会抖动。 */
 const MODE_INLINE_NEED = 114;
 const MODE_INLINE_SQUEEZED = 10;
+
+/** Viewport-clamped coordinates for dropdown panels (⋯ / open-with / mode select).
+ *  The old absolute `right:0`/`left:0` hang breaks when the trigger sits near the opposite
+ *  viewport edge — the panel then renders mostly off-screen and looks like "the menu does not
+ *  open". Measure the trigger on open and clamp a fixed-position panel into the layout viewport
+ *  with an 8px margin; align="right" mimics the previous right:0 hang. estWidth is the panel's
+ *  expected width, used to pre-offset right-aligned panels and to cap maxWidth so the rendered
+ *  box can never spill past the viewport edge. Returns null when the anchor is not measurable
+ *  (caller falls back to the old absolute hang). */
+type MenuXY = { left: number; top: number; maxWidth: number };
+function clampedMenuPos(anchor: any, align: "right" | "left", estWidth: number): MenuXY | null {
+  if (!anchor || typeof anchor.getBoundingClientRect !== "function") return null;
+  const r = anchor.getBoundingClientRect();
+  const vw = document.documentElement.clientWidth || window.innerWidth || 0;
+  if (!vw) return null;
+  const m = 8;
+  const w = Math.max(40, Math.min(estWidth, vw - m * 2));
+  let left = align === "right" ? r.right - w : r.left;
+  left = Math.max(m, Math.min(left, Math.max(m, vw - m - w)));
+  return { left, top: r.bottom + 4, maxWidth: Math.max(120, vw - m - left) };
+}
 
 /** 终端图标（> _ 线稿）；与 aiti-folder 菜单图标体系对齐 */
 function TerminalIcon() {
@@ -171,6 +198,16 @@ export function FileToolbar(props: {
   const closeActions = props.closeActions;
   const pin = props.pin;
   const [menuOpen, setMenuOpen] = useState(false);
+  // Dropdown panels render position:fixed at viewport-clamped coords (see clampedMenuPos) so a
+  // trigger near a viewport edge can never push its panel off-screen; null = unmeasurable
+  // anchor → fall back to the old absolute hang. Panels stay nested in their trigger wrappers,
+  // so the existing outside-mousedown close handlers keep working unchanged.
+  const [menuXY, setMenuXY] = useState<MenuXY | null>(null);
+  const menuAnchorRef = useRef<any>(null);
+  const toggleMore = () => {
+    if (!menuOpen) setMenuXY(clampedMenuPos(menuAnchorRef.current, "right", 230));
+    setMenuOpen(!menuOpen);
+  };
   const [aboutOpen, setAboutOpen] = useState(false);
   // 小屏系统返回 = 关闭「关于」弹窗
   useEffect(() => {
@@ -180,6 +217,12 @@ export function FileToolbar(props: {
   const barRef = useRef<any>(null);
   // 打开方式下拉（点外部关闭）
   const [owOpen, setOwOpen] = useState(false);
+  const [owXY, setOwXY] = useState<MenuXY | null>(null);
+  const owAnchorRef = useRef<any>(null);
+  const toggleOw = () => {
+    if (!owOpen) setOwXY(clampedMenuPos(owAnchorRef.current, "right", 280));
+    setOwOpen(!owOpen);
+  };
   useEffect(() => {
     if (!owOpen) return;
     const h = (e: any) => { if (!(e.target as Element).closest?.("[data-openwith-dd]")) setOwOpen(false); };
@@ -231,6 +274,12 @@ export function FileToolbar(props: {
 
   // modes 下拉（很小屏态）：点外部关闭
   const [modeOpen, setModeOpen] = useState(false);
+  const [modeXY, setModeXY] = useState<MenuXY | null>(null);
+  const modeAnchorRef = useRef<any>(null);
+  const toggleMode = () => {
+    if (!modeOpen) setModeXY(clampedMenuPos(modeAnchorRef.current, "left", 130));
+    setModeOpen(!modeOpen);
+  };
   useEffect(() => {
     if (!modeOpen) return;
     const h = (e: any) => { if (!(e.target as Element).closest?.("[data-modes-dd]")) setModeOpen(false); };
@@ -297,8 +346,11 @@ export function FileToolbar(props: {
 
   // ⋯ 菜单内容（大屏 = 全量功能入口；小屏额外承载被收敛进来的顶栏按钮）
   const menu = (
-    <div style={{ position: "absolute", top: "100%", right: 0, zIndex: 100,
-      display: "flex", flexDirection: "column", gap: 2, padding: 6, minWidth: 170, maxWidth: "92vw",
+    <div style={{ ...(menuXY
+      ? { position: "fixed", top: menuXY.top, left: menuXY.left, maxWidth: menuXY.maxWidth }
+      : { position: "absolute", top: "100%", right: 0, maxWidth: "92vw" }),
+      zIndex: 100,
+      display: "flex", flexDirection: "column", gap: 2, padding: 6, minWidth: 170,
       maxHeight: "80vh", overflowY: "auto",
       background: "var(--bg,#fff)", border: "1px solid var(--border,#d0d0d0)", borderRadius: 10,
       boxShadow: "0 4px 12px rgba(0,0,0,0.15)", fontSize: 12 }}>
@@ -364,7 +416,11 @@ export function FileToolbar(props: {
         style={{ width: 7, height: 7, borderRadius: "50%", flexShrink: 0,
           background: (dot && dot.color) || "var(--border,#e0e0e0)" }} />
       {/* 文件名（完整路径进 title 悬浮）——信息紧随其后，长路径不再挤爆工具条 */}
-      <span style={{ ...S.path, flex: "0 1 auto", minWidth: 40, maxWidth: "42%" }} title={filePath}>{filePath.split(/[\\/]/).pop() || filePath}</span>
+      {/* compact: flex basis 40px — a wrapping flex container breaks lines at hypothetical sizes
+          BEFORE shrinking, so the content-sized basis would otherwise push the tail (⋮) onto a
+          second row on ordinary phones; the 40px basis keeps everything on one line and the item
+          grows back up to its 42% cap within the line. */}
+      <span style={{ ...S.path, flex: compact ? "1 1 40px" : "0 1 auto", minWidth: 40, maxWidth: "42%" }} title={filePath}>{filePath.split(/[\\/]/).pop() || filePath}</span>
       {/* ‹› same-dir deep walk (squeeze L3 / compact: collapsed into the menu "browse" row) */}
       {nav && !compact && squeeze < 3 && (
         <div style={{ display: "flex", gap: 2, flexShrink: 0 }}>
@@ -405,11 +461,14 @@ export function FileToolbar(props: {
         </div>
       )}
       {modes && tiny && curMode && (
-        <div data-modes-dd="1" style={{ position: "relative", flexShrink: 0 }}>
-          <button type="button" title={t("视图模式")} onClick={() => setModeOpen(!modeOpen)}
+        <div data-modes-dd="1" ref={modeAnchorRef} style={{ position: "relative", flexShrink: 0 }}>
+          <button type="button" title={t("视图模式")} onClick={toggleMode}
             style={{ ...S.btn, padding: "3px 8px", gap: 3 }}>{curMode.label}<span style={{ fontSize: 9, lineHeight: 1, opacity: 0.7 }}>{modeOpen ? "▲" : "▼"}</span></button>
           {modeOpen && (
-            <div style={{ position: "absolute", top: "100%", left: 0, zIndex: 100,
+            <div style={{ ...(modeXY
+              ? { position: "fixed", top: modeXY.top, left: modeXY.left, maxWidth: modeXY.maxWidth }
+              : { position: "absolute", top: "100%", left: 0 }),
+              zIndex: 100,
               display: "flex", flexDirection: "column", gap: 2, padding: 6, minWidth: 110,
               background: "var(--bg,#fff)", border: "1px solid var(--border,#d0d0d0)", borderRadius: 10,
               boxShadow: "0 4px 12px rgba(0,0,0,0.15)", fontSize: 12 }}>
@@ -435,11 +494,14 @@ export function FileToolbar(props: {
       {!compact ? leading : null}
       {/* 打开方式（▦，M0 多编辑器仲裁；多 provider 命中时才出现）：行点击=仅本次，★=设为默认 */}
       {openWith && openWith.items.length > 1 && (
-        <div data-openwith-dd="1" style={{ position: "relative", flexShrink: 0 }}>
-          <button type="button" title={t("打开方式（本文件类型有多个编辑器）")} onClick={() => setOwOpen(!owOpen)}
+        <div data-openwith-dd="1" ref={owAnchorRef} style={{ position: "relative", flexShrink: 0 }}>
+          <button type="button" title={t("打开方式（本文件类型有多个编辑器）")} onClick={toggleOw}
             style={{ ...S.btn, padding: "3px 8px", fontSize: 13 }}>▦</button>
           {owOpen && (
-            <div style={{ position: "absolute", top: "100%", right: 0, zIndex: 120,
+            <div style={{ ...(owXY
+              ? { position: "fixed", top: owXY.top, left: owXY.left, maxWidth: owXY.maxWidth }
+              : { position: "absolute", top: "100%", right: 0 }),
+              zIndex: 120,
               display: "flex", flexDirection: "column", gap: 1, padding: 6, minWidth: 240,
               background: "var(--bg,#fff)", border: "1px solid var(--border,#d0d0d0)", borderRadius: 10,
               boxShadow: "0 4px 12px rgba(0,0,0,0.15)", fontSize: 12 }}>
@@ -526,8 +588,8 @@ export function FileToolbar(props: {
         </button>
       ))}
       {/* 更多菜单（⋮，2026-09-16 重排）：钉住 → 关闭排 → 上/下一文件 → 保存组 → @组 → 查看/整理/打开 */}
-      <div style={{ position: "relative", flexShrink: 0 }}>
-        <button type="button" onClick={() => setMenuOpen(!menuOpen)}
+      <div ref={menuAnchorRef} style={{ position: "relative", flexShrink: 0 }}>
+        <button type="button" onClick={toggleMore}
           style={{ ...S.btn, padding: "4px 8px", fontWeight: 700 }} title={t("更多")}>⋮</button>
         {menuOpen && menu}
       </div>
