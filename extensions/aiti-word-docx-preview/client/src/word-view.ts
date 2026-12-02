@@ -58,7 +58,7 @@ export function renderDocxPreviewView(host: any, ctx: { filePath: string }): { e
   barLabel.style.cssText = "flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;";
   barLabel.textContent = "Word 文档(docx-preview 高保真预览 · 只读)";
   const viewport = document.createElement("div");
-  viewport.style.cssText = "flex:1;min-height:0;overflow:auto;position:relative;";
+  viewport.style.cssText = "flex:1;min-height:0;overflow:auto;position:relative;background:var(--bg-panel,#f5f5f5);";
   el.append(bar, viewport);
   viewport.appendChild(loadingPane("加载文档渲染引擎…"));
 
@@ -70,7 +70,7 @@ export function renderDocxPreviewView(host: any, ctx: { filePath: string }): { e
   // "safe center" falls back to start when zoomed content overflows so it stays scrollable.
   const body = document.createElement("div");
   body.className = VIEW_CLASS;
-  body.style.cssText = "display:flex;flex-direction:column;align-items:safe center;padding:10px 10px 48px;";
+  body.style.cssText = "display:flex;flex-direction:column;align-items:safe center;padding:12px 12px 48px;";
   const styleHost = document.createElement("div");
   styleHost.style.display = "none";
 
@@ -156,6 +156,13 @@ export function renderDocxPreviewView(host: any, ctx: { filePath: string }): { e
     if (wrapper) {
       wrapperEl = wrapper;
       wrapper.style.width = "max-content";
+      // Replace the vendor gray canvas with the host theme: transparent wrapper,
+      // soft page shadow; breathing room comes from the container padding.
+      wrapper.style.background = "transparent";
+      wrapper.style.padding = "0";
+      wrapper.querySelectorAll("section").forEach((s) => {
+        (s as HTMLElement).style.boxShadow = "0 1px 4px rgba(0,0,0,0.14), 0 0 1px rgba(0,0,0,0.10)";
+      });
       applyZoom();
     }
     // Collect blob: URLs produced by rendering (images etc.), revoke on dispose
