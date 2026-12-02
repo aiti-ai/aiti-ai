@@ -1,6 +1,6 @@
 {
   "name": "@aiti-ai/aiti-pi-agent",
-  "version": "0.1.18",
+  "version": "0.1.19",
   "description": "Spawns a pi --mode rpc child process as a session — the main path of the multi-agent frontend",
   "displayNameI18n": {
     "en": "pi Session Backend"
@@ -17,7 +17,7 @@
     "@aiti-ai/ext-shared": "^0.1.12"
   },
   "license": "MIT",
-  "contentHash": "63299f8db63919b1",
+  "contentHash": "309d7e371a2f19d3",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/aiti-ai/aiti-ai.git",
