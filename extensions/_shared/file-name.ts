@@ -57,3 +57,15 @@ export function middleEllipsisPath(path: string, max = 28): string {
   // Extreme: abbreviate the whole path as a name (the tail still ends with the extension).
   return middleEllipsisName(path, max);
 }
+
+/** CSS fallback for narrow containers: the JS abbreviation has a fixed character
+ *  budget, and on narrow surfaces (mobile tabs, compact toolbars) the container may
+ *  still be too small for it — a plain ellipsis would then cut the TAIL again and
+ *  hide the extension we just preserved. Flipping the box to RTL with a plaintext
+ *  bidi inner span keeps visual LTR ordering while overflow now clips the LEFT side:
+ *  the tail (extension included) always stays visible. Same trick as aiti-folder's
+ *  PathLabel. Apply to the outer box; wrap the text in an inner span with
+ *  TAIL_KEEP_INNER_STYLE. Only safe on leaf text boxes, not on containers with
+ *  multiple element children (flex order would flip). */
+export const TAIL_KEEP_STYLE: Record<string, string> = { direction: "rtl", textAlign: "left" };
+export const TAIL_KEEP_INNER_STYLE: Record<string, string> = { unicodeBidi: "plaintext" };
