@@ -172,21 +172,32 @@ export function NewSessionWorkspacePicker(props: NewSessionWorkspacePickerProps)
 
   useEffect(() => {
     if (!open) return;
+    // Extension float panels (data-ext-float) portal to the body: presses, scrolls and
+    // Escape inside one (e.g. the manage-workspaces dialog opened from this dropdown's
+    // action row) belong to that dialog — treating them as "outside" would close this
+    // dropdown and unmount the dialog mid-interaction (the slot item owning its open
+    // state lives inside this dropdown).
+    const inFloatPanel = (target: EventTarget | null): boolean => (
+      !!(target && typeof (target as Element).closest === "function" && (target as Element).closest("[data-ext-float]"))
+    );
     const onDown = (event: MouseEvent) => {
       const target = event.target as Node | null;
       if (popRef.current?.contains(target)) return;
       if (target && typeof (target as Element).closest === "function" && (target as Element).closest("[data-nswp-trigger]")) return;
+      if (inFloatPanel(target)) return;
       setOpen(false);
       setFilter("");
     };
     const onKey = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
+        if (inFloatPanel(event.target)) return;
         setOpen(false);
         setFilter("");
       }
     };
     const onScroll = (event: Event) => {
       if (popRef.current && event.target instanceof Node && popRef.current.contains(event.target)) return;
+      if (inFloatPanel(event.target)) return;
       setOpen(false);
       setFilter("");
     };
