@@ -49,6 +49,7 @@ function modelToForm(model: Model, ctx: BotChannelsCtx) {
     management: { enabled: model.management.enabled, port: model.management.port, token: model.management.token },
     bridge: { enabled: model.bridge.enabled, port: model.bridge.port, token: model.bridge.token },
     acp: ctx.acp,
+    display: model.display ? { ...model.display } : undefined,
     projects: model.projects.map((p) => ({
       name: p.name,
       agent: p.agentType || "piweb",
@@ -56,6 +57,7 @@ function modelToForm(model: Model, ctx: BotChannelsCtx) {
       work_dir: p.agentOptions.work_dir || "",
       mode: p.agentOptions.mode || "",
       model: p.agentOptions.model || "",
+      display: p.display ? { ...p.display } : undefined,
       platforms: p.platforms.map((pp) => ({ type: pp.type, fields: { ...pp.options } })),
     })),
   };
