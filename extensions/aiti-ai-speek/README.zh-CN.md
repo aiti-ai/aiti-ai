@@ -31,6 +31,14 @@
 任何 OpenAI 兼容客户端都可直接复用。状态/启停/进度/日志/音色管理都在扩展设置面板；
 `skills/tts-local-install` 记录了“一条命令”启动流程（`bash server/tts-service/start-tts.sh start`）。
 
+## 多音字消歧
+
+所有支持的引擎都没有可靠的读音标记通道（Edge 免费端点会转义 SSML、本地模型只收纯文本、浏览器
+Web Speech 无音素控制），因此朗读文本用
+[@aiti-ai/tts-polyphone](https://www.npmjs.com/package/@aiti-ai/tts-polyphone) 预处理：易错多音字
+改写成同音同调替身字（`一行代码` → 读 `一航代码`），屏幕消息保留原文（高亮/跟随不受影响）。
+设置面板「多音字消歧」开关（默认开）可关闭对比原始读音。
+
 ## 文档
 
 - 中文文档: <https://aiti.pw/extensions/aiti-ai-speek.html>

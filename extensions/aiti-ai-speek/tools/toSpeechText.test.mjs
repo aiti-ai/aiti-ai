@@ -111,3 +111,48 @@ test("toSpeechSegments: 无序列表不读编号，match 可高亮", () => {
   assert.ok(!/第|，/.test(list[0].text), "无序项直接读内容");
   assert.equal(list[0].match, "选项A");
 });
+
+// ---- polyphone disambiguation (@aiti-ai/tts-polyphone defaults; settings.pronounce toggle) ----
+
+test("消歧: 一行代码/一行人/第N行/约N行 按语境改读（口播 text 改，match 保留原文）", () => {
+  const md = "一行代码快速演示。\n\n我们一行人出发。\n\n第3行，点击按钮。\n\n约30行，主要实现登录。";
+  const segs = toSpeechSegments(md);
+  const texts = segs.map((s) => s.text).join("|");
+  const matches = segs.map((s) => s.match).join("|");
+  assert.ok(texts.includes("一航代码"), texts);
+  assert.ok(texts.includes("一形人"), texts);
+  assert.ok(texts.includes("第3航，点击按钮"), texts);
+  assert.ok(texts.includes("约30航，主要实现登录"), texts);
+  // on-screen match keeps the original wording
+  assert.ok(matches.includes("一行代码"), matches);
+  assert.ok(matches.includes("一行人"), matches);
+  assert.ok(!matches.includes("一航"), matches);
+});
+
+test("消歧: 通用 xíng/háng 词不受影响（回归）", () => {
+  const segs = toSpeechSegments("执行计划和银行行李安排。");
+  assert.equal(segs.length, 1);
+  assert.equal(segs[0].text, "执行计划和银行行李安排。");
+  assert.equal(segs[0].match, "执行计划和银行行李安排。");
+});
+
+test("消歧: 设置关闭（disambiguate:false）时不改口播", () => {
+  const segs = toSpeechSegments("一行代码快速演示。", { disambiguate: false });
+  assert.equal(segs.length, 1);
+  assert.equal(segs[0].text, "一行代码快速演示。");
+});
+
+test("消歧: 代码块概要「约N行」读 háng（codeNote 补过 verbalize）", () => {
+  const md = "```js\nfunction login() {}\nfunction logout() {}\nfunction refresh() {}\n```";
+  const segs = toSpeechSegments(md);
+  assert.equal(segs.length, 1);
+  assert.ok(segs[0].text.includes("约3航"), segs[0].text);
+});
+
+test("消歧: 表格概要「N 行 M 列」读 háng（tableNote 补过 verbalize）", () => {
+  const md = "| a | b | c |\n|---|---|---|\n| 1 | 2 | 3 |\n| 4 | 5 | 6 |\n| 7 | 8 | 9 |";
+  const segs = toSpeechSegments(md);
+  assert.equal(segs.length, 1);
+  assert.ok(segs[0].text.includes("航"), segs[0].text);
+  assert.ok(!segs[0].text.includes("行"), segs[0].text);
+});
