@@ -83,6 +83,16 @@ test("defaults: 行 hang2 context rules hit counts and line refs", () => {
   assert.equal(applyPolyphone("这是一个 5 行 3 列"), "这是一个 5 航 3 列");
 });
 
+test("defaults: wide digit range for 行 counts (1-10, 百千万亿, 0-9, fullwidth)", () => {
+  assert.equal(applyPolyphone("一百行。"), "一百航。");
+  assert.equal(applyPolyphone("三千行代码"), "三千航代码");
+  assert.equal(applyPolyphone("两万行，"), "两万航，");
+  assert.equal(applyPolyphone("一百二十三行。"), "一百二十三航。");
+  assert.equal(applyPolyphone("0行"), "0航");
+  assert.equal(applyPolyphone("１２行，"), "１２航，");
+  assert.equal(applyPolyphone("亿行日志"), "亿航日志");
+});
+
 test("defaults: 一行人 group rule", () => {
   assert.equal(applyPolyphone("我们一行人出发"), "我们一形人出发");
   assert.equal(applyPolyphone("一行人马向山上走"), "一形人马向山上走");
