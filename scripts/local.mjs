@@ -22,6 +22,7 @@
  *   npm run local -- --prod           # build + start
  *   npm run local -- --build-only     # init + build clients, no server
  *   npm run local -- --only aiti-cmd,aiti-float --force-build
+ *   npm run local -- --prod --local-shared
  *   npm run local -- --no-plugins --no-install
  *   npm run local -- --restore-plugins
  */
@@ -41,7 +42,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { homedir, cpus, totalmem } from "node:os";
-import { delimiter, dirname, join, relative, resolve } from "node:path";
+import { delimiter, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const REPO = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -66,6 +67,7 @@ const BUILD_ONLY = has("--build-only");
 const SKIP_BUILD = has("--skip-build");
 const FORCE_BUILD = has("--force-build");
 const WEBPACK = has("--webpack"); // opt back into the release-parity engine (needs a big heap)
+const LOCAL_SHARED = has("--local-shared"); // resolve @aiti-ai/ext-shared to the in-repo source everywhere
 const NO_INSTALL = has("--no-install");
 const NO_PLUGINS = has("--no-plugins");
 const RESTORE_PLUGINS = has("--restore-plugins");
@@ -85,6 +87,8 @@ if (has("-h") || has("--help")) {
   --skip-build        do not build extension clients
   --force-build       rebuild even when products look up to date
   --webpack           prod build via webpack (release-parity engine; needs a big heap — default is turbopack)
+  --local-shared      resolve @aiti-ai/ext-shared to the in-repo source everywhere
+                      (link over installed copies up front; rebuild clients that import it)
   --no-install        skip npm install / extension dependency reconcile
   --no-plugins        do not write pi-plugins local paths into settings.json
   --restore-plugins   remove plugin entries previously added by this script
@@ -471,65 +475,83 @@ async function installSharedDepsDegraded() {
 }
 
 /**
- * The in-repo @aiti-ai/ext-shared can be ahead of the published copy (new
- * exports land in the source tree first). Point the shared root at the
- * repository directory so in-place extensions resolve the same source the
- * build does.
+ * The in-repo @aiti-ai/ext-shared can be ahead of the installed copies (new
+ * exports land in the source tree first; registry installs lag until the next
+ * publish). Link the repository directory over every resolution level so all
+ * builds see the same source:
+ *   0. repo root node_modules — host builds (next build / tsc); normally kept
+ *      by postinstall (scripts/link-shared-deps.mjs) but an npm install that
+ *      regenerates node_modules can leave it missing or stale
+ *   1. the shared build root (~/.pi/web-dev/node_modules) — extensions without
+ *      their own node_modules resolve through it
+ *   2. per-extension node_modules — copies the retry npm install drops there
+ *      shadow the shared root through closer resolution
+ * Returns the number of links (re)created so callers can react to a change.
  */
 function linkLocalExtShared() {
   const src = join(EXT_ROOT, "_shared");
   const pkg = readJson(join(src, "package.json"));
-  if (!pkg?.name) return;
-  const sharedRoot = join(homedir(), ".pi", "web-dev"); // reconcile runs with PI_WEB_DEV_DIST=1
-  if (!existsSync(join(sharedRoot, "node_modules"))) return;
-  const parts = pkg.name.split("/");
-  const dest = join(sharedRoot, "node_modules", ...parts);
-  const already = (() => {
+  if (!pkg?.name) return 0;
+  const pointsAtSource = (link) => {
     try {
-      return realpathSync(dest) === realpathSync(src);
+      return realpathSync(link) === realpathSync(src);
     } catch {
       return false;
     }
-  })();
-  if (!already) {
+  };
+  const parts = pkg.name.split("/");
+  let made = 0;
+  const sharedRoot = join(homedir(), ".pi", "web-dev"); // reconcile runs with PI_WEB_DEV_DIST=1
+  const roots = [
+    ["repo root", REPO],
+    ...(existsSync(join(sharedRoot, "node_modules")) ? [["shared root", sharedRoot]] : []),
+  ];
+  for (const [label, root] of roots) {
+    const dest = join(root, "node_modules", ...parts);
+    if (pointsAtSource(dest)) continue;
     try {
       mkdirSync(dirname(dest), { recursive: true });
-      if (existsSync(dest)) rmSync(dest, { recursive: true, force: true });
+      // A junction npm materialized into a real directory is expected to hold the
+      // registry copy; anything else occupying the reserved name is parked aside,
+      // not deleted.
+      if (existsSync(dest) && !lstatSync(dest).isSymbolicLink()) {
+        const occupant = readJson(join(dest, "package.json"))?.name;
+        if (occupant !== pkg.name) {
+          const aside = `${dest}.stale-${Date.now()}`;
+          warn(`${dest} is not ${pkg.name} — parking it at ${aside}`);
+          renameSync(dest, aside);
+        }
+      }
+      rmSync(dest, { recursive: true, force: true });
       symlinkSync(src, dest, SYMDIR);
-      log(`link ${pkg.name} → ${src} (in-repo source wins)`);
+      log(`link ${pkg.name} → ${src} (${label} wins)`);
+      made++;
     } catch (e) {
-      warn(`cannot link ${pkg.name}: ${e.message}`);
+      warn(`cannot link ${pkg.name} at ${dest}: ${e.message}`);
     }
   }
   // Per-extension copies installed by the retry npm install shadow the shared root.
   for (const ext of listExtensions()) {
     const local = join(ext.dir, "node_modules", ...parts);
-    let present = existsSync(local);
-    if (!present) {
-      try {
-        lstatSync(local);
-        present = true;
-      } catch {
-        present = false;
-      }
-    }
-    if (!present) continue;
-    let same = false;
+    let present = false;
     try {
-      same = realpathSync(local) === realpathSync(src);
+      lstatSync(local);
+      present = true;
     } catch {
-      same = false;
+      present = false;
     }
-    if (same) continue;
+    if (!present || pointsAtSource(local)) continue;
     try {
       rmSync(local, { recursive: true, force: true });
       mkdirSync(dirname(local), { recursive: true });
       symlinkSync(src, local, SYMDIR);
       log(`link ${pkg.name} → ${src} (${ext.id})`);
+      made++;
     } catch (e) {
       warn(`cannot link ${pkg.name} in ${ext.id}: ${e.message}`);
     }
   }
+  return made;
 }
 
 async function ensureExtDeps() {
@@ -643,10 +665,56 @@ function productProblem(ext) {
 function needsBuild(ext) {
   if (!ext.script) return false;
   if (FORCE_BUILD) return true;
+  // Just switched every resolution to the in-repo source: clients that import it
+  // may embed helpers from the previously installed (older) copy — rebuild them.
+  if (LOCAL_SHARED && localSharedLinked > 0 && importsExtShared(ext)) return true;
   const product = productPath(ext);
   if (!existsSync(product)) return true;
   const productTime = statSync(product).isDirectory() ? newestMtime(product, null) : statSync(product).mtimeMs;
   return extensionSourceMtime(ext) > productTime;
+}
+
+let localSharedLinked = 0; // links (re)created by the latest linkLocalExtShared() call
+
+/** Does the build output prove the installed @aiti-ai/ext-shared lags the in-repo source?
+ *  vite: `Missing "./x" specifier in "@aiti-ai/ext-shared" package`;
+ *  turbopack: `Can't resolve '@aiti-ai/ext-shared/...'`. */
+function outputShowsExtSharedStaleness(output) {
+  return (
+    output.includes(`specifier in "@aiti-ai/ext-shared"`) ||
+    /Can't resolve ['"]@aiti-ai\/ext-shared/.test(output)
+  );
+}
+
+/** Does this extension's client bundle import @aiti-ai/ext-shared? Cheap textual scan of
+ *  vite.config.ts + client/ — vite inlines the imported helpers, so a client built against
+ *  a stale copy stays stale until something forces a rebuild. */
+function importsExtShared(ext) {
+  const files = [join(ext.dir, "vite.config.ts")];
+  const walk = (dir) => {
+    let entries;
+    try {
+      entries = readdirSync(dir, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const entry of entries) {
+      if (entry.name === "node_modules" || entry.name === "dist") continue;
+      const full = join(dir, entry.name);
+      if (entry.isDirectory()) walk(full);
+      else files.push(full);
+    }
+  };
+  walk(join(ext.dir, "client"));
+  for (const file of files) {
+    try {
+      if (statSync(file).size > 512 * 1024) continue;
+      if (readFileSync(file, "utf8").includes("@aiti-ai/ext-shared")) return true;
+    } catch {
+      /* unreadable — skip */
+    }
+  }
+  return false;
 }
 
 async function buildOne(ext) {
@@ -696,6 +764,13 @@ async function buildExtClients() {
       if (inst.code !== 0) {
         warn(`${ext.id}: npm install failed (${inst.output.split("\n").filter(Boolean).slice(-1)[0] ?? "unknown"})`);
       }
+    }
+    if (failed.some((f) => outputShowsExtSharedStaleness(f.output ?? ""))) {
+      // New exports land in extensions/_shared first; the installed registry copy
+      // lags until the next publish and fails resolution. Relink the source over
+      // every level (same repair as the degraded install path) before retrying.
+      log("stale @aiti-ai/ext-shared detected — relinking to the in-repo source");
+      linkLocalExtShared();
     }
     const retried = await runPool(retry, jobs, async (ext) => {
       const result = await buildOne(ext);
@@ -793,17 +868,36 @@ async function start() {
         warn(`webpack build with ~${heapGb} GB heap on a ${Math.round(totalGb)} GB machine — if it runs out of memory, rerun without --webpack (turbopack is much lighter)`);
       }
     }
-    const build = await new Promise((resolveBuild) => {
-      const child = spawn(process.execPath, [bin, "build", WEBPACK ? "--webpack" : "--turbopack"], {
-        cwd: REPO,
-        env: buildEnv,
-        windowsHide: true,
-        stdio: "inherit",
+    // Output is captured (and teed through) so an ext-shared staleness failure can
+    // be detected and repaired automatically instead of leaving a dead build.
+    const runBuild = () =>
+      new Promise((resolveBuild) => {
+        let output = "";
+        const child = spawn(process.execPath, [bin, "build", WEBPACK ? "--webpack" : "--turbopack"], {
+          cwd: REPO,
+          env: buildEnv,
+          windowsHide: true,
+          stdio: ["ignore", "pipe", "pipe"],
+        });
+        const tee = (chunk) => {
+          output += chunk;
+          process.stdout.write(chunk);
+        };
+        child.stdout.on("data", tee);
+        child.stderr.on("data", tee);
+        child.on("close", (code) => resolveBuild({ code: code ?? -1, output }));
+        child.on("error", () => resolveBuild({ code: -1, output }));
       });
-      child.on("close", (code) => resolveBuild(code ?? -1));
-      child.on("error", () => resolveBuild(-1));
-    });
-    if (build !== 0) fail(WEBPACK ? "next build failed — rerun without --webpack (turbopack is much lighter)" : "next build failed");
+    let build = await runBuild();
+    if (build.code !== 0 && outputShowsExtSharedStaleness(build.output)) {
+      // Host imports fail when a resolution level still holds an older registry copy
+      // (e.g. node_modules regenerated without postinstall's link). Relink the
+      // in-repo source over every level and retry once.
+      log("stale @aiti-ai/ext-shared detected in next build — relinking to the in-repo source");
+      linkLocalExtShared();
+      build = await runBuild();
+    }
+    if (build.code !== 0) fail(WEBPACK ? "next build failed — rerun without --webpack (turbopack is much lighter)" : "next build failed");
   }
 
   step(PROD ? 6 : 5, PROD ? "next start" : "next dev");
@@ -838,6 +932,11 @@ async function main() {
   await ensureRootDeps();
   if (!BUILD_ONLY && !NO_PLUGINS) linkPiPlugins();
   await ensureExtDeps();
+  if (LOCAL_SHARED) {
+    log("linking in-repo @aiti-ai/ext-shared over installed copies (--local-shared)");
+    localSharedLinked = linkLocalExtShared();
+    if (localSharedLinked > 0) log(`${localSharedLinked} link(s) updated — client builds that import it will rerun`);
+  }
   const built = SKIP_BUILD ? true : await buildExtClients();
   if (BUILD_ONLY) {
     if (!built) process.exit(1);
