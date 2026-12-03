@@ -907,6 +907,11 @@ export default {
   icon: "icon.svg",
   client: "dist/aiti-ai-speek-client.mjs",
 
+  // App-center self-declaration (category + search vocabulary) — retires the legacy
+  // override row in aiti-app-center's app-registry (see its header policy).
+  category: "auto",
+  keywords: ["tts", "朗读", "语音", "跟读", "voice", "speech"],
+
   // AI 自管理清单（ai-helper 聚合；skills/ 目录 → index.json + SKILL.md）
   // 帮助点：edge-tts 各平台安装/验证/排障——设置面板右上角 🤖 即可呼起
   ai: {
@@ -944,10 +949,15 @@ export default {
     assistantMessageActions: [{ id: "read", label: "i18n:it.read.label" }],
     // 设置面板（dialogs 插槽）
     dialogs: [{ id: "settings", label: "i18n:it.settings.label" }],
+    // Commands catalog slot (no render point anywhere): app-center surfaces this as the
+    // "read-aloud settings" action card; click materializes the client, whose registered
+    // meta.onClick opens the settings dialog.
+    commands: [{ id: "settings", label: "i18n:it.settings.label", title: "i18n:it.settings.title", icon: "icons/sliders-horizontal.svg", keywords: ["settings", "设置", "voice", "音色"] }],
     i18n: {
       "zh-CN": {
         "it.read.label": "朗读这条回复",
         "it.settings.label": "跟读设置",
+        "it.settings.title": "跟读设置：引擎 / 音色 / 语速 / 朗读内容",
         "it.bar.label": "跟读播放条",
         "ext.displayName": "AI 语音朗读",        "speek.followMode.label": "跟读模式",
         "speek.sch.ttsGc": "tts 缓存清理（过期 30 天 + 1GB LRU）",
@@ -1146,6 +1156,7 @@ export default {
         "feat.tts.local.threads": "ONNX thread count (0 = auto; lower it on machines with few cores)",
         "feat.tts.local.tn": "Text normalization (reads numbers/dates natively; adds ~700MB on first install, off keeps the venv at ~0.3GB)",
         "it.settings.label": "Read-aloud settings",
+        "it.settings.title": "Read-aloud settings: engine / voice / rate / content",
         "it.read.label": "Read this reply aloud",
         "it.bar.label": "Read-aloud bar",
         "ext.displayName": "AI Read Aloud",
