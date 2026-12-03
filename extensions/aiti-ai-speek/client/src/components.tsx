@@ -1157,6 +1157,10 @@ function SettingsDialog() {
             </div>
           )}
           <div className="aisp-row">
+            <label title={t("speek.pronounce.title")}>{t("speek.pronounce.label")}</label>
+            <input type="checkbox" checked={s.pronounce !== false} onChange={(e) => setSettings({ pronounce: e.target.checked })} />
+          </div>
+          <div className="aisp-row">
             <label>{t("speek.minChars.label")}</label>
             <input
               className="aisp-sel"

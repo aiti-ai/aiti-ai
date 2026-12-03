@@ -35,6 +35,15 @@ provider. Models are loaded lazily and kept resident. Status/start/stop/
 progress/log/voice management live in the extension settings panel; `skills/tts-local-install`
 documents the one-command workflow (`bash server/tts-service/start-tts.sh start`).
 
+## Pronunciation disambiguation
+
+Chinese polyphones (行 = háng "row" / xíng "walk") have no pronunciation-markup channel in any
+supported engine, so narration text is pre-processed with
+[@aiti-ai/tts-polyphone](https://www.npmjs.com/package/@aiti-ai/tts-polyphone): error-prone words
+are rewritten to same-sound, same-tone stand-ins (`一行代码` → reads `一航代码`) while the message
+on screen keeps the original text (highlight/follow tracking is unaffected). A settings toggle
+("Polyphone fix", on by default) turns it off to compare the raw pronunciation.
+
 ## Cross-extension API
 
 Other extensions can speak a one-off message or reuse the local engine without bootstrapping it
