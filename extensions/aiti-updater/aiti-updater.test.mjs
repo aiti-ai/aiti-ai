@@ -1280,6 +1280,16 @@ test("POST register：生成 register-service config（argv/cwd/env 采样 + bod
   assert.equal(gen.assistant.autoStart, false, "autoStart=false: the confirm gate lives in the assistant window");
   // sampled env keys should exist as an audit field in the response
   assert.ok(Array.isArray(j.sampledEnvKeys));
+  // per-user baseline keys must ride along: without USERPROFILE (and the
+  // APPDATA/LOCALAPPDATA derived from it) a Windows service resolves ~/.pi to
+  // systemprofile and runs against the wrong profile (win-service writes each
+  // sampled pair as an NSSM AppEnvironmentExtra entry)
+  for (const key of ["USERPROFILE", "HOME", "APPDATA", "LOCALAPPDATA"]) {
+    if (process.env[key] !== undefined) {
+      assert.equal(gen.service.install.env[key], process.env[key], `install.env carries ${key}`);
+      assert.ok(j.sampledEnvKeys.includes(key), `sampledEnvKeys reports ${key}`);
+    }
+  }
   fs.rmSync(j.configPath, { force: true });
 });
 
