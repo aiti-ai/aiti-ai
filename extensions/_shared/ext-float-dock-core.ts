@@ -239,6 +239,9 @@ export type DockHeaderVisibility = "always" | "expanded";
 export type DockHeaderAction = {
   id: string;
   title: string;
+  /** Short label for the ⋮ menu "Tools" overflow row (title stays the header tooltip).
+   *  Omitted → title is used as-is; keep it a few words — long titles here stretch the menu. */
+  menuLabel?: string;
   icon?: unknown;
   badge?: number | string;
   active?: boolean;
