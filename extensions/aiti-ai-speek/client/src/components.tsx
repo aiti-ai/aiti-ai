@@ -1437,7 +1437,12 @@ function PolyphoneDialog() {
     setSaving(true); setMsg("");
     try {
       const clean = rules
-        .map((r) => ({ from: String(r.from || "").trim(), to: String(r.to || "").trim(), ...(String(r.note || "").trim() ? { note: String(r.note).trim() } : {}) }))
+        .map((r) => ({
+          from: String(r.from || "").trim(),
+          to: String(r.to || "").trim(),
+          ...(r.regex ? { regex: true } : {}),
+          ...(String(r.note || "").trim() ? { note: String(r.note).trim() } : {}),
+        }))
         .filter((r) => r.from);
       const res = await fetch(st.apiUrl("/api/extensions/aiti-ai-speek/polyphone/rules"), {
         method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ rules: clean }),
@@ -1490,6 +1495,7 @@ function PolyphoneDialog() {
                 <span className="aisp-mini">→</span>
                 <input className="aisp-sel" style={{ flex: 2, minWidth: 0 }} placeholder={t("speek.polyphoneMap.toPh")} value={r.to || ""} onChange={(e: any) => setRule(i, "to", e.target.value)} />
                 <input className="aisp-sel" style={{ flex: 1, minWidth: 0 }} placeholder={t("speek.polyphoneMap.notePh")} value={r.note || ""} onChange={(e: any) => setRule(i, "note", e.target.value)} />
+                <input type="checkbox" title={t("speek.polyphoneMap.regexTitle")} checked={!!r.regex} onChange={(e: any) => setRule(i, "regex", e.target.checked)} />
                 <button className="aisp-btn" title={t("speek.polyphoneMap.del")} onClick={() => delRule(i)}>✕</button>
               </div>
             ))}
