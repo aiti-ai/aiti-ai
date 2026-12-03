@@ -57,3 +57,14 @@ Linux 虚拟屏在 WM 之后自动启动 **picom**（缺失时回退 compton/xco
 ## 许可证
 
 MIT
+
+
+## Agent skill
+
+skills.sh 生态可单装本扩展的 agent skill（`ui-env-setup`——按场景选显示模式（桌面/无头/虚拟屏））：
+
+```sh
+npx skills add aiti-ai/aiti-ai --skill ui-env-setup -a claude-code
+```
+
+也支持免安装直接用：`npx skills use aiti-ai/aiti-ai@ui-env-setup`。

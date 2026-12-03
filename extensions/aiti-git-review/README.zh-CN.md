@@ -28,3 +28,14 @@
 ## 许可证
 
 MIT
+## Agent skill
+
+skills.sh 生态可单装本扩展的 agent skill（`pre-review`——把「审核任务汇总」逐条核对真实代码、补充标注、输出终审建议）：
+
+```sh
+npx skills add aiti-ai/aiti-ai --skill pre-review -a claude-code
+```
+
+也支持免安装直接用：`npx skills use aiti-ai/aiti-ai@pre-review`。
+
+## License

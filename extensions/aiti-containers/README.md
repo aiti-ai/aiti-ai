@@ -57,3 +57,14 @@ node tools/deploy.mjs    # 构建 + 拷贝到 ~/.pi/web-dev/extensions/ + reload
 保留：资源浏览、动作、日志、compose 分组、运行时抽象、危险确认、AI 工具。
 
 不做：Dockerfile / compose 语言服务、脚手架、容器内调试、注册表 / ACR、Azure、`containers:` 文件系统 provider。理由见方案文档 §2.2。
+## Agent skill
+
+The `containers-ops` agent skill (container troubleshooting with logs and in-container verification) is installable individually from the skills.sh ecosystem:
+
+```sh
+npx skills add aiti-ai/aiti-ai --skill containers-ops -a claude-code
+```
+
+Also usable without installing: `npx skills use aiti-ai/aiti-ai@containers-ops`.
+
+## License

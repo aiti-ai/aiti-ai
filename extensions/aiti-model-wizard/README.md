@@ -25,6 +25,16 @@ Manual install: place this package at `~/.pi/web/extensions/aiti-model-wizard/` 
 - 文档（中文）: <https://aiti.pw/extensions/aiti-model-wizard.html>
 - Extension registry: <https://aiti.pw/extensions.html> · machine-readable <https://aiti.pw/extensions.json>
 
+## Agent skill
+
+The `model-wizard` agent skill (add an AI provider/model with the catalog + multi-key wizard) is installable individually from the skills.sh ecosystem:
+
+```sh
+npx skills add aiti-ai/aiti-ai --skill model-wizard -a claude-code
+```
+
+Also usable without installing: `npx skills use aiti-ai/aiti-ai@model-wizard`.
+
 ## License
 
 MIT

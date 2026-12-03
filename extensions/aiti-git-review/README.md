@@ -25,6 +25,16 @@ Manual install: place this package at `~/.pi/web/extensions/aiti-git-review/` an
 - 文档（中文）: <https://aiti.pw/extensions/aiti-git-review.html>
 - Extension registry: <https://aiti.pw/extensions.html> · machine-readable <https://aiti.pw/extensions.json>
 
+## Agent skill
+
+The `pre-review` agent skill (pre-review code before the final verdict) is installable individually from the skills.sh ecosystem:
+
+```sh
+npx skills add aiti-ai/aiti-ai --skill pre-review -a claude-code
+```
+
+Also usable without installing: `npx skills use aiti-ai/aiti-ai@pre-review`.
+
 ## License
 
 MIT
