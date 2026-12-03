@@ -641,6 +641,8 @@ export function GitHistoryApp() {
             ensureMaterialized={extEnsureMaterialized}
             onExtServiceChange={extOnSvcChange}
             showCheckout
+            onRevert={(sha) => { const c = rows.find((x) => x.sha === sha) ?? {}; setConfirmBox({ kind: "revert", sha, subject: c.subject }); }}
+            onResetSoft={(sha) => { setResetMode("soft"); const c = rows.find((x) => x.sha === sha) ?? {}; setConfirmBox({ kind: "reset", sha, subject: c.subject }); }}
             onCreateAt={(from) => { setBranchBox({ from }); setBranchName(""); }}
             onCheckout={(ref) => run(async () => {
               const r = await api.checkout(repo, ref);

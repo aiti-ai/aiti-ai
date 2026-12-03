@@ -117,6 +117,10 @@ const DICT = {
     menuCommit: "Commit",
     menuRefresh: "刷新本仓（仅 git 状态）",
     gvCheckoutDone: "checkout ✓",
+    commitRevert: "回退",
+    commitRevertTitle: "revert：追加一个反向提交（不改写历史）",
+    commitResetSoft: "软回退",
+    commitResetSoftTitle: "reset --soft：HEAD 移到这里，工作区/暂存区保留",
   },
   en: {
     branchChipTitle: "Branch panel",
@@ -230,6 +234,10 @@ const DICT = {
     menuCommit: "Commit",
     menuRefresh: "Refresh this repo (git status only)",
     gvCheckoutDone: "checkout ✓",
+    commitRevert: "Revert",
+    commitRevertTitle: "revert: append an inverse commit (history is not rewritten)",
+    commitResetSoft: "Soft reset",
+    commitResetSoftTitle: "reset --soft: move HEAD here, worktree/index untouched",
   },
   tw: {
     branchChipTitle: "分支面板",
@@ -343,6 +351,10 @@ const DICT = {
     menuCommit: "Commit",
     menuRefresh: "重新整理本倉（僅 git 狀態）",
     gvCheckoutDone: "checkout ✓",
+    commitRevert: "回退",
+    commitRevertTitle: "revert：追加一個反向提交（不改寫歷史）",
+    commitResetSoft: "軟回退",
+    commitResetSoftTitle: "reset --soft：HEAD 移到這裡，工作區/暫存區保留",
   },
 };
 
