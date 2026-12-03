@@ -12,7 +12,7 @@
  *   (the endpoint is the engine, so folder adds no server route).
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { apiUrl, extSvc, extEnsureMaterialized, extOnSvcChange, openFile } from "./host-shim";
+import { apiUrl, extSvc, extEnsureMaterialized, extOnSvcChange, openFile, getLocale } from "./host-shim";
 import { ct, currentLocale } from "./comp-i18n";
 import { createGitOpsApi } from "@aiti-ai/ext-shared/git-ops-client/api";
 // ⚠ Create the api instance inside the hook only (never at module level: under the
@@ -270,7 +270,7 @@ export function GitBar(p: {
         apiUrl={apiUrl}
         cwd={root}
         floatKey="folder-branch-panel"
-        locale={typeof navigator !== "undefined" ? navigator.language : "en"}
+        locale={getLocale()}
         open={panelOpen}
         onClose={() => setPanelOpen(false)}
         anchor={anchor}

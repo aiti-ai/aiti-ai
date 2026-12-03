@@ -6,7 +6,7 @@
  * 开放点：window.__aitiFolder.registerAction（其他扩展注册目录级工具条按钮）。
  */
 import { useState, useEffect, useRef, useCallback, useMemo } from "react";
-import { apiUrl, t, getFileTabs, closeFileTabs, extSvc, extEnsureMaterialized, extOnSvcChange, openFileDiff, openFile } from "./host-shim";
+import { apiUrl, t, getFileTabs, closeFileTabs, extSvc, extEnsureMaterialized, extOnSvcChange, openFileDiff, openFile, getLocale } from "./host-shim";
 import { useDockCommands, useDockHeaderState, useDockHeaderMenuItems, writeBlockCollapsed, usePresent, closePanel } from "@aiti-ai/ext-shared/ext-float-dock";
 import type { DockMenuItem } from "@aiti-ai/ext-shared/ext-float-dock";
 import { lastSeg, normSlash, dirOf, relTo, relFromBase, joinPath, buildGitByPath, buildChangedDirs, fetchEntries, peekEntries, fetchList, peekList, recentProjects, displayCwd, buildSearchTree, invalidateEntries, groupContentMatches, type SearchTreeNode } from "./lib";
@@ -1110,7 +1110,7 @@ function NestedGitBar(p: {
         };
         return (
           <GitMenu open={menuOpen} onClose={() => setMenuOpen(false)} anchor={menuAnchor} engine={engine}
-            changesOpen={open} locale={typeof navigator !== "undefined" ? navigator.language : "en"}
+            changesOpen={open} locale={getLocale()}
             onGraph={() => { setGraphAnchor(menuRect()); setGraphOpen(true); }}
             onBranchPanel={() => { setPanelAnchor(menuRect()); setPanelOpen(true); }}
             onPlan={() => { git.refresh(); setPlanOpen(true); }}
@@ -1128,13 +1128,13 @@ function NestedGitBar(p: {
         );
       })()}
       {/* Standalone graph view (menu-unify plan M2) — opened from the menu's Graph item */}
-      <GraphView apiUrl={apiUrl} cwd={dir} locale={typeof navigator !== "undefined" ? navigator.language : "en"}
+      <GraphView apiUrl={apiUrl} cwd={dir} locale={getLocale()}
         open={graphOpen} onClose={() => setGraphOpen(false)} anchor={graphAnchor} floatKey="folder-nested-branch-graph"
         onChanged={() => { git.refresh(); p.onChanged(); }}
         extSvc={extSvc} ensureMaterialized={extEnsureMaterialized} onExtServiceChange={extOnSvcChange}
         openFile={(fp) => p.onOpenFile(fp)} />
       {panelOpen ? (
-        <BranchPanel apiUrl={apiUrl} cwd={dir} floatKey="folder-nested-branch-panel" locale={typeof navigator !== "undefined" ? navigator.language : "en"}
+        <BranchPanel apiUrl={apiUrl} cwd={dir} floatKey="folder-nested-branch-panel" locale={getLocale()}
           open={panelOpen} onClose={() => setPanelOpen(false)} anchor={panelAnchor} extSvc={extSvc}
           ensureMaterialized={extEnsureMaterialized} onExtServiceChange={extOnSvcChange}
           openFile={(fp) => openFile(fp, fp.split("/").pop())}
