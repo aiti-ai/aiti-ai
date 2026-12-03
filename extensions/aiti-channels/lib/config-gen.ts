@@ -31,6 +31,8 @@ export type ProjectForm = {
    */
   piwebNative?: boolean;
   platforms: PlatformForm[];
+  /** per-project display override (IM 输出降噪：compact/quiet + 关工具过程卡) */
+  display?: { mode?: "full" | "compact" | "quiet"; tool_messages?: boolean; thinking_messages?: boolean };
 };
 
 export type ConfigForm = {
@@ -43,6 +45,8 @@ export type ConfigForm = {
   management?: { enabled: boolean; port: number; token?: string };
   bridge?: { enabled: boolean; port: number; token?: string };
   projects: ProjectForm[];
+  /** 全局 [display]：IM 输出格式（full/compact/quiet + 工具/思考过程开关） */
+  display?: { mode?: "full" | "compact" | "quiet"; tool_messages?: boolean; thinking_messages?: boolean };
   /** Required for agent=piweb: connector bin + ACP socket paths (from acp-server).
    *  socketPath = primary endpoint — tcp://127.0.0.1:<port> when TCP is on
    *  (Windows native chain), else the legacy pipe/unix path;
@@ -59,6 +63,13 @@ export function renderConfig(form: ConfigForm): string {
   const L: string[] = [];
   L.push(`data_dir = ${tq(form.dataDir || "")}`);
   if (has(form.apiAddr)) L.push(`api_addr = ${tq(form.apiAddr)}`); // cc-connect api_addr patch：TCP 传输（Windows 可达）
+  if (form.display && (has(form.display.mode) || form.display.tool_messages !== undefined || form.display.thinking_messages !== undefined)) {
+    L.push("");
+    L.push("[display]");
+    if (has(form.display.mode)) L.push(`mode = ${tq(form.display.mode)}`);
+    if (form.display.tool_messages !== undefined) L.push(`tool_messages = ${form.display.tool_messages}`);
+    if (form.display.thinking_messages !== undefined) L.push(`thinking_messages = ${form.display.thinking_messages}`);
+  }
   L.push(`language = ${tq(form.language || "zh")}`);
   L.push("");
   // AITI 统一行为：外部 agent 新启动即带 aiti MCP 工具直连浏览器桥——
@@ -101,6 +112,13 @@ export function renderConfig(form: ConfigForm): string {
       if (has(p.mode)) L.push(`      mode = ${tq(p.mode)}`);
       if (has(p.model)) L.push(`      model = ${tq(p.model)}`);
       if (has(p.work_dir)) L.push(`      work_dir = ${tq(p.work_dir)}`);
+    }
+    if (p.display) {
+      L.push("");
+      L.push("  [projects.display]");
+      if (has(p.display.mode)) L.push(`  mode = ${tq(p.display.mode)}`);
+      if (p.display.tool_messages !== undefined) L.push(`  tool_messages = ${p.display.tool_messages}`);
+      if (p.display.thinking_messages !== undefined) L.push(`  thinking_messages = ${p.display.thinking_messages}`);
     }
     for (const pl of p.platforms || []) {
       // 泛化：fields record（schema 驱动）+ 旧平铺字段合并；非空键值都写出
