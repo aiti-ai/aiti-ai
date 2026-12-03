@@ -78,7 +78,8 @@ export function BotChannelsColumn() {
   const [view, setView] = useState<{ project?: string; channel?: string; bind?: string; settings?: boolean; picker?: boolean } | null>(null);
   const [draft, setDraft] = useState<{ name?: string; work_dir?: string }>({});
   const [showDisp, setShowDisp] = useState(false);
-  const [dispDraft, setDispDraft] = useState<Display>({});
+  const [dispDraft, setDispDraft] = useState<Display>({ mode: "compact", tool_messages: false, thinking_messages: false, auto_start: true });
+  const [dispBusyNote, setDispBusyNote] = useState("");
   // weixin QR 机
   const [qr, setQr] = useState<{ phase: "idle" | "waiting" | "done" | "error"; data?: string | null; note?: string; formState?: Record<string, string> }>({ phase: "idle" });
   const genRef = useRef(0);
@@ -259,15 +260,16 @@ export function BotChannelsColumn() {
   };
 
   const saveDisplay = async () => {
-    setBusy(true); setErr(""); setMsg("");
+    setBusy(true); setErr(""); setMsg(t("mobile.bcSaving"));
     try {
-      await post("/api/extensions/aiti-channels/display-save", {
+      const r = await post("/api/extensions/aiti-channels/display-save", {
         mode: dispDraft.mode || "compact",
         tool_messages: dispDraft.tool_messages ?? false,
         thinking_messages: dispDraft.thinking_messages ?? false,
-      });
-      setMsg(t("mobile.bcSavedRestart"));
-      await restartInstance();
+        auto_start: dispDraft.auto_start !== false,
+      }, 60000);
+      setMsg(r.note || t("mobile.bcSaved"));
+      if (r.applied === "started" || r.hot) await probe();
     } catch (e: any) { setErr(e.message); }
     setBusy(false);
   };
@@ -535,8 +537,12 @@ export function BotChannelsColumn() {
               <input type="checkbox" checked={dispDraft.thinking_messages ?? false} onChange={(e) => setDispDraft({ ...dispDraft, thinking_messages: e.target.checked })} />
               {t("mobile.bcDispThinking")}
             </label>
+            <label style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 11, color: "var(--text-muted)", cursor: "pointer" }}>
+              <input type="checkbox" checked={dispDraft.auto_start !== false} onChange={(e) => setDispDraft({ ...dispDraft, auto_start: e.target.checked })} />
+              {t("mobile.bcAutoStart")}
+            </label>
             <button type="button" style={{ ...btn, alignSelf: "flex-start" }} disabled={busy} onClick={() => void saveDisplay()}>
-              {t("mobile.bcSaveDisplay")}
+              {busy && dispBusyNote ? dispBusyNote : t("mobile.bcSaveDisplay")}
             </button>
           </div>
         )}

@@ -1555,9 +1555,11 @@ export default {
       }
 
       // IM 输出显示设置（高级选项）：quiet/compact/full + 工具/思考过程开关。project 省略 = 全局。
-      // 写入后走实例 mgmt /api/v1/reload 热应用（引擎 SetDisplayConfig 每条消息动态读取）——无需重启。
+      // 容错：运行中 → mgmt /api/v1/reload 热应用（引擎 SetDisplayConfig 每条消息动态读取）；
+      // 停止中 → auto_start（默认开）自动拉起实例（新配置直接加载）；auto_start=false 时提示手动启动。
       if (action === "display-save" && req.method === "POST") {
         const b = await parseBody(req);
+        const autoStart = b.auto_start !== false;
         try {
           botchannels.saveDisplay(bcCtx(), (form: any) => renderConfig(form), {
             project: b.project ? String(b.project) : undefined,
@@ -1565,29 +1567,42 @@ export default {
             tool_messages: typeof b.tool_messages === "boolean" ? b.tool_messages : undefined,
             thinking_messages: typeof b.thinking_messages === "boolean" ? b.thinking_messages : undefined,
           });
-          let hot = false;
-          try {
-            const live = readConfigFile(mOpts.config);
-            const port = Number(live?.management?.port) || 0;
-            const token = String(live?.management?.token || "");
-            if (port && token) {
-              const res = await fetch(`http://127.0.0.1:${port}/api/v1/reload`, {
-                method: "POST",
-                headers: { authorization: `Bearer ${token}` },
-                signal: AbortSignal.timeout(5000),
-              });
-              hot = res.ok;
-            }
-          } catch { /* 热应用失败 → 提示重启兜底 */ }
-          return json({ ok: true, hot, note: hot ? "已保存并即时生效" : "已保存；热应用失败，重启实例生效" });
+          const st = await m.probe(mOpts);
+          if (st.running) {
+            let hot = false;
+            try {
+              const port = Number(st.cfg?.management?.port) || 0;
+              const token = String(st.cfg?.management?.token || "");
+              if (port && token) {
+                const res = await fetch(`http://127.0.0.1:${port}/api/v1/reload`, {
+                  method: "POST",
+                  headers: { authorization: `Bearer ${token}` },
+                  signal: AbortSignal.timeout(5000),
+                });
+                hot = res.ok;
+              }
+            } catch { /* 热应用失败 → 提示重启兜底 */ }
+            return json({ ok: true, hot, note: hot ? "已保存并即时生效" : "已保存；热应用失败，重启实例生效" });
+          }
+          if (autoStart) {
+            const r = await m.start(mOpts);
+            return json({ ...r, applied: "started", note: r.ok ? "配置已保存——实例已自动启动并加载新设置" : `配置已保存，但自动启动失败：${r.error || ""}` });
+          }
+          return json({ ok: true, applied: "pending-restart", note: "已保存；实例未运行（自动启动已关闭），启动后生效" });
         } catch (e: any) { return json({ ok: false, error: e.message }, 400); }
       }
 
       // 平台绑定/换凭证：按 project+type 定位 platform options，原子写+备份。
       if (action === "platform-save" && req.method === "POST") {
         const b = await parseBody(req);
+        const autoStart = b.auto_start !== false;
         try {
           botchannels.upsertPlatform(bcCtx(), (form: any) => renderConfig(form), String(b.project || ""), String(b.type || ""), (b.options && typeof b.options === "object") ? Object.fromEntries(Object.entries(b.options).map(([k, v]) => [k, String(v ?? "")])) : {});
+          const st = await m.probe(mOpts);
+          if (!st.running && autoStart) {
+            const r = await m.start(mOpts);
+            return json({ ok: true, applied: "started", note: r.ok ? "已写入配置——实例已自动启动并加载" : `已写入配置，但自动启动失败：${r.error || ""}` });
+          }
           return json({ ok: true, note: "已写入配置；重启实例生效" });
         } catch (e: any) { return json({ ok: false, error: e.message }, 400); }
       }
