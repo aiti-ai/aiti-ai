@@ -235,7 +235,7 @@ function TABS(): [string, string, string][] {
   // (overview card + renderTab) but is intentionally not in the nav.
   return [
     ["overview", "home", t("总览")],
-    ["bots", "bot", t("Projects")],
+    ["bots", "bot", t("项目")],
     ["chat", "msg", t("对话")],
     ["automate", "clock", t("自动化")],
     ["system", "settings", t("系统")],
