@@ -1436,10 +1436,13 @@ export default {
                   type: String(y.type || ""),
                   fields: {
                     ...((y.fields && typeof y.fields === "object") ? y.fields : {}),
-                    ...(y.client_id !== undefined ? { client_id: String(y.client_id) } : {}),
-                    ...(y.client_secret !== undefined ? { client_secret: String(y.client_secret) } : {}),
-                    ...(y.agent_id !== undefined ? { agent_id: String(y.agent_id) } : {}),
-                    ...(y.bot_name !== undefined ? { bot_name: String(y.bot_name) } : {}),
+                    // legacy flat keys fill gaps only — an empty flat string must not
+                    // clobber a populated fields map (2026-12-03: "" overwrote real
+                    // creds and the platform failed to create)
+                    ...(y.client_id ? { client_id: String(y.client_id) } : {}),
+                    ...(y.client_secret ? { client_secret: String(y.client_secret) } : {}),
+                    ...(y.agent_id !== undefined && String(y.agent_id) !== "" ? { agent_id: String(y.agent_id) } : {}),
+                    ...(y.bot_name ? { bot_name: String(y.bot_name) } : {}),
                   },
                 }))
               : (prev ? prev.platforms.map((pp: any) => ({ type: pp.type, fields: { ...pp.options } })) : []);
