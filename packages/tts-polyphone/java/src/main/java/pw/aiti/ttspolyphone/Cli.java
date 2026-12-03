@@ -36,6 +36,7 @@ public final class Cli {
     /** Testable core: returns the exit code and fills {@code out} / {@code err}. */
     public static int run(String[] args, StringBuilder out, StringBuilder err) {
         String rulesFile = null;
+        List<String> libSources = new ArrayList<>();
         String outFile = null;
         boolean noDefaults = false;
         boolean listDefaults = false;
@@ -73,6 +74,13 @@ public final class Cli {
                         return 1;
                     }
                     outFile = args[i];
+                }
+                case "-l", "--lib" -> {
+                    if (++i >= args.length) {
+                        err.append(usageText());
+                        return 1;
+                    }
+                    libSources.add(args[i]);
                 }
                 case "--rules" -> {
                     if (++i >= args.length) {
@@ -155,9 +163,20 @@ public final class Cli {
             return 1;
         }
 
+        List<PolyphoneRule> libRules = new ArrayList<>();
+        for (String src : libSources) {
+            try {
+                libRules.addAll(RuleFiles.loadAny(src));
+            } catch (Exception e) {
+                err.append(e.getMessage() == null ? String.valueOf(e) : e.getMessage()).append('\n');
+                return 1;
+            }
+        }
+
         TtsPolyphone engine = new TtsPolyphone()
                 .addRules(noDefaults ? List.of() : TtsPolyphone.DefaultRules.load())
-                .addRules(userRules);
+                .addRules(userRules)
+                .addRules(libRules);
 
         try {
             String text;
@@ -230,6 +249,7 @@ public final class Cli {
                   -i, --input <text>  inline text to rewrite (highest priority)
                   -f, --file <path>   read text from a file
                   -o, --out <file>    write result to a file instead of stdout
+                  -l, --lib <src>     load a mapping library (file path or http(s) URL); repeatable
                   --rules <file>      extra rules (JSON array of {from,to,regex?,note?})
                   --no-defaults       disable the built-in default table
                   --validate <file>   validate a rules file; exit 2 on errors
