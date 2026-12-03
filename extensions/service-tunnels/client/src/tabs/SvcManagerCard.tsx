@@ -27,6 +27,9 @@ type RunStatus = {
   basePath?: string | null;
   launch?: { cmd: string; args: string[]; cwd: string } | null;
   envKeys?: string[];
+  /** KEY=value map for the details table (run-status sends it alongside envKeys;
+  *  sampled runtime config only — ports/paths/flags, no credentials). */
+  env?: Record<string, string>;
   versions?: { current?: string; latest?: string; upToDate?: boolean } | null;
   upgradeConfig?: string;
 };
@@ -305,7 +308,13 @@ export function SvcManagerCard({ t, onChanged }: { t: (k: string, params?: Recor
                 </span>
               )] : null,
               [t("services.svcListen"), `:${st.port ?? "?"} (127.0.0.1) · ${t("services.svcBasePath")} ${st.basePath || "/"}`],
-              st.envKeys?.length ? ["env", st.envKeys.join(" · ")] : null,
+              st.env && Object.keys(st.env).length ? ["env", (
+                <span>
+                  {Object.entries(st.env).map(([k, v]) => (
+                    <div key={k} style={{ fontFamily: "var(--font-mono)" }}>{k}={v}</div>
+                  ))}
+                </span>
+              )] : st.envKeys?.length ? ["env", st.envKeys.join(" · ")] : null,
               st.form === "manual" ? [t("services.svcStopHow"), t("services.svcStopHowVal")] : null,
               st.versions ? [t("services.svcVersions"), (
                 <span>
