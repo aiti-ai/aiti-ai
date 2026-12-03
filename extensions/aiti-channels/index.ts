@@ -1977,6 +1977,10 @@ export default {
         if (r.status === 400 && /projects\/[^/]+\/workspaces$/.test(sub) && String(r.data && (r.data.error || r.data.message) || "").includes("multi-workspace")) {
           return json({ ok: true, data: { workspace_mode: "single", bindings: [] } });
         }
+        // 同类：agent 不支持 provider 切换时查 providers —— 干净的空清单
+        if (r.status === 400 && /projects\/[^/]+\/providers$/.test(sub) && String(r.data && (r.data.error || r.data.message) || "").includes("provider switching")) {
+          return json({ ok: true, data: { providers: [] } });
+        }
         if (r.status === 0) return json({ ok: false, error: r.error }, 200);
         return new Response(typeof r.data === "string" ? r.data : JSON.stringify(r.data), {
           status: r.status,
