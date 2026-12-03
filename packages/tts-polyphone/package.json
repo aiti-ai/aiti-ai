@@ -1,6 +1,6 @@
 {
   "name": "@aiti-ai/tts-polyphone",
-  "version": "0.2.1",
+  "version": "0.2.2",
   "description": "Chinese TTS polyphone disambiguation via same-pronunciation text rewriting (literal + regex rules, zero dependencies)",
   "type": "module",
   "main": "index.mjs",
@@ -67,5 +67,5 @@
   "bugs": {
     "url": "https://github.com/aiti-ai/aiti-ai/issues"
   },
-  "contentHash": "d3109cee1ff2a158"
+  "contentHash": "68dc1732cff1dadc"
 }
