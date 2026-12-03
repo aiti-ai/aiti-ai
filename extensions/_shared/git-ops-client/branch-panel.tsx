@@ -88,9 +88,19 @@ export interface BranchPanelProps {
   };
   /** 写操作成功后通知消费方（刷新其他 git 面板） */
   onChanged?: () => void;
-  /** 客户端服务解析（getExtService 封装）：Git Review 直开 / @ 到新会话所需；缺席隐藏对应按钮 */
+  /** Client-side service resolution (getExtService wrapper): needed by Git Review direct-open / @ to a new session; hides the corresponding buttons when absent */
   extSvc?: <T>(key: string) => T | undefined;
-  /** aiti-float 持久化键（面板 portal 到 body 无 data-ext-item 祖先，须显式；两消费方各自传） */
+  /** Lazy-load v2: deterministically materialize a lazy extension's client before consuming its
+   *  ext services. aiti-git-review is lazy (ui.clientImmediately:false) — ".open" registers at
+   *  materialize, ".work" only after its review UI's first mount; without this the Review
+   *  button is silent-dead while the extension never loaded. Passed through to CommitCard. */
+  ensureMaterialized?: (id: string) => Promise<boolean> | undefined;
+  /** Subscribe to client service up/down (present the review UI once ".work" registers after
+   *  materialize; event-driven, no polling; absent → best-effort). Passed through to CommitCard. */
+  onExtServiceChange?: (cb: (key: string, phase: "up" | "down") => void) => (() => void) | null | undefined;
+  /** Open a workspace file (folder injects; absent hides the "Open" button in the commit card) */
+  openFile?: (absPath: string) => void;
+  /** aiti-float persistence key (the panel portals to body with no data-ext-item ancestor, so it must be explicit; each consumer passes its own) */
   floatKey?: string;
 }
 
