@@ -35,6 +35,10 @@ npx -y @aiti-ai/tts-polyphone --no-defaults --rules my-rules.json input.txt
 npx -y @aiti-ai/tts-polyphone -i "一行代码快速演示"
 npx -y @aiti-ai/tts-polyphone -f input.txt -o spoken.txt
 
+# 加载映射库（-l，可重复；支持文件路径或 http(s) URL；三种形态：数组 / {rules:[]} / 扁平 {"原文":"替身"}）
+npx -y @aiti-ai/tts-polyphone -f input.txt -l ./my-mappings.json
+npx -y @aiti-ai/tts-polyphone -i "文案" -l https://example.com/lib.json
+
 # 校验规则文件（--rules 文件格式：[{"from":"杉山系统","to":"山山系统","note":"shan1"}]）
 npx -y @aiti-ai/tts-polyphone --validate my-rules.json
 ```

@@ -46,7 +46,7 @@ java -jar target/tts-polyphone-0.1.0.jar --validate rules.json
 java -jar target/tts-polyphone-0.1.0.jar --list-defaults
 ```
 
-Same flags as the npm CLI: `-i/--input` · `-f/--file` · `-o/--out` · `--rules` · `--no-defaults` · `--validate` · `--list-defaults` · `-h` · `-V`.
+Same flags as the npm CLI: `-i/--input` · `-f/--file` · `-o/--out` · `-l/--lib` (mapping library: file or http(s) URL, repeatable) · `--rules` · `--no-defaults` · `--validate` · `--list-defaults` · `-h` · `-V`.
 
 Build & test: `mvn test`.
 
