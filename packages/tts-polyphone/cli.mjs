@@ -1,44 +1,39 @@
 #!/usr/bin/env node
 // tts-polyphone CLI — rewrite Chinese text for TTS synthesis (polyphone disambiguation).
 //
-//   echo "一行代码快速演示" | npx @aiti-ai/tts-polyphone  // cjk-ok
-//   npx @aiti-ai/tts-polyphone input.txt -o spoken.txt
-//   npx @aiti-ai/tts-polyphone --no-defaults --rules my-rules.json input.txt
-//   npx @aiti-ai/tts-polyphone --validate my-rules.json
-//   npx @aiti-ai/tts-polyphone --list-defaults
+// Four ways to feed text (priority: -i > -f > positional > stdin):
+//   echo "一行代码快速演示" | npx @aiti-ai/tts-polyphone
+//   npx @aiti-ai/tts-polyphone -i "一行代码快速演示"
+//   npx @aiti-ai/tts-polyphone -f input.txt
+//   npx @aiti-ai/tts-polyphone input.txt
 //
 // Exit codes: 0 ok · 1 usage/IO error · 2 rule validation failed.
 import { readFileSync, statSync, existsSync } from "node:fs";
 import { applyRules, mergeRules, validateRules, applyPolyphone, DEFAULT_RULES } from "./index.mjs";
 
-const VERSION = (() => {
-  try {
-    return JSON.parse(readFileSync(new URL("./package.json", import.meta.url), "utf8")).version;
-  } catch {
-    return "0.2.0";
-  }
-})();
+const VERSION = JSON.parse(readFileSync(new URL("./package.json", import.meta.url), "utf8")).version;
 
 function usage(code = 0) {
   const out = `tts-polyphone v${VERSION} — Chinese TTS polyphone disambiguation (same-pronunciation rewriting)
 
-Usage:
-  echo "一行代码快速演示" | npx @aiti-ai/tts-polyphone          # stdin -> stdout
-  npx @aiti-ai/tts-polyphone input.txt                          # file -> stdout
-  npx @aiti-ai/tts-polyphone input.txt -o spoken.txt            # file -> file
-  npx @aiti-ai/tts-polyphone --no-defaults --rules rules.json in.txt
-  npx @aiti-ai/tts-polyphone --validate rules.json              # validate a rules file
-  npx @aiti-ai/tts-polyphone --list-defaults                    # print built-in rules (JSON)
+Usage (four ways to feed text):
+  echo "一行代码快速演示" | npx @aiti-ai/tts-polyphone          # ① stdin pipe
+  npx @aiti-ai/tts-polyphone -i "一行代码快速演示"               # ② inline text
+  npx @aiti-ai/tts-polyphone -f input.txt                       # ③ file
+  npx @aiti-ai/tts-polyphone input.txt                          # ④ positional (file or text)
+  npx @aiti-ai/tts-polyphone -i "一行代码" -o spoken.txt         # write to a file instead of stdout
 
 Options:
-  --rules <file>     extra rules (JSON array of {from,to,regex?,note?}); applied after defaults
-  --no-defaults      disable the built-in default table (use only --rules)
-  -o, --out <file>   write result to a file instead of stdout
-  --json             output JSON { input, output, applied } instead of plain text
-  --validate <file>  validate a rules file; warnings printed to stderr; exit 2 on errors
-  --list-defaults    print the built-in default rules as JSON
-  -h, --help         this help
-  -V, --version      version
+  -i, --input <text>  inline text to rewrite (highest priority)
+  -f, --file <path>   read text from a file
+  -o, --out <file>    write result to a file instead of stdout
+  --rules <file>      extra rules (JSON array of {from,to,regex?,note?}); applied after defaults
+  --no-defaults       disable the built-in default table (use only --rules)
+  --json              output JSON { input, output, applied } instead of plain text
+  --validate <file>   validate a rules file; warnings printed to stderr; exit 2 on errors
+  --list-defaults     print the built-in default rules as JSON
+  -h, --help          this help
+  -V, --version       version
 
 Rules shape: { "from": "老本行", "to": "老本航" }  (same-sound, same-tone stand-ins;
 audio-only rewriting — never apply the result to text you display).`;
@@ -64,6 +59,8 @@ async function main() {
   let asJson = false;
   let validateFile = null;
   let listDefaults = false;
+  let inlineText = null;
+  let inFile = null;
   const inputs = [];
 
   for (let i = 0; i < argv.length; i++) {
@@ -73,9 +70,11 @@ async function main() {
     else if (a === "--no-defaults") noDefaults = true;
     else if (a === "--json") asJson = true;
     else if (a === "--list-defaults" || a === "--list") { listDefaults = true; }
-    else if (a === "--rules") { rulesFile = argv[++i]; if (!rulesFile) usage(1); }
-    else if (a === "-o" || a === "--out") { outFile = argv[++i]; if (!outFile) usage(1); }
-    else if (a === "--validate") { validateFile = argv[++i]; if (!validateFile) usage(1); }
+    else if (a === "-i" || a === "--input") { inlineText = argv[++i]; if (inlineText === undefined) usage(1); }
+    else if (a === "-f" || a === "--file") { inFile = argv[++i]; if (inFile === undefined) usage(1); }
+    else if (a === "--rules") { rulesFile = argv[++i]; if (rulesFile === undefined) usage(1); }
+    else if (a === "-o" || a === "--out") { outFile = argv[++i]; if (outFile === undefined) usage(1); }
+    else if (a === "--validate") { validateFile = argv[++i]; if (validateFile === undefined) usage(1); }
     else if (a === "--") inputs.push(...argv.slice(i + 1)), (i = argv.length);
     else if (a.startsWith("-")) { console.error(`unknown option: ${a}`); usage(1); }
     else inputs.push(a);
@@ -120,10 +119,17 @@ async function main() {
   const rules = mergeRules(noDefaults ? [] : DEFAULT_RULES, userRules);
   const rewrite = (t) => applyRules(t, rules);
 
-  // positional inputs: files (read whole), else stdin; bare string arg counts as inline text
+  // input priority: -i > -f > positional (file if it exists, else inline) > stdin
   let text = "";
   let inputLabel = "stdin";
-  if (inputs.length) {
+  if (inlineText !== null) {
+    text = inlineText;
+    inputLabel = "-i";
+  } else if (inFile !== null) {
+    if (!existsSync(inFile)) { console.error(`file not found: ${inFile}`); process.exit(1); }
+    text = readFileSync(inFile, "utf8");
+    inputLabel = inFile;
+  } else if (inputs.length) {
     const chunks = [];
     for (const inp of inputs) {
       if (existsSync(inp) && statSync(inp).isFile()) {

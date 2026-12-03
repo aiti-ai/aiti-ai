@@ -30,11 +30,11 @@
 //! crate does not support lookbehind) and `serde`/`serde_json` for rule files.
 
 use fancy_regex::Regex;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use std::sync::OnceLock;
 
 /// One rewriting rule.
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Rule {
     /// Literal substring to match, or a regex source string when `regex` is true.
     pub from: String,
@@ -70,7 +70,7 @@ pub struct TtsPolyphone {
     compiled: Vec<Compiled>,
 }
 
-fn default_rules() -> &'static Vec<Rule> {
+pub fn default_rules() -> &'static Vec<Rule> {
     static RULES: OnceLock<Vec<Rule>> = OnceLock::new();
     RULES.get_or_init(|| {
         serde_json::from_str::<Vec<Rule>>(include_str!("defaults.json"))
@@ -195,6 +195,84 @@ fn expand_template(template: &str, caps: &fancy_regex::Captures) -> String {
 /// Convenience: rewrite with the bundled defaults.
 pub fn rewrite(text: &str) -> String {
     TtsPolyphone::with_defaults().apply(text)
+}
+
+/// Apply rules in order; each rule sees the previous rule's output.
+/// Invalid rules (empty `from`, bad regex) are skipped.
+pub fn apply_rules(text: &str, rules: &[Rule]) -> String {
+    let mut out = text.to_string();
+    if out.is_empty() {
+        return out;
+    }
+    for r in rules {
+        if r.from.is_empty() {
+            continue;
+        }
+        if r.regex {
+            match fancy_regex::Regex::new(&r.from) {
+                Ok(re) => out = re.replace_all(&out, |caps: &fancy_regex::Captures| expand_template(&r.to, caps)).into_owned(),
+                Err(_) => continue, // invalid regex source: skip, validate_rules() reports it
+            }
+        } else if out.contains(&r.from) {
+            out = out.replace(&r.from, &r.to);
+        }
+    }
+    out
+}
+
+/// Merge rule groups left-to-right; later entries override earlier ones with the same key
+/// (literal rules by `from`, regex rules by source).
+pub fn merge_rules(groups: &[&[Rule]]) -> Vec<Rule> {
+    let mut order: Vec<(bool, String)> = Vec::new();
+    for group in groups.iter() {
+        for r in group.iter() {
+            if r.from.is_empty() {
+                continue;
+            }
+            let key = (r.regex, r.from.clone());
+            if !order.contains(&key) {
+                order.push(key);
+            }
+        }
+    }
+    let mut out: Vec<Rule> = Vec::new();
+    for key in order.iter() {
+        for group in groups.iter() {
+            for r in group.iter() {
+                if (r.regex, r.from.clone()) == *key {
+                    out.push(r.clone());
+                    break;
+                }
+            }
+        }
+    }
+    out
+}
+
+/// Validate rules: returns (errors, warnings). Errors = unusable entries; warnings = suspicious
+/// but usable ones (no-op `from == to`, sentence punctuation inside `to`).
+pub fn validate_rules(rules: &[Rule]) -> (Vec<String>, Vec<String>) {
+    let mut errors = Vec::new();
+    let mut warnings = Vec::new();
+    for (i, r) in rules.iter().enumerate() {
+        let tag = format!("rules[{}]", i);
+        if r.from.is_empty() {
+            errors.push(format!("{}.from must be a non-empty string", tag));
+            continue;
+        }
+        if r.from == r.to {
+            warnings.push(format!("{}: from == to — no-op rule", tag));
+        }
+        if ['。', '！', '？', '；', '，', '、', '|'].iter().any(|c| r.to.contains(*c)) {
+            warnings.push(format!("{}.to contains sentence punctuation — may disturb sentence-split subtitle segmentation", tag));
+        }
+        if r.regex {
+            if let Err(e) = fancy_regex::Regex::new(&r.from) {
+                errors.push(format!("{}.from invalid regex: {}", tag, e));
+            }
+        }
+    }
+    (errors, warnings)
 }
 
 #[cfg(test)]

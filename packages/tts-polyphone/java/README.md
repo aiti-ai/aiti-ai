@@ -35,6 +35,19 @@ npm package's `defaults.mjs` via `tools/export-rules.mjs` — single source of t
 JS/Java/Rust ports. `java.util.regex` natively supports the lookbehind/lookahead anchors the
 default rules use; the mini JSON parser is hand-rolled to keep the artifact zero-dependency.
 
+## CLI
+
+```sh
+mvn -q package -DskipTests
+java -jar target/tts-polyphone-0.1.0.jar -i "一行代码快速演示，中标了。"
+# → 一航代码快速演示，众标了。
+java -jar target/tts-polyphone-0.1.0.jar -f input.txt -o spoken.txt
+java -jar target/tts-polyphone-0.1.0.jar --validate rules.json
+java -jar target/tts-polyphone-0.1.0.jar --list-defaults
+```
+
+Same flags as the npm CLI: `-i/--input` · `-f/--file` · `-o/--out` · `--rules` · `--no-defaults` · `--validate` · `--list-defaults` · `-h` · `-V`.
+
 Build & test: `mvn test`.
 
 ## 中文说明
