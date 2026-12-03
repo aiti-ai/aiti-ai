@@ -1011,3 +1011,443 @@ export async function gitFetch(cwd: string, remote?: string): Promise<{ ok: true
     return { ok: true as const };
   });
 }
+
+// ── history surface (aiti-git-history plan §4): read-only browsing + two audited writes ──
+
+export interface HistoryQuery {
+  ref?: string;
+  cursor?: number;
+  limit?: number;
+  path?: string;
+  /** commit-message grep (fixed-string, case-insensitive) */
+  grep?: string;
+  author?: string;
+  since?: string;
+  until?: string;
+  /** pickaxe -S (occurrences added/removed); passed as a separate argv — never interpolated */
+  pickaxe?: string;
+  firstParent?: boolean;
+  noMerges?: boolean;
+}
+
+export interface HistoryRow {
+  sha: string;
+  shortSha: string;
+  parents: string[];
+  author: string;
+  email: string;
+  date: string;
+  subject: string;
+  refs: string[];
+}
+
+export interface HistoryResult {
+  rows: HistoryRow[];
+  nextCursor: number | null;
+  truncated: boolean;
+  timedOut?: boolean;
+}
+
+const HISTORY_REC_SEP = "\x1e";
+const HISTORY_FIELD_SEP = "\x1f";
+const HISTORY_SKIP_CAP = 5000;
+
+/** Commit listing with optional filters (grep/author/date/pickaxe/path) and cursor pagination.
+ *  Filters force list mode upstream (the graph lane view only renders unfiltered history). */
+export async function gitHistory(cwd: string, q: HistoryQuery = {}): Promise<HistoryResult> {
+  const repo = await repoRoot(cwd);
+  const limit = Math.min(Math.max(1, Number(q.limit) || 50), 200);
+  const skip = Math.max(0, Number(q.cursor) || 0);
+  const filtered = !!(q.grep || q.author || q.since || q.until || q.pickaxe || q.path || q.firstParent || q.noMerges);
+  // Unfiltered deep paging is capped — push users toward filters on huge repos.
+  if (!filtered && skip > HISTORY_SKIP_CAP) return { rows: [], nextCursor: null, truncated: true };
+  const args = ["log", "--no-show-signature", "--date-order", "--date=iso-strict",
+    "--pretty=format:%H" + HISTORY_FIELD_SEP + "%P" + HISTORY_FIELD_SEP + "%an" + HISTORY_FIELD_SEP + "%ae" + HISTORY_FIELD_SEP + "%aI" + HISTORY_FIELD_SEP + "%s" + HISTORY_FIELD_SEP + "%D" + HISTORY_REC_SEP];
+  if (q.firstParent) args.push("--first-parent");
+  if (q.noMerges) args.push("--no-merges");
+  if (q.grep) args.push("--grep=" + q.grep, "-F", "-i");
+  if (q.author) args.push("--author=" + q.author, "-i");
+  if (q.since) args.push("--since=" + q.since);
+  if (q.until) args.push("--until=" + q.until);
+  if (q.pickaxe) args.push("-S", q.pickaxe);
+  args.push("--max-count=" + (skip + limit + 1));
+  args.push(q.ref && q.ref !== "HEAD" ? assertSafeRef(q.ref, "ref") : "HEAD");
+  if (q.path) args.push("--", safeRel(repo, q.path));
+  const out = await run(repo, args, 30_000).catch((e) => gitErr(e, "history 查询失败"));
+  const rows: HistoryRow[] = [];
+  for (const rec of out.split(HISTORY_REC_SEP)) {
+    const line = rec.replace(/^\r?\n/, "");
+    if (!line) continue;
+    const f = line.split(HISTORY_FIELD_SEP);
+    if (!f[0]) continue;
+    rows.push({
+      sha: f[0],
+      shortSha: f[0].slice(0, 7),
+      parents: (f[1] ?? "").split(/\s+/).filter(Boolean),
+      author: f[2] ?? "",
+      email: f[3] ?? "",
+      date: f[4] ?? "",
+      subject: f[5] ?? "",
+      refs: (f[6] ?? "").split(",").map((s) => s.trim()).filter(Boolean)
+        .map((s) => (s === "HEAD" ? "HEAD" : s.replace(/^HEAD -> /, ""))),
+    });
+  }
+  const hasMore = rows.length > skip + limit;
+  return { rows: rows.slice(skip, skip + limit), nextCursor: hasMore ? skip + limit : null, truncated: false };
+}
+
+export interface FileHistoryRow {
+  sha: string;
+  shortSha: string;
+  author: string;
+  email: string;
+  date: string;
+  subject: string;
+  status: string;
+  oldPath?: string;
+  additions: number;
+  deletions: number;
+}
+
+/** Per-file history with rename following. `--follow` only accepts a single pathspec.
+ *  Two passes with identical traversal args, joined by sha (order-independent, merge-safe:
+ *  merge commits contribute no diff entry and keep status "M" with 0/0 counts). */
+export async function gitFileHistory(cwd: string, path: string, ref?: string, cursor = 0, limit = 50): Promise<{
+  rows: FileHistoryRow[];
+  nextCursor: number | null;
+}> {
+  const repo = await repoRoot(cwd);
+  const rel = safeRel(repo, path);
+  const rev = ref && ref !== "HEAD" ? assertSafeRef(ref, "ref") : "HEAD";
+  const lim = Math.min(Math.max(1, Number(limit) || 50), 200);
+  const skip = Math.max(0, Number(cursor) || 0);
+  const baseFlags = ["log", "--no-show-signature", "--date-order", "--follow", "-M", "--max-count=" + (skip + lim + 1)];
+  const pretty = await run(repo, [...baseFlags, "--pretty=format:%H" + HISTORY_FIELD_SEP + "%an" + HISTORY_FIELD_SEP + "%ae" + HISTORY_FIELD_SEP + "%aI" + HISTORY_FIELD_SEP + "%s" + HISTORY_REC_SEP, rev, "--", rel], 30_000)
+    .catch((e) => gitErr(e, "文件历史查询失败"));
+  const commits: { sha: string; author: string; email: string; date: string; subject: string }[] = [];
+  for (const rec of pretty.split(HISTORY_REC_SEP)) {
+    const line = rec.replace(/^\r?\n/, "");
+    if (!line) continue;
+    const f = line.split(HISTORY_FIELD_SEP);
+    if (!f[0]) continue;
+    commits.push({ sha: f[0], author: f[1] ?? "", email: f[2] ?? "", date: f[3] ?? "", subject: f[4] ?? "" });
+  }
+  // sha → { status, oldPath } from the name-status pass. Stream shape (pinned against git 2.x
+  // fixtures): groups separated by "\0\0", each group = "commit <sha>\n" + NUL tokens
+  // [status, path] or [status, oldPath, path] for R/C.
+  const statusOut = await run(repo, [...baseFlags, "--format=format:commit %H", "--name-status", "-z", rev, "--", rel], 30_000).catch(() => "");
+  const stat: Map<string, { status: string; oldPath?: string }> = new Map();
+  for (const group of statusOut.split("\0\0")) {
+    const m = group.match(/^commit ([0-9a-f]{40})\n/);
+    if (!m) continue;
+    const toks = group.slice(m[0].length).split("\0").filter(Boolean);
+    if (toks.length < 2) continue;
+    const letter = toks[0][0];
+    stat.set(m[1], letter === "R" || letter === "C" ? { status: letter, oldPath: toks[1] } : { status: letter });
+  }
+  // sha → ± from the numstat pass. Group tokens: ["add\tdel\tpath"] or (rename) ["add\tdel\t", old, new].
+  const numOut = await run(repo, [...baseFlags, "--format=format:commit %H", "--numstat", "-z", rev, "--", rel], 30_000).catch(() => "");
+  const nums: Map<string, { additions: number; deletions: number }> = new Map();
+  for (const group of numOut.split("\0\0")) {
+    const m = group.match(/^commit ([0-9a-f]{40})\n/);
+    if (!m) continue;
+    const toks = group.slice(m[0].length).split("\0").filter(Boolean);
+    if (!toks.length) continue;
+    const counts = toks[0].split("\t");
+    nums.set(m[1], {
+      additions: counts[0] === "-" ? 0 : Number(counts[0]) || 0,
+      deletions: counts[1] === "-" ? 0 : Number(counts[1]) || 0,
+    });
+  }
+  const rows: FileHistoryRow[] = commits.map((c) => {
+    const st = stat.get(c.sha);
+    const nm = nums.get(c.sha) ?? { additions: 0, deletions: 0 };
+    return {
+      sha: c.sha, shortSha: c.sha.slice(0, 7), author: c.author, email: c.email, date: c.date, subject: c.subject,
+      status: st?.status ?? "M", oldPath: st?.oldPath, additions: nm.additions, deletions: nm.deletions,
+    };
+  });
+  const hasMore = rows.length > skip + lim;
+  return { rows: rows.slice(skip, skip + lim), nextCursor: hasMore ? skip + lim : null };
+}
+
+export interface BlameLine {
+  line: number;
+  sha: string;
+  shortSha: string;
+  author: string;
+  time: string;
+  summary: string;
+  content: string;
+  boundary: boolean;
+}
+
+const BLAME_WINDOW_CAP = 400;
+const BLAME_TIMEOUT = 20_000;
+
+/** Line blame for a window of the file (`--line-porcelain`, ≤400 lines per call — the view
+ *  loads per viewport). `boundary` marks lines whose commit is outside the followed history. */
+export async function gitBlame(cwd: string, path: string, rev?: string, startLine = 1, endLine?: number): Promise<{
+  lines: BlameLine[];
+  truncated: boolean;
+}> {
+  const repo = await repoRoot(cwd);
+  const rel = safeRel(repo, path);
+  const r = rev && rev !== "HEAD" ? assertSafeRef(rev, "ref") : "HEAD";
+  const start = Math.max(1, Number(startLine) || 1);
+  const end = Math.min(start + BLAME_WINDOW_CAP - 1, Number(endLine) || start + BLAME_WINDOW_CAP - 1);
+  const args = ["blame", "--line-porcelain", "-L", `${start},${end}`, r, "--", rel];
+  let out = "";
+  try {
+    out = await run(repo, args, BLAME_TIMEOUT);
+  } catch (e: unknown) {
+    const msg = String((e as { message?: string })?.message ?? e);
+    if (/timed out|timeout/i.test(msg)) return { lines: [], truncated: true };
+    gitErr(e, "blame 查询失败");
+  }
+  const lines: BlameLine[] = [];
+  let cur: Partial<BlameLine> & { sha?: string } = {};
+  let no = start;
+  const flush = () => {
+    if (!cur.sha) return;
+    lines.push({
+      line: no++,
+      sha: cur.sha,
+      shortSha: cur.sha.slice(0, 7),
+      author: cur.author ?? "",
+      time: cur.time ?? "",
+      summary: cur.summary ?? "",
+      content: cur.content ?? "",
+      boundary: !!cur.boundary,
+    });
+    cur = {};
+  };
+  for (const raw of out.split("\n")) {
+    if (raw.startsWith("\t")) { cur.content = raw.slice(1); flush(); continue; }
+    const sp = raw.indexOf(" ");
+    const head = sp > 0 ? raw.slice(0, sp) : raw;
+    const rest = sp > 0 ? raw.slice(sp + 1) : "";
+    if (/^[0-9a-f]{40}$/.test(head)) { flush(); cur.sha = head; continue; }
+    if (head === "author") cur.author = rest;
+    else if (head === "author-time") cur.time = new Date(Number(rest) * 1000).toISOString();
+    else if (head === "summary") cur.summary = rest;
+    else if (head === "boundary") cur.boundary = true;
+    // previous / filename / author-mail etc. are ignored — the view only shows the fields above
+  }
+  flush();
+  return { lines, truncated: false };
+}
+
+const FILE_SHOW_MAX_BYTES = 2 * 1024 * 1024;
+
+/** Raw blob content at a revision (no smudge/LFS transform — keeps blame line numbers aligned).
+ *  >2MB or NUL in the first 8KB → truncated/binary marker instead of content. */
+export async function gitFileShow(cwd: string, rev: string, path: string): Promise<{
+  content: string;
+  bytes: number;
+  truncated: boolean;
+  binary: boolean;
+}> {
+  const repo = await repoRoot(cwd);
+  const r = rev && rev !== "HEAD" ? assertSafeRef(rev, "ref") : "HEAD";
+  const rel = safeRel(repo, path);
+  const spec = `${r}:${rel}`;
+  let size = 0;
+  try {
+    size = Number((await run(repo, ["cat-file", "-s", spec], 15_000)).trim()) || 0;
+  } catch (e) {
+    gitErr(e, "文件不存在于该版本");
+  }
+  if (size > FILE_SHOW_MAX_BYTES) return { content: "", bytes: size, truncated: true, binary: false };
+  const content = await run(repo, ["cat-file", "-p", spec], 30_000).catch((e) => gitErr(e, "读取文件内容失败"));
+  const head = content.slice(0, 8000);
+  const binary = head.includes("\u0000");
+  if (binary) return { content: "", bytes: size, truncated: false, binary: true };
+  return { content, bytes: size, truncated: false, binary: false };
+}
+
+const COMPARE_FILE_CAP = 2000;
+
+export interface CompareFile { status: string; path: string; oldPath?: string; additions: number; deletions: number }
+
+/** Diff stat between two refs (base empty → HEAD~1, target empty → HEAD), capped at 2000 files. */
+export async function gitCompare(cwd: string, base?: string, target?: string, paths?: unknown): Promise<{
+  files: CompareFile[];
+  additions: number;
+  deletions: number;
+  fileCount: number;
+  truncated: boolean;
+}> {
+  const repo = await repoRoot(cwd);
+  const b = base && base.trim() ? assertSafeRef(base.trim(), "base") : "HEAD~1";
+  const t = target && target.trim() ? assertSafeRef(target.trim(), "target") : "HEAD";
+  const rels = Array.isArray(paths) && paths.length > 0 && paths.length <= 8
+    ? paths.map((x: unknown) => safeRel(repo, String(x)))
+    : undefined;
+  const range = [b, t];
+  if (rels) range.push("--", ...rels);
+  const statusOut = await run(repo, ["diff", "--name-status", "-z", "-M", ...range], 60_000).catch((e) => gitErr(e, "compare 查询失败"));
+  const numOut = await run(repo, ["diff", "--numstat", "-z", "-M", ...range], 60_000).catch((e) => gitErr(e, "compare 查询失败"));
+  // token shapes match the commit card parser (git-engine §commitFileList): R/C = status\0old\0new
+  const ns: { status: string; path: string; oldPath?: string }[] = [];
+  const toks = statusOut.split("\0").filter(Boolean);
+  for (let i = 0; i < toks.length; i++) {
+    const tok = toks[i];
+    if (/^[ACDMRTUX][0-9]*$/.test(tok)) {
+      const letter = tok[0];
+      if (letter === "R" || letter === "C") {
+        const oldP = toks[++i] ?? "";
+        const newP = toks[++i] ?? "";
+        ns.push({ status: letter, path: newP, oldPath: oldP });
+      } else {
+        const path = toks[++i] ?? "";
+        if (!path) continue;
+        ns.push({ status: letter, path });
+      }
+    }
+  }
+  const counts = new Map<string, { additions: number; deletions: number }>();
+  const numToks = numOut.split("\0").filter(Boolean);
+  for (let i = 0; i < numToks.length; i++) {
+    const tok = numToks[i];
+    const i1 = tok.indexOf("\t");
+    if (i1 < 0) continue;
+    const i2 = tok.indexOf("\t", i1 + 1);
+    if (i2 < 0) continue;
+    const rec = { additions: tok.slice(0, i1) === "-" ? 0 : Number(tok.slice(0, i1)) || 0, deletions: tok.slice(i1 + 1, i2) === "-" ? 0 : Number(tok.slice(i1 + 1, i2)) || 0 };
+    const pathPart = tok.slice(i2 + 1);
+    if (pathPart) {
+      counts.set(pathPart, rec);
+    } else {
+      // rename numstat: counts record has no path — the next two tokens are old, new
+      const oldP = numToks[++i] ?? "";
+      const newP = numToks[++i] ?? "";
+      if (oldP) counts.set(oldP, rec);
+      if (newP) counts.set(newP, rec);
+    }
+  }
+  const files: CompareFile[] = ns.slice(0, COMPARE_FILE_CAP).map((e) => {
+    const c = counts.get(e.path) ?? counts.get(e.oldPath ?? "") ?? { additions: 0, deletions: 0 };
+    return { status: e.status, path: e.path, oldPath: e.oldPath, additions: c.additions, deletions: c.deletions };
+  });
+  return {
+    files,
+    additions: files.reduce((s, x) => s + x.additions, 0),
+    deletions: files.reduce((s, x) => s + x.deletions, 0),
+    fileCount: files.length,
+    truncated: ns.length > COMPARE_FILE_CAP,
+  };
+}
+
+const DIFF_FILE_MAX_BYTES = 400 * 1024;
+
+/** Single-file patch between two refs (rename passes [new, old]). 400KB line-boundary truncation. */
+export async function gitDiffFile(cwd: string, base: string | undefined, target: string | undefined, path: string, oldPath?: string): Promise<{
+  patch: string;
+  truncated: boolean;
+  binary: boolean;
+}> {
+  const repo = await repoRoot(cwd);
+  const b = base && base.trim() ? assertSafeRef(base.trim(), "base") : "HEAD~1";
+  const t = target && target.trim() ? assertSafeRef(target.trim(), "target") : "HEAD";
+  const rels = [safeRel(repo, path)];
+  if (oldPath) rels.push(safeRel(repo, oldPath));
+  const out = await run(repo, ["diff", b, t, "--", ...rels], 60_000).catch((e) => gitErr(e, "diff 读取失败"));
+  const binary = /Binary files .* differ/.test(out);
+  if (binary) return { patch: "", truncated: false, binary: true };
+  const buf = Buffer.from(out, "utf8");
+  if (buf.length <= DIFF_FILE_MAX_BYTES) return { patch: out, truncated: false, binary: false };
+  const cut = buf.subarray(0, DIFF_FILE_MAX_BYTES).toString("utf8");
+  const nl = cut.lastIndexOf("\n");
+  return { patch: (nl > 0 ? cut.slice(0, nl) : cut) + "\n… (truncated)", truncated: true, binary: false };
+}
+
+export interface ReflogRow {
+  sha: string;
+  shortSha: string;
+  selector: string;
+  action: string;
+  subject: string;
+  author: string;
+  date: string;
+}
+
+/** HEAD reflog entries (the recovery safety net behind revert / reset-soft). */
+export async function gitReflog(cwd: string, cursor = 0, limit = 50): Promise<{ rows: ReflogRow[]; nextCursor: number | null }> {
+  const repo = await repoRoot(cwd);
+  const lim = Math.min(Math.max(1, Number(limit) || 50), 200);
+  const skip = Math.max(0, Number(cursor) || 0);
+  const out = await run(repo, ["log", "-g",
+    "--pretty=format:%H" + HISTORY_FIELD_SEP + "%gd" + HISTORY_FIELD_SEP + "%gs" + HISTORY_FIELD_SEP + "%an" + HISTORY_FIELD_SEP + "%aI" + HISTORY_REC_SEP,
+    "--skip=" + skip, "--max-count=" + (lim + 1)], 20_000).catch((e) => gitErr(e, "reflog 查询失败"));
+  const rows: ReflogRow[] = [];
+  for (const rec of out.split(HISTORY_REC_SEP)) {
+    const line = rec.replace(/^\r?\n/, "");
+    if (!line) continue;
+    const f = line.split(HISTORY_FIELD_SEP);
+    if (!f[0]) continue;
+    rows.push({
+      sha: f[0], shortSha: f[0].slice(0, 7), selector: f[1] ?? "",
+      action: (f[2] ?? "").split(":")[0] ?? "", subject: f[2] ?? "", author: f[3] ?? "", date: f[4] ?? "",
+    });
+  }
+  const hasMore = rows.length > lim;
+  return { rows: rows.slice(0, lim), nextCursor: hasMore ? skip + lim : null };
+}
+
+/** Revert one commit onto the current branch (append-only; never force-pushes). Merge commits
+ *  revert relative to parent 1. Conflict → 409 + unmerged files, repo stays mid-revert (the
+ *  view must offer abort). */
+export async function gitRevert(cwd: string, sha: string, opts?: { mainline?: number; abort?: boolean }): Promise<{ ok: true; sha?: string }> {
+  const repo = await repoRoot(cwd);
+  return queueRepo(repo, async () => {
+    if (opts?.abort) {
+      try {
+        await run(repo, ["revert", "--abort"]);
+      } catch (e) {
+        gitErr(e, "终止 revert 失败（没有进行中的 revert？）");
+      }
+      await audit({ repo, cmd: "revert-abort" });
+      changed(repo, "commit", "revert abort");
+      return { ok: true as const };
+    }
+    const target = await resolveCommit(repo, assertSafeRef(sha, "sha"));
+    const mainline = Math.max(1, Number(opts?.mainline) || 1);
+    const args = ["revert", "--no-edit"];
+    const parents = (await run(repo, ["rev-list", "--parents", "-n", "1", target], 15_000)).trim().split(/\s+/).slice(1);
+    if (parents.length > 1) args.push("-m", String(mainline));
+    args.push(target);
+    try {
+      await run(repo, args, 120_000);
+    } catch (e) {
+      const inRevert = await run(repo, ["rev-parse", "--verify", "-q", "REVERT_HEAD"], 15_000).then(() => true, () => false);
+      if (inRevert) {
+        const files = (await run(repo, ["diff", "--name-only", "--diff-filter=U", "-z"], 30_000)).split("\0").filter(Boolean);
+        fail(409, "revert 冲突（可用「终止 revert」回到原状）", { conflict: true, files });
+      }
+      gitErr(e, "revert 失败（工作区有未提交改动？）");
+    }
+    await audit({ repo, cmd: "revert", sha: target, mainline });
+    changed(repo, "commit", "revert " + target.slice(0, 8));
+    return { ok: true as const, sha: target };
+  });
+}
+
+/** Move HEAD back to an earlier commit WITHOUT touching worktree/index (soft) or also the
+ *  index (mixed). `hard` is deliberately not offered — reflog + branch-create are the exits. */
+export async function gitResetSoft(cwd: string, ref: string, mode: "soft" | "mixed" = "soft"): Promise<{ ok: true; from: string; to: string }> {
+  if (mode !== "soft" && mode !== "mixed") fail(400, "mode 只支持 soft | mixed（hard 不提供）");
+  const repo = await repoRoot(cwd);
+  const to = await resolveCommit(repo, assertSafeRef(ref, "ref"));
+  return queueRepo(repo, async () => {
+    const from = await headSha(repo);
+    try {
+      await run(repo, ["reset", "--" + mode, to], 60_000);
+    } catch (e) {
+      gitErr(e, "reset 失败");
+    }
+    await audit({ repo, cmd: "reset", mode, from, to });
+    changed(repo, "commit", `reset --${mode} ${to.slice(0, 8)}`);
+    return { ok: true as const, from, to };
+  });
+}
