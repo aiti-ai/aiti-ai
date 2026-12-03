@@ -564,11 +564,17 @@ function TabConfig() {
     return null;
   };
 
-  const genAndSave = async () => {
+  const genAndSave = async (confirmOverwrite?: boolean) => {
     setState({ busy: true, error: null, msg: null });
     try {
-      const r = await fetch(API(`/api/extensions/aiti-channels/config-gen?instance=${state.curInstance}`), { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(state.configForm) });
+      // 缺陷 6：服务端对已存在配置要求 confirmOverwrite —— 409 时弹确认框而非裸错误
+      const r = await fetch(API(`/api/extensions/aiti-channels/config-gen?instance=${state.curInstance}`), { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ ...state.configForm, ...(confirmOverwrite ? { confirmOverwrite: true } : {}) }) });
       const d = await r.json();
+      if (r.status === 409 && d.overwriteRequired) {
+        setState({ busy: false });
+        if (window.confirm(t("配置文件已存在。整份重新生成会覆盖现有文件（服务端已自动备份）。确认覆盖？"))) { await genAndSave(true); }
+        return;
+      }
       setState({ busy: false, error: d.error ? t("配置生成失败：") + d.error : null, msg: d.note || (d.ok ? t("配置已生成") : null) });
     } catch (e: any) { setState({ busy: false, error: t("配置生成失败：") + e.message }); }
   };
@@ -1169,6 +1175,39 @@ function TabAutomateView() {
 }
 
 /** ⑤ System = install / settings / bulk config generation (with warnings) / instance log (segmented) */
+/** raw config.toml 编辑器（方案 §3.6）：读原文 → 编辑 → 写回（服务端自动备份）→ reload/restart 提示 */
+function RawConfigEditor() {
+  const [raw, setRaw] = useState<string>(state.configRaw || "");
+  const [dirty, setDirty] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const path = (state.status?.cfg?.path) || "~/.config/cc-connect.toml";
+  const save = async () => {
+    if (!window.confirm(t("整份写回 config.toml？服务端会先自动备份当前文件。"))) return;
+    setBusy(true);
+    try {
+      const r = await fetch(API("/api/extensions/aiti-channels/config"), { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ raw }) });
+      const d = await r.json();
+      if (d.ok) { setState({ msg: d.note || t("已写回 config.toml，点 💾reload 热应用运行时参数（项目/平台增删改需重启）") }); setDirty(false); void refreshConfig(); }
+      else setState({ error: d.error || `HTTP ?` });
+    } catch (e: any) { setState({ error: e.message }); }
+    setBusy(false);
+  };
+  return (
+    <div style={{ ...cardStyle, display: "flex", flexDirection: "column", gap: 8 }}>
+      <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+        <span style={{ fontSize: 13, fontWeight: 700 }}><Ic size={12} paths={ICON.fileEdit} />{t("config.toml 原文编辑")}</span>
+        <span style={{ fontFamily: "var(--font-mono, monospace)", fontSize: 10.5, color: C.muted, flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis" }}>{path}</span>
+        <button style={{ ...btnStyle, ...(dirty ? { color: "var(--accent, #4f46e5)", borderColor: "rgba(99,102,241,0.4)" } : {}) }} disabled={busy || !dirty} onClick={() => void save()}>{t("保存（自动备份）")}</button>
+      </div>
+      <textarea value={raw} rows={14}
+        onChange={(e) => { setRaw(e.target.value); setDirty(true); }}
+        spellCheck={false}
+        style={{ ...inp, fontFamily: "var(--font-mono, monospace)", fontSize: 11.5, lineHeight: 1.5, resize: "vertical", minHeight: 220 }} />
+      <div style={{ fontSize: 11, color: C.muted }}>{t("运行时参数用 💾reload 热应用；项目/平台增删改需重启实例。")}</div>
+    </div>
+  );
+}
+
 function TabSystemView() {
   const [seg, setSeg] = useState<string>("install");
   const [adopting, setAdopting] = useState(false);
@@ -1201,26 +1240,35 @@ function TabSystemView() {
       {adoptMsg && <span style={{ fontSize: 11, color: adoptMsg.indexOf(t("失败")) >= 0 ? "#ea580c" : "#16a34a" }}>{adoptMsg}</span>}
     </div>
   ) : null;
-  const SEGS: [string, string][] = [["install", t("安装")], ["settings", t("设置")], ["config", t("配置生成")], ["log", t("日志")]];
+  // 方案 §3.6：两组子段——Instance（安装+托管+日志）/ Config（设置+生成+raw 编辑）
+  const [group, setGroup] = useState<"instance" | "config">("instance");
+  useEffect(() => { if (group === "config") void refreshConfig(); }, [group]);
+  const GROUPS: [string, string][] = [["instance", t("实例")], ["config", t("配置")]];
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
-      <div style={{ display: "flex", gap: 4, flexWrap: "wrap" }}>
-        {SEGS.map(([k, label]) => (
-          <button key={k} onClick={() => setSeg(k)}
-            style={{ ...btnStyle, ...(seg === k ? { background: "rgba(99,102,241,0.14)", color: "var(--accent, #4f46e5)", borderColor: "rgba(99,102,241,0.35)" } : {}) }}>{label}</button>
+      <div style={{ display: "flex", gap: 4 }}>
+        {GROUPS.map(([k, label]) => (
+          <button key={k} onClick={() => setGroup(k as any)}
+            style={{ ...btnStyle, ...(group === k ? { background: "rgba(99,102,241,0.14)", color: "var(--accent, #4f46e5)", borderColor: "rgba(99,102,241,0.35)" } : {}) }}>{label}</button>
         ))}
       </div>
-      {seg === "install" && <>{adoptCard}<TabInstall /></>}
-      {seg === "settings" && <>{adoptCard}<TabSystem instance={state.curInstance} /></>}
-      {seg === "config" && (
-        <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+      {group === "instance" && (
+        <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+          {adoptCard}
+          <TabInstall />
+          <TabLog />
+        </div>
+      )}
+      {group === "config" && (
+        <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+          <TabConfig />
           <div style={{ fontSize: 12, lineHeight: 1.7, background: "rgba(245,158,11,0.1)", border: "1px solid rgba(245,158,11,0.35)", borderRadius: 10, padding: "10px 12px", color: "var(--warn, #92400e)" }}>
             {t("批量生成工具：整份重写 config.toml，会覆盖手工/向导做的修改。日常加机器人用机器人 tab 的向导；这里只用于多实例批量装机。")}
           </div>
-          <TabConfig />
+          <TabSystem instance={state.curInstance} />
+          <RawConfigEditor />
         </div>
       )}
-      {seg === "log" && <TabLog />}
     </div>
   );
 }

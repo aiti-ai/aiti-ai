@@ -234,6 +234,10 @@ export default {
     ],
     i18n: {
       en: {
+      "配置文件已存在。整份重新生成会覆盖现有文件（服务端已自动备份）。确认覆盖？": "The config file already exists. Full regeneration overwrites it (the server keeps an automatic backup). Overwrite?",
+      "整份写回 config.toml？服务端会先自动备份当前文件。": "Write back the whole config.toml? The server backs up the current file first.",
+      "config.toml 原文编辑": "config.toml raw editor",
+      "保存（自动备份）": "Save (auto-backup)",
       "会话工作台": "Session workbench",
       "IM 广播与日志": "IM broadcast & log",
       "新建什么？": "What do you want to create?",
