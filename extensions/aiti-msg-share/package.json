@@ -16,7 +16,7 @@
     "en": "Sharing it out is how the conversation continues."
   },
   "dependencies": {
-    "@aiti-ai/content-share": "^0.1.16",
+    "@aiti-ai/content-share": "^0.1.18",
     "@aiti-ai/secret-mask-core": "^0.1.0",
     "qrcode": "^1.5.4",
     "@aiti-ai/ext-shared": "^0.1.22"
