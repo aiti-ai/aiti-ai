@@ -1469,10 +1469,10 @@ export default {
             seenNames.add(name);
           }
           if (!genProjects.length) return json({ ok: false, error: "projects 为空：拒绝生成（本端点整份覆盖 config）。请带 projects 数组，或走 config 手动编辑。" }, 400);
-          const exists = fs.existsSync(inst.config);
+          const exists = existsNow;
           if (exists && !b.confirmOverwrite) return json({ ok: false, error: `配置已存在（${inst.config}）：整份生成会覆盖现有文件。确认覆盖请带 confirmOverwrite:true 重发。`, overwriteRequired: true }, 409);
           // token preservation: reuse the existing management/bridge token unless the form provides one explicitly
-          const prevCfg = exists ? readConfigFile(inst.config) : null;
+          const prevCfg = existsNow ? readConfigFile(inst.config) : null;
           const mgmtToken = b.management?.token || prevCfg?.management?.token || randomUUID().replace(/-/g, "").slice(0, 24);
           const bridgeToken = b.bridge?.token || prevCfg?.bridge?.token || mgmtToken;
           const toml = renderConfig({
