@@ -1555,6 +1555,7 @@ export default {
       }
 
       // IM 输出显示设置（高级选项）：quiet/compact/full + 工具/思考过程开关。project 省略 = 全局。
+      // 写入后走实例 mgmt /api/v1/reload 热应用（引擎 SetDisplayConfig 每条消息动态读取）——无需重启。
       if (action === "display-save" && req.method === "POST") {
         const b = await parseBody(req);
         try {
@@ -1564,7 +1565,21 @@ export default {
             tool_messages: typeof b.tool_messages === "boolean" ? b.tool_messages : undefined,
             thinking_messages: typeof b.thinking_messages === "boolean" ? b.thinking_messages : undefined,
           });
-          return json({ ok: true, note: "已写入配置；重启实例生效" });
+          let hot = false;
+          try {
+            const live = readConfigFile(mOpts.config);
+            const port = Number(live?.management?.port) || 0;
+            const token = String(live?.management?.token || "");
+            if (port && token) {
+              const res = await fetch(`http://127.0.0.1:${port}/api/v1/reload`, {
+                method: "POST",
+                headers: { authorization: `Bearer ${token}` },
+                signal: AbortSignal.timeout(5000),
+              });
+              hot = res.ok;
+            }
+          } catch { /* 热应用失败 → 提示重启兜底 */ }
+          return json({ ok: true, hot, note: hot ? "已保存并即时生效" : "已保存；热应用失败，重启实例生效" });
         } catch (e: any) { return json({ ok: false, error: e.message }, 400); }
       }
 
