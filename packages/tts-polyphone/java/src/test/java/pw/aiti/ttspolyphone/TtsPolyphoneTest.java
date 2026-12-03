@@ -33,6 +33,21 @@ class TtsPolyphoneTest {
     }
 
     @Test
+    void oneLineDefaultsToHangWithPeopleException() {
+        assertEquals("一航输入，一航口播输出。", TtsPolyphone.rewrite("一行输入，一行口播输出。"));
+        assertEquals("一形人出发", TtsPolyphone.rewrite("一行人出发"));
+        assertEquals("一言一行都要规范", TtsPolyphone.rewrite("一言一行都要规范")); // 言-excluded
+    }
+
+    @Test
+    void structuralLineWordsReadHang() {
+        assertEquals("航数统计", TtsPolyphone.rewrite("行数统计"));
+        assertEquals("航间距调大", TtsPolyphone.rewrite("行间距调大"));
+        assertEquals("航号显示", TtsPolyphone.rewrite("行号显示"));
+        assertEquals("执行计划", TtsPolyphone.rewrite("执行计划")); // regression
+    }
+
+    @Test
     void genericWordsAreNeverRewritten() {
         assertEquals("执行计划和银行行李安排。", TtsPolyphone.rewrite("执行计划和银行行李安排。"));
         assertEquals("招标流程", TtsPolyphone.rewrite("招标流程"));

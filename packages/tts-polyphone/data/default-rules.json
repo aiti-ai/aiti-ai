@@ -84,7 +84,13 @@
     "from": "一行(?=(人|人马|队伍))",
     "to": "一形",
     "regex": true,
-    "note": "xing2 — a group of people"
+    "note": "xing2 — a group of people (the only exception)"
+  },
+  {
+    "from": "(?<!言)一行",
+    "to": "一航",
+    "regex": true,
+    "note": "hang2 — 一行 default háng unless followed by people-words"
   },
   {
     "from": "(?<=第)([0-9０-９零〇一二两三四五六七八九十百千万亿]+)\\s*行",
@@ -103,5 +109,11 @@
     "to": "航",
     "regex": true,
     "note": "hang2 — N行M列 table shape"
+  },
+  {
+    "from": "行(?=(数|号|间距|距|首|尾|高|宽))",
+    "to": "航",
+    "regex": true,
+    "note": "hang2 — structural 行X words"
   }
 ]
