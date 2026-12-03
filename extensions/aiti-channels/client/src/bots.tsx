@@ -269,20 +269,9 @@ const CLI_MODEL_HINT: Record<string, string> = {
 };
 
 function BotWizard({ instance, prefill, onDone, onClose }: { instance: string; prefill: WizardPrefill; onDone: () => void; onClose: () => void }) {
-  // 单一入口的类型选择步（方案 §3.4）：+ 新建 → Bot（带平台向导）或 纯项目
+  // 单一入口的类型选择步（方案 §3.4）：+ 新建 → Bot（带平台向导）或 纯项目。
+  // typeChosen 的分支放在全部 hooks 之后的 JSX 返回处（early-return 会触发 React #310）
   const [typeChosen, setTypeChosen] = useState(!prefill.chooseType);
-  if (!typeChosen) {
-    return (
-      <div style={{ ...cardStyle, display: "flex", flexDirection: "column", gap: 8 }}>
-        <div style={{ fontSize: 13, fontWeight: 700 }}>{t("新建什么？")}</div>
-        <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-          <button style={{ ...btnStyle, color: "var(--accent, #4f46e5)", borderColor: "rgba(99,102,241,0.4)" }} onClick={() => setTypeChosen(true)}>{t("机器人（项目+IM 平台）")}</button>
-          <button style={btnStyle} onClick={() => { (prefill as any).skipPlatform = true; setTypeChosen(true); }}>{t("纯项目（稍后接平台）")}</button>
-        </div>
-        <div style={{ fontSize: 11, color: "var(--text-muted, #6b7280)" }}>{t("机器人向导五步全程不换 tab；纯项目创建后可在机器人 tab 随时接平台。")}</div>
-      </div>
-    );
-  }
 
   // basics prefill: explicit prefill > host/URL cwd auto-fill. When a platform
   // was preselected (phone-card chip / remote Configure handoff) and a work
@@ -512,6 +501,19 @@ function BotWizard({ instance, prefill, onDone, onClose }: { instance: string; p
       }
     } catch { /* pref save is best-effort — the wizard continues either way */ }
   };
+
+  if (!typeChosen) {
+    return (
+      <div style={{ ...cardStyle, display: "flex", flexDirection: "column", gap: 8 }}>
+        <div style={{ fontSize: 13, fontWeight: 700 }}>{t("新建什么？")}</div>
+        <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+          <button style={{ ...btnStyle, color: "var(--accent, #4f46e5)", borderColor: "rgba(99,102,241,0.4)" }} onClick={() => setTypeChosen(true)}>{t("机器人（项目+IM 平台）")}</button>
+          <button style={btnStyle} onClick={() => { (prefill as any).skipPlatform = true; setTypeChosen(true); }}>{t("纯项目（稍后接平台）")}</button>
+        </div>
+        <div style={{ fontSize: 11, color: "var(--text-muted, #6b7280)" }}>{t("机器人向导五步全程不换 tab；纯项目创建后可在机器人 tab 随时接平台。")}</div>
+      </div>
+    );
+  }
 
   return (
     <div style={{ ...cardStyle, display: "flex", flexDirection: "column", gap: 10, borderColor: "rgba(99,102,241,0.35)" }}>
