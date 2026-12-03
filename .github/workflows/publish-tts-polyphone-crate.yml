@@ -1,0 +1,171 @@
+# publish-tts-polyphone-crate.yml — publish the Rust crate to crates.io and
+# build multi-platform binaries for GitHub Release + Gitee mirror.
+#
+# Trigger: push tag tts-polyphone-vX.Y.Z (or workflow_dispatch).
+#
+# Required secrets:
+#   CRATES_TOKEN       — crates.io API token (Account Settings → API token)
+#   AITI_GITEE_TOKEN   — Gitee access token (release mirror)
+
+name: tts-polyphone Crate Publish
+
+on:
+  push:
+    tags:
+      - "tts-polyphone-v*"
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Build/test only (no crates.io / GitHub Release / Gitee publish)"
+        type: boolean
+        default: false
+
+permissions:
+  contents: write # GitHub Release
+  id-token: write
+
+concurrency:
+  group: tts-polyphone-crate-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  PKG_DIR: packages/tts-polyphone/rust
+  CRATES_TOKEN: ${{ secrets.CRATES_TOKEN }}
+
+jobs:
+  test:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: "${{ env.PKG_DIR }} -> target"
+      - name: fmt + clippy + test
+        run: |
+          cargo fmt --manifest-path "${{ env.PKG_DIR }}/Cargo.toml" -- --check
+          cargo clippy --manifest-path "${{ env.PKG_DIR }}/Cargo.toml" -- -D warnings
+          cargo test --manifest-path "${{ env.PKG_DIR }}/Cargo.toml"
+
+  publish-crate:
+    needs: test
+    if: ${{ !inputs.dry_run }}
+    runs-on: ubuntu-22.04
+    environment: crates.io
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Verify version matches tag
+        run: |
+          set -euo pipefail
+          TAG="${GITHUB_REF_NAME}"
+          CRATE_VER=$(python3 -c "import json; print(json.load(open('${{ env.PKG_DIR }}/Cargo.toml'.replace('Cargo.toml','package.json')))['version'])" 2>/dev/null || echo "")
+          CARGO_VER=$(cargo metadata --no-deps --format-version 1 --manifest-path "${{ env.PKG_DIR }}/Cargo.toml" | python3 -c "import json,sys; print(json.load(sys.stdin)['packages'][0]['version'])")
+          EXPECTED="v${CARGO_VER}"
+          if [ "$TAG" != "$EXPECTED" ]; then
+            echo "::error::tag $TAG != expected $EXPECTED (Cargo.toml version)"
+            exit 1
+          fi
+      - name: Dry-run publish (crates.io)
+        run: cargo publish --manifest-path "${{ env.PKG_DIR }}/Cargo.toml" --dry-run
+      - name: Publish to crates.io
+        run: cargo publish --manifest-path "${{ env.PKG_DIR }}/Cargo.toml" --token "$CRATES_TOKEN"
+
+  binaries:
+    needs: test
+    if: ${{ !inputs.dry_run }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-22.04
+            target: x86_64-unknown-linux-gnu
+            platform: linux-x64
+          - os: ubuntu-24.04-arm
+            target: aarch64-unknown-linux-gnu
+            platform: linux-arm64
+          - os: macos-latest
+            target: aarch64-apple-darwin
+            platform: macos-arm64
+          - os: macos-13
+            target: x86_64-apple-darwin
+            platform: macos-x64
+          - os: windows-latest
+            target: x86_64-pc-windows-msvc
+            platform: win32-x64
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: "${{ env.PKG_DIR }} -> target"
+      - name: Build (release)
+        run: cargo build --release --target ${{ matrix.target }} --manifest-path "${{ env.PKG_DIR }}/Cargo.toml"
+      - name: Stage binary
+        shell: bash
+        run: |
+          set -euo pipefail
+          PLATFORM="${{ matrix.platform }}"
+          VERSION="${GITHUB_REF_NAME#tts-polyphone-v}"
+          OUT="tts-polyphone-${VERSION}-${PLATFORM}"
+          mkdir -p dist
+          BIN="${{ env.PKG_DIR }}/target/${{ matrix.target }}/release/tts-polyphone"
+          [ -f "$BIN.exe" ] && BIN="$BIN.exe"
+          [ -f "$BIN" ] || BIN="${{ env.PKG_DIR }}/target/release/tts-polyphone"
+          [ -f "$BIN.exe" ] && BIN="$BIN.exe"
+          cp "$BIN" "dist/$OUT"
+          (cd dist && sha256sum "$OUT" >> checksums.txt || shasum -a 256 "$OUT" >> checksums.txt)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tts-polyphone-${{ matrix.platform }}
+          path: dist/
+
+  release:
+    needs: [publish-crate, binaries]
+    if: ${{ !inputs.dry_run }}
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist-artifacts
+          merge-multiple: true
+      - name: Flatten + generate checksums
+        run: |
+          set -euo pipefail
+          mkdir -p release-assets
+          find dist-artifacts -type f -name 'tts-polyphone-*' -exec cp {} release-assets/ \;
+          find dist-artifacts -name 'checksums.txt' -exec cat {} \; | sort > release-assets/checksums.txt
+      - name: GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: release-assets/*
+          generate_release_notes: true
+          tag_name: ${{ github.ref_name }}
+
+  gitee:
+    needs: release
+    if: ${{ !inputs.dry_run }}
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Mirror release assets to Gitee
+        run: |
+          set -euo pipefail
+          TAG="${GITHUB_REF_NAME}"
+          # Create Gitee release and upload assets
+          curl -sf -X POST "https://gitee.com/api/v5/repos/aiti-ai/aiti-ai/releases" \
+            -H "Content-Type: application/json" \
+            -d "{\"tag_name\":\"$TAG\",\"name\":\"$TAG\",\"body\":\"tts-polyphone $TAG binaries\",\"prerelease\":false}" \
+            -H "Authorization: token ${{ secrets.AITI_GITEE_TOKEN }}" \
+            | python3 -c "import json,sys; print(json.load(sys.stdin)['id'])" > /tmp/gitee-release-id
+          for f in release-assets/*; do
+            [ -f "$f" ] || continue
+            NAME=$(basename "$f")
+            curl -sf -X POST "https://gitee.com/api/v5/repos/aiti-ai/aiti-ai/releases/$(cat /tmp/gitee-release-id)/attach_files" \
+              -H "Authorization: token ${{ secrets.AITI_GITEE_TOKEN }}" \
+              -F "file=@$f" || echo "::warning::failed to upload $NAME to Gitee"
+          done
