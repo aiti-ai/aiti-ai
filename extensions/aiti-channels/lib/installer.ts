@@ -344,15 +344,22 @@ export async function install(tag?: string, opts: { systemBin?: boolean } = {}):
     // 3. 备份旧 + 安装到托管目录（运行中的镜像文件被 OS 锁定：win=EPERM/EBUSY，POSIX=ETXTBSY——
     //    给出可操作的报错而非裸系统错误）
     if (fs.existsSync(managedBin())) { fs.rmSync(backupBin, { force: true }); fs.copyFileSync(managedBin(), backupBin); }
+    // rename（而非 copy）安装：copyFileSync 会 truncate 目标文件，POSIX 上对运行中的
+    // 二进制抛 ETXTBSY（Windows EPERM/EBUSY）；rename 只换目录项，运行中进程继续用旧
+    // inode，重启后即加载新版——与 UI 文案「installing does not affect the running
+    // process; applies on next restart」一致。同目录内先落临时名再 rename 保证原子性。
+    const stagedBin = managedBin() + ".staged-" + Date.now();
     try {
-      fs.copyFileSync(found, managedBin());
+      fs.copyFileSync(found, stagedBin);
+      if (!IS_WIN) fs.chmodSync(stagedBin, 0o755);
+      fs.renameSync(stagedBin, managedBin());
     } catch (e: any) {
+      try { fs.rmSync(stagedBin, { force: true }); } catch { /* ignore */ }
       if (["EPERM", "EBUSY", "ETXTBSY", "EACCES"].includes(String(e?.code))) {
-        throw new Error(`安装失败：托管 bin 被占用（${e.code}）——cc-connect 正在运行？先停止实例（面板 ⏹ 或 stop API）再安装/更新`);
+        throw new Error(`install failed: managed bin is locked (${e.code}) - stop the instance first, then install/update`);
       }
       throw e;
     }
-    if (!IS_WIN) fs.chmodSync(managedBin(), 0o755);
 
     // 4. sudo 可用时同步系统 bin（与现有启动路径一致；Windows 无此概念，直接跳过）
     let systemInstalled = false;
