@@ -156,3 +156,9 @@ test("消歧: 表格概要「N 行 M 列」读 háng（tableNote 补过 verbaliz
   assert.ok(segs[0].text.includes("航"), segs[0].text);
   assert.ok(!segs[0].text.includes("行"), segs[0].text);
 });
+
+test("消歧: 用户映射层（settings 共享文件的 rules）叠加默认表", () => {
+  const segs = toSpeechSegments("演示一下杉山系统。", { rules: [{ from: "杉山", to: "山山" }] });
+  assert.equal(segs[0].text, "演示一下山山系统。");
+  assert.equal(segs[0].match, "演示一下杉山系统。");
+});

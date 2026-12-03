@@ -35,6 +35,7 @@ const DEFAULT_SETTINGS = {
   backgroundContinue: false,
   followScroll: "smart", // smart=智能跟随(默认) | always=始终拉回 | off=只高亮不滚（点进度数字跳回）
   pronounce: true,       // polyphone disambiguation (@aiti-ai/tts-polyphone defaults; panel toggle for A/B)
+  // user polyphone mappings from the shared config file (managed via the mappings dialog;
 };
 
 const READ_LIMIT = 20; // 单次最多连续播的条数（防止巨长会话一次入播太深）
@@ -43,6 +44,8 @@ const state = {
   followOn: false,
   barVisible: false,
   settings: { ...DEFAULT_SETTINGS },
+  pronounceUserRules: [],   // PolyphoneRule[] fetched from /polyphone/rules (shared file)
+  pronounceRulesLoaded: false,
   // 会话消息索引 { [sessionId]: [{ id, key }] } —— 持久，切换 session 时释放
   msgList: {},
   allMessagesLoaded: {}, // { [sessionId]: boolean }
@@ -800,6 +803,19 @@ function fetchTextBatch(sessionId, ids) {
   });
 }
 
+/** Fetch the shared user polyphone mappings once (settings dialog refreshes explicitly
+ *  after saving). Missing/stale data is tolerated: narration simply uses defaults. */
+export async function loadPronounceRules(force = false) {
+  if (state.pronounceRulesLoaded && !force) return state.pronounceUserRules;
+  state.pronounceRulesLoaded = true;
+  try {
+    const res = await fetch(state.apiUrl("/api/extensions/aiti-ai-speek/polyphone/rules"));
+    const d = await res.json();
+    if (d?.ok && Array.isArray(d.rules)) state.pronounceUserRules = d.rules;
+  } catch { /* offline / endpoint missing → defaults only */ }
+  return state.pronounceUserRules;
+}
+
 /** 朗读内容过滤：按模式 + 忽略阈值（消息文本 ≤ minChars 字 → 整条不读，仅自动跟读应用）
  *  opts.noMinChars=true（手动导航 prev/skip/点读）：不管长短都读——跳上一条就是上一条，不被过滤掉 */
 function readableSegs(raw, opts) {
@@ -815,6 +831,7 @@ function readableSegs(raw, opts) {
       {
         ...(opts?.trackLines ? { trackLines: true } : {}),
         disambiguate: state.settings.pronounce !== false,
+        rules: state.pronounceUserRules,
       },
     ),
     state.settings.mode,
@@ -1884,7 +1901,7 @@ function handleUpdating(listId) {
         fetchTextBatch(listId, [lastId]).then((tm) => {
           const rw = tm[lastId];
           if (!rw || state.playing === false) return;
-          const segs = filterSegments(toSpeechSegments(rw, { disambiguate: state.settings.pronounce !== false }), state.settings.mode);
+          const segs = filterSegments(toSpeechSegments(rw, { disambiguate: state.settings.pronounce !== false, rules: state.pronounceUserRules }), state.settings.mode);
           if (!segs.length) return;
           state.curSegStartMap[lastId] = state.curSegs.length;
           state.curSegIds.push(lastId);
@@ -2490,7 +2507,7 @@ export async function speakOnce(rawText, opts = {}) {
     }
   }
 
-  const segs = filterSegments(toSpeechSegments(text, { disambiguate: state.settings.pronounce !== false }), "full");
+  const segs = filterSegments(toSpeechSegments(text, { disambiguate: state.settings.pronounce !== false, rules: state.pronounceUserRules }), "full");
   if (!segs.length) return { ok: false, code: "empty", error: "nothing speakable" };
 
   // Take the audio channel: pause an ongoing follow-read and restore it afterwards.
