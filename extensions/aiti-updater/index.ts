@@ -661,6 +661,186 @@ export function setSpawnRunner(r: SpawnRunner): void {
   spawnRunner = r;
 }
 
+// ---- Cross-platform port-occupier probing (register-preflight) ----
+//
+// Linux keeps the original semantics (cgroup → systemd unit → UnitFileState);
+// win32 maps the SCM service owning the occupier's pid chain to the same
+// response fields; darwin has no supervisor st can drive, so a same-program
+// occupier is the same-condition host and anything else is a bare process.
+
+export interface WinServiceOwner {
+  name: string;
+  state?: string;
+  pathName?: string;
+}
+
+export interface PreflightProbes {
+  /** Command runner (spawnRunner-compatible; the unit-test seam). */
+  run: SpawnRunner;
+  /** win32: SCM service owning <pid> (or an ancestor); null = bare process. */
+  serviceOwner: (pid: number) => Promise<WinServiceOwner | null>;
+  /** linux: /proc/<pid>/cgroup content, null when unreadable. */
+  cgroupOf?: (pid: number) => string | null;
+  /** Process command line (bare-occupier display + darwin match). */
+  cmdlineOf?: (pid: number) => Promise<string>;
+}
+
+const parseIntSafe = (s: string): number | null => {
+  const v = parseInt(String(s || "").trim(), 10);
+  return Number.isInteger(v) && v > 0 ? v : null;
+};
+
+/** Listener pid on <port>, per platform. Returns null when nothing listens or
+ *  the platform probe fails — the caller reports state "free" either way. */
+export async function probeListenerPid(platform: string, port: number, run: SpawnRunner): Promise<number | null> {
+  try {
+    if (platform === "win32") {
+      const r = await run("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command",
+        `(Get-NetTCPConnection -LocalPort ${port} -State Listen -ErrorAction SilentlyContinue | Select-Object -First 1).OwningProcess`]);
+      return parseIntSafe(String(r.stdout || ""));
+    }
+    if (platform === "darwin") {
+      const r = await run("lsof", ["-nP", `-iTCP:${port}`, "-sTCP:LISTEN", "-t"]);
+      return parseIntSafe(String(r.stdout || "").split("\n")[0]);
+    }
+    // linux: ss-based pid lookup (same script the assistant uses)
+    const r = await run("bash", ["-c", `ss -tlnp 2>/dev/null | grep ":${port} " | grep -oP 'pid=\\K[0-9]+' | head -1`]);
+    return parseIntSafe(String(r.stdout || ""));
+  } catch {
+    return null;
+  }
+}
+
+/** win32: SCM service owning <pid>'s ancestor chain, Name/State/PathName.
+ *  PathName is the ExecStart equivalent (for NSSM it shows the nssm.exe
+ *  command line — the app lives in the registry, so name match alone decides
+ *  same-condition). */
+export async function winServiceOwnerOf(run: SpawnRunner, pid: number): Promise<WinServiceOwner | null> {
+  let out = "";
+  try {
+    const r = await run("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", buildWinServiceProbeScript(pid, "Name, State, PathName")]);
+    out = String(r.stdout || "");
+  } catch {
+    return null;
+  }
+  try {
+    const j = JSON.parse(out.trim()) as { Name?: string; State?: string; PathName?: string } | Array<{ Name?: string; State?: string; PathName?: string }>;
+    const svc = Array.isArray(j) ? j[0] : j;
+    if (svc?.Name) return { name: String(svc.Name), state: svc.State ? String(svc.State) : undefined, pathName: svc.PathName ? String(svc.PathName) : undefined };
+  } catch { /* no owning service → bare */ }
+  return null;
+}
+
+/** Per-process command line: Win32_Process.CommandLine (win32) / ps (else). */
+export async function processCmdlineOf(platform: string, run: SpawnRunner, pid: number): Promise<string> {
+  try {
+    if (platform === "win32") {
+      const r = await run("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command",
+        `(Get-CimInstance Win32_Process -Filter "ProcessId=${pid}" | Select-Object -First 1).CommandLine`]);
+      return String(r.stdout || "").trim();
+    }
+    const r = await run("ps", ["-o", "command=", "-p", String(pid)]);
+    return String(r.stdout || "").trim();
+  } catch {
+    return "";
+  }
+}
+
+/** Loose same-program check (path-separator agnostic): the sampled launch's
+ *  executable or first argument appears in the occupier's command line. */
+export function cmdlineMatchesLaunch(cmdline: string, launch: { cmd: string; args: string[] }): boolean {
+  const norm = String(cmdline || "").replace(/\\/g, "/");
+  if (!norm) return false;
+  const exe = String(launch.cmd || "").replace(/\\/g, "/").split("/").pop() || "";
+  if (exe && norm.includes(exe)) return true;
+  const arg0 = String(launch.args?.[0] || "").replace(/\\/g, "/").split("/").pop() || "";
+  return !!(arg0 && norm.includes(arg0));
+}
+
+/** Decide the preflight fields from the port occupier's supervisor. Returns
+ *  the occupier/state subset the route merges into its response:
+ *  state, occupierPid, occupierUnit, occupierUnitFile, occupierActive,
+ *  occupierExecStart, matchesCurrent. */
+export async function probeRegisterPreflight(
+  platform: string,
+  port: number,
+  launch: { cmd: string; args: string[]; cwd: string },
+  targetName: string | null,
+  probes: PreflightProbes,
+): Promise<Record<string, unknown>> {
+  const out: Record<string, unknown> = {};
+  const pid = await probeListenerPid(platform, port, probes.run);
+  if (!pid) { out.state = "free"; return out; }
+  out.occupierPid = pid;
+
+  if (platform === "win32") {
+    const svc = await probes.serviceOwner(pid);
+    if (!svc?.name) {
+      // a plain bare process: nothing will restart it behind our back
+      const cmdline = probes.cmdlineOf ? await probes.cmdlineOf(pid) : "";
+      out.occupierUnit = null;
+      out.occupierExecStart = String(cmdline || "").slice(0, 200);
+      out.state = "bare";
+      return out;
+    }
+    out.occupierUnit = svc.name;
+    out.occupierUnitFile = null;
+    out.occupierActive = svc.state || null;
+    const cmdline = svc.pathName || (probes.cmdlineOf ? await probes.cmdlineOf(pid) : "");
+    out.occupierExecStart = String(cmdline || "").slice(0, 200);
+    // SCM names are unique system-wide, so the name match alone is the
+    // same-condition check (a same-named service IS the same registration)
+    const nameMatch = !targetName || svc.name.toLowerCase() === String(targetName).toLowerCase();
+    out.matchesCurrent = nameMatch;
+    out.state = nameMatch ? "self-managed" : "conflict";
+    return out;
+  }
+
+  if (platform === "darwin") {
+    const cmdline = probes.cmdlineOf ? await probes.cmdlineOf(pid) : "";
+    out.occupierUnit = null;
+    out.occupierExecStart = String(cmdline || "").slice(0, 200);
+    // no supervisor st can drive on darwin: an occupier running the same
+    // program is the same-condition host; anything else is a bare process
+    // (nothing will restart it — safe to stop-and-take-over)
+    const matches = !!cmdline && cmdlineMatchesLaunch(cmdline, launch);
+    out.matchesCurrent = matches;
+    out.state = matches ? "self-managed" : "bare";
+    return out;
+  }
+
+  // linux: cgroup → systemd unit → persistent? (UnitFileState non-empty)
+  let unit: string | null = null;
+  try {
+    const cg = (probes.cgroupOf ? probes.cgroupOf(pid) : null) ?? "";
+    const last = cg.trim().split("/").pop() || "";
+    if (last.endsWith(".service") && !last.startsWith("session-")) unit = last;
+  } catch { /* gone */ }
+  out.occupierUnit = unit;
+  if (!unit) { out.state = "bare"; return out; }
+
+  const show = await probes.run("systemctl", ["show", unit, "--property=UnitFileState,FragmentPath,ExecStart,ActiveState", "--no-pager"]);
+  const txt = String(show.stdout || "");
+  const ufs = txt.match(/UnitFileState=(\S+)/);
+  const frag = (txt.match(/FragmentPath=(\S+)/) || [])[1] || null;
+  const active = (txt.match(/ActiveState=(\S+)/) || [])[1] || null;
+  const execStart = ((txt.match(/ExecStart={2}([^\n]*)/) || [])[1] || "").trim();
+  out.occupierUnitFile = frag;
+  out.occupierActive = active;
+  if (!ufs) { out.occupierUnit = null; out.state = "bare"; return out; } // transient → bare
+
+  // same-condition check: unit name matches target AND the unit's cwd/cmd
+  // fragment matches the sampled launch (loose: first path segment + cwd)
+  const unitBase = unit.replace(/\.service$/, "");
+  const nameMatch = !targetName || unitBase === targetName;
+  const fragMatchesLaunch = !!(frag && launch.cwd && (frag.includes(launch.cwd.split("/").slice(-2).join("/")) || frag.includes(unitBase)));
+  const launchPathMatches = Array.isArray(launch.args) && launch.args[0] && String(execStart).includes(String(launch.args[0]).split("/").slice(-3).join("/").split("/")[0] || "pi-web");
+  out.matchesCurrent = nameMatch && (fragMatchesLaunch || launchPathMatches);
+  out.state = nameMatch ? "self-managed" : "conflict";
+  out.occupierExecStart = execStart.slice(0, 200);
+  return out;
+}
+
 function stResponse(r: { code: number; stdout: string; stderr: string }, json = true): Response {
   const raw = (r.stdout || r.stderr || "").trim();
   if (json) {
@@ -1096,7 +1276,7 @@ async function windowsHandoffSpawn(full: string[]): Promise<{ pid: number }> {
  *  attribute the "Schedule" service (sc stop Schedule = disaster). NSSM /
  *  native services own a dedicated process (nssm.exe / the server itself) and
  *  still match. */
-export function buildWinServiceProbeScript(startPid: number): string {
+export function buildWinServiceProbeScript(startPid: number, props = "Name, State"): string {
   const infra = ["services.exe", "smss.exe", "csrss.exe", "wininit.exe", "winlogon.exe", "lsass.exe", "svchost.exe"];
   return [
     `$excl = @('${infra.join("','")}')`,
@@ -1109,7 +1289,7 @@ export function buildWinServiceProbeScript(startPid: number): string {
     "  $cur = $proc.ParentProcessId",
     "}",
     "$ids = @($chain.Keys | Where-Object { $excl -notcontains $chain[$_] } | ForEach-Object { [int]$_ })",
-    "Get-CimInstance Win32_Service | Where-Object { $ids -contains [int]$_.ProcessId } | Select-Object -First 1 Name, State | ConvertTo-Json -Compress",
+    `Get-CimInstance Win32_Service | Where-Object { $ids -contains [int]$_.ProcessId } | Select-Object -First 1 ${props} | ConvertTo-Json -Compress`,
   ].join("; ");
 }
 
@@ -1534,15 +1714,16 @@ const ext = {
       }
 
       // GET /register-preflight: three-state conflict detection before the
-      // register flow. State is decided from the port occupier's cgroup:
+      // register flow, from the port occupier's supervisor:
       //   free        — nobody listens on the port
-      //   self-managed — the occupier runs inside a PERSISTENT unit whose name
-      //                  matches the target service AND whose ExecStart/cwd
-      //                  match the sampled launch (same-condition hosting)
-      //   conflict    — a persistent unit with a DIFFERENT name, or any other
-      //                  non-matching persistent occupier
-      //   bare        — transient unit / no unit (a plain bare process; safe
-      //                  to stop-and-take-over)
+      //   self-managed — the occupier runs under a supervisor matching the
+      //                  target service (linux: persistent unit + ExecStart/cwd
+      //                  match; win32: SCM service with the target name — SCM
+      //                  names are unique system-wide; darwin: same program,
+      //                  where nothing will restart it behind our back)
+      //   conflict    — a persistent supervisor with a DIFFERENT name
+      //   bare        — transient unit / no supervisor (a plain bare process;
+      //                  safe to stop-and-take-over)
       if (seg === "register-preflight" && method === "GET") {
         const settings = resolveSettings(ctx);
         const port = settings.piWebPort || 20341;
@@ -1568,53 +1749,16 @@ const ext = {
           } catch { /* unreadable */ }
           out.targetName = targetName;
 
-          // occupier pid
-          const { execFile } = await import("node:child_process");
-          const pid = await new Promise<number | null>((resolve) => {
-            // ss-based pid lookup is linux-specific; reuse the util the assistant uses
-            execFile("bash", ["-c", `ss -tlnp 2>/dev/null | grep ":${port} " | grep -oP 'pid=\\K[0-9]+' | head -1`], {
- windowsHide: true, timeout: 5000 }, (err, stdout) => {
-              const v = String(stdout || "").trim();
-              resolve(v ? Number(v) : null);
-            });
+          // occupier probing (listener pid + supervisor match), per platform
+          const fields = await probeRegisterPreflight(process.platform, port, launch, targetName, {
+            run: (cmd, args) => spawnRunner(cmd, args),
+            serviceOwner: (pid) => winServiceOwnerOf(spawnRunner, pid),
+            cgroupOf: (pid) => {
+              try { return readFileSync(`/proc/${pid}/cgroup`, "utf8"); } catch { return null; }
+            },
+            cmdlineOf: (pid) => processCmdlineOf(process.platform, spawnRunner, pid),
           });
-          if (!pid) return jsonResponse({ ...out, state: "free" });
-          out.occupierPid = pid;
-
-          // occupier unit from its cgroup
-          let unit: string | null = null;
-          try {
-            const cg = readFileSync(`/proc/${pid}/cgroup`, "utf8").trim();
-            const last = cg.split("/").pop() || "";
-            if (last.endsWith(".service") && !last.startsWith("session-")) unit = last;
-          } catch { /* gone */ }
-          out.occupierUnit = unit;
-
-          if (!unit) { out.state = "bare"; return jsonResponse(out); }
-
-          // persistent unit? (UnitFileState non-empty)
-          const show = await new Promise<string>((resolve) => {
-            execFile("systemctl", ["show", unit, "--property=UnitFileState,FragmentPath,ExecStart,ActiveState", "--no-pager"], {
- windowsHide: true, timeout: 5000 }, (err, stdout) => resolve(String(stdout || "")));
-          });
-          const ufs = show.match(/UnitFileState=(\S+)/);
-          const frag = (show.match(/FragmentPath=(\S+)/) || [])[1] || null;
-          const active = (show.match(/ActiveState=(\S+)/) || [])[1] || null;
-          const execStart = ((show.match(/ExecStart={2}([^\n]*)/) || [])[1] || "").trim();
-          out.occupierUnitFile = frag;
-          out.occupierActive = active;
-
-          if (!ufs) { out.state = "bare"; out.occupierUnit = null; return jsonResponse(out); } // transient → bare
-
-          // same-condition check: unit name matches target AND the unit's cwd/cmd
-          // fragment matches the sampled launch (loose: first path segment + cwd)
-          const unitBase = unit.replace(/\.service$/, "");
-          const nameMatch = !targetName || unitBase === targetName;
-          const fragMatchesLaunch = !!(frag && launch.cwd && (frag.includes(launch.cwd.split("/").slice(-2).join("/")) || frag.includes(unitBase)));
-          const launchPathMatches = Array.isArray(launch.args) && launch.args[0] && String(execStart).includes(String(launch.args[0]).split("/").slice(-3).join("/").split("/")[0] || "pi-web");
-          out.matchesCurrent = nameMatch && (fragMatchesLaunch || launchPathMatches);
-          out.state = nameMatch ? "self-managed" : "conflict";
-          out.occupierExecStart = execStart.slice(0, 200);
+          Object.assign(out, fields);
           return jsonResponse(out);
         } catch (e) {
           out.preflightError = String((e as Error).message || e).slice(0, 160);
