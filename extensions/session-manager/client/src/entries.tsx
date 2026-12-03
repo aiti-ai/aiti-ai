@@ -169,7 +169,13 @@ export function SidebarEntry() {
  * 默认只列运行中的会话；底部「打开全部会话」回到完整 All Sessions 面板。
  * portal 到 body（侧栏容器 overflow:hidden，fixed 弹层原地渲染会被裁切）。
  */
-function SidebarSessionsMenu(props: { anchor: DOMRect; onClose: () => void }) {
+export function SidebarSessionsMenu(props: {
+  anchor: DOMRect;
+  onClose: () => void;
+  /** Outside-click exemption selector for the owning trigger button (the topbar twin
+   *  uses its own attribute so the two menus close each other instead of stacking). */
+  triggerSelector?: string;
+}) {
   const s = useStore();
   // Optimistic removal (2026-11-29): pending rows stay out of the open dropdown (just-archived/deleted sessions are no longer clickable)
   const [, setOptTick] = useState(0);
@@ -180,10 +186,11 @@ function SidebarSessionsMenu(props: { anchor: DOMRect; onClose: () => void }) {
   // 外部点击/Esc 关闭；触发按钮自身用 data-attr 豁免（否则 mousedown 先关、
   // onClick 再 toggle 会把刚关掉的下拉又打开）。
   useEffect(() => {
+    const exempt = props.triggerSelector ?? "[data-sidebar-sessions-trigger]";
     const onDown = (e: MouseEvent) => {
       const target = e.target as Node;
       if (boxRef.current && boxRef.current.contains(target)) return;
-      if (target instanceof Element && target.closest("[data-sidebar-sessions-trigger]")) return;
+      if (target instanceof Element && target.closest(exempt)) return;
       props.onClose();
     };
     const onKey = (e: KeyboardEvent) => {
@@ -195,7 +202,7 @@ function SidebarSessionsMenu(props: { anchor: DOMRect; onClose: () => void }) {
       document.removeEventListener("mousedown", onDown, true);
       document.removeEventListener("keydown", onKey, true);
     };
-  }, [props.onClose]);
+  }, [props.onClose, props.triggerSelector]);
 
   // 渲染后测量：左缘对齐按钮，底部放不下向上翻，视口钳位（宽 300）。
   useLayoutEffect(() => {
