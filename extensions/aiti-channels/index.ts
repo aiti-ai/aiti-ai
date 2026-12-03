@@ -234,6 +234,8 @@ export default {
     ],
     i18n: {
       en: {
+      "会话工作台": "Session workbench",
+      "IM 广播与日志": "IM broadcast & log",
       "新建什么？": "What do you want to create?",
       "机器人（项目+IM 平台）": "Bot (project + IM platform)",
       "纯项目（稍后接平台）": "Pure project (connect a platform later)",
