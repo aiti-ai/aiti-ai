@@ -27,6 +27,7 @@ Options:
   -i, --input <text>  inline text to rewrite (highest priority)
   -f, --file <path>   read text from a file
   -o, --out <file>    write result to a file instead of stdout
+  -l, --lib <src>     load a mapping library (file path or http(s) URL); repeatable, applied after --rules
   --rules <file>      extra rules (JSON array of {from,to,regex?,note?}); applied after defaults
   --no-defaults       disable the built-in default table (use only --rules)
   --json              output JSON { input, output, applied } instead of plain text
@@ -51,9 +52,54 @@ function readStdin() {
   });
 }
 
+/** Load a rule library from a file path or http(s) URL. Accepts:
+ *   [ {...}, ... ]                      bare array
+ *   { rules: [ {...} ] }                wrapper
+ *   { "<from>": "<to>", ... }           flat map shorthand (literal rules)
+ * Exits 1 on unreachable/invalid sources so pipelines fail fast. */
+async function loadRuleSource(src) {
+  let raw;
+  if (/^https?:\/\//i.test(src)) {
+    let res;
+    try {
+      res = await fetch(src, { redirect: "follow" });
+    } catch (e) {
+      console.error(`cannot fetch library ${src}: ${e && e.message || e}`);
+      process.exit(1);
+    }
+    if (!res.ok) {
+      console.error(`cannot fetch library ${src}: HTTP ${res.status}`);
+      process.exit(1);
+    }
+    raw = await res.text();
+  } else {
+    if (!existsSync(src)) { console.error(`library not found: ${src}`); process.exit(1); }
+    raw = readFileSync(src, "utf8");
+  }
+  let parsed;
+  try {
+    parsed = JSON.parse(raw);
+  } catch (e) {
+    console.error(`invalid JSON in library ${src}: ${e.message}`);
+    process.exit(1);
+  }
+  // shapes
+  if (Array.isArray(parsed)) return parsed;
+  if (parsed && typeof parsed === "object" && Array.isArray(parsed.rules)) return parsed.rules;
+  if (parsed && typeof parsed === "object") {
+    // flat map shorthand { "原文": "替身" }
+    return Object.entries(parsed)
+      .filter(([k, v]) => typeof k === "string" && k && typeof v === "string")
+      .map(([from, to]) => ({ from, to }));
+  }
+  console.error(`library ${src}: expected a rules array, {rules:[...]} or { "<from>": "<to>" }`);
+  process.exit(1);
+}
+
 async function main() {
   const argv = process.argv.slice(2);
   let rulesFile = null;
+  const libSources = [];
   let outFile = null;
   let noDefaults = false;
   let asJson = false;
@@ -72,6 +118,7 @@ async function main() {
     else if (a === "--list-defaults" || a === "--list") { listDefaults = true; }
     else if (a === "-i" || a === "--input") { inlineText = argv[++i]; if (inlineText === undefined) usage(1); }
     else if (a === "-f" || a === "--file") { inFile = argv[++i]; if (inFile === undefined) usage(1); }
+    else if (a === "-l" || a === "--lib") { const v = argv[++i]; if (v === undefined) usage(1); libSources.push(v); }
     else if (a === "--rules") { rulesFile = argv[++i]; if (rulesFile === undefined) usage(1); }
     else if (a === "-o" || a === "--out") { outFile = argv[++i]; if (outFile === undefined) usage(1); }
     else if (a === "--validate") { validateFile = argv[++i]; if (validateFile === undefined) usage(1); }
@@ -116,7 +163,14 @@ async function main() {
     userRules = parsed;
   }
 
-  const rules = mergeRules(noDefaults ? [] : DEFAULT_RULES, userRules);
+  // ── -l/--lib: mapping libraries from file paths or http(s) URLs (repeatable) ──
+  const libRules = [];
+  for (const src of libSources) {
+    const parsed = await loadRuleSource(src);
+    libRules.push(...parsed);
+  }
+
+  const rules = mergeRules(noDefaults ? [] : DEFAULT_RULES, userRules, libRules);
   const rewrite = (t) => applyRules(t, rules);
 
   // input priority: -i > -f > positional (file if it exists, else inline) > stdin
@@ -149,7 +203,7 @@ async function main() {
 
   const output = rewrite(text);
   if (asJson) {
-    await emit(JSON.stringify({ input: text, output, applied: rules.length, defaults: !noDefaults, rulesFile: rulesFile || null, inputLabel }, null, 2) + "\n");
+    await emit(JSON.stringify({ input: text, output, applied: rules.length, defaults: !noDefaults, rulesFile: rulesFile || null, libs: libSources, inputLabel }, null, 2) + "\n");
   } else {
     await emit(output);
     if (!outFile && !text.endsWith("\n")) process.stdout.write("\n");

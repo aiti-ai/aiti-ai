@@ -69,6 +69,9 @@ npx -y @aiti-ai/tts-polyphone -i "一行代码快速演示"                 # �
 npx -y @aiti-ai/tts-polyphone -f input.txt -o spoken.txt           # ③ 文件 → 文件
 npx -y @aiti-ai/tts-polyphone input.txt --json                     # ④ 位置参数 + JSON 报告
 npx -y @aiti-ai/tts-polyphone --no-defaults --rules rules.json -f in.txt
+npx -y @aiti-ai/tts-polyphone -i "文案" -l ./我的映射.json          # ⑤ 加载映射库（文件）
+npx -y @aiti-ai/tts-polyphone -i "文案" -l https://x/lib.json      #     …或 http(s) URL
+npx -y @aiti-ai/tts-polyphone -i "文案" -l a.json -l b.json        #     可重复，按序合并
 npx -y @aiti-ai/tts-polyphone --validate rules.json                # 校验规则文件
 npx -y @aiti-ai/tts-polyphone --list-defaults                      # 打印内置表（JSON）
 ```
@@ -80,7 +83,9 @@ java -cp tts-polyphone.jar pw.aiti.ttspolyphone.Cli -i "一行代码"   # Java�
 cargo run -p tts-polyphone -- -i "一行代码"                         # Rust（bin target）
 ```
 
-参数：`--rules <file>` · `--no-defaults` · `-o/--out <file>` · `--json` · `--validate <file>` · `--list-defaults` · `-h/--help` · `-V/--version`。退出码：0 成功 · 1 用法/IO 错误 · 2 规则校验失败。
+参数：`-i/--input` · `-f/--file` · `-o/--out` · `-l/--lib`（映射库：文件或 http(s) URL，可重复）· `--rules <file>` · `--no-defaults` · `--json` · `--validate <file>` · `--list-defaults` · `-h/--help` · `-V/--version`。
+
+**规则优先级**：内置默认表 → `--rules` → `-l` 映射库（按给定顺序）；同 key 后者覆盖前者。映射库支持三种形态：`[{from,to}]`、`{rules:[…]}`、扁平简写 `{"原文":"替身"}`——AI 可以直接交一份「词→词」映射表。退出码：0 成功 · 1 用法/IO 错误 · 2 规则校验失败。
 
 规则文件是 JSON 数组：`[{"from": "杉山系统", "to": "山山系统", "note": "shan1"}]`。
 
