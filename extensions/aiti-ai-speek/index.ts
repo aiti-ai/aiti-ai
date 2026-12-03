@@ -28,7 +28,7 @@ import { execFile } from "node:child_process";
 import { watch as fsWatch } from "node:fs";
 import { filterByMode, flagMessage } from "./server/speech-filter.ts";
 import { validateRules } from "@aiti-ai/tts-polyphone";
-import { ttsCacheDir, cleanExpired, lruEvict, cacheStats, findCacheFile, contentTypeOf } from "./server/tts-cache.ts";
+import { ttsCacheDir, cleanExpired, lruEvict, cacheStats, findCacheFile, contentTypeOf, cacheFilePath } from "./server/tts-cache.ts";
 import { synthesizeLocal, probeLocal, LocalTtsError } from "./server/tts-local.ts";
 import {
   localPaths, readPrepare, readRuntime, readReady, startService, stopService, tailLog,
@@ -448,7 +448,7 @@ async function edgeSynthToCache(
   const rate = Math.min(2, Math.max(0.5, Number(rateIn) || 1));
   const cacheDir = ttsCacheDir(ctx.configDir);
   const key = createHash("sha256").update(`edge|${voice}|${rate}|${clean}`).digest("hex");
-  const file = join(cacheDir, `${key}.mp3`);
+  const file = cacheFilePath(cacheDir, key, ".mp3");
   if (existsSync(file)) {
     const st = statSyncSafe(file);
     if (st && st.size > 0) return { ok: true, key, file, cached: true, voice, rate };
@@ -754,7 +754,7 @@ async function localSynthesizeBatch(ctx: TtsDirs, texts: string[], voiceIn?: str
         // 80M on CPU runs ~1x realtime and the first request after startup also loads the model.
         timeoutMs: 45000,
       });
-      writeFileSync(join(cacheDir, key + r.ext), r.buf);
+      writeFileSync(cacheFilePath(cacheDir, key, r.ext), r.buf);
       items.push({ text, key, cached: true, ext: r.ext, speakable });
     } catch (e) {
       const err = e as LocalTtsError;
@@ -1934,7 +1934,7 @@ export default {
           if (!it || !it.cached || !it.ext) {
             return json({ ok: false, engine: "local", error: it?.error || r.error || "local synthesis failed", code: it?.code || r.code, voice: r.voice }, it?.code === "not-ready" ? 503 : 502);
           }
-          const file = join(ttsCacheDir(ctx.configDir), it.key + it.ext);
+          const file = cacheFilePath(ttsCacheDir(ctx.configDir), it.key, it.ext);
           try {
             const buf = readFileSync(file);
             return new Response(buf, { headers: { "content-type": contentTypeOf(file), "cache-control": "public, max-age=86400", "x-tts-cache": "miss", "x-tts-engine": "local", "accept-ranges": "bytes" } });
@@ -1949,7 +1949,7 @@ export default {
         const rate = Math.min(2, Math.max(0.5, parseFloat(ctx.searchParams.get("rate") || "1") || 1));
         const cacheDir = ttsCacheDir(ctx.configDir);
         const key = createHash("sha256").update(`edge|${voice}|${rate}|${text}`).digest("hex");
-        const file = join(cacheDir, `${key}.mp3`);
+        const file = cacheFilePath(cacheDir, key, ".mp3");
         // Cache hit with >0B -> serve; 0B counts as corrupt and is re-synthesized.
         if (existsSync(file)) {
           const st = statSyncSafe(file);
@@ -2046,7 +2046,7 @@ export default {
         // 先算 key，区分命中/未命中（0KB 视为损坏，等同未命中，合成时重写覆盖）
         const items = texts.map((text) => {
           const key = createHash("sha256").update(`edge|${voice}|${rate}|${text}`).digest("hex");
-          const st = statSyncSafe(join(cacheDir, `${key}.mp3`));
+          const st = statSyncSafe(cacheFilePath(cacheDir, key, ".mp3"));
           const speakable = /[\u4e00-\u9fffA-Za-z0-9]/.test(text);
           return { text, key, cached: !!st && st.size > 0, speakable };
         });
@@ -2074,7 +2074,7 @@ export default {
                 const a = attempts[ai];
                 if (a.delay) await new Promise((r) => setTimeout(r, a.delay));
                 try {
-                  await synthOne(it.text, a.voice, rate, join(cacheDir, `${it.key}.mp3`));
+                  await synthOne(it.text, a.voice, rate, cacheFilePath(cacheDir, it.key, '.mp3'));
                   it.cached = true;
                   if (a.label === "fallback") it.degraded = true;
                   if (ai > 0) console.log("[aiti-ai-speek][tts-synth-recov]", { text: String(it.text || "").slice(0, 50), attempt: ai + 1, voice: a.voice });
