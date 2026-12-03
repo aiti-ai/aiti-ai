@@ -1503,6 +1503,20 @@ export default {
         return json({ ok: true, ...model });
       }
 
+      // IM 输出显示设置（高级选项）：quiet/compact/full + 工具/思考过程开关。project 省略 = 全局。
+      if (action === "display-save" && req.method === "POST") {
+        const b = await parseBody(req);
+        try {
+          botchannels.saveDisplay(bcCtx(), (form: any) => renderConfig(form), {
+            project: b.project ? String(b.project) : undefined,
+            mode: b.mode ? String(b.mode) : undefined,
+            tool_messages: typeof b.tool_messages === "boolean" ? b.tool_messages : undefined,
+            thinking_messages: typeof b.thinking_messages === "boolean" ? b.thinking_messages : undefined,
+          });
+          return json({ ok: true, note: "已写入配置；重启实例生效" });
+        } catch (e: any) { return json({ ok: false, error: e.message }, 400); }
+      }
+
       // 平台绑定/换凭证：按 project+type 定位 platform options，原子写+备份。
       if (action === "platform-save" && req.method === "POST") {
         const b = await parseBody(req);
