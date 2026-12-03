@@ -698,9 +698,21 @@ export function getSelfAccessUrls(): Array<{ label: string; labelKey?: string; l
   }
   // allowHost 白名单:关闭期间仍可直连的例外域名(用户自己的反代入口,无端口信息)
   for (const h of getAllowLocalHosts()) {
-    out.push({ label: "例外域名（allowHost）", labelKey: "services.selfUrl.allowhost", url: h, authEntry: true });
+    out.push({ label: "例外域名（allowHost）", labelKey: "services.selfUrl.allowhost", url: allowHostUrl(h), authEntry: true });
   }
   return out;
+}
+
+/** 例外域名 → 可点开/可复制的 URL:已有协议原样保留;回环、localhost、IP
+ *  字面量补 http://;其余域名补 https://(操作者的反代入口实际是 TLS 终结
+ *  的公网入口,http 会被浏览器降级拦截)。 */
+export function allowHostUrl(raw: string): string {
+  const s = String(raw || "").trim();
+  if (!s) return s;
+  if (/^https?:\/\//i.test(s)) return s;
+  const host = normalizeHost(s);
+  const loopback = host === "localhost" || host.endsWith(".localhost") || host === "::1" || host.includes(":") || /^\d{1,3}(\.\d{1,3}){3}$/.test(host);
+  return (loopback ? "http://" : "https://") + s.replace(/\/+$/, "");
 }
 
 // ---------------------------------------------------------------------------
