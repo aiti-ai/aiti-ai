@@ -61,20 +61,28 @@ test("mergeSpecs: 精确版本与更高区间冲突时退回 ||", () => {
 });
 
 test("collectDeps: 多扩展冲突声明合并成一条能升级的区间（真实根形态）", () => {
-  const root = join(dir, "extensions");
-  for (const [ext, deps] of [
-    ["aiti-old", { "@aiti-ai/ext-shared": "^0.1.3", react: "18.3.1" }],
-    ["aiti-mid", { "@aiti-ai/ext-shared": "^0.1.4" }],
-    ["aiti-new", { "@aiti-ai/ext-shared": "^0.1.5", "some-pkg": ">=2.0.0" }],
-  ]) {
-    const one = join(root, ext);
-    mkdirSync(one, { recursive: true });
-    writeFileSync(join(one, "package.json"), JSON.stringify({ name: ext, dependencies: deps }));
+  // 测试环境可能带着全局 PI_WEB_PKG_DIR（宿主/server 会话）——必须钉死为无，
+  // 否则真实捆绑根的声明会汇入这个假根的 union
+  const prevPkg = process.env.PI_WEB_PKG_DIR;
+  delete process.env.PI_WEB_PKG_DIR;
+  try {
+    const root = join(dir, "extensions");
+    for (const [ext, deps] of [
+      ["aiti-old", { "@aiti-ai/ext-shared": "^0.1.3", react: "18.3.1" }],
+      ["aiti-mid", { "@aiti-ai/ext-shared": "^0.1.4" }],
+      ["aiti-new", { "@aiti-ai/ext-shared": "^0.1.5", "some-pkg": ">=2.0.0" }],
+    ]) {
+      const one = join(root, ext);
+      mkdirSync(one, { recursive: true });
+      writeFileSync(join(one, "package.json"), JSON.stringify({ name: ext, dependencies: deps }));
+    }
+    const { deps } = collectDeps(root);
+    assert.equal(deps["@aiti-ai/ext-shared"], "^0.1.5", "取交集 → npm 必须升到 0.1.5+");
+    assert.equal(deps.react, "18.3.1");
+    assert.equal(deps["some-pkg"], ">=2.0.0", "复杂 spec 原样保留");
+  } finally {
+    if (prevPkg !== undefined) process.env.PI_WEB_PKG_DIR = prevPkg;
   }
-  const { deps } = collectDeps(root);
-  assert.equal(deps["@aiti-ai/ext-shared"], "^0.1.5", "取交集 → npm 必须升到 0.1.5+");
-  assert.equal(deps.react, "18.3.1");
-  assert.equal(deps["some-pkg"], ">=2.0.0", "复杂 spec 原样保留");
 });
 
 test("pruneShadowedSharedPackage: 删掉每扩展自带的 @aiti-ai/ext-shared 影子副本，其他本地依赖不动", () => {
@@ -102,5 +110,38 @@ test("pruneShadowedSharedPackage: 删掉每扩展自带的 @aiti-ai/ext-shared �
   } finally {
     if (prev === undefined) delete process.env.PI_WEB_EXTENSIONS_DIR; else process.env.PI_WEB_EXTENSIONS_DIR = prev;
     rmSync(exts, { recursive: true, force: true });
+  }
+});
+
+test("collectDeps: 捆绑根（PI_WEB_PKG_DIR/extensions）并入 union，不被 npm 当 extraneous 剪掉", () => {
+  const userRoot = mkdtempSync(join(tmpdir(), "extman-user-"));
+  const bundledPkg = mkdtempSync(join(tmpdir(), "extman-pkg-"));
+  const bundledRoot = join(bundledPkg, "extensions");
+  // 用户根：一个部署副本扩展，只声明自己的依赖
+  mkdirSync(join(userRoot, "aiti-msg-share"), { recursive: true });
+  writeFileSync(join(userRoot, "aiti-msg-share", "package.json"), JSON.stringify({
+    name: "aiti-msg-share", version: "0.1.0", dependencies: { "some-lib": "^1.0.0" },
+  }));
+  // 捆绑根：service-tunnels 扩展声明 service-tunnels 库（消失事件里的被剪包）
+  mkdirSync(join(bundledRoot, "service-tunnels"), { recursive: true });
+  writeFileSync(join(bundledRoot, "service-tunnels", "package.json"), JSON.stringify({
+    name: "service-tunnels", version: "0.1.0", dependencies: { "service-tunnels": "^0.3.84", "@aiti-ai/ext-shared": "^0.1.22" },
+  }));
+
+  const prev = process.env.PI_WEB_PKG_DIR;
+  process.env.PI_WEB_PKG_DIR = bundledPkg;
+  try {
+    const { deps } = collectDeps(userRoot);
+    assert.equal(deps["some-lib"], "^1.0.0", "用户根依赖保留");
+    assert.equal(deps["service-tunnels"], "^0.3.84", "捆绑根的声明进 union——否则 npm install 会剪掉它");
+    assert.equal(deps["@aiti-ai/ext-shared"], "^0.1.22");
+    // 未设 env（旧宿主）→ 行为不变，只扫用户根
+    delete process.env.PI_WEB_PKG_DIR;
+    const { deps: onlyUser } = collectDeps(userRoot);
+    assert.equal(onlyUser["service-tunnels"], undefined, "无捆绑根信息时保持旧行为");
+  } finally {
+    if (prev === undefined) delete process.env.PI_WEB_PKG_DIR; else process.env.PI_WEB_PKG_DIR = prev;
+    rmSync(userRoot, { recursive: true, force: true });
+    rmSync(bundledPkg, { recursive: true, force: true });
   }
 });

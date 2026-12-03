@@ -112,15 +112,24 @@ export function mergeSpecs(specs: string[]): string {
   return specs.every((s) => covers(s, ver)) ? top : fallback;
 }
 
-/** 收集用户扩展根里全部扩展声明的运行时依赖并集。只做静态读文件，不执行任何扩展代码。 */
-export function collectDeps(root = extensionsRoot()): DepsUnion {
-  const byDep: Record<string, Set<string>> = {};
-  const byExt: Record<string, Record<string, string>> = {};
+/** 捆绑扩展根（宿主主包的 extensions/）：这些扩展同样经共享根 node_modules
+ *  解析依赖（装版 extensions/node_modules 是指向 <webRoot>/node_modules 的软链）。
+ *  union 不含它们时，下一轮 npm install 会把捆绑 union 的包当 extraneous 剪掉
+ *  （service-tunnels 消失事件：用户根只有 2 个扩展，一次 reconcile 把 31 个共享
+ *  包剪到 26，service-tunnels 被剪后整个扩展被宿主丢弃 → “未安装”）。 */
+function bundledExtensionsRoot(): string | null {
+  const pkgDir = process.env.PI_WEB_PKG_DIR;
+  if (!pkgDir) return null;
+  const dir = join(pkgDir, "extensions");
+  return statSync(dir, { throwIfNoEntry: false })?.isDirectory() ? dir : null;
+}
+
+function scanDepsDir(root: string, byDep: Record<string, Set<string>>, byExt: Record<string, Record<string, string>>): void {
   let names: string[] = [];
   try {
     names = readdirSync(root).filter((d) => !d.startsWith("."));
   } catch {
-    return { deps: {}, byExt: {} };
+    return;
   }
   for (const name of names) {
     const dir = join(root, name);
@@ -139,6 +148,18 @@ export function collectDeps(root = extensionsRoot()): DepsUnion {
     }
     if (Object.keys(mine).length > 0) byExt[name] = mine;
   }
+}
+
+/** 收集用户扩展根里全部扩展声明的运行时依赖并集。只做静态读文件，不执行任何扩展代码。
+ *  捆绑扩展根（PI_WEB_PKG_DIR/extensions）一并并入：共享根只有一份，npm 按
+ *  package.json 里的并集做增删，漏掉任一 Roots 的声明都会被剪。 */
+export function collectDeps(root = extensionsRoot()): DepsUnion {
+  const byDep: Record<string, Set<string>> = {};
+  const byExt: Record<string, Record<string, string>> = {};
+  // 捆绑根先行、用户根后扫：同名时 byExt 以用户部署副本为准；依赖 Set 并集与顺序无关
+  const bundled = bundledExtensionsRoot();
+  if (bundled && bundled !== root) scanDepsDir(bundled, byDep, byExt);
+  scanDepsDir(root, byDep, byExt);
   const deps: Record<string, string> = {};
   for (const dep of Object.keys(byDep).sort()) deps[dep] = mergeSpecs([...byDep[dep]]);
   return { deps, byExt };
