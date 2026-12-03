@@ -203,6 +203,7 @@ async function op(action: string, label: string) {
     const d = await r.json();
     setState({ busy: false, error: d.error ? `${label}${t("失败：")}${d.error}` : null, msg: d.note || (d.ok ? `${label}${t("完成")}` : null) });
     await refreshStatus(); await refreshSessions();
+    try { window.dispatchEvent(new CustomEvent("aiti-channels:bots-changed")); } catch { /* ignore */ }
   } catch (e: any) { setState({ busy: false, error: `${label}${t("失败：")}` + e.message }); }
 }
 /** 触发 cc-connect reload（热应用）或 restart（自动重启） */
@@ -220,6 +221,7 @@ export async function ccAction(action: string, label: string) {
       setState({ busy: false, error: d.error || (label + t("失败")) });
     }
     await refreshStatus();
+    try { window.dispatchEvent(new CustomEvent("aiti-channels:bots-changed")); } catch { /* ignore */ }
   } catch (e: any) { setState({ busy: false, error: label + t("失败：") + e.message }); }
 }
 
