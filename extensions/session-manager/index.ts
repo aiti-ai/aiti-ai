@@ -543,7 +543,10 @@ const ext = {
     // slot after the sidebar toggle): the phone's new-session entry while the drawer is
     // closed. The button renders from client entry.tsx; this static declaration lists the
     // slot for the manifest / lazy-materialization contract.
-    topbarMobileLeading: [{ id: "new-session", label: "i18n:sm.newSession" }],
+    topbarMobileLeading: [
+      { id: "new-session", label: "i18n:sm.newSession" },
+      { id: "running-sessions", label: "i18n:sm.runningSessions" },
+    ],
     sessionRowMeta: [{ id: "session-tags", label: "i18n:feat.session-tags" }],
     sessionRowActions: [{ id: "star", label: "star", title: "i18n:it.star.title" }],
     workspacePickerActions: [{ id: "manage", label: "i18n:it.manage-workspaces.label" }],
