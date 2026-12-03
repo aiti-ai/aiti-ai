@@ -319,7 +319,7 @@ export function BotChannelsColumn() {
       : state.phase === "needConfig" ? t("mobile.botsNoConfig")
       : t("mobile.botsNotRunning");
     return (
-      <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+      <div data-bot-channels="1" style={{ display: "flex", flexDirection: "column", gap: 8 }}>
         {heading}
         <div style={hint}>{text}</div>
         {state.note && <div style={{ ...hint, fontFamily: "var(--font-mono)", fontSize: 10 }}>{state.note}</div>}
@@ -433,7 +433,7 @@ export function BotChannelsColumn() {
     const docs = PLATFORM_DOCS[bindType];
     const project = openProject.name;
     return (
-      <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+      <div data-bot-channels="1" style={{ display: "flex", flexDirection: "column", gap: 8 }}>
         {heading}
         <button type="button" onClick={() => { setView(null); setErr(""); setMsg(""); setQr({ phase: "idle" }); }}
           style={{ background: "none", border: "none", color: "var(--accent)", fontSize: 12, cursor: "pointer", textAlign: "left", padding: 0 }}>
@@ -480,7 +480,7 @@ export function BotChannelsColumn() {
   // —— 项目设置视图：改名 / workspace（project-patch → 重启生效） ——
   if (openProject && view?.settings) {
     return (
-      <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+      <div data-bot-channels="1" style={{ display: "flex", flexDirection: "column", gap: 8 }}>
         {heading}
         <button type="button" onClick={() => { setView(null); setErr(""); setMsg(""); }}
           style={{ background: "none", border: "none", color: "var(--accent)", fontSize: 12, cursor: "pointer", textAlign: "left", padding: 0 }}>
