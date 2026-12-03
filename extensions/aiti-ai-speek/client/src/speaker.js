@@ -34,6 +34,7 @@ const DEFAULT_SETTINGS = {
   steer: true,
   backgroundContinue: false,
   followScroll: "smart", // smart=智能跟随(默认) | always=始终拉回 | off=只高亮不滚（点进度数字跳回）
+  pronounce: true,       // polyphone disambiguation (@aiti-ai/tts-polyphone defaults; panel toggle for A/B)
 };
 
 const READ_LIMIT = 20; // 单次最多连续播的条数（防止巨长会话一次入播太深）
@@ -806,7 +807,18 @@ function readableSegs(raw, opts) {
   const t = String(raw || "");
   if (!opts?.noMinChars && min > 0 && t.trim().length <= min) return [];
   // trackLines: file-bucket sentence-level follow needs line numbers (the AI-message path doesn't pass them — zero impact)
-  return filterSegments(toSpeechSegments(t, opts?.trackLines ? { trackLines: true } : undefined), state.settings.mode);
+  // disambiguate: polyphone rewrite toggle (settings.pronounce, default on; spoken text only,
+  // the DOM match/highlight text stays untouched)
+  return filterSegments(
+    toSpeechSegments(
+      t,
+      {
+        ...(opts?.trackLines ? { trackLines: true } : {}),
+        disambiguate: state.settings.pronounce !== false,
+      },
+    ),
+    state.settings.mode,
+  );
 }
 
 /** 选择器 hover 补拉：确保一组消息文本已缓存（缺失一次拉取，回填 textCache）——返回 { id: text } */
@@ -1872,7 +1884,7 @@ function handleUpdating(listId) {
         fetchTextBatch(listId, [lastId]).then((tm) => {
           const rw = tm[lastId];
           if (!rw || state.playing === false) return;
-          const segs = filterSegments(toSpeechSegments(rw), state.settings.mode);
+          const segs = filterSegments(toSpeechSegments(rw, { disambiguate: state.settings.pronounce !== false }), state.settings.mode);
           if (!segs.length) return;
           state.curSegStartMap[lastId] = state.curSegs.length;
           state.curSegIds.push(lastId);
@@ -2478,7 +2490,7 @@ export async function speakOnce(rawText, opts = {}) {
     }
   }
 
-  const segs = filterSegments(toSpeechSegments(text), "full");
+  const segs = filterSegments(toSpeechSegments(text, { disambiguate: state.settings.pronounce !== false }), "full");
   if (!segs.length) return { ok: false, code: "empty", error: "nothing speakable" };
 
   // Take the audio channel: pause an ongoing follow-read and restore it afterwards.
