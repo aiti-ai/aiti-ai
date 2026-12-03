@@ -1419,6 +1419,114 @@ test("GET run-status：win32 SCM 服务（probe → windows-service）→ form=s
   }
 });
 
+// ---- register-preflight (cross-platform occupier probing) ----
+
+const pfLaunch = { cmd: "/usr/bin/node", args: ["/opt/pi-web/bin/pi-web.js"], cwd: "/opt/pi-web" };
+const pfRunPid = async () => ({ code: 0, stdout: "1234", stderr: "" });
+
+test("probeRegisterPreflight：free —— 端口无监听 → free", async () => {
+  const fields = await mod.probeRegisterPreflight("linux", 30141, pfLaunch, "piweb", {
+    run: async () => ({ code: 0, stdout: "", stderr: "" }),
+    serviceOwner: async () => null,
+  });
+  assert.equal(fields.state, "free");
+  assert.equal(fields.occupierPid, undefined);
+});
+
+test("probeRegisterPreflight：win32 SCM 服务同名 → self-managed（SCM 名唯一，路径不参与判定）", async () => {
+  const fields = await mod.probeRegisterPreflight("win32", 30141, pfLaunch, "piweb", {
+    run: pfRunPid,
+    serviceOwner: async () => ({ name: "piweb", state: "Running", pathName: "C:\\tools\\nssm.exe" }),
+    cmdlineOf: async () => "",
+  });
+  assert.equal(fields.state, "self-managed");
+  assert.equal(fields.occupierPid, 1234);
+  assert.equal(fields.occupierUnit, "piweb");
+  assert.equal(fields.occupierActive, "Running");
+  assert.equal(fields.matchesCurrent, true);
+});
+
+test("probeRegisterPreflight：win32 目标名大小写不敏感；不同名 → conflict；无 SCM 宿主 → bare + cmdline", async () => {
+  const ci = await mod.probeRegisterPreflight("win32", 30141, pfLaunch, "PiWeb", {
+    run: pfRunPid,
+    serviceOwner: async () => ({ name: "PIWEB", pathName: "C:\\tools\\nssm.exe" }),
+    cmdlineOf: async () => "",
+  });
+  assert.equal(ci.state, "self-managed", "SCM name comparison is case-insensitive");
+
+  const conflict = await mod.probeRegisterPreflight("win32", 30141, pfLaunch, "piweb", {
+    run: pfRunPid,
+    serviceOwner: async () => ({ name: "other-svc", state: "Running", pathName: "C:\\other.exe" }),
+    cmdlineOf: async () => "",
+  });
+  assert.equal(conflict.state, "conflict");
+  assert.equal(conflict.matchesCurrent, false);
+
+  const bare = await mod.probeRegisterPreflight("win32", 30141, pfLaunch, "piweb", {
+    run: pfRunPid,
+    serviceOwner: async () => null,
+    cmdlineOf: async () => "C:\\Program Files\\nodejs\\node.exe C:\\pi-web\\bin\\pi-web.js",
+  });
+  assert.equal(bare.state, "bare");
+  assert.ok(String(bare.occupierExecStart).includes("pi-web.js"), "bare occupier shows its cmdline");
+});
+
+test("probeRegisterPreflight：darwin 同程序 → self-managed；不同程序 → bare", async () => {
+  const same = await mod.probeRegisterPreflight("darwin", 30141, pfLaunch, "piweb", {
+    run: pfRunPid,
+    serviceOwner: async () => null,
+    cmdlineOf: async () => "/usr/local/bin/node /opt/pi-web/bin/pi-web.js",
+  });
+  assert.equal(same.state, "self-managed");
+  assert.equal(same.matchesCurrent, true);
+
+  const diff = await mod.probeRegisterPreflight("darwin", 30141, pfLaunch, "piweb", {
+    run: pfRunPid,
+    serviceOwner: async () => null,
+    cmdlineOf: async () => "/usr/sbin/nginx -g daemon off;",
+  });
+  assert.equal(diff.state, "bare");
+  assert.equal(diff.matchesCurrent, false);
+});
+
+test("probeRegisterPreflight：linux persistent unit 同名 → self-managed；transient → bare；不同名 → conflict", async () => {
+  const systemctlOutput = [
+    "UnitFileState=enabled",
+    "FragmentPath=/etc/systemd/system/piweb.service",
+    "ActiveState=active",
+    "ExecStart=={ path=/usr/bin/node ; argv[]={/usr/bin/node} }",
+  ].join("\n");
+  const run = async (_cmd, args) => {
+    if (args[0] === "show") return { code: 0, stdout: systemctlOutput, stderr: "" };
+    return pfRunPid();
+  };
+  const cgroupOf = () => "0::/system.slice/piweb.service";
+
+  const managed = await mod.probeRegisterPreflight("linux", 30141, pfLaunch, "piweb", { run, serviceOwner: async () => null, cgroupOf });
+  assert.equal(managed.state, "self-managed");
+  assert.equal(managed.occupierUnit, "piweb.service");
+  assert.equal(managed.matchesCurrent, true);
+
+  const transient = await mod.probeRegisterPreflight("linux", 30141, pfLaunch, "piweb", {
+    run: async (_c, args) => args[0] === "show" ? { code: 0, stdout: "UnitFileState=\n", stderr: "" } : pfRunPid(),
+    serviceOwner: async () => null,
+    cgroupOf,
+  });
+  assert.equal(transient.state, "bare", "transient unit is not hosting");
+  assert.equal(transient.occupierUnit, null);
+
+  const conflict = await mod.probeRegisterPreflight("linux", 30141, pfLaunch, "other", { run, serviceOwner: async () => null, cgroupOf });
+  assert.equal(conflict.state, "conflict");
+});
+
+test("buildWinServiceProbeScript：props 可带 PathName（preflight 的 ExecStart 等价物），默认不变", () => {
+  const withPath = mod.buildWinServiceProbeScript(12345, "Name, State, PathName");
+  assert.ok(withPath.includes("PathName"), "custom props plumbed into Select-Object");
+  const plain = mod.buildWinServiceProbeScript(12345);
+  assert.ok(!plain.includes("PathName"), "default props unchanged");
+  assert.ok(plain.includes("Get-CimInstance Win32_Service"));
+});
+
 // ---- assist-plan (terminal stop/unregister via the assistant) ----
 
 test("POST assist-plan：stop-service config 生成（无 service 段=纯 byPort 裸进程）", async () => {
