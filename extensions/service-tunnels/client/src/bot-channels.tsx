@@ -563,7 +563,7 @@ export function BotChannelsColumn() {
           {pickerList.length === 0 && <div style={hint}>{t("mobile.botsNoPlatforms")}</div>}
           {pickerList.map((p) => (
             <button key={p} type="button" style={btn} onClick={() => { setView({ project: view.project ?? projects[0]?.name, bind: p }); setQr({ phase: "idle" }); }}>
-              {p}{p === "weixin" ? " · 扫码" : PLATFORM_FIELDS[p] ? " · 手填" : ""}
+              {p}{p === "weixin" ? t("mobile.bcScanTag") : PLATFORM_FIELDS[p] ? t("mobile.bcManualTag") : ""}
             </button>
           ))}
           <button type="button" style={btn} onClick={() => { setView(null); }}>‹ {t("mobile.bcBackToList")}</button>
