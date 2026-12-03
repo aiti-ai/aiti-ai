@@ -11,7 +11,13 @@
 import { readFileSync, statSync, existsSync } from "node:fs";
 import { applyRules, mergeRules, validateRules, applyPolyphone, DEFAULT_RULES } from "./index.mjs";
 
-const VERSION = "0.2.0";
+const VERSION = (() => {
+  try {
+    return JSON.parse(readFileSync(new URL("./package.json", import.meta.url), "utf8")).version;
+  } catch {
+    return "0.2.0";
+  }
+})();
 
 function usage(code = 0) {
   const out = `tts-polyphone v${VERSION} — Chinese TTS polyphone disambiguation (same-pronunciation rewriting)
