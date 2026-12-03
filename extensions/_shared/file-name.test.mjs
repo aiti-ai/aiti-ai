@@ -5,7 +5,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-const { extOf, middleEllipsisName, middleEllipsisPath } = await import("./file-name.ts");
+const { extOf, middleEllipsisName, middleEllipsisPath, middleEllipsisNameToFit, middleEllipsisPathToFit } = await import("./file-name.ts");
 
 test("extOf: plain / dotfile / trailing dot / multi-dot", () => {
   assert.equal(extOf("a.tsx"), ".tsx");
@@ -80,4 +80,48 @@ test("middleEllipsisPath: long first segment still fits max", () => {
   assert.ok(out.length <= 28);
   assert.ok(out.includes("…"));
   assert.ok(out.endsWith(".tsx"));
+});
+
+// ── pixel-fitting variants (fitByBudget) ──
+const px6 = (s) => s.length * 6;
+
+test("middleEllipsisNameToFit: full name kept when it measures within the width", () => {
+  assert.equal(middleEllipsisNameToFit("short.ts", 200, px6), "short.ts");
+  assert.equal(middleEllipsisNameToFit("exactly-fits-30-chars-ok.tsx", 29 * 6, px6), "exactly-fits-30-chars-ok.tsx");
+});
+
+test("middleEllipsisNameToFit: abbreviates only as much as the width demands", () => {
+  const name = "component-list-item-view.spec.tsx"; // 33 chars, fixed budget 24 would cut harder
+  const out = middleEllipsisNameToFit(name, 180, px6); // 180px = 30 chars at 6px/char
+  assert.ok(px6(out) <= 180, "fitted output must measure within maxWidthPx");
+  assert.ok(out.length > 24, "pixel fitting keeps more characters than the fixed 24 budget");
+  assert.ok(out.startsWith("component-"));
+  assert.ok(out.endsWith(".tsx"));
+  assert.ok(out.includes("…"));
+});
+
+test("middleEllipsisNameToFit: ultra-narrow width degrades to the floor budget", () => {
+  const out = middleEllipsisNameToFit("component-list-item-view.spec.tsx", 20, px6);
+  assert.ok(px6(out) <= 20 + px6("…"), "floor-budget output still bounded (monotonic search may include the ellipsis char)");
+  assert.ok(out.length <= 8);
+});
+
+test("middleEllipsisPathToFit: fits the path form to width", () => {
+  const path = "a/b/component-list-item-view.spec.tsx";
+  const out = middleEllipsisPathToFit(path, 24 * 6, px6);
+  assert.ok(px6(out) <= 24 * 6);
+  assert.ok(out.startsWith("a/"));
+  assert.ok(out.endsWith(".tsx"));
+});
+
+test("fit helpers: zero/invalid width and empty text pass through untouched", () => {
+  assert.equal(middleEllipsisNameToFit("anything.bin", 0, px6), "anything.bin");
+  assert.equal(middleEllipsisNameToFit("", 100, px6), "");
+  assert.equal(middleEllipsisPathToFit("a/b.ts", -5, px6), "a/b.ts");
+});
+
+test("fit helpers: dead measure (no canvas) keeps the text untouched", () => {
+  const dead = () => 0;
+  assert.equal(middleEllipsisNameToFit("very-long-name.ts", 100, dead), "very-long-name.ts");
+  assert.equal(middleEllipsisPathToFit("a/very-long-name.ts", 100, dead), "a/very-long-name.ts");
 });

@@ -5,14 +5,14 @@
  * @mention、git 状态徽标 + 目录「含变更」点。工具栏：+ 菜单（新建/上传）、变更面板、刷新。
  * 开放点：window.__aitiFolder.registerAction（其他扩展注册目录级工具条按钮）。
  */
-import { useState, useEffect, useRef, useCallback, useMemo } from "react";
+import { useState, useEffect, useRef, useCallback, useMemo, useLayoutEffect } from "react";
 import { apiUrl, t, getFileTabs, closeFileTabs, extSvc, extEnsureMaterialized, extOnSvcChange, openFileDiff, openFile, getLocale } from "./host-shim";
 import { useDockCommands, useDockHeaderState, useDockHeaderMenuItems, writeBlockCollapsed, usePresent, closePanel } from "@aiti-ai/ext-shared/ext-float-dock";
 import type { DockMenuItem } from "@aiti-ai/ext-shared/ext-float-dock";
 import { lastSeg, normSlash, dirOf, relTo, relFromBase, joinPath, buildGitByPath, buildChangedDirs, fetchEntries, peekEntries, fetchList, peekList, recentProjects, displayCwd, buildSearchTree, invalidateEntries, groupContentMatches, type SearchTreeNode } from "./lib";
 import { watchDir } from "./folder-watch";
 import { GitBadge, FolderIcon, CaretIcon, CheckIcon, MiRefresh, MiExternal, MiPencil, MiMove, MiAt, MiInfo, MiDownload, MiUpload, MiTrash, MiFilePlus, MiFolderPlus, MiFolderUp, MiCopy, MiCopyTo, MiArrowUp, MiSearch, MiPin, MiPinOff, MiEyeOff, MiPlus, MiMinus, MiGitCompare, MiUndo, MiX, MiCloseLeft, MiCloseRight, MiCloseAll, MiFolderOpen, PlusIcon, TerminalIcon, ChangesIcon, SelIcon } from "./icons";
-import { middleEllipsisName, middleEllipsisPath } from "@aiti-ai/ext-shared/file-name";
+import { middleEllipsisName, middleEllipsisNameToFit, middleEllipsisPathToFit } from "@aiti-ai/ext-shared/file-name";
 import { FileTypeIcon } from "@aiti-ai/ext-shared/file-type-icons";
 import { FolderSwitcher } from "./folder-switcher";
 import { isFolderPinned, toggleFolderPin, folderItemKey, removeFolderInstance } from "./folder-dock";
@@ -811,6 +811,8 @@ function ChangedFileRow(o: { st: any; root: string; cwd: string; onOpenFile: (p:
   const { st, root, cwd, onOpenFile, onAtMention, onTrash, t: tt, onRefresh, staged, untracked, onGitIgnore, gitOp, onRequestDiscard } = o;
   const [hovered, setHovered] = useState(false);
   const rel = relFromBase(st.filePath, root) || st.filePath;
+  // Width-aware relative path label (same fit-to-width scheme as the tree rows).
+  const [relLabel, relLabelRef] = useFitLabel(rel, "path");
   const gitBtn = (title: string, label: string, fn: () => void, key: string, color = "var(--text-dim)") => (
     <button key={key} type="button" title={title} aria-label={title}
       onClick={(e) => { e.stopPropagation(); fn(); }}
@@ -821,7 +823,7 @@ function ChangedFileRow(o: { st: any; root: string; cwd: string; onOpenFile: (p:
       onMouseEnter={()=>setHovered(true)} onMouseLeave={()=>setHovered(false)}
       style={{ position:"relative", display:"flex", alignItems:"center", gap:6, paddingLeft:10, paddingRight:8, height:24, cursor:"pointer", borderRadius:4, userSelect:"none", background:hovered?"var(--bg-hover)":"transparent" }}>
       <GitBadge status={st} t={tt} />
-      <span style={{fontSize:12,color:"var(--text)",overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap",flex:1}}>{middleEllipsisPath(rel, 28)}</span>
+      <span ref={relLabelRef} style={{fontSize:12,color:"var(--text)",overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap",flex:1}}>{relLabel}</span>
       {/* hover = git 快捷钮（＋/diff/✕，2026-11-24 用户拍板恢复）+ ⋮（文件动作全量菜单，快捷钮 @/🗑/⬇ 隐藏防叠压） */}
       {gitOp ? (
         <span data-fileops style={{ display:"flex", alignItems:"center", gap:2, opacity:hovered?1:0, transition:"opacity 0.12s", flexShrink:0 }}>
@@ -1160,6 +1162,42 @@ function MiArrowDownSmall() {
 }
 
 
+// ── Width-aware label abbreviation (head+…+tail fitted to the real span width) ──
+// Fixed character budgets abbreviate names even in wide sidebars; instead, measure
+// the actual span and only step in when the text really overflows. Re-measured
+// after every render, so sidebar resizes and badge show/hide re-fit without any
+// observers (setState bails out when the fitted label is unchanged). Canvas loss
+// (test stubs) makes everything "fit" — the CSS overflow guard stays as backstop.
+let fitMeasureCtx: CanvasRenderingContext2D | null | undefined;
+function labelMeasurer(el: any): (s: string) => number {
+  const doc: Document | null | undefined = el?.ownerDocument;
+  if (!doc) return () => 0;
+  if (fitMeasureCtx === undefined) {
+    try { fitMeasureCtx = doc.createElement("canvas").getContext("2d"); } catch { fitMeasureCtx = null; }
+  }
+  const ctx = fitMeasureCtx;
+  if (!ctx) return () => 0;
+  const cs = doc.defaultView?.getComputedStyle(el);
+  if (cs) ctx.font = `${cs.fontStyle} ${cs.fontWeight} ${cs.fontSize} ${cs.fontFamily}`;
+  return (s: string) => ctx.measureText(s).width;
+}
+
+function useFitLabel(text: string, kind: "name" | "path"): [string, any] {
+  const ref = useRef<any>(null);
+  const [label, setLabel] = useState(text);
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const avail = el.clientWidth;
+    if (!(avail > 0)) return;
+    const m = labelMeasurer(el);
+    if (m(text) <= avail) { setLabel((prev) => (prev === text ? prev : text)); return; }
+    const fit = kind === "path" ? middleEllipsisPathToFit(text, avail, m) : middleEllipsisNameToFit(text, avail, m);
+    setLabel((prev) => (prev === fit ? prev : fit));
+  });
+  return [label, ref];
+}
+
 function TreeNode(o: any) {
   const node=o.node, depth=o.depth, cwd=o.cwd, expanded=o.expanded, onToggle=o.onToggle, onOpenFile=o.onOpenFile, onOpenFolder=o.onOpenFolder, onAtMention=o.onAtMention, onTrash=o.onTrash, onChanged=o.onChanged, gitByPath=o.gitByPath, changedDirs=o.changedDirs, hlPath=o.highlightPath, tt=o.t, root=o.root;
   const isGitRepo: boolean = o.isGitRepo === true; // parent scan says this dir carries its own .git
@@ -1177,6 +1215,9 @@ function TreeNode(o: any) {
   const [loaded, setLoaded] = useState<boolean>(node.loaded||false);
   const [loading, setLoading] = useState(false);
   const [hovered, setHovered] = useState(false);
+  // Width-aware name label: full name while it fits the actual span width; the
+  // head+…+tail fit search only kicks in when the text really overflows.
+  const [nameLabel, nameLabelRef] = useFitLabel(node.name, "name");
   // 子树刷新序号：本节点被强拉时递增，向下传给已挂载的子孙节点，实现只刷本子树不动其他分支
   const [downSeq, setDownSeq] = useState(0);
   const parentSeq: number = o.refreshSeq ?? 0;
@@ -1266,7 +1307,7 @@ function TreeNode(o: any) {
           <svg width={10} height={10} viewBox="0 0 10 10" fill="none" stroke="var(--text-dim)" strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round" style={{flexShrink:0, transform:open?"rotate(90deg)":"none", transition:"transform 0.1s"}}><polyline points="3 2 7 5 3 8"/></svg>
         ) : <span style={{width:10,flexShrink:0}} />}
         <span style={{flexShrink:0, display:"flex", alignItems:"center"}}>{node.isDir?<FolderIcon open={open}/>:(<FileTypeIcon name={node.name} size={13}/>)}</span>
-        <span style={{fontSize:12, color: node.ignored ? "var(--text-dim, #777)" : "var(--text)", fontStyle: node.ignored ? "italic" : "normal", opacity: node.ignored ? 0.75 : 1, overflow:"hidden", textOverflow:"ellipsis", whiteSpace:"nowrap", flex:1}} title={node.ignored ? (node.name === ".git" ? ct("files.ignoredGitInternalTip", { path: node.fullPath }) : ct("files.ignoredByRulesTip", { path: node.fullPath })) : node.fullPath}>{middleEllipsisName(node.name, 18)}</span>
+        <span ref={nameLabelRef} style={{fontSize:12, color: node.ignored ? "var(--text-dim, #777)" : "var(--text)", fontStyle: node.ignored ? "italic" : "normal", opacity: node.ignored ? 0.75 : 1, overflow:"hidden", textOverflow:"ellipsis", whiteSpace:"nowrap", flex:1}} title={node.ignored ? (node.name === ".git" ? ct("files.ignoredGitInternalTip", { path: node.fullPath }) : ct("files.ignoredByRulesTip", { path: node.fullPath })) : node.fullPath}>{nameLabel}</span>
         {loading ? <svg width={10} height={10} viewBox="0 0 24 24" fill="none" stroke="var(--text-dim)" strokeWidth={2} strokeLinecap="round" style={{animation:"spin 0.8s linear infinite"}}><path d="M21 12a9 9 0 1 1-5.7-8.4"/></svg> : null}
         {(!hovered && !node.isDir && git) ? <GitBadge status={git} t={tt} /> : null}
         {(!hovered && containsGit) ? (
