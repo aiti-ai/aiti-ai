@@ -257,7 +257,8 @@ win-svchost 探测失败（非管理员）时链自动落 win-task——auto 的
 | B2 测试 | ✅ | 新增 7 项：指纹、矩阵、能力探测、在位指纹（SCM/schtasks/foreign）、管理员/nssm 探测、register 守卫+logFile+持久化、settings 写入；**93/93 全绿**（含另一会话新增的 13 项 persist-env/preflight 测试，无回归） |
 | B3 面板 + i18n | ✅ | SvcManagerCard 预检面板渲染管理器选择（可用项过滤、占用者预选、切换双明示 + replace）；i18n en/zh-CN 各 4 键；esbuild TSX 校验通过；service-tunnels 测试 100/100 |
 | C1 docs/agents 注记 | ✅ | `docs/agents/service-manager-selection.md` |
-| 交叉协作发现 | ✅ | 实施期间另一会话在同一区域合入 8 个提交（persist-env/preflight 探测/确认弹窗）——本方案改动基于其上重放，矩阵/守卫与其 persist-env 测试无冲突，全量测试互证通过 |
+| 交叉协作发现 | ✅ | 实施期间另一会话在同一区域合入 8 个提交（persist-env/preflight 探测/确认弹窗/clickable-pid 等）——本方案改动基于其上重放，矩阵/守卫与其 persist-env 测试无冲突，全量测试互证通过 |
+| 提交 | ✅ | `627f28bbc`（aiti-updater 核心 + 测试 + 两份文档）。**归属注记**：B3 的 SvcManagerCard/i18n 改动被并行会话的提交 `9bb5ab2f3` 随工作树一并打包入库（内容完整，提交信息未体现）；B1/B2 在 `627f28bbc` |
 | A1–A4（私有工作区） | ⏳ | 待工作区按 §3.3/§3.4 实施；发布前 `win-svchost` 不进矩阵（能力探测=false），不影响现有行为 |
 
 ## 10. 总结
