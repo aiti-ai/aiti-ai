@@ -55,7 +55,7 @@ const pfName = (type: string) => t(PLATFORM_SRC[type]?.name || platformSchema(ty
 type BotRow = {
   name: string; agent_type: string | null; platforms: string[]; sessions_count: number | null;
   bound: boolean; card_mode: string; work_dir: string | null; allow_from: string | null;
-};
+  pending?: boolean;};
 let botsCache: { bots: BotRow[]; configOnly?: BotRow[]; running: boolean; version: string | null; mgmtReachable: boolean; mgmtError?: string | null } | null = null;
 
 async function fetchBots(instance: string) {
@@ -717,7 +717,7 @@ export function TabBots({ instance }: { instance: string }) {
   const reload = async () => {
     try {
       const d = await fetchBots(instance);
-      setBots([...(d.bots || []), ...(d.configOnly || [])]);
+      setBots([...(d.bots || []), ...(d.configOnly || []).map((x: any) => ({ ...x, pending: true }))]);
       setMeta({ running: d.running, version: d.version, mgmtReachable: d.mgmtReachable, mgmtError: d.mgmtError });
     } catch (e: any) { setErr(e.message); }
   };
@@ -767,7 +767,7 @@ export function TabBots({ instance }: { instance: string }) {
             <span style={{ fontSize: 13, fontWeight: 700, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis" }}>{b.name}</span>
             {b.platforms.map((p) => <span key={p} style={chip("rgba(99,102,241,0.12)", "var(--accent, #6366f1)")}>{pfName(p)}</span>)}
             <span style={chip(b.bound ? "rgba(34,197,94,0.15)" : "rgba(245,158,11,0.18)", b.bound ? "#16a34a" : "#d97706")}>{b.bound ? t("Bound") : t("Unbound")}</span>
-            <span style={chip("rgba(127,127,127,0.12)", "var(--text-muted, #6b7280)")}>{b.card_mode}</span>
+            {(b as any).pending && <span style={chip("rgba(99,102,241,0.14)", "var(--accent, #6366f1)")} title={t("已写入 config，重启实例后生效")}>{t("待重启")}</span>}
             {b.sessions_count != null && <span style={{ fontSize: 11, color: "var(--text-muted, #6b7280)", whiteSpace: "nowrap" }}>{`${t("Sessions")} ${b.sessions_count}`}</span>}
             <span style={{ flex: "1 1 120px", minWidth: 0, fontSize: 11, color: "var(--text-muted, #6b7280)", fontFamily: "monospace", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{b.work_dir || ""}</span>
             <span style={{ display: "flex", gap: 6, flexShrink: 0 }}>

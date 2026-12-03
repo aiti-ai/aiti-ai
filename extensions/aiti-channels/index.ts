@@ -234,6 +234,11 @@ export default {
     ],
     i18n: {
       en: {
+      "换 bin 重启": "Reload binary",
+      "换 bin 重启会中断运行中的会话并加载已安装的新版本。继续？": "Reloading the binary interrupts running sessions and loads the installed version. Continue?",
+      "原版管理台 ↗": "Native admin UI ↗",
+      "待重启": "Pending restart",
+      "已写入 config，重启实例后生效": "Written to the config; applies after the instance restarts",
       "已保存 allow_from": "Saved allow_from",
       "活跃会话": "Active sessions",
       "无活跃会话（IM 里给机器人发消息激活）": "No active sessions (message the bot in IM to activate)",
@@ -1851,12 +1856,18 @@ export default {
               allow_from: pc.allow_from || null,
             };
           }),
-          // config-only projects (visible even when the instance is down / old cc-connect without mgmt)
-          configOnly: r.status !== 200 ? projCfg.map((pc: any) => ({
-            name: pc.name, agent_type: pc.agent || null, platforms: (pc.platforms || []).map((y: any) => y.type),
-            sessions_count: null, heartbeat_enabled: false, bound: (pc.platforms || []).length > 0,
-            card_mode: modes.byProject[pc.name] || modes.global || "legacy", work_dir: (pc.agentOptions && pc.agentOptions.work_dir) || pc.work_dir || null, allow_from: pc.allow_from || null,
-          })) : [],
+          // config-only projects: in the config but missing from the runtime list
+          // (instance down, old cc-connect, OR freshly written pending a restart —
+          // the panel renders these as "pending restart" rows instead of a black hole)
+          configOnly: (() => {
+            const runtimeNames = new Set(projects.map((pj: any) => pj.name));
+            const source = r.status === 200 ? projCfg.filter((pc: any) => !runtimeNames.has(pc.name)) : projCfg;
+            return source.map((pc: any) => ({
+              name: pc.name, agent_type: pc.agent || null, platforms: (pc.platforms || []).map((y: any) => y.type),
+              sessions_count: null, heartbeat_enabled: false, bound: (pc.platforms || []).length > 0,
+              card_mode: modes.byProject[pc.name] || modes.global || "legacy", work_dir: (pc.agentOptions && pc.agentOptions.work_dir) || pc.work_dir || null, allow_from: pc.allow_from || null,
+            }));
+          })(),
           mgmtError: r.status === 0 ? r.error : null,
         });
       }
