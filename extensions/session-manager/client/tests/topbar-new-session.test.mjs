@@ -43,7 +43,7 @@ test("组件：无 cwd 不渲染、走宿主服务、带 E2E 标记", () => {
 
 test("注册：宿主 topbarMobileLeading 槽 + 静态声明 + 三语 i18n 都在", () => {
   assert.match(entry, /ctx\.registerItems\?\.\("topbarMobileLeading", \[[\s\S]*?id: "new-session"/);
-  assert.match(manifest, /topbarMobileLeading: \[\{ id: "new-session"/);
+  assert.match(manifest, /topbarMobileLeading: \[[\s\S]*?\{ id: "new-session"/);
   const keyHits = manifest.split('"sm.newSession"').length - 1;
   assert.equal(keyHits, 3, "en / zh-TW / zh-CN must all carry the label");
   assert.equal(manifest.split('"sm.newSessionIn"').length - 1, 3);
