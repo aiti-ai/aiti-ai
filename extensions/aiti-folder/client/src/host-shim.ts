@@ -108,6 +108,11 @@ export function t(key: string, params?: Record<string, unknown>): string {
   const fn = _ctx?.t as ((key: string, params?: Record<string, unknown>) => string) | undefined;
   return typeof fn === "function" ? fn(key, params) : key;
 }
+/** getLocale()：current UI locale (follows the host language setting; navigator fallback). */
+export function getLocale(): string {
+  const fn = _ctx?.getLocale as (() => string) | undefined;
+  return typeof fn === "function" ? fn() : (typeof navigator !== "undefined" ? navigator.language : "en");
+}
 /** getFileTabs()：当前打开 tab 清单（数组序=打开序；批量关闭原语；宿主未提供时返回空数组）。 */
 export function getFileTabs(): { id: string; filePath: string; kind?: "file" | "folder"; pinned?: boolean }[] {
   const fn = _ctx?.getFileTabs as (() => unknown[]) | undefined;
