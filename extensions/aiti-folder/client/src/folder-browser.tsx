@@ -11,7 +11,7 @@ import { useDockCommands, useDockHeaderState, useDockHeaderMenuItems, writeBlock
 import type { DockMenuItem } from "@aiti-ai/ext-shared/ext-float-dock";
 import { lastSeg, normSlash, dirOf, relTo, relFromBase, joinPath, buildGitByPath, buildChangedDirs, fetchEntries, peekEntries, fetchList, peekList, recentProjects, displayCwd, buildSearchTree, invalidateEntries, groupContentMatches, type SearchTreeNode } from "./lib";
 import { watchDir } from "./folder-watch";
-import { GitBadge, FolderIcon, CaretIcon, CheckIcon, MiRefresh, MiExternal, MiPencil, MiMove, MiAt, MiInfo, MiDownload, MiUpload, MiTrash, MiFilePlus, MiFolderPlus, MiFolderUp, MiCopy, MiCopyTo, MiArrowUp, MiSearch, MiPin, MiPinOff, MiEyeOff, MiPlus, MiMinus, MiGitCompare, MiUndo, MiX, MiCloseLeft, MiCloseRight, MiCloseAll, MiFolderOpen, PlusIcon, TerminalIcon, ChangesIcon } from "./icons";
+import { GitBadge, FolderIcon, CaretIcon, CheckIcon, MiRefresh, MiExternal, MiPencil, MiMove, MiAt, MiInfo, MiDownload, MiUpload, MiTrash, MiFilePlus, MiFolderPlus, MiFolderUp, MiCopy, MiCopyTo, MiArrowUp, MiSearch, MiPin, MiPinOff, MiEyeOff, MiPlus, MiMinus, MiGitCompare, MiUndo, MiX, MiCloseLeft, MiCloseRight, MiCloseAll, MiFolderOpen, PlusIcon, TerminalIcon, ChangesIcon, SelIcon } from "./icons";
 import { middleEllipsisName, middleEllipsisPath } from "@aiti-ai/ext-shared/file-name";
 import { FileTypeIcon } from "@aiti-ai/ext-shared/file-type-icons";
 import { FolderSwitcher } from "./folder-switcher";
@@ -1383,9 +1383,15 @@ export function FolderBrowser(props: any) {
     if (!plusOpen) return;
     const menu = plusMenuRef.current;
     if (!menu) return;
-    // dock 模式：锚点 = 头行按钮矩形（命令 payload 传入）；非 dock：工具栏 + 按钮
+    // dock mode: anchor = header-button rect (passed via command payload); toolbar mode: the
+    // toolbar + button. No anchor (create/upload fired from the dock ⋯ menu — no toolbar row):
+    // fall back to upper-center viewport placement so the popup stays reachable.
     const a = plusAnchor ?? (plusRef.current ? plusRef.current.getBoundingClientRect() : null);
-    if (!a) return;
+    if (!a) {
+      const m0 = menu.getBoundingClientRect();
+      setPlusPos({ left: Math.max(8, (window.innerWidth - m0.width) / 2), top: Math.max(8, Math.min(96, window.innerHeight * 0.18)) });
+      return;
+    }
     const m = menu.getBoundingClientRect();
     const gap = 4, pad = 8;
     let top = a.bottom + gap;
@@ -1412,6 +1418,10 @@ export function FolderBrowser(props: any) {
   const [moreRenameName, setMoreRenameName] = useState("");
   const [moreBusy, setMoreBusy] = useState(false);
   const [moreInfoOpen, setMoreInfoOpen] = useState(false);
+  // Inline create inside the ⋯ menu (same UX as the + menu: icon row opens the name input;
+  // on success the menu closes and a created file opens right away)
+  const [moreKind, setMoreKind] = useState<string | null>(null); // "file" | "folder" | null
+  const [moreName, setMoreName] = useState("");
   // 根目录移动/复制弹窗：null=关，"move"/"copy"=弹窗模式（共用 TransferDialog）
   const [moreTransfer, setMoreTransfer] = useState<null | "move" | "copy">(null);
   const moreRef = useRef<HTMLDivElement | null>(null);
@@ -1686,10 +1696,18 @@ export function FolderBrowser(props: any) {
     if(last && Date.now() - last.ts < 10000 && last.root === root) revealPath(last.root, last.target);
     return ()=>window.removeEventListener("pi-web:folder-reveal", onReveal as EventListener);
   }, [root, revealPath]);
-  // + 菜单点外部关闭
+  // Close the + menu on outside mousedown. The popup itself renders OUTSIDE plusRef (fixed
+  // positioning), so the check must exempt the popup's interior too — otherwise menu-item
+  // clicks are never received (the menu unmounts during mousedown), which showed up as
+  // "New File disappears on click". When plusRef is absent (dock mode) only the popup
+  // interior is exempted.
   useEffect(()=>{
     if(!plusOpen) return;
-    const onDown = (e: any)=>{ if(plusRef.current && !plusRef.current.contains(e.target)) setPlusOpen(false); };
+    const onDown = (e: any)=>{
+      const el = e.target as Element | null;
+      if (el && ((plusRef.current && plusRef.current.contains(el)) || (plusMenuRef.current && plusMenuRef.current.contains(el)))) return;
+      setPlusOpen(false);
+    };
     document.addEventListener("mousedown", onDown);
     return ()=>document.removeEventListener("mousedown", onDown);
   }, [plusOpen]);
@@ -1706,8 +1724,9 @@ export function FolderBrowser(props: any) {
     if(moreOpen){ setMoreOpen(false); return; }
     const r = e.currentTarget.getBoundingClientRect();
     // 菜单固定视口定位（同 DirOpsMenu）：left 夹在视口内；底部空间不足时向上翻转。
-    // 估算菜单高度：3 图标排（含关闭排）+ 7 文字行 + Git + 7 分隔线 + padding + gap ≈ 350，用 420 留 buffer；上下都不够时贴顶。
-    const mh = 420;
+    // Height estimate: 4 icon rows (incl. close row) + 8 text rows + Git + 8 separators +
+    // padding + gap ≈ 400; use 480 as buffer; clamp to top when neither side fits.
+    const mh = 480;
     const menuWidth = 230;
     const left = Math.max(8, Math.min(r.right - menuWidth, window.innerWidth - menuWidth - 8));
     const overflowDown = r.bottom + 4 + mh > window.innerHeight;
@@ -1976,24 +1995,27 @@ export function FolderBrowser(props: any) {
     }catch(e:any){ setUploadMsg({err:e&&e.message?e.message:String(e)}); setPendingTrash(null); }
     finally{ setTrashBusy(false); }
   }, [pendingTrash, trashBusy]);
-  const handleCreate = useCallback(async ()=>{
-    const name = newName.trim();
-    if(!name||!newKind||createBusy) return;
-    const endpoint = newKind==="file" ? "/api/extensions/aiti-folder/create-file" : "/api/extensions/aiti-folder/create-folder";
+  // Create file/folder (shared by the + menu and the ⋯ menu): refresh the tree on success;
+  // open a created file right away. `done` lets each caller clear its own input state and
+  // close its own menu.
+  const runCreate = useCallback(async (kind: string | null, rawName: string, done: () => void) => {
+    const name = rawName.trim();
+    if(!name||!kind||createBusy) return;
+    const endpoint = kind==="file" ? "/api/extensions/aiti-folder/create-file" : "/api/extensions/aiti-folder/create-folder";
     setCreateBusy(true);
     try{
       const r = await fetch(apiUrl(endpoint), { method:"POST", headers:{"content-type":"application/json"}, body: JSON.stringify({ dir: root, name }) });
       const d = await r.json().catch(()=>({}));
       if(!r.ok || !d.ok) { setUploadMsg({err:d.error||("HTTP "+r.status)}); }
       else {
-        setUploadMsg({ ok:(newKind==="file"?t("files.newFile"):t("files.newFolder"))+" ✓" });
-        setNewKind(null); setNewName(""); setPlusOpen(false);
+        setUploadMsg({ ok:(kind==="file"?t("files.newFile"):t("files.newFolder"))+" ✓" });
+        done();
         setRefreshKey(k=>k+1);
-        if(newKind==="file" && d.path) onOpenFile(d.path);
+        if(kind==="file" && d.path) onOpenFile(d.path);
       }
     }catch(e:any){ setUploadMsg({err:e&&e.message?e.message:String(e)}); }
     finally{ setCreateBusy(false); }
-  }, [newKind, newName, root, onOpenFile, createBusy]);
+  }, [root, onOpenFile, createBusy]);
   /* ── dock 头命令 / 状态 / 菜单注册（v3；仅 dock 模式）──────────────────────────
    * face 按钮经 requestDockCommand 进来；未挂载时 store 先展开区块并排队，挂载后补跑。
    * 菜单项 = 原工具栏「⋮ 更多」全量并入 dock 头 ⋮ 的「文件操作」段。 */
@@ -2029,6 +2051,15 @@ export function FolderBrowser(props: any) {
     push("atn", t("files.atNewSession"), () => { void doRootAtNew(); }, <MiAt/>);
     items.push({ kind: "sep" });
     push("gr", "Git Review", () => { void openGitReview({ kind: "directory", path: root }); }, <GrEyeIcon size={13}/>);
+    items.push({ kind: "sep" });
+    // Create / Upload icon row (mirror of the + menu's group — the ⋯ menu is the command
+    // center; the hidden upload inputs moved out of the toolbar row so dock mode works too)
+    items.push({ kind: "iconsRow", label: t("files.menuCreate"), items: [
+      { key: "nf", icon: <MiFilePlus/>, label: t("files.newFile"), run: () => { setPlusPos(null); setPlusAnchor(null); setPlusOpen(true); setNewKind("file"); setNewName(""); } },
+      { key: "nd", icon: <MiFolderPlus/>, label: t("files.newFolder"), run: () => { setPlusPos(null); setPlusAnchor(null); setPlusOpen(true); setNewKind("folder"); setNewName(""); } },
+      { key: "uf", icon: <MiUpload/>, label: t("files.uploadFile"), run: () => { setPlusOpen(false); if (uploadInputRef.current) uploadInputRef.current.click(); } },
+      { key: "ud", icon: <MiFolderUp/>, label: t("files.uploadFolder"), run: () => { setPlusOpen(false); if (dirUploadInputRef.current) dirUploadInputRef.current.click(); } },
+    ] });
     items.push({ kind: "sep" });
     push("rn", t("files.rename"), () => { setMoreRename(true); setMoreRenameName(lastSeg(root) || ""); }, <MiPencil/>);
     push("mv", t("files.move"), () => { setMoreTransfer("move"); }, <MiMove/>);
@@ -2095,8 +2126,6 @@ export function FolderBrowser(props: any) {
         {/* 开放点：其他扩展的目录级工具条按钮（如 aiti-git-review 的「审此目录」——仅该目录下有变更时 match 返回 true） */}
         {folderActions.filter((a) => { try { return a.match && a.match(root, { gitFiles }); } catch { return false; } }).map((a) =>
           TBtn({ key: String(a.id || a.title || (typeof a.label === "string" ? a.label : "act")), onClick: () => { try { a.onClick(root); } catch {/* noop */} }, title: String(a.title || (typeof a.label === "string" ? a.label : "")), children: a.icon ? a.icon : <span style={{ fontSize: 13, lineHeight: 1 }}>{a.label}</span> }))}
-        <input ref={uploadInputRef} type="file" multiple hidden onChange={e=>void handleUploadInput(e)} />
-        <input ref={dirUploadInputRef} type="file" multiple hidden webkitdirectory="" onChange={e=>void handleDirUploadInput(e)} />
         {TBtn({ key:"srch", onClick:toggleSearch, title:t("sidebar.searchFiles"), pressed:searchOpen, color:searchOpen?"var(--accent)":"var(--text-dim)", bg:searchOpen?"var(--bg-selected)":"transparent", children:<MiSearch/> })}
         {TBtn({ key:"sel", onClick:()=>{ if (selMode) exitSelMode(); else setSelMode(true); }, title:t("sidebar.multiselectTitle"), pressed:selMode, color:selMode?"var(--accent)":"var(--text-dim)", bg:selMode?"var(--bg-selected)":"transparent",
           children:<svg width={13} height={13} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" aria-hidden><rect x="3" y="3" width="7" height="7" rx="1"/><path d="m6.5 6.5.01 0"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><path d="M14 17h7M17.5 13.5v7"/></svg> })}
@@ -2115,10 +2144,20 @@ export function FolderBrowser(props: any) {
         {onAtMention ? TBtn({ key:"at", onClick:()=>onAtMention(relTo(root,cwd),false), title:t("files.insertPathTitle"), color:"var(--accent)", children:<span style={{fontSize:12,fontWeight:700,lineHeight:1}}>@</span> }) : null}
         {/* ⋯ 更多菜单：目录级共享菜单（刷新/复制路径/新窗口/重命名/@到新session/信息/上级目录/下载/Git Review）——与文件顶栏 ⋯ 菜单对齐 */}
         <div ref={moreRef} style={{ position:"relative", flexShrink:0 }}>
-          {TBtn({ key:"more", onClick:toggleMore, title:t("files.rename")+" / "+t("files.copyPath")+" / "+t("files.entryInfo")+" / "+t("files.download"), color:moreOpen?"var(--accent)":"var(--text-dim)", bg:moreOpen?"var(--bg-selected)":"transparent", children:<span style={{fontSize:14,fontWeight:700,lineHeight:1}}>⋮</span> })}
+          {TBtn({ key:"more", onClick:toggleMore, title:t("files.newFile")+" / "+t("files.rename")+" / "+t("files.copyPath")+" / "+t("files.entryInfo")+" / "+t("files.download"), color:moreOpen?"var(--accent)":"var(--text-dim)", bg:moreOpen?"var(--bg-selected)":"transparent", children:<span style={{fontSize:14,fontWeight:700,lineHeight:1}}>⋮</span> })}
           {moreOpen ? (
             <div style={{ position:"fixed", left:morePos!.left, top:morePos!.top, zIndex:400, minWidth:220, padding:6, background:"var(--bg,#fff)", border:"1px solid var(--border,#d0d0d0)", borderRadius:10, boxShadow:"0 4px 12px rgba(0,0,0,0.15)", fontSize:12, display:"flex", flexDirection:"column", gap:2 }}>
-              {moreRename ? (
+              {moreKind ? (
+                <div style={{ display:"flex", flexDirection:"column", gap:6, padding:"2px 2px 4px" }}>
+                  <div style={{fontSize:11,color:"var(--text-dim,#888)",fontWeight:600}}>{moreKind==="file"?t("files.newFile"):t("files.newFolder")}</div>
+                  <input autoFocus value={moreName} onChange={e=>setMoreName(e.target.value)} onKeyDown={e=>{ if(e.key==="Enter") void runCreate(moreKind, moreName, ()=>{ setMoreKind(null); setMoreName(""); setMoreOpen(false); }); if(e.key==="Escape") setMoreKind(null); }} placeholder={moreKind==="file"?t("files.namePlaceholderFile"):t("files.namePlaceholderFolder")}
+                    style={{ width:"100%", boxSizing:"border-box", fontSize:12, fontFamily:"var(--font-mono,ui-monospace,monospace)", padding:"5px 8px", border:"1px solid var(--border,#d0d0d0)", borderRadius:5, outline:"none", background:"var(--bg,#fff)", color:"var(--text,#222)" }} />
+                  <div style={{display:"flex",gap:6,justifyContent:"flex-end"}}>
+                    <button type="button" onClick={()=>setMoreKind(null)} style={{...createBtnStyle,background:"transparent",border:"1px solid var(--border,#d0d0d0)",color:"var(--text,#222)"}}>{t("files.cancel")}</button>
+                    <button type="button" onClick={()=>void runCreate(moreKind, moreName, ()=>{ setMoreKind(null); setMoreName(""); setMoreOpen(false); })} disabled={!moreName.trim()||createBusy} style={{...createBtnStyle,background:"var(--accent,#4f8ef7)",color:"#fff",border:"none",opacity:!moreName.trim()||createBusy?0.5:1}}>{createBusy?"…":t("files.create")}</button>
+                  </div>
+                </div>
+              ) : (moreRename ? (
                 <div style={{display:"flex",flexDirection:"column",gap:6,padding:"2px 2px 4px"}}>
                   <div style={{fontSize:11,color:"var(--text-dim,#888)",fontWeight:600}}>{t("files.rename")}</div>
                   <input autoFocus value={moreRenameName} onChange={e=>setMoreRenameName(e.target.value)} onKeyDown={e=>{ if(e.key==="Enter") void doRenameRoot(); if(e.key==="Escape") setMoreRename(false); }} placeholder={(t("files.renamePlaceholder") as string)||""}
@@ -2139,6 +2178,9 @@ export function FolderBrowser(props: any) {
                   { key:"rf", title: t("files.refresh"), icon:<MiRefresh/>, onClick: ()=>{ setMoreOpen(false); doRefresh(); } },
                   // 先关菜单再开弹窗：EntryInfoModal 挂 FolderBrowser 根级，不受菜单开关影响（保真契约 §5.3#10）
                   { key:"info", title: t("files.entryInfo"), icon:<MiInfo/>, onClick: ()=>{ setMoreOpen(false); setMoreInfoOpen(true); } },
+                  // Toolbar quick-button mirror (⋯ menu = command center: search/multi-select reachable here too)
+                  { key:"srch", title: t("sidebar.searchFiles"), icon:<MiSearch/>, onClick: ()=>{ setMoreOpen(false); toggleSearch(); } },
+                  { key:"sel", title: t("sidebar.multiselectTitle"), icon:<SelIcon/>, onClick: ()=>{ setMoreOpen(false); if (selMode) exitSelMode(); else setSelMode(true); } },
                 ]),
                 menuActionRow("row-window", t("files.menuWindow"), [
                   { key:"pin", title: isTabPinned() ? t("files.unpin") : t("files.pin"), icon: isTabPinned() ? <MiPinOff/> : <MiPin/>, onClick: toggleTabPin },
@@ -2156,6 +2198,16 @@ export function FolderBrowser(props: any) {
                   <GrEyeIcon size={13} />
                   Git Review
                 </button>,
+                // Changes-panel toggle (mirror of the toolbar badge button; hidden with no changes, same semantics)
+                gitFiles.length>0 ? menuItem(<ChangesIcon/>, t("sidebar.changedFiles", { count: gitFiles.length }), ()=>{ setMoreOpen(false); setChangesOpen(v=>!v); }, "chg") : null,
+                // Create / Upload icon row (mirror of the + menu's group — the ⋯ menu is the command center)
+                menuSep("s-new"),
+                menuActionRow("row-new", t("files.menuCreate"), [
+                  { key:"nf", title: t("files.newFile"), icon:<MiFilePlus/>, onClick: ()=>{ setMoreKind("file"); setMoreName(""); } },
+                  { key:"nd", title: t("files.newFolder"), icon:<MiFolderPlus/>, onClick: ()=>{ setMoreKind("folder"); setMoreName(""); } },
+                  { key:"uf", title: t("files.uploadFile"), icon:<MiUpload/>, onClick: ()=>{ setMoreOpen(false); if(uploadInputRef.current) uploadInputRef.current.click(); } },
+                  { key:"ud", title: t("files.uploadFolder"), icon:<MiFolderUp/>, onClick: ()=>{ setMoreOpen(false); if(dirUploadInputRef.current) dirUploadInputRef.current.click(); } },
+                ]),
                 // ── 整理（重命名/移动到/复制到，全文字行）──
                 menuSep("s-org"),
                 menuItem(<MiPencil/>, t("files.rename"), ()=>{ setMoreRename(true); setMoreRenameName(lastSeg(root)||""); }, "rn"),
@@ -2164,7 +2216,7 @@ export function FolderBrowser(props: any) {
                 // ── 导出 ──
                 menuSep("s-exp"),
                 menuItem(<MiDownload/>, t("files.download"), ()=>void doDownloadRoot(), "dl"),
-              ]}
+              ])}
             </div>
           ) : null}
         </div>
@@ -2175,16 +2227,20 @@ export function FolderBrowser(props: any) {
           {uploadMsg.err ? uploadMsg.err : (uploadMsg.ok ? uploadMsg.ok : ((uploadMsg.up||0)+"↑ / "+(uploadMsg.skip||0)+"跳 / "+(uploadMsg.err||0)+"错"))}
         </div>
       ) : null}
+      {/* Hidden upload inputs: rendered permanently outside the toolbar row (dock mode does not
+          render that row — locking the inputs inside would mute upload in the +/⋯ menus) */}
+      <input ref={uploadInputRef} type="file" multiple hidden onChange={e=>void handleUploadInput(e)} />
+      <input ref={dirUploadInputRef} type="file" multiple hidden webkitdirectory="" onChange={e=>void handleDirUploadInput(e)} />
           {plusOpen ? (
             <div ref={plusMenuRef} style={{ position:"fixed", zIndex:120, minWidth:180, padding:6, background:"var(--bg,#fff)", border:"1px solid var(--border,#d0d0d0)", borderRadius:10, boxShadow:"0 4px 12px rgba(0,0,0,0.15)", fontSize:12, display:"flex", flexDirection:"column", gap:2, ...(plusPos ? { left: plusPos.left, top: plusPos.top } : { left: -99999, top: -99999 }) }}>
               {newKind ? (
                 <div style={{ display:"flex", flexDirection:"column", gap:6, padding:"2px 2px 4px" }}>
                   <div style={{fontSize:11,color:"var(--text-dim,#888)",fontWeight:600}}>{newKind==="file"?t("files.newFile"):t("files.newFolder")}</div>
-                  <input autoFocus value={newName} onChange={e=>setNewName(e.target.value)} onKeyDown={e=>{ if(e.key==="Enter") void handleCreate(); if(e.key==="Escape") setNewKind(null); }} placeholder={newKind==="file"?t("files.namePlaceholderFile"):t("files.namePlaceholderFolder")}
+                  <input autoFocus value={newName} onChange={e=>setNewName(e.target.value)} onKeyDown={e=>{ if(e.key==="Enter") void runCreate(newKind, newName, ()=>{ setNewKind(null); setNewName(""); setPlusOpen(false); }); if(e.key==="Escape") setNewKind(null); }} placeholder={newKind==="file"?t("files.namePlaceholderFile"):t("files.namePlaceholderFolder")}
                     style={{ width:"100%", boxSizing:"border-box", fontSize:12, fontFamily:"var(--font-mono,ui-monospace,monospace)", padding:"5px 8px", border:"1px solid var(--border,#d0d0d0)", borderRadius:5, outline:"none", background:"var(--bg,#fff)", color:"var(--text,#222)" }} />
                   <div style={{display:"flex",gap:6,justifyContent:"flex-end"}}>
                     <button type="button" onClick={()=>setNewKind(null)} style={{...createBtnStyle,background:"transparent",border:"1px solid var(--border,#d0d0d0)",color:"var(--text,#222)"}}>{t("files.cancel")}</button>
-                    <button type="button" onClick={()=>void handleCreate()} disabled={!newName.trim()||createBusy} style={{...createBtnStyle,background:"var(--accent,#4f8ef7)",color:"#fff",border:"none",opacity:!newName.trim()||createBusy?0.5:1}}>{createBusy?"…":t("files.create")}</button>
+                    <button type="button" onClick={()=>void runCreate(newKind, newName, ()=>{ setNewKind(null); setNewName(""); setPlusOpen(false); })} disabled={!newName.trim()||createBusy} style={{...createBtnStyle,background:"var(--accent,#4f8ef7)",color:"#fff",border:"none",opacity:!newName.trim()||createBusy?0.5:1}}>{createBusy?"…":t("files.create")}</button>
                   </div>
                 </div>
               ) : [
