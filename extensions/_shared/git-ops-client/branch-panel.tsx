@@ -1,8 +1,15 @@
 /**
- * git-ops-client · shared branch panel (plan §2: mockup ② six sections) + chip badge.
+ * git-ops-client · shared branch panel (menu-unify plan M3: stacked sections → tabs) + chip badge.
  *
- * Consumers (session-manager collapsed-header chip / aiti-folder toolbar) inline it from bundle source;
- * react hooks delegate via the host alias (_shared convention); apiUrl is injected by the consumer (basePath-aware).
+ * Consumers (session-manager collapsed-header chip / new-session picker / aiti-folder toolbar)
+ * inline it from bundle source; react hooks delegate via the host alias (_shared convention);
+ * apiUrl is injected by the consumer (basePath-aware).
+ *
+ * Layout (2026-11-25): header (branch + ahead/behind + dirty badge + worktree-mode toggle) →
+ * tab bar (Branches / Graph / Stash / Worktree*) → tab body. The tab selection persists per
+ * floatKey ("gitops.panel.tab:<floatKey>"); the worktree tab appears only when the consumer
+ * injects the host worktree callbacks. The commit detail card lives in commit-card.tsx (shared
+ * with GraphView) and opens as a full-cover overlay; the lane renderer lives in graph-art.tsx.
  *
  * Hard theme rule (§2 v2 promotion): every color goes through host CSS vars
  * （--bg/--bg-hover/--border/--text/--text-muted/--text-dim/--accent/--font-mono），
@@ -13,9 +20,10 @@
  */
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { clampToViewport, fixedOrigin, zoomFactorOf } from "../popup-anchor";
-import { buildAtText, openNewSessionWithExtSvc } from "../new-session-cwd";
 import { createGitOpsApi } from "./api.mjs";
-import { assignLanes, laneColor, parseGraphRows } from "./graph-lanes.mjs";
+import { assignLanes, parseGraphRows } from "./graph-lanes.mjs";
+import { graphLineStyle, GraphLaneArt, GraphRefChip } from "./graph-art";
+import { CommitCard } from "./commit-card";
 import { makeT } from "./i18n.mjs";
 
 /* ── chip badge (right end of the collapsed header; non-git / engine-absent is gated off by the consumer) ── */
@@ -63,9 +71,9 @@ export interface BranchPanelProps {
   locale?: string;
   open: boolean;
   onClose: () => void;
-  /** Chip button viewport rect (getBoundingClientRect; panel right-aligns to its right edge, expands below it) */
+  /** chip 按钮视口矩形（getBoundingClientRect；面板右对齐其右缘、展开其下） */
   anchor: { left: number; top: number; right: number; bottom: number } | null;
-  /** Worktree exception (host /api/worktrees* data and operations, injected by the consumer) */
+  /** worktree 例外（宿主 /api/worktrees* 数据与操作，消费方注入） */
   projectRoot?: string | null;
   worktrees?: { path: string; branch?: string; isMain?: boolean }[];
   currentWorktreePath?: string | null;
@@ -73,31 +81,23 @@ export interface BranchPanelProps {
   onCreateWorktree?: (branch: string) => Promise<{ path?: string; error?: string } | void>;
   onRemoveWorktree?: (path: string, force: boolean) => Promise<{ dirty?: boolean; error?: string } | void>;
   onWorktreeChanged?: () => void;
-  /** Hunk-level -p (aiti-cmd PTY; button not rendered when absent) */
+  /** 块级 -p（aiti-cmd PTY；缺席不渲染按钮） */
   pty?: {
     available: boolean;
     stashInteractive: (mode: "push" | "apply", index?: number) => Promise<{ ok: boolean; error?: string }>;
   };
-  /** Notify the consumer after a successful write (refreshes other git panels) */
+  /** 写操作成功后通知消费方（刷新其他 git 面板） */
   onChanged?: () => void;
-  /** Client-side service resolution (getExtService wrapper): needed by Git Review direct-open / @ to a new session; hides the corresponding buttons when absent */
+  /** 客户端服务解析（getExtService 封装）：Git Review 直开 / @ 到新会话所需；缺席隐藏对应按钮 */
   extSvc?: <T>(key: string) => T | undefined;
-  /** Lazy-load v2: deterministically materialize a lazy extension's client before consuming its
-   *  ext services. aiti-git-review is lazy (ui.clientImmediately:false) — ".open" registers at
-   *  materialize, ".work" only after its review UI's first mount; without this the Review
-   *  button is silent-dead while the extension never loaded (same root cause as the trace
-   *  Diff buttons, fixed 2026-11-28). */
-  ensureMaterialized?: (id: string) => Promise<boolean> | undefined;
-  /** Subscribe to client service up/down (used to present the review UI once ".work"
-   *  registers after materialize; event-driven, no polling; absent → best-effort). */
-  onExtServiceChange?: (cb: (key: string, phase: "up" | "down") => void) => (() => void) | null | undefined;
-  /** Open a workspace file (folder injects; hides the "Open" button when absent — a commit-time blob ≠ the workspace version, the button copy says so) */
-  openFile?: (absPath: string) => void;
-  /** aiti-float persistence key (the panel portals to body with no data-ext-item ancestor, so it must be explicit; each consumer passes its own) */
+  /** aiti-float 持久化键（面板 portal 到 body 无 data-ext-item 祖先，须显式；两消费方各自传） */
   floatKey?: string;
 }
 
 const PANEL_W = 330;
+
+/** Tab persistence key, scoped per floatKey so the four mounts remember independently. */
+const tabStorageKey = (floatKey?: string) => "gitops.panel.tab:" + (floatKey || "default");
 
 export function BranchPanel(p: BranchPanelProps) {
   const t = useMemo(() => makeT(p.locale), [p.locale]);
@@ -108,7 +108,6 @@ export function BranchPanel(p: BranchPanelProps) {
   const [wtMode, setWtMode] = useState<boolean>(() => {
     try { return localStorage.getItem("gitops.panel.wtMode") === "1"; } catch { return false; }
   });
-  const [collapsed, setCollapsed] = useState<Set<string>>(() => new Set());
   const [remotesOpen, setRemotesOpen] = useState(false);
   const [log, setLog] = useState<{ lines: string[]; nextCursor: number | null }>({ lines: [], nextCursor: null });
   const [logCursor, setLogCursor] = useState(0);
@@ -124,15 +123,8 @@ export function BranchPanel(p: BranchPanelProps) {
   const [conflict, setConflict] = useState<{ ref: string; files: string[] } | null>(null);
   const [createAt, setCreateAt] = useState<{ from: string; suggested?: string } | null>(null);
   const [createName, setCreateName] = useState("");
-  // ── commit detail card (graph row click; docs/aiti-git-ops-commit-card-plan.md) ──
+  // ── commit detail card (graph row click; the card itself lives in commit-card.tsx) ──
   const [commitSha, setCommitSha] = useState<string | null>(null);
-  const [commitInfo, setCommitInfo] = useState<any>(null);
-  const [commitLoadErr, setCommitLoadErr] = useState<string | null>(null);
-  const [commitDiff, setCommitDiff] = useState<{ path: string; oldPath?: string; patch: string; truncated: boolean } | null>(null);
-  const [diffLoading, setDiffLoading] = useState(false);
-  const [tagInput, setTagInput] = useState(false);
-  const [tagName, setTagName] = useState("");
-  const [pickConflict, setPickConflict] = useState<string[] | null>(null);
   const [wtNewOpen, setWtNewOpen] = useState(false);
   const [wtNewName, setWtNewName] = useState("");
   const [wtForceRemove, setWtForceRemove] = useState<string | null>(null);
@@ -141,14 +133,15 @@ export function BranchPanel(p: BranchPanelProps) {
   const [toast, setToast] = useState<string | null>(null);
   const boxRef = useRef<HTMLDivElement | null>(null);
   const [pos, setPos] = useState<{ left: number; top: number } | null>(null);
-
-  const toggleSection = useCallback((key: string) => {
-    setCollapsed((prev) => {
-      const next = new Set(prev);
-      if (next.has(key)) next.delete(key); else next.add(key);
-      return next;
-    });
-  }, []);
+  // ── tabs (menu-unify plan M3): persisted per floatKey; worktree tab only when injected ──
+  const [tab, setTabState] = useState<string>(() => {
+    try { return localStorage.getItem(tabStorageKey(p.floatKey)) || "branches"; } catch { return "branches"; }
+  });
+  const setTab = useCallback((next: string) => {
+    setTabState(next);
+    try { localStorage.setItem(tabStorageKey(p.floatKey), next); } catch { /* storage unavailable: session-only */ }
+  }, [p.floatKey]);
+  const activeTab = tab === "worktree" && !p.onCreateWorktree ? "branches" : tab;
 
   const refreshData = useCallback(async () => {
     if (!p.cwd) return;
@@ -349,138 +342,9 @@ export function BranchPanel(p: BranchPanelProps) {
     else setError((r?.error) || t("stashInteractiveFail"));
   }), [run, p.pty, t]);
 
-  // ── commit detail card ──
-  const openCommit = useCallback((shaShort: string) => run(async () => {
-    setCommitSha(shaShort);
-    setCommitInfo(null);
-    setCommitLoadErr(null);
-    setCommitDiff(null);
-    setPickConflict(null);
-    setTagInput(false);
-    setTagName("");
-    const r = await api.commitShow(p.cwd, shaShort);
-    if (r.status !== 200) { setCommitLoadErr(r.data?.error ?? "HTTP " + r.status); return; }
-    setCommitInfo(r.data);
-  }), [run, api, p.cwd]);
-
-  const commitRef = () => String(commitInfo?.sha || commitSha || "");
   const repoDir = () => String(refsData?.repo || p.cwd || "");
 
-  const openInReview = async (opts?: { files?: string[] }): Promise<boolean> => {
-    let openSvc = p.extSvc?.("aiti-git-review.open") as ((o: any) => void) | undefined;
-    let workSvc = p.extSvc?.("aiti-git-review.work") as (() => void) | undefined;
-    if (!openSvc && p.ensureMaterialized) {
-      // aiti-git-review is lazy: materialize deterministically (idempotent), then re-read
-      try { await p.ensureMaterialized("aiti-git-review"); } catch { /* old host / provider disabled — degrade below */ }
-      openSvc = p.extSvc?.("aiti-git-review.open") as ((o: any) => void) | undefined;
-      workSvc = p.extSvc?.("aiti-git-review.work") as (() => void) | undefined;
-    }
-    const full = commitRef();
-    if (!openSvc) return false;
-    if (!full || commitInfo?.parents?.length === 0) return false; // root commit has no base; the picker decides manually
-    openSvc({
-      path: repoDir(),
-      base: full + "^",
-      ref2: full,
-      ...(opts?.files?.length ? { files: opts.files } : {}),
-    });
-    // Present the UI: ".open" may still be the early stub (records G.open only — the real
-    // presenter registers in the review UI's first-mount effect). ".work" = applyOpen(G.open),
-    // idempotent; if not registered yet, subscribe once (no polling) and present on "up".
-    const presentWork = () => { const w = p.extSvc?.("aiti-git-review.work") as (() => void) | undefined; try { typeof w === "function" && w(); } catch { /* ignore */ } };
-    if (typeof workSvc === "function") { try { workSvc(); } catch { /* open already set the state */ } return true; }
-    if (p.onExtServiceChange) {
-      let off: (() => void) | null | undefined = null;
-      off = p.onExtServiceChange((key, phase) => {
-        if (key !== "aiti-git-review.work" || phase !== "up") return;
-        try { off && off(); } catch { /* ignore */ }
-        presentWork();
-      });
-      // Re-check after subscribing (race: "up" fired between the read and the subscribe)
-      const wNow = p.extSvc?.("aiti-git-review.work") as (() => void) | undefined;
-      if (typeof wNow === "function") { try { off && off(); } catch { /* ignore */ } try { wNow(); } catch { /* ignore */ } }
-    }
-    return true;
-  };
-
-  const atNewSession = async (text: string, targetDir: string) => {
-    await openNewSessionWithExtSvc({
-      text,
-      targetDir,
-      targetPath: targetDir,
-      currentCwd: p.cwd,
-      apiUrl: p.apiUrl,
-      extSvc: p.extSvc,
-    });
-  };
-
-  const copyText = useCallback(async (s: string, okMsg?: string) => {
-    try {
-      await navigator.clipboard.writeText(s);
-    } catch {
-      const ta = document.createElement("textarea");
-      ta.value = s;
-      ta.style.position = "fixed";
-      ta.style.opacity = "0";
-      document.body.appendChild(ta);
-      ta.select();
-      try { document.execCommand("copy"); } catch { /* clipboard unavailable: silent */ }
-      ta.remove();
-    }
-    if (okMsg) setToast(okMsg);
-  }, []);
-
-  const submitTag = useCallback(() => run(async () => {
-    const name = tagName.trim();
-    if (!name || !commitRef()) return;
-    const r = await api.tagCreate(p.cwd, name, commitRef());
-    if (r.status !== 200) { setError(r.data?.error ?? "HTTP " + r.status); return; }
-    setTagInput(false);
-    setTagName("");
-    setToast(t("commitTagDone", name));
-    afterWrite();
-  }), [run, tagName, api, p.cwd, afterWrite, t]);
-
-  const pickCommit = useCallback(() => run(async () => {
-    const r = await api.cherryPick(p.cwd, commitRef());
-    if (r.status === 409 && r.data?.conflict) { setPickConflict(r.data.files ?? []); return; }
-    if (r.status !== 200) { setError(r.data?.error ?? "HTTP " + r.status); return; }
-    setToast(t("commitPickDone"));
-    afterWrite();
-  }), [run, api, p.cwd, afterWrite, t]);
-
-  const abortPick = useCallback(() => run(async () => {
-    const r = await api.cherryPick(p.cwd, "", { abort: true });
-    if (r.status !== 200) { setError(r.data?.error ?? "HTTP " + r.status); return; }
-    setPickConflict(null);
-    afterWrite();
-  }), [run, api, p.cwd, afterWrite]);
-
-  const showCommitDiff = useCallback((path: string, oldPath?: string) => run(async () => {
-    setDiffLoading(true);
-    try {
-      const r = await api.commitDiff(p.cwd, commitRef(), oldPath ? [path, oldPath] : [path]);
-      if (r.status !== 200) { setError(r.data?.error ?? "HTTP " + r.status); return; }
-      setCommitDiff({ path, oldPath, patch: r.data?.patch ?? "", truncated: !!r.data?.truncated });
-    } finally {
-      setDiffLoading(false);
-    }
-  }), [run, api, p.cwd]);
-
-  const absFile = (rel: string) => repoDir().replace(/\/+$/, "") + "/" + rel;
-
   if (!p.open) return null;
-
-  const sectionHead = (key: string, label: React.ReactNode) => (
-    <div
-      onClick={() => toggleSection(key)}
-      style={{ fontSize: 10, fontWeight: 600, letterSpacing: "0.06em", textTransform: "uppercase" as const,
-        color: "var(--text-dim)", padding: "9px 12px 3px", cursor: "pointer", userSelect: "none" as const, display: "flex", alignItems: "center", gap: 4 }}
-    >
-      <span style={{ fontSize: 8, transform: collapsed.has(key) ? "none" : "rotate(90deg)", transition: "transform 0.15s" }}>▶</span>
-      {label}
-    </div>
-  );
 
   const rowStyle = { display: "flex", alignItems: "center", gap: 7, padding: "4px 12px", fontSize: 12, cursor: "pointer", color: "var(--text)" } as const;
 
@@ -493,6 +357,36 @@ export function BranchPanel(p: BranchPanelProps) {
   const remotes = filtered(refsData?.remotes ?? []);
   const showFilter = (refsData?.branches?.length ?? 0) + (refsData?.tags?.length ?? 0) >= 8;
   const dirtyCount = refsData?.dirtyCount ?? 0;
+
+  const priBtn = (b: boolean) => ({
+    height: 27, borderRadius: 7, display: "flex", alignItems: "center", justifyContent: "center", gap: 6,
+    fontSize: 11.5, cursor: b ? "not-allowed" : "pointer", fontWeight: 600,
+    background: "var(--accent)", color: "var(--bg)", border: "1px solid var(--accent)", opacity: b ? 0.6 : 1,
+  } as const);
+  const secBtn = () => ({
+    height: 27, borderRadius: 7, display: "flex", alignItems: "center", justifyContent: "center", gap: 6,
+    fontSize: 11.5, cursor: "pointer", background: "var(--bg-hover)", color: "var(--text)", border: "1px solid var(--border)",
+  } as const);
+  const ghostBtn = () => ({
+    height: 27, borderRadius: 7, display: "flex", alignItems: "center", justifyContent: "center",
+    fontSize: 11.5, cursor: "pointer", background: "none", color: "var(--text-dim)", border: "none",
+  } as const);
+  const miniBtn = (disabled?: boolean) => ({
+    height: 25, padding: "0 10px", borderRadius: 6, background: "var(--accent)", color: "var(--bg)",
+    fontSize: 10.5, display: "inline-flex", alignItems: "center", whiteSpace: "nowrap" as const,
+    border: "1px solid var(--accent)", cursor: disabled ? "not-allowed" : "pointer", opacity: disabled ? 0.6 : 1,
+  } as const);
+  const iconBtn = () => ({
+    border: "none", background: "none", color: "var(--text-dim)", cursor: "pointer", fontSize: 11,
+    padding: "2px 3px", flexShrink: 0,
+  } as const);
+
+  const tabDefs = [
+    { key: "branches", label: t("branches") },
+    { key: "graph", label: t("graphShort") },
+    { key: "stash", label: `${t("stash")}${stash.length ? ` (${stash.length})` : ""}` },
+    ...(p.onCreateWorktree ? [{ key: "worktree", label: t("worktree") }] : []),
+  ];
 
   return (
     <div
@@ -539,6 +433,14 @@ export function BranchPanel(p: BranchPanelProps) {
             {t("dirty", dirtyCount)}
           </button>
         ) : null}
+        <button type="button" title={t("wtModeOn")} onClick={() => {
+          const next = !wtMode;
+          setWtMode(next);
+          try { localStorage.setItem("gitops.panel.wtMode", next ? "1" : "0"); } catch { /* ignore */ }
+        }}
+          style={{ fontSize: 10, color: wtMode ? "var(--accent)" : "var(--text-dim)", background: wtMode ? "color-mix(in srgb, var(--accent) 12%, transparent)" : "none",
+            border: "1px solid " + (wtMode ? "color-mix(in srgb, var(--accent) 35%, transparent)" : "var(--border)"), borderRadius: 5, padding: "1px 6px", cursor: "pointer", whiteSpace: "nowrap" as const, flexShrink: 0 }}
+        >wt</button>
         <button type="button" title={t("close")} onClick={p.onClose}
           style={{ border: "none", background: "none", color: "var(--text-dim)", cursor: "pointer", fontSize: 12, padding: "0 2px", flexShrink: 0 }}>✕</button>
       </div>
@@ -548,93 +450,95 @@ export function BranchPanel(p: BranchPanelProps) {
       ) : !refsData ? (
         <div style={{ padding: "14px 12px", fontSize: 11.5, color: "var(--text-muted)" }}>{t("loading")}</div>
       ) : (
-        <div style={{ flex: "1 1 auto", minHeight: 0, overflowY: "auto", overscrollBehavior: "contain" as const }}>
-          {/* worktree mode switch */}
-          <label style={{ display: "flex", alignItems: "center", gap: 8, padding: "7px 12px", fontSize: 11.5, color: "var(--text-muted)", borderBottom: "1px solid var(--border)", cursor: "pointer" }}
-            title={wtMode ? t("wtModeOn") : t("wtMode")}>
-            <input type="checkbox" checked={wtMode} onChange={(e) => {
-              setWtMode(e.target.checked);
-              try { localStorage.setItem("gitops.panel.wtMode", e.target.checked ? "1" : "0"); } catch { /* ignore */ }
-            }}
-              style={{ accentColor: "var(--accent)", margin: 0, flexShrink: 0 }} />
-            {t("wtMode")}
-          </label>
+        <>
+          {/* Tab bar (menu-unify plan M3): Branches / Graph / Stash / Worktree* — persisted per floatKey */}
+          <div style={{ display: "flex", gap: 2, padding: "5px 8px 0", borderBottom: "1px solid var(--border)", flexShrink: 0, overflowX: "auto" as const }}>
+            {tabDefs.map((tb) => (
+              <button key={tb.key} type="button" onClick={() => setTab(tb.key)}
+                style={{ border: "none", background: "none", padding: "4px 9px", cursor: "pointer", fontSize: 11,
+                  fontWeight: activeTab === tb.key ? 600 : 400,
+                  color: activeTab === tb.key ? "var(--accent)" : "var(--text-dim)",
+                  borderBottom: "2px solid " + (activeTab === tb.key ? "var(--accent)" : "transparent"),
+                  whiteSpace: "nowrap" as const }}>
+                {tb.label}
+              </button>
+            ))}
+          </div>
 
-          {/* Three-way conflict card (covers the body, mockup ③) */}
-          {conflict ? (
-            <div style={{ padding: "10px 12px" }}>
-              <div style={{ fontSize: 12, fontWeight: 600, display: "flex", gap: 7, alignItems: "center" }}>
-                <span title="">⚠</span>{t("conflictTitle")} <span style={{ fontFamily: "var(--font-mono)" }}>{conflict.ref}</span>
-              </div>
-              <div style={{ fontSize: 11, color: "var(--text-muted)", margin: "5px 0 7px" }}>{t("conflictDesc", conflict.files.length)}</div>
-              <div style={{ background: "var(--bg-hover)", border: "1px solid var(--border)", borderRadius: 6, padding: "6px 9px",
-                fontFamily: "var(--font-mono)", fontSize: 10.5, color: "var(--text-muted)", display: "flex", flexDirection: "column", gap: 3, maxHeight: 96, overflowY: "auto" }}>
-                {conflict.files.map((f) => (
-                  <span key={f} style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" as const }}>{f}</span>
-                ))}
-              </div>
-              <div style={{ display: "flex", flexDirection: "column", gap: 6, marginTop: 9 }}>
-                {p.onCreateWorktree ? (
-                  <button type="button" disabled={busy} onClick={() => run(async () => { await openAsWorktree(conflict.ref); setConflict(null); })}
-                    style={priBtn(busy)}>{t("conflictWt")}</button>
-                ) : null}
-                <button type="button" disabled={busy} onClick={() => run(async () => {
-                  const r = await api.checkout(p.cwd, conflict.ref, "stash-then-switch");
-                  if (r.status !== 200) { setError(r.data?.error ?? "HTTP " + r.status); return; }
-                  setConflict(null); afterWrite();
-                })} style={secBtn()}>{t("conflictStash")}</button>
-                <button type="button" onClick={() => setConflict(null)} style={ghostBtn()}>{t("cancel")}</button>
-              </div>
-            </div>
-          ) : partOpen ? (
-            /* Partial-stash card (below mockup ③) */
-            <div style={{ padding: "10px 12px" }}>
-              <div style={{ fontSize: 12, fontWeight: 600, display: "flex", alignItems: "center", gap: 7 }}>
-                {t("stashPartTitle")}
-                <span style={{ marginLeft: "auto", color: "var(--text-dim)", fontSize: 10, fontWeight: 400, fontFamily: "var(--font-mono)" }}>{t("stashPartHint")}</span>
-              </div>
-              <div style={{ marginTop: 7, display: "flex", flexDirection: "column", maxHeight: 180, overflowY: "auto" }}>
-                {(refsData?.dirtyFiles ?? []).map((f: any) => {
-                  const on = partChecked?.has(f.path) ?? false;
-                  return (
-                    <label key={f.path} style={{ display: "flex", alignItems: "center", gap: 7, fontFamily: "var(--font-mono)", fontSize: 10.5, color: "var(--text-muted)", padding: "2.5px 0", cursor: "pointer" }}>
-                      <input type="checkbox" checked={on} onChange={(e) => {
-                        setPartChecked((prev) => {
-                          const next = new Set(prev ?? []);
-                          if (e.target.checked) next.add(f.path); else next.delete(f.path);
-                          return next;
-                        });
-                      }} style={{ accentColor: "var(--accent)", margin: 0, flexShrink: 0 }} />
-                      <span style={{ color: f.xy === "??" ? "var(--text-dim)" : "var(--text)", width: 20, flexShrink: 0 }}>{f.xy}</span>
-                      <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" as const }}>{f.path}</span>
-                    </label>
-                  );
-                })}
-              </div>
-              <div style={{ display: "flex", alignItems: "center", gap: 8, marginTop: 9 }}>
-                <button type="button" disabled={busy || !partChecked?.size} onClick={submitPartialStash} style={miniBtn(busy || !partChecked?.size)}>{t("stashPartBtn")}</button>
-                {p.pty?.available ? (
-                  <button type="button" disabled={busy} onClick={() => stashInteractive("push")}
-                    style={{ fontSize: 10.5, color: "var(--text-dim)", background: "none", border: "none", cursor: "pointer", padding: 0 }}>{t("stashInteractive")}</button>
-                ) : null}
-              </div>
-              <div style={{ fontSize: 10, color: "var(--text-dim)", marginTop: 7 }}>{t("stashPartNote")}；{t("stashExtractNote")}</div>
-              <button type="button" onClick={() => setPartOpen(false)} style={{ ...ghostBtn(), marginTop: 9, width: "100%" }}>{t("cancel")}</button>
-            </div>
-          ) : (
-            <>
-              {showFilter && (
-                <div style={{ padding: "8px 12px 0", flexShrink: 0 }}>
-                  <input value={filter} onChange={(e) => setFilter(e.target.value)} placeholder={t("filter")}
-                    onKeyDown={(e) => { if (e.key === "Escape") { setFilter(""); } }}
-                    style={{ width: "100%", height: 26, boxSizing: "border-box" as const, background: "var(--bg-hover)", border: "1px solid var(--border)", borderRadius: 6,
-                      color: "var(--text)", fontSize: 11, padding: "0 9px", outline: "none" }} />
+          <div style={{ flex: "1 1 auto", minHeight: 0, overflowY: "auto", overscrollBehavior: "contain" as const }}>
+            {/* Three-way conflict card (covers the body, mockup ③) */}
+            {conflict ? (
+              <div style={{ padding: "10px 12px" }}>
+                <div style={{ fontSize: 12, fontWeight: 600, display: "flex", gap: 7, alignItems: "center" }}>
+                  <span title="">⚠</span>{t("conflictTitle")} <span style={{ fontFamily: "var(--font-mono)" }}>{conflict.ref}</span>
                 </div>
-              )}
+                <div style={{ fontSize: 11, color: "var(--text-muted)", margin: "5px 0 7px" }}>{t("conflictDesc", conflict.files.length)}</div>
+                <div style={{ background: "var(--bg-hover)", border: "1px solid var(--border)", borderRadius: 6, padding: "6px 9px",
+                  fontFamily: "var(--font-mono)", fontSize: 10.5, color: "var(--text-muted)", display: "flex", flexDirection: "column", gap: 3, maxHeight: 96, overflowY: "auto" }}>
+                  {conflict.files.map((f) => (
+                    <span key={f} style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" as const }}>{f}</span>
+                  ))}
+                </div>
+                <div style={{ display: "flex", flexDirection: "column", gap: 6, marginTop: 9 }}>
+                  {p.onCreateWorktree ? (
+                    <button type="button" disabled={busy} onClick={() => run(async () => { await openAsWorktree(conflict.ref); setConflict(null); })}
+                      style={priBtn(busy)}>{t("conflictWt")}</button>
+                  ) : null}
+                  <button type="button" disabled={busy} onClick={() => run(async () => {
+                    const r = await api.checkout(p.cwd, conflict.ref, "stash-then-switch");
+                    if (r.status !== 200) { setError(r.data?.error ?? "HTTP " + r.status); return; }
+                    setConflict(null); afterWrite();
+                  })} style={secBtn()}>{t("conflictStash")}</button>
+                  <button type="button" onClick={() => setConflict(null)} style={ghostBtn()}>{t("cancel")}</button>
+                </div>
+              </div>
+            ) : partOpen ? (
+              /* Partial-stash card (below mockup ③) */
+              <div style={{ padding: "10px 12px" }}>
+                <div style={{ fontSize: 12, fontWeight: 600, display: "flex", alignItems: "center", gap: 7 }}>
+                  {t("stashPartTitle")}
+                  <span style={{ marginLeft: "auto", color: "var(--text-dim)", fontSize: 10, fontWeight: 400, fontFamily: "var(--font-mono)" }}>{t("stashPartHint")}</span>
+                </div>
+                <div style={{ marginTop: 7, display: "flex", flexDirection: "column", maxHeight: 180, overflowY: "auto" }}>
+                  {(refsData?.dirtyFiles ?? []).map((f: any) => {
+                    const on = partChecked?.has(f.path) ?? false;
+                    return (
+                      <label key={f.path} style={{ display: "flex", alignItems: "center", gap: 7, fontFamily: "var(--font-mono)", fontSize: 10.5, color: "var(--text-muted)", padding: "2.5px 0", cursor: "pointer" }}>
+                        <input type="checkbox" checked={on} onChange={(e) => {
+                          setPartChecked((prev) => {
+                            const next = new Set(prev ?? []);
+                            if (e.target.checked) next.add(f.path); else next.delete(f.path);
+                            return next;
+                          });
+                        }} style={{ accentColor: "var(--accent)", margin: 0, flexShrink: 0 }} />
+                        <span style={{ color: f.xy === "??" ? "var(--text-dim)" : "var(--text)", width: 20, flexShrink: 0 }}>{f.xy}</span>
+                        <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" as const }}>{f.path}</span>
+                      </label>
+                    );
+                  })}
+                </div>
+                <div style={{ display: "flex", alignItems: "center", gap: 8, marginTop: 9 }}>
+                  <button type="button" disabled={busy || !partChecked?.size} onClick={submitPartialStash} style={miniBtn(busy || !partChecked?.size)}>{t("stashPartBtn")}</button>
+                  {p.pty?.available ? (
+                    <button type="button" disabled={busy} onClick={() => stashInteractive("push")}
+                      style={{ fontSize: 10.5, color: "var(--text-dim)", background: "none", border: "none", cursor: "pointer", padding: 0 }}>{t("stashInteractive")}</button>
+                  ) : null}
+                </div>
+                <div style={{ fontSize: 10, color: "var(--text-dim)", marginTop: 7 }}>{t("stashPartNote")}；{t("stashExtractNote")}</div>
+                <button type="button" onClick={() => setPartOpen(false)} style={{ ...ghostBtn(), marginTop: 9, width: "100%" }}>{t("cancel")}</button>
+              </div>
+            ) : activeTab === "branches" ? (
+              <>
+                {showFilter && (
+                  <div style={{ padding: "8px 12px 0", flexShrink: 0 }}>
+                    <input value={filter} onChange={(e) => setFilter(e.target.value)} placeholder={t("filter")}
+                      onKeyDown={(e) => { if (e.key === "Escape") { setFilter(""); } }}
+                      style={{ width: "100%", height: 26, boxSizing: "border-box" as const, background: "var(--bg-hover)", border: "1px solid var(--border)", borderRadius: 6,
+                        color: "var(--text)", fontSize: 11, padding: "0 9px", outline: "none" }} />
+                  </div>
+                )}
 
-              {/* Branches */}
-              {sectionHead("branches", t("branches"))}
-              {!collapsed.has("branches") && (
+                {/* Branches */}
                 <div style={{ paddingBottom: 2 }}>
                   {branches.map((b) => {
                     const isCur = !refsData.detached && b === refsData.current;
@@ -660,27 +564,23 @@ export function BranchPanel(p: BranchPanelProps) {
                     </div>
                   ))}
                 </div>
-              )}
 
-              {/* Tag */}
-              {sectionHead("tags", t("tags"))}
-              {!collapsed.has("tags") && tags.map((tag) => (
-                <div key={tag} style={{ display: "flex", alignItems: "center" }}>
-                  <div className="gitops-row" onClick={() => void onBranchRow(tag)} style={{ ...rowStyle, flex: 1, minWidth: 0 }}>
-                    <span style={{ width: 10, flexShrink: 0 }} />
-                    <span style={{ fontFamily: "var(--font-mono)", fontSize: 11, color: "var(--text-muted)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" as const }}>{tag}</span>
-                    <span style={{ marginLeft: "auto", color: "var(--text-dim)", fontSize: 10, flexShrink: 0, paddingLeft: 8 }}>{t("tagCheckoutHint")}</span>
+                {/* Tag */}
+                {tags.map((tag) => (
+                  <div key={tag} style={{ display: "flex", alignItems: "center" }}>
+                    <div className="gitops-row" onClick={() => void onBranchRow(tag)} style={{ ...rowStyle, flex: 1, minWidth: 0 }}>
+                      <span style={{ width: 10, flexShrink: 0 }} />
+                      <span style={{ fontFamily: "var(--font-mono)", fontSize: 11, color: "var(--text-muted)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" as const }}>{tag}</span>
+                      <span style={{ marginLeft: "auto", color: "var(--text-dim)", fontSize: 10, flexShrink: 0, paddingLeft: 8 }}>{t("tagCheckoutHint")}</span>
+                    </div>
+                    <button type="button" title={t("createFromRef")} onClick={(e) => { e.stopPropagation(); setCreateAt({ from: tag, suggested: "tag/" + tag.replace(/[^\w.-]+/g, "-") }); setCreateName("tag/" + tag.replace(/[^\w.-]+/g, "-")); }}
+                      style={{ border: "none", background: "none", color: "var(--text-dim)", cursor: "pointer", fontSize: 11, padding: "4px 8px", flexShrink: 0 }}>⎘</button>
                   </div>
-                  <button type="button" title={t("createFromRef")} onClick={(e) => { e.stopPropagation(); setCreateAt({ from: tag, suggested: "tag/" + tag.replace(/[^\w.-]+/g, "-") }); setCreateName("tag/" + tag.replace(/[^\w.-]+/g, "-")); }}
-                    style={{ border: "none", background: "none", color: "var(--text-dim)", cursor: "pointer", fontSize: 11, padding: "4px 8px", flexShrink: 0 }}>⎘</button>
-                </div>
-              ))}
+                ))}
 
-              {/* New branch */}
-              {sectionHead("new", t("newBranch"))}
-              {!collapsed.has("new") && (
-                <div style={{ display: "flex", gap: 6, margin: "4px 12px 0" }}>
-                  <input value={createAt?.from && createAt.from !== "HEAD" ? createName : createName} onChange={(e) => { setCreateName(e.target.value); setCreateAt((prev) => (prev ? { ...prev } : null)); }}
+                {/* New branch */}
+                <div style={{ display: "flex", gap: 6, margin: "10px 12px 2px", borderTop: "1px solid var(--border)", paddingTop: 8 }}>
+                  <input value={createName} onChange={(e) => { setCreateName(e.target.value); setCreateAt((prev) => (prev ? { ...prev } : null)); }}
                     placeholder={t("newBranchPlaceholder")}
                     onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); void submitCreate(createAt?.from); } }}
                     style={{ flex: 1, minWidth: 0, height: 25, boxSizing: "border-box" as const, background: "var(--bg-hover)", border: "1px solid var(--border)", borderRadius: 6, color: "var(--text)", fontSize: 11, fontFamily: "var(--font-mono)", padding: "0 8px", outline: "none" }} />
@@ -688,287 +588,176 @@ export function BranchPanel(p: BranchPanelProps) {
                     {wtMode ? t("createWt") : t("createCheckout")}
                   </button>
                 </div>
-              )}
-              {!collapsed.has("new") && createAt?.from && createAt.from !== "HEAD" ? (
-                <div style={{ fontSize: 10, color: "var(--text-dim)", margin: "3px 12px 0" }}>{t("from")}: <span style={{ fontFamily: "var(--font-mono)" }}>{createAt.from}</span>
-                  <button type="button" onClick={() => { setCreateAt(null); setCreateName(""); }} style={{ border: "none", background: "none", color: "var(--text-dim)", cursor: "pointer", fontSize: 10, padding: "0 4px" }}>✕</button>
-                </div>
-              ) : null}
-
-              {/* worktree */}
-              {/* Worktree section: renders only when the consumer provides the host worktree callbacks (folder has no such side → the whole section hides) */}
-              {p.onCreateWorktree ? sectionHead("worktree", t("worktree")) : null}
-              {!collapsed.has("worktree") && p.onCreateWorktree ? (
-                <div style={{ paddingBottom: 2 }}>
-                  {(p.worktrees ?? []).map((w) => {
-                    const isCur = w.path === p.currentWorktreePath;
-                    if (wtForceRemove === w.path) {
-                      return (
-                        <div key={w.path} style={{ display: "flex", alignItems: "center", gap: 6, padding: "6px 12px", background: "color-mix(in srgb, var(--text) 6%, transparent)", fontSize: 11 }}>
-                          <span style={{ flex: 1, color: "var(--text-muted)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" as const }}>{t("worktreeForceConfirm")}</span>
-                          <button type="button" disabled={busy} onClick={() => void submitWtRemove(w.path, true)} style={miniBtn(busy)}>Force</button>
-                          <button type="button" onClick={() => setWtForceRemove(null)} style={{ border: "1px solid var(--border)", background: "var(--bg-hover)", color: "var(--text-muted)", borderRadius: 5, fontSize: 11, padding: "3px 9px", cursor: "pointer" }}>{t("cancel")}</button>
-                        </div>
-                      );
-                    }
-                    return (
-                      <div key={w.path} style={{ display: "flex", alignItems: "center" }}>
-                        <div className="gitops-row" onClick={() => { p.onSelectWorktree?.(w.path); p.onClose(); }} title={w.path} style={{ ...rowStyle, flex: 1, minWidth: 0 }}>
-                          <span style={{ color: isCur ? "var(--accent)" : "var(--text-dim)", fontSize: 10, flexShrink: 0 }}>●</span>
-                          <span style={{ fontFamily: "var(--font-mono)", fontSize: 11, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" as const }}>
-                            {w.branch ?? w.path}{w.isMain ? ` · ${t("worktreeMain")}` : ""}
-                          </span>
-                        </div>
-                        {!w.isMain && (
-                          <button type="button" title={t("worktreeRemoveTitle")} onClick={() => void submitWtRemove(w.path, false)}
-                            style={{ border: "none", background: "none", color: "var(--text-dim)", cursor: "pointer", fontSize: 11, padding: "4px 8px", flexShrink: 0 }}>✕</button>
-                        )}
-                      </div>
-                    );
-                  })}
-                  {wtNewOpen ? (
-                    <div style={{ display: "flex", gap: 6, margin: "4px 12px 6px" }}>
-                      <input value={wtNewName} onChange={(e) => setWtNewName(e.target.value)} placeholder={t("worktreeBranchPlaceholder")} autoFocus
-                        onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); void submitWtNew(); } if (e.key === "Escape") setWtNewOpen(false); }}
-                        style={{ flex: 1, minWidth: 0, height: 25, boxSizing: "border-box" as const, background: "var(--bg-hover)", border: "1px solid var(--accent)", borderRadius: 6, color: "var(--text)", fontSize: 11, fontFamily: "var(--font-mono)", padding: "0 8px", outline: "none" }} />
-                      <button type="button" disabled={busy || !wtNewName.trim()} onClick={() => void submitWtNew()} style={miniBtn(busy || !wtNewName.trim())}>{t("createWt")}</button>
-                    </div>
-                  ) : (
-                    <div className="gitops-row" onClick={() => setWtNewOpen(true)} style={{ ...rowStyle, color: "var(--text-muted)", fontSize: 11 }}>{t("newWorktree")}</div>
-                  )}
-                </div>
-              ) : null}
-
-              {/* stash */}
-              {sectionHead("stash", `${t("stash")}${stash.length ? ` (${stash.length})` : ""}`)}
-              {!collapsed.has("stash") && (
-                <div style={{ paddingBottom: 6 }}>
-                  {stash.length === 0 && <div style={{ padding: "2px 12px 4px", fontSize: 11, color: "var(--text-dim)" }}>{t("stashEmpty")}</div>}
-                  {stash.map((it: any, idxFromEnd: number) => {
-                    const index = stash.length - 1 - idxFromEnd; // stash@{0} = newest (first row)
-                    const no = stash.length - 1 - idxFromEnd;
-                    const files = stashFiles[index];
-                    return (
-                      <div key={it.sha + String(index)}>
-                        <div style={{ display: "flex", alignItems: "center", gap: 7, padding: "4px 12px" }}>
-                          <span className="gitops-row" onClick={() => void expandStash(index)} title={t("stashExpand")}
-                            style={{ display: "flex", alignItems: "center", gap: 7, flex: 1, minWidth: 0, cursor: "pointer", fontSize: 12 }}>
-                            <span style={{ fontFamily: "var(--font-mono)", fontSize: 11, color: "var(--accent)", flexShrink: 0 }}>{`stash@{${no}}`}</span>
-                            <span style={{ color: "var(--text-muted)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" as const, fontSize: 11 }}>{it.message}</span>
-                          </span>
-                          <button type="button" title={t("stashApply")} onClick={() => void stashAct(index)} style={iconBtn()}>↧</button>
-                          <button type="button" title={t("stashPop")} onClick={() => void stashAct(index, { pop: true })} style={iconBtn()}>⤓</button>
-                          <button type="button" title={t("stashDrop")} onClick={() => setDropConfirm(index)} style={iconBtn()}>✕</button>
-                        </div>
-                        {expandedStash === index && files ? (
-                          <div style={{ margin: "2px 12px 6px", padding: "6px 9px", background: "var(--bg-hover)", border: "1px solid var(--border)", borderRadius: 6 }}>
-                            <div style={{ maxHeight: 110, overflowY: "auto" }}>
-                              {[...files.tracked.map((f) => ({ f, u: false })), ...files.untracked.map((f) => ({ f, u: true }))].map(({ f, u }) => {
-                                const on = checkedExtract.has(f);
-                                return (
-                                  <label key={f} style={{ display: "flex", alignItems: "center", gap: 7, fontFamily: "var(--font-mono)", fontSize: 10.5, color: "var(--text-muted)", padding: "2px 0", cursor: "pointer" }}>
-                                    <input type="checkbox" checked={on} onChange={(e) => {
-                                      setCheckedExtract((prev) => {
-                                        const next = new Set(prev);
-                                        if (e.target.checked) next.add(f); else next.delete(f);
-                                        return next;
-                                      });
-                                    }} style={{ accentColor: "var(--accent)", margin: 0, flexShrink: 0 }} />
-                                    <span style={{ color: u ? "var(--text-dim)" : "var(--text)", flexShrink: 0 }}>{u ? "??" : "M "}</span>
-                                    <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" as const }}>{f}</span>
-                                  </label>
-                                );
-                              })}
-                            </div>
-                            <div style={{ display: "flex", alignItems: "center", gap: 8, marginTop: 6 }}>
-                              <button type="button" disabled={busy || checkedExtract.size === 0} onClick={() => void extractChecked(index)} style={miniBtn(busy || checkedExtract.size === 0)}>{t("stashExtract")}</button>
-                              {p.pty?.available ? (
-                                <button type="button" disabled={busy} onClick={() => stashInteractive("apply", index)} style={{ fontSize: 10.5, color: "var(--text-dim)", background: "none", border: "none", cursor: "pointer", padding: 0 }}>{t("stashInteractive")}</button>
-                              ) : null}
-                            </div>
-                            <div style={{ fontSize: 10, color: "var(--text-dim)", marginTop: 5 }}>{t("stashExtractNote")}</div>
-                          </div>
-                        ) : null}
-                        {dropConfirm === index ? (
-                          <div style={{ margin: "2px 12px 6px", padding: "8px 10px", background: "var(--bg-hover)", border: "1px solid var(--border)", borderRadius: 6 }}>
-                            <div style={{ fontSize: 11.5, fontWeight: 600 }}>⚠ {t("dropConfirmTitle")}</div>
-                            <div style={{ fontSize: 10.5, color: "var(--text-muted)", margin: "4px 0 8px", fontFamily: "var(--font-mono)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" as const }}>
-                              stash@{`{${index}}`} {it.sha} · {it.message}
-                            </div>
-                            <div style={{ fontSize: 10, color: "var(--text-dim)", marginBottom: 8 }}>{t("dropConfirmNote")}</div>
-                            <div style={{ display: "flex", gap: 6 }}>
-                              <button type="button" disabled={busy} onClick={() => void dropStash(index)} style={miniBtn(busy)}>{t("stashDrop")}</button>
-                              <button type="button" onClick={() => setDropConfirm(null)} style={{ border: "1px solid var(--border)", background: "var(--bg-hover)", color: "var(--text-muted)", borderRadius: 5, fontSize: 11, padding: "3px 9px", cursor: "pointer" }}>{t("cancel")}</button>
-                            </div>
-                          </div>
-                        ) : null}
-                      </div>
-                    );
-                  })}
-                </div>
-              )}
-
-              {/* graph (borrow plan §2.1: lane-rendered --graph + ref badges + branch filter) */}
-              {sectionHead("graph", t("graph"))}
-              {!collapsed.has("graph") && (
-                <div style={{ paddingBottom: 2 }}>
-                  <div style={{ display: "flex", alignItems: "center", padding: "0 12px 4px" }}>
-                    <select value={logRef} title={t("graphBranch")} onChange={(e) => switchGraphRef(e.target.value)}
-                      style={{ height: 20, maxWidth: "100%", boxSizing: "border-box" as const, fontSize: 10,
-                        fontFamily: "var(--font-mono)", color: "var(--text-muted)", background: "var(--bg-hover)",
-                        border: "1px solid var(--border)", borderRadius: 5, padding: "0 4px", outline: "none", cursor: "pointer" }}>
-                      <option value="">{t("graphBranchHead")}</option>
-                      {(refsData?.branches ?? []).map((b: string) => <option key={b} value={b}>{b}</option>)}
-                    </select>
+                {createAt?.from && createAt.from !== "HEAD" ? (
+                  <div style={{ fontSize: 10, color: "var(--text-dim)", margin: "3px 12px 0" }}>{t("from")}: <span style={{ fontFamily: "var(--font-mono)" }}>{createAt.from}</span>
+                    <button type="button" onClick={() => { setCreateAt(null); setCreateName(""); }} style={{ border: "none", background: "none", color: "var(--text-dim)", cursor: "pointer", fontSize: 10, padding: "0 4px" }}>✕</button>
                   </div>
-                  {log.lines.length === 0 && <div style={{ padding: "2px 12px 4px", fontSize: 11, color: "var(--text-dim)" }}>{t("graphEmpty")}</div>}
-                  {graphRows.map((row, i) => row.raw !== undefined ? (
-                    <div key={i} style={{ ...graphLineStyle, opacity: 0.7 }}>{row.raw}</div>
-                  ) : (
-                    <div key={i} className="gitops-row" onClick={row.sha ? () => void openCommit(row.sha.slice(0, 7)) : undefined}
-                      title={row.sha ? t("commitView") : undefined}
-                      style={{ ...graphLineStyle, cursor: row.sha ? "pointer" : "default", alignItems: "center" }}>
-                      <GraphLaneArt graph={row.graph} lanes={row.lanes} prevLanes={row.prevLanes}
-                        nodeCol={row.nodeCol} nodeLane={row.nodeLane} isHead={row.refs.some((r) => r.startsWith("HEAD"))} />
-                      {row.sha ? <span style={{ color: "var(--accent)", flexShrink: 0 }}>{row.sha.slice(0, 7)}</span> : null}
-                      {row.refs.map((r, ri) => <GraphRefChip key={ri} text={r} headLabel={t("graphRefHead")} />)}
-                      {row.subject ? (
-                        <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" as const, color: "var(--text-muted)" }}>{row.subject}</span>
+                ) : null}
+              </>
+            ) : activeTab === "graph" ? (
+              /* graph tab (borrow plan §2.1: lane-rendered --graph + ref badges + branch filter) */
+              <div style={{ paddingBottom: 2 }}>
+                <div style={{ display: "flex", alignItems: "center", padding: "8px 12px 4px" }}>
+                  <select value={logRef} title={t("graphBranch")} onChange={(e) => switchGraphRef(e.target.value)}
+                    style={{ height: 20, maxWidth: "100%", boxSizing: "border-box" as const, fontSize: 10,
+                      fontFamily: "var(--font-mono)", color: "var(--text-muted)", background: "var(--bg-hover)",
+                      border: "1px solid var(--border)", borderRadius: 5, padding: "0 4px", outline: "none", cursor: "pointer" }}>
+                    <option value="">{t("graphBranchHead")}</option>
+                    {(refsData?.branches ?? []).map((b: string) => <option key={b} value={b}>{b}</option>)}
+                  </select>
+                </div>
+                {log.lines.length === 0 && <div style={{ padding: "2px 12px 4px", fontSize: 11, color: "var(--text-dim)" }}>{t("graphEmpty")}</div>}
+                {graphRows.map((row, i) => row.raw !== undefined ? (
+                  <div key={i} style={{ ...graphLineStyle, opacity: 0.7 }}>{row.raw}</div>
+                ) : (
+                  <div key={i} className="gitops-row" onClick={row.sha ? () => setCommitSha(row.sha.slice(0, 7)) : undefined}
+                    title={row.sha ? t("commitView") : undefined}
+                    style={{ ...graphLineStyle, cursor: row.sha ? "pointer" : "default", alignItems: "center" }}>
+                    <GraphLaneArt graph={row.graph} lanes={row.lanes} prevLanes={row.prevLanes}
+                      nodeCol={row.nodeCol} nodeLane={row.nodeLane} isHead={row.refs.some((r) => r.startsWith("HEAD"))} />
+                    {row.sha ? <span style={{ color: "var(--accent)", flexShrink: 0 }}>{row.sha.slice(0, 7)}</span> : null}
+                    {row.refs.map((r, ri) => <GraphRefChip key={ri} text={r} headLabel={t("graphRefHead")} />)}
+                    {row.subject ? (
+                      <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" as const, color: "var(--text-muted)" }}>{row.subject}</span>
+                    ) : null}
+                  </div>
+                ))}
+                {log.nextCursor != null && (
+                  <button type="button" disabled={busy} onClick={() => void loadMoreLog()} style={{ display: "block", width: "100%", textAlign: "center" as const, padding: "5px 0", fontSize: 10, color: "var(--text-dim)", background: "none", border: "none", cursor: "pointer" }}>
+                    {t("graphMore")}
+                  </button>
+                )}
+              </div>
+            ) : activeTab === "stash" ? (
+              /* stash tab */
+              <div style={{ paddingBottom: 6 }}>
+                {stash.length === 0 && <div style={{ padding: "2px 12px 4px", fontSize: 11, color: "var(--text-dim)" }}>{t("stashEmpty")}</div>}
+                {stash.map((it: any, idxFromEnd: number) => {
+                  const index = stash.length - 1 - idxFromEnd; // stash@{0} = newest (first row)
+                  const no = stash.length - 1 - idxFromEnd;
+                  const files = stashFiles[index];
+                  return (
+                    <div key={it.sha + String(index)}>
+                      <div style={{ display: "flex", alignItems: "center", gap: 7, padding: "4px 12px" }}>
+                        <span className="gitops-row" onClick={() => void expandStash(index)} title={t("stashExpand")}
+                          style={{ display: "flex", alignItems: "center", gap: 7, flex: 1, minWidth: 0, cursor: "pointer", fontSize: 12 }}>
+                          <span style={{ fontFamily: "var(--font-mono)", fontSize: 11, color: "var(--accent)", flexShrink: 0 }}>{`stash@{${no}}`}</span>
+                          <span style={{ color: "var(--text-muted)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" as const, fontSize: 11 }}>{it.message}</span>
+                        </span>
+                        <button type="button" title={t("stashApply")} onClick={() => void stashAct(index)} style={iconBtn()}>↧</button>
+                        <button type="button" title={t("stashPop")} onClick={() => void stashAct(index, { pop: true })} style={iconBtn()}>⤓</button>
+                        <button type="button" title={t("stashDrop")} onClick={() => setDropConfirm(index)} style={iconBtn()}>✕</button>
+                      </div>
+                      {expandedStash === index && files ? (
+                        <div style={{ margin: "2px 12px 6px", padding: "6px 9px", background: "var(--bg-hover)", border: "1px solid var(--border)", borderRadius: 6 }}>
+                          <div style={{ maxHeight: 110, overflowY: "auto" }}>
+                            {[...files.tracked.map((f) => ({ f, u: false })), ...files.untracked.map((f) => ({ f, u: true }))].map(({ f, u }) => {
+                              const on = checkedExtract.has(f);
+                              return (
+                                <label key={f} style={{ display: "flex", alignItems: "center", gap: 7, fontFamily: "var(--font-mono)", fontSize: 10.5, color: "var(--text-muted)", padding: "2px 0", cursor: "pointer" }}>
+                                  <input type="checkbox" checked={on} onChange={(e) => {
+                                    setCheckedExtract((prev) => {
+                                      const next = new Set(prev);
+                                      if (e.target.checked) next.add(f); else next.delete(f);
+                                      return next;
+                                    });
+                                  }} style={{ accentColor: "var(--accent)", margin: 0, flexShrink: 0 }} />
+                                  <span style={{ color: u ? "var(--text-dim)" : "var(--text)", flexShrink: 0 }}>{u ? "??" : "M "}</span>
+                                  <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" as const }}>{f}</span>
+                                </label>
+                              );
+                            })}
+                          </div>
+                          <div style={{ display: "flex", alignItems: "center", gap: 8, marginTop: 6 }}>
+                            <button type="button" disabled={busy || checkedExtract.size === 0} onClick={() => void extractChecked(index)} style={miniBtn(busy || checkedExtract.size === 0)}>{t("stashExtract")}</button>
+                            {p.pty?.available ? (
+                              <button type="button" disabled={busy} onClick={() => stashInteractive("apply", index)} style={{ fontSize: 10.5, color: "var(--text-dim)", background: "none", border: "none", cursor: "pointer", padding: 0 }}>{t("stashInteractive")}</button>
+                            ) : null}
+                          </div>
+                          <div style={{ fontSize: 10, color: "var(--text-dim)", marginTop: 5 }}>{t("stashExtractNote")}</div>
+                        </div>
+                      ) : null}
+                      {dropConfirm === index ? (
+                        <div style={{ margin: "2px 12px 6px", padding: "8px 10px", background: "var(--bg-hover)", border: "1px solid var(--border)", borderRadius: 6 }}>
+                          <div style={{ fontSize: 11.5, fontWeight: 600 }}>⚠ {t("dropConfirmTitle")}</div>
+                          <div style={{ fontSize: 10.5, color: "var(--text-muted)", margin: "4px 0 8px", fontFamily: "var(--font-mono)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" as const }}>
+                            stash@{`{${index}}`} {it.sha} · {it.message}
+                          </div>
+                          <div style={{ fontSize: 10, color: "var(--text-dim)", marginBottom: 8 }}>{t("dropConfirmNote")}</div>
+                          <div style={{ display: "flex", gap: 6 }}>
+                            <button type="button" disabled={busy} onClick={() => void dropStash(index)} style={miniBtn(busy)}>{t("stashDrop")}</button>
+                            <button type="button" onClick={() => setDropConfirm(null)} style={{ border: "1px solid var(--border)", background: "var(--bg-hover)", color: "var(--text-muted)", borderRadius: 5, fontSize: 11, padding: "3px 9px", cursor: "pointer" }}>{t("cancel")}</button>
+                          </div>
+                        </div>
                       ) : null}
                     </div>
-                  ))}
-                  {log.nextCursor != null && (
-                    <button type="button" disabled={busy} onClick={() => void loadMoreLog()} style={{ display: "block", width: "100%", textAlign: "center" as const, padding: "5px 0", fontSize: 10, color: "var(--text-dim)", background: "none", border: "none", cursor: "pointer" }}>
-                      {t("graphMore")}
-                    </button>
-                  )}
-                </div>
-              )}
-            </>
-          )}
-        </div>
+                  );
+                })}
+              </div>
+            ) : (
+              /* worktree tab: renders only when the consumer provides the host worktree callbacks (folder has no such side) */
+              <div style={{ paddingBottom: 2 }}>
+                {(p.worktrees ?? []).map((w) => {
+                  const isCur = w.path === p.currentWorktreePath;
+                  if (wtForceRemove === w.path) {
+                    return (
+                      <div key={w.path} style={{ display: "flex", alignItems: "center", gap: 6, padding: "6px 12px", background: "color-mix(in srgb, var(--text) 6%, transparent)", fontSize: 11 }}>
+                        <span style={{ flex: 1, color: "var(--text-muted)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" as const }}>{t("worktreeForceConfirm")}</span>
+                        <button type="button" disabled={busy} onClick={() => void submitWtRemove(w.path, true)} style={miniBtn(busy)}>Force</button>
+                        <button type="button" onClick={() => setWtForceRemove(null)} style={{ border: "1px solid var(--border)", background: "var(--bg-hover)", color: "var(--text-muted)", borderRadius: 5, fontSize: 11, padding: "3px 9px", cursor: "pointer" }}>{t("cancel")}</button>
+                      </div>
+                    );
+                  }
+                  return (
+                    <div key={w.path} style={{ display: "flex", alignItems: "center" }}>
+                      <div className="gitops-row" onClick={() => { p.onSelectWorktree?.(w.path); p.onClose(); }} title={w.path} style={{ ...rowStyle, flex: 1, minWidth: 0 }}>
+                        <span style={{ color: isCur ? "var(--accent)" : "var(--text-dim)", fontSize: 10, flexShrink: 0 }}>●</span>
+                        <span style={{ fontFamily: "var(--font-mono)", fontSize: 11, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" as const }}>
+                          {w.branch ?? w.path}{w.isMain ? ` · ${t("worktreeMain")}` : ""}
+                        </span>
+                      </div>
+                      {!w.isMain && (
+                        <button type="button" title={t("worktreeRemoveTitle")} onClick={() => void submitWtRemove(w.path, false)}
+                          style={{ border: "none", background: "none", color: "var(--text-dim)", cursor: "pointer", fontSize: 11, padding: "4px 8px", flexShrink: 0 }}>✕</button>
+                      )}
+                    </div>
+                  );
+                })}
+                {wtNewOpen ? (
+                  <div style={{ display: "flex", gap: 6, margin: "4px 12px 6px" }}>
+                    <input value={wtNewName} onChange={(e) => setWtNewName(e.target.value)} placeholder={t("worktreeBranchPlaceholder")} autoFocus
+                      onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); void submitWtNew(); } if (e.key === "Escape") setWtNewOpen(false); }}
+                      style={{ flex: 1, minWidth: 0, height: 25, boxSizing: "border-box" as const, background: "var(--bg-hover)", border: "1px solid var(--accent)", borderRadius: 6, color: "var(--text)", fontSize: 11, fontFamily: "var(--font-mono)", padding: "0 8px", outline: "none" }} />
+                    <button type="button" disabled={busy || !wtNewName.trim()} onClick={() => void submitWtNew()} style={miniBtn(busy || !wtNewName.trim())}>{t("createWt")}</button>
+                  </div>
+                ) : (
+                  <div className="gitops-row" onClick={() => setWtNewOpen(true)} style={{ ...rowStyle, color: "var(--text-muted)", fontSize: 11, marginTop: 8 }}>{t("newWorktree")}</div>
+                )}
+              </div>
+            )}
+          </div>
+        </>
       )}
 
-      {/* Commit detail card (graph row click; view/action surface, docs/aiti-git-ops-commit-card-plan.md; covers the body) */}
-      {commitSha && !conflict && !partOpen ? (
-        <div style={{ position: "absolute" as const, inset: 0, background: "var(--bg)", display: "flex", flexDirection: "column" }}>
-          {/* Head: back + sha/subject + meta info + action row */}
-          <div style={{ padding: "8px 12px 8px", borderBottom: "1px solid var(--border)", flexShrink: 0, display: "flex", flexDirection: "column", gap: 6 }}>
-            <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
-              <button type="button" title={t("commitBack")} onClick={() => setCommitSha(null)} style={iconBtn()}>←</button>
-              <span style={{ fontFamily: "var(--font-mono)", fontSize: 11.5, color: "var(--accent)", cursor: "pointer", flexShrink: 0 }}
-                title={t("commitCopySha")} onClick={() => void copyText(commitRef(), t("commitCopySha"))}>
-                {commitRef().slice(0, 9)}
-              </span>
-              <span style={{ flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" as const, fontSize: 11.5, color: "var(--text)" }}
-                title={commitInfo?.subject || undefined}>
-                {commitInfo?.subject ?? (commitLoadErr ? "" : "…")}
-              </span>
-            </div>
-            <div style={{ display: "flex", alignItems: "center", gap: 10, fontSize: 10, color: "var(--text-dim)", fontFamily: "var(--font-mono)", flexWrap: "wrap" as const }}>
-              {commitLoadErr ? <span style={{ color: "var(--text-muted)" }}>{t("commitLoadFail")}：{commitLoadErr}</span> : null}
-              {commitInfo ? <span>{commitInfo.author} · {String(commitInfo.date || "").slice(0, 10)}</span> : null}
-              {commitInfo?.merge ? <span>{t("commitMergeNote", String(commitInfo.parents?.[0] || "").slice(0, 8))}</span> : null}
-            </div>
-            <div style={{ display: "flex", flexWrap: "wrap" as const, gap: 5 }}>
-              <button type="button" disabled={busy} title={t("createAt")} onClick={() => { setCreateAt({ from: commitRef() }); setCreateName(""); }} style={chipBtn()}>{t("commitBranch")}</button>
-              <button type="button" disabled={busy} onClick={() => { setTagInput((v) => !v); setTagName(""); }} style={chipBtn()}>{t("commitTag")}</button>
-              {!wtMode ? (
-                <button type="button" disabled={busy} title={t("commitCheckoutTitle")} onClick={() => void switchTo(commitRef())} style={chipBtn()}>{t("commitCheckout")}</button>
-              ) : null}
-              <button type="button" disabled={busy} title={t("commitPickTitle")} onClick={() => void pickCommit()} style={chipBtn()}>{t("commitPick")}</button>
-              {p.extSvc ? (
-                <button type="button" disabled={busy} title={t("commitReviewTitle")} onClick={() => { openInReview(); }} style={chipBtn()}>{t("commitReview")}</button>
-              ) : null}
-              <button type="button" disabled={busy} title={t("commitAtNewTitle")} onClick={() => {
-                const s = commitInfo?.subject ? ` (${commitInfo.subject})` : "";
-                void atNewSession(`Explain the changes in commit ${commitRef()}${s}`, repoDir());
-              }} style={chipBtn()}>{t("commitAtNew")}</button>
-            </div>
-            {tagInput ? (
-              <div style={{ display: "flex", gap: 6 }}>
-                <input autoFocus value={tagName} onChange={(e) => setTagName(e.target.value)} placeholder={t("commitTagPlaceholder")}
-                  onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); void submitTag(); } if (e.key === "Escape") setTagInput(false); }}
-                  style={{ flex: 1, minWidth: 0, height: 25, boxSizing: "border-box" as const, background: "var(--bg-hover)", border: "1px solid var(--accent)", borderRadius: 6, color: "var(--text)", fontSize: 11, fontFamily: "var(--font-mono)", padding: "0 8px", outline: "none" }} />
-                <button type="button" disabled={busy || !tagName.trim()} onClick={() => void submitTag()} style={miniBtn(busy || !tagName.trim())}>✓</button>
-              </div>
-            ) : null}
-            {pickConflict ? (
-              <div style={{ padding: "6px 8px", background: "color-mix(in srgb, var(--text) 6%, transparent)", border: "1px solid var(--border)", borderRadius: 6 }}>
-                <div style={{ fontSize: 10.5, color: "var(--text)" }}>{t("commitPickConflict")}</div>
-                <div style={{ margin: "4px 0 6px", display: "flex", flexDirection: "column", maxHeight: 72, overflowY: "auto", fontFamily: "var(--font-mono)", fontSize: 10, color: "var(--text-muted)" }}>
-                  {pickConflict.map((f) => <span key={f} style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" as const }}>{f}</span>)}
-                </div>
-                <button type="button" disabled={busy} title={t("commitPickAbortTitle")} onClick={() => void abortPick()} style={miniBtn(busy)}>{t("commitPickAbort")}</button>
-              </div>
-            ) : null}
-          </div>
-          {/* Body: single-file diff view / changed-file list */}
-          {commitDiff ? (
-            <div style={{ flex: "1 1 auto", minHeight: 0, display: "flex", flexDirection: "column" }}>
-              <div style={{ display: "flex", alignItems: "center", gap: 5, padding: "5px 12px", borderBottom: "1px solid var(--border)", flexShrink: 0 }}>
-                <button type="button" title={t("commitBack")} onClick={() => setCommitDiff(null)} style={iconBtn()}>←</button>
-                <span style={{ flex: 1, minWidth: 0, fontFamily: "var(--font-mono)", fontSize: 10.5, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" as const }} title={commitDiff.oldPath ? `${commitDiff.oldPath} → ${commitDiff.path}` : commitDiff.path}>
-                  {commitDiff.oldPath ? `${commitDiff.oldPath} → ${commitDiff.path}` : commitDiff.path}
-                </span>
-                <button type="button" title={t("commitCopyPath")} onClick={() => void copyText(absFile(commitDiff.path))} style={iconBtn()}>⎘</button>
-                {p.openFile ? (
-                  <button type="button" title={t("commitOpenFile")} onClick={() => p.openFile?.(absFile(commitDiff.path))} style={iconBtn()}>↗</button>
-                ) : null}
-                <button type="button" title={t("commitAtFile")} onClick={() => {
-                  const abs = absFile(commitDiff.path);
-                  void atNewSession(buildAtText(abs), abs);
-                }} style={iconBtn()}>@</button>
-                {p.extSvc ? (
-                  <button type="button" title={t("commitReviewFile")} onClick={() => { openInReview({ files: commitDiff.oldPath ? [commitDiff.path, commitDiff.oldPath] : [commitDiff.path] }); }} style={iconBtn()}>👁</button>
-                ) : null}
-              </div>
-              <pre style={{ flex: "1 1 auto", minHeight: 0, overflow: "auto", margin: 0, padding: "6px 0 10px", fontFamily: "var(--font-mono)", fontSize: 10, lineHeight: 1.45, whiteSpace: "pre" as const }}>
-                {commitDiff.patch.split("\n").map((ln, i) => (
-                  <div key={i} style={{
-                    padding: "0 12px",
-                    color: ln.startsWith("+") && !ln.startsWith("+++") ? "var(--ok, var(--accent))"
-                      : ln.startsWith("-") && !ln.startsWith("---") ? "var(--danger, var(--text-muted))"
-                      : ln.startsWith("@@") || ln.startsWith("diff ") || ln.startsWith("index ") ? "var(--text-dim)"
-                      : "var(--text-muted)",
-                    background: ln.startsWith("+") && !ln.startsWith("+++") ? "color-mix(in srgb, var(--ok, var(--accent)) 10%, transparent)"
-                      : ln.startsWith("-") && !ln.startsWith("---") ? "color-mix(in srgb, var(--danger, var(--text-muted)) 10%, transparent)"
-                      : undefined,
-                  }}>{ln || " "}</div>
-                ))}
-              </pre>
-              {commitDiff.truncated ? (
-                <div style={{ padding: "4px 12px 8px", fontSize: 10, color: "var(--text-dim)", flexShrink: 0 }}>{t("commitDiffTruncated")}</div>
-              ) : null}
-            </div>
-          ) : (
-            <div style={{ flex: "1 1 auto", minHeight: 0, overflowY: "auto", overscrollBehavior: "contain" as const }}>
-              <div style={{ padding: "7px 12px 3px", fontSize: 10, fontWeight: 600, letterSpacing: "0.06em", textTransform: "uppercase" as const, color: "var(--text-dim)", display: "flex", alignItems: "baseline", gap: 8 }}>
-                <span style={{ flexShrink: 0 }}>{commitInfo ? t("commitFiles", commitInfo.files?.length ?? 0) : "…"}</span>
-                {commitInfo ? (
-                  <span style={{ fontWeight: 400, textTransform: "none" as const, letterSpacing: 0, fontFamily: "var(--font-mono)" }}>
-                    +{commitInfo.additions ?? 0} / −{commitInfo.deletions ?? 0}
-                  </span>
-                ) : null}
-              </div>
-              {(commitInfo?.files ?? []).map((f: any) => (
-                <div key={f.path} className="gitops-row" onClick={() => void showCommitDiff(f.path, f.oldPath)} title={t("commitFileDiffTitle")}
-                  style={{ display: "flex", alignItems: "center", gap: 7, padding: "3.5px 12px", fontSize: 11, cursor: "pointer" }}>
-                  <span style={{ width: 12, flexShrink: 0, fontFamily: "var(--font-mono)", color: f.status === "A" ? "var(--ok, var(--accent))" : f.status === "D" ? "var(--danger, var(--text-muted))" : "var(--text-dim)" }}>{f.status}</span>
-                  <span style={{ flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" as const, fontFamily: "var(--font-mono)", color: "var(--text)" }} title={f.oldPath ? `${f.oldPath} → ${f.path}` : f.path}>
-                    {f.oldPath ? `${f.path} ← ${f.oldPath}` : f.path}
-                  </span>
-                  <span style={{ flexShrink: 0, fontFamily: "var(--font-mono)", fontSize: 10, color: "var(--text-dim)" }}>
-                    {f.additions ? `+${f.additions}` : ""}{f.deletions ? ` −${f.deletions}` : ""}
-                  </span>
-                </div>
-              ))}
-              {commitInfo && (commitInfo.files?.length ?? 0) === 0 ? (
-                <div style={{ padding: "4px 12px", fontSize: 11, color: "var(--text-dim)" }}>—</div>
-              ) : null}
-            </div>
-          )}
-        </div>
+      {/* Commit detail card (shared with GraphView; covers the whole panel) */}
+      {commitSha && !conflict && !partOpen && refsData ? (
+        <CommitCard
+          sha={commitSha}
+          onClose={() => setCommitSha(null)}
+          cwd={p.cwd}
+          repoDir={repoDir()}
+          api={api}
+          apiUrl={p.apiUrl}
+          locale={p.locale}
+          extSvc={p.extSvc}
+          ensureMaterialized={p.ensureMaterialized}
+          onExtServiceChange={p.onExtServiceChange}
+          openFile={p.openFile}
+          showCheckout={!wtMode}
+          onCreateAt={(from) => { setCreateAt({ from }); setCreateName(""); }}
+          onCheckout={(ref) => { void switchTo(ref); }}
+          onChanged={afterWrite}
+        />
       ) : null}
 
       {/* Commit branch-creation card (graph/tag entries; covers the body; rendered after the detail card = stacked on top, cancel returns to the detail card) */}
@@ -1001,112 +790,5 @@ export function BranchPanel(p: BranchPanelProps) {
         </div>
       ) : null}
     </div>
-  );
-}
-
-/* ── button styles (all var-based colors) ── */
-const priBtn = (busy: boolean) => ({
-  height: 27, borderRadius: 7, display: "flex", alignItems: "center", justifyContent: "center", gap: 6,
-  fontSize: 11.5, cursor: busy ? "not-allowed" : "pointer", fontWeight: 600,
-  background: "var(--accent)", color: "var(--bg)", border: "1px solid var(--accent)", opacity: busy ? 0.6 : 1,
-} as const);
-const secBtn = () => ({
-  height: 27, borderRadius: 7, display: "flex", alignItems: "center", justifyContent: "center", gap: 6,
-  fontSize: 11.5, cursor: "pointer", background: "var(--bg-hover)", color: "var(--text)", border: "1px solid var(--border)",
-} as const);
-const ghostBtn = () => ({
-  height: 27, borderRadius: 7, display: "flex", alignItems: "center", justifyContent: "center",
-  fontSize: 11.5, cursor: "pointer", background: "none", color: "var(--text-dim)", border: "none",
-} as const);
-const miniBtn = (disabled?: boolean) => ({
-  height: 25, padding: "0 10px", borderRadius: 6, background: "var(--accent)", color: "var(--bg)",
-  fontSize: 10.5, display: "inline-flex", alignItems: "center", whiteSpace: "nowrap" as const,
-  border: "1px solid var(--accent)", cursor: disabled ? "not-allowed" : "pointer", opacity: disabled ? 0.6 : 1,
-} as const);
-const iconBtn = () => ({
-  border: "none", background: "none", color: "var(--text-dim)", cursor: "pointer", fontSize: 11,
-  padding: "2px 3px", flexShrink: 0,
-} as const);
-/** Small button for the commit card action row (lightweight chip: outline + var base color, honors the hard theme rule) */
-const chipBtn = (disabled?: boolean) => ({
-  height: 22, padding: "0 8px", borderRadius: 6, display: "inline-flex", alignItems: "center", gap: 4,
-  fontSize: 10.5, whiteSpace: "nowrap" as const, flexShrink: 0,
-  background: "var(--bg-hover)", color: "var(--text)", border: "1px solid var(--border)",
-  cursor: disabled ? "not-allowed" : "pointer", opacity: disabled ? 0.55 : 1,
-} as const);
-const graphLineStyle = {
-  display: "flex", gap: 7, padding: "2.5px 12px", fontFamily: "var(--font-mono)", fontSize: 10.5,
-  color: "var(--text-muted)", overflow: "hidden",
-} as const;
-
-/* ── graph lane rendering (§2.1): one SVG per row, geometry decoded from git's own ASCII art ── */
-
-const LANE_W = 8;
-const ROW_H = 15;
-
-function GraphRefChip({ text, headLabel }: { text: string; headLabel: string }) {
-  const isHead = text === "HEAD" || text.startsWith("HEAD ->");
-  const isTag = text.startsWith("tag:");
-  const label = text === "HEAD" ? headLabel
-    : isHead && text.startsWith("HEAD -> ") ? text.slice("HEAD -> ".length)
-    : isTag ? text.slice(4).trim()
-    : text;
-  return (
-    <span style={{
-      fontFamily: "var(--font-mono)", fontSize: 9.5, lineHeight: 1, padding: "2.5px 5px", borderRadius: 4,
-      flexShrink: 0, whiteSpace: "nowrap" as const,
-      color: isHead ? "var(--accent)" : isTag ? "var(--text)" : "var(--text-muted)",
-      background: isHead ? "color-mix(in srgb, var(--accent) 14%, transparent)" : "var(--bg-hover)",
-      border: "1px solid " + (isHead ? "color-mix(in srgb, var(--accent) 45%, transparent)" : "var(--border)"),
-    }}>{label}</span>
-  );
-}
-
-function GraphLaneArt(p: {
-  graph: string;
-  lanes: [number, number][];
-  prevLanes: [number, number][];
-  nodeCol: number;
-  nodeLane: number;
-  isHead: boolean;
-}) {
-  const laneMap = new Map(p.lanes);
-  const prevMap = new Map(p.prevLanes);
-  const w = Math.max(p.graph.length, 1) * LANE_W;
-  const x = (i: number) => (i + 0.5) * LANE_W;
-  const segs: { x1: number; y1: number; x2: number; y2: number; c: string }[] = [];
-  let node: { x: number; c: string } | null = null;
-  for (let i = 0; i < p.graph.length; i++) {
-    const ch = p.graph[i];
-    if (ch === "|" || ch === "*") {
-      const c = laneColor(laneMap.get(i) ?? 0);
-      segs.push({ x1: x(i), y1: 0, x2: x(i), y2: ROW_H, c });
-      if (ch === "*") node = { x: x(i), c };
-    } else if (ch === "\\") {
-      // branch-out edge: colored by the new branch lane below (i+1)
-      const c = laneColor(laneMap.get(i + 1) ?? 0);
-      segs.push({ x1: x(i - 1), y1: 0, x2: x(i + 1), y2: ROW_H, c });
-    } else if (ch === "/") {
-      // merge-in edge: colored by the collapsing lane above (i+1)
-      const c = laneColor(prevMap.get(i + 1) ?? laneMap.get(i + 1) ?? 0);
-      segs.push({ x1: x(i + 1), y1: 0, x2: x(i - 1), y2: ROW_H, c });
-    } else if (ch === "-" || ch === "_") {
-      const c = laneColor(laneMap.get(i) ?? 0);
-      segs.push({ x1: x(i) - LANE_W / 2, y1: ROW_H / 2, x2: x(i) + LANE_W / 2, y2: ROW_H / 2, c });
-    } else if (ch === ".") {
-      const c = laneColor(laneMap.get(i) ?? 0);
-      segs.push({ x1: x(i), y1: ROW_H / 2, x2: x(i) + 0.01, y2: ROW_H / 2, c });
-    }
-  }
-  return (
-    <svg width={w} height={ROW_H} viewBox={`0 0 ${w} ${ROW_H}`} style={{ flexShrink: 0 }}>
-      {segs.map((s, si) => <line key={si} x1={s.x1} y1={s.y1} x2={s.x2} y2={s.y2} stroke={s.c} strokeWidth={1.3} />)}
-      {node ? (
-        <>
-          <circle cx={node.x} cy={ROW_H / 2} r={p.isHead ? 3.4 : 2.6} fill="var(--bg)" stroke={node.c} strokeWidth={p.isHead ? 1.6 : 1} />
-          {p.isHead ? <circle cx={node.x} cy={ROW_H / 2} r={1.4} fill={node.c} /> : null}
-        </>
-      ) : null}
-    </svg>
   );
 }
