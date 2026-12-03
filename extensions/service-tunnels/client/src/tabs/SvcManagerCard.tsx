@@ -8,7 +8,7 @@
  * degrades to a one-line hint and never blocks the tab.
  */
 import { useEffect, useRef, useState } from "react";
-import { apiUrl } from "../host-shim";
+import { apiUrl, extSvc, ensureMaterialized, onExtSvcChange } from "../host-shim";
 import { ConfirmDialog } from "../dialog/shared";
 
 const UPD = "/api/extensions/aiti-updater";
@@ -44,6 +44,31 @@ const tailPath = (p: string): string => {
   }
 };
 
+/** 可点击 PID：打开 aiti-proc-tree 的进程详情抽屉（跨扩展客户端服务；
+ *  未加载时退化为纯文本）。aiti-proc-tree 是懒扩展：首帧通常还没注册，
+ *  先 ensureMaterialized 拉包，服务上线后重渲染（与 aiti-agent-badge 的
+ *  PID 行同一模式）。 */
+function PidValue({ pid, t }: { pid: number; t: (k: string, params?: Record<string, string>) => string }) {
+  const [openProcDetails, setOpenProcDetails] = useState<((pid: number) => void) | undefined>(() => extSvc<(pid: number) => void>("aiti-proc-tree.openPid"));
+  useEffect(() => {
+    if (openProcDetails) return;
+    ensureMaterialized("aiti-proc-tree");
+    const off = onExtSvcChange((key, phase) => {
+      if (key === "aiti-proc-tree.openPid") setOpenProcDetails(phase === "up" ? extSvc<(pid: number) => void>("aiti-proc-tree.openPid") : undefined);
+    });
+    return () => { off?.(); };
+  }, [openProcDetails]);
+  if (!openProcDetails) return <>{pid}</>;
+  return (
+    <button
+      type="button"
+      title={`${t("services.svcPidOpen")} — pid ${pid}`}
+      onClick={() => { try { openProcDetails(pid); } catch { /* panel may have just unloaded */ } }}
+      style={{ background: "none", border: "none", padding: 0, margin: 0, color: "var(--accent, #4c8bf5)", cursor: "pointer", font: "inherit", textDecoration: "underline", textUnderlineOffset: 2 }}
+    >{pid}</button>
+  );
+}
+
 export function SvcManagerCard({ t, onChanged, applyEnvValue, onApplyEnv }: { t: (k: string, params?: Record<string, string>) => string; onChanged?: () => void; /** 页面实时参数（PI_WEB_EXPOSE 值）：应用到服务/注册为服务的确认弹窗展示 + 注册时写入 */ applyEnvValue?: string | null; onApplyEnv?: () => Promise<void> }) {
   const [st, setSt] = useState<RunStatus | null>(null);
   // "check" = first load in flight · "ok" = last poll answered · "missing" =
@@ -55,6 +80,8 @@ export function SvcManagerCard({ t, onChanged, applyEnvValue, onApplyEnv }: { t:
   const [msg, setMsg] = useState<string | null>(null);
   const [open, setOpen] = useState(false);
   const [regName, setRegName] = useState("piweb");
+  // 注册管理器选择：占用者指纹（一致性）→ 持久化偏好 → auto（预检打开时预置）
+  const [regManager, setRegManager] = useState("auto");
   const [pf, setPf] = useState<any | null>(null);
   const [pfOpen, setPfOpen] = useState(false);
   // 顶部服务管理的确认弹窗（应用到服务 / 注册为服务共用）：先看到服务名、
@@ -63,11 +90,19 @@ export function SvcManagerCard({ t, onChanged, applyEnvValue, onApplyEnv }: { t:
 
   // 注册确认体：服务名 + 启动命令 + （可选）PI_WEB_EXPOSE + 影响说明。
   // 注册同时把页面实时参数烧进服务环境（assistant 安装时写入 NSSM/unit env）
-  const registerConfirm = (replace: boolean) => ({
+  // 注册确认体：服务名 + 管理器选择 + 启动命令 + （可选）PI_WEB_EXPOSE + 影响说明。
+  // 管理器默认预选：现有注册（一致性）→ 持久化偏好 → auto；切换在位管理器时
+  // 确认框双明示 from → to，并以 replace 执行（服务端 409 守卫兜底）。
+  const registerConfirm = (replace: boolean) => {
+    const switchFrom = pf?.occupierManager && regManager !== "auto" && pf.occupierManager !== regManager && pf.occupierManager !== "foreign"
+      ? String(pf.occupierManager) : null;
+    const needsReplace = replace || !!switchFrom;
+    return {
     title: t("services.svcRegister"),
     body: (
       <div>
-        <div>{t("services.svcNameLabel")}: <b style={{ color: "var(--text)" }}>{regName.trim() || "piweb"}</b>{replace ? <span style={{ color: "var(--danger, #f87171)" }}> · {t("services.pfReplace")}</span> : null}</div>
+        <div>{t("services.svcNameLabel")}: <b style={{ color: "var(--text)" }}>{regName.trim() || "piweb"}</b>{needsReplace ? <span style={{ color: "var(--danger, #f87171)" }}> · {t("services.pfReplace")}</span> : null}</div>
+        <div style={{ marginTop: 4 }}>{t("services.pfManagerLabel")}: <b style={{ color: "var(--text)" }}>{regManager === "auto" ? t("services.pfManagerAuto") : regManager}</b>{switchFrom ? <span style={{ color: "var(--danger, #f87171)" }}> ({t("services.pfManagerSwitch", { from: switchFrom, to: regManager })})</span> : null}</div>
         {st?.launch ? <div style={{ marginTop: 4, fontFamily: "var(--font-mono)", wordBreak: "break-all", color: "var(--text)" }}>{String(st.launch.cmd)} {(st.launch.args || []).join(" ")}</div> : null}
         {applyEnvValue ? (
           <div style={{ marginTop: 4 }}>
@@ -79,12 +114,13 @@ export function SvcManagerCard({ t, onChanged, applyEnvValue, onApplyEnv }: { t:
       </div>
     ),
     onConfirm: async () => {
-      const gen = await post("/register", { name: regName.trim() || "piweb", replace, ...(applyEnvValue ? { env: { PI_WEB_EXPOSE: applyEnvValue } } : {}) }) as any;
+      const gen = await post("/register", { name: regName.trim() || "piweb", replace: needsReplace, manager: regManager || "auto", ...(applyEnvValue ? { env: { PI_WEB_EXPOSE: applyEnvValue } } : {}) }) as any;
       await post("/launch", { config: gen.configPath, source: sourcePage() });
       setPfOpen(false);
       onChanged?.();
     },
-  });
+    };
+  };
   const alive = useRef(true);
   // Re-arm on effect re-run: React StrictMode (dev) runs effect → cleanup →
   // effect, and without the re-assignment alive stays false forever, so every
@@ -226,6 +262,8 @@ export function SvcManagerCard({ t, onChanged, applyEnvValue, onApplyEnv }: { t:
               setBusy("preflight"); setMsg(null);
               try {
                 const r = await fetch(apiUrl(`${UPD}/register-preflight`)).then((x) => x.json());
+                // 管理器预选：占用者指纹（一致性）→ 持久化偏好 → auto
+                setRegManager(String(r.occupierManager || r.preference || "auto"));
                 setPf(r); setPfOpen(true);
               } catch (e) { setMsg(t("services.svcFailed") + ": " + String((e as Error).message).slice(0, 120)); }
               finally { setBusy(null); }
@@ -279,6 +317,22 @@ export function SvcManagerCard({ t, onChanged, applyEnvValue, onApplyEnv }: { t:
               {t("services.pfOccupier")}: pid {pf.occupierPid}{pf.occupierUnit ? ` · ${pf.occupierUnit}` : ""}{pf.occupierExecStart ? <div style={{ fontFamily: "var(--font-mono)", wordBreak: "break-all" }}>{pf.occupierExecStart}</div> : null}
             </div>
           ) : null}
+          {/* 管理器选择：仅列本机可用项；预选占用者/偏好（见方案 2026-12-03）*/}
+          {Array.isArray(pf.managerMatrix) && pf.managerMatrix.length ? (
+            <div style={{ marginBottom: 6 }}>
+              <div style={{ color: "var(--text-dim)", marginBottom: 4 }}>{t("services.pfManagerLabel")}</div>
+              <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+                {pf.managerMatrix.filter((m: any) => m.available).map((m: any) => (
+                  <button key={m.id} style={m.id === regManager ? { ...btn, color: "var(--accent)", borderColor: "var(--accent)" } : btn}
+                    disabled={busy !== null} title={m.note || m.id}
+                    onClick={() => setRegManager(String(m.id))}>{m.id === "auto" ? t("services.pfManagerAuto") : m.id}</button>
+                ))}
+              </div>
+              {pf.occupierManager && pf.occupierManager !== "foreign" && pf.occupierManager !== regManager ? (
+                <div style={{ marginTop: 4, color: "var(--text-dim)" }}>{t("services.pfManagerIncumbent", { manager: String(pf.occupierManager) })}</div>
+              ) : null}
+            </div>
+          ) : null}
           <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
             {pf.state === "self-managed" ? (
               <>
@@ -329,7 +383,7 @@ export function SvcManagerCard({ t, onChanged, applyEnvValue, onApplyEnv }: { t:
                   {st.unitState ? <> · <span style={{ color: "var(--ok)" }}>{st.unitState}</span>{st.unitEnabled ? " · " + st.unitEnabled : null}</> : null}
                 </span>
               )] : null,
-              st.pid ? ["pid", String(st.pid)] : null,
+              st.pid ? ["pid", <PidValue pid={st.pid} t={t} />] : null,
               st.launch ? [t("services.svcCmd"), (
                 <span>
                   <span style={{ fontFamily: "var(--font-mono)" }}>{st.launch.cmd} {(st.launch.args || []).join(" ")}</span>
