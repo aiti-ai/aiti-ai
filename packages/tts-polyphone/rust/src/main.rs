@@ -36,16 +36,28 @@ struct CliError {
 
 impl CliError {
     fn usage() -> Self {
-        CliError { code: 0, message: usage_text() }
+        CliError {
+            code: 0,
+            message: usage_text(),
+        }
     }
     fn usage_err(msg: impl Into<String>) -> Self {
-        CliError { code: 1, message: format!("{}\n\n{}", msg.into(), usage_text()) }
+        CliError {
+            code: 1,
+            message: format!("{}\n\n{}", msg.into(), usage_text()),
+        }
     }
     fn io(msg: impl Into<String>) -> Self {
-        CliError { code: 1, message: msg.into() }
+        CliError {
+            code: 1,
+            message: msg.into(),
+        }
     }
     fn validation(msg: impl Into<String>) -> Self {
-        CliError { code: 2, message: msg.into() }
+        CliError {
+            code: 2,
+            message: msg.into(),
+        }
     }
 }
 
@@ -75,14 +87,37 @@ fn rewrite_args(argv: &[String]) -> Result<String, CliError> {
             }
             "--no-defaults" => no_defaults = true,
             "--list-defaults" | "--list" => list_defaults = true,
-            "-i" | "--input" => { inline_text = Some(next()?); i += 1; }
-            "-f" | "--file" => { in_file = Some(next()?); i += 1; }
-            "-o" | "--out" => { out_file = Some(next()?); i += 1; }
-            "-l" | "--lib" => { lib_sources.push(next()?); i += 1; }
-            "--rules" => { rules_file = Some(next()?); i += 1; }
-            "--validate" => { validate_file = Some(next()?); i += 1; }
-            "--" => { inputs.extend(argv[i + 1..].iter().cloned()); i = argv.len(); }
-            s if s.starts_with('-') => return Err(CliError::usage_err(format!("unknown option: {s}"))),
+            "-i" | "--input" => {
+                inline_text = Some(next()?);
+                i += 1;
+            }
+            "-f" | "--file" => {
+                in_file = Some(next()?);
+                i += 1;
+            }
+            "-o" | "--out" => {
+                out_file = Some(next()?);
+                i += 1;
+            }
+            "-l" | "--lib" => {
+                lib_sources.push(next()?);
+                i += 1;
+            }
+            "--rules" => {
+                rules_file = Some(next()?);
+                i += 1;
+            }
+            "--validate" => {
+                validate_file = Some(next()?);
+                i += 1;
+            }
+            "--" => {
+                inputs.extend(argv[i + 1..].iter().cloned());
+                i = argv.len();
+            }
+            s if s.starts_with('-') => {
+                return Err(CliError::usage_err(format!("unknown option: {s}")))
+            }
             s => inputs.push(s.to_string()),
         }
         i += 1;
@@ -91,23 +126,27 @@ fn rewrite_args(argv: &[String]) -> Result<String, CliError> {
     let load_rules_file = |path: &str| -> Result<Vec<Rule>, CliError> {
         let raw = std::fs::read_to_string(path)
             .map_err(|e| CliError::io(format!("cannot read {path}: {e}")))?;
-        let parsed: serde_json::Value =
-            serde_json::from_str(&raw).map_err(|e| CliError::io(format!("invalid JSON in {path}: {e}")))?;
+        let parsed: serde_json::Value = serde_json::from_str(&raw)
+            .map_err(|e| CliError::io(format!("invalid JSON in {path}: {e}")))?;
         let rules_val = match parsed {
             serde_json::Value::Array(a) => serde_json::Value::Array(a),
             serde_json::Value::Object(ref o) => match o.get("rules") {
                 Some(r) => r.clone(),
                 None => return Err(CliError::io("expected a rules array in object")),
             },
-            _ => return Err(CliError::io(format!("{path}: expected a JSON array of rules"))),
+            _ => {
+                return Err(CliError::io(format!(
+                    "{path}: expected a JSON array of rules"
+                )))
+            }
         };
-        let rules: Vec<Rule> = serde_json::from_value(rules_val)
-            .map_err(|e| CliError::io(format!("{path}: {e}")))?;
+        let rules: Vec<Rule> =
+            serde_json::from_value(rules_val).map_err(|e| CliError::io(format!("{path}: {e}")))?;
         Ok(rules)
     };
 
     if list_defaults {
-        return serde_json::to_string_pretty(&*default_rules())
+        return serde_json::to_string_pretty(default_rules())
             .map(|s| format!("{s}\n"))
             .map_err(|e| CliError::io(format!("{e}")));
     }
@@ -143,7 +182,9 @@ fn rewrite_args(argv: &[String]) -> Result<String, CliError> {
             .map_err(|e| CliError::io(format!("invalid JSON in library {src}: {e}")))?;
         let val = match parsed {
             serde_json::Value::Array(a) => serde_json::Value::Array(a),
-            serde_json::Value::Object(ref o) if o.get("rules").map(|r| r.is_array()).unwrap_or(false) => {
+            serde_json::Value::Object(ref o)
+                if o.get("rules").map(|r| r.is_array()).unwrap_or(false) =>
+            {
                 o.get("rules").cloned().unwrap_or(serde_json::Value::Null)
             }
             serde_json::Value::Object(ref o) => {
@@ -159,10 +200,14 @@ fn rewrite_args(argv: &[String]) -> Result<String, CliError> {
                 }
                 serde_json::Value::Array(arr)
             }
-            _ => return Err(CliError::io(format!("library {src}: expected rules array / {{rules}} / flat map"))),
+            _ => {
+                return Err(CliError::io(format!(
+                    "library {src}: expected rules array / {{rules}} / flat map"
+                )))
+            }
         };
-        let rules: Vec<Rule> = serde_json::from_value(val)
-            .map_err(|e| CliError::io(format!("library {src}: {e}")))?;
+        let rules: Vec<Rule> =
+            serde_json::from_value(val).map_err(|e| CliError::io(format!("library {src}: {e}")))?;
         lib_rules.extend(rules);
     }
 
@@ -181,7 +226,11 @@ fn rewrite_args(argv: &[String]) -> Result<String, CliError> {
         }
     }
 
-    let defaults: Vec<Rule> = if no_defaults { Vec::new() } else { default_rules().to_vec() };
+    let defaults: Vec<Rule> = if no_defaults {
+        Vec::new()
+    } else {
+        default_rules().to_vec()
+    };
     let rules = merge_rules(&[&defaults, &user_rules, &lib_rules]);
     let rewrite = |text: &str| apply_rules(text, &rules);
 
@@ -195,14 +244,18 @@ fn rewrite_args(argv: &[String]) -> Result<String, CliError> {
         for inp in &inputs {
             let p = std::path::Path::new(inp);
             if p.is_file() {
-                chunks.push(std::fs::read_to_string(p).map_err(|e| CliError::io(format!("cannot read {inp}: {e}")))?);
+                chunks.push(
+                    std::fs::read_to_string(p)
+                        .map_err(|e| CliError::io(format!("cannot read {inp}: {e}")))?,
+                );
             } else {
                 chunks.push(inp.clone()); // inline text (single-quoted phrase)
             }
         }
         chunks.join("\n")
     } else if !std::io::stdin().is_terminal() {
-        std::io::read_to_string(std::io::stdin()).map_err(|e| CliError::io(format!("stdin: {e}")))?
+        std::io::read_to_string(std::io::stdin())
+            .map_err(|e| CliError::io(format!("stdin: {e}")))?
     } else {
         return Err(CliError::usage());
     };
