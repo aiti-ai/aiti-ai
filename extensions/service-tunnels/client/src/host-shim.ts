@@ -24,6 +24,12 @@ export function ensureMaterialized(extId: string): Promise<void> | null {
   return typeof c?.ensureMaterialized === "function" ? Promise.resolve(c.ensureMaterialized(extId)) : null;
 }
 
+/** 订阅跨扩展客户端服务上/下线（懒提供方注册后重渲染；旧宿主返回 undefined）。 */
+export function onExtSvcChange(cb: (key: string, phase: "up" | "down") => void): (() => void) | undefined {
+  const c = _ctx as any;
+  return typeof c?.onExtServiceChange === "function" ? c.onExtServiceChange(cb) : undefined;
+}
+
 /** DI 方案 P2：注册跨扩展客户端服务（ctx.registerExtService 的 shim 封装；返回 disposer，旧宿主返回 null） */
 export function regSvc(key: string, impl: unknown): (() => void) | null {
   const c = _ctx as any;
