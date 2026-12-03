@@ -234,6 +234,7 @@ export default {
     ],
     i18n: {
       en: {
+      "iframe 空白或报错？先在「Open on phone → Service entry」为 cc 管理台配置服务 vhost（admin 子域），或直接用新窗打开。": "Blank iframe or an error? Expose the cc admin vhost first (Open on phone → Service entry, admin subdomain), or just open it in a new window.",
          "(no bridge adapters connected)": "(no bridge adapters connected)",
       "(no installed skills)": "(no installed skills)",
       "(no project providers)": "(no project providers)",
@@ -2509,7 +2510,7 @@ export default {
               fs.copyFileSync(cfgPath, bak);
             }
             fs.writeFileSync(cfgPath, raw, "utf8");
-            return json({ ok: true, path: cfgPath, note: "已写回 config.toml，点 💾reload 热应用运行时参数（项目/平台增删改需重启）" });
+            return json({ ok: true, path: cfgPath, note: "Written back to config.toml - use reload for runtime params (project/platform changes need a restart)" });
           } catch (e: any) { return json({ ok: false, error: "写配置失败：" + e.message }, 500); }
         }
         const cfg = readConfigFile(cfgPath);
