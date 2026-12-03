@@ -34,23 +34,32 @@ type Snapshot = { phase: Phase; bots: BotRow[]; platforms: string[]; note: strin
 const INITIAL: Snapshot = { phase: "loading", bots: [], platforms: [], note: "" };
 
 /** 扫码型排前，其余按固定序；未知平台殿后。 */
-const PLATFORM_ORDER = ["weixin", "qq", "dingtalk", "feishu", "telegram", "wecom", "slack", "discord", "matrix", "line", "max", "webex", "googlechat", "wps-xiezuo", "wps-agentspace", "yuanbao", "qqbot", "weibo", "tuitui"];
+const PLATFORM_ORDER = ["weixin", "qqbot", "dingtalk", "feishu", "telegram", "wecom", "slack", "qq", "yuanbao", "discord", "matrix", "line", "max", "webex", "googlechat", "wps-xiezuo", "wps-agentspace", "weibo", "tuitui"];
 
 /** 凭证型平台的字段（schema 驱动的最小内联集）；weixin 不在此表（走扫码）。 */
+/** 凭证型平台的字段（权威来源：cc-connect config.example.toml 各平台 options）。 */
 const PLATFORM_FIELDS: Record<string, { key: string; label: string; secret?: boolean }[]> = {
-  dingtalk: [{ key: "client_id", label: "client_id" }, { key: "client_secret", label: "client_secret", secret: true }, { key: "agent_id", label: "agent_id" }],
+  weixin: [{ key: "token", label: "token", secret: true }, { key: "account_id", label: "account_id" }],
+  qq: [{ key: "ws_url", label: "NapCat ws_url" }, { key: "token", label: "token", secret: true }],
+  qqbot: [{ key: "app_id", label: "app_id" }, { key: "app_secret", label: "app_secret", secret: true }],
+  dingtalk: [{ key: "client_id", label: "client_id" }, { key: "client_secret", label: "client_secret", secret: true }],
   feishu: [{ key: "app_id", label: "app_id" }, { key: "app_secret", label: "app_secret", secret: true }],
   telegram: [{ key: "token", label: "bot token", secret: true }],
   wecom: [{ key: "corp_id", label: "corp_id" }, { key: "corp_secret", label: "corp_secret", secret: true }, { key: "agent_id", label: "agent_id" }],
   slack: [{ key: "bot_token", label: "bot token", secret: true }, { key: "app_token", label: "app token", secret: true }],
+  yuanbao: [{ key: "bot_token", label: "bot_token", secret: true }],
 };
 
+/** 各平台「去获取」：开放平台注册/创建应用文档（weixin 走产品内扫码，无需外链）。 */
 const PLATFORM_DOCS: Record<string, string> = {
+  qq: "https://github.com/NapNeko/NapCatQQ",
+  qqbot: "https://q.qq.com",
   dingtalk: "https://open.dingtalk.com/document/",
   feishu: "https://open.feishu.cn/document/home/introduction-to-springboard-and-common-specifications/create-a-custom-app",
   telegram: "https://core.telegram.org/bots/tutorial",
   wecom: "https://developer.work.weixin.qq.com/document/path/90664",
   slack: "https://api.slack.com/quickstart",
+  yuanbao: "https://yuanbao.tencent.com",
 };
 
 const sortPlatforms = (list: string[]): string[] =>
@@ -548,7 +557,7 @@ export function BotChannelsColumn() {
           {pickerList.length === 0 && <div style={hint}>{t("mobile.botsNoPlatforms")}</div>}
           {pickerList.map((p) => (
             <button key={p} type="button" style={btn} onClick={() => { setView({ project: view.project ?? projects[0]?.name, bind: p }); setQr({ phase: "idle" }); }}>
-              {p}{PLATFORM_FIELDS[p] ? " · 手填" : " · 扫码"}
+              {p}{p === "weixin" ? " · 扫码" : PLATFORM_FIELDS[p] ? " · 手填" : ""}
             </button>
           ))}
           <button type="button" style={btn} onClick={() => { setView(null); }}>‹ {t("mobile.bcBackToList")}</button>
