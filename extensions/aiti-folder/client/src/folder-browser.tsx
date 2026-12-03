@@ -24,6 +24,8 @@ import { useFolderGit, GitBar, CommitDialog } from "./git-toolbar";
 import type { FolderGit } from "./git-toolbar";
 import { CommitPlanDialog } from "./git-plan";
 import { BranchChipBadge, BranchPanel } from "@aiti-ai/ext-shared/git-ops-client/branch-panel";
+import { GitMenu } from "@aiti-ai/ext-shared/git-ops-client/git-menu";
+import { GraphView } from "@aiti-ai/ext-shared/git-ops-client/graph-view";
 import { createGitOpsApi } from "@aiti-ai/ext-shared/git-ops-client/api";
 import { fetchNestedRepos, invalidateNestedRepos, nestedStatusRows, peekNestedRepos } from "./nested-git";
 import { ct } from "./comp-i18n";
@@ -54,6 +56,17 @@ async function openGitReview(scope?: { kind: string; path: string }): Promise<vo
   // Re-check after subscribing (race: "up" fired between the read and the subscribe)
   const wNow = grWork();
   if (typeof wNow === "function") { try { off(); } catch { /* noop */ } try { wNow(); } catch { /* noop */ } }
+}
+
+/** Unified Git History opener (menu-unify plan §5.2): same lazy-materialize pattern as
+ *  openGitReview. aiti-git-history is a lazy extension — its ".open" service registers at
+ *  materialize; the menu item only renders while the service is already up, so the guard
+ *  below is a race shield, not the primary gate. */
+async function openGitHistory(dir: string): Promise<void> {
+  try { await extEnsureMaterialized("aiti-git-history"); } catch { /* old host without the channel — keep probe result */ }
+  const open = extSvc<(o: { cwd: string }) => void>("aiti-git-history.open");
+  if (!open) return;
+  try { open({ cwd: dir }); } catch { /* noop */ }
 }
 
 // ── 存活缓存：切走再切回不丢状态（宿主切 tab 会卸载 viewer，这里快照 + TTL 恢复）──
@@ -1015,11 +1028,14 @@ function NestedGitBar(p: {
   const [syncBusy, setSyncBusy] = useState(false);
   const [toast, setToast] = useState<{ err?: string; ok?: string } | null>(null);
   const [menuOpen, setMenuOpen] = useState(false);
-  const [menuPos, setMenuPos] = useState<{ left: number; top: number } | null>(null);
+  const [menuAnchor, setMenuAnchor] = useState<{ left: number; top: number; right: number; bottom: number } | null>(null);
   const [panelOpen, setPanelOpen] = useState(false);
   const [panelAnchor, setPanelAnchor] = useState<{ left: number; top: number; right: number; bottom: number } | null>(null);
   const [commitOpen, setCommitOpen] = useState(false);
   const [planOpen, setPlanOpen] = useState(false);
+  // Standalone graph view (menu-unify plan M2)
+  const [graphOpen, setGraphOpen] = useState(false);
+  const [graphAnchor, setGraphAnchor] = useState<{ left: number; top: number; right: number; bottom: number } | null>(null);
   const api = useMemo(() => createGitOpsApi({ apiUrl }), []);
   const branch = git.refs?.current || "";
   const count = p.count;
@@ -1027,16 +1043,6 @@ function NestedGitBar(p: {
   const chipTitle = ct("git.nestedRepoTip") + " · " + branch + (count ? " · " + count : "");
   const busy = syncBusy;
   const visible = hovered || menuOpen || busy || panelOpen;
-
-  // Outside click / scroll closes the "…" menu (fixed-position menus don't follow container scroll).
-  useEffect(() => {
-    if (!menuOpen) return;
-    const onDown = (e: any) => { if (!(e.target as Element).closest?.("[data-nested-git-menu]")) setMenuOpen(false); };
-    const onWheel = () => setMenuOpen(false);
-    document.addEventListener("mousedown", onDown);
-    document.addEventListener("wheel", onWheel, { passive: true } as any);
-    return () => { document.removeEventListener("mousedown", onDown); document.removeEventListener("wheel", onWheel); };
-  }, [menuOpen]);
 
   // Sync (push/pull) — same confirm flow as git-toolbar.GitBar, scoped to this nested repo.
   const runSync = useCallback(async (kind: "push" | "pull") => {
@@ -1055,16 +1061,7 @@ function NestedGitBar(p: {
     e.stopPropagation();
     if (menuOpen) { setMenuOpen(false); return; }
     const r = e.currentTarget.getBoundingClientRect();
-    const mh = 260; const menuWidth = 230;
-    const left = Math.max(8, Math.min(r.right - menuWidth, window.innerWidth - menuWidth - 8));
-    const overflowDown = r.bottom + 4 + mh > window.innerHeight;
-    const overflowUp = r.top - mh - 4 < 0;
-    let top: number;
-    if (overflowDown && !overflowUp) top = Math.max(8, r.top - mh - 4);
-    else if (overflowDown && overflowUp) top = 8;
-    else top = r.bottom + 4;
-    const zf = zoomFactorOf(e.currentTarget);
-    setMenuPos({ left: left / zf, top: top / zf });
+    setMenuAnchor({ left: r.left, top: r.top, right: r.right, bottom: r.bottom });
     setMenuOpen(true);
   };
 
@@ -1074,13 +1071,6 @@ function NestedGitBar(p: {
         border: "none", background: "none", color: o.color || "var(--text-dim)", cursor: "pointer", borderRadius: 4,
         fontSize: 10.5, fontFamily: "var(--font-mono)", flexShrink: 0,
         opacity: o.hover ? (visible ? 1 : 0) : 1, transition: "opacity 0.12s, color 0.12s" }}>{o.children}</button>
-  );
-
-  const menu = (icon: any, label: string, onClick: () => void, key: string) => (
-    <button key={key} type="button" onClick={onClick}
-      style={{ display: "flex", alignItems: "center", gap: 7, width: "100%", padding: "5px 10px", border: "none", background: "transparent", color: "var(--text,#222)", cursor: "pointer", textAlign: "left", fontSize: 12, borderRadius: 6, whiteSpace: "nowrap" }}>
-      {icon ? <span style={{ display: "inline-flex", flexShrink: 0, width: 13, justifyContent: "center" }}>{icon}</span> : null}{label}
-    </button>
   );
 
   return (
@@ -1096,42 +1086,53 @@ function NestedGitBar(p: {
       {open && engine && ab && ab[1] > 0 ? barBtn({ key: "pull", title: ct("git.pullTitle"), onClick: () => { if (window.confirm(ct("git.pullConfirm", { count: ab[1] }))) void runSync("pull"); }, children: <><MiArrowDownSmall />{ab[1]}</> }) : null}
       {open && engine && ab && ab[0] === 0 && ab[1] === 0 ? <span style={{ color: "var(--text-dim)", fontSize: 10, fontFamily: "var(--font-mono)", flexShrink: 0 }}>✓</span> : null}
       <span style={{ flex: 1, minWidth: 0 }} />
-      {/* Hover-revealed action strip (expanded only): grouped plan / ☰ / commit */}
-      {open ? (
-        <span style={{ display: "inline-flex", alignItems: "center", gap: 2, flexShrink: 0 }}>
-          {engine ? barBtn({ key: "plan", hover: true, title: ct("git.planTitle"), onClick: () => { git.refresh(); setPlanOpen(true); }, children: ct("git.planShort") }) : null}
-          {barBtn({ key: "tog", hover: true, title: ct("git.changesToggle"), onClick: p.onToggleOpen, children: "☰" })}
-          {engine ? barBtn({ key: "commit", hover: true, title: ct("git.commitTitle"), onClick: () => { git.refresh(); setCommitOpen(true); }, children: ct("git.commitShort") }) : null}
-        </span>
-      ) : null}
-      {/* "…" more menu anchor: present in both states, hover-revealed */}
+      {/* ⋯ unified git menu (menu-unify plan M1): the hover strip (Group/☰/Commit) moved into the
+          vertical menu; the trigger is always visible (no hover-reveal) and identical to the root GitBar */}
       <button type="button" title={ct("git.moreActions")} aria-label={ct("git.moreActions")} aria-haspopup="menu" aria-expanded={menuOpen} onClick={toggleMenu}
         style={{ display: "inline-flex", alignItems: "center", justifyContent: "center", height: 18, width: 20, padding: 0,
           border: "none", background: menuOpen ? "var(--bg-selected)" : "none", color: menuOpen ? "var(--accent)" : "var(--text-dim)",
-          cursor: "pointer", borderRadius: 4, fontSize: 12, fontWeight: 700, lineHeight: 1, flexShrink: 0,
-          opacity: visible ? 1 : 0, transition: "opacity 0.12s" }}>…</button>
+          cursor: "pointer", borderRadius: 4, fontSize: 12, fontWeight: 700, lineHeight: 1, flexShrink: 0 }}>…</button>
       {toast ? (
         <span title={toast.err ?? toast.ok} onClick={() => setToast(null)}
           style={{ fontSize: 10, color: toast.err ? "var(--danger, #f87171)" : "var(--text-dim)", cursor: "pointer", maxWidth: 140, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" as const, fontFamily: "var(--font-mono)", flexShrink: 1 }}>
           {toast.err ? "⚠ " + toast.err : toast.ok}
         </span>
       ) : null}
-      {menuOpen ? (
-        <div data-nested-git-menu="1" style={{ position: "fixed", left: menuPos!.left, top: menuPos!.top, zIndex: 400, minWidth: 220, padding: 6, background: "var(--bg,#fff)", border: "1px solid var(--border,#d0d0d0)", borderRadius: 10, boxShadow: "0 4px 12px rgba(0,0,0,0.15)", fontSize: 12, display: "flex", flexDirection: "column", gap: 2 }} onClick={(e) => e.stopPropagation()}>
-          {engine ? menu(<BranchSvg />, ct("git.branchPanelEntry"), () => {
-            const el = document.querySelector(`[data-nested-git-menu="1"]`);
-            const r = el ? el.getBoundingClientRect() : null;
-            setPanelAnchor(r ? { left: r.left, top: r.top, right: r.right, bottom: r.bottom } : null);
-            setMenuOpen(false); setPanelOpen(true);
-          }, "bp") : null}
-          {menu(<GrEyeIcon size={13} />, "Git Review", () => { setMenuOpen(false); void openGitReview({ kind: "directory", path: dir }); }, "gr")}
-          {engine ? menu(<MiRefresh />, ct("git.refreshRepo"), () => { setMenuOpen(false); git.refresh(); p.onChanged(); }, "rf") : null}
-          {menu(null, ct("git.openAsFolderTab"), () => { setMenuOpen(false); const n = lastSeg(dir) || dir; if (p.onOpenFolder) p.onOpenFolder(dir, n); }, "tab")}
-          {menu(<TerminalIcon />, tt("files.openTerminal"), () => { setMenuOpen(false); void openTerminal(dir).then((err) => { if (err) setToast({ err }); }); }, "ot")}
-          {menu(<NewWindowIcon />, tt("files.openNewWindow"), () => { setMenuOpen(false); openNewWindow("folder", dir); }, "nw")}
-          {open ? menu(<MiArrowUp />, ct("git.collapseChanges"), () => { setMenuOpen(false); p.onToggleOpen(); }, "cl") : null}
-        </div>
-      ) : null}
+      {/* Unified git menu (menu-unify plan M1): core engine items + host-injected extras.
+          Anchored popovers (BranchPanel/GraphView) resolve the menu rect while it is still in
+          the DOM — GitMenu calls onClose() then the handler synchronously (same-tick). */}
+      {(() => {
+        const histSvc = extSvc<(o: { cwd: string }) => void>("aiti-git-history.open");
+        const menuRect = () => {
+          const el = document.querySelector('[data-git-menu="1"]');
+          const r = (el ? el.getBoundingClientRect() : null) ?? menuAnchor;
+          return r ? { left: r.left, top: r.top, right: r.right, bottom: r.bottom } : null;
+        };
+        return (
+          <GitMenu open={menuOpen} onClose={() => setMenuOpen(false)} anchor={menuAnchor} engine={engine}
+            changesOpen={open} locale={typeof navigator !== "undefined" ? navigator.language : "en"}
+            onGraph={() => { setGraphAnchor(menuRect()); setGraphOpen(true); }}
+            onBranchPanel={() => { setPanelAnchor(menuRect()); setPanelOpen(true); }}
+            onPlan={() => { git.refresh(); setPlanOpen(true); }}
+            onChanges={() => p.onToggleOpen()}
+            onCommit={() => { git.refresh(); setCommitOpen(true); }}
+            onRefresh={() => { git.refresh(); p.onChanged(); }}
+            extraItems={[
+              { key: "gr", label: "Git Review", accent: true, onSelect: () => { void openGitReview({ kind: "directory", path: dir }); } },
+              ...(histSvc ? [{ key: "gh", label: "Git History", accent: true, onSelect: () => { void openGitHistory(dir); } }] : []),
+              ...(p.onOpenFolder ? [{ key: "tab", label: ct("git.openAsFolderTab"), onSelect: () => { const n = lastSeg(dir) || dir; if (p.onOpenFolder) p.onOpenFolder(dir, n); } }] : []),
+              { key: "ot", label: tt("files.openTerminal"), onSelect: () => { void openTerminal(dir).then((err) => { if (err) setToast({ err }); }); } },
+              { key: "nw", label: tt("files.openNewWindow"), onSelect: () => { openNewWindow("folder", dir); } },
+              ...(open ? [{ key: "cl", label: ct("git.collapseChanges"), onSelect: () => p.onToggleOpen() }] : []),
+            ]} />
+        );
+      })()}
+      {/* Standalone graph view (menu-unify plan M2) — opened from the menu's Graph item */}
+      <GraphView apiUrl={apiUrl} cwd={dir} locale={typeof navigator !== "undefined" ? navigator.language : "en"}
+        open={graphOpen} onClose={() => setGraphOpen(false)} anchor={graphAnchor} floatKey="folder-nested-branch-graph"
+        onChanged={() => { git.refresh(); p.onChanged(); }}
+        extSvc={extSvc} ensureMaterialized={extEnsureMaterialized} onExtServiceChange={extOnSvcChange}
+        openFile={(fp) => p.onOpenFile(fp)} />
       {panelOpen ? (
         <BranchPanel apiUrl={apiUrl} cwd={dir} floatKey="folder-nested-branch-panel" locale={typeof navigator !== "undefined" ? navigator.language : "en"}
           open={panelOpen} onClose={() => setPanelOpen(false)} anchor={panelAnchor} extSvc={extSvc}
@@ -1156,16 +1157,6 @@ function MiArrowUpSmall() {
 }
 function MiArrowDownSmall() {
   return <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round"><polyline points="7 13 12 18 17 13" /><line x1="12" y1="18" x2="12" y2="4" /></svg>;
-}
-
-// Small branch glyph for the menu row (same 16-viewBox shape as BranchChipBadge's icon).
-function BranchSvg() {
-  return (
-    <svg width="11" height="11" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" style={{ flexShrink: 0 }} aria-hidden="true">
-      <circle cx="4" cy="3.5" r="1.8" /><circle cx="4" cy="12.5" r="1.8" /><circle cx="12" cy="3.5" r="1.8" />
-      <path d="M4 5.3v5.4M12 5.3c0 3-3 3.6-6 4.1" />
-    </svg>
-  );
 }
 
 
