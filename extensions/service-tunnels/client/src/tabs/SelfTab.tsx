@@ -258,11 +258,15 @@ function SelfTab({ self, t, openInNewTab, copy, copiedKey, onChanged, onGoManage
   // 暴露区地址:仅隧道/虚拟主机入口(排除 allowHost 例外域名)
   const exposeUrls = (self?.urls ?? []).filter((u) => u.authEntry === true && !u.label.includes("allowHost"));
 
-  // allowHosts 输入框预填当前生效值(仅首次/未编辑时)
+  // allowHosts 输入框预填当前生效值(仅首次/未编辑时),并并入服务的
+  // PI_WEB_HOSTNAME:allowlocal=false 时按 Host 门禁拦截一切直连,服务自己的
+  // 主机名不进例外列表,关掉 allowlocal 就连服务本身都直达不了
   useEffect(() => {
-    if (!allowHostsTouched && (self?.allowHosts ?? []).length > 0) {
-      setAllowHostsInput(self!.allowHosts.join(" "));
-    }
+    if (allowHostsTouched) return;
+    const hosts = new Set((self?.allowHosts ?? []).map((h) => h.trim().toLowerCase()));
+    const svcHost = self?.hostname?.trim().toLowerCase();
+    if (svcHost) hosts.add(svcHost);
+    if (hosts.size > 0) setAllowHostsInput([...hosts].join(" "));
   }, [self, allowHostsTouched]);
 
   const saveAllowHosts = () => {
@@ -369,15 +373,59 @@ function SelfTab({ self, t, openInNewTab, copy, copiedKey, onChanged, onGoManage
   const liveAllowHosts = allowHostsInput.split(/[\s,]+/).map((h) => h.trim()).filter(Boolean);
   const tunnelParamStr = Object.entries(tunnelParams).map(([k, v]) => `tunnel.${k}=${v}`).join(",");
   const providerParamStr = Object.entries(providerParams).map(([k, v]) => `provider.${k}=${v}`).join(",");
+  // env 值与展示行分开:应用到服务时 body.env 要的是不带 PI_WEB_EXPOSE=" 包裹的纯值
+  const envValue = `mode=${mode},auth=${auth}${mode === "tunnel" || mode === "both" ? `,tunnel=${tunnel}` : ""}${tunnelParamStr ? `,${tunnelParamStr}` : ""}${providerParamStr ? `,${providerParamStr}` : ""}${liveAllowHosts.length ? `,allowHost=${liveAllowHosts.join(",allowHost=")}` : ""}`;
   // env 片段：tunnel 参数只在需要隧道的模式带上（portmap/ipv6 不走隧道）。
   // 注：库启动钩子（PI_WEB_EXPOSE 解析）目前只认 tunnel/proxy/both/none——
   // portmap/ipv6 为运行时（UI/API）专有，env 路径待库侧放开。
-  const envSnippet = `PI_WEB_EXPOSE="mode=${mode},auth=${auth}${mode === "tunnel" || mode === "both" ? `,tunnel=${tunnel}` : ""}${tunnelParamStr ? `,${tunnelParamStr}` : ""}${providerParamStr ? `,${providerParamStr}` : ""}${liveAllowHosts.length ? `,allowHost=${liveAllowHosts.join(",allowHost=")}` : ""}"`;
+  const envSnippet = `PI_WEB_EXPOSE="${envValue}"`;
   const copyEnv = () => {
     copyText(envSnippet).then(() => {
       setCopiedEnv(true);
       setTimeout(() => setCopiedEnv(false), 1500);
     }).catch(() => {});
+  };
+
+  // 应用到服务:把上方参数作为 PI_WEB_EXPOSE 写入已注册服务的环境,经助手
+  // 重注册(replace)并重启:停止 → 重写环境 → 启动 → 健康检查。改参数不再
+  // 需要手动改启动脚本。裸进程形态没有可写的服务环境 → 提示走复制路径。
+  const [applyingSvc, setApplyingSvc] = useState(false);
+  const applyEnvToService = async () => {
+    setApplyingSvc(true); setErr(null);
+    try {
+      const UPD = "/api/extensions/aiti-updater";
+      const r = await fetch(apiUrl(`${UPD}/run-status`), { signal: AbortSignal.timeout(15000) });
+      if (!r.ok) throw new Error(`HTTP ${r.status}`);
+      const st = await r.json() as { form?: string; serviceName?: string | null };
+      if (st.form !== "service") {
+        setErr(t("services.selfApplySvcBare"));
+        return;
+      }
+      // 服务名取 SCM 真名(系统内唯一),与已注册服务对齐 replace 才是更新而不是新建
+      const name = String(st.serviceName || "piweb").replace(/[^\w.-]/g, "").slice(0, 48) || "piweb";
+      if (!window.confirm(t("services.selfApplySvcConfirm", { name }))) return;
+      const genRes = await fetch(apiUrl(`${UPD}/register`), {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name, replace: true, env: { PI_WEB_EXPOSE: envValue } }),
+      });
+      const gen = await genRes.json() as { configPath?: string; error?: string };
+      if (!genRes.ok) throw new Error(String(gen.error || `HTTP ${genRes.status}`));
+      const launchRes = await fetch(apiUrl(`${UPD}/launch`), {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ config: gen.configPath, source: { url: window.location.href.split("?tk=")[0], title: document.title } }),
+      });
+      const launched = await launchRes.json() as { recommended?: string; urls?: Array<{ url: string; reachable?: boolean }>; error?: string };
+      if (!launchRes.ok) throw new Error(String(launched.error || `HTTP ${launchRes.status}`));
+      const rec = launched?.recommended || (launched?.urls || []).find((u) => u.reachable)?.url;
+      if (rec) window.open(rec, "_blank");
+      onChanged();
+    } catch (e) {
+      setErr(`${t("services.selfApplySvcFailed")}: ${String((e as Error).message).slice(0, 160)}`);
+    } finally {
+      setApplyingSvc(false);
+    }
   };
 
   return (
@@ -689,6 +737,12 @@ function SelfTab({ self, t, openInNewTab, copy, copiedKey, onChanged, onGoManage
             {t("services.selfAllowHostsCurrent")}: <span style={{ fontFamily: "var(--font-mono)" }}>{self!.allowHosts.join(", ")}</span>
           </div>
         )}
+        {self?.hostname && (
+          <div style={{ fontSize: 11, color: "var(--text-dim)", marginTop: 6 }}>
+            PI_WEB_HOSTNAME: <span style={{ fontFamily: "var(--font-mono)" }}>{self.hostname}</span>
+            <span style={{ color: "var(--text-dim)" }}>（{t("services.selfAllowHostsSvcHost")}）</span>
+          </div>
+        )}
       </div>
 
       {/* env snippet */}
@@ -697,6 +751,10 @@ function SelfTab({ self, t, openInNewTab, copy, copiedKey, onChanged, onGoManage
         <div style={{ display: "flex", gap: 6, alignItems: "center" }}>
           <code style={{ flex: 1, fontFamily: "var(--font-mono)", fontSize: 11, background: "var(--bg)", border: "1px solid var(--border)", borderRadius: 5, padding: "5px 8px", color: "var(--text)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{envSnippet}</code>
           <button onClick={copyEnv} style={{ ...btn, flexShrink: 0 }}>{copiedEnv ? "✓" : t("services.copy")}</button>
+          <button onClick={applyEnvToService} disabled={applyingSvc} title={t("services.selfApplySvcHint")}
+            style={{ ...btn, flexShrink: 0, color: "var(--accent)", opacity: applyingSvc ? 0.6 : 1 }}>
+            {applyingSvc ? "…" : t("services.selfApplySvc")}
+          </button>
         </div>
         <div style={{ fontSize: 11, color: "var(--text-dim)", marginTop: 6 }}>{t("services.selfEnvNote")}</div>
       </div>

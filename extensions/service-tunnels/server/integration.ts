@@ -2,7 +2,7 @@ import { homedir, networkInterfaces } from "os";
 import { join } from "path";
 import { readFileSync, existsSync, writeFileSync } from "node:fs";
 import { createServiceTunnels, tunnelParamSchemas, AUTH_PARAM_SCHEMAS, type ServiceTunnels } from "service-tunnels";
-import { getBaseDomains, getPiWebPort, getAllowLocal, getAllowLocalHosts, getAllowLocalPending } from "./proxy-shared.ts";
+import { getBaseDomains, getPiWebPort, getAllowLocal, getAllowLocalHosts, getAllowLocalPending, normalizeHost } from "./proxy-shared.ts";
 import { aggregateInjections, resolveInjection } from "./inject-registry.ts";
 
 /**
@@ -629,6 +629,9 @@ export function getSelfExposeState() {
     unauthenticated,
     allowLocal: getAllowLocal(),
     allowHosts: getAllowLocalHosts(),
+    // 服务绑定的主机名(PI_WEB_HOSTNAME):allowlocal=false 时按 Host 门禁,
+    // 该主机名不进例外列表就会把自己也拦在门外 → UI 把它并入 allowHost 预填
+    hostname: process.env.PI_WEB_HOSTNAME ? normalizeHost(process.env.PI_WEB_HOSTNAME) : null,
     allowLocalPending: getAllowLocalPending(),
     port,
     // mode 以运行时记录为准（库 exposes() 运行时对象带 mode；对外类型声明未含

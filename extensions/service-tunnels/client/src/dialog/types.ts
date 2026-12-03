@@ -89,6 +89,9 @@ export interface SelfState {
   allowLocal: boolean;
   allowLocalPending: { pending: boolean; expiresAt: number };
   allowHosts: string[];
+  /** 服务绑定的主机名（PI_WEB_HOSTNAME，已小写去端口）；allowlocal=false 时
+   *  Host 门禁会拦掉它，UI 需把它并入 allowHost 预填。 */
+  hostname?: string | null;
   port: number;
   mode: string | null;
   auth: string | null;
