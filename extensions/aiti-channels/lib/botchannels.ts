@@ -201,12 +201,14 @@ export function readConfigMasked(ctx: BotChannelsCtx): any {
   return {
     dataDir: model.dataDir,
     language: model.language,
+    display: model.display || {},
     management: { ...model.management, token: mask(model.management.token) },
     bridge: { ...model.bridge, token: mask(model.bridge.token) },
     projects: model.projects.map((p) => ({
       name: p.name,
       agent: p.agentType,
       work_dir: p.agentOptions.work_dir || "",
+      display: p.display || {},
       platforms: p.platforms.map((pp) => {
         const tokenish = Object.entries(pp.options).filter(([k]) => /token|secret/i.test(k));
         const maskedOptions: Record<string, string> = {};
