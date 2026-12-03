@@ -24,7 +24,9 @@ let pendingOpen: { cwd?: string; ref?: string; path?: string; view?: string; at:
 
 export function openHistory(opts: { cwd?: string; ref?: string; path?: string; view?: string } = {}) {
   pendingOpen = { ...opts, at: Date.now() };
-  // The page may not be mounted yet — pages render on demand; the mount effect applies pending.
+  // The page component stays mounted (pages slot) and renders only when opened; the event
+  // wakes the mounted instance — pre-mount callers are applied by the mount effect.
+  try { window.dispatchEvent(new CustomEvent("aiti-git-history:open")); } catch { /* noop */ }
 }
 
 const REPO_KEY = "gh.repo";
@@ -55,6 +57,7 @@ export function GitHistoryApp() {
   const [branches, setBranches] = useState<string[]>([]);
   const [current, setCurrent] = useState("");
   const [view, setView] = useState<string>("history");
+  const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
@@ -123,9 +126,17 @@ export function GitHistoryApp() {
     return true;
   }, [api]);
 
+  // wake-up event: toolbar / service open while mounted
+  useEffect(() => {
+    const onOpen = () => setOpen(true);
+    window.addEventListener("aiti-git-history:open", onOpen);
+    return () => window.removeEventListener("aiti-git-history:open", onOpen);
+  }, []);
+
   // apply pending open + default repo (ctx cwd → last used)
   useEffect(() => {
     const ctx = hostCtx() as any;
+    if (pendingOpen) setOpen(true);
     const p = pendingOpen;
     pendingOpen = null;
     const target = p?.cwd || ctx?.cwd || "";
@@ -322,9 +333,11 @@ export function GitHistoryApp() {
     setToast("copied ✓");
   }, []);
 
+  if (!open) return null;
+
   if (!probe) {
     return (
-      <div style={{ position: "absolute", inset: 0, background: "var(--bg)", color: "var(--text)", display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", gap: 10, fontFamily: "inherit" }}>
+      <div style={{ position: "fixed", inset: 0, zIndex: 2147482900, background: "var(--bg)", color: "var(--text)", display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", gap: 10, fontFamily: "inherit" }}>
         <div style={{ fontSize: 15, fontWeight: 600 }}>{t("gh.title")}</div>
         <div style={{ display: "flex", gap: 6 }}>
           <input value={repoInput} onChange={(e) => setRepoInput(e.target.value)} placeholder={t("gh.repo")}
@@ -339,7 +352,7 @@ export function GitHistoryApp() {
 
   if (probe === "engine" || probe === "notRepo") {
     return (
-      <div style={{ position: "absolute", inset: 0, background: "var(--bg)", color: "var(--text)", display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", gap: 12, fontFamily: "inherit" }}>
+      <div style={{ position: "fixed", inset: 0, zIndex: 2147482900, background: "var(--bg)", color: "var(--text)", display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", gap: 12, fontFamily: "inherit" }}>
         <div style={{ fontSize: 13, color: "var(--text-muted)", maxWidth: 420, textAlign: "center" as const }}>
           {probe === "engine" ? t("gh.engineMissing") : t("gh.notRepo")}
         </div>
@@ -369,8 +382,8 @@ export function GitHistoryApp() {
   } as const);
 
   return (
-    <div style={{ position: "absolute", inset: 0, background: "var(--bg)", color: "var(--text)", display: "flex", flexDirection: "column", fontFamily: "inherit", overflow: "hidden" }}>
-      {/* header: title + repo + view tabs */}
+    <div style={{ position: "fixed", inset: 0, zIndex: 2147482900, background: "var(--bg)", color: "var(--text)", display: "flex", flexDirection: "column", fontFamily: "inherit", overflow: "hidden" }}>
+      {/* header: title + repo + view tabs + close */}
       <div style={{ flexShrink: 0, display: "flex", alignItems: "center", gap: 8, padding: "9px 14px", borderBottom: "1px solid var(--border)", background: "var(--panel, var(--bg))" }}>
         <span style={{ fontSize: 14, fontWeight: 600 }}>{t("gh.title")}</span>
         <span style={{ fontFamily: MONO, fontSize: 11, color: "var(--text-muted)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" as const }} title={repoDir || repo}>
