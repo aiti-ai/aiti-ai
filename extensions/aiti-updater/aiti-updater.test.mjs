@@ -1544,6 +1544,77 @@ test("buildWinServiceProbeScript：props 可带 PathName（preflight 的 ExecSta
   assert.ok(plain.includes("Get-CimInstance Win32_Service"));
 });
 
+// ---- persist-env (no-stop service env persistence) ----
+
+const pfProbeWin = (pathName) => async () => ({ name: "piweb-nssm", state: "Running", pathName });
+
+test("persistServiceEnv：win32 NSSM —— 读改写 AppEnvironmentExtra，保留其余键，不停止服务", async () => {
+  const setArgs = [];
+  const result = await mod.persistServiceEnv("win32", { kind: "windows-service", serviceName: "piweb-nssm" }, 1234,
+    { PI_WEB_EXPOSE: "mode=proxy,allowHost=a.example.com" },
+    {
+      run: async (cmd, args) => {
+        if (/nssm/i.test(String(cmd)) && args[0] === "get") return { code: 0, stdout: "PORT=30141\nPI_WEB_PKG_DIR=C:\\old\n", stderr: "" };
+        if (/nssm/i.test(String(cmd)) && args[0] === "set") { setArgs.push(args); return { code: 0, stdout: "", stderr: "" }; }
+        return { code: 0, stdout: JSON.stringify({ Name: "piweb-nssm", State: "Running", PathName: "D:\\apps\\nssm.exe piweb-nssm" }), stderr: "" };
+      },
+      serviceOwner: pfProbeWin("D:\\apps\\nssm.exe"),
+    });
+  assert.equal(result.ok, true);
+  assert.deepEqual(result.updated, ["PI_WEB_EXPOSE"]);
+  assert.equal(result.effective, "next-restart");
+  assert.equal(setArgs.length, 1, "exactly one nssm set");
+  const pairs = setArgs[0].slice(3).map((p) => p.split("=")[0]);
+  assert.ok(pairs.includes("PORT") && pairs.includes("PI_WEB_PKG_DIR") && pairs.includes("PI_WEB_EXPOSE"),
+    "existing pairs preserved + new pair added");
+  const expose = setArgs[0].find((p) => p.startsWith("PI_WEB_EXPOSE="));
+  assert.equal(expose, "PI_WEB_EXPOSE=mode=proxy,allowHost=a.example.com");
+});
+
+test("persistServiceEnv：原生 SCM 服务 → 拒绝并给 hint（无 per-service env）", async () => {
+  const result = await mod.persistServiceEnv("win32", { kind: "windows-service", serviceName: "piweb-native" }, 1234,
+    { PI_WEB_EXPOSE: "mode=proxy" },
+    {
+      run: async () => ({ code: 0, stdout: JSON.stringify({ Name: "piweb-native", PathName: "C:\\node\\node.exe runner.js" }), stderr: "" }),
+      serviceOwner: async () => ({ name: "piweb-native", pathName: "C:\\node\\node.exe runner.js" }),
+    });
+  assert.equal(result.ok, false);
+  assert.match(result.error, /native SCM/i);
+  assert.ok(result.hint, "assistant fallback hint present");
+});
+
+test("persistServiceEnv：裸进程/非托管 → 拒绝；darwin 平台 → 明确不支持", async () => {
+  const bare = await mod.persistServiceEnv("win32", { kind: "manual" }, 1234, { PI_WEB_EXPOSE: "x" },
+    { run: async () => ({ code: 0, stdout: "", stderr: "" }), serviceOwner: async () => null });
+  assert.equal(bare.ok, false);
+  assert.match(bare.error, /not running under an SCM/i);
+
+  const mac = await mod.persistServiceEnv("darwin", null, 1234, { PI_WEB_EXPOSE: "x" },
+    { run: async () => ({ code: 0, stdout: "", stderr: "" }), serviceOwner: async () => null });
+  assert.equal(mac.ok, false);
+  assert.match(mac.error, /not supported on darwin/i);
+});
+
+test("persistServiceEnv：linux systemd —— drop-in override + daemon-reload，重写幂等", async () => {
+  const written = [];
+  const result = await mod.persistServiceEnv("linux", { kind: "systemd", serviceName: "piweb.service" }, 1234,
+    { PI_WEB_EXPOSE: 'mode=proxy,allowHost="a.example.com"' },
+    {
+      run: async (_cmd, args) => args[0] === "daemon-reload" ? { code: 0, stdout: "", stderr: "" } : { code: 0, stdout: "", stderr: "" },
+      serviceOwner: async () => null,
+      ensureDir: (dir) => written.push({ path: dir + "/", data: "" }),
+      writeText: (path, data) => written.push({ path, data }),
+    });
+  assert.equal(result.ok, true);
+  assert.equal(result.unit, "piweb.service");
+  assert.equal(result.effective, "next-restart");
+  const conf = written.find((w) => w.path.endsWith("aiti-override.conf"));
+  assert.ok(conf, "override.conf written");
+  assert.ok(conf.path.replace(/\\/g, "/").includes("/etc/systemd/system/piweb.service.d/"));
+  assert.ok(conf.data.startsWith("[Service]\n"));
+  assert.ok(conf.data.includes('Environment="PI_WEB_EXPOSE=mode=proxy,allowHost=\\"a.example.com\\""'), "quotes escaped");
+});
+
 // ---- assist-plan (terminal stop/unregister via the assistant) ----
 
 test("POST assist-plan：stop-service config 生成（无 service 段=纯 byPort 裸进程）", async () => {

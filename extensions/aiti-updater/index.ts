@@ -23,7 +23,7 @@
  */
 
 import { execFile, spawn } from "node:child_process";
-import { existsSync, readFileSync, readdirSync, statSync, unlinkSync, watch, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, unlinkSync, watch, writeFileSync } from "node:fs";
 import { readFile, readdir } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import { networkInterfaces, userInfo } from "node:os";
@@ -755,6 +755,97 @@ export function cmdlineMatchesLaunch(cmdline: string, launch: { cmd: string; arg
   if (exe && norm.includes(exe)) return true;
   const arg0 = String(launch.args?.[0] || "").replace(/\\/g, "/").split("/").pop() || "";
   return !!(arg0 && norm.includes(arg0));
+}
+
+/** Service PathName → executable path (quote-aware; NSSM PathName may carry
+ *  trailing service arguments: `"D:\\apps\\nssm.exe" svc` or bare). */
+export function extractExecutablePath(pathName: string): string {
+  const s = String(pathName || "").trim();
+  if (!s) return "";
+  if (s.startsWith('"')) {
+    const end = s.indexOf('"', 1);
+    if (end > 0) return s.slice(1, end);
+  }
+  const sp = s.indexOf(" ");
+  return sp > 0 ? s.slice(0, sp) : s;
+}
+
+export type PersistEnvResult =
+  | { ok: true; serviceName?: string; unit?: string; updated: string[]; effective: "next-restart" }
+  | { ok: false; error: string; hint?: string };
+
+export interface PersistEnvDeps {
+  run: SpawnRunner;
+  /** win32: SCM owner probe (NSSM detection needs the PathName). */
+  serviceOwner: (pid: number) => Promise<WinServiceOwner | null>;
+  /** linux fs seam for the systemd drop-in (unit-testable). */
+  ensureDir?: (dir: string) => void;
+  writeText?: (path: string, data: string) => void;
+}
+
+/** Persist env pairs into the hosting service WITHOUT stopping it — the panel
+ *  itself lives in that service, and a stop-mid-apply that fails to come back
+ *  locks the operator out. Everything else on the page takes effect in real
+ *  time; this only guarantees the NEXT restart carries the change:
+ *  - win32/NSSM: read-modify-write AppEnvironmentExtra (registry-backed; NSSM
+ *    reads it at service start). Other pairs are preserved verbatim.
+ *  - linux/systemd: drop-in override.conf + daemon-reload (reload never
+ *    touches the running process; drop-ins win over the unit file).
+ *  - native SCM / darwin / bare: not supported → honest error with hint. */
+export async function persistServiceEnv(
+  platform: string,
+  form: SelfRunForm | null,
+  pid: number,
+  env: Record<string, string>,
+  deps: PersistEnvDeps,
+): Promise<PersistEnvResult> {
+  if (platform === "win32") {
+    if (form?.kind !== "windows-service" || !form.serviceName) {
+      return { ok: false, error: "not running under an SCM service", hint: "bare process: put PI_WEB_EXPOSE into the start script instead" };
+    }
+    const owner = await deps.serviceOwner(pid);
+    const exe = extractExecutablePath(owner?.pathName || "");
+    const isNssm = /nssm/i.test(exe.split("/").pop() || "");
+    if (!exe || !isNssm) {
+      return { ok: false, error: `native SCM service (no per-service env)`, hint: "use the assistant re-register flow to change its environment" };
+    }
+    const cur = await deps.run(exe, ["get", form.serviceName, "AppEnvironmentExtra"]);
+    const lines = String(cur.stdout || "").split(/\r?\n/).map((l) => l.trim()).filter((l) => l.includes("="));
+    const map = new Map(lines.map((l) => [l.slice(0, l.indexOf("=")), l.slice(l.indexOf("=") + 1)]));
+    const updated: string[] = [];
+    for (const [k, v] of Object.entries(env)) {
+      map.set(k, String(v));
+      updated.push(k);
+    }
+    const pairs = [...map.entries()].map(([k, v]) => `${k}=${v}`);
+    const set = await deps.run(exe, ["set", form.serviceName, "AppEnvironmentExtra", ...pairs]);
+    if (set.code !== 0) {
+      return { ok: false, error: `nssm set failed: ${(set.stderr || set.stdout || "exit " + set.code).trim().slice(0, 200)}` };
+    }
+    return { ok: true, serviceName: form.serviceName, updated, effective: "next-restart" };
+  }
+
+  if (platform === "linux") {
+    if (form?.kind !== "systemd" || !form.serviceName) {
+      return { ok: false, error: "not running under a systemd unit", hint: "bare process: put PI_WEB_EXPOSE into the start script instead" };
+    }
+    const unit = form.serviceName;
+    const dropInDir = `/etc/systemd/system/${unit}.d`;
+    const lines = Object.entries(env).map(([k, v]) => `Environment="${k}=${String(v).replace(/"/g, '\\"')}"`);
+    try {
+      (deps.ensureDir ?? ((d: string) => mkdirSync(d, { recursive: true })))(dropInDir);
+      (deps.writeText ?? ((p: string, data: string) => writeFileSync(p, data, "utf8")))(join(dropInDir, "aiti-override.conf"), `[Service]\n${lines.join("\n")}\n`);
+    } catch (e) {
+      return { ok: false, error: `drop-in write failed: ${String((e as Error).message).slice(0, 160)}` };
+    }
+    const rl = await deps.run("systemctl", ["daemon-reload"]);
+    if (rl.code !== 0) {
+      return { ok: false, error: `daemon-reload failed: ${(rl.stderr || rl.stdout || "exit " + rl.code).trim().slice(0, 200)}` };
+    }
+    return { ok: true, unit, updated: Object.keys(env), effective: "next-restart" };
+  }
+
+  return { ok: false, error: `persist-env is not supported on ${platform}`, hint: "bare process: put PI_WEB_EXPOSE into the start script instead" };
 }
 
 /** Decide the preflight fields from the port occupier's supervisor. Returns
@@ -1777,6 +1868,27 @@ const ext = {
           out.preflightError = String((e as Error).message || e).slice(0, 160);
           return jsonResponse(out);
         }
+      }
+
+      // POST /persist-env: write env pairs into the hosting service WITHOUT
+      // stopping it (the panel lives in that service — a stop-mid-apply that
+      // fails to come back locks the operator out). Page params take effect in
+      // real time already; this only guarantees the next restart carries them.
+      // NSSM: read-modify-write AppEnvironmentExtra; systemd: drop-in override
+      // + daemon-reload; native SCM / darwin / bare: honest 400 with hint.
+      if (seg === "persist-env" && method === "POST") {
+        const body = (await readJson(req).catch(() => ({}))) ?? {};
+        const env = (body.env && typeof body.env === "object") ? body.env as Record<string, string> : null;
+        if (!env || !Object.keys(env).length) return jsonResponse({ error: "body.env (object) required" }, 400);
+        const settings = resolveSettings(ctx);
+        const result = await persistServiceEnv(process.platform, await detectSelfRunForm(), process.pid, env, {
+          run: (cmd, args) => spawnRunner(cmd, args),
+          serviceOwner: (pid) => winServiceOwnerOf(spawnRunner, pid),
+        });
+        if (!result.ok) {
+          return jsonResponse({ error: result.error, ...(result.hint ? { hint: result.hint } : {}), port: resolveSelfPort(settings) }, 400);
+        }
+        return jsonResponse(result);
       }
 
       if (seg === "assist-plan" && method === "POST") {
