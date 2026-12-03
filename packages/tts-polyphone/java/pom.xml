@@ -6,7 +6,7 @@
 
   <groupId>pw.aiti</groupId>
   <artifactId>tts-polyphone</artifactId>
-  <version>0.2.0</version>
+  <version>0.2.1</version>
   <packaging>jar</packaging>
 
   <name>tts-polyphone</name>
@@ -85,6 +85,9 @@
             <id>sign-artifacts</id>
             <phase>verify</phase>
             <goals><goal>sign</goal></goals>
+            <configuration>
+              <keyname>D381C8BD65D2BF084F1BCFD9EE338E89358276CC</keyname>
+            </configuration>
           </execution>
         </executions>
       </plugin>
