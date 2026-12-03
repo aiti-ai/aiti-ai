@@ -1132,6 +1132,7 @@ function TabOriginal() {
         <span style={{ fontSize: 13 }}>{t("cc-connect 原生管理台（独立子域 iframe，共享登录态，含实时聊天）")}</span>
         {url && <a href={url} target="_blank" rel="noreferrer" style={{ ...btnStyle, textDecoration: "none", marginLeft: "auto" }}>{t("↗ 新窗打开")}</a>}
       </div>
+      {url && <div style={{ ...cardStyle, fontSize: 11, color: C.muted, marginBottom: 8 }}>{t("iframe 空白或报错？先在「Open on phone → Service entry」为 cc 管理台配置服务 vhost（admin 子域），或直接用新窗打开。")}</div>}
       <div style={{ flex: 1, minHeight: 0, position: "relative" }}>
         {url
           ? <iframe src={url} style={{ position: "absolute", inset: 0, width: "100%", height: "100%", border: "1px solid var(--border, rgba(127,127,127,0.18))", borderRadius: 10 }} title={t("cc-connect 管理台")} allow="clipboard-write" />
