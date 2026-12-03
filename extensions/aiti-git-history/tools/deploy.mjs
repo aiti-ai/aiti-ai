@@ -48,5 +48,12 @@ for (const extDir of targets) {
 console.log("[deploy] done. Effective: POST /api/extensions/reload");
 
 try {
-  deployCommit(extRepo, "aiti-git-history", "client bundle + manifest (menu-unify history extension)");
+  // Keyword-object contract (positional args would destructure to all-undefined: cwd falls
+  // back to the process cwd — the source repo — and paths=undefined sweeps a repo-wide add -A
+  // into a "[deploy] undefined" commit).
+  deployCommit({
+    repo: extRepo, name: "aiti-git-history", paths: ["aiti-git-history"],
+    extraMsg: "client bundle + manifest (menu-unify history extension)",
+    log: (m) => console.log("[deploy] " + m),
+  });
 } catch { /* deploy commit is best-effort */ }
