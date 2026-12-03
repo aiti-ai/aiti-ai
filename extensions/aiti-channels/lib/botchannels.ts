@@ -261,6 +261,15 @@ export function patchProject(ctx: BotChannelsCtx, renderConfig: (form: any) => s
   });
 }
 
+/** 从 config 删除项目（config-only / 实例未运行时的删除路径；运行中项目仍走 mgmt DELETE） */
+export function removeProject(ctx: BotChannelsCtx, renderConfig: (form: any) => string, project: string): void {
+  regenerate(ctx, renderConfig, (model) => {
+    const idx = model.projects.findIndex((p) => p.name === project);
+    if (idx < 0) throw new Error(`project not found: ${project}`);
+    model.projects.splice(idx, 1);
+  });
+}
+
 /** display-save：IM 输出格式（compact/quiet/full + 工具过程开关）。project 省略时改全局。 */
 export function saveDisplay(ctx: BotChannelsCtx, renderConfig: (form: any) => string, opts: { project?: string; mode?: string; tool_messages?: boolean; thinking_messages?: boolean }): void {
   regenerate(ctx, renderConfig, (model) => {
