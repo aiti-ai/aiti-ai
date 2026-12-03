@@ -564,7 +564,7 @@ function TabConfig() {
     return null;
   };
 
-  const genAndSave = async (confirmOverwrite?: boolean) => {
+  const genAndSave = async (confirmOverwrite?: boolean): Promise<boolean> => {
     setState({ busy: true, error: null, msg: null });
     try {
       // 缺陷 6：服务端对已存在配置要求 confirmOverwrite —— 409 时弹确认框而非裸错误
@@ -572,11 +572,13 @@ function TabConfig() {
       const d = await r.json();
       if (r.status === 409 && d.overwriteRequired) {
         setState({ busy: false });
-        if (window.confirm(t("配置文件已存在。整份重新生成会覆盖现有文件（服务端已自动备份）。确认覆盖？"))) { await genAndSave(true); }
-        return;
+        if (window.confirm(t("配置文件已存在。整份重新生成会覆盖现有文件（服务端已自动备份）。确认覆盖？"))) return await genAndSave(true);
+        return false;
       }
+      const ok = !!d.ok && !d.error;
       setState({ busy: false, error: d.error ? t("配置生成失败：") + d.error : null, msg: d.note || (d.ok ? t("配置已生成") : null) });
-    } catch (e: any) { setState({ busy: false, error: t("配置生成失败：") + e.message }); }
+      return ok;
+    } catch (e: any) { setState({ busy: false, error: t("配置生成失败：") + e.message }); return false; }
   };
   const startInst = async () => {
     setState({ busy: true, error: null, msg: null });
@@ -631,8 +633,9 @@ function TabConfig() {
   const genStart = async () => {
     const err = validatePlatforms();
     if (err) { setState({ error: err }); return; }
-    await genAndSave();
-    if (!state.error) await startInst();
+    const ok = await genAndSave();
+    if (!ok) return; // 生成失败/用户取消覆盖 —— 不继续 start（修复 409 取消后仍 start 的连锁）
+    await startInst();
   };
   const genAndSave2 = genAndSave; // 别名：仅生成也走校验
 
@@ -1132,6 +1135,7 @@ function TabOriginal() {
         <span style={{ fontSize: 13 }}>{t("cc-connect 原生管理台（独立子域 iframe，共享登录态，含实时聊天）")}</span>
         {url && <a href={url} target="_blank" rel="noreferrer" style={{ ...btnStyle, textDecoration: "none", marginLeft: "auto" }}>{t("↗ 新窗打开")}</a>}
       </div>
+      {url && <div style={{ ...cardStyle, fontSize: 11, color: C.muted, marginBottom: 8 }}>{t("iframe 空白或报错？先在「Open on phone → Service entry」为 cc 管理台配置服务 vhost（admin 子域），或直接用新窗打开。")}</div>}
       <div style={{ flex: 1, minHeight: 0, position: "relative" }}>
         {url
           ? <iframe src={url} style={{ position: "absolute", inset: 0, width: "100%", height: "100%", border: "1px solid var(--border, rgba(127,127,127,0.18))", borderRadius: 10 }} title={t("cc-connect 管理台")} allow="clipboard-write" />
