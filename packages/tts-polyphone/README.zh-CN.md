@@ -114,7 +114,13 @@ cargo run -p tts-polyphone -- -i "一行代码"                         # Rust�
 ## Agent skill
 
 包内 `skills/`（与仓库根同名目录）提供现成的 agent skill（`chinese-tts-spoken-text`），
-教编码类 agent 在把文案交给 TTS 管线前先用 `npx` 跑本 CLI；可在 skills.sh 被发现。
+教编码类 agent 在把文案交给 TTS 管线前先用 `npx` 跑本 CLI。skills.sh 生态可单装：
+
+```sh
+npx skills add aiti-ai/aiti-ai --skill chinese-tts-spoken-text -a claude-code
+```
+
+也支持免安装直接用（打印 prompt 或启动 agent）：`npx skills use aiti-ai/aiti-ai@chinese-tts-spoken-text`。
 
 ## 数据来源
 

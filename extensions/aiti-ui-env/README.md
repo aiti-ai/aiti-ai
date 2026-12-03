@@ -56,3 +56,14 @@ The Linux virtual display starts **picom** after the WM (falls back to compton/x
 ## License
 
 MIT
+
+
+## Agent skill
+
+The `ui-env-setup` agent skill (choose the right display mode for your scenario) is installable individually from the skills.sh ecosystem:
+
+```sh
+npx skills add aiti-ai/aiti-ai --skill ui-env-setup -a claude-code
+```
+
+Also usable without installing: `npx skills use aiti-ai/aiti-ai@ui-env-setup`.
