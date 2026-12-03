@@ -385,19 +385,12 @@ function TabOverview() {
   };
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
-      {/* 状态横幅 */}
-      <div style={{ ...cardStyle, display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
+      {/* 状态横幅（一行式；实例控制在头部 ⋯/Start/Stop——单一控制点） */}
+      <div style={{ ...cardStyle, display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
         <span style={{ width: 12, height: 12, borderRadius: "50%", background: statusColor, flexShrink: 0 }} />
         <span style={{ fontSize: 15, fontWeight: 700 }}>{running ? t("cc-connect 运行中") : t("cc-connect 未运行")}</span>
-        <span style={{ fontSize: 12, color: C.muted }}>{`${s.version || "?"} · pid ${s.pid || "-"}`}</span>
-        <span style={{ marginLeft: "auto", display: "flex", gap: 6, flexWrap: "wrap" }}>
-          {!running
-            ? <button style={{ ...btnStyle, background: "var(--ok, #22c55e)", color: "#fff", border: "none" }} disabled={state.busy} onClick={() => op("start", t("启动"))}><Ic size={13} paths={ICON.play} />{t("启动")}</button>
-            : <button style={{ ...btnStyle, background: "var(--danger, #ef4444)", color: "#fff", border: "none" }} disabled={state.busy} onClick={() => op("stop", t("停止"))}>{t("停止")}</button>}
-          {running && <button style={btnStyle} disabled={state.busy} onClick={() => op("restart", t("重启"))}>{t("重启")}</button>}
-          <button style={btnStyle} disabled={state.busy} title={t("热应用 config.toml")} onClick={() => ccAction("reload-cc", "reload")}><Ic size={13} paths={ICON.save} />reload</button>
-          {running && <button style={btnStyle} disabled={state.busy} title={t("自动重启（保留 pid）")} onClick={() => ccAction("restart-cc", t("重启"))}><Ic size={13} paths={ICON.refresh} />{t("自重启")}</button>}
-        </span>
+        <span style={{ fontSize: 12, color: C.muted }}>{`${s.version || "?"} · pid ${s.pid || "-"}${running && dash.uptime ? " · " + dash.uptime : ""}`}</span>
+        <span style={{ fontSize: 11, color: C.muted, marginLeft: "auto" }}>{`[mgmt :${s.port9820 ? "9820" : "-"}] [bridge :${(s.cfg && s.cfg.bridge && s.cfg.bridge.port) || "-"}]`}</span>
       </div>
       {/* diagnostics — config problems and log errors must be visible without reading cc-connect.log */}
       {(() => {
@@ -423,15 +416,11 @@ function TabOverview() {
         );
       })()}
       {/* stat figures — equal-track grid so rows end flush on narrow panels */}
-      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(132px, 1fr))", gap: 8 }}>
+      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(150px, 1fr))", gap: 8 }}>
         {stat(t("项目"), projects.length, undefined, "bots")}
-        {stat(t("渠道"), Object.keys(platforms).length, undefined, "bots")}
-        {stat(t("机器人"), botStat.count, undefined, "bots")}
+        {stat(t("已连平台"), running ? dash.connected.length : platforms.length ? Object.keys(platforms).length : "-", undefined, "bots")}
         {stat(t("Bot 会话"), botStat.sessions ?? state.sessions.length, undefined, "chat")}
-        {stat(t("运行时长"), running ? (dash.uptime || "-") : "-")}
-        {stat(t("已连平台"), running ? dash.connected.length : "-", undefined, "bots")}
         {stat(t("消息记录"), state.msgLog.length, undefined, "chat")}
-        {stat(t("端口"), running ? (s.port9820 ? "9820" : "-") : "-", undefined, "system")}
       </div>
       {/* recent sessions (cross-project) */}
       {dash.recent.length > 0 && (
@@ -462,8 +451,8 @@ function TabOverview() {
         <div style={sectionTitle}>{t("快捷操作")}</div>
         <Onboarding running={running} installed={!!(inst && inst.current)} botCount={botStat.count} bound={botStat.bound} connected={dash.connected} />
         <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-          {[["projects", "folder", t("新建项目")], ["bots", "bot", t("机器人管理")], ["chat", "msg", t("聊天")], ["sessions", "msg", t("发消息")], ["msglog", "scroll", t("消息日志")], ["config", "fileEdit", t("编辑配置")], ["original", "monitor", t("打开管理台")]].map(([k, icon, l]) =>
-            <button key={k} style={{ ...btnStyle, flex: 1, minWidth: 100 }} onClick={() => setState({ tab: k })}>{l}</button>)}
+          {[["bots", "bot", t("新建项目")], ["chat", "msg", t("聊天")], ["config", "fileEdit", t("编辑配置")], ["original", "monitor", t("打开管理台")]].map(([k, icon, l]) =>
+            <button key={k} style={{ ...btnStyle, flex: 1, minWidth: 110 }} onClick={() => setState({ tab: k })}>{l}</button>)}
           <button style={{ ...btnStyle, flex: 1, minWidth: 100 }} onClick={openRemote}><span style={{ display: "inline-flex", alignItems: "center", gap: 4 }}><Ic size={13} paths={ICON.mobile} />{t("移动端远程控制")}</span></button>
         </div>
       </div>
