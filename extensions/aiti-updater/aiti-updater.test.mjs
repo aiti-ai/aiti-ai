@@ -1799,3 +1799,140 @@ test("POST /prefetch/cancel: 409 when nothing runs, cancel when a lock pid exist
   const gone = await api("POST", "prefetch/cancel");
   assert.equal(gone.status, 500, "a pid that does not exist cannot be signalled");
 });
+
+// ============================================================================
+// service-manager selection: matrix / incumbent fingerprint / guards
+// (方案 docs/plans/2026-12-03-win-svchost-default-service-manager.md)
+// ============================================================================
+
+const { managerFromPathName, buildManagerMatrix, incumbentManagerId, mergeSettingsFields, winSvchostProvidedAt, isAdminToken, nssmLocallyResolvable } = mod;
+
+/** Script a spawn seam by regex on "cmd args" — unmatched lines fail closed. */
+function scriptedRun(handlers) {
+  return async (cmd, args) => {
+    const line = `${cmd} ${(args || []).join(" ")}`;
+    for (const [re, res] of handlers) if (re.test(line)) return typeof res === "function" ? res(line) : res;
+    return { code: 1, stdout: "", stderr: "" };
+  };
+}
+
+test("manager fingerprint: PathName → manager id", () => {
+  assert.equal(managerFromPathName('"D:\\apps\\nssm.exe" piweb'), "nssm");
+  assert.equal(managerFromPathName("node.exe svc-host.js piweb"), "win-svchost");
+  assert.equal(managerFromPathName("C:\\nodejs\\node.exe C:\\app\\server.js"), "foreign");
+  assert.equal(managerFromPathName(""), null);
+});
+
+test("manager matrix: entries follow admin/provided/nssm probes; non-win32 → empty", () => {
+  const full = buildManagerMatrix({ platform: "win32", admin: true, winSvchostProvided: true, nssmResolvable: true });
+  assert.deepEqual(full.map((e) => e.id), ["auto", "win-svchost", "win-task", "win-service"]);
+  const noAdmin = buildManagerMatrix({ platform: "win32", admin: false, winSvchostProvided: true, nssmResolvable: false });
+  assert.ok(!noAdmin.some((e) => e.id === "win-svchost"), "non-admin machines are never offered win-svchost");
+  const ws = noAdmin.find((e) => e.id === "win-service");
+  assert.equal(ws.available, false, "nssm not locally resolvable → not offered (download is a runtime concern)");
+  assert.match(ws.note, /downloaded at execution time/);
+  assert.deepEqual(buildManagerMatrix({ platform: "linux", admin: true, winSvchostProvided: true, nssmResolvable: true }), []);
+});
+
+test("winSvchostProvidedAt: the capability is the plugin file, not a version string", () => {
+  sandboxWrite(path.join("st-dist", "upgrade", "vendor", "lib", "plugins", "win-service.js"), "placeholder");
+  const distDir = path.join(sandbox, "st-dist");
+  const stCli = path.join(distDir, "cli.js");
+  assert.equal(winSvchostProvidedAt(stCli), false, "no plugin file → not provided");
+  sandboxWrite(path.join("st-dist", "upgrade", "vendor", "lib", "plugins", "win-svchost.js"), "placeholder");
+  assert.equal(winSvchostProvidedAt(stCli), true);
+  assert.equal(winSvchostProvidedAt(""), false);
+});
+
+test("incumbentManagerId: SCM fingerprint / schtasks fallback / foreign never guesses", async () => {
+  const nssmRun = scriptedRun([
+    [/Get-NetTCPConnection/, { code: 0, stdout: "4242", stderr: "" }],
+    [/ConvertTo-Json -Compress/, { code: 0, stdout: JSON.stringify({ Name: "piweb", State: "Running", PathName: '"D:\\apps\\nssm.exe" piweb' }), stderr: "" }],
+  ]);
+  assert.equal(await incumbentManagerId("win32", 30141, nssmRun, { targetName: "piweb" }), "win-service");
+
+  const foreignRun = scriptedRun([
+    [/Get-NetTCPConnection/, { code: 0, stdout: "4242", stderr: "" }],
+    [/ConvertTo-Json -Compress/, { code: 0, stdout: JSON.stringify({ Name: "piweb", PathName: "node.exe server.js" }), stderr: "" }],
+  ]);
+  assert.equal(await incumbentManagerId("win32", 30141, foreignRun, { targetName: "piweb" }), null, "foreign binaries are never guessed");
+
+  const taskRun = scriptedRun([
+    [/Get-NetTCPConnection/, { code: 0, stdout: "4242", stderr: "" }],
+    [/ConvertTo-Json -Compress/, { code: 0, stdout: "", stderr: "" }],
+    [/Get-ScheduledTask/, { code: 0, stdout: "present", stderr: "" }],
+  ]);
+  assert.equal(await incumbentManagerId("win32", 30141, taskRun, { targetName: "piweb" }), "win-task");
+  assert.equal(await incumbentManagerId("win32", 30141, taskRun, { targetName: null }), null, "no name → no schtasks claim");
+});
+
+test("isAdminToken / nssmLocallyResolvable: exit-code and cache probes", async () => {
+  assert.equal(await isAdminToken(scriptedRun([[/session/, { code: 0, stdout: "", stderr: "" }]])), true);
+  assert.equal(await isAdminToken(scriptedRun([[/session/, { code: 5, stdout: "", stderr: "Access is denied" }]])), false);
+  const cacheBin = path.join(sandbox, ".svc-assistant", "bin", "nssm.exe");
+  fs.mkdirSync(path.dirname(cacheBin), { recursive: true });
+  fs.writeFileSync(cacheBin, "binary");
+  const runNoWhere = scriptedRun([[/where/, { code: 1, stdout: "", stderr: "" }]]);
+  assert.equal(await nssmLocallyResolvable(runNoWhere, sandbox), true, "assistant cache counts as locally resolvable");
+  assert.equal(await nssmLocallyResolvable(runNoWhere, path.join(sandbox, "empty-home")), false);
+});
+
+test("POST /register: incumbent guard 409 / replace / logFile / preference persistence", async () => {
+  const prevDataDir = process.env.PI_WEB_DATA_DIR;
+  process.env.PI_WEB_DATA_DIR = path.join(sandbox, "data");
+  setSpawnRunner(scriptedRun([
+    [/Get-NetTCPConnection/, { code: 0, stdout: "4242", stderr: "" }],
+    [/ConvertTo-Json -Compress/, { code: 0, stdout: JSON.stringify({ Name: "piweb", State: "Running", PathName: '"D:\\apps\\nssm.exe" piweb' }), stderr: "" }],
+  ]));
+  try {
+    // incumbent = win-service (NSSM); switching without replace → 409 + 明示 from/to
+    const denied = await api("POST", "register", { name: "piweb", manager: "win-svchost" }, { configDir: sandbox });
+    assert.equal(denied.status, 409);
+    const dj = await denied.json();
+    assert.equal(dj.error, "manager-switch-required");
+    assert.equal(dj.fromManager, "win-service");
+    assert.equal(dj.toManager, "win-svchost");
+
+    // unknown id → 400（不给不能用的选择）
+    const bad = await api("POST", "register", { name: "piweb", manager: "nssm-pro" }, { configDir: sandbox });
+    assert.equal(bad.status, 400);
+
+    // replace:true → proceeds; explicit manager + logFile land in the config;
+    // the explicit choice is persisted into updater-settings.json
+    const ok = await api("POST", "register", { name: "piweb", manager: "win-svchost", replace: true }, { configDir: sandbox });
+    assert.equal(ok.status, 200);
+    const oj = await ok.json();
+    assert.equal(oj.manager, "win-svchost");
+    const gen = JSON.parse(fs.readFileSync(oj.configPath, "utf8"));
+    assert.equal(gen.service.manager, "win-svchost");
+    assert.equal(gen.service.install.logFile, path.join(sandbox, "logs", "piweb.log"));
+    const settings = JSON.parse(fs.readFileSync(path.join(sandbox, "updater-settings.json"), "utf8"));
+    assert.equal(settings.serviceManager, "win-svchost");
+
+    // "auto" never emits service.manager (chain decides at execution time);
+    // the response reports the incumbent so the caller can display it
+    const auto = await api("POST", "register", { name: "piweb-auto" }, { configDir: sandbox });
+    assert.equal(auto.status, 200);
+    const aj = await auto.json();
+    assert.equal(aj.manager, "win-service");
+    const agen = JSON.parse(fs.readFileSync(aj.configPath, "utf8"));
+    assert.equal(agen.service.manager, undefined, "auto stays chain-resolved");
+    fs.rmSync(aj.configPath, { force: true });
+  } finally {
+    if (prevDataDir === undefined) delete process.env.PI_WEB_DATA_DIR; else process.env.PI_WEB_DATA_DIR = prevDataDir;
+    setSpawnRunner(ORIGINAL_SPAWN_RUNNER);
+  }
+});
+
+test("POST /settings: whitelisted serviceManager writer (atomic merge)", async () => {
+  const r1 = await api("POST", "settings", { serviceManager: "win-task" }, { configDir: sandbox });
+  assert.equal(r1.status, 200);
+  const settings = JSON.parse(fs.readFileSync(path.join(sandbox, "updater-settings.json"), "utf8"));
+  assert.equal(settings.serviceManager, "win-task");
+  const r2 = await api("POST", "settings", { serviceManager: "made-up" }, { configDir: sandbox });
+  assert.equal(r2.status, 400, "unknown manager ids are rejected");
+  const r3 = await api("POST", "settings", {}, { configDir: sandbox });
+  assert.equal(r3.status, 200);
+  const settings2 = JSON.parse(fs.readFileSync(path.join(sandbox, "updater-settings.json"), "utf8"));
+  assert.equal(settings2.serviceManager, "auto", "empty body resets to auto");
+});

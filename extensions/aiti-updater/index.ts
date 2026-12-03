@@ -23,7 +23,7 @@
  */
 
 import { execFile, spawn } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, unlinkSync, watch, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, statSync, unlinkSync, watch, writeFileSync } from "node:fs";
 import { readFile, readdir } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import { networkInterfaces, userInfo } from "node:os";
@@ -67,6 +67,11 @@ interface UpdaterSettings {
   /** Self-hosted bore server address for the tunnel expose (e.g. "192.0.2.10").
    *  Default: bore.pub (community server — may be unreachable from some networks). */
   boreServer?: string;
+  /** Operator's service-manager preference: "auto" (runtime chain decides) or
+   *  a plugin id (win-svchost/win-task/win-service/...). Only explicit choices
+   *  are stored — consistency for an existing registration comes from the
+   *  incumbent fingerprint, not from this field. */
+  serviceManager?: string;
 }
 
 interface LockShape {
@@ -201,6 +206,7 @@ function finishSettings(fileCfg: Partial<UpdaterSettings>, ctx?: ExtServerContex
     npmCheck,
     piWebPort,
     boreServer,
+    serviceManager: fileCfg.serviceManager || process.env.AITI_UPDATER_SERVICE_MANAGER || "auto",
   };
 }
 
@@ -659,6 +665,125 @@ function defaultRunner(stCli: string, args: string[]): Promise<{ code: number; s
 /** Inject a fake st for unit tests. */
 export function setSpawnRunner(r: SpawnRunner): void {
   spawnRunner = r;
+}
+
+// ---- Service-manager selection (register preflight/matrix + consistency) ----
+//
+// The runtime's resolveManager hard-fails on an explicitly requested manager
+// that is unavailable, and silently walks the platform chain when the config
+// carries none. This layer pins the choice explicitly:
+//   1. incumbent (port-occupier fingerprint) — same service ⇒ same manager
+//   2. persisted explicit preference (updater-settings.json serviceManager)
+//   3. "auto" — no service.manager in the config; the runtime chain decides
+// sc/schtasks console output is UTF-16LE-mixed: probes go through PowerShell
+// /CIM or exit codes, never raw text parsing.
+
+const MANAGER_ID_ALLOWLIST: string[] = ["auto", "manual", "win-task", "win-service", "win-svchost", "unitup", "systemd", "launchd"];
+
+/** Service PathName / exec line → manager fingerprint. "foreign" = a managed
+ *  binary this protocol doesn't know; null = nothing to fingerprint. */
+export function managerFromPathName(pathName: string): "nssm" | "win-svchost" | "foreign" | null {
+  const s = String(pathName || "");
+  if (!s) return null;
+  if (/nssm/i.test(s)) return "nssm";
+  if (/svc-host/i.test(s)) return "win-svchost";
+  return "foreign";
+}
+
+/** Admin-token probe via `net session` (exit-code only — locale-proof:
+ *  0 = elevated, anything else = access denied). */
+export async function isAdminToken(run: SpawnRunner): Promise<boolean> {
+  try {
+    const r = await run("net.exe", ["session"]);
+    return r.code === 0;
+  } catch {
+    return false;
+  }
+}
+
+/** nssm resolvable WITHOUT the runtime download chain: PATH (`where`) or the
+ *  st assistant cache dir (~/.svc-assistant/bin/nssm.exe). Download-only
+ *  availability reports false — the matrix never offers unusable choices. */
+export async function nssmLocallyResolvable(run: SpawnRunner, home?: string): Promise<boolean> {
+  try {
+    const w = await run("where.exe", ["nssm.exe"]);
+    if (w.code === 0 && String(w.stdout || "").trim()) return true;
+  } catch { /* fall through */ }
+  try {
+    const base = process.env.SERVICE_TUNNELS_ASSISTANT_DIR || (home ? join(home, ".svc-assistant") : "");
+    if (base && existsSync(join(base, "bin", "nssm.exe"))) return true;
+  } catch { /* fall through */ }
+  return false;
+}
+
+/** True when the st runtime ships the win-svchost plugin: the plugin file sits
+ *  beside win-service.js in the runtime dist tree (stCli → <dist>/upgrade/
+ *  vendor/lib/plugins/). The capability is the file — no version parsing. */
+export function winSvchostProvidedAt(stCli: string, existsFn: (p: string) => boolean = existsSync): boolean {
+  if (!stCli) return false;
+  const distDir = dirname(stCli); // .../service-tunnels/dist
+  return existsFn(join(distDir, "upgrade", "vendor", "lib", "plugins", "win-svchost.js"));
+}
+
+export interface ManagerMatrixEntry { id: string; available: boolean; note?: string }
+
+/** Build the preflight manager matrix from probed inputs (pure — test seam). */
+export function buildManagerMatrix(inputs: {
+  platform: string;
+  admin: boolean;
+  winSvchostProvided: boolean;
+  nssmResolvable: boolean;
+}): ManagerMatrixEntry[] {
+  if (inputs.platform !== "win32") return [];
+  const matrix: ManagerMatrixEntry[] = [
+    { id: "auto", available: true, note: "runtime chain decides; same-service re-registration follows the incumbent via fingerprint" },
+  ];
+  if (inputs.winSvchostProvided && inputs.admin) {
+    matrix.push({ id: "win-svchost", available: true, note: "native SCM + svc-host wrapper; needs admin; crash auto-restart; log dir self-healing" });
+  }
+  matrix.push({ id: "win-task", available: true, note: "scheduled task; no elevation; no crash auto-restart" });
+  matrix.push({ id: "win-service", available: inputs.nssmResolvable, note: inputs.nssmResolvable ? "NSSM" : "nssm not found locally — downloaded at execution time (nssm.cc)" });
+  return matrix;
+}
+
+/** Incumbent manager id for <port>: SCM-owner fingerprint, else the scheduled
+ *  task with the target name. null = no incumbent / foreign (never guess). */
+export async function incumbentManagerId(
+  platform: string,
+  port: number,
+  run: SpawnRunner,
+  opts: { targetName?: string | null; home?: string } = {},
+): Promise<string | null> {
+  if (platform !== "win32") return null;
+  const pid = await probeListenerPid(platform, port, run);
+  if (!pid) return null;
+  const svc = await winServiceOwnerOf(run, pid);
+  if (svc?.pathName) {
+    const fp = managerFromPathName(svc.pathName);
+    if (fp === "nssm") return "win-service";
+    if (fp === "win-svchost") return "win-svchost";
+    return null; // foreign binary: don't guess
+  }
+  if (svc?.name) return null; // SCM service with an unrecognized binary
+  if (opts.targetName) {
+    try {
+      const taskName = String(opts.targetName).replace(/'/g, "''");
+      const r = await run("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command",
+        `if (Get-ScheduledTask -TaskName '${taskName}' -ErrorAction SilentlyContinue) { 'present' } else { 'absent' }`]);
+      if (/present/i.test(String(r.stdout || ""))) return "win-task";
+    } catch { /* probe failed → no claim */ }
+  }
+  return null;
+}
+
+/** Merge a whitelisted patch into updater-settings.json (atomic replace via
+ *  same-volume rename; a fresh file is created when none exists). */
+export function mergeSettingsFields(file: string, patch: Record<string, string>): void {
+  let cur: Record<string, unknown> = {};
+  try { cur = JSON.parse(readFileSync(file, "utf8")) as Record<string, unknown>; } catch { /* fresh */ }
+  const tmp = `${file}.tmp`;
+  writeFileSync(tmp, JSON.stringify({ ...cur, ...patch }, null, 2));
+  renameSync(tmp, file);
 }
 
 // ---- Cross-platform port-occupier probing (register-preflight) ----
@@ -1684,6 +1809,27 @@ const ext = {
         const name = String(body.name || "piweb").replace(/[^\w.-]/g, "").slice(0, 48) || "piweb";
         const cfgDir = ctx.configDir || homeDir();
         const outPath = join(cfgDir, `register-service${genFlavor()}.generated.json`);
+        // manager selection: explicit id wins ("auto"/absent = runtime chain
+        // resolves), with an incumbent-consistency guard — switching the
+        // manager of an existing registration is a deliberate replace
+        const requestedManager = String(body.manager || "").trim();
+        if (requestedManager && requestedManager !== "auto" && !MANAGER_ID_ALLOWLIST.includes(requestedManager)) {
+          return jsonResponse({ error: `unknown manager id: ${requestedManager}` }, 400);
+        }
+        const incumbentManager = process.platform === "win32"
+          ? await incumbentManagerId("win32", port, spawnRunner, { targetName: name, home: homeDir() })
+          : null;
+        if (requestedManager && requestedManager !== "auto" && incumbentManager && incumbentManager !== requestedManager && !body.replace) {
+          return jsonResponse({
+            error: "manager-switch-required",
+            fromManager: incumbentManager,
+            toManager: requestedManager,
+            hint: "an existing registration under a different manager holds this port — re-run with replace:true to switch",
+          }, 409);
+        }
+        const logFile = process.env.PI_WEB_DATA_DIR
+          ? join(dirname(process.env.PI_WEB_DATA_DIR), "logs", `${name}.log`)
+          : "";
         // owner of the bare process (the user it currently runs as): st stat %U
         // resolves the username from the uid — flows into service.user so the
         // registered unit carries User= instead of defaulting to root when the
@@ -1701,16 +1847,22 @@ const ext = {
           service: {
             name,
             ...(body.displayName ? { displayName: String(body.displayName) } : {}),
-            ...(body.manager ? { manager: String(body.manager) } : {}),
+            ...(requestedManager && requestedManager !== "auto" ? { manager: requestedManager } : {}),
             ...(body.replace ? { replace: true } : {}),
             ...(owner ? { user: owner } : {}),
-            install: { cmd: launch.cmd, args: launch.args, cwd: launch.cwd, env, description: body.displayName || `pi-web ${name}` },
+            install: { cmd: launch.cmd, args: launch.args, cwd: launch.cwd, env, description: body.displayName || `pi-web ${name}`, ...(logFile ? { logFile } : {}) },
           },
           upgrade: { verify: { url: `http://127.0.0.1:${port}${basePath}/`, type: "status", timeout: "60s", interval: "1s" } },
           assistant: { autoStart: false, maxRuntime: "15m" },
         };
         writeFileSync(outPath, JSON.stringify(gen, null, 2));
-        return jsonResponse({ configPath: outPath, name, port, launch, owner, sampledEnvKeys: Object.keys(sampledEnv), plan: "register-service" });
+        if (requestedManager && requestedManager !== "auto") {
+          // operator preference persistence: only explicit choices are stored
+          // ("auto" stays "auto" — consistency comes from the incumbent
+          // fingerprint, not from a remembered resolved id)
+          try { mergeSettingsFields(join(cfgDir, settingsFileName()), { serviceManager: requestedManager }); } catch { /* best-effort */ }
+        }
+        return jsonResponse({ configPath: outPath, name, port, launch, owner, manager: requestedManager && requestedManager !== "auto" ? requestedManager : (incumbentManager || "auto"), logFile: logFile || undefined, sampledEnvKeys: Object.keys(sampledEnv), plan: "register-service" });
       }
 
       // GET /run-status: everything the header strip renders — form detection
@@ -1863,6 +2015,24 @@ const ext = {
             cmdlineOf: (pid) => processCmdlineOf(process.platform, spawnRunner, pid),
           });
           Object.assign(out, fields);
+          // manager dimension (win32): incumbent fingerprint + availability
+          // matrix + persisted operator preference (advisory — the runtime's
+          // resolveManager stays the execution-time authority)
+          if (process.platform === "win32") {
+            const state = String(fields.state || "");
+            if (state === "self-managed" || state === "conflict") {
+              out.occupierManager = managerFromPathName(String(fields.occupierExecStart || "")) || "foreign";
+            } else if (state === "bare") {
+              out.occupierManager = await incumbentManagerId("win32", port, spawnRunner, { targetName: (out.targetName as string) || null, home: homeDir() });
+            }
+            out.managerMatrix = buildManagerMatrix({
+              platform: "win32",
+              admin: await isAdminToken(spawnRunner),
+              winSvchostProvided: winSvchostProvidedAt(settings.stCli),
+              nssmResolvable: await nssmLocallyResolvable(spawnRunner, homeDir()),
+            });
+            out.preference = settings.serviceManager || "auto";
+          }
           return jsonResponse(out);
         } catch (e) {
           out.preflightError = String((e as Error).message || e).slice(0, 160);
@@ -1891,6 +2061,25 @@ const ext = {
         return jsonResponse(result);
       }
 
+      // POST /settings: minimal whitelisted writer for operator preferences.
+      // The full updater-settings.json stays hand-edited; this only owns
+      // serviceManager (the register flow also writes it on explicit choice).
+      if (seg === "settings" && method === "POST") {
+        const body = (await readJson(req).catch(() => ({}))) ?? {};
+        const serviceManager = String(body.serviceManager || "").trim();
+        if (serviceManager && !MANAGER_ID_ALLOWLIST.includes(serviceManager)) {
+          return jsonResponse({ error: `unknown manager id: ${serviceManager}` }, 400);
+        }
+        const cfgDir = ctx.configDir || homeDir();
+        if (!cfgDir) return jsonResponse({ error: "no config dir available" }, 500);
+        try {
+          mergeSettingsFields(join(cfgDir, settingsFileName()), { serviceManager: serviceManager || "auto" });
+        } catch (e) {
+          return jsonResponse({ error: String((e as Error).message || e) }, 500);
+        }
+        return jsonResponse({ ok: true, serviceManager: serviceManager || "auto" });
+      }
+
       if (seg === "assist-plan" && method === "POST") {
         const settings = resolveSettings(ctx);
         const body = (await readJson(req).catch(() => ({}))) ?? {};
@@ -1917,6 +2106,17 @@ const ext = {
         } catch { /* config unreadable → sampled defaults */ }
         const cfgDir = ctx.configDir || homeDir();
         const outPath = join(cfgDir, `assist-${plan}${genFlavor()}.generated.json`);
+        if (!svcManager && process.platform === "win32") {
+          // consistency: operate an existing registration through its own
+          // manager even when the upgrade config predates manager pinning —
+          // fall back to the incumbent fingerprint (SCM PathName / schtasks).
+          // Runs BEFORE gen.service is built so the resolved manager lands in
+          // the config (a missing manager would let the runtime chain drift).
+          try {
+            const inc = await incumbentManagerId("win32", port, spawnRunner, { targetName: svcName, home: homeDir() });
+            if (inc) svcManager = inc;
+          } catch { /* advisory only — chain/byPort semantics unchanged */ }
+        }
         const gen: Record<string, unknown> = {
           plan,
           parent: { port, start: { cmd: launch.cmd, args: launch.args, cwd: launch.cwd, env: sampledEnv } },
