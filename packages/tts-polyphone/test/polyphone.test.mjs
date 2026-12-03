@@ -118,6 +118,22 @@ test("defaults: literal word rules", () => {
   assert.equal(applyPolyphone("朝鲜民歌"), "朝显民歌");
 });
 
+test("defaults: 一行 default háng, people-words the only xíng exception", () => {
+  assert.equal(applyPolyphone("一行输入，一行口播输出。"), "一航输入，一航口播输出。");
+  assert.equal(applyPolyphone("一行白鹭上青天"), "一航白鹭上青天");
+  assert.equal(applyPolyphone("一言一行都要规范"), "一言一行都要规范");
+});
+
+test("defaults: structural 行X words read háng", () => {
+  assert.equal(applyPolyphone("行数统计"), "航数统计");
+  assert.equal(applyPolyphone("行间距调大"), "航间距调大");
+  assert.equal(applyPolyphone("行号显示"), "航号显示");
+  assert.equal(applyPolyphone("行首对齐"), "航首对齐");
+  assert.equal(applyPolyphone("行高设为"), "航高设为");
+  assert.equal(applyPolyphone("执行计划"), "执行计划");
+  assert.equal(applyPolyphone("银行"), "银行");
+});
+
 test("defaults: generic xíng/háng words are never rewritten (regression)", () => {
   const untouched = ["执行计划", "银行账单", "行李箱", "旅行安排", "行走江湖", "行为规范", "招标流程", "中文文本", "自行车", "拍卖行"];
   for (const t of untouched) assert.equal(applyPolyphone(t), t, t);
