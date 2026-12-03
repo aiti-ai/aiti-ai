@@ -56,3 +56,17 @@ test("sanitizeExposeConfig masks short and non-string secret values", () => {
   assert.equal(out.user.password, "••••");
   assert.equal(out.tunnelParams.token, "••••");
 });
+
+test("allowHostUrl: 补协议——域名 https、回环/localhost/IP 补 http、已有协议原样、带端口保留", async () => {
+  const { allowHostUrl } = await import("./integration.ts");
+  assert.equal(allowHostUrl("piweb.a.governance-solutions.com"), "https://piweb.a.governance-solutions.com");
+  assert.equal(allowHostUrl("127.0.0.1"), "http://127.0.0.1");
+  assert.equal(allowHostUrl("localhost"), "http://localhost");
+  assert.equal(allowHostUrl("box.localhost"), "http://box.localhost");
+  assert.equal(allowHostUrl("::1"), "http://::1");
+  assert.equal(allowHostUrl("vpn.example.com:8443"), "https://vpn.example.com:8443", "端口保留");
+  assert.equal(allowHostUrl("https://front.example.com"), "https://front.example.com", "已有协议原样");
+  assert.equal(allowHostUrl("HTTP://insecure.example.com"), "HTTP://insecure.example.com", "大小写不敏感识别");
+  assert.equal(allowHostUrl("example.com/"), "https://example.com", "去尾部斜杠");
+  assert.equal(allowHostUrl(""), "", "空值原样");
+});
