@@ -243,6 +243,29 @@ function svcAssistDir(): string {
   return join(homeDir(), ".svc-assistant");
 }
 
+// Env keys sampled from the registering process into register-service configs
+// (parent.start.env + service.install.env). The runtime keys describe the
+// server itself; the per-user keys exist for Windows: services spawned by
+// NSSM/SCM inherit a scrubbed environment, and without USERPROFILE (plus the
+// APPDATA/LOCALAPPDATA pair bin/pi-web.js derives from it) os.homedir()
+// resolves to systemprofile — the hosted server would run against an empty
+// ~/.pi and `pi-web update` would misplace installs. The st win-service plugin
+// writes each sampled pair as an NSSM AppEnvironmentExtra entry, so listing
+// them here is all it takes.
+const REGISTER_ENV_KEYS = [
+  "PORT", "NODE_ENV", "PI_WEB_HOSTNAME",
+  "PI_WEB_BASE_PATH", "PI_WEB_BUILD_BASEPATH", "PI_WEB_DEV_DIST", "PI_WEB_DIST_DIR",
+  "PI_WEB_BUNDLED_EXTENSIONS_DIR", "PI_WEB_EXTENSIONS_DIR", "PI_WEB_DATA_DIR", "PI_WEB_PKG_DIR",
+  "PI_WEB_DEFER_RELOAD", "AITI_DEV_PORT", "AITI_PROD_PORT",
+  "USERPROFILE", "HOMEDRIVE", "HOMEPATH", "HOME", "APPDATA", "LOCALAPPDATA",
+] as const;
+
+function sampledRegisterEnv(): Record<string, string> {
+  const sampled: Record<string, string> = {};
+  for (const k of REGISTER_ENV_KEYS) if (process.env[k] !== undefined) sampled[k] = process.env[k] as string;
+  return sampled;
+}
+
 // ============================================================================
 // Launch pipeline (ui-takeover plan): runner-based spawn + ready wait + candidate probing
 // ============================================================================
@@ -1340,14 +1363,7 @@ const ext = {
         const port = Number(body.port) || settings.piWebPort || 20341;
         // env whitelist: the variables pi-web needs at runtime (the deployment
         // env of the hosting unit / launcher) + caller-supplied pairs
-        const ENV_KEYS = [
-          "PORT", "NODE_ENV", "PI_WEB_HOSTNAME",
-          "PI_WEB_BASE_PATH", "PI_WEB_BUILD_BASEPATH", "PI_WEB_DEV_DIST", "PI_WEB_DIST_DIR",
-          "PI_WEB_BUNDLED_EXTENSIONS_DIR", "PI_WEB_EXTENSIONS_DIR", "PI_WEB_DATA_DIR", "PI_WEB_PKG_DIR",
-          "PI_WEB_DEFER_RELOAD", "AITI_DEV_PORT", "AITI_PROD_PORT",
-        ];
-        const sampledEnv: Record<string, string> = {};
-        for (const k of ENV_KEYS) if (process.env[k] !== undefined) sampledEnv[k] = process.env[k] as string;
+        const sampledEnv = sampledRegisterEnv();
         const bodyEnv = (body.env && typeof body.env === "object") ? body.env as Record<string, string> : {};
         const env = { ...sampledEnv, ...bodyEnv };
         // launch sampling: process.argv inside the extension server is NEXT's
@@ -1589,9 +1605,7 @@ const ext = {
         if (!"stop-service,unregister-service,restart-service".split(",").includes(plan)) return jsonResponse({ error: `plan must be stop-service | unregister-service | restart-service` }, 400);
         const port = settings.piWebPort || 20341;
         // reuse the /register sampling (launch + env)
-        const ENV_KEYS = ["PORT", "NODE_ENV", "PI_WEB_HOSTNAME", "PI_WEB_BASE_PATH", "PI_WEB_BUILD_BASEPATH", "PI_WEB_DEV_DIST", "PI_WEB_DIST_DIR", "PI_WEB_BUNDLED_EXTENSIONS_DIR", "PI_WEB_EXTENSIONS_DIR", "PI_WEB_DATA_DIR", "PI_WEB_PKG_DIR", "PI_WEB_DEFER_RELOAD", "AITI_DEV_PORT", "AITI_PROD_PORT"];
-        const sampledEnv: Record<string, string> = {};
-        for (const k of ENV_KEYS) if (process.env[k] !== undefined) sampledEnv[k] = process.env[k] as string;
+        const sampledEnv = sampledRegisterEnv();
         let launch: { cmd: string; args: string[]; cwd: string };
         if (process.env.PI_WEB_PKG_DIR) {
           const pkgDir = process.env.PI_WEB_PKG_DIR;
