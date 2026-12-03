@@ -106,6 +106,7 @@ async function loadFolderDock(t, opts = {}) {
     "export const useMemo = (f) => f();\n" +
     "export const memo = (f) => f;\n" +
     "export const createElement = () => null;\n" +
+    "export const createPortal = (children) => children;\n" +
     "export const Fragment = null;\n");
   writeFileSync(join(reactStub, "jsx-runtime.js"),
     "export const Fragment = null;\n" +

@@ -91,7 +91,7 @@ test("fallback layer: dock / return-to-float / close + same-state open broadcast
   const esbuildBin = join(here, "..", "aiti-float", "node_modules", "esbuild", "bin", "esbuild");
   const reactStub = join(dir, "react-stub.js");
   writeFileSync(reactStub,
-    "export const useEffect = () => {};\nexport const useState = (v) => [v, () => {}];\nexport const useLayoutEffect = () => {};\nexport const useRef = () => null;\nexport const createElement = () => null;\n");
+    "export const useEffect = () => {};\nexport const useState = (v) => [v, () => {}];\nexport const useLayoutEffect = () => {};\nexport const useRef = () => null;\nexport const createElement = () => null;\nexport const createPortal = (children) => children;\n");
   const outfile = join(dir, "bundle.mjs");
   await runEsbuild(esbuildBin, [join(here, "ext-float-dock.ts"), "--bundle", "--format=esm", "--platform=node",
     "--alias:react=" + reactStub, "--outfile=" + outfile, "--log-level=error"]);
@@ -171,7 +171,7 @@ test("fallback layer: ⇱ menu DOM construction and interaction (float absent)",
   const esbuildBin = join(here, "..", "aiti-float", "node_modules", "esbuild", "bin", "esbuild");
   const reactStub = join(dir, "react-stub.js");
   writeFileSync(reactStub,
-    "export const useEffect = () => {};\nexport const useState = (v) => [v, () => {}];\nexport const useLayoutEffect = () => {};\nexport const useRef = () => null;\nexport const createElement = () => null;\n");
+    "export const useEffect = () => {};\nexport const useState = (v) => [v, () => {}];\nexport const useLayoutEffect = () => {};\nexport const useRef = () => null;\nexport const createElement = () => null;\nexport const createPortal = (children) => children;\n");
   const outfile = join(dir, "bundle.mjs");
   await runEsbuild(esbuildBin, [join(here, "ext-float-dock.ts"), "--bundle", "--format=esm", "--platform=node",
     "--alias:react=" + reactStub, "--outfile=" + outfile, "--log-level=error"]);
@@ -236,7 +236,7 @@ test("fallback layer: twin inline copies share localStorage state — open/close
   const esbuildBin = join(here, "..", "aiti-float", "node_modules", "esbuild", "bin", "esbuild");
   const reactStub = join(dir, "react-stub.js");
   writeFileSync(reactStub,
-    "export const useEffect = () => {};\nexport const useState = (v) => [v, () => {}];\nexport const useLayoutEffect = () => {};\nexport const useRef = () => null;\nexport const createElement = () => null;\n");
+    "export const useEffect = () => {};\nexport const useState = (v) => [v, () => {}];\nexport const useLayoutEffect = () => {};\nexport const useRef = () => null;\nexport const createElement = () => null;\nexport const createPortal = (children) => children;\n");
   const bundle = async (name) => {
     const outfile = join(dir, name);
     // the derived form (Linux native ELF / Windows .exe, or node running a JS entry) is
