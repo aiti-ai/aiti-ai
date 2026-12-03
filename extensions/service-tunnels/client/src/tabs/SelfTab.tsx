@@ -392,20 +392,33 @@ function SelfTab({ self, t, openInNewTab, copy, copiedKey, onChanged, onGoManage
   // systemd 写 drop-in + daemon-reload;裸进程/原生服务 → 提示走复制路径。
   const [applyingSvc, setApplyingSvc] = useState(false);
   const [applyOk, setApplyOk] = useState<string | null>(null);
-  const applyEnvToService = async () => {
+  // 应用确认弹窗：先取 SCM 真名，再列出服务名 + 完整 PI_WEB_EXPOSE + 生效方式，
+  // 不用浏览器原生 confirm（无排版、无详情）
+  const [applyConfirm, setApplyConfirm] = useState<{ name: string } | null>(null);
+  const fetchServiceName = async (): Promise<string> => {
+    const UPD = "/api/extensions/aiti-updater";
+    const r = await fetch(apiUrl(`${UPD}/run-status`), { signal: AbortSignal.timeout(15000) });
+    if (!r.ok) throw new Error(`HTTP ${r.status}`);
+    const st = await r.json() as { form?: string; serviceName?: string | null };
+    if (st.form !== "service") return ""; // bare/manual — caller decides the message
+    return String(st.serviceName || "piweb").replace(/[^\w.-]/g, "").slice(0, 48) || "piweb";
+  };
+  const startApplyToService = async () => {
     setApplyingSvc(true); setErr(null); setApplyOk(null);
     try {
+      const name = await fetchServiceName();
+      if (!name) { setErr(t("services.selfApplySvcBare")); return; }
+      setApplyConfirm({ name });
+    } catch (e) {
+      setErr(`${t("services.selfApplySvcFailed")}: ${String((e as Error).message).slice(0, 160)}`);
+    } finally {
+      setApplyingSvc(false);
+    }
+  };
+  const doApplyToService = async (name: string) => {
+    setApplyingSvc(true); setErr(null);
+    try {
       const UPD = "/api/extensions/aiti-updater";
-      const r = await fetch(apiUrl(`${UPD}/run-status`), { signal: AbortSignal.timeout(15000) });
-      if (!r.ok) throw new Error(`HTTP ${r.status}`);
-      const st = await r.json() as { form?: string; serviceName?: string | null };
-      if (st.form !== "service") {
-        setErr(t("services.selfApplySvcBare"));
-        return;
-      }
-      // 服务名取 SCM 真名(系统内唯一),写入目标明确可读
-      const name = String(st.serviceName || "piweb").replace(/[^\w.-]/g, "").slice(0, 48) || "piweb";
-      if (!window.confirm(t("services.selfApplySvcConfirm", { name }))) return;
       const res = await fetch(apiUrl(`${UPD}/persist-env`), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -419,6 +432,17 @@ function SelfTab({ self, t, openInNewTab, copy, copiedKey, onChanged, onGoManage
       setErr(`${t("services.selfApplySvcFailed")}: ${String((e as Error).message).slice(0, 160)}`);
     } finally {
       setApplyingSvc(false);
+    }
+  };
+  // 卡片"应用到服务"入口：卡片弹窗已展示详情并确认，这里直接解析服务名执行
+  const applyEnvToService = async () => {
+    setErr(null); setApplyOk(null);
+    try {
+      const name = await fetchServiceName();
+      if (!name) { setErr(t("services.selfApplySvcBare")); return; }
+      await doApplyToService(name);
+    } catch (e) {
+      setErr(`${t("services.selfApplySvcFailed")}: ${String((e as Error).message).slice(0, 160)}`);
     }
   };
 
@@ -745,7 +769,7 @@ function SelfTab({ self, t, openInNewTab, copy, copiedKey, onChanged, onGoManage
         <div style={{ display: "flex", gap: 6, alignItems: "flex-start" }}>
           <code style={{ flex: 1, fontFamily: "var(--font-mono)", fontSize: 11, background: "var(--bg)", border: "1px solid var(--border)", borderRadius: 5, padding: "5px 8px", color: "var(--text)", whiteSpace: "pre-wrap", wordBreak: "break-all", lineHeight: 1.6 }}>{envSnippet}</code>
           <button onClick={copyEnv} style={{ ...btn, flexShrink: 0 }}>{copiedEnv ? "✓" : t("services.copy")}</button>
-          <button onClick={applyEnvToService} disabled={applyingSvc} title={t("services.selfApplySvcHint")}
+          <button onClick={startApplyToService} disabled={applyingSvc} title={t("services.selfApplySvcHint")}
             style={{ ...btn, flexShrink: 0, color: "var(--accent)", opacity: applyingSvc ? 0.6 : 1 }}>
             {applyingSvc ? "…" : t("services.selfApplySvc")}
           </button>
@@ -826,6 +850,23 @@ function SelfTab({ self, t, openInNewTab, copy, copiedKey, onChanged, onGoManage
         <div style={{ marginTop: 6, padding: "6px 10px", borderRadius: 6, background: "rgba(22,163,74,0.1)", border: "1px solid rgba(22,163,74,0.35)", fontSize: 11, color: "#16a34a" }}>
           ✓ {t("services.lockoutRestored")}
         </div>
+      )}
+      {applyConfirm && (
+        <ConfirmDialog
+          title={t("services.selfApplySvc")}
+          body={
+            <div>
+              <div>{t("services.svcNameLabel")}: <b style={{ color: "var(--text)" }}>{applyConfirm.name}</b></div>
+              <div style={{ marginTop: 6 }}>{t("services.svcApplyEnvLabel")}:</div>
+              <div style={{ fontFamily: "var(--font-mono)", wordBreak: "break-all", whiteSpace: "pre-wrap", color: "var(--text)", border: "1px solid var(--border)", background: "var(--bg)", borderRadius: 6, padding: "6px 8px", margin: "4px 0 8px", lineHeight: 1.6 }}>PI_WEB_EXPOSE="{envValue}"</div>
+              <div>{t("services.svcApplyEffect")}</div>
+            </div>
+          }
+          confirmLabel={t("services.svcConfirmGo")}
+          cancelLabel={t("services.pfCancel")}
+          onConfirm={() => { const name = applyConfirm.name; setApplyConfirm(null); void doApplyToService(name); }}
+          onCancel={() => setApplyConfirm(null)}
+        />
       )}
       {confirmNone && (
         <ConfirmDialog
