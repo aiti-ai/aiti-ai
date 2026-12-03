@@ -8,6 +8,15 @@ Neural TTS engines expose no reliable pronunciation-markup channel: the free Edg
 
 Example: `一行代码` (a line of code, "yī háng") is easily misread as "yī xíng". The default rules rewrite the synthesis input to `一航代码` (identical audio, correct reading); the screen keeps showing `一行代码`.
 
+## About aiti
+
+This package is part of the **aiti** ecosystem — a personal AI development workbench powered by [pi](https://pi.dev): **aiti-agent** (a self-hosted web workbench built on the open-source [pi-web](https://github.com/aiti-ai/aiti-ai)) plus debug injection into mainstream dev tools (aiti-devtools) and a rich extension system.
+
+- Workbench & monorepo: <https://github.com/aiti-ai/aiti-ai>
+- Site: <https://aiti.pw>
+
+Category: Text processing · Tags: `tts` · `polyphone` · `多音字`
+
 ## Install
 
 ```sh
@@ -86,6 +95,13 @@ Every stand-in is same-sound **and** same-tone, so a rule stays harmless even wh
 Proper nouns and rare literary words (人名、书名、古风词) are deliberately excluded from defaults; add them per-project as caller rules.
 
 ## 中文说明（多音字朗读纠正）
+
+### 关于 aiti
+
+本库是 **aiti** 生态的组成部分——以 [pi](https://pi.dev) 为引擎的个人 AI 开发工作台与本地调试注入生态：**aiti-agent**（自托管 Web 工作台，基于开源项目 [pi-web](https://github.com/aiti-ai/aiti-ai) 构建，浏览器为主操作面）+ 各开发工具内的调试注入（aiti-devtools）+ 丰富的扩展体系。
+
+- 工作台 / 生态仓库（aiti-agent，基于 pi-web）：<https://github.com/aiti-ai/aiti-ai>
+- 官网：<https://aiti.pw>
 
 中文多音字（「一行代码」的行 = háng /「一行人」的行 = xíng）在主流 TTS 引擎里都没有可靠的读音标记通道，
 本库用**同音同调替身字改写**：只改写送给 TTS 的文本，屏幕展示文字保持原文。
