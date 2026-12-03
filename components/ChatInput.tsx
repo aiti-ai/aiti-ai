@@ -1165,8 +1165,10 @@ function StreamingActionButton({
   /**
    * Keep the button clickable above the dormant-session veil (z-index 40), which
    * covers the whole composer to turn a click or the first keystroke into a
-   * process start. An action that must not start the backend (the file-level
-   * Fork) sets this so the veil does not swallow its click.
+   * process start. Actions that carry their own intent set this so the veil does
+   * not swallow the click: the file-level Fork (starts no backend) and Continue
+   * (its prompt itself cold-starts the backend — swallowing the click lost the
+   * send and forced a second click once the wake finished).
    */
   lift?: boolean;
   children: React.ReactNode;
@@ -5034,6 +5036,7 @@ const ChatInputInner = forwardRef<ChatInputHandle, Props>(function ChatInput({
               label={t("chat.continue")}
               onClick={() => { onContinue(); refocusInput(); }}
               color="rgba(5,150,105,1)"
+              lift
             >
               <svg width="15" height="15" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
                 <polyline points="1.5 2.5 5.5 6 1.5 9.5" />
@@ -5223,7 +5226,7 @@ const ChatInputInner = forwardRef<ChatInputHandle, Props>(function ChatInput({
                 </MobileIconButton>
                 )}
                 {mobileMatrix.cont && onContinue && canContinue && (
-                  <MobileIconButton label={t("chat.continue")} onClick={() => { onContinue(); refocusInput(); }} color="rgba(5,150,105,1)">
+                  <MobileIconButton label={t("chat.continue")} onClick={() => { onContinue(); refocusInput(); }} color="rgba(5,150,105,1)" lift>
                     <svg width="15" height="15" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
                       <polyline points="1.5 2.5 5.5 6 1.5 9.5" />
                       <polyline points="6.5 2.5 10.5 6 6.5 9.5" />
@@ -5426,7 +5429,11 @@ const ChatInputInner = forwardRef<ChatInputHandle, Props>(function ChatInput({
                   the agent is already working).
                   Also shown when the queue is non-empty (e.g. a queue restored
                   after a restart but not resumed): clicking dispatches the whole
-                  queue. */}
+                  queue.
+                  lift: on a dormant session the click must reach the button —
+                  the prompt/queue route cold-starts the backend and delivers in
+                  one shot; letting the veil swallow the click lost the send and
+                  forced a second click after the wake finished. */}
               {onContinue && canContinue && !hasInputText && !attachedImages.length && (
                 <StreamingActionButton
                   label={t("chat.continue")}
@@ -5435,6 +5442,7 @@ const ChatInputInner = forwardRef<ChatInputHandle, Props>(function ChatInput({
                   bg="rgba(16,185,129,0.14)"
                   border="rgba(16,185,129,0.4)"
                   fg="rgba(5,150,105,1)"
+                  lift
                 >
                   <svg width="13" height="13" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
                     <polyline points="1.5 2.5 5.5 6 1.5 9.5" />
