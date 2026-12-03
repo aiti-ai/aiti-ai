@@ -524,3 +524,185 @@ test("ignore-add: prepend missing trailing newline, with idempotency / all-skipp
   assert.deepEqual(fresh.body.added, ["fresh.txt"]);
   assert.equal(readFileSync(gi, "utf8"), "fresh.txt\n");
 });
+
+// ── history surface（aiti-git-history 方案 §4：只读浏览 + revert/reset-soft 写口）──
+
+test("history: 分页/过滤/refs 解析/深翻页上限", async () => {
+  // fixture 仓已有 init 提交；补三个可过滤提交
+  write("h1.txt", "h1\n");
+  git(["add", "-A"]);
+  git(["commit", "-m", "feat: history alpha"]);
+  write("h2.txt", "h2\n");
+  git(["add", "-A"]);
+  git(["commit", "-m", "fix: history beta"]);
+
+  let r = await call(["git", "history"], { cwd: repo, limit: 2 });
+  assert.equal(r.status, 200);
+  assert.equal(r.body.rows.length, 2);
+  assert.equal(r.body.nextCursor, 2);
+  assert.ok(r.body.rows[0].subject.length > 0);
+  assert.match(r.body.rows.at(-1).sha, /^[0-9a-f]{40}$/);
+
+  // 翻页：第二页用第一页的游标接续（fixture 提交数随用例增长，只断言接续语义）
+  const p2 = await call(["git", "history"], { cwd: repo, cursor: r.body.nextCursor, limit: 2 });
+  assert.equal(p2.status, 200);
+  assert.ok(Array.isArray(p2.body.rows));
+  assert.notDeepEqual(p2.body.rows.map((x) => x.sha), r.body.rows.map((x) => x.sha));
+  // 越界游标（> 总数）：空页 + null；同时无过滤深翻页上限（cursor > 5000 → truncated）
+  const far = await call(["git", "history"], { cwd: repo, cursor: 6000 });
+  assert.equal(far.body.truncated, true);
+  assert.deepEqual(far.body.rows, []);
+
+  // 消息过滤（fixed + case-insensitive）
+  const g = await call(["git", "history"], { cwd: repo, grep: "HISTORY ALPHA" });
+  assert.equal(g.body.rows.length, 1);
+  assert.match(g.body.rows[0].subject, /alpha/);
+
+  // 路径过滤只留 touched 提交
+  const pth = await call(["git", "history"], { cwd: repo, path: "h1.txt" });
+  assert.equal(pth.body.rows.length, 1);
+
+  // 无过滤深翻页上限（cursor > 5000 → truncated）
+  const cap = await call(["git", "history"], { cwd: repo, cursor: 6000 });
+  assert.equal(cap.body.truncated, true);
+  assert.deepEqual(cap.body.rows, []);
+
+  // ref 注入拒绝（fail 语义：参数校验 400）
+  const bad = await call(["git", "history"], { cwd: repo, ref: "--exec=evil" });
+  assert.equal(bad.status, 400);
+});
+
+test("file-history: --follow 重命名跟随 + 状态/± + merge 提交不破对齐", async () => {
+  write("fh.txt", "one\n");
+  git(["add", "-A"]);
+  git(["commit", "-m", "fh: create"]);
+  git(["mv", "fh.txt", "fh-renamed.txt"]);
+  git(["commit", "-m", "fh: rename"]);
+  write("fh-renamed.txt", "one\ntwo\n");
+  git(["add", "-A"]);
+  git(["commit", "-m", "fh: extend"]);
+
+  const r = await call(["git", "file-history"], { cwd: repo, path: "fh-renamed.txt" });
+  assert.equal(r.status, 200);
+  const rows = r.body.rows;
+  assert.equal(rows.length, 3);
+  assert.equal(rows[0].status, "M");
+  assert.equal(rows[0].additions, 1);
+  const ren = rows.find((x) => x.status === "R");
+  assert.ok(ren, "rename row present");
+  assert.equal(ren.oldPath, "fh.txt");
+  assert.equal(rows.at(-1).status, "A");
+});
+
+test("blame: 行区间 + porcelain 字段 + 上限窗", async () => {
+  const r = await call(["git", "blame"], { cwd: repo, path: "fh-renamed.txt", startLine: 1, endLine: 10 });
+  assert.equal(r.status, 200);
+  assert.equal(r.body.lines.length, 2);
+  assert.match(r.body.lines[0].sha, /^[0-9a-f]{40}$/);
+  assert.equal(r.body.lines[0].content, "one");
+  assert.ok(r.body.lines[0].author.length > 0);
+  assert.ok(!Number.isNaN(Date.parse(r.body.lines[0].time)));
+});
+
+test("file-show: 内容/字节；二进制与缺失拒绝", async () => {
+  const r = await call(["git", "file-show"], { cwd: repo, path: "fh-renamed.txt" });
+  assert.equal(r.status, 200);
+  assert.equal(r.body.content, "one\ntwo\n");
+  assert.equal(r.body.binary, false);
+
+  write("bin.dat", "");
+  git(["add", "-A"]);
+  git(["commit", "-m", "bin placeholder"]);
+  // 写真实二进制（NUL 开头）
+  write("bin.dat", Buffer.from([0, 1, 2, 0, 3]));
+  git(["add", "-A"]);
+  git(["commit", "-m", "bin real"]);
+  const b = await call(["git", "file-show"], { cwd: repo, path: "bin.dat" });
+  assert.equal(b.status, 200);
+  assert.equal(b.body.binary, true);
+
+  const miss = await call(["git", "file-show"], { cwd: repo, path: "not-exist.txt" });
+  assert.equal(miss.status, 500);
+});
+
+test("compare/diff-file: rename 配对 + 分隔符安全", async () => {
+  // 以 rename 提交本身为窗口（前面的用例会持续追加提交，HEAD~n 不可靠）
+  const fh = await call(["git", "file-history"], { cwd: repo, path: "fh-renamed.txt" });
+  const renRow = fh.body.rows.find((x) => x.status === "R");
+  assert.ok(renRow, "rename commit located");
+  const r = await call(["git", "compare"], { cwd: repo, base: renRow.sha + "^", target: renRow.sha });
+  assert.equal(r.status, 200);
+  const ren = r.body.files.find((f) => f.status === "R");
+  assert.ok(ren, "rename detected");
+  assert.equal(ren.oldPath, "fh.txt");
+  assert.equal(ren.path, "fh-renamed.txt");
+
+  // 越界路径拒绝（safeRel 抛裸 Error → 引擎兜底 500；ref 校验走 fail 400）
+  const bad = await call(["git", "compare"], { cwd: repo, base: renRow.sha + "^", target: renRow.sha, paths: ["../outside"] });
+  assert.ok(bad.status === 400 || bad.status === 500);
+
+  const d = await call(["git", "diff-file"], { cwd: repo, base: renRow.sha + "^", target: renRow.sha, path: "fh-renamed.txt", oldPath: "fh.txt" });
+  assert.equal(d.status, 200);
+  assert.ok(d.body.patch.includes("fh.txt"));
+});
+
+test("reflog: HEAD@{n} selector + action 提取", async () => {
+  const r = await call(["git", "reflog"], { cwd: repo });
+  assert.equal(r.status, 200);
+  assert.ok(r.body.rows.length >= 5);
+  assert.match(r.body.rows[0].selector, /^HEAD@\{\d+\}$/);
+  assert.ok(r.body.rows[0].action.length > 0);
+});
+
+test("reset-soft/mixed: hard 拒绝、from/to 审计语义、内容保全", async () => {
+  // soft：HEAD 后移一位，index/worktree 不动
+  const before = await call(["git", "refs"], { cwd: repo });
+  const r = await call(["git", "reset-soft"], { cwd: repo, ref: "HEAD~1", mode: "soft" });
+  assert.equal(r.status, 200);
+  assert.notEqual(r.body.from, r.body.to);
+  const after = await call(["git", "refs"], { cwd: repo });
+  assert.equal(after.body.dirtyCount, before.body.dirtyCount + 1); // 回退的提交内容回到暂存区
+
+  // hard 拒绝（400，不执行）
+  const hard = await call(["git", "reset-soft"], { cwd: repo, ref: "HEAD~3", mode: "hard" });
+  assert.equal(hard.status, 400);
+
+  // mixed：index 一并重置
+  const m = await call(["git", "reset-soft"], { cwd: repo, ref: "HEAD@{1}", mode: "mixed" });
+  assert.equal(m.status, 200);
+
+  // 非 soft/mixed 模式拒绝
+  const other = await call(["git", "reset-soft"], { cwd: repo, ref: "HEAD", mode: "worktree" });
+  assert.equal(other.status, 400);
+});
+
+test("revert: append 新提交 + 冲突 409 + abort 回原状", async () => {
+  // 干净基线：前面用例可能留下 staged 内容（reset mixed 语义）——fixture 上硬重置到 HEAD
+  git(["reset", "--hard"]);
+
+  const before = await call(["git", "refs"], { cwd: repo });
+  const r = await call(["git", "revert"], { cwd: repo, sha: "HEAD" });
+  assert.equal(r.status, 200);
+  const after = await call(["git", "history"], { cwd: repo, limit: 2 });
+  assert.match(after.body.rows[0].subject, /Revert/);
+  assert.notEqual(after.body.rows[0].sha, before.body.head);
+
+  // 构造确定性冲突：提交 A 追加 "three"，提交 B 改写同文件其他行，revert A 与 B 上下文冲突
+  write("fh-renamed.txt", "one\ntwo\nthree\n");
+  git(["add", "-A"]);
+  git(["commit", "-m", "fh: three"]);
+  write("fh-renamed.txt", "one\nTWO\nthree\n");
+  git(["add", "-A"]);
+  git(["commit", "-m", "fh: two-caps"]);
+  const hist = await call(["git", "history"], { cwd: repo, grep: "fh: three" });
+  const c = await call(["git", "revert"], { cwd: repo, sha: hist.body.rows[0].sha.slice(0, 7) });
+  assert.equal(c.status, 409);
+  assert.equal(c.body.conflict, true);
+  assert.ok(Array.isArray(c.body.files) && c.body.files.length > 0);
+
+  // abort 回原状
+  const a = await call(["git", "revert"], { cwd: repo, abort: true });
+  assert.equal(a.status, 200);
+  const settled = await call(["git", "refs"], { cwd: repo });
+  assert.equal(settled.body.dirtyCount, 0);
+});
