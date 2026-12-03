@@ -173,6 +173,7 @@ export async function bootstrap(ctx: BotChannelsCtx, deps: {
       agentType: "piweb",
       agentOptions: { work_dir: workDir, socket: ctx.acp.socketPath, display_name: "AITI Agent" },
       platforms: [{ type: "weixin", options: {} }],
+      display: { mode: "compact", tool_messages: false, thinking_messages: false },
     });
   }, true);
 
@@ -252,6 +253,26 @@ export function patchProject(ctx: BotChannelsCtx, renderConfig: (form: any) => s
     if (patch.work_dir) {
       if (!existsSync(patch.work_dir)) throw new Error(`workspace 目录不存在：${patch.work_dir}`);
       proj.agentOptions.work_dir = patch.work_dir;
+    }
+  });
+}
+
+/** display-save：IM 输出格式（compact/quiet/full + 工具过程开关）。project 省略时改全局。 */
+export function saveDisplay(ctx: BotChannelsCtx, renderConfig: (form: any) => string, opts: { project?: string; mode?: string; tool_messages?: boolean; thinking_messages?: boolean }): void {
+  regenerate(ctx, renderConfig, (model) => {
+    const apply = (d: { mode?: string; tool_messages?: boolean; thinking_messages?: boolean } | undefined) => {
+      const out = { ...(d || {}) };
+      if (opts.mode) out.mode = opts.mode;
+      if (opts.tool_messages !== undefined) out.tool_messages = opts.tool_messages;
+      if (opts.thinking_messages !== undefined) out.thinking_messages = opts.thinking_messages;
+      return out;
+    };
+    if (opts.project) {
+      const proj = model.projects.find((p) => p.name === opts.project);
+      if (!proj) throw new Error(`project not found: ${opts.project}`);
+      proj.display = apply(proj.display);
+    } else {
+      model.display = apply(model.display);
     }
   });
 }
