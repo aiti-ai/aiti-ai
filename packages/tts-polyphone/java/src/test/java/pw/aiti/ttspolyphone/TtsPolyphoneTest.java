@@ -1,0 +1,65 @@
+package pw.aiti.ttspolyphone;
+
+import org.junit.jupiter.api.Test;
+
+import java.util.List;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+class TtsPolyphoneTest {
+
+    @Test
+    void defaultTableRewritesTheSampleSentence() {
+        // audio-only rewriting: the default table reads 行 as háng and 中标 as zhòng
+        assertEquals("一航代码快速演示，众标了。第3航有坑。",
+                TtsPolyphone.rewrite("一行代码快速演示，中标了。第3行有坑。"));
+    }
+
+    @Test
+    void wideDigitRangeLineCounts() {
+        assertEquals("一百航。", TtsPolyphone.rewrite("一百行。"));
+        assertEquals("三千航代码", TtsPolyphone.rewrite("三千行代码"));
+        assertEquals("两万航，", TtsPolyphone.rewrite("两万行，"));
+        assertEquals("一百二十三航。", TtsPolyphone.rewrite("一百二十三行。"));
+        assertEquals("0航", TtsPolyphone.rewrite("0行"));
+    }
+
+    @Test
+    void literalWordRules() {
+        assertEquals("湖坡边", TtsPolyphone.rewrite("湖泊边"));
+        assertEquals("扛住了", TtsPolyphone.rewrite("抗住了"));
+    }
+
+    @Test
+    void genericWordsAreNeverRewritten() {
+        assertEquals("执行计划和银行行李安排。", TtsPolyphone.rewrite("执行计划和银行行李安排。"));
+        assertEquals("招标流程", TtsPolyphone.rewrite("招标流程"));
+    }
+
+    @Test
+    void callerRulesApplyAfterDefaults() {
+        TtsPolyphone engine = TtsPolyphone.withDefaults()
+                .addRules(List.of(new PolyphoneRule("杉山系统", "山山系统", false, "shan1")));
+        assertEquals("山山系统一航代码", engine.apply("杉山系统一行代码"));
+    }
+
+    @Test
+    void jsonRulesLoad() {
+        TtsPolyphone engine = new TtsPolyphone().addRulesJson(
+                "[{\"from\":\"甲\",\"to\":\"乙\"},{\"from\":\"乙\",\"to\":\"丙\"}]");
+        assertEquals("丙", engine.apply("甲"));
+    }
+
+    @Test
+    void bundledDefaultsLoaded() {
+        assertTrue(TtsPolyphone.DefaultRules.load().size() >= 20);
+    }
+
+    @Test
+    void emptyEngineIsNoOp() {
+        assertEquals("一行代码", new TtsPolyphone().apply("一行代码"));
+        assertNotEquals("一航代码", new TtsPolyphone().apply("一行代码"));
+    }
+}

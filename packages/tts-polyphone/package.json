@@ -1,10 +1,13 @@
 {
   "name": "@aiti-ai/tts-polyphone",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Chinese TTS polyphone disambiguation via same-pronunciation text rewriting (literal + regex rules, zero dependencies)",
   "type": "module",
   "main": "index.mjs",
   "types": "index.d.ts",
+  "bin": {
+    "tts-polyphone": "./cli.mjs"
+  },
   "exports": {
     ".": {
       "types": "./index.d.ts",
@@ -14,23 +17,42 @@
   "files": [
     "index.mjs",
     "defaults.mjs",
+    "cli.mjs",
     "index.d.ts",
+    "skills",
     "README.md",
     "LICENSE"
   ],
   "scripts": {
     "test": "node --test test/polyphone.test.mjs",
-    "generate": "node tools/generate-rules.mjs"
+    "generate": "node tools/generate-rules.mjs",
+    "export-rules": "node tools/export-rules.mjs"
   },
   "keywords": [
     "tts",
-    "chinese",
-    "polyphone",
-    "多音字",
-    "pinyin",
-    "pronunciation",
     "text-to-speech",
-    "ssml"
+    "chinese",
+    "zh",
+    "polyphone",
+    "polyphonic",
+    "polyphone-disambiguation",
+    "多音字",
+    "同音字",
+    "读音纠正",
+    "拼音",
+    "pinyin",
+    "homophone",
+    "homophone-substitution",
+    "g2p",
+    "text-normalization",
+    "normalization",
+    "pronunciation",
+    "ssml",
+    "spoken-text",
+    "read-aloud",
+    "语音合成",
+    "朗读",
+    "tts-preprocessing"
   ],
   "license": "MIT",
   "devDependencies": {
@@ -45,5 +67,5 @@
   "bugs": {
     "url": "https://github.com/aiti-ai/aiti-ai/issues"
   },
-  "contentHash": "2d2006df058d05de"
+  "contentHash": "88970c9d110ba763"
 }
