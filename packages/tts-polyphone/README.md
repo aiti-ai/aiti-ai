@@ -106,7 +106,13 @@ Proper nouns and rare literary words (人名、书名、古风词) are deliberat
 
 ## Agent skill
 
-A ready-made agent skill (`chinese-tts-spoken-text`, `skills/` in this package and in the repo) teaches coding agents to run the CLI via `npx` before handing copy to a TTS pipeline; discoverable on skills.sh.
+A ready-made agent skill (`chinese-tts-spoken-text`, `skills/` in this package and in the repo) teaches coding agents to run the CLI via `npx` before handing copy to a TTS pipeline. Installable individually from the skills.sh ecosystem:
+
+```sh
+npx skills add aiti-ai/aiti-ai --skill chinese-tts-spoken-text -a claude-code
+```
+
+Also usable without installing (prints the prompt or launches the agent): `npx skills use aiti-ai/aiti-ai@chinese-tts-spoken-text`.
 
 ## Data sources
 
@@ -116,6 +122,18 @@ A ready-made agent skill (`chinese-tts-spoken-text`, `skills/` in this package a
 - [PaddleSpeech `polyphonic.yaml`](https://github.com/PaddlePaddle/PaddleSpeech/blob/develop/paddlespeech/t2s/frontend/polyphonic.yaml) (Apache-2.0) — TTS frontend correction dictionary
 
 Thanks to the maintainers and contributors of both. Regenerate candidates after refreshing the snapshots with `npm run generate` (JSON to stdout); review by hand before editing `defaults.mjs`, then `npm run export-rules` refreshes the JSON consumed by the Java/Rust ports — never auto-commit generated rules.
+
+## Agent skill
+
+A ready-made agent skill (`chinese-tts-spoken-text`, in `skills/`) teaches coding agents
+to run the CLI via `npx` before handing copy to a TTS pipeline. Installable individually
+from the skills.sh ecosystem:
+
+```sh
+npx skills add aiti-ai/aiti-ai --skill chinese-tts-spoken-text -a claude-code
+```
+
+Also usable without installing: `npx skills use aiti-ai/aiti-ai@chinese-tts-spoken-text`.
 
 ## 中文
 

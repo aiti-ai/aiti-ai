@@ -28,3 +28,14 @@
 ## 许可证
 
 MIT
+## Agent skill
+
+skills.sh 生态可单装本扩展的 agent skill（`model-wizard`——搜提供商目录 → 填 token → 测连通 → 写 models.json（多 key 轮转））：
+
+```sh
+npx skills add aiti-ai/aiti-ai --skill model-wizard -a claude-code
+```
+
+也支持免安装直接用：`npx skills use aiti-ai/aiti-ai@model-wizard`。
+
+## License
