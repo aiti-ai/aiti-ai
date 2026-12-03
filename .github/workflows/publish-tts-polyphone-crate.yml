@@ -59,17 +59,23 @@ jobs:
         run: |
           set -euo pipefail
           TAG="${GITHUB_REF_NAME}"
-          CRATE_VER=$(python3 -c "import json; print(json.load(open('${{ env.PKG_DIR }}/Cargo.toml'.replace('Cargo.toml','package.json')))['version'])" 2>/dev/null || echo "")
           CARGO_VER=$(cargo metadata --no-deps --format-version 1 --manifest-path "${{ env.PKG_DIR }}/Cargo.toml" | python3 -c "import json,sys; print(json.load(sys.stdin)['packages'][0]['version'])")
-          EXPECTED="v${CARGO_VER}"
+          EXPECTED="tts-polyphone-v${CARGO_VER}"
           if [ "$TAG" != "$EXPECTED" ]; then
             echo "::error::tag $TAG != expected $EXPECTED (Cargo.toml version)"
             exit 1
           fi
       - name: Dry-run publish (crates.io)
         run: cargo publish --manifest-path "${{ env.PKG_DIR }}/Cargo.toml" --dry-run
-      - name: Publish to crates.io
-        run: cargo publish --manifest-path "${{ env.PKG_DIR }}/Cargo.toml" --token "$CRATES_TOKEN"
+      - name: Publish to crates.io (skip when the version already exists)
+        run: |
+          set -euo pipefail
+          VER=$(cargo metadata --no-deps --format-version 1 --manifest-path "${{ env.PKG_DIR }}/Cargo.toml" | python3 -c "import json,sys; print(json.load(sys.stdin)['packages'][0]['version'])")
+          if curl -sf --max-time 20 -H 'User-Agent: aiti-ci' "https://crates.io/api/v1/crates/tts-polyphone/$VER" >/dev/null 2>&1; then
+            echo "tts-polyphone $VER already on crates.io — skipping publish"
+            exit 0
+          fi
+          cargo publish --manifest-path "${{ env.PKG_DIR }}/Cargo.toml" --token "$CRATES_TOKEN"
 
   binaries:
     needs: test
@@ -87,7 +93,7 @@ jobs:
           - os: macos-latest
             target: aarch64-apple-darwin
             platform: macos-arm64
-          - os: macos-13
+          - os: macos-15-intel
             target: x86_64-apple-darwin
             platform: macos-x64
           - os: windows-latest
@@ -113,11 +119,10 @@ jobs:
           OUT="tts-polyphone-${VERSION}-${PLATFORM}"
           mkdir -p dist
           BIN="${{ env.PKG_DIR }}/target/${{ matrix.target }}/release/tts-polyphone"
-          [ -f "$BIN.exe" ] && BIN="$BIN.exe"
-          [ -f "$BIN" ] || BIN="${{ env.PKG_DIR }}/target/release/tts-polyphone"
-          [ -f "$BIN.exe" ] && BIN="$BIN.exe"
+          if [ -f "${BIN}.exe" ]; then BIN="${BIN}.exe"; OUT="${OUT}.exe"; fi
+          [ -f "$BIN" ] || { echo "::error::binary not found: $BIN"; exit 1; }
           cp "$BIN" "dist/$OUT"
-          (cd dist && sha256sum "$OUT" >> checksums.txt || shasum -a 256 "$OUT" >> checksums.txt)
+          ( cd dist && (sha256sum "$OUT" 2>/dev/null || shasum -a 256 "$OUT") >> checksums.txt )
       - uses: actions/upload-artifact@v4
         with:
           name: tts-polyphone-${{ matrix.platform }}

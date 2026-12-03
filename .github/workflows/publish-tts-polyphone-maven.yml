@@ -61,15 +61,29 @@ jobs:
           distribution: temurin
           java-version: 17
           cache: maven
+      - name: Verify version matches tag
+        run: |
+          set -euo pipefail
+          POM_VER=$(mvn -q -f "${{ env.PKG_DIR }}/pom.xml" help:evaluate -Dexpression=project.version -DforceStdout)
+          EXPECTED="tts-polyphone-maven-v${POM_VER}"
+          if [ "${GITHUB_REF_NAME}" != "$EXPECTED" ]; then
+            echo "::error::tag ${GITHUB_REF_NAME} != expected $EXPECTED (pom version)"
+            exit 1
+          fi
+          echo "pom version: $POM_VER"
+
       - name: Import GPG key
         uses: crazy-max/ghaction-import-gpg@v6
         with:
           gpg_private_key: ${{ secrets.GPG_PRIVATE_KEY }}
           passphrase: ${{ secrets.GPG_PASSPHRASE }}
       - name: Configure Maven settings (Central Portal credentials)
+        env:
+          MAVEN_CENTRAL_USERNAME: ${{ secrets.MAVEN_CENTRAL_USERNAME }}
+          MAVEN_CENTRAL_PASSWORD: ${{ secrets.MAVEN_CENTRAL_PASSWORD }}
         run: |
           mkdir -p ~/.m2
-          cat > ~/.m2/settings.xml << 'SETTINGS'
+          cat > ~/.m2/settings.xml <<SETTINGS
           <settings xmlns="http://maven.apache.org/SETTINGS/1.2.0">
             <servers>
               <server>
@@ -80,23 +94,26 @@ jobs:
             </servers>
           </settings>
           SETTINGS
-        env:
-          MAVEN_CENTRAL_USERNAME: ${{ secrets.MAVEN_CENTRAL_USERNAME }}
-          MAVEN_CENTRAL_PASSWORD: ${{ secrets.MAVEN_CENTRAL_PASSWORD }}
+          # the file holds a token: never print it, only confirm it parsed
+          python3 -c "import xml.etree.ElementTree as ET, pathlib; ET.parse(pathlib.Path.home()/'.m2'/'settings.xml'); print('settings.xml ok')"
+
       - name: Deploy to Maven Central
         run: |
+          set -euo pipefail
+          POM_VER=$(mvn -q -f "${{ env.PKG_DIR }}/pom.xml" help:evaluate -Dexpression=project.version -DforceStdout)
+          # idempotent: skip when the version is already published
+          if curl -sf --max-time 20 "https://repo1.maven.org/maven2/pw/aiti/tts-polyphone/${POM_VER}/" >/dev/null 2>&1; then
+            echo "pw.aiti:tts-polyphone:${POM_VER} already on Maven Central — skipping"
+            exit 0
+          fi
           mvn -f "${{ env.PKG_DIR }}/pom.xml" deploy \
             --batch-mode \
             -DskipTests \
-            -Dgpg.passphrase="${{ secrets.GPG_PASSPHRASE }}" \
             -DaltDeploymentRepository=central::https://central.sonatype.com/api/v1/publisher
+
       - name: Verify publication
         run: |
           set -euo pipefail
-          VERSION=$(python3 -c "
-            import re
-            pom = open('${{ env.PKG_DIR }}/pom.xml').read()
-            print(re.search(r'<version>([^<]+)</version>', pom).group(1))
-          ")
-          echo "Published pw.aiti:tts-polyphone:$VERSION to Maven Central"
-          echo "Verify at: https://central.sonatype.com/artifact/pw.aiti/tts-polyphone/$VERSION"
+          POM_VER=$(mvn -q -f "${{ env.PKG_DIR }}/pom.xml" help:evaluate -Dexpression=project.version -DforceStdout)
+          echo "Published pw.aiti:tts-polyphone:${POM_VER} to Maven Central"
+          echo "Verify at: https://central.sonatype.com/artifact/pw.aiti/tts-polyphone/${POM_VER}"
