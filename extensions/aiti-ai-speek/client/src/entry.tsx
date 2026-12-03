@@ -165,6 +165,14 @@ export default function register(ctx) {
       onClick: () => { loadHeavy(ctx).then(({ m }) => m.openSettings(true)).catch(() => {}); },
     } },
   ]);
+    // app-center "polyphone mappings" action card — opens the standalone mappings dialog
+    ctx.registerItems?.("commands", [
+      { id: "pronounce", meta: {
+        label: "i18n:speek.pronounceMap.label", title: "i18n:speek.pronounceMap.title", icon: "icons/volume-2.svg",
+        keywords: ["polyphone", "多音字", "映射", "mapping", "pronunciation"],
+        onClick: () => { loadHeavy(ctx).then(({ m }) => m.openPolyphoneDialog(true)).catch(() => {}); },
+      } },
+    ]);
 
   try { console.log("[aiti-ai-speek] 薄壳已挂载（🔊 开关；跟读引擎首次开启时按需加载）"); } catch {}
 

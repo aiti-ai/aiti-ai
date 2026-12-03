@@ -6,7 +6,8 @@
  *
  * 样式：自持样式层（前缀 aisp-），颜色 var(--x, 兜底)；不依赖宿主 class。
  */
-import { useState, useEffect, useRef } from "react";
+import { useState, useEffect, useRef, useCallback } from "react";
+import { DEFAULT_RULES } from "@aiti-ai/tts-polyphone";
 import { createPortal, t } from "./host-shim";
 import { getRootSessionId } from "./session-svc";
 import {
@@ -17,7 +18,7 @@ import {
   fetchFeatures, toggleProcess, consumeReadOnFollow, replayCurrentPage, startFollowFromPageTop, resumeSessionFromLastPos, resumeFromCurrentPos, readMessageFrom,
   setCurrentSession, setFollow, resolvedEngine, previewVoice, previewLocalVoice, setEdgeBinPath, jumpToMessage, ensureTexts,
   ensureLocal, controlLocal, fetchLocalInfo, fetchLocalVoices, createLocalVoice, deleteLocalVoice,
-  setFeatureFlagApi, setFeatureValueApi, localReady, setSettingsOpener,
+  setFeatureFlagApi, setFeatureValueApi, localReady, setSettingsOpener, loadPronounceRules,
 } from "./speaker";
 import { highlightSegment, clearHighlight, noteUserScroll, scrollProgrammatic, smartScrollToRow, jumpToPlayRow, isUserDrifted, resolveDrift } from "./highlight";
 
@@ -1161,6 +1162,10 @@ function SettingsDialog() {
             <input type="checkbox" checked={s.pronounce !== false} onChange={(e) => setSettings({ pronounce: e.target.checked })} />
           </div>
           <div className="aisp-row">
+            <label title={t("speek.pronounceMap.title")}>{t("speek.pronounceMap.label")}</label>
+            <button className="aisp-btn" onClick={() => openPolyphoneDialog(true)}>{t("speek.pronounceMap.manage")}</button>
+          </div>
+          <div className="aisp-row">
             <label>{t("speek.minChars.label")}</label>
             <input
               className="aisp-sel"
@@ -1385,6 +1390,135 @@ export { SettingsDialog };
 // pages/sessionTopbar/dialogs/assistantMessageActions 全量重注册——PlaybackBar/
 // SettingsDialog/AssistantMessageAction 只在跟读开启后有意义，延迟注册零体验损失；
 // HeavyFollowToggle 接管薄壳按钮（点击后的状态机/订阅/恢复全走真实实现）。
+// ── Polyphone mappings dialog (shared config: <configDir>/polyphone-rules.json) ──
+// Speek owns the editing UI; aiti-video-studio reads the same file as the global user
+// rule layer (defaults -> shared user file -> scene rules -> step rules).
+let polyOpen = false;
+const polyListeners = new Set();
+export function openPolyphoneDialog(v) {
+  polyOpen = !!v;
+  for (const l of polyListeners) l();
+}
+function usePolyphoneOpen() {
+  const [open, setOpen] = useState(polyOpen);
+  useEffect(() => {
+    const l = () => setOpen(polyOpen);
+    polyListeners.add(l);
+    return () => polyListeners.delete(l);
+  }, []);
+  return open;
+}
+
+function PolyphoneDialog() {
+  const open = usePolyphoneOpen();
+  const st = useSpeekState();
+  const [rules, setRules] = useState<any[]>([]);
+  const [loaded, setLoaded] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [msg, setMsg] = useState("");
+  const [msgKind, setMsgKind] = useState<"ok" | "err">("ok");
+
+  const load = useCallback(async () => {
+    try {
+      const res = await fetch(st.apiUrl("/api/extensions/aiti-ai-speek/polyphone/rules"));
+      const d = await res.json();
+      setRules(Array.isArray(d?.rules) ? d.rules : []);
+    } catch { setRules([]); }
+    setLoaded(true);
+  }, []);
+
+  useEffect(() => { if (open) { setMsg(""); setLoaded(false); load(); } }, [open]);
+
+  const setRule = (i: number, key: string, v: string) => setRules((rs: any[]) => rs.map((r, j) => (j === i ? { ...r, [key]: v } : r)));
+  const addRule = () => setRules((rs: any[]) => [...rs, { from: "", to: "", note: "" }]);
+  const delRule = (i: number) => setRules((rs: any[]) => rs.filter((_, j) => j !== i));
+
+  const save = async () => {
+    setSaving(true); setMsg("");
+    try {
+      const clean = rules
+        .map((r) => ({ from: String(r.from || "").trim(), to: String(r.to || "").trim(), ...(String(r.note || "").trim() ? { note: String(r.note).trim() } : {}) }))
+        .filter((r) => r.from);
+      const res = await fetch(st.apiUrl("/api/extensions/aiti-ai-speek/polyphone/rules"), {
+        method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ rules: clean }),
+      });
+      const d = await res.json();
+      if (!d?.ok) {
+        setMsgKind("err");
+        setMsg((d?.errors || [d?.error || t("speek.polyphoneMap.saveFailed")]).join("；"));
+      } else {
+        setRules(d.rules || clean);
+        await loadPronounceRules(true); // live reload of the narration pipeline
+        setMsgKind("ok");
+        setMsg(t("speek.polyphoneMap.saved"));
+      }
+    } catch (e: any) { setMsgKind("err"); setMsg(String(e?.message || e)); }
+    setSaving(false);
+  };
+
+  if (!open) return null;
+  const builtin = DEFAULT_RULES || [];
+  return (
+    <div className="aisp-dlg-overlay" style={{ zIndex: 2147483150 }} onClick={(e: any) => { e.stopPropagation(); openPolyphoneDialog(false); }}>
+      <div
+        className="aisp-dlg"
+        role="dialog"
+        aria-modal="true"
+        data-ext-float="1"
+        data-ext-float-w={680}
+        data-ext-float-h={560}
+        data-ext-float-full="1"
+        onClick={(e: any) => e.stopPropagation()}
+      >
+        <div className="aisp-dlg-hd">
+          <span>{t("speek.pronounceMap.title")}</span>
+          <button className="aisp-btn" onClick={() => openPolyphoneDialog(false)} title={t("speek.common.close")}>
+            <Icon d="M18 6 6 18 M6 6l12 12" size={14} />
+          </button>
+        </div>
+        <div className="aisp-dlg-bd">
+          <div className="aisp-mini">{t("speek.polyphoneMap.intro")}</div>
+
+          {/* ── user mappings (editable, saved to the shared file) ── */}
+          <div className="aisp-box" style={{ marginTop: 8 }}>
+            <div className="aisp-box-hd"><span>{t("speek.polyphoneMap.userTitle")}</span><span className="aisp-mini">{rules.length}</span></div>
+            {!loaded && <div className="aisp-mini">…</div>}
+            {loaded && rules.length === 0 && <div className="aisp-mini">{t("speek.polyphoneMap.userEmpty")}</div>}
+            {rules.map((r: any, i: number) => (
+              <div className="aisp-row" key={i} style={{ gap: 6 }}>
+                <input className="aisp-sel" style={{ flex: 2, minWidth: 0 }} placeholder={t("speek.polyphoneMap.fromPh")} value={r.from || ""} onChange={(e: any) => setRule(i, "from", e.target.value)} />
+                <span className="aisp-mini">→</span>
+                <input className="aisp-sel" style={{ flex: 2, minWidth: 0 }} placeholder={t("speek.polyphoneMap.toPh")} value={r.to || ""} onChange={(e: any) => setRule(i, "to", e.target.value)} />
+                <input className="aisp-sel" style={{ flex: 1, minWidth: 0 }} placeholder={t("speek.polyphoneMap.notePh")} value={r.note || ""} onChange={(e: any) => setRule(i, "note", e.target.value)} />
+                <button className="aisp-btn" title={t("speek.polyphoneMap.del")} onClick={() => delRule(i)}>✕</button>
+              </div>
+            ))}
+            <div className="aisp-row" style={{ gap: 6 }}>
+              <button className="aisp-btn" onClick={addRule}>{t("speek.polyphoneMap.add")}</button>
+              <span style={{ flex: 1 }} />
+              <button className="aisp-btn" disabled={saving} onClick={save}>{saving ? "…" : t("speek.polyphoneMap.save")}</button>
+            </div>
+            {msg && <div className="aisp-mini" style={{ color: msgKind === "ok" ? "var(--accent,#3b82f6)" : "var(--danger,#ef4444)" }}>{msg}</div>}
+          </div>
+
+          {/* ── built-in default table (read-only) ── */}
+          <div className="aisp-box" style={{ marginTop: 8 }}>
+            <div className="aisp-box-hd"><span>{t("speek.polyphoneMap.builtinTitle")}</span><span className="aisp-mini">{builtin.length}</span></div>
+            {builtin.map((r: any, i: number) => (
+              <div className="aisp-row" key={i} style={{ fontSize: 11 }}>
+                <span style={{ flex: 2, overflow: "hidden", textOverflow: "ellipsis" }}>{r.from}</span>
+                <span className="aisp-mini">→</span>
+                <span style={{ flex: 2, overflow: "hidden", textOverflow: "ellipsis" }}>{r.to}</span>
+                <span className="aisp-mini" style={{ flex: 2, overflow: "hidden", textOverflow: "ellipsis" }} title={r.note || ""}>{r.regex ? t("speek.polyphoneMap.regexTag") : ""}{r.note ? (r.regex ? " · " : "") + r.note : ""}</span>
+              </div>
+            ))}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 export function initHeavySlots(ctx) {
   // meta.onClick keeps the app-center "follow mode" card alive after this registration
   // overrides the shell's item (same toggle the button itself runs).
@@ -1399,5 +1533,6 @@ export function initHeavySlots(ctx) {
   ]);
   ctx.registerItems?.("dialogs", [
     { id: "settings", render: SettingsDialog, meta: { label: "i18n:it.settings.label" } },
+    { id: "pronounce", render: PolyphoneDialog, meta: { label: "i18n:speek.pronounceMap.label" } },
   ]);
 }
