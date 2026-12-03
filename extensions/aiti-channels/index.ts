@@ -1418,7 +1418,56 @@ export default {
           // H1 guards: this endpoint rewrites the WHOLE config — without guards an
           // empty/malformed body wipes a live config (2026-11-28 audit: two probes
           // destroyed the 89-line config and rotated the mgmt token mid-flight).
-          const genProjects = Array.isArray(b.projects) ? b.projects.filter((x: any) => x && String(x.name || "").trim()) : [];
+          // v3 merge（2026-12-03）: config-gen 不再盲覆——解析当前配置，表单只覆盖它
+          // 明确携带的 section；表单没提的项目/平台/display 从现配置原样保留
+          // （2026-12-03 事故：表单保存抹掉了 platform-save 新绑的 dingtalk）。
+          const prevBy = new Map<string, any>((prevCfg?.projects ?? []).map((p: any) => [p.name, p]));
+          const formProjectsRaw = Array.isArray(b.projects) ? b.projects.filter((x: any) => x && String(x.name || "").trim()) : [];
+          const genProjects: any[] = [];
+          const seenNames = new Set<string>();
+          for (const fp of formProjectsRaw) {
+            const name = String(fp.name);
+            const prev = prevBy.get(name);
+            const agent = fp.agent ? String(fp.agent) : (prev?.agentType || "piweb");
+            const platforms = Array.isArray(fp.platforms) && fp.platforms.length
+              ? fp.platforms.map((y: any) => ({
+                  type: String(y.type || ""),
+                  fields: {
+                    ...((y.fields && typeof y.fields === "object") ? y.fields : {}),
+                    ...(y.client_id !== undefined ? { client_id: String(y.client_id) } : {}),
+                    ...(y.client_secret !== undefined ? { client_secret: String(y.client_secret) } : {}),
+                    ...(y.agent_id !== undefined ? { agent_id: String(y.agent_id) } : {}),
+                    ...(y.bot_name !== undefined ? { bot_name: String(y.bot_name) } : {}),
+                  },
+                }))
+              : (prev ? prev.platforms.map((pp: any) => ({ type: pp.type, fields: { ...pp.options } })) : []);
+            genProjects.push({
+              name,
+              agent,
+              piwebNative: agent === "piweb",
+              work_dir: fp.work_dir ? String(fp.work_dir) : (prev?.agentOptions?.work_dir || ""),
+              mode: fp.mode ? String(fp.mode) : (prev?.agentOptions?.mode || ""),
+              model: fp.model ? String(fp.model) : (prev?.agentOptions?.model || ""),
+              display: prev?.display ? { ...prev.display } : undefined,
+              platforms,
+            });
+            seenNames.add(name);
+          }
+          // 表单未提及的既有项目原样保留（反抹除核心规则）
+          for (const [name, cp] of prevBy) {
+            if (seenNames.has(name)) continue;
+            genProjects.push({
+              name,
+              agent: cp.agentType || "piweb",
+              piwebNative: cp.agentType === "piweb",
+              work_dir: cp.agentOptions?.work_dir || "",
+              mode: cp.agentOptions?.mode || "",
+              model: cp.agentOptions?.model || "",
+              display: cp.display ? { ...cp.display } : undefined,
+              platforms: cp.platforms.map((pp: any) => ({ type: pp.type, fields: { ...pp.options } })),
+            });
+            seenNames.add(name);
+          }
           if (!genProjects.length) return json({ ok: false, error: "projects 为空：拒绝生成（本端点整份覆盖 config）。请带 projects 数组，或走 config 手动编辑。" }, 400);
           const exists = fs.existsSync(inst.config);
           if (exists && !b.confirmOverwrite) return json({ ok: false, error: `配置已存在（${inst.config}）：整份生成会覆盖现有文件。确认覆盖请带 confirmOverwrite:true 重发。`, overwriteRequired: true }, 409);
@@ -1432,6 +1481,7 @@ export default {
             logLevel: b.logLevel || "info",
             management: b.management === false ? undefined : { enabled: true, port: Number(b.management?.port) || 9820, token: mgmtToken },
             bridge: b.bridge === false ? undefined : { enabled: true, port: Number(b.bridge?.port) || 9810, token: bridgeToken },
+            display: prevCfg?.display ? { ...prevCfg.display } : undefined,
             acp: { connector: acp.connectorBin(), socketPath: acp.primaryEndpoint(instId).socket, connectorSocket: acp.acpSocketPath(instId) },
             projects: genProjects.map((x: any) => ({
               name: String(x.name || ""),
@@ -1441,6 +1491,7 @@ export default {
               model: x.model ? String(x.model) : "",
               // native piweb agent (type=piweb direct); the default falls back to type=acp + connector
               piwebNative: !!x.piwebNative,
+              display: x.display ? { ...x.display } : undefined,
               platforms: Array.isArray(x.platforms) ? x.platforms.map((y: any) => ({
                 type: String(y.type || ""),
                 fields: y.fields && typeof y.fields === "object" ? y.fields : undefined,
