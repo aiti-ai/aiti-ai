@@ -1700,6 +1700,10 @@ const ext = {
           const ENV_KEYS = ["PORT", "NODE_ENV", "PI_WEB_HOSTNAME", "PI_WEB_BASE_PATH", "PI_WEB_BUILD_BASEPATH", "PI_WEB_DEV_DIST", "PI_WEB_DIST_DIR", "PI_WEB_BUNDLED_EXTENSIONS_DIR", "PI_WEB_EXTENSIONS_DIR", "PI_WEB_DATA_DIR", "PI_WEB_PKG_DIR", "PI_WEB_DEFER_RELOAD", "AITI_DEV_PORT", "AITI_PROD_PORT"];
           const envKeys = ENV_KEYS.filter((k) => process.env[k] !== undefined);
           out.envKeys = envKeys;
+          // details table shows KEY=value: the sampled set is runtime config
+          // only (ports/paths/flags — no credentials), and each pair already
+          // lands in generated register-service configs on disk
+          out.env = Object.fromEntries(envKeys.map((k) => [k, process.env[k] as string]));
           let launch: Record<string, unknown> | null = null;
           if (process.env.PI_WEB_PKG_DIR) {
             const pkgDir = process.env.PI_WEB_PKG_DIR;

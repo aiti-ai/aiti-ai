@@ -1419,6 +1419,23 @@ test("GET run-status：win32 SCM 服务（probe → windows-service）→ form=s
   }
 });
 
+test("GET run-status：env 详情带键值（env 与 envKeys 同发，值为采样时的实值）", async () => {
+  const prev = process.env.PI_WEB_PKG_DIR;
+  process.env.PI_WEB_PKG_DIR = "/tmp/fake-pkg";
+  try {
+    const res = await ext.server.api(
+      new Request("http://h/api/extensions/aiti-updater/run-status", { method: "GET" }),
+      { ...apiCtx("GET", "run-status"), configDir: sandbox },
+    );
+    const j = await res.json();
+    assert.ok(j.envKeys.includes("PI_WEB_PKG_DIR"));
+    assert.equal(j.env?.["PI_WEB_PKG_DIR"], "/tmp/fake-pkg", "env carries the sampled value");
+    assert.deepEqual(Object.keys(j.env || {}).sort(), [...j.envKeys].sort(), "env keys mirror envKeys exactly");
+  } finally {
+    if (prev !== undefined) process.env.PI_WEB_PKG_DIR = prev; else delete process.env.PI_WEB_PKG_DIR;
+  }
+});
+
 // ---- register-preflight (cross-platform occupier probing) ----
 
 const pfLaunch = { cmd: "/usr/bin/node", args: ["/opt/pi-web/bin/pi-web.js"], cwd: "/opt/pi-web" };
