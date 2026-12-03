@@ -234,6 +234,11 @@ export default {
     ],
     i18n: {
       en: {
+      "新建什么？": "What do you want to create?",
+      "机器人（项目+IM 平台）": "Bot (project + IM platform)",
+      "纯项目（稍后接平台）": "Pure project (connect a platform later)",
+      "机器人向导五步全程不换 tab；纯项目创建后可在机器人 tab 随时接平台。": "The bot wizard runs five steps in place; pure projects can connect a platform later in the Bots tab.",
+      "新建": "New",
       "换 bin 重启": "Reload binary",
       "换 bin 重启会中断运行中的会话并加载已安装的新版本。继续？": "Reloading the binary interrupts running sessions and loads the installed version. Continue?",
       "原版管理台 ↗": "Native admin UI ↗",
