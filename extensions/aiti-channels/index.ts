@@ -1824,6 +1824,20 @@ export default {
         if (!MGMT_ALLOW.includes(root)) return json({ ok: false, error: `mgmt path not allowed: ${root}` }, 403);
         if (!sub) return json({ ok: false, error: "mgmt path required" }, 400);
         const method = (ctx.method || "GET").toUpperCase();
+        // config-only 兜底（缺陷 16 收尾）：DELETE projects/<name> 对未加载进运行实例的
+        // 项目（待重启/实例未运行）在 cc-connect 侧必 404 —— 直接改 config 删除
+        if (method === "DELETE" && /^projects\/[^/]+$/.test(sub)) {
+          const name = decodeURIComponent(sub.split("/")[1]);
+          const st0 = await m.probe(mOpts);
+          const runtimeNames = new Set((st0.cfg && st0.cfg.projects || []).map((x: any) => x.name));
+          const inRuntime = st0.running && runtimeNames.has(name);
+          if (!inRuntime) {
+            try {
+              botchannels.removeProject(bcCtx(), (form: any) => renderConfig(form), name);
+              return json({ ok: true, data: { deletedFromConfig: true } });
+            } catch (e: any) { return json({ ok: false, error: "config delete failed: " + e.message }, 500); }
+          }
+        }
         // strip our own routing params (?instance=) before proxying
         const fwd = new URLSearchParams(ctx.searchParams);
         fwd.delete("instance");
