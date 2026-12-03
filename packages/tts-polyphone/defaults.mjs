@@ -39,11 +39,18 @@ export const DEFAULT_RULES = [
     note: "hang2 — count/ordinal + line + line-like noun",
   },
   {
-    // "一行人/一行人马/一行队伍" — a group of travelers // cjk-ok
+    // "一行人/一行人马/一行队伍" — a group of travelers reads xíng (the ONLY 一行 exception) // cjk-ok
     from: "一行(?=(人|人马|队伍))",
     to: "一形",
     regex: true,
-    note: "xing2 — a group of people",
+    note: "xing2 — a group of people (the only exception)",
+  },
+  {
+    // every other 一行 reads háng; 言-excluded for 一言一行 (xíng) // cjk-ok
+    from: "(?<!言)一行",
+    to: "一航",
+    regex: true,
+    note: "hang2 — 一行 default háng unless followed by people-words",
   },
   {
     // "第3行" — row/line number is always hang2 // cjk-ok
@@ -65,5 +72,12 @@ export const DEFAULT_RULES = [
     to: "航",
     regex: true,
     note: "hang2 — N行M列 table shape",
+  },
+  {
+    // 行数/行号/行间距/行距/行首/行尾/行高/行宽 — all háng
+    from: "行(?=(数|号|间距|距|首|尾|高|宽))",
+    to: "航",
+    regex: true,
+    note: "hang2 — structural 行X words",
   },
 ];
