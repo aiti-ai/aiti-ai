@@ -212,7 +212,7 @@ function socketRequest<T = any>(
         },
       );
       req.on("error", reject);
-      req.on("timeout", () => { req.destroy(); reject(new Error("tcp api 请求超时")); });
+      req.on("timeout", () => { req.destroy(); reject(new Error("tcp api request timeout")); });
       if (bodyStr) req.write(bodyStr);
       req.end();
       return;
@@ -220,7 +220,7 @@ function socketRequest<T = any>(
     // Windows 已知缺口（2026-09-18 真机实测 v1.5.0）：上游 api 只监听 AF_UNIX，Node/libuv 拨不通
     // （EACCES；libuv 的 socketPath 在 win 是命名管语义）。已通过 api_addr patch（cc-connect win-api-addr
     // 分支）解锁 TCP 通道——配置 api_addr 后走上方 TCP 分支。
-    if (!fs.existsSync(sockPath)) return reject(new Error(`api.sock 不存在：${sockPath}${IS_WIN ? "（Windows：cc-connect api 仅 AF_UNIX，Node 无法连接——已知缺口，见 windows-compat 方案 §6.1）" : ""}`));
+    if (!fs.existsSync(sockPath)) return reject(new Error(`api.sock not found: ${sockPath}${IS_WIN ? " (Windows: cc-connect api is AF_UNIX only - Node cannot connect; known gap, see windows-compat plan §6.1)" : ""}`));
     const bodyStr = body === undefined ? null : JSON.stringify(body);
     const req = http.request(
       {
@@ -243,7 +243,7 @@ function socketRequest<T = any>(
       },
     );
     req.on("error", reject);
-    req.on("timeout", () => { req.destroy(); reject(new Error("socket 请求超时")); });
+    req.on("timeout", () => { req.destroy(); reject(new Error("socket request timeout")); });
     if (bodyStr) req.write(bodyStr);
     req.end();
   });
@@ -360,7 +360,7 @@ export async function start(m: ManagerOpts): Promise<{ ok: boolean; pid?: number
   const bin = m.bin || DEFAULTS.bin;
   const config = resolveConfig(m);
   const logFile = resolveLog(m);
-  if (!fs.existsSync(bin)) return { ok: false, error: `cc-connect 二进制不存在：${bin}` };
+  if (!fs.existsSync(bin)) return { ok: false, error: `cc-connect binary not found: ${bin}` };
   if (await findRunning(config)) return { ok: false, error: "cc-connect 已在运行（不重复启动）", note: "如需重启请用 restart" };
 
   // Post-spawn liveness confirmation (2026-12-02: a spawn that dies instantly —
