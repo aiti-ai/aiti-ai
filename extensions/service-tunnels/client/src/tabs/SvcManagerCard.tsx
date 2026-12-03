@@ -42,7 +42,11 @@ const tailPath = (p: string): string => {
 
 export function SvcManagerCard({ t, onChanged }: { t: (k: string, params?: Record<string, string>) => string; onChanged?: () => void }) {
   const [st, setSt] = useState<RunStatus | null>(null);
-  const [avail, setAvail] = useState<boolean | null>(null); // null = checking
+  // "check" = first load in flight · "ok" = last poll answered · "missing" =
+  // the API returned 404 (extension truly absent) · "failed" = timeout or
+  // server error (cold npm version check can take seconds on Windows; a slow
+  // first answer must not read as "not deployed")
+  const [avail, setAvail] = useState<"check" | "ok" | "missing" | "failed">("check");
   const [busy, setBusy] = useState<string | null>(null);
   const [msg, setMsg] = useState<string | null>(null);
   const [open, setOpen] = useState(false);
@@ -60,12 +64,19 @@ export function SvcManagerCard({ t, onChanged }: { t: (k: string, params?: Recor
 
   const poll = async () => {
     try {
-      const r = await fetch(apiUrl(`${UPD}/run-status`), { signal: AbortSignal.timeout(5000) });
-      if (!r.ok) throw new Error(String(r.status));
+      // generous timeout: the first poll after a cold start runs the version
+      // check (`npm view`) and the SCM/systemd probe inside one request
+      const r = await fetch(apiUrl(`${UPD}/run-status`), { signal: AbortSignal.timeout(15000) });
+      if (!r.ok) {
+        // 404 = the extension is really absent; anything else is a transient
+        // probe failure — retryable, never reported as "not deployed"
+        if (alive.current) { setAvail(r.status === 404 ? "missing" : "failed"); setSt(null); }
+        return;
+      }
       const j = (await r.json()) as RunStatus;
-      if (alive.current) { setSt(j); setAvail(true); }
+      if (alive.current) { setSt(j); setAvail("ok"); }
     } catch {
-      if (alive.current) { setAvail(false); setSt(null); }
+      if (alive.current) { setAvail("failed"); setSt(null); }
     }
   };
   // Event-driven refresh (mount + window focus / visibility / online), no interval: the run
@@ -102,7 +113,7 @@ export function SvcManagerCard({ t, onChanged }: { t: (k: string, params?: Recor
   const danger: React.CSSProperties = { ...btn, color: "var(--danger, #f87171)", borderColor: "color-mix(in srgb, var(--danger, #f87171) 40%, var(--border))" };
   const primary: React.CSSProperties = { ...btn, background: "var(--accent)", borderColor: "var(--accent)", color: "var(--accent-contrast, #fff)", fontWeight: 600 };
 
-  if (avail === false) {
+  if (avail === "missing") {
     return (
       <div style={card}>
         <div style={label}>{t("services.svcTitle")}</div>
@@ -114,7 +125,12 @@ export function SvcManagerCard({ t, onChanged }: { t: (k: string, params?: Recor
     return (
       <div style={card}>
         <div style={label}>{t("services.svcTitle")}</div>
-        <div style={{ fontSize: 12, color: "var(--text-dim)" }}>{t("services.svcLoading")}</div>
+        <div style={{ fontSize: 12, color: "var(--text-dim)", display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+          <span>{avail === "failed" ? t("services.svcCheckFailed") : t("services.svcLoading")}</span>
+          {avail === "failed" ? (
+            <button style={btn} onClick={() => { setAvail("check"); poll(); }}>↻ {t("services.svcRetry")}</button>
+          ) : null}
+        </div>
       </div>
     );
   }

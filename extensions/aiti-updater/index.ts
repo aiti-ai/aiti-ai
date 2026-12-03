@@ -1312,15 +1312,18 @@ const ext = {
 
       // ---- run-form detection + register-as-service (M2) ----
       // GET /runform: how is THIS pi-web running? The ground truth is the
-      // process cgroup: a persistent unit (UnitFileState non-empty) = managed
-      // ("service"); a transient/session unit (pi sessions, systemd-run, ssh)
-      // or no unit at all = bare process ("manual"). The config shape is
-      // reported separately (configForm) since it describes the upgrade
-      // default, not the current process.
+      // supervisor: win32 → the SCM service owning the pid chain (probe),
+      // linux → the process cgroup: a persistent unit (UnitFileState
+      // non-empty) = managed ("service"); a transient/session unit (pi
+      // sessions, systemd-run, ssh) or no unit at all = bare process
+      // ("manual"). The config shape is reported separately (configForm)
+      // since it describes the upgrade default, not the current process.
       if (seg === "runform" && method === "GET") {
         const settings = resolveSettings(ctx);
+        const displayPort = settings.piWebPort ?? resolveSelfRun()?.port ?? null;
         let form: "service" | "manual" | "unknown" = "unknown";
         let unit: string | null = null;
+        let serviceName: string | null = null;
         let configForm: string | null = null;
         let plan: string | null = null;
         if (settings.upgradeConfig) {
@@ -1330,6 +1333,13 @@ const ext = {
             if (c?.service && !c?.parent?.start) configForm = "service";
             else if (c?.parent?.start && !c?.service) configForm = "manual";
           } catch { /* unreadable config */ }
+        }
+        // win32: SCM ownership decides managed hosting; `unit` stays null (a
+        // systemd concept) and the SCM name rides the new `serviceName` field.
+        const probeForm = await detectSelfRunForm();
+        if (probeForm?.kind === "windows-service" && probeForm.serviceName) {
+          form = "service";
+          serviceName = probeForm.serviceName;
         }
         if (process.platform === "linux") {
           try {
@@ -1347,10 +1357,10 @@ const ext = {
             form = m ? "service" : "manual";
             if (!m) unit = null; // transient unit: not a hosting unit, don't show it
           } catch { form = "manual"; unit = null; }
-        } else {
+        } else if (form !== "service") {
           form = "manual";
         }
-        return jsonResponse({ form, unit, configForm, plan, port: settings.piWebPort ?? null });
+        return jsonResponse({ form, unit, serviceName, configForm, plan, port: displayPort });
       }
 
       // POST /register: generate a register-service config from THIS running
@@ -1429,7 +1439,9 @@ const ext = {
       // form:"unknown" on sampling failure; never throws.
       if (seg === "run-status" && method === "GET") {
         const settings = resolveSettings(ctx);
-        const out: Record<string, unknown> = { form: "unknown", port: settings.piWebPort ?? null };
+        // display port: explicit setting wins, else pi-web's own run record
+        // (a panel showing ":?" for a running server reads as a bug)
+        const out: Record<string, unknown> = { form: "unknown", port: settings.piWebPort ?? resolveSelfRun()?.port ?? null };
         try {
           // ---- form (same logic as /runform) ----
           let unit: string | null = null;
@@ -1445,6 +1457,13 @@ const ext = {
               else if (c?.parent?.start && !c?.service) configForm = "manual";
             } catch { /* unreadable config */ }
           }
+          // Self run-form probe first (cached; the test hook short-circuits):
+          // on win32 an SCM service owning our pid chain IS managed hosting —
+          // without this a registered Windows service always reported "manual"
+          // because the inline detection below only implemented Linux.
+          let probeServiceName: string | null = null;
+          const probeForm = await detectSelfRunForm();
+          if (probeForm?.kind === "windows-service" && probeForm.serviceName) probeServiceName = probeForm.serviceName;
           if (process.platform === "linux") {
             try {
               const cg = readFileSync("/proc/self/cgroup", "utf8").trim();
@@ -1452,7 +1471,7 @@ const ext = {
               if (last.endsWith(".service") && !last.startsWith("session-")) unit = last;
             } catch { /* no cgroup */ }
           }
-          let form: "service" | "manual" = "manual";
+          let form: "service" | "manual" = probeServiceName ? "service" : "manual";
           if (unit) {
             try {
               const r = await spawnRunner("systemctl", ["show", unit, "--property=UnitFileState,FragmentPath,MainPID,ActiveState,ExecMainStartTimestamp", "--no-pager"]);
@@ -1479,9 +1498,14 @@ const ext = {
           out.configForm = configForm;
           out.plan = plan;
           // ---- identity/params ----
-          out.serviceName = cfgService?.name ?? null;
+          // identity: the SCM service name (probe truth) wins over the config's
+          // service block; manager: win-service for SCM hosts (NSSM and native
+          // both ride the st core's win-service manager)
+          out.serviceName = probeServiceName ?? cfgService?.name ?? null;
           out.displayName = cfgService?.displayName ?? null;
-          out.manager = form === "service" ? (cfgService?.manager || (unit ? "systemd" : null)) : null;
+          out.manager = form === "service"
+            ? (probeServiceName ? "win-service" : (cfgService?.manager || (unit ? "systemd" : null)))
+            : null;
           out.basePath = process.env.PI_WEB_BASE_PATH || "/";
           // launch sampling (same precedence as /register)
           const ENV_KEYS = ["PORT", "NODE_ENV", "PI_WEB_HOSTNAME", "PI_WEB_BASE_PATH", "PI_WEB_BUILD_BASEPATH", "PI_WEB_DEV_DIST", "PI_WEB_DIST_DIR", "PI_WEB_BUNDLED_EXTENSIONS_DIR", "PI_WEB_EXTENSIONS_DIR", "PI_WEB_DATA_DIR", "PI_WEB_PKG_DIR", "PI_WEB_DEFER_RELOAD", "AITI_DEV_PORT", "AITI_PROD_PORT"];
