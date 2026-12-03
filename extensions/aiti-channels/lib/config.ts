@@ -16,11 +16,15 @@ export type CcPlatform = {
   options: Record<string, string>;
 };
 
+export type CcDisplay = { mode?: string; tool_messages?: boolean; thinking_messages?: boolean };
+
 export type CcProject = {
   name: string;
   agentType: string;
   agentOptions: Record<string, string>;
   platforms: CcPlatform[];
+  /** [projects.display] 项目级 IM 输出覆盖 */
+  display?: CcDisplay;
 };
 
 export type CcConfig = {
@@ -36,6 +40,8 @@ export type CcConfig = {
   management: { enabled: boolean; port: number; token: string };
   bridge: { enabled: boolean; port: number; token: string; path: string };
   logLevel: string;
+  /** [display] 全局 IM 输出格式 */
+  display?: CcDisplay;
   projects: CcProject[];
 };
 
@@ -61,6 +67,7 @@ export function parseConfig(raw: string): Omit<CcConfig, "path" | "raw"> {
     management: { enabled: false, port: 9820, token: "" },
     bridge: { enabled: false, port: 9810, token: "", path: "/bridge/ws" },
     logLevel: "info",
+    display: {},
     projects: [] as CcProject[],
   };
 
@@ -101,6 +108,8 @@ export function parseConfig(raw: string): Omit<CcConfig, "path" | "raw"> {
       } else if (name.startsWith("projects.platforms")) {
         section = "projects.platforms";
         curPlatform = { type: "", options: {} };
+      } else if (name === "projects.display") {
+        section = "projects.display";
       } else {
         section = name;
       }
@@ -111,7 +120,7 @@ export function parseConfig(raw: string): Omit<CcConfig, "path" | "raw"> {
       const name = line.slice(1, -1).trim();
       // platform 内部子段（[projects.platforms.options]）不提交 curPlatform——
       // 否则 options 键会因 curPlatform 置空而丢失（platform 由 [[..]] 段提交）
-      if (!name.startsWith("projects.platforms.")) commitPlatform();
+      if (!name.startsWith("projects.platforms.") && !name.startsWith("projects.display")) commitPlatform();
       section = name;
       inProjectAgent = name === "projects.agent";
       continue;
@@ -137,6 +146,18 @@ export function parseConfig(raw: string): Omit<CcConfig, "path" | "raw"> {
     }
     if (section === "log") {
       if (key === "level") cfg.logLevel = String(val);
+      continue;
+    }
+    if (section === "display") {
+      if (key === "mode") cfg.display!.mode = String(val);
+      else if (key === "tool_messages") cfg.display!.tool_messages = !!val;
+      else if (key === "thinking_messages") cfg.display!.thinking_messages = !!val;
+      continue;
+    }
+    if (section === "projects.display" && curProject) {
+      if (key === "mode") (curProject.display ??= {}).mode = String(val);
+      else if (key === "tool_messages") (curProject.display ??= {}).tool_messages = !!val;
+      else if (key === "thinking_messages") (curProject.display ??= {}).thinking_messages = !!val;
       continue;
     }
 
