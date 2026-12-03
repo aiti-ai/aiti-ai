@@ -392,9 +392,9 @@ export function GitHistoryApp() {
         <span style={{ fontFamily: MONO, fontSize: 10, color: "var(--text-dim)", flexShrink: 0 }}>⎇ {current || "—"}</span>
         <span style={{ flex: 1 }} />
         <input value={repoInput} onChange={(e) => setRepoInput(e.target.value)} placeholder={t("gh.repo")}
-          onKeyDown={(e) => { if (e.key === "Enter") { setRepo(repoInput); void probe(repoInput).then((ok) => ok && resetAndLoad()); } }}
+          onKeyDown={(e) => { if (e.key === "Enter") { setRepo(repoInput); void doProbe(repoInput).then((ok) => ok && resetAndLoad()); } }}
           style={{ width: 260, height: 26, boxSizing: "border-box" as const, background: "var(--bg-hover)", border: "1px solid var(--border)", borderRadius: 6, color: "var(--text)", fontSize: 11, fontFamily: MONO, padding: "0 8px", outline: "none" }} />
-        <button type="button" onClick={() => { setRepo(repoInput); void probe(repoInput).then((ok) => ok && resetAndLoad()); }} style={chipBtn()}>{t("gh.probe")}</button>
+        <button type="button" onClick={() => { setRepo(repoInput); void doProbe(repoInput).then((ok) => ok && resetAndLoad()); }} style={chipBtn()}>{t("gh.probe")}</button>
       </div>
       <div style={{ flexShrink: 0, display: "flex", gap: 2, padding: "6px 10px 0", borderBottom: "1px solid var(--border)" }}>
         {tabDefs.map((tb) => (
