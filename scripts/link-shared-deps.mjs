@@ -100,18 +100,27 @@ try {
   if (name !== EXT) skip(`extensions/_shared is not ${EXT} (name=${name || "unreadable"})`);
 
   const expected = resolve(source);
+  const expectedReal = realpathSync(source);
   let linked = 0;
 
   // 1) Repo root: node_modules/@aiti-ai/ext-shared -> extensions/_shared
   if (linkOne(join(repo, "node_modules", "@aiti-ai", "ext-shared"), expected)) linked++;
+
+  // 1.5) Shared BUILD root: extensions/node_modules (npm-installed dev deps) may hold a
+  //      stale registry copy that shadows the source for any importer WITHOUT its own
+  //      per-extension link (e.g. aiti-folder client sources are compiled into host
+  //      bundles and have no node_modules of their own). npm update cannot repair this
+  //      level while the registry copy lags the source (unbumped publishes), so mirror
+  //      the repo-root fix here with an absolute link — same pattern as inside symlinked
+  //      build roots below.
+  const extsDir = join(repo, "extensions");
+  if (linkOne(join(extsDir, "node_modules", "@aiti-ai", "ext-shared"), expectedReal, true)) linked++;
 
   // 2) Per-extension: every extension declaring the dependency needs its resolution to
   //    stop before any stale registry copy. When <ext>/node_modules is itself a symlink
   //    to a shared BUILD root (local mirror of the CI pattern), the link must live
   //    inside that root and be absolute (see linkOne); a plain directory takes a
   //    relative per-extension link.
-  const expectedReal = realpathSync(source);
-  const extsDir = join(repo, "extensions");
   for (const dir of readdirSync(extsDir)) {
     if (dir === "_shared" || dir.startsWith(".")) continue;
     const pj = join(extsDir, dir, "package.json");
