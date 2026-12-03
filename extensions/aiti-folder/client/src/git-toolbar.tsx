@@ -19,6 +19,8 @@ import { createGitOpsApi } from "@aiti-ai/ext-shared/git-ops-client/api";
 // folder-browser → git-toolbar cycle a module-level const hits the TDZ "Cannot access before
 // initialization", measured 2026-11-24).
 import { BranchPanel, BranchChipBadge } from "@aiti-ai/ext-shared/git-ops-client/branch-panel";
+import { GitMenu } from "@aiti-ai/ext-shared/git-ops-client/git-menu";
+import { GraphView } from "@aiti-ai/ext-shared/git-ops-client/graph-view";
 import { CommitPlanDialog } from "./git-plan";
 import { setupCommitActions, useCommitActions, type CommitActionCtx } from "./commit-actions";
 
@@ -138,6 +140,11 @@ export function GitBar(p: {
   const [anchor, setAnchor] = useState<{ left: number; top: number; right: number; bottom: number } | null>(null);
   const [commitOpen, setCommitOpen] = useState(false);
   const [planOpen, setPlanOpen] = useState(false);
+  // Unified git menu + standalone graph view (menu-unify plan M1/M2)
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [menuAnchor, setMenuAnchor] = useState<{ left: number; top: number; right: number; bottom: number } | null>(null);
+  const [graphOpen, setGraphOpen] = useState(false);
+  const [graphAnchor, setGraphAnchor] = useState<{ left: number; top: number; right: number; bottom: number } | null>(null);
   const [syncBusy, setSyncBusy] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -196,25 +203,19 @@ export function GitBar(p: {
       ) : null}
       {ab && ab[0] === 0 && ab[1] === 0 ? <span style={{ color: "var(--text-dim)", fontSize: 10, fontFamily: "var(--font-mono)" }}>✓</span> : null}
       <span style={{ flex: 1 }} />
-      {/* Grouped commit (M4: heuristic plan + engine per-commit checkpoints/rollback) */}
-      <button type="button" title={ct("git.planTitle")} onClick={() => { git.refresh(); setPlanOpen(true); }}
-        style={{ display: "inline-flex", alignItems: "center", gap: 3, border: "none", background: "none", color: "var(--text-dim)", cursor: "pointer", fontSize: 11, padding: "2px 4px", borderRadius: 4 }}>
-        {ct("git.planShort")}
-      </button>
-      {/* Changes-section toggle (guaranteed entry point) */}
-      {p.onToggleChanges ? (
-        <button type="button" title={ct("git.changesToggle")} aria-pressed={p.changesOpen}
-          onClick={p.onToggleChanges}
-          style={{ display: "inline-flex", alignItems: "center", gap: 3, border: "none", background: "none",
-            color: p.changesOpen ? "var(--accent)" : "var(--text-dim)", cursor: "pointer", fontSize: 11, padding: "2px 4px", borderRadius: 4 }}>
-          ☰
-        </button>
-      ) : null}
-      {/* Manual commit: re-probe refs first (a user or agent may have touched files after mount),
-          then open the dialog — the file list is never stale */}
-      <button type="button" title={ct("git.commitTitle")} onClick={() => { git.refresh(); setCommitOpen(true); }}
-        style={{ display: "inline-flex", alignItems: "center", gap: 3, border: "none", background: "none", color: "var(--text-dim)", cursor: "pointer", fontSize: 11, padding: "2px 4px", borderRadius: 4 }}>
-        {ct("git.commitShort")}
+      {/* ⋯ unified git menu (menu-unify plan M1): the horizontal strip (Group/☰/Commit) moved
+          into one always-visible vertical menu — same surface as the nested bar's menu */}
+      <button type="button" title={ct("git.moreActions")} aria-haspopup="menu" aria-expanded={menuOpen}
+        onClick={(e) => {
+          e.stopPropagation();
+          const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
+          setMenuAnchor({ left: r.left, top: r.top, right: r.right, bottom: r.bottom });
+          setMenuOpen((v) => !v);
+        }}
+        style={{ display: "inline-flex", alignItems: "center", justifyContent: "center", border: "none",
+          background: menuOpen ? "var(--bg-selected)" : "none", color: menuOpen ? "var(--accent)" : "var(--text-dim)",
+          cursor: "pointer", fontSize: 12, fontWeight: 700, padding: "2px 5px", borderRadius: 4 }}>
+        ⋯
       </button>
       {toast || error ? (
         <span title={error ?? toast} onClick={() => { setToast(null); setError(null); }}
@@ -222,6 +223,47 @@ export function GitBar(p: {
           {error ? "⚠ " + error : toast}
         </span>
       ) : null}
+
+      {/* Unified git menu (menu-unify plan M1) — popover anchored to the ⋯ rect */}
+      <GitMenu
+        open={menuOpen}
+        onClose={() => setMenuOpen(false)}
+        anchor={menuAnchor}
+        engine={git.avail === true}
+        changesOpen={p.changesOpen}
+        locale={currentLocale()}
+        onGraph={() => {
+          const el = document.querySelector('[data-git-menu="1"]');
+          const r = (el ? el.getBoundingClientRect() : null) ?? menuAnchor;
+          if (r) setGraphAnchor({ left: r.left, top: r.top, right: r.right, bottom: r.bottom });
+          setGraphOpen(true);
+        }}
+        onBranchPanel={() => {
+          const el = document.querySelector('[data-git-menu="1"]');
+          const r = (el ? el.getBoundingClientRect() : null) ?? menuAnchor;
+          if (r) setAnchor({ left: r.left, top: r.top, right: r.right, bottom: r.bottom });
+          setPanelOpen(true);
+        }}
+        onPlan={() => { git.refresh(); setPlanOpen(true); }}
+        onChanges={() => p.onToggleChanges?.()}
+        onCommit={() => { git.refresh(); setCommitOpen(true); }}
+        onRefresh={() => git.refresh()}
+      />
+      {/* Standalone graph view (menu-unify plan M2) — opened from the menu's Graph item */}
+      <GraphView
+        apiUrl={apiUrl}
+        cwd={root}
+        locale={currentLocale()}
+        open={graphOpen}
+        onClose={() => setGraphOpen(false)}
+        anchor={graphAnchor}
+        floatKey="folder-branch-graph"
+        onChanged={() => { git.refresh(); p.onChanged?.(); }}
+        extSvc={extSvc}
+        ensureMaterialized={extEnsureMaterialized}
+        onExtServiceChange={extOnSvcChange}
+        openFile={(fp) => openFile(fp, fp.split("/").pop())}
+      />
 
       {/* Shared BranchPanel (folder has no worktree surface → the panel hides that section) */}
       <BranchPanel
