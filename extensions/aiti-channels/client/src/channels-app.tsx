@@ -285,7 +285,7 @@ function Onboarding({ running, installed, botCount, bound, connected }: { runnin
   return (
     <div style={{ fontSize: 12, lineHeight: 1.8, background: "rgba(99,102,241,0.07)", border: "1px solid rgba(99,102,241,0.25)", borderRadius: 10, padding: "10px 12px", display: "flex", flexDirection: "column", gap: 4 }}>
       <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-        <span style={{ fontSize: 11, fontWeight: 700, color: "var(--accent, #4f46e5)" }}>{`${t("下一步")}（${step + 1}/5）`}</span>
+        <span style={{ fontSize: 11, fontWeight: 700, color: "var(--accent, #4f46e5)" }}>{`${t("下一步")} (${step + 1}/5)`}</span>
         <span style={{ fontWeight: 700 }}>{cur.label}</span>
         <button style={{ ...btnStyle, marginLeft: "auto", background: "rgba(99,102,241,0.14)", color: "var(--accent, #4f46e5)", border: "1px solid rgba(99,102,241,0.35)" }} onClick={cur.go}>{cur.cta}</button>
       </div>
@@ -969,13 +969,13 @@ function TabChannels() {
   }, [state.curInstance, projects.map((p: any) => p.name).join(",")]);
   const editAllow = (pj: string, type: string) => {
     const cur = (allowFrom[pj] || {})[type] || "";
-    const v = window.prompt(`${t("白名单 allow_from")}（${pj} / ${type}；${t("空=不限，逗号分隔")}）`, cur);
+    const v = window.prompt(`${t("白名单 allow_from")} (${pj} / ${type}; ${t("空=不限，逗号分隔")})`, cur);
     if (v === null) return;
     (async () => {
       try {
         const body = { platform_allow_from: { ...(allowFrom[pj] || {}), [type]: v.trim() } };
         const r = await fetch(API(`/api/extensions/aiti-channels/mgmt/projects/${encodeURIComponent(pj)}?instance=${encodeURIComponent(state.curInstance)}`), { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
-        setState({ msg: r.ok ? `${t("已保存 allow_from（")}${pj}/${type}）` : null, error: r.ok ? null : `${t("保存失败")} HTTP ${r.status}` });
+        setState({ msg: r.ok ? `${t("已保存 allow_from")} ${pj}/${type})` : null, error: r.ok ? null : `${t("保存失败")} HTTP ${r.status}` });
         setAllowFrom({ ...allowFrom, [pj]: { ...(allowFrom[pj] || {}), [type]: v.trim() } });
       } catch (e: any) { setState({ error: t("保存失败：") + e.message }); }
     })();
@@ -985,7 +985,7 @@ function TabChannels() {
   const hOf = (pj: string, type: string) => (health[pj] || []).find((x) => x.type === type);
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
-      <div style={sectionTitle}>{`${t("渠道（")}${pairs.length}）`}</div>
+      <div style={sectionTitle}>{`${t("渠道")} (${pairs.length})`}</div>
       {pairs.length === 0 && <div style={{ ...cardStyle, color: C.muted, fontSize: 12 }}>{t("未配置平台 — 到 配置 在 [[projects.platforms]] 添加")}</div>}
       <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
         {pairs.map(({ pj, type }) => {
@@ -1042,7 +1042,7 @@ function TabSessions() {
         <button type="submit" style={{ ...btnStyle, background: C.accent, color: "var(--accent-contrast, #fff)", border: "none" }} disabled={state.busy || !f.project || !f.message}>{t("发送")}</button>
       </form>
       {/* 会话列表 */}
-      <div style={sectionTitle}>{`${t("活跃会话（")}${sessions.length}）`}</div>
+      <div style={sectionTitle}>{`${t("活跃会话")} (${sessions.length})`}</div>
       {sessions.length === 0 && <div style={{ ...cardStyle, textAlign: "center", color: C.muted, fontSize: 12 }}>{t("无活跃会话（IM 里给机器人发消息激活）")}</div>}
       <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
         {sessions.map((s: any, i: number) => (
@@ -1087,7 +1087,7 @@ function TabMsgLog() {
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
       <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-        <div style={sectionTitle}>{`${t("消息日志（")}${logs.length}）`}</div>
+        <div style={sectionTitle}>{`${t("消息日志")} (${logs.length})`}</div>
         <button style={{ ...btnStyle, marginLeft: "auto" }} onClick={() => refreshMsgLog()}>{t("⟳ 刷新")}</button>
       </div>
       {logs.length === 0 && <div style={{ ...cardStyle, color: C.muted, fontSize: 12 }}>{t("暂无消息记录 — 经本面板/aiti-im-send 发出的消息都会记录")}</div>}
