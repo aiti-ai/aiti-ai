@@ -386,12 +386,14 @@ function SelfTab({ self, t, openInNewTab, copy, copiedKey, onChanged, onGoManage
     }).catch(() => {});
   };
 
-  // 应用到服务:把上方参数作为 PI_WEB_EXPOSE 写入已注册服务的环境,经助手
-  // 重注册(replace)并重启:停止 → 重写环境 → 启动 → 健康检查。改参数不再
-  // 需要手动改启动脚本。裸进程形态没有可写的服务环境 → 提示走复制路径。
+  // 应用到服务:把上方参数作为 PI_WEB_EXPOSE 写入服务的持久环境,**不停止**
+  // 服务(面板本身就在里面,停止中途失败会把自己锁在外面)。页面参数本来就
+  // 实时生效,这里只保证下次重启带着新值:NSSM 读改写 AppEnvironmentExtra,
+  // systemd 写 drop-in + daemon-reload;裸进程/原生服务 → 提示走复制路径。
   const [applyingSvc, setApplyingSvc] = useState(false);
+  const [applyOk, setApplyOk] = useState<string | null>(null);
   const applyEnvToService = async () => {
-    setApplyingSvc(true); setErr(null);
+    setApplyingSvc(true); setErr(null); setApplyOk(null);
     try {
       const UPD = "/api/extensions/aiti-updater";
       const r = await fetch(apiUrl(`${UPD}/run-status`), { signal: AbortSignal.timeout(15000) });
@@ -401,25 +403,17 @@ function SelfTab({ self, t, openInNewTab, copy, copiedKey, onChanged, onGoManage
         setErr(t("services.selfApplySvcBare"));
         return;
       }
-      // 服务名取 SCM 真名(系统内唯一),与已注册服务对齐 replace 才是更新而不是新建
+      // 服务名取 SCM 真名(系统内唯一),写入目标明确可读
       const name = String(st.serviceName || "piweb").replace(/[^\w.-]/g, "").slice(0, 48) || "piweb";
       if (!window.confirm(t("services.selfApplySvcConfirm", { name }))) return;
-      const genRes = await fetch(apiUrl(`${UPD}/register`), {
+      const res = await fetch(apiUrl(`${UPD}/persist-env`), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ name, replace: true, env: { PI_WEB_EXPOSE: envValue } }),
+        body: JSON.stringify({ env: { PI_WEB_EXPOSE: envValue } }),
       });
-      const gen = await genRes.json() as { configPath?: string; error?: string };
-      if (!genRes.ok) throw new Error(String(gen.error || `HTTP ${genRes.status}`));
-      const launchRes = await fetch(apiUrl(`${UPD}/launch`), {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ config: gen.configPath, source: { url: window.location.href.split("?tk=")[0], title: document.title } }),
-      });
-      const launched = await launchRes.json() as { recommended?: string; urls?: Array<{ url: string; reachable?: boolean }>; error?: string };
-      if (!launchRes.ok) throw new Error(String(launched.error || `HTTP ${launchRes.status}`));
-      const rec = launched?.recommended || (launched?.urls || []).find((u) => u.reachable)?.url;
-      if (rec) window.open(rec, "_blank");
+      const j = await res.json() as { error?: string; hint?: string; updated?: string[] };
+      if (!res.ok) throw new Error([j.error, j.hint].filter(Boolean).join(" — ") || `HTTP ${res.status}`);
+      setApplyOk(t("services.selfApplySvcDone", { name }));
       onChanged();
     } catch (e) {
       setErr(`${t("services.selfApplySvcFailed")}: ${String((e as Error).message).slice(0, 160)}`);
@@ -757,6 +751,11 @@ function SelfTab({ self, t, openInNewTab, copy, copiedKey, onChanged, onGoManage
           </button>
         </div>
         <div style={{ fontSize: 11, color: "var(--text-dim)", marginTop: 6 }}>{t("services.selfEnvNote")}</div>
+        {applyOk && (
+          <div style={{ marginTop: 6, padding: "6px 10px", borderRadius: 6, background: "rgba(22,163,74,0.1)", border: "1px solid rgba(22,163,74,0.35)", fontSize: 11, color: "#16a34a" }}>
+            ✓ {applyOk}
+          </div>
+        )}
       </div>
 
       {/* 两阶段关闭确认窗:已临时关闭,30s 内二次确认才永久;超时自动恢复 */}
