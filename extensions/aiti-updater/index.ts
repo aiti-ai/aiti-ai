@@ -1148,6 +1148,15 @@ function resolveSelfRun(): { port: number; hostname: string; launcherPid?: numbe
   return null;
 }
 
+/** The port pi-web really serves on, for routes that must target THIS server
+ *  (register verify, preflight, assist plans, display): explicit setting
+ *  first, then the launcher run record. 20341 stays the last-resort default —
+ *  guessing it against a server on another port probed nothing and lied
+ *  (preflight reported "free" while the real port was occupied). */
+function resolveSelfPort(settings: UpdaterSettings): number {
+  return settings.piWebPort || resolveSelfRun()?.port || 20341;
+}
+
 // ---- Self run-form detection (drives the generated upgrade config) ----
 
 export interface SelfRunForm {
@@ -1550,7 +1559,7 @@ const ext = {
         const settings = resolveSettings(ctx);
         if (!settings.stCli) return jsonResponse({ error: "no st cli configured" }, 400);
         const body = (await readJson(req).catch(() => ({}))) ?? {};
-        const port = Number(body.port) || settings.piWebPort || 20341;
+        const port = Number(body.port) || resolveSelfPort(settings);
         // env whitelist: the variables pi-web needs at runtime (the deployment
         // env of the hosting unit / launcher) + caller-supplied pairs
         const sampledEnv = sampledRegisterEnv();
@@ -1726,7 +1735,7 @@ const ext = {
       //                  safe to stop-and-take-over)
       if (seg === "register-preflight" && method === "GET") {
         const settings = resolveSettings(ctx);
-        const port = settings.piWebPort || 20341;
+        const port = resolveSelfPort(settings);
         const out: Record<string, unknown> = { port, state: "free", occupier: null };
         try {
           // sample the current launch (same precedence as /register)
@@ -1771,7 +1780,7 @@ const ext = {
         const body = (await readJson(req).catch(() => ({}))) ?? {};
         const plan = String(body.plan || "");
         if (!"stop-service,unregister-service,restart-service".split(",").includes(plan)) return jsonResponse({ error: `plan must be stop-service | unregister-service | restart-service` }, 400);
-        const port = settings.piWebPort || 20341;
+        const port = resolveSelfPort(settings);
         // reuse the /register sampling (launch + env)
         const sampledEnv = sampledRegisterEnv();
         let launch: { cmd: string; args: string[]; cwd: string };
@@ -1953,7 +1962,7 @@ const ext = {
         const npm = settings.npmCheck ? await npmVersionCheck(settings.npmCheck) : null;
         return jsonResponse({
           st: stResponse(r, true).ok ? JSON.parse((r.stdout || "{}").trim() || "{}") : { raw: (r.stderr || r.stdout || "").trim().slice(0, 200) },
-          piWeb: { port: settings.piWebPort ?? 20341 },
+          piWeb: { port: settings.piWebPort ?? resolveSelfRun()?.port ?? 20341 },
           live: live ? { phase: (live.json as Record<string, unknown>)?.phase ?? null } : null,
           lastReport: await readLastReportAsync(),
           compare,
