@@ -108,7 +108,6 @@ export const APP_OVERRIDES: Record<string, { category?: string; keywords?: strin
   "aiti-custom-agent": { category: "auto", keywords: ["agent", "自定义"] },
   "aiti-cmd": { category: "auto", keywords: ["terminal", "终端", "命令"] },
   "aiti-queue-keeper": { category: "auto", keywords: ["queue", "队列"] },
-  "aiti-ai-speek": { category: "auto", keywords: ["tts", "朗读"] },
   "aiti-attach-agent": { category: "auto", keywords: ["bridge", "桥"] },
   // debug 调试与观测
   "aiti-devtools": { category: "debug", keywords: ["devtools", "调试", "注入"] },
