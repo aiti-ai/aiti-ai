@@ -1846,6 +1846,11 @@ export default {
         const qs = fwd.toString();
         const body = ["GET", "HEAD"].includes(method) ? undefined : await req.text().catch(() => undefined);
         const r = await mgmtApi(mOpts, method, sub + (qs ? `?${qs}` : ""), body === undefined || body === "" ? undefined : body);
+        // 已知 400 降级：非多工作区项目查 workspaces，cc-connect 报 "not in multi-workspace
+        // mode" —— 转成干净的 200 单工作区标记，UI 走提示分支且控制台不再见裸 400
+        if (r.status === 400 && /projects\/[^/]+\/workspaces$/.test(sub) && String(r.data && (r.data.error || r.data.message) || "").includes("multi-workspace")) {
+          return json({ ok: true, data: { workspace_mode: "single", bindings: [] } });
+        }
         if (r.status === 0) return json({ ok: false, error: r.error }, 200);
         return new Response(typeof r.data === "string" ? r.data : JSON.stringify(r.data), {
           status: r.status,
