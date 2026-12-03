@@ -28,7 +28,8 @@ type Phase =
   | "loading" | "absent" | "disabled" | "failed"
   | "needBin" | "needConfig" | "stopped" | "ready";
 
-type Snapshot = { phase: Phase; bots: BotRow[]; platforms: string[]; note: string; projects?: ProjectInfo[] };
+type Display = { mode?: string; tool_messages?: boolean; thinking_messages?: boolean };
+type Snapshot = { phase: Phase; bots: BotRow[]; platforms: string[]; note: string; projects?: ProjectInfo[]; display?: Display };
 
 const INITIAL: Snapshot = { phase: "loading", bots: [], platforms: [], note: "" };
 
@@ -67,6 +68,8 @@ export function BotChannelsColumn() {
   // ready 态的本地导航：null = 项目列表；{project, type} = 通道详情；{bind: type} = 绑定流
   const [view, setView] = useState<{ project?: string; channel?: string; bind?: string; settings?: boolean; picker?: boolean } | null>(null);
   const [draft, setDraft] = useState<{ name?: string; work_dir?: string }>({});
+  const [showDisp, setShowDisp] = useState(false);
+  const [dispDraft, setDispDraft] = useState<Display>({});
   // weixin QR 机
   const [qr, setQr] = useState<{ phase: "idle" | "waiting" | "done" | "error"; data?: string | null; note?: string; formState?: Record<string, string> }>({ phase: "idle" });
   const genRef = useRef(0);
@@ -121,6 +124,7 @@ export function BotChannelsColumn() {
       setState({
         phase: "ready", bots, platforms: Array.isArray(meta?.platforms) ? meta.platforms : [], note: "",
         projects: Array.isArray(cfgRead?.projects) ? cfgRead.projects : [],
+        display: cfgRead?.display || {},
       });
       return;
     }
@@ -240,6 +244,20 @@ export function BotChannelsColumn() {
     try {
       await post("/api/extensions/aiti-channels/platform-unbind", { project, type });
       setMsg(t("mobile.bcUnbound"));
+      await restartInstance();
+    } catch (e: any) { setErr(e.message); }
+    setBusy(false);
+  };
+
+  const saveDisplay = async () => {
+    setBusy(true); setErr(""); setMsg("");
+    try {
+      await post("/api/extensions/aiti-channels/display-save", {
+        mode: dispDraft.mode || "compact",
+        tool_messages: dispDraft.tool_messages ?? false,
+        thinking_messages: dispDraft.thinking_messages ?? false,
+      });
+      setMsg(t("mobile.bcSavedRestart"));
       await restartInstance();
     } catch (e: any) { setErr(e.message); }
     setBusy(false);
@@ -486,6 +504,34 @@ export function BotChannelsColumn() {
       {heading}
       {feedback}
       {projectCards}
+      <div style={{ border: "1px solid var(--border)", borderRadius: 10, padding: "10px 12px" }}>
+        <button type="button" style={{ background: "none", border: "none", color: "var(--text)", fontSize: 12, fontWeight: 600, cursor: "pointer", padding: 0, width: "100%", textAlign: "left" }}
+          onClick={() => { setShowDisp(!showDisp); setDispDraft(state.display ? { ...state.display } : { mode: "compact", tool_messages: false, thinking_messages: false }); }}>
+          {t("mobile.bcDisplaySettings")} {state.display?.mode ? <span style={{ color: "var(--text-muted)", fontWeight: 400 }}>{`· ${state.display.mode}`}</span> : null}
+          <span style={{ float: "right", color: "var(--text-muted)" }}>{showDisp ? "▾" : "▸"}</span>
+        </button>
+        {showDisp && (
+          <div style={{ display: "flex", flexDirection: "column", gap: 6, marginTop: 8 }}>
+            {(["full", "compact", "quiet"] as const).map((m) => (
+              <label key={m} style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 12, cursor: "pointer" }}>
+                <input type="radio" name="disp-mode" checked={(dispDraft.mode || "compact") === m} onChange={() => setDispDraft({ ...dispDraft, mode: m })} />
+                {m === "full" ? t("mobile.bcDispFull") : m === "compact" ? t("mobile.bcDispCompact") : t("mobile.bcDispQuiet")}
+              </label>
+            ))}
+            <label style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 12, cursor: "pointer" }}>
+              <input type="checkbox" checked={dispDraft.tool_messages ?? false} onChange={(e) => setDispDraft({ ...dispDraft, tool_messages: e.target.checked })} />
+              {t("mobile.bcDispTools")}
+            </label>
+            <label style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 12, cursor: "pointer" }}>
+              <input type="checkbox" checked={dispDraft.thinking_messages ?? false} onChange={(e) => setDispDraft({ ...dispDraft, thinking_messages: e.target.checked })} />
+              {t("mobile.bcDispThinking")}
+            </label>
+            <button type="button" style={{ ...btn, alignSelf: "flex-start" }} disabled={busy} onClick={() => void saveDisplay()}>
+              {t("mobile.bcSaveDisplay")}
+            </button>
+          </div>
+        )}
+      </div>
       <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
         <button type="button" style={{ ...chip, borderStyle: "dashed", color: "var(--accent)" }}
           onClick={() => { setView({ picker: true, project: projects[0]?.name }); setErr(""); setMsg(""); }}>
