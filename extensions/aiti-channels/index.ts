@@ -1421,6 +1421,8 @@ export default {
           // v3 merge（2026-12-03）: config-gen 不再盲覆——解析当前配置，表单只覆盖它
           // 明确携带的 section；表单没提的项目/平台/display 从现配置原样保留
           // （2026-12-03 事故：表单保存抹掉了 platform-save 新绑的 dingtalk）。
+          const existsNow = fs.existsSync(inst.config);
+          const prevCfg = existsNow ? readConfigFile(inst.config) : null;
           const prevBy = new Map<string, any>((prevCfg?.projects ?? []).map((p: any) => [p.name, p]));
           const formProjectsRaw = Array.isArray(b.projects) ? b.projects.filter((x: any) => x && String(x.name || "").trim()) : [];
           const genProjects: any[] = [];
@@ -1469,10 +1471,8 @@ export default {
             seenNames.add(name);
           }
           if (!genProjects.length) return json({ ok: false, error: "projects 为空：拒绝生成（本端点整份覆盖 config）。请带 projects 数组，或走 config 手动编辑。" }, 400);
-          const exists = existsNow;
-          if (exists && !b.confirmOverwrite) return json({ ok: false, error: `配置已存在（${inst.config}）：整份生成会覆盖现有文件。确认覆盖请带 confirmOverwrite:true 重发。`, overwriteRequired: true }, 409);
+          if (existsNow && !b.confirmOverwrite) return json({ ok: false, error: `配置已存在（${inst.config}）：整份生成会覆盖现有文件。确认覆盖请带 confirmOverwrite:true 重发。`, overwriteRequired: true }, 409);
           // token preservation: reuse the existing management/bridge token unless the form provides one explicitly
-          const prevCfg = existsNow ? readConfigFile(inst.config) : null;
           const mgmtToken = b.management?.token || prevCfg?.management?.token || randomUUID().replace(/-/g, "").slice(0, 24);
           const bridgeToken = b.bridge?.token || prevCfg?.bridge?.token || mgmtToken;
           const toml = renderConfig({
