@@ -21,12 +21,13 @@
  * the local engine = server/tts-service/ (Python, swappable provider) + extension-side proxy/cache.
  */
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, unlinkSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
+import { join, dirname } from "node:path";
 import { homedir } from "node:os";
 import { execFile } from "node:child_process";
 import { watch as fsWatch } from "node:fs";
 import { filterByMode, flagMessage } from "./server/speech-filter.ts";
+import { validateRules } from "@aiti-ai/tts-polyphone";
 import { ttsCacheDir, cleanExpired, lruEvict, cacheStats, findCacheFile, contentTypeOf } from "./server/tts-cache.ts";
 import { synthesizeLocal, probeLocal, LocalTtsError } from "./server/tts-local.ts";
 import {
@@ -948,11 +949,15 @@ export default {
     // assistant 消息 hover 操作区：朗读这条/停止朗读
     assistantMessageActions: [{ id: "read", label: "i18n:it.read.label" }],
     // 设置面板（dialogs 插槽）
-    dialogs: [{ id: "settings", label: "i18n:it.settings.label" }],
+    dialogs: [{ id: "settings", label: "i18n:it.settings.label" }, { id: "pronounce", label: "i18n:speek.pronounceMap.label" }],
     // Commands catalog slot (no render point anywhere): app-center surfaces this as the
     // "read-aloud settings" action card; click materializes the client, whose registered
     // meta.onClick opens the settings dialog.
-    commands: [{ id: "settings", label: "i18n:it.settings.label", title: "i18n:it.settings.title", icon: "icons/sliders-horizontal.svg", keywords: ["settings", "设置", "voice", "音色"] }],
+    commands: [
+      { id: "settings", label: "i18n:it.settings.label", title: "i18n:it.settings.title", icon: "icons/sliders-horizontal.svg", keywords: ["settings", "设置", "voice", "音色"] },
+      // app-center action card: polyphone mapping manager (opens the standalone dialog)
+      { id: "pronounce", label: "i18n:speek.pronounceMap.label", title: "i18n:speek.pronounceMap.title", icon: "icons/volume-2.svg", keywords: ["polyphone", "多音字", "映射", "mapping", "朗读", "pronunciation"] },
+    ],
     i18n: {
       "zh-CN": {
         "it.read.label": "朗读这条回复",
@@ -1069,6 +1074,22 @@ export default {
         "speek.speed.titleEdge": "edge-tts 服务端语速",
         "speek.minChars.label": "忽略短回复（少于 N 字不读）",
         "speek.pronounce.label": "多音字消歧",
+        "speek.pronounceMap.label": "多音字映射",
+        "speek.pronounceMap.title": "多音字映射（共享配置）",
+        "speek.pronounceMap.manage": "管理映射",
+        "speek.polyphoneMap.intro": "内置默认表覆盖常见易错词；下方用户映射保存到共享配置文件（aiti-video-studio 朗读管线同样读取）。替换只作用于朗读发音，屏幕文字不变。",
+        "speek.polyphoneMap.userTitle": "用户映射",
+        "speek.polyphoneMap.userEmpty": "还没有自定义映射",
+        "speek.polyphoneMap.fromPh": "原文（如 杉山系统）",
+        "speek.polyphoneMap.toPh": "替身（同音同调，如 山山系统）",
+        "speek.polyphoneMap.notePh": "备注",
+        "speek.polyphoneMap.del": "删除这条映射",
+        "speek.polyphoneMap.add": "＋ 添加映射",
+        "speek.polyphoneMap.save": "保存",
+        "speek.polyphoneMap.saved": "已保存并即时生效",
+        "speek.polyphoneMap.saveFailed": "保存失败",
+        "speek.polyphoneMap.builtinTitle": "内置默认表（只读）",
+        "speek.polyphoneMap.regexTag": "正则",
         "speek.pronounce.title": "朗读时把易错多音字替换成同音同调替身字（如 一行代码→一航代码），屏幕文字不变；关闭可对比原始读音",
         "speek.steer.label": "开启跟读时注入「朗读模式」提示词（让 AI 输出自带朗读优化）",
         "speek.background.label": "允许后台继续朗读",
@@ -1281,6 +1302,22 @@ export default {
         "speek.speed.titleEdge": "edge-tts server-side rate",
         "speek.minChars.label": "Skip short replies (shorter than N characters)",
         "speek.pronounce.label": "Polyphone fix",
+        "speek.pronounceMap.label": "Polyphone mappings",
+        "speek.pronounceMap.title": "Polyphone mappings (shared config)",
+        "speek.pronounceMap.manage": "Manage",
+        "speek.polyphoneMap.intro": "The built-in table covers common misreads; user mappings below are saved to a shared config file (aiti-video-studio's narration pipeline reads the same file). Rewriting affects pronunciation only — on-screen text stays untouched.",
+        "speek.polyphoneMap.userTitle": "User mappings",
+        "speek.polyphoneMap.userEmpty": "No custom mappings yet",
+        "speek.polyphoneMap.fromPh": "original (e.g. 杉山系统)",
+        "speek.polyphoneMap.toPh": "stand-in (same sound+tone)",
+        "speek.polyphoneMap.notePh": "note",
+        "speek.polyphoneMap.del": "Delete this mapping",
+        "speek.polyphoneMap.add": "＋ Add mapping",
+        "speek.polyphoneMap.save": "Save",
+        "speek.polyphoneMap.saved": "Saved and applied live",
+        "speek.polyphoneMap.saveFailed": "Save failed",
+        "speek.polyphoneMap.builtinTitle": "Built-in defaults (read-only)",
+        "speek.polyphoneMap.regexTag": "regex",
         "speek.pronounce.title": "Rewrite error-prone polyphones to same-sound stand-ins while reading (e.g. a line of code reads háng); on-screen text is untouched. Toggle off to compare the raw pronunciation",
         "speek.steer.label": "Inject the read-aloud prompt when follow mode is enabled (AI optimizes output for listening)",
         "speek.background.label": "Keep reading in the background",
@@ -1471,6 +1508,40 @@ export default {
 
     async api(req: Request, ctx: ApiCtxLike) {
       const [action] = ctx.path;
+
+      // ── polyphone user mappings (shared file; aiti-video-studio reads the same file) ──
+      // File: <configDir>/polyphone-rules.json = { version, updatedAt, rules: PolyphoneRule[] }
+      // GET /polyphone/rules — read (missing file → empty array)
+      // PUT /polyphone/rules — validate (validateRules; errors → 400) + atomic write
+      if (action === "polyphone" && ctx.path[1] === "rules") {
+        const file = join(ctx.configDir || fallbackDataDir(), "polyphone-rules.json");
+        if (ctx.method === "GET") {
+          let rules = [];
+          let updatedAt = null;
+          try {
+            const parsed = JSON.parse(readFileSync(file, "utf8"));
+            if (Array.isArray(parsed?.rules)) rules = parsed.rules;
+            updatedAt = parsed?.updatedAt ?? null;
+          } catch { /* missing/corrupt file → empty */ }
+          return json({ ok: true, rules, updatedAt, path: file });
+        }
+        if (ctx.method === "PUT" || ctx.method === "POST") {
+          const body = await req.json().catch(() => null);
+          const rules = Array.isArray(body?.rules) ? body.rules : null;
+          if (!rules) return json({ ok: false, error: "body.rules must be an array" }, 400);
+          const v = validateRules(rules);
+          if (v.errors.length) return json({ ok: false, errors: v.errors, warnings: v.warnings }, 400);
+          const tmp = `${file}.tmp`;
+          mkdirSync(dirname(file), { recursive: true });
+          writeFileSync(tmp, JSON.stringify({ version: 1, updatedAt: Date.now(), rules }, null, 2) + "\n", "utf8");
+          try {
+            renameSync(tmp, file); // atomic swap; a torn file can never be observed
+          } catch (e) {
+            return json({ ok: false, error: `write failed: ${e?.message || e}` }, 500);
+          }
+          return json({ ok: true, rules, warnings: v.warnings });
+        }
+      }
 
       // ── local engine: progress SSE, info, ensure, control, voice management ────────────
       // GET /tts/progress — prepare.json phase stream (fs.watch; no polling, closes on terminal)
