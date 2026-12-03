@@ -96,6 +96,16 @@ export function GitMenu(p: GitMenuProps) {
 
   const groups = buildGitMenuGroups({ engine: p.engine, changesOpen: p.changesOpen, extraItems: p.extraItems ?? [] });
 
+  const runAction = (action: string) => {
+    p.onClose();
+    if (action === "graph") p.onGraph?.();
+    else if (action === "branchPanel") p.onBranchPanel();
+    else if (action === "plan") p.onPlan?.();
+    else if (action === "changes") p.onChanges?.();
+    else if (action === "commit") p.onCommit?.();
+    else if (action === "refresh") p.onRefresh?.();
+  };
+
   return (
     <div ref={boxRef} data-git-menu="1" role="menu"
       style={{ position: "fixed", left: pos ? pos.left : -99999, top: pos ? pos.top : -99999, zIndex: p.zIndex ?? 400,
