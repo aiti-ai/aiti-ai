@@ -1140,11 +1140,18 @@ function TabOriginal() {
 /** ③ Chat = live chat stream + session management (delete/outbound) + message log */
 function TabChatView() {
   const projects: string[] = ((state.status?.cfg?.projects) || []).map((p: any) => p.name);
+  // 方案 §3.5：会话工作台为主视图；活跃会话/IM 广播/消息日志收进第二 tab，替代三段平铺
+  const [view, setView] = useState<"chat" | "imlog">("chat");
+  const tabBtn = (k: "chat" | "imlog", label: string) => (
+    <button style={{ ...btnStyle, background: view === k ? "rgba(99,102,241,0.12)" : "transparent", color: view === k ? "var(--accent, #4f46e5)" : "var(--text-muted, #6b7280)", borderColor: view === k ? "rgba(99,102,241,0.4)" : C.border }} onClick={() => setView(k)}>{label}</button>
+  );
   return (
-    <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
-      <TabChat instance={state.curInstance} projects={projects} />
-      <TabSessions />
-      <TabMsgLog />
+    <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+      <div style={{ display: "flex", gap: 8 }}>
+        {tabBtn("chat", t("会话工作台"))}
+        {tabBtn("imlog", t("IM 广播与日志"))}
+      </div>
+      {view === "chat" ? <TabChat instance={state.curInstance} projects={projects} /> : <><TabSessions /><TabMsgLog /></>}
     </div>
   );
 }
