@@ -1828,9 +1828,11 @@ export default {
         // 项目（待重启/实例未运行）在 cc-connect 侧必 404 —— 直接改 config 删除
         if (method === "DELETE" && /^projects\/[^/]+$/.test(sub)) {
           const name = decodeURIComponent(sub.split("/")[1]);
-          const st0 = await m.probe(mOpts);
-          const runtimeNames = new Set((st0.cfg && st0.cfg.projects || []).map((x: any) => x.name));
-          const inRuntime = st0.running && runtimeNames.has(name);
+          // 运行时清单以 cc-connect mgmt 为准（st.cfg 是 config 解析，含未加载项目）
+          const rl = await mgmtApi(mOpts, "GET", "projects");
+          const mgmtPayload0 = rl.data?.data || rl.data || {};
+          const runtimeNames = new Set(Array.isArray(mgmtPayload0.projects) ? mgmtPayload0.projects.map((x: any) => x.name) : []);
+          const inRuntime = rl.status === 200 && runtimeNames.has(name);
           if (!inRuntime) {
             try {
               botchannels.removeProject(bcCtx(), (form: any) => renderConfig(form), name);
