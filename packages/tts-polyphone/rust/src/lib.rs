@@ -50,11 +50,21 @@ pub struct Rule {
 
 impl Rule {
     pub fn literal(from: impl Into<String>, to: impl Into<String>) -> Self {
-        Rule { from: from.into(), to: to.into(), regex: false, note: None }
+        Rule {
+            from: from.into(),
+            to: to.into(),
+            regex: false,
+            note: None,
+        }
     }
 
     pub fn regex(from: impl Into<String>, to: impl Into<String>) -> Self {
-        Rule { from: from.into(), to: to.into(), regex: true, note: None }
+        Rule {
+            from: from.into(),
+            to: to.into(),
+            regex: true,
+            note: None,
+        }
     }
 }
 
@@ -83,9 +93,15 @@ fn compile(rule: &Rule) -> Compiled {
         let re = Regex::new(&rule.from).unwrap_or_else(|e| {
             panic!("invalid regex source {:?}: {}", rule.from, e);
         });
-        Compiled::Regex { re, to: rule.to.clone() }
+        Compiled::Regex {
+            re,
+            to: rule.to.clone(),
+        }
     } else {
-        Compiled::Literal { from: rule.from.clone(), to: rule.to.clone() }
+        Compiled::Literal {
+            from: rule.from.clone(),
+            to: rule.to.clone(),
+        }
     }
 }
 
@@ -121,10 +137,14 @@ impl TtsPolyphone {
         let items: Vec<Rule> = serde_json::from_value(match parsed {
             serde_json::Value::Array(a) => serde_json::Value::Array(a),
             serde_json::Value::Object(mut o) => {
-                let rules = o.remove("rules").unwrap_or(serde_json::Value::Null);
-                rules
+                o.remove("rules").unwrap_or(serde_json::Value::Null)
             }
-            _other => return Err(serde_json::Error::io(std::io::Error::new(std::io::ErrorKind::InvalidInput, "expected array or object with rules"))),
+            _other => {
+                return Err(serde_json::Error::io(std::io::Error::new(
+                    std::io::ErrorKind::InvalidInput,
+                    "expected array or object with rules",
+                )))
+            }
         })?;
         Ok(self.add_rules(items))
     }
@@ -147,7 +167,9 @@ impl TtsPolyphone {
                     // `$1` immediately followed by a non-ASCII char, e.g. "$1航")
                     let template = to.as_str();
                     out = re
-                        .replace_all(&out, |caps: &fancy_regex::Captures| expand_template(template, caps))
+                        .replace_all(&out, |caps: &fancy_regex::Captures| {
+                            expand_template(template, caps)
+                        })
                         .into_owned();
                 }
             }
@@ -175,7 +197,11 @@ fn expand_template(template: &str, caps: &fancy_regex::Captures) -> String {
                 j += 1;
             }
             if j > start {
-                let n: usize = chars[start..j].iter().collect::<String>().parse().unwrap_or(0);
+                let n: usize = chars[start..j]
+                    .iter()
+                    .collect::<String>()
+                    .parse()
+                    .unwrap_or(0);
                 if let Some(m) = caps.get(n) {
                     out.push_str(m.as_str());
                 }
@@ -210,7 +236,13 @@ pub fn apply_rules(text: &str, rules: &[Rule]) -> String {
         }
         if r.regex {
             match fancy_regex::Regex::new(&r.from) {
-                Ok(re) => out = re.replace_all(&out, |caps: &fancy_regex::Captures| expand_template(&r.to, caps)).into_owned(),
+                Ok(re) => {
+                    out = re
+                        .replace_all(&out, |caps: &fancy_regex::Captures| {
+                            expand_template(&r.to, caps)
+                        })
+                        .into_owned()
+                }
                 Err(_) => continue, // invalid regex source: skip, validate_rules() reports it
             }
         } else if out.contains(&r.from) {
@@ -263,7 +295,10 @@ pub fn validate_rules(rules: &[Rule]) -> (Vec<String>, Vec<String>) {
         if r.from == r.to {
             warnings.push(format!("{}: from == to — no-op rule", tag));
         }
-        if ['。', '！', '？', '；', '，', '、', '|'].iter().any(|c| r.to.contains(*c)) {
+        if ['。', '！', '？', '；', '，', '、', '|']
+            .iter()
+            .any(|c| r.to.contains(*c))
+        {
             warnings.push(format!("{}.to contains sentence punctuation — may disturb sentence-split subtitle segmentation", tag));
         }
         if r.regex {
@@ -304,7 +339,10 @@ mod tests {
 
     #[test]
     fn generic_words_are_never_rewritten() {
-        assert_eq!(rewrite("执行计划和银行行李安排。"), "执行计划和银行行李安排。");
+        assert_eq!(
+            rewrite("执行计划和银行行李安排。"),
+            "执行计划和银行行李安排。"
+        );
         assert_eq!(rewrite("招标流程"), "招标流程");
     }
 
