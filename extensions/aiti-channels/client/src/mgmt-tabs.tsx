@@ -285,7 +285,7 @@ export function TabSkills({ instance }: { instance: string }) {
         <div key={p.name} style={{ ...cardStyle, display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
           <span style={{ fontSize: 12.5, fontWeight: 700 }}>{p.display_name || p.name}</span>
           {(p.tags || []).slice(0, 4).map((tg) => <span key={tg} style={chip("rgba(99,102,241,0.12)", "var(--accent, #6366f1)")}>{tg}</span>)}
-          <span style={{ ...hintBox, flex: 1, minWidth: 200, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{p.description_zh || p.description || ""}</span>
+          <span style={{ ...hintBox, flex: 1, minWidth: 200, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{p.description || p.description_zh || ""}</span>
           {p.featured && <span style={chip("rgba(245,158,11,0.16)", "#d97706")}>{t("Featured")}</span>}
         </div>
       ))}
