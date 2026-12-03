@@ -58,6 +58,57 @@ export function middleEllipsisPath(path: string, max = 28): string {
   return middleEllipsisName(path, max);
 }
 
+/** Pixel-fitting variant of middleEllipsisName: return the full name while it
+ *  measures within maxWidthPx, and only when it really overflows find the largest
+ *  character budget whose abbreviated form still fits. `measure` returns the
+ *  rendered px width of a string (the caller owns the font — usually canvas
+ *  measureText with the row's computed style). The plain function uses a fixed
+ *  character budget, which abbreviates names even in wide containers; use this
+ *  variant on surfaces whose real width is known at render time. */
+export function middleEllipsisNameToFit(
+  name: string,
+  maxWidthPx: number,
+  measure: (s: string) => number,
+): string {
+  return fitByBudget(name, maxWidthPx, measure, (s, max) => middleEllipsisName(s, max));
+}
+
+/** Same fitting loop for the path form (middleEllipsisPath). */
+export function middleEllipsisPathToFit(
+  path: string,
+  maxWidthPx: number,
+  measure: (s: string) => number,
+): string {
+  return fitByBudget(path, maxWidthPx, measure, (s, max) => middleEllipsisPath(s, max));
+}
+
+function fitByBudget(
+  text: string,
+  maxWidthPx: number,
+  measure: (s: string) => number,
+  abbrev: (s: string, max: number) => string,
+): string {
+  if (!text || !(maxWidthPx > 0)) return text;
+  if (measure(text) <= maxWidthPx) return text;
+  // Binary search the largest budget that still fits: the abbreviated output
+  // grows with the budget, so the predicate is monotonic. Floor the budget at 4
+  // so even ultra-narrow containers keep a readable head+tail form.
+  let lo = 4;
+  let hi = text.length;
+  let best = abbrev(text, lo);
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1;
+    const out = abbrev(text, mid);
+    if (measure(out) <= maxWidthPx) {
+      best = out;
+      lo = mid + 1;
+    } else {
+      hi = mid - 1;
+    }
+  }
+  return best;
+}
+
 /** CSS fallback for narrow containers: the JS abbreviation has a fixed character
  *  budget, and on narrow surfaces (mobile tabs, compact toolbars) the container may
  *  still be too small for it — a plain ellipsis would then cut the TAIL again and
