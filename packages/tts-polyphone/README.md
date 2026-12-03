@@ -68,6 +68,9 @@ npx -y @aiti-ai/tts-polyphone -i "一行代码快速演示"                 # �
 npx -y @aiti-ai/tts-polyphone -f input.txt -o spoken.txt           # ③ file -> file
 npx -y @aiti-ai/tts-polyphone input.txt --json                     # ④ positional + JSON report
 npx -y @aiti-ai/tts-polyphone --no-defaults --rules rules.json -f in.txt
+npx -y @aiti-ai/tts-polyphone -i "文案" -l ./my-mappings.json       # ⑤ load a mapping library (file)
+npx -y @aiti-ai/tts-polyphone -i "文案" -l https://x/lib.json       #     …or an http(s) URL
+npx -y @aiti-ai/tts-polyphone -i "文案" -l a.json -l b.json         #     repeatable, merged in order
 npx -y @aiti-ai/tts-polyphone --validate rules.json                # validate a rules file
 npx -y @aiti-ai/tts-polyphone --list-defaults                      # built-in table as JSON
 ```
@@ -79,7 +82,9 @@ java -cp tts-polyphone.jar pw.aiti.ttspolyphone.Cli -i "一行代码"   # Java (
 cargo run -p tts-polyphone -- -i "一行代码"                         # Rust (bin target)
 ```
 
-Options: `--rules <file>` · `--no-defaults` · `-o/--out <file>` · `--json` · `--validate <file>` · `--list-defaults` · `-h/--help` · `-V/--version`. Exit codes: 0 ok · 1 usage/IO error · 2 rule validation failed.
+Options: `-i/--input` · `-f/--file` · `-o/--out` · `-l/--lib` (mapping library: file or http(s) URL, repeatable) · `--rules <file>` · `--no-defaults` · `--json` · `--validate <file>` · `--list-defaults` · `-h/--help` · `-V/--version`.
+
+**Rule precedence**: built-in defaults → `--rules` → `-l` libraries (in the order given); later entries override earlier ones for the same key. A library accepts three shapes: `[{from,to}]`, `{rules:[…]}`, or the flat shorthand `{"原文":"替身"}` — so an AI can hand over a plain word→word map. Exit codes: 0 ok · 1 usage/IO error · 2 rule validation failed.
 
 Rule files are JSON arrays: `[{"from": "杉山系统", "to": "山山系统", "note": "shan1"}]`.
 

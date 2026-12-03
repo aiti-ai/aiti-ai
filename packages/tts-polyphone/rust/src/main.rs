@@ -51,6 +51,7 @@ impl CliError {
 
 fn rewrite_args(argv: &[String]) -> Result<String, CliError> {
     let mut rules_file: Option<String> = None;
+    let mut lib_sources: Vec<String> = Vec::new();
     let mut out_file: Option<String> = None;
     let mut no_defaults = false;
     let mut inline_text: Option<String> = None;
@@ -77,6 +78,7 @@ fn rewrite_args(argv: &[String]) -> Result<String, CliError> {
             "-i" | "--input" => { inline_text = Some(next()?); i += 1; }
             "-f" | "--file" => { in_file = Some(next()?); i += 1; }
             "-o" | "--out" => { out_file = Some(next()?); i += 1; }
+            "-l" | "--lib" => { lib_sources.push(next()?); i += 1; }
             "--rules" => { rules_file = Some(next()?); i += 1; }
             "--validate" => { validate_file = Some(next()?); i += 1; }
             "--" => { inputs.extend(argv[i + 1..].iter().cloned()); i = argv.len(); }
@@ -126,6 +128,44 @@ fn rewrite_args(argv: &[String]) -> Result<String, CliError> {
         return Ok(String::new());
     }
 
+    // `-l/--lib`: mapping libraries (file paths; http(s) needs an HTTP client dependency
+    // that this zero-extra-dep crate deliberately avoids — fetch with curl/wget instead)
+    let mut lib_rules: Vec<Rule> = Vec::new();
+    for src in &lib_sources {
+        if src.starts_with("http://") || src.starts_with("https://") {
+            return Err(CliError::io(format!(
+                "{src}: URL libraries are not supported by the Rust CLI (fetch it first, e.g. curl -o lib.json {src}, then pass the file)"
+            )));
+        }
+        let raw = std::fs::read_to_string(src)
+            .map_err(|e| CliError::io(format!("library not found: {src} ({e})")))?;
+        let parsed: serde_json::Value = serde_json::from_str(&raw)
+            .map_err(|e| CliError::io(format!("invalid JSON in library {src}: {e}")))?;
+        let val = match parsed {
+            serde_json::Value::Array(a) => serde_json::Value::Array(a),
+            serde_json::Value::Object(ref o) if o.get("rules").map(|r| r.is_array()).unwrap_or(false) => {
+                o.get("rules").cloned().unwrap_or(serde_json::Value::Null)
+            }
+            serde_json::Value::Object(ref o) => {
+                // flat map shorthand { "from": "to" }
+                let mut arr = Vec::new();
+                for (k, v) in o.iter() {
+                    if let serde_json::Value::String(t) = v {
+                        let mut m = serde_json::Map::new();
+                        m.insert("from".into(), serde_json::Value::String(k.clone()));
+                        m.insert("to".into(), serde_json::Value::String(t.clone()));
+                        arr.push(serde_json::Value::Object(m));
+                    }
+                }
+                serde_json::Value::Array(arr)
+            }
+            _ => return Err(CliError::io(format!("library {src}: expected rules array / {{rules}} / flat map"))),
+        };
+        let rules: Vec<Rule> = serde_json::from_value(val)
+            .map_err(|e| CliError::io(format!("library {src}: {e}")))?;
+        lib_rules.extend(rules);
+    }
+
     let mut user_rules: Vec<Rule> = Vec::new();
     if let Some(rf) = &rules_file {
         user_rules = load_rules_file(rf)?;
@@ -142,7 +182,7 @@ fn rewrite_args(argv: &[String]) -> Result<String, CliError> {
     }
 
     let defaults: Vec<Rule> = if no_defaults { Vec::new() } else { default_rules().to_vec() };
-    let rules = merge_rules(&[&defaults, &user_rules]);
+    let rules = merge_rules(&[&defaults, &user_rules, &lib_rules]);
     let rewrite = |text: &str| apply_rules(text, &rules);
 
     // input priority: -i > -f > positional (file if it exists, else inline) > stdin
@@ -189,6 +229,7 @@ Options:\n\
   -i, --input <text>  inline text to rewrite (highest priority)\n\
   -f, --file <path>   read text from a file\n\
   -o, --out <file>    write result to a file instead of stdout\n\
+  -l, --lib <src>     load a mapping library (file path or http(s) URL); repeatable
   --rules <file>      extra rules (JSON array of {{from,to,regex?,note?}})\n\
   --no-defaults       disable the built-in default table\n\
   --validate <file>   validate a rules file; exit 2 on errors\n\
