@@ -76,6 +76,8 @@ test("defaults: 行 hang2 context rules hit counts and line refs", () => {
   assert.equal(applyPolyphone("3行命令"), "3航命令");
   assert.equal(applyPolyphone("一行注释"), "一航注释");
   assert.equal(applyPolyphone("第3行，点击按钮"), "第3航，点击按钮");
+  assert.equal(applyPolyphone("第一百行，重点看这里"), "第一百航，重点看这里");
+  assert.equal(applyPolyphone("第十二行的函数"), "第十二航的函数");
   assert.equal(applyPolyphone("第12行的函数"), "第12航的函数");
   assert.equal(applyPolyphone("约3行，主要实现登录"), "约3航，主要实现登录");
   assert.equal(applyPolyphone("共十行。"), "共十航。");

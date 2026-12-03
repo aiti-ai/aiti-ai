@@ -47,10 +47,10 @@ export const DEFAULT_RULES = [
   },
   {
     // "第3行" — row/line number is always hang2 // cjk-ok
-    from: "(?<=第)([0-9０-９]+)\\s*行",
+    from: "(?<=第)([0-9０-９零〇一二两三四五六七八九十百千万亿]+)\\s*行",
     to: "$1航",
     regex: true,
-    note: "hang2 — 第N行 line reference",
+    note: "hang2 — 第N行 line reference (arabic + Chinese numerals)",
   },
   {
     // "约3行，/共十行。" — sentence-final line counts // cjk-ok
