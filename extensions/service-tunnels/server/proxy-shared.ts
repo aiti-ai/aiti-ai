@@ -83,7 +83,10 @@ export function getAllowLocalPending(): { pending: boolean; expiresAt: number } 
   return { pending: exp !== undefined && exp > Date.now(), expiresAt: exp ?? 0 };
 }
 
-function normalizeHost(raw: string): string {
+/** Normalize a Host/hostname for gate comparisons: lowercase, no leading
+ *  dot, no port. Exported for the self-state reporter (PI_WEB_HOSTNAME →
+ *  allowHost prefill must compare equal to request Host values). */
+export function normalizeHost(raw: string): string {
   return raw.trim().toLowerCase().replace(/^\\./, "").replace(/:\d{1,5}$/, "");
 }
 
