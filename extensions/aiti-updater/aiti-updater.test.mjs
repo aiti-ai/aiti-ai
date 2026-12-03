@@ -1256,6 +1256,22 @@ test("GET runform：无 config → unknown", async () => {
   assert.equal(j.form, "manual"); // no cgroup unit in tests → bare process
 });
 
+test("GET runform：win32 SCM 服务（probe）→ form=service + serviceName，无 systemd unit", async () => {
+  setSelfFormProbe(() => ({ kind: "windows-service", serviceName: "piweb" }));
+  try {
+    const res = await ext.server.api(
+      new Request("http://h/api/extensions/aiti-updater/runform", { method: "GET" }),
+      { ...apiCtx("GET", "runform"), configDir: sandbox },
+    );
+    const j = await res.json();
+    assert.equal(j.form, "service", "SCM ownership decides managed hosting");
+    assert.equal(j.serviceName, "piweb", "SCM name surfaced via serviceName");
+    assert.equal(j.unit, null, "win32 has no systemd unit");
+  } finally {
+    setSelfFormProbe(null);
+  }
+});
+
 test("POST register：生成 register-service config（argv/cwd/env 采样 + body 覆盖）", async () => {
   const res = await ext.server.api(
     new Request("http://h/api/extensions/aiti-updater/register", {
@@ -1382,6 +1398,24 @@ test("GET run-status：降级——config 不可读 + systemctl 失败 → form=
   } finally {
     setSpawnRunner(ORIGINAL_SPAWN_RUNNER);
     fs.rmSync(settingsFile, { force: true });
+  }
+});
+
+test("GET run-status：win32 SCM 服务（probe → windows-service）→ form=service，SCM 名优先", async () => {
+  setSelfFormProbe(() => ({ kind: "windows-service", serviceName: "piweb-nssm" }));
+  try {
+    const res = await ext.server.api(
+      new Request("http://h/api/extensions/aiti-updater/run-status", { method: "GET" }),
+      { ...apiCtx("GET", "run-status"), configDir: sandbox },
+    );
+    assert.equal(res.status, 200);
+    const j = await res.json();
+    assert.equal(j.form, "service", "an SCM-owned process is managed hosting");
+    assert.equal(j.serviceName, "piweb-nssm", "SCM service name wins even without a config service block");
+    assert.equal(j.manager, "win-service", "NSSM/native both ride the win-service manager");
+    assert.ok(j.unit == null, "win32 carries no systemd unit");
+  } finally {
+    setSelfFormProbe(null);
   }
 });
 
