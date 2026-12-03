@@ -33,7 +33,7 @@ export const DEFAULT_RULES = [
   //    exclude them; test/polyphone.test.mjs covers the negatives) ──
   {
     // "一行代码/每行文本/十行注释..." — counting word before 行 + noun of line-like content // cjk-ok
-    from: "(?<=[0-9０-９一二两三四五六七八九十每单多首末该逐])行(?=(代码|命令|日志|配置|文本|注释|说明|脚本|样式|规则))",
+    from: "(?<=[0-9０-９零〇一二两三四五六七八九十百千万亿每单多首末该逐])行(?=(代码|命令|日志|配置|文本|注释|说明|脚本|样式|规则))",
     to: "航",
     regex: true,
     note: "hang2 — count/ordinal + line + line-like noun",
@@ -54,14 +54,14 @@ export const DEFAULT_RULES = [
   },
   {
     // "约3行，/共十行。" — sentence-final line counts // cjk-ok
-    from: "([0-9０-９一二两三四五六七八九十]+)\\s*行(?=[，。；、！？.!,;\\n]|$)",
+    from: "([0-9０-９零〇一二两三四五六七八九十百千万亿]+)\\s*行(?=[，。；、！？.!,;\\n]|$)",
     to: "$1航",
     regex: true,
     note: "hang2 — sentence-final N行 line count",
   },
   {
     // "3行4列/5 行 3 列" — table geometry // cjk-ok
-    from: "行(?=\\s*[0-9０-９一二两三四五六七八九十]+\\s*列)",
+    from: "行(?=\\s*[0-9０-９零〇一二两三四五六七八九十百千万亿]+\\s*列)",
     to: "航",
     regex: true,
     note: "hang2 — N行M列 table shape",

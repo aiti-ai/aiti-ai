@@ -1,8 +1,10 @@
 # @aiti-ai/tts-polyphone
 
-> Chinese TTS polyphone disambiguation via same-pronunciation text rewriting — literal + regex rules, zero dependencies, curated defaults built from community pronunciation-correction tables.
+> Chinese TTS polyphone disambiguation via same-pronunciation rewriting (多音字同音字替换) — literal + regex rules, curated defaults, **library + CLI**, zero npm dependencies. Ports for **Java (Maven)** and **Rust (crates.io)**.
 
-Neural TTS engines expose no reliable pronunciation-markup channel: the free Edge endpoint escapes SSML (`<phoneme>` is read literally), local models (HoJo, Qwen3) take plain text, and the browser Web Speech API has no phoneme control. The one universally working trick is **rewriting** (同音字改写): replace a word with a same-sound, same-tone stand-in for synthesis input only, while the visible text stays untouched — callers keep display text and audio text separate.
+中文多音字朗读纠正库：把「一行代码」（读 háng）这类易错词在**合成输入**里改写成同音同调替身字（读「一航代码」），屏幕展示文字保持原文。附带 CLI（`npx @aiti-ai/tts-polyphone`）与中文说明，见下。
+
+Neural TTS engines expose no reliable pronunciation-markup channel: the free Edge endpoint escapes SSML (`<phoneme>` is read literally), local models (HoJo, Qwen3) take plain text, and the browser Web Speech API has no phoneme control. The one universally working trick is **rewriting** (同音字替换): replace a word with a same-sound, same-tone stand-in for synthesis input only, while the visible text stays untouched — callers keep display text and audio text separate.
 
 Example: `一行代码` (a line of code, "yī háng") is easily misread as "yī xíng". The default rules rewrite the synthesis input to `一航代码` (identical audio, correct reading); the screen keeps showing `一行代码`.
 
@@ -12,7 +14,18 @@ Example: `一行代码` (a line of code, "yī háng") is easily misread as "yī 
 npm install @aiti-ai/tts-polyphone
 ```
 
-## Usage
+Library (Node ≥ 18 / browser bundles), CLI (any Node, via `npx`), plus ports:
+
+| Language | Package | Install |
+|---|---|---|
+| JavaScript / TypeScript | `@aiti-ai/tts-polyphone` (npm) | `npm i @aiti-ai/tts-polyphone` |
+| CLI (any runtime that runs npx) | same package, `bin: tts-polyphone` | `npx @aiti-ai/tts-polyphone` |
+| Java | `pw.aiti:tts-polyphone` (Maven Central) | see `java/` |
+| Rust | `tts-polyphone` (crates.io) | `cargo add tts-polyphone`, see `rust/` |
+
+All ports share the same rule table and semantics; the Rust crate adds `fancy-regex` (lookaround support — the std regex crate lacks lookbehind), everything else is dependency-free.
+
+## Usage (library)
 
 ```js
 import { applyPolyphone, applyRules, mergeRules, validateRules, DEFAULT_RULES } from "@aiti-ai/tts-polyphone";
@@ -34,6 +47,23 @@ applyPolyphone("产品名杉山", {
 
 **Never apply the result to text you display.** This is synthesis input only; keep it in a separate field from the visible copy (the aiti-ai-speek and aiti-video-studio integrations store display text and narration separately for exactly this reason).
 
+## Usage (CLI)
+
+```sh
+echo "一行代码快速演示，中标了。" | npx -y @aiti-ai/tts-polyphone
+# → 一航代码快速演示，众标了。
+
+npx -y @aiti-ai/tts-polyphone input.txt -o spoken.txt            # file -> file
+npx -y @aiti-ai/tts-polyphone input.txt --json                   # { input, output, applied }
+npx -y @aiti-ai/tts-polyphone --no-defaults --rules rules.json in.txt
+npx -y @aiti-ai/tts-polyphone --validate rules.json              # validate a rules file
+npx -y @aiti-ai/tts-polyphone --list-defaults                    # built-in table as JSON
+```
+
+Options: `--rules <file>` · `--no-defaults` · `-o/--out <file>` · `--json` · `--validate <file>` · `--list-defaults` · `-h/--help` · `-V/--version`. Exit codes: 0 ok · 1 usage/IO error · 2 rule validation failed.
+
+Rule files are JSON arrays: `[{"from": "杉山系统", "to": "山山系统", "note": "shan1"}]`.
+
 ## API
 
 | Export | Signature | Description |
@@ -49,11 +79,30 @@ applyPolyphone("产品名杉山", {
 Two kinds, hand-reviewed:
 
 1. **Literal word rules** for words the community tables report as misread by Microsoft/Azure-family voices (which the Edge endpoint shares): e.g. `老本行→老本航` (háng), `中标→众标` (zhòng), `刹车→杀车` (shā), `湖泊→湖坡` (pō), `地壳→地峭` (qiào), `曝光→爆光` (bào), `抗住→扛住` (káng), `朝鲜→朝显` (xiǎn)…
-2. **Context-anchored regex rules** for the pervasive 行 háng/xíng pair: `一行代码/每行文本/3行命令→…航`, `一行人→一形人` (xíng), `第3行→第3航`, `约3行，→约3航，`, `3行4列→3航4列`. Generic xíng words (执行/银行/行李/旅行) never match — covered by negative tests.
+2. **Context-anchored regex rules** for the pervasive 行 háng/xíng pair: `一行代码/每行文本/3行命令/一百行/三千行/一百二十三行 → …航`, `一行人→一形人` (xíng), `第3行→第3航`, `约3行，→约3航，`, `3行4列→3航4列`. Generic xíng words (执行/银行/行李/旅行) never match — covered by negative tests. Digit classes accept `0-9`, fullwidth `０-９` and Chinese numerals 一两三四五六七八九十百千万亿零〇.
 
 Every stand-in is same-sound **and** same-tone, so a rule stays harmless even when the engine already pronounces the original correctly (the audio is identical). Unit tests lock each stand-in reading via `pinyin-pro` (devDependency, not shipped).
 
 Proper nouns and rare literary words (人名、书名、古风词) are deliberately excluded from defaults; add them per-project as caller rules.
+
+## 中文说明（多音字朗读纠正）
+
+中文多音字（「一行代码」的行 = háng /「一行人」的行 = xíng）在主流 TTS 引擎里都没有可靠的读音标记通道，
+本库用**同音同调替身字改写**：只改写送给 TTS 的文本，屏幕展示文字保持原文。
+
+```sh
+echo "一行代码快速演示，中标了。" | npx -y @aiti-ai/tts-polyphone
+# 输出：一航代码快速演示，众标了。
+```
+
+- 默认表覆盖常见易错词与「行」的语境读法（一行/第N行/N行M列/一行人 等，数字支持 0-9、全角与中文 一~十/百/千/万/亿）；
+- 专有名词读错时用 `--rules` 自定义规则（`{"from":"原词","to":"同音同调替身"}`）；
+- 规则即数据：`--validate` 校验、`--list-defaults` 查看内置表；
+- 搜索关键词：多音字 / 同音字替换 / 读音纠正 / TTS 前端 / 文本归一化 / 拼音 / 语音合成 / 朗读。
+
+## Agent skill
+
+A ready-made agent skill (`chinese-tts-spoken-text`, `skills/` in this package and in the repo) teaches coding agents to run the CLI via `npx` before handing copy to a TTS pipeline; discoverable on skills.sh.
 
 ## Data sources
 
@@ -62,7 +111,7 @@ Proper nouns and rare literary words (人名、书名、古风词) are deliberat
 - [wxxxcxx/azure-tts-lexicon-cn](https://github.com/wxxxcxx/azure-tts-lexicon-cn) (MIT) and its forks — community Azure/Edge misread lexicon
 - [PaddleSpeech `polyphonic.yaml`](https://github.com/PaddlePaddle/PaddleSpeech/blob/develop/paddlespeech/t2s/frontend/polyphonic.yaml) (Apache-2.0) — TTS frontend correction dictionary
 
-Thanks to the maintainers and contributors of both. Regenerate candidates after refreshing the snapshots with `npm run generate` (JSON to stdout); review by hand before editing `defaults.mjs` — never auto-commit generated rules.
+Thanks to the maintainers and contributors of both. Regenerate candidates after refreshing the snapshots with `npm run generate` (JSON to stdout); review by hand before editing `defaults.mjs`, then `npm run export-rules` refreshes the JSON consumed by the Java/Rust ports — never auto-commit generated rules.
 
 ## License
 
