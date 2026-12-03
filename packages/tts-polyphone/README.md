@@ -2,7 +2,7 @@
 
 > Chinese TTS polyphone disambiguation via same-pronunciation rewriting (多音字同音字替换) — literal + regex rules, curated defaults, **library + CLI**, zero npm dependencies. Ports for **Java (Maven)** and **Rust (crates.io)**.
 
-中文多音字朗读纠正库：把「一行代码」（读 háng）这类易错词在**合成输入**里改写成同音同调替身字（读「一航代码」），屏幕展示文字保持原文。附带 CLI（`npx @aiti-ai/tts-polyphone`）与中文说明，见下。
+English · [简体中文](./README.zh-CN.md)
 
 Neural TTS engines expose no reliable pronunciation-markup channel: the free Edge endpoint escapes SSML (`<phoneme>` is read literally), local models (HoJo, Qwen3) take plain text, and the browser Web Speech API has no phoneme control. The one universally working trick is **rewriting** (同音字替换): replace a word with a same-sound, same-tone stand-in for synthesis input only, while the visible text stays untouched — callers keep display text and audio text separate.
 
@@ -94,28 +94,6 @@ Every stand-in is same-sound **and** same-tone, so a rule stays harmless even wh
 
 Proper nouns and rare literary words (人名、书名、古风词) are deliberately excluded from defaults; add them per-project as caller rules.
 
-## 中文说明（多音字朗读纠正）
-
-### 关于 aiti
-
-本库是 **aiti** 生态的组成部分——以 [pi](https://pi.dev) 为引擎的个人 AI 开发工作台与本地调试注入生态：**aiti-agent**（自托管 Web 工作台，基于开源项目 [pi-web](https://github.com/aiti-ai/aiti-ai) 构建，浏览器为主操作面）+ 各开发工具内的调试注入（aiti-devtools）+ 丰富的扩展体系。
-
-- 工作台 / 生态仓库（aiti-agent，基于 pi-web）：<https://github.com/aiti-ai/aiti-ai>
-- 官网：<https://aiti.pw>
-
-中文多音字（「一行代码」的行 = háng /「一行人」的行 = xíng）在主流 TTS 引擎里都没有可靠的读音标记通道，
-本库用**同音同调替身字改写**：只改写送给 TTS 的文本，屏幕展示文字保持原文。
-
-```sh
-echo "一行代码快速演示，中标了。" | npx -y @aiti-ai/tts-polyphone
-# 输出：一航代码快速演示，众标了。
-```
-
-- 默认表覆盖常见易错词与「行」的语境读法（一行/第N行/N行M列/一行人 等，数字支持 0-9、全角与中文 一~十/百/千/万/亿）；
-- 专有名词读错时用 `--rules` 自定义规则（`{"from":"原词","to":"同音同调替身"}`）；
-- 规则即数据：`--validate` 校验、`--list-defaults` 查看内置表；
-- 搜索关键词：多音字 / 同音字替换 / 读音纠正 / TTS 前端 / 文本归一化 / 拼音 / 语音合成 / 朗读。
-
 ## Agent skill
 
 A ready-made agent skill (`chinese-tts-spoken-text`, `skills/` in this package and in the repo) teaches coding agents to run the CLI via `npx` before handing copy to a TTS pipeline; discoverable on skills.sh.
@@ -128,6 +106,10 @@ A ready-made agent skill (`chinese-tts-spoken-text`, `skills/` in this package a
 - [PaddleSpeech `polyphonic.yaml`](https://github.com/PaddlePaddle/PaddleSpeech/blob/develop/paddlespeech/t2s/frontend/polyphonic.yaml) (Apache-2.0) — TTS frontend correction dictionary
 
 Thanks to the maintainers and contributors of both. Regenerate candidates after refreshing the snapshots with `npm run generate` (JSON to stdout); review by hand before editing `defaults.mjs`, then `npm run export-rules` refreshes the JSON consumed by the Java/Rust ports — never auto-commit generated rules.
+
+## 中文
+
+中文版说明（安装 / CLI / 默认表 / 数据来源）：**[README.zh-CN.md](./README.zh-CN.md)**
 
 ## License
 
