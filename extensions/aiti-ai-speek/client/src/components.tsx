@@ -1382,8 +1382,10 @@ export { SettingsDialog };
 // SettingsDialog/AssistantMessageAction 只在跟读开启后有意义，延迟注册零体验损失；
 // HeavyFollowToggle 接管薄壳按钮（点击后的状态机/订阅/恢复全走真实实现）。
 export function initHeavySlots(ctx) {
+  // meta.onClick keeps the app-center "follow mode" card alive after this registration
+  // overrides the shell's item (same toggle the button itself runs).
   ctx.registerItems?.("toolbar", [
-    { id: "follow", render: HeavyFollowToggle, meta: { label: "i18n:speek.followMode.label", title: "i18n:speek.followMode.title", icon: "icons/volume-2.svg" } },
+    { id: "follow", render: HeavyFollowToggle, meta: { label: "i18n:speek.followMode.label", title: "i18n:speek.followMode.title", icon: "icons/volume-2.svg", keywords: ["follow", "跟读", "朗读", "tts"], onClick: () => toggleFollow() } },
   ]);
   ctx.registerItems?.("assistantMessageActions", [
     { id: "read", render: AssistantMessageAction, meta: { label: "i18n:it.read.label" } },
