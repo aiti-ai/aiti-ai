@@ -366,7 +366,7 @@ export function BotChannelsColumn() {
               </button>
             ))}
             {p.platforms.filter((c) => !c.bound).map((c) => (
-              <span key={c.type} style={{ ...chip, color: "var(--text-muted)" }}>{c.type} · 未配置</span>
+              <span key={c.type} style={{ ...chip, color: "var(--text-muted)" }}>{c.type} · {t("mobile.bcPendingChip")}</span>
             ))}
           </div>
         </div>
