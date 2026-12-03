@@ -121,7 +121,11 @@ export function downloadBases(): { github: string; gitee: string } {
 
 /** 托管 bin 目录（免 sudo）：~/.pi/web/data/aiti-channels/cache/bin/cc-connect（数据分层：可再下载 → cache） */
 export function managedBinDir(): string {
-  return path.join(homedir(), ".pi", "web", "data", "aiti-channels", "cache", "bin");
+  // Derive from the extension data root (PI_WEB_DATA_DIR aware) instead of a
+  // hardcoded prod path — a second pi-web instance (recording/e2e sandbox)
+  // must not install/upgrade into the production cache (2026-12-03).
+  const root = process.env.PI_WEB_DATA_DIR || path.join(homedir(), ".pi", "web", "data");
+  return path.join(root, "aiti-channels", "cache", "bin");
 }
 /** 托管二进制文件名（Windows 必须带 .exe：无扩展名文件 Node 直 spawn 虽可过，但用户手动/cmd 跑不了，且语义脏） */
 export function managedBinName(): string {
