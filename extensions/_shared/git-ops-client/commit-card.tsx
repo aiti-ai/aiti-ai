@@ -41,6 +41,10 @@ export interface CommitCardProps {
   onCheckout: (ref: string) => void;
   /** Hide the checkout chip in worktree mode (panel semantic: wtMode opens worktrees instead). */
   showCheckout?: boolean;
+  /** Optional danger chips (history browser): revert (append) / soft reset to this commit.
+   *  The host owns confirmation UI — the card only forwards the sha. */
+  onRevert?: (sha: string) => void;
+  onResetSoft?: (sha: string) => void;
   /** After a card write (tag / cherry-pick): host re-probe + topic notify. */
   onChanged: () => void;
 }
@@ -227,6 +231,12 @@ export function CommitCard(p: CommitCardProps) {
           <button type="button" disabled={busy} title={t("commitPickTitle")} onClick={() => void pickCommit()} style={chipBtn()}>{t("commitPick")}</button>
           {p.extSvc ? (
             <button type="button" disabled={busy} title={t("commitReviewTitle")} onClick={() => { openInReview(); }} style={chipBtn()}>{t("commitReview")}</button>
+          ) : null}
+          {p.onRevert ? (
+            <button type="button" disabled={busy} title={t("commitRevertTitle")} onClick={() => p.onRevert?.(commitRef())} style={{ ...chipBtn(), color: "var(--danger, var(--text-muted))", borderColor: "color-mix(in srgb, var(--danger, var(--text)) 30%, var(--border))" }}>{t("commitRevert")}</button>
+          ) : null}
+          {p.onResetSoft ? (
+            <button type="button" disabled={busy} title={t("commitResetSoftTitle")} onClick={() => p.onResetSoft?.(commitRef())} style={{ ...chipBtn(), color: "var(--danger, var(--text-muted))", borderColor: "color-mix(in srgb, var(--danger, var(--text)) 30%, var(--border))" }}>{t("commitResetSoft")}</button>
           ) : null}
           <button type="button" disabled={busy} title={t("commitAtNewTitle")} onClick={() => {
             const s = info?.subject ? `（${info.subject}）` : "";
