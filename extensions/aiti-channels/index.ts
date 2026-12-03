@@ -2159,7 +2159,21 @@ export default {
         const project = String(b.project || "").trim();
         if (!project) return json({ ok: false, error: "需要 project" }, 400);
         const st = await m.probe(mOpts);
-        if (!st.running) return json({ ok: false, error: "实例未运行：先启动实例" }, 409);
+        // config-only（待重启）项目：运行时根本没有，mgmt DELETE 必 404 —— 直接改 config 删除
+        const cfgNow = st.cfg || {};
+        const inRuntime = st.running && Array.isArray(cfgNow.projects) && cfgNow.projects.some((x: any) => x.name === project);
+        if (st.running && !inRuntime) {
+          try {
+            botchannels.removeProject(bcCtx(), (form: any) => renderConfig(form), project);
+            return json({ ok: true, data: { deletedFromConfig: true }, note: "已从 config 删除（该项目尚未在运行实例中加载）" });
+          } catch (e: any) { return json({ ok: false, error: "config 删除失败：" + e.message }, 500); }
+        }
+        if (!st.running) {
+          try {
+            botchannels.removeProject(bcCtx(), (form: any) => renderConfig(form), project);
+            return json({ ok: true, data: { deletedFromConfig: true }, note: "已从 config 删除（实例未运行）" });
+          } catch (e: any) { return json({ ok: false, error: "config 删除失败：" + e.message }, 500); }
+        }
         const r = await mgmtApi(mOpts, "DELETE", `projects/${encodeURIComponent(project)}`);
         if (r.status === 0) return json({ ok: false, error: r.error }, 200);
         return json({ ok: r.status >= 200 && r.status < 300, status: r.status, data: r.data });
