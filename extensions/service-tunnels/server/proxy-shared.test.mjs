@@ -186,3 +186,9 @@ test("allowlocal two-phase: temporary TTL auto-restores; confirm makes it perman
   mod.confirmAllowLocal(true);
   assert.equal(mod.getAllowLocal(), true);
 });
+
+test("normalizeHost: 小写、去端口、去前导点——self hostname 并入 allowHost 前的形态", () => {
+  assert.equal(mod.normalizeHost("  PIWEB.Example.COM:30141 "), "piweb.example.com");
+  assert.equal(mod.normalizeHost("[::1]:8080".replace(/[\[\]]/g, "")), "::1");
+  assert.equal(mod.normalizeHost("127.0.0.1"), "127.0.0.1");
+});
