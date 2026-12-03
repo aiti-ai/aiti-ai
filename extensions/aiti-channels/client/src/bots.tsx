@@ -57,6 +57,11 @@ type BotRow = {
   bound: boolean; card_mode: string; work_dir: string | null; allow_from: string | null;
   pending?: boolean;};
 let botsCache: { bots: BotRow[]; configOnly?: BotRow[]; running: boolean; version: string | null; mgmtReachable: boolean; mgmtError?: string | null } | null = null;
+/** 头部启停/重启后失效缓存并通知已挂载的 Bots 列表刷新（事件驱动，禁轮询） */
+export function invalidateBotsCache() {
+  botsCache = null;
+  try { window.dispatchEvent(new CustomEvent("aiti-channels:bots-changed")); } catch { /* SSR/无 window */ }
+}
 
 async function fetchBots(instance: string) {
   const r = await fetch(API(`/api/extensions/aiti-channels/bots?instance=${encodeURIComponent(instance)}`), { cache: "no-store" });
@@ -179,7 +184,7 @@ export function openBotsNew(platform?: string) {
   setStatePub({ tab: "bots", open: true, error: null, msg: null });
 }
 
-export type WizardPrefill = { platform?: string; skipPlatform?: boolean; project?: string; workDir?: string; agentType?: string };
+export type WizardPrefill = { chooseType?: boolean; platform?: string; skipPlatform?: boolean; project?: string; workDir?: string; agentType?: string };
 
 /** agent types that need extra options the wizard does not collect (acp needs
  *  a connector command); hidden from the wizard dropdown, cc-connect still
@@ -264,6 +269,21 @@ const CLI_MODEL_HINT: Record<string, string> = {
 };
 
 function BotWizard({ instance, prefill, onDone, onClose }: { instance: string; prefill: WizardPrefill; onDone: () => void; onClose: () => void }) {
+  // 单一入口的类型选择步（方案 §3.4）：+ 新建 → Bot（带平台向导）或 纯项目
+  const [typeChosen, setTypeChosen] = useState(!prefill.chooseType);
+  if (!typeChosen) {
+    return (
+      <div style={{ ...cardStyle, display: "flex", flexDirection: "column", gap: 8 }}>
+        <div style={{ fontSize: 13, fontWeight: 700 }}>{t("新建什么？")}</div>
+        <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+          <button style={{ ...btnStyle, color: "var(--accent, #4f46e5)", borderColor: "rgba(99,102,241,0.4)" }} onClick={() => setTypeChosen(true)}>{t("机器人（项目+IM 平台）")}</button>
+          <button style={btnStyle} onClick={() => { (prefill as any).skipPlatform = true; setTypeChosen(true); }}>{t("纯项目（稍后接平台）")}</button>
+        </div>
+        <div style={{ fontSize: 11, color: "var(--text-muted, #6b7280)" }}>{t("机器人向导五步全程不换 tab；纯项目创建后可在机器人 tab 随时接平台。")}</div>
+      </div>
+    );
+  }
+
   // basics prefill: explicit prefill > host/URL cwd auto-fill. When a platform
   // was preselected (phone-card chip / remote Configure handoff) and a work
   // dir is available, the wizard opens straight on the credentials step —
@@ -722,6 +742,11 @@ export function TabBots({ instance }: { instance: string }) {
     } catch (e: any) { setErr(e.message); }
   };
   useEffect(() => { void reload(); }, [instance]);
+  useEffect(() => {
+    const h = () => { botsCache = null; void reload(); };
+    window.addEventListener("aiti-channels:bots-changed", h);
+    return () => window.removeEventListener("aiti-channels:bots-changed", h);
+  }, []);
 
   const selBot = bots.find((b) => b.name === sel) || null;
   const call = async (action: string, body?: any) => {
@@ -737,9 +762,9 @@ export function TabBots({ instance }: { instance: string }) {
     finally { setBusy(false); }
   };
 
-  const startCreate = (type?: string, opts?: { skipPlatform?: boolean }) => {
+  const startCreate = (type?: string, opts?: { skipPlatform?: boolean; chooseType?: boolean }) => {
     setSel(null);
-    setWizard(type ? { platform: type } : { skipPlatform: !!opts?.skipPlatform });
+    setWizard(type ? { platform: type } : opts?.chooseType ? { chooseType: true } : { skipPlatform: !!opts?.skipPlatform });
   };
 
   const granSupported = selBot ? selBot.platforms.some((p) => RICH_CARD_PLATFORMS.includes(p)) : false;
@@ -752,8 +777,7 @@ export function TabBots({ instance }: { instance: string }) {
         <span style={{ fontSize: 13, fontWeight: 700 }}>{t("Bots")}</span>
         <span style={chip("rgba(99,102,241,0.12)", "var(--accent, #6366f1)")}>{`${meta.version || t("unknown")} · ${meta.running ? t("running") : t("not running")}`}</span>
         {!meta.mgmtReachable && meta.mgmtError && <span style={{ fontSize: 11, color: "#ea580c" }}>{meta.mgmtError}</span>}
-        <button style={{ ...btnStyle, marginLeft: "auto", color: "var(--accent, #4f46e5)" }} onClick={() => startCreate("telegram")}>{"+ " + t("新建机器人")}</button>
-        <button style={{ ...btnStyle }} onClick={() => startCreate(undefined, { skipPlatform: true })}>{"+ " + t("纯项目")}</button>
+        <button style={{ ...btnStyle, marginLeft: "auto", color: "var(--accent, #4f46e5)" }} onClick={() => startCreate(undefined, { chooseType: true })}>{"+ " + t("新建")}</button>
         <button style={{ ...btnStyle }} onClick={() => void reload()}>{t("刷新")}</button>
       </div>
 
@@ -765,14 +789,13 @@ export function TabBots({ instance }: { instance: string }) {
             style={{ ...cardStyle, display: "flex", alignItems: "center", gap: 8, rowGap: 6, flexWrap: "wrap", minWidth: 0, cursor: "pointer", ...(sel === b.name ? { border: "1px solid #6366f1" } : {}) }}>
             <span aria-hidden style={{ width: 8, height: 8, borderRadius: 4, background: b.bound ? "var(--ok, #22c55e)" : "var(--warn, #eab308)", flexShrink: 0 }} />
             <span style={{ fontSize: 13, fontWeight: 700, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis" }}>{b.name}</span>
-            {b.platforms.map((p) => <span key={p} style={chip("rgba(99,102,241,0.12)", "var(--accent, #6366f1)")}>{pfName(p)}</span>)}
+            {b.platforms.filter((p) => p !== "bridge").map((p) => <span key={p} style={chip("rgba(99,102,241,0.12)", "var(--accent, #6366f1)")}>{pfName(p)}</span>)}
             <span style={chip(b.bound ? "rgba(34,197,94,0.15)" : "rgba(245,158,11,0.18)", b.bound ? "#16a34a" : "#d97706")}>{b.bound ? t("Bound") : t("Unbound")}</span>
             {(b as any).pending && <span style={chip("rgba(99,102,241,0.14)", "var(--accent, #6366f1)")} title={t("已写入 config，重启实例后生效")}>{t("待重启")}</span>}
             {b.sessions_count != null && <span style={{ fontSize: 11, color: "var(--text-muted, #6b7280)", whiteSpace: "nowrap" }}>{`${t("Sessions")} ${b.sessions_count}`}</span>}
             <span style={{ flex: "1 1 120px", minWidth: 0, fontSize: 11, color: "var(--text-muted, #6b7280)", fontFamily: "monospace", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{b.work_dir || ""}</span>
             <span style={{ display: "flex", gap: 6, flexShrink: 0 }}>
-              <button style={{ ...btnStyle, fontSize: 11 }} onClick={(e) => { e.stopPropagation(); setManageProj(manageProj === b.name ? null : b.name); }}>{t("项目设置")}</button>
-              <button style={{ ...btnStyle, fontSize: 11, color: "var(--accent, #4f46e5)", borderColor: "rgba(99,102,241,0.4)" }} onClick={(e) => { e.stopPropagation(); setManageProj(null); setSel(null); setWizard(null); startCreate(undefined, { addToProject: b.name }); }}>{"+ " + t("Bot")}</button>
+              <button style={{ ...btnStyle, fontSize: 11 }} onClick={(e) => { e.stopPropagation(); setManageProj(manageProj === b.name ? null : b.name); }}>{t("管理")}</button>
             </span>
           </div>
         ))}
