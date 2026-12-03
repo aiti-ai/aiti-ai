@@ -20,6 +20,13 @@ export const Fragment = (typeof Symbol !== "undefined" && Symbol.for) ? Symbol.f
 export function createElement(...args: unknown[]): unknown {
   return c("h").call(null, ...args);
 }
+
+/** createPortal(children, container) — delegate to the host's React portal (ctx.createPortal);
+ *  returns children unchanged when the host offers no portal → caller renders in place. */
+export function createPortal(children: unknown, container: Element | DocumentFragment): unknown {
+  const fn = _ctx?.createPortal as ((c: unknown, el: Element | DocumentFragment) => unknown) | undefined;
+  return typeof fn === "function" ? fn(children, container) : children;
+}
 // Automatic runtime jsx(type, props, key) — merge the standalone key back into
 // props (host h() = React.createElement whose 3rd param is children, not key).
 function mergeKey(args: unknown[]): unknown[] {

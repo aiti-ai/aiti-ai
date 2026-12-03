@@ -12,7 +12,7 @@
  * Red line (dock plan §3.5): the gate is the only render switch — extensions must not
  * toggle the two faces (float/embedded) with their own state.
  */
-import { useEffect, useState, createElement as h } from "react";
+import { useEffect, useState, createElement as h, createPortal as hostCreatePortal } from "react";
 import { clampToViewport, fixedOrigin, zoomFactorOf } from "./popup-anchor";
 // ── header/menu words: local bilingual table below (menuWord); core float/zone words live in ext-float-dock-core (dockWord) ──
 const DOCK_MENU_WORDS: Record<string, { "zh-CN": string; en: string }> = {
@@ -478,7 +478,9 @@ export function DockBody(props: {
     });
     if (overflowActions.length > 0) {
       out.push({ type: "head", label: menuWord("tools") });
-      for (const a of overflowActions) out.push({ type: "item", label: a.title, icon: a.icon, badge: a.badge, active: a.active, alwaysRun: true, disabled: a.disabled, run: a.onClick });
+      // menuLabel (short) over title: titles are hover tooltips and can be full usage
+      // sentences — one long title here used to stretch the whole ⋮ menu past the sidebar.
+      for (const a of overflowActions) out.push({ type: "item", label: a.menuLabel ?? a.title, icon: a.icon, badge: a.badge, active: a.active, alwaysRun: true, disabled: a.disabled, run: a.onClick });
     }
     if (storeData.menuItems && storeData.menuItems.length > 0) {
       if (out.length > 0) out.push({ type: "sep" });
@@ -588,13 +590,16 @@ export function DockBody(props: {
       it.hint ? h("span", { style: { marginLeft: "auto", fontSize: 10, color: "var(--text-muted, #888)", border: "1px solid var(--border, #444)", borderRadius: 4, padding: "0 4px" } }, it.hint) : null,
     );
   };
-  const menuNode = menu ? h("div", {
+  const menuInner = menu ? h("div", {
     ref: setMenuEl,
     role: "menu",
     style: {
       position: "fixed", zIndex: 2147483600, background: "var(--bg-panel, #1a1a1a)",
       border: "1px solid var(--border, #444)", borderRadius: 8, padding: 4, display: "flex", flexDirection: "column", gap: 2,
-      boxShadow: "0 8px 24px rgba(0,0,0,0.4)", minWidth: menu?.kind === "position" ? 190 : 150, maxWidth: "calc(100vw - 16px)",
+      boxShadow: "0 8px 24px rgba(0,0,0,0.4)", minWidth: menu?.kind === "position" ? 190 : 150,
+      // Width cap (420px) below the viewport cap: one long label row must wrap, not
+      // stretch the popup into a banner across the main area.
+      maxWidth: "min(calc(100vw - 16px), 420px)",
       // Long-menu scroll contract (v3): scrollable inside the viewport + scroll
       // containment (inner scroll does not trigger "container scroll closes")
       maxHeight: "min(70vh, calc(100vh - 16px))", overflowY: "auto" as const, overscrollBehavior: "contain" as const,
@@ -608,6 +613,18 @@ export function DockBody(props: {
     // mouseleave and closes via outside click/scroll instead.
     onMouseLeave: () => { try { if (!window.matchMedia("(hover: hover) and (pointer: fine)").matches) return; } catch { /* no matchMedia → treat as desktop */ } setMenu(null); },
   }, menuRows.map(renderMenuRow)) : null;
+  // Portal to the document root when the host offers one (hostCreatePortal delegates to
+  // ctx.createPortal and returns menuInner unchanged when absent → renders in place, the
+  // pre-portal behavior). The menu must escape the sidebar subtree: with panel zoom (--pi-
+  // panel-zoom) or any transformed ancestor, the sidebar becomes the fixed containing block
+  // with overflow:hidden → the popup gets clipped at the sidebar's right edge, and sweeping
+  // the pointer across that cut boundary fires the menu's mouseleave → it closes before its
+  // right-side items (e.g. "Close") can ever be reached. Under body there is no zoomed/
+  // transformed ancestor → fixedOrigin/zoomFactorOf degrade to identity, so the existing
+  // viewport-clamp math stays correct unchanged.
+  const menuNode = (menu && menuInner && typeof hostCreatePortal === "function")
+    ? ((hostCreatePortal(menuInner, document.body) as unknown) || menuInner)
+    : menuInner;
   const toggleCollapsed = () => setCollapsed(!collapsed);
   // Order v2: the header is the HTML5 drag handle. The dragged key travels two channels:
   // dataTransfer (cross-bundle, readable in the drop phase) + module-level dragKey (read

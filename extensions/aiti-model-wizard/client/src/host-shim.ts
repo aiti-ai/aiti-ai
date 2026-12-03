@@ -41,6 +41,13 @@ export const Fragment = (typeof Symbol !== "undefined" && Symbol.for) ? Symbol.f
 export function createElement(...args: unknown[]): unknown {
   return c("h").call(null, ...args);
 }
+
+/** createPortal(children, container) — delegate to the host's React portal (ctx.createPortal);
+ *  returns children unchanged when the host offers no portal → caller renders in place. */
+export function createPortal(children: unknown, container: Element | DocumentFragment): unknown {
+  const fn = _ctx?.createPortal as ((c: unknown, el: Element | DocumentFragment) => unknown) | undefined;
+  return typeof fn === "function" ? fn(children, container) : children;
+}
 // 自动运行时 jsx(type, props, key)——key 是独立第三参；宿主 h() = React.createElement
 // 的第三参是 **children**。直接透传会把 key 当子元素（元素 key 丢失 + key 值覆盖
 // props.children 成为真实内容）。因此必须把 key 合并回 props。
