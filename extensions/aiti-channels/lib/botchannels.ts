@@ -91,7 +91,7 @@ function emptyModel(ctx: BotChannelsCtx): Model {
 async function regenerate(ctx: BotChannelsCtx, renderConfig: (form: any) => string, mutate: (model: Model) => void, fresh = false): Promise<void> {
   let model = loadModel(ctx);
   if (!model) {
-    if (!fresh) throw new Error("config 不存在或不可解析");
+    if (!fresh) throw new Error("config missing or unparseable");
     model = emptyModel(ctx);
   }
   mutate(model);
@@ -141,7 +141,7 @@ export async function bootstrap(ctx: BotChannelsCtx, deps: {
   const ver = await currentVersion(ctx.bin).catch(() => ({ version: null, bin: ctx.bin }));
   if (compareVersionTags(ver.version || "", WEIXIN_PLACEHOLDER_MIN_TAG) < 0) {
     return { ...step("version-gate"), ok: false, needUpgrade: { current: ver.version, min: WEIXIN_PLACEHOLDER_MIN_TAG },
-      error: `cc-connect 版本过低（${ver.version || "未知"}）：占位平台启动需要 ≥ ${WEIXIN_PLACEHOLDER_MIN_TAG}，请先升级程序` };
+      error: `cc-connect too old (${ver.version || "unknown"}): the placeholder platform needs >= ${WEIXIN_PLACEHOLDER_MIN_TAG} - upgrade the binary first` };
   }
 
   const workDir = deps.workDir && existsSync(deps.workDir) ? deps.workDir : process.cwd();
@@ -255,7 +255,7 @@ export function patchProject(ctx: BotChannelsCtx, renderConfig: (form: any) => s
       proj.name = patch.name;
     }
     if (patch.work_dir) {
-      if (!existsSync(patch.work_dir)) throw new Error(`workspace 目录不存在：${patch.work_dir}`);
+      if (!existsSync(patch.work_dir)) throw new Error(`workspace directory not found: ${patch.work_dir}`);
       proj.agentOptions.work_dir = patch.work_dir;
     }
   });
