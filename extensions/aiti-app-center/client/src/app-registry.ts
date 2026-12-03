@@ -89,6 +89,7 @@ export const APP_OVERRIDES: Record<string, { category?: string; keywords?: strin
   "aiti-editor": { category: "code", keywords: ["editor", "编辑"] },
   "aiti-git-ops": { category: "code", keywords: ["git", "分支"] },
   "aiti-git-review": { category: "code", keywords: ["review", "审核", "diff"] },
+  "aiti-git-history": { category: "code", keywords: ["git", "历史", "blame", "commit", "log", "history"] },
   "aiti-git-trace": { category: "code", keywords: ["trace", "改动"] },
   "aiti-ctx-meter": { category: "code", keywords: ["context", "上下文"] },
   // ai 模型与 AI

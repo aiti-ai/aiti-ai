@@ -1,0 +1,33 @@
+{
+  "name": "@aiti-ai/aiti-git-history",
+  "version": "0.1.0",
+  "type": "module",
+  "description": "Git history browser — commit list with filters (message/author/path/pickaxe), file history with rename following, per-viewport blame, two-ref compare, reflog with safe exits; reads through the shared aiti-git-ops engine",
+  "displayNameI18n": {
+    "en": "Git History"
+  },
+  "descriptionI18n": {
+    "zh-CN": "Git 历史浏览器——提交列表（消息/作者/路径/pickaxe 过滤）、文件历史（--follow 重命名跟随）、视口分段 blame、两版本对比、reflog 安全出口；数据全部走 aiti-git-ops 共享引擎"
+  },
+  "scripts": {
+    "build:client": "vite build --config vite.config.ts",
+    "watch": "vite build --watch --config vite.config.ts",
+    "deploy": "node tools/deploy.mjs"
+  },
+  "devDependencies": {
+    "vite": "^6.4.3"
+  },
+  "dependencies": {
+    "@aiti-ai/ext-shared": "^0.1.32"
+  },
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/aiti-ai/aiti-ai.git",
+    "directory": "extensions/aiti-git-history"
+  },
+  "homepage": "https://github.com/aiti-ai/aiti-ai#readme",
+  "bugs": {
+    "url": "https://github.com/aiti-ai/aiti-ai/issues"
+  }
+}

@@ -77,6 +77,16 @@ export default {
           push: (cwd: string, opts: { remote?: string; branch?: string; setUpstream?: boolean }) => engine.gitPush(cwd, opts),
           pull: (cwd: string, opts: { mode?: "ff-only" | "rebase" | "merge" }) => engine.gitPull(cwd, opts),
           fetch: (cwd: string, remote?: string) => engine.gitFetch(cwd, remote),
+          // history surface (aiti-git-history plan §4)
+          history: (cwd: string, q?: engine.HistoryQuery) => engine.gitHistory(cwd, q ?? {}),
+          fileHistory: (cwd: string, path: string, ref?: string, cursor?: number, limit?: number) => engine.gitFileHistory(cwd, path, ref, cursor, limit),
+          blame: (cwd: string, path: string, rev?: string, startLine?: number, endLine?: number) => engine.gitBlame(cwd, path, rev, startLine, endLine),
+          fileShow: (cwd: string, rev: string, path: string) => engine.gitFileShow(cwd, rev, path),
+          compare: (cwd: string, base?: string, target?: string, paths?: unknown) => engine.gitCompare(cwd, base, target, paths),
+          diffFile: (cwd: string, base?: string, target?: string, path?: string, oldPath?: string) => engine.gitDiffFile(cwd, base, target, path, oldPath),
+          reflog: (cwd: string, cursor?: number, limit?: number) => engine.gitReflog(cwd, cursor, limit),
+          revert: (cwd: string, sha: string, opts?: { mainline?: number; abort?: boolean }) => engine.gitRevert(cwd, sha, opts),
+          resetSoft: (cwd: string, ref: string, mode?: "soft" | "mixed") => engine.gitResetSoft(cwd, ref, mode),
         });
       } catch { /* services 不可用时 REST 仍可用 */ }
     },
@@ -132,6 +142,15 @@ export default {
           case "push": return json(await engine.gitPush(cwd, body || {}));
           case "pull": return json(await engine.gitPull(cwd, body || {}));
           case "fetch": return json(await engine.gitFetch(cwd, body?.remote));
+          case "history": return json(await engine.gitHistory(cwd, body ?? {}));
+          case "file-history": return json(await engine.gitFileHistory(cwd, body?.path, body?.ref, body?.cursor, body?.limit));
+          case "blame": return json(await engine.gitBlame(cwd, body?.path, body?.rev, body?.startLine, body?.endLine));
+          case "file-show": return json(await engine.gitFileShow(cwd, body?.rev ?? "HEAD", body?.path));
+          case "compare": return json(await engine.gitCompare(cwd, body?.base, body?.target, body?.paths));
+          case "diff-file": return json(await engine.gitDiffFile(cwd, body?.base, body?.target, body?.path, body?.oldPath));
+          case "reflog": return json(await engine.gitReflog(cwd, body?.cursor, body?.limit));
+          case "revert": return json(await engine.gitRevert(cwd, body?.sha, body ?? {}));
+          case "reset-soft": return json(await engine.gitResetSoft(cwd, body?.ref, body?.mode));
         }
         return json({ ok: false, error: "not found: git/" + p.slice(1).join("/") }, 404);
       } catch (e) {

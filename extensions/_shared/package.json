@@ -67,6 +67,7 @@
     "./git-ops-client/git-menu": "./git-ops-client/git-menu.tsx",
     "./git-ops-client/git-menu-core": "./git-ops-client/git-menu-core.mjs",
     "./git-ops-client/graph-art": "./git-ops-client/graph-art.tsx",
+    "./git-ops-client/graph-lanes": "./git-ops-client/graph-lanes.mjs",
     "./git-ops-client/graph-view": "./git-ops-client/graph-view.tsx",
     "./git-ops-client/i18n": "./git-ops-client/i18n.mjs"
   },
