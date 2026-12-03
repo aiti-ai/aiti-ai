@@ -426,7 +426,7 @@ function SelfTab({ self, t, openInNewTab, copy, copiedKey, onChanged, onGoManage
     <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
       {/* Service management (form detection + register/stop/restart/unregister) —
           backed by the aiti-updater extension; degrades to a hint when absent */}
-      <SvcManagerCard t={t} />
+      <SvcManagerCard t={t} onChanged={onChanged} applyEnvValue={envValue} onApplyEnv={applyEnvToService} />
 
       {/* Access URLs */}
       <div style={{ border: "1px solid var(--border)", borderRadius: 8, padding: "10px 12px", background: "var(--bg-panel)" }}>
@@ -742,8 +742,8 @@ function SelfTab({ self, t, openInNewTab, copy, copiedKey, onChanged, onGoManage
       {/* env snippet */}
       <div style={{ border: "1px solid var(--border)", borderRadius: 8, padding: "10px 12px", background: "var(--bg-panel)" }}>
         <div style={{ fontSize: 12, fontWeight: 600, color: "var(--text-muted)", marginBottom: 4 }}>{t("services.selfEnvHint")}</div>
-        <div style={{ display: "flex", gap: 6, alignItems: "center" }}>
-          <code style={{ flex: 1, fontFamily: "var(--font-mono)", fontSize: 11, background: "var(--bg)", border: "1px solid var(--border)", borderRadius: 5, padding: "5px 8px", color: "var(--text)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{envSnippet}</code>
+        <div style={{ display: "flex", gap: 6, alignItems: "flex-start" }}>
+          <code style={{ flex: 1, fontFamily: "var(--font-mono)", fontSize: 11, background: "var(--bg)", border: "1px solid var(--border)", borderRadius: 5, padding: "5px 8px", color: "var(--text)", whiteSpace: "pre-wrap", wordBreak: "break-all", lineHeight: 1.6 }}>{envSnippet}</code>
           <button onClick={copyEnv} style={{ ...btn, flexShrink: 0 }}>{copiedEnv ? "✓" : t("services.copy")}</button>
           <button onClick={applyEnvToService} disabled={applyingSvc} title={t("services.selfApplySvcHint")}
             style={{ ...btn, flexShrink: 0, color: "var(--accent)", opacity: applyingSvc ? 0.6 : 1 }}>

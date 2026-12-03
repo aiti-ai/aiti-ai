@@ -9,6 +9,7 @@
  */
 import { useEffect, useRef, useState } from "react";
 import { apiUrl } from "../host-shim";
+import { ConfirmDialog } from "../dialog/shared";
 
 const UPD = "/api/extensions/aiti-updater";
 
@@ -43,7 +44,7 @@ const tailPath = (p: string): string => {
   }
 };
 
-export function SvcManagerCard({ t, onChanged }: { t: (k: string, params?: Record<string, string>) => string; onChanged?: () => void }) {
+export function SvcManagerCard({ t, onChanged, applyEnvValue, onApplyEnv }: { t: (k: string, params?: Record<string, string>) => string; onChanged?: () => void; /** 页面实时参数（PI_WEB_EXPOSE 值）：应用到服务/注册为服务的确认弹窗展示 + 注册时写入 */ applyEnvValue?: string | null; onApplyEnv?: () => Promise<void> }) {
   const [st, setSt] = useState<RunStatus | null>(null);
   // "check" = first load in flight · "ok" = last poll answered · "missing" =
   // the API returned 404 (extension truly absent) · "failed" = timeout or
@@ -56,6 +57,34 @@ export function SvcManagerCard({ t, onChanged }: { t: (k: string, params?: Recor
   const [regName, setRegName] = useState("piweb");
   const [pf, setPf] = useState<any | null>(null);
   const [pfOpen, setPfOpen] = useState(false);
+  // 顶部服务管理的确认弹窗（应用到服务 / 注册为服务共用）：先看到服务名、
+  // 启动命令、将写入的 PI_WEB_EXPOSE 与影响，再执行——不盲点
+  const [confirmState, setConfirmState] = useState<{ title: string; body: React.ReactNode; onConfirm: () => Promise<void> } | null>(null);
+
+  // 注册确认体：服务名 + 启动命令 + （可选）PI_WEB_EXPOSE + 影响说明。
+  // 注册同时把页面实时参数烧进服务环境（assistant 安装时写入 NSSM/unit env）
+  const registerConfirm = (replace: boolean) => ({
+    title: t("services.svcRegister"),
+    body: (
+      <div>
+        <div>{t("services.svcNameLabel")}: <b style={{ color: "var(--text)" }}>{regName.trim() || "piweb"}</b>{replace ? <span style={{ color: "var(--danger, #f87171)" }}> · {t("services.pfReplace")}</span> : null}</div>
+        {st?.launch ? <div style={{ marginTop: 4, fontFamily: "var(--font-mono)", wordBreak: "break-all", color: "var(--text)" }}>{String(st.launch.cmd)} {(st.launch.args || []).join(" ")}</div> : null}
+        {applyEnvValue ? (
+          <div style={{ marginTop: 4 }}>
+            {t("services.svcApplyEnvLabel")}:
+            <div style={{ fontFamily: "var(--font-mono)", wordBreak: "break-all", color: "var(--text)", margin: "2px 0" }}>PI_WEB_EXPOSE="{applyEnvValue}"</div>
+          </div>
+        ) : null}
+        <div style={{ marginTop: 6 }}>{t("services.svcRegisterEffect")}</div>
+      </div>
+    ),
+    onConfirm: async () => {
+      const gen = await post("/register", { name: regName.trim() || "piweb", replace, ...(applyEnvValue ? { env: { PI_WEB_EXPOSE: applyEnvValue } } : {}) }) as any;
+      await post("/launch", { config: gen.configPath, source: sourcePage() });
+      setPfOpen(false);
+      onChanged?.();
+    },
+  });
   const alive = useRef(true);
   // Re-arm on effect re-run: React StrictMode (dev) runs effect → cleanup →
   // effect, and without the re-assignment alive stays false forever, so every
@@ -178,6 +207,20 @@ export function SvcManagerCard({ t, onChanged }: { t: (k: string, params?: Recor
             </button>
           ) : null}
           <button style={btn} disabled={busy !== null} onClick={() => setOpen(!open)}>ℹ {t("services.svcDetails")}</button>
+          {isSvc && onApplyEnv ? (
+            <button style={btn} disabled={busy !== null} onClick={() => setConfirmState({
+              title: t("services.selfApplySvc"),
+              body: (
+                <div>
+                  <div>{t("services.svcNameLabel")}: <b style={{ color: "var(--text)" }}>{String(st.serviceName || "")}</b></div>
+                  <div style={{ marginTop: 4 }}>{t("services.svcApplyEnvLabel")}:</div>
+                  <div style={{ fontFamily: "var(--font-mono)", wordBreak: "break-all", color: "var(--text)", margin: "2px 0 6px" }}>PI_WEB_EXPOSE="{applyEnvValue}"</div>
+                  <div>{t("services.svcApplyEffect")}</div>
+                </div>
+              ),
+              onConfirm: async () => { await onApplyEnv(); },
+            })} title={t("services.selfApplySvcHint")}>⤓ {t("services.selfApplySvc")}</button>
+          ) : null}
           {!isSvc ? (
             <button style={primaryOutline()} disabled={busy !== null} onClick={async () => {
               setBusy("preflight"); setMsg(null);
@@ -242,32 +285,18 @@ export function SvcManagerCard({ t, onChanged }: { t: (k: string, params?: Recor
                 <button style={{ ...btn, color: "var(--ok)", borderColor: "var(--ok)" }} disabled={busy !== null} onClick={async () => {
                   setPfOpen(false); setMsg(t("services.pfAdopted")); onChanged?.(); await poll();
                 }}>{t("services.pfAdopt")}</button>
-                <button style={danger} disabled={busy !== null} onClick={async () => {
-                  if (!window.confirm(t("services.svcRegisterConfirm"))) return;
-                  const gen = await post("/register", { name: regName.trim() || "piweb", replace: true }) as any;
-                  await post("/launch", { config: gen.configPath, source: sourcePage() });
-                  setPfOpen(false);
-                }}>{t("services.pfReregister")}</button>
+                <button style={danger} disabled={busy !== null} onClick={() => setConfirmState(registerConfirm(true))}>{t("services.pfReregister")}</button>
               </>
             ) : null}
             {pf.state === "conflict" ? (
               <>
-                <button style={danger} disabled={busy !== null} onClick={async () => {
-                  if (!window.confirm(t("services.pfReplaceConfirm", { unit: String(pf.occupierUnit || "") }))) return;
-                  const gen = await post("/register", { name: regName.trim() || "piweb", replace: true }) as any;
-                  await post("/launch", { config: gen.configPath, source: sourcePage() });
-                  setPfOpen(false);
-                }}>{t("services.pfReplace")}</button>
+                <button style={danger} disabled={busy !== null} onClick={() => setConfirmState(registerConfirm(true))}>{t("services.pfReplace")}</button>
                 <button style={btn} onClick={() => setPfOpen(false)}>{t("services.pfCancel")}</button>
               </>
             ) : null}
             {pf.state === "free" || pf.state === "bare" ? (
               <>
-                <button style={primary} disabled={busy !== null} onClick={async () => {
-                  const gen = await post("/register", { name: regName.trim() || "piweb" }) as any;
-                  await post("/launch", { config: gen.configPath, source: sourcePage() });
-                  setPfOpen(false);
-                }}>{t("services.svcRegister")}</button>
+                <button style={primary} disabled={busy !== null} onClick={() => setConfirmState(registerConfirm(false))}>{t("services.svcRegister")}</button>
                 <button style={btn} onClick={() => setPfOpen(false)}>{t("services.pfCancel")}</button>
               </>
             ) : null}
@@ -331,6 +360,21 @@ export function SvcManagerCard({ t, onChanged }: { t: (k: string, params?: Recor
             ))}
           </tbody>
         </table>
+      ) : null}
+      {confirmState ? (
+        <ConfirmDialog
+          title={confirmState.title}
+          body={confirmState.body}
+          confirmLabel={t("services.svcConfirmGo")}
+          cancelLabel={t("services.pfCancel")}
+          onConfirm={() => {
+            const c = confirmState;
+            setConfirmState(null);
+            setBusy("confirm");
+            c.onConfirm().then(() => poll()).catch((e) => setMsg(t("services.svcFailed") + ": " + String((e as Error).message).slice(0, 120))).finally(() => { if (alive.current) setBusy(null); });
+          }}
+          onCancel={() => setConfirmState(null)}
+        />
       ) : null}
       <div style={{ marginTop: 6, fontSize: 10.5, color: "var(--text-dim)" }}>{t("services.svcSource")}</div>
     </div>
