@@ -58,15 +58,25 @@ applyPolyphone("产品名杉山", {
 
 ## Usage (CLI)
 
+Four ways to feed text — pipe, inline (`-i`), file (`-f`) or positional; `-o` writes to a file, omit it to print to stdout:
+
 ```sh
-echo "一行代码快速演示，中标了。" | npx -y @aiti-ai/tts-polyphone
+echo "一行代码快速演示，中标了。" | npx -y @aiti-ai/tts-polyphone   # ① stdin pipe
 # → 一航代码快速演示，众标了。
 
-npx -y @aiti-ai/tts-polyphone input.txt -o spoken.txt            # file -> file
-npx -y @aiti-ai/tts-polyphone input.txt --json                   # { input, output, applied }
-npx -y @aiti-ai/tts-polyphone --no-defaults --rules rules.json in.txt
-npx -y @aiti-ai/tts-polyphone --validate rules.json              # validate a rules file
-npx -y @aiti-ai/tts-polyphone --list-defaults                    # built-in table as JSON
+npx -y @aiti-ai/tts-polyphone -i "一行代码快速演示"                 # ② inline text
+npx -y @aiti-ai/tts-polyphone -f input.txt -o spoken.txt           # ③ file -> file
+npx -y @aiti-ai/tts-polyphone input.txt --json                     # ④ positional + JSON report
+npx -y @aiti-ai/tts-polyphone --no-defaults --rules rules.json -f in.txt
+npx -y @aiti-ai/tts-polyphone --validate rules.json                # validate a rules file
+npx -y @aiti-ai/tts-polyphone --list-defaults                      # built-in table as JSON
+```
+
+Java and Rust CLIs accept the same flags (`-i/-f/-o/--rules/--no-defaults/--validate/--list-defaults`):
+
+```sh
+java -cp tts-polyphone.jar pw.aiti.ttspolyphone.Cli -i "一行代码"   # Java (jar Main-Class)
+cargo run -p tts-polyphone -- -i "一行代码"                         # Rust (bin target)
 ```
 
 Options: `--rules <file>` · `--no-defaults` · `-o/--out <file>` · `--json` · `--validate <file>` · `--list-defaults` · `-h/--help` · `-V/--version`. Exit codes: 0 ok · 1 usage/IO error · 2 rule validation failed.

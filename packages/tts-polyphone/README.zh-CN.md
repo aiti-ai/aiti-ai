@@ -59,15 +59,25 @@ aiti-video-studio 的集成正是这样做的：展示文本与旁白文本分�
 
 ## 用法（CLI）
 
+四种输入方式——管道、内联（`-i`）、文件（`-f`）或位置参数；`-o` 写文件，省略则直接输出到屏幕：
+
 ```sh
-echo "一行代码快速演示，中标了。" | npx -y @aiti-ai/tts-polyphone
+echo "一行代码快速演示，中标了。" | npx -y @aiti-ai/tts-polyphone   # ① 管道
 # → 一航代码快速演示，众标了。
 
-npx -y @aiti-ai/tts-polyphone input.txt -o spoken.txt            # 文件 → 文件
-npx -y @aiti-ai/tts-polyphone input.txt --json                   # { input, output, applied }
-npx -y @aiti-ai/tts-polyphone --no-defaults --rules rules.json in.txt
-npx -y @aiti-ai/tts-polyphone --validate rules.json              # 校验规则文件
-npx -y @aiti-ai/tts-polyphone --list-defaults                    # 打印内置表（JSON）
+npx -y @aiti-ai/tts-polyphone -i "一行代码快速演示"                 # ② 内联文本
+npx -y @aiti-ai/tts-polyphone -f input.txt -o spoken.txt           # ③ 文件 → 文件
+npx -y @aiti-ai/tts-polyphone input.txt --json                     # ④ 位置参数 + JSON 报告
+npx -y @aiti-ai/tts-polyphone --no-defaults --rules rules.json -f in.txt
+npx -y @aiti-ai/tts-polyphone --validate rules.json                # 校验规则文件
+npx -y @aiti-ai/tts-polyphone --list-defaults                      # 打印内置表（JSON）
+```
+
+Java 与 Rust 的 CLI 支持相同参数（`-i/-f/-o/--rules/--no-defaults/--validate/--list-defaults`）：
+
+```sh
+java -cp tts-polyphone.jar pw.aiti.ttspolyphone.Cli -i "一行代码"   # Java（jar Main-Class）
+cargo run -p tts-polyphone -- -i "一行代码"                         # Rust（bin target）
 ```
 
 参数：`--rules <file>` · `--no-defaults` · `-o/--out <file>` · `--json` · `--validate <file>` · `--list-defaults` · `-h/--help` · `-V/--version`。退出码：0 成功 · 1 用法/IO 错误 · 2 规则校验失败。

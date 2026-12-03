@@ -31,6 +31,10 @@ npx -y @aiti-ai/tts-polyphone input.txt -o spoken.txt --json
 # 自定义规则（专有名词读错时；同音同调替身字，注意声调也要一致）
 npx -y @aiti-ai/tts-polyphone --no-defaults --rules my-rules.json input.txt
 
+# 四种输入方式：管道 / -i 内联 / -f 文件 / 位置参数；-o 写文件（省略则输出屏幕）
+npx -y @aiti-ai/tts-polyphone -i "一行代码快速演示"
+npx -y @aiti-ai/tts-polyphone -f input.txt -o spoken.txt
+
 # 校验规则文件（--rules 文件格式：[{"from":"杉山系统","to":"山山系统","note":"shan1"}]）
 npx -y @aiti-ai/tts-polyphone --validate my-rules.json
 ```
