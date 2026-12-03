@@ -157,7 +157,10 @@ export function launchSystemd(o: LaunchOpts): Promise<{ unit: string }> {
     // codex, …). The systemd user manager's own PATH is the distro default and
     // resets whenever the manager restarts — an agent CLI then goes missing and
     // the instance dies at agent creation (2026-12-02 win-k4, claudecode).
-    ...(process.env.PATH ? ["--setenv", "PATH", process.env.PATH] : []),
+    // --setenv NAME=VALUE (equals form): older systemd builds reject the
+    // two-arg form — systemd-run then parses VALUE as the command and fails
+    // with "Failed to find executable <PATH>" (2026-12-03 wind-k4, systemd 247)
+    ...(process.env.PATH ? ["--setenv", "PATH=" + process.env.PATH] : []),
     "--",
     o.bin, "-config", o.config,
   ];

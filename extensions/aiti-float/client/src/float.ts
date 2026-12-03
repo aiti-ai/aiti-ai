@@ -734,9 +734,50 @@ function enhancePanelInner(panel: HTMLElement): () => void {
   disposers.push(() => panel.removeEventListener("pointerdown", onFront, true));
 
   // 窗口尺寸变化时夹回视口（reclamps 注册在全局列表，元素离场自动剪除）；小屏全屏期间不动
-  const reclamp = () => { if (!isFull()) { state = clampState(state, minW, minH); applyBox(panel, state, autoh); } };
+  // autoh: sync the panel's real rendered height into state.h (h never lands in the box
+  // model — height still follows content — it only feeds clamp/lift math).
+  const syncAutohH = (): number => {
+    if (!autoh) return 0;
+    const rh = panel.offsetHeight;
+    if (rh) state.h = rh;
+    return rh;
+  };
+  /** autoh bottom-overflow guard: when y + real height crosses the viewport bottom, lift the
+   *  top just enough to fit (y >= 0). Growth only — shrinking never pushes back down (no
+   *  jitter); non-autoh panels keep the plain clampState behavior. Returns whether it moved
+   *  (caller decides whether to persist). */
+  const liftIfBottomOverflow = (rh: number): boolean => {
+    if (!autoh || !rh) return false;
+    const bl = vh() - 8;
+    if (state.y + rh <= bl) return false;
+    state.y = Math.max(0, bl - rh);
+    applyBox(panel, state, autoh);
+    return true;
+  };
+  const reclamp = () => {
+    if (isFull()) return;
+    const rh = syncAutohH();
+    state = clampState(state, minW, minH);
+    if (liftIfBottomOverflow(rh || state.h)) persist();
+    else applyBox(panel, state, autoh);
+  };
   liveReclamps.add(reclamp);
   disposers.push(() => liveReclamps.delete(reclamp));
+
+  // autoh growth follow: initial placement centers on the height rendered at enhance time
+  // (async content usually has not grown yet), then the panel grows downward from a fixed
+  // top and its bottom ends up offscreen — unreachable for a fixed-position element. A
+  // ResizeObserver on the panel lifts the top whenever growth overflows the bottom, and
+  // persists the healed position (also cures stale low positions saved by earlier sessions).
+  if (autoh && typeof ResizeObserver !== "undefined") {
+    const ro = new ResizeObserver(() => {
+      if (isFull() || panel.classList.contains("piwe-float-dragging")) return; // drag end re-commits the box
+      const rh = syncAutohH();
+      if (liftIfBottomOverflow(rh)) persist();
+    });
+    ro.observe(panel);
+    disposers.push(() => ro.disconnect());
+  }
 
   // ── 跨断点切换：进小屏 → 全屏；回大屏 → 恢复浮窗（已存位置原样回来；手动最大化仍激活则保持全屏）──
   if (mqFull) {

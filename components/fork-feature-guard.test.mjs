@@ -283,6 +283,15 @@ const GUARDS = [
     ],
   },
   {
+    name: "Dormant-session veil must not swallow Continue: on a cold session the click IS the consent to resume — the prompt/queue route cold-starts the backend and delivers in one shot (a veil-swallowed click lost the send and forced a second click after the wake)",
+    file: "./ChatInput.tsx",
+    must: [
+      /fg="rgba\(5,150,105,1\)"\n\s*lift/,                          // desktop Continue lifts above the veil
+      /color="rgba\(5,150,105,1\)"\n\s*lift/,                      // mobile collapsed row Continue
+      /<MobileIconButton label=\{t\("chat\.continue"\)\} onClick=\{\(\) => \{ onContinue\(\); refocusInput\(\); \}\} color="rgba\(5,150,105,1\)" lift>/, // mobile expanded row Continue
+    ],
+  },
+  {
     name: "Capability declarations are per session: a switch clears them (a stale external backend must not gate local pi controls)",
     file: "../hooks/useAgentSession.ts",
     must: [

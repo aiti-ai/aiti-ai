@@ -101,6 +101,22 @@ export default function register(ctx) {
   // 薄壳开关：点击 = toggleFollow（followOn=true）→ 加载重 chunk → initHeavySlots
   // 重注册「follow」条目为 HeavyFollowToggle（同 id 覆盖）→ 它渲染时读 followOn=true
   // 并执行订阅/恢复/入播（原跟随 effect 语义不变）。
+  // Turn follow mode on (shared by the shell button and the declarative meta.onClick:
+  // the app-center action card / ⋯ menu row run the same path).
+  function turnOnFollow() {
+    if (shell.followOn || shell.pendingOn) return; // already on: the heavy toggle owns the state machine
+    shell.pendingOn = true;
+    loadHeavy(ctx)
+      .then(({ sp }) => {
+        // Thin-shell ON intent → speaker store followOn = true; HeavyFollowToggle
+        // (registered by initHeavySlots) reads followOn=true and starts subscribe/resume.
+        sp.setFollow(true);
+        shell.followOn = true;
+        shell.pendingOn = false;
+      })
+      .catch(() => { shell.pendingOn = false; });
+  }
+
   function ShellToggle(props) {
     const h = ctx.h;
     const on = shell.followOn || shell.pendingOn;
@@ -112,19 +128,7 @@ export default function register(ctx) {
         ? t("speek.shellPending")
         : t("speek.shellOff"),
       "aria-pressed": (shell.followOn || shell.pendingOn) ? "true" : "false",
-      onClick: () => {
-        if (shell.followOn || shell.pendingOn) return; // 已开：接管后的真实开关管理
-        shell.pendingOn = true;
-        loadHeavy(ctx)
-          .then(({ sp }) => {
-            // 薄壳期开启意图 → speaker store followOn = true
-            // HeavyFollowToggle 接管后读 followOn=true 自动开始订阅/恢复
-            sp.setFollow(true);
-            shell.followOn = true;
-            shell.pendingOn = false;
-          })
-          .catch(() => { shell.pendingOn = false; });
-      },
+      onClick: () => turnOnFollow(),
       style: {
         display: "flex", alignItems: "center", justifyContent: "center", gap: 4,
         // 宿主 topbar 条目外壳 align-items:stretch + 行高 36px——固定交叉尺寸会退化成
@@ -146,8 +150,20 @@ export default function register(ctx) {
     );
   }
 
+  // meta.onClick keeps the app-center "follow mode" action card alive after this dynamic
+  // registration overrides the manifest's static declaration (cards require a callable onClick).
   ctx.registerItems?.("toolbar", [
-    { id: "follow", render: ShellToggle, meta: { label: "i18n:speek.followMode.label", title: "i18n:speek.followMode.title", icon: "icons/volume-2.svg" } },
+    { id: "follow", render: ShellToggle, meta: { label: "i18n:speek.followMode.label", title: "i18n:speek.followMode.title", icon: "icons/volume-2.svg", keywords: ["follow", "跟读", "朗读", "tts"], onClick: () => turnOnFollow() } },
+  ]);
+  // Commands catalog slot (no render point anywhere): app-center surfaces this as the
+  // "read-aloud settings" action card. meta.onClick loads the heavy chunk first (the
+  // settings dialog mounts via initHeavySlots), then flips the dialog's open state.
+  ctx.registerItems?.("commands", [
+    { id: "settings", meta: {
+      label: "i18n:it.settings.label", title: "i18n:it.settings.title", icon: "icons/sliders-horizontal.svg",
+      keywords: ["settings", "设置", "voice", "音色", "speech"],
+      onClick: () => { loadHeavy(ctx).then(({ m }) => m.openSettings(true)).catch(() => {}); },
+    } },
   ]);
 
   try { console.log("[aiti-ai-speek] 薄壳已挂载（🔊 开关；跟读引擎首次开启时按需加载）"); } catch {}

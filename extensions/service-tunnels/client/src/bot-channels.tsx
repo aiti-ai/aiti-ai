@@ -319,7 +319,7 @@ export function BotChannelsColumn() {
       : state.phase === "needConfig" ? t("mobile.botsNoConfig")
       : t("mobile.botsNotRunning");
     return (
-      <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+      <div data-bot-channels="1" style={{ display: "flex", flexDirection: "column", gap: 8 }}>
         {heading}
         <div style={hint}>{text}</div>
         {state.note && <div style={{ ...hint, fontFamily: "var(--font-mono)", fontSize: 10 }}>{state.note}</div>}
@@ -366,7 +366,7 @@ export function BotChannelsColumn() {
               </button>
             ))}
             {p.platforms.filter((c) => !c.bound).map((c) => (
-              <span key={c.type} style={{ ...chip, color: "var(--text-muted)" }}>{c.type} · 未配置</span>
+              <span key={c.type} style={{ ...chip, color: "var(--text-muted)" }}>{c.type} · {t("mobile.bcPendingChip")}</span>
             ))}
           </div>
         </div>
@@ -433,7 +433,7 @@ export function BotChannelsColumn() {
     const docs = PLATFORM_DOCS[bindType];
     const project = openProject.name;
     return (
-      <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+      <div data-bot-channels="1" style={{ display: "flex", flexDirection: "column", gap: 8 }}>
         {heading}
         <button type="button" onClick={() => { setView(null); setErr(""); setMsg(""); setQr({ phase: "idle" }); }}
           style={{ background: "none", border: "none", color: "var(--accent)", fontSize: 12, cursor: "pointer", textAlign: "left", padding: 0 }}>
@@ -480,7 +480,7 @@ export function BotChannelsColumn() {
   // —— 项目设置视图：改名 / workspace（project-patch → 重启生效） ——
   if (openProject && view?.settings) {
     return (
-      <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+      <div data-bot-channels="1" style={{ display: "flex", flexDirection: "column", gap: 8 }}>
         {heading}
         <button type="button" onClick={() => { setView(null); setErr(""); setMsg(""); }}
           style={{ background: "none", border: "none", color: "var(--accent)", fontSize: 12, cursor: "pointer", textAlign: "left", padding: 0 }}>
@@ -563,7 +563,7 @@ export function BotChannelsColumn() {
           {pickerList.length === 0 && <div style={hint}>{t("mobile.botsNoPlatforms")}</div>}
           {pickerList.map((p) => (
             <button key={p} type="button" style={btn} onClick={() => { setView({ project: view.project ?? projects[0]?.name, bind: p }); setQr({ phase: "idle" }); }}>
-              {p}{p === "weixin" ? " · 扫码" : PLATFORM_FIELDS[p] ? " · 手填" : ""}
+              {p}{p === "weixin" ? t("mobile.bcScanTag") : PLATFORM_FIELDS[p] ? t("mobile.bcManualTag") : ""}
             </button>
           ))}
           <button type="button" style={btn} onClick={() => { setView(null); }}>‹ {t("mobile.bcBackToList")}</button>

@@ -112,6 +112,11 @@ export function TabChat({ instance, projects }: { instance: string; projects?: s
       }
     };
     es.onerror = () => { /* EventSource auto-reconnects; relay_ready refreshes state */ };
+    // SSE 通道建起即重查一次 relay 状态——修初挂载竞态（fetch 早于 relay 注册，chip 卡在
+    // not connected；服务器事件 relay_ready 之后不会再来）（缺陷 18）
+    es.onopen = () => {
+      fetch(API(`/api/extensions/aiti-channels/chat-relay-status?instance=${encodeURIComponent(instance)}`)).then(r => r.json()).then(d => { if (alive) setRelayOk({ registered: !!d.relay?.registered, error: d.relay?.error || null }); }).catch(() => {});
+    };
     return () => { alive = false; es.close(); esRef.current = null; };
   }, [instance, project, loadSessions]);
 

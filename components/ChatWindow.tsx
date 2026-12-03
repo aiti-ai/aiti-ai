@@ -2030,6 +2030,10 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
             // moment the start begins the veil goes pointer-transparent (style
             // below), so the caret sits in the input box and the user keeps
             // typing/clicking with nothing blocked behind the waking status.
+            // Buttons that carry their own intent (Continue, Fork) lift above
+            // the veil (z-index 45, ChatInput `lift`): their click never lands
+            // here — Continue's send cold-starts the backend and delivers in
+            // one shot, so swallowing it would force a second click.
             void startColdSession();
             chatInputRef?.current?.focus();
           }}
