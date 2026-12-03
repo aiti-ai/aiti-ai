@@ -1,6 +1,6 @@
 {
   "name": "@aiti-ai/aiti-ai-speek",
-  "version": "0.2.10",
+  "version": "0.2.11",
   "type": "module",
   "description": "Voice reading of AI output — browser Web Speech / edge-tts / local TTS (Hojo-TTS-Light, OpenAI-compatible) with cache, voice cloning and pause/skip/stop",
   "displayNameI18n": {
@@ -42,6 +42,7 @@
     "url": "https://github.com/aiti-ai/aiti-ai/issues"
   },
   "dependencies": {
-    "@aiti-ai/ext-shared": "^0.1.22"
+    "@aiti-ai/ext-shared": "^0.1.22",
+    "@aiti-ai/tts-polyphone": "^0.1.0"
   }
 }

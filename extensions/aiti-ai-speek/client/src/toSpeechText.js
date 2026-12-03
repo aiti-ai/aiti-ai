@@ -14,6 +14,8 @@
 
 export const SEG = { SUMMARY: "summary", QUESTION: "question", HEADING: "heading", NOTE: "note", BODY: "body" };
 
+import { applyPolyphone } from "@aiti-ai/tts-polyphone";
+
 const SUMMARY_KEYWORDS = ["总结", "结论", "要点", "综上", "小结", "回顾", "总之", "关键", "核心", "一句话", "简单说", "概括", "最后"];
 const QUESTION_KEYWORDS = ["您觉得", "你怎么看", "请告诉", "请问", "能否", "是否", "可不可以", "需要我", "要我", "帮我", "请回答", "你说呢", "你觉得呢", "你觉得", "可以吗", "行吗"];
 
@@ -41,11 +43,14 @@ export function leanText(text) {
     .trim();
 }
 
-/** 公式口播化（只在朗读文本上做；DOM 原文保留符号） */
-export function verbalize(text) {
-  return String(text || "")
+/** Spoken-form conversion (math symbols verbalized; the DOM keeps raw symbols) + polyphone
+ *  disambiguation via @aiti-ai/tts-polyphone defaults. disambiguate=false (settings pronounce
+ *  off) skips the rewrite and keeps symbol verbalization only. */
+export function verbalize(text, disambiguate = true) {
+  const symbols = String(text || "")
     .replace(/√/g, "根号").replace(/≥/g, "大于等于").replace(/≤/g, "小于等于")
     .replace(/≠/g, "不等于").replace(/≈/g, "约等于").replace(/×/g, "乘").replace(/÷/g, "除以");
+  return applyPolyphone(symbols, { useDefaults: disambiguate !== false });
 }
 
 /** 可朗读判定：去符号后必须有中英文/数字——纯符号文本（如 ")、"---"、"***"、"```"）
@@ -54,9 +59,9 @@ export function speakable(t) {
   return /[\u4e00-\u9fffA-Za-z0-9]/.test(String(t || ""));
 }
 
-/** 清理 markdown → 朗读纯文本 = leanText + 公式口播化 */
-export function cleanMarkdown(text) {
-  return verbalize(leanText(text));
+/** markdown -> spoken plain text = leanText + symbol verbalization (+ polyphone rewrite) */
+export function cleanMarkdown(text, disambiguate = true) {
+  return verbalize(leanText(text), disambiguate);
 }
 
 /** 按中文句末标点 + 换行拆句（保留标点） */
@@ -85,14 +90,14 @@ export function classifySentence(s) {
   return SEG.BODY;
 }
 
-/** 表格 → 口语化概要 */
-function tableNote(blockLines) {
+/** table -> spoken summary (disambiguate flows into verbalize: the "N hang2" summary must read háng) */
+function tableNote(blockLines, disambiguate = true) {
   const rows = [];
   for (const raw of blockLines) {
     let line = raw.trim();
     if (line.startsWith("|")) line = line.slice(1);
     if (line.endsWith("|")) line = line.slice(0, -1);
-    const cells = line.split("|").map((c) => cleanMarkdown(c).trim());
+    const cells = line.split("|").map((c) => cleanMarkdown(c, disambiguate).trim());
     // 分隔行 |---|---| 跳过
     if (cells.every((c) => /^:?-{2,}:?$/.test(c))) continue;
     rows.push(cells);
@@ -108,11 +113,12 @@ function tableNote(blockLines) {
   if (first.length) parts.push(`例如：${first.filter(Boolean).slice(0, 4).join("、")}`);
   if (last.length) parts.push(`结论：${last.filter(Boolean).slice(0, 4).join("、")}`);
   parts.push("细节请看屏幕");
-  return parts.join("；") + "。";
+  return verbalize(parts.join("；") + "。", disambiguate);
 }
 
-/** 代码块 → 口语化概要（不逐行读） */
-function codeNote(lang, codeLines) {
+/** code block -> spoken summary (never read line-by-line; the summary goes through
+ *  verbalize so the "N-line" summary reads háng, plus symbol verbalization) */
+function codeNote(lang, codeLines, disambiguate = true) {
   const langName = (lang || "代码").trim() || "代码";
   // 从首行注释/函数名提取「做什么」
   let hint = "";
@@ -126,20 +132,20 @@ function codeNote(lang, codeLines) {
     if (!hint) hint = t.slice(0, 16);
   }
   const lineDesc = codeLines.length > 1 ? `${codeLines.length} 行` : "1 行";
-  return `接下来是一段${langName}代码，约${lineDesc}${hint ? `，主要实现${hint}` : ""}；细节请看屏幕。`;
+  return verbalize(`接下来是一段${langName}代码，约${lineDesc}${hint ? `，主要实现${hint}` : ""}；细节请看屏幕。`, disambiguate);
 }
 
 /** List → independent spoken segments per item (ordered items read with ordinals "first…"; unordered
  *  read content; match = the item's raw text for highlighting)
  *  itemLines = source line per item (with trackLines, each seg gets line attached, for file-read follow) */
-function listSegments(items, ordered, startNum, itemLines, track) {
+function listSegments(items, ordered, startNum, itemLines, track, disambiguate = true) {
   const segs = [];
   let n = startNum || 1;
   for (let idx = 0; idx < items.length; idx++) {
     const raw = items[idx];
     const content = leanText(raw).trim();
     if (!content) { n++; continue; }
-    const spoken = verbalize(content);
+    const spoken = verbalize(content, disambiguate);
     // 有序：读编号（第一/二/三…，超过十用「第N项」）；无序：直接读内容
     let text;
     if (ordered) {
@@ -158,7 +164,7 @@ function listSegments(items, ordered, startNum, itemLines, track) {
 /**
  * 主入口：markdown → 朗读段序列（带类型，供「全文概要化」与「仅要点」两模式消费）
  * @param {string} md agent 回复的 markdown
- * @param {{trackLines?: boolean}} [opts] with trackLines=true each seg gets line attached (1-based
+ * @param {{trackLines?: boolean, disambiguate?: boolean}} [opts] with trackLines=true each seg gets line attached (1-based
  *   start line within the input text; exact for headings/code blocks/tables/list items, approximate
  *   for paragraph sentences which fall to the paragraph start line) —
  *   used by file-read follow; omitted by default, zero impact (AI-message path unchanged).
@@ -166,6 +172,7 @@ function listSegments(items, ordered, startNum, itemLines, track) {
  */
 export function toSpeechSegments(md, opts) {
   const track = !!(opts && opts.trackLines);
+  const dis = !(opts && opts.disambiguate === false);
   const lines = String(md || "").split(/\r?\n/);
   const segs = [];
   let i = 0;
@@ -180,7 +187,7 @@ export function toSpeechSegments(md, opts) {
       i++;
       while (i < lines.length && !/^\s*```/.test(lines[i])) { codeLines.push(lines[i]); i++; }
       i++; // 跳过收尾 ```
-      const note = codeNote(lang, codeLines);
+      const note = codeNote(lang, codeLines, dis);
       if (note) {
         const seg = { kind: SEG.NOTE, text: note };
         if (track) seg.line = fenceLine;
@@ -196,7 +203,7 @@ export function toSpeechSegments(md, opts) {
       if (title) {
         const isSum = SUMMARY_KEYWORDS.some((k) => title.includes(k));
         // text=朗读（带序号前缀 + 口播）；match=DOM 原文（不加前缀、不口播）用于高亮定位
-        const seg = { kind: isSum ? SEG.SUMMARY : SEG.HEADING, text: `第${headingCount}部分：${verbalize(title)}`, match: title };
+        const seg = { kind: isSum ? SEG.SUMMARY : SEG.HEADING, text: `第${headingCount}部分：${verbalize(title, dis)}`, match: title };
         if (track) seg.line = i + 1;
         segs.push(seg);
       }
@@ -208,7 +215,7 @@ export function toSpeechSegments(md, opts) {
       const tblLine = i + 1;
       const block = [];
       while (i < lines.length && lines[i].trim().startsWith("|")) { block.push(lines[i].trim()); i++; }
-      const seg = { kind: SEG.NOTE, text: tableNote(block) };
+      const seg = { kind: SEG.NOTE, text: tableNote(block, dis) };
       if (track) seg.line = tblLine;
       segs.push(seg);
       continue;
@@ -229,7 +236,7 @@ export function toSpeechSegments(md, opts) {
         itemLines.push(i + 1);
         i++;
       }
-      const segs2 = listSegments(items, ordered, startNum, itemLines, track);
+      const segs2 = listSegments(items, ordered, startNum, itemLines, track, dis);
       for (const s of segs2) { if (s.text) segs.push(s); }
       continue;
     }
@@ -251,7 +258,7 @@ export function toSpeechSegments(md, opts) {
         // 纯符号句（如 ")、"""、"---" 残留）不可读：不产出 seg（edge-tts 会合成失败）
         if (!speakable(s)) continue;
         // match=lean 原文（DOM 渲染后与此一致）；text=口播化
-        const seg = { kind: classifySentence(s), text: verbalize(s), match: s };
+        const seg = { kind: classifySentence(s), text: verbalize(s, dis), match: s };
         if (track) seg.line = paraStart;
         segs.push(seg);
       }
