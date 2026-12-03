@@ -237,7 +237,7 @@ function TABS(): [string, string, string][] {
     ["chat", "msg", t("对话")],
     ["automate", "clock", t("自动化")],
     ["system", "settings", t("系统")],
-    ["original", "monitor", t("原版")],
+    // "original" 保留渲染与深链（renderTab + LEGACY_TAB），不再占导航位（方案 §3.2）
   ];
 }
 
@@ -1263,15 +1263,38 @@ function TopBar() {
     ro.observe(el);
     return () => ro.disconnect();
   }, []);
+  // Reload binary（原「自重启」restart-cc）：exec 换 bin 加载新版本。改名+确认——
+  // 旧名读起来像自动重启开关（审计缺陷 11），且会中断运行中会话。
+  const menuBtn: any = { ...btnStyle, justifyContent: "flex-start", textAlign: "left", background: "transparent", border: "none", width: "100%" };
+  const reloadBinary = () => {
+    if (!window.confirm(t("换 bin 重启会中断运行中的会话并加载已安装的新版本。继续？"))) return;
+    void ccAction("restart-cc", t("换 bin 重启"));
+  };
+  const startStop = !running
+    ? <button style={{ ...btnStyle, background: "var(--ok, #22c55e)", color: "#fff", border: "none" }} disabled={state.busy} onClick={() => op("start", t("启动"))}><Ic size={13} paths={ICON.play} />{t("启动")}</button>
+    : <button style={{ ...btnStyle, background: "var(--danger, #ef4444)", color: "#fff", border: "none" }} disabled={state.busy} onClick={() => op("stop", t("停止"))}>{t("停止")}</button>;
+  const menuItems = (
+    <>
+      {running && <button style={menuBtn} onClick={() => { setMenuOpen(false); reloadBinary(); }}><Ic size={13} paths={ICON.refresh} />{t("换 bin 重启")}</button>}
+      <button style={menuBtn} disabled={state.busy} title={t("热应用 config.toml（POST /api/v1/reload）")} onClick={() => { setMenuOpen(false); void ccAction("reload-cc", "reload"); }}>reload</button>
+      <button style={menuBtn} onClick={() => { setMenuOpen(false); setState({ tab: "system" }); }}>{t("诊断")}</button>
+      <button style={menuBtn} onClick={() => { setMenuOpen(false); setState({ tab: "original" }); }}>{t("原版管理台 ↗")}</button>
+      <button style={menuBtn} disabled={state.loading} title={t("刷新")} onClick={() => { setMenuOpen(false); refreshStatus(); refreshSessions(); refreshMsgLog(); refreshInstall(); }}><Ic size={13} paths={ICON.refresh} />{t("刷新")}</button>
+    </>
+  );
+  // 宽窄两态统一：[Start/Stop][Restart][⋯]——实例操作全部收进 ⋯（单一控制点，缺陷 2/11）
   const lifecycle = (
     <>
-      {!running
-        ? <button style={{ ...btnStyle, background: "var(--ok, #22c55e)", color: "#fff", border: "none" }} disabled={state.busy} onClick={() => op("start", t("启动"))}><Ic size={13} paths={ICON.play} />{t("启动")}</button>
-        : <button style={{ ...btnStyle, background: "var(--danger, #ef4444)", color: "#fff", border: "none" }} disabled={state.busy} onClick={() => op("stop", t("停止"))}>{t("停止")}</button>}
+      {startStop}
       {running && <button style={btnStyle} disabled={state.busy} onClick={() => op("restart", t("重启"))}>{t("重启")}</button>}
-      <button style={btnStyle} disabled={state.busy} title={t("热应用 config.toml（POST /api/v1/reload）")} onClick={() => ccAction("reload-cc", "reload")}>reload</button>
-      {running && <button style={btnStyle} disabled={state.busy} title={t("自动重启（进程替换保留 pid）")} onClick={() => ccAction("restart-cc", t("重启"))}>{t("自重启")}</button>}
-      <button style={btnStyle} disabled={state.loading} title={t("刷新")} onClick={() => { refreshStatus(); refreshSessions(); refreshMsgLog(); refreshInstall(); }}><Ic size={13} paths={ICON.refresh} /></button>
+      <span style={{ position: "relative", display: "inline-flex" }}>
+        <button style={btnStyle} title={t("实例操作")} onClick={() => setMenuOpen(!menuOpen)}>⋯</button>
+        {menuOpen && (
+          <span style={{ position: "absolute", top: "110%", right: 0, zIndex: 30, display: "flex", flexDirection: "column", gap: 4, background: "var(--bg, #fff)", border: C.border, borderRadius: 10, padding: 8, boxShadow: "0 8px 24px rgba(0,0,0,0.18)", minWidth: 170 }}>
+            {menuItems}
+          </span>
+        )}
+      </span>
     </>
   );
   return (
@@ -1281,16 +1304,7 @@ function TopBar() {
       <span style={{ fontSize: 11, color: C.muted }}>{s.version || ""}</span>
       <span style={{ fontSize: 11, color: C.muted }}>{running ? `pid ${s.pid || ""}` : t("未运行")}</span>
       <span style={{ marginLeft: "auto", display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap" }}>
-        {narrow ? (
-          <span style={{ position: "relative", display: "inline-flex" }}>
-            <button style={btnStyle} title={t("实例操作")} onClick={() => setMenuOpen(!menuOpen)}>⋯</button>
-            {menuOpen && (
-              <span style={{ position: "absolute", top: "110%", right: 0, zIndex: 20, display: "flex", flexDirection: "column", gap: 4, background: "var(--bg, #fff)", border: C.border, borderRadius: 10, padding: 8, boxShadow: "0 8px 24px rgba(0,0,0,0.18)" }}>
-                {lifecycle}
-              </span>
-            )}
-          </span>
-        ) : lifecycle}
+        {lifecycle}
         <button style={{ ...btnStyle, padding: "4px 10px" }} onClick={() => setState({ open: false })}>✕</button>
       </span>
       {(state.error || state.msg) && <div style={{ width: "100%", fontSize: 11, color: state.error ? "var(--danger, #ef4444)" : "#16a34a" }}>{state.error || state.msg}</div>}
