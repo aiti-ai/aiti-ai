@@ -155,8 +155,11 @@ import { useViewportHeight } from "@/hooks/useViewportHeight";
 import { useOverlayBack } from "@/hooks/useOverlayBack";
 import { acquireOverlayBack } from "@/lib/overlay-back";
 import { useResizablePanel } from "@/hooks/useResizablePanel";
-import { useListReorder } from "@/hooks/useListReorder";
-import { moveWithin } from "@/lib/reorder-drag";
+/** Top-bar button id (local type, formerly lib/topbar-order.ts — retired with the
+ *  customize/order machinery 2026-12-03): a built-in id ("theme"…"debug") or an
+ *  extension composite id ("extId:itemId"). */
+type TopbarItemId = string;
+import { onExtClientServiceChange } from "./ExtSlots.tsx";
 import { useAudio } from "@/hooks/useAudio";
 import { copyText } from "@/lib/clipboard";
 import { getDraftApi } from "@/lib/composer/draft-api";
@@ -183,19 +186,6 @@ import {
   type NewSessionTarget,
   type ProjectChoice,
 } from "@/lib/new-session-context";
-import {
-  SEPARATOR,
-  TOPBAR_HIDDEN_KEY,
-  TOPBAR_ORDER_KEY,
-  normalizeTopbarOrder,
-  readTopbarHidden,
-  readTopbarOrder,
-  resolveTopbarLayout,
-  writeTopbarHidden,
-  writeTopbarOrder,
-  type TopbarItemId,
-  type TopbarOrderItem,
-} from "@/lib/topbar-order";
 import {
   clearLastOpen,
   clearLastOpenSessionById,
@@ -376,6 +366,17 @@ registerExtClientService("pi-web", "pi-web.session", piWebSessionService);
 // extensions consume ensure() via ctx.getExtService("pi-web.home") instead of
 // each fetching on their own.
 registerExtClientService("pi-web", "pi-web.home", homeDirService);
+// Top-bar built-in buttons as app-center cards (2026-12-03, ⋯→app-center plan): the
+// app-center extension consumes this service to render host-built-in launcher cards
+// (theme/language/history/export/title/branch/system/tools/debug — pinnable, searchable,
+// info page). Reference bridge: AppShell's render keeps the ref fresh (labels follow the
+// live locale; run closures follow the latest handlers); the service reads through it
+// at call time.
+type BuiltinAppItem = { id: string; label: string; icon?: { svg: string }; kind?: "action" | "panel"; run: () => void };
+const builtinAppsBridge: { getItems: (() => BuiltinAppItem[]) | null } = { getItems: null };
+registerExtClientService("pi-web", "pi-web.builtinApps", {
+  getItems: () => builtinAppsBridge.getItems?.() ?? [],
+});
 // Unified toast service (2026-09-13): the host owns the top-right queue; extensions
 // consume it via ctx.getExtService("pi-web.toast").show — replacing per-extension
 // toasts (component state + setTimeout); rendering belongs to HostToastHost (mounted by AppShell).
@@ -3654,19 +3655,18 @@ const renderAgentsBadge = (badge: { count: number; running: boolean }, mobile: b
   }, [windowTitle]);
 
   // -------------------------------------------------------------------------
-  //  Top-bar tool buttons: custom order + hide + separators + "⋯" overflow
-  //  (one unified mechanism, no per-screen-size branches). Pure logic lives in
-  //  lib/topbar-order.ts (persistence + merge + separator normalization).
+  //  Top-bar tool buttons: pinned-first + default-order dual track (2026-12-03,
+  //  ⋯→app-center plan). The row = [pinned segment (pinned order)] + [default order
+  //  segment (today's default order minus pinned-rendered ids)]; the width cutoff
+  //  clips the tail and clipped entries stay reachable via the ⋯ app-center panel
+  //  (or its fallback overflow menu). Pinned ids are app-center card ids
+  //  ("pi:app-center:pinned:v1"), resolved to host bar ids through the
+  //  aiti-app-center.api service (resolveBarItems).
   // -------------------------------------------------------------------------
   const moreBtnRef = useRef<HTMLButtonElement>(null);
   const itemsRowRef = useRef<HTMLDivElement>(null);
   const measureStripRef = useRef<HTMLDivElement>(null);
-  // Customize panel's scroll box: the drag reorder measures rows inside it
-  const customizePanelRef = useRef<HTMLDivElement>(null);
-  const [customizeOpen, setCustomizeOpen] = useState(false);
-  const [moreRect, setMoreRect] = useState<{ top: number; right: number; topbarBottom: number; maxHeight: number } | null>(null);
-  const [storedOrder, setStoredOrder] = useState<TopbarOrderItem[] | null>(null);
-  const [storedHidden, setStoredHidden] = useState<TopbarItemId[]>([]);
+  const [moreRect, setMoreRect] = useState<{ top: number; right: number; topbarBottom: number; maxHeight: number; vw: number } | null>(null);
 
   // Container-width compact tier for the session-stats button (2026-11-21, user
   // request): the viewport breakpoints (isCompact = 641–959px) miss the case where
@@ -3691,11 +3691,37 @@ const renderAgentsBadge = (badge: { count: number; running: boolean }, mobile: b
   const [statsRowCompact, setStatsRowCompact] = useState(false);
   const statsBtnRef = useRef<HTMLButtonElement>(null);
 
-  // hydration: localStorage is only readable after mount (SSR-safe); initial value
-  // is the default order
+  // Pinned/hidden stores (app-center localStorage convention, cross-bundle client
+  // keys — the same source of truth the app center edits): mount-read (SSR-safe) +
+  // same-tab store event + cross-tab storage event. Pinned resolution needs the
+  // aiti-app-center.api service (card ids → bar ids), so its up/down transitions also
+  // re-render (svcTick). Pinned ∩ hidden: hidden cards never render on the bar.
+  const [pinnedIds, setPinnedIds] = useState<string[] | null>(null);
+  const [hiddenIds, setHiddenIds] = useState<string[]>([]);
+  const [svcTick, setSvcTick] = useState(0);
   useEffect(() => {
-    setStoredOrder(readTopbarOrder());
-    setStoredHidden(readTopbarHidden() ?? []);
+    const readStores = () => {
+      const readList = (key: string): string[] => {
+        try {
+          const raw = localStorage.getItem(key);
+          const parsed = raw ? JSON.parse(raw) : null;
+          return Array.isArray(parsed) ? parsed.filter((x): x is string => typeof x === "string") : [];
+        } catch { return []; }
+      };
+      setPinnedIds(readList("pi:app-center:pinned:v1"));
+      setHiddenIds(readList("pi:app-center:hidden:v1"));
+    };
+    readStores();
+    window.addEventListener("pi:app-center:store", readStores);
+    window.addEventListener("storage", readStores);
+    const offSvc = onExtClientServiceChange((key) => {
+      if (key === "aiti-app-center.api") setSvcTick((v) => v + 1);
+    });
+    return () => {
+      window.removeEventListener("pi:app-center:store", readStores);
+      window.removeEventListener("storage", readStores);
+      offSvc();
+    };
   }, []);
 
   // Extension slot items (flattened into the top-bar item list; ids reuse the
@@ -3768,15 +3794,16 @@ const renderAgentsBadge = (badge: { count: number; running: boolean }, mobile: b
     return out;
   }, [toolbarExtItems, sessionTopbarExtItems]);
   const availableIds = useMemo(
-    () => [...topbarBuiltinIds, ...topbarExtIds],
+    // lookup set (gating: showChat built-ins + live extension items)
+    () => new Set<TopbarItemId>([...topbarBuiltinIds, ...topbarExtIds]),
     [topbarBuiltinIds, topbarExtIds],
   );
-  const topbarDefaultOrder = useMemo<TopbarOrderItem[]>(
+  const topbarDefaultOrder = useMemo<TopbarItemId[]>(
     () => [
       "theme", "language",
       // Session-level widgets (sessionTopbar: tags ★/chips/+) stay on the top-bar row
-      // by design — "the chat top-bar tag area stays visible"; on narrow screens the
-      // first overflowing ones become extension icon buttons (still reachable via ⋯)
+      // by design — "the chat top-bar tag area stays visible" (widgets are always-inline
+      // under the dual-track model; the app center renders them as widget rows)
       ...topbarSessionExtIds,
       ...topbarToolbarExtIds,
       "history", "export", "title", "branch", "system", "tools", "debug",
@@ -3784,18 +3811,51 @@ const renderAgentsBadge = (badge: { count: number; running: boolean }, mobile: b
     [topbarToolbarExtIds, topbarSessionExtIds],
   );
 
-  const layout = useMemo(
-    () => resolveTopbarLayout(storedOrder, storedHidden, availableIds, topbarDefaultOrder),
-    [storedOrder, storedHidden, availableIds, topbarDefaultOrder],
+  // ⋯ app-center service: the ⋯ panel content (renderAppCenter) + pinned-id resolution
+  // (resolveBarItems). Service up/down re-renders via svcTick (see the store effect).
+  const appCenterApi = useMemo(
+    () => getExtClientService<{
+      renderAppCenter: (opts?: { header?: unknown; emptyFallback?: unknown; onItemRun?: () => void }) => React.ReactNode;
+      resolveBarItems: (pinnedIds: string[]) => Array<string | null>;
+    }>("aiti-app-center.api") ?? null,
+    [svcTick],
   );
+  // Pinned segment (pinned order; availability-gated + hidden-filtered). Dangling pins
+  // (disabled extension / stale catalog) resolve to null → the item keeps its
+  // default-order slot instead (no pin effect, no dead interaction).
+  const pinnedBarIds = useMemo<TopbarItemId[]>(() => {
+    if (!pinnedIds || !appCenterApi?.resolveBarItems) return [];
+    const hiddenSet = new Set(hiddenIds);
+    return appCenterApi.resolveBarItems(pinnedIds.filter((id) => !hiddenSet.has(id)))
+      .filter((barId): barId is TopbarItemId => typeof barId === "string" && barId !== "" && availableIds.has(barId));
+  }, [pinnedIds, hiddenIds, appCenterApi, availableIds]);
 
-  // Overflow measurement: the measure strip renders all visible items offscreen
-  // (same layout, real widths); the row renders only [0..cutoffIndex]. useLayoutEffect
-  // completes before paint, so there is no first-frame flicker.
-  const visibleItems = layout.visible;
-  const visibleKey = visibleItems.join("|");
+  // Dual-track row items: [pinned segment (pinned order, deduped)] + [default order
+  // segment minus pinned-rendered ids] — no pinned = exactly today's default row.
+  const rowItems = useMemo<TopbarItemId[]>(() => {
+    const seen = new Set<string>();
+    const out: TopbarItemId[] = [];
+    for (const id of pinnedBarIds) {
+      if (seen.has(id)) continue;
+      seen.add(id);
+      out.push(id);
+    }
+    for (const id of topbarDefaultOrder) {
+      if (seen.has(id) || !availableIds.has(id)) continue;
+      seen.add(id);
+      out.push(id);
+    }
+    return out;
+  }, [pinnedBarIds, topbarDefaultOrder, availableIds]);
+
+  // Cutoff measurement: the measure strip renders all row items offscreen (same
+  // layout, real widths); the row renders only [0..cutoffIndex]. useLayoutEffect
+  // completes before paint, so there is no first-frame flicker. Under the dual-track
+  // model the cutoff only CLIPS (no overflow-menu consumer): clipped entries stay
+  // reachable via the ⋯ app-center panel (or its fallback overflow menu).
+  const rowKey = rowItems.join("|");
   const [cutoffIndex, setCutoffIndex] = useState<number>(
-    () => Math.max(0, visibleItems.length - 1),
+    () => Math.max(0, rowItems.length - 1),
   );
   useLayoutEffect(() => {
     const row = itemsRowRef.current;
@@ -3816,15 +3876,17 @@ const renderAgentsBadge = (badge: { count: number; running: boolean }, mobile: b
     const ro = new ResizeObserver(measure);
     ro.observe(row);
     return () => ro.disconnect();
-  }, [visibleKey]);
+  }, [rowKey]);
 
-  const branchIndex = visibleItems.indexOf("branch");
+  const branchIndex = rowItems.indexOf("branch");
   const branchOverflowed = branchIndex >= 0 && branchIndex > cutoffIndex;
-  const overflowItems = visibleItems.slice(cutoffIndex + 1);
+  // Fallback ⋯ menu source (service absent): the clipped tail, same semantics as the
+  // pre-2026-12 ⋯ overflow list (renders in menu form via renderTopbarItem).
+  const overflowItems = rowItems.slice(cutoffIndex + 1);
 
   // "⋯" popup positioning (anchored to the ⋯ button, expanding to the bottom-right)
   useEffect(() => {
-    if (!moreOpen && !customizeOpen) return;
+    if (!moreOpen) return;
     const btn = moreBtnRef.current;
     if (!btn) return;
     const update = () => {
@@ -3843,7 +3905,7 @@ const renderAgentsBadge = (badge: { count: number; running: boolean }, mobile: b
       // inside the panel instead of collapsing it.
       const viewportH = window.visualViewport?.height ?? window.innerHeight;
       const maxHeight = Math.max(200, Math.round(viewportH - top - 8));
-      setMoreRect({ top, right, topbarBottom, maxHeight });
+      setMoreRect({ top, right, topbarBottom, maxHeight, vw });
     };
     update();
     const ro = new ResizeObserver(update);
@@ -3857,11 +3919,11 @@ const renderAgentsBadge = (badge: { count: number; running: boolean }, mobile: b
       window.removeEventListener("resize", update);
       window.visualViewport?.removeEventListener("resize", update);
     };
-  }, [moreOpen, customizeOpen]);
+  }, [moreOpen]);
 
   // Top-bar clicks close the popup first (except the ⋯ button, which toggles it): the
   // overlay starts below the top bar so top-bar buttons (session stats included) stay
-  // clickable — a click closes the ⋯/customize panel before running its own action.
+  // clickable — a click closes the ⋯ panel before running its own action.
   // ⚠ React 19: setState during the capture phase of a discrete event flushes
   // SYNCHRONOUSLY — closing the menu directly would unmount the menu DOM before the
   // click's target/bubble dispatch, killing the button's onClick (the click would do
@@ -3872,33 +3934,31 @@ const renderAgentsBadge = (badge: { count: number; running: boolean }, mobile: b
     if (!el) return;
     const onCapture = (e: MouseEvent) => {
       if (moreBtnRef.current?.contains(e.target as Node)) return;
-      if (moreOpen || customizeOpen) {
+      if (moreOpen) {
         setTimeout(() => {
           setMoreOpen(false);
-          setCustomizeOpen(false);
         }, 0);
       }
     };
     el.addEventListener("click", onCapture, true);
     return () => el.removeEventListener("click", onCapture, true);
-  }, [moreOpen, customizeOpen]);
+  }, [moreOpen]);
 
   // Esc: capture-phase interception closes dropdowns/panels while open (does not
   // trigger the global Esc stop-agent shortcut)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key !== "Escape") return;
-      if (moreOpen || customizeOpen || activeTopPanel) {
+      if (moreOpen || activeTopPanel) {
         e.stopPropagation();
         e.preventDefault();
         setMoreOpen(false);
-        setCustomizeOpen(false);
         setActiveTopPanel(null);
       }
     };
     document.addEventListener("keydown", onKeyDown, true);
     return () => document.removeEventListener("keydown", onKeyDown, true);
-  }, [moreOpen, customizeOpen, activeTopPanel]);
+  }, [moreOpen, activeTopPanel]);
 
   // Top-bar dropdown panels (session info/tools/branches/agents/system prompt/language):
   // any pointerdown outside the top bar collapses the panel (without swallowing the
@@ -3918,95 +3978,34 @@ const renderAgentsBadge = (badge: { count: number; running: boolean }, mobile: b
     return () => document.removeEventListener("pointerdown", onPointerDown, true);
   }, [activeTopPanel]);
 
-  // ---- Panel actions (take effect immediately + persisted to localStorage) ----
-  const persistOrder = useCallback((order: TopbarOrderItem[]) => {
-    const normalized = normalizeTopbarOrder(order);
-    setStoredOrder(normalized);
-    writeTopbarOrder(normalized);
-  }, []);
-  const moveItem = useCallback((idx: number, dir: -1 | 1) => {
-    const next = layout.order.slice();
-    const to = idx + dir;
-    if (to < 0 || to >= next.length) return;
-    [next[idx], next[to]] = [next[to], next[idx]];
-    persistOrder(next);
-  }, [layout.order, persistOrder]);
-  const toggleHidden = useCallback((id: TopbarItemId) => {
-    const nextSet = new Set(layout.hidden);
-    if (nextSet.has(id)) nextSet.delete(id);
-    else nextSet.add(id);
-    const next = [...nextSet];
-    setStoredHidden(next);
-    writeTopbarHidden(next);
-  }, [layout.hidden]);
-  const addSeparator = useCallback(() => {
-    const order = layout.order;
-    // Insert before the last button: appending at the end would be deleted by the
-    // trailing-separator normalization; inserting between buttons makes it visible
-    // immediately and survive (the user can then drag it into place, or move it
-    // with ↑/↓ on its grip)
-    let lastButtonIdx = -1;
-    for (let i = order.length - 1; i >= 0; i--) {
-      if (order[i] !== SEPARATOR) { lastButtonIdx = i; break; }
-    }
-    const next = [...order];
-    next.splice(lastButtonIdx >= 0 ? lastButtonIdx : order.length, 0, SEPARATOR);
-    persistOrder(next);
-  }, [layout.order, persistOrder]);
-  const removeSeparator = useCallback((idx: number) => {
-    const next = layout.order.slice();
-    next.splice(idx, 1);
-    persistOrder(next);
-  }, [layout.order, persistOrder]);
-  const resetTopbar = useCallback(() => {
-    setStoredOrder(null);
-    setStoredHidden([]);
-    if (typeof window !== "undefined") {
-      try {
-        window.localStorage.removeItem(TOPBAR_ORDER_KEY);
-        window.localStorage.removeItem(TOPBAR_HIDDEN_KEY);
-      } catch {
-        // ignore
-      }
-    }
-  }, []);
-  const closePopovers = useCallback(() => {
-    setMoreOpen(false);
-    setCustomizeOpen(false);
-    setActiveTopPanel(null);
-  }, []);
-  const openCustomize = useCallback(() => {
-    setMoreOpen(false);
-    setCustomizeOpen(true);
-  }, []);
+  // ---- ⋯ toggle ----
   const handleMoreToggle = useCallback(() => {
-    setCustomizeOpen(false);
     setActiveTopPanel(null);
     setMoreOpen((v) => !v);
-  }, []);
-  // Drag-to-reorder for the customize panel: the hook reports a completed drop
-  // (from → to), this maps it onto the persisted order. A divider dropped at the
-  // very first/last slot would be normalized away (leading/trailing separators
-  // never persist), so it lands just inside the outermost buttons instead.
-  const applyCustomizeMove = useCallback((from: number, to: number) => {
-    const next = moveWithin(layout.order, from, to);
-    if (next[to] === SEPARATOR) {
-      if (to === 0 && next.length > 1) {
-        next.splice(0, 1);
-        next.splice(1, 0, SEPARATOR);
-      } else if (to === next.length - 1 && next.length > 1) {
-        next.splice(to, 1);
-        next.splice(next.length - 1, 0, SEPARATOR);
-      }
+    // First open without the service: materialize the app center (lazy extension,
+    // clientLazyVia:"service" consumer-deterministic trigger). Arrival re-renders
+    // via onExtClientServiceChange → svcTick; disabled/failed → the fallback
+    // overflow menu stays.
+    if (!moreOpen && !getExtClientService("aiti-app-center.api")) {
+      void ensureExtMaterialized("aiti-app-center").catch(() => { /* ignore */ });
     }
-    persistOrder(next);
-  }, [layout.order, persistOrder]);
-  const customizeReorder = useListReorder({
-    count: layout.order.length,
-    scrollRef: customizePanelRef,
-    onCommit: applyCustomizeMove,
-    enabled: customizeOpen,
-  });
+  }, [moreOpen]);
+
+  // Top-bar built-ins → app-center cards (pi-web.builtinApps bridge): labels resolve
+  // live (locale) and run closures bind the latest handlers; availability/state gating
+  // stays with the inline renderer (renderTopbarItem) — cards run through the same
+  // handlers, and no-session actions no-op (guards live in the handlers themselves).
+  builtinAppsBridge.getItems = () => [
+    { id: "theme", label: translate("topbar.theme"), icon: { svg: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/>' }, kind: "panel", run: () => toggleTopPanel("theme") },
+    { id: "language", label: translate("common.language"), icon: { svg: '<path d="m5 8 6 6"/><path d="m4 14 6-6 2-3"/><path d="M2 5h12"/><path d="M7 2h1"/><path d="m22 22-5-10-5 10"/><path d="M14 18h6"/>' }, kind: "panel", run: () => toggleTopPanel("language") },
+    { id: "history", label: translate("history.label"), icon: { svg: '<path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l3 2"/>' }, kind: "action", run: () => handleViewFullHistory() },
+    { id: "export", label: translate("history.exportPrompts"), icon: { svg: '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/>' }, kind: "action", run: () => handleExportPrompts() },
+    { id: "title", label: translate("title.generate"), icon: { svg: '<path d="m15 4 5 5L7 22l-5-5Z"/><path d="m14 5 5 5"/><path d="M6 4V2M5 3H3M19 19v3M17.5 20.5h3"/>' }, kind: "action", run: () => { void handleAutoName(); } },
+    { id: "branch", label: translate("i18n.branches"), icon: { svg: '<line x1="6" y1="3" x2="6" y2="15"/><circle cx="18" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M18 9a9 9 0 0 1-9 9"/>' }, kind: "panel", run: () => toggleTopPanel("branches") },
+    { id: "system", label: translate("system.label"), icon: { svg: '<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="8" y1="13" x2="16" y2="13"/><line x1="8" y1="17" x2="13" y2="17"/>' }, kind: "panel", run: () => handleSystemInfoToggle("system") },
+    { id: "tools", label: translate("tools.label"), icon: { svg: '<path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.8-3.8a6 6 0 0 1-7.9 7.9l-6.9 6.9a2.1 2.1 0 0 1-3-3l6.9-6.9a6 6 0 0 1 7.9-7.9z"/>' }, kind: "panel", run: () => handleSystemInfoToggle("tools") },
+    { id: "debug", label: translate("debug.title"), icon: { svg: '<path d="M8 2l1.9 1.9M16 2l-1.9 1.9M9 7.1v-1a3 3 0 0 1 6 0v1"/><path d="M12 20c-3.3 0-6-2.7-6-6v-3a4 4 0 0 1 4-4h4a4 4 0 0 1 4 4v3c0 3.3-2.7 6-6 6zM12 20v-9"/><path d="M6.5 9C4.6 8.8 3 7.1 3 5M6 13H2M3 21c0-2.1 1.7-3.9 3.8-4M21 5c0 2.1-1.6 3.8-3.5 4M22 13h-4M17.2 17c2.1.1 3.8 1.9 3.8 4"/>' }, kind: "panel", run: () => toggleTopPanel("debug") },
+  ];
 
   // ---- Top-bar button rendering (two shells: inline / ⋯ menu) ----
   const topbarMenuRowStyle: React.CSSProperties = {
@@ -4558,122 +4557,38 @@ const renderAgentsBadge = (badge: { count: number; running: boolean }, mobile: b
     );
   };
 
-  const sepNode = (idx: number): React.ReactNode => (
-    <div
-      key={`sep:${idx}`}
-      data-topbar-sep
-      style={{ width: 1, height: "55%", alignSelf: "center", background: "var(--border)", margin: "0 6px", flexShrink: 0 }}
-    />
+  const entryNode = (item: TopbarItemId): React.ReactNode => (
+    <div key={item} data-topbar-id={item} style={{ display: "flex", alignItems: "stretch", flexShrink: 0, height: "100%" }}>
+      {renderTopbarItem(item, true)}
+    </div>
   );
-  const entryNode = (item: TopbarOrderItem, idx: number): React.ReactNode =>
-    item === SEPARATOR
-      ? sepNode(idx)
-      : (
-        <div key={item} data-topbar-id={item} style={{ display: "flex", alignItems: "stretch", flexShrink: 0, height: "100%" }}>
-          {renderTopbarItem(item, true)}
-        </div>
-      );
-  const rowEntryNodes = visibleItems.slice(0, cutoffIndex + 1).map(entryNode);
-  const stripEntryNodes = visibleItems.map((item, idx) => (
+  const rowEntryNodes = rowItems.slice(0, cutoffIndex + 1).map(entryNode);
+  const stripEntryNodes = rowItems.map((item, idx) => (
     <div key={idx} style={{ display: "flex", alignItems: "stretch", flexShrink: 0 }}>
-      {item === SEPARATOR ? sepNode(idx) : renderTopbarItem(item, true, true)}
+      {renderTopbarItem(item, true, true)}
     </div>
   ));
-  const overflowMenuNodes = overflowItems.map((item) =>
-    item === SEPARATOR ? null : (
-      // Button items: close ⋯ in the capture phase first (built-in onClick also
-      // closes, idempotent; this covers extension buttons' internal onClick);
-      // session-level widgets (sessionTopbar slot) are interactive components whose
-      // internal dialogs depend on the component staying alive — the click must not
-      // close ⋯, otherwise the widget unmounts with ⋯ and the dialog vanishes
-      // instantly ("+" add-tag becomes ineffective).
-      // ⚠ React 19 sync-flush fix: setMoreOpen directly in the capture phase unmounts
-      // the menu before the click's target dispatch (button onClick lost → click does
-      // nothing) — deferred until after the event handler.
-      <div
-        key={item}
-        onClickCapture={sessionTopbarExtItems.some((it) => it.id === item)
-          ? undefined
-          : (e) => { if ((e.target as HTMLElement).closest("input, textarea")) return; setTimeout(() => setMoreOpen(false), 0); }}
-      >
-        {renderTopbarItem(item, false)}
-      </div>
-    ),
-  );
-
-  // ---- Reorder/hide/separator panel ----
-  const extLabel = (id: string): string => {
-    const toolbarItem = toolbarExtItems.find((it) => it.id === id);
-    const sessionItem = sessionTopbarExtItems.find((it) => it.id === id);
-    const it = toolbarItem ?? sessionItem;
-    return translateExtItemText(it?.extId, it?.meta?.label) || translateExtItemText(it?.extId, it?.meta?.title) || id;
-  };
-  const topbarItemLabel = (id: TopbarItemId): string => {
-    switch (id) {
-      case "theme": return translate("topbar.theme");
-      case "language": return translate("common.language");
-      case "history": return translate("history.label");
-      case "export": return translate("history.exportPrompts");
-      case "title": return translate("title.generate");
-      case "branch": return translate("i18n.branches");
-      case "system": return translate("system.label");
-      case "tools": return translate("tools.label");
-      case "debug": return translate("debug.title");
-      default: return extLabel(id);
-    }
-  };
-  const panelGripStyle: React.CSSProperties = {
-    display: "flex", alignItems: "center", justifyContent: "center",
-    width: 18, height: 24, padding: 0, border: "none", background: "none",
-    color: "var(--text-dim)", cursor: "grab", borderRadius: 4, flexShrink: 0,
-  };
-  const panelSmallBtnStyle: React.CSSProperties = {
-    display: "flex", alignItems: "center", justifyContent: "center",
-    width: 26, height: 26, padding: 0, border: "none", background: "none",
-    color: "var(--text-muted)", cursor: "pointer", borderRadius: 4, flexShrink: 0,
-  };
-  const panelFooterBtnStyle: React.CSSProperties = {
-    display: "flex", alignItems: "center", gap: 8, width: "100%",
-    padding: "8px 14px", background: "none", border: "none",
-    color: "var(--text)", cursor: "pointer", textAlign: "left", fontSize: 12,
-  };
-  // Focus follows a keyboard move: the button that moved keeps the caret, so
-  // repeated ↑/↓ keep working (separator rows are keyed by index and would
-  // otherwise lose their grip).
-  const focusGrip = (index: number): void => {
-    requestAnimationFrame(() => {
-      const grips = customizePanelRef.current?.querySelectorAll<HTMLElement>("[data-list-reorder-grip]");
-      grips?.[index]?.focus();
-    });
-  };
-  // Drag handle: rows are dragged as a whole (pointer events, long press on
-  // touch); the handle is the visual affordance and the keyboard entry point —
-  // ArrowUp/ArrowDown on it move the row, so reordering needs no pixel aiming.
-  const panelDragHandle = (item: TopbarOrderItem, idx: number): React.ReactNode => (
-    <button
-      type="button"
-      data-list-reorder-grip
-      data-topbar-customize-grip
-      title={translate("topbar.dragHint")}
-      aria-label={`${translate("topbar.dragHint")}: ${item === SEPARATOR ? translate("topbar.divider") : topbarItemLabel(item)}`}
-      onKeyDown={(event) => {
-        if (event.key === "ArrowUp") { event.preventDefault(); moveItem(idx, -1); focusGrip(idx - 1); }
-        else if (event.key === "ArrowDown") { event.preventDefault(); moveItem(idx, 1); focusGrip(idx + 1); }
-      }}
-      style={panelGripStyle}
-    >
-      <svg width="10" height="14" viewBox="0 0 10 14" fill="currentColor" aria-hidden="true">
-        <circle cx="3" cy="3" r="1.2" /><circle cx="7" cy="3" r="1.2" />
-        <circle cx="3" cy="7" r="1.2" /><circle cx="7" cy="7" r="1.2" />
-        <circle cx="3" cy="11" r="1.2" /><circle cx="7" cy="11" r="1.2" />
-      </svg>
-    </button>
-  );
-  // The dragged row stays in place but steps back; the drop line shows the target.
-  const customizeDragRowStyle = (idx: number): React.CSSProperties =>
-    customizeReorder.view?.from === idx
-      ? { opacity: 0.45, background: "var(--bg-hover)", borderRadius: 6 }
-      : {};
+  // Fallback ⋯ menu (service absent/disabled): the clipped tail in menu form — same
+  // semantics as the pre-2026-12 ⋯ overflow list, so every clipped entry stays
+  // reachable even without the app center. Session widgets are interactive components
+  // whose internal dialogs depend on the component staying alive → the click must not
+  // close ⋯ (the menu unmounts with it). Other rows close ⋯ first; React 19 sync-flush
+  // note: setMoreOpen directly in the capture phase unmounts the row before the click
+  // dispatch (button onClick lost) — deferred until after the event handler.
+  const appCenterFallbackMenu = overflowItems.length > 0 ? (
+    <>
+      {overflowItems.map((item) => (
+        <div
+          key={item}
+          onClickCapture={sessionTopbarExtItems.some((it) => it.id === item)
+            ? undefined
+            : (e) => { if ((e.target as HTMLElement).closest("input, textarea")) return; setTimeout(() => setMoreOpen(false), 0); }}
+        >
+          {renderTopbarItem(item, false)}
+        </div>
+      ))}
+    </>
+  ) : null;
 
   // ── Left-panel bottom row (models/skills/settings + sidebarFooter extension point):
   //    fallback state renders directly; takeover state goes through the
@@ -5045,9 +4960,8 @@ const renderAgentsBadge = (badge: { count: number; running: boolean }, mobile: b
   useOverlayBack(isMobile && settingsSection !== null, () => setSettingsSection(null));
   useOverlayBack(isMobile && projectTrustDialogOpen, () => setProjectTrustDialogOpen(false));
   useOverlayBack(isMobile && exportDialogOpen, () => setExportDialogOpen(false));
-  useOverlayBack(isMobile && (moreOpen || customizeOpen), () => {
+  useOverlayBack(isMobile && moreOpen, () => {
     setMoreOpen(false);
-    setCustomizeOpen(false);
   });
   useOverlayBack(isMobile && activeTopPanel !== null, () => setActiveTopPanel(null));
   useOverlayBack(isMobile && bridgedNameDialog !== null, () => setBridgedNameDialog(null));
@@ -5574,31 +5488,33 @@ const renderAgentsBadge = (badge: { count: number; running: boolean }, mobile: b
               </button>
             );
           })()}
-          {/* "⋯" more/customize entry (always rendered, one entry at every size) —
-              after the session stats, at the far right */}
+          {/* "⋯" app-center entry (always rendered, one entry at every size) — after the
+              session stats, at the far right; opens the app-center panel (fallback:
+              overflow list) */}
           <div style={{ position: "relative", display: "flex", alignItems: "center", flexShrink: 0, height: "100%" }}>
             <button
               ref={moreBtnRef}
               type="button"
               onClick={handleMoreToggle}
-              title={translate("common.more")}
-              aria-label={translate("common.more")}
+              title={translate("topbar.appCenter")}
+              aria-label={translate("topbar.appCenter")}
               aria-haspopup="menu"
-              aria-expanded={moreOpen || customizeOpen}
+              aria-expanded={moreOpen}
               style={{
                 display: "flex", alignItems: "center", justifyContent: "center",
                 height: "100%", padding: "0 10px",
-                background: moreOpen || customizeOpen ? "var(--bg-selected)" : "none",
+                background: moreOpen ? "var(--bg-selected)" : "none",
                 borderLeft: "none", borderBottom: "none",
                 borderTop: "none",
                 borderRight: "1px solid var(--border)",
                 color: "var(--text-muted)", cursor: "pointer", flexShrink: 0,
               }}
             >
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
-                <circle cx="12" cy="5" r="1.6" />
-                <circle cx="12" cy="12" r="1.6" />
-                <circle cx="12" cy="19" r="1.6" />
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <rect width="7" height="7" x="3" y="3" rx="1" />
+                <rect width="7" height="7" x="14" y="3" rx="1" />
+                <rect width="7" height="7" x="14" y="14" rx="1" />
+                <rect width="7" height="7" x="3" y="14" rx="1" />
               </svg>
             </button>
           </div>
@@ -6188,180 +6104,47 @@ const renderAgentsBadge = (badge: { count: number; running: boolean }, mobile: b
           )}
         </div>
 
-        {/* "⋯" more dropdown: overflow buttons + customize entry (separators stay out
-            of the dropdown) */}
+        {/* "⋯" app-center panel: inline app center (search + category grid + pinned) in
+            a wide anchored popover; without the service (disabled / not yet materialized)
+            the clipped-tail fallback menu keeps every entry reachable. */}
         {moreOpen && moreRect && (
           <>
             <div style={{ position: "fixed", top: moreRect.topbarBottom, left: 0, right: 0, bottom: 0, zIndex: 120 }} onClick={() => setMoreOpen(false)} />
-            <div
-              data-topbar-dropdown
-              style={{ position: "fixed", top: moreRect.top, right: moreRect.right, zIndex: 121, minWidth: 196, maxWidth: "min(300px, calc(100vw - 16px))", maxHeight: moreRect.maxHeight, overflowY: "auto", overscrollBehavior: "contain", background: "var(--bg)", border: "1px solid var(--border)", borderRadius: 8, boxShadow: "0 6px 20px rgba(0,0,0,0.12)", padding: 4 }}
-            >
-              {overflowMenuNodes.length > 0 && (
-                <>
-                  {overflowMenuNodes}
-                  <div style={{ height: 1, background: "var(--border)", margin: "4px 0" }} />
-                </>
-              )}
-              <button
-                type="button"
-                onClick={openCustomize}
-                style={topbarMenuRowStyle}
-                onMouseEnter={menuEnter}
-                onMouseLeave={menuLeave}
+            {appCenterApi ? (
+              <div
+                data-topbar-dropdown
+                data-topbar-app-center
+                style={{
+                  position: "fixed", top: moreRect.top,
+                  // The app-center panel is wider than the fallback menu (480px), so its
+                  // right anchor needs its own clamp: right edge hugs the ⋯ button's right
+                  // edge, but never so far right that the panel's left edge leaves the
+                  // viewport (a 300px-panel clamp pushed a 480px panel 28px off-screen on
+                  // narrow viewports).
+                  right: Math.max(8, Math.min(moreRect.right, moreRect.vw - 8 - Math.min(480, moreRect.vw - 16))),
+                  zIndex: 121,
+                  width: `min(480px, calc(100vw - 16px))`,
+                  height: `min(${Math.min(moreRect.maxHeight, 560)}px, calc(100dvh - ${moreRect.top}px - 8px))`,
+                  display: "flex", flexDirection: "column", overflow: "hidden",
+                  background: "var(--bg-panel)", border: "1px solid var(--border)", borderRadius: 8,
+                  boxShadow: "0 6px 20px rgba(0,0,0,0.12)",
+                }}
               >
-                <span style={topbarMenuIconSlotStyle}>
-                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                  <line x1="4" y1="21" x2="4" y2="14" />
-                  <line x1="4" y1="10" x2="4" y2="3" />
-                  <line x1="12" y1="21" x2="12" y2="12" />
-                  <line x1="12" y1="8" x2="12" y2="3" />
-                  <line x1="20" y1="21" x2="20" y2="16" />
-                  <line x1="20" y1="12" x2="20" y2="3" />
-                  <line x1="1" y1="14" x2="7" y2="14" />
-                  <line x1="9" y1="8" x2="15" y2="8" />
-                  <line x1="17" y1="16" x2="23" y2="16" />
-                </svg>
-                </span>
-                {translate("topbar.customize")}
-              </button>
-            </div>
-          </>
-        )}
-
-        {/* Customize order/hide/separator panel. Rows are drag-reorderable:
-            hooks/useListReorder.ts owns the gesture (mouse/pen after 4px, touch by
-            long press, auto-scroll near the edges), lib/reorder-drag.ts the math.
-            The grip is the affordance and the keyboard path (ArrowUp/ArrowDown). */}
-        {customizeOpen && moreRect && (
-          <>
-            <div style={{ position: "fixed", top: moreRect.topbarBottom, left: 0, right: 0, bottom: 0, zIndex: 120 }} onClick={closePopovers} />
-            <div
-              ref={customizePanelRef}
-              onPointerDownCapture={customizeReorder.onPointerDownCapture}
-              onClickCapture={customizeReorder.onClickCapture}
-              style={{ position: "fixed", top: moreRect.top, right: moreRect.right, zIndex: 121, width: 300, maxWidth: "min(340px, calc(100vw - 16px))", maxHeight: moreRect.maxHeight, overflowY: "auto", overscrollBehavior: "contain", background: "var(--bg)", border: "1px solid var(--border)", borderRadius: 8, boxShadow: "0 6px 20px rgba(0,0,0,0.12)", padding: 0 }}
-            >
-              {/* Positioned wrapper: the drop line is drawn in content coordinates
-                  (it scrolls with the rows); padding moves here from the panel so
-                  the line's coordinate space starts at the content top. */}
-              <div style={{ position: "relative", padding: "6px 0" }}>
-              <div style={{ padding: "8px 14px 6px", borderBottom: "1px solid var(--border)", marginBottom: 4 }}>
-                <div style={{ fontSize: 11, fontWeight: 700, color: "var(--text)" }}>{translate("topbar.customize")}</div>
-                <div style={{ marginTop: 2, fontSize: 10.5, lineHeight: 1.4, color: "var(--text-dim)" }}>{translate("topbar.dragHint")}</div>
+                {appCenterApi.renderAppCenter({
+                  emptyFallback: appCenterFallbackMenu,
+                  onItemRun: () => setMoreOpen(false),
+                })}
               </div>
-              {layout.order.map((item, idx) =>
-                item === SEPARATOR ? (
-                  <div
-                    key={`sep:${idx}`}
-                    data-topbar-customize-row
-                    ref={customizeReorder.rowRef(idx)}
-                    onPointerDown={(event) => customizeReorder.onPointerDown(idx, event)}
-                    style={{ display: "flex", alignItems: "center", gap: 2, padding: "2px 8px 2px 2px", cursor: "grab", ...customizeDragRowStyle(idx) }}
-                  >
-                    {panelDragHandle(item, idx)}
-                    <div style={{ flex: 1, display: "flex", alignItems: "center", gap: 8, color: "var(--text-dim)", fontSize: 12, minWidth: 0 }}>
-                      <div style={{ width: 14, borderTop: "1px solid var(--border)", flexShrink: 0 }} />
-                      <span>{translate("topbar.divider")}</span>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => removeSeparator(idx)}
-                      title={translate("topbar.removeDivider")}
-                      aria-label={translate("topbar.removeDivider")}
-                      style={panelSmallBtnStyle}
-                    >
-                      <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><line x1="18" y1="6" x2="6" y2="18" /><line x1="6" y1="6" x2="18" y2="18" /></svg>
-                    </button>
-                  </div>
-                ) : (
-                  (() => {
-                    const hidden = layout.hidden.includes(item);
-                    // Extension item labeling: extId:itemId → owning extension (manifest name/icon)
-                    const colonIdx = item.indexOf(":");
-                    const extId = colonIdx > 0 ? item.slice(0, colonIdx) : null;
-                    const extMeta = extId ? extMetas[extId] : null;
-                    return (
-                      <div
-                        key={item}
-                        data-topbar-customize-row
-                        ref={customizeReorder.rowRef(idx)}
-                        onPointerDown={(event) => customizeReorder.onPointerDown(idx, event)}
-                        style={{ display: "flex", alignItems: "center", gap: 2, padding: "2px 8px 2px 2px", cursor: "grab", opacity: hidden ? 0.55 : 1, ...customizeDragRowStyle(idx) }}
-                      >
-                        {panelDragHandle(item, idx)}
-                        <div style={{ flex: 1, display: "flex", alignItems: "center", gap: 8, fontSize: 12, color: "var(--text)", minWidth: 0 }}>
-                          {/* Real icon preview for the item (reuses inline rendering;
-                              inert blocks focus/click/screen readers) */}
-                          <div inert aria-hidden="true" style={{ width: 30, height: 26, overflow: "hidden", display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0, pointerEvents: "none" }}>
-                            {renderTopbarItem(item, true, false, true)}
-                          </div>
-                          <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{topbarItemLabel(item)}</span>
-                          {hidden && <span style={{ fontSize: 10, color: "var(--text-dim)", flexShrink: 0 }}>{translate("topbar.hidden")}</span>}
-                        </div>
-                        {extMeta && (
-                          <div style={{ display: "flex", alignItems: "center", gap: 4, flexShrink: 0 }}>
-                            {/* Extension icons are fully displayed in the extension-manager
-                                panel; the host renders only emoji/text markers and does not
-                                resolve extension assets (icon.svg etc. are not shown by the host) */}
-                            {extMeta.icon && typeof extMeta.icon === "string" && !extMeta.icon.endsWith(".svg") && (
-                              <span
-                                title={extMeta.name}
-                                style={{ fontSize: 11, lineHeight: 1, color: "var(--text-muted)" }}
-                              >
-                                {extMeta.icon}
-                              </span>
-                            )}
-                            {/* Unified "from an extension" marker */}
-                            <span
-                              title={translate("topbar.fromExtension")}
-                              style={{ display: "inline-flex", alignItems: "center", color: "var(--text-dim)" }}
-                            >
-                              <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                                <path d="M19.439 7.85c-.049.322.059.648.289.878l1.568 1.568c.47.47.706 1.087.706 1.704s-.235 1.233-.706 1.704l-1.611 1.611a.98.98 0 0 1-.837.276c-.47-.07-.802-.48-.968-.925a2.501 2.501 0 1 0-3.214 3.214c.446.166.855.497.925.968a.979.979 0 0 1-.276.837l-1.61 1.61a2.404 2.404 0 0 1-1.705.707 2.402 2.402 0 0 1-1.704-.706l-1.568-1.568a1.026 1.026 0 0 0-.877-.29c-.493.074-.84.504-1.02.968a2.5 2.5 0 1 1-3.237-3.237c.464-.18.894-.527.967-1.02a1.026 1.026 0 0 0-.289-.877l-1.568-1.568A2.402 2.402 0 0 1 1.998 12c0-.617.236-1.234.706-1.704L4.23 8.77c.24-.24.581-.353.917-.303.515.077.877.528 1.073 1.01a2.5 2.5 0 1 0 3.259-3.259c-.482-.196-.933-.558-1.01-1.073-.05-.336.062-.676.303-.917l1.525-1.525A2.402 2.402 0 0 1 12 1.998c.617 0 1.234.236 1.704.706l1.568 1.568c.23.23.556.338.877.29.493-.074.84-.504 1.02-.968a2.5 2.5 0 1 1 3.237 3.237c-.464.18-.894.527-.967 1.02Z" />
-                              </svg>
-                            </span>
-                          </div>
-                        )}
-                        <button
-                          type="button"
-                          onClick={() => toggleHidden(item)}
-                          title={hidden ? translate("topbar.show") : translate("topbar.hide")}
-                          aria-label={hidden ? translate("topbar.show") : translate("topbar.hide")}
-                          aria-pressed={!hidden}
-                          style={panelSmallBtnStyle}
-                        >
-                          {hidden ? (
-                            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94" /><path d="M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19" /><line x1="1" y1="1" x2="23" y2="23" /></svg>
-                          ) : (
-                            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z" /><circle cx="12" cy="12" r="3" /></svg>
-                          )}
-                        </button>
-                      </div>
-                    );
-                  })()
-                ),
-              )}
-              <div style={{ position: "sticky", bottom: 0, background: "var(--bg)", borderTop: "1px solid var(--border)", marginTop: 6, paddingTop: 4 }}>
-              <button type="button" onClick={addSeparator} style={panelFooterBtnStyle}>
-                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><line x1="12" y1="5" x2="12" y2="19" /><line x1="5" y1="12" x2="19" y2="12" /></svg>
-                {translate("topbar.addDivider")}
-              </button>
-              <button type="button" onClick={resetTopbar} disabled={layout.isDefault} style={panelFooterBtnStyle}>
-                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M3 12a9 9 0 1 0 3-6.7L3 8" /><path d="M3 3v5h5" /></svg>
-                {translate("topbar.reset")}
-              </button>
+            ) : (
+              <div
+                data-topbar-dropdown
+                style={{ position: "fixed", top: moreRect.top, right: moreRect.right, zIndex: 121, minWidth: 196, maxWidth: "min(300px, calc(100vw - 16px))", maxHeight: moreRect.maxHeight, overflowY: "auto", overscrollBehavior: "contain", background: "var(--bg)", border: "1px solid var(--border)", borderRadius: 8, boxShadow: "0 6px 20px rgba(0,0,0,0.12)", padding: 4 }}
+              >
+                {appCenterFallbackMenu ?? (
+                  <div style={{ padding: "10px 14px", fontSize: 12, color: "var(--text-dim)" }}>{translate("topbar.appCenter")}</div>
+                )}
               </div>
-              {/* Drop line: the slot the dragged row lands in (content coordinates) */}
-              {customizeReorder.view && (
-                <div
-                  data-topbar-drop-line
-                  aria-hidden="true"
-                  style={{ position: "absolute", left: 10, right: 10, top: Math.round(customizeReorder.view.lineY) - 1, height: 2, borderRadius: 1, background: "var(--accent)", pointerEvents: "none" }}
-                />
-              )}
-              </div>
-            </div>
+            )}
           </>
         )}
 

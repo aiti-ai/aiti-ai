@@ -43,6 +43,14 @@ export interface AppDescriptor {
   aliases?: string[];
   /** Pinyin index (from the extman server /status enrichment: "full-pinyin concatenated + initials"; used as search hay). */
   pinyin?: string;
+  /** Toolbar-capable id (⋯→app-center plan, 2026-12-03): the host bar id this card can occupy —
+   *  a declarative toolbar action card = its own composite id (`<extId>:<itemId>`); the same-label
+   *  cross-kind dedupe winner inherits the dropped action card's composite id; builtin cards =
+   *  the builtin id (assembled app-center side). Absent = not bar-capable (pure panel/manage/
+   *  commands cards). The host's pinned segment consumes these via the api service's
+   *  resolveBarItems(); AppCard pin semantics = common-first + bar-capable items jump to the
+   *  front of the toolbar. */
+  barId?: string;
   run: () => void;
   /** toggle 卡当前态（boolean feature）。 */
   on?: boolean;
@@ -56,8 +64,11 @@ export interface AppDescriptor {
   extIcon?: string | { svg: string };
 }
 
-/** 内部分类（§3.1；顺序即展示序。i18n 标签 = `cat.<id>`，本扩展 ui.i18n 提供 zh-CN/en）。 */
-export const INTERNAL_CATEGORIES = ["session", "code", "ai", "auto", "debug", "ui", "system", "other"] as const;
+  /** Internal categories (§3.1; declaration order = display order. i18n label = `cat.<id>`,
+ *  provided by this extension's ui.i18n for zh-CN/en). host = host built-in button cards
+ *  (pi-web.builtinApps service, assembled app-center side — buildApps' data sources do not
+ *  include them, but the category order/label must resolve up front; 2026-12-03 plan). */
+export const INTERNAL_CATEGORIES = ["host", "session", "code", "ai", "auto", "debug", "ui", "system", "other"] as const;
 export type InternalCategoryId = (typeof INTERNAL_CATEGORIES)[number];
 export const DEFAULT_CATEGORY: InternalCategoryId = "other";
 
@@ -452,6 +463,10 @@ export function buildApps(input: {
       run: isPanel
         ? () => input.openPanel(fullId)
         : () => { try { it.meta!.onClick!(undefined); } catch { /* ignore */ } },
+      // Toolbar capability: declarative toolbar action cards can sit on the bar (the host
+      // renders a button for that composite id); commands/sidebarFooter have no bar button
+      // (barId absent).
+      barId: it.slot === "toolbar" ? fullId : undefined,
     });
   }
   // toggle 卡：boolean features（string/textlist 是配置项不进开关；extman 面板承接）
@@ -503,6 +518,10 @@ export function buildApps(input: {
       icon: keep.icon ?? drop.icon,
       // Both cards describe the same entry: keep the union so search covers every spelling either declared.
       aliases: [...new Set([...(keep.aliases ?? []), ...(drop.aliases ?? [])])],
+      // Toolbar-capability inheritance (⋯→app-center plan A1): the winner (panel card) replaced
+      // the dropped action card, but the feature still has a toolbar button — pinning the winner
+      // must put it on the bar, so barId inherits the dropped card's composite id.
+      barId: keep.barId ?? drop.barId,
     });
   }
   // Late icon fallback (after dedupe, so inherited item icons win): extension-level manifest icon,

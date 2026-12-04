@@ -233,6 +233,46 @@ test("buildApps：卡片图标回退链（条目 icon → 扩展级 icon → 去
   assert.equal(keep[0].icon, "icons/new.svg");
 });
 
+test("INTERNAL_CATEGORIES: host category sorts first (host builtin cards; ⋯→app-center plan 2026-12-03)", () => {
+  assert.ok(isInternalCategory("host"));
+  assert.ok(categorySortKey("host") < categorySortKey("session"));
+  const t = (k) => ({ "cat.host": "Host" })[k] ?? k;
+  assert.equal(categoryLabel("host", t), "Host");
+});
+
+test("buildApps barId: toolbar action cards own it / dedupe winner inherits / other slots absent (plan A1)", () => {
+  const single = buildApps({
+    exts: [{ id: "ext-a", name: "A", category: "code" }],
+    slotItems: [
+      { slot: "toolbar", id: "ext-a:btn", extId: "ext-a", meta: { label: "按钮甲", onClick: () => {} } },
+      { slot: "commands", id: "ext-a:cmd", extId: "ext-a", meta: { label: "命令甲", onClick: () => {} } },
+      { slot: "sidebarFooter", id: "ext-a:mgmt", extId: "ext-a", meta: { label: "管理甲", onClick: () => {} } },
+      { slot: "rightFileDock", id: "ext-a:panel", extId: "ext-a", meta: { title: "面板甲" } },
+    ],
+    featureState: {}, openPanel: () => {},
+  });
+  const byId = new Map(single.map((a) => [a.id, a]));
+  assert.equal(byId.get("action:ext-a:btn").barId, "ext-a:btn");   // toolbar action card = own composite id
+  assert.equal(byId.get("action:ext-a:cmd").barId, undefined);      // commands slot: no bar button
+  assert.equal(byId.get("manage:ext-a:mgmt").barId, undefined);     // sidebarFooter slot: no bar button
+  assert.equal(byId.get("panel:ext-a:panel").barId, undefined);     // pure panel card: no bar button
+
+  // Same-label dedupe (panel card wins): the winner inherits the dropped action card's
+  // composite id, so pinning the winner still puts a button on the bar (plan A1).
+  const dedup = buildApps({
+    exts: [{ id: "ext-b", name: "B" }],
+    slotItems: [
+      { slot: "toolbar", id: "ext-b:toolbar-open", extId: "ext-b", meta: { label: "端口", onClick: () => {} } },
+      { slot: "rightFileDock", id: "ext-b:panel", extId: "ext-b", meta: { title: "端口" } },
+    ],
+    featureState: {}, openPanel: () => {},
+  });
+  assert.equal(dedup.length, 1);
+  assert.equal(dedup[0].kind, "panel");
+  assert.equal(dedup[0].id, "panel:ext-b:panel");
+  assert.equal(dedup[0].barId, "ext-b:toolbar-open");
+});
+
 test("buildApps + matchApp：跨语言搜索（en UI 下中文词也命中 label / toggle / 扩展名）", () => {
   const exts = [{
     id: "service-tunnels", name: "服务隧道",

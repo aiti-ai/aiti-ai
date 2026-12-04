@@ -347,7 +347,7 @@ const GUARDS = [
     file: "./AppShell.tsx",
     must: [
       /const renderTopbarItem = \(id: string, inRow: boolean, forMeasure = false, forPreview = false\)/, // fork's custom-drawn top bar (measured ⋮ overflow) — the one overflow mechanism on every width
-      /const overflowMenuNodes = overflowItems\.map\(\(item\)/,
+      /const appCenterFallbackMenu = overflowItems\.length > 0 \? \(/,
       /data-mobile-toolbar="true"/,                                     // narrow tier keeps only the Agents button
       /flex: "0 0 auto"/,                                               // the tier shrinks; itemsRow (flex:1) stays the only spring
     ],
@@ -370,11 +370,12 @@ const GUARDS = [
     ],
   },
   {
-    name: "topbar-order contract: debug is a builtin id (type + default tail) — an upstream merge must not drop it from the contract file",
-    file: "../lib/topbar-order.ts",
+    name: "Default-order contract: debug is a builtin id in the top-bar default order — an upstream merge must not drop it (the customize/order machinery retired 2026-12-03; the dual-track row reads this same default order)",
+    file: "./AppShell.tsx",
     must: [
-      /\| "debug";/,                                                    // BuiltinTopbarId union
-      /"debug",\s*\n\s*\/\/ sessionTopbar-slot extension items go here/, // DEFAULT_TOPBAR_ORDER tail
+      /if \(id === "debug"\) \{/,                                       // renderTopbarItem case (inline button + menu row)
+      /"system", "tools", "debug",/,                                   // default order tail
+      /id: "debug", label: translate\("debug\.title"\)/,                // app-center builtin card (pinnable slot)
     ],
   },
 ];
