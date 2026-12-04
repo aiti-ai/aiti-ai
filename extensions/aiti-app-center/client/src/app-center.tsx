@@ -24,7 +24,7 @@ import { useState, useEffect, useLayoutEffect, useCallback, useMemo, useRef, api
 import {
   buildApps, matchApp, viewMode, categoryLabel, categorySortKey,
   splitByKind, extensionToggleGroups, hardDependents, disableExtension, isToggleId,
-  readPinned, readHidden, togglePinned, toggleHidden, hideApp, movePinned, pruneToggleIds,
+  readPinned, writePinned, readHidden, togglePinned, toggleHidden, hideApp, movePinned, pruneToggleIds,
   setBooleanFeature, APP_STORE_EVENT, currentUiLocale, resolveCategory, translateExtItemText,
   isWidgetEligible,
   MORE_COLLAPSE_PINNED_ROWS, PINNED_CARD_MIN, PINNED_COL_GAP, pinnedRowsNeeded,
@@ -661,13 +661,38 @@ export function AppCenter(props: { ctx: Record<string, any>; header?: any; empty
     ].filter((w): w is AppDescriptor => w !== null);
   }, [toolbarItems, sessionTopItems, exts, locale]);
 
-  // 禁用成功 = 乐观移除该扩展全部卡（不依赖宿主 store 更新时序；reload 后插槽卡自然消失） cjk-ok
+  // Composite ids covered by a widget card: the static action card for the same entry
+  // (action:<extId>:<itemId>) yields — the live icon replaces the static one (rev 2).
+  const widgetCompositeIds = useMemo(() => new Set(widgetApps.map((w) => w.id.slice("widget:".length))), [widgetApps]);
+
+  // Optimistic removal after a successful disable (no dependency on the host store's
+  // update timing; slot cards disappear naturally after a reload).
   const apps = useMemo(() => {
     // Host builtin cards lead (host category sorts first), widget cards next, then the
     // extension catalog — all three go through the same search/pin/hide/info pipeline.
-    const base = removedExts.length === 0 ? builtApps : builtApps.filter((a) => !removedExts.includes(a.extId));
+    // A static action card whose composite id is covered by a widget card drops out (rev 2:
+    // the live icon replaces the static one — plan-first's status color, speek's active state).
+    const base = (removedExts.length === 0 ? builtApps : builtApps.filter((a) => !removedExts.includes(a.extId)))
+      .filter((a) => !(a.kind === "action" && widgetCompositeIds.has(a.id.slice("action:".length))));
     return [...builtinApps, ...widgetApps, ...base];
-  }, [builtApps, removedExts, builtinApps, widgetApps]);
+  }, [builtApps, removedExts, builtinApps, widgetApps, widgetCompositeIds]);
+
+  // One-shot pinned migration (rev 2): pins recorded under the retired static action ids
+  // (action:<ext>:<item>) move to the widget card id when the widget card exists, so a
+  // pre-rev-2 pin keeps working. Idempotent: migrated ids no longer match action:.
+  useEffect(() => {
+    if (widgetCompositeIds.size === 0) return;
+    const cur = readPinned();
+    let changed = false;
+    const next = cur.map((id) => {
+      if (!id.startsWith("action:")) return id;
+      const composite = id.slice("action:".length);
+      if (!widgetCompositeIds.has(composite)) return id;
+      changed = true;
+      return `widget:${composite}`;
+    });
+    if (changed) writePinned(next);
+  }, [widgetCompositeIds]);
   const { entries, toggles } = useMemo(() => splitByKind(apps), [apps]);
   const hiddenSet = useMemo(() => new Set(hidden), [hidden]);
   const visibleEntries = useMemo(() => entries.filter((a) => !hiddenSet.has(a.id)), [entries, hiddenSet]);

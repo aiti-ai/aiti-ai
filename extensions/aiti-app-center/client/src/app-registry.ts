@@ -269,11 +269,12 @@ export function movePinned(appId: string, delta: number): void {
 export const TOGGLE_PREFIX = "toggle:";
 export function isToggleId(id: string): boolean { return id.startsWith(TOGGLE_PREFIX); }
 
-/** widget 卡资格（widget 融合卡列表方案 2026-12-03）：自绘条目（有 render）且没有 cjk-ok
- *  meta.onClick —— 有 onClick 的自绘条目已由 buildApps 生成 action 卡（静态 icon、 cjk-ok
- *  可异位重放），widget 集再收它会重复（实测 speek:follow / pair / plan-first 三例）。 cjk-ok */
+/** Widget-card eligibility (widget-merge plan 2026-12-03, rev 2): any self-drawn entry
+ *  (has render) becomes a widget card — the live icon wins over a static one (state
+ *  colors/badges are real, e.g. plan-first's status color, speek's active state). The
+ *  same-compositeId static action card yields at merge time (app-center widgetApps). */
 export function isWidgetEligible(it: { render?: unknown; meta?: { onClick?: unknown } } | null | undefined): boolean {
-  return typeof it?.render === "function" && typeof it?.meta?.onClick !== "function";
+  return typeof it?.render === "function";
 }
 
 /**
