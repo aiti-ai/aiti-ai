@@ -2390,9 +2390,14 @@ export class QoderHandle {
   getUsageTotals() {
     const sid = realSidOf(this.id);
     const native = sid ? readNativeSessionUsage(sid) : undefined;
+    // CN billing is credits-only: the ACP prompt response carries usage but its token
+    // fields are 0, so an all-zero total is "not reported", never "no usage".
+    const tokensReported = this.usageTotals.inputTokens + this.usageTotals.outputTokens
+      + this.usageTotals.cacheReadTokens + this.usageTotals.cacheWriteTokens > 0;
     return {
       ...this.usageTotals,
       ...(native?.credits !== undefined ? { credits: native.credits } : {}),
+      ...(tokensReported ? {} : { tokensUnreported: true }),
     };
   }
 
