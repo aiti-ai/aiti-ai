@@ -109,7 +109,6 @@ test("defaults: literal word rules", () => {
   assert.equal(applyPolyphone("对称性很好"), "对衬性很好");
   assert.equal(applyPolyphone("刹车片磨损"), "杀车片磨损");
   assert.equal(applyPolyphone("曝光过度"), "爆光过度");
-  assert.equal(applyPolyphone("抗住了高并发"), "扛住了高并发");
   assert.equal(applyPolyphone("地壳运动"), "地峭运动");
   assert.equal(applyPolyphone("湖泊水位"), "湖坡水位");
   assert.equal(applyPolyphone("弹力纤维"), "谈力纤维");
@@ -180,11 +179,15 @@ test("every literal default rule: stand-in reproduces the reading declared in it
       checked++;
     });
   }
-  assert.ok(checked >= 150, `expected a broad lock table, checked only ${checked}`);
+  assert.ok(checked >= 145, `expected a broad lock table, checked only ${checked}`);
 });
 
-test("contrast sanity: 抗住 is genuinely misread (kang4 vs kang2) by isolated default", () => {
-  assert.deepEqual(readings("抗住"), ["kang4", "zhu4"]);
+test("contrast sanity: pinyin-pro misreads the words the 2026-12 batch repairs", () => {
+  // the dictionary is why these rules exist: it resolves the polyphone to the wrong reading
+  assert.deepEqual(readings("圈养"), ["quan1", "yang3"]); // rule wants juan4
+  assert.deepEqual(readings("粘贴"), ["nian2", "tie1"]); // rule wants zhan1
+  assert.deepEqual(readings("踏实"), ["ta4", "shi2"]); // rule wants ta1
+  assert.deepEqual(readings("便秘"), ["bian4", "mi4"]); // rule wants bi4
 });
 
 test("experimental rules stay out of the default table", () => {

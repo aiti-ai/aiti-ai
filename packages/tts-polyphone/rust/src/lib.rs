@@ -334,7 +334,7 @@ mod tests {
     #[test]
     fn literal_word_rules() {
         assert_eq!(rewrite("湖泊边"), "湖坡边");
-        assert_eq!(rewrite("抗住了"), "扛住了");
+        assert_eq!(rewrite("削弱"), "薛弱");
     }
 
     #[test]
