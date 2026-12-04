@@ -804,6 +804,38 @@ export function AppCenter(props: { ctx: Record<string, any>; header?: any; empty
     }
     pinnedDragRef.current = null;
   };
+  // Non-edit long-press on a pinned card enters edit mode (the standard mobile
+  // rearrange pattern: press-and-hold to start reordering). The hold arms a 450ms
+  // timer; any movement cancels it (that's scrolling) and so does an early release
+  // (that was a tap). No touch-action games needed — the timer doesn't fight the
+  // scroller; once edit mode is on, the drag handlers above take over.
+  const longPressRef = useRef<{ x: number; y: number; timer: number | null } | null>(null);
+  const longPressCancel = () => {
+    const st = longPressRef.current;
+    if (st?.timer) window.clearTimeout(st.timer);
+    longPressRef.current = null;
+  };
+  const pinnedLongPressHandlers = !edit && pinnedApps.length > 0 ? {
+    onPointerDown: (e: any) => {
+      const t = e.target as HTMLElement;
+      if (t.closest("button, [role='button'], input, textarea")) return;
+      const card = t.closest("[data-app-card]") as HTMLElement | null;
+      const id = card?.getAttribute("data-app-card") ?? null;
+      if (!card || !id || !pinnedSet.has(id)) return;
+      longPressCancel();
+      longPressRef.current = { x: e.clientX, y: e.clientY, timer: window.setTimeout(() => {
+        longPressRef.current = null;
+        setEdit(true);
+      }, 450) };
+    },
+    onPointerMove: (e: any) => {
+      const st = longPressRef.current;
+      if (!st?.timer) return;
+      if (Math.abs(e.clientX - st.x) > 10 || Math.abs(e.clientY - st.y) > 10) longPressCancel();
+    },
+    onPointerUp: longPressCancel,
+    onPointerCancel: longPressCancel,
+  } : undefined;
   const pinnedDragHandlers = edit && pinnedApps.length > 1 ? {
     onPointerDown: (e: any) => {
       const t = e.target as HTMLElement;
@@ -922,7 +954,7 @@ export function AppCenter(props: { ctx: Record<string, any>; header?: any; empty
           <>
             {pinnedApps.length > 0 ? (
               <div
-                {...(pinnedDragHandlers ?? {})}
+                {...((edit ? pinnedDragHandlers : pinnedLongPressHandlers) ?? {})}
                 style={{ display: "flex", flexDirection: "column", gap: 8, ...(edit && pinnedApps.length > 1 ? { touchAction: "none" as const } : {}) }}
               >
                 <span style={sectionHead}>{t("app.pinned")}（{pinnedApps.length}）</span>
