@@ -188,6 +188,50 @@ const ICON = {
   gear: "M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6z",
 };
 
+/** Follow-read engine: owns the session subscription + resume for follow mode. Registered on
+ *  the always-rendered chatOverlay slot — topbar slots are width-clipped on phones, so a
+ *  toolbar-only engine never mounted there and follow had a bar but never started following
+ *  (0/0, no highlight). Renders nothing. */
+export function FollowEngine(props) {
+  const st = useSpeekState();
+  const rootId = useRootSessionId();
+  const agentId = props?.currentSession?.id || null;
+  const listId = rootId || agentId;
+  const sseId = agentId || rootId; // SSE subscription/steer key (agent first: the broadcast bucket is agent-side)
+  // 页面级「加载即恢复」只执行一次（ref；同 session 的 sseId 抖动不重复 resume）
+  const resumedRef = useRef(false);
+  const prevListIdRef = useRef(null);
+  useEffect(() => {
+    // During file read (fileBucket): activeSessionId is managed by readFileText (file: bucket).
+    // This effect's setCurrentSession(listId) would kick the bucket off (no 📖 / no follow / playback unanchored).
+    if (st.fileBucket && prevListIdRef.current === listId) return;
+    // Defer one microtask: AppShell publishes the active-session snapshot in a *parent* effect,
+    // which React runs after this child effect. On a session switch the render-time rootId is
+    // therefore still the previous session — resuming immediately would set up/read the old
+    // transcript (wrong session, wrong paragraph). The microtask runs after the publish; when the
+    // canonical id moved, this render is stale: skip it and let the useRootSessionId re-render
+    // drive the switch with the new id.
+    let stale = false;
+    Promise.resolve().then(() => {
+      if (stale) return;
+      const liveRoot = getRootSessionId();
+      if (liveRoot && liveRoot !== rootId) return; // snapshot advanced: the re-render handles it
+      if (!listId || !getState().followOn) { unsubscribeSession(); return; }
+      setCurrentSession(listId);
+      subscribeSession(sseId, listId);
+      if (!resumedRef.current) {
+        resumedRef.current = true;
+        resumeSessionFromLastPos(listId);
+      } else if (prevListIdRef.current !== listId) {
+        resumeSessionFromLastPos(listId);
+      }
+      prevListIdRef.current = listId;
+    });
+    return () => { stale = true; };
+  }, [listId, sseId, st.followOn, st.fileBucket]);
+  return null;
+}
+
 // ── toolbar 🔊 跟读开关（三态）──────────────────────────────────────────────
 // [D2 拆包] 重 chunk 侧的真实 FollowToggle（原实现；薄壳点击加载本模块后由
 // initHeavySlots 注册为 "follow" 条目的新 render，接管开关状态机）
@@ -205,44 +249,6 @@ export function HeavyFollowToggle(props) {
   const agentId = props?.currentSession?.id || null;
   const listId = rootId || agentId;        // 列表/文本/播放键（root 优先）
   const sseId = agentId || rootId;         // SSE 订阅/steer 键（agent 优先——广播桶在 agent 侧）
-  // 页面级「加载即恢复」只执行一次（ref；同 session 的 sseId 抖动不重复 resume）
-  const resumedRef = useRef(false);
-  const prevListIdRef = useRef(null);
-  useEffect(() => {
-    // During file read (fileBucket): activeSessionId is managed by readFileText (file: bucket).
-    // This effect's setCurrentSession(listId) would kick the bucket off (no 📖 / no follow / playback unanchored).
-    // ⚠ the early return only blocks "re-runs with an unchanged listId" (triggered by the followOn flip, a
-    //   readFileText critical window) — a listId change (the user switching AI sessions) must pass through:
-    //   stop file read and switch to the new session normally (otherwise a lingering fileBucket swallows settled/updating via the fileMode early return → AI-message follow positioning breaks / double-fires; regression verified 2026-11-17).
-    if (st.fileBucket && prevListIdRef.current === listId) return;
-    // Defer one microtask: AppShell publishes the active-session snapshot in a *parent* effect,
-    // which React runs after this child effect. On a session switch the render-time rootId is
-    // therefore still the previous session — resuming immediately would set up/read the old
-    // transcript (wrong session, wrong paragraph). The microtask runs after the publish; when the
-    // canonical id moved, this render is stale: skip it and let the useRootSessionId re-render
-    // drive the switch with the new id.
-    let stale = false;
-    Promise.resolve().then(() => {
-      if (stale) return;
-      const liveRoot = getRootSessionId();
-      if (liveRoot && liveRoot !== rootId) return; // snapshot advanced: the re-render handles it
-      if (!listId || !getState().followOn) { unsubscribeSession(); return; }
-      setCurrentSession(listId);
-      subscribeSession(sseId, listId);
-      // 页面加载/刷新：跟读已开 → 确定性自动恢复（不依赖 PlaybackBar effect 时序）；
-      // 首次 resumedRef 防双启动；【切 session（listId 变化）每次都要 resume 到新 session】——
-      // 否则 setCurrentSession 只停旧播放，新会话的朗读/列表接不上（用户反馈仍在读旧会话）
-      if (!resumedRef.current) {
-        resumedRef.current = true;
-        resumeSessionFromLastPos(listId);
-      } else if (prevListIdRef.current !== listId) {
-        // 切 session：立即把朗读/列表切到新 session（新会话上次读到哪就从哪续读）
-        resumeSessionFromLastPos(listId);
-      }
-      prevListIdRef.current = listId;
-    });
-    return () => { stale = true; };
-  }, [listId, sseId, st.followOn, st.fileBucket]);
   // 三态：关 / 开（普通开启）/ 读中·播放条藏（条被隐藏时的恢复态，点按打开条）。
   // 中间态只由「跟读开着 + 条没显示」决定（不依赖 playing：停止后条藏也显示——否则一点就误关跟读）。
   const readingHidden = on && !st.barVisible;
@@ -352,7 +358,30 @@ function useSettingsOpen() {
 
 // 单例抢占：PlaybackBar 因顶栏 entryNode+strip 有两个渲染点，两者 createPortal 会叠加出两个工具条。
 // 这里用模块级标志 + useRef 让第一个挂载的实例渲染，其余返回 null。
-let barSlotTaken = false;
+// Singleton: PlaybackBar has two render points (topbar entryNode + measure strip). The old
+// module-level `barSlotTaken` boolean never released: when the slot node is remounted by a layout
+// switch (mobile sidebar drawer / toolbar rebuild) the old instance unmounts without clearing the
+// flag, so every new instance stays non-primary and the bar disappears ("starts, then gone" on
+// phones). Use a releasable registry: the first instance becomes primary; when it unmounts it hands
+// the role to another mounted instance (setState re-renders it).
+let barPrimaryInstance = null;
+const barInstances = new Map(); // instanceId -> setPrimary
+function claimBarSlot(instanceId, setPrimary) {
+  barInstances.set(instanceId, setPrimary);
+  if (!barPrimaryInstance) {
+    barPrimaryInstance = instanceId;
+    setPrimary(true);
+  }
+  return () => {
+    barInstances.delete(instanceId);
+    if (barPrimaryInstance !== instanceId) return;
+    barPrimaryInstance = null;
+    const nextId = barInstances.keys().next().value;
+    if (!nextId) return;
+    barPrimaryInstance = nextId;
+    try { barInstances.get(nextId)(true); } catch { /* noop */ }
+  };
+}
 
 export function PlaybackBar(props) {
   const st = useSpeekState();
@@ -365,13 +394,11 @@ export function PlaybackBar(props) {
   const fb = st.fileBucket || null;
   const listId = fb ? fb.id : sessionId;
   const listLen = (listId && st.msgList?.[listId]) ? st.msgList[listId].length : 0;
-  // 抢占单例：首个实例 primary=true，其余 false（useRef 初始化只在首次渲染执行，稳定）
-  const primaryRef = useRef(null);
-  if (primaryRef.current === null) {
-    primaryRef.current = !barSlotTaken;
-    barSlotTaken = true;
-  }
-  const primary = primaryRef.current;
+  // Singleton claim on mount (releasable): the first instance renders; unmount hands over to another.
+  const instanceIdRef = useRef(null);
+  if (instanceIdRef.current === null) instanceIdRef.current = "bar-" + Math.random().toString(36).slice(2);
+  const [primary, setPrimary] = useState(false);
+  useEffect(() => claimBarSlot(instanceIdRef.current, setPrimary), []);
   const barRef = useRef(null);
   // 无已存位置 → 默认底部居中（CSS）；拖拽后存 left/top
   const [pos, setPos] = useState(loadBarPos);
@@ -1556,7 +1583,15 @@ export function initHeavySlots(ctx) {
   ctx.registerItems?.("assistantMessageActions", [
     { id: "read", render: AssistantMessageAction, meta: { label: "i18n:it.read.label" } },
   ]);
-  ctx.registerItems?.("sessionTopbar", [
+  // Playback bar mounts on the always-rendered chat overlay, NOT on sessionTopbar: topbar
+  // slots are width-measured and CLIPPED on narrow screens (phones only keep 1-2 built-in
+  // buttons inline; clipped items mount only inside the app-center panel). A clipped slot
+  // meant no control bar on phones until the panel happened to be open. chatOverlay renders
+  // in the chat area at every width. (Retire a leftover sessionTopbar registration from an
+  // earlier heavy load so the component is not mounted twice.)
+  ctx.disposeItems?.("sessionTopbar", ["bar"]);
+  ctx.registerItems?.("chatOverlay", [
+    { id: "engine", render: FollowEngine, meta: { label: "i18n:it.bar.label" } },
     { id: "bar", render: PlaybackBar, meta: { label: "i18n:it.bar.label" } },
   ]);
   ctx.registerItems?.("dialogs", [
