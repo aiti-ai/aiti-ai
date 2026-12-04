@@ -223,6 +223,24 @@ test("confirm: wait phrases and English proposals", () => {
   assert.deepEqual(parseParagraph("Push to origin/main: 2 commits, no force.")[0].options?.map((o) => o.value), ["Yes", "No"]);
 });
 
+test("confirm: colloquial wait phrase ('说一声') still yields push buttons", () => {
+  const t = "commit 7d1dd8c36，未推送——要推的话说一声（origin/main，Gitee 双推）";
+  const opts = parseParagraph(t)[0].options;
+  assert.ok(opts, t);
+  assert.equal(opts[0].label, "好，推送");
+  assert.deepEqual(opts.map((o) => o.value), ["是的", "不用了"]);
+
+  // the wait phrase may sit inside a parenthetical note
+  const t2 = "commit d6be5690e，未推送（当前 origin/main..HEAD 还有 7 个提交；要推时说一声）";
+  assert.ok(parseParagraph(t2)[0].options, t2);
+});
+
+test("confirm: status-only push narration stays option-less", () => {
+  for (const t of ["推送记录已清理。", "还没推送，等下再说。", "把改动推一下，记录到文档。", "推荐用 vite。"]) {
+    assert.equal(parseParagraph(t)[0].options, null, t);
+  }
+});
+
 test("confirm: past/completed statements and low-consequence plans stay option-less", () => {
   for (const text of [
     "已 push 到 origin/main（无 force）。",

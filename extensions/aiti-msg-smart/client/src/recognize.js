@@ -407,11 +407,11 @@ export function detectOptions(seg, labelMax = 12) {
 // Past/completed frames are rejected so "Pushed to origin/main (no force)." and
 // "push 失败了" stay plain statements. Low-consequence actions (tests, builds) are not // cjk-ok
 // listed — plan narration must not grow buttons.
-const CONFIRM_ACTION_ZH = /push|推送(?!记录|通知|功能|服务)|推上去|发布(?!会)|部署|重启|删除|回滚|合并(?!冲突|请求)|rebase/giu;
+const CONFIRM_ACTION_ZH = /push|推送(?!记录|通知|功能|服务)|推上去|推(?!送|荐|开|销|广|动|理|迟|翻|演|测|断|进|出|向|倒|给|卸|算|举|敲|论|脱|陈)|发布(?!会)|部署|重启|删除|回滚|合并(?!冲突|请求)|rebase/giu;
 const CONFIRM_ACTION_EN = /\b(?:push|publish|deploy|release|restart|delete|remove|merge|rebase|rollback|commit)\b/giu;
 const CONFIRM_PROPOSAL_ZH = /然后|接下来|下一步|随后|稍后|待会|现在|这就|我来|我会|我将|我准备|打算|那就|那要/u;
 const CONFIRM_PROPOSAL_EN = /\b(?:then|next|after\s+that|i['’]?ll|i\s+will|i['’]?m\s+going\s+to|i\s+plan\s+to|let\s+me|ready\s+to|about\s+to)\b/iu;
-const CONFIRM_WAIT_ZH = /等你(?:确认|点头|拍板|决定|回复)|(?:确认|点头|拍板|决定)(?:后|之后)(?:我)?再|需要你(?:确认|点头|拍板|决定)/u;
+const CONFIRM_WAIT_ZH = /等你(?:确认|点头|拍板|决定|回复)|(?:确认|点头|拍板|决定)(?:后|之后)(?:我)?再|需要你(?:确认|点头|拍板|决定)|说一声|说句话?|言语一声|招呼一声|吩咐一声|回我(?:一句|一声)|发话/u;
 const CONFIRM_WAIT_EN = /\b(?:awaiting|waiting\s+for)\s+your\s+(?:go|approval|confirmation|ok|okay|decision)\b|\bon\s+your\s+(?:go|approval|confirmation|ok|okay)\b|\bsay\s+the\s+word\b|\byour\s+call\b/iu;
 // Approval checklist printed before every push (remote/branch, commit count, flags).
 const CONFIRM_CHECKLIST = /→|->|=>|无\s*force|no\s+force|无\s*tag|no\s+tags?|共\s*\d+\s*个提交|\b\d+\s+commits?\b/iu;
@@ -462,7 +462,10 @@ export function detectConfirmOptions(seg, labelMax = 12) {
   const bare = stripProtected(probe); // quoted prose must not vote
   const hasHan = /\p{Script=Han}/u.test(probe);
 
-  const waiting = CONFIRM_WAIT_ZH.test(bare) || CONFIRM_WAIT_EN.test(bare);
+  // A wait phrase may sit inside a parenthetical note ("…未推送（要推时说一声）"); cjk-ok
+  // quoted/bracketed prose is masked from action voting but the note still asks.
+  const waiting = CONFIRM_WAIT_ZH.test(bare) || CONFIRM_WAIT_EN.test(bare) ||
+    CONFIRM_WAIT_ZH.test(probe) || CONFIRM_WAIT_EN.test(probe);
   const action = pendingConfirmAction(bare, waiting);
   if (!waiting && !action) return null;
 
