@@ -35,7 +35,7 @@ test("loopback target: page owns the tray (no --tray flag), icon defaults to the
 });
 
 test("remote target: allow-remote plus the shell tray fallback", () => {
-  const target = resolveTarget({ url: "https://pi.alot.pw:57442/dev/" });
+  const target = resolveTarget({ url: "https://pi.example.com:8443/dev/" });
   const args = buildWidgetArgs({ target });
   assert.deepEqual(args.slice(args.indexOf("--allow-remote"), args.indexOf("--allow-remote") + 2), [
     "--allow-remote",
@@ -48,7 +48,7 @@ test("tray ownership is forceable in both directions", () => {
   const loopback = resolveTarget({ profile: "dev" });
   assert.deepEqual(trayFlag("true", loopback), ["--tray", "true"]);
   assert.deepEqual(trayFlag("false", loopback), ["--tray", "false"]);
-  const remote = resolveTarget({ url: "https://pi.alot.pw/" });
+  const remote = resolveTarget({ url: "https://pi.example.com/" });
   assert.deepEqual(trayFlag("false", remote), ["--tray", "false"]);
   assert.deepEqual(trayFlag("auto", remote), ["--tray", "true"]);
   assert.deepEqual(trayFlag("auto", loopback), []);

@@ -9,7 +9,7 @@ resizable, in the taskbar, focusable — with the pi-web brand icon.
 node bin/pi-web-desktop.mjs                 # auto: probe dev (127.0.0.1:30142/dev/) then prod (127.0.0.1:20341/)
 node bin/pi-web-desktop.mjs --profile dev
 node bin/pi-web-desktop.mjs --profile prod
-node bin/pi-web-desktop.mjs --url https://pi.alot.pw:57442/dev/
+node bin/pi-web-desktop.mjs --url https://pi.example.com:8443/dev/
 ```
 
 The wrapper owns **assembly only**; everything else lives in the right layer:
