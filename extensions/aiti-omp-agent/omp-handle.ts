@@ -118,8 +118,8 @@ export class OmpSpawnHandle extends RpcChildHost {
       const d = (await this.request({ type: "clear_queue" }, { timeoutMs: RPC_CTRL_TIMEOUT_MS })) as { steering?: string[]; followUp?: string[] };
       return { steering: d.steering ?? [], followUp: d.followUp ?? [] };
     },
-    reinject: async (text, kind) => {
-      await this.request({ type: kind === "steer" ? "steer" : "follow_up", message: text }, { timeoutMs: RPC_CTRL_TIMEOUT_MS });
+    reinject: async (text, kind, images) => {
+      await this.request({ type: kind === "steer" ? "steer" : "follow_up", message: text, ...(images?.length ? { images } : {}) }, { timeoutMs: RPC_CTRL_TIMEOUT_MS });
     },
   });
 
@@ -291,6 +291,12 @@ export class OmpSpawnHandle extends RpcChildHost {
       this.model = msg.model as { id: string; provider: string };
     }
     this.rq.observeFrame(msg); // queue_update 帧 → 镜像（原帧照常 emit 给前端）
+    if (msg.type === "queue_update") {
+      // Enrich the text-only frame with the mirror's attachment flags (pi-web core's
+      // queue_update projection): the frontend marks image-carrying rows at once.
+      this.emit({ ...msg, ...this.rq.attachmentFlags() });
+      return;
+    }
     this.emit(msg);
   }
 
@@ -300,12 +306,23 @@ export class OmpSpawnHandle extends RpcChildHost {
       await this.handleLoginCommand(trimmed);
       return;
     }
-    await this.request({
-      type: "prompt",
-      message: text,
-      ...(options?.images ? { images: options.images } : {}),
-      ...(options?.streamingBehavior ? { streamingBehavior: options.streamingBehavior } : {}),
-    });
+    // Image hint for the remote-queue mirror (the child's queue_update reports text
+    // only). omp's prompt response carries the disposition too — drop the hint when
+    // the turn started instead of queuing.
+    const kind = options?.streamingBehavior === "steer" ? "steer" : "followUp";
+    const hint = options?.images?.length ? this.rq.hintImages(kind, options.images) : undefined;
+    try {
+      const res = await this.request<{ disposition?: string }>({
+        type: "prompt",
+        message: text,
+        ...(options?.images ? { images: options.images } : {}),
+        ...(options?.streamingBehavior ? { streamingBehavior: options.streamingBehavior } : {}),
+      });
+      if (res?.disposition !== "queued" && hint) this.rq.dropHint(kind, hint);
+    } catch (e) {
+      if (hint) this.rq.dropHint(kind, hint);
+      throw e;
+    }
   }
 
   async abort(): Promise<void> {
@@ -344,12 +361,32 @@ export class OmpSpawnHandle extends RpcChildHost {
     return this.model;
   }
 
-  async steer(text: string): Promise<void> {
-    await this.request({ type: "steer", message: text }, { timeoutMs: RPC_CTRL_TIMEOUT_MS });
+  async steer(text: string, images?: unknown[]): Promise<void> {
+    const hint = images?.length ? this.rq.hintImages("steer", images) : undefined;
+    try {
+      const res = await this.request<{ disposition?: string }>(
+        { type: "steer", message: text, ...(images?.length ? { images } : {}) },
+        { timeoutMs: RPC_CTRL_TIMEOUT_MS },
+      );
+      if (res?.disposition !== "queued" && hint) this.rq.dropHint("steer", hint);
+    } catch (e) {
+      if (hint) this.rq.dropHint("steer", hint);
+      throw e;
+    }
   }
 
-  async followUp(text: string): Promise<void> {
-    await this.request({ type: "follow_up", message: text }, { timeoutMs: RPC_CTRL_TIMEOUT_MS });
+  async followUp(text: string, images?: unknown[]): Promise<void> {
+    const hint = images?.length ? this.rq.hintImages("followUp", images) : undefined;
+    try {
+      const res = await this.request<{ disposition?: string }>(
+        { type: "follow_up", message: text, ...(images?.length ? { images } : {}) },
+        { timeoutMs: RPC_CTRL_TIMEOUT_MS },
+      );
+      if (res?.disposition !== "queued" && hint) this.rq.dropHint("followUp", hint);
+    } catch (e) {
+      if (hint) this.rq.dropHint("followUp", hint);
+      throw e;
+    }
   }
 
   /**
@@ -366,6 +403,10 @@ export class OmpSpawnHandle extends RpcChildHost {
     targetKind?: "steer" | "followUp";
     text?: string;
   }) => this.rq.queueManage(req);
+
+  /** Full live queue with images (SessionHandle.queueExport) — the queue panel's
+   *  attachment viewer fetches entry images through the export_queue command. */
+  queueExport = (): { live: unknown[]; recovery: unknown[] } => this.rq.exportEntries();
 
   /** omp → get_messages（包装为 pi entry 形状）。 */
   async getMessages(): Promise<unknown[]> {

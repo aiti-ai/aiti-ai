@@ -934,3 +934,91 @@ test("cliDeclaresFlag: probes the real CLI once, fails closed when it cannot run
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+// ── remote queue image awareness (mirror hints + flags + export) ──────────────
+// pi's queue_update frames report text only, but steer/follow_up/prompt frames
+// carry images and the child delivers them when the entry drains. The handle
+// records image hints before queueable frames (FIFO, pi-web core semantics),
+// keeps them attached to mirror entries, projects parallel *HasImages arrays on
+// every queue result, enriches queue_update frames, and serves export_queue with
+// images so the queue panel's attachment viewer works on spawn sessions too.
+const IMG = { type: "image", data: "aGk=", mimeType: "image/png" };
+
+test("queue 图片感知：queued prompt 的图片进镜像（flags/export/帧富化）", async () => {
+  const child = fakeChild();
+  const h = createHandleForTest(PI_SPEC, "t-queue-img", child);
+  const events = [];
+  h.subscribe((e) => events.push(e));
+  const p = h.prompt("带图消息", { images: [IMG], streamingBehavior: "followUp" });
+  await later();
+  const promptFrame = child.frames().find((f) => f.type === "prompt");
+  assert.ok(promptFrame, "应发 prompt 帧");
+  assert.deepEqual(promptFrame.images, [IMG], "图片应随帧转发给子进程");
+  // queue_update lands before the response: the mirror consumed the hint via its FIFO
+  feed(h, { type: "queue_update", steering: [], followUp: ["带图消息"] });
+  await later();
+  feedResponse(h, promptFrame.id, { disposition: "queued" });
+  assert.deepEqual(await p, { queued: true });
+
+  const list = await h.queueManage({ action: "list" });
+  assert.deepEqual(list.followUp, ["带图消息"]);
+  assert.deepEqual(list.followUpHasImages, [true], "list 应携带图片标记");
+  assert.deepEqual(list.steeringHasImages, []);
+
+  const exported = await h.queueExport();
+  assert.equal(exported.live.length, 1);
+  assert.equal(exported.live[0].kind, "followUp");
+  assert.deepEqual(exported.live[0].images, [IMG], "export 应带图片数据（附件查看器取图路径）");
+
+  const qu = events.find((e) => e.type === "queue_update");
+  assert.ok(qu, "queue_update 应外发");
+  assert.deepEqual(qu.followUpHasImages, [true], "外发帧应富化图片标记");
+});
+
+test("queue 图片感知：started（未入队）回收未消耗的 hint", async () => {
+  const child = fakeChild();
+  const h = createHandleForTest(PI_SPEC, "t-queue-started", child);
+  const p = h.prompt("直接开跑", { images: [IMG], streamingBehavior: "followUp" });
+  await later();
+  const promptFrame = child.frames().find((f) => f.type === "prompt");
+  feedResponse(h, promptFrame.id, { disposition: "started" });
+  assert.equal(await p, undefined);
+  // No queue_update fired -> the hint stayed unconsumed and must be dropped so a
+  // later unrelated entry is never mislabelled
+  feed(h, { type: "queue_update", steering: [], followUp: ["别的消息"] });
+  await later();
+  const list = await h.queueManage({ action: "list" });
+  assert.deepEqual(list.followUp, ["别的消息"]);
+  assert.deepEqual(list.followUpHasImages, [false], "误消耗的 hint 不得贴到无关条目上");
+});
+
+test("queue 图片感知：followUp 直发带图 + move 重注入保图", async () => {
+  const child = fakeChild();
+  const h = createHandleForTest(PI_SPEC, "t-queue-move", child);
+  const p = h.followUp("图二", [IMG]);
+  await later();
+  const fuFrame = child.frames().find((f) => f.type === "follow_up");
+  assert.ok(fuFrame, "应发 follow_up 帧");
+  assert.deepEqual(fuFrame.images, [IMG], "followUp 应把图片随帧转发");
+  feed(h, { type: "queue_update", steering: [], followUp: ["图二"] });
+  await later();
+  feedResponse(h, fuFrame.id, { disposition: "queued" });
+  await p;
+  assert.deepEqual((await h.queueManage({ action: "list" })).followUpHasImages, [true]);
+
+  const mv = h.queueManage({ action: "move", kind: "followUp", from: 0, to: 0 });
+  await later();
+  const clearFrame = child.frames().filter((f) => f.type === "clear_queue").pop();
+  assert.ok(clearFrame, "move 应先 clear_queue");
+  feedResponse(h, clearFrame.id, { steering: [], followUp: ["图二"] });
+  await later();
+  const reinject = child.frames().filter((f) => f.type === "follow_up" && f.message === "图二").pop();
+  assert.ok(reinject, "清出的条目应重注入");
+  assert.deepEqual(reinject.images, [IMG], "重注入应携带镜像里的图片（move 不丢图）");
+  feedResponse(h, reinject.id, { disposition: "queued" });
+  feed(h, { type: "queue_update", steering: [], followUp: ["图二"] });
+  await later();
+  const result = await mv;
+  assert.deepEqual(result.followUp, ["图二"]);
+  assert.deepEqual(result.followUpHasImages, [true]);
+});
