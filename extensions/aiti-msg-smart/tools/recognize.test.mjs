@@ -124,6 +124,31 @@ test("question: 'or/还是' inside brackets is not the option separator", () => 
   assert.deepEqual(q.map((o) => o.value), ["A（不确定？）", "B"]);
 });
 
+test("question: either/or split across sentences → one row, one button per branch", () => {
+  // "要我 A 吗？还是先 B？": sentence splitting cuts after the first "？", so the pair cjk-ok
+  // used to yield two 好，X / 不用 rows — answering "是的" could not say which branch. cjk-ok
+  const rows = parseParagraph("要我现在按「通过 + 撤掉两条」起草 defaults.mjs 的规则草案吗？还是先把音色/引擎矩阵扩完？");
+  assert.equal(rows.length, 1);
+  assert.deepEqual(rows[0].options.map((o) => o.value), [
+    "现在按「通过 + 撤掉两条」起草 defaults.mjs 的规则草案",
+    "先把音色/引擎矩阵扩完",
+  ]);
+  assert.equal(rows[0].options[1].label, "先把音色/引擎矩阵扩完");
+  assert.ok(!rows[0].options.some((o) => o.value === "是的"), "branches must answer concretely, not 是的");
+
+  const short = parseParagraph("要我改吗？还是先跑测试？");
+  assert.equal(short.length, 1);
+  assert.deepEqual(short[0].options.map((o) => o.value), ["改", "先跑测试"]);
+});
+
+test("question: either/or merge needs a question first and a CJK lead-in", () => {
+  // statement before a standalone lead-in question: rows stay separate
+  const rows = parseParagraph("这是常识。还是先跑测试？");
+  assert.deepEqual(rows.map((r) => r.text), ["这是常识。", "还是先跑测试？"]);
+  // English "…? Or …?" keeps the old per-sentence rows
+  assert.equal(parseParagraph("Should I push now? Or wait for the tests?").length, 2);
+});
+
 test("question: enumerated options with parenthetical notes (选 A（…），B（…）)", () => {
   const opts = parseParagraph("选A（说明1，继续），B（说明2，继续）")[0].options;
   assert.deepEqual(opts.map((o) => o.value), ["A（说明1，继续）", "B（说明2，继续）"]);

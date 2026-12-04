@@ -633,8 +633,10 @@ export default function register(ctx) {
   }
 
   function SegmentRow({ segment, onPick, T: TT, view }) {
-    // 有选项段 = 选项按钮（引用该段 + 预填）；无选项段 = 「引用单句：摘要」（引用该段本身）
-    // 摘要预算随视口放宽（32..64 单位）：宽屏多显示原文，窄屏保守
+    // Option rows = answer buttons; rows without options quote the segment itself (the
+    // "quote line" fallback; summary budget widens with the viewport, 32..64 units).
+    // Answer buttons insert the answer alone: the question sits right above in the
+    // transcript, so quoting it back would wrap a plain "yes" in the whole question.
     const options = segment.options ?? [{ label: `${TT.quoteLine}：${summarizeSegment(segment.text, Math.round(32 * budgetFactor()))}`, value: "" }];
     // hover 按钮 → 原文高亮圈出对应子句（仅无选项段有意义；选项段 hover 同样高亮段文本）
     const onEnter = (e) => {
@@ -649,9 +651,9 @@ export default function register(ctx) {
       ...options.map((opt, j) =>
         h("button", {
           key: j, type: "button",
-          // Quote the full paragraph for option rows (segment.quote): a split-off tail
-          // question would otherwise reach the composer without its premise.
-          onClick: (e) => { e.stopPropagation(); onPick(formatQuote(segment.quote || segment.text, opt.value || undefined)); },
+          // Answer buttons send the answer alone (no re-quoted question); the fallback
+          // quote-line button (value "") quotes the segment it summarizes.
+          onClick: (e) => { e.stopPropagation(); onPick(opt.value ? String(opt.value) : formatQuote(segment.quote || segment.text)); },
           title: (segment.quote || segment.text).slice(0, 60),
           style: {
             ...optionBtnBase,

@@ -236,6 +236,17 @@ export function splitQuestions(text) {
 const EN_OPTION_PREFIX =
   /^(?:(?:do|would|will|should)\s+(?:i|we|you)\s+(?:want|like|need|prefer)\s+me\s+to\s+|(?:do|would|will)\s+you\s+(?:want|like|need|prefer)\s+to\s+|(?:do|would|will)\s+you\s+(?:want|like|need|prefer)\s+|(?:should|shall|do|does|can|could|would|will|may)\s+(?:i|we)\s+|(?:can|could|would|will|should|do)\s+you\s+|(?:are|is)\s+(?:we|you|i)\s+(?:using|going\s+with)\s+|i(?:'d|'ll|\s+would|\s+will)?\s+(?:want|need|like|prefer)\s+to\s+|me\s+to\s+|please\s+|use\s+|using\s+|choose\s+|pick\s+|go\s+with\s+|either\s+)/iu;
 
+/** Bare action behind a CJK yes/no question frame ("要我 A 吗？" → "A"). cjk-ok
+ *  Also drops a leftover leading "我" ("要我现在按…" → "现在按…"). cjk-ok */
+function zhQuestionAction(probe) {
+  return String(probe)
+    .replace(/^(要我|需要我|要不要我?|是否|能不能|可不可以|要不要|或者|还是|你能|你可以|请|麻烦)\s*/u, "")
+    .replace(/^我\s*/u, "")
+    .replace(/[吗吧呢啊呀]?[？?。！]+$/u, "")
+    .replace(/[吗吧呢啊呀]$/u, "")
+    .trim();
+}
+
 function cleanOption(s) {
   let out = String(s);
   // Repeat so stacked frames peel off one per pass; stop as soon as nothing changes.
@@ -337,11 +348,7 @@ export function detectOptions(seg, labelMax = 12) {
     const hasHan = /\p{Script=Han}/u.test(probe);
     if (hasHan) {
       // "要我X吗" → "好，X": a concrete action label beats a bare yes/no pair. cjk-ok
-      const action = probe
-        .replace(/^(要我|需要我|要不要我?|是否|能不能|可不可以|要不要|或者|还是|你能|你可以|请|麻烦)\s*/u, "")
-        .replace(/[吗吧呢啊呀]?[？?。！]+$/u, "")
-        .replace(/[吗吧呢啊呀]$/u, "")
-        .trim();
+      const action = zhQuestionAction(probe);
       if (action && action.length > 0) {
         // Action label is CJK-only (English questions take the branch below);
         // label is truncated for display, value is the full prefill.
@@ -484,22 +491,50 @@ export function formatQuote(seg, value) {
   return value ? `${quote}\n${value}` : `${quote}\n`;
 }
 
+/** "要我 A 吗？还是先 B？" — splitQuestions cuts right after the first "？", so the cjk-ok
+ *  either/or pair arrives as two segments. Merge them into one row with one button per
+ *  branch: otherwise both rows grow a 好，X / 不用 pair and answering "是的" cannot say cjk-ok
+ *  which branch it agrees to. CJK only — English "…? Or …?" keeps its own rows. */
+const EITHER_LEAD = /^[，,]?\s*(?:还是|或者)\s*/u;
+
+function eitherOrOptions(a, b, labelMax) {
+  if (!EITHER_LEAD.test(b) || !/\p{Script=Han}/u.test(a) || !looksLikeQuestion(a)) return null;
+  const maxL = Number.isFinite(labelMax) && labelMax >= 4 ? labelMax : 12;
+  const left = zhQuestionAction(stripWrapperQuotes(a.trim()));
+  const right = zhQuestionAction(stripWrapperQuotes(b.trim().replace(EITHER_LEAD, "")));
+  if (!left || !right || left === right) return null;
+  return [
+    { label: truncate(left, maxL), value: left },
+    { label: truncate(right, maxL), value: right },
+  ];
+}
+
 /** Paragraph-level parse: one entry per row → { text, options, quote }.
  *  opts.labelMax: option button label truncation budget (default 12; wide viewports pass more).
  *
- *  quote = what the row's buttons insert into the composer. Option rows answer the
- *  whole paragraph, so they quote the full paragraph text: sentence splitting may peel
- *  off a context-dependent tail question ("… the result — sign off?" → "sign off?"),
- *  and quoting only that row would drop the premise it refers to. Rows without options
- *  keep quoting their own sentence (the "quote line" button promises exactly that).
+ *  Either/or questions split across two sentences ("要我 A 吗？还是先 B？") are merged into cjk-ok
+ *  one row with a button per branch. quote = what the row's plain quote button inserts:
+ *  option rows keep the full paragraph for the quote-line fallback; answer buttons insert
+ *  their value alone (the question sits right above, so echoing it back is noise).
  */
 export function parseParagraph(text, opts = {}) {
   const labelMax = opts && typeof opts === "object" ? opts.labelMax : undefined;
   const full = text == null ? "" : String(text).trim();
-  return splitQuestions(full).map((seg) => {
+  const segs = splitQuestions(full);
+  const rows = [];
+  for (let i = 0; i < segs.length; i++) {
+    const seg = segs[i];
+    const pair = i + 1 < segs.length ? eitherOrOptions(seg, segs[i + 1], labelMax) : null;
+    if (pair) {
+      const merged = `${seg}${segs[i + 1]}`.trim();
+      rows.push({ text: merged, options: pair, quote: full });
+      i += 1;
+      continue;
+    }
     const options = detectOptions(seg, labelMax);
-    return { text: seg, options, quote: options ? full : seg };
-  });
+    rows.push({ text: seg, options, quote: options ? full : seg });
+  }
+  return rows;
 }
 
 // ── 跨仓分辨根（aiti-git-trace 协作）──┐
