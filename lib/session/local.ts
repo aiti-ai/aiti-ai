@@ -15,7 +15,7 @@
  * All capabilities are true — this is the reference implementation.
  */
 
-import type { AgentSessionWrapper } from "../rpc-manager.ts";
+import type { AgentSessionWrapper } from "../agent-session-wrapper.ts";
 import { FULL_CAPABILITIES, guard } from "./types.ts";
 import type {
   HandleBashResult,
