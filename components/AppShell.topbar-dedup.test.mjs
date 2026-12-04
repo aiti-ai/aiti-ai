@@ -64,12 +64,13 @@ test("top-bar status buttons are not duplicated: no leftover renderSessionStatsB
   assert.doesNotMatch(source, /const renderProjectTrustWarning/);
 });
 
-test("the \"⋯\" more button sits after the session stats (existing layout order preserved)", () => {
+test("the \"⋯\" app-center button sits after the session stats (existing layout order preserved)", () => {
   const statsIdx = source.indexOf("Session stats — right-aligned in top bar");
-  const moreIdx = source.indexOf('title={translate("common.more")}');
+  // 2026-12-03: the ⋯ button now opens the app-center panel; its label key follows.
+  const moreIdx = source.indexOf('title={translate("topbar.appCenter")}');
   assert.ok(statsIdx !== -1, "session stats comment should exist");
-  assert.ok(moreIdx !== -1, "\"⋯\" more button should exist");
-  assert.ok(statsIdx < moreIdx, "session stats should render before the \"⋯\" more button");
+  assert.ok(moreIdx !== -1, "\"⋯\" app-center button should exist");
+  assert.ok(statsIdx < moreIdx, "session stats should render before the \"⋯\" button");
 });
 
 // ════════════════════════════════════════════════════════════════════════════

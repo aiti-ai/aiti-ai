@@ -11,7 +11,12 @@
  *   · 应用视图（默认）：可执行入口（action/panel/manage）
  *       flat（可见应用 ≤ FLAT_MODE_THRESHOLD）按分类平铺；否则「常用（钉住序）+ 更多（分类 chips + 网格）」
  *     开关视图：toggle 按来源扩展分组的行式开关（不钉不隐藏）
- *   卡片操作：非编辑态 hover（触屏常显）= ☆ 快捷钉拔 + ? 信息页；编辑态追加 ✕ 隐藏、钉住区 ▲▼
+ *   · builtin cards (pi-web.builtinApps host service): the 9 host toolbar buttons become cards
+ *     (host category sorts first; pinnable, searchable; ⋯ plan 2026-12-03)
+ *   · widget rows (toolbar/sessionTopbar items that ship a render): the "other rendering" — a
+ *     renderSlot menu-compact form; not pinnable, not hideable
+ *   Card ops: idle hover (always shown on touch) = ☆ quick pin/unpin (bar-capable items jump to
+ *   the front of the toolbar) + ? info page; edit mode adds ✕ hide and ▲▼ in the pinned area
  *   信息页：来源扩展（名/id/版本/描述）+ 功能说明 + 钉住/隐藏 + 该扩展开关直切 + 一键禁用（状态机）+ 打开扩展管理
  */
 import { useState, useEffect, useLayoutEffect, useCallback, useMemo, useRef, apiUrl, t } from "./host-shim";
@@ -19,7 +24,7 @@ import {
   buildApps, matchApp, viewMode, categoryLabel, categorySortKey,
   splitByKind, extensionToggleGroups, hardDependents, disableExtension, isToggleId,
   readPinned, readHidden, togglePinned, toggleHidden, hideApp, movePinned, pruneToggleIds,
-  setBooleanFeature, APP_STORE_EVENT, currentUiLocale,
+  setBooleanFeature, APP_STORE_EVENT, currentUiLocale, resolveCategory, translateExtItemText,
   MORE_COLLAPSE_PINNED_ROWS, PINNED_CARD_MIN, PINNED_COL_GAP, pinnedRowsNeeded,
   type AppDescriptor, type ToggleGroup,
 } from "./app-registry";
@@ -29,11 +34,56 @@ import { fetchExtManifest } from "@aiti-ai/ext-shared/ext-manifest-client";
 /** 触屏（无 hover）：卡片右上角 ☆/? 常显（方案 §5.2）。 */
 const IS_TOUCH = typeof matchMedia === "function" && matchMedia("(hover: none)").matches;
 
-/** 信息页不提供「一键禁用」的扩展：自身（请在管理器管理）与管理器本身。 */
+/** Extensions whose info page offers no "disable": itself (manage it in the manager) and the
+ *  manager; pi-web = host builtin button cards (assembled by the builtinApps service — no
+ *  manifest extension identity, disabling is meaningless). */
 const DISABLE_PROTECT: Record<string, string> = {
   "aiti-app-center": "info.disableSelf",
   "aiti-extman": "info.disableManager",
+  "pi-web": "info.disableHost",
 };
+
+/** Host pi-web.builtinApps service shape (registered by AppShell; a ref bridges the host's
+ *  latest handlers/translations — ⋯→app-center plan 2026-12-03: the 9 host toolbar built-ins
+ *  become cards through this service). */
+interface BuiltinAppsService {
+  getItems(): Array<{ id: string; label: string; icon?: string | { svg: string }; kind?: "action" | "panel"; run: () => void }>;
+}
+const BUILTIN_APPS_SERVICE = "pi-web.builtinApps";
+
+/** Toolbar self-drawn widget descriptor (sessionTopbar / toolbar items that ship a render):
+ *  a card cannot replay them out of place, so the app center renders them differently — a row
+ *  entry via the renderSlot menu form (2026-12-03 user decision: the toolbar keeps drawing
+ *  them itself and the app center supports self-drawn entries too, just in another form).
+ *  Not pinnable / not hideable (they are always on the bar; pinning is meaningless). */
+interface WidgetDescriptor {
+  /** "widget:<extId>:<itemId>" */
+  id: string;
+  /** Source slot (sessionTopbar / toolbar). */
+  slot: string;
+  /** Host toolbar composite id "<extId>:<itemId>" (the renderSlot `only` filter). */
+  compositeId: string;
+  extId: string;
+  label: string;
+  icon?: string | { svg: string };
+  category: string;
+}
+
+/** Row widget entry: the renderSlot menu-compact form (isomorphic to the old top-bar ⋯ menu row:
+ *  36px slot + a label added here). The component handles its own interactions (inputs/inner
+ *  buttons); it never goes through onItemRun (widget interactions must not close the panel —
+ *  same rule the ⋯ menu applied to sessionTopbar items). */
+function WidgetRowView(props: { w: WidgetDescriptor; renderVia: (w: WidgetDescriptor) => unknown }) {
+  const { w, renderVia } = props;
+  return (
+    <div data-app-widget={w.id} style={{ display: "flex", alignItems: "center", gap: 8, padding: "4px 2px", borderTop: "1px solid var(--border, #2f2f2f)" }}>
+      <div style={{ display: "flex", alignItems: "center", flexShrink: 0, minHeight: 36 }}>
+        {renderVia(w)}
+      </div>
+      <span style={{ flex: 1, minWidth: 0, fontSize: 12, color: "var(--text, #ddd)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{w.label}</span>
+    </div>
+  );
+}
 
 /** 面板打开原语 openPanel 上提至 ./commands（应用命令提示服务同源消费；本组件改 import）。 */
 
@@ -461,13 +511,16 @@ function InfoSheet(props: {
 /** 应用中心主组件（ctx = 宿主扩展 ctx；useSlotItems 为宿主真 hook，须在渲染体内调用）。
  *  header（v3.1）：可选顶部插槽（session-manager filler 传入快速上手卡）——随内容滚动，
  *  搜索行 sticky 顶吸：快速上手滚出视口后搜索行钉在滚动体顶部。 */
-export function AppCenter(props: { ctx: Record<string, any>; header?: any }) {
-  const { ctx, header } = props;
-  // 插槽枚举（三槽均非交互槽——宿主 AppShell 启动即读，懒扩展以静态条目+转发器出现，零额外拉取）
+export function AppCenter(props: { ctx: Record<string, any>; header?: any; emptyFallback?: any; onItemRun?: () => void }) {
+  const { ctx, header, emptyFallback, onItemRun } = props;
+  // Slot enumeration (none of these slots is interactive — the host AppShell reads them at boot,
+  // lazy extensions show up as static entries + forwarders, zero extra fetches); sessionTopbar =
+  // toolbar self-drawn widgets (collected as widget rows, 2026-12-03)
   const toolbarItems = (ctx.useSlotItems as (s: string) => any[])?.("toolbar") ?? [];
   const commandItems = (ctx.useSlotItems as (s: string) => any[])?.("commands") ?? []; // 命令目录槽（无渲染点纯命令，方案 §9）
   const footerItems = (ctx.useSlotItems as (s: string) => any[])?.("sidebarFooter") ?? [];
   const rightDockItems = (ctx.useSlotItems as (s: string) => any[])?.("rightFileDock") ?? [];
+  const sessionTopItems = (ctx.useSlotItems as (s: string) => any[])?.("sessionTopbar") ?? [];
   // UI locale：静态条目的 "i18n:" 标签解析在 buildApps 内按 locale 出成品文案；宿主
   // useSlotItems 在 locale 切换时数组身份不变（store version 不 bump），须自行订阅
   // locale 变更事件重算（宿主 ExtSlots.LOCALE_CHANGED_EVENT，跨边界字符串约定）。
@@ -478,6 +531,29 @@ export function AppCenter(props: { ctx: Record<string, any>; header?: any }) {
     return () => window.removeEventListener("pi-web:locale-changed", on);
   }, []);
   const { exts, refresh: refreshManifest } = useManifestExts();
+  // Host builtin button cards (pi-web.builtinApps client service; up/down events drive
+  // re-render, older hosts silently render no cards). Labels are read live from the service
+  // (host translate resolves the current locale) — a locale change recomputes the memo.
+  const builtinSvc = (ctx.getExtService as ((k: string) => unknown) | undefined)?.(BUILTIN_APPS_SERVICE) as BuiltinAppsService | undefined;
+  const [, bumpBuiltin] = useState(0);
+  useEffect(() => {
+    const off = (ctx.onExtServiceChange as ((cb: (key: string, phase: string) => void) => () => void) | undefined)?.((key) => {
+      if (key === BUILTIN_APPS_SERVICE) bumpBuiltin((v) => v + 1);
+    });
+    return () => { off?.(); };
+  }, []);
+  const builtinApps = useMemo<AppDescriptor[]>(() => (builtinSvc?.getItems() ?? []).map((b) => ({
+    id: `builtin:${b.id}`,
+    kind: b.kind === "panel" ? "panel" : "action",
+    category: "host",
+    label: b.label,
+    extId: "pi-web",
+    extName: "Pi Web",
+    icon: b.icon,
+    keywords: [],
+    run: b.run,
+    barId: b.id,
+  })), [builtinSvc, locale]);
   const { overlay: featureOverlay, dropExt: dropFeatureOverlay } = useFeatureOverlay();
   // 一次性本地迁移（P0-2）：prune 必须先于两个数组的读取——useState 初始化器按声明序在首帧执行。
   const [pinned, setPinned] = useState<string[]>(() => { pruneToggleIds(); return readPinned(); });
@@ -540,7 +616,61 @@ export function AppCenter(props: { ctx: Record<string, any>; header?: any }) {
   }), [toolbarItems, commandItems, footerItems, rightDockItems, exts, featureState, locale, pinyinMap]);
 
   // 禁用成功 = 乐观移除该扩展全部四类卡（不依赖宿主 store 更新时序；reload 后插槽卡自然消失）
-  const apps = useMemo(() => (removedExts.length === 0 ? builtApps : builtApps.filter((a) => !removedExts.includes(a.extId))), [builtApps, removedExts]);
+  const apps = useMemo(() => {
+    // Host builtin cards lead (host category sorts first; same search/pin/info rights)
+    const base = removedExts.length === 0 ? builtApps : builtApps.filter((a) => !removedExts.includes(a.extId));
+    return [...builtinApps, ...base];
+  }, [builtApps, removedExts, builtinApps]);
+  // Toolbar self-drawn widgets (widget-row data): toolbar/sessionTopbar items that ship a render
+  // (declarative items without one go through cards); labels resolve "i18n:" against the
+  // manifest ui.i18n table (same cascade as buildApps).
+  const widgets = useMemo<WidgetDescriptor[]>(() => {
+    // Label resolution: the host's translateItemText is authoritative (it owns the
+    // manifest ui.i18n cascade + the live locale); the local table lookup stays as a
+    // fallback for older hosts without that ctx method.
+    const translateItem = ctx.translateItemText as ((extId: string, text: string) => string) | undefined;
+    const toWidget = (it: any, slot: string): WidgetDescriptor | null => {
+      if (typeof it?.render !== "function" || typeof it?.id !== "string" || !it.id) return null;
+      const colon = it.id.indexOf(":");
+      const extId = typeof it.extId === "string" && it.extId ? it.extId : (colon > 0 ? it.id.slice(0, colon) : "");
+      if (!extId) return null;
+      const ext = exts.find((e: any) => e.id === extId);
+      const ui18n = (ext as any)?.ui?.i18n;
+      const resolve = (text: string | undefined): string => {
+        if (!text) return "";
+        const viaHost = typeof translateItem === "function" ? translateItem(extId, text) : "";
+        return viaHost || translateExtItemText(extId, text, ui18n, locale);
+      };
+      const label = resolve(it.meta?.label) || resolve(it.meta?.title) || String(colon > 0 ? it.id.slice(colon + 1) : it.id);
+      return {
+        id: `widget:${it.id}`,
+        slot,
+        compositeId: it.id,
+        extId,
+        label,
+        icon: it.meta?.icon as WidgetDescriptor["icon"],
+        category: resolveCategory((it as any).category ?? (it.meta as any)?.category, (ext as any)?.category, extId),
+      };
+    };
+    return [
+      ...toolbarItems.map((it: any) => toWidget(it, "toolbar")),
+      ...sessionTopItems.map((it: any) => toWidget(it, "sessionTopbar")),
+    ].filter((w): w is WidgetDescriptor => w !== null);
+  }, [toolbarItems, sessionTopItems, exts, locale]);
+  // Widget-row render primitive: renderSlot with only = the exact composite id plus
+  // extra.menu = true (the menu-compact channel — ExtSlot spreads extra into it.render);
+  // older hosts without renderSlot degrade to rendering nothing.
+  const renderWidget = useCallback((w: WidgetDescriptor) => {
+    const renderSlot = ctx.renderSlot as ((slot: string, props?: { only?: string; extra?: Record<string, unknown> }) => unknown) | undefined;
+    if (typeof renderSlot !== "function") return null;
+    return renderSlot(w.slot, { only: w.compositeId, extra: { menu: true } });
+  }, []);
+  const renderWidgetRows = (list: WidgetDescriptor[]) => (
+    <div data-app-widgets="1" style={{ display: "flex", flexDirection: "column", gap: 2 }}>
+      <span style={sectionHead}>{t("app.widgets")}（{list.length}）</span>
+      {list.map((w) => <WidgetRowView key={w.id} w={w} renderVia={renderWidget} />)}
+    </div>
+  );
   const { entries, toggles } = useMemo(() => splitByKind(apps), [apps]);
   const hiddenSet = useMemo(() => new Set(hidden), [hidden]);
   const visibleEntries = useMemo(() => entries.filter((a) => !hiddenSet.has(a.id)), [entries, hiddenSet]);
@@ -568,6 +698,8 @@ export function AppCenter(props: { ctx: Record<string, any>; header?: any }) {
 
   const searching = query.trim().length > 0;
   const entryResults = useMemo(() => (searching ? visibleEntries.filter((a) => matchApp(a, query)) : []), [searching, visibleEntries, query]);
+  // Widget search hits (same hay as entry cards: label/extId/keywords)
+  const widgetResults = useMemo(() => (searching ? widgets.filter((w) => matchApp(w, query)) : []), [searching, widgets, query]);
   const toggleGroups = useMemo(() => extensionToggleGroups(searching ? toggles.filter((a) => matchApp(a, query)) : toggles), [searching, toggles, query]);
 
   // 分类分组（内部分类声明序在前、自定义按名排后；空分类不出现；常用区已显示的去重）
@@ -582,7 +714,9 @@ export function AppCenter(props: { ctx: Record<string, any>; header?: any }) {
   }, [visibleEntries, pinnedApps, searching]);
 
   const mode = viewMode(visibleEntries.length);
-  if (apps.length === 0 && !header) return null; // 无可收录入口且无 header → spacer 保持空白（行为同未装）
+  // No collectable entries and no header: the host ⋯ panel passes emptyFallback (the panel never
+  // shows an empty shell); the sidebar spacer stays blank (same behavior as not installed)
+  if (apps.length === 0 && !header) return emptyFallback ?? null;
 
   const onToggleFeature = (app: AppDescriptor) => {
     const featureId = app.id.slice(`toggle:${app.extId}:`.length);
@@ -591,6 +725,10 @@ export function AppCenter(props: { ctx: Record<string, any>; header?: any }) {
   const onRun = (app: AppDescriptor) => {
     if (app.kind === "toggle") { onToggleFeature(app); return; }
     app.run();
+    // Executing cards (action/panel/manage/builtin) notify the host after run() (the ⋯ panel
+    // form closes its panel; the sidebar filler form has no callback → zero impact). Toggle
+    // cards, edit operations and search input never take this path (no accidental close; plan A2).
+    onItemRun?.();
   };
   const closeInfo = () => { setInfoId(null); setDisable({ confirm: false, busy: false, error: null }); };
   const openInfo = (app: AppDescriptor) => {
@@ -687,12 +825,20 @@ export function AppCenter(props: { ctx: Record<string, any>; header?: any }) {
             toggleGroups.map((g) => <ToggleGroupBlock key={g.extId} group={g} onToggle={onToggleFeature} />)
           )
         ) : searching ? (
-          entryResults.length > 0 ? renderCards(entryResults, true) : (
+          entryResults.length > 0 || widgetResults.length > 0 ? (
+            <>
+              {entryResults.length > 0 ? renderCards(entryResults, true) : null}
+              {widgetResults.length > 0 ? renderWidgetRows(widgetResults) : null}
+            </>
+          ) : (
             <div style={{ fontSize: 12, color: "var(--text-dim, #888)", textAlign: "center", padding: "12px 0" }}>{t("app.noResults")}</div>
           )
         ) : mode === "flat" ? (
-          /* flat：按分类平铺全部 */
-          byCategory.map(([cat, list]) => renderSection(cat, list))
+          /* flat: everything tiled by category (widget rows last) */
+          <>
+            {byCategory.map(([cat, list]) => renderSection(cat, list))}
+            {widgets.length > 0 ? renderWidgetRows(widgets) : null}
+          </>
         ) : (
           /* two-segment：常用 + 更多 */
           <>
@@ -738,6 +884,8 @@ export function AppCenter(props: { ctx: Record<string, any>; header?: any }) {
                 ⌄ {t("app.more")}（{visibleEntries.length - pinnedApps.length}）
               </button>
             )}
+            {/* Toolbar self-drawn widgets (widget rows) last: always on the bar, not launchers */}
+            {widgets.length > 0 ? renderWidgetRows(widgets) : null}
           </>
         )}
 
@@ -787,9 +935,42 @@ export function AppCenter(props: { ctx: Record<string, any>; header?: any }) {
 }
 
 /** 服务 API（aiti-app-center.api）：跨 bundle 组件工厂，session-manager 编排器作 DockStack filler 消费。
- *  opts.header（v3.1）：可选顶部插槽元素（如快速上手卡）——进滚动体随内容滚走，搜索行 sticky 顶吸。 */
+ *  opts.header (v3.1): optional top slot element (e.g. the quickstart card) — scrolls with the
+ *  content while the search row sticks to the top.
+ *  opts.emptyFallback / onItemRun (⋯→app-center plan 2026-12-03): host ⋯ panel form only —
+ *  render emptyFallback when there is nothing to collect (the panel never shows an empty shell);
+ *  call onItemRun after an executing card's run() (the panel closes).
+ *  resolveBarItems: pinned id → toolbar barId (consumed by the host's pinned segment; sync pure
+ *  resolution). */
 export function createAppCenterApi(ctx: Record<string, any>) {
   return {
-    renderAppCenter: (opts?: { header?: any }) => <AppCenter ctx={ctx} header={opts?.header} />,
+    renderAppCenter: (opts?: { header?: any; emptyFallback?: any; onItemRun?: () => void }) => (
+      <AppCenter ctx={ctx} header={opts?.header} emptyFallback={opts?.emptyFallback} onItemRun={opts?.onItemRun} />
+    ),
+    /** Pinned id → toolbar barId (builtin id / toolbar composite id "<extId>:<itemId>"); null =
+     *  dangling or not bar-capable (pure panel/manage/commands cards). Sync resolution:
+     *  getSlotItems read-through + buildApps(exts = []) as pure structure (feature gating is
+     *  covered by the host's toolbarExtItems presence check); same-label cross-kind dedupe
+     *  (panel card wins) is handled by the barId inheritance (plan A1); the builtin prefix is a
+     *  plain string strip (no catalog needed). */
+    resolveBarItems: (pinnedIds: string[]): Array<string | null> => {
+      if (!Array.isArray(pinnedIds)) return [];
+      const getSlotItems = ctx.getSlotItems as ((s: string) => any[]) | undefined;
+      if (typeof getSlotItems !== "function") return pinnedIds.map(() => null);
+      const pick = (slot: string) => (getSlotItems(slot) ?? []).map((it: any) => ({ ...it, slot }));
+      const apps = buildApps({
+        exts: [],
+        slotItems: [...pick("toolbar"), ...pick("commands"), ...pick("sidebarFooter"), ...pick("rightFileDock")],
+        featureState: {},
+        openPanel: () => {},
+        locale: currentUiLocale(),
+      });
+      const byId = new Map(apps.map((a) => [a.id, a]));
+      return pinnedIds.map((id) => {
+        if (typeof id !== "string" || !id) return null;
+        if (id.startsWith("builtin:")) return id.slice("builtin:".length);
+        return byId.get(id)?.barId ?? null;
+      });
+    },
   };
 }
