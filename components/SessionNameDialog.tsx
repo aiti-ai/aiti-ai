@@ -131,7 +131,7 @@ export function SessionNameDialog({ sessionId, defaultName, onClose, onSaved }: 
               outline: "none",
             }}
           />
-          {error && <span style={{ fontSize: 12, color: "#dc2626" }}>{error}</span>}
+          {error && <span style={{ fontSize: 12, color: "var(--danger)" }}>{error}</span>}
         </div>
 
         {/* Footer */}

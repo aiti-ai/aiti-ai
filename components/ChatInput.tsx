@@ -4219,7 +4219,7 @@ const ChatInputInner = forwardRef<ChatInputHandle, Props>(function ChatInput({
           <div style={{ display: "flex", justifyContent: "flex-end", marginBottom: 6 }}>
             <span style={{
               display: "inline-flex", alignItems: "center", gap: 4, fontSize: 11,
-              color: fileNotice.ok ? "#16a34a" : "#ef4444", whiteSpace: "nowrap",
+              color: fileNotice.ok ? "var(--success)" : "var(--danger)", whiteSpace: "nowrap",
             }}>
               <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" style={{ flexShrink: 0 }}>
                 {fileNotice.ok
@@ -5202,7 +5202,7 @@ const ChatInputInner = forwardRef<ChatInputHandle, Props>(function ChatInput({
                   spacer). */}
               {/* Context-meter extension widget: model-info leading slot — shown whenever model info is shown */}
 {gatewayRestartHint ? (
-  <span title={t("chat.gatewayRestartHint")} style={{ fontSize: 10, color: "var(--warn, #f59e0b)", whiteSpace: "nowrap", flexShrink: 0, marginRight: 6 }}>
+  <span title={t("chat.gatewayRestartHint")} style={{ fontSize: 10, color: "var(--warning)", whiteSpace: "nowrap", flexShrink: 0, marginRight: 6 }}>
     {t("chat.gatewayRestartBadge")}
   </span>
 ) : null}
@@ -5311,7 +5311,7 @@ const ChatInputInner = forwardRef<ChatInputHandle, Props>(function ChatInput({
                     label={aborting ? t("chat.stopping") : t("chat.stop")}
                     title={aborting ? t("chat.stopping") : t("chat.stop")}
                     onClick={() => { onAbort(); refocusInput(); }}
-                    color="#ef4444"
+                    color="var(--danger)"
                   >
                     {aborting ? (
                       /* Same spinner + label swap as the desktop Stop (abort is
@@ -6168,7 +6168,7 @@ const ChatInputInner = forwardRef<ChatInputHandle, Props>(function ChatInput({
                       background: isCompacting ? "rgba(239,68,68,0.08)" : compactQueued ? "rgba(217,119,6,0.1)" : "none",
                       border: `1px solid ${isCompacting ? "rgba(239,68,68,0.35)" : compactQueued ? "rgba(217,119,6,0.4)" : "var(--border)"}`,
                       borderRadius: 8,
-                      color: isCompacting ? "#ef4444" : compactQueued ? "#d97706" : idleCtxColor,
+                      color: isCompacting ? "var(--danger)" : compactQueued ? "var(--warning)" : idleCtxColor,
                       cursor: "pointer",
                       fontSize: 12,
                       fontWeight: 600,
@@ -6339,7 +6339,7 @@ function PermissionModeDropdownInner({ currentMode, onSwitch }: {
           display: "flex", alignItems: "center", gap: 5,
           padding: "6px 10px", height: 30,
           background: open ? "var(--bg-hover)" : "none", border: "none", borderRadius: 9,
-          color: currentMode !== "default" ? "#f59e0b" : "var(--text-muted)",
+          color: currentMode !== "default" ? "var(--warning)" : "var(--text-muted)",
           cursor: "pointer", fontSize: 12,
           transition: "background 0.12s, color 0.12s",
         }}

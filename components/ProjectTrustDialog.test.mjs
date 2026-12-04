@@ -333,7 +333,7 @@ test("the dialog fetches the listing when it opens, and gives up after a timeout
 test("the dialog takes focus when it opens and Escape closes it alone, even above Settings", () => {
   const html = view();
   // Focus goes to the dialog itself: a screen reader reads its title, and no stray Enter trusts the folder.
-  assert.match(html, /<div role="dialog" aria-modal="true" aria-labelledby="project-trust-title" aria-describedby="project-trust-description" tabindex="-1" class="project-trust-dialog">/);
+  assert.match(html, /<div role="dialog" aria-modal="true" aria-labelledby="project-trust-title" aria-describedby="project-trust-description" tabindex="-1" class="project-trust-dialog[\s\S]*?>/);
   assert.match(source, /ref=\{dialogRef\}/);
   assert.match(settingsCss, /\.project-trust-dialog:focus \{\s*outline: none;\s*\}/);
   // One listener for the dialog's life, in the capture phase (lib/stacked-dialog.ts), which

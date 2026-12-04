@@ -21,7 +21,7 @@ export class FileManageError extends Error {
  * case-sensitive disk is refused, not "not found"), and again once links are
  * resolved.
  */
-function refuseGitPath(target: string, roots: Iterable<string>): void {
+export function refuseGitPath(target: string, roots: Iterable<string>): void {
   // The deepest root: a project opened inside another keeps its own view.
   let root = "";
   for (const candidate of roots) {

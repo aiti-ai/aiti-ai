@@ -1512,7 +1512,7 @@ function ExtErrorIndicator() {
               }}
             >
               <div style={{ whiteSpace: "pre-wrap", wordBreak: "break-word", userSelect: "text", lineHeight: 1.5 }} title={cur.stack || cur.message}>
-                <strong style={{ fontWeight: 700, color: "#f59e0b" }}>{cur.extId ?? "?"}</strong>{cur.kind === "uncaught" ? t("extPanel.uncaughtTag") : cur.kind === "load" ? ` · ${cur.itemId}` : `/${cur.itemId}`}: {cur.message}
+                <strong style={{ fontWeight: 700, color: "var(--warning)" }}>{cur.extId ?? "?"}</strong>{cur.kind === "uncaught" ? t("extPanel.uncaughtTag") : cur.kind === "load" ? ` · ${cur.itemId}` : `/${cur.itemId}`}: {cur.message}
               </div>
               {cur.stack && (
                 <pre style={{ margin: 0, maxHeight: 140, overflow: "auto", fontSize: 11, lineHeight: 1.45, color: "var(--text, #e8e8e8)", whiteSpace: "pre-wrap", wordBreak: "break-word", userSelect: "text", background: "rgba(0,0,0,0.06)", border: "1px solid var(--border, #444)", padding: "5px 7px", borderRadius: 5 }}>
@@ -1526,7 +1526,7 @@ function ExtErrorIndicator() {
                   <div style={{ flex: 1, minHeight: 160, overflowY: "auto", display: "flex", flexDirection: "column", gap: 4, padding: "2px 0" }}>
                     {aiLog.length === 0 && !aiBusy ? <span style={{ fontSize: 10, color: "var(--text-dim, #6b7280)", lineHeight: 1.5 }}>{t("extPanel.aiHint")}</span> : null}
                     {aiLog.map((m, i) => (
-                      <div key={i} style={{ fontSize: 10, whiteSpace: "pre-wrap", wordBreak: "break-word", userSelect: "text", lineHeight: 1.4, color: m.role === "user" ? "var(--text-muted, #888)" : "var(--text, #eee)", borderLeft: `2px solid ${m.role === "user" ? "var(--border, #444)" : "#f59e0b"}`, paddingLeft: 5 }}>{m.text}</div>
+                      <div key={i} style={{ fontSize: 10, whiteSpace: "pre-wrap", wordBreak: "break-word", userSelect: "text", lineHeight: 1.4, color: m.role === "user" ? "var(--text-muted, #888)" : "var(--text, #eee)", borderLeft: `2px solid ${m.role === "user" ? "var(--border, #444)" : "var(--warning)"}`, paddingLeft: 5 }}>{m.text}</div>
                     ))}
                     {aiBusy && <div style={{ fontSize: 10, color: "var(--text-muted, #888)" }}>{t("extPanel.thinking")}</div>}
                   </div>

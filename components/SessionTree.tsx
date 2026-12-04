@@ -189,7 +189,7 @@ function RunOutcomeIndicator({ lastRun }: { lastRun: NonNullable<SessionInfo["la
     : aborted
       ? t("i18n.sessionAborted")
       : t("i18n.sessionInterrupted");
-  const color = failed ? "#ef4444" : aborted ? "var(--text-dim)" : "#f59e0b";
+  const color = failed ? "var(--danger)" : aborted ? "var(--text-dim)" : "var(--warning)";
   return (
     <span
       title={label}

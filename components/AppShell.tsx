@@ -4324,7 +4324,7 @@ const renderAgentsBadge = (badge: { count: number; running: boolean }, mobile: b
             height: "100%", padding: "0 12px",
             background: "none", borderLeft: "none", borderTop: "none", borderBottom: "none",
             borderRight: "1px solid var(--border)",
-            color: isError ? "#dc2626" : isSuccess ? "var(--accent)" : disabled ? "var(--text-dim)" : "var(--text-muted)",
+            color: isError ? "var(--danger)" : isSuccess ? "var(--accent)" : disabled ? "var(--text-dim)" : "var(--text-muted)",
             cursor: disabled ? "not-allowed" : "pointer",
             opacity: disabled && autoNameStatus.kind !== "naming" ? 0.45 : 1,
             flexShrink: 0, fontSize: 11, whiteSpace: "nowrap",
@@ -4332,11 +4332,11 @@ const renderAgentsBadge = (badge: { count: number; running: boolean }, mobile: b
           }}
           onMouseEnter={(e) => {
             if (disabled) return;
-            e.currentTarget.style.color = isError ? "#dc2626" : "var(--text)";
+            e.currentTarget.style.color = isError ? "var(--danger)" : "var(--text)";
             e.currentTarget.style.background = "var(--bg-hover)";
           }}
           onMouseLeave={(e) => {
-            e.currentTarget.style.color = isError ? "#dc2626" : isSuccess ? "var(--accent)" : disabled ? "var(--text-dim)" : "var(--text-muted)";
+            e.currentTarget.style.color = isError ? "var(--danger)" : isSuccess ? "var(--accent)" : disabled ? "var(--text-dim)" : "var(--text-muted)";
             e.currentTarget.style.background = "none";
           }}
         >
@@ -5327,7 +5327,7 @@ const renderAgentsBadge = (badge: { count: number; running: boolean }, mobile: b
                 background: "none",
                 borderLeft: "none", borderTop: "none", borderBottom: "none",
                 borderRight: "1px solid var(--border)",
-                color: "#d97706",
+                color: "var(--warning)",
                 cursor: "pointer",
                 flexShrink: 0,
                 fontSize: 11,
@@ -5964,7 +5964,7 @@ const renderAgentsBadge = (badge: { count: number; running: boolean }, mobile: b
                           lineHeight: 1,
                           whiteSpace: "nowrap",
                         }}
-                        onMouseEnter={(e) => { e.currentTarget.style.color = compactControls?.isCompacting ? "#ef4444" : compactControls?.compactQueued ? "#d97706" : "var(--text)"; }}
+                        onMouseEnter={(e) => { e.currentTarget.style.color = compactControls?.isCompacting ? "var(--danger)" : compactControls?.compactQueued ? "var(--warning)" : "var(--text)"; }}
                         onMouseLeave={(e) => { e.currentTarget.style.color = compactBusyColor; }}
                       >
                         <span style={{
