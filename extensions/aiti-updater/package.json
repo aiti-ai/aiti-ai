@@ -1,0 +1,36 @@
+{
+  "name": "@aiti-ai/aiti-updater",
+  "version": "0.1.2",
+  "description": "pi-web host upgrade panel — version state, two-phase (prefetch → commit) upgrades and service management via the service-tunnels API, with the standalone upgrade-assistant window for the stop window",
+  "displayNameI18n": {
+    "en": "Updater"
+  },
+  "descriptionI18n": {
+    "zh-CN": "pi-web 升级面板 —— 版本状态 / 两阶段升级（先下载后安装）/ 服务管理（经 service-tunnels API），停机窗口由独立升级助手页面承载"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/aiti-ai/aiti-ai.git",
+    "directory": "extensions/aiti-updater"
+  },
+  "homepage": "https://github.com/aiti-ai/aiti-ai#readme",
+  "bugs": {
+    "url": "https://github.com/aiti-ai/aiti-ai/issues"
+  },
+  "type": "module",
+  "scripts": {
+    "build:client": "vite build --config vite.config.ts",
+    "watch:client": "vite build --watch --config vite.config.ts",
+    "deploy": "node tools/deploy.mjs",
+    "test": "node --experimental-strip-types --test aiti-updater.test.mjs"
+  },
+  "devDependencies": {
+    "vite": "^6.4.3"
+  },
+  "aitiExtProtocol": "1.0",
+  "dependencies": {
+    "@aiti-ai/ext-shared": "^0.1.25"
+  },
+  "license": "MIT",
+  "contentHash": "334e0baa248340cf"
+}

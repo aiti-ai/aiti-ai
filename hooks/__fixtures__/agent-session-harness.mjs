@@ -9,8 +9,13 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { createJiti } from "jiti";
 
 const shimPath = fileURLToPath(new URL("./react-hook-shim.mjs", import.meta.url));
-/** One jiti for the hook and anything a test reads beside it (draft store, view cache): same module instances. */
-export const jiti = createJiti(import.meta.url, { tsconfigPaths: true, alias: { react: shimPath } });
+const jsxRuntimeShimPath = fileURLToPath(new URL("./react-jsx-runtime-shim.mjs", import.meta.url));
+const i18nStubPath = fileURLToPath(new URL("./use-i18n-stub.mjs", import.meta.url));
+/** One jiti for the hook and anything a test reads beside it (draft store, view cache): same module instances.
+ *  Merge adaptation (agent-phase.test.mjs convention): the fork hook transitively imports useI18n.tsx, so the
+ *  chain needs the jsx runtime + a react/jsx-runtime shim + a useI18n stub; no tsconfigPaths — its resolution
+ *  would win over the "@/hooks/useI18n" alias. */
+export const jiti = createJiti(import.meta.url, { jsx: { runtime: "automatic" }, alias: { react: shimPath, "react/jsx-runtime": jsxRuntimeShimPath, "@/hooks/useI18n": i18nStubPath, "@": new URL("../../", import.meta.url).pathname } });
 export const { renderHook } = await import(pathToFileURL(shimPath).href);
 const { useAgentSession } = await jiti.import("../useAgentSession.ts");
 const { deleteSessionViewSnapshot } = await jiti.import("@/lib/session-view-cache");

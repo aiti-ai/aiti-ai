@@ -7,13 +7,13 @@ import type {
   ToolExecutionEndWireEvent,
   ToolExecutionStartWireEvent,
   ToolExecutionUpdateWireEvent,
-} from "./agent-events";
-import type { AgentSessionLike } from "./pi-types";
-import type { ToolResultMessage } from "./types";
-import { withoutContentSignatures, withoutMessageSignatures } from "./message-signatures";
-import { isRecord } from "./is-record";
+} from "./agent-events.ts";
+import type { AgentSessionLike } from "./pi-types.ts";
+import type { ToolResultMessage } from "./types.ts";
+import { withoutContentSignatures, withoutMessageSignatures } from "./message-signatures.ts";
+import { isRecord } from "./is-record.ts";
 
-export type { ClientAssistantMessageEvent, ClientMessageUpdateEvent } from "./agent-events";
+export type { ClientAssistantMessageEvent, ClientMessageUpdateEvent } from "./agent-events.ts";
 
 /** An event on either side of the stream: the predicates below serve the server and the page. */
 type AnyAgentEvent = ServerAgentEvent | AgentWireEvent;

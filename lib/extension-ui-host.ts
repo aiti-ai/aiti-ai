@@ -5,14 +5,14 @@
 // `createExtensionUiContext()` to pi's extension runner, and routes the page's
 // answers and input to it; the host reaches the session only through `options`.
 
-import type { PiWebAgentEvent } from "./agent-events";
+import type { PiWebAgentEvent } from "./agent-events.ts";
 import { Theme } from "@earendil-works/pi-coding-agent";
 import { KeybindingsManager as TuiKeybindingsManager, TUI_KEYBINDINGS } from "@earendil-works/pi-tui";
 import { randomUUID } from "crypto";
-import type { ExtensionUiContextLike, ToolInfo } from "./pi-types";
-import type { ExtensionUiRequest, ExtensionUiResponse, ExtensionWidgetItem, WebCardOnRequest } from "./types";
-import { extensionUiTheme } from "./extension-ui-theme";
-import { createHeadlessCustomUiTui, DEFAULT_CUSTOM_UI_COLUMNS, type HeadlessCustomUiTui } from "./custom-ui-terminal";
+import type { ExtensionUiContextLike, ToolInfo } from "./pi-types.ts";
+import type { ExtensionUiRequest, ExtensionUiResponse, ExtensionWidgetItem, WebCardOnRequest } from "./types.ts";
+import { extensionUiTheme } from "./extension-ui-theme.ts";
+import { createHeadlessCustomUiTui, DEFAULT_CUSTOM_UI_COLUMNS, type HeadlessCustomUiTui } from "./custom-ui-terminal.ts";
 import {
   rememberWebCards,
   resolveWebCardModule,
@@ -22,9 +22,9 @@ import {
   type WebCardClaim,
   type WebCardModuleRef,
   type WebCardPlacement,
-} from "./web-plugins";
-import { WEB_CARD_MAX_MESSAGE_CHARS } from "./web-card-shell";
-import { type McpCommandCandidate } from "./mcp-command";
+} from "./web-plugins.ts";
+import { WEB_CARD_MAX_MESSAGE_CHARS } from "./web-card-shell.ts";
+import { type McpCommandCandidate } from "./mcp-command.ts";
 
 type PendingUiResponse = {
   resolve: (response: ExtensionUiResponse) => void;
