@@ -105,6 +105,9 @@ export interface BranchPanelProps {
   openFile?: (absPath: string) => void;
   /** aiti-float persistence key (the panel portals to body with no data-ext-item ancestor, so it must be explicit; each consumer passes its own) */
   floatKey?: string;
+  /** Host-injected portal (host-shim createPortal) for the row "…" menu. Client bundles must NOT import react-dom
+   *  directly (some consumer vite builds leave raw process.env refs → import-time crash); absent → in-tree fallback. */
+  createPortal?: (children: any, container: Element | DocumentFragment) => any;
 }
 
 const PANEL_W = 330;
@@ -993,6 +996,7 @@ export function BranchPanel(p: BranchPanelProps) {
           canReview={rowMenu.kind === "branch" && !!findReviewBase(rowMenu.name)}
           onAction={runRowAction}
           locale={p.locale}
+          createPortal={p.createPortal}
         />
       ) : null}
 

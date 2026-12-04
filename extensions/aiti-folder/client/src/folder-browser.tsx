@@ -6,7 +6,7 @@
  * 开放点：window.__aitiFolder.registerAction（其他扩展注册目录级工具条按钮）。
  */
 import { useState, useEffect, useRef, useCallback, useMemo, useLayoutEffect } from "react";
-import { apiUrl, t, getFileTabs, closeFileTabs, extSvc, extEnsureMaterialized, extOnSvcChange, openFileDiff, openFile, getLocale } from "./host-shim";
+import { apiUrl, t, getFileTabs, closeFileTabs, extSvc, extEnsureMaterialized, extOnSvcChange, openFileDiff, openFile, getLocale, createPortal } from "./host-shim";
 import { useDockCommands, useDockHeaderState, useDockHeaderMenuItems, writeBlockCollapsed, usePresent, closePanel } from "@aiti-ai/ext-shared/ext-float-dock";
 import type { DockMenuItem } from "@aiti-ai/ext-shared/ext-float-dock";
 import { lastSeg, normSlash, dirOf, relTo, relFromBase, joinPath, buildGitByPath, buildChangedDirs, fetchEntries, peekEntries, fetchList, peekList, recentProjects, displayCwd, buildSearchTree, invalidateEntries, groupContentMatches, type SearchTreeNode } from "./lib";
@@ -1136,7 +1136,7 @@ function NestedGitBar(p: {
         extSvc={extSvc} ensureMaterialized={extEnsureMaterialized} onExtServiceChange={extOnSvcChange}
         openFile={(fp) => p.onOpenFile(fp)} />
       {panelOpen ? (
-        <BranchPanel apiUrl={apiUrl} cwd={dir} floatKey="folder-nested-branch-panel" locale={getLocale()}
+        <BranchPanel apiUrl={apiUrl} cwd={dir} floatKey="folder-nested-branch-panel" locale={getLocale()} createPortal={createPortal}
           open={panelOpen} onClose={() => setPanelOpen(false)} anchor={panelAnchor} extSvc={extSvc}
           ensureMaterialized={extEnsureMaterialized} onExtServiceChange={extOnSvcChange}
           openFile={(fp) => openFile(fp, fp.split("/").pop())}
