@@ -250,9 +250,17 @@ function AppCard(props: {
         <div
           title={`${app.label}${app.extName ? ` · ${app.extName}` : ""}`}
           onClick={(e: any) => {
-            if (e.target.closest("button, [role='button'], input, textarea")) return;
-            const inner = e.currentTarget.querySelector<HTMLElement>("button, [role='button']");
-            inner?.click();
+            // Widget actions open floating surfaces (the playback bar, watch/ops panels…)
+            // that a full-screen sheet would cover — close the panel after the click, same
+            // rule as executing cards (A2 refinement 2026-12-04). Inner buttons reached by
+            // delegation already ran their own handler; the direct-button case skips the
+            // re-click but still closes.
+            const onInner = !!e.target.closest("button, [role='button'], input, textarea");
+            if (!onInner) {
+              const inner = e.currentTarget.querySelector<HTMLElement>("button, [role='button']");
+              inner?.click();
+            }
+            onRun(app);
           }}
           style={{
             width: 52, height: 52, display: "flex", alignItems: "center", justifyContent: "center",
