@@ -140,7 +140,7 @@ dependencies = [
 
 [[package]]
 name = "tts-polyphone"
-version = "0.2.2"
+version = "0.2.3"
 dependencies = [
  "fancy-regex",
  "serde",
