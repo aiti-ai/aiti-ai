@@ -6,7 +6,7 @@
 
   <groupId>pw.aiti</groupId>
   <artifactId>tts-polyphone</artifactId>
-  <version>0.2.8</version>
+  <version>0.2.9</version>
   <packaging>jar</packaging>
 
   <name>tts-polyphone</name>
