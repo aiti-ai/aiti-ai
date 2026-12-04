@@ -9,6 +9,7 @@ import type {
   ToolExecutionUpdateWireEvent,
 } from "./agent-events.ts";
 import type { AgentSessionLike } from "./pi-types.ts";
+import type { AgentMessage } from "./types.ts";
 import type { ToolResultMessage } from "./types.ts";
 import { withoutContentSignatures, withoutMessageSignatures } from "./message-signatures.ts";
 import { isRecord } from "./is-record.ts";
@@ -16,7 +17,8 @@ import { isRecord } from "./is-record.ts";
 export type { ClientAssistantMessageEvent, ClientMessageUpdateEvent } from "./agent-events.ts";
 
 /** An event on either side of the stream: the predicates below serve the server and the page. */
-type AnyAgentEvent = ServerAgentEvent | AgentWireEvent;
+export type AnyAgentEvent = ServerAgentEvent | AgentWireEvent;
+export type { ServerAgentEvent };
 
 type SdkEvent<T extends AgentSessionEvent["type"]> = Extract<AgentSessionEvent, { type: T }>;
 type SdkToolExecutionEvent = Extract<ServerAgentEvent, { type: "tool_execution_start" | "tool_execution_update" | "tool_execution_end" }>;
@@ -216,7 +218,9 @@ export function toClientAgentEvent(event: ServerAgentEvent): AgentWireEvent | nu
     // out twice.
     const body: unknown = event.message;
     if (event.type === "message_start" && isRecord(body) && body.role !== "assistant") {
-      return { type: "message_start", message: { role: wireMessageEvent(event).message.role } };
+      // Upstream wire roles (branchSummary/compactionSummary/system) are wider than the
+      // fork's display AgentMessage roles; the client only reads the role off this frame.
+      return { type: "message_start", message: { role: wireMessageEvent(event).message.role as AgentMessage["role"] } };
     }
     return wireMessageEvent(event);
   }

@@ -58,8 +58,10 @@ export type ClientMessageUpdateEvent = {
   assistantMessageEvent: ClientAssistantMessageEvent;
 };
 
-/** A message announced on the stream: a non-assistant `message_start` keeps only its role. */
-type AnnouncedMessage = AgentMessage | { role: AgentMessage["role"] };
+/** A message announced on the stream: a non-assistant `message_start` keeps only its role.
+ *  Pi's own raw message (SDK `message_start` carries it) also announces, before normalizeToolCalls(). */
+type AnnouncedMessageRole = AgentMessage["role"] | Extract<AgentSessionEvent, { type: "message_start" }>["message"]["role"];
+export type AnnouncedMessage = AgentMessage | Extract<AgentSessionEvent, { type: "message_start" }>["message"] | { role: AnnouncedMessageRole };
 
 /** A message pi appended, with the notices pi's TUI shows under it (`notices.*`, #1265). */
 export type MessageEndWireEvent = {
@@ -109,6 +111,9 @@ export type PiWebAgentEvent =
   /** The session's runtime is gone: its owner shut it down, deleted it or the server stops. */
   | { type: "session_ended"; sessionId: string }
   | { type: "session_shutdown" }
+  /** The handle behind the stream is gone (child crash, wrapper superseded, liveness probe):
+   *  the stream forwards it and ends, so the page reconnects onto the current handle (fork). */
+  | { type: "session_backend_dead"; reason?: string }
   /** A prompt sent through the wrapper settled; `subagentsActive` while a subagent may still run here. */
   | { type: "prompt_done"; aborted?: true; subagentsActive?: true }
   | { type: "prompt_error"; errorMessage: string }

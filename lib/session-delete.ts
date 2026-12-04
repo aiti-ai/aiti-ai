@@ -30,7 +30,7 @@ import { sessionPathKey } from "./session-path.ts";
 import { forgetSessionUiState } from "./session-ui-state.ts";
 import { readSubagentRun, SUBAGENT_META_TYPE } from "./subagents.ts";
 import { readSideRelation } from "./side-session.ts";
-import type { SessionEntry } from "./types.ts";
+import type { SessionEntry, SessionHeader } from "./types.ts";
 import { errorMessage } from "./errors.ts";
 import { removeQueue } from "./queue-store.ts";
 import { trashFileSync } from "./session-trash.ts";
@@ -293,7 +293,7 @@ export async function deleteSessions(
       const headerPath = deletedPaths.get(id);
       if (!headerPath) continue;
       try {
-        const extId = readSessionHeader(headerPath)?.extId;
+        const extId = (readSessionHeader(headerPath) as (SessionHeader & { extId?: string }) | null)?.extId;
         if (typeof extId === "string" && extId.includes(":")) {
           const canonicalExt = canonicalCompositeId(extId);
           candidates.add(canonicalExt);

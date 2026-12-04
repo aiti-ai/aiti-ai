@@ -32,6 +32,7 @@ import { findDeferredModel, findDeferredStartupModel, rememberProviderModels } f
 import { isBlockingExtensionUiRequest } from "./extension-ui-queue.ts";
 import {
   createProjectCommandBashExtension,
+  createProjectCommandBashOperations,
   createProjectCommandPowerShellExtension,
   preferUserBashExtension,
   preferUserPowerShellExtension,
@@ -50,6 +51,9 @@ import { hasActiveSessionLivenessProvider } from "./session-liveness.ts";
 import type { SlashCommandInfo, ToolDefinition } from "@earendil-works/pi-coding-agent";
 import type { AgentSessionLike, ExtensionUiContextLike, ToolInfo } from "./pi-types.ts";
 import type {
+  ExtensionUiRequest,
+  ExtensionUiResponse,
+  ExtensionWidgetItem,
   SessionEntry,
   SessionInfo,
   SessionMessageEntry,
@@ -62,7 +66,7 @@ import { BridgeOccupiedError } from "./session/types.ts";
 import { getWrapperStarter } from "./agent-starter/index.ts";
 import { createHeadlessCustomUiTui, DEFAULT_CUSTOM_UI_COLUMNS, type HeadlessCustomUiTui } from "./custom-ui-terminal.ts";
 import { extensionUiTheme } from "./extension-ui-theme.ts";
-import { WebPluginHost } from "./web-plugins.ts";
+import { WebPluginHost, resolveWebCards, type WebCard, type WebCardModuleRef } from "./web-plugins.ts";
 import {
   createSubagentExtension,
   preferPiWebSubagentExtension,
@@ -88,7 +92,8 @@ import {
 import { SIDE_SESSION_NAME, sideChatNameFrom } from "./session-family.ts";
 import { createSideChatToolPolicyExtension } from "./side-tool-policy.ts";
 import { refusal } from "./errors.ts";
-import { readSessionLifecycles, recordSessionStart } from "./rpc-session-lifecycle.ts";
+import { readSessionLifecycles, recordSessionClosed, recordSessionStart } from "./rpc-session-lifecycle.ts";
+import type { AnyAgentEvent, ServerAgentEvent } from "./agent-event-wire.ts";
 import { subagentPromptLoaderOptions } from "./subagent-prompt.ts";
 import { createSubagentController, getLiveSubagentStatus, hasUnsettledSubagentRun } from "./subagent-runtime.ts";
 import { isBuiltInSubagentsEnabled } from "./subagent-settings.ts";
@@ -205,6 +210,10 @@ type ExtensionCommandContextActionsLike = {
 type WrapperMcpHost = Pick<McpHost, "prepareForPrompt" | "dispose"> & Partial<Pick<McpHost, "debugSnapshot">>;
 
 type AgentSessionWrapperOptions = {
+  /** Web cards host (ADR 0008), wired by the start path; the inline UI layer reads it lazily. */
+  webPlugins?: WebPluginHost;
+  /** Remember this session's web cards per cwd for cross-session reuse. */
+  rememberWebCards?: boolean;
   exactSystemPrompt?: () => string;
   chatOnly?: boolean;
   onAgentRunComplete?: AgentRunCompleteListener;
@@ -514,6 +523,37 @@ export class AgentSessionWrapper {
   private readonly onAgentRunComplete?: AgentRunCompleteListener;
   private readonly onDirectTurnSettled?: (aborted: boolean) => void;
   private readonly suppressCompletionNotifications: boolean;
+  /** Web cards host (ADR 0008); consumed by the inline UI layer's web-card surface. */
+  readonly webPlugins?: WebPluginHost;
+  readonly rememberWebCards: boolean;
+
+  /**
+   * The upstream-facing UI surface (ADR 0008 web cards): `app/api/web-plugins` reads a
+   * session's cards and a command card's module through it. Web-card rendering on the page
+   * is fork-owned, so this surfaces registrations without the upstream UI host.
+   */
+  get ui(): {
+    getWebCards(): Map<string, WebCard>;
+    getCustomUiCardModule(id: string): WebCardModuleRef | null;
+  } {
+    const self = this;
+    return {
+      getWebCards(): Map<string, WebCard> {
+        if (!self.webPlugins) return new Map();
+        let tools: Array<{ name: string; sourceInfo?: unknown }> = [];
+        try {
+          tools = self.inner.getAllTools();
+        } catch {
+          return new Map();
+        }
+        return resolveWebCards(self.webPlugins.getRegistrations(), tools);
+      },
+      getCustomUiCardModule(id: string): WebCardModuleRef | null {
+        const ui = self.activeCustomUis.get(id) as (ActiveCustomUi & { card?: WebCardModuleRef }) | undefined;
+        return ui?.card ?? null;
+      },
+    };
+  }
   private readonly mcpHost?: WrapperMcpHost;
   private readonly chatOnlyExtensionModel?: { provider: string; id: string };
   private readonly sideChat: boolean;
@@ -590,6 +630,8 @@ export class AgentSessionWrapper {
     this.onAgentRunComplete = options.onAgentRunComplete;
     this.onDirectTurnSettled = options.onDirectTurnSettled;
     this.suppressCompletionNotifications = options.suppressCompletionNotifications ?? false;
+    this.webPlugins = options.webPlugins;
+    this.rememberWebCards = options.rememberWebCards === true;
     this.mcpHost = options.mcpHost;
     this.chatOnlyExtensionModel = options.chatOnlyExtensionModel;
     this.sideChat = options.sideChat === true;
@@ -929,7 +971,7 @@ export class AgentSessionWrapper {
         this.flushParkedPrompts();
       }
       const liveEvent = event.type === "tool_execution_end"
-        ? liveToolExecutionEvent(event, this.activeToolEvents.size > 0
+        ? liveToolExecutionEvent(event as ServerAgentEvent, this.activeToolEvents.size > 0
           || (!this.inner.agent.signal?.aborted && this.pendingParallelToolCalls.size > 0))
         : event;
       this.emit(
@@ -1300,7 +1342,7 @@ export class AgentSessionWrapper {
       return;
     }
     const toolCallId = event.toolCallId;
-    if (typeof toolCallId !== "string" || isNestedToolExecutionEvent(event)) return;
+    if (typeof toolCallId !== "string" || isNestedToolExecutionEvent(event as AnyAgentEvent)) return;
     if (event.type === "tool_execution_start") {
       this.activeToolEvents.set(toolCallId, { start: event, startedAt: performance.now() });
     } else if (event.type === "tool_execution_update") {
@@ -4666,7 +4708,7 @@ function runtimeMessageText(entry: SessionMessageEntry): string {
   const content = entry.message.content;
   if (typeof content === "string") return content;
   return content
-    .map((block) => block.type === "text" ? block.text : "")
+    .map((block: { type: string; text?: string }) => block.type === "text" ? block.text ?? "" : "")
     .filter(Boolean)
     .join(" ");
 }

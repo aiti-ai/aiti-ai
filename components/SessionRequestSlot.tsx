@@ -24,6 +24,7 @@ import type { ReactNode } from "react";
 import { ExtSlot, useExtSlotItems } from "./ExtSlots.tsx";
 import { MarkdownBody } from "./MarkdownBody.tsx";
 import { useI18n } from "@/hooks/useI18n";
+import type { MessageKey } from "@/lib/i18n/types";
 import type { SessionRequestAnswer, SessionRequestCardSlotProps, SessionRequestPayload } from "@/lib/ext/types";
 import { hasExtRender, type ExtUiItemRegistered } from "@/lib/ext-ui-store";
 
@@ -74,7 +75,7 @@ function askInputSummary(input: unknown): string {
 
 function permissionOptionLabel(o: { kind?: string; name?: string }, t: Translate): string {
   if (o.name) return o.name;
-  const map: Record<string, string> = {
+  const map: Record<string, MessageKey> = {
     allow_once: "sessionReq.allowOnce", allow_always: "sessionReq.allowAlways",
     reject_once: "sessionReq.rejectOnce", reject_always: "sessionReq.rejectAlways",
   };

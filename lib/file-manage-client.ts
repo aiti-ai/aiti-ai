@@ -1,4 +1,5 @@
 import { apiUrl } from "./base-path.ts";
+import { encodeFilePathForApi } from "./file-paths.ts";
 
 /** Browser side of the explorer's `mkdir`, `move` and `delete` (`lib/file-manage.ts`).
  *  The path travels in the body, like every other file POST channel: a catch-all

@@ -64,7 +64,7 @@ function normalizeAssistantToolCalls(
     const result = normalizeToolCallBlock(block, options);
     return [result ?? block];
   }) as AssistantContentBlock[];
-  return { ...msg, content: normalized };
+  return { ...msg, content: normalized } as AgentMessage;
 }
 
 export function normalizeToolCalls(msg: DisplayableMessage): AgentMessage {

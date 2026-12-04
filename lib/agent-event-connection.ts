@@ -230,7 +230,9 @@ export class AgentEventConnection {
         return;
       }
       // Heartbeat pings only refresh liveness and are not delivered to the business layer (callers need not handle them).
-      if (event.type === "ping" || event.type === "heartbeat") {
+      // `ping` is an external-backend liveness frame that is not in pi's event union; the widened
+      // comparison keeps the fork's swallow-it behavior under the typed events.
+      if ((event.type as string) === "ping" || event.type === "heartbeat") {
         if (event.type === "heartbeat") connection.lastHeartbeatAt = connection.lastSeenAt;
         this.options.onActivity?.();
         return;

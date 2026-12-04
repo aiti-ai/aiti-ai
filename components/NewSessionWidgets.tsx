@@ -37,6 +37,7 @@ import {
 import type { NewSessionWidgetMeta } from "@/lib/ext/types";
 import type { SessionInfo } from "@/lib/types";
 import { useI18n } from "@/hooks/useI18n";
+import type { Translate } from "@/lib/i18n/types";
 import { useIsMobile } from "@/hooks/useIsMobile";
 import { openSessionById } from "@/lib/pi-web-session-store";
 
@@ -50,7 +51,7 @@ const GRID_ROW_MIN = 58;
 // ── Builtin entries ──
 
 /** Builtin widget definitions (builtin: prefix keeps the namespace reserved — extension-registered ids with the same name are ignored). */
-function builtinWidgetItems(t: (key: string) => string): NewSessionWidgetItem[] {
+function builtinWidgetItems(t: Translate): NewSessionWidgetItem[] {
   return [
     normalizeWidgetItem({
       id: "builtin:recent",
