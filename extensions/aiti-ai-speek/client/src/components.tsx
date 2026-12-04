@@ -88,6 +88,10 @@ function ensureStyles() {
   .aisp-ctl:focus-visible{outline:2px solid var(--accent,#3b82f6);outline-offset:1px;background:var(--bg-hover,#eee);}
   .aisp-ctl:disabled{opacity:.4;cursor:default;}
   .aisp-ctl.stop{color:var(--danger, #ef4444);}
+  /* Loading (waiting for TTS synthesis/audio): a spinning ring instead of the play/pause
+     glyph, so "not playing yet" reads as work-in-progress rather than a stuck button. */
+  .aisp-spinner{display:inline-block;box-sizing:border-box;width:13px;height:13px;border:2px solid currentColor;border-right-color:transparent;border-radius:50%;animation:aisp-spin .8s linear infinite;opacity:.9;}
+  @keyframes aisp-spin{to{transform:rotate(360deg);}}
   .aisp-sel{font-size:12px;padding:3px 6px;border:1px solid var(--border,#ddd);border-radius:6px;background:var(--bg,#fff);color:var(--text,#222);max-width:150px;}
   .aisp-queue{color:var(--text-dim,#999);white-space:nowrap;font-size:11px;}
   .aisp-badge{display:inline-flex;align-items:center;gap:3px;padding:1px 6px;border-radius:99px;background:color-mix(in srgb,var(--accent,#3b82f6) 14%,transparent);color:var(--accent,#3b82f6);font-size:11px;white-space:nowrap;}
@@ -586,11 +590,22 @@ export function PlaybackBar(props) {
       <span className="aisp-grip" title={t("speek.bar.grip")} aria-hidden onPointerDown={onGripDown} onDoubleClick={onGripDbl}>⠿</span>
       {/* ⏮ previous: navigable as long as the current bucket has a list (file bucket = blocks; AI session = messages), not limited to playing */}
       {ctl(t("speek.prev"), prev, ICON.prev, "", !listLen)}
-      {st.paused
-        ? ctl(t("speek.play"), resume, ICON.play)
-        : st.playing
-          ? ctl(t("speek.pause"), pause, ICON.pause)
-          : ctl(t("speek.replay"), () => { if (sessionId) resumeFromCurrentPos(sessionId); }, ICON.play, "", false)}
+      {st.starting
+        ? (
+          <button
+            className="aisp-ctl aisp-ctl-loading"
+            title={t("speek.bar.loading")}
+            aria-label={t("speek.bar.loading")}
+            onClick={(e) => { e.currentTarget.blur(); setFollow(false); }}
+          >
+            <span className="aisp-spinner" aria-hidden />
+          </button>
+        )
+        : st.paused
+          ? ctl(t("speek.play"), resume, ICON.play)
+          : st.playing
+            ? ctl(t("speek.pause"), pause, ICON.pause)
+            : ctl(t("speek.replay"), () => { if (sessionId) resumeFromCurrentPos(sessionId); }, ICON.play, "", false)}
       {ctl(t("speek.next"), skip, ICON.next, "", !listLen)}
       {ctl(t("speek.stop"), () => setFollow(false), ICON.stop, "stop", false)}
       {st.starting
