@@ -111,9 +111,26 @@ jobs:
           # bundles exactly that directory. Passing -DaltDeploymentRepository (or
           # omitting distributionManagement) yields "content that does NOT have a
           # .pom file" — validated locally with this exact command.
+          set +e
           mvn -f "${{ env.PKG_DIR }}/pom.xml" clean deploy --batch-mode -DskipTests
-          echo "=== bundle listing (post-deploy) ==="
-          unzip -l "${{ env.PKG_DIR }}/target/central-publishing/central-bundle.zip" 2>/dev/null | head -25 || true
+          RC=$?
+          set -e
+          echo "=== bundle forensics (rc=$RC) ==="
+          B="${{ env.PKG_DIR }}/target/central-publishing/central-bundle.zip"
+          if [ -f "$B" ]; then
+            echo "--- size: $(stat -c%s "$B") bytes"
+            echo "--- entries mentioning pom:"
+            unzip -l "$B" | grep -i '\.pom' || echo "(NONE)"
+            echo "--- total entries: $(unzip -l "$B" | tail -2 | head -1 | awk '{print $2}')"
+            echo "--- first 8:"
+            unzip -l "$B" | sed -n '4,11p'
+            echo "--- staging dir:"
+            find "${{ env.PKG_DIR }}/target/central-staging" -name '*.pom' -o -name '*.pom.asc' 2>/dev/null | head -5
+          else
+            echo "(no bundle at $B)"
+            find "${{ env.PKG_DIR }}/target" -maxdepth 2 -type d 2>/dev/null | head -10
+          fi
+          exit $RC
 
       - name: Verify publication
         run: |
