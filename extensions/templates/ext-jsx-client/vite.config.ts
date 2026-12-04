@@ -25,6 +25,13 @@ import { fileURLToPath } from "node:url";
 const root = fileURLToPath(new URL(".", import.meta.url));
 
 export default defineConfig({
+  // Real-React CJS products reference process.env.NODE_ENV — undefined in the browser.
+  // Vite lib mode does NOT auto-replace it (only app builds do) -> explicit define.
+  // (Pitfall: once any npm dep inlines react-dom, its CJS selector crashes the whole
+  // client bundle at module top level without this.)
+  define: {
+    "process.env.NODE_ENV": JSON.stringify("production"),
+  },
   // JSX 自动运行时：JSX 转成 jsx(type, props) 并从 react/jsx-runtime 导入
   // （resolve.alias 把 react/jsx-runtime 指到 client/src/jsx-runtime.ts → host-shim）。
   esbuild: {
@@ -38,6 +45,9 @@ export default defineConfig({
       { find: /^react\/jsx-dev-runtime$/, replacement: fileURLToPath(new URL("client/src/jsx-runtime.ts", import.meta.url)) },
       { find: /^react\/jsx-runtime$/, replacement: fileURLToPath(new URL("client/src/jsx-runtime.ts", import.meta.url)) },
       { find: /^react$/, replacement: fileURLToPath(new URL("client/src/host-shim.ts", import.meta.url)) },
+      // react-dom -> host-shim (createPortal delegates to host ctx). Without this the
+      // real npm react-dom CJS bundle gets inlined and crashes in the browser (see define above).
+      { find: /^react-dom$/, replacement: fileURLToPath(new URL("client/src/host-shim.ts", import.meta.url)) },
     ],
   },
   build: {
