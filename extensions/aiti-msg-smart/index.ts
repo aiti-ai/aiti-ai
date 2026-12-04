@@ -65,7 +65,7 @@ export default {
         "chat.quotePara": "把整段引用到输入框",
       },
       "en": {
-        "feat.recognizer.question.desc": "Recognizes closed/choice questions → option buttons + quote-reply",
+        "feat.recognizer.question.desc": "Recognizes closed/choice questions and pending-confirmation statements (e.g. a push proposal) → option buttons + quote-reply",
         "feat.recognizer.selection.desc": "Text selection in the message area → popover: copy / quote-reply",
         "feat.recognizer.file.desc": "Extracts file/dir paths in a paragraph → open/locate buttons (existence-checked)",
         "feat.recognizer.fileExternalRoots.desc": "When the main cwd doesn't match, resolves cross-repo files together with aiti-git-trace's session rules/watched paths",
@@ -73,7 +73,7 @@ export default {
         "feat.recognizer.summary.desc": "Copy-full-text action on any paragraph",
         "feat.group.recognizer": "Recognizers",
         "ext.displayName": "Message Intelligence",
-        "feat.recognizer.question": "Question recognition (quote-reply)",
+        "feat.recognizer.question": "Question & confirmation recognition (quote-reply)",
         "feat.recognizer.selection": "Selection recognition (quoted fragment)",
         "feat.recognizer.file": "File/dir recognition",
         "feat.recognizer.fileExternalRoots": "Cross-repo file resolution",
@@ -128,8 +128,8 @@ export default {
         "export.revealDir": "定位目錄",
         "files.openFolder": "開啟資料夾",
         "feat.group.recognizer": "識別器",
-        "feat.recognizer.question": "問題識別（引用回覆）",
-        "feat.recognizer.question.desc": "識別封閉問句/選擇問 → 選項按鈕 + 引用回覆",
+        "feat.recognizer.question": "問題/確認識別（引用回覆）",
+        "feat.recognizer.question.desc": "識別封閉問句/選擇問與待確認動作（如 push 提案）→ 選項按鈕 + 引用回覆",
         "feat.recognizer.selection": "劃選識別（引用片段）",
         "feat.recognizer.selection.desc": "訊息區劃選文字 → 彈層：複製 / 引用回覆（目前會話）/ 新會話引用（投遞到新建會話 composer）",
         "feat.recognizer.file": "檔案/目錄識別",
@@ -145,7 +145,7 @@ export default {
   },
 
   features: [
-    { id: "recognizer.question", label: "问题识别（引用回复）", description: "识别封闭问句/选择问 → 选项按钮 + 引用回复", group: "i18n:feat.group.recognizer", default: true },
+    { id: "recognizer.question", label: "问题/确认识别（引用回复）", description: "识别封闭问句/选择问与待确认动作（如 push 提案）→ 选项按钮 + 引用回复", group: "i18n:feat.group.recognizer", default: true },
     { id: "recognizer.selection", label: "划选识别（引用片段）", description: "消息区划选文字 → 弹层：复制 / 引用回复（当前会话）/ 新会话引用（投递到新建会话 composer）", group: "i18n:feat.group.recognizer", default: true },
     { id: "recognizer.file", label: "文件/目录识别", description: "提取段落内文件/目录路径 → 打开/定位按钮（存在性校验）", group: "i18n:feat.group.recognizer", default: true },
     { id: "recognizer.fileExternalRoots", label: "跨仓文件分辨", description: "主 cwd 未命中时，配合 aiti-git-trace 的会话识别仓/关注路径分辩 cwd 外文件（如写入 ~/workspace/pi-web 却只说 docs/x.md）", group: "i18n:feat.group.recognizer", default: true },
