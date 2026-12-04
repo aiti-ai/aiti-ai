@@ -157,20 +157,60 @@ jobs:
     runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist-artifacts
+          merge-multiple: true
       - name: Mirror release assets to Gitee
+        env:
+          GITEE_TOKEN: ${{ secrets.AITI_GITEE_TOKEN }}
+          TAG: ${{ github.ref_name }}
         run: |
           set -euo pipefail
-          TAG="${GITHUB_REF_NAME}"
-          # Create Gitee release and upload assets
-          curl -sf -X POST "https://gitee.com/api/v5/repos/aiti-ai/aiti-ai/releases" \
-            -H "Content-Type: application/json" \
-            -d "{\"tag_name\":\"$TAG\",\"name\":\"$TAG\",\"body\":\"tts-polyphone $TAG binaries\",\"prerelease\":false}" \
-            -H "Authorization: token ${{ secrets.AITI_GITEE_TOKEN }}" \
-            | python3 -c "import json,sys; print(json.load(sys.stdin)['id'])" > /tmp/gitee-release-id
-          for f in release-assets/*; do
-            [ -f "$f" ] || continue
-            NAME=$(basename "$f")
-            curl -sf -X POST "https://gitee.com/api/v5/repos/aiti-ai/aiti-ai/releases/$(cat /tmp/gitee-release-id)/attach_files" \
-              -H "Authorization: token ${{ secrets.AITI_GITEE_TOKEN }}" \
-              -F "file=@$f" || echo "::warning::failed to upload $NAME to Gitee"
-          done
+          mkdir -p release-assets
+          find dist-artifacts -type f \( -name 'tts-polyphone-*' -o -name 'checksums.txt' \) -exec cp {} release-assets/ \;
+          ls -la release-assets
+          python3 - <<'PY'
+          import json, os, pathlib, sys, urllib.request, urllib.error
+
+          token = os.environ["GITEE_TOKEN"]
+          tag = os.environ["TAG"]
+          api = "https://gitee.com/api/v5/repos/aiti-ai/aiti-ai"
+
+          def call(url, data=None, method=None):
+              req = urllib.request.Request(url, method=method or ("POST" if data else "GET"))
+              req.add_header("Authorization", f"token {token}")
+              if data is not None:
+                  body = urllib.parse.urlencode(data).encode()
+                  req.add_header("Content-Type", "application/x-www-form-urlencoded")
+                  req.data = body
+              try:
+                  with urllib.request.urlopen(req, timeout=60) as r:
+                      return json.loads(r.read().decode() or "{}")
+              except urllib.error.HTTPError as e:
+                  print(f"HTTP {e.code} {url}: {e.read().decode()[:300]}", file=sys.stderr)
+                  raise
+
+          # find or create the release
+          rel = None
+          try:
+              for r in call(f"{api}/releases?per_page=100"):
+                  if r.get("tag_name") == tag:
+                      rel = r
+                      break
+          except Exception as e:
+              print(f"list releases failed: {e}", file=sys.stderr)
+          if rel is None:
+              rel = call(f"{api}/releases", {"tag_name": tag, "name": tag,
+                                             "body": f"tts-polyphone {tag} — prebuilt CLI binaries", "prerelease": "false"})
+          rel_id = rel["id"]
+          existing = {a["name"] for a in rel.get("assets", [])}
+
+          # upload (multipart via curl for file bodies; token stays in env)
+          for f in sorted(pathlib.Path("release-assets").iterdir()):
+              if not f.is_file() or f.name in existing:
+                  continue
+              os.system(f'curl -sf -X POST "{api}/releases/{rel_id}/attach_files" '
+                        f'-H "Authorization: token {token}" -F "file=@{f}" >/dev/null')
+              print(f"uploaded {f.name}")
+          PY

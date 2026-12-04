@@ -106,10 +106,9 @@ jobs:
             echo "pw.aiti:tts-polyphone:${POM_VER} already on Maven Central — skipping"
             exit 0
           fi
-          mvn -f "${{ env.PKG_DIR }}/pom.xml" deploy \
-            --batch-mode \
-            -DskipTests \
-            -DaltDeploymentRepository=central::https://central.sonatype.com/api/v1/publisher
+          # central-publishing-maven-plugin owns the bundle + upload; adding
+          # -DaltDeploymentRepository breaks it (bundle ends up without the .pom)
+          mvn -f "${{ env.PKG_DIR }}/pom.xml" deploy --batch-mode -DskipTests
 
       - name: Verify publication
         run: |
