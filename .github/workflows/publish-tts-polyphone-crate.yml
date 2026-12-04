@@ -21,8 +21,7 @@ on:
         default: false
 
 permissions:
-  contents: write # GitHub Release
-  id-token: write
+  contents: read
 
 concurrency:
   group: tts-polyphone-crate-${{ github.ref }}
@@ -37,8 +36,10 @@ jobs:
     runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@v2 # zizmor: ignore[cache-poisoning] (trusted tag/dispatch release train)
         with:
           workspaces: "${{ env.PKG_DIR }} -> target"
       - name: fmt + clippy + test
@@ -54,6 +55,8 @@ jobs:
     environment: crates.io
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: dtolnay/rust-toolchain@stable
       - name: Verify version matches tag
         run: |
@@ -102,10 +105,12 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: ${{ matrix.target }}
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@v2 # zizmor: ignore[cache-poisoning] (trusted tag/dispatch release train)
         with:
           workspaces: "${{ env.PKG_DIR }} -> target"
       - name: Build (release)
@@ -132,8 +137,12 @@ jobs:
     needs: [publish-crate, binaries]
     if: ${{ !inputs.dry_run }}
     runs-on: ubuntu-22.04
+    permissions:
+      contents: write # GitHub Release
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/download-artifact@v4
         with:
           path: dist-artifacts
@@ -157,6 +166,8 @@ jobs:
     runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/download-artifact@v4
         with:
           path: dist-artifacts

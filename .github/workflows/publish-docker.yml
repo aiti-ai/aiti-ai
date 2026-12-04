@@ -51,7 +51,6 @@ on:
 
 permissions:
   contents: read
-  packages: write
 
 env:
   IMAGE: aitiai/pi-web
@@ -97,8 +96,12 @@ jobs:
     needs: deps-on-registry
     if: ${{ inputs.readme_only != true && inputs.mirror_only != true }}
     runs-on: ubuntu-latest
+    permissions:
+      packages: write # GHCR mirror push
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
 
       - name: Login to Docker Hub
@@ -280,6 +283,8 @@ jobs:
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - name: Sync Docker Hub README
         uses: peter-evans/dockerhub-description@v4
         with:
