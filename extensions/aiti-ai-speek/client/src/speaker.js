@@ -1846,7 +1846,10 @@ export function jumpToMessage(idx) {
   jumpToMsgIdx(idx, dir);
 }
 export function skip() {
-  try { if (state.audio) { state.audio.pause(); state.audio = null; } window.speechSynthesis?.cancel(); } catch { /* noop */ }
+  // No pre-emptive pause. On the last message the boundary check is a no-op, and playback must
+  // keep going — the old eager pause left the reader silent at the end of the session (users read
+  // "next" as "keep playing, there is nothing after this"). jumpToMsgIdx stops the current audio
+  // itself when there is actually somewhere to jump.
   readAdjacent(1);
 }
 
