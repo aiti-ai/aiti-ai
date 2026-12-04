@@ -88,10 +88,16 @@ test("stats compression is CSS-native on mobile (flexShrink + icon-last, no JS t
   assert.match(statsSource, /flexShrink: isMobile \? 1 : 0,/);
   assert.match(statsSource, /minWidth: isMobile \? 24 : undefined,/);
   assert.doesNotMatch(source, /setStatsMini|statsMini/);
-  // Percentage renders before the dome icon so the clip order is icon-first.
-  const dome = statsSource.indexOf("battery-percentage-style");
-  assert.ok(dome > -1);
-  const pct = statsSource.indexOf("contextUsage.percent.toFixed(0)", dome);
-  const icon = statsSource.indexOf('viewBox="0 0 10 10"', dome);
-  assert.ok(pct > -1 && icon > pct, "percentage span precedes the dome icon");
+  // Rev 3 (2026-12-04): the mobile tier renders the bare colored percentage — no dome
+  // icon at all. A continuous flex clip cut the icon MID-GLYPH (a stray vertical
+  // sliver after the number), and a discrete show/hide can't be expressed in a clip;
+  // the icon was pure decoration (the percentage carries the urgency color itself).
+  const mobileTier = statsSource.indexOf("Mobile battery-style indicator");
+  assert.ok(mobileTier > -1);
+  const after = statsSource.slice(mobileTier, mobileTier + 900);
+  const pctPos = after.indexOf("contextUsage.percent.toFixed(0)");
+  assert.ok(pctPos > -1, "bare percentage renders");
+  assert.doesNotMatch(after.slice(0, pctPos), /viewBox="0 0 10 10"/, "no dome icon before the percentage");
+  // Desktop tiers keep the icon.
+  assert.match(statsSource, /viewBox="0 0 10 10"/);
 });

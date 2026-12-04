@@ -5496,16 +5496,15 @@ const renderAgentsBadge = (badge: { count: number; running: boolean }, mobile: b
                     color-graded percentage, >70% yellow / >90% red). Only this one
                     compact indicator is shown; full stats (in/out/cost/cache…) are not
                     crammed inline — open the dialog to see them. */}
-                {/* Mobile battery-style indicator: percentage FIRST, dome icon AFTER —
-                    under flex pressure the overflow clips the icon and the bare colored
-                    percentage survives (the compression story of the mini tier, without
-                    a JS state machine). */}
+                {/* Mobile battery-style indicator: the bare colored percentage only
+                    (2026-12-04 rev 3). The dome icon under flex pressure got clipped
+                    MID-GLYPH (a stray vertical sliver after the number — a discrete
+                    show/hide can't be expressed in a continuous clip), and the icon is
+                    pure decoration: the percentage itself carries the urgency color
+                    (green/amber/red). Desktop keeps icon+percentage. */}
                 {isMobile && contextUsage?.percent != null && (
-                  <span style={{ display: "flex", alignItems: "center", gap: 3, flexShrink: 0, color: ctxColor, animation: ctxBreathe, minWidth: 0, overflow: "hidden" }}>
-                    <span style={{ fontWeight: 700, fontSize: 11.5, flexShrink: 0 }}>{contextUsage.percent.toFixed(0)}%</span>
-                    <svg width="11" height="11" viewBox="0 0 10 10" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" style={{ flexShrink: 0 }}>
-                      <path d="M1 9 L1 5 Q1 1 5 1 Q9 1 9 5 L9 9" /><line x1="1" y1="9" x2="9" y2="9" />
-                    </svg>
+                  <span style={{ display: "flex", alignItems: "center", flexShrink: 0, color: ctxColor, animation: ctxBreathe, fontWeight: 700, fontSize: 11.5 }}>
+                    {contextUsage.percent.toFixed(0)}%
                   </span>
                 )}
                 {/* Desktop compact tier (viewport 641–959px or a squeezed chat column):
