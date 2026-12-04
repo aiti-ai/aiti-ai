@@ -232,6 +232,84 @@ test("archive/restore round-trip via API: package in state/archive, file comes b
   }
 });
 
+test("archive/session paging: tail page + earlier pages + full fallback for small sessions", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "sm-page-api-"));
+  const { writeFileSync } = await import("fs");
+  try {
+    const now = new Date().toISOString();
+    const header = (id) => JSON.stringify({ type: "session", version: 3, id, timestamp: now, cwd: "/w" });
+    const msg = (i) => JSON.stringify({
+      type: "message", id: `m${i}`, parentId: null, timestamp: now,
+      message: { role: "user", content: `page message ${i}` },
+    });
+    const mk = (name, id, count) => {
+      const p = join(dir, name);
+      writeFileSync(p, [header(id), ...Array.from({ length: count }, (_, i) => msg(i))].join("\n") + "\n");
+      return { id, path: p, cwd: "/w", modified: now };
+    };
+    const big = mk("big.jsonl", "big", 620);   // above VIEWER_FULL_MAX_MESSAGES (400)
+    const small = mk("small.jsonl", "small", 12);
+    const core = {
+      async listSessions() { return [big, small]; },
+      async getRunningSessionIds() { return []; },
+    };
+    const { runtime } = await import("./runtime.ts");
+    const index = runtime(cfgOf(dir)).index;
+    await index.sync([{ path: big.path, id: big.id, cwd: "/w" }, { path: small.path, id: small.id, cwd: "/w" }]);
+    const run = await api(req("http://x/", "POST", { ids: ["big", "small"] }), { configDir: cfgOf(dir), path: ["archive", "run"], searchParams: new URLSearchParams(), core });
+    assert.equal(run.status, 200);
+
+    const get = async (id, qs) => {
+      const res = await api(req("http://x/"), { configDir: cfgOf(dir), path: ["archive", "session", id], searchParams: new URLSearchParams(qs), core });
+      assert.equal(res.status, 200);
+      return res.json();
+    };
+
+    // Tail page: only the newest window travels (the 19.8MB-blob case this paging exists for).
+    const tail = await get("big", { tail: "1", limit: "60" });
+    assert.equal(tail.total, 620);
+    assert.equal(tail.offset, 560);
+    assert.equal(tail.partial, true);
+    assert.equal(tail.messages.length, 60);
+    assert.equal(tail.messages[0].text, "page message 560");
+    assert.equal(tail.messages[59].text, "page message 619");
+    assert.deepEqual(tail.files, [], "attachment strip needs the full parse — full mode only");
+    assert.equal(tail.roleCounts.user, 620);
+
+    // Earlier page before the loaded window.
+    const earlier = await get("big", { offset: "330", limit: "60" });
+    assert.equal(earlier.offset, 330);
+    assert.equal(earlier.messages[0].text, "page message 330");
+    assert.equal(earlier.messages.length, 60);
+    assert.equal(earlier.partial, true);
+
+    // Leftmost page is no longer partial.
+    const first = await get("big", { offset: "0", limit: "60" });
+    assert.equal(first.offset, 0);
+    assert.equal(first.messages[0].text, "page message 0");
+    assert.equal(first.partial, true, "still 560 rows after the window");
+
+    // No params → the whole session (search / role filters / older clients).
+    const full = await get("big", {});
+    assert.equal(full.messages.length, 620);
+    assert.equal(full.partial, false);
+    assert.equal(full.total, 620);
+
+    // Small sessions ignore paging and stay byte-compatible with the pre-paging response.
+    const smallRes = await get("small", { tail: "1", limit: "60" });
+    assert.equal(smallRes.partial, false);
+    assert.equal(smallRes.messages.length, 12);
+    assert.equal(smallRes.total, 12);
+
+    // Limit is clamped so a caller cannot ask for the whole blob through the page API.
+    const clamped = await get("big", { offset: "0", limit: "99999" });
+    assert.equal(clamped.messages.length, 500, "limit ceiling is VIEWER_PAGE_LIMIT_MAX");
+    assert.equal(clamped.partial, true);
+  } finally {
+    await rmRf(dir, { closeSessionIndex: true, sessionIndexConfigDir: cfgOf(dir) });
+  }
+});
+
 test("deleted sessions: stale tag assignments GC'd on merged list fetch", async () => {
   const dir = mkdtempSync(join(tmpdir(), "sm-gc-"));
   try {

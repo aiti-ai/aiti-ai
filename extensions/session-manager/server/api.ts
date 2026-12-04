@@ -23,7 +23,8 @@ import {
   toggleFavorite, validateTagData, type TagData,
 } from "../lib/session-tags.ts";
 import {
-  archiveStatus, clearArchiveCache, deleteArchived, extractArchived, restoreArchived,
+  archiveStatus, cachedArchivedPath, clearArchiveCache, deleteArchived,
+  extractArchivedAsync, restoreArchived,
   guardedSessionIds, hideExtSession, hideWrapperExtSession, loadSettings, recentRemovedIds, releaseIdleFor, runtime, runArchive, runExtArchive, restoreExtArchive, saveSettings, syncIndex,
   unhideExtSession,
   type ExtCoreLike,
@@ -1025,7 +1026,7 @@ async function buildJsonExportPayload(ctx: ExtApiCtx, id: string): Promise<
   }
   const row = runtime(ctx.configDir).index.getSession(id);
   if (!row) return { ok: false, status: 404, error: "not found" };
-  const filePath = row.archived ? extractArchived(ctx.configDir, id) : row.path;
+  const filePath = row.archived ? await extractArchivedAsync(ctx.configDir, id) : row.path;
   if (!filePath) return { ok: false, status: 500, error: row.archived ? "extract failed" : "session file missing" };
   let raw: string;
   // Async read: exported session files can reach tens of MB; a sync read would block the
@@ -1034,6 +1035,39 @@ async function buildJsonExportPayload(ctx: ExtApiCtx, id: string): Promise<
   const parsed = parseSessionFile(filePath, raw);
   if (!parsed) return { ok: false, status: 500, error: "parse failed" };
   return { ok: true, kind: row.archived ? "archived" : "live", agent: row.agent ?? "pi", label: null, file: filePath, meta: parsed.meta, messages: parsed.messages };
+}
+
+/** Page size ceiling for the archive viewer (a request may not ask for the whole 20MB blob). */
+const VIEWER_PAGE_LIMIT_MAX = 500;
+/**
+ * Sessions at or below this message count are always returned whole: small archives keep the
+ * pre-paging behaviour exactly (attachment strip + client-side search, one request).
+ */
+const VIEWER_FULL_MAX_MESSAGES = 400;
+
+function clampInt(raw: string | null, fallback: number, min: number, max: number): number {
+  const n = Number(raw);
+  if (!Number.isFinite(n)) return fallback;
+  return Math.min(max, Math.max(min, Math.floor(n)));
+}
+
+/** Meta shape the viewer header reads, built from the index row (paged mode has no full parse). */
+function archivedMetaFromRow(row: {
+  path?: string | null; id: string; cwd: string; name?: string | null; created: string; modified: string;
+  messageCount: number; firstMessage: string; lastMessage: string; agent?: string | null;
+}) {
+  return {
+    path: row.path ?? "",
+    id: row.id,
+    cwd: row.cwd,
+    name: row.name ?? undefined,
+    created: row.created,
+    modified: row.modified,
+    messageCount: row.messageCount,
+    firstMessage: row.firstMessage || "(no messages)",
+    lastMessage: row.lastMessage,
+    agent: row.agent ?? undefined,
+  };
 }
 
 function archivedSessionEndpoint(ctx: ExtApiCtx, sessionId: string): Promise<Response> {  return (async () => {
@@ -1051,25 +1085,75 @@ function archivedSessionEndpoint(ctx: ExtApiCtx, sessionId: string): Promise<Res
     if (!ref) return json({ error: "not found" }, 404);
     const parsed = await resolved.adapter.parse(ref);
     if (!parsed) return json({ error: "parse failed" }, 500);
-    return json({ session: row, messages: parsed.messages, meta: parsed.meta, files: [] });
+    return json({ session: row, messages: parsed.messages, meta: parsed.meta, files: [], total: parsed.messages.length, offset: 0, partial: false });
   }
-  const cached = extractArchived(ctx.configDir, sessionId);
+
+  // ── Paged mode (?tail=1 / ?offset= / ?limit=) ────────────────────────────────────────────
+  // The indexed messages table already holds the parsed rows in file order, so a page is one
+  // LIMIT/OFFSET query — no package decode, no 84MB read, no full parse on every open.
+  // Large sessions only: small ones fall through to the full path below (attachment strip +
+  // exact pre-paging behaviour).
+  const tail = ctx.searchParams.get("tail") === "1";
+  const paged = tail || ctx.searchParams.get("offset") !== null || ctx.searchParams.get("limit") !== null;
+  if (paged) {
+    const limit = clampInt(ctx.searchParams.get("limit"), 60, 1, VIEWER_PAGE_LIMIT_MAX);
+    const probe = idx.sessionPage(sessionId, { offset: 0, limit: 1 });
+    const total = probe?.total ?? 0;
+    if (total > VIEWER_FULL_MAX_MESSAGES) {
+      const offset = tail ? Math.max(0, total - limit) : clampInt(ctx.searchParams.get("offset"), 0, 0, Math.max(0, total - 1));
+      const page = idx.sessionPage(sessionId, { offset, limit });
+      if (!page) return json({ error: "not found" }, 404);
+      const messages = page.messages.map((m) => ({
+        entryId: m.entryId,
+        role: m.role,
+        ts: m.ts,
+        ...(m.model ? { model: m.model } : {}),
+        ...(m.provider ? { provider: m.provider } : {}),
+        ...(m.toolName ? { toolName: m.toolName } : {}),
+        text: m.text,
+        ...(m.thinking ? { thinking: m.thinking } : {}),
+      }));
+      return json({
+        session: row,
+        meta: archivedMetaFromRow(row),
+        // The attachment strip needs a tool-call scan of the whole file — full mode only.
+        files: [],
+        messages,
+        total: page.total,
+        roleCounts: page.roleCounts,
+        offset,
+        partial: offset > 0 || offset + messages.length < page.total,
+      });
+    }
+  }
+
+  // ── Full mode (default, or a session small enough that paging buys nothing) ──────────────
+  // Cache-first: a warm extract costs one stat, a cold one decodes off the event loop.
+  const cached = cachedArchivedPath(ctx.configDir, sessionId) ?? await extractArchivedAsync(ctx.configDir, sessionId);
   if (!cached) return json({ error: "extract failed" }, 500);
-  const raw = readFileSync(cached, "utf8");
+  const raw = await fsp.readFile(cached, "utf8");
   const parsed = parseSessionFile(cached, raw);
   if (!parsed) return json({ error: "parse failed" }, 500);
-  return json({ session: row, messages: parsed.messages, meta: parsed.meta, files: parsed.files });
+  return json({
+    session: row,
+    messages: parsed.messages,
+    meta: parsed.meta,
+    files: parsed.files,
+    total: parsed.messages.length,
+    offset: 0,
+    partial: false,
+  });
   })();
 }
 
-function exportEndpoint(ctx: ExtApiCtx, sessionId: string): Response {
+async function exportEndpoint(ctx: ExtApiCtx, sessionId: string): Promise<Response> {
   const format = ctx.searchParams.get("format") ?? "jsonl";
   const idx = runtime(ctx.configDir).index;
   const row = idx.getSession(sessionId);
   if (!row) return json({ error: "not found" }, 404);
-  const cached = row.archived ? extractArchived(ctx.configDir, sessionId) : row.path;
+  const cached = row.archived ? await extractArchivedAsync(ctx.configDir, sessionId) : row.path;
   if (!cached) return json({ error: "extract failed" }, 500);
-  const raw = readFileSync(cached, "utf8");
+  const raw = await fsp.readFile(cached, "utf8");
   if (format === "jsonl") {
     return new Response(raw, {
       headers: {
@@ -1160,7 +1244,7 @@ async function archiveEndpoint(req: Request, ctx: ExtApiCtx, sub: string | undef
     }
     case "extract": {
       if (!body || typeof body.sessionId !== "string") return json({ error: "sessionId required" }, 400);
-      const cached = extractArchived(ctx.configDir, body.sessionId);
+      const cached = await extractArchivedAsync(ctx.configDir, body.sessionId);
       return cached ? json({ ok: true, cachedPath: cached }) : json({ error: "not found" }, 404);
     }
     case "restore": {
