@@ -26,7 +26,7 @@ import { graphLineStyle, GraphLaneArt, GraphRefChip } from "./graph-art";
 import { CommitCard } from "./commit-card";
 import { BranchRowMenu } from "./row-menu";
 import { openGitReviewRange } from "./review-open.mjs";
-import { openNewSessionWithExtSvc } from "../new-session-cwd";
+import { buildAtText, openNewSessionWithExtSvc } from "../new-session-cwd";
 import { makeT } from "./i18n.mjs";
 
 /* ── chip badge (right end of the collapsed header; non-git / engine-absent is gated off by the consumer) ── */
@@ -465,6 +465,24 @@ export function BranchPanel(p: BranchPanelProps) {
       const baseRef = findReviewBase(short);
       const text = t("branchAtNewText", name, baseRef || "");
       void openNewSessionWithExtSvc({ text, targetDir: dir, targetPath: dir, currentCwd: p.cwd, apiUrl: p.apiUrl, extSvc: p.extSvc });
+      return;
+    }
+    if (action === "chat") {
+      // @ to chat: reference the branch's directory (worktree preferred, else repo root) into the
+      // open composer via the host composer service (session-manager insertSessionReference pattern).
+      const svc = p.extSvc?.("pi-web.composer") as { get?: (name: string) => unknown } | undefined;
+      const get = svc && typeof svc.get === "function" ? (n: string) => svc.get!(n) : null;
+      if (!get) return;
+      const setInputValue = get("setInputValue") as ((value: string) => void) | undefined;
+      if (typeof setInputValue !== "function") return;
+      const short = kind === "remote" ? name.replace(/^[^/]+\//, "") : name;
+      const wt = (p.worktrees ?? []).find((w) => w.branch === short);
+      const dir = wt?.path || repoDir();
+      const ta = (get("textareaRef") as { current?: HTMLTextAreaElement | null } | undefined)?.current;
+      const prev = ta ? ta.value : "";
+      setInputValue(prev.trim() ? `${prev.trimEnd()}\n${buildAtText(dir, true)}` : buildAtText(dir, true));
+      const focus = get("focusComposer") as (() => void) | undefined;
+      if (typeof focus === "function") focus();
       return;
     }
     if (action === "review") {
@@ -993,6 +1011,7 @@ export function BranchPanel(p: BranchPanelProps) {
           isCurrent={!refsData.detached && rowMenu.name === refsData.current}
           hasWt={!!p.onCreateWorktree}
           hasExtSvc={!!p.extSvc}
+          hasComposer={!!p.extSvc?.("pi-web.composer")}
           canReview={rowMenu.kind === "branch" && !!findReviewBase(rowMenu.name)}
           onAction={runRowAction}
           locale={p.locale}
