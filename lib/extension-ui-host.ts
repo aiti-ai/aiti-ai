@@ -250,6 +250,18 @@ export class ExtensionUiHost {
     this.emitExtensionWidgetError(key, error);
   }
 
+  private isExtensionWidgetUnchanged(
+    key: string,
+    lines: readonly string[],
+    placement: "aboveEditor" | "belowEditor",
+  ): boolean {
+    const previous = this.extensionWidgets.get(key);
+    return previous !== undefined
+      && previous.placement === placement
+      && previous.lines.length === lines.length
+      && previous.lines.every((line, index) => line === lines[index]);
+  }
+
   private renderExtensionWidget(active: ActiveExtensionWidget): void {
     if (
       this.activeExtensionWidgets.get(active.key) !== active
@@ -278,6 +290,11 @@ export class ExtensionUiHost {
     ) return;
 
     const widgetLines = lines as string[];
+    // A re-render whose lines did not change (a reentrant update's requestRender) does not
+    // re-emit: the stored snapshot stays authoritative without event churn.
+    if (active.rendered && this.isExtensionWidgetUnchanged(active.key, widgetLines, active.placement)) {
+      return;
+    }
     this.extensionWidgets.set(active.key, {
       key: active.key,
       lines: widgetLines,
@@ -767,6 +784,8 @@ export class ExtensionUiHost {
           ? this.clearExtensionWidget(key)
           : this.nextExtensionWidgetGeneration(key);
         if (this.extensionWidgetGenerations.get(key) !== generation) return;
+        // Repeated pushes with identical content are skipped; emit only when content changes.
+        if (this.isExtensionWidgetUnchanged(key, content, options?.placement ?? "aboveEditor")) return;
         this.extensionWidgets.set(key, {
           key,
           lines: content,
