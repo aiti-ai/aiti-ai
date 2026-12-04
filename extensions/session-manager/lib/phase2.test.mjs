@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { mkdtempSync, mkdirSync, writeFileSync, appendFileSync, rmSync, existsSync, readFileSync, statSync, unlinkSync, utimesSync, renameSync } from "fs";
 import { tmpdir } from "os";
-import { join } from "path";
+import { join, basename } from "path";
 
 /** 三目录对称（2026-09-13）：宿主注入的 configDir = <extRoot>/config；测试里的 temp 目录即 extRoot。 */
 function cfgOf(root) {
@@ -20,6 +20,7 @@ const { openSessionIndex } = await import("./session-index.ts");
 const {
   collectCandidates, writeArchive, readArchiveManifest, findEntry, extractToCache,
   clearCache, deleteOriginals, packageNameFor, removeFromArchive, restoreFromArchive,
+  cachedExtractPath, extractToCacheAsync,
 } = await import("./session-archive.ts");
 
 function makeSessionRaw(id, cwd, ts, messages) {
@@ -401,6 +402,45 @@ test(".pwarc: write → random-access extract → sha256 verify → originals de
     // package naming
     const name = packageNameFor([{ path: f1, sessionId: "s1", cwd: "/work/x", modified: "2026-03-15T00:00:00.000Z", sizeBytes: 1, ageDays: 1 }]);
     assert.match(name, /^work-x-2026-03-[0-9a-f]{8}\.pwarc$/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("extract cache: content-addressed, reused without re-decoding, rebuilt when truncated", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "sm-arc-cache-"));
+  try {
+    const src = join(dir, "src");
+    mkdirSync(src);
+    const f1 = join(src, "a.jsonl");
+    const raw1 = makeSessionRaw("s1", "/work", "2026-01-01T00:00:00.000Z", [userMsg("m1", "2026-01-01T00:00:01.000Z", "cache me")]);
+    writeFileSync(f1, raw1);
+    const pkg = join(dir, "state", "archive", "out.pwarc");
+    const { entries } = writeArchive(pkg, [
+      { path: f1, sessionId: "s1", cwd: "/work", modified: "2026-01-01T00:00:00.000Z", sizeBytes: raw1.length, ageDays: 300 },
+    ]);
+
+    // Cache name carries the manifest sha prefix — a hit needs no decode to validate content.
+    const first = extractToCache(cfgOf(dir), "s1");
+    assert.ok(first);
+    assert.ok(basename(first).startsWith(`s1.${entries[0].sha256.slice(0, 16)}`), "cache file is content-addressed");
+    assert.equal(readFileSync(first, "utf8"), raw1);
+    assert.equal(cachedExtractPath(cfgOf(dir), "s1"), first, "warm cache is found without extracting");
+
+    // Second sync + async extraction reuse the same file (an LRU touch, not a rewrite).
+    assert.equal(extractToCache(cfgOf(dir), "s1"), first);
+    assert.equal(await extractToCacheAsync(cfgOf(dir), "s1"), first);
+
+    // A truncated cache entry fails the size gate and is rebuilt from the package.
+    writeFileSync(first, raw1.slice(0, 10));
+    assert.equal(cachedExtractPath(cfgOf(dir), "s1"), null, "size mismatch must not count as a hit");
+    const rebuilt = await extractToCacheAsync(cfgOf(dir), "s1");
+    assert.equal(rebuilt, first);
+    assert.equal(readFileSync(rebuilt, "utf8"), raw1);
+
+    // Unknown session: both paths report a miss instead of throwing.
+    assert.equal(cachedExtractPath(cfgOf(dir), "nope"), null);
+    assert.equal(await extractToCacheAsync(cfgOf(dir), "nope"), null);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

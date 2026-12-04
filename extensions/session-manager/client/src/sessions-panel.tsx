@@ -2,7 +2,7 @@
  * session-manager · All Sessions panel (SessionsPanel) + archived-session viewer (ArchivedViewer).
  * Migrated from the hand-written version; interaction and performance optimizations (T-1 dual-frame mount / T-2 fade-in / content-visibility) preserved one-to-one.
  */
-import { useState, useEffect, useRef, useLayoutEffect } from "react"
+import { useState, useEffect, useRef, useLayoutEffect, useCallback } from "react"
 import type { ReactNode } from "react";
 import { t, apiUrl, openFile, getExtService } from "./host-shim";
 import {
@@ -711,22 +711,65 @@ function RelatedDocsStrip(props: { sessionId: string }) {
 export function ArchivedViewer(props: any) { return renderArchivedViewer(props, "float"); }
 export function ArchivedViewerDockFace(props: any) { return renderArchivedViewer(props, "dock"); }
 
+/** Viewer page size: the first request, and every "show earlier" step. */
+const VIEWER_PAGE = 60;
+
 function renderArchivedViewer(props: any, face?: string) {
   const st = usePresent(ARCHIVED_VIEWER_KEY);
   const [sessionId, setSessionId] = useState<string | null>(viewerSessionId());
   const [data, setData] = useState<any>(null);
   const [err, setErr] = useState<string | null>(null);
   const [actBusy, setActBusy] = useState<string | null>(null);
+  // Paged loading (2026-12-04): large archives open on the tail page instead of a 20MB blob.
+  // `partial` means the server still holds rows before the loaded window; search / role filters
+  // then pull the whole session once (they scan every row).
+  const [loadingEarlier, setLoadingEarlier] = useState(false);
+  const [loadingAll, setLoadingAll] = useState(false);
   useEffect(() => subscribeViewerSession(() => setSessionId(viewerSessionId())), []);
   useEffect(() => {
-    if (!sessionId) { setData(null); setErr(null); return; }
+    if (!sessionId) { setData(null); setErr(null); setLoadingEarlier(false); setLoadingAll(false); return; }
     let alive = true;
-    fetch(apiUrl(`/api/extensions/session-manager/archive/session/${sessionId}`))
+    setData(null); setErr(null); setLoadingEarlier(false); setLoadingAll(false);
+    fetch(apiUrl(`/api/extensions/session-manager/archive/session/${sessionId}?tail=1&limit=${VIEWER_PAGE}`))
       .then((r) => (r.ok ? r.json() : Promise.reject(new Error(String(r.status)))))
       .then((d) => { if (alive) setData(d); })
       .catch((e) => { if (alive) setErr(String(e)); });
     return () => { alive = false; };
   }, [sessionId]);
+
+  // "Show earlier": fetch the page before the loaded window and prepend it (the browser keeps
+  // the reading position while content is inserted above).
+  const loadEarlierPage = useCallback(async () => {
+    if (!sessionId || loadingEarlier) return;
+    const current = data;
+    if (!current?.partial) return;
+    const offset = Math.max(0, (current.offset ?? 0) - VIEWER_PAGE);
+    setLoadingEarlier(true);
+    try {
+      const r = await fetch(apiUrl(`/api/extensions/session-manager/archive/session/${sessionId}?offset=${offset}&limit=${VIEWER_PAGE}`));
+      if (!r.ok) throw new Error(String(r.status));
+      const page = await r.json();
+      setData((prev: any) => (prev
+        ? { ...prev, messages: [...page.messages, ...prev.messages], offset: page.offset, total: page.total, partial: page.partial, roleCounts: page.roleCounts ?? prev.roleCounts }
+        : page));
+    } catch { /* keep the current page; the button stays available for a retry */ }
+    finally { setLoadingEarlier(false); }
+  }, [sessionId, data, loadingEarlier]);
+
+  // Search / role filters need every row: swap to the full response once, then filter locally
+  // exactly as before paging existed.
+  const loadWholeSession = useCallback(async () => {
+    if (!sessionId || loadingAll) return;
+    if (!data?.partial) return;
+    setLoadingAll(true);
+    try {
+      const r = await fetch(apiUrl(`/api/extensions/session-manager/archive/session/${sessionId}`));
+      if (!r.ok) throw new Error(String(r.status));
+      const full = await r.json();
+      setData(full);
+    } catch { /* keep the windowed data; the next filter change retries */ }
+    finally { setLoadingAll(false); }
+  }, [sessionId, data, loadingAll]);
 
   // face gate first (both faces stay mounted on the dialogs slot — closed state must render nothing)
   const present = face === "float" ? st === "floating" : st === "docked:right-panel";
@@ -760,7 +803,7 @@ function renderArchivedViewer(props: any, face?: string) {
             name={data?.session?.name ?? data?.meta?.name}
             firstMessage={(() => { const f = data?.meta?.firstMessage ?? data?.session?.firstMessage ?? ""; return f === "(no messages)" ? "" : f; })()}
             fallback={sessionId.slice(0, 8)}
-            subParts={[sessionId.slice(0, 8), data?.meta?.cwd ?? data?.session?.cwd, fmtDay(data?.meta?.created ?? data?.session?.created), data?.messages ? t("sm.msgCount", { count: data.messages.length }) : null]}
+            subParts={[sessionId.slice(0, 8), data?.meta?.cwd ?? data?.session?.cwd, fmtDay(data?.meta?.created ?? data?.session?.created), data?.messages ? t("sm.msgCount", { count: data.total ?? data.messages.length }) : null]}
           />
           <span style={{ marginLeft: "auto", display: "flex", gap: 6, flexShrink: 0 }}>
             {/* 重开：恢复回 live 并直接打开（对话区接管）；恢复：仅回到 live；彻底删除：确认后删归档记录 */}
@@ -821,7 +864,18 @@ function renderArchivedViewer(props: any, face?: string) {
           : <>
               {data.files?.length ? <FilesStrip files={data.files} /> : null}
               <RelatedDocsStrip sessionId={sessionId} />
-              <ViewerMessages key={sessionId} messages={data.messages} agent={data?.session?.agent} />
+              <ViewerMessages
+                key={sessionId}
+                messages={data.messages}
+                agent={data?.session?.agent}
+                total={data.total ?? null}
+                partial={!!data.partial}
+                roleCounts={data.roleCounts ?? null}
+                loadingEarlier={loadingEarlier}
+                loadingAll={loadingAll}
+                onLoadEarlier={loadEarlierPage}
+                onNeedAll={loadWholeSession}
+              />
             </>}
     </>
   );

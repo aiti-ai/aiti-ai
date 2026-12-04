@@ -58,6 +58,8 @@ export interface SessionIndex {
   resolveSessionRefs(refs: string[]): { ids: string[]; unresolved: string[] };
   /** Read a session's indexed messages (session_read tool). Returns null when the ref matches nothing or is ambiguous. */
   sessionMessages(ref: string, opts?: SessionMessagesOpts): { row: IndexedSessionRow & { agent: string | null }; messages: SessionMessageRow[]; total: number } | null;
+  /** Archive viewer paging: untruncated slice + total/role counts (rowid = file order). */
+  sessionPage(sessionId: string, opts: { offset: number; limit: number }): SessionPage | null;
   /** §14.3: aggregated stats (totals / model distribution / heatmap). */
   stats(runningSessionIds: string[], days?: number): import("./session-stats.ts").SessionStats;
   /** §14.4: last message's role + model for row badges/filters. */
@@ -191,11 +193,22 @@ export interface SessionMessageRow {
   role: string;
   ts: string | null;
   model: string | null;
+  provider: string | null;
   toolName: string | null;
   text: string;
   /** Reasoning body attached to this row (assistant side); null when the source has none. */
   thinking: string | null;
   truncated: boolean;
+}
+
+/** Paged read for the archive viewer: no truncation, plus the counts the toolbar shows. */
+export interface SessionPage {
+  /** Rows of the requested slice, in file (rowid) order. */
+  messages: SessionMessageRow[];
+  /** Matching rows in the whole session. */
+  total: number;
+  /** Message count per role bucket (user / assistant / toolResult / …). */
+  roleCounts: Record<string, number>;
 }
 
 /** FTS text: the body plus its thinking, so cross-session search matches reasoning too. */
@@ -916,6 +929,40 @@ function openSessionIndexInner(dbPath: string): SessionIndex {
         };
       });
       return { row, messages, total };
+    },
+
+    sessionPage(sessionId, opts) {
+      const row = db.prepare("SELECT id FROM sessions WHERE id = ?").get(sessionId);
+      if (!row) return null;
+      const limit = num(opts?.limit, 60, 1, 5000);
+      const total = (db.prepare("SELECT COUNT(*) AS n FROM messages WHERE session_id = ?").get(sessionId) as { n: number }).n;
+      const offset = Math.max(0, Math.min(num(opts?.offset, 0, 0, Number.MAX_SAFE_INTEGER), Math.max(0, total - 1)));
+      const rows = db.prepare(
+        `SELECT entry_id, role, ts, model, provider, tool_name, text, thinking FROM messages
+         WHERE session_id = ? ORDER BY rowid LIMIT ? OFFSET ?`,
+      ).all(sessionId, limit, offset) as Array<{
+        entry_id: string; role: string; ts: string | null; model: string | null; provider: string | null;
+        tool_name: string | null; text: string; thinking: string | null;
+      }>;
+      const counts = db.prepare("SELECT role, COUNT(*) AS n FROM messages WHERE session_id = ? GROUP BY role")
+        .all(sessionId) as Array<{ role: string; n: number }>;
+      const roleCounts: Record<string, number> = {};
+      for (const c of counts) roleCounts[c.role] = c.n;
+      return {
+        total,
+        roleCounts,
+        messages: rows.map((r) => ({
+          entryId: r.entry_id,
+          role: r.role,
+          ts: r.ts,
+          model: r.model,
+          provider: r.provider,
+          toolName: r.tool_name,
+          text: r.text,
+          thinking: r.thinking,
+          truncated: false,
+        })),
+      };
     },
 
     stats(runningSessionIds, days) {
