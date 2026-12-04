@@ -37,7 +37,7 @@ npm install @aiti-ai/tts-polyphone
 ## 用法（库）
 
 ```js
-import { applyPolyphone, applyRules, mergeRules, validateRules, DEFAULT_RULES } from "@aiti-ai/tts-polyphone";
+import { applyPolyphone, applyRules, mergeRules, validateRules, DEFAULT_RULES, EXPERIMENTAL_RULES } from "@aiti-ai/tts-polyphone";
 
 // 内置默认表
 applyPolyphone("一行代码快速演示"); // "一航代码快速演示"
@@ -98,6 +98,7 @@ cargo run -p tts-polyphone -- -i "一行代码"                         # Rust�
 | `validateRules` | `(rules) => { errors, warnings }` | 结构错误 / 正则非法 → errors；no-op 或 `to` 含句读标点 → warnings |
 | `applyPolyphone` | `(text, opts?) => string` | `DEFAULT_RULES`（`useDefaults:false` 可关）+ `opts.rules` |
 | `DEFAULT_RULES` | `PolyphoneRule[]` | 精选内置默认表（见下） |
+| `EXPERIMENTAL_RULES` | `PolyphoneRule[]` | 生僻字替身（仅在 Edge 上实测通过，**不在**默认表）；`applyPolyphone(t, { rules: EXPERIMENTAL_RULES })` 显式启用 |
 
 ## 内置默认表
 
@@ -114,7 +115,17 @@ cargo run -p tts-polyphone -- -i "一行代码"                         # Rust�
 每个替身字都**同音且同调**，因此即使引擎本来就读对了，规则命中也无害（发音完全一致）。
 单测用 `pinyin-pro`（devDependency，不随包分发）锁定每个替身字的读音。
 
-人名、书名、古风词**有意不进默认表**；请按项目以调用方规则添加。
+**2026-12 批次（约 130 条）**：`眼眶→眼框`、`似的→是的`、`游说→游税`、`倔强→倔酱`、`供给→供挤`、
+`粘贴→沾贴`、`便秘→便闭`、`半身不遂→半身不随` 等，全部经「Edge 合成 → 讯飞 ASR 回转」闭环验证——
+替身读音正确时，识别结果会还原成**原词**。语境规则另覆盖 重 chóng（`重启/重试/重置/重新…`）、
+载 zǎi（`转载/连载/刊载`）、露 lòu（`露馅/露面/露出马脚`）、场 cháng（`一场大雨/一场大战`）、
+幢 zhuàng（`一幢楼`），均带负例测试（重要/下载/露水/市场 永不命中）。
+
+`EXPERIMENTAL_RULES` 收的是**生僻字替身**：`拤`（卡 qiǎ）、`啈`（横 hèng）——Edge 句内读音实测正确，
+但通用字典给的是别的读音，换引擎前请先自测。
+
+人名、书名、古风词按方针**不进默认表**，用调用方规则添加；唯一例外是表尾一小块经过人工核验的高频专名
+（鸭绿江、蚌埠、秦桧、阿房宫、论语、可汗、朱重八…），领域不涉及时可整块关掉。
 
 ## Agent skill
 

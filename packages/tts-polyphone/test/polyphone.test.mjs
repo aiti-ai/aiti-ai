@@ -2,7 +2,7 @@
 // every literal rule's stand-in must reproduce the source table's per-char reading exactly.
 import assert from "node:assert/strict";
 import test from "node:test";
-import { applyRules, mergeRules, validateRules, applyPolyphone, DEFAULT_RULES } from "../index.mjs";
+import { applyRules, mergeRules, validateRules, applyPolyphone, DEFAULT_RULES, EXPERIMENTAL_RULES } from "../index.mjs";
 import { createRequire } from "node:module";
 
 const require = createRequire(import.meta.url);
@@ -145,50 +145,84 @@ test("defaults: rules themselves validate cleanly", () => {
   assert.deepEqual(v.warnings, []);
 });
 
-// ---- stand-in reading locks (source readings from data/ snapshots) ----------
+// ---- stand-in reading locks -------------------------------------------------
+//
+// Independent source of truth: every literal rule declares the intended reading of the replaced
+// position(s) in the leading token(s) of its `note` (e.g. "kuang4 — stand-in ..."). The lock
+// asserts pinyin-pro's reading of the STAND-IN matches that declaration, so a bad stand-in or a
+// typo in the note fails the build. The reading of the ORIGINAL word is never asked of pinyin-pro
+// (it gets 圈养/粘贴/踏实/和面/磅礴/便秘/半身不遂/中签/乳臭 wrong — that is why these rules exist). // cjk-ok
 
-const SOURCE_READINGS = [
-  ["老本行", "老本航", ["lao3", "ben3", "hang2"]],
-  ["布行", "布航", ["bu4", "hang2"]],
-  ["干一行爱一行", "干一航爱一航", ["gan4", "yi4", "hang2", "ai4", "yi4", "hang2"]],
-  ["行了", "形了", ["xing2", "le"]],
-  ["还口", "环口", ["huan2", "kou3"]],
-  ["重复", "崇复", ["chong2", "fu4"]],
-  ["湖泊", "湖坡", ["hu2", "po1"]],
-  ["地壳", "地峭", ["di4", "qiao4"]],
-  ["曝光", "爆光", ["bao4", "guang1"]],
-  ["对称", "对衬", ["dui4", "chen4"]],
-  ["刹车", "杀车", ["sha1", "che1"]],
-  ["朝鲜", "朝显", ["chao2", "xian3"]],
-  ["中标", "众标", ["zhong4", "biao1"]],
-  ["抗住", "扛住", ["kang2", "zhu4"]],
-  ["弹力", "谈力", ["tan2", "li4"]],
-];
+/** leading reading tokens of a note: "e1 pang2 — ..." -> ["e1", "pang2"] */
+function declaredReadings(note) {
+  const m = String(note || "").match(/^[a-z]+[1-5]?(\s+[a-z]+[1-5]?)*/);
+  return m ? m[0].trim().split(/\s+/) : [];
+}
 
-test("every literal default rule: stand-in chars reproduce the source-table reading", () => {
-  for (const [from, to, expected] of SOURCE_READINGS) {
-    const fromChars = [...from];
-    const toChars = [...to];
-    const toReadings = readings(to);
-    assert.equal(toChars.length, expected.length, `${from} -> ${to}: length`);
-    // lock only the REPLACED positions (stand-in chars must sound exactly like the source
-    // table expects); untouched chars stay engine-contextual (e.g. sandhi on 干一行爱一行's 干). // cjk-ok
-    for (let i = 0; i < fromChars.length; i++) {
-      if (fromChars[i] !== toChars[i]) {
-        assert.equal(toReadings[i], normSyl(expected[i]), `${from} -> ${to} @${i} (${toChars[i]})`);
-      }
-    }
-    // sanity: at least one char must actually differ (otherwise the rule is a no-op)
-    assert.equal(fromChars.some((c, i) => c !== toChars[i]), true, `${from} -> ${to}: no-op`);
+test("every literal default rule: stand-in reproduces the reading declared in its note", () => {
+  let checked = 0;
+  for (const rule of DEFAULT_RULES) {
+    if (rule.regex) continue;
+    const fromChars = [...rule.from];
+    const toChars = [...rule.to];
+    assert.equal(fromChars.length, toChars.length, `${rule.from} -> ${rule.to}: length changed`);
+    const replaced = fromChars.map((c, i) => (c !== toChars[i] ? i : -1)).filter((i) => i >= 0);
+    assert.ok(replaced.length > 0, `${rule.from} -> ${rule.to}: no-op rule`);
+    const declared = declaredReadings(rule.note);
+    assert.ok(declared.length > 0, `${rule.from} -> ${rule.to}: note must start with the target reading`);
+    // one declared reading covers every replaced position (e.g. 干一行爱一行 -> 行,行 both hang2); // cjk-ok
+    // several declared readings map to replaced positions in order
+    const expected = declared.length === replaced.length ? declared : replaced.map(() => declared[0]);
+    const got = readings(rule.to);
+    replaced.forEach((pos, k) => {
+      // normSyl() on the declaration too: 一/不 legal sandhi loses its tone by convention // cjk-ok
+      assert.equal(got[pos], normSyl(expected[k]), `${rule.from} -> ${rule.to} @${pos} (${toChars[pos]})`);
+      checked++;
+    });
   }
+  assert.ok(checked >= 150, `expected a broad lock table, checked only ${checked}`);
 });
 
 test("contrast sanity: 抗住 is genuinely misread (kang4 vs kang2) by isolated default", () => {
   assert.deepEqual(readings("抗住"), ["kang4", "zhu4"]);
 });
 
-test("every DEFAULT_RULES literal from exists in rules", () => {
-  for (const [from] of SOURCE_READINGS) {
-    assert.equal(DEFAULT_RULES.some((r) => r.from === from), true, from);
+test("experimental rules stay out of the default table", () => {
+  for (const rule of EXPERIMENTAL_RULES) {
+    assert.equal(DEFAULT_RULES.some((r) => r.from === rule.from), false, `${rule.from} leaked into DEFAULT_RULES`);
   }
+  // rare-character stand-ins are opt-in: the default pipeline must not touch these words
+  for (const w of ["关卡", "蛮横", "卡壳"]) assert.equal(applyPolyphone(w), w, w);
+  // ...but they work when explicitly enabled
+  assert.equal(applyPolyphone("关卡", { rules: EXPERIMENTAL_RULES }), "关拤");
+});
+
+// ---- regression: words that must never be rewritten ------------------------
+
+test("defaults: zhòng / zài / chǎng / lù words are untouched (regression)", () => {
+  const untouched = [
+    "重要通知", "重量单位", "严重问题", "尊重他人", "重点突出",
+    "下载文件", "载重汽车", "载体设计",
+    "市场分析", "广场舞", "场景切换", "一场对话",
+    "露水", "露天", "露营", "暴露问题",
+    "知道行情", "知道行踪",
+    " antibacterial",
+  ];
+  for (const t of untouched) assert.equal(applyPolyphone(t), t, t);
+});
+
+test("defaults: new context rules fire on the intended words", () => {
+  const cases = [
+    ["请重启服务", "请崇启服务"],
+    ["重新部署", "崇新部署"],
+    ["重置密码", "崇置密码"],
+    ["重构代码", "崇构代码"],
+    ["转载请注明", "转宰请注明"],
+    ["连载小说", "连宰小说"],
+    ["露出马脚", "漏出马脚"],
+    ["露面", "漏面"],
+    ["一场大雨", "一常大雨"],
+    ["一幢楼", "一撞楼"],
+  ];
+  for (const [from, to] of cases) assert.equal(applyPolyphone(from), to, from);
 });

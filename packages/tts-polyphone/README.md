@@ -37,7 +37,7 @@ All ports share the same rule table and semantics; the Rust crate adds `fancy-re
 ## Usage (library)
 
 ```js
-import { applyPolyphone, applyRules, mergeRules, validateRules, DEFAULT_RULES } from "@aiti-ai/tts-polyphone";
+import { applyPolyphone, applyRules, mergeRules, validateRules, DEFAULT_RULES, EXPERIMENTAL_RULES } from "@aiti-ai/tts-polyphone";
 
 // built-in defaults
 applyPolyphone("一行代码快速演示"); // "一航代码快速演示"
@@ -97,6 +97,7 @@ Rule files are JSON arrays: `[{"from": "杉山系统", "to": "山山系统", "no
 | `validateRules` | `(rules) => { errors, warnings }` | Bad shape / invalid regex → errors; no-op or sentence-punctuation `to` → warnings |
 | `applyPolyphone` | `(text, opts?) => string` | `DEFAULT_RULES` (unless `useDefaults:false`) + `opts.rules` |
 | `DEFAULT_RULES` | `PolyphoneRule[]` | Curated default table (see below) |
+| `EXPERIMENTAL_RULES` | `PolyphoneRule[]` | Rare-character stand-ins verified on Edge only — **not** in the defaults; opt in with `applyPolyphone(t, { rules: EXPERIMENTAL_RULES })` |
 
 ## Default rules
 
@@ -107,7 +108,11 @@ Two kinds, hand-reviewed:
 
 Every stand-in is same-sound **and** same-tone, so a rule stays harmless even when the engine already pronounces the original correctly (the audio is identical). Unit tests lock each stand-in reading via `pinyin-pro` (devDependency, not shipped).
 
-Proper nouns and rare literary words (人名、书名、古风词) are deliberately excluded from defaults; add them per-project as caller rules.
+The 2026-12 batch (≈130 rules: 眼眶→眼框, 似的→是的, 游说→游税, 倔强→倔酱, 供给→供挤, 粘贴→沾贴, 便秘→便闭, 半身不遂→半身不随…) was verified end to end by synthesizing the rewritten sentence with Edge TTS and transcribing it back through xfyun ASR: a correct stand-in makes the recognizer return the **original** word. Context rules cover 重 chóng (`重启/重试/重置/重新…`), 载 zǎi (`转载/连载/刊载`), 露 lòu (`露馅/露面/露出马脚`), 场 cháng (`一场大雨/一场大战`) and 幢 zhuàng (`一幢楼`), each with negative tests so 重要/下载/露水/市场 never match.
+
+`EXPERIMENTAL_RULES` holds the rare-character stand-ins (拤 for 卡 qiǎ, 啈 for 横 hèng) that Edge pronounces correctly in context but dictionaries list differently — enable them per project only after testing your own engine.
+
+Proper nouns and rare literary words (names, book titles, archaic vocabulary) are excluded from the defaults by policy: add them per-project as caller rules. The only exception is a short hand-verified block at the end of `DEFAULT_RULES` for proper nouns that appear in everyday tech prose (鸭绿江, 蚌埠, 秦桧, 阿房宫, 论语, 可汗, 朱重八…) — drop that block if your domain never mentions them.
 
 ## Agent skill
 

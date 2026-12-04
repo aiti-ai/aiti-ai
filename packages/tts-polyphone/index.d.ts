@@ -13,6 +13,10 @@ export interface PolyphoneRule {
 /** Built-in default rules (curated from community TTS lexicons; see README). */
 export declare const DEFAULT_RULES: PolyphoneRule[];
 
+/** Rare-character stand-ins verified acoustically but contradicted by dictionaries.
+ * Not part of `DEFAULT_RULES`; enable explicitly via `applyPolyphone(text, { rules: EXPERIMENTAL_RULES })`. */
+export declare const EXPERIMENTAL_RULES: PolyphoneRule[];
+
 /** Apply rules in order; each rule sees the result of the previous one. Invalid rules are skipped. */
 export declare function applyRules(text: string, rules: PolyphoneRule[]): string;
 

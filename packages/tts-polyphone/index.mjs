@@ -9,7 +9,7 @@
 // Zero dependencies, pure functions, safe in browser bundles and on node.
 // Types: see index.d.ts.
 
-import { DEFAULT_RULES } from "./defaults.mjs";
+import { DEFAULT_RULES, EXPERIMENTAL_RULES } from "./defaults.mjs";
 
 /**
  * Apply rules in order; each rule sees the result of the previous one.
@@ -104,4 +104,4 @@ export function applyPolyphone(text, opts) {
   return applyRules(text, rules);
 }
 
-export { DEFAULT_RULES };
+export { DEFAULT_RULES, EXPERIMENTAL_RULES };
