@@ -18,6 +18,7 @@ import {
 import { getHandleSessionInfos, getRunningHandleIds, getHandle, warmHandleFirstMessages } from "@/lib/session";
 import { getBridgeRunningIds } from "@/lib/session/bridge-running";
 import { getRegistry } from "@/lib/ext/registry";
+import { getRecentProjects } from "@/lib/project-groups";
 import { stampExternalSessions } from "@/lib/session/placeholder";
 import { listDetachedPreferenceIds } from "@/lib/agent-starter/registry";
 import { startServerPerf } from "@/lib/perf";
@@ -38,6 +39,11 @@ export async function GET(req: Request) {
     // `summary=1` serves header/stat metadata so the sidebar can paint without
     // waiting for every session transcript to be parsed.
     const summary = searchParams.get("summary") === "1";
+    // `limit=<n>`: callers that only need the most recent rows (the welcome page's
+    // recent-sessions widget asks for 8) must not transfer the whole ~2MB catalogue.
+    // Rows are sorted by modified desc before slicing; the ETag then covers the slice.
+    const limitRaw = Number(searchParams.get("limit") ?? 0);
+    const limit = Number.isFinite(limitRaw) && limitRaw > 0 ? Math.min(500, Math.floor(limitRaw)) : 0;
     perf?.span("start");
     const persistedSessionsPromise = summary
       ? listSessionSummaries()
@@ -63,6 +69,18 @@ export async function GET(req: Request) {
       pathKeyedHandles,
     ));
     perf?.span("scan+projects");
+    // `projects=1`: the welcome-page helpers only need the deduplicated recent
+    // project roots (count + top-N). Shipping the whole summary catalogue for
+    // that (817KB with ~1.5k sessions) is pure transfer — answer with the roots.
+    if (searchParams.get("projects") === "1") {
+      const projectsPayload = { projects: getRecentProjects(sessions), sessionListVersion };
+      const projectsBody = JSON.stringify(projectsPayload);
+      const projectsEtag = `"${createHash("sha1").update(projectsBody).digest("hex")}"`;
+      if (req.headers.get("if-none-match") === projectsEtag) {
+        return new Response(null, { status: 304, headers: { ETag: projectsEtag, "Cache-Control": "no-store" } });
+      }
+      return NextResponse.json(projectsPayload, { headers: { ETag: projectsEtag, "Cache-Control": "no-store" } });
+    }
     // Placeholder-row annotation: external-session placeholders found by the disk scan do
     // not carry header extension fields -- fill in the agent label from the registry
     // (frontend badges / external model directory routing depend on it).
@@ -81,7 +99,8 @@ export async function GET(req: Request) {
         refreshPatched = true;
       }
     }
-    if (refreshPatched) sessions.sort((a, b) => b.modified.localeCompare(a.modified));
+    if (refreshPatched || limit > 0) sessions.sort((a, b) => String(b.modified ?? "").localeCompare(String(a.modified ?? "")));
+    if (limit > 0) sessions.splice(limit);
     // Survive-restart markers: cold pi sessions that were last hosted detached
     // (row-menu shows "Start in process" only on those; the marker also makes
     // the next open re-host detached). One readdir, then a Set lookup per row.

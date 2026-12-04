@@ -129,12 +129,22 @@ async function fetchHome(): Promise<string | null> {
   }
 }
 
-/** 最近项目根 top1（/api/sessions → topRecentRoot；失败 null）。 */
+interface RecentProjectRow { cwd?: string; projectRoot?: string | null; modified?: string }
+
+/** Deduplicated recent project roots (`/api/sessions?projects=1&summary=1`). Hosts that
+ *  predate the param ignore it and answer the full sessions list, which derives the
+ *  same roots — keeps the extension working across host versions. */
+async function fetchRecentProjectRows(): Promise<RecentProjectRow[]> {
+  const res = await dedupeFetch(apiUrl("/api/sessions?projects=1&summary=1"), { headers: { accept: "application/json" } });
+  const d = (await res.json()) as { projects?: Array<{ root?: string; modified?: string }>; sessions?: RecentProjectRow[] };
+  if (Array.isArray(d.projects)) return d.projects.map((p) => ({ projectRoot: p.root, modified: p.modified }));
+  return d.sessions ?? [];
+}
+
+/** Most recent project root (from /api/sessions?projects=1&summary=1; null on failure). */
 async function fetchRecentRoot(): Promise<string | null> {
   try {
-    const res = await dedupeFetch(apiUrl("/api/sessions"), { headers: { accept: "application/json" } });
-    const d = (await res.json()) as { sessions?: Array<{ cwd?: string; projectRoot?: string | null; modified?: string }> };
-    return topRecentRoot(d.sessions ?? []);
+    return topRecentRoot(await fetchRecentProjectRows());
   } catch {
     return null;
   }
@@ -201,10 +211,8 @@ function useVitals(cwdFromExtra?: string | null): Vitals {
       let modelCount = 0;
       let modelsOk = false;
       try {
-        const res = await dedupeFetch(apiUrl("/api/sessions"), { headers: { accept: "application/json" } });
-        const d = (await res.json()) as { sessions?: Array<{ cwd?: string; projectRoot?: string | null }> };
         const roots = new Set<string>();
-        for (const s of d.sessions ?? []) {
+        for (const s of await fetchRecentProjectRows()) {
           const r = (s.projectRoot && String(s.projectRoot).trim()) || (s.cwd && String(s.cwd).trim()) || "";
           if (r) roots.add(r);
         }
@@ -336,9 +344,7 @@ function useRecentRoots(): Array<{ root: string; name: string }> {
     const scan = async () => {
       const best = new Map<string, number>();
       try {
-        const res = await dedupeFetch(apiUrl("/api/sessions"), { headers: { accept: "application/json" } });
-        const d = (await res.json()) as { sessions?: Array<{ cwd?: string; projectRoot?: string | null; modified?: string }> };
-        for (const s of d.sessions ?? []) {
+        for (const s of await fetchRecentProjectRows()) {
           const r = (s.projectRoot && String(s.projectRoot).trim()) || (s.cwd && String(s.cwd).trim()) || "";
           if (!r) continue;
           const tm = s.modified ? Date.parse(s.modified) : 0;
