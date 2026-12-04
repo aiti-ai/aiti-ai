@@ -20,6 +20,7 @@
  * @typedef {Object} RowMenuItem
  * @property {string} key        stable item key
  * @property {string} labelKey   i18n key in the git-ops dict
+ * @property {string} [titleKey] optional longer tooltip key (falls back to labelKey)
  * @property {string} icon       icon key in the component's SVG map
  * @property {string} action     handler discriminator: view|checkout|wt|createFrom|at|review|push|rename|delete|copy|chat
  * @property {boolean} [danger]  danger-colored row (delete)
@@ -56,15 +57,15 @@ export function buildBranchRowMenu(o = {}) {
       ops.push({ key: "rename", labelKey: "menuRename", icon: "rename", action: "rename" });
       ops.push({ key: "delete", labelKey: "menuDelete", icon: "delete", action: "delete", danger: true });
     }
-    // Well-known icon-speak actions collapse into the trailing icon-only row (v2 user decision).
-    if (hasComposer) quick.push({ key: "chat", labelKey: "menuChat", icon: "chat", action: "chat" });
+    // Well-known icon-speak actions collapse into the leading icon-only row (v2 user decision).
+    if (hasComposer) quick.push({ key: "chat", labelKey: "menuChat", titleKey: "branchChatTitle", icon: "chat", action: "chat" });
     quick.push({ key: "copy", labelKey: "menuCopyName", icon: "copy", action: "copy" });
   } else if (kind === "remote") {
     ops.push({ key: "checkout", labelKey: "menuCheckoutRemote", icon: "checkout", action: "checkout" });
     if (hasWt) ops.push({ key: "wt", labelKey: "menuOpenWt", icon: "worktree", action: "wt" });
     ops.push({ key: "view", labelKey: "menuViewTip", icon: "commit", action: "view" });
     if (hasExtSvc) ai.push({ key: "at", labelKey: "commitAtNew", icon: "newSession", action: "at" });
-    if (hasComposer) quick.push({ key: "chat", labelKey: "menuChat", icon: "chat", action: "chat" });
+    if (hasComposer) quick.push({ key: "chat", labelKey: "menuChat", titleKey: "branchChatTitle", icon: "chat", action: "chat" });
     quick.push({ key: "copy", labelKey: "menuCopyName", icon: "copy", action: "copy" });
   } else {
     ops.push({ key: "view", labelKey: "menuViewTip", icon: "commit", action: "view" });
@@ -75,8 +76,10 @@ export function buildBranchRowMenu(o = {}) {
   }
   /** @type {RowMenuGroup[]} */
   const groups = [];
+  // Quick (well-known icon-speak) row leads the menu (v2.1 user decision); titleKey carries a
+  // longer descriptive tooltip than the short label where one exists.
+  if (quick.length > 0) groups.push({ key: "quick", kind: "quick", items: quick });
   if (ai.length > 0) groups.push({ key: "ai", kind: "rows", items: ai });
   if (ops.length > 0) groups.push({ key: "ops", kind: "rows", items: ops });
-  if (quick.length > 0) groups.push({ key: "quick", kind: "quick", items: quick });
   return groups;
 }

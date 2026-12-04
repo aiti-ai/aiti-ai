@@ -563,9 +563,23 @@ export function BranchPanel(p: BranchPanelProps) {
     const q = filter.trim().toLowerCase();
     return q ? list.filter((x) => x.toLowerCase().includes(q)) : list;
   };
-  const branches = filtered(refsData?.branches ?? []);
-  const tags = filtered(refsData?.tags ?? []);
-  const remotes = filtered(refsData?.remotes ?? []);
+  /** Time-descending sort by last-commit age (branch-row-menu v2.1): the current branch pins to
+   *  the top, then newest first, name as the tiebreak. Refs without meta sink to the bottom. */
+  const byRecency = (list: string[], pinCurrent?: string | null) =>
+    [...list].sort((a, b) => {
+      if (pinCurrent) {
+        if (a === pinCurrent) return -1;
+        if (b === pinCurrent) return 1;
+      }
+      const ta = refsData?.branchMeta?.[a]?.ts ?? 0;
+      const tb = refsData?.branchMeta?.[b]?.ts ?? 0;
+      if (tb !== ta) return tb - ta;
+      return a.localeCompare(b);
+    });
+  const currentRef = refsData?.detached ? null : (refsData?.current ?? null);
+  const branches = byRecency(filtered(refsData?.branches ?? []), currentRef);
+  const tags = byRecency(filtered(refsData?.tags ?? []));
+  const remotes = byRecency(filtered(refsData?.remotes ?? []));
   const showFilter = (refsData?.branches?.length ?? 0) + (refsData?.tags?.length ?? 0) >= 8;
   const dirtyCount = refsData?.dirtyCount ?? 0;
 
