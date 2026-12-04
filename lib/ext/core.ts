@@ -7,7 +7,7 @@
  * list cache) without breaking extensions.
  */
 import { homedir } from "os";
-import { listAllSessions, resolveSessionPath, getSessionEntries, buildSessionContext } from "../session-reader.ts";
+import { listAllSessions, resolveSessionPath, getSessionEntries, buildSessionContext, findBridgeSessionFileById } from "../session-reader.ts";
 import { getRunningRpcSessionIds, getAliveRpcSessionIds, stopIdleRpcSession } from "../rpc-manager.ts";
 import { allowFileRoot, isFilePathAllowedNow } from "../file-access.ts";
 import { readModelsConfig, writeModelsConfig } from "../models-config-store.ts";
@@ -38,7 +38,10 @@ export function makeExtCore(): ExtCoreApi {
       return homedir();
     },
     async readSession(id) {
-      const path = await resolveSessionPath(id);
+      let path = await resolveSessionPath(id);
+      // Bridge-attached sessions (a live TUI/CLI owns the file) may not be in the session index yet;
+      // resolve the file through the bridge registry the same way /api/sessions/[id] does.
+      if (!path) path = await findBridgeSessionFileById(id).catch(() => null);
       if (path) {
         try {
           const entries = getSessionEntries(path);

@@ -8,9 +8,9 @@
  */
 let SVC_SESSION: { id: string } | null = null;
 let installed = false;
-/** Render-layer subscribers (components use useSyncExternalStore so a snapshot update re-renders
- *  immediately — reading the module variable only at render time left `listId` one render behind
- *  after a session switch, so follow-read resumed the previous session). */
+/** Render-layer subscribers: components keep the canonical id in state and re-render when it
+ *  changes. Reading the module variable only at render time left `listId` one render behind after a
+ *  session switch, so follow-read resumed the previous session. */
 const listeners = new Set<() => void>();
 
 function applySessionSnapshot(snap: any): void {
@@ -52,7 +52,7 @@ export function getRootSessionId(): string | null {
   return SVC_SESSION ? SVC_SESSION.id : null;
 }
 
-/** Subscribe to canonical-id changes (stable reference + unsubscribe return, useSyncExternalStore-compatible). */
+/** Subscribe to canonical-id changes (stable reference + unsubscribe return). */
 export function subscribeRootSession(cb: () => void): () => void {
   listeners.add(cb);
   return () => { listeners.delete(cb); };

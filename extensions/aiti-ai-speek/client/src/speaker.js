@@ -763,6 +763,29 @@ export function hintBelongsToSession(hint, list) {
   return !!(hint && hint.sourceId && Array.isArray(list) && list.some((it) => it && it.id === hint.sourceId));
 }
 
+/** Pure matcher: pick the message whose text best matches the visible-start needles.
+ *  entries: [{ id, text }] in document order. Exact containment wins; otherwise score the first
+ *  160 needle chars against the message's first 1200 chars (verbalized sentences / markdown noise
+ *  make full-message LCS too expensive). Returns { id, score } or null (below threshold). */
+export function bestTextMatch(needles, entries) {
+  if (!Array.isArray(needles) || !Array.isArray(entries)) return null;
+  const keys = needles.map((s) => normKey(leanText(String(s || "")))).filter(Boolean);
+  if (!keys.length) return null;
+  let bestId = null, bestScore = 0;
+  for (const e of entries) {
+    if (!e || !e.id) continue;
+    const hay = normKey(leanText(String(e.text || "")));
+    if (!hay) continue;
+    for (const needle of keys) {
+      const sc = hay.includes(needle) ? 1 : scoreRowMatch(needle.slice(0, 160), hay.slice(0, 1200));
+      if (sc > bestScore) { bestScore = sc; bestId = e.id; }
+      if (bestScore >= 0.99) break;
+    }
+    if (bestScore >= 0.99) break;
+  }
+  return bestScore >= 0.6 ? { id: bestId, score: bestScore } : null;
+}
+
 /** id-space mismatch fallback: the page renders external `ext-<i>` paging ids for live/bridged
  *  sessions while the read list uses file entry ids, so the hint's entry id is not in the list.
  *  Map the hint text onto the read list by comparing it with the last N messages' text (text is
@@ -772,22 +795,9 @@ async function pickStartIdByText(sessionId, list, hint) {
   const recent = list.slice(-30);
   let textMap = {};
   try { textMap = await ensureTexts(sessionId, recent.map((m) => m.id)); } catch { return null; }
-  const needles = hint.startTexts.map((s) => normKey(leanText(String(s || "")))).filter(Boolean);
-  if (!needles.length) return null;
-  let bestId = null, bestScore = 0;
-  for (const m of recent) {
-    const text = textMap[m.id];
-    if (!text) continue;
-    const hay = normKey(leanText(text));
-    if (!hay) continue;
-    for (const needle of needles) {
-      const sc = hay.includes(needle) ? 1 : scoreRowMatch(needle.slice(0, 160), hay.slice(0, 1200));
-      if (sc > bestScore) { bestScore = sc; bestId = m.id; }
-      if (bestScore >= 0.99) break;
-    }
-    if (bestScore >= 0.99) break;
-  }
-  return bestScore >= 0.6 ? bestId : null;
+  const entries = recent.map((m) => ({ id: m.id, text: textMap[m.id] || "" }));
+  const hit = bestTextMatch(hint.startTexts, entries);
+  return hit ? hit.id : null;
 }
 
 /** 清除率 (速度裁剪) */
@@ -1078,11 +1088,14 @@ export async function readFileText(payload) {
  *  position — the later start would yank the reader away from the first. Only the newest call may
  *  start playback. */
 let resumeSeq = 0;
+/** Invalidates an in-flight startFollowFromPageTop retry chain (set by resume/start across functions). */
+let startFollowSeq = 0;
 
 /** 进入/切 session：从上次读完位置续读 */
 export async function resumeSessionFromLastPos(sessionId) {
   if (!sessionId) return;
   const seq = ++resumeSeq;
+  startFollowSeq += 1; // a pending start-retry chain must not start playback behind this resume
   lastIntentionalStartAt = Date.now(); // 主动恢复——settle 不抢
   // Where the user is looking wins (selection/visible row); fall back to lastReadPos only when the
   // DOM is unusable. The old behavior unconditionally resumed at the head of the last-read message —
@@ -1117,12 +1130,14 @@ export async function resumeSessionFromLastPos(sessionId) {
  *  message intersecting the viewport (read the row being looked at, not the message head) */
 export function startFollowFromPageTop(sessionId) {
   if (!sessionId) return;
+  const seq = ++startFollowSeq;
   ensureSessionLoaded(sessionId).then(() => {
     // DOM-ready retry: hint is unavailable while the message stream has not rendered yet (fresh page)
     // → 等几个 tick 再取，避免误兑底到「最后一条」（220/220 而非视口的 214/220）
     let tries = 0;
     let triedHintKey = "";
     const pick = () => {
+      if (seq !== startFollowSeq) return; // a newer start superseded this async retry chain
       const list = state.msgList[sessionId] || [];
       const hint = visibleStartHint();
       // same DOM-ownership guard as resumeSessionFromLastPos: only start at a hint that belongs to
@@ -1137,10 +1152,11 @@ export function startFollowFromPageTop(sessionId) {
       if (hint && hintKey && hintKey !== triedHintKey) {
         triedHintKey = hintKey;
         pickStartIdByText(sessionId, list, hint).then((id) => {
+          if (seq !== startFollowSeq) return;
           if (id) { playAtSourceId(sessionId, id, { startTexts: hint.startTexts, noMinChars: true }); return; }
           if (++tries < 6) { setTimeout(pick, 200); return; }
           if (list.length) playAtSourceId(sessionId, list[list.length - 1].id);
-        }).catch(() => { if (++tries < 6) setTimeout(pick, 200); });
+        }).catch(() => { if (seq === startFollowSeq && ++tries < 6) setTimeout(pick, 200); });
         return;
       }
       if (++tries < 6) { setTimeout(pick, 200); return; }
