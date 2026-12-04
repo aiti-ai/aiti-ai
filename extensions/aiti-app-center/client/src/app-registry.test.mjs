@@ -566,9 +566,9 @@ test("disableExtension：ops 请求形态 + HTTP 200 里的 body.error 也算失
   }
 });
 
-test("isWidgetEligible: self-drawn without onClick only (widget-merge plan 2026-12-03)", async () => {
+test("isWidgetEligible: any self-drawn entry (rev 2 — live icon wins over static)", async () => {
   assert.equal(isWidgetEligible({ render: () => {}, meta: {} }), true, "self-drawn, no onClick → widget card");
-  assert.equal(isWidgetEligible({ render: () => {}, meta: { onClick: () => {} } }), false, "self-drawn WITH onClick → action card already exists (dedupe)");
+  assert.equal(isWidgetEligible({ render: () => {}, meta: { onClick: () => {} } }), true, "self-drawn WITH onClick → widget card too (live icon keeps state colors); the static action card yields at merge");
   assert.equal(isWidgetEligible({ meta: { onClick: () => {} } }), false, "declarative (no render) → action card path");
   assert.equal(isWidgetEligible(null), false);
   assert.equal(isWidgetEligible(undefined), false);
