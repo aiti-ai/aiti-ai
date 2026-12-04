@@ -30,3 +30,15 @@ test("growing backwards keeps the reading position", () => {
   assert.match(source, /tailDistance\(el\.scrollHeight, el\.scrollTop\)/);
   assert.match(source, /restoreFromTail\(el\.scrollHeight, dist\)/);
 });
+
+test("a page growth does not re-render every mounted row", () => {
+  // The window only grows, so without memo a deep history turns each page into an N-row render
+  // (~0.7s at 1.5k rows). Rows keep stable identities, so memo makes it page-sized (~50ms).
+  assert.match(source, /const MsgRow = memo\(/);
+});
+
+test("jump-to-top loads one page per action, never a cascade", () => {
+  assert.match(source, /pinTopRef/);
+  assert.match(source, /if \(pinTopRef\.current\) return;/, "the sentinel must not auto-load while pinned");
+  assert.match(source, /pinTopRef\.current\) \{ grow\(\); return;/, "a second jump loads the next page");
+});

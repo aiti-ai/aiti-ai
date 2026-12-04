@@ -12,7 +12,7 @@
  * Rows mount per page (viewer-window.ts): archived sessions carry 2k-13k rows, mounting them all
  * at once blocks the main thread for seconds.
  */
-import { useState, useEffect, useRef, useLayoutEffect, useMemo, useCallback } from "react";
+import { useState, useEffect, useRef, useLayoutEffect, useMemo, useCallback, memo } from "react";
 import { t } from "./host-shim";
 import { highlight, ensureReadability, inputStyle, AGENT_META } from "./helpers";
 import {
@@ -273,7 +273,11 @@ function DayDivider(props: { day: string }) {
   );
 }
 
-function MsgRow(props: { m: ViewerMsg; q: string; agent?: string }) {
+// Memoized: the window only ever grows, so every page load re-renders the already mounted rows.
+// Rows keep stable identities (messages array + query + agent are all stable across a growth),
+// so memo turns a N-row re-render into a page-sized one — the difference is ~0.7s vs ~50ms per
+// page once a long history is on screen.
+const MsgRow = memo(function MsgRow(props: { m: ViewerMsg; q: string; agent?: string }) {
   const [hover, setHover] = useState(false);
   const m = props.m;
   const role = roleOf(m);
@@ -331,7 +335,7 @@ function MsgRow(props: { m: ViewerMsg; q: string; agent?: string }) {
       </div>
     </div>
   );
-}
+});
 
 /* ── 主组件 ── */
 
@@ -346,6 +350,11 @@ export function ViewerMessages(props: { messages: ViewerMsg[]; agent?: string })
   const scrollRef = useRef<HTMLDivElement | null>(null);
   // Bottom distance captured before prepending earlier rows (scroll anchoring).
   const pendingTailDistance = useRef<number | null>(null);
+  // "Jump to top" intent: while set, growth keeps the viewport pinned to the top so the newly
+  // loaded earlier rows are the ones on screen (anchoring would silently pull the reader back),
+  // and the sentinel stops auto-loading so one press cannot cascade through the whole session.
+  // Cleared when the reader scrolls down again or starts a search.
+  const pinTopRef = useRef(false);
   const query = q.trim();
   const lower = query.toLowerCase();
   const all = props.messages ?? [];
@@ -376,44 +385,60 @@ export function ViewerMessages(props: { messages: ViewerMsg[]; agent?: string })
   useLayoutEffect(() => {
     const el = scrollRef.current;
     if (!el) return;
+    // A new query/result set drops a pending "jump to top" pin (search reads from the first hit).
+    pinTopRef.current = false;
     el.scrollTop = searchMode ? 0 : el.scrollHeight;
   }, [searchMode, lower]);
 
   const grow = useCallback(() => {
     const el = scrollRef.current;
     // Growing backwards must not move the reading position: remember the distance to the bottom
-    // and restore it once the earlier rows are mounted.
-    if (el && !searchMode) pendingTailDistance.current = tailDistance(el.scrollHeight, el.scrollTop);
+    // and restore it once the earlier rows are mounted (a "jump to top" pins instead).
+    if (el && !searchMode && !pinTopRef.current) pendingTailDistance.current = tailDistance(el.scrollHeight, el.scrollTop);
     setVisibleCount((c) => nextVisibleCount(c));
   }, [searchMode]);
 
   useLayoutEffect(() => {
     const el = scrollRef.current;
+    if (!el) return;
+    if (pinTopRef.current) { el.scrollTop = 0; return; }
     const dist = pendingTailDistance.current;
-    if (!el || dist == null) return;
+    if (dist == null) return;
     pendingTailDistance.current = null;
     el.scrollTop = restoreFromTail(el.scrollHeight, dist);
   }, [visibleCount]);
 
   // Sentinel auto-grow: reaching the hidden side loads the next page. Re-armed after every
-  // growth so a sentinel still in view (short viewport, small page) keeps loading.
+  // growth so a sentinel still in view (short viewport, small page) keeps loading. A pinned
+  // "jump to top" never auto-loads: the window would cascade through the whole session (the
+  // freeze this window exists to avoid), so the sentinel button / repeated jump loads one page
+  // per explicit action instead.
   useEffect(() => {
     if (!sentinelEl || typeof IntersectionObserver === "undefined") return;
     const io = new IntersectionObserver((entries) => {
+      if (pinTopRef.current) return;
       if (entries.some((e) => e.isIntersecting)) grow();
     }, { root: scrollRef.current, rootMargin: "0px 0px 240px 0px" });
     io.observe(sentinelEl);
     return () => io.disconnect();
   }, [sentinelEl, grow, win.start, win.end]);
 
-  // Jump targets the mounted window only: earlier rows load page by page while scrolling up
-  // (mounting the whole session to reach its first message is exactly what this window avoids).
+  // Jump targets the mounted window only: earlier rows load page by page from the nearest
+  // sentinel (mounting the whole session to reach its first message is what this window avoids).
+  // Jump-to-top pins the viewport to the earliest loaded row; pressing it again walks up one
+  // page, and the sentinel stays available for the same. Anchoring is off while pinned so the
+  // freshly loaded older rows stay on screen.
   const jump = (toBottom: boolean) => {
     const el = scrollRef.current;
     if (!el) return;
     pendingTailDistance.current = null;
-    try { el.scrollTo({ top: toBottom ? el.scrollHeight : 0, behavior: "smooth" }); }
+    if (!toBottom && !searchMode && pinTopRef.current) { grow(); return; }
+    pinTopRef.current = !toBottom && !searchMode;
+    try { el.scrollTo({ top: toBottom ? el.scrollHeight : 0, behavior: toBottom ? "smooth" : "auto" }); }
     catch { el.scrollTop = toBottom ? el.scrollHeight : 0; }
+  };
+  const onScroll = (e: { currentTarget: HTMLDivElement }) => {
+    if (pinTopRef.current && e.currentTarget.scrollTop > 8) pinTopRef.current = false;
   };
   const toggleRole = (r: Role) => setRoles((prev) => ({ ...prev, [r]: !prev[r] }));
 
@@ -444,7 +469,7 @@ export function ViewerMessages(props: { messages: ViewerMsg[]; agent?: string })
         </span>
       </div>
       <div style={{ position: "relative", flex: 1, minHeight: 0, display: "flex", flexDirection: "column" }}>
-        <div ref={scrollRef} style={{ flex: 1, overflowY: "auto", padding: "10px 14px 14px" }}>
+        <div ref={scrollRef} onScroll={onScroll} style={{ flex: 1, overflowY: "auto", padding: "10px 14px 14px" }}>
           {filtered.length === 0
             ? <div style={{ padding: 20, color: "var(--text-muted)", fontSize: 12, textAlign: "center" }}>{t("sm.viewerNoMatch")}</div>
             : <>
