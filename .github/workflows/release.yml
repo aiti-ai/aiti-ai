@@ -38,10 +38,10 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4.4.0
         with:
           persist-credentials: false
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v4.4.0
         with:
           node-version: 22
           cache: npm
@@ -71,7 +71,7 @@ jobs:
     outputs:
       version: ${{ steps.ver.outputs.version }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4.4.0
         with:
           persist-credentials: false
 
@@ -89,7 +89,7 @@ jobs:
           fi
           echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v4.4.0
         with:
           node-version: 22
           cache: npm
@@ -177,7 +177,7 @@ jobs:
           mkdir -p dist-tgz               # --pack-destination dir must pre-exist
           npm pack --pack-destination dist-tgz
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v4.6.2
         with:
           name: npm-tgz
           path: dist-tgz/*.tgz
@@ -185,7 +185,7 @@ jobs:
 
       # npm pack hard-excludes package-lock.json — the closure npm ci needs it, so it
       # travels to the archive job as its own artifact
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v4.6.2
         with:
           name: package-lock
           path: package-lock.json
@@ -198,20 +198,20 @@ jobs:
     # ubuntu runner produces the all-platform assets (macos/windows runners retired).
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4.4.0
         with:
           persist-credentials: false
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v4.4.0
         with:
           node-version: 22
 
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v4.3.0
         with:
           name: npm-tgz
           path: dist-tgz
 
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v4.3.0
         with:
           name: package-lock
           path: lock
@@ -254,7 +254,7 @@ jobs:
           done
           exit $BAD
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v4.6.2
         with:
           name: archive-universal
           path: |
@@ -270,12 +270,12 @@ jobs:
     steps:
       # full history: PREV resolution needs git describe (walks the commit graph
       # so it skips tags left behind by filter-repo rewrites / deleted releases)
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4.4.0
         with:
           fetch-depth: 0
           persist-credentials: false
 
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v4.3.0
         with:
           pattern: archive-*
           merge-multiple: true
@@ -387,14 +387,14 @@ jobs:
     runs-on: [self-hosted, self-ubuntu25]
     continue-on-error: true
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4.4.0
         with:
           sparse-checkout: scripts
           persist-credentials: false
 
       # Same artifacts the release job uploaded — strictly identical assets,
       # zero re-download from GitHub (~230 MB: tgz + zip + checksums).
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v4.3.0
         with:
           pattern: archive-*
           merge-multiple: true

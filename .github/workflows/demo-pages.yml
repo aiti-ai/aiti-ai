@@ -41,10 +41,10 @@ jobs:
       run:
         working-directory: demo
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4.4.0
         with:
           persist-credentials: false
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v4.4.0
         with:
           node-version: 22.19.0
           cache: npm
@@ -52,7 +52,7 @@ jobs:
       - id: pages
         if: github.event_name != 'pull_request'
         continue-on-error: true
-        uses: actions/configure-pages@v5
+        uses: actions/configure-pages@v5.0.0
       - run: npm ci
       - run: npm run lint
       - run: npm run build
@@ -60,7 +60,7 @@ jobs:
           # "/<repo>" for a project site, empty for a custom domain.
           PAGES_BASE_PATH: ${{ steps.pages.outputs.base_path }}
       - if: github.event_name != 'pull_request' && steps.pages.outcome == 'success'
-        uses: actions/upload-pages-artifact@v3
+        uses: actions/upload-pages-artifact@v3.0.1
         with:
           path: demo/out
 
@@ -76,4 +76,4 @@ jobs:
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
       - id: deployment
-        uses: actions/deploy-pages@v4
+        uses: actions/deploy-pages@v4.0.5
