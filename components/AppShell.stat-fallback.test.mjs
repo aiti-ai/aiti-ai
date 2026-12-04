@@ -58,7 +58,7 @@ test("density plan 方案 E: the stats row is a single nowrap flow (no per-stat 
 });
 
 test("mobile keeps the battery-percentage-style context indicator", () => {
-  assert.match(statsSource, /isMobile && !statsMini && contextUsage\?\.percent != null && \(/);
+  assert.match(statsSource, /isMobile && contextUsage\?\.percent != null && \(/);
   assert.match(statsSource, /\{contextUsage\.percent\.toFixed\(0\)\}%/);
 });
 
@@ -78,4 +78,20 @@ test("session-info tooltip is multi-line (one topic per line) and includes inlin
   assert.match(statsSource, /e\.currentTarget\.title = \[baseTooltip, \.\.\.live\]\.filter\(Boolean\)\.join\("\\n"\);/);
   // Zero-valued cache entries are dropped rather than printed as "cache-write 0".
   assert.match(statsSource, /if \(tokens\.cacheWrite > 0\) tokenParts\.push/);
+});
+
+test("stats compression is CSS-native on mobile (flexShrink + icon-last, no JS tier state)", () => {
+  // The JS mini tier oscillated (tier flip → stats width → row width → cutoff measure →
+  // tier flip, per frame = phone flicker + busy main thread). The compression is now the
+  // flex negotiation itself: the button shrinks and its overflow clips the dome icon
+  // (percentage renders first), leaving the bare percentage — no state to loop.
+  assert.match(statsSource, /flexShrink: isMobile \? 1 : 0,/);
+  assert.match(statsSource, /minWidth: isMobile \? 24 : undefined,/);
+  assert.doesNotMatch(source, /setStatsMini|statsMini/);
+  // Percentage renders before the dome icon so the clip order is icon-first.
+  const dome = statsSource.indexOf("battery-percentage-style");
+  assert.ok(dome > -1);
+  const pct = statsSource.indexOf("contextUsage.percent.toFixed(0)", dome);
+  const icon = statsSource.indexOf('viewBox="0 0 10 10"', dome);
+  assert.ok(pct > -1 && icon > pct, "percentage span precedes the dome icon");
 });
