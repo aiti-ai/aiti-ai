@@ -58,7 +58,7 @@ test("density plan 方案 E: the stats row is a single nowrap flow (no per-stat 
 });
 
 test("mobile keeps the battery-percentage-style context indicator", () => {
-  assert.match(statsSource, /isMobile && contextUsage\?\.percent != null && \(/);
+  assert.match(statsSource, /isMobile && !statsMini && contextUsage\?\.percent != null && \(/);
   assert.match(statsSource, /\{contextUsage\.percent\.toFixed\(0\)\}%/);
 });
 

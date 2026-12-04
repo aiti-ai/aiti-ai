@@ -43,7 +43,7 @@ test("no pinned entries = exactly the pre-existing default row (no forced pinnin
   assert.match(source, /if \(!pinnedIds \|\| !appCenterApi\?\.resolveBarItems\) return \[\];/);
   // Default order keeps the pre-2026-12 sequence (theme/language → widgets → toolbar → session actions → debug).
   assert.match(source, /"theme", "language",/);
-  assert.match(source, /"history", "export", "title", "branch", "system", "tools", "debug",/);
+  assert.match(source, /"history", "export", "title", "branch", "system", "tools", "agents", "debug",/);
 });
 
 test("⋯ opens the app-center panel; service absent falls back to the clipped-tail menu", () => {
@@ -63,8 +63,9 @@ test("builtin buttons are app-center cards through the pi-web.builtinApps servic
   assert.match(source, /const builtinAppsBridge: \{ getItems: \(\(\) => BuiltinAppItem\[\]\) \| null \} = \{ getItems: null \};/);
   // All nine built-ins carry a pinnable bar id (their own builtin id) — the app-center
   // side maps them to cards with barId = b.id.
-  for (const id of ["theme", "language", "history", "export", "title", "branch", "system", "tools", "debug"]) {
-    assert.match(source, new RegExp(`id: "${id}", label: translate\\(`), `missing builtin card: ${id}`);
+  for (const id of ["theme", "language", "history", "export", "title", "branch", "system", "tools", "agents", "debug"]) {
+    if (id === "agents") assert.match(source, /id: "agents", label: agentsButtonLabel/, "missing builtin card: agents");
+    else assert.match(source, new RegExp(`id: "${id}", label: translate\\(`), `missing builtin card: ${id}`);
   }
   assert.match(source, /kind: "(action|panel)", run: \(\) =>/);
 });

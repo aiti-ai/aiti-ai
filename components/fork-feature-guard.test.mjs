@@ -348,13 +348,12 @@ const GUARDS = [
     must: [
       /const renderTopbarItem = \(id: string, inRow: boolean, forMeasure = false, forPreview = false\)/, // fork's custom-drawn top bar (measured ⋮ overflow) — the one overflow mechanism on every width
       /const appCenterFallbackMenu = overflowItems\.length > 0 \? \(/,
-      /data-mobile-toolbar="true"/,                                     // narrow tier keeps only the Agents button
-      /flex: "0 0 auto"/,                                               // the tier shrinks; itemsRow (flex:1) stays the only spring
     ],
     not: [
       /renderChatToolbarActions/,                                       // retired overlay renderer (dup stacked Debug/file-toggle twice on merges)
       /data-mobile-toolbar-more|mobile-toolbar-actions/,                // the horizontal ••• button + floating actions layer
       /mobileToolbarMoreOpen|keepMobileToolbarOpen/,                    // its keep-open plumbing
+      /data-mobile-toolbar="true"/,                                     // the Agents tier container retired 2026-12-04 (Agents = builtin id "agents", cutoff-able like every card)
     ],
   },
   {
@@ -363,7 +362,7 @@ const GUARDS = [
     must: [
       /if \(id === "debug"\) \{/,                                       // renderTopbarItem case (inline 44px button + ⋮ menu row)
       /ids\.push\("debug"\)/,                                           // topbarBuiltinIds carries it (not showChat-gated)
-      /"system", "tools", "debug"/,                                     // default order tail
+      /"system", "tools", "agents", "debug"/,                                     // default order tail
     ],
     not: [
       /renderDebugButton/,                                              // the hardcoded right-cluster entry must not ride back in on a merge
@@ -374,7 +373,7 @@ const GUARDS = [
     file: "./AppShell.tsx",
     must: [
       /if \(id === "debug"\) \{/,                                       // renderTopbarItem case (inline button + menu row)
-      /"system", "tools", "debug",/,                                   // default order tail
+      /"system", "tools", "agents", "debug",/,                                   // default order tail
       /id: "debug", label: translate\("debug\.title"\)/,                // app-center builtin card (pinnable slot)
     ],
   },
