@@ -1,9 +1,9 @@
 /**
- * aiti-editor · 纯工具/常量（自手写版原样搬运，无 ctx/base 依赖）。
+ * aiti-editor · Pure utilities/constants (ported verbatim from the handwritten version; no ctx/base dependencies).
  */
 import { t } from "./host-shim.ts";
 
-// ── 语言表（对齐核心 lib/file-types）──
+// ── Language table (aligned with core lib/file-types) ──
 export const LANG_EXT: Record<string, string> = {
   ts: "typescript", tsx: "typescript", mts: "typescript", cts: "typescript", js: "javascript", jsx: "javascript", mjs: "javascript", cjs: "javascript",
   json: "json", jsonc: "json", css: "css", scss: "scss", less: "less", html: "html", htm: "html", vue: "html",
@@ -29,7 +29,7 @@ export const BINARY_EXT = new Set<string>([
   "db","sqlite","sqlite3","pyc","pyo","o","a","lib","obj",
 ]);
 
-/** 浏览器可渲染的二进制文件扩展名（图片/视频/音频/PDF） */
+/** Browser-renderable binary file extensions (image/video/audio/PDF) */
 export const VIEWABLE_BINARY_EXT = new Set<string>([
   "png","jpg","jpeg","gif","webp","bmp","ico","avif","heic","svg",
   "mp3","wav","ogg","flac","m4a","aac","opus","mid","mp4","webm","avi","mov","mkv",
@@ -37,7 +37,7 @@ export const VIEWABLE_BINARY_EXT = new Set<string>([
   "zip","tar","tgz","gz","bz2","xz","zst","7z","rar","cab","iso","wim","dmg",
 ]);
 
-/** 文件类型检测：text / image / video / audio / pdf / archive */
+/** File type detection: text / image / video / audio / pdf / archive */
 export function detectFileType(fp: string): string {
   const ext = fp.split(".").pop()?.toLowerCase() || "";
   const name = fp.split("/").pop()?.toLowerCase() || "";
@@ -45,12 +45,12 @@ export function detectFileType(fp: string): string {
   if (["mp4","webm","avi","mov","mkv"].includes(ext)) return "video";
   if (["mp3","wav","ogg","flac","m4a","aac","opus","mid"].includes(ext)) return "audio";
   if (ext === "pdf") return "pdf";
-  // 压缩文件：zip/tar/tgz/tar.gz/tar.bz2/tar.xz/tar.zst/7z/rar
+  // Archive files: zip/tar/tgz/tar.gz/tar.bz2/tar.xz/tar.zst/7z/rar
   if (["zip","tar","tgz","7z","rar","cab","iso","wim","dmg"].includes(ext) || /^tar\.(gz|bz2|xz|zst)$/.test(name) || ext === "gz" || ext === "bz2" || ext === "xz" || ext === "zst") return "archive";
   return "text";
 }
 
-/** 浏览器可渲染的二进制（图片/视频/音频/PDF）→ true；否则 false（zip/exe 等回退核心） */
+/** Browser-renderable binary (image/video/audio/PDF) → true; otherwise false (zip/exe etc. fall back to core) */
 export function isViewableBinary(fp: string): boolean {
   const ext = fp.split(".").pop()?.toLowerCase() || "";
   return VIEWABLE_BINARY_EXT.has(ext);
@@ -61,7 +61,7 @@ export function isTextFile(fp: string): boolean {
   return !BINARY_EXT.has(ext);
 }
 
-// 简单的 glob 匹配（* → [^/]*，** → .*，逗号分隔）
+// Simple glob matching (* → [^/]*, ** → .*, comma-separated)
 export function matchSelector(fp: string, sel: any): boolean {
   if (typeof sel === "string") {
     const p = sel.replace(/[.+^${}()|[\]\\]/g, "\\$&").replace(/\*\*/g, "___DOUBLESTAR___").replace(/\*/g, "[^/]*").replace(/___DOUBLESTAR___/g, ".*");
@@ -70,18 +70,18 @@ export function matchSelector(fp: string, sel: any): boolean {
   if (sel.extensions) return sel.extensions.some((e: string) => fp.endsWith(e));
   if (sel.filename) return fp.split("/").pop() === sel.filename;
   if (sel.pattern) return matchSelector(fp, sel.pattern);
-  if (sel.mime) return false; // 需要 MIME 解析，M3+
+  if (sel.mime) return false; // needs MIME parsing, M3+
   return false;
 }
 export function matches(filePath: string, selectors: any): boolean {
   if (!selectors) return false;
-  // 单 selector 对象（如 { extensions: [".zip"] }，内建 BINARY_PROVIDERS 形态）与数组均支持——
-  // 旧 resolve 用 find 短路从未评估到对象 selector，M0 仲裁 filter 全量评估后必须兼容两种形态
+  // A single selector object (e.g. { extensions: [".zip"] }, the BINARY_PROVIDERS shape) and arrays are both supported —
+  // the legacy resolve short-circuited with find and never evaluated object selectors; the M0 arbitration filter evaluates all, so both shapes must work
   if (Array.isArray(selectors)) return selectors.some((s: any) => matchSelector(filePath, s));
   return matchSelector(filePath, selectors);
 }
 
-// CSV 彩虹列装饰颜色
+// CSV rainbow column decoration colors
 export const CSV_RAINBOW = [
   'rgba(255,99,71,0.2)', 'rgba(60,179,113,0.2)', 'rgba(70,130,180,0.2)',
   'rgba(218,165,32,0.2)', 'rgba(147,112,219,0.2)', 'rgba(255,140,0,0.2)',
@@ -112,52 +112,66 @@ export function parseCsvLine(line: string, delim: string): string[] {
   return fields;
 }
 
-// TOML 格式化：重排键值对 + 保留注释
+// TOML formatting — normalize `key = value` spacing only, conservatively.
+// Comments, blank lines, table headers, indentation and multi-line string
+// blocks are preserved verbatim; any line we cannot split with confidence
+// stays untouched. Editors must never rewrite what they cannot round-trip
+// (a load/dump formatter would drop comments — that is why this is line-based).
 export function formatToml(text: string): string {
   const lines = text.split('\n');
   const out: string[] = [];
-  for (let i = 0; i < lines.length; i++) {
-    const trimmed = lines[i].trim();
-    if (!trimmed || trimmed.startsWith('#')) { out.push(lines[i]); continue; }
-    if (trimmed.startsWith('[')) { out.push(lines[i]); continue; }
-    // 简单的键值对格式化：确保 = 两边各一个空格
-    const eqIdx = trimmed.indexOf('=');
-    if (eqIdx > 0) {
-      const key = trimmed.substring(0, eqIdx).trim();
-      const val = trimmed.substring(eqIdx + 1).trim();
-      out.push(key + ' = ' + val);
-    } else {
-      out.push(lines[i]);
+  let ml: string | null = null; // active multi-line string delimiter ('"""' / "'''")
+  for (const line of lines) {
+    if (ml) {
+      out.push(line); // inside a multi-line string: raw content, never touch
+      if (countOccurrences(line, ml) % 2 === 1) ml = null;
+      continue;
     }
+    const trimmed = line.trim();
+    if (!trimmed || trimmed.startsWith('#') || trimmed.startsWith('[')) { out.push(line); continue; }
+    const eq = firstUnquotedEq(trimmed);
+    if (eq < 0) { out.push(line); continue; } // not an assignment line (array continuation, plain scalar…)
+    const key = trimmed.slice(0, eq).trim();
+    const value = trimmed.slice(eq + 1).trim();
+    if (!key || !value) { out.push(line); continue; }
+    // value opening a multi-line string → track it so following lines stay raw
+    if (countOccurrences(value, '"""') % 2 === 1) ml = '"""';
+    else if (countOccurrences(value, "'''") % 2 === 1) ml = "'''";
+    const indent = line.slice(0, line.length - line.trimStart().length);
+    out.push(indent + key + ' = ' + value);
   }
   return out.join('\n');
 }
 
-// CSV 对齐格式化
-export function formatCsv(text: string): string {
-  const lines = text.split('\n').filter((l) => l.trim());
-  if (lines.length < 2) return text;
-  const delim = detectDelimiter(lines[0]);
-  const rows = lines.map((l) => parseCsvLine(l, delim));
-  const maxCols = Math.max(...rows.map((r) => r.length));
-  const widths: number[] = [];
-  for (let j = 0; j < maxCols; j++) {
-    widths[j] = Math.max(...rows.map((r) => (r[j] || '').length));
+// index of the first '=' outside single/double quotes (quoted keys may contain '='); -1 if none
+function firstUnquotedEq(line: string): number {
+  let q: string | null = null;
+  for (let i = 0; i < line.length; i++) {
+    const c = line[i];
+    if (q) {
+      if (c === '\\') i++; // basic string escape; harmless if a literal string holds a lone backslash
+      else if (c === q) q = null;
+      continue;
+    }
+    if (c === '"' || c === "'") { q = c; continue; }
+    if (c === '=') return i;
   }
-  return rows.map((r) => {
-    return r.map((f, j) => {
-      if (j < widths.length - 1) return f + ' '.repeat(Math.max(0, widths[j] - f.length));
-      return f;
-    }).join(delim === ',' || delim === '\t' ? delim : delim + ' ');
-  }).join('\n');
+  return -1;
 }
 
-// 标题 slug（TOC 锚点 / 标题 id / 滚动同步统一算法，对齐 marked GitHub 风格）
+function countOccurrences(hay: string, needle: string): number {
+  let n = 0;
+  let i = hay.indexOf(needle);
+  while (i >= 0) { n++; i = hay.indexOf(needle, i + needle.length); }
+  return n;
+}
+
+// Heading slug (unified algorithm for TOC anchors / heading ids / scroll sync; aligned with marked GitHub style)
 export function mdSlug(text: string): string {
   return String(text).toLowerCase().replace(/[^\w\u4e00-\u9fff]+/g, "-").replace(/^-|-$/g, "") || "section";
 }
 
-// 预览 iframe 选中文本 → 源码行号（@ 提引用；找不到返回 null）
+// Preview iframe selected text → source line numbers (for @ mentions; null when not found)
 export function sourceLinesForText(source: string, text: string): { start: number; end: number } | null {
   const t = String(text || "").trim();
   if (!source || !t) return null;
@@ -168,7 +182,7 @@ export function sourceLinesForText(source: string, text: string): { start: numbe
   if (first) {
     idx = source.indexOf(first);
     if (idx < 0) {
-      // markdown 渲染可能压缩空白：退化为折叠空白后重试
+      // Markdown rendering may collapse whitespace: retry against whitespace-folded text
       const kw = first.replace(/\s+/g, " ").slice(0, 60);
       if (kw) idx = source.indexOf(kw);
     }
@@ -182,24 +196,24 @@ export function sourceLinesForText(source: string, text: string): { start: numbe
 }
 
 export function isDarkTheme(): boolean {
-  // 按宿主实际渲染色判断：读 body/html 计算背景的相对亮度（ITU-R BT.709），
-  // 天然兼容宿主全部主题（light/dark/mist/rose/pine）。此前 `html.dark ||
-  // prefers-color-scheme` 在宿主亮主题 + OS 暗色时误判，且 5 主题被折叠成二值。
+  // Decide from the host's actual rendered colors: compute relative luminance (ITU-R BT.709) of the body/html background,
+  // naturally covering every host theme (light/dark/mist/rose/pine). The old `html.dark ||
+  // prefers-color-scheme` misjudged light host theme + dark OS, and collapsed 5 themes into a binary.
   for (const el of [document.body, document.documentElement]) {
     try {
       const bg = getComputedStyle(el).backgroundColor;
       const m = bg.match(/^rgba?\((\d+)[,\s]+(\d+)[,\s]+(\d+)(?:[,\s/]+([\d.]+))?\)$/);
       if (!m) continue;
       const alpha = m[4] === undefined ? 1 : +m[4];
-      if (alpha < 0.5) continue; // 透明背景不作数，看上一层
+      if (alpha < 0.5) continue; // transparent backgrounds don't count; look at the layer above
       const lum = (0.2126 * +m[1] + 0.7152 * +m[2] + 0.0722 * +m[3]) / 255;
       return lum < 0.5;
-    } catch { /* getComputedStyle 不可用时走类名兜底 */ }
+    } catch { /* no getComputedStyle → fall back to class names */ }
   }
   return document.documentElement.classList.contains("dark");
 }
 
-// 编码列表（VSCode 语义：显示 / 以编码重新打开 / 以编码保存）
+// Encoding list (VS Code semantics: display / reopen with encoding / save with encoding)
 export const ENCODINGS = [
   { id: "auto", label: "\u81EA\u52A8\u68C0\u6D4B" },
   { id: "utf-8", label: "UTF-8" },
@@ -224,8 +238,8 @@ export function formatSize(bytes: number): string {
   return (bytes / (1024 * 1024)).toFixed(1) + " MB";
 }
 
-/** 从图片 src 猜扩展名（data URL mime / URL 路径尾段）——消息图片无文件名时展示/下载名兜底。
- *  返回小写裸扩展名（不含点）；无法判断时返回 ""。 */
+/** Guess the extension from an image src (data URL mime / URL path tail) — fallback display/download name for message images without a filename.
+ *  Returns the lowercase bare extension (no dot); "" when undeterminable. */
 export function guessImageExt(src: string): string {
   if (!src) return "";
   if (src.startsWith("data:")) {
@@ -239,7 +253,7 @@ export function guessImageExt(src: string): string {
   return dot > 0 ? last.slice(dot + 1).toLowerCase() : "";
 }
 
-/** data URL base64 载荷估算字节数（信息面板「大小」显示；非 base64 data URL 返回 undefined） */
+/** Estimate the byte size of a data URL base64 payload (info panel "Size" display; undefined for non-base64 data URLs) */
 export function estimateDataUrlBytes(src: string): number | undefined {
   const m = /^data:[^;,]*;base64,([\s\S]*)$/.exec(src || "");
   if (!m) return undefined;
@@ -248,10 +262,10 @@ export function estimateDataUrlBytes(src: string): number | undefined {
   return Math.max(0, Math.floor((b64.length * 3) / 4) - pad);
 }
 
-// ── vendor 库加载器（fetch + 受控执行）──
-// 不能用 <script> 直插：页面存在 Monaco AMD loader（window.define.amd）时，
-// UMD 库会注册成 AMD 匿名模块而非挂载全局 → window.jsyaml 等永远不存在。
-// 受控执行屏蔽 exports/module/define，强制走 globalThis 挂载分支。
+// ── Vendor library loader (fetch + controlled execution) ──
+// Cannot inject via <script>: when a Monaco AMD loader (window.define.amd) exists on the page,
+// UMD libraries register as anonymous AMD modules instead of mounting globals → window.jsyaml etc. never appear.
+// Controlled execution shadows exports/module/define, forcing the globalThis mount branch.
 const _vendorPromises: Record<string, Promise<any>> = {};
 export function loadVendorGlobal(url: string, globalName: string, factory?: (g: any) => any): Promise<any> {
   const w = window as any;
@@ -269,15 +283,15 @@ export function loadVendorGlobal(url: string, globalName: string, factory?: (g: 
       })
       .catch(reject);
   });
-  // 失败不永久缓存：下次调用可重试
+  // Don't cache failures permanently: the next call may retry
   p.catch(() => { delete _vendorPromises[key]; });
   return p;
 }
 
-// ── Monaco 加载错误可读化 ──
-// vscode AMD loader 对脚本加载失败会把原始 Event 直接 String() 进 Error.message
-//（"[object Event]"），丢失 URL 等一切细节（2026-09-25 排障实测）。这里把该形态
-// 转成可读文案；普通 Error 原样透传 message；Event 本体则尽量提取失败 src。
+// ── Monaco load error humanization ──
+// On script load failure the vscode AMD loader String()s the raw Event into Error.message
+// ("[object Event]"), losing the URL and every other detail (observed live on 2026-09-25). This converts that
+// shape into readable text; regular Errors pass their message through; bare Events get the failed src extracted when possible.
 export function describeMonacoError(err: unknown): string {
   const e = err as any;
   const src = e && typeof e === "object" && e.target && (e.target.src || e.target.href);
@@ -286,7 +300,7 @@ export function describeMonacoError(err: unknown): string {
   }
   const msg = e && typeof e.message === "string" ? e.message : (typeof err === "string" ? err : "");
   if (/\[object Event\]/.test(msg)) {
-    // loader 把 Event 字符串化塞进 Error.message，URL 已丢失 → 通用文案 + 自助指引
+    // loader stringified the Event into Error.message, URL lost → generic text + self-help guidance
     return t("脚本加载失败（网络中断 / 404 / 被拦截），已自动清除加载缓存，可重试；若仍失败请刷新页面");
   }
   if (msg) return msg;
