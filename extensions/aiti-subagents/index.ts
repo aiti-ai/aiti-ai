@@ -119,17 +119,21 @@ function firstUserTextInline(file: string, limit = 400): string {
   return full.slice(0, limit);
 }
 
-// 运行中发现子会话文件（status.json.sessionFile 完成时才回填）：扫父会话目录两种布局
-// （forks/<ts>_<uuid>.jsonl 与 <uuid>/run-*/session.jsonl），取 startedAt 之后最新修改者
-function findChildSessionFileInline(parentSessionFile: string, startedAt = 0): string {
+// 运行中发现子会话文件（status.json.sessionFile 完成时才回填）：扫父会话目录三种布局
+// （forks/<ts>_<uuid>.jsonl、<uuid>/run-*/session.jsonl、workflow 的 <uuid>/<runId>/run-*/session.jsonl），
+// 取 startedAt 之后最新修改者。runId 非空时目录名精确命中优先——并行 workflow runs 共享父目录，
+// 「取最新」会把多个活跃 run 解析到同一个文件。
+function findChildSessionFileInline(parentSessionFile: string, startedAt = 0, runId = ""): string {
   try {
     const dir = path.dirname(parentSessionFile);
     let best = "", bestM = 0;
-    const consider = (f: string) => {
+    let exact = ""; // 目录名 === runId 的精确命中（优先于 mtime 最新）
+    const consider = (f: string, isExact = false) => {
       try {
         const st = fs.statSync(f);
         if (!st.isFile() || st.size === 0) return;
         if (startedAt && st.mtimeMs < startedAt - 5000) return;
+        if (isExact) { if (!exact) exact = f; return; }
         if (st.mtimeMs > bestM) { bestM = st.mtimeMs; best = f; }
       } catch { /* skip */ }
     };
@@ -148,13 +152,23 @@ function findChildSessionFileInline(parentSessionFile: string, startedAt = 0): s
               try { deep = fs.readdirSync(path.join(full, sub)); } catch { continue; }
               for (const runDir of deep) {
                 if (runDir === "run-0" || /^run-\d+$/.test(runDir)) consider(path.join(full, sub, runDir, "session.jsonl"));
+                else {
+                  // 三层形态：<parentDirName>/<runId>/run-N（本函数被传 runId 时精确锁定）
+                  if (runId && sub === runId) {
+                    let deep2;
+                    try { deep2 = fs.readdirSync(path.join(full, sub, runDir)); } catch { continue; }
+                    for (const r2 of deep2) {
+                      if (r2 === "run-0" || /^run-\d+$/.test(r2)) consider(path.join(full, sub, runDir, r2, "session.jsonl"), true);
+                    }
+                  }
+                }
               }
             }
           }
         }
       } catch { /* skip */ }
     }
-    return best;
+    return exact || best;
   } catch { return ""; }
 }
 
@@ -451,7 +465,11 @@ function getRunDetailInline(runId, knownArtifactDir) {
     id: runId,
     agent: metaAgent || String(status?.steps?.[0]?.agent || "unknown"),
     parentSessionFile: String(status?.sessionId ?? ""),
-    childSessionFile: String(status?.sessionFile ?? "") || (status?.sessionId ? findChildSessionFileInline(String(status.sessionId), Number(status?.startedAt) || 0) : ""), // 子代理自己的会话文件（单模式可靠；fanout root 特例可能指向已清理路径；运行中从父目录 glob 发现）
+    // 子代理自己的会话文件：优先 status.sessionFile（完成时回填）→ steps[0].sessionFile（运行中就有，且是本 run 精确路径——并行 workflow runs 共享父目录，
+    // glob 克底「取最新」会把多个并行 run 解析到同一个最活跃文件）→ 父目录 glob 克底（单模式/旧工件形态）。
+    childSessionFile: String(status?.sessionFile ?? "")
+      || String((Array.isArray(status?.steps) ? (status.steps as Array<{ sessionFile?: string }>)[0]?.sessionFile : "") ?? "")
+      || (status?.sessionId ? findChildSessionFileInline(String(status.sessionId), Number(status?.startedAt) || 0, String(status?.runId ?? "")) : ""),
     cwd: String(status?.cwd ?? ""),
     durationMs: (() => {
       if (!status?.startedAt) return undefined;
@@ -923,7 +941,7 @@ export default {
           // 运行中：子会话文件从父目录 glob 发现（status.sessionFile 完成时才回填）——
           // 行「会话」按钮与检查器「打开子代理消息窗口」运行中即可用
           if (!r.sessionFile && as.sessionId) {
-            const child = findChildSessionFileInline(String(as.sessionId), Number(as.startedAt) || 0);
+            const child = findChildSessionFileInline(String(as.sessionId), Number(as.startedAt) || 0, String(as.runId ?? ""));
             if (child) { r.sessionFile = child; r.childSessionFile = child; }
           }
           if (as.cwd) r.cwd = String(as.cwd);
