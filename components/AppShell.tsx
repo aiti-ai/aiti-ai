@@ -272,7 +272,7 @@ declare global {
 }
 
 // app/globals.css: 36px, 44px on a phone or touch screen.
-const TOP_BAR_ICON_BUTTON_SIZE = "var(--top-bar-height)";
+const TOP_BAR_ICON_BUTTON_SIZE = "var(--top-bar-icon-size)";
 const AGENT_PANEL_WIDTH = 420;
 // pi's built-in tools that never change a file; any other tool may (#1144).
 const READ_ONLY_TOOL_NAMES = new Set(PRESET_READ_ONLY);
