@@ -36,7 +36,7 @@ Keep a tan broker running and point the panel/AI at it:
 
 - Documentation (English): <https://aiti.pw/en/extensions/aiti-testagent-native.html>
 - 文档（中文）: <https://aiti.pw/extensions/aiti-testagent-native.html>
-- Extension registry: <https://aiti.pw/extensions.html> · machine-readable <https://aiti.pw/extensions.json>
+- Extension registry: <https://aiti.pw/extensions/> · machine-readable <https://aiti.pw/extensions.json>
 
 ## License
 

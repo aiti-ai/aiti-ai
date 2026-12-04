@@ -97,7 +97,7 @@ node bin/aiti-bridge.mjs        # 127.0.0.1:8777
 
 - 中文文档: <https://aiti.pw/products/aiti-bridge.html>
 - Documentation (English): <https://aiti.pw/en/products/aiti-bridge.html>
-- 扩展注册表: <https://aiti.pw/extensions.html> · machine-readable <https://aiti.pw/extensions.json>
+- 扩展注册表: <https://aiti.pw/extensions/> · machine-readable <https://aiti.pw/extensions.json>
 
 ## 许可证
 

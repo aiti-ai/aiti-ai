@@ -31,7 +31,7 @@ A session-manager third-party agent source contributor example — the minimal r
 
 - 中文完整文档（aiti-docs）: <https://aiti.pw/extensions/sm-demo-source.html>
 - English docs: <https://aiti.pw/en/extensions/sm-demo-source.html>
-- 扩展注册表 / registry: <https://aiti.pw/extensions.html> · machine-readable <https://aiti.pw/extensions.json>
+- 扩展注册表 / registry: <https://aiti.pw/extensions/> · machine-readable <https://aiti.pw/extensions.json>
 
 ## License
 

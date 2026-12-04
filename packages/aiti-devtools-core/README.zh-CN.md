@@ -23,7 +23,7 @@ npm install -D @aiti-ai/aiti-devtools-core
 
 - 中文文档: <https://aiti.pw/devtools/core.html>
 - Documentation (English): <https://aiti.pw/en/devtools/core.html>
-- 扩展注册表: <https://aiti.pw/extensions.html> · machine-readable <https://aiti.pw/extensions.json>
+- 扩展注册表: <https://aiti.pw/extensions/> · machine-readable <https://aiti.pw/extensions.json>
 
 ## 许可证
 

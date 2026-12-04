@@ -23,7 +23,7 @@ Manual install: place this package at `~/.pi/web/extensions/aiti-pi-agent/` and 
 
 - Documentation (English): <https://aiti.pw/en/extensions/aiti-pi-agent.html>
 - 文档（中文）: <https://aiti.pw/extensions/aiti-pi-agent.html>
-- Extension registry: <https://aiti.pw/extensions.html> · machine-readable <https://aiti.pw/extensions.json>
+- Extension registry: <https://aiti.pw/extensions/> · machine-readable <https://aiti.pw/extensions.json>
 
 ## License
 

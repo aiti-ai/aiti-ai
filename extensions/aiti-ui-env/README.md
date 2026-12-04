@@ -29,7 +29,7 @@ cd scripts/linux && ./setup-linux.sh && ./install-service.sh
 
 - Documentation (English): <https://aiti.pw/en/extensions/aiti-ui-env.html>
 - 文档（中文）: <https://aiti.pw/extensions/aiti-ui-env.html>
-- Extension registry: <https://aiti.pw/extensions.html> · machine-readable <https://aiti.pw/extensions.json>
+- Extension registry: <https://aiti.pw/extensions/> · machine-readable <https://aiti.pw/extensions.json>
 
 ## Audio session (Linux, default on)
 

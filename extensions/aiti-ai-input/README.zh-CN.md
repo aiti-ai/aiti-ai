@@ -94,7 +94,7 @@ curl -s -X POST http://127.0.0.1:3001/api/extensions/aiti-ai-input/asr/config \
 
 - 中文文档: <https://aiti.pw/extensions/aiti-ai-input.html>
 - Documentation (English): <https://aiti.pw/en/extensions/aiti-ai-input.html>
-- 扩展注册表: <https://aiti.pw/extensions.html> · machine-readable <https://aiti.pw/extensions.json>
+- 扩展注册表: <https://aiti.pw/extensions/> · machine-readable <https://aiti.pw/extensions.json>
 
 ## 许可证
 

@@ -52,7 +52,7 @@
 
 - 中文文档: <https://aiti.pw/extensions/aiti-queue-keeper.html>
 - Documentation (English): <https://aiti.pw/en/extensions/aiti-queue-keeper.html>
-- 扩展注册表: <https://aiti.pw/extensions.html> · machine-readable <https://aiti.pw/extensions.json>
+- 扩展注册表: <https://aiti.pw/extensions/> · machine-readable <https://aiti.pw/extensions.json>
 
 ## 许可证
 

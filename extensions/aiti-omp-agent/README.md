@@ -25,7 +25,7 @@ Requires the omp CLI on the machine: `bun install -g @oh-my-pi/pi-coding-agent` 
 
 - Documentation (English): <https://aiti.pw/en/extensions/aiti-omp-agent.html>
 - 文档（中文）: <https://aiti.pw/extensions/aiti-omp-agent.html>
-- Extension registry: <https://aiti.pw/extensions.html> · machine-readable <https://aiti.pw/extensions.json>
+- Extension registry: <https://aiti.pw/extensions/> · machine-readable <https://aiti.pw/extensions.json>
 
 ## License
 

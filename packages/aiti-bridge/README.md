@@ -97,7 +97,7 @@ node bin/aiti-bridge.mjs        # serve on 127.0.0.1:8777
 
 - Documentation (English): <https://aiti.pw/en/products/aiti-bridge.html>
 - 文档（中文）: <https://aiti.pw/products/aiti-bridge.html>
-- Extension registry: <https://aiti.pw/extensions.html> · machine-readable <https://aiti.pw/extensions.json>
+- Extension registry: <https://aiti.pw/extensions/> · machine-readable <https://aiti.pw/extensions.json>
 
 ## License
 

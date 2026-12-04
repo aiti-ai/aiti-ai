@@ -59,7 +59,7 @@ CLI 二进制解析：env 覆盖（`QODER_CLI_PATH`/`QODER_CLI_CN_PATH`）> PATH
 
 - 中文文档: <https://aiti.pw/extensions/aiti-qoder-agent.html>
 - Documentation (English): <https://aiti.pw/en/extensions/aiti-qoder-agent.html>
-- 扩展注册表: <https://aiti.pw/extensions.html> · machine-readable <https://aiti.pw/extensions.json>
+- 扩展注册表: <https://aiti.pw/extensions/> · machine-readable <https://aiti.pw/extensions.json>
 
 ## 许可证
 

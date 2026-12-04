@@ -23,7 +23,7 @@ Manual install: place this package at `~/.pi/web/extensions/aiti-models-import/`
 
 - Documentation (English): <https://aiti.pw/en/extensions/aiti-models-import.html>
 - 文档（中文）: <https://aiti.pw/extensions/aiti-models-import.html>
-- Extension registry: <https://aiti.pw/extensions.html> · machine-readable <https://aiti.pw/extensions.json>
+- Extension registry: <https://aiti.pw/extensions/> · machine-readable <https://aiti.pw/extensions.json>
 
 ## License
 

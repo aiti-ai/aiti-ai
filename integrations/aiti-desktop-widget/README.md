@@ -14,7 +14,7 @@ mainstream dev tools (aiti-devtools), and a rich extension system.
 
 - Ecosystem monorepo: <https://github.com/aiti-ai/aiti-ai>
 - Site: <https://aiti.pw> · docs: <https://aiti.pw/en/extensions/aiti-desktop-widget.html> ·
-  registry: <https://aiti.pw/extensions.html> (<https://aiti.pw/extensions.json>)
+  registry: <https://aiti.pw/extensions/> (<https://aiti.pw/extensions.json>)
 - Primary consumer: **[aiti-video-studio](https://aiti.pw/en/extensions/aiti-desktop-widget.html#used-by-aiti-video-studio)**
   uses aiti-desktop-widget as its live desktop caption window; it is also usable for floating
   icons, status cards, desktop pets, etc.
