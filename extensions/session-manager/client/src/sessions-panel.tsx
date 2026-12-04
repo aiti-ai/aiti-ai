@@ -725,6 +725,9 @@ function renderArchivedViewer(props: any, face?: string) {
   // then pull the whole session once (they scan every row).
   const [loadingEarlier, setLoadingEarlier] = useState(false);
   const [loadingAll, setLoadingAll] = useState(false);
+  // Async page replies must not land on a different session (open A, click "earlier", open B).
+  const viewerSidRef = useRef<string | null>(sessionId);
+  viewerSidRef.current = sessionId;
   useEffect(() => subscribeViewerSession(() => setSessionId(viewerSessionId())), []);
   useEffect(() => {
     if (!sessionId) { setData(null); setErr(null); setLoadingEarlier(false); setLoadingAll(false); return; }
@@ -749,6 +752,7 @@ function renderArchivedViewer(props: any, face?: string) {
       const r = await fetch(apiUrl(`/api/extensions/session-manager/archive/session/${sessionId}?offset=${offset}&limit=${VIEWER_PAGE}`));
       if (!r.ok) throw new Error(String(r.status));
       const page = await r.json();
+      if (viewerSidRef.current !== sessionId) return;
       setData((prev: any) => (prev
         ? { ...prev, messages: [...page.messages, ...prev.messages], offset: page.offset, total: page.total, partial: page.partial, roleCounts: page.roleCounts ?? prev.roleCounts }
         : page));
@@ -766,6 +770,7 @@ function renderArchivedViewer(props: any, face?: string) {
       const r = await fetch(apiUrl(`/api/extensions/session-manager/archive/session/${sessionId}`));
       if (!r.ok) throw new Error(String(r.status));
       const full = await r.json();
+      if (viewerSidRef.current !== sessionId) return;
       setData(full);
     } catch { /* keep the windowed data; the next filter change retries */ }
     finally { setLoadingAll(false); }
