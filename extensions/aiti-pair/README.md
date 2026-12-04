@@ -48,7 +48,7 @@ Manual install: place this package at `~/.pi/web/extensions/aiti-pair/` and relo
 ## Documentation
 
 - aiti-devtools (the bridge this pairs with): <https://aiti.pw/en/devtools/>
-- Extension registry: <https://aiti.pw/extensions.html> · machine-readable <https://aiti.pw/extensions.json>
+- Extension registry: <https://aiti.pw/extensions/> · machine-readable <https://aiti.pw/extensions.json>
 
 ## License
 

@@ -23,7 +23,7 @@ Manual install: place this package at `~/.pi/web/extensions/aiti-debug-inject/` 
 
 - Documentation (English): <https://aiti.pw/en/extensions/aiti-debug-inject.html>
 - 文档（中文）: <https://aiti.pw/extensions/aiti-debug-inject.html>
-- Extension registry: <https://aiti.pw/extensions.html> · machine-readable <https://aiti.pw/extensions.json>
+- Extension registry: <https://aiti.pw/extensions/> · machine-readable <https://aiti.pw/extensions.json>
 
 ## License
 

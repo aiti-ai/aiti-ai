@@ -48,7 +48,7 @@
 ## 文档
 
 - aiti-devtools（所连接的桥）: <https://aiti.pw/devtools/>
-- 扩展注册表: <https://aiti.pw/extensions.html> · machine-readable <https://aiti.pw/extensions.json>
+- 扩展注册表: <https://aiti.pw/extensions/> · machine-readable <https://aiti.pw/extensions.json>
 
 ## 许可证
 

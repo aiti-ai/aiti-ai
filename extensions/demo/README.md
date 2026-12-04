@@ -31,7 +31,7 @@ Full-slot demo extension — for framework validation, covering every extension 
 
 - 中文完整文档（aiti-docs）: <https://aiti.pw/extensions/demo.html>
 - English docs: <https://aiti.pw/en/extensions/demo.html>
-- 扩展注册表 / registry: <https://aiti.pw/extensions.html> · machine-readable <https://aiti.pw/extensions.json>
+- 扩展注册表 / registry: <https://aiti.pw/extensions/> · machine-readable <https://aiti.pw/extensions.json>
 
 ## License
 

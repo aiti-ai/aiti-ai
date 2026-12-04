@@ -21,7 +21,7 @@ Deployed as part of the aiti-agent extension system (extman install / deploy scr
 
 - Full docs, Chinese (aiti-docs): <https://aiti.pw/guide/ext-services.html>
 - English docs: <https://aiti.pw/en/guide/ext-services.html>
-- Extension registry: <https://aiti.pw/extensions.html> · machine-readable <https://aiti.pw/extensions.json>
+- Extension registry: <https://aiti.pw/extensions/> · machine-readable <https://aiti.pw/extensions.json>
 
 ## License
 

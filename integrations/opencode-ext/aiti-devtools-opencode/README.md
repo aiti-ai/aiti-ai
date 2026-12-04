@@ -53,7 +53,7 @@ node scripts/test-web-ext.mjs --with-pkg --only e2e-bridge
 
 - 中文完整文档（aiti-docs）: <https://aiti.pw/extensions/aiti-devtools-opencode.html>
 - English docs: <https://aiti.pw/en/extensions/aiti-devtools-opencode.html>
-- 扩展注册表 / registry: <https://aiti.pw/extensions.html> · machine-readable <https://aiti.pw/extensions.json>
+- 扩展注册表 / registry: <https://aiti.pw/extensions/> · machine-readable <https://aiti.pw/extensions.json>
 
 ## License
 

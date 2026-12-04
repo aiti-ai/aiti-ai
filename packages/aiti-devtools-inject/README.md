@@ -24,7 +24,7 @@ npm install -D @aiti-ai/aiti-devtools-inject
 
 - Documentation (English): <https://aiti.pw/en/devtools/inject.html>
 - 文档（中文）: <https://aiti.pw/devtools/inject.html>
-- Extension registry: <https://aiti.pw/extensions.html> · machine-readable <https://aiti.pw/extensions.json>
+- Extension registry: <https://aiti.pw/extensions/> · machine-readable <https://aiti.pw/extensions.json>
 
 ## License
 

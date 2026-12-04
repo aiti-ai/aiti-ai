@@ -63,7 +63,7 @@ const audio = await tts.readCached(items[0].key); // { buffer, ext, contentType 
 
 - Documentation (English): <https://aiti.pw/en/extensions/aiti-ai-speek.html>
 - 文档（中文）: <https://aiti.pw/extensions/aiti-ai-speek.html>
-- Extension registry: <https://aiti.pw/extensions.html> · machine-readable <https://aiti.pw/extensions.json>
+- Extension registry: <https://aiti.pw/extensions/> · machine-readable <https://aiti.pw/extensions.json>
 
 ## License
 

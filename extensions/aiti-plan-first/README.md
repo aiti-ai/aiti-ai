@@ -37,7 +37,7 @@ AI development, plan first then act — aiti-git-trace event awareness (push-lis
 
 - 中文完整文档（aiti-docs）: <https://aiti.pw/extensions/aiti-plan-first.html>
 - English docs: <https://aiti.pw/en/extensions/aiti-plan-first.html>
-- 扩展注册表 / registry: <https://aiti.pw/extensions.html> · machine-readable <https://aiti.pw/extensions.json>
+- 扩展注册表 / registry: <https://aiti.pw/extensions/> · machine-readable <https://aiti.pw/extensions.json>
 
 ## License
 
