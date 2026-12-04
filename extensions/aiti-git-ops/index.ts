@@ -116,7 +116,9 @@ export default {
           case "log": return json({ ok: true, ...(await engine.gitLog(cwd, body?.cursor ?? 0, 50, body?.ref)) });
           case "checkout": return json(await engine.gitCheckout(cwd, body?.ref, body?.mode));
           case "branch-create": return json(await engine.gitBranchCreate(cwd, body?.name, body?.from, body?.checkout !== false));
-          case "branch-delete": return json(await engine.gitBranchDelete(cwd, body?.name));
+          case "branch-delete": return json(await engine.gitBranchDelete(cwd, body?.name, !!body?.force));
+          case "branch-rename": return json(await engine.gitBranchRename(cwd, body?.name, body?.newName));
+          case "merge-base": return json({ ok: true, ...(await engine.gitMergeBase(cwd, body?.refs)) });
           case "tags": return json({ ok: true, ...(await engine.gitTags(cwd)) });
           case "tag-create": return json(await engine.gitTagCreate(cwd, body?.name, body?.ref, body));
           case "commit-show": return json({ ok: true, ...(await engine.gitCommitShow(cwd, body?.sha)) });

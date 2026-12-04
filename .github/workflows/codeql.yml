@@ -1,0 +1,35 @@
+# codeql.yml — weekly CodeQL scan (javascript-typescript, build-mode: none).
+# Schedule + manual only, deliberately: no pull_request/push triggers, so the
+# PR surface stays quiet while the scan baseline matures. Findings land in the
+# Security tab (maintainers only) and are invisible to anonymous visitors.
+
+name: CodeQL
+
+on:
+  schedule:
+    - cron: "23 3 * * 1" # Mondays, off the hour
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  security-events: write
+
+concurrency:
+  group: codeql-${{ github.workflow }}
+  cancel-in-progress: true
+
+jobs:
+  analyze:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4.4.0
+        with:
+          persist-credentials: false
+      - uses: github/codeql-action/init@v3.39.5
+        with:
+          languages: javascript-typescript
+          build-mode: none
+      - uses: github/codeql-action/analyze@v3.39.5
+        with:
+          category: "/language:javascript-typescript"

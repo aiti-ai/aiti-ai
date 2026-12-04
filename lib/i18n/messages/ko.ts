@@ -2203,6 +2203,7 @@ export const koLocale: LocalePlugin = {
     "session.editHereRollbackFailed": "Edit-from-here: session rollback failed, please retry",
     "chat.editHereVeilHint": "On send, everything after the marked message leaves this branch (still recoverable via branch history)",
     "session.modelRefreshFailed": "Failed to refresh model list: {error}",
+    "session.notReported": "Not reported",
     "money.dualSuffix": "(¥{v})",
     "money.dualSmallSuffix": "(<¥{v})",
     "money.fxNote": "FX rate {rate} · {source}",

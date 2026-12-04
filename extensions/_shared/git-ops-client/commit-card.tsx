@@ -16,6 +16,7 @@
  */
 import { useCallback, useEffect, useRef, useState } from "react";
 import { buildAtText, openNewSessionWithExtSvc } from "../new-session-cwd";
+import { openGitReviewRange } from "./review-open.mjs";
 import { makeT } from "./i18n.mjs";
 
 export interface CommitCardProps {
@@ -101,40 +102,12 @@ export function CommitCard(p: CommitCardProps) {
   }, []);
 
   const openInReview = async (opts?: { files?: string[] }): Promise<boolean> => {
-    let openSvc = p.extSvc?.("aiti-git-review.open") as ((o: any) => void) | undefined;
-    let workSvc = p.extSvc?.("aiti-git-review.work") as (() => void) | undefined;
-    if (!openSvc && p.ensureMaterialized) {
-      // aiti-git-review is lazy: materialize deterministically (idempotent), then re-read
-      try { await p.ensureMaterialized("aiti-git-review"); } catch { /* old host / provider disabled — degrade below */ }
-      openSvc = p.extSvc?.("aiti-git-review.open") as ((o: any) => void) | undefined;
-      workSvc = p.extSvc?.("aiti-git-review.work") as (() => void) | undefined;
-    }
     const full = commitRef();
-    if (!openSvc) return false;
     if (!full || info?.parents?.length === 0) return false; // root commit has no base; the picker decides manually
-    openSvc({
-      path: p.repoDir,
-      base: full + "^",
-      ref2: full,
-      ...(opts?.files?.length ? { files: opts.files } : {}),
+    return openGitReviewRange({
+      extSvc: p.extSvc, ensureMaterialized: p.ensureMaterialized, onExtServiceChange: p.onExtServiceChange,
+      open: { path: p.repoDir, base: full + "^", ref2: full, ...(opts?.files?.length ? { files: opts.files } : {}) },
     });
-    // Present the UI: ".open" may still be the early stub (records G.open only — the real
-    // presenter registers in the review UI's first-mount effect). ".work" = applyOpen(G.open),
-    // idempotent; if not registered yet, subscribe once (no polling) and present on "up".
-    const presentWork = () => { const w = p.extSvc?.("aiti-git-review.work") as (() => void) | undefined; try { typeof w === "function" && w(); } catch { /* ignore */ } };
-    if (typeof workSvc === "function") { try { workSvc(); } catch { /* open already set the state */ } return true; }
-    if (p.onExtServiceChange) {
-      let off: (() => void) | null | undefined = null;
-      off = p.onExtServiceChange((key, phase) => {
-        if (key !== "aiti-git-review.work" || phase !== "up") return;
-        try { off && off(); } catch { /* ignore */ }
-        presentWork();
-      });
-      // Re-check after subscribing (race: "up" fired between the read and the subscribe)
-      const wNow = p.extSvc?.("aiti-git-review.work") as (() => void) | undefined;
-      if (typeof wNow === "function") { try { off && off(); } catch { /* ignore */ } try { wNow(); } catch { /* ignore */ } }
-    }
-    return true;
   };
 
   const atNewSession = async (text: string, targetDir: string) => {

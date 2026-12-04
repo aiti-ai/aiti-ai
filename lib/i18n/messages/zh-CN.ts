@@ -325,6 +325,7 @@ export const zhCNLocale: LocalePlugin = {
     "session.output": "输出",
     "session.cacheRead": "缓存读取",
     "session.cacheWrite": "缓存写入",
+    "session.notReported": "未上报",
     "session.cost": "费用",
     "session.credits": "消耗积分",
     "session.context": "上下文",

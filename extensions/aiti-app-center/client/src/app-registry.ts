@@ -269,11 +269,41 @@ export function movePinned(appId: string, delta: number): void {
 export const TOGGLE_PREFIX = "toggle:";
 export function isToggleId(id: string): boolean { return id.startsWith(TOGGLE_PREFIX); }
 
-/** widget 卡资格（widget 融合卡列表方案 2026-12-03）：自绘条目（有 render）且没有 cjk-ok
- *  meta.onClick —— 有 onClick 的自绘条目已由 buildApps 生成 action 卡（静态 icon、 cjk-ok
- *  可异位重放），widget 集再收它会重复（实测 speek:follow / pair / plan-first 三例）。 cjk-ok */
+/** Case/space-insensitive label key for dedupe: the same entry often surfaces from two
+ *  slots with slightly different label casing (observed: session-manager's toolbar card
+ *  "All sessions" vs rightFileDock panel card "All Sessions" — case-sensitive keys let
+ *  both through). Same extId is always part of the comparison, so cross-extension
+ *  same-name cards (host Debug vs aiti-devtools) never merge. */
+export function normLabelKey(label: string): string {
+  return label.replace(/\s+/g, " ").trim().toLowerCase();
+}
+
+/** Widget cards shadow same-extension cards that describe the same feature: identical
+ *  composite id (the exact same host entry) OR the same normalized label within one
+ *  extension (two slots declaring the same feature under slightly different ids/labels —
+ *  observed: git-trace watch/timeline, containers open/command, pair). The widget card
+ *  wins (live icon). */
+export function filterShadowedByWidgets(base: AppDescriptor[], widgetApps: AppDescriptor[]): AppDescriptor[] {
+  if (widgetApps.length === 0) return base;
+  const composite = new Set<string>();
+  const labels = new Set<string>();
+  for (const w of widgetApps) {
+    composite.add(w.id.slice("widget:".length));
+    labels.add(`${w.extId}\n${normLabelKey(w.label)}`);
+  }
+  return base.filter((a) => {
+    if (a.kind === "toggle") return true;
+    if (composite.has(a.id.slice(a.id.indexOf(":") + 1))) return false;
+    return !labels.has(`${a.extId}\n${normLabelKey(a.label)}`);
+  });
+}
+
+/** Widget-card eligibility (widget-merge plan 2026-12-03, rev 2): any self-drawn entry
+ *  (has render) becomes a widget card — the live icon wins over a static one (state
+ *  colors/badges are real, e.g. plan-first's status color, speek's active state). The
+ *  same-compositeId static action card yields at merge time (app-center widgetApps). */
 export function isWidgetEligible(it: { render?: unknown; meta?: { onClick?: unknown } } | null | undefined): boolean {
-  return typeof it?.render === "function" && typeof it?.meta?.onClick !== "function";
+  return typeof it?.render === "function";
 }
 
 /**
@@ -519,7 +549,7 @@ export function buildApps(input: {
   const best = new Map<string, AppDescriptor>();
   const order: string[] = [];
   for (const a of out) {
-    const key = `${a.kind === "toggle" ? "t" : "e"}\n${a.extId}\n${a.label}`;
+    const key = `${a.kind === "toggle" ? "t" : "e"}\n${a.extId}\n${normLabelKey(a.label)}`;
     const prev = best.get(key);
     if (!prev) { best.set(key, a); order.push(key); continue; }
     const keep = rank(a.kind) < rank(prev.kind) ? a : prev;

@@ -13,9 +13,9 @@
  * 组件经 subscribe() 订阅变化（React useSyncExternalStore / useState+useEffect）。
  */
 
-import { toSpeechSegments, filterSegments, chunkFileForSpeech } from "./toSpeechText.js";
+import { toSpeechSegments, filterSegments, chunkFileForSpeech, leanText } from "./toSpeechText.js";
 import { extSvc, t } from "./host-shim.ts";
-import { pickStartSegIndex } from "./highlight.js";
+import { pickStartSegIndex, normKey, scoreRowMatch } from "./highlight.js";
 
 const LS_SETTINGS = "aiti-ai-speek:settings";
 const LS_FOLLOW = "aiti-ai-speek:follow";
@@ -659,11 +659,23 @@ function resetWindow() {
   state.curSegFrom = 0;
 }
 
+/** Assistant message bodies inside the active transcript. Scoped to the chat scroll container:
+ *  markdown rendered elsewhere on the page (extension panels, file/doc previews, AI window) must
+ *  never be mistaken for the assistant message the user is looking at. */
+function assistantBodies() {
+  try {
+    const scope = document.querySelector("[data-chat-scroll]") || document;
+    return Array.from(scope.querySelectorAll(".markdown-body:not(.markdown-user-message)"));
+  } catch {
+    return [];
+  }
+}
+
 /** 当前视口内第一条可见的 assistant 消息 entryId（跟读/续播定位用） */
 function visibleEntryId() {
   try {
     const vh = window.innerHeight;
-    const bodies = Array.from(document.querySelectorAll(".markdown-body:not(.markdown-user-message)"));
+    const bodies = assistantBodies();
     const hit = bodies.find((b) => {
       const r = b.getBoundingClientRect();
       return r.height > 0 && r.bottom > 0 && r.top < vh;
@@ -699,14 +711,15 @@ export function visibleStartHint() {
       const r0 = sel.getRangeAt(0);
       const host = r0.startContainer.nodeType === 1 ? r0.startContainer : r0.startContainer.parentElement;
       const mb = host ? host.closest(".markdown-body:not(.markdown-user-message)") : null;
-      const wrap = mb ? mb.closest("[data-entry-id]") : null;
+      // transcript-only: a selection inside an extension panel / preview is not a message start
+      const wrap = mb && mb.closest("[data-chat-scroll]") ? mb.closest("[data-entry-id]") : null;
       const txt = String(sel.toString() || "").trim();
       if (wrap && txt) {
         return { sourceId: wrap.getAttribute("data-entry-id"), startTexts: [txt.slice(0, 120)] };
       }
     }
     // ② first assistant message intersecting the viewport + its visible blocks (document order, cap 5)
-    const bodies = Array.from(document.querySelectorAll(".markdown-body:not(.markdown-user-message)"));
+    const bodies = assistantBodies();
     let hitBody = null;
     for (const b of bodies) {
       const r = b.getBoundingClientRect();
@@ -740,6 +753,51 @@ export function visibleStartHint() {
   } catch {
     return null;
   }
+}
+
+/** Guard: a visible-start hint is usable only when its entry belongs to the target session's own
+ *  message list. During a session switch the transcript DOM can still be rendering the previous
+ *  session — anchoring on that foreign entry starts the read at the list tail (wrong message,
+ *  wrong paragraph). Pure helper (node-testable). */
+export function hintBelongsToSession(hint, list) {
+  return !!(hint && hint.sourceId && Array.isArray(list) && list.some((it) => it && it.id === hint.sourceId));
+}
+
+/** Pure matcher: pick the message whose text best matches the visible-start needles.
+ *  entries: [{ id, text }] in document order. Exact containment wins; otherwise score the first
+ *  160 needle chars against the message's first 1200 chars (verbalized sentences / markdown noise
+ *  make full-message LCS too expensive). Returns { id, score } or null (below threshold). */
+export function bestTextMatch(needles, entries) {
+  if (!Array.isArray(needles) || !Array.isArray(entries)) return null;
+  const keys = needles.map((s) => normKey(leanText(String(s || "")))).filter(Boolean);
+  if (!keys.length) return null;
+  let bestId = null, bestScore = 0;
+  for (const e of entries) {
+    if (!e || !e.id) continue;
+    const hay = normKey(leanText(String(e.text || "")));
+    if (!hay) continue;
+    for (const needle of keys) {
+      const sc = hay.includes(needle) ? 1 : scoreRowMatch(needle.slice(0, 160), hay.slice(0, 1200));
+      if (sc > bestScore) { bestScore = sc; bestId = e.id; }
+      if (bestScore >= 0.99) break;
+    }
+    if (bestScore >= 0.99) break;
+  }
+  return bestScore >= 0.6 ? { id: bestId, score: bestScore } : null;
+}
+
+/** id-space mismatch fallback: the page renders external `ext-<i>` paging ids for live/bridged
+ *  sessions while the read list uses file entry ids, so the hint's entry id is not in the list.
+ *  Map the hint text onto the read list by comparing it with the last N messages' text (text is
+ *  shared; only the id space differs). Returns a list id or null. */
+async function pickStartIdByText(sessionId, list, hint) {
+  if (!hint || !Array.isArray(hint.startTexts) || !hint.startTexts.length || !list.length) return null;
+  const recent = list.slice(-30);
+  let textMap = {};
+  try { textMap = await ensureTexts(sessionId, recent.map((m) => m.id)); } catch { return null; }
+  const entries = recent.map((m) => ({ id: m.id, text: textMap[m.id] || "" }));
+  const hit = bestTextMatch(hint.startTexts, entries);
+  return hit ? hit.id : null;
 }
 
 /** 清除率 (速度裁剪) */
@@ -1025,16 +1083,41 @@ export async function readFileText(payload) {
 }
 
 // ── 三个对外入口 ──
+/** Serializes resume: the follow effect can fire twice (host snapshot re-render + list change)
+ *  and the async text-mapping step is slow enough for the second call to land at a different
+ *  position — the later start would yank the reader away from the first. Only the newest call may
+ *  start playback. */
+let resumeSeq = 0;
+/** Invalidates an in-flight startFollowFromPageTop retry chain (set by resume/start across functions). */
+let startFollowSeq = 0;
+
 /** 进入/切 session：从上次读完位置续读 */
-export function resumeSessionFromLastPos(sessionId) {
+export async function resumeSessionFromLastPos(sessionId) {
   if (!sessionId) return;
+  const seq = ++resumeSeq;
+  startFollowSeq += 1; // a pending start-retry chain must not start playback behind this resume
   lastIntentionalStartAt = Date.now(); // 主动恢复——settle 不抢
   // Where the user is looking wins (selection/visible row); fall back to lastReadPos only when the
   // DOM is unusable. The old behavior unconditionally resumed at the head of the last-read message —
   // the user could be looking somewhere else and get yanked back to re-read old content on toggle.
+  await ensureSessionLoaded(sessionId);
+  if (seq !== resumeSeq) return; // a newer resume superseded this one
+  const list = state.msgList[sessionId] || [];
   const hint = visibleStartHint();
-  if (hint && hint.sourceId) {
+  // DOM-ownership guard: this runs right after a session switch, when the transcript may still be
+  // rendering the previous session. A hint whose entry is not in [this session's list] belongs to
+  // the old session — using it would anchor the follow-read to a foreign entry and fall back to the
+  // list tail (wrong message, wrong paragraph) instead of where the user is looking.
+  if (hintBelongsToSession(hint, list)) {
     playAtSourceId(sessionId, hint.sourceId, { startTexts: hint.startTexts, noMinChars: true });
+    return;
+  }
+  // Same-session text-space mismatch (page ext-<i> vs file entry ids): map the visible hint text
+  // onto the list so the read starts at what the user sees instead of the list tail.
+  const textId = await pickStartIdByText(sessionId, list, hint);
+  if (seq !== resumeSeq) return; // a newer resume won while the text map was loading
+  if (textId) {
+    playAtSourceId(sessionId, textId, { startTexts: hint && hint.startTexts, noMinChars: true });
     return;
   }
   const lastPos = lastReadPos[sessionId];
@@ -1047,19 +1130,38 @@ export function resumeSessionFromLastPos(sessionId) {
  *  message intersecting the viewport (read the row being looked at, not the message head) */
 export function startFollowFromPageTop(sessionId) {
   if (!sessionId) return;
+  const seq = ++startFollowSeq;
   ensureSessionLoaded(sessionId).then(() => {
     // DOM-ready retry: hint is unavailable while the message stream has not rendered yet (fresh page)
     // → 等几个 tick 再取，避免误兑底到「最后一条」（220/220 而非视口的 214/220）
     let tries = 0;
+    let triedHintKey = "";
     const pick = () => {
+      if (seq !== startFollowSeq) return; // a newer start superseded this async retry chain
+      const list = state.msgList[sessionId] || [];
       const hint = visibleStartHint();
-      if (hint && hint.sourceId) {
+      // same DOM-ownership guard as resumeSessionFromLastPos: only start at a hint that belongs to
+      // this session's transcript (a fresh page may still show the previous session's rows)
+      if (hintBelongsToSession(hint, list)) {
         playAtSourceId(sessionId, hint.sourceId, { startTexts: hint.startTexts, noMinChars: true });
         return;
       }
+      // id-space mismatch: map the visible hint text onto the list (once per distinct hint), then
+      // continue the normal retry/fallback path when it misses
+      const hintKey = hint && hint.startTexts ? hint.startTexts.join("|").slice(0, 240) : "";
+      if (hint && hintKey && hintKey !== triedHintKey) {
+        triedHintKey = hintKey;
+        pickStartIdByText(sessionId, list, hint).then((id) => {
+          if (seq !== startFollowSeq) return;
+          if (id) { playAtSourceId(sessionId, id, { startTexts: hint.startTexts, noMinChars: true }); return; }
+          if (++tries < 6) { setTimeout(pick, 200); return; }
+          if (list.length) playAtSourceId(sessionId, list[list.length - 1].id);
+        }).catch(() => { if (seq === startFollowSeq && ++tries < 6) setTimeout(pick, 200); });
+        return;
+      }
       if (++tries < 6) { setTimeout(pick, 200); return; }
-      if (state.msgList[sessionId] && state.msgList[sessionId].length) {
-        playAtSourceId(sessionId, state.msgList[sessionId][state.msgList[sessionId].length - 1].id);
+      if (list.length) {
+        playAtSourceId(sessionId, list[list.length - 1].id);
       }
     };
     pick();

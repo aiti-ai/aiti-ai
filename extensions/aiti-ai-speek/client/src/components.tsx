@@ -9,7 +9,7 @@
 import { useState, useEffect, useRef, useCallback } from "react";
 import { DEFAULT_RULES } from "@aiti-ai/tts-polyphone";
 import { createPortal, t } from "./host-shim";
-import { getRootSessionId } from "./session-svc";
+import { getRootSessionId, subscribeRootSession } from "./session-svc";
 import {
   getState, subscribe, setSettings, toggleFollow, setBarVisible,
   pause, resume, skip, prev, stop, subscribeSession, unsubscribeSession,
@@ -21,6 +21,18 @@ import {
   setFeatureFlagApi, setFeatureValueApi, localReady, setSettingsOpener, loadPronounceRules,
 } from "./speaker";
 import { highlightSegment, clearHighlight, noteUserScroll, scrollProgrammatic, smartScrollToRow, jumpToPlayRow, isUserDrifted, resolveDrift } from "./highlight";
+
+/** Canonical session id, re-rendering on change. The host shim exposes only the basic hooks
+ *  (no useSyncExternalStore), so subscribe with useState + useEffect. */
+function useRootSessionId() {
+  const [id, setId] = useState(getRootSessionId);
+  useEffect(() => {
+    const sync = () => setId(getRootSessionId());
+    sync(); // a snapshot update may land between render and effect
+    return subscribeRootSession(sync);
+  }, []);
+  return id;
+}
 
 // ── 自持样式层（幂等注入）──────────────────────────────────────────────────
 let styleInjected = false;
@@ -189,7 +201,7 @@ export function HeavyFollowToggle(props) {
   //   而消息列表/文本在「root uuid」（URL ?session=，readSession 按它可读）——列表键必须用 root，订阅键用 agent。
   // 统一会话服务（pi-web.session）：root id 仅在会话 active 时取用（URL 未验证 id 不再直读——
   // 已删除会话会产生幻影读取）；服务缺席/resolving/none → null，listId 自然降级到 agentId。
-  const rootId = getRootSessionId();
+  const rootId = useRootSessionId();
   const agentId = props?.currentSession?.id || null;
   const listId = rootId || agentId;        // 列表/文本/播放键（root 优先）
   const sseId = agentId || rootId;         // SSE 订阅/steer 键（agent 优先——广播桶在 agent 侧）
@@ -203,7 +215,18 @@ export function HeavyFollowToggle(props) {
     //   readFileText critical window) — a listId change (the user switching AI sessions) must pass through:
     //   stop file read and switch to the new session normally (otherwise a lingering fileBucket swallows settled/updating via the fileMode early return → AI-message follow positioning breaks / double-fires; regression verified 2026-11-17).
     if (st.fileBucket && prevListIdRef.current === listId) return;
-    if (listId && st.followOn) {
+    // Defer one microtask: AppShell publishes the active-session snapshot in a *parent* effect,
+    // which React runs after this child effect. On a session switch the render-time rootId is
+    // therefore still the previous session — resuming immediately would set up/read the old
+    // transcript (wrong session, wrong paragraph). The microtask runs after the publish; when the
+    // canonical id moved, this render is stale: skip it and let the useRootSessionId re-render
+    // drive the switch with the new id.
+    let stale = false;
+    Promise.resolve().then(() => {
+      if (stale) return;
+      const liveRoot = getRootSessionId();
+      if (liveRoot && liveRoot !== rootId) return; // snapshot advanced: the re-render handles it
+      if (!listId || !getState().followOn) { unsubscribeSession(); return; }
       setCurrentSession(listId);
       subscribeSession(sseId, listId);
       // 页面加载/刷新：跟读已开 → 确定性自动恢复（不依赖 PlaybackBar effect 时序）；
@@ -217,9 +240,8 @@ export function HeavyFollowToggle(props) {
         resumeSessionFromLastPos(listId);
       }
       prevListIdRef.current = listId;
-    } else {
-      unsubscribeSession();
-    }
+    });
+    return () => { stale = true; };
   }, [listId, sseId, st.followOn, st.fileBucket]);
   // 三态：关 / 开（普通开启）/ 读中·播放条藏（条被隐藏时的恢复态，点按打开条）。
   // 中间态只由「跟读开着 + 条没显示」决定（不依赖 playing：停止后条藏也显示——否则一点就误关跟读）。
@@ -258,7 +280,7 @@ export function AssistantMessageAction(props) {
   const text = props?.text || "";
   const sourceId = props?.entryId || props?.messageId || null;
   // 双 id 容错：host 可能传 root 或 agent 侧 id——以统一服务 root（active 后）为准，缺失才用 props（gate 内已按 activeSessionId 校验）
-  const sessionId = getRootSessionId() || props?.sessionId || null;
+  const sessionId = useRootSessionId() || props?.sessionId || null;
   // 当前正在读的是不是这一条（sourceId 匹配）
   const readingThis = !!sourceId && currentSourceId() === sourceId && st.playing;
   if (!text || !text.trim()) return null;
@@ -335,7 +357,7 @@ let barSlotTaken = false;
 export function PlaybackBar(props) {
   const st = useSpeekState();
   // 双 id：列表/播放/高亮键 = root（统一服务 active 后取用，readSession 可读）；steer 键 = agent（props，广播/注入桶）
-  const rootId = getRootSessionId();
+  const rootId = useRootSessionId();
   const agentId = props?.currentSession?.id || null;
   const sessionId = rootId || agentId;
   const steerId = agentId || rootId;

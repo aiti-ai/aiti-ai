@@ -715,7 +715,21 @@ export async function attachSessionProjectInfo(sessions: SessionInfo[]): Promise
   // Lazy import: keeps session-reader importable without the git/worktree
   // chain in node tests (same rationale as loadAllSessions above).
   const { resolveProject } = await import("./worktree.ts");
-  const uniqueCwds = [...new Set(sessions.map((s) => s.cwd).filter(Boolean))];
+  // A subagent runner transcript (…/run-N/session.jsonl) belongs to the project of
+  // the session that launched it: its header cwd is the runner's own workdir (often
+  // a worktree), which would file the run under a project the parent's sidebar never
+  // groups under. Project resolution inherits the parent session's cwd when it is in
+  // the same batch; the row keeps its own cwd for display. Sessions without a
+  // resolvable parent resolve by their own cwd, exactly as before.
+  const cwdById = new Map(sessions.map((s) => [s.id, s.cwd] as const));
+  const effectiveCwds = sessions.map((s) => {
+    if (s.parentSessionId && /\/run-\d+\/session\.jsonl$/.test(s.path)) {
+      const parent = cwdById.get(s.parentSessionId);
+      if (parent) return parent;
+    }
+    return s.cwd;
+  });
+  const uniqueCwds = [...new Set(effectiveCwds.filter(Boolean))];
   const projectByCwd = new Map<string, ProjectInfo>();
   // Batched concurrency: on a cold start a wave of dozens of git spawns would queue for seconds on a busy event loop; yield between batches.
   const RESOLVE_BATCH = 8;
@@ -729,8 +743,8 @@ export async function attachSessionProjectInfo(sessions: SessionInfo[]): Promise
     }
   }
 
-  return sessions.map((session) => {
-    const project = session.cwd ? projectByCwd.get(session.cwd) : undefined;
+  return sessions.map((session, i) => {
+    const project = effectiveCwds[i] ? projectByCwd.get(effectiveCwds[i]) : undefined;
     const projectRoot = project?.projectRoot ?? session.cwd;
     return {
       ...session,

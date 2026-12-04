@@ -10,11 +10,14 @@ import { getHandle } from "../session/handle-store.ts";
  * entryIds} file form, so extensions that readSession in file form (ai-speek
  * follow-read etc.) consume them with zero changes.
  *
- * entryId is synthesized from the message index (liveHistory only grows, never
- * shrinks, so the index is stable for the lifetime of this handle; cross-call
- * consistency is the matching precondition for ai-speek's idsOnly→messages-content
- * two-phase fetch); after the handle is disposed it leaves the store and this
- * function returns null (consumers take the empty branch as "session gone"). */
+ * entryId follows the page transcript contract (`ext-<index>`, see
+ * lib/external-session-paging.ts) so a consumer's ids match the `data-entry-id`
+ * values the page renders for the same handle (file entry uuids would not).
+ * liveHistory only grows, never shrinks, so the index is stable for the lifetime of
+ * this handle; cross-call consistency is the matching precondition for ai-speek's
+ * idsOnly→messages-content two-phase fetch. After the handle is disposed it leaves
+ * the store and this function returns null (consumers take the empty branch as
+ * "session gone"). */
 export async function readLiveHandleSession(id: string): Promise<{ messages: unknown[]; entryIds: string[] } | null> {
   const handle = getHandle(id);
   if (!handle?.getMessages) return null;
@@ -27,7 +30,7 @@ export async function readLiveHandleSession(id: string): Promise<{ messages: unk
         const o = m as { role?: unknown; content?: unknown };
         return { role: o.role, content: o.content };
       }),
-      entryIds: msgs.map((_, i) => `${id}:msg-${i}`),
+      entryIds: msgs.map((_, i) => `ext-${i}`),
     };
   } catch {
     return null;

@@ -10,7 +10,7 @@
  * 消费方：SidebarContentDock（接管态 DockBody headerActions）与 SidebarDock（回退态头行）。
  */
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { apiUrl, getExtService, onExtServiceChange, getLocale, createPortal } from "../host-shim";
+import { apiUrl, getExtService, onExtServiceChange, ensureMaterialized, getLocale, createPortal } from "../host-shim";
 import { BranchPanel } from "@aiti-ai/ext-shared/git-ops-client/branch-panel";
 import { createGitOpsApi } from "@aiti-ai/ext-shared/git-ops-client/api";
 import type { WorktreeRuntime } from "./use-worktree";
@@ -169,6 +169,10 @@ export function useBranchChip(opts: {
       open={open}
       onClose={() => setOpen(false)}
       anchor={anchor}
+      extSvc={getExtService}
+      ensureMaterialized={ensureMaterialized}
+      onExtServiceChange={onExtServiceChange}
+      createPortal={createPortal}
       projectRoot={worktree.state?.projectRoot ?? null}
       worktrees={worktree.state?.worktrees ?? []}
       currentWorktreePath={worktree.currentWorktreePath}

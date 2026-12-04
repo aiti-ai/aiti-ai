@@ -44,8 +44,7 @@ on:
           - "false"
 
 permissions:
-  contents: write # gh release edit --latest / tag sync push
-  packages: write # GHCR latest retag (buildx imagetools create push)
+  contents: read
 
 env:
   IMAGE: aitiai/pi-web
@@ -56,35 +55,46 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4.4.0
         with:
           node-version: 22
           registry-url: "https://registry.npmjs.org" # NODE_AUTH_TOKEN -> ~/.npmrc
       - name: Promote npm dist-tags (next -> latest)
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+          TAG: ${{ inputs.tag }}
+          DRY_RUN: ${{ inputs.dry_run }}
+          PIN: ${{ inputs.pin }}
         run: |
-          ARGS=(--tag "${{ inputs.tag }}" --registry https://registry.npmjs.org)
-          [ "${{ inputs.dry_run }}" = "true" ] && ARGS+=(--dry-run)
-          [ "${{ inputs.pin }}" = "true" ] && ARGS+=(--pin)
+          ARGS=(--tag "$TAG" --registry https://registry.npmjs.org)
+          [ "$DRY_RUN" = "true" ] && ARGS+=(--dry-run)
+          [ "$PIN" = "true" ] && ARGS+=(--pin)
           node scripts/promote-npm-disttags.mjs "${ARGS[@]}"
 
   docker:
     if: contains(inputs.targets || 'npm,docker,github,gitee', 'docker')
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    permissions:
+      packages: write # GHCR latest retag (buildx imagetools create)
     steps:
       - name: Resolve version
         id: ver
+        env:
+          TAG: ${{ inputs.tag }}
         run: |
-          V="${{ inputs.tag }}"
+          V="$TAG"
           echo "version=${V#v}" >> "$GITHUB_OUTPUT"
 
       - name: Login registries
+        env:
+          ACTOR: ${{ github.actor }}
         run: |
           echo "${{ secrets.DOCKERHUB_TOKEN }}" | docker login -u "${{ secrets.DOCKERHUB_USERNAME }}" --password-stdin
-          printf '%s' "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+          printf '%s' "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "$ACTOR" --password-stdin
           printf '%s' "${{ secrets.ALIYUN_ACR_PASSWORD }}" | docker login registry.cn-hangzhou.aliyuncs.com \
             --username "${{ secrets.ALIYUN_ACR_USERNAME }}" --password-stdin
 
@@ -121,42 +131,49 @@ jobs:
     if: contains(inputs.targets || 'npm,docker,github,gitee', 'github')
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    permissions:
+      contents: write # gh release edit --latest
     steps:
       - name: Flip the GitHub release to latest
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
+          TAG: ${{ inputs.tag }}
+          DRY_RUN: ${{ inputs.dry_run }}
         run: |
-          if [ "${{ inputs.dry_run }}" = "true" ]; then
-            gh release view "${{ inputs.tag }}" --json tagName,publishedAt
-            echo "[dry] would: gh release edit ${{ inputs.tag }} --latest"
+          if [ "$DRY_RUN" = "true" ]; then
+            gh release view "$TAG" --json tagName,publishedAt
+            echo "[dry] would: gh release edit $TAG --latest"
             echo "current latest: $(gh api repos/${{ github.repository }}/releases/latest --jq .tag_name)"
             exit 0
           fi
-          gh release edit "${{ inputs.tag }}" --latest
+          gh release edit "$TAG" --latest
           sleep 3
           LATEST=$(gh api "repos/${{ github.repository }}/releases/latest" --jq .tag_name)
-          if [ "$LATEST" != "${{ inputs.tag }}" ]; then
-            echo "::error::releases/latest is $LATEST, expected ${{ inputs.tag }}"
+          if [ "$LATEST" != "$TAG" ]; then
+            echo "::error::releases/latest is $LATEST, expected $TAG"
             exit 1
           fi
-          echo "github latest → ${{ inputs.tag }}"
+          echo "github latest → $TAG"
 
   gitee:
     if: contains(inputs.targets || 'npm,docker,github,gitee', 'gitee')
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4.4.0
         with:
           fetch-depth: 1 # shallow — only to fetch the annotated tag for the sync check
+          persist-credentials: false
 
       - name: Prune Gitee releases to the two-release shape (stable + newest next)
         env:
           AITI_GITEE_TOKEN: ${{ secrets.AITI_GITEE_TOKEN }}
+          TAG: ${{ inputs.tag }}
+          DRY_RUN: ${{ inputs.dry_run }}
         run: |
-          ARGS=(--tag "${{ inputs.tag }}")
-          [ "${{ inputs.dry_run }}" = "true" ] && ARGS+=(--dry-run)
+          ARGS=(--tag "$TAG")
+          [ "$DRY_RUN" = "true" ] && ARGS+=(--dry-run)
           node scripts/gitee-prune-releases.mjs "${ARGS[@]}"
 
       # Release creation on Gitee auto-tags its main with the release tag (pointing at
@@ -164,19 +181,20 @@ jobs:
       - name: Verify / repair the Gitee release tag
         env:
           AITI_GITEE_TOKEN: ${{ secrets.AITI_GITEE_TOKEN }}
+          TAG: ${{ inputs.tag }}
         run: |
           # The leading "+" guards against "would clobber existing tag" when the remote
           # tag already exists but differs (annotated vs lightweight).
-          git fetch --no-tags --depth=1 origin "+refs/tags/${{ inputs.tag }}:refs/tags/${{ inputs.tag }}"
-          LOCAL=$(git rev-parse "refs/tags/${{ inputs.tag }}")
+          git fetch --no-tags --depth=1 origin "+refs/tags/$TAG:refs/tags/$TAG"
+          LOCAL=$(git rev-parse "refs/tags/$TAG")
           REMOTE=$(git ls-remote "https://git:${AITI_GITEE_TOKEN}@gitee.com/aiti-ai/aiti-ai.git" \
-            "refs/tags/${{ inputs.tag }}" | cut -f1)
+            "refs/tags/$TAG" | cut -f1)
           if [ "$LOCAL" = "$REMOTE" ]; then
             echo "Gitee tag already points at $LOCAL — nothing to sync"
             exit 0
           fi
           git push --force "https://git:${AITI_GITEE_TOKEN}@gitee.com/aiti-ai/aiti-ai.git" \
-            "refs/tags/${{ inputs.tag }}:refs/tags/${{ inputs.tag }}"
+            "refs/tags/$TAG:refs/tags/$TAG"
 
   summary:
     needs: [npm, docker, github, gitee]
@@ -185,8 +203,11 @@ jobs:
     timeout-minutes: 5
     steps:
       - name: Summarize
+        env:
+          TAG: ${{ inputs.tag }}
+          DRY_RUN: ${{ inputs.dry_run }}
         run: |
-          echo "### Promote ${{ inputs.tag }} (dry_run=${{ inputs.dry_run }})" >> "$GITHUB_STEP_SUMMARY"
+          echo "### Promote $TAG (dry_run=$DRY_RUN)" >> "$GITHUB_STEP_SUMMARY"
           echo "- npm: ${{ contains(inputs.targets || 'npm,docker,github,gitee', 'npm') && (needs.npm.result || 'skipped') || 'not targeted' }}" >> "$GITHUB_STEP_SUMMARY"
           echo "- docker: ${{ contains(inputs.targets || 'npm,docker,github,gitee', 'docker') && (needs.docker.result || 'skipped') || 'not targeted' }}" >> "$GITHUB_STEP_SUMMARY"
           echo "- github: ${{ contains(inputs.targets || 'npm,docker,github,gitee', 'github') && (needs.github.result || 'skipped') || 'not targeted' }}" >> "$GITHUB_STEP_SUMMARY"

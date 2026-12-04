@@ -19,6 +19,9 @@ on:
         required: false
         default: "0.19.0-aiti"
 
+permissions:
+  contents: read
+
 jobs:
   docker-hub:
     runs-on: ubuntu-latest
@@ -28,13 +31,14 @@ jobs:
         env:
           DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
           DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+          DOCKER_TAGS: ${{ inputs.docker_tags }}
         run: |
           set -e
           JWT=$(curl -s -X POST "https://hub.docker.com/v2/users/login/" \
             -H 'Content-Type: application/json' \
             -d "{\"username\":\"$DOCKERHUB_USERNAME\",\"password\":\"$DOCKERHUB_TOKEN\"}" | jq -r .token)
           [ -n "$JWT" ] && [ "$JWT" != "null" ] || { echo "::error::Docker Hub login failed"; exit 1; }
-          IFS=',' read -ra TAGS <<< "${{ inputs.docker_tags }}"
+          IFS=',' read -ra TAGS <<< "$DOCKER_TAGS"
           for tag in "${TAGS[@]}"; do
             tag="$(echo "$tag" | xargs)"
             [ -z "$tag" ] && continue

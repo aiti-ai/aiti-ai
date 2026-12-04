@@ -24,6 +24,9 @@ import { createGitOpsApi } from "./api.mjs";
 import { assignLanes, parseGraphRows } from "./graph-lanes.mjs";
 import { graphLineStyle, GraphLaneArt, GraphRefChip } from "./graph-art";
 import { CommitCard } from "./commit-card";
+import { BranchRowMenu } from "./row-menu";
+import { openGitReviewRange } from "./review-open.mjs";
+import { buildAtText, openNewSessionWithExtSvc } from "../new-session-cwd";
 import { makeT } from "./i18n.mjs";
 
 /* ── chip badge (right end of the collapsed header; non-git / engine-absent is gated off by the consumer) ── */
@@ -102,6 +105,9 @@ export interface BranchPanelProps {
   openFile?: (absPath: string) => void;
   /** aiti-float persistence key (the panel portals to body with no data-ext-item ancestor, so it must be explicit; each consumer passes its own) */
   floatKey?: string;
+  /** Host-injected portal (host-shim createPortal) for the row "…" menu. Client bundles must NOT import react-dom
+   *  directly (some consumer vite builds leave raw process.env refs → import-time crash); absent → in-tree fallback. */
+  createPortal?: (children: any, container: Element | DocumentFragment) => any;
 }
 
 const PANEL_W = 330;
@@ -135,6 +141,11 @@ export function BranchPanel(p: BranchPanelProps) {
   const [createName, setCreateName] = useState("");
   // ── commit detail card (graph row click; the card itself lives in commit-card.tsx) ──
   const [commitSha, setCommitSha] = useState<string | null>(null);
+  // ── branch-row "…" menu + row-level ops (branch-row-menu plan §3.2) ──
+  const [rowMenu, setRowMenu] = useState<{ kind: "branch" | "remote" | "tag"; name: string; anchor: { left: number; top: number; right: number; bottom: number } } | null>(null);
+  const [hoverKey, setHoverKey] = useState<string | null>(null);
+  const [renameAt, setRenameAt] = useState<{ name: string; value: string } | null>(null);
+  const [delAt, setDelAt] = useState<{ name: string; force: boolean } | null>(null);
   const [wtNewOpen, setWtNewOpen] = useState(false);
   const [wtNewName, setWtNewName] = useState("");
   const [wtForceRemove, setWtForceRemove] = useState<string | null>(null);
@@ -216,6 +227,7 @@ export function BranchPanel(p: BranchPanelProps) {
       const target = e.target as Node | null;
       if (boxRef.current?.contains(target)) return;
       if (target && typeof (target as Element).closest === "function" && (target as Element).closest("[data-branch-chip]")) return;
+      if (target && typeof (target as Element).closest === "function" && (target as Element).closest("[data-branch-row-menu]")) return;
       p.onClose();
     };
     const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") p.onClose(); };
@@ -235,14 +247,13 @@ export function BranchPanel(p: BranchPanelProps) {
     p.onChanged?.();
   }, [refreshData, p.onChanged]);
 
-  /** Unified pipeline for the checkout family: 409 → three-way conflict card */
-  const switchTo = useCallback((ref: string) => run(async () => {
-    if (wtMode) { await openAsWorktree(ref); return; }
+  /** Checkout pipeline with the 409 three-way conflict card. Explicit (menu "Checkout") — ignores the global wtMode toggle. */
+  const doCheckout = useCallback((ref: string) => run(async () => {
     const r = await api.checkout(p.cwd, ref);
     if (r.status === 409 && r.data?.conflict) { setConflict({ ref, files: r.data.files ?? [] }); return; }
     if (r.status !== 200) { setError(r.data?.error ?? "HTTP " + r.status); return; }
     afterWrite();
-  }), [run, wtMode, api, p.cwd, afterWrite]);
+  }), [run, api, p.cwd, afterWrite]);
 
   /** Open as a worktree: switch directly when a same-named worktree exists; otherwise the host creates it (and switches project automatically) */
   const openAsWorktree = useCallback(async (branchName: string) => {
@@ -253,6 +264,12 @@ export function BranchPanel(p: BranchPanelProps) {
     if (r && typeof r === "object" && r.error) { setError(r.error); return; }
     p.onClose();
   }, [p.onCreateWorktree, p.worktrees, p.onSelectWorktree, p.onClose]);
+
+  /** Unified pipeline for the checkout family: 409 → three-way conflict card (declared after openAsWorktree — its deps array reads it at render time) */
+  const switchTo = useCallback((ref: string) => run(async () => {
+    if (wtMode) { await openAsWorktree(ref); return; }
+    await doCheckout(ref);
+  }), [run, wtMode, doCheckout, openAsWorktree]);
 
   /** Remote branch → ensure the same-named local branch first (no tracking semantics, MVP), then worktree/checkout */
   const ensureLocalBranch = useCallback(async (remoteRef: string): Promise<string | null> => {
@@ -354,6 +371,190 @@ export function BranchPanel(p: BranchPanelProps) {
 
   const repoDir = () => String(refsData?.repo || p.cwd || "");
 
+  // ── branch-row helpers (branch-row-menu plan §3.2) ──
+  const metaOf = useCallback((name: string) => refsData?.branchMeta?.[name], [refsData]);
+
+  /** Commit-age label: relative under 30 days (i18n aware), then ISO date. */
+  const fmtRel = useCallback((ts: number) => {
+    if (!ts) return "";
+    const diff = Date.now() / 1000 - ts;
+    if (diff < 60) return t("relNow");
+    if (diff < 3600) return t("relMin", Math.floor(diff / 60));
+    if (diff < 86400) return t("relHour", Math.floor(diff / 3600));
+    if (diff < 30 * 86400) return t("relDay", Math.floor(diff / 86400));
+    return new Date(ts * 1000).toISOString().slice(0, 10);
+  }, [t]);
+
+  /** Review baseline candidate for a local branch: upstream → main/master/origin/main/origin/master, skipping the row itself. */
+  const findReviewBase = useCallback((name: string) => {
+    const branchList: string[] = refsData?.branches ?? [];
+    const remoteList: string[] = refsData?.remotes ?? [];
+    const up = String(refsData?.branchMeta?.[name]?.up || "");
+    for (const c of [up, "main", "master", "origin/main", "origin/master"]) {
+      if (!c || c === name) continue;
+      if (branchList.includes(c) || remoteList.includes(c)) return c;
+    }
+    return null;
+  }, [refsData]);
+
+  const copyText = useCallback(async (s: string, okMsg?: string) => {
+    try {
+      await navigator.clipboard.writeText(s);
+    } catch {
+      const ta = document.createElement("textarea");
+      ta.value = s;
+      ta.style.position = "fixed";
+      ta.style.opacity = "0";
+      document.body.appendChild(ta);
+      ta.select();
+      try { document.execCommand("copy"); } catch { /* clipboard unavailable: silent */ }
+      ta.remove();
+    }
+    if (okMsg) setToast(okMsg);
+  }, []);
+
+  /** Row "…" menu → action dispatcher. Async failures land on the panel error bar. */
+  const runRowAction = useCallback((action: string) => {
+    const rm = rowMenu;
+    if (!rm) return;
+    const { kind, name } = rm;
+    setRowMenu(null);
+    if (action === "view") {
+      const meta = metaOf(name);
+      if (meta?.sha) setCommitSha(meta.sha);
+      return;
+    }
+    if (action === "copy") { void copyText(name, t("copyDone")); return; }
+    if (action === "createFrom") {
+      const sug = kind === "tag" ? "tag/" + name.replace(/[^\w.-]+/g, "-") : "";
+      setCreateAt({ from: name, ...(sug ? { suggested: sug } : {}) });
+      setCreateName(sug);
+      return;
+    }
+    if (action === "rename") { setRenameAt({ name, value: name }); return; }
+    if (action === "delete") { setDelAt({ name, force: false }); return; }
+    if (action === "checkout") {
+      void run(async () => {
+        const target = kind === "remote" ? await ensureLocalBranch(name) : name;
+        if (!target) return;
+        await doCheckout(target);
+      });
+      return;
+    }
+    if (action === "wt") {
+      void run(async () => {
+        const target = kind === "remote" ? await ensureLocalBranch(name) : name;
+        if (!target) return;
+        await openAsWorktree(target);
+      });
+      return;
+    }
+    if (action === "push") {
+      void run(async () => {
+        const r = await api.push(p.cwd, { remote: "origin", branch: name, setUpstream: true });
+        if (r.status !== 200) { setError(r.data?.error ?? "HTTP " + r.status); return; }
+        setToast(t("pushDone"));
+        afterWrite();
+      });
+      return;
+    }
+    if (action === "at") {
+      const short = kind === "remote" ? name.replace(/^[^/]+\//, "") : name;
+      const wt = (p.worktrees ?? []).find((w) => w.branch === short);
+      const dir = wt?.path || repoDir();
+      const baseRef = findReviewBase(short);
+      const text = t("branchAtNewText", name, baseRef || "");
+      void openNewSessionWithExtSvc({ text, targetDir: dir, targetPath: dir, currentCwd: p.cwd, apiUrl: p.apiUrl, extSvc: p.extSvc });
+      return;
+    }
+    if (action === "chat") {
+      // @ to chat: reference the branch's directory (worktree preferred, else repo root) into the
+      // open composer via the host composer service (session-manager insertSessionReference pattern).
+      const svc = p.extSvc?.("pi-web.composer") as { get?: (name: string) => unknown } | undefined;
+      const get = svc && typeof svc.get === "function" ? (n: string) => svc.get!(n) : null;
+      if (!get) return;
+      const setInputValue = get("setInputValue") as ((value: string) => void) | undefined;
+      if (typeof setInputValue !== "function") return;
+      const short = kind === "remote" ? name.replace(/^[^/]+\//, "") : name;
+      const wt = (p.worktrees ?? []).find((w) => w.branch === short);
+      const dir = wt?.path || repoDir();
+      const ta = (get("textareaRef") as { current?: HTMLTextAreaElement | null } | undefined)?.current;
+      const prev = ta ? ta.value : "";
+      setInputValue(prev.trim() ? `${prev.trimEnd()}\n${buildAtText(dir, true)}` : buildAtText(dir, true));
+      const focus = get("focusComposer") as (() => void) | undefined;
+      if (typeof focus === "function") focus();
+      return;
+    }
+    if (action === "review") {
+      const baseRef = findReviewBase(name);
+      if (!baseRef) return;
+      void run(async () => {
+        const mb = await api.mergeBase(p.cwd, [baseRef, name]);
+        if (mb.status !== 200) { setError(mb.data?.error ?? "HTTP " + mb.status); return; }
+        const base = String(mb.data?.sha || "");
+        if (!base) { setError("merge-base empty"); return; }
+        await openGitReviewRange({
+          extSvc: p.extSvc, ensureMaterialized: p.ensureMaterialized, onExtServiceChange: p.onExtServiceChange,
+          open: { path: repoDir(), base, ref2: name },
+        });
+      });
+      return;
+    }
+  }, [rowMenu, metaOf, copyText, t, run, ensureLocalBranch, doCheckout, openAsWorktree, api, p.cwd, p.worktrees, p.extSvc, p.apiUrl, p.ensureMaterialized, p.onExtServiceChange, afterWrite, repoDir, findReviewBase]);
+
+  /** Rename: branch -m via the engine; keep the row selected post-write. */
+  const submitRename = useCallback(() => run(async () => {
+    if (!renameAt) return;
+    const newName = renameAt.value.trim();
+    if (!newName || newName === renameAt.name) { setRenameAt(null); return; }
+    const r = await api.branchRename(p.cwd, renameAt.name, newName);
+    if (r.status !== 200) { setError(r.data?.error ?? "HTTP " + r.status); return; }
+    setRenameAt(null);
+    setToast(t("renameDone", newName));
+    afterWrite();
+  }), [run, renameAt, api, p.cwd, t, afterWrite]);
+
+  /** Two-stage delete: safe -d first; when git rejects (unmerged) escalate to the -D confirm card. */
+  const submitDelete = useCallback((force: boolean) => run(async () => {
+    if (!delAt) return;
+    const r = await api.branchDelete(p.cwd, delAt.name, force);
+    if (r.status !== 200) {
+      if (!force) { setDelAt({ name: delAt.name, force: true }); return; }
+      setError(r.data?.error ?? "HTTP " + r.status);
+      setDelAt(null);
+      return;
+    }
+    setDelAt(null);
+    setToast(t("deleteDone", delAt.name));
+    afterWrite();
+  }), [run, delAt, api, p.cwd, t, afterWrite]);
+
+  /** The "⋯" trigger rect → row-menu state (kind-tagged hover keys keep namespaces apart). */
+  const openRowMenu = useCallback((e: React.MouseEvent, kind: "branch" | "remote" | "tag", name: string) => {
+    e.stopPropagation();
+    const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
+    setRowMenu({ kind, name, anchor: { left: r.left, top: r.top, right: r.right, bottom: r.bottom } });
+  }, []);
+
+  /** Right-aligned row meta: `sha · relative time` (title keeps full sha + upstream). */
+  const rowMetaEl = useCallback((name: string) => {
+    const meta = refsData?.branchMeta?.[name];
+    if (!meta?.sha) return null;
+    return (
+      <span title={`${meta.sha}${meta.up ? ` · ${meta.up}` : ""}`} style={{ fontFamily: "var(--font-mono)", fontSize: 9.5, color: "var(--text-dim)", whiteSpace: "nowrap" as const, flexShrink: 0 }}>
+        {meta.sha.slice(0, 7)} · {fmtRel(meta.ts)}
+      </span>
+    );
+  }, [refsData, fmtRel]);
+
+  /** Row-end "⋯" trigger (subtle at rest for touch, full on hover/while its menu is open). */
+  const kebabEl = useCallback((hk: string, kind: "branch" | "remote" | "tag", name: string) => (
+    <button type="button" aria-haspopup="menu" aria-label={name}
+      onClick={(e) => openRowMenu(e, kind, name)}
+      onMouseEnter={() => setHoverKey(hk)}
+      style={{ border: "none", background: "none", color: hoverKey === hk || rowMenu?.name === name ? "var(--text)" : "var(--text-dim)", cursor: "pointer", fontSize: 12, lineHeight: 1, padding: "0 2px", flexShrink: 0, opacity: hoverKey === hk || rowMenu?.name === name ? 1 : 0.55 }}>⋯</button>
+  ), [hoverKey, rowMenu, openRowMenu]);
+
   if (!p.open) return null;
 
   const rowStyle = { display: "flex", alignItems: "center", gap: 7, padding: "4px 12px", fontSize: 12, cursor: "pointer", color: "var(--text)" } as const;
@@ -362,9 +563,23 @@ export function BranchPanel(p: BranchPanelProps) {
     const q = filter.trim().toLowerCase();
     return q ? list.filter((x) => x.toLowerCase().includes(q)) : list;
   };
-  const branches = filtered(refsData?.branches ?? []);
-  const tags = filtered(refsData?.tags ?? []);
-  const remotes = filtered(refsData?.remotes ?? []);
+  /** Time-descending sort by last-commit age (branch-row-menu v2.1): the current branch pins to
+   *  the top, then newest first, name as the tiebreak. Refs without meta sink to the bottom. */
+  const byRecency = (list: string[], pinCurrent?: string | null) =>
+    [...list].sort((a, b) => {
+      if (pinCurrent) {
+        if (a === pinCurrent) return -1;
+        if (b === pinCurrent) return 1;
+      }
+      const ta = refsData?.branchMeta?.[a]?.ts ?? 0;
+      const tb = refsData?.branchMeta?.[b]?.ts ?? 0;
+      if (tb !== ta) return tb - ta;
+      return a.localeCompare(b);
+    });
+  const currentRef = refsData?.detached ? null : (refsData?.current ?? null);
+  const branches = byRecency(filtered(refsData?.branches ?? []), currentRef);
+  const tags = byRecency(filtered(refsData?.tags ?? []));
+  const remotes = byRecency(filtered(refsData?.remotes ?? []));
   const showFilter = (refsData?.branches?.length ?? 0) + (refsData?.tags?.length ?? 0) >= 8;
   const dirtyCount = refsData?.dirtyCount ?? 0;
 
@@ -553,12 +768,17 @@ export function BranchPanel(p: BranchPanelProps) {
                   {branches.map((b) => {
                     const isCur = !refsData.detached && b === refsData.current;
                     return (
-                      <div key={b} className="gitops-row" onClick={() => void onBranchRow(b)} style={rowStyle}>
+                      <div key={b} className="gitops-row" onClick={() => void onBranchRow(b)} style={rowStyle}
+                        onMouseEnter={() => setHoverKey("b:" + b)} onMouseLeave={() => setHoverKey((k) => (k === "b:" + b ? null : k))}>
                         {isCur
                           ? <svg width="10" height="10" viewBox="0 0 10 10" fill="none" stroke="var(--accent)" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" style={{ flexShrink: 0 }}><polyline points="1.5 5 4 7.5 8.5 2.5" /></svg>
                           : <span style={{ width: 10, flexShrink: 0 }} />}
                         <span style={{ fontFamily: "var(--font-mono)", fontSize: 11, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" as const }}>{b}</span>
-                        {isCur && <span style={{ marginLeft: "auto", color: "var(--text-dim)", fontSize: 10, flexShrink: 0 }}>{t("current")}</span>}
+                        <span style={{ marginLeft: "auto", flexShrink: 0, display: "inline-flex", alignItems: "center", gap: 6, paddingLeft: 6 }}>
+                          {isCur && <span style={{ color: "var(--text-dim)", fontSize: 10 }}>{t("current")}</span>}
+                          {rowMetaEl(b)}
+                          {kebabEl("b:" + b, "branch", b)}
+                        </span>
                       </div>
                     );
                   })}
@@ -568,25 +788,41 @@ export function BranchPanel(p: BranchPanelProps) {
                       {t("remotes", refsData.remotes.length)}
                     </div>
                   )}
-                  {remotesOpen && remotes.map((b) => (
-                    <div key={b} className="gitops-row" onClick={() => void onBranchRow(b, true)} style={{ ...rowStyle, paddingLeft: 28 }}>
-                      <span style={{ fontFamily: "var(--font-mono)", fontSize: 11, color: "var(--text-muted)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" as const }}>{b}</span>
-                    </div>
-                  ))}
+                  {remotesOpen && remotes.map((b) => {
+                    const hk = "r:" + b;
+                    return (
+                      <div key={b} className="gitops-row" onClick={() => void onBranchRow(b, true)} style={{ ...rowStyle, paddingLeft: 28 }}
+                        onMouseEnter={() => setHoverKey(hk)} onMouseLeave={() => setHoverKey((k) => (k === hk ? null : k))}>
+                        <span style={{ fontFamily: "var(--font-mono)", fontSize: 11, color: "var(--text-muted)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" as const }}>{b}</span>
+                        <span style={{ marginLeft: "auto", flexShrink: 0, display: "inline-flex", alignItems: "center", gap: 6, paddingLeft: 6 }}>
+                          {rowMetaEl(b)}
+                          {kebabEl(hk, "remote", b)}
+                        </span>
+                      </div>
+                    );
+                  })}
                 </div>
 
                 {/* Tag */}
-                {tags.map((tag) => (
-                  <div key={tag} style={{ display: "flex", alignItems: "center" }}>
-                    <div className="gitops-row" onClick={() => void onBranchRow(tag)} style={{ ...rowStyle, flex: 1, minWidth: 0 }}>
-                      <span style={{ width: 10, flexShrink: 0 }} />
-                      <span style={{ fontFamily: "var(--font-mono)", fontSize: 11, color: "var(--text-muted)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" as const }}>{tag}</span>
-                      <span style={{ marginLeft: "auto", color: "var(--text-dim)", fontSize: 10, flexShrink: 0, paddingLeft: 8 }}>{t("tagCheckoutHint")}</span>
+                {tags.map((tag) => {
+                  const hk = "t:" + tag;
+                  return (
+                    <div key={tag} style={{ display: "flex", alignItems: "center" }}>
+                      <div className="gitops-row" onClick={() => void onBranchRow(tag)} style={{ ...rowStyle, flex: 1, minWidth: 0 }}
+                        onMouseEnter={() => setHoverKey(hk)} onMouseLeave={() => setHoverKey((k) => (k === hk ? null : k))}>
+                        <span style={{ width: 10, flexShrink: 0 }} />
+                        <span style={{ fontFamily: "var(--font-mono)", fontSize: 11, color: "var(--text-muted)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" as const }}>{tag}</span>
+                        <span style={{ marginLeft: "auto", flexShrink: 0, display: "inline-flex", alignItems: "center", gap: 6, paddingLeft: 8 }}>
+                          <span style={{ color: "var(--text-dim)", fontSize: 10 }}>{t("tagCheckoutHint")}</span>
+                          {rowMetaEl(tag)}
+                          {kebabEl(hk, "tag", tag)}
+                        </span>
+                      </div>
+                      <button type="button" title={t("createFromRef")} onClick={(e) => { e.stopPropagation(); setCreateAt({ from: tag, suggested: "tag/" + tag.replace(/[^\w.-]+/g, "-") }); setCreateName("tag/" + tag.replace(/[^\w.-]+/g, "-")); }}
+                        style={{ border: "none", background: "none", color: "var(--text-dim)", cursor: "pointer", fontSize: 11, padding: "4px 8px", flexShrink: 0 }}>⎘</button>
                     </div>
-                    <button type="button" title={t("createFromRef")} onClick={(e) => { e.stopPropagation(); setCreateAt({ from: tag, suggested: "tag/" + tag.replace(/[^\w.-]+/g, "-") }); setCreateName("tag/" + tag.replace(/[^\w.-]+/g, "-")); }}
-                      style={{ border: "none", background: "none", color: "var(--text-dim)", cursor: "pointer", fontSize: 11, padding: "4px 8px", flexShrink: 0 }}>⎘</button>
-                  </div>
-                ))}
+                  );
+                })}
 
                 {/* New branch */}
                 <div style={{ display: "flex", gap: 6, margin: "10px 12px 2px", borderTop: "1px solid var(--border)", paddingTop: 8 }}>
@@ -601,6 +837,36 @@ export function BranchPanel(p: BranchPanelProps) {
                 {createAt?.from && createAt.from !== "HEAD" ? (
                   <div style={{ fontSize: 10, color: "var(--text-dim)", margin: "3px 12px 0" }}>{t("from")}: <span style={{ fontFamily: "var(--font-mono)" }}>{createAt.from}</span>
                     <button type="button" onClick={() => { setCreateAt(null); setCreateName(""); }} style={{ border: "none", background: "none", color: "var(--text-dim)", cursor: "pointer", fontSize: 10, padding: "0 4px" }}>✕</button>
+                  </div>
+                ) : null}
+
+                {/* Rename (row menu entry; branch-row-menu plan §3.2) */}
+                {renameAt ? (
+                  <div style={{ margin: "8px 12px 2px", borderTop: "1px solid var(--border)", paddingTop: 8 }}>
+                    <div style={{ fontSize: 11, fontWeight: 600, marginBottom: 5 }}>{t("renameTitle")} · <span style={{ fontFamily: "var(--font-mono)", fontWeight: 400 }}>{renameAt.name}</span></div>
+                    <div style={{ display: "flex", gap: 6 }}>
+                      <input autoFocus value={renameAt.value} onChange={(e) => setRenameAt((p0) => (p0 ? { ...p0, value: e.target.value } : p0))}
+                        placeholder={t("renamePlaceholder")}
+                        onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); void submitRename(); } if (e.key === "Escape") setRenameAt(null); }}
+                        style={{ flex: 1, minWidth: 0, height: 25, boxSizing: "border-box" as const, background: "var(--bg-hover)", border: "1px solid var(--accent)", borderRadius: 6, color: "var(--text)", fontSize: 11, fontFamily: "var(--font-mono)", padding: "0 8px", outline: "none" }} />
+                      <button type="button" disabled={busy || !renameAt.value.trim()} onClick={() => void submitRename()} style={miniBtn(busy || !renameAt.value.trim())}>✓</button>
+                      <button type="button" onClick={() => setRenameAt(null)} style={{ border: "1px solid var(--border)", background: "var(--bg-hover)", color: "var(--text-muted)", borderRadius: 5, fontSize: 11, padding: "3px 9px", cursor: "pointer" }}>{t("cancel")}</button>
+                    </div>
+                  </div>
+                ) : null}
+
+                {/* Delete two-stage confirm (safe -d first; git rejects → -D confirm card; branch-row-menu plan §3.2) */}
+                {delAt ? (
+                  <div style={{ margin: "8px 12px 2px", padding: "8px 10px", background: "var(--bg-hover)", border: "1px solid var(--border)", borderRadius: 6 }}>
+                    <div style={{ fontSize: 11.5, fontWeight: 600 }}>⚠ {delAt.force ? t("delForceTitle") : t("menuDelete")}</div>
+                    <div style={{ fontSize: 10.5, color: "var(--text-muted)", margin: "4px 0 6px", fontFamily: "var(--font-mono)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" as const }}>
+                      {delAt.name}{metaOf(delAt.name)?.sha ? ` · ${metaOf(delAt.name).sha.slice(0, 7)}` : ""}
+                    </div>
+                    {delAt.force ? <div style={{ fontSize: 10, color: "var(--text-dim)", marginBottom: 8 }}>{t("delForceNote")}</div> : null}
+                    <div style={{ display: "flex", gap: 6 }}>
+                      <button type="button" disabled={busy} onClick={() => void submitDelete(delAt.force)} style={miniBtn(busy)}>{delAt.force ? "Force" : t("menuDelete")}</button>
+                      <button type="button" onClick={() => setDelAt(null)} style={{ border: "1px solid var(--border)", background: "var(--bg-hover)", color: "var(--text-muted)", borderRadius: 5, fontSize: 11, padding: "3px 9px", cursor: "pointer" }}>{t("cancel")}</button>
+                    </div>
                   </div>
                 ) : null}
               </>
@@ -748,6 +1014,25 @@ export function BranchPanel(p: BranchPanelProps) {
           </div>
         </>
       )}
+
+      {/* Branch-row "…" menu (portaled to body; branch-row-menu plan §3.2) */}
+      {rowMenu && refsData ? (
+        <BranchRowMenu
+          open
+          onClose={() => setRowMenu(null)}
+          anchor={rowMenu.anchor}
+          kind={rowMenu.kind}
+          name={rowMenu.name}
+          isCurrent={!refsData.detached && rowMenu.name === refsData.current}
+          hasWt={!!p.onCreateWorktree}
+          hasExtSvc={!!p.extSvc}
+          hasComposer={!!p.extSvc?.("pi-web.composer")}
+          canReview={rowMenu.kind === "branch" && !!findReviewBase(rowMenu.name)}
+          onAction={runRowAction}
+          locale={p.locale}
+          createPortal={p.createPortal}
+        />
+      ) : null}
 
       {/* Commit detail card (shared with GraphView; covers the whole panel) */}
       {commitSha && !conflict && !partOpen && refsData ? (

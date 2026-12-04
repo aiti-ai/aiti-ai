@@ -289,8 +289,43 @@ async function enumerateSessionFiles(sessionsDir: string): Promise<string[]> {
 		} catch {
 			// unreadable project dir: same skip-as-absent semantics as the SDK
 		}
+		// Nested subagent-run transcripts (<project>/<parentDir>/<runDir>/run-N/session.jsonl,
+		// also the two-level spawn layout <project>/<parentDir>/run-N/session.jsonl): the
+		// detached subagent runner owns these while a run lives, and they stay readable
+		// archives afterwards. Only fixed-name session.jsonl files are collected — never an
+		// arbitrary recursion; forks/ (the fork layout) and tool artifacts are not sessions.
+		await collectRunSessionFiles(dirPath, files, 0);
 	}
 	return files;
+}
+
+const MAX_RUN_DISCOVERY_DEPTH = 3;
+const RUN_DISCOVERY_SKIP_DIRS = new Set(["forks", "subagent-artifacts"]);
+
+async function collectRunSessionFiles(dir: string, out: string[], depth: number): Promise<void> {
+	if (depth >= MAX_RUN_DISCOVERY_DEPTH) return;
+	let entries: Dirent[];
+	try {
+		entries = await readdir(dir, { withFileTypes: true });
+	} catch {
+		return;
+	}
+	for (const entry of entries) {
+		if (!entry.isDirectory() && !entry.isSymbolicLink()) continue;
+		if (entry.name.startsWith(".") || RUN_DISCOVERY_SKIP_DIRS.has(entry.name)) continue;
+		const full = join(dir, entry.name);
+		const candidate = join(full, "session.jsonl");
+		try {
+			const st = await stat(candidate);
+			if (st.isFile() && st.size > 0) {
+				out.push(candidate);
+				continue; // a run directory holds its own transcript — no need to descend
+			}
+		} catch {
+			// no session.jsonl here — descend one more level (the <runDir> layer)
+		}
+		await collectRunSessionFiles(full, out, depth + 1);
+	}
 }
 
 const MAX_CONCURRENT_SCANS = 10;

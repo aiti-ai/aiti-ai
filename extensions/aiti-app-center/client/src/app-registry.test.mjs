@@ -50,6 +50,8 @@ const {
   disableExtension,
   buildApps,
   isWidgetEligible,
+  filterShadowedByWidgets,
+  normLabelKey,
 } = await import("./app-registry.ts");
 
 test("resolveCategory：条目级 → 扩展级 → 覆盖表 → 默认 other", () => {
@@ -566,9 +568,9 @@ test("disableExtension：ops 请求形态 + HTTP 200 里的 body.error 也算失
   }
 });
 
-test("isWidgetEligible: self-drawn without onClick only (widget-merge plan 2026-12-03)", async () => {
+test("isWidgetEligible: any self-drawn entry (rev 2 — live icon wins over static)", async () => {
   assert.equal(isWidgetEligible({ render: () => {}, meta: {} }), true, "self-drawn, no onClick → widget card");
-  assert.equal(isWidgetEligible({ render: () => {}, meta: { onClick: () => {} } }), false, "self-drawn WITH onClick → action card already exists (dedupe)");
+  assert.equal(isWidgetEligible({ render: () => {}, meta: { onClick: () => {} } }), true, "self-drawn WITH onClick → widget card too (live icon keeps state colors); the static action card yields at merge");
   assert.equal(isWidgetEligible({ meta: { onClick: () => {} } }), false, "declarative (no render) → action card path");
   assert.equal(isWidgetEligible(null), false);
   assert.equal(isWidgetEligible(undefined), false);
@@ -582,4 +584,53 @@ test("isWidgetEligible: self-drawn without onClick only (widget-merge plan 2026-
   const split = splitByKind(apps);
   assert.equal(split.entries.length, 2);
   assert.equal(split.toggles.length, 1);
+});
+
+test("buildApps same-label dedupe is case/space-insensitive (All sessions vs All Sessions)", () => {
+  // session-manager surfaces the same feature from two slots with different label casing;
+  // case-sensitive keys let both through and the panel card never absorbed the action card.
+  const apps = buildApps({
+    exts: [{ id: "session-manager", name: "Session Manager" }],
+    slotItems: [
+      { slot: "toolbar", id: "session-manager:sessions", extId: "session-manager", meta: { label: "All sessions", onClick: () => {}, icon: "icons/msg.svg" } },
+      { slot: "rightFileDock", id: "session-manager:panel", extId: "session-manager", meta: { title: "All Sessions" } },
+    ],
+    featureState: {}, openPanel: () => {},
+  });
+  assert.equal(apps.length, 1, "one card for the same feature");
+  assert.equal(apps[0].kind, "panel", "panel semantics win");
+  assert.equal(apps[0].id, "panel:session-manager:panel");
+  assert.equal(apps[0].icon, "icons/msg.svg", "winner inherits the dropped card's icon");
+  // Different features (different labels) are never merged.
+  const two = buildApps({
+    exts: [{ id: "ext-x", name: "X" }],
+    slotItems: [
+      { slot: "toolbar", id: "ext-x:a", extId: "ext-x", meta: { label: "Archive view", onClick: () => {} } },
+      { slot: "rightFileDock", id: "ext-x:b", extId: "ext-x", meta: { title: "External Sessions" } },
+    ],
+    featureState: {}, openPanel: () => {},
+  });
+  assert.equal(two.length, 2);
+});
+
+test("filterShadowedByWidgets: same-ext same-label cards yield to the live widget card", () => {
+  const widgets = [
+    { id: "widget:aiti-git-trace:aiti-git-trace-watch", kind: "widget", extId: "aiti-git-trace", label: "Watch" },
+    { id: "widget:aiti-pair:pair", kind: "widget", extId: "aiti-pair", label: "Device pairing" },
+  ];
+  const base = [
+    { id: "panel:aiti-git-trace:watch", kind: "panel", extId: "aiti-git-trace", label: "Watch" },          // same ext + label → yields
+    { id: "panel:aiti-git-trace:timeline", kind: "panel", extId: "aiti-git-trace", label: "Timeline" },     // different label → stays
+    { id: "panel:aiti-pair:pair", kind: "panel", extId: "aiti-pair", label: "Device pairing" },             // same composite → yields
+    { id: "panel:aiti-devtools:main", kind: "panel", extId: "aiti-devtools", label: "Watch" },              // different ext, same label → stays
+    { id: "toggle:ext-a:f", kind: "toggle", extId: "aiti-git-trace", label: "Watch" },                      // toggles never yield
+  ];
+  const out = filterShadowedByWidgets(base, widgets);
+  const ids = out.map((a) => a.id);
+  assert.ok(!ids.includes("panel:aiti-git-trace:watch"), "same-ext same-label panel yields");
+  assert.ok(!ids.includes("panel:aiti-pair:pair"), "same composite panel yields");
+  assert.ok(ids.includes("panel:aiti-git-trace:timeline"), "different label stays");
+  assert.ok(ids.includes("panel:aiti-devtools:main"), "cross-extension same-label stays");
+  assert.ok(ids.includes("toggle:ext-a:f"), "toggle cards never yield");
+  assert.equal(normLabelKey("All  Sessions "), "all sessions", "case/space-insensitive key");
 });

@@ -66,6 +66,9 @@ export interface SessionStatsInfo {
   cost: number;
   /** Credits consumed by the session (backends billed in credits; rendered next to cost). */
   credits?: number;
+  /** The backend has no token accounting (credits-billed backends such as qoder): token
+   *  zeros mean "not reported", not "no usage", and the panel renders them as such. */
+  tokensUnreported?: boolean;
   contextUsage?: ContextUsage;
   /** Estimated active time across all entries in the session file. */
   totalActiveMs?: number;

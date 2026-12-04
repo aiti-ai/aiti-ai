@@ -5422,10 +5422,14 @@ const renderAgentsBadge = (badge: { count: number; running: boolean }, mobile: b
             // Zero-valued cache entries are dropped instead of padded with "0".
             const tokenParts: string[] = [];
             if (tokens) {
-              tokenParts.push(`in ${tokens.input.toLocaleString(locale)}`);
-              tokenParts.push(`out ${tokens.output.toLocaleString(locale)}`);
-              if (tokens.cacheRead > 0) tokenParts.push(`cache-read ${tokens.cacheRead.toLocaleString(locale)}`);
-              if (tokens.cacheWrite > 0) tokenParts.push(`cache-write ${tokens.cacheWrite.toLocaleString(locale)}`);
+              if (sessionStats?.tokensUnreported) {
+                tokenParts.push(translate("session.notReported"));
+              } else {
+                tokenParts.push(`in ${tokens.input.toLocaleString(locale)}`);
+                tokenParts.push(`out ${tokens.output.toLocaleString(locale)}`);
+                if (tokens.cacheRead > 0) tokenParts.push(`cache-read ${tokens.cacheRead.toLocaleString(locale)}`);
+                if (tokens.cacheWrite > 0) tokenParts.push(`cache-write ${tokens.cacheWrite.toLocaleString(locale)}`);
+              }
             }
             const tooltipLines: string[] = [];
             if (tokenParts.length) tooltipLines.push(`tokens: ${tokenParts.join(" · ")}`);
@@ -5910,7 +5914,13 @@ const renderAgentsBadge = (badge: { count: number; running: boolean }, mobile: b
                        [translate("session.toolResults"), sessionStats.toolResults.toLocaleString(locale)],
                        [translate("session.total"), sessionStats.totalMessages.toLocaleString(locale)],
                     ];
-                    const tokenRows = [
+                    // A credits-billed backend (qoder) reports no token counts at all:
+                    // rendering its zeros as real numbers would be a lie.
+                    const tokenRows = sessionStats.tokensUnreported ? [
+                       [translate("session.input"), translate("session.notReported")],
+                       [translate("session.output"), translate("session.notReported")],
+                       [translate("session.total"), translate("session.notReported")],
+                    ] : [
                        [translate("session.input"), sessionStats.tokens.input.toLocaleString(locale)],
                        [translate("session.output"), sessionStats.tokens.output.toLocaleString(locale)],
                        ...(sessionStats.tokens.cacheRead > 0 ? [[translate("session.cacheRead"), sessionStats.tokens.cacheRead.toLocaleString(locale)]] : []),
@@ -6213,21 +6223,33 @@ const renderAgentsBadge = (badge: { count: number; running: boolean }, mobile: b
               <div
                 data-topbar-dropdown
                 data-topbar-app-center
-                style={{
-                  position: "fixed", top: moreRect.top,
-                  // The app-center panel is wider than the fallback menu (480px), so its
-                  // right anchor needs its own clamp: right edge hugs the ⋯ button's right
-                  // edge, but never so far right that the panel's left edge leaves the
-                  // viewport (a 300px-panel clamp pushed a 480px panel 28px off-screen on
-                  // narrow viewports).
-                  right: Math.max(8, Math.min(moreRect.right, moreRect.vw - 8 - Math.min(480, moreRect.vw - 16))),
-                  zIndex: 121,
-                  width: `min(480px, calc(100vw - 16px))`,
-                  height: `min(${Math.min(moreRect.maxHeight, 560)}px, calc(100dvh - ${moreRect.top}px - 8px))`,
-                  display: "flex", flexDirection: "column", overflow: "hidden",
-                  background: "var(--bg-panel)", border: "1px solid var(--border)", borderRadius: 8,
-                  boxShadow: "0 6px 20px rgba(0,0,0,0.12)",
-                }}
+                style={
+                  // Small screens: full-bleed sheet under the top bar (fills to the viewport
+                  // bottom, no floating margins) — a 480×560 popover felt arbitrary there:
+                  // it floats mid-screen with chat content peeking out below. Desktop keeps
+                  // the anchored popover (clamped so its left edge stays on-screen).
+                  (isMobile || moreRect.vw <= 640)
+                    ? {
+                        position: "fixed", top: moreRect.topbarBottom, left: 0, right: 0, bottom: 0, zIndex: 121,
+                        display: "flex", flexDirection: "column", overflow: "hidden",
+                        background: "var(--bg-panel)", borderTop: "1px solid var(--border)",
+                      }
+                    : {
+                        position: "fixed", top: moreRect.top,
+                        // The app-center panel is wider than the fallback menu (480px), so its
+                        // right anchor needs its own clamp: right edge hugs the ⋯ button's right
+                        // edge, but never so far right that the panel's left edge leaves the
+                        // viewport (a 300px-panel clamp pushed a 480px panel 28px off-screen on
+                        // narrow viewports).
+                        right: Math.max(8, Math.min(moreRect.right, moreRect.vw - 8 - Math.min(480, moreRect.vw - 16))),
+                        zIndex: 121,
+                        width: "min(480px, calc(100vw - 16px))",
+                        height: `min(${Math.min(moreRect.maxHeight, 560)}px, calc(100dvh - ${moreRect.top}px - 8px))`,
+                        display: "flex", flexDirection: "column", overflow: "hidden",
+                        background: "var(--bg-panel)", border: "1px solid var(--border)", borderRadius: 8,
+                        boxShadow: "0 6px 20px rgba(0,0,0,0.12)",
+                      }
+                }
               >
                 {appCenterApi.renderAppCenter({
                   emptyFallback: appCenterFallbackMenu,
