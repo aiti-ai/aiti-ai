@@ -15,7 +15,7 @@
 
 import { toSpeechSegments, filterSegments, chunkFileForSpeech, leanText } from "./toSpeechText.js";
 import { extSvc, t } from "./host-shim.ts";
-import { pickStartSegIndex, normKey, scoreRowMatch } from "./highlight.js";
+import { pickStartSegIndex, normKey, scoreRowMatch, resolveDrift } from "./highlight.js";
 
 const LS_SETTINGS = "aiti-ai-speek:settings";
 const LS_FOLLOW = "aiti-ai-speek:follow";
@@ -147,6 +147,10 @@ export function setFollow(on) {
   state.followOn = !!on;
   if (on) {
     state.barVisible = true;
+    // Opening follow-read is an explicit "start following now": clear any lingering user-scroll
+    // pause window (opening the app-center panel / sidebar counts as scrolling) so the first
+    // highlight can bring the row into view immediately instead of waiting out the 8s window.
+    resolveDrift();
     // 跟读开启即自动开播（不依赖 React effect 时序/页面焦点——首次点跟读必须立刻有声音）；
     // 置抑制标志防 PlaybackBar「开启即自动读」再启一轮。
     if (!wasOn && activeSessionId) {
@@ -797,7 +801,22 @@ async function pickStartIdByText(sessionId, list, hint) {
   try { textMap = await ensureTexts(sessionId, recent.map((m) => m.id)); } catch { return null; }
   const entries = recent.map((m) => ({ id: m.id, text: textMap[m.id] || "" }));
   const hit = bestTextMatch(hint.startTexts, entries);
-  return hit ? hit.id : null;
+  if (hit) return hit.id;
+  // The visible blocks can be tool/process rows that have no spoken counterpart. Fall back to
+  // the whole visible message: the page may render it under an external `ext-<i>` id, but its
+  // text is the same content as the list message, so the text matcher still maps it.
+  if (hint.sourceId) {
+    try {
+      const esc = typeof CSS !== "undefined" && CSS.escape ? CSS.escape(String(hint.sourceId)) : String(hint.sourceId);
+      const body = document.querySelector('[data-entry-id="' + esc + '"] .markdown-body');
+      const full = body ? String(body.textContent || "").trim() : "";
+      if (full) {
+        const fullHit = bestTextMatch([full.slice(0, 600)], entries);
+        if (fullHit) return fullHit.id;
+      }
+    } catch { /* noop */ }
+  }
+  return null;
 }
 
 /** 清除率 (速度裁剪) */

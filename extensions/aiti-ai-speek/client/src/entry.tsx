@@ -174,6 +174,20 @@ export default function register(ctx) {
       } },
     ]);
 
+  // Restore a persisted ON state at page load. Follow mode (and the control bar / scroll-follow /
+  // auto-play) lives in the heavy chunk, so without this a reload leaves localStorage at
+  // follow=1 while nothing is mounted: no control bar and no following (user report on phones:
+  // "starts, then no bar and no follow"). Loading the heavy chunk here re-registers every slot
+  // (toolbar / sessionTopbar bar / dialogs) so the UI is back before the user touches anything.
+  try {
+    if (localStorage.getItem("aiti-ai-speek:follow") === "1") {
+      shell.followOn = true;
+      loadHeavy(ctx)
+        .then(({ sp }) => { if (!sp.getState().followOn) sp.setFollow(true); })
+        .catch(() => { /* keep the shell button usable; user can retry */ });
+    }
+  } catch { /* no localStorage (SSR/older host) */ }
+
   try { console.log("[aiti-ai-speek] 薄壳已挂载（🔊 开关；跟读引擎首次开启时按需加载）"); } catch {}
 
   // 注：原「edge-tts 可用性预热」在 register 时拉一次 /voices（触发服务端 autoEnableEdge）——
