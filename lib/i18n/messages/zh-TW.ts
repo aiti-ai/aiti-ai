@@ -1992,6 +1992,7 @@ export const zhTWLocale: LocalePlugin = {
     "common.services": "服務埠",
     "common.more": "更多",
     "topbar.customize": "自訂順序",
+    "topbar.appCenter": "應用中心",
     "topbar.theme": "主題",
     "topbar.reset": "還原預設",
     "topbar.moveUp": "上移",

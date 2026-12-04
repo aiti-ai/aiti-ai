@@ -15,6 +15,7 @@ export const enLocale: LocalePlugin = {
     "common.services": "Services",
     "common.more": "More",
     "topbar.customize": "Customize toolbar",
+    "topbar.appCenter": "App Center",
     "topbar.theme": "Theme",
     "topbar.reset": "Reset order",
     "topbar.moveUp": "Move up",

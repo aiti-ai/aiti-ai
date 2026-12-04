@@ -15,6 +15,7 @@ export const zhCNLocale: LocalePlugin = {
     "common.services": "服务端口",
     "common.more": "更多",
     "topbar.customize": "自定义顺序",
+    "topbar.appCenter": "应用中心",
     "topbar.theme": "主题",
     "topbar.reset": "恢复默认",
     "topbar.moveUp": "上移",

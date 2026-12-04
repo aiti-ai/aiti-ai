@@ -152,7 +152,7 @@ const settingsPanelSource = await readFile(new URL("./SettingsPanel.tsx", import
 
 test("[fork] top-bar actions in two tiers: inline renderTopbarItem(item,true) + width-measured overflow layer (item,false) collapse (maps to upstream #1/#2)", () => {
   assert.match(source, /renderTopbarItem\(item, true\)/);
-  assert.match(source, /const overflowMenuNodes = overflowItems\.map\(\(item\)/);
+  assert.match(source, /const appCenterFallbackMenu = overflowItems\.length > 0 \? \(/);
   assert.match(source, /renderTopbarItem\(item, false\)/);
   // collapse decision uses measured width (forMeasure probe render) rather than a fixed breakpoint — one mechanism across both narrow/medium tiers
   assert.match(source, /const renderTopbarItem = \(id: string, inRow: boolean, forMeasure = false, forPreview = false\)/);
