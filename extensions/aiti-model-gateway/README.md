@@ -208,7 +208,7 @@ node --experimental-strip-types --test tests/*.test.mjs  # unit tests
 
 - 文档（中文）: <https://aiti.pw/extensions/aiti-model-gateway.html>
 - Documentation (English): <https://aiti.pw/en/extensions/aiti-model-gateway.html>
-- Extension registry: <https://aiti.pw/extensions.html> · machine-readable <https://aiti.pw/extensions.json>
+- Extension registry: <https://aiti.pw/extensions/> · machine-readable <https://aiti.pw/extensions.json>
 
 ## License
 
