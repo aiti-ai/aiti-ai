@@ -3690,15 +3690,13 @@ const renderAgentsBadge = (badge: { count: number; running: boolean }, mobile: b
   // Hysteresis keeps the tier stable while dragging the sidebar divider. A
   // ResizeObserver on the top bar is event-driven — zero polling.
   const [statsRowCompact, setStatsRowCompact] = useState(false);
-  // Mini tier for the stats button itself (2026-12-04): on a narrow bar the items row's
-  // free space can't fit one more card through the cutoff (measured: 375px phone → row
-  // 117px, two cards = 80px used, third card 44px misses the cutoff by 11px while 37px
-  // of row space sat idle). The mini tier shrinks the stats button to the bare
-  // percentage (dome icon dropped, padding trimmed — ~20px back to the row), which lets
-  // exactly that one more card through. Hysteresis: enter < 130, exit ≥ 150 — wider
-  // than a button, so the regained space (which changes the cutoff) doesn't flip-flop
-  // the tier.
-  const [statsMini, setStatsMini] = useState(false);
+  // Stats compression on narrow bars is CSS-native (2026-12-04 rev 2): the button is
+  // flexShrink:1 with a 24px floor and its content ordered [percentage][dome icon] —
+  // under pressure the overflow clips the icon first and the bare percentage survives.
+  // A JS tier state was tried first and oscillated: the tier flips the
+  // stats width, which resizes the items row, which re-fires the cutoff measure, which
+  // flips the tier again — a per-frame loop the phone showed as flicker and the page
+  // showed as a busy main thread. No state, no loop.
   const statsBtnRef = useRef<HTMLButtonElement>(null);
 
   // Pinned/hidden stores (app-center localStorage convention, cross-bundle client
@@ -3761,10 +3759,6 @@ const renderAgentsBadge = (badge: { count: number; running: boolean }, mobile: b
     const compute = () => {
       const chatColumn = topBar.clientWidth - FIXED_CHROME;
       setStatsRowCompact((prev) => (prev ? chatColumn < EXIT_AT : chatColumn < ENTER_AT));
-      // Mini tier: enter when the items row is too narrow to fit another card through
-      // its cutoff (< 130px), exit at >= 150px (hysteresis wider than a button).
-      const rowW = itemsRowRef.current?.clientWidth ?? topBar.clientWidth;
-      setStatsMini((prev) => (prev ? rowW >= 150 : rowW < 130));
     };
     compute();
     const ro = new ResizeObserver(compute);
@@ -5443,12 +5437,19 @@ const renderAgentsBadge = (badge: { count: number; running: boolean }, mobile: b
                 aria-pressed={activeTopPanel === "session"}
                 style={{
                   marginLeft: "auto",
-                  flexShrink: 0, // not squeezed on narrow screens: otherwise the nowrap content overflows onto the ⋯ button to its right (percent overlapping ⋯); when space is short, clip itemsRow first (its overflowX is hidden)
+                  // Mobile: the button participates in the flex negotiation instead of
+                  // being untouchable (rev 2, 2026-12-04) — under pressure it shrinks and
+                  // its overflow clips the dome icon first (content is ordered
+                  // [percentage][icon]), leaving the bare percentage while the row keeps
+                  // its cards. Desktop keeps flexShrink:0 (the full stats row is the
+                  // point there).
+                  flexShrink: isMobile ? 1 : 0,
+                  minWidth: isMobile ? 24 : undefined,
                   display: "flex", alignItems: "center", gap: isMobile ? 7 : 7,
-                  paddingLeft: isMobile ? (statsMini ? 3 : 6) : 8,
+                  paddingLeft: isMobile ? 4 : 8,
                   // the ⋯ button occupies the right end after it; stats no longer need
                   // a large margin reserved for the file-panel toggle
-                  paddingRight: isMobile ? (statsMini ? 3 : 6) : 8,
+                  paddingRight: isMobile ? 4 : 8,
                   height: "100%",
                   background: activeTopPanel === "session" ? "var(--bg-selected)" : "none",
                   borderLeft: "none", borderRight: "none", borderBottom: "none",
@@ -5480,19 +5481,16 @@ const renderAgentsBadge = (badge: { count: number; running: boolean }, mobile: b
                     color-graded percentage, >70% yellow / >90% red). Only this one
                     compact indicator is shown; full stats (in/out/cost/cache…) are not
                     crammed inline — open the dialog to see them. */}
-                {isMobile && !statsMini && contextUsage?.percent != null && (
-                  <span style={{ display: "flex", alignItems: "center", gap: 3, flexShrink: 0, color: ctxColor, animation: ctxBreathe }}>
+                {/* Mobile battery-style indicator: percentage FIRST, dome icon AFTER —
+                    under flex pressure the overflow clips the icon and the bare colored
+                    percentage survives (the compression story of the mini tier, without
+                    a JS state machine). */}
+                {isMobile && contextUsage?.percent != null && (
+                  <span style={{ display: "flex", alignItems: "center", gap: 3, flexShrink: 0, color: ctxColor, animation: ctxBreathe, minWidth: 0, overflow: "hidden" }}>
+                    <span style={{ fontWeight: 700, fontSize: 11.5, flexShrink: 0 }}>{contextUsage.percent.toFixed(0)}%</span>
                     <svg width="11" height="11" viewBox="0 0 10 10" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" style={{ flexShrink: 0 }}>
                       <path d="M1 9 L1 5 Q1 1 5 1 Q9 1 9 5 L9 9" /><line x1="1" y1="9" x2="9" y2="9" />
                     </svg>
-                    <span style={{ fontWeight: 700, fontSize: 11.5 }}>{contextUsage.percent.toFixed(0)}%</span>
-                  </span>
-                )}
-                {/* Mini tier (very narrow bar): the bare colored percentage — dome icon and
-                    padding trimmed so one more toolbar card survives the cutoff. */}
-                {isMobile && statsMini && contextUsage?.percent != null && (
-                  <span style={{ display: "flex", alignItems: "center", flexShrink: 0, color: ctxColor, animation: ctxBreathe, fontWeight: 700, fontSize: 11.5 }}>
-                    {ctxStr}
                   </span>
                 )}
                 {/* Desktop compact tier (viewport 641–959px or a squeezed chat column):
