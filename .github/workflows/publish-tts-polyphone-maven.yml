@@ -130,7 +130,9 @@ jobs:
             STATE=$(python3 "${{ env.PKG_DIR }}/tools/deployment-state.py" "$DEP_ID")
             echo "state[$i]: $STATE"
             case "$STATE" in
-              VALIDATED | PUBLISHED | CONCURRENT) exit 0 ;;
+              # PUBLISHING = accepted and queued on Central's side; completion is
+              # Central's job, not ours (their queue can outlast this job)
+              VALIDATED | PUBLISHED | PUBLISHING | CONCURRENT) exit 0 ;;
               FAILED | NOT_FOUND) echo "::error::deployment $STATE"; exit 1 ;;
             esac
           done
