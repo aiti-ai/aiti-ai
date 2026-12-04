@@ -135,6 +135,8 @@ test("question: either/or split across sentences → one row, one button per bra
   ]);
   assert.equal(rows[0].options[1].label, "先把音色/引擎矩阵扩完");
   assert.ok(!rows[0].options.some((o) => o.value === "是的"), "branches must answer concretely, not 是的");
+  // the quote keeps both branches, so the chosen answer arrives with its premise
+  assert.ok(rows[0].quote.includes("还是先把音色/引擎矩阵扩完"), rows[0].quote);
 
   const short = parseParagraph("要我改吗？还是先跑测试？");
   assert.equal(short.length, 1);
@@ -147,6 +149,19 @@ test("question: either/or merge needs a question first and a CJK lead-in", () =>
   assert.deepEqual(rows.map((r) => r.text), ["这是常识。", "还是先跑测试？"]);
   // English "…? Or …?" keeps the old per-sentence rows
   assert.equal(parseParagraph("Should I push now? Or wait for the tests?").length, 2);
+});
+
+test("question: particle before a bracketed note stays out of the action label", () => {
+  const opts = parseParagraph("要我 commit 吗（commit message 用英文，不提内部仓）？", { labelMax: 60 })[0].options;
+  assert.equal(opts[0].label, "好，commit（commit message 用英文，不提内部仓）");
+  assert.equal(opts[0].value, "是的");
+});
+
+test("question: option rows keep the quoted paragraph (premise stays in context)", () => {
+  const t = "已提交？还没有——改动都在工作区。要我 commit 吗（commit message 用英文，不提内部仓）？";
+  const ask = parseParagraph(t).find((r) => r.options && r.text.includes("commit"));
+  assert.equal(ask.quote, t);
+  assert.equal(formatQuote(ask.quote, ask.options[0].value), `> ${t}\n是的`);
 });
 
 test("question: enumerated options with parenthetical notes (选 A（…），B（…）)", () => {
