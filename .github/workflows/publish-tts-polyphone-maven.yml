@@ -44,7 +44,7 @@ jobs:
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: 17
+          java-version: 21
           cache: maven
       - name: Test
         run: mvn -f "${{ env.PKG_DIR }}/pom.xml" test --batch-mode
@@ -59,7 +59,7 @@ jobs:
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: 17
+          java-version: 21
           cache: maven
       - name: Verify version matches tag
         run: |
@@ -109,8 +109,12 @@ jobs:
           # Note: -DaltDeploymentRepository is REQUIRED here. Without it the bundle
           # ends up "content that does NOT have a .pom file" (observed on 0.2.3);
           # with it, 0.2.0/0.2.1/0.2.2/0.2.4 all validated on Central.
+          echo "=== pre-deploy bundle forensics ==="
+          unzip -l "${{ env.PKG_DIR }}/target/central-publishing/central-bundle.zip" 2>/dev/null | head -20 || echo "(no bundle yet)"
           mvn -f "${{ env.PKG_DIR }}/pom.xml" clean deploy --batch-mode -DskipTests \
             -DaltDeploymentRepository=central::https://central.sonatype.com/api/v1/publisher
+          echo "=== post-deploy bundle forensics ==="
+          unzip -l "${{ env.PKG_DIR }}/target/central-publishing/central-bundle.zip" 2>/dev/null | head -25 || true
 
       - name: Verify publication
         run: |
