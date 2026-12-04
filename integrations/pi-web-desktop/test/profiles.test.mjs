@@ -17,7 +17,7 @@ test("explicit --url wins over profiles and detects remote targets", () => {
   const local = resolveTarget({ url: "http://localhost:30142/dev/" });
   assert.equal(local.profile, "url");
   assert.equal(local.allowRemote, false);
-  const remote = resolveTarget({ url: "https://pi.alot.pw:57442/dev/" });
+  const remote = resolveTarget({ url: "https://pi.example.com:8443/dev/" });
   assert.equal(remote.allowRemote, true);
 });
 
@@ -44,8 +44,8 @@ test("loopback detection covers the hosts the shell grants capabilities to", () 
   for (const url of ["http://127.0.0.1:1/", "http://localhost:2/", "http://[::1]:3/"]) {
     assert.equal(isLoopbackUrl(url), true, url);
   }
-  assert.equal(isLoopbackUrl("https://pi.alot.pw/"), false);
-  assert.equal(isLoopbackUrl("http://192.168.5.48:20341/"), false);
+  assert.equal(isLoopbackUrl("https://pi.example.com/"), false);
+  assert.equal(isLoopbackUrl("http://192.168.122.48:3002/"), false);
 });
 
 test("waitUntilReachable picks the first reachable candidate (timeless via injected sleep)", async () => {
