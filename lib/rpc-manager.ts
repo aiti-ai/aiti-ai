@@ -2,7 +2,6 @@ import type { ThinkingLevel } from "@earendil-works/pi-agent-core";
 import path from "path";
 import { createAgentSessionFromServices, createAgentSessionServices, createEventBus, getAgentDir, initTheme, SessionManager, SettingsManager, Theme, type ModelRuntime } from "@earendil-works/pi-coding-agent";
 import { bundledPiPluginPaths } from "./pi-plugins.ts";
-import { KeybindingsManager as TuiKeybindingsManager, TUI_KEYBINDINGS } from "@earendil-works/pi-tui";
 import { randomUUID } from "crypto";
 import type { JournalEntry } from "./running-journal.ts";
 import { recordRunningEntries } from "./running-journal.ts";
@@ -66,9 +65,7 @@ import type { AgentSessionInfo } from "./ext/types.ts";
 import { listProviders } from "./session/providers.ts";
 import { BridgeOccupiedError } from "./session/types.ts";
 import { getWrapperStarter } from "./agent-starter/index.ts";
-import { createHeadlessCustomUiTui, DEFAULT_CUSTOM_UI_COLUMNS, type HeadlessCustomUiTui } from "./custom-ui-terminal.ts";
-import { extensionUiTheme } from "./extension-ui-theme.ts";
-import { WebPluginHost, rememberWebCards, resolveWebCardModule, resolveWebCards, type WebCard, type WebCardModuleRef, type WebCardClaim, type WebCardPlacement } from "./web-plugins.ts";
+import { WebPluginHost } from "./web-plugins.ts";
 import {
   createSubagentExtension,
   preferPiWebSubagentExtension,
@@ -106,6 +103,7 @@ import { createPiWebBuiltinExtensions, createSubagentCodemodeExtension, createSu
 import type { McpHost } from "./mcp-host.ts";
 import type { DebugMcpHost, DebugSessionLifecycle, DebugWrapperSnapshot } from "./debug-types.ts";
 import { AsyncLocalStorage } from "node:async_hooks";
+import { ExtensionUiHost } from "./extension-ui-host.ts";
 import { mcpPromptPreparation, type McpCommandCandidate } from "./mcp-command.ts";
 import { createReadOnlyMcpPolicyExtension, createSubagentMcpPolicyExtension } from "./mcp-read-only-policy.ts";
 import { createSubagentSkillsBinding } from "./subagent-skills.ts";
@@ -157,11 +155,6 @@ type RecalledPrompts = {
 /** `sessionName`: the live session's own title (its newest `session_info`), read without a disk scan; `outcome`: the fork's run outcome for the completion push. */
 type AgentRunCompleteListener = (sessionId: string, sessionName: string | undefined, outcome?: SessionLastRun) => void;
 
-type PendingUiResponse = {
-  resolve: (response: ExtensionUiResponse) => void;
-  cancel: () => void;
-};
-
 type CustomUiComponent = {
   render: (width: number) => string[];
   handleInput?: (data: string) => void;
@@ -174,8 +167,6 @@ type ExtensionWidgetComponent = {
   dispose?: () => void;
 };
 
-type ExtensionWidgetFactory = (tui: HeadlessCustomUiTui, theme: Theme) => unknown;
-
 type ActiveExtensionWidget = {
   key: string;
   component: ExtensionWidgetComponent;
@@ -185,28 +176,6 @@ type ActiveExtensionWidget = {
   rendered: boolean;
 };
 
-type ActiveCustomUi = {
-  component: CustomUiComponent;
-  width: number;
-  resolve: (value: unknown) => void;
-  settled: boolean;
-  /** A command's card placed in the panel: it outlives Stop, beside the chat. */
-  inPanel?: boolean;
-};
-
-/** A web card's claim on an open custom request (ADR 0008): a tool call's card, or a command's. */
-type CustomUiClaim =
-  | { toolCallId: string }
-  | {
-    card: WebCardModuleRef;
-    placement: WebCardPlacement;
-    props?: () => unknown;
-    onMessage?: (message: unknown) => void;
-    /** The last props sent, as JSON: a render whose props failed keeps showing these. */
-    propsJson?: string;
-  };
-
-const WEB_CARD_MAX_MESSAGE_CHARS = 60_000;
 
 /**
  * The extension command whose handler is running, set around pi's `prompt()` for a command.
@@ -420,8 +389,6 @@ const CODING_TOOL_NAMES = ["read", "bash", "powershell", "edit", "write", "grep"
 // The SDK's DEFAULT_THINKING_LEVEL (dist/core/defaults.js), which it does not export.
 const SDK_DEFAULT_THINKING_LEVEL: ThinkingLevel = "medium";
 
-const CUSTOM_UI_KEYBINDINGS = new TuiKeybindingsManager(TUI_KEYBINDINGS);
-
 /**
  * Trash entry count cap: input-clear entries can carry image base64 (a
  * single image can reach several MB), so a cap is required to keep the
@@ -511,18 +478,9 @@ export class AgentSessionWrapper {
   private activeToolEvents = new Map<string, ActiveToolEvents>();
   private completedToolEvents = new Map<string, AgentEvent>();
   private pendingParallelToolCalls = new Set<string>();
-  private pendingUiResponses = new Map<string, PendingUiResponse>();
-  private pendingUiRequests = new Map<string, AgentEvent>();
-  private activeCustomUis = new Map<string, ActiveCustomUi>();
-  /** The custom request being opened right now: a web card's claim names it (ADR 0008). */
-  private claimingCustomUiId: string | null = null;
-  private claimedCustomUis = new Map<string, CustomUiClaim>();
-  private extensionUiAbortController = new AbortController();
-  private extensionStatuses = new Map<string, string>();
-  private extensionWidgets = new Map<string, ExtensionWidgetItem>();
-  private activeExtensionWidgets = new Map<string, ActiveExtensionWidget>();
-  private extensionWidgetGenerations = new Map<string, number>();
-  private extensionWidgetsResetting = false;
+  /** The extension UI host (dialogs, custom panels, widgets, statuses, web cards) — upstream's
+   *  ExtensionUiHost, as the wrapper owns one and hands its context to pi's runner. */
+  readonly ui: ExtensionUiHost;
   private pendingPromptCount = 0;
   /**
    * Authoritative run boundary: set on agent_start, cleared on agent_settled. The SDK can drop
@@ -556,40 +514,9 @@ export class AgentSessionWrapper {
   private readonly onAgentRunComplete?: AgentRunCompleteListener;
   private readonly onDirectTurnSettled?: (aborted: boolean) => void;
   private readonly suppressCompletionNotifications: boolean;
-  /** Web cards host (ADR 0008); consumed by the inline UI layer's web-card surface. */
   readonly webPlugins?: WebPluginHost;
   readonly rememberWebCards: boolean;
 
-  /**
-   * The upstream-facing UI surface (ADR 0008 web cards): `app/api/web-plugins` reads a
-   * session's cards and a command card's module through it. Web-card rendering on the page
-   * is fork-owned, so this surfaces registrations without the upstream UI host.
-   */
-  get ui(): {
-    getWebCards(): Map<string, WebCard>;
-    getCustomUiCardModule(id: string): WebCardModuleRef | null;
-    readonly activeCustomUis: Map<string, ActiveCustomUi>;
-    readonly pendingUiRequests: Map<string, AgentEvent>;
-  } {
-    const self = this;
-    return {
-      getWebCards(): Map<string, WebCard> {
-        return self.getWebCards();
-      },
-      getCustomUiCardModule(id: string): WebCardModuleRef | null {
-        const claim = self.claimedCustomUis.get(id);
-        return claim && "card" in claim && self.activeCustomUis.has(id) ? claim.card : null;
-      },
-
-      get activeCustomUis(): Map<string, ActiveCustomUi> {
-        return self.activeCustomUis;
-      },
-
-      get pendingUiRequests(): Map<string, AgentEvent> {
-        return self.pendingUiRequests;
-      },
-    };
-  }
   private readonly mcpHost?: WrapperMcpHost;
   private readonly chatOnlyExtensionModel?: { provider: string; id: string };
   private readonly sideChat: boolean;
@@ -666,10 +593,24 @@ export class AgentSessionWrapper {
     this.onAgentRunComplete = options.onAgentRunComplete;
     this.onDirectTurnSettled = options.onDirectTurnSettled;
     this.suppressCompletionNotifications = options.suppressCompletionNotifications ?? false;
-    this.webPlugins = options.webPlugins;
+    // The extension UI (dialogs, custom panels, widgets, statuses, web cards) lives in its
+    // own host, as upstream's wrapper does; the wrapper routes to it and its options reach
+    // back through the closures below.
     this.rememberWebCards = options.rememberWebCards === true;
-    // A web card's claim arrives on the session's bus while the extension's factory runs.
-    this.webPlugins?.onClaim((claim) => this.claimCustomUiForWebCard(claim));
+    this.ui = new ExtensionUiHost({
+      sessionId: () => this.inner.sessionId,
+      cwd: () => this.cwd,
+      emit: (event) => this.emit(event as AgentEvent),
+      isAlive: () => this._alive,
+      getAllTools: () => this.inner.getAllTools(),
+      toolNameOfCall: (toolCallId) => {
+        const start = this.activeToolEvents.get(toolCallId)?.start as { toolName?: unknown } | undefined;
+        return typeof start?.toolName === "string" ? start.toolName : undefined;
+      },
+      commandScope: () => commandPromptScope.getStore(),
+      webPlugins: options.webPlugins,
+      rememberWebCards: options.rememberWebCards === true,
+    });
     this.mcpHost = options.mcpHost;
     this.chatOnlyExtensionModel = options.chatOnlyExtensionModel;
     this.sideChat = options.sideChat === true;
@@ -825,7 +766,7 @@ export class AgentSessionWrapper {
   }
 
   private hasBlockingUiRequest(): boolean {
-    for (const request of this.pendingUiRequests.values()) {
+    for (const request of this.ui.pendingUiRequests.values()) {
       if (isBlockingExtensionUiRequest(request as unknown as ExtensionUiRequest)) return true;
     }
     return false;
@@ -910,8 +851,8 @@ export class AgentSessionWrapper {
         forcedByStop: this.forceShutdownOnIdle && this.idleDeadlineAt !== null,
       },
       awaitingInput: this.isAwaitingInput(),
-      pendingUiRequests: this.pendingUiRequests.size,
-      customUis: this.activeCustomUis.size,
+      pendingUiRequests: this.ui.pendingUiRequests.size,
+      customUis: this.ui.activeCustomUis.size,
       eventListeners: this.listeners.size,
       lastEvent: this.lastEventType !== null && this.lastEventAt !== null
         ? { type: this.lastEventType, at: this.lastEventAt }
@@ -1662,7 +1603,7 @@ export class AgentSessionWrapper {
     this.extensionBindingError = null;
     this.extensionBindingPromise = (async () => {
       if (!this._alive) return;
-      const uiContext = this.createExtensionUiContext();
+      const uiContext = this.ui.createExtensionUiContext();
       if (typeof this.inner.bindExtensions === "function") {
         const bindExtensions = this.inner.bindExtensions as (bindings: {
           uiContext?: ExtensionUiContextLike;
@@ -1695,7 +1636,7 @@ export class AgentSessionWrapper {
       // perhaps after a replacement took the file.
       if (this._alive && !this.closing) await this.afterSessionStart?.();
       this.extensionsBound = true;
-      this.rememberCwdWebCards();
+      this.ui.rememberCwdWebCards();
       console.log(`[pi-web] session_start dispatched to extensions for session ${this.inner.sessionId}`);
     })().catch((err) => {
       this.extensionBindingError = err;
@@ -2004,7 +1945,7 @@ export class AgentSessionWrapper {
     // the caller without an unsubscribe function on throw → the listener
     // leaked forever; reload re-attachment would amplify it into one copy per
     // reload). Same single-point isolation as emit()'s main dispatch loop.
-    for (const event of this.pendingUiRequests.values()) {
+    for (const event of this.ui.pendingUiRequests.values()) {
       try { listener(event); } catch (e) { console.error("[pi-web] failed to replay pending UI request:", e instanceof Error ? e.message : e); }
     }
     // A replayed start says how long the call has run (`elapsedMs`, this process's clock): the
@@ -2444,7 +2385,7 @@ export class AgentSessionWrapper {
         // and the final reset only runs once the SDK run has unwound.
         this.resetIdleTimer();
         // Stop must unwind extension commands that have not started the agent yet.
-        this.extensionUiAbortController.abort(new DOMException("Extension UI cancelled by Stop", "AbortError"));
+        this.ui.stopExtensionUi(new DOMException("Extension UI cancelled by Stop", "AbortError"));
         // A prompt still waiting for MCP servers is withdrawn before it starts a run.
         if (this.mcpPromptWait) {
           const wait = this.mcpPromptWait;
@@ -2533,8 +2474,8 @@ export class AgentSessionWrapper {
           // per-run changes again once the run ends.
           systemPrompt: this.exactSystemPrompt?.() ?? (this.inner.agent.state?.systemPrompt || this.inner.systemPrompt || ""),
           thinkingLevel: this.inner.agent.state?.thinkingLevel ?? "off",
-          extensionStatuses: this.getExtensionStatuses(),
-          extensionWidgets: this.getExtensionWidgets(),
+          extensionStatuses: this.ui.getExtensionStatuses(),
+          extensionWidgets: this.ui.getExtensionWidgets(),
         };
       }
 
@@ -3445,8 +3386,8 @@ export class AgentSessionWrapper {
         this.renewExtensionUiStop();
         const activeToolNames = this.inner.getActiveToolNames();
         await this.waitForExtensionsBound();
-        this.extensionStatuses.clear();
-        this.resetExtensionWidgetsForReload();
+        this.ui.extensionStatuses.clear();
+        this.ui.resetExtensionWidgetsForReload();
         this.syncProjectTrust();
         await this.inner.reload();
         this.reportReloadIssues();
@@ -3454,7 +3395,7 @@ export class AgentSessionWrapper {
         // again; carry that result so a tool one switched off during reload stays off.
         this.setActiveToolSelection(activeToolNames);
         if (typeof this.inner.bindExtensions !== "function") {
-          this.inner.extensionRunner.setUIContext?.(this.createExtensionUiContext(), "rpc");
+          this.inner.extensionRunner.setUIContext?.(this.ui.createExtensionUiContext(), "rpc");
         }
         invalidateModelsCache();
         // /reload is how an edited extension is picked up; the provider lists' runtime follows.
@@ -3468,23 +3409,23 @@ export class AgentSessionWrapper {
       }
 
       case "extension_ui_response": {
-        this.resolveExtensionUiResponse(command as ExtensionUiResponse);
+        this.ui.resolveExtensionUiResponse(command as ExtensionUiResponse);
         return null;
       }
 
       case "extension_ui_input": {
-        this.handleExtensionUiInput(command.id as string, command.data as string);
+        this.ui.handleExtensionUiInput(command.id as string, command.data as string);
         return null;
       }
 
       case "custom_ui_result": {
         // The web card answered the claimed custom request (ADR 0008): settle it.
-        this.settleClaimedCustomUi(command.id, command.value);
+        this.ui.settleClaimedCustomUi(command.id, command.value);
         return null;
       }
 
       case "custom_ui_message": {
-        this.sendWebCardMessage(command.id, command.message);
+        this.ui.sendWebCardMessage(command.id, command.message);
         return null;
       }
 
@@ -3597,13 +3538,13 @@ export class AgentSessionWrapper {
     this.idleDeadlineAt = null;
     if (this.inner.isBashRunning) this.inner.abortBash();
     this.unsubscribe?.();
-    this.cancelExtensionUi();
-    this.pendingUiResponses.clear();
-    this.pendingUiRequests.clear();
+    this.ui.cancelExtensionUi();
+    this.ui.pendingUiResponses.clear();
+    this.ui.pendingUiRequests.clear();
     this.activeToolEvents.clear();
     this.completedToolEvents.clear();
     this.pendingParallelToolCalls.clear();
-    this.clearExtensionWidgets(false);
+    this.ui.clearExtensionWidgets(false);
 
     const finishDispose = () => {
       try {
@@ -3674,7 +3615,7 @@ export class AgentSessionWrapper {
           // answers it, and idle cleanup runs when nobody is there (#1678): it gets the cancelled
           // answer destroy() gives. Whatever else holds the binding gets the hooks' deadline.
           if (this.extensionBindingPromise && !this.extensionsBound) {
-            this.cancelExtensionUi();
+            this.ui.cancelExtensionUi();
             if (await this.raceShutdownDeadline(this.waitForExtensionsBound()) === "timeout") {
               console.warn(
                 `[pi-web] extensions did not finish session_start for session ${this.sessionId} within ${SESSION_SHUTDOWN_DEADLINE_MS} ms; shutting it down anyway`,
@@ -3739,704 +3680,6 @@ export class AgentSessionWrapper {
   }
 
   /** Every open extension dialog and custom overlay gets the answer a closed one gets. */
-  private cancelExtensionUi(): void {
-    for (const pending of Array.from(this.pendingUiResponses.values())) pending.cancel();
-    for (const id of Array.from(this.activeCustomUis.keys())) this.closeCustomUi(id, undefined);
-  }
-
-  private resolveExtensionUiResponse(response: ExtensionUiResponse): void {
-    const pending = this.pendingUiResponses.get(response.id);
-    if (!pending) return;
-    pending.resolve(response);
-  }
-
-  private getExtensionStatuses(): Array<{ key: string; text: string }> {
-    return Array.from(this.extensionStatuses, ([key, text]) => ({ key, text }));
-  }
-
-  private getExtensionWidgets(): ExtensionWidgetItem[] {
-    return Array.from(this.extensionWidgets.values());
-  }
-
-  /** Skips re-pushing when a widget's content + placement are unchanged —
-   *  upstream TUI animation/polling (a frame every 0.5–1s) calls
-   *  requestRender repeatedly with content usually identical to the last;
-   *  the old implementation emitted every time, dragging the frontend into
-   *  pointless refreshes. */
-  private isExtensionWidgetUnchanged(
-    key: string,
-    lines: readonly string[],
-    placement: "aboveEditor" | "belowEditor",
-  ): boolean {
-    const previous = this.extensionWidgets.get(key);
-    return previous !== undefined
-      && previous.placement === placement
-      && previous.lines.length === lines.length
-      && previous.lines.every((line, index) => line === lines[index]);
-  }
-
-  private nextExtensionWidgetGeneration(key: string): number {
-    const generation = (this.extensionWidgetGenerations.get(key) ?? 0) + 1;
-    this.extensionWidgetGenerations.set(key, generation);
-    return generation;
-  }
-
-  private disposeExtensionWidgetComponent(component: unknown): void {
-    if (!component || (typeof component !== "object" && typeof component !== "function")) return;
-    const dispose = (component as { dispose?: unknown }).dispose;
-    if (typeof dispose !== "function") return;
-    try {
-      dispose.call(component);
-    } catch {
-      // Ignore dispose errors from extension widgets.
-    }
-  }
-
-  private emitExtensionWidgetClear(key: string): void {
-    this.emit({
-      type: "extension_ui_request",
-      id: randomUUID(),
-      method: "setWidget",
-      widgetKey: key,
-      widgetLines: undefined,
-      widgetPlacement: undefined,
-    } as ExtensionUiRequest as AgentEvent);
-  }
-
-  private clearExtensionWidget(key: string, emitClear = true): number {
-    const generation = this.nextExtensionWidgetGeneration(key);
-
-    const active = this.activeExtensionWidgets.get(key);
-    this.activeExtensionWidgets.delete(key);
-    this.extensionWidgets.delete(key);
-    if (active) this.disposeExtensionWidgetComponent(active.component);
-    if (this.extensionWidgetGenerations.get(key) !== generation) return generation;
-    if (emitClear) this.emitExtensionWidgetClear(key);
-    return generation;
-  }
-
-  private clearExtensionWidgets(emitClear: boolean): void {
-    const keys = new Set([
-      ...this.extensionWidgets.keys(),
-      ...this.activeExtensionWidgets.keys(),
-    ]);
-    for (const key of keys) this.clearExtensionWidget(key, emitClear);
-  }
-
-  private resetExtensionWidgetsForReload(): void {
-    this.extensionWidgetsResetting = true;
-    try {
-      const factoryKeys = [...this.activeExtensionWidgets.keys()];
-      for (const key of factoryKeys) this.clearExtensionWidget(key);
-      // Keep the existing array-widget reload behavior: snapshots are reset and
-      // the next extension session_start repopulates them.
-      this.extensionWidgets.clear();
-    } finally {
-      this.extensionWidgetsResetting = false;
-    }
-  }
-
-  private emitExtensionWidgetError(key: string, error: unknown): void {
-    this.emit({
-      type: "extension_error",
-      extensionPath: `extension-widget:${key}`,
-      event: "setWidget",
-      error: error instanceof Error ? error.message : String(error),
-    });
-  }
-
-  private failExtensionWidget(
-    key: string,
-    generation: number,
-    error: unknown,
-    clearEmitted: boolean,
-    component?: unknown,
-  ): void {
-    if (this.extensionWidgetGenerations.get(key) !== generation) {
-      this.disposeExtensionWidgetComponent(component);
-      return;
-    }
-
-    const active = this.activeExtensionWidgets.get(key);
-    let shouldEmitClear = !clearEmitted;
-    if (active?.generation === generation) {
-      shouldEmitClear = active.rendered || !active.clearEmitted;
-      this.activeExtensionWidgets.delete(key);
-      this.disposeExtensionWidgetComponent(active.component);
-    } else {
-      this.disposeExtensionWidgetComponent(component);
-    }
-    if (this.extensionWidgetGenerations.get(key) !== generation) {
-      this.emitExtensionWidgetError(key, error);
-      return;
-    }
-    this.extensionWidgets.delete(key);
-    if (shouldEmitClear) this.emitExtensionWidgetClear(key);
-    this.emitExtensionWidgetError(key, error);
-  }
-
-  private renderExtensionWidget(active: ActiveExtensionWidget): void {
-    if (
-      this.activeExtensionWidgets.get(active.key) !== active
-      || this.extensionWidgetGenerations.get(active.key) !== active.generation
-    ) return;
-
-    let lines: unknown;
-    try {
-      lines = active.component.render(DEFAULT_CUSTOM_UI_COLUMNS);
-    } catch (error) {
-      this.failExtensionWidget(active.key, active.generation, error, active.clearEmitted);
-      return;
-    }
-    if (!Array.isArray(lines) || !lines.every((line) => typeof line === "string")) {
-      this.failExtensionWidget(
-        active.key,
-        active.generation,
-        new Error("Extension widget render must return string[]"),
-        active.clearEmitted,
-      );
-      return;
-    }
-    if (
-      this.activeExtensionWidgets.get(active.key) !== active
-      || this.extensionWidgetGenerations.get(active.key) !== active.generation
-    ) return;
-
-    const widgetLines = lines as string[];
-    if (active.rendered && this.isExtensionWidgetUnchanged(active.key, widgetLines, active.placement)) {
-      return;
-    }
-    this.extensionWidgets.set(active.key, {
-      key: active.key,
-      lines: widgetLines,
-      placement: active.placement,
-    });
-    active.rendered = true;
-    this.emit({
-      type: "extension_ui_request",
-      id: randomUUID(),
-      method: "setWidget",
-      widgetKey: active.key,
-      widgetLines,
-      widgetPlacement: active.placement,
-    } as ExtensionUiRequest as AgentEvent);
-  }
-
-  private setExtensionWidgetFactory(
-    key: string,
-    factory: ExtensionWidgetFactory,
-    options?: { placement?: "aboveEditor" | "belowEditor" },
-  ): void {
-    const hadPrevious = this.extensionWidgets.has(key) || this.activeExtensionWidgets.has(key);
-    const generation = this.clearExtensionWidget(key, hadPrevious);
-    if (this.extensionWidgetGenerations.get(key) !== generation) return;
-    const tui = createHeadlessCustomUiTui(() => {
-      const active = this.activeExtensionWidgets.get(key);
-      if (active?.generation === generation) this.renderExtensionWidget(active);
-    }, DEFAULT_CUSTOM_UI_COLUMNS);
-
-    let component: unknown;
-    try {
-      component = factory(tui, extensionUiTheme());
-    } catch (error) {
-      this.failExtensionWidget(key, generation, error, hadPrevious);
-      return;
-    }
-    if (this.extensionWidgetGenerations.get(key) !== generation) {
-      this.disposeExtensionWidgetComponent(component);
-      return;
-    }
-    if (
-      !component
-      || (typeof component !== "object" && typeof component !== "function")
-      || typeof (component as { render?: unknown }).render !== "function"
-    ) {
-      this.failExtensionWidget(
-        key,
-        generation,
-        new Error("Extension widget factory must return a component with render(width)"),
-        hadPrevious,
-        component,
-      );
-      return;
-    }
-
-    const active: ActiveExtensionWidget = {
-      key,
-      component: component as ExtensionWidgetComponent,
-      placement: options?.placement ?? "aboveEditor",
-      generation,
-      clearEmitted: hadPrevious,
-      rendered: false,
-    };
-    this.activeExtensionWidgets.set(key, active);
-    this.renderExtensionWidget(active);
-  }
-
-  private getCustomUiWidth(options: unknown): number {
-    if (!options || typeof options !== "object") return DEFAULT_CUSTOM_UI_COLUMNS;
-    const overlayOptions = (options as { overlayOptions?: unknown }).overlayOptions;
-    const resolved = typeof overlayOptions === "function" ? overlayOptions() : overlayOptions;
-    if (!resolved || typeof resolved !== "object") return DEFAULT_CUSTOM_UI_COLUMNS;
-    const width = (resolved as { width?: unknown }).width;
-    return typeof width === "number" && Number.isFinite(width)
-      ? Math.max(40, Math.min(140, Math.round(width)))
-      : 92;
-  }
-
-  /**
-   * `pi-web/v1/claim-ui` from inside a custom factory: the request being opened is answered
-   * by a card. pi's bus delivers synchronously, so the factory pi-web is calling right now is
-   * the one that sent it. A tool call's claim is honoured if that call's tool has a card here;
-   * a command's names its module — the fork runs commands without a command scope, so those
-   * claims are not honoured (NEEDS-HUMAN: port the command scope if command cards matter).
-   */
-  private claimCustomUiForWebCard(claim: WebCardClaim): void {
-    const id = this.claimingCustomUiId;
-    if (!id) return;
-    if ("toolCallId" in claim) {
-      const toolName = this.toolNameOfCall(claim.toolCallId);
-      if (toolName === undefined || !this.getWebCards().has(toolName)) return;
-      this.claimedCustomUis.set(id, { toolCallId: claim.toolCallId });
-      return;
-    }
-    const scope = commandPromptScope.getStore();
-    if (!scope) return;
-    const card = resolveWebCardModule(scope.command.sourceInfo, claim.entry);
-    if (!card) return;
-    this.claimedCustomUis.set(id, {
-      card,
-      placement: claim.placement,
-      ...(claim.props ? { props: claim.props } : {}),
-      ...(claim.onMessage ? { onMessage: claim.onMessage } : {}),
-    });
-  }
-
-  private webCardForRequest(id: string, claim: CustomUiClaim): WebCardOnRequest {
-    if ("toolCallId" in claim) return { toolCallId: claim.toolCallId };
-    if (claim.props) {
-      try {
-        const json = JSON.stringify(claim.props());
-        if (json !== undefined && json.length <= WEB_CARD_MAX_MESSAGE_CHARS) claim.propsJson = json;
-      } catch (error) {
-        this.emit({
-          type: "extension_error",
-          extensionPath: `custom-ui:${id}`,
-          event: "web_card_props",
-          error: error instanceof Error ? error.message : String(error),
-        } as AgentEvent);
-      }
-    }
-    return {
-      placement: claim.placement,
-      ...(claim.propsJson !== undefined ? { props: JSON.parse(claim.propsJson) as unknown } : {}),
-    };
-  }
-
-  private toolNameOfCall(toolCallId: string): string | undefined {
-    const start = this.activeToolEvents.get(toolCallId)?.start as { toolName?: unknown } | undefined;
-    return typeof start?.toolName === "string" ? start.toolName : undefined;
-  }
-
-  /** The web card answered a claimed custom request: settle it with the card's value. */
-  private settleClaimedCustomUi(id: unknown, value: unknown): void {
-    if (typeof id !== "string" || !this.claimedCustomUis.has(id) || !this.activeCustomUis.has(id)) return;
-    this.closeCustomUi(id, value);
-  }
-
-  /** A command card's `send(message)`: the extension's `onMessage` gets it, as its
-   * component's `handleInput` gets a key, and the card is drawn again from its props. */
-  private sendWebCardMessage(id: unknown, message: unknown): void {
-    if (typeof id !== "string") return;
-    const claim = this.claimedCustomUis.get(id);
-    if (!claim || !("onMessage" in claim) || !claim.onMessage) return;
-    try {
-      claim.onMessage(message);
-      const custom = this.activeCustomUis.get(id);
-      if (custom && !custom.settled) this.emitCustomUiRender(id, custom);
-    } catch (error) {
-      this.emit({
-        type: "extension_error",
-        extensionPath: `custom-ui:${id}`,
-        event: "web_card_message",
-        error: error instanceof Error ? error.message : String(error),
-      } as AgentEvent);
-    }
-  }
-
-  private getWebCards(): Map<string, WebCard> {
-    if (!this.webPlugins) return new Map();
-    let tools: Array<{ name: string; sourceInfo?: unknown }> = [];
-    try {
-      tools = this.inner.getAllTools();
-    } catch {
-      return new Map();
-    }
-    return resolveWebCards(this.webPlugins.getRegistrations(), tools);
-  }
-
-  /** Carry this session's web cards for cross-session reuse (per cwd), when remembering is on. */
-  private rememberCwdWebCards(): void {
-    if (!this.rememberWebCards || !this.webPlugins || !this.isAlive()) return;
-    try {
-      rememberWebCards(this.cwd, this.getWebCards());
-    } catch {
-      // best effort: cwd or tools may already be gone during close
-    }
-  }
-
-  private emitCustomUiRender(id: string, custom: ActiveCustomUi): void {
-    let lines: string[];
-    try {
-      lines = custom.component.render(custom.width);
-    } catch (error) {
-      lines = [`Extension custom UI render failed: ${error instanceof Error ? error.message : String(error)}`];
-    }
-    // A claimed request still renders: its lines are the page's fallback when the card fails.
-    const claim = this.claimedCustomUis.get(id);
-    const event = {
-      type: "extension_ui_request",
-      id,
-      method: "custom",
-      lines,
-      ...(claim ? { webCard: this.webCardForRequest(id, claim) } : {}),
-    } as ExtensionUiRequest as AgentEvent;
-    this.pendingUiRequests.set(id, event);
-    this.emit(event);
-  }
-
-  private closeCustomUi(id: string, value: unknown): void {
-    const custom = this.activeCustomUis.get(id);
-    if (!custom || custom.settled) return;
-    custom.settled = true;
-    this.activeCustomUis.delete(id);
-    this.pendingUiRequests.delete(id);
-    this.claimedCustomUis.delete(id);
-    try {
-      custom.component.dispose?.();
-    } catch {
-      // Ignore dispose errors from extension UI components.
-    }
-    this.emit({
-      type: "extension_ui_request",
-      id,
-      method: "custom",
-      lines: [],
-      closed: true,
-    } as ExtensionUiRequest as AgentEvent);
-    custom.resolve(value);
-  }
-
-  private handleExtensionUiInput(id: string, data: string): void {
-    const custom = this.activeCustomUis.get(id);
-    if (!custom || typeof data !== "string") return;
-    try {
-      custom.component.handleInput?.(data);
-      if (this.activeCustomUis.has(id)) this.emitCustomUiRender(id, custom);
-    } catch (error) {
-      this.closeCustomUi(id, undefined);
-      this.emit({
-        type: "extension_error",
-        extensionPath: `custom-ui:${id}`,
-        event: "custom_ui_input",
-        error: error instanceof Error ? error.message : String(error),
-      });
-    }
-  }
-
-  private requestExtensionCustomUi<T>(
-    factory: unknown,
-    options?: unknown,
-  ): Promise<T> {
-    if (typeof factory !== "function") return Promise.resolve(undefined as T);
-    if (!this._alive) return Promise.reject(closedSessionUiError());
-
-    const stopSignal = this.extensionUiAbortController.signal;
-    if (stopSignal.aborted) return Promise.reject(stopSignal.reason);
-
-    const id = randomUUID();
-    const width = this.getCustomUiWidth(options);
-    const scope = commandPromptScope.getStore();
-
-    return new Promise<T>((resolve, reject) => {
-      let completed = false;
-      // A command's card placed in the panel stays open beside the chat: the command's
-      // prompt is handed back (CommandPromptScope), and Stop, which stops a run, leaves it.
-      let outlivesStop = false;
-      const tui = createHeadlessCustomUiTui(
-        () => {
-          const custom = this.activeCustomUis.get(id);
-          if (custom) this.emitCustomUiRender(id, custom);
-        },
-        width,
-      );
-      const finish = (value: T) => {
-        if (completed) return;
-        completed = true;
-        stopSignal.removeEventListener("abort", onStop);
-        this.claimedCustomUis.delete(id);
-        if (stopSignal.aborted && !outlivesStop) reject(stopSignal.reason);
-        else resolve(value);
-      };
-      const done = (value: T) => {
-        if (this.activeCustomUis.has(id)) {
-          this.closeCustomUi(id, value);
-        } else {
-          finish(value);
-        }
-      };
-      const onStop = () => done(undefined as T);
-      stopSignal.addEventListener("abort", onStop, { once: true });
-
-      Promise.resolve()
-        .then(() => {
-          if (completed) return undefined;
-          // A web card's claim is emitted from the factory's synchronous part (ADR 0008).
-          this.claimingCustomUiId = id;
-          try {
-            return factory(tui, extensionUiTheme(), CUSTOM_UI_KEYBINDINGS, done);
-          } finally {
-            this.claimingCustomUiId = null;
-          }
-        })
-        .then((component) => {
-          if (completed) {
-            try {
-              (component as CustomUiComponent | undefined)?.dispose?.();
-            } catch {
-              // Ignore dispose errors from a component completed before mounting.
-            }
-            return;
-          }
-          if (!component || typeof component !== "object" || typeof (component as CustomUiComponent).render !== "function") {
-            finish(undefined as T);
-            return;
-          }
-          // A command's card placed in the panel stays open beside the chat: the command's
-          // prompt is handed back (CommandPromptScope), and Stop, which stops a run, leaves it.
-          const claim = this.claimedCustomUis.get(id);
-          const inPanel = claim !== undefined && "card" in claim && claim.placement === "panel";
-          const custom: ActiveCustomUi = {
-            component: component as CustomUiComponent,
-            width,
-            resolve: (value) => finish(value as T),
-            settled: false,
-            inPanel,
-          };
-          this.activeCustomUis.set(id, custom);
-          if (inPanel) {
-            outlivesStop = true;
-            stopSignal.removeEventListener("abort", onStop);
-          }
-          this.emitCustomUiRender(id, custom);
-          if (inPanel && scope) scope.release();
-        })
-        .catch((error) => {
-          if (completed) return;
-          this.emit({
-            type: "extension_error",
-            extensionPath: `custom-ui:${id}`,
-            event: "custom_ui",
-            error: error instanceof Error ? error.message : String(error),
-          });
-          finish(undefined as T);
-        });
-    });
-  }
-
-  private requestExtensionUi<T>(
-    request: ExtensionUiRequestBody,
-    defaultValue: T,
-    parseResponse: (response: ExtensionUiResponse) => T,
-    rawTimeout?: number,
-    signal?: AbortSignal,
-  ): Promise<T> {
-    if (signal?.aborted) return Promise.resolve(defaultValue);
-    // As pi's TUI (`opts.timeout > 0`, counted down in seconds): only a positive number is a
-    // deadline, and a huge one (Infinity, Number.MAX_SAFE_INTEGER) waits for the person.
-    const timeout = typeof rawTimeout === "number" && rawTimeout > 0 && Number.isFinite(rawTimeout) ? rawTimeout : undefined;
-    // Past destroy() nobody can answer: a session_start the shutdown deadline cut short goes on,
-    // and is refused at once, as after Stop. A cancelled answer would let a handler that asks
-    // until it is answered spin the server forever.
-    if (!this._alive) return Promise.reject(closedSessionUiError());
-    const stopSignal = this.extensionUiAbortController.signal;
-    if (stopSignal.aborted) return Promise.reject(stopSignal.reason);
-    const abortSignal = signal ? AbortSignal.any([signal, stopSignal]) : stopSignal;
-
-    const id = randomUUID();
-    const deadline = Date.now() + (timeout ?? 0);
-    const fullRequest = {
-      type: "extension_ui_request",
-      id,
-      ...request,
-      ...(timeout ? { timeout, expiresAt: deadline } : {}),
-    };
-
-    return new Promise((resolve, reject) => {
-      let settled = false;
-      let timeoutId: ReturnType<typeof setTimeout> | undefined;
-      const cleanup = () => {
-        if (timeoutId) clearTimeout(timeoutId);
-        abortSignal.removeEventListener("abort", onAbort);
-        this.pendingUiRequests.delete(id);
-        this.pendingUiResponses.delete(id);
-        this.emit({ type: "extension_ui_closed", id });
-      };
-      const settle = (value: T) => {
-        if (settled) return;
-        settled = true;
-        cleanup();
-        if (stopSignal.aborted) reject(stopSignal.reason);
-        else resolve(value);
-      };
-      const onAbort = () => settle(defaultValue);
-
-      // setTimeout fires after 1 ms past 2^31 - 1 ms, so a long deadline is waited in steps.
-      const armTimeout = () => {
-        const left = deadline - Date.now();
-        timeoutId = left <= MAX_TIMER_MS
-          ? setTimeout(() => settle(defaultValue), Math.max(0, left))
-          : setTimeout(armTimeout, MAX_TIMER_MS);
-      };
-      if (timeout) armTimeout();
-      abortSignal.addEventListener("abort", onAbort, { once: true });
-
-      this.pendingUiRequests.set(id, fullRequest as AgentEvent);
-      this.pendingUiResponses.set(id, {
-        resolve: (response) => settle(parseResponse(response)),
-        cancel: () => settle(defaultValue),
-      });
-      this.emit(fullRequest as AgentEvent);
-    });
-  }
-
-  private createExtensionUiContext(): ExtensionUiContextLike {
-    return {
-      select: (title, options, opts) => this.requestExtensionUi(
-        { method: "select", title, options },
-        undefined,
-        (response) => "value" in response ? response.value : undefined,
-        opts?.timeout,
-        opts?.signal,
-      ),
-      confirm: (title, message, opts) => this.requestExtensionUi(
-        { method: "confirm", title, message },
-        false,
-        (response) => "confirmed" in response ? response.confirmed : false,
-        opts?.timeout,
-        opts?.signal,
-      ),
-      input: (title, placeholder, opts) => this.requestExtensionUi(
-        { method: "input", title, ...(placeholder !== undefined ? { placeholder } : {}) },
-        undefined,
-        (response) => "value" in response ? response.value : undefined,
-        opts?.timeout,
-        opts?.signal,
-      ),
-      editor: (title, prefill, opts) => this.requestExtensionUi(
-        { method: "editor", title, ...(prefill !== undefined ? { prefill } : {}) },
-        undefined,
-        (response) => "value" in response ? response.value : undefined,
-        opts?.timeout,
-        opts?.signal,
-      ),
-      notify: (message, type) => {
-        this.emit({
-          type: "extension_ui_request",
-          id: randomUUID(),
-          method: "notify",
-          message,
-          notifyType: type,
-        } as ExtensionUiRequest as AgentEvent);
-      },
-      onTerminalInput: () => () => {},
-      setStatus: (key, text) => {
-        if (text === undefined) this.extensionStatuses.delete(key);
-        else this.extensionStatuses.set(key, text);
-        this.emit({
-          type: "extension_ui_request",
-          id: randomUUID(),
-          method: "setStatus",
-          statusKey: key,
-          statusText: text,
-        } as ExtensionUiRequest as AgentEvent);
-      },
-      setWorkingMessage: () => {},
-      setWorkingVisible: () => {},
-      setWorkingIndicator: () => {},
-      setHiddenThinkingLabel: () => {},
-      setWidget: (key, content, options) => {
-        if (!this._alive || this.extensionWidgetsResetting) return;
-        if (typeof content === "function") {
-          this.setExtensionWidgetFactory(
-            key,
-            content as unknown as ExtensionWidgetFactory,
-            options,
-          );
-          return;
-        }
-        if (content !== undefined && !Array.isArray(content)) return;
-        if (content === undefined) {
-          this.clearExtensionWidget(key);
-          return;
-        }
-        const generation = this.activeExtensionWidgets.has(key)
-          ? this.clearExtensionWidget(key)
-          : this.nextExtensionWidgetGeneration(key);
-        if (this.extensionWidgetGenerations.get(key) !== generation) return;
-        const placement = options?.placement ?? "aboveEditor";
-        if (this.isExtensionWidgetUnchanged(key, content, placement)) return;
-        this.extensionWidgets.set(key, {
-          key,
-          lines: content,
-          placement,
-        });
-        this.emit({
-          type: "extension_ui_request",
-          id: randomUUID(),
-          method: "setWidget",
-          widgetKey: key,
-          widgetLines: content,
-          widgetPlacement: options?.placement,
-        } as ExtensionUiRequest as AgentEvent);
-      },
-      setFooter: () => {},
-      setHeader: () => {},
-      setTitle: (title) => {
-        this.emit({
-          type: "extension_ui_request",
-          id: randomUUID(),
-          method: "setTitle",
-          title,
-        } as ExtensionUiRequest as AgentEvent);
-      },
-      custom: <T = unknown>(factory: unknown, options?: unknown) => this.requestExtensionCustomUi<T>(factory, options),
-      // pi's RPC mode has no paste and sends set_editor_text; its TUI inserts at the
-      // caret. The page is the TUI's editor here, so it gets an event of its own.
-      pasteToEditor: (text) => {
-        this.emit({ type: "editor_paste", text });
-      },
-      setEditorText: (text) => {
-        this.emit({
-          type: "extension_ui_request",
-          id: randomUUID(),
-          method: "set_editor_text",
-          text,
-        } as ExtensionUiRequest as AgentEvent);
-      },
-      getEditorText: () => "",
-      addAutocompleteProvider: () => {},
-      setEditorComponent: () => {},
-      getEditorComponent: () => undefined,
-      get theme() { return extensionUiTheme(); },
-      getAllThemes: () => [],
-      getTheme: () => undefined,
-      setTheme: () => ({ success: false, error: "Theme switching is not supported in Pi Web extension UI yet" }),
-      getToolsExpanded: () => false,
-      setToolsExpanded: () => {},
-    };
-  }
-
   private createExtensionCommandContextActions(): ExtensionCommandContextActionsLike {
     return {
       waitForIdle: async () => {
@@ -4470,12 +3713,12 @@ export class AgentSessionWrapper {
           } as ExtensionUiRequest as AgentEvent);
           return;
         }
-        this.extensionStatuses.clear();
-        this.resetExtensionWidgetsForReload();
+        this.ui.extensionStatuses.clear();
+        this.ui.resetExtensionWidgetsForReload();
         this.syncProjectTrust();
         await this.inner.reload({
           beforeSessionStart: () => {
-            this.inner.extensionRunner.setUIContext?.(this.createExtensionUiContext(), "rpc");
+            this.inner.extensionRunner.setUIContext?.(this.ui.createExtensionUiContext(), "rpc");
           },
         });
         this.reportReloadIssues();
@@ -4526,10 +3769,7 @@ export class AgentSessionWrapper {
    * "Fork anyway?" would never show and the fork would go through.
    */
   private renewExtensionUiStop(): AbortSignal {
-    if (this.extensionUiAbortController.signal.aborted) {
-      this.extensionUiAbortController = new AbortController();
-    }
-    return this.extensionUiAbortController.signal;
+    return this.ui.renewExtensionUiStop();
   }
 
   /**
