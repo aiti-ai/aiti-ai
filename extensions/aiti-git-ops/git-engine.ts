@@ -229,6 +229,8 @@ export interface Refs {
   branches: string[];
   remotes: string[];
   tags: string[];
+  /** Per-ref last-commit metadata (branch-row-menu plan §3.1): sha = tip commit (annotated tags take the peeled commit), ts = committer date unix seconds, up = upstream short name ("" = none). Keyed by refname:short across heads/remotes/tags. */
+  branchMeta: Record<string, { sha: string; ts: number; up: string }>;
   aheadBehind: [number, number] | null;
   dirtyCount: number;
   dirtyFiles: { xy: string; path: string }[];
@@ -238,9 +240,23 @@ export interface Refs {
 
 export async function gitRefs(cwd: string): Promise<Refs> {
   const repo = await repoRoot(cwd);
-  const eachRef = async (pattern: string, cap: number) =>
-    (await run(repo, ["for-each-ref", "--format=%(refname:short)", `--count=${cap}`, pattern], 30_000))
-      .split("\n").map((s) => s.trim()).filter(Boolean);
+  // Branch-row metadata (branch-row-menu plan §3.1): the same for-each-ref call extends the format with hash/time/upstream.
+  // committerdate:raw ("<unix> <tz>") instead of :unix — :raw works on ancient git (mac Apple Git 2.24). branches/remotes/tags
+  // stay plain string arrays (backward compatible); meta is an additive field. Peeled sha (%(*objectname)) wins for annotated tags.
+  const REF_FMT = "%(refname:short)%09%(objectname:short)%09%(*objectname:short)%09%(committerdate:raw)%09%(upstream:short)";
+  const eachRef = async (pattern: string, cap: number) => {
+    const names: string[] = [];
+    const meta: Record<string, { sha: string; ts: number; up: string }> = {};
+    for (const line of (await run(repo, ["for-each-ref", `--format=${REF_FMT}`, `--count=${cap}`, pattern], 30_000)).split("\n")) {
+      if (!line) continue;
+      const [name, sha, peeled, ts, up] = line.split("\t");
+      const key = (name || "").trim();
+      if (!key) continue;
+      names.push(key);
+      meta[key] = { sha: (peeled || sha || "").trim(), ts: Number((ts || "").split(" ")[0]) || 0, up: (up || "").trim() };
+    }
+    return { names, meta };
+  };
   let current: string | null = null;
   let detached = false;
   try {
@@ -264,11 +280,13 @@ export async function gitRefs(cwd: string): Promise<Refs> {
   try {
     head = (await run(repo, ["rev-parse", "HEAD"], 15_000)).trim() || null;
   } catch { /* 空仓库无 HEAD */ }
+  const [bRefs, rRefs, tRefs] = await Promise.all([eachRef("refs/heads", 500), eachRef("refs/remotes", 200), eachRef("refs/tags", 200)]);
   return {
     repo, current, detached, head,
-    branches: await eachRef("refs/heads", 500),
-    remotes: await eachRef("refs/remotes", 200),
-    tags: await eachRef("refs/tags", 200),
+    branches: bRefs.names,
+    remotes: rRefs.names,
+    tags: tRefs.names,
+    branchMeta: { ...bRefs.meta, ...rRefs.meta, ...tRefs.meta },
     aheadBehind: ab.v,
     dirtyCount: dirty.length,
     // 部分暂存勾选清单（cap 200 防超大脏区；xy 供 UI 标 staged/??）
@@ -371,19 +389,56 @@ export async function gitBranchCreate(cwd: string, name: string, from?: string, 
   });
 }
 
-export async function gitBranchDelete(cwd: string, name: string): Promise<{ ok: true }> {
+export async function gitBranchDelete(cwd: string, name: string, force = false): Promise<{ ok: true }> {
   const repo = await repoRoot(cwd);
   await assertBranchName(repo, name);
   return queueRepo(repo, async () => {
     try {
-      await run(repo, ["branch", "-d", name]);
+      await run(repo, force ? ["branch", "-D", name] : ["branch", "-d", name]);
     } catch (e) {
-      gitErr(e, "删除失败（-d 安全删：未合并的分支会被 git 拒绝）");
+      gitErr(e, force ? "删除失败" : "删除失败（-d 安全删：未合并的分支会被 git 拒绝，可改用强制删除）");
     }
     await audit({ repo, cmd: "branch-delete", name });
     changed(repo, "branch", "delete " + name);
     return { ok: true as const };
   });
+}
+
+/** branch -m rename (branch-row-menu plan §3.1): the new name goes through ref-format validation; the old branch must exist. */
+export async function gitBranchRename(cwd: string, oldName: string, newName: string): Promise<{ ok: true; branch: string }> {
+  const repo = await repoRoot(cwd);
+  await assertBranchName(repo, newName);
+  return queueRepo(repo, async () => {
+    try {
+      await run(repo, ["rev-parse", "--verify", "--quiet", `refs/heads/${oldName}`]);
+    } catch {
+      fail(404, `branch not found: ${oldName}`);
+    }
+    try {
+      await run(repo, ["branch", "-m", oldName, newName]);
+    } catch (e) {
+      gitErr(e, "重命名失败");
+    }
+    await audit({ repo, cmd: "branch-rename", from: oldName, to: newName });
+    changed(repo, "branch", `rename ${oldName} -> ${newName}`);
+    return { ok: true as const, branch: newName };
+  });
+}
+
+/** Read-only merge-base (branch-row-menu plan §3.1): review baseline lookup; every ref passes assertSafeRef. */
+export async function gitMergeBase(cwd: string, refs: string[]): Promise<{ sha: string }> {
+  const repo = await repoRoot(cwd);
+  const list = (Array.isArray(refs) ? refs : [])
+    .filter((r) => typeof r === "string" && r.trim())
+    .map((r) => assertSafeRef(r.trim(), "ref"));
+  if (list.length < 2) fail(400, "merge-base needs at least two refs");
+  let sha = "";
+  try {
+    sha = (await run(repo, ["merge-base", ...list], 30_000)).trim();
+  } catch (e) {
+    gitErr(e, "merge-base 失败");
+  }
+  return { sha };
 }
 
 export async function gitTags(cwd: string): Promise<{ tags: { name: string; type: string; date: string }[] }> {
