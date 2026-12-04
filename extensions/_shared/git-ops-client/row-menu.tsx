@@ -42,37 +42,43 @@ export interface BranchRowMenuProps {
 
 const MENU_W = 216;
 
-/** Inline SVG icon map (lucide-style 24×24 line paths; rendered 13px currentColor). */
-const ICONS: Record<string, React.ReactNode> = {
+/** Inline SVG icon map (lucide-style 24×24 line paths; rendered 13px currentColor).
+ *  Values are lazy factories, NOT pre-evaluated JSX: this module's top-level JSX would run
+ *  through the consumer's host-shim jsx runtime (createElement = ctx.h) BEFORE the host
+ *  injects _ctx, silently producing undefined elements (observed: empty 13x13 svgs in the
+ *  aiti-folder mount while session-manager's build — real React — rendered fine). Calling
+ *  the factory at render time is always after ctx injection. */
+const ICONS: Record<string, () => React.ReactNode> = {
   // git-commit-horizontal
-  commit: (<><circle cx="12" cy="12" r="3" /><line x1="3" x2="9" y1="12" y2="12" /><line x1="15" x2="21" y1="12" y2="12" /></>),
+  commit: () => (<><circle cx="12" cy="12" r="3" /><line x1="3" x2="9" y1="12" y2="12" /><line x1="15" x2="21" y1="12" y2="12" /></>),
   // git-branch
-  checkout: (<><line x1="6" x2="6" y1="3" y2="15" /><circle cx="18" cy="6" r="3" /><circle cx="6" cy="18" r="3" /><path d="M18 9a9 9 0 0 1-9 9" /></>),
+  checkout: () => (<><line x1="6" x2="6" y1="3" y2="15" /><circle cx="18" cy="6" r="3" /><circle cx="6" cy="18" r="3" /><path d="M18 9a9 9 0 0 1-9 9" /></>),
   // folder + branch dot (worktree = a parallel checkout directory)
-  worktree: (<><path d="M4 20h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13c0 1.1.9 2 2 2Z" /><circle cx="16.5" cy="16" r="2" /><path d="M9.5 16H14" /></>),
+  worktree: () => (<><path d="M4 20h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13c0 1.1.9 2 2 2Z" /><circle cx="16.5" cy="16" r="2" /><path d="M9.5 16H14" /></>),
   // git-branch-plus
-  branchPlus: (<><line x1="6" x2="6" y1="3" y2="15" /><circle cx="18" cy="6" r="3" /><circle cx="6" cy="18" r="3" /><path d="M18 9a9 9 0 0 1-9 9" /><line x1="15" x2="21" y1="19" y2="19" /><line x1="18" x2="18" y1="16" y2="22" /></>),
+  branchPlus: () => (<><line x1="6" x2="6" y1="3" y2="15" /><circle cx="18" cy="6" r="3" /><circle cx="6" cy="18" r="3" /><path d="M18 9a9 9 0 0 1-9 9" /><line x1="15" x2="21" y1="19" y2="19" /><line x1="18" x2="18" y1="16" y2="22" /></>),
   // message-square-plus (new session)
-  newSession: (<><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" /><line x1="12" x2="12" y1="8" y2="13" /><line x1="9.5" x2="14.5" y1="10.5" y2="10.5" /></>),
+  newSession: () => (<><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" /><line x1="12" x2="12" y1="8" y2="13" /><line x1="9.5" x2="14.5" y1="10.5" y2="10.5" /></>),
   // eye (git review)
-  review: (<><path d="M2 12s3-7 10-7 10 7 10 7-3 7-10 7-10-7-10-7Z" /><circle cx="12" cy="12" r="3" /></>),
+  review: () => (<><path d="M2 12s3-7 10-7 10 7 10 7-3 7-10 7-10-7-10-7Z" /><circle cx="12" cy="12" r="3" /></>),
   // arrow-up (push)
-  push: (<><path d="m5 12 7-7 7 7" /><path d="M12 19V5" /></>),
+  push: () => (<><path d="m5 12 7-7 7 7" /><path d="M12 19V5" /></>),
   // pencil (rename)
-  rename: (<path d="M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z" />),
+  rename: () => (<path d="M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z" />),
   // trash-2 (delete)
-  delete: (<><path d="M3 6h18" /><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6" /><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" /><line x1="10" x2="10" y1="11" y2="17" /><line x1="14" x2="14" y1="11" y2="17" /></>),
+  delete: () => (<><path d="M3 6h18" /><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6" /><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" /><line x1="10" x2="10" y1="11" y2="17" /><line x1="14" x2="14" y1="11" y2="17" /></>),
   // at-sign (@ to chat)
-  chat: (<><circle cx="12" cy="12" r="4" /><path d="M16 8v5a3 3 0 0 0 6 0v-1a10 10 0 1 0-4 8" /></>),
+  chat: () => (<><circle cx="12" cy="12" r="4" /><path d="M16 8v5a3 3 0 0 0 6 0v-1a10 10 0 1 0-4 8" /></>),
   // copy
-  copy: (<><rect width="14" height="14" x="8" y="8" rx="2" ry="2" /><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2" /></>),
+  copy: () => (<><rect width="14" height="14" x="8" y="8" rx="2" ry="2" /><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2" /></>),
 };
 
 function MenuIcon({ name }: { name: string }) {
+  const factory = ICONS[name];
   return (
     <svg width={13} height={13} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.8}
       strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" style={{ flexShrink: 0 }}>
-      {ICONS[name] ?? null}
+      {factory ? factory() : null}
     </svg>
   );
 }
