@@ -3689,6 +3689,15 @@ const renderAgentsBadge = (badge: { count: number; running: boolean }, mobile: b
   // Hysteresis keeps the tier stable while dragging the sidebar divider. A
   // ResizeObserver on the top bar is event-driven — zero polling.
   const [statsRowCompact, setStatsRowCompact] = useState(false);
+  // Mini tier for the stats button itself (2026-12-04): on a narrow bar the items row's
+  // free space can't fit one more card through the cutoff (measured: 375px phone → row
+  // 117px, two cards = 80px used, third card 44px misses the cutoff by 11px while 37px
+  // of row space sat idle). The mini tier shrinks the stats button to the bare
+  // percentage (dome icon dropped, padding trimmed — ~20px back to the row), which lets
+  // exactly that one more card through. Hysteresis: enter < 130, exit ≥ 150 — wider
+  // than a button, so the regained space (which changes the cutoff) doesn't flip-flop
+  // the tier.
+  const [statsMini, setStatsMini] = useState(false);
   const statsBtnRef = useRef<HTMLButtonElement>(null);
 
   // Pinned/hidden stores (app-center localStorage convention, cross-bundle client
@@ -3739,10 +3748,18 @@ const renderAgentsBadge = (badge: { count: number; running: boolean }, mobile: b
     const compute = () => {
       const chatColumn = topBar.clientWidth - FIXED_CHROME;
       setStatsRowCompact((prev) => (prev ? chatColumn < EXIT_AT : chatColumn < ENTER_AT));
+      // Mini tier: enter when the items row is too narrow to fit another card through
+      // its cutoff (< 130px), exit at >= 150px (hysteresis wider than a button).
+      const rowW = itemsRowRef.current?.clientWidth ?? topBar.clientWidth;
+      setStatsMini((prev) => (prev ? rowW >= 150 : rowW < 130));
     };
     compute();
     const ro = new ResizeObserver(compute);
     ro.observe(topBar);
+    // The mini tier reads the items ROW's width: mobile-leading buttons (new session /
+    // running sessions) mount after this effect and squeeze the row without resizing the
+    // top bar itself — observing only the topBar would miss that and leave the tier stale.
+    if (itemsRowRef.current) ro.observe(itemsRowRef.current);
     return () => ro.disconnect();
     // Re-arm on: the stats button mounting or updating (showChat/sessionStats/
     // contextUsage flip — sessionStats/context arrive after the session opens and
@@ -3773,6 +3790,11 @@ const renderAgentsBadge = (badge: { count: number; running: boolean }, mobile: b
     // debug joins the unified topbar-order system (was a hardcoded right-cluster
     // button re-homed from upstream v0.13.0, f19b7398 — unmanaged by design no more)
     ids.push("debug");
+    // agents joins too (2026-12-04): the upstream narrow-tier Agents button was
+    // hardcoded OUTSIDE the managed set — on a 375px phone it held 45px of the top
+    // bar while pinned cards missed the cutoff by 11px. Same treatment as debug:
+    // sortable / hideable / pinnable / clip-able like every builtin.
+    ids.push("agents");
     return ids;
   }, [showChat]);
   const topbarToolbarExtIds = useMemo(
@@ -3806,7 +3828,7 @@ const renderAgentsBadge = (badge: { count: number; running: boolean }, mobile: b
       // under the dual-track model; the app center renders them as widget rows)
       ...topbarSessionExtIds,
       ...topbarToolbarExtIds,
-      "history", "export", "title", "branch", "system", "tools", "debug",
+      "history", "export", "title", "branch", "system", "tools", "agents", "debug",
     ],
     [topbarToolbarExtIds, topbarSessionExtIds],
   );
@@ -4015,6 +4037,7 @@ const renderAgentsBadge = (badge: { count: number; running: boolean }, mobile: b
     { id: "branch", label: translate("i18n.branches"), icon: { svg: '<line x1="6" y1="3" x2="6" y2="15"/><circle cx="18" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M18 9a9 9 0 0 1-9 9"/>' }, kind: "panel", run: () => toggleTopPanel("branches") },
     { id: "system", label: translate("system.label"), icon: { svg: '<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="8" y1="13" x2="16" y2="13"/><line x1="8" y1="17" x2="13" y2="17"/>' }, kind: "panel", run: () => handleSystemInfoToggle("system") },
     { id: "tools", label: translate("tools.label"), icon: { svg: '<path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.8-3.8a6 6 0 0 1-7.9 7.9l-6.9 6.9a2.1 2.1 0 0 1-3-3l6.9-6.9a6 6 0 0 1 7.9-7.9z"/>' }, kind: "panel", run: () => handleSystemInfoToggle("tools") },
+    { id: "agents", label: agentsButtonLabel, icon: { svg: '<rect x="5" y="7" width="14" height="11" rx="2"/><path d="M9 11h.01M15 11h.01M9 15h6M12 7V4M10 4h4"/>' }, kind: "panel", run: () => toggleTopPanel("agents") },
     { id: "debug", label: translate("debug.title"), icon: { svg: '<path d="M8 2l1.9 1.9M16 2l-1.9 1.9M9 7.1v-1a3 3 0 0 1 6 0v1"/><path d="M12 20c-3.3 0-6-2.7-6-6v-3a4 4 0 0 1 4-4h4a4 4 0 0 1 4 4v3c0 3.3-2.7 6-6 6zM12 20v-9"/><path d="M6.5 9C4.6 8.8 3 7.1 3 5M6 13H2M3 21c0-2.1 1.7-3.9 3.8-4M21 5c0 2.1-1.6 3.8-3.5 4M22 13h-4M17.2 17c2.1.1 3.8 1.9 3.8 4"/>' }, kind: "panel", run: () => toggleTopPanel("debug") },
   ];
 
@@ -4315,6 +4338,35 @@ const renderAgentsBadge = (badge: { count: number; running: boolean }, mobile: b
           {!forPreview && <span>{translate("system.label")}</span>}
         </button>
       );
+    }
+    if (id === "agents") {
+      const active = activeTopPanel === "agents";
+      if (menu) {
+        // ⋯ menu / fallback form: declarative icon slot + the live badge label
+        return (
+          <button
+            type="button"
+            onClick={act(() => toggleTopPanel("agents"))(menu)}
+            disabled={!activeSessionFamily}
+            title={agentsButtonLabel}
+            aria-label={agentsButtonLabel}
+            aria-haspopup="menu"
+            aria-pressed={active}
+            style={{ ...topbarMenuRowStyle, ...(active ? { background: "var(--bg-selected)", color: "var(--text)" } : {}), opacity: activeSessionFamily ? 1 : 0.45 }}
+            onMouseEnter={menuEnter}
+            onMouseLeave={menuLeave}
+          >
+            <span style={topbarMenuIconSlotStyle}>
+              <svg width={iconDim} height={iconDim} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <rect x="5" y="7" width="14" height="11" rx="2" /><path d="M9 11h.01M15 11h.01M9 15h6M12 7V4M10 4h4" />
+              </svg>
+            </span>
+            {!forPreview && <span>{agentsButtonLabel}</span>}
+          </button>
+        );
+      }
+      // Inline: the existing button (mobile form — 44px icon button + running badge)
+      return renderAgentsButton(true, forMeasure);
     }
     if (id === "debug") {
       const active = activeTopPanel === "debug";
@@ -4890,9 +4942,12 @@ const renderAgentsBadge = (badge: { count: number; running: boolean }, mobile: b
 
   // The Agents switcher's button. A narrow phone shows it left of the More button instead of
   // folding it into that menu: the bar has the room, and the badge stays in sight.
-  const renderAgentsButton = (mobile: boolean) => (
+  // Function declaration (not a const arrow): renderTopbarItem's agents case is invoked
+  // while building rowEntryNodes/stripEntryNodes earlier in the render body — a const
+  // arrow would TDZ-crash (Cannot access before initialization, seen live on dev).
+  function renderAgentsButton(mobile: boolean, forMeasure = false) { return (
     <button
-      ref={agentsButtonRef}
+      ref={forMeasure ? undefined : agentsButtonRef}
       type="button"
       // On a narrow phone it sits outside the More menu, so it leaves that menu as it is.
       onClick={() => toggleTopPanel("agents")}
@@ -4923,6 +4978,7 @@ const renderAgentsBadge = (badge: { count: number; running: boolean }, mobile: b
       {agentsBadge && agentsBadge.count > 0 && renderAgentsBadge(agentsBadge, mobile)}
     </button>
   );
+  }
 
   const renderMainFileToggle = (mobile: boolean) => {
     return (
@@ -5265,42 +5321,13 @@ const renderAgentsBadge = (badge: { count: number; running: boolean }, mobile: b
               {!isMobile && <span>{translate("trust.resourcesNotLoaded")}</span>}
             </button>
           )}
-          {/* The upstream mobile-toolbar tier (Agents beside More + the actions
-              overlay). Narrow phones only: its content is entirely narrow-gated,
-              and an unconditional flex:1 container would sit EMPTY between the
-              fork's own toolbar row and the right cluster on desktop/medium —
-              half the free space as blank top bar (found live on 1440px). */}
-          {isNarrowMobile && (
-          <div
-            data-mobile-toolbar="true"
-            style={{
-              position: "relative",
-              display: "flex",
-              alignItems: "stretch",
-              // Shrink to the Agents button only (no flex spring): the upstream
-              // narrow/medium inline rows are retired — the fork's custom-drawn
-              // top bar (renderTopbarItem + measured ⋯ overflow) is the single
-              // overflow mechanism on every width, and the session-stats button's
-              // margin-left:auto owns all leftover space, so the Agents button
-              // joins the right cluster instead of floating mid-bar.
-              flex: "0 0 auto",
-              height: "100%",
-              // Left edge rule: separates the tier from the sidebar toggle (empty
-              // items row) or from the last visible top-bar item. Overlaps that
-              // neighbor's own 1px border at the same x when present — renders as a
-              // single line either way.
-              borderLeft: "1px solid var(--border)",
-            }}
-          >
-          {renderAgentsButton(true)}
-              {/* The upstream narrow-band tier (a second, horizontal-••• "More controls"
-                  button + its floating actions overlay) was retired per the fork's
-                  single-overflow contract: the vertical-••• more menu already collects
-                  every top-bar item on every width, and the overlay duplicated those
-                  same actions (history/export/branches/system/tools) as a second set.
-                  Don't reintroduce it on merge — topbar-dedup.test.mjs pins its absence. */}
-          </div>
-          )}
+          {/* The upstream narrow-tier Agents button was integrated into the managed
+              topbar set (builtin id "agents", 2026-12-04): it used to be hardcoded in
+              its own tier container here, holding 45px of a 375px phone bar while
+              pinned cards missed the cutoff by 11px. Now it renders through
+              renderTopbarItem like every builtin — sortable, pinnable, and subject to
+              the width cutoff (on narrow bars it yields first; pin it or use its
+              app-center card). Don't reintroduce the tier on merge. */}
           {/* Session stats — right-aligned in top bar */}
           {showChat && (sessionStats || contextUsage || activeBackendUsage) && (() => {
              const tokens = sessionStats?.tokens;
@@ -5391,10 +5418,10 @@ const renderAgentsBadge = (badge: { count: number; running: boolean }, mobile: b
                   marginLeft: "auto",
                   flexShrink: 0, // not squeezed on narrow screens: otherwise the nowrap content overflows onto the ⋯ button to its right (percent overlapping ⋯); when space is short, clip itemsRow first (its overflowX is hidden)
                   display: "flex", alignItems: "center", gap: isMobile ? 7 : 7,
-                  paddingLeft: isMobile ? 6 : 8,
+                  paddingLeft: isMobile ? (statsMini ? 3 : 6) : 8,
                   // the ⋯ button occupies the right end after it; stats no longer need
                   // a large margin reserved for the file-panel toggle
-                  paddingRight: isMobile ? 6 : 8,
+                  paddingRight: isMobile ? (statsMini ? 3 : 6) : 8,
                   height: "100%",
                   background: activeTopPanel === "session" ? "var(--bg-selected)" : "none",
                   borderLeft: "none", borderRight: "none", borderBottom: "none",
@@ -5426,12 +5453,19 @@ const renderAgentsBadge = (badge: { count: number; running: boolean }, mobile: b
                     color-graded percentage, >70% yellow / >90% red). Only this one
                     compact indicator is shown; full stats (in/out/cost/cache…) are not
                     crammed inline — open the dialog to see them. */}
-                {isMobile && contextUsage?.percent != null && (
+                {isMobile && !statsMini && contextUsage?.percent != null && (
                   <span style={{ display: "flex", alignItems: "center", gap: 3, flexShrink: 0, color: ctxColor, animation: ctxBreathe }}>
                     <svg width="11" height="11" viewBox="0 0 10 10" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" style={{ flexShrink: 0 }}>
                       <path d="M1 9 L1 5 Q1 1 5 1 Q9 1 9 5 L9 9" /><line x1="1" y1="9" x2="9" y2="9" />
                     </svg>
                     <span style={{ fontWeight: 700, fontSize: 11.5 }}>{contextUsage.percent.toFixed(0)}%</span>
+                  </span>
+                )}
+                {/* Mini tier (very narrow bar): the bare colored percentage — dome icon and
+                    padding trimmed so one more toolbar card survives the cutoff. */}
+                {isMobile && statsMini && contextUsage?.percent != null && (
+                  <span style={{ display: "flex", alignItems: "center", flexShrink: 0, color: ctxColor, animation: ctxBreathe, fontWeight: 700, fontSize: 11.5 }}>
+                    {ctxStr}
                   </span>
                 )}
                 {/* Desktop compact tier (viewport 641–959px or a squeezed chat column):
