@@ -23,7 +23,7 @@
 import { extNameFor, extDescriptionFor, featureLabelFor, featureDescriptionFor } from "@aiti-ai/ext-shared/ext-display-names";
 import { typoMatch } from "@aiti-ai/ext-shared/typo-search";
 
-export type AppKind = "action" | "panel" | "toggle" | "manage";
+export type AppKind = "action" | "panel" | "toggle" | "manage" | "widget";
 
 export interface AppDescriptor {
   /** "action:<extId>:<itemId>" / "panel:…" / "toggle:<extId>:<featureId>" */
@@ -62,6 +62,10 @@ export interface AppDescriptor {
   extDescription?: string;
   /** 来源扩展级图标（开关视图分组头）。 */
   extIcon?: string | { svg: string };
+  /** widget 卡活组件句柄（widget 融合方案 2026-12-03）：kind "widget" 的卡由 app-center cjk-ok
+   *  组装时提供，AppCard 在 52px tile 内渲染它（renderSlot menu 形态的自绘按钮）—— cjk-ok
+   *  icon 是活的（按钮/激活态/徽标都是真组件），不依赖静态声明。其它 kind 无此字段。 cjk-ok */
+  render?: () => unknown;
 }
 
   /** Internal categories (§3.1; declaration order = display order. i18n label = `cat.<id>`,
@@ -264,6 +268,13 @@ export function movePinned(appId: string, delta: number): void {
 
 export const TOGGLE_PREFIX = "toggle:";
 export function isToggleId(id: string): boolean { return id.startsWith(TOGGLE_PREFIX); }
+
+/** widget 卡资格（widget 融合卡列表方案 2026-12-03）：自绘条目（有 render）且没有 cjk-ok
+ *  meta.onClick —— 有 onClick 的自绘条目已由 buildApps 生成 action 卡（静态 icon、 cjk-ok
+ *  可异位重放），widget 集再收它会重复（实测 speek:follow / pair / plan-first 三例）。 cjk-ok */
+export function isWidgetEligible(it: { render?: unknown; meta?: { onClick?: unknown } } | null | undefined): boolean {
+  return typeof it?.render === "function" && typeof it?.meta?.onClick !== "function";
+}
 
 /**
  * 一次性本地迁移（方案 P0-2）：v1 允许钉/隐藏 toggle 卡，视图分置后应用视图不再含
