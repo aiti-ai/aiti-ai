@@ -659,11 +659,23 @@ function resetWindow() {
   state.curSegFrom = 0;
 }
 
+/** Assistant message bodies inside the active transcript. Scoped to the chat scroll container:
+ *  markdown rendered elsewhere on the page (extension panels, file/doc previews, AI window) must
+ *  never be mistaken for the assistant message the user is looking at. */
+function assistantBodies() {
+  try {
+    const scope = document.querySelector("[data-chat-scroll]") || document;
+    return Array.from(scope.querySelectorAll(".markdown-body:not(.markdown-user-message)"));
+  } catch {
+    return [];
+  }
+}
+
 /** 当前视口内第一条可见的 assistant 消息 entryId（跟读/续播定位用） */
 function visibleEntryId() {
   try {
     const vh = window.innerHeight;
-    const bodies = Array.from(document.querySelectorAll(".markdown-body:not(.markdown-user-message)"));
+    const bodies = assistantBodies();
     const hit = bodies.find((b) => {
       const r = b.getBoundingClientRect();
       return r.height > 0 && r.bottom > 0 && r.top < vh;
@@ -699,14 +711,15 @@ export function visibleStartHint() {
       const r0 = sel.getRangeAt(0);
       const host = r0.startContainer.nodeType === 1 ? r0.startContainer : r0.startContainer.parentElement;
       const mb = host ? host.closest(".markdown-body:not(.markdown-user-message)") : null;
-      const wrap = mb ? mb.closest("[data-entry-id]") : null;
+      // transcript-only: a selection inside an extension panel / preview is not a message start
+      const wrap = mb && mb.closest("[data-chat-scroll]") ? mb.closest("[data-entry-id]") : null;
       const txt = String(sel.toString() || "").trim();
       if (wrap && txt) {
         return { sourceId: wrap.getAttribute("data-entry-id"), startTexts: [txt.slice(0, 120)] };
       }
     }
     // ② first assistant message intersecting the viewport + its visible blocks (document order, cap 5)
-    const bodies = Array.from(document.querySelectorAll(".markdown-body:not(.markdown-user-message)"));
+    const bodies = assistantBodies();
     let hitBody = null;
     for (const b of bodies) {
       const r = b.getBoundingClientRect();
@@ -740,6 +753,14 @@ export function visibleStartHint() {
   } catch {
     return null;
   }
+}
+
+/** Guard: a visible-start hint is usable only when its entry belongs to the target session's own
+ *  message list. During a session switch the transcript DOM can still be rendering the previous
+ *  session — anchoring on that foreign entry starts the read at the list tail (wrong message,
+ *  wrong paragraph). Pure helper (node-testable). */
+export function hintBelongsToSession(hint, list) {
+  return !!(hint && hint.sourceId && Array.isArray(list) && list.some((it) => it && it.id === hint.sourceId));
 }
 
 /** 清除率 (速度裁剪) */
@@ -1026,14 +1047,20 @@ export async function readFileText(payload) {
 
 // ── 三个对外入口 ──
 /** 进入/切 session：从上次读完位置续读 */
-export function resumeSessionFromLastPos(sessionId) {
+export async function resumeSessionFromLastPos(sessionId) {
   if (!sessionId) return;
   lastIntentionalStartAt = Date.now(); // 主动恢复——settle 不抢
   // Where the user is looking wins (selection/visible row); fall back to lastReadPos only when the
   // DOM is unusable. The old behavior unconditionally resumed at the head of the last-read message —
   // the user could be looking somewhere else and get yanked back to re-read old content on toggle.
+  await ensureSessionLoaded(sessionId);
+  const list = state.msgList[sessionId] || [];
   const hint = visibleStartHint();
-  if (hint && hint.sourceId) {
+  // DOM-ownership guard: this runs right after a session switch, when the transcript may still be
+  // rendering the previous session. A hint whose entry is not in [this session's list] belongs to
+  // the old session — using it would anchor the follow-read to a foreign entry and fall back to the
+  // list tail (wrong message, wrong paragraph) instead of where the user is looking.
+  if (hintBelongsToSession(hint, list)) {
     playAtSourceId(sessionId, hint.sourceId, { startTexts: hint.startTexts, noMinChars: true });
     return;
   }
@@ -1052,14 +1079,17 @@ export function startFollowFromPageTop(sessionId) {
     // → 等几个 tick 再取，避免误兑底到「最后一条」（220/220 而非视口的 214/220）
     let tries = 0;
     const pick = () => {
+      const list = state.msgList[sessionId] || [];
       const hint = visibleStartHint();
-      if (hint && hint.sourceId) {
+      // same DOM-ownership guard as resumeSessionFromLastPos: only start at a hint that belongs to
+      // this session's transcript (a fresh page may still show the previous session's rows)
+      if (hintBelongsToSession(hint, list)) {
         playAtSourceId(sessionId, hint.sourceId, { startTexts: hint.startTexts, noMinChars: true });
         return;
       }
       if (++tries < 6) { setTimeout(pick, 200); return; }
-      if (state.msgList[sessionId] && state.msgList[sessionId].length) {
-        playAtSourceId(sessionId, state.msgList[sessionId][state.msgList[sessionId].length - 1].id);
+      if (list.length) {
+        playAtSourceId(sessionId, list[list.length - 1].id);
       }
     };
     pick();

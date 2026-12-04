@@ -98,12 +98,15 @@ export function lruEvict(dir: string, cap = MAX_BYTES): { removed: number; bytes
   scanCacheFiles(dir, (p, st) => items.push({ p, mtime: st.mtimeMs, size: st.size }));
   const total = items.reduce((s, it) => s + it.size, 0);
   if (total <= cap) return { removed: 0, bytes: 0 };
+  // mutable: the loop below subtracts each removed size; a const here threw inside the try block
+  // (silently swallowed by the catch) and the sweep deleted every file instead of stopping at 80%.
+  let remaining = total;
   items.sort((a, b) => a.mtime - b.mtime);
   const target = cap * 0.8;
   let removed = 0, bytes = 0;
   for (const it of items) {
-    if (total <= target) break;
-    try { unlinkSync(it.p); removed++; bytes += it.size; total -= it.size; } catch { /* skip */ }
+    if (remaining <= target) break;
+    try { unlinkSync(it.p); removed++; bytes += it.size; remaining -= it.size; } catch { /* skip */ }
   }
   return { removed, bytes };
 }
