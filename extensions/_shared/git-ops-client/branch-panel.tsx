@@ -1022,6 +1022,7 @@ export function BranchPanel(p: BranchPanelProps) {
           onClose={() => setRowMenu(null)}
           anchor={rowMenu.anchor}
           kind={rowMenu.kind}
+          name={rowMenu.name}
           isCurrent={!refsData.detached && rowMenu.name === refsData.current}
           hasWt={!!p.onCreateWorktree}
           hasExtSvc={!!p.extSvc}
