@@ -26,7 +26,7 @@ import {
   splitByKind, extensionToggleGroups, hardDependents, disableExtension, isToggleId,
   readPinned, writePinned, readHidden, togglePinned, toggleHidden, hideApp, movePinned, pruneToggleIds,
   setBooleanFeature, APP_STORE_EVENT, currentUiLocale, resolveCategory, translateExtItemText,
-  isWidgetEligible,
+  isWidgetEligible, filterShadowedByWidgets, normLabelKey,
   MORE_COLLAPSE_PINNED_ROWS, PINNED_CARD_MIN, PINNED_COL_GAP, pinnedRowsNeeded,
   type AppDescriptor, type ToggleGroup,
 } from "./app-registry";
@@ -661,38 +661,46 @@ export function AppCenter(props: { ctx: Record<string, any>; header?: any; empty
     ].filter((w): w is AppDescriptor => w !== null);
   }, [toolbarItems, sessionTopItems, exts, locale]);
 
-  // Composite ids covered by a widget card: the static action card for the same entry
-  // (action:<extId>:<itemId>) yields — the live icon replaces the static one (rev 2).
-  const widgetCompositeIds = useMemo(() => new Set(widgetApps.map((w) => w.id.slice("widget:".length))), [widgetApps]);
-
   // Optimistic removal after a successful disable (no dependency on the host store's
   // update timing; slot cards disappear naturally after a reload).
   const apps = useMemo(() => {
     // Host builtin cards lead (host category sorts first), widget cards next, then the
     // extension catalog — all three go through the same search/pin/hide/info pipeline.
-    // A static action card whose composite id is covered by a widget card drops out (rev 2:
-    // the live icon replaces the static one — plan-first's status color, speek's active state).
-    const base = (removedExts.length === 0 ? builtApps : builtApps.filter((a) => !removedExts.includes(a.extId)))
-      .filter((a) => !(a.kind === "action" && widgetCompositeIds.has(a.id.slice("action:".length))));
+    // Cards shadowed by a widget card drop out (rev 2): the live icon replaces the static
+    // one — same composite id or same normalized label within one extension (plan-first's
+    // status color, git-trace watch/timeline, containers, pair).
+    const base = filterShadowedByWidgets(
+      removedExts.length === 0 ? builtApps : builtApps.filter((a) => !removedExts.includes(a.extId)),
+      widgetApps,
+    );
     return [...builtinApps, ...widgetApps, ...base];
-  }, [builtApps, removedExts, builtinApps, widgetApps, widgetCompositeIds]);
+  }, [builtApps, removedExts, builtinApps, widgetApps]);
 
-  // One-shot pinned migration (rev 2): pins recorded under the retired static action ids
-  // (action:<ext>:<item>) move to the widget card id when the widget card exists, so a
-  // pre-rev-2 pin keeps working. Idempotent: migrated ids no longer match action:.
+  // One-shot pinned migration (rev 2): pins recorded under retired static card ids move to
+  // the widget card id when a widget card covers the same extension + normalized label, so
+  // a pre-rev-2 pin keeps working. Idempotent: migrated ids no longer match action:/panel:.
   useEffect(() => {
-    if (widgetCompositeIds.size === 0) return;
+    if (widgetApps.length === 0) return;
     const cur = readPinned();
     let changed = false;
+    const byComposite = new Map(widgetApps.map((w) => [w.id.slice("widget:".length), w.id]));
+    const byLabel = new Map(widgetApps.map((w) => [`${w.extId}\n${normLabelKey(w.label)}`, w.id]));
     const next = cur.map((id) => {
-      if (!id.startsWith("action:")) return id;
-      const composite = id.slice("action:".length);
-      if (!widgetCompositeIds.has(composite)) return id;
-      changed = true;
-      return `widget:${composite}`;
+      const colon = id.indexOf(":");
+      if (colon <= 0) return id;
+      const kindPrefix = id.slice(0, colon);
+      if (kindPrefix !== "action" && kindPrefix !== "panel" && kindPrefix !== "manage") return id;
+      const rest = id.slice(colon + 1);
+      if (byComposite.has(rest)) { changed = true; return byComposite.get(rest)!; }
+      const extColon = rest.indexOf(":");
+      const extId = extColon > 0 ? rest.slice(0, extColon) : "";
+      if (!extId) return id;
+      const byLabelId = byLabel.get(`${extId}\n${normLabelKey(rest.slice(extColon + 1))}`);
+      if (byLabelId) { changed = true; return byLabelId; }
+      return id;
     });
     if (changed) writePinned(next);
-  }, [widgetCompositeIds]);
+  }, [widgetApps]);
   const { entries, toggles } = useMemo(() => splitByKind(apps), [apps]);
   const hiddenSet = useMemo(() => new Set(hidden), [hidden]);
   const visibleEntries = useMemo(() => entries.filter((a) => !hiddenSet.has(a.id)), [entries, hiddenSet]);
