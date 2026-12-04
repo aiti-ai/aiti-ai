@@ -1,0 +1,22 @@
+# dependency-review.yml — dependency-change review on pull requests.
+# Conservative gate to start: only newly introduced critical advisories fail
+# the check; lower severities surface as annotations without blocking. The
+# summary is posted into the PR conversation on failure only.
+
+name: Dependency Review
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  dependency-review:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/dependency-review-action@v4
+        with:
+          fail-on-severity: critical
+          comment-summary-in-pr: on-failure
