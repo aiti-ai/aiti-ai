@@ -49,6 +49,7 @@ const {
   hardDependents,
   disableExtension,
   buildApps,
+  isWidgetEligible,
 } = await import("./app-registry.ts");
 
 test("resolveCategory：条目级 → 扩展级 → 覆盖表 → 默认 other", () => {
@@ -563,4 +564,22 @@ test("disableExtension：ops 请求形态 + HTTP 200 里的 body.error 也算失
   } finally {
     globalThis.fetch = realFetch;
   }
+});
+
+test("isWidgetEligible: self-drawn without onClick only (widget-merge plan 2026-12-03)", async () => {
+  assert.equal(isWidgetEligible({ render: () => {}, meta: {} }), true, "self-drawn, no onClick → widget card");
+  assert.equal(isWidgetEligible({ render: () => {}, meta: { onClick: () => {} } }), false, "self-drawn WITH onClick → action card already exists (dedupe)");
+  assert.equal(isWidgetEligible({ meta: { onClick: () => {} } }), false, "declarative (no render) → action card path");
+  assert.equal(isWidgetEligible(null), false);
+  assert.equal(isWidgetEligible(undefined), false);
+  // splitByKind routes widget cards to the entries side (they behave like action cards).
+  const { splitByKind } = await import("./app-registry.ts");
+  const apps = [
+    { id: "widget:a:b", kind: "widget" },
+    { id: "toggle:x:y", kind: "toggle" },
+    { id: "action:z:w", kind: "action" },
+  ];
+  const split = splitByKind(apps);
+  assert.equal(split.entries.length, 2);
+  assert.equal(split.toggles.length, 1);
 });
