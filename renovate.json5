@@ -34,8 +34,10 @@
   ],
 
   "packageRules": [
-    // One grouped weekly PR for GitHub Actions bumps; refs stay on tags —
-    // workflow dependency lockfiles are the planned pinning mechanism.
+    // One grouped weekly PR for GitHub Actions bumps. Actions are locked via
+    // .github/workflows/actions.lock (gh actions-lock): readable exact-version
+    // tags, immutable commit execution. After merging an action bump, re-run
+    // `gh actions-lock` to refresh the lockfile.
     { "matchManagers": ["github-actions"], "groupName": "github-actions" },
 
     // Base images across Dockerfile / docker/.
