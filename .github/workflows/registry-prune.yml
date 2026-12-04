@@ -24,8 +24,10 @@ jobs:
     timeout-minutes: 15
     steps:
       - name: Gate
+        env:
+          CONFIRM: ${{ inputs.confirm }}
         run: |
-          test "${{ inputs.confirm }}" = "PRUNE" || { echo "::error::confirm must be PRUNE"; exit 1; }
+          test "$CONFIRM" = "PRUNE" || { echo "::error::confirm must be PRUNE"; exit 1; }
 
       - name: Prune Docker Hub (aitiai/pi-web)
         env:

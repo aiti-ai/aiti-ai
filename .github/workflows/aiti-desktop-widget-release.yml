@@ -206,10 +206,11 @@ jobs:
         id: rel
         env:
           GH_TOKEN: ${{ github.token }}
+          VALIDATED: ${{ needs.validate.outputs.version }}
         run: |
           set -euo pipefail
           TAG="${GITHUB_REF_NAME}"
-          VERSION="${{ needs.validate.outputs.version }}"
+          VERSION="$VALIDATED"
           NOTES="Native aiti-desktop-widget ${VERSION} binaries.
 
           Install via npm: npm i -g @aiti-ai/aiti-desktop-widget (downloads with justget: GitHub → Gitee → gh-proxy mirrors, sha256-verified)."
@@ -237,9 +238,10 @@ jobs:
         env:
           AITI_GITEE_TOKEN: ${{ secrets.AITI_GITEE_TOKEN }}
           GITHUB_TOKEN: ${{ github.token }}
+          TAG_REF: ${{ github.ref_name }}
         run: |
           node "integrations/aiti-desktop-widget/scripts/publish-gitee.mjs" \
-            --tag "${{ github.ref_name }}" \
+            --tag "$TAG_REF" \
             --assets-dir dist
 
       # Gitee release creation auto-tags its main; overwrite it with the real
@@ -247,10 +249,11 @@ jobs:
       - name: Sync release tag to Gitee
         env:
           AITI_GITEE_TOKEN: ${{ secrets.AITI_GITEE_TOKEN }}
+          TAG_REF: ${{ github.ref_name }}
         run: |
-          git fetch --no-tags --depth=1 origin "refs/tags/${{ github.ref_name }}:refs/tags/${{ github.ref_name }}"
+          git fetch --no-tags --depth=1 origin "refs/tags/$TAG_REF:refs/tags/$TAG_REF"
           git push "https://git:${AITI_GITEE_TOKEN}@gitee.com/aiti-ai/aiti-ai.git" \
-            "+refs/tags/${{ github.ref_name }}:refs/tags/${{ github.ref_name }}"
+            "+refs/tags/$TAG_REF:refs/tags/$TAG_REF"
 
   npm:
     # GitHub assets are enough for npm; Gitee is a best-effort mirror and must not
@@ -265,7 +268,9 @@ jobs:
           node-version: 22
           registry-url: https://registry.npmjs.org
       - name: Version sync
-        run: node "integrations/aiti-desktop-widget/scripts/version.mjs" --check --tag "${{ github.ref_name }}"
+        env:
+          TAG_REF: ${{ github.ref_name }}
+        run: node "integrations/aiti-desktop-widget/scripts/version.mjs" --check --tag "$TAG_REF"
       - name: Publish @aiti-ai/aiti-desktop-widget
         working-directory: integrations/aiti-desktop-widget/npm
         env:
