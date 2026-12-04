@@ -1,21 +1,21 @@
 import type { ThinkingLevel } from "@earendil-works/pi-agent-core";
-import type { PiWebAgentEvent, ServerAgentEvent } from "./agent-events";
+import type { PiWebAgentEvent, ServerAgentEvent } from "./agent-events.ts";
 import { getAgentDir, SessionManager, type AgentSessionEvent, type ModelRuntime } from "@earendil-works/pi-coding-agent";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { randomUUID } from "crypto";
 import { existsSync, statSync } from "fs";
 import { dirname } from "path";
 import { isDeepStrictEqual } from "util";
-import { validateAgentImages } from "./image-attachments";
-import { EXTENSION_REPORTED_CODE } from "./agent-client";
-import { cwdMissingError } from "./missing-cwd";
-import { refusal } from "./errors";
-import { writeUnflushedSession } from "./session-file-write";
-import { invalidateModelsCache } from "./models-cache";
-import { invalidateModelRuntimeWithExtensions } from "./model-runtime";
-import { findDeferredModel } from "./deferred-provider-models";
-import { isBlockingExtensionUiRequest } from "./extension-ui-queue";
-import { createProjectCommandBashOperations } from "./project-command-env";
+import { validateAgentImages } from "./image-attachments.ts";
+import { EXTENSION_REPORTED_CODE } from "./agent-client.ts";
+import { cwdMissingError } from "./missing-cwd.ts";
+import { refusal } from "./errors.ts";
+import { writeUnflushedSession } from "./session-file-write.ts";
+import { invalidateModelsCache } from "./models-cache.ts";
+import { invalidateModelRuntimeWithExtensions } from "./model-runtime.ts";
+import { findDeferredModel } from "./deferred-provider-models.ts";
+import { isBlockingExtensionUiRequest } from "./extension-ui-queue.ts";
+import { createProjectCommandBashOperations } from "./project-command-env.ts";
 import {
   cacheSessionPath,
   getLatestModelChange,
@@ -25,29 +25,29 @@ import {
   openSessionManager,
   readLatestSessionEntryId,
   resolveSessionPath,
-} from "./session-reader";
-import { expandSessionReferences, resolveSessionReferenceForSend } from "./session-reference";
-import { computeLiveSessionTotalActiveMs } from "./session-timing";
-import { getProjectTrustStatus } from "./project-trust";
-import { hasActiveSessionLivenessProvider } from "./session-liveness";
+} from "./session-reader.ts";
+import { expandSessionReferences, resolveSessionReferenceForSend } from "./session-reference.ts";
+import { computeLiveSessionTotalActiveMs } from "./session-timing.ts";
+import { getProjectTrustStatus } from "./project-trust.ts";
+import { hasActiveSessionLivenessProvider } from "./session-liveness.ts";
 import type { SlashCommandInfo } from "@earendil-works/pi-coding-agent";
-import type { AgentSessionLike, ExtensionUiContextLike, ToolInfo } from "./pi-types";
-import type { ExtensionUiRequest, ExtensionUiResponse, SessionMessageEntry } from "./types";
-import { WebPluginHost } from "./web-plugins";
-import { readSubagentSessionResources, SUBAGENT_CONTROL_TOOL_NAMES } from "./subagents";
-import { hasSideMetadata } from "./side-session";
-import { SIDE_SESSION_NAME, sideChatNameFrom } from "./session-family";
-import { getLiveSubagentStatus, hasUnsettledSubagentRun } from "./subagent-runtime";
-import { resolveShellTools } from "./powershell-settings";
-import type { McpHost } from "./mcp-host";
-import type { DebugMcpHost, DebugWrapperSnapshot } from "./debug-types";
-import { mcpPromptPreparation, type McpCommandCandidate } from "./mcp-command";
-import { isNestedToolExecutionEvent, liveToolExecutionEvent, parallelToolCallIds } from "./agent-event-wire";
-import { collectStartupIssues, extensionErrorMessage, limitStartupNotices, type StartupIssue } from "./startup-issues";
-import { collectLiveAssistantNotices, readNoticeSettings, shownNotices, withSessionPrices } from "./transcript-notices-server";
-import { readSessionToolSelection } from "./session-tool-selection";
-import { ExtensionUiHost } from "./extension-ui-host";
-import { recordSessionClosed } from "./rpc-session-lifecycle";
+import type { AgentSessionLike, ExtensionUiContextLike, ToolInfo } from "./pi-types.ts";
+import type { ExtensionUiRequest, ExtensionUiResponse, SessionMessageEntry } from "./types.ts";
+import { WebPluginHost } from "./web-plugins.ts";
+import { readSubagentSessionResources, SUBAGENT_CONTROL_TOOL_NAMES } from "./subagents.ts";
+import { hasSideMetadata } from "./side-session.ts";
+import { SIDE_SESSION_NAME, sideChatNameFrom } from "./session-family.ts";
+import { getLiveSubagentStatus, hasUnsettledSubagentRun } from "./subagent-runtime.ts";
+import { resolveShellTools } from "./powershell-settings.ts";
+import type { McpHost } from "./mcp-host.ts";
+import type { DebugMcpHost, DebugWrapperSnapshot } from "./debug-types.ts";
+import { mcpPromptPreparation, type McpCommandCandidate } from "./mcp-command.ts";
+import { isNestedToolExecutionEvent, liveToolExecutionEvent, parallelToolCallIds } from "./agent-event-wire.ts";
+import { collectStartupIssues, extensionErrorMessage, limitStartupNotices, type StartupIssue } from "./startup-issues.ts";
+import { collectLiveAssistantNotices, readNoticeSettings, shownNotices, withSessionPrices } from "./transcript-notices-server.ts";
+import { readSessionToolSelection } from "./session-tool-selection.ts";
+import { ExtensionUiHost } from "./extension-ui-host.ts";
+import { recordSessionClosed } from "./rpc-session-lifecycle.ts";
 
 // AgentSessionWrapper: one pi AgentSession as pi-web runs it (commands, events,
 // extension UI, idle shutdown). lib/rpc-manager.ts keeps the registry of live

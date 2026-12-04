@@ -1,4 +1,4 @@
-import type { LocalePlugin } from "../types";
+import type { LocalePlugin } from "../types.ts";
 
 /** Pi Web 한국어 언어 패키지. */
 export const koLocale: LocalePlugin = {

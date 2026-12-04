@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback } from "react";
-import { loadWebCardModule, WebCardFrame } from "./WebCardFrame";
+import { loadWebCardModule, WebCardFrame } from "./WebCardFrame.tsx";
 
 /** A command's web card: the open custom request whose `custom()` claimed it. */
 export type PluginUiCardRequest = { id: string; webCard?: { placement: "float" | "panel"; props?: unknown } | { toolCallId: string } };

@@ -1,7 +1,7 @@
 import fs from "fs";
 import path from "path";
-import { hasParentDirectorySegment, hasWindowsStreamSegment, isPathWithinRoots, resolveRealRoots } from "./path-security";
-import { isGitName, validateUploadFileNames } from "./file-upload";
+import { hasParentDirectorySegment, hasWindowsStreamSegment, isPathWithinRoots, resolveRealRoots } from "./path-security.ts";
+import { isGitName, validateUploadFileNames } from "./file-upload.ts";
 
 /**
  * The explorer's three writes besides uploads: create a folder, move or rename

@@ -1,8 +1,10 @@
-import { createAgentEventStream } from "@/lib/agent-event-stream";
+import { createAgentEventStream, createPendingAgentSessionHandle } from "@/lib/agent-event-stream";
 import { resolveSessionPath } from "@/lib/session-reader";
 import { getRpcSession, startRpcSession } from "@/lib/rpc-manager";
+import { waitForLiveSessionById } from "@/lib/session/live-wait";
 import { isValidLivenessHolder } from "@/lib/session-liveness";
 import { describeStreamClient } from "@/lib/stream-client";
+import { resolveAnySession, resolveAttachBySessionId, attachIfBridged } from "@/lib/session";
 
 export const dynamic = "force-dynamic";
 
@@ -18,18 +20,64 @@ export async function GET(
   const holderParam = new URL(req.url).searchParams.get("holder");
   const holder = isValidLivenessHolder(holderParam) ? holderParam : null;
 
-  // Fast path: already-running session
+  const filePath = await resolveSessionPath(id);
+
+  // ── Bridge-occupancy detection (single-writer invariant, runs first; same as the agent/[id] POST) ──────────
+  if (filePath) {
+    let bridged;
+    try {
+      // Read path: attach live sessions only. A cold provider-owned session must
+      // NOT be spawned just to open its event stream; it falls through to the
+      // pending handle below and attaches once a real interaction starts it.
+      bridged = await attachIfBridged(filePath, { create: false });
+    } catch (e) {
+      if ((e as { name?: string }).name === "BridgeOccupiedError") {
+        return new Response(JSON.stringify({ error: String(e), code: "bridge_occupied" }), {
+          status: 409,
+          headers: { "content-type": "application/json" },
+        });
+      }
+      throw e;
+    }
+    if (bridged?.isAlive()) {
+      return new Response(createAgentEventStream(req, id, Promise.resolve(bridged)), {
+        headers: {
+          "Content-Type": "text/event-stream",
+          "Cache-Control": "no-cache, no-transform",
+          Connection: "keep-alive",
+          "X-Accel-Buffering": "no",
+        },
+      });
+    }
+  }
+
+  // Fast path: already-running session (local registry, then provider handles).
+  // Empty/unindexed session: socket path first — attach via a registry reverse lookup (does not depend on the file having been written)
+  const liveResolved = !filePath ? await resolveAttachBySessionId(id) : undefined;
   const session = getRpcSession(id);
   let sessionPromise;
-  if (session?.isAlive()) {
-    sessionPromise = Promise.resolve(session);
-  } else {
-    const filePath = await resolveSessionPath(id);
-    if (!filePath) {
-      return new Response("Session not found", { status: 404 });
-    }
+  const live = (session?.isAlive() ? session : null)
+    ?? liveResolved
+    ?? resolveAnySession(id);
+  if (live?.isAlive()) {
+    sessionPromise = Promise.resolve(live);
+  } else if (filePath) {
+    // E3: a placeholder uuid is an external anchor, never a local pi session.
+    // Opening the page (SSE included) must not resume the backend: stay pending
+    // until an explicit start/send registers a handle (waitForLiveSessionById).
+    sessionPromise = Promise.resolve(createPendingAgentSessionHandle(
+      (onReady) => waitForLiveSessionById(id, onReady),
+    ));
+  } else if (/^[a-z][\w-]*:/.test(id) && !id.startsWith("pi:")) {
+    // Composite external ids (zcode:sess_x etc.) follow the same rule: SSE opens
+    // immediately and attaches when the user starts the session. No backend spawn
+    // on open (plan E3/E8).
     if (req.signal.aborted) return new Response(null, { status: 204 });
-    sessionPromise = startRpcSession(id, filePath, undefined).then((result) => result.session);
+    sessionPromise = Promise.resolve(createPendingAgentSessionHandle(
+      (onReady) => waitForLiveSessionById(id, onReady),
+    ));
+  } else {
+    return new Response("Session not found", { status: 404 });
   }
 
   const stream = createAgentEventStream(req, id, sessionPromise, { holder, ...describeStreamClient(req.headers) });

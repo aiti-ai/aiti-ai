@@ -1,31 +1,13 @@
 import { NextResponse } from "next/server";
 import { existsSync } from "fs";
-import { addWorktree, findCurrentWorktreePath, listWorktrees, removeWorktree, resolveProject, WorktreeBranchInUseError, worktreeRemovalRequiresForce } from "@/lib/worktree";
-import { allowFileRoot, getAllowedFileRoots, isExistingFilePathAllowed, isFilePathAllowed } from "@/lib/file-access";
-import { projectIdentityKey } from "@/lib/project-identity";
+import { addWorktree, removeWorktree, WorktreeBranchInUseError, worktreeRemovalRequiresForce } from "@/lib/worktree";
 import { errorMessage } from "@/lib/errors";
 import { cwdMissingBody } from "@/lib/missing-cwd";
+import { getAllowedFileRoots, isFilePathAllowed } from "@/lib/file-access";
+import { checkCwdAllowed, queryWorktrees } from "@/lib/worktree-query";
 
-/** Same gate as /api/files: only session cwds / project roots / explicitly
- *  allowed dirs may be inspected or mutated through this endpoint. */
-async function checkCwdAllowed(cwd: string): Promise<NextResponse | null> {
-  const allowedRoots = await getAllowedFileRoots();
-  if (!isFilePathAllowed(cwd, allowedRoots) || !isExistingFilePathAllowed(cwd, allowedRoots)) {
-    return NextResponse.json({ error: "Access denied" }, { status: 403 });
-  }
-  return null;
-}
-
-/** True when `repoRoot`'s worktree list answers and `cwd` is none of its checkouts. */
-async function isRemovedFrom(repoRoot: string, cwd: string): Promise<boolean> {
-  try {
-    return findCurrentWorktreePath(await listWorktrees(repoRoot), cwd) === null;
-  } catch {
-    return false;
-  }
-}
-
-// GET /api/worktrees?cwd=  →  { projectRoot, projectKey, isGit, isTopLevel, currentWorktreePath, worktrees, removedWorktree? }
+// GET /api/worktrees?cwd= — kept in query-string form for existing callers; new code must use POST /api/worktrees/query (cwd goes in the JSON body, never in the URL/access logs).
+// →  { projectRoot, projectKey, isGit, isTopLevel, currentWorktreePath, worktrees, removedWorktree? }
 export async function GET(req: Request) {
   try {
     const cwd = new URL(req.url).searchParams.get("cwd");
@@ -41,36 +23,7 @@ export async function GET(req: Request) {
     const denied = await checkCwdAllowed(cwd);
     if (denied) return denied;
 
-    const project = await resolveProject(cwd);
-    let worktrees: Awaited<ReturnType<typeof listWorktrees>> = [];
-    let currentWorktreePath: string | null = null;
-    let isGit = true;
-    let removedWorktree = false;
-    try {
-      worktrees = await listWorktrees(cwd);
-      currentWorktreePath = findCurrentWorktreePath(worktrees, cwd);
-    } catch {
-      isGit = false;
-      // Git refused a folder resolveProject() takes for a linked worktree:
-      // maybe one removed with its folder still standing (an interrupted
-      // removal, or something that recreated it), no place for a new session
-      // just as when the folder is gone (#1875, #1925). Only the repository
-      // can say so: a live worktree fails here too (a timeout, ownership).
-      removedWorktree = project.isWorktree && await isRemovedFrom(project.projectRoot, cwd);
-    }
-    // Every listed path is a git-verified worktree of this project; allow the
-    // file explorer to browse them even before they have any session (the
-    // in-memory allowlist from addWorktree does not survive server restarts).
-    for (const w of worktrees) allowFileRoot(w.path);
-    return NextResponse.json({
-      projectRoot: project.projectRoot,
-      projectKey: projectIdentityKey(project.projectRoot),
-      isGit,
-      isTopLevel: project.isTopLevel,
-      currentWorktreePath,
-      worktrees,
-      ...(removedWorktree ? { removedWorktree: true } : {}),
-    });
+    return await queryWorktrees(cwd);
   } catch (error) {
     return NextResponse.json({ error: String(error) }, { status: 500 });
   }

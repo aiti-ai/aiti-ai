@@ -3,7 +3,7 @@
 
 import type { Theme } from "@earendil-works/pi-coding-agent";
 import { type Component, Key, matchesKey } from "@earendil-works/pi-tui";
-import { type Game, outcome } from "./game";
+import { type Game, outcome } from "./game.ts";
 
 export class Board implements Component {
   private cursor = 4;
