@@ -31,6 +31,11 @@ export default defineConfig({
         // node_modules 全部收进单一 chunk：rollup 碎片化会把同一模块复制进多份，
         // Univer/redi 的 DI 标识符（createIdentifier）随模块实例分裂 → 解析失败
         manualChunks(id) {
+          // Thin shared helpers (ext-shared) stay in the importing chunk: the shell imports
+          // them statically, so bucketing them into the vendor chunk would make first paint
+          // pull the whole Univer bundle whenever ext-shared resolves from node_modules
+          // (npm/CI builds; the in-repo symlink hides this locally).
+          if (id.includes("@aiti-ai/ext-shared") || id.includes("@aiti-ai+ext-shared")) return undefined;
           if (id.includes("node_modules")) return "aiti-sheet-univer-vendor";
           return undefined;
         },
