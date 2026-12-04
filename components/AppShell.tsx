@@ -4621,8 +4621,20 @@ const renderAgentsBadge = (badge: { count: number; running: boolean }, mobile: b
       return <ExtToolbarIconButton item={toolbarItem} />;
     }
     if (!extItem.render) return null;
+    // Self-drawn shell (2026-12-04): center instead of stretch — a fixed-height button
+    // (36px) inside a stretch shell top-aligns and reads as "misrendered" (observed:
+    // speek's follow toggle); height:100% components are unaffected by center. The row
+    // divider moves HERE so it no longer depends on every extension drawing its own
+    // (the thin shell's non-menu form had border:none and Heavy none either — the
+    // divider after a self-drawn button was missing on phones). In-row only: menu rows,
+    // the measure strip (placeholder path) and the app-center tiles draw no divider.
     return (
-      <div style={{ display: "flex", alignItems: "stretch", height: "100%" }}>
+      <div
+        style={{
+          display: "flex", alignItems: "center", justifyContent: "center", height: "100%",
+          borderRight: inRow && !forMeasure ? "1px solid var(--border)" : undefined,
+        }}
+      >
         <ExtItemBoundary extId={extItem.extId} slot={toolbarItem ? "toolbar" : "sessionTopbar"} itemId={id}>
           <ExtComponent {...extProps} menu={false} />
         </ExtItemBoundary>
@@ -4982,9 +4994,12 @@ const renderAgentsBadge = (badge: { count: number; running: boolean }, mobile: b
         width: mobile ? TOP_BAR_ICON_BUTTON_SIZE : undefined,
         height: "100%", padding: mobile ? 0 : "0 12px",
         background: activeTopPanel === "agents" ? "var(--bg-selected)" : "none",
-        border: "none",
+        // longhands only: mixing a border shorthand with borderTop/borderRight trips
+        // React's conflicting-properties warning (the dev-overlay issue counter).
         borderTop: activeTopPanel === "agents" ? "2px solid var(--accent)" : "2px solid transparent",
         borderRight: "1px solid var(--border)",
+        borderBottom: "none",
+        borderLeft: "none",
         color: activeTopPanel === "agents" ? "var(--text)" : activeSessionFamily ? "var(--text-muted)" : "var(--text-dim)",
         cursor: activeSessionFamily ? "pointer" : "not-allowed", opacity: activeSessionFamily ? 1 : 0.45,
         flexShrink: 0, fontSize: 11, whiteSpace: "nowrap",
