@@ -29,16 +29,13 @@ export const DEFAULT_RULES = [
   { from: "刹车", to: "杀车", note: "sha1 (paddle dict)" },
   { from: "朝鲜", to: "朝显", note: "xian3 (paddle dict)" },
   { from: "中标", to: "众标", note: "zhong4 (paddle dict)" },
-  { from: "抗住", to: "扛住", note: "kang2 (paddle dict)" },
   { from: "弹力", to: "谈力", note: "tan2 (paddle dict)" },
 
   // ── literal batch: engine-verified (Edge TTS -> xfyun ASR round trip) ────────────
   // Each entry: original -> stand-in, same syllable AND same tone at the replaced position.
   // Longest/most specific keys come first so shorter keys cannot pre-empt them.
-  { from: "眼眶", to: "眼框", note: "kuang4 — stand-in 框; verified" },
   { from: "口供", to: "口贡", note: "gong4 — stand-in 贡; verified" },
   { from: "柏树", to: "百树", note: "bai3 — stand-in 百; verified" },
-  { from: "口吃", to: "口痴", note: "chi1 — stand-in 痴; verified" },
   { from: "圈养", to: "眷养", note: "juan4 — stand-in 眷; verified" },
   { from: "三更半夜", to: "三耕半夜", note: "geng1 — stand-in 耕; verified" },
   { from: "半夜三更", to: "半夜三耕", note: "geng1 — stand-in 耕; verified" },
