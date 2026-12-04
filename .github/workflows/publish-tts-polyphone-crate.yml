@@ -122,7 +122,7 @@ jobs:
           if [ -f "${BIN}.exe" ]; then BIN="${BIN}.exe"; OUT="${OUT}.exe"; fi
           [ -f "$BIN" ] || { echo "::error::binary not found: $BIN"; exit 1; }
           cp "$BIN" "dist/$OUT"
-          ( cd dist && (sha256sum "$OUT" 2>/dev/null || shasum -a 256 "$OUT") >> checksums.txt )
+          ( cd dist && (sha256sum "$OUT" 2>/dev/null || shasum -a 256 "$OUT") >> checksums-${PLATFORM}.txt )
       - uses: actions/upload-artifact@v4
         with:
           name: tts-polyphone-${{ matrix.platform }}
@@ -143,7 +143,7 @@ jobs:
           set -euo pipefail
           mkdir -p release-assets
           find dist-artifacts -type f -name 'tts-polyphone-*' -exec cp {} release-assets/ \;
-          find dist-artifacts -name 'checksums.txt' -exec cat {} \; | sort > release-assets/checksums.txt
+          find dist-artifacts -name 'checksums-*.txt' -exec cat {} \; | sort -k2 > release-assets/checksums.txt
       - name: GitHub Release
         uses: softprops/action-gh-release@v2
         with:
@@ -201,8 +201,10 @@ jobs:
           except Exception as e:
               print(f"list releases failed: {e}", file=sys.stderr)
           if rel is None:
+              head = call(f"{api}/branches/main")
               rel = call(f"{api}/releases", {"tag_name": tag, "name": tag,
-                                             "body": f"tts-polyphone {tag} — prebuilt CLI binaries", "prerelease": "false"})
+                                             "body": f"tts-polyphone {tag} — prebuilt CLI binaries",
+                                             "target_commitish": head["commit"]["sha"], "prerelease": "false"})
           rel_id = rel["id"]
           existing = {a["name"] for a in rel.get("assets", [])}
 
