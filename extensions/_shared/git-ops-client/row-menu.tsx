@@ -150,12 +150,10 @@ export function BranchRowMenu(p: BranchRowMenuProps) {
             <div key={g.key} style={gi > 0 ? { borderTop: "1px solid var(--border)", paddingTop: 4, marginTop: 2 } : undefined}
               role="group">
               <div style={{ display: "flex", alignItems: "center", gap: 4 }}>
-                {p.name ? (
-                  <span title={p.name} style={{ fontFamily: "var(--font-mono)", fontSize: 11, fontWeight: 600, color: "var(--text)",
-                    overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" as const, flex: 1, minWidth: 0, direction: "rtl", textAlign: "left" }}>
-                    <span style={{ unicodeBidi: "plaintext" }}>{p.name}</span>
-                  </span>
-                ) : <span style={{ flex: 1 }} />}
+                <span title={p.name} style={{ fontFamily: "var(--font-mono)", fontSize: 11, fontWeight: 600, color: "var(--text)",
+                  whiteSpace: "nowrap" as const, flex: 1, minWidth: 0 }}>
+                  {t("quickHeader")}
+                </span>
                 {g.items.map((it: any) => {
                   const hov = hovered === it.key;
                   return (
