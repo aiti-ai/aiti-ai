@@ -106,9 +106,11 @@ jobs:
             echo "pw.aiti:tts-polyphone:${POM_VER} already on Maven Central — skipping"
             exit 0
           fi
-          # central-publishing-maven-plugin owns the bundle + upload; adding
-          # -DaltDeploymentRepository breaks it (bundle ends up without the .pom)
-          mvn -f "${{ env.PKG_DIR }}/pom.xml" deploy --batch-mode -DskipTests
+          # Note: -DaltDeploymentRepository is REQUIRED here. Without it the bundle
+          # ends up "content that does NOT have a .pom file" (observed on 0.2.3);
+          # with it, 0.2.0/0.2.1/0.2.2/0.2.4 all validated on Central.
+          mvn -f "${{ env.PKG_DIR }}/pom.xml" clean deploy --batch-mode -DskipTests \
+            -DaltDeploymentRepository=central::https://central.sonatype.com/api/v1/publisher
 
       - name: Verify publication
         run: |
