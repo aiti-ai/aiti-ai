@@ -517,6 +517,11 @@ export function ensureEntryVisible(sourceId, list) {
         }
       } catch { /* noop */ }
       const curIdx = list.findIndex((m) => m.id === sourceId);
+      // The id is not in the list at all → the page is rendering a different id space for this
+      // session (file entry uuids vs the page's external `ext-<i>` paging ids, e.g. a transient /
+      // attached session). No amount of scrolling will make it appear: scrolling down to the end
+      // (and retrying for ~8s) yanks the transcript to the bottom. Give up immediately.
+      if (curIdx < 0) return resolve({ el: null, moved: false });
       const inWin = idxs.length && idxs[0] <= curIdx && curIdx <= idxs[idxs.length - 1];
       if (inWin) { if (++tries < 12) { setTimeout(step, 250); return; } return resolve({ el: null, moved: false }); }
       // Not in window → scroll: first jump during manual navigation uses an index-ratio big jump
@@ -526,6 +531,7 @@ export function ensureEntryVisible(sourceId, list) {
       // trigger ourselves is treated as a user scroll, refreshing the scroll-pause window → the
       // window never expires → the next round gives up again (flaky follow-resume root cause).
       const manualNavActive = Date.now() - manualNavAt < 4000;
+      const beforeTop = container.scrollTop;
       if (manualNavActive && tries === 0 && list.length > 1) {
         scrollProgrammatic();
         const ratio = Math.max(0, Math.min(1, curIdx / (list.length - 1)));
@@ -540,6 +546,9 @@ export function ensureEntryVisible(sourceId, list) {
         const dir = curIdx < idxs[0] ? -1 : 1;
         container.scrollTop += dir * container.clientHeight * 0.9;
       }
+      // Already at the scroll boundary → further steps cannot change the window; stop instead of
+      // hammering the same edge for the remaining retries.
+      if (Math.abs(container.scrollTop - beforeTop) < 2) return resolve({ el: null, moved: tries > 0 });
       setTimeout(step, 280);
     };
     step();
