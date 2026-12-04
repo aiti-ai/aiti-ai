@@ -5335,10 +5335,14 @@ const renderAgentsBadge = (badge: { count: number; running: boolean }, mobile: b
             // Zero-valued cache entries are dropped instead of padded with "0".
             const tokenParts: string[] = [];
             if (tokens) {
-              tokenParts.push(`in ${tokens.input.toLocaleString(locale)}`);
-              tokenParts.push(`out ${tokens.output.toLocaleString(locale)}`);
-              if (tokens.cacheRead > 0) tokenParts.push(`cache-read ${tokens.cacheRead.toLocaleString(locale)}`);
-              if (tokens.cacheWrite > 0) tokenParts.push(`cache-write ${tokens.cacheWrite.toLocaleString(locale)}`);
+              if (sessionStats?.tokensUnreported) {
+                tokenParts.push(translate("session.notReported"));
+              } else {
+                tokenParts.push(`in ${tokens.input.toLocaleString(locale)}`);
+                tokenParts.push(`out ${tokens.output.toLocaleString(locale)}`);
+                if (tokens.cacheRead > 0) tokenParts.push(`cache-read ${tokens.cacheRead.toLocaleString(locale)}`);
+                if (tokens.cacheWrite > 0) tokenParts.push(`cache-write ${tokens.cacheWrite.toLocaleString(locale)}`);
+              }
             }
             const tooltipLines: string[] = [];
             if (tokenParts.length) tooltipLines.push(`tokens: ${tokenParts.join(" · ")}`);
@@ -5823,7 +5827,13 @@ const renderAgentsBadge = (badge: { count: number; running: boolean }, mobile: b
                        [translate("session.toolResults"), sessionStats.toolResults.toLocaleString(locale)],
                        [translate("session.total"), sessionStats.totalMessages.toLocaleString(locale)],
                     ];
-                    const tokenRows = [
+                    // A credits-billed backend (qoder) reports no token counts at all:
+                    // rendering its zeros as real numbers would be a lie.
+                    const tokenRows = sessionStats.tokensUnreported ? [
+                       [translate("session.input"), translate("session.notReported")],
+                       [translate("session.output"), translate("session.notReported")],
+                       [translate("session.total"), translate("session.notReported")],
+                    ] : [
                        [translate("session.input"), sessionStats.tokens.input.toLocaleString(locale)],
                        [translate("session.output"), sessionStats.tokens.output.toLocaleString(locale)],
                        ...(sessionStats.tokens.cacheRead > 0 ? [[translate("session.cacheRead"), sessionStats.tokens.cacheRead.toLocaleString(locale)]] : []),

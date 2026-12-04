@@ -348,6 +348,7 @@ export const enLocale: LocalePlugin = {
     "session.output": "Output",
     "session.cacheRead": "Cache Read",
     "session.cacheWrite": "Cache Write",
+    "session.notReported": "Not reported",
     "session.cost": "Cost",
     "session.credits": "Credits used",
     "session.context": "Context",
