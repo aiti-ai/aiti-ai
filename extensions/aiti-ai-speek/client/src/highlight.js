@@ -234,6 +234,44 @@ function locateInMessages(text, sourceId, rawMarkdown) {
   return null;
 }
 
+/** Rendered assistant message bodies inside the active transcript scroller. */
+function renderedAssistantBodies() {
+  try {
+    const scope = document.querySelector("[data-chat-scroll]") || document;
+    return Array.from(scope.querySelectorAll(".markdown-body:not(.markdown-user-message)"));
+  } catch { return []; }
+}
+
+/** Cross-entry text fallback: the read list can use a different entry-id space than the page
+ *  (file entry uuids vs the page's external `ext-<i>` paging ids for live/bridged sessions), so
+ *  `[data-entry-id="<sourceId>"]` never exists. Find the message that contains the sentence being
+ *  read by comparing text across the rendered assistant messages, then run the normal row match
+ *  against that message. Cheap contains-check first; LCS scoring only on a short prefix. */
+function locateAcrossEntries(text, rawMarkdown) {
+  try {
+    const key = normKey(cleanMarkdown(text || ""));
+    const rawKey = normKey(leanText(rawMarkdown || ""));
+    if (!key && !rawKey) return null;
+    const needle = key || rawKey;
+    let best = null, bestScore = 0;
+    for (const body of renderedAssistantBodies()) {
+      const wrap = body.closest("[data-entry-id]");
+      const id = wrap && wrap.getAttribute("data-entry-id");
+      if (!id) continue;
+      const bodyKey = normKey(leanText(body.textContent || ""));
+      if (!bodyKey) continue;
+      let sc = 0;
+      if (key && bodyKey.includes(key)) sc = 1;
+      else if (rawKey && bodyKey.includes(rawKey.slice(0, Math.min(rawKey.length, 80)))) sc = 0.9;
+      else sc = scoreRowMatch(needle.slice(0, 160), bodyKey.slice(0, 1200));
+      if (sc > bestScore) { bestScore = sc; best = { id, body }; }
+      if (bestScore >= 0.99) break;
+    }
+    if (!best || bestScore < 0.6) return null;
+    return locateInMessages(text, best.id, rawMarkdown || best.body.textContent || "");
+  } catch { return null; }
+}
+
 /** 全局最近可见折叠头（处理详情/工具/思考折叠按钮）——DOM 无目标 entry 时的兜底高亮 */
 function findAnyVisibleToggle() {
   try {
@@ -522,7 +560,12 @@ export function ensureEntryVisible(sourceId, list) {
       // attached session). No amount of scrolling will make it appear: scrolling down to the end
       // (and retrying for ~8s) yanks the transcript to the bottom. Give up immediately.
       if (curIdx < 0) return resolve({ el: null, moved: false });
-      const inWin = idxs.length && idxs[0] <= curIdx && curIdx <= idxs[idxs.length - 1];
+      // No rendered entry maps to this list at all → the page is rendering a different id space
+      // (file entry uuids vs the page's external `ext-<i>` paging ids) or a different session's
+      // transcript. Scrolling cannot change that; the old "guess a direction and jump down" loop
+      // pinned the view to the bottom and fought the reader. Give up immediately.
+      if (!idxs.length) return resolve({ el: null, moved: false });
+      const inWin = idxs[0] <= curIdx && curIdx <= idxs[idxs.length - 1];
       if (inWin) { if (++tries < 12) { setTimeout(step, 250); return; } return resolve({ el: null, moved: false }); }
       // Not in window → scroll: first jump during manual navigation uses an index-ratio big jump
       // (lands in one hop; gradual stepping wastes time for far jumps); small adjustments after;
@@ -536,10 +579,6 @@ export function ensureEntryVisible(sourceId, list) {
         scrollProgrammatic();
         const ratio = Math.max(0, Math.min(1, curIdx / (list.length - 1)));
         container.scrollTop = Math.max(0, Math.round(ratio * (container.scrollHeight - container.clientHeight)));
-      } else if (!idxs.length) { // 窗口探测不到 → 按页码估算方向：默认先向下跳一屏宽
-        if (++tries > 30) return resolve({ el: null, moved: false });
-        scrollProgrammatic();
-        container.scrollTop += container.clientHeight * 0.9;
       } else {
         if (++tries > 30) return resolve({ el: null, moved: false });
         scrollProgrammatic();
@@ -578,6 +617,9 @@ export function highlightSegment(text, sourceId, rawMarkdown) {
   clearHighlight();
   if (!text) return false;
   let hit = locateInMessages(text, sourceId, rawMarkdown);
+  // The entry id is not in the DOM (page and read list use different id spaces) → locate the
+  // message by its text instead of dropping the highlight / walking the transcript.
+  if (!hit) hit = locateAcrossEntries(text, rawMarkdown);
   if (hit) { applyHit(hit, text, sourceId); return true; }
   // 目标消息不在渲染窗口（虚拟列表）→ 自动切滑动窗口：渐进滚动直至其 DOM 出现，再重试定位绘制
   try {
