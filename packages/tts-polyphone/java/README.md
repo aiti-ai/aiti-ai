@@ -54,7 +54,7 @@ Build & test: `mvn test`.
 
 Java 版 `@aiti-ai/tts-polyphone`：把中文易错多音字在**合成输入**里改写成同音同调替身字
 （`一行代码` 读 háng、`中标` 读 zhòng），**屏幕展示文字保持原文**。零依赖：默认规则用的
-lookbehind/lookahead 锚点 `java.util.regex` 原生支持，迷你 JSON 解析器为手写实现。
+lookbehind/lookahead 锚点 `java.util.regex` 原生支持，迷你 JSON 解析器为手写实现。**兼容 Java 8**（字节码 major 52，已在 Temurin 8 JRE 实测）。
 
 - 默认表随 jar 资源分发（`default-rules.json`），由 npm 包 `defaults.mjs` 经
   `tools/export-rules.mjs` 导出——JS/Java/Rust 三个端口共享同一事实源。
