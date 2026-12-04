@@ -13,9 +13,9 @@
  * 组件经 subscribe() 订阅变化（React useSyncExternalStore / useState+useEffect）。
  */
 
-import { toSpeechSegments, filterSegments, chunkFileForSpeech } from "./toSpeechText.js";
+import { toSpeechSegments, filterSegments, chunkFileForSpeech, leanText } from "./toSpeechText.js";
 import { extSvc, t } from "./host-shim.ts";
-import { pickStartSegIndex } from "./highlight.js";
+import { pickStartSegIndex, normKey, scoreRowMatch } from "./highlight.js";
 
 const LS_SETTINGS = "aiti-ai-speek:settings";
 const LS_FOLLOW = "aiti-ai-speek:follow";
@@ -763,6 +763,33 @@ export function hintBelongsToSession(hint, list) {
   return !!(hint && hint.sourceId && Array.isArray(list) && list.some((it) => it && it.id === hint.sourceId));
 }
 
+/** id-space mismatch fallback: the page renders external `ext-<i>` paging ids for live/bridged
+ *  sessions while the read list uses file entry ids, so the hint's entry id is not in the list.
+ *  Map the hint text onto the read list by comparing it with the last N messages' text (text is
+ *  shared; only the id space differs). Returns a list id or null. */
+async function pickStartIdByText(sessionId, list, hint) {
+  if (!hint || !Array.isArray(hint.startTexts) || !hint.startTexts.length || !list.length) return null;
+  const recent = list.slice(-30);
+  let textMap = {};
+  try { textMap = await ensureTexts(sessionId, recent.map((m) => m.id)); } catch { return null; }
+  const needles = hint.startTexts.map((s) => normKey(leanText(String(s || "")))).filter(Boolean);
+  if (!needles.length) return null;
+  let bestId = null, bestScore = 0;
+  for (const m of recent) {
+    const text = textMap[m.id];
+    if (!text) continue;
+    const hay = normKey(leanText(text));
+    if (!hay) continue;
+    for (const needle of needles) {
+      const sc = hay.includes(needle) ? 1 : scoreRowMatch(needle.slice(0, 160), hay.slice(0, 1200));
+      if (sc > bestScore) { bestScore = sc; bestId = m.id; }
+      if (bestScore >= 0.99) break;
+    }
+    if (bestScore >= 0.99) break;
+  }
+  return bestScore >= 0.6 ? bestId : null;
+}
+
 /** 清除率 (速度裁剪) */
 function clampRate(r) { const n = parseFloat(r) || 1; return Math.min(2, Math.max(0.5, n)); }
 
@@ -1046,14 +1073,22 @@ export async function readFileText(payload) {
 }
 
 // ── 三个对外入口 ──
+/** Serializes resume: the follow effect can fire twice (host snapshot re-render + list change)
+ *  and the async text-mapping step is slow enough for the second call to land at a different
+ *  position — the later start would yank the reader away from the first. Only the newest call may
+ *  start playback. */
+let resumeSeq = 0;
+
 /** 进入/切 session：从上次读完位置续读 */
 export async function resumeSessionFromLastPos(sessionId) {
   if (!sessionId) return;
+  const seq = ++resumeSeq;
   lastIntentionalStartAt = Date.now(); // 主动恢复——settle 不抢
   // Where the user is looking wins (selection/visible row); fall back to lastReadPos only when the
   // DOM is unusable. The old behavior unconditionally resumed at the head of the last-read message —
   // the user could be looking somewhere else and get yanked back to re-read old content on toggle.
   await ensureSessionLoaded(sessionId);
+  if (seq !== resumeSeq) return; // a newer resume superseded this one
   const list = state.msgList[sessionId] || [];
   const hint = visibleStartHint();
   // DOM-ownership guard: this runs right after a session switch, when the transcript may still be
@@ -1062,6 +1097,14 @@ export async function resumeSessionFromLastPos(sessionId) {
   // list tail (wrong message, wrong paragraph) instead of where the user is looking.
   if (hintBelongsToSession(hint, list)) {
     playAtSourceId(sessionId, hint.sourceId, { startTexts: hint.startTexts, noMinChars: true });
+    return;
+  }
+  // Same-session text-space mismatch (page ext-<i> vs file entry ids): map the visible hint text
+  // onto the list so the read starts at what the user sees instead of the list tail.
+  const textId = await pickStartIdByText(sessionId, list, hint);
+  if (seq !== resumeSeq) return; // a newer resume won while the text map was loading
+  if (textId) {
+    playAtSourceId(sessionId, textId, { startTexts: hint && hint.startTexts, noMinChars: true });
     return;
   }
   const lastPos = lastReadPos[sessionId];
@@ -1078,6 +1121,7 @@ export function startFollowFromPageTop(sessionId) {
     // DOM-ready retry: hint is unavailable while the message stream has not rendered yet (fresh page)
     // → 等几个 tick 再取，避免误兑底到「最后一条」（220/220 而非视口的 214/220）
     let tries = 0;
+    let triedHintKey = "";
     const pick = () => {
       const list = state.msgList[sessionId] || [];
       const hint = visibleStartHint();
@@ -1085,6 +1129,18 @@ export function startFollowFromPageTop(sessionId) {
       // this session's transcript (a fresh page may still show the previous session's rows)
       if (hintBelongsToSession(hint, list)) {
         playAtSourceId(sessionId, hint.sourceId, { startTexts: hint.startTexts, noMinChars: true });
+        return;
+      }
+      // id-space mismatch: map the visible hint text onto the list (once per distinct hint), then
+      // continue the normal retry/fallback path when it misses
+      const hintKey = hint && hint.startTexts ? hint.startTexts.join("|").slice(0, 240) : "";
+      if (hint && hintKey && hintKey !== triedHintKey) {
+        triedHintKey = hintKey;
+        pickStartIdByText(sessionId, list, hint).then((id) => {
+          if (id) { playAtSourceId(sessionId, id, { startTexts: hint.startTexts, noMinChars: true }); return; }
+          if (++tries < 6) { setTimeout(pick, 200); return; }
+          if (list.length) playAtSourceId(sessionId, list[list.length - 1].id);
+        }).catch(() => { if (++tries < 6) setTimeout(pick, 200); });
         return;
       }
       if (++tries < 6) { setTimeout(pick, 200); return; }
