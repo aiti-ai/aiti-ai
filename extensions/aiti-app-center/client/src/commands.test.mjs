@@ -170,3 +170,34 @@ test("buildCommandHints：投影字段（成品分类文案 / toggle on 态与 r
   a.run();
   assert.equal(ran, true);
 });
+
+test("buildCommandHints: host builtin cards join the catalog (search / pin order / run wiring)", () => {
+  let ranTheme = false;
+  let ranDebug = false;
+  const builtinApps = [
+    { id: "theme", label: "Theme", kind: "panel", run: () => { ranTheme = true; } },
+    { id: "debug", label: "Debug", kind: "panel", run: () => { ranDebug = true; } },
+  ];
+  // Search: a builtin card matches by its label like any extension card.
+  const byQuery = buildCommandHints({ ...BASE, q: "theme", slotItems: [], builtinApps });
+  assert.equal(byQuery.length, 1);
+  assert.equal(byQuery[0].id, "builtin:theme");
+  assert.equal(byQuery[0].kind, "panel");
+  assert.equal(byQuery[0].category, "cat:host", "host category resolves through the injected text function");
+  byQuery[0].run();
+  assert.equal(ranTheme, true, "card run forwards the host handler");
+
+  // Pin order: a pinned builtin card leads, exactly like a pinned extension card.
+  const pinnedFirst = buildCommandHints({ ...BASE, q: "", pinned: ["builtin:debug"], slotItems: [], builtinApps });
+  assert.equal(pinnedFirst[0].id, "builtin:debug");
+  pinnedFirst[0].run();
+  assert.equal(ranDebug, true);
+
+  // Hidden: a hidden builtin card drops out (same rule as extension action cards).
+  const hiddenOut = buildCommandHints({ ...BASE, q: "theme", hidden: ["builtin:theme"], slotItems: [], builtinApps });
+  assert.equal(hiddenOut.length, 0);
+
+  // Older hosts without the service: no host cards, extension cards untouched.
+  const noSvc = buildCommandHints({ ...BASE, q: "theme", slotItems: [] });
+  assert.equal(noSvc.length, 0);
+});
