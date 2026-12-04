@@ -228,7 +228,7 @@ const GUARDS = [
   },
   {
     name: "\"New session\" fork never replaces/closes the source session (fork_branch without entryId = current leaf; allowed while running)",
-    file: "../lib/rpc-manager.ts",
+    file: "../lib/agent-session-wrapper.ts",
     must: [
       /case "fork_branch": \{[\s\S]*?fork_branch only reads the source file \+ writes the new branch, and the source/,   // the deliberate-decision comment is present (losing it = someone restored the running rejection)
       /command\.entryId[\s\S]*?: sessionManager\.getLeafId\(\)/,                          // no entryId passed → current leaf
