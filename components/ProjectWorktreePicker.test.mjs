@@ -240,7 +240,7 @@ test("client code stays parseable by Safari 16.2 and its CSS flat", () => {
   assert.match(rules, /\.project-picker\.is-stacked \.project-picker-label,\s*\.project-picker\.is-stacked \.project-picker-path \{\s*flex: 1 1 0;\s*\}/);
   assert.match(rules, /\.project-picker-path > span \{\s*unicode-bidi: plaintext;/);
   assert.match(rules, /\.project-picker-button\.is-inactive,\s*\.project-picker-button\.is-inactive:hover \{[^}]*cursor: default;/);
-  assert.match(menuCss, /\.sidebar-worktree-force \{\s*border-color: #ef4444;/);
+  assert.match(menuCss, /\.sidebar-worktree-force \{\s*border-color: var\(--danger\);/);
 });
 
 /** The removal body inside the menu surface, as the picker hands it over. */
