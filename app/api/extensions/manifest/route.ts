@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { createHash } from "crypto";
 import { isApiRequestAllowed } from "@/lib/request-security";
 import { getRegistry } from "@/lib/ext/registry";
+import { normalizeManifestLocale, pruneManifestI18n } from "@/lib/ext/manifest-i18n";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs"; // createHash needs the node runtime
@@ -14,12 +15,17 @@ export const runtime = "nodejs"; // createHash needs the node runtime
 export async function GET(req: NextRequest): Promise<Response> {
   if (!isApiRequestAllowed(req)) return NextResponse.json({ error: "forbidden" }, { status: 403 });
   const reg = getRegistry();
+  // `?locale=<loc>`: ui.i18n tables are pruned to the keys the client can actually
+  // resolve for that locale (lib/ext/manifest-i18n.ts) — the full tables are ~85% of
+  // the payload. Without the param the full manifest is served (debuggers, older
+  // clients). The client refetches when the UI locale changes.
+  const locale = normalizeManifestLocale(new URL(req.url).searchParams.get("locale"));
+  const extensions = locale ? pruneManifestI18n(reg.manifest(), locale) : reg.manifest();
   // ETag/304: the manifest is stable until an extension reload; the client holds a
   // localStorage copy and sends If-None-Match — on an unchanged manifest, 304 means zero
-  // transfer (the manifest includes ~50KB i18n tables, worth saving on the first-paint
-  // serial fetch).
+  // transfer (the body differs per locale, and the ETag is derived from the pruned body).
   const body = JSON.stringify(
-    { extensions: reg.manifest(), graph: reg.bootGraph(), failed: reg.loadFailures() },
+    { extensions, graph: reg.bootGraph(), failed: reg.loadFailures() },
   );
   const etag = `"${createHash("sha1").update(body).digest("hex")}"`;
   if (req.headers.get("if-none-match") === etag) {

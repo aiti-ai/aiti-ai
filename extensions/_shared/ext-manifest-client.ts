@@ -23,6 +23,17 @@ interface SharedCache {
   etag: string;
   data: ExtManifestData;
   at: number;
+  /** UI locale the fetched manifest was pruned for (server `?locale=`). */
+  locale: string;
+}
+
+const LOCALE_KEY = "pi-locale";
+function currentLocale(): string {
+  try {
+    const v = localStorage.getItem(LOCALE_KEY);
+    if (v === "en" || v === "zh-CN" || v === "zh-TW") return v;
+  } catch { /* storage unavailable */ }
+  return "en";
 }
 
 export interface ExtManifestData {
@@ -33,24 +44,38 @@ export interface ExtManifestData {
 
 let inflight: Promise<ExtManifestData | null> | null = null;
 
+// The copy above is pruned for one locale. On a locale switch, drop the shared copy
+// and any in-flight fetch so the next consumer refetches the new locale's tables
+// (the host cache is locale-stamped and is ignored by readHost()).
+if (typeof window !== "undefined") {
+  window.addEventListener("pi-web:locale-changed", () => {
+    inflight = null;
+    try { localStorage.removeItem(SHARED_CACHE_KEY); } catch { /* quota/storage */ }
+  });
+}
+
 function readShared(): SharedCache | null {
   try {
     const raw = localStorage.getItem(SHARED_CACHE_KEY);
     if (!raw) return null;
     const parsed = JSON.parse(raw) as SharedCache;
-    return parsed?.etag && parsed?.data && typeof parsed?.at === "number" ? parsed : null;
+    if (!parsed?.etag || !parsed?.data || typeof parsed?.at !== "number") return null;
+    // Manifest i18n tables are pruned per locale — a copy for another locale must
+    // not be reused (its strings would resolve to the wrong language).
+    return parsed.locale === currentLocale() ? parsed : null;
   } catch { return null; }
 }
 
 function writeShared(etag: string, data: ExtManifestData): void {
-  try { localStorage.setItem(SHARED_CACHE_KEY, JSON.stringify({ etag, data, at: Date.now() })); } catch { /* quota */ }
+  try { localStorage.setItem(SHARED_CACHE_KEY, JSON.stringify({ etag, data, at: Date.now(), locale: currentLocale() })); } catch { /* quota */ }
 }
 
 function readHost(): { etag: string; data: ExtManifestData | null; at: number } {
   try {
     const raw = localStorage.getItem(HOST_CACHE_KEY);
     if (!raw) return { etag: "", data: null, at: 0 };
-    const parsed = JSON.parse(raw) as { etag?: string; data?: ExtManifestData; at?: number };
+    const parsed = JSON.parse(raw) as { etag?: string; data?: ExtManifestData; at?: number; locale?: string };
+    if (parsed?.locale !== currentLocale()) return { etag: "", data: null, at: 0 };
     return { etag: parsed?.etag || "", data: parsed?.data ?? null, at: typeof parsed?.at === "number" ? parsed.at : 0 };
   } catch { return { etag: "", data: null, at: 0 }; }
 }
@@ -82,10 +107,11 @@ export function fetchExtManifest(opts?: { apiUrl?: (path: string) => string; for
     }
     const resolve = opts?.apiUrl ?? ((p: string) => p);
     const etag = shared?.etag || host.etag;
-    const plainFetch = () => fetch(resolve("/api/extensions/manifest"), { cache: "no-store" });
+    const manifestUrl = resolve(`/api/extensions/manifest?locale=${encodeURIComponent(currentLocale())}`);
+    const plainFetch = () => fetch(manifestUrl, { cache: "no-store" });
     try {
       const res = etag
-        ? await fetch(resolve("/api/extensions/manifest"), { cache: "no-store", headers: { "if-none-match": etag } })
+        ? await fetch(manifestUrl, { cache: "no-store", headers: { "if-none-match": etag } })
         : await plainFetch();
       if (res.status === 304) {
         const data = shared?.data ?? host.data;

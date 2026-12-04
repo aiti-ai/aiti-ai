@@ -62,7 +62,7 @@ test("force skips the TTL window and sends the stored etag", async () => {
 test("no shared copy: the host cache etag is borrowed; a 304 serves the host data and seeds the shared cache", async () => {
   resetExtManifestInflight();
   store.clear();
-  store.set(HOST_KEY, JSON.stringify({ etag: '"host1"', data: manifest(9) }));
+  store.set(HOST_KEY, JSON.stringify({ etag: '"host1"', data: manifest(9), locale: "en" }));
   fetchCalls = [];
   responseQueue = [{ status: 304, body: null, etag: null }];
   const d = await fetchExtManifest({ apiUrl: (p) => p });
@@ -86,7 +86,7 @@ test("failures fall back to the stale shared copy", async () => {
 test("host copy stamped fresh (< TTL) is served directly — zero network (race closer)", async () => {
   resetExtManifestInflight();
   store.clear();
-  store.set(HOST_KEY, JSON.stringify({ etag: '"hostFresh"', data: manifest(7), at: Date.now() }));
+  store.set(HOST_KEY, JSON.stringify({ etag: '"hostFresh"', data: manifest(7), at: Date.now(), locale: "en" }));
   fetchCalls = [];
   responseQueue = [{ status: 200, body: manifest(99), etag: '"x"' }]; // must never be consumed
   const d = await fetchExtManifest({ apiUrl: (p) => p });
@@ -96,12 +96,26 @@ test("host copy stamped fresh (< TTL) is served directly — zero network (race 
   assert.equal(shared.etag, '"hostFresh"', "fresh host copy seeds the shared cache");
 });
 
+test("a host copy pruned for another locale is ignored (fresh fetch for this locale)", async () => {
+  resetExtManifestInflight();
+  store.clear();
+  store.set(HOST_KEY, JSON.stringify({ etag: '"zh"', data: manifest(5), at: Date.now(), locale: "zh-CN" }));
+  fetchCalls = [];
+  responseQueue = [{ status: 200, body: manifest(6), etag: '"en"' }];
+  const d = await fetchExtManifest({ apiUrl: (p) => p });
+  assert.equal(fetchCalls.length, 1, "no zero-network reuse across locales");
+  assert.equal(fetchCalls[0].inm, null, "another locale's ETag must not be sent");
+  assert.match(fetchCalls[0].url, /locale=en/);
+  assert.equal(d.extensions[0].id, "e6");
+  assert.equal(JSON.parse(store.get(SHARED_KEY)).locale, "en");
+});
+
 test("304 without a usable local copy retries without the etag", async () => {
   resetExtManifestInflight();
   store.clear();
   // Malformed host cache (etag without data): the module borrows the etag, the
   // server answers 304, no local copy can serve it → a plain retry must run.
-  store.set(HOST_KEY, JSON.stringify({ etag: '"broken"', data: null }));
+  store.set(HOST_KEY, JSON.stringify({ etag: '"broken"', data: null, locale: "en" }));
   fetchCalls = [];
   responseQueue = [
     { status: 304, body: null, etag: null },
