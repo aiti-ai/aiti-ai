@@ -7,12 +7,14 @@
  * list cache) without breaking extensions.
  */
 import { homedir } from "os";
-import { listAllSessions, resolveSessionPath, getSessionEntries, buildSessionContext } from "../session-reader.ts";
+import { listAllSessions, resolveSessionPath, getSessionEntries, buildSessionContext, findBridgeSessionFileById } from "../session-reader.ts";
 import { getRunningRpcSessionIds, getAliveRpcSessionIds, stopIdleRpcSession } from "../rpc-manager.ts";
 import { allowFileRoot, isFilePathAllowedNow } from "../file-access.ts";
 import { readModelsConfig, writeModelsConfig } from "../models-config-store.ts";
 import { generateImages as coreGenerateImages, listImageModels as coreListImageModels, registerImageProvider as coreRegisterImageProvider } from "../image-generation.ts";
 import { readLiveHandleSession } from "./core-live-session.ts";
+import { readExternalColdHistory, isExternalCompositeId } from "../external-cold-read.ts";
+import { normalizeRawMessages } from "../normalize.ts";
 import { getHandle, putHandleAt, rebindHandle } from "../session/handle-store.ts";
 import type { ExtCoreApi } from "./types.ts";
 
@@ -36,7 +38,10 @@ export function makeExtCore(): ExtCoreApi {
       return homedir();
     },
     async readSession(id) {
-      const path = await resolveSessionPath(id);
+      let path = await resolveSessionPath(id);
+      // Bridge-attached sessions (a live TUI/CLI owns the file) may not be in the session index yet;
+      // resolve the file through the bridge registry the same way /api/sessions/[id] does.
+      if (!path) path = await findBridgeSessionFileById(id).catch(() => null);
       if (path) {
         try {
           const entries = getSessionEntries(path);
@@ -49,7 +54,23 @@ export function makeExtCore(): ExtCoreApi {
       // live handle's in-memory history (getMessages capability), adapted into the {messages,
       // entryIds} file form so consumers reading sessions in file form (ai-speek follow-read
       // etc.) consume them with zero changes.
-      return readLiveHandleSession(id);
+      const live = await readLiveHandleSession(id);
+      if (live) return live;
+      // 3) External composite ids (cursor:…, zcode:…, …) with no live handle: the transcript lives
+      // in the backend's own store and is served by the `*.externalHistory` extension service —
+      // the same cold-read chain /api/sessions/[id] uses to render the page. Without this branch a
+      // page-chat session of an external backend reads as an empty list (follow-read 0/0) even
+      // though the UI shows the messages. entryIds mirror the DOM contract (ext-<index> over the
+      // full append-only history, see lib/external-session-paging.ts).
+      if (isExternalCompositeId(id)) {
+        const nativeSid = id.slice(id.indexOf(":") + 1);
+        const cold = await readExternalColdHistory([id, nativeSid]);
+        if (cold && Array.isArray(cold.messages) && cold.messages.length) {
+          const messages = normalizeRawMessages(cold.messages);
+          return { messages, entryIds: messages.map((_, i) => `ext-${i}`) };
+        }
+      }
+      return null;
     },
     async readModelsConfig() {
       return readModelsConfig();

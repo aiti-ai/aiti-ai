@@ -24,9 +24,9 @@ import { useState, useEffect, useLayoutEffect, useCallback, useMemo, useRef, api
 import {
   buildApps, matchApp, viewMode, categoryLabel, categorySortKey,
   splitByKind, extensionToggleGroups, hardDependents, disableExtension, isToggleId,
-  readPinned, readHidden, togglePinned, toggleHidden, hideApp, movePinned, pruneToggleIds,
+  readPinned, writePinned, readHidden, togglePinned, toggleHidden, hideApp, movePinned, pruneToggleIds,
   setBooleanFeature, APP_STORE_EVENT, currentUiLocale, resolveCategory, translateExtItemText,
-  isWidgetEligible,
+  isWidgetEligible, filterShadowedByWidgets, normLabelKey,
   MORE_COLLAPSE_PINNED_ROWS, PINNED_CARD_MIN, PINNED_COL_GAP, pinnedRowsNeeded,
   type AppDescriptor, type ToggleGroup,
 } from "./app-registry";
@@ -661,13 +661,46 @@ export function AppCenter(props: { ctx: Record<string, any>; header?: any; empty
     ].filter((w): w is AppDescriptor => w !== null);
   }, [toolbarItems, sessionTopItems, exts, locale]);
 
-  // 禁用成功 = 乐观移除该扩展全部卡（不依赖宿主 store 更新时序；reload 后插槽卡自然消失） cjk-ok
+  // Optimistic removal after a successful disable (no dependency on the host store's
+  // update timing; slot cards disappear naturally after a reload).
   const apps = useMemo(() => {
     // Host builtin cards lead (host category sorts first), widget cards next, then the
     // extension catalog — all three go through the same search/pin/hide/info pipeline.
-    const base = removedExts.length === 0 ? builtApps : builtApps.filter((a) => !removedExts.includes(a.extId));
+    // Cards shadowed by a widget card drop out (rev 2): the live icon replaces the static
+    // one — same composite id or same normalized label within one extension (plan-first's
+    // status color, git-trace watch/timeline, containers, pair).
+    const base = filterShadowedByWidgets(
+      removedExts.length === 0 ? builtApps : builtApps.filter((a) => !removedExts.includes(a.extId)),
+      widgetApps,
+    );
     return [...builtinApps, ...widgetApps, ...base];
   }, [builtApps, removedExts, builtinApps, widgetApps]);
+
+  // One-shot pinned migration (rev 2): pins recorded under retired static card ids move to
+  // the widget card id when a widget card covers the same extension + normalized label, so
+  // a pre-rev-2 pin keeps working. Idempotent: migrated ids no longer match action:/panel:.
+  useEffect(() => {
+    if (widgetApps.length === 0) return;
+    const cur = readPinned();
+    let changed = false;
+    const byComposite = new Map(widgetApps.map((w) => [w.id.slice("widget:".length), w.id]));
+    const byLabel = new Map(widgetApps.map((w) => [`${w.extId}\n${normLabelKey(w.label)}`, w.id]));
+    const next = cur.map((id) => {
+      const colon = id.indexOf(":");
+      if (colon <= 0) return id;
+      const kindPrefix = id.slice(0, colon);
+      if (kindPrefix !== "action" && kindPrefix !== "panel" && kindPrefix !== "manage") return id;
+      const rest = id.slice(colon + 1);
+      if (byComposite.has(rest)) { changed = true; return byComposite.get(rest)!; }
+      const extColon = rest.indexOf(":");
+      const extId = extColon > 0 ? rest.slice(0, extColon) : "";
+      if (!extId) return id;
+      const byLabelId = byLabel.get(`${extId}\n${normLabelKey(rest.slice(extColon + 1))}`);
+      if (byLabelId) { changed = true; return byLabelId; }
+      return id;
+    });
+    if (changed) writePinned(next);
+  }, [widgetApps]);
   const { entries, toggles } = useMemo(() => splitByKind(apps), [apps]);
   const hiddenSet = useMemo(() => new Set(hidden), [hidden]);
   const visibleEntries = useMemo(() => entries.filter((a) => !hiddenSet.has(a.id)), [entries, hiddenSet]);

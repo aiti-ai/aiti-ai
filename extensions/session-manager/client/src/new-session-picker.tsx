@@ -503,6 +503,7 @@ export function NewSessionPicker(props: PickerProps) {
           apiUrl={apiUrl}
           cwd={cwd}
           locale={getLocale()}
+          createPortal={createPortal}
           open={panelOpen}
           onClose={() => setPanelOpen(false)}
           anchor={anchor}

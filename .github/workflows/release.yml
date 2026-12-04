@@ -28,7 +28,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write # gh release create / upload
+  contents: read
 
 jobs:
   # Gate: the bundled extension dists are built against the shared deps resolved
@@ -38,8 +38,10 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4.4.0
         with:
           node-version: 22
           cache: npm
@@ -69,7 +71,9 @@ jobs:
     outputs:
       version: ${{ steps.ver.outputs.version }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4.4.0
+        with:
+          persist-credentials: false
 
       - name: Verify tag matches package.json version (fork build suffix required)
         id: ver
@@ -85,7 +89,7 @@ jobs:
           fi
           echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v4.4.0
         with:
           node-version: 22
           cache: npm
@@ -173,7 +177,7 @@ jobs:
           mkdir -p dist-tgz               # --pack-destination dir must pre-exist
           npm pack --pack-destination dist-tgz
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v4.6.2
         with:
           name: npm-tgz
           path: dist-tgz/*.tgz
@@ -181,7 +185,7 @@ jobs:
 
       # npm pack hard-excludes package-lock.json — the closure npm ci needs it, so it
       # travels to the archive job as its own artifact
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v4.6.2
         with:
           name: package-lock
           path: package-lock.json
@@ -194,18 +198,20 @@ jobs:
     # ubuntu runner produces the all-platform assets (macos/windows runners retired).
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4.4.0
+        with:
+          persist-credentials: false
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v4.4.0
         with:
           node-version: 22
 
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v4.3.0
         with:
           name: npm-tgz
           path: dist-tgz
 
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v4.3.0
         with:
           name: package-lock
           path: lock
@@ -248,7 +254,7 @@ jobs:
           done
           exit $BAD
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v4.6.2
         with:
           name: archive-universal
           path: |
@@ -259,14 +265,17 @@ jobs:
   release:
     needs: archive
     runs-on: ubuntu-latest
+    permissions:
+      contents: write # gh release create / upload
     steps:
       # full history: PREV resolution needs git describe (walks the commit graph
       # so it skips tags left behind by filter-repo rewrites / deleted releases)
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4.4.0
         with:
           fetch-depth: 0
+          persist-credentials: false
 
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v4.3.0
         with:
           pattern: archive-*
           merge-multiple: true
@@ -289,6 +298,7 @@ jobs:
         id: notes
         env:
           GH_TOKEN: ${{ github.token }}
+          TAG_REF: ${{ github.ref_name }}
         run: |
           # History-continuous previous tag first: git describe walks the commit graph,
           # so it naturally skips tags stranded on rewritten-away history (filter-repo
@@ -296,19 +306,19 @@ jobs:
           # can point at a tag that is NOT an ancestor of this one — compare would
           # then span a distant merge-base and list thousands of commits.
           PREV=""
-          if PREV=$(git describe --tags --abbrev=0 --exclude "${{ github.ref_name }}" HEAD 2>/dev/null); then
+          if PREV=$(git describe --tags --abbrev=0 --exclude "$TAG_REF" HEAD 2>/dev/null); then
             echo "PREV source: git describe (history-continuous) → $PREV"
           else
             PREV=$(gh release list --repo "${{ github.repository }}" --limit 1 --json tagName --jq '.[0].tagName' 2>/dev/null || true)
             echo "PREV source: gh release list fallback → ${PREV:-none}"
           fi
           if node scripts/assemble-release-notes.mjs \
-              --tag "${{ github.ref_name }}" \
+              --tag "$TAG_REF" \
               --prev "$PREV" \
               --out /tmp/notes-final.md; then
             echo "mode=notes-file" >> "$GITHUB_OUTPUT"
           else
-            echo "::warning::releases/${{ github.ref_name }}.md missing — falling back to auto-generated notes (draft one with scripts/draft-release-notes.mjs before tagging)"
+            echo "::warning::releases/$TAG_REF.md missing — falling back to auto-generated notes (draft one with scripts/draft-release-notes.mjs before tagging)"
             echo "mode=generate" >> "$GITHUB_OUTPUT"
           fi
 
@@ -316,9 +326,11 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}   # checkout has no origin auth context; gh needs the explicit repo
+          TAG_REF: ${{ github.ref_name }}
+          NOTES_MODE: ${{ steps.notes.outputs.mode }}
         run: |
           ARGS=()
-          if [ "${{ steps.notes.outputs.mode }}" = "notes-file" ]; then
+          if [ "$NOTES_MODE" = "notes-file" ]; then
             ARGS+=(--notes-file /tmp/notes-final.md)
           else
             ARGS+=(--generate-notes)
@@ -327,11 +339,11 @@ jobs:
           # promote-release.yml flips it after the release is verified (gh release edit --latest).
           ARGS+=(--latest=false)
           # idempotent re-runs: edit the existing release instead of failing
-          if gh release view "${{ github.ref_name }}" >/dev/null 2>&1; then
-            gh release edit "${{ github.ref_name }}" "${ARGS[@]}"
+          if gh release view "$TAG_REF" >/dev/null 2>&1; then
+            gh release edit "$TAG_REF" "${ARGS[@]}"
           else
-            gh release create "${{ github.ref_name }}" \
-              --title "aiti-web ${{ github.ref_name }}" \
+            gh release create "$TAG_REF" \
+              --title "aiti-web $TAG_REF" \
               "${ARGS[@]}" \
               release-assets/*
           fi
@@ -348,6 +360,7 @@ jobs:
       - name: Notify aiti-docs (changelog-sync)
         env:
           AITI_DOCS_TOKEN: ${{ secrets.AITI_DOCS_TOKEN }}
+          TAG_REF: ${{ github.ref_name }}
         run: |
           if [ -z "$AITI_DOCS_TOKEN" ]; then
             echo "::warning::AITI_DOCS_TOKEN not set — skipping aiti-docs changelog sync (set it to a PAT with contents:write on ${{ github.repository_owner }}/aiti-docs)"
@@ -359,7 +372,7 @@ jobs:
             -H "Accept: application/vnd.github+json" \
             -H "Authorization: Bearer $AITI_DOCS_TOKEN" \
             "https://api.github.com/repos/${{ github.repository_owner }}/aiti-docs/dispatches" \
-            -d '{"event_type":"changelog-sync","client_payload":{"tag":"${{ github.ref_name }}"}}'
+            -d "{\"event_type\":\"changelog-sync\",\"client_payload\":{\"tag\":\"$TAG_REF\"}}"
 
   # Mirror the release into the Gitee repo — the fallback download channel the
   # installers and `pi-web update` use when GitHub is unreachable (CN networks).
@@ -374,13 +387,14 @@ jobs:
     runs-on: [self-hosted, self-ubuntu25]
     continue-on-error: true
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4.4.0
         with:
           sparse-checkout: scripts
+          persist-credentials: false
 
       # Same artifacts the release job uploaded — strictly identical assets,
       # zero re-download from GitHub (~230 MB: tgz + zip + checksums).
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v4.3.0
         with:
           pattern: archive-*
           merge-multiple: true
@@ -395,7 +409,8 @@ jobs:
       - name: Publish Gitee mirror
         env:
           AITI_GITEE_TOKEN: ${{ secrets.AITI_GITEE_TOKEN }}
-        run: node scripts/publish-gitee-mirror.mjs --tag "${{ github.ref_name }}" --assets-dir release-assets
+          TAG_REF: ${{ github.ref_name }}
+        run: node scripts/publish-gitee-mirror.mjs --tag "$TAG_REF" --assets-dir release-assets
 
       # Release creation on Gitee auto-tags its main with the release tag
       # (pointing at whatever main has there); overwrite it with the real
@@ -403,15 +418,16 @@ jobs:
       - name: Sync release tag to Gitee
         env:
           AITI_GITEE_TOKEN: ${{ secrets.AITI_GITEE_TOKEN }}
+          TAG_REF: ${{ github.ref_name }}
         run: |
           # The leading "+" is required: on a tag dispatch actions/checkout already
           # wrote refs/tags/<tag> as a lightweight ref pointing at the commit, and a
           # plain refspec fetch of the annotated tag (different object) is rejected
           # with "would clobber existing tag" before the comparison below can run.
-          git fetch --no-tags --depth=1 origin "+refs/tags/${{ github.ref_name }}:refs/tags/${{ github.ref_name }}"
-          LOCAL=$(git rev-parse "refs/tags/${{ github.ref_name }}")
+          git fetch --no-tags --depth=1 origin "+refs/tags/$TAG_REF:refs/tags/$TAG_REF"
+          LOCAL=$(git rev-parse "refs/tags/$TAG_REF")
           REMOTE=$(git ls-remote "https://git:${AITI_GITEE_TOKEN}@gitee.com/aiti-ai/aiti-ai.git" \
-            "refs/tags/${{ github.ref_name }}" | cut -f1)
+            "refs/tags/$TAG_REF" | cut -f1)
           if [ "$LOCAL" = "$REMOTE" ]; then
             echo "Gitee tag already points at $LOCAL — nothing to sync"
             exit 0
@@ -420,7 +436,7 @@ jobs:
           # update can be refused with "(would clobber existing tag)" on the mirror,
           # which failed this step on v0.18.0-aiti.1 even though the tag was correct.
           git push --force "https://git:${AITI_GITEE_TOKEN}@gitee.com/aiti-ai/aiti-ai.git" \
-            "refs/tags/${{ github.ref_name }}:refs/tags/${{ github.ref_name }}"
+            "refs/tags/$TAG_REF:refs/tags/$TAG_REF"
 
       - name: Failure note
         if: failure()

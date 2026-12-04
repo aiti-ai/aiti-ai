@@ -706,3 +706,86 @@ test("revert: append 新提交 + 冲突 409 + abort 回原状", async () => {
   const settled = await call(["git", "refs"], { cwd: repo });
   assert.equal(settled.body.dirtyCount, 0);
 });
+
+// ── branch-row-menu plan (§3.1): refs meta / rename / force-delete / merge-base ──
+
+test("refs.branchMeta: per-ref sha/ts (annotated tag peeled, upstream short)", async () => {
+  // Anchor everything to main explicitly — earlier suites may leave HEAD detached/elsewhere.
+  const full = git(["rev-parse", "main"]).trim();
+  git(["tag", "plain-tag", "main"]);
+  git(["tag", "-a", "ann-tag", "-m", "ann", "main"]);
+  git(["remote", "add", "origin", join(tmp, "fake-remote")]);
+  git(["update-ref", "refs/remotes/origin/main", full]);
+  git(["branch", "--set-upstream-to=origin/main", "main"]);
+  const r = await call(["git", "refs"], { cwd: repo });
+  assert.equal(r.status, 200);
+  const meta = r.body.branchMeta;
+  assert.ok(meta && typeof meta === "object");
+  // main: sha matches rev-parse, ts > 0, upstream short name carried
+  const m = meta["main"];
+  assert.ok(m && /^[0-9a-f]{7,40}$/.test(m.sha), "main meta sha");
+  assert.ok(full.startsWith(m.sha), "main meta sha prefixes full sha");
+  assert.ok(m.ts > 0, "main meta ts");
+  assert.equal(m.up, "origin/main");
+  // plain + annotated tag on the same commit → identical (peeled) sha
+  const plain = meta["plain-tag"];
+  const ann = meta["ann-tag"];
+  assert.ok(plain && ann);
+  assert.equal(plain.sha, ann.sha);
+  assert.ok(full.startsWith(plain.sha));
+  // remote ref present with meta too
+  assert.ok(meta["origin/main"] && full.startsWith(meta["origin/main"].sha));
+});
+
+test("branch-rename: -m ok / old missing 404 / invalid new name 400", async () => {
+  git(["branch", "ren-a"]);
+  const r = await call(["git", "branch-rename"], { cwd: repo, name: "ren-a", newName: "ren-b" });
+  assert.equal(r.status, 200);
+  assert.equal(r.body.ok, true);
+  assert.ok(git(["branch", "--list", "ren-b"]).includes("ren-b"));
+  assert.ok(!git(["branch", "--list", "ren-a"]).includes("ren-a"));
+
+  const miss = await call(["git", "branch-rename"], { cwd: repo, name: "ren-a", newName: "ren-c" });
+  assert.equal(miss.status, 404);
+
+  git(["branch", "ren-c"]);
+  const bad = await call(["git", "branch-rename"], { cwd: repo, name: "ren-c", newName: "bad..name" });
+  assert.equal(bad.status, 400);
+});
+
+test("branch-delete force: -d 拒绝（未合并）→ -D 强删", async () => {
+  git(["checkout", "-b", "del-force"]);
+  write("del-force.txt", "only on branch\n");
+  git(["add", "-A"]);
+  git(["commit", "-m", "del: unmerged"]);
+  git(["checkout", "main"]);
+
+  const d1 = await call(["git", "branch-delete"], { cwd: repo, name: "del-force" });
+  assert.ok(d1.status >= 400, "safe -d rejects unmerged branch");
+  assert.ok(git(["branch", "--list", "del-force"]).includes("del-force"));
+
+  const d2 = await call(["git", "branch-delete"], { cwd: repo, name: "del-force", force: true });
+  assert.equal(d2.status, 200);
+  assert.ok(!git(["branch", "--list", "del-force"]).includes("del-force"));
+});
+
+test("merge-base: common ancestor / <2 refs 400 / injection ref rejected", async () => {
+  git(["checkout", "-b", "mb-b"]);
+  write("mb.txt", "mb\n");
+  git(["add", "-A"]);
+  git(["commit", "-m", "mb: side"]);
+  git(["checkout", "main"]);
+  write("mb2.txt", "mb2\n");
+  git(["add", "-A"]);
+  git(["commit", "-m", "mb: main-side"]);
+
+  const r = await call(["git", "merge-base"], { cwd: repo, refs: ["main", "mb-b"] });
+  assert.equal(r.status, 200);
+  const sha = r.body.sha;
+  assert.ok(/^[0-9a-f]{7,40}$/.test(sha), "merge-base returns a sha");
+
+  const few = await call(["git", "merge-base"], { cwd: repo, refs: ["main"] });
+  assert.equal(few.status, 400);
+  const bad = await call(["git", "merge-base"], { cwd: repo, refs: ["main", "HEAD;rm -rf /"] });
+  assert.ok(bad.status >= 400, "injection-looking ref rejected");
+});
