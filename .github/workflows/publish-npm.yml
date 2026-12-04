@@ -56,13 +56,17 @@ on:
 
 permissions:
   contents: read
-  id-token: write # npm provenance（official 发布自动带 --provenance）
 
 jobs:
   publish:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write # npm provenance (official publish ships with --provenance)
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - name: Write private redact config (from AITI_RELEASE_REDACT secret; empty = rules degrade)
         # NB: `secrets` is NOT available in `if:` conditionals — gate inside the shell via env instead.

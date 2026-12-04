@@ -28,8 +28,7 @@ on:
         default: false
 
 permissions:
-  contents: write # GitHub Release create/upload
-  id-token: write # npm provenance
+  contents: read
 
 concurrency:
   group: aiti-desktop-widget-${{ github.ref }}
@@ -45,7 +44,9 @@ jobs:
       version: ${{ steps.ver.outputs.version }}
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4 # zizmor: ignore[cache-poisoning] (trusted tag/dispatch release train)
         with:
           node-version: 22
       - name: Tag and version sync
@@ -71,7 +72,9 @@ jobs:
     runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4 # zizmor: ignore[cache-poisoning] (trusted tag/dispatch release train)
         with:
           node-version: 22
       - uses: dtolnay/rust-toolchain@stable
@@ -82,7 +85,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             libwebkit2gtk-4.1-dev libgtk-3-dev librsvg2-dev patchelf
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@v2 # zizmor: ignore[cache-poisoning] (trusted tag/dispatch release train)
         with:
           workspaces: "${{ env.DESKTOP_WIDGET_DIR }} -> target"
       - name: Rust fmt + tests
@@ -141,6 +144,8 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - name: Tauri build deps (Linux)
         if: runner.os == 'Linux'
@@ -153,7 +158,7 @@ jobs:
         with:
           targets: ${{ matrix.target }}
 
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@v2 # zizmor: ignore[cache-poisoning] (trusted tag/dispatch release train)
         with:
           key: ${{ matrix.target }}
           workspaces: "${{ env.DESKTOP_WIDGET_DIR }} -> target"
@@ -187,10 +192,14 @@ jobs:
     needs: [validate, build]
     if: ${{ inputs.dry_run != true }}
     runs-on: ubuntu-22.04
+    permissions:
+      contents: write # GitHub Release create/upload
     outputs:
       tag: ${{ steps.rel.outputs.tag }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/download-artifact@v4
         with:
           pattern: desktop-widget-*
@@ -229,6 +238,8 @@ jobs:
     continue-on-error: true
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/download-artifact@v4
         with:
           pattern: desktop-widget-*
@@ -260,10 +271,14 @@ jobs:
     # block the publish (npm can run in parallel with the gitee job).
     needs: release
     if: ${{ inputs.dry_run != true }}
+    permissions:
+      id-token: write # npm provenance
     runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4 # zizmor: ignore[cache-poisoning] (trusted tag/dispatch release train)
         with:
           node-version: 22
           registry-url: https://registry.npmjs.org

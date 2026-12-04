@@ -28,7 +28,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write # gh release create / upload
+  contents: read
 
 jobs:
   # Gate: the bundled extension dists are built against the shared deps resolved
@@ -39,6 +39,8 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -70,6 +72,8 @@ jobs:
       version: ${{ steps.ver.outputs.version }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - name: Verify tag matches package.json version (fork build suffix required)
         id: ver
@@ -195,6 +199,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - uses: actions/setup-node@v4
         with:
@@ -259,12 +265,15 @@ jobs:
   release:
     needs: archive
     runs-on: ubuntu-latest
+    permissions:
+      contents: write # gh release create / upload
     steps:
       # full history: PREV resolution needs git describe (walks the commit graph
       # so it skips tags left behind by filter-repo rewrites / deleted releases)
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
+          persist-credentials: false
 
       - uses: actions/download-artifact@v4
         with:
@@ -381,6 +390,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           sparse-checkout: scripts
+          persist-credentials: false
 
       # Same artifacts the release job uploaded — strictly identical assets,
       # zero re-download from GitHub (~230 MB: tgz + zip + checksums).

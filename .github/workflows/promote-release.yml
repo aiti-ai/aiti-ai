@@ -44,8 +44,7 @@ on:
           - "false"
 
 permissions:
-  contents: write # gh release edit --latest / tag sync push
-  packages: write # GHCR latest retag (buildx imagetools create push)
+  contents: read
 
 env:
   IMAGE: aitiai/pi-web
@@ -57,6 +56,8 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -77,6 +78,8 @@ jobs:
     if: contains(inputs.targets || 'npm,docker,github,gitee', 'docker')
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    permissions:
+      packages: write # GHCR latest retag (buildx imagetools create)
     steps:
       - name: Resolve version
         id: ver
@@ -128,6 +131,8 @@ jobs:
     if: contains(inputs.targets || 'npm,docker,github,gitee', 'github')
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    permissions:
+      contents: write # gh release edit --latest
     steps:
       - name: Flip the GitHub release to latest
         env:
@@ -159,6 +164,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 1 # shallow — only to fetch the annotated tag for the sync check
+          persist-credentials: false
 
       - name: Prune Gitee releases to the two-release shape (stable + newest next)
         env:
