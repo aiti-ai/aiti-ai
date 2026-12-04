@@ -23,7 +23,7 @@ Manual install: place this package at `~/.pi/web/extensions/aiti-channels/` and 
 
 - Documentation (English): <https://aiti.pw/en/extensions/aiti-channels.html>
 - 文档（中文）: <https://aiti.pw/extensions/aiti-channels.html>
-- Extension registry: <https://aiti.pw/extensions.html> · machine-readable <https://aiti.pw/extensions.json>
+- Extension registry: <https://aiti.pw/extensions/> · machine-readable <https://aiti.pw/extensions.json>
 
 ## License
 

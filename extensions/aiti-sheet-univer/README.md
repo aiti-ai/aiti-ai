@@ -25,7 +25,7 @@ Requires `aiti-editor` (the multi-editor arbitration host); server-side format c
 
 - Documentation (English): <https://aiti.pw/en/extensions/aiti-sheet-univer.html>
 - 文档（中文）: <https://aiti.pw/extensions/aiti-sheet-univer.html>
-- Extension registry: <https://aiti.pw/extensions.html> · machine-readable <https://aiti.pw/extensions.json>
+- Extension registry: <https://aiti.pw/extensions/> · machine-readable <https://aiti.pw/extensions.json>
 
 ## License
 

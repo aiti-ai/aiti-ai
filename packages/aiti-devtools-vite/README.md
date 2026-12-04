@@ -24,7 +24,7 @@ npm install -D @aiti-ai/aiti-devtools-vite
 
 - Documentation (English): <https://aiti.pw/en/devtools/integrations/vite.html>
 - 文档（中文）: <https://aiti.pw/devtools/integrations/vite.html>
-- Extension registry: <https://aiti.pw/extensions.html> · machine-readable <https://aiti.pw/extensions.json>
+- Extension registry: <https://aiti.pw/extensions/> · machine-readable <https://aiti.pw/extensions.json>
 
 ## License
 

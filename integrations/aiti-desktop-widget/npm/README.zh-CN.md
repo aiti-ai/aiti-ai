@@ -11,7 +11,7 @@ URL 或本地 HTML 加载；内置多显示器定位与 stdin JSONL 控制通道
 （自托管 Web 工作台）、主流开发工具的调试注入（aiti-devtools），以及丰富的扩展体系。
 
 - 生态主仓：<https://github.com/aiti-ai/aiti-ai>
-- 官网：<https://aiti.pw> · 文档：<https://aiti.pw/extensions/aiti-desktop-widget.html> · 扩展注册表：<https://aiti.pw/extensions.html>（<https://aiti.pw/extensions.json>）
+- 官网：<https://aiti.pw> · 文档：<https://aiti.pw/extensions/aiti-desktop-widget.html> · 扩展注册表：<https://aiti.pw/extensions/>（<https://aiti.pw/extensions.json>）
 - 主要使用方：**[aiti-video-studio](https://aiti.pw/extensions/aiti-desktop-widget.html#与-aiti-video-studio-集成)**
   （视频工作室）用 aiti-desktop-widget 显示实时桌面字幕窗
 
