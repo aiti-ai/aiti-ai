@@ -36,6 +36,8 @@ type ExtManifestEntry = { id: string; name?: string; ui?: { i18n?: UiI18n } | nu
 let registry: Record<string, ExtManifestEntry> | null = null;
 let registryPrimed = false;
 let registryApiUrl: ((p: string) => string) | null = null;
+/** Locale the cached registry's manifest was pruned for (server `?locale=`). */
+let registryLocale: "zh-CN" | "zh-TW" | "en" | null = null;
 const listeners = new Set<() => void>();
 
 /** Inject the fetch primitive and prime the manifest cache (called once per extension at register; idempotent).
@@ -48,14 +50,28 @@ export function primeExtRegistry(apiUrlFn?: (p: string) => string): void {
   const urlFn = registryApiUrl;
   if (!urlFn) return; // fetch primitive not injected → consumers fall back to fallback
   registryPrimed = true;
+  const locale = currentUiLocale();
   fetchExtManifest({ apiUrl: urlFn })
     .then((d) => {
       const map: Record<string, ExtManifestEntry> = {};
       for (const e of d?.extensions ?? []) if (e?.id) map[e.id] = e as ExtManifestEntry;
       registry = map;
+      registryLocale = locale;
       for (const l of [...listeners]) { try { l(); } catch { /* ignore */ } }
     })
     .catch(() => { registryPrimed = false; /* failure allows retry */ });
+}
+
+// Locale switch → the cached tables belong to the old locale's pruned manifest:
+// drop them and re-prime so extDisplayName/extItemText resolve the new language.
+if (typeof window !== "undefined") {
+  window.addEventListener("pi-web:locale-changed", (ev) => {
+    const loc = (ev as CustomEvent)?.detail?.locale;
+    if (!loc || loc === registryLocale) return;
+    registry = null;
+    registryPrimed = false;
+    primeExtRegistry();
+  });
 }
 
 /** registry ready/change subscription (for consumer re-renders); returns a disposer. */
