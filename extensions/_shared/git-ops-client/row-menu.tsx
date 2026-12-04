@@ -29,6 +29,8 @@ export interface BranchRowMenuProps {
   /** Trigger rect (the "…" button's getBoundingClientRect) — the menu right-aligns under it. */
   anchor: { left: number; top: number; right: number; bottom: number } | null;
   kind: "branch" | "remote" | "tag";
+  /** Target ref name — shown as the quick header row's left label (menu self-labeling). */
+  name?: string;
   isCurrent?: boolean;
   hasWt?: boolean;
   hasExtSvc?: boolean;
@@ -142,12 +144,18 @@ export function BranchRowMenu(p: BranchRowMenuProps) {
         display: "flex", flexDirection: "column", gap: 2 }}>
       {groups.map((g: any, gi: number) => {
         if (g.kind === "quick") {
-          // Well-known icon-speak actions: one horizontal icon-only row (title keeps the label),
-          // right-aligned (v2.1 user decision).
+          // Header row: target ref name on the left, well-known icon-speak actions right-aligned
+          // (title keeps the label; chat carries the longer descriptive titleKey).
           return (
             <div key={g.key} style={gi > 0 ? { borderTop: "1px solid var(--border)", paddingTop: 4, marginTop: 2 } : undefined}
               role="group">
-              <div style={{ display: "flex", gap: 4, justifyContent: "flex-end" }}>
+              <div style={{ display: "flex", alignItems: "center", gap: 4 }}>
+                {p.name ? (
+                  <span title={p.name} style={{ fontFamily: "var(--font-mono)", fontSize: 11, fontWeight: 600, color: "var(--text)",
+                    overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" as const, flex: 1, minWidth: 0, direction: "rtl", textAlign: "left" }}>
+                    <span style={{ unicodeBidi: "plaintext" }}>{p.name}</span>
+                  </span>
+                ) : <span style={{ flex: 1 }} />}
                 {g.items.map((it: any) => {
                   const hov = hovered === it.key;
                   return (

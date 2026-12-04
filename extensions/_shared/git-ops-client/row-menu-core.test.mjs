@@ -18,7 +18,7 @@ const keys = (o) => flat(o).map((it) => it.labelKey);
 
 test("local branch: full op set, delete/rename hidden when current, wt only with surface", () => {
   const full = actions({ kind: "branch", hasWt: true, hasExtSvc: true, hasComposer: true, canReview: true });
-  assert.deepEqual(full, ["chat", "copy", "at", "review", "view", "checkout", "wt", "createFrom", "push", "rename", "delete"]);
+  assert.deepEqual(full, ["chat", "copy", "rename", "at", "review", "view", "checkout", "wt", "createFrom", "push", "delete"]);
   // no worktree surface → no wt item
   assert.ok(!actions({ kind: "branch", hasExtSvc: true }).includes("wt"));
   // no extSvc → AI items (at/review) hidden
@@ -60,9 +60,9 @@ test("v2 style: every item carries an icon key; quick group leads, icon-only", (
   }
   // copy/chat live only in the quick group (single icon-only row), not as text rows
   const opsActions = g.find((x) => x.key === "ops").items.map((it) => it.action);
-  assert.ok(!opsActions.includes("copy") && !opsActions.includes("chat"));
+  assert.ok(!opsActions.includes("copy") && !opsActions.includes("chat") && !opsActions.includes("rename"));
   const quickActions = g.find((x) => x.key === "quick").items.map((it) => it.action);
-  assert.deepEqual(quickActions, ["chat", "copy"]);
+  assert.deepEqual(quickActions, ["chat", "copy", "rename"]);
   // chat carries the longer descriptive tooltip key
   const chat = g.find((x) => x.key === "quick").items.find((it) => it.action === "chat");
   assert.equal(chat.titleKey, "branchChatTitle");
