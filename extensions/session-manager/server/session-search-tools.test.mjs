@@ -75,6 +75,7 @@ test("searchSessions：all 默认全局命中（含 ext 家族），每会话一
     assert.deepEqual(ids, [ID_A, `claude:${PIA}`].sort());
     const a = hits.find((h) => h.sessionId === ID_A);
     assert.equal(a.agent, "pi");
+    assert.equal(a.messageCount, 3, "hit carries the session message count"); // 3 turns
     assert.ok(a.snippet_ === undefined); // no stray fields
     assert.ok(a.text.includes("dnspod"));
     assert.equal(a.role, "user");
