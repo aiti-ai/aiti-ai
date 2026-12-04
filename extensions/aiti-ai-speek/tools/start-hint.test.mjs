@@ -18,7 +18,7 @@ globalThis.window = globalThis.window || {
 globalThis.document = globalThis.document || { addEventListener() {}, removeEventListener() {} };
 globalThis.CustomEvent = globalThis.CustomEvent || class { constructor(type, opts) { this.type = type; this.detail = opts && opts.detail; } };
 
-const { hintBelongsToSession } = await import("../client/src/speaker.js");
+const { hintBelongsToSession, bestTextMatch } = await import("../client/src/speaker.js");
 
 const list = [{ id: "entry-a" }, { id: "entry-b" }];
 
@@ -36,4 +36,30 @@ test("missing / empty inputs are rejected (no throw)", () => {
   assert.equal(hintBelongsToSession({ sourceId: "entry-a" }, null), false);
   assert.equal(hintBelongsToSession({ sourceId: "entry-a" }, []), false);
   assert.equal(hintBelongsToSession({ sourceId: "entry-a" }, [null, { id: "entry-a" }]), true);
+});
+
+// ── bestTextMatch: map the visible hint text onto the read list when the id spaces differ ──
+
+const entries = [
+  { id: "entry-a", text: "先给结论：这次改动一共修了三处缓存问题。" },
+  { id: "entry-b", text: "第二条消息讲的是滚动跟随，用户向上滚动后 8 秒内不抢屏。" },
+  { id: "entry-c", text: "第三条消息是收尾，没有更多内容了。" },
+];
+
+test("bestTextMatch: exact containment picks the owning message", () => {
+  assert.deepEqual(bestTextMatch(["滚动跟随，用户向上滚动"], entries), { id: "entry-b", score: 1 });
+});
+
+test("bestTextMatch: whitespace/markdown noise does not break the match", () => {
+  assert.equal(bestTextMatch(["**先给结论：** 这次改动"], entries).id, "entry-a");
+});
+
+test("bestTextMatch: a partial fragment falls back to prefix scoring", () => {
+  assert.equal(bestTextMatch(["第二条消息讲的是滚动跟"], entries).id, "entry-b");
+});
+
+test("bestTextMatch: unrelated text returns null (never starts at a random message)", () => {
+  assert.equal(bestTextMatch(["完全无关的一段话，和三条消息都没有交集"], entries), null);
+  assert.equal(bestTextMatch([], entries), null);
+  assert.equal(bestTextMatch(["任意"], []), null);
 });
