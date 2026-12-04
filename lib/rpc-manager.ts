@@ -68,7 +68,7 @@ import { BridgeOccupiedError } from "./session/types.ts";
 import { getWrapperStarter } from "./agent-starter/index.ts";
 import { createHeadlessCustomUiTui, DEFAULT_CUSTOM_UI_COLUMNS, type HeadlessCustomUiTui } from "./custom-ui-terminal.ts";
 import { extensionUiTheme } from "./extension-ui-theme.ts";
-import { WebPluginHost, rememberWebCards, resolveWebCards, type WebCard, type WebCardModuleRef, type WebCardClaim, type WebCardPlacement } from "./web-plugins.ts";
+import { WebPluginHost, rememberWebCards, resolveWebCardModule, resolveWebCards, type WebCard, type WebCardModuleRef, type WebCardClaim, type WebCardPlacement } from "./web-plugins.ts";
 import {
   createSubagentExtension,
   preferPiWebSubagentExtension,
@@ -105,6 +105,7 @@ import { createExactSystemPromptExtension } from "./exact-system-prompt.ts";
 import { createPiWebBuiltinExtensions, createSubagentCodemodeExtension, createSubagentMcpExtensions } from "./builtin-extensions.ts";
 import type { McpHost } from "./mcp-host.ts";
 import type { DebugMcpHost, DebugSessionLifecycle, DebugWrapperSnapshot } from "./debug-types.ts";
+import { AsyncLocalStorage } from "node:async_hooks";
 import { mcpPromptPreparation, type McpCommandCandidate } from "./mcp-command.ts";
 import { createReadOnlyMcpPolicyExtension, createSubagentMcpPolicyExtension } from "./mcp-read-only-policy.ts";
 import { createSubagentSkillsBinding } from "./subagent-skills.ts";
@@ -189,6 +190,8 @@ type ActiveCustomUi = {
   width: number;
   resolve: (value: unknown) => void;
   settled: boolean;
+  /** A command's card placed in the panel: it outlives Stop, beside the chat. */
+  inPanel?: boolean;
 };
 
 /** A web card's claim on an open custom request (ADR 0008): a tool call's card, or a command's. */
@@ -204,6 +207,15 @@ type CustomUiClaim =
   };
 
 const WEB_CARD_MAX_MESSAGE_CHARS = 60_000;
+
+/**
+ * The extension command whose handler is running, set around pi's `prompt()` for a command.
+ * A card its `custom()` claims is read from that command's extension folder, and one placed
+ * in the panel calls `release`: the prompt is handed back, so the session is idle beside the
+ * card, as pi's TUI reports it, instead of running until the UI closes.
+ */
+type CommandPromptScope = { command: McpCommandCandidate; release: () => void };
+const commandPromptScope = new AsyncLocalStorage<CommandPromptScope>();
 
 const MAX_TIMER_MS = 2 ** 31 - 1;
 
@@ -556,6 +568,8 @@ export class AgentSessionWrapper {
   get ui(): {
     getWebCards(): Map<string, WebCard>;
     getCustomUiCardModule(id: string): WebCardModuleRef | null;
+    readonly activeCustomUis: Map<string, ActiveCustomUi>;
+    readonly pendingUiRequests: Map<string, AgentEvent>;
   } {
     const self = this;
     return {
@@ -565,6 +579,14 @@ export class AgentSessionWrapper {
       getCustomUiCardModule(id: string): WebCardModuleRef | null {
         const claim = self.claimedCustomUis.get(id);
         return claim && "card" in claim && self.activeCustomUis.has(id) ? claim.card : null;
+      },
+
+      get activeCustomUis(): Map<string, ActiveCustomUi> {
+        return self.activeCustomUis;
+      },
+
+      get pendingUiRequests(): Map<string, AgentEvent> {
+        return self.pendingUiRequests;
       },
     };
   }
@@ -1723,6 +1745,14 @@ export class AgentSessionWrapper {
     }
   }
 
+  /** The extension command a prompt runs as its handler (`_tryExecuteExtensionCommand`), if any. */
+  private extensionCommandForPrompt(text: string): McpCommandCandidate | undefined {
+    if (!text.startsWith("/")) return undefined;
+    const space = text.indexOf(" ");
+    const name = space === -1 ? text.slice(1) : text.slice(1, space);
+    return name === "" ? undefined : this.extensionCommandCandidates().find((command) => command.name === name);
+  }
+
   /**
    * get_state waits for the binding, so a fresh session reports the model and prompt its
    * session_start handlers left, but not past a blocking dialog one of them waits on: the dialog
@@ -2320,9 +2350,20 @@ export class AgentSessionWrapper {
           // Not at acceptance: pi accepts a command that awaits a run of its own after that
           // run settled, and the run's Stop must still keep its push and chime away.
           if (!streamingBehavior) this.lastRunAborted = false;
+          // A command's card placed in the panel hands the prompt back (ADR 0008): the
+          // release settles this admission without a run, as pi's TUI reports the command.
+          let released = false;
+          const releasePrompt = () => {
+            if (released || promptSettled) return;
+            released = true;
+            acceptPreflight();
+            finishPrompt();
+            if (!streamingBehavior) this.emit(this.promptDoneEvent());
+          };
           let prompt: Promise<void>;
           try {
-            prompt = this.inner.prompt(promptMessage, {
+            const command = this.extensionCommandForPrompt(promptMessage);
+            const runPrompt = () => this.inner.prompt(promptMessage, {
               ...(promptImages?.length ? { images: promptImages } : {}),
               ...(streamingBehavior ? { streamingBehavior } : {}),
               source: "rpc",
@@ -2335,6 +2376,9 @@ export class AgentSessionWrapper {
                 acceptPreflight();
               },
             });
+            prompt = command
+              ? commandPromptScope.run({ command, release: releasePrompt }, runPrompt)
+              : runPrompt();
           } catch (error) {
             finishPrompt();
             throw error;
@@ -2347,7 +2391,7 @@ export class AgentSessionWrapper {
             const continuation = this.waitForCompactionContinuation();
             if (continuation) await continuation;
             finishPrompt();
-            if (!streamingBehavior) this.emit(this.promptDoneEvent());
+            if (!streamingBehavior && !released) this.emit(this.promptDoneEvent());
           }, (error) => {
             // pi's SDK refuses prompts while a manual compaction runs. Park the
             // submission and flush it at compaction end (the TUI's
@@ -3956,7 +4000,16 @@ export class AgentSessionWrapper {
       this.claimedCustomUis.set(id, { toolCallId: claim.toolCallId });
       return;
     }
-    // No command scope on the fork: a command card's claim cannot be tied to its handler.
+    const scope = commandPromptScope.getStore();
+    if (!scope) return;
+    const card = resolveWebCardModule(scope.command.sourceInfo, claim.entry);
+    if (!card) return;
+    this.claimedCustomUis.set(id, {
+      card,
+      placement: claim.placement,
+      ...(claim.props ? { props: claim.props } : {}),
+      ...(claim.onMessage ? { onMessage: claim.onMessage } : {}),
+    });
   }
 
   private webCardForRequest(id: string, claim: CustomUiClaim): WebCardOnRequest {
@@ -4103,9 +4156,13 @@ export class AgentSessionWrapper {
 
     const id = randomUUID();
     const width = this.getCustomUiWidth(options);
+    const scope = commandPromptScope.getStore();
 
     return new Promise<T>((resolve, reject) => {
       let completed = false;
+      // A command's card placed in the panel stays open beside the chat: the command's
+      // prompt is handed back (CommandPromptScope), and Stop, which stops a run, leaves it.
+      let outlivesStop = false;
       const tui = createHeadlessCustomUiTui(
         () => {
           const custom = this.activeCustomUis.get(id);
@@ -4117,7 +4174,8 @@ export class AgentSessionWrapper {
         if (completed) return;
         completed = true;
         stopSignal.removeEventListener("abort", onStop);
-        if (stopSignal.aborted) reject(stopSignal.reason);
+        this.claimedCustomUis.delete(id);
+        if (stopSignal.aborted && !outlivesStop) reject(stopSignal.reason);
         else resolve(value);
       };
       const done = (value: T) => {
@@ -4154,14 +4212,24 @@ export class AgentSessionWrapper {
             finish(undefined as T);
             return;
           }
+          // A command's card placed in the panel stays open beside the chat: the command's
+          // prompt is handed back (CommandPromptScope), and Stop, which stops a run, leaves it.
+          const claim = this.claimedCustomUis.get(id);
+          const inPanel = claim !== undefined && "card" in claim && claim.placement === "panel";
           const custom: ActiveCustomUi = {
             component: component as CustomUiComponent,
             width,
             resolve: (value) => finish(value as T),
             settled: false,
+            inPanel,
           };
           this.activeCustomUis.set(id, custom);
+          if (inPanel) {
+            outlivesStop = true;
+            stopSignal.removeEventListener("abort", onStop);
+          }
           this.emitCustomUiRender(id, custom);
+          if (inPanel && scope) scope.release();
         })
         .catch((error) => {
           if (completed) return;
