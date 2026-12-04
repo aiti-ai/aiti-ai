@@ -134,6 +134,9 @@ export interface SearchHit {
   cwd: string;
   modified: string;
   archived: boolean;
+  /** Total message count from the sessions row. Search hits used to leave this out, so the
+   *  panel's search view rendered every row as "0 msgs" (2026-12-04). */
+  messageCount: number;
   text: string;
   role: string;
 }
@@ -167,6 +170,8 @@ export interface SessionSearchHit {
   cwd: string;
   modified: string;
   archived: boolean;
+  /** Total messages in the session (the hit itself is one message row). */
+  messageCount: number;
   entryId: string;
   role: string;
   ts: string | null;
@@ -716,8 +721,8 @@ function openSessionIndexInner(dbPath: string): SessionIndex {
       for (const r of rows) {
         if (seen.has(r.session_id)) continue; // one hit per session
         seen.add(r.session_id);
-        const s = db.prepare("SELECT id, cwd, name, modified, archived FROM sessions WHERE id = ?").get(r.session_id) as
-          { id: string; cwd: string; name: string | null; modified: string; archived: number } | undefined;
+        const s = db.prepare("SELECT id, cwd, name, modified, archived, message_count FROM sessions WHERE id = ?").get(r.session_id) as
+          { id: string; cwd: string; name: string | null; modified: string; archived: number; message_count: number | null } | undefined;
         if (!s) continue;
         if (filters?.archived !== undefined && (s.archived === 1) !== filters.archived) continue;
         // snippet around the match
@@ -730,6 +735,7 @@ function openSessionIndexInner(dbPath: string): SessionIndex {
           cwd: s.cwd,
           modified: s.modified,
           archived: s.archived === 1,
+          messageCount: s.message_count ?? 0,
           text: snippet,
           role: r.role,
         });
@@ -820,10 +826,10 @@ function openSessionIndexInner(dbPath: string): SessionIndex {
 
       const out: SessionSearchHit[] = [];
       const seen = new Set<string>();
-      const getRow = db.prepare("SELECT id, agent, cwd, name, modified, archived FROM sessions WHERE id = ?");
+      const getRow = db.prepare("SELECT id, agent, cwd, name, modified, archived, message_count FROM sessions WHERE id = ?");
       for (const r of rows) {
         if (seen.has(r.session_id)) continue;
-        const s = getRow.get(r.session_id) as { id: string; agent: string | null; cwd: string; name: string | null; modified: string; archived: number } | undefined;
+        const s = getRow.get(r.session_id) as { id: string; agent: string | null; cwd: string; name: string | null; modified: string; archived: number; message_count: number | null } | undefined;
         if (!s) continue;
         seen.add(r.session_id);
         const idx = r.text.toLowerCase().indexOf(ql.toLowerCase());
@@ -836,6 +842,7 @@ function openSessionIndexInner(dbPath: string): SessionIndex {
           cwd: s.cwd,
           modified: s.modified,
           archived: s.archived === 1,
+          messageCount: s.message_count ?? 0,
           entryId: r.entry_id ?? "",
           role: r.role,
           ts: r.ts,

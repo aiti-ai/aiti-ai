@@ -111,6 +111,8 @@ test("session-index: incremental sync + FTS5 search (live)", async () => {
     assert.equal(zh.length, 1);
     assert.equal(zh[0].sessionId, "s1");
     assert.ok(zh[0].text.includes("登录页面"));
+    // hit carries the session's message count (panel search view "N msgs")
+    assert.equal(zh[0].messageCount, 2);
 
     // English
     const en = index.search("database", 10);
@@ -132,6 +134,7 @@ test("session-index: incremental sync + FTS5 search (live)", async () => {
     const r3 = await index.sync([{ path: f1, id: "s1", cwd: "/work" }, { path: f2, id: "s2", cwd: "/work" }]);
     assert.equal(r3.indexed, 1);
     assert.equal(index.search("abc", 10).length, 1);
+    assert.equal(index.search("abc", 10)[0].messageCount, 3, "count tracks the re-indexed file");
 
     index.close();
   } finally {

@@ -1149,7 +1149,9 @@ export function SessionsPanel(props: any) {
         // composite ids ("claude:<sid>") carry the source agent — keep the filter honest
         agent: h.sessionId.includes(":") ? h.sessionId.slice(0, h.sessionId.indexOf(":")) : "pi",
         name: h.title, cwd: h.cwd, modified: h.modified,
-        firstMessage: h.text, lastMessage: h.text, lastRole: h.role, archived: h.archived, messageCount: 0,
+        // messageCount comes from the index row now; the old hardcoded 0 made every search hit
+        // render as "0 msgs" (2026-12-04).
+        firstMessage: h.text, lastMessage: h.text, lastRole: h.role, archived: h.archived, messageCount: h.messageCount ?? 0,
       }))
     : (() => {
         // Optimistic-removal filtering (2026-11-29): pending rows are not rendered (the row clears

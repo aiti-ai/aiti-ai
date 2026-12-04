@@ -128,7 +128,7 @@ function sessionSearchTool(currentSid: string) {
       const extraMap = enrich(hits.map((h) => h.sessionId));
       const lines = hits.map((h, i) => {
         const extra = extraMap.get(h.sessionId);
-        return `${i + 1}. ${h.sessionId} [${h.agent ?? "?"}]${h.title ? ` «${h.title}»` : ""} ${h.modified}${h.archived ? " (archived)" : ""}\n   cwd: ${h.cwd}${extra ? `\n   ${extra.replace(/\n/g, "\n   ")}` : ""}\n   ${h.role}@${h.ts ?? "?"}: ${h.text.replace(/\s+/g, " ").slice(0, 200)}\n   entry: ${h.entryId}`;
+        return `${i + 1}. ${h.sessionId} [${h.agent ?? "?"}]${h.title ? ` «${h.title}»` : ""} ${h.modified}${h.messageCount ? ` · ${h.messageCount} msgs` : ""}${h.archived ? " (archived)" : ""}\n   cwd: ${h.cwd}${extra ? `\n   ${extra.replace(/\n/g, "\n   ")}` : ""}\n   ${h.role}@${h.ts ?? "?"}: ${h.text.replace(/\s+/g, " ").slice(0, 200)}\n   entry: ${h.entryId}`;
       });
       const text = `session_search: ${hits.length} hit(s)${scoped.ids ? ` in ${scoped.ids.length} scoped session(s)` : ""}（index synced ${new Date(lastToolSyncAt).toISOString() || "snapshot"}）\n${lines.join("\n")}\n(use session_read with the session id above; pass entry to anchor a single message)`;
       return { content: [{ type: "text", text }] } as never;
