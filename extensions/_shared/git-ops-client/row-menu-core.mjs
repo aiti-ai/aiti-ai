@@ -13,7 +13,8 @@
  *
  * v2 (menu style alignment): items carry a stable `icon` key rendered by the component's SVG
  * map (13px currentColor, session-manager row-menu look); well-known icon-speak actions ("@ to
- * chat", "copy name") collapse into a trailing single icon-only row (`quick` group).
+ * chat", "copy name", "rename") collapse into a leading single icon-only header row (`quick`
+ * group) that also displays the target ref name on the left — the menu is self-labeling.
  */
 
 /**
@@ -54,12 +55,13 @@ export function buildBranchRowMenu(o = {}) {
     if (hasExtSvc && o.canReview) ai.push({ key: "review", labelKey: "commitReview", icon: "review", action: "review" });
     ops.push({ key: "push", labelKey: "menuPush", icon: "push", action: "push" });
     if (!o.isCurrent) {
-      ops.push({ key: "rename", labelKey: "menuRename", icon: "rename", action: "rename" });
       ops.push({ key: "delete", labelKey: "menuDelete", icon: "delete", action: "delete", danger: true });
     }
-    // Well-known icon-speak actions collapse into the leading icon-only row (v2 user decision).
+    // Well-known icon-speak actions collapse into the leading icon-only header row (v2 user decision);
+    // rename joins them (v2.2) — pencil is icon-speak too, and sits last before the destructive delete.
     if (hasComposer) quick.push({ key: "chat", labelKey: "menuChat", titleKey: "branchChatTitle", icon: "chat", action: "chat" });
     quick.push({ key: "copy", labelKey: "menuCopyName", icon: "copy", action: "copy" });
+    if (!o.isCurrent) quick.push({ key: "rename", labelKey: "menuRename", icon: "rename", action: "rename" });
   } else if (kind === "remote") {
     ops.push({ key: "checkout", labelKey: "menuCheckoutRemote", icon: "checkout", action: "checkout" });
     if (hasWt) ops.push({ key: "wt", labelKey: "menuOpenWt", icon: "worktree", action: "wt" });
