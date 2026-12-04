@@ -3,8 +3,8 @@
 // mounts with its messages instead of a "Loading session..." frame. The old
 // session stays on screen while the read runs, at most SELECT_WAIT_MS.
 
-import { peekSessionViewSnapshot, setSessionViewSnapshot, type SessionViewSnapshot } from "./session-view-cache";
-import type { AgentMessage } from "./types";
+import { peekSessionViewSnapshot, setSessionViewSnapshot, type SessionViewSnapshot } from "./session-view-cache.ts";
+import type { AgentMessage } from "./types.ts";
 
 /** Longest a pick keeps the old session on screen while its view is read. */
 export const SELECT_WAIT_MS = 200;

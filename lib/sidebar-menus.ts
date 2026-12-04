@@ -8,10 +8,10 @@
  * `sessionMenuEntries()` (lib/sidebar-actions.ts); this labels it.
  */
 
-import type { MessageKey, Translate } from "./i18n/types";
-import { adjacentProjectMove, isGroupExpanded, type SessionRowContext, type SidebarFamilyStatus, type SidebarProject } from "./session-tree";
-import type { ProjectMovePosition } from "./session-ui-state-shared";
-import { projectNameMenuEntries, sessionMenuEntries, type SessionMenuActionId } from "./sidebar-actions";
+import type { MessageKey, Translate } from "./i18n/types.ts";
+import { adjacentProjectMove, isGroupExpanded, type SessionRowContext, type SidebarFamilyStatus, type SidebarProject } from "./session-tree.ts";
+import type { ProjectMovePosition } from "./session-ui-state-shared.ts";
+import { projectNameMenuEntries, sessionMenuEntries, type SessionMenuActionId } from "./sidebar-actions.ts";
 
 /** An item's icon, by name: the sidebar draws it (components/SidebarIcons.tsx). */
 export type SidebarMenuIcon =

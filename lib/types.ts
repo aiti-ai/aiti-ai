@@ -1,27 +1,28 @@
-// Session file entries are pi's own (the SDK's session-manager types): what `SessionManager`
-// reads and writes, raw. The message and content types below are pi-web's display shape, the
-// one the page renders after normalizeToolCalls() converts a raw message: tool calls by
-// `toolCallId` / `toolName` / `input`; an image in pi's inline shape or a `source` pi-web built.
-export type {
-  BranchSummaryEntry,
-  CompactionEntry,
-  ContextEditEntry,
-  CustomEntry,
-  CustomMessageEntry,
-  FileEntry,
-  ModelChangeEntry,
-  SessionEntry,
-  SessionEntryBase,
-  SessionHeader,
-  SessionInfoEntry,
-  SessionMessageEntry,
-  ThinkingLevelChangeEntry,
-} from "@earendil-works/pi-coding-agent";
-import type { SessionEntry } from "@earendil-works/pi-coding-agent";
+// Types mirrored from pi-mono coding-agent session-manager
 
-/** pi's package root does not export these two entry types; the union holds them. */
-export type LabelEntry = Extract<SessionEntry, { type: "label" }>;
-export type UsageEntry = Extract<SessionEntry, { type: "usage" }>;
+import type { SessionLastRun } from "./run-outcome.ts";
+
+export type { SessionLastRun };
+
+export interface SessionHeader {
+  type: "session";
+  version?: number;
+  id: string;
+  timestamp: string;
+  cwd: string;
+  parentSession?: string;
+  /** External-backend placeholder headers carry the agent key ("devin"). */
+  agent?: string;
+  /** External composite id the placeholder stands for ("devin:<nativeId>"). */
+  extId?: string;
+}
+
+export interface SessionEntryBase {
+  type: string;
+  id: string;
+  parentId: string | null;
+  timestamp: string;
+}
 
 export interface TextContent {
   type: "text";
@@ -312,6 +313,17 @@ export interface SessionInfo {
   /** True while the runtime session exists only in memory and its JSONL file
    *  has not been created yet. Disk-backed actions must wait until this clears. */
   transient?: boolean;
+  /** Backend/agent tag for non-local sessions (e.g. "claude-code", "spawn").
+   *  Absent (= "pi") for host-native local sessions. Rendered as a sidebar badge. */
+  agent?: string;
+  /** True when the session was last hosted detached (survive-restart marker; the
+   *  sessions API sets it, session-manager row-menu reads it to offer re-hosting). */
+  detachPref?: boolean;
+  /** Terminal run outcome of the most recent run (see lib/run-outcome.ts). undefined = unknown or
+   *  no assistant messages yet; the session runtime UI prefers a running indicator over this.
+   *  failed/aborted/interrupted drive error badges in the list and completion-notify routing
+   *  (failures carry an error summary). */
+  lastRun?: SessionLastRun;
 }
 
 export interface SessionContext {

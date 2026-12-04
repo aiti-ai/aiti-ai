@@ -5,8 +5,8 @@
 
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
-import { Board } from "./board";
-import { describe, type Game, newGame, outcome, play } from "./game";
+import { Board } from "./board.ts";
+import { describe, type Game, newGame, outcome, play } from "./game.ts";
 
 /** What the board's card sends back. */
 type CardMessage = { type: "play"; cell: number } | { type: "new" };

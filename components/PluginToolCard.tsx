@@ -2,7 +2,7 @@
 
 import { useCallback } from "react";
 import type { WebCardTool } from "@/lib/web-card-shell";
-import { loadWebCardModule, WebCardFrame } from "./WebCardFrame";
+import { loadWebCardModule, WebCardFrame } from "./WebCardFrame.tsx";
 
 // A tool call's web card body (ADR 0008). A card that fails falls back to the default tool
 // card, and a request it was to answer goes back to the extension's own panel.

@@ -44,5 +44,7 @@ test("a failed fork writes no draft and reports the error", async (t) => {
   const { events, notices } = await fork(t, () => refusal("Entry not found"));
   assert.deepEqual(events, []);
   assert.equal(getDraft("copy"), null);
-  assert.deepEqual(notices, [{ type: "error", message: "Entry not found" }]);
+  // [fork] handleFork localizes the failure notice (t("session.forkFailed", { error })),
+  // and the i18n stub echoes the key, so the notice carries the key, not the raw message.
+  assert.deepEqual(notices, [{ type: "error", message: "session.forkFailed" }]);
 });

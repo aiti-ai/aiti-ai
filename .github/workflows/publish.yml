@@ -1,13 +1,27 @@
 name: Release
 
-# Publishes a pushed v* tag: @agegr/pi-web to npm and the Docker image to GHCR.
+# Publishes @aiti-ai/pi-web to npm and the Docker image to GHCR.
+# MANUAL ONLY: dispatch from the Actions tab with the v* tag ref selected (the
+# tag must match package.json — verified below). Auto-run on tag push is
+# suspended: ship npm packages to the staging registry first, verify, then run
+# this deliberately. Auto-publishing produced wrong releases more than once.
 # npm uses Trusted Publishing (OIDC): no npm token. The package's Trusted
 # Publisher on npmjs.com names this repository and this file (publish.yml), so
 # keep its name.
+#
+# RELEASE ORDER (enforced by the deps-on-registry guard below):
+#   1. "NPM Publish" (publish-npm.yml) — extensions/ + pi-plugins/ + packages/
+#      first: staging (default) → verify → promote to npmjs.
+#   2. THIS workflow — the main package and its bundled extension dists are
+#      built against the shared deps (@aiti-ai/ext-shared, aiti-bridge,
+#      aiti-devtools-core, justget, service-tunnels) resolved from the npm
+#      registry, i.e. the versions published in step 1.
+#   3. "Docker Publish" (publish-docker.yml) — Docker Hub; guard verifies the
+#      main package version from step 2 is on the registry.
+#   (release.yml — GitHub Releases archives — runs after step 1 like this one.)
 
 on:
-  push:
-    tags: ["v*"]
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -17,7 +31,33 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  # Gate: the bundled extension dists are built against the shared deps resolved
+  # from the npm registry (the versions "NPM Publish" published) — not local tgzs.
+  # Fail fast with an actionable message when step 1 of the release order was skipped.
+  deps-on-registry:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: Verify the bundled-extension dep union resolves from the npm registry
+        run: |
+          # The same union the build root installs, resolved against npmjs — catches
+          # missing packages AND unsatisfied version ranges (^0.3.0 vs published
+          # 0.2.0) here, in seconds, instead of minutes into the build jobs.
+          # Only @aiti-ti/ddns is vendored (never on npmjs); everything else —
+          # including the secret-* cores — must resolve from the registry.
+          BUILD=/tmp/aiti-guard-root
+          mkdir -p "$BUILD"
+          node scripts/collect-extension-deps.mjs --out "$BUILD/package.json" \
+            --file "@aiti-ti/ddns=$PWD/vendor/npm/aiti-ti-ddns-0.2.0.tgz"
+          npm install --prefix "$BUILD" --dry-run --legacy-peer-deps --no-audit --no-fund --loglevel=error
+
   check-tag:
+    needs: deps-on-registry
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -39,6 +79,14 @@ jobs:
       id-token: write
     steps:
       - uses: actions/checkout@v4
+      - name: A1 redact scan (main-package files that will enter the tarball)
+        env:
+          AITI_RELEASE_REDACT: ${{ secrets.AITI_RELEASE_REDACT }}
+        run: |
+          # Same gate as publish-npm.yml's audit, for the main package: scan every
+          # file npm pack would include against the PRIV scan patterns. Fails on any
+          # hit — the tarball must never carry internal values.
+          node scripts/a1-scan.mjs
       - uses: actions/setup-node@v4
         with:
           # Trusted Publishing needs npm 11.5.1 or later; Node 24 bundles it.
@@ -47,7 +95,77 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run build
-      - run: npm publish --access public
+      - name: Build shared build root (outside extensions/ — must not enter the package)
+        run: |
+          set -e
+          # Same scheme as release.yml prepare: /tmp scaffold, deps+devDeps union shared root.
+          # The @aiti-ai/* shared layer (ext-shared / aiti-bridge / aiti-devtools-core) is
+          # vendored from this same tree (same release train): CI runners have repeatedly
+          # resolved stale npmjs packuments (ext-shared 0.1.27 without
+          # ./ext-manifest-client while 0.1.30 was already published), so registry
+          # resolution cannot be trusted here. Same recipe as publish-npm.yml's prepare.
+          # Exceptions still vendored for coverage reasons:
+          #   - @aiti-ti/ddns — not on npmjs at all, always the vendor tgz
+          #   - secret-* cores — move with the aiti-secret-vault extension inside one release
+          #     train, so their official publish can legitimately trail this workflow; vendoring
+          #     the same-tree tgz keeps the main release self-sufficient
+          BUILD=/tmp/aiti-build-root
+          PKGS=/tmp/aiti-local-pkgs
+          mkdir -p "$BUILD" "$PKGS"
+          (cd extensions/_shared && npm pack --pack-destination "$PKGS")
+          (cd packages/aiti-bridge && npm pack --pack-destination "$PKGS")
+          (cd packages/aiti-devtools-core && npm pack --pack-destination "$PKGS")
+          (cd packages/secret-mask-core && npm pack --pack-destination "$PKGS")
+          (cd packages/secret-vault-core && npm pack --pack-destination "$PKGS")
+          node scripts/collect-extension-deps.mjs --out "$BUILD/package.json" \
+            --file "@aiti-ti/ddns=$PWD/vendor/npm/aiti-ti-ddns-0.2.0.tgz" \
+            --file "@aiti-ai/ext-shared=$(ls "$PKGS"/aiti-ai-ext-shared-*.tgz | head -1)" \
+            --file "@aiti-ai/aiti-bridge=$(ls "$PKGS"/aiti-ai-aiti-bridge-*.tgz | head -1)" \
+            --file "@aiti-ai/aiti-devtools-core=$(ls "$PKGS"/aiti-ai-aiti-devtools-core-*.tgz | head -1)" \
+            --file "@aiti-ai/secret-mask-core=$(ls "$PKGS"/aiti-ai-secret-mask-core-*.tgz | head -1)" \
+            --file "@aiti-ai/secret-vault-core=$(ls "$PKGS"/aiti-ai-secret-vault-core-*.tgz | head -1)"
+          npm install --prefix "$BUILD" --legacy-peer-deps --no-audit --no-fund --loglevel=error
+          ln -s "$BUILD/node_modules" extensions/node_modules
+          # Probe: which ext-shared did the build root actually install? The
+          # ext-manifest-client client builds resolve this exact copy — print it
+          # so a stale-resolution failure is diagnosable from the log.
+          node -p "const p=require('/tmp/aiti-build-root/node_modules/@aiti-ai/ext-shared/package.json'); '[probe] ext-shared ' + p.version + ' manifest-export=' + Boolean(p.exports && p.exports['./ext-manifest-client'])"
+      - name: Build extension dists (client + server worker bundles, walk-up resolve)
+        run: |
+          failed=""
+          for ext in extensions/*/; do
+            pj="${ext}package.json"
+            [ -f "$pj" ] || continue
+            bc=$(node -p "try{require('./$pj').scripts?.['build:client']||''}catch{}" 2>/dev/null || echo "")
+            bs=$(node -p "try{require('./$pj').scripts?.['build:server']||''}catch{}" 2>/dev/null || echo "")
+            [ -n "$bc" ] && [ "$bc" != "true" ] || [ -n "$bs" ] || continue
+            echo "::group::build ${ext}"
+            # per-ext node_modules -> the shared /tmp build root: vite/esbuild bin probes and
+            # require resolution all hit the shared tree
+            ln -sfn /tmp/aiti-build-root/node_modules "${ext}node_modules"
+            ok=1
+            if [ -n "$bc" ] && [ "$bc" != "true" ]; then (cd "$ext" && npm run build:client) || ok=0; fi
+            if [ -n "$bs" ] && [ $ok -eq 1 ]; then (cd "$ext" && npm run build:server) || ok=0; fi
+            echo "::endgroup::"
+            [ $ok -eq 1 ] || failed="$failed ${ext}"
+          done
+          if [ -n "$failed" ]; then echo "::error::extension build failed:$failed"; exit 1; fi
+      # (no materialize step for the shared layer: the publish tree is self-contained — extensions
+      #      resolve shared helpers via the @aiti-ai/ext-shared package)
+      #
+      # Monaco AMD assets are served verbatim by the host asset route (/api/extensions/aiti-editor/
+      # assets/monaco/...), are not part of any client bundle, and are gitignored — the npm
+      # tarball only carries them when this step materializes them. The guard below is the
+      # release-time assertion for it (and for every client:"dist/…" declaration).
+      - name: Materialize extension assets (Monaco)
+        run: |
+          node extensions/aiti-editor/tools/materialize-monaco.mjs
+          test -f extensions/aiti-editor/monaco/vs/loader.js
+      - name: Check packaged assets (client bundles + Monaco)
+        run: node scripts/check-packaged-assets.mjs --root .
+      - name: Remove build symlinks before publish
+        run: rm -f extensions/node_modules
+      - run: npm publish --tag next --access public
 
   container:
     needs: check-tag
@@ -75,7 +193,10 @@ jobs:
         uses: docker/metadata-action@v5
         with:
           images: ghcr.io/${{ github.repository }}
-          # `latest` follows the newest release tag (the action's default for semver tags).
+          # Staged channels: no latest here — latest is applied only by promote-release.yml
+          # after the release is verified. Version tags + the major.minor line still publish.
+          flavor: |
+            latest=false
           tags: |
             type=semver,pattern={{version}}
             type=semver,pattern={{major}}.{{minor}}
