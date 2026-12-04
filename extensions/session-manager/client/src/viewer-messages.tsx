@@ -8,8 +8,11 @@
  *
  * 输入形状 = 服务端归一化 IndexedMessage（lib/session-file.ts）：归档 pi jsonl 与各外部
  * adapter 同一形状，本组件不区分来源。
+ *
+ * Rows mount per page (viewer-window.ts): archived sessions carry 2k-13k rows, mounting them all
+ * at once blocks the main thread for seconds.
  */
-import { useState, useEffect, useRef, useLayoutEffect, useMemo } from "react";
+import { useState, useEffect, useRef, useLayoutEffect, useMemo, useCallback } from "react";
 import { t } from "./host-shim";
 import { highlight, ensureReadability, inputStyle, AGENT_META } from "./helpers";
 import {
@@ -17,6 +20,9 @@ import {
   roleOf, isToolCard, bucketOf, dayKey, fmtTime, shortModel, countLines, firstLine,
   isLong, clampText, splitToolLines, toolCardText, searchHaystack,
 } from "./viewer-text";
+import {
+  VIEWER_PAGE_SIZE, nextVisibleCount, restoreFromTail, tailDistance, viewerWindow,
+} from "./viewer-window";
 
 export interface ViewerMsg {
   entryId?: string;
@@ -72,6 +78,11 @@ const chipBtn = (on: boolean, color: string) => ({
   color: on ? ensureReadability(color) : "var(--text-dim)",
   opacity: on ? 1 : 0.7,
 }) as any;
+const loadMoreBtn = {
+  width: "100%", padding: "5px 0", fontSize: 11, cursor: "pointer",
+  background: "var(--bg-subtle)", border: "1px dashed var(--border)", borderRadius: 8,
+  color: "var(--text-muted)",
+} as any;
 const fabBtn = {
   width: 26, height: 26, borderRadius: "50%", cursor: "pointer", fontSize: 13, lineHeight: "24px", textAlign: "center",
   background: "var(--bg-panel)", border: "1px solid var(--border)", color: "var(--text-muted)",
@@ -327,10 +338,19 @@ function MsgRow(props: { m: ViewerMsg; q: string; agent?: string }) {
 export function ViewerMessages(props: { messages: ViewerMsg[]; agent?: string }) {
   const [q, setQ] = useState("");
   const [roles, setRoles] = useState<Record<Role, boolean>>({ user: true, assistant: true, toolResult: true });
+  // Mounted window (see ./viewer-window.ts): a 2k+ message archive used to mount every row at
+  // once and blocked the main thread for seconds on open, so the list now renders one page and
+  // grows it on demand — the same shape as the main chat window.
+  const [visibleCount, setVisibleCount] = useState(VIEWER_PAGE_SIZE);
+  const [sentinelEl, setSentinelEl] = useState<HTMLDivElement | null>(null);
   const scrollRef = useRef<HTMLDivElement | null>(null);
+  // Bottom distance captured before prepending earlier rows (scroll anchoring).
+  const pendingTailDistance = useRef<number | null>(null);
   const query = q.trim();
   const lower = query.toLowerCase();
   const all = props.messages ?? [];
+  // Search results read top-down (first hit first); browsing reads newest-first (tail window).
+  const searchMode = !!lower;
 
   const totals = useMemo(() => {
     const c = { user: 0, assistant: 0, toolResult: 0 };
@@ -343,18 +363,55 @@ export function ViewerMessages(props: { messages: ViewerMsg[]; agent?: string })
     return !lower || searchHaystack(m).toLowerCase().includes(lower);
   }), [all, roles, lower]);
 
-  // 首次挂载滚到底（与主聊天窗打开会话一致）；搜索态不滚
-  const didInit = useRef(false);
-  useLayoutEffect(() => {
-    if (didInit.current || query) return;
-    didInit.current = true;
-    const el = scrollRef.current;
-    if (el) el.scrollTop = el.scrollHeight;
-  }, [filtered.length, query]);
+  const win = viewerWindow(filtered.length, visibleCount, searchMode);
 
+  // A new result set (typing / role filter) starts from one fresh page.
+  useEffect(() => {
+    setVisibleCount(VIEWER_PAGE_SIZE);
+    pendingTailDistance.current = null;
+  }, [lower, roles.user, roles.assistant, roles.toolResult]);
+
+  // Open at the newest message (same as the main chat window); a search starts at the first hit
+  // and clearing it returns to the newest message.
+  useLayoutEffect(() => {
+    const el = scrollRef.current;
+    if (!el) return;
+    el.scrollTop = searchMode ? 0 : el.scrollHeight;
+  }, [searchMode, lower]);
+
+  const grow = useCallback(() => {
+    const el = scrollRef.current;
+    // Growing backwards must not move the reading position: remember the distance to the bottom
+    // and restore it once the earlier rows are mounted.
+    if (el && !searchMode) pendingTailDistance.current = tailDistance(el.scrollHeight, el.scrollTop);
+    setVisibleCount((c) => nextVisibleCount(c));
+  }, [searchMode]);
+
+  useLayoutEffect(() => {
+    const el = scrollRef.current;
+    const dist = pendingTailDistance.current;
+    if (!el || dist == null) return;
+    pendingTailDistance.current = null;
+    el.scrollTop = restoreFromTail(el.scrollHeight, dist);
+  }, [visibleCount]);
+
+  // Sentinel auto-grow: reaching the hidden side loads the next page. Re-armed after every
+  // growth so a sentinel still in view (short viewport, small page) keeps loading.
+  useEffect(() => {
+    if (!sentinelEl || typeof IntersectionObserver === "undefined") return;
+    const io = new IntersectionObserver((entries) => {
+      if (entries.some((e) => e.isIntersecting)) grow();
+    }, { root: scrollRef.current, rootMargin: "0px 0px 240px 0px" });
+    io.observe(sentinelEl);
+    return () => io.disconnect();
+  }, [sentinelEl, grow, win.start, win.end]);
+
+  // Jump targets the mounted window only: earlier rows load page by page while scrolling up
+  // (mounting the whole session to reach its first message is exactly what this window avoids).
   const jump = (toBottom: boolean) => {
     const el = scrollRef.current;
     if (!el) return;
+    pendingTailDistance.current = null;
     try { el.scrollTo({ top: toBottom ? el.scrollHeight : 0, behavior: "smooth" }); }
     catch { el.scrollTop = toBottom ? el.scrollHeight : 0; }
   };
@@ -390,18 +447,35 @@ export function ViewerMessages(props: { messages: ViewerMsg[]; agent?: string })
         <div ref={scrollRef} style={{ flex: 1, overflowY: "auto", padding: "10px 14px 14px" }}>
           {filtered.length === 0
             ? <div style={{ padding: 20, color: "var(--text-muted)", fontSize: 12, textAlign: "center" }}>{t("sm.viewerNoMatch")}</div>
-            : filtered.map((m, i) => {
-              const day = dayKey(m.ts);
-              const prevDay = i > 0 ? dayKey(filtered[i - 1].ts) : "";
-              const showDay = !!day && day !== prevDay;
-              // entryId 在部分 adapter 里按消息计数生成、可能重复——拼下标保证唯一
-              return (
-                <div key={`${m.entryId ?? ""}:${i}`}>
-                  {showDay && <DayDivider day={day} />}
-                  <MsgRow m={m} q={query} agent={props.agent} />
+            : <>
+              {win.hiddenEarlier > 0 && (
+                <div ref={setSentinelEl} style={{ padding: "2px 0 10px" }}>
+                  <button onClick={grow} style={loadMoreBtn}>{t("sm.viewer.loadEarlier", { n: win.hiddenEarlier })}</button>
                 </div>
-              );
-            })}
+              )}
+              {Array.from({ length: win.end - win.start }, (_, k) => {
+                const i = win.start + k;
+                const m = filtered[i];
+                const day = dayKey(m.ts);
+                // Compare against the absolute previous row so a window starting mid-day keeps
+                // its single divider (the day boundary belongs to the session, not to the page).
+                const prevDay = i > 0 ? dayKey(filtered[i - 1].ts) : "";
+                const showDay = !!day && day !== prevDay;
+                // entryId is generated per message count by some adapters and may repeat — the
+                // index keeps the key unique.
+                return (
+                  <div key={`${m.entryId ?? ""}:${i}`}>
+                    {showDay && <DayDivider day={day} />}
+                    <MsgRow m={m} q={query} agent={props.agent} />
+                  </div>
+                );
+              })}
+              {win.hiddenLater > 0 && (
+                <div ref={setSentinelEl} style={{ padding: "10px 0 2px" }}>
+                  <button onClick={grow} style={loadMoreBtn}>{t("sm.viewer.loadMore", { n: win.hiddenLater })}</button>
+                </div>
+              )}
+            </>}
         </div>
         {filtered.length > 8 && (
           <div style={{ position: "absolute", right: 14, bottom: 10, display: "flex", flexDirection: "column", gap: 6, zIndex: 1 }}>
