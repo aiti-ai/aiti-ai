@@ -131,6 +131,13 @@ jobs:
             find "${{ env.PKG_DIR }}/target" -maxdepth 2 -type d 2>/dev/null | head -10
           fi
           exit $RC
+      - name: Upload bundle for forensics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: central-bundle
+          path: packages/tts-polyphone/java/target/central-publishing/central-bundle.zip
+          if-no-files-found: warn
 
       - name: Verify publication
         run: |
