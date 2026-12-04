@@ -98,7 +98,17 @@ jobs:
           # the file holds a token: never print it, only confirm it parsed
           python3 -c "import xml.etree.ElementTree as ET, pathlib; ET.parse(pathlib.Path.home()/'.m2'/'settings.xml'); print('settings.xml ok')"
 
-      - name: Deploy to Maven Central
+      - name: Build + sign artifacts
+        run: |
+          set -euo pipefail
+          mvn -f "${{ env.PKG_DIR }}/pom.xml" clean verify --batch-mode -DskipTests
+
+      - name: Assemble bundle (no maven-deploy-plugin, no resolver metadata)
+        run: |
+          set -euo pipefail
+          python3 "${{ env.PKG_DIR }}/tools/build-central-bundle.py"
+
+      - name: Publish bundle to Maven Central
         run: |
           set -euo pipefail
           POM_VER=$(mvn -q -f "${{ env.PKG_DIR }}/pom.xml" help:evaluate -Dexpression=project.version -DforceStdout)
@@ -106,47 +116,25 @@ jobs:
             echo "pw.aiti:tts-polyphone:${POM_VER} already on Maven Central - skipping"
             exit 0
           fi
-          # The pom declares <distributionManagement> pointing at
-          # ${project.build.directory}/central-staging; maven-deploy-plugin puts the
-          # pom/jar/sources/javadoc (+ .asc) there and central-publishing-maven-plugin
-          # bundles exactly that directory. Passing -DaltDeploymentRepository (or
-          # omitting distributionManagement) yields "content that does NOT have a
-          # .pom file" — validated locally with this exact command.
-          set +e
-          mvn -f "${{ env.PKG_DIR }}/pom.xml" clean deploy --batch-mode -DskipTests
-          RC=$?
-          set -e
-          echo "=== bundle forensics (rc=$RC) ==="
-          B="${{ env.PKG_DIR }}/target/central-publishing/central-bundle.zip"
-          if [ -f "$B" ]; then
-            echo "--- size: $(stat -c%s "$B") bytes"
-            echo "--- entries mentioning pom:"
-            unzip -l "$B" | grep -i '\.pom' || echo "(NONE)"
-            echo "--- total entries: $(unzip -l "$B" | tail -2 | head -1 | awk '{print $2}')"
-            echo "--- first 8:"
-            unzip -l "$B" | sed -n '4,11p'
-            echo "--- staging dir:"
-            find "${{ env.PKG_DIR }}/target/central-staging" -name '*.pom' -o -name '*.pom.asc' 2>/dev/null | head -5
-          else
-            echo "(no bundle at $B)"
-            find "${{ env.PKG_DIR }}/target" -maxdepth 2 -type d 2>/dev/null | head -10
-          fi
-          if [ $RC -ne 0 ]; then
-            echo "=== fallback: strip resolver metadata and upload the bundle directly ==="
-            find "${{ env.PKG_DIR }}/target/central-staging" \
-              \( -name '_remote.repositories*' -o -name 'maven-metadata-local.xml*' \) -delete 2>/dev/null || true
-            if [ -d "${{ env.PKG_DIR }}/target/central-staging" ]; then
-              ( cd "${{ env.PKG_DIR }}/target/central-staging" && \\
-                rm -f ../central-publishing/central-bundle.zip && \\
-                zip -qr ../central-publishing/central-bundle.zip . -x '.*' )
-              echo "rebuilt bundle without resolver metadata: $(stat -c%s "${{ env.PKG_DIR }}/target/central-publishing/central-bundle.zip") bytes"
-              curl -sS -X POST "https://central.sonatype.com/api/v1/publisher/upload?name=tts-polyphone-${POM_VER}" \\
-                -u "${MAVEN_CENTRAL_USERNAME}:${MAVEN_CENTRAL_PASSWORD}" \\
-                -F "bundle=@${{ env.PKG_DIR }}/target/central-publishing/central-bundle.zip" \\
-                -w '\nHTTP %{http_code}\n' | tail -5
-            fi
-          fi
-          exit $RC
+          BUNDLE="${{ env.PKG_DIR }}/target/central-publishing/central-bundle.zip"
+          echo "bundle: $(stat -c%s "$BUNDLE") bytes"
+          DEP_ID=$(curl -sS -X POST "https://central.sonatype.com/api/v1/publisher/upload?name=tts-polyphone-${POM_VER}&publishingType=AUTOMATIC" -u "${MAVEN_CENTRAL_USERNAME}:${MAVEN_CENTRAL_PASSWORD}" -F "bundle=@${BUNDLE}")
+          echo "deploymentId: $DEP_ID"
+          case "$DEP_ID" in
+            "" | *[!0-9a-f-]*) echo "::error::unexpected upload response"; exit 1 ;;
+          esac
+          for i in $(seq 1 20); do
+            sleep 15
+            STATE=$(python3 "${{ env.PKG_DIR }}/tools/deployment-state.py" "$DEP_ID")
+            echo "state[$i]: $STATE"
+            case "$STATE" in
+              VALIDATED | PUBLISHED) exit 0 ;;
+              FAILED | NOT_FOUND) echo "::error::deployment $STATE"; exit 1 ;;
+            esac
+          done
+          echo "::error::deployment did not reach VALIDATED in time"
+          exit 1
+
       - name: Upload bundle for forensics
         if: always()
         uses: actions/upload-artifact@v4
