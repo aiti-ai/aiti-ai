@@ -5,12 +5,14 @@
  * 原先直读 URL `?session=`（未验证 id 会对已删除会话产生幻影请求）。服务缺席
  * （旧宿主）静默降级：getRootSessionId() 恒 null（消费方走墓碑/anon 兜底）。
  */
-let SVC_SESSION: { requestedId: string | null; id: string } | null = null;
+let SVC_SESSION: { id: string } | null = null;
 let installed = false;
 
 function applySessionSnapshot(snap: any): void {
+  // canonical id only (plan §4.4): requestedId is the initial ?session= and goes stale after an
+  // in-SPA session switch — using it points the editor's file bucket at the previous session.
   SVC_SESSION = snap && snap.phase === "active" && snap.sessionId
-    ? { requestedId: snap.requestedId ? String(snap.requestedId) : null, id: String(snap.sessionId) }
+    ? { id: String(snap.sessionId) }
     : null;
 }
 
@@ -31,7 +33,7 @@ export function installSessionService(ctx: Record<string, any>): void {
   }
 }
 
-/** 服务 active 时的 root id（URL requestedId 优先，canonical 兜底）；未确立/失效 → null。 */
+/** Canonical session id while the service state is active; unresolved/failed → null. */
 export function getRootSessionId(): string | null {
-  return SVC_SESSION ? (SVC_SESSION.requestedId || SVC_SESSION.id) : null;
+  return SVC_SESSION ? SVC_SESSION.id : null;
 }

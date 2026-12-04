@@ -780,6 +780,7 @@ export class HandleSessionAdapter implements WrappedSessionLike {
               tokens: { input, output, cacheRead, cacheWrite, total: full.tokens?.total ?? (input + output + cacheRead + cacheWrite) },
               cost: full.cost ?? 0,
               ...(typeof full.credits === "number" ? { credits: full.credits } : {}),
+              ...(full.tokensUnreported ? { tokensUnreported: true } : {}),
               ...(cu ? { contextUsage: cu } : {}),
             };
           }
@@ -815,6 +816,7 @@ export class HandleSessionAdapter implements WrappedSessionLike {
           tokens,
           cost: totals?.costUsd ?? 0,
           ...(typeof totals?.credits === "number" ? { credits: totals.credits } : {}),
+          ...(totals?.tokensUnreported ? { tokensUnreported: true } : {}),
           ...(cu ? { contextUsage: cu } : {}),
         };
       }

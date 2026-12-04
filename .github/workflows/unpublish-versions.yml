@@ -12,21 +12,27 @@ on:
         required: true
         type: string
 
+permissions:
+  contents: read
+
 jobs:
   unpublish:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4.4.0
         with:
           node-version: 24
           registry-url: https://registry.npmjs.org/
       - name: Unpublish each listed version
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+          PACKAGES: ${{ inputs.packages }}
         run: |
-          IFS=',' read -ra ENTRIES <<< "${{ inputs.packages }}"
+          IFS=',' read -ra ENTRIES <<< "$PACKAGES"
           rc=0
           for entry in "${ENTRIES[@]}"; do
             entry="$(echo "$entry" | xargs)"

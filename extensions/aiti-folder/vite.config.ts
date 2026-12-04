@@ -11,6 +11,12 @@ import { defineConfig } from "vite";
 import { fileURLToPath } from "node:url";
 
 export default defineConfig({
+  // Real-React CJS products (react-dom pulled in via @aiti-ai/ext-shared git-ops-client
+  // row-menu's createPortal) reference process.env.NODE_ENV — undefined in the browser.
+  // Vite lib mode does NOT auto-replace it (only app builds do) -> explicit define.
+  define: {
+    "process.env.NODE_ENV": JSON.stringify("production"),
+  },
   esbuild: {
     jsx: "automatic",
     jsxImportSource: "react",
@@ -25,6 +31,10 @@ export default defineConfig({
       { find: /^react\/jsx-dev-runtime$/, replacement: fileURLToPath(new URL("client/src/jsx-runtime.ts", import.meta.url)) },
       { find: /^react\/jsx-runtime$/, replacement: fileURLToPath(new URL("client/src/jsx-runtime.ts", import.meta.url)) },
       { find: /^react$/, replacement: fileURLToPath(new URL("client/src/host-shim.ts", import.meta.url)) },
+      // react-dom -> host-shim (createPortal delegates to host ctx). Without this, the
+      // real npm react-dom CJS bundle gets inlined and its top-level process.env.NODE_ENV
+      // selector crashes the whole client bundle in the browser.
+      { find: /^react-dom$/, replacement: fileURLToPath(new URL("client/src/host-shim.ts", import.meta.url)) },
     ],
   },
   build: {

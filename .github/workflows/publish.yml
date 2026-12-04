@@ -38,8 +38,10 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4.4.0
         with:
           node-version: 22
           cache: npm
@@ -61,7 +63,9 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4.4.0
+        with:
+          persist-credentials: false
       - name: Check the tag matches package.json
         run: |
           version=$(node -p "require('./package.json').version")
@@ -78,7 +82,9 @@ jobs:
       contents: read
       id-token: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4.4.0
+        with:
+          persist-credentials: false
       - name: A1 redact scan (main-package files that will enter the tarball)
         env:
           AITI_RELEASE_REDACT: ${{ secrets.AITI_RELEASE_REDACT }}
@@ -87,7 +93,7 @@ jobs:
           # file npm pack would include against the PRIV scan patterns. Fails on any
           # hit — the tarball must never carry internal values.
           node scripts/a1-scan.mjs
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v4.4.0
         with:
           # Trusted Publishing needs npm 11.5.1 or later; Node 24 bundles it.
           node-version: 24
@@ -175,14 +181,16 @@ jobs:
       contents: read
       packages: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4.4.0
+        with:
+          persist-credentials: false
 
-      - uses: docker/setup-qemu-action@v3
+      - uses: docker/setup-qemu-action@v3.7.0
 
-      - uses: docker/setup-buildx-action@v3
+      - uses: docker/setup-buildx-action@v3.12.0
 
       - name: Log in to GitHub Container Registry
-        uses: docker/login-action@v3
+        uses: docker/login-action@v3.7.0
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
@@ -190,7 +198,7 @@ jobs:
 
       - name: Docker image metadata
         id: meta
-        uses: docker/metadata-action@v5
+        uses: docker/metadata-action@v5.10.0
         with:
           images: ghcr.io/${{ github.repository }}
           # Staged channels: no latest here — latest is applied only by promote-release.yml
@@ -202,7 +210,7 @@ jobs:
             type=semver,pattern={{major}}.{{minor}}
 
       - name: Build and push
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@v6.19.2
         with:
           context: .
           file: ./Dockerfile

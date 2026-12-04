@@ -616,6 +616,8 @@ export interface SessionHandle {
     tokens?: { input?: number; output?: number; cacheRead?: number; cacheWrite?: number; total?: number };
     cost?: number;
     credits?: number;
+    /** No token accounting at all (credits-billed backends): token zeros are "unknown". */
+    tokensUnreported?: boolean;
     contextUsage?: { percent: number | null; contextWindow: number; tokens: number | null };
   } | undefined>;
   /**
@@ -634,6 +636,8 @@ export interface SessionHandle {
     /** Credits consumed by the session (backends billed in credits, e.g. qoder). */
     credits?: number;
     turns?: number;
+    /** No token accounting at all (credits-billed backends): token zeros are "unknown". */
+    tokensUnreported?: boolean;
   } | undefined;
   /** Models selectable on this backend. @capability listModels */
   getAvailableModels?(): Promise<HandleModelOption[]>;
