@@ -167,13 +167,12 @@ function RecentSessionsWidget() {
   const { t } = useI18n();
   const [sessions, setSessions] = useState<Pick<SessionInfo, "id" | "cwd" | "name" | "firstMessage">[] | null>(null);
   // One-shot fetch (same data source as the top-bar history, no polling);
-  // only fires when the welcome page mounts. Goes through the shared list
-  // network layer so a welcome-page mount never pulls its own full ~2MB
-  // copy alongside the sidebar's — concurrent triggers share one request
-  // and a recent 3s result is reused.
+  // only fires when the welcome page mounts. The welcome page only paints the
+  // recent pills (RECENT_LIMIT rows): ask for a server-side slice instead of the
+  // full ~2MB catalogue (that full-list transfer was the second-biggest boot cost).
   useEffect(() => {
     let alive = true;
-    void fetchSessionsList("/api/sessions")
+    void fetchSessionsList(`/api/sessions?limit=${RECENT_LIMIT}`)
       .then((d) => {
         if (!alive) return;
         const list = (d?.sessions ?? [])
