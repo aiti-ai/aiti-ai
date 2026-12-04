@@ -70,8 +70,10 @@ jobs:
         with:
           node-version: 22
       - name: Verify the main package version and shared deps are on the npm registry
+        env:
+          VERSION_TAG: ${{ inputs.version_tag }}
         run: |
-          V="${{ inputs.version_tag }}"
+          V="$VERSION_TAG"
           [ -n "$V" ] || V="${GITHUB_REF_NAME}"
           VERSION=${V#v}
           if npm view "@aiti-ai/pi-web@$VERSION" version --registry https://registry.npmjs.org >/dev/null 2>&1; then
@@ -107,8 +109,10 @@ jobs:
 
       - name: Resolve version
         id: ver
+        env:
+          VERSION_TAG: ${{ inputs.version_tag }}
         run: |
-          V="${{ inputs.version_tag }}"
+          V="$VERSION_TAG"
           [ -n "$V" ] || V="${GITHUB_REF_NAME}"
           echo "version=${V}" >> "$GITHUB_OUTPUT"
 
@@ -127,29 +131,37 @@ jobs:
           fi
 
       - name: Build core
+        env:
+          VER: ${{ steps.ver.outputs.version }}
         run: |
           ./docker/build.sh --target core \
-            --tag "${IMAGE}:${{ steps.ver.outputs.version }}-core"
+            --tag "${IMAGE}:${VER}-core"
           # rolling tag 立即打（Build full 的 CORE_IMAGE 别名解析依赖它）
-          docker tag "${IMAGE}:${{ steps.ver.outputs.version }}-core" "${IMAGE}:core"
+          docker tag "${IMAGE}:${VER}-core" "${IMAGE}:core"
 
       - name: Build full (FROM core via CORE_IMAGE alias)
+        env:
+          VER: ${{ steps.ver.outputs.version }}
         run: |
           ./docker/build.sh --target full \
-            --tag "${IMAGE}:${{ steps.ver.outputs.version }}-full"
+            --tag "${IMAGE}:${VER}-full"
 
       - name: Tag rolling refs
+        env:
+          VER: ${{ steps.ver.outputs.version }}
         run: |
           # Staged channels: rolling refs stay non-latest — latest is applied by
           # promote-release.yml (imagetools create) only after the release is verified.
-          docker tag "${IMAGE}:${{ steps.ver.outputs.version }}-core" "${IMAGE}:core"
-          docker tag "${IMAGE}:${{ steps.ver.outputs.version }}-full" "${IMAGE}:full"
-          docker tag "${IMAGE}:${{ steps.ver.outputs.version }}-core" "${IMAGE}:next"
+          docker tag "${IMAGE}:${VER}-core" "${IMAGE}:core"
+          docker tag "${IMAGE}:${VER}-full" "${IMAGE}:full"
+          docker tag "${IMAGE}:${VER}-core" "${IMAGE}:next"
 
       - name: Push all
+        env:
+          VER: ${{ steps.ver.outputs.version }}
         run: |
-          docker push "${IMAGE}:${{ steps.ver.outputs.version }}-core"
-          docker push "${IMAGE}:${{ steps.ver.outputs.version }}-full"
+          docker push "${IMAGE}:${VER}-core"
+          docker push "${IMAGE}:${VER}-full"
           docker push "${IMAGE}:core"
           docker push "${IMAGE}:full"
           docker push "${IMAGE}:next"
@@ -164,8 +176,9 @@ jobs:
           GHCR_IMAGE: ghcr.io/${{ github.repository_owner }}/aiti-ai
           VER: ${{ steps.ver.outputs.version }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          ACTOR: ${{ github.actor }}
         run: |
-          printf '%s' "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+          printf '%s' "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "$ACTOR" --password-stdin
           for ref in "${VER}-core" "${VER}-full" core full next; do
             docker tag "${IMAGE}:${ref}" "${GHCR_IMAGE}:${ref}"
             docker push "${GHCR_IMAGE}:${ref}"
@@ -175,6 +188,7 @@ jobs:
       - name: Mirror to Aliyun ACR
         env:
           ACR_IMAGE: registry.cn-hangzhou.aliyuncs.com/aiti-ai/pi-web
+          VER: ${{ steps.ver.outputs.version }}
         run: |
           printf '%s' "${{ secrets.ALIYUN_ACR_PASSWORD }}" | docker login registry.cn-hangzhou.aliyuncs.com \
             --username "${{ secrets.ALIYUN_ACR_USERNAME }}" --password-stdin
@@ -196,16 +210,18 @@ jobs:
             done
           }
           failed=""
-          for ref in "${{ steps.ver.outputs.version }}-core" "${{ steps.ver.outputs.version }}-full" core full next; do
+          for ref in "${VER}-core" "${VER}-full" core full next; do
             mirror_ref "$ref" "${IMAGE}" || failed="$failed $ref"
           done
           docker logout registry.cn-hangzhou.aliyuncs.com
           if [ -n "$failed" ]; then echo "::error::ACR mirror failed tags:$failed"; exit 1; fi
 
       - name: Summary
+        env:
+          VER: ${{ steps.ver.outputs.version }}
         run: |
           echo "### Docker Hub 发布完成" >> "$GITHUB_STEP_SUMMARY"
-          echo "- \`${IMAGE}:${{ steps.ver.outputs.version }}-core\` / \`-full\`" >> "$GITHUB_STEP_SUMMARY"
+          echo "- \`${IMAGE}:${VER}-core\` / \`-full\`" >> "$GITHUB_STEP_SUMMARY"
           echo "- \`core\` / \`full\` / \`next\`（rolling；latest 由 promote-release 流程打）" >> "$GITHUB_STEP_SUMMARY"
           echo "- 阿里云镜像：\`registry.cn-hangzhou.aliyuncs.com/aiti-ai/pi-web\`（同 tag 已同步）" >> "$GITHUB_STEP_SUMMARY"
 
@@ -219,13 +235,16 @@ jobs:
     steps:
       - name: Resolve version
         id: ver
+        env:
+          VERSION_TAG: ${{ inputs.version_tag }}
         run: |
-          V="${{ inputs.version_tag }}"
+          V="$VERSION_TAG"
           [ -n "$V" ] || V="${GITHUB_REF_NAME}"
           echo "version=${V}" >> "$GITHUB_OUTPUT"
       - name: Mirror existing Hub tags to Aliyun ACR (byte-faithful)
         env:
           ACR_IMAGE: registry.cn-hangzhou.aliyuncs.com/aiti-ai/pi-web
+          VER: ${{ steps.ver.outputs.version }}
         run: |
           printf '%s' "${{ secrets.ALIYUN_ACR_PASSWORD }}" | docker login registry.cn-hangzhou.aliyuncs.com \
             --username "${{ secrets.ALIYUN_ACR_USERNAME }}" --password-stdin
@@ -245,7 +264,7 @@ jobs:
             done
           }
           failed=""
-          for ref in "${{ steps.ver.outputs.version }}-core" "${{ steps.ver.outputs.version }}-full" core full next; do
+          for ref in "${VER}-core" "${VER}-full" core full next; do
             mirror_ref "$ref" || failed="$failed $ref"
           done
           docker logout registry.cn-hangzhou.aliyuncs.com
