@@ -658,8 +658,10 @@ export function AppCenter(props: { ctx: Record<string, any>; header?: any; empty
         // Clicks land on the live component inside the tile (plus a tile-level
         // delegateClick); run() itself is never invoked for widget cards.
         run: () => { /* live tile handles clicks */ },
+        // extra 不带 menu（2026-12-04 修正）：menu=true 是 ⋯ 菜单紧凑形态（右分隔线/直角/
+        // 无圆角）——在卡 tile 里就是「居中大小都不对」的错版渲染；卡内要工具条原样形态。
         render: typeof renderSlot === "function"
-          ? () => renderSlot(slot, { only: compositeId, extra: { menu: true } })
+          ? () => renderSlot(slot, { only: compositeId })
           : undefined,
       };
     };

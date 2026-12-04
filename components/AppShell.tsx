@@ -160,6 +160,7 @@ import { useResizablePanel } from "@/hooks/useResizablePanel";
  *  extension composite id ("extId:itemId"). */
 type TopbarItemId = string;
 import { onExtClientServiceChange } from "./ExtSlots.tsx";
+import { isExtBootSettled, onExtBootSettled } from "@/lib/ext-boot-signal";
 import { useAudio } from "@/hooks/useAudio";
 import { copyText } from "@/lib/clipboard";
 import { getDraftApi } from "@/lib/composer/draft-api";
@@ -3705,6 +3706,18 @@ const renderAgentsBadge = (badge: { count: number; running: boolean }, mobile: b
   // same-tab store event + cross-tab storage event. Pinned resolution needs the
   // aiti-app-center.api service (card ids → bar ids), so its up/down transitions also
   // re-render (svcTick). Pinned ∩ hidden: hidden cards never render on the bar.
+  // Extension boot settle (session-manager-takeover style for the toolbar row, 2026-12-04):
+  // toolbar entries morph up to three times while clients load (static manifest button →
+  // thin-shell render → heavy-chunk re-registration), which reads as three different
+  // styles flashing through. Builtins render their final form immediately, so only
+  // EXTENSION entries render as a skeleton until the boot batch settles (or a 3s
+  // watchdog fires — never hold the bar hostage), then swap once to their final form.
+  const [extBootSettled, setExtBootSettled] = useState(() => isExtBootSettled());
+  useEffect(() => {
+    const off = onExtBootSettled(() => setExtBootSettled(true));
+    const t = window.setTimeout(() => setExtBootSettled(true), 3000);
+    return () => { off(); window.clearTimeout(t); };
+  }, []);
   const [pinnedIds, setPinnedIds] = useState<string[] | null>(null);
   const [hiddenIds, setHiddenIds] = useState<string[]>([]);
   const [svcTick, setSvcTick] = useState(0);
@@ -3909,7 +3922,10 @@ const renderAgentsBadge = (badge: { count: number; running: boolean }, mobile: b
     const ro = new ResizeObserver(measure);
     ro.observe(row);
     return () => ro.disconnect();
-  }, [rowKey]);
+    // The settle flip swaps skeletons for real buttons (same ids, different widths):
+    // the row's own width doesn't change so its ResizeObserver won't fire — re-measure
+    // explicitly when the tier flips.
+  }, [rowKey, extBootSettled]);
 
   const branchIndex = rowItems.indexOf("branch");
   const branchOverflowed = branchIndex >= 0 && branchIndex > cutoffIndex;
@@ -4625,7 +4641,18 @@ const renderAgentsBadge = (badge: { count: number; running: boolean }, mobile: b
       {renderTopbarItem(item, true)}
     </div>
   );
-  const rowEntryNodes = rowItems.slice(0, cutoffIndex + 1).map(entryNode);
+  // Extension entries render as a fixed 36px skeleton until the boot batch settles
+  // (builtins keep their immediate final form). data-topbar-id stays for tests/selectors.
+  const skeletonEntry = (item: TopbarItemId): React.ReactNode => (
+    <div key={item} data-topbar-id={item} style={{ display: "flex", alignItems: "stretch", flexShrink: 0, height: "100%" }}>
+      <div aria-hidden style={{ width: TOP_BAR_ICON_BUTTON_SIZE, height: "100%", display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}>
+        <div style={{ width: 16, height: 16, borderRadius: 4, background: "var(--bg-hover)", opacity: 0.7 }} />
+      </div>
+    </div>
+  );
+  const entryOrSkeleton = (item: TopbarItemId): React.ReactNode =>
+    !extBootSettled && item.includes(":") ? skeletonEntry(item) : entryNode(item);
+  const rowEntryNodes = rowItems.slice(0, cutoffIndex + 1).map(entryOrSkeleton);
   const stripEntryNodes = rowItems.map((item, idx) => (
     <div key={idx} style={{ display: "flex", alignItems: "stretch", flexShrink: 0 }}>
       {renderTopbarItem(item, true, true)}
