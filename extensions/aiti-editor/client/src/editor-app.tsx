@@ -1491,7 +1491,7 @@ export function EditorApp(props: Record<string, any>) {
     if (!editor) return;
     setSaving(true);
     setNotice(null);
-    // 保存前若有格式化器则自动格式化（format-on-save）
+    // Auto-format before save when a formatter exists (format-on-save; YAML/CSV deliberately have no formatter — see registry.ts)
     const formatPromise = (window as any).monaco && !force
       ? editor.getAction("editor.action.formatDocument")?.run()?.then(() => {}) || Promise.resolve()
       : Promise.resolve();
