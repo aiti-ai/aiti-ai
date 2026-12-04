@@ -5,15 +5,17 @@
  * labelKey maps through the git-ops dict, action is forwarded to the panel's row-action handler.
  *
  * Positioning: right-aligned under the "…" trigger, clamped to the viewport via the shared
- * popup-anchor helpers (fixedOrigin / zoomFactorOf) — the GitMenu pattern. The menu portals to
- * document.body: the panel root is overflow:hidden and would clip an in-tree absolute layer.
- * zIndex 1100 (panel paints at 1000). The root carries data-branch-row-menu so the panel's
- * outside-click closer ignores presses inside the menu.
+ * popup-anchor helpers (fixedOrigin / zoomFactorOf) — the GitMenu pattern. When the consumer
+ * injects `createPortal` (host-shim — client bundles must NOT import react-dom directly: some
+ * consumer vite builds leave raw process.env refs in react-dom, hard-failing at import), the
+ * menu portals to document.body so the panel's overflow:hidden cannot clip it; zIndex 1100
+ * (panel paints at 1000). Without the injection it renders in-tree as position:fixed (escape
+ * hatch for hosts without a portal capability). The root carries data-branch-row-menu so the
+ * panel's outside-click closer ignores presses inside the menu.
  *
  * Theme: host CSS vars only (hard rule); row hover is local state (inline styles cannot :hover).
  */
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { createPortal } from "react-dom";
 import { clampToViewport, fixedOrigin, zoomFactorOf } from "../popup-anchor";
 import { buildBranchRowMenu } from "./row-menu-core.mjs";
 import { makeT } from "./i18n.mjs";
@@ -30,6 +32,8 @@ export interface BranchRowMenuProps {
   canReview?: boolean;
   onAction: (action: string) => void;
   locale?: string;
+  /** Host-injected portal (host-shim createPortal). Client bundles must not import react-dom directly. */
+  createPortal?: (children: any, container: Element | DocumentFragment) => any;
 }
 
 const MENU_W = 210;
@@ -85,7 +89,7 @@ export function BranchRowMenu(p: BranchRowMenuProps) {
 
   const groups = buildBranchRowMenu({ kind: p.kind, isCurrent: p.isCurrent, hasWt: p.hasWt, hasExtSvc: p.hasExtSvc, canReview: p.canReview });
 
-  return createPortal(
+  const body = (
     <div ref={boxRef} data-branch-row-menu="1" role="menu"
       style={{ position: "fixed", left: pos ? pos.left : -99999, top: pos ? pos.top : -99999, zIndex: 1100,
         minWidth: MENU_W, padding: 6, background: "var(--bg)", border: "1px solid var(--border)", borderRadius: 10,
@@ -112,7 +116,8 @@ export function BranchRowMenu(p: BranchRowMenuProps) {
           })}
         </div>
       ))}
-    </div>,
-    document.body,
+    </div>
   );
+
+  return p.createPortal ? p.createPortal(body, document.body) : body;
 }

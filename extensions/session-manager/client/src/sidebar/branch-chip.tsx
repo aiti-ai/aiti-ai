@@ -172,6 +172,7 @@ export function useBranchChip(opts: {
       extSvc={getExtService}
       ensureMaterialized={ensureMaterialized}
       onExtServiceChange={onExtServiceChange}
+      createPortal={createPortal}
       projectRoot={worktree.state?.projectRoot ?? null}
       worktrees={worktree.state?.worktrees ?? []}
       currentWorktreePath={worktree.currentWorktreePath}
