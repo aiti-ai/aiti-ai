@@ -35,7 +35,7 @@ test("loopback target: page owns the tray (no --tray flag), icon defaults to the
 });
 
 test("remote target: allow-remote plus the shell tray fallback", () => {
-  const target = resolveTarget({ url: "https://pi.example.com:57442/dev/" });
+  const target = resolveTarget({ url: "https://pi.example.com:8443/dev/" });
   const args = buildWidgetArgs({ target });
   assert.deepEqual(args.slice(args.indexOf("--allow-remote"), args.indexOf("--allow-remote") + 2), [
     "--allow-remote",

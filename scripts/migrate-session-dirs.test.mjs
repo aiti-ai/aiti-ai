@@ -36,7 +36,7 @@ function fixture() {
 }
 
 test("encodeSessionDir matches pi's encoding (posix + windows)", () => {
-  assert.equal(encodeSessionDir("~/workspace/backlog"), "--home-wind-workspace-aiti-dev--");
+  assert.equal(encodeSessionDir("/home/pi/workspace/proj"), "--home-pi-workspace-proj--");
   assert.equal(encodeSessionDir("/tmp/proj-x"), "--tmp-proj-x--");
   assert.equal(encodeSessionDir("C:\\Users\\user"), "--C--Users-user--");
 });
