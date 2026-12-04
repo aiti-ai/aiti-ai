@@ -6,7 +6,7 @@
 
   <groupId>pw.aiti</groupId>
   <artifactId>tts-polyphone</artifactId>
-  <version>0.2.9</version>
+  <version>0.3.0</version>
   <packaging>jar</packaging>
 
   <name>tts-polyphone</name>
@@ -102,7 +102,7 @@
       <plugin>
         <groupId>org.sonatype.central</groupId>
         <artifactId>central-publishing-maven-plugin</artifactId>
-        <version>0.6.0</version>
+        <version>0.8.0</version>
         <extensions>true</extensions>
         <configuration>
           <publishingServerId>central</publishingServerId>
