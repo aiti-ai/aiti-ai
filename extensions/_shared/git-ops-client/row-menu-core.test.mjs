@@ -18,7 +18,7 @@ const keys = (o) => flat(o).map((it) => it.labelKey);
 
 test("local branch: full op set, delete/rename hidden when current, wt only with surface", () => {
   const full = actions({ kind: "branch", hasWt: true, hasExtSvc: true, hasComposer: true, canReview: true });
-  assert.deepEqual(full, ["at", "review", "view", "checkout", "wt", "createFrom", "push", "rename", "delete", "chat", "copy"]);
+  assert.deepEqual(full, ["chat", "copy", "at", "review", "view", "checkout", "wt", "createFrom", "push", "rename", "delete"]);
   // no worktree surface → no wt item
   assert.ok(!actions({ kind: "branch", hasExtSvc: true }).includes("wt"));
   // no extSvc → AI items (at/review) hidden
@@ -39,7 +39,7 @@ test("local branch: full op set, delete/rename hidden when current, wt only with
 
 test("remote branch: checkout-local-first semantics, no write ops", () => {
   const a = actions({ kind: "remote", hasWt: true, hasExtSvc: true, hasComposer: true });
-  assert.deepEqual(a, ["at", "checkout", "wt", "view", "chat", "copy"]);
+  assert.deepEqual(a, ["chat", "copy", "at", "checkout", "wt", "view"]);
   assert.ok(!a.includes("push"));
   assert.ok(!a.includes("delete"));
   assert.ok(!a.includes("rename"));
@@ -48,13 +48,13 @@ test("remote branch: checkout-local-first semantics, no write ops", () => {
 });
 
 test("tag: view/createFrom/at + quick row, detached checkout stays row-click", () => {
-  assert.deepEqual(actions({ kind: "tag", hasExtSvc: true, hasComposer: true }), ["at", "view", "createFrom", "chat", "copy"]);
+  assert.deepEqual(actions({ kind: "tag", hasExtSvc: true, hasComposer: true }), ["chat", "copy", "at", "view", "createFrom"]);
 });
 
-test("v2 style: every item carries an icon key; quick group is last, icon-only", () => {
+test("v2 style: every item carries an icon key; quick group leads, icon-only", () => {
   const g = groups({ kind: "branch", hasWt: true, hasExtSvc: true, hasComposer: true, canReview: true });
-  assert.deepEqual(g.map((x) => x.key), ["ai", "ops", "quick"]);
-  assert.deepEqual(g.map((x) => x.kind), ["rows", "rows", "quick"]);
+  assert.deepEqual(g.map((x) => x.key), ["quick", "ai", "ops"]);
+  assert.deepEqual(g.map((x) => x.kind), ["quick", "rows", "rows"]);
   for (const it of g.flatMap((x) => x.items)) {
     assert.ok(typeof it.icon === "string" && it.icon.length > 0, `item ${it.key} missing icon key`);
   }
@@ -63,13 +63,16 @@ test("v2 style: every item carries an icon key; quick group is last, icon-only",
   assert.ok(!opsActions.includes("copy") && !opsActions.includes("chat"));
   const quickActions = g.find((x) => x.key === "quick").items.map((it) => it.action);
   assert.deepEqual(quickActions, ["chat", "copy"]);
+  // chat carries the longer descriptive tooltip key
+  const chat = g.find((x) => x.key === "quick").items.find((it) => it.action === "chat");
+  assert.equal(chat.titleKey, "branchChatTitle");
 });
 
-test("groups: ai group first when present; empty flags still render ops (+quick copy)", () => {
+test("groups: quick first when present; empty flags still render ops (+quick copy)", () => {
   const g = groups({ kind: "branch", hasExtSvc: true });
-  assert.deepEqual(g.map((x) => x.key), ["ai", "ops", "quick"]);
+  assert.deepEqual(g.map((x) => x.key), ["quick", "ai", "ops"]);
   const g2 = groups({ kind: "tag" });
-  assert.deepEqual(g2.map((x) => x.key), ["ops", "quick"]);
+  assert.deepEqual(g2.map((x) => x.key), ["quick", "ops"]);
 });
 
 test("labelKeys resolve in cn/en/tw (no raw-key fallback)", () => {

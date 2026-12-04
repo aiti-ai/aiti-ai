@@ -142,15 +142,16 @@ export function BranchRowMenu(p: BranchRowMenuProps) {
         display: "flex", flexDirection: "column", gap: 2 }}>
       {groups.map((g: any, gi: number) => {
         if (g.kind === "quick") {
-          // Well-known icon-speak actions: one horizontal icon-only row (title keeps the label).
+          // Well-known icon-speak actions: one horizontal icon-only row (title keeps the label),
+          // right-aligned (v2.1 user decision).
           return (
             <div key={g.key} style={gi > 0 ? { borderTop: "1px solid var(--border)", paddingTop: 4, marginTop: 2 } : undefined}
               role="group">
-              <div style={{ display: "flex", gap: 4 }}>
+              <div style={{ display: "flex", gap: 4, justifyContent: "flex-end" }}>
                 {g.items.map((it: any) => {
                   const hov = hovered === it.key;
                   return (
-                    <button key={it.key} type="button" role="menuitem" title={t(it.labelKey)} aria-label={t(it.labelKey)}
+                    <button key={it.key} type="button" role="menuitem" title={t(it.titleKey || it.labelKey)} aria-label={t(it.titleKey || it.labelKey)}
                       onMouseEnter={() => setHovered(it.key)} onMouseLeave={() => setHovered(null)}
                       onClick={(e) => { e.stopPropagation(); p.onAction(it.action); }}
                       style={{
