@@ -1288,6 +1288,7 @@ button.extension-widget-trigger:focus-visible {
    by the same query (useTouchRows, hooks/useIsMobile.ts). */
 :root {
   --top-bar-height: 36px;
+  --top-bar-icon-size: 36px;
   --row-height: 28px;
   --row-button: 24px;
   --row-height-compact: 24px;
@@ -1296,6 +1297,11 @@ button.extension-widget-trigger:focus-visible {
 @media (max-width: 640px), (pointer: coarse) {
   :root {
     --top-bar-height: 44px;
+    /* Top-bar ICON buttons stay 36px wide on phones too (2026-12-04): the glyph is
+       16px and 44px was an oversized touch target — the 8px/button back goes to the
+       items row, letting one more pinned/default card survive the cutoff on a 375px
+       phone. The BAR height itself stays 44px (touch comfort unchanged). */
+    --top-bar-icon-size: 36px;
     --row-height: 44px;
     --row-button: 32px;
     --row-height-compact: 36px;
