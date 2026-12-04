@@ -142,6 +142,14 @@ function findChildSessionFileInline(parentSessionFile: string, startedAt = 0): s
         } else {
           for (const sub of fs.readdirSync(full)) {
             if (sub === "run-0" || /^run-\d+$/.test(sub)) consider(path.join(full, sub, "session.jsonl"));
+            else {
+              // Workflow children add a run-id layer: <parentDirName>/<workflowRunId>/run-N/session.jsonl
+              let deep;
+              try { deep = fs.readdirSync(path.join(full, sub)); } catch { continue; }
+              for (const runDir of deep) {
+                if (runDir === "run-0" || /^run-\d+$/.test(runDir)) consider(path.join(full, sub, runDir, "session.jsonl"));
+              }
+            }
           }
         }
       } catch { /* skip */ }
