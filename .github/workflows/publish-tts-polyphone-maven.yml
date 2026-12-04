@@ -26,7 +26,9 @@ permissions:
   contents: read
 
 concurrency:
-  group: tts-polyphone-maven-${{ github.ref }}
+  # keyed on the artifact coordinate, not the ref: a tag push and a manual
+  # dispatch on the same tag must not publish the same version concurrently
+  group: tts-polyphone-maven-publish
   cancel-in-progress: false
 
 env:
@@ -128,7 +130,7 @@ jobs:
             STATE=$(python3 "${{ env.PKG_DIR }}/tools/deployment-state.py" "$DEP_ID")
             echo "state[$i]: $STATE"
             case "$STATE" in
-              VALIDATED | PUBLISHED) exit 0 ;;
+              VALIDATED | PUBLISHED | CONCURRENT) exit 0 ;;
               FAILED | NOT_FOUND) echo "::error::deployment $STATE"; exit 1 ;;
             esac
           done

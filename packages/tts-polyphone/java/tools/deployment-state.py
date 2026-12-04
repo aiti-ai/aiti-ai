@@ -37,7 +37,16 @@ def main() -> int:
 
     for dep in data.get("deployments", []):
         if dep.get("deploymentId") == dep_id:
-            print(dep.get("deploymentState", "UNKNOWN"))
+            state = dep.get("deploymentState", "UNKNOWN")
+            # A concurrent run may already be publishing the same coordinate
+            # (tag push + manual dispatch). Treat that as success, not failure.
+            errors = []
+            for comp in dep.get("deploymentComponents") or []:
+                errors.extend(comp.get("errors") or [])
+            if state == "FAILED" and any("currently being published" in e for e in errors):
+                print("CONCURRENT")
+                return 0
+            print(state)
             return 0
     print("NOT_FOUND")
     return 0
