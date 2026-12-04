@@ -283,6 +283,7 @@ export const zhTWLocale: LocalePlugin = {
     "session.output": "輸出",
     "session.cacheRead": "快取讀取",
     "session.cacheWrite": "快取寫入",
+    "session.notReported": "未上報",
     "session.cost": "費用",
     "session.credits": "消耗積分",
     "session.context": "上下文",
