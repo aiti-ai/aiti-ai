@@ -6,7 +6,7 @@
 
   <groupId>pw.aiti</groupId>
   <artifactId>tts-polyphone</artifactId>
-  <version>0.2.7</version>
+  <version>0.2.8</version>
   <packaging>jar</packaging>
 
   <name>tts-polyphone</name>
@@ -47,6 +47,13 @@
       <scope>test</scope>
     </dependency>
   </dependencies>
+
+  <distributionManagement>
+    <repository>
+      <id>central-staging</id>
+      <url>file://${project.build.directory}/central-staging</url>
+    </repository>
+  </distributionManagement>
 
   <build>
     <plugins>
