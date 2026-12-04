@@ -1,28 +1,25 @@
-// Types mirrored from pi-mono coding-agent session-manager
+// Session-header/entry types are pi's own (the SDK's session-manager types), re-exported:
+// what `SessionManager` reads and writes, raw. The message and content types below are
+// pi-web's display shape, the one the page renders after normalizeToolCalls() converts a
+// raw message. Mirroring them locally drifted every SDK upgrade, so they come from the SDK.
+export type {
+  BranchSummaryEntry,
+  CompactionEntry,
+  ContextEditEntry,
+  CustomEntry,
+  CustomMessageEntry,
+  ModelChangeEntry,
+  SessionEntry,
+  SessionHeader,
+  SessionInfoEntry,
+  SessionMessageEntry,
+  ThinkingLevelChangeEntry,
+} from "@earendil-works/pi-coding-agent";
+import type { SessionEntry, SessionHeader } from "@earendil-works/pi-coding-agent";
 
 import type { SessionLastRun } from "./run-outcome.ts";
 
 export type { SessionLastRun };
-
-export interface SessionHeader {
-  type: "session";
-  version?: number;
-  id: string;
-  timestamp: string;
-  cwd: string;
-  parentSession?: string;
-  /** External-backend placeholder headers carry the agent key ("devin"). */
-  agent?: string;
-  /** External composite id the placeholder stands for ("devin:<nativeId>"). */
-  extId?: string;
-}
-
-export interface SessionEntryBase {
-  type: string;
-  id: string;
-  parentId: string | null;
-  timestamp: string;
-}
 
 export interface TextContent {
   type: "text";
@@ -142,6 +139,23 @@ export interface BashExecutionMessage {
 
 export type AgentMessage = UserMessage | AssistantMessage | ToolResultMessage | CustomMessage | BashExecutionMessage;
 
+/**
+ * Prompt and tool loadout carried by the session transcript (Pi >= 0.86). The
+ * leading one holds the base prompt; later ones patch `sections` by name and
+ * list tool changes. Never a chat message: the UI hides it everywhere.
+ */
+export interface SystemMessage {
+  role: "system";
+  content: string | TextContent[];
+  sections?: Record<string, string | null>;
+  toolsAdded?: unknown[];
+  toolsRemoved?: Array<{ name: string }>;
+  timestamp?: number;
+}
+
+/** Any message a `message` entry can store, including transcript system messages. */
+export type SessionMessage = AgentMessage | SystemMessage;
+
 export type ExtensionUiRequest =
   | {
       type: "extension_ui_request";
@@ -251,6 +265,12 @@ export interface ExtensionWidgetItem {
   lines: string[];
   placement: "aboveEditor" | "belowEditor";
 }
+
+/** pi's package root does not export these two entry types; the union holds them. */
+export type LabelEntry = Extract<SessionEntry, { type: "label" }>;
+export type UsageEntry = Extract<SessionEntry, { type: "usage" }>;
+
+export type FileEntry = SessionHeader | SessionEntry;
 
 export interface BranchPreview {
   role?: "user" | "assistant";

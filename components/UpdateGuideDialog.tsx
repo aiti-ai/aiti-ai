@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { useI18n } from "@/hooks/useI18n";
+import type { MessageKey } from "@/lib/i18n/types";
 import { useIsMobile } from "@/hooks/useIsMobile";
 import type { AppInstallMode, AppUpdateResponse } from "@/lib/api-types";
 
@@ -12,7 +13,7 @@ interface Props {
 
 // Step-sheet copy per install mode; every mode gets its own i18n block so
 // translations can phrase the stop → update → start rhythm natively.
-const INSTALL_TYPE_KEY: Record<AppInstallMode, string> = {
+const INSTALL_TYPE_KEY: Record<AppInstallMode, MessageKey> = {
   archive: "appUpdate.installTypeArchive",
   "npm-global": "appUpdate.installTypeNpmGlobal",
   npx: "appUpdate.installTypeNpx",
@@ -21,7 +22,7 @@ const INSTALL_TYPE_KEY: Record<AppInstallMode, string> = {
   other: "appUpdate.installTypeOther",
 };
 
-const STEPS_KEY: Record<AppInstallMode, string> = {
+const STEPS_KEY: Record<AppInstallMode, MessageKey> = {
   archive: "appUpdate.stepsArchive",
   "npm-global": "appUpdate.stepsNpmGlobal",
   npx: "appUpdate.stepsNpx",

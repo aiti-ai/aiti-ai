@@ -81,7 +81,8 @@ export function isZh(locale: string): boolean {
 function tr(key: string, params?: Record<string, string>): string {
   const id = currentLocale();
   const plugin = getSupportedLocales().includes(id) ? getLocalePlugin(id) : undefined;
-  const template = plugin?.messages[key] ?? getLocalePlugin("en")?.messages[key] ?? key;
+  const messages = plugin?.messages as Record<string, string> | undefined;
+  const template = messages?.[key] ?? (getLocalePlugin("en")?.messages as unknown as Record<string, string>)[key] ?? key;
   return interpolateMessage(template, params);
 }
 

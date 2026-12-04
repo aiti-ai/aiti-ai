@@ -3,7 +3,7 @@ import {
   SessionManager,
   getAgentDir,
 } from "@earendil-works/pi-coding-agent";
-import { closeSync, existsSync, fstatSync, openSync, readFileSync, readSync, readdirSync, statSync, type Dirent, type Stats } from "fs";
+import { closeSync, existsSync, fstatSync, openSync, readFileSync, readSync, readdirSync, statSync, watch, type Dirent, type Stats } from "fs";
 import { homedir } from "node:os";
 import { open as openFileAsync, readdir } from "fs/promises";
 import { basename, dirname, isAbsolute, join, normalize as normalizePath, relative, resolve as resolvePath, sep } from "path";

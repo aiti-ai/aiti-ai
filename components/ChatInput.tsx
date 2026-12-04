@@ -3,6 +3,7 @@
 // Upstream #1902: message keys are typed (a key with no message fails tsc), so the
 // thinking-level description map below is `MessageKey`, not bare strings.
 import type { MessageKey } from "@/lib/i18n/types";
+import type { Translate } from "@/lib/i18n/types";
 import React, { memo, useRef, useState, useCallback, useEffect, useLayoutEffect, useImperativeHandle, forwardRef, useSyncExternalStore, useMemo, KeyboardEvent } from "react";import type { BuiltinSlashCommandResult, CompactResultInfo, QueuedMessages, SlashCommandInfo } from "@/hooks/useAgentSession";
 import type { QueueTrashItem } from "@/lib/queue-store";
 import type { QueueEntry, QueueEntryInput } from "@/lib/composer/queue-api";
@@ -666,7 +667,7 @@ export function stacksComposerLayout(compact: boolean, isMobile: boolean, isStre
 
 const SLASH_SOURCES: SlashCommandSource[] = ["builtin", "extension", "prompt", "skill"];
 
-const SLASH_SOURCE_GROUP_LABEL_KEYS: Record<SlashCommandSource, string> = {
+const SLASH_SOURCE_GROUP_LABEL_KEYS: Record<SlashCommandSource, MessageKey> = {
   builtin: "chat.builtIn",
   extension: "chat.extensions",
   prompt: "chat.prompts",
@@ -692,8 +693,8 @@ function slashMatchRank(command: SlashCommandPaletteItem, query: string): number
   return 3;
 }
 
-function getSlashDescription(command: SlashCommandPaletteItem, t: (key: string) => string): string {
-  return command.source === "builtin" ? t(command.description) : command.description ?? "";
+function getSlashDescription(command: SlashCommandPaletteItem, t: Translate): string {
+  return command.source === "builtin" ? t(command.description as MessageKey) : command.description ?? "";
 }
 
 /**
@@ -704,7 +705,7 @@ function getSlashDescription(command: SlashCommandPaletteItem, t: (key: string) 
 export function filterSlashCommands(
   commands: SlashCommandPaletteItem[],
   query: string,
-  t: (key: string) => string,
+  t: Translate,
 ): SlashCommandPaletteItem[] {
   const ranked = commands.map((command) => ({ command, rank: slashMatchRank(command, query) }));
   const byName = ranked.filter(({ rank }) => rank < 3);
@@ -832,8 +833,9 @@ export function getUserMessageDraftImages(message: UserMessage): ChatDraftImage[
 
     // Support both the current nested image format and older flat pi-ai entries.
     const flat = block as unknown as { data?: unknown; mimeType?: unknown };
-    const data = block.source?.type === "base64" ? block.source.data : flat.data;
-    const mimeType = block.source?.type === "base64" ? block.source.media_type : flat.mimeType;
+    const src = "source" in block ? block.source : undefined;
+    const data = src?.type === "base64" ? src.data : flat.data;
+    const mimeType = src?.type === "base64" ? src.media_type : flat.mimeType;
     if (typeof data !== "string" || typeof mimeType !== "string") return [];
 
     const image = { data, mimeType };

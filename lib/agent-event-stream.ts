@@ -3,7 +3,7 @@ import {
   isEventIncludedInSnapshot,
   toClientAgentEvent,
 } from "./agent-event-wire.ts";
-import type { AgentWireEvent, PiWebAgentEvent, ServerAgentEvent, ToolExecutionUpdateWireEvent } from "./agent-events.ts";
+import type { AgentWireEvent, AnnouncedMessage, PiWebAgentEvent, ServerAgentEvent, ToolExecutionUpdateWireEvent } from "./agent-events.ts";
 import type { DebugEventStream } from "./debug-types.ts";
 import { errorMessage } from "./errors.ts";
 import { canonicalCompositeId } from "./session/hosting-core.ts";
@@ -389,9 +389,7 @@ export function createAgentEventStream(
               cleanup(true);
               return;
             }
-            // Fork wire event (fork backend sessions emit it; absent from upstream's ServerAgentEvent —
-            // same local-surface pattern as ForkAgentWireEvent in hooks/useAgentSession.ts).
-            if ((event as { type: string }).type === "session_backend_dead") {
+            if (event.type === "session_backend_dead") {
               // The handle behind this stream is gone (child crash, wrapper
               // superseded, liveness probe on an old wrapper). Forward the frame,
               // then end the response: the EventSource reconnects, the route
@@ -472,11 +470,11 @@ export function createAgentEventStream(
           if (snapshot !== undefined && snapshot !== null) {
             for (const event of bufferedEvents) {
               if (event.type === "message_update" || event.type === "message_start") continue;
-              forwardEvent(event, rawSnapshot);
+              forwardEvent(event as ServerAgentEvent, rawSnapshot);
             }
-            encode({ type: "message_start", message: snapshot });
+            encode({ type: "message_start", message: snapshot as AnnouncedMessage });
           } else {
-            for (const event of bufferedEvents) forwardEvent(event, rawSnapshot);
+            for (const event of bufferedEvents) forwardEvent(event as ServerAgentEvent, rawSnapshot);
           }
           snapshotPublished = true;
         } catch (error) {
