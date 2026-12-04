@@ -29,7 +29,7 @@ Library (Node ≥ 18 / browser bundles), CLI (any Node, via `npx`), plus ports:
 |---|---|---|
 | JavaScript / TypeScript | `@aiti-ai/tts-polyphone` (npm) | `npm i @aiti-ai/tts-polyphone` |
 | CLI (any runtime that runs npx) | same package, `bin: tts-polyphone` | `npx @aiti-ai/tts-polyphone` |
-| Java | `pw.aiti:tts-polyphone` (Maven Central) | see `java/` |
+| Java | `pw.aiti:tts-polyphone` (Maven Central, **Java 8+**) | see `java/` |
 | Rust | `tts-polyphone` (crates.io) | `cargo add tts-polyphone`, see `rust/` |
 
 All ports share the same rule table and semantics; the Rust crate adds `fancy-regex` (lookaround support — the std regex crate lacks lookbehind), everything else is dependency-free.

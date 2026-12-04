@@ -29,7 +29,7 @@ npm install @aiti-ai/tts-polyphone
 |---|---|---|
 | JavaScript / TypeScript | `@aiti-ai/tts-polyphone`（npm） | `npm i @aiti-ai/tts-polyphone` |
 | CLI（任何能跑 npx 的运行时） | 同包，`bin: tts-polyphone` | `npx @aiti-ai/tts-polyphone` |
-| Java | `pw.aiti:tts-polyphone`（Maven Central） | 见 `java/` |
+| Java | `pw.aiti:tts-polyphone`（Maven Central，**Java 8+**） | 见 `java/` |
 | Rust | `tts-polyphone`（crates.io） | `cargo add tts-polyphone`，见 `rust/` |
 
 各移植版共享同一份规则表与语义；Rust 版额外依赖 `fancy-regex`（标准 regex crate 不支持 lookbehind），其余全部零依赖。
