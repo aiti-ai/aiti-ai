@@ -532,15 +532,18 @@ function makeClientContext(ext: ManifestExt): ExtClientContext {
   // immediately after a locale switch):
   // current locale → same-language short code (zh) → en → any available table
   // (avoids en users seeing bare keys when only a zh table exists).
-  const ui18n = ext.ui?.i18n;
-  const tableFor = (): Record<string, string> => {
+  // Read through manifestCache (not a captured copy): the manifest is refetched
+  // with `?locale=` after a locale switch, so the table reference changes.
+  const ui18nNow = () => manifestCache.get(ext.id)?.ui?.i18n;
+  const tableFor = (ui18n: Record<string, Record<string, string>> | null | undefined): Record<string, string> => {
     if (!ui18n) return EMPTY_I18N_TABLE;
     return extTableFor(ui18n, currentUiLocale());
   };
   // t() with a cross-table fallback: a key missing from the active table resolves
   // against the extension's other tables before degrading to the bare key.
   const translate = (key: string, params?: Record<string, string | number>): string => {
-    const table = tableFor();
+    const ui18n = ui18nNow();
+    const table = tableFor(ui18n);
     let msg = table[key];
     if (msg === undefined && ui18n) {
       for (const t of Object.values(ui18n)) { if (t && t[key] !== undefined) { msg = t[key]; break; } }
@@ -691,19 +694,23 @@ export function ExtSlotsProvider({ children, serverSlotDeclarations }: { childre
  *  transfer and zero parsing. On write failure (quota/private mode) it
  *  silently degrades to a full fetch every time. */
 const MANIFEST_CACHE_KEY = "pi-web:ext-manifest-cache";
-function loadManifestCache(): { etag: string; data: ManifestData } | null {
+function loadManifestCache(): { etag: string; data: ManifestData; locale: string } | null {
   try {
     const raw = localStorage.getItem(MANIFEST_CACHE_KEY);
     if (!raw) return null;
-    const parsed = JSON.parse(raw) as { etag: string; data: ManifestData };
-    return parsed?.etag && parsed?.data ? parsed : null;
+    const parsed = JSON.parse(raw) as { etag: string; data: ManifestData; locale?: string };
+    // A copy fetched for another locale carries pruned i18n tables — never serve it
+    // as this locale's manifest (and never send its ETag: it belongs to that body).
+    if (!parsed?.etag || !parsed?.data || parsed.locale !== currentUiLocale()) return null;
+    return parsed as { etag: string; data: ManifestData; locale: string };
   } catch { return null; }
 }
 function saveManifestCache(etag: string, data: ManifestData): void {
   // `at` stamps the fetch time — extension clients (ext-manifest-client) read it
   // to serve this copy directly within their short TTL window, which closes the
   // cross-bundle race where an extension's prime fires before this write lands.
-  try { localStorage.setItem(MANIFEST_CACHE_KEY, JSON.stringify({ etag, data, at: Date.now() })); } catch { /* quota */ }
+  // `locale` lets those clients reject a copy that belongs to another UI locale.
+  try { localStorage.setItem(MANIFEST_CACHE_KEY, JSON.stringify({ etag, data, at: Date.now(), locale: currentUiLocale() })); } catch { /* quota */ }
 }
 
 /** Fetches the manifest and refreshes the client-side caches (manifestCache
@@ -713,8 +720,9 @@ function saveManifestCache(etag: string, data: ManifestData): void {
  *  client bundle never loads. */
 async function fetchManifestData(): Promise<ManifestData | null> {
   try {
+    const locale = currentUiLocale();
     const cached = loadManifestCache();
-    const res = await fetch(apiUrl("/api/extensions/manifest"), {
+    const res = await fetch(apiUrl(`/api/extensions/manifest?locale=${encodeURIComponent(locale)}`), {
       cache: "no-store",
       headers: cached ? { "if-none-match": cached.etag } : undefined,
     });
@@ -727,6 +735,7 @@ async function fetchManifestData(): Promise<ManifestData | null> {
       if (etag) saveManifestCache(etag, data);
     }
     if (!data) return null;
+    manifestLocale = locale;
     // Event-bus deployment verdict (manifest ground truth, earliest moment):
     // the event-bus extension being in the manifest = installed and enabled
     // (disabled extensions are skipped by loadAll and never reach the
@@ -804,6 +813,26 @@ async function fetchManifestData(): Promise<ManifestData | null> {
     console.error("[ext] failed to fetch extension manifest:", e);
     return null;
   }
+}
+
+/** UI locale the in-memory manifest (manifestCache/static items) was fetched for. */
+let manifestLocale: string | null = null;
+
+/** Locale switch → refetch the manifest (pruned i18n tables are locale-specific) and
+ *  re-broadcast so materialized extension clients — whose ctx.t() reads the refreshed
+ *  table — re-render with the new strings. Guarded by manifestLocale, so the re-broadcast
+ *  below does not loop. */
+function refreshManifestForLocale(): void {
+  const locale = currentUiLocale();
+  if (!loadStarted || manifestLocale === locale) return;
+  void (async () => {
+    const data = await fetchManifestData();
+    if (!data || manifestLocale !== locale) return; // another switch landed first
+    try { window.dispatchEvent(new CustomEvent(LOCALE_CHANGED_EVENT, { detail: { locale } })); } catch { /* non-fatal */ }
+  })();
+}
+if (typeof window !== "undefined") {
+  window.addEventListener(LOCALE_CHANGED_EVENT, refreshManifestForLocale);
 }
 
 /** Boot settled signal: set as soon as loadExtensions' first attempt settles
