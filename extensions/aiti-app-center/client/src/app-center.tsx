@@ -24,7 +24,7 @@ import { useState, useEffect, useLayoutEffect, useCallback, useMemo, useRef, api
 import {
   buildApps, matchApp, viewMode, categoryLabel, categorySortKey,
   splitByKind, extensionToggleGroups, hardDependents, disableExtension, isToggleId,
-  readPinned, writePinned, readHidden, togglePinned, toggleHidden, hideApp, movePinned, pruneToggleIds,
+  readPinned, writePinned, readHidden, togglePinned, toggleHidden, hideApp, movePinned, movePinnedTo, pruneToggleIds,
   setBooleanFeature, APP_STORE_EVENT, currentUiLocale, resolveCategory, translateExtItemText,
   isWidgetEligible, filterShadowedByWidgets, normLabelKey,
   MORE_COLLAPSE_PINNED_ROWS, PINNED_CARD_MIN, PINNED_COL_GAP, pinnedRowsNeeded,
@@ -790,6 +790,64 @@ export function AppCenter(props: { ctx: Record<string, any>; header?: any; empty
     });
   };
 
+  // Edit-mode drag reorder for the pinned grid (long-press free): pointer down on a card
+  // (not on its corner buttons / the live component) arms the gesture; moving >8px picks
+  // a drop target via elementFromPoint (accent outline); pointer-up commits movePinnedTo.
+  // The pinned container sets touch-action:none in edit mode so the touch drag isn't
+  // hijacked by page scrolling (the rest of the sheet keeps scrolling normally).
+  const pinnedDragRef = useRef<{ id: string; x: number; y: number; active: boolean; over: string | null } | null>(null);
+  const pinnedDragClear = () => {
+    const st = pinnedDragRef.current;
+    if (st?.over) {
+      const c = document.querySelector(`[data-app-card="${CSS.escape(st.over)}"]`) as HTMLElement | null;
+      if (c) c.style.outline = "";
+    }
+    pinnedDragRef.current = null;
+  };
+  const pinnedDragHandlers = edit && pinnedApps.length > 1 ? {
+    onPointerDown: (e: any) => {
+      const t = e.target as HTMLElement;
+      // Corner buttons (☆/?/✕/▲▼) and interactive card innards (the widget's live
+      // component, search inputs) keep their own click semantics — the drag handle is the
+      // card body/label area outside those.
+      if (t.closest("button, [role='button'], input, textarea")) return;
+      const card = t.closest("[data-app-card]") as HTMLElement | null;
+      const id = card?.getAttribute("data-app-card") ?? null;
+      if (!card || !id) return;
+      try { (e.target as Element).setPointerCapture?.(e.pointerId); } catch { /* older hosts */ }
+      pinnedDragRef.current = { id, x: e.clientX, y: e.clientY, active: false, over: null };
+    },
+    onPointerMove: (e: any) => {
+      const st = pinnedDragRef.current;
+      if (!st || !st.id) return;
+      if (!st.active) {
+        if (Math.abs(e.clientX - st.x) > 8 || Math.abs(e.clientY - st.y) > 8) st.active = true;
+        else return;
+      }
+      const el = document.elementFromPoint(e.clientX, e.clientY) as HTMLElement | null;
+      const card = el ? (el.closest("[data-app-card]") as HTMLElement | null) : null;
+      const over = card?.getAttribute("data-app-card") ?? null;
+      const effective = over && over !== st.id ? over : null;
+      if (effective !== st.over) {
+        if (st.over) {
+          const prev = document.querySelector(`[data-app-card="${CSS.escape(st.over)}"]`) as HTMLElement | null;
+          if (prev) prev.style.outline = "";
+        }
+        if (effective) {
+          const next = document.querySelector(`[data-app-card="${CSS.escape(effective)}"]`) as HTMLElement | null;
+          if (next) next.style.outline = "2px solid var(--accent, #2563eb)";
+        }
+        st.over = effective;
+      }
+    },
+    onPointerUp: () => {
+      const st = pinnedDragRef.current;
+      if (st?.active && st.over) movePinnedTo(st.id, st.over);
+      pinnedDragClear();
+    },
+    onPointerCancel: () => pinnedDragClear(),
+  } : undefined;
+
   const renderCards = (list: AppDescriptor[], withMove: boolean) => (
     <div style={gridStyle}>
       {list.map((a) => (
@@ -863,7 +921,10 @@ export function AppCenter(props: { ctx: Record<string, any>; header?: any; empty
           /* two-segment：常用 + 更多 */
           <>
             {pinnedApps.length > 0 ? (
-              <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+              <div
+                {...(pinnedDragHandlers ?? {})}
+                style={{ display: "flex", flexDirection: "column", gap: 8, ...(edit && pinnedApps.length > 1 ? { touchAction: "none" as const } : {}) }}
+              >
                 <span style={sectionHead}>{t("app.pinned")}（{pinnedApps.length}）</span>
                 {renderCards(pinnedApps, true)}
               </div>
@@ -987,6 +1048,12 @@ export function createAppCenterApi(ctx: Record<string, any>) {
       return pinnedIds.map((id) => {
         if (typeof id !== "string" || !id) return null;
         if (id.startsWith("builtin:")) return id.slice("builtin:".length);
+        // Widget cards ARE toolbar entries: their composite id ("widget:<extId>:<itemId>")
+        // is the id the host's top bar renders (renderTopbarItem), so a pinned widget card
+        // pins that button — pinned widgets jump to the front of the bar and survive the
+        // width cutoff that would otherwise clip them (observed: speek's Read aloud on a
+        // narrow phone bar). sessionTopbar widgets live on the same top bar, same rule.
+        if (id.startsWith("widget:")) return id.slice("widget:".length);
         return byId.get(id)?.barId ?? null;
       });
     },
