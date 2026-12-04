@@ -201,10 +201,12 @@ jobs:
           except Exception as e:
               print(f"list releases failed: {e}", file=sys.stderr)
           if rel is None:
-              head = call(f"{api}/branches/main")
+              # target_commitish is mandatory since the 2026-12 Gitee API change; the other
+              # mirror scripts (publish-gitee-mirror.mjs, desktop-widget publish-gitee.mjs)
+              # pass the branch name and Gitee resolves it
               rel = call(f"{api}/releases", {"tag_name": tag, "name": tag,
                                              "body": f"tts-polyphone {tag} — prebuilt CLI binaries",
-                                             "target_commitish": head["commit"]["sha"], "prerelease": "false"})
+                                             "target_commitish": "main", "prerelease": "false"})
           rel_id = rel["id"]
           existing = {a["name"] for a in rel.get("assets", [])}
 
