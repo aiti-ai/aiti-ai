@@ -201,6 +201,7 @@ export function createIndexFacade(dbPath: string, opts: { workerPath?: string; r
     searchSessions: (q, opts) => local().searchSessions(q, opts),
     resolveSessionRefs: (refs) => local().resolveSessionRefs(refs),
     sessionMessages: (ref, opts) => local().sessionMessages(ref, opts),
+    sessionPage: (id, opts) => local().sessionPage(id, opts),
     stats: (runningSessionIds, days?) => local().stats(runningSessionIds, days) as SessionStats,
     lastMeta: (sessionId) => local().lastMeta(sessionId),
     lastMetaBatch: (sessionIds) => local().lastMetaBatch(sessionIds),

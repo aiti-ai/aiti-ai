@@ -339,7 +339,26 @@ const MsgRow = memo(function MsgRow(props: { m: ViewerMsg; q: string; agent?: st
 
 /* ── 主组件 ── */
 
-export function ViewerMessages(props: { messages: ViewerMsg[]; agent?: string }) {
+export interface ViewerMessagesProps {
+  /** Loaded messages. In paged mode this is the window the server has handed over so far. */
+  messages: ViewerMsg[];
+  agent?: string;
+  /** Total messages in the session (paged mode); absent = `messages` is the whole session. */
+  total?: number | null;
+  /** True while the server still holds messages before the loaded window. */
+  partial?: boolean;
+  /** Server-side per-role counts for the toolbar chips (paged mode has no full array). */
+  roleCounts?: Record<string, number> | null;
+  loadingEarlier?: boolean;
+  /** True while the parent pulls the whole session (search / role filters need every row). */
+  loadingAll?: boolean;
+  /** Paged mode: fetch the page before the loaded window. */
+  onLoadEarlier?: () => void;
+  /** Paged mode: load the whole session (search / filters would otherwise see a partial set). */
+  onNeedAll?: () => void;
+}
+
+export function ViewerMessages(props: ViewerMessagesProps) {
   const [q, setQ] = useState("");
   const [roles, setRoles] = useState<Record<Role, boolean>>({ user: true, assistant: true, toolResult: true });
   // Mounted window (see ./viewer-window.ts): a 2k+ message archive used to mount every row at
@@ -360,19 +379,38 @@ export function ViewerMessages(props: { messages: ViewerMsg[]; agent?: string })
   const all = props.messages ?? [];
   // Search results read top-down (first hit first); browsing reads newest-first (tail window).
   const searchMode = !!lower;
+  // Server paging: the loaded array is a window on a larger session, so the sentinel must ask
+  // the server for the next page instead of widening a local slice.
+  const partial = !!props.partial;
+  const totalCount = typeof props.total === "number" && Number.isFinite(props.total) ? props.total : null;
+  const filtering = searchMode || !(roles.user && roles.assistant && roles.toolResult);
 
   const totals = useMemo(() => {
+    // Partial sessions only hold a window; the counts chip must show session-wide numbers.
+    if (partial && props.roleCounts) {
+      const rc = props.roleCounts;
+      const tool = (rc.toolResult ?? 0) + (rc.tool ?? 0);
+      return { user: rc.user ?? 0, assistant: rc.assistant ?? 0, toolResult: tool };
+    }
     const c = { user: 0, assistant: 0, toolResult: 0 };
     for (const m of all) c[bucketOf(m)]++;
     return c;
-  }, [all]);
+  }, [all, partial, props.roleCounts]);
 
   const filtered = useMemo(() => all.filter((m) => {
     if (!roles[bucketOf(m)]) return false;
     return !lower || searchHaystack(m).toLowerCase().includes(lower);
   }), [all, roles, lower]);
 
-  const win = viewerWindow(filtered.length, visibleCount, searchMode);
+  // Paged mode mounts every loaded row (the parent bounds it by how many pages were fetched);
+  // full mode keeps the local page window.
+  const win = viewerWindow(filtered.length, partial ? filtered.length : visibleCount, searchMode);
+  // Server-side "earlier" side: the local window has nothing hidden, but the session does.
+  // Have the server side still hold rows before what we loaded?
+  const serverEarlier = partial && (totalCount == null || totalCount > all.length);
+  const earlierCount = partial
+    ? (totalCount != null ? Math.max(0, totalCount - all.length) : null)
+    : win.hiddenEarlier;
 
   // A new result set (typing / role filter) starts from one fresh page.
   useEffect(() => {
@@ -380,15 +418,24 @@ export function ViewerMessages(props: { messages: ViewerMsg[]; agent?: string })
     pendingTailDistance.current = null;
   }, [lower, roles.user, roles.assistant, roles.toolResult]);
 
+  // Filtering or searching a partially loaded session would silently miss rows: pull the whole
+  // session once (the toolbar shows a loading hint meanwhile).
+  useEffect(() => {
+    if (!partial || !filtering) return;
+    props.onNeedAll?.();
+  }, [partial, filtering, lower, roles.user, roles.assistant, roles.toolResult]);
+
   // Open at the newest message (same as the main chat window); a search starts at the first hit
   // and clearing it returns to the newest message.
   useLayoutEffect(() => {
     const el = scrollRef.current;
     if (!el) return;
     // A new query/result set drops a pending "jump to top" pin (search reads from the first hit).
+    // `partial` is in the deps on purpose: when the parent swaps a paged window for the whole
+    // session (search / role filter), the list content is replaced and must re-anchor to match.
     pinTopRef.current = false;
     el.scrollTop = searchMode ? 0 : el.scrollHeight;
-  }, [searchMode, lower]);
+  }, [searchMode, lower, partial]);
 
   const grow = useCallback(() => {
     const el = scrollRef.current;
@@ -397,6 +444,21 @@ export function ViewerMessages(props: { messages: ViewerMsg[]; agent?: string })
     if (el && !searchMode && !pinTopRef.current) pendingTailDistance.current = tailDistance(el.scrollHeight, el.scrollTop);
     setVisibleCount((c) => nextVisibleCount(c));
   }, [searchMode]);
+
+  // One "load earlier" entry point: paged sessions ask the server, full sessions widen locally.
+  // The bottom distance is captured before the request too, so a server page prepended into the
+  // list cannot yank the reader (same anchoring as the local window, minus the loop).
+  const loadEarlier = useCallback(() => {
+    if (partial) {
+      if (props.loadingEarlier) return;
+      const el = scrollRef.current;
+      if (el && !pinTopRef.current) pendingTailDistance.current = tailDistance(el.scrollHeight, el.scrollTop);
+      props.onLoadEarlier?.();
+      return;
+    }
+    grow();
+  }, [partial, props.loadingEarlier, props.onLoadEarlier, grow]);
+
 
   useLayoutEffect(() => {
     const el = scrollRef.current;
@@ -408,6 +470,19 @@ export function ViewerMessages(props: { messages: ViewerMsg[]; agent?: string })
     el.scrollTop = restoreFromTail(el.scrollHeight, dist);
   }, [visibleCount]);
 
+  // Server page prepended (paged mode): restore the captured reading position in the same commit
+  // the parent's data lands, so the sentinel scrolls out of view and one page loads per gesture.
+  useLayoutEffect(() => {
+    if (!partial) return;
+    const el = scrollRef.current;
+    if (!el) return;
+    if (pinTopRef.current) { el.scrollTop = 0; return; }
+    const dist = pendingTailDistance.current;
+    if (dist == null) return;
+    pendingTailDistance.current = null;
+    el.scrollTop = restoreFromTail(el.scrollHeight, dist);
+  }, [partial, all.length]);
+
   // Sentinel auto-grow: reaching the hidden side loads the next page. Re-armed after every
   // growth so a sentinel still in view (short viewport, small page) keeps loading. A pinned
   // "jump to top" never auto-loads: the window would cascade through the whole session (the
@@ -415,13 +490,14 @@ export function ViewerMessages(props: { messages: ViewerMsg[]; agent?: string })
   // per explicit action instead.
   useEffect(() => {
     if (!sentinelEl || typeof IntersectionObserver === "undefined") return;
+    if (partial && props.loadingEarlier) return; // one server page in flight at a time
     const io = new IntersectionObserver((entries) => {
       if (pinTopRef.current) return;
-      if (entries.some((e) => e.isIntersecting)) grow();
+      if (entries.some((e) => e.isIntersecting)) loadEarlier();
     }, { root: scrollRef.current, rootMargin: "0px 0px 240px 0px" });
     io.observe(sentinelEl);
     return () => io.disconnect();
-  }, [sentinelEl, grow, win.start, win.end]);
+  }, [sentinelEl, loadEarlier, partial, props.loadingEarlier, win.start, win.end]);
 
   // Jump targets the mounted window only: earlier rows load page by page from the nearest
   // sentinel (mounting the whole session to reach its first message is what this window avoids).
@@ -432,7 +508,7 @@ export function ViewerMessages(props: { messages: ViewerMsg[]; agent?: string })
     const el = scrollRef.current;
     if (!el) return;
     pendingTailDistance.current = null;
-    if (!toBottom && !searchMode && pinTopRef.current) { grow(); return; }
+    if (!toBottom && !searchMode && pinTopRef.current) { loadEarlier(); return; }
     pinTopRef.current = !toBottom && !searchMode;
     try { el.scrollTo({ top: toBottom ? el.scrollHeight : 0, behavior: toBottom ? "smooth" : "auto" }); }
     catch { el.scrollTop = toBottom ? el.scrollHeight : 0; }
@@ -464,8 +540,13 @@ export function ViewerMessages(props: { messages: ViewerMsg[]; agent?: string })
           <button onClick={() => toggleRole("assistant")} title={t("sm.viewer.filterAssistant")} aria-pressed={roles.assistant} style={chipBtn(roles.assistant, "var(--ok, #22c55e)")}>{`${totals.assistant}`}</button>
           <button onClick={() => toggleRole("toolResult")} title={t("sm.viewer.filterTool")} aria-pressed={roles.toolResult} style={chipBtn(roles.toolResult, "var(--warn, #f59e0b)")}>{`${totals.toolResult}`}</button>
         </span>
+        {props.loadingAll && (
+          <span style={{ fontSize: 10, color: "var(--text-muted)", whiteSpace: "nowrap", flexShrink: 0 }}>
+            {t("sm.viewer.loadingAll")}
+          </span>
+        )}
         <span style={{ marginLeft: "auto", fontSize: 10, color: "var(--text-dim)", whiteSpace: "nowrap", flexShrink: 0 }} title={statsText}>
-          {t("sm.msgCount", { count: all.length })}
+          {t("sm.msgCount", { count: totalCount ?? all.length })}
         </span>
       </div>
       <div style={{ position: "relative", flex: 1, minHeight: 0, display: "flex", flexDirection: "column" }}>
@@ -473,9 +554,17 @@ export function ViewerMessages(props: { messages: ViewerMsg[]; agent?: string })
           {filtered.length === 0
             ? <div style={{ padding: 20, color: "var(--text-muted)", fontSize: 12, textAlign: "center" }}>{t("sm.viewerNoMatch")}</div>
             : <>
-              {win.hiddenEarlier > 0 && (
+              {(win.hiddenEarlier > 0 || serverEarlier) && (
                 <div ref={setSentinelEl} style={{ padding: "2px 0 10px" }}>
-                  <button onClick={grow} style={loadMoreBtn}>{t("sm.viewer.loadEarlier", { n: win.hiddenEarlier })}</button>
+                  <button
+                    onClick={loadEarlier}
+                    disabled={partial && !!props.loadingEarlier}
+                    style={{ ...loadMoreBtn, opacity: partial && props.loadingEarlier ? 0.6 : 1 } as any}
+                  >
+                    {earlierCount != null
+                      ? t("sm.viewer.loadEarlier", { n: earlierCount })
+                      : t("sm.viewer.loadEarlierGeneric")}
+                  </button>
                 </div>
               )}
               {Array.from({ length: win.end - win.start }, (_, k) => {

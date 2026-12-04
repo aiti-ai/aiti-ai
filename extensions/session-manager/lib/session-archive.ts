@@ -12,11 +12,11 @@
  * sha256 per file lets us verify integrity before deleting originals.
  */
 import { createHash, randomUUID } from "node:crypto";
-import { brotliCompressSync, brotliDecompressSync, constants as zlibConstants } from "node:zlib";
-import {
-  existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync,
-  unlinkSync, rmSync, openSync, readSync, closeSync, renameSync,
+import { brotliCompressSync, brotliDecompressSync, brotliDecompress, constants as zlibConstants } from "node:zlib";
+import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync,
+  unlinkSync, rmSync, openSync, readSync, closeSync, renameSync, utimesSync,
 } from "node:fs";
+import { promises as fsp } from "node:fs";
 import { join, dirname } from "node:path";
 
 const MAGIC = "PWARC1\n";
@@ -157,6 +157,24 @@ export function extractFromArchive(packagePath: string, entry: ArchiveFileEntry)
   }
 }
 
+/**
+ * Async variant of extractFromArchive: the block read and the brotli decode both run off the
+ * event loop (thread pool), so a 43MB package block no longer freezes the host while a viewer
+ * request is answered.
+ */
+export async function extractFromArchiveAsync(packagePath: string, entry: ArchiveFileEntry): Promise<Buffer> {
+  const fh = await fsp.open(packagePath, "r");
+  try {
+    const buf = Buffer.alloc(entry.brotliSize);
+    await fh.read(buf, 0, entry.brotliSize, entry.offset);
+    return await new Promise<Buffer>((resolve, reject) => {
+      brotliDecompress(buf, (err, out) => (err ? reject(err) : resolve(out)));
+    });
+  } finally {
+    await fh.close();
+  }
+}
+
 /** Locate an entry across archive packages by session id. */
 export function findEntry(packagesDir: string, sessionId: string): { packagePath: string; entry: ArchiveFileEntry } | null {
   let files: string[];
@@ -189,13 +207,47 @@ export function archiveExtractDir(configDir: string): string {
   return join(dirname(configDir), "cache", "archive-extract");
 }
 
-/** Extract a session to the on-demand cache; returns the cache file path. */
+/**
+ * Extract-cache file name for one archived entry. Content-addressed by the manifest sha, so a
+ * hit needs no brotli decode and no hash: a plain size check is enough (2026-12-04: the viewer
+ * used to re-decompress + re-hash + rewrite the whole file on EVERY open — 1.0-1.2s of blocked
+ * event loop per open for a 13k-message archive).
+ */
+function extractCachePath(configDir: string, sessionId: string, entry: ArchiveFileEntry): string {
+  return join(archiveExtractDir(configDir), `${sessionId}.${entry.sha256.slice(0, 16)}.jsonl`);
+}
+
+/** The cached copy of this exact entry is already on disk (size check doubles as a sanity gate). */
+function cacheFileMatches(target: string, entry: ArchiveFileEntry): boolean {
+  try { return statSync(target).size === entry.size; } catch { return false; }
+}
+
+/** LRU touch: eviction is mtime-ordered, so a reused entry must not look cold. */
+function touchCacheFile(target: string): void {
+  try { const now = new Date(); utimesSync(target, now, now); } catch { /* best effort */ }
+}
+
+/**
+ * Sync fast path: return the extracted copy when it already exists, without decoding the package.
+ * Returns null when the session is unknown or the cache is cold (caller then extracts).
+ */
+export function cachedExtractPath(configDir: string, sessionId: string): string | null {
+  const hit = findEntry(archivePackagesDir(configDir), sessionId);
+  if (!hit) return null;
+  const target = extractCachePath(configDir, sessionId, hit.entry);
+  if (!cacheFileMatches(target, hit.entry)) return null;
+  touchCacheFile(target);
+  return target;
+}
+
+/** Extract a session to the on-demand cache (blocking; cache hits stay cheap). */
 export function extractToCache(configDir: string, sessionId: string): string | null {
   const hit = findEntry(archivePackagesDir(configDir), sessionId);
   if (!hit) return null;
   const dir = archiveExtractDir(configDir);
   mkdirSync(dir, { recursive: true });
-  const target = join(dir, `${sessionId}.jsonl`);
+  const target = extractCachePath(configDir, sessionId, hit.entry);
+  if (cacheFileMatches(target, hit.entry)) { touchCacheFile(target); return target; }
   const raw = extractFromArchive(hit.packagePath, hit.entry);
   // integrity check
   const hash = createHash("sha256").update(raw).digest("hex");
@@ -203,6 +255,42 @@ export function extractToCache(configDir: string, sessionId: string): string | n
   writeFileSync(target, raw);
   enforceCacheLimit(dir);
   return target;
+}
+
+/**
+ * Async extraction for request paths: block read, brotli decode and file write all run off the
+ * event loop, and the sha256 is fed in slices so even the integrity pass never parks the host
+ * for more than a few milliseconds.
+ */
+export async function extractToCacheAsync(configDir: string, sessionId: string): Promise<string | null> {
+  const hit = findEntry(archivePackagesDir(configDir), sessionId);
+  if (!hit) return null;
+  const dir = archiveExtractDir(configDir);
+  await fsp.mkdir(dir, { recursive: true });
+  const target = extractCachePath(configDir, sessionId, hit.entry);
+  try {
+    if ((await fsp.stat(target)).size === hit.entry.size) {
+      const now = new Date();
+      await fsp.utimes(target, now, now).catch(() => {});
+      return target;
+    }
+  } catch { /* cold cache: fall through and extract */ }
+  const raw = await extractFromArchiveAsync(hit.packagePath, hit.entry);
+  if (await sha256Sliced(raw) !== hit.entry.sha256) return null;
+  await fsp.writeFile(target, raw);
+  enforceCacheLimit(dir);
+  return target;
+}
+
+/** sha256 over a large buffer in ~8MB slices, yielding between them (max ~5ms of blocking each). */
+async function sha256Sliced(raw: Buffer): Promise<string> {
+  const hash = createHash("sha256");
+  const SLICE = 8 * 1024 * 1024;
+  for (let off = 0; off < raw.length; off += SLICE) {
+    hash.update(raw.subarray(off, Math.min(off + SLICE, raw.length)));
+    if (off + SLICE < raw.length) await new Promise<void>((resolve) => setImmediate(resolve));
+  }
+  return hash.digest("hex");
 }
 
 function enforceCacheLimit(dir: string) {
