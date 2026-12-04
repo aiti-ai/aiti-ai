@@ -10,7 +10,7 @@ import type { UsageBucket, UsageMetric, UsageReport } from "@/lib/provider-usage
 
 export type { UsageBucket, UsageMetric, UsageReport } from "@/lib/provider-usage/types";
 
-type Translate = (key: string, params?: Record<string, string | number>) => string;
+type Translate = ReturnType<typeof useI18n>["t"];
 
 /** The quota color scale uses theme semantic tokens (--ok/--warn/--danger in app/globals.css; each theme
  *  defines its own set; dark's --ok matches the message-area tool-name color #16a34a — the bright green

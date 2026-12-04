@@ -43,7 +43,8 @@ export function waitForLiveSessionById(
     if (stopped) return;
     const rpc = getRpcSession(id);
     if (rpc?.isAlive()) {
-      deliver(rpc);
+      // The fork wrapper's onEvent listener shape is the same runtime contract the SSE stream consumes.
+      deliver(rpc as unknown as AgentEventStreamSession);
       return;
     }
     const handle = findAliveHandleById(id);

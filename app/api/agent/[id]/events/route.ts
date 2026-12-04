@@ -1,4 +1,4 @@
-import { createAgentEventStream, createPendingAgentSessionHandle } from "@/lib/agent-event-stream";
+import { createAgentEventStream, createPendingAgentSessionHandle, type AgentEventStreamSession } from "@/lib/agent-event-stream";
 import { resolveSessionPath } from "@/lib/session-reader";
 import { getRpcSession, startRpcSession } from "@/lib/rpc-manager";
 import { waitForLiveSessionById } from "@/lib/session/live-wait";
@@ -40,7 +40,7 @@ export async function GET(
       throw e;
     }
     if (bridged?.isAlive()) {
-      return new Response(createAgentEventStream(req, id, Promise.resolve(bridged)), {
+      return new Response(createAgentEventStream(req, id, Promise.resolve(bridged) as Promise<AgentEventStreamSession>), {
         headers: {
           "Content-Type": "text/event-stream",
           "Cache-Control": "no-cache, no-transform",
@@ -80,7 +80,7 @@ export async function GET(
     return new Response("Session not found", { status: 404 });
   }
 
-  const stream = createAgentEventStream(req, id, sessionPromise, { holder, ...describeStreamClient(req.headers) });
+  const stream = createAgentEventStream(req, id, sessionPromise as Promise<AgentEventStreamSession>, { holder, ...describeStreamClient(req.headers) });
 
   return new Response(stream, {
     headers: {

@@ -155,6 +155,7 @@ import { useFontPreferences } from "@/hooks/useFontPreferences";
 import { THEME_OPTIONS } from "@/lib/theme";
 import { ThemeIcon } from "./ThemeIcon.tsx";
 import { useI18n } from "@/hooks/useI18n";
+import type { MessageKey } from "@/lib/i18n/types";
 import { isMobileViewport, useIsCompact, useIsMobile, useIsNarrowMobile } from "@/hooks/useIsMobile";
 import { useViewportHeight } from "@/hooks/useViewportHeight";
 import { useOverlayBack } from "@/hooks/useOverlayBack";
@@ -481,7 +482,7 @@ export function AppShell({ extSlotDeclarations }: { extSlotDeclarations?: Record
     }
   }, []);
   const { preference, setThemePreference } = useTheme();
-  const themeLabelKey = `theme.${preference}`;
+  const themeLabelKey = `theme.${preference}` as MessageKey;
   const { locale, setLocale, t: translate, supportedLocales } = useI18n();
   // Restore fonts even when Settings and the chat composer have not been opened.
   useFontPreferences();
@@ -1619,7 +1620,6 @@ const renderAgentsBadge = (badge: { count: number; running: boolean }, mobile: b
     fileWorkspaceGenerationRef.current += 1;
     setFileWorkspaceGeneration(fileWorkspaceGenerationRef.current);
     setFileTabs(next.tabs);
-    setKeptFileTabIds(next.activeTabId ? [next.activeTabId] : []);
     // Subagent tabs are project-scoped; side tabs are saved under their main session.
     setAgentTabs((tabs) => tabs.filter((tab) => tab.side));
     if (sideTabsReadyRef.current && sideTabOwnerRef.current) {
@@ -6059,7 +6059,7 @@ const renderAgentsBadge = (badge: { count: number; running: boolean }, mobile: b
                         </div>
                       );
                     };
-                    const copyTitleKey: Record<SessionCopyField, string> = {
+                    const copyTitleKey: Record<SessionCopyField, MessageKey> = {
                       file: "session.copyFile",
                       id: "session.copyId",
                       projectDir: "session.copyProjectDir",

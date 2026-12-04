@@ -15,7 +15,10 @@ import type { RecentEntry, RecentKind } from "@/lib/file-recents-shared";
  * renders and dispatches.
  */
 
-export type Translate = (key: string) => string;
+import { useI18n } from "@/hooks/useI18n";
+import type { MessageKey } from "@/lib/i18n/types";
+
+export type Translate = ReturnType<typeof useI18n>["t"];
 export type CloseAction = "left" | "self" | "right" | "all";
 
 const MENU_SECTION_LIMIT = 5;
@@ -187,7 +190,7 @@ const closeIconRow = (t: Translate, close: FilePanelMoreMenuProps["close"], onCl
       <span style={{ fontSize: 12, color: "var(--text-dim, #888)", userSelect: "none" }}>{t("files.closeGroup")}</span>
       <div style={{ display: "flex", gap: 6, marginLeft: "auto" }}>
         {items.map(([action, key, icon]) => (
-          <MenuButton key={action} compact title={t(key)} aria-label={t(key)}
+          <MenuButton key={action} compact title={t(key as MessageKey)} aria-label={t(key as MessageKey)}
             onClick={() => { close.onAction(action); onClose(); }}
             style={{ width: 26, height: 26, justifyContent: "center", color: "var(--text-muted, #888)" }}>
             <Icon name={icon} size={14} />

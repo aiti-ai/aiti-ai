@@ -1,9 +1,10 @@
-import type { LocalePlugin } from "../types.ts";
+import type { LocalePlugin, MessageKey } from "../types";
 
 /** Pi Web 한국어 언어 패키지. */
 export const koLocale: LocalePlugin = {
   id: "ko",
   label: "한국어",
+  // Fork-specific keys have no ko translations yet; translateMessage() falls back to English.
   messages: {
     "common.ok": "확인",
     "common.language": "언어",
@@ -1859,5 +1860,5 @@ export const koLocale: LocalePlugin = {
     "i18n.taskFinished": "요청한 작업이 완료되었습니다.",
     "i18n.attentionNeeded": "Pi에서 확인이 필요합니다",
     "i18n.extensionInputNeeded": "익스텐션이 사용자 입력을 기다리고 있습니다.",
-  },
+  } as unknown as Record<MessageKey, string>,
 };
