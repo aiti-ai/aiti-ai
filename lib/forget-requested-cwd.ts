@@ -1,4 +1,5 @@
 import { withoutCwdParameter } from "./initial-navigation.ts";
+import { stripBasePath } from "./base-path";
 import { clearTabOpenNewSession } from "./tab-session.ts";
 
 /** The part of Next's router this needs. */
@@ -19,5 +20,7 @@ export function forgetRequestedCwd(
   clearTabOpenNewSession(cwd);
   const search = location.search.replace(/^\?/, "");
   const next = withoutCwdParameter(search);
-  if (next !== search) router.replace(`${location.pathname}${next ? `?${next}` : ""}`, { scroll: false });
+  // stripBasePath removes the deployed basePath (upstream #630): raw location.pathname would
+  // re-prepend it and bounce the tab under /<basePath>.
+  if (next !== search) router.replace(`${stripBasePath(location.pathname)}${next ? `?${next}` : ""}`, { scroll: false });
 }

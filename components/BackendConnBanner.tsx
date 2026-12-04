@@ -70,7 +70,7 @@ export function BackendConnBanner() {
         pointerEvents: "auto",
         color: "#b45309",
         background: "color-mix(in srgb, #f59e0b 12%, var(--bg, #fff))",
-        border: "1px solid color-mix(in srgb, #f59e0b 45%, transparent)",
+        border: "1px solid color-mix(in srgb, var(--warning) 45%, transparent)",
       }}
     >
       <span aria-hidden>⚠</span>

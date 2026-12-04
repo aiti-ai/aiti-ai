@@ -2325,7 +2325,7 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
       <div className="flex h-full flex-col items-center justify-center gap-3 px-6 text-center">
         <div
           className="max-w-[560px] text-[13.5px] leading-relaxed"
-          style={{ color: transport ? "var(--text-muted)" : "var(--danger, #f87171)" }}
+          style={{ color: transport ? "var(--text-muted)" : "var(--danger)" }}
         >
           {transport ? t("chat.sessionLoadNetworkError") : error}
         </div>
@@ -2935,7 +2935,7 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
                 onAbort={closeQuotedSelection}
                 isStreaming={false}
               />
-              {quoteError && <div role="alert" style={{ color: "#dc2626", fontSize: 12, overflowWrap: "anywhere" }}>{quoteError}</div>}
+              {quoteError && <div role="alert" style={{ color: "var(--danger)", fontSize: 12, overflowWrap: "anywhere" }}>{quoteError}</div>}
             </fieldset>
           ) : <>
           <button

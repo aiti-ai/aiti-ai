@@ -1259,10 +1259,10 @@ function ModelDetail({
               onChange={(v) => set("maxTokens", v ? parseInt(v) : undefined)} placeholder="16384" />
           </ConfigField>
           {probeStatus?.phase === "probing" && (
-            <div style={{ fontSize: 10, color: "#f59e0b", gridColumn: "1 / -1" }}>{t("models.probeInProgress")}</div>
+            <div style={{ fontSize: 10, color: "var(--warning)", gridColumn: "1 / -1" }}>{t("models.probeInProgress")}</div>
           )}
           {probeStatus?.phase === "done" && probeStatus.corrected && (
-            <div style={{ fontSize: 10, color: "#10b981", gridColumn: "1 / -1" }}>
+            <div style={{ fontSize: 10, color: "var(--success)", gridColumn: "1 / -1" }}>
               {t("models.probeCorrected", { value: String(model.maxTokens ?? "") })}
             </div>
           )}
@@ -1270,7 +1270,7 @@ function ModelDetail({
             <div style={{ fontSize: 10, color: "var(--text-dim)", gridColumn: "1 / -1" }}>{t("models.probeDone")}</div>
           )}
           {probeStatus?.phase === "error" && (
-            <div style={{ fontSize: 10, color: "#ef4444", gridColumn: "1 / -1" }} title={probeStatus.message}>
+            <div style={{ fontSize: 10, color: "var(--danger)", gridColumn: "1 / -1" }} title={probeStatus.message}>
               {t("models.probeFailed")}: {probeStatus.message}
             </div>
           )}
@@ -2820,16 +2820,16 @@ export function ModelsConfig({ onClose, embedded = false, cwd = null, onDirtyCha
                             {modelSidebarLabel(m) || t("i18n.newModel")}
                           </ConfigSidebarText>
                           {probeState?.phase === "probing" && (
-                            <span style={{ fontSize: 9, color: "#f59e0b", flexShrink: 0 }} title={t("models.probeInProgress")}>⏳</span>
+                            <span style={{ fontSize: 9, color: "var(--warning)", flexShrink: 0 }} title={t("models.probeInProgress")}>⏳</span>
                           )}
                           {probeState?.phase === "done" && (
-                            <span style={{ fontSize: 9, color: "#10b981", flexShrink: 0 }}
+                            <span style={{ fontSize: 9, color: "var(--success)", flexShrink: 0 }}
                               title={probeState.corrected ? t("models.probeCorrected", { value: String(m.maxTokens ?? "") }) : t("models.probeDone")}>
                               {probeState.corrected ? "✓↓" : "✓"}
                             </span>
                           )}
                           {probeState?.phase === "error" && (
-                            <span style={{ fontSize: 9, color: "#ef4444", flexShrink: 0 }} title={probeState.message}>!</span>
+                            <span style={{ fontSize: 9, color: "var(--danger)", flexShrink: 0 }} title={probeState.message}>!</span>
                           )}
                           {isChecked && (
                             <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" style={{ color: "var(--accent)", flexShrink: 0 }}>

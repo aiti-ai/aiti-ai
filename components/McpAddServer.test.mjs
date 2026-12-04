@@ -406,7 +406,7 @@ test("Settings › MCP opens the add pane from the sidebar, keeps the draft, and
   assert.match(elsewhere, /Added docs to \.\/\.pi\/mcp\.json, and trusted ~\/other\./);
   for (const [locale, words] of Object.entries(locales)) {
     assert.equal(typeof words["mcp.add.addedTrustedHere"], "string", locale);
-    assert.match(words["mcp.add.addedTrustedHere"], /\{name\}[\s\S]*\{path\}/, locale);
+    assert.match(words["mcp.add.addedTrustedHere"], /\{name\}[\s\S]*\{path\}|\{path\}[\s\S]*\{name\}/, locale);
     assert.doesNotMatch(words["mcp.add.addedTrustedHere"], /\{folder\}/, locale);
   }
   // A Sign out of the same server on its way would cancel a sign-in started now, so the notice's

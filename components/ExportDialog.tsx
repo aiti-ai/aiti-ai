@@ -319,7 +319,7 @@ export function ExportDialog({ sessionId, onExportQueue, onClose }: Props) {
         {/* Footer */}
         <div style={{ display: "flex", alignItems: "center", gap: 8, padding: "10px 14px", borderTop: "1px solid var(--border)" }}>
           <span style={{ fontSize: 12, color: "var(--text-muted)" }}>{t("export.selected", { count: String(filtered.filter((_, i) => selected.has(i)).length) })}</span>
-          {status && <span style={{ fontSize: 12, color: status.ok ? "#4ade80" : "red" }}>{status.text}</span>}
+          {status && <span style={{ fontSize: 12, color: status.ok ? "var(--success)" : "var(--danger)" }}>{status.text}</span>}
           <div style={{ marginLeft: "auto", display: "flex", gap: 8 }}>
             <select value={format} onChange={(e) => setFormat(e.target.value as Format)} style={{ background: "var(--bg-panel)", border: "1px solid var(--border)", borderRadius: 4, color: "var(--text)", fontSize: 12, padding: "4px 6px" }}>
               <option value="md">Markdown</option>

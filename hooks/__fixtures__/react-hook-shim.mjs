@@ -1,3 +1,9 @@
+if (typeof globalThis.requestAnimationFrame !== "function") {
+  // The hook's follow-step batching runs inside effects; the shim's environment has no
+  // frames, so settle on the next macrotask like the browser stub does.
+  globalThis.requestAnimationFrame = (cb) => setTimeout(() => cb(Date.now()), 0);
+  globalThis.cancelAnimationFrame = (id) => clearTimeout(id);
+}
 // A stand-in for React's hooks, so a hook test can drive one hook without a
 // renderer: a test aliases "react" to this file in jiti and renders through
 // renderHook(). One component; effects (layout ones too) run after each

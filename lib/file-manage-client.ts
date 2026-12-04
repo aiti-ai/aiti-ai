@@ -69,10 +69,12 @@ export type SaveTextFileResult =
 export async function saveTextFile(filePath: string, text: string, base: string): Promise<SaveTextFileResult> {
   let res: Response;
   try {
-    res = await fetch(`/api/files/${encodeFilePathForApi(filePath)}?type=write`, {
+    // The fork's body channel: the path never enters a URL (design contract), unlike
+    // upstream's ?type=write form.
+    res = await fetch(apiUrl("/api/files/write"), {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ text, base }),
+      body: JSON.stringify({ path: filePath, text, base }),
     });
   } catch (error) {
     return { ok: false, conflict: false, error: error instanceof Error ? error.message : String(error) };

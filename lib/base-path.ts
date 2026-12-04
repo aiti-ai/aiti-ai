@@ -43,13 +43,18 @@ export function apiUrl(path: string): string {
  * `/dev/`) would double the prefix (`/dev/dev/`). Root deployments are
  * unaffected (pathname passes through unchanged).
  */
-export function inAppPathname(fallback = "/"): string {
-  if (typeof window === "undefined") return fallback;
-  const p = window.location.pathname;
+/** Strip a deployed basePath off an explicit pathname (upstream #630): `/dev/x` -> `/x`. */
+export function stripBasePath(p: string): string {
   const basePath = getBasePath();
   if (basePath && (p === basePath || p.startsWith(`${basePath}/`))) {
     const stripped = p.slice(basePath.length);
     return stripped.startsWith("/") ? stripped : `/${stripped}`;
   }
-  return p || fallback;
+  return p;
+}
+
+export function inAppPathname(fallback = "/"): string {
+  if (typeof window === "undefined") return fallback;
+  const stripped = stripBasePath(window.location.pathname);
+  return stripped || fallback;
 }

@@ -22,8 +22,8 @@ export const CTX_BREATHE_CSS = `${CTX_BREATHE_ANIMATION} 1.2s ease-in-out infini
 
 const CALM: CtxUrgency = { level: "calm", color: "var(--text-muted)", bg: "none", border: "var(--border)" };
 const WARN: CtxUrgency = { level: "warn", color: "rgba(234,179,8,0.95)", bg: "rgba(234,179,8,0.1)", border: "rgba(234,179,8,0.4)" };
-const URGENT: CtxUrgency = { level: "urgent", color: "#ef4444", bg: "rgba(239,68,68,0.08)", border: "rgba(239,68,68,0.35)" };
-const CRITICAL: CtxUrgency = { level: "critical", color: "#dc2626", bg: "rgba(220,38,38,0.1)", border: "rgba(220,38,38,0.4)" };
+const URGENT: CtxUrgency = { level: "urgent", color: "var(--danger)", bg: "rgba(239,68,68,0.08)", border: "rgba(239,68,68,0.35)" };
+const CRITICAL: CtxUrgency = { level: "critical", color: "var(--danger)", bg: "rgba(220,38,38,0.1)", border: "rgba(220,38,38,0.4)" };
 
 /** null/undefined (unknown) percent falls back to calm gray; thresholds: >70 warn, >90 urgent, >97 critical. */
 export function contextUrgency(percent: number | null | undefined): CtxUrgency {

@@ -162,7 +162,9 @@ test("each event stream connection reads usage, since connecting resumes an idle
   for (const isStreaming of [false, true]) {
     const before = state.reads.length;
     await state.emit({ type: "connected", sessionId: "a", isStreaming });
-    assert.deepEqual(state.reads.slice(before).map((read) => read.url), ["/api/agent/a?systemPrompt=0"], String(isStreaming));
+    // Upstream v0.21.0: the connection itself triggers a light usage read (?light=1), then the
+    // hook's own full read (systemPrompt=0) follows as before.
+    assert.deepEqual(state.reads.slice(before).map((read) => read.url), ["/api/agent/a?light=1", "/api/agent/a?systemPrompt=0"], String(isStreaming));
   }
   await state.teardown();
 

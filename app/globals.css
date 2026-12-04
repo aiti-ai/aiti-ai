@@ -48,7 +48,6 @@
   /* Semantic color steps (ok/warn/danger): consumed uniformly by panels/alerts/charts; each theme has its own set */
   --ok: #15803d;
   --warn: #b45309;
-  --danger: #dc2626;
   --chat-content-max-width: 820px;
   --chat-content-font-size: 14px;
 }
@@ -110,7 +109,6 @@ html.dark,
   /* Semantic color steps: the health green matches the message-area tool name #16a34a (the bright green #4ade80 is harsh — don't use it) */
   --ok: #16a34a;
   --warn: #d97706;
-  --danger: #ef4444;
 }
 
 [data-theme="mist"] {
@@ -132,7 +130,6 @@ html.dark,
   --bg-subtle: rgba(24,65,50,0.04);
   --ok: #2f7d5f;
   --warn: #a16207;
-  --danger: #b91c1c;
 }
 
 [data-theme="rose"] {
@@ -154,7 +151,6 @@ html.dark,
   --bg-subtle: rgba(89,39,62,0.04);
   --ok: #2f7d5f;
   --warn: #a16207;
-  --danger: #be123c;
 }
 
 html[data-theme="pine"],
@@ -177,7 +173,6 @@ html[data-theme="pine"],
   --bg-subtle: rgba(210,236,219,0.04);
   --ok: #9ec9a9;
   --warn: #e0b062;
-  --danger: #e08b84;
 }
 
 [data-theme="sand"] {
@@ -199,7 +194,6 @@ html[data-theme="pine"],
   --bg-subtle: rgba(92,70,30,0.04);
   --ok: #2f7d5f;
   --warn: #a16207;
-  --danger: #b91c1c;
 }
 
 html[data-theme="slate"],
@@ -222,7 +216,6 @@ html[data-theme="slate"],
   --bg-subtle: rgba(200,215,245,0.04);
   --ok: #8fd3a6;
   --warn: #e0b062;
-  --danger: #e08b84;
 }
 
 html[data-theme="dusk"],
@@ -245,7 +238,6 @@ html[data-theme="dusk"],
   --bg-subtle: rgba(225,210,245,0.04);
   --ok: #9ec9a9;
   --warn: #e0b062;
-  --danger: #e08b84;
 }
 
 [data-theme="lilac"] {
@@ -267,7 +259,6 @@ html[data-theme="dusk"],
   --bg-subtle: rgba(60,30,110,0.04);
   --ok: #2f7d5f;
   --warn: #a16207;
-  --danger: #b91c1c;
 }
 
 html[data-theme="ember"],
@@ -290,7 +281,6 @@ html[data-theme="ember"],
   --bg-subtle: rgba(245,220,190,0.04);
   --ok: #a9cf9a;
   --warn: #e8cf7a;
-  --danger: #e89b8f;
 }
 
 /* High contrast: every text token reaches WCAG AAA (7:1) on every surface. */
@@ -313,7 +303,6 @@ html[data-theme="ember"],
   --bg-subtle: rgba(0,0,0,0.05);
   --ok: #165c33;
   --warn: #7a4b00;
-  --danger: #a10000;
 }
 
 html[data-theme="contrast-dark"],
@@ -336,7 +325,6 @@ html[data-theme="contrast-dark"],
   --bg-subtle: rgba(255,255,255,0.06);
   --ok: #6ee7a8;
   --warn: #ffb86b;
-  --danger: #ff9a9a;
 }
 
 /* Zenburn's own colors (Jani Nurminen's low-contrast scheme); dim text lifted for WCAG AA. */
@@ -363,7 +351,7 @@ html[data-theme="zenburn"],
   --danger: #ecb3b3;
   --success: #afd8af;
   --warning: #dfaf8f;
-  /* fork: 旧状态色变量，ProviderUsageReportView 等仍引用 */
+  /* The usage report's ratio scale reads these; every theme keeps a set. */
   --ok: #9fbf9f;
   --warn: #e6d3a3;
 }
