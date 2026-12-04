@@ -158,6 +158,54 @@ test("splitQuestions: statement-only paragraphs stay one row (no row explosion)"
   assert.deepEqual(splitQuestions(t), [t]);
 });
 
+test("confirm: declarative push proposal gets answer buttons (no question mark)", () => {
+  const t = "然后一起 push：origin → main，共 2 个提交，无 force / 无 tag。";
+  const segs = parseParagraph(t);
+  assert.equal(segs.length, 1);
+  assert.deepEqual(segs[0].options?.map((o) => o.label), ["好，push", "不用"]);
+  assert.deepEqual(segs[0].options?.map((o) => o.value), ["是的", "不用了"]);
+  // approving quotes the whole proposal so the parameters stay in context
+  assert.equal(segs[0].quote, t);
+  assert.equal(formatQuote(segs[0].quote, "是的"), `> ${t}\n是的`);
+});
+
+test("confirm: statement before the proposal does not steal the buttons", () => {
+  const t = "改动已提交。然后一起 push：origin → main，共 2 个提交，无 force / 无 tag。";
+  const segs = parseParagraph(t);
+  assert.equal(segs.length, 1);
+  assert.deepEqual(segs[0].options?.map((o) => o.value), ["是的", "不用了"]);
+});
+
+test("confirm: wait phrases and English proposals", () => {
+  assert.deepEqual(parseParagraph("等你确认后我再发布。")[0].options?.map((o) => o.label), ["好，发布", "不用"]);
+  assert.deepEqual(parseParagraph("Then I'll push to main (no force).")[0].options?.map((o) => o.label), ["Yes, push", "No"]);
+  assert.deepEqual(parseParagraph("Awaiting your approval.")[0].options?.map((o) => o.label), ["Yes", "No"]);
+  assert.deepEqual(parseParagraph("Push to origin/main: 2 commits, no force.")[0].options?.map((o) => o.value), ["Yes", "No"]);
+});
+
+test("confirm: past/completed statements and low-consequence plans stay option-less", () => {
+  for (const text of [
+    "已 push 到 origin/main（无 force）。",
+    "push 到 origin/main 了。",
+    "push 失败了，我看下日志。",
+    "我把改动 commit 了。",
+    "接下来我会跑测试。",
+    "测试通过后我再 push。",
+    "接下来处理合并冲突。",
+    "然后推送通知。",
+  ]) {
+    assert.equal(parseParagraph(text)[0].options, null, text);
+  }
+});
+
+test("confirm: real questions keep their own branch (no duplicate option rows)", () => {
+  const opts = parseParagraph("要我 push 吗？")[0].options;
+  assert.ok(opts && opts.length === 2);
+  assert.deepEqual(opts.map((o) => o.value), ["是的", "不用了"]);
+  assert.equal(parseParagraph("要我 push 吗？")[0].options.length, 2);
+  assert.equal(parseParagraph("这个接口怎么实现？")[0].options, null);
+});
+
 test("splitQuestions: question before/after 。 splits, and the question row keeps options", () => {
   // question first (the 。 tail must not be glued into the action label)
   const prev = parseParagraph("要我改吗。然后我会跑测试。");

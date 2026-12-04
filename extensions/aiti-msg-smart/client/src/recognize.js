@@ -372,8 +372,107 @@ export function detectOptions(seg, labelMax = 12) {
     ];
   }
 
-  // 3) 非封闭问 → 无选项
+  // 3) Declarative pending-confirmation asks ("Then push: origin → main, 2 commits,
+  //    no force / no tags.") are statements, not questions, but the user must answer
+  //    them before the assistant can continue — give them the same two buttons.
+  const confirm = detectConfirmOptions(t, maxL);
+  if (confirm) return confirm;
+
+  // 4) open-ended question → no options
   return null;
+}
+
+// ── pending-confirmation asks (declarative proposals) ─┐
+// The assistant often states an action it is about to take and waits for a go-ahead
+// instead of asking a question, e.g. the push gate: "Then push: origin → main,
+// 2 commits, no force / no tags." Grammatically that is a statement, so the question
+// branch above ignores it; semantically it is the only thing between the user and
+// progress, so it deserves the answer buttons too.
+//
+// Precision over recall (a wrong pair of buttons invites a wrong prefill):
+//   - an explicit wait phrase ("等你确认", "awaiting your approval"), or // cjk-ok
+//   - a proposal marker ("然后", "接下来", "我来", "I'll") in the same clause within a // cjk-ok
+//     short distance of a high-consequence action, or
+//   - that action plus the approval checklist always printed before a push
+//     ("origin → main", "2 commits", "no force / no tags").
+// Past/completed frames are rejected so "Pushed to origin/main (no force)." and
+// "push 失败了" stay plain statements. Low-consequence actions (tests, builds) are not // cjk-ok
+// listed — plan narration must not grow buttons.
+const CONFIRM_ACTION_ZH = /push|推送(?!记录|通知|功能|服务)|推上去|发布(?!会)|部署|重启|删除|回滚|合并(?!冲突|请求)|rebase/giu;
+const CONFIRM_ACTION_EN = /\b(?:push|publish|deploy|release|restart|delete|remove|merge|rebase|rollback|commit)\b/giu;
+const CONFIRM_PROPOSAL_ZH = /然后|接下来|下一步|随后|稍后|待会|现在|这就|我来|我会|我将|我准备|打算|那就|那要/u;
+const CONFIRM_PROPOSAL_EN = /\b(?:then|next|after\s+that|i['’]?ll|i\s+will|i['’]?m\s+going\s+to|i\s+plan\s+to|let\s+me|ready\s+to|about\s+to)\b/iu;
+const CONFIRM_WAIT_ZH = /等你(?:确认|点头|拍板|决定|回复)|(?:确认|点头|拍板|决定)(?:后|之后)(?:我)?再|需要你(?:确认|点头|拍板|决定)/u;
+const CONFIRM_WAIT_EN = /\b(?:awaiting|waiting\s+for)\s+your\s+(?:go|approval|confirmation|ok|okay|decision)\b|\bon\s+your\s+(?:go|approval|confirmation|ok|okay)\b|\bsay\s+the\s+word\b|\byour\s+call\b/iu;
+// Approval checklist printed before every push (remote/branch, commit count, flags).
+const CONFIRM_CHECKLIST = /→|->|=>|无\s*force|no\s+force|无\s*tag|no\s+tags?|共\s*\d+\s*个提交|\b\d+\s+commits?\b/iu;
+const CONFIRM_PAST_BEFORE = /已|刚刚|刚才|昨天/u;
+const CONFIRM_PAST_AFTER = /了|完|成功|失败|报错|搞定/u;
+const CONFIRM_BOUNDARY = /[。！？；;!?\n]/u;
+
+/** Button label for a matched action token; "push" keeps its ASCII spelling. */
+function confirmActionLabel(token) {
+  const s = String(token || "");
+  if (/^push$/i.test(s)) return "push";
+  return s;
+}
+
+/** First pending high-consequence action in a declarative sentence, or null.
+ *  allowBare: the sentence already carries an explicit wait phrase, so no proposal
+ *  marker / checklist is required (only the past/completed guards still apply). */
+function pendingConfirmAction(text, allowBare = false) {
+  const hasHan = /\p{Script=Han}/u.test(text);
+  const re = hasHan ? CONFIRM_ACTION_ZH : CONFIRM_ACTION_EN;
+  for (const m of text.matchAll(re)) {
+    const a = m.index ?? 0;
+    const b = a + m[0].length;
+    // Clause prefix since the previous sentence boundary: a marker in an earlier
+    // sentence must not vote for this action.
+    let from = 0;
+    for (let i = a - 1; i >= 0; i--) if (CONFIRM_BOUNDARY.test(text[i])) { from = i + 1; break; }
+    const head = text.slice(from, a);
+    const proposal = (hasHan ? CONFIRM_PROPOSAL_ZH : CONFIRM_PROPOSAL_EN).test(head);
+    if (!allowBare && !proposal && !CONFIRM_CHECKLIST.test(text)) continue;
+    // Past/completed frames: "已 push …", "push 到 main 了。" stay statements. // cjk-ok
+    if (CONFIRM_PAST_BEFORE.test(text.slice(Math.max(from, a - 6), a))) continue;
+    let end = text.length;
+    for (let i = b; i < text.length; i++) if (CONFIRM_BOUNDARY.test(text[i])) { end = i; break; }
+    if (CONFIRM_PAST_AFTER.test(text.slice(b, end))) continue;
+    return confirmActionLabel(m[0]);
+  }
+  return null;
+}
+
+/** Yes/no options for a declarative pending-confirmation ask; null when not one.
+ *  Labels follow the conversation language: CJK → 是的/不用, English → Yes/No. */ // cjk-ok
+export function detectConfirmOptions(seg, labelMax = 12) {
+  const t = String(seg == null ? "" : seg).trim();
+  if (!t) return null;
+  const maxL = Number.isFinite(labelMax) && labelMax >= 4 ? labelMax : 12;
+  const probe = stripWrapperQuotes(t);
+  const bare = stripProtected(probe); // quoted prose must not vote
+  const hasHan = /\p{Script=Han}/u.test(probe);
+
+  const waiting = CONFIRM_WAIT_ZH.test(bare) || CONFIRM_WAIT_EN.test(bare);
+  const action = pendingConfirmAction(bare, waiting);
+  if (!waiting && !action) return null;
+
+  if (!hasHan) {
+    return [
+      { label: action ? `Yes, ${truncate(action, maxL)}` : "Yes", value: "Yes" },
+      { label: "No", value: "No" },
+    ];
+  }
+  if (action) {
+    return [
+      { label: `好，${truncate(action, maxL)}`, value: "是的" },
+      { label: "不用", value: "不用了" },
+    ];
+  }
+  return [
+    { label: "是的", value: "是的" },
+    { label: "不用", value: "不用了" },
+  ];
 }
 
 /** 引用回复格式：每行 "> " 前缀；可选预填 answer 行（无则空行）→ 用户引用下输入。 */
