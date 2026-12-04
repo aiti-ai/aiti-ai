@@ -164,19 +164,37 @@ export function buildCommandHints(input: {
   categoryText: (id: string) => string;
   /** Pinyin index map (extman server /status enrichment; absent = no pinyin matching). */
   pinyinMap?: Record<string, string>;
+  /** Host builtin cards (pi-web.builtinApps service items): same search/pin/execute rights as
+   *  extension cards. Absent on older hosts (no host cards in the suggest list). */
+  builtinApps?: Array<{ id: string; label: string; icon?: string | { svg: string }; kind?: "action" | "panel"; run: () => void }>;
 }): CommandHint[] {
   const limit = input.limit ?? 5;
   const q = String(input.q ?? "").trim();
   // buildApps：插槽条目 → action/panel/manage 卡（含静态条目物化转发）+ manifest boolean features → toggle 卡
   // （含同扩展同名跨 kind 去重：panel 优先）。toggle 卡 run 为空占位，投影时接 setBooleanFeature。
-  const apps = buildApps({
+  // Host builtin cards lead the catalog (host category sorts first — same order the app
+  // center renders); they carry a run() bound to the host handlers, so a suggestion click
+  // executes exactly like the toolbar button.
+  const builtinCards: AppDescriptor[] = (input.builtinApps ?? []).map((b) => ({
+    id: `builtin:${b.id}`,
+    kind: b.kind === "panel" ? "panel" : "action",
+    category: "host",
+    label: b.label,
+    extId: "pi-web",
+    extName: "Pi Web",
+    icon: b.icon,
+    keywords: [],
+    run: b.run,
+    barId: b.id,
+  }));
+  const apps = [...builtinCards, ...buildApps({
     exts: input.exts as Parameters<typeof buildApps>[0]["exts"],
     slotItems: input.slotItems as Parameters<typeof buildApps>[0]["slotItems"],
     featureState: input.featureState,
     openPanel: input.openPanelFn,
     locale: currentUiLocale(), // query 时现读：静态条目 "i18n:" 标签按当前 locale 出成品文案
     pinyinMap: input.pinyinMap,
-  });
+  })];
   const hiddenSet = new Set(input.hidden);
   const qEmpty = !q;
   let list = apps.filter((a) => a.kind === "toggle" || !hiddenSet.has(a.id));
@@ -224,17 +242,28 @@ function toHint(a: AppDescriptor, input: { apiUrlFn: (p: string) => string; cate
 
 export async function queryCommands(q: string, limit = 5): Promise<CommandHint[]> {
   bindFeatureOverlay();
-  const ctx = getCtx() as { getSlotItems?: (slot: string) => Array<Record<string, unknown>> } | null;
+  const ctx = getCtx() as {
+    getSlotItems?: (slot: string) => Array<Record<string, unknown>>;
+    getExtService?: (key: string) => unknown;
+  } | null;
   const getSlotItems = ctx?.getSlotItems;
   // 宿主旧版无 getSlotItems 出口 → 静默降级（无 app 候选，消费方判空兜底）
   if (typeof getSlotItems !== "function") return [];
   const exts = await loadExts();
   const pick = (slot: string) =>
     (getSlotItems(slot) as Array<Record<string, unknown>>).map((it) => ({ ...(it as object), slot }));
+  // Host builtin cards (pi-web.builtinApps): the 9 host toolbar buttons become suggestions
+  // too, so the command palette and the app center list the same catalog. Older hosts
+  // without the service degrade to extension cards only.
+  const builtinSvc = ctx?.getExtService?.("pi-web.builtinApps") as
+    | { getItems?: () => Array<{ id: string; label: string; icon?: string | { svg: string }; kind?: "action" | "panel"; run: () => void }> }
+    | undefined;
+  const builtinApps = builtinSvc?.getItems?.() ?? [];
   return buildCommandHints({
     q,
     limit,
     exts,
+    builtinApps,
     slotItems: [
       ...pick("toolbar"),
       ...pick("commands"),   // 命令目录槽（dialogs 同型目录槽，无渲染点；kind=action）
