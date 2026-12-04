@@ -237,11 +237,13 @@ const EN_OPTION_PREFIX =
   /^(?:(?:do|would|will|should)\s+(?:i|we|you)\s+(?:want|like|need|prefer)\s+me\s+to\s+|(?:do|would|will)\s+you\s+(?:want|like|need|prefer)\s+to\s+|(?:do|would|will)\s+you\s+(?:want|like|need|prefer)\s+|(?:should|shall|do|does|can|could|would|will|may)\s+(?:i|we)\s+|(?:can|could|would|will|should|do)\s+you\s+|(?:are|is)\s+(?:we|you|i)\s+(?:using|going\s+with)\s+|i(?:'d|'ll|\s+would|\s+will)?\s+(?:want|need|like|prefer)\s+to\s+|me\s+to\s+|please\s+|use\s+|using\s+|choose\s+|pick\s+|go\s+with\s+|either\s+)/iu;
 
 /** Bare action behind a CJK yes/no question frame ("要我 A 吗？" → "A"). cjk-ok
- *  Also drops a leftover leading "我" ("要我现在按…" → "现在按…"). cjk-ok */
+ *  Also drops a leftover leading "我" ("要我现在按…" → "现在按…") and a cjk-ok
+ *  question particle glued to a bracketed note ("commit 吗（说明）？" → "commit（说明）"). cjk-ok */
 function zhQuestionAction(probe) {
   return String(probe)
     .replace(/^(要我|需要我|要不要我?|是否|能不能|可不可以|要不要|或者|还是|你能|你可以|请|麻烦)\s*/u, "")
     .replace(/^我\s*/u, "")
+    .replace(/\s*[吗吧呢啊呀]\s*(?=[（(【「《])/gu, "")
     .replace(/[吗吧呢啊呀]?[？?。！]+$/u, "")
     .replace(/[吗吧呢啊呀]$/u, "")
     .trim();
