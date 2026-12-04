@@ -3830,8 +3830,19 @@ const renderAgentsBadge = (badge: { count: number; running: boolean }, mobile: b
       .filter((barId): barId is TopbarItemId => typeof barId === "string" && barId !== "" && availableIds.has(barId));
   }, [pinnedIds, hiddenIds, appCenterApi, availableIds]);
 
+  // Hidden cards map to bar ids as well: hiding an entry removes it from BOTH the app
+  // center catalog and the toolbar (including the default-order segment), which is the
+  // capability the retired per-button customize-hide used to provide. Hidden cards are
+  // recoverable in the app center's edit mode (the "hidden" restore strip), and the
+  // store events above bring the button straight back.
+  const hiddenBarIds = useMemo<Set<TopbarItemId>>(() => {
+    if (hiddenIds.length === 0 || !appCenterApi?.resolveBarItems) return new Set();
+    return new Set(appCenterApi.resolveBarItems(hiddenIds).filter((barId): barId is TopbarItemId => typeof barId === "string" && barId !== ""));
+  }, [hiddenIds, appCenterApi]);
+
   // Dual-track row items: [pinned segment (pinned order, deduped)] + [default order
-  // segment minus pinned-rendered ids] — no pinned = exactly today's default row.
+  // segment minus pinned-rendered and hidden ids] — no pinned = exactly today's default
+  // row, no hidden = exactly today's default row.
   const rowItems = useMemo<TopbarItemId[]>(() => {
     const seen = new Set<string>();
     const out: TopbarItemId[] = [];
@@ -3841,12 +3852,12 @@ const renderAgentsBadge = (badge: { count: number; running: boolean }, mobile: b
       out.push(id);
     }
     for (const id of topbarDefaultOrder) {
-      if (seen.has(id) || !availableIds.has(id)) continue;
+      if (seen.has(id) || !availableIds.has(id) || hiddenBarIds.has(id)) continue;
       seen.add(id);
       out.push(id);
     }
     return out;
-  }, [pinnedBarIds, topbarDefaultOrder, availableIds]);
+  }, [pinnedBarIds, topbarDefaultOrder, availableIds, hiddenBarIds]);
 
   // Cutoff measurement: the measure strip renders all row items offscreen (same
   // layout, real widths); the row renders only [0..cutoffIndex]. useLayoutEffect

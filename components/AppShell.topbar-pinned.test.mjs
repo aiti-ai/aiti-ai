@@ -21,7 +21,21 @@ test("dual track: pinned segment first, then the default-order segment minus pin
   // The row composes pinned first, then the default order, skipping already-rendered ids.
   assert.match(source, /for \(const id of pinnedBarIds\) \{/);
   assert.match(source, /for \(const id of topbarDefaultOrder\) \{/);
-  assert.match(source, /if \(seen\.has\(id\) \|\| !availableIds\.has\(id\)\) continue;/);
+  assert.match(source, /if \(seen\.has\(id\) \|\| !availableIds\.has\(id\) \|\| hiddenBarIds\.has\(id\)\) continue;/);
+});
+
+test("hidden cards leave the bar too (both segments), recoverable in app-center edit mode", async () => {
+  // Hidden card ids resolve to bar ids and are dropped from the default segment as well —
+  // this restores the capability the retired per-button customize-hide had.
+  assert.match(source, /const hiddenBarIds = useMemo<Set<TopbarItemId>>\(\(\) => \{/);
+  assert.match(source, /appCenterApi\.resolveBarItems\(hiddenIds\)/);
+  assert.match(source, /if \(seen\.has\(id\) \|\| !availableIds\.has\(id\) \|\| hiddenBarIds\.has\(id\)\) continue;/);
+  // Pinned segment drops hidden ids before resolving (a pinned+hidden card must not linger).
+  assert.match(source, /appCenterApi\.resolveBarItems\(pinnedIds\.filter\(\(id\) => !hiddenSet\.has\(id\)\)\)/);
+  // Recovery path stays: the app center's edit mode renders the hidden restore strip.
+  const appCenter = await readFile(new URL("../extensions/aiti-app-center/client/src/app-center.tsx", import.meta.url), "utf8");
+  assert.match(appCenter, /edit && view === "apps" && hidden\.length > 0/);
+  assert.match(appCenter, /t\("app\.restore"\)/);
 });
 
 test("no pinned entries = exactly the pre-existing default row (no forced pinning)", () => {
