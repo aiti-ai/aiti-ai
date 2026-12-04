@@ -85,7 +85,7 @@ function permissionOptionLabel(o: { kind?: string; name?: string }, t: Translate
 
 const buttonBase = "cursor-pointer rounded-lg border px-3 py-1.5 text-xs font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-50";
 const primaryButton = `${buttonBase} border-transparent bg-[#22c55e] text-white hover:bg-[#16a34a]`;
-const dangerButton = `${buttonBase} border-[#ef444466] text-[#ef4444] hover:bg-[#ef444411]`;
+const dangerButton = `${buttonBase} border-[color:var(--danger)] text-[color:var(--danger)]`;
 const neutralButton = `${buttonBase} border-[var(--border)] text-[var(--text-muted)] hover:bg-[#3b82f611]`;
 
 function CardShell({ children, width, borderColor, testId, floatKey }: { children: ReactNode; width: string; borderColor: string; testId: string; floatKey?: string }) {

@@ -444,6 +444,6 @@ test("filter and secondary action styles: sticky field, room for a finger, a cap
   assert.match(cssRule(".sidebar-menu-row > .sidebar-menu-item"), /flex: 1;\s*min-width: 0;/);
   assert.match(cssRule(".sidebar-menu-secondary"), /width: 28px;\s*height: 28px;/);
   assert.match(cssRule(".sidebar-sheet .sidebar-menu-secondary"), /width: 48px;\s*height: 48px;/);
-  assert.match(css, /\.sidebar-menu-secondary\.is-danger:not\(\[aria-disabled="true"\]\):hover,\s*\.sidebar-menu-secondary\.is-danger:focus-visible \{\s*background: rgba\(239, 68, 68, 0\.08\);\s*color: #ef4444;/);
+  assert.match(css, /\.sidebar-menu-secondary\.is-danger:not\(\[aria-disabled="true"\]\):hover,\s*\.sidebar-menu-secondary\.is-danger:focus-visible \{\s*background: rgba\(239, 68, 68, 0\.08\);\s*color: var\(--danger\);/);
   assert.match(css, /@media \(pointer: coarse\) \{\s*\.sidebar-menu-item \{\s*height: 40px;\s*\}[\s\S]*?\.sidebar-menu-secondary \{\s*width: 40px;\s*height: 40px;/);
 });

@@ -32,8 +32,9 @@ import {
   replaceFileContents,
   validateUploadPaths,
 } from "@/lib/file-upload";
-import { createDirectory, deleteEntry, FileManageError, moveEntry } from "@/lib/file-manage";
+import { createDirectory, deleteEntry, FileManageError, moveEntry, refuseGitPath } from "@/lib/file-manage";
 import { parseFormDataWithinLimit, readBodyWithinLimit, RequestBodyTooLargeError } from "@/lib/bounded-form-data";
+import { hasWindowsStreamSegment } from "@/lib/path-security";
 import { filePathFromApiSegments, samePath } from "@/lib/paths";
 import { issueFileTicket, redeemFileTicket } from "@/lib/file-ticket";
 import { readTextPreviewChunk } from "@/lib/text-preview";
@@ -125,6 +126,17 @@ async function validateUploadDirectory(directory: string, ensure = false): Promi
 > {
   const allowedRoots = await getAllowedFileRoots();
   if (!isFilePathAllowed(directory, allowedRoots)) {
+    return { response: NextResponse.json({ error: "Access denied" }, { status: 403 }) };
+  }
+  try {
+    refuseGitPath(path.resolve(directory), allowedRoots);
+  } catch (error) {
+    if (error instanceof FileManageError) {
+      return { response: NextResponse.json({ error: error.message }, { status: error.status }) };
+    }
+    throw error;
+  }
+  if (hasWindowsStreamSegment(directory)) {
     return { response: NextResponse.json({ error: "Access denied" }, { status: 403 }) };
   }
 
@@ -255,25 +267,28 @@ async function manageEntry(request: NextRequest): Promise<NextResponse> {
   }
 }
 
-// The file viewer's save (ADR 0009): the path is an existing file, the body
-// { text, base } its new text and the hash of the bytes the editor started from.
-async function writeTextFile(request: NextRequest, segments: string[]): Promise<NextResponse> {
+// The file viewer's save (ADR 0009): the body { path, text, base } carries the existing
+// file's path (like every other POST channel — never in a URL), its new text and the hash
+// of the bytes the editor started from.
+async function writeTextFile(request: NextRequest): Promise<NextResponse> {
   if (!hasJsonContentType(request)) {
     return NextResponse.json({ error: "Content-Type must be application/json" }, { status: 415 });
   }
-  let body: { text?: unknown; base?: unknown } | null;
+  let body: { path?: unknown; text?: unknown; base?: unknown } | null;
   try {
     const bytes = await readBodyWithinLimit(request, MAX_TEXT_EDIT_REQUEST_BYTES);
-    body = JSON.parse(new TextDecoder().decode(bytes)) as { text?: unknown; base?: unknown } | null;
+    body = JSON.parse(new TextDecoder().decode(bytes)) as { path?: unknown; text?: unknown; base?: unknown } | null;
   } catch (error) {
     if (error instanceof RequestBodyTooLargeError) {
       return NextResponse.json({ error: "File too large to edit here" }, { status: 413 });
     }
     return NextResponse.json({ error: "Invalid JSON" }, { status: 400 });
   }
+  const target = typeof body?.path === "string" && body.path.startsWith("/") ? body.path : null;
+  if (!target) return NextResponse.json({ error: "path must be absolute" }, { status: 400 });
   try {
     const result = await writeEditedTextFile(
-      filePathFromApiSegments(segments),
+      target,
       body?.text,
       body?.base,
       await getAllowedFileRoots(),
@@ -308,12 +323,13 @@ export async function POST(
     if (request.nextUrl.searchParams.get("type") === "allow-link") {
       return allowLinkedDirectory(request, segments);
     }
-    // The file viewer's save (ADR 0009, upstream 0.21.0): ?type=write with the path in the
-    // URL segments, body { text, base }. Upstream wire form — the merged client
-    // (saveTextFile in lib/file-manage-client.ts) posts exactly this shape; containment
-    // is enforced inside writeEditedTextFile against the allowed roots, like every channel.
-    if (request.nextUrl.searchParams.get("type") === "write") {
-      return await writeTextFile(request, segments);
+    // The file viewer's save (ADR 0009, upstream 0.21.0), through the fork's body channel:
+    // POST /write { path, text, base }. Upstream puts the path in the URL; the fork's design
+    // contract keeps every file path out of URLs, so the client (saveTextFile in
+    // lib/file-manage-client.ts) posts this shape instead. Containment is enforced inside
+    // writeEditedTextFile against the allowed roots, like every channel.
+    if (segments[0] === "write") {
+      return await writeTextFile(request);
     }
 
     // Explorer writes (mkdir/move/delete): the path travels in the body, like

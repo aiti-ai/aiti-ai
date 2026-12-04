@@ -7,6 +7,8 @@ import test from "node:test";
 import { createJiti } from "jiti";
 
 const base = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "pi-web-worktrees-route-")));
+// 合并：上游安全测试假设文件沙箱强制执行（本地默认关，测试内显式开）
+process.env.PI_WEB_FILE_SANDBOX = "1";
 const previousAgentDir = process.env.PI_CODING_AGENT_DIR;
 const previousRootsCache = globalThis.__piAllowedRootsCache;
 const previousAdditionalRoots = globalThis.__piAdditionalAllowedRoots;

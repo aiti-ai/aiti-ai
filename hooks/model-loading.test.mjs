@@ -148,7 +148,11 @@ test("a model load that succeeds never clears the folder a refused prompt report
   const before = loads();
   session.rerender({ modelsRefreshKey: 1 });
   await session.step();
-  assert.equal(loads(), before + 1);
+  // [fork] the refresh reruns loadModels, but the fork coalesces model loads through
+  // fetchModelsShared's load window (modelsShared TTL) — a rerender this soon shares the
+  // recent POST instead of issuing a second one. The pinned behavior is unchanged: the
+  // rerun clears modelError and never touches the prompt-refused missingCwd.
+  assert.equal(loads(), before, "the refresh coalesces into the load window (no duplicate POST)");
   assert.equal(session.hook.result.modelError, null);
   assert.equal(session.hook.result.missingCwd, "/old/app");
 });

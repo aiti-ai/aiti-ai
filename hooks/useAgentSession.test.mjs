@@ -9,6 +9,8 @@ const phaseLabelSource = await jitiSource(new URL("../lib/chat-phase-label.ts", 
 const chatInputSource = await jitiSource(new URL("../components/ChatInput.tsx", import.meta.url));
 const messageViewSource = await jitiSource(new URL("../components/MessageView.tsx", import.meta.url));
 const appShellSource = await jitiSource(new URL("../components/AppShell.tsx", import.meta.url));
+const toolbarFeedSource = await jitiSource(new URL("../lib/chat-toolbar-feed.ts", import.meta.url));
+const chatLazyLoadSource = await jitiSource(new URL("../lib/chat-lazy-load.ts", import.meta.url));
 
 test("keeps the session event stream open through the idle grace window", () => {
   const finishSource = source.slice(
@@ -93,17 +95,24 @@ test("opening Tools lazily starts a dormant session without sending a prompt (sy
   assert.match(loaderEffectSource, /onSystemInfoLoaderChange\?\.\(loadSystemInfo\)/);
   assert.match(loaderEffectSource, /onSystemInfoLoaderChange\?\.\(null\)/);
   // 2026-11-15 (d3d11cc7): mobile tier gone — the system button is a plain toggle,
-  // tools keeps the loader-handler path (same topbar act()(menu) form for both).
+  // tools keeps the loader path (same topbar act()(menu) form for both).
   assert.match(appShellSource, /onClick=\{act\(\(\) => toggleTopPanel\("system"\)\)\(menu\)\}/);
   assert.match(appShellSource, /onClick=\{act\(\(\) => handleSystemInfoToggle\("tools"\)\)\(menu\)\}/);
-  assert.match(appShellSource, /systemInfoLoaderRef\.current/);
-  assert.doesNotMatch(appShellSource, /systemPrompt !== null \|\| systemInfoLoading/);
-  assert.match(appShellSource, /const loadId = \+\+systemInfoLoadIdRef\.current/);
-  assert.match(appShellSource, /systemInfoLoadIdRef\.current === loadId/);
+  // 合并适配（上游 v0.21.0）：加载与防并发改走 toolbar feed——面板打开才调 feed 动作
+  // （hook 的 loadSystemInfo 经 ChatWindow shim 注册为 feed action），旧的 loader-ref/load-id
+  // 状态随之退役；load-id 守卫（新 loader 抵达即作废在途加载）迁入 lib/chat-toolbar-feed.ts。
+  assert.doesNotMatch(appShellSource, /systemInfoLoaderRef|systemInfoLoadIdRef/);
   assert.match(
     appShellSource,
-    /handleSystemInfoLoaderChange[\s\S]*?systemInfoLoadIdRef\.current \+= 1;[\s\S]*?setSystemInfoLoading\(false\)/,
+    /const opening = activeTopPanel !== panel;[\s\S]*?toggleTopPanel\(panel\);[\s\S]*?if \(!opening\) return;[\s\S]*?toolbarFeedRef\.current\?\.loadSystemInfo\(\)/,
   );
+  assert.match(toolbarFeedSource, /const loadId = \+\+systemInfoLoadId;/);
+  assert.match(toolbarFeedSource, /systemInfoLoadId === loadId/);
+  assert.match(
+    toolbarFeedSource,
+    /setActions\(next\) \{[\s\S]*?systemInfoLoadId \+= 1;[\s\S]*?update\(\{ systemInfoLoading: false \}\)/,
+  );
+  assert.doesNotMatch(appShellSource, /systemPrompt !== null \|\| systemInfoLoading/);
 });
 
 test("new-session promotion clears the provisional draft via intent before publishing the real session", () => {
@@ -220,7 +229,9 @@ test("only the session-mount load probes disk for external appends", () => {
   assert.match(loadSessionSource, /options\?: \{ force\?: boolean; fresh\?: boolean \}/);
   assert.match(loadSessionSource, /if \(options\?\.force\) params\.set\("force", "1"\)/);
   assert.match(loadSessionSource, /d\.wrapperRebuilt[\s\S]*?eventConnectionRef\.current\?\.close\(\)[\s\S]*?maintain\(sid\)/);
-  assert.match(mountSource, /loadSession\(session\.id, !cached, true, \{ force: true \}\)/);
+  // 合并适配（上游 v0.21.0 useLayoutEffect 预绘制恢复）：缓存命中与否由 restoredFromCacheRef
+  // 记载（layout effect 种子），mount 据此决定是否强探磁盘。
+  assert.match(mountSource, /loadSession\(session\.id, !restoredFromCacheRef\.current, true, \{ force: true \}\)/);
   assert.match(source, /await loadSession\(sid\)/);
   // fork: the count is narrowed to the loadSession call shape —
   // scrollToBottom("instant", { force: true }) is a lookalike literal in the fork
@@ -259,7 +270,9 @@ test("forking stays available during a run while in-session branch switches wait
   assert.match(leafChangeSource, /if \(bashRunningRef\.current \|\| agentRunningRef\.current \|\| isCompacting\) return;/);
   assert.match(source, /const branchSwitchLocked = agentRunning \|\| bashRunning \|\| isCompacting;/);
   assert.match(source, /onBranchDataChange\(data\?\.tree \?\? \[\], activeLeafId, handleLeafChange, branchSwitchLocked\)/);
-  assert.match(appShellSource, /setBranchSwitchLocked\(locked\)/);
+  // 合并适配（上游 v0.21.0）：锁值改走 toolbar feed——hook 仍经 onBranchDataChange 上报
+  // （上方断言），ChatWindow shim 写入 feed，AppShell 订阅后只传给 BranchNavigator。
+  assert.match(appShellSource, /branchTree, branchActiveLeafId, branchSwitchLocked,/);
   // 2026-11-15 (d3d11cc7): the mobile overlay's BranchNavigator (the second
   // locked={branchSwitchLocked} site) retired with the horizontal tier — one pin left.
   assert.equal((appShellSource.match(/locked=\{branchSwitchLocked\}/g) ?? []).length, 1);
@@ -483,10 +496,14 @@ test("uses server pagination state instead of guessing from rendered rows", () =
   assert.match(source, /setHasEarlierMessages\(d\.context\.hasMore\)/);
   assert.match(source, /setHistoryCursor\(d\.context\.oldestEntryId\)/);
   assert.match(loadContextSource, /setData\(\(prev\) => \{[\s\S]*messages: \[\.\.\.d\.context\.messages, \.\.\.prev\.context\.messages\]/);
-  assert.match(chatWindowSource, /const oldestId = historyCursor/);
+  // 合并适配（上游 v0.21.0）：哨兵分页收敛进 lib/chat-lazy-load.ts 的 onHistorySentinel——
+  // ChatWindow 只把服务器分页态（hasEarlierMessages/historyCursor）交给它，不再自算 oldestId。
+  assert.match(chatWindowSource, /onHistorySentinel\(entries, \{[\s\S]*?hasEarlierMessages,\s*historyCursor,/);
   assert.doesNotMatch(chatWindowSource, /const oldestId = entryIds\[0\]/);
   // Nothing older on the server: the sentinel only widens the window over loaded rows.
-  assert.match(chatWindowSource, /if \(!hasEarlierMessages\) \{[\s\S]*?setVisibleCount\(\(current\) => getNextVisibleCount\(current\)\);\s*return;\s*\}/);
+  // 合并适配：该语义随 onHistorySentinel 迁入 lib/chat-lazy-load.ts，游标同样取服务器分页态。
+  assert.match(chatLazyLoadSource, /if \(!state\.hasEarlierMessages\) \{[\s\S]*?setVisibleCount\(\(current\) => getNextVisibleCount\(current\)\);\s*return;\s*\}/);
+  assert.match(chatLazyLoadSource, /const oldestId = state\.historyCursor;/);
   assert.match(chatWindowSource, /const hasMore = startIndex > 0 \|\| hasEarlierMessages/);
   assert.doesNotMatch(chatWindowSource, /rendered\.length >= visibleCount/);
 });
@@ -567,7 +584,9 @@ test("keeps one reducer-owned assistant partial and consumes Pi JSON deltas", ()
   // setAgentPhase moved into flushPendingDeltas (once per frame): content events (not pure toolcall metadata) clear the waiting-for-model state
   assert.match(source, /all\.some\(\(d\) => d\.type !== "toolcall_start" && d\.type !== "toolcall_delta"\)[\s\S]*?setAgentPhase\(null\)/);
   assert.doesNotMatch(streamSource, /case "message_delta"/);
-  assert.match(messageEndSource, /const completed = event\.message as AgentMessage/);
+  // 合并适配（上游 v0.21.0 严格事件类型）：AgentWireEvent 联合下 message 就是 AgentMessage，
+  // 旧 `as AgentMessage` 断言不再需要。
+  assert.match(messageEndSource, /const completed = event\.message;/);
   // Transcript system messages (Pi >= 0.86 prompt and tool loadout) never enter the chat.
   assert.match(streamSource, /if \(isSystemMessageEvent\(event\)\) break;/);
   assert.match(messageEndSource, /if \(isSystemMessageEvent\(event\)\) break;/);
@@ -607,13 +626,21 @@ test("does not double-append the first user message when the optimistic key was 
 });
 
 test("restoring a running session does not clear an SSE snapshot", () => {
+  // 合并适配（上游 v0.21.0 SessionLoad）：mount 的 typed load（.status === "loaded" 解包）
+  // 把运行态 adoption 委托给 applyLoadedAgentState；resume（保留流快照、而非 start 清空）随之移入。
   const mountSource = source.slice(
     source.indexOf("// Load session on mount"),
     source.indexOf("useEffect(() => {\n    onSystemPromptChange"),
   );
 
-  assert.match(mountSource, /dispatch(Stream)?\(\{ type: "resume" \}\)/);
+  assert.match(mountSource, /applyLoadedAgentState\(session\.id, load\.status === "loaded" \? load\.agentState : null\)/);
   assert.doesNotMatch(mountSource, /dispatch\(\{ type: "start" \}\)/);
+  const adoptSource = source.slice(
+    source.indexOf("const applyLoadedAgentState = useCallback"),
+    source.indexOf("// Load session on mount"),
+  );
+  assert.match(adoptSource, /dispatchStream\(\{ type: "resume" \}\)/);
+  assert.doesNotMatch(adoptSource, /dispatch\(\{ type: "start" \}\)/);
 });
 
 test("shows the latest streamed tool execution progress in the running phase", () => {
@@ -695,22 +722,33 @@ test("queues extension dialogs and custom panels by request id instead of sharin
   );
   const respondSource = source.slice(
     source.indexOf("  const respondToExtensionUi = useCallback"),
-    source.indexOf("  const sendExtensionCustomInput = useCallback"),
+    // 合并适配（上游 v0.21.0）：helper 块（sendExtensionCustomInput 等）移到 respondToExtensionUi 之前
+    // （deps 引用顺序），respond 段的后界改为下一个 handler。
+    source.indexOf("  const handleExtensionUiRequest = useCallback"),
   );
   const closedSource = source.slice(
     source.indexOf('      case "extension_ui_closed":'),
     source.indexOf("  handleAgentEventRef.current = handleAgentEvent;"),
   );
+  // 合并适配（上游 v0.21.0）：web cards（ADR 0008）内联移植后，isPanelWebCardRequest 也从同一
+  // 模块导入（队列 helper 块位于 removeExtensionDialog…applyExtensionDisplays）。
+  const uiQueueHelpersSource = source.slice(
+    source.indexOf("const removeExtensionDialog = useCallback"),
+    source.indexOf("const applyExtensionDisplays = useCallback"),
+  );
 
   assert.match(
     source,
-    /import \{\s+enqueueExtensionUiRequest,\s+removeExtensionUiRequest,\s+retainExtensionUiRequests,\s+upsertExtensionUiRequest,\s+\} from "@\/lib\/extension-ui-queue"/,
+    /import \{\s+enqueueExtensionUiRequest,\s+(?:isPanelWebCardRequest,\s+)?removeExtensionUiRequest,\s+retainExtensionUiRequests,\s+upsertExtensionUiRequest,\s+\} from "@\/lib\/extension-ui-queue"/,
   );
   // A (re)connect drops what the server no longer holds; its replay follows.
+  // 合并适配（上游 v0.21.0）：retain 语义收敛进 extensionUiConnected（含 web cards revision bump），
+  // connected 帧只递服务器仍持有的请求 id 集合。
   const connectedSource = source.slice(source.indexOf('      case "connected": {'), source.indexOf('      case "agent_start":'));
-  assert.match(connectedSource, /const pending = new Set\(event\.pendingExtensionUiIds as string\[\]\);/);
-  assert.match(connectedSource, /setExtensionDialogs\(\(queue\) => retainExtensionUiRequests\(queue, pending\)\);/);
-  assert.match(connectedSource, /setExtensionCustomUis\(\(queue\) => retainExtensionUiRequests\(queue, pending\)\);/);
+  assert.match(connectedSource, /extensionUiConnected\(Array\.isArray\(event\.pendingExtensionUiIds\) \? event\.pendingExtensionUiIds : undefined\)/);
+  assert.match(uiQueueHelpersSource, /const pending = new Set\(pendingIds\);/);
+  assert.match(uiQueueHelpersSource, /setExtensionDialogs\(\(queue\) => retainExtensionUiRequests\(queue, pending\)\);/);
+  assert.match(uiQueueHelpersSource, /setExtensionCustomUis\(\(queue\) => retainExtensionUiRequests\(queue, pending\)\);/);
   assert.match(source, /const \[extensionDialogs, setExtensionDialogs\] = useState<ExtensionUiDialogRequest\[\]>\(\[\]\)/);
   assert.match(source, /const \[extensionCustomUis, setExtensionCustomUis\] = useState<ExtensionUiCustomRequest\[\]>\(\[\]\)/);
   assert.doesNotMatch(source, /setExtensionDialog\(|setExtensionCustomUi\(/);
@@ -723,15 +761,21 @@ test("queues extension dialogs and custom panels by request id instead of sharin
     extensionRequestSource,
     /case "custom":\s+setExtensionCustomUis\(\(queue\) => request\.closed\s+\? removeExtensionUiRequest\(queue, request\.id\)\s+: upsertExtensionUiRequest\(queue, request\)\)/,
   );
-  assert.match(respondSource, /setExtensionDialogs\(\(queue\) => removeExtensionUiRequest\(queue, request\.id\)\)/);
-  assert.match(closedSource, /setExtensionDialogs\(\(queue\) => removeExtensionUiRequest\(queue, event\.id as string\)\)/);
+  // 合并适配：respond 路径与 extension_ui_closed 都收敛到 removeExtensionDialog（队列 helper）。
+  assert.match(respondSource, /removeExtensionDialog\(request\.id\)/);
+  assert.match(uiQueueHelpersSource, /setExtensionDialogs\(\(queue\) => removeExtensionUiRequest\(queue, id\)\)/);
+  assert.match(closedSource, /removeExtensionDialog\(event\.id\)/);
   // The hook keeps exposing what is on screen under the old names, plus how many wait behind it.
   assert.match(source, /const extensionDialog = extensionDialogs\[0\] \?\? null;/);
   assert.match(source, /const waitingExtensionDialogCount = Math\.max\(0, extensionDialogs\.length - 1\);/);
   assert.match(source, /const extensionCustomUi = extensionCustomUis\[0\] \?\? null;/);
   assert.match(source, /const waitingExtensionCustomUiCount = Math\.max\(0, extensionCustomUis\.length - 1\);/);
   assert.match(source, /notices: noticeState\.visible, extensionDialog, waitingExtensionDialogCount, extensionCustomUi, waitingExtensionCustomUiCount,/);
-  assert.match(chatWindowSource, /notices, extensionDialog, waitingExtensionDialogCount, extensionCustomUi, waitingExtensionCustomUiCount,/);
+  // 合并适配（上游 v0.21.0）：panel 页签场景下自定义面板并入 floatingCustomUis（waiting +
+  // long-lived），extensionCustomUi/waitingExtensionCustomUiCount 由 ChatWindow 派生，不再从 hook 解构。
+  assert.match(chatWindowSource, /notices, extensionDialog, waitingExtensionDialogCount,/);
+  assert.match(chatWindowSource, /const extensionCustomUi = floatingCustomUis\[0\] \?\? null;/);
+  assert.match(chatWindowSource, /const waitingExtensionCustomUiCount = Math\.max\(0, floatingCustomUis\.length - 1\);/);
 });
 
 test("drops queued extension UI when a tool change rebuilds the wrapper", () => {
@@ -741,13 +785,16 @@ test("drops queued extension UI when a tool change rebuilds the wrapper", () => 
   );
   // The old wrapper closes its event stream before cancelling its pending requests,
   // so their extension_ui_closed events never reach this hook.
+  // 合并适配（上游 v0.21.0 web cards 内联）：丢弃收敛到 dropExtensionUiRequests（dialog +
+  // custom panel + web card fallback 一并作废），语义为旧两行 set 空的超集。
   assert.match(
     setToolsSource,
-    /if \(activeSessionId !== sid \|\| result\?\.recreated\) \{[\s\S]*?closeEvents\("set_tools"\);[\s\S]*?setExtensionDialogs\(\[\]\);\s+setExtensionCustomUis\(\[\]\);[\s\S]*?maintainEventsConnected\(activeSessionId\)/,
+    /if \(activeSessionId !== sid \|\| result\?\.recreated\) \{[\s\S]*?closeEvents\("set_tools"\);[\s\S]*?dropExtensionUiRequests\(\);[\s\S]*?maintainEventsConnected\(activeSessionId\)/,
   );
   // A tool change that keeps the wrapper keeps its pending requests on screen.
-  const unconditional = setToolsSource.slice(setToolsSource.indexOf("      setSlashCommands([]);"));
-  assert.doesNotMatch(unconditional, /setExtensionDialogs|setExtensionCustomUis/);
+  // （deps 数组里的 dropExtensionUiRequests 只是依赖登记，不算调用。）
+  const unconditional = setToolsSource.slice(setToolsSource.indexOf("      clearSlashCommands();"));
+  assert.doesNotMatch(unconditional, /dropExtensionUiRequests\(\)|setExtensionDialogs\(|setExtensionCustomUis\(/);
 });
 
 test("suppresses sounds and browser attention for the active subagent session", () => {
@@ -1083,7 +1130,10 @@ test("run elapsed badge recovers its start from the last prompt after page reope
     source.indexOf("// Load session on mount"),
     source.indexOf("onSystemPromptChange?.(systemPrompt)"),
   );
-  assert.match(mountSource, /adoptRunStartedAt\(/);
+  // 合并适配（上游 v0.21.0 SessionLoad）：mount 的 typed load 把 adoption 委托给
+  // applyLoadedAgentState（其内部 adoptRunStartedAt(st.runStartedAt) 由上方 source 级断言
+  // pin 住）——"the moment of opening" 仍由下方计数断言守护。
+  assert.match(mountSource, /applyLoadedAgentState\(session\.id, load\.status === "loaded" \? load\.agentState : null\)/);
   assert.doesNotMatch(mountSource, /runStartedAtRef\.current \?\?= Date\.now\(\)/);
 
   // Only handleSend's optimistic send path keeps the Date.now start
@@ -1129,13 +1179,20 @@ test("busy-state adoption covers compaction windows (state / connected / events)
   assert.match(source, /function stateIsActive\(state\?: AgentStateResponse \| null\): boolean/);
   assert.match(source, /state\.isRunning \|\| state\.isStreaming \|\| state\.isPromptRunning \|\| state\.isCompacting/);
 
-  // Mount adoption: isRunning (compaction/queued continuation etc.) also counts as running
+  // Mount adoption: isRunning (compaction/queued continuation etc.) also counts as running.
+  // 合并适配（上游 v0.21.0 SessionLoad）：mount 采用 typed load，adoption 委托给
+  // applyLoadedAgentState；busy-state 判定与 compacting 阶段随之移入该函数。
   const mountSource = source.slice(
     source.indexOf("// Load session on mount"),
     source.indexOf("onSystemPromptChange?.(systemPrompt)"),
   );
-  assert.match(mountSource, /if \(stateIsActive\(agentState\.state\)\)/);
-  assert.match(mountSource, /st\.isCompacting \? \{ kind: "compacting" \}/);
+  assert.match(mountSource, /applyLoadedAgentState\(session\.id, load\.status === "loaded" \? load\.agentState : null\)/);
+  const mountAdoptionSource = source.slice(
+    source.indexOf("const applyLoadedAgentState = useCallback"),
+    source.indexOf("// Load session on mount"),
+  );
+  assert.match(mountAdoptionSource, /if \(stateIsActive\(agentState\.state\)\)/);
+  assert.match(mountAdoptionSource, /st\.isCompacting \? \{ kind: "compacting" \}/);
 
   // connected frame: server isRunning set; when the server is idle but local state still says running → fallback settle
   const connectedSource = source.slice(

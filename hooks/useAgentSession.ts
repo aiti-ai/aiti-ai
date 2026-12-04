@@ -2270,6 +2270,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       let result: SessionLeaseOutcome = null;
       const startedAt = Date.now();
       leaseDebugRef.current.inFlightSince = startedAt;
+      leaseDebugRef.current.renewStartedAt = startedAt;
       leaseDebugRef.current.requests += 1;
       try {
         const response = await fetch(sessionLeaseUrl(sid), { method: "POST", cache: "no-store", signal: controller.signal });

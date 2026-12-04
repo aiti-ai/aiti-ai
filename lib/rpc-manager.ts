@@ -1,4 +1,5 @@
 import type { ThinkingLevel } from "@earendil-works/pi-agent-core";
+import path from "path";
 import { createAgentSessionFromServices, createAgentSessionServices, createEventBus, getAgentDir, initTheme, SessionManager, SettingsManager, Theme, type ModelRuntime } from "@earendil-works/pi-coding-agent";
 import { bundledPiPluginPaths } from "./pi-plugins.ts";
 import { KeybindingsManager as TuiKeybindingsManager, TUI_KEYBINDINGS } from "@earendil-works/pi-tui";
@@ -6,7 +7,7 @@ import { randomUUID } from "crypto";
 import type { JournalEntry } from "./running-journal.ts";
 import { recordRunningEntries } from "./running-journal.ts";
 import { deriveRunOutcome, type SessionLastRun } from "./run-outcome.ts";
-import { existsSync, statSync, writeFileSync } from "fs";
+import { existsSync, mkdirSync, statSync, writeFileSync } from "fs";
 import { isDeepStrictEqual } from "util";
 import { validateAgentImages } from "./image-attachments.ts";
 import { EXTENSION_REPORTED_CODE } from "./agent-client.ts";
@@ -54,6 +55,7 @@ import type {
   ExtensionUiRequest,
   ExtensionUiResponse,
   ExtensionWidgetItem,
+  WebCardOnRequest,
   SessionEntry,
   SessionInfo,
   SessionMessageEntry,
@@ -66,7 +68,7 @@ import { BridgeOccupiedError } from "./session/types.ts";
 import { getWrapperStarter } from "./agent-starter/index.ts";
 import { createHeadlessCustomUiTui, DEFAULT_CUSTOM_UI_COLUMNS, type HeadlessCustomUiTui } from "./custom-ui-terminal.ts";
 import { extensionUiTheme } from "./extension-ui-theme.ts";
-import { WebPluginHost, resolveWebCards, type WebCard, type WebCardModuleRef } from "./web-plugins.ts";
+import { WebPluginHost, rememberWebCards, resolveWebCards, type WebCard, type WebCardModuleRef, type WebCardClaim, type WebCardPlacement } from "./web-plugins.ts";
 import {
   createSubagentExtension,
   preferPiWebSubagentExtension,
@@ -188,6 +190,20 @@ type ActiveCustomUi = {
   resolve: (value: unknown) => void;
   settled: boolean;
 };
+
+/** A web card's claim on an open custom request (ADR 0008): a tool call's card, or a command's. */
+type CustomUiClaim =
+  | { toolCallId: string }
+  | {
+    card: WebCardModuleRef;
+    placement: WebCardPlacement;
+    props?: () => unknown;
+    onMessage?: (message: unknown) => void;
+    /** The last props sent, as JSON: a render whose props failed keeps showing these. */
+    propsJson?: string;
+  };
+
+const WEB_CARD_MAX_MESSAGE_CHARS = 60_000;
 
 const MAX_TIMER_MS = 2 ** 31 - 1;
 
@@ -353,6 +369,8 @@ const COMMANDS_ALLOWED_DURING_SESSION_REPLACEMENT = new Set([
   "get_argument_completions",
   "extension_ui_response",
   "extension_ui_input",
+  "custom_ui_result",
+  "custom_ui_message",
 ]);
 
 export interface RpcSessionStartOptions {
@@ -484,6 +502,9 @@ export class AgentSessionWrapper {
   private pendingUiResponses = new Map<string, PendingUiResponse>();
   private pendingUiRequests = new Map<string, AgentEvent>();
   private activeCustomUis = new Map<string, ActiveCustomUi>();
+  /** The custom request being opened right now: a web card's claim names it (ADR 0008). */
+  private claimingCustomUiId: string | null = null;
+  private claimedCustomUis = new Map<string, CustomUiClaim>();
   private extensionUiAbortController = new AbortController();
   private extensionStatuses = new Map<string, string>();
   private extensionWidgets = new Map<string, ExtensionWidgetItem>();
@@ -539,18 +560,11 @@ export class AgentSessionWrapper {
     const self = this;
     return {
       getWebCards(): Map<string, WebCard> {
-        if (!self.webPlugins) return new Map();
-        let tools: Array<{ name: string; sourceInfo?: unknown }> = [];
-        try {
-          tools = self.inner.getAllTools();
-        } catch {
-          return new Map();
-        }
-        return resolveWebCards(self.webPlugins.getRegistrations(), tools);
+        return self.getWebCards();
       },
       getCustomUiCardModule(id: string): WebCardModuleRef | null {
-        const ui = self.activeCustomUis.get(id) as (ActiveCustomUi & { card?: WebCardModuleRef }) | undefined;
-        return ui?.card ?? null;
+        const claim = self.claimedCustomUis.get(id);
+        return claim && "card" in claim && self.activeCustomUis.has(id) ? claim.card : null;
       },
     };
   }
@@ -632,6 +646,8 @@ export class AgentSessionWrapper {
     this.suppressCompletionNotifications = options.suppressCompletionNotifications ?? false;
     this.webPlugins = options.webPlugins;
     this.rememberWebCards = options.rememberWebCards === true;
+    // A web card's claim arrives on the session's bus while the extension's factory runs.
+    this.webPlugins?.onClaim((claim) => this.claimCustomUiForWebCard(claim));
     this.mcpHost = options.mcpHost;
     this.chatOnlyExtensionModel = options.chatOnlyExtensionModel;
     this.sideChat = options.sideChat === true;
@@ -1628,14 +1644,16 @@ export class AgentSessionWrapper {
       if (typeof this.inner.bindExtensions === "function") {
         const bindExtensions = this.inner.bindExtensions as (bindings: {
           uiContext?: ExtensionUiContextLike;
-          mode?: "rpc";
+          mode?: "tui";
           commandContextActions?: ExtensionCommandContextActionsLike;
           shutdownHandler?: () => void;
           onError?: (error: { extensionPath: string; event: string; error: string }) => void;
         }) => Promise<void>;
         await bindExtensions.call(this.inner, {
           uiContext,
-          mode: "rpc",
+          // pi-web renders the extension's TUI components (as the upstream wrapper does, with
+          // its own EXTENSION_MODE): the documented contract a web card's guard checks.
+          mode: "tui",
           commandContextActions: this.createExtensionCommandContextActions(),
           shutdownHandler: () => {
             this.extensionShutdownRequested = true;
@@ -1655,6 +1673,7 @@ export class AgentSessionWrapper {
       // perhaps after a replacement took the file.
       if (this._alive && !this.closing) await this.afterSessionStart?.();
       this.extensionsBound = true;
+      this.rememberCwdWebCards();
       console.log(`[pi-web] session_start dispatched to extensions for session ${this.inner.sessionId}`);
     })().catch((err) => {
       this.extensionBindingError = err;
@@ -1932,6 +1951,9 @@ export class AgentSessionWrapper {
     const content = [header, ...manager.getEntries()]
       .map((entry) => JSON.stringify(entry))
       .join("\n") + "\n";
+    // The SDK creates the sessions/ directory on its first flush; the early bash-only
+    // persist beats it, so the parent directory must exist before the write.
+    mkdirSync(path.dirname(sessionFile), { recursive: true });
     writeFileSync(sessionFile, content, { encoding: "utf8", flag: "wx" });
 
     // Pi delays the first flush until a user or assistant message exists.
@@ -2486,7 +2508,7 @@ export class AgentSessionWrapper {
         if (!model) {
           throw this.chatOnly && findDeferredModel(this.inner.modelRuntime as ModelRuntime, provider, modelId)
             ? chatOnlyExtensionModelError(provider, modelId)
-            : new Error(`Model not found: ${provider}/${modelId}`);
+            : refusal(`Model not found: ${provider}/${modelId}`, 400);
         }
         const previous = this.inner.model;
         // Reselecting an unchanged model writes nothing.
@@ -2735,7 +2757,7 @@ export class AgentSessionWrapper {
 
       case "set_session_name": {
         const name = (command.name as string | undefined)?.trim();
-        if (!name) throw new Error("Session name cannot be empty");
+        if (!name) throw refusal("Session name cannot be empty", 400);
         this.inner.setSessionName(name);
         invalidateSessionListCache();
         return null;
@@ -3411,6 +3433,17 @@ export class AgentSessionWrapper {
         return null;
       }
 
+      case "custom_ui_result": {
+        // The web card answered the claimed custom request (ADR 0008): settle it.
+        this.settleClaimedCustomUi(command.id, command.value);
+        return null;
+      }
+
+      case "custom_ui_message": {
+        this.sendWebCardMessage(command.id, command.message);
+        return null;
+      }
+
       case "set_auto_retry": {
         this.inner.setAutoRetryEnabled(command.enabled as boolean);
         return null;
@@ -3482,7 +3515,7 @@ export class AgentSessionWrapper {
       }
 
         default:
-          throw new Error(`Unsupported command: ${type}`);
+          throw refusal(`Unsupported command: ${type}`, 400);
       }
     } finally {
       promptCounted();
@@ -3907,6 +3940,98 @@ export class AgentSessionWrapper {
       : 92;
   }
 
+  /**
+   * `pi-web/v1/claim-ui` from inside a custom factory: the request being opened is answered
+   * by a card. pi's bus delivers synchronously, so the factory pi-web is calling right now is
+   * the one that sent it. A tool call's claim is honoured if that call's tool has a card here;
+   * a command's names its module — the fork runs commands without a command scope, so those
+   * claims are not honoured (NEEDS-HUMAN: port the command scope if command cards matter).
+   */
+  private claimCustomUiForWebCard(claim: WebCardClaim): void {
+    const id = this.claimingCustomUiId;
+    if (!id) return;
+    if ("toolCallId" in claim) {
+      const toolName = this.toolNameOfCall(claim.toolCallId);
+      if (toolName === undefined || !this.getWebCards().has(toolName)) return;
+      this.claimedCustomUis.set(id, { toolCallId: claim.toolCallId });
+      return;
+    }
+    // No command scope on the fork: a command card's claim cannot be tied to its handler.
+  }
+
+  private webCardForRequest(id: string, claim: CustomUiClaim): WebCardOnRequest {
+    if ("toolCallId" in claim) return { toolCallId: claim.toolCallId };
+    if (claim.props) {
+      try {
+        const json = JSON.stringify(claim.props());
+        if (json !== undefined && json.length <= WEB_CARD_MAX_MESSAGE_CHARS) claim.propsJson = json;
+      } catch (error) {
+        this.emit({
+          type: "extension_error",
+          extensionPath: `custom-ui:${id}`,
+          event: "web_card_props",
+          error: error instanceof Error ? error.message : String(error),
+        } as AgentEvent);
+      }
+    }
+    return {
+      placement: claim.placement,
+      ...(claim.propsJson !== undefined ? { props: JSON.parse(claim.propsJson) as unknown } : {}),
+    };
+  }
+
+  private toolNameOfCall(toolCallId: string): string | undefined {
+    const start = this.activeToolEvents.get(toolCallId)?.start as { toolName?: unknown } | undefined;
+    return typeof start?.toolName === "string" ? start.toolName : undefined;
+  }
+
+  /** The web card answered a claimed custom request: settle it with the card's value. */
+  private settleClaimedCustomUi(id: unknown, value: unknown): void {
+    if (typeof id !== "string" || !this.claimedCustomUis.has(id) || !this.activeCustomUis.has(id)) return;
+    this.closeCustomUi(id, value);
+  }
+
+  /** A command card's `send(message)`: the extension's `onMessage` gets it, as its
+   * component's `handleInput` gets a key, and the card is drawn again from its props. */
+  private sendWebCardMessage(id: unknown, message: unknown): void {
+    if (typeof id !== "string") return;
+    const claim = this.claimedCustomUis.get(id);
+    if (!claim || !("onMessage" in claim) || !claim.onMessage) return;
+    try {
+      claim.onMessage(message);
+      const custom = this.activeCustomUis.get(id);
+      if (custom && !custom.settled) this.emitCustomUiRender(id, custom);
+    } catch (error) {
+      this.emit({
+        type: "extension_error",
+        extensionPath: `custom-ui:${id}`,
+        event: "web_card_message",
+        error: error instanceof Error ? error.message : String(error),
+      } as AgentEvent);
+    }
+  }
+
+  private getWebCards(): Map<string, WebCard> {
+    if (!this.webPlugins) return new Map();
+    let tools: Array<{ name: string; sourceInfo?: unknown }> = [];
+    try {
+      tools = this.inner.getAllTools();
+    } catch {
+      return new Map();
+    }
+    return resolveWebCards(this.webPlugins.getRegistrations(), tools);
+  }
+
+  /** Carry this session's web cards for cross-session reuse (per cwd), when remembering is on. */
+  private rememberCwdWebCards(): void {
+    if (!this.rememberWebCards || !this.webPlugins || !this.isAlive()) return;
+    try {
+      rememberWebCards(this.cwd, this.getWebCards());
+    } catch {
+      // best effort: cwd or tools may already be gone during close
+    }
+  }
+
   private emitCustomUiRender(id: string, custom: ActiveCustomUi): void {
     let lines: string[];
     try {
@@ -3914,11 +4039,14 @@ export class AgentSessionWrapper {
     } catch (error) {
       lines = [`Extension custom UI render failed: ${error instanceof Error ? error.message : String(error)}`];
     }
+    // A claimed request still renders: its lines are the page's fallback when the card fails.
+    const claim = this.claimedCustomUis.get(id);
     const event = {
       type: "extension_ui_request",
       id,
       method: "custom",
       lines,
+      ...(claim ? { webCard: this.webCardForRequest(id, claim) } : {}),
     } as ExtensionUiRequest as AgentEvent;
     this.pendingUiRequests.set(id, event);
     this.emit(event);
@@ -3930,6 +4058,7 @@ export class AgentSessionWrapper {
     custom.settled = true;
     this.activeCustomUis.delete(id);
     this.pendingUiRequests.delete(id);
+    this.claimedCustomUis.delete(id);
     try {
       custom.component.dispose?.();
     } catch {
@@ -4002,7 +4131,16 @@ export class AgentSessionWrapper {
       stopSignal.addEventListener("abort", onStop, { once: true });
 
       Promise.resolve()
-        .then(() => completed ? undefined : factory(tui, extensionUiTheme(), CUSTOM_UI_KEYBINDINGS, done))
+        .then(() => {
+          if (completed) return undefined;
+          // A web card's claim is emitted from the factory's synchronous part (ADR 0008).
+          this.claimingCustomUiId = id;
+          try {
+            return factory(tui, extensionUiTheme(), CUSTOM_UI_KEYBINDINGS, done);
+          } finally {
+            this.claimingCustomUiId = null;
+          }
+        })
         .then((component) => {
           if (completed) {
             try {
