@@ -103,12 +103,12 @@ Rule files are JSON arrays: `[{"from": "杉山系统", "to": "山山系统", "no
 
 Two kinds, hand-reviewed:
 
-1. **Literal word rules** for words the community tables report as misread by Microsoft/Azure-family voices (which the Edge endpoint shares): e.g. `老本行→老本航` (háng), `中标→众标` (zhòng), `刹车→杀车` (shā), `湖泊→湖坡` (pō), `地壳→地峭` (qiào), `曝光→爆光` (bào), `抗住→扛住` (káng), `朝鲜→朝显` (xiǎn)…
+1. **Literal word rules** for words the community tables report as misread by Microsoft/Azure-family voices (which the Edge endpoint shares): e.g. `老本行→老本航` (háng), `中标→众标` (zhòng), `刹车→杀车` (shā), `湖泊→湖坡` (pō), `地壳→地峭` (qiào), `曝光→爆光` (bào), `朝鲜→朝显` (xiǎn)…
 2. **Context-anchored regex rules** for the pervasive 行 háng/xíng pair: `一行代码/每行文本/3行命令/一百行/三千行/一百二十三行 → …航`, `一行人→一形人` (xíng), `第3行→第3航`, `约3行，→约3航，`, `3行4列→3航4列`. Generic xíng words (执行/银行/行李/旅行) never match — covered by negative tests. Digit classes accept `0-9`, fullwidth `０-９` and Chinese numerals 一两三四五六七八九十百千万亿零〇.
 
 Every stand-in is same-sound **and** same-tone, so a rule stays harmless even when the engine already pronounces the original correctly (the audio is identical). Unit tests lock each stand-in reading via `pinyin-pro` (devDependency, not shipped).
 
-The 2026-12 batch (≈130 rules: 眼眶→眼框, 似的→是的, 游说→游税, 倔强→倔酱, 供给→供挤, 粘贴→沾贴, 便秘→便闭, 半身不遂→半身不随…) was verified end to end by synthesizing the rewritten sentence with Edge TTS and transcribing it back through xfyun ASR: a correct stand-in makes the recognizer return the **original** word. Context rules cover 重 chóng (`重启/重试/重置/重新…`), 载 zǎi (`转载/连载/刊载`), 露 lòu (`露馅/露面/露出马脚`), 场 cháng (`一场大雨/一场大战`) and 幢 zhuàng (`一幢楼`), each with negative tests so 重要/下载/露水/市场 never match.
+The 2026-12 batch (≈130 rules: 口供→口贡, 似的→是的, 游说→游税, 倔强→倔酱, 供给→供挤, 粘贴→沾贴, 便秘→便闭, 半身不遂→半身不随…) was verified end to end by synthesizing the rewritten sentence with Edge TTS and transcribing it back through xfyun ASR: a correct stand-in makes the recognizer return the **original** word. Context rules cover 重 chóng (`重启/重试/重置/重新…`), 载 zǎi (`转载/连载/刊载`), 露 lòu (`露馅/露面/露出马脚`), 场 cháng (`一场大雨/一场大战`) and 幢 zhuàng (`一幢楼`), each with negative tests so 重要/下载/露水/市场 never match.
 
 `EXPERIMENTAL_RULES` holds the rare-character stand-ins (拤 for 卡 qiǎ, 啈 for 横 hèng) that Edge pronounces correctly in context but dictionaries list differently — enable them per project only after testing your own engine.
 
