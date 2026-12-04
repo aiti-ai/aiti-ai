@@ -60,6 +60,7 @@ jobs:
         with:
           distribution: temurin
           java-version: 21
+          maven-version: '3.9.9'
           cache: maven
       - name: Verify version matches tag
         run: |
@@ -129,6 +130,21 @@ jobs:
           else
             echo "(no bundle at $B)"
             find "${{ env.PKG_DIR }}/target" -maxdepth 2 -type d 2>/dev/null | head -10
+          fi
+          if [ $RC -ne 0 ]; then
+            echo "=== fallback: strip resolver metadata and upload the bundle directly ==="
+            find "${{ env.PKG_DIR }}/target/central-staging" \
+              \( -name '_remote.repositories*' -o -name 'maven-metadata-local.xml*' \) -delete 2>/dev/null || true
+            if [ -d "${{ env.PKG_DIR }}/target/central-staging" ]; then
+              ( cd "${{ env.PKG_DIR }}/target/central-staging" && \\
+                rm -f ../central-publishing/central-bundle.zip && \\
+                zip -qr ../central-publishing/central-bundle.zip . -x '.*' )
+              echo "rebuilt bundle without resolver metadata: $(stat -c%s "${{ env.PKG_DIR }}/target/central-publishing/central-bundle.zip") bytes"
+              curl -sS -X POST "https://central.sonatype.com/api/v1/publisher/upload?name=tts-polyphone-${POM_VER}" \\
+                -u "${MAVEN_CENTRAL_USERNAME}:${MAVEN_CENTRAL_PASSWORD}" \\
+                -F "bundle=@${{ env.PKG_DIR }}/target/central-publishing/central-bundle.zip" \\
+                -w '\nHTTP %{http_code}\n' | tail -5
+            fi
           fi
           exit $RC
       - name: Upload bundle for forensics
