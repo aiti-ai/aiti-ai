@@ -232,6 +232,7 @@ jobs:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
           ALIYUN_NPM_USERNAME: ${{ secrets.ALIYUN_NPM_USERNAME }}
           ALIYUN_NPM_PASSWORD: ${{ secrets.ALIYUN_NPM_PASSWORD }}
+          ONLY: ${{ inputs.only }}
         run: |
           # staging (default) is the first hop — verify on the private registry, then
           # re-run with registry=npmjs to promote. "npmjs" maps to publish-all's
@@ -239,7 +240,7 @@ jobs:
           ARGS="--target ${{ inputs.registry || 'staging' }}"
           if [[ "${{ inputs.registry || 'staging' }}" == "npmjs" ]]; then ARGS="--target official"; fi
           if [[ "${{ inputs.dry_run }}" != "false" ]]; then ARGS="$ARGS --dry-run"; fi
-          if [[ -n "${{ inputs.only }}" ]]; then ARGS="$ARGS --only ${{ inputs.only }}"; fi
+          if [[ -n "$ONLY" ]]; then ARGS="$ARGS --only $ONLY"; fi
           set -o pipefail # node 的退出码不能被 tee 吐掉（崩溃/失败必须让 step 变红）
           node tools/publish-all.mjs $ARGS 2>&1 | tee publish-report.txt
           grep -qE "失败 [1-9]" publish-report.txt && echo "::error::有包发布失败，详见上方报告" && exit 1

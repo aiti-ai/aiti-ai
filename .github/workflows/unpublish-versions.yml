@@ -25,8 +25,9 @@ jobs:
       - name: Unpublish each listed version
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+          PACKAGES: ${{ inputs.packages }}
         run: |
-          IFS=',' read -ra ENTRIES <<< "${{ inputs.packages }}"
+          IFS=',' read -ra ENTRIES <<< "$PACKAGES"
           rc=0
           for entry in "${ENTRIES[@]}"; do
             entry="$(echo "$entry" | xargs)"
