@@ -15,7 +15,7 @@ import test from "node:test";
 const source = await readFile(new URL("./viewer-messages.tsx", import.meta.url), "utf8");
 
 test("the message list renders the windowed slice from viewer-window.ts", () => {
-  assert.match(source, /viewerWindow\(filtered\.length, visibleCount, searchMode\)/);
+  assert.match(source, /viewerWindow\(filtered\.length, partial \? filtered\.length : visibleCount, searchMode\)/);
   assert.match(source, /win\.start \+ k/);
   assert.doesNotMatch(source, /filtered\.map\(/, "mounting every filtered row at once is the bug");
 });
@@ -40,5 +40,5 @@ test("a page growth does not re-render every mounted row", () => {
 test("jump-to-top loads one page per action, never a cascade", () => {
   assert.match(source, /pinTopRef/);
   assert.match(source, /if \(pinTopRef\.current\) return;/, "the sentinel must not auto-load while pinned");
-  assert.match(source, /pinTopRef\.current\) \{ grow\(\); return;/, "a second jump loads the next page");
+  assert.match(source, /pinTopRef\.current\) \{ loadEarlier\(\); return;/, "a second jump loads the next page");
 });

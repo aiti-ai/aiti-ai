@@ -9,7 +9,8 @@ import { createIndexFacade } from "../lib/session-index-async.ts";
 import { indexDbPath } from "../lib/index-db-path.ts";
 import {
   collectCandidates, writeArchive, writeArchiveFromBytes, deleteOriginals, packageNameFor,
-  extractToCache, clearCache, cacheBytes, readArchiveManifest, removeFromArchive,
+  extractToCache, extractToCacheAsync, cachedExtractPath, clearCache, cacheBytes,
+  readArchiveManifest, removeFromArchive,
   restoreFromArchive, archivePackagesDir, findEntry, extractFromArchive, type ArchiveCandidate,
 } from "../lib/session-archive.ts";
 import { createHash } from "node:crypto";
@@ -364,6 +365,19 @@ export async function archiveStatus(
 /** Extract an archived session to the on-demand cache; returns cache path. */
 export function extractArchived(configDir: string, sessionId: string): string | null {
   return extractToCache(configDir, sessionId);
+}
+
+/**
+ * Async extraction for HTTP request paths (block read + brotli decode + write off the event loop).
+ * Cache hits cost one stat.
+ */
+export async function extractArchivedAsync(configDir: string, sessionId: string): Promise<string | null> {
+  return extractToCacheAsync(configDir, sessionId);
+}
+
+/** Cache-only lookup: the extracted copy already exists (no decode, no write). */
+export function cachedArchivedPath(configDir: string, sessionId: string): string | null {
+  return cachedExtractPath(configDir, sessionId);
 }
 
 /**
