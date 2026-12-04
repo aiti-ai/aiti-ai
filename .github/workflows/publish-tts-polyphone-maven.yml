@@ -105,11 +105,13 @@ jobs:
             echo "pw.aiti:tts-polyphone:${POM_VER} already on Maven Central - skipping"
             exit 0
           fi
-          # -DaltDeploymentRepository is required: without it the bundle fails with
-          # "content that does NOT have a .pom file" (0.2.3); with it every release
-          # from 0.2.0 through 0.2.4 validated on Central.
-          mvn -f "${{ env.PKG_DIR }}/pom.xml" clean deploy --batch-mode -DskipTests \
-            -DaltDeploymentRepository="central::https://central.sonatype.com/api/v1/publisher"
+          # The pom declares <distributionManagement> pointing at
+          # ${project.build.directory}/central-staging; maven-deploy-plugin puts the
+          # pom/jar/sources/javadoc (+ .asc) there and central-publishing-maven-plugin
+          # bundles exactly that directory. Passing -DaltDeploymentRepository (or
+          # omitting distributionManagement) yields "content that does NOT have a
+          # .pom file" — validated locally with this exact command.
+          mvn -f "${{ env.PKG_DIR }}/pom.xml" clean deploy --batch-mode -DskipTests
           echo "=== bundle listing (post-deploy) ==="
           unzip -l "${{ env.PKG_DIR }}/target/central-publishing/central-bundle.zip" 2>/dev/null | head -25 || true
 
