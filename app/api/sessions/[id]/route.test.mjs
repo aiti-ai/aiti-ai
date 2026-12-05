@@ -91,6 +91,49 @@ test("a session held by another instance answers the disk view instead of 409", 
   assert.deepEqual(body.context.messages.map((m) => m.role), ["user", "assistant"]);
 });
 
+test("a local session with a live-but-unreadable handle still answers the disk view (no placeholder hijack)", async () => {
+  const uuid = "66666666-6666-4666-8666-666666666666";
+  await writeSession(uuid, [
+    { type: "message", id: "um-5", parentId: null, timestamp: "2026-11-23T00:00:01.000Z", message: { role: "user", content: "hello" } },
+    { type: "message", id: "as-5", parentId: "um-5", timestamp: "2026-11-23T00:00:02.000Z", message: { role: "assistant", content: [{ type: "text", text: "hi" }] } },
+  ]);
+
+  // A live handle in the store (as aiti-pi-agent registers for wrapper-hosted sessions)
+  // without the getMessages capability: every get_entries dump fails. A local (extId-less)
+  // session must never be routed through the placeholder branch, which swallows the
+  // failure into an empty transient shell — it must reach the wrapped/disk branches and
+  // serve the file (2026-12-05: a 10MB session opened as "(backend session)" / 0 messages
+  // because its live handle answered there and the dump blew the RPC line cap).
+  const { putHandleAt, removeHandle } = await jiti.import("@/lib/session/handle-store.ts");
+  putHandleAt(uuid, {
+    id: uuid,
+    source: "spawn",
+    cwd: sessionDir,
+    capabilities: {},
+    prompt: async () => undefined,
+    abort: async () => undefined,
+    subscribe: () => () => {},
+    dispose: async () => undefined,
+    alive: () => true,
+    isRunning: () => false,
+    getModel: () => undefined,
+  });
+
+  try {
+    const { GET } = await jiti.import("./route.ts");
+    const res = await GET(
+      new Request(`http://localhost/api/sessions/${uuid}?deferThinking=1&deferMedia=1`),
+      { params: Promise.resolve({ id: uuid }) },
+    );
+    assert.equal(res.status, 200);
+    const body = await res.json();
+    assert.equal(body.info.messageCount, 2, "history comes from the file, not the dead-end handle");
+    assert.notEqual(body.info.transient, true, "a local file-backed session is never a transient shell");
+  } finally {
+    removeHandle(uuid);
+  }
+});
+
 test("state answers idle instead of 409 while another instance drives the session", async () => {
   const uuid = "88888888-8888-4888-8888-888888888888";
   await writeSession(uuid, [
