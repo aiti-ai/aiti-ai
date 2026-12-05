@@ -3668,6 +3668,7 @@ const ChatInputInner = forwardRef<ChatInputHandle, Props>(function ChatInput({
     argumentCompletionAbortRef.current?.abort();
     argumentCompletionAbortRef.current = null;
     argumentCompletionRequestSnapshotRef.current = null;
+    if (aiInputPalette) return;
     if (!onGetArgumentCompletions || !draftKey || extensionUiOpen || isComposingRef.current || !textarea) return;
     const snapshot = argumentCompletionSnapshotKey(value, textarea.selectionStart, textarea.selectionEnd, draftKey);
     if (argumentCompletionIsSuppressed(snapshot, argumentCompletionSuppressedRef.current) || textarea.selectionStart !== textarea.selectionEnd) return;
@@ -3784,7 +3785,7 @@ const ChatInputInner = forwardRef<ChatInputHandle, Props>(function ChatInput({
         return;
       }
 
-      if (e.key === "Escape" && !isComposing && !extensionUiOpen) {
+      if (e.key === "Escape" && !isComposing && !extensionUiOpen && !aiInputPalette) {
         const textarea = textareaRef.current;
         const target = textarea && getArgumentCompletionTarget(textarea.value, textarea.selectionStart);
         const snapshot = textarea && argumentCompletionSnapshotKey(textarea.value, textarea.selectionStart, textarea.selectionEnd, draftKeyRef.current);
@@ -3810,7 +3811,7 @@ const ChatInputInner = forwardRef<ChatInputHandle, Props>(function ChatInput({
       const hasCurrentArgumentResults = Boolean(currentArgumentSnapshot
         && argumentCompletionSnapshotRef.current === currentArgumentSnapshot
         && argumentCompletions.length > 0);
-      if (hasCurrentArgumentResults && !extensionUiOpen && !isComposing) {
+      if (hasCurrentArgumentResults && !extensionUiOpen && !isComposing && !aiInputPalette) {
         if (e.key === "ArrowDown" || e.key === "ArrowUp") {
           e.preventDefault();
           const delta = e.key === "ArrowDown" ? 1 : -1;
@@ -4803,7 +4804,7 @@ const ChatInputInner = forwardRef<ChatInputHandle, Props>(function ChatInput({
               </div>
             </div>
           )}
-          {argumentCompletionVisible && !extensionUiOpen && (
+          {!aiInputPalette && argumentCompletionVisible && !extensionUiOpen && (
             <div ref={argumentCompletionMenuRef} role="listbox" aria-label={t("chat.slashCommands", { label: slashCommandCountLabel })} data-input-overlay="1" style={{ ...paletteShellStyle(argumentCompletionMaxHeight === null ? "min(48vh, 360px)" : `min(48vh, 360px, ${argumentCompletionMaxHeight}px)`), zIndex: 121 }}>
               <div style={paletteHeaderStyle()}>
                 <span>{t("chat.slashCommands", { label: argumentCompletions.length === 1 ? t("chat.match") : t("chat.matches", { count: argumentCompletions.length }) })}</span>
