@@ -617,9 +617,17 @@ export function highlightSegment(text, sourceId, rawMarkdown) {
   clearHighlight();
   if (!text) return false;
   let hit = locateInMessages(text, sourceId, rawMarkdown);
-  // The entry id is not in the DOM (page and read list use different id spaces) → locate the
-  // message by its text instead of dropping the highlight / walking the transcript.
-  if (!hit) hit = locateAcrossEntries(text, rawMarkdown);
+  // Only fall back to cross-entry text matching when the entry id is genuinely absent from the
+  // DOM (page/list id spaces differ). If the id exists and the row match simply missed, matching
+  // the sentence across ALL messages could highlight an unrelated message containing the same
+  // phrase — stay with no highlight in that case.
+  if (!hit) {
+    let entryPresent = false;
+    try {
+      if (sourceId) entryPresent = !!document.querySelector('[data-entry-id="' + (typeof CSS !== "undefined" && CSS.escape ? CSS.escape(String(sourceId)) : String(sourceId)) + '"]');
+    } catch { /* noop */ }
+    if (!entryPresent) hit = locateAcrossEntries(text, rawMarkdown);
+  }
   if (hit) { applyHit(hit, text, sourceId); return true; }
   // 目标消息不在渲染窗口（虚拟列表）→ 自动切滑动窗口：渐进滚动直至其 DOM 出现，再重试定位绘制
   try {
