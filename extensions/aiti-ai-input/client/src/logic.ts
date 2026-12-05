@@ -192,6 +192,8 @@ function curModel() {
 // ---------- 小屏建议条（文档流，替代 fixed 弹窗/ghost overlay；touch 点按生效） ----------
 let ACbar = null;      // 建议条容器（chatInputTop 内，组件渲染，模块填充）
 let isCoarse = false;  // pointer:coarse（触控/无精确指针）→ 小屏模式
+/** A session whose backend rejects get_argument_completions (external/spawn): ask at most once. */
+let argCompletionsUnsupportedSession = null;
 let sugActive = false; // 收藏联想（SUG）保有结果显示时，AC 让位、不覆盖建议条
 let nlLastWant = false; // 小屏换行胶囊上次渲染时的可见判定（nlRefresh 去重，防 selectionchange 高频重建）
 // 双 keydown handler 都在 document capture（acHandleKey 先注册、sugOnKey 后注册），
@@ -1838,11 +1840,14 @@ export function initSuggest(apiUrl: (p: string) => string) {
     // Draft (no session yet): asking the host would create a session just to answer the palette,
     // which promotes the page and drops what the person was typing. Wait for a real session.
     if (!AC.extra || !AC.extra.sessionId) { sugClose(); return; }
+    // External backends (spawned pi, ACP) reject the RPC with "not supported": ask once per
+    // session, then stay quiet instead of a 500 on every keystroke.
+    if (argCompletionsUnsupportedSession === AC.extra.sessionId) { sugClose(); return; }
     SUG.aborter?.abort();
     const controller = new AbortController();
     SUG.aborter = controller;
     let items = null;
-    try { items = await complete(target.commandName, target.prefix, controller.signal); } catch { items = null; }
+    try { items = await complete(target.commandName, target.prefix, controller.signal); } catch (error) { items = null; if (/not supported|Capability/i.test(String(error && error.message))) argCompletionsUnsupportedSession = AC.extra ? AC.extra.sessionId : null; }
     if (controller.signal.aborted) return;
     // Superseded by a newer value/caret: drop this answer.
     if ((ta.value || "") !== value || (ta.selectionStart ?? 0) !== caret) return;
