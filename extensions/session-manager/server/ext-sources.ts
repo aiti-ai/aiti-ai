@@ -303,6 +303,48 @@ export async function syncSource(
   return { ok: true, indexed };
 }
 
+/* ── sync-all: one-shot sequential resync of every active external source (2026-12-05) ──
+ *
+ * Motivation: index-side row loss (wiped/corrupted index db) never shows up in probe —
+ * with an unchanged source watermark isStale() stays false, the source keeps its
+ * "active" badge and the UI offers no sync entry at all, so sessions vanish until
+ * someone curls the sync endpoint by hand (happened in practice). syncExt already
+ * self-heals missing rows ("watermark hit but row absent → force re-parse"); this
+ * entry merely exposes that channel as agent:"*".
+ *
+ * Strictly manual: no polling, no timers. An in-flight lock folds double clicks /
+ * duplicate requests into a single busy answer instead of stacking full scans. */
+let syncAllInflight = false;
+
+export async function syncAllSources(
+  configDir: string,
+  indexApi: Parameters<typeof syncSource>[1],
+  opts?: { syncOne?: typeof syncSource },
+): { ok: boolean; busy?: boolean; error?: string; synced?: number; indexed?: number; results?: Record<string, { ok: boolean; indexed?: number; error?: string }> } {
+  if (syncAllInflight) return { ok: false, busy: true, error: "sync-all already running" };
+  syncAllInflight = true;
+  try {
+    await ensureProviderAdapters(getRt(configDir), configDir);
+    const syncOne = opts?.syncOne ?? syncSource; // injectable for tests
+    const results: Record<string, { ok: boolean; indexed?: number; error?: string }> = {};
+    let indexed = 0;
+    for (const agent of activeAgents(configDir)) {
+      await yieldLoop(); // yield between sources so per-source scans never pile into seconds of blocking
+      try {
+        const res = await syncOne(configDir, indexApi, agent);
+        results[agent] = res.ok ? { ok: true, indexed: res.indexed ?? 0 } : { ok: false, error: res.error ?? "failed" };
+        if (res.ok) indexed += res.indexed ?? 0;
+      } catch (e) {
+        results[agent] = { ok: false, error: String(e) }; // one bad source never stops the rest
+      }
+    }
+    const synced = Object.values(results).filter((x) => x.ok).length;
+    return { ok: true, synced, indexed, results };
+  } finally {
+    syncAllInflight = false;
+  }
+}
+
 /** Deactivate: drop this agent's rows from the index, keep the state record. */
 export function deactivateSource(
   configDir: string,
