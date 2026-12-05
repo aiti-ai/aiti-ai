@@ -289,12 +289,14 @@ export function initAiwin(ctx) {
       var effUrl = url || ctx.aiUrlFor();
       var _tracked = !url && !!(ctx.trackedAiUrl && ctx.trackedAiUrl()); // 本次打开是否用了追踪 URL（10s 探测回退）
       var _urlOk = false;
+      var _openHref = "";
       try {
         var _openParsed = new URL(effUrl, location.href);
         _urlOk = _openParsed.protocol === 'http:' || _openParsed.protocol === 'https:' || _openParsed.origin === location.origin; // only http(s) (or same-origin) may be opened (reject javascript:/data:/etc.)
+        _openHref = _openParsed.href;
       } catch (e) {}
       if (!_urlOk) return null;
-      var pop = window.open(effUrl, 'aiti-ai-popup', ctx.aiPopupFeatures());
+      var pop = window.open(_openHref, 'aiti-ai-popup', ctx.aiPopupFeatures());
       if (!pop) {
         ctx.addMsg('sys', t('⚠ Browser blocked the standalone window — fell back to in-page (click ⧉ to retry; user-gesture opens are never blocked)'));
         ctx.setAiMode('iframe'); // 记录 mode=iframe + 重建内嵌窗口（默认隐藏）
