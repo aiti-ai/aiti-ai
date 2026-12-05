@@ -6,7 +6,7 @@ import { useState, useEffect, useRef, Fragment } from "react";
 import { createPortal } from "react-dom";
 import { t } from "./host-shim";
 import {
-  store, useStore, managerOpen, tagsPickOpen, act,
+  store, useStore, managerOpen, act,
   ensureTags,
   loadPendingMap, savePendingMap, toggleSharedFilter,
   EMPTY_TAGS,
@@ -48,24 +48,27 @@ let plusBtnEl: HTMLButtonElement | null = null;
 // picker. The instance itself computes the anchor (its own + button rect) — no synthetic
 // event dispatch (dispatching a full pointer/click sequence into the component threw
 // RangeError ×48 per tap: a render-time recursion on this phone page).
-export function triggerTopbarTagPicker(): void {
-  tagsPickOpen.onOpen();
-}
+let tagsPickerRequest: (() => void) | null = null;
+export function onTagsPickerRequest(cb: () => void): void { tagsPickerRequest = cb; }
+export function triggerTopbarTagPicker(): void { tagsPickerRequest?.(); }
 
 export function TopbarTags(props: any) {
   const s = useStore();
   // 懒加载：首次展示当前会话 tag chip 需要词典才拉（后续变更由 event-bus 帧驱动，
   // 见 entry.tsx 常驻订阅 + onTagsChangedFrame；不再因切会话/回前台/focus 重复拉取）。
   useEffect(() => { void ensureTags(); }, []);
-  // Centered assign dialog (app-center widget card → session-manager.tags.open):
-  // shows the session's bound tags (removable) + the TagPicker, portal-rendered to
-  // document.body so no transformed ancestor can degrade its fixed positioning.
-  const [pickModal, setPickModal] = useState(false);
+  // App-center widget card route (widget-merge rev 15): open the inline editor anchored
+  // to this instance's own + button — no synthetic events (they recursed on phones).
   useEffect(() => {
-    const l = () => setPickModal(true);
-    tagsPickOpen.subs.add(l);
-    return () => { tagsPickOpen.subs.delete(l); };
-  }, []);
+    onTagsPickerRequest(() => {
+      setEditing(true);
+      const el = plusBtnEl;
+      if (el) {
+        const r = el.getBoundingClientRect();
+        setPickPos({ top: r.bottom + 4, left: Math.max(8, r.right - 240) });
+      }
+    });
+  }, []); // plusBtnEl is a module-level let, stable across renders
   const [editing, setEditing] = useState(false);
 
   const [input, setInput] = useState("");
