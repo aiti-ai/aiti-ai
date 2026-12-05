@@ -48,10 +48,11 @@
 
 import { __setCtx, t, apiUrl, useState, useEffect, useRef, getExtService } from "./host-shim";
 import { buildAtText, openNewSession } from "@aiti-ai/ext-shared/new-session-cwd";
+import { initDockCollapseSync } from "@aiti-ai/ext-shared/ext-float-dock";
 import {
   refreshSessions, refreshWorkspaces, refreshProjectSessions, getProjectSessionsTarget,
   onTagsChangedFrame, onSessionCreatedFrame, onSessionActivityFrame, onOmpRebindFrame, subscribeRunningFrames, panelOpen, kanbanOpen,
-  managerOpen, SM_PANEL_KEY, ARCHIVED_VIEWER_KEY, EXT_VIEWER_KEY, useFlag, openViewer, openExtViewer,
+  managerOpen, tagsPickOpen, SM_PANEL_KEY, ARCHIVED_VIEWER_KEY, EXT_VIEWER_KEY, useFlag, openViewer, openExtViewer,
 } from "./store";
 // Cross-extension reuse (inlined at build time): aiti-folder's workspace switcher and folder
 // browser pull in aiti-folder's own host-shim copy — register() hands that copy the same ctx,
@@ -397,6 +398,13 @@ export default function register(ctx: Record<string, unknown>) {
   __setCtx(ctx);
   setAitiFolderCtx(ctx);
 
+  // Sidebar dock blocks' collapse states ride the server-side UI state file
+  // (pi-web-session-state.json, /api/sessions/ui-state): this tab's first
+  // initDockCollapseSync becomes the sync leader — it pulls the server map once
+  // (server wins at load) and mirrors user toggles (any bundle's, via the collapse
+  // event) back in one debounced POST.
+  try { initDockCollapseSync(apiUrl); } catch { /* non-DOM or storage-less environment */ }
+
   // 跨扩展「提及/新会话」能力（@ 到新会话收口：buildAtText + openNewSession；CWD 判定走
   // _shared/new-session-cwd——git-trace 端点复核关注路径）。消费方：doc-center/editor/folder
   // （经 openNewSessionWithExtSvc 优先本服务，缺席降级同源实现——见 docs/pi-web-at-new-session-cwd-plan.md §4.5）。
@@ -638,6 +646,16 @@ export default function register(ctx: Record<string, unknown>) {
   ctx.registerItems?.("dialogs", [{ id: "upload-dialog-service", render: UploadDialogServiceHost }]);
   const disposeUploadSvc = typeof ctx.registerExtService === "function"
     ? ctx.registerExtService("session-manager.uploadWorkspace", { open: openWorkspaceUploadDialog })
+    : null;
+  // Cross-extension opener for the Tag manager dialog (widget-merge rev 15, 2026-12-05):
+  // the app-center's Session tags widget card used to render a second TopbarTags whose
+  // inline TagPicker anchors to real click coordinates — a synthetic card click could
+  // never open it ("no reaction"). The card now calls this service instead: managerOpen
+  // drives the Tag manager dialog (view/edit/assign/delete — the full manager), which is
+  // coordinate-free and opens as the dialogs floating layer. Older hosts without
+  // registerExtService degrade to the old in-tile behavior.
+  const disposeTagsSvc = typeof ctx.registerExtService === "function"
+    ? ctx.registerExtService("session-manager.tags.open", { open: () => tagsPickOpen.onOpen() })
     : null;
 
   // 跨扩展唤起归档查看器通道：sm:open-archived { detail: { id: <sid> } }。

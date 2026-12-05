@@ -5,7 +5,7 @@
 import { useState, useEffect, useRef } from "react";
 import { t } from "./host-shim";
 import {
-  store, useStore, managerOpen, act,
+  store, useStore, managerOpen, tagsPickOpen, act,
   ensureTags,
   loadPendingMap, savePendingMap, toggleSharedFilter,
   EMPTY_TAGS,
@@ -43,6 +43,18 @@ export function TopbarTags(props: any) {
   // 见 entry.tsx 常驻订阅 + onTagsChangedFrame；不再因切会话/回前台/focus 重复拉取）。
   useEffect(() => { void ensureTags(); }, []);
   const [editing, setEditing] = useState(false);
+  // Centered assign dialog, opened from the app-center Session tags widget card
+  // (session-manager.tags.open service → tagsPickOpen.onOpen()). The inline picker
+  // anchors to real click coordinates and can't be driven from a synthetic card click.
+  const [pickModal, setPickModal] = useState(false);
+  useEffect(() => {
+    // Async on purpose: the flag fires inside the app-center's click call stack — running
+    // the (heavy) modal render synchronously there kept the main thread busy for tens of
+    // seconds on phones. Deferring to a macrotask lets the click handler return first.
+    const l = () => setTimeout(() => setPickModal(true), 0);
+    tagsPickOpen.subs.add(l);
+    return () => { tagsPickOpen.subs.delete(l); };
+  }, []);
   const [input, setInput] = useState("");
   const [suggestions, setSuggestions] = useState<{ id: string; path: string }[]>([]);
   const [pickPos, setPickPos] = useState<{ top: number; left: number } | null>(null); // fixed-position picker popover
@@ -170,7 +182,46 @@ export function TopbarTags(props: any) {
     );
   }
 
+  const modal = (
+    <div
+      onClick={() => { setPickModal(false); setPickPos(null); }}
+      style={{ position: "fixed", inset: 0, zIndex: 400, background: "rgba(0,0,0,0.45)", display: "flex", alignItems: "flex-start", justifyContent: "center" }}
+    >
+      <div
+        onClick={(e: any) => e.stopPropagation()}
+        style={{ position: "relative", marginTop: 80, width: "min(340px, 92vw)", maxHeight: "70vh", overflowY: "auto", background: "var(--bg-panel)", border: "1px solid var(--border)", borderRadius: 12, boxShadow: "0 12px 40px rgba(0,0,0,0.4)", padding: 12 }}
+      >
+        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 8 }}>
+          <span style={{ fontSize: 12, fontWeight: 700, color: "var(--text)" }}>
+            {isNewSession ? `${t("sm.tags")} · ${t("sm.noSession")}` : t("sm.tags")}
+          </span>
+          <button
+            title="✕" aria-label="✕"
+            onClick={() => { setPickModal(false); setPickPos(null); }}
+            style={{ background: "none", border: "none", cursor: "pointer", color: "var(--text-dim)", fontSize: 14, padding: "0 4px" }}
+          >✕</button>
+        </div>
+        <TagPicker
+          position={{ top: 0, left: 0 }}
+          sessionId={!isNewSession ? (session?.id ?? null) : null}
+          onClose={() => setPickModal(false)}
+          onPick={(tagId) => {
+            if (isNewSession) {
+              const path = tagPath(tagId, data);
+              setPending((p) => (p.includes(path) ? p : [...p, path]));
+            } else if (session) {
+              void act("assignTag", { sessionId: session.id, tagId });
+            }
+            setPickModal(false);
+          }}
+        />
+      </div>
+    </div>
+  );
+
   return (
+    <>
+    {pickModal && modal}
     <span
       style={{
         display: "flex", alignItems: "center", gap: 4,
@@ -297,6 +348,7 @@ export function TopbarTags(props: any) {
         >+</button>
       )}
     </span>
+    </>
   );
 }
 
