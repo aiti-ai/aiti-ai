@@ -649,6 +649,8 @@ export class PiSpawnHandle extends RpcChildHost {
   private pendingUI = new Map<string, ExtensionUIRequest>();
   /** rpc-ui-bridge frames (method "custom") from the dedicated UI socket: open ones, for answers + closeout. */
   private pendingCustomUI = new Map<string, Record<string, unknown>>();
+  /** Outstanding get_argument_completions asks sent to the child (settled by ui_rpc_result). */
+  private pendingUiRpc = new Map<string, (items: unknown) => void>();
   private uiServer: Server | null = null;
   private uiClient: import("node:net").Socket | null = null;
   private uiSocketPath: string | null = null;
@@ -880,6 +882,21 @@ export class PiSpawnHandle extends RpcChildHost {
         this.emit(toInteractionRequest(req));
       } else if (req.method === "open_url") {
         this.emit(toInteractionRequest(req));
+      } else if (req.method === "notify") {
+        // A command's output (ctx.ui.notify — /vault's usage text, /vault list) is a one-way
+        // frame: dropped here, the page shows nothing while an in-process session shows a
+        // notice. Forward it with the same shape the local wrapper emits.
+        this.emit({
+          type: "extension_ui_request",
+          id: req.id,
+          method: "notify",
+          message: typeof req.message === "string" ? req.message : String(req.message ?? ""),
+          ...(typeof req.notifyType === "string" ? { notifyType: req.notifyType } : {}),
+        });
+      } else if (req.method === "setStatus" || req.method === "setTitle") {
+        // One-way UI state (status rack / session title): forward the frame as pi sent it —
+        // the page renders these through the same useExtensionUi path as a local session.
+        this.emit(req);
       }
       return;
     }
@@ -1498,7 +1515,40 @@ export class PiSpawnHandle extends RpcChildHost {
     server.listen(path);
   }
 
+  /**
+   * Command argument completions, executed inside the child by the rpc-ui-bridge plugin
+   * (`getArgumentCompletions` is an in-process callback, so this is the only way a spawned
+   * session can answer the host's get_argument_completions).
+   */
+  async getArgumentCompletions(name: string, prefix: string): Promise<Array<{ value: string; label: string; description?: string }> | null> {
+    if (!this.uiClient) {
+      // The child connects right after its pi process boots; give it a beat.
+      await new Promise((resolveWait) => setTimeout(resolveWait, 400));
+    }
+    if (!this.uiClient) return null;
+    const id = randomUUID();
+    return new Promise((resolvePromise) => {
+      const timer = setTimeout(() => {
+        this.pendingUiRpc.delete(id);
+        resolvePromise(null);
+      }, 3000);
+      this.pendingUiRpc.set(id, (items) => {
+        clearTimeout(timer);
+        resolvePromise(items as never);
+      });
+      this.uiWrite({ type: "ui_rpc_request", id, method: "get_argument_completions", name, prefix });
+    });
+  }
+
   private onUiFrame(msg: Record<string, unknown>): void {
+    if (msg.type === "ui_rpc_result" && typeof msg.id === "string") {
+      const settle = this.pendingUiRpc.get(msg.id);
+      if (settle) {
+        this.pendingUiRpc.delete(msg.id);
+        settle(Array.isArray(msg.items) ? msg.items : null);
+      }
+      return;
+    }
     if (msg.type !== "extension_ui_request" || typeof msg.id !== "string") return;
     if (msg.closed === true) {
       // The component itself finished (factory done): drop pending, tell the pages.
