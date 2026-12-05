@@ -664,6 +664,28 @@ export async function stopIdleRpcSession(
 /** Verdict of stopIdleRpcSession (disk-mutation guards act on it). */
 export type StopIdleVerdict = "stopped" | "running" | "not-alive" | "missing" | "still-alive";
 
+/**
+ * Destroy a live rpc session regardless of its running state — the process-level
+ * last resort (hosting panel's PID stop). Unlike stopIdleRpcSession this does
+ * not refuse running sessions: the turn is abandoned outright (abortBash +
+ * cancelExtensionUi + inner dispose), registry aliases are dropped, and SSE
+ * listeners are told the session ended. Never throws.
+ */
+export function destroyRunningRpcSession(sessionId: string): "destroyed" | "missing" {
+  const wrapper = getRpcSession(sessionId);
+  if (!wrapper) return "missing";
+  try {
+    wrapper.destroy("shutdown");
+  } catch (error) {
+    console.error("[pi-web] destroyRunningRpcSession destroy failed:", error instanceof Error ? error.message : error);
+  }
+  const registry = getRegistry();
+  for (const [key, handle] of registry) {
+    if (handle === wrapper) registry.delete(key);
+  }
+  return "destroyed";
+}
+
 /** Options for stopIdleRpcSession. */
 export interface StopIdleOptions {
   /** Force-release an idle wrapper: bound the graceful shutdown, then destroy it and drop its
