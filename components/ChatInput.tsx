@@ -2382,6 +2382,27 @@ const ChatInputInner = forwardRef<ChatInputHandle, Props>(function ChatInput({
     }
     historyNavIndexRef.current = null;
     historyNavTextRef.current = "";
+    // Blink flex-wrap layout-cache workaround: the empty-input re-render (affix
+    // unmount + paddingRight swap) can poison the cached flex layout so the
+    // textarea's wrapper sticks at 0×0 and the whole row collapses to its
+    // padding — the composer renders as a flat empty bar with no placeholder
+    // and cannot be focused, and it stays broken until some unrelated
+    // re-render forces a relayout. A detached clone of the same DOM lays out
+    // fine, so the DOM/CSS is correct and only the cached layout is wrong.
+    // Repro (desktop, quiet session): type → × clear or send → next frame the
+    // textarea rect is 0×0. Detect it one frame after the commit (the poisoned
+    // layout has landed by then) and force a single subtree relayout by
+    // toggling the row's display. One-shot check, not a poll.
+    requestAnimationFrame(() => {
+      const ta = textareaRef.current;
+      const rowEl = inputRowRef.current;
+      if (!ta || !rowEl) return;
+      if (ta.getBoundingClientRect().width === 0) {
+        rowEl.style.display = "none";
+        void rowEl.offsetHeight;
+        rowEl.style.display = "";
+      }
+    });
   }, [clearImages]);
 
   // ── Clear undo + trash (v3 §3.1 + trash enhancement): before × clears, grab an
