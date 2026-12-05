@@ -3084,23 +3084,49 @@ const ChatInputInner = forwardRef<ChatInputHandle, Props>(function ChatInput({
   const mobileExpanded = !isMobile || inputFocused || hasContent || isStreaming || modelPanelOpen;
   // Opening the ⓘ sheet: first close other popups + cancel recording (S28
   // mutual exclusion), then position bottom from the input row's location.
-  // maxHeight tightens in sync to "the space above the input row" — on the
-  // welcome page the input is centered and the space above is short; capping at
-  // 60vh alone would push the sheet past the viewport top (✕ out of reach).
+  // maxHeight = "the space above the input row" (no extra vh cap): on tall
+  // screens the sheet may use the full gap so every row fits without scrolling;
+  // on the welcome page the input sits centered so the gap above is naturally
+  // short and the sheet still stays inside the viewport (✕ within reach).
+  // Sheet geometry = "anchored above the input row, as tall as the gap". Measured
+  // on open and re-measured on every viewport resize while the sheet is open (the
+  // keyboard retract/raise animation keeps changing the resizes-content viewport).
+  const measureInfoSheetGeometry = useCallback(() => {
+    const rect = inputRowRef.current?.getBoundingClientRect();
+    const vh = window.visualViewport?.height ?? window.innerHeight;
+    const bottom = rect && rect.height > 0 ? Math.max(8, vh - rect.top + 6) : 12;
+    setInfoSheetBottom(bottom);
+    setInfoSheetMaxHeight(Math.max(220, Math.floor(vh - bottom - 12)));
+  }, []);
+  // While the sheet is open, keep re-anchoring on viewport changes (event-driven
+  // — no polling): keyboard retract/raise, mobile browser toolbar show/hide.
+  useEffect(() => {
+    if (!infoSheetOpen) return;
+    const vv = window.visualViewport;
+    const reanchor = () => measureInfoSheetGeometry();
+    vv?.addEventListener("resize", reanchor);
+    window.addEventListener("resize", reanchor);
+    return () => {
+      vv?.removeEventListener("resize", reanchor);
+      window.removeEventListener("resize", reanchor);
+    };
+  }, [infoSheetOpen, measureInfoSheetGeometry]);
   const openInfoSheet = useCallback(() => {
     setHistoryMenuOpen(false);
     setModelDropdownOpen(false);
     setToolDropdownOpen(false);
     setThinkingDropdownOpen(false);
     try { window.dispatchEvent(new CustomEvent("pi-web:composer-affix-cancel")); } catch { /* fine with no listener */ }
-    const rect = inputRowRef.current?.getBoundingClientRect();
-    const vh = window.visualViewport?.height ?? window.innerHeight;
-    const bottom = rect && rect.height > 0 ? Math.max(8, vh - rect.top + 6) : 12;
-    setInfoSheetBottom(bottom);
-    setInfoSheetMaxHeight(Math.max(220, Math.floor(vh - bottom - 12)));
+    // WeChat-style ＋ panel: retract the keyboard so the sheet gets the full
+    // space above the input row instead of the keyboard-squeezed remainder.
+    // The visualViewport listener above re-anchors the sheet while the viewport
+    // regrows from the keyboard-retract animation.
+    const ta = textareaRef.current;
+    if (ta && document.activeElement === ta) ta.blur();
+    measureInfoSheetGeometry();
     setInfoSheetSections(new Set(["extStatus", "extWidgets"])); // v4: extension status/panels start expanded
     setInfoSheetOpen(true);
-  }, []);
+  }, [measureInfoSheetGeometry]);
   // v4 second re-review (user verdict "＋ stays on the right" sent it back): ＋ sits
   // to the left of the textarea (first position on the left).
   // In the single-line state it renders before the textarea; in the wrapped state
@@ -6046,7 +6072,7 @@ const ChatInputInner = forwardRef<ChatInputHandle, Props>(function ChatInput({
                 border: "1px solid var(--border)",
                 borderRadius: 14,
                 boxShadow: "0 -8px 30px rgba(0,0,0,0.22)",
-                maxHeight: `min(60vh, ${infoSheetMaxHeight}px)`,
+                maxHeight: infoSheetMaxHeight,
                 overflowY: "auto",
                 overscrollBehavior: "contain",
               }}
@@ -6264,8 +6290,10 @@ const ChatInputInner = forwardRef<ChatInputHandle, Props>(function ChatInput({
               {/* v4 bottom action area: core-fixed (📷 camera / 📄 files / /
                   commands) + the full composerTools slot (git-trace timeline /
                   queue-keeper import / plan chip — same extra and items as
-                  desktop). */}
-              <div style={{ display: "flex", alignItems: "center", gap: 8, padding: "12px 14px 14px", flexWrap: "wrap", borderTop: "1px solid color-mix(in srgb, var(--border) 60%, transparent)" }}>
+                  desktop). Sticky: if the rows above ever overflow the sheet
+                  (short viewport / expanded extension panels), these buttons
+                  stay pinned at the bottom edge instead of scrolling away. */}
+              <div style={{ position: "sticky", bottom: 0, zIndex: 1, background: "var(--bg-panel)", display: "flex", alignItems: "center", gap: 8, padding: "12px 14px 14px", flexWrap: "wrap", borderTop: "1px solid color-mix(in srgb, var(--border) 60%, transparent)" }}>
                 <button
                   type="button"
                   onClick={() => { setInfoSheetOpen(false); requestAnimationFrame(() => cameraInputRef.current?.click()); }}
