@@ -1445,6 +1445,7 @@ export function initSuggest(apiUrl: (p: string) => string) {
     let hotRow: HTMLElement | null = null;   // highlighted row (scrolled into view after positioning)
     document.body.appendChild(pop);
       let lastGroup = null;
+      let target = pop;
       SUG.items.forEach((it, i) => {
         if (it.group && it.group !== lastGroup) {
           lastGroup = it.group;
@@ -1452,11 +1453,15 @@ export function initSuggest(apiUrl: (p: string) => string) {
           gh.textContent = it.group;
           gh.style.cssText = "padding:6px 12px 2px;font-size:10px;font-weight:600;letter-spacing:.04em;text-transform:uppercase;opacity:.6";
           pop.appendChild(gh);
+          const grid = document.createElement("div");
+          grid.style.cssText = "display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:4px;padding:0 2px;";
+          pop.appendChild(grid);
+          target = grid;
         }
         // `#` session reference row: badge + title + project · message count; click inserts the token.
-        if (it.kind === "session") { const r = sugSessionRow(it, i); if (i === SUG.idx) hotRow = r; pop.appendChild(r); return; }
+        if (it.kind === "session") { const r = sugSessionRow(it, i); if (i === SUG.idx) hotRow = r; target.appendChild(r); return; }
         // 应用命令候选：独立行渲染（徽标+图标+执行），不走填入路径
-        if (it.kind === "app") { const r = sugAppRow(it, i); if (i === SUG.idx) hotRow = r; pop.appendChild(r); return; }
+        if (it.kind === "app") { const r = sugAppRow(it, i); if (i === SUG.idx) hotRow = r; target.appendChild(r); return; }
         // 候选已在上层（sugTrigger）过滤「业已完成输入」；此处直接渲染
         const input = SUG.ta ? SUG.ta.value : "";
         // 上下结构（2026-11-14 二轮修复）：原 name+prev 同行 flex 在长内容下 name(flex-shrink)
@@ -1523,7 +1528,7 @@ export function initSuggest(apiUrl: (p: string) => string) {
         //（sugApply 同步移除 popup，合成 click 目标已脱离文档，防穿透到下方元素）
         row.onpointerdown = (e) => { e.preventDefault(); e.stopPropagation(); sugApply(it); };
         row.addEventListener("touchend", (e) => { e.preventDefault(); e.stopPropagation(); }, { passive: false });
-        pop.appendChild(row);
+        target.appendChild(row);
       });
     // 定位：下方空间不足则向上弹（输入框贴底时向下弹会被视口裁掉，候选看不全）
     const h = pop.scrollHeight;                    // 实际内容高度（含 maxHeight 截断）
