@@ -43,6 +43,7 @@
     "public",
     "next.config.ts",
     "patches",
+    "scripts/link-shared-deps.mjs",
     "package.json",
     "pi-plugins.manifest.json",
     "!extensions/_shared",
