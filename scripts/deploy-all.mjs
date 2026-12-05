@@ -16,10 +16,10 @@
  *                       the same plugin twice;
  *                       packages/aiti-devtools-core 有变更时附带 systemctl restart aiti-bridge（独立桥跑仓库源码）
  *      - secret-cores    packages/secret-{mask,vault}-core dist builds — runtime deps of the
- *                        directly-mounted pi-secret-vault/mask plugins (always-on, mtime-idempotent)
+ *                        directly-mounted pi-secret-vault plugin (always-on, mtime-idempotent)
  *   C. 直连条目（只提示，不部署）：
  *      - pi-git-trace   settings.json 本地路径直连，改源码即生效
- *      - pi-secret-vault / pi-secret-mask  settings.json direct mounts (their core dists are
+ *      - pi-secret-vault  settings.json direct mounts (its core dists are
  *                        kept buildable by the secret-cores entry above)
  *      - pi-subagents 独立仓（npm:@aiti-ai/pi-subagents），不在本仓
  *
@@ -239,7 +239,6 @@ const coreEntries = [
 const directEntries = [
   { name: "pi-git-trace", group: "direct", title: "settings.json 本地路径直连——改源码即生效，无需部署", paths: ["pi-plugins/pi-git-trace"] },
   { name: "pi-secret-vault", group: "direct", title: "settings.json 直连——改源码即生效；core dist 由 secret-cores 条目保证", paths: ["pi-plugins/pi-secret-vault"] },
-  { name: "pi-secret-mask", group: "direct", title: "settings.json 直连（当前未挂载）——core dist 由 secret-cores 条目保证", paths: ["pi-plugins/pi-secret-mask"] },
 ];
 
 const ENTRIES = [...extEntries, ...pluginEntries, ...coreEntries, ...directEntries];
