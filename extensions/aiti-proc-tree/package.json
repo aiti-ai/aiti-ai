@@ -1,6 +1,6 @@
 {
   "name": "@aiti-ai/aiti-proc-tree",
-  "version": "0.1.5",
+  "version": "0.1.6",
   "description": "Child-process tree manager — list every process the pi-web ecosystem spawns (terminals, tunnels, subagents, external agents), with CPU/memory and subtree stop; samples only while the panel is open",
   "displayNameI18n": {
     "en": "Process Tree"
@@ -30,7 +30,7 @@
   "devDependencies": {
     "vite": "^6.4.3"
   },
-  "contentHash": "92d67313899c6559",
+  "contentHash": "18cbdbd58edb5a72",
   "dependencies": {
     "@aiti-ai/ext-shared": "^0.1.22"
   }

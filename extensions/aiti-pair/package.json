@@ -1,6 +1,6 @@
 {
   "name": "@aiti-ai/aiti-pair",
-  "version": "0.1.10",
+  "version": "0.1.11",
   "type": "module",
   "description": "Device interconnect over the bridge — paired devices (phone browsers / other computers / agent sessions / injected pages) exchange messages and files.",
   "displayNameI18n": {
@@ -24,7 +24,7 @@
   "bugs": {
     "url": "https://github.com/aiti-ai/aiti-ai/issues"
   },
-  "contentHash": "3e2a9f7bcaf5802c",
+  "contentHash": "308cafd2b600f1f1",
   "dependencies": {
     "@aiti-ai/ext-shared": "^0.1.22"
   }

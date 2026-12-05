@@ -1,6 +1,6 @@
 {
   "name": "@aiti-ai/aiti-agent-badge",
-  "version": "0.1.8",
+  "version": "0.1.9",
   "type": "module",
   "description": "Agent badge for the composer toolbar: current session agent, live/running state, hosting mode (in-process / subprocess / subprocess-detached) with a compact switch panel.",
   "displayNameI18n": {
@@ -32,7 +32,7 @@
   "bugs": {
     "url": "https://github.com/aiti-ai/aiti-ai/issues"
   },
-  "contentHash": "c4b94a390279cea7",
+  "contentHash": "cdeadaa264a9af55",
   "dependencies": {
     "@aiti-ai/ext-shared": "^0.1.22"
   }
