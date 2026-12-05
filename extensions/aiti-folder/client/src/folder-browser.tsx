@@ -395,7 +395,7 @@ export async function openTerminal(p: string, name?: string): Promise<string | n
         const m: any = ev.data;
         if (!m || m.source !== "aiti-cmd" || m.type !== "open-shell-result" || m.reqId !== reqId) return;
         window.removeEventListener("message", onMsg);
-        resolve(m.ok ? null : (m.error || "创建终端失败"));
+        resolve(m.ok ? null : (m.error || ct("files.openTerminalFailed")));
       };
       window.addEventListener("message", onMsg);
       try {
@@ -405,7 +405,7 @@ export async function openTerminal(p: string, name?: string): Promise<string | n
         resolve(e && e.message ? e.message : String(e));
         return;
       }
-      setTimeout(() => { window.removeEventListener("message", onMsg); resolve("主窗口未响应（aiti-cmd 未启用？）"); }, 4000);
+      setTimeout(() => { window.removeEventListener("message", onMsg); resolve(ct("files.mainWindowNoResponse")); }, 4000);
     });
   }
   // 主窗口：宿主统一入口（右侧工作区终端 tab；同 cwd 复用已开 tab，AppShell 单一入口防双开）。
@@ -420,7 +420,7 @@ export async function openTerminal(p: string, name?: string): Promise<string | n
   const bridge = (window as any).__aitiCmd;
   if (bridge && typeof bridge.openShell === "function") {
     const r = await bridge.openShell(p, name || lastSeg(p) || "bash");
-    return r && r.ok ? null : (r && r.error) || "创建终端失败";
+    return r && r.ok ? null : (r && r.error) || ct("files.openTerminalFailed");
   }
   try {
     const r = await fetch(apiUrl("/api/extensions/aiti-folder/open-terminal"), { method:"POST", headers:{"content-type":"application/json"}, body: JSON.stringify({ path: p }) });
@@ -509,13 +509,13 @@ function DirOpsMenu(props: { dir: string; hovered: boolean; onChanged: (dir: str
         const r = await fetch(apiUrl("/api/extensions/aiti-folder/upload-tree"), { method:"POST", body:fd });
         const d = await r.json().catch(()=>({}));
         if(!r.ok || !d.ok) setMsg({err: d.error||("HTTP "+r.status)});
-        else { setMsg({ok: "↑"+(d.uploaded||[]).length+" / 跳"+(d.skipped||[]).length}); setOpen(false); onChanged?.(dir); }
+        else { setMsg({ok: ct("files.uploadSummary", { up: (d.uploaded||[]).length, skip: (d.skipped||[]).length })}); setOpen(false); onChanged?.(dir); }
       } else {
         const fd = new FormData(); fd.append("directory", dir); (files as any[]).forEach(f=>fd.append("files", f, f.name));
         const r = await fetch(apiUrl("/api/files/upload?conflict=skip"), { method:"POST", body:fd });
         const d = await r.json().catch(()=>({}));
         if(!r.ok && !d.conflicts) setMsg({err: d.error||("HTTP "+r.status)});
-        else { setMsg({ok: "↑"+(d.uploaded||[]).length+" / 跳"+(d.skipped||[]).length}); setOpen(false); onChanged?.(dir); }
+        else { setMsg({ok: ct("files.uploadSummary", { up: (d.uploaded||[]).length, skip: (d.skipped||[]).length })}); setOpen(false); onChanged?.(dir); }
       }
     }catch(e:any){ setMsg({err: e&&e.message?e.message:String(e)}); }
     finally{ setBusy(false); }
@@ -592,7 +592,7 @@ function DirOpsMenu(props: { dir: string; hovered: boolean; onChanged: (dir: str
           ) : (renameMode ? (
             <div style={{display:"flex",flexDirection:"column",gap:6,padding:"2px 2px 4px"}}>
               <div style={{fontSize:11,color:"var(--text-dim,#888)",fontWeight:600}}>{tt("files.rename")}</div>
-              <input autoFocus value={renameName} onChange={e=>setRenameName(e.target.value)} onKeyDown={e=>{ if(e.key==="Enter") void doRenameDir(); if(e.key==="Escape") setRenameMode(false); }} placeholder={(tt("files.renamePlaceholder") as string)||"输入新文件名"}
+              <input autoFocus value={renameName} onChange={e=>setRenameName(e.target.value)} onKeyDown={e=>{ if(e.key==="Enter") void doRenameDir(); if(e.key==="Escape") setRenameMode(false); }} placeholder={(tt("files.renamePlaceholder") as string)||"New name"}
                 style={{width:"100%",boxSizing:"border-box",fontSize:12,fontFamily:"var(--font-mono,ui-monospace,monospace)",padding:"5px 8px",border:"1px solid var(--border,#d0d0d0)",borderRadius:5,outline:"none",background:"var(--bg,#fff)",color:"var(--text,#222)"}} />
               <div style={{display:"flex",gap:6,justifyContent:"flex-end"}}>
                 <button type="button" onClick={()=>setRenameMode(false)} style={{...createBtnStyle,background:"transparent",border:"1px solid var(--border,#d0d0d0)",color:"var(--text,#222)"}}>{tt("files.cancel")}</button>
@@ -710,7 +710,7 @@ function FileOpsMenu(props: { filePath: string; cwd: string; root: string; onOpe
           {renameMode ? (
             <div key="ri" style={{display:"flex",flexDirection:"column",gap:6,padding:"2px 2px 4px"}}>
               <div style={{fontSize:11,color:"var(--text-dim,#888)",fontWeight:600}}>{tt("files.rename")}</div>
-              <input autoFocus value={renameName} onChange={e=>setRenameName(e.target.value)} onKeyDown={e=>{ if(e.key==="Enter") void doRenameFile(); if(e.key==="Escape") setRenameMode(false); }} placeholder={(tt("files.renamePlaceholder") as string)||"输入新文件名"}
+              <input autoFocus value={renameName} onChange={e=>setRenameName(e.target.value)} onKeyDown={e=>{ if(e.key==="Enter") void doRenameFile(); if(e.key==="Escape") setRenameMode(false); }} placeholder={(tt("files.renamePlaceholder") as string)||"New name"}
                 style={{width:"100%",boxSizing:"border-box",fontSize:12,fontFamily:"var(--font-mono,ui-monospace,monospace)",padding:"5px 8px",border:"1px solid var(--border,#d0d0d0)",borderRadius:5,outline:"none",background:"var(--bg,#fff)",color:"var(--text,#222)"}} />
               <div style={{display:"flex",gap:6,justifyContent:"flex-end"}}>
                 <button type="button" onClick={()=>setRenameMode(false)} style={{...createBtnStyle,background:"transparent",border:"1px solid var(--border,#d0d0d0)",color:"var(--text,#222)"}}>{tt("files.cancel")}</button>
@@ -746,7 +746,7 @@ function FileOpsMenu(props: { filePath: string; cwd: string; root: string; onOpe
             // 原行内快捷钮已收编进此组（2026-11-24 用户拍板：行内与菜单统一）
             gitOp ? [
               menuItem(staged ? <MiMinus/> : <MiPlus/>, staged ? tt("files.unstage") : tt("files.stage"), () => gitOp(staged ? "unstage" : "stage", relFromBase(filePath, root) || filePath), "gst"),
-              menuItem(<MiGitCompare/>, "查看 Git Diff", () => { try { openFileDiff(filePath, filePath.split("/").pop() || filePath); } catch (_) { /* noop */ } }, "gdf"),
+              menuItem(<MiGitCompare/>, ct("git.viewFileDiff"), () => { try { openFileDiff(filePath, filePath.split("/").pop() || filePath); } catch (_) { /* noop */ } }, "gdf"),
               menuItem(<MiUndo/>, ct("git.discardTitle"), () => { const un = !!gitIgnore; const msg = un ? ct("git.discardUntrackedConfirm") : ct("git.discardConfirm", { path: relFromBase(filePath, root) || filePath }); const run = () => { if (un) { onTrash({ path: filePath, name: filePath.split("/").pop() || filePath, isDir: false }); } else { gitOp("discard", relFromBase(filePath, root) || filePath); } }; if (onRequestDiscard) { onRequestDiscard({ title: ct("git.discardTitle"), message: msg, run }); } else if (window.confirm(msg)) { run(); } }, "gds"),
               gitIgnore ? menuItem(<MiEyeOff/>, tt("files.gitIgnoreAdd"), gitIgnore, "gi") : null,
             ] : null,
@@ -896,7 +896,7 @@ export function ChangesList(p: {
           // Unstage is lossless (files go back to the worktree): no confirm.
           { id: "unstage-all", title: ct("git.unstageTitle") + " ×" + stagedRows.length, label: "−", run: async () => { const st = await git.opPaths("unstage", stagedRows.map((r) => r.rel)); if (st !== 200) setMsg?.({ err: "HTTP " + st }); else setMsg?.({ ok: ct("git.unstageTitle") + " ✓ ×" + stagedRows.length }); } },
           // Discard-all is destructive: in-page confirm (tracked files restore to the last commit).
-          { id: "discard-all", title: ct("git.discardTitle") + " ×" + stagedRows.length, label: "✕", color: "#d6a84b", confirm: ct("git.discardConfirm", { path: stagedRows.length + " 个文件" }), run: async () => { const st = await git.opPaths("discard", stagedRows.map((r) => r.rel)); if (st !== 200) setMsg?.({ err: "HTTP " + st }); } },
+          { id: "discard-all", title: ct("git.discardTitle") + " ×" + stagedRows.length, label: "✕", color: "#d6a84b", confirm: ct("git.discardConfirm", { path: ct("git.countFiles", { count: stagedRows.length }) }), run: async () => { const st = await git.opPaths("discard", stagedRows.map((r) => r.rel)); if (st !== 200) setMsg?.({ err: "HTTP " + st }); } },
         ]} />
       ) : null}
       {(git.avail === true ? stagedRows : []).map(rowEl)}
@@ -906,7 +906,7 @@ export function ChangesList(p: {
           { id: "stage-all", title: ct("git.stageTitle") + " ×" + unstagedRows.length, label: "＋", run: async () => { const st = await git.opPaths("stage", unstagedRows.map((r) => r.rel)); if (st !== 200) setMsg?.({ err: "HTTP " + st }); else setMsg?.({ ok: ct("git.stageTitle") + " ✓ ×" + unstagedRows.length }); } },
           // Discard-all is destructive: in-page confirm (tracked restore to last commit;
           // untracked go to the trash, restorable).
-          { id: "discard-all", title: ct("git.discardTitle") + " ×" + unstagedRows.length, label: "✕", color: "#d6a84b", confirm: "将丢弃 " + unstagedRows.length + " 个文件的更改？（未跟踪文件移入回收站，已跟踪文件恢复到上次提交）", run: async () => { const st = await git.opPaths("discard", unstagedRows.map((r) => r.rel)); if (st !== 200) setMsg?.({ err: "HTTP " + st }); } },
+          { id: "discard-all", title: ct("git.discardTitle") + " ×" + unstagedRows.length, label: "✕", color: "#d6a84b", confirm: ct("git.discardManyConfirm", { count: unstagedRows.length }), run: async () => { const st = await git.opPaths("discard", unstagedRows.map((r) => r.rel)); if (st !== 200) setMsg?.({ err: "HTTP " + st }); } },
         ]} />
       ) : null}
       {unstagedRows.map(rowEl)}
@@ -2261,11 +2261,11 @@ export function FolderBrowser(props: any) {
             </div>
           ) : null}
         </div>
-        {uploadMsg ? <span style={{fontSize:10,color:uploadMsg.err?"var(--danger, #f87171)":(uploadMsg.ok?"var(--ok, #4ade80)":"var(--text-muted)"),overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap",marginLeft:2}} title={String(uploadMsg.err||"")}>{uploadMsg.err ? uploadMsg.err : (uploadMsg.ok ? uploadMsg.ok : ((uploadMsg.up||0)+"↑ / "+(uploadMsg.skip||0)+"跳 / "+(uploadMsg.err||0)+"错"))}</span> : null}
+        {uploadMsg ? <span style={{fontSize:10,color:uploadMsg.err?"var(--danger, #f87171)":(uploadMsg.ok?"var(--ok, #4ade80)":"var(--text-muted)"),overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap",marginLeft:2}} title={String(uploadMsg.err||"")}>{uploadMsg.err ? uploadMsg.err : (uploadMsg.ok ? uploadMsg.ok : ct("files.uploadToolbarSummary", { up: uploadMsg.up||0, skip: uploadMsg.skip||0, err: uploadMsg.err||0 }))}</span> : null}
       </div>)}
       {dockHoist && uploadMsg ? (
         <div style={{ padding:"3px 8px", fontSize:10, borderBottom:"1px solid var(--border)", background:"var(--bg-panel)", color: uploadMsg.err ? "var(--danger, #f87171)" : (uploadMsg.ok ? "var(--ok, #4ade80)" : "var(--text-muted)"), overflow:"hidden", textOverflow:"ellipsis", whiteSpace:"nowrap", flexShrink:0 }} title={String(uploadMsg.err||"")}>
-          {uploadMsg.err ? uploadMsg.err : (uploadMsg.ok ? uploadMsg.ok : ((uploadMsg.up||0)+"↑ / "+(uploadMsg.skip||0)+"跳 / "+(uploadMsg.err||0)+"错"))}
+          {uploadMsg.err ? uploadMsg.err : (uploadMsg.ok ? uploadMsg.ok : ct("files.uploadToolbarSummary", { up: uploadMsg.up||0, skip: uploadMsg.skip||0, err: uploadMsg.err||0 }))}
         </div>
       ) : null}
       {/* Hidden upload inputs: rendered permanently outside the toolbar row (dock mode does not
