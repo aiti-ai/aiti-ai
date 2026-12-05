@@ -2591,17 +2591,17 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
                 const noticeLines = options.messageOverride ? [] as ExtensionNoticeLine[] : takeExtensionNoticesThrough(idx);
                 if (noticeLines.length > 0) {
                   renderedView = (
-                    <>
+                    <Fragment key={`${keyPrefix}-notice-${messageKey}`}>
                       {noticeLines.map((notice) => (
                         <ExtensionNoticeLineRow key={`ext-notify-${notice.id}`} notice={notice} />
                       ))}
                       {renderedView}
-                    </>
+                    </Fragment>
                   );
                 }
                 if (veiled && renderedView != null) {
                   renderedView = (
-                    <div style={{ position: "relative", opacity: 0.55, transition: "opacity 0.15s" }}>
+                    <div key={`${keyPrefix}-veil-${messageKey}`} style={{ position: "relative", opacity: 0.55, transition: "opacity 0.15s" }}>
                       {renderedView}
                       <div aria-hidden style={{ position: "absolute", inset: 0, background: "rgba(127,127,127,0.10)", pointerEvents: "none" }} />
                     </div>
@@ -2609,7 +2609,7 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
                 }
                 if (editFromHereMarkIdx >= 0 && idx === editFromHereMarkIdx + 1 && renderedView != null) {
                   renderedView = (
-                    <>
+                    <Fragment key={`${keyPrefix}-mark-${messageKey}`}>
                       <div style={{ display: "flex", alignItems: "center", gap: 10, padding: "5px 12px", margin: "6px 0", borderRadius: 6, background: "rgba(59,130,246,0.08)", border: "1px solid rgba(59,130,246,0.22)", fontSize: 11, color: "var(--text-dim)" }}>
                         <span style={{ flex: 1 }}>{t("chat.editHereVeilHint")}</span>
                         <button
@@ -2622,7 +2622,7 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
                         </button>
                       </div>
                       {renderedView}
-                    </>
+                    </Fragment>
                   );
                 }
                 if (!isVisible || currentRefIdx === undefined) return renderedView;
