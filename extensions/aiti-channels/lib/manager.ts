@@ -635,7 +635,18 @@ export function saveInstance(inst: ChannelInstance) {
   // operate on the RAW file list — listInstances() merges the default entry,
   // writing that merged view back would resurrect/duplicate it; drop only the
   // entry being saved (a stored default override must survive other saves)
-  const list = storedInstances().filter((i) => i.id !== inst.id);
+  const prevList = storedInstances();
+  // 幂等短路：条目已存在且持久化字段完全一致时不写盘。instances.json 的任何
+  // 写入都会触发 aiti-channels 扩展热重载（client 重挂 → 打开中的对话框被
+  // 关闭）——bootstrap 每次都会 ensureInstance，不短路的话面板流程会在
+  // 「一键准备」后凭空丢一个对话框（2026-12-05 录制流程实测）。
+  const prev = prevList.find((i) => i.id === inst.id);
+  const persisted = ["id", "name", "config", "dataDir", "bin", "logFile", "acpTcpPort", "lifecycle"] as const;
+  if (prev) {
+    const same = persisted.every((k) => JSON.stringify((prev as any)[k]) === JSON.stringify((inst as any)[k]));
+    if (same) return;
+  }
+  const list = prevList.filter((i) => i.id !== inst.id);
   if (inst.id === "default") {
     // default exists outside the registry file; store only the override fields
     const defOnly: ChannelInstance = { id: "default", name: inst.name, config: inst.config, dataDir: inst.dataDir };
