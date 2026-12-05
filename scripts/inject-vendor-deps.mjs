@@ -4,7 +4,7 @@
 // 用法：node scripts/inject-vendor-deps.mjs <package.json> <vendorDir>
 import { readFileSync, writeFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
-import { execSync } from "node:child_process";
+import { execFileSync } from "node:child_process";
 
 const [pjPath, vendorDir] = process.argv.slice(2);
 if (!pjPath || !vendorDir) {
@@ -14,9 +14,9 @@ if (!pjPath || !vendorDir) {
 const p = JSON.parse(readFileSync(pjPath, "utf8"));
 const map = {};
 for (const t of readdirSync(vendorDir).filter((f) => f.endsWith(".tgz"))) {
-  const out = execSync(`tar xzf ${JSON.stringify(join(vendorDir, t))} -O package/package.json`, {
+  const out = execFileSync("tar", ["xzf", join(vendorDir, t), "-O", "package/package.json"], {
     windowsHide: true,
-    encoding: "utf8", shell: true,
+    encoding: "utf8",
   });
   map[JSON.parse(out).name] = `file:${join(vendorDir, t)}`;
 }

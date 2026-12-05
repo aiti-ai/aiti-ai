@@ -95,3 +95,4 @@ cache/logs/*.log
 extensions/*/package-lock.json
 *.log
 dist/
+.next.pre-*

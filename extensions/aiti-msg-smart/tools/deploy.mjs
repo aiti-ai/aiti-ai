@@ -15,7 +15,7 @@ import { copyFileSync, mkdirSync } from "node:fs";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { homedir } from "node:os";
-import { execSync } from "node:child_process";
+import { execFileSync } from "node:child_process";
 import { deployCommit } from "@aiti-ai/ext-shared/deploy-commit";
 
 // client TS 残留检查（.mjs 里是合法 JS 语法检查不报、运行时必炸；FAIL 即部署失败）
@@ -32,7 +32,7 @@ const DEST_DIRS = [
 
 // 1) 构建 client
 console.log("[deploy] 构建 client bundle…");
-execSync("node " + resolve(root, "tools/build-client.mjs"), { cwd: root, stdio: "inherit" });
+execFileSync(process.execPath, [resolve(root, "tools/build-client.mjs")], { cwd: root, stdio: "inherit" });
 
 // 2) 服务端源码（manifest）
 for (const extDir of DEST_DIRS) {
