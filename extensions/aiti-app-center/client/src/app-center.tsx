@@ -772,6 +772,19 @@ export function AppCenter(props: { ctx: Record<string, any>; header?: any; empty
   };
   const onRun = (app: AppDescriptor) => {
     if (app.kind === "toggle") { onToggleFeature(app); return; }
+    // Coordinate-dependent widgets route to their dialog card instead of the live
+    // component: session-manager's tag picker anchors to the real click point, which a
+    // synthetic tile click can't provide — the Tag manager dialog (same feature:
+    // view/edit/assign) opens without coordinates. Falls through to bar delegation when
+    // the dialog card isn't in the catalog (older session-manager).
+    // Session tags widget: the inline TagPicker anchors to real click coordinates —
+    // route to session-manager's own service instead (opens the Tag manager dialog:
+    // view/edit/assign/delete, coordinate-free). Service absent (older host) → fall
+    // through to bar delegation.
+    if (app.kind === "widget" && app.id === "widget:session-manager:tags") {
+      const svc = (ctx.getExtService as ((k: string) => unknown) | undefined)?.("session-manager.tags.open") as { open?: () => void } | undefined;
+      if (svc?.open) { svc.open(); onItemRun?.(); return; }
+    }
     app.run();
     // Executing cards (action/panel/manage/builtin) notify the host after run() (the ⋯ panel
     // form closes its panel; the sidebar filler form has no callback → zero impact). Toggle
