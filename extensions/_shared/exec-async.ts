@@ -25,8 +25,6 @@ export interface ExecAsyncOpts {
   maxBuffer?: number;
   /** stdin input (e.g. sqlcipher decryption): a string is written then auto-ended */
   input?: string;
-  /** shell passthrough (only when args cannot be an array; default false) */
-  shell?: boolean;
 }
 
 /** execFileSync-compatible error shape: callers' catch (e) { e.stderr/e.stdout/e.status } works as-is */
@@ -48,11 +46,12 @@ const DEFAULT_TIMEOUT_MS = 120_000;
  */
 export function execFileAsync(bin: string, args: string[], opts: ExecAsyncOpts = {}): Promise<string> {
   return new Promise((resolve, reject) => {
+    // No shell: bin/args come from callers as an argv array, so no shell ever interprets them
+    // (a .cmd/.bat on Windows needs `spawn` with shell at the call site, not here).
     const child = spawn(bin, args, {
       windowsHide: true,
       ...(opts.cwd ? { cwd: opts.cwd } : {}),
       ...(opts.env ? { env: opts.env } : {}),
-      ...(opts.shell ? { shell: true } : {}),
       stdio: [opts.input != null ? "pipe" : "ignore", "pipe", "pipe"],
     });
 
