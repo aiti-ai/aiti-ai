@@ -1646,7 +1646,7 @@ export function initSuggest(apiUrl: (p: string) => string) {
     if (it.kind === "session") { sugApplySession(it); return; }
     if (it.kind === "app") { sugRunApp(it); return; } // 应用命令候选：直接执行，不填入（键盘 ↑↓+Enter 显式选中路径）
     const ta = SUG.ta; if (!ta) return;
-    const insert = it.kind === "cmd" ? (it.cmd || it.name) : (it.text || it.name);
+    const insert = it.kind === "cmd" ? (it.cmd || it.name) : it.kind === "arg" ? (it.value || it.name) : (it.text || it.name);
     const rest = ta.value.slice(SUG.anchorCaret);
     const next = ta.value.slice(0, SUG.anchorStart) + insert + rest;
     const caret = SUG.anchorStart + insert.length;
@@ -1773,13 +1773,68 @@ export function initSuggest(apiUrl: (p: string) => string) {
   function inCommandContext(ta) {
     return Boolean(ta && String(ta.value ?? "").trimStart().startsWith("/"));
   }
+  /**
+   * Mirror of lib/composer-argument-completion.ts (upstream #1829): which text a command's
+   * argument completes (command name, prefix, range). Copied because the extension bundle does
+   * not import host modules.
+   */
+  function argumentCompletionTarget(value, caret) {
+    const before = value.slice(0, caret);
+    const leading = before.length - before.trimStart().length;
+    const text = before.trimStart();
+    if (!text.startsWith("/")) return null;
+    const separator = text.indexOf(" ");
+    if (separator <= 0) return null;
+    return {
+      commandName: text.slice(1, separator),
+      prefix: text.slice(separator + 1),
+      start: leading + separator + 1,
+      end: caret,
+    };
+  }
+
+  /** Command argument candidates: the host's get_argument_completions RPC, rendered in this panel. */
+  async function sugArgumentPalette(ta) {
+    const value = ta.value || "";
+    const caret = ta.selectionStart ?? value.length;
+    const target = argumentCompletionTarget(value, caret);
+    const complete = AC.extra && AC.extra.requestArgumentCompletions;
+    if (!target || typeof complete !== "function" || caret !== (ta.selectionEnd ?? caret)) { sugClose(); return; }
+    SUG.aborter?.abort();
+    const controller = new AbortController();
+    SUG.aborter = controller;
+    let items = null;
+    try { items = await complete(target.commandName, target.prefix, controller.signal); } catch { items = null; }
+    if (controller.signal.aborted) return;
+    // Superseded by a newer value/caret: drop this answer.
+    if ((ta.value || "") !== value || (ta.selectionStart ?? 0) !== caret) return;
+    const list = Array.isArray(items) ? items : [];
+    if (!list.length) { sugClose(); return; }
+    SUG.q = value;
+    SUG.ta = ta;
+    SUG.anchorStart = target.start;
+    SUG.anchorCaret = target.end;
+    SUG.idx = -1;
+    SUG.moved = false;
+    SUG.items = list.map((it) => ({
+      kind: "arg",
+      value: String(it.value ?? ""),
+      name: String(it.value ?? ""),
+      text: String(it.description ?? it.label ?? ""),
+    }));
+    sugActive = true;
+    acClearGhost();
+    sugRender();
+  }
+
   function sugSchedule(ta) {
     if (SUG.timer) clearTimeout(SUG.timer);
     SUG.timer = setTimeout(() => {
-      // The host menu (slash picker / argument palette) owns the composer: never stack candidates.
+      // Command context: this panel owns the popup (the host slash menu is closed once a space follows
+      // the command name; a bare `/cmd` yields no target and closes here).
+      if (inCommandContext(ta)) { void sugArgumentPalette(ta); return; }
+      // Other host menus (history / @ / slash) own the composer: never stack candidates.
       if (AC.extra && AC.extra.menuOpen) { sugClose(); return; }
-      // Command context: the upstream command/argument palette is the only popup; no suggestions.
-      if (inCommandContext(ta)) { sugClose(); return; }
       const caret = ta.selectionStart ?? ta.value.length;
       const w = sugWordAt(ta.value, caret);
       if (!w) { sugClose(); return; }
@@ -1808,9 +1863,10 @@ export function initSuggest(apiUrl: (p: string) => string) {
   async function sugOnInput(e) {
     const ta = e.target;
     if (!isChatInput(ta)) return;
+    // Command context first: the argument palette is this extension's own popup, so a host menu
+    // state from the previous render must not swallow the schedule.
+    if (inCommandContext(ta)) { sugSchedule(ta); return; }
     if (AC.extra && AC.extra.menuOpen) { sugClose(); return; }  // leave slash/@/history pickers alone while open (no SUG during @file input)
-    // Command context: the upstream command/argument palette is the only popup; no suggestions.
-    if (inCommandContext(ta)) { sugClose(); return; }
     await acFeatures(false); // make sure features are ready first (avoids a first-input race: intercepting before the suggest flag arrives)
     if (!AC.feats.suggest && !AC.feats.commandHints && !AC.feats.sessionReference) { sugClose(); return; } // suppressed only when suggest, command hints AND the # session picker are all off
     // input during IME composition (isComposing=true): don't schedule, but clear the debounce;
@@ -1830,7 +1886,7 @@ export function initSuggest(apiUrl: (p: string) => string) {
     const ta = document.querySelector("textarea[data-chat-input]");
     if (!ta) { sugClose(); return; }
     if (AC.extra && AC.extra.menuOpen) { sugClose(); nlRefresh(); return; } // picker open, same as sugOnInput: clear only, no scheduling
-    if (inCommandContext(ta)) { sugClose(); nlRefresh(); return; } // command context: palette only
+    if (inCommandContext(ta)) { sugSchedule(ta); nlRefresh(); return; } // command context: palette only
     sugClose();       // stale candidates (includes aborter canceling in-flight requests + barClear("suggest"))
     nlRefresh();      // wrap-pill recompute (if the pills aren't wanted either after clearing candidates → acHideBar collapses the whole bar)
     await acFeatures(false);
