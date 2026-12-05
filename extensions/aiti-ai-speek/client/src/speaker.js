@@ -1188,7 +1188,8 @@ export function startFollowFromPageTop(sessionId) {
 }
 
 /** 点击「朗读这条」：从指定消息开始读 */
-export function readMessageFrom(text, sourceId, sessionId) {
+/** 点击「朗读这条」：从指定消息开始读（异步：列表/文本映射需先加载） */
+export async function readMessageFrom(text, sourceId, sessionId) {
   if (!sourceId || !sessionId) return;
   lastReadPos[sessionId] = sourceId; saveLastReadPos();
   // 点读即进入跟读态并弹出控制条（否则无声朗读无控制；工具栏再点跟读会再启一轮 → 双声）
@@ -1200,7 +1201,21 @@ export function readMessageFrom(text, sourceId, sessionId) {
   persist();
   notify();
   if (!state.pageFocused) { pendingReadOnFocus = sessionId; return; }
-  playAtSourceId(sessionId, sourceId, { noMinChars: true });
+  // The host passes the page's entry id (`ext-<i>` for live/bridged sessions) while the read
+  // list uses file entry ids — the id never matches, playAtSourceId fell back to the list head,
+  // so "Read aloud" on a hovered paragraph appeared to do nothing (or read the wrong message).
+  // Map the clicked message onto the list by its text before starting.
+  await ensureSessionLoaded(sessionId);
+  const list = state.msgList[sessionId] || [];
+  let target = sourceId;
+  if (list.length && !list.some((it) => it && it.id === sourceId)) {
+    try {
+      const mapped = await pickStartIdByText(sessionId, list, { sourceId, startTexts: [String(text || "").slice(0, 400)] });
+      if (mapped) target = mapped;
+    } catch { /* keep the raw id (falls back to the list head) */ }
+  }
+  if (target !== sourceId) { lastReadPos[sessionId] = target; saveLastReadPos(); }
+  playAtSourceId(sessionId, target, { noMinChars: true, startText: text });
 }
 
 /** 核心：从 msgList 里 sourceId 对应的位置开始播一整批（READ_LIMIT 条） */
