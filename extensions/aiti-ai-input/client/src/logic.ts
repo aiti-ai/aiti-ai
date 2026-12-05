@@ -1769,9 +1769,17 @@ export function initSuggest(apiUrl: (p: string) => string) {
   // Debounced reschedule (shared by sugOnInput and the host value-written event): re-evaluate the
   // trigger word from the current value/caret — no word / too short → sugClose (clears suggest/app
   // candidates); word found → sugTrigger re-fetches candidates
+  /** Command context: the value starts with `/` (the slash picker / argument palette owns the composer). */
+  function inCommandContext(ta) {
+    return Boolean(ta && String(ta.value ?? "").trimStart().startsWith("/"));
+  }
   function sugSchedule(ta) {
     if (SUG.timer) clearTimeout(SUG.timer);
     SUG.timer = setTimeout(() => {
+      // The host menu (slash picker / argument palette) owns the composer: never stack candidates.
+      if (AC.extra && AC.extra.menuOpen) { sugClose(); return; }
+      // Command context: the upstream command/argument palette is the only popup; no suggestions.
+      if (inCommandContext(ta)) { sugClose(); return; }
       const caret = ta.selectionStart ?? ta.value.length;
       const w = sugWordAt(ta.value, caret);
       if (!w) { sugClose(); return; }
@@ -1801,6 +1809,8 @@ export function initSuggest(apiUrl: (p: string) => string) {
     const ta = e.target;
     if (!isChatInput(ta)) return;
     if (AC.extra && AC.extra.menuOpen) { sugClose(); return; }  // leave slash/@/history pickers alone while open (no SUG during @file input)
+    // Command context: the upstream command/argument palette is the only popup; no suggestions.
+    if (inCommandContext(ta)) { sugClose(); return; }
     await acFeatures(false); // make sure features are ready first (avoids a first-input race: intercepting before the suggest flag arrives)
     if (!AC.feats.suggest && !AC.feats.commandHints && !AC.feats.sessionReference) { sugClose(); return; } // suppressed only when suggest, command hints AND the # session picker are all off
     // input during IME composition (isComposing=true): don't schedule, but clear the debounce;
@@ -1820,6 +1830,7 @@ export function initSuggest(apiUrl: (p: string) => string) {
     const ta = document.querySelector("textarea[data-chat-input]");
     if (!ta) { sugClose(); return; }
     if (AC.extra && AC.extra.menuOpen) { sugClose(); nlRefresh(); return; } // picker open, same as sugOnInput: clear only, no scheduling
+    if (inCommandContext(ta)) { sugClose(); nlRefresh(); return; } // command context: palette only
     sugClose();       // stale candidates (includes aborter canceling in-flight requests + barClear("suggest"))
     nlRefresh();      // wrap-pill recompute (if the pills aren't wanted either after clearing candidates → acHideBar collapses the whole bar)
     await acFeatures(false);
