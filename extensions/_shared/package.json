@@ -22,6 +22,7 @@
     "./deploy-commit": "./deploy-commit.mjs",
     "./deploy-target": "./deploy-target.mjs",
     "./dev-pack": "./dev-pack.mjs",
+    "./dialog-corner-group": "./dialog-corner-group.ts",
     "./directory-picker": "./directory-picker.tsx",
     "./directory-picker-dom": "./directory-picker-dom.ts",
     "./dock-icons": "./dock-icons.ts",
