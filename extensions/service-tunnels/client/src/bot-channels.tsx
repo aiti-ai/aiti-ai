@@ -302,6 +302,19 @@ export function BotChannelsColumn() {
     </>
   );
 
+  /** openExtman: open the extension manager and focus aiti-channels (false when extman is absent; the caller shows the hint). */
+  const openExtman = async (): Promise<boolean> => {
+    type Svc = { (extId?: string): void };
+    let svc = extSvc<Svc>("aiti-extman.open");
+    if (!svc) {
+      const mat = ensureMaterialized("aiti-extman");
+      if (mat) { try { await mat; } catch { /* ignore */ } }
+      svc = extSvc<Svc>("aiti-extman.open");
+    }
+    if (typeof svc === "function") { svc("aiti-channels"); return true; }
+    return false;
+  };
+
   // —— 非 ready：状态说明 + 就地动作（v2：needBin/needConfig 就地完成）——
   if (state.phase !== "ready") {
     const meta: { label: string; run: () => void } =
@@ -428,10 +441,12 @@ export function BotChannelsColumn() {
   }
 
   // —— 绑定视图：内联扫码（weixin）或凭证表单（其他） ——
-  if (openProject && bindType) {
+  // Zero-project (admin-only bootstrap) binding: view.project falls back to the
+  // host workspace name, so the form must not depend on openProject being set.
+  if (bindType && view?.project) {
     const fields = PLATFORM_FIELDS[bindType];
     const docs = PLATFORM_DOCS[bindType];
-    const project = openProject.name;
+    const project = view.project;
     return (
       <div data-bot-channels="1" style={{ display: "flex", flexDirection: "column", gap: 8 }}>
         {heading}
