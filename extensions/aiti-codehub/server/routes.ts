@@ -222,6 +222,13 @@ function errorResponse(e: unknown): Response {
   return json({ ok: false, code: "server", error: sanitizeErrorText(message) }, 500);
 }
 
+/** Trim trailing slashes without a regex: /\/+$/ backtracks quadratically on slash runs. */
+function trimTrailingSlashes(s: string): string {
+  let end = s.length;
+  while (end > 0 && s[end - 1] === "/") end--;
+  return s.slice(0, end);
+}
+
 export async function api(req: Request, ctx: { path?: string[]; searchParams?: URLSearchParams }): Promise<Response | null> {
   const path = ctx.path || [];
   const q = ctx.searchParams || new URL(req.url).searchParams;
@@ -235,7 +242,7 @@ export async function api(req: Request, ctx: { path?: string[]; searchParams?: U
         const platform = String(body.platform || "").trim();
         const adapter = getRegistry().get(platform);
         if (!adapter) throw new ForgeHttpError(`unknown provider: ${platform || "(missing)"}`, { status: 404, code: "not_found" });
-        const baseUrl = typeof body.baseUrl === "string" ? body.baseUrl.trim().replace(/\/+$/, "") : "";
+        const baseUrl = typeof body.baseUrl === "string" ? trimTrailingSlashes(body.baseUrl.trim()) : "";
         if (baseUrl) validateBaseUrl(adapter, baseUrl);
         const alias = String(body.alias || "").trim() || `Account ${getStore().instancesOf(platform).length + 1}`;
         const authType = body.authType === "oauth" ? "oauth" : body.authType === "gh" ? "gh" : "pat";

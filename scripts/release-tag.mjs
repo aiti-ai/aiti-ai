@@ -47,7 +47,7 @@ export function parseReleaseVersion(version) {
 
 /** 从既有 tag 名单里算同一上游基线的下一个构建号（无则 1） */
 export function nextForkNumber(tags, coreVersion) {
-  const re = new RegExp(`^v${coreVersion.replace(/\./g, "\\.")}-aiti\\.(\\d+)$`);
+  const re = new RegExp(`^v${coreVersion.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}-aiti\\.(\\d+)$`);
   let max = 0;
   for (const t of tags) {
     const m = re.exec(t);

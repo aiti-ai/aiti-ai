@@ -48,6 +48,12 @@ function json(body: unknown, status = 200, headers: Record<string, string> = {})
   });
 }
 
+// Exception details (message/stack) stay server-side: log the caught error and return
+// only fixed strings to the client (CodeQL js/stack-trace-exposure).
+function logServerError(where: string, e: unknown): void {
+  console.error(`[session-manager] ${where}:`, e);
+}
+
 export interface ExtApiCtx {
   configDir: string;
   /** 缓存区（三目录对称：<extRoot>/cache）；旧宿主/测试缺省时由 dirname(configDir) 推导 */
@@ -177,7 +183,8 @@ async function moveEndpoint(ctx: ExtApiCtx, body: Record<string, unknown> | null
   } catch (e) {
     // 失败清理：tmp 残留会阻断下一次 wx 写入
     try { if (existsSync(tmp)) unlinkSync(tmp); } catch { /* best effort */ }
-    return json({ error: e instanceof Error ? e.message : String(e) }, 500);
+    logServerError(`move session ${sessionId}`, e);
+    return json({ error: "session file move failed" }, 500);
   }
 
   invalidatePiSessionCaches(sessionId, s.path, newPath);
@@ -249,7 +256,8 @@ async function moveBatchEndpoint(ctx: ExtApiCtx, body: Record<string, unknown> |
       moved.push({ sessionId, path: newPath, cwd: targetCwd });
     } catch (e) {
       try { if (existsSync(tmp)) unlinkSync(tmp); } catch { /* best effort */ }
-      skipped.push({ sessionId, reason: e instanceof Error ? e.message : String(e) });
+      logServerError(`move session ${sessionId}`, e);
+      skipped.push({ sessionId, reason: "session file move failed" });
     }
   }
 
@@ -815,14 +823,14 @@ async function mergedSessionsEndpoint(ctx: ExtApiCtx, req?: Request, body?: Reco
     } catch {
       payload = Object.keys(s).sort().map((k) => `${k}=${String(s[k])}`).join("|");
     }
-    return createHash("sha1").update(payload).digest("hex").slice(0, 16);
+    return createHash("sha256").update(payload).digest("hex").slice(0, 16);
   };
   const rowRevs = new Map<string, string>();
   for (const s of [...sessions, ...archived]) {
     const rec = s as Record<string, unknown>;
     rowRevs.set(String(rec.id), rowRevOf(rec));
   }
-  const etag = `"${createHash("sha1").update([...rowRevs.values()].join("|")).digest("hex")}"`;
+  const etag = `"${createHash("sha256").update([...rowRevs.values()].join("|")).digest("hex")}"`;
   // 冷启动窗口（restart 后 60s）：扫描/sqlite 索引/外部源未达稳态，首轮可能残缺；
   // 禁用 patch 一律全量，避免把冷启动残缺差量当删除传播给未刷新的旧页面。
   const etagBare = etag.replace(/"/g, "");
@@ -918,8 +926,9 @@ function relatedDocsEndpoint(ctx: ExtApiCtx): Response {
     }
     const docs = (s.docsOfSession(sid) as any[]) ?? [];
     return json({ ok: true, sessionId: sid, available: true, docs });
-  } catch (e: any) {
-    return json({ ok: true, sessionId: sid, available: false, docs: [], error: String(e?.message ?? e) });
+  } catch (e) {
+    logServerError(`docs of session ${sid}`, e);
+    return json({ ok: true, sessionId: sid, available: false, docs: [], error: "docs lookup failed" });
   }
 }
 
@@ -950,8 +959,9 @@ function docSessionsEndpoint(ctx: ExtApiCtx): Response {
     }
     const sessions = matched ? ((s.sessionsOfDoc(docId) as any[]) ?? []) : [];
     return json({ ok: true, docId, available: true, matched, snippet, sessions });
-  } catch (e: any) {
-    return json({ ok: true, docId, available: false, sessions: [], error: String(e?.message ?? e) });
+  } catch (e) {
+    logServerError(`sessions of doc ${docId}`, e);
+    return json({ ok: true, docId, available: false, sessions: [], error: "doc sessions lookup failed" });
   }
 }
 
@@ -989,8 +999,9 @@ function docListEndpoint(ctx: ExtApiCtx): Response {
       mtimeMs: d.mtimeMs,
     }));
     return json({ ok: true, available: true, docs });
-  } catch (e: any) {
-    return json({ ok: true, available: false, docs: [], error: String(e?.message ?? e) });
+  } catch (e) {
+    logServerError("doc list", e);
+    return json({ ok: true, available: false, docs: [], error: "doc list failed" });
   }
 }
 
@@ -1003,7 +1014,7 @@ async function parseExtSession(ctx: ExtApiCtx, id: string): Promise<
   const resolved = resolveExtId(ctx.configDir, id);
   if (!resolved) return { ok: false, status: 400, error: "unknown agent" };
   let refs: Awaited<ReturnType<typeof resolved.adapter.list>>;
-  try { refs = await resolved.adapter.list(); } catch (e) { return { ok: false, status: 503, error: `source list failed: ${String(e)}` }; }
+  try { refs = await resolved.adapter.list(); } catch (e) { logServerError(`source list ${id}`, e); return { ok: false, status: 503, error: "source list failed" }; }
   const ref = refs.find((r) => r.sid === resolved.sid);
   if (!ref) return { ok: false, status: 404, error: "not found" };
   const parsed = await resolved.adapter.parse(ref);
@@ -1032,7 +1043,7 @@ async function buildJsonExportPayload(ctx: ExtApiCtx, id: string): Promise<
   let raw: string;
   // Async read: exported session files can reach tens of MB; a sync read would block the
   // host event loop (same rule as the >8MB sync-read ban elsewhere in this extension).
-  try { raw = await fsp.readFile(filePath, "utf8"); } catch (e) { return { ok: false, status: 500, error: `read failed: ${e instanceof Error ? e.message : String(e)}` }; }
+  try { raw = await fsp.readFile(filePath, "utf8"); } catch (e) { logServerError(`read session ${id}`, e); return { ok: false, status: 500, error: "session file read failed" }; }
   const parsed = parseSessionFile(filePath, raw);
   if (!parsed) return { ok: false, status: 500, error: "parse failed" };
   return { ok: true, kind: row.archived ? "archived" : "live", agent: row.agent ?? "pi", label: null, file: filePath, meta: parsed.meta, messages: parsed.messages };
@@ -1081,7 +1092,7 @@ function archivedSessionEndpoint(ctx: ExtApiCtx, sessionId: string): Promise<Res
     const resolved = resolveExtId(ctx.configDir, sessionId);
     if (!resolved) return json({ error: "unknown agent" }, 400);
     let refs: Awaited<ReturnType<typeof resolved.adapter.list>>;
-    try { refs = await resolved.adapter.list(); } catch (e) { return json({ error: `source list failed: ${String(e)}` }, 503); }
+    try { refs = await resolved.adapter.list(); } catch (e) { logServerError(`source list ${sessionId}`, e); return json({ error: "source list failed" }, 503); }
     const ref = refs.find((r) => r.sid === resolved.sid);
     if (!ref) return json({ error: "not found" }, 404);
     const parsed = await resolved.adapter.parse(ref);
@@ -1580,7 +1591,8 @@ export async function api(req: Request, ctx: ExtApiCtx): Promise<Response | null
       try {
         await fsp.writeFile(target, text, "utf8");
       } catch (e) {
-        return json({ error: `write failed: ${e instanceof Error ? e.message : String(e)}` }, 500);
+        logServerError(`export write ${filename}`, e);
+        return json({ error: "export file write failed" }, 500);
       }
       return json({ ok: true, path: target, filename, bytes: Buffer.byteLength(text, "utf8"), kind: built.kind });
     }
@@ -1619,7 +1631,8 @@ export async function api(req: Request, ctx: ExtApiCtx): Promise<Response | null
         });
         return json(result);
       } catch (e) {
-        return json({ ok: false, reason: "open_failed", error: e instanceof Error ? e.message : String(e) }, 500);
+        logServerError(`open external session ${id}`, e);
+        return json({ ok: false, reason: "open_failed", error: "failed to open external session" }, 500);
       }
     }
 
@@ -1700,6 +1713,6 @@ async function hotwordsEndpoint(ctx: ExtApiCtx, req: Request, body: Record<strin
     });
   } catch (e) {
     console.error("[session-manager] hotwords failed:", e);
-    return json({ ok: false, error: "hotword_extract_failed", message: e instanceof Error ? e.message : String(e) }, 500);
+    return json({ ok: false, error: "hotword_extract_failed", message: "hotword extraction failed" }, 500);
   }
 }

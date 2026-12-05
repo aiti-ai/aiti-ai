@@ -32,7 +32,9 @@ export async function GET(
       bridged = await attachIfBridged(filePath, { create: false });
     } catch (e) {
       if ((e as { name?: string }).name === "BridgeOccupiedError") {
-        return new Response(JSON.stringify({ error: String(e), code: "bridge_occupied" }), {
+        // Fixed reason: the condition is conveyed by the code field; error details stay server-side.
+        console.error("[events] bridge occupied for", id, e);
+        return new Response(JSON.stringify({ error: "bridge occupied by another holder", code: "bridge_occupied" }), {
           status: 409,
           headers: { "content-type": "application/json" },
         });

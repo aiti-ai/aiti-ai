@@ -1488,9 +1488,20 @@ function extDataDir(): string {
 // ============================================================================
 
 /** login URL 抓取（官方打印格式：stdout `…https://claude.com|claude.ai/cai/oauth/authorize?…`）。 */
+// Linear equivalent of the old `/https?:\/\/[^\s"'`]*oauth\/authorize\?[^\s"'`]+/` exec:
+// its greedy run rescans quadratically on output with many `http://` prefixes.
 export function extractClaudeLoginUrl(text: string): string | null {
-  const m = /https?:\/\/[^\s"'`]*oauth\/authorize\?[^\s"'`]+/.exec(text);
-  return m ? m[0] : null;
+  const literal = "oauth/authorize?";
+  const runStop = /[\s"'`]/;
+  for (const proto of text.matchAll(/https?:\/\//g)) {
+    let end = proto.index + proto[0].length;
+    while (end < text.length && !runStop.test(text[end])) end++;
+    // The greedy `[\s"'`]*` backtracks right-to-left: the last literal
+    // occurrence with at least one further non-space run character wins.
+    const at = text.lastIndexOf(literal, end - literal.length - 1);
+    if (at >= proto.index + proto[0].length) return text.slice(proto.index, end);
+  }
+  return null;
 }
 
 /** 结果判定：退出码 0 → success；其余 failed（尾行透出；code 错误/超时都是该路径）。 */

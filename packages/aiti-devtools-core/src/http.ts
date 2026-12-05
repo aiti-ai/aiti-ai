@@ -103,7 +103,7 @@ export function startHttpServer(bridge: HttpBridgeHandle, opts: HttpBridgeOption
       }
     } catch (e) {
       if (!res.headersSent) res.writeHead(500, { "content-type": "application/json" });
-      res.end(JSON.stringify({ ok: false, error: String((e as Error)?.message || e) }));
+      res.end(JSON.stringify({ ok: false, error: "internal error" }));
       onError(e);
     }
   });

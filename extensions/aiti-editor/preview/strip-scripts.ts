@@ -8,7 +8,7 @@
  */
 
 /** 成对 script（含跨行内容/属性）、自闭合 script、on* 内联事件、javascript: 伪协议（带引号/裸值）。 */
-const SCRIPT_PAIR_RE = /<script\b[^>]*>[\s\S]*?<\/script\s*>/gi;
+const SCRIPT_PAIR_RE = /<script\b[^>]*>[\s\S]*?<\/script[^>]*>/gi;
 const SCRIPT_SELF_RE = /<script\b[^>]*\/>/gi;
 const EVENT_ATTR_RE = /\s+on[a-z]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi;
 const JS_URL_QUOTED_RE = /=(\s*)(["'])\s*javascript:[^"']*/gi;

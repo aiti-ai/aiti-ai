@@ -1,7 +1,7 @@
 import { execFile } from "child_process";
 import { existsSync, mkdirSync, readFileSync, realpath, realpathSync } from "fs";
 import { access, lstat } from "fs/promises";
-import { basename, dirname, join, resolve } from "path";
+import { basename, dirname, join, resolve, sep } from "path";
 import { promisify } from "util";
 import { allowFileRoot } from "./allowed-roots.ts";
 import { projectGitEnvironment } from "./git-environment.ts";
@@ -372,8 +372,25 @@ export function findCurrentWorktreePath(worktrees: readonly WorktreeInfo[], cwd:
   return findWorktreeByPath(worktrees, realPathOrSelf(cwd))?.path ?? null;
 }
 
+/**
+ * A path that must stay inside `base`: the worktree folder sinks below are
+ * bounded to the repository's `<repoRoot>-worktrees` directory. Throws on NUL
+ * bytes and on a target whose resolved path escapes `base`.
+ */
+function resolveWithin(base: string, target: string): string {
+  if (target.includes("\0")) throw new Error("path escapes base directory");
+  const resolvedBase = resolve(base);
+  const resolved = resolve(resolvedBase, target);
+  if (resolved !== resolvedBase && !resolved.startsWith(resolvedBase + sep)) {
+    throw new Error("path escapes base directory");
+  }
+  return resolved;
+}
+
 function sanitizeBranchForDir(branch: string): string {
-  return branch.replace(/[\/\\:*?"<>|\s]+/g, "-").replace(/^-+|-+$/g, "");
+  // Two anchored passes instead of one `^-+|-+$` alternation, whose overlapping
+  // dash runs make matching slow on long dash sequences.
+  return branch.replace(/[\/\\:*?"<>|\s]+/g, "-").replace(/^-+/, "").replace(/-+$/, "");
 }
 
 /**
@@ -409,7 +426,7 @@ export async function addWorktree(cwd: string, branch: string): Promise<{ path: 
   const holder = (await listRegisteredWorktrees(repoRoot)).find((worktree) => worktree.branch === trimmed);
   if (holder) throw new WorktreeBranchInUseError(trimmed, holder.path, holder.missing);
   const baseDir = `${resolve(repoRoot)}-worktrees`;
-  const worktreePath = join(baseDir, dirName);
+  const worktreePath = resolveWithin(baseDir, join(baseDir, dirName));
   if (existsSync(worktreePath)) {
     throw new Error(`Directory already exists: ${worktreePath}`);
   }

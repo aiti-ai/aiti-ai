@@ -43,7 +43,9 @@ let runtimeCache: { info: RuntimeInfo; at: number } | null = null;
 let liveCtx: { features?: { get?: (id: string) => unknown } } | null = null;
 
 function msg(e: unknown): string {
-  return e instanceof Error ? e.message : String(e);
+  // Error details stay in the server log; responses carry a fixed reason only.
+  console.error("[aiti-containers] operation failed:", e);
+  return "operation failed (see server log)";
 }
 
 function featureString(ctx: { features?: { get?: (id: string) => unknown } } | null, id: string, fallback: string): string {

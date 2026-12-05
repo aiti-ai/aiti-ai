@@ -107,6 +107,14 @@ const STATE_LIMIT = 50;
 const OAUTH_TTL_MS = 10 * 60 * 1000;
 const CACHE_MAX_ENTRIES = 300;
 
+/** Strip trailing "/" with an end-anchored scan — /\/+$/ rescan-from-every-index is
+ *  quadratic on slash-heavy input (CodeQL js/polynomial-redos). */
+function stripTrailingSlashes(s: string): string {
+  let end = s.length;
+  while (end > 0 && s.charCodeAt(end - 1) === 47) end--;
+  return s.slice(0, end);
+}
+
 const DEFAULTS: GlobalConfig = {
   pageSize: 50,
   excludeClosed: true,
@@ -198,7 +206,7 @@ export class Store {
       templates: { ...cur.templates, ...(patch.templates || {}) },
       callbackMode: patch.callbackMode === "loopback" ? "loopback" : patch.callbackMode === "page" ? "page" : cur.callbackMode,
       pageSize: clampPageSize(patch.pageSize ?? cur.pageSize),
-      oauthCallbackBase: String(patch.oauthCallbackBase ?? cur.oauthCallbackBase ?? "").trim().replace(/\/+$/, "") || DEFAULTS.oauthCallbackBase,
+      oauthCallbackBase: stripTrailingSlashes(String(patch.oauthCallbackBase ?? cur.oauthCallbackBase ?? "").trim()) || DEFAULTS.oauthCallbackBase,
       localRoots: Array.isArray(patch.localRoots)
         ? patch.localRoots.map((x) => String(x).trim()).filter(Boolean).slice(0, 20)
         : cur.localRoots,
@@ -358,7 +366,7 @@ export class Store {
 
   /** Site key for DCR sharing: scheme+host(+path), no trailing slash. */
   private siteKey(baseUrl: string): string {
-    return String(baseUrl || "").trim().replace(/\/+$/, "").toLowerCase();
+    return stripTrailingSlashes(String(baseUrl || "").trim()).toLowerCase();
   }
 
   dcrClient(baseUrl: string): { clientId: string; redirects: string[] } | undefined {
@@ -445,6 +453,12 @@ export class Store {
 
   /** Record "user looked at this scope now" and invalidate counts cache for the instance. */
   markSeen(instance: string, scopeId: string, mark: { scopeKind?: string; scopeLabel?: string; seenCount?: number }): SeenMark {
+    // Prototype-hazard keys must never become buckets in the persisted state object
+    // (CodeQL js/prototype-polluting-assignment); drop the call instead of writing.
+    if (instance === "__proto__" || instance === "constructor" || instance === "prototype"
+      || scopeId === "__proto__" || scopeId === "constructor" || scopeId === "prototype") {
+      throw new Error("invalid seen mark key");
+    }
     const s = this.state();
     if (!s.seen) s.seen = {};
     const bucket = s.seen[instance] || (s.seen[instance] = {});

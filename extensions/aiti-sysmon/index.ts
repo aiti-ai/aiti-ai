@@ -355,16 +355,18 @@ export default {
         try {
           return json(await buildSnapshot());
         } catch (e: any) {
-          if (e?.code === "SI_MISSING") return json({ error: e.message }, 503);
-          return json({ error: String(e?.message || e) }, 500);
+          if (e?.code === "SI_MISSING") return json({ error: "systeminformation is not installed yet (extman reconcile pending)" }, 503);
+          console.error("[aiti-sysmon] snapshot failed:", e);
+          return json({ error: "snapshot failed (see server log)" }, 500);
         }
       }
       if (action === "brief") {
         try {
           return json(await buildBrief());
         } catch (e: any) {
-          if (e?.code === "SI_MISSING") return json({ error: e.message }, 503);
-          return json({ error: String(e?.message || e) }, 500);
+          if (e?.code === "SI_MISSING") return json({ error: "systeminformation is not installed yet (extman reconcile pending)" }, 503);
+          console.error("[aiti-sysmon] brief failed:", e);
+          return json({ error: "brief failed (see server log)" }, 500);
         }
       }
       return null;

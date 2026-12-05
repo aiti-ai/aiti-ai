@@ -124,7 +124,7 @@ function agyWalkStrings(b: Uint8Array, out: string[], seen: Set<string>): void {
 		if (/read_file\(|write_file\(|-customizations/.test(s)) return true;
 		if (/^\/?home\//.test(s) || s.startsWith("/")) return true;
 		if (/^['"$]/.test(s)) return true;
-		if (/^\w+(_\w+)+$/.test(s)) return true;
+		if (/^\w[^\W_]*_\w+$/.test(s)) return true;
 		return false;
 	};
 	const walk = (buf: Uint8Array, i: number, end: number, depth: number): void => {

@@ -23,7 +23,61 @@ function looksLikeRef(part) {
   if (part === "HEAD") return true;
   if (part.startsWith("tag:")) return true;
   if (part.startsWith("HEAD ->")) return true;
-  return /^[\w.-]+\/?[\w./-]*$/.test(part) && /[\w._-]/.test(part);
+  // Same language as the old /^[\w.-]+\/?[\w./-]*$/ (first char not a slash)
+  // without the overlapping-class rescan.
+  return /^[\w.-][\w./-]*$/.test(part) && /[\w._-]/.test(part);
+}
+
+/** Graph-art prefix characters — the old regex's `[\s|\\/.*_-]` class. Hex
+ *  digits are outside it, so the maximal prefix run pins where the sha starts. */
+const GRAPH_PREFIX_RE = /[\s|\\/.*_-]/;
+const HEX_RE = /[0-9a-f]/;
+
+function hasLineTerminator(s) {
+  return /[\n\r\u2028\u2029]/.test(s);
+}
+
+/** Line tail after the sha — `(?:[ ]+\(([^)]*)\))?(?:[ ](.*))?$` with the
+ *  regex's greedy preference (deco first, then subject; `.` never crosses a
+ *  line terminator). Returns { deco, subject } or null. */
+function matchGraphTail(line, pos) {
+  for (const withDeco of [true, false]) {
+    let i = pos;
+    let deco;
+    if (withDeco) {
+      let spaces = i;
+      while (line.charAt(spaces) === " ") spaces++;
+      // `[ ]+\(`: the space run is forced (a space is not `(`), and the capture
+      // runs to the first `)` (`[^)]*` cannot consume one either).
+      if (spaces === i || line.charAt(spaces) !== "(") continue;
+      const close = line.indexOf(")", spaces + 1);
+      if (close < 0) continue;
+      deco = line.slice(spaces + 1, close);
+      i = close + 1;
+    }
+    if (line.charAt(i) === " ") {
+      const subject = line.slice(i + 1);
+      if (!hasLineTerminator(subject)) return { deco, subject };
+    }
+    if (i === line.length) return { deco, subject: undefined };
+  }
+  return null;
+}
+
+/** The old /^([\s|\\/.*_-]*)([0-9a-f]{7,40})(?:[ ]+\(([^)]*)\))?(?:[ ](.*))?$/.exec
+ *  as a linear scan: its prefix class, `{7,40}` run and tail groups all rescan
+ *  quadratically on tab-heavy rows. Group layout matches the regex (m[0] is
+ *  the whole line, then prefix, sha, deco, subject). */
+function matchGraphRow(line) {
+  let prefixEnd = 0;
+  while (prefixEnd < line.length && GRAPH_PREFIX_RE.test(line.charAt(prefixEnd))) prefixEnd++;
+  let hexEnd = prefixEnd;
+  while (hexEnd < line.length && HEX_RE.test(line.charAt(hexEnd)) && hexEnd - prefixEnd < 40) hexEnd++;
+  for (let shaEnd = hexEnd; shaEnd - prefixEnd >= 7; shaEnd--) {
+    const tail = matchGraphTail(line, shaEnd);
+    if (tail) return [line, line.slice(0, prefixEnd), line.slice(prefixEnd, shaEnd), tail.deco, tail.subject];
+  }
+  return null;
 }
 
 /**
@@ -36,7 +90,7 @@ function looksLikeRef(part) {
 export function parseGraphRow(line) {
   if (typeof line !== "string") return null;
   // Find the sha: first 7-40 hex run that sits after a graph-art prefix.
-  const m = /^([\s|\\/.*_-]*)([0-9a-f]{7,40})(?:[ ]+\(([^)]*)\))?(?:[ ](.*))?$/.exec(line);
+  const m = matchGraphRow(line);
   if (!m) {
     // No sha → continuation row; keep it only if it is really graph art.
     const art = line.replace(/\s+$/, "");
@@ -53,7 +107,7 @@ export function parseGraphRow(line) {
     }
   }
   const refs = deco === undefined ? [] : deco.split(",").map((s) => s.trim()).filter(Boolean);
-  return { graph: prefix.replace(/\s+$/, ""), sha, refs, subject: (subject ?? "").trimEnd() };
+  return { graph: prefix.trimEnd(), sha, refs, subject: (subject ?? "").trimEnd() };
 }
 
 /** Parse a whole page of log lines; unparseable lines come back as { raw } rows. */

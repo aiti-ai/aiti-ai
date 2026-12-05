@@ -35,7 +35,7 @@ function fileFingerprint(filePath: string): string {
  * snapshot cannot be reliably fingerprinted (callers treat null as unstable). */
 export function computeSessionRevision(parts: SessionRevisionParts): string | null {
 	try {
-		return createHash("sha1")
+		return createHash("sha256")
 			.update(JSON.stringify({
 				fp: fileFingerprint(parts.filePath),
 				source: parts.sourceId,

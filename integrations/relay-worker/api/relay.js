@@ -64,6 +64,7 @@ export default async function handler(req) {
     const response = await fetch(finalUrl.toString(), init);
     return new Response(response.body, { status: response.status, headers: response.headers });
   } catch (error) {
-    return new Response(JSON.stringify({ error: String(error) }), { status: 502 });
+    console.error("[relay] upstream fetch failed:", error);
+    return new Response(JSON.stringify({ error: "upstream request failed" }), { status: 502 });
   }
 }

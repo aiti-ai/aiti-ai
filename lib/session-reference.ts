@@ -95,14 +95,29 @@ export function findSessionReferences(text: string): SessionReference[] {
     return count % 2 === 1;
   };
   const references: SessionReference[] = [];
-  for (const match of text.matchAll(SESSION_REFERENCE_TOKEN_RE)) {
+  // SESSION_REFERENCE_TOKEN_RE scanned manually: the greedy title against the
+  // `](#session:` literal rescans quadratically on "[["-heavy user text.
+  for (let from = 0; ; ) {
+    const open = text.indexOf("[", from);
+    if (open < 0) break;
+    from = open + 1;
+    const close = text.indexOf("]", open + 1);
+    if (close < 0) break;
+    const title = text.slice(open + 1, close);
+    // `[^\]\r\n]*`: the class stops the title at a line break before the `]`.
+    if (title.includes("\r") || title.includes("\n")) continue;
+    if (!text.startsWith("(#session:", close + 1)) continue;
+    const id = /^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})\)/.exec(text.slice(close + 11));
+    if (!id) continue;
+    const end = close + 11 + id[0].length;
     references.push({
-      start: match.index,
-      end: match.index + match[0].length,
-      title: match[1],
-      id: match[2],
-      protected: isProtected(match.index) || isEscaped(match.index),
+      start: open,
+      end,
+      title,
+      id: id[1],
+      protected: isProtected(open) || isEscaped(open),
     });
+    from = end;
   }
   return references;
 }

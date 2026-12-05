@@ -189,7 +189,7 @@ export function initInteract(ctx) {
     // Fallback degradation: the system notification did not pop (permission denied/unavailable) → in-page toast fallback so the user definitely sees it;
     // when the page is hidden, also flash the title + beep (the toast is invisible from other tabs)
     if (!shown && !opts.noToastFallback) {
-      try { ctx.showPickToast('🔔 ' + title + (body ? '<br>' + body : ''), 6000); } catch (e) {}
+      try { ctx.showPickToast('🔔 ' + escapeHtml(title) + (body ? '<br>' + escapeHtml(body) : ''), 6000); } catch (e) {}
     }
     if (!shown && document.hidden) { ctx.flashTitle('🔔 ' + title); ctx.beepAttention(); }
   };

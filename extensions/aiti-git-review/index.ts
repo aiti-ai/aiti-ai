@@ -53,11 +53,11 @@ async function git(repo: string, args: string[], opts?: GitOpts): Promise<string
     });
     return out;
   } catch (e: any) {
-    if (e && e.stderr) {
-      const msg = String(e.stderr).trim().split("\n")[0] || "git error";
-      throw new Error(msg);
-    }
-    throw e;
+    // Surface only git's own first stderr line (the canonical user-facing text) — never
+    // rethrow the child-process error object itself: its message carries the full command
+    // line and captured output, and its stack must not reach the client.
+    const msg = e && e.stderr ? String(e.stderr).trim().split("\n")[0] : "";
+    throw new Error(msg || "git error");
   }
 }
 

@@ -91,7 +91,9 @@ export function htmlToText(html: string): { text: string; images: string[] } {
   for (const m of String(html).matchAll(/<img\b[^>]*\bsrc\s*=\s*["']([^"']+)["']/gi)) {
     if (m[1]) images.push(m[1]);
   }
-  const text = String(html)
+  // Decode entities first, then strip markup, so decoded "&lt;script" cannot survive as a
+  // live tag; stray "<" is dropped so the result is always plain text.
+  const text = decodeEntities(String(html))
     .replace(/<li[^>]*>/gi, "\n  • ")
     .replace(/<\/li>/gi, "")
     .replace(/<(p|div|h[1-6]|tr|table|ul|ol|blockquote|pre)[^>]*>/gi, "\n")
@@ -99,10 +101,11 @@ export function htmlToText(html: string): { text: string; images: string[] } {
     .replace(/<br\s*\/?>/gi, "\n")
     .replace(/<\/div>/gi, "\n")
     .replace(/<\/h[1-6]>/gi, "\n")
-    .replace(/<[^>]+>/g, "")
+    .replace(/<[^>]*>/g, "")
+    .replace(/</g, "")
     .replace(/\n{2,}/g, "\n")
     .trim();
-  return { text: decodeEntities(text), images };
+  return { text, images };
 }
 
 type JsonMLNode = string | [string, Record<string, unknown>?, ...JsonMLNode[]];

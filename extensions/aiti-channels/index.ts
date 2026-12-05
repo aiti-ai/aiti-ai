@@ -67,7 +67,8 @@ async function mgmtApi(mOpts: { config?: string }, method: string, apiPath: stri
     try { data = JSON.parse(text); } catch { /* keep raw (GET /config is TOML text) */ }
     return { status: r.status, data };
   } catch (e: any) {
-    return { status: 0, data: null, error: `instance management unreachable (not running?): ${e.message}` };
+    console.error("[aiti-channels] instance management unreachable:", e);
+    return { status: 0, data: null, error: "instance management unreachable (not running?)" };
   }
 }
 
@@ -1804,7 +1805,10 @@ export default {
           if (fs.existsSync(inst.config)) fs.copyFileSync(inst.config, inst.config + ".bak-" + Date.now());
           fs.writeFileSync(inst.config, toml, "utf8");
           return json({ ok: true, path: inst.config, note: "Config generated - click Start or Restart to apply" });
-        } catch (e: any) { return json({ ok: false, error: "config generation failed: " + e.message }, 500); }
+        } catch (e: any) {
+          console.error("[aiti-channels] config generation failed:", e);
+          return json({ ok: false, error: "config generation failed (see server log)" }, 500);
+        }
       }
 
       // Bot Channels v2（2026-12-03）：冷启动一键 + 配置模型变更 + weixin setup 三件套。
@@ -1889,7 +1893,7 @@ export default {
             return json({ ...r, applied: "started", note: r.ok ? "Saved - instance auto-started with the new settings" : `Saved, but auto-start failed: ${r.error || ""}` });
           }
           return json({ ok: true, applied: "pending-restart", note: "Saved; instance not running (auto-start off) - takes effect on start" });
-        } catch (e: any) { return json({ ok: false, error: e.message }, 400); }
+        } catch (e: any) { console.error("[aiti-channels] config write failed:", e); return json({ ok: false, error: "config write failed (see server log)" }, 400); }
       }
 
       // 平台绑定/换凭证：按 project+type 定位 platform options，原子写+备份。
@@ -1904,7 +1908,7 @@ export default {
             return json({ ok: true, applied: "started", note: r.ok ? "Config written - instance auto-started with it" : `Config written, but auto-start failed: ${r.error || ""}` });
           }
           return json({ ok: true, note: "Config written; restart the instance to apply" });
-        } catch (e: any) { return json({ ok: false, error: e.message }, 400); }
+        } catch (e: any) { console.error("[aiti-channels] config write failed:", e); return json({ ok: false, error: "config write failed (see server log)" }, 400); }
       }
 
       // 平台解绑（危险区确认后调用）：移除 platform 条目，凭证与绑定删除，实例保留。
@@ -1913,7 +1917,7 @@ export default {
         try {
           botchannels.removePlatform(bcCtx(), (form: any) => renderConfig(form), String(b.project || ""), String(b.type || ""));
           return json({ ok: true, note: "Unbound; restart the instance to apply" });
-        } catch (e: any) { return json({ ok: false, error: e.message }, 400); }
+        } catch (e: any) { console.error("[aiti-channels] config write failed:", e); return json({ ok: false, error: "config write failed (see server log)" }, 400); }
       }
 
       // 项目改名 / workspace 修改（改名后旧会话不跟随——前端需显著提示）。
@@ -1925,7 +1929,7 @@ export default {
             ...(b.work_dir ? { work_dir: String(b.work_dir) } : {}),
           });
           return json({ ok: true, note: "Config written; restart the instance to apply" });
-        } catch (e: any) { return json({ ok: false, error: e.message }, 400); }
+        } catch (e: any) { console.error("[aiti-channels] config write failed:", e); return json({ ok: false, error: "config write failed (see server log)" }, 400); }
       }
 
       // weixin setup 三件套：spawn 独立 setup 子命令（不需要实例运行）→ 卡片内出码。
@@ -1984,7 +1988,7 @@ export default {
             try {
               botchannels.removeProject(bcCtx(), (form: any) => renderConfig(form), name);
               return json({ ok: true, data: { deletedFromConfig: true } });
-            } catch (e: any) { return json({ ok: false, error: "config delete failed: " + e.message }, 500); }
+            } catch (e: any) { console.error("[aiti-channels] config delete failed:", e); return json({ ok: false, error: "config delete failed (see server log)" }, 500); }
           }
         }
         // strip our own routing params (?instance=) before proxying
@@ -2088,7 +2092,7 @@ export default {
         if (missing.length) return json({ ok: false, error: `必填字段未填：${missing.join(", ")}` }, 400);
         const cfgPath = mOpts.config || manager.DEFAULTS.config;
         let raw = "";
-        try { raw = fs.existsSync(cfgPath) ? fs.readFileSync(cfgPath, "utf8") : ""; } catch (e: any) { return json({ ok: false, error: "读 config 失败：" + e.message }, 500); }
+        try { raw = fs.existsSync(cfgPath) ? fs.readFileSync(cfgPath, "utf8") : ""; } catch (e: any) { console.error("[aiti-channels] config read failed:", e); return json({ ok: false, error: "读 config 失败（详见服务端日志）" }, 500); }
         // locate the project block, then the platform sub-block inside it
         const projStart = raw.indexOf(`[[projects]]`);
         const namePat = RegExp(`\\[\\[projects\\]\\]\\n\\s+name = ${JSON.stringify(project).replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`);
@@ -2153,7 +2157,7 @@ export default {
         if (!project || !type) return json({ ok: false, error: "需要 project + type" }, 400);
         const cfgPath = mOpts.config || manager.DEFAULTS.config;
         let raw = "";
-        try { raw = fs.existsSync(cfgPath) ? fs.readFileSync(cfgPath, "utf8") : ""; } catch (e: any) { return json({ ok: false, error: "读 config 失败：" + e.message }, 500); }
+        try { raw = fs.existsSync(cfgPath) ? fs.readFileSync(cfgPath, "utf8") : ""; } catch (e: any) { console.error("[aiti-channels] config read failed:", e); return json({ ok: false, error: "读 config 失败（详见服务端日志）" }, 500); }
         let projAt = -1;
         for (const m2 of raw.matchAll(/\[\[projects\]\]\n\s+name = ("(?:[^"\\]|\\.)*")/g)) {
           try { if (JSON.parse(m2[1]) === project) { projAt = m2.index; break; } } catch { /* keep scanning */ }
@@ -2204,7 +2208,7 @@ export default {
         if (!st.running) return json({ ok: false, error: "实例未运行" }, 409);
         const cfgPath = mOpts.config || manager.DEFAULTS.config;
         let raw = "";
-        try { raw = fs.existsSync(cfgPath) ? fs.readFileSync(cfgPath, "utf8") : ""; } catch (e: any) { return json({ ok: false, error: "读 config 失败：" + e.message }, 500); }
+        try { raw = fs.existsSync(cfgPath) ? fs.readFileSync(cfgPath, "utf8") : ""; } catch (e: any) { console.error("[aiti-channels] config read failed:", e); return json({ ok: false, error: "读 config 失败（详见服务端日志）" }, 500); }
         if (raw.includes(`name = ${JSON.stringify(project)}`)) return json({ ok: false, error: `项目已存在：${project}` }, 409);
         const ptype = String(b.type || "").trim();
         if (ptype) {
@@ -2268,7 +2272,7 @@ export default {
           // platform for add-platform to attach to at all
           const cfgPath = mOpts.config || manager.DEFAULTS.config;
           let raw = "";
-          try { raw = fs.existsSync(cfgPath) ? fs.readFileSync(cfgPath, "utf8") : ""; } catch (e: any) { return json({ ok: false, error: "读 config 失败：" + e.message }, 500); }
+          try { raw = fs.existsSync(cfgPath) ? fs.readFileSync(cfgPath, "utf8") : ""; } catch (e: any) { console.error("[aiti-channels] config read failed:", e); return json({ ok: false, error: "读 config 失败（详见服务端日志）" }, 500); }
           if (raw.includes(`name = ${JSON.stringify(project)}`)) return json({ ok: false, error: `项目已存在：${project}` }, 409);
           if (!raw.trim()) return json({ ok: false, error: "config.toml 为空：先在面板生成/初始化实例配置" }, 409);
           // required-field gate (server side of the wizard's client check): the
@@ -2374,13 +2378,13 @@ export default {
         const project = b.project ? String(b.project) : null;
         const cfgPath = mOpts.config || manager.DEFAULTS.config;
         let raw = "";
-        try { raw = fs.existsSync(cfgPath) ? fs.readFileSync(cfgPath, "utf8") : ""; } catch (e: any) { return json({ ok: false, error: "读 config 失败：" + e.message }, 500); }
+        try { raw = fs.existsSync(cfgPath) ? fs.readFileSync(cfgPath, "utf8") : ""; } catch (e: any) { console.error("[aiti-channels] config read failed:", e); return json({ ok: false, error: "读 config 失败（详见服务端日志）" }, 500); }
         if (!raw) return json({ ok: false, error: "config.toml 不存在：先在面板创建实例配置" }, 409);
         try {
           const r = setCardMode(raw, mode as "legacy" | "rich", project);
           fs.copyFileSync(cfgPath, cfgPath + ".bak-" + Date.now());
           fs.writeFileSync(cfgPath, r.raw, "utf8");
-        } catch (e: any) { return json({ ok: false, error: e.message }, 400); }
+        } catch (e: any) { console.error("[aiti-channels] config write failed:", e); return json({ ok: false, error: "config write failed (see server log)" }, 400); }
         // hot-apply (reload reads the config back; on failure hint restart)
         const rl = await mgmtApi(mOpts, "POST", "reload", {}, 15000);
         return json({

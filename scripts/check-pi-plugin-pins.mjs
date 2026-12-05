@@ -82,7 +82,7 @@ export function resolveRegistry(target, env = process.env, home = homedir()) {
 // ---------------------------------------------------------------- registry
 
 async function fetchPackument(registry, name) {
-  const url = `${registry.replace(/\/$/, "")}/${name.replace("/", "%2f")}`;
+  const url = `${registry.replace(/\/$/, "")}/${name.replaceAll("/", "%2f")}`;
   const res = await fetch(url, { headers: { accept: "application/json" } });
   if (res.status === 404) return null; // package not on this registry yet
   if (!res.ok) throw new Error(`registry ${res.status} for ${name}`);
