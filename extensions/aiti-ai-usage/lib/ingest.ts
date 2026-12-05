@@ -207,7 +207,7 @@ export async function parseSessionJsonl(text: string, fallbackId: string): Promi
       else if (m?.role === "user") {
         pushUser(m, e);
         if (!title) {
-          const t = (m.content ?? []).find((c: any) => c.type === "text" && (c.text ?? "").trim());
+          const t = (Array.isArray(m.content) ? m.content : []).find((c: any) => c.type === "text" && (c.text ?? "").trim());
           if (t) title = t.text.trim().slice(0, 80);
         }
       }
