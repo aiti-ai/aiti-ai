@@ -1573,7 +1573,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     const bypass = Boolean(options?.force || options?.fresh);
     const flightKey = bypass ? `force:${sid}` : sid;
     const inflight = bypass ? undefined : loadFlightsRef.current.get(flightKey);
-    if (inflight) return await inflight;
+    if (inflight) return inflight;
     const flight = (async (): Promise<SessionLoad> => {
       let messagesLoaded = false;
       // Unconfirmed-send settlement (upstream #1432) tracks the newest read's window.
@@ -1822,7 +1822,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     flight.finally(() => {
       if (loadFlightsRef.current.get(flightKey) === flight) loadFlightsRef.current.delete(flightKey);
     });
-    return await flight;
+    return flight;
   }, [applyLiveUsage, applyQueuedSnapshot, setToolPresetState, syncLiveModel]);
 
   /** User-initiated refresh of the current session (2026-09-15): re-fetch the full messages + state (includeState)
