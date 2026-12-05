@@ -99,12 +99,6 @@ export function capabilitiesFor(spec: PiForkSpec): ForkCapabilities {
     // Advanced capabilities (inventoried at the 2026-09-14 split): respondInteraction is implemented,
     // declared; respondPermission/fileAttachments to be added after protocol probing (B5).
     respondInteraction: true,
-    // rpc-ui-bridge card answers: the handle implements them over the dedicated UI
-    // socket; the constructor flips these to true (spawn injection on) — same
-    // runtime-declared pattern as navigateTree/forkFileBranch below.
-    customUiResult: false,
-    customUiMessage: false,
-    extensionUiInput: false,
     subagents: spec.commands.hasSubagents,
     respondPermission: false,
     // No backend-owned getUsage; the handle-adapter's pi-family fallback
