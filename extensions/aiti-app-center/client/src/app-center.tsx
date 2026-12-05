@@ -723,7 +723,12 @@ export function AppCenter(props: { ctx: Record<string, any>; header?: any; empty
   const pinnedApps = useMemo(() => pinned
     .map((id) => (isToggleId(id) ? undefined : visibleEntries.find((a) => a.id === id)))
     .filter((a): a is AppDescriptor => Boolean(a)), [pinned, visibleEntries]);
-  const extmanApp = useMemo(() => apps.find((a) => a.extId === "aiti-extman" && a.kind === "manage") ?? null, [apps]);
+  // The "+" button's target: ANY aiti-extman card works (manage card, or the panel card
+  // that materialization registers — after activation the same-label dedupe lets the
+  // panel card win and the manage card disappears, which used to take the + button with
+  // it, "click once and it's gone"). All extman cards open the extension manager.
+  const extmanApp = useMemo(() =>
+    apps.find((a) => a.extId === "aiti-extman") ?? null, [apps]);
   const infoApp = useMemo(() => (infoId ? apps.find((a) => a.id === infoId) ?? null : null), [apps, infoId]);
   const infoToggles = useMemo(() => (infoApp ? toggles.filter((a) => a.extId === infoApp.extId) : []), [infoApp, toggles]);
   const infoDependents = useMemo(() => (infoApp ? hardDependents(exts as any, infoApp.extId) : []), [infoApp, exts]);
