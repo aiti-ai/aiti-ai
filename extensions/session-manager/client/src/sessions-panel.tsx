@@ -11,7 +11,7 @@ import {
   archiveSessions, restoreSession, deleteArchivedSession, act, notifySessionsChanged, hideExtSession,
   sharedFilter, clearSharedFilter, useSharedFilter, toggleSharedFilter, setPendingSearch, consumePendingSearch,
   displayCwd, EMPTY_TAGS, moveSession, deleteLiveSession, detectSessionCwd,
-  refreshSources, sourceAction, importSession, openLiveSession, useAgentFilter, toggleAgentFilter,
+  refreshSources, sourceAction, reloadAllSources, importSession, openLiveSession, useAgentFilter, toggleAgentFilter,
   fetchRelatedDocs, subscribeRunningFrames,
   isPendingRemoval, subscribePendingRemovals,
   beginOptimisticRemoval, hidePendingRow, optimisticMovedRows, applySessionNameLocal, collectSubtreeIds,
@@ -954,6 +954,30 @@ export function SessionsPanel(props: any) {
     return () => window.removeEventListener("sm:sessions-changed", bump);
   }, []);
   const [rowBusy, setRowBusy] = useState(new Set<string>());
+  // sync-all (chips-row "⟳ Reload" button): busy reuses rowBusy (key "src:*"), on done the
+  // button flashes green ✓ for 1.2s + toast summary; srcHover drives the per-chip hover ⟳.
+  const [srcAllFlash, setSrcAllFlash] = useState(false);
+  const [srcHover, setSrcHover] = useState<string | null>(null);
+  const reloadAll = () => {
+    if (rowBusy.has("src:*")) return;
+    markBusy("src:*");
+    void reloadAllSources().then((d) => {
+      markDone("src:*");
+      if (d?.ok) {
+        setSrcAllFlash(true);
+        setTimeout(() => setSrcAllFlash(false), 1200);
+        showToast(t("sm.sources.reloadAllDone", { n: d.synced ?? 0, m: d.indexed ?? 0 }));
+      } else if (!d?.busy) {
+        // busy (already running elsewhere) stays silent; only real failures toast
+        showToast(t("sm.sources.reloadAllFail"));
+      }
+    });
+  };
+  const singleSync = (agent: string) => {
+    if (rowBusy.has("src:" + agent)) return;
+    markBusy("src:" + agent);
+    void sourceAction("sync", agent).finally(() => markDone("src:" + agent));
+  };
   const [archStatus, setArchStatus] = useState<any>(null);
   const [archBusy, setArchBusy] = useState(false);
   const markBusy = (id: string) => setRowBusy((prev) => new Set(prev).add(id));
@@ -2228,10 +2252,15 @@ export function SessionsPanel(props: any) {
           {[{ agent: "pi", label: "pi" }, ...(s.sources ?? []).filter((x: any) => x.status === "active" || x.status === "stale")].map((src: any) => {
             const m = AGENT_META[src.agent] ?? AGENT_META.default;
             const on = agentFilter.has(src.agent);
+            const st = (s.sources ?? []).find((x: any) => x.agent === src.agent);
+            // active ext source: hover reveals a per-chip ⟳ (single-source resync); pi has no source entry
+            const hoverSync = !!st && st.status === "active" && src.agent !== "pi";
             return (
               <span
                 key={src.agent}
                 onClick={() => toggleAgentFilter(src.agent)}
+                onMouseEnter={() => setSrcHover(src.agent)}
+                onMouseLeave={() => setSrcHover((v) => (v === src.agent ? null : v))}
                 title={on ? `点击隐藏 ${src.label}` : `点击显示 ${src.label}`}
                 style={{
                   display: "inline-flex", alignItems: "center", gap: 4,
@@ -2243,12 +2272,28 @@ export function SessionsPanel(props: any) {
               >
                 <span style={{ fontSize: 9, fontWeight: 700 }}>{m.short}</span>
                 {src.label !== undefined && src.label !== src.agent ? src.label : ""}
-                {(s.sources ?? []).find((x: any) => x.agent === src.agent)?.status === "stale" && (
+                {st?.status === "stale" && (
                   <span style={{ color: ensureReadability("var(--warn, #f59e0b)") }} title={t("sm.sources.staleHint")}>⟳</span>
+                )}
+                {hoverSync && (
+                  <button
+                    onClick={(e) => { e.stopPropagation(); singleSync(src.agent); }}
+                    disabled={rowBusy.has("src:" + src.agent)}
+                    title={t("sm.sources.resyncHint")}
+                    style={{ ...miniBtn, fontSize: 9, padding: "0 2px", color: "var(--text-muted)", opacity: srcHover === src.agent || rowBusy.has("src:" + src.agent) ? 0.9 : 0, pointerEvents: srcHover === src.agent || rowBusy.has("src:" + src.agent) ? "auto" : "none" } as React.CSSProperties}
+                  >{rowBusy.has("src:" + src.agent) ? t("sm.sources.loading") : "⟳"}</button>
                 )}
               </span>
             );
           })}
+          {/* sync-all: manual one-shot resync of every active external source — the rescue entry
+              for index rows wiped while the source watermark stood still (no polling, no timers). */}
+          <button
+            onClick={reloadAll}
+            disabled={rowBusy.has("src:*")}
+            title={t("sm.sources.reloadAllHint")}
+            style={{ ...miniBtn, fontSize: 10, whiteSpace: "nowrap", color: rowBusy.has("src:*") ? "var(--text-muted)" : srcAllFlash ? ensureReadability("var(--ok, #22c55e)") : ensureReadability("var(--accent, #6ea8fe)"), opacity: rowBusy.has("src:*") ? 0.7 : 1 } as React.CSSProperties}
+          >{rowBusy.has("src:*") ? t("sm.sources.loading") : srcAllFlash ? "✓" : t("sm.sources.reloadAll")}</button>
         </div>
         {/* M1: external source strip — discovered/stale cards (加载/同步入口) */}
         {(s.sources ?? []).some((x: any) => x.status === "discovered" || x.status === "stale") && (

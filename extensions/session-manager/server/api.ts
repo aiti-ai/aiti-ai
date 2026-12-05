@@ -32,7 +32,7 @@ import {
 } from "./runtime.ts";
 import { computeStats } from "../lib/session-stats.ts";
 import { dropActivityRows } from "./activity-bus.ts";
-import { activateSource, activeAgents, autoSyncStaleSources, deactivateSource, discoverSources, enrichExtPlaceholders, ensureProviders, getAdapter, refreshLiveExtTimestamps, registerProvider, resolveExtId, syncSource, unregisterProvider } from "./ext-sources.ts";
+import { activateSource, activeAgents, autoSyncStaleSources, deactivateSource, discoverSources, enrichExtPlaceholders, ensureProviders, getAdapter, refreshLiveExtTimestamps, registerProvider, resolveExtId, syncAllSources, syncSource, unregisterProvider } from "./ext-sources.ts";
 import { writePiSession, encodeCwd } from "../lib/agents/to-pi.ts";
 import { splitExtId } from "../lib/agents/types.ts";
 import { archiveCapableAgents } from "../lib/agents/registry.ts";
@@ -1499,7 +1499,12 @@ export async function api(req: Request, ctx: ExtApiCtx): Promise<Response | null
         await ensureProviders(ctx.configDir);
         const idx = runtime(ctx.configDir).index;
         if (op === "activate") return json(await activateSource(ctx.configDir, idx as never, agent));
-        if (op === "sync") return json(await syncSource(ctx.configDir, idx as never, agent));
+        if (op === "sync") {
+          // agent:"*" = one-shot sequential resync of every active source (manual reload button);
+          // the single-source path below stays byte-for-byte the same.
+          if (agent === "*") return json(await syncAllSources(ctx.configDir, idx as never));
+          return json(await syncSource(ctx.configDir, idx as never, agent));
+        }
         if (op === "deactivate") return json(await deactivateSource(ctx.configDir, idx as never, agent));
         return json({ error: "unknown source action" }, 404);
       }

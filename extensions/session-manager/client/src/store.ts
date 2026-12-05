@@ -1332,6 +1332,27 @@ export async function refreshSources() {
   } catch { /* keep last */ }
 }
 
+/** Reload every active external source in one shot (agent:"*"); refreshes sessions + sources.
+ *  Purely manual — invoked by the chips-row reload button, one request per click, no polling. */
+export async function reloadAllSources(): Promise<{ ok: boolean; busy?: boolean; synced?: number; indexed?: number; results?: Record<string, { ok: boolean; indexed?: number; error?: string }> } | null> {
+  try {
+    const res = await fetch(apiUrl("/api/extensions/session-manager/sources/sync"), {
+      method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ agent: "*" }),
+    });
+    if (!res.ok) return null;
+    const d = await res.json();
+    void refreshSources();
+    void refreshSessions({ force: true });
+    // Reloaded external rows must reach the dock's scoped bucket as well.
+    const key = projectSessionsTarget;
+    if (key) void refreshProjectSessions(key, { force: true });
+    return d;
+  } catch {
+    return null;
+  }
+}
+
 /** Activate / resync an external source; refreshes sessions + sources. */
 export async function sourceAction(op: "activate" | "sync", agent: string) {
   try {
