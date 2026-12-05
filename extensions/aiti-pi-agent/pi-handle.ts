@@ -882,6 +882,17 @@ export class PiSpawnHandle extends RpcChildHost {
         this.emit(toInteractionRequest(req));
       } else if (req.method === "open_url") {
         this.emit(toInteractionRequest(req));
+      } else if (req.method === "notify") {
+        // A command's output (ctx.ui.notify — /vault's usage text, /vault list) is a one-way
+        // frame: dropped here, the page shows nothing while an in-process session shows a
+        // notice. Forward it with the same shape the local wrapper emits.
+        this.emit({
+          type: "extension_ui_request",
+          id: req.id,
+          method: "notify",
+          message: typeof req.message === "string" ? req.message : String(req.message ?? ""),
+          ...(typeof req.notifyType === "string" ? { notifyType: req.notifyType } : {}),
+        });
       }
       return;
     }
