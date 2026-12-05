@@ -1726,7 +1726,9 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
     setVisibleCount((current) => Math.max(current, messages.length * 2));
   }, [messages.length]);
 
-  const isEmptyNew = isNew && messages.length === 0 && !streamState.isStreaming && !sessionBusy;
+  // Extension notify lines count as content: a command's output (/vault help, /mcp list …)
+  // shows in the transcript even in a session with no messages, as pi's TUI would show it.
+  const isEmptyNew = isNew && messages.length === 0 && extensionNotices.length === 0 && !streamState.isStreaming && !sessionBusy;
   // Backend usage seam: the stats-row quota chip and the session-info quota details own
   // the display (provider-usage extension); the data stays here (get_usage protocol).
   // A fresh empty session forwards null (same suppression the old floating badge had).
