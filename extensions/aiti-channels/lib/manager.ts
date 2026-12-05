@@ -643,13 +643,19 @@ export function saveInstance(inst: ChannelInstance) {
   const prev = prevList.find((i) => i.id === inst.id);
   const persisted = ["id", "name", "config", "dataDir", "bin", "logFile", "acpTcpPort", "lifecycle"] as const;
   if (prev) {
-    const same = persisted.every((k) => JSON.stringify((prev as any)[k]) === JSON.stringify((inst as any)[k]));
+    // undefined 字段 = 「不改动」：bootstrap 只带 id/config/dataDir（name 缺省），
+    // 不能因为 name undefined 就判定有变化而写盘触发热重载。
+    const same = persisted.every((k) => {
+      const nv = (inst as any)[k];
+      if (nv === undefined) return true;
+      return JSON.stringify((prev as any)[k]) === JSON.stringify(nv);
+    });
     if (same) return;
   }
   const list = prevList.filter((i) => i.id !== inst.id);
   if (inst.id === "default") {
     // default exists outside the registry file; store only the override fields
-    const defOnly: ChannelInstance = { id: "default", name: inst.name, config: inst.config, dataDir: inst.dataDir };
+    const defOnly: ChannelInstance = { id: "default", name: inst.name || prev?.name || "default", config: inst.config, dataDir: inst.dataDir };
     if (Number.isFinite(inst.acpTcpPort) && Number(inst.acpTcpPort) > 0) defOnly.acpTcpPort = Number(inst.acpTcpPort);
     if (inst.lifecycle) defOnly.lifecycle = inst.lifecycle;
     list.unshift(defOnly);
