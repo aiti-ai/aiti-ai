@@ -5251,7 +5251,7 @@ const ChatInputInner = forwardRef<ChatInputHandle, Props>(function ChatInput({
               <NotchHandle capsule={false} count={0} onClick={() => cycleBottomMode()} title={t(effectiveBottomMode === "full" ? (queueCount > 0 ? "chat.minimizeQueue" : "chat.minimizeInput") : "chat.restoreBottom")} />
             </div>
           ))}
-          <ExtSlot name="chatInputTop" extra={{ inputValue: value, cwd, sessionId, isStreaming, menuOpen: historyMenuOpen || slashMenuOpen || atMenuOpen || onGetArgumentCompletions, model, slashCommands: slashCommands ?? [], groupedSlashCommands, requestArgumentCompletions: onGetArgumentCompletions, aiInputPalette }} />
+          <ExtSlot name="chatInputTop" extra={{ inputValue: value, cwd, sessionId, isStreaming, menuOpen: historyMenuOpen || atMenuOpen || (!aiInputPalette && (slashMenuOpen || argumentCompletionVisible)), model, slashCommands: slashCommands ?? [], groupedSlashCommands, requestArgumentCompletions: onGetArgumentCompletions, aiInputPalette }} />
           {/* textarea wrapper: positioning context for the affix slot (inner right
               edge); the flex contract moved from the textarea to this wrapper.
               v4 3rd review (user verdict: focused or has input → the input box and
