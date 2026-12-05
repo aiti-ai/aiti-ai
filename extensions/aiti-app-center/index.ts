@@ -35,6 +35,7 @@ export default {
       "zh-CN": {
         "app.search": "搜索应用…",
         "app.searchToggles": "搜索开关…",
+        "app.searchClear": "清除搜索",
         "app.pinned": "常用",
         "app.more": "更多",
         "app.all": "全部",
@@ -93,6 +94,7 @@ export default {
         "ext.displayName": "App Center",
         "app.search": "Search apps…",
         "app.searchToggles": "Search toggles…",
+        "app.searchClear": "Clear search",
         "app.pinned": "Pinned",
         "app.more": "More",
         "app.all": "All",

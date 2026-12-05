@@ -962,10 +962,22 @@ export function AppCenter(props: { ctx: Record<string, any>; header?: any; empty
               type="text"
               value={query}
               onChange={(e: any) => setQuery(e.target.value)}
+              onKeyDown={(e: any) => { if (e.key === "Escape" && query) { e.stopPropagation(); setQuery(""); } }}
               placeholder={t(view === "apps" ? "app.search" : "app.searchToggles")}
               aria-label={t(view === "apps" ? "app.search" : "app.searchToggles")}
               style={{ flex: 1, minWidth: 0, background: "none", border: "none", outline: "none", color: "var(--text, #ddd)", fontSize: 12, fontFamily: "inherit" }}
             />
+            {query ? (
+              <button
+                type="button"
+                title={t("app.searchClear")}
+                aria-label={t("app.searchClear")}
+                onClick={() => setQuery("")}
+                style={{ flexShrink: 0, display: "inline-flex", alignItems: "center", justifyContent: "center", width: 16, height: 16, padding: 0, border: "none", borderRadius: "50%", background: "var(--bg-selected, #2e2e2e)", color: "var(--text-muted, #999)", fontSize: 10, lineHeight: 1, cursor: "pointer" }}
+                onMouseOver={(e: any) => { e.currentTarget.style.color = "var(--text, #ddd)"; }}
+                onMouseOut={(e: any) => { e.currentTarget.style.color = "var(--text-muted, #999)"; }}
+              >✕</button>
+            ) : null}
           </div>
           {view === "apps" ? (
             <HeaderButton title={edit ? t("app.done") : t("app.edit")} active={edit} onClick={() => setEdit((v) => !v)}>
