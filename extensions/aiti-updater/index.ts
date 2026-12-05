@@ -25,7 +25,7 @@
 import { execFile, spawn } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, statSync, unlinkSync, watch, writeFileSync } from "node:fs";
 import { readFile, readdir } from "node:fs/promises";
-import { basename, dirname, join } from "node:path";
+import { basename, dirname, isAbsolute, join } from "node:path";
 import { networkInterfaces, userInfo } from "node:os";
 
 // ============================================================================
@@ -651,6 +651,14 @@ let spawnRunner: SpawnRunner = defaultRunner;
 
 function defaultRunner(stCli: string, args: string[]): Promise<{ code: number; stdout: string; stderr: string }> {
   return new Promise((resolve) => {
+    // stCli is operator config (updater-settings file / AITI_ST_CLI env / auto-discovery):
+    // only ever spawn a verified regular file at an absolute path — never the raw config value.
+    if (!isAbsolute(stCli)) return resolve({ code: 1, stdout: "", stderr: `st cli path is not absolute: ${stCli}` });
+    try {
+      if (!statSync(stCli).isFile()) return resolve({ code: 1, stdout: "", stderr: `st cli is not a regular file: ${stCli}` });
+    } catch {
+      return resolve({ code: 1, stdout: "", stderr: `st cli not found: ${stCli}` });
+    }
     // JS entry (dist/cli.js): exec via node — the file carries a shebang but
     // local checkouts are usually NOT +x (published bin shims are)
     const isJs = /\.(js|mjs|cjs)$/.test(stCli);
@@ -767,9 +775,13 @@ export async function incumbentManagerId(
   if (svc?.name) return null; // SCM service with an unrecognized binary
   if (opts.targetName) {
     try {
-      const taskName = String(opts.targetName).replace(/'/g, "''");
+      const taskName = String(opts.targetName);
+      // Scheduled-task names are generated locally ("piweb-upgrade-assist-<ts>"); anything
+      // outside this allowlist is not ours — skip the probe instead of interpolating it into
+      // the PowerShell -Command string ('' doubling kept as defense in depth).
+      if (!/^[A-Za-z0-9_.-]+$/.test(taskName)) return null;
       const r = await run("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command",
-        `if (Get-ScheduledTask -TaskName '${taskName}' -ErrorAction SilentlyContinue) { 'present' } else { 'absent' }`]);
+        `if (Get-ScheduledTask -TaskName '${taskName.replace(/'/g, "''")}' -ErrorAction SilentlyContinue) { 'present' } else { 'absent' }`]);
       if (/present/i.test(String(r.stdout || ""))) return "win-task";
     } catch { /* probe failed → no claim */ }
   }
@@ -818,18 +830,22 @@ const parseIntSafe = (s: string): number | null => {
 /** Listener pid on <port>, per platform. Returns null when nothing listens or
  *  the platform probe fails — the caller reports state "free" either way. */
 export async function probeListenerPid(platform: string, port: number, run: SpawnRunner): Promise<number | null> {
+  // port is config/request-derived: pin it to a real TCP port number before it may appear in
+  // any command text below (digits-only after this point).
+  const p = Number(port);
+  if (!Number.isInteger(p) || p < 1 || p > 65535) return null;
   try {
     if (platform === "win32") {
       const r = await run("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command",
-        `(Get-NetTCPConnection -LocalPort ${port} -State Listen -ErrorAction SilentlyContinue | Select-Object -First 1).OwningProcess`]);
+        `(Get-NetTCPConnection -LocalPort ${p} -State Listen -ErrorAction SilentlyContinue | Select-Object -First 1).OwningProcess`]);
       return parseIntSafe(String(r.stdout || ""));
     }
     if (platform === "darwin") {
-      const r = await run("lsof", ["-nP", `-iTCP:${port}`, "-sTCP:LISTEN", "-t"]);
+      const r = await run("lsof", ["-nP", `-iTCP:${p}`, "-sTCP:LISTEN", "-t"]);
       return parseIntSafe(String(r.stdout || "").split("\n")[0]);
     }
     // linux: ss-based pid lookup (same script the assistant uses)
-    const r = await run("bash", ["-c", `ss -tlnp 2>/dev/null | grep ":${port} " | grep -oP 'pid=\\K[0-9]+' | head -1`]);
+    const r = await run("bash", ["-c", `ss -tlnp 2>/dev/null | grep ":${p} " | grep -oP 'pid=\\K[0-9]+' | head -1`]);
     return parseIntSafe(String(r.stdout || ""));
   } catch {
     return null;
@@ -858,13 +874,17 @@ export async function winServiceOwnerOf(run: SpawnRunner, pid: number): Promise<
 
 /** Per-process command line: Win32_Process.CommandLine (win32) / ps (else). */
 export async function processCmdlineOf(platform: string, run: SpawnRunner, pid: number): Promise<string> {
+  // pid comes from probe runs: pin it to a positive integer before it may appear in the
+  // PowerShell -Command filter string (digits-only after this point).
+  const p = Number(pid);
+  if (!Number.isInteger(p) || p <= 0) return "";
   try {
     if (platform === "win32") {
       const r = await run("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command",
-        `(Get-CimInstance Win32_Process -Filter "ProcessId=${pid}" | Select-Object -First 1).CommandLine`]);
+        `(Get-CimInstance Win32_Process -Filter "ProcessId=${p}" | Select-Object -First 1).CommandLine`]);
       return String(r.stdout || "").trim();
     }
-    const r = await run("ps", ["-o", "command=", "-p", String(pid)]);
+    const r = await run("ps", ["-o", "command=", "-p", String(p)]);
     return String(r.stdout || "").trim();
   } catch {
     return "";
@@ -956,7 +976,9 @@ export async function persistServiceEnv(
     }
     const unit = form.serviceName;
     const dropInDir = `/etc/systemd/system/${unit}.d`;
-    const lines = Object.entries(env).map(([k, v]) => `Environment="${k}=${String(v).replace(/"/g, '\\"')}"`);
+    // systemd double-quoted value: escape backslashes first, then quotes (escaping quotes
+    // alone lets a value's own \" survive as an unescaped quote)
+    const lines = Object.entries(env).map(([k, v]) => `Environment="${k}=${String(v).replace(/\\/g, "\\\\").replace(/"/g, '\\"')}"`);
     try {
       (deps.ensureDir ?? ((d: string) => mkdirSync(d, { recursive: true })))(dropInDir);
       (deps.writeText ?? ((p: string, data: string) => writeFileSync(p, data, "utf8")))(join(dropInDir, "aiti-override.conf"), `[Service]\n${lines.join("\n")}\n`);
@@ -2075,7 +2097,8 @@ const ext = {
         try {
           mergeSettingsFields(join(cfgDir, settingsFileName()), { serviceManager: serviceManager || "auto" });
         } catch (e) {
-          return jsonResponse({ error: String((e as Error).message || e) }, 500);
+          console.error("[aiti-updater] failed to write updater settings:", e);
+          return jsonResponse({ error: "failed to write updater settings" }, 500);
         }
         return jsonResponse({ ok: true, serviceManager: serviceManager || "auto" });
       }
@@ -2241,7 +2264,8 @@ const ext = {
           process.kill(pid, "SIGTERM");
           return jsonResponse({ cancelled: true, pid });
         } catch (e) {
-          return jsonResponse({ cancelled: false, reason: String((e as Error).message || e) }, 500);
+          console.error("[aiti-updater] prefetch cancel failed:", e);
+          return jsonResponse({ cancelled: false, reason: "prefetch cancel failed" }, 500);
         }
       }
 
@@ -2324,11 +2348,15 @@ const ext = {
         // Update-button branch falls back to its own update-guide dialog.
         if (!activeConfig) return jsonResponse({ error: "no upgrade config (settings.upgradeConfig)", code: "updater-not-configured" }, 400);
         const launchBody = launchBodyEarly;
-        const exposeMode = (launchBody as any)?.exposeMode as string | undefined;
+        let exposeMode = (launchBody as any)?.exposeMode as string | undefined;
         // Normalize: the chooser sends the bare provider ("bore") — the st core
         // wants "tunnel:<provider>" (it splits on ":" and passes --tunnel <p>).
-        if (exposeMode && !/^(tunnel|proxy|portmap|both|ipv6)(:|$)/.test(exposeMode)) {
-          exposeMode = exposeMode === "portmap" ? "portmap" : `tunnel:${exposeMode}`;
+        // Strict allowlist (the client's fixed buttons + settings values): unrecognized
+        // values fall back to "portmap" so only fixed tokens reach the st CLI argv.
+        const EXPOSE_MODE_RE = /^(proxy|portmap|both|ipv6|tunnel:(bore|serveo|localtunnel|cloudflared|ngrok|frpc|ssh|command))$/;
+        const EXPOSE_PROVIDER_RE = /^(bore|serveo|localtunnel|cloudflared|ngrok|frpc|ssh|command)$/;
+        if (exposeMode && !EXPOSE_MODE_RE.test(exposeMode)) {
+          exposeMode = EXPOSE_PROVIDER_RE.test(exposeMode) ? `tunnel:${exposeMode}` : "portmap";
         }
         // Idempotent re-open: when an ARMED/live assistant is already up and its
         // page answers, return its URL instead of spawning a second one (the st
@@ -2459,8 +2487,10 @@ const ext = {
         let argv: string[];
         try {
           argv = buildRunArgv(settings, { config: body.config as string, expose: body.expose === true });
-        } catch (e) {
-          return jsonResponse({ error: (e as Error).message }, 400);
+        } catch {
+          // buildRunArgv only throws its fixed literal ("no upgrade config ...") — answer
+          // with that text directly instead of forwarding caught-error details
+          return jsonResponse({ error: "no upgrade config (settings.upgradeConfig empty)" }, 400);
         }
         // Production gate: --yes injected server-side (never visible to the browser); the host UI already double-confirmed.
         // argv[0] is the real "upgrade" subcommand, not a placeholder — pass the full argv
@@ -2529,7 +2559,8 @@ const ext = {
           const env = { ...(cfg.service?.install?.env || {}), ...(cfg.service?.env || {}) };
           return jsonResponse({ env, restartRequired: true });
         } catch (e) {
-          return jsonResponse({ error: String((e as Error).message) }, 500);
+          console.error("[aiti-updater] failed to read service env:", e);
+          return jsonResponse({ error: "failed to read service env" }, 500);
         }
       }
 

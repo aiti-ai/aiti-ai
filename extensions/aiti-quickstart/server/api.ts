@@ -32,7 +32,8 @@ export async function api(req: Request, ctx: ExtApiCtx): Promise<Response | null
         return json({ ok: true, config: writeExamplesConfig(ctx.configDir, body) });
       }
     } catch (e) {
-      return json({ ok: false, error: (e as Error)?.message ?? String(e) }, 500);
+      console.error("[aiti-quickstart] examples config failed:", e);
+      return json({ ok: false, error: "examples config failed (internal error, see server log)" }, 500);
     }
   }
   if (action !== "workspace") return null;
@@ -48,6 +49,7 @@ export async function api(req: Request, ctx: ExtApiCtx): Promise<Response | null
     if (req.method === "PUT" && sub === "history") return await handleRecord(body, ctx);
     return json({ ok: false, error: "unknown workspace action" }, 404);
   } catch (e) {
-    return json({ ok: false, error: (e as Error)?.message ?? String(e) }, 500);
+    console.error("[aiti-quickstart] workspace action failed:", e);
+    return json({ ok: false, error: "workspace action failed (internal error, see server log)" }, 500);
   }
 }

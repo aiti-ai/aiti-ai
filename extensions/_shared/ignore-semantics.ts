@@ -57,7 +57,7 @@ export function compileIgnoreGlob(glob: string): RegExp {
 export function compileIgnoreLines(text: string): IgnoreRule[] {
   const out: IgnoreRule[] = [];
   for (let raw of String(text || "").split(/\r?\n/)) {
-    raw = raw.replace(/\s+$/, "");
+    raw = raw.trimEnd();
     if (!raw || raw.startsWith("#")) continue;
     let neg = false;
     if (raw.startsWith("!")) { neg = true; raw = raw.slice(1); }

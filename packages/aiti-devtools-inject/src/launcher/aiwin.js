@@ -288,6 +288,12 @@ export function initAiwin(ctx) {
       if (ctx.aiPopup && !ctx.aiPopup.closed) { try { ctx.aiPopup.focus(); } catch (e) {} return ctx.aiPopup; }
       var effUrl = url || ctx.aiUrlFor();
       var _tracked = !url && !!(ctx.trackedAiUrl && ctx.trackedAiUrl()); // 本次打开是否用了追踪 URL（10s 探测回退）
+      var _urlOk = false;
+      try {
+        var _openParsed = new URL(effUrl, location.href);
+        _urlOk = _openParsed.protocol === 'http:' || _openParsed.protocol === 'https:' || _openParsed.origin === location.origin; // only http(s) (or same-origin) may be opened (reject javascript:/data:/etc.)
+      } catch (e) {}
+      if (!_urlOk) return null;
       var pop = window.open(effUrl, 'aiti-ai-popup', ctx.aiPopupFeatures());
       if (!pop) {
         ctx.addMsg('sys', t('⚠ Browser blocked the standalone window — fell back to in-page (click ⧉ to retry; user-gesture opens are never blocked)'));
@@ -459,7 +465,10 @@ export function initAiwin(ctx) {
     el2.textContent = ''; // 重建（幂等：清掉旧文本/图标残留）
     if (icon) {
       var img = el('img', { class: 'dbg-ai-favicon', alt: '' });
-      img.src = icon;
+      try {
+        var _iconParsed = new URL(icon, location.href);
+        if (_iconParsed.protocol === 'https:' || _iconParsed.protocol === 'http:' || (_iconParsed.protocol === 'data:' && /^data:image\//i.test(icon))) img.src = icon; // only https/http or data:image/* may be assigned (reject javascript: etc.)
+      } catch (e) {}
       el2.appendChild(img);
     }
     var txt = el('span', { class: 'dbg-ai-txt' });

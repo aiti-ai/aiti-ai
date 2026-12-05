@@ -223,7 +223,13 @@ export function saveAccount(
   opts: { auto?: boolean; note?: string; identity?: string; account?: AccountDisplay; now?: number } = {},
 ): { entry: AccountEntry; overwritten: boolean } {
   const clean = opts.auto ? String(alias) : sanitizeAlias(alias);
-  if (!clean || clean.includes("/") || clean.includes("\\") || clean.includes("..")) {
+  // Prototype-hazard names must never become store buckets — the store is persisted
+  // JSON and both keys index plain objects (CodeQL js/prototype-polluting-assignment).
+  if (agent === "__proto__" || agent === "constructor" || agent === "prototype") {
+    throw new Error(`invalid agent: ${String(agent)}`);
+  }
+  if (!clean || clean.includes("/") || clean.includes("\\") || clean.includes("..")
+    || clean === "__proto__" || clean === "constructor" || clean === "prototype") {
     throw new Error("invalid alias: 1-32 characters; Unicode letters/digits/./_/-/space allowed; must not start with _auto-");
   }
   const files: Record<string, StoredFile> = {};

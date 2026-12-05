@@ -266,7 +266,10 @@ export function createPiCommands(publish?: (type: string, data: Record<string, u
     if (e.status !== "running") return json({ ok: false, error: "命令已结束" }, 409);
     const s = sessions.get(e.sessionId);
     if (!s?.abort) return json({ ok: false, error: "会话不可达（未找到 wrapper/官方 abortBash）" }, 409);
-    try { s.abort(); } catch (err) { return json({ ok: false, error: String((err as Error)?.message || err) }); }
+    try { s.abort(); } catch (err) {
+      console.error("[aiti-cmd] pi-command abort failed:", err);
+      return json({ ok: false, error: "abort failed (see server log)" });
+    }
     // 实际退出经 tool_execution_end → exit 事件下发（isError=true）
     return json({ ok: true, aborting: true });
   }

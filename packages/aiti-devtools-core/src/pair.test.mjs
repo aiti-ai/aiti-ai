@@ -63,7 +63,7 @@ test("message: page identity auth (unknown instanceId 401; valid -> routeSend, f
   assert.equal(call.fromDev.kind, "page", "from kind=page");
   assert.equal(call.payload.text, "hello");
   const empty = await (await H("/bridge/pair/message", { method: "POST", body: JSON.stringify({ ...AUTH, to: "all", text: " " }) })).json();
-  assert.equal(empty.error, "bad request（需要 text）", "empty text rejected");
+  assert.equal(empty.error, "bad request (text required)", "empty text rejected");
 });
 
 test("notify REST removed (A6): /bridge/pair/notify falls through to 404 (handle -> null)", async () => {

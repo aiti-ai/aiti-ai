@@ -29,8 +29,16 @@ const CORS_HEADERS = {
   "access-control-allow-headers": "Content-Type",
 };
 
+/** Trailing-slash trim without `/\/+$/` — the regex's end-anchor rescan is
+ *  quadratic on inputs like "///…/x". */
+function trimTrailingSlashes(path: string): string {
+  let end = path.length;
+  while (end > 0 && path.charAt(end - 1) === "/") end--;
+  return path.slice(0, end);
+}
+
 export function connectBridge(bridge: HttpBridgeHandle, opts: ConnectBridgeOptions = {}): ConnectMiddleware {
-  const prefix = (opts.prefix || "/aiti").replace(/\/+$/, "") || "/";
+  const prefix = trimTrailingSlashes(opts.prefix || "/aiti") || "/";
   const staticFiles = opts.staticFiles || {};
   const onError = opts.onError || ((e: unknown) => console.error("[aiti-bridge] middleware error", e));
 

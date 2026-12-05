@@ -528,7 +528,12 @@ const loadDmp = (): Promise<any> => {
     let stored: string | null = null;
     try { stored = localStorage.getItem(STORAGE_KEY); } catch { /* ignore */ }
     if (stored) return stored;
-    const anon = "anon-" + Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 6);
+    // Anonymous client session id: CSPRNG (crypto.getRandomValues/randomUUID) instead of
+    // Math.random so ids are not predictable; getRandomValues fallback covers engines
+    // without randomUUID (e.g. insecure origins).
+    const anon = "anon-" + (typeof crypto.randomUUID === "function"
+      ? crypto.randomUUID()
+      : Array.from(crypto.getRandomValues(new Uint8Array(8)), (b) => b.toString(16).padStart(2, "0")).join(""));
     try { localStorage.setItem(STORAGE_KEY, anon); } catch { /* ignore */ }
     return anon;
   }

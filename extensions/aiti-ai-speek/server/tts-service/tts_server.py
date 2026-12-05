@@ -24,6 +24,7 @@ import subprocess
 import sys
 import threading
 import time
+import traceback
 import wave
 from types import SimpleNamespace
 from typing import Any
@@ -257,8 +258,11 @@ def load_engine() -> None:
                       model=state.engine.model_label, voices=voices)
     except Exception as e:
         state.status = "error"
-        state.error = str(e)
+        # Generic literal for the client-facing /health payload; the detailed
+        # exception stays in the server-side log (CodeQL py/stack-trace-exposure).
+        state.error = "model load failed"
         log(f"model load failed: {e}")
+        traceback.print_exc()
         write_prepare(prepare, "failed", 100, f"model load failed: {e}",
                       provider=state.provider, pid=os.getpid(), port=args.port)
 
@@ -373,8 +377,9 @@ def voices(model: str | None = None) -> JSONResponse:
             "voices": items,
             "loaded": True,
         }, headers={"cache-control": "no-store"})
-    except Exception as e:
-        return JSONResponse({"ok": False, "provider": provider, "voices": [], "error": str(e)}, status_code=400)
+    except Exception:
+        traceback.print_exc()
+        return JSONResponse({"ok": False, "provider": provider, "voices": [], "error": "voices lookup failed"}, status_code=400)
 
 
 @app.post("/v1/audio/speech")
@@ -385,9 +390,13 @@ async def speech(body: SpeechRequest, request: Request):
     try:
         engine = await run_in_threadpool(engine_for_model, selected)
     except TTSError as e:
-        return JSONResponse({"error": {"message": str(e), "type": e.__class__.__name__}}, status_code=getattr(e, "status", 503))
-    except Exception as e:
-        return JSONResponse({"error": {"message": f"model '{selected}' unavailable: {e}", "type": "model_unavailable"}}, status_code=503)
+        log(f"model load failed: {e}")
+        traceback.print_exc()
+        return JSONResponse({"error": {"message": f"model '{selected}' unavailable", "type": "TTSError"}}, status_code=503)
+    except Exception:
+        log(f"model load failed: {selected}")
+        traceback.print_exc()
+        return JSONResponse({"error": {"message": f"model '{selected}' unavailable", "type": "model_unavailable"}}, status_code=503)
     text = (body.input or "").strip()
     if not text:
         return JSONResponse({"error": {"message": "input is required", "type": "invalid_request_error"}}, status_code=400)
@@ -410,13 +419,16 @@ async def speech(body: SpeechRequest, request: Request):
         wav = await run_in_threadpool(engine.synthesize, text, body.voice)
     except TTSError as e:
         state.failures += 1
-        state.last_error = str(e)
-        return JSONResponse({"error": {"message": str(e), "type": e.__class__.__name__}}, status_code=getattr(e, "status", 500))
-    except Exception as e:  # pragma: no cover - provider bug
+        state.last_error = "synthesis failed"
+        log(f"synthesis failed: {e}")
+        traceback.print_exc()
+        return JSONResponse({"error": {"message": "synthesis failed", "type": "TTSError"}}, status_code=500)
+    except Exception:  # pragma: no cover - provider bug
         state.failures += 1
-        state.last_error = f"{e.__class__.__name__}: {e}"
-        log(f"synthesis failed: {state.last_error}")
-        return JSONResponse({"error": {"message": state.last_error, "type": "internal_error"}}, status_code=500)
+        state.last_error = "synthesis failed"
+        log("synthesis failed")
+        traceback.print_exc()
+        return JSONResponse({"error": {"message": "internal synthesis error", "type": "internal_error"}}, status_code=500)
     finally:
         state.in_flight = max(0, state.in_flight - 1)
 
@@ -437,7 +449,9 @@ async def speech(body: SpeechRequest, request: Request):
         else:
             payload, media = await run_in_threadpool(mp3_bytes, wav, sample_rate), "audio/mpeg"
     except TTSError as e:
-        return JSONResponse({"error": {"message": str(e), "type": "unsupported"}}, status_code=getattr(e, "status", 415))
+        log(f"encode failed: {e}")
+        traceback.print_exc()
+        return JSONResponse({"error": {"message": "audio encode failed", "type": "unsupported"}}, status_code=415)
 
     log(f"synth {len(text)}c -> {len(payload)}B {fmt} · {state.last_synth_ms}ms · RTF {state.last_rtf}")
     return Response(payload, media_type=media, headers={
@@ -456,8 +470,9 @@ def admin_load() -> JSONResponse:
         for engine in state.engines.values():
             engine.voices_config = state.voices_config
             engine.reload()
-    except Exception as e:
-        return JSONResponse({"ok": False, "error": str(e)}, status_code=500)
+    except Exception:
+        traceback.print_exc()
+        return JSONResponse({"ok": False, "error": "voices reload failed"}, status_code=500)
     engine = state.engine
     items = [v.as_dict() for v in engine.voices()] if state.status == "ready" else []
     log(f"voices reloaded: {len(items)} total ({len(state.voices_config)} from voices.json)")

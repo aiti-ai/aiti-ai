@@ -12,7 +12,7 @@ import { createChatToolbarFeed, type ChatToolbarFeed } from "@/lib/chat-toolbar-
 import { PluginUiCard, showsPluginUiCard } from "./PluginUiCard.tsx";
 import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import type { AgentMessage, AssistantContentBlock, AssistantMessage, BashExecutionMessage, BlockingExtensionUiRequest, CustomMessage, ExtensionUiRequest, SessionInfo, SessionTreeNode, ToolResultMessage, UserMessage } from "@/lib/types";
+import type { AgentMessage, AssistantContentBlock, AssistantMessage, BashExecutionMessage, BlockingExtensionUiRequest, CustomMessage, ExtensionNoticeLine, ExtensionUiRequest, SessionInfo, SessionTreeNode, ToolResultMessage, UserMessage } from "@/lib/types";
 import type { AttachedFile } from "@/hooks/useAgentSession";
 import { normalizeCustomPanelLines, stripAnsi } from "@/lib/ansi";
 import { splitNoticeLinks, splitNoticeText } from "@/lib/notice-text";
@@ -663,7 +663,7 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
     isCompacting, compactError, compactResult, compactQueued, cancelCompactQueue, modelSwitchPending, displayModel: displayModelValue, sessionStats, modelSwitching,
     slashCommands, slashCommandsLoading, queuedMessages, sessionTasks,
     pendingRecovery, recoveryIsImport, resolveRecovery, exportQueueData, importQueueData, stageImport, moveQueuedMessage, convertQueuedMessage, recallQueuedMessage, requeueAt, removeQueuedMessage, queueTrash, restoreQueueItem, purgeQueueTrash, trashComposerInput, restoreComposerTrash,
-    notices, extensionDialog, waitingExtensionDialogCount, waitingCustomUis, longLivedCustomUis, extensionStatuses, extensionWidgets, respondToExtensionUi, sendExtensionCustomInput, setNoticePaused, dismissNotice,
+    notices, extensionDialog, waitingExtensionDialogCount, waitingCustomUis, longLivedCustomUis, extensionStatuses, extensionWidgets, respondToExtensionUi, sendExtensionCustomInput, setNoticePaused, dismissNotice, extensionNotices,
     webCardWaits, webCardFallbacks, webCardsRevision, answerWebCard, messageWebCard, fallBackWebCard, commandSessionId,
     sessionAlive,
     switchPermissionMode, sessionCapabilities, backendSource, backendUsage, refreshBackendUsage,
@@ -2497,6 +2497,22 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
                 if (idx === lastUserIdx) { (lastUserMsgRef as { current: HTMLDivElement | null }).current = el; }
               };
 
+              // Extension notify lines interleave by the message count they arrived at
+              // (ExtensionNoticeLine.afterCount); the cursor keeps the pass monotonic
+              // across the render loop's turn groups.
+              let extensionNoticeCursor = 0;
+              const takeExtensionNoticesThrough = (idx: number): ExtensionNoticeLine[] => {
+                const taken: ExtensionNoticeLine[] = [];
+                while (
+                  extensionNoticeCursor < extensionNotices.length
+                  && extensionNotices[extensionNoticeCursor].afterCount <= idx
+                ) {
+                  taken.push(extensionNotices[extensionNoticeCursor]);
+                  extensionNoticeCursor += 1;
+                }
+                return taken;
+              };
+
               const renderMessage = (idx: number, options: { attachRef?: boolean; keyPrefix?: string; messageOverride?: AgentMessage; showTimestamp?: boolean; writtenFiles?: WrittenFile[]; turnAssistantEntryIds?: string[]; suppressMessageFooter?: boolean; recoverTruncation?: boolean } = {}): ReactNode => {
                 const msg = options.messageOverride ?? messages[idx];
                 if (msg.role === "custom" && msg.customType === SIDE_BOUNDARY_MESSAGE_TYPE) return <SideChatDivider key="side-chat-divider" />;
@@ -2567,6 +2583,20 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
                 // sent or cancelled (derived from editFromHerePending, no cleanup).
                 const veiled = editFromHereMarkIdx >= 0 && idx > editFromHereMarkIdx;
                 let renderedView: ReactNode = view;
+                // Extension notifies ride in the transcript as persistent lines, where
+                // pi's TUI puts them (showStatus / showWarning / showError): each line
+                // sits after the messages that were on screen when it arrived.
+                const noticeLines = options.messageOverride ? [] as ExtensionNoticeLine[] : takeExtensionNoticesThrough(idx);
+                if (noticeLines.length > 0) {
+                  renderedView = (
+                    <>
+                      {noticeLines.map((notice) => (
+                        <ExtensionNoticeLineRow key={`ext-notify-${notice.id}`} notice={notice} />
+                      ))}
+                      {renderedView}
+                    </>
+                  );
+                }
                 if (veiled && renderedView != null) {
                   renderedView = (
                     <div style={{ position: "relative", opacity: 0.55, transition: "opacity 0.15s" }}>
@@ -2742,6 +2772,9 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
                     </div>
                   )}
                   <div ref={attachTranscriptRows} className="transcript-rows">{rendered.slice(startIndex)}</div>
+                  {extensionNotices.slice(extensionNoticeCursor).map((notice) => (
+                    <ExtensionNoticeLineRow key={`ext-notify-${notice.id}`} notice={notice} />
+                  ))}
                 </>
               );
             })()}
@@ -3247,6 +3280,30 @@ const NOTICE_TEXT_MAX_HEIGHT_PX = NOTICE_MAX_HEIGHT_PX - 2;
 
 // Vertical distance (px) an upward swipe must cover before the toast is dismissed.
 const NOTICE_SWIPE_DISMISS_PX = 40;
+
+/** One `ctx.ui.notify()` as a persistent transcript line, where pi's TUI puts it:
+ * dim for info, `Warning: `/`Error: ` prefixed for the rest (pi's showStatus /
+ * showWarning / showError). Display-only: a reloaded session shows none, as in the CLI. */
+function ExtensionNoticeLineRow({ notice }: { notice: ExtensionNoticeLine }) {
+  const color = notice.type === "error" ? "var(--danger)" : notice.type === "warning" ? "var(--warning)" : "var(--text-dim)";
+  const prefix = notice.type === "error" ? "Error: " : notice.type === "warning" ? "Warning: " : "";
+  return (
+    <div
+      data-extension-notice={notice.type}
+      style={{
+        margin: "10px 0 2px",
+        fontSize: 12.5,
+        lineHeight: 1.5,
+        color,
+        whiteSpace: "pre-line",
+        overflowWrap: "anywhere",
+      }}
+    >
+      {prefix}
+      {notice.message}
+    </div>
+  );
+}
 
 function currentSelectionText(): string {
   try {

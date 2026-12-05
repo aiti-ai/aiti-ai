@@ -20,6 +20,14 @@ import { graphLineStyle, GraphLaneArt, GraphRefChip } from "./graph-art";
 import { CommitCard } from "./commit-card";
 import { makeT } from "./i18n.mjs";
 
+/** Trailing-slash trim without `/\/+$/` — the regex's end-anchor rescan is
+ *  quadratic on inputs like "///…/x". */
+function trimTrailingSlashes(path: string): string {
+  let end = path.length;
+  while (end > 0 && path.charAt(end - 1) === "/") end--;
+  return path.slice(0, end);
+}
+
 export interface GraphViewProps {
   apiUrl: (p: string) => string;
   cwd: string;
@@ -124,7 +132,7 @@ export function GraphView(p: GraphViewProps) {
   if (!p.open) return null;
 
   const afterWrite = () => { p.onChanged?.(); };
-  const absFile = (rel: string) => repoDir.replace(/\/+$/, "") + "/" + rel;
+  const absFile = (rel: string) => trimTrailingSlashes(repoDir) + "/" + rel;
 
   const submitCreate = () => run(async () => {
     const name = createName.trim();

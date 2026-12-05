@@ -77,8 +77,16 @@ export function pageOriginForConfig(req: Request): string {
  * redirect URIs, so a site-wide client can only be shared when every account of that
  * platform reports the same callback. The account travels in the OAuth `state`.
  */
+/** Trailing-slash trim without `/\/+$/` — the regex's end-anchor rescan is
+ *  quadratic on inputs like "///…/x". */
+function trimTrailingSlashes(path: string): string {
+  let end = path.length;
+  while (end > 0 && path.charAt(end - 1) === "/") end--;
+  return path.slice(0, end);
+}
+
 export function landingUrl(base: string, platform: string): string {
-  const b = String(base || "").trim().replace(/\/+$/, "");
+  const b = trimTrailingSlashes(String(base || "").trim());
   return `${b}/aiti-codehub/oauth/${encodeURIComponent(platform)}`;
 }
 
@@ -93,7 +101,7 @@ function validateCallbackBase(raw: string): string {
   if (url.protocol !== "https:" && !(url.protocol === "http:" && loopback)) {
     throw new ForgeHttpError("OAuth callback base must use https (loopback excepted)", { status: 400, code: "bad_request" });
   }
-  return raw.replace(/\/+$/, "");
+  return trimTrailingSlashes(raw);
 }
 
 export interface OAuthStartInput {

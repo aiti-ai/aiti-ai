@@ -70,8 +70,9 @@ const state = { bridgeUrl: '', api: null, routeToken: ROUTE_TOKEN, gatewayPort: 
 /** 桥 agentKey → ident（{agentId, sessionId, sessionKey, cwd}） */
 const sessions = new Map();
 
+function stripTrailingSlashes(u) { while (u.endsWith('/')) u = u.slice(0, -1); return u; }
 function base() {
-  return (state.bridgeUrl || process.env.AITI_BRIDGE_URL || 'http://127.0.0.1:8777').replace(/\\/+$/, '');
+  return stripTrailingSlashes(state.bridgeUrl || process.env.AITI_BRIDGE_URL || 'http://127.0.0.1:8777');
 }
 
 async function callBridge(tool, args, ident) {

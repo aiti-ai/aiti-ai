@@ -15,6 +15,7 @@
 import { Component, createElement, memo, forwardRef, createContext, useContext, useReducer, useImperativeHandle, useId, useEffect, useLayoutEffect, useRef, useState, useCallback, useMemo, useSyncExternalStore, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { apiUrl } from "@/lib/base-path";
+import { getSessionSnapshot } from "@/lib/pi-web-session-store";
 import { getHostApi, type OpenFileOptions, type OpenFolderOptions } from "@/lib/ext/host-api";
 import { registerComposerEnhancement, getComposerTrashWriter } from "@/lib/composer/bus";
 import { useI18n } from "@/hooks/useI18n";
@@ -581,7 +582,7 @@ function makeClientContext(ext: ManifestExt): ExtClientContext {
     apiUrl,
     renderSlot: (name, props) => createElement(ExtSlot, {
       name,
-      currentSession: props?.currentSession ?? null,
+      currentSession: props?.currentSession ?? getSessionSnapshot().session ?? null,
       // extra is passed through as-is (ExtSlot destructures extra and spreads
       // it into the item render) — it was previously miswritten as
       // ...props.extra flattened onto top-level props, so ExtSlot never saw

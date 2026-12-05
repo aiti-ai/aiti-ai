@@ -49,7 +49,13 @@ export class UploadTooLargeError extends Error {
 /** 可转成 4xx 明确报错的领域错误（message 直出给前端）。 */
 export class UploadError extends Error {
   status: number;
-  constructor(message: string, status = 400) { super(message); this.status = status; }
+  /** Response-safe reason, built independently of any underlying error object. */
+  text: string;
+  constructor(message: string, status = 400) {
+    super(message);
+    this.status = status;
+    this.text = message;
+  }
 }
 
 function json(body: unknown, status = 200): Response {
@@ -154,7 +160,7 @@ function runTool(cmd: string, args: string[], label: string, timeoutMs = 10 * 60
     const child = spawn(cmd, args, { windowsHide: true, timeout: timeoutMs });
     child.stderr?.on("data", (d) => { if (stderr.length < 4000) stderr += String(d); });
     child.stdout?.on("data", () => {}); // 排空防背压
-    child.on("error", (e) => reject(new UploadError(`${label} 执行失败：${(e as Error).message}`, 500)));
+    child.on("error", (e) => reject(new UploadError(`${label} 执行失败（${(e as NodeJS.ErrnoException).code ?? "error"}）`, 500)));
     child.on("close", (code) => {
       if (code === 0) resolve();
       else reject(new UploadError(`${label} 失败（exit ${code}）：${stderr.slice(-300) || "无 stderr"}`, 500));
@@ -187,7 +193,10 @@ function extractZip(file: string, dest: string): Promise<{ entries: number; byte
   const yauzl = require_("yauzl");
   return new Promise((resolve, reject) => {
     yauzl.open(file, { lazyEntries: true, autoClose: true, decodeStrings: true }, (err: Error | null, zip: any) => {
-      if (err || !zip) return reject(new UploadError(`zip 打开失败：${err?.message ?? "未知错误"}`, 400));
+      if (err || !zip) {
+        console.error("[workspace-upload] zip open failed:", err);
+        return reject(new UploadError("zip 打开失败（不是有效的 zip 文件？）", 400));
+      }
       let failed = false;
       let entries = 0;
       let bytes = 0;
@@ -198,9 +207,10 @@ function extractZip(file: string, dest: string): Promise<{ entries: number; byte
           const msg = String((e as Error)?.message ?? e);
           // yauzl 自身拦截（decodeStrings 模式）：../ 条目/绝对路径 → invalid relative path；转 400 语义
           if (/invalid (relative|absolute) path/i.test(msg)) {
-            return reject(new UploadError(`zip 含非法路径（拒绝解压）：${msg}`, 400));
+            return reject(new UploadError("zip 含非法路径（拒绝解压）", 400));
           }
-          reject(new UploadError(`zip 解压失败：${msg}`, 500));
+          console.error("[workspace-upload] zip extract failed:", msg);
+          reject(new UploadError("zip 解压失败", 500));
         }
       };
       zip.on("error", fail);
@@ -438,7 +448,7 @@ export async function handleWorkspaceUpload(req: Request, ctx: MinimalCtx): Prom
     stage = join(realDir, `${STAGE_PREFIX}${Date.now()}-${Math.random().toString(36).slice(2, 8)}`);
     const extractDir = join(stage, "extract");
     try { fs.mkdirSync(extractDir, { recursive: true }); } catch (e) {
-      throw new UploadError(`目标目录不可写：${(e as Error).message}`, 400);
+      throw new UploadError(`目标目录不可写（${(e as NodeJS.ErrnoException).code ?? "error"}）`, 400);
     }
 
     // ── 流式收包 ──
@@ -449,7 +459,7 @@ export async function handleWorkspaceUpload(req: Request, ctx: MinimalCtx): Prom
       bytes = await streamToFile(req, archivePath);
     } catch (e) {
       if (e instanceof UploadTooLargeError) throw new UploadError(`上传超过 ${Math.round(MAX_UPLOAD_BYTES / 1024 / 1024)}MB 上限`, 413);
-      throw new UploadError(`接收上传失败：${(e as Error).message}`, 400);
+      throw new UploadError(`接收上传失败（${(e as NodeJS.ErrnoException).code ?? "error"}）`, 400);
     }
     if (bytes === 0) throw new UploadError("空文件", 400);
 
@@ -460,7 +470,8 @@ export async function handleWorkspaceUpload(req: Request, ctx: MinimalCtx): Prom
       extracted = await extractArchive(archivePath, cls.kind, extractDir, caps);
     } catch (e) {
       if (e instanceof UploadError) throw e;
-      throw new UploadError(`解压失败：${(e as Error).message}`, 400);
+      console.error("[workspace-upload] extract failed:", e);
+      throw new UploadError("解压失败（内部错误，详见服务端日志）", 400);
     }
 
     // ── 逃逸校验（工具路径防御缺陷兜底：目标目录下只允许新增 staging 本身）──
@@ -498,8 +509,8 @@ export async function handleWorkspaceUpload(req: Request, ctx: MinimalCtx): Prom
     });
   } catch (e) {
     if (stage) await fsp.rm(stage, { recursive: true, force: true }).catch(() => {});
-    const status = e instanceof UploadError ? e.status : 500;
-    const message = (e as Error)?.message ?? String(e);
-    return json({ ok: false, error: message }, status);
+    if (e instanceof UploadError) return json({ ok: false, error: e.text }, e.status);
+    console.error("[workspace-upload] unexpected failure:", e);
+    return json({ ok: false, error: "上传失败（内部错误，详见服务端日志）" }, 500);
   }
 }

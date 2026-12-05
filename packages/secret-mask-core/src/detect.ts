@@ -325,7 +325,7 @@ const VENDOR_SPECS: VendorSpec[] = [
   },
   // China cloud providers with fixed AK prefixes
   { id: "tencent-ak", label: "TENCENT_AK", prefix: "AKID", chars: "A-Za-z0-9", min: 13, max: 40 },
-  { id: "baidu-ak", label: "BAIDU_AK", prefix: String.raw`bce-v3/ALTAK-`, chars: "A-Za-z0-9_\-", min: 16, max: 80 },
+  { id: "baidu-ak", label: "BAIDU_AK", prefix: String.raw`bce-v3/ALTAK-`, chars: "A-Za-z0-9_-", min: 16, max: 80 },
   { id: "alibaba-ak", label: "ALIBABA_AK", prefix: "LTAI", chars: "A-Za-z0-9", min: 12, max: 30 },
 
   // --- source hosts -------------------------------------------------------
@@ -350,7 +350,7 @@ const VENDOR_SPECS: VendorSpec[] = [
   { id: "render-token", label: "RENDER_TOKEN", prefix: "rnd_", chars: "A-Za-z0-9", min: 20, max: 50 },
   { id: "cloudflare-origin-ca", label: "CLOUDFLARE_KEY", prefix: String.raw`v1\.0-[a-f0-9]{24}-`, chars: "a-f0-9", min: 100, max: 200 },
   { id: "openshift-token", label: "OPENSHIFT_TOKEN", prefix: "sha256~", chars: "A-Za-z0-9_-", min: 40, max: 60 },
-  { id: "hashicorp-vault", label: "VAULT_TOKEN", prefix: "hv[bs]\.", chars: "A-Za-z0-9_-", min: 90, max: 300 },
+  { id: "hashicorp-vault", label: "VAULT_TOKEN", prefix: String.raw`hv[bs]\.`, chars: "A-Za-z0-9_-", min: 90, max: 300 },
   { id: "terraform-cloud", label: "TF_TOKEN", prefix: String.raw`[a-z0-9]{14}\.atlasv1\.`, chars: "A-Za-z0-9_=\\-", min: 50, max: 80 },
   { id: "pulumi-token", label: "PULUMI_TOKEN", prefix: "pul-", chars: "a-f0-9", min: 40, max: 44 },
 

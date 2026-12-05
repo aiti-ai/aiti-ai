@@ -320,7 +320,8 @@ export function createControlledLogin(opts) {
     if (!s || s.state !== "waiting") throw new Error("No login currently in progress");
     if (driver.mode !== "paste") throw new Error(`${driver.agentId} login is in url mode (no code submission needed)`);
     if (!run || !run.proc?.stdin?.writable) throw new Error("Login process not running (may have exited); please start a new login");
-    const line = String(text ?? "").trim().replace(/[\r\n]+$/, "");
+    // trim() already removes trailing CR/LF, so the old newline strip was a no-op
+    const line = String(text ?? "").trim();
     if (!line) throw new Error("Submitted content is empty");
     // Backpressure correction (same as A4): write() returning false only means the frame entered the buffer, not a failure — throw only on real failure
     try {

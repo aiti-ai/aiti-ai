@@ -101,6 +101,14 @@ function timeWeightOf(ts: string | null | undefined, timeWeight: string): number
 /** 消息行（text + ts 一起拉，时间加权用） */
 interface MsgRow { text: string | null; ts: string | null; }
 
+/** Trailing-slash trim without `/\/+$/` — the regex's end-anchor rescan is
+ *  quadratic on inputs like "///…/x". */
+function trimTrailingSlashes(path: string): string {
+  let end = path.length;
+  while (end > 0 && path.charAt(end - 1) === "/") end--;
+  return path.slice(0, end);
+}
+
 /** 提取范围：includeUser=用户消息（role=user）；includeAi=AI 消息（role=assistant）；
  *  路径过滤二选一：paths=关注路径集合（git-trace watchPaths，多路径，路径前缀匹配）；cwd=单路径（兼容）；默认全包含 */
 interface HotwordScope { includeUser?: boolean; includeAi?: boolean; cwd?: string; paths?: string[]; }
@@ -120,10 +128,10 @@ function fetchMessages(db: DatabaseSync, scope: HotwordScope = {}): MsgRow[] {
   const pathArgs: string[] = [];
   if (paths.length) {
     pathSql = "AND (" + paths.map(() => "(s.cwd = ? OR s.cwd LIKE ?)").join(" OR ") + ")";
-    for (const pth of paths) pathArgs.push(pth, pth.replace(/\/+$/, "") + "/%");
+    for (const pth of paths) pathArgs.push(pth, trimTrailingSlashes(pth) + "/%");
   } else if (cwd) {
     pathSql = "AND (s.cwd = ? OR s.cwd LIKE ?)";
-    pathArgs.push(cwd, cwd.replace(/\/+$/, "") + "/%");
+    pathArgs.push(cwd, trimTrailingSlashes(cwd) + "/%");
   }
   // ORDER BY ts DESC + LIMIT：最近优先（热词语义），索引序截断不再全表捞取
   const stmt = db.prepare(`

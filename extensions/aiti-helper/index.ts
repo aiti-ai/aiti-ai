@@ -868,7 +868,8 @@ export default {
           return json({ ok: true, sessionId, model: createData.model }, 202);
         } catch (e) {
           audit({ action: "invoke_error", identity: body.identity || null, error: String(e) });
-          return json({ ok: false, error: e instanceof Error ? e.message : String(e) }, 500);
+          console.error("[aiti-helper] invoke failed:", e);
+          return json({ ok: false, error: "invoke failed (see server log)" }, 500);
         }
       }
 
@@ -915,9 +916,10 @@ export default {
           audit({ action: "followup", sessionId, turn });
           return json({ ok: true, sessionId, turn, continued: true }, 202);
         } catch (e) {
-          store.markFailed(sessionId, e instanceof Error ? e.message : String(e));
+          store.markFailed(sessionId, "followup failed (see server log)");
           audit({ action: "followup_error", sessionId, error: String(e) });
-          return json({ ok: false, error: e instanceof Error ? e.message : String(e) }, 500);
+          console.error("[aiti-helper] followup failed:", e);
+          return json({ ok: false, error: "followup failed (see server log)" }, 500);
         }
       }
 

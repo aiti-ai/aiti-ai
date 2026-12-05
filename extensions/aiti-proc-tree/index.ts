@@ -383,7 +383,8 @@ export default {
             nodes: out,
           });
         } catch (e: any) {
-          return json({ error: String(e?.message || e) }, 500);
+          console.error("[aiti-proc-tree] snapshot failed:", e);
+          return json({ error: "snapshot failed (see server log)" }, 500);
         }
       }
 
@@ -427,7 +428,8 @@ export default {
           );
           return json({ pid, ports, note: r.note });
         } catch (e: any) {
-          return json({ pid, ports: [], note: "listen lookup failed: " + String((e && (e.message || e)) || e).slice(0, 80) });
+          console.error("[aiti-proc-tree] listen lookup failed:", e);
+          return json({ pid, ports: [], note: "listen lookup failed (see server log)" });
         }
       }
 
@@ -485,7 +487,8 @@ export default {
             denied: result.denied,
           });
         } catch (e: any) {
-          return json({ error: String(e?.message || e) }, 500);
+          console.error("[aiti-proc-tree] kill failed:", e);
+          return json({ error: "kill failed (see server log)" }, 500);
         }
       }
 
@@ -514,7 +517,8 @@ export default {
               const after = process.memoryUsage();
               resolve({ ok: true, gcMs: Date.now() - t0, heapUsedBefore: heapBefore.heapUsed, heapUsedAfter: after.heapUsed, rssBefore, rssAfter: after.rss });
             } catch (e: any) {
-              resolve({ ok: false, error: String(e?.message || e) });
+              console.error("[aiti-proc-tree] gc failed:", e);
+              resolve({ ok: false, error: "gc failed (see server log)" });
             }
           });
         });
@@ -596,7 +600,8 @@ export default {
             selfMemory,
           });
         } catch (e: any) {
-          return json({ error: String(e?.message || e) }, 500);
+          console.error("[aiti-proc-tree] node detail failed:", e);
+          return json({ error: "node detail failed (see server log)" }, 500);
         }
       }
 
