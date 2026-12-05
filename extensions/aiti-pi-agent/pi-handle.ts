@@ -48,11 +48,9 @@ function resolveUiBridgeEntry(): string | null {
   } catch { /* package not installed */ }
   const candidates: string[] = [];
   const pkgDir = process.env.PI_WEB_PKG_DIR;
-  if (pkgDir) candidates.push(join(pkgDir, "pi-plugins", "pi-web-bridge", "src", "ui-bridge-entry.ts"));
   candidates.push(join(pkgDir || process.cwd(), "pi-plugins", "pi-rpc-ui-bridge", "src", "ui-bridge-entry.ts"));
   try {
     const here = fileURLToPath(import.meta.url);
-    candidates.push(resolve(here, "..", "..", "..", "pi-plugins", "pi-web-bridge", "src", "ui-bridge-entry.ts"));
     candidates.push(resolve(here, "..", "..", "..", "pi-plugins", "pi-rpc-ui-bridge", "src", "ui-bridge-entry.ts"));
   } catch { /* non-file context */ }
   for (const c of candidates) {
