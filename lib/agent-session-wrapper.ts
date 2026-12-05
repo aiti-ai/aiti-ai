@@ -2599,7 +2599,7 @@ export class AgentSessionWrapper {
         if (this.inner.sessionManager.getEntry(entryId) && await this.forkCancelledByExtension(entryId, "before")) {
           return { cancelled: true };
         }
-        return this.withSessionReplacement("fork", async () => {
+        return await this.withSessionReplacement("fork", async () => {
           const sessionManager = this.inner.sessionManager;
           const currentSessionFile = this.inner.sessionFile;
 
@@ -2736,7 +2736,7 @@ export class AgentSessionWrapper {
         // from the one above, which it reports as an empty or unsaved session.
         if (await this.forkCancelledByExtension(leafId, "at")) return { cancelled: true, byExtension: true };
 
-        return this.withSessionReplacement("clone", async () => {
+        return await this.withSessionReplacement("clone", async () => {
           const sessionDir = sessionManager.getSessionDir();
           const sourceManager = SessionManager.open(currentSessionFile, sessionDir);
           const clonedPath = sourceManager.createBranchedSession(leafId);
