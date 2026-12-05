@@ -317,11 +317,11 @@ export async function POST(
     // reaches a URL/access log. The legacy /api/files/<path>?type=allow-link form below is
     // kept for clients still running the old bundle.
     if (segments[0] === "link") {
-      return allowLinkedDirectory(request, null);
+      return await allowLinkedDirectory(request, null);
     }
     // allow-link（上游符号链目录授权）：type=allow-link + 段路径 → 授权后才能浏览根外目标
     if (request.nextUrl.searchParams.get("type") === "allow-link") {
-      return allowLinkedDirectory(request, segments);
+      return await allowLinkedDirectory(request, segments);
     }
     // The file viewer's save (ADR 0009, upstream 0.21.0), through the fork's body channel:
     // POST /write { path, text, base }. Upstream puts the path in the URL; the fork's design
@@ -335,7 +335,7 @@ export async function POST(
     // Explorer writes (mkdir/move/delete): the path travels in the body, like
     // every other POST channel — never in the URL.
     if (segments[0] === "manage") {
-      return manageEntry(request);
+      return await manageEntry(request);
     }
 
     // Upstream wire form (lib/file-upload-client uploadFiles / upload-check): the
@@ -465,7 +465,7 @@ export async function POST(
       // the browser's console noise over 4xx). Permission checks still apply (probing must not
       // enable unauthorized enumeration).
       const probe = body?.probe === true;
-      return handleFileRequest(request, p, type, sessionId, probe, revision);
+      return await handleFileRequest(request, p, type, sessionId, probe, revision);
     }
 
     if (segments[0] === "upload-check") {
@@ -935,7 +935,7 @@ export async function GET(
       return NextResponse.json({ error: "Invalid file request type" }, { status: 400 });
     }
     // Revision tickets carry the tuple in the payload (same channel as path — never in a URL).
-    return handleFileRequest(request, filePath, type, request.nextUrl.searchParams.get("sessionId"), false, ticketRevision);
+    return await handleFileRequest(request, filePath, type, request.nextUrl.searchParams.get("sessionId"), false, ticketRevision);
   } catch (error) {
     return NextResponse.json({ error: String(error) }, { status: 500 });
   }
@@ -988,7 +988,7 @@ async function handleFileRequest(
     // ref/gitDir arrive inside the POST body or the ticket payload (same channel as
     // path — they are local filesystem paths and must never land in a URL/access log).
     if (revision) {
-      return handleRevisionRequest(request, filePath, type, allowedRoots, revision.ref, revision.gitDir);
+      return await handleRevisionRequest(request, filePath, type, allowedRoots, revision.ref, revision.gitDir);
     }
 
     let stat: fs.Stats | undefined;
