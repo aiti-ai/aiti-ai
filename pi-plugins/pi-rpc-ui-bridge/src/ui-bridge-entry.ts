@@ -5,7 +5,7 @@
  * so the layer installs even where the full pi-web-bridge package is not
  * loaded. The implementation lives in ./rpc-ui-bridge.ts — the same module the
  * bridge imports — and the Symbol.for guard makes double installs (bridge +
- * this entry) a no-op. See pi-work docs/pi-rpc-ui-bridge-plan.md.
+ * this entry) a no-op. See the plugin README.
  */
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { installRpcUiBridge } from "./rpc-ui-bridge.ts";

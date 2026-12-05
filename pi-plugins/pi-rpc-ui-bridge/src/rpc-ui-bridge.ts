@@ -34,7 +34,7 @@
  * pending cards for free: the frames ride the session event buffer and are
  * replayed with `connected.pendingExtensionUiIds`.
  *
- * Known limitations (pi-work docs/pi-rpc-ui-bridge-plan.md §4):
+ * Known limitations (design notes §4):
  *   - the upstream wrapUIPromptContext spreads our context, so getters (theme)
  *     flatten to snapshot values there — theme is a process-level constant;
  *   - the fallback path calls the original custom directly, so
