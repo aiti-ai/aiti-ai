@@ -610,7 +610,7 @@ export class HandleSessionAdapter implements WrappedSessionLike {
           const target = type === "fork"
             ? String((command.reset === true && command.editEntryId ? command.editEntryId : command.entryId) ?? "")
             : String(command.entryId ?? "");
-          return await this.forkFileBranch(h, target || undefined);
+          return this.forkFileBranch(h, target || undefined);
         }
         if (type === "fork_branch") this.fail(type, "forkFileBranch");
         cap("fork");
@@ -826,26 +826,26 @@ export class HandleSessionAdapter implements WrappedSessionLike {
       // implement queueManage (the queue-keeper adaptation) get full CRUD
       // forwarded; others keep the legacy no-op (backward compatible).
       case "clear_queue":
-        if (h.queueManage) return await h.queueManage({ action: "clear" });
+        if (h.queueManage) return h.queueManage({ action: "clear" });
         return null;
       case "move_queue":
         if (h.queueManage) {
-          return await h.queueManage({ action: "move", kind: command.kind as "steer" | "followUp", from: Number(command.fromIndex), to: Number(command.toIndex) });
+          return h.queueManage({ action: "move", kind: command.kind as "steer" | "followUp", from: Number(command.fromIndex), to: Number(command.toIndex) });
         }
         return null;
       case "convert_queue_item":
         if (h.queueManage) {
-          return await h.queueManage({ action: "convert", kind: command.kind as "steer" | "followUp", index: Number(command.index), targetKind: command.targetKind as "steer" | "followUp" });
+          return h.queueManage({ action: "convert", kind: command.kind as "steer" | "followUp", index: Number(command.index), targetKind: command.targetKind as "steer" | "followUp" });
         }
         return null;
       case "recall_queue_item":
         if (h.queueManage) {
-          return await h.queueManage({ action: "recall", kind: command.kind as "steer" | "followUp", index: Number(command.index) });
+          return h.queueManage({ action: "recall", kind: command.kind as "steer" | "followUp", index: Number(command.index) });
         }
         return null;
       case "requeue_at":
         if (h.queueManage) {
-          return await h.queueManage({ action: "requeue", kind: command.kind as "steer" | "followUp", index: Number(command.index), text: String(command.text ?? "") });
+          return h.queueManage({ action: "requeue", kind: command.kind as "steer" | "followUp", index: Number(command.index), text: String(command.text ?? "") });
         }
         return null;
       case "remove_queue_item":
@@ -889,7 +889,7 @@ export class HandleSessionAdapter implements WrappedSessionLike {
       case "export_queue":
         // Full live queue with images (queue-row attachment viewer). Backends that
         // cannot serve images answer null — same degradation as before.
-        return h.queueExport ? await h.queueExport() : null;
+        return h.queueExport ? h.queueExport() : null;
 
       default:
         this.fail(type);

@@ -6892,7 +6892,7 @@ const renderAgentsBadge = (badge: { count: number; running: boolean }, mobile: b
     {exportDialogOpen && selectedSession && (
       <ExportDialog
         sessionId={selectedSession.id}
-        onExportQueue={async () => (exportQueueDataRef.current ? await exportQueueDataRef.current() : null)}
+        onExportQueue={async () => (exportQueueDataRef.current ? exportQueueDataRef.current() : null)}
         onClose={() => setExportDialogOpen(false)}
       />
     )}
