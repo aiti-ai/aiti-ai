@@ -69,6 +69,24 @@
   background: var(--bg-hover);
   color: var(--text);
 }
+.debug-panel-close {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  color: var(--text-muted);
+  background: var(--bg-panel);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  cursor: pointer;
+}
+.debug-panel-close:hover {
+  color: var(--accent);
+  border-color: var(--accent);
+}
 .debug-panel-scroll {
   display: flex;
   min-height: 0;

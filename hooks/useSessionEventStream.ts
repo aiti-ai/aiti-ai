@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
+import { apiUrl } from "@/lib/base-path";
 import type { AgentWireEvent } from "@/lib/agent-events";
 import {
   AgentEventConnection,
@@ -29,7 +30,7 @@ const EVENT_STREAM_STALE_MS = AGENT_EVENT_HEARTBEAT_MS * 2.5;
 type SessionLeaseOutcome = SessionLeaseReply | "unanswered" | null;
 
 function sessionLeaseUrl(sid: string): string {
-  return `/api/agent/${encodeURIComponent(sid)}/lease`;
+  return apiUrl(`/api/agent/${encodeURIComponent(sid)}/lease`);
 }
 
 /**
@@ -117,7 +118,7 @@ export function useSessionEventStream(options: UseSessionEventStreamOptions) {
     eventConnectionRef.current = new AgentEventConnection({
       createSource: (sid) => trackEventSource(
         "agent",
-        new EventSource(`/api/agent/${encodeURIComponent(sid)}/events?holder=${encodeURIComponent(pageId())}`),
+        new EventSource(apiUrl(`/api/agent/${encodeURIComponent(sid)}/events?holder=${encodeURIComponent(pageId())}`)),
         sid,
       ),
       // The wire boundary: the stream's JSON is the server's `AgentWireEvent`.

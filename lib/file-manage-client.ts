@@ -1,11 +1,14 @@
-import { encodeFilePathForApi } from "./file-paths";
+import { apiUrl } from "./base-path.ts";
+import { encodeFilePathForApi } from "./file-paths.ts";
 
-/** Browser side of the explorer's `mkdir`, `move` and `delete` (`lib/file-manage.ts`). */
+/** Browser side of the explorer's `mkdir`, `move` and `delete` (`lib/file-manage.ts`).
+ *  The path travels in the body, like every other file POST channel: a catch-all
+ *  segment would put an absolute filesystem path into every access log. */
 async function post(target: string, type: string, body: object): Promise<{ path?: string }> {
-  const res = await fetch(`/api/files/${encodeFilePathForApi(target)}?type=${type}`, {
+  const res = await fetch(apiUrl("/api/files/manage"), {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(body),
+    body: JSON.stringify({ path: target, type, ...body }),
   });
   const data = await res.json().catch(() => ({})) as { path?: string; error?: string };
   if (!res.ok) throw new Error(data.error ?? `Request failed (HTTP ${res.status})`);
@@ -66,10 +69,12 @@ export type SaveTextFileResult =
 export async function saveTextFile(filePath: string, text: string, base: string): Promise<SaveTextFileResult> {
   let res: Response;
   try {
-    res = await fetch(`/api/files/${encodeFilePathForApi(filePath)}?type=write`, {
+    // The fork's body channel: the path never enters a URL (design contract), unlike
+    // upstream's ?type=write form.
+    res = await fetch(apiUrl("/api/files/write"), {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ text, base }),
+      body: JSON.stringify({ path: filePath, text, base }),
     });
   } catch (error) {
     return { ok: false, conflict: false, error: error instanceof Error ? error.message : String(error) };

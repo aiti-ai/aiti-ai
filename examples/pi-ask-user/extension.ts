@@ -4,9 +4,9 @@
 
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
-import { type Answer, DECLINED, formatAnswers, normalizeAnswers, type Question, questionsProblem } from "./answers";
-import { hintOnce } from "./first-run";
-import { Questionnaire } from "./questionnaire";
+import { type Answer, DECLINED, formatAnswers, normalizeAnswers, type Question, questionsProblem } from "./answers.ts";
+import { hintOnce } from "./first-run.ts";
+import { Questionnaire } from "./questionnaire.ts";
 
 const OptionSchema = Type.Object({
   label: Type.String({ description: "The choice itself, 1 to 5 words" }),

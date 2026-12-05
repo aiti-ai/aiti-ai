@@ -2,9 +2,9 @@ import { mkdirSync, renameSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
 import lockfile from "proper-lockfile";
-import { writePrivateFileAtomicSync } from "./atomic-file";
-import { serializeByKey } from "./key-serializer";
-import { readRegularFileText } from "./regular-file";
+import { writePrivateFileAtomicSync } from "./atomic-file.ts";
+import { serializeByKey } from "./key-serializer.ts";
+import { readRegularFileText } from "./regular-file.ts";
 import {
   applySessionUiStateRequest,
   emptySessionUiState,
@@ -12,20 +12,20 @@ import {
   SESSION_UI_STATE_VERSION,
   type SessionUiState,
   type SessionUiStateRequest,
-} from "./session-ui-state-shared";
-import { errorCode } from "./errors";
-import { errorMessage } from "./errors";
+} from "./session-ui-state-shared.ts";
+import { errorCode } from "./errors.ts";
+import { errorMessage } from "./errors.ts";
 
-// The sidebar's pins, archive, project order, project names and read times
-// (`lib/session-ui-state-shared.ts` has the rules) in `pi-web-session-state.json`
-// beside pi's own files. It holds what the user chose, so unlike the session
+// The sidebar's pins, archive, project order, project names, read times and the
+// dock blocks' collapse states (`lib/session-ui-state-shared.ts` has the rules) in
+// `pi-web-session-state.json` beside pi's own files. It holds what the user chose, so unlike the session
 // index it is never rebuilt: writes are serialized in-process, locked against
 // other processes, replaced atomically, and a file that cannot be parsed is
 // set aside, never overwritten.
 
 const MAX_BYTES = 4 * 1024 * 1024;
 // `__proto__` is never copied: assigning it would set the object's prototype instead.
-const KNOWN_KEYS = new Set(["version", "revision", "sessions", "projects", "projectOrder", "projectNames", "readAt", "__proto__"]);
+const KNOWN_KEYS = new Set(["version", "revision", "sessions", "projects", "projectOrder", "projectNames", "readAt", "collapsedBlocks", "__proto__"]);
 
 // Route handlers are bundled separately and hot reload re-evaluates modules; globalThis keeps one queue per process.
 const QUEUE_KEY: symbol = Symbol.for("pi-web:session-ui-state-write-queue");
@@ -225,6 +225,7 @@ function editState(
         ...(next.projectOrder?.length ? { projectOrder: next.projectOrder } : {}),
         ...(next.projectNames && Object.keys(next.projectNames).length > 0 ? { projectNames: next.projectNames } : {}),
         ...(next.readAt && Object.keys(next.readAt).length > 0 ? { readAt: next.readAt } : {}),
+        ...(next.collapsedBlocks && Object.keys(next.collapsedBlocks).length > 0 ? { collapsedBlocks: next.collapsedBlocks } : {}),
         ...extras,
       };
       writePrivateFileAtomicSync(path, JSON.stringify(document, null, 2) + "\n");

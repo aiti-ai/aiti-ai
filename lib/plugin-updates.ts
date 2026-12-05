@@ -9,12 +9,12 @@ import {
 } from "@earendil-works/pi-coding-agent";
 import { gt, maxSatisfying, rcompare, valid, validRange } from "semver";
 import type { PluginScope, PluginUpdateResult } from "@/lib/api-types";
-import { nodeCliInvocation } from "./node-cli";
-import { parseNpmSource } from "./npm-source";
-import { isPiOffline } from "./pi-offline";
-import { sanitizeProjectCommandEnvironment } from "./project-command-env";
-import { getProjectTrustStatus } from "./project-trust";
-import { errorMessage } from "./errors";
+import { nodeCliInvocation } from "./node-cli.ts";
+import { parseNpmSource } from "./npm-source.ts";
+import { isPiOffline } from "./pi-offline.ts";
+import { sanitizeProjectCommandEnvironment } from "./project-command-env.ts";
+import { getProjectTrustStatus } from "./project-trust.ts";
+import { errorMessage } from "./errors.ts";
 
 const execFileAsync = promisify(execFile);
 
@@ -103,6 +103,7 @@ async function runCommand(
   // spawn (CVE-2024-27980); run the bundled `npm-cli.js` through `node`.
   const invocation = command === "npm" ? nodeCliInvocation("npm", args) : { command, args };
   const { stdout } = await execFileAsync(invocation.command, invocation.args, {
+    windowsHide: true,
     cwd: options.cwd,
     env: updateCheckEnvironment(options.env),
     encoding: "utf8",

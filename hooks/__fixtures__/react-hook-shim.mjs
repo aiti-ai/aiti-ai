@@ -1,3 +1,9 @@
+if (typeof globalThis.requestAnimationFrame !== "function") {
+  // The hook's follow-step batching runs inside effects; the shim's environment has no
+  // frames, so settle on the next macrotask like the browser stub does.
+  globalThis.requestAnimationFrame = (cb) => setTimeout(() => cb(Date.now()), 0);
+  globalThis.cancelAnimationFrame = (id) => clearTimeout(id);
+}
 // A stand-in for React's hooks, so a hook test can drive one hook without a
 // renderer: a test aliases "react" to this file in jiti and renders through
 // renderHook(). One component; effects (layout ones too) run after each
@@ -61,13 +67,30 @@ export function renderHook(hook, props) {
     rerender(next) { if (next) instance.props = next; render(); },
     flush() { if (instance.dirty) render(); },
     unmount() { for (const entry of instance.slots) if (entry?.effect) entry.cleanup?.(); },
-    // What React's StrictMode does on mount: every effect cleans up, then runs again,
-    // on the same state and refs.
+    // React StrictMode's dev-only double invoke: cleanup runs, then every effect runs
+    // again on the SAME instance — refs keep their values across the two runs.
     remount() {
       const effects = instance.slots.filter((entry) => entry?.effect);
       for (const entry of effects) { entry.cleanup?.(); entry.cleanup = undefined; }
       for (const entry of effects) entry.cleanup = entry.fn() ?? undefined;
+      // Upstream addition: an effect that changed state during the double invoke re-renders.
       if (instance.dirty) render();
     },
   };
 }
+
+// JSX-related exports (hook tests never render; these only need to exist so
+// JSX-compiled modules can resolve their react imports).
+export function createContext(defaultValue) {
+  const ctx = { defaultValue, _current: defaultValue };
+  ctx.Provider = function Provider(props) { ctx._current = props.value; return null; };
+  return ctx;
+}
+export function createElement(type, props, ...children) {
+  return { type, props: { ...props, children: children.length === 1 ? children[0] : children }, key: props?.key ?? null };
+}
+export function useContext(ctx) {
+  return ctx?._current ?? ctx?.defaultValue ?? null;
+}
+export function forwardRef(render) { return render; }
+export const Fragment = (props) => props?.children ?? null;
