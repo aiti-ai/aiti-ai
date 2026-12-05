@@ -11,7 +11,7 @@
   "devDependencies": {
     "@xterm/addon-fit": "^0.11.0",
     "@xterm/xterm": "^6.0.0",
-    "esbuild": "^0.24.2"
+    "esbuild": "^0.28.1"
   },
   "dependencies": {
     "@aiti-ai/ext-shared": "^0.1.12",
