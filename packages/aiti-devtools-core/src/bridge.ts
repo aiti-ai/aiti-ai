@@ -416,17 +416,35 @@ export function createBridge(dataDir = "", opts: { name?: string; busPublish?: (
       const fm = msg.text.match(/\[发自:\s*([^\s·\]（(]+)/);
       if (fm) srcPageId = srcPageId || fm[1].trim();
       if (!srcUrl) {
-        // Sticky-anchored attempts, one per annotation-prefix occurrence: the
-        // unanchored form re-tries the prefix at every occurrence and backtracks
-        // quadratically on adversarial text. Break early when no separator exists ahead.
-        const annotUrl = /\[发自:\s*[^\s·\]（(]+\s*·\s*([^\s（(]+)/y;
-        let idx = msg.text.indexOf("[发自:");
+        // Plain indexOf/char scan, no regex execution in the loop (the sticky
+        // regex walk was still flagged polynomial by the updated query). Same
+        // extraction as before: the ORIGIN_MARKER constant (see below), optional
+        // whitespace, pageId token (no whitespace/middle-dot/brackets),
+        // whitespace, middle dot, whitespace, then the URL token up to
+        // whitespace or a full-width paren — first match wins, trimmed.
+        const isSp = (ch) => ch === " " || ch === "\t" || ch === "\n" || ch === "\r" || ch === "\f" || ch === "\v";
+        const isPidEnd = (ch) => isSp(ch) || ch === "·" || ch === "]" || ch === "（" || ch === "(";
+        const isUrlEnd = (ch) => isSp(ch) || ch === "（" || ch === "(";
+        // Marker written with escapes so this source line stays ASCII.
+        const ORIGIN_MARKER = "[\u53d1\u81ea:";
+        let idx = msg.text.indexOf(ORIGIN_MARKER);
         while (idx >= 0 && !srcUrl) {
-          if (msg.text.indexOf("·", idx) === -1) break;
-          annotUrl.lastIndex = idx;
-          const um = annotUrl.exec(msg.text);
-          if (um) srcUrl = um[1].trim();
-          else idx = msg.text.indexOf("[发自:", idx + 1);
+          let p = idx + ORIGIN_MARKER.length;
+          const len = msg.text.length;
+          while (p < len && isSp(msg.text[p])) p++;
+          const pid0 = p;
+          while (p < len && !isPidEnd(msg.text[p])) p++;
+          if (p > pid0) { // a pageId token must be present, as the old regex required
+            while (p < len && isSp(msg.text[p])) p++;
+            if (msg.text[p] === "·") {
+              let uStart = p + 1;
+              while (uStart < len && isSp(msg.text[uStart])) uStart++;
+              let uEnd = uStart;
+              while (uEnd < len && !isUrlEnd(msg.text[uEnd])) uEnd++;
+              if (uEnd > uStart) srcUrl = msg.text.slice(uStart, uEnd).trim();
+            }
+          }
+          idx = msg.text.indexOf(ORIGIN_MARKER, idx + ORIGIN_MARKER.length);
         }
       }
     }

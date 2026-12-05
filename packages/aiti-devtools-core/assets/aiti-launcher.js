@@ -628,6 +628,9 @@
   function escapeHtml(s) {
     return String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
   }
+  function escAttr(s) {
+    return escapeHtml(s).replace(/"/g, "&quot;").replace(/'/g, "&#39;");
+  }
 
   // dbg:dbg-client
   var MINI_DBG_CLIENT = `"use strict";
@@ -5787,7 +5790,8 @@
         var dlRaw = String(args.dataUrl || "");
         var dlUrl = "data:text/plain," + encodeURIComponent(String(args.text || ""));
         try {
-          if (new URL(dlRaw, location.href).protocol === "data:") dlUrl = dlRaw;
+          var dlParsed = new URL(dlRaw, location.href);
+          if (dlParsed.protocol === "data:") dlUrl = dlParsed.href;
         } catch (e) {
         }
         a.href = dlUrl;
@@ -7543,10 +7547,10 @@
       if (colors.length) rows.push(rowHtml(colors.join(" · ")));
       if (p.component || p.file) {
         var _fl = p.component ? escapeHtml(p.component) + " · " : "";
-        if (p.file) _fl += '<a class="dbg-open-file" data-file="' + escapeHtml(p.file).replace(/"/g, "&quot;") + '" data-line="' + escapeHtml(p.line || "") + '" title="' + t("Click to open in backend") + '">' + escapeHtml(p.file) + (p.line ? ":" + escapeHtml(p.line) : "") + "</a>";
+        if (p.file) _fl += '<a class="dbg-open-file" data-file="' + escAttr(p.file) + '" data-line="' + escAttr(p.line || "") + '" title="' + escAttr(t("Click to open in backend")) + '">' + escapeHtml(p.file) + (p.line ? ":" + escapeHtml(p.line) : "") + "</a>";
         if (p.usedAt && (p.usedAt.file || p.usedAt.component)) {
           if (p.usedAt.file) {
-            _fl += t(' ← called at <a class="dbg-open-file" data-file="') + escapeHtml(p.usedAt.file).replace(/"/g, "&quot;") + '" data-line="' + escapeHtml(p.usedAt.line || "") + '" title="' + t("Click to open in backend") + '">' + escapeHtml(p.usedAt.file) + ":" + escapeHtml(p.usedAt.line || "") + "</a>";
+            _fl += t(' ← called at <a class="dbg-open-file" data-file="') + escAttr(p.usedAt.file) + '" data-line="' + escAttr(p.usedAt.line || "") + '" title="' + escAttr(t("Click to open in backend")) + '">' + escapeHtml(p.usedAt.file) + ":" + escapeHtml(p.usedAt.line || "") + "</a>";
           } else if (p.usedAt.component) {
             _fl += t(" ← called at ") + escapeHtml(p.usedAt.component);
           }
@@ -8500,7 +8504,7 @@
         var img = el("img", { class: "dbg-ai-favicon", alt: "" });
         try {
           var _iconParsed = new URL(icon, location.href);
-          if (_iconParsed.protocol === "https:" || _iconParsed.protocol === "http:" || _iconParsed.protocol === "data:" && /^data:image\//i.test(icon)) img.src = icon;
+          if (_iconParsed.protocol === "https:" || _iconParsed.protocol === "http:" || _iconParsed.protocol === "data:" && /^data:image\//i.test(_iconParsed.href)) img.src = _iconParsed.href;
         } catch (e) {
         }
         el2.appendChild(img);
@@ -10650,7 +10654,7 @@
 
   // src/launcher/dialog.js
   function initDialog(ctx) {
-    function escAttr(s) {
+    function escAttr2(s) {
       return escapeHtml(s).replace(/"/g, "&quot;").replace(/'/g, "&#39;");
     }
     function copyToClipboard(text, cb) {
@@ -10708,14 +10712,14 @@
       if (_fw || _comp || _file || _ua && (_ua.file || _ua.component)) {
         var _flTxt = (_fw || "") + (_comp ? (_fw ? " · " : "") + _comp : "");
         var _miniBtn = function(act, fp, ln) {
-          return ' <button class="dbg-mini-open" style="border:1px solid #c7d2fe;border-radius:5px;padding:0 6px;font-size:10px;cursor:pointer;background:#eef2ff;color:#4338ca;vertical-align:middle" data-act="' + act + '" data-file="' + escAttr(fp) + '" data-line="' + (ln || "") + '">' + (act === "frontend" ? t("🖥 Frontend") : t("📂 Backend")) + "</button>";
+          return ' <button class="dbg-mini-open" style="border:1px solid #c7d2fe;border-radius:5px;padding:0 6px;font-size:10px;cursor:pointer;background:#eef2ff;color:#4338ca;vertical-align:middle" data-act="' + act + '" data-file="' + escAttr2(fp) + '" data-line="' + (ln || "") + '">' + (act === "frontend" ? t("🖥 Frontend") : t("📂 Backend")) + "</button>";
         };
         if (_file) {
-          _flTxt += t('<br>📄 Component source <span title="') + escAttr(_file) + '">' + escapeHtml(String(_file).split("/").pop()) + (_line ? ":" + _line : "") + "</span>" + _miniBtn("backend", _file, _line) + _miniBtn("frontend", _file, _line);
+          _flTxt += t('<br>📄 Component source <span title="') + escAttr2(_file) + '">' + escapeHtml(String(_file).split("/").pop()) + (_line ? ":" + _line : "") + "</span>" + _miniBtn("backend", _file, _line) + _miniBtn("frontend", _file, _line);
         }
         if (_ua && (_ua.file || _ua.component)) {
           if (_ua.file) {
-            _flTxt += t('<br>📍 Called at <span title="') + escAttr(_ua.file) + '">' + escapeHtml(String(_ua.file).split("/").pop()) + (_ua.line ? ":" + _ua.line : "") + "</span>" + _miniBtn("backend", _ua.file, _ua.line) + _miniBtn("frontend", _ua.file, _ua.line);
+            _flTxt += t('<br>📍 Called at <span title="') + escAttr2(_ua.file) + '">' + escapeHtml(String(_ua.file).split("/").pop()) + (_ua.line ? ":" + _ua.line : "") + "</span>" + _miniBtn("backend", _ua.file, _ua.line) + _miniBtn("frontend", _ua.file, _ua.line);
           } else if (_ua.component) {
             _flTxt += t("<br>📍 Called at ") + escapeHtml(_ua.component);
           }
@@ -10769,7 +10773,7 @@
       if (p.pageId) addRow("pageId", escapeHtml(String(p.pageId)), String(p.pageId));
       rows.forEach(function(r) {
         var row = el("div", { class: "dbg-pv-row" });
-        row.innerHTML = "<b>" + r[0] + "</b> " + r[1] + ' <button class="dbg-pv-copy" data-copy="' + escAttr(r[2] || "") + t('" title="Copy this content">📋</button>');
+        row.innerHTML = "<b>" + r[0] + "</b> " + r[1] + ' <button class="dbg-pv-copy" data-copy="' + escAttr2(r[2] || "") + t('" title="Copy this content">📋</button>');
         ctx.preview.appendChild(row);
       });
     };

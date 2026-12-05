@@ -388,9 +388,13 @@ function resolveWithin(base: string, target: string): string {
 }
 
 function sanitizeBranchForDir(branch: string): string {
-  // Two anchored passes instead of one `^-+|-+$` alternation, whose overlapping
-  // dash runs make matching slow on long dash sequences.
-  return branch.replace(/[\/\\:*?"<>|\s]+/g, "-").replace(/^-+/, "").replace(/-+$/, "");
+  // Trim anchored dash runs with plain loops (the `^-+`/`-+$` regex passes are
+  // still flagged as slow matching on long dash sequences by the updated query);
+  // the middle character-class replace is kept.
+  branch = branch.replace(/[\/\\:*?"<>|\s]+/g, "-");
+  while (branch.startsWith("-")) branch = branch.slice(1);
+  while (branch.endsWith("-")) branch = branch.slice(0, -1);
+  return branch;
 }
 
 /**

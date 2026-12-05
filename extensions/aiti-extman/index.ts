@@ -770,10 +770,15 @@ function settingsSet(obj: any, path: string, value: unknown): boolean {
   let cur = obj;
   for (let i = 0; i < parts.length - 1; i++) {
     const p = parts[i];
+    // In-walk guard (CodeQL js/prototype-pollution-utility): never walk or write
+    // through prototype-hazardous keys, even though settingsPathParts rejects them.
+    if (p === "__proto__" || p === "constructor" || p === "prototype") return false;
     if (!cur[p] || typeof cur[p] !== "object" || Array.isArray(cur[p])) cur[p] = {};
     cur = cur[p];
   }
-  cur[parts[parts.length - 1]] = value;
+  const last = parts[parts.length - 1];
+  if (last === "__proto__" || last === "constructor" || last === "prototype") return false;
+  cur[last] = value;
   return true;
 }
 function readSettingsSpec(id: string):

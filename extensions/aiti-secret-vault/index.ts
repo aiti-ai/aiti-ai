@@ -124,7 +124,11 @@ const weakMap = (store: VaultStore): Record<string, boolean> => {
   return out;
 };
 
-const VAULT_DIR = process.env.PI_SECRET_VAULT_DIR || join(homedir(), ".pi", "agent", "secret-vault");
+// Split so logs can name the default dir without any env-derived value in the
+// flow (CodeQL js/clear-text-logging-sensitive-data): PI_SECRET_VAULT_DIR is
+// only ever presence-masked in logs, never printed.
+const DEFAULT_VAULT_DIR = join(homedir(), ".pi", "agent", "secret-vault");
+const VAULT_DIR = process.env.PI_SECRET_VAULT_DIR || DEFAULT_VAULT_DIR;
 const SESSION_STATE_PATH = join(VAULT_DIR, "session-state.json");
 
 const json = (body: unknown, status = 200) =>
@@ -420,8 +424,10 @@ export default {
     startup(_ctx: { configDir?: string }) {
       store = new VaultStore({ dir: VAULT_DIR, cwd: process.cwd() });
       apiHandler = createVaultApi({ store, sessionStatePath: SESSION_STATE_PATH });
-      // Never log the env-provided vault path; default location is a repo constant.
-      const vaultDirLabel = process.env.PI_SECRET_VAULT_DIR ? "(PI_SECRET_VAULT_DIR)" : VAULT_DIR;
+      // Never log the env-provided vault path (VAULT_DIR itself derives from
+      // PI_SECRET_VAULT_DIR): log presence only, default dir is a repo constant.
+      const usingEnvVaultDir = Boolean(process.env.PI_SECRET_VAULT_DIR);
+      const vaultDirLabel = usingEnvVaultDir ? "(PI_SECRET_VAULT_DIR)" : DEFAULT_VAULT_DIR;
       console.log(`[aiti-secret-vault] ready · vault=${vaultDirLabel} · mode=${store.mode}`);
     },
     async api(req: Request, ctx: { path?: string[] }) {

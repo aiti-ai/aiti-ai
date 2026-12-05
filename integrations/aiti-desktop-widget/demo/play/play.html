@@ -316,7 +316,9 @@
     if (!value) return "";
     try {
       const url = new URL(value, location.href);
-      return url.protocol === "http:" || url.protocol === "https:" ? value : "";
+      // Return the parsed absolute href (never the raw param string): element
+      // src/href sinks get the normalized http(s) URL only.
+      return url.protocol === "http:" || url.protocol === "https:" ? url.href : "";
     } catch {
       return "";
     }

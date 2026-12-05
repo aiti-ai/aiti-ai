@@ -1,5 +1,5 @@
 // hud 子系统（ctx 模式：initX(ctx) 注册本子系统函数，Phase A 调用）
-import { el, escapeHtml } from './dom.js';
+import { el, escapeHtml, escAttr } from './dom.js';
 import { getPhysViewport, detectCoordSemantics, _fixedVisual, positionPhysical, detectScreenMode } from './viewport.js';
 import { makePointerDrag } from './drag.js';
 import { t } from './i18n.js';
@@ -63,10 +63,10 @@ export function initHud(ctx) {
       if (p.component || p.file) {
         // 完整路径 + 行号：折行 + word-break（不 ellipsis 截断——有空间就显示全）
         var _fl = (p.component ? escapeHtml(p.component) + ' · ' : '');
-        if (p.file) _fl += '<a class="dbg-open-file" data-file="' + escapeHtml(p.file).replace(/"/g, '&quot;') + '" data-line="' + escapeHtml(p.line || '') + '" title="' + t('Click to open in backend') + '">' + escapeHtml(p.file) + (p.line ? ':' + escapeHtml(p.line) : '') + '</a>';
+        if (p.file) _fl += '<a class="dbg-open-file" data-file="' + escAttr(p.file) + '" data-line="' + escAttr(p.line || '') + '" title="' + escAttr(t('Click to open in backend')) + '">' + escapeHtml(p.file) + (p.line ? ':' + escapeHtml(p.line) : '') + '</a>';
         if (p.usedAt && (p.usedAt.file || p.usedAt.component)) {
           if (p.usedAt.file) {
-            _fl += t(' ← called at <a class="dbg-open-file" data-file="') + escapeHtml(p.usedAt.file).replace(/"/g, '&quot;') + '" data-line="' + escapeHtml(p.usedAt.line || '') + '" title="' + t('Click to open in backend') + '">' + escapeHtml(p.usedAt.file) + ':' + escapeHtml(p.usedAt.line || '') + '</a>';
+            _fl += t(' ← called at <a class="dbg-open-file" data-file="') + escAttr(p.usedAt.file) + '" data-line="' + escAttr(p.usedAt.line || '') + '" title="' + escAttr(t('Click to open in backend')) + '">' + escapeHtml(p.usedAt.file) + ':' + escapeHtml(p.usedAt.line || '') + '</a>';
           } else if (p.usedAt.component) {
             // 构建未注入源码路径（__file 缺失）：只显示调用组件名
             _fl += t(' ← called at ') + escapeHtml(p.usedAt.component);
