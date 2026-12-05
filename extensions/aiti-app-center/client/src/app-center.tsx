@@ -255,6 +255,8 @@ function AppCard(props: {
             // rule as executing cards (A2 refinement 2026-12-04). Inner buttons reached by
             // delegation already ran their own handler; the direct-button case skips the
             // re-click but still closes.
+            // Edit mode owns the tile (drag-to-reorder gesture); clicks do nothing there.
+            if (edit) return;
             const onInner = !!e.target.closest("button, [role='button'], input, textarea");
             if (!onInner) {
               const inner = e.currentTarget.querySelector<HTMLElement>("button, [role='button']");
@@ -293,7 +295,7 @@ function AppCard(props: {
         {app.label}
       </span>
       {showOps ? (
-        <span style={{ position: "absolute", top: 2, left: iconCornerInset, display: "flex", alignItems: "center", gap: 2, zIndex: 2 }}>
+        <span data-card-ops="1" style={{ position: "absolute", top: 2, left: iconCornerInset, display: "flex", alignItems: "center", gap: 2, zIndex: 2 }}>
           <button type="button" title={pinned ? t("app.unpin") : t("app.pin")} aria-label={pinned ? t("app.unpin") : t("app.pin")}
             style={cardOpsBtn(pinned)} {...badgeHover}
             onClick={() => togglePinned(app.id)}>
@@ -309,7 +311,7 @@ function AppCard(props: {
         </span>
       ) : null}
       {showOps ? (
-        <span style={{ position: "absolute", top: 2, right: iconCornerInset, display: "flex", alignItems: "center", zIndex: 2 }}>
+        <span data-card-ops="1" style={{ position: "absolute", top: 2, right: iconCornerInset, display: "flex", alignItems: "center", zIndex: 2 }}>
           <button type="button" title={t("info.title")} aria-label={t("info.title")} style={cardOpsBtn(infoActive)} {...badgeHover}
             onClick={() => onInfo(app)}>?</button>
         </span>
@@ -825,16 +827,23 @@ export function AppCenter(props: { ctx: Record<string, any>; header?: any; empty
     if (st?.timer) window.clearTimeout(st.timer);
     longPressRef.current = null;
   };
+  // The ICON itself is the handle (standard mobile pattern): the pointerdown target may
+  // be the live component button / builtin tile — only text inputs and the corner-op
+  // cluster (☆ ? ✕ ▲▼) keep their own semantics. When the hold fires, the release's
+  // click is swallowed once (so the icon's action doesn't also run) and the Android
+  // long-press context menu is blocked.
+  const suppressClickRef = useRef(false);
   const pinnedLongPressHandlers = !edit && pinnedApps.length > 0 ? {
     onPointerDown: (e: any) => {
       const t = e.target as HTMLElement;
-      if (t.closest("button, [role='button'], input, textarea")) return;
+      if (t.closest("input, textarea, [data-card-ops]")) return;
       const card = t.closest("[data-app-card]") as HTMLElement | null;
       const id = card?.getAttribute("data-app-card") ?? null;
       if (!card || !id || !pinnedSet.has(id)) return;
       longPressCancel();
       longPressRef.current = { x: e.clientX, y: e.clientY, timer: window.setTimeout(() => {
         longPressRef.current = null;
+        suppressClickRef.current = true;
         setEdit(true);
       }, 450) };
     },
@@ -845,14 +854,24 @@ export function AppCenter(props: { ctx: Record<string, any>; header?: any; empty
     },
     onPointerUp: longPressCancel,
     onPointerCancel: longPressCancel,
+    onClickCapture: (e: any) => {
+      if (!suppressClickRef.current) return;
+      e.preventDefault();
+      e.stopPropagation();
+      suppressClickRef.current = false;
+    },
+    onContextMenu: (e: any) => {
+      if (longPressRef.current?.timer) e.preventDefault();
+    },
   } : undefined;
   const pinnedDragHandlers = edit && pinnedApps.length > 1 ? {
     onPointerDown: (e: any) => {
       const t = e.target as HTMLElement;
-      // Corner buttons (☆/?/✕/▲▼) and interactive card innards (the widget's live
-      // component, search inputs) keep their own click semantics — the drag handle is the
-      // card body/label area outside those.
-      if (t.closest("button, [role='button'], input, textarea")) return;
+      // Corner ops (☆/?/✕/▲▼) and text inputs keep their own semantics; EVERYTHING else
+      // on the card is a drag handle — including the widget's live component button and
+      // builtin tiles (rev 3: users drag the icon, not the label). A drag (<8px counts
+      // as a tap) that never moves simply doesn't commit.
+      if (t.closest("input, textarea, [data-card-ops]")) return;
       const card = t.closest("[data-app-card]") as HTMLElement | null;
       const id = card?.getAttribute("data-app-card") ?? null;
       if (!card || !id) return;
@@ -965,7 +984,7 @@ export function AppCenter(props: { ctx: Record<string, any>; header?: any; empty
             {pinnedApps.length > 0 ? (
               <div
                 {...((edit ? pinnedDragHandlers : pinnedLongPressHandlers) ?? {})}
-                style={{ display: "flex", flexDirection: "column", gap: 8, ...(edit && pinnedApps.length > 1 ? { touchAction: "none" as const } : {}) }}
+                style={{ display: "flex", flexDirection: "column", gap: 8, userSelect: "none", WebkitTouchCallout: "none", ...(edit && pinnedApps.length > 1 ? { touchAction: "none" as const } : {}) }}
               >
                 <span style={sectionHead}>{t("app.pinned")}（{pinnedApps.length}）</span>
                 {renderCards(pinnedApps, true)}
