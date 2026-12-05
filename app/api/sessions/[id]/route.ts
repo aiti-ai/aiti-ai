@@ -246,7 +246,13 @@ export async function GET(
       // E3: an external placeholder with no LIVE handle is served cold — from the
       // session-manager adapter index, never by opening the backend (6–9 s + 300 MB).
       // Live handles (in-process / wrapper / bridge) keep the existing live path.
-      const livePh = resolveAnySession(id) ?? (extId ? resolveAnySession(extId) : undefined);
+      // Only external anchors (headers carrying an extId) may route their LIVE handle
+      // through this branch. A local pi session must reach the wrapped/disk branches
+      // below: this branch has no preferDiskHistory gate and swallows get_messages
+      // failures into an empty transient shell, so a dump-sized local file (RPC line
+      // cap overflow → handle dies mid-dump) opened as an empty "(backend session)"
+      // row while the jsonl held the whole conversation (2026-12-05, 10MB session).
+      const livePh = extId ? (resolveAnySession(id) ?? resolveAnySession(extId)) : undefined;
       if (extId && !livePh?.isAlive() && extAgent !== "pi" && externalColdReadEnabled(extAgent) && hasExternalHistoryService()) {
         const nativeSid = extId.slice(extId.indexOf(":") + 1);
         const cold = await readExternalColdHistory([extId, id, nativeSid], {
@@ -272,7 +278,11 @@ export async function GET(
         try {
           const r = (await ph.send({ type: "get_messages" })) as { entries?: unknown[] } | null;
           paged = buildExternalPagedContext(r?.entries ?? [], { tail: extTail, before: extBefore });
-        } catch { /* get_messages unavailable → empty */ }
+        } catch (e) {
+          // get_messages unavailable → empty (external anchors have no local file to fall
+          // back to); logged so silent handle deaths are diagnosable from the server log.
+          console.warn(`[sessions/[id]] ${id}: placeholder get_messages failed — serving empty context:`, e instanceof Error ? e.message : e);
+        }
         const phHeader = readSessionHeader(fpEarly) as unknown as { agent?: string; extId?: string } | null;
         // A legacy placeholder can carry the repeated agent prefix; the history cache is keyed
         // by the canonical composite id and the bare native sid, so normalize before keying.
@@ -516,29 +526,36 @@ export async function GET(
         const bridged = await attachForRead(resolvedPath);
         if (bridged?.isAlive()) {
           const r = (await bridged.send({ type: "get_messages" }).catch(() => null)) as { entries?: unknown[] } | null;
-          const messages = normalizeRawMessages(r?.entries ?? []);
-          // Same tag derivation as bridgedOk(): a spawn handle attached here is not a TUI bridge.
-          const agent = handleAgentLabel(bridged.source);
-          return NextResponse.json({
-            sessionId: id,
-            filePath: "",
-            info: {
-              path: "",
-              id,
-              cwd: bridged.cwd ?? "",
-              name: undefined,
-              created: new Date().toISOString(),
-              modified: new Date().toISOString(),
-              messageCount: messages.length,
-              firstMessage: extractFirstUserText(messages) || bridgedFirstMessageFor(agent),
-              transient: true,
-              agent,
-            },
-            leafId: null,
-            tree: [],
-            context: { messages, entryIds: [], thinkingLevel: "off", model: handleModelToClient(bridged.getModel?.()) },
-            totalActiveMs: 0,
-          });
+          // A null answer means the handle could not serve its dump (dead child, line-cap
+          // overflow, handshake gap). Falling through to the openSessionManager read below
+          // mirrors bridgedOk()'s 2026-11-23 contract: a failing handle must never shadow
+          // the file (a successful-but-empty answer is still returned as-is — that is a
+          // truthful "no history yet").
+          if (r !== null) {
+            const messages = normalizeRawMessages(r?.entries ?? []);
+            // Same tag derivation as bridgedOk(): a spawn handle attached here is not a TUI bridge.
+            const agent = handleAgentLabel(bridged.source);
+            return NextResponse.json({
+              sessionId: id,
+              filePath: "",
+              info: {
+                path: "",
+                id,
+                cwd: bridged.cwd ?? "",
+                name: undefined,
+                created: new Date().toISOString(),
+                modified: new Date().toISOString(),
+                messageCount: messages.length,
+                firstMessage: extractFirstUserText(messages) || bridgedFirstMessageFor(agent),
+                transient: true,
+                agent,
+              },
+              leafId: null,
+              tree: [],
+              context: { messages, entryIds: [], thinkingLevel: "off", model: handleModelToClient(bridged.getModel?.()) },
+              totalActiveMs: 0,
+            });
+          }
         }
       } catch { /* fall through to local */ }
     }
