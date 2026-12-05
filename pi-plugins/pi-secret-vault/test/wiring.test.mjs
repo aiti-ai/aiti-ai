@@ -469,3 +469,21 @@ test("a stray token from another session still gets the usage contract", async (
   assert.match(sections.secret_masking ?? "", /normal output of the masking layer/);
   assert.match(sections.secret_masking ?? "", /not that you broke it/);
 });
+
+test("vault and secret offer their arguments while typing, without running the command", async () => {
+  const factory = await loadExtension();
+  const host = makeHost();
+  await factory(host.pi);
+  const vault = host.commands.get("vault");
+  const secret = host.commands.get("secret");
+  assert.equal(typeof vault.getArgumentCompletions, "function", "vault declares its argument menu");
+  assert.equal(typeof secret.getArgumentCompletions, "function", "secret declares its argument menu");
+
+  assert.deepEqual(vault.getArgumentCompletions("li").map((item) => item.value), ["list"]);
+  assert.match(vault.getArgumentCompletions("li")[0].label, /^list — /);
+  assert.equal(vault.getArgumentCompletions("zzz"), null, "no match → no menu");
+  assert.ok(vault.getArgumentCompletions("").length >= 15, "a bare command lists every subcommand");
+
+  assert.deepEqual(secret.getArgumentCompletions("o").map((item) => item.value), ["on", "off"]);
+  assert.equal(secret.getArgumentCompletions("land").map((item) => item.value)[0], "landing");
+});

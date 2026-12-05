@@ -1027,6 +1027,13 @@ export default function piModelsCombo(_pi: any) {
   try {
     _pi.registerCommand("combo", {
       description: t("cmd.combo.desc"),
+      // pi asks this while typing `/combo <prefix>`; the handler (and the picker) stay unrun.
+      getArgumentCompletions: (prefix: string) => {
+        const query = (prefix || "").trim().toLowerCase();
+        const items = COMBO_ACTIONS.filter((action) => action.cmd.startsWith(query))
+          .map((action) => ({ value: action.cmd, label: action.cmd, description: action.label }));
+        return items.length > 0 ? items : null;
+      },
       handler: async (args: string, ctx: any) => {
         const parts = (args || "").trim().split(/\s+/).filter(Boolean);
         const cmd = (parts[0] || "").toLowerCase();
