@@ -1022,3 +1022,58 @@ test("queue 图片感知：followUp 直发带图 + move 重注入保图", async 
   assert.deepEqual(result.followUp, ["图二"]);
   assert.deepEqual(result.followUpHasImages, [true]);
 });
+
+test("extension_ui one-way frames: notify / setStatus / setTitle reach the page", async () => {
+  const child = fakeChild();
+  const h = createHandleForTest(PI_SPEC, "ui-oneway", child);
+  const events = [];
+  h.subscribe((e) => events.push(e));
+  feed(h, { type: "extension_ui_request", id: "n-1", method: "notify", message: "vault commands (usage)", notifyType: "info" });
+  feed(h, { type: "extension_ui_request", id: "s-1", method: "setStatus", statusKey: "plan", statusText: "planning" });
+  feed(h, { type: "extension_ui_request", id: "t-1", method: "setTitle", title: "A session" });
+  await later();
+  const oneWay = events.filter((e) => e.type === "extension_ui_request" && e.method !== undefined);
+  assert.deepEqual(
+    oneWay.map((e) => [e.method, e.id]),
+    [["notify", "n-1"], ["setStatus", "s-1"], ["setTitle", "t-1"]],
+    "every one-way UI frame is forwarded (notify carries a command's output)",
+  );
+  assert.equal(oneWay[0].message, "vault commands (usage)");
+  assert.equal(oneWay[1].statusKey, "plan");
+});
+
+test("get_argument_completions: the child answers over the UI socket", async () => {
+  const { connect } = await import("node:net");
+  const { tmpdir } = await import("node:os");
+  const { rmSync } = await import("node:fs");
+  const child = fakeChild();
+  const h = createHandleForTest(PI_SPEC, "ui-args", child);
+  const path = join(tmpdir(), `aiti-ui-args-${process.pid}-${Date.now().toString(16)}.sock`);
+  h.attachUiBridgeServer(path);
+  const seen = [];
+  const sock = connect(path);
+  let buf = "";
+  sock.on("data", (chunk) => {
+    buf += chunk.toString("utf8");
+    let idx;
+    while ((idx = buf.indexOf("\n")) >= 0) {
+      const line = buf.slice(0, idx).trim();
+      buf = buf.slice(idx + 1);
+      if (!line) continue;
+      const msg = JSON.parse(line);
+      seen.push(msg);
+      if (msg.type === "ui_rpc_request") {
+        sock.write(JSON.stringify({ type: "ui_rpc_result", id: msg.id, items: [{ value: "list", label: "list — aliases" }] }) + "\n");
+      }
+    }
+  });
+  await new Promise((resolve) => sock.once("connect", resolve));
+  const items = await h.getArgumentCompletions("vault", "l");
+  sock.end();
+  rmSync(path, { force: true });
+  assert.deepEqual(items, [{ value: "list", label: "list — aliases" }]);
+  assert.equal(seen[0].type, "ui_rpc_request");
+  assert.equal(seen[0].method, "get_argument_completions");
+  assert.equal(seen[0].name, "vault");
+  assert.equal(seen[0].prefix, "l");
+});

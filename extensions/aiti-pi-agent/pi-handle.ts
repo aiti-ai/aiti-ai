@@ -893,6 +893,10 @@ export class PiSpawnHandle extends RpcChildHost {
           message: typeof req.message === "string" ? req.message : String(req.message ?? ""),
           ...(typeof req.notifyType === "string" ? { notifyType: req.notifyType } : {}),
         });
+      } else if (req.method === "setStatus" || req.method === "setTitle") {
+        // One-way UI state (status rack / session title): forward the frame as pi sent it —
+        // the page renders these through the same useExtensionUi path as a local session.
+        this.emit(req);
       }
       return;
     }
