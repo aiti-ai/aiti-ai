@@ -534,6 +534,10 @@ export class AgentSessionWrapper {
   private activeToolEvents = new Map<string, ActiveToolEvents>();
   private completedToolEvents = new Map<string, AgentEvent>();
   private pendingParallelToolCalls = new Set<string>();
+  /** When the current run's agent_start arrived (fork): returned via get_state.runStartedAt
+   *  so a page reloading mid-run restores the elapsed-time origin instead of counting from
+   *  zero (the external-backend handles already report the same field). */
+  private runStartedAtMs: number | null = null;
   /** The extension UI host (dialogs, custom panels, widgets, statuses, web cards) — upstream's
    *  ExtensionUiHost, as the wrapper owns one and hands its context to pi's runner. */
   readonly ui: ExtensionUiHost;
@@ -934,11 +938,13 @@ export class AgentSessionWrapper {
       if (event.type === "agent_start") {
         this.agentRunNeedsCompletion = true;
         this.lastRunAborted = false;
+        this.runStartedAtMs = Date.now();
         this.armRunIntent();
       }
       if (event.type === "agent_settled") {
         this.lastRunAborted = event.aborted === true;
         this.clearRunIntent();
+        this.runStartedAtMs = null;
       }
       if (event.type === "agent_end") {
         invalidateSessionListCache();
@@ -2524,6 +2530,10 @@ export class AgentSessionWrapper {
           // while between tools; the frontend treats the field as unknown when
           // absent (older servers).
           runningTools: this.runningToolCallsView(),
+          // Fork: the current run's agent_start moment — a page reloading mid-run
+          // restores the elapsed-time origin from it (same field the external-backend
+          // handles already report; cleared at agent_settled).
+          runStartedAt: this.runStartedAtMs ?? undefined,
           autoCompactionEnabled: this.inner.autoCompactionEnabled,
           autoRetryEnabled: this.inner.autoRetryEnabled,
           model: model ? { id: model.id, provider: model.provider } : undefined,
