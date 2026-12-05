@@ -252,6 +252,8 @@ export const enMessages = {
   "codemode.status.error": "Failed",
   "codemode.status.cancelled": "Cancelled",
   "agentSwitcher.title": "Agents",
+  "agentSwitcher.emptyTitle": "Agent session families live here",
+  "agentSwitcher.emptyBody": "Once a session is running, its sub-agents (fleet workers) and side chats collect in this panel — hop between them or peek at their read-only output. No open session right now.",
   "agentSwitcher.titleRunning": "Agents: {count} running",
   "agentSwitcher.main": "Main agent",
   "agentSwitcher.subagent": "Sub-agent",

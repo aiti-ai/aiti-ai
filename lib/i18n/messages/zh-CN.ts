@@ -229,6 +229,8 @@ export const zhCNLocale: LocalePlugin = {
     "codemode.status.error": "失败",
     "codemode.status.cancelled": "已取消",
     "agentSwitcher.title": "Agents",
+    "agentSwitcher.emptyTitle": "这里会显示 Agent 会话家族",
+    "agentSwitcher.emptyBody": "启动一个会话后，它的子 Agent（舰队 worker）、侧聊都会收进这个面板——可切换、可查看只读输出。当前还没有已打开的会话。",
     "agentSwitcher.titleRunning": "Agents：{count} 个运行中",
     "agentSwitcher.main": "主 Agent",
     "agentSwitcher.subagent": "子 Agent",
