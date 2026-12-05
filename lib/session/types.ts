@@ -507,10 +507,6 @@ export interface SessionHandle {
   getContextUsage?():
     | { percent: number | null; contextWindow: number; tokens: number | null }
     | undefined;
-  /** @capability runningToolCalls — calls still running on the backend (fork): folded
-   *  into get_state.runningTools by the handle adapter, so a state read restores the
-   *  running-tools phase without the SSE replay (half-dead mobile streams). */
-  runningToolCalls?(): { id: string; name: string; elapsedMs: number }[];
   /** @capability setModel */
   setModel?(model: HandleModel): Promise<boolean>;
   /** @capability setThinkingLevel */

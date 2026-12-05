@@ -1371,12 +1371,6 @@ export class AcpHandle {
   private toolCallSeen = new Set<string>();
   private toolCallDone = new Set<string>();
   private toolCallMeta = new Map<string, { toolName?: string; input?: unknown; block?: Record<string, unknown> }>();
-  /** Calls currently running (fork): first tool_call frame admits, completed/failed
-   * removes. Feeds the synthesized tool_execution_start/end events (D2) and the
-   * runningToolCalls() handle capability (D3, get_state.runningTools). Cleared at
-   * turn settle: a call aborted mid-run never sends completed/failed, and the
-   * snapshot must not outlive the turn. */
-  private toolCallActive = new Map<string, { name: string; startedAt: number }>();
 
   /** 信任策略（allow）：会话建立后切到 no-ask 模式（有则切，失败静默降级到自动应答）。 */
   private async applyTrustMode(): Promise<void> {
@@ -1485,7 +1479,6 @@ export class AcpHandle {
       // whole turn. Only start/end, never update: ACP has no partial result to
       // stream, and an update carrying no partialResult/content can't create a
       // live-output card anyway — omitting it keeps the event volume at zero gain.
-      this.toolCallActive.set(id, { name, startedAt: Date.now() });
       if (!this.loading) this.emit({ type: "tool_execution_start", toolCallId: id, toolName: name });
     } else if (meta.block && Object.keys(args).length && !Object.keys((meta.block.input ?? {}) as object).length) {
       // ACP 允许首帧只有 title、rawInput 后到：就地补齐已入账的调用块（直播帧已发出，
@@ -1512,10 +1505,8 @@ export class AcpHandle {
       this.toolCallMeta.delete(id);
       // Fork (D2): end carries NO result — the toolResult card stays rendered by the
       // message entry above, so the page's card count is unchanged; the event
-      // only closes the phase's running-tools entry (and the wrapper's replay set).
-      const active = this.toolCallActive.get(id);
-      this.toolCallActive.delete(id);
-      if (!this.loading) this.emit({ type: "tool_execution_end", toolCallId: id, toolName: active?.name ?? name });
+      // only closes the phase's running-tools entry (the adapter's tracker).
+      if (!this.loading) this.emit({ type: "tool_execution_end", toolCallId: id, toolName: name });
     }
   }
 
@@ -1700,26 +1691,9 @@ export class AcpHandle {
     this.abortRequested = false;
     this.lastStopReason = stopReason;
     this.flushPartialAssistant();
-    // Fork: a call aborted mid-run never reaches completed/failed — drop the active
-    // set here so get_state/lease snapshots never report phantom calls past the turn
-    // (no synthesized tool_execution_end: the page's phase resets on agent_settled,
-    // and the wrapper clears its activeToolEvents on agent_end).
-    this.toolCallActive.clear();
     const errorMessage = error instanceof Error ? error.message : error !== undefined ? String(error) : undefined;
     this.emit({ type: "agent_settled", stopReason, ...(errorMessage ? { errorMessage } : {}) });
     return true;
-  }
-
-  /** Calls still running (fork-new handle capability, presence-probed by the adapter):
-   *  feeds get_state.runningTools / lease replies so a state read restores the
-   *  running-tools phase without the SSE replay (half-dead mobile streams). */
-  runningToolCalls(): { id: string; name: string; elapsedMs: number }[] {
-    const now = Date.now();
-    return [...this.toolCallActive].map(([id, entry]) => ({
-      id,
-      name: entry.name || "tool",
-      elapsedMs: Math.max(0, now - entry.startedAt),
-    }));
   }
 
   /** Flush the streaming assistant buffer into the history (shared by local and remote turn settles). */

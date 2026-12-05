@@ -28,6 +28,7 @@ import { UnsupportedCapabilityError } from "./types.ts";
 import { queryProviderQuotaSnapshot } from "./provider-quota.ts";
 import { normalizeToolCalls } from "../normalize.ts";
 import { parseExternalEntryId } from "../external-session-paging.ts";
+import { isNestedToolExecutionEvent, type AnyAgentEvent } from "../agent-event-wire.ts";
 import { entryToUiMessage, cacheSessionPath, invalidateSessionListCache, openSessionManager, resolveSessionPath } from "../session-reader.ts";
 import { forkSessionBranch, readForkSourceTitle } from "../session-fork.ts";
 import { notifySessionCreated } from "../session-created-notify.ts";
@@ -116,6 +117,18 @@ export interface WrappedSessionLike {
 const runStartedAtByHandle = new WeakMap<SessionHandle, number>();
 
 /**
+ * Calls still running on each handle (fork): tracked in dispatch() — every handle
+ * backend's normalized tool_execution_* events flow through it (zcode/qoder/
+ * codebuddy emit pi-native ones themselves; the ACP driver synthesizes them) — and
+ * read by get_state via runningToolCallsView(). Module-level WeakMap for the same
+ * reason as runStartedAtByHandle: adapters are per-request throwaways, handles live
+ * in handle-store. Cleared at agent_settled / agent_end (a call aborted mid-run
+ * never sends completed/failed — no phantom calls past the turn). Nested calls
+ * (parentToolCallId) are excluded, same criteria as the wrapper's tracker.
+ */
+const activeToolCallsByHandle = new WeakMap<SessionHandle, Map<string, { name: string; startedAt: number }>>();
+
+/**
  * "Needs an answer" event families (the session request card state machines on the
  * frontend). Backends replay outstanding ones synchronously from subscribe() — i.e.
  * inside this constructor, before the SSE route attaches its listener — so they are
@@ -201,6 +214,27 @@ export class HandleSessionAdapter implements WrappedSessionLike {
       setHandleRunIntent(this.handle, false);
     }
     if (type === "agent_settled" || type === "agent_end") this._isStreaming = false;
+    // Fork: track the calls still running (see activeToolCallsByHandle). End removes
+    // even without a result — the synthesized/native end only closes the phase entry;
+    // the settle paths drop whatever an abort left behind.
+    if (type === "tool_execution_start" || type === "tool_execution_end") {
+      const activeToolCalls = activeToolCallsByHandle.get(this.handle) ?? new Map();
+      const toolCallId = (event as { toolCallId?: unknown }).toolCallId;
+      if (type === "tool_execution_start") {
+        if (typeof toolCallId === "string" && !isNestedToolExecutionEvent(event as AnyAgentEvent)) {
+          const name = (event as { toolName?: unknown }).toolName;
+          activeToolCalls.set(toolCallId, { name: typeof name === "string" && name ? name : "tool", startedAt: Date.now() });
+          activeToolCallsByHandle.set(this.handle, activeToolCalls);
+        }
+      } else if (typeof toolCallId === "string") {
+        activeToolCalls.delete(toolCallId);
+        activeToolCallsByHandle.set(this.handle, activeToolCalls);
+      }
+    }
+    if (type === "agent_settled" || type === "agent_end") {
+      const activeToolCalls = activeToolCallsByHandle.get(this.handle);
+      if (activeToolCalls && activeToolCalls.size > 0) activeToolCalls.clear();
+    }
     if (type === "agent_end" && (event as { willRetry?: unknown }).willRetry !== true) {
       // agent_end closes a turn, not necessarily the run: pi emits willRetry:true
       // when it is about to retry an error. Other backends' plain agent_end is a
@@ -271,6 +305,19 @@ export class HandleSessionAdapter implements WrappedSessionLike {
   /** Current backend model (attach/spawn etc. read the handle directly; locally same as lastModel). */
   getModel(): { id: string; provider: string } | undefined {
     return this.handle.getModel() ?? this.lastModel;
+  }
+
+  /** Calls still running (fork, adapter-tracked — see activeToolCallsByHandle):
+   *  get_state.runningTools' source for every handle backend. Empty = known-none. */
+  runningToolCallsView(): { id: string; name: string; elapsedMs: number }[] {
+    const map = activeToolCallsByHandle.get(this.handle);
+    if (!map || map.size === 0) return [];
+    const now = Date.now();
+    return [...map].map(([id, entry]) => ({
+      id,
+      name: entry.name || "tool",
+      elapsedMs: Math.max(0, now - entry.startedAt),
+    }));
   }
 
   /**
@@ -551,11 +598,12 @@ export class HandleSessionAdapter implements WrappedSessionLike {
           // Task list snapshot (the same-source authoritative view behind
           // task_update events: re-seeded via get_state after a page refresh)
           tasks: h.taskList ? (await h.taskList()).todos : [],
-          // Calls still running on the backend (fork-new, presence-probed like
-          // getContextUsage: handles without the capability — echo, older extension
-          // dists — omit the field and the page treats it as unknown, no change).
-          // A state read restores the running-tools phase without the SSE replay.
-          ...(h.runningToolCalls ? { runningTools: h.runningToolCalls() } : {}),
+          // Calls still running (fork): adapter-tracked from the backend's own
+          // pi-native tool_execution_* events (see activeToolCallsByHandle) —
+          // a state read restores the running-tools phase without the SSE replay.
+          // Always present for handle sessions (empty = known-none); the page
+          // treats absent fields (older servers) as unknown.
+          runningTools: this.runningToolCallsView(),
           systemPrompt: "",
           thinkingLevel: "off",
           // Context usage (presence-based: project it whenever getContextUsage
