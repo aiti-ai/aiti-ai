@@ -115,10 +115,15 @@ export async function probeRunner(): Promise<RunnerProbe> {
     : { kind: "plain", env, detail: "systemd user manager not answering" };
 }
 
-/** Transient unit name for an instance (stable per instance id, systemd-safe). */
+/** Transient unit name for an instance (stable per instance id, systemd-safe).
+ *  AITI_CC_UNIT_SUFFIX disambiguates multiple pi-web instances on one host:
+ *  two servers both running instance "default" would otherwise fight over the
+ *  same transient unit name (unitBusy) — set e.g. AITI_CC_UNIT_SUFFIX=-rec on
+ *  the secondary server. Default empty = legacy names, no migration. */
 export function unitNameFor(instanceId: string): string {
   const safe = String(instanceId || "default").replace(/[^A-Za-z0-9:_.\-]/g, "_").slice(0, 120);
-  return `aiti-cc-${safe}`;
+  const suffix = String(process.env.AITI_CC_UNIT_SUFFIX || "").replace(/[^A-Za-z0-9:_.\-]/g, "");
+  return `aiti-cc-${safe}${suffix}`;
 }
 
 /** Is a transient unit still loaded (active or on its way there/out)? A unit
