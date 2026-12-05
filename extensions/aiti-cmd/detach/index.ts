@@ -168,8 +168,10 @@ export function removeEntry(sid: string, opts?: { killProcesses?: boolean }): vo
  *  (reattach failure, half-started spawn, host that missed its exit): SIGTERM the pty-host
  *  wrapper and the shell pid, escalating to SIGKILL after a grace. Fire-and-forget.
  *  NEVER use this on a mere failed reattach/claim — the host may have been superseded by
- *  another pi-web instance sharing this detach root, not dead. */
-function killEntryProcesses(e: HostEntry): void {
+ *  another pi-web instance sharing this detach root, not dead.
+ *  Exported for the runner's kill-escalation fallback: a kill frame written to a superseded
+ *  client socket is swallowed silently, so termination must be enforceable from here. */
+export function killEntryProcesses(e: HostEntry): void {
   for (const pid of [e.wrapperPid, e.pid]) {
     if (!pid || pid <= 0 || !pidAlive(pid)) continue;
     try { process.kill(pid, "SIGTERM"); } catch (_e) { /* already gone */ }
