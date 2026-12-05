@@ -5,7 +5,7 @@
  * Activation: POST /api/extensions/reload (automatic).
  */
 import { copyFileSync, mkdirSync } from "node:fs";
-import { resolve } from "node:path";
+import { dirname, resolve } from "node:path";
 import { homedir } from "node:os";
 import { deployCommit } from "@aiti-ai/ext-shared/deploy-commit";
 
@@ -28,7 +28,13 @@ const targets = [
 ];
 for (const dir of targets) {
   mkdirSync(dir, { recursive: true });
-  for (const f of files) copyFileSync(resolve(root, f), resolve(dir, f));
+  // mkdir each file's parent too: a fresh/emptied target tree (e.g. after a manual
+  // reset) has no subdirectories, and copyfile fails ENOENT on the missing parent.
+  for (const f of files) {
+    const dest = resolve(dir, f);
+    mkdirSync(dirname(dest), { recursive: true });
+    copyFileSync(resolve(root, f), dest);
+  }
   console.log(`[deploy] -> ${dir}`);
 }
 
