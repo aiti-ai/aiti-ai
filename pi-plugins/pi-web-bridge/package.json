@@ -17,7 +17,8 @@
   "scripts": {
     "sync-src": "node tools/sync-src.mjs",
     "prepack": "node tools/sync-src.mjs",
-    "test": "node --test"
+    "test": "node --test",
+    "sync-ui-layer": "cp ../pi-rpc-ui-bridge/src/rpc-ui-bridge.ts ../pi-rpc-ui-bridge/src/ui-bridge-entry.ts src/ && echo synced from @aiti-ai/pi-rpc-ui-bridge (repo copy)"
   },
   "files": [
     "src",

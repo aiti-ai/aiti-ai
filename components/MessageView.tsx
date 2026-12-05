@@ -1503,7 +1503,6 @@ function ToolCallBlock({ block, result, notRun, duration, clock, onOpenSubagent,
   const imageUnsupportedBy = readImageUnsupportedModel(block.toolName, result?.details);
   const codemodeCallCount = codemode ? codemode.calls.length + codemode.omitted : 0;
   const showWebCard = webCard !== null && !webCardFailed && !isStreamingInput;
-
   return (
     <div
       style={{
@@ -1585,6 +1584,7 @@ function ToolCallBlock({ block, result, notRun, duration, clock, onOpenSubagent,
             cwd={webCard.cwd}
             tool={webCardTool}
             requestId={webCard.requestId}
+            moduleSource={webCard.moduleSource}
             onAnswer={webCard.answer}
             onFallBack={webCard.fallBack}
             onFailed={onWebCardFailed}

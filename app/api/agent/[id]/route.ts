@@ -143,10 +143,20 @@ export async function POST(
         // it is a read-only provider-quota probe answered by the local fallback — the
         // bridge socket has no such channel and would return an empty usage. The
         // single-writer rule governs writes; a quota probe cannot conflict with it.
+        // rpc-ui-bridge: when the handle-store handle is alive AND can answer cards
+        // (customUiResult — spawn injection carries it), prefer it for commands over
+        // the bare wrapper face, which cannot answer cards. Fall through to the
+        // handle-store fast path below instead of forwarding to the bridge.
         if (body.type !== "get_usage") {
-          const queued = await compactQueueResponse(id, bridged, body);
-          if (queued) return queued;
-          return await sendAccepted(bridged, body, () => { promptAccepted = body.type === "prompt"; }, viaTag("bridge"));
+          const viaHandleStoreHere = resolveAnySession(id);
+          const handleStoreCanAnswer = viaHandleStoreHere?.isAlive()
+            && (viaHandleStoreHere as unknown as { capabilities?: Record<string, unknown> }).capabilities?.customUiResult === true;
+          if (!handleStoreCanAnswer) {
+            const queued = await compactQueueResponse(id, bridged, body);
+            if (queued) return queued;
+            return await sendAccepted(bridged, body, () => { promptAccepted = body.type === "prompt"; }, viaTag("bridge"));
+          }
+          viaTag("handle-store");
         }
       }
     }
@@ -355,9 +365,15 @@ export async function GET(
         // bridge claimed it but attach failed (socket unreachable) → fall back to the other resolution paths, consistent with resolveAttachBySessionId's tolerance
       }
     }
-    const session = bridgedByPath
-      ?? (await resolveAttachBySessionId(id))
-      ?? (getRpcSession(id)?.isAlive() ? getRpcSession(id) : resolveAnySession(id));
+    // rpc-ui-bridge: the handle-store handle (spawn injection, pending-UI
+    // replay, card answer methods) takes precedence over the bare wrapper
+    // attach face for spawned sessions — the wrapper face cannot answer cards.
+    const viaHandleStore = resolveAnySession(id);
+    const session = (viaHandleStore?.isAlive() ? viaHandleStore : null)
+      ?? bridgedByPath
+      ?? (getRpcSession(id)?.isAlive() ? getRpcSession(id) : undefined)
+      ?? viaHandleStore
+      ?? (await resolveAttachBySessionId(id));
     if (!session || !session.isAlive()) {
       // E8: the page uses `alive` to decide whether to show the start veil.
       const { sessionAlive } = await import("@/lib/session/start-command");

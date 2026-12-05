@@ -131,6 +131,12 @@ export interface SessionCapabilities {
    * the headers attached).
    */
   respondProviderHeaders: boolean;
+  /** rpc-ui-bridge: claimed card's done(value) over the backend's own channel. */
+  customUiResult: boolean;
+  /** rpc-ui-bridge: a card's send(message) → the extension's onMessage. */
+  customUiMessage: boolean;
+  /** rpc-ui-bridge: ANSI-panel keystrokes for an unclaimed custom. */
+  extensionUiInput: boolean;
   /** Query account/model usage and cost (cc-connect UsageReporter). */
   getUsage: boolean;
   /** List models selectable on this backend (cc-connect AvailableModels; data source for the model picker). */
@@ -172,6 +178,9 @@ export const FULL_CAPABILITIES: SessionCapabilities = {
   respondPermission: false, // not applicable to local sessions (permissions go through the TUI/extension UI)
   respondInteraction: false, // not applicable to local sessions (interactions go through the TUI/extension UI)
   respondProviderHeaders: false, // not applicable to local sessions
+  customUiResult: false,
+  customUiMessage: false,
+  extensionUiInput: false,
   // getUsage: the handle has no backend-owned getUsage; the handle-adapter's
   // pi-family fallback answers with the session provider's account quota from
   // the usage-adapter registry (plan: pi-web-pi-session-provider-quota §4-A3/A4).
@@ -590,6 +599,12 @@ export interface SessionHandle {
    * @capability respondInteraction
    */
   respondInteraction?(requestId: string, answer: InteractionAnswer): Promise<boolean>;
+  /** rpc-ui-bridge: a claimed card's done(value). Returns false when stale. @capability customUiResult */
+  customUiResult?(requestId: string, value: unknown): Promise<boolean>;
+  /** rpc-ui-bridge: a card's send(message) → the extension's onMessage. @capability customUiMessage */
+  customUiMessage?(requestId: string, message: unknown): Promise<boolean>;
+  /** rpc-ui-bridge: ANSI-panel keystrokes for an unclaimed custom. @capability extensionUiInput */
+  handleExtensionUiInput?(requestId: string, data: string): Promise<boolean>;
   /**
    * Respond to a start-plan captcha-solving request (event stream type=
    * "provider_runtime_headers_request"). On success carries captchaVerifyParam

@@ -2356,6 +2356,12 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       .then((d) => {
         if (!controller.signal.aborted && sessionIdRef.current === sid && typeof d?.alive === "boolean") {
           setSessionAlive(d.alive);
+          // rpc-ui-bridge: backend-handle sessions (spawn/attach) can be running a
+          // tool parked on a component UI while the file-history detail carries no
+          // agentState at all — the liveness probe is the only signal that the
+          // session is alive, so engage the event stream here (the stream replays
+          // pending extension-ui frames on connect).
+          if (d.alive) void eventConnectionRef.current?.ensureConnected(sid).catch(() => {});
         }
       })
       .catch(() => { /* lease tick will supply it */ });
@@ -2735,7 +2741,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         opts.chatInputRef?.current?.setText(stripAnsi(request.text));
         break;
       case "custom":
-        setExtensionCustomUis((queue) => request.closed
+                setExtensionCustomUis((queue) => request.closed
           ? removeExtensionUiRequest(queue, request.id)
           : upsertExtensionUiRequest(queue, request));
         break;
@@ -3206,7 +3212,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
   });
 
   const handleAgentEvent = useCallback((event: AgentEvent) => {
-    if (endedSessionRef.current) return;
+        if (endedSessionRef.current) return;
     // Subagent lifecycle signal: broadcast to the extension client (Fleet panel refresh + sidebar tree refresh).
     // Sources: subagent tool execution (delegation start) + upstream subagent-* custom messages (background start/finish notices).
     try {
@@ -3818,7 +3824,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         if (typeof event.text === "string") opts.chatInputRef?.current?.pasteText(stripAnsi(event.text));
         break;
       case "extension_ui_request":
-        handleExtensionUiRequest(event);
+                handleExtensionUiRequest(event);
         break;
       case "permission_request":
         setPermissionRequest({
@@ -5864,6 +5870,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         // of leaving them queued in front of the new wrapper's.
         dropExtensionUiRequests();
         sessionIdRef.current = activeSessionId;
+        setCommandSessionId(activeSessionId);
         // Rebuild = new handle = new rev axis: reset the cursor
         queueRevRef.current = 0;
         if (result?.recreated && sessionPropIdRef.current === activeSessionId) {
@@ -6064,6 +6071,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
   useLayoutEffect(() => {
     if (!session) return;
     sessionIdRef.current = session.id;
+    setCommandSessionId(session.id);
     const cached = getSessionViewSnapshot(session.id);
     if (!cached) return;
     restoredFromCacheRef.current = true;
@@ -6487,6 +6495,14 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     () => extensionCustomUis.filter((request) => !request.webCard || !("toolCallId" in request.webCard) || webCardFallbacks.has(request.id)),
     [extensionCustomUis, webCardFallbacks],
   );
+  const webCardSources = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const r of extensionCustomUis) {
+      const src = (r as { webCard?: { source?: unknown } }).webCard?.source;
+      if (typeof src === "string" && src) map.set(r.id, src);
+    }
+    return map;
+  }, [extensionCustomUis]);
   const webCardWaits = useMemo(() => {
     const waits = new Map<string, string>();
     for (const request of extensionCustomUis) {
@@ -6516,7 +6532,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     moveQueuedMessage, convertQueuedMessage, recallQueuedMessage, requeueAt, removeQueuedMessage,
     notices: noticeState.visible, extensionDialog, waitingExtensionDialogCount, extensionCustomUi, waitingExtensionCustomUiCount, waitingCustomUis, longLivedCustomUis, extensionStatuses, extensionWidgets, respondToExtensionUi, sendExtensionCustomInput, extensionNotices,
     // Web cards (ADR 0008, ported inline) and the id commands go to (#1678, upstream 0.21.0).
-    webCardWaits, webCardFallbacks, webCardsRevision, answerWebCard, messageWebCard, fallBackWebCard, commandSessionId,
+    webCardWaits, webCardSources, webCardFallbacks, webCardsRevision, answerWebCard, messageWebCard, fallBackWebCard, commandSessionId,
     permissionRequest, respondToPermission, switchPermissionMode, sessionCapabilities, backendSource, backendUsage, refreshBackendUsage,
     providerHeadersRequest, respondToProviderHeaders,
     interactionRequest, respondToInteraction,
