@@ -5,7 +5,7 @@
 import { useState, useEffect, useRef } from "react";
 import { t } from "./host-shim";
 import {
-  store, useStore, managerOpen, tagsPickOpen, act,
+  store, useStore, managerOpen, act,
   ensureTags,
   loadPendingMap, savePendingMap, toggleSharedFilter,
   EMPTY_TAGS,
@@ -37,23 +37,40 @@ function ArchiveMenuLazy({ sessionId }: { sessionId: string }) {
 }
 import { useFeature } from "./features";
 
+// 顶栏「+ 添加标签」按钮的模块级 ref（widget-merge rev 15, 2026-12-05）：应用中心
+// Session tags 卡经 session-manager.tags.open 服务触发这里——派发带真实坐标的完整
+// 事件序列（pointerdown/up + click），复刻真实点击：TagPicker 锚定按钮下方、
+// isNewSession 的 pending 语义、assignTag 全部原样保留（直接 btn.click() 无坐标时
+// TagPicker 锚点计算失败不弹出——真机反馈的根因）。
+let plusBtnEl: HTMLButtonElement | null = null;
+// Module-level request set: the app-center card asks the top-bar instance to open its
+// picker. The instance itself computes the anchor (its own + button rect) — no synthetic
+// event dispatch (dispatching a full pointer/click sequence into the component threw
+// RangeError ×48 per tap: a render-time recursion on this phone page).
+const tagsPickerRequests = new Set<() => void>();
+export function triggerTopbarTagPicker(): void {
+  for (const l of [...tagsPickerRequests]) l();
+}
+
 export function TopbarTags(props: any) {
   const s = useStore();
   // 懒加载：首次展示当前会话 tag chip 需要词典才拉（后续变更由 event-bus 帧驱动，
   // 见 entry.tsx 常驻订阅 + onTagsChangedFrame；不再因切会话/回前台/focus 重复拉取）。
   useEffect(() => { void ensureTags(); }, []);
   const [editing, setEditing] = useState(false);
-  // Centered assign dialog, opened from the app-center Session tags widget card
-  // (session-manager.tags.open service → tagsPickOpen.onOpen()). The inline picker
-  // anchors to real click coordinates and can't be driven from a synthetic card click.
-  const [pickModal, setPickModal] = useState(false);
+  // App-center card route (widget-merge rev 15): open the inline editor anchored to this
+  // instance's own + button — no synthetic events (they recursed on phones).
   useEffect(() => {
-    // Async on purpose: the flag fires inside the app-center's click call stack — running
-    // the (heavy) modal render synchronously there kept the main thread busy for tens of
-    // seconds on phones. Deferring to a macrotask lets the click handler return first.
-    const l = () => setTimeout(() => setPickModal(true), 0);
-    tagsPickOpen.subs.add(l);
-    return () => { tagsPickOpen.subs.delete(l); };
+    const onReq = () => {
+      setEditing(true);
+      const el = plusBtnEl;
+      if (el) {
+        const r = el.getBoundingClientRect();
+        setPickPos({ top: r.bottom + 4, left: Math.max(8, r.right - 240) });
+      }
+    };
+    tagsPickerRequests.add(onReq);
+    return () => { tagsPickerRequests.delete(onReq); };
   }, []);
   const [input, setInput] = useState("");
   const [suggestions, setSuggestions] = useState<{ id: string; path: string }[]>([]);
@@ -182,46 +199,7 @@ export function TopbarTags(props: any) {
     );
   }
 
-  const modal = (
-    <div
-      onClick={() => { setPickModal(false); setPickPos(null); }}
-      style={{ position: "fixed", inset: 0, zIndex: 400, background: "rgba(0,0,0,0.45)", display: "flex", alignItems: "flex-start", justifyContent: "center" }}
-    >
-      <div
-        onClick={(e: any) => e.stopPropagation()}
-        style={{ position: "relative", marginTop: 80, width: "min(340px, 92vw)", maxHeight: "70vh", overflowY: "auto", background: "var(--bg-panel)", border: "1px solid var(--border)", borderRadius: 12, boxShadow: "0 12px 40px rgba(0,0,0,0.4)", padding: 12 }}
-      >
-        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 8 }}>
-          <span style={{ fontSize: 12, fontWeight: 700, color: "var(--text)" }}>
-            {isNewSession ? `${t("sm.tags")} · ${t("sm.noSession")}` : t("sm.tags")}
-          </span>
-          <button
-            title="✕" aria-label="✕"
-            onClick={() => { setPickModal(false); setPickPos(null); }}
-            style={{ background: "none", border: "none", cursor: "pointer", color: "var(--text-dim)", fontSize: 14, padding: "0 4px" }}
-          >✕</button>
-        </div>
-        <TagPicker
-          position={{ top: 0, left: 0 }}
-          sessionId={!isNewSession ? (session?.id ?? null) : null}
-          onClose={() => setPickModal(false)}
-          onPick={(tagId) => {
-            if (isNewSession) {
-              const path = tagPath(tagId, data);
-              setPending((p) => (p.includes(path) ? p : [...p, path]));
-            } else if (session) {
-              void act("assignTag", { sessionId: session.id, tagId });
-            }
-            setPickModal(false);
-          }}
-        />
-      </div>
-    </div>
-  );
-
   return (
-    <>
-    {pickModal && modal}
     <span
       style={{
         display: "flex", alignItems: "center", gap: 4,
@@ -337,6 +315,7 @@ export function TopbarTags(props: any) {
         </span>
       ) : (
         <button
+          ref={(el) => { plusBtnEl = el; }}
           title={t("sm.addTag")}
           onClick={(e) => {
             setEditing(true);
@@ -348,7 +327,6 @@ export function TopbarTags(props: any) {
         >+</button>
       )}
     </span>
-    </>
   );
 }
 
