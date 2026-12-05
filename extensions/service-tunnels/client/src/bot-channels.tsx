@@ -237,6 +237,17 @@ export function BotChannelsColumn() {
     } catch (e: any) { setErr(e.message); setBusy(false); }
   };
 
+  // 进入微信绑定视图自动出码（此前只有「重新生成」会触发 begin，首次进入
+  // 永远停在「正在生成二维码…」——2026-12-05 录制流程实测）。服务端单飞
+  // 清理保证重复 begin 安全。
+  const bindProject = openProject?.name || view?.project || projects[0]?.name || "";
+  useEffect(() => {
+    if (view?.bind === "weixin" && qr.phase === "idle" && bindProject) {
+      void startWeixinSetup(bindProject);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [view?.bind, bindProject]);
+
   // —— 模型变更：凭证保存 / 解绑 / 项目设置 ——
   const saveCredentials = async (project: string, type: string, fields: Record<string, string>) => {
     setBusy(true); setErr(""); setMsg("");
