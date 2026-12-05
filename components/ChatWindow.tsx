@@ -1819,11 +1819,21 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
   const messageCwd = session?.cwd ?? newSessionCwd ?? undefined;
   const webCardSessionId = session?.id;
   const webCards = useWebCards(webCardSessionId, messageCwd, webCardsRevision);
+  // request id → card module text from bridged frames (rpc-ui-bridge layers it
+  // into webCard.source); main sessions fetch via the /api route instead.
+  const webCardSources = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const r of waitingCustomUis) {
+      const s = (r as { webCard?: { source?: unknown } }).webCard?.source;
+      if (typeof s === "string" && s) map.set(r.id, s);
+    }
+    return map;
+  }, [waitingCustomUis]);
   const webCardContext = useMemo<WebCardContextValue | null>(() => (
     webCardSessionId && messageCwd && webCards.size > 0
-      ? { sessionId: webCardSessionId, cwd: messageCwd, cards: webCards, waits: webCardWaits, answer: answerWebCard, fallBack: fallBackWebCard }
+      ? { sessionId: webCardSessionId, cwd: messageCwd, cards: webCards, waits: webCardWaits, sources: webCardSources, answer: answerWebCard, fallBack: fallBackWebCard }
       : null
-  ), [answerWebCard, fallBackWebCard, messageCwd, webCardSessionId, webCardWaits, webCards]);
+  ), [answerWebCard, fallBackWebCard, messageCwd, webCardSessionId, webCardSources, webCardWaits, webCards]);
   const bottomComposerRef = useRef<HTMLDivElement | null>(null);
   const bottomComposerScrollFrameRef = useRef<number | null>(null);
 
