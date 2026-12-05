@@ -33,6 +33,30 @@ const AI_BTN_ATTR = "data-aiti-ai-btn";
 const HOST_ATTR = "data-aiti-ai-host";   // 标在 close 按钮上：已挂载过 AI 按钮（防重复注入）
 const EXT_BTN_ATTR = "data-aiti-extman-btn"; // marks the extman 🔧 button (dedup / test locator)
 
+// Corner button cluster: bare buttons injected straight into an extension title bar
+// (usually a justify-content:space-between flex) become independent flex items and get
+// spread evenly across the row — big gaps between title and buttons, worst on small
+// screens where data-ext-float-full stretches the dialog fullscreen. Instead, reuse or
+// create a `data-ext-corner-group` span hugging the close button: margin-left:auto
+// absorbs the free space under both space-between and plain flex headers, so the row
+// always reads "title …… [corner cluster][✕]". aiti-float's ⛶/⇱ injection shares the
+// same attribute, so whoever runs first creates the cluster and the other appends into it.
+const CORNER_GROUP_ATTR = "data-ext-corner-group";
+function cornerGroupOf(closeBtn: HTMLElement): HTMLElement | null {
+  let prev = closeBtn.previousElementSibling;
+  for (let i = 0; prev && i < 3; i++) {
+    if (prev.hasAttribute(CORNER_GROUP_ATTR)) return prev as HTMLElement;
+    prev = prev.previousElementSibling;
+  }
+  try {
+    const grp = document.createElement("span");
+    grp.setAttribute(CORNER_GROUP_ATTR, "1");
+    grp.style.cssText = "display:inline-flex;align-items:center;gap:2px;margin-left:auto;flex:0 0 auto;";
+    closeBtn.parentNode!.insertBefore(grp, closeBtn);
+    return grp;
+  } catch { return null; }
+}
+
 // extman 🔧 icon (wrench.svg — same icon-library asset as extman's sidebarFooter entry; copied in by extman deploy copyIcons)
 const ExtManIconHtml = (size = 16) => {
   const url = apiUrl("/api/extensions/aiti-extman/assets/icons/wrench.svg");
@@ -223,8 +247,9 @@ function injectAt(closeBtn: HTMLElement, ext: { id: string; name: string }): boo
     });
   };
 
+  const grp = cornerGroupOf(closeBtn);
   try {
-    closeBtn.parentNode!.insertBefore(aiBtn, closeBtn);
+    (grp || closeBtn.parentNode!).insertBefore(aiBtn, grp ? null : closeBtn);
   } catch {
     try { closeBtn.parentNode!.appendChild(aiBtn); } catch {}
   }
@@ -245,7 +270,8 @@ function injectAt(closeBtn: HTMLElement, ext: { id: string; name: string }): boo
       openExtman(ext.id);
     };
     try {
-      closeBtn.parentNode!.insertBefore(extBtn, aiBtn);
+      if (grp) grp.insertBefore(extBtn, aiBtn);
+      else closeBtn.parentNode!.insertBefore(extBtn, aiBtn);
     } catch {}
   }
   return true;
