@@ -792,31 +792,56 @@ export function bestTextMatch(needles, entries) {
 
 /** id-space mismatch fallback: the page renders external `ext-<i>` paging ids for live/bridged
  *  sessions while the read list uses file entry ids, so the hint's entry id is not in the list.
- *  Map the hint text onto the read list by comparing it with the last N messages' text (text is
- *  shared; only the id space differs). Returns a list id or null. */
+ *  Map the hint text onto the read list by comparing message text (text is shared; only the id
+ *  space differs). Tries the live tail first (the common "reading the newest reply" case), then
+ *  the head (the user scrolled the transcript back to the top — matching only the tail read the
+ *  wrong end of a 500+ message session). Returns a list id or null. */
 async function pickStartIdByText(sessionId, list, hint) {
   if (!hint || !Array.isArray(hint.startTexts) || !hint.startTexts.length || !list.length) return null;
-  const recent = list.slice(-30);
-  let textMap = {};
-  try { textMap = await ensureTexts(sessionId, recent.map((m) => m.id)); } catch { return null; }
-  const entries = recent.map((m) => ({ id: m.id, text: textMap[m.id] || "" }));
-  const hit = bestTextMatch(hint.startTexts, entries);
-  if (hit) return hit.id;
-  // The visible blocks can be tool/process rows that have no spoken counterpart. Fall back to
-  // the whole visible message: the page may render it under an external `ext-<i>` id, but its
-  // text is the same content as the list message, so the text matcher still maps it.
-  if (hint.sourceId) {
+  const wholeText = (() => {
+    if (!hint.sourceId) return "";
     try {
       const esc = typeof CSS !== "undefined" && CSS.escape ? CSS.escape(String(hint.sourceId)) : String(hint.sourceId);
       const body = document.querySelector('[data-entry-id="' + esc + '"] .markdown-body');
-      const full = body ? String(body.textContent || "").trim() : "";
-      if (full) {
-        const fullHit = bestTextMatch([full.slice(0, 600)], entries);
-        if (fullHit) return fullHit.id;
-      }
-    } catch { /* noop */ }
+      return body ? String(body.textContent || "").trim() : "";
+    } catch { return ""; }
+  })();
+  const trySlice = async (slice) => {
+    if (!slice.length) return null;
+    let textMap = {};
+    try { textMap = await ensureTexts(sessionId, slice.map((m) => m.id)); } catch { return null; }
+    const entries = slice.map((m) => ({ id: m.id, text: textMap[m.id] || "" }));
+    const hit = bestTextMatch(hint.startTexts, entries);
+    if (hit) return hit.id;
+    // Tool/process rows can be the visible blocks (no spoken counterpart) → match the whole
+    // visible message text against the same candidates.
+    if (wholeText) {
+      const fullHit = bestTextMatch([wholeText.slice(0, 600)], entries);
+      if (fullHit) return fullHit.id;
+    }
+    return null;
+  };
+  // Estimate the list position from the transcript's scroll ratio (both are the same message
+  // stream): scrolling to the top of a 500+ message session must match the head, not the tail.
+  // A fixed tail/head fallback mis-matched long sessions with repeated section titles.
+  let center = -1;
+  try {
+    const sc = document.querySelector("[data-chat-scroll]");
+    if (sc && sc.scrollHeight > sc.clientHeight) {
+      const ratio = Math.max(0, Math.min(1, sc.scrollTop / (sc.scrollHeight - sc.clientHeight)));
+      center = Math.round(ratio * (list.length - 1));
+    }
+  } catch { /* noop */ }
+  if (center >= 0) {
+    const span = 60;
+    const from = Math.max(0, center - span), to = Math.min(list.length, center + span + 1);
+    const nearby = await trySlice(list.slice(from, to));
+    if (nearby) return nearby;
   }
-  return null;
+  const tail = await trySlice(list.slice(-30));
+  if (tail) return tail;
+  const head = await trySlice(list.slice(0, 30));
+  return head || null;
 }
 
 /** 清除率 (速度裁剪) */
@@ -1147,9 +1172,11 @@ export async function resumeSessionFromLastPos(sessionId) {
 /** Follow toggle / read-this-page: start reading at where the user currently is — selection first
  *  (highlighted text = start at the selection), else the first visible block of the first assistant
  *  message intersecting the viewport (read the row being looked at, not the message head) */
-export function startFollowFromPageTop(sessionId) {
+export function startFollowFromPageTop(sessionId, hintOverride) {
   if (!sessionId) return;
   const seq = ++startFollowSeq;
+  // hintOverride: the caller captured the viewport BEFORE clearing the scroll pause window /
+  // switching buckets — reading the DOM later would pick up a post-scroll (followed) position.
   ensureSessionLoaded(sessionId).then(() => {
     // DOM-ready retry: hint is unavailable while the message stream has not rendered yet (fresh page)
     // → 等几个 tick 再取，避免误兑底到「最后一条」（220/220 而非视口的 214/220）
@@ -1158,7 +1185,7 @@ export function startFollowFromPageTop(sessionId) {
     const pick = () => {
       if (seq !== startFollowSeq) return; // a newer start superseded this async retry chain
       const list = state.msgList[sessionId] || [];
-      const hint = visibleStartHint();
+      const hint = hintOverride || visibleStartHint();
       // same DOM-ownership guard as resumeSessionFromLastPos: only start at a hint that belongs to
       // this session's transcript (a fresh page may still show the previous session's rows)
       if (hintBelongsToSession(hint, list)) {
