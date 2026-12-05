@@ -26,22 +26,54 @@ globalThis.localStorage = {
   setItem: (k, v) => store.set(k, String(v)),
   removeItem: (k) => store.delete(k),
 };
+const sessionStore = new Map();
+globalThis.sessionStorage = {
+  getItem: (k) => (sessionStore.has(k) ? sessionStore.get(k) : null),
+  setItem: (k, v) => sessionStore.set(k, String(v)),
+  removeItem: (k) => sessionStore.delete(k),
+};
+const collapseListeners = new Map();
+let collapseFetchCalls = [];
+let collapseFetchResponder = () => ({ ok: true, json: async () => ({ state: {} }) });
 globalThis.window = {
-  dispatchEvent: (e) => { dispatched.push(e); return true; },
-  addEventListener: () => {},
-  removeEventListener: () => {},
+  dispatchEvent: (e) => {
+    dispatched.push(e);
+    for (const fn of collapseListeners.get(e.type) ?? []) {
+      try { fn(e); } catch { /* listener errors stay local */ }
+    }
+    return true;
+  },
+  addEventListener: (type, fn) => {
+    if (!collapseListeners.has(type)) collapseListeners.set(type, []);
+    collapseListeners.get(type).push(fn);
+  },
+  removeEventListener: (type, fn) => {
+    const arr = collapseListeners.get(type) ?? [];
+    const index = arr.indexOf(fn);
+    if (index >= 0) arr.splice(index, 1);
+  },
+};
+globalThis.fetch = (...args) => {
+  collapseFetchCalls.push(args);
+  return Promise.resolve(collapseFetchResponder(...args));
 };
 
 const {
   SIDEBAR_COLLAPSE_EVENT,
+  SIDEBAR_COLLAPSE_PREFIX,
   SIDEBAR_ORDER_EVENT,
+  applyServerCollapseStates,
   effectiveBlockOrder,
+  flushCollapsePush,
+  initDockCollapseSync,
   isSidebarDockState,
   migrateLegacyCollapseKeys,
   moveBlockKey,
   moveBlockTo,
+  pullDockCollapseState,
   readBlockCollapsed,
   readDockOrder,
+  resetDockCollapseSyncForTests,
   seedBlockCollapsedDefault,
   sidebarZoneOf,
   writeBlockCollapsed,
@@ -351,4 +383,122 @@ test("resolveDropZone/SIDEBAR_DROP_ZONE (drag-drop-unify §3.1): wildcard sideba
   // marker outside the declared set and not the wildcard → no landing
   assert.equal(resolveDropZone("right-panel", ["sidebar:x:p"]), null);
   assert.equal(resolveDropZone("", ["right-panel"]), null);
+});
+
+/* ── Server-side collapse sync (init / pull applies / push batches, no echo) ── */
+
+const COLLAPSE_SYNC_LEADER = Symbol.for("pi-web:sidebar-collapse-sync-leader");
+
+function resetCollapseSyncFixtures() {
+  store.clear();
+  sessionStore.clear();
+  collapseListeners.clear();
+  collapseFetchCalls = [];
+  resetDockCollapseSyncForTests();
+  delete globalThis.window[COLLAPSE_SYNC_LEADER];
+}
+
+test("collapse sync: the tab's first init leads — pulls once and applies server states (server wins at load)", async () => {
+  resetCollapseSyncFixtures();
+  collapseFetchResponder = () => ({
+    ok: true,
+    json: async () => ({ state: { collapsedBlocks: { "folder:a": true, "folder:b": false, projects: true } } }),
+  });
+  store.set(SIDEBAR_COLLAPSE_PREFIX + "folder:b", "1"); // differs → flips to 0
+  store.set(SIDEBAR_COLLAPSE_PREFIX + "folder:c", "0"); // not on the server → untouched
+
+  initDockCollapseSync((p) => `/base${p}`);
+  await new Promise((resolve) => setTimeout(resolve, 0)); // let the fire-and-forget pull land
+
+  assert.equal(collapseFetchCalls.length, 1, "exactly one pull");
+  assert.equal(collapseFetchCalls[0][0], "/base/api/sessions/ui-state");
+  assert.equal(readBlockCollapsed("folder:a"), true);
+  assert.equal(readBlockCollapsed("folder:b"), false);
+  assert.equal(readBlockCollapsed("folder:c"), false);
+  const serverEvents = dispatched.filter((e) => e.type === SIDEBAR_COLLAPSE_EVENT && e.detail?.fromServer === true);
+  assert.deepEqual(serverEvents.map((e) => e.detail.key).sort(), ["folder:a", "folder:b", "projects"], "changed and previously-unrecorded keys broadcast");
+
+  // A second copy (same or another bundle) claims nothing and fetches nothing:
+  // the window-level leader marker is still set.
+  const callsBefore = collapseFetchCalls.length;
+  initDockCollapseSync((p) => p);
+  assert.equal(collapseFetchCalls.length, callsBefore);
+  assert.equal(readBlockCollapsed("folder:a"), true);
+
+  // A reload is a new page life: the marker dies with the old page, the next
+  // init re-elects a leader and pulls again.
+  delete globalThis.window[COLLAPSE_SYNC_LEADER];
+  resetDockCollapseSyncForTests();
+  initDockCollapseSync((p) => p);
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  assert.equal(collapseFetchCalls.length, callsBefore + 1, "reload → re-elected leader pulls again");
+});
+
+test("collapse sync: user toggles push batched + debounced; fromServer events never echo", async () => {
+  resetCollapseSyncFixtures();
+  collapseFetchResponder = () => ({ ok: true, json: async () => ({ state: {} }) });
+  initDockCollapseSync((p) => p);
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  assert.equal(collapseFetchCalls.length, 1, "pull only so far");
+
+  writeBlockCollapsed("projects", true); // leader's own bundle: via the window event
+  writeBlockCollapsed("projects", false); // same debounce window → collapses to the last value
+  writeBlockCollapsed("folder:a", true);
+  applyServerCollapseStates({ "folder:b": true }); // a pull's echo path must not re-POST
+  await new Promise((resolve) => setTimeout(resolve, 450)); // past the debounce window
+
+  assert.equal(collapseFetchCalls.length, 2, "one pull + one batched push");
+  assert.deepEqual(JSON.parse(collapseFetchCalls[1][1].body), {
+    action: "set-collapsed-blocks",
+    entries: [{ key: "projects", collapsed: false }, { key: "folder:a", collapsed: true }],
+  });
+
+  // flushCollapsePush sends what queued since and clears the timer's batch.
+  writeBlockCollapsed("folder:a", false);
+  await flushCollapsePush();
+  assert.equal(collapseFetchCalls.length, 3);
+  assert.deepEqual(JSON.parse(collapseFetchCalls[2][1].body), {
+    action: "set-collapsed-blocks",
+    entries: [{ key: "folder:a", collapsed: false }],
+  });
+});
+
+test("collapse sync: a failed pull leaves the local state to the seeds; a failed push requeues and stays unsynced", async () => {
+  resetCollapseSyncFixtures();
+  collapseFetchResponder = () => ({ ok: false, json: async () => ({}) });
+  store.set(SIDEBAR_COLLAPSE_PREFIX + "folder:a", "1");
+  initDockCollapseSync((p) => p);
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  assert.equal(readBlockCollapsed("folder:a"), true, "pull refused → seeds/records stand");
+
+  writeBlockCollapsed("folder:a", false);
+  collapseFetchResponder = () => { throw new Error("offline"); };
+  await flushCollapsePush(); // fails: entries go back to the queue, keys stay unsynced
+  assert.equal(readBlockCollapsed("folder:a"), false);
+  assert.equal(collapseFetchCalls.length, 2); // pull + failed push
+
+  // While unsynced, a pull must not revert the local toggle to the server's older value.
+  applyServerCollapseStates({ "folder:a": true });
+  assert.equal(readBlockCollapsed("folder:a"), false, "unsynced local toggle wins over the server's older value");
+
+  // After a successful push the mark clears and the pull applies again.
+  collapseFetchResponder = () => ({ ok: true, json: async () => ({ state: {} }) });
+  await flushCollapsePush(); // the requeued entry goes out; the unsynced mark clears
+  applyServerCollapseStates({ "folder:a": true });
+  assert.equal(readBlockCollapsed("folder:a"), true, "synced again → the server value applies");
+});
+
+test("collapse sync: flush on page hide keeps the toggle alive across an immediate reload", async () => {
+  resetCollapseSyncFixtures();
+  collapseFetchResponder = () => ({ ok: true, json: async () => ({ state: {} }) });
+  initDockCollapseSync((p) => p);
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  writeBlockCollapsed("projects", true);
+  window.dispatchEvent({ type: "pagehide" }); // the page goes away within the debounce window
+  assert.equal(collapseFetchCalls.length, 2, "pull + the pagehide flush");
+  assert.deepEqual(JSON.parse(collapseFetchCalls[1][1].body), {
+    action: "set-collapsed-blocks",
+    entries: [{ key: "projects", collapsed: true }],
+  });
+  assert.equal(collapseFetchCalls[1][1].keepalive, true, "the flush survives the unload");
 });

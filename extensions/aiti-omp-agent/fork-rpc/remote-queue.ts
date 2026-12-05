@@ -57,6 +57,8 @@ export interface RemoteQueueManageReq {
   index?: number;
   targetKind?: "steer" | "followUp";
   text?: string;
+  /** requeue only: image attachments of the edited entry (requeue_at parity with the in-process wrapper). */
+  images?: RemoteQueueImageLike[];
 }
 
 export interface RemoteQueueManageResult {
@@ -164,13 +166,17 @@ export function createRemotePiQueueSupport(opts: {
   /** True while the mirror has never been synchronized with the child (no queue_update observed). */
   const needsHydrate = (): boolean => frameSeq === 0 && !hydrated;
 
-  /** Sync one kind's mirror with a frame's text array: known texts keep their images;
-   *  unknown new entries consume the FIFO image hints. */
-  const reconcileKind = (kind: "steer" | "followUp", texts: string[] | undefined): void => {
-    if (!texts) return; // frame without this group: leave the mirror group untouched
-    const cur = mirror[kind];
+  /** Sync one kind's mirror with a frame's text array. queue_update is a FULL
+   *  snapshot (pi always emits both arrays, empty groups as []): a missing group
+   *  normalizes to empty — keeping stale rows for a group the frame says nothing
+   *  about would contradict the snapshot semantics. */
+  const reconcileKind = (kind: "steer" | "followUp", texts: unknown): void => {
+    const list = Array.isArray(texts) ? texts.map(String) : [];
+    // mirror groups are keyed "steering"/"followUp"; only the hints map uses the bare kind.
+    const group = kind === "steer" ? "steering" : "followUp";
+    const cur = mirror[group];
     const used = new Set<number>();
-    mirror[kind] = texts.map((text) => {
+    mirror[group] = list.map((text) => {
       const idx = cur.findIndex((e, i) => e.text === text && !used.has(i));
       if (idx >= 0) {
         used.add(idx);
@@ -185,8 +191,8 @@ export function createRemotePiQueueSupport(opts: {
   const observeFrame = (msg: Record<string, unknown>): void => {
     if (msg.type !== "queue_update") return;
     frameSeq += 1;
-    reconcileKind("steer", Array.isArray(msg.steering) ? (msg.steering as unknown[]).map(String) : undefined);
-    reconcileKind("followUp", Array.isArray(msg.followUp) ? (msg.followUp as unknown[]).map(String) : undefined);
+    reconcileKind("steer", msg.steering);
+    reconcileKind("followUp", msg.followUp);
   };
 
   /** Multiset difference (a − b): entries of `a` not accounted for by `b` (pi queues are
@@ -254,11 +260,13 @@ export function createRemotePiQueueSupport(opts: {
    * The plan runs INSIDE the mutation chain, so it reads the mirror as it is when
    * this mutation actually starts (never a snapshot taken while it was queued).
    *
-   * The clear also wipes entries enqueued after the plan's base but before the
-   * clear itself (typical: the queue panel's steer-send prompt racing the remove
-   * that follows it). They are not in the plan, but clearRemote returns what it
-   * really removed — those entries must be re-injected, or the clear silently
-   * drops a message. Extras' images are unknown (clear reports text only) — they
+   * Extras = what the clear really removed MINUS the plan's base: entries
+   * enqueued after the plan's base but before the clear itself (typical: the
+   * queue panel's steer-send prompt racing the remove that follows it). The
+   * subtraction baseline must be the BASE, never the planned next queue —
+   * against `next`, entries the plan deliberately removed (remove/recall
+   * targets) would fall into extras and be re-injected, resurrecting every
+   * deletion. Extras' images are unknown (clear reports text only) — they
    * re-inject text-only, the documented degradation.
    *
    * The mirror is not overwritten with the plan at the end: the child emits
@@ -275,8 +283,8 @@ export function createRemotePiQueueSupport(opts: {
     const clearedSteering = (cleared.steering ?? []).map(String);
     const clearedFollowUp = (cleared.followUp ?? []).map(String);
     const extras = {
-      steering: minus(clearedSteering, next.steering.map((e) => e.text)),
-      followUp: minus(clearedFollowUp, next.followUp.map((e) => e.text)),
+      steering: minus(clearedSteering, base.steering.map((e) => e.text)),
+      followUp: minus(clearedFollowUp, base.followUp.map((e) => e.text)),
     };
     for (const entry of next.steering) await opts.reinject(entry.text, "steer", entry.images);
     for (const text of extras.steering) await opts.reinject(text, "steer");
@@ -349,7 +357,8 @@ export function createRemotePiQueueSupport(opts: {
           const text = String(req.text ?? "");
           if (!Number.isInteger(i) || i < 0 || i > group.length) throw new Error("queue index out of range");
           if (!text.trim()) throw new Error("requeue requires non-empty text");
-          group.splice(i, 0, { text });
+          const images = normalizeImages(req.images);
+          group.splice(i, 0, images ? { text, images } : { text });
           return { next: cur, result: undefined };
         });
         return snapshotWithFlags();

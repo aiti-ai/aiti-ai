@@ -19,7 +19,7 @@ import { copyFileSync, mkdirSync, existsSync, cpSync, chmodSync, readdirSync, rm
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { homedir } from "node:os";
-import { execSync } from "node:child_process";
+import { execFileSync, execSync } from "node:child_process";
 import { deployCommit } from "@aiti-ai/ext-shared/deploy-commit";
 import { notifyReconcile } from "@aiti-ai/ext-shared/reconcile-deps";
 
@@ -38,7 +38,7 @@ const extRepo = resolve(targets[0], "..");
 
 // 1) 构建 client
 console.log("[deploy] 构建 client bundle…");
-execSync("node " + resolve(root, "tools/build-client.mjs"), { cwd: root, stdio: "inherit" });
+execFileSync(process.execPath, [resolve(root, "tools/build-client.mjs")], { cwd: root, stdio: "inherit" });
 
 // 2) 服务端源码 + 3) client bundle（两个实例目录）
 for (const extDir of targets) {

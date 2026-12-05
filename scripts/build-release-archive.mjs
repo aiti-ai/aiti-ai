@@ -25,7 +25,7 @@
 //   node scripts/build-release-archive.mjs --out-dir /tmp/x    # 资产输出目录（默认仓库根）
 //   node scripts/build-release-archive.mjs --postprocess-only <appDir>  # 只对现有闭包跑后处理（调试）
 
-import { execSync, spawnSync } from "node:child_process";
+import { execFileSync, execSync, spawnSync } from "node:child_process";
 import { readFileSync, writeFileSync, existsSync, mkdirSync, rmSync, cpSync, readdirSync } from "node:fs";
 import { join, resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -79,7 +79,7 @@ const run = (cmd, cwd, label) => {
 
 const dirSize = (p) => {
   try {
-    const out = execSync(`du -sk ${JSON.stringify(p)}`, { windowsHide: true, encoding: "utf8", shell: true }).trim();
+    const out = execFileSync("du", ["-sk", p], { windowsHide: true, encoding: "utf8" }).trim();
     return Number(out.split("\t")[0]) * 1024;
   } catch {
     return 0; // du 缺失（如 win32 本地跑）时退化为 0，只影响日志展示

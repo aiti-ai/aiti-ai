@@ -18,7 +18,7 @@ import { copyFileSync, existsSync, mkdirSync, rmSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { homedir } from 'node:os';
-import { execSync } from 'node:child_process';
+import { execFileSync, execSync } from 'node:child_process';
 import { deployCommit } from '@aiti-ai/ext-shared/deploy-commit';
 import { notifyReconcile } from '@aiti-ai/ext-shared/reconcile-deps';
 
@@ -87,7 +87,7 @@ const TARGETS = [
 
 // 1) 构建浏览器注入产物（aiti-launcher.js + bridge-client.js + cdp-core.js）
 console.log('[deploy] 构建注入产物（' + injectRoot + '）…');
-execSync('node ' + resolve(injectRoot, 'tools/build.mjs'), { cwd: injectRoot, stdio: 'inherit' });
+execFileSync(process.execPath, [resolve(injectRoot, 'tools/build.mjs')], { cwd: injectRoot, stdio: 'inherit' });
 
 for (const t of TARGETS) {
   const extDir = resolve(t.extRepo, 'aiti-devtools');

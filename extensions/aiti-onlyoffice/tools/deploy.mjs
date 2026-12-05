@@ -11,7 +11,8 @@ import { copyFileSync, existsSync, mkdirSync, readdirSync, statSync, unlinkSync 
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { homedir } from "node:os";
-import { execSync } from "node:child_process";
+import { execFileSync } from "node:child_process";
+import { createRequire } from "node:module";
 import { deployCommit } from "@aiti-ai/ext-shared/deploy-commit";
 
 const root = resolve(import.meta.dirname, "..");
@@ -30,7 +31,11 @@ console.log("[deploy] 构建 client bundle…");
     if (/^aiti-onlyoffice-(chunk|client)/.test(f)) { try { unlinkSync(resolve(dir, f)); } catch { /* 忽略 */ } }
   }
 }
-execSync("npx vite build --config " + resolve(root, "vite.config.ts"), { cwd: root, stdio: "inherit" });
+// Run vite's JS entry directly (the real target of the .bin shim) instead of `npx` via a shell;
+// createRequire resolves vite from the nearest node_modules like npx's local resolution.
+const viteJs = resolve(root, "node_modules", "vite", "bin", "vite.js");
+const viteBin = existsSync(viteJs) ? viteJs : resolve(createRequire(import.meta.url).resolve("vite/package.json"), "..", "bin", "vite.js");
+execFileSync(process.execPath, [viteBin, "build", "--config", resolve(root, "vite.config.ts")], { cwd: root, stdio: "inherit" });
 
 const targets = [
   resolve(homedir(), ".pi", "web", "extensions", "aiti-onlyoffice"),
