@@ -1866,7 +1866,6 @@ export function initSuggest(apiUrl: (p: string) => string) {
   /** Command candidates for a bare `/name`: the host's grouped command list, plus app hints. */
   async function sugCommandPalette(ta) {
     const value = ta.value || "";
-    try { console.log("[AI input][dbg] cmdPalette", { value, groups: Array.isArray(AC.extra && AC.extra.groupedSlashCommands) ? AC.extra.groupedSlashCommands.length : null }); } catch (e) {}
     const query = value.trimStart().slice(1).trim().toLowerCase();
     const groups = AC.extra && AC.extra.groupedSlashCommands;
     const commands = [];
@@ -1888,7 +1887,6 @@ export function initSuggest(apiUrl: (p: string) => string) {
     if ((ta.value || "") !== value) return; // superseded
     const appItems = (apps || []).map((h) => ({ kind: "app", name: h.label || h.id, text: "", item: h, display: barLabel("app"), group: "apps" }));
     const items = [...commands, ...appItems];
-    try { console.log("[AI input][dbg] cmdPalette result", { commands: commands.length, apps: appItems.length }); } catch (e) {}
     if (!items.length) { sugClose(); return; }
     SUG.title = "Commands";
     SUG.q = value;
