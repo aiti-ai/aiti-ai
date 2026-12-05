@@ -200,7 +200,8 @@ export async function bootstrap(ctx: BotChannelsCtx, deps: {
 export function readConfigMasked(ctx: BotChannelsCtx): any {
   const model = loadModel(ctx);
   if (!model) return null;
-  const mask = (v: string) => (v ? v.slice(0, 9) + `••••(${v.length})` : "");
+  // show first/last 3 chars, mask the middle; fully mask short values
+  const mask = (v: string) => (v.length > 8 ? v.slice(0, 3) + "••••••" + v.slice(-3) + `(${v.length})` : v ? `••••••(${v.length})` : "");
   return {
     dataDir: model.dataDir,
     language: model.language,
