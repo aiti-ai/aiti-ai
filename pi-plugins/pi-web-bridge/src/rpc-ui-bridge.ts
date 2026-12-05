@@ -139,6 +139,8 @@ const moduleCache = new Map<string, { mtime: number; source: string }>();
 let claimingId: string | null = null;
 let unsubs: Array<() => void> = [];
 let socketClient: Socket | null = null;
+/** The AgentSession running in this pi process (set on bind): argument completions run here. */
+let sessionRef: unknown = null;
 let socketDown = false;
 let installed = false;
 
@@ -251,6 +253,7 @@ function patchAgentSession(): void {
   proto[PATCH_KEY] = true;
   proto[PATCH_ORIGINAL_KEY] = originalBind;
   proto.bindExtensions = function (this: unknown, bindings: BindingsLike) {
+    sessionRef = this;
     let amended = bindings;
     try {
       amended = amendBindings(bindings);
@@ -344,6 +347,20 @@ function dispatchAnswer(raw: unknown): void {
   }
 }
 
+/** Host → plugin: run one command's argument completion inside this pi process. */
+async function answerArgumentCompletions(sock: Socket, msg: Record<string, unknown>): Promise<void> {
+  let items: unknown = null;
+  try {
+    const session = sessionRef as { extensionRunner?: { getCommand?: (name: string) => unknown } } | null;
+    const name = typeof msg.name === "string" ? msg.name : "";
+    const prefix = typeof msg.prefix === "string" ? msg.prefix : "";
+    const cmd = name ? session?.extensionRunner?.getCommand?.(name) : undefined;
+    const fn = (cmd as { getArgumentCompletions?: (prefix: string) => unknown } | undefined)?.getArgumentCompletions;
+    if (typeof fn === "function") items = await fn.call(cmd, prefix);
+  } catch { items = null; }
+  try { sock.write(JSON.stringify({ type: "ui_rpc_result", id: msg.id, items: items ?? null }) + "\n"); } catch { /* dead socket */ }
+}
+
 /** Socket transport for rpc subprocesses. Connects lazily; no auto-retry. */
 function socketTransport(): Transport | null {
   const path = process.env.PI_RPC_UI_SOCKET;
@@ -365,13 +382,20 @@ function socketTransport(): Transport | null {
           buf = buf.slice(idx + 1);
           if (!line) continue;
           try {
-            dispatchAnswer(JSON.parse(line));
+            const frame = JSON.parse(line) as Record<string, unknown>;
+            if (frame && frame.type === "ui_rpc_request") {
+              void answerArgumentCompletions(s, frame);
+            } else {
+              dispatchAnswer(frame);
+            }
           } catch { /* malformed line — ignore */ }
         }
       });
       s.on("error", () => {
+        // The wire server may still be starting (it listens right after spawn): retry later.
         socketDown = true;
         socketClient = null;
+        setTimeout(() => { socketDown = false; }, 1000);
       });
       s.on("close", () => {
         socketClient = null;
@@ -864,6 +888,19 @@ export function installRpcUiBridge(pi: ExtensionApiLike): void {
 export function activate(): void {
   if (!piRef) return;
   patchAgentSession();
+  // Connect now rather than on the first custom: the host also asks this process for
+  // command argument completions, which must work before any component UI appears.
+  // The wire server listens a moment after spawning us, so retry past the first refusal.
+  if (process.env.PI_RPC_UI_SOCKET) {
+    socketTransport();
+    for (const delay of [800, 2000, 5000]) {
+      setTimeout(() => {
+        if (socketClient) return;
+        socketDown = false;
+        socketTransport();
+      }, delay);
+    }
+  }
   for (const off of unsubs) {
     try { off(); } catch { /* already gone */ }
   }
