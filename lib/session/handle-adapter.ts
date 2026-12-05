@@ -845,7 +845,17 @@ export class HandleSessionAdapter implements WrappedSessionLike {
         return null;
       case "requeue_at":
         if (h.queueManage) {
-          return h.queueManage({ action: "requeue", kind: command.kind as "steer" | "followUp", index: Number(command.index), text: String(command.text ?? "") });
+          return h.queueManage({
+            action: "requeue",
+            kind: command.kind as "steer" | "followUp",
+            index: Number(command.index),
+            text: String(command.text ?? ""),
+            // Edited entries keep their attachments (same as the in-process
+            // wrapper's requeue_at → createQueueEntry(kind, text, rawImages)).
+            ...(Array.isArray(command.images) && command.images.length > 0
+              ? { images: command.images as Array<{ type?: unknown; data: string; mimeType: string }> }
+              : {}),
+          });
         }
         return null;
       case "remove_queue_item":
@@ -864,7 +874,7 @@ export class HandleSessionAdapter implements WrappedSessionLike {
                     id: `bq-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
                     kind: String(command.kind ?? "followUp"),
                     text: removedEntry.text,
-                    hasImages: false,
+                    hasImages: Boolean((removedEntry as { images?: unknown[] }).images?.length),
                     queuedAt: Date.now(),
                   },
                 }

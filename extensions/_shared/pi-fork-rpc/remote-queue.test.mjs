@@ -23,7 +23,7 @@ function rig() {
       // return value is customized per case (see the clearRemoteResult override).
       return rigClearResult;
     },
-    reinject: async (text, kind) => { reinjections.push({ text, kind }); },
+    reinject: async (text, kind, images) => { reinjections.push({ text, kind, ...(images ? { images } : {}) }); },
   });
   let rigClearResult = { steering: [], followUp: [] };
   return {
@@ -80,6 +80,17 @@ test("remove/recall: returns the recalled entry; requeue inserts; convert moves 
   assert.deepEqual(rq.followUp, ["back"]);
   assert.deepEqual(t.reinjections.at(-1), { text: "back", kind: "followUp" });
   assert.deepEqual(t.reinjections.at(-2), { text: "s0", kind: "steer" }, "the steer group must be re-injected too");
+
+  // requeue with attachments: the edited entry re-injects with its images (requeue_at parity).
+  const rqImg = await t.support.queueManage({
+    action: "requeue", kind: "followUp", index: 0, text: "with pic",
+    images: [{ type: "image", data: "Zm9v", mimeType: "image/png" }],
+  });
+  assert.deepEqual(t.reinjections.at(-2), {
+    text: "with pic", kind: "followUp",
+    images: [{ type: "image", data: "Zm9v", mimeType: "image/png" }],
+  }, "requeue must forward the entry's images to the re-inject");
+  assert.deepEqual(rqImg.followUp, ["with pic", "back"], "index 0 inserts ahead of the existing entry");
 
   t.feed(["s1"], []);
   const cv = await t.support.queueManage({ action: "convert", kind: "steer", targetKind: "followUp", index: 0 });
