@@ -40,7 +40,7 @@ import { AnsiText } from "./AnsiText.tsx";
 import { ImagePreview } from "./ImagePreview.tsx";
 import { ForkNewIcon } from "./SidebarIcons.tsx";
 import { ExtensionWidgets } from "./ExtensionWidgets.tsx";
-import { useChatHooks, ExtSlot, registerChatSend, useExtSlotItems, ExtItemBoundary, registerExtClientService } from "@/components/ExtSlots";
+import { useChatHooks, ExtSlot, registerChatSend, useExtSlotItems, ExtItemBoundary, registerExtClientService, getExtClientService, onExtClientServiceChange } from "@/components/ExtSlots";
 import { hasExtRender } from "@/lib/ext-ui-store";
 import { HOST_COMPOSER_SERVICE } from "@/lib/ext/host-ui-contract";
 
@@ -1719,6 +1719,13 @@ const ChatInputInner = forwardRef<ChatInputHandle, Props>(function ChatInput({
   const bashMode = attachedImages.length === 0 && trimmedValue.startsWith("!");
   const bashExcluded = bashMode && trimmedValue.startsWith("!!");
   const [slashMenuMaxHeight, setSlashMenuMaxHeight] = useState<number | null>(null);
+  // P1 palette ownership: an installed composer extension (aiti-ai-input) declares itself through a
+  // client service; the host keeps rendering its own palette until the takeover flag is consumed (P2).
+  const aiInputPalette = useSyncExternalStore(
+    (onChange) => onExtClientServiceChange((key) => { if (key === "aiti-ai-input.palette") onChange(); }),
+    () => Boolean(getExtClientService("aiti-ai-input.palette")),
+    () => false,
+  );
   const [argumentCompletions, setArgumentCompletions] = useState<Array<{ value: string; label: string; description?: string }>>([]);
   const [argumentCompletionIndex, setArgumentCompletionIndex] = useState(0);
   const [argumentCompletionMaxHeight, setArgumentCompletionMaxHeight] = useState<number | null>(null);
@@ -5243,7 +5250,7 @@ const ChatInputInner = forwardRef<ChatInputHandle, Props>(function ChatInput({
               <NotchHandle capsule={false} count={0} onClick={() => cycleBottomMode()} title={t(effectiveBottomMode === "full" ? (queueCount > 0 ? "chat.minimizeQueue" : "chat.minimizeInput") : "chat.restoreBottom")} />
             </div>
           ))}
-          <ExtSlot name="chatInputTop" extra={{ inputValue: value, cwd, sessionId, isStreaming, menuOpen: historyMenuOpen || slashMenuOpen || atMenuOpen || argumentCompletionVisible, model }} />
+          <ExtSlot name="chatInputTop" extra={{ inputValue: value, cwd, sessionId, isStreaming, menuOpen: historyMenuOpen || slashMenuOpen || atMenuOpen || onGetArgumentCompletions, model, slashCommands: slashCommands ?? [], groupedSlashCommands, requestArgumentCompletions: onGetArgumentCompletions, aiInputPalette }} />
           {/* textarea wrapper: positioning context for the affix slot (inner right
               edge); the flex contract moved from the textarea to this wrapper.
               v4 3rd review (user verdict: focused or has input → the input box and
@@ -5252,7 +5259,7 @@ const ChatInputInner = forwardRef<ChatInputHandle, Props>(function ChatInput({
               textarea owns the whole row (flex 100%) and
               all buttons pin to the bottom row; collapsed state is the single line
               [＋|textarea|images]. */}
-          <div style={{ position: "relative", flex: compact ? "none" : buttonsWrapped || (isMobile && mobileExpanded) ? "1 1 100%" : "1 1 0", minWidth: 0, display: "flex" }}>
+          <div data-ai-palette={aiInputPalette ? "1" : "0"} style={{ position: "relative", flex: compact ? "none" : buttonsWrapped || (isMobile && mobileExpanded) ? "1 1 100%" : "1 1 0", minWidth: 0, display: "flex" }}>
           {isMobile && !compact && !mobileExpanded && mobilePlusButton}
           <textarea
             ref={textareaRef}
