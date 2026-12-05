@@ -18,7 +18,7 @@
  * Everything degrades to the panel jump when an in-place call fails.
  */
 import { useState, useEffect, useRef } from "react";
-import { useI18n, apiUrl, extSvc, ensureMaterialized } from "./host-shim";
+import { useI18n, apiUrl, extSvc, ensureMaterialized, hostCwd } from "./host-shim";
 
 type BotRow = { name: string; platforms: string[]; bound: boolean };
 type ChannelInfo = { type: string; bound: boolean; options: Record<string, string> };
@@ -462,7 +462,7 @@ export function BotChannelsColumn() {
             {(fields || [{ key: "token", label: "token", secret: true }]).map((f) => (
               <div key={f.key}>
                 <div style={label}>{f.label}</div>
-                <input type={f.secret ? "password" : "text"} style={input} value={qr.formState?.[f.key] ?? ""}
+                <input type={f.secret ? "password" : "text"} data-cred-key={f.key} style={input} value={qr.formState?.[f.key] ?? ""}
                   onChange={(e) => setQr((q) => ({ ...q, formState: { ...(q.formState || {}), [f.key]: e.target.value } }))} />
               </div>
             ))}
@@ -562,7 +562,14 @@ export function BotChannelsColumn() {
           <div style={{ fontSize: 12, fontWeight: 600 }}>{t("mobile.bcPickPlatform")}</div>
           {pickerList.length === 0 && <div style={hint}>{t("mobile.botsNoPlatforms")}</div>}
           {pickerList.map((p) => (
-            <button key={p} type="button" style={btn} onClick={() => { setView({ project: view.project ?? projects[0]?.name, bind: p }); setQr({ phase: "idle" }); if (p === "weixin") { const pj = view.project ?? projects[0]?.name; if (pj) void startWeixinSetup(pj); } }}>
+            <button key={p} type="button" style={btn} onClick={() => {
+              // Binding must also work with zero projects (admin-only bootstrap): the project
+              // name falls back to the current workspace directory name; platform-save then
+              // creates the project (config-only) on disk and auto-starts the instance.
+              const pj = view.project || projects[0]?.name || (hostCwd() ? hostCwd().replace(/\\/g, "/").split("/").filter(Boolean).pop() : "") || "im-demo";
+              setView({ project: pj, bind: p }); setQr({ phase: "idle" });
+              if (p === "weixin") void startWeixinSetup(pj);
+            }}>
               {p}{p === "weixin" ? t("mobile.bcScanTag") : PLATFORM_FIELDS[p] ? t("mobile.bcManualTag") : ""}
             </button>
           ))}
