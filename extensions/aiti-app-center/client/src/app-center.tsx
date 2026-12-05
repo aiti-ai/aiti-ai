@@ -20,7 +20,7 @@
  *   the front of the toolbar) + ? info page; edit mode adds ✕ hide and ▲▼ in the pinned area
  *   信息页：来源扩展（名/id/版本/描述）+ 功能说明 + 钉住/隐藏 + 该扩展开关直切 + 一键禁用（状态机）+ 打开扩展管理
  */
-import { useState, useEffect, useLayoutEffect, useCallback, useMemo, useRef, apiUrl, t } from "./host-shim";
+import { useState, useEffect, useLayoutEffect, useCallback, useMemo, useRef, apiUrl, t, extSvc } from "./host-shim";
 import {
   buildApps, matchApp, viewMode, categoryLabel, categorySortKey,
   splitByKind, extensionToggleGroups, hardDependents, disableExtension, isToggleId,
@@ -646,9 +646,9 @@ export function AppCenter(props: { ctx: Record<string, any>; header?: any; empty
       };
       const label = resolve(it.meta?.label) || resolve(it.meta?.title) || String(colon > 0 ? it.id.slice(colon + 1) : it.id);
       const compositeId = it.id;
-      return {
+      const base = {
         id: `widget:${compositeId}`,
-        kind: "widget",
+        kind: "widget" as const,
         category: resolveCategory((it as any).category ?? (it.meta as any)?.category, (ext as any)?.category, extId),
         label,
         extId,
@@ -657,7 +657,27 @@ export function AppCenter(props: { ctx: Record<string, any>; header?: any; empty
         extDescription: extDescriptionFor(ext, locale) || undefined,
         extIcon: ext?.icon ?? undefined,
         icon: it.meta?.icon as AppDescriptor["icon"],
-        keywords: [],
+        keywords: [] as string[],
+      };
+      // Modal route (widget-card plan rev): an item whose extension exposes a
+      // `<extId>.<itemId>.open` client service renders as a static-icon card whose click
+      // calls that service — the source extension renders its own dialog (checking the
+      // current session itself), instead of the fragile renderSlot-in-tile chain. Re-resolved
+      // at click time: service registration can lag the card list at boot.
+      const openSvcName = `${extId}.${colon > 0 ? it.id.slice(colon + 1) : it.id}.open`;
+      if (typeof extSvc === "function") {
+        const modalSvc = extSvc<{ open?: () => void }>(openSvcName);
+        if (modalSvc && typeof modalSvc.open === "function") {
+          return {
+            ...base,
+            run: () => { extSvc<{ open?: () => void }>(openSvcName)?.open?.(); },
+            keepOpen: true,
+            // no render → AppCard renders the static-icon tile; click → run()
+          };
+        }
+      }
+      return {
+        ...base,
         // Clicks land on the live component inside the tile (plus a tile-level
         // delegateClick); run() itself is never invoked for widget cards.
         run: () => { /* live tile handles clicks */ },
@@ -774,7 +794,9 @@ export function AppCenter(props: { ctx: Record<string, any>; header?: any; empty
     // Executing cards (action/panel/manage/builtin) notify the host after run() (the ⋯ panel
     // form closes its panel; the sidebar filler form has no callback → zero impact). Toggle
     // cards, edit operations and search input never take this path (no accidental close; plan A2).
-    onItemRun?.();
+    // keepOpen cards (widget modal route) skip it too — the source extension's dialog stays
+    // usable while the sheet remains open underneath.
+    if (!app.keepOpen) onItemRun?.();
   };
   const closeInfo = () => { setInfoId(null); setDisable({ confirm: false, busy: false, error: null }); };
   const openInfo = (app: AppDescriptor) => {

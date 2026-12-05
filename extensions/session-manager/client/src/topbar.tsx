@@ -57,18 +57,16 @@ export function TopbarTags(props: any) {
   // 懒加载：首次展示当前会话 tag chip 需要词典才拉（后续变更由 event-bus 帧驱动，
   // 见 entry.tsx 常驻订阅 + onTagsChangedFrame；不再因切会话/回前台/focus 重复拉取）。
   useEffect(() => { void ensureTags(); }, []);
-  // App-center widget card route (widget-merge rev 15): open the inline editor anchored
-  // to this instance's own + button — no synthetic events (they recursed on phones).
+  // Centered assign dialog (app-center widget card → session-manager.tags.open): shows the
+  // session's bound tags (removable) + the inline TagPicker, portal-rendered to document.body
+  // so no transformed ancestor can degrade its fixed positioning. Triggered via the
+  // module-level callback (no synthetic events — they recursed on phones). The modal lives in
+  // this top-bar instance, so it survives App Center sheet closes and needs no button-rect
+  // anchoring — the dialog checks the current session itself via this instance's own props.
+  const [pickModal, setPickModal] = useState(false);
   useEffect(() => {
-    onTagsPickerRequest(() => {
-      setEditing(true);
-      const el = plusBtnEl;
-      if (el) {
-        const r = el.getBoundingClientRect();
-        setPickPos({ top: r.bottom + 4, left: Math.max(8, r.right - 240) });
-      }
-    });
-  }, []); // plusBtnEl is a module-level let, stable across renders
+    onTagsPickerRequest(() => { setPickModal(true); });
+  }, []);
   const [editing, setEditing] = useState(false);
 
   const [input, setInput] = useState("");
@@ -347,33 +345,28 @@ export function TopbarTags(props: any) {
                   style={{ background: "none", border: "none", cursor: "pointer", color: "var(--text-dim)", fontSize: 14, padding: "0 4px" }}
                 >✕</button>
               </div>
-              {/* Bound tags (removable ×) — the "view" half */}
+              {/* Bound tags — colored TagChip form (matches the top-bar chips; the plain-text
+                  rows lost node.color, reported on device). Pending (new session) stores paths,
+                  so resolve back to the node id for the chip. */}
               {(isNewSession ? pending : tagIds).map((tidOrPath) => {
-                const node = byIdMap(data).get(tidOrPath);
+                const nodeId = isNewSession
+                  ? (data.tags.find((n: any) => tagPath(n.id, data) === tidOrPath)?.id ?? tidOrPath)
+                  : tidOrPath;
                 return (
-                  <div key={tidOrPath} style={{ display: "flex", alignItems: "center", gap: 6, padding: "4px 2px" }}>
-                    <span style={{ flex: 1, minWidth: 0, fontSize: 11, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", color: "var(--text)" }}>
-                      {tagPath(tidOrPath, data)}
-                    </span>
-                    {isNewSession ? (
-                      <button
-                        title="✕" aria-label="✕"
-                        onClick={() => setPending((p) => p.filter((x) => x !== tidOrPath))}
-                        style={{ background: "none", border: "none", cursor: "pointer", color: "var(--text-dim)", fontSize: 11, padding: "0 2px" }}
-                      >✕</button>
-                    ) : (
-                      <button
-                        title="✕" aria-label="✕"
-                        onClick={() => void act("unassign", { sessionId: session!.id, tagId: tidOrPath })}
-                        style={{ background: "none", border: "none", cursor: "pointer", color: "var(--text-dim)", fontSize: 11, padding: "0 2px" }}
-                      >✕</button>
-                    )}
+                  <div key={tidOrPath} style={{ display: "flex", alignItems: "center", padding: "3px 2px" }}>
+                    <TagChip
+                      tagId={nodeId}
+                      data={data}
+                      onRemove={isNewSession
+                        ? () => setPending((p: string[]) => p.filter((x: string) => x !== tidOrPath))
+                        : () => void act("unassign", { sessionId: session!.id, tagId: tidOrPath })}
+                    />
                   </div>
                 );
               })}
-              {/* TagPicker (assign) — the "add" half */}
+              {/* TagPicker (assign) — the "add" half; NO position prop = inline form
+                  (the fixed floating form needs an anchor rect; {0,0} flew off-corner) */}
               <TagPicker
-                position={{ top: 0, left: 0 }}
                 sessionId={!isNewSession ? (session?.id ?? null) : null}
                 onClose={() => setPickModal(false)}
                 onPick={(tagId) => {
