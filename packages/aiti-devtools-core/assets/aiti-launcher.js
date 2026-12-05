@@ -8251,13 +8251,15 @@
         var effUrl = url || ctx.aiUrlFor();
         var _tracked = !url && !!(ctx.trackedAiUrl && ctx.trackedAiUrl());
         var _urlOk = false;
+        var _openHref = "";
         try {
           var _openParsed = new URL(effUrl, location.href);
           _urlOk = _openParsed.protocol === "http:" || _openParsed.protocol === "https:" || _openParsed.origin === location.origin;
+          _openHref = _openParsed.href;
         } catch (e) {
         }
         if (!_urlOk) return null;
-        var pop = window.open(effUrl, "aiti-ai-popup", ctx.aiPopupFeatures());
+        var pop = window.open(_openHref, "aiti-ai-popup", ctx.aiPopupFeatures());
         if (!pop) {
           ctx.addMsg("sys", t("⚠ Browser blocked the standalone window — fell back to in-page (click ⧉ to retry; user-gesture opens are never blocked)"));
           ctx.setAiMode("iframe");
