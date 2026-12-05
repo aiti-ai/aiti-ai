@@ -1444,7 +1444,15 @@ export function initSuggest(apiUrl: (p: string) => string) {
     ].join(";");
     let hotRow: HTMLElement | null = null;   // highlighted row (scrolled into view after positioning)
     document.body.appendChild(pop);
+      let lastGroup = null;
       SUG.items.forEach((it, i) => {
+        if (it.group && it.group !== lastGroup) {
+          lastGroup = it.group;
+          const gh = document.createElement("div");
+          gh.textContent = it.group;
+          gh.style.cssText = "padding:6px 12px 2px;font-size:10px;font-weight:600;letter-spacing:.04em;text-transform:uppercase;opacity:.6";
+          pop.appendChild(gh);
+        }
         // `#` session reference row: badge + title + project · message count; click inserts the token.
         if (it.kind === "session") { const r = sugSessionRow(it, i); if (i === SUG.idx) hotRow = r; pop.appendChild(r); return; }
         // 应用命令候选：独立行渲染（徽标+图标+执行），不走填入路径
@@ -1645,6 +1653,13 @@ export function initSuggest(apiUrl: (p: string) => string) {
   function sugApply(it) {
     if (it.kind === "session") { sugApplySession(it); return; }
     if (it.kind === "app") { sugRunApp(it); return; } // 应用命令候选：直接执行，不填入（键盘 ↑↓+Enter 显式选中路径）
+    if (it.kind === "command") {
+      const ta = SUG.ta; if (!ta) return;
+      const next = "/" + it.name + " ";
+      sugClose();
+      sugSetTa(next, next.length, ta);
+      return;
+    }
     const ta = SUG.ta; if (!ta) return;
     const insert = it.kind === "cmd" ? (it.cmd || it.name) : it.kind === "arg" ? (it.value || it.name) : (it.text || it.name);
     const rest = ta.value.slice(SUG.anchorCaret);
@@ -1827,12 +1842,54 @@ export function initSuggest(apiUrl: (p: string) => string) {
     sugRender();
   }
 
+  /** Command candidates for a bare `/name`: the host's grouped command list, plus app hints. */
+  async function sugCommandPalette(ta) {
+    const value = ta.value || "";
+    const query = value.trimStart().slice(1).trim().toLowerCase();
+    const groups = AC.extra && AC.extra.groupedSlashCommands;
+    const commands = [];
+    if (Array.isArray(groups)) {
+      for (const group of groups) {
+        const items = group && group.items;
+        if (!Array.isArray(items)) continue;
+        for (const it of items) {
+          const cmd = it && it.command;
+          if (!cmd || !cmd.name) continue;
+          const hay = (cmd.name + " " + (cmd.description || "")).toLowerCase();
+          if (query && !hay.includes(query)) continue;
+          commands.push({ kind: "command", name: cmd.name, text: cmd.description || "", group: group.source || "commands" });
+        }
+      }
+    }
+    let apps = [];
+    try { apps = await sugQueryApps(query); } catch { apps = []; }
+    if ((ta.value || "") !== value) return; // superseded
+    const appItems = (apps || []).map((h) => ({ kind: "app", name: h.label || h.id, text: "", item: h, display: barLabel("app"), group: "apps" }));
+    const items = [...commands, ...appItems];
+    if (!items.length) { sugClose(); return; }
+    SUG.q = value;
+    SUG.ta = ta;
+    SUG.anchorStart = 0;
+    SUG.anchorCaret = value.length;
+    SUG.idx = -1;
+    SUG.moved = false;
+    SUG.items = items;
+    sugActive = true;
+    acClearGhost();
+    sugRender();
+  }
+
   function sugSchedule(ta) {
     if (SUG.timer) clearTimeout(SUG.timer);
     SUG.timer = setTimeout(() => {
-      // Command context: this panel owns the popup (the host slash menu is closed once a space follows
-      // the command name; a bare `/cmd` yields no target and closes here).
-      if (inCommandContext(ta)) { void sugArgumentPalette(ta); return; }
+      // Command context: the argument palette (after a space) or the command palette (bare `/name`)
+      // is this extension's own popup; other host menus never stack on it.
+      if (inCommandContext(ta)) {
+        const text = String(ta.value ?? "").trimStart();
+        if (text.indexOf(" ") > 0) void sugArgumentPalette(ta);
+        else void sugCommandPalette(ta);
+        return;
+      }
       // Other host menus (history / @ / slash) own the composer: never stack candidates.
       if (AC.extra && AC.extra.menuOpen) { sugClose(); return; }
       const caret = ta.selectionStart ?? ta.value.length;
