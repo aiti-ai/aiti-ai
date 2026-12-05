@@ -52,7 +52,7 @@ import { initDockCollapseSync } from "@aiti-ai/ext-shared/ext-float-dock";
 import {
   refreshSessions, refreshWorkspaces, refreshProjectSessions, getProjectSessionsTarget,
   onTagsChangedFrame, onSessionCreatedFrame, onSessionActivityFrame, onOmpRebindFrame, subscribeRunningFrames, panelOpen, kanbanOpen,
-  managerOpen, tagsPickOpen, SM_PANEL_KEY, ARCHIVED_VIEWER_KEY, EXT_VIEWER_KEY, useFlag, openViewer, openExtViewer,
+  managerOpen, SM_PANEL_KEY, ARCHIVED_VIEWER_KEY, EXT_VIEWER_KEY, useFlag, openViewer, openExtViewer,
 } from "./store";
 // Cross-extension reuse (inlined at build time): aiti-folder's workspace switcher and folder
 // browser pull in aiti-folder's own host-shim copy — register() hands that copy the same ctx,
@@ -63,7 +63,7 @@ import { __setCtx as setAitiFolderCtx } from "../../../aiti-folder/client/src/ho
 // goes into lazy chunks; this file keeps only the eager shell (store/sidebar rows/topbar tags)
 // + lazy slot wrappers (lazyExtView/LazyMount: import only while active, safe for the
 // always-mounted dialogs/pages slots).
-import { TopbarTags, RowActions } from "./topbar";
+import { TopbarTags, RowActions, triggerTopbarTagPicker } from "./topbar";
 import { ConfirmDialogHost } from "./confirm-dialog";
 import { RelatedDocsHost } from "./related-docs";
 import { SessionExportHost } from "./export-dialog";
@@ -655,7 +655,7 @@ export default function register(ctx: Record<string, unknown>) {
   // coordinate-free and opens as the dialogs floating layer. Older hosts without
   // registerExtService degrade to the old in-tile behavior.
   const disposeTagsSvc = typeof ctx.registerExtService === "function"
-    ? ctx.registerExtService("session-manager.tags.open", { open: () => tagsPickOpen.onOpen() })
+    ? ctx.registerExtService("session-manager.tags.open", { open: () => triggerTopbarTagPicker() })
     : null;
 
   // 跨扩展唤起归档查看器通道：sm:open-archived { detail: { id: <sid> } }。
