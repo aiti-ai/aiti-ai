@@ -13,6 +13,7 @@
 import { Terminal } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
 import xtermCss from "@xterm/xterm/css/xterm.css";
+import { uiConfirm } from "@aiti-ai/ext-shared/ui-dialogs";
 import { btnStyle, inputStyle, smallStyle, TERM_THEMES, TERM_FONT, TERM_SIZES, LS_TERM_SIZE, LS_TERM_KBD, lsGet, lsSet, installTermLinkProvider, installTermClipboard, readTermTheme, setTermTheme, subscribeTermTheme } from "../kit.js";
 
 // inject xterm.css (inlined as text at build time)
@@ -435,7 +436,8 @@ export function createTerminalView(kit) {
             ? (killPending ? "⏳" : status === "running" ? "●" : status === "queued" ? "⏳" : status === "missing" ? "⚠" : status === "replaying" ? "⟳" : status === "reconnecting" ? "⚠" : "…")
             : (status === "missing" ? t("cmd.app.missing") : killPending && status === "running" ? t("cmd.k321") : status === "running" ? t("cmd.k60") : status === "queued" ? t("cmd.k239") + (meta && meta.running && meta.maxConcurrent ? " " + meta.running + "/" + meta.maxConcurrent : "") : status === "replaying" ? t("cmd.k61") : status === "reconnecting" ? t("cmd.k370") : t("cmd.k51"))),
         // stop button: solid red ⏹ right next to the status dot — kill the running/queued session
-        onKill && (status === "running" || status === "queued") && h("button", { onClick: onKill, disabled: !!killPending, title: killPending ? t("cmd.k322") : status === "queued" ? t("cmd.k157") : t("cmd.k324"), "aria-label": killPending ? t("cmd.k322") : status === "queued" ? t("cmd.k157") : t("cmd.k324"), style: { ...miniBtn, background: "var(--danger, #ef4444)", color: "#fff", border: "none", fontWeight: 700, flexShrink: 0, opacity: killPending ? 0.6 : 1, cursor: killPending ? "wait" : "pointer" } }, killPending ? "⏳" : "⏹"),
+        // (custom uiConfirm first, never window.confirm; the frame button itself stays a no-confirm tap target)
+        onKill && (status === "running" || status === "queued") && h("button", { onClick: () => { uiConfirm({ title: t("cmd.k416"), detail: meta && meta.cmd ? "$ " + String(meta.cmd).slice(0, 120) : undefined, danger: true, confirmText: t("cmd.k319"), cancelText: t("cmd.k155") }).then((ok) => { if (ok) onKill(); }); }, disabled: !!killPending, title: killPending ? t("cmd.k322") : status === "queued" ? t("cmd.k157") : t("cmd.k324"), "aria-label": killPending ? t("cmd.k322") : status === "queued" ? t("cmd.k157") : t("cmd.k324"), style: { ...miniBtn, background: "var(--danger, #ef4444)", color: "#fff", border: "none", fontWeight: 700, flexShrink: 0, opacity: killPending ? 0.6 : 1, cursor: killPending ? "wait" : "pointer" } }, killPending ? "⏳" : "⏹"),
         meta && !isSmall && h("span", { title: meta.cwd, style: { fontSize: 11, color: "var(--text-muted)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", minWidth: 0, flexShrink: 1 } }, "📁 " + (meta.cwd || "")),
         meta && !isSmall && h("code", { style: { ...smallStyle, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", flexShrink: 2 } }, "$ " + String(meta.cmd).slice(0, 60)),
         // window size (fit / fixed presets); Ctrl+Shift+S also cycles
