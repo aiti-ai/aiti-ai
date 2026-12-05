@@ -571,6 +571,8 @@ export class AgentSessionWrapper {
   private lastRunAborted = false;
   private readonly manualCompactionWork = new Set<Promise<void>>();
   private readonly compactWithoutContinuation: AgentSessionLike["compact"] | undefined;
+  /** The single-flight manual compaction (see the wrapper around inner.compact below). */
+  private compactInFlight: Promise<unknown> | undefined;
   private promptAdmissionTail: Promise<void> = Promise.resolve();
   private extensionsBound = false;
   private extensionBindingPromise: Promise<void> | null = null;
@@ -704,8 +706,29 @@ export class AgentSessionWrapper {
     // abort is terminal. The wrapper's own `compact` command has no completion callback
     // and keeps the untracked method: prompts parked meanwhile report their own prompt_done.
     const compact = inner.compact?.bind(inner);
-    this.compactWithoutContinuation = compact;
-    if (compact) inner.compact = (...args) => this.trackManualCompactionWork(compact(...args));
+    if (compact) {
+      // Single-flight manual compaction. pi's AgentSession.compact() stores its
+      // AbortController in the shared `_compactionAbortController` field on entry and
+      // clears it on exit; a second concurrent call overwrites the first controller and
+      // whoever finishes first nulls the field, so the other call then reads
+      // `this._compactionAbortController.signal` off undefined ("Cannot read properties
+      // of undefined (reading 'signal')", pi 1.8.0) and two racing successes can append
+      // two compaction entries. Collapse concurrent callers onto one run: the wrapper's
+      // `compact` command (this.compactWithoutContinuation) and extensions' ctx.compact()
+      // (inner.compact) share the same in-flight promise and its result/error.
+      const runCompact = (...args: Parameters<NonNullable<AgentSessionLike["compact"]>>): Promise<unknown> => {
+        if (this.compactInFlight) return this.compactInFlight;
+        const operation = this.trackManualCompactionWork(compact(...args));
+        this.compactInFlight = operation;
+        const cleanup = () => { if (this.compactInFlight === operation) this.compactInFlight = undefined; };
+        operation.then(cleanup, cleanup);
+        return operation;
+      };
+      this.compactWithoutContinuation = runCompact;
+      inner.compact = runCompact;
+    } else {
+      this.compactWithoutContinuation = compact;
+    }
     const prompt = inner.prompt?.bind(inner);
     if (prompt) inner.prompt = (...args) => {
       // A completion callback can submit a prompt whose async input/auth preflight
