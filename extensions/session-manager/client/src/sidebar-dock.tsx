@@ -225,12 +225,53 @@ export function SidebarList(props: SidebarDockProps) {
   const [listScrollTop, setListScrollTop] = useState(0);
   const [focusedSessionId, setFocusedSessionId] = useState<string | null>(null);
   const [collapsedIds, setCollapsedIds] = useState<Set<string>>(() => new Set());
+  // Mirror for synchronous reads in the toggle (the useState updater must stay pure).
+  const collapsedIdsRef = useRef<Set<string>>(new Set());
+  useLayoutEffect(() => { collapsedIdsRef.current = collapsedIds; }, [collapsedIds]);
+  // Branch fold state is persisted server-side (branch-collapse endpoint, see
+  // server/branch-collapse-store.ts): it used to be plain useState memory — every
+  // reload reset it to "everything expanded". IDs changed locally before the first
+  // GET settles are kept (a slow response must not revert a just-made toggle).
+  const branchTouchedRef = useRef<Set<string>>(new Set());
+  useEffect(() => {
+    let alive = true;
+    void (async () => {
+      try {
+        const res = await fetch(apiUrl("/api/extensions/session-manager/branch-collapse"), { cache: "no-store" });
+        if (!res.ok || !alive) return;
+        const data = (await res.json()) as { collapsed?: unknown };
+        if (!alive || !Array.isArray(data.collapsed)) return;
+        setCollapsedIds((prev) => {
+          const next = new Set(prev);
+          for (const value of data.collapsed as unknown[]) {
+            if (typeof value !== "string" || branchTouchedRef.current.has(value)) continue;
+            next.add(value);
+          }
+          return next;
+        });
+      } catch { /* offline: folds stay session-local, as before */ }
+    })();
+    return () => { alive = false; };
+  }, []);
   const toggleSessionCollapsed = useCallback((id: string) => {
+    branchTouchedRef.current.add(id);
+    const collapsed = !collapsedIdsRef.current.has(id);
     setCollapsedIds((prev) => {
       const next = new Set(prev);
-      if (next.has(id)) next.delete(id); else next.add(id);
+      if (collapsed) next.add(id); else next.delete(id);
       return next;
     });
+    const nextRef = new Set(collapsedIdsRef.current);
+    if (collapsed) nextRef.add(id); else nextRef.delete(id);
+    collapsedIdsRef.current = nextRef;
+    // Mirror to the server (fire-and-forget; a failed write falls back to the old
+    // behavior — the fold survives this page only, and the next toggle retries).
+    void fetch(apiUrl("/api/extensions/session-manager/branch-collapse"), {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ ids: [id], collapsed }),
+      cache: "no-store",
+    }).catch(() => { /* ignore */ });
   }, []);
   const listScrollRafRef = useRef<number | null>(null);
   const handleListScroll = useCallback((e: { currentTarget: { scrollTop: number } }) => {

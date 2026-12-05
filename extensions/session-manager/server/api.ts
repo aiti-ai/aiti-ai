@@ -14,6 +14,7 @@ import { createHash } from "node:crypto";
 (globalThis as { __smBootAt?: number }).__smBootAt = Date.now();
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { readTagData, writeTagData } from "./tags-store.ts";
+import { readBranchCollapseData, updateBranchCollapseData } from "./branch-collapse-store.ts";
 import { handleWorkspaceUpload, handleCapabilities } from "./workspace-upload.ts";
 import { noteAssembledRows } from "./activity-bus.ts";
 import { getPendingArchive } from "./pending-archive.ts";
@@ -1347,6 +1348,26 @@ export async function api(req: Request, ctx: ExtApiCtx): Promise<Response | null
   switch (action) {
     case "ping":
       return json({ pong: true, ts: Date.now() });
+
+    case "branch-collapse": {
+      // Per-session branch (subagent children) collapse state of the sidebar tree, persisted
+      // server-side so it survives reloads and follows the user across browsers. GET returns
+      // the folded ids; POST merges/unfolds a batch and answers with the full list.
+      if (req.method === "GET") {
+        const data = readBranchCollapseData(ctx.configDir);
+        return json({ collapsed: Object.keys(data.collapsed) });
+      }
+      if (req.method === "POST") {
+        const raw = (body as { ids?: unknown; collapsed?: unknown } | null) ?? {};
+        const ids = Array.isArray(raw.ids) ? raw.ids.filter((v): v is string => typeof v === "string") : [];
+        if (ids.length === 0) return json({ error: "ids required" }, 400);
+        if (typeof raw.collapsed !== "boolean") return json({ error: "collapsed must be a boolean" }, 400);
+        const capped = ids.slice(0, 200);
+        const data = updateBranchCollapseData(ctx.configDir, capped, raw.collapsed);
+        return json({ collapsed: Object.keys(data.collapsed), changed: capped.length });
+      }
+      return json({ error: "method not allowed" }, 405);
+    }
 
     case "git-info": {
       // 左栏项目分组头用：读 cwd 的当前分支（惰性、短超时；失败返回空串不阻断）
