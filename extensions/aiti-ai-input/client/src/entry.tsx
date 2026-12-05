@@ -237,6 +237,10 @@ export default function register(ctx: Record<string, unknown>) {
     },
   });
 
+  // P1 palette ownership: declare that this extension can own the composer candidate palette
+  // (the host reads the service and keeps its own palette until it consumes the flag, P2).
+  try { ctx.registerExtService?.("aiti-ai-input.palette", { active: true, version: 1 }); } catch {}
+
   // 调试日志（devtools 面板可查）：确认检测/附加是否生效
   try { console.log("[AI input] 已就绪：语音来源标记 + AI 行内自动补全 + 收藏联想 suggest（↑↓/Tab 选择 + 回车接受，静态优先）"); } catch {}
 
