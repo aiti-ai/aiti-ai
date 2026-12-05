@@ -251,6 +251,8 @@ export const koLocale: LocalePlugin = {
     "codemode.status.cancelled": "취소됨",
     "agentSwitcher.title": "에이전트",
     "agentSwitcher.titleRunning": "에이전트 · {count}개 실행 중",
+    "agentSwitcher.emptyTitle": "Agent session families live here",
+    "agentSwitcher.emptyBody": "Once a session is running, its sub-agents and side chats collect in this panel — hop between them or peek at their read-only output.",
     "agentSwitcher.main": "메인 에이전트",
     "agentSwitcher.subagent": "서브 에이전트",
     "agentSwitcher.current": "현재 열림",

@@ -1910,6 +1910,10 @@ export function collapseViewersIfCovering() {
 }
 export const managerOpen = makeFlag();
 export const kanbanOpen = makeFlag();
+// App-center Session tags widget card → centered assign dialog (rev 15, 2026-12-05):
+// the card can't open the inline picker (it anchors to real click coordinates on the
+// top-bar instance); the flag drives a centered modal in TopbarTags instead.
+export const tagsPickOpen = makeFlag();
 // 顶栏搜索框 → 全部会话面板的待消费查询词（提交时设置，面板打开时注入）
 export let pendingSearch = "";
 export function setPendingSearch(q: string) { pendingSearch = q; }
