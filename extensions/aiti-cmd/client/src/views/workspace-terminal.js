@@ -110,6 +110,15 @@ export function createTabs(kit, store, deps) {
     const attachingRef = useRef(false); // same-tick double-click guard (state updates are async)
     const [attaching, setAttaching] = useState(false);
     const [error, setError] = useState(null);
+    // ⏹ stop button state: session id currently being killed (busy visible through the SIGKILL fallback window)
+    const [killBusyId, setKillBusyId] = useState(null);
+    const killSession = (id) => {
+      if (!id || killBusyId === id) return;
+      setKillBusyId(id);
+      fetch(api(`/sessions/${id}/kill`), { method: "POST" }).catch(() => {}).finally(() => {
+        setTimeout(() => setKillBusyId((prev) => (prev === id ? null : prev)), 3500);
+      });
+    };
     // The host owns the shell's light/dark choice (lib/terminal-theme.ts). Mirroring it on the
     // root element lets the host's --terminal-* variables paint this takeover surface too.
     const [termTheme, setTermThemeState] = useState(readTermTheme);
@@ -239,6 +248,8 @@ export function createTabs(kit, store, deps) {
           height: "100%",
           onExit: () => clearTabEntry(tabId),
           pullBack: pullBackToPanel,
+          killPending: killBusyId === attached.entry.sessionId,
+          onKill: () => killSession(attached.entry.sessionId),
           // "＋ new" at the terminal's live pwd (check first, then open another tab)
           onNewShell: typeof openShellTab === "function" && attached.entry ? () => { void liveCwdOf(attached.entry.sessionId, cwd).then((live) => openShellTab(live || cwd)); } : undefined,
           // "💬 new session": a pi-web session @ the same live path (host channel)

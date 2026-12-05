@@ -151,6 +151,7 @@ export function createTerminalApp(kit, store, deps) {
         counts,
         onExit: refresh,
         killPending: killBusy.has(sid),
+        onKill: () => killSession(sid),
         sendToTab: cur && (cur.status === "running" || cur.status === "queued") ? moveToTab : undefined,
         onNewShell: newShell,
         onNewPiSession: newPiSession,

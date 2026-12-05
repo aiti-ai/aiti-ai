@@ -9,7 +9,7 @@
 import { createRequire } from "node:module";
 import { whichBin } from "@aiti-ai/ext-shared/exec-async";
 import { randomBytes } from "node:crypto";
-import { attachHost, entryProcessesAlive, listEntries, probeDetach, pruneEntries, removeEntry, spawnHost, writeEntry, type HostEntry } from "./detach/index.ts";
+import { attachHost, entryProcessesAlive, killEntryProcesses, listEntries, probeDetach, pruneEntries, removeEntry, spawnHost, writeEntry, type HostEntry } from "./detach/index.ts";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import type { AuditRecord } from "./audit.js";
@@ -206,6 +206,9 @@ export interface RunSession {
   /** Detached host client (mode = "host"); the session lives in the host process. */
   host?: { writeInput: (d: string) => void; resize: (c: number, r: number) => void; kill: (sig?: string) => void; close: () => void } | null;
   hostEntry?: HostEntry | null;
+  /** Host client socket was superseded/closed (probe connections or another instance claimed
+   *  the single-client host): kill frames would be swallowed → escalate out-of-band. */
+  hostStale?: boolean;
   /** Transport not ready yet (spawn is async): buffer the kill/input arriving in that window. */
   pendingKill?: boolean;
   pendingInput?: string;
@@ -359,6 +362,10 @@ export function createRunner(audit: { append: (r: AuditRecord) => void; writeOut
           finish(s);
         },
         onError: (e) => { feed(s, "\r\n[aiti-cmd] pty-host: " + e.message + "\r\n"); },
+        // single-client host: probe connections / another instance's claim supersede us; the
+        // socket keeps accepting writes silently afterwards, so remember the staleness
+        onSuperseded: () => { s.hostStale = true; },
+        onClose: () => { s.hostStale = true; },
       });
       s.host = handle;
       // the shell may already have printed its prompt → ask for the current journal
@@ -589,8 +596,19 @@ export function createRunner(audit: { append: (r: AuditRecord) => void; writeOut
     if (!s.host && !s.pty && !s.child) { s.pendingKill = true; return json({ ok: true, pending: true }); }
     try {
       if (s.host) {
-        // detached host owns the PTY: SIGTERM, then the host escalates to SIGKILL after its grace
+        // detached host owns the PTY: SIGTERM, then the host escalates to SIGKILL after its grace.
+        // The kill frame rides a single-client unix socket that a probe/claim connection may have
+        // superseded — writes into such a socket vanish silently. Guarantee termination: when the
+        // client is stale kill out-of-band right away; otherwise re-check after the host's grace
+        // window and take the whole entry process tree down if it is somehow still running.
         s.host.kill("SIGTERM");
+        const escalate = () => {
+          const cur = sessions.get(s.id);
+          if (!cur || cur.status !== "running" || !cur.hostEntry) return;
+          try { killEntryProcesses(cur.hostEntry); } catch {}
+        };
+        if (s.hostStale) escalate();
+        else { const t = setTimeout(escalate, 5000); if (typeof t.unref === "function") t.unref(); }
         return json({ ok: true, transport: "host" });
       }
       if (s.pty) {
@@ -690,6 +708,10 @@ export function createRunner(audit: { append: (r: AuditRecord) => void; writeOut
           finish(s);
         },
         onError: () => {},
+        // single-client host: probe connections / another instance's claim supersede us; the
+        // socket keeps accepting writes silently afterwards, so remember the staleness
+        onSuperseded: () => { s.hostStale = true; },
+        onClose: () => { s.hostStale = true; },
       };
       const ok = await new Promise<boolean>((resolve) => {
         const timer = setTimeout(() => resolve(false), 2000);
