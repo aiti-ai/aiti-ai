@@ -10,7 +10,7 @@
  * 已知往返损耗：非 piweb agent 的 agentOptions 只保留 work_dir/mode/model
  * （renderConfig 表单形状所限）；config 注释不保留。
  */
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { compareVersionTags, currentVersion } from "./installer.js";
@@ -301,6 +301,16 @@ type SetupState = { pid: number | undefined; qrPath: string; outPath: string; er
 const setupStates = new Map<string, SetupState>();
 
 export function weixinSetupStart(ctx: BotChannelsCtx, project: string): { pid?: number; error?: string } {
+  // 单飞清理：上一轮孤儿 setup（超时/页面关闭后遗留）会让新 begin 卡在"生成中"。
+  // 先 SIGTERM 已知 pid，再按命令行兜底清理同实例的残留进程。
+  const prev = setupStates.get(ctx.instId);
+  if (prev?.pid) { try { process.kill(prev.pid, "SIGTERM"); } catch { /* already gone */ } }
+  try {
+    const out = execFileSync("pgrep", ["-f", `cc-connect weixin setup.*${ctx.dataDir}`], { encoding: "utf8" });
+    for (const pid of out.split("\n").map((x) => parseInt(x.trim(), 10))) {
+      if (Number.isFinite(pid) && pid > 0) { try { process.kill(pid, "SIGTERM"); } catch { /* gone */ } }
+    }
+  } catch { /* pgrep no match → nothing to clean */ }
   const qrPath = path.join(ctx.dataDir, "weixin-qr.png");
   const outPath = path.join(ctx.dataDir, "weixin-setup-out.txt");
   const errPath = path.join(ctx.dataDir, "weixin-setup-err.txt");
