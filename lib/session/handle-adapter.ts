@@ -507,12 +507,12 @@ export class HandleSessionAdapter implements WrappedSessionLike {
 
       case "steer":
         cap("steer");
-        await h.steer!(String(command.message ?? ""));
+        await h.steer!(String(command.message ?? ""), Array.isArray(command.images) ? command.images : undefined);
         return null;
 
       case "follow_up":
         cap("followUp");
-        await h.followUp!(String(command.message ?? ""));
+        await h.followUp!(String(command.message ?? ""), Array.isArray(command.images) ? command.images : undefined);
         return null;
 
       case "abort":
@@ -877,7 +877,6 @@ export class HandleSessionAdapter implements WrappedSessionLike {
       case "restore_trash_item":
       case "purge_trash":
       case "resolve_recovery":
-      case "export_queue":
       case "import_queue":
       case "stage_recovery":
       case "set_auto_compaction":
@@ -886,6 +885,11 @@ export class HandleSessionAdapter implements WrappedSessionLike {
       case "extension_ui_response":
       case "extension_ui_input":
         return null;
+
+      case "export_queue":
+        // Full live queue with images (queue-row attachment viewer). Backends that
+        // cannot serve images answer null — same degradation as before.
+        return h.queueExport ? await h.queueExport() : null;
 
       default:
         this.fail(type);

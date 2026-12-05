@@ -256,6 +256,17 @@ export function toggleHidden(appId: string): void {
   const cur = readHidden();
   writeHidden(cur.includes(appId) ? cur.filter((x) => x !== appId) : [...cur, appId]);
 }
+/** 编辑模式拖拽落位：把 appId 移到 targetId 当前所在位置（钉住序内重排；两者都须已钉）。
+ *  幂等安全：任一未钉/相同位置 → 无操作。 */
+export function movePinnedTo(appId: string, targetId: string): void {
+  const cur = readPinned();
+  const from = cur.indexOf(appId);
+  const to = cur.indexOf(targetId);
+  if (from < 0 || to < 0 || from === to) return;
+  cur.splice(to, 0, cur.splice(from, 1)[0]);
+  writePinned(cur);
+}
+
 /** 编辑模式上/下移（仅钉住区内有效序）。 */
 export function movePinned(appId: string, delta: number): void {
   const cur = readPinned();

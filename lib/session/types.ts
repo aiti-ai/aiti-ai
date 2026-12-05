@@ -495,9 +495,9 @@ export interface SessionHandle {
   // ---- optional operations (capability-gated) -----------------------------
 
   /** @capability steer */
-  steer?(text: string): Promise<void>;
+  steer?(text: string, images?: unknown[]): Promise<void>;
   /** @capability followUp */
-  followUp?(text: string): Promise<void>;
+  followUp?(text: string, images?: unknown[]): Promise<void>;
   /** @capability getMessages */
   getMessages?(): Promise<unknown[]>;
   /** Optional: replace this handle's in-memory history with a fuller snapshot
@@ -553,9 +553,18 @@ export interface SessionHandle {
   }): Promise<{
     steering: string[];
     followUp: string[];
+    /** Parallel attachment markers (same indexes as the arrays above) — queue-row icons. */
+    steeringHasImages?: boolean[];
+    followUpHasImages?: boolean[];
     entry?: { text: string };
     removed?: { id: string; kind: string; text: string; hasImages: boolean; queuedAt: number };
   }>;
+  /**
+   * Full live queue WITH images (the queue panel's attachment viewer fetches entry
+   * images through the export_queue command). Absent → the adapter answers null
+   * (the viewer then shows nothing for backends that cannot serve images).
+   */
+  queueExport?(): Promise<{ live: unknown[]; recovery: unknown[] } | null>;
   /**
    * Task-list snapshot (read-only mirror of the agent session's working plan; the
    * real-data source for get_state, probed by method presence — same pattern as

@@ -309,7 +309,10 @@ export function QueueRow({ kind, text, images, hasImages, hasFiles, index, total
           )}
         </span>
       )}
-      {total > 1 && !ro && (
+      {/* Reorder arrows on pointer-fine screens only: the rows are too cramped on a
+          phone for two more tap targets, and touch drag (long-press + move) stays
+          available there as the reorder gesture. */}
+      {total > 1 && !ro && !coarse && (
         <span style={{ display: "inline-flex", alignItems: "center", gap: 2, flexShrink: 0 }}>
           <button
             title={t("chat.queueMoveUp")}
@@ -440,28 +443,55 @@ export function QueueRow({ kind, text, images, hasImages, hasFiles, index, total
               <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><line x1="18" y1="6" x2="6" y2="18" /><line x1="6" y1="6" x2="18" y2="18" /></svg>
             </button>
           </div>
-          {viewer.images.map((im, i) => {
+          {viewer.images.length > 1 ? (
+            <div style={{ display: "flex", flexWrap: "wrap", gap: 10 }}>
+              {viewer.images.map((im, i) => {
+                const dataUrl = `data:${im.mimeType};base64,${im.data}`;
+                return (
+                  <div key={i} style={{ width: 96, display: "flex", flexDirection: "column", gap: 3 }}>
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img
+                      src={dataUrl}
+                      alt=""
+                      style={{ width: 96, height: 96, objectFit: "cover", display: "block", borderRadius: 6, border: "1px solid var(--border)", cursor: "zoom-in" }}
+                      onClick={() => { const name = `queued-image-${i + 1}.${extFromMime(im.mimeType)}`; void openFullImagePreview(dataUrl, name); }}
+                    />
+                    <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 4 }}>
+                      <span style={{ fontSize: 10.5, color: "var(--text-muted)" }}>{t("chat.queueAttachmentImage", { n: String(i + 1) })}</span>
+                      <a
+                        href={dataUrl}
+                        download={`queued-image-${i + 1}.${extFromMime(im.mimeType)}`}
+                        title={t("chat.queueAttachmentDownload")}
+                        style={{ fontSize: 10.5, color: "var(--accent)", textDecoration: "none" }}
+                      >{t("chat.queueAttachmentDownload")}</a>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          ) : viewer.images.length === 1 && (() => {
+            const im = viewer.images[0];
             const dataUrl = `data:${im.mimeType};base64,${im.data}`;
             return (
-              <div key={i} style={{ marginBottom: 12 }}>
+              <div>
                 {/* eslint-disable-next-line @next/next/no-img-element */}
                 <img
                   src={dataUrl}
                   alt=""
                   style={{ maxWidth: "100%", maxHeight: 300, display: "block", borderRadius: 6, border: "1px solid var(--border)", cursor: "zoom-in" }}
-                  onClick={() => { const name = `queued-image-${i + 1}.${extFromMime(im.mimeType)}`; void openFullImagePreview(dataUrl, name); }}
+                  onClick={() => { const name = `queued-image-1.${extFromMime(im.mimeType)}`; void openFullImagePreview(dataUrl, name); }}
                 />
                 <div style={{ display: "flex", alignItems: "center", gap: 10, marginTop: 4 }}>
-                  <span style={{ fontSize: 11, color: "var(--text-muted)" }}>{t("chat.queueAttachmentImage", { n: String(i + 1) })} · {im.mimeType}</span>
+                  <span style={{ fontSize: 11, color: "var(--text-muted)" }}>{t("chat.queueAttachmentImage", { n: "1" })} · {im.mimeType}</span>
                   <a
                     href={dataUrl}
-                    download={`queued-image-${i + 1}.${extFromMime(im.mimeType)}`}
+                    download={`queued-image-1.${extFromMime(im.mimeType)}`}
                     style={{ fontSize: 11, color: "var(--accent)" }}
                   >{t("chat.queueAttachmentDownload")}</a>
                 </div>
               </div>
             );
-          })}
+          })()}
         </div>
       </div>
     )}
