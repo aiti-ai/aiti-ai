@@ -136,7 +136,7 @@ const activeToolCallsByHandle = new WeakMap<SessionHandle, Map<string, { name: s
  * Their *_expired counterparts evict the buffered frame (a closed turn must not
  * resurrect a dead card).
  */
-const PENDING_ASK_EVENTS = new Set(["interaction_request", "permission_request", "provider_runtime_headers_request"]);
+const PENDING_ASK_EVENTS = new Set(["interaction_request", "permission_request", "provider_runtime_headers_request", "extension_ui_request"]);
 const PENDING_ASK_EXPIRED = new Set(["interaction_expired", "permission_expired", "provider_headers_expired"]);
 /** Same requestId re-replayed overwrites; a cap keeps a listener-less adapter bounded. */
 const PENDING_ASK_CAP = 16;
@@ -166,10 +166,27 @@ export class HandleSessionAdapter implements WrappedSessionLike {
     this.handle = handle;
     this.source = handle.source;
     this.lastModel = handle.getModel();
+    try {
+      console.log(`[handle-adapter] ctor id=${handle.id} hasPendingFrames=${typeof (handle as unknown as { pendingExtensionUiFrames?: unknown }).pendingExtensionUiFrames}`);
+    } catch { /* diag */ }
 
     this.unsubscribe = handle.subscribe((rawEvent) => {
       this.dispatch(rawEvent as Record<string, unknown>);
     });
+    // rpc-ui-bridge: replay the backend's outstanding component-UI frames so a
+    // page that (re)connects after the frame was emitted still gets the card
+    // (same contract as the wrapper's pendingUiRequests replay for local
+    // sessions; goes through dispatch → bufferAsk while no SSE consumer is
+    // attached, and is delivered by onEvent's first-consumer replay).
+    try {
+      const frames = (handle as unknown as {
+        pendingExtensionUiFrames?: () => Array<Record<string, unknown>>;
+      }).pendingExtensionUiFrames?.() ?? [];
+      console.log(`[handle-adapter] replay outstanding ext-ui frames: ${frames.length} (source=${handle.source})`);
+      for (const frame of frames) this.dispatch(frame);
+    } catch (e) {
+      console.log(`[handle-adapter] ext-ui replay failed: ${e instanceof Error ? e.message : String(e).slice(0, 80)}`);
+    }
   }
 
   /** Server-synthesized event injection point: runs through exactly the same normalization/streaming-state/dispatch pipeline as backend events. */
@@ -290,9 +307,24 @@ export class HandleSessionAdapter implements WrappedSessionLike {
    * frames so the next onEvent gets them, and evict the ones an expiry already closed.
    */
   private bufferAsk(event: Record<string, unknown>, type: string): void {
-    const requestId = typeof event.requestId === "string" ? event.requestId : "";
+    // extension_ui_request frames (rpc-ui-bridge) carry `id` (the rpc wire
+    // convention); interaction_request projections carry `requestId` — accept both.
+    const requestId = typeof event.requestId === "string"
+      ? event.requestId
+      : typeof event.id === "string" ? event.id : "";
     if (!requestId) return;
-    const kept = this.pendingAsks.filter((e) => (e as { requestId?: string }).requestId !== requestId);
+    const kept = this.pendingAsks.filter((e) => {
+      const k = typeof (e as { requestId?: string }).requestId === "string"
+        ? (e as { requestId?: string }).requestId
+        : typeof (e as { id?: string }).id === "string" ? (e as { id?: string }).id : "";
+      return k !== requestId;
+    });
+    // rpc-ui-bridge close frames (method "custom", closed) evict the buffered open
+    // card instead of being buffered themselves.
+    if (type === "extension_ui_request" && event.closed === true) {
+      this.pendingAsks = kept;
+      return;
+    }
     if (PENDING_ASK_EXPIRED.has(type)) {
       this.pendingAsks = kept;
       return;
@@ -533,7 +565,10 @@ export class HandleSessionAdapter implements WrappedSessionLike {
     const h = this.handle;
     const type = String(command.type ?? "");
     const cap = <K extends keyof typeof h.capabilities>(k: K) => {
-      if (!h.capabilities[k]) this.fail(type, String(k));
+      if (!h.capabilities[k]) {
+        console.log(`[handle-adapter] cap fail: type=${type} cap=${String(k)} handle=${h.id} caps=${JSON.stringify({ customUiResult: h.capabilities.customUiResult, customUiMessage: h.capabilities.customUiMessage, extensionUiInput: h.capabilities.extensionUiInput })}`);
+        this.fail(type, String(k));
+      }
     };
 
     switch (type) {
@@ -567,10 +602,20 @@ export class HandleSessionAdapter implements WrappedSessionLike {
         return null;
 
       case "get_state": {
+        // rpc-ui-bridge: a tool parked on a component UI keeps the session
+        // "running" (upstream rpc get_state reports isStreaming=false there,
+        // which made the page judge the session idle, skip the event stream,
+        // and never render the pending card).
+        const capd = h as unknown as {
+          pendingUiCount?: () => number;
+          pendingUiTools?: () => Array<{ id: string; name: string }>;
+        };
+        const pendingUi = typeof capd.pendingUiCount === "function" ? capd.pendingUiCount() : 0;
+        const pendingTools = typeof capd.pendingUiTools === "function" ? capd.pendingUiTools() : [];
         return {
           sessionId: h.id,
           sessionFile: undefined,
-          isStreaming: this.isStreaming,
+          isStreaming: this.isStreaming || pendingUi > 0,
           // D4: why the backend died (handle disposed / process exited / …);
           // absent while alive. The frontend treats it as advisory text.
           ...(this.backendDeadReason ? { backendDeadReason: this.backendDeadReason } : {}),
@@ -578,7 +623,7 @@ export class HandleSessionAdapter implements WrappedSessionLike {
           // /api/agent/running): the handle's own busy flag, plus the adapter
           // having observed agent_start from the event stream (tolerates the
           // handle flag lagging behind).
-          isRunning: this.isRunning() || this._isStreaming || isHandleRunIntentActive(this.handle),
+          isRunning: this.isRunning() || this._isStreaming || pendingUi > 0 || isHandleRunIntentActive(this.handle),
           isPromptRunning: this._isStreaming,
           // Timer start of the current turn (lets the frontend resume after a
           // page reload; undefined when idle or no agent_start was seen)
@@ -603,7 +648,13 @@ export class HandleSessionAdapter implements WrappedSessionLike {
           // a state read restores the running-tools phase without the SSE replay.
           // Always present for handle sessions (empty = known-none); the page
           // treats absent fields (older servers) as unknown.
-          runningTools: this.runningToolCallsView(),
+          // rpc-ui-bridge: pending component-UI answers count as running tools
+          // (upstream rpc get_state has no runningTools while a tool is parked
+          // on ctx.ui.custom — the page would show the session as idle).
+          runningTools: [
+            ...this.runningToolCallsView(),
+            ...pendingTools.map((t) => ({ id: t.id, name: t.name, elapsedMs: 0 })),
+          ],
           systemPrompt: "",
           thinkingLevel: "off",
           // Context usage (presence-based: project it whenever getContextUsage
@@ -761,6 +812,26 @@ export class HandleSessionAdapter implements WrappedSessionLike {
             ...(typeof command.message === "string" ? { message: command.message } : {}),
           },
         );
+        return { success: ok };
+      }
+
+      case "custom_ui_result": {
+        // rpc-ui-bridge: a claimed card's done(value) (first answer wins in the
+        // backend; it also emits the close frame for every page).
+        if (!h.customUiResult) this.fail("custom_ui_result", "customUiResult");
+        const ok = await h.customUiResult(String(command.requestId ?? command.id ?? ""), command.value);
+        return { success: ok };
+      }
+
+      case "custom_ui_message": {
+        if (!h.customUiMessage) this.fail("custom_ui_message", "customUiMessage");
+        const ok = await h.customUiMessage(String(command.requestId ?? command.id ?? ""), command.message);
+        return { success: ok };
+      }
+
+      case "extension_ui_input": {
+        if (!h.handleExtensionUiInput) this.fail("extension_ui_input", "handleExtensionUiInput");
+        const ok = await h.handleExtensionUiInput(String(command.requestId ?? command.id ?? ""), String(command.data ?? ""));
         return { success: ok };
       }
 
