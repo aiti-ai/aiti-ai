@@ -747,6 +747,11 @@ export class HandleSessionAdapter implements WrappedSessionLike {
       case "abort_bash":
         return null; // bash runs synchronously through handles
 
+      case "get_argument_completions": {
+        if (!h.getArgumentCompletions) return this.fail("get_argument_completions");
+        return await h.getArgumentCompletions(String(command.name ?? ""), String(command.prefix ?? ""));
+      }
+
       case "get_commands": {
         if (!h.getCommands) return { commands: [] };
         const commands = await h.getCommands();
