@@ -254,10 +254,6 @@ function AppCard(props: {
           title={`${app.label}${app.extName ? ` · ${app.extName}` : ""}`}
           onClick={(e: any) => {
             // Widget actions open floating surfaces (the playback bar, watch/ops panels…)
-            // that a full-screen sheet would cover — close the panel after the click, same
-            // rule as executing cards (A2 refinement 2026-12-04). Inner buttons reached by
-            // delegation already ran their own handler; the direct-button case skips the
-            // re-click but still closes.
             // Edit mode owns the tile (drag-to-reorder gesture); clicks do nothing there.
             if (edit) return;
             const onInner = !!e.target.closest("button, [role='button'], input, textarea");
@@ -265,7 +261,9 @@ function AppCard(props: {
               const inner = e.currentTarget.querySelector<HTMLElement>("button, [role='button']");
               inner?.click();
             }
-            onRun(app);
+            // Widget actions run on the card's OWN instance — do NOT close the sheet:
+            // closing it unmounts the card and kills the inline editor/picker that just
+            // opened (the "flash and gone" report). The user closes the sheet when done.
           }}
           style={{
             width: 52, height: 52, display: "flex", alignItems: "center", justifyContent: "center",
