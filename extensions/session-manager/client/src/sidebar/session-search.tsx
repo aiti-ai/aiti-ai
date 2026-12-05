@@ -61,7 +61,10 @@ export function SessionSearchDock({ open, query, refreshKey, children, selectedS
   useEffect(() => {
     if (!open || !search) return;
     const controller = new AbortController();
-    setState({ query: search });
+    // No optimistic clear: a query change already hides the stale response via the
+    // `state.query === search` guards above, so clearing eagerly would only flash
+    // "Searching…" when refreshKey bumps (agent activity refreshes the list every
+    // few seconds). Re-runs from refreshKey must update results in place, silently.
     const timer = setTimeout(async () => {
       // 双源并行：宿主全片搜索（pi 会话，带 entryId/blockIndex 精准跳转）+ sm 自有
       // FTS（外部 agent 会话，仅 extraFilter 即高级模式生效时并入）。外部命中按 id
@@ -88,9 +91,9 @@ export function SessionSearchDock({ open, query, refreshKey, children, selectedS
         const [host = [], ext = []] = await Promise.all(jobs);
         const seen = new Set<string>();
         const merged = [...host, ...ext].filter((r) => !seen.has(r.session.id) && seen.add(r.session.id));
-        if (!controller.signal.aborted) setState({ query: search, response: { results: merged } });
+        if (!controller.signal.aborted) setState({ query: search, response: { results: merged }, failed: undefined });
       } catch {
-        if (!controller.signal.aborted) setState({ query: search, failed: true });
+        if (!controller.signal.aborted) setState({ query: search, response: undefined, failed: true });
       }
     }, 300);
     return () => {
@@ -108,7 +111,10 @@ export function SessionSearchDock({ open, query, refreshKey, children, selectedS
       return;
     }
     const controller = new AbortController();
-    setDocState({ docId, sessions: null });
+    // Same stale-while-revalidate rule as the text search: keep the previous rows
+    // while a refreshKey/search re-run is in flight (docId unchanged), otherwise
+    // every list refresh would flash "Searching…" over the doc-condition view.
+    setDocState((prev) => (prev && prev.docId === docId ? prev : { docId, sessions: null }));
     (async () => {
       try {
         // A02 P2：q 非空 = 文本条件改道文档检索（命中文档才出会话；不回退会话全文搜索）
