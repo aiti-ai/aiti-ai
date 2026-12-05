@@ -1585,7 +1585,6 @@ function ToolCallBlock({ block, result, notRun, duration, clock, onOpenSubagent,
             cwd={webCard.cwd}
             tool={webCardTool}
             requestId={webCard.requestId}
-            moduleSource={webCard.moduleSource}
             onAnswer={webCard.answer}
             onFallBack={webCard.fallBack}
             onFailed={onWebCardFailed}
