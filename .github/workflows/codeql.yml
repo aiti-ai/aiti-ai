@@ -1,0 +1,70 @@
+# CodeQL advanced setup (replaces default setup; disable default in repo Settings first)
+#
+# Excludes generated bundles, test files and demo pages so alerts only cover real source.
+# alerts covered by paths-ignore (as of 2026-12-05): dist bundles, checked-in build
+# artifacts (packages/aiti-devtools-core/assets), *.test.* files, demo/example pages.
+
+name: "CodeQL"
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  schedule:
+    - cron: "23 4 * * 3"
+
+jobs:
+  analyze:
+    name: Analyze (${{ matrix.language }})
+    runs-on: ubuntu-latest
+    permissions:
+      # required for all workflows
+      security-events: write
+      # required to fetch internal or private CodeQL packs
+      packages: read
+      # required to check out the repository
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - language: actions
+            build-mode: none
+          - language: java-kotlin
+            build-mode: none
+          - language: javascript-typescript
+            build-mode: none
+          - language: python
+            build-mode: none
+          - language: rust
+            build-mode: none
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Initialize CodeQL
+        uses: github/codeql-action/init@v3
+        with:
+          languages: ${{ matrix.language }}
+          build-mode: ${{ matrix.build-mode }}
+          queries: security-extended
+          paths-ignore: |
+            **/dist/**
+            **/build/**
+            **/web-ext-artifacts/**
+            packages/aiti-devtools-core/assets/**
+            .docker-build-context/**
+            **/*.test.mjs
+            **/*.test.ts
+            **/*.test.js
+            **/*.spec.mjs
+            **/*.spec.ts
+            demo/**
+            **/demos/**
+            **/examples/**
+
+      - name: Perform CodeQL Analysis
+        uses: github/codeql-action/analyze@v3
+        with:
+          category: "/language:${{ matrix.language }}"
