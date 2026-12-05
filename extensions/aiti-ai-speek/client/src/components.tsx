@@ -219,8 +219,18 @@ export function FollowEngine(props) {
     Promise.resolve().then(() => {
       if (stale) return;
       const liveRoot = getRootSessionId();
-      if (liveRoot && liveRoot !== rootId) return; // snapshot advanced: the re-render handles it
-      if (!listId || !getState().followOn) { unsubscribeSession(); return; }
+      // Snapshot advanced past what this render saw → the re-render drives the switch. Only
+      // comparable when the render already had a canonical id: on first mount rootId is null
+      // (session resolving) while listId comes from props — skipping here made the engine never
+      // start (new-session / first-load resume silently dropped).
+      if (rootId && liveRoot && liveRoot !== rootId) return;
+      if (!getState().followOn) { unsubscribeSession(); return; }
+      // No active session (welcome screen / a session being created): the engine lives on the
+      // app-shell dialogs slot, which renders there too — stop the previous session's audio
+      // instead of letting it keep reading the old transcript (user report: new session, old
+      // voice). chatOverlay exists only once a transcript renders, so the engine used to
+      // disappear exactly here and nothing stopped playback.
+      if (!listId) { stop(); unsubscribeSession(); return; }
       setCurrentSession(listId);
       subscribeSession(sseId, listId);
       if (!resumedRef.current) {
@@ -650,7 +660,19 @@ export function PlaybackBar(props) {
         <span className="aisp-drift">
           <button
             title={t("speek.bar.readPageTitle")}
-            onClick={(e) => { e.currentTarget.blur(); if (sessionId) { try { resolveDrift(); startFollowFromPageTop(sessionId); } catch { /* noop */ } } }}
+            onClick={(e) => {
+              e.currentTarget.blur();
+              try {
+                resolveDrift();
+                // Use the LIVE canonical id, not the render-time one: after a session switch this
+                // button must stop the old transcript and start on the page the user is looking
+                // at (user report: "Read this page" did nothing after switching sessions).
+                const live = getRootSessionId() || sessionId;
+                if (!live) return;
+                setCurrentSession(live);
+                startFollowFromPageTop(live);
+              } catch { /* noop */ }
+            }}
           >{t("speek.bar.readPage")}</button>
         </span>
       )}
@@ -1606,10 +1628,14 @@ export function initHeavySlots(ctx) {
   // earlier heavy load so the component is not mounted twice.)
   ctx.disposeItems?.("sessionTopbar", ["bar"]);
   ctx.registerItems?.("chatOverlay", [
-    { id: "engine", render: FollowEngine, meta: { label: "i18n:it.bar.label" } },
     { id: "bar", render: PlaybackBar, meta: { label: "i18n:it.bar.label" } },
   ]);
+  // The engine sits on the app-shell dialogs slot: it renders on every page (welcome/new session
+  // included) and receives currentSession, so a session switch (or leaving to the welcome screen)
+  // always reaches it. chatOverlay only exists while a transcript is rendered.
+  ctx.disposeItems?.("chatOverlay", ["engine"]);
   ctx.registerItems?.("dialogs", [
+    { id: "engine", render: FollowEngine, meta: { label: "i18n:it.bar.label" } },
     { id: "settings", render: SettingsDialog, meta: { label: "i18n:it.settings.label" } },
     { id: "pronounce", render: PolyphoneDialog, meta: { label: "i18n:speek.pronounceMap.label" } },
   ]);
