@@ -21,6 +21,7 @@ import {
   setFeatureFlagApi, setFeatureValueApi, localReady, setSettingsOpener, loadPronounceRules,
 } from "./speaker";
 import { highlightSegment, clearHighlight, noteUserScroll, scrollProgrammatic, smartScrollToRow, jumpToPlayRow, isUserDrifted, resolveDrift } from "./highlight";
+import { visibleStartHint } from "./speaker";
 
 /** Canonical session id, re-rendering on change. The host shim exposes only the basic hooks
  *  (no useSyncExternalStore), so subscribe with useState + useEffect. */
@@ -606,7 +607,7 @@ export function PlaybackBar(props) {
             className="aisp-ctl aisp-ctl-loading"
             title={t("speek.bar.loading")}
             aria-label={t("speek.bar.loading")}
-            onClick={(e) => { e.currentTarget.blur(); setFollow(false); }}
+            onClick={(e) => { e.currentTarget.blur(); stop(); }}
           >
             <span className="aisp-spinner" aria-hidden />
           </button>
@@ -663,6 +664,10 @@ export function PlaybackBar(props) {
             onClick={(e) => {
               e.currentTarget.blur();
               try {
+                // Capture the viewport BEFORE clearing the scroll pause window: resolveDrift lets
+                // the highlight follow again, which scrolls back to the playing row and would make
+                // startFollowFromPageTop read a position the user is no longer looking at.
+                const hint = visibleStartHint();
                 resolveDrift();
                 // Use the LIVE canonical id, not the render-time one: after a session switch this
                 // button must stop the old transcript and start on the page the user is looking
@@ -670,7 +675,7 @@ export function PlaybackBar(props) {
                 const live = getRootSessionId() || sessionId;
                 if (!live) return;
                 setCurrentSession(live);
-                startFollowFromPageTop(live);
+                startFollowFromPageTop(live, hint);
               } catch { /* noop */ }
             }}
           >{t("speek.bar.readPage")}</button>
