@@ -2027,6 +2027,28 @@ export class AgentSessionWrapper {
   }
 
   /**
+   * Snapshot of the calls still running, for `get_state` and lease replies: lets a
+   * page restore the running-tools phase straight from a state read, without the
+   * SSE replay — the repair path for a page whose stream went half-dead while the
+   * tab was backgrounded (a phone's locked screen). Nested calls are already
+   * excluded (trackActiveToolEvent filters them); `elapsedMs` shares the replay's
+   * clock semantics (this process's `performance.now()` minus the start).
+   */
+  runningToolCallsView(): { id: string; name: string; elapsedMs: number }[] {
+    const now = performance.now();
+    const view: { id: string; name: string; elapsedMs: number }[] = [];
+    for (const [id, entry] of this.activeToolEvents) {
+      const name = (entry.start as { toolName?: unknown }).toolName;
+      view.push({
+        id,
+        name: typeof name === "string" && name ? name : "tool",
+        elapsedMs: Math.max(0, Math.round(now - entry.startedAt)),
+      });
+    }
+    return view;
+  }
+
+  /**
    * Plan M: builds the extension-side session info (steer / subscribeEvent /
    * abortBash / getModel).
    * The session-creation point and the re-attachment after a registry reload
@@ -2485,6 +2507,11 @@ export class AgentSessionWrapper {
           isPromptRunning: this.pendingPromptCount > 0,
           isBashRunning: this.shellRunning,
           isCompacting: this.inner.isCompacting,
+          // Calls still running (id/name/elapsedMs): the page's state-read repair
+          // path for the running-tools phase — see runningToolCallsView(). Empty
+          // while between tools; the frontend treats the field as unknown when
+          // absent (older servers).
+          runningTools: this.runningToolCallsView(),
           autoCompactionEnabled: this.inner.autoCompactionEnabled,
           autoRetryEnabled: this.inner.autoRetryEnabled,
           model: model ? { id: model.id, provider: model.provider } : undefined,

@@ -62,7 +62,7 @@ test("a lease renewal resets the idle countdown and reports what is under way, w
   const renewed = await lease(id);
   assert.equal(renewed.status, 200);
   // E8: lease replies also carry the live signal for the cold-session veil.
-  assert.deepEqual(renewed.body, { success: true, alive: true, running: false, awaitingInput: false, subagentsActive: false });
+  assert.deepEqual(renewed.body, { success: true, alive: true, running: false, awaitingInput: false, subagentsActive: false, runningTools: [] });
   assert.deepEqual(
     { lastResetAt: idle().lastResetAt, nextCheckAt: idle().nextCheckAt },
     { lastResetAt: now, nextCheckAt: now + SESSION_IDLE_TIMEOUT_MS },

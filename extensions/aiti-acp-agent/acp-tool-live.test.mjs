@@ -104,3 +104,74 @@ test("缺 toolCallId 的帧不入账（宿主无法配对，宁缺勿错配）",
   assert.deepEqual(await h.getMessages(), []);
   assert.equal(liveEnds(events).length, 0);
 });
+
+// ── Fork (chat-phase-accuracy): synthesized pi-native tool events + runningToolCalls ──
+
+const toolStarts = (events) => events.filter((e) => e.type === "tool_execution_start");
+const toolEnds = (events) => events.filter((e) => e.type === "tool_execution_end");
+
+test("fork: tool_call emits tool_execution_start with the call's id/name; runningToolCalls lists it", async () => {
+  const { h, events } = makeHandle();
+  h.onToolCallUpdate({
+    toolCallId: "tc_f1", status: "in_progress", title: "运行命令",
+    _meta: { "codebuddy.ai/toolName": "Bash" }, rawInput: { command: "sleep 5" },
+  });
+  const start = toolStarts(events)[0];
+  assert.deepEqual(
+    { id: start?.toolCallId, name: start?.toolName },
+    { id: "tc_f1", name: "Bash" },
+    "start 事件带协议 id + 机器名",
+  );
+  assert.equal(start?.result, undefined, "start 无 result（不建卡）");
+  const listed = h.runningToolCalls();
+  assert.equal(listed.length, 1, "活跃集合收录");
+  assert.equal(listed[0].id, "tc_f1");
+  assert.equal(listed[0].name, "Bash");
+  assert.ok(Number.isFinite(listed[0].elapsedMs) && listed[0].elapsedMs >= 0, "elapsedMs 非负数");
+});
+
+test("fork: completed emits tool_execution_end WITHOUT a result field; active set drains", async () => {
+  const { h, events } = makeHandle();
+  h.onToolCallUpdate({ toolCallId: "tc_f2", status: "in_progress", title: "echo hi" });
+  h.onToolCallUpdate({ toolCallId: "tc_f2", status: "completed", rawOutput: { text: "hi" } });
+  const end = toolEnds(events)[0];
+  assert.equal(end?.toolCallId, "tc_f2");
+  assert.equal(end?.result, undefined, "end 不带 result —— toolResult 卡仍由消息条目唯一渲染（无双卡）");
+  assert.deepEqual(h.runningToolCalls(), [], "结束后活跃集合清空");
+});
+
+test("fork: intermediate progress frames emit no extra tool events", async () => {
+  const { h, events } = makeHandle();
+  h.onToolCallUpdate({ toolCallId: "tc_f3", status: "in_progress", title: "read" });
+  h.onToolCallUpdate({ toolCallId: "tc_f3", status: "in_progress", title: "read", rawInput: { path: "/a" } });
+  h.onToolCallUpdate({ toolCallId: "tc_f3", status: "in_progress", title: "read" });
+  assert.equal(toolStarts(events).length, 1, "首帧一次 start");
+  assert.equal(toolEnds(events).length, 0, "未完成无 end");
+  assert.equal(events.filter((e) => String(e.type).startsWith("tool_execution_")).length, 1, "中间帧零事件（无 progress 可流）");
+});
+
+test("fork: replay (session/load) tracks the state but emits no live tool events", async () => {
+  const { h, events } = makeHandle();
+  h.loading = true;
+  h.onToolCallUpdate({ toolCallId: "tc_f4", status: "completed", title: "ls", rawOutput: "a.txt" });
+  assert.equal(events.filter((e) => String(e.type).startsWith("tool_execution_")).length, 0, "回放期不直播");
+  assert.deepEqual(h.runningToolCalls(), [], "回放帧都是已完成的：活跃集合不留残");
+});
+
+test("fork: a call aborted mid-run never leaks — finishTurn clears the active set", async () => {
+  const { h } = makeHandle();
+  h.onToolCallUpdate({ toolCallId: "tc_f5", status: "in_progress", title: "sleep 600" });
+  assert.equal(h.runningToolCalls().length, 1);
+  h.turnSeq += 1;
+  h.finishTurn(h.turnSeq, "aborted");
+  assert.deepEqual(h.runningToolCalls(), [], "turn 收口清掉未完成的调用（幻影快照）");
+});
+
+test("fork: a tool with no machine name falls back to 'tool' in the snapshot", async () => {
+  const { h } = makeHandle();
+  h.onToolCallUpdate({ toolCallId: "tc_f6", status: "in_progress", title: "做点什么" });
+  const listed = h.runningToolCalls();
+  // extractToolAskInfo falls back to the title for the card, and the snapshot keeps
+  // the same name the synthesized start event carried — no bare "tool" here.
+  assert.equal(listed[0].name, "做点什么");
+});

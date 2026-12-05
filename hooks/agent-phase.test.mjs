@@ -101,13 +101,40 @@ async function setup(options = {}) {
   };
   const phase = () => hook.result.agentPhase;
   const toolNames = () => phase()?.tools?.map((tool) => tool.name);
-  return { hook, emit, landStateRead, reconnect, phase, toolNames, sources };
+  return { hook, emit, landStateRead, reconnect, phase, toolNames, sources, stateRead };
 }
 
 function teardown(state) {
   state.hook.unmount();
   mock.timers.reset();
 }
+
+test("a state read carrying runningTools repairs the phase without any replay", async () => {
+  const state = await setup();
+  try {
+    // The stream never connects (a half-dead mobile browser): the mount's state read
+    // is all the page has. The server's authoritative snapshot of the calls still
+    // running (fork-new field) fills the phase in from it alone — this is the exact
+    // shape behind "Waiting for model...(48s)" with a bash card visibly running.
+    state.stateRead.resolve(json({
+      running: true,
+      state: { isStreaming: true, isPromptRunning: false, runningTools: [{ id: "call_1", name: "bash", elapsedMs: 48_000 }] },
+    }));
+    await settle();
+    state.hook.flush();
+
+    assert.equal(state.hook.result.agentRunning, true);
+    assert.deepEqual(state.phase(), { kind: "running_tools", tools: [{ id: "call_1", name: "bash" }] });
+    assert.deepEqual(state.toolNames(), ["bash"]);
+
+    // A later snapshot without the call (the tool ended between reads) must not
+    // overwrite a stream-built list; with none built it falls back by streaming.
+    await state.landStateRead();
+    assert.equal(state.phase()?.kind, "running_tools", "the stream-built list is kept");
+  } finally {
+    teardown(state);
+  }
+});
 
 test("an extension's session end hands the session back and never reconnects", async () => {
   const ended = [];

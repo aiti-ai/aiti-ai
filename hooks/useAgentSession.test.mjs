@@ -1192,7 +1192,11 @@ test("busy-state adoption covers compaction windows (state / connected / events)
     source.indexOf("// Load session on mount"),
   );
   assert.match(mountAdoptionSource, /if \(stateIsActive\(agentState\.state\)\)/);
-  assert.match(mountAdoptionSource, /st\.isCompacting \? \{ kind: "compacting" \}/);
+  // Compaction keeps its own branch inside the phase updater; the rest goes through
+  // runStatePhase, whose third parameter (the state's runningTools snapshot) repairs
+  // a half-dead stream's phase without the SSE replay (fork).
+  assert.match(mountAdoptionSource, /if \(st\.isCompacting\) return prev\?\.kind === "running_tools" && prev\.tools\.length > 0 \? prev : \{ kind: "compacting" \}/);
+  assert.match(mountAdoptionSource, /runStatePhase\(prev, Boolean\(st\.isStreaming\), st\.runningTools\)/);
 
   // connected frame: server isRunning set; when the server is idle but local state still says running → fallback settle
   const connectedSource = source.slice(
