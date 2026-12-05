@@ -341,16 +341,6 @@ export function BotChannelsColumn() {
   const openProject = view?.project && projects.find((p) => p.name === view.project);
   const openChannel = openProject?.platforms.find((c) => c.type === view?.channel && c.bound);
   const bindType = view?.bind;
-  // 进入微信绑定视图自动出码（此前只有「重新生成」会触发 begin，首次进入
-  // 永远停在「正在生成二维码…」——2026-12-05 录制流程实测）。服务端单飞
-  // 清理保证重复 begin 安全。注意：必须声明在 openProject 之后（TDZ）。
-  const bindProject = openProject?.name || view?.project || projects[0]?.name || "";
-  useEffect(() => {
-    if (view?.bind === "weixin" && qr.phase === "idle" && bindProject) {
-      void startWeixinSetup(bindProject);
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [view?.bind, bindProject]);
 
   // 项目卡
   const projectCards = (
@@ -572,7 +562,7 @@ export function BotChannelsColumn() {
           <div style={{ fontSize: 12, fontWeight: 600 }}>{t("mobile.bcPickPlatform")}</div>
           {pickerList.length === 0 && <div style={hint}>{t("mobile.botsNoPlatforms")}</div>}
           {pickerList.map((p) => (
-            <button key={p} type="button" style={btn} onClick={() => { setView({ project: view.project ?? projects[0]?.name, bind: p }); setQr({ phase: "idle" }); }}>
+            <button key={p} type="button" style={btn} onClick={() => { setView({ project: view.project ?? projects[0]?.name, bind: p }); setQr({ phase: "idle" }); if (p === "weixin") { const pj = view.project ?? projects[0]?.name; if (pj) void startWeixinSetup(pj); } }}>
               {p}{p === "weixin" ? t("mobile.bcScanTag") : PLATFORM_FIELDS[p] ? t("mobile.bcManualTag") : ""}
             </button>
           ))}
