@@ -3,8 +3,9 @@
 // mounts with its messages instead of a "Loading session..." frame. The old
 // session stays on screen while the read runs, at most SELECT_WAIT_MS.
 
-import { peekSessionViewSnapshot, setSessionViewSnapshot, type SessionViewSnapshot } from "./session-view-cache";
-import type { AgentMessage } from "./types";
+import { peekSessionViewSnapshot, setSessionViewSnapshot, type SessionViewSnapshot } from "./session-view-cache.ts";
+import { apiUrl } from "./base-path.ts";
+import type { AgentMessage } from "./types.ts";
 
 /** Longest a pick keeps the old session on screen while its view is read. */
 export const SELECT_WAIT_MS = 200;
@@ -34,7 +35,7 @@ export interface SessionViewRead {
 export function sessionViewReadUrl(sessionId: string, force = false): string {
   const params = new URLSearchParams({ deferThinking: "1", deferMedia: "1", tree: "summary" });
   if (force) params.set("force", "1");
-  return `/api/sessions/${encodeURIComponent(sessionId)}?${params}`;
+  return apiUrl(`/api/sessions/${encodeURIComponent(sessionId)}?${params}`);
 }
 
 /** The snapshot a read gives, or null for a read the cache cannot validate later. */

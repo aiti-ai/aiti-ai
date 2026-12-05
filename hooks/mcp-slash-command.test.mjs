@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
 import test from "node:test";
 import { deferred, refusal, renderSession, settle } from "./__fixtures__/agent-session-harness.mjs";
 
@@ -6,6 +7,12 @@ import { deferred, refusal, renderSession, settle } from "./__fixtures__/agent-s
 // when the session has no /mcp at all (ADR 0006, lib/mcp-command.ts). These tests
 // render the session hook and answer its get_commands requests; the palette's
 // list is the hook's loadSlashCommands.
+
+// The source-shape tests at the bottom read the merged sources directly.
+const read = async (path) => (await readFile(new URL(path, import.meta.url), "utf8")).replace(/\r\n/g, "\n");
+const hookSource = await read("./useAgentSession.ts");
+const chatWindowSource = await read("../components/ChatWindow.tsx");
+const appShellSource = await read("../components/AppShell.tsx");
 
 const builtinMcp = { name: "mcp", source: "extension", sourceInfo: { path: "builtin:mcp", source: "builtin", scope: "temporary", origin: "top-level" } };
 const otherMcp = { name: "mcp", source: "extension", sourceInfo: { path: "/home/me/.pi/agent/extensions/mcp-adapter.ts", source: "local", scope: "user", origin: "top-level" } };
@@ -202,4 +209,26 @@ test("without a way to open Settings, /mcp is sent", async (t) => {
   const { run, requests } = await setup(t, { commands: [builtinMcp], openSettings: false });
   assert.deepEqual(await run("/mcp"), { handled: false });
   assert.deepEqual(requests(), []);
+});
+
+test("the /mcp case returns before anything a prompt does, and the list ref has one writer", () => {
+  const mcpCase = hookSource
+    .slice(hookSource.indexOf('        case "mcp": {'), hookSource.indexOf('        case "copy": {'))
+    .replace(/^\s*\/\/.*$/gm, "");
+  assert.match(mcpCase, /onOpenSettings\("mcp"\)/);
+  assert.doesNotMatch(mcpCase, /promoteNewSession|sendAgentCommand|setMessages|onSend/);
+  // set_tools clears the list through the same writer, so a cleared list is never read as loaded.
+  assert.equal(hookSource.match(/\bsetSlashCommands\(/g).length, 1);
+  // [merge] the same region also drops the extension statuses/widgets — the merged hook does
+  // that through applyExtensionDisplays, the pre-merge hook through setExtensionStatuses([]).
+  assert.match(hookSource, /clearSlashCommands\(\);\n\s+(?:setExtensionStatuses\(\[\]\)|applyExtensionDisplays\(\{ extensionStatuses: \[\], extensionWidgets: \[\] \}\))/);
+});
+
+test("AppShell opens Settings on the section the chat asks for", () => {
+  assert.match(chatWindowSource, /onOpenSettings\?: \(section: SettingsSection\) => void;/);
+  // 合并适配：合并件把 ChatWindow 的 props 解构扁平成了单行（G4），见证断言改为单行相邻——
+  // the pin is that ChatWindow forwards onOpenSettings, so the chat's /mcp reaches AppShell.
+  assert.match(chatWindowSource, /onOpenSettings, onContextUsageChange/);
+  // 合并注：上游手机端设置加 openAtHome 归位行（settingsOpenAtHome）。
+  assert.match(appShellSource, /const openSettingsSection = useCallback\(\(section: SettingsSection\) => \{\n\s+(?:setSettingsOpenAtHome\(false\);\s+)?setSettingsSection\(section\);/);
 });
