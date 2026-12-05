@@ -34,6 +34,20 @@ function cleanSelfRunRecord() {
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
+/** Pin process.platform for the duration of fn (win32-scenario tests must not
+ *  inherit the host platform: on a linux host the inline cgroup detection
+ *  overrides the mocked SCM probe, and the incumbent guard never arms — the
+ *  tests then fail or falsely pass depending on where node happens to run). */
+async function withPlatform(p, fn) {
+  const orig = Object.getOwnPropertyDescriptor(process, "platform");
+  Object.defineProperty(process, "platform", { value: p, configurable: true });
+  try {
+    return await fn();
+  } finally {
+    Object.defineProperty(process, "platform", orig);
+  }
+}
+
 const mod = await import("./index.ts");
 const { resolveSettings, buildRunArgv, readLock, readLastReport, setSpawnRunner, setGitRunner, setRpcCaller, resetRpcCaller, resetStatusCacheForTest, setSelfFormProbe, stCliAutoCandidates, buildWinServiceProbeScript, default: ext } = mod;
 
@@ -1257,19 +1271,21 @@ test("GET runform：无 config → unknown", async () => {
 });
 
 test("GET runform：win32 SCM 服务（probe）→ form=service + serviceName，无 systemd unit", async () => {
-  setSelfFormProbe(() => ({ kind: "windows-service", serviceName: "piweb" }));
-  try {
-    const res = await ext.server.api(
-      new Request("http://h/api/extensions/aiti-updater/runform", { method: "GET" }),
-      { ...apiCtx("GET", "runform"), configDir: sandbox },
-    );
-    const j = await res.json();
-    assert.equal(j.form, "service", "SCM ownership decides managed hosting");
-    assert.equal(j.serviceName, "piweb", "SCM name surfaced via serviceName");
-    assert.equal(j.unit, null, "win32 has no systemd unit");
-  } finally {
-    setSelfFormProbe(null);
-  }
+  await withPlatform("win32", async () => {
+    setSelfFormProbe(() => ({ kind: "windows-service", serviceName: "piweb" }));
+    try {
+      const res = await ext.server.api(
+        new Request("http://h/api/extensions/aiti-updater/runform", { method: "GET" }),
+        { ...apiCtx("GET", "runform"), configDir: sandbox },
+      );
+      const j = await res.json();
+      assert.equal(j.form, "service", "SCM ownership decides managed hosting");
+      assert.equal(j.serviceName, "piweb", "SCM name surfaced via serviceName");
+      assert.equal(j.unit, null, "win32 has no systemd unit");
+    } finally {
+      setSelfFormProbe(null);
+    }
+  });
 });
 
 test("POST register：生成 register-service config（argv/cwd/env 采样 + body 覆盖）", async () => {
@@ -1878,50 +1894,52 @@ test("isAdminToken / nssmLocallyResolvable: exit-code and cache probes", async (
 });
 
 test("POST /register: incumbent guard 409 / replace / logFile / preference persistence", async () => {
-  const prevDataDir = process.env.PI_WEB_DATA_DIR;
-  process.env.PI_WEB_DATA_DIR = path.join(sandbox, "data");
-  setSpawnRunner(scriptedRun([
-    [/Get-NetTCPConnection/, { code: 0, stdout: "4242", stderr: "" }],
-    [/ConvertTo-Json -Compress/, { code: 0, stdout: JSON.stringify({ Name: "piweb", State: "Running", PathName: '"D:\\apps\\nssm.exe" piweb' }), stderr: "" }],
-  ]));
-  try {
-    // incumbent = win-service (NSSM); switching without replace → 409 + 明示 from/to
-    const denied = await api("POST", "register", { name: "piweb", manager: "win-svchost" }, { configDir: sandbox });
-    assert.equal(denied.status, 409);
-    const dj = await denied.json();
-    assert.equal(dj.error, "manager-switch-required");
-    assert.equal(dj.fromManager, "win-service");
-    assert.equal(dj.toManager, "win-svchost");
+  await withPlatform("win32", async () => {
+    const prevDataDir = process.env.PI_WEB_DATA_DIR;
+    process.env.PI_WEB_DATA_DIR = path.join(sandbox, "data");
+    setSpawnRunner(scriptedRun([
+      [/Get-NetTCPConnection/, { code: 0, stdout: "4242", stderr: "" }],
+      [/ConvertTo-Json -Compress/, { code: 0, stdout: JSON.stringify({ Name: "piweb", State: "Running", PathName: '"D:\\apps\\nssm.exe" piweb' }), stderr: "" }],
+    ]));
+    try {
+      // incumbent = win-service (NSSM); switching without replace → 409 + from/to surfaced
+      const denied = await api("POST", "register", { name: "piweb", manager: "win-svchost" }, { configDir: sandbox });
+      assert.equal(denied.status, 409);
+      const dj = await denied.json();
+      assert.equal(dj.error, "manager-switch-required");
+      assert.equal(dj.fromManager, "win-service");
+      assert.equal(dj.toManager, "win-svchost");
 
-    // unknown id → 400（不给不能用的选择）
-    const bad = await api("POST", "register", { name: "piweb", manager: "nssm-pro" }, { configDir: sandbox });
-    assert.equal(bad.status, 400);
+      // unknown id → 400 (never offer an unusable choice)
+      const bad = await api("POST", "register", { name: "piweb", manager: "nssm-pro" }, { configDir: sandbox });
+      assert.equal(bad.status, 400);
 
-    // replace:true → proceeds; explicit manager + logFile land in the config;
-    // the explicit choice is persisted into updater-settings.json
-    const ok = await api("POST", "register", { name: "piweb", manager: "win-svchost", replace: true }, { configDir: sandbox });
-    assert.equal(ok.status, 200);
-    const oj = await ok.json();
-    assert.equal(oj.manager, "win-svchost");
-    const gen = JSON.parse(fs.readFileSync(oj.configPath, "utf8"));
-    assert.equal(gen.service.manager, "win-svchost");
-    assert.equal(gen.service.install.logFile, path.join(sandbox, "logs", "piweb.log"));
-    const settings = JSON.parse(fs.readFileSync(path.join(sandbox, "updater-settings.json"), "utf8"));
-    assert.equal(settings.serviceManager, "win-svchost");
+      // replace:true → proceeds; explicit manager + logFile land in the config;
+      // the explicit choice is persisted into updater-settings.json
+      const ok = await api("POST", "register", { name: "piweb", manager: "win-svchost", replace: true }, { configDir: sandbox });
+      assert.equal(ok.status, 200);
+      const oj = await ok.json();
+      assert.equal(oj.manager, "win-svchost");
+      const gen = JSON.parse(fs.readFileSync(oj.configPath, "utf8"));
+      assert.equal(gen.service.manager, "win-svchost");
+      assert.equal(gen.service.install.logFile, path.join(sandbox, "logs", "piweb.log"));
+      const settings = JSON.parse(fs.readFileSync(path.join(sandbox, "updater-settings.json"), "utf8"));
+      assert.equal(settings.serviceManager, "win-svchost");
 
-    // "auto" never emits service.manager (chain decides at execution time);
-    // the response reports the incumbent so the caller can display it
-    const auto = await api("POST", "register", { name: "piweb-auto" }, { configDir: sandbox });
-    assert.equal(auto.status, 200);
-    const aj = await auto.json();
-    assert.equal(aj.manager, "win-service");
-    const agen = JSON.parse(fs.readFileSync(aj.configPath, "utf8"));
-    assert.equal(agen.service.manager, undefined, "auto stays chain-resolved");
-    fs.rmSync(aj.configPath, { force: true });
-  } finally {
-    if (prevDataDir === undefined) delete process.env.PI_WEB_DATA_DIR; else process.env.PI_WEB_DATA_DIR = prevDataDir;
-    setSpawnRunner(ORIGINAL_SPAWN_RUNNER);
-  }
+      // "auto" never emits service.manager (chain decides at execution time);
+      // the response reports the incumbent so the caller can display it
+      const auto = await api("POST", "register", { name: "piweb-auto" }, { configDir: sandbox });
+      assert.equal(auto.status, 200);
+      const aj = await auto.json();
+      assert.equal(aj.manager, "win-service");
+      const agen = JSON.parse(fs.readFileSync(aj.configPath, "utf8"));
+      assert.equal(agen.service.manager, undefined, "auto stays chain-resolved");
+      fs.rmSync(aj.configPath, { force: true });
+    } finally {
+      if (prevDataDir === undefined) delete process.env.PI_WEB_DATA_DIR; else process.env.PI_WEB_DATA_DIR = prevDataDir;
+      setSpawnRunner(ORIGINAL_SPAWN_RUNNER);
+    }
+  });
 });
 
 test("POST /settings: whitelisted serviceManager writer (atomic merge)", async () => {
