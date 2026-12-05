@@ -19,7 +19,6 @@
 export const PLACEHOLDER_RE = /\[(?:元素|回答|错误|选择)\d+\]/;
 const ORPHAN_RE = /\[(?:元素|回答|错误)\d+\]/g;
 const LEGACY_TAG_RE = /\[选择\d+\]/g;
-const SRC_TAG_RE = /\[发自:[^\]]*\]\s*/g;
 export const ORPHAN_NOTICE = '[⚠ 候选已失效，占位符已移除（重新选元素/刷新页面重采）]';
 
 /** rewriteMessage 的候选输入（最小面；适配端从 host-protocol picked 映射而来）。 */
@@ -62,8 +61,29 @@ export function withSourceTag(text: string, opts: RewriteOptions): string {
   if (!pid) return text
   const note = opts.srcNote ?? 'aiti-*：pageId 参数用它'
   const tag = '[发自: ' + pid + (opts.pageUrl ? ' · ' + clipUrl(opts.pageUrl) : '') + '（' + note + '）]'
-  const cleaned = String(text || '').replace(SRC_TAG_RE, '').replace(/\s+$/, '')
+  const cleaned = stripSourceTags(String(text || '')).replace(/\s+$/, '')
   return (cleaned ? cleaned + '\n' : '') + tag
+}
+
+/** The old SRC_TAG_RE (global source-tag strip regex) as a linear scan: the
+ * greedy "up to ]" body against ]-less text rescans quadratically on repeated
+ * source tags. Same removals: each tag plus the whitespace run after it. */
+function stripSourceTags(text: string): string {
+  let out = ''
+  let kept = 0
+  let i = 0
+  for (;;) {
+    const open = text.indexOf('[发自:', i)
+    if (open < 0) break
+    const close = text.indexOf(']', open + 4)
+    if (close < 0) break
+    out += text.slice(kept, open)
+    let j = close + 1
+    while (j < text.length && /\s/.test(text[j])) j++
+    i = j
+    kept = j
+  }
+  return out + text.slice(kept)
 }
 
 /** 孤儿占位符 → 失效提示（全部：无候选时整条兜底；有候选时兜底残留）。 */

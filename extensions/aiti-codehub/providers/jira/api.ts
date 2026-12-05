@@ -114,12 +114,12 @@ export function mapWorkItem(raw: Obj, cfg: ProviderConfig, scope: ForgeWorkItemS
 }
 
 function jqlFor(scope: ForgeWorkItemScope, filter: WorkItemFilter): string {
-  const parts = [`project = "${String(scope.id).replace(/"/g, '\\"')}"`];
+  const parts = [`project = "${String(scope.id).replace(/\\/g, "\\\\").replace(/"/g, '\\"')}"`];
   if (filter.excludeTerminal) parts.push("statusCategory != Done");
-  if (filter.keyword) parts.push(`text ~ "${filter.keyword.replace(/"/g, '\\"')}"`);
-  if (filter.statuses?.length) parts.push(`status in (${filter.statuses.map((s) => `"${s.replace(/"/g, '\\"')}"`).join(", ")})`);
-  if (filter.assignee) parts.push(`assignee = "${filter.assignee.replace(/"/g, '\\"')}"`);
-  if (filter.updatedFrom) parts.push(`updated >= "${filter.updatedFrom.replace(/"/g, '\\"')}"`);
+  if (filter.keyword) parts.push(`text ~ "${filter.keyword.replace(/\\/g, "\\\\").replace(/"/g, '\\"')}"`);
+  if (filter.statuses?.length) parts.push(`status in (${filter.statuses.map((s) => `"${s.replace(/\\/g, "\\\\").replace(/"/g, '\\"')}"`).join(", ")})`);
+  if (filter.assignee) parts.push(`assignee = "${filter.assignee.replace(/\\/g, "\\\\").replace(/"/g, '\\"')}"`);
+  if (filter.updatedFrom) parts.push(`updated >= "${filter.updatedFrom.replace(/\\/g, "\\\\").replace(/"/g, '\\"')}"`);
   return `${parts.join(" AND ")} ORDER BY updated DESC`;
 }
 
@@ -226,7 +226,7 @@ export async function listActivities(cfg: ProviderConfig, item: ForgeWorkItem, h
 }
 
 function jqlCount(scope: ForgeWorkItemScope, seenAt?: number): string {
-  const parts = [`project = "${String(scope.id).replace(/"/g, '\\"')}"`, "statusCategory != Done"];
+  const parts = [`project = "${String(scope.id).replace(/\\/g, "\\\\").replace(/"/g, '\\"')}"`, "statusCategory != Done"];
   if (seenAt !== undefined) parts.push(`updated >= "${new Date(seenAt).toISOString().slice(0, 16).replace("T", " ")}"`);
   return parts.join(" AND ");
 }

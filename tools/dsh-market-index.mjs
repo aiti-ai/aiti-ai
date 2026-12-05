@@ -74,7 +74,7 @@ const regIdx = process.argv.indexOf("--registry");
 const REGISTRY_EFF = regIdx >= 0 ? process.argv[regIdx + 1] : REGISTRY; // override for smoke tests (e.g. staging)
 
 function packument(fullName) {
-  const url = REGISTRY_EFF + fullName.replace("/", "%2f");
+  const url = REGISTRY_EFF + fullName.replaceAll("/", "%2f");
   const out = execSync(`curl -s --max-time 30 ${JSON.stringify(url)}`, { encoding: "utf8", timeout: 45_000, shell: true });
   const j = JSON.parse(out);
   if (!j || j.error || !j.versions) throw new Error(`packument unavailable for ${fullName}`);

@@ -160,7 +160,8 @@ export default {
         await fs.writeFile(crashFlag(ctx.cacheDir), new Date().toISOString(), "utf8");
         return json({ ok: true, note: "startup 崩溃标志已写入。reload 后 startup 入口崩（左下角 ⚠「启动失败」），页面/API/client 不受影响。" });
       } catch (e) {
-        return json({ ok: false, error: String(e) }, 500);
+        console.error("[aiti-crash-fatal] crash-ext failed:", e);
+        return json({ ok: false, error: "operation failed (see server log)" }, 500);
       }
     }
     // POST /restore-ext → 清 startup 崩溃标志（幂等；API 活着所以崩着也能调）
@@ -169,7 +170,8 @@ export default {
         await fs.unlink(crashFlag(ctx.cacheDir)).catch(() => {});
         return json({ ok: true, note: "标志已清除。reload 后 startup 恢复，⚠ 消失。" });
       } catch (e) {
-        return json({ ok: false, error: String(e) }, 500);
+        console.error("[aiti-crash-fatal] restore-ext failed:", e);
+        return json({ ok: false, error: "operation failed (see server log)" }, 500);
       }
     }
     if (process.env.NODE_ENV !== "development") {
@@ -188,7 +190,8 @@ export default {
           note: "已破坏 app/page.tsx（render throw）。刷新页面 → 🚑 global-error 急救页。",
         });
       } catch (e) {
-        return json({ ok: false, error: String(e) }, 500);
+        console.error("[aiti-crash-fatal] corrupt failed:", e);
+        return json({ ok: false, error: "operation failed (see server log)" }, 500);
       }
     }
     // POST /restore → 从备份（或 git 兑底）还原 app/page.tsx
@@ -207,7 +210,8 @@ export default {
         await fs.unlink(BAK).catch(() => {});
         return json({ ok: true, note: "已还原 app/page.tsx（" + (content === CRASH_CONTENT ? "git 兑底" : "备份") + "）。刷新页面 → 正常。" });
       } catch (e) {
-        return json({ ok: false, error: String(e) }, 500);
+        console.error("[aiti-crash-fatal] restore failed:", e);
+        return json({ ok: false, error: "operation failed (see server log)" }, 500);
       }
     }
     // POST /corrupt-build → 备份 components/AppShell.tsx + 顶部注入不存在导出的 import
@@ -236,7 +240,8 @@ export default {
           note: "已注入不存在导出 import（编译错）。刷新/等 HMR → Build Error overlay → rescue-hook 🚑 横幅 → /rescue.html 急救页。POST /restore-build 还原。",
         });
       } catch (e) {
-        return json({ ok: false, error: String(e) }, 500);
+        console.error("[aiti-crash-fatal] corrupt-build failed:", e);
+        return json({ ok: false, error: "operation failed (see server log)" }, 500);
       }
     }
     // POST /restore-build → 从备份（或 git 兑底）还原 components/AppShell.tsx
@@ -255,7 +260,8 @@ export default {
         await fs.unlink(BUILD_BAK).catch(() => {});
         return json({ ok: true, note: "已还原 components/AppShell.tsx。等 HMR 自动恢复（或刷新）→ Build Error 消失。" });
       } catch (e) {
-        return json({ ok: false, error: String(e) }, 500);
+        console.error("[aiti-crash-fatal] restore-build failed:", e);
+        return json({ ok: false, error: "operation failed (see server log)" }, 500);
       }
     }
     // GET /status → 当前是否处于被破坏态（以 page.tsx 内容判，不靠 bak 存在）+ startup 崩溃态

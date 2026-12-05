@@ -18,12 +18,20 @@ function loadEsbuild() {
   process.exit(1);
 }
 const esbuild = loadEsbuild();
+// Prefer workspace sources for @aiti-ai/* when building from the single-source repo
+// (registry installs would bundle stale published code instead of the local fixes).
+const repoRoot = resolve(root, "..", "..", "..");
+const workspaceAlias = {
+  "@aiti-ai/aiti-devtools-core": resolve(repoRoot, "packages", "aiti-devtools-core", "src", "index.ts"),
+  "@aiti-ai/aiti-devtools-agent": resolve(repoRoot, "packages", "aiti-devtools-agent", "src", "index.ts"),
+};
 // 确保 lib/ 存在（双面产物目录）
 mkdirSync(resolve(root, "lib"), { recursive: true });
 
 // host 面：bundle dist/aiti-devtools-dsh.js（inlined @aiti-ai/*）→ lib/index.js
 await esbuild.build({
   entryPoints: [resolve(root, "src/index.ts")],
+  alias: workspaceAlias,
   bundle: true, format: "esm", outfile: resolve(root, "dist/aiti-devtools-dsh.js"),
   charset: "utf8", platform: "node", target: "node22", logLevel: "info",
   external: ["@deepseek-ai/*"],

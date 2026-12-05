@@ -358,7 +358,8 @@ export default {
               const r = await fed.fedSendText(body.to, String(body.text || ""));
               return new Response(JSON.stringify(r), { status: r.ok ? 200 : 400, headers: { "content-type": "application/json" } });
             } catch (e: any) {
-              return new Response(JSON.stringify({ ok: false, error: String((e && e.message) || e) }), { status: 502, headers: { "content-type": "application/json" } });
+              console.error("[aiti-devtools] fed send failed:", e);
+              return new Response(JSON.stringify({ ok: false, error: "fed send failed (see server log)" }), { status: 502, headers: { "content-type": "application/json" } });
             }
           }
           // 非 fed 目标：重建请求过本桥（body 已被消费）

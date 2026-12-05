@@ -14,7 +14,8 @@ import { fileURLToPath } from "node:url";
 
 const here = dirname(fileURLToPath(import.meta.url)); // browser-ext/scripts
 const root = resolve(here, "..");
-const coreAssets = resolve(root, "..", "packages", "aiti-devtools-core", "assets");
+const repoRoot = resolve(root, "..", ".."); // integrations/browser-ext → repo root (single-source layout)
+const coreAssets = resolve(repoRoot, "packages", "aiti-devtools-core", "assets");
 const src = resolve(root, "src");
 const dist = resolve(root, "dist");
 

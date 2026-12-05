@@ -50,8 +50,9 @@ export function startProxy(targetUrl: string, listenPort: number, injectTag: str
         headers,
       });
     } catch (e) {
+      log("aiti proxy: invalid upstream request: " + String(e));
       res.writeHead(502, { "content-type": "application/json; charset=utf-8" });
-      res.end(JSON.stringify({ error: "aiti proxy: invalid target URL", detail: String(e) }));
+      res.end(JSON.stringify({ error: "aiti proxy: invalid target URL" }));
       return;
     }
     upstream.on("error", (e) => {

@@ -13,8 +13,25 @@
 
 import { spawn } from "node:child_process";
 
-/** The list embedded in the `--model` line: `Currently supported: (a, b, c)` (measured on cbc 2.150). */
-const SUPPORTED_RE = /Currently supported:\s*\(([^)]*)\)/;
+/** The list embedded in the `--model` line: `Currently supported: (a, b, c)` (measured on cbc 2.150).
+ *  The old `/Currently supported:\s*\(([^)]*)\)/` exec rescans quadratically on
+ *  `("-less help output, so it runs as a linear scan; returns the capture inside
+ *  the parentheses, or undefined when unparseable. */
+function matchSupportedModels(helpText: string): string | undefined {
+  const key = "Currently supported:";
+  let from = 0;
+  for (;;) {
+    const at = helpText.indexOf(key, from);
+    if (at < 0) return undefined;
+    from = at + 1;
+    let i = at + key.length;
+    while (/\s/.test(helpText.charAt(i))) i++;
+    if (helpText.charAt(i) !== "(") continue;
+    const close = helpText.indexOf(")", i + 1);
+    if (close < 0) continue;
+    return helpText.slice(i + 1, close);
+  }
+}
 
 /**
  * `--help` output -> model id list (pure function; a sample pins the unit test).
@@ -22,9 +39,9 @@ const SUPPORTED_RE = /Currently supported:\s*\(([^)]*)\)/;
  * static catalog.
  */
 export function parseCbcHelpModels(helpText: string): Array<{ id: string }> {
-  const m = SUPPORTED_RE.exec(helpText);
+  const m = matchSupportedModels(helpText);
   if (!m) return [];
-  return m[1]
+  return m
     .split(",")
     .map((s) => s.trim())
     .filter((s) => /^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(s))

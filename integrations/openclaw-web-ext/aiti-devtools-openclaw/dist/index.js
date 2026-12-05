@@ -1,9 +1,9 @@
 /**
  * @aiti-ai/aiti-devtools-openclaw —— aiti-devtools 宿主 adapter（OpenClaw 插件）v0.2
- * 由 tools/build.mjs 生成（2026-11-07T07:47:30.782Z）；工具定义源：桥 MCP tools/list（16 个）。
+ * 由 tools/build.mjs 生成（2026-12-05T09:55:48.046Z）；工具定义源：桥 MCP tools/list（19 个）。
  *
  * v0.3 能力：
- *   1. api.registerTool × 16（aiti_ 前缀）；execute → POST {bridge}/bridge/agent/tools/call（REST 直连，无 MCP）
+ *   1. api.registerTool × 19（aiti_ 前缀）；execute → POST {bridge}/bridge/agent/tools/call（REST 直连，无 MCP）
  *   2. 身份接线：toolContext（agentId/sessionId/sessionKey/workspaceDir）→ 桥会话（registered + cwd 显示）
  *   3. 桥推送：每会话 SSE（/bridge/agent/sse）→ agent_push/page_event → 会话注入（见 6）
  *   4. 答复回传：api.on("before_message_write") → 已知 aiti 会话（sessionKey 匹配）→ POST /bridge/agent/answer（AI 窗/页面实时显示）
@@ -23,7 +23,7 @@ const TOOLS = [
  {
   "ocName": "aiti_page_exec",
   "name": "page_exec",
-  "description": "在已连接页面执行类 CDP 命令（DOM/CSS/Input/Page/Runtime/Storage/Performance/Browser 域）。pageId 缺省=最新 AI 主窗口（self:true）；显式 pageId 优先。危险命令/浏览器受限操作会自动弹用户确认；Page.captureScreenshot 截屏会先弹准备卡展示截取意图（args.reason，请务必用一句话说明想截什么），用户调整好页面才开始截屏，截完再弹预览确认（大图自动落盘返回文件路径）；确认卡倒计时可用 args.timeout（ms）调整（默认 280000，服务端安全网自动同步 +30s 余量）。调试会话中从被调试页面（inject）发出的消息统一带 [发自: <pageId> · <url>] 来源标注——把 pageId 值传给 pageId 参数即操作该页面。\n\niframe 支持：Page.getFrameTree 查看 frame 树（iframe src/name/title，同域含 url/readyState）；Runtime.evaluate 传 contextId（iframe 索引从 1 起，同域可 eval）进 iframe 上下文执行。",
+  "description": "Run a CDP-like command on a connected page (DOM/CSS/Input/Page/Runtime/Storage/Performance/Browser domains). pageId defaults to the latest AI main window (self:true); an explicit pageId wins. Dangerous commands / browser-restricted operations pop a user confirmation first; Page.captureScreenshot first pops a prep card stating the screenshot intent (args.reason — always describe in one sentence what you want to capture), the user adjusts the page before capture starts, and a preview confirmation pops afterwards (large images are written to disk and returned as a file path); the confirmation countdown is tunable via args.timeout (ms, default 280000, the server-side safety net adds +30s). Messages from a debugged page (inject) carry a [发自: <pageId> · <url>] source annotation — pass that pageId value to the pageId parameter to operate that page.\n\niframe support: Page.getFrameTree inspects the frame tree (iframe src/name/title, same-origin includes url/readyState); pass contextId to Runtime.evaluate (iframe index starting at 1, same-origin eval) to run in an iframe context.",
   "inputSchema": {
    "type": "object",
    "properties": {
@@ -35,7 +35,7 @@ const TOOLS = [
     },
     "pageId": {
      "type": "string",
-     "description": "目标页面完整 ID——来自 AI 消息的 [发自: xxx]（如 3001/host）；也可 /bridge/sessions 查询"
+     "description": "Full ID of the target page — from an AI message's [发自: xxx] annotation (e.g. 3001/host); also queryable via /bridge/sessions"
     }
    },
    "required": [
@@ -46,7 +46,7 @@ const TOOLS = [
  {
   "ocName": "aiti_page_snapshot",
   "name": "page_snapshot",
-  "description": "拉取已连接页面基础现场（URL/选区/模拟条件）。pageId 缺省=最新 AI 主窗口（self:true）；显式 pageId 优先。",
+  "description": "Pull the basic live state of a connected page (URL / selection / emulation overrides). pageId defaults to the latest AI main window (self:true); an explicit pageId wins.",
   "inputSchema": {
    "type": "object",
    "properties": {
@@ -59,13 +59,13 @@ const TOOLS = [
  {
   "ocName": "aiti_self_ui",
   "name": "self_ui",
-  "description": "扫描目标页面（缺省 AI 主窗口 xxx/ai）当前打开的弹窗/dialog/表单字段/按钮清单——ai-helper 回填定位用。返回 {dialogs:[{title, fields:[{label,selector,type}], buttons}]}，无弹窗时 dialogs 为空数组。",
+  "description": "Scan the target page (default: AI main window xxx/ai) for currently open dialogs / forms / fields / buttons — used by ai-helper to locate fields for backfill. Returns {dialogs:[{title, fields:[{label,selector,type}], buttons}]}; dialogs is empty when none are open.",
   "inputSchema": {
    "type": "object",
    "properties": {
     "pageId": {
      "type": "string",
-     "description": "缺省用 AI 主窗口（xxx/ai）；也可指定其他页面"
+     "description": "Defaults to the AI main window (xxx/ai); other pages allowed"
     }
    }
   }
@@ -73,17 +73,17 @@ const TOOLS = [
  {
   "ocName": "aiti_form_fill",
   "name": "form_fill",
-  "description": "在目标页面（缺省 AI 主窗口 xxx/ai）的弹窗/表单里回填字段值——AI 结果直接操作扩展弹窗表单（React 兼容：原生 value setter + dispatch input/change）。配合 self_ui 使用：先 self_ui 拿字段 label/selector，再 form_fill 填值。参数：dialog（弹窗标识：标题子串或序号 0 起，缺省取面积最大的可见弹窗）、fields[{selector|label, value}]、button（可选，回填后点击的按钮文本如『保存』）。返回 {foundDialog, title, filled, missed, clicked}。",
+  "description": "Backfill field values into a dialog/form on the target page (default: AI main window xxx/ai) — the AI directly operates extension dialog forms (React-compatible: native value setter + dispatched input/change). Pair with self_ui: first self_ui to get field label/selector, then form_fill to fill. Params: dialog (dialog id: title substring or 0-based index; defaults to the largest visible dialog), fields[{selector|label, value}], button (optional, button text to click after backfill, e.g. 'Save'). Returns {foundDialog, title, filled, missed, clicked}.",
   "inputSchema": {
    "type": "object",
    "properties": {
     "pageId": {
      "type": "string",
-     "description": "缺省用 AI 主窗口（xxx/ai）；也可指定其他页面"
+     "description": "Defaults to the AI main window (xxx/ai); other pages allowed"
     },
     "dialog": {
      "type": "string",
-     "description": "弹窗标识：标题子串或序号（0 起）；缺省取面积最大的可见弹窗"
+     "description": "Dialog id: title substring or 0-based index; defaults to the largest visible dialog"
     },
     "fields": {
      "type": "array",
@@ -92,26 +92,26 @@ const TOOLS = [
       "properties": {
        "selector": {
         "type": "string",
-        "description": "CSS 选择器（优先）"
+        "description": "CSS selector (preferred)"
        },
        "label": {
         "type": "string",
-        "description": "弹窗内文本匹配（label[for]/包裹/文本包含）"
+        "description": "In-dialog text match (label[for]/wrapping/contains)"
        },
        "value": {
         "type": "string",
-        "description": "要填的值"
+        "description": "Value to fill"
        }
       },
       "required": [
        "value"
       ]
      },
-     "description": "要填的字段列表"
+     "description": "Fields to fill"
     },
     "button": {
      "type": "string",
-     "description": "回填后点击的按钮文本（如『保存』『确定』）"
+     "description": "Button text to click after backfill (e.g. 'Save', 'OK')"
     }
    }
   }
@@ -119,7 +119,7 @@ const TOOLS = [
  {
   "ocName": "aiti_bridge_status",
   "name": "bridge_status",
-  "description": "查询已连接页面（sessions：含 pageId/url/title/frameworks + device/deviceLabel——浏览器·OS·屏幕·dpr·在线·语言·时区等设备信息，便于区分多台机器/标签页）与挂起请求。用户提到页面标题或 URL 时，按 title/url 匹配 pageId（如 refresh『某标题页面』或『某个 url 页面』）。",
+  "description": "Query every device on the bridge (devices unified view: kind=page injected pages (pageId/url/title + device browser·OS·screen) / kind=agent agent sessions (with cwd) / kind=pair web devices like phones) + connected page details (sessions) and pending requests. When the user mentions a page title or URL, match pageId by title/url; when they mention a phone/device, pick from devices (pass its id or name to aiti_pair_send/aiti_pair_file to exchange messages/files).",
   "inputSchema": {
    "type": "object",
    "properties": {}
@@ -128,25 +128,25 @@ const TOOLS = [
  {
   "ocName": "aiti_page_logs",
   "name": "page_logs",
-  "description": "从目标页面拉取本地缓冲的 console 日志（log/debug/info/warn/error 全量，CDP Runtime.evaluate 读取 window.__dbg.__consoleRing）。pageId 缺省=最新 AI 主窗口（self:true）；显式 pageId 优先。页面报错排查首选：先查 warn/error 再逐步放开。返回 {logs:[{ts,level,text,count}], bufferSize}。",
+  "description": "Pull locally buffered console logs from the target page (log/debug/info/warn/error, full ring; CDP Runtime.evaluate reads window.__dbg.__consoleRing). pageId defaults to the latest AI main window (self:true); an explicit pageId wins. First choice for page-error triage: start at warn/error, then widen. Returns {logs:[{ts,level,text,count}], bufferSize}.",
   "inputSchema": {
    "type": "object",
    "properties": {
     "pageId": {
      "type": "string",
-     "description": "目标页面完整 ID（[发自: xxx] 或 /bridge/sessions）"
+     "description": "Full ID of the target page ([发自: xxx] annotation or /bridge/sessions)"
     },
     "level": {
      "type": "string",
-     "description": "过滤级别：debug/log/info/warn/error（默认全部）"
+     "description": "Filter level: debug/log/info/warn/error (default all)"
     },
     "since": {
      "type": "string",
-     "description": "ISO 时间：只返回此时间之后的日志"
+     "description": "ISO time: only return logs after this moment"
     },
     "limit": {
      "type": "number",
-     "description": "条数上限（≤200，默认 50，取最新）"
+     "description": "Max entries (≤200, default 50, newest kept)"
     },
     "token": {
      "type": "string"
@@ -157,7 +157,7 @@ const TOOLS = [
  {
   "ocName": "aiti_page_network",
   "name": "page_network",
-  "description": "从目标页面拉取本地缓冲的 ajax/fetch 请求完成态（CDP Runtime.evaluate 读取 window.__dbg.__netRing）。pageId 缺省=最新 AI 主窗口（self:true）；显式 pageId 优先。失败排查：status 传 400 或 errorOnly:true。注意：不含静态资源加载（那是 CDP Network 的能力）。返回 {requests:[{kind,method,url,status,statusText,durationMs,size,error,ts}], bufferSize}。",
+  "description": "Pull locally buffered ajax/fetch request completions from the target page (CDP Runtime.evaluate reads window.__dbg.__netRing). pageId defaults to the latest AI main window (self:true); an explicit pageId wins. For failure triage pass status 400 or errorOnly:true. Note: static asset loads are not included (that is CDP Network's territory). Returns {requests:[{kind,method,url,status,statusText,durationMs,size,error,ts}], bufferSize}.",
   "inputSchema": {
    "type": "object",
    "properties": {
@@ -166,19 +166,19 @@ const TOOLS = [
     },
     "url": {
      "type": "string",
-     "description": "URL 子串过滤"
+     "description": "URL substring filter"
     },
     "status": {
      "type": "number",
-     "description": "status >= 此值才返回（如 400 只看失败）"
+     "description": "Only return entries with status >= this value (e.g. 400 for failures only)"
     },
     "errorOnly": {
      "type": "boolean",
-     "description": "只看失败（error 非空 或 status>=400）"
+     "description": "Failures only (error non-empty or status>=400)"
     },
     "limit": {
      "type": "number",
-     "description": "条数上限（≤100，默认 30，取最新）"
+     "description": "Max entries (≤100, default 30, newest kept)"
     },
     "token": {
      "type": "string"
@@ -189,29 +189,29 @@ const TOOLS = [
  {
   "ocName": "aiti_user_pick_element",
   "name": "user_pick_element",
-  "description": "请当前页面的人类用户点选一个页面元素（自动进入 Inspector 点选模式、收起 AI 窗口、弹点选面板；用户可确认选中或拒绝）。返回元素载荷 {tag,rect,xpath,text,attributes,framework,selector}。",
+  "description": "Ask the human user of the current page to pick a page element (auto-enters Inspector pick mode, collapses the AI window, pops the pick panel; the user can confirm or decline). Returns the element payload {tag,rect,xpath,text,attributes,framework,selector}.",
   "inputSchema": {
    "type": "object",
    "properties": {
     "prompt": {
      "type": "string",
-     "description": "给用户看的说明（为什么需要点选这个元素）"
+     "description": "Explanation shown to the user (why this element is needed)"
     },
     "timeout": {
      "type": "number",
-     "description": "可选超时 ms（5000-600000）。不传=永久等待：面板常驻直到用户操作，无读秒；传了才显示读秒倒计时（可暂停），到点自动返回 timeout"
+     "description": "Optional timeout ms (5000-600000). Omit = wait forever: the panel stays until the user acts, no countdown; when passed, a pausable countdown shows and it auto-returns timeout on expiry"
     },
     "rejectable": {
      "type": "boolean",
-     "description": "是否允许用户拒绝（默认 true）"
+     "description": "Whether the user may decline (default true)"
     },
     "async": {
      "type": "boolean",
-     "description": "true=异步：立即返回已异步发出，用户作答结果经 AI 消息窗发送；缺省=同步等待"
+     "description": "true = async: returns immediately once dispatched; the user's answer arrives via the AI message window; default = wait synchronously"
     },
     "pageId": {
      "type": "string",
-     "description": "目标页面完整 ID（instanceId/frameId）"
+     "description": "Full ID of the target page (instanceId/frameId)"
     }
    },
    "required": [
@@ -222,25 +222,25 @@ const TOOLS = [
  {
   "ocName": "aiti_user_confirm",
   "name": "user_confirm",
-  "description": "在 AI 窗口内向人类用户提一个是/否问题（如“确认执行此操作？”“是否继续？”），用户点 ✅/❌ 作答，并可附「补充说明」自由文本（value.comment）；另有固定选项「都不适合」→ 自定义回答（approved:null, custom）。返回 {status, approved, comment?, custom?, reason?}。",
+  "description": "Ask the human user a yes/no question in the AI window (e.g. \"confirm this action?\" \"continue?\"); the user answers via ✅/❌ and may attach a free-text note (value.comment); a fixed \"none of these fit\" option leads to a custom answer (approved:null, custom). Returns {status, approved, comment?, custom?, reason?}.",
   "inputSchema": {
    "type": "object",
    "properties": {
     "prompt": {
      "type": "string",
-     "description": "问题内容"
+     "description": "The question text"
     },
     "timeout": {
      "type": "number",
-     "description": "可选超时 ms（5000-600000）。不传=永久等待：面板常驻直到用户操作，无读秒；传了才显示读秒倒计时（可暂停），到点自动返回 timeout"
+     "description": "Optional timeout ms (5000-600000). Omit = wait forever: the panel stays until the user acts, no countdown; when passed, a pausable countdown shows and it auto-returns timeout on expiry"
     },
     "rejectable": {
      "type": "boolean",
-     "description": "是否允许用户以“暂时无法处理”拒绝（默认 true）"
+     "description": "Whether the user may decline with \"can't handle this right now\" (default true)"
     },
     "async": {
      "type": "boolean",
-     "description": "true=异步：立即返回已异步发出，用户作答结果经 AI 消息窗发送（不阻塞本调用）；缺省=同步等待"
+     "description": "true = async: returns immediately once dispatched; the user's answer arrives via the AI message window (does not block this call); default = wait synchronously"
     },
     "pageId": {
      "type": "string"
@@ -254,7 +254,7 @@ const TOOLS = [
  {
   "ocName": "aiti_user_choose",
   "name": "user_choose",
-  "description": "在 AI 窗口内给人类用户一组选项让其选择（如修复方案 A/B/C）。单选（默认）→ value:{index,label}；multiple:true 多选 → value:{indexes,labels}。用户可附「补充说明」自由文本（value.comment）；另有固定选项「这些都不适合」→ 自定义答案（index:-1, custom:true）。返回 {status, value, reason?}。",
+  "description": "Offer the human user a set of options in the AI window (e.g. fix plans A/B/C). Single choice (default) → value:{index,label}; multiple:true → value:{indexes,labels}. The user may attach a free-text note (value.comment); a fixed \"none of these fit\" option leads to a custom answer (index:-1, custom:true). Returns {status, value, reason?}.",
   "inputSchema": {
    "type": "object",
    "properties": {
@@ -266,23 +266,23 @@ const TOOLS = [
      "items": {
       "type": "string"
      },
-     "description": "选项列表（2-8 个）"
+     "description": "Option list (2-8 items)"
     },
     "multiple": {
      "type": "boolean",
-     "description": "是否允许多选（默认 false；true 时返回 indexes/labels）"
+     "description": "Allow multiple selection (default false; returns indexes/labels when true)"
     },
     "timeout": {
      "type": "number",
-     "description": "可选超时 ms（5000-600000）。不传=永久等待：面板常驻直到用户操作，无读秒；传了才显示读秒倒计时（可暂停），到点自动返回 timeout"
+     "description": "Optional timeout ms (5000-600000). Omit = wait forever: the panel stays until the user acts, no countdown; when passed, a pausable countdown shows and it auto-returns timeout on expiry"
     },
     "rejectable": {
      "type": "boolean",
-     "description": "是否允许用户拒绝（默认 true）"
+     "description": "Whether the user may decline (default true)"
     },
     "async": {
      "type": "boolean",
-     "description": "true=异步：立即返回已异步发出，用户作答结果经 AI 消息窗发送；缺省=同步等待"
+     "description": "true = async: returns immediately once dispatched; the user's answer arrives via the AI message window; default = wait synchronously"
     },
     "pageId": {
      "type": "string"
@@ -297,7 +297,7 @@ const TOOLS = [
  {
   "ocName": "aiti_user_input",
   "name": "user_input",
-  "description": "在 AI 窗口内请人类用户输入一段文本（如期望文案、配置值、场景描述），回车/点击即发送。返回 {status, value:{text}, reason?}。",
+  "description": "Ask the human user to type a piece of text in the AI window (e.g. desired copy, a config value, a scenario description); sent on Enter/click. Returns {status, value:{text}, reason?}.",
   "inputSchema": {
    "type": "object",
    "properties": {
@@ -306,19 +306,19 @@ const TOOLS = [
     },
     "defaultValue": {
      "type": "string",
-     "description": "预填默认值（可选）"
+     "description": "Optional pre-filled default"
     },
     "timeout": {
      "type": "number",
-     "description": "可选超时 ms（5000-600000）。不传=永久等待：面板常驻直到用户操作，无读秒；传了才显示读秒倒计时（可暂停），到点自动返回 timeout"
+     "description": "Optional timeout ms (5000-600000). Omit = wait forever: the panel stays until the user acts, no countdown; when passed, a pausable countdown shows and it auto-returns timeout on expiry"
     },
     "rejectable": {
      "type": "boolean",
-     "description": "是否允许用户拒绝（默认 true）"
+     "description": "Whether the user may decline (default true)"
     },
     "async": {
      "type": "boolean",
-     "description": "true=异步：立即返回已异步发出，用户作答结果经 AI 消息窗发送；缺省=同步等待"
+     "description": "true = async: returns immediately once dispatched; the user's answer arrives via the AI message window; default = wait synchronously"
     },
     "pageId": {
      "type": "string"
@@ -332,21 +332,21 @@ const TOOLS = [
  {
   "ocName": "aiti_user_presence",
   "name": "user_presence",
-  "description": "探测人类用户是否在场/在线（AI 需要用户配合长任务前先确认），用户点「我在/稍后」，可附「补充说明」（value.comment）。返回 {status, present, comment?}；超时即视为不在线。",
+  "description": "Probe whether the human user is present/online (confirm before starting a long task that needs their cooperation); the user taps \"here / later\" and may attach a note (value.comment). Returns {status, present, comment?}; timeout means not present.",
   "inputSchema": {
    "type": "object",
    "properties": {
     "prompt": {
      "type": "string",
-     "description": "询问文案（默认“你在吗？需要你配合继续开发”）"
+     "description": "Question text (default \"are you there? I need your help to continue\")"
     },
     "timeout": {
      "type": "number",
-     "description": "可选超时 ms（5000-600000）。不传=永久等待：面板常驻直到用户作答；传了才显示读秒倒计时（可暂停），到点返回 status:'timeout'（视为不在线）——需要快速探测在场/限时等待时才显式传"
+     "description": "Optional timeout ms (5000-600000). Omit = wait forever until the user answers; when passed, a pausable countdown shows and it returns status:'timeout' on expiry (treated as not present) — pass it explicitly only for quick presence probes / timeboxed waits"
     },
     "async": {
      "type": "boolean",
-     "description": "true=异步：立即返回已异步发出，用户作答结果经 AI 消息窗发送；缺省=同步等待"
+     "description": "true = async: returns immediately once dispatched; the user's answer arrives via the AI message window; default = wait synchronously"
     },
     "pageId": {
      "type": "string"
@@ -358,28 +358,29 @@ const TOOLS = [
  {
   "ocName": "aiti_user_notify",
   "name": "user_notify",
-  "description": "非阻塞通知：通过浏览器 Notification 告诉用户一条消息（如“修复完成，请刷新验证”），不等待回答。返回 {notified:true}。",
+  "description": "Non-blocking notification: tell the user something via a browser Notification (e.g. \"fix done, please refresh and verify\") without waiting for an answer. Returns {notified:true}.",
   "inputSchema": {
    "type": "object",
    "properties": {
     "title": {
      "type": "string",
-     "description": "通知标题"
+     "description": "Notification title"
     },
     "body": {
      "type": "string",
-     "description": "通知内容"
+     "description": "Notification body"
     },
     "timeout": {
      "type": "number",
-     "description": "可选：通知卡自动关闭时限 ms（5000-600000）。不传=常驻直到用户关闭"
+     "description": "Optional: auto-dismiss time for the notification card ms (5000-600000). Omit = stays until the user closes it"
     },
     "async": {
      "type": "boolean",
-     "description": "true=异步：立即返回已异步发出，用户作答结果经 AI 消息窗发送；缺省=同步等待"
+     "description": "true = async: returns immediately once dispatched; the user's answer arrives via the AI message window; default = wait synchronously"
     },
     "pageId": {
-     "type": "string"
+     "type": "string",
+     "description": "Target page: full pageId (iid/frameId) / url / title (same as resolvePageId) or bare instanceId (same namespace as pair device ids). Default = broadcast to all AI windows + the session's default page"
     }
    },
    "required": [
@@ -390,36 +391,36 @@ const TOOLS = [
  {
   "ocName": "aiti_aiti_hello",
   "name": "aiti_hello",
-  "description": "agent 自我介绍/注册：覆盖 agentId（默认 clientInfo.name）与 sessionId（默认 Mcp-Session-Id 或桥随机）、绑定默认目标页 pageId、订阅页面事件（page_error）。注意：page_log/page_network 不再实时推送，改用 page_logs/page_network 工具按需拉取。建议会话开始时调用一次——注册后消息可定向到本会话（agentKey=agentId/sessionId）。",
+  "description": "Agent self-introduction/registration: override agentId (default clientInfo.name) and sessionId (default Mcp-Session-Id or bridge-random), bind the default target pageId, subscribe page events (page_error). Note: page_log/page_network are no longer pushed live — pull them on demand with the page_logs/page_network tools. Call once at session start — once registered, messages can be routed to this session (agentKey=agentId/sessionId).",
   "inputSchema": {
    "type": "object",
    "properties": {
     "agentId": {
      "type": "string",
-     "description": "自定义 agent 标识（如 pi / cc / qoder；缺省用 clientInfo.name）"
+     "description": "Custom agent id (e.g. pi / cc / qoder; defaults to clientInfo.name)"
     },
     "sessionId": {
      "type": "string",
-     "description": "本实例会话标识（多实例/多会话时区分；缺省用 Mcp-Session-Id，无则桥生成随机）"
+     "description": "Session id of this instance (distinguishes multi-instance/multi-session; defaults to Mcp-Session-Id, or bridge-random)"
     },
     "name": {
      "type": "string",
-     "description": "显示名（可选，如 'pi · 工作区A'）"
+     "description": "Display name (optional, e.g. 'pi · workspace A')"
     },
     "cwd": {
      "type": "string",
-     "description": "工作目录（可选，显示 CWD . name (id)，方便识别 agent 身份）"
+     "description": "Working directory (optional; shown as CWD . name (id) to identify the agent)"
     },
     "pageId": {
      "type": "string",
-     "description": "绑定默认调试目标页（pageId/url/title 均可，留空不绑）"
+     "description": "Bind the default debug target page (pageId/url/title all accepted; leave empty to skip)"
     },
     "subEvents": {
      "type": "array",
      "items": {
       "type": "string"
      },
-     "description": "订阅实时事件：page_error（默认不投递，显式订阅才推；page_log/page_network 不再实时推送，改用 page_logs/page_network 工具按需拉取）"
+     "description": "Live events to subscribe: page_error (not delivered by default, only when explicitly subscribed; page_log/page_network are no longer pushed live — use page_logs/page_network to pull on demand)"
     }
    }
   }
@@ -427,13 +428,13 @@ const TOOLS = [
  {
   "ocName": "aiti_file_stat",
   "name": "file_stat",
-  "description": "查询文件存在性/类型/大小/修改时间（绝对路径；组件源码/调用位置定位、AI 窗『后端打开/前端打开』前置校验用）。不存在或非法路径返回 {exists:false}。",
+  "description": "Check file existence/type/size/mtime (absolute path; for locating component source / call sites, and as the pre-check for the AI window's backend/frontend open). Non-existent or invalid paths return {exists:false}.",
   "inputSchema": {
    "type": "object",
    "properties": {
     "path": {
      "type": "string",
-     "description": "绝对路径（如 /home/user/src/App.vue）"
+     "description": "Absolute path (e.g. /home/user/src/App.vue)"
     }
    },
    "required": [
@@ -444,20 +445,20 @@ const TOOLS = [
  {
   "ocName": "aiti_aiti_inbox",
   "name": "aiti_inbox",
-  "description": "消息主通道：拉取发给本 agent 会话的消息（人主动发话 user_message / 异步 user_* 作答 user_answer / 订阅的页面事件）。开始新一轮或需要最新信息时先调用；处理完把消息 id 放 ack 参数确认（标记 consumed，历史保留）。返回 agentKey（agentId/sessionId），未注册时提示调 aiti_hello 注册。",
+  "description": "Main message channel: pull messages addressed to this agent session (human-initiated user_message / async user_* answers user_answer / subscribed page events). Call it when starting a new round or needing fresh info; after processing, pass the message ids in the ack param to confirm (marks consumed; history is kept). Returns agentKey (agentId/sessionId); when unregistered it suggests calling aiti_hello first.",
   "inputSchema": {
    "type": "object",
    "properties": {
     "agentId": {
      "type": "string",
-     "description": "agent 标识（缺省用 aiti_hello 注册值或 clientInfo.name）"
+     "description": "Agent id (defaults to the aiti_hello registration or clientInfo.name)"
     },
     "sessionId": {
      "type": "string",
-     "description": "本实例会话标识（缺省用 Mcp-Session-Id 或 aiti_hello 注册值）"
+     "description": "Session id of this instance (defaults to Mcp-Session-Id or the aiti_hello registration)"
     },
     "ack": {
-     "description": "已处理消息 id 列表，或 { ids: [...], summary: '执行总结' }——summary（必带）会作为 agent 处理记录显示在操作台消息流",
+     "description": "Ids of processed messages, or { ids: [...], summary: 'execution summary' } — summary (required) is shown in the console message stream as the agent's handling record",
      "oneOf": [
       {
        "type": "array",
@@ -483,6 +484,70 @@ const TOOLS = [
     }
    }
   }
+ },
+ {
+  "ocName": "aiti_aiti_pair_send",
+  "name": "aiti_pair_send",
+  "description": "Send a text message to another device on the bridge (a page / another agent session / a pair web device like a phone). Pass the device id or name in to (fuzzy match; a unique hit sends, multiple/no hits return a candidate list); omitting to or passing 'all' = all pages (not cross-kind); 'agents' = all agents; 'pairs' = all pair devices. For file transfer use aiti_pair_file.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "to": {
+     "type": "string",
+     "description": "Target device id or name (pick from bridge_status devices; default/'all'=all pages; 'agents'=all agents; 'pairs'=all pair devices)"
+    },
+    "text": {
+     "type": "string",
+     "description": "Message text"
+    }
+   },
+   "required": [
+    "text"
+   ]
+  }
+ },
+ {
+  "ocName": "aiti_aiti_pair_file",
+  "name": "aiti_pair_file",
+  "description": "Push a local file on the bridge's machine to another device (pair web devices download it directly in the browser; agents receive file-meta and fetch it back with aiti_pair_fetch). Pass the device id or name in to. Per-file cap 200MB, relay keeps it for 1 hour.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "to": {
+     "type": "string",
+     "description": "Target device id or name"
+    },
+    "path": {
+     "type": "string",
+     "description": "Absolute path of the local file"
+    }
+   },
+   "required": [
+    "to",
+    "path"
+   ]
+  }
+ },
+ {
+  "ocName": "aiti_aiti_pair_fetch",
+  "name": "aiti_pair_fetch",
+  "description": "Fetch a received pair file back onto the bridge machine's disk (fileId comes from an aiti_inbox message payload.file.fileId). Defaults to dataDir/aiti-bridge/pair-inbox/<original name> and returns a readable path; pass savePath to choose the destination.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "fileId": {
+     "type": "string",
+     "description": "File id (aiti_inbox message payload.file.fileId)"
+    },
+    "savePath": {
+     "type": "string",
+     "description": "Absolute destination path (default: pair-inbox dir + original name)"
+    }
+   },
+   "required": [
+    "fileId"
+   ]
+  }
  }
 ];
 
@@ -495,8 +560,9 @@ const state = { bridgeUrl: '', api: null, routeToken: ROUTE_TOKEN, gatewayPort: 
 /** 桥 agentKey → ident（{agentId, sessionId, sessionKey, cwd}） */
 const sessions = new Map();
 
+function stripTrailingSlashes(u) { while (u.endsWith('/')) u = u.slice(0, -1); return u; }
 function base() {
-  return (state.bridgeUrl || process.env.AITI_BRIDGE_URL || 'http://127.0.0.1:8777').replace(/\/+$/, '');
+  return stripTrailingSlashes(state.bridgeUrl || process.env.AITI_BRIDGE_URL || 'http://127.0.0.1:8777');
 }
 
 async function callBridge(tool, args, ident) {
@@ -629,7 +695,12 @@ function onPush(ident, m) {
   let text = '';
   if (m.type === 'page_event') text = String(m.text || '');
   else if (m.type === 'agent_push') {
-    text = (m.kind === 'user_answer' ? '💬 你的交互请求有人作答（来自 aiti-devtools）：' : '💬 人发来消息（来自 aiti-devtools）：') + (m.text || '');
+    const fd = (m.payload && m.payload.fromDevice) || null;
+    if (m.kind === 'user_answer') text = '💬 你的交互请求有人作答（来自 aiti-devtools）：' + (m.text || '');
+    else if (fd && fd.kind === 'agent') {
+      const id = String(fd.id || fd.name || '?'); const nm = String(fd.name || id);
+      text = '💬 session ' + (nm !== id ? nm + '（' + id + '）' : id) + ' 发来消息（来自 aiti-devtools）：' + (m.text || '');
+    } else text = '💬 用户发来消息（来自 aiti-devtools）：' + (m.text || '');
   }
   if (!text) return;
   try { console.log('[aiti-devtools-openclaw] 推送 → 会话 ' + ident.sessionKey + '：' + text.slice(0, 120)); } catch {}

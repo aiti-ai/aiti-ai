@@ -53,9 +53,17 @@ export interface PatchProcessHttpOptions extends AitiMiddlewareOptions {
   };
 }
 
+/** Trailing-slash trim without `/\/+$/` — the regex's end-anchor rescan is
+ *  quadratic on inputs like "///…/x". */
+function trimTrailingSlashes(path: string): string {
+  let end = path.length;
+  while (end > 0 && path.charAt(end - 1) === "/") end--;
+  return path.slice(0, end);
+}
+
 /** aiti 中间件：桥路由 + HTML 注入（标准 Connect 格式，挂任意 server/express，可组合） */
 export function aitiMiddleware(opts: AitiMiddlewareOptions = {}): ConnectMiddleware & { bridge: HttpBridgeHandle } {
-  const prefix = (opts.prefix || "/aiti").replace(/\/+$/, "") || "/aiti";
+  const prefix = trimTrailingSlashes(opts.prefix || "/aiti") || "/aiti";
   const name = opts.name || "aiti-devtools";
   const bridge = opts.bridge || createBridge();
   const bridgeMw = connectBridge(bridge, { prefix, staticFiles: loadAssets() });
@@ -84,7 +92,7 @@ export function aitiMiddleware(opts: AitiMiddlewareOptions = {}): ConnectMiddlew
 
 /** 进程级挂载（Next instrumentation 等拿不到 server 实例的场景；进程全局，幂等） */
 export function patchProcessHttp(opts: PatchProcessHttpOptions = {}): { bridge: HttpBridgeHandle } {
-  const prefix = (opts.prefix || "/aiti").replace(/\/+$/, "") || "/aiti";
+  const prefix = trimTrailingSlashes(opts.prefix || "/aiti") || "/aiti";
   const log = opts.log || ((l: string) => console.log(l));
   const sym = Symbol.for("aiti-devtools.process-patched");
   if ((globalThis as Record<symbol, unknown>)[sym]) {

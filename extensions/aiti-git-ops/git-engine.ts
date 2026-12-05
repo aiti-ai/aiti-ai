@@ -1058,9 +1058,15 @@ export async function gitFetch(cwd: string, remote?: string): Promise<{ ok: true
   const r = assertSafeRef(remote || "origin", "remote");
   return queueRepo(repo, async () => {
     try {
-      await run(repo, ["fetch", r], 300_000);
+      await run(repo, ["fetch", "--end-of-options", r], 300_000);
     } catch (e) {
-      gitErr(e, "fetch 失败");
+      if (!looksLikeUnknownOption(e)) gitErr(e, "fetch 失败");
+      // old git has no --end-of-options: retry as-is (assertSafeRef already rejects "-" prefixes)
+      try {
+        await run(repo, ["fetch", r], 300_000);
+      } catch (e2) {
+        gitErr(e2, "fetch 失败");
+      }
     }
     await audit({ repo, cmd: "fetch", remote: r });
     return { ok: true as const };

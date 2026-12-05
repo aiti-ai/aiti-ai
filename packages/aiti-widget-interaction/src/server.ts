@@ -47,8 +47,19 @@ function json(res: ServerResponse, status: number, body: unknown): void {
 
 function tokenOf(req: IncomingMessage, url: URL): string {
   const auth = String(req.headers.authorization || "");
-  const m = /^Bearer\s+(.+)$/i.exec(auth);
-  return m ? m[1] : String(url.searchParams.get("token") || "");
+  // Split scheme/token without a backtracking pattern (ReDoS-safe). Reproduces the
+  // exact capture of / ^Bearer\s+(.+)$/i : capture starts inside the whitespace run
+  // at its rightmost non-empty, newline-free split.
+  if (/^bearer/i.test(auth)) {
+    const rest = auth.slice(6);
+    const ws = /\s/;
+    let w = 0;
+    while (w < rest.length && ws.test(rest[w])) w++;
+    const nl = rest.indexOf("\n");
+    const k = Math.min(w, rest.length - 1);
+    if (w >= 1 && k >= 1 && (nl === -1 || k > nl)) return rest.slice(k);
+  }
+  return String(url.searchParams.get("token") || "");
 }
 
 async function readJson(req: IncomingMessage): Promise<Record<string, unknown>> {
@@ -151,8 +162,8 @@ export async function startInteractionServer(options: InteractionServerOptions):
         let body: Record<string, unknown>;
         try {
           body = await readJson(req);
-        } catch (error) {
-          json(res, 400, { error: String((error as Error)?.message || error) });
+        } catch {
+          json(res, 400, { error: "invalid request body" });
           return;
         }
         const spec = (body.request && typeof body.request === "object" ? body.request : body) as {
@@ -196,8 +207,8 @@ export async function startInteractionServer(options: InteractionServerOptions):
         let body: Record<string, unknown>;
         try {
           body = await readJson(req);
-        } catch (error) {
-          json(res, 400, { error: String((error as Error)?.message || error) });
+        } catch {
+          json(res, 400, { error: "invalid request body" });
           return;
         }
         const outcome = options.broker.answer(id, body as any);
@@ -218,7 +229,8 @@ export async function startInteractionServer(options: InteractionServerOptions):
       }
       json(res, 404, { error: "not found" });
     } catch (error) {
-      json(res, 500, { error: String((error as Error)?.message || error) });
+      console.error("[aiti-widget-interaction] request failed", error);
+      json(res, 500, { error: "internal error" });
     }
   });
 

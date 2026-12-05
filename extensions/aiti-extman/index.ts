@@ -68,6 +68,12 @@ const json = (body: unknown, status = 200) => new Response(JSON.stringify(body),
   headers: { "content-type": "application/json", "cache-control": "no-store" },
 });
 
+// Exception details (message/stack) stay server-side: log the caught error and return
+// only fixed strings to the client (CodeQL js/stack-trace-exposure).
+function logServerError(where: string, e: unknown): void {
+  console.error(`[aiti-extman] ${where}:`, e);
+}
+
 /** In-process extension registry (the globalThis.__piWebExt singleton set up by instrumentation). */
 function registry(): any {
   return (globalThis as any).__piWebExt;
@@ -508,7 +514,7 @@ async function npmRegistryBase(): Promise<string> {
 
 /** Scoped names must be escaped (`@scope/name` → one path segment). */
 function npmMetadataPath(pkg: string): string {
-  return pkg.startsWith("@") ? pkg.replace("/", "%2f") : encodeURIComponent(pkg);
+  return pkg.startsWith("@") ? pkg.replaceAll("/", "%2f") : encodeURIComponent(pkg);
 }
 
 /**
@@ -552,7 +558,8 @@ async function npmLatestVersion(pkg: string): Promise<{ latest?: string; error?:
     const text = e instanceof Error ? `${e.message}` : String(e);
     // "not published on npm" is a normal state for local/private extensions, not a failure.
     if (/E404|404 Not Found|no such package/i.test(text)) return { notFound: true };
-    return { error: text };
+    logServerError("npm view", e);
+    return { error: "npm metadata check failed" };
   }
 }
 
@@ -570,7 +577,8 @@ async function computeUpdates(phase: "registry" | "all" = "all"): Promise<any> {
   try {
     regDoc = await getRegistryData();
   } catch (e) {
-    registryError = e instanceof Error ? e.message : String(e);
+    logServerError("extension registry", e);
+    registryError = "registry fetch failed";
   }
   const byId = new Map<string, any>();
   const byNpm = new Map<string, any>();
@@ -756,6 +764,9 @@ function settingsGet(obj: any, path: string): unknown {
 function settingsSet(obj: any, path: string, value: unknown): boolean {
   const parts = settingsPathParts(path);
   if (!parts) return false;
+  // Local re-check (CodeQL js/prototype-pollution-utility): never walk or write
+  // through prototype-hazardous keys, even though settingsPathParts rejects them.
+  if (parts.some((p) => p === "__proto__" || p === "constructor" || p === "prototype")) return false;
   let cur = obj;
   for (let i = 0; i < parts.length - 1; i++) {
     const p = parts[i];
@@ -1333,7 +1344,8 @@ export default {
           writeFileSync(tmp, JSON.stringify(data, null, 2) + "\n", "utf8");
           renameSync(tmp, r.data.target);
         } catch (e) {
-          return json({ error: "write failed: " + (e instanceof Error ? e.message : String(e)) }, 500);
+          logServerError(`settings write ${id}`, e);
+          return json({ error: "settings file write failed" }, 500);
         }
         const after = readSettingsSpec(id);
         return json({ ok: true, values: after.ok ? after.data.values : {} });
@@ -1354,7 +1366,8 @@ export default {
         try {
           return await fetchRegistry();
         } catch (e) {
-          return json({ error: e instanceof Error ? e.message : String(e) }, 502);
+          logServerError("extension registry", e);
+          return json({ error: "registry fetch failed" }, 502);
         }
       }
 
@@ -1387,7 +1400,8 @@ export default {
           }
           return json({ ...data, cached: false, stale: false });
         } catch (e) {
-          return json({ error: e instanceof Error ? e.message : String(e) }, 500);
+          logServerError("update check", e);
+          return json({ error: "update check failed" }, 500);
         }
       }
 
@@ -1411,7 +1425,8 @@ export default {
               } catch {}
               updated.push({ id: target.id, ok: true, from: target.installed, to, source: target.installable as string });
             } catch (e) {
-              updated.push({ id: target.id, ok: false, from: target.installed, source: target.installable as string, error: e instanceof Error ? e.message : String(e) });
+              logServerError(`update ${target.id}`, e);
+              updated.push({ id: target.id, ok: false, from: target.installed, source: target.installable as string, error: "update failed" });
             }
           }
           const changed = updated.filter((u) => u.ok).length;
@@ -1420,7 +1435,8 @@ export default {
           invalidateUpdatesCache();
           return json({ ok: true, updated, deps, ...enrichedStatus() });
         } catch (e) {
-          return json({ error: e instanceof Error ? e.message : String(e) }, 500);
+          logServerError("update-all", e);
+          return json({ error: "update failed" }, 500);
         }
       }
 
@@ -1444,7 +1460,8 @@ export default {
           tmp = await extractZipToTemp(buf);
           publisher = publisherFromZipBuffer(buf, tmp);
         } catch (e) {
-          return json({ error: e instanceof Error ? e.message : String(e) }, 400);
+          logServerError("zip install", e);
+          return json({ error: "invalid extension archive" }, 400);
         } finally {
           if (tmp) {
             try {
@@ -1471,7 +1488,8 @@ export default {
           invalidateUpdatesCache(); // Version may have changed after install/overwrite; force a refresh on the next update check
           return json({ ok: true, id: result.id, deps, protocolCheck, screening, ...enrichedStatus() });
         } catch (e) {
-          return json({ error: e instanceof Error ? e.message : String(e) }, 500);
+          logServerError(`zip install ${id}`, e);
+          return json({ error: "install failed" }, 500);
         }
       }
 
@@ -1636,7 +1654,8 @@ export default {
           }
           return json({ error: "unknown action (install|remove|enable|disable|reload|set-feature|set-pin|set-dev-priority|reconcile-deps|trust|untrust)" }, 400);
         } catch (e) {
-          return json({ error: e instanceof Error ? e.message : String(e) }, 500);
+          logServerError(`action ${body?.action ?? ""}`, e);
+          return json({ error: "action failed" }, 500);
         }
       }
 

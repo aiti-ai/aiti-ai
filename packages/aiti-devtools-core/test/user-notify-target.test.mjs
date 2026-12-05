@@ -89,7 +89,7 @@ test("user_notify：显式 pageId 定向单投（不群发）→ 未命中报错
   // ---- 2) target offline → isError (no more pretending notified:true) ----
   const r2 = await callNotify(A.base, { title: "t", body: "b", pageId: "ai-gone" });
   assert.equal(r2.result.isError, true, "未命中报错");
-  assert.ok(String(r2.result.content[0].text).indexOf("未") >= 0, "错误文案");
+  assert.ok(/target page not connected|no matching page|offline/.test(String(r2.result.content[0].text)), "错误文案");
 
   // ---- 3) no pageId → original broadcast behavior (both windows receive) ----
   const r3 = await callNotify(A.base, { title: "广播", body: "all-windows" });

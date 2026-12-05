@@ -139,8 +139,14 @@ export interface VaultApiDeps {
 }
 
 function errorResponse(e: unknown): Response {
-  if (e instanceof VaultError) return json({ ok: false, code: e.code, error: e.message }, 400);
-  return json({ ok: false, error: e instanceof Error ? e.message : String(e) }, 500);
+  // VaultError messages are repo-constructed domain text; the code alone is the
+  // safe response form, full text stays in the server log.
+  if (e instanceof VaultError) {
+    console.error("[aiti-secret-vault] vault error:", e.message);
+    return json({ ok: false, code: e.code, error: `vault error (${e.code})` }, 400);
+  }
+  console.error("[aiti-secret-vault] internal error:", e);
+  return json({ ok: false, error: "internal error (see server log)" }, 500);
 }
 
 function parseTags(input: unknown): string[] | undefined {
@@ -414,7 +420,9 @@ export default {
     startup(_ctx: { configDir?: string }) {
       store = new VaultStore({ dir: VAULT_DIR, cwd: process.cwd() });
       apiHandler = createVaultApi({ store, sessionStatePath: SESSION_STATE_PATH });
-      console.log(`[aiti-secret-vault] ready · vault=${VAULT_DIR} · mode=${store.mode}`);
+      // Never log the env-provided vault path; default location is a repo constant.
+      const vaultDirLabel = process.env.PI_SECRET_VAULT_DIR ? "(PI_SECRET_VAULT_DIR)" : VAULT_DIR;
+      console.log(`[aiti-secret-vault] ready · vault=${vaultDirLabel} · mode=${store.mode}`);
     },
     async api(req: Request, ctx: { path?: string[] }) {
       if (!apiHandler) {
