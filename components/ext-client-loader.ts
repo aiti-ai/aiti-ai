@@ -120,6 +120,21 @@ export function registerDeclaredSlots(extId: string, slots: string[]): void {
  */
 let serverDeclarationsKnown = false;
 export function seedServerDeclarations(decls: Record<string, string[]> | null | undefined): void {
+  // SSR: this module's state outlives a single request — a slot declared by an
+  // earlier request lingers in declaredSlots forever (the seed only ever adds
+  // entries and the client manifest never lands during SSR to prune them). The
+  // next SSR render would then hold the placeholder against a fresh seed that
+  // no longer carries that declaration, while the client's brand-new module
+  // decides from the props alone → server renders the skeleton, client renders
+  // the fallback → hydration mismatch. On the server the props are the only
+  // ground truth, so re-seed from scratch on every render (idempotent under
+  // StrictMode double-render). The client keeps the additive union semantics:
+  // its map also carries manifest registrations and is pruned by
+  // pruneDeclaredSlots after each manifest fetch.
+  if (typeof window === "undefined") {
+    declaredSlots.clear();
+    serverDeclarationsKnown = false;
+  }
   if (!decls) return; // unknown: stay unknown (must not be used for takeover rulings)
   serverDeclarationsKnown = true;
   for (const [slot, ids] of Object.entries(decls)) {
