@@ -764,27 +764,6 @@ export class HandleSessionAdapter implements WrappedSessionLike {
         return { success: ok };
       }
 
-      case "custom_ui_result": {
-        // rpc-ui-bridge: a claimed card's done(value) (first answer wins in the
-        // backend; it also emits the close frame for every page). The page sends
-        // the request id as `id` (useExtensionUi); accept `requestId` too.
-        if (!h.customUiResult) this.fail("custom_ui_result", "customUiResult");
-        const ok = await h.customUiResult(String(command.requestId ?? command.id ?? ""), command.value);
-        return { success: ok };
-      }
-
-      case "custom_ui_message": {
-        if (!h.customUiMessage) this.fail("custom_ui_message", "customUiMessage");
-        const ok = await h.customUiMessage(String(command.requestId ?? command.id ?? ""), command.message);
-        return { success: ok };
-      }
-
-      case "extension_ui_input": {
-        if (!h.handleExtensionUiInput) this.fail("extension_ui_input", "handleExtensionUiInput");
-        const ok = await h.handleExtensionUiInput(String(command.requestId ?? command.id ?? ""), String(command.data ?? ""));
-        return { success: ok };
-      }
-
       case "respond_provider_headers": {
         if (!h.respondProviderHeaders) this.fail("respond_provider_headers", "respondProviderHeaders");
         const ok = await h.respondProviderHeaders(
