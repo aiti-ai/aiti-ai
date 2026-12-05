@@ -1,6 +1,6 @@
 {
   "name": "@aiti-ai/aiti-devtools-agent",
-  "version": "0.1.7",
+  "version": "0.1.8",
   "description": "Multi-agent host wiring framework: AgentBridgeClient (bridge HTTP/SSE client) + AgentHost contract + tool/interaction mapping templates — reused by the pi extension, the DSH host adapter and more.",
   "type": "module",
   "main": "dist/index.js",
@@ -34,5 +34,5 @@
   "bugs": {
     "url": "https://github.com/aiti-ai/aiti-ai/issues"
   },
-  "contentHash": "1ad428295fe3aab1"
+  "contentHash": "665ed148c74ee2dc"
 }

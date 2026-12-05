@@ -1,6 +1,6 @@
 {
   "name": "@aiti-ai/aiti-bridge",
-  "version": "0.2.8",
+  "version": "0.2.9",
   "description": "Standalone bridge service for aiti-devtools + the aiti stdio MCP shim: page connections / SSE / tool execution / MCP JSON-RPC on one port (default 127.0.0.1:8777), plus a zero-dependency stdio⇄HTTP MCP forwarder wired up with a single environment variable (AITI_BRIDGE_URL).",
   "type": "module",
   "bin": {
@@ -29,5 +29,5 @@
   "bugs": {
     "url": "https://github.com/aiti-ai/aiti-ai/issues"
   },
-  "contentHash": "a75bc1d5d744ffe3"
+  "contentHash": "cf7ee4f7bd405225"
 }

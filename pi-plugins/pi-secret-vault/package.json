@@ -1,6 +1,6 @@
 {
   "name": "@aiti-ai/pi-secret-vault",
-  "version": "0.3.3",
+  "version": "0.3.4",
   "description": "Encrypted secret vault for pi: store credentials once (/vault add, masked input), let the model query aliases (vault_list / vault_get → opaque rsec_ tokens) and pass those tokens into any tool argument, where the runtime substitutes the real value. AI is read-only; values never enter the chat, the session file, or the wire payload. Superset of @aiti-ai/pi-secret-mask (same engine; same-session coexistence resolves to the vault).",
   "keywords": [
     "pi",
@@ -48,5 +48,5 @@
   "bugs": {
     "url": "https://github.com/aiti-ai/aiti-ai/issues"
   },
-  "contentHash": "562056c79bf139b8"
+  "contentHash": "f4969d070ba34cbb"
 }
