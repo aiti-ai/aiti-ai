@@ -330,3 +330,29 @@ test("declaredAllFailed: invalidate (reload) forgets the failure and a fixed bun
   assert.equal(ok, true, "retry with the fixed bundle registers");
   assert.equal(declaredAllFailed(SLOT), false, "success keeps the slot held (no false release)");
 });
+
+// ── SSR re-seed regression: server module state outlives a request ──
+// seedServerDeclarations used to be additive-only; on the server (where this
+// module runs per request but the Map persists per process) a slot declared by
+// an earlier request lingered after the declaring extension went away, so the
+// SSR render held the takeover placeholder while the client's first frame
+// (fresh module, props-only) rendered the fallback → hydration mismatch.
+
+test("seedServerDeclarations replaces on every server render (no cross-request residue)", async () => {
+  const { seedServerDeclarations, slotDeclared, isServerDeclarationsKnown } =
+    await import("../components/ext-client-loader.ts");
+  const SLOT = "test-slot-ssr-reseed-unique";
+  // Request 1: an extension declares the slot.
+  seedServerDeclarations({ [SLOT]: ["ext-ssr-reseed-gone"] });
+  assert.equal(slotDeclared(SLOT), true, "first render: declared");
+  assert.equal(isServerDeclarationsKnown(), true);
+  // Request 2 (same process): the extension no longer declares it — the fresh
+  // seed must be the sole ground truth, not the residue of request 1.
+  seedServerDeclarations({ "some-other-slot-unique": ["ext-ssr-reseed-gone"] });
+  assert.equal(slotDeclared(SLOT), false, "stale declaration must not survive the next seed");
+  // Unknown registry (null) must also drop previous-request state, not keep it.
+  seedServerDeclarations({ [SLOT]: ["ext-ssr-reseed-gone"] });
+  seedServerDeclarations(null);
+  assert.equal(slotDeclared(SLOT), false, "null seed (unknown) clears previous-request residue");
+  assert.equal(isServerDeclarationsKnown(), false, "unknown stays unknown");
+});
