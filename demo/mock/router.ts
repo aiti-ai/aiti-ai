@@ -265,7 +265,9 @@ export async function handleApiRequest(
   } catch (cause) {
     if (cause instanceof DOMException && cause.name === "AbortError") throw cause;
     console.error("[pi-web demo] mock API failed", url.pathname, cause);
-    return error(cause instanceof Error ? cause.message : String(cause), 500);
+    // Generic message to the client; the full cause stays in the console only
+    // (an Error's message/stack must not leak into the response body).
+    return error("Internal mock API error", 500);
   }
 }
 

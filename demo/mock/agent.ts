@@ -21,7 +21,6 @@ import {
   getSession,
   markTouched,
   projectRootFor,
-  randomUuid,
   type LiveState,
   type MockSession,
 } from "./sessions/store";
@@ -168,7 +167,9 @@ function branchTo(session: MockSession, entryId: string | null): SessionEntry[] 
 function copySession(source: MockSession, upTo: string | null): MockSession {
   const entries = branchTo(source, upTo);
   const copy: MockSession = {
-    id: randomUuid(),
+    // crypto.randomUUID(): session ids key fork/clone responses, so they need
+    // real uniqueness (Math.random-based ids would risk collisions).
+    id: crypto.randomUUID(),
     cwd: source.cwd,
     created: new Date().toISOString(),
     parentSessionId: source.id,
@@ -474,7 +475,7 @@ export function createRuntimeSession(body: Record<string, unknown>) {
   const model = modelExists(provider, modelId) ? { provider, modelId } : { ...DEFAULT_MODEL };
   const thinkingLevel = typeof body.thinkingLevel === "string" ? body.thinkingLevel : DEFAULT_THINKING_LEVEL;
   const session: MockSession = {
-    id: randomUuid(),
+    id: crypto.randomUUID(),
     cwd,
     created: new Date().toISOString(),
     entries: [],
