@@ -393,7 +393,7 @@ function FolderTitleSwitcher(props: { path: string; hasParent: boolean; onPick: 
     <span ref={setEl} style={{ position: "relative", display: "inline-flex", minWidth: 0, flex: "0 1 auto" }}>
       <button
         type="button" onClick={() => setOpen((v) => !v)} title={props.path}
-        aria-label={"切换目录：" + props.path} aria-expanded={open ? "true" : "false"}
+        aria-label={ct("files.switchDirectory", { path: props.path })} aria-expanded={open ? "true" : "false"}
         style={{ display: "inline-flex", alignItems: "center", gap: 5, minWidth: 0, maxWidth: 170, padding: "2px 4px 2px 0", background: "none", border: "none", borderRadius: 5, color: "var(--text, #222)", cursor: "pointer", fontSize: 13, fontWeight: 500, fontFamily: "inherit" }}
       >
         <FolderIcon open={true} size={13} />
@@ -664,7 +664,7 @@ function buildFaceItems(p: string): { stack: FolderFaceItem; float: FolderFaceIt
       const f = faceOf(rp);
       return <FolderFloatFace path={f.path} cwd={f.cwd} onOpenFile={f.onOpenFile} onOpenFolder={f.onOpenFolder} onAtMention={f.onAtMention} gitRefreshKey={f.gitRefreshKey} />;
     },
-    meta: { label: "文件夹", title },
+    meta: { label: ct("files.folderTabLabel"), title },
   };
   const right: FolderFaceItem = {
     id: rawId,
