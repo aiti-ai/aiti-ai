@@ -545,6 +545,11 @@ export interface SessionHandle {
   /** @capability getCommands */
   getCommands?(): Promise<HandleCommandInfo[]>;
   /**
+   * Command argument completions executed inside the backend (pi spawn: the rpc-ui-bridge
+   * plugin answers over its UI socket; local wrappers answer directly).
+   */
+  getArgumentCompletions?(name: string, prefix: string): Promise<Array<{ value: string; label: string; description?: string }> | null>;
+  /**
    * Backend-side queue management primitive (adapter for the queue keeper; local
    * sessions keep their own mirror in the wrapper and never take this path).
    * When unimplemented the adapter's queue command family stays a no-op

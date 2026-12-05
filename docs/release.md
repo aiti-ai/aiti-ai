@@ -53,7 +53,7 @@ git ls-remote --tags origin v<version>                                          
 ### First-party pi plugin pins
 
 `pi-plugins.manifest.json` pins the exact npm versions that a fresh install provisions into
-`~/.pi/agent` (`@aiti-ai/pi-models-combo`, `pi-secret-mask`, `pi-git-trace`, `pi-web-bridge`).
+`~/.pi/agent` (`@aiti-ai/pi-models-combo`, `pi-git-trace`, `pi-web-bridge`).
 The pins are not derived from `package.json` — CI bumps plugin versions during publish without
 committing the bump back, so calibrate them before every release:
 
