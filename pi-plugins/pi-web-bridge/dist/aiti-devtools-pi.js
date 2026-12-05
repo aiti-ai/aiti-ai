@@ -1015,8 +1015,15 @@ function createBridge(dataDir = "", opts = {}) {
       const fm = msg.text.match(/\[发自:\s*([^\s·\]（(]+)/);
       if (fm) srcPageId = srcPageId || fm[1].trim();
       if (!srcUrl) {
-        const um = msg.text.match(/\[发自:\s*[^\s·\]（(]+\s*·\s*([^\s（(]+)/);
-        if (um) srcUrl = um[1].trim();
+        const annotUrl = /\[发自:\s*[^\s·\]（(]+\s*·\s*([^\s（(]+)/y;
+        let idx = msg.text.indexOf("[发自:");
+        while (idx >= 0 && !srcUrl) {
+          if (msg.text.indexOf("·", idx) === -1) break;
+          annotUrl.lastIndex = idx;
+          const um = annotUrl.exec(msg.text);
+          if (um) srcUrl = um[1].trim();
+          else idx = msg.text.indexOf("[发自:", idx + 1);
+        }
       }
     }
     const m = { id: randomBytes2(4).toString("hex"), ...msg, pageId: srcPageId, url: srcUrl, source: msg.source || msg.payload && msg.payload.source || null, sourceLabel: msg.sourceLabel || msg.payload && msg.payload.sourceLabel || null, agentId: key, at: (/* @__PURE__ */ new Date()).toISOString(), status: "pending" };
@@ -2240,8 +2247,8 @@ ${String(pl.stack).slice(0, 400)}` : "");
           const mcpReqId = req && req.id !== void 0 ? String(req.id) : null;
           const execSrc = { ...agentSrc(), targetDevice: deviceShort(resolved.pageId) };
           return execOnPage("Runtime.evaluate", { expression: ringExpr }, resolved.pageId, signal, mcpReqId, cancelId, execSrc).then((r) => {
-            const raw2 = r.ok && r.result && r.result.value !== void 0 ? r.result.value : [];
-            let rows = Array.isArray(raw2) ? raw2 : [];
+            const raw = r.ok && r.result && r.result.value !== void 0 ? r.result.value : [];
+            let rows = Array.isArray(raw) ? raw : [];
             if (isLog) {
               if (a.level) rows = rows.filter((l) => l.level === a.level);
               if (a.since) {
@@ -2255,7 +2262,7 @@ ${String(pl.stack).slice(0, 400)}` : "");
             }
             const limit = Math.min(parseInt(a.limit, 10) || (isLog ? 50 : 30), isLog ? 200 : 100);
             rows = rows.slice(-limit);
-            const out = isLog ? { logs: rows, bufferSize: Array.isArray(raw2) ? raw2.length : 0 } : { requests: rows, bufferSize: Array.isArray(raw2) ? raw2.length : 0 };
+            const out = isLog ? { logs: rows, bufferSize: Array.isArray(raw) ? raw.length : 0 } : { requests: rows, bufferSize: Array.isArray(raw) ? raw.length : 0 };
             recToolCall("🛠 " + params.name + "(" + resolved.pageId + ") → " + rows.length + " row(s)", true, out);
             return { content: [{ type: "text", text: JSON.stringify(out) }], isError: false };
           });
@@ -2349,21 +2356,21 @@ ${String(pl.stack).slice(0, 400)}` : "");
         }
         if (params.name === "user_notify") {
           const srcN = agentSrc();
+          const raw = a.pageId ? String(a.pageId) : "";
           const notif = { kind: "notify", title: String(a.title || "🤖 The AI has a message"), body: String(a.body || a.prompt || ""), timeoutMs: clampTimeout(a.timeout), pageId: raw, async: a.async === true, agentId: a.agentId || null, t0: Date.now() };
           const rid = "notify_" + Date.now();
           if (a.pageId) {
-            const raw2 = String(a.pageId);
             let iid = "";
             let frameId = null;
             let fullPageId = "";
-            if (raw2.indexOf("/") >= 0) {
-              const resolved = resolvePageId(raw2);
+            if (raw.indexOf("/") >= 0) {
+              const resolved = resolvePageId(raw);
               if (resolved.multiple) {
                 recToolCall("🔔 user_notify → ⚠ page matched multiple", false);
                 return { content: [{ type: "text", text: "page matched multiple: " + resolved.multiple.join(", ") + " — specify a concrete pageId" }], isError: true };
               }
               if (resolved.notFound || !resolved.pageId) {
-                recToolCall("🔔 user_notify(" + raw2 + ") → ⚠ no matching page found", false);
+                recToolCall("🔔 user_notify(" + raw + ") → ⚠ no matching page found", false);
                 return { content: [{ type: "text", text: "no matching page (pageId/url/title all missed) — use bridge_status to list available pageIds" }], isError: true };
               }
               const pid = parsePageId(resolved.pageId);
@@ -2371,7 +2378,7 @@ ${String(pl.stack).slice(0, 400)}` : "");
               frameId = pid.frameId;
               fullPageId = resolved.pageId;
             } else {
-              iid = raw2;
+              iid = raw;
             }
             let delivered = false;
             const tgt = fullPageId ? resolveAiTarget(fullPageId) : resolveAiTarget(iid + "/ai");
@@ -2794,8 +2801,8 @@ ${String(pl.stack).slice(0, 400)}` : "");
       }
       return ok;
     };
-    const pushPageRaw = (raw2) => {
-      const row = devRows.find((d) => d.id === raw2);
+    const pushPageRaw = (raw) => {
+      const row = devRows.find((d) => d.id === raw);
       return row ? pushPageRow(row) : false;
     };
     const selfIid = pageInstanceFor(String(fromDev.id)) || (fromDev.id.indexOf("/") >= 0 ? fromDev.id.split("/")[0] : fromDev.id);
@@ -3626,10 +3633,10 @@ function resolveContainer(cfg, keyPath) {
   }
   return cur;
 }
-function normalizeMcpUrl(raw2) {
-  if (typeof raw2 !== "string" || !raw2.trim()) return null;
+function normalizeMcpUrl(raw) {
+  if (typeof raw !== "string" || !raw.trim()) return null;
   try {
-    const u = new URL(raw2.trim());
+    const u = new URL(raw.trim());
     const defaultPort = u.protocol === "http:" && u.port === "80" || u.protocol === "https:" && u.port === "443";
     const port = u.port && !defaultPort ? ":" + u.port : "";
     const path = u.pathname.replace(/\/+$/, "");
@@ -3846,10 +3853,15 @@ function autoRegisterAitiShim(opts) {
 }
 
 // ../aiti-devtools-agent/src/bridge-client.ts
+function trimTrailingSlashes(path) {
+  let end = path.length;
+  while (end > 0 && path.charAt(end - 1) === "/") end--;
+  return path.slice(0, end);
+}
 var AgentBridgeClient = class {
   constructor(base) {
     this._bridgeUp = false;
-    this.base = base.replace(/\/+$/, "");
+    this.base = trimTrailingSlashes(base);
   }
   /** 桥当前连通状态（probe/register 成功置 true，失败置 false） */
   get isUp() {
@@ -4104,7 +4116,7 @@ import { dirname as dirname4, join as join4, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 var PI_PLUGIN_NAMES = /* @__PURE__ */ new Set(["@aiti-ai/pi-web-bridge", "pi-web-bridge"]);
 var GUARD_FORCE_ENV = "AITI_PLUGIN_DUP_FORCE";
-var MARKER = /* @__PURE__ */ Symbol.for("aiti-ai/pi-web-bridge#registration");
+var MARKER = Symbol.for("aiti-ai/pi-web-bridge#registration");
 function defaultSettingsFiles({ agentDir, cwd = process.cwd() } = {}) {
   return [join4(agentDir, "settings.json"), join4(cwd, ".pi", "settings.json")];
 }

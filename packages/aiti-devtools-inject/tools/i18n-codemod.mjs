@@ -123,7 +123,7 @@ async function cmdApply(mapPath) {
       }
       for (let k = hits.length - 1; k >= 0; k--) {
         const h = hits[k];
-        newline = newline.slice(0, h.start) + `t('${h.en.replace(/'/g, "\\'")}')` + newline.slice(h.start + h.raw.length);
+        newline = newline.slice(0, h.start) + `t('${h.en.replace(/\\/g, "\\\\").replace(/'/g, "\\'")}')` + newline.slice(h.start + h.raw.length);
         replaced++;
       }
       lines[ln] = newline;

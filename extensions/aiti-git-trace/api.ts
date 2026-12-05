@@ -424,6 +424,7 @@ export async function handleApi(req, ctx, env) {
 
     return json({ ok: false, error: "not found" }, 404);
   } catch (e) {
-    return json({ ok: false, error: String(e?.message || e) }, 400);
+    console.error("[aiti-git-trace] api failed:", e);
+    return json({ ok: false, error: "request failed (internal error, see server log)" }, 400);
   }
 }

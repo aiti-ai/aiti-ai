@@ -154,7 +154,7 @@ function readWebLink(url: URL, text: string, depth: number): LinkServers {
     if (open) return readLink(open, depth + 1);
     return invalid("open");
   }
-  if (/\.(?:svg|png)$/i.test(path) && (host === "cursor.com" || host === "img.shields.io" || host.endsWith("githubusercontent.com"))) {
+  if (/\.(?:svg|png)$/i.test(path) && (host === "cursor.com" || host === "img.shields.io" || host === "githubusercontent.com" || host.endsWith(".githubusercontent.com"))) {
     return { error: { code: "badge-image" } };
   }
   if (host === "github.com") {

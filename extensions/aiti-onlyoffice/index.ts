@@ -45,7 +45,13 @@ function loadSecret(configDir: string | undefined): string {
 }
 
 // ── JWT HS256（零依赖，node:crypto）──
-const b64url = (buf: Buffer | string): string => Buffer.from(buf).toString("base64").replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+const b64url = (buf: Buffer | string): string => {
+  const b64 = Buffer.from(buf).toString("base64");
+  // base64 padding is at most "==": trim it without /=+$/ (end-anchor rescan)
+  let end = b64.length;
+  while (end > 0 && b64.charAt(end - 1) === "=") end--;
+  return b64.slice(0, end);
+};
 function jwtSign(payload: object, secret: string): string {
   const h = b64url(JSON.stringify({ alg: "HS256", typ: "JWT" }));
   const p = b64url(JSON.stringify(payload));

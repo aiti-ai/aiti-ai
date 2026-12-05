@@ -1,7 +1,10 @@
 // DOM factory + styles (split out from dbg-launcher.js; source block: host DOM factory)
 export function el(tag, attrs, children) {
   var node = document.createElement(tag);
-  if (attrs) for (var k in attrs) node.setAttribute(k, attrs[k]);
+  if (attrs) for (var k in attrs) {
+    if (!/^[a-zA-Z-][a-zA-Z0-9-]*$/.test(k) || k.slice(0, 2).toLowerCase() === 'on') continue; // skip unsafe attribute names (event handlers / chars outside word+dash)
+    node.setAttribute(k, attrs[k]);
+  }
   (children || []).forEach(function (c) {
     node.appendChild(typeof c === 'string' ? document.createTextNode(c) : c);
   });

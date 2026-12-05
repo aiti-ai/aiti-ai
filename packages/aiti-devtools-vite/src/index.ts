@@ -51,9 +51,17 @@ function hashOf(content: string): string {
   return createHash("sha1").update(content).digest("hex").slice(0, 8);
 }
 
+/** Trailing-slash trim without `/\/+$/` — the regex's end-anchor rescan is
+ *  quadratic on inputs like "///…/x". */
+function trimTrailingSlashes(path: string): string {
+  let end = path.length;
+  while (end > 0 && path.charAt(end - 1) === "/") end--;
+  return path.slice(0, end);
+}
+
 function originOf(server: ViteDevServer): string {
   const local = server.resolvedUrls?.local?.[0];
-  if (local) return local.replace(/\/+$/, "");
+  if (local) return trimTrailingSlashes(local);
   const addr = server.httpServer?.address();
   const port = typeof addr === "object" && addr ? addr.port : server.config.server.port;
   return `http://localhost:${port ?? 5173}`;
@@ -65,7 +73,7 @@ function matchPatterns(file: string, patterns?: (string | RegExp)[]): boolean {
 }
 
 export function aitiDevtools(opts: AitiDevtoolsOptions = {}): Plugin {
-  const prefix = (opts.prefix || "/aiti").replace(/\/+$/, "") || "/aiti";
+  const prefix = trimTrailingSlashes(opts.prefix || "/aiti") || "/aiti";
   const name = opts.name || "aiti-devtools";
   const log = opts.log || ((l: string) => console.log(l));
   // 桥数据目录：opts.dataDir → AITI_BRIDGE_DATA_DIR（与独立桥同款 env；未设 = ~/.pi/aiti-bridge 原行为）

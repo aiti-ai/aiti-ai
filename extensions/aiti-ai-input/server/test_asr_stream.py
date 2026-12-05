@@ -10,7 +10,9 @@ import numpy as np
 ZH = "/home/pi/.cache/modelscope/models/iic--SenseVoiceSmall/snapshots/master/example/zh.mp3"
 
 # 1) 载入 zh.mp3 → 16k mono PCM（torchaudio 缺 torchcodec，改用 ffmpeg 解码）
-_tmp_wav = tempfile.mktemp(suffix=".wav")
+# mkstemp: create-before-use (no TOCTOU window); ffmpeg opens the path itself so the fd is closed
+fd, _tmp_wav = tempfile.mkstemp(suffix=".wav")
+os.close(fd)
 subprocess.run(["ffmpeg", "-y", "-i", ZH, "-ar", "16000", "-ac", "1", "-f", "wav", _tmp_wav], check=True, capture_output=True)
 with wave.open(_tmp_wav, "rb") as w:
     sr = w.getframerate()

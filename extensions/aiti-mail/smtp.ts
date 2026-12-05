@@ -17,6 +17,10 @@ import net from "node:net";
 import tls from "node:tls";
 import { hostname } from "node:os";
 
+// Certificate validation defaults to ON; self-signed servers opt in per host via this
+// env switch (CodeQL js/disabling-certificate-validation — secure by default).
+const allowSelfSigned = process.env.AITI_TLS_ALLOW_SELF_SIGNED === "1";
+
 export interface SmtpConfig {
   host: string;
   port: number;
@@ -246,7 +250,7 @@ class SmtpConn {
       const s = (tls as any).connect({
         socket: raw,
         servername,
-        rejectUnauthorized: false, // 自签证书也发（自托管场景；不校验链是邮件客户端常见宽松档）
+        rejectUnauthorized: !allowSelfSigned, // secure default; AITI_TLS_ALLOW_SELF_SIGNED=1 opts out for self-signed servers
       }, () => resolve(s));
       s.once("error", (e: Error) => reject(e));
     });
@@ -285,7 +289,7 @@ export async function sendMail(cfg: SmtpConfig, mail: OutgoingMail): Promise<{ m
 
   const socket: any = await new Promise((resolve, reject) => {
     const s = secure
-      ? (tls as any).connect({ host: cfg.host, port: cfg.port, servername: cfg.host, rejectUnauthorized: false })
+      ? (tls as any).connect({ host: cfg.host, port: cfg.port, servername: cfg.host, rejectUnauthorized: !allowSelfSigned })
       : net.connect({ host: cfg.host, port: cfg.port });
     const onErr = (e: Error) => { s.destroy(); reject(new SmtpError("连接 " + cfg.host + ":" + cfg.port + " 失败：" + (e as any).message)); };
     s.once("error", onErr);

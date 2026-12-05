@@ -51,13 +51,21 @@ export interface BridgeTool {
   inputSchema: Record<string, unknown>;
 }
 
+/** Trailing-slash trim without `/\/+$/` — the regex's end-anchor rescan is
+ *  quadratic on inputs like "///…/x". */
+function trimTrailingSlashes(path: string): string {
+  let end = path.length;
+  while (end > 0 && path.charAt(end - 1) === "/") end--;
+  return path.slice(0, end);
+}
+
 export class AgentBridgeClient {
   private _bridgeUp = false;
   /** 桥地址（已剥尾部斜杠，含 /aiti 路径前缀等） */
   readonly base: string;
 
   constructor(base: string) {
-    this.base = base.replace(/\/+$/, "");
+    this.base = trimTrailingSlashes(base);
   }
 
   /** 桥当前连通状态（probe/register 成功置 true，失败置 false） */

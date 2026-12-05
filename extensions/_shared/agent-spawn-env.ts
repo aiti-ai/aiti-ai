@@ -56,8 +56,16 @@ export function registerSpawnEnvDefaults(extId: string, list: string): void {
 export function piWebSelfBase(processEnv?: Record<string, string | undefined>): string {
 	const env = processEnv ?? (process.env as Record<string, string | undefined>);
 	const port = env.PORT || "3000";
-	const basePath = (env.PI_WEB_BASE_PATH || "").replace(/\/+$/, "");
+	const basePath = trimTrailingSlashes(env.PI_WEB_BASE_PATH || "");
 	return `http://127.0.0.1:${port}${basePath}`;
+}
+
+/** Trailing-slash trim without `/\/+$/` — the regex's end-anchor rescan is
+ *  quadratic on inputs like "///…/x". */
+function trimTrailingSlashes(path: string): string {
+	let end = path.length;
+	while (end > 0 && path.charAt(end - 1) === "/") end--;
+	return path.slice(0, end);
 }
 
 /** Fully automatic injection: aiti-devtools MCP endpoint hint (carries the extension path signature; aiti-mcp-shim recognizes it and connects straight to <extBase>/mcp/mcp) */

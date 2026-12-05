@@ -39,7 +39,10 @@
   // src/launcher/dom.js
   function el(tag, attrs, children) {
     var node = document.createElement(tag);
-    if (attrs) for (var k in attrs) node.setAttribute(k, attrs[k]);
+    if (attrs) for (var k in attrs) {
+      if (!/^[a-zA-Z-][a-zA-Z0-9-]*$/.test(k) || k.slice(0, 2).toLowerCase() === "on") continue;
+      node.setAttribute(k, attrs[k]);
+    }
     (children || []).forEach(function(c) {
       node.appendChild(typeof c === "string" ? document.createTextNode(c) : c);
     });
@@ -746,7 +749,7 @@
     }
     function xpathOf(el) {
       if (!el || el.nodeType !== 1) return "";
-      if (el.id) return '//*[@id="' + String(el.id).replace(/"/g, '\\\\"') + '"]';
+      if (el.id) return '//*[@id="' + String(el.id).replace(/\\\\/g, "\\\\\\\\").replace(/"/g, '\\\\"') + '"]';
       var parts = [];
       var node = el;
       while (node && node.nodeType === 1) {
@@ -5781,7 +5784,13 @@
       }
       if (cmd === "Browser.download") {
         var a = document.createElement("a");
-        a.href = args.dataUrl || "data:text/plain," + encodeURIComponent(String(args.text || ""));
+        var dlRaw = String(args.dataUrl || "");
+        var dlUrl = "data:text/plain," + encodeURIComponent(String(args.text || ""));
+        try {
+          if (new URL(dlRaw, location.href).protocol === "data:") dlUrl = dlRaw;
+        } catch (e) {
+        }
+        a.href = dlUrl;
         a.download = args.name || "dbg-download.txt";
         document.body.appendChild(a);
         a.click();
@@ -5789,7 +5798,15 @@
         return Promise.resolve({ downloaded: a.download });
       }
       if (cmd === "Browser.openWindow") {
-        var w = window.open(args.url || "about:blank", "_blank");
+        var openRaw = String(args.url || "about:blank");
+        var w = null;
+        try {
+          var openParsed = new URL(openRaw, location.href);
+          if (openParsed.protocol === "http:" || openParsed.protocol === "https:" || openParsed.protocol === "about:" && openRaw === "about:blank") {
+            w = window.open(openParsed.href, "_blank");
+          }
+        } catch (e) {
+        }
         return Promise.resolve(w ? { opened: true } : { error: t("Popup blocked") });
       }
       if (cmd === "Browser.paste") {
@@ -6577,7 +6594,7 @@
       }
       if (!shown && !opts.noToastFallback) {
         try {
-          ctx.showPickToast("🔔 " + title + (body ? "<br>" + body : ""), 6e3);
+          ctx.showPickToast("🔔 " + escapeHtml(title) + (body ? "<br>" + escapeHtml(body) : ""), 6e3);
         } catch (e) {
         }
       }
@@ -7515,8 +7532,8 @@
         return '<span style="display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%">' + s + "</span>";
       };
       var rows = [];
-      var head = t("<b>🎯 Click to select</b> <b>&lt;") + (p.tag || "?") + "&gt;</b>";
-      if (p.rect) head += " <i>" + p.rect.w + "×" + p.rect.h + "</i>";
+      var head = t("<b>🎯 Click to select</b> <b>&lt;") + escapeHtml(p.tag || "?") + "&gt;</b>";
+      if (p.rect) head += " <i>" + escapeHtml(p.rect.w) + "×" + escapeHtml(p.rect.h) + "</i>";
       rows.push(rowHtml(head));
       if (p.text) rows.push(rowHtml("“" + escapeHtml(p.text.trim().slice(0, 60)) + "”"));
       var colors = [];
@@ -7525,11 +7542,11 @@
       if (p.fontSize) colors.push("font <i>" + escapeHtml(p.fontSize) + "</i>");
       if (colors.length) rows.push(rowHtml(colors.join(" · ")));
       if (p.component || p.file) {
-        var _fl = p.component ? p.component + " · " : "";
-        if (p.file) _fl += '<a class="dbg-open-file" data-file="' + escapeHtml(p.file).replace(/"/g, "&quot;") + '" data-line="' + (p.line || "") + '" title="' + t("Click to open in backend") + '">' + escapeHtml(p.file) + (p.line ? ":" + p.line : "") + "</a>";
+        var _fl = p.component ? escapeHtml(p.component) + " · " : "";
+        if (p.file) _fl += '<a class="dbg-open-file" data-file="' + escapeHtml(p.file).replace(/"/g, "&quot;") + '" data-line="' + escapeHtml(p.line || "") + '" title="' + t("Click to open in backend") + '">' + escapeHtml(p.file) + (p.line ? ":" + escapeHtml(p.line) : "") + "</a>";
         if (p.usedAt && (p.usedAt.file || p.usedAt.component)) {
           if (p.usedAt.file) {
-            _fl += t(' ← called at <a class="dbg-open-file" data-file="') + escapeHtml(p.usedAt.file).replace(/"/g, "&quot;") + '" data-line="' + (p.usedAt.line || "") + '" title="' + t("Click to open in backend") + '">' + escapeHtml(p.usedAt.file) + ":" + (p.usedAt.line || "") + "</a>";
+            _fl += t(' ← called at <a class="dbg-open-file" data-file="') + escapeHtml(p.usedAt.file).replace(/"/g, "&quot;") + '" data-line="' + escapeHtml(p.usedAt.line || "") + '" title="' + t("Click to open in backend") + '">' + escapeHtml(p.usedAt.file) + ":" + escapeHtml(p.usedAt.line || "") + "</a>";
           } else if (p.usedAt.component) {
             _fl += t(" ← called at ") + escapeHtml(p.usedAt.component);
           }
@@ -8229,6 +8246,13 @@
         }
         var effUrl = url || ctx.aiUrlFor();
         var _tracked = !url && !!(ctx.trackedAiUrl && ctx.trackedAiUrl());
+        var _urlOk = false;
+        try {
+          var _openParsed = new URL(effUrl, location.href);
+          _urlOk = _openParsed.protocol === "http:" || _openParsed.protocol === "https:" || _openParsed.origin === location.origin;
+        } catch (e) {
+        }
+        if (!_urlOk) return null;
         var pop = window.open(effUrl, "aiti-ai-popup", ctx.aiPopupFeatures());
         if (!pop) {
           ctx.addMsg("sys", t("⚠ Browser blocked the standalone window — fell back to in-page (click ⧉ to retry; user-gesture opens are never blocked)"));
@@ -8474,7 +8498,11 @@
       el2.textContent = "";
       if (icon) {
         var img = el("img", { class: "dbg-ai-favicon", alt: "" });
-        img.src = icon;
+        try {
+          var _iconParsed = new URL(icon, location.href);
+          if (_iconParsed.protocol === "https:" || _iconParsed.protocol === "http:" || _iconParsed.protocol === "data:" && /^data:image\//i.test(icon)) img.src = icon;
+        } catch (e) {
+        }
         el2.appendChild(img);
       }
       var txt = el("span", { class: "dbg-ai-txt" });
@@ -9815,7 +9843,7 @@
       }
       var labels = { click: t("Click"), hover: t("Hover"), key: t("Keyboard"), wheel: t("Wheel"), scroll: t("Scroll"), touch: t("Touch events"), focus: t("Focus") };
       var label = labels[category] || category || "";
-      tip.innerHTML = t("🛡 Blocked <b>") + label + t("</b> events (") + (type || category || "") + t("): page interaction frozen — use toolbar 🔒 Allow plan to let events through (Space/Tab toggles)");
+      tip.innerHTML = t("🛡 Blocked <b>") + escapeHtml(label) + t("</b> events (") + escapeHtml(type || category || "") + t("): page interaction frozen — use toolbar 🔒 Allow plan to let events through (Space/Tab toggles)");
       try {
         var _small = ctx.root.classList.contains("dbg-phys-small");
         var _vh = window.innerHeight || 800;
@@ -10302,7 +10330,7 @@
           var pr = m.payload || {};
           var res = pr.result;
           var resolve = ctx.pendingCommands[pr.requestId];
-          if (resolve) {
+          if (typeof resolve === "function") {
             delete ctx.pendingCommands[pr.requestId];
             resolve({ ok: pr.ok, result: res });
           } else console.warn("[dbg-exec] 收到 exec_result 但无 pending 命令：", pr.requestId, "· pending=", Object.keys(ctx.pendingCommands).join(","));

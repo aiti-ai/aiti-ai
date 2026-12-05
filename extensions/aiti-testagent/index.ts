@@ -76,12 +76,16 @@ function peerPatch(path: string, body: unknown): Promise<boolean> {
   if (!m) return Promise.resolve(false);
   const host = m[1]!;
   const entryPort = m[2] ?? "443";
+  // Loopback target only: the local nginx entry presents the deployment-domain
+  // wildcard cert, which cannot validate against the 127.0.0.1 connect host.
+  const connectHost = "127.0.0.1";
+  const isLoopback = connectHost === "127.0.0.1" || connectHost === "localhost" || connectHost === "::1";
   return new Promise((resolve) => {
     const req = https.request(
       {
-        host: "127.0.0.1", port: Number(entryPort), path, method: "PATCH",
+        host: connectHost, port: Number(entryPort), path, method: "PATCH",
         headers: { host: `${host}:${entryPort}`, "content-type": "application/json" },
-        rejectUnauthorized: false, timeout: 4000,
+        rejectUnauthorized: !isLoopback, timeout: 4000,
       },
       (res) => { res.resume(); const s = res.statusCode ?? 0; resolve(s >= 200 && s < 300); },
     );
@@ -344,7 +348,8 @@ async function handleApi(req: Request, ctx: ExtApiCtx): Promise<Response | null>
       return json({ ok: r.status === 200, status: r.status, data: r.data });
     }
   } catch (e: any) {
-    return json({ ok: false, error: e?.message ?? String(e) }, 500);
+    console.error("[aiti-testagent] api failed:", e);
+    return json({ ok: false, error: "internal error (see server log)" }, 500);
   }
   return null;
 }

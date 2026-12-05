@@ -636,7 +636,8 @@ async function handleApi(req: Request, ctx: { path: string[]; searchParams: URLS
     }
     return json({ ok: false, error: "not found" }, 404);
   } catch (e: any) {
-    return json({ ok: false, error: String(e?.message || e) }, 400);
+    console.error("[aiti-plan-first] api failed:", e);
+    return json({ ok: false, error: "request failed (internal error, see server log)" }, 400);
   }
 }
 

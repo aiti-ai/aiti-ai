@@ -23,9 +23,17 @@
 /** Common directory names (strip candidates: a target directory with one of these names is not taken as CWD; look upward; hard-coded per v2 user decision, not yet configurable) */
 export const DEFAULT_EXCLUDE_DIR_NAMES = ["docs", "doc", "tmp", "temp", "design", "designs"];
 
+/** Trailing-slash trim without `/\/+$/` — the regex's end-anchor rescan is
+ *  quadratic on inputs like "///…/x". */
+function trimTrailingSlashes(path: string): string {
+  let end = path.length;
+  while (end > 0 && path.charAt(end - 1) === "/") end--;
+  return path.slice(0, end);
+}
+
 /** Path normalization: Windows backslashes → slashes, trailing slashes removed. */
 export function normDir(p: string): string {
-  return String(p || "").replace(/\\/g, "/").replace(/\/+$/, "");
+  return trimTrailingSlashes(String(p || "").replace(/\\/g, "/"));
 }
 
 /** containment: a and b are equal or path prefixes of each other (same as doc-center's wsCovers; tolerant of Windows backslashes and trailing slashes). */
@@ -132,7 +140,7 @@ export function resolveNewSessionCwd(opts: {
  * Pass the path as it should finally display (the caller decides relative/absolute); this function only handles the `@` and quoting.
  */
 export function buildAtText(path: string, isDir?: boolean): string {
-  const p = isDir ? path.replace(/\\/g, "/").replace(/\/+$/, "") + "/" : path;
+  const p = isDir ? trimTrailingSlashes(path.replace(/\\/g, "/")) + "/" : path;
   return p.includes(" ") ? `@"${p}" ` : `@${p} `;
 }
 

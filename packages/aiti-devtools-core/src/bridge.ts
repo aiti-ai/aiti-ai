@@ -416,8 +416,18 @@ export function createBridge(dataDir = "", opts: { name?: string; busPublish?: (
       const fm = msg.text.match(/\[发自:\s*([^\s·\]（(]+)/);
       if (fm) srcPageId = srcPageId || fm[1].trim();
       if (!srcUrl) {
-        const um = msg.text.match(/\[发自:\s*[^\s·\]（(]+\s*·\s*([^\s（(]+)/);
-        if (um) srcUrl = um[1].trim();
+        // Sticky-anchored attempts, one per annotation-prefix occurrence: the
+        // unanchored form re-tries the prefix at every occurrence and backtracks
+        // quadratically on adversarial text. Break early when no separator exists ahead.
+        const annotUrl = /\[发自:\s*[^\s·\]（(]+\s*·\s*([^\s（(]+)/y;
+        let idx = msg.text.indexOf("[发自:");
+        while (idx >= 0 && !srcUrl) {
+          if (msg.text.indexOf("·", idx) === -1) break;
+          annotUrl.lastIndex = idx;
+          const um = annotUrl.exec(msg.text);
+          if (um) srcUrl = um[1].trim();
+          else idx = msg.text.indexOf("[发自:", idx + 1);
+        }
       }
     }
     const m = { id: randomBytes(4).toString("hex"), ...msg, pageId: srcPageId, url: srcUrl, source: msg.source || (msg.payload && msg.payload.source) || null, sourceLabel: msg.sourceLabel || (msg.payload && msg.payload.sourceLabel) || null, agentId: key, at: new Date().toISOString(), status: "pending" };
@@ -1646,10 +1656,10 @@ export function createBridge(dataDir = "", opts: { name?: string; busPublish?: (
           // instanceId space). Miss = error. Fix: the old implementation ignored args.pageId and
           // always blasted aiConns → the card popped up on other people's screens.
           const srcN = agentSrc(); // notify card badge: agent session + display name (+ target device below)
+          const raw = a.pageId ? String(a.pageId) : "";
           const notif = { kind: "notify", title: String(a.title || "🤖 The AI has a message"), body: String(a.body || a.prompt || ""), timeoutMs: clampTimeout(a.timeout), pageId: raw, async: a.async === true, agentId: a.agentId || null, t0: Date.now() };
           const rid = "notify_" + Date.now();
           if (a.pageId) {
-            const raw = String(a.pageId);
             let iid: any = ""; let frameId: any = null; let fullPageId: any = "";
             if (raw.indexOf("/") >= 0) {
               const resolved: any = resolvePageId(raw);

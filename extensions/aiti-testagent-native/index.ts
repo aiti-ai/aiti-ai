@@ -114,7 +114,8 @@ async function handleApi(req: Request, ctx: ExtApiCtx): Promise<Response | null>
       return json(await rpc("events.next", { sub_id: b.sub_id, max: 100 }));
     }
   } catch (e: any) {
-    return json({ ok: false, error: e?.message ?? String(e) }, 502);
+    console.error("[aiti-testagent-native] broker rpc failed:", e);
+    return json({ ok: false, error: "broker unreachable or bad response" }, 502);
   }
   return null;
 }

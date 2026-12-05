@@ -36,7 +36,6 @@ export function leanText(text) {
     .replace(/^>\s+/gm, "")
     .replace(/^[-*_]{3,}\s*$/gm, "")
     .replace(/[“”]/g, '"').replace(/[‘’]/g, "'")
-    .replace(/…/g, "…")
     .replace(/([\u4e00-\u9fff\u3000-\u303f\uff00-\uffef])[ \t\u00a0\u3000]+/g, "$1")
     .replace(/[ \t\u00a0\u3000]+([\u4e00-\u9fff\u3000-\u303f\uff00-\uffef])/g, "$1")
     .replace(/\n{3,}/g, "\n\n")

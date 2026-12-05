@@ -92,6 +92,14 @@ export function sameOrigin(a: string, b: string): boolean {
   }
 }
 
+/** Trailing-slash trim without `/\/+$/` — the regex's end-anchor rescan is
+ *  quadratic on inputs like "///…/x". */
+function trimTrailingSlashes(path: string): string {
+  let end = path.length;
+  while (end > 0 && path.charAt(end - 1) === "/") end--;
+  return path.slice(0, end);
+}
+
 /**
  * 地址协商解析（纯函数）。
  *
@@ -102,8 +110,8 @@ export function sameOrigin(a: string, b: string): boolean {
  *   - 其余 → external-bridge（note 提示未识别；插件层可用 probeBridge 二次确认）
  */
 export function resolveEndpoints(input: ResolveEndpointsInput): ResolvedEndpoints {
-  const prefix = (input.prefix || "/aiti").replace(/\/+$/, "") || "/";
-  const serverUrl = String(input.serverUrl || "").replace(/\/+$/, "");
+  const prefix = trimTrailingSlashes(input.prefix || "/aiti") || "/";
+  const serverUrl = trimTrailingSlashes(String(input.serverUrl || ""));
   const notes: string[] = [];
 
   let origin: string;
@@ -123,7 +131,7 @@ export function resolveEndpoints(input: ResolveEndpointsInput): ResolvedEndpoint
 
   const bridgeBase = origin + prefix;
   const cockpitUrl = bridgeBase + "/cockpit.html";
-  const aiUrl = input.aiUrl && input.aiUrl.trim() ? input.aiUrl.replace(/\/+$/, "") : cockpitUrl;
+  const aiUrl = input.aiUrl && input.aiUrl.trim() ? trimTrailingSlashes(input.aiUrl) : cockpitUrl;
 
   return {
     kind,
@@ -143,7 +151,7 @@ export function resolveEndpoints(input: ResolveEndpointsInput): ResolvedEndpoint
  * 供"裸地址未识别"场景判定：可达 → 桥；不可达 → 更可能是 aiti-agent（AI 窗）。
  */
 export async function probeBridge(bridgeBase: string, timeoutMs = 1500): Promise<boolean> {
-  const base = bridgeBase.replace(/\/+$/, "");
+  const base = trimTrailingSlashes(bridgeBase);
   const url = base + "/aiti/mcp";
   try {
     const ctrl = new AbortController();

@@ -736,6 +736,9 @@ function coerce(value: string): unknown {
 
 function setDotted(obj: Record<string, unknown>, dotted: string, value: unknown): void {
   const parts = dotted.split(".");
+  // Never walk or write through prototype-hazardous keys (CodeQL
+  // js/prototype-pollution-utility); PI_WEB_EXPOSE keys are operator input.
+  if (parts.some((p) => p === "__proto__" || p === "constructor" || p === "prototype")) return;
   let cur = obj;
   for (let i = 0; i < parts.length - 1; i++) {
     const k = parts[i];

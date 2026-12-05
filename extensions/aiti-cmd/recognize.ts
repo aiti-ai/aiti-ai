@@ -121,7 +121,7 @@ export async function verifyCommands(names: string[], cwd?: string): Promise<Map
 
 // ---------------- 危险模式 → confirm:true ----------------
 const DANGER_PATTERNS: Array<[RegExp, string]> = [
-  [/rm\s+(-[a-z]*[rf][a-z]*\s+)*[\/~]?(?:\/|\.)\s*$/im, "rm 根目录/父级"],
+  [/rm\s+(?:-[a-qs-z]*[rf][a-z]*\s+)*[\/~]?[\/.]\s*$/im, "rm 根目录/父级"],
   [/rm\s+-[a-z]*rf/im, "rm -rf"],
   [/mkfs\.|mkfs\s/im, "mkfs 格式化"],
   [/dd\s+.*of=\/dev\//im, "dd 写块设备"],
