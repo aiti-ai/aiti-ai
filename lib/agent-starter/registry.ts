@@ -114,7 +114,7 @@ export function sessionKey(agentKey: string, sessionId: string, baseDir: string 
   const agent = sanitize(agentKey || "agent", 16);
   const plain = `${agent}-${sanitize(sessionId, 40)}`;
   if (Buffer.byteLength(join(baseDir, `${plain}.sock`)) <= 100) return plain;
-  const digest = createHash("sha1").update(sessionId).digest("hex").slice(0, 16);
+  const digest = createHash("sha256").update(sessionId).digest("hex").slice(0, 16);
   return `${agent}-h${digest}`;
 }
 

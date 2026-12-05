@@ -79,6 +79,30 @@ function isPlaceholderish(v: string): boolean {
   return false;
 }
 
+/** First `\s+#` match start — `v.search(/\s+#/)` without the quadratic
+ *  whitespace rescan: the leftmost whitespace run directly followed by `#`. */
+function inlineCommentStart(v: string): number {
+  for (let hash = v.indexOf("#"); hash > 0; hash = v.indexOf("#", hash + 1)) {
+    if (!/\s/.test(v.charAt(hash - 1))) continue;
+    let start = hash - 1;
+    while (start > 0 && /\s/.test(v.charAt(start - 1))) start--;
+    return start;
+  }
+  return -1;
+}
+
+/** Value tail of a `key = value` / `key: value` line — the `\s*(.+?)\s*$`
+ *  capture without its quadratic backtracking: the remainder with its
+ *  whitespace ends removed. `undefined` where the original capture would be
+ *  whitespace-only or hold a line terminator (`.` never matched one); both
+ *  are rejected by cleanValue anyway. */
+function lineValueTail(rest: string): string | undefined {
+  let end = rest.length;
+  while (end > 0 && /\s/.test(rest.charAt(end - 1))) end--;
+  const value = rest.slice(0, end).trimStart();
+  return value && !/[\r\n\u2028\u2029]/.test(value) ? value : undefined;
+}
+
 /** Strip quotes and inline comments; reject placeholders/stop words. */
 function cleanValue(raw: string, minLength: number): string | undefined {
   let v = raw.trim();
@@ -87,7 +111,7 @@ function cleanValue(raw: string, minLength: number): string | undefined {
   if (quoted) {
     v = quoted[2];
   } else {
-    const comment = v.search(/\s+#/);
+    const comment = inlineCommentStart(v);
     if (comment > 0) v = v.slice(0, comment).trim();
   }
   if (v.length < minLength || v.length > 4096) return undefined;
@@ -167,15 +191,21 @@ export function extractStructuredSecrets(text: string, opts: { minLength?: numbe
 
   // env / INI / TOML: KEY=value, export KEY=value
   for (const line of text.split(/\r?\n/)) {
-    const eq = /^\s*(?:export\s+)?([A-Za-z_][\w.-]*)\s*=\s*(.+?)\s*$/.exec(line);
-    if (eq) pushHit(out, seen, eq[1]!, eq[2]!, "env", minLength);
+    const eq = /^\s*(?:export\s+)?([A-Za-z_][\w.-]*)\s*=/.exec(line);
+    if (eq) {
+      const value = lineValueTail(line.slice(eq[0].length));
+      if (value !== undefined) pushHit(out, seen, eq[1]!, value, "env", minLength);
+    }
   }
 
   // YAML/conf: key: value  (skip `http://`-like lines by requiring a word key)
   for (const line of text.split(/\r?\n/)) {
     if (/^\s*(?:#|\/\/|--)/.test(line)) continue;
-    const kv = /^\s*([A-Za-z_][\w.-]*)\s*:\s*(.+?)\s*$/.exec(line);
-    if (kv) pushHit(out, seen, kv[1]!, kv[2]!, "yaml", minLength);
+    const kv = /^\s*([A-Za-z_][\w.-]*)\s*:/.exec(line);
+    if (kv) {
+      const value = lineValueTail(line.slice(kv[0].length));
+      if (value !== undefined) pushHit(out, seen, kv[1]!, value, "yaml", minLength);
+    }
   }
 
   // Authorization headers

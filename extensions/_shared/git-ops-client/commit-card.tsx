@@ -19,6 +19,14 @@ import { buildAtText, openNewSessionWithExtSvc } from "../new-session-cwd";
 import { openGitReviewRange } from "./review-open.mjs";
 import { makeT } from "./i18n.mjs";
 
+/** Trailing-slash trim without `/\/+$/` — the regex's end-anchor rescan is
+ *  quadratic on inputs like "///…/x". */
+function trimTrailingSlashes(path: string): string {
+  let end = path.length;
+  while (end > 0 && path.charAt(end - 1) === "/") end--;
+  return path.slice(0, end);
+}
+
 export interface CommitCardProps {
   /** Short or full sha to show; the card (re)loads whenever it changes. */
   sha: string;
@@ -64,7 +72,7 @@ export function CommitCard(p: CommitCardProps) {
   const [toast, setToast] = useState<string | null>(null);
 
   const commitRef = () => String(info?.sha || p.sha || "");
-  const absFile = (rel: string) => String(p.repoDir || "").replace(/\/+$/, "") + "/" + rel;
+  const absFile = (rel: string) => trimTrailingSlashes(String(p.repoDir || "")) + "/" + rel;
 
   const run = useCallback(async (fn: () => Promise<void>) => {
     if (busy) return;

@@ -559,7 +559,10 @@ export function createRunner(audit: { append: (r: AuditRecord) => void; writeOut
       else if (s.pty) s.pty.write(data);
       else if (s.child) s.child.stdin.write(data);
       else s.pendingInput = (s.pendingInput || "") + data; // transport still starting
-    } catch (e) { return json({ ok: false, error: String((e as Error)?.message || e) }); }
+    } catch (e) {
+      console.error("[aiti-cmd] session input failed:", e);
+      return json({ ok: false, error: "input failed (see server log)" });
+    }
     return json({ ok: true });
   }
 
@@ -643,7 +646,10 @@ export function createRunner(audit: { append: (r: AuditRecord) => void; writeOut
       } else if (s.child) {
         try { s.child.kill("SIGTERM"); } catch {}
       }
-    } catch (e) { return json({ ok: false, error: String((e as Error)?.message || e) }); }
+    } catch (e) {
+      console.error("[aiti-cmd] session kill failed:", e);
+      return json({ ok: false, error: "kill failed (see server log)" });
+    }
     return json({ ok: true, killing: true });
   }
 

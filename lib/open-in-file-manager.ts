@@ -30,13 +30,21 @@ export function fileManagerPlatform(
   return platform === "linux" && wslDistroName(env) ? "win32" : platform;
 }
 
+/** Trailing-slash trim without `/\/+$/` — the regex's end-anchor rescan is
+ *  quadratic on inputs like "///…/x". */
+function trimTrailingSlashes(path: string): string {
+  let end = path.length;
+  while (end > 0 && path.charAt(end - 1) === "/") end--;
+  return path.slice(0, end);
+}
+
 /**
  * The Windows name of a path inside WSL: `/mnt/c/dev` is `C:\dev`, and the
  * rest of the distro is reached through `\\wsl$\<distro>`, which Windows 10
  * and 11 both serve.
  */
 export function windowsPathForWsl(posixPath: string, distro: string): string {
-  const trimmed = posixPath.replace(/\/+$/, "") || "/";
+  const trimmed = trimTrailingSlashes(posixPath) || "/";
   const mount = /^\/mnt\/([a-zA-Z])(?:\/(.*))?$/.exec(trimmed);
   if (mount) return `${mount[1].toUpperCase()}:\\${(mount[2] ?? "").replaceAll("/", "\\")}`;
   return `\\\\wsl$\\${distro}${trimmed === "/" ? "\\" : trimmed.replaceAll("/", "\\")}`;

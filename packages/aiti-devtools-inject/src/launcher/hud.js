@@ -51,8 +51,8 @@ export function initHud(ctx) {
       // 每行 display:block + nowrap + ellipsis（不折行，超宽省略）——信息全且不乱
       var rowHtml = function (s) { return '<span style="display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%">' + s + '</span>'; };
       var rows = [];
-      var head = t('<b>🎯 Click to select</b> <b>&lt;') + (p.tag || '?') + '&gt;</b>';
-      if (p.rect) head += ' <i>' + p.rect.w + '×' + p.rect.h + '</i>';
+      var head = t('<b>🎯 Click to select</b> <b>&lt;') + escapeHtml(p.tag || '?') + '&gt;</b>';
+      if (p.rect) head += ' <i>' + escapeHtml(p.rect.w) + '×' + escapeHtml(p.rect.h) + '</i>';
       rows.push(rowHtml(head));
       if (p.text) rows.push(rowHtml('“' + escapeHtml(p.text.trim().slice(0, 60)) + '”'));
       var colors = [];
@@ -62,11 +62,11 @@ export function initHud(ctx) {
       if (colors.length) rows.push(rowHtml(colors.join(' · ')));
       if (p.component || p.file) {
         // 完整路径 + 行号：折行 + word-break（不 ellipsis 截断——有空间就显示全）
-        var _fl = (p.component ? p.component + ' · ' : '');
-        if (p.file) _fl += '<a class="dbg-open-file" data-file="' + escapeHtml(p.file).replace(/"/g, '&quot;') + '" data-line="' + (p.line || '') + '" title="' + t('Click to open in backend') + '">' + escapeHtml(p.file) + (p.line ? ':' + p.line : '') + '</a>';
+        var _fl = (p.component ? escapeHtml(p.component) + ' · ' : '');
+        if (p.file) _fl += '<a class="dbg-open-file" data-file="' + escapeHtml(p.file).replace(/"/g, '&quot;') + '" data-line="' + escapeHtml(p.line || '') + '" title="' + t('Click to open in backend') + '">' + escapeHtml(p.file) + (p.line ? ':' + escapeHtml(p.line) : '') + '</a>';
         if (p.usedAt && (p.usedAt.file || p.usedAt.component)) {
           if (p.usedAt.file) {
-            _fl += t(' ← called at <a class="dbg-open-file" data-file="') + escapeHtml(p.usedAt.file).replace(/"/g, '&quot;') + '" data-line="' + (p.usedAt.line || '') + '" title="' + t('Click to open in backend') + '">' + escapeHtml(p.usedAt.file) + ':' + (p.usedAt.line || '') + '</a>';
+            _fl += t(' ← called at <a class="dbg-open-file" data-file="') + escapeHtml(p.usedAt.file).replace(/"/g, '&quot;') + '" data-line="' + escapeHtml(p.usedAt.line || '') + '" title="' + t('Click to open in backend') + '">' + escapeHtml(p.usedAt.file) + ':' + escapeHtml(p.usedAt.line || '') + '</a>';
           } else if (p.usedAt.component) {
             // 构建未注入源码路径（__file 缺失）：只显示调用组件名
             _fl += t(' ← called at ') + escapeHtml(p.usedAt.component);

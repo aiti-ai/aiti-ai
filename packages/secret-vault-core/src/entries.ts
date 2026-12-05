@@ -110,7 +110,7 @@ export function parseEnvFile(text: string): EnvPair[] {
   for (const rawLine of text.split(/\r?\n/)) {
     const line = rawLine.trim();
     if (!line || line.startsWith("#")) continue;
-    const m = /^(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*)$/.exec(line);
+    const m = /^(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=(.*)$/.exec(line);
     if (!m) continue;
     let value = m[2]!.trim();
     if ((value.startsWith('"') && value.endsWith('"')) || (value.startsWith("'") && value.endsWith("'"))) {
@@ -124,9 +124,19 @@ export function parseEnvFile(text: string): EnvPair[] {
 
 const ENV_NAME_RE = /(KEY|TOKEN|SECRET|PASSWORD|PASSWD|CREDENTIAL|AUTH|DSN)/i;
 
+/** Leading+trailing `-` trim without `/^-+|-+$/g`, whose end anchor backtracks
+ *  quadratically on dash-heavy input. */
+function trimDashes(s: string): string {
+  let start = 0;
+  let end = s.length;
+  while (start < end && s.charAt(start) === "-") start++;
+  while (end > start && s.charAt(end - 1) === "-") end--;
+  return s.slice(start, end);
+}
+
 /** Convert an environment variable name into a vault alias. */
 export function aliasFromEnvName(name: string): string {
-  return name.toLowerCase().replace(/[^a-z0-9_.-]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 64) || "env-value";
+  return trimDashes(name.toLowerCase().replace(/[^a-z0-9_.-]+/g, "-")).slice(0, 64) || "env-value";
 }
 
 export interface ImportResult {
@@ -200,6 +210,6 @@ export function findAliasForValue(store: VaultStore, value: string): string | un
 
 /** `auto-<label>-<hash8>` alias used when landing auto-detected prompt values. */
 export function suggestAutoAlias(label: string, value: string): string {
-  const slug = label.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 40) || "value";
+  const slug = trimDashes(label.toLowerCase().replace(/[^a-z0-9]+/g, "-")).slice(0, 40) || "value";
   return `auto-${slug}-${fnv1a(value)}`;
 }

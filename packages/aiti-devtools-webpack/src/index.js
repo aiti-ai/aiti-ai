@@ -15,10 +15,18 @@ import { createBridge, connectBridge, resolveEndpoints, registerMcp, loadAssets 
 
 const require = createRequire(import.meta.url);
 
+/** Trailing-slash trim without `/\/+$/` — the regex's end-anchor rescan is
+ * quadratic on inputs like '///…/x'. */
+function trimTrailingSlashes(path) {
+  let end = path.length;
+  while (end > 0 && path.charAt(end - 1) === '/') end--;
+  return path.slice(0, end);
+}
+
 export class AitiDevtoolsWebpackPlugin {
   constructor(opts = {}) {
     this.opts = opts;
-    this.prefix = (opts.prefix || '/aiti').replace(/\/+$/, '') || '/aiti';
+    this.prefix = trimTrailingSlashes(opts.prefix || '/aiti') || '/aiti';
     this.name = opts.name || 'aiti-devtools';
     this.log = opts.log || ((l) => console.log(l));
     this.staticFiles = loadAssets(opts.assetsDir);

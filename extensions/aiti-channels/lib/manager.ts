@@ -443,6 +443,14 @@ export async function start(m: ManagerOpts): Promise<{ ok: boolean; pid?: number
   return { ok: true, pid: r.pid, note: `已启动（pid ${r.pid}，plain detached），日志 ${logFile}` };
 }
 
+/** Trailing path-separator trim without `/[\\/]+$/` — the regex's end-anchor
+ *  rescan is quadratic on separator-heavy inputs. */
+function trimTrailingSeparators(path: string): string {
+  let end = path.length;
+  while (end > 0 && (path.charAt(end - 1) === "/" || path.charAt(end - 1) === "\\")) end--;
+  return path.slice(0, end);
+}
+
 /** Instance id from its dataDir: the registry maps id→dataDir 1:1, so match
  *  back (default instance ~/.cc-connect included); unknown dirs fall back to a
  *  sanitized dirname (only affects the systemd unit name, nothing functional). */
@@ -450,7 +458,7 @@ function instanceIdOfDataDir(dataDir: string): string {
   for (const inst of listInstances()) {
     if (path.resolve(inst.dataDir) === path.resolve(dataDir)) return inst.id;
   }
-  const base = path.basename(dataDir.replace(/[\\/]+$/, "")) || "default";
+  const base = path.basename(trimTrailingSeparators(dataDir)) || "default";
   return base.replace(/^\.cc-connect-?/i, "") || "default";
 }
 

@@ -54,6 +54,22 @@ async function getSkillEditRoots(): Promise<Set<string>> {
   return allowedRoots;
 }
 
+/**
+ * The path a skill edit may touch, resolved and checked against the allowed
+ * roots (the same boundary as `/api/files`, which the loader's skill paths live
+ * inside). Returns null when the path is outside every root, so the file sinks
+ * below never see an unchecked request path.
+ */
+function resolveWithinAllowedRoots(filePath: string, allowedRoots: Set<string>): string | null {
+  if (filePath.includes("\0")) return null;
+  const resolved = path.resolve(filePath);
+  for (const root of allowedRoots) {
+    const base = path.resolve(root);
+    if (resolved === base || resolved.startsWith(base + path.sep)) return resolved;
+  }
+  return null;
+}
+
 /** Edits one SKILL.md, or returns the status and message that refused it. */
 function toggleSkillFile(
   filePath: string,
@@ -63,14 +79,16 @@ function toggleSkillFile(
   // Skills are SKILL.md or *.md files. The allowed roots also hold settings,
   // auth.json and project files, whose top a frontmatter edit would break.
   if (path.extname(filePath).toLowerCase() !== ".md") return { status: 400, error: "Not a skill file" };
-  if (!existsSync(filePath)) return { status: 404, error: "file not found" };
-  if (!isExistingFilePathAllowed(filePath, allowedRoots)) {
+  const checkedPath = resolveWithinAllowedRoots(filePath, allowedRoots);
+  if (!checkedPath) return { status: 403, error: "Access denied" };
+  if (!existsSync(checkedPath)) return { status: 404, error: "file not found" };
+  if (!isExistingFilePathAllowed(checkedPath, allowedRoots)) {
     return { status: 403, error: "Access denied" };
   }
-  const content = readFileSync(filePath, "utf8");
+  const content = readFileSync(checkedPath, "utf8");
   const updated = setDisableModelInvocation(content, disableModelInvocation);
   // A skill already in the requested state keeps its file and mtime.
-  if (updated !== content) writeFileSync(filePath, updated, "utf8");
+  if (updated !== content) writeFileSync(checkedPath, updated, "utf8");
   return null;
 }
 

@@ -14,11 +14,29 @@ import { createServer } from 'node:http';
 const [listenPort = 4322, webPort = 4321, bridgePort = 8777] = process.argv.slice(2).map(Number);
 const INJECT = '<script src="/aiti/aiti-client-opencode.js" defer></script>';
 
+// Local reverse proxy over fixed loopback upstreams: resolve the incoming request
+// target against the upstream base and require it to stay on that same host with an
+// http scheme (blocks absolute-form / protocol-relative targets — SSRF guard).
+function upstreamUrl(base, raw) {
+  try {
+    const u = new URL(raw, base);
+    if (u.protocol !== 'http:' || u.host !== new URL(base).host) return null;
+    return base + u.pathname + u.search;
+  } catch { return null; }
+}
+
+// Exception text must never reach the browser as HTML: escape entities and send
+// an explicit text/plain content type.
+function escHtml(s) {
+  return String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+}
+
 const server = createServer(async (req, res) => {
   const url = req.url || '/';
   // 1) /aiti/* → 桥（同源透传）
   if (url === '/aiti' || url.startsWith('/aiti/')) {
-    const target = 'http://127.0.0.1:' + bridgePort + url;
+    const target = upstreamUrl('http://127.0.0.1:' + bridgePort, url);
+    if (!target) { res.writeHead(400); res.end(); return; }
     try {
       const chunks = [];
       req.on('data', (c) => chunks.push(c));
@@ -33,7 +51,7 @@ const server = createServer(async (req, res) => {
       res.writeHead(resp.status, Object.fromEntries(resp.headers.entries()));
       if (resp.body) { const ab = await resp.arrayBuffer(); res.end(Buffer.from(ab)); } else res.end();
     } catch (e) {
-      res.writeHead(502); res.end('bridge proxy error: ' + e.message);
+      res.writeHead(502, { 'content-type': 'text/plain; charset=utf-8' }); res.end('bridge proxy error: ' + escHtml(e.message));
     }
     return;
   }
@@ -43,7 +61,9 @@ const server = createServer(async (req, res) => {
     req.on('data', (c) => chunks.push(c));
     await new Promise((r) => req.on('end', r));
     const body = Buffer.concat(chunks);
-    const resp = await fetch('http://127.0.0.1:' + webPort + url, {
+    const upstream = upstreamUrl('http://127.0.0.1:' + webPort, url);
+    if (!upstream) { res.writeHead(400); res.end(); return; }
+    const resp = await fetch(upstream, {
       method: req.method,
       headers: { ...req.headers, host: '127.0.0.1:' + webPort },
       body: ['GET', 'HEAD'].includes(req.method) ? undefined : body,
@@ -64,7 +84,7 @@ const server = createServer(async (req, res) => {
       if (resp.body) { const ab = await resp.arrayBuffer(); res.end(Buffer.from(ab)); } else res.end();
     }
   } catch (e) {
-    res.writeHead(502); res.end('web proxy error: ' + e.message);
+    res.writeHead(502, { 'content-type': 'text/plain; charset=utf-8' }); res.end('web proxy error: ' + escHtml(e.message));
   }
 });
 server.listen(listenPort, '127.0.0.1', () => console.log('[oc-web-proxy] http://127.0.0.1:' + listenPort + '/  (web:' + webPort + ' bridge:' + bridgePort + ')'));

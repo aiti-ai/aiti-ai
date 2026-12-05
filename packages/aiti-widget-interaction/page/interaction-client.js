@@ -21,6 +21,14 @@ function requestJson(url, options) {
   });
 }
 
+/** Trailing-slash trim without `/\/+$/` — the regex's end-anchor rescan is
+ * quadratic on inputs like "///…/x". */
+function trimTrailingSlashes(path) {
+  let end = path.length;
+  while (end > 0 && path.charAt(end - 1) === "/") end--;
+  return path.slice(0, end);
+}
+
 /**
  * @param {{ baseUrl?: string, token?: string, onError?: (e: Error) => void }} [opts]
  */
@@ -28,7 +36,7 @@ export async function connectInteraction(opts = {}) {
   const params = new URLSearchParams(location.search);
   // Custom pages are opened with ?base=<broker origin>&token=<token>; the built-in
   // page is served by the broker itself and falls back to location.origin.
-  const baseUrl = String(opts.baseUrl || params.get("base") || location.origin).replace(/\/+$/, "");
+  const baseUrl = trimTrailingSlashes(String(opts.baseUrl || params.get("base") || location.origin));
   const token = opts.token !== undefined ? String(opts.token) : params.get("token") || "";
   const requests = new Map();
   const requestListeners = new Set();

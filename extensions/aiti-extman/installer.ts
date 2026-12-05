@@ -265,8 +265,16 @@ export interface InstallPlan {
 const ID_RE = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
 const NPM_NAME_RE = /^(@[A-Za-z0-9-*][A-Za-z0-9-._*]*\/)?[A-Za-z0-9][A-Za-z0-9-._]*(@[^/]+)?$/;
 
+/** Trailing path-separator trim without `/[\\/]+$/` — the regex's end-anchor
+ *  rescan is quadratic on separator-heavy inputs. */
+function trimTrailingSeparators(path: string): string {
+  let end = path.length;
+  while (end > 0 && (path.charAt(end - 1) === "/" || path.charAt(end - 1) === "\\")) end--;
+  return path.slice(0, end);
+}
+
 function idFromGitUrl(url: string): string {
-  const clean = url.replace(/[\\/]+$/, "").replace(/\.git$/, "");
+  const clean = trimTrailingSeparators(url).replace(/\.git$/, "");
   const tail = clean.split(/[\\/]/).pop() ?? clean;
   return tail.replace(/[^A-Za-z0-9._-]/g, "-");
 }

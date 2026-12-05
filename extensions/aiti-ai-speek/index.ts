@@ -461,7 +461,8 @@ async function edgeSynthToCache(
  windowsHide: true, timeout: 30000 }, (err) => (err ? reject(err) : resolve()));
     });
   } catch (e) {
-    return { ok: false, error: "edge-tts synthesis failed: " + String(e) };
+    console.error("[aiti-ai-speek] edge-tts synthesis failed:", e);
+    return { ok: false, error: "edge-tts synthesis failed (see server log)" };
   }
   lruEvict(cacheDir);
   return existsSync(file) ? { ok: true, key, file, cached: false, voice, rate } : { ok: false, error: "edge-tts produced no file" };
@@ -660,8 +661,9 @@ async function localEnsure(ctx: TtsDirs & Pick<ApiCtxLike, "services">, provider
     // A bootstrap we launched may have already failed: report it instead of "starting" for 20min.
     const prep = readPrepare(paths);
     if (String(prep?.phase || "") === "failed") {
-      localStart = { status: "failed", at: now, error: prep?.message };
-      return { running: false, starting: false, error: prep?.message, prepare: prep, baseUrl: localBaseUrl(paths, cfg), provider };
+      console.error("[aiti-ai-speek] local tts prepare failed:", prep?.message);
+      localStart = { status: "failed", at: now, error: "local tts engine failed to prepare (see server log)" };
+      return { running: false, starting: false, error: "local tts engine failed to prepare (see server log)", prepare: prep, baseUrl: localBaseUrl(paths, cfg), provider };
     }
     return { running: false, starting: true, sessionId: localStart.sessionId, prepare: prep, baseUrl: localBaseUrl(paths, cfg), provider };
   }
@@ -761,8 +763,9 @@ async function localSynthesizeBatch(ctx: TtsDirs, texts: string[], voiceIn?: str
       items.push({
         text, key, cached: false, speakable,
         code: err?.code || "http", retryable: !!err?.retryable,
-        error: String(err?.message || e).slice(0, 300),
+        error: "synthesis failed (see server log)",
       });
+      console.error("[aiti-ai-speek] batch item synthesis failed:", err?.message || e);
       // Readiness problems affect the whole batch; stop after the first one (no retry storm).
       if (err?.code === "not-ready" || err?.code === "network" || err?.code === "timeout") break;
     }
@@ -1541,7 +1544,8 @@ export default {
           try {
             renameSync(tmp, file); // atomic swap; a torn file can never be observed
           } catch (e) {
-            return json({ ok: false, error: `write failed: ${e?.message || e}` }, 500);
+            console.error("[aiti-ai-speek] rules write failed:", e);
+            return json({ ok: false, error: "write failed (see server log)" }, 500);
           }
           return json({ ok: true, rules, warnings: v.warnings });
         }
@@ -1696,7 +1700,8 @@ export default {
           localVoicesCache = { at: 0, baseUrl: "", data: null };
           return json({ ok: true, voice: entry, reloaded });
         } catch (e) {
-          return json({ ok: false, error: String((e as Error)?.message || e) }, 400);
+          console.error("[aiti-ai-speek] voice clone failed:", e);
+          return json({ ok: false, error: "voice clone failed (see server log)" }, 400);
         }
       }
 
@@ -1841,7 +1846,8 @@ export default {
         markSteerInjected(ctx.configDir, sessionId); // 先记（防并发重入）
         try { await steer(READING_PROMPT); } catch (e) {
           injectedSessions.delete(sessionId);
-          return json({ ok: false, error: String(e) }, 500);
+          console.error("[aiti-ai-speek] steer failed:", e);
+          return json({ ok: false, error: "steer failed (see server log)" }, 500);
         }
         return json({ ok: true, injected: true });
       }
@@ -1941,7 +1947,8 @@ export default {
             const buf = readFileSync(file);
             return new Response(buf, { headers: { "content-type": contentTypeOf(file), "cache-control": "public, max-age=86400", "x-tts-cache": "miss", "x-tts-engine": "local", "accept-ranges": "bytes" } });
           } catch (e) {
-            return json({ ok: false, error: String(e) }, 500);
+            console.error("[aiti-ai-speek] tts cache read failed:", e);
+            return json({ ok: false, error: "tts cache read failed (see server log)" }, 500);
           }
         }
         if (!featureEnabled("aiti-ai-speek", "tts.edge")) return json({ ok: false, error: "edge-tts disabled by feature" }, 409);
@@ -1968,7 +1975,8 @@ export default {
  windowsHide: true, timeout: 30000 }, (err) => (err ? reject(err) : resolve()));
           });
         } catch (e) {
-          return json({ ok: false, error: "edge-tts 合成失败: " + String(e) }, 500);
+          console.error("[aiti-ai-speek] edge-tts synthesis failed:", e);
+          return json({ ok: false, error: "edge-tts synthesis failed (see server log)" }, 500);
         }
         // 写盘后做一次 LRU 评估（删除够 80% MAX_BYTES 停止）
         lruEvict(cacheDir);

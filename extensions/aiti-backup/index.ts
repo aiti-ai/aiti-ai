@@ -117,8 +117,9 @@ function pump() {
   startRun(sourceId).catch((e) => {
     console.error("[aiti-backup] 启动失败 " + sourceId + "：", e?.message || e);
     current = null;
-    core.appendRun(stateDir, { at: new Date().toISOString(), sourceId, ok: false, message: String(e?.message || e) });
-    publish("aiti-backup:error", { sourceId, message: String(e?.message || e) });
+    // Run history and the event bus carry a fixed reason only; details stay in the server log.
+    core.appendRun(stateDir, { at: new Date().toISOString(), sourceId, ok: false, message: "runner failed to start (see server log)" });
+    publish("aiti-backup:error", { sourceId, message: "runner failed to start (see server log)" });
     pump();
   });
 }
@@ -249,7 +250,8 @@ export default {
             const destReal = await core.validateDestination(next.dest, srcPaths, { home, dataRoot });
             next.dest = destReal;
           } catch (e: any) {
-            return json({ ok: false, error: e?.message || String(e) }, 400);
+            console.error("[aiti-backup] destination validation failed:", e);
+            return json({ ok: false, error: "备份目的地校验失败（详见服务端日志）" }, 400);
           }
         }
         cfg = next;

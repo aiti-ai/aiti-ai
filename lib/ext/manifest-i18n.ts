@@ -48,10 +48,12 @@ function cascadeTableKey(ui18n: ManifestI18n, locale: string): string {
  */
 export function pruneI18nForLocale(ui18n: ManifestI18n | null | undefined, locale: string): ManifestI18n | null | undefined {
   if (!ui18n) return ui18n;
-  const keys = Object.keys(ui18n);
+  // Prototype-hazard keys are never treated as i18n tables/entries (CodeQL
+  // js/prototype-polluting-assignment): manifest JSON could carry "__proto__".
+  const keys = Object.keys(ui18n).filter((k) => k !== "__proto__" && k !== "constructor" && k !== "prototype");
   if (keys.length <= 1) return ui18n;
   const selected = cascadeTableKey(ui18n, locale);
-  const order = [selected, ...keys.filter((k) => k !== selected)];
+  const order = [selected, ...keys.filter((k) => k !== selected)].filter((k) => keys.includes(k));
   const seen = new Set<string>();
   const out: ManifestI18n = {};
   for (const k of keys) out[k] = {}; // preserve insertion order
@@ -59,6 +61,7 @@ export function pruneI18nForLocale(ui18n: ManifestI18n | null | undefined, local
     const table = ui18n[k] ?? {};
     for (const key of Object.keys(table)) {
       if (seen.has(key)) continue;
+      if (key === "__proto__" || key === "constructor" || key === "prototype") continue;
       seen.add(key);
       out[k][key] = table[key];
     }

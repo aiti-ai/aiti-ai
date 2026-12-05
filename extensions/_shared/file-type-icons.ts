@@ -15,6 +15,14 @@
 import { createElement as h } from "react";
 import { DOCK_ICON_NODES, dockIconReactAttrs, type DockIconNode } from "./dock-icons.ts";
 
+/** Trailing path-separator trim without `/[\\/]+$` — the regex's end-anchor
+ *  rescan is quadratic on separator-heavy inputs. */
+function trimTrailingSeparators(path: string): string {
+  let end = path.length;
+  while (end > 0 && (path.charAt(end - 1) === "/" || path.charAt(end - 1) === "\\")) end--;
+  return path.slice(0, end);
+}
+
 export type FileIconCategory =
   | "typescript" | "javascript" | "python" | "code" | "json" | "markdown" | "html" | "css"
   | "config" | "image" | "video" | "audio" | "archive" | "excel" | "sheet" | "slides"
@@ -202,7 +210,7 @@ const WHOLE_NAME_RULES: Array<{ re: RegExp; category: FileIconCategory }> = [
  *  despite the .yaml extension). Unknown names fall back to "default". */
 export function fileIconCategory(fileName: string, dir = false): FileIconCategory {
   if (dir) return "folder";
-  const name = (fileName || "").replace(/[\\/]+$/, "");
+  const name = trimTrailingSeparators(fileName || "");
   if (!name) return "default";
   for (const rule of WHOLE_NAME_RULES) {
     if (rule.re.test(name)) return rule.category;
