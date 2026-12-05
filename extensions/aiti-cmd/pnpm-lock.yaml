@@ -8,12 +8,18 @@ importers:
 
   .:
     dependencies:
+      '@aiti-ai/ext-shared':
+        specifier: ^0.1.12
+        version: 0.1.31
       command-exists:
         specifier: ^1.2.9
         version: 1.2.9
+      node-pty:
+        specifier: 1.2.0-beta.15
+        version: 1.2.0-beta.15
       shell-quote:
         specifier: ^1.10.0
-        version: 1.10.0
+        version: 1.11.0
     devDependencies:
       '@xterm/addon-fit':
         specifier: ^0.11.0
@@ -26,6 +32,9 @@ importers:
         version: 0.24.2
 
 packages:
+
+  '@aiti-ai/ext-shared@0.1.31':
+    resolution: {integrity: sha512-q0aSzfis1KYXHlD3pfuEhvRkNAgyBmoYRapCdXYc42vWL77ZbBLzVsYU4A+ZFumE1Qm4C3jN/JaMIog2NrHXZw==}
 
   '@esbuild/aix-ppc64@0.24.2':
     resolution: {integrity: sha512-thpVCb/rhxE/BnMLQ7GReQLLN8q9qbHmI55F4489/ByVg2aQaQ6kbcLb6FHkocZzQhxc4gx0sCk0tJkKBFzDhA==}
@@ -191,11 +200,19 @@ packages:
     engines: {node: '>=18'}
     hasBin: true
 
-  shell-quote@1.10.0:
-    resolution: {integrity: sha512-w1aiOKwKuRgtwAReIIj89puqg+I7GvX4IbLrvmhXbzQsj1+Zwi4VO3+fa6ZF91TWSjIxoEkKnMeHcLEODK5ZXA==}
+  node-addon-api@7.1.1:
+    resolution: {integrity: sha512-5m3bsyrjFWE1xf7nz7YXdN4udnVtXK6/Yfgn5qnahL6bCkf2yKt4k3nuTKAtT4r3IG8JNR2ncsIMdZuAzJjHQQ==}
+
+  node-pty@1.2.0-beta.15:
+    resolution: {integrity: sha512-vORSzHXi4Ofl7HemVWpuudLqCPdaQb4LfpRCUpE5HPxhp4JYscl8zZwxh11p26v2wvW24WMwnMfLjhRLixrfxA==}
+
+  shell-quote@1.11.0:
+    resolution: {integrity: sha512-JdxDPD0DBTyu08pq0kPC0xSNet/qsU07qT6IsX1AS8oO2ICNRY4ldNa8OAI6PuwAH8tG3lxEhbqmyp4Dw4036g==}
     engines: {node: '>= 0.4'}
 
 snapshots:
+
+  '@aiti-ai/ext-shared@0.1.31': {}
 
   '@esbuild/aix-ppc64@0.24.2':
     optional: true
@@ -306,4 +323,10 @@ snapshots:
       '@esbuild/win32-ia32': 0.24.2
       '@esbuild/win32-x64': 0.24.2
 
-  shell-quote@1.10.0: {}
+  node-addon-api@7.1.1: {}
+
+  node-pty@1.2.0-beta.15:
+    dependencies:
+      node-addon-api: 7.1.1
+
+  shell-quote@1.11.0: {}
