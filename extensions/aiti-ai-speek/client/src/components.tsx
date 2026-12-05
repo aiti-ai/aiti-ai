@@ -19,9 +19,9 @@ import {
   setCurrentSession, setFollow, resolvedEngine, previewVoice, previewLocalVoice, setEdgeBinPath, jumpToMessage, ensureTexts,
   ensureLocal, controlLocal, fetchLocalInfo, fetchLocalVoices, createLocalVoice, deleteLocalVoice,
   setFeatureFlagApi, setFeatureValueApi, localReady, setSettingsOpener, loadPronounceRules,
+  visibleStartHint,
 } from "./speaker";
 import { highlightSegment, clearHighlight, noteUserScroll, scrollProgrammatic, smartScrollToRow, jumpToPlayRow, isUserDrifted, resolveDrift } from "./highlight";
-import { visibleStartHint } from "./speaker";
 
 /** Canonical session id, re-rendering on change. The host shim exposes only the basic hooks
  *  (no useSyncExternalStore), so subscribe with useState + useEffect. */
@@ -231,7 +231,18 @@ export function FollowEngine(props) {
       // instead of letting it keep reading the old transcript (user report: new session, old
       // voice). chatOverlay exists only once a transcript renders, so the engine used to
       // disappear exactly here and nothing stopped playback.
-      if (!listId) { stop(); unsubscribeSession(); return; }
+      // A file-read bucket (aiti-editor "read") is owned by readFileText and has no session id —
+      // never stop it here.
+      if (!listId) {
+        if (!getState().fileBucket) stop();
+        unsubscribeSession();
+        // Reset the resume bookkeeping: coming back to the same session must resume again (the
+        // stale prevListIdRef otherwise suppressed the switch-back resume — bar showed the list
+        // but playback stayed stopped).
+        resumedRef.current = false;
+        prevListIdRef.current = null;
+        return;
+      }
       setCurrentSession(listId);
       subscribeSession(sseId, listId);
       if (!resumedRef.current) {
@@ -300,8 +311,9 @@ export function AssistantMessageAction(props) {
   const st = useSpeekState();
   const text = props?.text || "";
   const sourceId = props?.entryId || props?.messageId || null;
-  // 双 id 容错：host 可能传 root 或 agent 侧 id——以统一服务 root（active 后）为准，缺失才用 props（gate 内已按 activeSessionId 校验）
-  const sessionId = useRootSessionId() || props?.sessionId || null;
+  // The message's own session id (host prop) wins: the shared service snapshot can still point at
+  // the previous session for a frame after a switch, and this button reads THIS message.
+  const sessionId = props?.sessionId || useRootSessionId() || null;
   // 当前正在读的是不是这一条（sourceId 匹配）
   const readingThis = !!sourceId && currentSourceId() === sourceId && st.playing;
   if (!text || !text.trim()) return null;
