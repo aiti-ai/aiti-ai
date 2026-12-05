@@ -1,6 +1,3 @@
-// [fork] composer v4 has its own slash-command menu; upstream #1829's argument
-// completion (getArgumentCompletionTarget and its snapshot/escape machinery) is
-// not adopted, so these cases are kept skipped for a future merge review.
 import assert from "node:assert/strict";
 import test from "node:test";
 import { createJiti } from "jiti";
@@ -8,7 +5,7 @@ import { createJiti } from "jiti";
 const jiti = createJiti(import.meta.url, { jsx: { runtime: "automatic" }, tsconfigPaths: true });
 const { getArgumentCompletionTarget, argumentCompletionSnapshotKey, argumentCompletionIsSuppressed, argumentCompletionOwnsEscape, ownsArgumentCompletionRequest, replaceArgumentCompletion } = await jiti.import("../lib/composer-argument-completion.ts");
 
-test.skip("argument completion targets all argument text before the caret and preserves its suffix", () => {
+test("argument completion targets all argument text before the caret and preserves its suffix", () => {
   const value = "/deploy staging --dry-run now";
   const caret = "/deploy staging --dry".length;
   const target = getArgumentCompletionTarget(value, caret);
@@ -21,7 +18,7 @@ test.skip("argument completion targets all argument text before the caret and pr
   assert.equal(value.slice(0, target.start) + "production --confirm" + value.slice(target.end), "/deploy production --confirm-run now");
 });
 
-test.skip("argument parsing mirrors pi's first ASCII-space split and accepts arbitrary registered names", () => {
+test("argument parsing mirrors pi's first ASCII-space split and accepts arbitrary registered names", () => {
   assert.deepEqual(getArgumentCompletionTarget("/deploy  sta", 12), {
     commandName: "deploy",
     prefix: " sta",
@@ -36,7 +33,7 @@ test.skip("argument parsing mirrors pi's first ASCII-space split and accepts arb
   });
 });
 
-test.skip("native input during acceptance runs before the accepted snapshot is suppressed", () => {
+test("native input during acceptance runs before the accepted snapshot is suppressed", () => {
   const previousDocument = globalThis.document;
   let value = "/deploy sta";
   let selectionStart = value.length;
@@ -79,14 +76,14 @@ test.skip("native input during acceptance runs before the accepted snapshot is s
   }
 });
 
-test.skip("completion snapshots become stale when caret, selection or composer session changes", () => {
+test("completion snapshots become stale when caret, selection or composer session changes", () => {
   const original = argumentCompletionSnapshotKey("/deploy sta", 11, 11, "session-a");
   assert.notEqual(argumentCompletionSnapshotKey("/deploy sta", 10, 10, "session-a"), original);
   assert.notEqual(argumentCompletionSnapshotKey("/deploy sta", 10, 11, "session-a"), original);
   assert.notEqual(argumentCompletionSnapshotKey("/deploy sta", 11, 11, "session-b"), original);
 });
 
-test.skip("Escape is owned only by visible results or an unsuppressed pending request", () => {
+test("Escape is owned only by visible results or an unsuppressed pending request", () => {
   assert.equal(argumentCompletionOwnsEscape({ visibleResults: true, pendingRequest: false, snapshot: "current", suppressedSnapshot: null }), true);
   assert.equal(argumentCompletionOwnsEscape({ visibleResults: false, pendingRequest: true, snapshot: "current", suppressedSnapshot: null }), true);
   assert.equal(argumentCompletionOwnsEscape({ visibleResults: false, pendingRequest: true, snapshot: "current", suppressedSnapshot: "current" }), false);
@@ -94,7 +91,7 @@ test.skip("Escape is owned only by visible results or an unsuppressed pending re
   assert.equal(argumentCompletionOwnsEscape({ visibleResults: false, pendingRequest: false, snapshot: null, suppressedSnapshot: null }), false);
 });
 
-test.skip("a late completion A cannot clear request B's Escape-cancellable pending marker", async () => {
+test("a late completion A cannot clear request B's Escape-cancellable pending marker", async () => {
   let settleA;
   let settleB;
   const completionA = new Promise((resolve) => { settleA = resolve; });
@@ -126,7 +123,7 @@ test.skip("a late completion A cannot clear request B's Escape-cancellable pendi
   assert.equal(currentController, null);
 });
 
-test.skip("argument completion accepts an empty first argument and rejects command-name queries", () => {
+test("argument completion accepts an empty first argument and rejects command-name queries", () => {
   assert.deepEqual(getArgumentCompletionTarget("/deploy ", 8), {
     commandName: "deploy",
     prefix: "",
