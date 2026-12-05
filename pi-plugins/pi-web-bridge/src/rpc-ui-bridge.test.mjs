@@ -1,0 +1,257 @@
+// rpc-ui-bridge core tests: bind guards, the ack/fallback protocol, the
+// channel round-trip, and claim association. No real pi process — a mock
+// ExtensionApi (events map + handlers) is all the layer consumes.
+import { test, beforeEach } from "node:test";
+import assert from "node:assert/strict";
+import { EventEmitter } from "node:events";
+import { installRpcUiBridge, __test, REQ_CHANNEL, RES_CHANNEL, CLOSED_CHANNEL } from "./rpc-ui-bridge.ts";
+
+function mockPi() {
+  const bus = new EventEmitter();
+  const handlers = new Map();
+  const pi = {
+    events: {
+      emit: (ch, d) => bus.emit(ch, d),
+      on: (ch, h) => {
+        bus.on(ch, h);
+        return () => bus.off(ch, h);
+      },
+    },
+    on: (event, h) => {
+      if (!handlers.has(event)) handlers.set(event, []);
+      handlers.get(event).push(h);
+      return () => {};
+    },
+    getAllTools: () => [],
+    /** fire a pi extension event by hand */
+    fire: (event, payload) => {
+      for (const h of handlers.get(event) ?? []) h(payload);
+    },
+    bus,
+  };
+  return pi;
+}
+
+function baseUiContext() {
+  return {
+    mode: "rpc",
+    theme: { fg: "#fff" },
+    select: () => Promise.resolve(),
+    confirm: () => Promise.resolve(false),
+    input: () => Promise.resolve(undefined),
+    notify: () => {},
+    custom: () => Promise.resolve(undefined), // upstream rpc no-op
+  };
+}
+
+beforeEach(() => {
+  __test.resetForTest();
+  delete process.env.PI_RPC_UI_SOCKET;
+  delete process.env.PI_WEB_BRIDGE_AUTO;
+  delete process.env.PI_WEB_CHILD_MARKER;
+  // the dev shell carries real PI_WEB_* markers (PI_WEB_PKG_DIR etc.) that would
+  // trip the host guard — strip them all so each test starts from a clean slate
+  for (const k of Object.keys(process.env)) {
+    if (k.startsWith("PI_WEB_")) delete process.env[k];
+  }
+});
+
+test("no env: bind passes through untouched", () => {
+  const b = { uiContext: baseUiContext(), mode: "print" };
+  assert.equal(__test.amendBindings(b), b);
+});
+
+test("PI_WEB_* host markers suppress the layer even with AUTO=1", () => {
+  process.env.PI_WEB_BRIDGE_AUTO = "1";
+  process.env.PI_WEB_CHILD_MARKER = "1";
+  const b = { uiContext: baseUiContext(), mode: "tui" };
+  assert.equal(__test.amendBindings(b), b);
+});
+
+test("socket env: mode corrected to tui and only custom replaced (descriptors kept)", async () => {
+  process.env.PI_RPC_UI_SOCKET = "\\\\bad\\path\\no-taker";
+  const ui = baseUiContext();
+  const b = __test.amendBindings({ uiContext: ui, mode: "print", shutdownHandler: () => {} });
+  assert.equal(b.mode, "tui");
+  assert.notEqual(b.uiContext, ui);
+  assert.equal(typeof b.uiContext.custom, "function");
+  assert.notEqual(b.uiContext.custom, ui.custom);
+  assert.equal(b.uiContext.select, ui.select); // structured UI keeps the upstream channel
+  assert.equal(typeof b.uiContext.theme, "object");
+  assert.equal("shutdownHandler" in b, true); // spread keeps unrelated binding keys
+});
+
+test("AUTO without host markers: custom replaced, mode untouched", () => {
+  process.env.PI_WEB_BRIDGE_AUTO = "1";
+  const ui = baseUiContext();
+  const b = __test.amendBindings({ uiContext: ui, mode: "tui" });
+  assert.equal(b.mode, "tui");
+  assert.notEqual(b.uiContext.custom, ui.custom);
+});
+
+test("delegate falls back to the original custom when nothing acks (dead socket)", async () => {
+  process.env.PI_RPC_UI_SOCKET = "/nonexistent/aiti-ui-test.sock";
+  const ui = baseUiContext();
+  let terminalCalls = 0;
+  ui.custom = () => {
+    terminalCalls += 1;
+    return Promise.resolve("terminal");
+  };
+  const b = __test.amendBindings({ uiContext: ui, mode: "rpc" });
+  const value = await b.uiContext.custom(() => ({ render: () => ["x"] }));
+  assert.equal(value, "terminal");
+  assert.equal(terminalCalls, 1);
+});
+
+test("channel round-trip: accepted → page result settles the delegate", async () => {
+  process.env.PI_WEB_BRIDGE_AUTO = "1";
+  const pi = mockPi();
+  installRpcUiBridge(pi);
+  // a page is attached: the bridge acks synchronously, then the page answers.
+  // The factory claims a tool card (like ask-user does) — an unclaimed card
+  // ignores result answers by design (same as pi-web's settleClaimedCustomUi).
+  pi.fire("tool_execution_start", { toolCallId: "tc1", toolName: "ask_user" });
+  let attached = true;
+  pi.bus.on(REQ_CHANNEL, (data) => {
+    const frame = data?.frame;
+    if (!frame) return;
+    if (!attached) pi.events.emit(RES_CHANNEL, { id: frame.id, kind: "declined" });
+    else {
+      pi.events.emit(RES_CHANNEL, { id: frame.id, kind: "accepted" });
+      setTimeout(() => pi.events.emit(RES_CHANNEL, { id: frame.id, kind: "result", value: { picked: "a" } }), 5);
+    }
+  });
+  const ui = baseUiContext();
+  const b = __test.amendBindings({ uiContext: ui, mode: "tui" });
+  const value = await b.uiContext.custom(() => {
+    pi.events.emit("pi-web/v1/claim-ui", { toolCallId: "tc1" });
+    return { render: () => ["x"] };
+  });
+  assert.deepEqual(value, { picked: "a" });
+});
+
+test("channel with no page: sync decline falls back to the terminal", async () => {
+  process.env.PI_WEB_BRIDGE_AUTO = "1";
+  const pi = mockPi();
+  installRpcUiBridge(pi);
+  let terminalCalls = 0;
+  const ui = baseUiContext();
+  ui.custom = () => {
+    terminalCalls += 1;
+    return Promise.resolve("terminal");
+  };
+  const b = __test.amendBindings({ uiContext: ui, mode: "tui" });
+  const value = await b.uiContext.custom(() => ({ render: () => ["x"] }));
+  assert.equal(value, "terminal");
+  assert.equal(terminalCalls, 1);
+});
+
+test("first result wins; the late one is ignored (settled guard)", async () => {
+  process.env.PI_WEB_BRIDGE_AUTO = "1";
+  const pi = mockPi();
+  installRpcUiBridge(pi);
+  pi.fire("tool_execution_start", { toolCallId: "tc2", toolName: "ask_user" });
+  pi.bus.on(REQ_CHANNEL, (data) => {
+    const frame = data?.frame;
+    if (!frame) return;
+    pi.events.emit(RES_CHANNEL, { id: frame.id, kind: "accepted" });
+    setTimeout(() => pi.events.emit(RES_CHANNEL, { id: frame.id, kind: "result", value: "first" }), 1);
+    setTimeout(() => pi.events.emit(RES_CHANNEL, { id: frame.id, kind: "result", value: "second" }), 2);
+  });
+  const ui = baseUiContext();
+  const b = __test.amendBindings({ uiContext: ui, mode: "tui" });
+  const value = await b.uiContext.custom(() => {
+    pi.events.emit("pi-web/v1/claim-ui", { toolCallId: "tc2" });
+    return { render: () => ["x"] };
+  });
+  assert.equal(value, "first");
+});
+
+test("id-less decline (bridge stopped): pending resolves declined → terminal fallback", async () => {
+  process.env.PI_WEB_BRIDGE_AUTO = "1";
+  const pi = mockPi();
+  installRpcUiBridge(pi);
+  let terminalCalls = 0;
+  const ui = baseUiContext();
+  ui.custom = () => {
+    terminalCalls += 1;
+    return Promise.resolve("terminal");
+  };
+  const b = __test.amendBindings({ uiContext: ui, mode: "tui" });
+  let accepted = false;
+  pi.bus.on(REQ_CHANNEL, () => {
+    // page attached at open time…
+    if (!accepted) {
+      accepted = true;
+      // …but the bridge stops right after the ack
+      setTimeout(() => pi.events.emit(RES_CHANNEL, { kind: "declined" }), 2);
+    }
+  });
+  const value = await b.uiContext.custom(() => ({ render: () => ["x"] }));
+  assert.equal(value, "terminal");
+  assert.equal(terminalCalls, 1);
+});
+
+test("claim: a tool card claim from the factory's synchronous part reaches the host", async () => {
+  process.env.PI_WEB_BRIDGE_AUTO = "1";
+  const pi = mockPi();
+  installRpcUiBridge(pi);
+  pi.fire("tool_execution_start", { toolCallId: "tc1", toolName: "ask_user" });
+  const seen = [];
+  pi.bus.on(REQ_CHANNEL, (data) => {
+    const frame = data?.frame;
+    if (!frame) return;
+    seen.push(frame);
+    pi.events.emit(RES_CHANNEL, { id: frame.id, kind: "result", value: null });
+  });
+  const ui = baseUiContext();
+  const b = __test.amendBindings({ uiContext: ui, mode: "tui" });
+  await b.uiContext.custom(() => {
+    // the factory's synchronous part: ask-user emits its claim here
+    pi.events.emit("pi-web/v1/claim-ui", { toolCallId: "tc1" });
+    return { render: () => ["q"] };
+  });
+  assert.equal(seen.length, 1);
+  assert.equal(seen[0].toolCallId, "tc1");
+  assert.equal(seen[0].toolName, "ask_user");
+  // no card registered anywhere → no webCard upgrade (ANSI panel path stays)
+  assert.equal(seen[0].webCard, undefined);
+});
+
+test("message answer reaches the claimed command card's onMessage and re-renders", async () => {
+  process.env.PI_WEB_BRIDGE_AUTO = "1";
+  const pi = mockPi();
+  installRpcUiBridge(pi);
+  const messages = [];
+  const frames = [];
+  pi.bus.on(REQ_CHANNEL, (data) => {
+    const frame = data?.frame;
+    if (!frame) return;
+    frames.push(frame);
+    pi.events.emit(RES_CHANNEL, { id: frame.id, kind: "accepted" });
+    // command card claim (entry form): the factory's sync part already emitted it;
+    // here the page answers with a message, then done via result.
+    if (frames.length === 1) {
+      pi.events.emit(RES_CHANNEL, { id: frame.id, kind: "message", message: { move: "e2e4" } });
+      pi.events.emit(RES_CHANNEL, { id: frame.id, kind: "result", value: "closed" });
+    }
+  });
+  const ui = baseUiContext();
+  const b = __test.amendBindings({ uiContext: ui, mode: "tui" });
+  let renderCount = 0;
+  const value = await b.uiContext.custom(() => {
+    // the factory's synchronous part: tic-tac-toe names its card + message sink
+    pi.events.emit("pi-web/v1/claim-ui", {
+      entry: "./web/board.ts",
+      placement: "panel",
+      onMessage: (m) => messages.push(m),
+    });
+    renderCount += 1;
+    return { render: () => ["board v" + renderCount], dispose: () => {} };
+  });
+  assert.deepEqual(messages, [{ move: "e2e4" }]);
+  assert.equal(value, "closed");
+  // the message re-rendered the card (frame 2 carries the updated lines); the
+  // later result settled it, so nothing is sent after the close frame
+  assert.equal(frames.length, 2);
+});

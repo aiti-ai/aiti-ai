@@ -23,8 +23,10 @@ export function PluginUiCard({ sessionId, request, title, fill = false, onAnswer
 }) {
   const requestId = request.id;
   const loadModule = useCallback(
-    () => loadWebCardModule({ session: sessionId, request: requestId }),
-    [requestId, sessionId],
+    () => request.webCard && "source" in request.webCard && typeof request.webCard.source === "string"
+      ? Promise.resolve(request.webCard.source)
+      : loadWebCardModule({ session: sessionId, request: requestId }),
+    [request, requestId, sessionId],
   );
   const onFailed = useCallback(() => {}, []);
   const props = request.webCard && "placement" in request.webCard ? request.webCard.props : undefined;
