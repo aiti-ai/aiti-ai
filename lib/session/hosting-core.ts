@@ -100,6 +100,8 @@ export type HostingDeps = {
   startRpcSession(id: string, sessionFile: string, cwd?: string, options?: Record<string, unknown>): Promise<unknown>;
   createSessionHandle(options: Record<string, unknown>): Promise<unknown>;
   stopIdleRpcSession(id: string, opts?: { force?: boolean; timeoutMs?: number }): Promise<"stopped" | "running" | "not-alive" | "missing" | "still-alive">;
+  /** Destroy a live rpc session regardless of its running state (force stop path; never throws). */
+  destroyRpcSession(id: string): "destroyed" | "missing";
   removeHandle(id: string): void;
   /** Register an existing handle under an additional lookup key (native / page id). */
   aliasHandle(id: string, handle: unknown): void;
@@ -457,18 +459,28 @@ export async function describeHostingWith(deps: HostingDeps, id: string): Promis
   };
 }
 
-async function stopLiveIdle(deps: HostingDeps, info: HostingInfo): Promise<void> {
+async function stopLiveIdle(deps: HostingDeps, info: HostingInfo, opts?: { force?: boolean }): Promise<void> {
+  const force = opts?.force === true;
   const rpc = deps.getRpcSession(info.nativeSessionId) ?? deps.getRpcSession(info.sessionId);
   if (rpc?.isAlive()) {
-    if (rpc.isRunning()) {
+    if (rpc.isRunning() && force) {
+      // Force stop: abandon the running turn outright — destroy the wrapper
+      // (abortBash + cancelExtensionUi + dispose) instead of the graceful
+      // idle-only shutdown. This is the stop button's last-resort path for a
+      // turn that can no longer be unwound (e.g. a tool execute blocked
+      // forever on a UI answer).
+      deps.destroyRpcSession(info.nativeSessionId);
+    } else if (rpc.isRunning()) {
       throw new HostingError(409, "session_running", "the session is running; stop the current turn before switching hosting");
-    }
-    const verdict = await deps.stopIdleRpcSession(info.nativeSessionId);
-    if (verdict === "running") {
-      throw new HostingError(409, "session_running", "the session is running; stop the current turn before switching hosting");
-    }
-    if (verdict === "still-alive") {
-      throw new HostingError(503, "stop_failed", "the current in-process runtime did not stop");
+    } else {
+      const verdict = await deps.stopIdleRpcSession(info.nativeSessionId);
+      if (verdict === "running") {
+        throw new HostingError(409, "session_running", "the session is running; stop the current turn before switching hosting");
+      }
+      if (verdict === "still-alive" && !force) {
+        throw new HostingError(503, "stop_failed", "the current in-process runtime did not stop");
+      }
+      // still-alive under force: fall through — handle removal + wrapper kill below
     }
   }
 
@@ -497,27 +509,25 @@ async function stopLiveIdle(deps: HostingDeps, info: HostingInfo): Promise<void>
 /**
  * Stop a session's live agent process (the session file/history is kept).
  *
- * This backs the hosting panel's stop button next to the PID row: an idle
- * subprocess or detached wrapper has no other kill entry on the web side.
- * Stop goes through the hosting layer — wrapper.kill() (control frame +
- * registry/socket/unit cleanup), handle.dispose(), stopIdleRpcSession() — not
- * a raw pid signal, so no stale registry entries or orphaned wrappers are
- * left behind. Running turns are rejected: abort the turn first (the
- * composer's stop button owns that); TUI-owned sessions must be stopped in
- * the terminal.
+ * This backs the hosting panel's stop button next to the PID row, and it
+ * deliberately does NOT depend on the turn stopping first: a running turn is
+ * abandoned outright (force path). The composer's stop can hang forever when
+ * a tool execute is blocked on a UI answer (e.g. ask_user with no answerer),
+ * and this button exists precisely as the way out of that dead end. Stop goes
+ * through the hosting layer — wrapper.kill() (control frame + registry/socket/
+ * unit cleanup), handle.dispose(), stopIdleRpcSession() — not a raw pid
+ * signal, so no stale registry entries or orphaned wrappers are left behind.
+ * TUI-owned sessions must still be stopped in the terminal.
  */
 export async function stopHostingWith(deps: HostingDeps, id: string): Promise<StopResult> {
   const info = await describeHostingWith(deps, id);
-  if (info.running) {
-    throw new HostingError(409, "session_running", "the session is running; stop the current turn before stopping the process");
-  }
   if (!info.alive) {
     throw new HostingError(409, "not_alive", "the session has no live process to stop");
   }
   if (info.mode === "tui-bridge") {
     throw new HostingError(409, "tui_bridge", "the session is owned by a TUI terminal; stop it in the terminal");
   }
-  await stopLiveIdle(deps, info);
+  await stopLiveIdle(deps, info, { force: true });
   // Even when the cached mode says direct, a stale wrapper may still hold the
   // native session (same rationale as the switch path).
   const wrapperState = await deps.killWrapperFor(info.nativeSessionId);

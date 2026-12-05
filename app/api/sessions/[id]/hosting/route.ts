@@ -20,8 +20,10 @@ export const runtime = "nodejs";
  *   Running sessions are rejected (the hosting strategy is fixed at spawn time).
  *
  * DELETE /api/sessions/[id]/hosting
- *   Stop the session's live agent process (idle only; the session file/history
- *   is kept). Backs the badge panel's stop button next to the PID row.
+ *   Stop the session's live agent process — force semantics: does not require
+ *   the turn to stop first, a running turn is abandoned (the session
+ *   file/history is kept). Backs the badge panel's stop button next to the
+ *   PID row.
  */
 
 function failure(error: unknown): Response {

@@ -6,7 +6,7 @@
  * switch requests per session (two clicks must never spawn two agents).
  */
 import { resolveSessionPath, readSessionHeader, findBridgeSessionFileById } from "../session-reader.ts";
-import { getRpcSession, startRpcSession, stopIdleRpcSession } from "../rpc-manager.ts";
+import { getRpcSession, startRpcSession, stopIdleRpcSession, destroyRunningRpcSession } from "../rpc-manager.ts";
 import { getHandle, listAllHandles, putHandleAt, removeHandle } from "./handle-store.ts";
 import { createSessionHandle, detachSupport, findAliveHandleById, openExternalSession } from "./index.ts";
 import { getBridgeRunningIds, bridgePidForSession } from "./bridge-running.ts";
@@ -97,6 +97,7 @@ const defaultDeps: HostingDeps = {
   createSessionHandle: async (options) =>
     createSessionHandle(options as Parameters<typeof createSessionHandle>[0]),
   stopIdleRpcSession,
+  destroyRpcSession: destroyRunningRpcSession,
   removeHandle,
   aliasHandle: (id, handle) => {
     if (id && handle) putHandleAt(id, handle as Parameters<typeof putHandleAt>[1]);

@@ -214,11 +214,12 @@ function QuotaRow(props: { sessionId: string }) {
   );
 }
 
-/** Stop button rendered right after the PID value: an idle process can be stopped
- * here — the exact state where no other stop entry exists on the web side.
- * Running turns disable it (the composer's stop owns the turn); TUI-owned
- * sessions are stopped in the terminal. Goes through the hosting layer
- * (wrapper.kill / handle.dispose / rpc shutdown), not a raw pid signal. */
+/** Stop button rendered right after the PID value: the process-level stop
+ * that never depends on the turn stopping first. A running turn is abandoned
+ * outright — the composer's stop can hang forever when a tool execute blocks
+ * on a UI answer, and this button is the way out of exactly that dead end.
+ * TUI-owned sessions are stopped in the terminal. Goes through the hosting
+ * layer (wrapper.kill / handle.dispose / rpc shutdown), not a raw pid signal. */
 function StopProcessButton(props: {
   info: HostingInfo;
   controller: HostingController;
@@ -226,13 +227,13 @@ function StopProcessButton(props: {
 }) {
   const { info, controller } = props;
   const busy = controller.stopping;
-  const disabled = busy || info.running || info.mode === "tui-bridge";
+  const disabled = busy || info.mode === "tui-bridge";
   const title = busy
     ? tOr("badge.stopping", "Stopping…")
-    : info.running
-      ? tOr("badge.stop.runningHint", "Running — stop the turn first")
-      : info.mode === "tui-bridge"
-        ? t("badge.bridgeNotice")
+    : info.mode === "tui-bridge"
+      ? t("badge.bridgeNotice")
+      : info.running
+        ? tOr("badge.stop.runningHint", "Running — clicking force-stops the process and abandons the turn")
         : info.mode === "in-process"
           ? tOr("badge.stop.inProcess", "Stop the in-process runtime (pi-web itself is not affected)")
           : tOr("badge.stop.title", "Stop process");
