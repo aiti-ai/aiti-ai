@@ -1361,8 +1361,8 @@ export function initSuggest(apiUrl: (p: string) => string) {
   function sugAppRow(it, i) {
     const h = (it && it.item) || {};
     const row = document.createElement("div");
-    row.style.cssText = "padding:7px 12px;borderRadius:8px;cursor:pointer;min-width:0;font-size:13px;line-height:1.5;touch-action:manipulation;transition:background .12s;display:flex;gap:8px;align-items:center;";
-    if (i === SUG.idx) row.style.background = "color-mix(in srgb, var(--accent, #2563eb) 18%, transparent)";
+    row.style.cssText = "padding:8px 10px;border:1px solid var(--border,#e0e0e0);borderRadius:7px;background:var(--bg-panel,#fafafa);cursor:pointer;min-width:0;font-size:13px;line-height:1.45;touch-action:manipulation;transition:background .12s,border-color .12s;display:flex;gap:8px;align-items:center;box-sizing:border-box;";
+    if (i === SUG.idx) { row.style.borderColor = "var(--accent, #2563eb)"; row.style.background = "var(--bg-selected, color-mix(in srgb, var(--accent, #2563eb) 12%, transparent))"; }
     row.addEventListener("mouseenter", () => { if (i !== SUG.idx) row.style.background = "color-mix(in srgb, var(--accent, #2563eb) 10%, transparent)"; });
     row.addEventListener("mouseleave", () => { if (i !== SUG.idx) row.style.background = ""; });
     const badge = document.createElement("span");
@@ -1397,8 +1397,8 @@ export function initSuggest(apiUrl: (p: string) => string) {
   // `#` session candidate row (desktop popup): badge + title + project · message count.
   function sugSessionRow(it, i) {
     const row = document.createElement("div");
-    row.style.cssText = "padding:7px 12px;borderRadius:8px;cursor:pointer;min-width:0;font-size:13px;line-height:1.5;touch-action:manipulation;transition:background .12s;display:flex;gap:8px;align-items:center;";
-    if (i === SUG.idx) row.style.background = "color-mix(in srgb, var(--accent, #2563eb) 18%, transparent)";
+    row.style.cssText = "padding:8px 10px;border:1px solid var(--border,#e0e0e0);borderRadius:7px;background:var(--bg-panel,#fafafa);cursor:pointer;min-width:0;font-size:13px;line-height:1.45;touch-action:manipulation;transition:background .12s,border-color .12s;display:flex;gap:8px;align-items:center;box-sizing:border-box;";
+    if (i === SUG.idx) { row.style.borderColor = "var(--accent, #2563eb)"; row.style.background = "var(--bg-selected, color-mix(in srgb, var(--accent, #2563eb) 12%, transparent))"; }
     row.addEventListener("mouseenter", () => { if (i !== SUG.idx) row.style.background = "color-mix(in srgb, var(--accent, #2563eb) 10%, transparent)"; });
     row.addEventListener("mouseleave", () => { if (i !== SUG.idx) row.style.background = ""; });
     const badge = document.createElement("span");
@@ -1437,13 +1437,24 @@ export function initSuggest(apiUrl: (p: string) => string) {
     pop.id = "aiti-suggest-popup";
     pop.style.cssText = [
       "position:fixed", "left:" + rect.left + "px", "top:-10000px", // 先离屏测量实际高度，下方空间不足再向上弹
-      "width:" + Math.max(rect.width, 260) + "px", "maxHeight:240px", "overflow-y:auto",
-      "z-index:2147483000", "background:var(--bg-panel, #f5f5f5)", "color:var(--text, #1a1a1a)",
-      "border:1px solid var(--border, #e0e0e0)", "borderRadius:10px", "boxShadow:0 6px 24px rgba(0,0,0,.35)",
-      "fontSize:13px", "lineHeight:1.4", "padding:4px", "boxSizing:border-box",
+      "width:" + Math.max(rect.width, 260) + "px", "maxHeight:min(48vh, 360px)", "overflow-y:auto",
+      "z-index:2147483000", "background:var(--bg, #fff)", "color:var(--text, #1a1a1a)",
+      "border:1px solid var(--border, #e0e0e0)", "borderRadius:8px", "boxShadow:0 -6px 20px rgba(0,0,0,0.12)",
+      "fontSize:13px", "lineHeight:1.4", "padding:0", "boxSizing:border-box",
     ].join(";");
     let hotRow: HTMLElement | null = null;   // highlighted row (scrolled into view after positioning)
     document.body.appendChild(pop);
+      {
+        const header = document.createElement("div");
+        header.style.cssText = "padding:8px 10px;border-bottom:1px solid var(--border,#e0e0e0);display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:11px;color:var(--text-dim,#6b7280);flex-shrink:0";
+        const title = document.createElement("span");
+        title.textContent = (SUG.title || "Suggestions") + " · " + SUG.items.length;
+        const hint = document.createElement("span");
+        hint.textContent = "Tab / Enter";
+        hint.style.cssText = "font-family:var(--font-mono,ui-monospace,monospace)";
+        header.append(title, hint);
+        pop.appendChild(header);
+      }
       let lastGroup = null;
       let target = pop;
       SUG.items.forEach((it, i) => {
@@ -1451,10 +1462,10 @@ export function initSuggest(apiUrl: (p: string) => string) {
           lastGroup = it.group;
           const gh = document.createElement("div");
           gh.textContent = it.group;
-          gh.style.cssText = "padding:6px 12px 2px;font-size:10px;font-weight:600;letter-spacing:.04em;text-transform:uppercase;opacity:.6";
+          gh.style.cssText = "padding:8px 10px 4px;font-size:10px;font-weight:600;letter-spacing:.04em;text-transform:uppercase;color:var(--text-dim,#6b7280);";
           pop.appendChild(gh);
           const grid = document.createElement("div");
-          grid.style.cssText = "display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:4px;padding:0 2px;";
+          grid.style.cssText = "display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:6px;padding:6px 8px;";
           pop.appendChild(grid);
           target = grid;
         }
@@ -1468,10 +1479,11 @@ export function initSuggest(apiUrl: (p: string) => string) {
         // 被压到只剩一个字符（用户实测「方案先行」只显示「方」）——长收藏场景左右布局天然不成立，
         // 改为 name 独占一行（完整显示，超长才省略）+ prev 块级 clamp 3 行
         const row = document.createElement("div");
-        row.style.cssText = "padding:7px 12px;borderRadius:8px;cursor:pointer;min-width:0;font-size:13px;line-height:1.5;touch-action:manipulation;transition:background .12s;display:flex;gap:8px;align-items:flex-start;";
+        row.style.cssText = "padding:8px 10px;border:1px solid var(--border,#e0e0e0);borderRadius:7px;background:var(--bg-panel,#fafafa);cursor:pointer;min-width:0;font-size:13px;line-height:1.45;touch-action:manipulation;transition:background .12s,border-color .12s;display:flex;gap:8px;align-items:flex-start;box-sizing:border-box;";
         if (i === SUG.idx) {
           hotRow = row;
-          row.style.background = "color-mix(in srgb, var(--accent, #2563eb) 18%, transparent)";
+          row.style.borderColor = "var(--accent, #2563eb)";
+          row.style.background = "var(--bg-selected, color-mix(in srgb, var(--accent, #2563eb) 12%, transparent))";
           row.style.color = "var(--text, #1a1a1a)";
         } else {
           row.style.color = "inherit";
@@ -1750,12 +1762,15 @@ export function initSuggest(apiUrl: (p: string) => string) {
     const ta = SUG.ta;
     if (!ta || e.target !== ta) return;
     // slash/@/历史 picker 打开时键盘全归它们：不拦截 Tab/Enter/↑↓/Esc（否则 @文件 picker 的 Tab 选定/Enter 确认收不到）
-    if (AC.extra && AC.extra.menuOpen) { sugClose(); return; }
+    // Command context: this extension's palette owns the keys (the host slash menu state from the
+    // same value must not close it); otherwise host menus keep the keys as before.
+    if (!inCommandContext(ta) && AC.extra && AC.extra.menuOpen) { sugClose(); return; }
     // Esc=只关候选不落到宿主：运行中任务不被误停（stopPropagation 后事件到不了 textarea 的 onKeyDown）
     if (e.key === "Escape") { keyConsumedAt = e.timeStamp; e.preventDefault(); e.stopPropagation(); sugClose(); return; }
     if (e.key === "ArrowDown" || e.key === "ArrowUp") {
       keyConsumedAt = e.timeStamp;
       e.preventDefault();
+      e.stopPropagation();
       const n = SUG.items.length || 1;
       // ↑↓=用户显式选择（只切高亮不上屏）：未选择时 ↓ 进入第一条、↑ 进入最后一条；已选择则循环步进
       SUG.moved = true;
@@ -1830,6 +1845,7 @@ export function initSuggest(apiUrl: (p: string) => string) {
     if ((ta.value || "") !== value || (ta.selectionStart ?? 0) !== caret) return;
     const list = Array.isArray(items) ? items : [];
     if (!list.length) { sugClose(); return; }
+    SUG.title = "Arguments";
     SUG.q = value;
     SUG.ta = ta;
     SUG.anchorStart = target.start;
@@ -1850,6 +1866,7 @@ export function initSuggest(apiUrl: (p: string) => string) {
   /** Command candidates for a bare `/name`: the host's grouped command list, plus app hints. */
   async function sugCommandPalette(ta) {
     const value = ta.value || "";
+    try { console.log("[AI input][dbg] cmdPalette", { value, groups: Array.isArray(AC.extra && AC.extra.groupedSlashCommands) ? AC.extra.groupedSlashCommands.length : null }); } catch (e) {}
     const query = value.trimStart().slice(1).trim().toLowerCase();
     const groups = AC.extra && AC.extra.groupedSlashCommands;
     const commands = [];
@@ -1871,7 +1888,9 @@ export function initSuggest(apiUrl: (p: string) => string) {
     if ((ta.value || "") !== value) return; // superseded
     const appItems = (apps || []).map((h) => ({ kind: "app", name: h.label || h.id, text: "", item: h, display: barLabel("app"), group: "apps" }));
     const items = [...commands, ...appItems];
+    try { console.log("[AI input][dbg] cmdPalette result", { commands: commands.length, apps: appItems.length }); } catch (e) {}
     if (!items.length) { sugClose(); return; }
+    SUG.title = "Commands";
     SUG.q = value;
     SUG.ta = ta;
     SUG.anchorStart = 0;
