@@ -191,6 +191,8 @@ export const zhTWLocale: LocalePlugin = {
     "codemode.status.error": "失敗",
     "codemode.status.cancelled": "已取消",
     "agentSwitcher.title": "Agents",
+    "agentSwitcher.emptyTitle": "這裡會顯示 Agent 會話家族",
+    "agentSwitcher.emptyBody": "啟動一個會話後，它的子 Agent（艦隊 worker）、側聊都會收進這個面板——可切換、可查看唯讀輸出。當前還沒有已打開的會話。",
     "agentSwitcher.titleRunning": "Agents：{count} 個執行中",
     "agentSwitcher.main": "主 Agent",
     "agentSwitcher.subagent": "子 Agent",
