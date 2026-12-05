@@ -143,12 +143,12 @@ test("aiti_* MCP tools keep working on the deduped device view", { timeout: 3000
   // ---- 6) unknown target: error, no crash, no delivery ----
   const r5 = await mcpTool(A.base, "aiti_pair_send", { to: "no-such-device", text: "nowhere" });
   assert.equal(r5.isError, true, "无匹配设备 → isError");
-  assert.ok(/无匹配设备/.test(r5.text), "错误信息可读: " + r5.text);
+  assert.ok(/no matching device|not connected|offline/.test(r5.text), "错误信息可读: " + r5.text);
 
   // ---- 7) omitted target: still refused (blast guard), never a silent broadcast ----
   const r6 = await mcpTool(A.base, "aiti_pair_send", { text: "no target" });
   assert.equal(r6.isError, true, "缺省 to 仍然拒绝");
-  assert.ok(/不再默认群发/.test(r6.text), "缺省群发守卫保留");
+  assert.ok(/default broadcast is no longer allowed|to not specified/.test(r6.text), "缺省群发守卫保留");
   assert.equal(win.received.filter((m) => m.type === "pair_msg" && m.text === "no target").length, 0, "守卫后无投递");
 });
 

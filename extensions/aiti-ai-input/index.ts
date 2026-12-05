@@ -436,7 +436,8 @@ async function asrLaunchViaCmd(_req: Request): Promise<{ ok: boolean; sessionId?
     if (!r || !r.ok) return { ok: false, error: r?.error || "aiti-cmd 拒绝执行" };
     return { ok: true, sessionId: r.sessionId, queued: r.queued === true, position: r.position };
   } catch (e) {
-    return { ok: false, error: String((e as Error)?.message || e) };
+    console.error("[aiti-ai-input] asr self-heal launch failed:", e);
+    return { ok: false, error: "asr launch failed (see server log)" };
   }
 }
 
@@ -1353,7 +1354,8 @@ export default {
         } catch (e) {
           clearTimeout(to);
           recordUsage({ provider: pid, mode: "final", seconds: estAudioSeconds(raw.byteLength), ok: false, error: "proxy-failed" });
-          return json({ ok: false, error: pid === "builtin" ? "asr2-proxy-failed" : `${pid}-failed: ${String((e as Error)?.message || e)}` }, 500);
+          console.error("[aiti-ai-input] asr proxy failed (final):", e);
+          return json({ ok: false, error: pid === "builtin" ? "asr2-proxy-failed" : `${pid}-failed` }, 500);
         }
       }
 
@@ -1384,7 +1386,8 @@ export default {
         } catch (e) {
           clearTimeout(to);
           recordUsage({ provider: pid, mode: "quick", seconds: estAudioSeconds(raw.byteLength), ok: false, error: "proxy-failed" });
-          return json({ ok: false, error: pid === "builtin" ? "quick-proxy-failed" : `${pid}-failed: ${String((e as Error)?.message || e)}` }, 500);
+          console.error("[aiti-ai-input] asr proxy failed (quick):", e);
+          return json({ ok: false, error: pid === "builtin" ? "quick-proxy-failed" : `${pid}-failed` }, 500);
         }
       }
 
@@ -1455,7 +1458,8 @@ export default {
           return json({ ok: true, provider: pid, ms, text: r.text, note: r.text ? undefined : "连通正常（静音 → 空文本符合预期）" });
         } catch (e) {
           clearTimeout(to);
-          return json({ ok: false, provider: pid, error: String((e as Error)?.message || e), ms: Date.now() - t0 }, 500);
+          console.error("[aiti-ai-input] asr test failed:", e);
+          return json({ ok: false, provider: pid, error: "asr test failed (see server log)", ms: Date.now() - t0 }, 500);
         }
       }
 
@@ -1620,7 +1624,8 @@ export default {
           if (!res.ok || !d) return json({ ok: false, error: "服务未运行或不可达" }, 503);
           return json({ ok: true, ws: d.ws, count: Number(d.count ?? 0), words: d.words || [] });
         } catch (e) {
-          return json({ ok: false, error: String((e as Error)?.message || e) }, 503);
+          console.error("[aiti-ai-input] hotwords query failed:", e);
+          return json({ ok: false, error: "服务未运行或不可达" }, 503);
         }
       }
 

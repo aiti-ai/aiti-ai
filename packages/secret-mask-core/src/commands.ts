@@ -136,12 +136,28 @@ export function readAuditTail(maxLines = 5, path?: string): string[] {
   }
 }
 
+/** Leftmost `whitespace + token + whitespace + final-alias-word` split — the
+ *  linear equivalent of `/\s+<token>\s+([A-Za-z0-9_-]{1,64})\s*$/` and
+ *  `/^(.*?)\s+<token>\s+([A-Za-z0-9_-]{1,64})\s*$/`, whose whitespace runs
+ *  backtrack quadratically on tab-heavy command lines. */
+function tokenSplit(args: string, token: string): { at: number; alias: string } | undefined {
+  let from = 0;
+  for (;;) {
+    const at = args.indexOf(token, from);
+    if (at < 0) return undefined;
+    from = at + 1;
+    if (at === 0 || !/\s/.test(args.charAt(at - 1))) continue;
+    const m = /^\s+([A-Za-z0-9_-]{1,64})\s*$/.exec(args.slice(at + token.length));
+    if (m) return { at, alias: m[1] };
+  }
+}
+
 function parseAdd(args: string): { value: string; alias?: string } {
   // `add <value> as <alias>` — split on the last standalone " as "
-  const asMatch = /\s+as\s+([A-Za-z0-9_-]{1,64})\s*$/.exec(args);
-  if (asMatch) return { value: args.slice(0, asMatch.index).trim(), alias: asMatch[1] };
-  const aliasMatch = /^(.*?)\s+--alias\s+([A-Za-z0-9_-]{1,64})\s*$/.exec(args);
-  if (aliasMatch) return { value: aliasMatch[1].trim(), alias: aliasMatch[2] };
+  const asSplit = tokenSplit(args, "as");
+  if (asSplit) return { value: args.slice(0, asSplit.at).trim(), alias: asSplit.alias };
+  const aliasSplit = tokenSplit(args, "--alias");
+  if (aliasSplit) return { value: args.slice(0, aliasSplit.at).trim(), alias: aliasSplit.alias };
   return { value: args.trim() };
 }
 

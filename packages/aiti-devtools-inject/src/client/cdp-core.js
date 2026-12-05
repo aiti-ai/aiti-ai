@@ -27,7 +27,7 @@
 
   function xpathOf(el) {
     if (!el || el.nodeType !== 1) return '';
-    if (el.id) return '//*[@id="' + String(el.id).replace(/"/g, '\\"') + '"]';
+    if (el.id) return '//*[@id="' + String(el.id).replace(/\\/g, '\\\\').replace(/"/g, '\\"') + '"]';
     var parts = [];
     var node = el;
     while (node && node.nodeType === 1) {

@@ -38,9 +38,17 @@ export const TAG_RE = /(^|[^\p{L}\p{N}_#&\/])#([\p{L}\p{N}_][\p{L}\p{N}_\-\/]{0,
 
 export interface NormTag { key: string; display: string }
 
+/** Trailing-slash trim without `/\/+$/` — the regex's end-anchor rescan is
+ *  quadratic on inputs like "///…/x". */
+function trimTrailingSlashes(path: string): string {
+  let end = path.length;
+  while (end > 0 && path.charAt(end - 1) === "/") end--;
+  return path.slice(0, end);
+}
+
 /** 归一化失败返回 null（非法字符/纯数字/深度>6/长度>64）。 */
 export function normalizeTag(raw: string): NormTag | null {
-  let s = String(raw ?? "").trim().replace(/^#+/, "").replace(/\/{2,}/g, "/").replace(/\/+$/, "").trim();
+  let s = trimTrailingSlashes(String(raw ?? "").trim().replace(/^#+/, "").replace(/\/{2,}/g, "/")).trim();
   if (!s || s.length > 64) return null;
   const segs = s.split("/");
   if (segs.length > 6) return null;
@@ -640,10 +648,10 @@ export function initSchema(db: DatabaseSync): void {
 
 /** 按绝对路径查 docs 行（root+'/'+'relpath' 归一比对）。 */
 export function findDocByAbsPath(db: DatabaseSync, abs: string): any {
-  const norm = abs.replace(/\\/g, "/").replace(/\/+$/, "");
+  const norm = trimTrailingSlashes(abs.replace(/\\/g, "/"));
   const rows = db.prepare("SELECT id, root, relpath, kind, deleted FROM docs WHERE deleted=0").all() as any[];
   for (const r of rows) {
-    const full = (String(r.root) + "/" + String(r.relpath)).replace(/\\/g, "/").replace(/\/+$/, "");
+    const full = trimTrailingSlashes((String(r.root) + "/" + String(r.relpath)).replace(/\\/g, "/"));
     if (full === norm) return r;
   }
   return null;
@@ -1021,12 +1029,12 @@ export function queryDocs(db: DatabaseSync, opts: QueryOpts): QueryResult {
     params.push(key, key, key);
   }
   if (opts.dir) {
-    const dir = opts.dir.replace(/\/+$/, "");
+    const dir = trimTrailingSlashes(opts.dir);
     conds.push("substr(d.relpath, 1, ?) = ?");
     params.push(dir.length + 1, dir + "/");
   }
   if (opts.under) {
-    const u = opts.under.replace(/[\\%_]/g, (ch) => "\\" + ch).replace(/\/+$/, "");
+    const u = trimTrailingSlashes(opts.under.replace(/[\\%_]/g, (ch) => "\\" + ch));
     conds.push("(d.root || '/' || d.relpath) LIKE ? ESCAPE '\\'");
     params.push(u + "/%");
   }
@@ -1208,7 +1216,7 @@ export function searchSnippets(db: DatabaseSync, q: string, limit = 10): QueryRe
 // ───────────────────────── tags 视图 ─────────────────────────
 
 export function tagsAll(db: DatabaseSync, under?: string): { key: string; display: string; count: number; tier: number }[] {
-  const u = under ? under.replace(/[\\%_]/g, (ch) => "\\" + ch).replace(/\/+$/, "") + "/%" : "";
+  const u = under ? trimTrailingSlashes(under.replace(/[\\%_]/g, (ch) => "\\" + ch)) + "/%" : "";
   // tier = 来源重要度（§tag 云排序）：用户手打(frontmatter/ui/db)=0 < inline=2 < path=4（取最小）
   const rows = db.prepare(
     `SELECT tg.key, tg.display, COUNT(DISTINCT dt.doc_id) c,

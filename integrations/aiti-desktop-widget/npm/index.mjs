@@ -119,7 +119,10 @@ function parseChecksum(text, asset) {
   for (const raw of text.split(/\r?\n/)) {
     const line = raw.trim();
     if (!line) continue;
-    const match = /^([a-f0-9]{64})\s+\*?(.+)$/i.exec(line);
+    // `\S.*` instead of `.+`: the `\s+` vs `(.+)$` overlap backtracks
+    // quadratically on tab-heavy lines; a whitespace-only tail is rejected here
+    // and would trim to nothing below anyway.
+    const match = /^([a-f0-9]{64})\s+\*?(\S.*)$/i.exec(line);
     if (!match) continue;
     const name = match[2].trim().replace(/^\.\//, "");
     if (name === asset || name.endsWith(`/${asset}`)) return match[1].toLowerCase();

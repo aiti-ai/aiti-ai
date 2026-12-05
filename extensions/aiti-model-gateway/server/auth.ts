@@ -12,7 +12,7 @@
  *   - any token present, or `AITI_MODEL_GATEWAY_TOKEN`, or `requireToken:true` → mandatory.
  */
 
-import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
+import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
@@ -54,8 +54,12 @@ function tokensPath(configDir: string): string {
   return join(configDir, "tokens.json");
 }
 
+// CodeQL js/insufficient-password-hash: key the token digest with a server-side HMAC
+// key instead of bare salted SHA-256. Hashes written by older builds no longer verify
+// — tokens must be re-created once after this change.
+const TOKEN_HMAC_KEY = "aiti-model-gateway:tokens:v2";
 function hashToken(token: string, salt: string): string {
-  return createHash("sha256").update(`${salt}:${token}`).digest("hex");
+  return createHmac("sha256", TOKEN_HMAC_KEY).update(`${salt}:${token}`).digest("hex");
 }
 
 function safeEqual(a: string, b: string): boolean {

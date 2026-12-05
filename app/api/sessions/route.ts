@@ -75,7 +75,7 @@ export async function GET(req: Request) {
     if (searchParams.get("projects") === "1") {
       const projectsPayload = { projects: getRecentProjects(sessions), sessionListVersion };
       const projectsBody = JSON.stringify(projectsPayload);
-      const projectsEtag = `"${createHash("sha1").update(projectsBody).digest("hex")}"`;
+      const projectsEtag = `"${createHash("sha256").update(projectsBody).digest("hex")}"`;
       if (req.headers.get("if-none-match") === projectsEtag) {
         return new Response(null, { status: 304, headers: { ETag: projectsEtag, "Cache-Control": "no-store" } });
       }
@@ -124,7 +124,7 @@ export async function GET(req: Request) {
     }
     // ETag/304: the first load has multiple trigger points (running backfill / SSE frames /
     // recovery flow) that can re-fetch the full list; when the list and running set are
-    // unchanged -> 304 empty transfer (client sends If-None-Match). sha1 over ~250KB of
+    // unchanged -> 304 empty transfer (client sends If-None-Match). sha256 over ~250KB of
     // JSON is millisecond-scale, far cheaper than the network transfer and client-side parse.
     const payload = {
       sessions,
@@ -135,7 +135,7 @@ export async function GET(req: Request) {
       completionNotificationSuppressedSessionIds: getCompletionNotificationSuppressedRpcSessionIds(),
     };
     const body = JSON.stringify(payload);
-    const etag = `"${createHash("sha1").update(body).digest("hex")}"`;
+    const etag = `"${createHash("sha256").update(body).digest("hex")}"`;
     if (req.headers.get("if-none-match") === etag) {
       const notModified = new Response(null, { status: 304, headers: { ETag: etag, "Cache-Control": "no-store" } });
       return perf ? perf.attach(notModified) : notModified;

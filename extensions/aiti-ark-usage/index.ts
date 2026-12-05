@@ -97,7 +97,8 @@ export default {
           const merged = writeConfig(configDir, patch);
           return json({ ok: true, configured: isConfigured(merged), accessKeyId: maskSecret(merged.accessKeyId) });
         } catch (e) {
-          return json({ ok: false, error: e instanceof Error ? e.message : String(e) }, 500);
+          console.error("[aiti-ark-usage] config save failed:", e);
+          return json({ ok: false, error: "config save failed (see server log)" }, 500);
         }
       }
       if (ctx.method === "POST" && path === "test") {
@@ -108,7 +109,8 @@ export default {
           const report = await adapter.query({ providerId: id, auth: {} });
           return json({ ok: true, providerId: id, report });
         } catch (e) {
-          return json({ ok: false, providerId: id, error: e instanceof Error ? e.message : String(e) }, 200);
+          console.error("[aiti-ark-usage] provider test failed:", e);
+          return json({ ok: false, providerId: id, error: "provider test failed (see server log)" }, 200);
         }
       }
       if (ctx.method === "POST" && path === "normalize-check") {
@@ -119,7 +121,8 @@ export default {
         try {
           return json({ ok: true, report: normalizeArkPlanPayload(payload, { providerId: "ark-plan", auth: {} }) });
         } catch (e) {
-          return json({ ok: false, error: e instanceof Error ? e.message : String(e) });
+          console.error("[aiti-ark-usage] normalize-check failed:", e);
+          return json({ ok: false, error: "normalize-check failed (see server log)" });
         }
       }
       return json({ ok: false, error: "Unknown path. Use GET/POST config, POST test, POST normalize-check." }, 404);

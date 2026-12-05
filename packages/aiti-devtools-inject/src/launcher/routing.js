@@ -1,7 +1,7 @@
 // routing 子系统（ctx 模式：initX(ctx) 注册本子系统函数，Phase A 调用）
 import { getPhysViewport, isTouchDevice, placePhysBox } from './viewport.js';
 import { dbgMsg } from './protocol.js';
-import { el } from './dom.js';
+import { el, escapeHtml } from './dom.js';
 import { t } from './i18n.js';
 
 export function initRouting(ctx) {
@@ -473,7 +473,7 @@ export function initRouting(ctx) {
       }
       var labels = { click: t('Click'), hover: t('Hover'), key: t('Keyboard'), wheel: t('Wheel'), scroll: t('Scroll'), touch: t('Touch events'), focus: t('Focus') };
       var label = labels[category] || category || '';
-      tip.innerHTML = t('🛡 Blocked <b>') + label + t('</b> events (') + (type || category || '') + t('): page interaction frozen — use toolbar 🔒 Allow plan to let events through (Space/Tab toggles)');
+      tip.innerHTML = t('🛡 Blocked <b>') + escapeHtml(label) + t('</b> events (') + escapeHtml(type || category || '') + t('): page interaction frozen — use toolbar 🔒 Allow plan to let events through (Space/Tab toggles)');
       // 闪避定位：拦截点在下半屏 → 上半展示；在上半屏 → 底部展示。小屏模式底部需抬高避让固定 HUD。
       // clientX/Y 与 innerHeight 同为 CSS px 坐标系，缩放页无需 counter-zoom 补偿
       try {
@@ -894,7 +894,7 @@ export function initRouting(ctx) {
           var pr = m.payload || {};
           var res = pr.result;
           var resolve = ctx.pendingCommands[pr.requestId];
-          if (resolve) { delete ctx.pendingCommands[pr.requestId]; resolve({ ok: pr.ok, result: res }); }
+          if (typeof resolve === 'function') { delete ctx.pendingCommands[pr.requestId]; resolve({ ok: pr.ok, result: res }); }
           else console.warn('[dbg-exec] 收到 exec_result 但无 pending 命令：', pr.requestId, '· pending=', Object.keys(ctx.pendingCommands).join(','));
           break;
         }

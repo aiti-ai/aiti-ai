@@ -266,7 +266,7 @@ function bridgeRequest(socketPath, type, params = {}, timeoutMs = 1500) {
       }
     });
     s.on("timeout", () => finish({ ok: false, error: "bridge 超时" }));
-    s.on("error", (e) => finish({ ok: false, error: `bridge 连接失败: ${e.message}` }));
+    s.on("error", (e) => { console.error("[aiti-subagents] bridge socket error:", e); finish({ ok: false, error: "bridge 连接失败" }); });
     s.on("close", () => finish({ ok: false, error: "bridge 连接关闭" }));
   });
 }
@@ -1034,7 +1034,8 @@ export default {
             sc.writeConfigAtomic(file, r.config);
             return new Response(JSON.stringify({ ok: true, path: file, config: r.config }), { headers: JSONH });
           } catch (e) {
-            return new Response(JSON.stringify({ ok: false, error: e instanceof Error ? e.message : String(e) }), { status: 500, headers: JSONH });
+            console.error("[aiti-subagents] config save failed:", e);
+            return new Response(JSON.stringify({ ok: false, error: "config save failed (internal error, see server log)" }), { status: 500, headers: JSONH });
           }
         }
         if (req.method === "GET" || req.method === undefined) {
@@ -1293,7 +1294,8 @@ export default {
           }
           return new Response("method not allowed", { status: 405 });
         } catch (e) {
-          return new Response(JSON.stringify({ ok: false, error: e instanceof Error ? e.message : String(e) }), { status: 500, headers: { "content-type": "application/json" } });
+          console.error("[aiti-subagents] profile save failed:", e);
+          return new Response(JSON.stringify({ ok: false, error: "profile save failed (internal error, see server log)" }), { status: 500, headers: { "content-type": "application/json" } });
         }
       }
       // 运行记录（fork：上游工件）
@@ -1344,7 +1346,8 @@ export default {
           const r = await controlRun(String(body.id || ""), action, body.message);
           return new Response(JSON.stringify(r), { status: r.ok ? 200 : 400, headers: { "content-type": "application/json" } });
         } catch (e) {
-          return new Response(JSON.stringify({ ok: false, error: e instanceof Error ? e.message : String(e) }), { status: 400, headers: { "content-type": "application/json" } });
+          console.error("[aiti-subagents] bridge control failed:", e);
+          return new Response(JSON.stringify({ ok: false, error: "bridge control failed (see server log)" }), { status: 400, headers: { "content-type": "application/json" } });
         }
       }
       return new Response("not found: " + p.join("/"), { status: 404 });

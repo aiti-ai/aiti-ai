@@ -70,7 +70,7 @@ test("只读目录：写失败干净报错，原文件完好（rename 语义下�
   try {
     const r = registerAitiShim({ shimPath: SHIM, version: 1, configPaths: [p], log: QUIET });
     assert.equal(r.ok, false, "报告错误而非抛异常");
-    assert.ok((r.results[0].error || "").includes("写入失败"), "错误信息：写入失败");
+    assert.ok((r.results[0].error || "").includes("write failed"), "错误信息：写入失败");
     const cfg = JSON.parse(readFileSync(p, "utf8"));
     assert.equal(cfg.mcpServers.aiti, undefined, "原文件未被破坏");
     assert.ok(cfg.mcpServers.keep);

@@ -181,7 +181,9 @@ export function launchSystemd(o: LaunchOpts): Promise<{ unit: string }> {
 /** Windows detached start via Win32_Process.Create (outside console/job);
  *  log redirection via a cmd wrapper (CIM cannot redirect stdio itself). */
 export function launchWindowsCim(o: LaunchOpts): Promise<{ launcherPid?: number }> {
-  const quote = (arg: string) => `"${arg.replace(/"/g, '\\"')}"`;
+  // MSVCRT/CommandLineToArgvW quoting: backslash runs preceding a quote are doubled
+  // and the quote becomes \" — backslashes elsewhere (e.g. Windows paths) stay as-is.
+  const quote = (arg: string) => `"${arg.replace(/(\\*)"/g, (_m, bs: string) => bs + bs + '\\"')}"`;
   const inner = [quote(o.bin), "-config", quote(o.config), ">>", quote(o.logFile), "2>&1"].join(" ");
   // cmd /c quote handling (2026-12-02 win/24 log-redirect matrix): with a
   // single outer pair (`cmd /c "bin" args >> "log"`) the redirect silently

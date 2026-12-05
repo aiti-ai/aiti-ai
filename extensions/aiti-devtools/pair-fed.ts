@@ -25,6 +25,14 @@ import { get as httpGet } from "node:http";
 
 const FED_NS = "fed:";
 
+/** Trailing-slash trim without `/\/+$/` — the regex's end-anchor rescan is
+ *  quadratic on inputs like "///…/x". */
+function trimTrailingSlashes(path: string): string {
+  let end = path.length;
+  while (end > 0 && path.charAt(end - 1) === "/") end--;
+  return path.slice(0, end);
+}
+
 export function createPairFed(opts: {
   TAG: string;
   cacheDir: string;
@@ -43,7 +51,7 @@ export function createPairFed(opts: {
   function configure(next: { enabled: boolean; url?: string; filesDir?: string }) {
     cfg = {
       enabled: !!next.enabled,
-      url: (next.url || "http://127.0.0.1:8777/aiti").replace(/\/+$/, ""),
+      url: trimTrailingSlashes(next.url || "http://127.0.0.1:8777/aiti"),
       filesDir: next.filesDir || join(homedir(), ".pi", "aiti-bridge", "aiti-bridge", "pair-files"),
     };
     if (cfg.enabled && !state.loopRunning) { state.loopRunning = true; state.alive = true; ac = new AbortController(); void inboundLoop(ac.signal); }

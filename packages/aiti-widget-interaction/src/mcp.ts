@@ -29,8 +29,16 @@ export interface HttpTransportOptions {
   fetchImpl?: typeof fetch;
 }
 
+/** Trailing-slash trim without `/\/+$/` — the regex's end-anchor rescan is
+ *  quadratic on inputs like "///…/x". */
+function trimTrailingSlashes(path: string): string {
+  let end = path.length;
+  while (end > 0 && path.charAt(end - 1) === "/") end--;
+  return path.slice(0, end);
+}
+
 export function createHttpInteractionTransport(options: HttpTransportOptions): InteractionTransport {
-  const base = String(options.baseUrl || "").replace(/\/+$/, "");
+  const base = trimTrailingSlashes(String(options.baseUrl || ""));
   if (!base) throw new Error("createHttpInteractionTransport: baseUrl is required");
   const token = String(options.token || "");
   const request = options.fetchImpl || fetch;
@@ -103,7 +111,7 @@ export function watchInteractionEvents(options: HttpTransportOptions & {
   onEvent: (event: InteractionBrokerEvent) => void;
   onError?: (error: Error) => void;
 }): () => void {
-  const base = String(options.baseUrl || "").replace(/\/+$/, "");
+  const base = trimTrailingSlashes(String(options.baseUrl || ""));
   const token = String(options.token || "");
   const request = options.fetchImpl || fetch;
   const controller = new AbortController();

@@ -519,7 +519,14 @@ function dynTagDocIds(key: string): number[] | undefined {
 
 function tagsAllMerged(under?: string): any[] {
   if (!db) return [];
-  const u = under ? under.replace(/[\\%_]/g, (ch) => "\\" + ch).replace(/\/+$/, "") + "/%" : "";
+  // Trim trailing slashes without a regex: /\/+$/ backtracks quadratically on slash runs.
+  let u = "";
+  if (under) {
+    const escaped = under.replace(/[\\%_]/g, (ch) => "\\" + ch);
+    let end = escaped.length;
+    while (end > 0 && escaped[end - 1] === "/") end--;
+    u = escaped.slice(0, end) + "/%";
+  }
   const flat: any[] = tagsAll(db, under);
   const plan = planDocsSet();
   const sm = smSnapshot();
@@ -1073,7 +1080,8 @@ const ext = {
           const tags = writeTagsToPath(d.root, d.relpath, add, remove);
           return json({ ok: true, tags });
         } catch (e: any) {
-          return json({ ok: false, error: String(e?.message ?? e) }, 500);
+          console.error("[aiti-doc-center] write tags failed:", e);
+          return json({ ok: false, error: "failed to write tags (see server log)" }, 500);
         }
       }
       const fileTagsRead = (rawPath: string): Response => {
@@ -1118,7 +1126,8 @@ const ext = {
           }
           return json({ ok: true, docId, applied });
         } catch (e: any) {
-          return json({ ok: false, error: String(e?.message ?? e) }, 500);
+          console.error("[aiti-doc-center] file tags write failed:", e);
+          return json({ ok: false, error: "failed to write file tags (see server log)" }, 500);
         }
       }
       // DELETE /file-tags {path, tags:[key…]} —— 删 db tag（纯 DB 操作；kind='file' 删光即软删退出索引）
@@ -1184,7 +1193,8 @@ const ext = {
           return json({ ok: true, moved, rewritten, skipped });
         } catch (e: any) {
           try { (db as DatabaseSync).exec("ROLLBACK"); } catch { /* noop */ }
-          return json({ ok: false, error: String(e?.message ?? e) }, 500);
+          console.error("[aiti-doc-center] tag merge failed:", e);
+          return json({ ok: false, error: "tag merge failed (see server log)" }, 500);
         }
       }
       // GET /tags/export —— M5：标签清单导出（markdown 下载；under 过滤透传）

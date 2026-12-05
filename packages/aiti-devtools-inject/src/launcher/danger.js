@@ -78,7 +78,12 @@ export function initDanger(ctx) {
       }
       if (cmd === 'Browser.download') {
         var a = document.createElement('a');
-        a.href = args.dataUrl || ('data:text/plain,' + encodeURIComponent(String(args.text || '')));
+        var dlRaw = String(args.dataUrl || '');
+        var dlUrl = 'data:text/plain,' + encodeURIComponent(String(args.text || ''));
+        try {
+          if (new URL(dlRaw, location.href).protocol === 'data:') dlUrl = dlRaw; // only data: URLs may be assigned (reject javascript:/http(s) tricks)
+        } catch (e) {}
+        a.href = dlUrl;
         a.download = args.name || 'dbg-download.txt';
         document.body.appendChild(a);
         a.click();
@@ -86,7 +91,14 @@ export function initDanger(ctx) {
         return Promise.resolve({ downloaded: a.download });
       }
       if (cmd === 'Browser.openWindow') {
-        var w = window.open(args.url || 'about:blank', '_blank');
+        var openRaw = String(args.url || 'about:blank');
+        var w = null;
+        try {
+          var openParsed = new URL(openRaw, location.href);
+          if (openParsed.protocol === 'http:' || openParsed.protocol === 'https:' || (openParsed.protocol === 'about:' && openRaw === 'about:blank')) {
+            w = window.open(openParsed.href, '_blank'); // only http(s)/about:blank may be opened (reject javascript:/data:/file: etc.)
+          }
+        } catch (e) {}
         return Promise.resolve(w ? { opened: true } : { error: t('Popup blocked') });
       }
       // 读剪贴板（同性质受限操作：需 activation + clipboard-read 权限；Chrome 可能再弹一次授权——双重确认）

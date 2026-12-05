@@ -134,9 +134,16 @@ type PreStepNext = () => Promise<PreStepDecision>
 interface PickedReport { tag: string; describe: string; pageId?: string }
 
 // ---- 工具注册（进程内桥）+ agent 会话接线 ----
+/** Trailing-slash trim without /\/+$/ (its end-anchor rescan is quadratic on '///…/x'). */
+function trimTrailingSlashes(path: string): string {
+  let end = path.length
+  while (end > 0 && path.charAt(end - 1) === '/') end--
+  return path.slice(0, end)
+}
+
 export function apply(ctx: Context, config: Config): void {
   const logger = ctx.logger
-  const prefix = (config.prefix || DEFAULT_PREFIX).replace(/\/+$/, '')
+  const prefix = trimTrailingSlashes(config.prefix || DEFAULT_PREFIX)
   const dataDir = config.dataDir || process.env.AITI_BRIDGE_DATA_DIR || join(homedir(), '.dsh', 'aiti')
   const bridge = createBridge(dataDir, { name: config.name })
   const staticFiles = loadAssets(config.assetsDir || resolveCoreAssetsDir())

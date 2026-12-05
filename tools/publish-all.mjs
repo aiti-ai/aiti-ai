@@ -138,9 +138,11 @@ function aliyunUserconfig() {
 const REGISTRY = REGISTRIES[TARGET];
 // Private staging host for lock rewriting (machine-local config/env; never committed).
 const STAGING_HOST = REGISTRIES.staging.replace(/^https?:\/\//, "").replace(/\/+$/, "");
-const STAGING_LOCK_RE =
+// Plain substring needle instead of RegExp: exact host match, no metacharacter escaping
+// to get wrong when the staging host comes from machine-local config.
+const STAGING_LOCK_NEEDLE =
   STAGING_HOST && STAGING_HOST !== "registry.npmjs.org"
-    ? new RegExp(`https://${STAGING_HOST.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`, "g")
+    ? `https://${STAGING_HOST}`
     : null;
 
 // --help: enumerate usage instead of silently starting a publish run
@@ -244,7 +246,7 @@ for (const rel of EXAMPLE_ROOTS) {
 // registry 信息：curl 拉完整 packument（npm view 的 install-v1 缩略 Accept 在阿里云 lazy
 // proxy 上不触发上游拉取恒 404——完整 JSON 才 200）。aliyun target 带 Basic 认证。
 function registryPackument(fullName) {
-  const url = REGISTRY + fullName.replace("/", "%2f");
+  const url = REGISTRY + fullName.replaceAll("/", "%2f");
   const auth = TARGET === "aliyun"
     ? `-H ${JSON.stringify("Authorization: Basic " + Buffer.from(`${process.env.ALIYUN_NPM_USERNAME}:${process.env.ALIYUN_NPM_PASSWORD}`).toString("base64"))}`
     : "";
@@ -494,7 +496,7 @@ for (const { dir, pkgDir, pjPath, p } of pkgs) {
       const lockPath = join(pkgDir, "package-lock.json");
       if (existsSync(lockPath)) {
         const lockText = readFileSync(lockPath, "utf8");
-        const rewritten = STAGING_LOCK_RE ? lockText.replace(STAGING_LOCK_RE, "https://registry.npmjs.org") : lockText;
+        const rewritten = STAGING_LOCK_NEEDLE ? lockText.split(STAGING_LOCK_NEEDLE).join("https://registry.npmjs.org") : lockText;
         if (rewritten !== lockText) writeFileSync(lockPath, rewritten);
       }
     }

@@ -18,9 +18,17 @@ export interface HtmlInjectOptions {
   tag?: string;
 }
 
+/** Trailing-slash trim without `/\/+$/` — the regex's end-anchor rescan is
+ *  quadratic on inputs like "///…/x". */
+function trimTrailingSlashes(path: string): string {
+  let end = path.length;
+  while (end > 0 && path.charAt(end - 1) === "/") end--;
+  return path.slice(0, end);
+}
+
 /** 注入 script 标签（launcher + 桥地址；与 connectBridge 同 prefix） */
 export function launcherTag(opts: HtmlInjectOptions = {}): string {
-  const prefix = (opts.prefix || "/aiti").replace(/\/+$/, "") || "/aiti";
+  const prefix = trimTrailingSlashes(opts.prefix || "/aiti") || "/aiti";
   const name = opts.name || "aiti-devtools";
   return (
     opts.tag ||
@@ -35,7 +43,7 @@ export interface HtmlInjectMiddleware {
 /** Connect 中间件：HTML 响应 prepend 注入 launcher（同端口拦截，服务端零改动） */
 export function htmlInjectMiddleware(opts: HtmlInjectOptions = {}): HtmlInjectMiddleware {
   const tag = launcherTag(opts);
-  const prefix = (opts.prefix || "/aiti").replace(/\/+$/, "") || "/aiti";
+  const prefix = trimTrailingSlashes(opts.prefix || "/aiti") || "/aiti";
   return (req, res, next) => {
     // 自己的挂载前缀（/aiti/*，含 cockpit.html）绝不注入——否则 launcher 被注进 AI 窗，
     // AI 窗里再开 AI 窗 → 无限递归（SvelteKit 等 SSR 载体实测嵌套 7+ 层，exec 转发断链）

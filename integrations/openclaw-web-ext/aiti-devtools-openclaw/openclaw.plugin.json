@@ -19,7 +19,10 @@
       "aiti_user_notify",
       "aiti_aiti_hello",
       "aiti_file_stat",
-      "aiti_aiti_inbox"
+      "aiti_aiti_inbox",
+      "aiti_aiti_pair_send",
+      "aiti_aiti_pair_file",
+      "aiti_aiti_pair_fetch"
     ],
     "gatewayMethodDispatch": [
       "authenticated-request"
