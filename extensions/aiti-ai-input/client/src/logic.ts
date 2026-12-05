@@ -329,7 +329,7 @@ function barRender() {
       runBtn.type = "button";
       runBtn.textContent = "⚡";
       runBtn.title = "执行此命令（危险命令会二次确认）";
-      runBtn.style.cssText = "border:1px solid var(--border,#e0e0e0);background:var(--bg,#ffffff);color:var(--text,#1a1a1a);border-radius:999px;padding:5px 9px;font-size:13px;line-height:1.5;cursor:pointer;touch-action:manipulation;";
+      runBtn.style.cssText = "border-width:1px;border-style:solid;border-color:var(--border,#e0e0e0);background:var(--bg,#ffffff);color:var(--text,#1a1a1a);border-radius:999px;padding:5px 9px;font-size:13px;line-height:1.5;cursor:pointer;touch-action:manipulation;";
       const swallow = (e) => { e.preventDefault(); e.stopPropagation(); };
       runBtn.addEventListener("pointerdown", (e) => { swallow(e); runCmdUser(it.item); });
       runBtn.addEventListener("touchend", swallow, { passive: false });
@@ -367,7 +367,7 @@ function ghostPreviewRow(it: any) {
   b.type = "button";
   b.style.cssText = [
     "display:flex;gap:8px;align-items:flex-start;width:100%;box-sizing:border-box;text-align:left;",
-    "padding:8px 10px;border:1px solid var(--border,#e0e0e0);border-radius:10px;",
+    "padding:8px 10px;border-width:1px;border-style:solid;border-color:var(--border,#e0e0e0);border-radius:10px;",
     "background:var(--bg,#ffffff);color:var(--text,#1a1a1a);font-size:12.5px;line-height:1.55;",
     "cursor:pointer;transition:background .12s;",
   ].join("");
@@ -1361,13 +1361,13 @@ export function initSuggest(apiUrl: (p: string) => string) {
   function sugAppRow(it, i) {
     const h = (it && it.item) || {};
     const row = document.createElement("div");
-    row.style.cssText = "padding:8px 10px;border:1px solid var(--border,#e0e0e0);borderRadius:7px;background:var(--bg-panel,#fafafa);cursor:pointer;min-width:0;font-size:13px;line-height:1.45;touch-action:manipulation;transition:background .12s,border-color .12s;display:flex;gap:8px;align-items:center;box-sizing:border-box;";
+    row.style.cssText = "padding:8px 10px;border-width:1px;border-style:solid;border-color:var(--border,#e0e0e0);border-radius:7px;background:var(--bg-panel,#fafafa);cursor:pointer;min-width:0;font-size:13px;line-height:1.45;touch-action:manipulation;transition:background .12s,border-color .12s;display:flex;gap:8px;align-items:center;box-sizing:border-box;";
     if (i === SUG.idx) { row.style.borderColor = "var(--accent, #2563eb)"; row.style.background = "var(--bg-selected, color-mix(in srgb, var(--accent, #2563eb) 12%, transparent))"; }
     row.addEventListener("mouseenter", () => { if (i !== SUG.idx) row.style.background = "color-mix(in srgb, var(--accent, #2563eb) 10%, transparent)"; });
     row.addEventListener("mouseleave", () => { if (i !== SUG.idx) row.style.background = ""; });
     const badge = document.createElement("span");
     badge.textContent = barLabel("app");
-    badge.style.cssText = "flex-shrink:0;font-size:11px;color:var(--text-dim,#9ca3af);border:1px solid var(--border,#e0e0e0);border-radius:999px;padding:1px 7px;white-space:nowrap;";
+    badge.style.cssText = "flex-shrink:0;font-size:11px;color:var(--text-dim,#9ca3af);border-width:1px;border-style:solid;border-color:var(--border,#e0e0e0);border-radius:999px;padding:1px 7px;white-space:nowrap;";
     row.appendChild(badge);
     const icon = sugAppIcon(h);
     row.appendChild(icon || sugIconPlaceholder());
@@ -1397,13 +1397,13 @@ export function initSuggest(apiUrl: (p: string) => string) {
   // `#` session candidate row (desktop popup): badge + title + project · message count.
   function sugSessionRow(it, i) {
     const row = document.createElement("div");
-    row.style.cssText = "padding:8px 10px;border:1px solid var(--border,#e0e0e0);borderRadius:7px;background:var(--bg-panel,#fafafa);cursor:pointer;min-width:0;font-size:13px;line-height:1.45;touch-action:manipulation;transition:background .12s,border-color .12s;display:flex;gap:8px;align-items:center;box-sizing:border-box;";
+    row.style.cssText = "padding:8px 10px;border-width:1px;border-style:solid;border-color:var(--border,#e0e0e0);border-radius:7px;background:var(--bg-panel,#fafafa);cursor:pointer;min-width:0;font-size:13px;line-height:1.45;touch-action:manipulation;transition:background .12s,border-color .12s;display:flex;gap:8px;align-items:center;box-sizing:border-box;";
     if (i === SUG.idx) { row.style.borderColor = "var(--accent, #2563eb)"; row.style.background = "var(--bg-selected, color-mix(in srgb, var(--accent, #2563eb) 12%, transparent))"; }
     row.addEventListener("mouseenter", () => { if (i !== SUG.idx) row.style.background = "color-mix(in srgb, var(--accent, #2563eb) 10%, transparent)"; });
     row.addEventListener("mouseleave", () => { if (i !== SUG.idx) row.style.background = ""; });
     const badge = document.createElement("span");
     badge.textContent = barLabel("session");
-    badge.style.cssText = "flex-shrink:0;font-size:11px;color:var(--text-dim,#9ca3af);border:1px solid var(--border,#e0e0e0);border-radius:999px;padding:1px 7px;white-space:nowrap;";
+    badge.style.cssText = "flex-shrink:0;font-size:11px;color:var(--text-dim,#9ca3af);border-width:1px;border-style:solid;border-color:var(--border,#e0e0e0);border-radius:999px;padding:1px 7px;white-space:nowrap;";
     row.appendChild(badge);
     const main = document.createElement("span");
     main.textContent = it.name || it.id.slice(0, 8);
@@ -1479,7 +1479,7 @@ export function initSuggest(apiUrl: (p: string) => string) {
         // 被压到只剩一个字符（用户实测「方案先行」只显示「方」）——长收藏场景左右布局天然不成立，
         // 改为 name 独占一行（完整显示，超长才省略）+ prev 块级 clamp 3 行
         const row = document.createElement("div");
-        row.style.cssText = "padding:8px 10px;border:1px solid var(--border,#e0e0e0);borderRadius:7px;background:var(--bg-panel,#fafafa);cursor:pointer;min-width:0;font-size:13px;line-height:1.45;touch-action:manipulation;transition:background .12s,border-color .12s;display:flex;gap:8px;align-items:flex-start;box-sizing:border-box;";
+        row.style.cssText = "padding:8px 10px;border-width:1px;border-style:solid;border-color:var(--border,#e0e0e0);border-radius:7px;background:var(--bg-panel,#fafafa);cursor:pointer;min-width:0;font-size:13px;line-height:1.45;touch-action:manipulation;transition:background .12s,border-color .12s;display:flex;gap:8px;align-items:flex-start;box-sizing:border-box;";
         if (i === SUG.idx) {
           hotRow = row;
           row.style.borderColor = "var(--accent, #2563eb)";
@@ -1528,7 +1528,7 @@ export function initSuggest(apiUrl: (p: string) => string) {
           const runBtn = document.createElement("button");
           runBtn.textContent = "⚡";
           runBtn.title = "执行此命令（危险命令会二次确认）";
-          runBtn.style.cssText = "flex-shrink:0;align-self:center;border:1px solid var(--border,#e0e0e0);background:transparent;color:inherit;border-radius:6px;padding:1px 7px;cursor:pointer;font-size:12px;line-height:1.4";
+          runBtn.style.cssText = "flex-shrink:0;align-self:center;border-width:1px;border-style:solid;border-color:var(--border,#e0e0e0);background:transparent;color:inherit;border-radius:6px;padding:1px 7px;cursor:pointer;font-size:12px;line-height:1.4";
           const swallow = (e) => { e.preventDefault(); e.stopPropagation(); };
           runBtn.addEventListener("pointerdown", (e) => { swallow(e); sugRunCmd(it); });
           runBtn.addEventListener("touchend", swallow, { passive: false });
