@@ -10,6 +10,7 @@ import * as dock from "./dock";
 import { createBackLayerManager, type BackLayerManager, type OverlayBackService } from "./back-layer";
 import { createsStackingContext } from "./stacking";
 import { FLOAT_INSTALLED_EVENT, positionMenuModel, appendDockIconRow, resolveDropZone, SIDEBAR_DROP_ZONE, type DockZone, type PresentState } from "@aiti-ai/ext-shared/ext-float-dock-core";
+import { insertCornerBtn, cornerBtnInPlace } from "@aiti-ai/ext-shared/dialog-corner-group";
 
 const DONE_ATTR = "data-piwe-float-done";
 // 遮罩自动去除标记（v0.4.5）：盖在面板祖先的半透明全屏遮罩层上 → CSS 令其透明 + 点击穿透
@@ -53,12 +54,8 @@ const INTERACTIVE_SEL =
 
 const MAX_BTN_ATTR = "data-piwe-max-btn";
 const DOCK_BTN_ATTR = "data-piwe-dock-btn";
-// Shared with aiti-helper's 🤖/🔧 injector: title-bar corner cluster (data-ext-corner-group).
-// Bare buttons dropped straight into extension title bars (usually justify-content:space-between
-// flex) become independent flex items and get spread evenly across the row — big gaps, worst on
-// small screens where data-ext-float-full stretches the dialog fullscreen. Buttons go into a
-// cluster span (margin-left:auto) hugging the ✕ instead, so the row reads "title …… [cluster][✕]".
-const CORNER_GROUP_ATTR = "data-ext-corner-group";
+// Corner-button cluster contract (data-ext-corner-group) lives in
+// ext-shared/dialog-corner-group — shared with aiti-helper's 🤖/🔧 injection.
 
 // ---- 标准最大化按钮（自动注入，v0.4.0） ----
 // 面板增强时自动往标题栏（拖拽把手）塞 ⛶/❐ 按钮；扩展零代码，豁免加 data-ext-float-max="0"。
@@ -86,37 +83,6 @@ function closeButtonOf(handle: HTMLElement): HTMLElement | null {
     if (/关闭|close/i.test(label) || CLOSE_TXTS.includes(txt)) best = el;
   });
   return best;
-}
-
-/** Put a corner button into the title-bar corner cluster (CORNER_GROUP_ATTR, same contract as
- * aiti-helper's 🤖/🔧 injection). Reuses the cluster hosting/preceding the anchor, else creates
- * one right before the anchor; no anchor → append to the handle end (legacy fallback). */
-function insertCornerBtn(btn: HTMLElement, anchor: HTMLElement | null, handle: HTMLElement): void {
-  const hostGrp = anchor ? anchor.closest(`[${CORNER_GROUP_ATTR}]`) : null;
-  if (hostGrp) { try { hostGrp.appendChild(btn); return; } catch {} }
-  try {
-    if (anchor && anchor.parentElement) {
-      const prev = anchor.previousElementSibling;
-      if (prev && prev.hasAttribute(CORNER_GROUP_ATTR)) { prev.appendChild(btn); return; }
-      const grp = document.createElement("span");
-      grp.setAttribute(CORNER_GROUP_ATTR, "1");
-      grp.style.cssText = "display:inline-flex;align-items:center;gap:2px;margin-left:auto;flex:0 0 auto;";
-      anchor.parentElement.insertBefore(grp, anchor);
-      grp.appendChild(btn);
-      return;
-    }
-    handle.appendChild(btn);
-  } catch { try { handle.appendChild(btn); } catch { /* ignore */ } }
-}
-
-/** In-place check for an injected corner button: directly left of the anchor, or anywhere inside
- * the corner cluster hosting the anchor (arrival order inside the cluster is cosmetic — strict
- * adjacency would fail and re-insert on every enhance pass, churning the DOM). */
-function cornerBtnInPlace(existing: HTMLElement, anchor: Element | null): boolean {
-  if (!anchor) return true;
-  if (existing.parentElement === anchor.parentElement && existing.nextElementSibling === anchor) return true;
-  const grp = anchor.closest(`[${CORNER_GROUP_ATTR}]`);
-  return !!grp && grp.contains(existing);
 }
 
 function ensureMaxBtn(panel: HTMLElement, fullApplied: boolean): void {

@@ -18,6 +18,7 @@
 
 // 扩展展示名（id → 友好名，与 extman 共用同一张表）
 import { extDisplayName } from "@aiti-ai/ext-shared/ext-display-names";
+import { ensureCornerGroup } from "@aiti-ai/ext-shared/dialog-corner-group";
 import { apiUrl, extSvc, hostCtx, t } from "./host-shim";
 
 // AI 星星图标（单源 icons/sparkles.svg，_shared/icons 库经 deploy copyIcons 拷入）——
@@ -32,30 +33,8 @@ const AiBotIconHtml = (size = 16) => {
 const AI_BTN_ATTR = "data-aiti-ai-btn";
 const HOST_ATTR = "data-aiti-ai-host";   // 标在 close 按钮上：已挂载过 AI 按钮（防重复注入）
 const EXT_BTN_ATTR = "data-aiti-extman-btn"; // marks the extman 🔧 button (dedup / test locator)
-
-// Corner button cluster: bare buttons injected straight into an extension title bar
-// (usually a justify-content:space-between flex) become independent flex items and get
-// spread evenly across the row — big gaps between title and buttons, worst on small
-// screens where data-ext-float-full stretches the dialog fullscreen. Instead, reuse or
-// create a `data-ext-corner-group` span hugging the close button: margin-left:auto
-// absorbs the free space under both space-between and plain flex headers, so the row
-// always reads "title …… [corner cluster][✕]". aiti-float's ⛶/⇱ injection shares the
-// same attribute, so whoever runs first creates the cluster and the other appends into it.
-const CORNER_GROUP_ATTR = "data-ext-corner-group";
-function cornerGroupOf(closeBtn: HTMLElement): HTMLElement | null {
-  let prev = closeBtn.previousElementSibling;
-  for (let i = 0; prev && i < 3; i++) {
-    if (prev.hasAttribute(CORNER_GROUP_ATTR)) return prev as HTMLElement;
-    prev = prev.previousElementSibling;
-  }
-  try {
-    const grp = document.createElement("span");
-    grp.setAttribute(CORNER_GROUP_ATTR, "1");
-    grp.style.cssText = "display:inline-flex;align-items:center;gap:2px;margin-left:auto;flex:0 0 auto;";
-    closeBtn.parentNode!.insertBefore(grp, closeBtn);
-    return grp;
-  } catch { return null; }
-}
+// Corner cluster (reuse/create a `data-ext-corner-group` span hugging the close button)
+// lives in ext-shared/dialog-corner-group — same contract as aiti-float's ⛶/⇱ injection.
 
 // extman 🔧 icon (wrench.svg — same icon-library asset as extman's sidebarFooter entry; copied in by extman deploy copyIcons)
 const ExtManIconHtml = (size = 16) => {
@@ -247,7 +226,7 @@ function injectAt(closeBtn: HTMLElement, ext: { id: string; name: string }): boo
     });
   };
 
-  const grp = cornerGroupOf(closeBtn);
+  const grp = ensureCornerGroup(closeBtn);
   try {
     (grp || closeBtn.parentNode!).insertBefore(aiBtn, grp ? null : closeBtn);
   } catch {
