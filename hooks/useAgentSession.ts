@@ -1339,15 +1339,22 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
   }, [messages]);
 
   /** Adopt the origin of this run's elapsed timer: keep the known value (a replayed agent_start must not reset it
-   *  to zero); if unknown, prefer the server's state.runStartedAt (recorded by the external backend handle at this
-   *  run's agent_start), then recover from loaded messages (the latest user message's timestamp), and only fall
-   *  back to the current time as a last resort. */
-  const adoptRunStartedAt = useCallback((serverStartedAt?: number) => {
+   *  to zero); if unknown, prefer the server's state.runStartedAt (recorded at this
+   *  run's agent_start by the wrapper and the external-backend handles alike), then recover from loaded messages (the
+   *  latest user message's timestamp), and only fall back to the current time as a last resort — unless `soft`, which
+   *  leaves the origin unknown instead: the connected frame fires before the state read on a fresh page load, and a
+   *  hard now-fallback there would squat the slot, so the authoritative runStartedAt arriving a beat later was
+   *  discarded by the keep-known guard and the elapsed timer restarted from zero (observed on the phase work). */
+  const adoptRunStartedAt = useCallback((serverStartedAt?: number, opts?: { soft?: boolean }) => {
     if (runStartedAtRef.current !== null) return;
-    runStartedAtRef.current =
+    const adopted =
       (typeof serverStartedAt === "number" && serverStartedAt > 0 ? serverStartedAt : null)
-      ?? deriveRunStartedAt(messagesRef.current)
-      ?? Date.now();
+      ?? deriveRunStartedAt(messagesRef.current);
+    if (adopted !== null) {
+      runStartedAtRef.current = adopted;
+      return;
+    }
+    if (!opts?.soft) runStartedAtRef.current = Date.now();
   }, []);
 
   useLayoutEffect(() => {
@@ -3228,7 +3235,9 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
           cancelEventStreamGrace();
           sdkAgentActiveRef.current = streamActive;
           agentRunningRef.current = true;
-          adoptRunStartedAt();
+          // Soft: the authoritative origin arrives with the state read right after
+          // (get_state.runStartedAt); a hard now-fallback here would squat the slot.
+          adoptRunStartedAt(undefined, { soft: true });
           setAgentRunning(true);
           setAgentPhase(streamActive ? { kind: "waiting_model" } : { kind: "compacting" });
         } else if (

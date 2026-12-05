@@ -1112,7 +1112,7 @@ test("run elapsed badge recovers its start from the last prompt after page reope
     source.indexOf('case "connected"'),
     source.indexOf('case "session_backend_ready"'),
   );
-  assert.match(connectedSource, /adoptRunStartedAt\(\)/);
+  assert.match(connectedSource, /adoptRunStartedAt\(undefined, \{ soft: true \}\)/);
   assert.doesNotMatch(connectedSource, /runStartedAtRef\.current \?\?= Date\.now\(\)/);
   const graceSource = source.slice(
     source.indexOf("const checkServerIdle"),
