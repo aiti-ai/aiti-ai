@@ -131,6 +131,12 @@ export interface SessionCapabilities {
    * the headers attached).
    */
   respondProviderHeaders: boolean;
+  /** rpc-ui-bridge: claimed card's done(value) over the backend's own channel. */
+  customUiResult: boolean;
+  /** rpc-ui-bridge: a card's send(message) → the extension's onMessage. */
+  customUiMessage: boolean;
+  /** rpc-ui-bridge: ANSI-panel keystrokes for an unclaimed custom. */
+  extensionUiInput: boolean;
   /** Query account/model usage and cost (cc-connect UsageReporter). */
   getUsage: boolean;
   /** List models selectable on this backend (cc-connect AvailableModels; data source for the model picker). */
@@ -172,6 +178,12 @@ export const FULL_CAPABILITIES: SessionCapabilities = {
   respondPermission: false, // not applicable to local sessions (permissions go through the TUI/extension UI)
   respondInteraction: false, // not applicable to local sessions (interactions go through the TUI/extension UI)
   respondProviderHeaders: false, // not applicable to local sessions
+  // rpc-ui-bridge card answers: local sessions render through the pi-web host's own
+  // extension-ui-host (not these backend channels), so they stay false here; backends
+  // that carry the layer (aiti-pi-agent subprocess / bridge attach) declare them true.
+  customUiResult: false,
+  customUiMessage: false,
+  extensionUiInput: false,
   // getUsage: the handle has no backend-owned getUsage; the handle-adapter's
   // pi-family fallback answers with the session provider's account quota from
   // the usage-adapter registry (plan: pi-web-pi-session-provider-quota §4-A3/A4).
@@ -590,6 +602,18 @@ export interface SessionHandle {
    * @capability respondInteraction
    */
   respondInteraction?(requestId: string, answer: InteractionAnswer): Promise<boolean>;
+  /**
+   * A claimed web card's done(value) (rpc-ui-bridge / ADR 0008 cards on
+   * non-host backends). First answer wins; the backend also emits the close
+   * frame (extension_ui_request method "custom" with closed) for every page.
+   * Returns false when the request is stale/already settled.
+   * @capability customUiResult
+   */
+  customUiResult?(requestId: string, value: unknown): Promise<boolean>;
+  /** A card's send(message) → the extension's onMessage. @capability customUiMessage */
+  customUiMessage?(requestId: string, message: unknown): Promise<boolean>;
+  /** ANSI-panel keystrokes for an unclaimed custom (component.handleInput). @capability extensionUiInput */
+  handleExtensionUiInput?(requestId: string, data: string): Promise<boolean>;
   /**
    * Respond to a start-plan captcha-solving request (event stream type=
    * "provider_runtime_headers_request"). On success carries captchaVerifyParam
