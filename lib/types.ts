@@ -242,8 +242,8 @@ export type ExtensionUiRequest =
     };
 
 export type WebCardOnRequest =
-  | { toolCallId: string }
-  | { placement: "float" | "panel"; props?: unknown };
+  | { toolCallId: string; /** Bridged frames carry the module text (no /api route on that backend). */ source?: string }
+  | { placement: "float" | "panel"; props?: unknown; /** Bridged frames carry the module text. */ source?: string };
 
 export type BlockingExtensionUiRequest = Extract<
   ExtensionUiRequest,
