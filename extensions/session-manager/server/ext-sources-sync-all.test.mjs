@@ -1,6 +1,6 @@
 /**
  * sync-all (POST /sources/sync with agent:"*") unit tests —
- * plan: pi-work docs/session-manager-sources-reload-all-plan.md.
+ * plan: see the sources reload-all plan doc.
  *
  * Covers:
  *   1. happy path aggregation: sequential per-source results, {ok,synced,indexed,results} shape;

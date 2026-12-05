@@ -54,4 +54,4 @@ No GUI needed. The shell's own tests live in `../aiti-desktop-widget`.
 ## Status
 
 `private: true` for now — not part of the npm release train. See the plan doc
-(`pi-work/docs/pi-web-desktop-widget-shell-plan.md`) for scope and packaging status.
+(see the widget-shell plan doc) for scope and packaging status.

@@ -1,6 +1,6 @@
 /**
  * _shared/file-type-icons.ts — per-type line icons for file names, shared by
- * aiti-editor / aiti-folder (plan pi-work docs/aiti-filename-abbrev-and-filetype-icons-plan.md §3.2).
+ * aiti-editor / aiti-folder (plan doc: filename-abbrev-and-filetype-icons §3.2).
  *
  * Follows the dock-icons.ts pattern: pure node data (no JSX, no deployed assets),
  * inlined into each consumer bundle by the existing build mechanism. The file/box/
