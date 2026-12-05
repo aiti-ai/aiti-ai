@@ -52,6 +52,9 @@ export interface AppDescriptor {
    *  front of the toolbar. */
   barId?: string;
   run: () => void;
+  /** Skip the host notify (onItemRun) after run(): widget modal cards call the source
+   *  extension's own dialog, which must stay usable while the sheet remains open below. */
+  keepOpen?: boolean;
   /** toggle 卡当前态（boolean feature）。 */
   on?: boolean;
   /** toggle 卡的 feature 描述（开关视图行式副标题）。 */
