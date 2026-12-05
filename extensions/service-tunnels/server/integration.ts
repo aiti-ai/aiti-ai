@@ -742,10 +742,16 @@ function setDotted(obj: Record<string, unknown>, dotted: string, value: unknown)
   let cur = obj;
   for (let i = 0; i < parts.length - 1; i++) {
     const k = parts[i];
+    // In-walk + final-assignment guards (CodeQL js/prototype-pollution-utility):
+    // never walk or write through prototype-hazardous keys, beyond the parts
+    // check above; PI_WEB_EXPOSE keys are operator input.
+    if (k === "__proto__" || k === "constructor" || k === "prototype") return;
     if (typeof cur[k] !== "object" || cur[k] === null) cur[k] = {};
     cur = cur[k] as Record<string, unknown>;
   }
-  cur[parts[parts.length - 1]] = value;
+  const last = parts[parts.length - 1];
+  if (last === "__proto__" || last === "constructor" || last === "prototype") return;
+  cur[last] = value;
 }
 
 /** Parse PI_WEB_EXPOSE. Unknown keys warn+skip; invalid mode → null (fail-closed). */

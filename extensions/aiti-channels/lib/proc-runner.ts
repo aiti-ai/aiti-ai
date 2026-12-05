@@ -183,7 +183,22 @@ export function launchSystemd(o: LaunchOpts): Promise<{ unit: string }> {
 export function launchWindowsCim(o: LaunchOpts): Promise<{ launcherPid?: number }> {
   // MSVCRT/CommandLineToArgvW quoting: backslash runs preceding a quote are doubled
   // and the quote becomes \" — backslashes elsewhere (e.g. Windows paths) stay as-is.
-  const quote = (arg: string) => `"${arg.replace(/(\\*)"/g, (_m, bs: string) => bs + bs + '\\"')}"`;
+  // Linear char walk (the old /(\\*)"/g replace backtracked quadratically on long
+  // backslash runs): a run is doubled only when a quote follows; a trailing run
+  // with no quote stays verbatim, exactly like the old replace.
+  const quote = (arg: string) => {
+    let out = '"';
+    let bs = 0;
+    const s = String(arg);
+    for (let i = 0; i < s.length; i++) {
+      const ch = s[i];
+      if (ch === "\\") { bs++; continue; }
+      if (ch === '"') out += "\\".repeat(bs * 2) + '\\"';
+      else out += "\\".repeat(bs) + ch;
+      bs = 0;
+    }
+    return out + "\\".repeat(bs) + '"';
+  };
   const inner = [quote(o.bin), "-config", quote(o.config), ">>", quote(o.logFile), "2>&1"].join(" ");
   // cmd /c quote handling (2026-12-02 win/24 log-redirect matrix): with a
   // single outer pair (`cmd /c "bin" args >> "log"`) the redirect silently

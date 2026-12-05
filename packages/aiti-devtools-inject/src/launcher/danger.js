@@ -81,7 +81,9 @@ export function initDanger(ctx) {
         var dlRaw = String(args.dataUrl || '');
         var dlUrl = 'data:text/plain,' + encodeURIComponent(String(args.text || ''));
         try {
-          if (new URL(dlRaw, location.href).protocol === 'data:') dlUrl = dlRaw; // only data: URLs may be assigned (reject javascript:/http(s) tricks)
+          var dlParsed = new URL(dlRaw, location.href);
+          // Assign the parsed href, never the raw input: only data: URLs may be assigned (reject javascript:/http(s) tricks)
+          if (dlParsed.protocol === 'data:') dlUrl = dlParsed.href;
         } catch (e) {}
         a.href = dlUrl;
         a.download = args.name || 'dbg-download.txt';

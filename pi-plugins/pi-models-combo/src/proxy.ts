@@ -44,7 +44,7 @@ import path from "node:path";
 const { join } = path;
 import http from "node:http";
 import https from "node:https";
-import { randomBytes, randomUUID } from "node:crypto";
+import { randomBytes, randomInt, randomUUID } from "node:crypto";
 import { gunzipSync, inflateSync, brotliDecompressSync } from "node:zlib";
 import { StickyRouter } from "./sticky.ts";
 import { t } from "./i18n.ts";
@@ -241,9 +241,10 @@ export function weightedPick(idxs: number[], weights: number[], r: number): numb
 
 /** Cryptographically secure uniform [0,1) float. Drop-in for Math.random() in the
  *  pick/jitter paths below (CodeQL js/insecure-randomness): same distribution, not
- *  predictable from previously observed values. */
+ *  predictable from previously observed values. crypto.randomInt is rejection-sampled
+ *  (no modulo bias — js/biased-cryptographic-random) and its range cap is 2^48. */
 function secureRandom(): number {
-  return randomBytes(6).readUIntBE(0, 6) / 2 ** 48; // 2^48 - 1 max → strictly < 1
+  return randomInt(2 ** 48 - 1) / 2 ** 48; // uniform over 2^48-1 values → strictly < 1
 }
 
 /** 扁平化槽位：普通多 key 场景只有 name/key/rpm；
@@ -1177,7 +1178,7 @@ export class ProxyServer {
           throw new Error(`failed to start proxy on 127.0.0.1:${this.#port}: ${code || "error"}: ${lastErr}`);
         }
         const oldPort = this.#port;
-        this.#port = 30000 + Math.floor(secureRandom() * 20000);
+        this.#port = 30000 + randomInt(20000);
         if (this.#port === oldPort) this.#port += 1;
         this.log(t("port.busy", { old: oldPort, new: this.#port, attempt, max: maxAttempts }));
         // 线性退避：并发风暴（批量建代理/测试套件并发）下连续碰撞时错开重试节奏
@@ -1587,9 +1588,9 @@ export class ProxyServer {
           // 重试上限 = 候选健康槽位数（每试一个就冷却一个，自然收敛到全冷却）。
           // 普通多 key：保留硬限（同一上游大概率共享配额，跨 key 重试收益小，pi 端自会重试）。
           if (this.#isCombo ? this.#anyHealthyCandidate(ctx) : attempt < this.#max429Retries + 1) {
-            const b = this.#isCombo ? (200 + secureRandom() * 300) : Math.min(1000 * 2 ** (attempt - 1), 30000);
+            const b = this.#isCombo ? (200 + randomInt(300)) : Math.min(1000 * 2 ** (attempt - 1), 30000);
             this.log(`429 "${name}"${ra ? ` retry-after ${ra}s` : ""} retry ${attempt}/${this.#isCombo ? t("candidates") : this.#max429Retries + 1}`);
-            setTimeout(tryReq, b + secureRandom() * b * 0.3);
+            setTimeout(tryReq, b + randomInt(Math.floor(b * 0.3)));
           } else {
             this.log(`"${name}" exhausted 429 retries → 429`);
             // 重试耗尽仍 429 = 明确饱和信号 → 开始/继续闸门计时；持续超阈值 → 终态 400 终止客户端重试
@@ -1619,7 +1620,7 @@ export class ProxyServer {
             if (anyAlt) {
               attempt++;
               this.log(`413 "${entry?.member ?? name}" body too large → switch member (attempt ${attempt})`);
-              setTimeout(tryReq, 150 + secureRandom() * 200);
+              setTimeout(tryReq, 150 + randomInt(200));
             } else {
               // combo 已无可换健康成员 → 把这个 413 直接透传给客户端，客户端可换模型
               this.log(`413 "${entry?.member ?? name}" → no other members to switch to (combo exhausted)`);
@@ -1657,7 +1658,7 @@ export class ProxyServer {
               this.log(t("ocsession.learn", { host: u.hostname }));
             }
             attempt++;
-            setTimeout(tryReq, 120 + secureRandom() * 180);
+            setTimeout(tryReq, 120 + randomInt(180));
           });
           return;
         }
@@ -1680,7 +1681,7 @@ export class ProxyServer {
             attempt++;
             if (attempt < this.#maxRetries) {
               proxiedRes.resume();
-              setTimeout(tryReq, 200 + secureRandom() * 300);
+              setTimeout(tryReq, 200 + randomInt(300));
               return;
             }
             if (this.#isCombo) {
@@ -1772,7 +1773,7 @@ export class ProxyServer {
         this.#stickyRouter.take(ctx.stickyKey, () => false); // 清除指向死槽位的粘性指针
         attempt++;
         if (attempt < this.#maxRetries) {
-          setTimeout(tryReq, 400 + secureRandom() * 400);
+          setTimeout(tryReq, 400 + randomInt(400));
           return;
         }
         if (this.#isCombo) {

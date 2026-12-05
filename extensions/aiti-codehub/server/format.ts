@@ -91,21 +91,30 @@ export function htmlToText(html: string): { text: string; images: string[] } {
   for (const m of String(html).matchAll(/<img\b[^>]*\bsrc\s*=\s*["']([^"']+)["']/gi)) {
     if (m[1]) images.push(m[1]);
   }
-  // Decode entities first, then strip markup, so decoded "&lt;script" cannot survive as a
-  // live tag; stray "<" is dropped so the result is always plain text.
-  const text = decodeEntities(String(html))
-    .replace(/<li[^>]*>/gi, "\n  • ")
-    .replace(/<\/li>/gi, "")
-    .replace(/<(p|div|h[1-6]|tr|table|ul|ol|blockquote|pre)[^>]*>/gi, "\n")
-    .replace(/<\/p>/gi, "\n")
-    .replace(/<br\s*\/?>/gi, "\n")
-    .replace(/<\/div>/gi, "\n")
-    .replace(/<\/h[1-6]>/gi, "\n")
-    .replace(/<[^>]*>/g, "")
-    .replace(/</g, "")
-    .replace(/\n{2,}/g, "\n")
-    .trim();
-  return { text, images };
+  // Decode entities, then strip markup — in rounds: the trailing &amp; pass of
+  // decodeEntities can turn "&amp;lt;script" into the literal text "&lt;script",
+  // which no tag strip would touch and a consumer decoding entities once more
+  // would turn into a live tag. Each round decodes again and strips every
+  // tag-like sequence (case-insensitive, any tag name) plus any bare "<",
+  // until the text is stable — the result is always plain text with no
+  // "<script" left in any form. Bounded rounds: entity nesting can only shrink.
+  let text = String(html);
+  for (let round = 0; round < 10; round++) {
+    const stripped = decodeEntities(text)
+      .replace(/<li[^>]*>/gi, "\n  • ")
+      .replace(/<\/li>/gi, "")
+      .replace(/<(p|div|h[1-6]|tr|table|ul|ol|blockquote|pre)[^>]*>/gi, "\n")
+      .replace(/<\/p>/gi, "\n")
+      .replace(/<br\s*\/?>/gi, "\n")
+      .replace(/<\/div>/gi, "\n")
+      .replace(/<\/h[1-6]>/gi, "\n")
+      .replace(/<\/?[a-z][^>]*>/gi, "")
+      .replace(/<[^>]*>/g, "")
+      .replace(/</g, "");
+    if (stripped === text) break;
+    text = stripped;
+  }
+  return { text: text.replace(/\n{2,}/g, "\n").trim(), images };
 }
 
 type JsonMLNode = string | [string, Record<string, unknown>?, ...JsonMLNode[]];
