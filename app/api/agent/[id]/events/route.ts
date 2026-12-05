@@ -41,8 +41,14 @@ export async function GET(
       }
       throw e;
     }
-    if (bridged?.isAlive()) {
-      return new Response(createAgentEventStream(req, id, Promise.resolve(bridged) as Promise<AgentEventStreamSession>), {
+    // rpc-ui-bridge: an alive handle-store handle (spawn injection, pending-UI
+    // replay, card answer methods) wins over the bare wrapper attach face.
+    const viaHandleStoreEarly = resolveAnySession(id);
+    const hsAliveEarly = viaHandleStoreEarly !== undefined && viaHandleStoreEarly.isAlive();
+    const bridgedAlive = bridged !== undefined && bridged.isAlive();
+    if (!hsAliveEarly && bridgedAlive) {
+      const bridgedStream = createAgentEventStream(req, id, Promise.resolve(bridged) as Promise<AgentEventStreamSession>);
+      return new Response(bridgedStream, {
         headers: {
           "Content-Type": "text/event-stream",
           "Cache-Control": "no-cache, no-transform",
@@ -58,9 +64,14 @@ export async function GET(
   const liveResolved = !filePath ? await resolveAttachBySessionId(id) : undefined;
   const session = getRpcSession(id);
   let sessionPromise;
+  // rpc-ui-bridge: prefer the handle-store handle (the one carrying spawn
+  // injection, pending-UI replay and the card answer methods) over the
+  // detached-wrapper attach face, which is a bare pass-through without them.
+  const viaHandleStore = resolveAnySession(id);
   const live = (session?.isAlive() ? session : null)
+    ?? (viaHandleStore?.isAlive() ? viaHandleStore : null)
     ?? liveResolved
-    ?? resolveAnySession(id);
+    ?? viaHandleStore;
   if (live?.isAlive()) {
     sessionPromise = Promise.resolve(live);
   } else if (filePath) {

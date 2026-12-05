@@ -12,6 +12,9 @@ import { spawn, type ChildProcess } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { join, resolve } from "node:path";
 import { homedir, tmpdir } from "node:os";
+import { createServer, type Server } from "node:net";
+import { createRequire } from "node:module";
+import { fileURLToPath } from "node:url";
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync, readSync, renameSync, writeFileSync } from "node:fs";
 import { appendFile, open, readdir, stat, truncate } from "node:fs/promises";
 import { RpcChildHost, toInteractionRequest, toExtensionUIResponse, UI_METHODS_NEEDING_ANSWER, shutdownChild, RPC_CTRL_TIMEOUT_MS, type ExtensionUIRequest } from "./fork-rpc/wire.ts";
@@ -22,6 +25,43 @@ import { resolveForkCli } from "./fork-rpc/cli-resolve.ts";
 import { agentSpawnEnv, spawnEnvList, spawnCommand, spawnArgsPrefix, parseArgsLines, resolveCliLaunch } from "@aiti-ai/ext-shared/agent-spawn-env";
 import type { LaunchOverride } from "@aiti-ai/ext-shared/agent-spawn-env";
 import { governanceEnv } from "./external-governance.ts";
+
+/**
+ * Locate pi-web-bridge's ui-bridge entry (rpc-ui-bridge UI layer, standalone
+ * `-e` form). Resolution order:
+ *   1. PI_RPC_UI_BRIDGE_ENTRY env (explicit override)
+ *   2. the published npm package (@aiti-ai/pi-rpc-ui-bridge/entry), resolved
+ *      from this deployed copy upward — extman's shared root node_modules
+ *      satisfies it when the host declares the dependency;
+ *   3. the repo layout (PI_WEB_PKG_DIR / this file's position), for dev checkouts.
+ */
+function resolveUiBridgeEntry(): string | null {
+  const override = process.env.PI_RPC_UI_BRIDGE_ENTRY;
+  if (override) {
+    try {
+      if (existsSync(override)) return override;
+    } catch { /* fall through */ }
+  }
+  try {
+    const resolved = createRequire(import.meta.url).resolve("@aiti-ai/pi-rpc-ui-bridge/entry");
+    if (resolved && existsSync(resolved)) return resolved;
+  } catch { /* package not installed */ }
+  const candidates: string[] = [];
+  const pkgDir = process.env.PI_WEB_PKG_DIR;
+  if (pkgDir) candidates.push(join(pkgDir, "pi-plugins", "pi-web-bridge", "src", "ui-bridge-entry.ts"));
+  candidates.push(join(pkgDir || process.cwd(), "pi-plugins", "pi-rpc-ui-bridge", "src", "ui-bridge-entry.ts"));
+  try {
+    const here = fileURLToPath(import.meta.url);
+    candidates.push(resolve(here, "..", "..", "..", "pi-plugins", "pi-web-bridge", "src", "ui-bridge-entry.ts"));
+    candidates.push(resolve(here, "..", "..", "..", "pi-plugins", "pi-rpc-ui-bridge", "src", "ui-bridge-entry.ts"));
+  } catch { /* non-file context */ }
+  for (const c of candidates) {
+    try {
+      if (existsSync(c)) return c;
+    } catch { /* keep probing */ }
+  }
+  return null;
+}
 
 // ============================================================================
 // 上下文用量（pi RPC 线协议无 contextUsage 命令字段——从会话文件自行换算，语义对齐
@@ -607,6 +647,11 @@ export class PiSpawnHandle extends RpcChildHost {
   private ctxWindow: number | undefined;
   private ctxRefreshing = false;
   private pendingUI = new Map<string, ExtensionUIRequest>();
+  /** rpc-ui-bridge frames (method "custom") from the dedicated UI socket: open ones, for answers + closeout. */
+  private pendingCustomUI = new Map<string, Record<string, unknown>>();
+  private uiServer: Server | null = null;
+  private uiClient: import("node:net").Socket | null = null;
+  private uiSocketPath: string | null = null;
   private syntheticUI = new Map<string, (answer: { action: "accept" | "decline"; answers?: Record<string, string | string[]>; message?: string }) => void>();
   private syntheticSeq = 0;
   private deathReason: string | undefined;
@@ -645,6 +690,10 @@ export class PiSpawnHandle extends RpcChildHost {
     // unit) still carries the SOURCE id: reopening the source is refused and the copy can
     // be opened by a second agent (double write).
     this.capabilities = { ...this.capabilities, forkFileBranch: true };
+    // rpc-ui-bridge: the child carries the UI layer when the spawn injection is on
+    // (-e + PI_RPC_UI_SOCKET). Component UI frames travel over the dedicated socket;
+    // the three answer methods below route page replies back to it.
+    this.capabilities = { ...this.capabilities, customUiResult: true, customUiMessage: true, extensionUiInput: true };
     this.id = id;
     this.cwd = cwd;
     this.subscribe((e) => {
@@ -684,12 +733,30 @@ export class PiSpawnHandle extends RpcChildHost {
       throw new Error(`[aiti-pi-agent] ${spec.pathBin} CLI 未找到（PATH 无 ${spec.pathBin}，且无包内 SDK）。`);
     }
     const argv = [...resolved.args, "--mode", "rpc"];
+    // rpc-ui-bridge UI layer (AITI_PI_SUBPROCESS_UI_BRIDGE=0 disables): the child
+    // gets the shared ui-bridge entry (-e, loaded last by pi's discovery — the
+    // layer's conventional-card probe covers the tool-card race) and a dedicated
+    // socket path served below. Component UI frames travel over that socket;
+    // stdout/stdin stay pure rpc protocol.
     // 会话 id 统一（2026-09-13）：pi-web 记档 id = pi 进程落盘 id。
     // An explicit file wins over the id: pi's --session-id only searches the directory it
     // derives from cwd and silently creates a new file when the lookup misses.
     const resume = await resolveSessionLaunch(opts);
     const recordId = resume.sessionId;
     argv.push(...resume.args);
+
+    let uiSocketPath: string | null = null;
+    if (process.env.AITI_PI_SUBPROCESS_UI_BRIDGE !== "0") {
+      const uiEntry = resolveUiBridgeEntry();
+      if (uiEntry) {
+        argv.push("-e", uiEntry);
+        uiSocketPath = process.platform === "win32"
+          ? `\\\\.\\pipe\\aiti-ui-${randomUUID()}`
+          : join(tmpdir(), `aiti-ui-${randomUUID()}.sock`);
+      } else {
+        console.log("[aiti-pi-agent] ui-bridge entry not found — subprocess custom UI stays upstream rpc (no custom)");
+      }
+    }
 
     const ov = opts.launchOverride;
     const launchBase = {
@@ -699,7 +766,7 @@ export class PiSpawnHandle extends RpcChildHost {
       env: agentSpawnEnv({
         cli: spec.pathBin,
         governance: governanceEnv,
-        extra: opts.env,
+        extra: { ...opts.env, ...(uiSocketPath ? { PI_RPC_UI_SOCKET: uiSocketPath } : {}) },
         extId: "aiti-pi-agent",
         envList: spawnEnvList("aiti-pi-agent"),
       }),
@@ -748,7 +815,9 @@ export class PiSpawnHandle extends RpcChildHost {
           stdio: ["pipe", "pipe", "pipe"],
           env: launch.env,
         });
-    return PiSpawnHandle.adopt(spec, recordId, child, opts.cwd || process.cwd());
+    const handle = await PiSpawnHandle.adopt(spec, recordId, child, opts.cwd || process.cwd());
+    if (uiSocketPath) handle.attachUiBridgeServer(uiSocketPath);
+    return handle;
   }
 
   /**
@@ -1395,6 +1464,138 @@ export class PiSpawnHandle extends RpcChildHost {
     this.writeRaw(frame);
     this.emit({ type: "interaction_expired", requestId, reason: "resolved" });
     return true;
+  }
+
+  // ── rpc-ui-bridge: component UI over the dedicated socket ─────────────
+
+  /** Serve the UI-layer socket (the child connects lazily on its first custom). */
+  attachUiBridgeServer(path: string): void {
+    this.uiSocketPath = path;
+    const server = createServer((c) => {
+      this.uiClient = c;
+      let buf = Buffer.alloc(0);
+      c.on("data", (chunk: Buffer | string) => {
+        // Same per-line utf8 decode as wire.ts's lineReader: per-chunk toString
+        // would split multi-byte characters across chunks (CJK always trips).
+        const piece = typeof chunk === "string" ? Buffer.from(chunk, "utf8") : chunk;
+        buf = buf.length === 0 ? piece : Buffer.concat([buf, piece]);
+        for (;;) {
+          const idx = buf.indexOf(0x0a);
+          if (idx === -1) break;
+          const line = buf.subarray(0, idx).toString("utf8");
+          buf = buf.subarray(idx + 1);
+          if (!line.trim()) continue;
+          try {
+            this.onUiFrame(JSON.parse(line) as Record<string, unknown>);
+          } catch { /* malformed line — ignore */ }
+        }
+      });
+      c.on("error", () => { if (this.uiClient === c) this.uiClient = null; });
+      c.on("close", () => { if (this.uiClient === c) this.uiClient = null; });
+    });
+    this.uiServer = server;
+    server.on("error", () => { /* stale pipe etc — the child's layer degrades on its own */ });
+    server.listen(path);
+  }
+
+  private onUiFrame(msg: Record<string, unknown>): void {
+    if (msg.type !== "extension_ui_request" || typeof msg.id !== "string") return;
+    if (msg.closed === true) {
+      // The component itself finished (factory done): drop pending, tell the pages.
+      this.pendingCustomUI.delete(msg.id);
+      this.emit(msg);
+      return;
+    }
+    // Pending cap (same 64 as pendingUI's spirit): evict the oldest with a
+    // close frame so its page card does not linger forever.
+    if (this.pendingCustomUI.size >= 64 && !this.pendingCustomUI.has(msg.id)) {
+      const oldest = this.pendingCustomUI.keys().next().value as string;
+      this.pendingCustomUI.delete(oldest);
+      this.emit({ type: "extension_ui_request", id: oldest, method: "custom", lines: [], closed: true });
+    }
+    this.pendingCustomUI.set(msg.id, msg);
+    // Into the session event stream (buffered: page refresh replays it), then
+    // the ack — without it the layer's one-shot guard declines to the terminal.
+    this.emit(msg);
+    this.uiWrite({ id: msg.id, kind: "accepted" });
+  }
+
+  private uiWrite(payload: Record<string, unknown>): void {
+    const c = this.uiClient;
+    if (!c) return;
+    try {
+      c.write(JSON.stringify(payload) + "\n");
+    } catch { /* dead socket — the layer's next custom retries the connect */ }
+  }
+
+  /** A card's done(value) (ADR 0008): first answer wins, every page drops the card. */
+  async customUiResult(requestId: string, value: unknown): Promise<boolean> {
+    if (!this.pendingCustomUI.has(requestId)) return false;
+    this.pendingCustomUI.delete(requestId);
+    this.uiWrite({ id: requestId, kind: "result", value });
+    this.emit({ type: "extension_ui_request", id: requestId, method: "custom", lines: [], closed: true });
+    return true;
+  }
+
+  /** A card's send(message): the extension's onMessage; the layer re-renders. */
+  async customUiMessage(requestId: string, message: unknown): Promise<boolean> {
+    if (!this.pendingCustomUI.has(requestId)) return false;
+    this.uiWrite({ id: requestId, kind: "message", message });
+    return true;
+  }
+
+  /** ANSI-panel keystrokes (claim-miss fallback): drives component.handleInput. */
+  async handleExtensionUiInput(requestId: string, data: string): Promise<boolean> {
+    if (!this.pendingCustomUI.has(requestId)) return false;
+    this.uiWrite({ id: requestId, kind: "input", data });
+    return true;
+  }
+
+  /**
+   * get_state projection fix: pi's upstream rpc get_state reports
+   * isStreaming=false while a tool is parked waiting on a component UI (the run
+   * is alive — the page would otherwise judge the session idle, never connect
+   * the event stream, and never see the card). Pending UI counts as running.
+   */
+  pendingUiCount(): number {
+    return this.pendingCustomUI.size + this.pendingUI.size;
+  }
+
+  pendingUiTools(): Array<{ id: string; name: string }> {
+    const out: Array<{ id: string; name: string }> = [];
+    for (const [id, frame] of this.pendingCustomUI) {
+      const name = typeof frame.toolName === "string" ? frame.toolName : "custom_ui";
+      out.push({ id, name });
+    }
+    for (const [id, req] of this.pendingUI) {
+      out.push({ id, name: `extension_ui.${req.method}` });
+    }
+    return out;
+  }
+
+  /** Outstanding component-UI frames for the adapter's connect-time replay. */
+  pendingExtensionUiFrames(): Array<Record<string, unknown>> {
+    return Array.from(this.pendingCustomUI.values());
+  }
+
+  private teardownUiBridge(): void {
+    // Every open custom gets the close a dead session gets; pages clear their
+    // cards from the emitted close frames.
+    for (const id of this.pendingCustomUI.keys()) {
+      this.emit({ type: "extension_ui_request", id, method: "custom", lines: [], closed: true });
+    }
+    this.pendingCustomUI.clear();
+    try { this.uiClient?.destroy(); } catch { /* already gone */ }
+    this.uiClient = null;
+    try { this.uiServer?.close(); } catch { /* already gone */ }
+    this.uiServer = null;
+    this.uiSocketPath = null;
+  }
+
+  protected override markDead(reason: string): void {
+    console.log(`[aiti-pi-agent] handle dead (${reason})`);
+    this.teardownUiBridge();
+    super.markDead(reason);
   }
 
   // fail-loud stubs（pi RPC 无这些能力；显式 false，前端降级）

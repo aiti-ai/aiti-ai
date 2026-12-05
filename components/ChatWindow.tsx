@@ -664,7 +664,7 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
     slashCommands, slashCommandsLoading, queuedMessages, sessionTasks,
     pendingRecovery, recoveryIsImport, resolveRecovery, exportQueueData, importQueueData, stageImport, moveQueuedMessage, convertQueuedMessage, recallQueuedMessage, requeueAt, removeQueuedMessage, queueTrash, restoreQueueItem, purgeQueueTrash, trashComposerInput, restoreComposerTrash,
     notices, extensionDialog, waitingExtensionDialogCount, waitingCustomUis, longLivedCustomUis, extensionStatuses, extensionWidgets, respondToExtensionUi, sendExtensionCustomInput, setNoticePaused, dismissNotice, extensionNotices,
-    webCardWaits, webCardFallbacks, webCardsRevision, answerWebCard, messageWebCard, fallBackWebCard, commandSessionId,
+    webCardWaits, webCardSources, webCardFallbacks, webCardsRevision, answerWebCard, messageWebCard, fallBackWebCard, commandSessionId,
     sessionAlive,
     switchPermissionMode, sessionCapabilities, backendSource, backendUsage, refreshBackendUsage,
     sessionRequest, respondToSessionRequest,
@@ -1820,10 +1820,10 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
   const webCardSessionId = session?.id;
   const webCards = useWebCards(webCardSessionId, messageCwd, webCardsRevision);
   const webCardContext = useMemo<WebCardContextValue | null>(() => (
-    webCardSessionId && messageCwd && webCards.size > 0
-      ? { sessionId: webCardSessionId, cwd: messageCwd, cards: webCards, waits: webCardWaits, answer: answerWebCard, fallBack: fallBackWebCard }
+    webCardSessionId && messageCwd
+      ? { sessionId: webCardSessionId, cwd: messageCwd, cards: webCards, waits: webCardWaits, sources: webCardSources, answer: answerWebCard, fallBack: fallBackWebCard }
       : null
-  ), [answerWebCard, fallBackWebCard, messageCwd, webCardSessionId, webCardWaits, webCards]);
+  ), [answerWebCard, fallBackWebCard, messageCwd, webCardSessionId, webCardSources, webCardWaits, webCards]);
   const bottomComposerRef = useRef<HTMLDivElement | null>(null);
   const bottomComposerScrollFrameRef = useRef<number | null>(null);
 
