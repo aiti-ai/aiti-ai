@@ -595,3 +595,9 @@ export var LUCIDE = {
     export function escapeHtml(s) {
       return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
     }
+
+    // Attribute-value escape (same shape as launcher/dialog.js escAttr):
+    // escapeHtml alone leaves " and ' usable to break out of a quoted attribute.
+    export function escAttr(s) {
+      return escapeHtml(s).replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+    }

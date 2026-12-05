@@ -1015,14 +1015,27 @@ function createBridge(dataDir = "", opts = {}) {
       const fm = msg.text.match(/\[发自:\s*([^\s·\]（(]+)/);
       if (fm) srcPageId = srcPageId || fm[1].trim();
       if (!srcUrl) {
-        const annotUrl = /\[发自:\s*[^\s·\]（(]+\s*·\s*([^\s（(]+)/y;
+        const isSp = (ch) => ch === " " || ch === "	" || ch === "\n" || ch === "\r" || ch === "\f" || ch === "\v";
+        const isPidEnd = (ch) => isSp(ch) || ch === "·" || ch === "]" || ch === "（" || ch === "(";
+        const isUrlEnd = (ch) => isSp(ch) || ch === "（" || ch === "(";
         let idx = msg.text.indexOf("[发自:");
         while (idx >= 0 && !srcUrl) {
-          if (msg.text.indexOf("·", idx) === -1) break;
-          annotUrl.lastIndex = idx;
-          const um = annotUrl.exec(msg.text);
-          if (um) srcUrl = um[1].trim();
-          else idx = msg.text.indexOf("[发自:", idx + 1);
+          let p = idx + 4;
+          const len = msg.text.length;
+          while (p < len && isSp(msg.text[p])) p++;
+          const pid0 = p;
+          while (p < len && !isPidEnd(msg.text[p])) p++;
+          if (p > pid0) {
+            while (p < len && isSp(msg.text[p])) p++;
+            if (msg.text[p] === "·") {
+              let uStart = p + 1;
+              while (uStart < len && isSp(msg.text[uStart])) uStart++;
+              let uEnd = uStart;
+              while (uEnd < len && !isUrlEnd(msg.text[uEnd])) uEnd++;
+              if (uEnd > uStart) srcUrl = msg.text.slice(uStart, uEnd).trim();
+            }
+          }
+          idx = msg.text.indexOf("[发自:", idx + 4);
         }
       }
     }
@@ -3553,7 +3566,7 @@ function withSourceTag(text, opts) {
   if (!pid) return text;
   const note = opts.srcNote ?? "aiti-*：pageId 参数用它";
   const tag = "[发自: " + pid + (opts.pageUrl ? " · " + clipUrl(opts.pageUrl) : "") + "（" + note + "）]";
-  const cleaned = stripSourceTags(String(text || "")).replace(/\s+$/, "");
+  const cleaned = stripSourceTags(String(text || "")).trimEnd();
   return (cleaned ? cleaned + "\n" : "") + tag;
 }
 function stripSourceTags(text) {

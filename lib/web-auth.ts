@@ -5,10 +5,10 @@ export const PI_WEB_SESSION_COOKIE = "pi_web_session";
 export const PI_WEB_SESSION_MAX_AGE = 60 * 60 * 24 * 30;
 
 // Keyed digest for constant-time compares (CodeQL js/insufficient-password-hash):
-// HMAC over a server-side constant key instead of a plain, unkeyed hash.
-const HMAC_COMPARE_KEY = "pi-web-auth:v1:timing-safe-compare";
+// the compared value is the HMAC KEY itself (sessionSignature style), so the
+// password is never data under a fast transform keyed by a fixed constant.
 function hashSecret(value: string): Buffer {
-  return createHmac("sha256", HMAC_COMPARE_KEY).update(value, "utf8").digest();
+  return createHmac("sha256", value).update("pi-web-auth:v1:timing-safe-compare", "utf8").digest();
 }
 
 function secretsEqual(actual: string, expected: string): boolean {

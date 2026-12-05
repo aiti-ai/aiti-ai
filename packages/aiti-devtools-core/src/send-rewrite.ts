@@ -61,7 +61,9 @@ export function withSourceTag(text: string, opts: RewriteOptions): string {
   if (!pid) return text
   const note = opts.srcNote ?? 'aiti-*：pageId 参数用它'
   const tag = '[发自: ' + pid + (opts.pageUrl ? ' · ' + clipUrl(opts.pageUrl) : '') + '（' + note + '）]'
-  const cleaned = stripSourceTags(String(text || '')).replace(/\s+$/, '')
+  // trimEnd instead of /\s+$/ (the updated query flags the quantified trailing
+  // whitespace class as quadratic on whitespace runs) — identical removal set.
+  const cleaned = stripSourceTags(String(text || '')).trimEnd()
   return (cleaned ? cleaned + '\n' : '') + tag
 }
 

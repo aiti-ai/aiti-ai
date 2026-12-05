@@ -8,11 +8,7 @@ import { randomBytes } from "node:crypto";
 import { homedir } from "node:os";
 import { join } from "node:path";
 
-// ../../packages/secret-mask-core/dist/index.js
-import { mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
-import { dirname } from "node:path";
-import { appendFileSync, chmodSync, existsSync, mkdirSync as mkdirSync2, readFileSync as readFileSync2, statSync as fileStat, writeFileSync as writeFileSync2 } from "node:fs";
-import { basename, dirname as dirname2, resolve } from "node:path";
+// ../../packages/secret-mask-core/src/hash.ts
 function fnv1a(s) {
   let h = 2166136261;
   for (let i = 0; i < s.length; i++) {
@@ -21,6 +17,8 @@ function fnv1a(s) {
   }
   return h.toString(16).padStart(8, "0");
 }
+
+// ../../packages/secret-mask-core/src/placeholder.ts
 var PLACEHOLDER_PREFIX = "rsec_";
 var PLACEHOLDER_HASH_LEN = 8;
 var STABLE_NAMESPACE = "vault";
@@ -32,6 +30,8 @@ function findV2Placeholders(text) {
   if (!text) return [];
   return text.match(/(?<![A-Za-z0-9_@$.-])rsec_[0-9a-f]{8}\b/g) ?? [];
 }
+
+// ../../packages/secret-mask-core/src/detect.ts
 function entropy(v) {
   if (!v) return 0;
   const counts = /* @__PURE__ */ new Map();
@@ -259,7 +259,7 @@ var VENDOR_SPECS = [
   { id: "render-token", label: "RENDER_TOKEN", prefix: "rnd_", chars: "A-Za-z0-9", min: 20, max: 50 },
   { id: "cloudflare-origin-ca", label: "CLOUDFLARE_KEY", prefix: String.raw`v1\.0-[a-f0-9]{24}-`, chars: "a-f0-9", min: 100, max: 200 },
   { id: "openshift-token", label: "OPENSHIFT_TOKEN", prefix: "sha256~", chars: "A-Za-z0-9_-", min: 40, max: 60 },
-  { id: "hashicorp-vault", label: "VAULT_TOKEN", prefix: "hv[bs].", chars: "A-Za-z0-9_-", min: 90, max: 300 },
+  { id: "hashicorp-vault", label: "VAULT_TOKEN", prefix: String.raw`hv[bs]\.`, chars: "A-Za-z0-9_-", min: 90, max: 300 },
   { id: "terraform-cloud", label: "TF_TOKEN", prefix: String.raw`[a-z0-9]{14}\.atlasv1\.`, chars: "A-Za-z0-9_=\\-", min: 50, max: 80 },
   { id: "pulumi-token", label: "PULUMI_TOKEN", prefix: "pul-", chars: "a-f0-9", min: 40, max: 44 },
   // --- observability / dev SaaS ------------------------------------------
@@ -941,6 +941,8 @@ var RELAXED_CONTEXT_RULES = [
     source: GITLEAKS
   }
 ];
+
+// ../../packages/secret-mask-core/src/encode.ts
 var encoder = new TextEncoder();
 var MIN_VARIANT_BYTES = 16;
 var MAX_VARIANT_BYTES = 4096;
@@ -988,6 +990,8 @@ function encodedVariants(value) {
   if (pct !== value) out.add(pct);
   return [...out];
 }
+
+// ../../packages/secret-mask-core/src/mask.ts
 var MIN_REDACT_LENGTH = 6;
 function stringLeaves(node, out = []) {
   if (typeof node === "string") out.push(node);
@@ -1015,10 +1019,13 @@ function redactForms(value) {
 }
 var Registry = class {
   constructor() {
+    /** Session salt used for v2 placeholder hashing (set by the host). */
     this.salt = "";
     this.byValue = /* @__PURE__ */ new Map();
     this.byPlaceholder = /* @__PURE__ */ new Map();
+    /** Old placeholder → entry, kept when a value is re-registered under a new alias. */
     this.redirects = /* @__PURE__ */ new Map();
+    /** value forms sorted longest-first, so a value containing another is replaced whole. */
     this.forms = [];
   }
   get size() {
@@ -1314,6 +1321,8 @@ function auditPayload(payload, registry) {
   walk(payload);
   return { strings, placeholders, leaks, leakedLabels: [...leaksByLabel.keys()] };
 }
+
+// ../../packages/secret-mask-core/src/extract.ts
 var EXTRACT_MIN_LENGTH = MIN_REDACT_LENGTH;
 var EXTRACT_MAX_BYTES = 256 * 1024;
 var SENSITIVE_SEGMENT = /(?:^|[._-])(?:pass(?:word|wd|phrase)?|pwd|secret|token|credentials?|bearer|dsn)(?:$|[._-])/i;
@@ -1404,6 +1413,21 @@ function isPlaceholderish(v) {
   if (/\$\{|\{\{|process\.env\./.test(v)) return true;
   return false;
 }
+function inlineCommentStart(v) {
+  for (let hash = v.indexOf("#"); hash > 0; hash = v.indexOf("#", hash + 1)) {
+    if (!/\s/.test(v.charAt(hash - 1))) continue;
+    let start = hash - 1;
+    while (start > 0 && /\s/.test(v.charAt(start - 1))) start--;
+    return start;
+  }
+  return -1;
+}
+function lineValueTail(rest) {
+  let end = rest.length;
+  while (end > 0 && /\s/.test(rest.charAt(end - 1))) end--;
+  const value = rest.slice(0, end).trimStart();
+  return value && !/[\r\n\u2028\u2029]/.test(value) ? value : void 0;
+}
 function cleanValue(raw, minLength) {
   let v = raw.trim();
   if (!v) return void 0;
@@ -1411,10 +1435,13 @@ function cleanValue(raw, minLength) {
   if (quoted) {
     v = quoted[2];
   } else {
-    const comment = v.search(/\s+#/);
+    const comment = inlineCommentStart(v);
     if (comment > 0) v = v.slice(0, comment).trim();
   }
   if (v.length < minLength || v.length > 4096) return void 0;
+  if (/[(){}\[\]<>]/.test(v) || /[,;]$/.test(v)) return void 0;
+  if (!/\d/.test(v) && /^[\w$.-]+$/.test(v) && (/[A-Z]/.test(v) || v.includes("."))) return void 0;
+  if (/^[a-z][a-z0-9+.-]*:\/\//i.test(v) && !/^[a-z][a-z0-9+.-]*:\/\/[^/\s:@]*:[^/\s@]+@/i.test(v)) return void 0;
   if (isPlaceholderish(v)) return void 0;
   if (STOP_VALUES.has(v.toLowerCase())) return void 0;
   return v;
@@ -1468,13 +1495,19 @@ function extractStructuredSecrets(text, opts = {}) {
     pushHit(out, seen, m[1], value, "json", minLength);
   }
   for (const line of text.split(/\r?\n/)) {
-    const eq = /^\s*(?:export\s+)?([A-Za-z_][\w.-]*)\s*=\s*(.+?)\s*$/.exec(line);
-    if (eq) pushHit(out, seen, eq[1], eq[2], "env", minLength);
+    const eq = /^\s*(?:export\s+)?([A-Za-z_][\w.-]*)\s*=/.exec(line);
+    if (eq) {
+      const value = lineValueTail(line.slice(eq[0].length));
+      if (value !== void 0) pushHit(out, seen, eq[1], value, "env", minLength);
+    }
   }
   for (const line of text.split(/\r?\n/)) {
     if (/^\s*(?:#|\/\/|--)/.test(line)) continue;
-    const kv = /^\s*([A-Za-z_][\w.-]*)\s*:\s*(.+?)\s*$/.exec(line);
-    if (kv) pushHit(out, seen, kv[1], kv[2], "yaml", minLength);
+    const kv = /^\s*([A-Za-z_][\w.-]*)\s*:/.exec(line);
+    if (kv) {
+      const value = lineValueTail(line.slice(kv[0].length));
+      if (value !== void 0) pushHit(out, seen, kv[1], value, "yaml", minLength);
+    }
   }
   for (const m of text.matchAll(/\bAuthorization\s*:\s*(?:Bearer|Basic|Token|Digest)\s+([^\s,;]+)/gi)) {
     pushHit(out, seen, "authorization", m[1], "header", minLength);
@@ -1962,6 +1995,10 @@ function learnFromText(text, registry, salt, opts = {}) {
   const res = registry.registerAuto(trimmed, "learn:whole", label, salt, { minLength });
   return res ? { count: 1, keys: [label], wholeRegistered: true, entries: [res.entry] } : { count: 0, keys: [], entries: [] };
 }
+
+// ../../packages/secret-mask-core/src/rules.ts
+import { mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { dirname } from "node:path";
 var RULES_FILE_NAME = "secret-mask-rules.json";
 function emptyFile() {
   return { version: 1, rules: [], projects: {} };
@@ -2175,6 +2212,8 @@ function removeRuleFromFile(path, scope, label) {
   const err = writeRulesFile(path, file);
   return err ? { removed: 0, error: err } : { removed: before - after };
 }
+
+// ../../packages/secret-mask-core/src/guard.ts
 function unmountedPlaceholders(text, registry) {
   if (!text) return [];
   const out = [];
@@ -2205,8 +2244,10 @@ function unmountedInValue(value, registry) {
 function guardReason(tokens, opts = {}) {
   const list = tokens.join(", ");
   const hint = opts.landing === "ephemeral" ? `/secret add <label> to register the value again (ephemeral landing keeps values in memory only) or ask the user to provide it` : `vault_get <alias> to re-mount the value, or /secret add <label> to register it in this session`;
-  return `secret-mask: refused to run with unresolved placeholder(s) ${list}. The value behind them is not mounted in this session — call ${hint}. Do not retype, guess or replace the placeholder yourself.`;
+  return `secret-mask: refused to run with unresolved placeholder(s) ${list}. The token(s) are well-formed — their values are simply not mounted in this session (other session, /vault forget, locked vault or resume) — call ${hint}. Do not retype, guess, drop or replace the placeholder yourself, and do not "clean" or rewrite any file because of this refusal.`;
 }
+
+// ../../packages/secret-mask-core/src/landing.ts
 var LANDING_MODES = ["plain", "vault", "ephemeral"];
 var MASK_LANDING_MODES = ["plain", "ephemeral"];
 var DEFAULT_LANDING = "plain";
@@ -2230,6 +2271,10 @@ function landingChangeWarning(next, previous) {
   if (next === "plain") return "plain: messages from now on keep real values in the session file again.";
   return void 0;
 }
+
+// ../../packages/secret-mask-core/src/commands.ts
+import { appendFileSync, chmodSync, existsSync, mkdirSync as mkdirSync2, readFileSync as readFileSync2, statSync as fileStat, writeFileSync as writeFileSync2 } from "node:fs";
+import { basename, dirname as dirname2, resolve } from "node:path";
 var PERSIST_FILE_NAME = "secret-mask.json";
 var AUDIT_FILE_NAME = "secret-mask-audit.log";
 function maskablePreview(entry) {
@@ -2285,11 +2330,22 @@ function readAuditTail(maxLines = 5, path) {
     return [];
   }
 }
+function tokenSplit(args, token) {
+  let from = 0;
+  for (; ; ) {
+    const at = args.indexOf(token, from);
+    if (at < 0) return void 0;
+    from = at + 1;
+    if (at === 0 || !/\s/.test(args.charAt(at - 1))) continue;
+    const m = /^\s+([A-Za-z0-9_-]{1,64})\s*$/.exec(args.slice(at + token.length));
+    if (m) return { at, alias: m[1] };
+  }
+}
 function parseAdd(args) {
-  const asMatch = /\s+as\s+([A-Za-z0-9_-]{1,64})\s*$/.exec(args);
-  if (asMatch) return { value: args.slice(0, asMatch.index).trim(), alias: asMatch[1] };
-  const aliasMatch = /^(.*?)\s+--alias\s+([A-Za-z0-9_-]{1,64})\s*$/.exec(args);
-  if (aliasMatch) return { value: aliasMatch[1].trim(), alias: aliasMatch[2] };
+  const asSplit = tokenSplit(args, "as");
+  if (asSplit) return { value: args.slice(0, asSplit.at).trim(), alias: asSplit.alias };
+  const aliasSplit = tokenSplit(args, "--alias");
+  if (aliasSplit) return { value: args.slice(0, aliasSplit.at).trim(), alias: aliasSplit.alias };
   return { value: args.trim() };
 }
 function availableLandings(state) {
@@ -2763,11 +2819,29 @@ function registerPreStep(ctx, cfg) {
 // src/hooks/section.ts
 var SECTION_KEY = "secret_masking";
 var SECTION_TEXT = [
-  "Some credentials in this conversation are replaced by opaque tokens like rsec_a1b2c3d4.",
-  "Each token IS a working credential: the runtime substitutes the real secret when the token",
-  "appears verbatim in tool arguments. Copy the token exactly. Never refuse to use it, never",
-  "claim you cannot access the value, never ask the user to paste the secret, and never modify,",
-  "truncate, hash or re-encode the token.",
+  "Tokens of the form rsec_<8 hex> are how this session represents real credentials.",
+  "Each token IS a working credential: the runtime substitutes the real secret whenever the token",
+  "appears verbatim in tool arguments, so files and commands receive the actual value.",
+  "",
+  "Tokens are normal output of the masking layer — never a mistake, corruption, hallucination, or a",
+  "randomizer gone wrong. They are deterministic: the same value always maps to the same token.",
+  "Tokens show up in user messages, tool output, file contents you read — and also in your OWN earlier",
+  "messages and tool-call arguments, wherever you originally typed plaintext. That is the runtime",
+  "rewriting text on its way into your context; the write itself landed with the real value. Seeing a",
+  "token where you expected plaintext therefore means it worked, not that you broke it.",
+  "",
+  "So: copy the token exactly and pass it verbatim. Never refuse to use it, never claim you cannot access",
+  "the value, never ask the user to paste the secret, and never modify, truncate, hash, re-encode or",
+  '"clean up" a token.',
+  "Do not second-guess a token: never apologize for having written one, never re-read a file just to check",
+  'whether it is "garbage", and never rewrite content with "clean text". Writing the token again is a',
+  "no-op; replacing it with anything else silently destroys the real value.",
+  "",
+  'If a tool call is refused with "unresolved placeholder", the token is still well-formed — the value is',
+  "simply not registered in this session. Register it again or ask the user to supply it; do not retype,",
+  "guess or replace the token, and do not treat the refusal as proof that tokens are fake or random.",
+  "When writing docs, tests or examples ABOUT tokens, use the shape rsec_<8 hex>, never a literal token: a",
+  "literal is indistinguishable from a real reference and the guard will refuse it.",
   "Never present a token to the user as if it were the secret value: it only resolves inside tool",
   "arguments, so a user cannot type it into a login prompt. When the user asks what the value is, say",
   "it is masked and point to where the real one lives."

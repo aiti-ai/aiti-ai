@@ -467,7 +467,8 @@ export function initAiwin(ctx) {
       var img = el('img', { class: 'dbg-ai-favicon', alt: '' });
       try {
         var _iconParsed = new URL(icon, location.href);
-        if (_iconParsed.protocol === 'https:' || _iconParsed.protocol === 'http:' || (_iconParsed.protocol === 'data:' && /^data:image\//i.test(icon))) img.src = icon; // only https/http or data:image/* may be assigned (reject javascript: etc.)
+        // Assign the parsed, normalized URL — never the raw payload string.
+        if (_iconParsed.protocol === 'https:' || _iconParsed.protocol === 'http:' || (_iconParsed.protocol === 'data:' && /^data:image\//i.test(_iconParsed.href))) img.src = _iconParsed.href; // only https/http or data:image/* may be assigned (reject javascript: etc.)
       } catch (e) {}
       el2.appendChild(img);
     }

@@ -17,10 +17,17 @@ function loadEsbuild() {
   process.exit(1);
 }
 const esbuild = loadEsbuild();
+// Prefer workspace sources for @aiti-ai/* when building from the single-source repo
+// (registry installs would bundle stale published code instead of the local fixes).
+const repoRoot = resolve(root, "..", ".."); // integrations/dsh-secret-mask → repo root
+const workspaceAlias = {
+  "@aiti-ai/secret-mask-core": resolve(repoRoot, "packages", "secret-mask-core", "src", "index.ts"),
+};
 mkdirSync(resolve(root, "lib"), { recursive: true });
 
 await esbuild.build({
   entryPoints: [resolve(root, "src/index.ts")],
+  alias: workspaceAlias,
   bundle: true,
   format: "esm",
   outfile: resolve(root, "lib/index.js"),

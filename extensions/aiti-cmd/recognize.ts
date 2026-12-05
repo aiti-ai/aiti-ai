@@ -120,8 +120,8 @@ export async function verifyCommands(names: string[], cwd?: string): Promise<Map
 }
 
 // ---------------- 危险模式 → confirm:true ----------------
-const DANGER_PATTERNS: Array<[RegExp, string]> = [
-  [/rm\s+(?:-[a-qs-z]*[rf][a-z]*\s+)*[\/~]?[\/.]\s*$/im, "rm 根目录/父级"],
+const DANGER_PATTERNS: Array<[RegExp | ((t: string) => boolean), string]> = [
+  [isRmRootDanger, "rm 根目录/父级"],
   [/rm\s+-[a-z]*rf/im, "rm -rf"],
   [/mkfs\.|mkfs\s/im, "mkfs 格式化"],
   [/dd\s+.*of=\/dev\//im, "dd 写块设备"],
@@ -131,6 +131,29 @@ const DANGER_PATTERNS: Array<[RegExp, string]> = [
   [/wget\b.*\|\s*(?:ba)?sh\b/im, "wget|sh 管道执行"],
   [/chmod\s+[-+]?[0-7]{3,}\b/im, "chmod 权限变更"],
 ];
+
+// "rm" followed by dash-flags containing r or f, then a root/dot path that ends
+// the line. Token scan instead of the old /rm\s+(?:-[a-qs-z]*[rf][a-z]*\s+)*…/
+// whose nested quantifiers backtracked quadratically on inputs like "rm\t-"
+// followed by many "ff\t-". Same match (including the old pattern's missing word
+// boundary — "rm" as a token suffix counts): flags are lowercase-letter tokens
+// with an r or f, the path token is exactly / . ~/ ~. // or /., and only
+// whitespace may follow it to the end of its line (the old /m $ anchor).
+function isRmRootDanger(t: string): boolean {
+  const s = String(t || "");
+  const tokens: Array<{ v: string; end: number }> = [];
+  for (const m of s.matchAll(/[^\s]+/g)) tokens.push({ v: m[0], end: m.index + m[0].length });
+  for (let i = 0; i + 1 < tokens.length; i++) {
+    if (!tokens[i].v.toLowerCase().endsWith("rm")) continue;
+    let j = i + 1;
+    while (j < tokens.length && /^-[a-z]*[rf]/i.test(tokens[j].v)) j++;
+    if (j >= tokens.length || !/^[\/~]?[\/.]$/.test(tokens[j].v)) continue;
+    const after = s.slice(tokens[j].end);
+    const rest = after.indexOf("\n") === -1 ? after : after.slice(0, after.indexOf("\n"));
+    if (/^\s*$/.test(rest)) return true;
+  }
+  return false;
+}
 
 export interface RecognizedCommand {
   cmd: string;
@@ -414,7 +437,7 @@ export function resolveWorkdir(workdir: string | undefined, cwd?: string): strin
 
 export async function checkCommand(cmd: string, cwd?: string): Promise<RecognizedCommand> {
   const t = String(cmd || "").trim();
-  const danger = DANGER_PATTERNS.filter(([re]) => re.test(t)).map(([, label]) => label);
+  const danger = DANGER_PATTERNS.filter(([re]) => (typeof re === "function" ? re(t) : re.test(t))).map(([, label]) => label);
   const params = extractParams(t);
   const { workdir: rawWd, action } = splitCdPrefix(t);
   // workdir 结合会话上下文 cwd 解析为绝对路径（cd xxx 的 xxx 相对当前会话目录）
