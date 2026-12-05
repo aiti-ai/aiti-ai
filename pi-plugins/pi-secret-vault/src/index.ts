@@ -77,6 +77,68 @@ const SELF = "vault";
 const PEER = "mask";
 const HELLO_EVENT = "aiti-secret:hello";
 
+/**
+ * Arguments of /vault, offered while typing: pi calls getArgumentCompletions() and never the
+ * handler, so the menu costs no side effect. Kept beside the command so a new subcommand lands
+ * in the menu too.
+ */
+const VAULT_ARGUMENTS: ReadonlyArray<{ value: string; description: string }> = [
+  { value: "add", description: "Add an alias with masked input (an existing alias rotates)" },
+  { value: "set", description: "Rotate an existing alias" },
+  { value: "capture", description: "Store a command's stdout (never echoed)" },
+  { value: "import", description: "Import KEY=value pairs from a .env file" },
+  { value: "import-env", description: "Scan this process env for secret-named variables" },
+  { value: "list", description: "Aliases and metadata (no values)" },
+  { value: "get", description: "Mount an alias and print its placeholder token" },
+  { value: "reveal", description: "Show a value in a dialog and copy it (never the transcript)" },
+  { value: "remove", description: "Delete an alias (asks for confirmation)" },
+  { value: "forget", description: "Unmount all aliases for this session" },
+  { value: "scope", description: "Show or set the default scope" },
+  { value: "mode", description: "Show or set the landing mode" },
+  { value: "lock", description: "Lock the vault" },
+  { value: "unlock", description: "Unlock the vault" },
+  { value: "status", description: "Lock state and counts" },
+];
+
+/** Arguments of /secret (session masking): same contract as VAULT_ARGUMENTS. */
+const SECRET_ARGUMENTS: ReadonlyArray<{ value: string; description: string }> = [
+  { value: "add", description: "Add a session secret (masked input)" },
+  { value: "list", description: "List session secrets (no values)" },
+  { value: "remove", description: "Remove a session secret" },
+  { value: "clear", description: "Clear all session secrets" },
+  { value: "on", description: "Turn masking on for this session" },
+  { value: "off", description: "Turn masking off for this session" },
+  { value: "landing", description: "Where captured values land: plain | vault | ephemeral" },
+  { value: "guard", description: "How unresolved placeholders are treated" },
+  { value: "strict", description: "Strict mode" },
+  { value: "rule", description: "Custom masking rules" },
+  { value: "audit", description: "Recent audit entries" },
+  { value: "status", description: "Masking state" },
+  { value: "extract", description: "Extract secret-looking values from text" },
+  { value: "files", description: "Files that captured secrets" },
+  { value: "weak", description: "Weak password candidates" },
+  { value: "learn", description: "Learn rules from captured values" },
+  { value: "save", description: "Save session state to a file" },
+  { value: "load", description: "Load session state from a file" },
+  { value: "unload", description: "Unload a loaded state file" },
+];
+
+/** The argument menu for a typed prefix (what follows the command name). */
+function argumentCompletions(
+  commands: ReadonlyArray<{ value: string; description: string }>,
+  prefix: string,
+): Array<{ value: string; label: string; description: string }> | null {
+  const query = prefix.trim().toLowerCase();
+  const items = commands
+    .filter((command) => command.value.startsWith(query))
+    .map((command) => ({
+      value: command.value,
+      label: `${command.value} — ${command.description}`,
+      description: command.description,
+    }));
+  return items.length > 0 ? items : null;
+}
+
 const SECTION_TEXT = [
   "Tokens of the form rsec_<8 hex> are how this session represents real credentials.",
   "Such a token IS a working credential: the runtime substitutes the real secret whenever the token appears",
@@ -730,6 +792,7 @@ export default async function (pi: ExtensionAPI): Promise<void> {
   pi.registerCommand("vault", {
     description:
       "Encrypted secret vault: add/set/capture/import/list/get/reveal/remove/forget/scope/mode/lock/unlock/status (values never enter the chat)",
+    getArgumentCompletions: (prefix: string) => argumentCompletions(VAULT_ARGUMENTS, prefix),
     handler: async (args: string, ctx: ExtensionContext) => {
       const outcome = await handleVaultCommand(toolState(), args ?? "", {
         input: (prompt: string) => ctx.ui.input(prompt, "Value never reaches the model"),
@@ -763,6 +826,7 @@ export default async function (pi: ExtensionAPI): Promise<void> {
   pi.registerCommand("secret", {
     description:
       "Session secrets: add/list/remove, on/off, landing plain|vault|ephemeral, guard, strict, rules, save|load <file>, audit, status",
+    getArgumentCompletions: (prefix: string) => argumentCompletions(SECRET_ARGUMENTS, prefix),
     handler: async (args: string, ctx: ExtensionContext) => {
       const outcome = await handleSecretCommand(state, args ?? "", {
         input: (title: string) => ctx.ui.input(title, "Value never reaches the model"),
