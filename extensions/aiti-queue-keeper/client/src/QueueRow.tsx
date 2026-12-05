@@ -5,7 +5,7 @@
  * 转 followUp/取回/删除）。差异：不接收 onXXX props，统一经 props.actions 原语调用；
  * isCoarsePointer 由核心传入（扩展无该 hook）。
  */
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { ensureMaterialized, t } from "./host-shim";
 import { steerSendThenRemove } from "./steer-send";
 import type { QueueLiveView, QueuePanelActions, QueueImage } from "./types";
@@ -127,6 +127,23 @@ export function AttachIcons({ hasImages, hasFiles, onImageClick }: { hasImages?:
 }
 
 export function QueueRow({ kind, text, images, hasImages, hasFiles, index, total, actions, getLive, onDragStart, onDragOver, onDrop, onTouchMoveTo, dragging, isCoarsePointer, steerReadonly }: QueueRowProps) {
+  // Non-passive touchstart blocker: React registers its root touchstart/touchmove
+  // listeners as passive, so e.preventDefault() inside onTouchStart/onTouchMove is
+  // a no-op (console warning + default still runs). Some mobile browsers (Huawei
+  // etc.) ignore user-select:none on long-press and pop the system text-selection
+  // menu, which cancels the touch sequence and makes drag-to-reorder impossible.
+  // A native non-passive listener is required to actually kill that default.
+  const rowRef = useRef<HTMLDivElement | null>(null);
+  useEffect(() => {
+    const el = rowRef.current;
+    if (!el) return;
+    const block = (e: TouchEvent) => {
+      if (e.target instanceof Element && e.target.closest("button, a")) return;
+      e.preventDefault();
+    };
+    el.addEventListener("touchstart", block, { passive: false });
+    return () => el.removeEventListener("touchstart", block);
+  }, []);
   // 外部 agent 后端的 steer 条目：已注入后端 CLI 进程，撤回/移动/转换均不被协议支持
   // （backend-queue 对 steer 管理操作一律报错）——隐藏全部操作仅展示。
   const ro = kind === "steer" && Boolean(steerReadonly);
@@ -180,7 +197,10 @@ export function QueueRow({ kind, text, images, hasImages, hasFiles, index, total
     }
   };
   const handleTouchStart = (e: React.TouchEvent) => {
-    if (e.target instanceof Element && e.target.closest("button")) return;
+    if (e.target instanceof Element && e.target.closest("button, a")) return;
+    // Default is prevented by the native non-passive listener above (React's
+    // synthetic onTouchStart is passive). The row body has no click affordance
+    // (all buttons take the early return above), so suppressing it is safe.
     e.stopPropagation();
     touchDragRef.current = { y: e.touches[0].clientY, moved: false };
   };
@@ -198,6 +218,8 @@ export function QueueRow({ kind, text, images, hasImages, hasFiles, index, total
       el.style.borderRadius = "6px";
     }
     e.stopPropagation();
+    // Scrolling stays suppressed by touch-action:none + the native non-passive
+    // touchstart preventDefault (scroll never starts from a row).
     const el = document.elementFromPoint(t.clientX, t.clientY);
     const row = el?.closest?.("[data-queue-row]");
     if (row && row !== e.currentTarget) {
@@ -232,6 +254,7 @@ export function QueueRow({ kind, text, images, hasImages, hasFiles, index, total
   return (
     <>
     <div
+      ref={rowRef}
       title={text}
       data-queue-row="1"
       data-queue-kind={kind}
@@ -257,6 +280,7 @@ export function QueueRow({ kind, text, images, hasImages, hasFiles, index, total
       onTouchMove={handleTouchMove}
       onTouchEnd={handleTouchEnd}
       onTouchCancel={handleTouchEnd}
+      onContextMenu={(e) => e.preventDefault()}
       style={{
         display: "flex",
         alignItems: "center",

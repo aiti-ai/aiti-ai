@@ -386,10 +386,12 @@ export function QueuePanel(props: QueuePanelProps) {
               toggleQueueCollapsed();
             }
           }}
+          onContextMenu={(e) => e.preventDefault()}
           style={{
             display: "flex", alignItems: "center", gap: 6, margin: "0 6px 4px", padding: "3px 6px",
             borderRadius: 6, fontSize: 11.5, color: "var(--text-dim)", whiteSpace: "nowrap",
             overflow: "hidden", cursor: "pointer", transition: "background 0.12s",
+            userSelect: "none", WebkitUserSelect: "none", WebkitTouchCallout: "none",
           }}
           onMouseEnter={(e) => {
             e.currentTarget.style.background = "var(--bg-hover)";
