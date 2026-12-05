@@ -686,7 +686,7 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
     handleSetDefaultModel, handleSetDefaultThinkingLevel,
     handleRecallQueue, handleContinueQueue,
     handleBuiltinSlashCommand,
-    handleToolPresetChange, handleThinkingLevelChange, loadSlashCommands, loadAllModels, scrollToBottom, scrollUserMsgToTop,
+    handleToolPresetChange, handleThinkingLevelChange, loadSlashCommands, requestArgumentCompletions, loadAllModels, scrollToBottom, scrollUserMsgToTop,
     loadContext, activeLeafId, scrollToMessage, reloadCurrentSession, retrySessionLoad, addNotice,
   } = useAgentSession({
     session, sessionRunning, newSessionCwd, newSessionBackend: sessionBackend,
@@ -2292,6 +2292,7 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
       slashCommands={slashCommands}
       slashCommandsLoading={slashCommandsLoading}
       onLoadSlashCommands={loadSlashCommands}
+      onGetArgumentCompletions={requestArgumentCompletions}
       extensionUiOpen={Boolean(extensionDialog || extensionCustomUi)}
       extensionUiWaiting={extensionUiWaiting}
       onBuiltinCommand={handleBuiltinSlashCommand}
