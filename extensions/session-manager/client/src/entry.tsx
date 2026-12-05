@@ -586,7 +586,7 @@ export default function register(ctx: Record<string, unknown>) {
     // 轻量非模态提示宿主（toast.tsx）：桥占用无法自动命名等降级原因说明
     { id: "toast", render: ToastHost },
   ]);
-  ctx.registerItems?.("sessionTopbar", [{ id: "tags", render: TopbarTags, meta: { label: "i18n:it.tags.label" } }]);
+  ctx.registerItems?.("sessionTopbar", [{ id: "tags", render: TopbarTags, meta: { label: "i18n:it.tags.label", icon: "icons/tag.svg" } }]);
   // 「项目 / Projects」左栏接管（宿主 SessionSidebar 项目区替换渲染；无 cwd 时显示全部，
   // 数据 = 本扩展 /sessions API）。宿主渲染折叠头，扩展只出列表本体。
   ctx.registerItems?.("sidebarProjects", [{ id: "dock", render: SidebarDock }]);
