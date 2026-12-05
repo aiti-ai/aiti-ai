@@ -589,6 +589,17 @@ function TabConfig() {
       await refreshStatusInst();
     } catch (e: any) { setState({ busy: false, error: t("启动失败：") + e.message }); }
   };
+  /** 生命周期开关：随 pi-web 启动（写 instances.json lifecycle；服务启动钩子据此自动拉起） */
+  const toggleStartWithPiWeb = async (inst: any, on: boolean) => {
+    setState({ busy: true, error: null, msg: null });
+    try {
+      const r = await fetch(API("/api/extensions/aiti-channels/instance"), { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ op: "save", id: inst.id, name: inst.name, config: inst.config, dataDir: inst.dataDir, lifecycle: { startWithPiWeb: on, onPiWebStop: "keep-running" } }) });
+      const d = await r.json();
+      setState({ busy: false, error: d.error ? t("保存失败：") + d.error : null, msg: d.ok ? (on ? t("已开启：pi-web 启动时自动拉起本实例") : t("已关闭")) : null });
+      await refreshInstances();
+    } catch (e: any) { setState({ busy: false, error: t("保存失败：") + e.message }); }
+  };
+
   const createInst = async () => {
     const ni = state.newInst;
     if (!ni.id || !ni.dataDir) { setState({ error: t("需要实例 id + dataDir（cc-connect 数据目录）") }); return; }
@@ -707,8 +718,14 @@ function TabConfig() {
           <button style={{ ...btnStyle, marginLeft: "auto" }} onClick={() => refreshInstances()}><Ic size={13} paths={ICON.refresh} />{t("刷新")}</button>
         </div>
         {cur && (
-          <div style={{ fontSize: 11, color: C.muted, fontFamily: "monospace", wordBreak: "break-all" }}>
-            {`config: ${cur.config} · dataDir: ${cur.dataDir}${instStatus.sock ? " · sock: " + instStatus.sock : ""}`}
+          <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+            <div style={{ fontSize: 11, color: C.muted, fontFamily: "monospace", wordBreak: "break-all" }}>
+              {`config: ${cur.config} · dataDir: ${cur.dataDir}${instStatus.sock ? " · sock: " + instStatus.sock : ""}`}
+            </div>
+            <label style={{ display: "inline-flex", alignItems: "center", gap: 6, fontSize: 11, color: C.muted, cursor: "pointer" }}>
+              <input type="checkbox" checked={!!(cur as any).lifecycle?.startWithPiWeb} onChange={(e) => void toggleStartWithPiWeb(cur, e.target.checked)} />
+              {t("随 pi-web 启动（服务启动时自动拉起本实例；pi-web 停止/重启实例继续运行）")}
+            </label>
           </div>
         )}
         {/* ➕ 添加配置向导：只填名字，其余自动 */}
