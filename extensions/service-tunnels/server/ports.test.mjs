@@ -153,12 +153,14 @@ test("finds a daemonized grandchild via the env marker", { timeout: 20_000 }, as
   // it inherited PI_WEB_CHILD_MARKER at spawn, so discovery still finds it.
   const child = spawn("bash", [
     "-c",
-    `"${process.execPath}" -e '
+    // Static command string; the node path arrives as the NODE env var, never
+    // interpolated into the shell script itself.
+    `"$NODE" -e '
       const s = require("http").createServer((q, r) => r.end("ok"));
       s.listen(0, "127.0.0.1", () => process.stdout.write("PORT=" + s.address().port + "\\n"));
       setInterval(() => {}, 1000);
     ' &`,
-  ], { stdio: ["ignore", "pipe", "inherit"] });
+  ], { stdio: ["ignore", "pipe", "inherit"], env: { ...process.env, NODE: process.execPath } });
 
   let daemonPid = 0;
   try {

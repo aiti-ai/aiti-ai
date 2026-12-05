@@ -29,7 +29,7 @@ function setup() {
   db.exec("CREATE TABLE blobs(id TEXT PRIMARY KEY, data BLOB); CREATE TABLE meta(key TEXT, value TEXT);");
   const rootBlob = Buffer.from("fixture-root-turn-chain");
   db.prepare("INSERT INTO blobs(id, data) VALUES(?,?)").run("root-1", rootBlob);
-  db.prepare("INSERT INTO meta(key, value) VALUES('0', ?)").run(Buffer.from(JSON.stringify({ rootId: "root-1" }).replace(/root-1/g, "root-1")).toString("hex"));
+  db.prepare("INSERT INTO meta(key, value) VALUES('0', ?)").run(Buffer.from(JSON.stringify({ rootId: "root-1" })).toString("hex"));
   db.close();
   writeFileSync(join(sessDir, "summary"), JSON.stringify({ title: "fixture cursor-cli", updatedMs: Date.now() }));
   return { root, configDir, sessDir, dbPath };

@@ -309,11 +309,23 @@
   const DEFAULT_AUDIO = "assets/aiti-intro.mp3";
   const DEFAULT_LYRICS = "assets/aiti-intro.lrc";
   const DEFAULT_COVER = "assets/cover.png";
-  const file = first("file", "audio", "src") || DEFAULT_AUDIO;
+  // Media/lyrics URLs come from the query string and flow into element src/href;
+  // only http(s) targets pass (relative paths resolve against the page), so a
+  // javascript:/data: URL can never reach them.
+  const httpUrl = (value) => {
+    if (!value) return "";
+    try {
+      const url = new URL(value, location.href);
+      return url.protocol === "http:" || url.protocol === "https:" ? value : "";
+    } catch {
+      return "";
+    }
+  };
+  const file = httpUrl(first("file", "audio", "src")) || DEFAULT_AUDIO;
   const lyricsParam = first("lyrics", "lrc", "srt", "vtt", "subtitle");
   const explicitNoLyrics = q.has("lyrics") && !q.get("lyrics").trim();
-  const lyricsUrl = lyricsParam || (file === DEFAULT_AUDIO && !explicitNoLyrics ? DEFAULT_LYRICS : "");
-  const coverUrl = first("cover") || (file === DEFAULT_AUDIO ? DEFAULT_COVER : "");
+  const lyricsUrl = httpUrl(lyricsParam) || (file === DEFAULT_AUDIO && !explicitNoLyrics ? DEFAULT_LYRICS : "");
+  const coverUrl = httpUrl(first("cover")) || (file === DEFAULT_AUDIO ? DEFAULT_COVER : "");
   const theme = first("theme") === "light" ? "light" : "dark";
   const bg = (first("bg") || "transparent").toLowerCase();
   const bare = first("bare") === "1";
@@ -462,7 +474,7 @@
       if (!stamps.length) continue;
       const body = line.replace(/\[[^\]]*\]/g, "").replace(/<\d{1,3}:\d{2}(?:[.:]\d{1,3})?>/g, "").trim();
       for (const stamp of stamps) {
-        const seconds = parseTime(`${stamp[1]}:${stamp[2]}`.replace(":", ":").replace(".", "."));
+        const seconds = parseTime(`${stamp[1]}:${stamp[2]}`);
         if (seconds === null) continue;
         out.push({ time: Math.max(0, seconds - offset / 1000), text: stripTags(body) });
       }

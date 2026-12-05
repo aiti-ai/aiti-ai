@@ -18,15 +18,26 @@ import { fileURLToPath } from "node:url";
 const dir = path.dirname(fileURLToPath(import.meta.url));
 const port = parseInt(process.argv[2] || process.env.AITI_DEMOS_PORT || "8090", 10);
 const MIME = { ".html": "text/html; charset=utf-8", ".js": "application/javascript", ".mjs": "application/javascript", ".css": "text/css", ".json": "application/json" };
+// Escape the URL path echoed in error bodies so it cannot carry markup.
+const escapeHtml = (s) => s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 
 http.createServer((req, res) => {
   const p = req.url.split("?")[0];
-  const file = path.join(dir, p === "/" ? "page-a.html" : p);
+  // Serve only files inside this demos directory: resolve the request path and
+  // reject anything that escapes it (traversal via ../ or absolute paths).
+  const root = path.resolve(dir);
+  const file = path.resolve(root, p === "/" ? "page-a.html" : p);
+  if (!file.startsWith(root + path.sep)) {
+    res.writeHead(403, { "content-type": "text/plain; charset=utf-8" });
+    res.end("403");
+    return;
+  }
   try {
     const body = fs.readFileSync(file);
     res.writeHead(200, { "content-type": MIME[path.extname(file)] || "application/octet-stream", "access-control-allow-origin": "*", "cache-control": "no-store" });
     res.end(body);
   } catch {
-    res.writeHead(404); res.end("404 " + p);
+    res.writeHead(404, { "content-type": "text/plain; charset=utf-8" });
+    res.end("404 " + escapeHtml(p));
   }
 }).listen(port, "127.0.0.1", () => console.log(`[aiti-demos] http://127.0.0.1:${port}/page-a.html`));
