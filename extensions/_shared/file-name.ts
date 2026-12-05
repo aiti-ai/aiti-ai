@@ -1,6 +1,6 @@
 /**
  * _shared/file-name.ts — display-name abbreviation shared by aiti-editor / aiti-folder
- * / host TabBar (plan pi-work docs/aiti-filename-abbrev-and-filetype-icons-plan.md §3.1).
+ * / host TabBar (plan doc: filename-abbrev-and-filetype-icons §3.1).
  *
  * Replaces the old tail-only CSS ellipsis: keeps the head AND the tail of the name,
  * with the extension guaranteed visible in the tail. Pure functions, no DOM — callers

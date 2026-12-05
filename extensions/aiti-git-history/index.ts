@@ -1,7 +1,7 @@
 /**
  * aiti-git-history · Git history browser extension (client-only UI over the shared engine).
  *
- * Design: docs (pi-work) aiti-git-history-browser-plan.md — zero server-side git logic here;
+ * Design: see the aiti-git-history browser plan doc — zero server-side git logic here;
  * every read/write goes through the aiti-git-ops engine REST (/api/extensions/aiti-git-ops/git/*).
  * Reads: history / file-history / blame / file-show / compare / diff-file / reflog (+ the panel
  * endpoints log/refs/commit-show/commit-diff/branch-create). Writes: revert / reset-soft (both

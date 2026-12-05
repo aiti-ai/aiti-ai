@@ -45,7 +45,7 @@ test("loopback detection covers the hosts the shell grants capabilities to", () 
     assert.equal(isLoopbackUrl(url), true, url);
   }
   assert.equal(isLoopbackUrl("https://pi.example.com/"), false);
-  assert.equal(isLoopbackUrl("http://192.168.122.48:3002/"), false);
+  assert.equal(isLoopbackUrl("http://203.0.113.5:3002/"), false);
 });
 
 test("waitUntilReachable picks the first reachable candidate (timeless via injected sleep)", async () => {
