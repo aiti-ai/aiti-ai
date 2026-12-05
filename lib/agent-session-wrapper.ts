@@ -253,6 +253,14 @@ function closedSessionUiError(): Error {
 const STARTUP_NOTICE_LIMIT = 20;
 
 /**
+ * Notices kept for a stream that subscribes late. A command's output as a session opens
+ * (`ctx.ui.notify()` from its handler) is emitted before the page's stream is up, and a
+ * command writes no transcript entry: without a replay the page would show nothing, while
+ * pi's TUI shows the line. Capped like the startup notices.
+ */
+const NOTICE_REPLAY_LIMIT = 20;
+
+/**
  * Chat only loads no extensions, so a provider one registers is missing from its runtime (#804).
  * Said instead of "Model not found", or pi's "No API key found" for a session left without a model.
  */
@@ -621,6 +629,12 @@ export class AgentSessionWrapper {
   // What went wrong as the session started, told to each stream under the same ids (the page
   // shows each once); null on a subagent's or side chat's wrapper.
   private readonly startupNotices: AgentEvent[] | null;
+  /**
+   * Notices made while no stream listened (a command's output as the session opens), replayed
+   * to the next stream under their own ids as the startup notices are. Null on a subagent's
+   * or side chat's wrapper, which no page shows.
+   */
+  private readonly recentNotices: ExtensionUiRequest[] | null;
   /** A `!` command waiting on its `user_bash` handlers, before pi counts it as running. */
   private userBashPending = false;
   // The armed idle timer is the forced cleanup Stop scheduled.
@@ -681,6 +695,7 @@ export class AgentSessionWrapper {
     this.builtOnModel = inner.model && `${inner.model.provider}/${inner.model.id}`;
     this.builtOnThinkingLevel = inner.agent?.state?.thinkingLevel;
     this.startupNotices = options.startupIssues ? [] : null;
+    this.recentNotices = options.startupIssues ? [] : null;
     for (const issue of options.startupIssues ?? []) this.notifyIssue(issue);
 
     // An extension's ctx.compact() calls the public SDK method, and its onComplete may
@@ -1884,6 +1899,19 @@ export class AgentSessionWrapper {
     ) {
       this.startupNotices.push(event);
     }
+    // A command writes no transcript entry, and its `ctx.ui.notify()` output can be emitted
+    // before the page's stream subscribes (a new session's first prompt, a reload): keep the
+    // latest notices for the next stream, as pi's TUI has already drawn them.
+    if (
+      event.type === "extension_ui_request"
+      && event.method === "notify"
+      && this.recentNotices
+      && typeof event.id === "string"
+      && !this.recentNotices.some((notice) => notice.id === (event as ExtensionUiRequest).id)
+    ) {
+      this.recentNotices.push(event as ExtensionUiRequest);
+      if (this.recentNotices.length > NOTICE_REPLAY_LIMIT) this.recentNotices.shift();
+    }
     if (
       event.type === "extension_ui_request"
       && this.blockingUiWaiters.size > 0
@@ -2035,6 +2063,17 @@ export class AgentSessionWrapper {
     }
     for (const event of this.startupNotices ?? []) {
       try { listener(event); } catch (e) { console.error("[pi-web] failed to replay startup notice:", e instanceof Error ? e.message : e); }
+    }
+    // A page that subscribed after a command ran (a new session's first prompt, a reload) gets
+    // the notice it missed, under the id the page shows once. Startup notices already replayed.
+    const replayedNoticeIds = new Set<string>();
+    for (const event of this.startupNotices ?? []) {
+      const id = (event as { id?: unknown }).id;
+      if (typeof id === "string") replayedNoticeIds.add(id);
+    }
+    for (const notice of this.recentNotices ?? []) {
+      if (typeof notice.id === "string" && replayedNoticeIds.has(notice.id)) continue;
+      try { listener(notice); } catch (e) { console.error("[pi-web] failed to replay recent notice:", e instanceof Error ? e.message : e); }
     }
     for (const event of this.completedToolEvents.values()) {
       try { listener(event); } catch (e) { console.error("[pi-web] failed to replay completed tool event:", e instanceof Error ? e.message : e); }
