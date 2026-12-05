@@ -551,6 +551,11 @@ export class HandleSessionAdapter implements WrappedSessionLike {
           // Task list snapshot (the same-source authoritative view behind
           // task_update events: re-seeded via get_state after a page refresh)
           tasks: h.taskList ? (await h.taskList()).todos : [],
+          // Calls still running on the backend (fork-new, presence-probed like
+          // getContextUsage: handles without the capability — echo, older extension
+          // dists — omit the field and the page treats it as unknown, no change).
+          // A state read restores the running-tools phase without the SSE replay.
+          ...(h.runningToolCalls ? { runningTools: h.runningToolCalls() } : {}),
           systemPrompt: "",
           thinkingLevel: "off",
           // Context usage (presence-based: project it whenever getContextUsage

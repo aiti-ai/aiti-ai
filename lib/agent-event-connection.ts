@@ -93,6 +93,24 @@ export class AgentEventConnection {
     if (this.current) this.discard(this.current, new AgentEventConnectionError("closed"));
   }
 
+  /**
+   * Immediate staleness evaluation, run when the page returns to the foreground: a
+   * half-dead stream (readyState OPEN, frozen while the tab was backgrounded) is
+   * judged and reconnected at once, instead of waiting for the watchdog's next tick
+   * (up to staleAfterMs/3 away, and the staleness window itself is up to
+   * staleAfterMs). Same criteria and action as the watchdog; `fail()`'s current-
+   * connection guard makes concurrent evaluation with it idempotent. The watchdog
+   * stays armed as the background fallback.
+   */
+  checkStaleNow(): void {
+    const connection = this.current;
+    const staleAfterMs = this.options.staleAfterMs;
+    if (!connection?.attempt.ready || !staleAfterMs || connection.watchdog === null) return;
+    if (Date.now() - (connection.lastSeenAt ?? connection.openedAt) > staleAfterMs) {
+      this.fail(connection, new AgentEventConnectionError("closed"), "stale");
+    }
+  }
+
   /** What the connection holds now, as a plain copy. Reads fields only: it opens, closes and arms nothing. */
   snapshot(): DebugEventConnectionSnapshot {
     const connection = this.current;
@@ -341,6 +359,10 @@ export interface SessionLeaseReply {
   running?: boolean;
   awaitingInput?: boolean;
   subagentsActive?: boolean;
+  /** Calls still running on the server (fork-new field, absent from older servers
+   *  and handle-backed sessions — treat as unknown): a backgrounded page corrects
+   *  its running-tools phase from the reply it already renews with. */
+  runningTools?: { id: string; name: string; elapsedMs: number }[];
 }
 
 /**

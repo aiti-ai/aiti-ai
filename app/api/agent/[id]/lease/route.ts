@@ -32,6 +32,13 @@ export async function POST(
   const handle = live.handle;
   // A wrapper built before a hot reload lacks the method; its own timer still runs.
   if (rpc && typeof rpc.renewIdleTimer === "function") rpc.renewIdleTimer();
+  // Calls still running on the wrapper (fork-new): a backgrounded page corrects its
+  // running-tools phase from the reply it already renews with — no extra request.
+  // Same hot-reload guard as renewIdleTimer; handle-backed sessions omit the field
+  // (the page treats absent as unknown, no correction).
+  const runningTools = rpc && typeof rpc.runningToolCallsView === "function"
+    ? rpc.runningToolCallsView()
+    : undefined;
   return NextResponse.json({
     success: true,
     // E8: cold-session veil state; false = dormant, click to start.
@@ -42,5 +49,6 @@ export async function POST(
     awaitingInput: Boolean(rpc && rpc.isAwaitingInput()),
     // A subagent under this session, at any depth, whose end starts a turn here.
     subagentsActive: hasUnsettledSubagentRun(id),
+    ...(runningTools ? { runningTools } : {}),
   }, { headers: { "Cache-Control": "no-store" } });
 }
