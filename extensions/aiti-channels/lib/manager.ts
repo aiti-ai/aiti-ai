@@ -585,6 +585,10 @@ export type ChannelInstance = {
   /** Optional fixed ACP TCP port (see acp-server.acpTcpPort; unset = derived
    *  on Windows, TCP off on POSIX). Persisted in instances.json. */
   acpTcpPort?: number;
+  /** Instance lifecycle policy. startWithPiWeb: the extension server boots the
+   *  instance on startup when it is not running. onPiWebStop: "keep-running"
+   *  (default; systemd-run transient units are already detached) or "stop". */
+  lifecycle?: { startWithPiWeb?: boolean; onPiWebStop?: "keep-running" | "stop" };
 };
 
 function instancesFile(): string {
@@ -636,6 +640,7 @@ export function saveInstance(inst: ChannelInstance) {
     // default exists outside the registry file; store only the override fields
     const defOnly: ChannelInstance = { id: "default", name: inst.name, config: inst.config, dataDir: inst.dataDir };
     if (Number.isFinite(inst.acpTcpPort) && Number(inst.acpTcpPort) > 0) defOnly.acpTcpPort = Number(inst.acpTcpPort);
+    if (inst.lifecycle) defOnly.lifecycle = inst.lifecycle;
     list.unshift(defOnly);
   } else {
     list.push(inst);

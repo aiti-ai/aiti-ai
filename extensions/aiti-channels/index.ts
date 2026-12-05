@@ -234,6 +234,9 @@ export default {
     ],
     i18n: {
       en: {
+      "随 pi-web 启动（服务启动时自动拉起本实例；pi-web 停止/重启实例继续运行）": "Start with pi-web (auto-start this instance when the server boots; the instance keeps running across pi-web stops/restarts)",
+      "已开启：pi-web 启动时自动拉起本实例": "On: this instance auto-starts when pi-web boots",
+      "已关闭": "Off",
       "iframe 空白或报错？先在「Open on phone → Service entry」为 cc 管理台配置服务 vhost（admin 子域），或直接用新窗打开。": "Blank iframe or an error? Expose the cc admin vhost first (Open on phone → Service entry, admin subdomain), or just open it in a new window.",
          "(no bridge adapters connected)": "(no bridge adapters connected)",
       "(no installed skills)": "(no installed skills)",
@@ -1595,6 +1598,22 @@ export default {
       // globalThis singleton — a reload reuses the existing server, so the socket never breaks.
       void acp.ensureAll(m.listInstances().map((i: any) => i.id));
       console.log(`[aiti-channels] 就绪。dataDir=${m.getDataDir()}`);
+      // 生命周期：startWithPiWeb 的实例随服务启动自动拉起（后台、不阻塞、失败仅记日志）。
+      // detached 语义由 systemd-run 瞬态单元天然满足（pi-web 停止/重启实例继续）。
+      try {
+        for (const inst of m.listInstances()) {
+          if (!inst.lifecycle?.startWithPiWeb) continue;
+          void (async () => {
+            try {
+              const opts = m.optsFor(inst);
+              const st = await m.probe(opts);
+              if (st.running) return;
+              const r = await m.start(opts);
+              console.log(`[aiti-channels] startWithPiWeb: ${inst.id} ${r.ok ? "started" : "start failed: " + (r.error || "")}`);
+            } catch (e: any) { console.log(`[aiti-channels] startWithPiWeb ${inst.id} failed: ${e.message}`); }
+          })();
+        }
+      } catch { /* instances read failure → skip auto-start */ }
     },
     shutdown() {
       acp.stopAllAcpServers();
@@ -1683,7 +1702,8 @@ export default {
         const tcpRaw = Number(b.acpTcpPort);
         const acpTcpPort = Number.isFinite(tcpRaw) && tcpRaw > 0 ? tcpRaw : undefined;
         const prev = m.listInstances().find((i: any) => i.id === id);
-        m.saveInstance({ id, name, config, dataDir, ...(prev?.bin ? { bin: prev.bin } : {}), ...(prev?.logFile ? { logFile: prev.logFile } : {}), ...(acpTcpPort ? { acpTcpPort } : {}) });
+        const lifecycle = (b.lifecycle && typeof b.lifecycle === "object") ? { startWithPiWeb: b.lifecycle.startWithPiWeb === true, onPiWebStop: b.lifecycle.onPiWebStop === "stop" ? "stop" : "keep-running" } : (prev?.lifecycle ?? undefined);
+        m.saveInstance({ id, name, config, dataDir, ...(prev?.bin ? { bin: prev.bin } : {}), ...(prev?.logFile ? { logFile: prev.logFile } : {}), ...(acpTcpPort ? { acpTcpPort } : {}), ...(lifecycle ? { lifecycle } : {}) });
         void acp.ensureAll([id]);
         return json({ ok: true, instance: { id, name, config, dataDir, ...(acpTcpPort ? { acpTcpPort } : {}) } });
       }
