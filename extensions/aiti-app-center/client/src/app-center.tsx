@@ -244,7 +244,10 @@ function AppCard(props: {
       data-app-card={app.id}
       onMouseEnter={() => setHover(true)}
       onMouseLeave={() => setHover(false)}
-      style={{ position: "relative", display: "flex", flexDirection: "column", alignItems: "center", gap: 5, minWidth: 0 }}
+      // Per-card no-select/no-callout (belt over the container's): some WebViews don't
+      // inherit user-select into nested spans, and a long-press turning the label into a
+      // text selection kills the drag/long-press gesture.
+      style={{ position: "relative", display: "flex", flexDirection: "column", alignItems: "center", gap: 5, minWidth: 0, userSelect: "none", WebkitUserSelect: "none", WebkitTouchCallout: "none" }}
     >
       {isWidget ? (
         <div
@@ -291,7 +294,7 @@ function AppCard(props: {
         <IconGlyph icon={app.icon} extId={app.extId} label={app.label} />
       </button>
       )}
-      <span style={{ fontSize: 10, lineHeight: 1.3, color: "var(--text-muted, #999)", textAlign: "center", width: "100%", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", userSelect: "none" }}>
+      <span style={{ fontSize: 10, lineHeight: 1.3, color: "var(--text-muted, #999)", textAlign: "center", width: "100%", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", userSelect: "none", pointerEvents: "none" }}>
         {app.label}
       </span>
       {showOps ? (
@@ -984,7 +987,8 @@ export function AppCenter(props: { ctx: Record<string, any>; header?: any; empty
             {pinnedApps.length > 0 ? (
               <div
                 {...((edit ? pinnedDragHandlers : pinnedLongPressHandlers) ?? {})}
-                style={{ display: "flex", flexDirection: "column", gap: 8, userSelect: "none", WebkitTouchCallout: "none", ...(edit && pinnedApps.length > 1 ? { touchAction: "none" as const } : {}) }}
+                onContextMenu={(e: any) => e.preventDefault()}
+                style={{ display: "flex", flexDirection: "column", gap: 8, userSelect: "none", WebkitUserSelect: "none", WebkitTouchCallout: "none", ...(edit && pinnedApps.length > 1 ? { touchAction: "none" as const } : {}) }}
               >
                 <span style={sectionHead}>{t("app.pinned")}（{pinnedApps.length}）</span>
                 {renderCards(pinnedApps, true)}
