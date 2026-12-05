@@ -349,6 +349,14 @@ export default function (pi: ExtensionAPI) {
   // enqueues (input event with source==="interactive" and non-empty streamingBehavior,
   // see registerEventListeners).
   const queueMirror: { steering: string[]; followUp: string[] } = { steering: [], followUp: [] };
+  // Calls still running in the TUI (fork): maintained from the already-forwarded
+  // tool_execution_start/end events and reported via get_state.runningTools, so a
+  // page (re)opening a bridged session restores the running-tools phase without
+  // waiting for the next tool event. Module-level would also do; the bridge object
+  // lives for the host process either way. Nested calls (parentToolCallId) are
+  // excluded, same criteria as the wrapper/adapter trackers; agent_end/settled drop
+  // whatever an aborted call left behind.
+  const activeToolCalls = new Map<string, { name: string; startedAt: number }>();
   const broadcastQueueUpdate = () => {
     broadcast({ type: "queue_update", steering: [...queueMirror.steering], followUp: [...queueMirror.followUp] });
   };
@@ -496,6 +504,21 @@ export default function (pi: ExtensionAPI) {
         // its own queue (same ordering as _handleAgentEvent; queue_update reaches the
         // consumer before message_start)
         if (evt === "message_start") queueMirrorPopDelivered((event as { message?: unknown }).message);
+        // Fork: track the calls still running for get_state.runningTools (the page's
+        // state-read repair path on reopen). Same event the socket already carries.
+        if (evt === "tool_execution_start" || evt === "tool_execution_end") {
+          const toolCallId = (event as { toolCallId?: unknown }).toolCallId;
+          if (evt === "tool_execution_start") {
+            if (typeof toolCallId === "string" && typeof (event as { parentToolCallId?: unknown }).parentToolCallId !== "string") {
+              const toolName = (event as { toolName?: unknown }).toolName;
+              activeToolCalls.set(toolCallId, { name: typeof toolName === "string" && toolName ? toolName : "tool", startedAt: Date.now() });
+            }
+          } else if (typeof toolCallId === "string") {
+            activeToolCalls.delete(toolCallId);
+          }
+        } else if (evt === "agent_settled" || evt === "agent_end") {
+          if (activeToolCalls.size > 0) activeToolCalls.clear();
+        }
         broadcast({ type: evt, ...(event as Record<string, unknown>) }); idlePoke();
       };
       (pi.on as (e: string, h: (x: unknown) => void) => void)(evt, handler);
@@ -605,6 +628,13 @@ export default function (pi: ExtensionAPI) {
             // refresh/reconnect (previously omitted → refresh lost the display)
             steering: [...queueMirror.steering],
             followUp: [...queueMirror.followUp],
+            // Calls still running in the TUI (fork): a page (re)opening the bridged
+            // session restores the running-tools phase from this snapshot.
+            runningTools: [...activeToolCalls].map(([id, entry]) => ({
+              id,
+              name: entry.name || "tool",
+              elapsedMs: Math.max(0, Date.now() - entry.startedAt),
+            })),
           });
         }
         case "get_messages": {
