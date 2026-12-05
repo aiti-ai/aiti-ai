@@ -16,8 +16,8 @@ import path from "node:path";
 import { compareVersionTags, currentVersion } from "./installer.js";
 import { parseConfig, readConfigFile, type CcConfig, type CcProject } from "./config.js";
 
-/** 占位降级修复（weixin 空 token 不再构造失败）所在的最低版本。 */
-export const WEIXIN_PLACEHOLDER_MIN_TAG = "v1.5.4-aiti.3";
+/** 管理-only 启动（零项目常驻、permissive 校验）所在的最低版本。 */
+export const WEIXIN_PLACEHOLDER_MIN_TAG = "v1.5.4-aiti.4";
 
 export type AcpDeps = { connector: string; socketPath: string; connectorSocket?: string };
 
@@ -139,7 +139,9 @@ export async function bootstrap(ctx: BotChannelsCtx, deps: {
   // 版本门禁：占位降级（weixin 空 token 不再构造失败）必须在 bin 里，否则
   // bootstrap 配置会让实例启动即死。
   const ver = await currentVersion(ctx.bin).catch(() => ({ version: null, bin: ctx.bin }));
-  if (compareVersionTags(ver.version || "", WEIXIN_PLACEHOLDER_MIN_TAG) < 0) {
+  const gateVer = ver.version || "";
+  const gatePass = !gateVer || gateVer === "dev" || !gateVer.startsWith("v") || compareVersionTags(gateVer, WEIXIN_PLACEHOLDER_MIN_TAG) >= 0;
+  if (!gatePass) {
     return { ...step("version-gate"), ok: false, needUpgrade: { current: ver.version, min: WEIXIN_PLACEHOLDER_MIN_TAG },
       error: `cc-connect too old (${ver.version || "unknown"}): the placeholder platform needs >= ${WEIXIN_PLACEHOLDER_MIN_TAG} - upgrade the binary first` };
   }
@@ -157,8 +159,9 @@ export async function bootstrap(ctx: BotChannelsCtx, deps: {
   ctx = { ...ctx, instId: ctx.instId || sug.id, dataDir: ctx.dataDir || sug.dataDir };
   deps.ensureInstance({ id: ctx.instId, config: ctx.configPath, dataDir: ctx.dataDir });
 
-  // 模型变更：bootstrap = 保证「一个 piweb 项目 + weixin 占位」。同 work_dir
-  // 项目已存在时不动模型（幂等）。
+  // 模型变更：bootstrap = 保证「一个 piweb 项目」。同 work_dir 项目已存在时
+  // 不动模型（幂等）。管理-only 启动（cc-connect ≥ v1.5.4-aiti.4）：零项目也
+  // 常驻，占位平台不再需要——之前「占位当唯一平台」会让引擎全失败退出（死锁）
   let mgmtPort = sug.managementPort;
   let bridgePort = sug.bridgePort;
   await regenerate(ctx, deps.renderConfig, (model) => {
@@ -174,7 +177,7 @@ export async function bootstrap(ctx: BotChannelsCtx, deps: {
       name: projectName,
       agentType: "piweb",
       agentOptions: { work_dir: workDir, socket: ctx.acp.socketPath, display_name: "AITI Agent" },
-      platforms: [{ type: "weixin", options: {} }],
+      platforms: [],
       display: { mode: "compact", tool_messages: false, thinking_messages: false },
     });
   }, true);
