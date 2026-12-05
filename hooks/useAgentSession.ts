@@ -64,7 +64,7 @@ import { pageId, peekPageId, trackEventSource } from "@/lib/page-debug";
 import type { Translate } from "@/lib/i18n/types";
 import type { AgentWireEvent } from "@/lib/agent-events";
 import { AGENT_EVENT_HEARTBEAT_MS, isNestedToolExecutionEvent, isSystemMessageEvent, toolResultFromExecutionEnd } from "@/lib/agent-event-wire";
-import { runStatePhase } from "@/lib/chat-phase-label";
+import { runStatePhase, type RunningToolInfo } from "@/lib/chat-phase-label";
 import { getToolExecutionProgress } from "@/lib/tool-execution-progress";
 import { CODEMODE_TOOL_NAME, getCodemodeProgress } from "@/lib/codemode-view";
 import { createShownNotices, extensionErrorMessage } from "@/lib/startup-issues";
@@ -211,6 +211,10 @@ type AgentStateResponse = {
   capabilities?: Record<string, boolean>;
   /** Backend source label (e.g. "claude-code-agent/claude-code") */
   backendSource?: string;
+  /** Calls still running on the server (fork-new field, absent from older servers —
+   *  treat as unknown): a state read restores the running-tools phase without the
+   *  SSE replay — the repair path for a stream that went half-dead in the background. */
+  runningTools?: RunningToolInfo[];
 };
 
 /** Session "busy" decision (server-authoritative criteria first): used uniformly by open-session adoption / reconciliation / the guard poll.
@@ -2315,6 +2319,17 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     return request.promise;
   }, []);
 
+  /** The lease reply's authoritative running-tools snapshot (fork-new field): a page
+   *  whose SSE went half-dead in the background corrects its phase from the reply it
+   *  renews with anyway. Run adoption stays with the idle-probe / state-read paths —
+   *  this only repairs a phase on a run the page already claims. Absent/empty field
+   *  (older servers, handle-backed sessions, between tools) = no correction. */
+  const applyLeaseRunningTools = useCallback((reply: SessionLeaseOutcome) => {
+    const tools = reply && reply !== "unanswered" ? reply.runningTools : undefined;
+    if (!tools || tools.length === 0 || !agentRunningRef.current) return;
+    setAgentPhase((prev) => runStatePhase(prev, true, tools));
+  }, []);
+
   // E8 initial liveness: a session switch/URL restore changes the outward id
   // (uuid → composite), and the first lease may be 30 s away. The lightweight
   // agent-state GET already answers `alive`; use it so the cold veil appears
@@ -2346,14 +2361,28 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     let disposed = false;
     const renew = async () => {
       const reply = await requestLease(sid);
-      if (disposed || document.visibilityState !== "hidden") return;
-      if (sessionLeaseShowsActivity(reply)) reattachEventStreamRef.current(sid, "activity");
+      if (disposed) return;
+      if (document.visibilityState === "hidden") {
+        // A released page whose lease reply shows anything under way reopens the stream at once.
+        if (sessionLeaseShowsActivity(reply)) reattachEventStreamRef.current(sid, "activity");
+        return;
+      }
+      // Visible page: the reply it renews with anyway is the phase repair path for a
+      // stream that went half-dead in the background (fork-new runningTools field;
+      // absent on older servers = no correction). Run adoption stays with the
+      // idle-probe / state-read paths — this only corrects a phase on a run the
+      // page already claims. No new requests: same 30s renew + on-return renew.
+      applyLeaseRunningTools(reply);
     };
     void renew();
     const interval = setInterval(() => void renew(), SESSION_LEASE_RENEW_INTERVAL_MS);
     const onVisibilityChange = () => {
       if (document.visibilityState !== "visible") return;
       reattachEventStreamRef.current(sid, "visible");
+      // A half-dead stream (readyState OPEN, frozen while backgrounded) is judged and
+      // reconnected right away instead of waiting for the heartbeat watchdog's next
+      // tick (up to 75s away). Same criteria as the watchdog; no-op when healthy.
+      eventConnectionRef.current?.checkStaleNow();
       // A frozen background page renewed nothing; coming back renews at once.
       void renew();
     };
@@ -2363,7 +2392,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       clearInterval(interval);
       document.removeEventListener("visibilitychange", onVisibilityChange);
     };
-  }, [requestLease, session?.id]);
+  }, [applyLeaseRunningTools, requestLease, session?.id]);
 
   // A page hidden for HIDDEN_PAGE_GRACE_MS lets go of the selected session's
   // stream while nothing needs it (#1283): each one holds a browser connection,
@@ -2749,7 +2778,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
           agentRunningRef.current = true;
           adoptRunStartedAt(state?.runStartedAt);
           setAgentRunning(true);
-          setAgentPhase((prev) => runStatePhase(prev, Boolean(state?.isStreaming)));
+          setAgentPhase((prev) => runStatePhase(prev, Boolean(state?.isStreaming), state?.runningTools));
           return;
         }
 
@@ -2914,7 +2943,11 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
           agentRunningRef.current = true;
           adoptRunStartedAt(state.runStartedAt);
           setAgentRunning(true);
-          setAgentPhase(state.isStreaming ? { kind: "waiting_model" } : state.isCompacting ? { kind: "compacting" } : { kind: "running_command" });
+          // Adopt the run through runStatePhase: the state's authoritative runningTools
+          // snapshot (fork-new) repairs a stream that went half-dead while backgrounded,
+          // and a replay that already landed keeps its tool list (no hard waiting_model
+          // overwrite). Compaction stays its own branch (runStatePhase is phase-only).
+          setAgentPhase((prev) => (state.isCompacting ? { kind: "compacting" } : runStatePhase(prev, Boolean(state.isStreaming), state.runningTools)));
           dispatchStream({ type: "resume" });
           void maintainEventsConnected(sid);
           if (!state.isStreaming && state.isPromptRunning) void waitForPromptSettlement(sid);
@@ -5283,7 +5316,10 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
           agentRunningRef.current = true;
           adoptRunStartedAt(st?.runStartedAt);
           setAgentRunning(true);
-          setAgentPhase(st?.isStreaming ? { kind: "waiting_model" } : st?.isCompacting ? { kind: "compacting" } : { kind: "running_command" });
+          // Same runStatePhase adoption as the idle-probe path: the state's
+          // runningTools snapshot repairs a half-dead stream, a replay that landed
+          // first keeps its list; compaction stays its own branch.
+          setAgentPhase((prev) => (st?.isCompacting ? { kind: "compacting" } : runStatePhase(prev, Boolean(st?.isStreaming), st?.runningTools)));
           dispatchStream({ type: "start" });
           // ensureConnected is a no-op when a live SSE stream for this
           // session is already open, so restored-queue events are not lost.
@@ -5893,7 +5929,13 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         setAgentRunning(true);
         // During compaction the run was already aborted (isStreaming=false) but the session is still busy — previously this was not adopted → opening the session showed idle
         // Replay retention (upstream #1348): a phase's running tools outlive the state read — only an empty phase falls back by state.
-        setAgentPhase((prev) => (prev?.kind === "running_tools" && prev.tools.length > 0 ? prev : st.isStreaming ? { kind: "waiting_model" } : st.isCompacting ? { kind: "compacting" } : { kind: "running_command" }));
+        // Fork: the state's authoritative runningTools snapshot (see runStatePhase) repairs a
+        // stream that went half-dead while the tab was backgrounded; the stream-built list
+        // is never overwritten (a snapshot in flight can be stale). Compaction keeps its branch.
+        setAgentPhase((prev) => {
+          if (st.isCompacting) return prev?.kind === "running_tools" && prev.tools.length > 0 ? prev : { kind: "compacting" };
+          return runStatePhase(prev, Boolean(st.isStreaming), st.runningTools);
+        });
         dispatchStream({ type: "resume" });
         void maintainEventsConnected(sid);
         if (!st.isStreaming && st.isPromptRunning) {
