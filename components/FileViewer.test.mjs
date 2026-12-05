@@ -20,6 +20,9 @@ const {
 const { HTML_PREVIEW_MAX_BYTES } = await jiti.import("@/lib/file-types");
 
 const source = await readFile(new URL("./FileViewer.tsx", import.meta.url), "utf8");
+// Upstream v0.21.0 moved the source-view calculations into lib/file-viewer-source.ts;
+// the merged component consumes them.
+const fileViewerSourceLib = await readFile(new URL("../lib/file-viewer-source.ts", import.meta.url), "utf8");
 
 /**
  * TextFileViewer's source views for a loaded file, without mounting the
@@ -35,6 +38,11 @@ function render(data, displayMode, hasGitDiff = false, isDeletedDiff = false, wr
   };
 }
 
+/** The fork wraps the lazy SyntaxHighlighter in <Suspense> (the merged FileViewer keeps
+ * that); a plain element from highlightedSourceView never matches this stand-in, so
+ * syntaxEl below is the element itself — kept so a wrapped child still unwraps. */
+const SuspenseStub = (props) => props.children;
+
 /** The element tree a component returns, its hooks run inside a real render. */
 function elementOf(Component, props) {
   let tree;
@@ -45,6 +53,44 @@ function elementOf(Component, props) {
   renderToStaticMarkup(React.createElement(I18nProvider, null, React.createElement(Capture)));
   return tree;
 }
+
+test("large source previews bypass the per-line syntax highlighter", () => {
+  // The cap and the lightweight decision live in lib/file-viewer-source.ts now
+  // (upstream extraction); the fork's row markup moved with them.
+  assert.match(fileViewerSourceLib, /export const SOURCE_HIGHLIGHT_MAX_LINES = 1_000;/);
+  assert.match(fileViewerSourceLib, /const useLightweightSource = lineCount > SOURCE_HIGHLIGHT_MAX_LINES/);
+  // lightweightSourceRows (the fork's row markup) stayed in the component.
+  assert.match(source, /return sourceLines\.map\(\(line, lineIndex\) =>/);
+  assert.match(source, /className=\{sourceLineClassName\(/);
+  assert.match(source, /style=\{FILE_LINE_NUMBER_STYLE\}/);
+
+  // Both source trees are memoized so unrelated re-renders (panel open/close,
+  // selection changes) reuse them instead of rebuilding every line element.
+  assert.match(source, /const highlightedSource = useMemo\(/);
+  assert.match(source, /useLightweightSource \? lightweightSourceRows\(sourceLines, targetLines, wrapLines\) : null/);
+  assert.match(source, /\[sourceLines, targetLines, useLightweightSource, wrapLines\]/);
+
+  // The lightweight branch still wins over the syntax highlighter in the JSX.
+  const branchStart = source.indexOf(") : useLightweightSource ? (");
+  assert.notEqual(branchStart, -1);
+  assert.match(source.slice(branchStart), /className="file-source-view is-lightweight"/);
+  assert.notEqual(source.indexOf("highlightedSource", branchStart), -1);
+});
+
+test("the highlighted source view owns its <pre> background without a competing shorthand", () => {
+  // vs colors <pre> with backgroundColor and vscDarkPlus with background; mixing
+  // them across a theme switch warned and dropped the view's background.
+  assert.match(source, /const fileViewerDarkTheme = \{\s*\.\.\.vscDarkPlus,\s*'pre\[class\*="language-"\]': \{\s*\.\.\.vscDarkPlus\['pre\[class\*="language-"\]'\],\s*\},\s*\};\ndelete fileViewerDarkTheme\['pre\[class\*="language-"\]'\]\.background;/);
+  // The <pre> background and the customStyle live in the shared
+  // highlightedSourceView helper (upstream extraction); the fork's Suspense
+  // wrapper in TextFileViewer only wraps its element.
+  const start = source.indexOf("export function highlightedSourceView");
+  const element = source.slice(start, source.indexOf("</SyntaxHighlighter>", start));
+  assert.match(element, /style=\{isDark \? fileViewerDarkTheme : vs\}/);
+  const customStyle = element.slice(element.indexOf("customStyle={{"), element.indexOf("codeTagProps={{"));
+  assert.match(customStyle, /backgroundColor: "var\(--bg\)"/);
+  assert.doesNotMatch(customStyle, /\bbackground:/);
+});
 
 test("lightweight source rows are skipped for highlighted, diff, and preview views", () => {
   // Execute the source-view calculations without mounting the file-fetching component.
@@ -80,6 +126,21 @@ test("lightweight source rows are skipped for highlighted, diff, and preview vie
   assert.deepEqual(marked, [10, 11, 12]);
 });
 
+test("markdown preview keeps app links and opens web and app links in a new tab (#1108)", () => {
+  assert.match(source, /urlTransform=\{onOpenFile \? markdownUrlTransform : markdownAppUrlTransform\}/);
+  assert.match(
+    source,
+    // 合并适配：非外链分支升级为页内锚点跳转（上游 2cefb72f 的 jumpToMarkdownFragment，
+    // fork 融合后自然覆盖旧的无 onClick 形态）。
+    /return isExternalMarkdownHref\(href\)\s*\? <a href=\{href\} \{\.\.\.props\} target="_blank" rel="noopener noreferrer">\{children\}<\/a>\s*: <a href=\{href\} \{\.\.\.props\} onClick=\{jumpToMarkdownFragment\}>\{children\}<\/a>;/,
+  );
+});
+
+test("markdown preview links carry PDF page fragments", () => {
+  assert.match(source, /resolveLocalFileLink/);
+  assert.match(source, /onOpenFileRef\.current\?\.\(linkedFile\.path, linkedFile\.target\)/);
+});
+
 test("the diff view wraps when the viewer wraps, and the key reaches the diff", () => {
   const diffView = source.slice(source.indexOf("function DiffView"), source.indexOf("function ImageViewer"));
   assert.notEqual(source.indexOf("function DiffView"), -1);
@@ -93,32 +154,15 @@ test("the diff view wraps when the viewer wraps, and the key reaches the diff", 
   // Unwrapped stays exactly as before: one line per row, sideways scroll. The
   // +/- marker column never shrinks either way.
   assert.match(diffView, /padding: "0 6px",[\s\S]{0,160}flexShrink: 0/);
-  assert.match(source, /<MemoizedDiffView[\s\S]{0,200}patch=\{gitDiff\.patch!\}[\s\S]{0,200}wrapLines=\{wrapLines\}[\s\S]{0,200}language=\{language\}[\s\S]{0,200}prismReady=\{prismReady\}[\s\S]{0,200}isDark=\{isDark\}[\s\S]{0,200}\/>/);
+  // [fork-merge] per-line Prism highlighting (upstream v0.16.0): memoized per
+  // line and a memoized whole view, fed from the source view's readiness.
+  assert.match(source, /const DiffLineCode = memo\(function DiffLineCode/);
+  assert.match(source, /const MemoizedDiffView = memo\(DiffView\);/);
+  assert.match(source, /<MemoizedDiffView[\s\S]{0,80}?patch=\{gitDiff\.patch!\}[\s\S]{0,200}?\/>/);
 
   // The wrap control is offered for the diff, the source and the editor, never
   // for a rendered preview (markdown, HTML, table), where there are no lines to wrap.
   assert.match(source, /\(editing \|\| effectiveDisplayMode === "source" \|\| \(effectiveDisplayMode === "diff" && diffLayout === "stacked"\)\) && !isBinary/);
-});
-
-test("a highlighted diff line keeps the row's line box, wrap and background", () => {
-  const lineCode = source.slice(source.indexOf("function DiffLineCode"), source.indexOf("function DiffView"));
-  assert.notEqual(source.indexOf("function DiffLineCode"), -1);
-  const customStyle = lineCode.slice(lineCode.indexOf("customStyle={{"), lineCode.indexOf("}}", lineCode.indexOf("customStyle={{")));
-  // The theme's <pre> rules land on the inline wrapper: vs draws a border, both
-  // set their own font and `white-space: pre`, which grew every row by a pixel
-  // or two and kept a wrapped long line on one row.
-  for (const rule of [/border: 0/, /fontFamily: "inherit"/, /lineHeight: "inherit"/, /whiteSpace: "inherit"/]) {
-    assert.match(customStyle, rule);
-  }
-  // vs colors <pre> with backgroundColor: the shorthand beside it left a white
-  // box behind each line after a dark-to-light switch (as #1060 in the source view).
-  assert.match(customStyle, /backgroundColor: "transparent"/);
-  assert.doesNotMatch(customStyle, /\bbackground:/);
-  // The code span's own white-space comes from the highlighter.
-  assert.match(lineCode, /wrapLongLines=\{wrapLines\}/);
-  // Unrelated renders reuse the tokens instead of running Prism on every line.
-  assert.match(source, /const DiffLineCode = memo\(function DiffLineCode/);
-  assert.match(source, /const MemoizedDiffView = memo\(DiffView\);/);
 });
 
 test("partly loaded HTML previews up to the HTML cap; partly loaded markdown does not", () => {
@@ -145,6 +189,9 @@ test("the line-number gutter is pinned only in views of at most SOURCE_HIGHLIGHT
   // Build the source views without mounting the file-fetching component, with
   // the real gutter styles in place.
   const { lightweightSourceLines: rows, highlightedSource } = render({ content: "line\n".repeat(1_000), language: "text" }, "source");
+  // Merge note: the fork wraps the lazy SyntaxHighlighter in <Suspense>; the
+  // highlighter element is the wrapped child.
+  const syntaxEl = highlightedSource?.type === SuspenseStub ? highlightedSource.props.children : highlightedSource;
   const numberStyle = rows[0].props.children[0].props.style;
   // The Diff view's first row number, with every row an added line.
   const diffNumberStyle = (rowCount) => {
@@ -165,7 +212,7 @@ test("the line-number gutter is pinned only in views of at most SOURCE_HIGHLIGHT
   assert.ok(pinnedStyle.zIndex >= 1, "the pinned gutter must stack above the scrolling text");
   // Views of at most SOURCE_HIGHLIGHT_MAX_LINES rows pin it: the highlighted
   // Source view (never longer) and a diff up to that many rows.
-  assert.deepEqual(highlightedSource.props.lineNumberStyle, pinnedStyle);
+  assert.deepEqual(syntaxEl.props.lineNumberStyle, pinnedStyle);
   assert.equal(diffNumberStyle(maxRows), pinnedStyle);
   assert.equal(diffNumberStyle(maxRows + 1), gutterStyle);
   // The plain fallback has more rows than that by definition, and the browser

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type MutableRefObject } from "react";
+import { apiUrl } from "@/lib/base-path";
 import { agentStatusUrl, sendAgentCommand } from "@/lib/agent-client";
 import { missingCwdFromBody } from "@/lib/missing-cwd";
 import type { NoticeType } from "@/lib/notice-queue";
@@ -335,7 +336,7 @@ export function useSessionModels(options: SessionModelsOptions) {
     const load = {};
     allModelsLoadRef.current = load;
     const modelCwd = newSessionCwd ?? session?.cwd ?? "";
-    fetch(`/api/models?scope=all${modelCwd ? `&cwd=${encodeURIComponent(modelCwd)}` : ""}`)
+    fetch(apiUrl(`/api/models?scope=all${modelCwd ? `&cwd=${encodeURIComponent(modelCwd)}` : ""}`))
       .then(async (res) => {
         if (!res.ok) throw new Error(`Failed to load models (HTTP ${res.status})`);
         const d = await res.json() as ModelsResponse;
@@ -365,7 +366,7 @@ export function useSessionModels(options: SessionModelsOptions) {
     edit: { provider: string; modelId: string } | { thinkingLevel: ConcreteThinkingLevel },
   ) => {
     const cwd = newSessionCwd ?? session?.cwd;
-    const res = await fetch("/api/models/default", {
+    const res = await fetch(apiUrl("/api/models/default"), {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ ...(cwd ? { cwd } : {}), ...edit }),

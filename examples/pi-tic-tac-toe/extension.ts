@@ -5,9 +5,9 @@
 
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
-import { Board, type BoardState } from "./board";
-import { hintOnce } from "./first-run";
-import { describe, type Game, type Mark, newGame, outcome, play } from "./game";
+import { Board, type BoardState } from "./board.ts";
+import { hintOnce } from "./first-run.ts";
+import { describe, type Game, type Mark, newGame, outcome, play } from "./game.ts";
 
 /** What the board's card sends back. */
 type CardMessage = { type: "play"; cell: number } | { type: "new" } | { type: "nudge" };

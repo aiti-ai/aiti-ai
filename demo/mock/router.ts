@@ -234,7 +234,7 @@ const ROUTES: Record<string, Handler> = {
   "project-trust": () => json({ requiresTrust: false, trusted: true }),
   "app-update": () => {
     const version = process.env.NEXT_PUBLIC_APP_VERSION ?? "0.0.0";
-    return json({ currentVersion: version, latestVersion: version, updateAvailable: false, releaseUrl: `https://github.com/agegr/pi-web/releases/tag/v${version}` });
+    return json({ currentVersion: version, latestVersion: version, updateAvailable: false, releaseUrl: `https://github.com/aiti-ai/aiti-ai/releases/tag/v${version}` });
   },
   git: async (request) => {
     const cwd = request.query("cwd") ?? "";
@@ -265,7 +265,9 @@ export async function handleApiRequest(
   } catch (cause) {
     if (cause instanceof DOMException && cause.name === "AbortError") throw cause;
     console.error("[pi-web demo] mock API failed", url.pathname, cause);
-    return error(cause instanceof Error ? cause.message : String(cause), 500);
+    // Generic message to the client; the full cause stays in the console only
+    // (an Error's message/stack must not leak into the response body).
+    return error("Internal mock API error", 500);
   }
 }
 
