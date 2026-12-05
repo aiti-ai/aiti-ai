@@ -54,7 +54,7 @@ const PLATFORM_FIELDS: Record<string, { key: string; label: string; secret?: boo
 const PLATFORM_DOCS: Record<string, string> = {
   qq: "https://github.com/NapNeko/NapCatQQ",
   qqbot: "https://q.qq.com",
-  dingtalk: "https://open.dingtalk.com/document/",
+  dingtalk: "https://open.dingtalk.com/console",
   feishu: "https://open.feishu.cn/document/home/introduction-to-springboard-and-common-specifications/create-a-custom-app",
   telegram: "https://core.telegram.org/bots/tutorial",
   wecom: "https://developer.work.weixin.qq.com/document/path/90664",
@@ -415,7 +415,8 @@ export function BotChannelsColumn() {
         {!isWeixin && (PLATFORM_FIELDS[openChannel.type] || [{ key: "token", label: "token", secret: true }]).map((f) => (
           <div key={f.key}>
             <div style={label}>{f.label}{f.secret ? "（留空 = 保持不变）" : ""}</div>
-            <input type={f.secret ? "password" : "text"} style={input} value={qr.formState?.[f.key] ?? ""}
+            <input type={f.secret ? "password" : "text"} data-cred-key={f.key} style={input} value={qr.formState?.[f.key]
+              ?? (f.key === "client_id" ? String((openChannel.options as Record<string, unknown> | undefined)?.client_id ?? "") : "")}
               onChange={(e) => setQr((q) => ({ ...q, formState: { ...(q.formState || {}), [f.key]: e.target.value } }))} />
           </div>
         ))}

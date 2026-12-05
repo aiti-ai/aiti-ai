@@ -9,7 +9,7 @@
  * API 走 /api/extensions/service-tunnels/*（宿主 catch-all 分发，DNS-rebinding
  * 门禁由宿主完成）。文件打开经 aiti_open_file postMessage（宿主 AppShell 监听）。
  */
-import { __setCtx, openFileInHost } from "./host-shim";
+import { __setCtx, openFileInHost, setHostCwd } from "./host-shim";
 import { useI18n as useI18nShim } from "./host-shim";
 // 库 CATALOG 新域键合并进 I18N（构建期静态；模块副作用——必须先于消费组件求值）
 import "./lib-i18n";
@@ -245,7 +245,9 @@ export default function register(ctx: {
   }
 
   // 简单卡 face（dialogs 插槽 = 浮窗渲染；data-ext-float 属性在卡片根节点）
-  function MobileDialogSlot() {
+  function MobileDialogSlot(props?: { currentSession?: { cwd?: string } | null }) {
+    // Feed the host cwd snapshot for bot-channels' zero-project name fallback.
+    setHostCwd(props?.currentSession?.cwd || null);
     const st = usePresent(MOBILE_KEY);
     if (st !== "floating") return null;
     return h(MobileAccessCard, {
