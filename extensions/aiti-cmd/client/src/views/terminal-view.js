@@ -8,6 +8,7 @@
  * pullBack: tab-mode "⇲ pull back into the window" (absent in the dialog app).
  * onNewShell / onNewPiSession: "＋ new" / "💬 new session" at the current live cwd.
  * onSaveFavorite: "★ save this command" (dialog app only; hidden for bare shells).
+ * onKill / killPending: red ⏹ stop button while running/queued (caller owns the kill request).
  */
 import { Terminal } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
@@ -56,7 +57,7 @@ export function createTerminalView(kit) {
 
   // Window size: fit = follow the container (default); the rest are fixed cols×rows.
   // Fullscreen / virtual keyboard / help / scroll: toolbar and keypad below.
-  return function TerminalView({ sessionId, onExit, height, counts, pullBack, onNewShell, onNewPiSession, sendToTab, killPending, onSaveFavorite, onReopen }) {
+  return function TerminalView({ sessionId, onExit, height, counts, pullBack, onNewShell, onNewPiSession, sendToTab, killPending, onKill, onSaveFavorite, onReopen }) {
     const isZh = useIsZh();
     const ref = useRef(null);
     const [status, setStatus] = useState("connecting");
@@ -433,6 +434,8 @@ export function createTerminalView(kit) {
           isSmall
             ? (killPending ? "⏳" : status === "running" ? "●" : status === "queued" ? "⏳" : status === "missing" ? "⚠" : status === "replaying" ? "⟳" : status === "reconnecting" ? "⚠" : "…")
             : (status === "missing" ? t("cmd.app.missing") : killPending && status === "running" ? t("cmd.k321") : status === "running" ? t("cmd.k60") : status === "queued" ? t("cmd.k239") + (meta && meta.running && meta.maxConcurrent ? " " + meta.running + "/" + meta.maxConcurrent : "") : status === "replaying" ? t("cmd.k61") : status === "reconnecting" ? t("cmd.k370") : t("cmd.k51"))),
+        // stop button: solid red ⏹ right next to the status dot — kill the running/queued session
+        onKill && (status === "running" || status === "queued") && h("button", { onClick: onKill, disabled: !!killPending, title: killPending ? t("cmd.k322") : status === "queued" ? t("cmd.k157") : t("cmd.k324"), "aria-label": killPending ? t("cmd.k322") : status === "queued" ? t("cmd.k157") : t("cmd.k324"), style: { ...miniBtn, background: "var(--danger, #ef4444)", color: "#fff", border: "none", fontWeight: 700, flexShrink: 0, opacity: killPending ? 0.6 : 1, cursor: killPending ? "wait" : "pointer" } }, killPending ? "⏳" : "⏹"),
         meta && !isSmall && h("span", { title: meta.cwd, style: { fontSize: 11, color: "var(--text-muted)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", minWidth: 0, flexShrink: 1 } }, "📁 " + (meta.cwd || "")),
         meta && !isSmall && h("code", { style: { ...smallStyle, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", flexShrink: 2 } }, "$ " + String(meta.cmd).slice(0, 60)),
         // window size (fit / fixed presets); Ctrl+Shift+S also cycles
