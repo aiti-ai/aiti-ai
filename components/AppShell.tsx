@@ -5841,6 +5841,21 @@ const renderAgentsBadge = (badge: { count: number; running: boolean }, mobile: b
                   ))}
                 </div>
               )}
+              {activeTopPanel === "agents" && !(activeSessionFamily && selectedSession) && (
+                // Empty state (2026-12-04): the agents card/toggle used to flip into
+                // nothing without a session family — tap and nothing happens. Guide
+                // instead: what this panel is and how sessions get into it.
+                <div style={{ position: "relative", background: "var(--bg-panel)", borderLeft: "1px solid var(--border)", borderRight: "1px solid var(--border)", borderBottom: "1px solid var(--border)", padding: "26px 18px", display: "flex", flexDirection: "column", alignItems: "center", gap: 10, textAlign: "center" }}>
+                  <button type="button" aria-label={translate("common.close")} onClick={() => setActiveTopPanel(null)} style={{ position: "absolute", top: 6, right: 8, background: "none", border: "none", color: "var(--text-muted)", cursor: "pointer", fontSize: 15, lineHeight: 1 }}>✕</button>
+                  <svg width={30} height={30} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" style={{ color: "var(--text-muted)", flexShrink: 0 }}>
+                    <rect x="5" y="7" width="14" height="11" rx="2" /><path d="M9 11h.01M15 11h.01M9 15h6M12 7V4M10 4h4" />
+                  </svg>
+                  <div style={{ fontSize: 12.5, fontWeight: 700, color: "var(--text)" }}>{translate("agentSwitcher.emptyTitle")}</div>
+                  <div style={{ fontSize: 11.5, lineHeight: 1.6, color: "var(--text-muted)", maxWidth: 330 }}>
+                    {translate("agentSwitcher.emptyBody")}
+                  </div>
+                </div>
+              )}
               {activeTopPanel === "agents" && activeSessionFamily && selectedSession && (
                 <AgentSessionPanel
                   rootSession={activeSessionFamily.root}

@@ -11,7 +11,8 @@ import { copyFileSync, existsSync, mkdirSync, readdirSync, statSync, unlinkSync 
 import { resolve, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { homedir } from "node:os";
-import { execSync } from "node:child_process";
+import { execFileSync } from "node:child_process";
+import { createRequire } from "node:module";
 import { deployCommit } from "@aiti-ai/ext-shared/deploy-commit";
 import { syncDir } from "@aiti-ai/ext-shared/sync-dir";
 
@@ -33,7 +34,11 @@ console.log("[deploy] 构建 client bundle…");
   }
   rmSync(resolve(dir, "assets"), { recursive: true, force: true }); // worker entry 产物同步清
 }
-execSync("npx vite build --config " + resolve(root, "vite.config.ts"), { cwd: root, stdio: "inherit" });
+// Run vite's JS entry directly (the real target of the .bin shim) instead of `npx` via a shell;
+// createRequire resolves vite from the nearest node_modules like npx's local resolution.
+const viteJs = resolve(root, "node_modules", "vite", "bin", "vite.js");
+const viteBin = existsSync(viteJs) ? viteJs : resolve(createRequire(import.meta.url).resolve("vite/package.json"), "..", "bin", "vite.js");
+execFileSync(process.execPath, [viteBin, "build", "--config", resolve(root, "vite.config.ts")], { cwd: root, stdio: "inherit" });
 
 // Per-file size report: hosts with an upload cap (EdgeOne Makers free plan:
 // 25MB per file) reject the whole deploy, so surface the largest chunk here

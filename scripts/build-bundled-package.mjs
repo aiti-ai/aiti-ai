@@ -17,7 +17,7 @@
 // 耗时：~10-15 分钟（主包 install ~2min + next build ~3min + 49 扩展 install+build ~8min，
 // npm cache 热时显著加速）。产物 = 完整 bundled npm 包（63+ 扩展 dist 随包）。
 
-import { execSync, spawnSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { readFileSync, writeFileSync, existsSync, readdirSync, mkdirSync, rmSync, cpSync } from "node:fs";
 import { join, resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -145,7 +145,7 @@ if (!existsSync(tgzStage)) throw new Error(`pack 产物缺失: ${tgzStage}`);
 // 5) 产物落位 + 内容自检（dist/部署拷贝文件/无 node_modules 残留/_shared 排除）
 const outPath = OUT || join(REPO, tgzName);
 cpSync(tgzStage, outPath);
-const listing = execSync(`tar tzf ${JSON.stringify(outPath)}`, { windowsHide: true, encoding: "utf8" });
+const listing = execFileSync("tar", ["tzf", outPath], { windowsHide: true, encoding: "utf8" });
 const count = (re) => (listing.match(new RegExp(re, "gm")) || []).length;
 const checks = {
   "扩展 dist 目录": count("^package/extensions/[^/]+/dist/[^/]+$"),
@@ -205,8 +205,11 @@ for (const [k, v] of Object.entries(checks)) {
   } else {
     let total = 0;
     for (const g of greps) {
-      const hits = execSync(
-        `tar xzOf ${JSON.stringify(outPath)} | grep -c ${JSON.stringify(g)} || true`,
+      // The pipeline needs a shell; the variable paths are passed as positional sh arguments
+      // ("$1"/"$2"), never interpolated into the command string.
+      const hits = execFileSync(
+        "sh",
+        ["-c", 'tar xzOf "$1" | grep -c "$2" || true', "sh", outPath, g],
         { windowsHide: true, encoding: "utf8", maxBuffer: 256 * 1024 * 1024 },
       ).trim();
       total += Number(hits) || 0;

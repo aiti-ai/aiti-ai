@@ -97,7 +97,7 @@ export function capabilitiesFor(spec: PiForkSpec): ForkCapabilities {
     listModels: true,
     listTools: spec.commands.hasDumpTools, // omp get_state.dumpTools; pi RPC has none (pending probing)
     // Advanced capabilities (inventoried at the 2026-09-14 split): respondInteraction is implemented,
-    // declared; respondPermission/getUsage/fileAttachments to be added after protocol probing (B5).
+    // declared; respondPermission/fileAttachments to be added after protocol probing (B5).
     respondInteraction: true,
     subagents: spec.commands.hasSubagents,
     respondPermission: false,

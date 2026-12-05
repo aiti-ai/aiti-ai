@@ -1,7 +1,8 @@
 // The sidebar's own UI state for sessions and projects: which session families
 // are pinned or archived, which projects are pinned, the order of the project
-// groups, the names the user gave projects, and when sessions were last read
-// (each browser's unread markers clear against it). It is pi-web's state,
+// groups, the names the user gave projects, when sessions were last read
+// (each browser's unread markers clear against it), and whether the sidebar's
+// dock blocks are collapsed (written back by the ext-float-dock sync). It is pi-web's state,
 // never written into a session's `.jsonl`, so the pi CLI does not see it. The
 // server keeps it in `pi-web-session-state.json` in the agent dir
 // (`lib/session-ui-state.ts`); this module holds the types and the pure rules
@@ -34,6 +35,13 @@ export const PROJECT_NAMES_MAX_BYTES = 256 * 1024;
  * against a marker set after an earlier read, so old ones are cheap to lose.
  */
 export const MAX_READ_AT_ENTRIES = 2000;
+/** Most block keys `collapsedBlocks` holds (the projects block, folders, docked panels…). */
+export const MAX_COLLAPSED_BLOCK_KEYS = 500;
+/**
+ * Most UTF-8 bytes `collapsedBlocks` takes as JSON: folder block keys carry whole
+ * paths, and a Windows `\\` doubles in JSON — same reasoning as the order's cap.
+ */
+export const COLLAPSED_BLOCKS_MAX_BYTES = 256 * 1024;
 
 /** Epoch ms, keyed by the FAMILY ROOT session id. */
 export interface SessionUiFamilyState { pinnedAt?: number; archivedAt?: number }
@@ -65,6 +73,14 @@ export interface SessionUiState {
    * set before it, in every browser. Absent while empty.
    */
   readAt?: Record<string, number>;
+  /**
+   * Sidebar dock blocks' collapse state, blockKey → collapsed — the server-side
+   * copy of localStorage's `pi:sidebar-dock:collapsed:<blockKey>`
+   * (extensions/_shared ext-float-dock-core; its tab leader syncs both ways).
+   * Like the order: keys of blocks no longer shown stay, so a block that comes
+   * back takes its old state. Absent while empty.
+   */
+  collapsedBlocks?: Record<string, boolean>;
 }
 /** Where a moved project goes, next to its anchor. */
 export type ProjectMovePosition = "before" | "after";
@@ -87,6 +103,8 @@ export type SessionUiStateRequest =
   | { action: "move-project"; projectKey: string; anchorKey: string; position: ProjectMovePosition; add: string[] }
   /** A project's display name; null (or an empty name) removes it, and the folder name shows again. */
   | { action: "rename-project"; projectKey: string; name: string | null }
+  /** Sidebar dock blocks' collapse toggles (blockKey → collapsed), batched per gesture. */
+  | { action: "set-collapsed-blocks"; entries: Array<{ key: string; collapsed: boolean }> }
   /** Someone looking at a page has seen these sessions: their `readAt` becomes the time of the request. */
   | { action: "read"; ids: string[] };
 
@@ -181,6 +199,22 @@ function nameEntryBytes(key: string, name: string): number {
   return utf8.encode(JSON.stringify(key)).length + utf8.encode(JSON.stringify(name)).length + 2;
 }
 
+/** What one entry adds to `collapsedBlocks` as JSON: the quoted key, its colon, true/false and a comma. */
+function collapsedBlockEntryBytes(key: string): number {
+  return utf8.encode(JSON.stringify(key)).length + 8;
+}
+
+/** `collapsedBlocks` as JSON: its braces and entries, one comma fewer than entries. */
+function collapsedBlocksBytes(blocks: Record<string, boolean>): number {
+  let bytes = 1;
+  for (const key of Object.keys(blocks)) bytes += collapsedBlockEntryBytes(key);
+  return bytes;
+}
+
+function collapsedBlocksFit(count: number, bytes: number): boolean {
+  return count <= MAX_COLLAPSED_BLOCK_KEYS && bytes <= COLLAPSED_BLOCKS_MAX_BYTES;
+}
+
 /** `projectNames` as JSON: its braces and entries, one comma fewer than entries. */
 function namesBytes(names: Record<string, string>): number {
   let bytes = 1;
@@ -257,6 +291,21 @@ export function normalizeSessionUiState(value: unknown): SessionUiState | null {
       bytes += size;
     }
     if (count > 0) state.projectNames = names;
+  }
+  // Like the order: anything but an object reads as no collapse states.
+  if (isPlainObject(value.collapsedBlocks)) {
+    const blocks: Record<string, boolean> = {};
+    let count = 0;
+    let bytes = 1;
+    for (const [key, flag] of Object.entries(value.collapsedBlocks)) {
+      if (!isProjectString(key) || typeof flag !== "boolean") continue;
+      const size = collapsedBlockEntryBytes(key);
+      if (!collapsedBlocksFit(count + 1, bytes + size)) continue;
+      blocks[key] = flag;
+      count++;
+      bytes += size;
+    }
+    if (count > 0) state.collapsedBlocks = blocks;
   }
   // Like the order: anything but an object reads as no reads.
   if (isPlainObject(value.readAt)) {
@@ -398,13 +447,32 @@ export function parseSessionUiStateRequest(body: unknown): ParseResult {
       }
       return { ok: true, request: { action: "rename-project", projectKey: body.projectKey, name } };
     }
+    case "set-collapsed-blocks": {
+      const raw = body.entries;
+      if (!Array.isArray(raw) || raw.length === 0) return { ok: false, error: "entries must be a non-empty array" };
+      if (raw.length > MAX_SESSION_UI_IDS_PER_REQUEST) {
+        return { ok: false, error: `entries may hold at most ${MAX_SESSION_UI_IDS_PER_REQUEST} block keys` };
+      }
+      const entries: Array<{ key: string; collapsed: boolean }> = [];
+      const seen = new Set<string>();
+      for (const entry of raw) {
+        if (!isPlainObject(entry) || !isProjectString(entry.key) || typeof entry.collapsed !== "boolean") {
+          return { ok: false, error: "Each entry needs a block key and a boolean collapsed" };
+        }
+        if (seen.has(entry.key)) continue;
+        seen.add(entry.key);
+        entries.push({ key: entry.key, collapsed: entry.collapsed });
+      }
+      if (entries.length === 0) return { ok: false, error: "entries must hold at least one distinct block key" };
+      return { ok: true, request: { action: "set-collapsed-blocks", entries } };
+    }
     case "read": {
       const ids = parseIds(body.ids);
       if (!ids.ok) return ids;
       return { ok: true, request: { action: "read", ids: ids.ids } };
     }
     default:
-      return { ok: false, error: "action must be \"set\", \"restore\", \"pin-project\", \"add-projects\", \"move-project\", \"rename-project\" or \"read\"" };
+      return { ok: false, error: "action must be \"set\", \"restore\", \"pin-project\", \"add-projects\", \"move-project\", \"rename-project\", \"set-collapsed-blocks\" or \"read\"" };
   }
 }
 
@@ -462,6 +530,7 @@ function copyState(state: SessionUiState): SessionUiState {
   if (state.projectOrder) copy.projectOrder = [...state.projectOrder];
   if (state.projectNames) copy.projectNames = { ...state.projectNames };
   if (state.readAt) copy.readAt = { ...state.readAt };
+  if (state.collapsedBlocks) copy.collapsedBlocks = { ...state.collapsedBlocks };
   return copy;
 }
 
@@ -650,6 +719,33 @@ export function applySessionUiStateRequest(
       // copy goes through the same rule, so a name the server refuses changes nothing.
       const name = projectDisplayName(request.name);
       if (name !== undefined && writeProjectName(next, request.projectKey, name)) changed = true;
+      break;
+    }
+    case "set-collapsed-blocks": {
+      const blocks = { ...next.collapsedBlocks };
+      let count = Object.keys(blocks).length;
+      let bytes = collapsedBlocksBytes(blocks);
+      let touched = false;
+      for (const { key, collapsed } of request.entries) {
+        if (hasOwn(blocks, key)) {
+          if (blocks[key] !== collapsed) {
+            blocks[key] = collapsed;
+            touched = true;
+          }
+          continue;
+        }
+        // A full map leaves block keys it lacks unset (no push-out), like the names.
+        const size = collapsedBlockEntryBytes(key);
+        if (!collapsedBlocksFit(count + 1, bytes + size)) continue;
+        blocks[key] = collapsed;
+        count++;
+        bytes += size;
+        touched = true;
+      }
+      if (touched) {
+        next.collapsedBlocks = blocks;
+        changed = true;
+      }
       break;
     }
     case "read": {

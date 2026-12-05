@@ -13,7 +13,8 @@
  * 部署：node tools/deploy.mjs         （自动先构建再拷贝）
  */
 import { useState, useEffect } from "react";
-import { __setCtx, extSvc, t } from "./host-shim";
+import { __setCtx, extSvc, t, apiUrl } from "./host-shim";
+import { initDockCollapseSync } from "@aiti-ai/ext-shared/ext-float-dock";
 import { registerAction } from "./folder-actions";
 import { FolderSwitcher } from "./folder-switcher";
 import { syncFolderDockFaces, INSTANCES_EVENT, openFolderDocked } from "./folder-dock";
@@ -75,6 +76,12 @@ function currentSessionCwd(): string {
 export default function register(ctx: Record<string, unknown>) {
   // 重要：必须在任何 JSX 组件渲染前调用（host-shim 模块级持 ctx）
   __setCtx(ctx);
+
+  // Fallback sync leader for the sidebar dock blocks' collapse states (server-side
+  // pi-web-session-state.json via /api/sessions/ui-state): session-manager's register
+  // normally claims it first; this covers pages where only this extension's dock faces
+  // run. Whichever copy inits first in a tab leads; the other does nothing.
+  try { initDockCollapseSync(apiUrl); } catch { /* non-DOM or storage-less environment */ }
 
   // 命令目录槽（宿主无渲染点；aiti-app-center 动作卡 + 输入命令提示消费，方案
   // docs/aiti-ai-input-app-command-hints-plan.md §9）：「打开终端」= 当前项目（会话 cwd）

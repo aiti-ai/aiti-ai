@@ -1,7 +1,7 @@
 // Rewrites dependency references inside staging to in-container file: paths (the transition until @aiti-ai/* is on the official registry):
 // 1) vendor tgz re-pack: NAMES references in its own deps become file:/opt/vendor/<flat>.tgz (closing the transitive chain)
 // 2) NAMES → file: in the deps/devDeps of the staged {extensions,pi-plugins,packages}/*/package.json files
-import { execSync } from "node:child_process";
+import { execFileSync } from "node:child_process";
 import { readFileSync, writeFileSync, mkdirSync, rmSync, readdirSync, existsSync } from "node:fs";
 import { join, resolve } from "node:path";
 
@@ -16,6 +16,16 @@ const VENDOR_OUT = join(STAGE, "vendor", "rewritten");
 const flatName = (pkgName, ver) =>
   `${pkgName.replace(/^@/, "").replace("/", "-")}-${ver}.tgz`;
 
+// npm pack twice (first --ignore-scripts, plain retry on failure) with argv-passed paths — no shell
+// interpolation of staging paths; output silenced like the previous `> /dev/null` redirects.
+const npmPack = (dir) => {
+  try {
+    execFileSync("npm", ["pack", "--ignore-scripts", "--pack-destination", VENDOR_OUT], { cwd: dir, stdio: ["ignore", "ignore", "ignore"] });
+  } catch {
+    execFileSync("npm", ["pack", "--pack-destination", VENDOR_OUT], { cwd: dir, stdio: ["ignore", "ignore", "inherit"] });
+  }
+};
+
 // 1) rewrite the vendor tgz's transitive deps
 mkdirSync(VENDOR_OUT, { recursive: true });
 const map = {}; // pkgName → in-container file: value
@@ -23,7 +33,7 @@ for (const t of readdirSync(VENDOR_SRC).filter((f) => f.endsWith(".tgz"))) {
   const work = join(VENDOR_OUT, "w-" + t.replace(/\.tgz$/, ""));
   rmSync(work, { recursive: true, force: true });
   mkdirSync(work, { recursive: true });
-  execSync(`tar xzf ${JSON.stringify(join(VENDOR_SRC, t))} -C ${JSON.stringify(work)}`, { shell: true });
+  execFileSync("tar", ["xzf", join(VENDOR_SRC, t), "-C", work]);
   const pj = join(work, "package", "package.json");
   const p = JSON.parse(readFileSync(pj, "utf8"));
   for (const sec of [p.dependencies, p.devDependencies]) {
@@ -31,7 +41,7 @@ for (const t of readdirSync(VENDOR_SRC).filter((f) => f.endsWith(".tgz"))) {
   }
   writeFileSync(pj, JSON.stringify(p, null, 2) + "\n");
   const out = join(VENDOR_OUT, t);
-  execSync(`cd ${JSON.stringify(work)} && npm pack --ignore-scripts --pack-destination ${JSON.stringify(VENDOR_OUT)} > /dev/null 2>&1 || npm pack --pack-destination ${JSON.stringify(VENDOR_OUT)} > /dev/null`, { shell: true });
+  npmPack(work);
   // The npm pack output name is name+version — build the name mapping (deps reference a unified file:/opt/vendor/<actual filename>)
   const p2 = JSON.parse(readFileSync(pj, "utf8"));
   map[p2.name] = `file:/opt/vendor/${flatName(p2.name, p2.version)}`;
@@ -48,7 +58,7 @@ for (const t of readdirSync(VENDOR_OUT).filter((f) => f.endsWith(".tgz"))) {
   }
   if (ch) {
     writeFileSync(pj, JSON.stringify(p, null, 2) + "\n");
-    execSync(`cd ${JSON.stringify(work)} && npm pack --ignore-scripts --pack-destination ${JSON.stringify(VENDOR_OUT)} > /dev/null 2>&1 || npm pack --pack-destination ${JSON.stringify(VENDOR_OUT)} > /dev/null`, { shell: true });
+    npmPack(work);
   }
 }
 console.log("[vendor-rewrite] tgz transitive chain rewritten:", Object.keys(map).join(", "));

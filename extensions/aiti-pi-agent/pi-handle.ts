@@ -1120,6 +1120,8 @@ export class PiSpawnHandle extends RpcChildHost {
     index?: number;
     targetKind?: "steer" | "followUp";
     text?: string;
+    /** requeue only: image attachments of the edited entry (requeue_at parity). */
+    images?: Array<{ type?: unknown; data: string; mimeType: string }>;
   }) => this.rq.queueManage(req);
 
   /** Full live queue with images (SessionHandle.queueExport) — the queue panel's

@@ -10,7 +10,8 @@ import { copyFileSync, mkdirSync, readdirSync, existsSync } from "node:fs";
 import { resolve, join, extname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { homedir } from "node:os";
-import { execSync } from "node:child_process";
+import { execFileSync } from "node:child_process";
+import { createRequire } from "node:module";
 import { deployCommit } from "@aiti-ai/ext-shared/deploy-commit";
 
 // client TS 残留检查（.mjs 里是合法 JS 语法检查不报、运行时必炸；FAIL 即部署失败）
@@ -28,7 +29,11 @@ const extRepo = resolve(homedir(), ".pi", "web", "extensions");
 
 // client bundle 构建（每次 deploy 都构建——源码有变更即出新产物）
 console.log("[deploy] 构建 client bundle…");
-execSync("npx vite build --config " + resolve(root, "vite.config.ts"), { cwd: root, stdio: "inherit" });
+// Run vite's JS entry directly (the real target of the .bin shim) instead of `npx` via a shell;
+// createRequire resolves vite from the nearest node_modules like npx's local resolution.
+const viteJs = resolve(root, "node_modules", "vite", "bin", "vite.js");
+const viteBin = existsSync(viteJs) ? viteJs : resolve(createRequire(import.meta.url).resolve("vite/package.json"), "..", "bin", "vite.js");
+execFileSync(process.execPath, [viteBin, "build", "--config", resolve(root, "vite.config.ts")], { cwd: root, stdio: "inherit" });
 
 const COPY_EXTS = [".mjs", ".js", ".ts", ".md", ".json"]; // client 产物 / sched 内核 / skills
 function copyDir(srcDir, dstDir) {
