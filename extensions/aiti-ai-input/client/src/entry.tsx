@@ -123,7 +123,7 @@ export default function register(ctx: Record<string, unknown>) {
     { id: "aiti-ai-input-voice-tag", render: VoiceTagBar },
     { id: "aiti-ai-input-marks", render: MarksBar },
     { id: "aiti-ai-input-autocomplete", render: AutocompleteHost },
-    { id: "aiti-ai-input-suggest", render: () => <SuggestHost {...sugProps} /> },
+    { id: "aiti-ai-input-suggest", render: (props: Record<string, unknown>) => <SuggestHost {...sugProps} menuOpen={Boolean(props?.menuOpen)} /> },
   ]);
 
   // 输入框右缘 🎤（composerAffix 插槽）：小屏=右端条件组（§十九 v4），大屏=输入框尾部 affix 组
