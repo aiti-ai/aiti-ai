@@ -28,6 +28,12 @@ The published pi-web ships no lockfile, so its dependencies resolve afresh on in
 
 This fork carries intentional divergences (custom-drawn top bar, WeChat-style mobile send, mobile composer v4, provider names …). Four regression classes have already shipped to users from past merges (duplicated buttons, a collapsed composer, a Send key that inserted newlines). Before merging origin/main, follow the merge SOP: whole-commit conflict resolution (never mix hunks of one upstream commit), the single-owner table (each guarded UI region has exactly one owner), then the post-merge checks — full test run plus `node scripts/check-upstream-merge.mjs --base <old-tip> --upstream origin/main`, triaging every reported line as fork-intentional or merge-loss. The full written SOP lives in the private source workspace, not in this repo. The guard pins (`AppShell.topbar-dedup`, `ChatInput.composer-shrink-chain`, `ChatInput.mobile-send`) go red on reintroduction — a red pin means the merge is wrong, not the test.
 
+A single upstream commit can be cherry-picked instead of running the whole merge cycle, but it does not advance the merge base: the next real merge replays it. Keep the fork's local conventions on the touched files and log the cherry-pick in the merge SOP so the next merge does not re-decide them:
+
+- `examples/**`: relative imports carry their extension (`./answers.ts`, `./board.ts`) — the tests load these files as ESM directly.
+- `README.md` keeps its absolute `github.com/aiti-ai/aiti-ai` link for the worktrees line; `docs/README.{zh-CN,ja,ru}.md` use absolute links throughout.
+- Card theme variables and the startup-notice replay in `lib/agent-session-wrapper.ts` / `lib/web-card-shell.ts` are fork behavior the example cards rely on; a merge that drops them fails the web-plugin integration tests.
+
 ### Releases & version scheme (MUST READ before tagging/publishing)
 
 Fork releases use the Debian/Ubuntu-style build suffix, never bare versions:
