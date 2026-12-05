@@ -1835,6 +1835,9 @@ export function initSuggest(apiUrl: (p: string) => string) {
     const target = argumentCompletionTarget(value, caret);
     const complete = AC.extra && AC.extra.requestArgumentCompletions;
     if (!target || typeof complete !== "function" || caret !== (ta.selectionEnd ?? caret)) { sugClose(); return; }
+    // Draft (no session yet): asking the host would create a session just to answer the palette,
+    // which promotes the page and drops what the person was typing. Wait for a real session.
+    if (!AC.extra || !AC.extra.sessionId) { sugClose(); return; }
     SUG.aborter?.abort();
     const controller = new AbortController();
     SUG.aborter = controller;
