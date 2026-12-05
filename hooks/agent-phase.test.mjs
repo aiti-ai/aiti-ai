@@ -39,6 +39,10 @@ const sessionData = {
   },
 };
 
+// Mutable lease reply the setup's fetch reads: the phase tests flip it to simulate
+// the server's authoritative view (idle = the settled frame was lost upstream).
+const leaseReply = { success: true, running: true, awaitingInput: false, subagentsActive: false };
+
 // What a reconnecting client receives for a call that is still running.
 const runningCodemode = {
   type: "tool_execution_update",
@@ -51,7 +55,7 @@ const runningCodemode = {
 };
 
 async function setup(options = {}) {
-  mock.timers.enable({ apis: ["setTimeout", "setInterval"] });
+  mock.timers.enable({ apis: ["setTimeout", "setInterval", "Date"] });
   const sources = [];
   const stateRead = Promise.withResolvers();
   globalThis.EventSource = class {
@@ -69,7 +73,7 @@ async function setup(options = {}) {
     if (url.startsWith("/api/models")) return json({ models: {}, modelList: [] });
     if (url.startsWith("/api/sessions/s1?")) return json(sessionData);
     if (url === "/api/sessions/s1/state") return stateRead.promise;
-    if (url.startsWith("/api/agent/s1/lease?holder=")) return json({ success: true, running: true, awaitingInput: false, subagentsActive: false });
+    if (url.startsWith("/api/agent/s1/lease")) return json(leaseReply);
     if (url === "/api/agent/s1" && init.body) return json({ success: true, data: [] });
     if (url.startsWith("/api/agent/s1")) return json({ running: true, state: { isStreaming: true } });
     throw new Error(`unexpected fetch ${url} ${init.body ?? ""}`);
@@ -210,5 +214,60 @@ test("a reconnect lists only the calls the server replays, not one that ended wh
     assert.deepEqual(state.phase(), { kind: "waiting_model" });
   } finally {
     teardown(state);
+  }
+});
+
+test("two consecutive idle lease replies settle a run whose settled frame was lost", async () => {
+  // An SSE drop after the tool result can swallow agent_settled (replays carry no
+  // settled frame): the reply stayed on screen while "Waiting for model" pinned.
+  // The lease replies the page renews with anyway are the server's authoritative
+  // voice — idle held across two consecutive renewals settles the run. One idle
+  // reply alone does not: it can be the send window (prompt POST still in flight).
+  const state = await setup();
+  try {
+    await state.emit({ type: "connected", sessionId: "s1", isStreaming: true });
+    assert.equal(state.phase()?.kind, "waiting_model");
+    assert.equal(state.hook.result.agentRunning, true);
+
+    // The server went idle behind the page's back.
+    leaseReply.running = false;
+
+    // First idle renewal (the 30s tick): recorded, not settled yet.
+    mock.timers.tick(30_000);
+    await settle();
+    state.hook.flush();
+    assert.equal(state.hook.result.agentRunning, true, "one idle reply is not enough");
+
+    // Second consecutive idle renewal: settle (same settlement as agent_settled).
+    mock.timers.tick(30_000);
+    await settle();
+    state.hook.flush();
+    assert.equal(state.hook.result.agentRunning, false, "settled from the lease reply");
+    assert.equal(state.phase(), null);
+  } finally {
+    teardown(state);
+  }
+});
+
+test("an idle lease reply does not settle while the server names tools still running", async () => {
+  // The fork-new runningTools field wins: with calls still running the reply is NOT
+  // idle even when the legacy booleans lag (isStreaming false between model turns).
+  const state = await setup();
+  try {
+    await state.emit({ type: "connected", sessionId: "s1", isStreaming: true });
+    assert.equal(state.hook.result.agentRunning, true);
+
+    leaseReply.running = false;
+    leaseReply.runningTools = [{ id: "call_1", name: "bash", elapsedMs: 12_000 }];
+
+    mock.timers.tick(90_000);
+    await settle();
+    state.hook.flush();
+    assert.equal(state.hook.result.agentRunning, true, "tools still running: no settle");
+    assert.deepEqual(state.toolNames(), ["bash"], "phase repaired from the snapshot");
+  } finally {
+    teardown(state);
+    leaseReply.running = true;
+    delete leaseReply.runningTools;
   }
 });

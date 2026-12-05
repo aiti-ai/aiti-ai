@@ -1090,6 +1090,17 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
   // Drives the cold-session start veil; no extra request is introduced here.
   const [sessionAlive, setSessionAlive] = useState<boolean | null>(null);
   const reattachEventStreamRef = useRef<(sid: string, reason: "visible" | "activity") => void>(() => {});
+  // Lease-reply corrections (fork): repairs a half-dead stream's phase from the reply's
+  // runningTools, and settles a run the server says is over but whose agent_settled
+  // frame was lost to an SSE drop (replays carry no settled frame — observed live on
+  // an ACP session: tool ran, stream blinked, and "Waiting for model" pinned forever).
+  // Assigned after settleUiStage below; the lease-renewal effect reads it through the
+  // ref (same pattern as reattachEventStreamRef).
+  const leaseCorrectionsRef = useRef<(reply: SessionLeaseOutcome) => void>(() => {});
+  // Consecutive idle-lease tracking for the correction above: one idle reply can be
+  // the send window (the prompt POST still in flight), two in a row (≥ one renewal
+  // interval apart) cannot — the run would have been accepted and lit running by then.
+  const leaseIdleSinceRef = useRef<number | null>(null);
   // What the debug panel reads (readDebugSnapshot below): written beside the
   // timers and requests they describe, read by nothing that decides anything.
   const leaseDebugRef = useRef<Pick<DebugClientLease, "renewStartedAt" | "inFlightSince" | "requests" | "unanswered" | "errors" | "last">>({
@@ -2319,17 +2330,6 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     return request.promise;
   }, []);
 
-  /** The lease reply's authoritative running-tools snapshot (fork-new field): a page
-   *  whose SSE went half-dead in the background corrects its phase from the reply it
-   *  renews with anyway. Run adoption stays with the idle-probe / state-read paths —
-   *  this only repairs a phase on a run the page already claims. Absent/empty field
-   *  (older servers, handle-backed sessions, between tools) = no correction. */
-  const applyLeaseRunningTools = useCallback((reply: SessionLeaseOutcome) => {
-    const tools = reply && reply !== "unanswered" ? reply.runningTools : undefined;
-    if (!tools || tools.length === 0 || !agentRunningRef.current) return;
-    setAgentPhase((prev) => runStatePhase(prev, true, tools));
-  }, []);
-
   // E8 initial liveness: a session switch/URL restore changes the outward id
   // (uuid → composite), and the first lease may be 30 s away. The lightweight
   // agent-state GET already answers `alive`; use it so the cold veil appears
@@ -2364,7 +2364,13 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       if (disposed) return;
       if (document.visibilityState === "hidden") {
         // A released page whose lease reply shows anything under way reopens the stream at once.
-        if (sessionLeaseShowsActivity(reply)) reattachEventStreamRef.current(sid, "activity");
+        if (sessionLeaseShowsActivity(reply)) {
+          leaseIdleSinceRef.current = null;
+          reattachEventStreamRef.current(sid, "activity");
+        } else {
+          // Hidden too: a run that ended while backgrounded settles from the reply.
+          leaseCorrectionsRef.current(reply);
+        }
         return;
       }
       // Visible page: the reply it renews with anyway is the phase repair path for a
@@ -2372,7 +2378,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       // absent on older servers = no correction). Run adoption stays with the
       // idle-probe / state-read paths — this only corrects a phase on a run the
       // page already claims. No new requests: same 30s renew + on-return renew.
-      applyLeaseRunningTools(reply);
+      leaseCorrectionsRef.current(reply);
     };
     void renew();
     const interval = setInterval(() => void renew(), SESSION_LEASE_RENEW_INTERVAL_MS);
@@ -2392,7 +2398,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       clearInterval(interval);
       document.removeEventListener("visibilitychange", onVisibilityChange);
     };
-  }, [applyLeaseRunningTools, requestLease, session?.id]);
+  }, [requestLease, session?.id]);
 
   // A page hidden for HIDDEN_PAGE_GRACE_MS lets go of the selected session's
   // stream while nothing needs it (#1283): each one holds a browser connection,
@@ -2732,6 +2738,49 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     dispatchStream({ type: "end" });
     return wasRunning;
   }, [dispatchStream]);
+
+  // Lease-reply corrections (fork, see leaseCorrectionsRef above). Runs on every
+  // renewal reply the page already fetches (30s tick + on return to the foreground):
+  //
+  // ① runningTools named → repair the phase (fill in from nothing, never overwrite
+  //    the stream-built list).
+  // ② Server-authoritative idle while the page still claims a run → the run's
+  //    agent_settled frame was lost to an SSE drop (replays carry no settled frame;
+  //    observed live: an ACP tool run, a stream blink, and "Waiting for model"
+  //    pinned forever with the reply already on screen). Settles only after the idle
+  //    verdict held across two consecutive renewals (≥ one renewal interval): a
+  //    single idle reply can be the send window, with the prompt POST still in
+  //    flight — the same reason the connected frame's idle correction guards on
+  //    the pending flag. Same settlement the agent_settled path runs.
+  leaseCorrectionsRef.current = (reply: SessionLeaseOutcome) => {
+    if (reply === "unanswered" || !reply) return;
+    const sid = sessionIdRef.current;
+    if (reply.runningTools && reply.runningTools.length > 0) {
+      if (agentRunningRef.current) setAgentPhase((prev) => runStatePhase(prev, true, reply.runningTools));
+      leaseIdleSinceRef.current = null;
+      return;
+    }
+    if (reply.running || reply.awaitingInput || reply.subagentsActive) {
+      leaseIdleSinceRef.current = null;
+      return;
+    }
+    if (!agentRunningRef.current || !sid || sessionIdRef.current !== sid) {
+      leaseIdleSinceRef.current = null;
+      return;
+    }
+    const now = Date.now();
+    if (leaseIdleSinceRef.current === null) {
+      leaseIdleSinceRef.current = now;
+      return;
+    }
+    if (now - leaseIdleSinceRef.current < SESSION_LEASE_RENEW_INTERVAL_MS) return;
+    leaseIdleSinceRef.current = null;
+    rpcPromptPendingRef.current = false;
+    optimisticUserMessageKeyRef.current = null;
+    const wasRunning = settleUiStage();
+    void loadSession(sid);
+    if (wasRunning) onAgentEnd?.({ aborted: false });
+  };
 
   const notifyPromptStage = useCallback((runId: number, aborted = false, subagentsActive = false) => {
     if (notifiedPromptRunIdRef.current === runId) return false;
