@@ -357,8 +357,9 @@ export function createRunner(audit: { append: (r: AuditRecord) => void; writeOut
         onHello: (m) => { if (m.pid && m.pid !== s.pid) { s.pid = m.pid; pub(ptyTopic(s.id), { evt: "pid", pid: s.pid }); } },
         onExit: (m) => {
           s.exitCode = m.code;
-          s.signal = m.signal;
-          s.sigNum = m.signal && SIGNAL_NUM[m.signal] != null ? SIGNAL_NUM[m.signal] : null;
+          // host reports the raw node-pty signal number as a string ("15") — normalize to the SIG name
+          s.signal = m.signal && /^\d+$/.test(m.signal) ? SIGNAL_NAMES[Number(m.signal)] || m.signal : m.signal;
+          s.sigNum = s.signal && SIGNAL_NUM[s.signal] != null ? SIGNAL_NUM[s.signal] : null;
           finish(s);
         },
         onError: (e) => { feed(s, "\r\n[aiti-cmd] pty-host: " + e.message + "\r\n"); },
@@ -606,6 +607,12 @@ export function createRunner(audit: { append: (r: AuditRecord) => void; writeOut
           const cur = sessions.get(s.id);
           if (!cur || cur.status !== "running" || !cur.hostEntry) return;
           try { killEntryProcesses(cur.hostEntry); } catch {}
+          // we killed it out-of-band; on a stale client the host's exit frame never arrives —
+          // finish locally so status/audit/UI do not stick at "running"
+          cur.exitCode = null;
+          cur.signal = "SIGKILL";
+          cur.sigNum = SIGNAL_NUM["SIGKILL"] ?? 9;
+          finish(cur);
         };
         if (s.hostStale) escalate();
         else { const t = setTimeout(escalate, 5000); if (typeof t.unref === "function") t.unref(); }
@@ -703,8 +710,9 @@ export function createRunner(audit: { append: (r: AuditRecord) => void; writeOut
         onData: (d: string) => feed(s, d),
         onExit: (m: { code: number | null; signal: string | null }) => {
           s.exitCode = m.code;
-          s.signal = m.signal;
-          s.sigNum = m.signal && SIGNAL_NUM[m.signal] != null ? SIGNAL_NUM[m.signal] : null;
+          // host reports the raw node-pty signal number as a string ("15") — normalize to the SIG name
+          s.signal = m.signal && /^\d+$/.test(m.signal) ? SIGNAL_NAMES[Number(m.signal)] || m.signal : m.signal;
+          s.sigNum = s.signal && SIGNAL_NUM[s.signal] != null ? SIGNAL_NUM[s.signal] : null;
           finish(s);
         },
         onError: () => {},
