@@ -38,6 +38,8 @@
   "overrides": {
     "@opencode-ai/sdk": {
       "cross-spawn": "7.1.2"
-    }
+    },
+    "toml": "^5.0.1",
+    "effect": "^4.2.0"
   }
 }
