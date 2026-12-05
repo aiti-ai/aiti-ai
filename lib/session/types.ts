@@ -550,6 +550,8 @@ export interface SessionHandle {
     index?: number;
     targetKind?: "steer" | "followUp";
     text?: string;
+    /** requeue only: image attachments of the edited entry (requeue_at keeps them, same as the in-process wrapper path). */
+    images?: Array<{ type?: unknown; data: string; mimeType: string }>;
   }): Promise<{
     steering: string[];
     followUp: string[];
