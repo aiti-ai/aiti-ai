@@ -79,3 +79,25 @@ test("session-info tooltip is multi-line (one topic per line) and includes inlin
   // Zero-valued cache entries are dropped rather than printed as "cache-write 0".
   assert.match(statsSource, /if \(tokens\.cacheWrite > 0\) tokenParts\.push/);
 });
+
+test("stats compression is CSS-native on mobile (flexShrink + icon-last, no JS tier state)", () => {
+  // The JS mini tier oscillated (tier flip → stats width → row width → cutoff measure →
+  // tier flip, per frame = phone flicker + busy main thread). The compression is now the
+  // flex negotiation itself: the button shrinks and its overflow clips the dome icon
+  // (percentage renders first), leaving the bare percentage — no state to loop.
+  assert.match(statsSource, /flexShrink: isMobile \? 1 : 0,/);
+  assert.match(statsSource, /minWidth: isMobile \? 24 : undefined,/);
+  assert.doesNotMatch(source, /setStatsMini|statsMini/);
+  // Rev 3 (2026-12-04): the mobile tier renders the bare colored percentage — no dome
+  // icon at all. A continuous flex clip cut the icon MID-GLYPH (a stray vertical
+  // sliver after the number), and a discrete show/hide can't be expressed in a clip;
+  // the icon was pure decoration (the percentage carries the urgency color itself).
+  const mobileTier = statsSource.indexOf("Mobile battery-style indicator");
+  assert.ok(mobileTier > -1);
+  const after = statsSource.slice(mobileTier, mobileTier + 900);
+  const pctPos = after.indexOf("contextUsage.percent.toFixed(0)");
+  assert.ok(pctPos > -1, "bare percentage renders");
+  assert.doesNotMatch(after.slice(0, pctPos), /viewBox="0 0 10 10"/, "no dome icon before the percentage");
+  // Desktop tiers keep the icon.
+  assert.match(statsSource, /viewBox="0 0 10 10"/);
+});

@@ -619,8 +619,8 @@ export class PiSpawnHandle extends RpcChildHost {
       const d = (await this.request({ type: "clear_queue" }, { timeoutMs: RPC_CTRL_TIMEOUT_MS })) as { steering?: string[]; followUp?: string[] };
       return { steering: d.steering ?? [], followUp: d.followUp ?? [] };
     },
-    reinject: async (text, kind) => {
-      await this.request({ type: kind === "steer" ? "steer" : "follow_up", message: text }, { timeoutMs: RPC_CTRL_TIMEOUT_MS });
+    reinject: async (text, kind, images) => {
+      await this.request({ type: kind === "steer" ? "steer" : "follow_up", message: text, ...(images?.length ? { images } : {}) }, { timeoutMs: RPC_CTRL_TIMEOUT_MS });
     },
   });
 
@@ -828,6 +828,12 @@ export class PiSpawnHandle extends RpcChildHost {
       void this.announceUserMessageEntry((msg as { message?: { timestamp?: unknown } }).message);
     }
     this.rq.observeFrame(msg); // queue_update 帧 → 镜像（原帧照常 emit 给前端）
+    if (msg.type === "queue_update") {
+      // Enrich the text-only frame with the mirror's attachment flags (pi-web core's
+      // queue_update projection): the frontend marks image-carrying rows at once.
+      this.emit({ ...msg, ...this.rq.attachmentFlags() });
+      return;
+    }
     this.emit(msg);
   }
 
@@ -878,9 +884,23 @@ export class PiSpawnHandle extends RpcChildHost {
       ...(options?.images ? { images: options.images } : {}),
       ...(options?.streamingBehavior ? { streamingBehavior: options.streamingBehavior } : {}),
     };
+    // Image hints feed the remote-queue mirror (the child's queue_update reports text
+    // only). Recorded before the request so the frame it triggers consumes them; a
+    // turn that started instead of queuing drops the hint again (token-based).
+    const sendQueued = async (frm: Record<string, unknown>, kind: "steer" | "followUp") => {
+      const hint = options?.images?.length ? this.rq.hintImages(kind, options.images) : undefined;
+      try {
+        const r = await this.request<{ disposition?: string }>(frm);
+        if (r?.disposition !== "queued" && hint) this.rq.dropHint(kind, hint);
+        return r;
+      } catch (e) {
+        if (hint) this.rq.dropHint(kind, hint);
+        throw e;
+      }
+    };
     let res: { disposition?: string } | undefined;
     try {
-      res = await this.request<{ disposition?: string }>(frame);
+      res = await sendQueued(frame, options?.streamingBehavior === "steer" ? "steer" : "followUp");
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       // A plain prompt (no explicit streamingBehavior) means the caller believed the
@@ -892,7 +912,7 @@ export class PiSpawnHandle extends RpcChildHost {
       // Callers that chose a behavior explicitly still get their error verbatim.
       if (options?.streamingBehavior || !msg.includes("Specify streamingBehavior")) throw err;
       console.log(`[aiti-pi-agent] plain prompt raced a running child; re-queued as followUp`);
-      res = await this.request<{ disposition?: string }>({ ...frame, streamingBehavior: "followUp" });
+      res = await sendQueued({ ...frame, streamingBehavior: "followUp" }, "followUp");
     }
     // pi answers { disposition }: "queued" means the message waits in the child's
     // queue instead of starting a turn (a retry can also report "started" — the run
@@ -1059,12 +1079,33 @@ export class PiSpawnHandle extends RpcChildHost {
     }
   }
 
-  async steer(text: string): Promise<void> {
-    await this.request({ type: "steer", message: text }, { timeoutMs: RPC_CTRL_TIMEOUT_MS });
+  async steer(text: string, images?: unknown[]): Promise<void> {
+    const hint = images?.length ? this.rq.hintImages("steer", images) : undefined;
+    try {
+      const res = await this.request<{ disposition?: string }>(
+        { type: "steer", message: text, ...(images?.length ? { images } : {}) },
+        { timeoutMs: RPC_CTRL_TIMEOUT_MS },
+      );
+      // A steer that injected into the current run never queued: drop the unconsumed hint.
+      if (res?.disposition !== "queued" && hint) this.rq.dropHint("steer", hint);
+    } catch (e) {
+      if (hint) this.rq.dropHint("steer", hint);
+      throw e;
+    }
   }
 
-  async followUp(text: string): Promise<void> {
-    await this.request({ type: "follow_up", message: text }, { timeoutMs: RPC_CTRL_TIMEOUT_MS });
+  async followUp(text: string, images?: unknown[]): Promise<void> {
+    const hint = images?.length ? this.rq.hintImages("followUp", images) : undefined;
+    try {
+      const res = await this.request<{ disposition?: string }>(
+        { type: "follow_up", message: text, ...(images?.length ? { images } : {}) },
+        { timeoutMs: RPC_CTRL_TIMEOUT_MS },
+      );
+      if (res?.disposition !== "queued" && hint) this.rq.dropHint("followUp", hint);
+    } catch (e) {
+      if (hint) this.rq.dropHint("followUp", hint);
+      throw e;
+    }
   }
 
   /**
@@ -1080,6 +1121,10 @@ export class PiSpawnHandle extends RpcChildHost {
     targetKind?: "steer" | "followUp";
     text?: string;
   }) => this.rq.queueManage(req);
+
+  /** Full live queue with images (SessionHandle.queueExport) — the queue panel's
+   *  attachment viewer fetches entry images through the export_queue command. */
+  queueExport = (): { live: unknown[]; recovery: unknown[] } => this.rq.exportEntries();
 
   /** pi → get_entries（entries 原样）。 */
   async getMessages(): Promise<unknown[]> {

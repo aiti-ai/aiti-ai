@@ -50,6 +50,7 @@ const {
   disableExtension,
   buildApps,
   isWidgetEligible,
+  movePinnedTo,
   filterShadowedByWidgets,
   normLabelKey,
 } = await import("./app-registry.ts");
@@ -633,4 +634,17 @@ test("filterShadowedByWidgets: same-ext same-label cards yield to the live widge
   assert.ok(ids.includes("panel:aiti-devtools:main"), "cross-extension same-label stays");
   assert.ok(ids.includes("toggle:ext-a:f"), "toggle cards never yield");
   assert.equal(normLabelKey("All  Sessions "), "all sessions", "case/space-insensitive key");
+});
+
+test("movePinnedTo: drag-drop reorder within the pinned order (idempotent-safe)", () => {
+  writePinned(["a", "b", "c"]);
+  movePinnedTo("a", "c"); // a moves onto c's slot → b, c, a
+  assert.deepEqual(readPinned(), ["b", "c", "a"]);
+  movePinnedTo("a", "a"); // same position → no-op
+  assert.deepEqual(readPinned(), ["b", "c", "a"]);
+  movePinnedTo("ghost", "b"); // unknown id → no-op
+  assert.deepEqual(readPinned(), ["b", "c", "a"]);
+  movePinnedTo("b", "ghost"); // unknown target → no-op
+  assert.deepEqual(readPinned(), ["b", "c", "a"]);
+  writePinned([]);
 });

@@ -7,20 +7,47 @@
  * pre-clear text, same contract as pi-web core clearQueue) and steer/follow_up re-injection; the
  * child forwards queue_update frames over the RPC stream (with the full text arrays).
  *
+ * Image awareness (parity with pi-web core rpc-manager's queueMirror): pi's queue_update frames and
+ * clear_queue responses report text only, but steer/follow_up frames ACCEPT images and the child
+ * delivers them with the entry when it drains. The mirror therefore tracks a per-entry image list
+ * from two sources:
+ *   - image hints recorded by the handle before it sends a queueable frame (FIFO per kind —
+ *     pi-web core's hintQueueImages semantics); a hint is dropped again when the turn turns out
+ *     to have started instead of queued (token-based, so a later unrelated hint is never dropped);
+ *   - text matching on each frame: an entry pi already reports keeps its mirror images; only
+ *     unknown NEW entries consume hints.
+ * list / every mutation result carry parallel steeringHasImages / followUpHasImages arrays (the
+ * handle-adapter passes them through to the frontend, which feeds the queue-row attachment icons),
+ * and exportEntries() returns the mirror entries with images so the panel's attachment viewer can
+ * fetch them. Re-injection forwards the entry's images, so move/convert/requeue keep them; a
+ * hydrate() round-trip still loses images (clear_queue returns text only — known limitation).
+ *
  * Mirror freshness: the mirror is fed only by queue_update frames (observeFrame). A
  * reattach starts empty, and the wrapper journal is a 4 MB ring — a long session's last
  * queue frame is already dropped on replay. adopt() therefore calls hydrate() once: when
  * the child still reports pending messages and no frame was observed yet, the mirror is
  * rebuilt through one clear_queue + re-inject round-trip (the protocol has no list-queue
  * command; get_state carries pendingMessageCount only). Text survives the round-trip,
- * queued images do not — pi's queue text channel never carried them (same semantics as
- * move/remove/convert).
+ * queued images do not.
  *
  * Mutation-operation semantics (same as pi-web core rpc-manager move_queue): compute the new order
  * from the mirror -> clear_queue wipes everything -> re-inject in the new order. The race where a
  * re-injected steer during a run may be consumed immediately is that strategy's existing semantics
  * (clear+re-enqueue is atomic enough within a single request).
  */
+
+/** Structural image shape on the wire (prompt/steer/follow_up frames carry these as-is). */
+export interface RemoteQueueImageLike {
+  data?: unknown;
+  mimeType?: unknown;
+}
+
+/** Normalized mirror image (only entries with a usable base64 payload are kept). */
+export interface RemoteQueueImage {
+  type: "image";
+  data: string;
+  mimeType: string;
+}
 
 export interface RemoteQueueManageReq {
   action: "list" | "clear" | "move" | "convert" | "remove" | "recall" | "requeue";
@@ -35,9 +62,19 @@ export interface RemoteQueueManageReq {
 export interface RemoteQueueManageResult {
   steering: string[];
   followUp: string[];
-  entry?: { text: string };
+  /** Parallel attachment markers (same indexes as the steering/followUp arrays) — queue-row icons. */
+  steeringHasImages?: boolean[];
+  followUpHasImages?: boolean[];
+  entry?: { text: string; images?: RemoteQueueImage[] };
   /** Returned by remove (aligns with the backend-queue / pi-web core QueueTrashItem text field). */
   removed?: { text: string };
+}
+
+/** Export entry (the panel's attachment viewer fetches images through queueExport). */
+export interface RemoteQueueExportEntry {
+  kind: "steer" | "followUp";
+  text: string;
+  images?: RemoteQueueImage[];
 }
 
 export interface RemotePiQueue {
@@ -51,15 +88,43 @@ export interface RemotePiQueue {
   queueManage(req: RemoteQueueManageReq): Promise<RemoteQueueManageResult>;
   /** Current mirror snapshot (the steer/followUp text groups). */
   snapshot(): { steering: string[]; followUp: string[] };
+  /** Parallel attachment markers of the current mirror (handle merges them into queue_update frames). */
+  attachmentFlags(): { steeringHasImages: boolean[]; followUpHasImages: boolean[] };
+  /** Record image attachments of a queueable frame before it is sent (FIFO per kind). Returns a token for dropHint. */
+  hintImages(kind: "steer" | "followUp", images?: RemoteQueueImageLike[]): object;
+  /** Drop a hint that turned out unconsumed (the entry started instead of queuing). No-op when already consumed. */
+  dropHint(kind: "steer" | "followUp", token: object): void;
+  /** Full live queue with images (SessionHandle.queueExport; recovery has no remote representation). */
+  exportEntries(): { live: RemoteQueueExportEntry[]; recovery: RemoteQueueExportEntry[] };
+}
+
+interface MirrorEntry {
+  text: string;
+  images?: RemoteQueueImage[];
+}
+
+interface HintRecord {
+  images: RemoteQueueImage[];
+}
+
+/** Keep only images with a usable payload; undefined when nothing usable remains. */
+function normalizeImages(images?: RemoteQueueImageLike[]): RemoteQueueImage[] | undefined {
+  const out = (images ?? [])
+    .filter((im): im is RemoteQueueImageLike => Boolean(im) && typeof im.data === "string" && (im.data as string).length > 0)
+    .map((im) => ({ type: "image" as const, data: im.data as string, mimeType: typeof im.mimeType === "string" && im.mimeType ? im.mimeType : "image/png" }));
+  return out.length > 0 ? out : undefined;
 }
 
 export function createRemotePiQueueSupport(opts: {
   /** Child-process clear_queue request (returns the pre-clear text; when upstream does not support it, the caller turns the fail-loud into human-readable wording). */
   clearRemote(): Promise<{ steering?: string[]; followUp?: string[] }>;
   /** Re-inject one entry (kind=steer -> the steer command; followUp -> the follow_up command). */
-  reinject(text: string, kind: "steer" | "followUp"): Promise<void>;
+  reinject(text: string, kind: "steer" | "followUp", images?: RemoteQueueImage[]): Promise<void>;
 }): RemotePiQueue {
-  let mirror: { steering: string[]; followUp: string[] } = { steering: [], followUp: [] };
+  let mirror: { steering: MirrorEntry[]; followUp: MirrorEntry[] } = { steering: [], followUp: [] };
+  /** Image hints recorded before queueable frames were sent; consumed FIFO when a frame
+   *  reports an entry the mirror has never seen (pi-web core's pendingQueueHints semantics). */
+  const hints: Record<"steer" | "followUp", HintRecord[]> = { steer: [], followUp: [] };
   /** Observed queue_update frames: after a re-inject loop the child's own frames
    *  are the authoritative state (they also carry entries enqueued meanwhile). */
   let frameSeq = 0;
@@ -70,18 +135,58 @@ export function createRemotePiQueueSupport(opts: {
    *  interleaved would each wipe the other's entries (and the mirror). */
   let mutationChain: Promise<unknown> = Promise.resolve();
 
-  const snapshot = () => ({ steering: [...mirror.steering], followUp: [...mirror.followUp] });
+  const snapshot = () => ({
+    steering: mirror.steering.map((e) => e.text),
+    followUp: mirror.followUp.map((e) => e.text),
+  });
+
+  const attachmentFlags = () => ({
+    steeringHasImages: mirror.steering.map((e) => Boolean(e.images?.length)),
+    followUpHasImages: mirror.followUp.map((e) => Boolean(e.images?.length)),
+  });
+
+  /** Text groups + attachment flags: the canonical projection every queueManage result carries. */
+  const snapshotWithFlags = (): RemoteQueueManageResult => ({ ...snapshot(), ...attachmentFlags() });
+
+  const hintImages = (kind: "steer" | "followUp", images?: RemoteQueueImageLike[]): object => {
+    const record: HintRecord = { images: normalizeImages(images) ?? [] };
+    hints[kind].push(record);
+    return record;
+  };
+
+  /** Token-based drop: only the hint this call site recorded, never a later one. */
+  const dropHint = (kind: "steer" | "followUp", token: object): void => {
+    const queue = hints[kind];
+    const i = queue.indexOf(token as HintRecord);
+    if (i >= 0) queue.splice(i, 1);
+  };
 
   /** True while the mirror has never been synchronized with the child (no queue_update observed). */
   const needsHydrate = (): boolean => frameSeq === 0 && !hydrated;
 
+  /** Sync one kind's mirror with a frame's text array: known texts keep their images;
+   *  unknown new entries consume the FIFO image hints. */
+  const reconcileKind = (kind: "steer" | "followUp", texts: string[] | undefined): void => {
+    if (!texts) return; // frame without this group: leave the mirror group untouched
+    const cur = mirror[kind];
+    const used = new Set<number>();
+    mirror[kind] = texts.map((text) => {
+      const idx = cur.findIndex((e, i) => e.text === text && !used.has(i));
+      if (idx >= 0) {
+        used.add(idx);
+        return cur[idx];
+      }
+      const hint = hints[kind].shift();
+      const images = hint?.images?.length ? hint.images : undefined;
+      return images ? { text, images } : { text };
+    });
+  };
+
   const observeFrame = (msg: Record<string, unknown>): void => {
     if (msg.type !== "queue_update") return;
     frameSeq += 1;
-    mirror = {
-      steering: Array.isArray(msg.steering) ? (msg.steering as string[]).map(String) : [],
-      followUp: Array.isArray(msg.followUp) ? (msg.followUp as string[]).map(String) : [],
-    };
+    reconcileKind("steer", Array.isArray(msg.steering) ? (msg.steering as unknown[]).map(String) : undefined);
+    reconcileKind("followUp", Array.isArray(msg.followUp) ? (msg.followUp as unknown[]).map(String) : undefined);
   };
 
   /** Multiset difference (a − b): entries of `a` not accounted for by `b` (pi queues are
@@ -115,9 +220,9 @@ export function createRemotePiQueueSupport(opts: {
    * (that frame then carries the full arrays). The RPC protocol has no "list queue"
    * command (get_state carries pendingMessageCount only), so the only way to recover
    * the remaining text is the same clear + re-inject round-trip the mutation actions
-   * use. Images do not survive this (pi's queue text channel never carried them —
-   * move/remove/convert already share that semantics); callers run it only when the
-   * child still reports pending messages AND the mirror was never synced.
+   * use. Images do not survive this (clear_queue reports text only — known limitation);
+   * callers run it only when the child still reports pending messages AND the mirror
+   * was never synced.
    */
   const hydrate = (): Promise<void> => serialized(async () => {
     // A replayed or live frame already synced the mirror while this call was queued.
@@ -136,14 +241,15 @@ export function createRemotePiQueueSupport(opts: {
     // Frames emitted by the clear/re-inject are authoritative; only fall back to the
     // cleared snapshot when this backend emits no queue_update at all.
     if (frameSeq === framesBefore) {
-      mirror = { steering: [...extras.steering], followUp: [...extras.followUp] };
+      mirror = { steering: extras.steering.map((text) => ({ text })), followUp: extras.followUp.map((text) => ({ text })) };
     }
     hydrated = true;
   });
 
   /**
    * Shared skeleton for mutating actions: plan the new order from the mirror,
-   * clear the child's queue, then re-inject in that order.
+   * clear the child's queue, then re-inject in that order (entries keep their
+   * images — the re-inject frames carry them).
    *
    * The plan runs INSIDE the mutation chain, so it reads the mirror as it is when
    * this mutation actually starts (never a snapshot taken while it was queued).
@@ -152,48 +258,49 @@ export function createRemotePiQueueSupport(opts: {
    * clear itself (typical: the queue panel's steer-send prompt racing the remove
    * that follows it). They are not in the plan, but clearRemote returns what it
    * really removed — those entries must be re-injected, or the clear silently
-   * drops a message.
+   * drops a message. Extras' images are unknown (clear reports text only) — they
+   * re-inject text-only, the documented degradation.
    *
    * The mirror is not overwritten with the plan at the end: the child emits
    * queue_update on every clear/re-inject, and those frames are authoritative
    * (they also carry entries enqueued while the re-inject loop ran).
    */
   const mutate = <T>(
-    plan: (cur: { steering: string[]; followUp: string[] }) => { next: { steering: string[]; followUp: string[] }; result: T },
+    plan: (cur: { steering: MirrorEntry[]; followUp: MirrorEntry[] }) => { next: { steering: MirrorEntry[]; followUp: MirrorEntry[] }; result: T },
   ): Promise<T> => serialized(async () => {
-    const base = snapshot();
+    const base = { steering: [...mirror.steering], followUp: [...mirror.followUp] };
     const { next, result } = plan({ steering: [...base.steering], followUp: [...base.followUp] });
     const framesBefore = frameSeq;
     const cleared = await opts.clearRemote();
     const clearedSteering = (cleared.steering ?? []).map(String);
     const clearedFollowUp = (cleared.followUp ?? []).map(String);
     const extras = {
-      steering: minus(clearedSteering, base.steering),
-      followUp: minus(clearedFollowUp, base.followUp),
+      steering: minus(clearedSteering, next.steering.map((e) => e.text)),
+      followUp: minus(clearedFollowUp, next.followUp.map((e) => e.text)),
     };
-    for (const text of next.steering) await opts.reinject(text, "steer");
+    for (const entry of next.steering) await opts.reinject(entry.text, "steer", entry.images);
     for (const text of extras.steering) await opts.reinject(text, "steer");
-    for (const text of next.followUp) await opts.reinject(text, "followUp");
+    for (const entry of next.followUp) await opts.reinject(entry.text, "followUp", entry.images);
     for (const text of extras.followUp) await opts.reinject(text, "followUp");
     // Fallback for a backend whose clear/re-inject emits no queue_update at all:
     // with frames observed the mirror is already authoritative (do not clobber it).
     if (frameSeq === framesBefore) {
       mirror = {
-        steering: [...next.steering, ...extras.steering],
-        followUp: [...next.followUp, ...extras.followUp],
+        steering: [...next.steering, ...extras.steering.map((text) => ({ text }))],
+        followUp: [...next.followUp, ...extras.followUp.map((text) => ({ text }))],
       };
     }
     return result;
   });
 
-  const at = (arr: string[], i: number | undefined): number => {
+  const at = (arr: unknown[], i: number | undefined): number => {
     const n = Number(i);
     if (!Number.isInteger(n) || n < 0 || n >= arr.length) throw new Error("queue index out of range");
     return n;
   };
 
   const queueManage = async (req: RemoteQueueManageReq): Promise<RemoteQueueManageResult> => {
-    if (req.action === "list") return { ...snapshot() };
+    if (req.action === "list") return snapshotWithFlags();
     switch (req.action) {
       case "clear": {
         // Remote-authoritative clear: the return value = the pre-clear text (i.e. "what was wiped";
@@ -202,7 +309,11 @@ export function createRemotePiQueueSupport(opts: {
           const framesBefore = frameSeq;
           const cleared = await opts.clearRemote();
           if (frameSeq === framesBefore) mirror = { steering: [], followUp: [] };
-          return { steering: (cleared.steering ?? []).map(String), followUp: (cleared.followUp ?? []).map(String) };
+          return {
+            steering: (cleared.steering ?? []).map(String),
+            followUp: (cleared.followUp ?? []).map(String),
+            ...attachmentFlags(),
+          };
         });
       }
       case "remove":
@@ -213,12 +324,10 @@ export function createRemotePiQueueSupport(opts: {
           const [removed] = group.splice(at(group, req.index), 1);
           return { next: cur, result: removed };
         });
-        const state = snapshot();
         return {
-          steering: state.steering,
-          followUp: state.followUp,
-          entry: { text: picked },
-          ...(req.action === "remove" ? { removed: { text: picked } } : {}),
+          ...snapshotWithFlags(),
+          entry: { text: picked.text, ...(picked.images?.length ? { images: picked.images } : {}) },
+          ...(req.action === "remove" ? { removed: { text: picked.text } } : {}),
         };
       }
       case "move": {
@@ -231,7 +340,7 @@ export function createRemotePiQueueSupport(opts: {
           group.splice(to, 0, moved);
           return { next: cur, result: undefined };
         });
-        return snapshot();
+        return snapshotWithFlags();
       }
       case "requeue": {
         await mutate((cur) => {
@@ -240,10 +349,10 @@ export function createRemotePiQueueSupport(opts: {
           const text = String(req.text ?? "");
           if (!Number.isInteger(i) || i < 0 || i > group.length) throw new Error("queue index out of range");
           if (!text.trim()) throw new Error("requeue requires non-empty text");
-          group.splice(i, 0, text);
+          group.splice(i, 0, { text });
           return { next: cur, result: undefined };
         });
-        return snapshot();
+        return snapshotWithFlags();
       }
       case "convert": {
         const target = req.targetKind === "followUp" ? "followUp" : "steer";
@@ -254,13 +363,23 @@ export function createRemotePiQueueSupport(opts: {
           (target === "steer" ? cur.steering : cur.followUp).push(moved);
           return { next: cur, result: moved };
         });
-        const state = snapshot();
-        return { steering: state.steering, followUp: state.followUp, entry: { text: picked } };
+        return {
+          ...snapshotWithFlags(),
+          entry: { text: picked.text, ...(picked.images?.length ? { images: picked.images } : {}) },
+        };
       }
       default:
         throw new Error(`queueManage: unknown action "${String(req.action)}"`);
     }
   };
 
-  return { observeFrame, needsHydrate, hydrate, queueManage, snapshot };
+  const exportEntries = (): { live: RemoteQueueExportEntry[]; recovery: RemoteQueueExportEntry[] } => ({
+    live: [
+      ...mirror.steering.map((entry) => ({ kind: "steer" as const, text: entry.text, ...(entry.images?.length ? { images: entry.images } : {}) })),
+      ...mirror.followUp.map((entry) => ({ kind: "followUp" as const, text: entry.text, ...(entry.images?.length ? { images: entry.images } : {}) })),
+    ],
+    recovery: [],
+  });
+
+  return { observeFrame, needsHydrate, hydrate, queueManage, snapshot, attachmentFlags, hintImages, dropHint, exportEntries };
 }
