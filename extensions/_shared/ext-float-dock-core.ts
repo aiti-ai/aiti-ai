@@ -111,6 +111,203 @@ export function seedBlockCollapsedDefault(blockKey: string, collapsed: boolean):
   } catch { /* ignore */ }
 }
 
+/* ── Server-side collapse sync (`pi-web-session-state.json` via `/api/sessions/ui-state`) ──
+ * The collapse record used to be localStorage-only: another browser (or a wiped profile)
+ * started from the seeds again. The sidebar's server-side UI state file
+ * (lib/session-ui-state.ts) already holds the sidebar's pins/order/names for every
+ * window, so block collapse states ride the same file: one `collapsedBlocks` map
+ * (blockKey → boolean), written through POST action "set-collapsed-blocks".
+ *
+ * Multi-bundle contract (every extension bundle inlines its own copy of this module;
+ * copies converge via localStorage + window events, never via module state):
+ * - One copy per PAGE LIFE leads the sync: the first initDockCollapseSync(apiUrl) call
+ *   sets a window-level Symbol; later copies (any bundle, same page) stay inert. The
+ *   marker must live on the window (not sessionStorage): it dies with the page exactly
+ *   when its listeners die — a sessionStorage flag survived reloads and left the tab
+ *   permanently leaderless (no pull, no push) after the first refresh.
+ * - The leader pulls once per page load: GET /api/sessions/ui-state → every server key
+ *   that differs from localStorage is overwritten and broadcast with fromServer:true
+ *   (DockBody/DockStack re-read localStorage on that event). The server wins at load;
+ *   after that, user toggles win locally and mirror back to the server.
+ * - Every bundle's writeBlockCollapsed dispatches SIDEBAR_COLLAPSE_EVENT; the leader's
+ *   listener queues changes and POSTs them batched + debounced (one request per gesture;
+ *   also flushed on pagehide/visibilitychange, sent with keepalive). fromServer events
+ *   are skipped, so applying a pull never echoes back; cross-tab propagation arrives
+ *   as "storage" events, which the push listener ignores too.
+ */
+const COLLAPSE_SYNC_LEADER = Symbol.for("pi-web:sidebar-collapse-sync-leader");
+const COLLAPSE_SYNC_PUSH_DEBOUNCE_MS = 400;
+const COLLAPSE_SYNC_MAX_PENDING = 200;
+
+let collapseSyncApiUrl: ((p: string) => string) | null = null;
+let collapseSyncLeader = false;
+let collapseSyncPullStarted = false;
+const collapseSyncPending = new Map<string, boolean>();
+/** Keys whose latest local value has NOT been confirmed by a successful POST yet;
+ *  a pull must not overwrite them with the server's older value (the usual mobile
+ *  failure was: toggle → reload within the debounce window → push lost → the pull
+ *  restored the old expanded state). */
+const collapseSyncUnsynced = new Map<string, boolean>();
+let collapseSyncPushTimer: ReturnType<typeof setTimeout> | null = null;
+let collapseSyncHideHooks = false;
+
+/** Reset the sync state (tests only; also clears the tab-leader claim's in-memory half). */
+export function resetDockCollapseSyncForTests(): void {
+  if (collapseSyncPushTimer !== null) {
+    clearTimeout(collapseSyncPushTimer);
+    collapseSyncPushTimer = null;
+  }
+  collapseSyncApiUrl = null;
+  collapseSyncLeader = false;
+  collapseSyncPullStarted = false;
+  collapseSyncPending.clear();
+  collapseSyncUnsynced.clear();
+  collapseSyncHideHooks = false;
+}
+
+/**
+ * Initialize the collapse sync for this copy: pass the host's basePath-aware apiUrl
+ * resolver (the extension's host-shim). Idempotent; the page's first caller becomes the
+ * sync leader (window-level marker — it dies with the page, so every reload re-elects
+ * one), later callers (same or other bundles) do nothing.
+ */
+export function initDockCollapseSync(apiUrl: (p: string) => string): void {
+  collapseSyncApiUrl = apiUrl;
+  if (collapseSyncLeader) return; // already leading (re-register): keep the single listener/pull
+  const page = window as { [COLLAPSE_SYNC_LEADER]?: boolean };
+  if (page[COLLAPSE_SYNC_LEADER]) return; // another copy of this page already leads
+  page[COLLAPSE_SYNC_LEADER] = true;
+  collapseSyncLeader = true;
+  try {
+    window.addEventListener(SIDEBAR_COLLAPSE_EVENT, ((event: CustomEvent<{ key?: unknown; collapsed?: unknown; fromServer?: unknown }>) => {
+      const detail = event?.detail;
+      if (!detail || detail.fromServer === true) return;
+      if (typeof detail.key !== "string" || !detail.key) return;
+      enqueueCollapsePush(detail.key, detail.collapsed === true);
+    }) as EventListener);
+  } catch { /* ignore */ }
+  if (!collapseSyncHideHooks) {
+    collapseSyncHideHooks = true;
+    // A toggle followed by an immediate reload/close must not lose the change: the
+    // debounce timer dies with the page. Flush on hide; the POST itself is sent with
+    // keepalive so it survives the navigation.
+    try {
+      window.addEventListener("pagehide", () => { void flushCollapsePush(); });
+    } catch { /* ignore */ }
+    try {
+      document.addEventListener("visibilitychange", () => {
+        if (document.visibilityState === "hidden") void flushCollapsePush();
+      });
+    } catch { /* document unavailable (tests / non-DOM) */ }
+  }
+  void pullDockCollapseState();
+}
+
+/** Queue one key's state; the batch goes out after a short debounce (or on page hide). */
+function enqueueCollapsePush(key: string, collapsed: boolean): void {
+  collapseSyncPending.set(key, collapsed);
+  collapseSyncUnsynced.set(key, collapsed);
+  while (collapseSyncPending.size > COLLAPSE_SYNC_MAX_PENDING) {
+    const oldest = collapseSyncPending.keys().next().value;
+    if (oldest === undefined) break;
+    collapseSyncPending.delete(oldest);
+  }
+  if (collapseSyncPushTimer !== null) return;
+  collapseSyncPushTimer = setTimeout(() => {
+    collapseSyncPushTimer = null;
+    void flushCollapsePush();
+  }, COLLAPSE_SYNC_PUSH_DEBOUNCE_MS);
+}
+
+/**
+ * POST the queued entries now (canceling the pending timer). On a failure the
+ * entries go back to the queue (the next toggle, hide or pull retries) and their
+ * keys stay marked unsynced so a concurrent pull cannot revert them.
+ */
+export async function flushCollapsePush(): Promise<void> {
+  if (collapseSyncPushTimer !== null) {
+    clearTimeout(collapseSyncPushTimer);
+    collapseSyncPushTimer = null;
+  }
+  if (!collapseSyncApiUrl || collapseSyncPending.size === 0) return;
+  const entries = [...collapseSyncPending].map(([key, collapsed]) => ({ key, collapsed }));
+  collapseSyncPending.clear();
+  try {
+    const response = await fetch(collapseSyncApiUrl("/api/sessions/ui-state"), {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ action: "set-collapsed-blocks", entries }),
+      cache: "no-store",
+      // Survive the page unload that pagehide/visibilitychange flushes ride on.
+      keepalive: true,
+    });
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    for (const { key } of entries) collapseSyncUnsynced.delete(key);
+  } catch {
+    // Requeue (a later toggle/hide/pull retries) and keep the unsynced marks.
+    for (const { key, collapsed } of entries) collapseSyncPending.set(key, collapsed);
+  }
+}
+
+/**
+ * Pull once per page load (leader only): the server's collapse states overwrite
+ * differing local records and are broadcast so open blocks follow. A failed pull
+ * leaves the local state untouched (the seeds keep deciding).
+ */
+export async function pullDockCollapseState(): Promise<void> {
+  if (!collapseSyncLeader || collapseSyncPullStarted || !collapseSyncApiUrl) return;
+  collapseSyncPullStarted = true;
+  // Retry anything still queued from a failed push first, so the server answers
+  // with (and the pull applies) the newest values where possible.
+  void flushCollapsePush();
+  let blocks: Record<string, boolean> | undefined;
+  try {
+    const response = await fetch(collapseSyncApiUrl("/api/sessions/ui-state"), { cache: "no-store" });
+    if (!response.ok) return;
+    const data: unknown = await response.json();
+    const state = data && typeof data === "object" ? (data as { state?: { collapsedBlocks?: unknown } }).state : undefined;
+    if (state && typeof state === "object") {
+      const raw = (state as { collapsedBlocks?: unknown }).collapsedBlocks;
+      if (raw && typeof raw === "object") blocks = raw as Record<string, boolean>;
+    }
+  } catch {
+    return;
+  }
+  applyServerCollapseStates(blocks);
+}
+
+/**
+ * Overwrite local collapse records with `blocks` (differing keys only) and broadcast
+ * each change with fromServer:true — written directly to localStorage (NOT via
+ * writeBlockCollapsed) so applying a pull never echoes back to the server. Keys whose
+ * latest local value has not been confirmed by a successful push are skipped: the
+ * local change is newer than what the server still holds.
+ */
+export function applyServerCollapseStates(blocks: Record<string, boolean> | undefined): void {
+  if (!blocks || typeof blocks !== "object") return;
+  for (const [key, collapsed] of Object.entries(blocks)) {
+    if (typeof collapsed !== "boolean" || key === "__proto__") continue;
+    if (collapseSyncUnsynced.has(key)) continue; // local toggle newer than the server — never revert it
+    const storageKey = SIDEBAR_COLLAPSE_PREFIX + key;
+    let current: string | null;
+    try {
+      current = localStorage.getItem(storageKey);
+    } catch {
+      return; // storage broken: nothing sensible to apply
+    }
+    const wanted = collapsed ? "1" : "0";
+    if (current === wanted) continue;
+    try {
+      localStorage.setItem(storageKey, wanted);
+    } catch {
+      continue;
+    }
+    try {
+      window.dispatchEvent(new CustomEvent(SIDEBAR_COLLAPSE_EVENT, { detail: { key, collapsed, fromServer: true } }));
+    } catch { /* ignore */ }
+  }
+}
+
 /* ── Dismissed record (user close, 2026-11-21 ruling: "a closed block stays closed
  *  across refresh")──
  *  User close actions (⋮ Close / TabBar ✕) land in the present state machine's close
