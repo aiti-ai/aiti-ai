@@ -53,6 +53,12 @@ const INTERACTIVE_SEL =
 
 const MAX_BTN_ATTR = "data-piwe-max-btn";
 const DOCK_BTN_ATTR = "data-piwe-dock-btn";
+// Shared with aiti-helper's 🤖/🔧 injector: title-bar corner cluster (data-ext-corner-group).
+// Bare buttons dropped straight into extension title bars (usually justify-content:space-between
+// flex) become independent flex items and get spread evenly across the row — big gaps, worst on
+// small screens where data-ext-float-full stretches the dialog fullscreen. Buttons go into a
+// cluster span (margin-left:auto) hugging the ✕ instead, so the row reads "title …… [cluster][✕]".
+const CORNER_GROUP_ATTR = "data-ext-corner-group";
 
 // ---- 标准最大化按钮（自动注入，v0.4.0） ----
 // 面板增强时自动往标题栏（拖拽把手）塞 ⛶/❐ 按钮；扩展零代码，豁免加 data-ext-float-max="0"。
@@ -82,6 +88,37 @@ function closeButtonOf(handle: HTMLElement): HTMLElement | null {
   return best;
 }
 
+/** Put a corner button into the title-bar corner cluster (CORNER_GROUP_ATTR, same contract as
+ * aiti-helper's 🤖/🔧 injection). Reuses the cluster hosting/preceding the anchor, else creates
+ * one right before the anchor; no anchor → append to the handle end (legacy fallback). */
+function insertCornerBtn(btn: HTMLElement, anchor: HTMLElement | null, handle: HTMLElement): void {
+  const hostGrp = anchor ? anchor.closest(`[${CORNER_GROUP_ATTR}]`) : null;
+  if (hostGrp) { try { hostGrp.appendChild(btn); return; } catch {} }
+  try {
+    if (anchor && anchor.parentElement) {
+      const prev = anchor.previousElementSibling;
+      if (prev && prev.hasAttribute(CORNER_GROUP_ATTR)) { prev.appendChild(btn); return; }
+      const grp = document.createElement("span");
+      grp.setAttribute(CORNER_GROUP_ATTR, "1");
+      grp.style.cssText = "display:inline-flex;align-items:center;gap:2px;margin-left:auto;flex:0 0 auto;";
+      anchor.parentElement.insertBefore(grp, anchor);
+      grp.appendChild(btn);
+      return;
+    }
+    handle.appendChild(btn);
+  } catch { try { handle.appendChild(btn); } catch { /* ignore */ } }
+}
+
+/** In-place check for an injected corner button: directly left of the anchor, or anywhere inside
+ * the corner cluster hosting the anchor (arrival order inside the cluster is cosmetic — strict
+ * adjacency would fail and re-insert on every enhance pass, churning the DOM). */
+function cornerBtnInPlace(existing: HTMLElement, anchor: Element | null): boolean {
+  if (!anchor) return true;
+  if (existing.parentElement === anchor.parentElement && existing.nextElementSibling === anchor) return true;
+  const grp = anchor.closest(`[${CORNER_GROUP_ATTR}]`);
+  return !!grp && grp.contains(existing);
+}
+
 function ensureMaxBtn(panel: HTMLElement, fullApplied: boolean): void {
   if (!maxBtnWanted(panel)) {
     panel.querySelectorAll(`[${MAX_BTN_ATTR}]`).forEach((b) => b.remove());
@@ -102,7 +139,7 @@ function ensureMaxBtn(panel: HTMLElement, fullApplied: boolean): void {
   // 已有按钮：位置正确（紧邻锚点左）就不动；被 React 重渲染挤走则重插（自愈）
   const existing = panel.querySelector<HTMLElement>(`[${MAX_BTN_ATTR}]`);
   if (existing) {
-    const inPlace = !anchor || (existing.parentElement === anchor.parentElement && existing.nextElementSibling === anchor);
+    const inPlace = cornerBtnInPlace(existing, anchor);
     if (inPlace) {
       // 全屏显隐：手动最大化（isMax）时保持可见供还原；仅小屏全屏才藏。
       // 同值守卫：无条件写 style 会触发 attribute mutation → 观察者风暴燃料。
@@ -132,11 +169,8 @@ function ensureMaxBtn(panel: HTMLElement, fullApplied: boolean): void {
   btn.style.cssText = "background:none;border:none;color:var(--text-muted,#888);cursor:pointer;"
     + "font-size:13px;line-height:1;padding:2px 6px;flex-shrink:0;font-family:inherit;";
   syncIcon();
-  // 插入：✕ 关闭钮紧邻左侧（同一父节点内）；无锚点则追加到把手末尾
-  try {
-    if (anchor && anchor.parentElement) anchor.parentElement.insertBefore(btn, anchor);
-    else handle.appendChild(btn);
-  } catch { try { handle.appendChild(btn); } catch { /* ignore */ } }
+  // Insert: corner cluster (left of ✕); no anchor → append to handle end
+  insertCornerBtn(btn, anchor, handle);
   btn.style.display = fullApplied && !(maxControls.get(panel)?.isMax() ?? false) ? "none" : "";
 }
 
@@ -264,7 +298,7 @@ function ensureDockBtn(panel: HTMLElement, key: string): void {
   if (!handle || handle === panel) { if (existing) existing.remove(); return; }
   const anchor = panel.querySelector<HTMLElement>(`[${MAX_BTN_ATTR}]`) ?? closeButtonOf(handle);
   if (existing) {
-    const inPlace = !anchor || (existing.parentElement === anchor.parentElement && existing.nextElementSibling === anchor);
+    const inPlace = cornerBtnInPlace(existing, anchor);
     if (inPlace) return;
     existing.remove();
   }
@@ -282,11 +316,8 @@ function ensureDockBtn(panel: HTMLElement, key: string): void {
     // v3：统一位置菜单（单 zone 也弹，Q2）——浮窗项 + 各 zone，当前态 ✓，default 标「默认」
     openDockMenu(panel, key, zones, btn);
   });
-  // 插入：⛶/✕ 锚点左侧（同一父节点）；无锚点追加到把手末尾
-  try {
-    if (anchor && anchor.parentElement) anchor.parentElement.insertBefore(btn, anchor);
-    else handle.appendChild(btn);
-  } catch { try { handle.appendChild(btn); } catch { /* ignore */ } }
+  // Insert: corner cluster (left of ⛶/✕ anchor); no anchor → append to handle end
+  insertCornerBtn(btn, anchor, handle);
 }
 
 /** 声明 dock 的面板：把手内 ✕ 点击 → present(close)（capture 拦截，React 委托不再收到）。 */
