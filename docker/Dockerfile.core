@@ -122,7 +122,7 @@ RUN cd /opt/aiti/app \
     && rm -rf node_modules .next/cache \
     && find .next -maxdepth 1 -mindepth 1 ! -name standalone -exec rm -rf {} + \
     && chown -R aiti:aiti /opt/aiti/app
-# Production start: `next start` (entrypoint overrides -H 0.0.0.0 -p 30142; AITI_DEV=1 mounts sources and runs next dev, see §3.3 R8)
+# Production start: `next start` (entrypoint overrides -H 0.0.0.0 -p 30141; AITI_DEV=1 mounts sources and runs next dev, see §3.3 R8)
 
 # ── ⑤ deployed extensions → /opt/aiti/extensions (PI_WEB_EXTENSIONS_DIR target, read-only in the image) ──
 # Currently each extension's tools/deploy.mjs runs (HOME redirected into the build dir, then copied out; deploy
@@ -175,7 +175,7 @@ ENV PI_WEB_EXTENSIONS_DIR=/opt/aiti/extensions \
     PI_WEB_DATA_DIR=/opt/aiti/data \
     PI_CODING_AGENT_DIR=/opt/aiti/agent \
     AITI_PHASES=piweb,bridge \
-    AITI_PIWEB_PORT=30142 \
+    AITI_PIWEB_PORT=30141 \
     LANG=zh_CN.UTF-8
 
 # Layer marker: entrypoint/full probe the mode from this (design §3.3 MODE)
@@ -186,7 +186,7 @@ RUN rm -f /root/.npmrc \
     && rm -rf /root/.npm/_cacache
 
 WORKDIR /workspace
-EXPOSE 30142 8777
+EXPOSE 30141 8777
 # /api/models always 403s on a fresh container (allowed-roots only permits existing session cwds; a new container has none) —
 # use /api/home (lightweight JSON, no session dependency). The older diagnosis in the README first-run log (request-security
 # rejecting off-container probes) was inaccurate; it is the allowed-roots semantics.

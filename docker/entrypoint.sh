@@ -129,7 +129,7 @@ start_reconcile() {
     # makes them appear without waiting for the next restart. Deliberately not a retry
     # loop — if the server is not ready yet, the Extensions panel's "Reload all" (or the
     # next boot) converges; the marker keeps failures visible in the error indicator.
-    curl -fsS -X POST "http://127.0.0.1:${AITI_PIWEB_PORT:-30142}/api/extensions/reload" >/dev/null 2>&1 || true
+    curl -fsS -X POST "http://127.0.0.1:${AITI_PIWEB_PORT:-30141}/api/extensions/reload" >/dev/null 2>&1 || true
   ) &
   CHILD_PIDS+=("$!")
   echo "[entrypoint] bundled-ext reconcile (background → /opt/aiti/node_modules)"
@@ -138,19 +138,19 @@ start_reconcile() {
 # ── phase: piweb (standalone server.js first; AITI_DEV=1 mounts sources and runs next dev, R8) ────
 start_piweb() {
   if [ "${AITI_DEV:-0}" = "1" ]; then
-    as_aiti bash -lc "cd /opt/aiti/app && npx next dev -H 0.0.0.0 -p ${AITI_PIWEB_PORT:-30142}" &
+    as_aiti bash -lc "cd /opt/aiti/app && npx next dev -H 0.0.0.0 -p ${AITI_PIWEB_PORT:-30141}" &
     CHILD_PIDS+=("$!")
-    echo "[entrypoint] piweb :${AITI_PIWEB_PORT:-30142} dev=${AITI_DEV:-0}"
+    echo "[entrypoint] piweb :${AITI_PIWEB_PORT:-30141} dev=${AITI_DEV:-0}"
   elif [ -f /opt/aiti/app/.next/standalone/server.js ]; then
     # standalone: self-contained minimal dependency tree; PORT/HOSTNAME read by server.js itself
-    as_aiti env PORT="${AITI_PIWEB_PORT:-30142}" HOSTNAME=0.0.0.0 \
+    as_aiti env PORT="${AITI_PIWEB_PORT:-30141}" HOSTNAME=0.0.0.0 \
       node /opt/aiti/app/.next/standalone/server.js &
     CHILD_PIDS+=("$!")
-    echo "[entrypoint] piweb :${AITI_PIWEB_PORT:-30142} standalone"
+    echo "[entrypoint] piweb :${AITI_PIWEB_PORT:-30141} standalone"
   else
-    as_aiti bash -lc "cd /opt/aiti/app && npx next start -H 0.0.0.0 -p ${AITI_PIWEB_PORT:-30142}" &
+    as_aiti bash -lc "cd /opt/aiti/app && npx next start -H 0.0.0.0 -p ${AITI_PIWEB_PORT:-30141}" &
     CHILD_PIDS+=("$!")
-    echo "[entrypoint] piweb :${AITI_PIWEB_PORT:-30142}"
+    echo "[entrypoint] piweb :${AITI_PIWEB_PORT:-30141}"
   fi
 }
 

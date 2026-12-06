@@ -2,7 +2,7 @@ import { chromium } from 'playwright-core';
 import { homedir } from 'node:os';
 const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH || `${homedir()}/.cache/ms-playwright/chromium-1194/chrome-linux/chrome`, headless: true, args: ['--no-sandbox','--disable-dev-shm-usage'] });
 const page = await browser.newPage();
-await page.goto(`http://localhost:${process.env.AITI_E2E_PORT || 30142}/`, { waitUntil: 'domcontentloaded', timeout: 60000 });
+await page.goto(`http://localhost:${process.env.AITI_E2E_PORT || 30141}/`, { waitUntil: 'domcontentloaded', timeout: 60000 });
 await page.waitForTimeout(6000);
 // NOTE: the has-text selectors match the zh-CN locale UI strings on purpose (the E2E browser runs zh).
 await page.locator('button:has-text("选择项目")').first().click();

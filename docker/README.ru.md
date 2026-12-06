@@ -19,7 +19,7 @@
 ```bash
 # Базовый образ: откройте http://localhost:30144 — полный рабочий стол
 docker run -d --name aiti --init \
-  -p 30144:30142 \
+  -p 30144:30141 \
   -v aiti_data:/opt/aiti/data \
   -v aiti_agent:/opt/aiti/agent \
   -v ~/my-project:/workspace \
@@ -48,7 +48,7 @@ docker run -d --name aiti --init \
 
 | Порт | Сервис | По умолчанию |
 |---|---|---|
-| 30142 | Главный интерфейс pi-web | пробросить обязательно |
+| 30141 | Главный интерфейс pi-web | пробросить обязательно |
 | 8777 | aiti-bridge (внедрение в страницы / MCP / REST для агентов) | проброс при использовании внешних агентов / внедрения |
 | 8767 | ASR WS/HTTP (full) | включён в full по умолчанию; проброс по необходимости |
 | 6080 | Веб-рабочий стол noVNC (full) | только loopback, проброс по необходимости |
@@ -65,7 +65,7 @@ docker run -d --name aiti --init \
 | `AITI_PHASES` | `piweb,bridge` | Через запятую: `piweb,bridge,gui,asr,term`. gui/asr/term реализованы только в full (core пишет в лог и пропускает) |
 | `PUID`/`PGID` | 1000 | uid/gid выполнения (согласуйте с пользователем хоста, чтобы примонтированные каталоги работали сразу). ⚠ Не используйте `UID` (read-only встроенная переменная bash) |
 | `TZ` | UTC | например `Asia/Shanghai` |
-| `AITI_PIWEB_PORT` / `AITI_BRIDGE_PORT` | 30142 / 8777 | Порты на стороне контейнера; HEALTHCHECK следует за ними автоматически |
+| `AITI_PIWEB_PORT` / `AITI_BRIDGE_PORT` | 30141 / 8777 | Порты на стороне контейнера; HEALTHCHECK следует за ними автоматически |
 | `AITI_MODE` | auto | `core`/`full`/`auto` (по маркеру слоя образа); установка core на образе full понижает до базовых фаз |
 | `AITI_DEV` | 0 | `1` = монтировать исходники и запускать `next dev` с горячей перезагрузкой (режим разработки) |
 | `AITI_SKIP_CHOWN` | 0 | `1` = пропустить инициализацию под root при прямом запуске с `--user` |
@@ -86,7 +86,7 @@ docker run -d --name aiti --init \
 
 ```bash
 docker run -d --name aiti --init \
-  -p 127.0.0.1:30144:30142 -p 127.0.0.1:18777:8777 \
+  -p 127.0.0.1:30144:30141 -p 127.0.0.1:18777:8777 \
   -e PI_WEB_ALLOWED_HOSTS="pi.example.com,aiti.pi.example.com" \
   -e PI_WEB_BASE_DOMAIN="pi.example.com:8443" \
   -e AITI_BASE_URL="https://aiti.pi.example.com:8443" \

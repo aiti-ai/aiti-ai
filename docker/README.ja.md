@@ -19,7 +19,7 @@
 ```bash
 # ベースイメージ：http://localhost:30144 でワークベンチを開く
 docker run -d --name aiti --init \
-  -p 30144:30142 \
+  -p 30144:30141 \
   -v aiti_data:/opt/aiti/data \
   -v aiti_agent:/opt/aiti/agent \
   -v ~/my-project:/workspace \
@@ -48,7 +48,7 @@ full の追加フェーズは `AITI_PHASES` で制御します（§4 参照）�
 
 | ポート | サービス | デフォルト |
 |---|---|---|
-| 30142 | pi-web メイン UI | 必須マップ |
+| 30141 | pi-web メイン UI | 必須マップ |
 | 8777 | aiti-bridge（ページ注入 / MCP / エージェント REST） | 外部エージェント / 注入使用時にマップ |
 | 8767 | ASR WS/HTTP（full） | full でデフォルト有効；必要に応じてマップ |
 | 6080 | noVNC ウェブデスクトップ（full） | ループバックのみ、必要に応じてマップ |
@@ -65,7 +65,7 @@ full の追加フェーズは `AITI_PHASES` で制御します（§4 参照）�
 | `AITI_PHASES` | `piweb,bridge` | カンマ区切り：`piweb,bridge,gui,asr,term`。gui/asr/term は full のみ実装（core はログを出してスキップ） |
 | `PUID`/`PGID` | 1000 | 実行 uid/gid（ホストユーザーに合わせるとマウントしたディレクトリがそのまま使えます）。⚠ `UID` は使用不可（bash の読み取り専用組み込み変数） |
 | `TZ` | UTC | 例：`Asia/Shanghai` |
-| `AITI_PIWEB_PORT` / `AITI_BRIDGE_PORT` | 30142 / 8777 | コンテナ側ポート；HEALTHCHECK が自動追従 |
+| `AITI_PIWEB_PORT` / `AITI_BRIDGE_PORT` | 30141 / 8777 | コンテナ側ポート；HEALTHCHECK が自動追従 |
 | `AITI_MODE` | auto | `core`/`full`/`auto`（イメージ層マーカー基準）；full イメージに core を設定するとベースフェーズにダウングレード |
 | `AITI_DEV` | 0 | `1` = ソースをマウントして `next dev` をホットリロードで実行（開発モード） |
 | `AITI_SKIP_CHOWN` | 0 | `1` = `--user` で直接起動する際に root 初期化をスキップ |
@@ -86,7 +86,7 @@ full の追加フェーズは `AITI_PHASES` で制御します（§4 参照）�
 
 ```bash
 docker run -d --name aiti --init \
-  -p 127.0.0.1:30144:30142 -p 127.0.0.1:18777:8777 \
+  -p 127.0.0.1:30144:30141 -p 127.0.0.1:18777:8777 \
   -e PI_WEB_ALLOWED_HOSTS="pi.example.com,aiti.pi.example.com" \
   -e PI_WEB_BASE_DOMAIN="pi.example.com:8443" \
   -e AITI_BASE_URL="https://aiti.pi.example.com:8443" \

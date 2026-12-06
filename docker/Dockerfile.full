@@ -143,5 +143,5 @@ ENV AITI_PHASES=piweb,bridge \
 # full layer marker (entrypoint MODE=auto probe)
 RUN touch /opt/aiti/.aiti-full
 
-EXPOSE 30142 8777 5900 6080 9222 7681 3389
+EXPOSE 30141 8777 5900 6080 9222 7681 3389
 ENTRYPOINT ["/usr/local/bin/entrypoint.sh"]

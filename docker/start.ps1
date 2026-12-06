@@ -18,7 +18,7 @@
 #   AITI_EXTENSIONS_DIR   PI_WEB_EXTENSIONS_DIR              default ~\.pi\web\extensions
 #   AITI_DATA_DIR         PI_WEB_DATA_DIR                    default ~\.pi\web\data
 #   AITI_AGENT_DIR        PI_CODING_AGENT_DIR                default ~\.pi\agent
-#   AITI_PIWEB_PORT       default 30142      AITI_BRIDGE_PORT   default 8777
+#   AITI_PIWEB_PORT       default 30141      AITI_BRIDGE_PORT   default 8777
 #   AITI_CDP_PORT         default 9222 (Edge/Chrome CDP for the gui phase)
 # =============================================================================
 param(
@@ -41,7 +41,7 @@ $BridgeDir   = EnvOr "AITI_BRIDGE_DIR"     (Join-Path $HOME "aiti\bridge")
 $ExtDir      = EnvOr "AITI_EXTENSIONS_DIR" (Join-Path $HOME ".pi\web\extensions")
 $DataDir     = EnvOr "AITI_DATA_DIR"       (Join-Path $HOME ".pi\web\data")
 $AgentDir    = EnvOr "AITI_AGENT_DIR"      (Join-Path $HOME ".pi\agent")
-$PiwebPort   = EnvOr "AITI_PIWEB_PORT"  "30142"
+$PiwebPort   = EnvOr "AITI_PIWEB_PORT"  "30141"
 $BridgePort  = EnvOr "AITI_BRIDGE_PORT" "8777"
 $CdpPort     = EnvOr "AITI_CDP_PORT"    "9222"
 
