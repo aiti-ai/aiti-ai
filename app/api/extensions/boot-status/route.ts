@@ -35,12 +35,16 @@ export async function GET(req: NextRequest): Promise<Response> {
 function statusBody() {
   const progress = readBundledReconcileProgress();
   const result = readBundledReconcileStatus();
+  // `root` is the install prefix the first-run gate shows and puts into the
+  // copy-paste npm command. Progress markers carry their own (written by the
+  // reconcile); this covers markers from older builds and the non-running states.
+  const root = bundledReconcileRoot();
   return {
     reconcile: progress
-      ? { ...progress, state: "running" as const }
+      ? { root, ...progress, state: "running" as const }
       : result?.failed
-        ? { state: "failed" as const, at: result.at, error: result.error }
-        : { state: "idle" as const, at: result?.at, count: result?.count },
+        ? { state: "failed" as const, root, at: result.at, error: result.error }
+        : { state: "idle" as const, root, at: result?.at, count: result?.count },
   };
 }
 
