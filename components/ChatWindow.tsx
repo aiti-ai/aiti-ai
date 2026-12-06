@@ -23,6 +23,10 @@ import { COLD_DIRECT_PREF_EVENT, getColdDirectPref } from "@/lib/cold-start-pref
 
 type ColdAction = (id: string) => boolean | void | Promise<boolean | void>;
 
+/** How long a transport-level session-read failure stays behind the loading line before the
+ *  error page appears: a restarted backend or a momentary proxy stall heals within seconds. */
+export const SESSION_LOAD_ERROR_GRACE_MS = 5_000;
+
 /** Compact action button for the cold-start failure row (visually secondary). */
 function coldRowBtn(primary = false, busy = false): React.CSSProperties {
   return {
@@ -2327,6 +2331,23 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
     </div>
   );
 
+  // Session-read failure: a transport failure (backend restarting after a deploy, dev Fast
+  // Refresh, a proxy hiccup) usually heals within seconds — the hook retries the read once on a
+  // short timer and again on the SSE reconnect / online / page-visible signals — so showing the
+  // error page the instant the request died made temporary stalls look like real failures. The
+  // page waits a short grace period for transport errors only; other errors (404, an unreadable
+  // folder) are facts and stay immediate.
+  const transportLoadError = error ? isTransportLoadError(error) : false;
+  const [loadErrorRevealed, setLoadErrorRevealed] = useState(false);
+  useEffect(() => {
+    if (!error || !transportLoadError) {
+      setLoadErrorRevealed(false);
+      return;
+    }
+    const timer = window.setTimeout(() => setLoadErrorRevealed(true), SESSION_LOAD_ERROR_GRACE_MS);
+    return () => window.clearTimeout(timer);
+  }, [error, transportLoadError]);
+
   if (loading) {
     return (
       <div className="flex h-full items-center justify-center text-text-muted">
@@ -2335,22 +2356,30 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
     );
   }
 
-  if (error) {
-    // Session-read failure: transport errors (backend restarting / network down) get the
-    // friendly localized line instead of the raw "TypeError: Failed to fetch", and every
-    // failure gets an in-page retry (the hook also auto-retries on SSE data / visible / online).
-    const transport = isTransportLoadError(error);
+  if (error && (!transportLoadError || loadErrorRevealed)) {
+    // Transport errors map to the friendly localized line instead of the raw
+    // "TypeError: Failed to fetch"; every failure still gets an in-page retry.
     return (
       <div className="flex h-full flex-col items-center justify-center gap-3 px-6 text-center">
         <div
           className="max-w-[560px] text-[13.5px] leading-relaxed"
-          style={{ color: transport ? "var(--text-muted)" : "var(--danger)" }}
+          style={{ color: transportLoadError ? "var(--text-muted)" : "var(--danger)" }}
         >
-          {transport ? t("chat.sessionLoadNetworkError") : error}
+          {transportLoadError ? t("chat.sessionLoadNetworkError") : error}
         </div>
         <button type="button" onClick={() => void retrySessionLoad()} style={coldRowBtn(true)}>
           {t("chat.sessionLoadRetry")}
         </button>
+      </div>
+    );
+  }
+
+  if (error) {
+    // Grace period: the read is being retried in the background; keep the loading line so a
+    // momentary stall never reads as a failure.
+    return (
+      <div className="flex h-full items-center justify-center text-text-muted">
+         {t("chat.loadingSession")}
       </div>
     );
   }
