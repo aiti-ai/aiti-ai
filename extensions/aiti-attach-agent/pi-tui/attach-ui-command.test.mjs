@@ -12,9 +12,20 @@ import { stripTypeScriptTypes } from "node:module";
 import test from "node:test";
 
 const src = readFileSync(new URL("./pi-web-bridge.ts", import.meta.url), "utf8");
+
+// The helper must live at module top level: a nested `export` is a parse error that takes
+// the whole CLI down at extension load time (regression: 2026-12-06 shipped that shape).
+test("pi-web-bridge.ts parses as an ES module", () => {
+  assert.doesNotThrow(() => stripTypeScriptTypes(src), "the TUI bridge source must parse");
+});
+
 const start = src.indexOf("export async function answerUiCommand(");
-const end = src.indexOf("\n\n  const handleCommand = async (socket", start);
-assert.ok(start >= 0 && end > start, "answerUiCommand must be exported from pi-web-bridge.ts");
+assert.ok(start >= 0, "answerUiCommand must be exported from pi-web-bridge.ts");
+// End of the body = first closing brace that sits at column 0 (every inner line is
+// indented). Brace counting is not an option: the parameter and return types carry
+// their own balanced braces.
+const end = src.indexOf("\n}\n", start) + 3;
+assert.ok(end > 3 && end > start, "answerUiCommand must close at module top level");
 const body = stripTypeScriptTypes(src.slice(start, end).replace("export ", ""), { mode: "strip" });
 const answerUiCommand = new Function(`${body}; return answerUiCommand;`)();
 
