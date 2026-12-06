@@ -200,6 +200,41 @@ export function openModelConfig(): void {
 
 interface Vitals { cwd: string | null; recentRootCount: number; modelCount: number; ready: boolean; modelsOk: boolean }
 
+/* Per-cwd micro-cache for the vitals model count. The scan() effect re-runs on
+ * sessions-changed / visibilitychange / models-changed, and during the boot window
+ * those fire several times for the same cwd — each pass used to POST /api/models
+ * again (4 POSTs measured on a single page load, two of them byte-identical).
+ * TTL covers the boot/reload window; the models-changed invalidation keeps the
+ * count honest across real config edits. Failed fetches are never cached. */
+const VITALS_MODELS_TTL_MS = 15_000;
+let vitalsModelsCache: { cwd: string; at: number; count: number } | null = null;
+let vitalsModelsFlight: Promise<{ count: number; ok: boolean }> | null = null;
+try { window.addEventListener("pi-web:models-changed", () => { vitalsModelsCache = null; }); } catch { /* ignore */ }
+
+function fetchVitalsModels(cwdKey: string): Promise<{ count: number; ok: boolean }> {
+  const hit = vitalsModelsCache;
+  if (hit && hit.cwd === cwdKey && Date.now() - hit.at < VITALS_MODELS_TTL_MS) {
+    return Promise.resolve({ count: hit.count, ok: true });
+  }
+  if (vitalsModelsFlight) return vitalsModelsFlight;
+  vitalsModelsFlight = fetch(apiUrl("/api/models"), { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ cwd: cwdKey || undefined }) })
+    .then(async (res) => {
+      const d = (await res.json()) as { modelList?: unknown[] };
+      // modelsOk means the probe succeeded (response carries a modelList array) — on
+      // failure the UI must not claim "no models configured" (2026-11-07 user capture:
+      // a bare relative fetch 404'd under trailing-slash-less /dev → always 0 → false
+      // claim; switched to apiUrl).
+      if (res.ok && Array.isArray(d.modelList)) {
+        vitalsModelsCache = { cwd: cwdKey, at: Date.now(), count: d.modelList.length };
+        return { count: d.modelList.length, ok: true };
+      }
+      return { count: 0, ok: false };
+    })
+    .catch(() => ({ count: 0, ok: false }))
+    .finally(() => { vitalsModelsFlight = null; });
+  return vitalsModelsFlight;
+}
+
 function useVitals(cwdFromExtra?: string | null): Vitals {
   const [vitals, setVitals] = useState<Vitals>({ cwd: cwdFromExtra ?? null, recentRootCount: 0, modelCount: 0, ready: false, modelsOk: false });
   useEffect(() => {
@@ -219,14 +254,9 @@ function useVitals(cwdFromExtra?: string | null): Vitals {
         recentRootCount = roots.size;
       } catch { /* ignore */ }
       try {
-        const res = await fetch(apiUrl("/api/models"), { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ cwd: cwd ?? undefined }) });
-        const d = (await res.json()) as { modelList?: unknown[] };
-        // modelsOk = 检测成功（响应含 modelList 数组）——失败时 UI 不得断言「尚未配置」
-        // （2026-11-07 用户抓包：裸相对 fetch 在无尾斜杠 /dev 下 404 → 恒 0 → 瞎说；已改 apiUrl）
-        if (res.ok && Array.isArray(d.modelList)) {
-          modelCount = d.modelList.length;
-          modelsOk = true;
-        }
+        const m = await fetchVitalsModels(cwd ?? "");
+        modelCount = m.count;
+        modelsOk = m.ok;
       } catch { /* ignore */ }
       if (alive) setVitals({ cwd: cwd ?? null, recentRootCount, modelCount, ready: true, modelsOk });
     };

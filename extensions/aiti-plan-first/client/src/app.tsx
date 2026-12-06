@@ -70,11 +70,22 @@ function bindSession(props?: any): void {
 // 用途：新会话（尚无 canonical sessionId）时提供「先选方案，创建后自动绑定」能力——
 //   选择器列文件需要 cwd、pending 按 cwd 分桶存 localStorage（对齐 session-manager §3.4 pending tags）。
 let NEW_SESSION_CWD = "";
+// Anti ping-pong: two mounted instances (toolbar button + dropdown slot) mirror their
+// own slot props into this module variable; when the host hands different values to the
+// two slots (e.g. null-vs-cwd during session switches), symmetric writes used to
+// flip-flop the value every render and self-sustain a broadcast/render storm (measured
+// ~7.5k REFRESH_EVENT broadcasts per second). An empty value may not override a
+// non-empty value written within this window; the next real change (either way) after
+// the window settles still applies normally.
+const NEW_SESSION_CWD_EMPTY_GUARD_MS = 500;
+let newSessionCwdNonEmptyAt = 0;
 function bindNewSessionCwd(props?: any): void {
   const c = typeof props?.newSessionCwd === "string" ? props.newSessionCwd : "";
   if (c === NEW_SESSION_CWD) return;
+  if (!c && NEW_SESSION_CWD && Date.now() - newSessionCwdNonEmptyAt < NEW_SESSION_CWD_EMPTY_GUARD_MS) return;
   NEW_SESSION_CWD = c;
-  refreshView(); // 模块级变量无 React 依赖：广播让按钮/下拉同步重渲染
+  if (c) newSessionCwdNonEmptyAt = Date.now();
+  refreshView();
 }
 function getNewSessionCwd(): string { return NEW_SESSION_CWD; }
 /** 新会话判定：无 canonical session 且有宿主下发的新会话 cwd（旧宿主拿不到 → 不启用待绑定视图，保持原未绑定视图）。 */
@@ -317,16 +328,21 @@ function ensureStyles(): void {
   document.head.appendChild(el);
 }
 
+let refreshViewScheduled = false;
 function refreshView(): void {
-  // 渲染期间调用（bindNewSessionCwd 在 PlanToolbarButton/PlanDropdownSlot 的 render 里）会同步
-  // dispatch REFRESH_EVENT，订阅者（onRefresh → setTick/setStatus）在另一个组件的渲染栈里 setState，
-  // 触发 React「Cannot update a component while rendering a different component」告警。
-  // 微任务派发让广播落在本轮渲染提交之后——订阅者只重渲染 module 级缓存，语义不变。
-  const fire = () => { try { (window as any).dispatchEvent(new Event(REFRESH_EVENT)); } catch { /* ignore */ } };
+  // Frame-coalesced broadcast (rAF): render-adjacent callers used to fan out into
+  // thousands of microtask dispatches per second during prop flapping. One broadcast
+  // per frame is enough — subscribers only re-read module-level state (no fetch).
+  if (refreshViewScheduled) return;
+  refreshViewScheduled = true;
+  const fire = () => {
+    refreshViewScheduled = false;
+    try { (window as any).dispatchEvent(new Event(REFRESH_EVENT)); } catch { /* ignore */ }
+  };
   try {
-    if (typeof queueMicrotask === "function") queueMicrotask(fire);
-    else setTimeout(fire, 0);
-  } catch { /* ignore */ }
+    if (typeof requestAnimationFrame === "function") requestAnimationFrame(fire);
+    else setTimeout(fire, 16);
+  } catch { refreshViewScheduled = false; }
 }
 
 /** 下拉内统一按钮：pri=主操作（accent 实底）/ sec=次操作（描边）/ ghost=弱操作（无框变暗）；small=紧凑档（文件列表行内） */
@@ -416,15 +432,23 @@ function SloganBar(props: { onSlogan: () => void; onEditPrompt: () => void }): a
 // ---------- 顶栏按钮（哑触发：状态色 + 算锚点 + dispatch 事件） ----------
 
 export function PlanToolbarButton(props?: any): any {
-  bindSession(props);
-  bindNewSessionCwd(props); // 新会话 cwd 模块级缓存（dropdown 同 bundle 共享）
   const [status, setStatus] = useState<any>(null);
   const [, tick] = useState(0); // REFRESH_EVENT 驱动（模块级 pending/cwd 变化无 props 通道）
   const btnRef = useRef<HTMLButtonElement | null>(null);
   const refresh = () => { apiGet("/status?session=" + encodeURIComponent(getSessionId())).then(setStatus).catch(() => { }); };
+  // Slot props mirror into module variables in an effect, never in the render body:
+  // symmetric render-body writes across mounted instances flip-flopped the module
+  // value every render and self-sustained a broadcast/render storm.
+  useEffect(() => {
+    bindSession(props);
+    bindNewSessionCwd(props);
+  });
   useEffect(() => {
     refresh();
-    const onRefresh = () => { refresh(); tick((n) => n + 1); };
+    // Broadcasts only re-read module-level state (tick). /status is owned by mount,
+    // session switches, user actions and pf:remind — not by broadcast echoes; a
+    // re-fetch here re-entered the storm loop via setStatus(newObject) → re-render.
+    const onRefresh = () => tick((n) => n + 1);
     (window as any).addEventListener(REFRESH_EVENT, onRefresh);
     return () => (window as any).removeEventListener(REFRESH_EVENT, onRefresh);
   }, []);
@@ -522,8 +546,6 @@ export function PlanRowMeta(props?: any): any {
 // ---------- 下拉 slot（dialogs 常驻；持有全部状态；⋯ 菜单触发也不随菜单卸载） ----------
 
 export function PlanDropdownSlot(props?: any): any {
-  bindSession(props); // 宿主每次渲染下发 currentSession——会话切换实时跟随（remind 过滤/status 查询用）
-  bindNewSessionCwd(props); // 新会话 cwd：待绑定 pending 分桶 + pick 列文件用（旧宿主缺席 → 降级）
   const panelRef = useRef<HTMLDivElement | null>(null);
   const [status, setStatus] = useState<any>(null);
   const [open, setOpen] = useState(false);
@@ -535,6 +557,14 @@ export function PlanDropdownSlot(props?: any): any {
   const [pending, setPending] = useState<PendingPlan | null>(() => readPendingPlan(getNewSessionCwd()));
 
   const refresh = () => { apiGet("/status?session=" + encodeURIComponent(getSessionId())).then(setStatus).catch(() => { }); };
+
+  // See PlanToolbarButton: slot props mirror into module variables in effects only.
+  // bindSession in the render body also re-created CURRENT_SESSION every render,
+  // forcing downstream effects to see a fresh snapshot object each pass.
+  useEffect(() => {
+    bindSession(props);
+    bindNewSessionCwd(props);
+  });
 
   // ── 新会话「先选方案，创建后自动绑定」pending（对齐 session-manager §3.4 pending tags）──
   // 切换新建会话 cwd（未重挂载）→ 从存储重载该 cwd 的 pending。
@@ -638,7 +668,7 @@ export function PlanDropdownSlot(props?: any): any {
       if ((target as Element)?.closest?.("[data-pf-trigger]")) return;
       setOpen(false);
     };
-    const onRefresh = () => { refresh(); setTick((n: number) => n + 1); };
+    const onRefresh = () => setTick((n: number) => n + 1);
     (window as any).addEventListener(DROPDOWN_EVENT, onDropdown);
     (window as any).addEventListener(REFRESH_EVENT, onRefresh);
     document.addEventListener("mousedown", onOutside);
