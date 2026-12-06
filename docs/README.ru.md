@@ -142,7 +142,7 @@ npx @aiti-ai/pi-web@latest
 - **Веб-карточки расширений**: расширение pi может показывать свои вызовы инструментов и команды карточками в чате или в боковой вкладке, а в pi CLI остаётся прежний TUI. Установите два примера и откройте новую сессию — она подскажет, что попробовать:
 
   ```bash
-  pi install npm:@agegr/pi-ask-user
+  pi install npm:@aiti-ai/pi-ask-user
   pi install npm:@agegr/pi-tic-tac-toe
   ```
 
