@@ -52,6 +52,14 @@ import { spawn, type ChildProcess } from "node:child_process";
 // with the directory when installed as a directory extension)
 import { registerBridge, unregisterBridge, bridgeSocketName } from "../bridge-registry";
 import { checkDuplicateRegistration } from "../registration-guard.mjs";
+// The UI layer is shared with in-process/rpc sessions: with the channel transport it
+// renders ctx.ui.custom headlessly and hands cards over pi.events, which this bridge
+// relays to the attached page (and back again).
+import {
+  installRpcUiBridge, activate as activateUiBridge, deactivate as deactivateUiBridge,
+  amendUiContextInPlace, getArgumentCompletions,
+  REQ_CHANNEL, RES_CHANNEL, CLOSED_CHANNEL,
+} from "../../../pi-plugins/pi-rpc-ui-bridge/src/rpc-ui-bridge.ts";
 
 // ── Protocol constants (aligned with aiti-attach-agent) ────────────────────────────────
 const FORWARDED_EVENTS = [
@@ -129,6 +137,26 @@ const EN_M: typeof ZH_M = {
   idleShutdown: (min: string) => `Auto-bridge idle timeout (${min} min), exiting this session — set PI_WEB_IDLE_TIMEOUT_MS to adjust, 0 to disable`,
 };
 const S = ({ zh: ZH_M, en: EN_M })[detectBridgeLang()];
+
+/**
+ * Options for a user message that came over the attach socket.
+ *
+ * A slash draft typed in the browser is a command, not prompt text: pi's TUI editor
+ * dispatches it before calling sendUserMessage(), but a bridge-driven send bypasses
+ * the editor. Spawned sessions go through inner.prompt(), whose expandPromptTemplates
+ * default is true; sendUserMessage() defaults to false, so without this flag every
+ * extension command, skill and prompt template reached the model as a literal prompt.
+ * Plain prose keeps the old shape (no extra field).
+ */
+export function attachPromptOptions(text: string, deliverAs?: "steer" | "followUp"): {
+  deliverAs?: "steer" | "followUp";
+  expandPromptTemplates?: boolean;
+} {
+  return {
+    ...(deliverAs ? { deliverAs } : {}),
+    ...(text.startsWith("/") ? { expandPromptTemplates: true } : {}),
+  };
+}
 
 /** Parse /web args: --port 3000 / --no-open / --open / --no-spawn / --spawn */
 function parseWebArgs(raw: string): {
@@ -257,6 +285,13 @@ export default function (pi: ExtensionAPI) {
   const HEADLESS_AUTO = AUTO_ENV && SUBAGENT_CHILD;                    // ① subagent
   const CLI_AUTO = AUTO_ENV && !SUBAGENT_CHILD && !IN_PI_WEB_HOST;     // ② CLI full-auto
   const AUTO_BRIDGE = HEADLESS_AUTO || CLI_AUTO;
+  // Install the shared UI layer before bindExtensions runs: its bind patch is what
+  // captures this session's command runner (argument completions need it). It stays
+  // inert until the socket exists — no page means custom() falls back to the TUI.
+  if (AUTO_BRIDGE) {
+    installRpcUiBridge(pi);
+    activateUiBridge("channel");
+  }
   // pi-web in-process agents (plan M / spawn backend) also load this extension from
   // ~/.pi/agent/extensions — but there is no TUI there, and /web would leak into the
   // pi-web AI page command list (verified on dev/prod). Host detection = PI_WEB_CHILD_MARKER
@@ -289,6 +324,8 @@ export default function (pi: ExtensionAPI) {
   // participate.
   const relayPages = new Map<Socket, Set<string>>();
   let latestCtx: import("@earendil-works/pi-coding-agent").ExtensionContext | null = null;
+  let uiRelayUnsubs: Array<() => void> = [];
+  let uiRelayActive = false;
   // Reverse-RPC facade (published to globalThis.__aitiTuiRelay when /web is active, so
   // the connector bundle can handshake across modules)
   let installTuiRelay: { active(): boolean; call(tool: string, args: Record<string, unknown>): Promise<unknown> } | null = null;
@@ -574,6 +611,78 @@ export default function (pi: ExtensionAPI) {
     } catch { try { clients.delete(socket); } catch { /* ignore */ } }
   };
 
+  /** Write one UI frame to every attached page; returns the number of live takers. */
+  const writeUiFrame = (frame: Record<string, unknown>): number => {
+    const line = JSON.stringify(frame) + "\n";
+    let takers = 0;
+    for (const c of clients) {
+      try { c.write(line); takers++; } catch { clients.delete(c); }
+    }
+    return takers;
+  };
+
+  /** Bridge the shared UI layer's pi.events channel onto the attach socket.
+   *  The layer is installed at factory time (before bindExtensions), so the live
+   *  session's command runner is already captured for argument completions.
+   *  pageless sessions answer "declined" and fall back to the terminal UI. */
+  const startUiRelay = (): void => {
+    if (uiRelayActive) return;
+    uiRelayActive = true;
+    installRpcUiBridge(pi);
+    activateUiBridge("channel");
+    // A manual /web binds its session before the extension factory can patch it:
+    // splice the delegate onto the live ui context as well. Idempotent.
+    if (latestCtx) amendUiContextInPlace(latestCtx.ui as Record<string, unknown>, "channel");
+    uiRelayUnsubs.push(pi.events.on(REQ_CHANNEL, (raw: unknown) => {
+      const frame = (raw as { frame?: unknown } | undefined)?.frame;
+      if (!frame || typeof frame !== "object") return;
+      const takers = writeUiFrame(frame as Record<string, unknown>);
+      pi.events.emit(RES_CHANNEL, { id: (frame as { id?: unknown }).id, kind: takers ? "accepted" : "declined" });
+    }));
+    uiRelayUnsubs.push(pi.events.on(CLOSED_CHANNEL, (raw: unknown) => {
+      const id = (raw as { id?: unknown } | undefined)?.id;
+      if (typeof id !== "string") return;
+      writeUiFrame({ type: "extension_ui_request", id, method: "custom", lines: [], closed: true });
+    }));
+  };
+
+  const stopUiRelay = (): void => {
+    for (const off of uiRelayUnsubs.splice(0)) { try { off(); } catch { /* already gone */ } }
+    deactivateUiBridge();
+    uiRelayActive = false;
+  };
+
+  /**
+   * Shared reply path for the web-card frame answers that come back over the attach
+   * socket. Exported for testing without a socket.
+   */
+  export async function answerUiCommand(
+    cmd: Record<string, unknown>,
+    emit: (payload: Record<string, unknown>) => void,
+  ): Promise<{ ok: boolean; data?: unknown; error?: string }> {
+    const id = String(cmd.requestId ?? cmd.id ?? "");
+    switch (cmd.type ?? "") {
+      case "custom_ui_result":
+        emit({ id, kind: "result", value: cmd.value });
+        return { ok: true };
+      case "custom_ui_message":
+        emit({ id, kind: "message", message: cmd.message });
+        return { ok: true };
+      case "extension_ui_input":
+        emit({ id, kind: "input", data: String(cmd.data ?? "") });
+        return { ok: true };
+      case "ui_rpc_request": {
+        if (cmd.method === "get_argument_completions") {
+          const items = await getArgumentCompletions(String(cmd.name ?? ""), String(cmd.prefix ?? ""));
+          return { ok: true, data: items ?? null };
+        }
+        return { ok: false, error: `unsupported ui_rpc_request: ${String(cmd.method ?? "")}` };
+      }
+      default:
+        return { ok: false, error: `unsupported command: ${String(cmd.type ?? "")}` };
+    }
+  }
+
   const handleCommand = async (socket: Socket, cmd: Record<string, unknown>) => {
     const id = String(cmd.id ?? "");
     const type = String(cmd.type ?? "");
@@ -590,7 +699,9 @@ export default function (pi: ExtensionAPI) {
           // The mirror records text only: dequeue matching uses contentText
           // (type==="text" blocks), so image-bearing messages are unaffected.
           if (ctx && !ctx.isIdle()) queueMirrorPush(cmd.streamingBehavior === "followUp" ? "followUp" : "steering", text);
-          pi.sendUserMessage(content, { deliverAs: cmd.streamingBehavior === "followUp" ? "followUp" : "steer" });
+          const deliverAs = cmd.streamingBehavior === "followUp" ? "followUp"
+            : cmd.streamingBehavior === "steer" ? "steer" : undefined;
+          pi.sendUserMessage(content, attachPromptOptions(text, deliverAs));
           idlePoke(); // page-driven interaction = activity signal
           return reply(socket, id, true);
         }
@@ -598,7 +709,7 @@ export default function (pi: ExtensionAPI) {
           const text = String(cmd.text ?? "");
           const images = parseImages(cmd.images);
           if (ctx && !ctx.isIdle()) queueMirrorPush("steering", text);
-          pi.sendUserMessage(images.length ? [{ type: "text" as const, text }, ...images] : text, { deliverAs: "steer" });
+          pi.sendUserMessage(images.length ? [{ type: "text" as const, text }, ...images] : text, attachPromptOptions(text, "steer"));
           idlePoke();
           return reply(socket, id, true);
         }
@@ -606,7 +717,7 @@ export default function (pi: ExtensionAPI) {
           const text = String(cmd.text ?? "");
           const images = parseImages(cmd.images);
           if (ctx && !ctx.isIdle()) queueMirrorPush("followUp", text);
-          pi.sendUserMessage(images.length ? [{ type: "text" as const, text }, ...images] : text, { deliverAs: "followUp" });
+          pi.sendUserMessage(images.length ? [{ type: "text" as const, text }, ...images] : text, attachPromptOptions(text, "followUp"));
           idlePoke();
           return reply(socket, id, true);
         }
@@ -677,6 +788,13 @@ export default function (pi: ExtensionAPI) {
           // its normal empty state).
           return reply(socket, id, true, lastTools);
         }
+        case "custom_ui_result":
+        case "custom_ui_message":
+        case "extension_ui_input":
+        case "ui_rpc_request": {
+          const result = await answerUiCommand(cmd, (payload) => pi.events.emit(RES_CHANNEL, payload));
+          return reply(socket, id, result.ok, result.data, result.error);
+        }
         default:
           return reply(socket, id, false, undefined, `unsupported command: ${type}`);
       }
@@ -696,6 +814,7 @@ export default function (pi: ExtensionAPI) {
     server?.close();
     server = null;
     bridgeUrl = null;
+    stopUiRelay();
     (globalThis as Record<string, unknown>).__aitiTuiRelay = null; // /web off → reverse RPC offline; connector falls back to direct bridge
     lastCommand = null;
     if (child && child.exitCode === null) {
@@ -970,6 +1089,7 @@ export default function (pi: ExtensionAPI) {
       // 1.5 Register event forwarding only after the bridge is active (zero listeners,
       // zero dispatches before /web)
       registerEventListeners();
+      startUiRelay(); // component UI / web cards now have an attached page to answer them
       }
 
       // 2. Detached-spawn pi-web (socket injected via env; survives pi exiting)
@@ -1045,6 +1165,7 @@ export default function (pi: ExtensionAPI) {
     server?.close();
     server = null;
     bridgeUrl = null;
+    stopUiRelay();
     installTuiRelay = null;
     (globalThis as Record<string, unknown>).__aitiTuiRelay = null;
     if (latestCtx) void unregisterBridge(registeredFile ?? latestCtx.sessionManager.getSessionFile() ?? "");
