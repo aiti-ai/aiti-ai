@@ -98,11 +98,10 @@ RUN cd /opt/aiti/app \
     # `npm install --no-save` here died with npm's "Exit handler never called"). Prefer
     # the `next` tag: the publish pass bumps the version in its own checkout, so the
     # source version can lag the newest exports by one release.
-    && EXT_SHARED_VERSION=$(node -p "require('./extensions/_shared/package.json').version") \
     && rm -rf node_modules/@aiti-ai/ext-shared /tmp/ext-shared \
     && mkdir -p /tmp/ext-shared \
     && { npm pack "@aiti-ai/ext-shared@next" --pack-destination /tmp/ext-shared --silent >/dev/null \
-         || npm pack "@aiti-ai/ext-shared@$EXT_SHARED_VERSION" --pack-destination /tmp/ext-shared --silent >/dev/null; } \
+         || npm pack "@aiti-ai/ext-shared@latest" --pack-destination /tmp/ext-shared --silent >/dev/null; } \
     && tar -xzf /tmp/ext-shared/aiti-ai-ext-shared-*.tgz -C /tmp/ext-shared \
     && mkdir -p node_modules/@aiti-ai/ext-shared \
     && cp -r /tmp/ext-shared/package/. node_modules/@aiti-ai/ext-shared/ \
