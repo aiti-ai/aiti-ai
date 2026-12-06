@@ -12,7 +12,7 @@ import { spawn, type ChildProcess } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { join, resolve } from "node:path";
 import { homedir, tmpdir } from "node:os";
-import { createServer, type Server } from "node:net";
+import { createServer, connect, type Server, type Socket } from "node:net";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync, readSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
@@ -460,6 +460,19 @@ interface PendingUI {
   method: string;
 }
 
+/** Ui-bridge socket path recorded at spawn time in the agent-starter registry
+ *  (wrapper spawn writes it so attach facades on other pi-web instances can reach
+ *  the socket as peer clients). Missing/ unreadable → null: the attach facade then
+ *  answers argument completions with null, as before this channel existed. */
+function readRegisteredUiSocket(sessionId: string, agentKey?: string): string | null {
+  try {
+    const root = process.env.PI_AGENT_STARTER_DIR || join(homedir(), ".pi", "agent", "agent-starter");
+    const file = join(root, "registry", `${agentKey || "pi"}-${sessionId}.json`);
+    const entry = JSON.parse(readFileSync(file, "utf8")) as { uiSocket?: string };
+    return typeof entry.uiSocket === "string" && entry.uiSocket ? entry.uiSocket : null;
+  } catch { return null; }
+}
+
 /** pendingUI 封顶：超过即自动取消最老一条（防子进程刷 UI 请求撑爆内存）。 */
 const MAX_PENDING_UI = 32;
 /** Bound for the reattach warm-up get_state: a busy child must not stall the first read. */
@@ -650,8 +663,13 @@ export class PiSpawnHandle extends RpcChildHost {
   /** Outstanding get_argument_completions asks sent to the child (settled by ui_rpc_result). */
   private pendingUiRpc = new Map<string, (items: unknown) => void>();
   private uiServer: Server | null = null;
-  private uiClient: import("node:net").Socket | null = null;
+  private uiClient: Socket | null = null;
   private uiSocketPath: string | null = null;
+  /** Attach facade: the spawn host owns the ui socket server; we reach it as a peer client (path from the agent-starter registry entry). */
+  private uiPeerPath: string | null = null;
+  private uiPeerSocket: Socket | null = null;
+  /** Connection-order classification latch: once a child connection was seen, every later connection is a peer. */
+  private uiChildEverConnected = false;
   private syntheticUI = new Map<string, (answer: { action: "accept" | "decline"; answers?: Record<string, string | string[]>; message?: string }) => void>();
   private syntheticSeq = 0;
   private deathReason: string | undefined;
@@ -807,6 +825,9 @@ export class PiSpawnHandle extends RpcChildHost {
           env: launch.env as Record<string, string>,
           agentKey: spec.agentKey,
           sessionId: recordId,
+          // Attach facades on other pi-web instances read this from the registry to
+          // reach the ui socket as peer clients (argument completions cross-instance).
+          ...(uiSocketPath ? { uiSocket: uiSocketPath } : {}),
         })
       : spawn(launch.command, launch.args, {
           windowsHide: true,
@@ -862,10 +883,16 @@ export class PiSpawnHandle extends RpcChildHost {
     // opts.cwd = the adopted process's true workspace (wrapper registry entry) — never
     // the host's process.cwd(): the handle cwd feeds the UI workspace identity, and a
     // wrong value pins the session to the wrong project (sidebar/files pointed away).
-    return PiSpawnHandle.adopt(spec, opts.sessionId, opts.child, opts.cwd || process.cwd(), {
+    const handle = await PiSpawnHandle.adopt(spec, opts.sessionId, opts.child, opts.cwd || process.cwd(), {
       awaitWarmup: true,
       warmupTimeoutMs: ATTACH_WARMUP_TIMEOUT_MS,
     });
+    // Cross-instance argument completions: the ui socket server lives in the process
+    // that spawned this wrapper. The first frame on that socket classifies connections,
+    // so this facade joins it as a peer client and its server proxies our asks to the
+    // child. Missing/ unreadable entry → completions keep answering null there.
+    handle.uiPeerPath = readRegisteredUiSocket(opts.sessionId, spec.agentKey);
+    return handle;
   }
 
   /** 覆写：非 response 帧的 pi 语义分发。 */
@@ -1483,12 +1510,40 @@ export class PiSpawnHandle extends RpcChildHost {
 
   // ── rpc-ui-bridge: component UI over the dedicated socket ─────────────
 
-  /** Serve the UI-layer socket (the child connects lazily on its first custom). */
+  /** Serve the UI-layer socket (the child connects lazily on its first custom;
+   *  peer pi-web instances attached to the same wrapper connect too — connection
+   *  order classifies them, see below). */
   attachUiBridgeServer(path: string): void {
     this.uiSocketPath = path;
     const server = createServer((c) => {
-      this.uiClient = c;
       let buf = Buffer.alloc(0);
+      // Connection ORDER classifies the role: the child's rpc-ui-bridge connects
+      // exactly once (no retry) and never speaks until asked, so the first
+      // connection is the child; every later connection is a peer pi-web instance
+      // (an attach facade) whose asks are proxied to the child. Silent
+      // classification: no handshake, so stock child plugins keep working.
+      let role: "pi" | "peer";
+      if (this.uiClient === null && !this.uiChildEverConnected) {
+        role = "pi";
+        this.uiChildEverConnected = true;
+        this.uiClient = c;
+      } else {
+        role = "peer";
+      }
+      const processLine = (line: string) => {
+        if (!line.trim()) return;
+        let frame: Record<string, unknown>;
+        try {
+          frame = JSON.parse(line) as Record<string, unknown>;
+        } catch { /* malformed line — ignore */ return; }
+        if (role === "pi") {
+          try {
+            this.onUiFrame(frame);
+          } catch { /* malformed line — ignore */ }
+        } else {
+          this.proxyPeerUiRpc(c, frame);
+        }
+      };
       c.on("data", (chunk: Buffer | string) => {
         // Same per-line utf8 decode as wire.ts's lineReader: per-chunk toString
         // would split multi-byte characters across chunks (CJK always trips).
@@ -1499,10 +1554,7 @@ export class PiSpawnHandle extends RpcChildHost {
           if (idx === -1) break;
           const line = buf.subarray(0, idx).toString("utf8");
           buf = buf.subarray(idx + 1);
-          if (!line.trim()) continue;
-          try {
-            this.onUiFrame(JSON.parse(line) as Record<string, unknown>);
-          } catch { /* malformed line — ignore */ }
+          processLine(line);
         }
       });
       c.on("error", () => { if (this.uiClient === c) this.uiClient = null; });
@@ -1513,17 +1565,79 @@ export class PiSpawnHandle extends RpcChildHost {
     server.listen(path);
   }
 
-  /**
-   * Command argument completions, executed inside the child by the rpc-ui-bridge plugin
+  /** Peer-host proxy: forward one ui_rpc_request to the real child connection
+   *  under an internal id, then route the child's answer back to the peer.
+   *  Keeps the protocol single-client (only the child drives UI frames) while
+   *  a second pi-web instance can still ask argument completions. */
+  private proxyPeerUiRpc(peer: Socket, frame: Record<string, unknown>): void {
+    const peerId = typeof frame.id === "string" ? frame.id : "";
+    const settle = (items: unknown) => {
+      try { peer.write(JSON.stringify({ type: "ui_rpc_result", id: peerId, items: items ?? null }) + "\n"); } catch { /* dead peer */ }
+    };
+    if (!peerId || !this.uiClient) { settle(null); return; }
+    const internalId = randomUUID();
+    const timer = setTimeout(() => {
+      if (this.pendingUiRpc.get(internalId) === settleInternal) this.pendingUiRpc.delete(internalId);
+      settle(null);
+    }, 3000);
+    const settleInternal = (items: unknown) => {
+      clearTimeout(timer);
+      this.pendingUiRpc.delete(internalId);
+      settle(items);
+    };
+    this.pendingUiRpc.set(internalId, settleInternal as never);
+    this.uiWrite({ type: "ui_rpc_request", id: internalId, method: frame.method, name: frame.name, prefix: frame.prefix });
+  }
+
+  /** Connect to the spawn host's ui socket as a peer client (attach facades
+   *  only; the server classifies by first frame and proxies our asks). Only
+   *  ui_rpc_result frames come back on this connection. */
+  private ensureUiPeer(): Promise<Socket | null> {
+    if (this.uiPeerSocket && !this.uiPeerSocket.destroyed) return Promise.resolve(this.uiPeerSocket);
+    const path = this.uiPeerPath;
+    if (!path) return Promise.resolve(null);
+    return new Promise((resolvePromise) => {
+      let settled = false;
+      const done = (c: Socket | null) => { if (!settled) { settled = true; resolvePromise(c); } };
+      const c = connect(path, () => {
+        this.uiPeerSocket = c;
+        let buf = Buffer.alloc(0);
+        c.on("data", (chunk: Buffer | string) => {
+          const piece = typeof chunk === "string" ? Buffer.from(chunk, "utf8") : chunk;
+          buf = buf.length === 0 ? piece : Buffer.concat([buf, piece]);
+          for (;;) {
+            const idx = buf.indexOf(0x0a);
+            if (idx === -1) break;
+            const line = buf.subarray(0, idx).toString("utf8");
+            buf = buf.subarray(idx + 1);
+            if (!line.trim()) continue;
+            try { this.onUiFrame(JSON.parse(line) as Record<string, unknown>); } catch { /* malformed line — ignore */ }
+          }
+        });
+        c.on("close", () => { if (this.uiPeerSocket === c) this.uiPeerSocket = null; });
+        c.on("error", () => { /* the peer channel is best-effort */ });
+        done(c);
+      });
+      c.on("error", () => { if (this.uiPeerSocket === c) this.uiPeerSocket = null; done(null); });
+      setTimeout(() => done(this.uiPeerSocket === c ? c : null), 1500).unref?.();
+    });
+  }
+
+  /** Command argument completions, executed inside the child by the rpc-ui-bridge plugin
    * (`getArgumentCompletions` is an in-process callback, so this is the only way a spawned
-   * session can answer the host's get_argument_completions).
-   */
+   * session can answer the host's get_argument_completions). On an attach facade the
+   * child connection belongs to the spawn host — the ask goes through the peer channel
+   * and its server proxies it to the child. */
   async getArgumentCompletions(name: string, prefix: string): Promise<Array<{ value: string; label: string; description?: string }> | null> {
-    if (!this.uiClient) {
+    if (!this.uiClient && !this.uiPeerSocket) {
       // The child connects right after its pi process boots; give it a beat.
       await new Promise((resolveWait) => setTimeout(resolveWait, 400));
     }
-    if (!this.uiClient) return null;
+    if (!this.uiClient && !this.uiPeerSocket && this.uiPeerPath) {
+      await this.ensureUiPeer();
+    }
+    const target = this.uiClient ?? this.uiPeerSocket;
+    if (!target) return null;
     const id = randomUUID();
     return new Promise((resolvePromise) => {
       const timer = setTimeout(() => {
@@ -1534,7 +1648,7 @@ export class PiSpawnHandle extends RpcChildHost {
         clearTimeout(timer);
         resolvePromise(items as never);
       });
-      this.uiWrite({ type: "ui_rpc_request", id, method: "get_argument_completions", name, prefix });
+      this.uiWriteTo(target, { type: "ui_rpc_request", id, method: "get_argument_completions", name, prefix });
     });
   }
 
@@ -1569,7 +1683,10 @@ export class PiSpawnHandle extends RpcChildHost {
   }
 
   private uiWrite(payload: Record<string, unknown>): void {
-    const c = this.uiClient;
+    this.uiWriteTo(this.uiClient, payload);
+  }
+
+  private uiWriteTo(c: Socket | null, payload: Record<string, unknown>): void {
     if (!c) return;
     try {
       c.write(JSON.stringify(payload) + "\n");
@@ -1635,6 +1752,9 @@ export class PiSpawnHandle extends RpcChildHost {
     this.pendingCustomUI.clear();
     try { this.uiClient?.destroy(); } catch { /* already gone */ }
     this.uiClient = null;
+    try { this.uiPeerSocket?.destroy(); } catch { /* already gone */ }
+    this.uiPeerSocket = null;
+    this.uiPeerPath = null;
     try { this.uiServer?.close(); } catch { /* already gone */ }
     this.uiServer = null;
     // The socket file must not outlive the handle: paths are per-spawn UUIDs, so

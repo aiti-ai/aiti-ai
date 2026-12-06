@@ -436,6 +436,10 @@ export class LinuxMacWrapperStarter implements WrapperStarter {
       launcherPid: process.pid,
       ...(options.owner ? { providerType: options.owner } : {}),
       ...(options.cwd ? { cwd: options.cwd } : {}),
+      // Ui-bridge socket handed to the child: attach facades on other pi-web
+      // instances read this to reach the socket as peer clients (the server
+      // classifies connections by first frame and proxies their asks).
+      ...(options.uiSocket ? { uiSocket: options.uiSocket } : {}),
     };
     // Never inherit a socket file without a live owner.
     for (const stale of [entry.socket, entry.ready]) {

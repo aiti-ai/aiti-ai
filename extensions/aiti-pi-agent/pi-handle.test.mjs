@@ -1080,3 +1080,93 @@ test("get_argument_completions: the child answers over the UI socket", async () 
   assert.equal(seen[0].name, "vault");
   assert.equal(seen[0].prefix, "l");
 });
+
+test("ui socket: a peer host's ui_rpc_request is proxied to the child connection", async () => {
+  const { connect } = await import("node:net");
+  const child = fakeChild();
+  const h = createHandleForTest(PI_SPEC, "ui-args-peer-proxy", child);
+  const path = join(tmpdir(), `aiti-ui-peer-proxy-${process.pid}-${Date.now().toString(16)}.sock`);
+  h.attachUiBridgeServer(path);
+  // The child (pi) connects first: its first frame is an answer, so it classifies as pi.
+  const childSock = connect(path);
+  let cbuf = "";
+  const childSeen = [];
+  childSock.on("data", (chunk) => {
+    cbuf += chunk.toString("utf8");
+    let idx;
+    while ((idx = cbuf.indexOf("\n")) >= 0) {
+      const line = cbuf.slice(0, idx).trim();
+      cbuf = cbuf.slice(idx + 1);
+      if (!line) continue;
+      const msg = JSON.parse(line);
+      childSeen.push(msg);
+      if (msg.type === "ui_rpc_request") {
+        childSock.write(JSON.stringify({ type: "ui_rpc_result", id: msg.id, items: [{ value: "list" }] }) + "\n");
+      }
+    }
+  });
+  await new Promise((resolve) => childSock.once("connect", resolve));
+  // A peer host connects second: its FIRST frame is ui_rpc_request (that is what
+  // classifies it) — its ask must be proxied and its id preserved on the answer.
+  const peerSock = connect(path);
+  let pbuf = "";
+  const peerAnswers = [];
+  peerSock.on("data", (chunk) => {
+    pbuf += chunk.toString("utf8");
+    let idx;
+    while ((idx = pbuf.indexOf("\n")) >= 0) {
+      const line = pbuf.slice(0, idx).trim();
+      pbuf = pbuf.slice(idx + 1);
+      if (!line) continue;
+      peerAnswers.push(JSON.parse(line));
+    }
+  });
+  await new Promise((resolve) => peerSock.once("connect", resolve));
+  peerSock.write(JSON.stringify({ type: "ui_rpc_request", id: "peer-1", method: "get_argument_completions", name: "vault", prefix: "li" }) + "\n");
+  for (let i = 0; i < 100 && !peerAnswers.length; i += 1) await later();
+  childSock.end();
+  peerSock.end();
+  rmSync(path, { force: true });
+  await h.dispose();
+  assert.equal(peerAnswers[0]?.id, "peer-1", "the answer carries the peer's own request id");
+  assert.deepEqual(peerAnswers[0]?.items, [{ value: "list" }]);
+  // The forwarded ask reached the child under an internal id (not the peer's).
+  assert.equal(childSeen[0]?.type, "ui_rpc_request");
+  assert.notEqual(childSeen[0]?.id, "peer-1");
+  assert.equal(childSeen[0]?.name, "vault");
+  assert.equal(childSeen[0]?.prefix, "li");
+});
+
+test("get_argument_completions: an attach facade reaches the spawn host's socket as a peer", async () => {
+  const { createServer } = await import("node:net");
+  // Fake spawn host: owns the ui socket server and answers forwarded asks the way
+  // the real child connection would.
+  const path = join(tmpdir(), `aiti-ui-peerhost-${process.pid}-${Date.now().toString(16)}.sock`);
+  const spawnHost = createServer((c) => {
+    let b = "";
+    c.on("data", (chunk) => {
+      b += chunk.toString("utf8");
+      let idx;
+      while ((idx = b.indexOf("\n")) >= 0) {
+        const line = b.slice(0, idx).trim();
+        b = b.slice(idx + 1);
+        if (!line) continue;
+        const msg = JSON.parse(line);
+        if (msg.type === "ui_rpc_request") {
+          c.write(JSON.stringify({ type: "ui_rpc_result", id: msg.id, items: [{ value: "landing" }] }) + "\n");
+        }
+      }
+    });
+  });
+  await new Promise((resolve) => spawnHost.listen(path, resolve));
+  const child = fakeChild();
+  const h = createHandleForTest(PI_SPEC, "ui-args-attach-peer", child);
+  // Simulate the attach facade: no uiServer of our own, the spawn host's socket
+  // path comes from the registry entry (assigned here directly).
+  h.uiPeerPath = path;
+  const items = await h.getArgumentCompletions("vault", "land");
+  spawnHost.close();
+  rmSync(path, { force: true });
+  await h.dispose();
+  assert.deepEqual(items, [{ value: "landing" }]);
+});

@@ -173,7 +173,7 @@ jobs:
 
       - name: npm pack (authoritative files filter)
         run: |
-          rm -f extensions/node_modules   # build symlink — keep it out of the package (files exclusion as a backstop)
+          rm -rf extensions/node_modules extensions/.build-root   # materialized build root — keep it out of the package (files exclusion as a backstop)
           mkdir -p dist-tgz               # --pack-destination dir must pre-exist
           npm pack --pack-destination dist-tgz
 
