@@ -61,7 +61,7 @@ export const REQ_CHANNEL = "aiti-bridge/v1/ui-request";
 export const RES_CHANNEL = "aiti-bridge/v1/ui-response";
 export const CLOSED_CHANNEL = "aiti-bridge/v1/ui-closed";
 const TOOL_CARD_CHANNEL = "pi-web/v1/tool-card";
-const CLAIM_CHANNEL = "pi-web/v1/claim-ui";
+export const CLAIM_CHANNEL = "pi-web/v1/claim-ui";
 /** Card module size cap — same limit as pi-web's web-plugin loader. */
 const MAX_CARD_BYTES = 2 * 1024 * 1024;
 /** Answer value/message cap — same limit as pi-web's web-card bridge. */
@@ -142,6 +142,9 @@ let socketClient: Socket | null = null;
 /** The AgentSession running in this pi process (set on bind): argument completions run here. */
 let sessionRef: unknown = null;
 let socketDown = false;
+/** Self-heal reconnect backoff (the ui socket server may restart: the spawn host can die and another pi-web instance takes the listen over). */
+let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+let reconnectDelayMs = 2000;
 let installed = false;
 
 function log(msg: string): void {
@@ -161,11 +164,29 @@ function isWebHostEnv(): boolean {
   );
 }
 
+/** Kind forced by an explicit activate() call (the bridge knows its own mode). */
+let forcedKind: TransportKind | null = null;
+
 /** Env → transport kind for the *delegate* (null = never amend the bind). */
 function bindTransportKind(): TransportKind | null {
   if (process.env.PI_RPC_UI_SOCKET) return "socket";
+  if (forcedKind) return forcedKind;
   if (process.env.PI_WEB_BRIDGE_AUTO === "1" && !isWebHostEnv()) return "channel";
   return null;
+}
+
+/** The live-session amend: splice the delegate onto a uiContext pi already
+ *  bound (manual /web on a running session — bindExtensions will not run
+ *  again for it). Returns false when ui.custom is not a function. The
+ *  original function stays captured inside the delegate's fallback. */
+export function amendUiContextInPlace(ui: Record<string, unknown>, kind: TransportKind = "channel"): boolean {
+  const originalCustom = (ui as { custom?: unknown }).custom;
+  if (typeof originalCustom !== "function") return false;
+  const copy = withBridgeCustom(ui, originalCustom, kind) as Record<string, unknown>;
+  const desc = Object.getOwnPropertyDescriptor(copy, "custom");
+  if (!desc) return false;
+  Object.defineProperty(ui, "custom", desc);
+  return true;
 }
 
 // ── bind patch ───────────────────────────────────────────────────────────────
@@ -254,6 +275,15 @@ function patchAgentSession(): void {
   proto[PATCH_ORIGINAL_KEY] = originalBind;
   proto.bindExtensions = function (this: unknown, bindings: BindingsLike) {
     sessionRef = this;
+    // Capture the session's extension runner for in-process queries the rpc
+    // protocol has no command for (argument completions are runner-direct in
+    // a real TUI; here the host asks over our own transport and we answer
+    // from this process). Field name is pi's private convention — probed.
+    const sessionAny = this as { _extensionRunner?: unknown; extensionRunner?: unknown };
+    const runner = sessionAny._extensionRunner ?? sessionAny.extensionRunner;
+    if (runner && typeof (runner as { getCommand?: unknown }).getCommand === "function") {
+      runnerRef = runner as ExtensionRunnerLike;
+    }
     let amended = bindings;
     try {
       amended = amendBindings(bindings);
@@ -361,50 +391,15 @@ async function answerArgumentCompletions(sock: Socket, msg: Record<string, unkno
   try { sock.write(JSON.stringify({ type: "ui_rpc_result", id: msg.id, items: items ?? null }) + "\n"); } catch { /* dead socket */ }
 }
 
-/** Socket transport for rpc subprocesses. Connects lazily; no auto-retry. */
+/** Socket transport for rpc subprocesses. Connects lazily, with a self-heal backoff:
+ *  the socket server lives in whichever pi-web host spawned (or took over) the
+ *  session — when that host dies and another instance takes the listen over, the
+ *  child reconnects on its own instead of staying dark until the next UI call. */
 function socketTransport(): Transport | null {
   const path = process.env.PI_RPC_UI_SOCKET;
   if (!path) return null;
-  if (socketDown) return null; // this custom falls back; the next one retries
-  if (!socketClient) {
-    try {
-      const s = connect(path);
-      let buf = "";
-      s.on("connect", () => {
-        socketDown = false;
-        log(`connected to wire socket ${path}`);
-      });
-      s.on("data", (chunk: Buffer | string) => {
-        buf += typeof chunk === "string" ? chunk : chunk.toString("utf8");
-        let idx: number;
-        while ((idx = buf.indexOf("\n")) >= 0) {
-          const line = buf.slice(0, idx).trim();
-          buf = buf.slice(idx + 1);
-          if (!line) continue;
-          try {
-            const frame = JSON.parse(line) as Record<string, unknown>;
-            if (frame && frame.type === "ui_rpc_request") {
-              void answerArgumentCompletions(s, frame);
-            } else {
-              dispatchAnswer(frame);
-            }
-          } catch { /* malformed line — ignore */ }
-        }
-      });
-      s.on("error", () => {
-        // The wire server may still be starting (it listens right after spawn): retry later.
-        socketDown = true;
-        socketClient = null;
-        setTimeout(() => { socketDown = false; }, 1000);
-      });
-      s.on("close", () => {
-        socketClient = null;
-      });
-      socketClient = s;
-    } catch {
-      socketDown = true;
-      return null;
-    }
+  if (!socketClient && !socketDown) {
+    connectSocket(path);
   }
   const client = socketClient;
   return {
@@ -421,10 +416,83 @@ function socketTransport(): Transport | null {
   };
 }
 
+/** One connect attempt against the ui socket. Failures and drops arm the backoff
+ *  reconnect (the server may be down while its host restarts, or the listen may
+ *  have been taken over by another pi-web instance after the spawn host died). */
+function connectSocket(path: string): void {
+  try {
+    const s = connect(path);
+    let buf = "";
+    s.on("connect", () => {
+      socketDown = false;
+      socketConnected = true;
+      reconnectDelayMs = 2000;
+      log(`connected to wire socket ${path}`);
+    });
+    s.on("data", (chunk: Buffer | string) => {
+      buf += typeof chunk === "string" ? chunk : chunk.toString("utf8");
+      let idx: number;
+      while ((idx = buf.indexOf("\n")) >= 0) {
+        const line = buf.slice(0, idx).trim();
+        buf = buf.slice(idx + 1);
+        if (!line) continue;
+        try {
+          const frame = JSON.parse(line) as Record<string, unknown>;
+          if (frame && frame.type === "ui_rpc_request") {
+            void answerArgumentCompletions(s, frame);
+          } else {
+            dispatchAnswer(frame);
+          }
+        } catch { /* malformed line — ignore */ }
+      }
+    });
+    s.on("error", () => {
+      // The wire server may still be starting (it listens right after spawn) or be
+      // restarting: keep the backoff reconnect armed instead of staying dark.
+      socketDown = true;
+      socketConnected = false;
+      socketClient = null;
+      scheduleReconnect(path);
+    });
+    s.on("close", () => {
+      socketConnected = false;
+      socketClient = null;
+      scheduleReconnect(path);
+    });
+    socketClient = s;
+  } catch {
+    socketDown = true;
+    socketClient = null;
+    scheduleReconnect(path);
+  }
+}
+
+/** Arm the backoff reconnect (2s doubling, capped at 30s). One timer at a time;
+ *  a triggered attempt that fails re-arms with a longer delay. */
+function scheduleReconnect(path: string, delay?: number): void {
+  if (reconnectTimer || socketClient) return;
+  const wait = delay ?? reconnectDelayMs;
+  reconnectDelayMs = Math.min(reconnectDelayMs * 2, 30000);
+  reconnectTimer = setTimeout(() => {
+    reconnectTimer = null;
+    if (!socketClient) connectSocket(path);
+  }, wait);
+  reconnectTimer.unref?.();
+}
+
 /** Channel transport for bridge-attached sessions (same process as the bridge). */
 function channelTransport(): Transport | null {
   if (!piRef) return null;
   const events = piRef.events;
+  const RESP = REQ_CHANNEL.replace("ui-request", "arg-completions-resp");
+  const REQ_ARG = REQ_CHANNEL.replace("ui-request", "arg-completions-req");
+  unsubsArg.push(events.on(REQ_ARG, (data: unknown) => {
+    const d = data as { id?: unknown; name?: unknown; prefix?: unknown } | undefined;
+    if (!d || typeof d.id !== "string") return;
+    void getArgumentCompletions(String(d.name ?? ""), String(d.prefix ?? "")).then((items) => {
+      events.emit(RESP, { id: d.id, items });
+    });
+  }));
   return {
     send(frame: UiFrame): void {
       events.emit(REQ_CHANNEL, { frame });
@@ -870,6 +938,28 @@ type ExtensionApiLike = {
 
 let currentTheme: unknown = undefined;
 let piRef: ExtensionApiLike | null = null;
+/** The session's extension runner, captured at bind time (for argument completions). */
+interface ExtensionRunnerLike {
+  getCommand?(name: string): { getArgumentCompletions?: (prefix: string) => unknown } | undefined;
+}
+let runnerRef: ExtensionRunnerLike | null = null;
+let unsubsArg: Array<() => void> = [];
+let socketConnected = false;
+const argCompletionsPending = new Map<string, (items: unknown) => void>();
+
+/** In-process argument completions: the TUI gets these by calling the runner
+ *  directly; over rpc we answer from the captured runner instead. AutocompleteItem
+ *  is {value, label?, description?} upstream — passed through shape-untouched. */
+export async function getArgumentCompletions(name: string, prefix: string): Promise<unknown> {
+  const registered = runnerRef?.getCommand?.(name);
+  const get = registered?.getArgumentCompletions;
+  if (typeof get !== "function") return null;
+  try {
+    return await get(prefix);
+  } catch {
+    return null;
+  }
+}
 
 /**
  * Install the layer onto one pi process. Idempotent: pi re-runs extension
@@ -885,8 +975,9 @@ export function installRpcUiBridge(pi: ExtensionApiLike): void {
 }
 
 /** Engage the patch + bus listeners. Idempotent; re-entry re-subscribes fresh. */
-export function activate(): void {
+export function activate(kind?: TransportKind): void {
   if (!piRef) return;
+  forcedKind = kind ?? (process.env.PI_RPC_UI_SOCKET ? "socket" : null);
   patchAgentSession();
   // Connect now rather than on the first custom: the host also asks this process for
   // command argument completions, which must work before any component UI appears.
@@ -925,8 +1016,25 @@ export function activate(): void {
     closeAllActive();
   }));
   installed = true;
-  const kind = bindTransportKind();
-  log(`installed (transport=${kind ?? "none"}${kind ? `, delegate active` : ", delegates dormant"})`);
+  // Pre-connect the socket transport when it is the engaged kind: host-side
+  // queries (argument completions) must work before the first custom call,
+  // which is otherwise the transport's first lazy connect trigger. The host's
+  // server may not be listening yet (spawn race) — retry briefly, then leave
+  // the rest to the lazy connect on the first custom call.
+  if (bindTransportKind() === "socket") {
+    let tries = 0;
+    const preconnect = (): void => {
+      if (socketConnected || tries >= 12) return;
+      tries += 1;
+      socketDown = false;
+      log(`preconnect try ${tries} → ${process.env.PI_RPC_UI_SOCKET}`);
+      socketTransport();
+      setTimeout(preconnect, 400);
+    };
+    preconnect();
+  }
+  const resolved = bindTransportKind();
+  log(`installed (transport=${resolved ?? "none"}${resolved ? `, delegate active` : ", delegates dormant"})`);
 }
 
 /**
@@ -936,6 +1044,14 @@ export function activate(): void {
  * host process is left exactly as it was before the bridge came up.
  */
 export function deactivate(): void {
+  forcedKind = null;
+  for (const off of unsubsArg) {
+    try { off(); } catch { /* already gone */ }
+  }
+  unsubsArg = [];
+  runnerRef = null;
+  for (const p of argCompletionsPending.values()) p(null);
+  argCompletionsPending.clear();
   for (const p of pending.values()) p.resolve({ kind: "declined" });
   pending.clear();
   closeAllActive();
@@ -977,7 +1093,12 @@ export const __test = {
     runningTools.clear();
     socketClient = null;
     socketDown = false;
+    socketConnected = false;
     installed = false;
+    forcedKind = null;
+    runnerRef = null;
+    for (const p of argCompletionsPending.values()) p(null);
+    argCompletionsPending.clear();
     for (const off of unsubs) {
       try { off(); } catch { /* gone */ }
     }

@@ -105,6 +105,7 @@ export function capabilitiesFor(spec: PiForkSpec): ForkCapabilities {
     customUiResult: false,
     customUiMessage: false,
     extensionUiInput: false,
+    argumentCompletions: false,
     subagents: spec.commands.hasSubagents,
     respondPermission: false,
     // No backend-owned getUsage; the handle-adapter's pi-family fallback

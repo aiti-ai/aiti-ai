@@ -2197,12 +2197,11 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
   const requestArgumentCompletions = useCallback(async (name: string, prefix: string, signal: AbortSignal) => {
     const sid = sessionIdRef.current ?? await ensureNewSession();
     if (!sid || signal.aborted || sid !== sessionIdRef.current) return null;
-    const data = await withSessionStartStream(sid, () => sendAgentCommand<Array<{ value: string; label: string; description?: string }> | null>(sid, {
+    return await withSessionStartStream(sid, () => sendAgentCommand<Array<{ value: string; label: string; description?: string }> | null>(sid, {
       type: "get_argument_completions",
       name,
       prefix,
     }, { signal }));
-    return signal.aborted || sid !== sessionIdRef.current ? null : data;
   }, [ensureNewSession, withSessionStartStream]);
 
   // The list a bare /mcp is decided by: the request under way (the palette starts

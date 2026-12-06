@@ -10,6 +10,8 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PassThrough } from "node:stream";
+import { EventEmitter } from "node:events";
+import { installRpcUiBridge, activate as activateUiLayer, deactivate as deactivateUiLayer, __test, REQ_CHANNEL, RES_CHANNEL, CLAIM_CHANNEL } from "../../pi-plugins/pi-rpc-ui-bridge/src/rpc-ui-bridge.ts";
 import { PiSpawnHandle, createHandleForTest, PI_SPEC } from "./pi-handle.ts";
 
 function fakeChild() {
@@ -163,5 +165,89 @@ test("ui socket: overflow evicts the oldest with a close frame", async () => {
   assert.ok(evicted, "oldest pending custom is closed on overflow");
   assert.equal(await h.customUiResult("u-old-0", {}), false);
 
+  await h.dispose();
+});
+
+
+// ── argument completions over the ui-bridge transport ──
+
+function mockPiEvents() {
+  const bus = new EventEmitter();
+  const handlers = new Map();
+  return {
+    events: {
+      emit: (ch, d) => bus.emit(ch, d),
+      on: (ch, h) => { bus.on(ch, h); return () => bus.off(ch, h); },
+    },
+    on: (event, h) => {
+      if (!handlers.has(event)) handlers.set(event, []);
+      handlers.get(event).push(h);
+      return () => {};
+    },
+    getAllTools: () => [],
+    fire: (event, payload) => { for (const h of handlers.get(event) ?? []) h(payload); },
+    bus,
+  };
+}
+
+test("socket arg-completions: host asks, the layer answers from the captured runner", async () => {
+  __test.resetForTest();
+  const dir = mkdtempSync(join(tmpdir(), "aiti-ac-test-"));
+  const sockPath = join(dir, "ui.sock");
+  process.env.PI_RPC_UI_SOCKET = sockPath;
+  const pi = mockPiEvents();
+  installRpcUiBridge(pi);
+  activateUiLayer("socket");
+
+  const child = fakeChild();
+  const h = createHandleForTest(PI_SPEC, "t-ac", child);
+  h.subscribe(() => {});
+  h.attachUiBridgeServer(sockPath);
+
+  // The layer's socket client preconnects on activate (with retries against
+  // the spawn race); give it a beat so the warm custom below rides the
+  // established connection instead of racing the server's listen.
+  await new Promise((r) => setTimeout(r, 500));
+  const frames = [];
+  h.subscribe((e) => frames.push(e));
+  pi.fire("tool_execution_start", { toolCallId: "t-warm", toolName: "ask_user" });
+  const ui = { mode: "rpc", theme: {}, notify: () => {}, custom: () => Promise.resolve("terminal-fallback") };
+  const b = __test.amendBindings({ uiContext: ui, mode: "rpc" });
+  const pending = b.uiContext.custom(() => {
+    pi.events.emit(CLAIM_CHANNEL, { toolCallId: "t-warm" });
+    return { render: () => ["warm"], dispose: () => {} };
+  }, {});
+  await new Promise((r) => setTimeout(r, 100));
+  const frame = frames.find((e) => e.type === "extension_ui_request" && e.closed !== true);
+  assert.ok(frame, "frame reached the host (connection up)");
+  const done = h.customUiResult(frame.id, "ok");
+  assert.equal(await pending, "ok");
+  await done;
+
+  const completions = [{ value: "list", label: "list", description: "List entries" }];
+  const runnerStub = { getCommand: (name) => name === "vault" ? {
+    getArgumentCompletions: (prefix) => prefix.startsWith("li") ? completions : null,
+  } : undefined };
+  const sessionLike = {
+    extensionRunner: runnerStub,
+    _extensionRunner: runnerStub,
+    _applyExtensionBindings: () => {},
+    _extensionCommands: new Map(),
+    sessionManager: { getCwd: () => "/tmp", getSessionId: () => "t-ac" },
+  };
+  const { AgentSession: S } = await import("@earendil-works/pi-coding-agent");
+  try {
+    await S.prototype.bindExtensions.call(sessionLike, b);
+  } catch {
+    // the runner capture (what we test) already happened in the patched
+    // wrapper before the original bind was invoked
+  }
+
+  const items = await h.getArgumentCompletions("vault", "li");
+  assert.deepEqual(items, completions);
+  const miss = await h.getArgumentCompletions("vault", "zz");
+  assert.equal(miss, null);
+  deactivateUiLayer();
+  delete process.env.PI_RPC_UI_SOCKET;
   await h.dispose();
 });

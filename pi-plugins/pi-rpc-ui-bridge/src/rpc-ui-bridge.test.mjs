@@ -5,7 +5,7 @@ import { test, beforeEach } from "node:test";
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
 import { AgentSession } from "@earendil-works/pi-coding-agent";
-import { installRpcUiBridge, activate, deactivate, __test, REQ_CHANNEL, RES_CHANNEL, CLOSED_CHANNEL } from "./rpc-ui-bridge.ts";
+import { installRpcUiBridge, activate, deactivate, amendUiContextInPlace, __test, REQ_CHANNEL, RES_CHANNEL, CLOSED_CHANNEL, CLAIM_CHANNEL } from "./rpc-ui-bridge.ts";
 
 function mockPi() {
   const bus = new EventEmitter();
@@ -349,4 +349,104 @@ test("options.signal: pre-aborted settles immediately; mid-flight abort settles 
   await new Promise((r) => setTimeout(r, 5));
   ctl2.abort();
   assert.equal(await pending, undefined);
+});
+
+// ── TUI attach (channel transport): the bridge installs the layer mid-session ──
+
+/** A relay standing in for pi-web-bridge's UI relay: accepted-ack + result routing. */
+function attachRelay(pi) {
+  const seen = [];
+  const handler = (data) => {
+    const frame = data?.frame;
+    if (frame) {
+      seen.push(frame.id);
+      pi.events.emit(RES_CHANNEL, { id: frame.id, kind: "accepted" });
+    }
+  };
+  pi.bus.on(REQ_CHANNEL, handler);
+  return {
+    /** Frame ids that reached the relay, in order. */
+    seen,
+    answerLast: (value) => pi.events.emit(RES_CHANNEL, { id: seen[seen.length - 1], kind: "result", value }),
+    decline: (id) => pi.events.emit(RES_CHANNEL, { id, kind: "declined" }),
+    off: () => pi.bus.off(REQ_CHANNEL, handler),
+  };
+}
+
+test("tui attach: activate(channel) + amend mid-session — delegate engages and settles", async () => {
+  const pi = mockPi();
+  installRpcUiBridge(pi);
+  // Manual /web on a running session: no AUTO env, bind was dormant, the bridge
+  // activates with an explicit kind and splices the delegate onto the live ui.
+  activate("channel");
+  const ui = baseUiContext();
+  ui.custom = () => Promise.resolve("terminal-fallback");
+  assert.equal(amendUiContextInPlace(ui), true);
+
+  const relay = attachRelay(pi);
+  // A card's done(value) is only taken by a claimed request (ADR 0008): the
+  // tool is running and the factory claims its call in the synchronous part.
+  pi.fire("tool_execution_start", { toolCallId: "t-a1", toolName: "ask_user" });
+  const pending = ui.custom(() => {
+    pi.events.emit(CLAIM_CHANNEL, { toolCallId: "t-a1" });
+    return { render: () => ["pick one"] };
+  }, {});
+  await new Promise((r) => setTimeout(r, 10));
+  assert.equal(relay.seen.length, 1, "exactly one frame reached the relay");
+  relay.answerLast("n/a");
+  const v = await pending;
+  assert.equal(v, "n/a");
+  relay.off();
+});
+
+test("tui attach: in-place amend leaves the object identity intact", async () => {
+  const pi = mockPi();
+  installRpcUiBridge(pi);
+  activate("channel");
+  const ui = baseUiContext();
+  const before = ui;
+  amendUiContextInPlace(ui);
+  assert.equal(ui, before, "pi holds this reference — the object must not be swapped");
+  assert.equal(typeof ui.custom, "function");
+});
+
+test("tui attach: no page attached — ack guard times out and the terminal renders", async () => {
+  const pi = mockPi();
+  installRpcUiBridge(pi);
+  activate("channel");
+  const ui = baseUiContext();
+  ui.custom = () => Promise.resolve("terminal-fallback");
+  amendUiContextInPlace(ui);
+  // no relay: nobody answers the ack → the delegate falls back to the original
+  const v = await ui.custom(() => ({ render: () => ["x"] }), {});
+  assert.equal(v, "terminal-fallback");
+});
+
+test("tui attach: deactivate declines every pending custom → terminal fallback", async () => {
+  const pi = mockPi();
+  installRpcUiBridge(pi);
+  activate("channel");
+  const ui = baseUiContext();
+  ui.custom = () => Promise.resolve("terminal-fallback");
+  amendUiContextInPlace(ui);
+  const pending = ui.custom(() => ({ render: () => ["x"], dispose: () => {} }), {});
+  await new Promise((r) => setTimeout(r, 5));
+  deactivate();
+  assert.equal(await pending, "terminal-fallback");
+  // after deactivate the amend is dormant: a fresh custom goes to the original
+  const ui2 = baseUiContext();
+  ui2.custom = () => Promise.resolve("terminal-fallback");
+  assert.equal(amendUiContextInPlace(ui2), true, "the splice itself still works");
+  deactivate();
+  const v2 = await ui2.custom(() => ({ render: () => ["x"] }), {});
+  assert.equal(v2, "terminal-fallback", "deactivated transport → delegate falls back");
+});
+
+test("tui attach: the bind patch engages for sessions started while the bridge is up", () => {
+  const pi = mockPi();
+  installRpcUiBridge(pi);
+  activate("channel");
+  const b = __test.amendBindings({ uiContext: baseUiContext(), mode: "rpc" });
+  assert.equal(b.mode, "rpc", "channel transport keeps the reported mode");
+  assert.notEqual(b.uiContext.custom, undefined);
 });
