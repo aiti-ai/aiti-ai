@@ -35,6 +35,10 @@ const { createHash } = require("crypto");
 const { spawn } = require("child_process");
 
 const MARKER = ".bundled-reconcile.json";
+// Live progress beside the result marker: the boot UI reads it to say what the
+// background install is doing (a clean first run takes minutes; without it the
+// page draws a half-empty extension set and gives no reason).
+const PROGRESS = ".bundled-reconcile-progress.json";
 // Cool-down after a failed install: a persistent failure (ETARGET for a version
 // that does not exist anywhere, offline machine) would otherwise re-run npm and
 // stall diagnostics on every single startup. Within the cool-down window the
@@ -310,6 +314,54 @@ function readMarker(markerPath) {
  * Async: the npm install runs without blocking the caller (server boot).
  * @returns {Promise<{ran:boolean, installed:boolean, skipped:string, count:number, reuse:number}|null>} null = nothing to do
  */
+// __REGISTRY_PICK__
+
+const NPMJS = "https://registry.npmjs.org/";
+const NPM_MIRROR = "https://registry.npmmirror.com/";
+
+/**
+ * Which registry the install should use. A CN network reaches npmjs slowly (each
+ * tarball is a separate round trip; the 32-package install went from minutes to
+ * seconds on npmmirror), so probe both with a short budget and take the faster
+ * one. Explicit configuration always wins and never probes:
+ *   AITI_NPM_MIRROR          → exact URL, no detection
+ *   NPM_CONFIG_REGISTRY /    → npm's own setting (a corporate or private mirror);
+ *   npm_config_registry        respected as-is, e.g. offline/air-gapped setups
+ * A local registry (localhost/127.0.0.1/.local/.internal/.lan) is never treated as
+ * "fast" evidence for replacing it — it stays what the user configured.
+ *
+ * Returns { registry, source } where source is "env" | "user-config" | "probe:npmjs"
+ * | "probe:mirror" | "probe:fallback". Bounded: two parallel probes, 2.5 s each.
+ */
+async function pickRegistry({ fetchImpl = globalThis.fetch, timeoutMs = 2500 } = {}) {
+  const explicit = (process.env.AITI_NPM_MIRROR || "").trim();
+  if (explicit) return { registry: ensureSlash(explicit), source: "env" };
+  const user = (process.env.NPM_CONFIG_REGISTRY || process.env.npm_config_registry || "").trim();
+  if (user) return { registry: ensureSlash(user), source: "user-config" };
+
+  const probe = async (base) => {
+    const started = Date.now();
+    try {
+      const res = await fetchImpl(`${base}-/ping`, { signal: AbortSignal.timeout(timeoutMs), redirect: "follow" });
+      if (!res.ok) return null;
+      // Drain so the timing includes the response the registry actually served.
+      await res.text();
+      return Date.now() - started;
+    } catch {
+      return null;
+    }
+  };
+  const [npmjsMs, mirrorMs] = await Promise.all([probe(NPMJS), probe(NPM_MIRROR)]);
+  if (npmjsMs === null && mirrorMs === null) return { registry: NPMJS, source: "probe:fallback" };
+  if (npmjsMs === null) return { registry: NPM_MIRROR, source: "probe:mirror" };
+  if (mirrorMs === null) return { registry: NPMJS, source: "probe:npmjs" };
+  return mirrorMs < npmjsMs ? { registry: NPM_MIRROR, source: "probe:mirror" } : { registry: NPMJS, source: "probe:npmjs" };
+}
+
+function ensureSlash(url) {
+  return url.endsWith("/") ? url : `${url}/`;
+}
+
 async function reconcileBundledExtensions(pkgDir) {
   const extDirs = listExtensionDirs(pkgDir);
   if (extDirs.length === 0) return null;
@@ -422,20 +474,36 @@ async function reconcileBundledExtensions(pkgDir) {
     if (!SAFE_SPEC.test(spec)) throw new Error(`unsafe dependency spec skipped install: ${spec}`);
     return `"${spec}"`;
   });
-  const cmdLine = `npm install --prefix "${path.dirname(sharedRoot)}" --omit=dev --legacy-peer-deps --no-save --no-audit --no-fund --loglevel=error ${specs.join(" ")}`;
+  const picked = await pickRegistry();
+  if (picked.source !== "user-config") {
+    process.stderr.write(`[pi-web] bundled 扩展依赖装包源: ${picked.registry} (${picked.source})\n`);
+  }
+  const cmdLine = `npm install --prefix "${path.dirname(sharedRoot)}" --registry "${picked.registry}" --omit=dev --legacy-peer-deps --no-save --no-audit --no-fund --loglevel=error ${specs.join(" ")}`;
+  const progressPath = path.join(sharedRoot, PROGRESS);
+  writeMarker(progressPath, {
+    state: "running",
+    at: new Date().toISOString(),
+    pkg: pkgVersion,
+    count: names.length,
+    reused: Object.keys(reuse).length,
+    packages: names,
+  });
+  const clearProgress = () => { try { fs.unlinkSync(progressPath); } catch { /* absent */ } };
   const shell = await spawnShell(cmdLine, 10 * 60_000);
   if (shell.status !== 0) {
     const tail = (shell.stderr || shell.stdout || "").trim().split("\n").slice(-12).join("\n").slice(-1200);
     process.stderr.write(`[pi-web] bundled 扩展依赖 reconcile 失败（扩展将按缺失依赖降级）:\n${tail}\n`);
+    clearProgress();
     writeMarker(markerPath, { fingerprint, failed: true, at: new Date().toISOString(), error: tail });
     return { ran: true, installed: false, skipped: "failed", count: withDeps, reuse: Object.keys(reuse).length };
   }
   ensureReuseLinks(sharedRoot, pkgDir, reuse);
+  clearProgress();
   writeMarker(markerPath, { fingerprint, at: new Date().toISOString(), count: names.length, reused: Object.keys(reuse).length, pkg: pkgVersion, installed: names });
   return { ran: true, installed: true, skipped: "", count: withDeps, deps: names.length, reuse: Object.keys(reuse).length };
 }
 
-module.exports = { reconcileBundledExtensions, _internal: { satisfies, depsFingerprint } };
+module.exports = { reconcileBundledExtensions, _internal: { satisfies, depsFingerprint, pickRegistry } };
 
 // CLI direct run (bin/pi-web.js, the docker entrypoint, and manual ops use this —
 // node bin/bundled-extensions-reconcile.js).
