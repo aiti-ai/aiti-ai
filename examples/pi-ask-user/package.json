@@ -1,6 +1,6 @@
 {
   "name": "@aiti-ai/pi-ask-user",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "An ask_user tool for pi: up to four multiple-choice questions, drawn as a card in Pi Web, with an optional note below the choices",
   "type": "module",
   "license": "MIT",
@@ -37,5 +37,5 @@
     "@earendil-works/pi-tui": "*",
     "typebox": "*"
   },
-  "contentHash": "4944f50770607664"
+  "contentHash": "48c1368051e44c9e"
 }
