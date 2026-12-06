@@ -67,11 +67,23 @@ function findManifest() {
       continue;
     }
     for (const build of builds) {
-      const manifest = join(buildDir, build.name, "out", "acl-manifests.json");
+      // Cargo ≥1.78 nests build units as build/<pkg>/<hash>/out; older layouts use build/<pkg>/out.
+      const unitDir = join(buildDir, build.name);
+      const outDirs = [join(unitDir, "out")];
       try {
-        candidates.push({ manifest, mtime: statSync(manifest).mtimeMs });
+        for (const nested of readdirSync(unitDir, { withFileTypes: true })) {
+          if (nested.isDirectory()) outDirs.push(join(unitDir, nested.name, "out"));
+        }
       } catch {
-        /* not a Tauri build unit */
+        /* not a package dir */
+      }
+      for (const outDir of outDirs) {
+        const manifest = join(outDir, "acl-manifests.json");
+        try {
+          candidates.push({ manifest, mtime: statSync(manifest).mtimeMs });
+        } catch {
+          /* not a Tauri build unit */
+        }
       }
     }
   }
