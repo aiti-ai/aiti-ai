@@ -143,3 +143,21 @@ function onLineReject(h, reqId) {
   // 退路：销毁 socket 触发 markDead 批量回绝
   h.markDead("test-timeout");
 }
+
+test("uiFrames: only answer-waiting component frames are kept for replay", () => {
+  const { h, onLine } = makeHandle();
+  onLine({ type: "extension_ui_request", id: "card-1", method: "custom", lines: ["pick one"] });
+  // Notices are fire-and-forget: no close frame ever arrives, so keeping them
+  // would grow the list for the whole session and pop stale cards on reconnect.
+  onLine({ type: "extension_ui_request", id: "notice-1", method: "notify", message: "done", notifyType: "info" });
+  onLine({ type: "extension_ui_request", id: "status-1", method: "setStatus", statusKey: "k", statusText: "busy" });
+  assert.deepEqual(h.pendingExtensionUiFrames().map((f) => f.id), ["card-1"]);
+
+  // An upsert of the same id replaces the frame; a close frame evicts it.
+  onLine({ type: "extension_ui_request", id: "card-1", method: "custom", lines: ["pick one", "updated"] });
+  const frames = h.pendingExtensionUiFrames();
+  assert.equal(frames.length, 1);
+  assert.deepEqual(frames[0].lines, ["pick one", "updated"]);
+  onLine({ type: "extension_ui_request", id: "card-1", method: "custom", lines: [], closed: true });
+  assert.deepEqual(h.pendingExtensionUiFrames(), []);
+});
