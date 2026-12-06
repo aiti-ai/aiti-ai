@@ -488,7 +488,11 @@ export function SidebarContentDock(props: Record<string, any>) {
   const [folderPickerOpen, setFolderPickerOpen] = useState(false);
 
   /* ── 默认折叠态政策（仅当区块尚无折叠记录时播种；用户手动折叠/展开后永不覆盖）──
-   *  项目默认展开、文件夹默认折叠——跨刷新保持；文件夹播种已移入 folder-dock
+   *  projects block is volatile (ext-float-dock-core VOLATILE_COLLAPSE_KEYS): its
+   *  collapsed state lives only for the page life — initDockCollapseSync resets it to
+   *  expanded on every page load (pull/push both skip it); the seed line below is just
+   *  a first-appearance fallback. Folders default collapsed and persist across
+   *  refreshes; folder seeding moved into folder-dock
    *  declareFolderInstance（v2 faces 注册链路，首渲染前生效）。同步在 blocks 构造前
    *  执行：StackCell 首次渲染即读到种子值，避免「先展开再折叠」闪烁。 */
   seedBlockCollapsedDefault("projects", false);
