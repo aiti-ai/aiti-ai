@@ -25,7 +25,7 @@
 import { execFile, spawn } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, statSync, unlinkSync, watch, writeFileSync } from "node:fs";
 import { readFile, readdir } from "node:fs/promises";
-import { basename, dirname, isAbsolute, join } from "node:path";
+import { basename, delimiter, dirname, isAbsolute, join } from "node:path";
 import { networkInterfaces, userInfo } from "node:os";
 
 // ============================================================================
@@ -649,21 +649,52 @@ export type SpawnRunner = (
 
 let spawnRunner: SpawnRunner = defaultRunner;
 
-function defaultRunner(stCli: string, args: string[]): Promise<{ code: number; stdout: string; stderr: string }> {
-  return new Promise((resolve) => {
-    // stCli is operator config (updater-settings file / AITI_ST_CLI env / auto-discovery):
-    // only ever spawn a verified regular file at an absolute path — never the raw config value.
-    if (!isAbsolute(stCli)) return resolve({ code: 1, stdout: "", stderr: `st cli path is not absolute: ${stCli}` });
+/** Bare names of system tools this extension spawns by hardcoded literals at
+ *  probe/persist call sites ("systemctl", "ps", "bash", "lsof" and the win32
+ *  natives). These are code constants — NOT operator input — so they may be
+ *  resolved through PATH; the resolved path gets the same regular-file
+ *  verification as an operator-configured st CLI. Any bare name outside this
+ *  set stays rejected, preserving the "never spawn the raw config value"
+ *  invariant for updater-settings / AITI_ST_CLI values. Positive resolutions
+ *  are cached (a tool's PATH location is stable for the process lifetime);
+ *  misses retry so a PATH that gains the tool later still works. */
+const SYSTEM_CMD_NAMES = new Set(["systemctl", "bash", "ps", "lsof", "powershell.exe", "net.exe", "where.exe"]);
+const systemCmdCache = new Map<string, string>();
+
+export function resolveSystemCmd(name: string): string | null {
+  const cached = systemCmdCache.get(name);
+  if (cached) return cached;
+  if (!SYSTEM_CMD_NAMES.has(name)) return null; // bare non-system name → guard rejects below
+  for (const dir of (process.env.PATH || "").split(delimiter)) {
+    if (!dir) continue;
+    const cand = join(dir, name);
     try {
-      if (!statSync(stCli).isFile()) return resolve({ code: 1, stdout: "", stderr: `st cli is not a regular file: ${stCli}` });
+      if (statSync(cand).isFile()) { systemCmdCache.set(name, cand); return cand; }
+    } catch { /* next dir */ }
+  }
+  return null;
+}
+
+export function defaultRunner(stCli: string, args: string[]): Promise<{ code: number; stdout: string; stderr: string }> {
+  return new Promise((resolve) => {
+    // Two command kinds reach this runner: the st CLI — operator config
+    // (updater-settings file / AITI_ST_CLI env / auto-discovery), only ever
+    // spawned as a verified regular file at an absolute path, never the raw
+    // config value — and hardcoded system tools passed by bare name, resolved
+    // via resolveSystemCmd. Everything else (relative config values etc.) is
+    // rejected with the same guard error as before.
+    const cmd = isAbsolute(stCli) ? stCli : resolveSystemCmd(stCli);
+    if (!cmd) return resolve({ code: 1, stdout: "", stderr: `st cli path is not absolute: ${stCli}` });
+    try {
+      if (!statSync(cmd).isFile()) return resolve({ code: 1, stdout: "", stderr: `st cli is not a regular file: ${cmd}` });
     } catch {
-      return resolve({ code: 1, stdout: "", stderr: `st cli not found: ${stCli}` });
+      return resolve({ code: 1, stdout: "", stderr: `st cli not found: ${cmd}` });
     }
     // JS entry (dist/cli.js): exec via node — the file carries a shebang but
     // local checkouts are usually NOT +x (published bin shims are)
-    const isJs = /\.(js|mjs|cjs)$/.test(stCli);
-    const [cmd, argv] = isJs ? [process.execPath, [stCli, ...args]] : [stCli, args];
-    execFile(cmd, argv, { encoding: "utf8", timeout: 120000, windowsHide: true }, (err, stdout, stderr) => {
+    const isJs = /\.(js|mjs|cjs)$/.test(cmd);
+    const [exe, argv] = isJs ? [process.execPath, [cmd, ...args]] : [cmd, args];
+    execFile(exe, argv, { encoding: "utf8", timeout: 120000, windowsHide: true }, (err, stdout, stderr) => {
       const code = err && typeof err.code === "number" ? err.code : err ? 1 : 0;
       resolve({ code, stdout: String(stdout || ""), stderr: String(stderr || "") });
     });
@@ -1050,9 +1081,7 @@ export async function probeRegisterPreflight(
   // linux: cgroup → systemd unit → persistent? (UnitFileState non-empty)
   let unit: string | null = null;
   try {
-    const cg = (probes.cgroupOf ? probes.cgroupOf(pid) : null) ?? "";
-    const last = cg.trim().split("/").pop() || "";
-    if (last.endsWith(".service") && !last.startsWith("session-")) unit = last;
+    unit = systemdUnitFromCgroup((probes.cgroupOf ? probes.cgroupOf(pid) : null) ?? "");
   } catch { /* gone */ }
   out.occupierUnit = unit;
   if (!unit) { out.state = "bare"; return out; }
@@ -1540,6 +1569,21 @@ export function buildWinServiceProbeScript(startPid: number, props = "Name, Stat
   ].join("; ");
 }
 
+/** Extract the systemd unit name from /proc/<pid>/cgroup content: the innermost
+ *  `.service` segment (a delegated unit runs inside a subgroup of its unit
+ *  cgroup); session scopes and unit-less cgroups yield null. Exported for
+ *  tests: /proc files carry a trailing newline and JS `$` anchors do not match
+ *  before it, so the previous anchor-based regex silently never matched real
+ *  input and systemd-run servers were misreported as bare processes. */
+export function systemdUnitFromCgroup(content: string): string | null {
+  const segments = content.trim().split("/");
+  for (let i = segments.length - 1; i >= 0; i--) {
+    const seg = segments[i];
+    if (seg.endsWith(".service") && !seg.startsWith("session-")) return seg;
+  }
+  return null;
+}
+
 /** Detect how THIS server is run, so the generated upgrade config manages it
  *  through its real supervisor instead of blind pi-web stop/start commands:
  *  win32 → SCM service owning the server/launcher pid (NSSM or native — the
@@ -1563,9 +1607,8 @@ async function detectSelfRunForm(): Promise<SelfRunForm | null> {
     }
     if (process.platform === "linux") {
       try {
-        const cgroup = readFileSync("/proc/self/cgroup", "utf8");
-        const m = /\/([\w.@.-]+\.service)(?:\/|$)/.exec(cgroup);
-        if (m) return { kind: "systemd" as const, serviceName: m[1] };
+        const unit = systemdUnitFromCgroup(readFileSync("/proc/self/cgroup", "utf8"));
+        if (unit) return { kind: "systemd" as const, serviceName: unit };
       } catch { /* no cgroup → manual */ }
       return null;
     }
@@ -1769,11 +1812,8 @@ const ext = {
           serviceName = probeForm.serviceName;
         }
         if (process.platform === "linux") {
-          try {
-            const cg = readFileSync("/proc/self/cgroup", "utf8").trim();
-            const last = cg.split("/").pop() || "";
-            if (last.endsWith(".service") && !last.startsWith("session-")) unit = last;
-          } catch { /* not linux or no cgroup */ }
+          try { unit = systemdUnitFromCgroup(readFileSync("/proc/self/cgroup", "utf8")); }
+          catch { /* not linux or no cgroup */ }
         }
         if (unit) {
           // transient units have NO unit file: UnitFileState comes back empty.
@@ -1919,11 +1959,8 @@ const ext = {
           const probeForm = await detectSelfRunForm();
           if (probeForm?.kind === "windows-service" && probeForm.serviceName) probeServiceName = probeForm.serviceName;
           if (process.platform === "linux") {
-            try {
-              const cg = readFileSync("/proc/self/cgroup", "utf8").trim();
-              const last = cg.split("/").pop() || "";
-              if (last.endsWith(".service") && !last.startsWith("session-")) unit = last;
-            } catch { /* no cgroup */ }
+            try { unit = systemdUnitFromCgroup(readFileSync("/proc/self/cgroup", "utf8")); }
+            catch { /* no cgroup */ }
           }
           let form: "service" | "manual" = probeServiceName ? "service" : "manual";
           if (unit) {
