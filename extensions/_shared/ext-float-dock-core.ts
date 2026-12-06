@@ -99,6 +99,14 @@ export function writeBlockCollapsed(blockKey: string, collapsed: boolean): void 
   try { window.dispatchEvent(new CustomEvent(SIDEBAR_COLLAPSE_EVENT, { detail: { key: blockKey, collapsed } })); } catch { /* ignore */ }
 }
 
+/** Collapse keys that never survive a page load (2026-12-08 ruling: "projects is the
+ *  most-used block — the sidebar must open with it expanded every time; the collapsed
+ *  state must not be recorded"). In-page collapses (manual toggles or the DockStack
+ *  single-expand accordion) still work for the life of the page; the page's first
+ *  initDockCollapseSync wipes the record back to expanded, and the server sync ignores
+ *  these keys on both pull (server never decides) and push (never persisted server-side). */
+export const VOLATILE_COLLAPSE_KEYS: ReadonlySet<string> = new Set(["projects"]);
+
 /** Seed the default collapsed state (writes only when the block has no collapse record
  *  yet; same pattern as seedDockDefault). Resident blocks shown by default (projects /
  *  folders) thereby get their mandated default of "collapsed/expanded on first
@@ -109,6 +117,20 @@ export function seedBlockCollapsedDefault(blockKey: string, collapsed: boolean):
     const k = SIDEBAR_COLLAPSE_PREFIX + blockKey;
     if (localStorage.getItem(k) === null) localStorage.setItem(k, collapsed ? "1" : "0");
   } catch { /* ignore */ }
+}
+
+/** Enforce the volatile page-load policy (see VOLATILE_COLLAPSE_KEYS): collapse records
+ *  for these keys go back to expanded at the start of every page life. Writes directly
+ *  and broadcasts with fromServer:true — open readers follow, but the change must not
+ *  echo into the server push queue (volatile keys are never synced). */
+function resetVolatileCollapseKeys(): void {
+  for (const key of VOLATILE_COLLAPSE_KEYS) {
+    let current: string | null = null;
+    try { current = localStorage.getItem(SIDEBAR_COLLAPSE_PREFIX + key); } catch { /* ignore */ }
+    if (current === "0") continue; // already expanded: no write, no broadcast
+    try { localStorage.setItem(SIDEBAR_COLLAPSE_PREFIX + key, "0"); } catch { continue; }
+    try { window.dispatchEvent(new CustomEvent(SIDEBAR_COLLAPSE_EVENT, { detail: { key, collapsed: false, fromServer: true } })); } catch { /* ignore */ }
+  }
 }
 
 /* ── Server-side collapse sync (`pi-web-session-state.json` via `/api/sessions/ui-state`) ──
@@ -178,11 +200,15 @@ export function initDockCollapseSync(apiUrl: (p: string) => string): void {
   if (page[COLLAPSE_SYNC_LEADER]) return; // another copy of this page already leads
   page[COLLAPSE_SYNC_LEADER] = true;
   collapseSyncLeader = true;
+  // Runs synchronously at entry-script time, before any React mount reads a collapse
+  // record; a reader mounted earlier anyway (bundle-order race) catches the broadcast.
+  resetVolatileCollapseKeys();
   try {
     window.addEventListener(SIDEBAR_COLLAPSE_EVENT, ((event: CustomEvent<{ key?: unknown; collapsed?: unknown; fromServer?: unknown }>) => {
       const detail = event?.detail;
       if (!detail || detail.fromServer === true) return;
       if (typeof detail.key !== "string" || !detail.key) return;
+      if (VOLATILE_COLLAPSE_KEYS.has(detail.key)) return; // page-life only: never persisted server-side
       enqueueCollapsePush(detail.key, detail.collapsed === true);
     }) as EventListener);
   } catch { /* ignore */ }
@@ -287,6 +313,7 @@ export function applyServerCollapseStates(blocks: Record<string, boolean> | unde
   if (!blocks || typeof blocks !== "object") return;
   for (const [key, collapsed] of Object.entries(blocks)) {
     if (typeof collapsed !== "boolean" || key === "__proto__") continue;
+    if (VOLATILE_COLLAPSE_KEYS.has(key)) continue; // page-load policy: starts expanded, the server never decides
     if (collapseSyncUnsynced.has(key)) continue; // local toggle newer than the server — never revert it
     const storageKey = SIDEBAR_COLLAPSE_PREFIX + key;
     let current: string | null;
