@@ -33,6 +33,7 @@ const tuiSrc = srcRoot ? join(srcRoot, "pi-tui", "pi-web-bridge.ts") : "";
 const registrySrc = srcRoot ? join(srcRoot, "bridge-registry.ts") : "";
 const guardSrc = srcRoot ? join(srcRoot, "registration-guard.mjs") : "";
 const guardTypes = srcRoot ? join(srcRoot, "registration-guard.d.mts") : "";
+const rpcUiSrc = join(repo, "pi-plugins", "pi-rpc-ui-bridge", "src", "rpc-ui-bridge.ts");
 const bundleSrc = join(repo, "packages", "aiti-devtools-pi", "dist", "aiti-devtools-pi.js");
 
 // Mirror-repo guard: inside a publish snapshot of this package the monorepo sources are
@@ -47,7 +48,7 @@ if (!srcRoot || !existsSync(tuiSrc)) {
   process.exit(1);
 }
 
-for (const f of [tuiSrc, registrySrc, guardSrc]) {
+for (const f of [tuiSrc, registrySrc, guardSrc, rpcUiSrc]) {
   if (!existsSync(f)) {
     console.error(`[pi-web-bridge] missing source: ${f}`);
     process.exit(1);
@@ -62,9 +63,19 @@ mkdirSync(join(pkg, "src"), { recursive: true });
 let bridge = readFileSync(tuiSrc, "utf8");
 const rewritten = bridge
   .replace(/from "\.\.\/bridge-registry"/g, 'from "./bridge-registry"')
-  .replace(/from "\.\.\/registration-guard\.mjs"/g, 'from "./registration-guard.mjs"');
-if (!/from "\.\/bridge-registry"/.test(rewritten) || !/from "\.\/registration-guard\.mjs"/.test(rewritten)) {
-  console.error('[pi-web-bridge] expected to rewrite `../bridge-registry` and `../registration-guard.mjs` — import shape changed? Check pi-tui/pi-web-bridge.ts');
+  .replace(/from "\.\.\/registration-guard\.mjs"/g, 'from "./registration-guard.mjs"')
+  .replace(
+    /from "\.\.\/\.\.\/\.\.\/pi-plugins\/pi-rpc-ui-bridge\/src\/rpc-ui-bridge\.ts"/g,
+    'from "./rpc-ui-bridge.ts"',
+  );
+if (
+  !/from "\.\/bridge-registry"/.test(rewritten) ||
+  !/from "\.\/registration-guard\.mjs"/.test(rewritten) ||
+  !/from "\.\/rpc-ui-bridge\.ts"/.test(rewritten)
+) {
+  console.error(
+    '[pi-web-bridge] expected to rewrite `../bridge-registry`, `../registration-guard.mjs` and `../../../pi-plugins/pi-rpc-ui-bridge/src/rpc-ui-bridge.ts` — import shape changed? Check pi-tui/pi-web-bridge.ts',
+  );
   process.exit(1);
 }
 writeFileSync(join(pkg, "src", "pi-web-bridge.ts"), rewritten);
@@ -72,6 +83,7 @@ writeFileSync(join(pkg, "src", "pi-web-bridge.ts"), rewritten);
 copyFileSync(registrySrc, join(pkg, "src", "bridge-registry.ts"));
 copyFileSync(guardSrc, join(pkg, "src", "registration-guard.mjs"));
 if (existsSync(guardTypes)) copyFileSync(guardTypes, join(pkg, "src", "registration-guard.d.mts"));
+copyFileSync(rpcUiSrc, join(pkg, "src", "rpc-ui-bridge.ts"));
 
 mkdirSync(join(pkg, "dist"), { recursive: true });
 if (!existsSync(bundleSrc)) {
