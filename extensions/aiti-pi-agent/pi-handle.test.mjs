@@ -1170,3 +1170,91 @@ test("get_argument_completions: an attach facade reaches the spawn host's socket
   await h.dispose();
   assert.deepEqual(items, [{ value: "landing" }]);
 });
+
+test("ui socket: a peer that won the empty slot is corrected by its first frame", async () => {
+  const { connect } = await import("node:net");
+  const child = fakeChild();
+  const h = createHandleForTest(PI_SPEC, "ui-args-peer-race", child);
+  const path = join(tmpdir(), `aiti-ui-peer-race-${process.pid}-${Date.now().toString(16)}.sock`);
+  h.attachUiBridgeServer(path);
+  // The peer connects FIRST (the real child is away — e.g. the spawn host just died
+  // and this instance took the listen over). It opens with ui_rpc_request.
+  const peerSock = connect(path);
+  let pbuf = "";
+  const peerAnswers = [];
+  peerSock.on("data", (chunk) => {
+    pbuf += chunk.toString("utf8");
+    let idx;
+    while ((idx = pbuf.indexOf("\n")) >= 0) {
+      const line = pbuf.slice(0, idx).trim();
+      pbuf = pbuf.slice(idx + 1);
+      if (!line) continue;
+      peerAnswers.push(JSON.parse(line));
+    }
+  });
+  await new Promise((resolve) => peerSock.once("connect", resolve));
+  peerSock.write(JSON.stringify({ type: "ui_rpc_request", id: "race-1", method: "get_argument_completions", name: "vault", prefix: "lo" }) + "\n");
+  for (let i = 0; i < 100 && !peerAnswers.length; i += 1) await later();
+  assert.equal(peerAnswers[0]?.id, "race-1");
+  assert.deepEqual(peerAnswers[0]?.items, null, "nobody answers yet (no child connected) — the ask is proxied to null");
+  // The slot must be free again: when the child now connects (silent) it becomes
+  // the uiClient, and a real completions ask reaches it.
+  const childSock = connect(path);
+  let cbuf = "";
+  const childSeen = [];
+  childSock.on("data", (chunk) => {
+    cbuf += chunk.toString("utf8");
+    let idx;
+    while ((idx = cbuf.indexOf("\n")) >= 0) {
+      const line = cbuf.slice(0, idx).trim();
+      cbuf = cbuf.slice(idx + 1);
+      if (!line) continue;
+      const msg = JSON.parse(line);
+      childSeen.push(msg);
+      if (msg.type === "ui_rpc_request") {
+        childSock.write(JSON.stringify({ type: "ui_rpc_result", id: msg.id, items: [{ value: "lock" }] }) + "\n");
+      }
+    }
+  });
+  await new Promise((resolve) => childSock.once("connect", resolve));
+  const items = await h.getArgumentCompletions("vault", "lo");
+  childSock.end();
+  peerSock.end();
+  rmSync(path, { force: true });
+  await h.dispose();
+  assert.deepEqual(items, [{ value: "lock" }], "the corrected slot routes the ask to the real child");
+  assert.equal(childSeen[0]?.name, "vault");
+});
+
+test("takeOverUiBridgeServer: a stale socket file is cleaned and the listen succeeds", async () => {
+  const { connect } = await import("node:net");
+  const { unlinkSync } = await import("node:fs");
+  const child = fakeChild();
+  const h = createHandleForTest(PI_SPEC, "ui-args-takeover", child);
+  const path = join(tmpdir(), `aiti-ui-takeover-${process.pid}-${Date.now().toString(16)}.sock`);
+  // Leftover of a dead spawn host: a socket file nobody listens on.
+  writeFileSync(path, "");
+  h.takeOverUiBridgeServer(path);
+  // The child (pi) reconnects to the new server and answers the ask.
+  const childSock = connect(path);
+  let cbuf = "";
+  childSock.on("data", (chunk) => {
+    cbuf += chunk.toString("utf8");
+    let idx;
+    while ((idx = cbuf.indexOf("\n")) >= 0) {
+      const line = cbuf.slice(0, idx).trim();
+      cbuf = cbuf.slice(idx + 1);
+      if (!line) continue;
+      const msg = JSON.parse(line);
+      if (msg.type === "ui_rpc_request") {
+        childSock.write(JSON.stringify({ type: "ui_rpc_result", id: msg.id, items: [{ value: "list" }] }) + "\n");
+      }
+    }
+  });
+  await new Promise((resolve) => childSock.once("connect", resolve));
+  const items = await h.getArgumentCompletions("vault", "l");
+  childSock.end();
+  try { unlinkSync(path); } catch {}
+  await h.dispose();
+  assert.deepEqual(items, [{ value: "list" }], "the taken-over listen serves the child like a fresh spawn");
+});
