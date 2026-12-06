@@ -95,7 +95,20 @@ jobs:
   build-push:
     needs: deps-on-registry
     if: ${{ inputs.readme_only != true && inputs.mirror_only != true }}
-    runs-on: ubuntu-latest
+    # Native runners per architecture. Emulating arm64 with qemu on an x64 runner is
+    # not viable for these images: the core build installs 85 extensions' dependencies
+    # and a probe run was still deploying extensions after 45 minutes. GitHub's arm64
+    # runner does the same work in the time the x64 one takes, and the two jobs run in
+    # parallel; `merge-manifests` below stitches them into one multi-arch tag.
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-latest
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
     permissions:
       packages: write # GHCR mirror push
     steps:
@@ -133,42 +146,92 @@ jobs:
             echo "AITI_NPM_REGISTRY_PASS=${{ secrets.ALIYUN_NPM_PASSWORD }}" >> "$GITHUB_ENV"
           fi
 
-      - name: Build core
+      - name: Build core (${{ matrix.arch }})
         env:
           VER: ${{ steps.ver.outputs.version }}
+          ARCH: ${{ matrix.arch }}
         run: |
           ./docker/build.sh --target core \
-            --tag "${IMAGE}:${VER}-core"
-          # rolling tag 立即打（Build full 的 CORE_IMAGE 别名解析依赖它）
-          docker tag "${IMAGE}:${VER}-core" "${IMAGE}:core"
+            --tag "${IMAGE}:${VER}-core-${ARCH}"
+          # The full image's FROM needs a local alias to the arch-specific core.
+          docker tag "${IMAGE}:${VER}-core-${ARCH}" "${IMAGE}:core-${ARCH}"
 
-      - name: Build full (FROM core via CORE_IMAGE alias)
+      - name: Build full (${{ matrix.arch }}, FROM core via CORE_IMAGE alias)
+        env:
+          VER: ${{ steps.ver.outputs.version }}
+          ARCH: ${{ matrix.arch }}
+        run: |
+          CORE_IMAGE="${IMAGE}:core-${ARCH}" \
+            ./docker/build.sh --target full \
+              --tag "${IMAGE}:${VER}-full-${ARCH}"
+
+      - name: Push the architecture tags
+        env:
+          VER: ${{ steps.ver.outputs.version }}
+          ARCH: ${{ matrix.arch }}
+        run: |
+          # Only arch-suffixed tags here: the plain version / rolling tags are
+          # multi-arch manifests assembled by merge-manifests.
+          docker push "${IMAGE}:${VER}-core-${ARCH}"
+          docker push "${IMAGE}:${VER}-full-${ARCH}"
+
+  # Stitch the per-architecture images into one multi-arch tag per release, then hand
+  # those manifests to the mirrors. Everything downstream (promote, docs) keeps seeing
+  # the single ${VER}-core / ${VER}-full / core / full / next tags it always has.
+  merge-manifests:
+    needs: build-push
+    if: ${{ inputs.readme_only != true && inputs.mirror_only != true }}
+    runs-on: ubuntu-latest
+    permissions:
+      packages: write # GHCR mirror push
+    steps:
+      - uses: actions/checkout@v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Resolve version
+        id: ver
+        env:
+          VERSION_TAG: ${{ inputs.version_tag }}
+        run: |
+          V="$VERSION_TAG"
+          [ -n "$V" ] || V="${GITHUB_REF_NAME}"
+          echo "version=${V}" >> "$GITHUB_OUTPUT"
+
+      - name: Login to Docker Hub
+        uses: docker/login-action@v3.7.0
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      - name: Assemble multi-arch tags
         env:
           VER: ${{ steps.ver.outputs.version }}
         run: |
-          ./docker/build.sh --target full \
-            --tag "${IMAGE}:${VER}-full"
+          set -e
+          # Rolling refs stay non-latest — latest is applied by promote-release.yml only
+          # after the release is verified (staged channels).
+          for pair in "core:${VER}-core" "full:${VER}-full" "core:core" "full:full" "core:next"; do
+            src="${pair%%:*}"; dst="${pair#*:}"
+            docker buildx imagetools create -t "${IMAGE}:${dst}" \
+              "${IMAGE}:${VER}-${src}-amd64" "${IMAGE}:${VER}-${src}-arm64"
+            echo "assembled ${IMAGE}:${dst}"
+          done
 
-      - name: Tag rolling refs
+      - name: Verify the manifest lists
         env:
           VER: ${{ steps.ver.outputs.version }}
         run: |
-          # Staged channels: rolling refs stay non-latest — latest is applied by
-          # promote-release.yml (imagetools create) only after the release is verified.
-          docker tag "${IMAGE}:${VER}-core" "${IMAGE}:core"
-          docker tag "${IMAGE}:${VER}-full" "${IMAGE}:full"
-          docker tag "${IMAGE}:${VER}-core" "${IMAGE}:next"
+          for ref in "${VER}-core" "${VER}-full" core full next; do
+            platforms=$(docker buildx imagetools inspect "${IMAGE}:${ref}" --raw \
+              | python3 -c "import json,sys; d=json.load(sys.stdin); print(sorted({m['platform']['architecture'] for m in d.get('manifests',[]) if m.get('platform',{}).get('architecture') not in (None,'unknown')}))")
+            echo "${ref}: ${platforms}"
+            case "$platforms" in *amd64*arm64*|*arm64*amd64*) ;; *) echo "::error::${ref} is not amd64+arm64: ${platforms}"; exit 1;; esac
+          done
 
-      - name: Push all
-        env:
-          VER: ${{ steps.ver.outputs.version }}
-        run: |
-          docker push "${IMAGE}:${VER}-core"
-          docker push "${IMAGE}:${VER}-full"
-          docker push "${IMAGE}:core"
-          docker push "${IMAGE}:full"
-          docker push "${IMAGE}:next"
-
+      # Mirror the exact same manifests to Aliyun ACR (CN acceleration), byte-faithfully:
+      # buildx imagetools create copies the registry manifests verbatim (multi-arch list +
+      # provenance attestations included), so ACR digests match Docker Hub digests 1:1.
       # Mirror the exact same images to Aliyun ACR (CN acceleration), byte-faithfully:
       # buildx imagetools create copies the registry manifests verbatim (multi-arch list +
       # provenance attestations included), so ACR digests match Docker Hub digests 1:1.
@@ -182,9 +245,11 @@ jobs:
           ACTOR: ${{ github.actor }}
         run: |
           printf '%s' "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "$ACTOR" --password-stdin
+          # The tags assembled above are manifest LISTS with no local image to tag —
+          # imagetools copies them verbatim (digests stay identical to Docker Hub).
           for ref in "${VER}-core" "${VER}-full" core full next; do
-            docker tag "${IMAGE}:${ref}" "${GHCR_IMAGE}:${ref}"
-            docker push "${GHCR_IMAGE}:${ref}"
+            docker buildx imagetools create -t "${GHCR_IMAGE}:${ref}" "${IMAGE}:${ref}"
+            echo "ghcr: ${GHCR_IMAGE}:${ref}"
           done
           docker logout ghcr.io
 
