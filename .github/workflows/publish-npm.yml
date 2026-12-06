@@ -175,6 +175,19 @@ jobs:
             --file "@aiti-ai/tts-polyphone=$TTS_TGZ" \
             --file "@aiti-ti/ddns=$PWD/vendor/npm/aiti-ti-ddns-0.2.0.tgz"
           npm install --prefix "$BUILD" --legacy-peer-deps --no-audit --no-fund --loglevel=error
+          # The file: deps above are SNAPSHOTS of the tarballs packed a moment ago:
+          # a package whose dist publish-all builds later (secret-mask-core's dist is
+          # created when it is published) is copied WITHOUT dist, and its consumer then
+          # fails to resolve "./dist/index.js" (secret-vault-core, 2026-12-06). Point
+          # the first-party packages at the repo tree instead, so the build root always
+          # sees the dist the same run produces — same idea as the extensions' symlinks.
+          for n in aiti-bridge aiti-devtools-core secret-mask-core secret-vault-core tts-polyphone; do
+            src="$PWD/packages/$n"
+            dst="$BUILD/node_modules/@aiti-ai/$n"
+            [ -d "$src" ] || continue
+            rm -rf "$dst"
+            ln -sfn "$src" "$dst"
+          done
           # 仓根 postcss.config.mjs（tailwind v4）被扩展 vite 向上搜索命中；PostCSS 从 config
           # 所在目录（仓根）解析 @tailwindcss/postcss —— 扩展侧的 node_modules symlink 够不到，
           # 必须把仓根 node_modules 也备好（aiti-sheet-univer / aiti-word-superdoc 实测 2026-11-14）
