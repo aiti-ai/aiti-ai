@@ -22,6 +22,7 @@
     "access": "public"
   },
   "files": [
+    "LICENSE",
     "extension.ts",
     "board.ts",
     "game.ts",
