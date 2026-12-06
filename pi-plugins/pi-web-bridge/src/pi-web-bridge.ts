@@ -648,7 +648,11 @@ export default function (pi: ExtensionAPI) {
           // The mirror records text only: dequeue matching uses contentText
           // (type==="text" blocks), so image-bearing messages are unaffected.
           if (ctx && !ctx.isIdle()) queueMirrorPush(cmd.streamingBehavior === "followUp" ? "followUp" : "steering", text);
-          pi.sendUserMessage(content, { deliverAs: cmd.streamingBehavior === "followUp" ? "followUp" : "steer" });
+          // expandPromptTemplates: pi dispatches "/name args" to the extension
+          // command handler (_tryExecuteExtensionCommand) instead of sending it
+          // to the model — slash commands typed on the page must behave exactly
+          // like ones typed in the TUI editor.
+          pi.sendUserMessage(content, { deliverAs: cmd.streamingBehavior === "followUp" ? "followUp" : "steer", expandPromptTemplates: true });
           idlePoke(); // page-driven interaction = activity signal
           return reply(socket, id, true);
         }
@@ -656,7 +660,7 @@ export default function (pi: ExtensionAPI) {
           const text = String(cmd.text ?? "");
           const images = parseImages(cmd.images);
           if (ctx && !ctx.isIdle()) queueMirrorPush("steering", text);
-          pi.sendUserMessage(images.length ? [{ type: "text" as const, text }, ...images] : text, { deliverAs: "steer" });
+          pi.sendUserMessage(images.length ? [{ type: "text" as const, text }, ...images] : text, { deliverAs: "steer", expandPromptTemplates: true });
           idlePoke();
           return reply(socket, id, true);
         }
