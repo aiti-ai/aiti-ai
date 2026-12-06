@@ -12,7 +12,6 @@ import { stripAnsi } from "@/lib/ansi";
 import type {
   AgentMessage,
   BlockingExtensionUiRequest,
-  ExtensionNoticeLine,
   ExtensionStatusItem,
   ExtensionUiRequest,
   ExtensionWidgetItem,
@@ -539,9 +538,6 @@ function sessionLeaseUrl(sid: string): string {
 }
 // Retry temporary model-list failures without requiring a page refresh.
 const MODELS_RETRY_DELAYS_MS = [2_000, 5_000, 10_000];
-// Extension notify lines kept per session view (pi's TUI keeps every one in the chat
-// container; the cap only bounds this page's memory for a very chatty extension).
-const EXTENSION_NOTICE_LINES_LIMIT = 200;
 const MAX_NOTICES = 5;
 const NOTICE_VISIBLE_MS = 5000;
 const NOTICE_EXIT_ANIMATION_MS = 180;
@@ -973,8 +969,6 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
   // provider-headers) stay last-write-wins — a backend surfaces one at a time.
   const [extensionDialogs, setExtensionDialogs] = useState<ExtensionUiDialogRequest[]>([]);
   const [extensionCustomUis, setExtensionCustomUis] = useState<ExtensionUiCustomRequest[]>([]);
-  // Extension notifies as transcript lines, where pi's TUI puts them (see ExtensionNoticeLine).
-  const [extensionNotices, setExtensionNotices] = useState<ExtensionNoticeLine[]>([]);
   /** Backend session tool-permission request (permission_request event; one at a time, simplified to last-write-wins) */
   const [permissionRequest, setPermissionRequest] = useState<{
     requestId: string;
@@ -2541,12 +2535,6 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     setExtensionCustomUis([]);
     setWebCardFallbacks(new Set());
   }, []);
-  // A notify line belongs to the session view it arrived in: another session starts with a
-  // clean transcript, as pi's TUI does when it reopens one (the lines are display-only).
-  const extensionNoticesSessionId = session?.id;
-  useEffect(() => {
-    setExtensionNotices([]);
-  }, [extensionNoticesSessionId]);
   /** Shows the statuses and widgets a session state carries (`[]` clears them). */
   const applyExtensionDisplays = useCallback((state: {
     extensionStatuses?: ExtensionStatusItem[] | null;
@@ -2704,16 +2692,13 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         break;
       case "notify": {
         if (request.id && !isFirstNoticeShowing(request.id)) break;
-        // pi's TUI draws a notify as a persistent line in the chat (showStatus /
-        // showWarning / showError append to the chat container, never expiring),
-        // not a toast. The line rides in the transcript at the tail it arrived
-        // at, and later messages push it up (ExtensionNoticeLine.afterCount).
-        setExtensionNotices((lines) => lines.concat({
+        // Upstream's notice shelf: a floating card over the chat that scrolls when the
+        // text is long, not a line in the transcript.
+        addNotice({
           id: request.id,
           message: stripAnsi(request.message),
           type: request.notifyType ?? "info",
-          afterCount: messagesRef.current.length,
-        }).slice(-EXTENSION_NOTICE_LINES_LIMIT));
+        });
         break;
       }
       case "setStatus":
@@ -6529,7 +6514,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     pendingRecovery, recoveryIsImport, resolveRecovery, exportQueueData, importQueueData, stageImport,
     queueTrash, restoreQueueItem, purgeQueueTrash, trashComposerInput, restoreComposerTrash,
     moveQueuedMessage, convertQueuedMessage, recallQueuedMessage, requeueAt, removeQueuedMessage,
-    notices: noticeState.visible, extensionDialog, waitingExtensionDialogCount, extensionCustomUi, waitingExtensionCustomUiCount, waitingCustomUis, longLivedCustomUis, extensionStatuses, extensionWidgets, respondToExtensionUi, sendExtensionCustomInput, extensionNotices,
+    notices: noticeState.visible, extensionDialog, waitingExtensionDialogCount, extensionCustomUi, waitingExtensionCustomUiCount, waitingCustomUis, longLivedCustomUis, extensionStatuses, extensionWidgets, respondToExtensionUi, sendExtensionCustomInput,
     // Web cards (ADR 0008, ported inline) and the id commands go to (#1678, upstream 0.21.0).
     webCardWaits, webCardSources, webCardFallbacks, webCardsRevision, answerWebCard, messageWebCard, fallBackWebCard, commandSessionId,
     permissionRequest, respondToPermission, switchPermissionMode, sessionCapabilities, backendSource, backendUsage, refreshBackendUsage,
