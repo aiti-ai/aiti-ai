@@ -1332,7 +1332,19 @@ function TopBar() {
   }, []);
   // Reload binary（原「自重启」restart-cc）：exec 换 bin 加载新版本。改名+确认——
   // 旧名读起来像自动重启开关（审计缺陷 11），且会中断运行中会话。
-  const menuBtn: any = { ...btnStyle, justifyContent: "flex-start", textAlign: "left", background: "transparent", border: "none", width: "100%" };
+  // Menu rows share one rhythm: a fixed 16px icon column + label, same height
+  // and padding, so items with and without a leading icon line up.
+  const menuBtn: any = {
+    ...btnStyle, display: "inline-flex", alignItems: "center", gap: 8,
+    justifyContent: "flex-start", textAlign: "left",
+    background: "transparent", border: "none", width: "100%",
+    padding: "7px 10px", borderRadius: 8, fontWeight: 500,
+  };
+  const menuIcon = (paths: string[]) => (
+    <span style={{ display: "inline-flex", width: 16, justifyContent: "center", flexShrink: 0, color: C.muted }}>
+      <Ic size={13} paths={paths} />
+    </span>
+  );
   const reloadBinary = () => {
     if (!window.confirm(t("换 bin 重启会中断运行中的会话并加载已安装的新版本。继续？"))) return;
     void ccAction("restart-cc", t("换 bin 重启"));
@@ -1342,11 +1354,11 @@ function TopBar() {
     : <button style={{ ...btnStyle, background: "var(--danger, #ef4444)", color: "#fff", border: "none" }} disabled={state.busy} onClick={() => op("stop", t("停止"))}>{t("停止")}</button>;
   const menuItems = (
     <>
-      {running && <button style={menuBtn} onClick={() => { setMenuOpen(false); reloadBinary(); }}><Ic size={13} paths={ICON.refresh} />{t("换 bin 重启")}</button>}
-      <button style={menuBtn} disabled={state.busy} title={t("热应用 config.toml（POST /api/v1/reload）")} onClick={() => { setMenuOpen(false); void ccAction("reload-cc", "reload"); }}>{t("热应用")}</button>
-      <button style={menuBtn} onClick={() => { setMenuOpen(false); setState({ tab: "system" }); }}>{t("诊断")}</button>
-      <button style={menuBtn} onClick={() => { setMenuOpen(false); setState({ tab: "original" }); }}>{t("原版管理台 ↗")}</button>
-      <button style={menuBtn} disabled={state.loading} title={t("刷新")} onClick={() => { setMenuOpen(false); refreshStatus(); refreshSessions(); refreshMsgLog(); refreshInstall(); }}><Ic size={13} paths={ICON.refresh} />{t("刷新")}</button>
+      {running && <button style={menuBtn} onClick={() => { setMenuOpen(false); reloadBinary(); }}>{menuIcon(ICON.package)}{t("换 bin 重启")}</button>}
+      <button style={menuBtn} disabled={state.busy} title={t("热应用 config.toml（POST /api/v1/reload）")} onClick={() => { setMenuOpen(false); void ccAction("reload-cc", "reload"); }}>{menuIcon(ICON.layers)}{t("热应用")}</button>
+      <button style={menuBtn} onClick={() => { setMenuOpen(false); setState({ tab: "system" }); }}>{menuIcon(ICON.wrench)}{t("诊断")}</button>
+      <button style={menuBtn} onClick={() => { setMenuOpen(false); setState({ tab: "original" }); }}>{menuIcon(ICON.upRight)}{t("原版管理台")}</button>
+      <button style={menuBtn} disabled={state.loading} title={t("刷新")} onClick={() => { setMenuOpen(false); refreshStatus(); refreshSessions(); refreshMsgLog(); refreshInstall(); }}>{menuIcon(ICON.refresh)}{t("刷新")}</button>
     </>
   );
   // 宽窄两态统一：[Start/Stop][Restart][⋯]——实例操作全部收进 ⋯（单一控制点，缺陷 2/11）
@@ -1357,7 +1369,7 @@ function TopBar() {
       <span style={{ position: "relative", display: "inline-flex" }}>
         <button style={btnStyle} title={t("实例操作")} onClick={() => setMenuOpen(!menuOpen)}>⋯</button>
         {menuOpen && (
-          <span style={{ position: "absolute", top: "110%", right: 0, zIndex: 30, display: "flex", flexDirection: "column", gap: 4, background: "var(--bg, #fff)", border: C.border, borderRadius: 10, padding: 8, boxShadow: "0 8px 24px rgba(0,0,0,0.18)", minWidth: 170 }}>
+          <span style={{ position: "absolute", top: "110%", right: 0, zIndex: 30, display: "flex", flexDirection: "column", gap: 2, background: "var(--bg, #fff)", border: C.border, borderRadius: 10, padding: 6, boxShadow: "0 8px 24px rgba(0,0,0,0.18)", minWidth: 190 }}>
             {menuItems}
           </span>
         )}
