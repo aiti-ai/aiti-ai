@@ -266,18 +266,6 @@ export interface ExtensionWidgetItem {
   placement: "aboveEditor" | "belowEditor";
 }
 
-/** A `ctx.ui.notify()` as pi's TUI shows it: a persistent line in the transcript
- * (`showStatus` / `showWarning` / `showError` append to the chat container and never
- * expire; a reopened session shows none, since these lines are display-only there too).
- * `afterCount` anchors the line after the messages that were on screen when the notify
- * arrived; later messages push it up, as pi's TUI does. */
-export interface ExtensionNoticeLine {
-  id: string;
-  message: string;
-  type: "info" | "warning" | "error";
-  afterCount: number;
-}
-
 /** pi's package root does not export these two entry types; the union holds them. */
 export type LabelEntry = Extract<SessionEntry, { type: "label" }>;
 export type UsageEntry = Extract<SessionEntry, { type: "usage" }>;
