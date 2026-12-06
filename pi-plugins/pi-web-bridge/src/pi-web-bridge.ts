@@ -739,6 +739,23 @@ export default function (pi: ExtensionAPI) {
           // its normal empty state).
           return reply(socket, id, true, lastTools);
         }
+        case "ui_rpc_request": {
+          // Attach-side argument completions: forward to the UI layer over
+          // pi.events (REQ_ARG) and route its response back as ui_rpc_result.
+          const rid = String(cmd.id ?? "");
+          const RESP_ARG = REQ_CHANNEL.replace("ui-request", "arg-completions-resp");
+          const REQ_ARG = REQ_CHANNEL.replace("ui-request", "arg-completions-req");
+          const items: unknown = await new Promise((resolve) => {
+            const off = pi.events.on(RESP_ARG, (data: unknown) => {
+              const d = data as { id?: unknown } | undefined;
+              if (d && d.id === rid) { off(); resolve((d as { items?: unknown }).items ?? null); }
+            });
+            setTimeout(() => { off(); resolve(null); }, 3000);
+            pi.events.emit(REQ_ARG, { id: rid, name: String(cmd.name ?? ""), prefix: String(cmd.prefix ?? "") });
+          });
+          return reply(socket, id, true, { type: "ui_rpc_result", id: rid, items });
+        }
+
         case "custom_ui_result":
         case "custom_ui_message":
         case "extension_ui_input": {
