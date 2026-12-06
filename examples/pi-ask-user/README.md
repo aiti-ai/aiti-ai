@@ -65,6 +65,9 @@ the folder where it is, so an edit shows after `/reload`.
   supplement the picks without replacing them. Its answer value is then
   `{ answers: Answer[], note: string }` instead of a plain `Answer[]`; the
   extension unwraps both shapes, and the model reads the note as a `Note:` line.
+- The recap the card shows after answering carries the note too: `📝` plus its
+  first 60 characters on the collapsed line (the full text as the tooltip),
+  and the whole note under `Notes` when the recap is expanded.
 - The answer for each question is `{ selected: string[], other?: string }`. The
   model reads it as text, and the card reads it from the result's `details`.
 - Esc or Cancel declines. An answer that names an option the question does not
