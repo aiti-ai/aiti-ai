@@ -4,6 +4,8 @@
 
 **AITI Web**（`@aiti-ai/pi-web`）是 [pi 编程智能体](https://github.com/earendil-works/pi)的浏览器工作台，也是 [aiti](https://aiti.pw/) 工具生态的基座：页面注入式 AI 调试工具、面向 AI agent 的 MCP 桥，以及持续增长的内置扩展库。
 
+演示源码在 [aiti-ai/aiti-demos](https://github.com/aiti-ai/aiti-demos)；仓内旧的 `demo/` 目录已移除，本仓不再构建它。
+
 ### 为什么要 fork？
 
 上游 [pi-web](https://github.com/agegr/pi-web) 是很优秀的 pi 本地界面——但做一个完整的 AI 开发工作台，光有界面不够：还需要扩展运行时、围绕 git 与队列的会话工具、把本地端口分享出去的服务隧道、页面级调试注入，以及 AI ↔ 页面 ↔ IDE 的深度协作。上游架构留不出这些层的空间，所以本 fork 把它们做成 **63+ 个内置扩展随包分发**——`npm i -g @aiti-ai/pi-web`，整个工作台开箱即用，无需逐个装扩展。
@@ -184,7 +186,6 @@ lib/             会话、智能体、模型、文件、Git 和安全逻辑
 public/          静态资源和 PWA 文件
 bin/             npm CLI 入口及启动参数解析
 docs/            面向用户和贡献者的专题文档
-demo/            仓内历史演示目录；在线演示已独立成仓 → https://github.com/aiti-ai/aiti-demos （部署在 https://demo.aiti.pw）
 ```
 
 架构说明和详细文件地图见 [AGENTS.md](https://github.com/aiti-ai/aiti-ai/blob/main/AGENTS.md)。
