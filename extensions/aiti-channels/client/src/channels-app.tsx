@@ -767,7 +767,7 @@ function TabConfig() {
               {field(t("项目名"), pj.name, (v) => upProj(pi, { name: v }), t("如 atest"))}
               <div style={{ display: "flex", flexDirection: "column", gap: 3, flex: 1, minWidth: 100 }}>
                 <span style={{ fontSize: 10, color: C.muted }}>{t("agent 类型")}</span>
-                <select value={pj.agent || "claudecode"} onChange={(e) => upProj(pi, { agent: e.target.value })} style={{ ...inp, cursor: "pointer" }}>
+                <select value={pj.agent || "piweb"} onChange={(e) => upProj(pi, { agent: e.target.value })} style={{ ...inp, cursor: "pointer" }}>
                   {["piweb", "claudecode", "codex", "cursor", "gemini", "qoder", "opencode"].map((a) => <option key={a} value={a}>{a === "piweb" ? t("piweb（pi-web 会话）") : a}</option>)}
                 </select>
               </div>
