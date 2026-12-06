@@ -11,22 +11,31 @@
  * published tarballs instead (publish.yml probe).
  *
  * Semantics:
- *  - Repo-root link: node_modules/@aiti-ai/ext-shared -> extensions/_shared (relative).
+ *  - Repo-root link: node_modules/@aiti-ai/ext-shared -> extensions/_shared.
  *    Covers host builds (next/tsc) and any consumer without a closer node_modules.
  *  - Per-extension links: for every extensions/<ext> whose package.json declares the
- *    dependency, extensions/<ext>/node_modules/@aiti-ai/ext-shared -> ../../../_shared.
+ *    dependency, extensions/<ext>/node_modules/@aiti-ai/ext-shared -> extensions/_shared.
  *    This level is REQUIRED in practice: extensions/node_modules (the shared BUILD
  *    root, managed by npm) may hold a stale registry copy that would otherwise shadow
  *    the source through ancestor resolution (observed 0.1.29 without the new exports).
  *    Existing correct links are no-ops; wrong-target links or stale registry copies
  *    are replaced (same shadowing rationale as extman's pruneShadowedSharedPackage).
+ *  - All targets are ABSOLUTE. Links are machine-local artifacts (node_modules is
+ *    git-ignored), but their PHYSICAL location may sit behind a symlinked
+ *    node_modules chain (worktree shared roots, /tmp build roots) — a relative
+ *    target computed from the lexical directory dangles there (2026-12-06:
+ *    `ext-shared -> ../../_shared` written through a worktree's extensions/node_modules
+ *    symlink landed in ~/.pi/web-dev/node_modules and resolved to nothing). An
+ *    equivalent but relative existing link is re-created as absolute too, so one
+ *    run converges the whole machine.
  *  - Tolerant: runs from postinstall on ANY machine installing this package. When
  *    extensions/_shared is absent (npm-package installs exclude it from `files`), the
  *    script explains and exits 0. Every failure path exits 0 — a postinstall helper
  *    must never break `npm install`.
  */
 import { existsSync, mkdirSync, readFileSync, readlinkSync, rmSync, symlinkSync, lstatSync, readdirSync, realpathSync, unlinkSync } from "node:fs";
-import { dirname, join, relative, resolve } from "node:path";
+import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { homedir } from "node:os";
 import { fileURLToPath } from "node:url";
 
 const repo = resolve(join(dirname(fileURLToPath(import.meta.url)), ".."));
@@ -48,14 +57,40 @@ function sameTarget(current, expected) {
   }
 }
 
+/** True when `link` is a symlink whose stored target is relative. Absolute targets
+ *  survive any future symlinked-node_modules rearrangement; relative ones only work
+ *  while the lexical and the physical location coincide — they get normalized.
+ *  (Windows junctions have no relative form.) */
+function isRelativeLink(link) {
+  if (process.platform === "win32") return false;
+  try {
+    return lstatSync(link).isSymbolicLink() && !isAbsolute(readlinkSync(link));
+  } catch {
+    return false;
+  }
+}
+
+/** True when `p` lives inside the pi runtime tree (~/.pi/…), which is owned by the
+ *  deployments actually running from it (extman reconcile + shared-layer heal). A
+ *  checkout whose <extensions>/node_modules is symlinked there (a worktree reusing
+ *  the dev shared root) must NOT rewrite that tree: the repaired link would either
+ *  dangle (a relative target computed across the symlink) or point at THIS
+ *  checkout's _shared, silently feeding another instance foreign code. */
+function insideRuntimeRoot(p) {
+  const r = resolve(p);
+  const root = join(homedir(), ".pi");
+  return r === root || r.startsWith(root + sep);
+}
+
 /** Ensure one link points at the shared source. Returns true when in place afterwards.
- *  useAbsolute: required when the parent node_modules chain contains symlinks (e.g. a
- *  per-extension node_modules -> /tmp build root): the runtime resolves the whole chain
- *  through realpath, so a relative target computed from the lexical directory would
- *  dangle; an absolute target survives. */
-function linkOne(link, expected, useAbsolute = false) {
+ *  The target is always absolute: the physical location of `link` may sit behind a
+ *  symlinked node_modules chain (worktree shared roots, /tmp build roots) — a
+ *  relative target computed from the lexical directory would dangle there. An
+ *  equivalent but relative existing link is re-created as absolute too. */
+function linkOne(link, expected) {
   const rel = relative(repo, link);
-  if (sameTarget(link, expected)) {
+  const equivalent = sameTarget(link, expected);
+  if (equivalent && !isRelativeLink(link)) {
     console.log(`[link-shared-deps] ok: ${rel} already points at extensions/_shared`);
     return true;
   }
@@ -83,9 +118,8 @@ function linkOne(link, expected, useAbsolute = false) {
     else rmSync(link, { recursive: true, force: true });
   }
   mkdirSync(dirname(link), { recursive: true });
-  const target = useAbsolute ? expected : relative(dirname(link), expected);
-  symlinkSync(target, link, process.platform === "win32" ? "junction" : "dir");
-  console.log(`[link-shared-deps] linked ${rel} -> ${target}${useAbsolute ? " (absolute: symlinked node_modules chain)" : ""}`);
+  symlinkSync(expected, link, process.platform === "win32" ? "junction" : "dir");
+  console.log(`[link-shared-deps] ${equivalent ? "normalized (relative -> absolute)" : "linked"}: ${rel} -> ${expected}`);
   return true;
 }
 
@@ -99,12 +133,11 @@ try {
   } catch { /* treated below */ }
   if (name !== EXT) skip(`extensions/_shared is not ${EXT} (name=${name || "unreadable"})`);
 
-  const expected = resolve(source);
   const expectedReal = realpathSync(source);
   let linked = 0;
 
   // 1) Repo root: node_modules/@aiti-ai/ext-shared -> extensions/_shared
-  if (linkOne(join(repo, "node_modules", "@aiti-ai", "ext-shared"), expected)) linked++;
+  if (linkOne(join(repo, "node_modules", "@aiti-ai", "ext-shared"), expectedReal)) linked++;
 
   // 1.5) Shared BUILD root: extensions/node_modules (npm-installed dev deps) may hold a
   //      stale registry copy that shadows the source for any importer WITHOUT its own
@@ -112,15 +145,22 @@ try {
   //      bundles and have no node_modules of their own). npm update cannot repair this
   //      level while the registry copy lags the source (unbumped publishes), so mirror
   //      the repo-root fix here with an absolute link — same pattern as inside symlinked
-  //      build roots below.
+  //      build roots below. Skipped when the dir resolves into the pi runtime tree:
+  //      that shared layer belongs to the deployment running there (see above).
   const extsDir = join(repo, "extensions");
-  if (linkOne(join(extsDir, "node_modules", "@aiti-ai", "ext-shared"), expectedReal, true)) linked++;
+  const extsNm = join(extsDir, "node_modules");
+  let extsNmReal = extsNm;
+  try { extsNmReal = realpathSync(extsNm); } catch { /* missing — treated as local */ }
+  if (insideRuntimeRoot(extsNmReal)) {
+    console.log(`[link-shared-deps] skip: ${relative(repo, extsNm)} resolves into ${extsNmReal} (pi runtime tree) — left to the deployment that owns it`);
+  } else if (linkOne(join(extsNm, "@aiti-ai", "ext-shared"), expectedReal)) linked++;
 
   // 2) Per-extension: every extension declaring the dependency needs its resolution to
   //    stop before any stale registry copy. When <ext>/node_modules is itself a symlink
   //    to a shared BUILD root (local mirror of the CI pattern), the link must live
   //    inside that root and be absolute (see linkOne); a plain directory takes a
   //    relative per-extension link.
+  const foreign = [];
   for (const dir of readdirSync(extsDir)) {
     if (dir === "_shared" || dir.startsWith(".")) continue;
     const pj = join(extsDir, dir, "package.json");
@@ -135,8 +175,11 @@ try {
     try {
       nmReal = realpathSync(nmDir);
     } catch { continue; } // no node_modules yet — the root-level link covers resolution
-    const throughSymlink = nmReal !== resolve(nmDir);
-    if (linkOne(join(nmReal, "@aiti-ai", "ext-shared"), expectedReal, throughSymlink)) linked++;
+    if (insideRuntimeRoot(nmReal)) { foreign.push(dir); continue; }
+    if (linkOne(join(nmReal, "@aiti-ai", "ext-shared"), expectedReal)) linked++;
+  }
+  if (foreign.length > 0) {
+    console.log(`[link-shared-deps] skip: ${foreign.length} extension node_modules resolve into the pi runtime tree (${foreign.slice(0, 3).join(", ")}${foreign.length > 3 ? ", …" : ""})`);
   }
 
   console.log(`[link-shared-deps] done: ${linked} link(s) in place`);
