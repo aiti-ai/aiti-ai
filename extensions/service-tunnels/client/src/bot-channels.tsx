@@ -259,6 +259,21 @@ export function BotChannelsColumn() {
     setBusy(false);
   };
 
+  // Delete a project (bot-delete = DELETE project; bot and project are 1:1).
+  // No restart: the mgmt DELETE applies to the running instance, and a
+  // config-only project is removed from config.toml directly.
+  const deleteProject = async (name: string) => {
+    if (!window.confirm(t("mobile.bcDeleteProjectConfirm", { name }))) return;
+    setBusy(true); setErr(""); setMsg("");
+    try {
+      await post("/api/extensions/aiti-channels/bot-delete", { project: name });
+      setMsg(t("mobile.bcProjectDeleted"));
+      setView(null);
+      await probe();
+    } catch (e: any) { setErr(e.message); }
+    setBusy(false);
+  };
+
   const saveDisplay = async () => {
     setBusy(true); setErr(""); setMsg(t("mobile.bcSaving"));
     try {
@@ -381,6 +396,14 @@ export function BotChannelsColumn() {
             {p.platforms.filter((c) => !c.bound).map((c) => (
               <span key={c.type} style={{ ...chip, color: "var(--text-muted)" }}>{c.type} · {t("mobile.bcPendingChip")}</span>
             ))}
+            <button type="button" style={{ ...chip, borderStyle: "dashed", color: "var(--accent)" }}
+              onClick={() => { setView({ picker: true, project: p.name }); setErr(""); setMsg(""); }}>
+              + {t("mobile.bcBindChannel")}
+            </button>
+            <button type="button" style={{ ...chip, color: "#ef4444", marginLeft: "auto" }}
+              disabled={busy} onClick={() => void deleteProject(p.name)}>
+              {t("mobile.bcDeleteProject")}
+            </button>
           </div>
         </div>
       ))}
@@ -565,7 +588,7 @@ export function BotChannelsColumn() {
       </div>
       <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
         <button type="button" style={{ ...chip, borderStyle: "dashed", color: "var(--accent)" }}
-          onClick={() => { setView({ picker: true, project: projects[0]?.name }); setErr(""); setMsg(""); }}>
+          onClick={() => { setView({ picker: true, project: projects.length === 1 ? projects[0].name : undefined }); setErr(""); setMsg(""); }}>
           + {t("mobile.bcBindChannel")}
         </button>
         <button type="button" style={chip} onClick={() => void restartInstance()}>{t("mobile.bcRestart")}</button>
@@ -573,9 +596,20 @@ export function BotChannelsColumn() {
           {t("mobile.bcMoreManagement")}
         </button>
       </div>
-      {picker && (
+      {picker && projects.length > 1 && !view.project ? (
         <div style={{ border: "1px solid var(--border)", borderRadius: 10, padding: "8px 10px", display: "flex", flexDirection: "column", gap: 6 }}>
-          <div style={{ fontSize: 12, fontWeight: 600 }}>{t("mobile.bcPickPlatform")}</div>
+          <div style={{ fontSize: 12, fontWeight: 600 }}>{t("mobile.bcPickProject")}</div>
+          {projects.map((p) => (
+            <button key={p.name} type="button" style={btn} onClick={() => { setView({ picker: true, project: p.name }); setErr(""); setMsg(""); }}>
+              {p.name}
+              <span style={{ color: "var(--text-muted)", fontWeight: 400, marginLeft: 6, fontSize: 10 }}>{p.work_dir || "—"}</span>
+            </button>
+          ))}
+          <button type="button" style={btn} onClick={() => { setView(null); }}>‹ {t("mobile.bcBackToList")}</button>
+        </div>
+      ) : picker && (
+        <div style={{ border: "1px solid var(--border)", borderRadius: 10, padding: "8px 10px", display: "flex", flexDirection: "column", gap: 6 }}>
+          <div style={{ fontSize: 12, fontWeight: 600 }}>{t("mobile.bcPickPlatform")}{view.project ? <span style={{ color: "var(--text-muted)", fontWeight: 400 }}>{` · ${view.project}`}</span> : null}</div>
           {pickerList.length === 0 && <div style={hint}>{t("mobile.botsNoPlatforms")}</div>}
           {pickerList.map((p) => (
             <button key={p} type="button" style={btn} onClick={() => {
