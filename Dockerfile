@@ -10,6 +10,11 @@ RUN npm ci --ignore-scripts
 
 COPY . .
 ENV NEXT_TELEMETRY_DISABLED=1
+# npm ci runs with --ignore-scripts, so the postinstall that links @aiti-ai/ext-shared
+# (extensions/_shared, in-place package source) never fires in the image — extension
+# client sources importing its subpaths (file-name, file-type-icons, …) would fail to
+# resolve. Materialize the repo-root link explicitly before the build.
+RUN node scripts/link-shared-deps.mjs
 RUN npm run build
 # What the npm package holds, as `files` in package.json: no build cache, no dev dependencies.
 RUN rm -rf .next/cache && find .next -name '*.js.map' -delete && npm prune --omit=dev
