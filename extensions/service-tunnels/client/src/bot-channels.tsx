@@ -481,6 +481,7 @@ export function BotChannelsColumn() {
         {feedback}
         {bindType === "weixin" ? (
           <>
+            <div style={hint}>{t("mobile.bcWeixinSharedHint")}</div>
             <div style={{ border: "1px solid var(--border)", borderRadius: 10, padding: 12, textAlign: "center" }}>
               <div style={{ fontSize: 12, color: qr.phase === "done" ? "#16a34a" : "var(--text-muted)", marginBottom: 8 }}>
                 {qr.phase === "done" ? t("mobile.bcScanDone") : qr.data ? t("mobile.bcScanWait") : t("mobile.bcScanStarting")}
