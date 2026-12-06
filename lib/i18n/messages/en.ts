@@ -2246,6 +2246,15 @@ export const enMessages = {
   "settings.themeSlate": "Slate",
   "settings.themeZenburn": "Zenburn",
   "sidebar.newSessionFolderGone": "{path} no longer exists. Choose a folder for a new session",
+  "boot.reconcileTitle": "Installing extension dependencies…",
+  "boot.reconcileBody": "This is the first start of this install: the bundled extensions declare runtime dependencies that npm installs once, into {target}. The page refreshes itself as soon as it finishes.",
+  "boot.reconcileTarget": "~/.pi/web/node_modules (pi-web {version})",
+  "boot.reconcileMore": "… {count} more",
+  "boot.reconcileMeta": "{count} packages · started {time}",
+  "boot.reconcileContinue": "continue without waiting",
+  "boot.reconcileFailed": "Extension dependencies did not finish installing. Extensions that need them stay unavailable.",
+  "boot.reconcileRetry": "Fix the cause (see the server log), then retry: POST /api/extensions/reconcile-deps.",
+  "boot.dismiss": "Dismiss",
   "workspace.startNewSession": "Start a new session",
 } satisfies Record<string, string>;
 
