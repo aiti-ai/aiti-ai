@@ -3919,9 +3919,20 @@ export function App({ open, onClose, initialTab, initialProvider, embedded, vari
     try {
       const d = srvFix(await (await api("/free-install", { method: "POST", ...jsonBody({ id, action }) })).json());
       if (!d.ok) setFreeMsg("❌ " + (d.error || ti("mw.a.137")));
-      else setFreeMsg("✅ " + (d.message || ti("mw.a.530")));
+      else {
+        setFreeMsg("✅ " + (d.message || ti("mw.a.530")));
+        // The package adds or drops a provider in models.json (removal too): the
+        // wizard's own list and the host's model list (composer selector) both read
+        // state cached before this install — the same two refreshes every other
+        // models.json mutation does. Without them the new models only appear after
+        // a page reload.
+        loadStatus();
+        loadNewInfo();
+        invalidateNewModels();
+        try { window.dispatchEvent(new CustomEvent("pi-web:models-changed")); } catch {}
+      }
     } catch (err: any) { setFreeMsg("❌ " + (err?.message || String(err))); } finally { setFreeBusy(""); loadFree(); }
-  }, [loadFree]);
+  }, [loadFree, loadStatus, loadNewInfo]);
 
   const loadCombos = useCallback(async () => {
     try {
