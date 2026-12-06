@@ -252,6 +252,38 @@ function openBrowser(url: string): void {
   else spawn("xdg-open", [url], { windowsHide: true, detached: true, stdio: "ignore" }).unref();
 }
 
+/**
+ * Shared reply path for the web-card frame answers that come back over the attach
+ * socket. Top-level on purpose: a nested `export` is a module parse error and would
+ * take the whole pi CLI down at extension load time.
+ */
+export async function answerUiCommand(
+  cmd: Record<string, unknown>,
+  emit: (payload: Record<string, unknown>) => void,
+): Promise<{ ok: boolean; data?: unknown; error?: string }> {
+  const id = String(cmd.requestId ?? cmd.id ?? "");
+  switch (cmd.type ?? "") {
+    case "custom_ui_result":
+      emit({ id, kind: "result", value: cmd.value });
+      return { ok: true };
+    case "custom_ui_message":
+      emit({ id, kind: "message", message: cmd.message });
+      return { ok: true };
+    case "extension_ui_input":
+      emit({ id, kind: "input", data: String(cmd.data ?? "") });
+      return { ok: true };
+    case "ui_rpc_request": {
+      if (cmd.method === "get_argument_completions") {
+        const items = await getArgumentCompletions(String(cmd.name ?? ""), String(cmd.prefix ?? ""));
+        return { ok: true, data: items ?? null };
+      }
+      return { ok: false, error: `unsupported ui_rpc_request: ${String(cmd.method ?? "")}` };
+    }
+    default:
+      return { ok: false, error: `unsupported command: ${String(cmd.type ?? "")}` };
+  }
+}
+
 export default function (pi: ExtensionAPI) {
   // ── Duplicate-load guard (load-time safe, no pi API) ──────────────────────────────
   // pi can load this plugin twice (settings `packages` + the legacy extensions dir).
@@ -651,37 +683,6 @@ export default function (pi: ExtensionAPI) {
     deactivateUiBridge();
     uiRelayActive = false;
   };
-
-  /**
-   * Shared reply path for the web-card frame answers that come back over the attach
-   * socket. Exported for testing without a socket.
-   */
-  export async function answerUiCommand(
-    cmd: Record<string, unknown>,
-    emit: (payload: Record<string, unknown>) => void,
-  ): Promise<{ ok: boolean; data?: unknown; error?: string }> {
-    const id = String(cmd.requestId ?? cmd.id ?? "");
-    switch (cmd.type ?? "") {
-      case "custom_ui_result":
-        emit({ id, kind: "result", value: cmd.value });
-        return { ok: true };
-      case "custom_ui_message":
-        emit({ id, kind: "message", message: cmd.message });
-        return { ok: true };
-      case "extension_ui_input":
-        emit({ id, kind: "input", data: String(cmd.data ?? "") });
-        return { ok: true };
-      case "ui_rpc_request": {
-        if (cmd.method === "get_argument_completions") {
-          const items = await getArgumentCompletions(String(cmd.name ?? ""), String(cmd.prefix ?? ""));
-          return { ok: true, data: items ?? null };
-        }
-        return { ok: false, error: `unsupported ui_rpc_request: ${String(cmd.method ?? "")}` };
-      }
-      default:
-        return { ok: false, error: `unsupported command: ${String(cmd.type ?? "")}` };
-    }
-  }
 
   const handleCommand = async (socket: Socket, cmd: Record<string, unknown>) => {
     const id = String(cmd.id ?? "");
