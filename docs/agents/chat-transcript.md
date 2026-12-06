@@ -185,3 +185,9 @@ Files: `lib/markdown.ts` (`markdownClobberPrefix`, `rehypeMatchClobberedIds`, `j
 
 ## Exported session HTML
 - `/api/sessions/[id]/export` delegates to pi's export helper and returns its HTML unchanged. pi 1.5.0's template walks the tree iteratively, so very deep linear sessions no longer overflow the browser call stack; pi-web's string patch for that was removed when it stopped matching.
+
+## Extension notices (`ctx.ui.notify`)
+- A one-line notice is a toast at the top right of the chat column (`NoticeShelf` / `NoticeToastCard`, `components/ChatWindow.tsx`): at most 5, 5s each with the countdown paused while hovered or focused, dismissed by tap, flick-up or ✕. The queue (inline in `hooks/useAgentSession.ts`, the fork's copy of `lib/notice-queue.ts`) also keeps extension startup replay idempotent.
+- A multi-line notice — a command's list or help text, `/vault list` — is a floating window instead (`NoticeFloatCard`): the first line is its title bar (the `data-ext-float-drag` handle, first line ellipsized), the rest scrolls inside the panel. The hook marks it `sticky: message.includes("\n")`; aiti-float then owns the box (`data-ext-float-pos="asis"` keeps it at the top right, `data-ext-float-key="pi-web-notice"` remembers where it was put, `data-ext-float-full="1"` fills the viewport on phones) and injects ⛶. Without the extension it renders as a taller card in the shelf.
+- A sticky notice skips the 5s countdown: it stays until ✕. A new one retires the previous window (visible or still queued), since both would restore the same remembered geometry.
+- Both kinds are display-only: a reload shows notices again only through the wrapper's recent-notice replay (`docs/agents/sessions.md`), never from the session file.
