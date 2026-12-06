@@ -15,7 +15,7 @@ import { homedir, tmpdir } from "node:os";
 import { createServer, type Server } from "node:net";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
-import { closeSync, existsSync, mkdirSync, openSync, readFileSync, readSync, renameSync, writeFileSync } from "node:fs";
+import { closeSync, existsSync, mkdirSync, openSync, readFileSync, readSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { appendFile, open, readdir, stat, truncate } from "node:fs/promises";
 import { RpcChildHost, toInteractionRequest, toExtensionUIResponse, UI_METHODS_NEEDING_ANSWER, shutdownChild, RPC_CTRL_TIMEOUT_MS, type ExtensionUIRequest } from "./fork-rpc/wire.ts";
 // 远端 pi 协议队列 queueManage 适配（共享层 _shared/pi-fork-rpc/remote-queue.ts，副本随扩展部署——改动须双向同步）
@@ -1637,7 +1637,13 @@ export class PiSpawnHandle extends RpcChildHost {
     this.uiClient = null;
     try { this.uiServer?.close(); } catch { /* already gone */ }
     this.uiServer = null;
+    // The socket file must not outlive the handle: paths are per-spawn UUIDs, so
+    // leftovers are pure litter in tmpdir (one per stopped UI-bridged session).
+    const path = this.uiSocketPath;
     this.uiSocketPath = null;
+    if (path && !path.startsWith("\\\\.")) {
+      try { unlinkSync(path); } catch { /* already gone */ }
+    }
   }
 
   protected override markDead(reason: string): void {
