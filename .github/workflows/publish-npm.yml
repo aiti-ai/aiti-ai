@@ -154,14 +154,17 @@ jobs:
           (cd packages/aiti-devtools-core && npm pack --pack-destination "$PKGS")
           # secret-* engines are extension runtime deps (aiti-secret-vault) and are
           # published by this same workflow — vendor them so a first publish (not yet
-          # on npmjs) can still build the shared extension root.
+          # on npmjs) can still build the shared extension root. Same for tts-polyphone
+          # (first-publish of a new version while consumers already reference it).
           (cd packages/secret-mask-core && npm pack --pack-destination "$PKGS")
           (cd packages/secret-vault-core && npm pack --pack-destination "$PKGS")
+          (cd packages/tts-polyphone && npm pack --pack-destination "$PKGS")
           SHARED_TGZ=$(ls "$PKGS"/aiti-ai-ext-shared-*.tgz | head -1)
           BRIDGE_TGZ=$(ls "$PKGS"/aiti-ai-aiti-bridge-*.tgz | head -1)
           CORE_TGZ=$(ls "$PKGS"/aiti-ai-aiti-devtools-core-*.tgz | head -1)
           SECRET_MASK_TGZ=$(ls "$PKGS"/aiti-ai-secret-mask-core-*.tgz | head -1)
           SECRET_VAULT_TGZ=$(ls "$PKGS"/aiti-ai-secret-vault-core-*.tgz | head -1)
+          TTS_TGZ=$(ls "$PKGS"/aiti-ai-tts-polyphone-*.tgz | head -1)
           node scripts/collect-extension-deps.mjs --out "$BUILD/package.json" \
             --override "@superdoc/docx-engine@0.31.0" \
             --file "@aiti-ai/ext-shared=$SHARED_TGZ" \
@@ -169,6 +172,7 @@ jobs:
             --file "@aiti-ai/aiti-devtools-core=$CORE_TGZ" \
             --file "@aiti-ai/secret-mask-core=$SECRET_MASK_TGZ" \
             --file "@aiti-ai/secret-vault-core=$SECRET_VAULT_TGZ" \
+            --file "@aiti-ai/tts-polyphone=$TTS_TGZ" \
             --file "@aiti-ti/ddns=$PWD/vendor/npm/aiti-ti-ddns-0.2.0.tgz"
           npm install --prefix "$BUILD" --legacy-peer-deps --no-audit --no-fund --loglevel=error
           # 仓根 postcss.config.mjs（tailwind v4）被扩展 vite 向上搜索命中；PostCSS 从 config
