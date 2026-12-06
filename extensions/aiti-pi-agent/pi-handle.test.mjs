@@ -1071,6 +1071,9 @@ test("get_argument_completions: the child answers over the UI socket", async () 
   const items = await h.getArgumentCompletions("vault", "l");
   sock.end();
   rmSync(path, { force: true });
+  // The handle owns the listening socket: dispose must close it (the production
+  // leak this guards against is one listening unix socket per stopped session).
+  await h.dispose();
   assert.deepEqual(items, [{ value: "list", label: "list — aliases" }]);
   assert.equal(seen[0].type, "ui_rpc_request");
   assert.equal(seen[0].method, "get_argument_completions");
