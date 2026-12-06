@@ -19,7 +19,7 @@
 ```bash
 # 基础镜像：浏览器打开 http://localhost:30144 即完整工作台
 docker run -d --name aiti --init \
-  -p 30144:30142 \
+  -p 30144:30141 \
   -v aiti_data:/opt/aiti/data \
   -v aiti_agent:/opt/aiti/agent \
   -v ~/my-project:/workspace \
@@ -49,7 +49,7 @@ full 的额外阶段由 `AITI_PHASES` 控制（见 §4）。
 
 | 端口 | 服务 | 默认 |
 |---|---|---|
-| 30142 | pi-web 主界面 | 必须映射 |
+| 30141 | pi-web 主界面 | 必须映射 |
 | 8777 | aiti-bridge（页面注入 / MCP / agent REST） | 使用外部 agent / 注入时映射 |
 | 8767 | ASR WS/HTTP（full） | full 默认开启；按需映射 |
 | 6080 | noVNC 网页桌面（full） | 仅回环，按需映射 |
@@ -66,7 +66,7 @@ full 的额外阶段由 `AITI_PHASES` 控制（见 §4）。
 | `AITI_PHASES` | `piweb,bridge` | 逗号分隔：`piweb,bridge,gui,asr,term`。gui/asr/term 仅在 full 实现（core 记日志跳过） |
 | `PUID`/`PGID` | 1000 | 运行 uid/gid（与宿主用户对齐，挂载目录即插即用）。⚠ 不要用 `UID`（bash 只读内建） |
 | `TZ` | UTC | 如 `Asia/Shanghai` |
-| `AITI_PIWEB_PORT` / `AITI_BRIDGE_PORT` | 30142 / 8777 | 容器侧端口；HEALTHCHECK 自动跟随 |
+| `AITI_PIWEB_PORT` / `AITI_BRIDGE_PORT` | 30141 / 8777 | 容器侧端口；HEALTHCHECK 自动跟随 |
 | `AITI_MODE` | auto | `core`/`full`/`auto`（按镜像层标记）；在 full 镜像上设 core 会降级为基础阶段 |
 | `AITI_DEV` | 0 | `1` = 挂载源码并跑 `next dev` 热重载（开发模式） |
 | `AITI_SKIP_CHOWN` | 0 | `1` = 用 `--user` 直接启动时跳过 root 初始化 |
@@ -87,7 +87,7 @@ full 的额外阶段由 `AITI_PHASES` 控制（见 §4）。
 
 ```bash
 docker run -d --name aiti --init \
-  -p 127.0.0.1:30144:30142 -p 127.0.0.1:18777:8777 \
+  -p 127.0.0.1:30144:30141 -p 127.0.0.1:18777:8777 \
   -e PI_WEB_ALLOWED_HOSTS="pi.example.com,aiti.pi.example.com" \
   -e PI_WEB_BASE_DOMAIN="pi.example.com:8443" \
   -e AITI_BASE_URL="https://aiti.pi.example.com:8443" \

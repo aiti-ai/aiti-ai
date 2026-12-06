@@ -5,7 +5,7 @@ services:
     image: aitiai/pi-web:full        # or :core (base)
     container_name: aiti
     ports:
-      - "30142:30142"            # pi-web (required)
+      - "30141:30141"            # pi-web (required)
       - "8777:8777"              # aiti-bridge (optional, external MCP)
       # GUI/CDP/RDP/tunnel ports are not mapped by default (secure defaults, design §5 R5); open as needed:
       # - "6080:6080"  noVNC · "5900:5900" VNC · "9222:9222" CDP · "3389:3389" RDP · "7681:7681" ttyd

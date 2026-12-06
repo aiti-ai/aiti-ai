@@ -162,11 +162,22 @@ if [[ "$TARGET" == "full" ]]; then
     echo "[build] gitee binary mirror: ${GITEE_BIN_BASE}"
   fi
 fi
-docker build ${PLATFORM_ARG+"${PLATFORM_ARG[@]}"} "${EXTRA_ARGS[@]}" \
-  -f "$STAGE/docker/Dockerfile.${TARGET}" \
-  -t "$TAG" \
-  "$STAGE"
+if [[ "$PLATFORM" == *,* ]]; then
+  # More than one platform: only buildx can produce a multi-arch manifest, and such a
+  # build has no single local image — it must be pushed straight to the registry.
+  [[ "${PUSH:-0}" = "1" ]] || { echo "[build] multi-platform needs PUSH=1 (buildx --push)"; exit 1; }
+  echo "[build] multi-platform: ${PLATFORM} -> ${TAG}"
+  docker buildx build --platform "$PLATFORM" --push "${EXTRA_ARGS[@]}" \
+    -f "$STAGE/docker/Dockerfile.${TARGET}" \
+    -t "$TAG" \
+    "$STAGE"
+else
+  docker build ${PLATFORM_ARG+"${PLATFORM_ARG[@]}"} "${EXTRA_ARGS[@]}" \
+    -f "$STAGE/docker/Dockerfile.${TARGET}" \
+    -t "$TAG" \
+    "$STAGE"
+fi
 
 echo "[build] done: ${TAG}"
 echo "[build] smoke (design §4.1 step 4):"
-echo "  docker run --rm -p 30142:30142 -v aiti-data:/opt/aiti -v ~/workspace:/workspace ${TAG}"
+echo "  docker run --rm -p 30141:30141 -v aiti-data:/opt/aiti -v ~/workspace:/workspace ${TAG}"
