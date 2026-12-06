@@ -338,11 +338,13 @@ for (const { dir, pkgDir, pjPath, p } of pkgs) {
     const REPO_URL = "git+https://github.com/aiti-ai/aiti-ai.git";
     const repoDir = pkgDir.startsWith(ROOT + sep)
       ? `extensions/${basename(pkgDir)}`
-      : pkgDir.startsWith(join(REPO, "packages") + sep)
-        ? `packages/${basename(pkgDir)}`
-        : pkgDir.startsWith(join(REPO, "integrations") + sep)
-          ? `integrations/${relative(join(REPO, "integrations"), pkgDir).split(sep).join("/")}`
-          : `pi-plugins/${basename(pkgDir)}`;
+      : pkgDir.startsWith(join(REPO, "examples") + sep)
+        ? `examples/${relative(join(REPO, "examples"), pkgDir).split(sep).join("/")}`
+        : pkgDir.startsWith(join(REPO, "packages") + sep)
+          ? `packages/${basename(pkgDir)}`
+          : pkgDir.startsWith(join(REPO, "integrations") + sep)
+            ? `integrations/${relative(join(REPO, "integrations"), pkgDir).split(sep).join("/")}`
+            : `pi-plugins/${basename(pkgDir)}`;
     let metaChanged = false;
     if (!p.repository) { p.repository = { type: "git", url: REPO_URL, directory: repoDir }; metaChanged = true; }
     if (!p.homepage) { p.homepage = "https://github.com/aiti-ai/aiti-ai#readme"; metaChanged = true; }
