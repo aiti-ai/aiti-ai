@@ -87,6 +87,10 @@ COPY pi-web /opt/aiti/app
 RUN cd /opt/aiti/app \
     && npm config set registry "${NPM_MIRROR}" \
     && (npm ci --no-audit --no-fund || npm install --no-audit --no-fund) \
+    && rm -rf node_modules/@aiti-ai/ext-shared \
+    # The npm tarball excludes extensions/_shared, so postinstall's link is dead;
+    # install the published package instead (bump this pin with each ext-shared release).
+    && npm install --no-save --no-audit --no-fund --loglevel=error --registry https://registry.npmjs.org/ @aiti-ai/ext-shared@0.1.33 \
     && NEXT_OUTPUT_STANDALONE=1 npm run build \
     && cp -r .next/static .next/standalone/.next/static \
     && cp -r public .next/standalone/public \
