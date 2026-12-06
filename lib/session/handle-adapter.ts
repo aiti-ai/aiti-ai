@@ -298,6 +298,12 @@ export class HandleSessionAdapter implements WrappedSessionLike {
       this.bufferAsk(event, type);
       return;
     }
+    // Ask frames are buffered even while being delivered live: a page reload
+    // drops the listener, and the next connect replays from this buffer — a
+    // card that was delivered only live would be lost mid-question (TUI
+    // attach, where the agent keeps waiting on the answer). bufferAsk's
+    // dedupe/close-eviction keeps the buffer honest.
+    if (PENDING_ASK_EVENTS.has(type)) this.bufferAsk(event, type);
     for (const l of this.listeners) l(event as Parameters<Listener>[0]);
   }
 

@@ -1523,8 +1523,13 @@ export class PiSpawnHandle extends RpcChildHost {
   /** Take the ui-bridge listen over on an attach facade: the socket file may be a
    *  leftover of a dead spawn host (nobody listening) — remove the stale file first
    *  (unix only; named pipes don't litter), then serve. A race with another live
-   *  listener degrades to EADDRINUSE which the server's error handler ignores. */
+   *  listener degrades to EADDRINUSE which the server's error handler ignores.
+   *  A fresh server restarts the classification from scratch: the old child
+   *  connection died with the previous owner, so the latch must reset — the
+   *  child's backoff reconnect otherwise lands as a "peer" forever. */
   takeOverUiBridgeServer(path: string): void {
+    this.uiChildEverConnected = false;
+    if (this.uiClient) this.uiClient = null;
     if (!path.startsWith("\\\\.\\")) {
       try { unlinkSync(path); } catch { /* absent */ }
     }
