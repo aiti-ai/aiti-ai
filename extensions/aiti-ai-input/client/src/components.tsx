@@ -213,11 +213,22 @@ export function MarksBar() {
 }
 
 // 收藏联想宿主：sug 处理器由 initSuggest(ctx.apiUrl) 创建、entry 装配时传入
-export function SuggestHost({ sug, menuOpen = false }: { sug: { onInput: (e: Event) => void; onKeyDown: (e: KeyboardEvent) => void; sugClose: () => void; onHostValueWritten?: () => Promise<void>; SUG: { timer: any; ta: HTMLTextAreaElement | null; items: any[]; anchor: { ta: HTMLTextAreaElement; left: number; top: number; scrollTop: number } | null } }; menuOpen?: boolean }) {
+export function SuggestHost({ sug, menuOpen = false, commandsCount = 0 }: { sug: { onInput: (e: Event) => void; onKeyDown: (e: KeyboardEvent) => void; sugClose: () => void; onHostValueWritten?: () => Promise<void>; onCommandsArrived?: () => void; SUG: { timer: any; ta: HTMLTextAreaElement | null; items: any[]; anchor: { ta: HTMLTextAreaElement; left: number; top: number; scrollTop: number } | null } }; menuOpen?: boolean; commandsCount?: number }) {
   // The host menu (slash picker / command argument palette) owns the composer: drop the candidates.
   useEffect(() => {
     if (menuOpen) sug.sugClose();
   }, [menuOpen, sug]);
+  // The host command list arrives asynchronously (typing "/" on a fresh page starts a session
+  // + get_commands round-trip) and the palette may already have rendered from the stale empty
+  // list. When the loaded count changes while the palette is open, reschedule once so the
+  // commands show up without waiting for the next keystroke (event-driven, no polling).
+  const prevCommandsCount = useRef(-1);
+  useEffect(() => {
+    if (commandsCount === prevCommandsCount.current) return;
+    const firstRender = prevCommandsCount.current === -1;
+    prevCommandsCount.current = commandsCount;
+    if (!firstRender && commandsCount > 0) sug.onCommandsArrived?.();
+  }, [commandsCount, sug]);
   useEffect(() => {
     const onInput = (e: Event) => sug.onInput(e);
     const onKeyDown = (e: KeyboardEvent) => sug.onKeyDown(e);
