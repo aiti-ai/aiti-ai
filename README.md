@@ -170,7 +170,7 @@ npx @aiti-ai/pi-web@latest
 - **Web cards for extensions**: a pi extension can draw its tool calls and commands as cards in the chat or a side tab, and keeps its TUI in the pi CLI. Try the two examples, then start a new session; it tells you what to run:
 
   ```bash
-  pi install npm:@agegr/pi-ask-user
+  pi install npm:@aiti-ai/pi-ask-user
   pi install npm:@agegr/pi-tic-tac-toe
   ```
 
