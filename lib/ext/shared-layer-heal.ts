@@ -19,7 +19,7 @@
  * forms (Docker / bare npm) have no repo checkout → the guard fails and this
  * is a no-op; they rely on the normal publish → reconcile path instead.
  */
-import { copyFileSync, existsSync, readdirSync, readFileSync, renameSync, statSync } from "fs";
+import { copyFileSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, unlinkSync } from "fs";
 import { dirname, join } from "path";
 import { webRoot, extensionsRoot } from "./data-dir.ts";
 
@@ -29,7 +29,13 @@ import { webRoot, extensionsRoot } from "./data-dir.ts";
  * a missing relative module), not an ordinary TypeError from extension code
  * (a plain "x.y is not a function" bug must NOT trigger file copies).
  */
-const HEALABLE = /\(0\s*,\s*[\w$][\w$.]*\) is not a function|Cannot find module '\.\/|Cannot find module '\.\.\//;
+// The bare-specifier branch is deliberately narrow to the shared package itself:
+// a missing `@aiti-ai/ext-shared/...` export means the shared-root copy predates the
+// deployed code (stale package OR a dangling link at the slot) — both are healed by
+// converging from the repo source. Arbitrary bare specifiers (e.g. `react`) stay out:
+// a genuinely wrong dependency declaration is a manifest bug, not something to fix
+// by copying files.
+const HEALABLE = /\(0\s*,\s*[\w$][\w$.]*\) is not a function|Cannot find module '\.\/|Cannot find module '\.\.\/|Cannot find module '@aiti-ai\/ext-shared\//;
 
 export function healCandidate(failures: Map<string, string>): boolean {
   for (const msg of failures.values()) {
@@ -48,9 +54,18 @@ const COPYABLE = /\.(ts|mjs|js|cjs)$/;
  * package.json is never touched (the installed version stays npm-owned and the
  * next publish/reconcile converges it).
  *
+ * A DANGLING symlink at the shared-root slot (observed 2026-12-06: a relative
+ * `ext-shared -> ../../_shared` written through a symlinked build root — the old
+ * existsSync guard treated it as "not installed" and gave up, defeating the heal
+ * exactly when it was needed) is removed and the full package is materialized
+ * from the repo source instead (see materializeFromRepo). A LIVE symlink is left
+ * alone: it already points at an authoritative tree. An EMPTY slot (never
+ * installed) is materialized too — with a repo checkout present there is no
+ * reason to leave the extension broken until the next reconcile.
+ *
  * Writes go through temp-file + rename so a concurrent jiti read can never see
- * a half-written file. Returns the number of files copied; 0 when any guard
- * fails (no repo checkout, package name mismatch, shared root not installed).
+ * a half-written file. Returns the number of files written; 0 when any guard
+ * fails (no repo checkout, package name mismatch, live non-package slot).
  */
 export function syncSharedLayerFromRepo(cwd = process.cwd()): number {
   const repoShared = join(cwd, "extensions", "_shared");
@@ -63,6 +78,16 @@ export function syncSharedLayerFromRepo(cwd = process.cwd()): number {
   if (name !== "@aiti-ai/ext-shared") return 0;
   const sharedRoot = dirname(extensionsRoot());
   const target = join(sharedRoot, "node_modules", "@aiti-ai", "ext-shared");
+  let st: ReturnType<typeof lstatSync> | null = null;
+  try { st = lstatSync(target); } catch { /* absent */ }
+  if (st?.isSymbolicLink()) {
+    let live = false;
+    try { live = statSync(target).isDirectory(); } catch { /* dangling */ }
+    if (live) return 0; // live link (e.g. at the repo source) is already authoritative — nothing to heal
+    try { unlinkSync(target); } catch { return 0; }
+    st = null; // dangling link cleared — fall through to materialize a full package
+  }
+  if (!st) return materializeFromRepo(repoShared, target);
   if (!existsSync(join(target, "package.json"))) return 0;
   let copied = 0;
   for (const file of readdirSync(repoShared)) {
@@ -93,6 +118,43 @@ export function syncSharedLayerFromRepo(cwd = process.cwd()): number {
     }
   }
   return copied;
+}
+
+/**
+ * Materialize a FULL package from the repo `_shared` source at the shared-root
+ * slot (nothing usable there: never installed, or a dangling link just cleared).
+ * Unlike the overwrite path, package.json MUST be copied — the exports subpath
+ * map lives there and bare-specifier resolution (`@aiti-ai/ext-shared/...`)
+ * depends on it. Staged into a sibling temp dir and renamed into place, so a
+ * concurrent reader either sees the old (broken) state or the complete package,
+ * never an intermediate one. Same top-level file set as the overwrite path
+ * (code files only — subdirectories like icons/ are client-build concerns).
+ */
+function materializeFromRepo(repoShared: string, target: string): number {
+  const staging = `${target}.materialize-${process.pid}-${Date.now()}`;
+  try {
+    mkdirSync(staging, { recursive: true });
+    copyFileSync(join(repoShared, "package.json"), join(staging, "package.json"));
+    let copied = 1;
+    for (const file of readdirSync(repoShared)) {
+      if (!COPYABLE.test(file) || /\.test\.(mjs|js|cjs|ts)$/.test(file)) continue;
+      const src = join(repoShared, file);
+      let isFile = false;
+      try {
+        isFile = statSync(src).isFile();
+      } catch {
+        continue;
+      }
+      if (!isFile) continue;
+      copyFileSync(src, join(staging, file));
+      copied++;
+    }
+    renameSync(staging, target);
+    return copied;
+  } catch {
+    try { rmSync(staging, { recursive: true, force: true }); } catch { /* best effort */ }
+    return 0;
+  }
 }
 
 /** webRoot re-exported for tests (env-matrix assertions). */
