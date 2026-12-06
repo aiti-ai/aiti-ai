@@ -58,6 +58,11 @@ function connectSocket(path: string): Promise<Socket> {
 
 // ============================================================================
 
+/** extension_ui_request methods that block until the page answers. Those are the
+ *  only frames worth replaying to a page that connects late; fire-and-forget
+ *  notices (notify / setStatus / setWidget / setTitle) are dropped after emit. */
+const UI_REPLAYABLE_METHODS = new Set(["custom", "select", "confirm", "input", "editor"]);
+
 /** 导出仅供单测直接驱动（宿主 loader 只消费 default 导出）。 */
 export class AttachSessionHandle {
   readonly source = "aiti-attach-agent/attach";
@@ -77,7 +82,10 @@ export class AttachSessionHandle {
 
   /** Outstanding component-UI frames (rpc-ui-bridge), kept for connect-time
    *  replay: a page that (re)loads mid-question gets the open cards from the
-   *  adapter's ctor replay. Close frames evict; open frames upsert by id. */
+   *  adapter's ctor replay. Close frames evict; open frames upsert by id.
+   *  Only answer-waiting methods are kept — bare notices (notify / setStatus /
+   *  setWidget / setTitle) are fire-and-forget: replaying them would pop stale
+   *  cards on every reconnect and the list would grow for the session's life. */
   private uiFrames: Array<Record<string, unknown>> = [];
 
   constructor(id: string, socketPath: string, cwd = "") {
@@ -212,9 +220,12 @@ export class AttachSessionHandle {
     }
     if (msg.type === "extension_ui_request" && typeof msg.id === "string") {
       const id = msg.id as string;
+      // Same contract as PiSpawnHandle.pendingExtensionUiFrames: replay only what
+      // waits for an answer. Notices never close, so keeping them would leak.
+      const answerable = UI_REPLAYABLE_METHODS.has(String(msg.method ?? ""));
       this.uiFrames = [
         ...this.uiFrames.filter((f) => f.id !== id),
-        ...(msg.closed !== true ? [msg] : []),
+        ...(msg.closed !== true && answerable ? [msg] : []),
       ];
     }
     if (typeof msg.type === "string") {
