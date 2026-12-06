@@ -10,6 +10,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import * as fs from "node:fs";
+import * as http from "node:http";
 import * as os from "node:os";
 import * as path from "node:path";
 import * as zlib from "node:zlib";
@@ -200,6 +201,49 @@ test("env override repoints the release source (rollback / testing path)", () =>
 test("justget races mirrors for archives above the 1 MB override", () => {
   assert.equal(installer.JUSTGET_OPTIONS.sizeThreshold, 1048576);
   assert.ok(installer.JUSTGET_OPTIONS.connectTimeout <= 10000);
+});
+
+// --- pickDownloadSource（2026-12-06：主源卡块导致 64s → 实测 Gitee 10s） ---
+/** Tiny local server: full 256 KB body after an optional delay (Gitee answers
+ *  200 to ranged requests, so the probe must not depend on 206). */
+function probeServer(delayMs) {
+  return new Promise((resolve) => {
+    const size = 262144;
+    const srv = http.createServer((req, res) => {
+      setTimeout(() => {
+        res.writeHead(200, { "Content-Length": String(size) });
+        res.end(Buffer.alloc(size, 7));
+      }, delayMs);
+    });
+    srv.listen(0, "127.0.0.1", () => resolve({ srv, url: `http://127.0.0.1:${srv.address().port}/archive.zip` }));
+  });
+}
+
+test("pickDownloadSource promotes the faster source to primary", async () => {
+  const slow = await probeServer(700);
+  const fast = await probeServer(0);
+  try {
+    // first arg = GitHub order; the fast source is the "mirror" here and must win
+    const { primary, mirror } = await installer.pickDownloadSource(slow.url, fast.url, 2000);
+    assert.equal(primary, fast.url);
+    assert.equal(mirror, slow.url);
+  } finally {
+    slow.srv.close();
+    fast.srv.close();
+  }
+});
+
+test("pickDownloadSource keeps the default order when no source answers", async () => {
+  const a = await probeServer(5000);
+  const b = await probeServer(5000);
+  try {
+    const { primary, mirror } = await installer.pickDownloadSource(a.url, b.url, 300);
+    assert.equal(primary, a.url);
+    assert.equal(mirror, b.url);
+  } finally {
+    a.srv.close();
+    b.srv.close();
+  }
 });
 
 // --- compareVersionTags（2026-12-02：本地领先不得误报「有新版本」） ---
