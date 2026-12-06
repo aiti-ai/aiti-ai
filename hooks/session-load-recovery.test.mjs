@@ -30,3 +30,22 @@ test("ChatWindow error page offers an in-page retry instead of a dead end", () =
   assert.ok(chatWindowSource.includes("isTransportLoadError(error)"), "transport errors map to the friendly line");
   assert.ok(chatWindowSource.includes('t("chat.sessionLoadNetworkError")'), "transport errors use the localized message");
 });
+
+test("a transient transport failure waits out a grace period before the error page", () => {
+  assert.ok(chatWindowSource.includes("export const SESSION_LOAD_ERROR_GRACE_MS = 5_000"), "one grace constant for the error page");
+  assert.ok(
+    chatWindowSource.includes("setTimeout(() => setLoadErrorRevealed(true), SESSION_LOAD_ERROR_GRACE_MS)"),
+    "the grace timer reveals the error page when the stall persists",
+  );
+  assert.ok(
+    chatWindowSource.includes("error && (!transportLoadError || loadErrorRevealed)"),
+    "non-transport errors stay immediate; transport errors wait for the timer",
+  );
+  assert.ok(
+    chatWindowSource.includes('if (error) {\n    // Grace period'),
+    "during the grace period the loading line stands in for the error page",
+  );
+  assert.ok(hookSource.includes("const SESSION_LOAD_RETRY_DELAY_MS = 3_000"), "the hook retries the read once on a short timer");
+  assert.ok(hookSource.includes("sessionLoadDelayedRetryArmedRef"), "the delayed retry is armed once per outage, never chained");
+  assert.ok(!/setInterval\([^)]*(?:retry|Retry)/.test(hookSource), "the retry stays one-shot, not a poll");
+});
