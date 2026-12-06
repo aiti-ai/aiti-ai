@@ -17,12 +17,6 @@ workflows:
     '.github/workflows/codeql.yml':
         - 'actions/checkout@v4.4.0'
         - 'github/codeql-action@v3.39.5'
-    '.github/workflows/demo-pages.yml':
-        - 'actions/checkout@v4.4.0'
-        - 'actions/configure-pages@v5.0.0'
-        - 'actions/deploy-pages@v4.0.5'
-        - 'actions/setup-node@v4.4.0'
-        - 'actions/upload-pages-artifact@v3.0.1'
     '.github/workflows/dependency-review.yml':
         - 'actions/dependency-review-action@v4.9.0'
     '.github/workflows/package-inspect.yml': []

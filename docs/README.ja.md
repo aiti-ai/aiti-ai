@@ -4,6 +4,8 @@
 
 **AITI Web**（`@aiti-ai/pi-web`）は、[pi コーディングエージェント](https://github.com/earendil-works/pi) 向けのブラウザーワークベンチで、[aiti](https://aiti.pw/) ツールエコシステムの基盤です：ページインジェクション型 AI デバッグツール、AI エージェント向け MCP ブリッジ、そして拡大を続けるバンドル拡張機能ライブラリ。
 
+デモのソースは [aiti-ai/aiti-demos](https://github.com/aiti-ai/aiti-demos) にあります。リポジトリ内の旧 `demo/` ディレクトリは削除され、このリポジトリではビルドしません。
+
 ### なぜフォークしたのか
 
 上流の [pi-web](https://github.com/agegr/pi-web) は pi の優れたローカル UI ですが、完全な AI 開発ワークベンチには UI だけでは不十分です：拡張機能ランタイム、git とキューを取り巻くセッションツール、ローカルポートを共有するサービストンネル、ページレベルのデバッグインジェクション、AI ↔ ページ ↔ IDE の深い連携が必要です。上流のアーキテクチャではこれらの層のための余地がなかったため、このフォークではそれらを **63 以上のバンドル拡張機能**としてパッケージに同梱しています。`npm i -g @aiti-ai/pi-web` するだけでワークベンチ全体が揃い、拡張機能を個別にインストールする必要はありません。
@@ -180,7 +182,6 @@ lib/             セッション、エージェント、モデル、ファイル
 public/          静的アセットと PWA ファイル
 bin/             npm CLI エントリポイントと起動オプションの解析
 docs/            ユーザーおよびコントリビューター向けの個別ガイド
-demo/            リポジトリ内の旧デモ。公開デモは別リポジトリ → https://github.com/aiti-ai/aiti-demos （https://demo.aiti.pw で配信中）
 ```
 
 アーキテクチャの説明と詳細なファイルマップについては [AGENTS.md](https://github.com/aiti-ai/aiti-ai/blob/main/AGENTS.md) を参照してください。

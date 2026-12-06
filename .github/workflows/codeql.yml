@@ -67,7 +67,6 @@ jobs:
             **/*.test.js
             **/*.spec.mjs
             **/*.spec.ts
-            demo/**
             **/demo/**
             **/demos/**
             **/examples/**

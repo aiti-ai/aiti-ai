@@ -11,12 +11,12 @@
 // rewrites (providerName mapping, StreamingActionButton, custom top bar, the
 // WeChat-style mobile send …) also show up here. Triage each line:
 //   • fork-intentional  → note it in the PR/commit message, move on
-//   • merge loss        → restore the upstream form (and check the demo mirror)
+//   • merge loss        → restore the upstream form (and re-check the pinned guards)
 // Pair it with the pins: ChatInput.mobile-send / ChatInput.composer-shrink-chain /
 // AppShell.topbar-dedup / AppShell.mobile-toolbar — see the merge guard notes in the private source workspace.
 
 import { execSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 
 const args = process.argv.slice(2);
 const flag = (name) => {
@@ -49,6 +49,11 @@ for (let i = 0; i < args.length; i++) {
   if (args[i] === "--file") fileArgs.push(args[i + 1]);
 }
 const files = fileArgs.length ? fileArgs : DEFAULT_FILES;
+
+if (existsSync("demo")) {
+  console.error("legacy demo/ is back after the upstream merge — run `git rm -r demo` (live demo: aiti-ai/aiti-demos)");
+  process.exit(1);
+}
 
 const norm = (s) => s.replace(/\s+/g, " ").trim();
 let hadMissing = false;

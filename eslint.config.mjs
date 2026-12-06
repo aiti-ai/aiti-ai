@@ -2,15 +2,13 @@ import coreWebVitals from "eslint-config-next/core-web-vitals";
 import typescript from "eslint-config-next/typescript";
 
 const eslintConfig = [
-  // demo/ is a separate Next.js project with its own lint config.
   // extensions/ hosts the aiti extension packages (full sources). They are independent
-  // projects with their own build/lint lifecycle — same policy as demo/. See AGENTS.md
-  // "extensions/".
+  // projects with their own build/lint lifecycle. See AGENTS.md "extensions/".
   // pi-plugins/ + packages/ are independently published npm packages (@aiti-ai/*, gated by
   // publish-npm's release-audit); integrations/ are separate carriers (vscode/browser/dsh/
   // opencode/openclaw). All carry their own toolchains — excluded from the Next app's lint
-  // scope, same policy as extensions//demo.
-  { ignores: ["demo/**", ".claude/**", "extensions/**", "pi-plugins/**", "packages/**", "integrations/**", "bin/**", "tools/**", "vendor/**"] },
+  // scope, same policy as extensions/.
+  { ignores: [".claude/**", "extensions/**", "pi-plugins/**", "packages/**", "integrations/**", "bin/**", "tools/**", "vendor/**"] },
   ...coreWebVitals,
   ...typescript,
   {
