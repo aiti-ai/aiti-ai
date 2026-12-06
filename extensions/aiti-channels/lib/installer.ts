@@ -212,12 +212,24 @@ async function loadJustget(): Promise<JgDownloadFn | null> {
   return _jgDownload as JgDownloadFn | null;
 }
 
+/**
+ * Download options shared by both justget channels.
+ *
+ * sizeThreshold: 1 MB replaces justget's 50 MB default for starting mirrors.
+ * cc-connect archives are ~17 MB, so with the default the Gitee mirror would
+ * never race and a slow-but-alive GitHub connection would be waited on for
+ * the whole download. Above 1 MB the mirror races as a real fallback; tiny
+ * replies skip it, and a fast primary still short-circuits via
+ * fastPrimaryThreshold.
+ */
+export const JUSTGET_OPTIONS = { timeout: 300000, connectTimeout: 10000, sizeThreshold: 1048576 } as const;
+
 /** 用 justget 下载（主源 github + 镜像 gitee），输出到 outPath。npm 进程内为主，CLI 兜底。 */
 export async function justgetDownload(dlUrl: string, mirrorUrl: string, outPath: string): Promise<string> {
   const jg = await loadJustget();
   if (jg) {
     try {
-      await jg({ url: dlUrl, mirrors: [mirrorUrl], output: outPath, options: { timeout: 300000, connectTimeout: 10000 } });
+      await jg({ url: dlUrl, mirrors: [mirrorUrl], output: outPath, options: { ...JUSTGET_OPTIONS } });
     } catch (e: any) {
       throw new Error(`justget 下载失败：${(e && e.message) || e}`);
     }
@@ -231,9 +243,11 @@ export async function justgetDownload(dlUrl: string, mirrorUrl: string, outPath:
 function cliJustgetDownload(dlUrl: string, mirrorUrl: string, outPath: string): Promise<string> {
   return new Promise((resolve, reject) => {
     const cli = resolveJustgetCli();
+    // --min-size 1048576 mirrors JUSTGET_OPTIONS.sizeThreshold (mirror races
+    // for archives above 1 MB instead of the CLI's 50 MB default).
     const baseArgs = cli === "npx"
-      ? ["--yes", "justget", dlUrl, "-o", outPath, "-m", mirrorUrl, "--timeout", "300000"]
-      : [dlUrl, "-o", outPath, "-m", mirrorUrl, "--timeout", "300000"];
+      ? ["--yes", "justget", dlUrl, "-o", outPath, "-m", mirrorUrl, "--timeout", "300000", "--connect-timeout", "10000", "--min-size", "1048576"]
+      : [dlUrl, "-o", outPath, "-m", mirrorUrl, "--timeout", "300000", "--connect-timeout", "10000", "--min-size", "1048576"];
     // cli.js 无执行权限，用 node 解释器跑
     const isJs = cli.endsWith(".js") || cli.endsWith(".mjs") || cli.endsWith(".cjs");
     const cmd = isJs ? "node" : cli;
