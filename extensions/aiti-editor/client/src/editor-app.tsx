@@ -983,7 +983,8 @@ export function EditorApp(props: Record<string, any>) {
       if (cancelled || !containerRef.current) return;
       // 无论 monaco 由谁加载（本链 / git-review 预热快速通道），确保额外语言已注册
       ensureMonacoExtras(monaco);
-      // 标记“本 tab 已用过编辑器”：下次 register 直接空闲预热（近零等待），见 entry.tsx warmMonacoOnIdle
+      // Marks "this tab has used the editor"; kept for diagnostics — the boot-time
+      // Monaco warm-up was removed (Monaco now loads on first file open, see entry.tsx).
       try { sessionStorage.setItem("aiti-editor:opened", "1"); } catch { /* noop */ }
       // 已有编辑器：内容与语言都没变则复用；否则先 dispose 再重建
       const prev = editorRef.current;
