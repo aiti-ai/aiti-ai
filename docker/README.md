@@ -19,7 +19,7 @@ Docs: [aiti.pw](https://aiti.pw/) (EN / 中文) · Source: [aiti-ai/aiti-ai](htt
 ```bash
 # Base image: open http://localhost:30144 for the full workbench
 docker run -d --name aiti --init \
-  -p 30144:30142 \
+  -p 30144:30141 \
   -v aiti_data:/opt/aiti/data \
   -v aiti_agent:/opt/aiti/agent \
   -v ~/my-project:/workspace \
@@ -49,7 +49,7 @@ full's extra phases are controlled with `AITI_PHASES` (see §4).
 
 | Port | Service | Default |
 |---|---|---|
-| 30142 | pi-web main UI | must map |
+| 30141 | pi-web main UI | must map |
 | 8777 | aiti-bridge (page injection / MCP / agent REST) | map when using external agents / injection |
 | 8767 | ASR WS/HTTP (full) | on by default in full; map as needed |
 | 6080 | noVNC web desktop (full) | loopback, map as needed |
@@ -66,7 +66,7 @@ full's extra phases are controlled with `AITI_PHASES` (see §4).
 | `AITI_PHASES` | `piweb,bridge` | Comma-separated: `piweb,bridge,gui,asr,term`. gui/asr/term are implemented in full only (core logs and skips them) |
 | `PUID`/`PGID` | 1000 | Runtime uid/gid (align with the host user so mounted directories just work). ⚠ Do not use `UID` (read-only bash builtin) |
 | `TZ` | UTC | e.g. `Asia/Shanghai` |
-| `AITI_PIWEB_PORT` / `AITI_BRIDGE_PORT` | 30142 / 8777 | Container-side ports; HEALTHCHECK follows automatically |
+| `AITI_PIWEB_PORT` / `AITI_BRIDGE_PORT` | 30141 / 8777 | Container-side ports; HEALTHCHECK follows automatically |
 | `AITI_MODE` | auto | `core`/`full`/`auto` (per image-layer marker); setting core on a full image downgrades to the base phases |
 | `AITI_DEV` | 0 | `1` = mount sources and run `next dev` with hot reload (development mode) |
 | `AITI_SKIP_CHOWN` | 0 | `1` = skip root initialization when starting directly with `--user` |
@@ -87,7 +87,7 @@ Reverse-proxy example (domain → `127.0.0.1:30144`, bridge → `18777`):
 
 ```bash
 docker run -d --name aiti --init \
-  -p 127.0.0.1:30144:30142 -p 127.0.0.1:18777:8777 \
+  -p 127.0.0.1:30144:30141 -p 127.0.0.1:18777:8777 \
   -e PI_WEB_ALLOWED_HOSTS="pi.example.com,aiti.pi.example.com" \
   -e PI_WEB_BASE_DOMAIN="pi.example.com:8443" \
   -e AITI_BASE_URL="https://aiti.pi.example.com:8443" \

@@ -42,16 +42,16 @@ trap 'docker rm -f "$NAME" >/dev/null 2>&1' EXIT
 # Wait for pi-web readiness (qemu/arm64 emulation starts much slower than native — poll rather than a fixed sleep)
 READY_TIMEOUT="${AITI_SMOKE_READY_TIMEOUT:-90}"
 for i in $(seq 1 $((READY_TIMEOUT / 3))); do
-  [ "$(http http://127.0.0.1:30142/api/home)" = 200 ] && break
+  [ "$(http http://127.0.0.1:30141/api/home)" = 200 ] && break
   sleep 3
 done
 sleep 18
 
 say "── HTTP surface ──"
-check "pi-web /"              200 "$(http http://127.0.0.1:30142/ 30)"   # relaxed for slow architectures on first render
-check "pi-web /api/home"      200 "$(http http://127.0.0.1:30142/api/home)"
+check "pi-web /"              200 "$(http http://127.0.0.1:30141/ 30)"   # relaxed for slow architectures on first render
+check "pi-web /api/home"      200 "$(http http://127.0.0.1:30141/api/home)"
 check "bridge launcher"       200 "$(http http://127.0.0.1:8777/aiti/aiti-launcher.js)"
-check "PWA icon (.dockerignore regression)" 200 "$(http http://127.0.0.1:30142/icons/icon-192.png)"
+check "PWA icon (.dockerignore regression)" 200 "$(http http://127.0.0.1:30141/icons/icon-192.png)"
 
 say "── bridge API ──"
 R=$(docker exec "$NAME" curl -s --max-time 6 -X POST http://127.0.0.1:8777/aiti/mcp \
