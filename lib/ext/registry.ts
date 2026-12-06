@@ -308,6 +308,14 @@ export class ExtRegistryImpl {
   private moduleLoadFailures = new Map<string, string>();
   /** Latch: at most one shared-layer heal per process until a fully green loadAll resets it. */
   private sharedHealAttempted = false;
+  /**
+   * Reconcile-marker snapshot the last loadAll scanned with (key + how many bundled
+   * extensions it had to skip). The npm install runs fire-and-forget while the server
+   * boots, so a first run finishes AFTER this scan — `applyLateBundledReconcile()`
+   * compares against this to know a reload would now find the missing deps.
+   */
+  private bundledScanMarker: { key: string; skipped: number } | null = null;
+  private lateReconcileReload: Promise<boolean> | null = null;
   private loaded = false;
 
   constructor(options: RegistryOptions) {
@@ -810,6 +818,10 @@ export class ExtRegistryImpl {
     }
     if (skippedBundled.length > 0) {
       console.info(`[ext] bundled baseline: ${skippedBundled.length} unavailable extension(s) skipped silently (best-effort tier — source-repo form has no dist/deps): ${skippedBundled.join(", ")}`);
+    }
+    {
+      const marker = readBundledReconcileStatus();
+      this.bundledScanMarker = { key: marker ? `${marker.fingerprint ?? ""}@${marker.at ?? ""}` : "", skipped: skippedBundled.length };
     }
     // [lazy loading v2] lazy-flag static diagnostics (non-blocking):
     // clientImmediately:false with no ui[slot][] item declarations at all →
@@ -1646,6 +1658,44 @@ export class ExtRegistryImpl {
   private reloadInFlight: Promise<void> | null = null;
 
   /** Hot reload: shutdown → loadAll → startAll. Concurrent calls share one round (avoids interleaved rounds dropping extensions). */
+  /**
+   * The bundled-dependency reconcile runs fire-and-forget at boot (bin/pi-web.js and
+   * the docker entrypoint), so on a first run it finishes AFTER this server scanned:
+   * every extension whose deps were missing was skipped by the best-effort bundled
+   * tier and stayed missing until a restart. Polling is out of bounds here, so the
+   * trigger is the next manifest/status request — the page about to draw the UI is
+   * exactly when a reload lands the extensions it would otherwise miss.
+   *
+   * One reload per distinct marker; only when the last scan actually skipped the
+   * bundled tier; never on a failed run (nothing changed for the resolver).
+   */
+  async applyLateBundledReconcile(): Promise<boolean> {
+    if (this.lateReconcileReload) return this.lateReconcileReload;
+    const scan = this.bundledScanMarker;
+    if (!scan || scan.skipped === 0) return false;
+    const marker = readBundledReconcileStatus();
+    if (!marker || marker.failed) return false;
+    const key = `${marker.fingerprint ?? ""}@${marker.at ?? ""}`;
+    if (!key || key === scan.key) return false;
+    this.lateReconcileReload = (async () => {
+      try {
+        console.info(`[ext] bundled reconcile finished after the boot scan (${scan.skipped} skipped) — reloading once`);
+        await this.reload();
+        // Tell every open page the install is done: the boot screen (a first run with
+        // the dependency install in flight) reloads itself on this frame instead of
+        // leaving the user to notice the half-empty UI and refresh by hand.
+        try {
+          const { publishPageEventToBus } = await import("../agent-page-events.ts");
+          publishPageEventToBus("boot:reconcile-done", { reloaded: true });
+        } catch { /* page-event publishing is best effort */ }
+        return true;
+      } finally {
+        this.lateReconcileReload = null;
+      }
+    })();
+    return this.lateReconcileReload;
+  }
+
   async reload(): Promise<void> {
     if (this.reloadInFlight) return this.reloadInFlight;
     this.reloadInFlight = (async () => {

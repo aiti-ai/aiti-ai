@@ -11,5 +11,8 @@ export const dynamic = "force-dynamic";
 export async function GET(req: NextRequest): Promise<Response> {
   if (!isApiRequestAllowed(req)) return NextResponse.json({ error: "forbidden" }, { status: 403 });
   const registry = getRegistry();
+  // Same late-reconcile self-heal as the manifest route: the extension manager polls
+  // this status endpoint, so a management view opened right after boot sees them too.
+  await registry.applyLateBundledReconcile().catch(() => {});
   return NextResponse.json(registry.statusPayload(), { headers: { "cache-control": "no-store" } });
 }

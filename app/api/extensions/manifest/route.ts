@@ -15,6 +15,10 @@ export const runtime = "nodejs"; // createHash needs the node runtime
 export async function GET(req: NextRequest): Promise<Response> {
   if (!isApiRequestAllowed(req)) return NextResponse.json({ error: "forbidden" }, { status: 403 });
   const reg = getRegistry();
+  // The boot-time bundled-dependency reconcile installs in the background: when it
+  // finished after this server's scan, the extensions it unblocked load here, on the
+  // page's first manifest fetch, instead of needing a restart.
+  await reg.applyLateBundledReconcile().catch(() => {});
   // `?locale=<loc>`: ui.i18n tables are pruned to the keys the client can actually
   // resolve for that locale (lib/ext/manifest-i18n.ts) — the full tables are ~85% of
   // the payload. Without the param the full manifest is served (debuggers, older
