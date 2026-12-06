@@ -92,8 +92,10 @@ export function parseGraphRow(line) {
   // Find the sha: first 7-40 hex run that sits after a graph-art prefix.
   const m = matchGraphRow(line);
   if (!m) {
-    // No sha → continuation row; keep it only if it is really graph art.
-    const art = line.replace(/\s+$/, "");
+    /** No sha → continuation row; keep it only if it is really graph art.
+     *  trimEnd, not /\s+$/ : the trailing-whitespace class rescans on whitespace
+     *  runs (CodeQL js/polynomial-redos), same removal set. */
+    const art = line.trimEnd();
     if (!art || ![...art].every((c) => GRAPH_CHARS.has(c))) return null;
     return { graph: art, sha: null, refs: [], subject: "" };
   }

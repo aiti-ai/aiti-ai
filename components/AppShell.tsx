@@ -99,6 +99,16 @@ function normPath(p: string): string {
   return p.replace(/[\\/]+$/, "");
 }
 
+/** Opaque random id for browsers without crypto.randomUUID (insecure contexts):
+ *  draft/session keys must stay unpredictable, so derive the id from
+ *  crypto.getRandomValues instead of falling back to Math.random
+ *  (CodeQL js/insecure-randomness). */
+function fallbackRandomId(): string {
+  const bytes = new Uint8Array(16);
+  crypto.getRandomValues(bytes);
+  return Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+}
+
 function replaceLocationIfChanged(
   router: ReturnType<typeof useRouter>,
   href: string,
@@ -2014,7 +2024,7 @@ const renderAgentsBadge = (badge: { count: number; running: boolean }, mobile: b
     }
     const draftId = typeof crypto.randomUUID === "function"
       ? crypto.randomUUID()
-      : `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
+      : fallbackRandomId();
     const draftKey = `new:${draftId}:${cwd}`;
     apiRekeyDraft(parkedNewSessionDraftKey(cwd), draftKey);
     setNewSessionDraftId(draftId);
@@ -2802,7 +2812,7 @@ const renderAgentsBadge = (badge: { count: number; running: boolean }, mobile: b
       const cwd = active.cwd;
       const draftId = typeof crypto.randomUUID === "function"
         ? crypto.randomUUID()
-        : `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
+        : fallbackRandomId();
       setNewSessionDraftId(draftId);
       activeNewSessionDraftKeyRef.current = cwd ? `new:${draftId}:${cwd}` : null;
       setSelectedSession(null);
@@ -3584,7 +3594,7 @@ const renderAgentsBadge = (badge: { count: number; running: boolean }, mobile: b
     if (typeof path !== "string" || !path) return;
     const tempId = typeof crypto.randomUUID === "function"
       ? crypto.randomUUID()
-      : `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}-${Math.random().toString(36).slice(2)}`;
+      : fallbackRandomId();
     handleNewSession(tempId, path, null, { carryComposer: true });
   };
   // Staging (the welcome page selector's semantics): record the target only; the app workspace
