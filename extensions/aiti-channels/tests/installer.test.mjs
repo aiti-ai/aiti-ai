@@ -194,6 +194,14 @@ test("env override repoints the release source (rollback / testing path)", () =>
   assert.equal(installer.releaseSources().github, "aiti-ai/cc-connect");
 });
 
+// justget's default mirror-start size threshold is 50 MB; cc-connect archives
+// are ~17 MB, so without an explicit override a slow-but-alive GitHub source
+// would be waited on and the Gitee mirror would never race.
+test("justget races mirrors for archives above the 1 MB override", () => {
+  assert.equal(installer.JUSTGET_OPTIONS.sizeThreshold, 1048576);
+  assert.ok(installer.JUSTGET_OPTIONS.connectTimeout <= 10000);
+});
+
 // --- compareVersionTags（2026-12-02：本地领先不得误报「有新版本」） ---
 test("compareVersionTags: semver core + prerelease ordering", async () => {
   const { compareVersionTags } = await import("../lib/installer.ts");
