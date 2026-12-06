@@ -711,7 +711,7 @@ export class PiSpawnHandle extends RpcChildHost {
     // rpc-ui-bridge: the child carries the UI layer when the spawn injection is on
     // (-e + PI_RPC_UI_SOCKET). Component UI frames travel over the dedicated socket;
     // the three answer methods below route page replies back to it.
-    this.capabilities = { ...this.capabilities, customUiResult: true, customUiMessage: true, extensionUiInput: true };
+    this.capabilities = { ...this.capabilities, customUiResult: true, customUiMessage: true, extensionUiInput: true, argumentCompletions: true };
     this.id = id;
     this.cwd = cwd;
     this.subscribe((e) => {
@@ -887,11 +887,21 @@ export class PiSpawnHandle extends RpcChildHost {
       awaitWarmup: true,
       warmupTimeoutMs: ATTACH_WARMUP_TIMEOUT_MS,
     });
-    // Cross-instance argument completions: the ui socket server lives in the process
-    // that spawned this wrapper. The first frame on that socket classifies connections,
-    // so this facade joins it as a peer client and its server proxies our asks to the
-    // child. Missing/ unreadable entry → completions keep answering null there.
-    handle.uiPeerPath = readRegisteredUiSocket(opts.sessionId, spec.agentKey);
+    // Cross-instance argument completions: the ui socket server lives in whichever
+    // pi-web instance spawned the wrapper — or, after that instance died, in the
+    // first instance that took the listen over. Join it as a peer client when it
+    // answers; otherwise take the listen over ourselves (the child's rpc-ui-bridge
+    // reconnects with backoff and lands on the new server).
+    const registeredUiSocket = readRegisteredUiSocket(opts.sessionId, spec.agentKey);
+    if (registeredUiSocket) {
+      const peer = await handle.connectPeerSocket(registeredUiSocket, 800);
+      if (peer) {
+        handle.uiPeerSocket = peer;
+        handle.uiPeerPath = registeredUiSocket;
+      } else {
+        handle.takeOverUiBridgeServer(registeredUiSocket);
+      }
+    }
     return handle;
   }
 
@@ -1510,6 +1520,17 @@ export class PiSpawnHandle extends RpcChildHost {
 
   // ── rpc-ui-bridge: component UI over the dedicated socket ─────────────
 
+  /** Take the ui-bridge listen over on an attach facade: the socket file may be a
+   *  leftover of a dead spawn host (nobody listening) — remove the stale file first
+   *  (unix only; named pipes don't litter), then serve. A race with another live
+   *  listener degrades to EADDRINUSE which the server's error handler ignores. */
+  takeOverUiBridgeServer(path: string): void {
+    if (!path.startsWith("\\\\.\\")) {
+      try { unlinkSync(path); } catch { /* absent */ }
+    }
+    this.attachUiBridgeServer(path);
+  }
+
   /** Serve the UI-layer socket (the child connects lazily on its first custom;
    *  peer pi-web instances attached to the same wrapper connect too — connection
    *  order classifies them, see below). */
@@ -1530,6 +1551,7 @@ export class PiSpawnHandle extends RpcChildHost {
       } else {
         role = "peer";
       }
+      let firstFrame = true;
       const processLine = (line: string) => {
         if (!line.trim()) return;
         let frame: Record<string, unknown>;
@@ -1537,6 +1559,19 @@ export class PiSpawnHandle extends RpcChildHost {
           frame = JSON.parse(line) as Record<string, unknown>;
         } catch { /* malformed line — ignore */ return; }
         if (role === "pi") {
+          // First-frame correction: a connection that won the empty "pi" slot while
+          // the real child was away (latch reset after a drop) reveals itself by
+          // opening with ui_rpc_request — only peers send that. Give the slot back
+          // so the child can claim it when its backoff reconnect lands.
+          if (firstFrame && frame.type === "ui_rpc_request") {
+            firstFrame = false;
+            role = "peer";
+            if (this.uiClient === c) this.uiClient = null;
+            this.uiChildEverConnected = false;
+            this.proxyPeerUiRpc(c, frame);
+            return;
+          }
+          firstFrame = false;
           try {
             this.onUiFrame(frame);
           } catch { /* malformed line — ignore */ }
@@ -1557,8 +1592,8 @@ export class PiSpawnHandle extends RpcChildHost {
           processLine(line);
         }
       });
-      c.on("error", () => { if (this.uiClient === c) this.uiClient = null; });
-      c.on("close", () => { if (this.uiClient === c) this.uiClient = null; });
+      c.on("error", () => { if (this.uiClient === c) { this.uiClient = null; this.uiChildEverConnected = false; } });
+      c.on("close", () => { if (this.uiClient === c) { this.uiClient = null; this.uiChildEverConnected = false; } });
     });
     this.uiServer = server;
     server.on("error", () => { /* stale pipe etc — the child's layer degrades on its own */ });
@@ -1590,12 +1625,18 @@ export class PiSpawnHandle extends RpcChildHost {
   }
 
   /** Connect to the spawn host's ui socket as a peer client (attach facades
-   *  only; the server classifies by first frame and proxies our asks). Only
+   *  only; the server classifies by connection order and proxies our asks). Only
    *  ui_rpc_result frames come back on this connection. */
   private ensureUiPeer(): Promise<Socket | null> {
     if (this.uiPeerSocket && !this.uiPeerSocket.destroyed) return Promise.resolve(this.uiPeerSocket);
-    const path = this.uiPeerPath;
-    if (!path) return Promise.resolve(null);
+    if (!this.uiPeerPath) return Promise.resolve(null);
+    return this.connectPeerSocket(this.uiPeerPath, 1500);
+  }
+
+  /** One peer connect attempt against a ui-bridge socket (path may be unix or a
+   *  Windows named pipe). Resolves the connected socket, or null when the connect
+   *  fails / times out (nobody listening — the caller may take the listen over). */
+  private connectPeerSocket(path: string, timeoutMs: number): Promise<Socket | null> {
     return new Promise((resolvePromise) => {
       let settled = false;
       const done = (c: Socket | null) => { if (!settled) { settled = true; resolvePromise(c); } };
@@ -1619,7 +1660,7 @@ export class PiSpawnHandle extends RpcChildHost {
         done(c);
       });
       c.on("error", () => { if (this.uiPeerSocket === c) this.uiPeerSocket = null; done(null); });
-      setTimeout(() => done(this.uiPeerSocket === c ? c : null), 1500).unref?.();
+      setTimeout(() => { if (!settled) { try { c.destroy(); } catch { /* already dead */ } } done(this.uiPeerSocket === c ? c : null); }, timeoutMs).unref?.();
     });
   }
 
