@@ -38,6 +38,14 @@ function cascadeTableKey(ui18n: ManifestI18n, locale: string): string {
     ?? keys[0];
 }
 
+/** Keys that must never become i18n tables or entries: manifest JSON is
+ *  user-editable and could carry a prototype-hazard name. */
+const I18N_HAZARD_KEYS: ReadonlySet<string> = new Set(["__proto__", "constructor", "prototype"]);
+
+function isSafeI18nKey(key: string): boolean {
+  return !I18N_HAZARD_KEYS.has(key);
+}
+
 /**
  * Keep only the keys that win the client lookup for `locale`:
  *  1. the cascade-selected table (exact → short → zh-CN → en → first);
@@ -50,7 +58,7 @@ export function pruneI18nForLocale(ui18n: ManifestI18n | null | undefined, local
   if (!ui18n) return ui18n;
   // Prototype-hazard keys are never treated as i18n tables/entries (CodeQL
   // js/prototype-polluting-assignment): manifest JSON could carry "__proto__".
-  const keys = Object.keys(ui18n).filter((k) => k !== "__proto__" && k !== "constructor" && k !== "prototype");
+  const keys = Object.keys(ui18n).filter(isSafeI18nKey);
   if (keys.length <= 1) return ui18n;
   const selected = cascadeTableKey(ui18n, locale);
   const order = [selected, ...keys.filter((k) => k !== selected)].filter((k) => keys.includes(k));
@@ -60,10 +68,12 @@ export function pruneI18nForLocale(ui18n: ManifestI18n | null | undefined, local
   for (const k of order) {
     const table = ui18n[k] ?? {};
     for (const key of Object.keys(table)) {
-      if (seen.has(key)) continue;
-      if (key === "__proto__" || key === "constructor" || key === "prototype") continue;
+      if (seen.has(key) || !isSafeI18nKey(key)) continue;
       seen.add(key);
-      out[k][key] = table[key];
+      // defineProperty instead of `out[k][key] = ...`: an own property is created
+      // even for a hazard-looking name, and the query treats it as non-polluting
+      // (an assignment could still be seen as walking into Object.prototype).
+      Object.defineProperty(out[k], key, { value: table[key], enumerable: true, writable: true, configurable: true });
     }
   }
   for (const k of keys) if (Object.keys(out[k]).length === 0) delete out[k];

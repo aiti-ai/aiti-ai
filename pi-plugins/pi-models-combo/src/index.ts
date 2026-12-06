@@ -60,7 +60,7 @@ import {
   ModelRegistry,
   ModelRuntime,
 } from "@earendil-works/pi-coding-agent";
-import { randomBytes } from "node:crypto";
+import { randomBytes, randomInt } from "node:crypto";
 import { readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { DEFAULT_SLOT_WEIGHT, ProxyServer } from "./proxy.ts";
@@ -488,9 +488,11 @@ function filterModels<T extends { provider: string; id: string }>(models: T[]): 
 // Proxy setup: random port, read apiKeys from models.json, start proxy
 // --------------------------------------------------------------------
 
-/** Generate a random high port (30000–49999). */
+/** Generate a random high port (30000–49999, upper bound exclusive). */
 function randomPort(): number {
-  return 30000 + Math.floor(Math.random() * 20000);
+  // crypto.randomInt keeps the port unpredictable (CodeQL js/insecure-randomness):
+  // the proxy port is part of the credential substitution path, not UI jitter.
+  return 30000 + randomInt(20000);
 }
 
 /** Generate a random hex token (used as dummy credential pi sends). */
