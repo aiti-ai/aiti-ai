@@ -3668,7 +3668,9 @@ const ChatInputInner = forwardRef<ChatInputHandle, Props>(function ChatInput({
     argumentCompletionAbortRef.current?.abort();
     argumentCompletionAbortRef.current = null;
     argumentCompletionRequestSnapshotRef.current = null;
-    if (aiInputPalette) return;
+    // Note: aiInputPalette takeover covers the candidate menus the palette
+    // extension renders (command list, @ files) — slash argument completions
+    // are a separate host-driven menu with its own data source and stay alive.
     if (!onGetArgumentCompletions || !draftKey || extensionUiOpen || isComposingRef.current || !textarea) return;
     const snapshot = argumentCompletionSnapshotKey(value, textarea.selectionStart, textarea.selectionEnd, draftKey);
     if (argumentCompletionIsSuppressed(snapshot, argumentCompletionSuppressedRef.current) || textarea.selectionStart !== textarea.selectionEnd) return;
@@ -4804,7 +4806,7 @@ const ChatInputInner = forwardRef<ChatInputHandle, Props>(function ChatInput({
               </div>
             </div>
           )}
-          {!aiInputPalette && argumentCompletionVisible && !extensionUiOpen && (
+          {argumentCompletionVisible && !extensionUiOpen && (
             <div ref={argumentCompletionMenuRef} role="listbox" aria-label={t("chat.slashCommands", { label: slashCommandCountLabel })} data-input-overlay="1" style={{ ...paletteShellStyle(argumentCompletionMaxHeight === null ? "min(48vh, 360px)" : `min(48vh, 360px, ${argumentCompletionMaxHeight}px)`), zIndex: 121 }}>
               <div style={paletteHeaderStyle()}>
                 <span>{t("chat.slashCommands", { label: argumentCompletions.length === 1 ? t("chat.match") : t("chat.matches", { count: argumentCompletions.length }) })}</span>

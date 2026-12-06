@@ -75,6 +75,11 @@ export class AttachSessionHandle {
 
   readonly cwd: string;
 
+  /** Outstanding component-UI frames (rpc-ui-bridge), kept for connect-time
+   *  replay: a page that (re)loads mid-question gets the open cards from the
+   *  adapter's ctor replay. Close frames evict; open frames upsert by id. */
+  private uiFrames: Array<Record<string, unknown>> = [];
+
   constructor(id: string, socketPath: string, cwd = "") {
     this.id = id;
     this.socketPath = socketPath;
@@ -96,7 +101,20 @@ export class AttachSessionHandle {
       navigateTree: false,
       deleteSession: false,
       getUsage: false, // the TUI bridge has no get_usage channel (explicit false: the client never asks, the adapter fails loud)
+      // rpc-ui-bridge card answers: the TUI's pi runs the UI layer (channel
+      // transport) and the bridge socket carries custom_ui_result /
+      // custom_ui_message / extension_ui_input both ways, so attach sessions
+      // answer component UIs exactly like spawned ones.
+      customUiResult: true,
+      customUiMessage: true,
+      extensionUiInput: true,
     };
+  }
+
+  /** Replay source for HandleSessionAdapter's connect-time outstanding-frame
+   *  delivery (same contract as PiSpawnHandle.pendingExtensionUiFrames). */
+  pendingExtensionUiFrames(): Array<Record<string, unknown>> {
+    return this.uiFrames;
   }
 
   async connect(): Promise<void> {
@@ -191,6 +209,13 @@ export class AttachSessionHandle {
       if (msg.success === true) pending.resolve(msg.data);
       else pending.reject(new Error(String(msg.error ?? "request failed")));
       return;
+    }
+    if (msg.type === "extension_ui_request" && typeof msg.id === "string") {
+      const id = msg.id as string;
+      this.uiFrames = [
+        ...this.uiFrames.filter((f) => f.id !== id),
+        ...(msg.closed !== true ? [msg] : []),
+      ];
     }
     if (typeof msg.type === "string") {
       if (msg.type === "agent_start" || msg.type === "turn_start") this.running = true;
@@ -297,6 +322,26 @@ export class AttachSessionHandle {
       });
       this.socket!.write(JSON.stringify({ ...command, id }) + "\n");
     });
+  }
+
+  // ---- rpc-ui-bridge card answers (channel transport, same bridge socket) ----
+  // The TUI's UI layer settles custom components over pi.events; the bridge
+  // relay routes page answers back as custom_ui_result / custom_ui_message /
+  // extension_ui_input commands on this socket. A result for a frame nobody
+  // waits on returns false (stale) — the layer's settled guard ignores it.
+  async customUiResult(requestId: string, value: unknown): Promise<boolean> {
+    await this.request({ type: "custom_ui_result", requestId, value });
+    return true;
+  }
+
+  async customUiMessage(requestId: string, message: unknown): Promise<boolean> {
+    await this.request({ type: "custom_ui_message", requestId, message });
+    return true;
+  }
+
+  async extensionUiInput(requestId: string, data: string): Promise<boolean> {
+    await this.request({ type: "extension_ui_input", requestId, data });
+    return true;
   }
 
   // ---- SessionHandle mandatory core ----------------------------------------
