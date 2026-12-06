@@ -52,7 +52,7 @@ import { spawn, type ChildProcess } from "node:child_process";
 // with the directory when installed as a directory extension)
 import { registerBridge, unregisterBridge, bridgeSocketName } from "./bridge-registry";
 import { checkDuplicateRegistration } from "./registration-guard.mjs";
-import { activate as activateUiLayer, amendUiContextInPlace, deactivate as deactivateUiLayer, RES_CHANNEL, REQ_CHANNEL, CLOSED_CHANNEL } from "../../pi-rpc-ui-bridge/src/rpc-ui-bridge.ts";
+import { installRpcUiBridge, activate as activateUiLayer, amendUiContextInPlace, deactivate as deactivateUiLayer, RES_CHANNEL, REQ_CHANNEL, CLOSED_CHANNEL } from "../../pi-rpc-ui-bridge/src/rpc-ui-bridge.ts";
 
 // ── Protocol constants (aligned with aiti-attach-agent) ────────────────────────────────
 const FORWARDED_EVENTS = [
@@ -226,6 +226,7 @@ function openBrowser(url: string): void {
 }
 
 export default function (pi: ExtensionAPI) {
+  installRpcUiBridge(pi as never);
   // ── Duplicate-load guard (load-time safe, no pi API) ──────────────────────────────
   // pi can load this plugin twice (settings `packages` + the legacy extensions dir).
   // The guard picks the authoritative copy from settings/fs, so the other copy — no
