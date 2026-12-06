@@ -123,7 +123,9 @@ const STRINGS = {
   },
 } as const;
 
-function stringsOf(locale: unknown): typeof STRINGS.en {
+// Wide on purpose: the zh table holds its own literals (`as const` above), so the
+// narrow `typeof STRINGS.en` return type would reject it.
+function stringsOf(locale: unknown): Record<keyof typeof STRINGS.en, string> {
   return typeof locale === "string" && locale.toLowerCase().startsWith("zh") ? STRINGS.zh : STRINGS.en;
 }
 
