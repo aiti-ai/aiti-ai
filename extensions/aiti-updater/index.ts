@@ -1553,7 +1553,11 @@ async function windowsHandoffSpawn(full: string[]): Promise<{ pid: number }> {
  *  native services own a dedicated process (nssm.exe / the server itself) and
  *  still match. */
 export function buildWinServiceProbeScript(startPid: number, props = "Name, State"): string {
-  const infra = ["services.exe", "smss.exe", "csrss.exe", "wininit.exe", "winlogon.exe", "lsass.exe", "svchost.exe"];
+  // sshd.exe: ssh-launched servers (probe CLI, manual ops over ssh) otherwise
+  // match the sshd service whose listener process sits in the ancestor chain
+  // — attributing the server to "sshd" (observed on win32 probes) breaks the
+  // bare-process take-over flow exactly like the svchost case below.
+  const infra = ["services.exe", "smss.exe", "csrss.exe", "wininit.exe", "winlogon.exe", "lsass.exe", "svchost.exe", "sshd.exe"];
   return [
     `$excl = @('${infra.join("','")}')`,
     "$chain = @{}",
