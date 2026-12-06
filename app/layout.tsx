@@ -1,5 +1,6 @@
 import type { Metadata, Viewport } from "next";
 import { ConnGuard } from "@/components/ConnGuard";
+import { BootReconcileGate } from "@/components/BootReconcileGate";
 import { PwaRegistration } from "@/components/PwaRegistration";
 import { withBasePath } from "@/lib/base-path";
 import { THEME_INIT_SCRIPT } from "@/lib/theme";
@@ -102,6 +103,7 @@ export default function RootLayout({
       <body translate="no" className="notranslate" suppressHydrationWarning>
         {children}
         <ConnGuard />
+        <BootReconcileGate />
         <PwaRegistration />
         {/* crash-rescue scenario ③ (compile-time errors): dev overlay Build Error → guide the
             user to /rescue.html (a public/ static page outside the compile graph, still

@@ -104,3 +104,34 @@ export function bundledReconcileFailure(root: string = bundledReconcileRoot()): 
       + `--- npm output ---\n${detail}`,
   };
 }
+
+/** Live progress of a running bundled-dependency install (written by the reconcile). */
+export interface BundledReconcileProgress {
+  state: "running";
+  /** ISO start time of this install. */
+  at?: string;
+  /** Main package version the run was computed for. */
+  pkg?: string;
+  /** Number of packages being installed. */
+  count?: number;
+  /** Number reused from the main package instead of installed. */
+  reused?: number;
+  /** The package names (no ranges) the install covers. */
+  packages?: string[];
+}
+
+/**
+ * The install in flight, or null. Present only while npm runs — the reconcile
+ * deletes the file on every terminal outcome (the result marker replaces it),
+ * so its existence IS the "still installing" signal.
+ */
+export function readBundledReconcileProgress(root: string = bundledReconcileRoot()): BundledReconcileProgress | null {
+  const progress = join(root, "node_modules", ".bundled-reconcile-progress.json");
+  try {
+    const parsed = JSON.parse(readFileSync(progress, "utf8")) as Record<string, unknown>;
+    if (!parsed || parsed.state !== "running") return null;
+    return { state: "running", ...(parsed as Omit<BundledReconcileProgress, "state">) };
+  } catch {
+    return null;
+  }
+}
