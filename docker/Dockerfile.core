@@ -107,7 +107,8 @@ RUN cd /opt/aiti/app \
 COPY pi-web-ext /opt/aiti/src/pi-web-ext
 COPY packages /opt/aiti/src/packages
 COPY pi-ext /opt/aiti/src/pi-ext
-# pi-plugin sources persisted (for local-path installs; pi-git-trace was never published to npm, the settings six reference local paths)
+# pi-plugin sources persisted (for local-path installs; pi-git-trace was never published to npm, so the default
+# settings.json references that one by local path while every other package resolves from npm)
 COPY pi-ext /opt/aiti/pi-plugins
 COPY docker/scripts/deploy-extensions.sh /opt/aiti/src/deploy-extensions.sh
 # dev samples like demo/demo-lazy/crash-fatal/dev-exts stay out of the production image (design §8.1 allow-list)
