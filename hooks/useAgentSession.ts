@@ -532,6 +532,9 @@ const BASH_STATE_RECONCILE_MS = 1_000;
 const EVENT_STREAM_READY_TIMEOUT_MS = 60_000;
 const EVENT_STREAM_RECONNECT_DELAY_MS = 1_000;
 const SESSION_LEASE_RENEW_INTERVAL_MS = 30_000;
+// One silent retry for a session read that died on a transport error (instance restarting).
+// The error page itself waits longer than this (SESSION_LOAD_ERROR_GRACE_MS in ChatWindow).
+const SESSION_LOAD_RETRY_DELAY_MS = 3_000;
 // A ready stream silent for two and a half heartbeats is dead (AgentEventConnection reconnects).
 const EVENT_STREAM_STALE_MS = AGENT_EVENT_HEARTBEAT_MS * 2.5;
 type SessionLeaseOutcome = SessionLeaseReply | "unanswered" | null;
@@ -1086,6 +1089,9 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
   /** Render-scope bridge to autoRetrySessionLoad for the AgentEventConnection callbacks
    *  (built before the callback exists; same pattern as handleAgentEventRef). */
   const sessionLoadAutoRetryRef = useRef<(() => void) | null>(null);
+  /** One silent delayed retry per outage: a retry that fails again with a different message
+   *  (502 → 504) must not arm another timer — that would poll. Disarmed once the read succeeds. */
+  const sessionLoadDelayedRetryArmedRef = useRef(false);
   /** Mirror of the connection-pool starvation state (anti-deadlock): the yield gate inside shouldMaintain; see the piwe-conn-starve listener */
   const connStarvedRef = useRef(false);
   const eventStreamGraceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -1905,6 +1911,21 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     void retrySessionLoad();
   }, [retrySessionLoad]);
   sessionLoadAutoRetryRef.current = autoRetrySessionLoad;
+
+  // One-shot delayed retry (not a poll): a read that died while the instance was restarting for
+  // a deploy / Fast Refresh usually succeeds seconds later, and the event-driven signals below
+  // miss it when the SSE stream itself never dropped. Armed once per outage, so a retry that
+  // fails with a different message cannot chain into a timer loop.
+  useEffect(() => {
+    if (!isTransportLoadError(error)) {
+      sessionLoadDelayedRetryArmedRef.current = false;
+      return;
+    }
+    if (sessionLoadDelayedRetryArmedRef.current) return;
+    sessionLoadDelayedRetryArmedRef.current = true;
+    const timer = window.setTimeout(() => { sessionLoadAutoRetryRef.current?.(); }, SESSION_LOAD_RETRY_DELAY_MS);
+    return () => window.clearTimeout(timer);
+  }, [error]);
 
   useEffect(() => {
     sessionLoadErrorRef.current = error;
