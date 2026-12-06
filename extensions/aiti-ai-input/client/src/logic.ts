@@ -248,11 +248,12 @@ function acHideBar() { if (!ACbar) return; ACbar.innerHTML = ""; ACbar.style.dis
 // 渲染、点按全部按统一规则处理，不因来源分叉。
 const BARP = { items: [], markMap: {}, marks: [] }; // marks: [{mark,name,text,type,id}] 已插入待选区（供 chips 展示与发送展开）
 // 建议/候选标签（i18n：suggest.* 词条，t() 渲染时现查 locale 表——切语言后下次渲染即新）
-const BARP_LABEL_KEYS = { ai: "suggest.tagAi", voice: "suggest.tagVoice", prompt: "suggest.tagPrompt", cmd: "suggest.tagCmd", "suggest-empty": "suggest.tagEmpty", local: "suggest.tagLocal", history: "suggest.tagHistory", app: "suggest.tagApp", newline: "suggest.tagNewline", session: "suggest.sessionRef" };
+const BARP_LABEL_KEYS = { ai: "suggest.tagAi", voice: "suggest.tagVoice", prompt: "suggest.tagPrompt", cmd: "suggest.tagCmd", "suggest-empty": "suggest.tagEmpty", local: "suggest.tagLocal", history: "suggest.tagHistory", app: "suggest.tagApp", newline: "suggest.tagNewline", session: "suggest.sessionRef", command: "suggest.tagCmd", arg: "suggest.tagArg" };
 function barLabel(type) { const k = BARP_LABEL_KEYS[type] || ""; const v = k ? t(k) : ""; return v && v !== k ? v : (type === "suggest-empty" ? "AI" : String(type)); }
 // 收藏/命令 的点按分派由 register 内注入（其依赖 SUG 闭包状态，不能在模块级直调）；
 // 注入实现：短→填入 · 长→[short] 占位。
 let pickPromptUser = null;   // prompt/cmd 点按分派（register 注入）
+let pickSugItemUser = null;  // session/command/arg pill dispatch (initSuggest injected → sugApply; module-level barPick cannot reach the closure's sugApply)
 let pickEmptyUser = null;    // suggest-empty（“让 AI 生成”）分派（register 注入）
 let runCmdUser = null;       // cmd 候选 ⚡ 一键执行分派（register 注入；依赖 SUG 闭包与 AC.apiUrl）
 let runAppUser = null;       // app 候选执行分派（initSuggest 注入；含条件清空输入框，依赖 SUG 闭包）
@@ -306,7 +307,7 @@ function barPick(it) {
   else if (it.type === "voice") { voiceFixApply(it.item); }
   else if (it.type === "suggest-empty" && pickEmptyUser) pickEmptyUser();
   else if (it.type === "app" && runAppUser) runAppUser(it.item); // 小屏胶囊：点击 = 直接执行（不填入；条件清空见 sugRunApp）
-  else if (it.type === "session" && it.item) sugApply(it.item); // compact capsule: session reference → insert [title](#session:uuid)
+  else if ((it.type === "session" || it.type === "command" || it.type === "arg") && it.item && pickSugItemUser) pickSugItemUser(it.item); // session → insert token · command → complete "/name " · arg → insert the value (sugApply owns the semantics)
   else if (pickPromptUser) pickPromptUser(it); // prompt/cmd：由 register 注入的实现分派（短→填入 · 长→占位）
 }
 function barRender() {
@@ -1259,6 +1260,11 @@ export function initSuggest(apiUrl: (p: string) => string) {
     const list = SUG.items.map((x, i) => {
       if (x.kind === "session") return { type: "session", short: x.name, full: "", hot: i === SUG.idx, item: x }; // small-screen pill: click inserts the token
       if (x.kind === "app") return { type: "app", short: x.name, full: "", hot: i === SUG.idx, item: x.item }; // small-screen pill: click = run (dispatched by barPick)
+      // Slash-command / argument candidates: the pill shows the name and completes "/name " /
+      // the value via sugApply (dispatched by barPick). Falling into the prompt/cmd branch below
+      // would label them "Saved" and paste the DESCRIPTION into the draft instead.
+      if (x.kind === "command") return { type: "command", short: "/" + x.name, full: "", hot: i === SUG.idx, item: x };
+      if (x.kind === "arg") return { type: "arg", short: x.value || x.name, full: "", hot: i === SUG.idx, item: x };
       const t = x.kind === "cmd" ? (x.cmd || "") : (x.text || "");
       return { type: x.kind === "cmd" ? "cmd" : "prompt", short: x.name, full: t, hot: i === SUG.idx, item: x };
     });
@@ -1276,6 +1282,7 @@ export function initSuggest(apiUrl: (p: string) => string) {
     const obj = { kind: it.type, name: it.short, text: it.full, cmd: it.type === "cmd" ? it.full : "" };
     ((it.full || "").length > 60 ? sugInsertMark : sugApply)(obj);
   };
+  pickSugItemUser = (it) => sugApply(it);
   runCmdUser = (it) => sugRunCmd(it);
   runAppUser = (h) => sugRunApp({ item: h });
   pickEmptyUser = () => sugAiFallback();
@@ -1980,7 +1987,17 @@ export function initSuggest(apiUrl: (p: string) => string) {
     if (AC.feats.suggest || AC.feats.commandHints) sugSchedule(ta);
     if (AC.feats.autoComplete) acReschedule(); // ghost continuation: clear old + reschedule (internally acClearTimer/acClearGhost)
   }
-  return { onInput: sugOnInput, onKeyDown: sugOnKey, sugClose, onHostValueWritten, SUG };
+  // The host slash-command list often lands AFTER the palette already rendered (typing "/" on a
+  // fresh page starts a session + waits for the get_commands round-trip). Reschedule once when
+  // it arrives so the candidates include the commands without waiting for the next keystroke.
+  // Event-driven (SuggestHost calls this on its commandsCount prop change) — no polling. An
+  // Esc-closed palette (SUG.ta null) stays closed: data arrival must not resurrect it.
+  function onCommandsArrived() {
+    const ta = document.querySelector("textarea[data-chat-input]");
+    if (!ta || !SUG.ta) return;
+    if (inCommandContext(ta)) sugSchedule(ta);
+  }
+  return { onInput: sugOnInput, onKeyDown: sugOnKey, sugClose, onHostValueWritten, onCommandsArrived, SUG };
 }
 
 export {
