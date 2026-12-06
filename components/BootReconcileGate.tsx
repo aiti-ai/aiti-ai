@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { apiUrl } from "@/lib/base-path";
 import { translateMessage } from "@/lib/i18n/format";
 import { resolveBrowserLocale } from "@/lib/i18n/registry";
@@ -38,7 +38,83 @@ interface BootReconcileState {
   count?: number;
   reused?: number;
   packages?: string[];
+  /** `name@range` specs npm was called with; absent on markers from older builds. */
+  specs?: string[];
+  /** Registry the install used (shown in the copied command when known). */
+  registry?: string;
+  /** Directory whose node_modules is the install prefix. */
+  root?: string;
   error?: string;
+}
+
+/**
+ * Rebuild the npm line the server ran, so an operator can replay or adapt it
+ * (`bin/bundled-extensions-reconcile.js` builds the same one: same flags, same
+ * double-quoted args — quoting keeps semver `^` literal in both sh and cmd).
+ */
+function npmInstallCommand(state: BootReconcileState, packages: string[], specs: string[]): string {
+  const parts = ["npm install"];
+  if (state.root) parts.push(`--prefix "${state.root}"`);
+  if (state.registry) parts.push(`--registry "${state.registry}"`);
+  parts.push("--omit=dev", "--legacy-peer-deps", "--no-save", "--no-audit", "--no-fund", "--loglevel=error");
+  // Specs carry the declared ranges; fall back to bare names (older progress markers).
+  const list = specs.length ? specs : packages;
+  parts.push(...list.map((spec) => `"${spec}"`));
+  return parts.join(" ");
+}
+
+/**
+ * Write to the clipboard, with the execCommand fallback: a plain-http LAN host
+ * (not localhost) is not a secure context, so navigator.clipboard is undefined there.
+ */
+async function copyText(value: string): Promise<boolean> {
+  try {
+    if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(value);
+      return true;
+    }
+  } catch { /* denied or insecure context — try the legacy path */ }
+  try {
+    const area = document.createElement("textarea");
+    area.value = value;
+    area.setAttribute("readonly", "");
+    area.style.position = "fixed";
+    area.style.top = "0";
+    area.style.opacity = "0";
+    document.body.appendChild(area);
+    area.select();
+    const ok = document.execCommand("copy");
+    area.remove();
+    return ok;
+  } catch {
+    return false;
+  }
+}
+
+/** Copies `value`, briefly relabelling itself so the click has visible feedback. */
+function CopyButton({ label, doneLabel, value }: { label: string; doneLabel: string; value: string }) {
+  const [done, setDone] = useState(false);
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => () => { if (timer.current) clearTimeout(timer.current); }, []);
+  return (
+    <button
+      onClick={() => {
+        void copyText(value).then((ok) => {
+          if (!ok) return;
+          setDone(true);
+          if (timer.current) clearTimeout(timer.current);
+          timer.current = setTimeout(() => setDone(false), 1600);
+        });
+      }}
+      style={{
+        border: "1px solid var(--border)", borderRadius: 6, background: "var(--bg-panel)",
+        color: done ? "var(--accent)" : "var(--text-muted)",
+        padding: "4px 10px", fontSize: 11, cursor: "pointer", font: "inherit",
+      }}
+    >
+      {done ? doneLabel : label}
+    </button>
+  );
 }
 
 /**
@@ -124,7 +200,7 @@ export function BootReconcileGate() {
   if (state.state !== "running") return null;
 
   const packages = state.packages ?? [];
-  const shown = packages.slice(0, 12);
+  const specs = state.specs ?? [];
   return (
     <div
       style={{
@@ -135,7 +211,7 @@ export function BootReconcileGate() {
       role="status"
       aria-live="polite"
     >
-      <div style={{ maxWidth: 520, width: "100%", display: "flex", flexDirection: "column", gap: 10 }}>
+      <div style={{ maxWidth: 560, width: "100%", display: "flex", flexDirection: "column", gap: 10 }}>
         <div style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 15, fontWeight: 600 }}>
           <span className="boot-reconcile-spinner" aria-hidden style={{
             width: 14, height: 14, borderRadius: "50%", flex: "none",
@@ -146,18 +222,33 @@ export function BootReconcileGate() {
         </div>
         <div style={{ fontSize: 12, color: "var(--text-muted)", lineHeight: 1.55 }}>
           {t("boot.reconcileBody", {
-            target: t("boot.reconcileTarget", { version: state.pkg || "?" }),
+            target: t("boot.reconcileTarget", { path: state.root || "~/.pi/web", version: state.pkg || "?" }),
           })}
         </div>
-        {shown.length > 0 && (
-          <div style={{
-            fontSize: 11, fontFamily: "var(--font-mono)", color: "var(--text-dim)",
-            border: "1px solid var(--border)", borderRadius: 8, padding: "8px 10px",
-            maxHeight: 180, overflow: "auto", lineHeight: 1.7,
-          }}>
-            {shown.map((name) => <div key={name}>{name}</div>)}
-            {packages.length > shown.length && <div>{t("boot.reconcileMore", { count: packages.length - shown.length })}</div>}
-          </div>
+        {packages.length > 0 && (
+          <>
+            <div style={{
+              fontSize: 11, fontFamily: "var(--font-mono)", color: "var(--text-dim)",
+              border: "1px solid var(--border)", borderRadius: 8, padding: "8px 10px",
+              // The complete list — never a first-screen sample: a clean install
+              // resolves ~30 packages and this is the only place that names them.
+              maxHeight: "min(60vh, 720px)", overflow: "auto", lineHeight: 1.6,
+            }}>
+              {packages.map((name) => <div key={name}>{name}</div>)}
+            </div>
+            <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+              <CopyButton
+                label={t("boot.reconcileCopyList")}
+                doneLabel={t("boot.reconcileCopied")}
+                value={packages.join("\n")}
+              />
+              <CopyButton
+                label={t("boot.reconcileCopyCmd")}
+                doneLabel={t("boot.reconcileCopied")}
+                value={npmInstallCommand(state, packages, specs)}
+              />
+            </div>
+          </>
         )}
         <div style={{ fontSize: 11, color: "var(--text-dim)" }}>
           {t("boot.reconcileMeta", {

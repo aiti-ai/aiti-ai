@@ -118,6 +118,12 @@ export interface BundledReconcileProgress {
   reused?: number;
   /** The package names (no ranges) the install covers. */
   packages?: string[];
+  /** The exact `name@range` specs npm was invoked with (parallel to `packages`). */
+  specs?: string[];
+  /** Registry npm was pointed at for this run. */
+  registry?: string;
+  /** Directory whose `node_modules` is the install prefix (`npm install --prefix`). */
+  root?: string;
 }
 
 /**

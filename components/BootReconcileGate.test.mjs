@@ -27,7 +27,9 @@ const KEYS = [
   "boot.reconcileTitle",
   "boot.reconcileBody",
   "boot.reconcileTarget",
-  "boot.reconcileMore",
+  "boot.reconcileCopyList",
+  "boot.reconcileCopyCmd",
+  "boot.reconcileCopied",
   "boot.reconcileMeta",
   "boot.reconcileContinue",
   "boot.reconcileFailed",
@@ -39,7 +41,7 @@ test("every locale the gate can resolve carries all of its strings", () => {
   for (const [locale, messages] of Object.entries(MESSAGES)) {
     for (const key of KEYS) {
       assert.ok(messages[key], `${locale} is missing ${key}`);
-      assert.notEqual(translateMessage(locale, key, MESSAGES, { count: 3, time: "10:00", version: "1.0.0", target: "t" }), key,
+      assert.notEqual(translateMessage(locale, key, MESSAGES, { count: 3, time: "10:00", version: "1.0.0", path: "~/.pi/web", target: "t" }), key,
         `${locale} renders the raw key for ${key}`);
     }
   }
@@ -63,4 +65,32 @@ test("the gate resolves the locale outside React and never depends on the provid
   assert.match(source, /__PI_LOCALE__/);
   assert.match(source, /document\.documentElement\.lang/);
   assert.match(source, /resolveBrowserLocale/);
+});
+
+test("the dependency list is shown in full, never sampled", () => {
+  // First-run debug value: the operator wants the whole resolved set, not a
+  // first-screen sample with a "+N more" tail.
+  assert.doesNotMatch(source, /packages\.slice\(/);
+  assert.doesNotMatch(source, /reconcileMore/);
+  assert.match(source, /packages\.map\(/);
+});
+
+test("the copy actions replay the exact npm line the server ran", () => {
+  // The command is rebuilt in the gate, so its flag set is pinned to the reconcile's
+  // single npm line: a flag added on either side has to land on both.
+  const reconcile = readFileSync(new URL("../bin/bundled-extensions-reconcile.js", import.meta.url), "utf8");
+  const cmdLine = reconcile.match(/const cmdLine = `npm install[^`]*`/);
+  assert.ok(cmdLine, "the reconcile still builds its npm line as one string");
+  const flags = [...new Set([...cmdLine[0].matchAll(/--[a-z][a-z-]*(?:=[a-z-]+)?/g)].map((m) => m[0]))];
+  assert.ok(flags.length >= 6, `expected the reconcile's flags, got: ${flags.join(" ")}`);
+  for (const flag of flags) {
+    assert.ok(source.includes(flag), `the copied command is missing ${flag}`);
+  }
+  // Copy list: one package name per line. Copy command: quoted specs, so semver
+  // ranges survive both sh and cmd.
+  assert.ok(source.includes('packages.join("\\n")'));
+  assert.ok(source.includes('`"${spec}"`'));
+  // Clipboard works on plain-http LAN hosts too (not a secure context there).
+  assert.match(source, /navigator\.clipboard/);
+  assert.match(source, /execCommand\("copy"\)/);
 });

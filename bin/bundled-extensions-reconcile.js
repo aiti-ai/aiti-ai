@@ -487,6 +487,12 @@ async function reconcileBundledExtensions(pkgDir) {
     count: names.length,
     reused: Object.keys(reuse).length,
     packages: names,
+    // Everything the first-run UI needs to hand out a copy-paste replay of this
+    // exact install: the specs (ranges included, not just names), the registry npm
+    // resolved to, and the prefix it installed into.
+    specs: names.map((n) => `${n}@${depsUnion[n]}`),
+    registry: picked.registry,
+    root: path.dirname(sharedRoot),
   });
   const clearProgress = () => { try { fs.unlinkSync(progressPath); } catch { /* absent */ } };
   const shell = await spawnShell(cmdLine, 10 * 60_000);
