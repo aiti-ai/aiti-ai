@@ -15,9 +15,10 @@
     "note": "hang2 (azure lexicon)"
   },
   {
-    "from": "行了",
+    "from": "(?<![^\\n，。；！？,.!?;:])行了",
     "to": "形了",
-    "note": "xing2 (azure lexicon)"
+    "regex": true,
+    "note": "xing2 (azure lexicon; punctuated standalone only)"
   },
   {
     "from": "还口",
@@ -655,6 +656,176 @@
     "note": "zuan1 — stand-in 躜; verified"
   },
   {
+    "from": "状态行",
+    "to": "状态航",
+    "note": "hang2 — status line; user-observed misread; verified"
+  },
+  {
+    "from": "命令行",
+    "to": "命令航",
+    "note": "hang2 — command line; verified"
+  },
+  {
+    "from": "换行",
+    "to": "换航",
+    "note": "hang2 — line break; verified"
+  },
+  {
+    "from": "当前行",
+    "to": "当前航",
+    "note": "hang2 — current line; verified"
+  },
+  {
+    "from": "末行",
+    "to": "末航",
+    "note": "hang2 — last line; verified"
+  },
+  {
+    "from": "标题行",
+    "to": "标题航",
+    "note": "hang2 — title row; verified"
+  },
+  {
+    "from": "表头行",
+    "to": "表头航",
+    "note": "hang2 — header row; verified"
+  },
+  {
+    "from": "提示行",
+    "to": "提示航",
+    "note": "hang2 — hint/prompt line; verified"
+  },
+  {
+    "from": "整行",
+    "to": "整航",
+    "note": "hang2 — whole line; verified"
+  },
+  {
+    "from": "双行",
+    "to": "双航",
+    "note": "hang2 — two lines; verified"
+  },
+  {
+    "from": "行内",
+    "to": "航内",
+    "note": "hang2 — inline/in-trade; verified"
+  },
+  {
+    "from": "分行",
+    "to": "分航",
+    "note": "hang2 — wrap to new line / bank branch; verified"
+  },
+  {
+    "from": "该行",
+    "to": "该航",
+    "note": "hang2 — said line; verified"
+  },
+  {
+    "from": "多行",
+    "to": "多航",
+    "note": "hang2 — multi-line; verified"
+  },
+  {
+    "from": "前几行",
+    "to": "前几航",
+    "note": "hang2 — first few lines; verified"
+  },
+  {
+    "from": "头几行",
+    "to": "头几航",
+    "note": "hang2 — first few lines; verified"
+  },
+  {
+    "from": "行列式",
+    "to": "航列式",
+    "note": "hang2 — math determinant; verified"
+  },
+  {
+    "from": "行向量",
+    "to": "航向量",
+    "note": "hang2 — math row vector; verified"
+  },
+  {
+    "from": "行情",
+    "to": "航情",
+    "note": "hang2 — market quotes; verified"
+  },
+  {
+    "from": "懂行",
+    "to": "懂航",
+    "note": "hang2 — know the trade; verified"
+  },
+  {
+    "from": "改行",
+    "to": "改航",
+    "note": "hang2 — change trades; verified"
+  },
+  {
+    "from": "转行",
+    "to": "转航",
+    "note": "hang2 — change trades; verified"
+  },
+  {
+    "from": "行家",
+    "to": "航家",
+    "note": "hang2 — expert of a trade; verified"
+  },
+  {
+    "from": "行当",
+    "to": "航当",
+    "note": "hang2 — trade/profession; verified"
+  },
+  {
+    "from": "行规",
+    "to": "航规",
+    "note": "hang2 — trade rules; verified"
+  },
+  {
+    "from": "行长",
+    "to": "航长",
+    "note": "hang2 — bank president; verified"
+  },
+  {
+    "from": "行市",
+    "to": "航市",
+    "note": "hang2 — market price; verified"
+  },
+  {
+    "from": "行伍",
+    "to": "航伍",
+    "note": "hang2 — army ranks; verified"
+  },
+  {
+    "from": "两行清泪",
+    "to": "两航清泪",
+    "note": "hang2 — two streaks of tears (poetry); verified"
+  },
+  {
+    "from": "断行",
+    "to": "断航",
+    "note": "hang2 — line break; verified"
+  },
+  {
+    "from": "商行",
+    "to": "商航",
+    "note": "hang2 — commercial firm; verified"
+  },
+  {
+    "from": "拍卖行",
+    "to": "拍卖航",
+    "note": "hang2 — auction house; verified"
+  },
+  {
+    "from": "五金行",
+    "to": "五金航",
+    "note": "hang2 — hardware store; verified"
+  },
+  {
+    "from": "行行出状元",
+    "to": "航航出状元",
+    "note": "hang2 hang2 — every trade has its master; verified"
+  },
+  {
     "from": "鸭绿江",
     "to": "鸭路江",
     "note": "lu4 — river name; stand-in 路; verified"
@@ -715,7 +886,7 @@
     "note": "chang2 — person name; stand-in 尝; verified"
   },
   {
-    "from": "(?<=[0-9０-９零〇一二两三四五六七八九十百千万亿每单多首末该逐])行(?=(代码|命令|日志|配置|文本|注释|说明|脚本|样式|规则))",
+    "from": "(?<=[0-9０-９零〇一二两三四五六七八九十百千万亿每单多首末该逐这那哪])行(?=(代码|命令|日志|配置|文本|注释|说明|脚本|样式|规则|数据|程序|数字|函数|内容|诗))",
     "to": "航",
     "regex": true,
     "note": "hang2 — count/ordinal + line + line-like noun"
@@ -739,7 +910,7 @@
     "note": "hang2 — 第N行 line reference (arabic + Chinese numerals)"
   },
   {
-    "from": "([0-9０-９零〇一二两三四五六七八九十百千万亿]+)\\s*行(?=[，。；、！？.!,;\\n]|$)",
+    "from": "([0-9０-９零〇一二两三四五六七八九十百千万亿几]+)\\s*行(?=[，。；、！？.!,;\\n]|$)",
     "to": "$1航",
     "regex": true,
     "note": "hang2 — sentence-final N行 line count"
@@ -751,10 +922,34 @@
     "note": "hang2 — N行M列 table shape"
   },
   {
-    "from": "行(?=(数|号|间距|距|首|尾|高|宽))",
+    "from": "行(?=(数|号|间距|距|首|尾|高|宽|间))",
     "to": "航",
     "regex": true,
     "note": "hang2 — structural 行X words"
+  },
+  {
+    "from": "(?<=(选中|折叠|高亮|汇总|合计|明细|记录|数据|表格))行(?!程)",
+    "to": "航",
+    "regex": true,
+    "note": "hang2 — table/UI row compounds; itinerary 行程 excluded"
+  },
+  {
+    "from": "(?<=[上下面])几行",
+    "to": "几航",
+    "regex": true,
+    "note": "hang2 — a few lines above/below"
+  },
+  {
+    "from": "(?<=隔)行",
+    "to": "航",
+    "regex": true,
+    "note": "hang2 — 隔行 cross-trade / interlaced"
+  },
+  {
+    "from": "单行(?!道|线|本)",
+    "to": "单航",
+    "regex": true,
+    "note": "hang2 — single-line sense; street/book senses stay xíng"
   },
   {
     "from": "重(?=(启|试|置|新|命名|装|连|跑|发|播|编|写|载|组|建|申|阳|合|叠|来|温|演|开|构|整|传|定向|排|算|读|录|制|述))",
