@@ -6,6 +6,8 @@
 
 **Try it without installing anything: [demo.aiti.pw](https://demo.aiti.pw/)** — the real UI and the real extension host, running on recorded mock data (no server, no model calls).
 
+The demo source lives in [aiti-ai/aiti-demos](https://github.com/aiti-ai/aiti-demos). The old in-repo `demo/` directory has been removed and is not built here.
+
 ### Why this fork?
 
 Upstream [pi-web](https://github.com/agegr/pi-web) is an excellent local UI for pi — but building a full
@@ -286,7 +288,6 @@ lib/             Session, agent, model, file, Git, and security logic
 public/          Static assets and PWA files
 bin/             npm CLI entrypoint and launch option parsing
 docs/            Focused user and contributor guides
-demo/            Legacy in-repo demo directory; the live demo is its own repo → https://github.com/aiti-ai/aiti-demos (served at https://demo.aiti.pw)
 ```
 
 See **[ARCHITECTURE.md](https://github.com/aiti-ai/aiti-ai/blob/main/ARCHITECTURE.md)** for the full architecture map — including the bundled extension structure (anatomy, kinds, registration slots, loading & priority, runtime-dependency reconcile) — and [AGENTS.md](https://github.com/aiti-ai/aiti-ai/blob/main/AGENTS.md) for development notes.

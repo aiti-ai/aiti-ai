@@ -84,7 +84,6 @@
   ],
   "exclude": [
     "node_modules",
-    "demo",
     "extensions",
     "packages",
     "pi-plugins",
