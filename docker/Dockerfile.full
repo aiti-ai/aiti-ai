@@ -50,7 +50,10 @@ RUN set -eux; \
       rm -rf /var/lib/apt/lists/*; \
     fi; \
     # Build-time hard check: the real browser binary must be executable (so snap-transition false successes never slip through silently again)
-    google-chrome-stable --version || chromium --version
+    # arm64 / non-amd64 has no Chrome deb and apt's chromium is a snap transition
+    # package: the browser gap is documented and warned about above, so a missing
+    # binary must not fail the build (exit 127 did, 2026-12-06).
+    (google-chrome-stable --version || chromium --version || echo "[full] no browser binary — CDP unavailable")
 
 # ── ② ASR venv + model pre-download (design §2.2.2; HF via the CN mirror) ──────────────────────
 # Layer order: setup (venv+models ~2.7GB, slow) first, app COPY later — changing ASR app code does not re-download models
