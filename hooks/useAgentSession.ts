@@ -294,6 +294,10 @@ export type NoticeItem = {
   message: string;
   type: NoticeType;
   exiting?: boolean;
+  /** Does not expire on the 5s countdown: it stays until closed. Multi-line notices
+   * (command output such as /vault list) are rendered as a floating window and are
+   * sticky, since a window that vanishes mid-drag or maximized is no window. */
+  sticky?: boolean;
 };
 
 type NoticeState = {
@@ -556,7 +560,7 @@ function delay(ms: number): Promise<void> {
 }
 
 function markOldestNoticeExiting(notices: NoticeItem[]): NoticeItem[] {
-  const index = notices.findIndex((notice) => !notice.exiting);
+  const index = notices.findIndex((notice) => !notice.exiting && !notice.sticky);
   if (index === -1) return notices;
   return notices.map((notice, i) => (
     i === index ? { ...notice, exiting: true } : notice
@@ -580,15 +584,24 @@ function fillPendingNotices(visible: NoticeItem[], pending: NoticeItem[]): Notic
 function noticeReducer(state: NoticeState, action: NoticeAction): NoticeState {
   switch (action.type) {
     case "add": {
-      if (state.visible.some((notice) => notice.exiting) || state.visible.length >= MAX_NOTICES) {
+      // A new floating window replaces the previous one, visible or still queued: they
+      // share the geometry aiti-float remembers (data-ext-float-key), so two would sit
+      // on top of each other.
+      const visible = action.notice.sticky
+        ? state.visible.map((notice) => (notice.sticky && !notice.exiting ? { ...notice, exiting: true } : notice))
+        : state.visible;
+      const pending = action.notice.sticky
+        ? state.pending.filter((notice) => !notice.sticky)
+        : state.pending;
+      if (visible.some((notice) => notice.exiting) || visible.length >= MAX_NOTICES) {
         return {
-          visible: state.visible.some((notice) => notice.exiting)
-            ? state.visible
-            : markOldestNoticeExiting(state.visible),
-          pending: [...state.pending, action.notice],
+          visible: visible.some((notice) => notice.exiting)
+            ? visible
+            : markOldestNoticeExiting(visible),
+          pending: [...pending, action.notice],
         };
       }
-      return { ...state, visible: [...state.visible, action.notice] };
+      return { visible: [...visible, action.notice], pending };
     }
     case "mark_oldest_exiting":
       return { ...state, visible: markOldestNoticeExiting(state.visible) };
@@ -2498,7 +2511,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     }
   }, []);
 
-  const addNotice = useCallback((notice: { id?: string; message: string; type?: NoticeType }) => {
+  const addNotice = useCallback((notice: { id?: string; message: string; type?: NoticeType; sticky?: boolean }) => {
     const message = notice.message.trim();
     if (!message) return;
     dispatchNotice({
@@ -2507,6 +2520,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         id: notice.id ?? createNoticeId(),
         message,
         type: notice.type ?? "info",
+        ...(notice.sticky ? { sticky: true } : {}),
       },
     });
   }, []);
@@ -2693,11 +2707,14 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       case "notify": {
         if (request.id && !isFirstNoticeShowing(request.id)) break;
         // Upstream's notice shelf: a floating card over the chat that scrolls when the
-        // text is long, not a line in the transcript.
+        // text is long, not a line in the transcript. Multi-line output (a command's
+        // list, a help text) becomes a floating window instead of a 5s toast.
+        const message = stripAnsi(request.message);
         addNotice({
           id: request.id,
-          message: stripAnsi(request.message),
+          message,
           type: request.notifyType ?? "info",
+          sticky: message.includes("\n"),
         });
         break;
       }
@@ -6438,7 +6455,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       }, NOTICE_EXIT_ANIMATION_MS);
       return () => clearTimeout(t);
     }
-    const oldest = noticeState.visible[0];
+    const oldest = noticeState.visible.find((notice) => !notice.sticky && !notice.exiting);
     if (!oldest) return;
     // Oldest visible notice changed; restart the countdown
     if (noticeOldestIdRef.current !== oldest.id) {
