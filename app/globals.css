@@ -3003,6 +3003,19 @@ span.token.table {
   }
 }
 
+/* A multi-line notice is a floating window (data-ext-float) rather than a one-line toast:
+   it fades in place, without the height pinning above (aiti-float owns its box, and a
+   transform here would fight the drag). */
+@keyframes notice-window-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@keyframes notice-window-out {
+  from { opacity: 1; }
+  to { opacity: 0; }
+}
+
 /* Keep the panel border as the idle separator; this element only expands the hit target. */
 .panel-resize-handle {
   position: relative;

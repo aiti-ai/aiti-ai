@@ -3275,6 +3275,182 @@ function currentSelectionText(): string {
   }
 }
 
+/** The card's accent, carried by its dot (the text itself stays muted). */
+function noticeAccentColor(type: NoticeItem["type"]): string {
+  return type === "error"
+    ? "#ef4444"
+    : type === "warning"
+      ? "#d97706"
+      : type === "success"
+        ? "#10b981"
+        : "var(--accent)";
+}
+
+/** A notice's text: prose, the runs of block characters a terminal QR code is drawn with
+ * (#755) and the http(s) links it carries. */
+function NoticeMessageParts({ text }: { text: string }) {
+  return (
+    <>
+      {splitNoticeText(text).map((part, partIndex) => part.kind === "art" ? (
+        <span
+          key={partIndex}
+          style={{
+            display: "inline-block",
+            verticalAlign: "top",
+            maxWidth: "100%",
+            overflowX: "auto",
+            whiteSpace: "pre",
+            fontFamily: "Menlo, Consolas, 'DejaVu Sans Mono', monospace",
+            lineHeight: 1,
+            color: "var(--text)",
+          }}
+        >
+          {part.text}
+        </span>
+      ) : <Fragment key={partIndex}>{splitNoticeLinks(part.text).map((piece, pieceIndex) => piece.kind === "link" ? (
+        <a
+          key={`${partIndex}-${pieceIndex}`}
+          href={piece.text}
+          target="_blank"
+          rel="noopener noreferrer"
+          style={{ color: "var(--accent)", textDecoration: "underline", textUnderlineOffset: 2, wordBreak: "break-all" }}
+        >
+          {piece.text}
+        </a>
+      ) : piece.text)}</Fragment>)}
+    </>
+  );
+}
+
+/** A multi-line notice (a command's list or help text) as a floating window rather than a
+ * toast: `data-ext-float` hands it to aiti-float — drag by the title bar, resize at the
+ * edges, ⛶ maximize, position remembered — and it stays until ✕ (see NoticeItem.sticky).
+ * The first line is the title bar, the rest the scrolling body; without aiti-float it
+ * renders as a taller card in the shelf and nothing breaks. */
+function NoticeFloatCard({ notice, onAskAi, onDismiss }: {
+  notice: NoticeItem;
+  onAskAi?: (message: string) => void;
+  onDismiss?: (id: string) => void;
+}) {
+  const { t } = useI18n();
+  const [titleLine, ...rest] = notice.message.split("\n");
+  const body = rest.join("\n").replace(/^\n+|\n+$/g, "");
+  const color = noticeAccentColor(notice.type);
+  return (
+    <div
+      data-ext-float="1"
+      data-ext-float-pos="asis"
+      data-ext-float-full="1"
+      data-ext-float-key="pi-web-notice"
+      data-ext-float-min-w={320}
+      data-ext-float-min-h={120}
+      className="notice-shelf-item"
+      style={{
+        display: "flex",
+        flexDirection: "column",
+        width: "min(100%, 620px)",
+        maxHeight: NOTICE_MAX_HEIGHT_PX,
+        overflow: "hidden",
+        borderRadius: 14,
+        border: "1px solid color-mix(in srgb, var(--border) 70%, transparent)",
+        background: "var(--bg)",
+        color: "var(--text-muted)",
+        boxShadow: "0 1px 2px rgba(15,23,42,0.05), 0 10px 28px -14px rgba(15,23,42,0.24)",
+        fontSize: 14,
+        lineHeight: 1.5,
+        pointerEvents: "auto",
+        animation: notice.exiting
+          ? "notice-window-out 0.18s ease-in forwards"
+          : "notice-window-in 0.18s ease-out",
+      }}
+    >
+      {/* Title bar: the drag handle aiti-float picks up (buttons inside stay clickable). */}
+      <div
+        data-ext-float-drag="1"
+        style={{ display: "flex", alignItems: "center", gap: 10, flexShrink: 0, padding: "10px 12px 8px" }}
+      >
+        <span
+          aria-hidden="true"
+          style={{ width: 7, height: 7, borderRadius: "50%", background: color, flexShrink: 0 }}
+        />
+        <span
+          title={titleLine}
+          style={{
+            flex: 1,
+            minWidth: 0,
+            overflow: "hidden",
+            textOverflow: "ellipsis",
+            whiteSpace: "nowrap",
+            fontSize: 13,
+            fontWeight: 650,
+            color: "var(--text)",
+          }}
+        >
+          {titleLine}
+        </span>
+        {(notice.type === "error" || notice.type === "warning") && onAskAi && (
+          <button
+            type="button"
+            onClick={() => onAskAi(notice.message)}
+            title={t("chat.noticeAskAiTitle")}
+            style={{
+              flexShrink: 0,
+              padding: "2px 10px",
+              fontSize: 12,
+              lineHeight: 1.5,
+              borderRadius: 999,
+              border: "1px solid color-mix(in srgb, var(--border) 80%, transparent)",
+              background: "color-mix(in srgb, var(--bg) 90%, var(--accent) 10%)",
+              color: "var(--accent)",
+              cursor: "pointer",
+              whiteSpace: "nowrap",
+            }}
+          >
+            {t("chat.noticeAskAi")}
+          </button>
+        )}
+        {onDismiss && (
+          <button
+            type="button"
+            aria-label={t("common.close")}
+            title={t("common.close")}
+            onClick={() => onDismiss(notice.id)}
+            style={{
+              flexShrink: 0,
+              background: "none",
+              border: "none",
+              color: "var(--text-dim)",
+              cursor: "pointer",
+              fontSize: 13,
+              lineHeight: 1,
+              padding: "4px 2px",
+            }}
+          >
+            ✕
+          </button>
+        )}
+      </div>
+      {body && (
+        <div
+          data-notice-scroll="1"
+          tabIndex={0}
+          style={{
+            flex: 1,
+            minHeight: 0,
+            overflowY: "auto",
+            scrollbarWidth: "thin",
+            whiteSpace: "pre-line",
+            wordBreak: "break-word",
+            padding: "0 12px 10px",
+          }}
+        >
+          <NoticeMessageParts text={body} />
+        </div>
+      )}
+    </div>
+  );
+}
+
 /** One toast card: tap anywhere to dismiss, flick up to dismiss, ✕ in the corner. */
 function NoticeToastCard({ notice, floating = false, onPauseChange, onAskAi, onDismiss }: {
   notice: NoticeItem;
@@ -3366,13 +3542,7 @@ function NoticeToastCard({ notice, floating = false, onPauseChange, onAskAi, onD
     onDismiss(notice.id);
   };
 
-  const color = notice.type === "error"
-    ? "#ef4444"
-    : notice.type === "warning"
-      ? "#d97706"
-      : notice.type === "success"
-        ? "#10b981"
-        : "var(--accent)";
+  const color = noticeAccentColor(notice.type);
   const lift = Math.min(-dragY, NOTICE_SWIPE_DISMISS_PX);
   return (
     <div
@@ -3448,36 +3618,7 @@ function NoticeToastCard({ notice, floating = false, onPauseChange, onAskAi, onD
         style={{ padding: `${NOTICE_TEXT_PADDING_Y_PX}px 0`, minWidth: 0, maxWidth: "100%", maxHeight: NOTICE_TEXT_MAX_HEIGHT_PX, overflowY: "auto", scrollbarWidth: "thin", whiteSpace: "pre-line", wordBreak: "break-word" }}
         data-notice-scroll="1"
       >
-        {splitNoticeText(notice.message).map((part, partIndex) => part.kind === "art" ? (
-          // A terminal QR code or bar (#755): every space kept, rows touching, and a
-          // font stack whose first font has the blocks too (the bundled Noto subset
-          // has none, so spaces and blocks would come from fonts of different widths).
-          <span
-            key={partIndex}
-            style={{
-              display: "inline-block",
-              verticalAlign: "top",
-              maxWidth: "100%",
-              overflowX: "auto",
-              whiteSpace: "pre",
-              fontFamily: "Menlo, Consolas, 'DejaVu Sans Mono', monospace",
-              lineHeight: 1,
-              color: "var(--text)",
-            }}
-          >
-            {part.text}
-          </span>
-        ) : <Fragment key={partIndex}>{splitNoticeLinks(part.text).map((piece, pieceIndex) => piece.kind === "link" ? (
-          <a
-            key={`${partIndex}-${pieceIndex}`}
-            href={piece.text}
-            target="_blank"
-            rel="noopener noreferrer"
-            style={{ color: "var(--accent)", textDecoration: "underline", textUnderlineOffset: 2, wordBreak: "break-all" }}
-          >
-            {piece.text}
-          </a>
-        ) : piece.text)}</Fragment>)}
+        <NoticeMessageParts text={notice.message} />
       </span>
       {(notice.type === "error" || notice.type === "warning") && onAskAi && (
         <button
@@ -3557,7 +3698,9 @@ function NoticeShelf({ notices, floating = false, align = "left", onPauseChange,
     >
       {notices.map((notice, index) => (
         <div key={notice.id} style={{ marginBottom: index === notices.length - 1 ? 0 : 6 }}>
-          <NoticeToastCard notice={notice} floating={floating} onPauseChange={onPauseChange} onAskAi={onAskAi} onDismiss={onDismiss} />
+          {notice.sticky
+            ? <NoticeFloatCard notice={notice} onAskAi={onAskAi} onDismiss={onDismiss} />
+            : <NoticeToastCard notice={notice} floating={floating} onPauseChange={onPauseChange} onAskAi={onAskAi} onDismiss={onDismiss} />}
         </div>
       ))}    </div>
   );

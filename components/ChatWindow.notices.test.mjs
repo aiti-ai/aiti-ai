@@ -106,3 +106,28 @@ test("Ask AI prefills the composer without sending, quoting the notice verbatim"
     assert.match(locale, /"chat\.noticeAskAiPrompt":[\s\S]*?\{message\}/);
   }
 });
+
+test("a multi-line notice opens as a floating window, not a toast", () => {
+  // The hook decides: a line break means a command's list or help text.
+  assert.match(hookSource, /sticky: message\.includes\("\\n"\)/);
+  // The window is aiti-float's: title bar as the drag handle, remembered geometry,
+  // full screen on small screens, and a body that scrolls inside the panel.
+  assert.match(source, /data-ext-float="1"\s+data-ext-float-pos="asis"\s+data-ext-float-full="1"\s+data-ext-float-key="pi-web-notice"/);
+  assert.match(source, /data-ext-float-drag="1"/);
+  assert.match(source, /const \[titleLine, \.\.\.rest\] = notice\.message\.split\("\\n"\)/);
+  assert.match(source, /\? <NoticeFloatCard notice=\{notice\}/);
+  // aiti-float forces a flex column on the panel: the body is the one scrolling part.
+  assert.match(source, /flex: 1,\s+minHeight: 0,\s+overflowY: "auto",/);
+  // No transform in its animation: aiti-float drags by transform.
+  assert.match(source, /"notice-window-in 0\.18s ease-out"/);
+});
+
+test("a floating window stays until it is closed", () => {
+  // Sticky notices never enter the 5s countdown, and the countdown skips past them.
+  assert.match(hookSource, /const index = notices\.findIndex\(\(notice\) => !notice\.exiting && !notice\.sticky\);/);
+  assert.match(hookSource, /const oldest = noticeState\.visible\.find\(\(notice\) => !notice\.sticky && !notice\.exiting\);/);
+  // One window at a time: a new one retires the previous (visible or still queued),
+  // whose remembered geometry it inherits.
+  assert.match(hookSource, /const visible = action\.notice\.sticky\s*\?\s*state\.visible\.map\(\(notice\) => \(notice\.sticky && !notice\.exiting/);
+  assert.match(hookSource, /const pending = action\.notice\.sticky\s*\?\s*state\.pending\.filter\(\(notice\) => !notice\.sticky\)/);
+});
