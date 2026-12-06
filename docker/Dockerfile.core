@@ -86,6 +86,10 @@ COPY pi-web /opt/aiti/app
 # from ci to install on failure; once lock-sync discipline is established, return to plain npm ci (reproducibility).
 RUN cd /opt/aiti/app \
     && npm config set registry "${NPM_MIRROR}" \
+    # npm 11 aborts a large tree install with "Exit handler never called!" when a
+    # fetch stalls (npm/cli#7434): fewer sockets and patient retries keep the
+    # ~800-package ci reliable inside the build network.
+    && npm config set maxsockets 8 fetch-retries 5 fetch-retry-maxtimeout 60000 fetch-timeout 300000 \
     && (npm ci --no-audit --no-fund || npm install --no-audit --no-fund) \
     # The npm tarball excludes extensions/_shared, so postinstall's link is dead and the
     # new aiti-editor subpath imports (file-name, file-type-icons) cannot resolve. Unpack
