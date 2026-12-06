@@ -296,6 +296,9 @@ function VaultTab(props) {
   var [tags, setTags] = useState("");
   var [value, setValue] = useState("");
   var [project, setProject] = useState(false);
+  // Add/rotate form starts collapsed — the entry list stays above the fold,
+  // especially on narrow screens where the four inputs eat the whole viewport.
+  var [formOpen, setFormOpen] = useState(false);
   var [sort, setSort] = useState({ key: "updated", dir: "desc" });
   var [pendingDelete, setPendingDelete] = useState("");
   var [busy, setBusy] = useState(false);
@@ -311,6 +314,7 @@ function VaultTab(props) {
         setBusy(false);
         if (!d.ok) { fl("err", t("sv.failed") + " " + (d.error || "")); return; }
         setAlias(""); setDesc(""); setTags(""); setValue("");
+        setFormOpen(false); // done — collapse so the list is visible again
         if (d.warning) fl("warn", t("sv.saved") + " · " + d.result.alias + " — " + d.warning);
         else fl("ok", t("sv.saved") + " · " + d.result.alias + " v" + d.result.version);
         props.reload();
@@ -373,7 +377,10 @@ function VaultTab(props) {
       h("option", { value: "keychain" }, t("sv.mode.keychain"))),
     h("button", { style: btn("var(--bg)"), onClick: switchMode, disabled: targetMode === st.mode }, t("sv.mode.switch")));
 
-  var form = h("div", { style: { border: "1px solid var(--border,#ddd)", borderRadius: 8, padding: 10, marginTop: 8 } },
+  var addToggle = h("div", { style: { display: "flex", marginTop: 8 } },
+    h("button", { style: btn("var(--bg)"), onClick: function () { setFormOpen(!formOpen); },
+      "aria-expanded": formOpen }, (formOpen ? "− " : "＋ ") + t("sv.add")));
+  var form = !formOpen ? null : h("div", { style: { border: "1px solid var(--border,#ddd)", borderRadius: 8, padding: 10, marginTop: 6 } },
     h("div", { style: { display: "grid", gridTemplateColumns: small ? "minmax(0, 1fr)" : "1fr 1fr", gap: 6 } },
       h("input", { style: inputStyle, placeholder: t("sv.alias"), value: alias, onChange: function (e) { setAlias(e.target.value); } }),
       h("input", { style: inputStyle, placeholder: t("sv.desc"), value: desc, onChange: function (e) { setDesc(e.target.value); } }),
@@ -435,7 +442,7 @@ function VaultTab(props) {
                   pendingDelete === e.alias ? t("sv.deleteConfirm") : t("sv.delete"))));
           }))));
 
-  return h("div", null, statusLine, modeRow, form, rows,
+  return h("div", null, statusLine, modeRow, addToggle, form, rows,
     h("div", { style: { marginTop: 10, fontSize: 11, color: "var(--text-muted)" } }, t("sv.hint")));
 }
 
