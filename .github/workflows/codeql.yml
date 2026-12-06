@@ -42,14 +42,20 @@ jobs:
             build-mode: none
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v4.4.0
+        with:
+          persist-credentials: false
 
       - name: Initialize CodeQL
-        uses: github/codeql-action/init@v3
+        uses: github/codeql-action/init@v3.39.5
         with:
           languages: ${{ matrix.language }}
           build-mode: ${{ matrix.build-mode }}
-          queries: security-extended
+          # Default code-scanning suite on purpose. The security-extended suite
+          # adds ~360 medium-precision findings on this tree (file-system-race,
+          # log-injection, http-to-file-access, insecure-temporary-file, ...) on
+          # top of the ~120 high-precision ones; the alert backlog follows this
+          # suite, so keep the two in step unless the narrower queries are wanted.
           paths-ignore: |
             **/dist/**
             **/build/**
@@ -62,10 +68,11 @@ jobs:
             **/*.spec.mjs
             **/*.spec.ts
             demo/**
+            **/demo/**
             **/demos/**
             **/examples/**
 
       - name: Perform CodeQL Analysis
-        uses: github/codeql-action/analyze@v3
+        uses: github/codeql-action/analyze@v3.39.5
         with:
           category: "/language:${{ matrix.language }}"

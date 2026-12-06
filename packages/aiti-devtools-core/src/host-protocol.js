@@ -645,12 +645,20 @@
       if (/^[a-zA-Z]:[\\/]/.test(f)) return true;
       return f.startsWith('/');
     }
+    /** Trailing slashes trimmed by a linear walk (the old /\/+$/ regex rescanned
+     *  on slash runs — CodeQL js/polynomial-redos). apiBase is operator config. */
+    function trimTrailingSlashes(s) {
+      var out = String(s == null ? '' : s);
+      var end = out.length;
+      while (end > 0 && out.charCodeAt(end - 1) === 47) end--;
+      return out.slice(0, end);
+    }
     /** 文件存在性查询（公共）：POST file-stat { path }（根路径优先，apiBase 前缀兜底——basePath 部署下 apiUrl 加前缀可能 404）
      *  返回 {exists,isFile,isDirectory} | null（非法/网络失败） */
     function checkFileStat(path, apiBase) {
       if (!isAbsPath(path)) return Promise.resolve(null);
       var urls = ['/api/extensions/aiti-devtools/file-stat'];
-      if (apiBase) urls.push(String(apiBase).replace(/\/+$/, '') + '/api/extensions/aiti-devtools/file-stat');
+      if (apiBase) urls.push(trimTrailingSlashes(apiBase) + '/api/extensions/aiti-devtools/file-stat');
       return new Promise(function (resolve) {
         var seen = {}, idx = 0;
         (function next() {
