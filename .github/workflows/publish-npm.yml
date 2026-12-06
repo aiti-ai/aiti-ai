@@ -198,40 +198,29 @@ jobs:
             [ -n "$S" ] && [ "$S" != "true" ] || continue
             (cd "$ext" && npm run build:client --loglevel=error) || echo "::warning::build:client failed for $ext"
           done
-          # packages/ 侧（npm run build 需要 node_modules；@aiti-ai/* 依赖经 inject 脚本改为
-          # vendor file + overrides 传递闭环——npmjs 无该 scope。install 后还原 package.json
-          # （发布内容保持 semver deps），已装 node_modules 供 publish-all 阶段的 build 使用
+          # packages/ 侧：build 与 publish-all 阶段的构建解析全部走 build root 的
+          # node_modules（与上面的扩展侧同款 symlink 布局）。@aiti-ai/* 依赖由 build root
+          # 的现场 pack file 态提供（first-publish / latest-pin 安全），不从任何 registry
+          # 解析，也不依赖 vendor/npm 的静态 tgz——那批快照曾停在远古版本，消费者一旦
+          # import 新导出（secret-vault-core → assessPasswordStrength）构建必炸。
+          # 发布仍走 npm pack（files 白名单），node_modules 永不进包。
           for d in packages/*/; do
             pj="${d}package.json"
             [ -f "$pj" ] || continue
-            rm -f "${d}package-lock.json"   # 构建注入态下 lock 与改写不符（精确 spec 撞 npmjs 404），发布包不需要它
-            cp "$pj" "$pj.orig"
-            node scripts/inject-vendor-deps.mjs "$pj" "$PWD/vendor/npm"
-            (cd "$d" && npm install --legacy-peer-deps --no-audit --no-fund --loglevel=error)
-            # esbuild 兜底（在还原前：file 态下 npm 全树可解析；还原后重算会撞精确 spec 的 npmjs 404）——
-            # 部分包无 deps 字段（esbuild 隐式靠仓根），prepublishOnly/build 需要
-            [ -x "${d}node_modules/.bin/esbuild" ] || (cd "$d" && npm install --no-save esbuild --legacy-peer-deps --no-audit --no-fund --loglevel=error)
-            mv "$pj.orig" "$pj"   # 还原（node_modules 保留）
+            rm -f "${d}package-lock.json"   # 发布包不需要 lock（构建注入态下 lock 亦不可复现）
+            ln -sfn "$BUILD/node_modules" "${d}node_modules"
           done
-          # integrations/<repo>/<pkg>：镜像自带 lib/ 构建产物，CI 不构建；防御性去 lock（与 packages/ 同理，
-          # 发布不需要 lock，且镜像侧历史 lock 可能含私源 resolved）
+          # esbuild 兜底（build root 缺则装）：packages/* 的 build 经 symlink 落在
+          # build root，esbuild 二进制必须就位
+          [ -x "$BUILD/node_modules/.bin/esbuild" ] || npm install --prefix "$BUILD" --no-save --legacy-peer-deps --no-audit --no-fund --loglevel=error esbuild
+          # integrations/<repo>/<pkg>：镜像自带 lib/ 构建产物，CI 不构建；防御性去 lock
+          # （发布不需要 lock，且镜像侧历史 lock 可能含私源 resolved）
           for repo in integrations/*/; do
             [ -d "$repo" ] || continue
             for d in "$repo"*/; do
               [ -f "${d}package.json" ] || continue
               rm -f "${d}package-lock.json"
             done
-          done
-          # dist 直塞：vendor tgz（48 构建的同版本产物）解出 dist 覆盖进包目录——
-          # publish-all 对非空 dist 跳过构建（绕开各包 build 脚本的 esbuild 解析差异）
-          for d in packages/*/; do
-            name=$(node -p "try{require('./${d}package.json').name.replace(/^@/,'').replace('/','-')}catch{}" 2>/dev/null || echo "")
-            tgz="vendor/npm/${name}.tgz"
-            [ -f "$tgz" ] || continue
-            mkdir -p /tmp/pkgdist "$d/dist"
-            rm -rf /tmp/pkgdist/* && tar xzf "$tgz" -C /tmp/pkgdist
-            if [ -d /tmp/pkgdist/package/dist ]; then cp -r /tmp/pkgdist/package/dist/. "$d/dist/"; fi
-            rm -rf /tmp/pkgdist
           done
 
 
