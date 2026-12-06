@@ -329,6 +329,13 @@ export class AttachSessionHandle {
   // relay routes page answers back as custom_ui_result / custom_ui_message /
   // extension_ui_input commands on this socket. A result for a frame nobody
   // waits on returns false (stale) — the layer's settled guard ignores it.
+  /** Argument completions for an extension command, answered by the TUI's UI
+   *  layer (which captured the session's extension runner at bind time) via
+   *  the bridge socket relay — same path the spawned-session socket uses. */
+  async getArgumentCompletions(name: string, prefix: string): Promise<unknown> {
+    return await this.request({ type: "ui_rpc_request", method: "get_argument_completions", name, prefix });
+  }
+
   async customUiResult(requestId: string, value: unknown): Promise<boolean> {
     await this.request({ type: "custom_ui_result", requestId, value });
     return true;
