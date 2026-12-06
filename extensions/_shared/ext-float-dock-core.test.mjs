@@ -402,10 +402,11 @@ test("collapse sync: the tab's first init leads — pulls once and applies serve
   resetCollapseSyncFixtures();
   collapseFetchResponder = () => ({
     ok: true,
-    json: async () => ({ state: { collapsedBlocks: { "folder:a": true, "folder:b": false, projects: true } } }),
+    json: async () => ({ state: { collapsedBlocks: { "folder:a": true, "folder:b": false } } }),
   });
   store.set(SIDEBAR_COLLAPSE_PREFIX + "folder:b", "1"); // differs → flips to 0
   store.set(SIDEBAR_COLLAPSE_PREFIX + "folder:c", "0"); // not on the server → untouched
+  store.set(SIDEBAR_COLLAPSE_PREFIX + "projects", "1"); // volatile key: a stale record from the last page life
 
   initDockCollapseSync((p) => `/base${p}`);
   await new Promise((resolve) => setTimeout(resolve, 0)); // let the fire-and-forget pull land
@@ -415,8 +416,9 @@ test("collapse sync: the tab's first init leads — pulls once and applies serve
   assert.equal(readBlockCollapsed("folder:a"), true);
   assert.equal(readBlockCollapsed("folder:b"), false);
   assert.equal(readBlockCollapsed("folder:c"), false);
+  assert.equal(readBlockCollapsed("projects"), false, "volatile key: the page always opens expanded");
   const serverEvents = dispatched.filter((e) => e.type === SIDEBAR_COLLAPSE_EVENT && e.detail?.fromServer === true);
-  assert.deepEqual(serverEvents.map((e) => e.detail.key).sort(), ["folder:a", "folder:b", "projects"], "changed and previously-unrecorded keys broadcast");
+  assert.deepEqual(serverEvents.map((e) => e.detail.key).sort(), ["folder:a", "folder:b", "projects"], "changed keys + the volatile page-load reset broadcast");
 
   // A second copy (same or another bundle) claims nothing and fetches nothing:
   // the window-level leader marker is still set.
@@ -441,8 +443,10 @@ test("collapse sync: user toggles push batched + debounced; fromServer events ne
   await new Promise((resolve) => setTimeout(resolve, 0));
   assert.equal(collapseFetchCalls.length, 1, "pull only so far");
 
-  writeBlockCollapsed("projects", true); // leader's own bundle: via the window event
-  writeBlockCollapsed("projects", false); // same debounce window → collapses to the last value
+  writeBlockCollapsed("folder:c", true); // leader's own bundle: via the window event
+  writeBlockCollapsed("folder:c", false); // same debounce window → collapses to the last value
+  writeBlockCollapsed("projects", true); // volatile key: in-page accordion still works...
+  assert.equal(readBlockCollapsed("projects"), true);
   writeBlockCollapsed("folder:a", true);
   applyServerCollapseStates({ "folder:b": true }); // a pull's echo path must not re-POST
   await new Promise((resolve) => setTimeout(resolve, 450)); // past the debounce window
@@ -450,7 +454,7 @@ test("collapse sync: user toggles push batched + debounced; fromServer events ne
   assert.equal(collapseFetchCalls.length, 2, "one pull + one batched push");
   assert.deepEqual(JSON.parse(collapseFetchCalls[1][1].body), {
     action: "set-collapsed-blocks",
-    entries: [{ key: "projects", collapsed: false }, { key: "folder:a", collapsed: true }],
+    entries: [{ key: "folder:c", collapsed: false }, { key: "folder:a", collapsed: true }], // volatile "projects" never rides the push
   });
 
   // flushCollapsePush sends what queued since and clears the timer's batch.
@@ -493,12 +497,48 @@ test("collapse sync: flush on page hide keeps the toggle alive across an immedia
   collapseFetchResponder = () => ({ ok: true, json: async () => ({ state: {} }) });
   initDockCollapseSync((p) => p);
   await new Promise((resolve) => setTimeout(resolve, 0));
-  writeBlockCollapsed("projects", true);
+  writeBlockCollapsed("folder:a", true);
   window.dispatchEvent({ type: "pagehide" }); // the page goes away within the debounce window
   assert.equal(collapseFetchCalls.length, 2, "pull + the pagehide flush");
   assert.deepEqual(JSON.parse(collapseFetchCalls[1][1].body), {
     action: "set-collapsed-blocks",
-    entries: [{ key: "projects", collapsed: true }],
+    entries: [{ key: "folder:a", collapsed: true }],
   });
   assert.equal(collapseFetchCalls[1][1].keepalive, true, "the flush survives the unload");
+});
+
+test("collapse sync: volatile keys (projects) start expanded every page life and never sync", async () => {
+  resetCollapseSyncFixtures();
+  collapseFetchResponder = () => ({
+    ok: true,
+    json: async () => ({ state: { collapsedBlocks: { projects: true } } }),
+  });
+  store.set(SIDEBAR_COLLAPSE_PREFIX + "projects", "1"); // last page collapsed it (manual toggle or the accordion)
+
+  initDockCollapseSync((p) => p);
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  assert.equal(readBlockCollapsed("projects"), false, "page load → expanded; the stale record is wiped");
+  assert.equal(readBlockCollapsed("projects"), false, "and the server's collapsed:true never applies (pull skips volatile keys)");
+
+  // In-page collapses still work for the life of the page (manual toggle or the
+  // DockStack single-expand accordion)...
+  writeBlockCollapsed("projects", true);
+  assert.equal(readBlockCollapsed("projects"), true);
+  // ...but never ride the server push.
+  writeBlockCollapsed("folder:a", true);
+  await new Promise((resolve) => setTimeout(resolve, 450)); // past the debounce window
+  const pushes = collapseFetchCalls.filter(([, init]) => init?.method === "POST");
+  assert.equal(pushes.length, 1, "volatile keys are excluded from the batched push");
+  assert.deepEqual(JSON.parse(pushes[0][1].body), {
+    action: "set-collapsed-blocks",
+    entries: [{ key: "folder:a", collapsed: true }],
+  });
+
+  // A new page life (the leader marker dies with the page) expands it again:
+  // the collapsed state was never recorded anywhere.
+  delete globalThis.window[COLLAPSE_SYNC_LEADER];
+  resetDockCollapseSyncForTests();
+  initDockCollapseSync((p) => p);
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  assert.equal(readBlockCollapsed("projects"), false, "next page life → expanded again");
 });
