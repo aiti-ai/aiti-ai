@@ -48,6 +48,7 @@ import { createServer, type Server, type Socket } from "node:net";
 import { readFile, writeFile } from "node:fs/promises";
 import { homedir, platform } from "node:os";
 import { spawn, type ChildProcess } from "node:child_process";
+import { randomUUID } from "node:crypto";
 // Shared bridge registry module (same package ../bridge-registry.ts; deployed along
 // with the directory when installed as a directory extension)
 import { registerBridge, unregisterBridge, bridgeSocketName } from "./bridge-registry";
@@ -521,6 +522,14 @@ export default function (pi: ExtensionAPI) {
   // ── ctx capture (needed by abort/state) + event forwarding ──
   pi.on("session_start", async (_event, ctx) => {
     latestCtx = ctx;
+    // Forward ctx.ui.notify (extension command output, e.g. /vault help) to attached
+    // pages so command output pops up in the browser instead of staying TUI-only.
+    // Matches pi's internal frame shape: {type:"extension_ui_request",id,method:"notify",message,notifyType}.
+    const origNotify = ctx.ui.notify;
+    ctx.ui.notify = (message: string, type?: "info" | "warning" | "error") => {
+      broadcast({ type: "extension_ui_request", id: randomUUID(), method: "notify", message, notifyType: type });
+      origNotify(message, type);
+    };
     // Auto-start the bridge (headless subagent / CLI full-auto): equivalent to
     // /web --attach --no-spawn --no-open
     // (idempotent: skips when the server is already running; after /web off, a new
