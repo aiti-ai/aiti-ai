@@ -1954,3 +1954,51 @@ test("POST /settings: whitelisted serviceManager writer (atomic merge)", async (
   const settings2 = JSON.parse(fs.readFileSync(path.join(sandbox, "updater-settings.json"), "utf8"));
   assert.equal(settings2.serviceManager, "auto", "empty body resets to auto");
 });
+
+// ---- system command resolution + cgroup unit extraction (runform/run-status truth) ----
+// Regression: defaultRunner's operator-config guard rejected the bare system
+// command names ("systemctl"/"bash"/"ps"/...) hardcoded at probe call sites,
+// so every form/preflight/persist probe silently failed and systemd-run
+// servers were misreported as bare processes ("manual"/"free").
+
+const { systemdUnitFromCgroup, resolveSystemCmd, defaultRunner } = mod;
+
+test("systemdUnitFromCgroup: trailing-newline safe, innermost .service segment wins", () => {
+  assert.equal(systemdUnitFromCgroup("0::/system.slice/pi-web-dev.service\n"), "pi-web-dev.service", "real /proc shape: trailing newline must not break extraction");
+  assert.equal(systemdUnitFromCgroup("0::/system.slice/foo.service/app.slice\n"), "foo.service", "delegated unit: innermost .service segment");
+  assert.equal(systemdUnitFromCgroup("0::/user.slice/user-1000.slice/session-2.scope\n"), null, "session scope is not a hosting unit");
+  assert.equal(systemdUnitFromCgroup("0::/session-like.service\n"), null, "session-* pseudo units are excluded");
+  assert.equal(systemdUnitFromCgroup(""), null);
+  assert.equal(systemdUnitFromCgroup("0::/\n"), null);
+});
+
+test("resolveSystemCmd: allowlisted system tools resolve via PATH, others stay null", () => {
+  if (process.platform === "win32") {
+    assert.ok(resolveSystemCmd("powershell.exe"), "powershell.exe must resolve on windows");
+  } else {
+    const p = resolveSystemCmd("systemctl");
+    if (p) {
+      assert.ok(path.isAbsolute(p), "resolved path must be absolute");
+      assert.ok(fs.statSync(p).isFile(), "resolved path must be a regular file");
+    }
+  }
+  assert.equal(resolveSystemCmd("definitely-not-a-tool-xyz"), null, "unknown bare name must not resolve");
+  assert.equal(resolveSystemCmd("sub/dir/tool"), null, "path-like config value must not resolve");
+});
+
+test("defaultRunner: bare allowlisted names spawn via PATH; config bare values stay rejected", async () => {
+  const abs = await defaultRunner(process.execPath, ["-e", "process.stdout.write('runner-abs')"]);
+  assert.equal(abs.code, 0, "absolute executable path keeps working");
+  assert.equal(abs.stdout, "runner-abs");
+  if (process.platform !== "win32") {
+    const bare = await defaultRunner("bash", ["-c", "echo runner-bare"]);
+    assert.equal(bare.code, 0, "allowlisted bare name must resolve and spawn");
+    assert.ok(bare.stdout.includes("runner-bare"));
+  }
+  const cfgBare = await defaultRunner("st", ["--help"]);
+  assert.equal(cfgBare.code, 1, "operator-config bare value must stay rejected (raw config never spawned)");
+  assert.ok(cfgBare.stderr.includes("not absolute"));
+  const missing = await defaultRunner("/nonexistent-dir-xyz/tool", []);
+  assert.equal(missing.code, 1);
+  assert.ok(missing.stderr.includes("not found"));
+});
