@@ -48,6 +48,8 @@ export type SessionEntry = {
   unit?: string;
   /** Epoch ms when the spawn was requested. */
   createdAt: number;
+  /** Ui-bridge socket (PI_RPC_UI_SOCKET) handed to the child at spawn time; attach facades reach it as peer clients. */
+  uiSocket?: string;
   /** Wrapper pid (backfilled from the hello frame). */
   wrapperPid?: number;
   /** Agent pid (backfilled from the hello frame). */

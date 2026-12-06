@@ -43,6 +43,12 @@ export type AgentStarterSpawnOptions = {
    * that spawned it instead of guessing by agentKey.
    */
   owner?: string;
+  /**
+   * Ui-bridge socket path this spawn handed the child (PI_RPC_UI_SOCKET).
+   * Recorded in the registry entry so attach facades on OTHER pi-web instances
+   * can reach the socket as peer clients (argument completions cross-instance).
+   */
+  uiSocket?: string;
 };
 
 /** The strategy interface. `spawn` is the only mandatory method. */

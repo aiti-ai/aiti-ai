@@ -826,6 +826,21 @@ async function handleGemini(req: Request, caller: Authenticated, release: () => 
 
   try {
     const registry = await getRegistry();
+
+    // DEBUG: log the exact messages being sent upstream
+    const debugMsgs = parsed.messages.map((m: any, i: number) => ({
+      index: i,
+      role: m.role,
+      toolCallId: m.toolCallId,
+      toolName: m.toolName,
+      content: Array.isArray(m.content) ? m.content.map((c: any) => ({ type: c.type, text: typeof c.text === "string" ? c.text.slice(0, 80) : undefined, name: c.name, id: c.id })) : m.content,
+      stopReason: m.stopReason,
+      errorMessage: m.errorMessage,
+      isError: m.isError,
+    }));
+    console.error("=== DEBUG responses handleMessages upstream body ===");
+    console.error(JSON.stringify({ systemPrompt: parsed.systemPrompt, messages: debugMsgs, tools: parsed.tools }, null, 2));
+
     const openStream = (options: Record<string, unknown> = parsed.options) => registry.streamSimple(
       resolved.model,
       {
