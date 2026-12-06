@@ -388,6 +388,7 @@ test("api launch：识别为 systemd 单元 → config 用 systemd 管理器", a
 test("buildWinServiceProbeScript：排除基础设施宿主（svchost/schtask 链不误匹配 Schedule 服务）", () => {
   const script = mod.buildWinServiceProbeScript(12345);
   assert.ok(script.includes("svchost.exe"), "exclusion list present");
+  assert.ok(script.includes("sshd.exe"), "sshd excluded: ssh-launched servers must not match the sshd service in their ancestor chain");
   assert.ok(script.includes("Get-CimInstance Win32_Service"));
   assert.ok(script.includes("$cur = 12345"));
 });
