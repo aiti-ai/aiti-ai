@@ -1,6 +1,6 @@
 {
   "name": "@aiti-ai/tts-polyphone",
-  "version": "0.2.10",
+  "version": "0.2.11",
   "description": "Chinese TTS polyphone disambiguation via same-pronunciation text rewriting (literal + regex rules, zero dependencies)",
   "type": "module",
   "main": "index.mjs",

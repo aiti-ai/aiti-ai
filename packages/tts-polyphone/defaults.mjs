@@ -19,7 +19,10 @@ export const DEFAULT_RULES = [
   { from: "老本行", to: "老本航", note: "hang2 (azure lexicon)" },
   { from: "布行", to: "布航", note: "hang2 (azure lexicon)" },
   { from: "干一行爱一行", to: "干一航爱一航", note: "hang2 (azure lexicon)" },
-  { from: "行了", to: "形了", note: "xing2 (azure lexicon)" },
+  // standalone "行了" (that's enough) reads xíng — only after punctuation/line start; // cjk-ok
+  // bare 行了 would misread 懂行了/几行了 (háng) — regression-locked in tests; // cjk-ok
+  // "\\n" stays a regex-level escape (a real LF breaks Java character classes)
+  { from: "(?<![^\\n，。；！？,.!?;:])行了", to: "形了", regex: true, note: "xing2 (azure lexicon; punctuated standalone only)" },
   { from: "还口", to: "环口", note: "huan2 (azure lexicon)" },
   { from: "重复", to: "崇复", note: "chong2 (azure lexicon)" },
   { from: "湖泊", to: "湖坡", note: "po1 (paddle dict)" },
@@ -154,6 +157,49 @@ export const DEFAULT_RULES = [
   { from: "钻研", to: "躜研", note: "zuan1 — stand-in 躜; verified" },
   { from: "钻营", to: "躜营", note: "zuan1 — stand-in 躜; verified" },
 
+  // ── literal batch: háng compounds, Edge voice-matrix verified (2026-12-06) ──────
+  // Every word below was proven misread (xíng) by waveform RMSE between the original and
+  // its stand-in rewrite (航 is unambiguously háng: RMSE ~0 = engine already said háng, // cjk-ok
+  // >0.01 = engine said something else). Words the engines already read right (下一行/ // cjk-ok
+  // 上一行/空行/首行/本行/每行/逐行/跨行/几行/内行/外行/在行/行话/各行业/各行各业) stay out // cjk-ok
+  // per the observed-misreads-only policy; 状态行 tested correct on the five Edge voices but // cjk-ok
+  // was reported misread in the field (local engines / other contexts) — kept for safety. // cjk-ok
+  { from: "状态行", to: "状态航", note: "hang2 — status line; user-observed misread; verified" },
+  { from: "命令行", to: "命令航", note: "hang2 — command line; verified" },
+  { from: "换行", to: "换航", note: "hang2 — line break; verified" },
+  { from: "当前行", to: "当前航", note: "hang2 — current line; verified" },
+  { from: "末行", to: "末航", note: "hang2 — last line; verified" },
+  { from: "标题行", to: "标题航", note: "hang2 — title row; verified" },
+  { from: "表头行", to: "表头航", note: "hang2 — header row; verified" },
+  { from: "提示行", to: "提示航", note: "hang2 — hint/prompt line; verified" },
+  { from: "整行", to: "整航", note: "hang2 — whole line; verified" },
+  { from: "双行", to: "双航", note: "hang2 — two lines; verified" },
+  { from: "行内", to: "航内", note: "hang2 — inline/in-trade; verified" },
+  { from: "分行", to: "分航", note: "hang2 — wrap to new line / bank branch; verified" },
+  { from: "该行", to: "该航", note: "hang2 — said line; verified" },
+  { from: "多行", to: "多航", note: "hang2 — multi-line; verified" },
+  { from: "前几行", to: "前几航", note: "hang2 — first few lines; verified" },
+  { from: "头几行", to: "头几航", note: "hang2 — first few lines; verified" },
+  { from: "行列式", to: "航列式", note: "hang2 — math determinant; verified" },
+  { from: "行向量", to: "航向量", note: "hang2 — math row vector; verified" },
+  { from: "行情", to: "航情", note: "hang2 — market quotes; verified" },
+  { from: "懂行", to: "懂航", note: "hang2 — know the trade; verified" },
+  { from: "改行", to: "改航", note: "hang2 — change trades; verified" },
+  { from: "转行", to: "转航", note: "hang2 — change trades; verified" },
+  { from: "行家", to: "航家", note: "hang2 — expert of a trade; verified" },
+  { from: "行当", to: "航当", note: "hang2 — trade/profession; verified" },
+  { from: "行规", to: "航规", note: "hang2 — trade rules; verified" },
+  // batch 2 (2026-12-06, same voice-matrix verification)
+  { from: "行长", to: "航长", note: "hang2 — bank president; verified" },
+  { from: "行市", to: "航市", note: "hang2 — market price; verified" },
+  { from: "行伍", to: "航伍", note: "hang2 — army ranks; verified" },
+  { from: "两行清泪", to: "两航清泪", note: "hang2 — two streaks of tears (poetry); verified" },
+  { from: "断行", to: "断航", note: "hang2 — line break; verified" },
+  { from: "商行", to: "商航", note: "hang2 — commercial firm; verified" },
+  { from: "拍卖行", to: "拍卖航", note: "hang2 — auction house; verified" },
+  { from: "五金行", to: "五金航", note: "hang2 — hardware store; verified" },
+  { from: "行行出状元", to: "航航出状元", note: "hang2 hang2 — every trade has its master; verified" },
+
   // ── literal batch: proper nouns / names / archaic (opt-in domain layer) ────────
   { from: "鸭绿江", to: "鸭路江", note: "lu4 — river name; stand-in 路; verified" },
   { from: "蚌埠", to: "泵埠", note: "beng4 — city name; stand-in 泵; verified" },
@@ -172,8 +218,10 @@ export const DEFAULT_RULES = [
   //    like 执行/银行/行李 must never match (the anchors below exclude them and // cjk-ok
   //    test/polyphone.test.mjs covers the negatives) ── // cjk-ok
   {
-    // "一行代码/每行文本/十行注释..." — counting word before 行 + noun of line-like content // cjk-ok
-    from: "(?<=[0-9０-９零〇一二两三四五六七八九十百千万亿每单多首末该逐])行(?=(代码|命令|日志|配置|文本|注释|说明|脚本|样式|规则))",
+    // "一行代码/每行文本/这行日志..." — count/demonstrative before 行 + line-like noun // cjk-ok
+    // 这/那/哪 anchors are safe here because the noun lookahead guarantees the line sense // cjk-ok
+    // ("这行不通" has no noun after 行 and must stay xíng) // cjk-ok
+    from: "(?<=[0-9０-９零〇一二两三四五六七八九十百千万亿每单多首末该逐这那哪])行(?=(代码|命令|日志|配置|文本|注释|说明|脚本|样式|规则|数据|程序|数字|函数|内容|诗))",
     to: "航",
     regex: true,
     note: "hang2 — count/ordinal + line + line-like noun",
@@ -200,8 +248,8 @@ export const DEFAULT_RULES = [
     note: "hang2 — 第N行 line reference (arabic + Chinese numerals)",
   },
   {
-    // "约3行，/共十行。" — sentence-final line counts // cjk-ok
-    from: "([0-9０-９零〇一二两三四五六七八九十百千万亿]+)\\s*行(?=[，。；、！？.!,;\\n]|$)",
+    // "约3行，/共十行。/占了几行。" — sentence-final line counts // cjk-ok
+    from: "([0-9０-９零〇一二两三四五六七八九十百千万亿几]+)\\s*行(?=[，。；、！？.!,;\\n]|$)",
     to: "$1航",
     regex: true,
     note: "hang2 — sentence-final N行 line count",
@@ -215,10 +263,40 @@ export const DEFAULT_RULES = [
   },
   {
     // 行数/行号/行间距/行距/行首/行尾/行高/行宽 — all háng
-    from: "行(?=(数|号|间距|距|首|尾|高|宽))",
+    from: "行(?=(数|号|间距|距|首|尾|高|宽|间))",
     to: "航",
     regex: true,
     note: "hang2 — structural 行X words",
+  },
+  {
+    // table/UI rows: 选中行/折叠行/高亮行/汇总行/合计行/明细行/记录行/数据行/表格行 — all háng; // cjk-ok
+    // 行程 (itinerary, xíng) is excluded via (?!程) so 记录行程/汇总行程 stay untouched // cjk-ok
+    from: "(?<=(选中|折叠|高亮|汇总|合计|明细|记录|数据|表格))行(?!程)",
+    to: "航",
+    regex: true,
+    note: "hang2 — table/UI row compounds; itinerary 行程 excluded",
+  },
+  {
+    // 上面几行/下面几行/上几行/下几行 — a few lines above/below, always háng // cjk-ok
+    from: "(?<=[上下面])几行",
+    to: "几航",
+    regex: true,
+    note: "hang2 — a few lines above/below",
+  },
+  {
+    // 隔行如隔山/隔行扫描 — cross-trade / interlaced, always háng // cjk-ok
+    from: "(?<=隔)行",
+    to: "航",
+    regex: true,
+    note: "hang2 — 隔行 cross-trade / interlaced",
+  },
+  {
+    // 单行 (single-line UI sense) reads háng; 单行道/单行线 (one-way street) and 单行本 // cjk-ok
+    // (separate edition) are the xíng exceptions and must stay untouched
+    from: "单行(?!道|线|本)",
+    to: "单航",
+    regex: true,
+    note: "hang2 — single-line sense; street/book senses stay xíng",
   },
 
   // ── context rules for the other pervasive pairs ────────────────────────────────

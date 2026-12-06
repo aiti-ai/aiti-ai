@@ -105,6 +105,9 @@ test("defaults: literal word rules", () => {
   assert.equal(applyPolyphone("开了一家布行"), "开了一家布航");
   assert.equal(applyPolyphone("干一行爱一行"), "干一航爱一航");
   assert.equal(applyPolyphone("行了，就这样"), "形了，就这样");
+  // 行了 narrowed to standalone-after-punctuation; 懂行(háng)了 now correctly -> 懂航了 // cjk-ok
+  assert.equal(applyPolyphone("他很懂行了"), "他很懂航了");
+  assert.equal(applyPolyphone("修好了几行了。"), "修好了几行了。");
   assert.equal(applyPolyphone("中标的公告"), "众标的公告");
   assert.equal(applyPolyphone("对称性很好"), "对衬性很好");
   assert.equal(applyPolyphone("刹车片磨损"), "杀车片磨损");
@@ -115,6 +118,86 @@ test("defaults: literal word rules", () => {
   assert.equal(applyPolyphone("重复三次"), "崇复三次");
   assert.equal(applyPolyphone("还口相骂"), "环口相骂");
   assert.equal(applyPolyphone("朝鲜民歌"), "朝显民歌");
+});
+
+test("defaults: háng-compound words (2026-12 voice-matrix batch)", () => {
+  const cases = [
+    ["状态行显示分支", "状态航显示分支"],
+    ["命令行工具", "命令航工具"],
+    ["记得自动换行", "记得自动换航"],
+    ["高亮当前行", "高亮当前航"],
+    ["光标移到末行", "光标移到末航"],
+    ["标题行加粗", "标题航加粗"],
+    ["表头行是列名", "表头航是列名"],
+    ["提示行显示快捷键", "提示航显示快捷键"],
+    ["删除整行", "删除整航"],
+    ["标题占双行显示", "标题占双航显示"],
+    ["行内代码用反引号", "航内代码用反引号"],
+    ["银行分行", "银行分航"],
+    ["该行被标红", "该航被标红"],
+    ["支持多行输入", "支持多航输入"],
+    ["前几行是导入语句", "前几航是导入语句"],
+    ["头几行是配置", "头几航是配置"],
+    ["行列式", "航列式"],
+    ["行向量", "航向量"],
+    ["股市行情", "股市航情"],
+    ["他很懂行", "他很懂航"],
+    ["改行做开发", "改航做开发"],
+    ["转行到前端", "转航到前端"],
+    ["行家一出手", "航家一出手"],
+    ["这个行当", "这个航当"],
+    ["做生意守行规", "做生意守航规"],
+    // batch 2
+    ["银行行长来视察", "银行航长来视察"],
+    ["粮食行市看涨", "粮食航市看涨"],
+    ["他是行伍出身", "他是航伍出身"],
+    ["两行清泪流下", "两航清泪流下"],
+    ["长句手动断行", "长句手动断航"],
+    ["一家老字号商行", "一家老字号商航"],
+    ["拍卖行里人头攒动", "拍卖航里人头攒动"],
+    ["街角有家五金行", "街角有家五金航"],
+    ["行行出状元", "航航出状元"],
+    ["三百六十行，行行出状元。", "三百六十航，航航出状元。"],
+    ["选中行会变色", "选中航会变色"],
+    ["点击折叠行", "点击折叠航"],
+    ["高亮行表示焦点", "高亮航表示焦点"],
+    ["底部的汇总行", "底部的汇总航"],
+    ["合计行用粗体", "合计航用粗体"],
+    ["明细行展开", "明细航展开"],
+    ["每条记录行", "每条记录航"],
+    ["数据行可编辑", "数据航可编辑"],
+    ["表格行可折叠", "表格航可折叠"],
+    ["上面几行是配置", "上面几航是配置"],
+    ["下面几行是日志", "下面几航是日志"],
+    ["下几行是输出", "下几航是输出"],
+    ["隔行如隔山", "隔航如隔山"],
+    ["隔行扫描", "隔航扫描"],
+    ["字里行间透着自信", "字里航间透着自信"],
+    ["他写了三行诗", "他写了三航诗"],
+    ["一首五行诗", "一首五航诗"],
+    // regex: 单行 minus street/book senses // cjk-ok
+    ["单行模式", "单航模式"],
+    ["单行注释用井号", "单航注释用井号"],
+    // regex: 这/那/哪 anchored by line-like nouns only // cjk-ok
+    ["这行代码删掉吧", "这航代码删掉吧"],
+    ["那行日志被截断", "那航日志被截断"],
+    ["哪行配置错了", "哪航配置错了"],
+    ["改完3行数据", "改完3航数据"],
+    ["错误信息占了几行。", "错误信息占了几航。"],
+  ];
+  for (const [from, to] of cases) assert.equal(applyPolyphone(from), to, from);
+});
+
+test("defaults: xíng senses of the new háng words stay untouched (regression)", () => {
+  const untouched = [
+    "单行道不许掉头", "这条单行线", "诗集出了单行本",
+    "这行不通，换个思路", "这行不行吗", "这行有用吗",
+    "下行带宽受限", "上行列车准点", "五行学说", "通行证",
+    "帮我记录行程", "出差汇总行程", "车行缓慢"
+  ];
+  for (const t of untouched) assert.equal(applyPolyphone(t), t, t);
+  // "就这行了吗" no longer matches the (now narrowed) standalone 行了 rule — stays untouched // cjk-ok
+  assert.equal(applyPolyphone("就这行了吗"), "就这行了吗");
 });
 
 test("defaults: 一行 default háng, people-words the only xíng exception", () => {
@@ -134,7 +217,9 @@ test("defaults: structural 行X words read háng", () => {
 });
 
 test("defaults: generic xíng/háng words are never rewritten (regression)", () => {
-  const untouched = ["执行计划", "银行账单", "行李箱", "旅行安排", "行走江湖", "行为规范", "招标流程", "中文文本", "自行车", "拍卖行"];
+  // 拍卖行 was here as a negative until the 2026-12-06 matrix proved engines misread it; // cjk-ok
+  // it is now an explicit literal rule
+  const untouched = ["执行计划", "银行账单", "行李箱", "旅行安排", "行走江湖", "行为规范", "招标流程", "中文文本", "自行车"];
   for (const t of untouched) assert.equal(applyPolyphone(t), t, t);
 });
 
@@ -208,7 +293,7 @@ test("defaults: zhòng / zài / chǎng / lù words are untouched (regression)", 
     "下载文件", "载重汽车", "载体设计",
     "市场分析", "广场舞", "场景切换", "一场对话",
     "露水", "露天", "露营", "暴露问题",
-    "知道行情", "知道行踪",
+    "知道行踪",
     " antibacterial",
   ];
   for (const t of untouched) assert.equal(applyPolyphone(t), t, t);
