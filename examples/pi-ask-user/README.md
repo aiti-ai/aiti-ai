@@ -4,18 +4,18 @@ An `ask_user` tool for [pi](https://pi.dev): the model asks up to four
 multiple-choice questions at once, and waits for the answers. The person can
 always answer in their own words instead.
 
-It is also the example web plugin for [Pi Web](https://github.com/agegr/pi-web/blob/main/README.md) ([ADR
-0008](https://github.com/agegr/pi-web/blob/main/docs/adr/0008-web-plugins.md)). The pi CLI shows the questions as a
+It is also the example web plugin for [Pi Web](https://github.com/aiti-ai/aiti-ai/blob/main/README.md) ([ADR
+0008](https://github.com/aiti-ai/aiti-ai/blob/main/docs/adr/0008-web-plugins.md)). The pi CLI shows the questions as a
 TUI questionnaire. Pi Web draws them as a card in the chat, with the same
 extension, and falls back to that questionnaire if the card cannot load.
 
 ## Install
 
 ```bash
-pi install npm:@agegr/pi-ask-user
+pi install npm:@aiti-ai/pi-ask-user
 ```
 
-Or in Pi Web: Settings › Plugins, add `npm:@agegr/pi-ask-user`. Then start a
+Or in Pi Web: Settings › Plugins, add `npm:@aiti-ai/pi-ask-user`. Then start a
 new session. The first one after install says what to try, once:
 
 ```text
@@ -61,6 +61,10 @@ the folder where it is, so an edit shows after `/reload`.
 - 1 to 4 questions, each with 2 to 4 options. `preview` is optional, and is
   shown while that option is focused.
 - "Other" is added by the UI, never by the model.
+- The card also offers a note field below the questions: optional words that
+  supplement the picks without replacing them. Its answer value is then
+  `{ answers: Answer[], note: string }` instead of a plain `Answer[]`; the
+  extension unwraps both shapes, and the model reads the note as a `Note:` line.
 - The answer for each question is `{ selected: string[], other?: string }`. The
   model reads it as text, and the card reads it from the result's `details`.
 - Esc or Cancel declines. An answer that names an option the question does not
@@ -76,6 +80,7 @@ the folder where it is, so an edit shows after `/reload`.
 | Toggle (multi-select) | Space or number key | number key, or click |
 | Next question | ←→, Tab | ←→, or the tabs |
 | Own answer | the last number, then type and Enter | the "Other" field |
+| Note | — | the field below the questions; Enter makes a new line, Ctrl/Cmd+Enter submits |
 | Submit | Enter on Submit | Submit, or Enter in "Other" |
 | Cancel | Esc | Esc, or Cancel |
 
@@ -96,5 +101,5 @@ pi.events.emit("pi-web/v1/tool-card", { tool: "ask_user", entry: "./web/ask-user
 
 The pi CLI ignores both messages. In Pi Web, the card's `card.done(answers)` is
 the factory's `done`, so the extension gets its answer the same way in both.
-The [author's guide](https://github.com/agegr/pi-web/blob/main/docs/integrations.md#web-cards-for-extension-tools-and-commands)
+The [author's guide](https://github.com/aiti-ai/aiti-ai/blob/main/docs/integrations.md#web-cards-for-extension-tools-and-commands)
 has the card's whole API.
