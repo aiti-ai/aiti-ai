@@ -175,19 +175,6 @@ jobs:
             --file "@aiti-ai/tts-polyphone=$TTS_TGZ" \
             --file "@aiti-ti/ddns=$PWD/vendor/npm/aiti-ti-ddns-0.2.0.tgz"
           npm install --prefix "$BUILD" --legacy-peer-deps --no-audit --no-fund --loglevel=error
-          # The file: deps above are SNAPSHOTS of the tarballs packed a moment ago:
-          # a package whose dist publish-all builds later (secret-mask-core's dist is
-          # created when it is published) is copied WITHOUT dist, and its consumer then
-          # fails to resolve "./dist/index.js" (secret-vault-core, 2026-12-06). Point
-          # the first-party packages at the repo tree instead, so the build root always
-          # sees the dist the same run produces — same idea as the extensions' symlinks.
-          for n in aiti-bridge aiti-devtools-core secret-mask-core secret-vault-core tts-polyphone; do
-            src="$PWD/packages/$n"
-            dst="$BUILD/node_modules/@aiti-ai/$n"
-            [ -d "$src" ] || continue
-            rm -rf "$dst"
-            ln -sfn "$src" "$dst"
-          done
           # 仓根 postcss.config.mjs（tailwind v4）被扩展 vite 向上搜索命中；PostCSS 从 config
           # 所在目录（仓根）解析 @tailwindcss/postcss —— 扩展侧的 node_modules symlink 够不到，
           # 必须把仓根 node_modules 也备好（aiti-sheet-univer / aiti-word-superdoc 实测 2026-11-14）
@@ -217,6 +204,18 @@ jobs:
           # 解析，也不依赖 vendor/npm 的静态 tgz——那批快照曾停在远古版本，消费者一旦
           # import 新导出（secret-vault-core → assessPasswordStrength）构建必炸。
           # 发布仍走 npm pack（files 白名单），node_modules 永不进包。
+          # First-party packages resolve through the repo tree, not through the build
+          # root's file: copies: those are snapshots packed before publish-all builds a
+          # package's dist, so a consumer resolved './dist/index.js' inside a copy that
+          # had none (secret-vault-core on secret-mask-core, 2026-12-06). Placed AFTER
+          # every npm run against $BUILD (an install would rewrite these links back).
+          for n in aiti-bridge aiti-devtools-core secret-mask-core secret-vault-core tts-polyphone; do
+            src="$PWD/packages/$n"
+            dst="$BUILD/node_modules/@aiti-ai/$n"
+            [ -d "$src" ] || continue
+            rm -rf "$dst"
+            ln -sfn "$src" "$dst"
+          done
           for d in packages/*/; do
             pj="${d}package.json"
             [ -f "$pj" ] || continue
