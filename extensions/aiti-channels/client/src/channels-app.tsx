@@ -1343,7 +1343,7 @@ function TopBar() {
   const menuItems = (
     <>
       {running && <button style={menuBtn} onClick={() => { setMenuOpen(false); reloadBinary(); }}><Ic size={13} paths={ICON.refresh} />{t("换 bin 重启")}</button>}
-      <button style={menuBtn} disabled={state.busy} title={t("热应用 config.toml（POST /api/v1/reload）")} onClick={() => { setMenuOpen(false); void ccAction("reload-cc", "reload"); }}>reload</button>
+      <button style={menuBtn} disabled={state.busy} title={t("热应用 config.toml（POST /api/v1/reload）")} onClick={() => { setMenuOpen(false); void ccAction("reload-cc", "reload"); }}>{t("热应用")}</button>
       <button style={menuBtn} onClick={() => { setMenuOpen(false); setState({ tab: "system" }); }}>{t("诊断")}</button>
       <button style={menuBtn} onClick={() => { setMenuOpen(false); setState({ tab: "original" }); }}>{t("原版管理台 ↗")}</button>
       <button style={menuBtn} disabled={state.loading} title={t("刷新")} onClick={() => { setMenuOpen(false); refreshStatus(); refreshSessions(); refreshMsgLog(); refreshInstall(); }}><Ic size={13} paths={ICON.refresh} />{t("刷新")}</button>
