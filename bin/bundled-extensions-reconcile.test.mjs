@@ -211,3 +211,69 @@ test("a failed install records the npm tail and is skipped by the cool-down", as
     if (shared) rmSync(shared, { recursive: true, force: true });
   }
 });
+
+// ── registry picker ─────────────────────────────────────────────────────────────────
+// The packaged install pulls ~32 packages; on a CN network every npmjs tarball is a
+// slow round trip, so the reconcile probes both registries and takes the faster one.
+// Explicit configuration must win without probing (offline/corporate mirrors).
+test("the registry picker honors explicit configuration without probing", async () => {
+  const { pickRegistry } = _internal;
+  const savedMirror = process.env.AITI_NPM_MIRROR;
+  const savedConfig = process.env.NPM_CONFIG_REGISTRY;
+  const savedLower = process.env.npm_config_registry;
+  delete process.env.NPM_CONFIG_REGISTRY;
+  delete process.env.npm_config_registry;
+  const probed = [];
+  const fetchImpl = async (url) => { probed.push(url); return { ok: true, text: async () => "" }; };
+  try {
+    process.env.AITI_NPM_MIRROR = "https://mirror.example.test";
+    assert.deepEqual(await pickRegistry({ fetchImpl }), { registry: "https://mirror.example.test/", source: "env" });
+    assert.equal(probed.length, 0, "an explicit mirror is not probed");
+
+    delete process.env.AITI_NPM_MIRROR;
+    process.env.NPM_CONFIG_REGISTRY = "https://npm.corp.test/repo";
+    assert.deepEqual(await pickRegistry({ fetchImpl }), { registry: "https://npm.corp.test/repo/", source: "user-config" });
+    assert.equal(probed.length, 0, "npm's own registry setting is not probed");
+  } finally {
+    if (savedMirror === undefined) delete process.env.AITI_NPM_MIRROR; else process.env.AITI_NPM_MIRROR = savedMirror;
+    if (savedConfig === undefined) delete process.env.NPM_CONFIG_REGISTRY; else process.env.NPM_CONFIG_REGISTRY = savedConfig;
+    if (savedLower !== undefined) process.env.npm_config_registry = savedLower;
+  }
+});
+
+test("the registry picker takes the faster probe and survives one dead registry", async () => {
+  const { pickRegistry } = _internal;
+  const savedMirror = process.env.AITI_NPM_MIRROR;
+  const savedConfig = process.env.NPM_CONFIG_REGISTRY;
+  const savedLower = process.env.npm_config_registry;
+  delete process.env.AITI_NPM_MIRROR;
+  delete process.env.NPM_CONFIG_REGISTRY;
+  delete process.env.npm_config_registry;
+  try {
+    const slow = (delays) => async (url) => {
+      const key = url.includes("npmjs.org") ? "npmjs" : "mirror";
+      const delay = delays[key];
+      if (delay === null) throw new Error("unreachable");
+      await new Promise((r) => setTimeout(r, delay));
+      return { ok: true, text: async () => "" };
+    };
+    // CN-ish: npmjs slow, mirror fast → the mirror wins.
+    assert.equal((await pickRegistry({ fetchImpl: slow({ npmjs: 60, mirror: 1 }) })).source, "probe:mirror");
+    // Elsewhere: npmjs fast → npmjs stays.
+    assert.equal((await pickRegistry({ fetchImpl: slow({ npmjs: 1, mirror: 60 }) })).source, "probe:npmjs");
+    // npmjs unreachable (blocked network) → mirror.
+    assert.deepEqual(
+      await pickRegistry({ fetchImpl: slow({ npmjs: null, mirror: 1 }) }),
+      { registry: "https://registry.npmmirror.com/", source: "probe:mirror" },
+    );
+    // Both unreachable → npmjs (npm's own default, the most likely to recover).
+    assert.deepEqual(
+      await pickRegistry({ fetchImpl: slow({ npmjs: null, mirror: null }) }),
+      { registry: "https://registry.npmjs.org/", source: "probe:fallback" },
+    );
+  } finally {
+    if (savedMirror === undefined) delete process.env.AITI_NPM_MIRROR; else process.env.AITI_NPM_MIRROR = savedMirror;
+    if (savedConfig === undefined) delete process.env.NPM_CONFIG_REGISTRY; else process.env.NPM_CONFIG_REGISTRY = savedConfig;
+    if (savedLower !== undefined) process.env.npm_config_registry = savedLower;
+  }
+});
