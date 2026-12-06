@@ -1,6 +1,6 @@
 [package]
 name = "tts-polyphone"
-version = "0.2.3"
+version = "0.2.4"
 edition = "2021"
 description = "Chinese TTS polyphone disambiguation via same-pronunciation rewriting (多音字同音字替换): literal + regex rules, curated default table for text-to-speech preprocessing"
 license = "MIT"
