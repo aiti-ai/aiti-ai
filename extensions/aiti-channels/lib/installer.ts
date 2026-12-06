@@ -224,19 +224,74 @@ async function loadJustget(): Promise<JgDownloadFn | null> {
  */
 export const JUSTGET_OPTIONS = { timeout: 300000, connectTimeout: 10000, sizeThreshold: 1048576 } as const;
 
+/**
+ * Measure a source by reading the first 256 KB of the archive.
+ *
+ * No Range header: the Gitee release endpoint answers 200 (full body) instead
+ * of 206, so a ranged probe scores 0 there and loses the race. A plain GET
+ * cancelled after 256 KB measures both sources on equal terms; a dead or
+ * stalling source scores 0 at the deadline, a healthy one finishes in well
+ * under a second.
+ */
+async function scoreSource(url: string, timeoutMs: number): Promise<number> {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+  // Start the clock before the request: TTFB is part of what makes a source
+  // feel slow, and buffered small bodies would otherwise score ~0 ms.
+  const t0 = Date.now();
+  try {
+    const res = await fetch(url, { signal: ctrl.signal });
+    if (!res.ok || !res.body) { try { await res.body?.cancel(); } catch { /* ignore */ } return 0; }
+    const reader = res.body.getReader();
+    let got = 0;
+    while (got < 262144) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      got += value.byteLength;
+    }
+    try { await reader.cancel(); } catch { /* ignore */ }
+    return got > 0 ? got / Math.max(1, Date.now() - t0) : 0;
+  } catch {
+    return 0;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/**
+ * Pick the primary source for justget by measuring both in parallel.
+ *
+ * justget alone starts the mirror only after the primary proves slow, and a
+ * primary holding chunks at a crawl keeps them for `minReplaceTime` (30 s)
+ * before the mirror takes over — on this network that turned a 10 s Gitee
+ * download into a 64 s one. Choosing the faster source up front removes the
+ * stall; the loser still rides along as the mirror. Both probes run in
+ * parallel and are bounded by `timeoutMs`, so a dead GitHub costs ~3 s, not a
+ * minute. Falls back to GitHub-first when neither source answers.
+ */
+export async function pickDownloadSource(
+  github: string,
+  gitee: string,
+  timeoutMs = 3000,
+): Promise<{ primary: string; mirror: string }> {
+  const [ghScore, geScore] = await Promise.all([scoreSource(github, timeoutMs), scoreSource(gitee, timeoutMs)]);
+  return geScore > ghScore ? { primary: gitee, mirror: github } : { primary: github, mirror: gitee };
+}
+
 /** 用 justget 下载（主源 github + 镜像 gitee），输出到 outPath。npm 进程内为主，CLI 兜底。 */
 export async function justgetDownload(dlUrl: string, mirrorUrl: string, outPath: string): Promise<string> {
+  const { primary, mirror } = await pickDownloadSource(dlUrl, mirrorUrl);
   const jg = await loadJustget();
   if (jg) {
     try {
-      await jg({ url: dlUrl, mirrors: [mirrorUrl], output: outPath, options: { ...JUSTGET_OPTIONS } });
+      await jg({ url: primary, mirrors: [mirror], output: outPath, options: { ...JUSTGET_OPTIONS } });
     } catch (e: any) {
       throw new Error(`justget 下载失败：${(e && e.message) || e}`);
     }
     if (!fs.existsSync(outPath)) throw new Error(`justget 下载完成但未产出文件：${outPath}`);
     return outPath;
   }
-  return cliJustgetDownload(dlUrl, mirrorUrl, outPath);
+  return cliJustgetDownload(primary, mirror, outPath);
 }
 
 /** CLI 兜底：解析 justget CLI 并 spawn（justget npm 包不可用时才走）。 */
