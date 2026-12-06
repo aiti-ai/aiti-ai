@@ -64,6 +64,9 @@ if [[ "$CN" = "1" || "${AITI_CN:-0}" = "1" ]]; then
   EXTRA_ARGS=(
     --build-arg APT_MIRROR=mirrors.tuna.tsinghua.edu.cn
     --build-arg NPM_MIRROR=https://registry.npmmirror.com
+    # npm ci reads the lockfile's absolute `resolved` URLs, so the mirror only takes
+    # effect once the lock is rewritten to it (same tarball bytes, same integrity).
+    --build-arg NPM_LOCK_REWRITE=1
     --build-arg HF_ENDPOINT=https://hf-mirror.com
     --build-arg PIP_MIRROR=https://pypi.tuna.tsinghua.edu.cn/simple
   )
@@ -73,6 +76,8 @@ else
 fi
 if [[ -n "$NPM_REG" ]]; then
   EXTRA_ARGS+=(--build-arg "NPM_MIRROR=${NPM_REG}")
+  # A non-official registry needs the lock rewritten too (npm ci ignores NPM_MIRROR).
+  [[ "$NPM_REG" == *registry.npmjs.org* ]] || EXTRA_ARGS+=(--build-arg NPM_LOCK_REWRITE=1)
   echo "[build] global registry override: ${NPM_REG}"
 fi
 PRIV_ARGS=()

@@ -12,6 +12,11 @@ FROM ubuntu:26.04
 #   Official release: omit it = no private registry, @aiti-ai/* resolves from public npm
 ARG APT_MIRROR=""
 ARG NPM_MIRROR=https://registry.npmjs.org
+# npm ci fetches the lockfile's absolute `resolved` URLs and ignores NPM_MIRROR, so a
+# mirror only takes effect when the lock is rewritten to it (integrity hashes still
+# match: a mirror serves the same tarball bytes). Off by default — official builds
+# stay on the lock as committed.
+ARG NPM_LOCK_REWRITE=0
 ARG AITI_NPM_REGISTRY=""
 # scope private-registry auth (Aliyun artifact repo etc.; empty = anonymous/public. Credentials live only in the build-time root .npmrc, wiped at the end of the image)
 ARG AITI_NPM_REGISTRY_USER=""
@@ -91,6 +96,10 @@ RUN cd /opt/aiti/app \
     # Dockerfile's ci (which succeeds) skips scripts for the same reason. Patches are
     # build-time only here; the agent runtime applies its own on first use.
     && npm config set fetch-retries 5 fetch-retry-maxtimeout 60000 fetch-timeout 300000 \
+    && if [ "${NPM_LOCK_REWRITE}" = "1" ]; then \
+         sed -i "s#https://registry\.npmjs\.org/#${NPM_MIRROR%/}/#g" package-lock.json; \
+         echo "[core] lock resolved URLs -> ${NPM_MIRROR}"; \
+       fi \
     && npm ci --ignore-scripts --no-audit --no-fund \
     # The npm tarball excludes extensions/_shared, so postinstall's link is dead and the
     # new aiti-editor subpath imports (file-name, file-type-icons) cannot resolve. Unpack
