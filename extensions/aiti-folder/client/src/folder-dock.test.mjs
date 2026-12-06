@@ -69,6 +69,7 @@ function makeDomStub() {
     },
   };
   const document = {
+    documentElement: { lang: "en" },
     getElementById: () => makeEl(),
     createElement: (tag) => makeEl(tag),
     createElementNS: (_ns, tag) => makeEl(tag),
