@@ -263,7 +263,11 @@ function ensureReuseLinks(sharedRoot, pkgDir, reuse) {
   for (const [name, version] of Object.entries(reuse)) {
     const from = path.join(pkgDir, "node_modules", ...name.split("/"));
     const to = path.join(sharedRoot, ...name.split("/"));
-    if (path.resolve(from) === path.resolve(to)) continue; // shared root IS the app tree (docker layout)
+    // Compare through realpath: a dep inside pkgDir may itself be a link pointing
+    // at the shared root (worktree / monorepo layouts) — a lexical resolve misses
+    // that aliasing and the symlinkSync below would create a to -> from -> to loop.
+    const realOf = (p) => { try { return fs.realpathSync(p); } catch { return path.resolve(p); } };
+    if (realOf(from) === realOf(to)) continue; // shared root IS the app tree (docker layout), or already aliased
     let current = null;
     try { current = JSON.parse(fs.readFileSync(path.join(to, "package.json"), "utf8")).version; } catch {}
     const st = lstatOrNull(to);
