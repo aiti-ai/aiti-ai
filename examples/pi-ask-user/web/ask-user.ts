@@ -70,10 +70,11 @@ const CSS = `
 .button.primary:hover:not(:disabled) { background: var(--accent-hover, var(--accent)); }
 .button:disabled { opacity: 0.45; cursor: default; }
 @media (hover: none) { .key, .hint { display: none; } .bar .button { flex: 1; padding: 8px 14px; } }
-.summary summary { cursor: pointer; color: var(--text-muted); list-style: none; display: flex; gap: 8px; align-items: baseline; }
+.summary summary { cursor: pointer; color: var(--text-muted); list-style: none; display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 2px 8px; align-items: baseline; }
 .summary summary::-webkit-details-marker { display: none; }
-.summary summary .state { flex: none; color: var(--success, var(--accent)); font-weight: 600; }
-.summary .answers { min-width: 0; }
+.summary summary .state { grid-column: 1; color: var(--success, var(--accent)); font-weight: 600; }
+.summary .answers { grid-column: 2; min-width: 0; }
+.summary .note-badge { grid-column: 2; color: var(--accent); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .summary summary b { color: var(--text); font-weight: 500; }
 .summary dl { margin: 8px 0 0; padding-left: 10px; border-left: 2px solid var(--border); animation: enter 160ms ease-out; }
 .summary dt { color: var(--text-muted); font-size: 12px; }
@@ -243,6 +244,13 @@ export default function askUserCard(initial: Card) {
       answersLine.append(`${question.header ?? `Q${i + 1}`}: `, el("b", undefined, answerText(given[i])));
     });
     line.append(el("span", "state", "✓"), answersLine);
+    // The note rides the collapsed line too: a recap that hid it read as "my note was lost".
+    if (details?.note) {
+      const preview = details.note.length > 60 ? `${details.note.slice(0, 60)}…` : details.note;
+      const badge = el("span", "note-badge", `📝 ${preview}`);
+      badge.title = details.note;
+      line.append(badge);
+    }
     const list = el("dl");
     questions.forEach((question, i) => list.append(el("dt", undefined, question.question), el("dd", undefined, answerText(given[i]))));
     if (details?.note) list.append(el("dt", undefined, STR.notesLabel), el("dd", undefined, details.note));
