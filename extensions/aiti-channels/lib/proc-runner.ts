@@ -206,11 +206,24 @@ export function launchWindowsCim(o: LaunchOpts): Promise<{ launcherPid?: number 
   // level and run the line with redirects intact (v2 in the on-host matrix —
   // the only form whose log file actually appeared).
   const commandLine = `cmd /c "${inner}"`;
+  // ShowWindow=0 (SW_HIDE) on the startup info keeps the console window that
+  // cmd.exe creates from flashing on the user's desktop. The CIM variant of
+  // Win32_Process.Create rejects ProcessStartupInformation (0x80041005), so
+  // use the legacy [wmiclass] API (present in Windows PowerShell 5.1) and fall
+  // back to CIM on hosts where it is gone (pwsh 7) — there the flash remains
+  // but the start still succeeds.
+  const cl = commandLine.replace(/'/g, "''");
   const ps = [
     "$ErrorActionPreference='Stop'",
-    `$r = Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{ CommandLine = '${commandLine.replace(/'/g, "''")}' }`,
+    "try {",
+    "  $startup = ([wmiclass]'Win32_ProcessStartup').CreateInstance()",
+    "  $startup.ShowWindow = 0",
+    `  $r = ([wmiclass]'Win32_Process').Create('${cl}', $null, $startup)`,
+    "} catch {",
+    `  $r = Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{ CommandLine = '${cl}' }`,
+    "}",
     "Write-Output $r.ProcessId",
-  ].join("; ");
+  ].join("\n");
   return new Promise((resolve, reject) => {
     execFile("powershell", ["-NoProfile", "-NonInteractive", "-Command", ps], {
  windowsHide: true, timeout: 20000 }, (err, stdout, stderr) => {
