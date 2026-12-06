@@ -381,10 +381,16 @@ function dispatchAnswer(raw: unknown): void {
 async function answerArgumentCompletions(sock: Socket, msg: Record<string, unknown>): Promise<void> {
   let items: unknown = null;
   try {
-    const session = sessionRef as { extensionRunner?: { getCommand?: (name: string) => unknown } } | null;
+    // pi's AgentSession keeps the runner on the underscore-private field
+    // (_extensionRunner — see _tryExecuteExtensionCommand in the pi bundle);
+    // accept both spellings so a renamed field cannot silently null this.
+    const session = sessionRef as { extensionRunner?: unknown; _extensionRunner?: unknown } | null;
+    const runner = (session?.extensionRunner ?? session?._extensionRunner) as
+      | { getCommand?: (name: string) => { getArgumentCompletions?: (prefix: string) => unknown } | undefined }
+      | undefined;
     const name = typeof msg.name === "string" ? msg.name : "";
     const prefix = typeof msg.prefix === "string" ? msg.prefix : "";
-    const cmd = name ? session?.extensionRunner?.getCommand?.(name) : undefined;
+    const cmd = name ? runner?.getCommand?.(name) : undefined;
     const fn = (cmd as { getArgumentCompletions?: (prefix: string) => unknown } | undefined)?.getArgumentCompletions;
     if (typeof fn === "function") items = await fn.call(cmd, prefix);
   } catch { items = null; }
