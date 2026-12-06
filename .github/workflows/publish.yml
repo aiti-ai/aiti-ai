@@ -22,6 +22,16 @@ name: Release
 
 on:
   workflow_dispatch:
+    inputs:
+      image_only:
+        description: "Only build the container image (skip the npm publish); also allows a branch ref"
+        required: false
+        default: false
+        type: boolean
+      image_tag:
+        description: "Version to derive the core base image from (e.g. v0.21.0-aiti.3; image_only only)"
+        required: false
+        default: ""
 
 permissions:
   contents: read
@@ -67,7 +77,19 @@ jobs:
         with:
           persist-credentials: false
       - name: Check the tag matches package.json
+        env:
+          IMAGE_ONLY: ${{ inputs.image_only }}
         run: |
+          # image_only runs measure/build the container image alone and may run on a
+          # branch ref; the version then comes from the image_tag input.
+          if [ "$IMAGE_ONLY" = "true" ]; then
+            echo "image_only: version check skipped (ref $GITHUB_REF_NAME)"
+            exit 0
+          fi
+          if [ "${GITHUB_REF_TYPE:-}" != "tag" ]; then
+            echo "::error::the release workflow must run on a tag ref (got $GITHUB_REF_NAME) — use image_only=true for a branch build"
+            exit 1
+          fi
           version=$(node -p "require('./package.json').version")
           if [ "v$version" != "$GITHUB_REF_NAME" ]; then
             echo "::error::tag $GITHUB_REF_NAME does not match package.json version $version"
@@ -75,6 +97,7 @@ jobs:
           fi
 
   npm:
+    if: ${{ inputs.image_only != true }}
     needs: check-tag
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -216,14 +239,34 @@ jobs:
       # second emulated build. Requires the Docker Publish run of this version to have
       # produced `aitiai/pi-web:<version>-core` first — the release order in AGENTS.md
       # now puts publish-docker before this job.
+      # image_only keeps the measurement self-contained: it reads the version from the
+      # input and pushes to a scratch tag, so a probe never overwrites a released image.
+      - name: Resolve tags
+        id: tags
+        env:
+          IMAGE_ONLY: ${{ inputs.image_only }}
+          IMAGE_TAG: ${{ inputs.image_tag }}
+          META_VERSION: ${{ steps.meta.outputs.version }}
+          META_TAGS: ${{ steps.meta.outputs.tags }}
+        run: |
+          if [ "$IMAGE_ONLY" = "true" ]; then
+            [ -n "$IMAGE_TAG" ] || { echo "::error::image_only needs image_tag"; exit 1; }
+            echo "core=aitiai/pi-web:${IMAGE_TAG}-core" >> "$GITHUB_OUTPUT"
+            echo "tags=ghcr.io/${{ github.repository }}:${IMAGE_TAG}-thinprobe" >> "$GITHUB_OUTPUT"
+          else
+            echo "core=aitiai/pi-web:${META_VERSION}-core" >> "$GITHUB_OUTPUT"
+            printf 'tags=%s\n' "$(echo "$META_TAGS" | tr '\n' ',')" | sed 's/,$//' >> "$GITHUB_OUTPUT"
+          fi
+          cat "$GITHUB_OUTPUT"
+
       - name: Build and push
         uses: docker/build-push-action@v6.19.2
         with:
           context: .
           file: ./Dockerfile.ghcr
           build-args: |
-            CORE_IMAGE=aitiai/pi-web:${{ steps.meta.outputs.version }}-core
+            CORE_IMAGE=${{ steps.tags.outputs.core }}
           platforms: linux/amd64,linux/arm64
           push: true
-          tags: ${{ steps.meta.outputs.tags }}
+          tags: ${{ steps.tags.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
