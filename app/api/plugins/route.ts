@@ -14,6 +14,7 @@ import { hasJsonContentType, isApiRequestAllowed } from "@/lib/request-security"
 import { getProjectTrustStatus } from "@/lib/project-trust";
 import { isPluginSourceCheckable, toPluginScope } from "@/lib/plugin-updates";
 import { invalidateModelRuntimeWithExtensions } from "@/lib/model-runtime";
+import { invalidateModelsCache } from "@/lib/models-cache";
 import type {
   PluginDiagnostic,
   PluginPackageInfo,
@@ -521,5 +522,10 @@ export async function POST(req: Request) {
     // extension factory cache, when the runtime is next built (at the latest
     // when it expires).
     invalidateModelRuntimeWithExtensions();
+    // A package that adds or drops a provider also changes what /api/models answers,
+    // and that route serves a 60s memory cache over a 10-minute disk snapshot: without
+    // this, a client that refetches right after an install still gets the old list
+    // (the free-models install looked like it needed a restart or a wait).
+    invalidateModelsCache();
   }
 }
