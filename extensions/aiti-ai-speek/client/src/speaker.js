@@ -1250,7 +1250,21 @@ export function playAtSourceId(sessionId, sourceId, opts) {
   if (!sessionId || !sourceId) return;
   // 不再因页面失焦而吞掉「用户主动播放」：失焦只影响自动播（SSE 跟读有 followOn+playing 门控与
   // blur 时 stop 的兜底）；主动点读/跟读必须立刻开播。
-  if (activeSessionId && sessionId !== activeSessionId) return;
+  if (activeSessionId && sessionId !== activeSessionId) {
+    // A file-read bucket (aiti-editor 🔊) owns the anchor (activeSessionId = "file:<path>") until
+    // something runs setCurrentSession for a real session — and nothing did: stop() keeps the
+    // bucket, the FollowEngine guard keeps the bucket while the editor view is open, and the
+    // followOn=false branch only unsubscribes. Session reads were therefore silently dropped
+    // here (no log, no state change) and playback only recovered when a followOn flip happened
+    // to re-run the engine effect before this gate — a race the user saw as "sometimes it reads,
+    // mostly it never does". Reclaim the anchor: a user read of a real session ends file mode
+    // (setCurrentSession clears the bucket + editor follow highlights + stale playback state).
+    if (String(activeSessionId).startsWith("file:") && !String(sessionId).startsWith("file:")) {
+      setCurrentSession(sessionId);
+    } else {
+      return;
+    }
+  }
   console.log('[speek][playAtSourceId]', { sessionId, sourceId });
   try { if (state.audio) { state.audio.pause(); state.audio = null; } window.speechSynthesis?.cancel(); } catch { /* noop */ }
   const tok = bumpPlayToken(); // 旧语音回调失效 + 使在途加载（若有）作废
