@@ -817,7 +817,7 @@ export default function (pi: ExtensionAPI) {
   // registry entry + kill the spawned pi-web (manual /web off or the management menu's
   // "Stop" = close everything; session_shutdown does NOT kill the child — detached,
   // left to the user)
-  const stopBridge = (ctx: { ui: { notify: (m: string, k?: string) => void } }) => {
+  const stopBridge = (ctx: { ui: { notify: (m: string, k?: "info" | "error") => void } }) => {
     if (idleTimer) { clearTimeout(idleTimer); idleTimer = null; } // after a manual stop, never auto-exit (the user took over)
     for (const c of clients) c.destroy();
     clients.clear();
@@ -833,7 +833,10 @@ export default function (pi: ExtensionAPI) {
     child = null;
     if (latestCtx) void unregisterBridge(registeredFile ?? latestCtx.sessionManager.getSessionFile() ?? "");
     registeredFile = null;
-    notifySafe(S.stopped, "info");
+    // runWeb's notifySafe helper is scoped to the command body — calling it here threw
+    // ReferenceError on every /web off (after the cleanup, so the stop silently worked
+    // and the notice never showed). Notify through the ctx this helper already carries.
+    try { ctx.ui.notify(S.stopped, "info"); } catch { /* headless ctx */ }
   };
 
   /** Build the "executed args" string: assemble this run's choices into a reusable /web command line (skips the TUI wizard). */
