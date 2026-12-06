@@ -170,7 +170,9 @@ jobs:
       - name: Check packaged assets (client bundles + Monaco)
         run: node scripts/check-packaged-assets.mjs --root .
       - name: Remove build symlinks before publish
-        run: rm -f extensions/node_modules
+        # link-shared-deps materializes extensions/node_modules as a real directory
+        # (per-package symlinks into the shared build root) — rm -f alone can't take it down.
+        run: rm -rf extensions/node_modules extensions/.build-root
       - run: npm publish --tag next --access public
 
   container:
