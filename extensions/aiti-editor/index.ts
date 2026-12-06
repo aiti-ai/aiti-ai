@@ -840,12 +840,12 @@ export default {
     // ⚠ 必须写在 ui.* 下——registry 读 e.ext.ui?.clientImmediately（原先误写在扩展顶层
     //   是从未生效的死配置，editor 此前实际一直是即时加载）。
     clientImmediately: false,
-    // [idle prefetch 2026-11-24] Host materializes this lazy extension in the first idle
-    // window after boot (ExtSlots.scheduleIdleMaterialized) so register() runs early and
-    // warmMonacoOnIdle (entry.tsx) can preload the Monaco AMD chain ahead of the first
-    // file open — without it the bundle + Monaco waterfall (~3s cold, worse on mobile)
-    // lands entirely on the first open, showing an empty editor for seconds.
-    // The editor has no connect side effects (pure UI registration), safe to load early.
+    // [idle prefetch 2026-11-24] Host materializes this lazy extension after boot
+    // (ExtSlots.scheduleIdleMaterialize, interaction-gated) so register() runs early:
+    // fileViewer provider registration and dock faces are present before the first
+    // open. The Monaco AMD chain itself is NOT prefetched anymore — it loads on the
+    // first file open via loadMonaco (see entry.tsx). The editor has no connect side
+    // effects (pure UI registration), safe to load early.
     prefetchOnIdle: true,
     fileViewer: [
       { id: "aiti-editor", label: "i18n:it.fileviewer.label", title: "i18n:it.fileviewer.title" },

@@ -897,15 +897,13 @@ async function loadExtensions(): Promise<void> {
     if (first) await matBoot(first);
     await Promise.allSettled(rest.map(matBoot));
     // [idle prefetch 2026-11-24] Lazy extensions that opted in (ui.prefetchOnIdle)
-    // materialize in the first idle window after boot: their register() side effects
-    // mount the idle warm-up hooks (e.g. aiti-editor warmMonacoOnIdle preloads the
-    // Monaco AMD chain after the first interaction). Without this, the editor's
-    // whole waterfall (client bundle → Monaco chain, ~3s cold / worse on mobile)
-    // only starts when the user actually opens a file — the first open shows an
-    // empty editor area for seconds. Opt-in per extension (never blanket): some
-    // lazy extensions have connect side effects (ACP backends) that must stay
-    // on-demand. Media streams get priority on the connection pool (same guard
-    // as the extension-side warm-up); Data Saver skips entirely.
+    // materialize after boot — provider registration (fileViewer families etc.) and
+    // warm-up hooks mount early instead of on the first use. Opt-in per extension
+    // (never blanket): some lazy extensions have connect side effects (ACP backends)
+    // that must stay on-demand. Media streams get priority on the connection pool;
+    // Data Saver skips entirely. Scheduling itself is interaction-gated: see
+    // scheduleIdleMaterialize below — a bare boot-time idle window raced hydration
+    // and measurably delayed LCP (657ms vs 292ms on the upstream build).
     scheduleIdleMaterialize(data.extensions
       .filter((e) => e.ui?.prefetchOnIdle
         && !immediate.some((g) => g.id === e.id)
@@ -935,9 +933,22 @@ function scheduleIdleMaterialize(ids: string[]): void {
   try {
     const conn = (navigator as unknown as { connection?: { saveData?: boolean } }).connection;
     if (conn?.saveData) return;
-    const ric = (window as unknown as { requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => void }).requestIdleCallback;
-    if (typeof ric === "function") ric(() => { void run(); }, { timeout: 10000 });
-    else setTimeout(() => { void run(); }, 3000);
+    // Interaction-gated idle prefetch: the first idle window right after boot fires
+    // while hydration is still chunking the main thread, so the ~1MB of prefetch
+    // bundles land inside the LCP window. Wait for the user's first interaction
+    // (pointerdown/keydown) before handing over to an idle callback; a long fallback
+    // timer keeps the prefetch alive for no-interaction sessions.
+    let armed = false;
+    const arm = () => {
+      if (armed) return;
+      armed = true;
+      const ric = (window as unknown as { requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => void }).requestIdleCallback;
+      if (typeof ric === "function") ric(() => { void run(); }, { timeout: 8000 });
+      else setTimeout(() => { void run(); }, 3000);
+    };
+    window.addEventListener("pointerdown", arm, { once: true, passive: true });
+    window.addEventListener("keydown", arm, { once: true, passive: true });
+    setTimeout(arm, 30000);
   } catch { /* pure optimization — never block boot */ }
 }
 
