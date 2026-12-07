@@ -32,6 +32,14 @@ on:
         description: "Version to derive the core base image from (e.g. v0.21.0-aiti.3; image_only only)"
         required: false
         default: ""
+      image_only_tags:
+        description: "image_only: push to a scratch probe tag, or to the release tags of image_tag"
+        required: false
+        default: "probe"
+        type: choice
+        options:
+          - "probe"
+          - "release"
 
 permissions:
   contents: read
@@ -252,7 +260,14 @@ jobs:
           if [ "$IMAGE_ONLY" = "true" ]; then
             [ -n "$IMAGE_TAG" ] || { echo "::error::image_only needs image_tag"; exit 1; }
             echo "core=aitiai/pi-web:${IMAGE_TAG}-core" >> "$GITHUB_OUTPUT"
-            echo "tags=ghcr.io/${{ github.repository }}:${IMAGE_TAG}-thinprobe" >> "$GITHUB_OUTPUT"
+            if [ "${{ inputs.image_only_tags }}" = "release" ]; then
+              # Same tag shapes the release run produces (no latest: promote owns it).
+              ver="${IMAGE_TAG#v}"
+              minor="$(echo "$ver" | cut -d. -f1-2)"
+              echo "tags=ghcr.io/${{ github.repository }}:${ver},ghcr.io/${{ github.repository }}:${minor}" >> "$GITHUB_OUTPUT"
+            else
+              echo "tags=ghcr.io/${{ github.repository }}:${IMAGE_TAG}-thinprobe" >> "$GITHUB_OUTPUT"
+            fi
           else
             echo "core=aitiai/pi-web:${META_VERSION}-core" >> "$GITHUB_OUTPUT"
             printf 'tags=%s\n' "$(echo "$META_TAGS" | tr '\n' ',')" | sed 's/,$//' >> "$GITHUB_OUTPUT"
