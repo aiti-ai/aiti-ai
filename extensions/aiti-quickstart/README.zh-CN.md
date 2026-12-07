@@ -11,7 +11,7 @@
 - 工作台 / 生态仓库（aiti-agent，基于 pi-web）: <https://github.com/aiti-ai/aiti-ai>
 - 官网: <https://aiti.pw>
 
-分类: 会话与项目 · tags: `quickstart` · `onboarding` · `guide` · `welcome` · `new-session-widgets` · `filler` · `get-started`
+分类: 会话与项目 · tags: `quickstart` · `onboarding` · `guide` · `welcome` · `new-session-widgets` · `demo-projects` · `get-started`
 
 ## 安装
 
@@ -19,7 +19,7 @@
 
 手动安装：把本包放到 `~/.pi/web/extensions/aiti-quickstart/` 后 reload。
 
-软依赖（缺席自动降级）：session-manager（经 `aiti-quickstart.api` 服务渲染进 DockStack filler，上半、应用中心在下）、aiti-event-bus（clone 进度帧）、aiti-model-wizard（配置模型深链）。
+软依赖（缺席自动降级）：session-manager（上传工作区复用）、aiti-event-bus（clone 进度帧）、aiti-model-wizard（配置模型深链）。内置 demo 下载走 justget（缺失时 fetch 回退），解压依赖 yauzl。
 
 ## 文档
 
