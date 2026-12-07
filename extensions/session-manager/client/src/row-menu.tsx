@@ -174,13 +174,13 @@ export async function runAutoNameSession(sess: any) {
   try {
     const res = await fetch(apiUrl(`/api/sessions/${encodeURIComponent(sess.id)}/auto-name`), { method: "POST" });
     const d = await res.json().catch(() => ({}));
-    if (!res.ok || !d.title) window.alert?.(`${t("sm.autoNameFailed") ?? "生成名字失败"}：${d.error ?? res.status}`);
+    if (!res.ok || !d.title) showToast(`${t("sm.autoNameFailed") ?? "生成名字失败"}：${d.error ?? res.status}`, 6000);
     else {
       applySessionNameLocal(sess.id, d.title); // 就地更新 store（同重命名，不等列表刷新）
       void refreshSessions(); // 后台对齐
     }
   } catch (e) {
-    window.alert?.(`${t("sm.autoNameFailed") ?? "生成名字失败"}：${e instanceof Error ? e.message : String(e)}`);
+    showToast(`${t("sm.autoNameFailed") ?? "生成名字失败"}：${e instanceof Error ? e.message : String(e)}`, 6000);
   } finally { autoNameBusy.delete(sess.id); }
 }
 

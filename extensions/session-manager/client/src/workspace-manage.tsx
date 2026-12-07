@@ -19,6 +19,7 @@ import { orderProjects, pinnedProjectKeys } from "./sidebar/pure";
 import { ghostBtn, miniBtn, inputStyle, ensureReadability, SIc } from "./helpers";
 import { MoveCwdPicker } from "./move-cwd-picker";
 import { MenuActionRow } from "@aiti-ai/ext-shared/menu-row";
+import { showToast } from "./toast";
 
 /** 与核心 lib/workspace-hide.ts 共享的隐藏列表契约（两端硬编码同一字符串）。 */
 const HIDDEN_KEY = "pi-web:hidden-workspaces";
@@ -213,8 +214,9 @@ export function ManageDialog(props: WorkspaceManageProps & { onCloseDialog: () =
     rollbacks.clear();
     setBusy(false); setExtRemoving(false);
     if (removed) setSel(new Set()); // rows drop out of the list once the refresh lands
-    window.alert?.(
+    showToast(
       t("sm.manageExtRemoved", { removed }) + (failed ? ` ${t("sm.manageExtRemoveFailedNote", { count: failed })}` : ""),
+      failed ? 6000 : 3000,
     );
     setDeleting(null);
   };
@@ -228,10 +230,11 @@ export function ManageDialog(props: WorkspaceManageProps & { onCloseDialog: () =
       for (const key of deleting.keys) await unpinProject(key); // emptied projects drop their pins too
       setSel(new Set()); // moved projects drop out of the list once the refresh lands
     }
-    window.alert?.(
+    showToast(
       res.ok
         ? t("sm.manageMoved", { moved: res.movedCount, skipped: res.skippedCount })
         : `${t("sm.manageMoveFailed") ?? "移动失败"}：${res.error ?? ""}`,
+      res.ok ? 3000 : 6000,
     );
     setDeleting(null); setMoving(null);
   };
@@ -260,10 +263,11 @@ export function ManageDialog(props: WorkspaceManageProps & { onCloseDialog: () =
       setSel(new Set()); // emptied projects drop out of the list once the refresh lands
     }
     setBusy(false); setArchiving(false);
-    window.alert?.(
+    showToast(
       res.ok
         ? t("sm.manageArchived", { archived: res.archived }) + (res.skipped ? ` ${t("sm.manageSkippedNote", { count: res.skipped })}` : "")
         : t("sm.manageArchiveFailed"),
+      res.ok ? 3000 : 6000,
     );
     setDeleting(null);
   };

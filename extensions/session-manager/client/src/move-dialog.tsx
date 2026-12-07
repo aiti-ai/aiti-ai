@@ -12,6 +12,7 @@ import { t } from "./host-shim";
 import { displayCwd, moveSession, detectSessionCwd } from "./store";
 import { ensureReadability, sessionTitle, ghostBtn, miniBtn } from "./helpers";
 import { MoveCwdPicker } from "./move-cwd-picker";
+import { showToast } from "./toast";
 
 const moveState = { sess: null as any, subs: new Set<() => void>() };
 export function showMoveDialog(sess: any) {
@@ -55,7 +56,7 @@ function MoveDialog(props: { sess: any; onClose: () => void }) {
     setBusy(true);
     const err = await moveSession(props.sess.id, target);
     setBusy(false);
-    if (err) window.alert?.(`${t("sm.moveFailed") ?? "移动失败"}：${err}`);
+    if (err) showToast(`${t("sm.moveFailed") ?? "移动失败"}：${err}`, 6000);
     else props.onClose();
   };
   return (
