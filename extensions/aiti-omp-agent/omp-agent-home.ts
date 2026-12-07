@@ -27,7 +27,7 @@
  */
 
 import { execFile } from "node:child_process";
-import { existsSync, linkSync, lstatSync, mkdirSync, readFileSync, readdirSync, statSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, linkSync, lstatSync, mkdirSync, readFileSync, readdirSync, statSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 // `yaml` ships a CJS entry whose named exports Node's ESM lexer does not see: import the
@@ -134,6 +134,46 @@ export function mergeGatewayProviderIntoModelsYml(existing: string | null, provi
   }
 }
 
+/**
+ * Model fields omp's models.yml schema accepts and we need.
+ *
+ * Deliberately narrow: pi's `compat` block carries values omp rejects (measured:
+ * `compat.thinkingFormat: "deepseek"` fails validation and DISABLES every custom provider
+ * in the file, so a session silently falls back to the built-in catalog and loses the
+ * user's own providers), and `cost`/`samplingParams` are irrelevant for a gateway model.
+ */
+export function gatewayModelFields(m: any): Record<string, unknown> {
+  return {
+    ...(Number.isFinite(m?.contextWindow) ? { contextWindow: Number(m.contextWindow) } : {}),
+    ...(Number.isFinite(m?.maxTokens) ? { maxTokens: Number(m.maxTokens) } : {}),
+    ...(m?.reasoning === true ? { reasoning: true } : {}),
+    ...(Array.isArray(m?.input) ? { input: m.input.map(String) } : {}),
+  };
+}
+
+/**
+ * Build the `aiti-gateway` provider block for a managed home.
+ *
+ * ids keep the full pi ref (`provider/modelId`) so the gateway resolves exactly what pi
+ * would have used; names must be unique (the fork also indexes by name) and use "pi · "
+ * because a leading "pi: " is stripped by the CLI.
+ */
+export function gatewayModelsYmlProvider(opts: {
+  baseUrl: string;
+  token: string;
+  models: Array<{ provider: string; id: string; raw: any }>;
+}): OmpModelsYmlProvider {
+  return {
+    api: "openai-completions",
+    baseUrl: `${opts.baseUrl.replace(/\/+$/, "")}/v1`,
+    apiKey: opts.token,
+    models: opts.models.map((m) => {
+      const id = `${m.provider}/${m.id}`;
+      return { id, ...gatewayModelFields(m.raw), name: `pi · ${id}` };
+    }),
+  };
+}
+
 /** Remove a path without following a symlink (a stale link must never be written through). */
 function unlinkIfSymlink(path: string): void {
   try {
@@ -174,6 +214,13 @@ function writeIfChanged(path: string, content: string, mode = 0o600): void {
     /* absent */
   }
   writeFileSync(path, content, { encoding: "utf8", mode });
+  // The file carries the gateway token: enforce the mode explicitly (an existing file
+  // keeps its old permissions on overwrite; umask differences must not loosen it).
+  try {
+    chmodSync(path, mode);
+  } catch {
+    /* non-POSIX filesystem */
+  }
 }
 
 /**
@@ -192,6 +239,11 @@ export function syncOmpAgentHome(opts: {
 }): boolean {
   const { home, userAgentDir, gateway } = opts;
   mkdirSync(home, { recursive: true });
+  try {
+    chmodSync(home, 0o700); // models.yml carries the gateway token — owner-only
+  } catch {
+    /* non-POSIX filesystem */
+  }
 
   let entries: string[] = [];
   try {
@@ -207,6 +259,12 @@ export function syncOmpAgentHome(opts: {
   const modelsPath = join(home, "models.yml");
   unlinkIfSymlink(modelsPath); // never write through a link into the user's file
   if (!gateway) {
+    // A previously generated copy must not shadow the user's file after the gateway is gone.
+    try {
+      if (existsSync(modelsPath) && !lstatSync(modelsPath).isSymbolicLink()) unlinkSync(modelsPath);
+    } catch {
+      /* absent */
+    }
     if (existsSync(join(userAgentDir, "models.yml"))) ensureLinked(join(userAgentDir, "models.yml"), modelsPath);
     return true;
   }
@@ -324,10 +382,13 @@ export async function readOmpCatalog(opts: {
         resolve(models);
       },
     );
-  }).finally(() => {
-    catalogInflight.delete(agentDir);
   });
   catalogInflight.set(agentDir, task);
+  // Drop the entry only if it is still ours: a forced refresh can install a newer probe
+  // while this one is still running, and the old settle must not evict it.
+  void task.finally(() => {
+    if (catalogInflight.get(agentDir) === task) catalogInflight.delete(agentDir);
+  });
   return task;
 }
 
