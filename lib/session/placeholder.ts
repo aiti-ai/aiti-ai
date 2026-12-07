@@ -193,6 +193,13 @@ export function ensurePlaceholder(input: {
   createdIso?: string;
   /** Subagent placeholder: parent session file path (header.parentSession). Patched in when an existing placeholder lacks it. */
   parentSessionFile?: string;
+  /**
+   * Durable row identity override. External backends whose own id is a plain uuid
+   * (omp, pi-fork spawns) opt into a placeholder whose uuid IS their handle id, so
+   * `?session=<handle id>` and the sidebar row stay the same reference. Must be a
+   * uuid-shaped string (invalid values fall back to a generated uuid).
+   */
+  uuid?: string;
 }): ExternalPlaceholder | null {
   const map = loadRegistry();
   const known = map.get(input.extId);
@@ -212,7 +219,8 @@ export function ensurePlaceholder(input: {
     return known;
   }
   const cwd = input.cwd?.trim() || join(homedir(), `external-${input.agent}`);
-  const uuid = randomUUID();
+  const requestedUuid = input.uuid?.trim();
+  const uuid = requestedUuid && /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(requestedUuid) ? requestedUuid : randomUUID();
   const created = input.createdIso || new Date().toISOString();
   const dir = join(homedir(), ".pi", "agent", "sessions", encodeCwd(cwd));
   try {
