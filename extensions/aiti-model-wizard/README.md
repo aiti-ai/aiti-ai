@@ -19,6 +19,15 @@ Bundled with **aiti-agent** (`@aiti-ai/pi-web`) — enable it from the in-app ex
 
 Manual install: place this package at `~/.pi/web/extensions/aiti-model-wizard/` and reload pi-web.
 
+## Model enable / disable and free auto combos
+
+- **Everything is enabled by default**: the top-level `disabledModels` list in `models.json` only names models you explicitly disabled (explicit `provider/model` refs, no globs). Models from newly installed plugins appear automatically.
+- The model-list card toggles that list: unchecking disables a model (it leaves the selector and session lists), checking it restores it; disabling a whole provider expands to one explicit entry per current model.
+- The combo member pool ignores enable/disable: editing a combo can pick every model, and saving writes an explicit member list. Disabled members carry a badge in the pool but stay selectable.
+- Combo groups and virtual models support a free-form **note**, shown on the model selector row (auto-generated free combos come with a default note).
+- Free-model plugins (Freeflow/Bansos/opencode-free, …) get an automatic `<provider>-combo/free` with a creation-time member snapshot; the Free tab can sync members. To opt out, simply disable that combo virtual model — the provider still exists, so it is not recreated.
+- A legacy `enabledModels` allowlist in `settings.json` is migrated once into `disabledModels` on the first model-list load (settings.json backup + migration report). No such setting → no action.
+
 ## Documentation
 
 - Documentation (English): <https://aiti.pw/en/extensions/aiti-model-wizard.html>

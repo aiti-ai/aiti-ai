@@ -51,6 +51,28 @@ const mkData = () => ({
 // ② 校验拒绝：跨协议 / 成员不存在 / 无 key 成员 / 非法权重 / 缺 id / 空成员
 {
   const t = (name, fn) => { const d = mkData(); const r = fn(d); ok(name, !r.ok && !!r.error, r.error || ""); };
+// ①b free-form notes: provider + virtual model, keep when omitted, clear on empty
+{
+  const data = mkData();
+  const baseModels = (note) => [{ id: "fast", ...(note !== undefined ? { note } : {}), members: [{ provider: "deepseek", model: "deepseek-v4-pro" }] }];
+  const save = (note, vmNote) => wz.comboSaveProviderData(data, {
+    provider: "note组", displayName: "Note", ...(note !== undefined ? { note } : {}),
+    renameFrom: "note组",
+    models: baseModels(vmNote),
+  });
+  wz.comboSaveProviderData(data, { provider: "note组", displayName: "Note", note: "provider note", models: baseModels("model note") });
+  ok("①b provider/model notes are saved", data.providers["note组"].note === "provider note" && data.providers["note组"].models[0].note === "model note");
+  save(undefined, undefined);
+  ok("①b omitted notes are kept", data.providers["note组"].note === "provider note" && data.providers["note组"].models[0].note === "model note");
+  save("", "");
+  ok("①b empty notes are cleared", data.providers["note组"].note === undefined && data.providers["note组"].models[0].note === undefined);
+}
+// ①c auto free combo carries default notes (user-editable)
+{
+  const input = wz.buildAutoFreeComboInput({ provider: "freeflow", models: ["a-free"] });
+  ok("①c auto combo has default notes", typeof input.note === "string" && input.note.includes("freeflow") && input.models[0].note.includes("freeflow"));
+}
+
   t("② 跨协议 → 拒绝", (d) => wz.comboSaveProviderData(d, { provider: "x", models: [{ id: "m", members: [{ provider: "deepseek", model: "deepseek-v4-pro" }, { provider: "claude", model: "claude-x" }] }] }));
   t("② 成员不存在 → 拒绝", (d) => wz.comboSaveProviderData(d, { provider: "x", models: [{ id: "m", members: [{ provider: "nope", model: "n" }] }] }));
   t("② combo provider 作成员 → 拒绝（先建一个组合再引用）", (d) => {

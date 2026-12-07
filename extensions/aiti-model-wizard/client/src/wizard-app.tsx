@@ -14,7 +14,7 @@ import { uiConfirm } from "@aiti-ai/ext-shared/ui-dialogs";
 import { api, jsonBody, Ic, ICONS, LINK, genName, fetchNewModelsOnce, fetchNewModelsWithToast, invalidateNewModels } from "./wizard-lib";
 import { ProviderAvatar } from "./provider-icons";
 import { MultiKeyStatusSummary, MultiKeyStatusDialog, MultiKeyStatusRows } from "./multi-key-status";
-import { EnabledScopeBlock, resyncEnabledModels } from "./enabled-scope";
+import { EnabledScopeBlock, resyncDisabledModels } from "./enabled-scope";
 import { ensureStyles } from "./amw-styles";
 // aiti-float dock v3（P1 批）：显隐收口展示状态机 + 右栏停靠容器
 import { useGate, usePresent, DockBody, openFloat, closePanel, present, declareDockZones, dockPref, setDockPref, clearDockPref, onPresentChange } from "@aiti-ai/ext-shared/ext-float-dock";
@@ -464,10 +464,10 @@ function MemberPicker({ pool, exclude, onPick }: { pool: any[]; exclude: string[
       <div style={{ display: "flex", flexWrap: "wrap", gap: 4, marginTop: 5 }}>
         {candsDedup.map((m: any) => (
           // Keep the filter open after a pick so several members can be added in a row.
-          <button key={m.provider + "/" + m.model} title={"ctx=" + (m.contextWindow ?? "?") + " · out=" + (m.maxTokens ?? "?") + " · keys=" + m.keyCount}
-            style={{ padding: "2px 9px", borderRadius: 999, border: "1px solid rgba(99,102,241,.3)", background: "rgba(99,102,241,.06)", fontSize: 11, cursor: "pointer", fontFamily: "ui-monospace,monospace" }}
+          <button key={m.provider + "/" + m.model} title={"ctx=" + (m.contextWindow ?? "?") + " · out=" + (m.maxTokens ?? "?") + " · keys=" + m.keyCount + (m.disabled ? " · " + ti("mw.a.495") : "") + (m.enabled === false ? " · " + ti("mw.a.495") : "")}
+            style={{ padding: "2px 9px", borderRadius: 999, border: "1px solid rgba(99,102,241,.3)", background: "rgba(99,102,241,.06)", fontSize: 11, cursor: "pointer", fontFamily: "ui-monospace,monospace", ...(m.disabled || m.enabled === false ? { opacity: 0.55, textDecoration: "line-through" } : {}) }}
             onClick={() => onPick(m)}>
-            {m.provider}/{m.model}
+            {m.provider}/{m.model}{m.disabled ? " ⛔" : m.enabled === false ? " ⏸" : ""}
           </button>
         ))}
         {!cands.length ? <span style={{ fontSize: 11, color: "var(--text-dim,#999)" }}>{pool.length ? ti("mw.a.58") : ti("mw.a.59")}</span>
@@ -1844,7 +1844,7 @@ export function App({ open, onClose, initialTab, initialProvider, embedded, vari
         const ids = models.map((m: any) => m.id);
         if (replaced && ids.length) void runProbeCaps(newName, ids); // 新勾选的模型实测上限
         // G6 改名跟随：enabledModels 模式同步重写（宿主 resync op；失败静默不阻塞改名主流程）
-        if (newName !== provider) void resyncEnabledModels([{ from: provider, to: newName }], cwd ?? null);
+        if (newName !== provider) void resyncDisabledModels([{ from: provider, to: newName }]);
         // 缺参数模型 → 自动弹 ai-helper 补全（同 doSave）
         const miss = Array.isArray(d.missingParams) ? d.missingParams.filter((m: any) => m && m.id) : [];
         if (miss.length) {
@@ -3689,7 +3689,7 @@ export function App({ open, onClose, initialTab, initialProvider, embedded, vari
             // Scope is the higher-frequency action and keeping the form last lets its sticky
             // Save bar pin to the true bottom of the scroll area.
             <>
-              {p.combo ? null : <EnabledScopeBlock providerId={p.provider} cwd={cwd ?? null} />}
+              <EnabledScopeBlock providerId={p.provider} />
               {!p.combo ? renderEditControls(p) : null}
             </>
           ) : (
@@ -3698,7 +3698,7 @@ export function App({ open, onClose, initialTab, initialProvider, embedded, vari
               {/* G1+G2 enabled-scope (G5 cwd is passed through by the host settingsModels contract; float face cwd=null=global scope) */}
               {/* Combo groups own no key and their virtual models are provided by the runtime engine;
                   the host enabled-models view cannot list them, so the empty state here was misleading. */}
-              {p.combo ? null : <EnabledScopeBlock providerId={p.provider} cwd={cwd ?? null} />}
+              <EnabledScopeBlock providerId={p.provider} />
             </>
           )}
         </div>
@@ -3907,13 +3907,23 @@ export function App({ open, onClose, initialTab, initialProvider, embedded, vari
   const [freeBusy, setFreeBusy] = useState<string>("");          // "<id>:<action>" 操作中
   const [freeMsg, setFreeMsg] = useState("");
   const [freeConfirm, setFreeConfirm] = useState("");            // 待二次确认卸载的包 id
+  const [freeComboBusy, setFreeComboBusy] = useState(false);      // auto free combo generation in flight
+  const [freeCombos, setFreeCombos] = useState<any[]>([]);        // generated auto combos (GET /free-combos.autos)
+  const [freeComboSyncBusy, setFreeComboSyncBusy] = useState(""); // provider id being synced
   const [comboEditor, setComboEditor] = useState<any>(null);      // {provider, displayName, renameFrom?, models:[{id,members:[{provider,model,weight}],stickyTtlMin}], confirmDiff}
   const [sStatusOpen, setSStatusOpen] = useState(false);          // 聚合/多key 运行状态详情弹窗
   // ── 免费模型页签：列表（含 installed 徽标）+ 一键安装/更新/卸载（转发 pi-web /api/plugins，scope=global）──
+  const loadFreeCombos = useCallback(async () => {
+    try {
+      const d = srvFix(await (await api("/free-combos")).json());
+      setFreeCombos(d && d.ok && Array.isArray(d.autos) ? d.autos : []);
+    } catch { setFreeCombos([]); }
+  }, []);
   const loadFree = useCallback(async () => {
     setFreeLoading(true);
+    void loadFreeCombos();
     try { const d = srvFix(await (await api("/free-models")).json()); setFreeItems(d && d.ok ? Object.entries(d.items || {}).map(([id, it]: any) => ({ id, ...it })) : []); } catch { setFreeItems([]); } finally { setFreeLoading(false); }
-  }, []);
+  }, [loadFreeCombos]);
   const freeAction = useCallback(async (id: string, action: string) => {
     setFreeBusy(id + ":" + action); setFreeMsg(""); setFreeConfirm("");
     try {
@@ -3933,6 +3943,37 @@ export function App({ open, onClose, initialTab, initialProvider, embedded, vari
       }
     } catch (err: any) { setFreeMsg("❌ " + (err?.message || String(err))); } finally { setFreeBusy(""); loadFree(); }
   }, [loadFree, loadStatus, loadNewInfo]);
+  // Auto free combos are created by the next session that loads the plugin; this is the
+  // manual backfill / result entry point.
+  const reconcileFreeCombos = useCallback(async () => {
+    setFreeComboBusy(true); setFreeMsg("");
+    try {
+      const d = srvFix(await (await api("/free-combos/reconcile", { method: "POST", ...jsonBody({}) })).json());
+      if (!d.ok) setFreeMsg("❌ " + (d.error || ti("mw.a.132")));
+      else if (d.created && d.created.length) {
+        setFreeMsg("✅ " + ti("mw.fc.3", { n: d.created.length, list: d.created.map((x: any) => x.combo + (x.truncated ? " (+" + x.truncated + "…)" : "")).join(", ") }));
+        loadStatus();
+        try { window.dispatchEvent(new CustomEvent("pi-web:models-changed")); } catch {}
+      } else setFreeMsg(ti("mw.fc.4"));
+    } catch (err: any) {
+      setFreeMsg("❌ " + ti("mw.fc.6", { err: String(err?.message || err) }));
+    } finally { setFreeComboBusy(false); }
+  }, [loadStatus]);
+  // Auto free combo: re-sync members to the provider's current model list (keeps per-member edits).
+  const syncFreeCombo = useCallback(async (provider: string) => {
+    setFreeComboSyncBusy(provider); setFreeMsg("");
+    try {
+      const d = srvFix(await (await api("/free-combos/sync", { method: "POST", ...jsonBody({ provider }) })).json());
+      if (!d.ok) setFreeMsg("❌ " + ti("mw.fc.9", { err: d.error || ti("mw.a.132") }));
+      else {
+        setFreeMsg("✅ " + ti("mw.fc.8", { provider, n: d.members ?? 0 }));
+        loadStatus();
+        loadFreeCombos();
+        try { window.dispatchEvent(new CustomEvent("pi-web:models-changed")); } catch {}
+      }
+    } catch (err: any) { setFreeMsg("❌ " + ti("mw.fc.9", { err: String(err?.message || err) })); }
+    finally { setFreeComboSyncBusy(""); }
+  }, [loadStatus, loadFreeCombos]);
 
   const loadCombos = useCallback(async () => {
     try {
@@ -3997,11 +4038,11 @@ export function App({ open, onClose, initialTab, initialProvider, embedded, vari
     const poolMap = new Map<string, any>();
     for (const m of (members || comboData?.members || [])) poolMap.set(m.provider + "/" + m.model, m);
     const models = (cb.models || []).map((m: any) => {
-      const vm: any = { id: m.id, stickyTtlMin: m.stickyTtlMin ?? undefined, ...(m.enabled === false ? { enabled: false } : {}), members: (m.members || []).map((r: any) => ({ provider: r.provider, model: r.model, weight: r.weight, ...(Array.isArray(r.types) && r.types.length > 0 ? { types: r.types } : {}), ...(r.enabled === false ? { enabled: false } : {}) })) };
+      const vm: any = { id: m.id, note: m.note || "", stickyTtlMin: m.stickyTtlMin ?? undefined, ...(m.enabled === false ? { enabled: false } : {}), members: (m.members || []).map((r: any) => ({ provider: r.provider, model: r.model, weight: r.weight, ...(Array.isArray(r.types) && r.types.length > 0 ? { types: r.types } : {}), ...(r.enabled === false ? { enabled: false } : {}) })) };
       // Baseline pre-existing differences as acknowledged; otherwise the editor opens with Save already blocked
       return { ...vm, ackWarn: { sig: comboWarnSig(comboWarns(vm, poolMap).warn), members: comboMemberSig(vm) } };
     });
-    return { provider: cb.providerId, displayName: cb.name, renameFrom: cb.providerId, models };
+    return { provider: cb.providerId, displayName: cb.name, note: cb.note || "", renameFrom: cb.providerId, models };
   };
 
   /** Open the combo editor for one provider id (deep-link from the provider detail pane). */
@@ -4020,7 +4061,7 @@ export function App({ open, onClose, initialTab, initialProvider, embedded, vari
       if (!ed) return;
       setBusy(true);
       try {
-        const d = srvFix(await (await api("/combo-save", { method: "POST", ...jsonBody({ provider: String(ed.provider || "").trim() || String(ed.displayName || "").trim(), displayName: ed.displayName, renameFrom: ed.renameFrom, models: ed.models }) })).json());
+        const d = srvFix(await (await api("/combo-save", { method: "POST", ...jsonBody({ provider: String(ed.provider || "").trim() || String(ed.displayName || "").trim(), displayName: ed.displayName, note: ed.note, renameFrom: ed.renameFrom, models: ed.models }) })).json());
         if (!d.ok) {
           // Mirror failures into the toast: the message banner sits at the top while Save is at the bottom
           const m = "❌ " + (d.error || ti("mw.a.36"));
@@ -4105,6 +4146,11 @@ export function App({ open, onClose, initialTab, initialProvider, embedded, vari
                   onChange={(e) => setComboEditor({ ...ed, provider: e.target.value })} />
               </label>
             </div>
+            <label className="amw-field" style={{ marginTop: 8 }}>
+              <span className="amw-field-label">{ti("mw.note.label")}</span>
+              <input className="amw-input" value={ed.note ?? ""} placeholder={ti("mw.note.ph")}
+                onChange={(e) => setComboEditor({ ...ed, note: e.target.value })} />
+            </label>
             <div style={{ fontSize: 11, color: "var(--text-dim,#888)", marginTop: 6 }}>{ti("mw.a.627")}</div>
             {nameBad ? <div style={{ fontSize: 11, color: "var(--danger, #dc2626)", marginTop: 4 }}>{ti("mw.tx.146")}</div> : null}
           </div>
@@ -4139,6 +4185,8 @@ export function App({ open, onClose, initialTab, initialProvider, embedded, vari
                   </button>
                   {ed.models.length > 1 ? <button className="amw-btn is-danger" style={{ padding: "3px 8px" }} onClick={() => setComboEditor({ ...ed, models: ed.models.filter((_: any, j: number) => j !== i) })}>{ti("mw.tx.148")}</button> : null}
                 </div>
+                <input className="amw-input" style={{ width: "100%", marginBottom: 8 }} value={vm.note ?? ""} placeholder={ti("mw.note.label")}
+                  onChange={(e) => setVm(i, { note: e.target.value })} />
                 {/* 自动计算预览 */}
                 <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginBottom: 8 }}>
                   {[ctxs.length ? "ctx ⌊" + Math.min(...ctxs) / 1000 + "k⌋" : null,
@@ -4187,6 +4235,8 @@ export function App({ open, onClose, initialTab, initialProvider, embedded, vari
                       <span style={{ fontSize: 12, fontWeight: 600, flex: "0 0 auto", ...(!rEn ? { color: "var(--warn, #b45309)" } : {}) }}>{r.provider}</span>
                       <span className="amw-mono" style={{ fontSize: 12, flex: 1, minWidth: small ? 140 : 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", ...(!rEn ? { color: "var(--warn, #b45309)", textDecoration: "line-through", opacity: 0.7 } : {}) }} title={meta ? "ctx=" + (meta.contextWindow ?? "?") + " · out=" + (meta.maxTokens ?? "?") + " · keys=" + meta.keyCount : ti("mw.a.559")}>{r.model}</span>
                       {!rEn ? <span style={{ fontSize: 9, color: "var(--warn, #b45309)", fontWeight: 700, flexShrink: 0 }}>{ti("mw.a.495")}</span> : null}
+                      {meta && meta.disabled ? <span style={{ fontSize: 9, color: "var(--text-dim,#888)", fontWeight: 700, flexShrink: 0, border: "1px solid var(--border,#e5e7eb)", borderRadius: 5, padding: "0 4px" }} title={ti("mw.a.495")}>{ti("mw.a.495")}</span> : null}
+                      {meta && meta.enabled === false ? <span style={{ fontSize: 9, color: "var(--text-dim,#888)", fontWeight: 700, flexShrink: 0, border: "1px solid var(--border,#e5e7eb)", borderRadius: 5, padding: "0 4px" }} title={ti("mw.a.495")}>{ti("mw.a.495")}</span> : null}
                       {meta ? <>
                         <span title={ti("mw.a.560")} className="amw-mono" style={{ fontSize: 10, color: isCtxMin ? "var(--warn, #d97706)" : "var(--text-dim,#888)", fontWeight: isCtxMin ? 700 : 400, background: isCtxMin ? "rgba(217,119,6,.14)" : "transparent", padding: "0 4px", borderRadius: 6, flexShrink: 0 }}>{"ctx " + fmtK(cw)}{isCtxMin ? " ⚠" : ""}</span>
                         <span title={ti("mw.a.561")} className="amw-mono" style={{ fontSize: 10, color: isOutMin ? "var(--warn, #d97706)" : "var(--text-dim,#888)", fontWeight: isOutMin ? 700 : 400, background: isOutMin ? "rgba(217,119,6,.14)" : "transparent", padding: "0 4px", borderRadius: 6, flexShrink: 0 }}>{"out " + fmtK(ot)}{isOutMin ? " ⚠" : ""}</span>
@@ -4357,6 +4407,29 @@ export function App({ open, onClose, initialTab, initialProvider, embedded, vari
         <div style={{ marginTop: 4 }}>{ti("mw.tx.163")}<b>{ti("mw.a.103")}</b>{ti("mw.tx.164")}<b>{ti("mw.tx.165")}</b>{ti("mw.tx.166")}</div>
       </div>
       {freeMsg && <div className="amw-note" style={{ marginBottom: 8 }}>{freeMsg}</div>}
+      <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 8, flexWrap: "wrap" }}>
+        <button className="amw-btn" disabled={freeComboBusy} onClick={() => void reconcileFreeCombos()}>
+          {freeComboBusy ? ti("mw.fc.2") : ti("mw.fc.1")}
+        </button>
+        <span style={{ fontSize: 11, color: "var(--text-dim,#888)" }}>{ti("mw.fc.5")}</span>
+      </div>
+      {freeCombos.length ? (
+        <div className="amw-note" style={{ marginBottom: 8, display: "grid", gap: 6 }}>
+          <div style={{ fontWeight: 600 }}>{ti("mw.fc.10")}</div>
+          {freeCombos.map((cb: any) => (
+            <div key={cb.provider} style={{ display: "flex", alignItems: "center", gap: 8 }}>
+              <span style={{ flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                {cb.provider} · {ti("mw.fc.11", { n: cb.members ?? 0 })} · {cb.source}
+              </span>
+              <button className="amw-btn" style={{ padding: "2px 9px", fontSize: 11 }} disabled={!!freeComboSyncBusy}
+                title={ti("mw.fc.7")}
+                onClick={() => void syncFreeCombo(cb.provider)}>
+                {freeComboSyncBusy === cb.provider ? "…" : ti("mw.fc.7")}
+              </button>
+            </div>
+          ))}
+        </div>
+      ) : null}
       {freeLoading && <div className="amw-note">{ti("mw.tx.6")}</div>}
       {!freeLoading && !freeItems.length && <div className="amw-note">{ti("mw.tx.167")}</div>}
       <div style={{ display: "grid", gap: 8 }}>
