@@ -12,7 +12,7 @@
   "soulI18n": {
     "en": "omp's independent world: ready handshake / get_state capability surface / host tools / login / branch."
   },
-  "aitiExtProtocol": "1.0",
+  "piWeb": { "protocol": "1.0", "extensions": [{ "id": "aiti-omp-agent", "entry": "./index.ts" }] },
   "dependencies": {
     "@aiti-ai/ext-shared": "^0.1.29"
   },

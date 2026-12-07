@@ -155,3 +155,61 @@ the card its new props.
   that command's extension folder, as a tool's card is.
 
 [`examples/pi-tic-tac-toe`](../examples/pi-tic-tac-toe) is a complete one.
+
+## Host Extensions Shipped in a pi Package
+
+A package can ship a full Pi Web **host extension** (server hooks, UI slots,
+services, API routes). The same `piWeb` manifest identifies it in every source —
+an installed pi package, a deployed extension directory, or the bundled tier —
+so there is one identification mechanism, not a directory-name convention.
+Declare the entry in the package's `package.json`:
+
+```json
+{
+  "name": "@example/pi-thing",
+  "version": "1.4.0",
+  "keywords": ["pi-package", "pi-web"],
+  "pi": { "extensions": ["./src/index.ts"] },
+  "piWeb": {
+    "protocol": "1.0",
+    "extensions": ["./web/index.ts"]
+  }
+}
+```
+
+- **The extension id derives from the package name.** Our own npm scope is
+  dropped (`@aiti-ai/aiti-git-trace` → `aiti-git-trace`, matching the deployed
+  directory); every other name is kept exactly as declared
+  (`@example/pi-thing` stays `@example/pi-thing`). Pi Web resolves request paths
+  by the longest loaded id prefix, so a scoped id works in asset and API URLs,
+  and its data directory nests as `data/<scope>/<name>/`. When one package ships
+  several extensions, or the id must differ from the name, use the object form:
+  `"extensions": [{ "id": "thing-tools", "entry": "./web/tools.ts" }]`.
+- **`piWeb.protocol`** is the Pi Web extension protocol version (currently
+  `1.0`). It replaces the old `aitiExtProtocol` field, which Pi Web still reads
+  as a legacy fallback for packages that have not migrated yet.
+- **The entry** is an ordinary Pi Web extension module: its default export is the
+  extension object (`id`, `name`, `ui`, `server`, `client`, …), and the exported
+  `id` must equal the derived id. Relative paths inside the entry (`client`,
+  icons) resolve from the entry file's directory.
+- **Discovery is read-only and static.** Pi Web reads `package.json` files; it
+  never imports TUI extension code, installs packages, or runs anything during
+  discovery. Any pi registration location works: `settings.json` `packages`
+  (npm, git, local), explicit `extensions` paths, `~/.pi/agent/extensions/`,
+  the `pi-plugins/` convention dirs, and `PI_WEB_PI_PLUGIN_DIRS`. Deployed
+  extension directories and the repo/bundled tier are read through the same
+  manifest. Project-scope packages load only after the project is trusted.
+  `PI_WEB_PI_PLUGIN_TIER=off` disables the installed-package tier.
+- **Our own extension packages all declare it.** Every `extensions/*` package in
+  this repository carries a `piWeb` manifest whose entry id equals its directory
+  name, so installing one with `pi` adds no second identity. Adding the manifest
+  does not install anything into a pi location.
+- **Arbitration.** When the same extension id exists in several places, the
+  higher package version wins. Ties (or versions that cannot be compared) fall
+  back to the extension manager's source pin, the dev-priority switch, then the
+  root order `user > extra > dev > pi-plugin > bundled`. The extension manager
+  shows every candidate and lets you pin one.
+- **Dependencies and client bundles** follow the extension package rules: put
+  runtime imports in `dependencies` (a missing `@aiti-ai/ext-shared` falls back
+  to the host's shared layer), and ship a prebuilt, self-contained `client`
+  bundle.

@@ -78,13 +78,17 @@ function* clientFiles(dir) {
   }
 }
 
-test("every official extension's package.json declares aitiExtProtocol", () => {
+test("every official extension's package.json declares piWeb (protocol + its own entry id)", () => {
   const bad = [];
   for (const name of listExts()) {
     const pkg = JSON.parse(readFileSync(join(extRoot, name, "package.json"), "utf8"));
-    if (!/^1\.\d+$/.test(String(pkg.aitiExtProtocol ?? ""))) bad.push(`${name}: ${pkg.aitiExtProtocol ?? "missing"}`);
+    const web = pkg.piWeb;
+    const entries = Array.isArray(web?.extensions) ? web.extensions : [];
+    const own = entries.find((entry) => entry && typeof entry === "object" && entry.id === name);
+    if (!/^1\.\d+$/.test(String(web?.protocol ?? ""))) bad.push(`${name}: protocol ${web?.protocol ?? "missing"}`);
+    else if (!own) bad.push(`${name}: no piWeb entry with id "${name}"`);
   }
-  assert.deepEqual(bad, [], "extensions with a missing/invalid aitiExtProtocol");
+  assert.deepEqual(bad, [], "extensions with a missing/invalid piWeb manifest");
 });
 
 test("registerItems slot names are all valid (a misspelling = a dead entry point)", () => {

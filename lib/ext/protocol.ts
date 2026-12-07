@@ -3,7 +3,7 @@
  *
  * The canonical definition lives in the extension-side shared module `_shared/ext-protocol.mjs`
  * (spec + change log); this file mirrors its semantics/constants. The host uses it to statically
- * adjudicate an extension package.json's `aitiExtProtocol`:
+ * adjudicate an extension package.json's `piWeb.protocol` (legacy `aitiExtProtocol` still accepted):
  *   - registry.status()/statusPayload(): per-extension `protocol` state + top-level current/minSupported;
  *   - loadAll(): logs one warn for non-ok (process-level dedupe); with PI_WEB_EXT_PROTOCOL_STRICT=1
  *     refuses to load incompatible/missing/invalid/too_new (stale still loads — the host keeps a

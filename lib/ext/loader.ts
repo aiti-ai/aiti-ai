@@ -6,7 +6,7 @@ import { existsSync, readdirSync, readFileSync, statSync } from "fs";
 import { dirname, join, resolve } from "path";
 import { pathToFileURL } from "url";
 import { createJiti } from "jiti";
-import { jitiCacheDir } from "./data-dir.ts";
+import { jitiCacheDir, webRoot } from "./data-dir.ts";
 import type { PiWebExtension } from "./types.ts";
 
 // Host SDK alias: deployed extensions usually ship without node_modules (e.g.
@@ -158,6 +158,25 @@ export function compareExtVersions(a: unknown, b: unknown): number {
 export async function loadExtensionFromDir(dir: string): Promise<PiWebExtension | null> {
   const entry = resolveExtensionEntry(dir);
   if (!entry) return null;
+  return loadExtensionFromEntry(entry, { dir });
+}
+
+/** Options for loading an extension from an explicit entry file. */
+export interface LoadExtensionEntryOptions {
+  /** Code directory used for relative paths (client bundle, icons, assets). Defaults to dirname(entry). */
+  dir?: string;
+  /** Package root the entry belongs to (pi-plugin source); its package.json describes the extension. */
+  packageRoot?: string;
+  /** Fallback alias for @aiti-ai/ext-shared when the package's own tree cannot resolve it (host shared root). */
+  sharedFallbackDir?: string;
+}
+
+/**
+ * Load one extension from an explicit entry file (pi-plugin tier: the entry may live
+ * in a package subdirectory, so the code dir and the package root differ from the
+ * scan-root layout).
+ */
+export async function loadExtensionFromEntry(entry: string, options: LoadExtensionEntryOptions = {}): Promise<PiWebExtension | null> {
   // jiti id = the extension entry file (not the loader itself): bare specifiers
   // resolve from the extension dir — extensions can carry standard node_modules
   // dependencies (npm installs) without relying on the host's node_modules.
@@ -166,6 +185,18 @@ export async function loadExtensionFromDir(dir: string): Promise<PiWebExtension 
   // comment); when direct injection is unavailable, fall back to alias dir
   // resolution (not passed at all when the host has no SDK, preserving old behavior).
   const sdk = await hostSdkModule();
+  const codeDir = options.dir ?? dirname(entry);
+  // pi-plugin packages may omit @aiti-ai/ext-shared from their dependency tree (or
+  // ship an older copy that the host's other extensions do not share). Resolve from
+  // the package first; only when it is missing fall back to the host shared root so
+  // service singletons and types stay single-instance.
+  const sharedFallback: Record<string, string> = options.sharedFallbackDir && !resolveExtSharedFrom(codeDir)
+    ? { "@aiti-ai/ext-shared": options.sharedFallbackDir }
+    : {};
+  const alias: Record<string, string> = {
+    ...sharedFallback,
+    ...(existsSync(hostSdkDir) ? { [HOST_SDK_ID]: hostSdkDir } : {}), // subpath prefix fallback (bare ID hits the virtual module)
+  };
   const jiti = createJiti(pathToFileURL(entry).href, {
     interopDefault: true,
     moduleCache: false,
@@ -175,22 +206,34 @@ export async function loadExtensionFromDir(dir: string): Promise<PiWebExtension 
     // retranspilation; dev/prod are naturally isolated by their own webRoot.
     // See docs/pi-web-ext-loader-jiti-fscache-persist-plan.md §1.
     fsCache: jitiCacheDir(),
-    ...(sdk
-      ? {
-          virtualModules: { [HOST_SDK_ID]: sdk },
-          alias: { [HOST_SDK_ID]: hostSdkDir }, // subpath prefix fallback (bare ID hits the virtual module)
-        }
-      : existsSync(hostSdkDir)
-        ? { alias: { [HOST_SDK_ID]: hostSdkDir } }
-        : {}),
+    ...(Object.keys(alias).length ? { alias } : {}),
+    ...(sdk ? { virtualModules: { [HOST_SDK_ID]: sdk } } : {}),
   });
   const mod = (await jiti.import(pathToFileURL(entry).href)) as unknown;
   const ext = (mod as { default?: unknown } | undefined)?.default ?? mod;
   if (!ext || typeof ext !== "object") return null;
   const candidate = ext as Partial<PiWebExtension>;
   if (typeof candidate.id !== "string" || !candidate.id) return null;
-  embedUiSvgIcons(dir, candidate);
+  embedUiSvgIcons(codeDir, candidate);
   return candidate as PiWebExtension;
+}
+
+/** Walk up from dir for a node_modules copy of @aiti-ai/ext-shared; null when absent. */
+function resolveExtSharedFrom(dir: string): string | null {
+  let cur = resolve(dir);
+  for (;;) {
+    const candidate = join(cur, "node_modules", "@aiti-ai", "ext-shared");
+    if (existsSync(join(candidate, "package.json"))) return candidate;
+    const parent = dirname(cur);
+    if (parent === cur) return null;
+    cur = parent;
+  }
+}
+
+/** Host shared layer for @aiti-ai/ext-shared (reconcile-managed <webRoot>/node_modules). */
+export function hostSharedLayerDir(): string | null {
+  const dir = join(webRoot(), "node_modules", "@aiti-ai", "ext-shared");
+  return existsSync(join(dir, "package.json")) ? dir : null;
 }
 
 /**
@@ -283,7 +326,14 @@ export function readExtIconFile(dir: string, icon: string): string | null {
       // keep walking up
     }
     const parent = dirname(cur);
-    if (parent === cur) return null;
+    if (parent === cur) break;
     cur = parent;
+  }
+  // Host shared root: pi-plugin packages are installed outside the extensions
+  // directory, so the walk-up chain above may never reach <webRoot>/node_modules.
+  try {
+    return readFileSync(join(webRoot(), "node_modules", "@aiti-ai", "ext-shared", "icons", base), "utf8");
+  } catch {
+    return null;
   }
 }

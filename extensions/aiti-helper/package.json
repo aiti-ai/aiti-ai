@@ -26,7 +26,7 @@
       "user-skills"
     ]
   },
-  "aitiExtProtocol": "1.0",
+  "piWeb": { "protocol": "1.0", "extensions": [{ "id": "aiti-helper", "entry": "./index.ts" }] },
   "license": "MIT",
   "contentHash": "860378375624b6b3",
   "repository": {

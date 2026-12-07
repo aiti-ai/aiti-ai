@@ -272,11 +272,12 @@ export const SELF_ID = "aiti-extman";
 export const AITI_DOCS_BASE = "https://aiti.pw";
 export const AITI_REGISTRY_PAGE = AITI_DOCS_BASE + "/extensions/";
 
-export const SOURCE_LABELS: Record<string, string> = { user: "user", extra: "extra", dev: "dev", bundled: "bundled" };
+export const SOURCE_LABELS: Record<string, string> = { user: "user", extra: "extra", dev: "dev", "pi-plugin": "pi plugin", bundled: "bundled" };
 export const SOURCE_COLORS: Record<string, string> = {
   user: "rgba(99,102,241,0.85)",
   extra: "rgba(14,165,233,0.85)",
   dev: "rgba(217,119,6,0.85)",
+  "pi-plugin": "rgba(16,185,129,0.85)",
   bundled: "rgba(120,120,120,0.9)",
 };
 

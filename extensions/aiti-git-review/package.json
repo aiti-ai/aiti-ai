@@ -26,7 +26,7 @@
       "aiti-git-review/fixtures"
     ]
   },
-  "aitiExtProtocol": "1.0",
+  "piWeb": { "protocol": "1.0", "extensions": [{ "id": "aiti-git-review", "entry": "./index.ts" }] },
   "dependencies": {
     "@aiti-ai/ext-shared": "^0.1.12"
   },
