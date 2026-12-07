@@ -2441,6 +2441,13 @@ function mergeRuntimeProviders(providers, runtime) {
 function comboPageData(data, store, runtime) {
   const combos = [];
   const members = [];
+  // Disabled refs from models.json (explicit provider/model entries) — shown as a badge in the
+  // combo member pool so it stays consistent with the selector (still selectable).
+  const disabledRefs = new Set(
+    Array.isArray(data && data.disabledModels)
+      ? data.disabledModels.filter((x) => typeof x === "string" && x.includes("/"))
+      : [],
+  );
   // 合并 models.json 和运行时 provider（含内存模型条目合并）
   const allProviders = mergeRuntimeProviders(data && data.providers || {}, runtime);
   const resolved = resolveProviderModels({ providers: allProviders, store: store || null, runtime: Array.isArray(runtime) ? runtime : null });
@@ -2452,11 +2459,13 @@ function comboPageData(data, store, runtime) {
       combos.push({
         providerId: pid,
         name: pcfg.name || pid,
+        note: typeof pcfg.note === "string" ? pcfg.note : "",
         api: pcfg.api || "",
         enabled: pcfg.enabled !== false, // 聚合组级临时禁用
         models: (Array.isArray(pcfg.models) ? pcfg.models : []).map((m) => ({
           id: m.id,
           name: m.name || m.id,
+          note: typeof m.note === "string" ? m.note : "",
           contextWindow: m.contextWindow ?? null,
           maxTokens: m.maxTokens ?? null,
           input: Array.isArray(m.input) ? m.input : [],
@@ -2475,6 +2484,8 @@ function comboPageData(data, store, runtime) {
         provider: pid, model: m.id, name: m.name,
         api: m.api, contextWindow: m.contextWindow, maxTokens: m.maxTokens,
         input: m.input, reasoning: m.reasoning, cost: m.cost, keyCount: entry.keyCount,
+        ...(m.enabled === false ? { enabled: false } : {}),
+        ...(disabledRefs.has(pid + "/" + m.id) ? { disabled: true } : {}),
       });
     }
   }
@@ -2514,6 +2525,13 @@ function comboSaveProviderData(data, input, store, runtime) {
   }
   const outModels = [];
   let providerApi = "";
+  const prevProv = data.providers[provider];
+  const prevModelNotes = new Map();
+  if (prevProv && Array.isArray(prevProv.models)) {
+    for (const m of prevProv.models) {
+      if (m && m.id) prevModelNotes.set(String(m.id), typeof m.note === "string" ? m.note : "");
+    }
+  }
   for (const vm of inModels) {
     const id = String(vm.id || "").trim();
     if (!id) return { ok: false, error: "虚拟模型缺 id" };
@@ -2570,9 +2588,12 @@ function comboSaveProviderData(data, input, store, runtime) {
       return { ok: false, error: `虚拟模型 "${id}"：所有成员都已禁用——至少保留一个启用的成员（临时全停请用聚合组级禁用）` };
     }
     if (!providerApi) providerApi = commonApi;
+    // Free-form note (user-visible): explicit value replaces; omitted keeps the previous note.
+    const vmNote = vm.note !== undefined ? String(vm.note).trim() : String(prevModelNotes.get(id) || "").trim();
     outModels.push({
       id,
       name: String(vm.name || id),
+      ...(vmNote ? { note: vmNote } : {}),
       ...(vm.enabled === false ? { enabled: false } : {}), // 虚拟模型级临时禁用：透传保留
       ...(ctxMin != null ? { contextWindow: ctxMin } : {}),
       ...(outMin != null ? { maxTokens: outMin } : {}),
@@ -2581,9 +2602,11 @@ function comboSaveProviderData(data, input, store, runtime) {
       combo: { members, ...(Number(vm.stickyTtlMin) > 0 ? { stickyTtlMin: Number(vm.stickyTtlMin) } : {}) },
     });
   }
-  const prevProv = data.providers[provider];
+  // Provider-level note: explicit value replaces, omitted keeps the previous one.
+  const providerNote = input.note !== undefined ? String(input.note).trim() : String((prevProv && prevProv.note) || "").trim();
   data.providers[provider] = {
     name: String(input.displayName || provider),
+    ...(providerNote ? { note: providerNote } : {}),
     combo: true,
     baseUrl: "http://combo.pmc.invalid/", // 占位：运行时被 pi-models-combo 引擎 override 为本机聚合代理
     api: providerApi || "openai-completions",
@@ -2905,6 +2928,135 @@ function markToastShown(configDir, cfg) {
   return { count: t.count, lastAt: t.lastAt };
 }
 
+// ---------------- free provider auto combo ----------------
+// Goal: a free provider registered by a pi plugin (freeflow / bansos / opencode-free …) gets a
+// `<provider>-combo` group with one virtual model `free`, members = a snapshot of all its models.
+// Conservative rule: only runtime providers absent from models.json, and either the provider id
+// contains "free" or >=50% of its model ids match the free pattern (-free / :free / /free / free-).
+// The source provider's models stay visible (user decision: no auto-hide).
+const FREE_MODEL_RE = /(?:-free$|:free$|\/free$|^free-|-free-)/i;
+const AUTO_FREE_MAX_MEMBERS = 100;
+const AUTO_FREE_STICKY_MIN = 15;
+
+/** Runtime provider entries -> free-provider candidates: [{provider, api, models:[id], freeRatio, pidFree, skipped}]. */
+function detectFreeProviders(providers, runtime) {
+  const byPid = new Map();
+  for (const e of runtime || []) {
+    if (!e || !e.provider || !e.id) continue;
+    if (!byPid.has(e.provider)) byPid.set(e.provider, []);
+    byPid.get(e.provider).push(e);
+  }
+  const out = [];
+  for (const [pid, entries] of byPid) {
+    if (providers && providers[pid]) continue; // managed by models.json — not a runtime free provider
+    if (/-combo$/i.test(pid)) continue;        // never chain a combo into a combo
+    const ids = [...new Set(entries.map((e) => String(e.id)).filter(Boolean))];
+    if (!ids.length) continue;
+    const freeHits = ids.filter((id) => FREE_MODEL_RE.test(id)).length;
+    const pidFree = /free/i.test(pid);
+    const ratio = freeHits / ids.length;
+    if (!pidFree && ratio < 0.5) continue;
+    // Same-protocol members only: keep the largest api group (engine rejects mixed protocols).
+    const byApi = new Map();
+    for (const e of entries) {
+      const api = String(e.api || "openai-completions");
+      if (!byApi.has(api)) byApi.set(api, []);
+      byApi.get(api).push(String(e.id));
+    }
+    let bestApi = "";
+    let best = [];
+    for (const [api, list] of byApi) if (list.length > best.length) { bestApi = api; best = list; }
+    const models = [...new Set(best)].slice(0, AUTO_FREE_MAX_MEMBERS);
+    if (!models.length) continue;
+    out.push({ provider: pid, api: bestApi, models, freeRatio: ratio, pidFree, skipped: Math.max(0, ids.length - models.length) });
+  }
+  out.sort((a, b) => a.provider.localeCompare(b.provider));
+  return out;
+}
+
+/** Default notes written by the auto generator (user-editable afterwards). */
+function autoFreeNote(pid) {
+  return `Auto-generated free combo for "${pid}" (member snapshot; sync from the Free tab).`;
+}
+function autoFreeVmNote(pid) {
+  return `Free models from "${pid}" (auto-generated snapshot).`;
+}
+
+/** Candidate -> comboSaveProviderData input (virtual model free, members snapshot). */
+function buildAutoFreeComboInput(candidate) {
+  const pid = String(candidate.provider);
+  return {
+    provider: pid + "-combo",
+    displayName: pid + " Free",
+    note: autoFreeNote(pid),
+    models: [{
+      id: "free",
+      name: pid + " Free",
+      note: autoFreeVmNote(pid),
+      stickyTtlMin: AUTO_FREE_STICKY_MIN,
+      members: (candidate.models || []).map((model) => ({ provider: pid, model })),
+    }],
+  };
+}
+
+/** Auto marker: models[].combo.autoFree = { source, createdAt }. */
+function autoFreeMarker(pcfg) {
+  if (!pcfg || pcfg.combo !== true || !Array.isArray(pcfg.models)) return null;
+  for (const m of pcfg.models) {
+    const mark = m && m.combo && m.combo.autoFree;
+    if (mark && typeof mark === "object" && typeof mark.source === "string" && mark.source) {
+      return { model: m, mark };
+    }
+  }
+  return null;
+}
+function isAutoFreeCombo(pcfg) { return !!autoFreeMarker(pcfg); }
+
+/**
+ * Manually sync an auto combo: add/remove members to match the source provider's current models,
+ * keeping each existing member's weight / types / enabled, and recompute contextWindow/maxTokens/
+ * input/cost through comboSaveProviderData. Non-auto combos are refused (never overwrite manual work).
+ */
+function syncAutoFreeComboData(data, comboProvider, store, runtime) {
+  const pcfg = data && data.providers && data.providers[comboProvider];
+  const found = autoFreeMarker(pcfg);
+  if (!found) return { ok: false, error: "不是自动生成的 free 聚合组（缺少 autoFree 标记）" };
+  const source = String(found.mark.source);
+  const ids = [...new Set((runtime || []).filter((e) => e && e.provider === source && e.id).map((e) => String(e.id)))]
+    .slice(0, AUTO_FREE_MAX_MEMBERS);
+  if (!ids.length) return { ok: false, error: `成员 provider 当前没有模型（${source} 未加载？）` };
+  const vm = found.model;
+  const prev = new Map();
+  for (const r of (vm.combo && Array.isArray(vm.combo.members) ? vm.combo.members : [])) {
+    prev.set(String(r.provider) + "/" + String(r.model), r);
+  }
+  const members = ids.map((id) => {
+    const old = prev.get(source + "/" + id);
+    return old ? { ...old } : { provider: source, model: id };
+  });
+  const r = comboSaveProviderData(data, {
+    provider: comboProvider,
+    displayName: pcfg.name,
+    note: pcfg.note,
+    renameFrom: comboProvider, // same-name update (collision guard otherwise treats an existing combo as a new name)
+    models: [{
+      id: vm.id,
+      name: vm.name,
+      note: vm.note,
+      enabled: vm.enabled,
+      stickyTtlMin: (vm.combo && vm.combo.stickyTtlMin) || AUTO_FREE_STICKY_MIN,
+      members,
+    }],
+  }, store, runtime);
+  if (!r.ok) return r;
+  // comboSaveProviderData rebuilt the combo object: restore the auto marker so it stays syncable.
+  const rebuilt = data.providers[comboProvider] && Array.isArray(data.providers[comboProvider].models)
+    ? data.providers[comboProvider].models.find((m) => m && m.id === vm.id)
+    : null;
+  if (rebuilt && rebuilt.combo) rebuilt.combo.autoFree = found.mark;
+  return { ok: true, provider: comboProvider, model: vm.id, source, members: members.length };
+}
+
 // ---------------- 其它 ----------------
 function fmtTime(ts) {
   if (!ts) return "-";
@@ -2922,6 +3074,7 @@ module.exports = {
   normalizeBaseUrl, reverseMatch, reverseDetect, extractUrls, detectBrands, probeOpenApi, brandFromText, brandFromModels,
   detectApi, endpointApiHint, normalizeBaseForApi, testConnection, discoverModels, matchNoListEndpoint, NO_LIST_ENDPOINTS, probeModelCap, knownMaxTokensCap, MODEL_MAX_OUTPUT_TOKEN_CORRECTIONS, resolveSecretValue, parseMaxTokensFromError, stripEndpointPath,
   loadModelsJson, saveModelsJson, loadModelsStore, modelsStorePath, providersStatus, modelParams, providerScanParams, upsertProvider, deleteProvider, upsertProviderData, deleteProviderData, setModelOverrideData, getModelOverrides, comboPageData, comboSaveProviderData, modelsJsonPath, initPiRuntime, piReady, piError, runtimeEntries,
+  detectFreeProviders, buildAutoFreeComboInput, autoFreeMarker, isAutoFreeCombo, syncAutoFreeComboData, autoFreeNote, autoFreeVmNote, AUTO_FREE_MAX_MEMBERS,
   extractDomain, buildDomainIndex, domainProviderGuess, resetDomainIndex, probeServerHeaders,
   stashUndo, loadUndo, restoreUndoData, undoPath,
   maskKey, maskHeaderValue, SENSITIVE_HEADER_RE, httpGet, httpPostJson, expandPath, fmtTime, fmtDur,
