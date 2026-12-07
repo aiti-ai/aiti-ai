@@ -13,6 +13,8 @@ export interface ModelsData {
     providerRL?: boolean;
     /** Catalog cost rates as the picker row's dim hint ("$0.6/$2.2 per M", in/out); absent → provider fallback */
     hint?: string;
+    /** Free-form note (combo provider/model); shown in the selector row. */
+    note?: string;
   }[];
   defaultModel: { provider: string; modelId: string } | null;
   /** Resolved thinking level a new session starts with when the user has not picked one. */
