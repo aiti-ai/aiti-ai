@@ -9,7 +9,7 @@ import { PassThrough } from "node:stream";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { PiSpawnHandle, createHandleForTest, PI_SPEC, findPiSessionFilesById, readPiSessionHeader, resolveSessionLaunch } from "./pi-handle.ts";
+import { PiSpawnHandle, createHandleForTest, PI_SPEC, findPiSessionFilesById, readPiSessionHeader, resolveSessionLaunch, uiRelaySurfaceOf } from "./pi-handle.ts";
 import { capabilitiesFor } from "./fork-rpc/spec.ts";
 
 function fakeChild() {
@@ -1172,4 +1172,18 @@ test("思考级别：get_state 预热回填 → thinking_level_changed 覆盖 �
   feed(h, { type: "thinking_level_changed", level: "high" });
   await later();
   assert.equal(h.getThinkingLevel(), "high", "clamp 结果以子进程为准");
+});
+
+test("ui relay：手说 uiRelay 的子进程才走 ch5（旧 wrapper 仍归 socket 路径）", () => {
+  const ui = new PassThrough();
+  const writeUi = () => true;
+  assert.ok(uiRelaySurfaceOf({ uiRelay: true, ui, writeUi }), "relay surface");
+  assert.equal(uiRelaySurfaceOf({ uiRelay: false, ui, writeUi }), null, "no bit → direct socket");
+  assert.equal(uiRelaySurfaceOf({ uiRelay: undefined, ui, writeUi }), null, "older wrapper has no bit");
+  assert.equal(uiRelaySurfaceOf({ uiRelay: true, writeUi }), null, "bit without a stream");
+  assert.equal(uiRelaySurfaceOf({ uiRelay: true, ui }), null, "bit without a writer");
+  assert.equal(uiRelaySurfaceOf(null), null);
+  const surface = uiRelaySurfaceOf({ uiRelay: true, ui, writeUi });
+  assert.equal(surface.ui, ui);
+  assert.equal(typeof surface.writeUi, "function");
 });
