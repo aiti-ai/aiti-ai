@@ -18,7 +18,7 @@ import { resolveForkCli } from "./fork-rpc/cli-resolve.ts";
 import { agentSpawnEnv, spawnEnvList, spawnCommand, spawnArgsPrefix, parseArgsLines, resolveCliLaunch } from "@aiti-ai/ext-shared/agent-spawn-env";
 import type { LaunchOverride } from "@aiti-ai/ext-shared/agent-spawn-env";
 import { governanceEnv } from "./external-governance.ts";
-import { managedAgentHome, normalizeOmpModelRef, ompUserAgentDir, readOmpCatalog } from "./omp-agent-home.ts";
+import { normalizeOmpModelRef, ompUserAgentDir, readOmpCatalog } from "./omp-agent-home.ts";
 
 /**
  * Host-injected process strategy (pi-web core `agent-starter`). Older pi-web
@@ -547,7 +547,7 @@ export class OmpSpawnHandle extends RpcChildHost {
       .filter((m) => m.id && m.provider);
     if (live.length > 0) return live;
 
-    const agentDir = this.agentHome || childAgentHome(this.child?.pid) || managedAgentHome() || ompUserAgentDir();
+    const agentDir = this.agentHome || childAgentHome(this.child?.pid) || ompUserAgentDir();
     const catalog = await readOmpCatalog({ spec: this.spec, agentDir, cwd: this.cwd || undefined }).catch(() => []);
     return catalog.map((m) => ({
       id: m.id,
