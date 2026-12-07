@@ -1,21 +1,21 @@
 /**
- * omp-agent-home — managed agent dir + model catalog for omp sessions.
+ * omp-agent-home — omp's own models.yml (the one file pi-web writes there) + catalog.
  *
  * Why this exists
  * ---------------
  * omp (Oh My Pi, a pi fork) resolves its model universe from `<agentDir>/models.yml`
- * plus a built-in catalog. pi-web offers two model families to an omp session:
+ * plus a built-in catalog, and it reads exactly ONE models.yml. pi-web offers two
+ * model families to an omp session: the models the user configured for omp, and
+ * pi-web's own, reverse-proxied by aiti-model-gateway. Both have to live in that one
+ * file, so `writeOmpModelsYml` merges the gateway provider into **omp's own** file
+ * (`~/.omp/agent/models.yml`), keeping every other key and the first original as
+ * `models.yml.pi-web.bak`.
  *
- *   1. the models the user configured for omp (models.yml providers + the built-in
- *      catalog: ds / openrouter / …), and
- *   2. pi-web's own models, reverse-proxied by aiti-model-gateway.
- *
- * omp reads exactly ONE models.yml, so both families have to live in the same file.
- * Rewriting the user's own file is not acceptable and a bare redirected home would
- * drop the user's providers. This module maintains a managed agent dir instead: every
- * entry of the user's agent dir is linked through (sessions, config.yml, mcp.json,
- * models.db …), while models.yml is regenerated as a merge of the user's providers
- * plus one `aiti-gateway` provider pointing at the local gateway.
+ * omp owns everything else. pi-web does not redirect omp's agent dir, link its entries,
+ * or place session files for it: omp sessions live in omp's store and reach pi-web's
+ * session list through the import (session-manager's omp adapter), exactly like
+ * cursor/qoder. The managed-home experiment (a symlink farm including `sessions`) was
+ * removed on 2026-12-07: it let omp's own session-dir migration rewrite pi's store.
  *
  * Measured against omp 18.16 (2026-12-07), all three details matter:
  *   - `<agentDir>/models.json` is IGNORED (providers declared there never showed up);
@@ -27,7 +27,7 @@
  */
 
 import { execFile } from "node:child_process";
-import { chmodSync, existsSync, linkSync, lstatSync, mkdirSync, readFileSync, readdirSync, statSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 // `yaml` ships a CJS entry whose named exports Node's ESM lexer does not see: import the
@@ -72,45 +72,27 @@ export interface OmpModelsYmlProvider extends Record<string, unknown> {
 // ---------------------------------------------------------------------------
 
 /**
- * The user's own omp agent dir. `PI_CODING_AGENT_DIR` wins when set (omp is a pi fork
- * and honours it); otherwise `~/.omp/agent` (or the profile-scoped variant).
+ * The user's own omp agent dir: `~/.omp/agent` (or the profile-scoped variant).
+ *
+ * `PI_CODING_AGENT_DIR` is deliberately NOT honoured: inside pi-web that variable
+ * names **pi's** agent dir, and a managed home built from it linked pi's sessions
+ * dir into omp — which is how omp's own session-dir migration ended up rewriting
+ * pi's layout (2026-12-07). omp keeps its own store; sessions reach pi-web through
+ * the session list's import, not through a shared directory.
  */
 export function ompUserAgentDir(env: Record<string, string | undefined> = process.env): string {
-  const explicit = env.PI_CODING_AGENT_DIR?.trim();
-  if (explicit) return explicit;
   const profile = (env.OMP_PROFILE || env.PI_PROFILE || "").trim();
   const root = join(env.HOME?.trim() || homedir(), ".omp");
   return profile ? join(root, "profiles", profile, "agent") : join(root, "agent");
 }
 
-/** Managed home for this pi-web instance (set at startup from the instance dir). */
-let managedHome: string | null = null;
-
-/**
- * Point the module at this instance's private data dir (dev and prod can share one
- * `ctx.cacheDir` — `.pi/web/data` is shared by design — and each has its own gateway
- * token/base path, so the managed home MUST be per instance).
- */
-export function setManagedAgentHome(instanceDir: string | null | undefined): void {
-  managedHome = instanceDir ? join(instanceDir, "agent-home") : null;
-}
-
-/** Managed home (null until the extension startup has run). */
-export function managedAgentHome(): string | null {
-  return managedHome;
-}
-
-// ---------------------------------------------------------------------------
-// models.yml merge
-// ---------------------------------------------------------------------------
-
 /**
  * Merge `provider` into an existing models.yml text under `providers.<GATEWAY_PROVIDER_ID>`.
- * Everything else in the file is preserved (the caller writes the result into the managed
- * home, never into the user's file). Returns null when the existing text is not valid YAML
- * — the caller then keeps the user's home untouched instead of guessing.
+ * Everything else in the file is preserved; a null provider removes our key again.
+ * Returns null when the existing text is not valid YAML — the caller then leaves omp's
+ * file untouched instead of guessing.
  */
-export function mergeGatewayProviderIntoModelsYml(existing: string | null, provider: OmpModelsYmlProvider): string | null {
+export function mergeGatewayProviderIntoModelsYml(existing: string | null, provider: OmpModelsYmlProvider | null): string | null {
   let doc: Record<string, unknown> = {};
   if (existing && existing.trim()) {
     try {
@@ -125,7 +107,8 @@ export function mergeGatewayProviderIntoModelsYml(existing: string | null, provi
     doc.providers && typeof doc.providers === "object" && !Array.isArray(doc.providers)
       ? (doc.providers as Record<string, unknown>)
       : {};
-  providers[GATEWAY_PROVIDER_ID] = provider;
+  if (provider) providers[GATEWAY_PROVIDER_ID] = provider;
+  else delete providers[GATEWAY_PROVIDER_ID];
   doc.providers = providers;
   try {
     return YAML.stringify(doc, { lineWidth: 0 });
@@ -174,114 +157,48 @@ export function gatewayModelsYmlProvider(opts: {
   };
 }
 
-/** Remove a path without following a symlink (a stale link must never be written through). */
-function unlinkIfSymlink(path: string): void {
-  try {
-    if (lstatSync(path).isSymbolicLink()) unlinkSync(path);
-  } catch {
-    /* absent */
-  }
-}
-
-function ensureLinked(target: string, link: string): void {
-  if (existsSync(link)) return;
-  const isDir = (() => {
-    try {
-      return statSync(target).isDirectory();
-    } catch {
-      return false;
-    }
-  })();
-  try {
-    symlinkSync(target, link, process.platform === "win32" && isDir ? "junction" : isDir ? "dir" : "file");
-    return;
-  } catch {
-    /* Windows file symlinks need a privilege; hard links work on NTFS without one */
-  }
-  if (!isDir) {
-    try {
-      linkSync(target, link);
-    } catch {
-      /* give up silently: a missing settings file is better than a failed spawn */
-    }
-  }
-}
-
-function writeIfChanged(path: string, content: string, mode = 0o600): void {
-  try {
-    if (readFileSync(path, "utf8") === content) return;
-  } catch {
-    /* absent */
-  }
-  writeFileSync(path, content, { encoding: "utf8", mode });
-  // The file carries the gateway token: enforce the mode explicitly (an existing file
-  // keeps its old permissions on overwrite; umask differences must not loosen it).
-  try {
-    chmodSync(path, mode);
-  } catch {
-    /* non-POSIX filesystem */
-  }
-}
-
 /**
- * Build/refresh the managed agent dir:
- *   - every entry of the user's dir is linked through (models.yml excepted);
- *   - `models.yml` = user providers + the gateway provider (when `gateway` is given),
- *     or a plain link to the user's file (when it is not).
+ * Write the merged `models.yml` where omp reads it — omp's own agent dir, its own file.
  *
- * Returns false when the user's models.yml cannot be merged (invalid YAML): the caller
- * then keeps the native home so the user's config still wins.
+ * pi-web does not own a home for omp: omp keeps `~/.omp/agent` (config, sessions, db).
+ * The one file we do write is `models.yml`, because omp reads exactly one and pi's
+ * models have to travel through the gateway. Everything else in that file is the
+ * user's and is preserved; the first write keeps `models.yml.pi-web.bak` so the
+ * original can be restored by hand. A `null` provider removes our key again.
  */
-export function syncOmpAgentHome(opts: {
-  home: string;
-  userAgentDir: string;
-  gateway: OmpModelsYmlProvider | null;
-}): boolean {
-  const { home, userAgentDir, gateway } = opts;
-  mkdirSync(home, { recursive: true });
-  try {
-    chmodSync(home, 0o700); // models.yml carries the gateway token — owner-only
-  } catch {
-    /* non-POSIX filesystem */
-  }
-
-  let entries: string[] = [];
-  try {
-    entries = readdirSync(userAgentDir);
-  } catch {
-    entries = [];
-  }
-  for (const name of entries) {
-    if (name === "models.yml") continue; // ours wins
-    ensureLinked(join(userAgentDir, name), join(home, name));
-  }
-
-  const modelsPath = join(home, "models.yml");
-  unlinkIfSymlink(modelsPath); // never write through a link into the user's file
-  if (!gateway) {
-    // A previously generated copy must not shadow the user's file after the gateway is gone.
-    try {
-      if (existsSync(modelsPath) && !lstatSync(modelsPath).isSymbolicLink()) unlinkSync(modelsPath);
-    } catch {
-      /* absent */
-    }
-    if (existsSync(join(userAgentDir, "models.yml"))) ensureLinked(join(userAgentDir, "models.yml"), modelsPath);
-    return true;
-  }
+export function writeOmpModelsYml(
+  provider: OmpModelsYmlProvider | null,
+  opts: { agentDir?: string } = {},
+): { ok: boolean; path: string; reason?: string } {
+  const agentDir = opts.agentDir ?? ompUserAgentDir();
+  const path = join(agentDir, "models.yml");
   let existing: string | null = null;
   try {
-    existing = readFileSync(join(userAgentDir, "models.yml"), "utf8");
+    existing = readFileSync(path, "utf8");
   } catch {
-    existing = null;
+    existing = null; // absent: omp has no providers of its own yet
   }
-  const merged = mergeGatewayProviderIntoModelsYml(existing, gateway);
-  if (merged === null) return false;
-  writeIfChanged(modelsPath, merged);
-  return true;
+  const merged = mergeGatewayProviderIntoModelsYml(existing, provider);
+  if (merged === null) return { ok: false, path, reason: "models.yml is not valid YAML" };
+  if (merged === existing) return { ok: true, path }; // idempotent: nothing to write
+  try {
+    mkdirSync(agentDir, { recursive: true });
+    const backup = `${path}.pi-web.bak`;
+    if (existing !== null && !existsSync(backup)) writeFileSync(backup, existing, { encoding: "utf8", mode: 0o600 });
+    const tmp = `${path}.pi-web.tmp-${process.pid}`;
+    writeFileSync(tmp, merged, { encoding: "utf8", mode: 0o600 });
+    renameSync(tmp, path);
+    try {
+      chmodSync(path, 0o600); // the gateway token rides in this file
+    } catch {
+      /* non-POSIX filesystem */
+    }
+    return { ok: true, path };
+  } catch (e) {
+    return { ok: false, path, reason: String((e as Error)?.message ?? e) };
+  }
 }
 
-// ---------------------------------------------------------------------------
-// Catalog (`omp models --json`)
 // ---------------------------------------------------------------------------
 
 interface CatalogCacheEntry {

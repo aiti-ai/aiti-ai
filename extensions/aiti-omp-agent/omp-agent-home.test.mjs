@@ -1,16 +1,16 @@
 /**
- * omp-agent-home.test — managed agent home (merged models.yml) + catalog/picker helpers.
+ * omp-agent-home.test — omp's own models.yml (merged gateway provider) + catalog/picker helpers.
  *
  * Covers the measured omp 18.16 facts the wiring depends on:
  *   - models.yml is the authoritative user-provider file (models.json is ignored);
- *   - a managed home links the user's entries through and never writes into the user's file;
+ *   - we write only models.yml, at omp's own path, keeping the user's providers + a backup;
  *   - the CLI catalog (omp models --json) is the reliable read (the RPC is frame-bounded);
  *   - picker rows keep native providers first, the pi group last.
  */
 
 import assert from "node:assert/strict";
 import test from "node:test";
-import { mkdtempSync, mkdirSync, readFileSync, readlinkSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -22,7 +22,7 @@ import {
   ompUserAgentDir,
   parseOmpModelsJson,
   readOmpCatalog,
-  syncOmpAgentHome,
+  writeOmpModelsYml,
   toPickerEntries,
 } from "./omp-agent-home.ts";
 
@@ -41,8 +41,10 @@ const GATEWAY_PROVIDER = {
 
 // ---- paths -------------------------------------------------------------------------
 
-test("ompUserAgentDir: PI_CODING_AGENT_DIR wins, profile scopes the default", () => {
-  assert.equal(ompUserAgentDir({ PI_CODING_AGENT_DIR: "/x/agent", HOME: "/home/u" }), "/x/agent");
+test("ompUserAgentDir: omp's own dir, profile scopes it (PI_CODING_AGENT_DIR is pi's)", () => {
+  // Inside pi-web PI_CODING_AGENT_DIR names *pi's* agent dir; honouring it here is how
+  // omp once ended up sharing pi's sessions dir.
+  assert.equal(ompUserAgentDir({ PI_CODING_AGENT_DIR: "/x/agent", HOME: "/home/u" }), "/home/u/.omp/agent");
   assert.equal(ompUserAgentDir({ HOME: "/home/u" }), "/home/u/.omp/agent");
   assert.equal(ompUserAgentDir({ HOME: "/home/u", OMP_PROFILE: "work" }), "/home/u/.omp/profiles/work/agent");
 });
@@ -130,69 +132,50 @@ test("gatewayModelFields: drops the pi name; keeps only declared numbers/boolean
 
 // ---- managed home ------------------------------------------------------------------
 
-test("syncOmpAgentHome: links user entries through, writes the merged models.yml", () => {
+test("writeOmpModelsYml: merges into omp's own file, keeps the user's providers, backs up once", () => {
   const user = tmp("user");
-  const home = tmp("home");
-  writeFileSync(join(user, "models.yml"), "providers:\n  ds:\n    api: openai-completions\n    baseUrl: https://api.deepseek.com/v1\n    apiKey: rsec_ds\n    models:\n      - id: deepseek-flash\n");
-  writeFileSync(join(user, "mcp.json"), '{"mcpServers":{}}\n');
-  mkdirSync(join(user, "sessions"), { recursive: true });
+  const original = "providers:\n  ds:\n    api: openai-completions\n    baseUrl: https://api.deepseek.com/v1\n    apiKey: rsec_ds\n    models:\n      - id: deepseek-flash\n";
+  writeFileSync(join(user, "models.yml"), original);
 
-  assert.equal(syncOmpAgentHome({ home, userAgentDir: user, gateway: GATEWAY_PROVIDER }), true);
-  // Everything but models.yml is a link to the user's entry (absolute target).
-  assert.equal(readlinkSync(join(home, "mcp.json")), join(user, "mcp.json"));
-  assert.equal(readlinkSync(join(home, "sessions")), join(user, "sessions"));
-  const models = readFileSync(join(home, "models.yml"), "utf8");
-  assert.match(models, /ds:/);
-  assert.match(models, new RegExp(`${GATEWAY_PROVIDER_ID}:`));
-  // The user's own file is untouched.
-  assert.match(readFileSync(join(user, "models.yml"), "utf8"), /^providers:\n  ds:/);
-  assert.ok(!readFileSync(join(user, "models.yml"), "utf8").includes(GATEWAY_PROVIDER_ID));
+  const first = writeOmpModelsYml(GATEWAY_PROVIDER, { agentDir: user });
+  assert.equal(first.ok, true);
+  assert.equal(first.path, join(user, "models.yml"));
+  const merged = readFileSync(join(user, "models.yml"), "utf8");
+  assert.match(merged, /ds:/);                                   // user's provider kept
+  assert.match(merged, new RegExp(`${GATEWAY_PROVIDER_ID}:`));   // ours added
+  assert.equal(readFileSync(`${first.path}.pi-web.bak`, "utf8"), original);
+  assert.equal(statSync(first.path).mode & 0o777, 0o600, "the gateway token rides in this file");
+
+  // Idempotent: a second write with the same provider changes nothing (no new backup).
+  const again = writeOmpModelsYml(GATEWAY_PROVIDER, { agentDir: user });
+  assert.equal(again.ok, true);
+  assert.equal(readFileSync(first.path, "utf8"), merged);
 });
 
-test("syncOmpAgentHome: never writes through a stale models.yml symlink", () => {
-  const user = tmp("user2");
-  const home = tmp("home2");
-  const userModels = join(user, "models.yml");
-  writeFileSync(userModels, "providers:\n  ds:\n    api: openai-completions\n    baseUrl: https://x/v1\n    apiKey: k\n    models:\n      - id: m\n");
-  const before = readFileSync(userModels, "utf8");
-  symlinkSync(userModels, join(home, "models.yml")); // state left by an older build
-  assert.equal(syncOmpAgentHome({ home, userAgentDir: user, gateway: GATEWAY_PROVIDER }), true);
-  assert.equal(readFileSync(userModels, "utf8"), before, "the user's file must not be rewritten");
-  assert.match(readFileSync(join(home, "models.yml"), "utf8"), new RegExp(`${GATEWAY_PROVIDER_ID}:`));
-});
-
-test("syncOmpAgentHome: gateway null → user's models.yml linked through unchanged", () => {
-  const user = tmp("user3");
-  const home = tmp("home3");
-  writeFileSync(join(user, "models.yml"), "providers: {}\n");
-  assert.equal(syncOmpAgentHome({ home, userAgentDir: user, gateway: null }), true);
-  assert.equal(readlinkSync(join(home, "models.yml")), join(user, "models.yml"));
-});
-
-test("syncOmpAgentHome: managed home is owner-only, models.yml 0600 (token file)", () => {
-  if (process.platform === "win32") return; // POSIX modes only
+test("writeOmpModelsYml: null removes our provider again, user keys stay", () => {
   const user = tmp("user5");
-  const home = tmp("home5");
-  writeFileSync(join(user, "models.yml"), "providers: {}\n");
-  assert.equal(syncOmpAgentHome({ home, userAgentDir: user, gateway: GATEWAY_PROVIDER }), true);
-  assert.equal(statSync(home).mode & 0o777, 0o700, "home dir must be owner-only");
-  assert.equal(statSync(join(home, "models.yml")).mode & 0o777, 0o600, "models.yml carries the gateway token");
+  writeFileSync(join(user, "models.yml"), "providers:\n  ds:\n    api: openai-completions\n");
+  assert.equal(writeOmpModelsYml(GATEWAY_PROVIDER, { agentDir: user }).ok, true);
+  assert.equal(writeOmpModelsYml(null, { agentDir: user }).ok, true);
+  const text = readFileSync(join(user, "models.yml"), "utf8");
+  assert.match(text, /ds:/);
+  assert.ok(!text.includes(GATEWAY_PROVIDER_ID));
 });
 
-test("syncOmpAgentHome: gateway null replaces a stale generated models.yml with the user link", () => {
-  const user = tmp("user6");
-  const home = tmp("home6");
-  writeFileSync(join(user, "models.yml"), "providers: {}\n");
-  writeFileSync(join(home, "models.yml"), "providers: {stale: {}}\n"); // generated by a previous build
-  assert.equal(syncOmpAgentHome({ home, userAgentDir: user, gateway: null }), true);
-  assert.equal(readlinkSync(join(home, "models.yml")), join(user, "models.yml"));
-});
-
-test("syncOmpAgentHome: invalid user YAML → false (native home kept)", () => {
+test("writeOmpModelsYml: invalid user YAML → not written", () => {
   const user = tmp("user4");
-  const home = tmp("home4");
   writeFileSync(join(user, "models.yml"), "providers: [unclosed\n");
-  assert.equal(syncOmpAgentHome({ home, userAgentDir: user, gateway: GATEWAY_PROVIDER }), false);
+  const out = writeOmpModelsYml(GATEWAY_PROVIDER, { agentDir: user });
+  assert.equal(out.ok, false);
+  assert.match(readFileSync(join(user, "models.yml"), "utf8"), /unclosed/);
+});
+
+test("writeOmpModelsYml: no models.yml yet → creates one", () => {
+  const user = tmp("user7");
+  const out = writeOmpModelsYml(GATEWAY_PROVIDER, { agentDir: user });
+  assert.equal(out.ok, true);
+  assert.match(readFileSync(out.path, "utf8"), new RegExp(`${GATEWAY_PROVIDER_ID}:`));
+  assert.equal(existsSync(`${out.path}.pi-web.bak`), false);
 });
 
 // ---- catalog -----------------------------------------------------------------------
