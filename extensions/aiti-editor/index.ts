@@ -832,7 +832,7 @@ export default {
   icon: "icon.svg",
   ai: {
     manage: true,
-    intro: "AI can install/diagnose LibreOffice (soffice) on the server, enabling online conversion and PDF preview for legacy formats such as .doc/.xls/.ppt (aiti-editor)",
+    intro: "AI can install/diagnose LibreOffice (soffice) on the server (online conversion and PDF preview for legacy formats such as .doc/.xls/.ppt) and prepare the OCR engine (tesseract + Chinese language data, or an MCP image tool) that powers drag-to-select text in the image viewer (aiti-editor)",
     skills: "skills",
   },
   ui: {
@@ -1925,7 +1925,8 @@ export default {
       // Image text recognition for the viewer's drag-to-select layer. Runs on the server
       // (images already live here, the engine is a host dependency) and is cached on disk.
       if (p[p.length - 1] === "status" && p[p.length - 2] === "ocr" && req.method === "GET") {
-        return json(await ocrStatus(configDir));
+        const refresh = u.searchParams.get("refresh") === "1";
+        return json(await ocrStatus(configDir, refresh));
       }
       if (p[p.length - 1] === "ocr" && req.method === "POST") {
         const body = await req.json().catch(() => null) as
