@@ -1,6 +1,6 @@
 {
   "name": "@aiti-ai/aiti-pi-agent",
-  "version": "0.1.21",
+  "version": "0.1.22",
   "description": "Spawns a pi --mode rpc child process as a session — the main path of the multi-agent frontend",
   "displayNameI18n": {
     "en": "pi Session Backend"
@@ -12,12 +12,20 @@
   "soulI18n": {
     "en": "The most orthodox path in All Sessions — pi drives itself."
   },
-  "piWeb": { "protocol": "1.0", "extensions": [{ "id": "aiti-pi-agent", "entry": "./index.ts" }] },
+  "piWeb": {
+    "protocol": "1.0",
+    "extensions": [
+      {
+        "id": "aiti-pi-agent",
+        "entry": "./index.ts"
+      }
+    ]
+  },
   "dependencies": {
     "@aiti-ai/ext-shared": "^0.1.12"
   },
   "license": "MIT",
-  "contentHash": "a2d3939b551ec665",
+  "contentHash": "25b29f83b5db4906",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/aiti-ai/aiti-ai.git",

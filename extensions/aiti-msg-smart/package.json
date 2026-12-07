@@ -15,10 +15,18 @@
   "descriptionI18n": {
     "zh-CN": "消息点击识别 —— 段落/标题/代码行点击 → 引用/复制/选项弹层 + 子句/行高亮"
   },
-  "version": "0.1.17",
-  "piWeb": { "protocol": "1.0", "extensions": [{ "id": "aiti-msg-smart", "entry": "./index.ts" }] },
+  "version": "0.1.18",
+  "piWeb": {
+    "protocol": "1.0",
+    "extensions": [
+      {
+        "id": "aiti-msg-smart",
+        "entry": "./index.ts"
+      }
+    ]
+  },
   "license": "MIT",
-  "contentHash": "cfb69cb280ada1cf",
+  "contentHash": "4f0d91fc3608d631",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/aiti-ai/aiti-ai.git",

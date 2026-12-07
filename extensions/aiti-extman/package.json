@@ -25,9 +25,17 @@
   "soulI18n": {
     "en": "The one managing extensions should be an extension itself."
   },
-  "piWeb": { "protocol": "1.0", "extensions": [{ "id": "aiti-extman", "entry": "./index.ts" }] },
+  "piWeb": {
+    "protocol": "1.0",
+    "extensions": [
+      {
+        "id": "aiti-extman",
+        "entry": "./index.ts"
+      }
+    ]
+  },
   "license": "MIT",
-  "contentHash": "104a151b7337547d",
+  "contentHash": "f4b15321810623af",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/aiti-ai/aiti-ai.git",

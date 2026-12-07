@@ -66,5 +66,6 @@
   },
   "publishConfig": {
     "access": "public"
-  }
+  },
+  "contentHash": "009602fcc0df49ff"
 }

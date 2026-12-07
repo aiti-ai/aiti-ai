@@ -205,8 +205,16 @@
       ]
     }
   },
-  "piWeb": { "protocol": "1.0", "extensions": [{ "id": "aiti-editor", "entry": "./index.ts" }] },
-  "contentHash": "34ffba60287aac22",
+  "piWeb": {
+    "protocol": "1.0",
+    "extensions": [
+      {
+        "id": "aiti-editor",
+        "entry": "./index.ts"
+      }
+    ]
+  },
+  "contentHash": "5426bc4b4844fd67",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/aiti-ai/aiti-ai.git",
