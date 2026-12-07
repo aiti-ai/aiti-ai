@@ -105,6 +105,54 @@ test("缺 toolCallId 的帧不入账（宿主无法配对，宁缺勿错配）",
   assert.equal(liveEnds(events).length, 0);
 });
 
+// ── Cursor placeholder frames (MCP calls open with no name/arguments) ──
+
+test("cursor: 占位首帧（MCP: tool + rawInput:{}）不落卡，入参帧到达后一次成卡（直播=历史）", async () => {
+  const { h, events } = makeHandle();
+  h.onToolCallUpdate({
+    toolCallId: "tc_c1", status: "pending", title: "MCP: tool", kind: "other", rawInput: {},
+  });
+  assert.equal(liveEnds(events).length, 0, "占位帧不发直播卡（否则直播卡永远没有入参）");
+  assert.deepEqual(await h.getMessages(), [], "占位帧也不进历史");
+  h.onToolCallUpdate({
+    toolCallId: "tc_c1", title: "probe: probe_echo",
+    rawInput: { providerIdentifier: "probe", toolName: "probe_echo", args: { text: "hello" } },
+  });
+  h.onToolCallUpdate({ toolCallId: "tc_c1", status: "in_progress" });
+  h.onToolCallUpdate({ toolCallId: "tc_c1", status: "completed", rawOutput: { success: true } });
+  const msgs = await h.getMessages();
+  const calls = toolCalls(msgs);
+  assert.equal(calls.length, 1, "一张调用卡");
+  assert.equal(calls[0].content[0].toolName, "probe: probe_echo", "占位名被真名替换");
+  assert.deepEqual(
+    calls[0].content[0].input,
+    { providerIdentifier: "probe", toolName: "probe_echo", args: { text: "hello" } },
+    "入参随首张卡一起发出（不是后补）",
+  );
+  assert.equal(liveEnds(events).length, 2, "调用 + 结果两条直播消息");
+  assert.equal(toolStarts(events).length, 1, "start 一次");
+  assert.equal(toolEnds(events).length, 1, "end 一次");
+});
+
+test("cursor: 占位帧后没等到入参 → 轮次收口冲刷（历史不丢卡）", async () => {
+  const { h } = makeHandle();
+  h.onToolCallUpdate({ toolCallId: "tc_c2", status: "pending", title: "MCP: tool", rawInput: {} });
+  assert.deepEqual(await h.getMessages(), []);
+  h.flushHeldToolCalls();
+  const msgs = await h.getMessages();
+  assert.equal(toolCalls(msgs).length, 1, "收口兜底把持有的卡落进历史");
+});
+
+test("cursor: 首帧空入参后直接 completed → 调用卡与结果卡同帧落（不掉卡）", async () => {
+  const { h, events } = makeHandle();
+  h.onToolCallUpdate({ toolCallId: "tc_c3", status: "pending", title: "MCP: tool", rawInput: {} });
+  h.onToolCallUpdate({ toolCallId: "tc_c3", status: "completed", rawOutput: { ok: true } });
+  const msgs = await h.getMessages();
+  assert.equal(toolCalls(msgs).length, 1);
+  assert.equal(msgs.filter((m) => m.role === "toolResult").length, 1);
+  assert.equal(liveEnds(events).length, 2);
+});
+
 // ── Fork (chat-phase-accuracy): synthesized pi-native tool events + runningToolCalls ──
 
 const toolStarts = (events) => events.filter((e) => e.type === "tool_execution_start");
