@@ -14,7 +14,7 @@ import * as fs from "node:fs";
 import * as fsp from "node:fs/promises";
 import { createHash } from "node:crypto";
 import { spawn } from "node:child_process";
-import { homedir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { createWriteStream } from "node:fs";
 import { basename, join, resolve } from "node:path";
 import { createRequire } from "node:module";
@@ -58,7 +58,7 @@ export interface DemoItemState {
   name: string;
   dir: string;
   path: string;
-  state: "created" | "existing";
+  state: "created" | "existing" | "updated";
   version?: string;
 }
 
@@ -180,13 +180,13 @@ async function fetchJson(url: string, timeoutMs: number): Promise<unknown> {
   return await res.json();
 }
 
-async function loadManifest(env: NodeJS.ProcessEnv, cfg: SourceConfig): Promise<{ manifest: DemoManifest; base: string }> {
+async function loadManifest(env: NodeJS.ProcessEnv, cfg: SourceConfig, timeoutMs = MANIFEST_TIMEOUT_MS): Promise<{ manifest: DemoManifest; base: string }> {
   const sources = [baseUrl(env, cfg), mirrorUrl(env, cfg)].filter((v, i, all) => v && all.indexOf(v) === i);
   const errors: string[] = [];
   for (const base of sources) {
     const url = `${base}/manifest.json?t=${Date.now()}`;
     try {
-      const raw = (await fetchJson(url, MANIFEST_TIMEOUT_MS)) as DemoManifest;
+      const raw = (await fetchJson(url, timeoutMs)) as DemoManifest;
       if (!raw || raw.schema !== 1 || !Array.isArray(raw.demos) || raw.demos.length === 0) {
         throw new Error("manifest schema mismatch");
       }
@@ -401,7 +401,15 @@ async function extractZip(file: string, dest: string): Promise<{ entries: number
 interface StoredManifest {
   schema: number;
   updatedAt?: number;
-  demos: Record<string, { version?: string; sha256: string; dir: string; releasedAt: number; source?: string }>;
+  demos: Record<string, {
+    version?: string;
+    sha256: string;
+    dir: string;
+    releasedAt: number;
+    source?: string;
+    /** Content hash of the released tree: equal afterwards means the user did not edit it. */
+    tree?: string;
+  }>;
 }
 
 function readStored(root: string): StoredManifest {
@@ -455,28 +463,75 @@ export function demoStatus(ctx: ExtApiCtx): DemoStatus {
   return { ok: true, root, documents, items, docsUrl: DOCS_PAGE };
 }
 
-const README = `# aiti-projects · 内置 demo 项目
+/**
+ * Generated root READMEs. Two files (English + Chinese), never merged.
+ * The marker carries a version so an outdated generated README is refreshed,
+ * while a file the user edited (marker stripped) is left untouched.
+ */
+export const README_VERSION = 2;
+const README_MARKER = `<!-- aiti-projects-readme:${README_VERSION} -->`;
 
-这个目录由 aiti-agent 的「快速上手」释放，包含两套 demo。
+const README_EN = `${README_MARKER}
+# aiti-projects · built-in demo projects
 
-## 1. gomoku-vue-demo（演示 aiti-devtools）
+Released by aiti-agent quickstart step 6. Full guide: <https://aiti.pw/guide/demo-projects.html>
+中文说明见 [README.zh-CN.md](./README.zh-CN.md).
 
-Vue 3 + Vite 写的五子棋，页面里注入了 aiti-devtools 调试器：
+## 1. gomoku-vue-demo — aiti-devtools
+
+A 15×15 gomoku board built with Vue 3 + Vite, with aiti-devtools injected into the page. Play black (first) or white (second) — switch at the bottom — and the page computer answers automatically. You can also hand the brief on the right to an AI (crosshair Inspect in the page corner) and let it play on your behalf.
 
 \`\`\`bash
 cd gomoku-vue-demo
 npm install
-npm run dev
+npm run dev        # open the printed address (default http://localhost:5173)
 \`\`\`
 
-- 打开终端里的地址（默认 http://localhost:5173）。
-- 你执黑先手，页面电脑执白自动应手；也可以把右侧「给 AI 的说明」用页面角落的准星（Inspect）选中发给 AI，让 AI 代表你和页面对弈。
-- AI 窗默认指向 http://127.0.0.1:30141；工作台在别的端口时用 \`AITI_AI_URL=http://127.0.0.1:<端口> npm run dev\`。
-- 需要 Node.js 22+，并先启动工作台（dev server 启动时会把 MCP 端注册给本机 agent）。
+- Requires Node.js 20+ and a running aiti-agent workbench (default \`http://127.0.0.1:30141\`); point it elsewhere with \`AITI_AI_URL=http://127.0.0.1:<port> npm run dev\`.
+- Start the dev server before opening a workbench session: at boot it registers this page's MCP endpoint with the installed agents.
+- The page ships English, 简体中文, 繁體中文 and 한국어.
 
-## 2. aiti-extension-demo（演示 aiti-ai 扩展体系）
+## 2. aiti-extension-demo — aiti-ai extensions
 
-扩展样板间（一个包两个扩展：demo 全插槽自检 + 能力矩阵 / demo-lazy 按需加载）。
+The extension showcase: two extensions in one package — \`demo\` (full-slot self-check + capability matrix + feature flags) and \`demo-lazy\` (on-demand loading).
+
+\`\`\`bash
+# production instance
+cp -r aiti-extension-demo ~/.pi/web/extensions/
+# dev instance, when applicable
+cp -r aiti-extension-demo ~/.pi/web-dev/extensions/
+\`\`\`
+
+After reloading (or \`POST /api/extensions/reload\`) the Extensions panel lists Demo and Lazy; click ⚛️ for the self-check panel and its capability matrix. The folder name does not matter (identity comes from the \`piWeb\` manifest); do not install the same package from the extension manager as well.
+
+## Updating
+
+Clicking step 6 again checks for updates: demo folders you did not touch are replaced with the latest version (the previous copy stays next to it as \`.prev-<name>\`); locally modified folders are left alone.
+`;
+
+const README_ZH = `${README_MARKER}
+# aiti-projects · 内置 demo 项目
+
+由 aiti-agent 的「快速上手」第 6 项释放。完整说明：<https://aiti.pw/guide/demo-projects.html>
+English version: [README.md](./README.md).
+
+## 1. gomoku-vue-demo —— aiti-devtools
+
+Vue 3 + Vite 写的 15×15 五子棋，页面里注入了 aiti-devtools 调试器。你执黑先手或执白后手（页面下方切换），页面电脑执另一色自动应手；也可以把右侧「给 AI 的说明」用页面角落的准星（Inspect）选中发给 AI，让 AI 代表你和页面对弈。
+
+\`\`\`bash
+cd gomoku-vue-demo
+npm install
+npm run dev        # 打开终端里显示的地址（默认 http://localhost:5173）
+\`\`\`
+
+- 需要 Node.js 20+，并先启动 aiti-agent 工作台（默认 \`http://127.0.0.1:30141\`）；工作台在别的端口时用 \`AITI_AI_URL=http://127.0.0.1:<端口> npm run dev\`。
+- 先起 dev server，再在工作台开新会话：它启动时会把本页的 MCP 端点注册给已安装的 agent。
+- 界面支持中/英/繁/韩四种语言。
+
+## 2. aiti-extension-demo —— aiti-ai 扩展体系
+
+扩展样板间：一个包两个扩展 —— \`demo\`（全插槽自检 + 能力矩阵 + feature 开关）与 \`demo-lazy\`（按需加载）。
 
 \`\`\`bash
 # 生产实例
@@ -485,13 +540,60 @@ cp -r aiti-extension-demo ~/.pi/web/extensions/
 cp -r aiti-extension-demo ~/.pi/web-dev/extensions/
 \`\`\`
 
-然后在工作台里刷新页面（或 POST /api/extensions/reload）。打开左侧「扩展」面板应能看到 Demo / Lazy 两个条目；
-点击 ⚛️ 打开自检面板，里面有「能力矩阵」逐项列出本 demo 覆盖的扩展点。
+刷新工作台（或 \`POST /api/extensions/reload\`）后，左侧「扩展」面板应出现 Demo / Lazy 两个条目；点 ⚛️ 打开自检面板，其中的「能力矩阵」逐项列出覆盖的扩展点。目录名任意（扩展身份来自 \`package.json\` 的 \`piWeb\` manifest）；不要再从扩展管理器装同一个包，避免同 id 双副本。
 
-> 目录名任意（扩展身份来自 package.json 的 piWeb manifest）。不要再从扩展管理器装同一个包，避免同 id 双副本。
+## 更新
 
-更详细的说明见 https://aiti.pw/guide/demo-projects.html
+再次点击第 6 项即检查更新：你未改动过的 demo 目录会被替换为最新版本（旧目录留在同级 \`.prev-<name>\`）；改动过的目录不会被触碰。
 `;
+
+/** Write the two generated READMEs when missing, or refresh ours when the marker is outdated. */
+function writeRootReadmes(root: string): void {
+  for (const [file, content] of [["README.md", README_EN], ["README.zh-CN.md", README_ZH]] as const) {
+    const target = join(root, file);
+    try {
+      let existing: string | null = null;
+      try { existing = fs.readFileSync(target, "utf8"); } catch { existing = null; }
+      if (existing === null) { fs.writeFileSync(target, content, "utf8"); continue; }
+      const marker = existing.match(/^<!-- aiti-projects-readme:(\d+) -->/);
+      if (marker) {
+        if (Number(marker[1]) < README_VERSION) fs.writeFileSync(target, content, "utf8");
+        continue;
+      }
+      // Legacy release (before markers existed): our generated file starts with this heading.
+      if (/^# aiti-projects[ ·]/.test(existing) && existing.includes("aiti-agent")) {
+        fs.writeFileSync(target, content, "utf8");
+        continue;
+      }
+      // Anything else is a user-owned file: never touch.
+    } catch { /* best-effort */ }
+  }
+}
+
+/** Content hash of a released tree (relpath + file hash); null when too large to hash. */
+function treeHash(dir: string, limit = 4000): string | null {
+  const hash = createHash("sha256");
+  let count = 0;
+  const walk = (current: string): boolean => {
+    let entries: fs.Dirent[];
+    try { entries = fs.readdirSync(current, { withFileTypes: true }); } catch { return true; }
+    for (const entry of entries.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))) {
+      const abs = join(current, entry.name);
+      const rel = abs.slice(dir.length + 1).replace(/\\/g, "/");
+      if (entry.isDirectory()) {
+        hash.update(`d:${rel}\0`);
+        if (!walk(abs)) return false;
+      } else if (entry.isFile()) {
+        count += 1;
+        if (count > limit) return false;
+        hash.update(`f:${rel}\0`);
+        try { hash.update(createHash("sha256").update(fs.readFileSync(abs)).digest("hex")); } catch { return true; }
+      }
+    }
+    return true;
+  };
+  return walk(dir) ? hash.digest("hex") : null;
+}
 
 export interface ReleaseResult {
   ok: boolean;
@@ -500,6 +602,22 @@ export interface ReleaseResult {
   items: DemoItemState[];
   manifest?: { base: string; generatedAt?: string };
   docsUrl: string;
+}
+
+/** Tree hash of a zip's contents (used to recognize folders released before tree hashes existed). */
+async function treeHashOfZip(zipFile: string): Promise<string | null> {
+  const tmp = join(tmpdir(), `aiti-demo-tree-${process.pid}-${Date.now()}`);
+  try {
+    fs.mkdirSync(tmp, { recursive: true });
+    await extractZip(zipFile, tmp);
+    const top = fs.readdirSync(tmp).filter((name) => !name.startsWith("."));
+    if (top.length !== 1) return null;
+    return treeHash(join(tmp, top[0]));
+  } catch {
+    return null;
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
 }
 
 /** Find or release: existing folders are reused verbatim; only missing ones are downloaded. */
@@ -518,26 +636,31 @@ export async function releaseDemos(ctx: ExtApiCtx): Promise<ReleaseResult> {
   const sourceConfig = readSourceConfig(ctx.configDir);
   const mirror = mirrorUrl(env, sourceConfig);
 
-  // Fast path: both demos are already on disk → reuse without touching the network.
+  // Offline-friendly fast path: everything is already on disk → reuse it. A short manifest
+  // probe is still attempted so untouched folders can pick up a newer release.
   const knownIds = [...new Set([...DEFAULT_DEMO_IDS, ...Object.keys(stored.demos)])];
-  if (knownIds.every((id) => fs.existsSync(join(root, safeDirName(id))))) {
-    const items: DemoItemState[] = knownIds.map((id) => {
-      const dir = safeDirName(id);
-      return {
-        id, name: id, dir, path: join(root, dir), state: "existing",
-        ...(stored.demos[id]?.version ? { version: stored.demos[id].version } : {}),
-      };
-    });
-    const readme = join(root, "README.md");
-    if (!fs.existsSync(readme)) {
-      try { fs.writeFileSync(readme, README, "utf8"); } catch { /* best-effort */ }
+  const haveAll = knownIds.every((id) => fs.existsSync(join(root, safeDirName(id))));
+  if (haveAll) {
+    let probe: { manifest: DemoManifest; base: string } | null = null;
+    try {
+      probe = await loadManifest(env, sourceConfig, 6000);
+    } catch { /* offline: reuse what is on disk */ }
+    if (!probe) {
+      const items: DemoItemState[] = knownIds.map((id) => {
+        const dir = safeDirName(id);
+        return {
+          id, name: id, dir, path: join(root, dir), state: "existing",
+          ...(stored.demos[id]?.version ? { version: stored.demos[id].version } : {}),
+        };
+      });
+      writeRootReadmes(root);
+      for (const item of items) {
+        try {
+          appendHistory(ctx, { id: `local:${item.path}`, source: "local", root: item.path, name: item.dir, time: Date.now() });
+        } catch { /* best-effort */ }
+      }
+      return { ok: true, root, documents, items, docsUrl: DOCS_PAGE };
     }
-    for (const item of items) {
-      try {
-        appendHistory(ctx, { id: `local:${item.path}`, source: "local", root: item.path, name: item.dir, time: Date.now() });
-      } catch { /* best-effort */ }
-    }
-    return { ok: true, root, documents, items, docsUrl: DOCS_PAGE };
   }
 
   const { manifest, base: resolvedBase } = await loadManifest(env, sourceConfig);
@@ -547,10 +670,64 @@ export async function releaseDemos(ctx: ExtApiCtx): Promise<ReleaseResult> {
     const id = spec.id;
     const dir = safeDirName(id);
     const final = join(root, dir);
+    const record = stored.demos[id];
+
+    // Older releases recorded no tree hash. Recognize an untouched folder by comparing it
+    // with the zip we still have cached under that release's sha256; equal → adopt the hash
+    // (so future releases can update it), different → leave the folder alone.
+    if (record && !record.tree && fs.existsSync(final)) {
+      const cached = join(cacheDir, `${dir}-${String(record.sha256).slice(0, 12)}.zip`);
+      if (fs.existsSync(cached)) {
+        const expected = await treeHashOfZip(cached);
+        const current = treeHash(final);
+        if (expected && current && expected === current) record.tree = current;
+      }
+    }
+
+    // Update path: the folder exists, we released it, and the user has not edited it
+    // (recorded tree hash still matches). Previous copy stays as .prev-<dir>.
+    if (fs.existsSync(final) && record?.tree) {
+      const unchanged = treeHash(final) === record.tree;
+      if (unchanged && record.sha256 !== spec.sha256) {
+        const zip = await ensureZip(spec, resolvedBase, mirror, cacheDir);
+        const staging = join(root, `.staging-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`);
+        fs.mkdirSync(staging, { recursive: true });
+        try {
+          await extractZip(zip, staging);
+          const top = fs.readdirSync(staging).filter((name) => !name.startsWith("."));
+          if (top.length !== 1) throw new DemoError(`zip 结构异常（顶层应只有 1 个目录，实际 ${top.length} 个）`, 502);
+          const inner = join(staging, top[0]);
+          if (!fs.statSync(inner).isDirectory()) throw new DemoError("zip 顶层不是目录", 502);
+          const prev = join(root, `.prev-${dir}`);
+          fs.rmSync(prev, { recursive: true, force: true });
+          fs.renameSync(final, prev);
+          fs.renameSync(inner, final);
+          const tree = treeHash(final) ?? undefined;
+          stored.demos[id] = {
+            ...(spec.version ? { version: spec.version } : {}),
+            sha256: spec.sha256,
+            dir,
+            releasedAt: Date.now(),
+            ...(tree ? { tree } : {}),
+            ...(manifest.source?.commit ? { source: manifest.source.commit } : {}),
+          };
+          items.push({ id, name: spec.name || id, dir, path: final, state: "updated", ...(spec.version ? { version: spec.version } : {}) });
+          continue;
+        } finally {
+          fs.rmSync(staging, { recursive: true, force: true });
+        }
+      }
+      items.push({
+        id, name: spec.name || id, dir, path: final, state: "existing",
+        ...(record.version ? { version: record.version } : {}),
+      });
+      continue;
+    }
+
     if (fs.existsSync(final)) {
       items.push({
         id, name: spec.name || id, dir, path: final, state: "existing",
-        ...(stored.demos[id]?.version ? { version: stored.demos[id].version } : {}),
+        ...(record?.version ? { version: record.version } : {}),
       });
       continue;
     }
@@ -569,12 +746,14 @@ export async function releaseDemos(ctx: ExtApiCtx): Promise<ReleaseResult> {
         continue;
       }
       fs.renameSync(inner, final);
+      const tree = treeHash(final) ?? undefined;
       items.push({ id, name: spec.name || id, dir, path: final, state: "created", ...(spec.version ? { version: spec.version } : {}) });
       stored.demos[id] = {
         ...(spec.version ? { version: spec.version } : {}),
         sha256: spec.sha256,
         dir,
         releasedAt: Date.now(),
+        ...(tree ? { tree } : {}),
         ...(manifest.source?.commit ? { source: manifest.source.commit } : {}),
       };
     } finally {
@@ -582,11 +761,9 @@ export async function releaseDemos(ctx: ExtApiCtx): Promise<ReleaseResult> {
     }
   }
 
-  // Root README only when absent (never overwrite user notes).
-  const readme = join(root, "README.md");
-  if (!fs.existsSync(readme)) {
-    try { fs.writeFileSync(readme, README, "utf8"); } catch { /* best-effort */ }
-  }
+  // Generated root READMEs (English + Chinese): refreshed only when ours and outdated.
+  writeRootReadmes(root);
+
   writeStored(root, stored);
 
   // Recent-workspace history: one record per demo folder (source "local").
