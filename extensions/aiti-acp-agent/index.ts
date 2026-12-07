@@ -30,6 +30,7 @@
 
 import { spawn, type ChildProcess } from "node:child_process";
 import { dirname, join } from "node:path";
+import { homedir } from "node:os";
 import { readFileSync, writeFileSync, existsSync, mkdirSync, accessSync, symlinkSync, constants } from "node:fs";
 import { chmod as chmodAsync, mkdir, readdir as readdirAsync, readFile, writeFile } from "node:fs/promises";
 
@@ -47,7 +48,7 @@ import {
   prepareClaudeGatewayConfigDir,
   GATEWAY_MODEL_PREFIX,
 } from "./gateway-model-group.ts";
-import { agentSpawnEnv, spawnEnvFeature, spawnDisplayEnvFeature, spawnCommandFeature, spawnArgsPrefixFeature, spawnEnvList, spawnCommand, spawnArgsPrefix, parseArgsLines, resolveCliLaunch, captureSpawnEnvFeatures, spawnFeatureI18nEn } from "@aiti-ai/ext-shared/agent-spawn-env";
+import { agentSpawnEnv, bridgeEnv, spawnEnvFeature, spawnDisplayEnvFeature, spawnCommandFeature, spawnArgsPrefixFeature, spawnEnvList, spawnCommand, spawnArgsPrefix, parseArgsLines, resolveCliLaunch, captureSpawnEnvFeatures, spawnFeatureI18nEn } from "@aiti-ai/ext-shared/agent-spawn-env";
 import type { LaunchOverride } from "@aiti-ai/ext-shared/agent-spawn-env";
 import { readAgentLastUsedModel, readExtModelState, withLastUsedFirst, writeExtModelState, type ExtModelEntry } from "@aiti-ai/ext-shared/ext-model-state";
 // 队列共享实现层（权威源 pi-web-ext/_shared/backend-queue.ts，副本随扩展部署——改动须双向同步）
@@ -155,6 +156,115 @@ function permissionAskTimeoutMs(): number {
 }
 
 /** 已知 ACP 后端注册表：name → 启动配置。resolve 缺省 = which(bin)；非 PATH 直装后端可自带解析器。 */
+/**
+ * CLI config files that may already carry the `aiti` shim entry, per ACP agent.
+ *
+ * Those CLIs read the entry themselves (the register tooling writes it), so a session-level
+ * face would expose every bridge tool twice. Home-relative paths; a missing file means
+ * nothing is registered there.
+ */
+const ACP_CLI_MCP_CONFIGS: Record<string, string[]> = {
+  "claude-code": [".claude.json"],
+  opencode: [".config/opencode/opencode.json"],
+  codebuddy: [".codebuddy/.mcp.json"],
+  zcode: [".zcode/cli/config.json"],
+  cursor: [".cursor/mcp.json"],
+  codex: [".codex/config.toml"],
+  gemini: [".gemini/settings.json"],
+  qwen: [".qwen/settings.json"],
+  kimi: [".kimi/mcp.json"],
+  qoder: [".qoder/mcp.json", ".qoder-cn/mcp.json"],
+  omp: [".omp/agent/mcp.json"],
+};
+
+function cliHasAitiShim(agentName: string): boolean {
+  for (const rel of ACP_CLI_MCP_CONFIGS[agentName] ?? []) {
+    try {
+      const text = readFileSync(join(homedir(), rel), "utf8");
+      if (text.includes("aiti-mcp-shim") || /\[mcp_servers\.aiti\]/.test(text)) return true;
+    } catch { /* absent config = nothing registered there */ }
+  }
+  return false;
+}
+
+export type AcpBridgeFace = { kind: "http" | "stdio" | "none"; servers: Array<Record<string, unknown>> };
+
+/** Raw bridge address (what the shim's AITI_BRIDGE_URL expects): env first, else this instance. */
+function bridgeAddress(env: Record<string, string | undefined>): string {
+  return String(env.AITI_BRIDGE_URL || bridgeEnv(env).AITI_BRIDGE_URL || "").replace(/\/+$/, "");
+}
+
+/** ACP MCP endpoint for an address: pi-web serves `<extBase>/mcp/mcp`, a standalone bridge `<base>/aiti/mcp`. */
+function bridgeMcpEndpoint(address: string): string | null {
+  if (!address) return null;
+  const EXT_SIG = "/api/extensions/aiti-devtools";
+  try {
+    const u = new URL(address);
+    const idx = u.pathname.indexOf(EXT_SIG);
+    if (idx >= 0) return u.origin + u.pathname.slice(0, idx + EXT_SIG.length) + "/mcp/mcp";
+    return /\/aiti$/.test(u.pathname) ? address + "/mcp" : address + EXT_SIG + "/mcp/mcp";
+  } catch {
+    return null;
+  }
+}
+
+/** The aiti stdio shim (script form) — the bridge face for ACP clients that cannot take HTTP MCP. */
+function resolveAitiShim(env: Record<string, string | undefined>): string | null {
+  const home = env.HOME || homedir();
+  const roots = [
+    env.AITI_SHIM_PATH,
+    env.AITI_WEB_ROOT ? join(env.AITI_WEB_ROOT, "node_modules", "@aiti-ai", "aiti-bridge", "bin", "aiti-mcp-shim.cjs") : "",
+    join(home, ".pi", "web", "node_modules", "@aiti-ai", "aiti-bridge", "bin", "aiti-mcp-shim.cjs"),
+    join(home, ".pi", "web-dev", "node_modules", "@aiti-ai", "aiti-bridge", "bin", "aiti-mcp-shim.cjs"),
+  ].filter(Boolean) as string[];
+  for (const candidate of roots) {
+    try { if (existsSync(candidate)) return candidate; } catch { /* next */ }
+  }
+  return null;
+}
+
+/**
+ * Bridge faces to try for one ACP session, best first.
+ *
+ * HTTP MCP is preferred where the agent advertises `mcpCapabilities.http` (verified: qoderclicn
+ * → transport=streamable_http, 21 tools). Agents that cannot take HTTP still get the **script**
+ * face: the same aiti stdio shim the register tooling writes into CLI configs, handed over per
+ * session instead (`{name:"aiti", type:"acp", command:"node", args:[shim], env:[{name,value}]}`
+ * — verified on qoderclicn: transport=stdio, connected, 22 tools). Nothing lands in the user's
+ * config either way, and the shim itself normalizes the bridge address.
+ *
+ * Skipped entirely when the CLI's own config already carries the shim (Claude Code, opencode,
+ * CodeBuddy, zcode read an `aiti` entry of their own — a second face would list every bridge
+ * tool twice), unless AITI_ACP_BRIDGE_MCP_FORCE=1. AITI_ACP_BRIDGE_MCP=0 turns it off.
+ */
+export function acpBridgeFaces(
+  agentName: string,
+  opts: { httpSupported: boolean; env?: Record<string, string | undefined> },
+): AcpBridgeFace[] {
+  const env = opts.env ?? process.env;
+  if (env.AITI_ACP_BRIDGE_MCP === "0") return [{ kind: "none", servers: [] }];
+  if (env.AITI_ACP_BRIDGE_MCP_FORCE !== "1" && cliHasAitiShim(agentName)) return [{ kind: "none", servers: [] }];
+  const address = bridgeAddress(env);
+  const faces: AcpBridgeFace[] = [];
+  const endpoint = opts.httpSupported ? bridgeMcpEndpoint(address) : null;
+  if (endpoint) faces.push({ kind: "http", servers: [{ name: "aiti", type: "http", url: endpoint, headers: [] }] });
+  const shim = resolveAitiShim(env);
+  if (address && shim) {
+    faces.push({
+      kind: "stdio",
+      servers: [{
+        name: "aiti",
+        type: "acp",
+        command: "node",
+        args: [shim],
+        env: [{ name: "AITI_BRIDGE_URL", value: address }],
+      }],
+    });
+  }
+  faces.push({ kind: "none", servers: [] });
+  return faces;
+}
+
 export const ACP_AGENTS: Array<{
   name: string;
   bin: string;
@@ -594,6 +704,10 @@ export class AcpHandle {
   nativeKey = "";
   /** Source-index history fallback when a resumed CLI replays only part of the history. */
   sourceHistory: SourceHistoryMessage[] | null = null;
+  /** The agent advertises ACP http MCP servers (`agentCapabilities.mcpCapabilities.http`) — set by initialize. */
+  private mcpHttpSupported = false;
+  /** Index into acpBridgeFaces() of the face this agent accepted (kept for later sessions). */
+  private bridgeFaceIndex = 0;
   /** Bootstrap (initialize → session/new|load) completed; host switches wait on it. */
   private sessionReady = false;
   private readyWaiters: Array<() => void> = [];
@@ -757,7 +871,8 @@ export class AcpHandle {
     const initResult = await this.rpc("initialize", {
       protocolVersion: 1,
       clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false },
-    }, 30_000) as { agentCapabilities?: { promptCapabilities?: { image?: boolean } } };
+    }, 30_000) as { agentCapabilities?: { promptCapabilities?: { image?: boolean }; mcpCapabilities?: { http?: boolean } } };
+    this.mcpHttpSupported = initResult?.agentCapabilities?.mcpCapabilities?.http === true;
     if (initResult?.agentCapabilities?.promptCapabilities?.image !== true) {
       (this.capabilities as { fileAttachments: boolean }).fileAttachments = false;
     }
@@ -1008,9 +1123,45 @@ export class AcpHandle {
     }
   }
 
+  /**
+   * `session/new` / `session/load` with a bridge face attached when this agent can take one
+   * (see acpBridgeFaces): HTTP MCP first, the aiti stdio shim as the script fallback, then
+   * none. A client that rejects a face must still get a session, so each rejection downgrades
+   * to the next face and the winner is remembered for this handle's later sessions.
+   */
+  private async acpSessionRequest(
+    method: "session/new" | "session/load",
+    cwd: string,
+    sessionId?: string,
+  ): Promise<unknown> {
+    const faces = acpBridgeFaces(this.agentName, { httpSupported: this.mcpHttpSupported });
+    const params = (servers: Array<Record<string, unknown>>): Record<string, unknown> =>
+      method === "session/load" ? { sessionId, cwd, mcpServers: servers } : { cwd, mcpServers: servers };
+    let lastError: unknown = null;
+    for (let i = Math.min(this.bridgeFaceIndex, faces.length - 1); i < faces.length; i++) {
+      const face = faces[i];
+      try {
+        const result = await this.rpc(method, params(face.servers), 150_000);
+        this.bridgeFaceIndex = i;
+        if (i > 0 && face.kind !== "none") {
+          console.warn(`[aiti-acp-agent] ${this.agentName}: bridge face downgraded to ${face.kind} (higher faces rejected)`);
+        }
+        return result;
+      } catch (error) {
+        lastError = error;
+        if (i === faces.length - 1) break;
+        console.warn(
+          `[aiti-acp-agent] ${this.agentName}: ${method} rejected the ${face.kind} bridge face `
+          + `(${error instanceof Error ? error.message : String(error)}) → trying the next one`,
+        );
+      }
+    }
+    throw lastError instanceof Error ? lastError : new Error(`[acp] ${method} failed`);
+  }
+
   async newSession(cwd: string): Promise<void> {
     // agent 冷启（MCP 加载）可能数十秒——150s 宽限
-    const result = (await this.rpc("session/new", { cwd, mcpServers: [] }, 150_000)) as {
+    const result = (await this.acpSessionRequest("session/new", cwd, undefined)) as {
       sessionId?: string;
       models?: { availableModels?: Array<{ modelId: string; name?: string }>; currentModelId?: string };
       modes?: { currentModeId?: string; availableModes?: Array<{ id: string; name?: string }> };
@@ -1057,7 +1208,7 @@ export class AcpHandle {
     // orphans the CLI) — normalize here as the single choke point for every caller.
     sessionId = bareNativeSid(sessionId) ?? sessionId;
     try {
-      const result = (await this.rpc("session/load", { sessionId, cwd, mcpServers: [] }, 150_000)) as {
+      const result = (await this.acpSessionRequest("session/load", cwd, sessionId)) as {
         models?: { availableModels?: Array<{ modelId: string; name?: string }>; currentModelId?: string };
         modes?: { currentModeId?: string; availableModes?: Array<{ id: string; name?: string }> };
         configOptions?: Array<{ id?: string; name?: string; currentValue?: unknown; options?: Array<{ value: unknown; name?: string; description?: string }> }>;

@@ -25,7 +25,7 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { agentSpawnEnv, spawnEnvFeature, spawnDisplayEnvFeature, spawnCommandFeature, spawnArgsPrefixFeature, spawnEnvList, spawnCommand, spawnArgsPrefix, parseArgsLines, resolveCliLaunch, captureSpawnEnvFeatures, spawnFeatureI18nEn } from "@aiti-ai/ext-shared/agent-spawn-env";
+import { agentSpawnEnv, bridgeEnv, spawnEnvFeature, spawnDisplayEnvFeature, spawnCommandFeature, spawnArgsPrefixFeature, spawnEnvList, spawnCommand, spawnArgsPrefix, parseArgsLines, resolveCliLaunch, captureSpawnEnvFeatures, spawnFeatureI18nEn } from "@aiti-ai/ext-shared/agent-spawn-env";
 import type { LaunchOverride } from "@aiti-ai/ext-shared/agent-spawn-env";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
@@ -132,6 +132,44 @@ export function loadCompactProbeBook(stateDir: string): CompactProbeBook {
   const book = parseCompactProbeBook(text);
   applyCompactProbeBook(book);
   return book;
+}
+
+/**
+ * MCP servers handed to the CLI at `session/new` / `session/load`.
+ *
+ * Qoder is the one backend with no other bridge face: it is an ACP agent driven over stdio
+ * (no pi extension system, no host-tool channel like omp's set_host_tools), and its own
+ * mcp.json is the user's — writing an `aiti` entry there would leak this instance's dev URL
+ * into every later CLI run. ACP accepts per-session MCP servers instead, so the bridge is
+ * injected as one HTTP server for THIS session only: the CLI declares
+ * `agentCapabilities.mcpCapabilities: { http: true, sse: true }` (qoderclicn 1.1.102) and
+ * connects it lazily (verified: `[mcp-client] server=aiti-devtools status=connected`).
+ *
+ * Endpoint: `AITI_BRIDGE_URL` when the host exported one, else this pi-web instance's own
+ * base (PORT / PI_WEB_BASE_PATH, same derivation the spawn env uses). A pi-web extension
+ * bridge needs the `mcp/mcp` suffix (its routes require the `mcp/` prefix); a standalone
+ * bridge serves `/aiti/mcp`. AITI_QODER_BRIDGE_MCP=0 turns the injection off.
+ */
+export function bridgeMcpServers(env: Record<string, string | undefined> = process.env): Array<{ name: string; type: "http"; url: string; headers: never[] }> {
+  if (env.AITI_QODER_BRIDGE_MCP === "0") return [];
+  const server = bridgeMcpServerUrl(env);
+  return server ? [{ name: "aiti-devtools", type: "http", url: server, headers: [] }] : [];
+}
+
+/** Bridge MCP endpoint for the session-level injection above (see the comment): pi-web serves
+ *  `<extBase>/mcp/mcp`, a standalone bridge serves `<base>/aiti/mcp`. */
+function bridgeMcpServerUrl(env: Record<string, string | undefined>): string | null {
+  const raw = String(env.AITI_BRIDGE_URL || bridgeEnv(env).AITI_BRIDGE_URL || "").replace(/\/+$/, "");
+  if (!raw) return null;
+  const EXT_SIG = "/api/extensions/aiti-devtools";
+  try {
+    const u = new URL(raw);
+    const idx = u.pathname.indexOf(EXT_SIG);
+    if (idx >= 0) return u.origin + u.pathname.slice(0, idx + EXT_SIG.length) + "/mcp/mcp";
+    return /\/aiti$/.test(u.pathname) ? raw + "/mcp" : raw + EXT_SIG + "/mcp/mcp";
+  } catch {
+    return null;
+  }
 }
 
 /** Actual capability table of one CLI binary (base table + probe-gated steer / compact; ACP evidence only). */
@@ -1927,7 +1965,7 @@ export class QoderHandle {
           const replayMark = this.liveHistory.length;
           try {
             res = await this.acp.request(
-              "session/load", { sessionId: opts.sessionId, cwd: this.cwd || undefined, mcpServers: [] }, 150_000,
+              "session/load", { sessionId: opts.sessionId, cwd: this.cwd || undefined, mcpServers: bridgeMcpServers() }, 150_000,
             ) as Record<string, unknown> | null;
             break;
           } catch (error) {
@@ -1953,7 +1991,7 @@ export class QoderHandle {
         this.mergeSourceHistory(opts.sessionId);
       } else {
         const res = await this.acp.request(
-          "session/new", { cwd: this.cwd || undefined, mcpServers: [] }, 60_000,
+          "session/new", { cwd: this.cwd || undefined, mcpServers: bridgeMcpServers() }, 60_000,
         ) as Record<string, unknown> | null;
         const sid = String((res as { sessionId?: unknown } | null)?.sessionId ?? "");
         if (sid && !this.id.includes(sid)) {
