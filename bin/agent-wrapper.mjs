@@ -39,8 +39,17 @@ const CH_STDOUT = 1;
 const CH_STDERR = 2;
 const CH_CTRL = 3;
 const CH_PEER_STDIN = 4;
+/** Component-UI frames (the agent's ctx.ui.custom socket, relayed verbatim). */
+const CH_UI = 5;
 const MAX_FRAME_BYTES = 32 * 1024 * 1024;
 const JOURNAL_LIMIT = 4 * 1024 * 1024;
+/**
+ * The UI ring is separate from the journal above on purpose: journalBytes is a
+ * stdio-only byte budget (protocol-bridging backends gate history replay on it),
+ * and a card's module source is large (up to 2 MB), so mixing the two would both
+ * break that contract and evict agent history on every card.
+ */
+const UI_JOURNAL_LIMIT = 8 * 1024 * 1024;
 const LOG_LIMIT = 4 * 1024 * 1024;
 const CLIENT_BUFFER_LIMIT = 8 * 1024 * 1024;
 const EXIT_LINGER_MS = 15000;
@@ -99,6 +108,13 @@ function main() {
   // Idle reap timeout in ms (same value pi-web's in-process GC uses, handed
   // over at spawn time). 0 disables the reaper.
   const idleTimeoutMs = Number(cfg.idleTimeoutMs) > 0 ? Number(cfg.idleTimeoutMs) : 0;
+  // UI relay: the agent's component-UI socket (ctx.ui.custom frames) is served
+  // HERE rather than inside a pi-web process. Frames then live in this wrapper's
+  // journal, so a card survives a host restart and every attached instance sees
+  // the same request — no instance owns card state.
+  const uiRelay = cfg.uiRelay && typeof cfg.uiRelay === "object" ? cfg.uiRelay : null;
+  const uiRelayPath = uiRelay && typeof uiRelay.socket === "string" ? uiRelay.socket : "";
+  const uiRelayEnv = uiRelay && typeof uiRelay.envKey === "string" ? uiRelay.envKey : "";
 
   // ---- per-session stderr log (4 MB cap, truncated when it grew) -----------
   let logFd = null;
@@ -190,6 +206,67 @@ function main() {
   let lingerTimer = null;
   let killGraceTimer = null;
   let idleTimer = null;
+
+  // ---- UI relay: ring + socket -------------------------------------------
+  // Frames are relayed as bytes; nothing here understands the protocol, so a
+  // new frame type reaches the hosts without touching the wrapper.
+  const uiJournal = [];
+  let uiJournalBytes = 0;
+  let uiServer = null;
+  let uiChild = null;
+
+  function appendUiJournal(buf) {
+    if (buf.length === 0) return;
+    if (buf.length > UI_JOURNAL_LIMIT) {
+      // A frame bigger than the whole ring could never be replayed, and keeping a
+      // truncated prefix would hand a client half a JSON line. Drop it instead.
+      process.stderr.write("wrapper: ui frame " + buf.length + "B exceeds the ui journal, not retained\n");
+      return;
+    }
+    uiJournal.push(buf);
+    uiJournalBytes += buf.length;
+    while (uiJournalBytes > UI_JOURNAL_LIMIT && uiJournal.length > 1) {
+      uiJournalBytes -= uiJournal.shift().length;
+    }
+  }
+
+  /** Replay only whole lines: the ring tail can end mid-frame. */
+  function trimmedUiJournalForReplay() {
+    const items = uiJournal.slice();
+    for (let i = items.length - 1; i >= 0; i--) {
+      const idx = items[i].lastIndexOf(0x0a);
+      if (idx >= 0) {
+        if (idx + 1 < items[i].length) items[i] = items[i].subarray(0, idx + 1);
+        break;
+      }
+      items.pop();
+    }
+    return items;
+  }
+
+  function startUiRelay() {
+    if (!uiRelayPath || !uiRelayEnv) return;
+    try {
+      fs.mkdirSync(path.dirname(uiRelayPath), { recursive: true, mode: 0o700 });
+      if (!IS_PIPE) { try { fs.unlinkSync(uiRelayPath); } catch (e) { /* absent */ } }
+      uiServer = net.createServer(function (sock) {
+        // Only the agent knows this path, so the connection is the agent itself.
+        uiChild = sock;
+        sock.on("data", function (chunk) {
+          appendUiJournal(chunk);
+          writeAllClients(encodeFrame(CH_UI, chunk));
+        });
+        sock.on("error", function () { if (uiChild === sock) uiChild = null; });
+        sock.on("close", function () { if (uiChild === sock) uiChild = null; });
+      });
+      uiServer.on("error", function () { uiServer = null; });
+      uiServer.listen(uiRelayPath, function () {
+        if (!IS_PIPE) { try { fs.chmodSync(uiRelayPath, 0o600); } catch (e) { /* ignore */ } }
+      });
+    } catch (e) {
+      uiServer = null;
+    }
+  }
   // Promoted writer clients (multi-attach): records { sock, promoted,
   // handshakeSent, terminalSent }. A liveness probe never joins this set.
   const clients = new Set();
@@ -283,6 +360,9 @@ function main() {
       logFd = null;
     }
     try { server.close(); } catch (e) { /* ignore */ }
+    try { if (uiServer) uiServer.close(); } catch (e) { /* ignore */ }
+    uiJournal.length = 0;
+    uiJournalBytes = 0;
     cleanupFiles();
     process.exit(code === undefined ? 0 : code);
   }
@@ -332,6 +412,13 @@ function main() {
       })));
     }
     for (const item of trimmedJournalForReplay()) parts.push(encodeFrame(item.channel, item.buf));
+    // UI frames after the agent's output: a card announced before this client
+    // attached is part of the replay, exactly like a prompt is. Written
+    // synchronously with the handshake, so nothing interleaves before
+    // handshakeSent lets live frames through.
+    if (uiRelayPath) {
+      for (const item of trimmedUiJournalForReplay()) parts.push(encodeFrame(CH_UI, item));
+    }
     if (exitInfo) parts.push(control({ t: "exit", code: exitInfo.code, signal: exitInfo.signal }));
     try {
       if (parts.length === 1) sock.write(parts[0]);
@@ -369,6 +456,13 @@ function main() {
         for (const peer of clients) {
           if (peer === record || !peer.handshakeSent) continue;
           try { peer.sock.write(encodeFrame(CH_PEER_STDIN, payload)); } catch (e) { /* close handler cleans up */ }
+        }
+      } else if (channel === CH_UI) {
+        // A host's answer/ack for a parked component UI: straight to the agent.
+        // Several hosts answering the same request is the agent's own
+        // first-answer-wins guard to settle (it then drops the card everywhere).
+        if (uiChild && !uiChild.destroyed) {
+          try { uiChild.write(payload); } catch (e) { /* agent gone */ }
         }
       } else if (channel === CH_CTRL) {
         onControl(payload);
@@ -524,14 +618,21 @@ function main() {
         try { fs.chmodSync(socketPath, 0o600); } catch (e) { /* ignore */ }
       }
       try { fs.writeFileSync(readyPath, String(process.pid), { mode: 0o600 }); } catch (e) { /* ignore */ }
+      // Before the agent starts: its UI socket must already be listening when it
+      // boots (the layer connects on activation, not on the first card).
+      startUiRelay();
       spawnAgent();
     });
   }
 
   function spawnAgent() {
+    const env = Object.assign({}, cfg.env && typeof cfg.env === "object" ? cfg.env : process.env);
+    // The relay owns the agent's UI socket path: inject it here rather than
+    // letting a host hand over one it could never serve again after a restart.
+    if (uiRelayPath && uiRelayEnv) env[uiRelayEnv] = uiRelayPath;
     const opts = {
       cwd: cfg.cwd || process.cwd(),
-      env: cfg.env && typeof cfg.env === "object" ? cfg.env : process.env,
+      env: env,
       stdio: ["pipe", "pipe", "pipe"],
       windowsHide: true, // console-less parents would otherwise pop a console window per agent
     };
@@ -557,6 +658,8 @@ function main() {
         sessionId: cfg.sessionId,
         agentKey: cfg.agentKey,
         runner: cfg.runner,
+        // A host that sees this serves no UI socket of its own: it relays over ch5.
+        ...(uiRelayPath ? { uiRelay: true } : {}),
       };
       for (const record of [...clients]) {
         if (record.promoted && !record.handshakeSent) sendHandshake(record);
@@ -594,6 +697,10 @@ function main() {
     }
     child.on("exit", function (code, signal) {
       exitInfo = { code: typeof code === "number" ? code : null, signal: signal || null };
+      // A dead agent's parked cards can never be answered: dropping the ring keeps
+      // the next attach from replaying a request nobody is waiting on.
+      uiJournal.length = 0;
+      uiJournalBytes = 0;
       disarmIdle();
       if (killGraceTimer) { clearTimeout(killGraceTimer); killGraceTimer = null; }
       // Serve pending handshakes first: a client promoted mid-exit gets the
