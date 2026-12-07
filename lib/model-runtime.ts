@@ -79,20 +79,21 @@ interface SharedModelRuntime {
   runtime: Promise<ModelRuntime>;
   /** This entry's refresh queue, so a refresh stuck in an extension holds no later entry. */
   queueKey: string;
-  /** Infinity while the runtime is being built, so every caller joins that build. */
-  expiresAt: number;
 }
 
 declare global {
   var __piWebSharedModelRuntime: SharedModelRuntime | undefined;
 }
 
-// Pi Web's own plugin changes and reloads invalidate the entry, so the TTL is
-// only a backstop for changes made outside Pi Web: `pi install` from a
-// terminal, an edited extension file. A build blocks the event loop while it
-// imports (13 s with 11 extensions, #1465), so this stays rare; `/reload` applies
-// such a change at once.
-const SHARED_MODEL_RUNTIME_TTL_MS = 60 * 60_000;
+// Pi Web's own plugin changes and reloads invalidate the entry
+// (`invalidateModelRuntimeWithExtensions()`), which is the only rebuild trigger.
+// There is deliberately no timer: every build re-imports every extension with
+// `moduleCache: false` (13 s with 11 extensions, #1465), and an extension that
+// holds a process-wide resource (one loopback proxy per module instance, for
+// example) leaks one per build unless it shares the resource process-wide. A
+// change made outside Pi Web (`pi install` from a terminal, an edited extension
+// file) shows once something drops the entry: `/reload`, a plugin action, or a
+// session's reload. Dropping the timer gave up only those recoveries.
 const REFRESH_QUEUE_KEY: symbol = Symbol.for("pi-web:shared-model-runtime-refresh");
 
 /**
@@ -112,7 +113,7 @@ const REFRESH_QUEUE_KEY: symbol = Symbol.for("pi-web:shared-model-runtime-refres
 export async function getModelRuntimeWithExtensions(): Promise<ModelRuntime> {
   const agentDir = getAgentDir();
   let entry = globalThis.__piWebSharedModelRuntime;
-  if (!entry || entry.agentDir !== agentDir || entry.expiresAt <= Date.now()) {
+  if (!entry || entry.agentDir !== agentDir) {
     entry = buildSharedModelRuntime(agentDir);
     globalThis.__piWebSharedModelRuntime = entry;
   }
@@ -139,17 +140,11 @@ function buildSharedModelRuntime(agentDir: string): SharedModelRuntime {
     // with no timeout: one stuck there blocks only this entry's queue, and the
     // entry after an invalidation starts its own.
     queueKey: `${agentDir}\0${randomUUID()}`,
-    expiresAt: Number.POSITIVE_INFINITY,
   };
-  entry.runtime.then(
-    () => {
-      entry.expiresAt = Date.now() + SHARED_MODEL_RUNTIME_TTL_MS;
-    },
-    () => {
-      // A failed build is not kept: the next caller tries again.
-      if (globalThis.__piWebSharedModelRuntime === entry) globalThis.__piWebSharedModelRuntime = undefined;
-    },
-  );
+  entry.runtime.then(undefined, () => {
+    // A failed build is not kept: the next caller tries again.
+    if (globalThis.__piWebSharedModelRuntime === entry) globalThis.__piWebSharedModelRuntime = undefined;
+  });
   return entry;
 }
 
