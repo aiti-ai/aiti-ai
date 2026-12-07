@@ -13,6 +13,27 @@ const SOURCE_EXPRESSION = /^(?:\*|[a-z][a-z0-9+.-]*:|(?:[a-z][a-z0-9+.-]*:\/\/)?
 
 let warnedValue: string | undefined;
 
+// Service virtual hosts (`<port>.<domain>`, `<port>-<label>.<domain>`) are served
+// under PI_WEB_BASE_DOMAIN, and the pages there embed Pi Web's AI window in an
+// iframe. Their origins are ancestors by construction, so every https subdomain
+// of a deployment domain is allowed without listing each port/label in
+// PI_WEB_FRAME_ANCESTORS. An explicit scheme in the entry wins; a bare
+// `host[:port]` (the usual form) is treated as https, which is what nginx serves.
+function baseDomainSources(value = process.env.PI_WEB_BASE_DOMAIN): string[] {
+  const out: string[] = [];
+  for (const entry of (value ?? "").split(",").map((part) => part.trim()).filter(Boolean)) {
+    const scheme = entry.match(/^([a-z][a-z0-9+.-]*):\/\//i)?.[1]?.toLowerCase() ?? "https";
+    const bare = entry.replace(/^[a-z][a-z0-9+.-]*:\/\//i, "").replace(/\/+$/, "");
+    // Nothing that could end the directive, and IP literals have no subdomains.
+    if (!bare || /[*\s;,]/.test(bare)) continue;
+    const host = bare.replace(/:\d+$/, "");
+    if (/^\[[0-9a-f:.]+\]$/i.test(host) || /^\d+(?:\.\d+){3}$/.test(host)) continue;
+    const source = `${scheme}://*.${bare}`;
+    if (SOURCE_EXPRESSION.test(source)) out.push(source);
+  }
+  return out;
+}
+
 export function frameAncestorSources(value = process.env.PI_WEB_FRAME_ANCESTORS): string[] {
   const entries = (value ?? "").split(",").map((entry) => entry.trim()).filter(Boolean);
   const valid = entries.filter((entry) => SOURCE_EXPRESSION.test(entry));
@@ -21,7 +42,7 @@ export function frameAncestorSources(value = process.env.PI_WEB_FRAME_ANCESTORS)
     const invalid = entries.filter((entry) => !valid.includes(entry));
     console.warn(`[pi-web] PI_WEB_FRAME_ANCESTORS: ignoring ${invalid.map((entry) => JSON.stringify(entry)).join(", ")}`);
   }
-  return valid;
+  return [...new Set([...valid, ...baseDomainSources()])];
 }
 
 // Documents Pi Web serves for its own frames (the DOCX preview, an SVG
