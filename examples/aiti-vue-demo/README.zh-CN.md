@@ -1,0 +1,50 @@
+# 五子棋 · aiti-devtools 演示页
+
+Vue 3 + Vite 写的 15×15 五子棋。页面里注入了 **aiti-devtools**，所以除了你自己下，也可以把右侧「给 AI 的说明」交给 AI，让它代表你和这个页面对弈。
+
+- 你执黑先手 / 执白后手（页面下方切换），页面电脑执另一色自动应手；
+- 点棋盘格子落子；最后一手有标记，连五高亮；右上角悔棋 / 重开；
+- 右上角「棋力 1–9」调电脑强度：6 是原始启发式，7–9 会算杀招并做 alpha-beta 搜索，1–5 更随性；
+- 页面角落的调试器（准星 Inspect）就是 aiti-devtools 的入口。
+
+## 多语言
+
+界面支持英文、简体中文、繁体中文、韩语。当前语言存在 `pi-locale`（与工作台同一存储键、同一套浏览器语言匹配规则），没有存储值时按浏览器语言判断，仍无匹配就用英文。文案在 `src/i18n/messages/`，每种语言必须与英文包 key 一一对应、`{占位符}` 名称一致，`test/i18n.test.mjs` 会校验这两点。
+
+## 运行
+
+需要 **Node.js 20+**，并先启动 aiti-agent 工作台（默认 `http://127.0.0.1:30141`）。
+
+```bash
+npm install
+npm run dev
+```
+
+打开终端里显示的地址（默认 <http://localhost:5173>）。工作台在别的端口时：
+
+```bash
+AITI_AI_URL=http://127.0.0.1:30142 npm run dev   # dev 实例
+AITI_AI_URL=http://127.0.0.1:20341 npm run dev   # 另一个本地实例
+```
+
+dev server 启动时会把本页的 MCP 端点注册给已安装的 agent（`~/.pi/agent/mcp.json` 等），所以**先起 dev server，再在工作台开新会话**。
+
+## 让 AI 代表你下棋
+
+1. 点页面角落调试器的**准星（Inspect）**；
+2. 点右侧「给 AI 的说明」并确认发送（元素载荷会带上说明文字和 `pageId`）；
+3. AI 自己读棋盘、落子，页面电脑自动应手，直到分出胜负。
+
+说明文字保持短小（Inspect 载荷的文字上限是 512 字符），只写规则、布局、谁执什么和先后手——AI 自己读页面，不在这里教它接口。
+
+## 工程说明
+
+- `src/game.js`：纯规则（落子/胜负/悔棋/电脑棋力分级），零 Vue 依赖；
+- `src/brief.js`：给 AI 的说明（按当前界面语言生成「你执黑/白、先/后手」）；
+- `src/i18n/`：语言注册表、翻译工具与语言包，结构与命名对齐工作台 `lib/i18n/`；
+- `src/App.vue`：棋盘与交互；`window.__gomoku` 只作为页面内部的最小操作面（不写进说明）；
+- `test/`：规则、说明文本与 i18n 的单测（`npm test`）。
+
+## 接入细节（为什么 `inject: false`）
+
+`@aiti-ai/aiti-devtools-vite` 0.1.x 在纯 Vite 项目里会注入两次 launcher（SSR 兜底中间件 + transformIndexHtml），前者把 AI 窗指向同源 cockpit。demo 因此关掉插件的自动注入、在 `vite.config.js` 里自己注入一个 launcher 标签，保证 AI 窗指向 `AITI_AI_URL`（默认 30141）。插件本身仍负责桥、MCP 注册与资产服务。
