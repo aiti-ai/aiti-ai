@@ -10,8 +10,8 @@
  *                                             createSession 报清晰安装指引）
  */
 
-import { join } from "node:path";
-import { chmodSync, existsSync, mkdirSync, readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { OmpSpawnHandle, OMP_SPEC, type AgentStarterLike, type AttachedChildOptions } from "./omp-handle.ts";
 import { capabilitiesFor } from "./fork-rpc/spec.ts";
@@ -90,6 +90,60 @@ function instanceKey(): string {
 function ompCacheDir(): string {
   const root = extCacheDir || process.env.AITI_OMP_CACHE_DIR || join(homedir(), ".cache", "aiti-omp");
   return join(root, `instance-${instanceKey()}`);
+}
+
+/**
+ * omp's native session id journal (record id → omp session id).
+ *
+ * The pi-web record id (placeholder uuid / browser URL) never changes, while omp
+ * generates its own session id at spawn. Reopening an anchored row resumes the
+ * backend session through this map (`--resume <omp id>`). It is a cache-tier file:
+ * losing it only degrades reopen to a fresh omp session, never breaks a live one.
+ */
+const SESSION_ID_JOURNAL_MAX = 1000;
+
+function sessionIdJournalFile(): string {
+  return join(ompCacheDir(), "session-ids.json");
+}
+
+function readSessionIdJournal(): Record<string, string> {
+  try {
+    const doc = JSON.parse(readFileSync(sessionIdJournalFile(), "utf8")) as { map?: unknown };
+    const map = doc && typeof doc === "object" ? doc.map : null;
+    if (!map || typeof map !== "object" || Array.isArray(map)) return {};
+    const out: Record<string, string> = {};
+    for (const [k, v] of Object.entries(map as Record<string, unknown>)) {
+      if (typeof v === "string" && v) out[k] = v;
+    }
+    return out;
+  } catch {
+    return {};
+  }
+}
+
+/** Record the omp id behind a pi-web record id (atomic rewrite, capped). */
+function rememberOmpSessionId(recordId: string, ompId: string): void {
+  const record = recordId?.trim();
+  const native = ompId?.trim();
+  if (!record || !native || record === native) return;
+  try {
+    const map = readSessionIdJournal();
+    if (map[record] === native) return;
+    map[record] = native;
+    const keys = Object.keys(map);
+    for (const stale of keys.slice(0, Math.max(0, keys.length - SESSION_ID_JOURNAL_MAX))) delete map[stale];
+    const file = sessionIdJournalFile();
+    mkdirSync(dirname(file), { recursive: true });
+    const tmp = `${file}.tmp-${process.pid}`;
+    writeFileSync(tmp, JSON.stringify({ version: 1, map }, null, 2), { encoding: "utf8", mode: 0o600 });
+    renameSync(tmp, file);
+  } catch { /* cache write failure must never break a session */ }
+}
+
+function lookupOmpSessionId(recordId: string | undefined): string | undefined {
+  const record = recordId?.trim();
+  if (!record) return undefined;
+  return readSessionIdJournal()[record];
 }
 
 /** Owner-only dir for our files: the gateway token lives in there (bare token file and
@@ -225,11 +279,22 @@ async function startOmp(
     throw new Error("[aiti-omp-agent] 所选 pi 模型需要 aiti-model-gateway（扩展未启用 / 网关不可达 / models.yml 无法合并）——先在扩展管理里启用并刷新模型列表，或改选 omp 自己的模型");
   }
   const env = home ? { ...(options.env ?? {}), PI_CODING_AGENT_DIR: home } : options.env;
-  return OmpSpawnHandle.start({
+  // Reopening an anchored session (placeholder → createSession with the record id):
+  // resume the omp side through the journal. A vanished session makes omp exit before
+  // its ready frame — retry once without --resume instead of failing the open.
+  const resumeId = lookupOmpSessionId(options.sessionId);
+  const base = {
     ...options,
     ...(model ? { model } : {}),
     ...(env ? { env } : {}),
-  } as never, spec);
+  };
+  if (!resumeId) return OmpSpawnHandle.start(base as never, spec);
+  try {
+    return await OmpSpawnHandle.start({ ...base, resumeId } as never, spec);
+  } catch (e) {
+    console.warn(`[aiti-rsec_77135ff3] resume ${resumeId.slice(0, 8)}… failed (${e instanceof Error ? e.message : String(e)}) — starting a fresh omp session`);
+    return OmpSpawnHandle.start(base as never, spec);
+  }
 }
 /** Provider object captured at startup — rescanBackends flips the availability
  *  snapshot in place (same identity keeps the wireB4Rebind/withHostTools closures)
@@ -274,6 +339,8 @@ export default {
           installHint?: string;
           /** Opt-in: host the agent in a detachable wrapper (survives pi-web restarts). */
           detachable?: boolean;
+          /** Durable placeholder anchor for plain-uuid backend ids (see host types). */
+          externalAnchor?: boolean;
           listModels?(): Promise<Array<{ id: string; provider: string; label?: string; hint?: string; badge?: { en: string; zh: string } }>>;
           refreshModels?(): Promise<Array<{ id: string; provider: string; label?: string; hint?: string; badge?: { en: string; zh: string } }>>;
           createSession(options: {
@@ -328,6 +395,7 @@ export default {
             }
             const recordId = (options.sessionId ?? "").trim() || handle.id; // 宿主未下传时 = 适配器自生成的记档 id
             const realId = handle.rpcSessionId;
+            if (recordId && realId) rememberOmpSessionId(recordId, realId); // reopen anchor → --resume
             if (!recordId || !realId || realId === recordId) {
               console.log(`[aiti-omp-agent] B4 rebind skip：record=${recordId ? "有" : "无"} real=${realId ? "有" : "无"}`);
               return;
@@ -349,7 +417,12 @@ export default {
         type: `${spec.id}-spawn`,
         label: spec.label,
         order: spec.order,
-        agentKey: spec.agentKey,
+        // Unique external agent family for durable anchors (the ACP omp backend also
+        // claims "omp"; this backend owns "omp-spawn" = its row agent tag).
+        agentKey: "omp-spawn",
+        // omp generates its own session id (no composite id) → opt into the host's
+        // placeholder anchor so the row survives refreshes/restarts.
+        externalAnchor: true,
         reapable: true, // CLI process spawned by pi-web (idle reap, E6)
         // Model Gateway: rpc — a session runs against the managed agent home, whose
         // merged models.yml carries both the user's omp providers and `aiti-gateway`

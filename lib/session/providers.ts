@@ -218,6 +218,15 @@ export interface SessionProvider {
   readonly detachable?: boolean;
 
   /**
+   * Durable-anchor opt-in for backends whose session id is NOT composite (a plain
+   * uuid the backend itself generates, e.g. omp). The host writes a placeholder
+   * session file at the first turn so the row survives page refreshes and restarts
+   * (uuid = the handle id, extId = "<agentKey>:<handle id>"). Composite-id backends
+   * get anchors through `agentKey` alone and must not set this.
+   */
+  readonly externalAnchor?: boolean;
+
+  /**
    * E6/E13: the provider really spawns a process of its own (ACP / CLI
    * spawners). Such handles are reaped after the shared idle timeout;
    * desktop/socket attachments (`attachOnly`) must leave this false.
