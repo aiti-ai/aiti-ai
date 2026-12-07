@@ -24,6 +24,18 @@ import { externalOrigin } from "@/lib/request-origin";
 
 /** The only path any origin may frame (proxy.ts relaxes frame-ancestors for it). */
 const FRAME_CHECK_PATH = "/frame-check";
+
+/** Trailing-slash-insensitive page key. `skipTrailingSlashRedirect` means Next never normalizes
+ *  `/frame-check/` for us, and an exact comparison missed it: the guide page then fell through to
+ *  the unauthorised-frame branch, which redirected to itself with a longer `redirect` param on every
+ *  hop — an endless loop whose Location header eventually made nginx answer 502. */
+function pageKey(pathname: string): string {
+  const trimmed = pathname.replace(/\/+$/, "");
+  return trimmed === "" ? "/" : trimmed;
+}
+
+/** Longest `redirect` param the guide echoes back (a malformed or looping caller must not grow it). */
+const MAX_REDIRECT_PARAM = 2048;
 import {
   isValidWebSessionToken,
   isValidBasicAuthorization,
@@ -82,7 +94,7 @@ export async function proxy(request: NextRequest) {
 
   // /frame-check is the ONLY page any origin may frame: it explains that the embedding page is not
   // allowed and offers the one-click confirmation link. Everything else keeps the strict policy.
-  if (pathname === FRAME_CHECK_PATH) {
+  if (pageKey(pathname) === FRAME_CHECK_PATH) {
     const response = await routeRequest(request);
     response.headers.set("Content-Security-Policy", "frame-ancestors *");
     response.headers.delete("X-Frame-Options");
@@ -100,10 +112,16 @@ export async function proxy(request: NextRequest) {
     } catch { /* opaque/invalid referer → treated as unknown, falls through to the CSP gate */ }
     const selfOrigin = externalOrigin(request.headers, request.nextUrl.origin);
     if (embedder && embedder !== selfOrigin && !originMayFrame(embedder)) {
-      const real = new URL(request.url);
+      // The guide navigates back here once the embedder is allowed. The path is the app-relative one
+      // (nextUrl.pathname already has the basePath stripped), so the guide stays inside its own
+      // sub-path deployment, and a looping or oversized value is dropped instead of echoed.
+      const appPath = pathname + request.nextUrl.search;
+      const back = appPath.length <= MAX_REDIRECT_PARAM && pageKey(pathname) !== FRAME_CHECK_PATH
+        ? appPath
+        : "/";
       const target = request.nextUrl.clone();
       target.pathname = FRAME_CHECK_PATH;
-      target.search = `?redirect=${encodeURIComponent(real.pathname + real.search)}&from=${encodeURIComponent(embedder)}`;
+      target.search = `?redirect=${encodeURIComponent(back)}&from=${encodeURIComponent(embedder)}`;
       target.hash = "";
       const response = NextResponse.redirect(target);
       // The redirect itself is a frame navigation: name the parent so it is not blocked midway.
@@ -150,7 +168,7 @@ async function routeRequest(request: NextRequest): Promise<Response> {
   // cross-site iframe may not carry the session cookie, and showing a login form inside the guide
   // would hide the explanation the user needs. Everything else (including /allow and the allow
   // POST) keeps the normal authentication gate.
-  if (request.nextUrl.pathname === FRAME_CHECK_PATH || request.nextUrl.pathname === "/api/frame-ancestors/status") {
+  if (pageKey(request.nextUrl.pathname) === FRAME_CHECK_PATH || request.nextUrl.pathname === "/api/frame-ancestors/status") {
     return NextResponse.next();
   }
   // Extension static assets (/api/extensions/<id>/<file>.<js|html|...>): script/img tags
