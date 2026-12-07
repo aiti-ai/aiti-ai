@@ -1199,6 +1199,41 @@ function useFitLabel(text: string, kind: "name" | "path"): [string, any] {
   return [label, ref];
 }
 
+// A directory listing can hold thousands of entries (temp/output dirs). Rendering every row at once
+// freezes the tree: each row carries icons, hover menus and a width measurement. Show a window of
+// rows and append the next page when the sentinel near the bottom scrolls into view (or on click).
+const TREE_PAGE_ROWS = 200;
+function useTreeWindow<T>(items: T[], resetKey?: unknown) {
+  const [limit, setLimit] = useState(TREE_PAGE_ROWS);
+  useEffect(() => { setLimit(TREE_PAGE_ROWS); }, [resetKey]);
+  // A reload may return fewer rows than already revealed (files deleted): never render past the list.
+  useEffect(() => { setLimit((n) => Math.min(n, Math.max(items.length, TREE_PAGE_ROWS))); }, [items.length]);
+  const shown = items.length > limit ? items.slice(0, limit) : items;
+  const remaining = items.length - shown.length;
+  const showMore = useCallback(() => { setLimit((n) => Math.min(items.length, n + TREE_PAGE_ROWS)); }, [items.length]);
+  const moreRef = useRef<HTMLDivElement | null>(null);
+  // Re-observe after each append: a tall viewport keeps the sentinel visible and must keep filling,
+  // while scrolling to the bottom re-enters the rootMargin on the next page.
+  useEffect(() => {
+    const el = moreRef.current;
+    if (!el || remaining <= 0 || typeof IntersectionObserver === "undefined") return;
+    const io = new IntersectionObserver((es) => { if (es.some((e) => e.isIntersecting)) showMore(); }, { rootMargin: "400px 0px" });
+    io.observe(el);
+    return () => io.disconnect();
+  }, [limit, items.length, remaining, showMore]);
+  return { shown, remaining, showMore, moreRef };
+}
+function MoreRow(p: { indent: number; remaining: number; showMore: () => void; moreRef: any; t: TFn }) {
+  return (
+    <div ref={p.moreRef} data-folder-more={p.remaining} style={{ paddingLeft: p.indent, height: 24, display: "flex", alignItems: "center" }}>
+      <button type="button" onClick={p.showMore}
+        style={{ border: "none", background: "none", color: "var(--text-muted)", cursor: "pointer", fontSize: 11, padding: "0 4px", height: 20, borderRadius: 4 }}>
+        {p.t("files.showMore", { count: p.remaining })}
+      </button>
+    </div>
+  );
+}
+
 function TreeNode(o: any) {
   const node=o.node, depth=o.depth, cwd=o.cwd, expanded=o.expanded, onToggle=o.onToggle, onOpenFile=o.onOpenFile, onOpenFolder=o.onOpenFolder, onAtMention=o.onAtMention, onTrash=o.onTrash, onChanged=o.onChanged, gitByPath=o.gitByPath, changedDirs=o.changedDirs, hlPath=o.highlightPath, tt=o.t, root=o.root;
   const isGitRepo: boolean = o.isGitRepo === true; // parent scan says this dir carries its own .git
@@ -1215,6 +1250,7 @@ function TreeNode(o: any) {
   const [children, setChildren] = useState<any[]>(node.children||[]);
   const [loaded, setLoaded] = useState<boolean>(node.loaded||false);
   const [loading, setLoading] = useState(false);
+  const childWindow = useTreeWindow(children, node.fullPath);
   const [hovered, setHovered] = useState(false);
   // Width-aware name label: full name while it fits the actual span width; the
   // head+…+tail fit search only kicks in when the text really overflows.
@@ -1344,10 +1380,11 @@ function TreeNode(o: any) {
       ) : null}
       {(node.isDir && open) ? (
         <div key="tree">
-          {children.map((ch:any)=> <TreeNode key={ch.fullPath} node={ch} depth={depth+1} cwd={cwd} expanded={expanded} refreshSeq={downSeq} onToggle={onToggle} onOpenFile={onOpenFile} onOpenFolder={onOpenFolder} onAtMention={onAtMention} onTrash={onTrash} onChanged={onChanged} onLiveChange={o.onLiveChange} gitByPath={gitByPath} changedDirs={changedDirs} highlightPath={hlPath} t={tt} root={root} showIgnored={showIgnored} selMode={selMode} selSelected={selSelected} onSelectRow={onSelectRow}
+          {childWindow.shown.map((ch:any)=> <TreeNode key={ch.fullPath} node={ch} depth={depth+1} cwd={cwd} expanded={expanded} refreshSeq={downSeq} onToggle={onToggle} onOpenFile={onOpenFile} onOpenFolder={onOpenFolder} onAtMention={onAtMention} onTrash={onTrash} onChanged={onChanged} onLiveChange={o.onLiveChange} gitByPath={gitByPath} changedDirs={changedDirs} highlightPath={hlPath} t={tt} root={root} showIgnored={showIgnored} selMode={selMode} selSelected={selSelected} onSelectRow={onSelectRow}
             isGitRepo={isNestedRepo(childRepos, ch.fullPath)}
             gitScope={isNestedRepo(childRepos, ch.fullPath) ? ch.fullPath : myScope}
             onNestedStatus={onNestedStatus} onGitChanged={onGitChanged} onRequestDiscard={onRequestDiscard} />)}
+          {(childWindow.remaining > 0) ? <MoreRow indent={8+(depth+1)*14} remaining={childWindow.remaining} showMore={childWindow.showMore} moreRef={childWindow.moreRef} t={tt} /> : null}
           {(children.length===0 && loaded) ? <div key="empty" style={{paddingLeft:8+(depth+1)*14,fontSize:11,color:"var(--text-dim)",height:22,display:"flex",alignItems:"center"}}>{tt("files.noFiles")}</div> : null}
         </div>
       ) : null}
@@ -1385,6 +1422,7 @@ export function FolderBrowser(props: any) {
   const cachedListRef = peekList(root0, showIgnored);
   const [root, setRoot] = useState(root0);
   const [roots, setRoots] = useState<any[]>(cachedRootsRef ?? []);
+  const rootWindow = useTreeWindow(roots, root);
   // 可上溯的父目录（后端按允许 file roots 判定；null = 已在可浏览边界，隐藏「上一个目录」按钮）
   const [parent, setParent] = useState<string | null>(cachedListRef?.parentPath ?? null);
   const [loading, setLoading] = useState(!cachedListRef); // Placeholder only without a cached listing (an expanded snapshot alone still counts as a first load).
@@ -2467,10 +2505,13 @@ export function FolderBrowser(props: any) {
         {/* 树（有搜索查询时隐藏，腾位给结果树；对齐 pi-web (!fileSearchOpen || !hasSearchQuery)） */}
         {!hasSearchQuery ? (loading && roots.length===0 ? <div style={{padding:"12px",fontSize:12,color:"var(--text-dim)"}}>{t("files.loading")}</div>
         : roots.length===0 ? <div style={{padding:"12px",fontSize:12,color:"var(--text-dim)"}}>{t("files.noFiles")}</div>
-        : roots.map((node:any)=> <TreeNode key={node.fullPath} node={node} depth={0} cwd={cwd||root} expanded={expanded} refreshKey={refreshKey} onToggle={toggle} onOpenFile={onOpenFile} onOpenFolder={onOpenFolder} onAtMention={onAtMention} onTrash={setPendingTrash} onChanged={doRefresh} onLiveChange={scheduleGit} gitByPath={gitByPath} changedDirs={changedDirs} highlightPath={highlightPath} t={t} root={root} showIgnored={showIgnored} selMode={selMode} selSelected={selectedPaths.has(node.fullPath)} onSelectRow={toggleSelectRow}
+        : <>
+          {rootWindow.shown.map((node:any)=> <TreeNode key={node.fullPath} node={node} depth={0} cwd={cwd||root} expanded={expanded} refreshKey={refreshKey} onToggle={toggle} onOpenFile={onOpenFile} onOpenFolder={onOpenFolder} onAtMention={onAtMention} onTrash={setPendingTrash} onChanged={doRefresh} onLiveChange={scheduleGit} gitByPath={gitByPath} changedDirs={changedDirs} highlightPath={highlightPath} t={t} root={root} showIgnored={showIgnored} selMode={selMode} selSelected={selectedPaths.has(node.fullPath)} onSelectRow={toggleSelectRow}
           isGitRepo={isNestedRepo(rootRepos, node.fullPath)}
           gitScope={isNestedRepo(rootRepos, node.fullPath) ? node.fullPath : root}
-          onNestedStatus={handleNestedStatus} onGitChanged={scheduleGit} onRequestDiscard={requestDiscard} />)) : null}
+          onNestedStatus={handleNestedStatus} onGitChanged={scheduleGit} onRequestDiscard={requestDiscard} />)}
+          {rootWindow.remaining > 0 ? <MoreRow indent={8} remaining={rootWindow.remaining} showMore={rootWindow.showMore} moreRef={rootWindow.moreRef} t={t} /> : null}
+        </>) : null}
       </div>
       {/* 删除确认弹窗（移入系统回收站，可恢复） */}
       {/* Multi-select batch bar (borrow plan §2.6): sticky bottom bar with selected count + actions; rows toggled via checkboxes */}
