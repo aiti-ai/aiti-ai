@@ -55,7 +55,8 @@ export async function resyncDisabledModels(renames: { from: string; to: string }
 }
 
 /** Enable/disable block: provider switch + per-model rows (all provider kinds, incl. combo groups). */
-export function EnabledScopeBlock({ providerId }: { providerId: string }) {
+export function EnabledScopeBlock({ providerId, cwd }: { providerId: string; cwd?: string | null }) {
+  const scopeCwd = typeof cwd === "string" && cwd.trim() ? cwd : null;
   const [view, setView] = useState<EnabledView | null>(null);
   const [loading, setLoading] = useState(true);
   const [pending, setPending] = useState<string | null>(null);
@@ -87,7 +88,7 @@ export function EnabledScopeBlock({ providerId }: { providerId: string }) {
     fetch(apiUrl("/api/models/disabled"), {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({}),
+      body: JSON.stringify(scopeCwd ? { cwd: scopeCwd } : {}),
       cache: "no-store",
     })
       .then((r) => srvFix(r.json()))
@@ -98,9 +99,9 @@ export function EnabledScopeBlock({ providerId }: { providerId: string }) {
       })
       .catch((e) => { if (!deadRef.current) setFailure(String(e && e.message || e)); })
       .finally(() => { if (!deadRef.current) setLoading(false); });
-  }, []);
+  }, [scopeCwd]);
 
-  useEffect(() => { pendingRef.current = null; queuedRef.current = null; load(); }, [load, reloadKey, providerId]);
+  useEffect(() => { pendingRef.current = null; queuedRef.current = null; load(); }, [load, reloadKey, providerId, scopeCwd]);
 
   // 序列化突变：单飞 + 排队一槽（成功返回新视图直接 setView——宿主 PUT 语义）
   const mutate = useCallback((key: string, body: any) => {
@@ -113,7 +114,7 @@ export function EnabledScopeBlock({ providerId }: { providerId: string }) {
         const res = await fetch(apiUrl("/api/models/disabled"), {
           method: "PUT",
           headers: { "content-type": "application/json" },
-          body: JSON.stringify(body),
+          body: JSON.stringify(scopeCwd ? { ...body, cwd: scopeCwd } : body),
         });
         const d = srvFix(await res.json()) as EnabledView & { error?: string; reason?: string };
         if (deadRef.current) return;
@@ -136,7 +137,7 @@ export function EnabledScopeBlock({ providerId }: { providerId: string }) {
         if (queued) mutate(queued.key, queued.body);
       }
     })();
-  }, [cwd]);
+  }, [scopeCwd]);
 
   const provider = view ? view.providers.find((p) => p.id === providerId) || null : null;
   const editable = view?.editable === true;
