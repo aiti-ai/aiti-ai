@@ -21,6 +21,14 @@ export function peekNestedRepos(dir: string): string[] | null {
   pruneNested();
   return cache.get(nestedKey(dir))?.repos ?? null;
 }
+/**
+ * Whether a tree row is one of the scanned repo dirs. Scan results are slash-normalized,
+ * while a row's fullPath keeps the OS separator (Windows), so compare both normalized.
+ */
+export function isNestedRepo(repos: string[], fullPath: string): boolean {
+  const p = normSlash(fullPath);
+  return p !== undefined && repos.includes(p);
+}
 /** Repo dirs (normalized absolute paths) among the direct children of dir; force bypasses the cache. */
 export async function fetchNestedRepos(apiUrlFn: (p: string) => string, dir: string, opts?: { force?: boolean }): Promise<string[]> {
   const key = nestedKey(dir);

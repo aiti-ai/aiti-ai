@@ -27,7 +27,7 @@ import { BranchChipBadge, BranchPanel } from "@aiti-ai/ext-shared/git-ops-client
 import { GitMenu } from "@aiti-ai/ext-shared/git-ops-client/git-menu";
 import { GraphView } from "@aiti-ai/ext-shared/git-ops-client/graph-view";
 import { createGitOpsApi } from "@aiti-ai/ext-shared/git-ops-client/api";
-import { fetchNestedRepos, invalidateNestedRepos, nestedStatusRows, peekNestedRepos } from "./nested-git";
+import { fetchNestedRepos, invalidateNestedRepos, isNestedRepo, nestedStatusRows, peekNestedRepos } from "./nested-git";
 import { ct } from "./comp-i18n";
 import { uiAlert, uiConfirm } from "@aiti-ai/ext-shared/ui-dialogs";
 
@@ -1345,8 +1345,8 @@ function TreeNode(o: any) {
       {(node.isDir && open) ? (
         <div key="tree">
           {children.map((ch:any)=> <TreeNode key={ch.fullPath} node={ch} depth={depth+1} cwd={cwd} expanded={expanded} refreshSeq={downSeq} onToggle={onToggle} onOpenFile={onOpenFile} onOpenFolder={onOpenFolder} onAtMention={onAtMention} onTrash={onTrash} onChanged={onChanged} onLiveChange={o.onLiveChange} gitByPath={gitByPath} changedDirs={changedDirs} highlightPath={hlPath} t={tt} root={root} showIgnored={showIgnored} selMode={selMode} selSelected={selSelected} onSelectRow={onSelectRow}
-            isGitRepo={childRepos.includes(ch.fullPath)}
-            gitScope={childRepos.includes(ch.fullPath) ? ch.fullPath : myScope}
+            isGitRepo={isNestedRepo(childRepos, ch.fullPath)}
+            gitScope={isNestedRepo(childRepos, ch.fullPath) ? ch.fullPath : myScope}
             onNestedStatus={onNestedStatus} onGitChanged={onGitChanged} onRequestDiscard={onRequestDiscard} />)}
           {(children.length===0 && loaded) ? <div key="empty" style={{paddingLeft:8+(depth+1)*14,fontSize:11,color:"var(--text-dim)",height:22,display:"flex",alignItems:"center"}}>{tt("files.noFiles")}</div> : null}
         </div>
@@ -2392,8 +2392,8 @@ export function FolderBrowser(props: any) {
                         onToggle={(fp:string,o:boolean)=>setSearchExpanded(prev=>{ const n=new Set(prev); if(o) n.add(fp); else n.delete(fp); return n; })}
                         onOpenFile={onOpenFile} onOpenFolder={onOpenFolder} onAtMention={onAtMention} onTrash={setPendingTrash} onChanged={doRefresh} onLiveChange={scheduleGit}
                         gitByPath={gitByPath} changedDirs={changedDirs} t={t} root={root} selMode={selMode} selSelected={selectedPaths.has(node.fullPath)} onSelectRow={toggleSelectRow}
-                        isGitRepo={rootRepos.includes(node.fullPath)}
-                        gitScope={rootRepos.includes(node.fullPath) ? node.fullPath : root}
+                        isGitRepo={isNestedRepo(rootRepos, node.fullPath)}
+                        gitScope={isNestedRepo(rootRepos, node.fullPath) ? node.fullPath : root}
                         onNestedStatus={handleNestedStatus} onGitChanged={scheduleGit} onRequestDiscard={requestDiscard} />
                     ))}
                   </div>
@@ -2468,8 +2468,8 @@ export function FolderBrowser(props: any) {
         {!hasSearchQuery ? (loading && roots.length===0 ? <div style={{padding:"12px",fontSize:12,color:"var(--text-dim)"}}>{t("files.loading")}</div>
         : roots.length===0 ? <div style={{padding:"12px",fontSize:12,color:"var(--text-dim)"}}>{t("files.noFiles")}</div>
         : roots.map((node:any)=> <TreeNode key={node.fullPath} node={node} depth={0} cwd={cwd||root} expanded={expanded} refreshKey={refreshKey} onToggle={toggle} onOpenFile={onOpenFile} onOpenFolder={onOpenFolder} onAtMention={onAtMention} onTrash={setPendingTrash} onChanged={doRefresh} onLiveChange={scheduleGit} gitByPath={gitByPath} changedDirs={changedDirs} highlightPath={highlightPath} t={t} root={root} showIgnored={showIgnored} selMode={selMode} selSelected={selectedPaths.has(node.fullPath)} onSelectRow={toggleSelectRow}
-          isGitRepo={rootRepos.includes(node.fullPath)}
-          gitScope={rootRepos.includes(node.fullPath) ? node.fullPath : root}
+          isGitRepo={isNestedRepo(rootRepos, node.fullPath)}
+          gitScope={isNestedRepo(rootRepos, node.fullPath) ? node.fullPath : root}
           onNestedStatus={handleNestedStatus} onGitChanged={scheduleGit} onRequestDiscard={requestDiscard} />)) : null}
       </div>
       {/* 删除确认弹窗（移入系统回收站，可恢复） */}
