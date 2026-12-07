@@ -33,6 +33,8 @@ import { entryToUiMessage, cacheSessionPath, invalidateSessionListCache, openSes
 import { forkSessionBranch, readForkSourceTitle } from "../session-fork.ts";
 import { notifySessionCreated } from "../session-created-notify.ts";
 import { isHandleRunIntentActive, listAllHandles, removeHandle, setHandleRunIntent } from "./handle-store.ts";
+import { resolveHandleRecovery, startHandleQueuedRun, stageHandleRecovery, importHandleQueue } from "./handle-queue-recovery.ts";
+import { loadQueue, type QueueEntryInput } from "../queue-store.ts";
 import { releaseReboundWrapper } from "../agent-starter/index.ts";
 import { inheritForkHosting } from "./fork-hosting.ts";
 import { rememberBridgedCard } from "../web-plugins.ts";
@@ -1042,12 +1044,13 @@ export class HandleSessionAdapter implements WrappedSessionLike {
         }
         return null;
       case "continue_queue":
+        // Backend-owned queue: start draining it exactly like the local wrapper's
+        // runAgentContinue (head becomes the prompt, the rest stay queued). Without
+        // the queueManage capability there is nothing to read or lift — legacy no-op.
+        return startHandleQueuedRun(h);
       case "trash_direct_add":
       case "restore_trash_item":
       case "purge_trash":
-      case "resolve_recovery":
-      case "import_queue":
-      case "stage_recovery":
       case "set_auto_compaction":
       case "set_auto_retry":
       case "abort_compaction":
@@ -1055,10 +1058,44 @@ export class HandleSessionAdapter implements WrappedSessionLike {
       case "extension_ui_input":
         return null;
 
-      case "export_queue":
-        // Full live queue with images (queue-row attachment viewer). Backends that
-        // cannot serve images answer null — same degradation as before.
-        return h.queueExport ? h.queueExport() : null;
+      case "resolve_recovery": {
+        // The sidecar (<session>.queue.json) is host-owned and survives a restart even
+        // when the running queue lives inside a provider process; answer the dialog's
+        // re-queue / discard / re-queue & continue against it (previously a silent
+        // no-op here, so the dialog closed without restoring anything).
+        const keep = Array.isArray(command.keep) ? command.keep.map(String) : [];
+        const discard = Array.isArray(command.discard) ? command.discard.map(String) : [];
+        const file = await resolveSessionPath(h.id).catch(() => null);
+        return await resolveHandleRecovery(h, file ?? null, {
+          keep,
+          discard,
+          continueRun: command.continueRun === true,
+        });
+      }
+
+      case "stage_recovery": {
+        const rawEntries = command.entries as QueueEntryInput[] | undefined;
+        if (!Array.isArray(rawEntries)) throw new Error("stage_recovery requires entries[]");
+        const file = await resolveSessionPath(h.id).catch(() => null);
+        return stageHandleRecovery(file ?? null, rawEntries);
+      }
+
+      case "import_queue": {
+        const rawEntries = command.entries as QueueEntryInput[] | undefined;
+        if (!Array.isArray(rawEntries)) throw new Error("import_queue requires entries[]");
+        return await importHandleQueue(h, rawEntries);
+      }
+
+      case "export_queue": {
+        // Full live queue with images (queue-row attachment viewer) plus the pending
+        // recovery entries from the sidecar — the recovery dialog exports/marks those,
+        // and a backend's queueExport has no recovery representation of its own.
+        const live = h.queueExport ? await h.queueExport() : null;
+        const file = await resolveSessionPath(h.id).catch(() => null);
+        const recovery = file ? loadQueue(file) : [];
+        if (!live && recovery.length === 0) return null;
+        return { live: live?.live ?? [], recovery };
+      }
 
       default:
         this.fail(type);
