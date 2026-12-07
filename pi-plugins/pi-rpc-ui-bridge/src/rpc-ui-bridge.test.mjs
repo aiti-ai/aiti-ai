@@ -450,3 +450,65 @@ test("tui attach: the bind patch engages for sessions started while the bridge i
   assert.equal(b.mode, "rpc", "channel transport keeps the reported mode");
   assert.notEqual(b.uiContext.custom, undefined);
 });
+
+test("socket: the host's replay cue re-sends every open custom after a reconnect", async () => {
+  const { createServer } = await import("node:net");
+  const { mkdtempSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const dir = mkdtempSync(join(tmpdir(), "rpc-ui-replay-"));
+  const path = join(dir, "ui.sock");
+  const server = createServer();
+  const frames = [];
+  let conn = null;
+  server.on("connection", (socket) => {
+    conn = socket;
+    let buf = "";
+    socket.on("data", (chunk) => {
+      buf += chunk.toString("utf8");
+      let idx;
+      while ((idx = buf.indexOf("\n")) >= 0) {
+        const line = buf.slice(0, idx).trim();
+        buf = buf.slice(idx + 1);
+        if (!line) continue;
+        const frame = JSON.parse(line);
+        frames.push(frame);
+        socket.write(`${JSON.stringify({ id: frame.id, kind: "accepted" })}\n`);
+      }
+    });
+  });
+  await new Promise((r) => server.listen(path, r));
+  process.env.PI_RPC_UI_SOCKET = path;
+  try {
+    const pi = mockPi();
+    installRpcUiBridge(pi);
+    await new Promise((r) => setTimeout(r, 30)); // lazy connect lands
+    assert.ok(conn, "the layer connected to the host's ui socket");
+    const opened = __test.openCustom("rc1", () => ({ render: () => ["question?"] }), {}, "socket");
+    await new Promise((r) => setTimeout(r, 20));
+    assert.equal(frames.length, 1);
+    // A pi-web restart takes the socket over and its new host knows nothing of the
+    // frames the old one relayed: the cue makes the layer re-announce the open card.
+    conn.write(`${JSON.stringify({ type: "ui_replay_open" })}\n`);
+    await new Promise((r) => setTimeout(r, 20));
+    assert.equal(frames.length, 2, "the open custom is re-sent on the cue");
+    assert.equal(frames[1].id, "rc1");
+    assert.equal(frames[1].method, "custom");
+    assert.deepEqual(frames[1].lines, ["question?"]);
+    // a settled custom is not replayed (its close frame is the last one sent)
+    __test.cancelAllPendingCustoms("test done");
+    for (let i = 0; i < 50 && frames.length < 3; i += 1) await new Promise((r) => setTimeout(r, 5));
+    assert.equal(frames.length, 3);
+    assert.equal(frames[2].closed, true, "settling sends the close frame");
+    conn.write(`${JSON.stringify({ type: "ui_replay_open" })}\n`);
+    await new Promise((r) => setTimeout(r, 20));
+    assert.equal(frames.length, 3, "settled customs stay out of the replay");
+    assert.deepEqual(await opened, { kind: "settled", value: undefined });
+  } finally {
+    delete process.env.PI_RPC_UI_SOCKET;
+    // The layer's socket is the only open handle: dropping it lets close settle.
+    try { conn?.destroy(); } catch { /* already gone */ }
+    __test.resetForTest();
+    await new Promise((r) => server.close(r));
+  }
+});

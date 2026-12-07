@@ -40,7 +40,7 @@ async function later(ms = 30) {
   await new Promise((r) => setTimeout(r, ms));
 }
 
-/** Connect a mock UI layer; returns {client, received(frames), nextLine(promise)}. */
+/** Connect a mock UI layer; returns {client, received(frames), cues, nextLine(promise)}. */
 async function connectUiLayer(path) {
   const client = connect(path);
   await new Promise((resolve, reject) => {
@@ -48,6 +48,8 @@ async function connectUiLayer(path) {
     client.once("error", reject);
   });
   const received = [];
+  /** Replay cues (ui_replay_open) are the server's hello, not an answer: kept apart. */
+  const cues = [];
   const waiters = [];
   let buf = "";
   client.on("data", (chunk) => {
@@ -58,6 +60,10 @@ async function connectUiLayer(path) {
       buf = buf.slice(idx + 1);
       if (!line) continue;
       const parsed = JSON.parse(line);
+      if (parsed.type === "ui_replay_open") {
+        cues.push(parsed);
+        continue;
+      }
       const w = waiters.shift();
       if (w) w(parsed);
       else received.push(parsed);
@@ -66,6 +72,7 @@ async function connectUiLayer(path) {
   return {
     client,
     received,
+    cues,
     send(obj) {
       client.write(JSON.stringify(obj) + "\n");
     },
@@ -74,6 +81,20 @@ async function connectUiLayer(path) {
     },
   };
 }
+
+test("ui socket: a (re)connected child is asked to replay its open cards", async () => {
+  const child = fakeChild();
+  const h = createHandleForTest(PI_SPEC, "t-ui-replay-cue", child);
+  const dir = mkdtempSync(join(tmpdir(), "aiti-ui-bridge-test-"));
+  const path = join(dir, "ui.sock");
+  h.attachUiBridgeServer(path);
+  const ui = await connectUiLayer(path);
+  await later();
+  // The child's reconnect after a pi-web restart lands on the new server: the cue is
+  // what makes it re-send the frames the dead host relayed, so the page gets the card.
+  assert.deepEqual(ui.cues, [{ type: "ui_replay_open" }]);
+  await h.dispose();
+});
 
 test("ui socket: custom frame → event stream + accepted ack", async () => {
   const child = fakeChild();
