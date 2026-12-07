@@ -2,7 +2,8 @@
  * pi-web extension protocol version — canonical definition (this repo).
  *
  * Purpose:
- *   - extensions declare `"aitiExtProtocol": "1.0"` (string MAJOR.MINOR) in package.json;
+ *   - extensions declare `"piWeb": { "protocol": "1.0", ... }` (string MAJOR.MINOR) in package.json
+ *     (legacy `aitiExtProtocol` is still read as a fallback);
  *   - check scripts / extman / future install screeners share this module's parsing and state computation;
  *   - the host pi-web mirrors the implementation in `lib/ext/protocol.ts` (same semantics; spec in docs/pi-web-ext-protocol.md).
  *

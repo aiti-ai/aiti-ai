@@ -21,7 +21,7 @@
   "devDependencies": {
     "vite": "^6.4.3"
   },
-  "aitiExtProtocol": "1.0",
+  "piWeb": { "protocol": "1.0", "extensions": [{ "id": "aiti-models-import", "entry": "./index.ts" }] },
   "license": "MIT",
   "contentHash": "1771651c1f79ddef",
   "repository": {

@@ -2,7 +2,7 @@
  * aiti-extman · 安装时协议筛查 / 自动升级（**未实现——占位空函数**）。
  *
  * 目标（2026-09-13 用户要求；方案 docs/pi-web-ext-protocol-versioning-plan.md §7）：
- *   安装扩展时读取其 package.json 的 aitiExtProtocol 与目标协议版本，计算迁移跳数；
+ *   On install, read the package.json piWeb.protocol against the target protocol to count migration hops;
  *   运行「筛查程序」静态解析扩展 JS/TS（server entry + client bundle），按版本维护的
  *   特征表识别破坏性特征（示例：ctx.dataDir 使用、旧 registerItems 形态、per-session SSE…）；
  *   能确定性改写的用 codemod 自动升级（改写文件 → 重建产物 → 更新声明 → 部署）；

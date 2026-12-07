@@ -44,16 +44,22 @@ async function handle(req: NextRequest, params: Params): Promise<Response> {
   //      (assets injected into arbitrary pages, e.g. aiti-cpu-meter.js; a cross-origin <script src> sends
   //      Sec-Fetch-Site: cross-site, which the default gate would block → 403 JSON → browser ORB blocks again)
   const { path } = await params.params;
+  if (path.length === 0) return NextResponse.json({ error: "missing extension id" }, { status: 400 });
+  const registry = getRegistry();
+  // Ids may contain "/" (a pi package keeps its full npm name). Resolve the longest
+  // loaded id prefix once; assets and API dispatch both use it.
+  const match = registry.matchExtensionPath(path);
   const publicApiExempt = req.method === "GET"
-    && path.length >= 2
-    && isPublicApiPath(path[0], path.slice(1).join("/"));
+    && match !== null
+    && match.rest.length > 0
+    && isPublicApiPath(match.id, match.rest.join("/"));
   if (path[0] !== "aiti-devtools" && !publicApiExempt && !isApiRequestAllowed(req)) {
     return NextResponse.json({ error: "forbidden" }, { status: 403 });
   }
-  if (path.length === 0) return NextResponse.json({ error: "missing extension id" }, { status: 400 });
 
-  const registry = getRegistry();
-  const [extId, ...rest] = path;
+  if (!match) return NextResponse.json({ error: "not found" }, { status: 404 });
+  const extId = match.id;
+  const rest = match.rest;
 
   // /api/extensions/<id>/assets/<file> — serve files inside the extension dir.
   if (rest[0] === "assets") {

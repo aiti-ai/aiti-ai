@@ -117,11 +117,11 @@ function askAiProtocolUpgrade(id: string, proto: any) {
   const from = proto?.declared ?? (currentLocale() === "zh" ? "（未声明/legacy）" : "(undeclared/legacy)");
   const zhMsg = `【扩展协议升级】把 pi-web 扩展 ${id} 从协议 ${from} 升级到当前 ${proto?.current}。\n` +
     `请走 ext-protocol-upgrade skill：先读 docs/pi-web-ext-protocol.md；本扩展按顺序读迁移手册 ${refs || "（无跳数）"}，` +
-    `改 pi-web-ext/${id}/ 源码并更新 package.json 的 aitiExtProtocol，构建/测试/deploy 后回报。` +
+    `改 pi-web-ext/${id}/ 源码并更新 package.json 的 piWeb.protocol，构建/测试/deploy 后回报。` +
     (proto?.detail ? `\n现状：${proto.detail}` : "");
   const enMsg = `[Extension protocol upgrade] Upgrade pi-web extension ${id} from protocol ${from} to current ${proto?.current}.\n` +
     `Use the ext-protocol-upgrade skill: read docs/pi-web-ext-protocol.md first; read the migration handbooks in order ${refs || "(none skipped)"}, ` +
-    `edit pi-web-ext/${id}/ source and bump aitiExtProtocol in package.json, then build/test/deploy and report back.` +
+    `edit pi-web-ext/${id}/ source and bump piWeb.protocol in package.json, then build/test/deploy and report back.` +
     (proto?.detail ? `\nCurrent state: ${proto.detail}` : "");
   const msg = currentLocale() === "zh" ? zhMsg : enMsg;
   invokeHelper({ helperId: "ext-protocol-upgrade", extId: SELF_ID, extName: "aiti-extman", message: msg, contextLabel: t("ext.protocolUpgradeCtx", { id }) });
@@ -876,6 +876,12 @@ function ExtManContent(): any {
       ? status.extraExtensionsRoots.map((p: string) => ({ label: "extra", value: shortenPath(p) }))
       : []),
     ...(status.devExtensionsRoot ? [{ label: "dev", value: shortenPath(status.devExtensionsRoot) }] : []),
+    ...((status.piPlugins?.candidates?.length ?? 0) > 0
+      ? [{
+          label: "pi-plugin",
+          value: `${status.piPlugins.candidates.length} · ${(status.piPlugins.locations || []).map((l: any) => l.kind).join(", ")}`,
+        }]
+      : []),
     { label: "bundled", value: shortenPath(status.bundledExtensionsRoot) },
     { label: "data", value: shortenPath(status.dataRoot) },
   ] : [];

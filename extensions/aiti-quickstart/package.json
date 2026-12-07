@@ -21,7 +21,7 @@
   "soulI18n": {
     "en": "A blank slate is nothing to fear; your first sentence starts here."
   },
-  "aitiExtProtocol": "1.0",
+  "piWeb": { "protocol": "1.0", "extensions": [{ "id": "aiti-quickstart", "entry": "./index.ts" }] },
   "license": "MIT",
   "contentHash": "b360bc280c364dca",
   "dependencies": {
