@@ -92,8 +92,10 @@ const RUNTIME_PROVIDERS_KEY = "__piModelsComboRuntimeProviders";
  *  v8 (2026-09-07): temporary disable (enabled:false) — provider (no proxy/models hidden), key (out of rotation), model (hidden/skipped as combo member).
  *  v9 (2026-11-30): cross-process sharing — request rows may carry cool/penalty/penaltyClear decision fields;
  *      status() merges remote cooldowns/penalties and adds stickyTtlMin / statsSource / pinnedLocal;
- *      globalThis gains statusReady / statusMeta. */
-const ENGINE_VERSION = 9;
+ *      globalThis gains statusReady / statusMeta.
+ *  v10 (2026-12-07): models.json `disabledModels` denylist — explicit provider/model refs hidden
+ *      from every list; combo member resolution and explicit model choices stay resolvable. */
+const ENGINE_VERSION = 10;
 /** combo provider 的识别标记（models.json provider 级 "combo": true）。 */
 
 // --------------------------------------------------------------------
@@ -427,17 +429,41 @@ function mountRefreshToGlobal(): void {
 // --------------------------------------------------------------------
 // models.json reader (mtime-aware)
 // --------------------------------------------------------------------
-let modelsCache: { providers: Record<string, any>; mtime: number } = null!;
+let modelsCache: { providers: Record<string, any>; disabledModels: string[]; mtime: number } = null!;
 
-function loadModelsJson(): { providers: Record<string, any>; mtime: number } {
+function normalizeDisabledModels(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return [];
+  const out = new Set<string>();
+  for (const entry of raw) {
+    if (typeof entry !== "string") continue;
+    const ref = entry.trim();
+    if (!ref || ref.includes("*")) continue;
+    const slash = ref.indexOf("/");
+    if (slash <= 0 || slash >= ref.length - 1) continue;
+    out.add(ref);
+  }
+  return [...out];
+}
+
+/** Exact `provider/modelId` match — the list stores explicit refs only (no globs). */
+export function matchesDisabledPattern(pattern: string, provider: string, id: string): boolean {
+  if (!pattern || !provider || !id) return false;
+  return pattern === `${provider}/${id}`;
+}
+
+function loadModelsJson(): { providers: Record<string, any>; disabledModels: string[]; mtime: number } {
   try {
     const st = statSync(MODELS_PATH);
     if (modelsCache && st.mtimeMs === modelsCache.mtime) return modelsCache;
     const parsed = JSON.parse(readFileSync(MODELS_PATH, "utf8"));
-    modelsCache = { providers: parsed.providers ?? {}, mtime: st.mtimeMs };
+    modelsCache = {
+      providers: parsed.providers ?? {},
+      disabledModels: normalizeDisabledModels(parsed.disabledModels),
+      mtime: st.mtimeMs,
+    };
     return modelsCache;
   } catch {
-    return modelsCache || { providers: {}, mtime: 0 };
+    return modelsCache || { providers: {}, disabledModels: [], mtime: 0 };
   }
 }
 
@@ -466,7 +492,11 @@ function loadAllowlist(): Map<string, Set<string>> {
   }
 }
 
-function isVisibleModel(model: { provider: string; id: string }): boolean {
+export function isVisibleModel(model: { provider: string; id: string }): boolean {
+  // models.json `disabledModels` denylist (shared with pi-web): disabled models leave every list,
+  // but combo member resolution and explicit choices do not consult this filter.
+  const disabled = loadModelsJson().disabledModels;
+  if (disabled.some((pattern) => matchesDisabledPattern(pattern, model.provider, model.id))) return false;
   const pcfg = loadModelsJson().providers?.[model.provider];
   // provider 级禁用（enabled:false）→ 该 provider 全部模型从可用列表隐藏（临时禁用不删除）
   if (pcfg && pcfg.enabled === false) return false;
