@@ -27,6 +27,12 @@ export const CH_STDOUT = 1;
 export const CH_STDERR = 2;
 export const CH_CTRL = 3;
 export const CH_PEER_STDIN = 4;
+/**
+ * Component-UI frames (the agent's `ctx.ui.custom` socket), relayed as raw bytes.
+ * Served by the wrapper so a parked card lives in its journal — a host restart
+ * loses nothing and every attached instance sees the same request.
+ */
+export const CH_UI = 5;
 
 /** Upper bound for one frame payload. A larger frame means a corrupt stream. */
 export const MAX_FRAME_BYTES = 32 * 1024 * 1024;
@@ -112,6 +118,11 @@ export type HelloFrame = {
   journalFrames?: number;
   /** Number of currently attached writer clients (multi-writer wrappers). */
   writers?: number;
+  /**
+   * This wrapper serves the agent's UI socket itself (ch5). A host that sees this
+   * must NOT serve one of its own: frames are relayed, and it owns no card state.
+   */
+  uiRelay?: boolean;
 };
 
 /** wrapper → client: spawning the agent command failed (ENOENT etc.). */
