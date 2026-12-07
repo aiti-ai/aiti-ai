@@ -194,6 +194,20 @@ export async function serviceTunnelsMiddleware(request: Request): Promise<ExtMid
         headers: { "cache-control": "no-store" },
       }) };
     }
+    // Everything this vhost serves is an embedder (the injected aiti-devtools launcher opens
+    // Pi Web's AI window in an iframe, and CSP frame-ancestors is origin-scoped). Registering
+    // the vhost origin here is what makes "expose a local page" also mean "that page may frame
+    // Pi Web" — without it every exposed demo page shows Chrome's blank frame-ancestors refusal.
+    // Persisted by the host (lib/frame-ancestors-store.ts) so a restart keeps the allow-list.
+    if (decision.kind !== "deny") {
+      try {
+        const origin = new URL(externalPageUrl(request)).origin;
+        const allow = (globalThis as Record<string, unknown>).__piWebAllowFrameAncestor;
+        // 1h sliding window: every served request renews it, so an actively used vhost stays
+        // allowed while an abandoned one lapses (no silent permanent widening of the policy).
+        if (typeof allow === "function") (allow as (source: string, ttlMs?: number) => void)(origin, 60 * 60 * 1000);
+      } catch { /* best effort: a malformed vhost host must not break proxying */ }
+    }
     switch (decision.kind) {
       case "deny":
         return { handled: true, response: new Response(`service-tunnels: ${decision.body}`, {

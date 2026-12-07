@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
+import { usePathname } from "next/navigation";
 import { apiUrl } from "@/lib/base-path";
 import { translateMessage } from "@/lib/i18n/format";
 import { resolveBrowserLocale } from "@/lib/i18n/registry";
@@ -133,6 +134,7 @@ function CopyButton({ label, doneLabel, value }: { label: string; doneLabel: str
  * banner with the retry pointer.
  */
 export function BootReconcileGate() {
+  const pathname = usePathname();
   // Strings follow the host UI language (which itself defaults to the browser's),
   // so a first run in any locale explains the install in that locale.
   const t = useMemo(() => {
@@ -182,6 +184,10 @@ export function BootReconcileGate() {
     void cycle();
     return () => { live = false; };
   }, [state?.state]);
+
+  // /frame-check is the embed guide shown inside a foreign iframe: a fixed, blurred install
+  // overlay would hide the explanation the user needs, so the gate never renders there.
+  if (pathname && pathname.replace(/\/+$/, "").endsWith("/frame-check")) return null;
 
   if (!state || dismissed) return null;
 
