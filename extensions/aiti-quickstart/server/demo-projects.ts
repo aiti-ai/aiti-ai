@@ -58,8 +58,13 @@ export interface DemoItemState {
   name: string;
   dir: string;
   path: string;
-  state: "created" | "existing" | "updated";
+  /** blocked = a newer release exists but the folder has local changes (force replaces it). */
+  state: "created" | "existing" | "updated" | "blocked";
   version?: string;
+  /** Version the manifest offers (present when an update exists). */
+  availableVersion?: string;
+  /** Why an update was not applied: local edits, or the folder was not released by us. */
+  blockedReason?: "modified" | "unowned";
 }
 
 export interface DemoStatus {
@@ -620,8 +625,15 @@ async function treeHashOfZip(zipFile: string): Promise<string | null> {
   }
 }
 
-/** Find or release: existing folders are reused verbatim; only missing ones are downloaded. */
-export async function releaseDemos(ctx: ExtApiCtx): Promise<ReleaseResult> {
+export interface ReleaseOptions {
+  /** Force-replace these ids even when the folder has local changes (default: none). */
+  force?: string[];
+}
+
+/** Find or release: existing folders are reused, untouched ones upgraded, edited ones blocked. */
+export async function releaseDemos(ctx: ExtApiCtx, options: ReleaseOptions = {}): Promise<ReleaseResult> {
+  const forceAll = (options.force ?? []).includes("*");
+  const forceIds = new Set((options.force ?? []).filter((id) => typeof id !== "*"));
   const env = process.env;
   const root = demoRoot();
   const documents = documentsDir();
@@ -671,11 +683,42 @@ export async function releaseDemos(ctx: ExtApiCtx): Promise<ReleaseResult> {
     const dir = safeDirName(id);
     const final = join(root, dir);
     const record = stored.demos[id];
+    const force = forceAll || forceIds.has(id);
+
+    if (!fs.existsSync(final)) {
+      const zip = await ensureZip(spec, resolvedBase, mirror, cacheDir);
+      const staging = join(root, `.staging-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`);
+      fs.mkdirSync(staging, { recursive: true });
+      try {
+        await extractZip(zip, staging);
+        const top = fs.readdirSync(staging).filter((name) => !name.startsWith("."));
+        if (top.length !== 1) throw new DemoError(`zip 结构异常（顶层应只有 1 个目录，实际 ${top.length} 个）`, 502);
+        const inner = join(staging, top[0]);
+        if (!fs.statSync(inner).isDirectory()) throw new DemoError("zip 顶层不是目录", 502);
+        if (fs.existsSync(final)) {
+          items.push({ id, name: spec.name || id, dir, path: final, state: "existing" });
+          continue;
+        }
+        fs.renameSync(inner, final);
+        const tree = treeHash(final) ?? undefined;
+        items.push({ id, name: spec.name || id, dir, path: final, state: "created", ...(spec.version ? { version: spec.version } : {}) });
+        stored.demos[id] = {
+          ...(spec.version ? { version: spec.version } : {}),
+          sha256: spec.sha256,
+          dir,
+          releasedAt: Date.now(),
+          ...(tree ? { tree } : {}),
+          ...(manifest.source?.commit ? { source: manifest.source.commit } : {}),
+        };
+      } finally {
+        fs.rmSync(staging, { recursive: true, force: true });
+      }
+      continue;
+    }
 
     // Older releases recorded no tree hash. Recognize an untouched folder by comparing it
-    // with the zip we still have cached under that release's sha256; equal → adopt the hash
-    // (so future releases can update it), different → leave the folder alone.
-    if (record && !record.tree && fs.existsSync(final)) {
+    // with the zip we still have cached under that release's sha256; equal → adopt the hash.
+    if (record && !record.tree) {
       const cached = join(cacheDir, `${dir}-${String(record.sha256).slice(0, 12)}.zip`);
       if (fs.existsSync(cached)) {
         const expected = await treeHashOfZip(cached);
@@ -684,47 +727,8 @@ export async function releaseDemos(ctx: ExtApiCtx): Promise<ReleaseResult> {
       }
     }
 
-    // Update path: the folder exists, we released it, and the user has not edited it
-    // (recorded tree hash still matches). Previous copy stays as .prev-<dir>.
-    if (fs.existsSync(final) && record?.tree) {
-      const unchanged = treeHash(final) === record.tree;
-      if (unchanged && record.sha256 !== spec.sha256) {
-        const zip = await ensureZip(spec, resolvedBase, mirror, cacheDir);
-        const staging = join(root, `.staging-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`);
-        fs.mkdirSync(staging, { recursive: true });
-        try {
-          await extractZip(zip, staging);
-          const top = fs.readdirSync(staging).filter((name) => !name.startsWith("."));
-          if (top.length !== 1) throw new DemoError(`zip 结构异常（顶层应只有 1 个目录，实际 ${top.length} 个）`, 502);
-          const inner = join(staging, top[0]);
-          if (!fs.statSync(inner).isDirectory()) throw new DemoError("zip 顶层不是目录", 502);
-          const prev = join(root, `.prev-${dir}`);
-          fs.rmSync(prev, { recursive: true, force: true });
-          fs.renameSync(final, prev);
-          fs.renameSync(inner, final);
-          const tree = treeHash(final) ?? undefined;
-          stored.demos[id] = {
-            ...(spec.version ? { version: spec.version } : {}),
-            sha256: spec.sha256,
-            dir,
-            releasedAt: Date.now(),
-            ...(tree ? { tree } : {}),
-            ...(manifest.source?.commit ? { source: manifest.source.commit } : {}),
-          };
-          items.push({ id, name: spec.name || id, dir, path: final, state: "updated", ...(spec.version ? { version: spec.version } : {}) });
-          continue;
-        } finally {
-          fs.rmSync(staging, { recursive: true, force: true });
-        }
-      }
-      items.push({
-        id, name: spec.name || id, dir, path: final, state: "existing",
-        ...(record.version ? { version: record.version } : {}),
-      });
-      continue;
-    }
-
-    if (fs.existsSync(final)) {
+    const sameRelease = record?.sha256 === spec.sha256;
+    if (sameRelease) {
       items.push({
         id, name: spec.name || id, dir, path: final, state: "existing",
         ...(record?.version ? { version: record.version } : {}),
@@ -732,6 +736,20 @@ export async function releaseDemos(ctx: ExtApiCtx): Promise<ReleaseResult> {
       continue;
     }
 
+    const unchanged = !!record?.tree && treeHash(final) === record.tree;
+    const reason: "modified" | "unowned" = record ? "modified" : "unowned";
+    if (!unchanged && !force) {
+      // A newer release exists but the folder carries local changes: report it, replace nothing.
+      items.push({
+        id, name: spec.name || id, dir, path: final, state: "blocked",
+        ...(record?.version ? { version: record.version } : {}),
+        ...(spec.version ? { availableVersion: spec.version } : {}),
+        blockedReason: reason,
+      });
+      continue;
+    }
+
+    // Update (or force-replace): previous copy stays as .prev-<dir>.
     const zip = await ensureZip(spec, resolvedBase, mirror, cacheDir);
     const staging = join(root, `.staging-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`);
     fs.mkdirSync(staging, { recursive: true });
@@ -741,13 +759,11 @@ export async function releaseDemos(ctx: ExtApiCtx): Promise<ReleaseResult> {
       if (top.length !== 1) throw new DemoError(`zip 结构异常（顶层应只有 1 个目录，实际 ${top.length} 个）`, 502);
       const inner = join(staging, top[0]);
       if (!fs.statSync(inner).isDirectory()) throw new DemoError("zip 顶层不是目录", 502);
-      if (fs.existsSync(final)) {
-        items.push({ id, name: spec.name || id, dir, path: final, state: "existing" });
-        continue;
-      }
+      const prev = join(root, `.prev-${dir}`);
+      fs.rmSync(prev, { recursive: true, force: true });
+      fs.renameSync(final, prev);
       fs.renameSync(inner, final);
       const tree = treeHash(final) ?? undefined;
-      items.push({ id, name: spec.name || id, dir, path: final, state: "created", ...(spec.version ? { version: spec.version } : {}) });
       stored.demos[id] = {
         ...(spec.version ? { version: spec.version } : {}),
         sha256: spec.sha256,
@@ -756,6 +772,10 @@ export async function releaseDemos(ctx: ExtApiCtx): Promise<ReleaseResult> {
         ...(tree ? { tree } : {}),
         ...(manifest.source?.commit ? { source: manifest.source.commit } : {}),
       };
+      items.push({
+        id, name: spec.name || id, dir, path: final, state: "updated",
+        ...(spec.version ? { version: spec.version } : {}),
+      });
     } finally {
       fs.rmSync(staging, { recursive: true, force: true });
     }
