@@ -11,6 +11,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { apiUrl } from "./host-shim";
 import { ct } from "./comp-i18n";
+import { uiConfirm } from "@aiti-ai/ext-shared/ui-dialogs";
 import { createGitOpsApi } from "@aiti-ai/ext-shared/git-ops-client/api";
 import type { FolderGit } from "./git-toolbar";
 import { pickWorkItemHeader, prependHeader } from "./wi-pick";
@@ -150,26 +151,33 @@ export function CommitPlanDialog(p: { root: string; git: FolderGit; onClose: () 
     const remaining = groups.slice(startIdx);
     if (remaining.length === 0) return;
     const messages = remaining.map((g, i) => `${startIdx + i + 1}. ${g.message} (${g.files.length})`).join("\n");
-    if (!window.confirm(ct("git.planConfirm", { count: remaining.length }) + "\n" + messages)) return;
-    setBusy(true); setError(null); setResult(null); setRolled(false);
-    (async () => {
-      // plan 落盘（state 层）→ 引擎逐笔执行（断点语义）
-      await fetch(apiUrl("/api/extensions/aiti-folder/git-plan-save"), {
-        method: "POST", headers: { "content-type": "application/json" },
-        body: JSON.stringify({ cwd: p.root, baseHEAD, groups: groups.map((g) => ({ id: g.key, files: g.files, message: g.message, state: "pending" })), excluded }),
-      }).catch(() => {});
-      const r = await api.planExecute(p.root, remaining.map((g) => ({ files: g.files, message: g.message })));
-      if (r.status !== 200) { setError(r.data?.error ?? "HTTP " + r.status); return; }
-      const d = r.data as { ok: boolean; completed: number; failedGroup: number | null; shas: string[]; error?: string };
-      const failedAbs = d.failedGroup != null ? startIdx + d.failedGroup : null;
-      setResult({ completed: startIdx + d.completed, failedGroup: failedAbs, shas: d.shas ?? [] });
-      if (d.ok) {
-        p.git.refresh();
-        p.onClose();
-      } else {
-        setError(d.error ?? "");
-      }
-    })().finally(() => setBusy(false));
+    void uiConfirm({
+      title: ct("git.planTitle"),
+      message: ct("git.planConfirm", { count: remaining.length }) + "\n" + messages,
+      confirmText: ct("git.planExecute"),
+      cancelText: ct("files.cancel"),
+    }).then((ok) => {
+      if (!ok) return;
+      setBusy(true); setError(null); setResult(null); setRolled(false);
+      (async () => {
+        // Persist the plan (state layer), then let the engine commit group by group.
+        await fetch(apiUrl("/api/extensions/aiti-folder/git-plan-save"), {
+          method: "POST", headers: { "content-type": "application/json" },
+          body: JSON.stringify({ cwd: p.root, baseHEAD, groups: groups.map((g) => ({ id: g.key, files: g.files, message: g.message, state: "pending" })), excluded }),
+        }).catch(() => {});
+        const r = await api.planExecute(p.root, remaining.map((g) => ({ files: g.files, message: g.message })));
+        if (r.status !== 200) { setError(r.data?.error ?? "HTTP " + r.status); return; }
+        const d = r.data as { ok: boolean; completed: number; failedGroup: number | null; shas: string[]; error?: string };
+        const failedAbs = d.failedGroup != null ? startIdx + d.failedGroup : null;
+        setResult({ completed: startIdx + d.completed, failedGroup: failedAbs, shas: d.shas ?? [] });
+        if (d.ok) {
+          p.git.refresh();
+          p.onClose();
+        } else {
+          setError(d.error ?? "");
+        }
+      })().finally(() => setBusy(false));
+    });
   }, [groups, busy, api, p.root, p.git, p.onClose, baseHEAD, excluded]);
 
   const rollback = useCallback(() => {

@@ -19,6 +19,7 @@
 import { useEffect, useRef, useState, apiUrl, t } from "./host-shim";
 import { usePresent } from "@aiti-ai/ext-shared/ext-float-dock-lite";
 import { launchAndShowCandidates } from "./entry";
+import { uiAlert } from "@aiti-ai/ext-shared/ui-dialogs";
 
 const EXT_API = "/api/extensions/aiti-updater";
 const UPDATER_KEY = "aiti-updater:panel";
@@ -103,11 +104,11 @@ export function UpdaterPanelSlot(props?: any): any {
     fetch(apiUrl(EXT_API + "/prefetch"), { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" })
       .then((r) => r.json())
       .then((j) => {
-        if (j?.error) { alert(j.error); return; }
+        if (j?.error) { void uiAlert({ message: j.error, kind: "error" }); return; }
         setDl({ status: "running" });
         attachPrefetchStream();
       })
-      .catch((e) => alert(String(e)))
+      .catch((e) => void uiAlert({ message: String(e), kind: "error" }))
       .finally(() => { setBusy(false); loadPreflight(); });
   };
 

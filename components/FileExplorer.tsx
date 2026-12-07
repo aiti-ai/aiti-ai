@@ -6,6 +6,7 @@ import { DownloadIcon, FolderOpenIcon, FolderPlusIcon, MentionIcon, MentionPathI
 import { SidebarMenu, SidebarMenuQuestion, type SidebarMenuAnchor, type SidebarMenuItem } from "./SidebarMenu.tsx";
 import { DismissButton } from "./DismissButton.tsx";
 import { apiUrl } from "@/lib/base-path";
+import { hostConfirm } from "@/lib/host-confirm";
 import {
   getFileDirectory,
   getFileName,
@@ -552,7 +553,10 @@ export function TreeNode({
     if (!pendingLinkTarget) return;
     // A link to `/`, `~` or a parent of the project opens far more than a
     // sibling folder, and a cloned repository can contain one.
-    if (node.outsideLinkEncloses && !window.confirm(t("files.allowEnclosingLinkConfirm", { target: pendingLinkTarget }))) {
+    if (node.outsideLinkEncloses && !(await hostConfirm({
+      message: t("files.allowEnclosingLinkConfirm", { target: pendingLinkTarget }),
+      confirmText: t("common.confirm"),
+    }))) {
       return;
     }
     setAllowingLink(true);

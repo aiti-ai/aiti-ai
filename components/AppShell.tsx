@@ -224,6 +224,8 @@ import {
 } from "@/lib/pi-web-session-store";
 import { piWebToastService } from "@/lib/pi-web-toast-store";
 import { HostToastHost } from "./HostToastHost.tsx";
+import { HostConfirmDialog } from "./HostConfirmDialog.tsx";
+import { hostConfirm } from "@/lib/host-confirm";
 import {
   getDefaultRightPanelWidth,
   getRightPanelMaxWidth,
@@ -3332,29 +3334,41 @@ const renderAgentsBadge = (badge: { count: number; running: boolean }, mobile: b
   }, [longLivedTabIds, isMobile, panelStripIds, revealFileTabOnOpen]);
 
   const performCloseFileTab = useCallback((tabId: string) => {
+    const finishClose = () => {
+      setFileTabs((prev) => {
+        const next = prev.filter((t) => t.id !== tabId);
+        if (next.length === 0 && terminalTabs.length === 0 && agentTabs.length === 0) setRightPanelOpen(false);
+        return next;
+      });
+      setActiveFileTabId((cur) => {
+        if (cur !== tabId) return cur;
+        const remaining = fileTabs.filter((t) => t.id !== tabId);
+        return remaining.at(-1)?.id ?? terminalTabs.at(-1)?.id ?? lastAgentTabId(agentTabs);
+      });
+    };
     const closing = fileTabs.find((t) => t.id === tabId);
     if (closing?.kind === "folder" && closing.filePath) {
       recordFolder(closing.filePath, "remove");
     }
     // A file with unsaved edits asks first; closing its tab ends the edit.
     const fileTab = tabId.startsWith("file:") ? fileTabs.find((tab) => tab.id === tabId) : undefined;
-    if (fileTab?.filePath) {
-      if (
-        hasUnsavedFileDraft(fileTab.filePath)
-        && !window.confirm(translate("files.discardEdit", { file: fileTab.label }))
-      ) return;
-      endFileDraft(fileTab.filePath);
+    const draftPath = fileTab?.filePath;
+    if (draftPath) {
+      if (hasUnsavedFileDraft(draftPath)) {
+        void hostConfirm({
+          message: translate("files.discardEdit", { file: fileTab.label }),
+          confirmText: translate("common.discard"),
+          danger: true,
+        }).then((ok) => {
+          if (!ok) return;
+          endFileDraft(draftPath);
+          finishClose();
+        });
+        return;
+      }
+      endFileDraft(draftPath);
     }
-    setFileTabs((prev) => {
-      const next = prev.filter((t) => t.id !== tabId);
-      if (next.length === 0 && terminalTabs.length === 0 && agentTabs.length === 0) setRightPanelOpen(false);
-      return next;
-    });
-    setActiveFileTabId((cur) => {
-      if (cur !== tabId) return cur;
-      const remaining = fileTabs.filter((t) => t.id !== tabId);
-      return remaining.at(-1)?.id ?? terminalTabs.at(-1)?.id ?? lastAgentTabId(agentTabs);
-    });
+    finishClose();
   }, [fileTabs, terminalTabs, recordFolder, agentTabs, translate]);
 
   const handleCloseFileTab = useCallback((tabId: string) => {
@@ -6932,6 +6946,8 @@ const renderAgentsBadge = (badge: { count: number; running: boolean }, mobile: b
     {/* Host-unified toast rendering (pi-web.toast service queue; top-right,
         auto-dismisses) */}
     <HostToastHost />
+    {/* In-page confirmation for host actions (never window.confirm) */}
+    <HostConfirmDialog />
     </>
     </ExtSlotsProvider>
   );

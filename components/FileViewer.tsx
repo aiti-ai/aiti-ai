@@ -359,6 +359,7 @@ export function lightweightSourceRows(sourceLines: string[], targetLines: FileLi
 // TTL, are random and irreversible, and expire (never reuse a permanent steady-state token —
 // once it lands in an access-log path it leaks forever).
 import { buildTicketUrl, fetchFileGet } from "@/lib/file-tickets";
+import { hostConfirm } from "@/lib/host-confirm";
 
 /** React hook: resolve a short-lived ticket URL for consumers that can only use GET URLs (<img>/<video>/EventSource). */
 
@@ -1995,13 +1996,19 @@ function TextFileViewer({
     if (current) updateDisplayMode(current.returnMode);
   }, [filePath, updateDisplayMode]);
 
-  const confirmDiscard = useCallback(() => {
+  const confirmDiscard = useCallback(async () => {
     return !isFileDraftDirty(getFileDraft(filePath))
-      || window.confirm(t("files.discardEdit", { file: getFileName(filePath) }));
+      || await hostConfirm({
+        message: t("files.discardEdit", { file: getFileName(filePath) }),
+        confirmText: t("common.discard"),
+        danger: true,
+      });
   }, [filePath, t]);
 
   const cancelEditing = useCallback(() => {
-    if (confirmDiscard()) finishEditing();
+    void confirmDiscard().then((ok) => {
+      if (ok) finishEditing();
+    });
   }, [confirmDiscard, finishEditing]);
 
   const saveDraft = useCallback(async () => {
@@ -2048,7 +2055,7 @@ function TextFileViewer({
 
   // Back to the file as it is on disk, dropping the draft (after asking).
   const reloadDraft = useCallback(async () => {
-    if (!confirmDiscard()) return;
+    if (!(await confirmDiscard())) return;
     const confirmed = getFileDraft(filePath);
     if (!confirmed) return;
     const { revision, text } = confirmed;

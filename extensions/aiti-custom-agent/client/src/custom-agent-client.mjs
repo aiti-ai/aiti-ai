@@ -8,6 +8,7 @@
  *
  * export default function register(ctx) { registerCustomAgentClient(ctx, { extId: "aiti-custom-agent" }); }
  */
+import { uiConfirm } from "@aiti-ai/ext-shared/ui-dialogs";
 
 const DRIVER_OPTIONS = [
 	{ value: "generic", label: "通用命令（one-shot：任务文本走 stdin）" },
@@ -495,7 +496,7 @@ export function registerCustomAgentClient(ctx, config) {
 					h("button", {
 						disabled: busy != null,
 						onClick: async () => {
-							if (!window.confirm(`${t("删除自定义后端「")}${m.label}」(${m.id})？`)) return;
+							if (!(await uiConfirm({ title: t("删除"), message: `${t("删除自定义后端「")}${m.label}」(${m.id})？`, confirmText: t("删除"), danger: true }))) return;
 							await call(`del:${m.id}`, `/agents/${m.id}`, { method: "DELETE" }, t("已删除"));
 						},
 					}, t("删除")),

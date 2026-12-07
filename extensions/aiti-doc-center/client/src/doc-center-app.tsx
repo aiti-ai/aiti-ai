@@ -13,6 +13,7 @@ import { apiUrl, appendText, openFile, extSvc, t } from "./host-shim";
 import { buildAtText, openNewSessionWithExtSvc } from "@aiti-ai/ext-shared/new-session-cwd";
 import { usePresent, useGate, DockBody, openFloat, closePanel } from "@aiti-ai/ext-shared/ext-float-dock";
 import { zoomFactorOf } from "@aiti-ai/ext-shared/popup-anchor";
+import { uiAlert, uiPrompt } from "@aiti-ai/ext-shared/ui-dialogs";
 
 const API = (p: string) => apiUrl("/api/extensions/aiti-doc-center" + p);
 
@@ -260,13 +261,13 @@ function DocCenterDialog({ onClose, initialUnder, embedded }: { onClose: () => v
     finally { if (liveRef.current) setLoading(false); }
   }, [q, tagSel, dirFilter, sort, under]);
   const renameTag = useCallback(async (key: string) => {
-    const nk = window.prompt(t("dc.renameTagPrompt"), key);
+    const nk = await uiPrompt({ message: t("dc.renameTagPrompt"), value: key });
     if (!nk || nk === key) return;
     try {
       const d = await fetch(API("/tags/rename"), { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ key, newKey: nk }) }).then((r) => r.json());
       if (d?.ok) { void refreshTags(); void fetchPage(0, false); }
-      else window.alert(t("dc.renameFail") + ((d && d.error) || "?"));
-    } catch (e: any) { window.alert(t("dc.renameFail") + (e.message || e)); }
+      else void uiAlert({ title: t("dc.renameTagPrompt"), message: t("dc.renameFail") + ((d && d.error) || "?"), kind: "error" });
+    } catch (e: any) { void uiAlert({ title: t("dc.renameTagPrompt"), message: t("dc.renameFail") + (e.message || e), kind: "error" }); }
   }, [refreshTags, fetchPage]);
   // M5：标签清单导出（markdown 下载）
   const exportTags = useCallback(() => {

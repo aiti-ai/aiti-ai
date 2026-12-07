@@ -9,6 +9,7 @@
  */
 import { __setCtx, apiUrl, extSvc, t } from "./host-shim";
 import { UpdaterPanelSlot } from "./panel";
+import { uiAlert } from "@aiti-ai/ext-shared/ui-dialogs";
 
 const EXT_API = "/api/extensions/aiti-updater";
 const UPDATER_KEY = "aiti-updater:panel";
@@ -33,7 +34,7 @@ export async function launchAndShowCandidates(launchUrl: string, ph: Window | nu
   const sourcePage = { url: location.href.split("?tk=")[0], title: document.title };
   try { j = await fetch(launchUrl, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ...(exposeMode ? { exposeMode } : {}), source: sourcePage }) }).then((r) => r.json()); } catch (e) {
     try { ph?.close(); } catch {}
-    alert(zh ? "启动失败：" + String(e).slice(0, 120) : "Launch failed: " + String(e).slice(0, 120));
+    void uiAlert({ message: zh ? "启动失败：" + String(e).slice(0, 120) : "Launch failed: " + String(e).slice(0, 120), kind: "error" });
     return;
   }
   if (j?.setupHint) {
@@ -43,14 +44,14 @@ export async function launchAndShowCandidates(launchUrl: string, ph: Window | nu
     const tb = [...document.querySelectorAll("button")].find((b) =>
       /Service ports|服务端口/.test(b.title || "") || /Service ports|服务端口/.test(b.getAttribute("aria-label") || ""));
     if (tb) tb.click();
-    alert(zh
+    void uiAlert({ message: zh
       ? `「${j.provider}」隧道需要先配置 —— 已为您打开 Service ports & tunnels 面板，请在 Tunnels 中添加该隧道（面板里的配置会直接生效），然后重新点 Update。`
-      : `Tunnel "${j.provider}" needs setup — the Service ports & tunnels panel is now open; add the tunnel there (panel config applies directly), then press Update again.`);
+      : `Tunnel "${j.provider}" needs setup — the Service ports & tunnels panel is now open; add the tunnel there (panel config applies directly), then press Update again.`, kind: "warn" });
     return;
   }
   if (j?.error) {
     try { ph?.close(); } catch {}
-    alert(zh ? "启动失败：" + j.error + (j.detail ? "（" + j.detail + "）" : "") : "Launch failed: " + j.error + (j.detail ? " (" + j.detail + ")" : ""));
+    void uiAlert({ message: zh ? "启动失败：" + j.error + (j.detail ? "（" + j.detail + "）" : "") : "Launch failed: " + j.error + (j.detail ? " (" + j.detail + ")" : ""), kind: "error" });
     return;
   }
   const urls = j?.urls || [];

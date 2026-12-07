@@ -44,6 +44,9 @@ globalThis.document ??= Object.assign(new EventTarget(), { visibilityState: "vis
 globalThis.requestAnimationFrame ??= (cb) => setTimeout(() => cb(0), 0);
 globalThis.cancelAnimationFrame ??= (id) => clearTimeout(id);
 globalThis.window ??= new EventTarget();
+// useAgentSession schedules retries through window.setTimeout; keep it live so mock timers apply.
+globalThis.window.setTimeout ??= (...args) => globalThis.setTimeout(...args);
+globalThis.window.clearTimeout ??= (id) => globalThis.clearTimeout(id);
 
 const json = (body, status = 200) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
 const settle = async () => { for (let index = 0; index < 10; index++) await new Promise((resolve) => setImmediate(resolve)); };

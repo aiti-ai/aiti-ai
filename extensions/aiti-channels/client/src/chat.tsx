@@ -13,6 +13,7 @@
  */
 import { useState, useEffect, useRef, useCallback } from "react";
 import { apiUrl, t } from "./host-shim";
+import { uiConfirm } from "@aiti-ai/ext-shared/ui-dialogs";
 import { btnStyle, cardStyle, inp, sectionTitle, chip } from "./channels-app";
 
 const API = (p: string) => apiUrl(p);
@@ -192,12 +193,14 @@ export function TabChat({ instance, projects }: { instance: string; projects?: s
                     <button type="button" title={t("删除会话")} style={{ border: "none", background: "none", cursor: "pointer", color: "#dc2626", fontSize: 11, padding: "0 4px" }}
                       onClick={(e) => {
                         e.stopPropagation();
-                        if (!window.confirm(t("确认删除该会话？"))) return;
-                        void (async () => {
-                          const r = await fetch(API(`/api/extensions/aiti-channels/mgmt/projects/${encodeURIComponent(project)}/sessions/${encodeURIComponent(s.id)}?instance=${encodeURIComponent(instance)}`), { method: "DELETE" });
-                          const d = await r.json().catch(() => ({ ok: false }));
-                          if (d.ok) { setSelId(null); setHistory([]); void loadSessions(project); } else setErr(d.error || "delete failed");
-                        })();
+                        void uiConfirm({ title: t("删除会话"), message: t("确认删除该会话？"), confirmText: t("删除"), cancelText: t("取消"), danger: true }).then((ok) => {
+                          if (!ok) return;
+                          void (async () => {
+                            const r = await fetch(API(`/api/extensions/aiti-channels/mgmt/projects/${encodeURIComponent(project)}/sessions/${encodeURIComponent(s.id)}?instance=${encodeURIComponent(instance)}`), { method: "DELETE" });
+                            const d = await r.json().catch(() => ({ ok: false }));
+                            if (d.ok) { setSelId(null); setHistory([]); void loadSessions(project); } else setErr(d.error || "delete failed");
+                          })();
+                        });
                       }}>×</button>
                   )}
                 </div>

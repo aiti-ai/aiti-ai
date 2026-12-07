@@ -1,6 +1,7 @@
 "use client";
 
 import { apiUrl } from "@/lib/base-path";
+import { hostConfirm } from "@/lib/host-confirm";
 import { useCallback, useEffect, useMemo, useState, type CSSProperties } from "react";
 import { useI18n } from "@/hooks/useI18n";
 import { useIsMobile } from "@/hooks/useIsMobile";
@@ -194,7 +195,19 @@ export function AgentsConfig({
   const savedDraft = mode === "create" ? createdDraft : selected ? editableProfile(selected) : null;
   const dirty = !loading && mode !== "view" && savedDraft !== null
     && !sameSettingsDraft(withSortedTools(draft), withSortedTools(savedDraft));
-  const confirmDiscardDraft = () => !dirty || window.confirm(t("settings.discardChanges"));
+  const confirmDiscardDraft = (then: () => void) => {
+    if (!dirty) {
+      then();
+      return;
+    }
+    void hostConfirm({
+      message: t("settings.discardChanges"),
+      confirmText: t("common.discard"),
+      danger: true,
+    }).then((ok) => {
+      if (ok) then();
+    });
+  };
 
   const loadProfiles = useCallback(async (preferredKey?: string) => {
     setLoading(true);
@@ -299,42 +312,46 @@ export function AgentsConfig({
   }, [cwd, trustKey]);
 
   const selectProfile = (profile: SubagentProfile) => {
-    if (!confirmDiscardDraft()) return;
-    setSelectedKey(profileKey(profile));
-    setDraft(editableProfile(profile));
-    setMode(isWritableScope(profile.scope) ? "edit" : "view");
-    if (isWritableScope(profile.scope)) setTargetScope(profile.scope);
-    setError(null);
+    confirmDiscardDraft(() => {
+      setSelectedKey(profileKey(profile));
+      setDraft(editableProfile(profile));
+      setMode(isWritableScope(profile.scope) ? "edit" : "view");
+      if (isWritableScope(profile.scope)) setTargetScope(profile.scope);
+      setError(null);
+    });
   };
 
   const beginCreate = () => {
-    if (!confirmDiscardDraft()) return;
-    let name = "custom-agent";
-    let suffix = 2;
-    while (profiles.some((profile) => profile.name === name)) name = `custom-agent-${suffix++}`;
-    const created = { ...EMPTY_PROFILE, name, displayName: name };
-    setSelectedKey(null);
-    setDraft(created);
-    setCreatedDraft(created);
-    setMode("create");
-    setTargetScope("global");
-    setError(null);
+    confirmDiscardDraft(() => {
+      let name = "custom-agent";
+      let suffix = 2;
+      while (profiles.some((profile) => profile.name === name)) name = `custom-agent-${suffix++}`;
+      const created = { ...EMPTY_PROFILE, name, displayName: name };
+      setSelectedKey(null);
+      setDraft(created);
+      setCreatedDraft(created);
+      setMode("create");
+      setTargetScope("global");
+      setError(null);
+    });
   };
 
   const beginDuplicate = () => {
-    if (!selected || !confirmDiscardDraft()) return;
-    const name = duplicateProfileName(selected.name, profiles);
-    const duplicated = {
-      ...editableProfile(selected),
-      name,
-      displayName: t("agents.copyName", { name: selected.displayName }),
-    };
-    setSelectedKey(null);
-    setDraft(duplicated);
-    setCreatedDraft(duplicated);
-    setMode("create");
-    setTargetScope(isWritableScope(selected.scope) ? selected.scope : "global");
-    setError(null);
+    if (!selected) return;
+    confirmDiscardDraft(() => {
+      const name = duplicateProfileName(selected.name, profiles);
+      const duplicated = {
+        ...editableProfile(selected),
+        name,
+        displayName: t("agents.copyName", { name: selected.displayName }),
+      };
+      setSelectedKey(null);
+      setDraft(duplicated);
+      setCreatedDraft(duplicated);
+      setMode("create");
+      setTargetScope(isWritableScope(selected.scope) ? selected.scope : "global");
+      setError(null);
+    });
   };
 
   const save = async () => {
@@ -361,7 +378,13 @@ export function AgentsConfig({
 
   const remove = async () => {
     if (!selected || !isWritableScope(selected.scope)) return;
-    if (!window.confirm(t("agents.deleteConfirm", { name: selected.displayName }))) return;
+    const ok = await hostConfirm({
+      title: t("agents.delete"),
+      message: t("agents.deleteConfirm", { name: selected.displayName }),
+      confirmText: t("agents.delete"),
+      danger: true,
+    });
+    if (!ok) return;
     setSaving(true);
     setError(null);
     try {
