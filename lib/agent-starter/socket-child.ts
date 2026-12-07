@@ -25,6 +25,7 @@ import {
   CH_STDERR,
   CH_STDOUT,
   CH_STDIN,
+  CH_UI,
   FrameParser,
   decodeControl,
   encodeControl,
@@ -67,6 +68,8 @@ export type SocketChildOptions = {
   replayBytes?: number;
   /** Writers already attached at handshake (hello.writers; absent/1 = just us). */
   writers?: number;
+  /** Handshake said the wrapper serves the agent's UI socket (hello.uiRelay). */
+  uiRelay?: boolean;
 };
 
 /**
@@ -90,6 +93,8 @@ export class SocketChild extends EventEmitter {
   readonly replayBytes: number;
   /** Writers already attached at handshake (hello.writers; 1 = just us). */
   readonly writers: number;
+  /** The wrapper serves the agent's UI socket; drives `ui` (ch5) instead of a local server. */
+  readonly uiRelay: boolean;
 
   readonly stdin: Writable;
   readonly stdout: PassThrough;
@@ -102,7 +107,11 @@ export class SocketChild extends EventEmitter {
    * consumers that ignore it are unaffected (the wrapper only forwards there).
    */
   readonly peerStdin: PassThrough;
-  /** In upstream Node, `stdout`/`stderr` may be null for non-pipe stdio — wrapper children always have pipes. */
+  /**
+   * Component-UI bytes relayed by the wrapper (ch5): the agent's `ctx.ui.custom`
+   * socket traffic, verbatim. Written by the UI layer via `writeUi`.
+   */
+  readonly ui: PassThrough;  /** In upstream Node, `stdout`/`stderr` may be null for non-pipe stdio — wrapper children always have pipes. */
   readonly stdio: Array<Writable | PassThrough | null>;
 
   exitCode: number | null = null;
@@ -138,10 +147,14 @@ export class SocketChild extends EventEmitter {
     this.spawnargs = options.spawnargs ?? [];
     this.replayBytes = options.replayBytes ?? 0;
     this.writers = options.writers ?? 1;
+    this.uiRelay = options.uiRelay === true;
 
     this.stdout = new PassThrough();
     this.stderr = new PassThrough();
     this.peerStdin = new PassThrough();
+    // Component-UI bytes from the wrapper (ch5). Only fed when uiRelay is on;
+    // a byte stream, not parsed here — the UI layer owns its protocol.
+    this.ui = new PassThrough();
     this.stdin = new Writable({
       write: (chunk, _encoding, callback) => this.writeStdin(chunk as Buffer, callback),
       final: (callback) => {
@@ -265,6 +278,16 @@ export class SocketChild extends EventEmitter {
 
   // ---- internals ---------------------------------------------------------
 
+  /** Send bytes to the agent's UI socket through the wrapper (relay mode only). */
+  writeUi(payload: Buffer | string): boolean {
+    if (this.closed || this.exitCode !== null) return false;
+    try {
+      return this.socket.write(encodeFrame(CH_UI, Buffer.isBuffer(payload) ? payload : Buffer.from(payload, "utf8")));
+    } catch {
+      return false;
+    }
+  }
+
   private writeStdin(chunk: Buffer, callback: (error?: Error | null) => void): void {
     if (this.closed || this.exitCode !== null) {
       callback();
@@ -321,6 +344,12 @@ export class SocketChild extends EventEmitter {
     }
     if (frame.channel === CH_STDERR) {
       this.stderr.write(frame.payload);
+      return;
+    }
+    if (frame.channel === CH_UI) {
+      // Nothing here interprets these bytes: they belong to the UI layer, which
+      // may be mid-card or idle. Ordering is the wrapper's job.
+      this.ui.write(frame.payload);
       return;
     }
     if (frame.channel === CH_PEER_STDIN) {
