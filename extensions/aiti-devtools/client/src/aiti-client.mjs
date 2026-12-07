@@ -151,12 +151,25 @@ export default function register(ctx) {
   // ---------- 宿主协议（host-protocol.js 公共库）加载 + 适配注册 ----------
   // 协议解析/候选/去重/ack 全在公共库；此处只注册 UI 适配（占位符插入/发送描述/消息处理）。
   function loadHostProtocolScript() {
-    if (window.AitiHostProtocol) { initHostProtocol(); if (hp) hp.sendReady(); scheduleOrphanStrip(); return; }
+    if (window.AitiHostProtocol) { initHostProtocol(); if (hp) hp.sendReady(); scheduleOrphanStrip(); maybeAutoConnectAiWindow(); return; }
     const s = document.createElement("script");
     s.src = apiUrl("/api/extensions/aiti-devtools/host-protocol.js");
-    s.onload = () => { initHostProtocol(); registerAdapters(); if (hp) hp.sendReady(); scheduleOrphanStrip(); };
+    s.onload = () => { initHostProtocol(); registerAdapters(); if (hp) hp.sendReady(); scheduleOrphanStrip(); maybeAutoConnectAiWindow(); };
     s.onerror = () => console.error("[aiti] host-protocol.js 加载失败");
     document.head.appendChild(s);
+  }
+  /** AI-window entry: a launcher-opened AI window carries `pageId` / `__dbg_aiwin` in the ORIGINAL
+   *  URL. Bare landing pages (no session) never mount the toolbar slot, so the toolbar useEffect
+   *  never calls connectBridge() and reportAiPage() stays without identity — the bridge then lists
+   *  this window only as a synthetic `ai-<id>/host` row and every page_exec times out after 15s.
+   *  Connect eagerly once host-protocol is up; connectBridge() is idempotent. */
+  function maybeAutoConnectAiWindow() {
+    try {
+      const nav = (performance.getEntriesByType && performance.getEntriesByType("navigation")[0]) || null;
+      const orig = (nav && nav.name) || location.href;
+      if (orig.indexOf("__dbg_aiwin=") < 0 && !/[?&]pageId=/.test(orig)) return;
+      connectBridge();
+    } catch (e) {}
   }
   function registerAdapters() {
     hpAdapters.insertPlaceholder = insertPlaceholder; // React textarea 占位符插入（见下）
@@ -291,7 +304,13 @@ export default function register(ctx) {
   // 不误判为 AI 弹窗（否则向 opener 报消息触发宿主孤儿清理被秒关）；无标记回落 window 自身
   // （自管理语义：postMessage 自发自收，pi-web 根页面自身就有 launcher/routing）
   function hasAiwinMark() {
-    try { return String(window.location.hash || "").indexOf("__dbg_aiwin=") >= 0; } catch (e) { return false; }
+    try { if (String(window.location.hash || "").indexOf("__dbg_aiwin=") >= 0) return true; } catch (e) {}
+    // Next.js rewrites the address bar to its canonical route after hydration and drops the hash;
+    // the navigation entry keeps the original URL (same rule as host-protocol aiHost / bridge-client).
+    try {
+      const nav = (performance.getEntriesByType && performance.getEntriesByType("navigation")[0]) || null;
+      return !!(nav && nav.name && String(nav.name).indexOf("__dbg_aiwin=") >= 0);
+    } catch (e) { return false; }
   }
   function launcherHost() {
     // 缓存 __dbgAiHostWin：SPA（Next.js）会剥 URL hash——mark 只在首次判定时存在，后续心跳
