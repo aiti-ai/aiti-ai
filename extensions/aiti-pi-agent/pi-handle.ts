@@ -262,6 +262,22 @@ interface PendingUI {
   method: string;
 }
 
+/** The ch5 surface of a wrapper-hosted child whose handshake said `uiRelay`.
+ *  Null for an older wrapper (no bit): that child's UI socket is served by the
+ *  host, so the direct-socket paths still own it. */
+export function uiRelaySurfaceOf(child: unknown): { ui: NodeJS.ReadableStream; writeUi: (b: Buffer | string) => boolean } | null {
+  const c = child as {
+    uiRelay?: unknown;
+    ui?: unknown;
+    writeUi?: unknown;
+  } | null | undefined;
+  if (!c || c.uiRelay !== true) return null;
+  const ui = c.ui as NodeJS.ReadableStream | undefined;
+  const writeUi = c.writeUi as ((b: Buffer | string) => boolean) | undefined;
+  if (!ui || typeof writeUi !== "function") return null;
+  return { ui, writeUi: writeUi.bind(child) };
+}
+
 /** Ui-bridge socket path recorded at spawn time in the agent-starter registry
  *  (wrapper spawn writes it so attach facades on other pi-web instances can reach
  *  the socket as peer clients). Missing/ unreadable → null: the attach facade then
@@ -706,6 +722,18 @@ export class PiSpawnHandle extends RpcChildHost {
       awaitWarmup: true,
       warmupTimeoutMs: ATTACH_WARMUP_TIMEOUT_MS,
     });
+    // Ui relay: the wrapper serves the child's UI socket itself and carries the
+    // frames on ch5, replaying its journal in the handshake we just read. Adopting
+    // it any other way leaves this handle blind to a card the child is still
+    // waiting on: the page keeps rendering the panel from its own state, every
+    // `extension_ui_input` misses (pendingCustomUI is empty) and the block is
+    // never answerable again.
+    const relaySurface = uiRelaySurfaceOf(opts.child);
+    if (relaySurface) {
+      console.log(`[aiti-pi-agent] attach ${opts.sessionId.slice(0, 8)} → ui relay (wrapper serves the socket)`);
+      handle.attachUiBridgeRelay(relaySurface);
+      return handle;
+    }
     // Cross-instance argument completions: the ui socket server lives in whichever
     // pi-web instance spawned the wrapper — or, after that instance died, in the
     // first instance that took the listen over. Join it as a peer client when it

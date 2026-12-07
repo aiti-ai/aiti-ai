@@ -1371,6 +1371,20 @@ function ensureRefreshCss(): void {
 export function FolderBrowser(props: any) {
   const dense = props.dense === true; // sidebar 窄容器形态（FolderDockBlock）：工具栏横向可滚
   useEffect(()=>{ ensureRefreshCss(); }, []);
+// Transient success feedback (e.g. "moved to trash ✓"): clear uploadMsg after 3s and drop the timer on unmount so the notice never sticks around.
+useEffect(()=>{
+  return ()=>{ if (msgTimerRef.current) { clearTimeout(msgTimerRef.current); msgTimerRef.current = null; } };
+}, []);
+const setTimedMsg = useCallback((msg: any, ms = 3000)=>{
+  if (msgTimerRef.current) { clearTimeout(msgTimerRef.current); msgTimerRef.current = null; }
+  setUploadMsg(msg);
+  if (msg && msg.ok) {
+    msgTimerRef.current = setTimeout(()=>{
+      setUploadMsg(null);
+      msgTimerRef.current = null;
+    }, ms);
+  }
+}, []);
   // 本 folder 的「显示忽略项」开关（单 folder 粒度；开启后请求带 showIgnored=1，忽略条目置灰显示）
   const showIgnored = props.showIgnored === true;
   // v3 dock 头单行化（方案 pi-web-dock-header-toolbar-plan §2.8）：传 dockItemKey = 本实例
@@ -1399,6 +1413,7 @@ export function FolderBrowser(props: any) {
   const [changesOpen, setChangesOpen] = useState(false);
   const [uploadBusy, setUploadBusy] = useState(false);
   const [uploadMsg, setUploadMsg] = useState<any>(null);
+  const msgTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [plusOpen, setPlusOpen] = useState(false);
   // dock 模式 + 按钮的头行锚点（face 经 request payload 传入；非 dock 模式用 plusRef 工具栏锚点）
   const [plusAnchor, setPlusAnchor] = useState<{ left: number; right: number; top: number; bottom: number } | null>(null);
@@ -1488,7 +1503,7 @@ export function FolderBrowser(props: any) {
   const toggleTabPin = () => {
     toggleFolderPin(root0);
     setUiTick((n) => n + 1);
-    setUploadMsg({ ok: isFolderPinned(root0) ? t("files.pinDone") : t("files.unpinDone") });
+    setTimedMsg({ ok: isFolderPinned(root0) ? t("files.pinDone") : t("files.unpinDone") });
   };
   // 关闭当前 folder 面板/tab（无脏状态，直接关；批量关闭见 batchCloseTabs）
   const closeCurrentTab = () => { if (isDockPanel) closePanel(panelKey); else closeFileTabs([tabId]); };
@@ -1508,7 +1523,7 @@ export function FolderBrowser(props: any) {
     });
     if (targets.length === 0) return;
     closeFileTabs(targets.map((x) => x.id));
-    setUploadMsg({ ok: t("files.batchClosed", { count: targets.length }) });
+    setTimedMsg({ ok: t("files.batchClosed", { count: targets.length }) });
   };
   // ── 文件搜索（对齐 pi-web 原版 FileExplorer）：/api/file-index 复用 @ mention 缓存索引，
   // 结果 buildSearchTree 折叠成树（预展开含匹配的祖先目录；有查询时替换普通树）──
@@ -1555,7 +1570,7 @@ export function FolderBrowser(props: any) {
       const r = await fetch(apiUrl("/api/extensions/aiti-folder/trash"), { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ paths: [...selectedPaths] }) });
       const d = await r.json().catch(() => ({}));
       if (!r.ok || !d.ok) { setUploadMsg({ err: d.error || ("HTTP " + r.status) }); return; }
-      setUploadMsg({ ok: t("sidebar.batchTrashDone", { n: selectedPaths.size }) });
+      setTimedMsg({ ok: t("sidebar.batchTrashDone", { n: selectedPaths.size }) });
       setSelectedPaths(new Set());
       invalidateEntries(root);
       setRefreshKey(k => k + 1); // the /api/git/status effect depends on refreshKey — badges re-pull with it
@@ -1797,7 +1812,7 @@ export function FolderBrowser(props: any) {
   // 复制路径（对齐文件顶栏「复制路径」；结果走头部通知位，失败显错误）
   const doCopyRoot = useCallback(()=>{
     copyTextToClipboard(root).then(
-      ()=>{ setUploadMsg({ ok: t("files.copyDone") }); setMoreOpen(false); },
+      ()=>{ setTimedMsg({ ok: t("files.copyDone") }); setMoreOpen(false); },
       ()=>{ setUploadMsg({ err: t("files.copyFailed") }); setMoreOpen(false); }
     );
   }, [root]);
@@ -1812,7 +1827,7 @@ export function FolderBrowser(props: any) {
       if(!r.ok || !d.ok){ setUploadMsg({ err: d.error || t("files.renameFailed") }); return; }
       const parent = root.slice(0, root.lastIndexOf("/")) || "/";
       setMoreOpen(false); setMoreRename(false); setMoreRenameName("");
-      setUploadMsg({ ok: t("files.renameSuccess") });
+      setTimedMsg({ ok: t("files.renameSuccess") });
       onOpenFolder(parent + "/" + n, n);
     }catch(e:any){ setUploadMsg({ err: e && e.message ? e.message : String(e) }); }
     finally{ setMoreBusy(false); }
@@ -1990,7 +2005,7 @@ export function FolderBrowser(props: any) {
   const handleGitIgnore = useCallback(async (rel: string) => {
     try {
       await folderGit.ignoreAdd(rel);
-      setUploadMsg({ ok: t("files.gitIgnoreDone") + " ✓" });
+      setTimedMsg({ ok: t("files.gitIgnoreDone") + " ✓" });
     } catch (e:any) { setUploadMsg({ err: e && e.message ? e.message : String(e) }); }
     doRefresh();
   }, [folderGit, doRefresh]);
@@ -2036,7 +2051,7 @@ export function FolderBrowser(props: any) {
       if(!r.ok || !d.ok) { setUploadMsg({err:d.error||("HTTP "+r.status)}); }
       else if (d.errors && d.errors.length) { setUploadMsg({err:(d.errors[0].error)||t("files.trashFailed")}); }
       else {
-        setUploadMsg({ ok: t("files.trashDone")+" ✓" });
+        setTimedMsg({ ok: t("files.trashDone")+" ✓" });
         setRefreshKey(k=>k+1);
         if(pendingTrash.isDir) setExpanded(p=>{ const n=new Set(p); n.delete(pendingTrash.path); return n; });
       }
@@ -2057,7 +2072,7 @@ export function FolderBrowser(props: any) {
       const d = await r.json().catch(()=>({}));
       if(!r.ok || !d.ok) { setUploadMsg({err:d.error||("HTTP "+r.status)}); }
       else {
-        setUploadMsg({ ok:(kind==="file"?t("files.newFile"):t("files.newFolder"))+" ✓" });
+        setTimedMsg({ ok:(kind==="file"?t("files.newFile"):t("files.newFolder"))+" ✓" });
         done();
         setRefreshKey(k=>k+1);
         if(kind==="file" && d.path) onOpenFile(d.path);
@@ -2302,7 +2317,7 @@ export function FolderBrowser(props: any) {
             </div>
           ) : null}
           {moreInfoOpen ? <EntryInfoModal path={root} onClose={()=>setMoreInfoOpen(false)} t={t} onOpenFolder={onOpenFolder} /> : null}
-          {moreTransfer ? <TransferDialog path={root} cwd={cwd} root={root} mode={moreTransfer} t={t} onClose={()=>setMoreTransfer(false)} onMoved={(newPath)=>{ setMoreTransfer(false); if(moreTransfer==="copy"){ setUploadMsg({ ok: t("files.copyDoneAction")+" ✓" }); return; } if(newPath && newPath!==root){ saveExpandedSnapshot(root, expanded); setParent(null); setRoot(newPath); setExpanded(loadExpandedSnapshot(newPath) ?? new Set()); if(onOpenFolder) onOpenFolder(newPath, lastSeg(newPath) || undefined); } else { doRefresh(); } }} /> : null}
+          {moreTransfer ? <TransferDialog path={root} cwd={cwd} root={root} mode={moreTransfer} t={t} onClose={()=>setMoreTransfer(false)} onMoved={(newPath)=>{ setMoreTransfer(false); if(moreTransfer==="copy"){ setTimedMsg({ ok: t("files.copyDoneAction")+" ✓" }); return; } if(newPath && newPath!==root){ saveExpandedSnapshot(root, expanded); setParent(null); setRoot(newPath); setExpanded(loadExpandedSnapshot(newPath) ?? new Set()); if(onOpenFolder) onOpenFolder(newPath, lastSeg(newPath) || undefined); } else { doRefresh(); } }} /> : null}
       {dockHoist && moreRename ? (
         <div onClick={(e)=>{ if(e.target===e.currentTarget) setMoreRename(false); }} style={{ position:"fixed", inset:0, zIndex:400, background:"rgba(0,0,0,0.35)", display:"flex", alignItems:"center", justifyContent:"center" }}>
           <div style={{ width:"min(420px,92vw)", background:"var(--bg-panel)", border:"1px solid var(--border)", borderRadius:8, boxShadow:"0 8px 32px rgba(0,0,0,0.3)", padding:12, display:"flex", flexDirection:"column", gap:8 }}>
