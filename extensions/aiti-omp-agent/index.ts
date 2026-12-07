@@ -11,13 +11,14 @@
  */
 
 import { join } from "node:path";
-import { existsSync, readFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { OmpSpawnHandle, OMP_SPEC, type AgentStarterLike, type AttachedChildOptions } from "./omp-handle.ts";
 import { capabilitiesFor } from "./fork-rpc/spec.ts";
 import { ensureGatewayToken } from "./gateway-model-group.ts";
 import {
   GATEWAY_PROVIDER_ID,
+  gatewayModelsYmlProvider,
   invalidateOmpCatalog,
   managedAgentHome,
   normalizeOmpModelRef,
@@ -26,7 +27,6 @@ import {
   setManagedAgentHome,
   syncOmpAgentHome,
   toPickerEntries,
-  type OmpModelsYmlProvider,
 } from "./omp-agent-home.ts";
 import { resolveForkCli } from "./fork-rpc/cli-resolve.ts";
 import { spawnEnvFeature, spawnDisplayEnvFeature, spawnCommandFeature, spawnArgsPrefixFeature, captureSpawnEnvFeatures, spawnFeatureI18nEn } from "@aiti-ai/ext-shared/agent-spawn-env";
@@ -92,24 +92,18 @@ function ompCacheDir(): string {
   return join(root, `instance-${instanceKey()}`);
 }
 
-let piModelsCache: { at: number; models: unknown } | null = null;
-
-/**
- * Model fields omp's models.yml schema accepts and we actually need.
- *
- * Deliberately narrow: pi's `compat` block carries values omp rejects (measured:
- * `compat.thinkingFormat: "deepseek"` fails validation and DISABLES every custom
- * provider in the file, so a session silently falls back to the built-in catalog),
- * and `cost`/`samplingParams` are irrelevant for a gateway-served model.
- */
-function ompModelFields(m: any): Record<string, unknown> {
-  return {
-    ...(Number.isFinite(m?.contextWindow) ? { contextWindow: Number(m.contextWindow) } : {}),
-    ...(Number.isFinite(m?.maxTokens) ? { maxTokens: Number(m.maxTokens) } : {}),
-    ...(m?.reasoning === true ? { reasoning: true } : {}),
-    ...(Array.isArray(m?.input) ? { input: m.input.map(String) } : {}),
-  };
+/** Owner-only dir for our files: the gateway token lives in there (bare token file and
+ *  the managed models.yml). Best-effort on filesystems without POSIX modes. */
+function ensurePrivateDir(dir: string): void {
+  try {
+    mkdirSync(dir, { recursive: true, mode: 0o700 });
+    chmodSync(dir, 0o700);
+  } catch {
+    /* non-POSIX filesystem */
+  }
 }
+
+let piModelsCache: { at: number; models: unknown } | null = null;
 
 /** pi model catalog (models.json first — it carries the advanced config — then the host
  *  model runtime; 30s cache). */
@@ -182,21 +176,13 @@ async function syncGatewayHomeOnce(): Promise<string | null> {
   const home = managedAgentHome() ?? join(ompCacheDir(), "agent-home");
   const keepExisting = () => (existsSync(join(home, "models.yml")) ? home : null);
   const base = ompGatewayBaseUrl();
-  const token = await ensureGatewayToken({ baseUrl: base, cacheDir: ompCacheDir(), name: "omp-agent", subject: "agent" }).catch(() => null);
+  const cacheDir = ompCacheDir();
+  ensurePrivateDir(cacheDir); // plaintext gateway token lives here
+  const token = await ensureGatewayToken({ baseUrl: base, cacheDir, name: "omp-agent", subject: "agent" }).catch(() => null);
   if (!token) return keepExisting();
   const models = flattenPiChatModels(await readPiModels());
   if (!models.length) return keepExisting();
-  const provider: OmpModelsYmlProvider = {
-    api: "openai-completions",
-    baseUrl: `${base}/v1`,
-    apiKey: token,
-    models: models.map((m) => {
-      const id = `${m.provider}/${m.id}`;
-      // The fork strips a leading "pi: " from model names (reserved prefix) — use "pi · ",
-      // and keep names globally unique (the registry also indexes by name).
-      return { id, ...ompModelFields(m.raw), name: `pi · ${id}` };
-    }),
-  };
+  const provider = gatewayModelsYmlProvider({ baseUrl: base, token, models });
   const signature = `${home}|${JSON.stringify(provider)}`;
   if (signature === gatewayHomeSignature) return gatewayHomeOk ? home : null;
 
