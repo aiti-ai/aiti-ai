@@ -3689,7 +3689,7 @@ export function App({ open, onClose, initialTab, initialProvider, embedded, vari
             // Scope is the higher-frequency action and keeping the form last lets its sticky
             // Save bar pin to the true bottom of the scroll area.
             <>
-              <EnabledScopeBlock providerId={p.provider} />
+              <EnabledScopeBlock providerId={p.provider} cwd={cwd} />
               {!p.combo ? renderEditControls(p) : null}
             </>
           ) : (
@@ -3698,7 +3698,7 @@ export function App({ open, onClose, initialTab, initialProvider, embedded, vari
               {/* G1+G2 enabled-scope (G5 cwd is passed through by the host settingsModels contract; float face cwd=null=global scope) */}
               {/* Combo groups own no key and their virtual models are provided by the runtime engine;
                   the host enabled-models view cannot list them, so the empty state here was misleading. */}
-              <EnabledScopeBlock providerId={p.provider} />
+              <EnabledScopeBlock providerId={p.provider} cwd={cwd} />
             </>
           )}
         </div>
