@@ -1846,6 +1846,7 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
   ), [answerWebCard, fallBackWebCard, messageCwd, webCardSessionId, webCardSources, webCardWaits, webCards]);
   const bottomComposerRef = useRef<HTMLDivElement | null>(null);
   const bottomComposerScrollFrameRef = useRef<number | null>(null);
+  const chatContentRef = useRef<HTMLDivElement | null>(null);
 
   useLayoutEffect(() => {
     const composer = bottomComposerRef.current;
@@ -1900,6 +1901,58 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
       }
     };
   }, [error, isEmptyNew, loading, scrollContainerRef, scrollToBottom]);
+
+  // Welcome page with a soft keyboard: the brand and the workspace/backend
+  // selectors are in the same column as the composer, so on a short visual
+  // viewport they push its send row under the keyboard. This page scrolls as a
+  // whole (session view keeps its transcript scroller); while an editor is
+  // focused, bring the column back to its bottom when the viewport changes.
+  useEffect(() => {
+    if (!isEmptyNew) return;
+    const viewport = window.visualViewport;
+    if (!viewport) return;
+    // The viewport hook sets the flag in its own rAF, focus grows the composer
+    // over the following frames and the browser then scrolls the focused caret
+    // itself. Re-pin across a short frame chain so the last write wins (no
+    // timers, no polling).
+    const REVEAL_FRAMES = 8;
+    let frame: number | null = null;
+    let framesLeft = 0;
+    const revealFrame = () => {
+      frame = null;
+      if (document.documentElement.dataset.keyboardOpen === "true") {
+        const active = document.activeElement;
+        if (active instanceof HTMLTextAreaElement && active.classList.contains("chat-input-textarea")) {
+          const content = chatContentRef.current;
+          if (content) content.scrollTop = content.scrollHeight;
+        }
+      }
+      if (framesLeft > 0) {
+        framesLeft -= 1;
+        frame = requestAnimationFrame(revealFrame);
+      }
+    };
+    const revealComposer = () => {
+      if (frame !== null) return;
+      framesLeft = REVEAL_FRAMES;
+      frame = requestAnimationFrame(revealFrame);
+    };
+    viewport.addEventListener("resize", revealComposer);
+    window.addEventListener("resize", revealComposer);
+    window.addEventListener("focusin", revealComposer);
+    // Focus also grows the composer (textarea auto-grow, mobile button/tag
+    // rows) after the viewport event; pin again on its own size changes.
+    const composer = bottomComposerRef.current;
+    const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(revealComposer);
+    if (composer) observer?.observe(composer);
+    return () => {
+      viewport.removeEventListener("resize", revealComposer);
+      window.removeEventListener("resize", revealComposer);
+      window.removeEventListener("focusin", revealComposer);
+      observer?.disconnect();
+      if (frame !== null) cancelAnimationFrame(frame);
+    };
+  }, [isEmptyNew]);
 
   // Step-follow is fully owned by useAgentSession's smartFollowStep (useEffect
   // [streamState] → when content grows past the viewport, scrollTo back to 120px).
@@ -2387,7 +2440,10 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
   return (
     <WebCardContext.Provider value={webCardContext}>
     <div
-      className="chat-content relative flex h-full min-w-0 flex-col overflow-hidden"
+      ref={chatContentRef}
+      // Welcome page: no transcript scroller, so the whole column must scroll
+      // when a phone keyboard leaves less room than the header + composer.
+      className={`chat-content relative flex h-full min-w-0 flex-col overflow-x-hidden${isEmptyNew ? " scrollbar-subtle overflow-y-auto" : " overflow-y-hidden"}`}
       style={{ paddingBottom: "env(safe-area-inset-bottom)" }}
       onDragEnter={handleDragEnter}
       onDragOver={handleDragOver}

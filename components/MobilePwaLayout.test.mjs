@@ -87,7 +87,7 @@ test("collapses secondary composer chrome while the mobile keyboard is open", ()
   assert.match(chatInputSource, /className="chat-input-controls"/);
   assert.match(chatInputSource, /className=\{compact \? undefined : "chat-input-shell"\}/);
   assert.match(extensionStatusBarSource, /className=\{`extension-status-shelf/);
-  assert.match(chatWindowSource, /className="chat-content /);
+  assert.match(chatWindowSource, /className=\{`chat-content relative flex h-full min-w-0 flex-col overflow-x-hidden\$\{isEmptyNew \? " scrollbar-subtle overflow-y-auto" : " overflow-y-hidden"\}`\}/);
   // Phone landscape exceeds the 640px breakpoint but has the least height.
   // 合并适配：上游 #1271 把 controls 行拆成带 :has 排除的独立规则（model picker 打开时
   // 不隐藏——picker 的过滤框正是键盘目标），不再与 shelf 并组。
