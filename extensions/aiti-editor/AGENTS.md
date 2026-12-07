@@ -21,6 +21,13 @@
 - `ctx.dataDir` 已移除（访问即抛）——新代码禁用
 - 本扩展白名单（永不为 cache 的配置文件）见 package.json `aitiConfigs.configFiles`
 
+## 图片 OCR（选字层）
+- 端点：`GET /api/extensions/aiti-editor/ocr/status`（可用性/引擎/语言）、`POST /api/extensions/aiti-editor/ocr`（`{src: dataURL}` 或 `{filePath}`，可选 `langs`/`refresh`）。
+- 引擎：宿主 `tesseract` CLI（TSV → 词级 bbox）；未安装 → status.available=false，工具条按钮自动隐藏。
+- 可选 MCP 引擎：`<configDir>/ocr.json` 写 `{provider:"mcp", mcp:{url, tool, args:{"image":"{{dataUrl}}"}}}`（文本型结果无坐标 → 客户端退化为可复制文本面板）。
+- 缓存：`<cacheDir>/ocr/<sha256(bytes)+langs+provider>.json`（OCR 秒级 CPU，重复开图零成本；`refresh:true` 绕过）。
+- 客户端：`client/src/image-viewer.tsx` 工具条「文」按需识别；`image-ocr.tsx` 渲染透明选字层（与 `<img>` 同一 transform，缩放/旋转天然对齐）；`image-ocr-text.ts` 负责行分组与分隔符（拉丁↔拉丁/CJK 加空格，CJK↔CJK 不加，每行一个 `<br>` 保证复制出换行）。
+
 ## 红线
 - 禁轮询（setInterval 拉取）；需要等待用事件/回调/SSE（桥的 SSE、aiti-event-bus topics）
 - 禁重启生产服务（pi-web 3002 等 restart 须用户明确同意）

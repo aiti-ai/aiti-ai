@@ -8,6 +8,7 @@ import { useState, useEffect, useRef, useCallback } from "react";
 import exifr from "exifr";
 import { formatSize, guessImageExt } from "./lib";
 import { t } from "./host-shim.ts";
+import { OcrTextLayer, requestOcr, ocrStatus, wordsToText, type OcrWord } from "./image-ocr";
 
 const MIN_SCALE = 0.02;
 const MAX_SCALE = 40;
@@ -90,6 +91,21 @@ export function ImageViewer(props: {
   const [loadErr, setLoadErr] = useState(false);
   const [showInfo, setShowInfo] = useState(false);
   const [grabbing, setGrabbing] = useState(false);
+  // ── OCR text layer: server-side recognition, drag-to-select words over the image ──
+  const [ocrAvailable, setOcrAvailable] = useState(false);
+  const [ocrState, setOcrState] = useState<"idle" | "loading" | "ready" | "error">("idle");
+  const [ocrWords, setOcrWords] = useState<OcrWord[]>([]);
+  const [ocrPlain, setOcrPlain] = useState("");
+  const [ocrNote, setOcrNote] = useState("");
+  const [textMode, setTextMode] = useState(false);
+  const ocrAbortRef = useRef<AbortController | null>(null);
+  const ocrDimsRef = useRef<{ w: number; h: number } | null>(null);
+  const [ocrDims, setOcrDims] = useState<{ w: number; h: number } | null>(null);
+  useEffect(() => {
+    let alive = true;
+    ocrStatus().then((st) => { if (alive) setOcrAvailable(!!st.available); });
+    return () => { alive = false; };
+  }, []);
   // 复制图片到剪贴板：瞬时反馈文案
   const [copyFb, setCopyFb] = useState<string | null>(null);
   const copyTimerRef = useRef<any>(null);
@@ -138,7 +154,39 @@ export function ImageViewer(props: {
     setLoaded(false); setLoadErr(false); setDims(null);
     setMode("fit"); setFreeScale(1); setPos({ x: 0, y: 0 }); setRot(0); setShowInfo(false);
     pointersRef.current.clear(); pinchRef.current = null; lastTapRef.current = null;
+    // OCR results belong to the previous image
+    ocrAbortRef.current?.abort(); ocrAbortRef.current = null;
+    setOcrState("idle"); setOcrWords([]); setOcrPlain(""); setOcrNote(""); setTextMode(false);
+    setOcrDims(null); ocrDimsRef.current = null;
   }, [src]);
+  useEffect(() => () => { ocrAbortRef.current?.abort(); }, []);
+
+  /** Run (or re-run) recognition for the current image. */
+  const runOcr = useCallback(async (refresh = false) => {
+    ocrAbortRef.current?.abort();
+    const ac = new AbortController();
+    ocrAbortRef.current = ac;
+    setOcrState("loading"); setOcrNote("");
+    const r = await requestOcr(src, { filePath, refresh, signal: ac.signal });
+    if (ac.signal.aborted) return;
+    if (!r.ok) {
+      setOcrState("error");
+      setOcrNote(r.error || t("识别失败"));
+      return;
+    }
+    if (r.plain) {
+      setOcrWords([]); setOcrPlain(r.text || ""); setOcrState("ready"); setTextMode(true);
+      setOcrNote(r.cached ? t("已缓存") : "");
+      return;
+    }
+    const words = r.words || [];
+    const box = { w: r.width || 0, h: r.height || 0 };
+    setOcrWords(words); setOcrDims(box); ocrDimsRef.current = box;
+    setOcrPlain("");
+    setOcrState("ready");
+    setOcrNote(words.length ? (r.cached ? t("已缓存") : "") : t("未识别到文字"));
+    setTextMode(words.length > 0);
+  }, [src, filePath, t]);
 
   // 容器尺寸变化 → fit 模式下重新适配并居中
   useEffect(() => {
@@ -398,6 +446,51 @@ export function ImageViewer(props: {
             color: "var(--danger, #f87171)", fontSize: 13 }}>{t("图片加载失败")}</div>
       )}
 
+      {/* Transparent text layer: one span per word, under the image's own transform, so it stays aligned through zoom and rotation. */}
+      {ocrWords.length > 0 && ocrDims && (ocrDims.w > 0) && (
+        <OcrTextLayer words={ocrWords} width={ocrDims.w} height={ocrDims.h}
+          pos={pos} rot={rot} scale={scale} interactive={textMode} />
+      )}
+
+      {/* OCR result panel: word count / source + copy the full text (for selections that are awkward to drag). */}
+      {ocrState !== "idle" && ocrState !== "loading" && (ocrWords.length > 0 || ocrPlain) && (
+        <div style={{ position: "absolute", top: 12, right: 12, maxWidth: "min(340px, 60%)",
+            padding: "8px 10px", borderRadius: 10, background: uiBg, backdropFilter: "blur(6px)",
+            border: `1px solid ${uiBorder}`, boxShadow: "0 4px 14px rgba(0,0,0,0.25)",
+            fontSize: 12, color: uiFg, lineHeight: 1.6, zIndex: 6, cursor: "default", pointerEvents: "auto" }}
+          onPointerDown={(e) => e.stopPropagation()} onDoubleClick={(e) => e.stopPropagation()}>
+          <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+            <span style={{ fontWeight: 600 }}>{ocrPlain ? t("识别文字（纯文本）") : t("识别到 {n} 个词", { n: ocrWords.length })}</span>
+            {ocrNote ? <span style={{ opacity: 0.6, fontSize: 11 }}>{ocrNote}</span> : null}
+          </div>
+          {ocrPlain ? (
+            <div style={{ marginTop: 4, maxHeight: 160, overflow: "auto", whiteSpace: "pre-wrap",
+                fontFamily: "var(--font-mono, ui-monospace, monospace)", fontSize: 11.5 }}>{ocrPlain}</div>
+          ) : (
+            <div style={{ marginTop: 2, opacity: 0.65, fontSize: 11 }}>{t("直接在图上拖选文字，Ctrl+C 复制")}</div>
+          )}
+          <div style={{ display: "flex", gap: 6, marginTop: 6 }}>
+            {tbtn(t("复制全文"), t("把识别出的文字复制到剪贴板"), () => {
+              const text = ocrPlain || wordsToText(ocrWords);
+              try { void navigator.clipboard?.writeText(text); setCopyFb(t("已复制")); } catch { setCopyFb(t("复制失败")); }
+              if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+              copyTimerRef.current = setTimeout(() => { copyTimerRef.current = null; setCopyFb(null); }, 1600);
+            })}
+            {tbtn(textMode ? t("退出选字") : t("选字"), textMode ? t("回到拖拽平移") : t("开启文字选择"), () => setTextMode((v) => !v))}
+            {tbtn("↻", t("重新识别（忽略缓存）"), () => void runOcr(true))}
+          </div>
+        </div>
+      )}
+      {ocrState === "error" && (
+        <div style={{ position: "absolute", top: 12, right: 12, maxWidth: "min(340px, 60%)",
+            padding: "8px 10px", borderRadius: 10, background: uiBg, backdropFilter: "blur(6px)",
+            border: `1px solid ${uiBorder}`, fontSize: 12, color: "var(--danger, #f87171)",
+            zIndex: 6, cursor: "default", pointerEvents: "auto" }}
+          onPointerDown={(e) => e.stopPropagation()}>
+          {t("识别失败")}{ocrNote ? "：" + ocrNote : ""}
+        </div>
+      )}
+
       {/* 底部工具条（小屏：maxWidth + 换行 + 安全区，缩放按钮不再被裁出屏幕） */}
       <div style={{ position: "absolute", bottom: "max(14px, env(safe-area-inset-bottom, 0px) + 8px)", left: "50%", transform: "translateX(-50%)",
           display: "flex", alignItems: "center", justifyContent: "center", flexWrap: "wrap", gap: 2,
@@ -423,6 +516,15 @@ export function ImageViewer(props: {
         <div style={{ width: 1, height: 16, background: uiBorder, margin: "0 4px" }} />
         {tbtn(copyFb || "⧉", copyFb ? copyFb : t("复制图片到剪贴板（PNG）"), copyImage,
           copyFb ? { color: "var(--ok, #4ade80)", minWidth: 28, justifyContent: "center" } : undefined)}
+        {/* OCR: first click recognizes, later clicks toggle the text-selection layer */}
+        {ocrAvailable ? tbtn(
+          ocrState === "loading" ? "…" : "文",
+          ocrState === "loading" ? t("正在识别文字…")
+            : ocrState === "ready" ? (textMode ? t("退出选字（可拖拽平移）") : t("选择图片中的文字"))
+            : t("识别图片中的文字（OCR）"),
+          () => { if (ocrState === "loading") return; if (ocrState === "ready") setTextMode((v) => !v); else void runOcr(); },
+          (textMode ? { background: isDark ? "rgba(255,255,255,0.18)" : "rgba(0,0,0,0.12)" } : undefined),
+        ) : null}
         {downloadName ? (
           <a href={src} download={downloadName} title={t("下载原图（保存到本地）")} aria-label={t("下载原图")}
             style={{ border: "none", background: "transparent", color: uiFg, cursor: "pointer", fontSize: 13,

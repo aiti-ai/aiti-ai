@@ -27,6 +27,7 @@ import {
   DEFAULT_LIMITS, limitBytes, normalizeLimits, type EditorLimits,
 } from "./shared/limits";
 import { readTextWindow, countFileLines } from "./server/text-window";
+import { ocrImageBuffer, ocrImageFile, ocrStatus, OCR_MAX_BYTES } from "./server/ocr.ts";
 
 // ── 7-Zip 解析链：系统已装 → 直接用；未装 → justget 多源下载 portable 7za（~1-2MB，缓存本地） ──
 //   主源 GitHub develar/7zip-bin；镜像多源（justget 竞速）：
@@ -996,6 +997,22 @@ export default {
         "复制": "复制",
         "复制内容": "复制内容",
         "复制图片到剪贴板（PNG）": "复制图片到剪贴板（PNG）",
+        "识别图片中的文字（OCR）": "识别图片中的文字（OCR）",
+        "正在识别文字…": "正在识别文字…",
+        "选择图片中的文字": "选择图片中的文字",
+        "退出选字（可拖拽平移）": "退出选字（可拖拽平移）",
+        "识别到 {n} 个词": "识别到 {n} 个词",
+        "识别文字（纯文本）": "识别文字（纯文本）",
+        "直接在图上拖选文字，Ctrl+C 复制": "直接在图上拖选文字，Ctrl+C 复制",
+        "已缓存": "已缓存",
+        "未识别到文字": "未识别到文字",
+        "把识别出的文字复制到剪贴板": "把识别出的文字复制到剪贴板",
+        "复制全文": "复制全文",
+        "重新识别（忽略缓存）": "重新识别（忽略缓存）",
+        "退出选字": "退出选字",
+        "选字": "选字",
+        "回到拖拽平移": "回到拖拽平移",
+        "开启文字选择": "开启文字选择",
         "复制失败": "复制失败",
         "复制文件全部内容到剪贴板（超过 1MB 拒绝）": "复制文件全部内容到剪贴板（超过 1MB 拒绝）",
         "复制路径": "复制路径",
@@ -1547,6 +1564,22 @@ export default {
         "复制": "Copy",
         "复制内容": "Copy content",
         "复制图片到剪贴板（PNG）": "Copy image to clipboard (PNG)",
+        "识别图片中的文字（OCR）": "Recognize text in image (OCR)",
+        "正在识别文字…": "Recognizing text…",
+        "选择图片中的文字": "Select text in image",
+        "退出选字（可拖拽平移）": "Exit text select (pan)",
+        "识别到 {n} 个词": "Recognized {n} words",
+        "识别文字（纯文本）": "Recognized text (plain)",
+        "直接在图上拖选文字，Ctrl+C 复制": "Drag to select text on the image, then Ctrl+C to copy",
+        "已缓存": "cached",
+        "未识别到文字": "No text recognized",
+        "把识别出的文字复制到剪贴板": "Copy recognized text to clipboard",
+        "复制全文": "Copy all",
+        "重新识别（忽略缓存）": "Re-recognize (ignore cache)",
+        "退出选字": "Exit text select",
+        "选字": "Select text",
+        "回到拖拽平移": "Back to pan",
+        "开启文字选择": "Enable text selection",
         "复制失败": "Copy failed",
         "复制文件全部内容到剪贴板（超过 1MB 拒绝）": "Copy the whole file content to clipboard (rejected over 1MB)",
         "复制路径": "Copy path",
@@ -1887,6 +1920,33 @@ export default {
           return json({ ok: false, error: "Failed to write preferences: " + String((e as Error).message || e) }, 500);
         }
         return json({ ok: true, prefs: cur });
+      }
+      // ── OCR: GET /ocr/status · POST /ocr ──
+      // Image text recognition for the viewer's drag-to-select layer. Runs on the server
+      // (images already live here, the engine is a host dependency) and is cached on disk.
+      if (p[p.length - 1] === "status" && p[p.length - 2] === "ocr" && req.method === "GET") {
+        return json(await ocrStatus(configDir));
+      }
+      if (p[p.length - 1] === "ocr" && req.method === "POST") {
+        const body = await req.json().catch(() => null) as
+          { src?: unknown; filePath?: unknown; langs?: unknown; refresh?: unknown } | null;
+        if (!body || typeof body !== "object") return json({ ok: false, error: "body must be an object" }, 400);
+        const langs = typeof body.langs === "string" ? body.langs.slice(0, 64) : undefined;
+        const refresh = body.refresh === true;
+        const filePath = typeof body.filePath === "string" ? body.filePath : "";
+        if (filePath) {
+          const fp = await resolveAllowedWrite(filePath);
+          if (!fp) return json({ ok: false, error: "Path is not in the allowlist" }, 403);
+          return json(await ocrImageFile(ensureCacheDir(), configDir, fp, { langs, refresh }));
+        }
+        const src = typeof body.src === "string" ? body.src : "";
+        const m = /^data:([\w.+-]+\/[\w.+-]+);base64,([A-Za-z0-9+/=\s]+)$/.exec(src);
+        if (!m) return json({ ok: false, error: "src must be a base64 data URL" }, 400);
+        if (!/^image\//i.test(m[1])) return json({ ok: false, error: "src must be an image" }, 415);
+        const approx = Math.floor(m[2].length * 3 / 4);
+        if (approx > OCR_MAX_BYTES) return json({ ok: false, error: "image is too large (" + Math.round(approx / 1048576) + "MB)" }, 413);
+        const buf = Buffer.from(m[2], "base64");
+        return json(await ocrImageBuffer(ensureCacheDir(), configDir, buf, m[1], { langs, refresh }));
       }
       // ── GET /preview/<ticket>/<rel…> → HTML 预览服务态（方案 docs/aiti-editor-html-preview-plan.md §3.2）
       //   票据入口文件所在目录 = 预览命名空间根（相对资源/多页导航靠它天然解析）；
