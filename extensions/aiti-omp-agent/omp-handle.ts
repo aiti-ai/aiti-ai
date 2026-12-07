@@ -69,7 +69,8 @@ export const OMP_SPEC: PiForkSpec = {
   id: "omp",
   label: "Oh My Pi (omp.sh) — pi fork",
   order: 30,
-  // omp 会话落 ~/.omp/agent/sessions，与 pi 历史不互认——不设 agentKey。
+  // omp 会话落 ~/.omp/agent/sessions（它自己的库）；pi-web 侧按导入行呈现，
+  // 家族键 agentKey="omp" 由 index.ts 的 provider 注册。
   runtime: "bun",
   pathBin: "omp",
   cliEnvVar: "OMP_CLI",
@@ -131,7 +132,7 @@ export class OmpSpawnHandle extends RpcChildHost {
   private deathReason: string | undefined;
   /** omp 进程侧会话 id（get_state.sessionId 读回；pi-web 记档 id 仍用传入值）。 */
   rpcSessionId?: string;
-  /** PI_CODING_AGENT_DIR this child runs with (managed home carrying the merged models.yml).
+  /** PI_CODING_AGENT_DIR this child was launched with, when the host set one.
    *  getAvailableModels reads the SAME catalog the live process resolves. */
   agentHome?: string;
   /** omp 会话落盘路径（get_state.sessionFile；branch entry-id 反查用）。 */

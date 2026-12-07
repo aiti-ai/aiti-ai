@@ -75,9 +75,10 @@ function ompGatewayBaseUrl(): string {
 
 /** This pi-web instance's private data dir (ctx.cacheDir at startup; env/tilde fallback
  *  keeps the module usable in tests / older hosts). Dev and prod can share one cacheDir
- *  (`.pi/web/data` is shared by design) but MUST NOT share the token / managed home: each
- *  instance has its own gateway token and base path, so everything is namespaced by an
- *  instance key derived from the deployment base path (prod "", dev "/dev"). */
+ *  (`.pi/web/data` is shared by design) but MUST NOT share the gateway token: each
+ *  instance has its own token and base path, so everything is namespaced by an instance
+ *  key derived from the deployment base path (prod "", dev "/dev"). omp's agent dir is
+ *  omp's own (~/.omp/agent) and is never redirected or linked. */
 let extCacheDir: string | null = null;
 function instanceKey(): string {
   const basePath = (process.env.PI_WEB_BASE_PATH || "").replace(/[^a-zA-Z0-9]+/g, "");
@@ -278,7 +279,7 @@ async function ensureOmpGatewayModelsOnce(): Promise<string | null> {
 }
 
 /**
- * Start omp against the managed home. A selection that needs the gateway (provider
+ * Start omp against its own agent dir. A selection that needs the gateway (provider
  * `aiti-gateway`, or a legacy `gateway:` ref from a cached picker) fails loud when the
  * gateway home is unavailable — silently starting with a different model is worse.
  */
