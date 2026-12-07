@@ -29,6 +29,14 @@ For providers where you explicitly configure a `models` list in `models.json`,
 only the models you configured stay visible — the hundreds of built-in catalog
 models (e.g. openrouter's full catalog) quietly step aside.
 
+### 1.1 Visibility denylist (`disabledModels`)
+
+`models.json` may carry a top-level `disabledModels` list of explicit `provider/model` refs.
+Those models disappear from every model list this package filters (CLI/TUI, pi-web), while
+combo member resolution still sees them (a combo can use a disabled model). The list is empty
+by default: every model, including ones added later by a newly installed plugin, stays visible.
+pi-web's model-list card writes this list; it is a display filter, not a provider disable.
+
 ### 2. Token rotation (proxy)
 
 When a provider has multiple `apiKeys` in `models.json`, a local proxy server

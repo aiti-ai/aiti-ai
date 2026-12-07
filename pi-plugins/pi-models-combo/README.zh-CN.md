@@ -24,6 +24,13 @@
 模型保持可见——内置 catalog 里那一大堆模型（比如 openrouter 的全量目录）
 会安静地退到一边。
 
+## 1.1 可见性禁用清单（`disabledModels`）
+
+`models.json` 顶层可带 `disabledModels`（显式 `provider/model` refs）。这些模型会从本包过滤的
+所有模型列表（CLI/TUI、pi-web）消失，但 combo 成员解析仍然可见（组合可以使用被禁用的模型）。
+默认空列表：所有模型（包括新装插件后出现的模型）默认可见。pi-web 的模型列表卡负责写这个清单；
+它是显示过滤，不是 provider 禁用。
+
 ## 2. Key 轮转（本地代理）
 
 当 provider 配了多个 `apiKeys` 时，本包在随机端口启动本地代理，并通过
