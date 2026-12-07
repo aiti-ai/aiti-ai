@@ -24,6 +24,7 @@ import { folderWatchApi } from "./server/watch";
 import { contentSearchApi } from "./server/search";
 import { scanNestedGitRepos } from "./server/nested-git";
 import { launchFileManager } from "./server/open-in-file-manager";
+import { desktopHost, runOnDesktop } from "./server/desktop-session";
 import { dirname, isAbsolute, join, normalize, sep } from "node:path";
 import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
@@ -484,6 +485,8 @@ export default {
 
       // POST /open-terminal { path } → 在目录打开终端（Unix=终端模拟器新窗跑 bash；Windows=powershell 新窗）
       // 选中文件夹→CWD=自身；选中文件→CWD=父目录。detached+stdio:ignore 弹独立窗口，与 pi-web 服务生命周期解耦。
+      // A window has to land in the desktop session, which a service-started server is often
+      // outside of (Windows session 0, no DISPLAY on Linux): desktop-session.ts bridges there.
       if (route === "open-terminal" && req.method === "POST") {
         const body = await req.json().catch(() => null);
         const path = typeof body?.path === "string" ? body.path : "";
@@ -493,16 +496,15 @@ export default {
         if (!existsSync(abs)) return json({ ok: false, error: "不存在" }, 404);
         const isDir = lstatSync(abs).isDirectory();
         const cwd = isDir ? abs : dirname(abs);
-        // detached 启动单个候选；ENOENT 等经 error 事件 reject → 调用方换下一个候选
-        const trySpawn = (cmd: string, args: string[]) => new Promise<void>((resolve, reject) => {
-          try {
-            const child = spawn(cmd, args, {
- windowsHide: true, detached: true, stdio: "ignore" });
-            child.once("error", reject);
-            child.once("spawn", () => resolve());
-            child.unref();
-          } catch (e) { reject(e); }
-        });
+        const host = await desktopHost();
+        if (host.kind === "none") {
+          const reason = host.reason === "no-desktop-session"
+            ? "本机没有已登录的桌面会话，终端无处可开"
+            : "桌面属于其他用户，Pi Web 无权在其中打开终端";
+          return json({ ok: false, error: reason }, 503);
+        }
+        // ENOENT etc. rejects → the caller tries the next candidate
+        const trySpawn = (cmd: string, args: string[]) => runOnDesktop(host, { command: cmd, args });
         try {
           if (process.platform === "win32") {
             // start 在新控制台窗口拉起 powershell，-NoExit 保持会话
@@ -511,11 +513,13 @@ export default {
             await trySpawn("open", ["-a", "Terminal", cwd]);
           } else {
             // Linux：按常见度依次尝试（各终端 working-directory 参数形式不同）
+            // The Debian x-terminal-emulator wrapper silently drops options it does not know
+            // (--working-directory among them), so the real emulators come first.
             const candidates: Array<[string, string[]]> = [
-              ["x-terminal-emulator", ["--working-directory", cwd]],
               ["gnome-terminal", ["--working-directory=" + cwd]],
               ["konsole", ["--workdir", cwd]],
-              ["xfce4-terminal", ["--working-directory", cwd]],
+              ["xfce4-terminal", ["--working-directory=" + cwd]],
+              ["x-terminal-emulator", ["--working-directory=" + cwd]],
               ["xterm", ["-e", "bash", "-c", "cd " + JSON.stringify(cwd) + "; exec bash"]],
             ];
             let lastErr: unknown = null;
@@ -548,7 +552,15 @@ export default {
           await launchFileManager(abs, isDir);
           return json({ ok: true });
         } catch (e) {
-          return json({ ok: false, error: "打开文件管理器失败: " + String((e as Error)?.message || e) }, 500);
+          // desktop-session.ts answers these codes: the desktop is somewhere
+          // this server cannot reach, which is worth saying plainly.
+          const code = String((e as Error)?.message || e);
+          const reason = code === "no-desktop-session"
+            ? "本机没有已登录的桌面会话，窗口无处可开"
+            : code === "no-bridge"
+              ? "桌面属于其他用户，Pi Web 无权在其中打开窗口"
+              : "打开文件管理器失败: " + code;
+          return json({ ok: false, error: reason }, 500);
         }
       }
       // POST /create-folder { dir, name } → 新建文件夹（已存在 409）
