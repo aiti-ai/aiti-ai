@@ -834,6 +834,7 @@ export class PiSpawnHandle extends RpcChildHost {
           // Attach facades on other pi-web instances read this from the registry to
           // reach the ui socket as peer clients (argument completions cross-instance).
           ...(uiSocketPath ? { uiSocket: uiSocketPath } : {}),
+          uiRelayEnv: "PI_RPC_UI_SOCKET",
         })
       : spawn(launch.command, launch.args, {
           windowsHide: true,
@@ -843,7 +844,12 @@ export class PiSpawnHandle extends RpcChildHost {
           env: launch.env,
         });
     const handle = await PiSpawnHandle.adopt(spec, recordId, child, opts.cwd || process.cwd());
-    if (uiSocketPath) handle.attachUiBridgeServer(uiSocketPath);
+    const relay = (child as { uiRelay?: boolean }).uiRelay === true;
+    if (relay) {
+      handle.attachUiBridgeRelay(child as unknown as { ui: NodeJS.ReadableStream; writeUi: (b: Buffer | string) => boolean; on: (e: string, cb: (...a: unknown[]) => void) => void });
+    } else if (uiSocketPath) {
+      handle.attachUiBridgeServer(uiSocketPath);
+    }
     return handle;
   }
 
@@ -1567,6 +1573,36 @@ export class PiSpawnHandle extends RpcChildHost {
     this.attachUiBridgeServer(path);
   }
 
+  /** Relay mode: the wrapper serves the UI socket; we drive it over ch5. The
+   *  child's `ui` stream is the "pi" connection, and answers go back via
+   *  `writeUi`. Peer-proxying across instances is the wrapper's broadcast job
+   *  in this mode (no local server), so argument-completion proxies degrade
+   *  to null — acceptable, cards still render and resolve. */
+  attachUiBridgeRelay(child: { ui: NodeJS.ReadableStream; writeUi: (b: Buffer | string) => boolean }): void {
+    this.uiSocketPath = null;
+    this.uiChildEverConnected = true;
+    this.uiClient = child as unknown as import("node:net").Socket;
+    try { child.writeUi(JSON.stringify({ type: "ui_replay_open" }) + "\n"); } catch { /* child gone */ }
+    let buf = Buffer.alloc(0);
+    const processLine = (line: string) => {
+      if (!line.trim()) return;
+      let frame: Record<string, unknown>;
+      try { frame = JSON.parse(line) as Record<string, unknown>; } catch { return; }
+      try { this.onUiFrame(frame); } catch { /* malformed — ignore */ }
+    };
+    (child.ui as NodeJS.ReadableStream).on("data", (chunk: Buffer | string) => {
+      const piece = typeof chunk === "string" ? Buffer.from(chunk, "utf8") : chunk;
+      buf = buf.length === 0 ? piece : Buffer.concat([buf, piece]);
+      for (;;) {
+        const idx = buf.indexOf(0x0a);
+        if (idx === -1) break;
+        const line = buf.subarray(0, idx).toString("utf8");
+        buf = buf.subarray(idx + 1);
+        processLine(line);
+      }
+    });
+  }
+
   /** Serve the UI-layer socket (the child connects lazily on its first custom;
    *  peer pi-web instances attached to the same wrapper connect too — connection
    *  order classifies them, see below). */
@@ -1772,8 +1808,11 @@ export class PiSpawnHandle extends RpcChildHost {
 
   private uiWriteTo(c: Socket | null, payload: Record<string, unknown>): void {
     if (!c) return;
+    const line = JSON.stringify(payload) + "\n";
+    const relay = (c as { writeUi?: (b: string) => boolean }).writeUi;
     try {
-      c.write(JSON.stringify(payload) + "\n");
+      if (typeof relay === "function") relay.call(c, line);
+      else c.write(line);
     } catch { /* dead socket — the layer's next custom retries the connect */ }
   }
 
