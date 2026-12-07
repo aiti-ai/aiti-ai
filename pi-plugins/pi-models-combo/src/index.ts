@@ -72,7 +72,7 @@ import {
   shortClient,
   usageLogEnabled,
 } from "./usage-log.ts";
-import { initSharedState, sharedStateHealth } from "./shared-state.ts";
+import { initSharedState, remoteCoolsOf, sharedStateHealth } from "./shared-state.ts";
 import {
   kickUsageStatsRefresh,
   readUsageStats,
@@ -395,6 +395,56 @@ export function proxyStatus(_opts?: { sessionId?: string }): Array<Record<string
           configError = first.error || `成员 ${first.modelId} 无法解析`;
         }
       } catch { /* 探测失败不阻塞展示 */ }
+      // Cross-process: even when this process has not built the combo, the shared usage log may
+      // already hold requests from other processes (e.g. pi subprocess). Synthesize one entry per
+      // observed slot so the panel shows real per-member numbers instead of an empty block.
+      // Aggregate key is `provider\0<combo||key>`; combo rows carry the member ref `pid/model`.
+      const memberRefs: string[] = [];
+      for (const md of models) {
+        const ms = Array.isArray((md as any)?.combo?.members) ? (md as any).combo.members : [];
+        for (const m of ms) if (m?.provider && m?.model) memberRefs.push(`${m.provider}/${m.model}`);
+      }
+      const cools = remoteCoolsOf(pid);
+      const ttlMs = Math.max(1, Number((cfg as any)?.stickyTtlMin) || 15) * 60_000;
+      const synth: Array<Record<string, unknown>> = [];
+      for (const [slotKey, u] of usage) {
+        const sep = slotKey.indexOf("\u0000");
+        if (sep < 0) continue;
+        if (slotKey.slice(0, sep) !== pid) continue;
+        const ident = slotKey.slice(sep + 1);
+        if (!ident) continue;
+        // Member ref = `<memberProvider>/<model>` (exact match only); anything else is a plain key
+        // slot (a row that failed before a member was chosen).
+        const member = memberRefs.find((r) => ident === r);
+        // Cool key is `key|member|model` for combo slots — compare the member segment exactly
+        // (a substring test would let `p/hy4` match `p/hy4-flash`).
+        const hit = member ? cools.find((c) => c.slot.split("|")[1] === member) : undefined;
+        // Per-member upstream keeps the cross-process key index (host::key) from linking
+        // identically named members of different providers; fall back to the member provider id
+        // when its baseUrl is not in models.json (runtime-registered providers).
+        const memberPid = member ? member.split("/")[0] : "";
+        const memberUpstream = member
+          ? ProxyServer.safeUpstream(String((providers[memberPid] as any)?.baseUrl || "")) || memberPid
+          : "";
+        synth.push({
+          name: ident,
+          ...(member ? { member, model: member.slice(member.indexOf("/") + 1), ...(memberUpstream ? { upstream: memberUpstream } : {}) } : {}),
+          cooldown: hit
+            ? {
+                kind: hit.reason === "ratelimit" ? "ratelimit" : "error",
+                secondsLeft: Math.max(0, Math.round((hit.until - Date.now()) / 1000)),
+                ...(hit.upstreamSec != null ? { upstreamSec: hit.upstreamSec } : {}),
+                ...(hit.capped ? { capped: true } : {}),
+                shared: true,
+              }
+            : null,
+          stats: u.stats,
+          statsSource: "usage-log",
+          pinned: recentClientCount(u.clients, ttlMs),
+          pinnedLocal: 0,
+        });
+      }
+      synth.sort((a, b) => Number((b.stats as any).lastUsedAt || 0) - Number((a.stats as any).lastUsedAt || 0));
       out.push({
         provider: pid,
         built: false,
@@ -403,7 +453,10 @@ export function proxyStatus(_opts?: { sessionId?: string }): Array<Record<string
         upstream: ProxyServer.safeUpstream(cfg?.baseUrl || ""),
         api: cfg?.api || undefined,
         sticky: cfg?.sticky !== false,
-        entries: [],
+        stickyTtlMin: Number((cfg as any)?.stickyTtlMin) || 15,
+        entries: synth,
+        // Cross-process only: the slots above were observed by another process, not built here.
+        crossProcess: synth.length > 0,
         saturation: [],
         configModels: models.length,
         configError,
