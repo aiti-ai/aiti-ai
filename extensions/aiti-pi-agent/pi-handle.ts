@@ -1556,6 +1556,13 @@ export class PiSpawnHandle extends RpcChildHost {
       } else {
         role = "peer";
       }
+      if (role === "pi") {
+        // A host reconnecting after a restart inherits nothing the previous one
+        // relayed (its pending map died with it): ask the child to replay every
+        // custom UI that is still open, or the page never learns about the card a
+        // parked run waits on. A stock child plugin ignores the frame.
+        try { c.write(`${JSON.stringify({ type: "ui_replay_open" })}\n`); } catch { /* child gone */ }
+      }
       let firstFrame = true;
       const processLine = (line: string) => {
         if (!line.trim()) return;
