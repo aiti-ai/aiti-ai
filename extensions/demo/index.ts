@@ -9,6 +9,10 @@
  *   ui: toolbar / sidebar / sessionTopbar / sessionRowActions / dialogs / banners /
  *       pages / chatInputTop / userMessageActions / i18n + chat hook。
  *
+ *   本包现在包含两个扩展条目（一包多扩展）：
+ *     - demo      全插槽自检 / 能力矩阵 / feature 开关示例；
+ *     - demo-lazy 按需加载样板（clientImmediately:false，见 lazy/）。
+ *
  *   client 是**双写法演示**（一个扩展可任选）：
  *     - client/demo-client.mjs —— 纯 hyperscript（h()）手写，零构建直接 serve；
  *     - client/demo-jsx.mjs —— JSX + TypeScript + npm 依赖（client/src/*.tsx 经
@@ -28,6 +32,7 @@ import { extProtocolInfo } from "@aiti-ai/ext-shared/ext-protocol";
 // 幽默彩蛋：注入注册 + 语料管理（见 server/humor*.ts）
 import { maybeFetchHumor, pickRandomHumor, listHumor, fetchHumorBatch } from "./server/humor.ts";
 import { registerHumorInjector, isEnabled, setEnabled } from "./server/humor-inject.ts";
+import { coverageReport } from "./server/coverage.ts";
 
 const fs = require("node:fs");
 const path = require("node:path");
@@ -79,6 +84,14 @@ const DEMO_MANIFEST = {
     intro: "demo 是扩展框架自检扩展：跑自检、看幽默彩蛋。AI 可以帮你执行各项检查。",
     skills: "skills", // 帮助点目录（缺省 "skills"）；skills/index.json 列 skill 名，每个 = skills/<name>/SKILL.md
   },
+
+  // Feature flags (managed by the extension manager). Boolean flags gate two of the new
+  // slot samples; the string flag shows a text-type feature in the self-check panel.
+  features: [
+    { id: "sessionRowMark", label: "Session row demo mark", description: "Show the demo chip on every session row.", type: "boolean", default: true, category: "demo" },
+    { id: "statsChip", label: "Inline stats demo chip", description: "Show a demo chip inside the session stats row.", type: "boolean", default: false, category: "demo" },
+    { id: "greeting", label: "Showcase greeting", description: "Text shown in the session-info demo section.", type: "string", value: "hello from the demo extension", category: "demo" },
+  ],
 
   server: {
     /** startup: prove config/cache dir provisioning + core access（数据分层示范：hello=配置，counter/语料=缓存）。 */
@@ -165,6 +178,27 @@ const DEMO_MANIFEST = {
         return json({ items: listHumor(ctx.cacheDir).items, enabled: isEnabled(ctx.configDir) });
       }
 
+      if (action === "coverage") {
+        const features = (DEMO_MANIFEST.features ?? []).map((f) => {
+          const raw = ctx.features?.get?.(f.id);
+          const isString = f.type === "string" || f.type === "textlist";
+          return {
+            id: f.id,
+            label: f.label,
+            type: f.type ?? "boolean",
+            enabled: isString ? true : (typeof raw === "boolean" ? raw : f.default !== false),
+            ...(isString ? { value: String(raw ?? f.value ?? "") } : {}),
+          };
+        });
+        return json(coverageReport(DEMO_MANIFEST, {
+          features,
+          entries: [
+            { id: "demo", name: DEMO_MANIFEST.name, lazy: false },
+            { id: "demo-lazy", name: "Lazy Demo", lazy: true },
+          ],
+        }));
+      }
+
       return null; // 404
     },
 
@@ -190,6 +224,15 @@ const DEMO_MANIFEST = {
           fs.appendFileSync(
             path.join(ctxCacheDir(), "agent-sessions.log"),
             `[${new Date().toISOString()}] session ${info.sessionId} started (cwd=${info.cwd})\n`,
+          );
+        } catch { /* non-fatal */ }
+      },
+      /** 会话结束：记录结束原因（与 onAgentSession 成对）。 */
+      onAgentSessionEnd(info) {
+        try {
+          fs.appendFileSync(
+            path.join(ctxCacheDir(), "agent-sessions.log"),
+            `[${new Date().toISOString()}] session ${info.sessionId} ended (${info.reason || "done"})\n`,
           );
         } catch { /* non-fatal */ }
       },
@@ -237,6 +280,13 @@ const DEMO_MANIFEST = {
     userMessageActions: [{ id: "demo-pin", label: "demo 标记", title: "demo：给消息打 demo 标记（本地演示，与收藏库无关）" }],
     // 新会话欢迎页小组件（渲染型；运行时注册在 client/src/entry.tsx，meta 携带尺寸/区域）
     newSessionWidgets: [{ id: "widget", label: "示例小组件" }],
+    // This round's additional non-takeover slots. Static entries keep the manifest and the
+    // client registrations aligned (same ids); real rendering lives in client/src/extra-slots.tsx.
+    commands: [{ id: "showcase", label: "i18n:it.cmd.showcase", title: "i18n:it.cmd.showcase.title", icon: "icon.svg" }],
+    sessionRowMeta: [{ id: "row-mark", label: "demo", title: "i18n:it.rowmark.title" }],
+    sessionStatsInline: [{ id: "stats-chip", label: "demo", title: "i18n:it.stats.title" }],
+    workspacePickerActions: [{ id: "ws-demo", label: "i18n:it.ws.label", title: "i18n:it.ws.title", icon: "icon.svg" }],
+    sessionInfoPanel: [{ id: "info-demo", label: "i18n:it.info.label" }],
     // client-modules 依赖边（启动图 inject）：informational，仅预取调度提示。
     clientDependsOn: [],
     // 能力接管示例（demo 不实际接管，写法见 lib/ext/types.ts EXT_PROVIDES）：
@@ -260,6 +310,21 @@ const DEMO_MANIFEST = {
         "it.dock-demo.title": "🧩 Dock demo",
         "it.jsx-demo-panel.label": "JSX demo panel",
         "it.dock-demo-float.label": "Dock demo (floating)",
+        "it.cmd.showcase": "demo showcase",
+        "it.cmd.showcase.title": "demo: command catalog entry (app center action card)",
+        "it.rowmark.label": "demo",
+        "it.rowmark.title": "demo: session-row meta chip (feature: sessionRowMark)",
+        "it.stats.title": "demo: inline stats chip (feature: statsChip)",
+        "it.ws.label": "demo: showcase panel…",
+        "it.ws.title": "demo: open the extension showcase from the workspace picker",
+        "it.info.label": "demo showcase",
+        "it.info.greeting": "Greeting feature: {value}",
+        "it.info.open": "Open the showcase panel",
+        "coverage.title": "Capability matrix",
+        "coverage.hint": "Slots are resolved from the live manifest; takeover slots stay listed but are not counted.",
+        "coverage.summary": "{demoed}/{total} demoed",
+        "coverage.features": "Feature flags",
+        "coverage.entries": "Extensions in this package",
         "ext.displayName": "Demo Extension",
         "feat.open": "demo self-check",
         "feat.entry": "demo self-check",
@@ -311,6 +376,21 @@ const DEMO_MANIFEST = {
         "it.selfcheck.label": "demo 自检面板",
         "it.jsx-demo.label": "JSX 示例",
         "it.dock-demo.label": "停靠示例",
+        "it.cmd.showcase": "demo 样板间",
+        "it.cmd.showcase.title": "demo：命令目录条目（应用中心动作卡）",
+        "it.rowmark.label": "demo",
+        "it.rowmark.title": "demo：会话行 meta 芯片（feature: sessionRowMark）",
+        "it.stats.title": "demo：统计栏芯片（feature: statsChip）",
+        "it.ws.label": "demo：打开样板间…",
+        "it.ws.title": "demo：从工作区下拉打开扩展样板间",
+        "it.info.label": "demo 样板间",
+        "it.info.greeting": "问候语 feature：{value}",
+        "it.info.open": "打开样板间面板",
+        "coverage.title": "能力矩阵",
+        "coverage.hint": "插槽按当前 manifest 实时解析；接管类插槽只列出、不计入统计。",
+        "coverage.summary": "已演示 {demoed}/{total}",
+        "coverage.features": "Feature 开关",
+        "coverage.entries": "本包内的扩展条目",
         "it.dock-demo.title": "🧩 停靠示例",
         "it.jsx-demo-panel.label": "JSX 示例面板",
         "it.dock-demo-float.label": "停靠示例（浮窗态）",

@@ -94,3 +94,18 @@ export function t(key: string, params?: Record<string, unknown>): string {
   const fn = _ctx?.t as ((key: string, params?: Record<string, unknown>) => string) | undefined;
   return typeof fn === "function" ? fn(key, params) : key;
 }
+/** getFeatures()：本扩展 feature 开关的当前值（宿主一次性下发，无额外请求）。 */
+export function getFeatures(): Record<string, boolean | string> {
+  const fn = _ctx?.getFeatures as (() => Record<string, boolean | string>) | undefined;
+  return typeof fn === "function" ? fn() : {};
+}
+/** onFeatureChange(cb)：扩展管理面板改动 feature 后触发；返回退订函数。 */
+export function onFeatureChange(cb: () => void): () => void {
+  const fn = _ctx?.onFeatureChange as ((cb: () => void) => () => void) | undefined;
+  return typeof fn === "function" ? fn(cb) : () => {};
+}
+/** getExtService(key)：跨扩展客户端服务（缺席返回 undefined，消费方自行降级）。 */
+export function getExtService<T>(key: string): T | undefined {
+  const fn = _ctx?.getExtService as ((key: string) => T | undefined) | undefined;
+  return typeof fn === "function" ? fn(key) : undefined;
+}

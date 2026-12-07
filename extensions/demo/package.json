@@ -1,9 +1,9 @@
 {
   "name": "@aiti-ai/demo",
-  "version": "0.2.8",
+  "version": "0.3.0",
   "type": "module",
   "homepage": "https://aiti.pw/extensions/demo.html",
-  "description": "Reference extension demonstrating every extension point: two client styles side by side (plain hyperscript, and JSX with npm dependencies built by vite), config files, skills and server-side hooks. Meant to be read as the canonical example of how an aiti extension is put together.",
+  "description": "Reference extension package demonstrating the extension system: a full-slot showcase (self-check panel + capability matrix + feature flags) and a lazy-loading sample, both from one package. Two client styles side by side (plain hyperscript and JSX with npm dependencies built by vite).",
   "displayNameI18n": {
     "en": "Demo"
   },
@@ -11,7 +11,8 @@
     "zh-CN": "全插槽演示扩展 —— 框架验证用，覆盖每个扩展点"
   },
   "scripts": {
-    "build:client": "vite build --config vite.config.ts",
+    "build:client": "node tools/build-client.mjs",
+    "test": "node --test",
     "deploy": "node tools/deploy.mjs"
   },
   "dependencies": {
@@ -31,7 +32,19 @@
       "humor-flag.json"
     ]
   },
-  "piWeb": { "protocol": "1.0", "extensions": [{ "id": "demo", "entry": "./index.ts" }] },
+  "piWeb": {
+    "protocol": "1.0",
+    "extensions": [
+      {
+        "id": "demo",
+        "entry": "./index.ts"
+      },
+      {
+        "id": "demo-lazy",
+        "entry": "./lazy/index.ts"
+      }
+    ]
+  },
   "keywords": [
     "aiti",
     "aiti-devtools",
@@ -53,6 +66,5 @@
   },
   "publishConfig": {
     "access": "public"
-  },
-  "contentHash": "ab48edb864a833e7"
+  }
 }

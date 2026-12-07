@@ -1,7 +1,8 @@
 # demo 扩展（部署目录直改指南）
 
 ## 结构
-- 运行时文件平铺在本目录根（index.ts / core.cjs …，宿主 loader 按相对路径加载——**禁手改运行时平铺文件**，改 src/ 再 build）
+- 一包两扩展：`index.ts`（demo：全插槽自检 + 能力矩阵 + features）与 `lazy/index.ts`（demo-lazy：按需加载样例）；`package.json` 的 `piWeb.extensions` 同时声明两条
+- 运行时文件平铺在本目录根（index.ts / core.cjs …，宿主 loader 按相对路径加载——**禁手改运行时平铺文件**，改 src/ 再 build；`lazy/dist/` 由构建脚本从 `lazy/client/src/` 拷贝）
 - `src/` 源码（client/src + 服务端 ts/cjs）· `dist/` 构建产物（禁手改）· `tools/` 构建/部署脚本
 - npm 包形态的扩展：本目录 package.json 含 version 与 aitiConfigs 声明
 

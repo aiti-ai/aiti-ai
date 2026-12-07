@@ -28,4 +28,15 @@ if (r.status !== 0) {
   console.error("[demo] vite build 失败（exit " + r.status + "）。若提示找不到 vite：cd pi-web-ext/demo && npm install");
   process.exit(r.status ?? 1);
 }
-console.log("[demo] JSX client bundle → client/demo-jsx.mjs");
+console.log("[demo] JSX client bundle → dist/demo-jsx.mjs");
+
+// demo-lazy (second extension in this package) ships a hand-written .mjs client:
+// copy it to its own dist/ next to lazy/index.ts (no build step needed).
+import { cpSync, mkdirSync, readdirSync } from "node:fs";
+const lazySrc = resolve(root, "lazy/client/src");
+const lazyDist = resolve(root, "lazy/dist");
+mkdirSync(lazyDist, { recursive: true });
+for (const file of readdirSync(lazySrc)) {
+  if (file.endsWith(".mjs")) cpSync(resolve(lazySrc, file), resolve(lazyDist, file));
+}
+console.log("[demo] lazy client → lazy/dist/");
