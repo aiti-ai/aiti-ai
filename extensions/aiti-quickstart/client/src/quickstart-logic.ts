@@ -283,6 +283,14 @@ export function shuffle<T>(list: T[], rand: () => number = Math.random): T[] {
   return out;
 }
 
+/** Composer write policy for example prompts and references: append, never replace a draft.
+ *  Empty (or whitespace-only) prev → text as-is; otherwise newline-joined at the end,
+ *  matching session-manager insertSessionReference and git-ops branch-panel "@ to chat". */
+export function appendToComposer(prev: string | null | undefined, text: string): string {
+  const base = typeof prev === "string" ? prev : "";
+  return base.trim() ? `${base.trimEnd()}\n${text}` : text;
+}
+
 /** 展示装配：mode 三态 + 收藏质量过滤 + 内置池随机补足。 */
 export function assembleExampleChips(params: {
   mode: ExamplesMode;
