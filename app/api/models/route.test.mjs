@@ -28,6 +28,8 @@ process.env.PI_CODING_AGENT_DIR = agentDir;
 // The list is served from the SDK's own data and the models.json below, so the route
 // never reaches for the network here.
 process.env.PI_OFFLINE = "1";
+// The route fixture tests the legacy enabledModels scope; the one-time migration has its own tests.
+process.env.PI_WEB_DISABLE_ENABLED_MIGRATION = "1";
 process.env.PI_WEB_FILE_SANDBOX = "1"; // 合并：上游安全测试假设文件沙箱强制执行（本地默认关，测试内显式开）
 
 await mkdir(agentDir, { recursive: true });
@@ -71,8 +73,8 @@ after(async () => {
   await rm(root, { recursive: true, force: true });
 });
 
-async function models(cwd, scope) {
-  const url = `http://localhost/api/models?cwd=${encodeURIComponent(cwd)}${scope ? `&scope=${encodeURIComponent(scope)}` : ""}`;
+async function models(cwd, scope, includeDisabled = false) {
+  const url = `http://localhost/api/models?cwd=${encodeURIComponent(cwd)}${scope ? `&scope=${encodeURIComponent(scope)}` : ""}${includeDisabled ? "&includeDisabled=1" : ""}`;
   const response = await GET(new Request(url, { headers: { host: "localhost" } }));
   return { status: response.status, body: await response.json() };
 }
@@ -168,6 +170,43 @@ test("honors ?scope=all on demand and reports isScoped accurately", async () => 
     assert.deepEqual(scopedAgain.body.modelList.map((m) => `${m.provider}:${m.id}`), ["acme:one"]);
   } finally {
     await rm(join(agentDir, "settings.json"), { force: true });
+    invalidateModelsCache();
+  }
+});
+
+test("includeDisabled keeps disabledModels-hidden models (combo member pool only)", async () => {
+  await writeFile(join(agentDir, "models.json"), JSON.stringify({
+    providers: {
+      acme: {
+        name: "Acme Gateway",
+        baseUrl: "https://example.invalid/v1",
+        apiKey: "sk-test",
+        api: "openai-completions",
+        models: [{ id: "one", name: "Acme One" }, { id: "two", name: "Acme Two" }],
+      },
+    },
+    disabledModels: ["acme/two"],
+  }, null, 2));
+  invalidateModelsCache();
+  try {
+    const picker = await models(repo);
+    assert.equal(picker.status, 200);
+    assert.deepEqual(picker.body.modelList.map((m) => `${m.provider}:${m.id}`), ["acme:one"], "the selector applies the denylist");
+    const all = await models(repo, "all");
+    assert.deepEqual(all.body.modelList.map((m) => `${m.provider}:${m.id}`), ["acme:one"], "the picker's all scope still applies it");
+    const pool = await models(repo, "all", true);
+    assert.deepEqual(pool.body.modelList.map((m) => `${m.provider}:${m.id}`), ["acme:one", "acme:two"], "the combo pool sees the full catalog");
+  } finally {
+    await writeFile(join(agentDir, "models.json"), JSON.stringify({
+      providers: {
+        acme: {
+          baseUrl: "https://example.invalid/v1",
+          apiKey: "sk-test",
+          api: "openai-completions",
+          models: [{ id: "one", name: "Acme One" }],
+        },
+      },
+    }, null, 2));
     invalidateModelsCache();
   }
 });

@@ -6,6 +6,7 @@ import {
 } from "@earendil-works/pi-coding-agent";
 import type { Api, Model } from "@earendil-works/pi-ai";
 import { isThinkingLevel } from "./thinking-levels.ts";
+import { isModelDisabled, readDisabledModels } from "./models-disabled.ts";
 
 /**
  * Model scoping shared by the UI selector and AgentSession startup.
@@ -126,6 +127,25 @@ export async function resolveVisibleModels(
     thinkingLevelPins,
     warnings,
   };
+}
+
+/**
+ * Apply the models.json `disabledModels` denylist to a resolved scope.
+ *
+ * Disabled models leave both `visible` (selector rows) and `scopedModels` (the
+ * AgentSession model cycle), but an explicit `requestedModel` still resolves via
+ * `availableModels` in `selectInitialModelScope` — disabling never blocks a direct
+ * choice. Returns the same object when nothing is disabled (cheap for hot paths).
+ */
+export function filterDisabledFromScope(
+  scope: ModelScopeResult,
+  patterns: readonly string[] | null | undefined = readDisabledModels(),
+): ModelScopeResult {
+  if (!patterns || patterns.length === 0) return scope;
+  const visible = scope.visible.filter((model) => !isModelDisabled(patterns, model.provider, model.id));
+  const scopedModels = scope.scopedModels.filter((scoped) => !isModelDisabled(patterns, scoped.model.provider, scoped.model.id));
+  if (visible.length === scope.visible.length && scopedModels.length === scope.scopedModels.length) return scope;
+  return { ...scope, visible, scopedModels };
 }
 
 /**

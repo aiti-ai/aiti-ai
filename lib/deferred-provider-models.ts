@@ -2,7 +2,7 @@ import { LLAMA_CPP_PROVIDER_ID } from "./provider-listing.ts";
 import type { ThinkingLevel } from "@earendil-works/pi-agent-core";
 import type { ModelRuntime } from "@earendil-works/pi-coding-agent";
 import { invalidateModelsCache } from "./models-cache.ts";
-import { resolveVisibleModels, selectInitialModelScope, type InitialModelScopeOptions } from "./model-scope.ts";
+import { resolveVisibleModels, selectInitialModelScope, filterDisabledFromScope, type InitialModelScopeOptions } from "./model-scope.ts";
 
 type RuntimeModel = Awaited<ReturnType<ModelRuntime["getAvailable"]>>[number];
 
@@ -111,7 +111,7 @@ export async function findDeferredStartupModel(
   if (deferredProviderModels(runtime).length === 0) return undefined;
   let selected: ReturnType<typeof selectInitialModelScope>;
   try {
-    selected = selectInitialModelScope(await resolveVisibleModels(withDeferredProviderModels(runtime), enabledModels), options);
+    selected = selectInitialModelScope(filterDisabledFromScope(await resolveVisibleModels(withDeferredProviderModels(runtime), enabledModels)), options);
   } catch {
     // A requested model out of scope.
     return undefined;
