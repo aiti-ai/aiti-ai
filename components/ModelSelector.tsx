@@ -18,6 +18,8 @@ export interface ModelSelectorOption {
   providerRL?: boolean;
   /** Right-aligned dim row text override (ext-agent catalogs, e.g. qoder billing "0.5x"); absent → provider id. */
   hint?: string;
+  /** Free-form note on a combo provider/model; shown as the row suffix (takes precedence over hint). */
+  note?: string;
   /** Locale-keyed pill tag from ext catalog metadata ("New" / "Free" / off-peak promo); rendered by the active locale. */
   badge?: { en: string; zh: string };
 }
@@ -264,7 +266,8 @@ export function buildSelectorNavRows(opts: {
  */
 export function recentRowHint(option: ModelSelectorOption): string {
   const provider = option.providerName?.trim() || option.provider;
-  return option.hint ? `${option.hint} · ${provider}` : provider;
+  const suffix = option.note || option.hint;
+  return suffix ? `${suffix} · ${provider}` : provider;
 }
 
 /** Groups in first-appearance order; never re-sorts, so a models.json provider keeps its file's order (#783). */
@@ -915,6 +918,7 @@ export function ModelSelector({
                       active={option.modelId === value?.modelId && option.provider === value?.provider}
                       label={option.name}
                       hint={option.hint ?? option.provider}
+                      note={option.note}
                       status={option.status}
                       badge={option.badge}
                       disabled={refreshing}
@@ -945,7 +949,7 @@ export function ModelSelector({
 }
 
 /** Option row (exported solely for unit-test render assertions): name + provider suffix + availability status; the same information on desktop and small screens. */
-export function ModelOptionButton({ active, label, hint, status, disabled = false, badge, star, gutter = Boolean(star), highlighted = false, id, onClick }: { active: boolean; label: string; hint?: string; status?: ModelSelectorOption["status"]; disabled?: boolean; /** Locale-keyed pill tag from ext catalog metadata ("New"/"Free"/off-peak promo); rendered in the active locale. */ badge?: ModelSelectorOption["badge"]; /** Upstream star contract (SelectorRow): static star on the default row, hover/focus-revealed save button elsewhere. */ star?: SelectorRowStar; /** Reserve the star gutter so every row of a star menu lines up. */ gutter?: boolean; /** Keyboard-navigation highlight from the filter input (ArrowUp/ArrowDown); visually the same as hover. */ highlighted?: boolean; /** DOM id of the option button (combobox aria-activedescendant target). */ id?: string; onClick: () => void }) {
+export function ModelOptionButton({ active, label, hint, note, status, disabled = false, badge, star, gutter = Boolean(star), highlighted = false, id, onClick }: { active: boolean; label: string; hint?: string; note?: string; status?: ModelSelectorOption["status"]; disabled?: boolean; /** Locale-keyed pill tag from ext catalog metadata ("New"/"Free"/off-peak promo); rendered in the active locale. */ badge?: ModelSelectorOption["badge"]; /** Upstream star contract (SelectorRow): static star on the default row, hover/focus-revealed save button elsewhere. */ star?: SelectorRowStar; /** Reserve the star gutter so every row of a star menu lines up. */ gutter?: boolean; /** Keyboard-navigation highlight from the filter input (ArrowUp/ArrowDown); visually the same as hover. */ highlighted?: boolean; /** DOM id of the option button (combobox aria-activedescendant target). */ id?: string; onClick: () => void }) {
   const { t, locale } = useI18n();
   const isMobile = useIsMobile();
   const rowRef = useRef<HTMLDivElement>(null);
@@ -999,13 +1003,14 @@ export function ModelOptionButton({ active, label, hint, status, disabled = fals
         <span style={{ flexShrink: 0, fontSize: 9, fontWeight: 700, color: "#15803d", padding: "0 6px", borderRadius: 999, border: "1px solid rgba(34,197,94,.5)", background: "rgba(34,197,94,.12)" }}>{badgeText}</span>
       ) : null}
       {statusMark}
-      {hint && hint !== label ? (
+      {(note || hint) && (note || hint) !== label ? (
         // Small screens no longer hide the provider suffix (2026-09-13): the same information on
         // desktop and small screens — the small-screen panel is already fullscreen full-height
         // (plenty of width), and the "recents" section has no group headers, so with the suffix
         // hidden, same-named models across providers would be indistinguishable. maxWidth is a
         // backstop against an over-long provider squeezing out the model name (consistent on both).
-        <span style={{ marginLeft: "auto", flexShrink: 0, paddingLeft: 14, maxWidth: "45%", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", fontSize: 10, fontWeight: 400, color: "var(--text-dim)", opacity: 0.8 }} title={hint}>{hint}</span>
+        // A combo note takes precedence over the price/provider hint; the tooltip keeps both.
+        <span style={{ marginLeft: "auto", flexShrink: 0, paddingLeft: 14, maxWidth: "45%", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", fontSize: 10, fontWeight: 400, color: "var(--text-dim)", opacity: 0.8 }} title={[note, hint].filter(Boolean).join(" · ")}>{note || hint}</span>
       ) : null}
     </button>
     {star?.isDefault && (

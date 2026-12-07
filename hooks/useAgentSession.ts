@@ -4873,8 +4873,8 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     //    A cached catalog (localStorage, slotted by provider type) is replayed synchronously first
     //    (stale-while-revalidate): the picker renders on first paint; the network result overwrites
     //    it on arrival and a non-empty answer rewrites the cache.
-    const applyBackendCatalog = (raw: Array<{ id: string; provider: string; label?: string; hint?: string; disabled?: boolean; badge?: { en: string; zh: string } }>) => {
-      const list = raw.map((m) => ({ id: m.id, name: m.label ?? m.id, provider: m.provider, ...(m.hint ? { hint: m.hint } : {}), ...(m.disabled ? { disabled: true } : {}), ...(m.badge ? { badge: m.badge } : {}) }));
+    const applyBackendCatalog = (raw: Array<{ id: string; provider: string; label?: string; hint?: string; note?: string; disabled?: boolean; badge?: { en: string; zh: string } }>) => {
+      const list = raw.map((m) => ({ id: m.id, name: m.label ?? m.id, provider: m.provider, ...(m.hint ? { hint: m.hint } : {}), ...(m.note ? { note: m.note } : {}), ...(m.disabled ? { disabled: true } : {}), ...(m.badge ? { badge: m.badge } : {}) }));
       setModelList(list);
       setModelNames(Object.fromEntries(list.map((m) => [m.id, m.name])));
       setModelError(null);
@@ -4896,7 +4896,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
           apiUrl(`/api/session-backends?provider=${encodeURIComponent(newSessionBackend)}`),
           signal ? { signal } : undefined,
         );
-        const d = await res.json() as { models?: Array<{ id: string; provider: string; label?: string; hint?: string; disabled?: boolean; badge?: { en: string; zh: string } }> | null; refreshable?: boolean };
+        const d = await res.json() as { models?: Array<{ id: string; provider: string; label?: string; hint?: string; note?: string; disabled?: boolean; badge?: { en: string; zh: string } }> | null; refreshable?: boolean };
         setModelsRefreshable(Boolean(d.refreshable));
         if (Array.isArray(d.models)) {
           if (d.models.length > 0) {
@@ -4933,11 +4933,11 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     const backendCatalog = Boolean(session?.agent) && String(session?.agent ?? "").toLowerCase() !== "pi";
     if (!isNew && backendCatalog && sessionIdRef.current) {
       try {
-        const d = await sendAgentCommand<{ models?: Array<{ id: string; provider: string; label?: string; hint?: string; disabled?: boolean; badge?: { en: string; zh: string } }> }>(
+        const d = await sendAgentCommand<{ models?: Array<{ id: string; provider: string; label?: string; hint?: string; note?: string; disabled?: boolean; badge?: { en: string; zh: string } }> }>(
           sessionIdRef.current,
           { type: "list_models" },
         );
-        const list = (d.models ?? []).map((m) => ({ id: m.id, name: m.label ?? m.id, provider: m.provider, ...(m.hint ? { hint: m.hint } : {}), ...(m.disabled ? { disabled: true } : {}), ...(m.badge ? { badge: m.badge } : {}) }));
+        const list = (d.models ?? []).map((m) => ({ id: m.id, name: m.label ?? m.id, provider: m.provider, ...(m.hint ? { hint: m.hint } : {}), ...(m.note ? { note: m.note } : {}), ...(m.disabled ? { disabled: true } : {}), ...(m.badge ? { badge: m.badge } : {}) }));
         setModelList(list);
         setModelNames(Object.fromEntries(list.map((m) => [m.id, m.name])));
         setModelError(null);

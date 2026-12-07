@@ -45,6 +45,8 @@ export interface AnnotatedModelEntry {
   providerRL?: boolean;
   /** Catalog cost rates as the picker row's dim hint ("$0.6/$2.2 per M", in/out) */
   hint?: string;
+  /** Free-form note on a combo provider/model (shown in the model selector row). */
+  note?: string;
 }
 
 /** Parse models.json temporary-disable markers: provider-level enabled:false + model-level enabled:false. */
@@ -95,6 +97,9 @@ export function comboModelEntries(
       if (!m || typeof m !== "object" || m.enabled === false) continue;
       const id = String(m.id ?? "");
       if (!id) continue;
+      const modelNote = typeof m.note === "string" ? m.note.trim() : "";
+      const providerNote = typeof pcfg.note === "string" ? pcfg.note.trim() : "";
+      const note = modelNote || providerNote;
       out.push({
         id,
         name: String(m.name || id),
@@ -102,6 +107,7 @@ export function comboModelEntries(
         providerName: String(pcfg.name || pid),
         ...(Array.isArray(m.input) ? { input: m.input.map(String) } : {}),
         ...(formatModelCostHint(m.cost as { input?: number; output?: number } | null) ? { hint: formatModelCostHint(m.cost as { input?: number; output?: number } | null) } : {}),
+        ...(note ? { note } : {}),
       });
     }
   }
@@ -142,6 +148,7 @@ export function mergeComboModels(
       providerName: combo.providerName || m.providerName,
       input: combo.input ?? m.input,
       hint: combo.hint ?? m.hint,
+      ...(combo.note ? { note: combo.note } : {}),
     });
   }
   for (const combo of comboByKey.values()) {
