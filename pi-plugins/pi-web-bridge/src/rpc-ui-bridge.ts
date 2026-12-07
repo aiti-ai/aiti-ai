@@ -67,6 +67,8 @@ const MAX_CARD_BYTES = 2 * 1024 * 1024;
 /** Answer value/message cap — same limit as pi-web's web-card bridge. */
 const MAX_MESSAGE_CHARS = 64 * 1024;
 const DEFAULT_COLUMNS = 92;
+/** Host → plugin, on every UI-socket (re)connect: send a frame per still-open custom. */
+const REPLAY_FRAMES_REQUEST = "ui_replay_open";
 /** Same named error pi-web's headless TUI throws before spawning a child. */
 const NO_TERMINAL_HANDOVER =
   "Pi Web draws this extension's UI in the browser and has no terminal to hand over (tui.stop/tui.start)";
@@ -422,6 +424,30 @@ function socketTransport(): Transport | null {
   };
 }
 
+/**
+ * Re-send the frame of every still-open custom UI (lines, claim, card module rebuilt
+ * from live state) to a (re)connected host. A pi-web restart takes the UI socket
+ * over, and the new host inherits nothing the previous one relayed: without this the
+ * page never learns about the card a parked run waits on, and the request hangs.
+ * Frames are keyed by request id, so a host that already has one just overwrites it.
+ */
+function replayOpenCustoms(write: (line: string) => boolean): number {
+  let sent = 0;
+  for (const [id, act] of Array.from(active)) {
+    if (act.transportKind !== "socket" || act.settled) continue;
+    let line: string;
+    try {
+      line = frameToJsonl(buildFrame(id));
+    } catch {
+      continue; // one component that cannot render again must not block the others
+    }
+    if (!write(line + "\n")) break;
+    sent += 1;
+  }
+  if (sent > 0) log(`replayed ${sent} open custom UI frame(s) to the reconnected host`);
+  return sent;
+}
+
 /** One connect attempt against the ui socket. Failures and drops arm the backoff
  *  reconnect (the server may be down while its host restarts, or the listen may
  *  have been taken over by another pi-web instance after the spawn host died). */
@@ -446,6 +472,13 @@ function connectSocket(path: string): void {
           const frame = JSON.parse(line) as Record<string, unknown>;
           if (frame && frame.type === "ui_rpc_request") {
             void answerArgumentCompletions(s, frame);
+          } else if (frame && frame.type === REPLAY_FRAMES_REQUEST) {
+            replayOpenCustoms((line) => {
+              try {
+                s.write(line);
+                return true;
+              } catch { return false; }
+            });
           } else {
             dispatchAnswer(frame);
           }
@@ -1091,6 +1124,7 @@ export const __test = {
   dispatchAnswer,
   cancelAllPendingCustoms,
   openCustom,
+  replayOpenCustoms,
   resetForTest(): void {
     active.clear();
     pending.clear();
