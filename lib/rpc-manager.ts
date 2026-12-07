@@ -38,7 +38,7 @@ import {
   preferUserBashExtension,
   preferUserPowerShellExtension,
 } from "./project-command-env.ts";
-import { disableConflictingExtensions } from "./ext-conflicts.ts";
+import { disableConflictingExtensions, dropAitiBridgeConnectorExtension } from "./ext-conflicts.ts";
 import { queryProviderQuotaSnapshot } from "./session/provider-quota.ts";
 import { cacheSessionPath, catalogFirstMessage, getLatestModelChange, invalidateSessionListCache, invalidateSessionManagerCache, invalidateSessionPathCache, openSessionManager, readLatestSessionEntryId, readSessionHeaderAsync, resolveSessionPath } from "./session-reader.ts";
 import { expandSessionReferences, resolveSessionReferenceForSend } from "./session-reference.ts";
@@ -1241,9 +1241,9 @@ async function startReservedRpcSession(
 // extension manifests' conflicts (e.g. the original pi-subagents)
 // are disabled entirely when assembling the SDK load result
 // (duplicate tool registration conflicts).
-            extensionsOverride: (base) => preferUserPowerShellExtension(
+            extensionsOverride: (base) => dropAitiBridgeConnectorExtension(preferUserPowerShellExtension(
               preferUserBashExtension(preferPiWebSubagentExtension(disableConflictingExtensions(base, globalThis.__piWebExt))),
-            ),
+            )),
           }),
       },
       ...(trustReloadOptions ? { resourceLoaderReloadOptions: trustReloadOptions } : {}),

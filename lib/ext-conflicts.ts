@@ -96,3 +96,34 @@ export function disableConflictingExtensions(
     errors: base.errors.filter((error) => !removed.has(error.path)),
   };
 }
+
+/**
+ * Drop the aiti bridge connector from an IN-PROCESS session's extension load result.
+ *
+ * In-process pi sessions (the default provider, running inside this server) get the bridge
+ * tools from the aiti-devtools pi-web extension's agent hook — `server.agent.agentTools`
+ * contributes them as SDK `customTools`, and `onAgentSession` does the bridge registration /
+ * event subscription. A spawned `pi --mode rpc` child (aiti-pi-agent provider) cannot receive
+ * customTools across the process boundary, so it loads the connector bundle that ships inside
+ * the pi-web-bridge package (`@aiti-ai/pi-web-bridge` → pi.extensions → `dist/aiti-devtools-pi.js`)
+ * and registers those tools itself.
+ *
+ * Loading BOTH faces in one session registers every `aiti_*` tool twice (second registration
+ * loses to "Tool ... conflicts with ...", one bridge agent key gets shadowed) and opens a
+ * second agent connection. The connector's own load guard stands down on PI_WEB_* env unless
+ * AITI_BRIDGE_URL says the process belongs to a specific bridge, but that is an env heuristic:
+ * a server started from a shell that exports AITI_BRIDGE_URL would double-register. The host
+ * knows structurally whether it injected the tools, so exclude the connector here — spawned
+ * children never run this code (they load their own extensions from settings).
+ */
+export function dropAitiBridgeConnectorExtension(base: LoadExtensionsResult): LoadExtensionsResult {
+  const isConnector = (extension: LoadExtensionsResult["extensions"][number]): boolean =>
+    /(^|\/)aiti-devtools-pi\.(?:ts|js|mjs)$/.test((extension.resolvedPath ?? extension.path ?? "").replaceAll("\\", "/"));
+  const dropped = new Set(base.extensions.filter(isConnector).map((extension) => extension.path));
+  if (dropped.size === 0) return base;
+  return {
+    ...base,
+    extensions: base.extensions.filter((extension) => !dropped.has(extension.path)),
+    errors: base.errors.filter((error) => !dropped.has(error.path)),
+  };
+}

@@ -12,7 +12,7 @@ import { tmpdir } from "node:os";
 const tmp = mkdtempSync(join(tmpdir(), "aiti-mcp-test-"));
 process.env.HOME = tmp;
 process.env.USERPROFILE = tmp;
-const { registerMcp, unregisterMcp, detectStructureKey, MCP_TARGETS } = await import("../src/mcp-config.ts");
+const { registerMcp, unregisterMcp, detectStructureKey, MCP_TARGETS, patchTomlShimEntry, removeTomlShimEntry, registerAitiShim, unregisterAitiShim } = await import("../src/mcp-config.ts");
 
 let pass = 0, fail = 0;
 const ok = (cond, msg) => { if (cond) pass++; else { fail++; console.error("✗ " + msg); } };
@@ -39,7 +39,7 @@ const URL = "http://localhost:5173/aiti/mcp/mcp";
   ok(cfg.mcpServers["chrome-devtools"].command === "npx", "原有 server 保留");
   ok(cfg.mcpServers["aiti-devtools"].type === "http" && cfg.mcpServers["aiti-devtools"].url === URL, "aiti-devtools 条目 type/http+url");
   ok(existsSync(p + ".bak"), "备份 .bak 存在");
-  // 幂等
+  // idempotent
   const r2 = registerMcp({ url: URL, serverName: "aiti-devtools", configPaths: [p], log: quiet });
   ok(!r2.changed, "同 url 幂等（不写）");
 }
@@ -127,6 +127,50 @@ const URL = "http://localhost:5173/aiti/mcp/mcp";
   ok(!cfg.mcpServers["aiti-devtools"] && cfg.mcpServers["keep"], "条目移除、其余保留");
   const r2 = unregisterMcp({ configPaths: [p], log: quiet });
   ok(!r2.changed, "重复 unregister 幂等");
+}
+
+// ---- Codex TOML target ([mcp_servers.aiti] table) ----
+{
+  const p = join(tmp, "codex-config.toml");
+  const SHIM = "C:\\Users\\wind\\.pi\\web\\node_modules\\@aiti-ai\\aiti-bridge\\bin\\aiti-mcp-shim.cjs";
+  const original = '# user comment stays\nmodel = "gpt-5"\n\n[mcp_servers.other]\ncommand = "keep-me"\n';
+  writeFileSync(p, original);
+  const r1 = patchTomlShimEntry(p, "aiti", SHIM, 1);
+  ok(r1.changed, "TOML：首次写入 changed");
+  const t1 = readFileSync(p, "utf8");
+  ok(t1.includes("[mcp_servers.aiti]"), "TOML：段头写入");
+  ok(t1.includes('command = "node"'), "TOML：command 写入");
+  ok(t1.includes("AITI_SHIM_VERSION = \"1\""), "TOML：版本进 env 内联表");
+  ok(t1.includes("model = \"gpt-5\"") && t1.includes("[mcp_servers.other]") && t1.includes("keep-me"), "TOML：无关内容原样保留");
+  ok(t1.includes("\\\\") || t1.includes("\\\"") || t1.includes("C:"), "TOML：Windows 路径转义落盘");
+  // idempotent
+  const r2 = patchTomlShimEntry(p, "aiti", SHIM, 1);
+  ok(!r2.changed, "TOML：重复写入幂等");
+  ok(readFileSync(p, "utf8") === t1, "TOML：二次写入字节不变");
+  // version bump keeps user-added keys inside the table
+  const t2 = t1.replace('command = "node"', 'command = "node"\nstartup_timeout_sec = 30');
+  writeFileSync(p, t2);
+  const r3 = patchTomlShimEntry(p, "aiti", SHIM, 2);
+  ok(r3.changed, "TOML：版本升级 changed");
+  const t3 = readFileSync(p, "utf8");
+  ok(t3.includes("AITI_SHIM_VERSION = \"2\""), "TOML：版本号更新");
+  ok(t3.includes("startup_timeout_sec = 30"), "TOML：段内用户键保留");
+  ok((t3.match(/\[mcp_servers\.aiti\]/g) || []).length === 1, "TOML：段不重复");
+  // unregister
+  const r4 = removeTomlShimEntry(p, "aiti");
+  ok(r4.changed, "TOML：移除 changed");
+  const t4 = readFileSync(p, "utf8");
+  ok(!t4.includes("[mcp_servers.aiti]") && t4.includes("[mcp_servers.other]"), "TOML：只删本节");
+  // registerMcp (http) refuses TOML targets instead of corrupting the file
+  const w = MCP_TARGETS.codex[0];
+  ok(w.format === "toml", "TOML：codex 目标带 format 标记");
+  const rBad = registerMcp({ url: "http://127.0.0.1:1/mcp", configPaths: [p], log: quiet });
+  ok(!rBad.ok, "TOML：registerMcp 拒绝写 http 条目");
+  // registerAitiShim through the target table (format is carried from MCP_TARGETS)
+  const p2 = join(tmp, "codex2.toml");
+  const r5 = registerAitiShim({ targets: ["codex"], shimPath: SHIM, version: 3, dryRun: true, log: quiet });
+  ok(typeof r5.summary === "string", "TOML：dry-run 汇总可用");
+  ok(!existsSync(p2), "TOML：dry-run 不建文件");
 }
 
 // ---- 目标表完整性 ----

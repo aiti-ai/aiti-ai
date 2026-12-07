@@ -22,7 +22,7 @@ import { homedir } from "node:os";
 import { fileURLToPath } from "node:url";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
-import { createBridge, autoRegisterAitiShim, auditMcpServers, normalizeMcpUrl } from "../../aiti-devtools-core/src/index.ts";
+import { createBridge, auditMcpServers, normalizeMcpUrl } from "../../aiti-devtools-core/src/index.ts";
 import { AgentBridgeClient, wrapToolResult } from "../../aiti-devtools-agent/src/index.ts";
 import { jsonSchemaToTypeBox } from "../../aiti-devtools-agent/src/schema.ts";
 import { normalizeBridgeBase, PI_WEB_EXT_PATH_SIG } from "./bridge-url.ts";
@@ -187,9 +187,20 @@ function auditMcpConfigs(): void {
 
 // 引导主流程：确保配置 → 检查端口 → 不可连则按该端口拉起桥并等待就绪
 async function bootstrapBridge(base: string): Promise<boolean> {
-  ensureBridgeSetting(base);
-  ensureMcpConfig(base);
-  auditMcpConfigs();
+  // An explicit AITI_BRIDGE_URL / AITI_BRIDGE_PORT means "this process belongs to THAT
+  // bridge" (pi-web child, CLI full-auto, subagent): the address is per-process truth and
+  // must not be baked into shared config — writing settings.aitiDevtools.bridgeUrl would
+  // point every later session (no env of its own) at a dev/one-off endpoint (the
+  // self-fixation bridge-url.ts warns about), and ~/.config/mcp/mcp.json is the OTHER
+  // agents' file, not pi's. Probe only.
+  const envAuthoritative = !!(process.env.AITI_BRIDGE_URL || process.env.AITI_BRIDGE_PORT);
+  if (envAuthoritative) {
+    logFile(`[aiti-devtools-pi] bridge from env (${base}) → leaving shared MCP/settings config untouched`);
+  } else {
+    ensureBridgeSetting(base);
+    ensureMcpConfig(base);
+    auditMcpConfigs();
+  }
   if (await probeBridge(base, 1500)) return true; // 端口正常，桥已在跑
   if (process.env.AITI_PI_EXT_NO_BOOTSTRAP) {
     logFile("[aiti-devtools-pi] bridge unreachable and auto-spawn skipped (AITI_PI_EXT_NO_BOOTSTRAP=1)");
@@ -201,10 +212,14 @@ async function bootstrapBridge(base: string): Promise<boolean> {
     return false;
   }
   const u = new URL(base);
-  if (!u.port) {
-    // 托管桥（URL 无端口，如 pi-web 的 /api/extensions/aiti-devtools/mcp）：
-    // 不在本地乱拉独立桥——宿主不可达时保持重试，等宿主恢复
-    logFile("[aiti-devtools-pi] hosted bridge (URL without port) unreachable → not auto-spawning; waiting for the host to recover: " + base);
+  // Hosted bridge = served by a pi-web instance (extension path) or an address without a port.
+  // Never spawn a standalone bridge there: its port is the web server's own (dev 30142/prod
+  // 20341), so a spawn would just fight the host for the socket, and a slow first request
+  // (Next compiling the route) must read as "wait for the host", not "bridge is missing"
+  // (2026-12-07: a spawned child logged `bridge unreachable → spawning… port 30142`).
+  const hosted = !u.port || u.pathname.includes(PI_WEB_EXT_PATH_SIG);
+  if (hosted) {
+    logFile("[aiti-devtools-pi] hosted bridge unreachable → not auto-spawning; waiting for the host to recover: " + base);
     return false;
   }
   const port = parseInt(u.port || "8777", 10) || 8777;
@@ -447,16 +462,25 @@ export default async function (pi: ExtensionAPI) {
     return;
   }
 
-  // ---- 重复注册守卫：优先查已注册工具表，fallback PI_WEB_* env ----
-  // pi-web 场景 aiti_* 工具已由 pi-web 扩展（server.agent → SDK customTools）进程内注入；
-  // 本扩展再注册会重复（工具重名 + 多余的独立桥 agent 连接）。
-  // 检测链：① pi.getAllTools() 里已有 aiti_ 前缀工具（准确——同会话内先注入即可见）；
-  // ② 进程带 PI_WEB_* env（pi-web 服务进程必有；兜底，防 getAllTools 不含 customTools 场景）。
-  // 覆盖口：AITI_PI_EXT_FORCE=1 强制注册。
-  //   ⚠ PI_WEB_BRIDGE_* 排除在宿主判定外：这是 /web 桥扩展的用户配置命名空间
-  //   （shell 里合法导出，如 CLI 全自动桥 PI_WEB_BRIDGE_AUTO=1），不是宿主标记——
-  //   否则普通 CLI 会话被误判为 pi-web 内嵌，aiti_* 工具集体失效。
-  //   pi-web 进程仍有 CHILD_MARKER 等真实宿主标记，判定不受影响。
+  // ---- Duplicate-registration guard: check the tool table first, PI_WEB_* env second ----
+  // In the pi-web host the aiti_* tools may already be injected in-process (server.agent ->
+  // SDK customTools), so registering them again would duplicate names and open a second
+  // standalone-bridge agent connection.
+  // Detection chain: (1) pi.getAllTools() already lists aiti_* tools (precise — an earlier
+  // in-process injection is visible to this same session); (2) the process carries PI_WEB_*
+  // env (every pi-web host has it — fallback for hosts whose getAllTools omits customTools).
+  // **Exception (2026-12-07): an explicit bridge address env (AITI_BRIDGE_URL / AITI_BRIDGE_PORT)
+  // always registers** — it is the one authoritative signal that THIS pi process is a client of
+  // that bridge. aiti-pi-agent's children are exactly that shape (a separate `pi --mode rpc`
+  // with AITI_BRIDGE_URL + PI_WEB_* that never receives the host's in-process customTools):
+  // rule (2) alone skipped them, so every spawned subprocess had zero aiti_* tools and the
+  // whole bridge channel was dead while the env said where to connect.
+  // Override: AITI_PI_EXT_FORCE=1 forces registration.
+  //   ⚠ PI_WEB_BRIDGE_* is excluded from the host test: it is the /web bridge extension's
+  //   user-config namespace (legitimately exported in a shell, e.g. CLI full-auto
+  //   PI_WEB_BRIDGE_AUTO=1), not a host marker — otherwise plain CLI sessions would be
+  //   mistaken for pi-web in-process ones and lose every aiti_* tool. Real host processes
+  //   still carry CHILD_MARKER and other genuine markers, so the detection stays correct.
   const BRIDGE_CFG_ENVS = new Set([
     "PI_WEB_BRIDGE_AUTO", "PI_WEB_BRIDGE_BASE", "PI_WEB_BRIDGE_PORT", "PI_WEB_BRIDGE_LANG",
     // TUI 自动桥空闲超时（与 pi-web inprocess 会话同名的用户级配置；设了它不得被误判为宿主）
@@ -468,9 +492,10 @@ export default async function (pi: ExtensionAPI) {
       const all = (pi as any).getAllTools?.();
       if (Array.isArray(all)) dup = all.some((t) => t && typeof t.name === "string" && t.name.startsWith("aiti_"));
     } catch {}
+    const explicitBridge = !!(process.env.AITI_BRIDGE_URL || process.env.AITI_BRIDGE_PORT);
     const piWebEnv = Object.keys(process.env).some((k) => k.startsWith("PI_WEB_") && !BRIDGE_CFG_ENVS.has(k));
-    if (dup || piWebEnv) {
-      logFile(`[aiti-devtools-pi] skipping registration (${dup ? "tool table already has aiti_*" : "pi-web process (PI_WEB_* env) — registered by the pi-web extension"})`);
+    if (dup || (piWebEnv && !explicitBridge)) {
+      logFile(`[aiti-devtools-pi] skipping registration (${dup ? "tool table already has aiti_*" : "pi-web process (PI_WEB_* env, no explicit AITI_BRIDGE_URL) — registered by the pi-web extension"})`);
       return;
     }
   }
@@ -489,12 +514,11 @@ export default async function (pi: ExtensionAPI) {
   // ---- 生命周期：session_start 注册 + 连 agent SSE；session_shutdown 断开 ----
   pi.on("session_start", async (_e, ctx) => {
     const base = resolveBridgeUrl();
-    // 统一行为：启动自注册 aiti stdio shim 到 pi 的 MCP 配置（幂等+版本守卫，最佳努力不抛错；
-    // env AITI_BRIDGE_URL 决定 shim 连哪个桥；AITI_SHIM_PATH 可覆盖 shim 文件位置）。
-    // 配置路径优先 $PI_CODING_AGENT_DIR/mcp.json（pi 实际读取的全局位置），fallback ~/.config/mcp/mcp.json。
-    let piMcpCfg: string | null = null;
-    try { piMcpCfg = join(getAgentDir(), "mcp.json"); } catch {}
-    autoRegisterAitiShim({ targets: ["pi"], configPaths: piMcpCfg ? [piMcpCfg] : undefined, log: logFile });
+    // No MCP self-registration: pi's bridge tools come from this extension's
+    // registerTool face. The `aiti` stdio shim entry in `<agentDir>/mcp.json` exists
+    // for OTHER agent CLIs (claude/cursor/opencode/vscode) and is registered by those
+    // clients' own setup — writing it here only gave pi a second, invisible channel
+    // that duplicated (or silently shadowed) these tools (2026-12-07).
     // 会话标识：优先 session id，fallback 文件名/时间戳（多 pi 实例/多会话可区分）
     let sid: string | null = null;
     try { sid = ctx.sessionManager.getSessionId() || null; } catch {}
