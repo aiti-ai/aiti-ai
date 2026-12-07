@@ -63,6 +63,7 @@ export function JsxExamplePanel({ onClose }: { onClose: () => void }) {
   const [qr, setQr] = useState("");               // dataURL
   const [serverInfo, setServerInfo] = useState<string>("…"); // client⇄server 结果
   const [showLib, setShowLib] = useState(false);  // 条件渲染演示
+  const [coverage, setCoverage] = useState<null | { groups: Array<{ group: string; points: Array<{ id: string; label: string; declared: boolean; note?: string }> }>; summary: { total: number; demoed: number }; features: Array<{ id: string; label: string; type: string; enabled: boolean; value?: string }>; entries: Array<{ id: string; name: string; lazy: boolean }> }>(null);
 
   // npm 包：qrcode → 实时生成二维码
   useEffect(() => {
@@ -72,6 +73,15 @@ export function JsxExamplePanel({ onClose }: { onClose: () => void }) {
       .catch(() => { if (alive) setQr(""); });
     return () => { alive = false; };
   }, [text]);
+
+  // Capability matrix: resolved server-side against the live manifest.
+  useEffect(() => {
+    let alive = true;
+    apiGet(apiUrl, "/api/extensions/demo/coverage").then((r) => {
+      if (alive && r.ok) setCoverage(r.data as never);
+    });
+    return () => { alive = false; };
+  }, []);
 
   // client ⇄ server：调 demo 扩展 counter api（POST 自增，GET 读取）
   async function bumpCounter() {
@@ -149,7 +159,55 @@ export function JsxExamplePanel({ onClose }: { onClose: () => void }) {
           <span style={{ fontSize: 11, color: "var(--text-dim)", fontFamily: "var(--font-mono)", wordBreak: "break-all" }}>{serverInfo}</span>
         </div>
 
-        {/* 4) 状态说明 */}
+        {/* 4) 能力矩阵（本轮新增：全扩展点清单 + 实时解析） */}
+        <SectionTitle>🧭 {t("coverage.title")}{coverage ? ` · ${t("coverage.summary", { demoed: coverage.summary.demoed, total: coverage.summary.total })}` : ""}</SectionTitle>
+        <p style={{ margin: "0 0 6px", fontSize: 10, color: "var(--text-muted)", lineHeight: 1.5 }}>{t("coverage.hint")}</p>
+        {coverage ? (
+          <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+            {coverage.groups.map((group) => (
+              <div key={group.group} style={{ display: "flex", flexDirection: "column", gap: 3 }}>
+                <span style={{ fontSize: 10, color: "var(--text-dim)", fontWeight: 600 }}>{group.group}</span>
+                <div style={{ display: "flex", flexWrap: "wrap", gap: 4 }}>
+                  {group.points.map((point) => (
+                    <span
+                      key={point.id}
+                      title={point.note || point.label}
+                      style={{
+                        fontSize: 9.5, lineHeight: "15px", padding: "0 5px", borderRadius: 6,
+                        border: "1px solid var(--border)",
+                        color: point.declared ? "var(--text-muted)" : "var(--text-dim)",
+                        opacity: point.declared ? 1 : 0.55,
+                        textDecoration: point.declared ? "none" : "line-through",
+                      }}
+                    >{point.declared ? "✓" : "—"} {point.label}</span>
+                  ))}
+                </div>
+              </div>
+            ))}
+            <div style={{ display: "flex", flexDirection: "column", gap: 3 }}>
+              <span style={{ fontSize: 10, color: "var(--text-dim)", fontWeight: 600 }}>{t("coverage.features")}</span>
+              <div style={{ display: "flex", flexWrap: "wrap", gap: 4 }}>
+                {coverage.features.map((feature) => (
+                  <span key={feature.id} style={{ fontSize: 9.5, lineHeight: "15px", padding: "0 5px", borderRadius: 6, border: "1px solid var(--border)", color: "var(--text-muted)" }}>
+                    {feature.type === "string" ? `✎ ${feature.id}=${feature.value ?? ""}` : `${feature.enabled ? "●" : "○"} ${feature.id}`}
+                  </span>
+                ))}
+              </div>
+            </div>
+            <div style={{ display: "flex", flexDirection: "column", gap: 3 }}>
+              <span style={{ fontSize: 10, color: "var(--text-dim)", fontWeight: 600 }}>{t("coverage.entries")}</span>
+              <div style={{ display: "flex", flexWrap: "wrap", gap: 4 }}>
+                {coverage.entries.map((entry) => (
+                  <span key={entry.id} style={{ fontSize: 9.5, lineHeight: "15px", padding: "0 5px", borderRadius: 6, border: "1px solid var(--border)", color: "var(--text-muted)" }}>
+                    {entry.id}{entry.lazy ? " · lazy" : ""}
+                  </span>
+                ))}
+              </div>
+            </div>
+          </div>
+        ) : <span style={{ fontSize: 10, color: "var(--text-muted)" }}>…</span>}
+
+        {/* 5) 状态说明 */}
         <SectionTitle>ℹ️ {t("jsx.state")}</SectionTitle>
         <FactRow icon="✅">react → host-shim 委托宿主 h/useState（零 React 产物）</FactRow>
         <FactRow icon="📦">qrcode 等 npm 依赖构建时内联进单个 .mjs</FactRow>

@@ -13,18 +13,25 @@ This package is part of the **aiti** ecosystem — a personal AI development wor
 
 ## 功能定位（中文）
 
-全插槽演示扩展 —— 框架验证用，覆盖每个扩展点
+扩展体系样板间：**一个包内两个扩展条目**（平台 `piWeb.extensions` 多条目能力）：
 
-示例 · tags: `demo` · `framework`
+- `demo` —— 全插槽自检面板 + **能力矩阵**（37/40 扩展点）+ feature 开关示例（布尔/文本）+ agent hooks / skills / 配置文件；
+- `demo-lazy` —— 按需加载样板（`clientImmediately:false`，首次点击才拉 bundle）。
 
-## Positioning (English)
+覆盖的插槽/钩子以自检面板里的「能力矩阵」为准：插槽行按 live manifest 实时解析，接管类插槽（modelSelector / pathPicker / fileViewer 等）只列出、不演示。
 
-Full-slot demo extension — for framework validation, covering every extension point
+It is also the canonical reference for the extension contract: the self-check panel renders a **capability matrix** resolved against the live manifest, plus feature flags, agent hooks, skills and config files. A second extension in the same package (`demo-lazy`) demonstrates on-demand bundle loading.
+
+示例 · tags: `demo` · `framework` · `lazy` · `capability-matrix`
 
 ## 安装 / 部署
 
 ```bash
-# 框架验证用，一般无需安装（已部署时可直接参考）
+# 手动：整个目录复制到 <pi-web>/extensions/ 下（目录名任意，身份来自 package.json 的 piWeb）
+cp -r demo ~/.pi/web/extensions/aiti-demo
+curl -X POST http://127.0.0.1:30141/api/extensions/reload
+
+# 或从扩展管理器安装 @aiti-ai/demo（两个条目会一起出现）
 ```
 
 ## 文档 · Documentation
