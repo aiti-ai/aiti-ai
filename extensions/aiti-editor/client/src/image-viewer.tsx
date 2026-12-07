@@ -175,8 +175,12 @@ export function ImageViewer(props: {
       return;
     }
     if (r.plain) {
-      setOcrWords([]); setOcrPlain(r.text || ""); setOcrState("ready"); setTextMode(true);
-      setOcrNote(r.cached ? t("已缓存") : "");
+      const text = (r.text || "").trim();
+      setOcrWords([]); setOcrPlain(text); setOcrState("ready");
+      // No geometry from a text-only provider: selecting on the image is impossible, so the
+      // panel (with copy) is the only affordance, and an empty answer must still say so.
+      setTextMode(text.length > 0);
+      setOcrNote(!text.length ? t("未识别到文字") : (r.cached ? t("已缓存") : ""));
       return;
     }
     const words = r.words || [];
@@ -453,14 +457,18 @@ export function ImageViewer(props: {
       )}
 
       {/* OCR result panel: word count / source + copy the full text (for selections that are awkward to drag). */}
-      {ocrState !== "idle" && ocrState !== "loading" && (ocrWords.length > 0 || ocrPlain) && (
+      {ocrState !== "idle" && ocrState !== "loading" && (ocrWords.length > 0 || ocrPlain || ocrNote) && (
         <div style={{ position: "absolute", top: 12, right: 12, maxWidth: "min(340px, 60%)",
             padding: "8px 10px", borderRadius: 10, background: uiBg, backdropFilter: "blur(6px)",
             border: `1px solid ${uiBorder}`, boxShadow: "0 4px 14px rgba(0,0,0,0.25)",
             fontSize: 12, color: uiFg, lineHeight: 1.6, zIndex: 6, cursor: "default", pointerEvents: "auto" }}
           onPointerDown={(e) => e.stopPropagation()} onDoubleClick={(e) => e.stopPropagation()}>
           <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-            <span style={{ fontWeight: 600 }}>{ocrPlain ? t("识别文字（纯文本）") : t("识别到 {n} 个词", { n: ocrWords.length })}</span>
+            <span style={{ fontWeight: 600 }}>
+              {ocrPlain ? t("识别文字（纯文本）")
+                : ocrWords.length > 0 ? t("识别到 {n} 个词", { n: ocrWords.length })
+                : t("识别文字")}
+            </span>
             {ocrNote ? <span style={{ opacity: 0.6, fontSize: 11 }}>{ocrNote}</span> : null}
           </div>
           {ocrPlain ? (
@@ -470,13 +478,15 @@ export function ImageViewer(props: {
             <div style={{ marginTop: 2, opacity: 0.65, fontSize: 11 }}>{t("直接在图上拖选文字，Ctrl+C 复制")}</div>
           )}
           <div style={{ display: "flex", gap: 6, marginTop: 6 }}>
-            {tbtn(t("复制全文"), t("把识别出的文字复制到剪贴板"), () => {
+            {(ocrWords.length > 0 || ocrPlain) ? tbtn(t("复制全文"), t("把识别出的文字复制到剪贴板"), () => {
               const text = ocrPlain || wordsToText(ocrWords);
               try { void navigator.clipboard?.writeText(text); setCopyFb(t("已复制")); } catch { setCopyFb(t("复制失败")); }
               if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
               copyTimerRef.current = setTimeout(() => { copyTimerRef.current = null; setCopyFb(null); }, 1600);
-            })}
-            {tbtn(textMode ? t("退出选字") : t("选字"), textMode ? t("回到拖拽平移") : t("开启文字选择"), () => setTextMode((v) => !v))}
+            }) : null}
+            {ocrWords.length > 0
+              ? tbtn(textMode ? t("退出选字") : t("选字"), textMode ? t("回到拖拽平移") : t("开启文字选择"), () => setTextMode((v) => !v))
+              : null}
             {tbtn("↻", t("重新识别（忽略缓存）"), () => void runOcr(true))}
           </div>
         </div>
@@ -516,14 +526,21 @@ export function ImageViewer(props: {
         <div style={{ width: 1, height: 16, background: uiBorder, margin: "0 4px" }} />
         {tbtn(copyFb || "⧉", copyFb ? copyFb : t("复制图片到剪贴板（PNG）"), copyImage,
           copyFb ? { color: "var(--ok, #4ade80)", minWidth: 28, justifyContent: "center" } : undefined)}
-        {/* OCR: first click recognizes, later clicks toggle the text-selection layer */}
+        {/* OCR: first click recognizes; with words it toggles the selection layer, without
+            words it retries (there is nothing to select, so a toggle would look dead). */}
         {ocrAvailable ? tbtn(
           ocrState === "loading" ? "…" : "文",
           ocrState === "loading" ? t("正在识别文字…")
-            : ocrState === "ready" ? (textMode ? t("退出选字（可拖拽平移）") : t("选择图片中的文字"))
-            : t("识别图片中的文字（OCR）"),
-          () => { if (ocrState === "loading") return; if (ocrState === "ready") setTextMode((v) => !v); else void runOcr(); },
-          (textMode ? { background: isDark ? "rgba(255,255,255,0.18)" : "rgba(0,0,0,0.12)" } : undefined),
+            : ocrState !== "ready" ? t("识别图片中的文字（OCR）")
+            : ocrWords.length === 0 ? t("重新识别（未识别到文字）")
+            : (textMode ? t("退出选字（可拖拽平移）") : t("选择图片中的文字")),
+          () => {
+            if (ocrState === "loading") return;
+            if (ocrState !== "ready") { void runOcr(); return; }
+            if (ocrWords.length === 0) { void runOcr(true); return; }
+            setTextMode((v) => !v);
+          },
+          (textMode && ocrWords.length > 0 ? { background: isDark ? "rgba(255,255,255,0.18)" : "rgba(0,0,0,0.12)" } : undefined),
         ) : null}
         {downloadName ? (
           <a href={src} download={downloadName} title={t("下载原图（保存到本地）")} aria-label={t("下载原图")}
