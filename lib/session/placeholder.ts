@@ -210,7 +210,11 @@ export function ensurePlaceholder(input: {
     if (known.extId !== input.extId) return known;
     const needsName = input.name && input.name !== known.name;
     const needsParent = input.parentSessionFile && input.parentSessionFile !== known.parentSessionFile;
-    if (needsName || needsParent) {
+    // Self-heal: the anchor file can be removed by a cleanup outside pi-web while the
+    // registry entry survives. Without this, ensurePlaceholder would stay a no-op and the
+    // row would never return. (Recovery wiring calls this on every attach.)
+    const needsFile = !existsSync(known.path);
+    if (needsName || needsParent || needsFile) {
       if (needsName) known.name = input.name;
       if (needsParent) known.parentSessionFile = input.parentSessionFile;
       try { rewritePlaceholderFile(known); } catch { /* best-effort */ }
