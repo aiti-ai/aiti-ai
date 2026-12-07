@@ -941,6 +941,10 @@ test("get_argument_completions: the child answers over the UI socket", async () 
       buf = buf.slice(idx + 1);
       if (!line) continue;
       const msg = JSON.parse(line);
+      // A connection that takes the "pi" slot gets a ui_replay_open on connect
+      // (the host asking the child to replay open cards). It is not an answer to
+      // the ask below — a stock child plugin ignores it too.
+      if (msg.type === "ui_replay_open") continue;
       seen.push(msg);
       if (msg.type === "ui_rpc_request") {
         sock.write(JSON.stringify({ type: "ui_rpc_result", id: msg.id, items: [{ value: "list", label: "list — aliases" }] }) + "\n");
@@ -979,6 +983,7 @@ test("ui socket: a peer host's ui_rpc_request is proxied to the child connection
       cbuf = cbuf.slice(idx + 1);
       if (!line) continue;
       const msg = JSON.parse(line);
+      if (msg.type === "ui_replay_open") continue; // connect-time replay ask, not a forwarded request
       childSeen.push(msg);
       if (msg.type === "ui_rpc_request") {
         childSock.write(JSON.stringify({ type: "ui_rpc_result", id: msg.id, items: [{ value: "list" }] }) + "\n");
@@ -1069,7 +1074,9 @@ test("ui socket: a peer that won the empty slot is corrected by its first frame"
       const line = pbuf.slice(0, idx).trim();
       pbuf = pbuf.slice(idx + 1);
       if (!line) continue;
-      peerAnswers.push(JSON.parse(line));
+      const frame = JSON.parse(line);
+      if (frame.type === "ui_replay_open") continue; // the slot winner is asked to replay cards first
+      peerAnswers.push(frame);
     }
   });
   await new Promise((resolve) => peerSock.once("connect", resolve));
@@ -1090,6 +1097,7 @@ test("ui socket: a peer that won the empty slot is corrected by its first frame"
       cbuf = cbuf.slice(idx + 1);
       if (!line) continue;
       const msg = JSON.parse(line);
+      if (msg.type === "ui_replay_open") continue; // connect-time replay ask, not a forwarded request
       childSeen.push(msg);
       if (msg.type === "ui_rpc_request") {
         childSock.write(JSON.stringify({ type: "ui_rpc_result", id: msg.id, items: [{ value: "lock" }] }) + "\n");
