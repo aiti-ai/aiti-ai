@@ -40,6 +40,12 @@ export interface McpTargetFile {
    * opencode = { type:"remote", url, enabled:true }（其 schema 不认 "http" 类型，见 D23）。
    */
   httpEntry?: (url: string) => Record<string, unknown>;
+  /**
+   * Config file format. Default JSON; "toml" = Codex CLI's `~/.codex/config.toml`
+   * (`[mcp_servers.<name>]` table with command/args/env). TOML targets carry the stdio shim
+   * only (registerAitiShim path); registerMcp (http) refuses them instead of corrupting the file.
+   */
+  format?: "toml";
 }
 
 /** 常见 agent 工具 → 配置文件（core 内置，可扩展） */
@@ -65,6 +71,11 @@ export const MCP_TARGETS: Record<string, McpTargetFile[]> = {
   // 项目级 .mcp.json 与 claude 同文件（claude 目标已覆盖），不重复注册。
   codebuddy: [{ path: () => join(homeDir(), ".codebuddy", ".mcp.json"), key: "mcpServers" }],
   cursor: [{ path: () => join(homeDir(), ".cursor", "mcp.json"), key: "mcpServers" }],
+  // Codex CLI (TOML: `[mcp_servers.<name>]`; shim shape command/args/env with an inline table).
+  codex: [{ path: () => join(homeDir(), ".codex", "config.toml"), key: "mcpServers", format: "toml" }],
+  // Oh My Pi (omp): user-level MCP config is `<agentDir>/mcp.json` (~/.omp/agent/mcp.json),
+  // standard `mcpServers` container — same shape as claude (verified against omp 18.16.0).
+  omp: [{ path: () => join(homeDir(), ".omp", "agent", "mcp.json"), key: "mcpServers" }],
   windsurf: [{ path: () => join(homeDir(), ".codeium", "windsurf", "mcp_config.json"), key: "mcpServers" }],
   vscode: [{ path: (p) => join(p, ".vscode", "mcp.json"), key: "servers", project: true }],
   zed: [
@@ -106,6 +117,7 @@ interface PlannedWrite {
   exists: boolean;
   keyPath?: string[];
   shimEntry?: (shimPath: string) => Record<string, unknown>;
+  format?: "toml";
   envKey?: string;
   httpEntry?: (url: string) => Record<string, unknown>;
 }
@@ -312,22 +324,100 @@ function patchFile(
  * Windows 路径算出空串 mkdir 必 ENOENT，原文件已被挪走 = 「写失败+丢原文件」双重事故。
  */
 function writeAtomic(path: string, cfg: unknown) {
+  writeAtomicText(path, JSON.stringify(cfg, null, 2) + "\n");
+}
+
+/** Atomic text write (same tmp→bak→swap discipline as writeAtomic, for non-JSON files). */
+function writeAtomicText(path: string, text: string) {
   const tmp = path + ".tmp";
   const bak = path + ".bak";
   mkdirSync(dirname(path), { recursive: true });
-  writeFileSync(tmp, JSON.stringify(cfg, null, 2) + "\n"); // 先落 tmp：失败时原文件分毫未动
+  writeFileSync(tmp, text);
   if (existsSync(path)) {
-    try { renameSync(path, bak); } catch { /* backup failure is non-blocking — original stays in place, swap-in proceeds */ }
+    try { renameSync(path, bak); } catch { /* backup failure is non-blocking */ }
   }
   try {
     renameSync(tmp, path);
   } catch (e) {
     if (existsSync(bak) && !existsSync(path)) {
-      try { renameSync(bak, path); } catch { /* best-effort restore; .bak remains, no data lost */ }
+      try { renameSync(bak, path); } catch { /* best-effort restore; .bak remains */ }
     }
     try { rmSync(tmp, { force: true }); } catch {}
     throw e;
   }
+}
+
+/** TOML basic string: JSON escaping covers the two characters TOML also needs (\ and "). */
+function tomlString(value: string): string {
+  return JSON.stringify(value);
+}
+
+/**
+ * Write/refresh the `[mcp_servers.<name>]` table of a Codex `config.toml`.
+ *
+ * Text-level and section-scoped on purpose: no TOML round-trip, so the user's comments,
+ * ordering and unrelated tables stay byte-identical; unknown keys INSIDE our table are kept
+ * (only command/args/env are rewritten). Idempotent by text comparison; atomic write.
+ */
+export function patchTomlShimEntry(
+  path: string,
+  serverName: string,
+  shimPath: string,
+  version: number,
+  dryRun = false,
+): { changed: boolean; note?: string; error?: string } {
+  let text = "";
+  if (existsSync(path)) {
+    try { text = readFileSync(path, "utf8"); } catch (e) { return { changed: false, error: "read failed: " + String((e as Error)?.message || e) }; }
+  }
+  const header = `[mcp_servers.${serverName}]`;
+  const lines = text.split(/\r?\n/);
+  const startIdx = lines.findIndex((line) => line.trim() === header);
+  const desired = [
+    `command = ${tomlString("node")}`,
+    `args = [${tomlString(shimPath)}]`,
+    `env = { ${SHIM_VERSION_ENV} = ${tomlString(String(version))} }`,
+  ];
+  let next: string;
+  let note: string;
+  if (startIdx < 0) {
+    const trimmed = text.replace(/\s+$/, "");
+    next = (trimmed ? trimmed + "\n\n" : "") + [header, ...desired].join("\n") + "\n";
+    note = "新建（TOML 段）";
+  } else {
+    let endIdx = lines.findIndex((line, i) => i > startIdx && /^\s*\[/.test(line));
+    if (endIdx < 0) endIdx = lines.length;
+    const kept = lines
+      .slice(startIdx + 1, endIdx)
+      .filter((line) => line.trim() && !/^\s*(command|args|env)\s*=/.test(line));
+    next = [...lines.slice(0, startIdx), header, ...desired, ...kept, ...lines.slice(endIdx)].join("\n");
+    if (!next.endsWith("\n")) next += "\n";
+    note = "更新（TOML 段）";
+  }
+  if (next === text) return { changed: false, note: "已是最新" };
+  if (!dryRun) {
+    try { writeAtomicText(path, next); } catch (e) { return { changed: false, error: "write failed: " + String((e as Error)?.message || e) }; }
+  }
+  return { changed: true, note };
+}
+
+/** Remove the `[mcp_servers.<name>]` table (and the blank line it leaves behind). */
+export function removeTomlShimEntry(path: string, serverName: string, dryRun = false): { changed: boolean; error?: string } {
+  if (!existsSync(path)) return { changed: false };
+  let text: string;
+  try { text = readFileSync(path, "utf8"); } catch (e) { return { changed: false, error: "read failed: " + String((e as Error)?.message || e) }; }
+  const header = `[mcp_servers.${serverName}]`;
+  const lines = text.split(/\r?\n/);
+  const startIdx = lines.findIndex((line) => line.trim() === header);
+  if (startIdx < 0) return { changed: false };
+  let endIdx = lines.findIndex((line, i) => i > startIdx && /^\s*\[/.test(line));
+  if (endIdx < 0) endIdx = lines.length;
+  const nextLines = [...lines.slice(0, startIdx), ...lines.slice(endIdx)];
+  const next = nextLines.join("\n").replace(/\n{3,}/g, "\n\n");
+  if (!dryRun) {
+    try { writeAtomicText(path, next); } catch (e) { return { changed: false, error: "write failed: " + String((e as Error)?.message || e) }; }
+  }
+  return { changed: true };
 }
 
 function listPlannedWrites(opts: RegisterMcpOptions): PlannedWrite[] {
@@ -344,7 +434,7 @@ function listPlannedWrites(opts: RegisterMcpOptions): PlannedWrite[] {
       for (const f of files) {
         const p = f.path(projectDir);
         if (auto && !existsSync(p)) continue; // auto：只写已存在的（不新建，不污染用户环境）
-        out.push({ target: t, path: p, key: f.key, exists: existsSync(p), keyPath: f.keyPath, shimEntry: f.shimEntry, envKey: f.envKey, httpEntry: f.httpEntry });
+        out.push({ target: t, path: p, key: f.key, exists: existsSync(p), keyPath: f.keyPath, shimEntry: f.shimEntry, envKey: f.envKey, httpEntry: f.httpEntry, format: f.format });
       }
     }
   }
@@ -356,7 +446,7 @@ function listPlannedWrites(opts: RegisterMcpOptions): PlannedWrite[] {
     for (const [t, files] of Object.entries(MCP_TARGETS)) {
       for (const f of files) {
         if (f.path(projectDir) === abs) {
-          matched = { target: t, path: abs, key: f.key, exists: existsSync(abs), keyPath: f.keyPath, shimEntry: f.shimEntry, envKey: f.envKey, httpEntry: f.httpEntry };
+          matched = { target: t, path: abs, key: f.key, exists: existsSync(abs), keyPath: f.keyPath, shimEntry: f.shimEntry, envKey: f.envKey, httpEntry: f.httpEntry, format: f.format };
           break;
         }
       }
@@ -385,6 +475,12 @@ export function registerMcp(opts: RegisterMcpOptions): RegisterMcpResult {
   let changed = false;
 
   for (const w of listPlannedWrites(opts)) {
+    if (w.format === "toml") {
+      const error = "TOML target carries the stdio shim only (run registerAitiShim, not registerMcp)";
+      results.push({ target: w.target, path: w.path, changed: false, error });
+      log(`  ✗ ${w.target} → ${w.path}：${error}`);
+      continue;
+    }
     const r = patchFile(w.path, w.key, serverName, opts.url, dryRun, log, w.keyPath, w.httpEntry);
     if (r.error) {
       results.push({ target: w.target, path: w.path, changed: false, error: r.error });
@@ -492,6 +588,16 @@ export function registerAitiShim(opts: RegisterShimOptions): RegisterMcpResult {
   let changed = false;
 
   for (const w of listPlannedWrites(opts)) {
+    if (w.format === "toml") {
+      const outcome = patchTomlShimEntry(w.path, serverName, opts.shimPath, opts.version, dryRun);
+      results.push({ target: w.target, path: w.path, changed: outcome.changed, error: outcome.error });
+      if (outcome.error) log(`  ✗ ${w.target} → ${w.path}：${outcome.error}`);
+      else {
+        if (outcome.changed) changed = true;
+        log(`  ${outcome.changed ? "✓" : "·"} ${w.target} → ${w.path}${outcome.note ? "：" + outcome.note : ""}`);
+      }
+      continue;
+    }
     const outcome = ((): { changed: boolean; error?: string; note?: string } => {
     let cfg: Record<string, unknown> | null;
     if (!existsSync(w.path)) {
@@ -562,6 +668,14 @@ export function unregisterAitiShim(opts: { serverName?: string; targets?: string
   // unregister 语义与 register 不同：目标文件存在才移除，不存在不算错也不新建
   const files = planned.filter((w) => existsSync(w.path));
   for (const w of files) {
+    if (w.format === "toml") {
+      const r = removeTomlShimEntry(w.path, serverName, dryRun);
+      results.push({ target: w.target, path: w.path, changed: r.changed, error: r.error });
+      if (r.changed) changed = true;
+      if (r.error) log(`  ✗ ${w.target} → ${w.path}：${r.error}`);
+      else log(`  ${r.changed ? "✓" : "·"} ${w.target} → ${w.path}${r.changed ? "：已移除 " + serverName + "（TOML 段）" : "（无该条目）"}`);
+      continue;
+    }
     const r = patchFile(w.path, w.key, serverName, null, dryRun, log, w.keyPath);
     results.push({ target: w.target, path: w.path, changed: r.changed, error: r.error });
     if (r.changed) changed = true;
