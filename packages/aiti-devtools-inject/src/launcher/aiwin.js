@@ -537,7 +537,9 @@ export function initAiwin(ctx) {
       bar.appendChild(closeBtn);
       ctx.aiWin.appendChild(bar);
 
-      ctx.aiIframe = el('iframe', { src: aiSrc, style: 'border:0;width:100%;height:calc(100% - 30px);display:block;background:#fff;' });
+      // allow=clipboard-*: the AI window is a framed pi-web page; without these the
+      // permissions policy blocks navigator.clipboard inside it (copy buttons throw).
+      ctx.aiIframe = el('iframe', { src: aiSrc, allow: 'clipboard-write clipboard-read', style: 'border:0;width:100%;height:calc(100% - 30px);display:block;background:#fff;' });
       ctx.aiIframe.addEventListener('load', function () { ctx._aiOnReady(true); });
       try { ctx.aiTrackProbe(_trackedUsed); } catch (e) {} // 追踪 URL 打开 → 10s 无协议响应回退 custom/默认
       ctx.aiWin.appendChild(ctx.aiIframe);

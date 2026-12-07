@@ -267,6 +267,8 @@ export function HtmlPreviewPane(props: HtmlPreviewPaneProps) {
             // 快速态：sandbox 且**不给 allow-same-origin** = opaque origin（唯一硬边界；剥脚本只是便利层）
             // 真预览态：origin 隔离由响应头 CSP: sandbox 负责，这里不再叠属性
             sandbox={mode === "fast" ? "allow-scripts allow-forms allow-popups allow-modals allow-pointer-lock" : undefined}
+            // A previewed page may copy (buttons/scripts); without this the framed document cannot.
+            allow="clipboard-write"
             src={mode === "served" ? src : undefined}
             srcDoc={mode === "fast" ? src : undefined}
             // The blank frame during navigation uses the page background (no white flash in dark mode)

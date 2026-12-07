@@ -19,6 +19,7 @@ import { getSessionSnapshot } from "@/lib/pi-web-session-store";
 import { getHostApi, type OpenFileOptions, type OpenFolderOptions } from "@/lib/ext/host-api";
 import { registerComposerEnhancement, getComposerTrashWriter } from "@/lib/composer/bus";
 import { useI18n } from "@/hooks/useI18n";
+import { copyText } from "@/lib/clipboard";
 /** SidebarClone (via the @/ host-module chain) aliases react entirely to the
  *  host shim — its useI18n context resolution goes through ctx.useContext →
  *  the host useI18n() snapshot cached here (refreshed every render).
@@ -1374,11 +1375,12 @@ function ExtErrorIndicator() {
   const copy = (e: ExtSlotError) => {
     const kindLabel = e.kind === "load" ? t("extPanel.loadFailed") : e.kind === "uncaught" ? t("extPanel.kindUncaught") : t("extPanel.kindRender");
     const text = `[ext] ${e.extId ?? "?"} ${e.kind === "load" ? kindLabel : `${e.slot}/${e.itemId} ${kindLabel}`}\n${e.message}\n\n${e.stack || ""}`;
-    navigator.clipboard?.writeText(text).finally(() => {
+    // copyText still works inside a frame (execCommand fallback); only claim the copy on success.
+    void copyText(text).then(() => {
       setCopiedId(e.id);
       if (copyTimer.current) clearTimeout(copyTimer.current);
       copyTimer.current = setTimeout(() => setCopiedId(null), 1500);
-    });
+    }, () => {});
   };
   if (errors.length === 0) return null;
   const ci = Math.min(idx, errors.length - 1);
