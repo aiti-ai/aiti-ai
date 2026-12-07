@@ -115,6 +115,24 @@ function lineReader(
 }
 
 /**
+ * Whether a tool-call frame actually carries arguments. Cursor's ACP sends
+ * `rawInput: {}` on the placeholder frame that opens an MCP call; treating that
+ * as known is what rendered live cards with no arguments.
+ */
+function hasToolInput(input: unknown): boolean {
+  if (input === undefined || input === null) return false;
+  if (typeof input === "string") return input.trim() !== "";
+  if (typeof input === "object" && !Array.isArray(input)) return Object.keys(input as object).length > 0;
+  return true;
+}
+
+/** pi toolCall block `input` from a frame's rawInput (non-objects wrapped as `{input}`). */
+function toolCallArgs(input: unknown): Record<string, unknown> {
+  if (input && typeof input === "object" && !Array.isArray(input)) return { ...(input as Record<string, unknown>) };
+  return input === undefined ? {} : { input };
+}
+
+/**
  * pi-native user content for the live mirror (host `UserMessage` shape: text block +
  * base64 image blocks). ACP outbound blocks use `{type:"image", data, mimeType}` instead;
  * the mirror must use the host shape: it matches its optimistic bubble against the loaded
@@ -1288,6 +1306,9 @@ export class AcpHandle {
 
   /** 回放 assistant 文本冲刷（下一条 user 回放或加载收口时落 liveHistory）。 */
   private flushReplayAssistant(): void {
+    // Calls still held for their arguments belong to this turn's history and come
+    // before the text that follows them; emit them first to keep the order.
+    this.flushHeldToolCalls();
     // Thinking first: a live turn emits the thinking bubble before the text bubble.
     if (this.replayThinking.trim()) {
       this.liveHistory.push({
@@ -1397,6 +1418,11 @@ export class AcpHandle {
         const params = (msg.params ?? {}) as Record<string, unknown>;
         const update = (params.update ?? {}) as Record<string, unknown>;
         const kind = String(update.sessionUpdate ?? "");
+        // A call held for its arguments (see onToolCallUpdate) must not outlive the
+        // tool phase: assistant/thinking output after it is the natural flush point.
+        if (kind === "agent_message_chunk" || kind === "agent_thought_chunk" || kind === "user_message_chunk") {
+          this.flushHeldToolCalls();
+        }
         // 字段名兼容：ACP 新 spec 用 contentBlock，claude-code-acp 0.16 用 content
         const block = ((update.contentBlock ?? update.content) ?? {}) as Record<string, unknown>;
         if (kind === "agent_message_chunk") {
@@ -1521,6 +1547,7 @@ export class AcpHandle {
   /** 工具调用状态跟踪：已开始/已结束集合 + 最近一次有效工具名/入参（多帧更新时补齐首帧缺的信息）。 */
   private toolCallSeen = new Set<string>();
   private toolCallDone = new Set<string>();
+  /** Last known meta per open call; a key not in toolCallSeen yet = held for its arguments. */
   private toolCallMeta = new Map<string, { toolName?: string; input?: unknown; block?: Record<string, unknown> }>();
 
   /** 信任策略（allow）：会话建立后切到 no-ask 模式（有则切，失败静默降级到自动应答）。 */
@@ -1607,37 +1634,29 @@ export class AcpHandle {
     const { toolName, input } = extractToolAskInfo(update);
     const meta = this.toolCallMeta.get(id) ?? {};
     if (toolName && toolName !== "tool") meta.toolName = toolName;
-    if (input !== undefined && input !== null && !(typeof input === "object" && Object.keys(input as object).length === 0)) meta.input = input;
+    if (hasToolInput(input)) meta.input = input;
     this.toolCallMeta.set(id, meta);
-    const name = meta.toolName ?? "tool";
-    const args = meta.input && typeof meta.input === "object" && !Array.isArray(meta.input)
-      ? { ...(meta.input as Record<string, unknown>) }
-      : (meta.input === undefined ? {} : { input: meta.input });
+    const terminal = status === "completed" || status === "failed";
     if (!this.toolCallSeen.has(id)) {
-      this.toolCallSeen.add(id);
-      const block = { type: "toolCall", toolCallId: id, toolName: name, input: args };
-      meta.block = block;
-      this.pushOrEmitNative({
-        role: "assistant",
-        content: [block],
-        ...(this.model?.id ? { model: this.model.id } : {}),
-        provider: this.source,
-        timestamp: Date.now(),
-      });
-      // Fork (D2): synthesize pi-native tool events so the page's phase turns into
-      // running_tools while the call runs — external backends previously never sent
-      // tool_execution_* and the status line stayed "Waiting for model" for the
-      // whole turn. Only start/end, never update: ACP has no partial result to
-      // stream, and an update carrying no partialResult/content can't create a
-      // live-output card anyway — omitting it keeps the event volume at zero gain.
-      if (!this.loading) this.emit({ type: "tool_execution_start", toolCallId: id, toolName: name });
-    } else if (meta.block && Object.keys(args).length && !Object.keys((meta.block.input ?? {}) as object).length) {
-      // ACP 允许首帧只有 title、rawInput 后到：就地补齐已入账的调用块（直播帧已发出，
-      // 不重发——同 id 再发一条 toolCall 宿主会渲成第二张卡）。
-      meta.block.input = args;
+      // Cursor's ACP opens an MCP call with a placeholder frame
+      // (`{title:"MCP: tool", rawInput:{}}`) and sends the real name and arguments
+      // in the update right after it. Emitting on that placeholder is what froze the
+      // live card — generic name, no arguments — while the reloaded copy showed them,
+      // because the late-arrival patch below only reaches the stored history: the
+      // browser frame already left. Hold a non-terminal frame that carries no
+      // arguments and emit once they arrive (a terminal frame always emits).
+      if (!terminal && !hasToolInput(meta.input)) return;
+      this.emitToolCall(id, meta);
+    } else if (meta.block && Object.keys(meta.block.input ?? {}).length === 0 && hasToolInput(meta.input)) {
+      // Backstop for a card that went out before its arguments did (holding above makes
+      // this path rare): patch the stored block in place. Re-emitting would render a
+      // second card — the host folds cards by toolCallId only inside one message.
+      meta.block.input = toolCallArgs(meta.input);
     }
-    if ((status === "completed" || status === "failed") && !this.toolCallDone.has(id)) {
+    if (terminal && !this.toolCallDone.has(id)) {
       this.toolCallDone.add(id);
+      // Same name the call card carried, so the host folds both halves under one label.
+      const name = typeof meta.block?.toolName === "string" ? meta.block.toolName : (meta.toolName ?? "tool");
       const outRaw = update.rawOutput ?? update.output;
       const outText = typeof outRaw === "string"
         ? outRaw
@@ -1658,6 +1677,36 @@ export class AcpHandle {
       // message entry above, so the page's card count is unchanged; the event
       // only closes the phase's running-tools entry (the adapter's tracker).
       if (!this.loading) this.emit({ type: "tool_execution_end", toolCallId: id, toolName: name });
+    }
+  }
+
+  /** Emit the call card once its name/arguments are known (one card per toolCallId). */
+  private emitToolCall(id: string, meta: { toolName?: string; input?: unknown; block?: Record<string, unknown> }): void {
+    if (this.toolCallSeen.has(id)) return;
+    this.toolCallSeen.add(id);
+    const name = meta.toolName ?? "tool";
+    const block = { type: "toolCall", toolCallId: id, toolName: name, input: toolCallArgs(meta.input) };
+    meta.block = block;
+    this.pushOrEmitNative({
+      role: "assistant",
+      content: [block],
+      ...(this.model?.id ? { model: this.model.id } : {}),
+      provider: this.source,
+      timestamp: Date.now(),
+    });
+    // Fork (D2): synthesize pi-native tool events so the page's phase turns into
+    // running_tools while the call runs — external backends previously never sent
+    // tool_execution_* and the status line stayed "Waiting for model" for the
+    // whole turn. Only start/end, never update: ACP has no partial result to
+    // stream, and an update carrying no partialResult/content can't create a
+    // live-output card anyway — omitting it keeps the event volume at zero gain.
+    if (!this.loading) this.emit({ type: "tool_execution_start", toolCallId: id, toolName: name });
+  }
+
+  /** Emit calls still waiting for their arguments (replay window end / turn settle). */
+  private flushHeldToolCalls(): void {
+    for (const [id, meta] of this.toolCallMeta) {
+      if (!this.toolCallSeen.has(id)) this.emitToolCall(id, meta);
     }
   }
 
@@ -1841,6 +1890,7 @@ export class AcpHandle {
     this.running = false;
     this.abortRequested = false;
     this.lastStopReason = stopReason;
+    this.flushHeldToolCalls();
     this.flushPartialAssistant();
     const errorMessage = error instanceof Error ? error.message : error !== undefined ? String(error) : undefined;
     this.emit({ type: "agent_settled", stopReason, ...(errorMessage ? { errorMessage } : {}) });
