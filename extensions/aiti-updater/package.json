@@ -1,6 +1,6 @@
 {
   "name": "@aiti-ai/aiti-updater",
-  "version": "0.1.5",
+  "version": "0.1.6",
   "description": "pi-web host upgrade panel — version state, two-phase (prefetch → commit) upgrades and service management via the service-tunnels API, with the standalone upgrade-assistant window for the stop window",
   "displayNameI18n": {
     "en": "Updater"
@@ -27,10 +27,18 @@
   "devDependencies": {
     "vite": "^6.4.3"
   },
-  "piWeb": { "protocol": "1.0", "extensions": [{ "id": "aiti-updater", "entry": "./index.ts" }] },
+  "piWeb": {
+    "protocol": "1.0",
+    "extensions": [
+      {
+        "id": "aiti-updater",
+        "entry": "./index.ts"
+      }
+    ]
+  },
   "dependencies": {
     "@aiti-ai/ext-shared": "^0.1.25"
   },
   "license": "MIT",
-  "contentHash": "346dc64935ea23c9"
+  "contentHash": "2ed094a95eed2671"
 }

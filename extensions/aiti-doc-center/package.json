@@ -1,6 +1,6 @@
 {
   "name": "@aiti-ai/aiti-doc-center",
-  "version": "0.1.19",
+  "version": "0.1.20",
   "type": "module",
   "description": "workspace markdown collection/organization/search — FTS5 trigram Chinese full-text + tag seven-source two-layer + 📚 float dialog four views",
   "displayNameI18n": {
@@ -22,9 +22,17 @@
   "aitiConfigs": {
     "configFiles": []
   },
-  "piWeb": { "protocol": "1.0", "extensions": [{ "id": "aiti-doc-center", "entry": "./index.ts" }] },
+  "piWeb": {
+    "protocol": "1.0",
+    "extensions": [
+      {
+        "id": "aiti-doc-center",
+        "entry": "./index.ts"
+      }
+    ]
+  },
   "license": "MIT",
-  "contentHash": "34b54c0c8dca00ba",
+  "contentHash": "e60407a219547470",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/aiti-ai/aiti-ai.git",

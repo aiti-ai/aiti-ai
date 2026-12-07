@@ -1,6 +1,6 @@
 {
   "name": "@aiti-ai/aiti-cpu-meter",
-  "version": "0.2.16",
+  "version": "0.2.17",
   "description": "Main-thread smoothness detector — a seconds counter + 0–100 smoothness score + color tiers + minimize + AI jank debugging. Ships as two artifacts: a pi-web extension (internal) and a standalone single-file injector you can register into any website you develop.",
   "displayNameI18n": {
     "en": "CPU Meter"
@@ -17,9 +17,17 @@
     "deploy": "node tools/deploy.mjs",
     "build:client": "node tools/build.mjs"
   },
-  "piWeb": { "protocol": "1.0", "extensions": [{ "id": "aiti-cpu-meter", "entry": "./index.ts" }] },
+  "piWeb": {
+    "protocol": "1.0",
+    "extensions": [
+      {
+        "id": "aiti-cpu-meter",
+        "entry": "./index.ts"
+      }
+    ]
+  },
   "license": "MIT",
-  "contentHash": "51d1159092f1bc31",
+  "contentHash": "741a1236dab3ac19",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/aiti-ai/aiti-ai.git",
