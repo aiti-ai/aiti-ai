@@ -177,6 +177,8 @@ export class OmpSpawnHandle extends RpcChildHost {
       cwd?: string;
       model?: { provider: string; id: string };
       env?: Record<string, string>;
+      /** Resume an existing omp session (`--resume <id|path>`); omp restores its history. */
+      resumeId?: string;
       launchOverride?: LaunchOverride;
       /** Injected by the pi-web core (detachable hosting); absent = plain spawn. */
       agentStarter?: AgentStarterLike;
@@ -193,6 +195,10 @@ export class OmpSpawnHandle extends RpcChildHost {
     const argv = [...resolved.args, "--mode", "rpc"];
     // omp 无 --session-id（id 由进程生成、get_state.sessionId 读回），记档仍用该 UUID 占位。
     const recordId = opts.sessionId?.trim() || randomUUID();
+    // Resume: omp 18.x supports `--resume <id|path>` (restores the native session).
+    // A missing/renamed session makes omp exit before the ready frame; the caller
+    // retries without this flag (see index.ts startOmp).
+    if (opts.resumeId?.trim()) argv.push("--resume", opts.resumeId.trim());
     if (opts.model?.provider) argv.push("--provider", opts.model.provider);
     if (opts.model?.id) argv.push("--model", opts.model.id);
 

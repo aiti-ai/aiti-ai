@@ -11,7 +11,7 @@
  */
 
 import type { SessionHandle } from "./types.ts";
-import { hasPlaceholder } from "./placeholder.ts";
+import { hasPlaceholder, placeholderByUuid } from "./placeholder.ts";
 import { getWrapperStarter } from "../agent-starter/index.ts";
 import { canonicalCompositeId } from "./hosting-core.ts";
 import { listProviders } from "./providers.ts";
@@ -329,7 +329,9 @@ export function getHandleSessionInfos(): Array<{
     // transient rows bow out to avoid duplicate rows for one session.
     // The check uses handle.id (the real composite id after rebind; the
     // placeholder key migrates with the rebind).
-    if (hasPlaceholder(h.id)) continue;
+    // Placeholder anchors own list display. Composite backends key theirs by the
+    // handle id; uuid-anchored backends (omp) key by uuid = handle id.
+    if (hasPlaceholder(h.id) || placeholderByUuid(h.id)) continue;
     // agent tag = provider segment of source: "<extId>/claude-code" → "claude-code"
     const agent = h.source.includes("/") ? h.source.split("/")[1] : h.source;
     out.push({
