@@ -399,7 +399,19 @@ export async function findPiSessionFilesById(sessionsRoot: string, sessionId: st
  * falls back to `--session-id` (genuinely new session); a headerless tail alone is a hard
  * error, because appending to it would keep growing an invisible half-history.
  */
-export async function resolveSessionLaunch(opts: { sessionId?: string; sessionFile?: string; sessionsRoot?: string }): Promise<{
+export async function resolveSessionLaunch(opts: {
+  sessionId?: string;
+  sessionFile?: string;
+  sessionsRoot?: string;
+  /**
+   * Allow `--session-id` when the id has no file anywhere (a FRESH session the caller
+   * minted itself). Default false: a resume that finds no file is an error, because the
+   * `--session-id` fallback lets pi guess the bucket and append a headerless file next to
+   * the real history (2026-12-07: a restarted wrapper did exactly that after the live
+   * session's file had been moved to a legacy bucket).
+   */
+  allowFreshId?: boolean;
+}): Promise<{
   args: string[];
   sessionId: string;
 }> {
@@ -425,6 +437,13 @@ export async function resolveSessionLaunch(opts: { sessionId?: string; sessionFi
         throw new Error(
           `[aiti-pi-agent] refusing to resume ${requested}: only headerless file(s) found ` +
             `(${candidates.map((c) => c.file).join(", ")}); restore or merge the real history first`,
+        );
+      }
+      if (!opts.allowFreshId) {
+        throw new Error(
+          `[aiti-pi-agent] refusing to resume ${requested}: no session file under ` +
+            `${opts.sessionsRoot ?? defaultSessionsRoot()} — starting with --session-id would ` +
+            `let pi create a blank same-id session (pass allowFreshId for a genuinely new session)`,
         );
       }
     }

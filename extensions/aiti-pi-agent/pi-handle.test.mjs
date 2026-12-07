@@ -709,10 +709,13 @@ test("resolveSessionLaunch：缺失/无头/串号文件直接抛错（绝不静�
   }
 });
 
-test("resolveSessionLaunch：无文件时保持 --session-id（新会话），未给 id 则铸造一个", async () => {
+test("resolveSessionLaunch：新会话（未给 id）铸造 id 走 --session-id；显式 allowFreshId 才允许带 id 新建", async () => {
   const root = mkdtempSync(join(tmpdir(), "pi-sessions-"));
   try {
-    assert.deepEqual(await resolveSessionLaunch({ sessionId: "abc", sessionsRoot: root }), { args: ["--session-id", "abc"], sessionId: "abc" });
+    assert.deepEqual(
+      await resolveSessionLaunch({ sessionId: "abc", sessionsRoot: root, allowFreshId: true }),
+      { args: ["--session-id", "abc"], sessionId: "abc" },
+    );
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
@@ -795,10 +798,15 @@ test("resolveSessionLaunch：同 id 多份真身 → 选最大的（重复文件
   }
 });
 
-test("resolveSessionLaunch：扫描不到才回退 --session-id", async () => {
+test("resolveSessionLaunch：按 id 找不到文件直接报错（--session-id 回退会让 pi 再造一个空壳）", async () => {
   const root = mkdtempSync(join(tmpdir(), "pi-sessions-"));
   try {
-    assert.deepEqual(await resolveSessionLaunch({ sessionId: "abc", sessionsRoot: root }), {
+    await assert.rejects(
+      () => resolveSessionLaunch({ sessionId: "abc", sessionsRoot: root }),
+      /refusing to resume abc: no session file/,
+    );
+    // Explicit opt-in for a genuinely NEW session that already has an id.
+    assert.deepEqual(await resolveSessionLaunch({ sessionId: "abc", sessionsRoot: root, allowFreshId: true }), {
       args: ["--session-id", "abc"],
       sessionId: "abc",
     });
