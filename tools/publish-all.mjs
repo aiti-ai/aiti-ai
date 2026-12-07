@@ -355,15 +355,16 @@ for (const { dir, pkgDir, pjPath, p } of pkgs) {
   // pi-web-ext 扩展协议声明治理（docs/pi-web-ext-protocol.md）：缺/非法声明拒发该包；过期发警告但放行。
   // 注意作用域仅 pi-web-ext/*——仓根 pi 插件（combo/subagents/git-trace/pi-ext/*）不适用本字段。
   if (pkgDir.startsWith(ROOT + sep)) {
-    const proto = extProtocolInfo(p.aitiExtProtocol);
+    const declaredProto = p.piWeb?.protocol ?? p.aitiExtProtocol;
+    const proto = extProtocolInfo(declaredProto);
     if (proto.state === "missing" || proto.state === "invalid") {
       if (!ALLOW_MISSING_PROTOCOL) {
         skippedProtocol++;
-        report.push(`✗  ${dir}@${p.version}: 缺/非法 aitiExtProtocol（跳过发布；修复：package.json 加 "aitiExtProtocol": "1.0"，或 extman 的 AI 升级 skill；--allow-missing-protocol 可强制）`);
+        report.push(`✗  ${dir}@${p.version}: 缺/非法协议声明（piWeb.protocol / aitiExtProtocol）（跳过发布；修复：package.json 加 "piWeb": { "protocol": "1.0" }，或 extman 的 AI 升级 skill；--allow-missing-protocol 可强制）`);
         continue;
       }
     } else if (proto.state !== "ok") {
-      console.log(`[协议警告] ${dir}: aitiExtProtocol=${p.aitiExtProtocol} state=${proto.state}${proto.upgradeRefs.length ? "（迁移手册 " + proto.upgradeRefs.join(" → ") + "）" : ""}`);
+      console.log(`[协议警告] ${dir}: 声明=${declaredProto} state=${proto.state}${proto.upgradeRefs.length ? "（迁移手册 " + proto.upgradeRefs.join(" → ") + "）" : ""}`);
     }
   }
   const fullName = p.name.startsWith(SCOPE + "/") ? p.name : `${SCOPE}/${p.name}`;
