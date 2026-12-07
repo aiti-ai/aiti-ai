@@ -8,7 +8,22 @@ import {
   isApiRequestAllowed,
   isApiRequestHostAllowed,
 } from "@/lib/request-security";
-import { pageFramingHeaders } from "@/lib/frame-ancestors";
+import { pageFramingHeaders, originMayFrame, registerFrameAncestor } from "@/lib/frame-ancestors";
+import { externalOrigin } from "@/lib/request-origin";
+
+// The service-tunnels middleware hook registers the origin of every vhost it serves through this
+// global. instrumentation normally installs the persisting version at boot; a middleware hot reload
+// (dev) can run before that module is reloaded, so make sure a registrar exists here too — it shares
+// the same globalThis set, and the register-only fallback is enough for the running process.
+{
+  const g = globalThis as Record<string, unknown>;
+  if (typeof g.__piWebAllowFrameAncestor !== "function") {
+    g.__piWebAllowFrameAncestor = (source: string, ttlMs?: number | null) => registerFrameAncestor(source, ttlMs ?? null);
+  }
+}
+
+/** The only path any origin may frame (proxy.ts relaxes frame-ancestors for it). */
+const FRAME_CHECK_PATH = "/frame-check";
 import {
   isValidWebSessionToken,
   isValidBasicAuthorization,
@@ -47,10 +62,60 @@ function isApiPath(pathname: string): boolean {
 // requests fall through to the core gates. A throwing hook is fail-closed.
 
 export async function proxy(request: NextRequest) {
+  const basePath = request.nextUrl.basePath || "";
+  const pathname = request.nextUrl.pathname;
+
+  // Embedder self-service redirect: `<piWeb>/?allow=<origin>` — the link the launcher offers when
+  // its AI window cannot load because frame-ancestors refuses the embedding page. Bounce it to the
+  // allow endpoint in the TOP window (a framed page cannot navigate here on its own, so opening the
+  // link is the user's confirmation). See lib/frame-ancestors.ts + the allow route.
+  const allowOrigin = request.nextUrl.searchParams.get("allow");
+  if (allowOrigin && !isApiPath(pathname)) {
+    const target = request.nextUrl.clone();
+    target.pathname = "/allow";
+    target.search = `?origin=${encodeURIComponent(allowOrigin)}`;
+    target.hash = "";
+    const response = NextResponse.redirect(target);
+    for (const [key, value] of pageFramingHeaders()) response.headers.set(key, value);
+    return response;
+  }
+
+  // /frame-check is the ONLY page any origin may frame: it explains that the embedding page is not
+  // allowed and offers the one-click confirmation link. Everything else keeps the strict policy.
+  if (pathname === FRAME_CHECK_PATH) {
+    const response = await routeRequest(request);
+    response.headers.set("Content-Security-Policy", "frame-ancestors *");
+    response.headers.delete("X-Frame-Options");
+    return response;
+  }
+
+  // Unauthorised frame: answer with the guidance page instead of the real page, so the user sees an
+  // explanation and the allow link rather than Chrome's blank frame-ancestors refusal. We do not
+  // widen the policy — the real page is simply not sent to a page that may not embed Pi Web.
+  if (!isApiPath(pathname) && request.headers.get("sec-fetch-dest") === "iframe") {
+    let embedder = "";
+    try {
+      const referer = request.headers.get("referer");
+      embedder = referer ? new URL(referer).origin : "";
+    } catch { /* opaque/invalid referer → treated as unknown, falls through to the CSP gate */ }
+    const selfOrigin = externalOrigin(request.headers, request.nextUrl.origin);
+    if (embedder && embedder !== selfOrigin && !originMayFrame(embedder)) {
+      const real = new URL(request.url);
+      const target = request.nextUrl.clone();
+      target.pathname = FRAME_CHECK_PATH;
+      target.search = `?redirect=${encodeURIComponent(real.pathname + real.search)}&from=${encodeURIComponent(embedder)}`;
+      target.hash = "";
+      const response = NextResponse.redirect(target);
+      // The redirect itself is a frame navigation: name the parent so it is not blocked midway.
+      response.headers.set("Content-Security-Policy", "frame-ancestors *");
+      return response;
+    }
+  }
+
   const response = await routeRequest(request);
   // Every page answer, the redirects and refusals included, says who may
   // frame it; see lib/frame-ancestors.ts. API answers are not pages.
-  if (!isApiPath(request.nextUrl.pathname)) {
+  if (!isApiPath(pathname)) {
     for (const [key, value] of pageFramingHeaders()) response.headers.set(key, value);
   }
   return response;
@@ -79,6 +144,15 @@ async function routeRequest(request: NextRequest): Promise<Response> {
   }
 
   const isApiRequest = isApiPath(request.nextUrl.pathname);
+
+  // Public, side-effect-free surface for the embed guide: the page any origin may frame and the
+  // boolean status it polls. Neither carries data, and both must work WITHOUT a session — a
+  // cross-site iframe may not carry the session cookie, and showing a login form inside the guide
+  // would hide the explanation the user needs. Everything else (including /allow and the allow
+  // POST) keeps the normal authentication gate.
+  if (request.nextUrl.pathname === FRAME_CHECK_PATH || request.nextUrl.pathname === "/api/frame-ancestors/status") {
+    return NextResponse.next();
+  }
   // Extension static assets (/api/extensions/<id>/<file>.<js|html|...>): script/img tags
   // load them no-cors; with no Origin (or Origin: null) the default gate would 403 —
   // static assets are public build artifacts (no sensitive data), so allow them;
