@@ -1,11 +1,13 @@
 /**
- * aiti-quickstart · quickstart-logic 纯逻辑单测 + manifest/client 一致性 + i18n key 全覆盖。
+ * aiti-quickstart · quickstart-logic pure-logic unit tests + manifest/client consistency
+ * + full i18n key coverage.
  *
  * Run: node --experimental-strip-types --test pi-web-ext/aiti-quickstart/client/src/quickstart-logic.test.mjs
  *
- * 桩：localStorage（内存 Map）——import 前就位（app-registry.test.mjs 同范式）。
- * 一致性断言防漂移：manifest 静态条目 ↔ client 注册条目同源（WIDGET_METAS）↔ 图标/协议/文档键。
- * v2：[URL 规范] cwd 不进 URL——resolveQuickstartCwd 源链 = tab/session/recent/home。
+ * Stub: localStorage (in-memory Map) — installed before any import (same pattern as app-registry.test.mjs).
+ * Consistency assertions stop drift: manifest static entries ↔ client registered entries share one
+ * source (WIDGET_METAS) ↔ icon/protocol/doc keys.
+ * v2 [URL rule]: cwd never enters the URL — the resolveQuickstartCwd source chain is tab/session/recent/home.
  */
 import assert from "node:assert/strict";
 import test from "node:test";
@@ -27,42 +29,43 @@ const logic = await import("./quickstart-logic.ts");
 const manifest = (await import(pathToFileURL(resolve(extRoot, "index.ts")).href)).default;
 const pkg = JSON.parse(readFileSync(resolve(extRoot, "package.json"), "utf8"));
 
-/* ── widget 元数据 ── */
+/* ── widget metadata ── */
 
-test("WIDGET_METAS：4 枚、布局与方案一致、尺寸在宿主 clamp 范围内", () => {
+test("WIDGET_METAS: 4 cards, layout matches the plan, sizes inside the host's clamp", () => {
   assert.deepEqual(logic.WIDGET_METAS.map((m) => m.id), ["guide", "shortcuts", "streaming", "examples"]);
   const byId = new Map(logic.WIDGET_METAS.map((m) => [m.id, m]));
-  // guide p=-1 + h=1：先于 builtin:recent(p0) 占行1 独占整行——曾因同 p0 注册序在后
-  // 掉行2/3 三行叠加致 top 区内滚裁切（快捷操作卡显示不全）
-  // shortcuts w8（与 guide 同宽整行）；areas 全开双区（⚙ 可跨 top/bottom 挪动）
-  // streaming p15：任务运行时概念卡（图标复刻宿主流式按钮区，卡片即按钮图例）
+  // guide p=-1 + h=1: takes row 1 ahead of builtin:recent (p0) — sharing p0 with a later
+  // registration used to push it to rows 2/3; three stacked rows overflowed the top region
+  // and clipped the shortcuts card.
+  // shortcuts w8 (same full width as guide); areas open in both regions (⚙ can move it across top/bottom)
+  // streaming p15: the "while it runs" concept card (icons mirror the host streaming button row; the card is the legend)
   const BOTH = ["top", "bottom"];
   assert.deepEqual(byId.get("guide"), { id: "guide", areas: BOTH, defaultArea: "top", w: 8, h: 1, priority: -1 });
   assert.deepEqual(byId.get("shortcuts"), { id: "shortcuts", areas: BOTH, defaultArea: "top", w: 8, h: 1, priority: 10 });
   assert.deepEqual(byId.get("streaming"), { id: "streaming", areas: BOTH, defaultArea: "top", w: 8, h: 1, priority: 15 });
   assert.deepEqual(byId.get("examples"), { id: "examples", areas: BOTH, defaultArea: "bottom", w: 8, h: 1, priority: 20 });
   for (const m of logic.WIDGET_METAS) {
-    assert.ok(m.w >= 1 && m.w <= 8, `w 越界: ${m.id}`);
-    assert.ok(m.h >= 1 && m.h <= 3, `h 越界: ${m.id}`);
-    assert.ok(m.areas.includes(m.defaultArea), `defaultArea 必须在 areas 内: ${m.id}`);
+    assert.ok(m.w >= 1 && m.w <= 8, `w out of range: ${m.id}`);
+    assert.ok(m.h >= 1 && m.h <= 3, `h out of range: ${m.id}`);
+    assert.ok(m.areas.includes(m.defaultArea), `defaultArea must be inside areas: ${m.id}`);
   }
 });
 
-test("RUNTIME_ROWS：5 行（fork/侧聊/插队/排队/继续）、descKey 成对", () => {
+test("RUNTIME_ROWS: 5 rows (fork / side chat / steer / follow-up / continue), descKey paired", () => {
   assert.deepEqual(logic.RUNTIME_ROWS.map((r) => r.key), ["qs.rt.fork", "qs.rt.sideChat", "qs.rt.steer", "qs.rt.followUp", "qs.rt.continue"]);
   for (const r of logic.RUNTIME_ROWS) {
-    assert.ok(r.descKey === `${r.key}Desc`, `descKey 命名约定: ${r.key}`);
+    assert.ok(r.descKey === `${r.key}Desc`, `descKey naming convention: ${r.key}`);
     assert.ok(r.key && r.descKey);
   }
 });
 
-test("WIDGET_TITLE_KEYS 覆盖全部 widget id", () => {
-  for (const m of logic.WIDGET_METAS) assert.ok(logic.WIDGET_TITLE_KEYS[m.id], `缺标题 key: ${m.id}`);
+test("WIDGET_TITLE_KEYS covers every widget id", () => {
+  for (const m of logic.WIDGET_METAS) assert.ok(logic.WIDGET_TITLE_KEYS[m.id], `missing title key: ${m.id}`);
 });
 
-/* ── v2：parseGitUrl（clone 来源解析，arg-array 安全） ── */
+/* ── v2: parseGitUrl (clone source parsing, arg-array safe) ── */
 
-test("parseGitUrl：https .git 带 #branch", () => {
+test("parseGitUrl: https .git with #branch", () => {
   const p = logic.parseGitUrl("https://github.com/acme/repo.git#dev");
   assert.ok(p);
   assert.equal(p.ref, "https://github.com/acme/repo.git");
@@ -71,7 +74,7 @@ test("parseGitUrl：https .git 带 #branch", () => {
   assert.equal(p.local, false);
 });
 
-test("parseGitUrl：https github/gitlab 无 .git（无 branch）", () => {
+test("parseGitUrl: https github/gitlab without .git (no branch)", () => {
   const p = logic.parseGitUrl("https://github.com/acme/my.repo");
   assert.ok(p);
   assert.equal(p.ref, "https://github.com/acme/my.repo");
@@ -79,7 +82,7 @@ test("parseGitUrl：https github/gitlab 无 .git（无 branch）", () => {
   assert.equal(p.name, "my.repo");
 });
 
-test("parseGitUrl：git@ scp 形态", () => {
+test("parseGitUrl: git@ scp form", () => {
   const p = logic.parseGitUrl("git@github.com:acme/repo.git");
   assert.ok(p);
   assert.equal(p.ref, "git@github.com:acme/repo.git");
@@ -87,14 +90,14 @@ test("parseGitUrl：git@ scp 形态", () => {
   assert.equal(p.local, false);
 });
 
-test("parseGitUrl：git: 前缀带 #branch", () => {
+test("parseGitUrl: git: prefix with #branch", () => {
   const p = logic.parseGitUrl("git:https://example.com/x/repo.git#main");
   assert.ok(p);
   assert.equal(p.ref, "https://example.com/x/repo.git");
   assert.equal(p.branch, "main");
 });
 
-test("parseGitUrl：本地绝对路径 / ~ / 盘符（内网友好）", () => {
+test("parseGitUrl: local absolute path / ~ / drive letter (LAN friendly)", () => {
   const p = logic.parseGitUrl("/home/pi/proj");
   assert.ok(p);
   assert.equal(p.ref, "/home/pi/proj");
@@ -106,41 +109,41 @@ test("parseGitUrl：本地绝对路径 / ~ / 盘符（内网友好）", () => {
   assert.equal(logic.parseGitUrl("D:\\repos\\proj")?.local, true);
 });
 
-test("parseGitUrl：非法输入拒绝（空/不识别/选项注入/控制字符/非法分支）", () => {
+test("parseGitUrl: rejects invalid input (empty / unrecognized / option injection / control chars / bad branch)", () => {
   assert.equal(logic.parseGitUrl(""), null);
   assert.equal(logic.parseGitUrl("   "), null);
   assert.equal(logic.parseGitUrl("not a url"), null);
-  assert.equal(logic.parseGitUrl("ftp://x/repo.git"), null); // 非 https/git@/git:/本地
+  assert.equal(logic.parseGitUrl("ftp://x/repo.git"), null); // not https / git@ / git: / local
   assert.equal(logic.parseGitUrl("-evil.git"), null);
   assert.equal(logic.parseGitUrl("git:--upload-pack=x"), null);
   assert.equal(logic.parseGitUrl("https://github.com/a/repo.git#-bad"), null);
   assert.equal(logic.parseGitUrl("git@h:x\u0000repo"), null);
 });
 
-/* ── v2：splitKbdHint（快捷操作卡行式布局） ── */
+/* ── v2: splitKbdHint (shortcuts card row layout) ── */
 
-test("splitKbdHint：首空格拆 kbd/描述、单符号与空串", () => {
-  assert.deepEqual(logic.splitKbdHint("Ctrl+Alt+N 新建会话"), { kbd: "Ctrl+Alt+N", desc: "新建会话" });
-  assert.deepEqual(logic.splitKbdHint("@ 引用文件"), { kbd: "@", desc: "引用文件" });
-  assert.deepEqual(logic.splitKbdHint("/ 命令菜单"), { kbd: "/", desc: "命令菜单" });
-  assert.deepEqual(logic.splitKbdHint("Enter 发送消息"), { kbd: "Enter", desc: "发送消息" });
-  assert.deepEqual(logic.splitKbdHint("@@."), { kbd: "@@.", desc: "" }); // 无空格
+test("splitKbdHint: first space splits kbd/description; single symbols and empty string", () => {
+  assert.deepEqual(logic.splitKbdHint("Ctrl+Alt+N New session"), { kbd: "Ctrl+Alt+N", desc: "New session" });
+  assert.deepEqual(logic.splitKbdHint("@ Reference files"), { kbd: "@", desc: "Reference files" });
+  assert.deepEqual(logic.splitKbdHint("/ Command menu"), { kbd: "/", desc: "Command menu" });
+  assert.deepEqual(logic.splitKbdHint("Enter Send message"), { kbd: "Enter", desc: "Send message" });
+  assert.deepEqual(logic.splitKbdHint("@@."), { kbd: "@@.", desc: "" }); // no space
   assert.deepEqual(logic.splitKbdHint("  "), { kbd: "", desc: "" });
   assert.deepEqual(logic.splitKbdHint(undefined), { kbd: "", desc: "" });
 });
 
-/* ── v2：pickFinalName 防覆盖顺延 ── */
+/* ── v2: pickFinalName never-overwrite suffixing ── */
 
-test("pickFinalName：无冲突原样 / 冲突 -2 -3 / 极端全占用时间戳兜底", () => {
+test("pickFinalName: no conflict unchanged / -2 -3 on conflict / timestamp fallback when everything is taken", () => {
   assert.equal(logic.pickFinalName("repo", () => false), "repo");
   const taken = new Set(["repo", "repo-2"]);
   assert.equal(logic.pickFinalName("repo", (n) => taken.has(n)), "repo-3");
   assert.equal(logic.pickFinalName("repo", () => true).startsWith("repo-"), true);
 });
 
-/* ── v2：deriveOnboardingState 三态 ── */
+/* ── v2: deriveOnboardingState tri-state ── */
 
-test("deriveOnboardingState：fresh（无 cwd 无历史）/ hasWorkspace（有工作区无模型）/ full（齐备）", () => {
+test("deriveOnboardingState: fresh (no cwd, no history) / hasWorkspace (workspace, no model) / full (both ready)", () => {
   assert.equal(logic.deriveOnboardingState({ cwd: null, recentRootCount: 0, modelCount: 0 }), "fresh");
   assert.equal(logic.deriveOnboardingState({ cwd: "  ", recentRootCount: 0, modelCount: 5 }), "fresh");
   assert.equal(logic.deriveOnboardingState({ cwd: "/w", recentRootCount: 0, modelCount: 0 }), "hasWorkspace");
@@ -148,15 +151,15 @@ test("deriveOnboardingState：fresh（无 cwd 无历史）/ hasWorkspace（有�
   assert.equal(logic.deriveOnboardingState({ cwd: "/w", recentRootCount: 2, modelCount: 1 }), "full");
 });
 
-/* ── v2：mergeWorkspaceHistory（记录 + 扫描合并） ── */
+/* ── v2: mergeWorkspaceHistory (records + scans merged) ── */
 
-test("mergeWorkspaceHistory：记录优先、root 去重、扫描 time 降序殿后、截 topLimit", () => {
+test("mergeWorkspaceHistory: records first, root dedupe, scans by time desc after them, truncated to topLimit", () => {
   const recorded = [
     { id: "clone:/a", source: "clone", root: "/a", name: "a", time: 10, url: "u" },
     { id: "upload:/b", source: "upload", root: "/b", name: "b", time: 20 },
   ];
   const merged = logic.mergeWorkspaceHistory(recorded, [
-    { root: "/b", time: 999 }, // 重复 → 记录胜出
+    { root: "/b", time: 999 }, // duplicate → the record wins
     { root: "/c", time: 5 },
     { root: "/d", time: 300 },
   ], 3);
@@ -166,22 +169,22 @@ test("mergeWorkspaceHistory：记录优先、root 去重、扫描 time 降序殿
   assert.equal(merged[2].name, "d");
 });
 
-test("mergeWorkspaceHistory：空输入/非法输入安全", () => {
+test("mergeWorkspaceHistory: empty / invalid input is safe", () => {
   assert.deepEqual(logic.mergeWorkspaceHistory([], []), []);
-  assert.ok(Array.isArray(logic.mergeWorkspaceHistory("x", "y"))); // 非数组输入不抛（返回空结果）
+  assert.ok(Array.isArray(logic.mergeWorkspaceHistory("x", "y"))); // non-array input does not throw (empty result)
   const m = logic.mergeWorkspaceHistory([{ id: "x", source: "clone", root: "/r", name: "", time: 1 }], []);
-  assert.equal(m[0].name, "r"); // name 缺省从 root 尾段派生
+  assert.equal(m[0].name, "r"); // default name derived from the root's last segment
 });
 
-/* ── manifest ↔ client 一致性（防漂移） ── */
+/* ── manifest ↔ client consistency (anti-drift) ── */
 
-test("manifest 静态条目与 WIDGET_METAS 同源同值", () => {
+test("manifest static entries match WIDGET_METAS one-to-one", () => {
   const staticWidgets = manifest.ui.newSessionWidgets;
   assert.equal(staticWidgets.length, logic.WIDGET_METAS.length);
   for (const s of staticWidgets) {
     const m = logic.WIDGET_METAS.find((x) => x.id === s.id);
-    assert.ok(m, `manifest 出现未知 widget: ${s.id}`);
-    assert.ok(typeof s.meta.title === "string" && s.meta.title.length > 0, `静态条目 title 缺失: ${s.id}`); // zh 字面（静态条目约定，client 接管后走 t()）
+    assert.ok(m, `manifest has an unknown widget: ${s.id}`);
+    assert.ok(typeof s.meta.title === "string" && s.meta.title.length > 0, `static entry title missing: ${s.id}`); // zh literal (static-entry convention; the client takes over and uses t())
     assert.deepEqual(s.meta.areas, m.areas);
     assert.equal(s.meta.defaultArea, m.defaultArea);
     assert.equal(s.meta.w, m.w);
@@ -190,39 +193,39 @@ test("manifest 静态条目与 WIDGET_METAS 同源同值", () => {
   }
 });
 
-test("manifest 基本字段：id/client/图标/协议/v2 新增面", () => {
+test("manifest basics: id / client / icon / protocol / v2 surface", () => {
   assert.equal(manifest.id, logic.EXT_ID);
   assert.equal(manifest.client, "dist/aiti-quickstart-client.mjs");
   // 2026-12-07: sidebar/app-center quickstart entry removed (filler + footer).
   assert.equal(manifest.ui.sidebarFooter, undefined);
   assert.equal(manifest.icon, "icons/rocket.svg");
-  assert.ok(existsSync(resolve(extRoot, "..", "_shared", "icons", "rocket.svg")), "_shared/icons/rocket.svg 缺失");
+  assert.ok(existsSync(resolve(extRoot, "..", "_shared", "icons", "rocket.svg")), "_shared/icons/rocket.svg missing");
   assert.equal(pkg.piWeb.protocol, "1.0");
   assert.ok(pkg.name.startsWith("@aiti-ai/aiti-quickstart"));
-  // v2：server API（宿主 registry 经 ext.ext.server.api 调用——必须 server.api 形）+ workspacePickerActions + 上传软依赖
-  assert.equal(typeof manifest.server?.api, "function", "manifest.server.api（server 端点）必须导出");
-  assert.equal(manifest.api, undefined, "顶层 api 导出不被宿主识别（registry 读 ext.ext.server.api）——禁止回退");
+  // v2: server API (the host registry calls ext.ext.server.api — the server.api form is required) + workspacePickerActions + upload soft dependency
+  assert.equal(typeof manifest.server?.api, "function", "manifest.server.api (server endpoints) must be exported");
+  assert.equal(manifest.api, undefined, "a top-level api export is not recognized by the host (the registry reads ext.ext.server.api) — no fallback");
   assert.equal(manifest.ui.workspacePickerActions.length, 1);
   assert.equal(manifest.ui.workspacePickerActions[0].id, "acquire");
   assert.ok(Array.isArray(manifest.optionalDependsOn) && manifest.optionalDependsOn.includes("session-manager"));
-  assert.ok(Array.isArray(manifest.dependencies) === false); // dependencies 在 package.json
-  assert.ok(pkg.dependencies?.["@aiti-ai/ext-shared"], "server clone 依赖 ext-shared（whichBin）须声明");
-  assert.ok(existsSync(resolve(extRoot, "server", "clone.ts")), "server/clone.ts 缺失");
-  assert.ok(existsSync(resolve(extRoot, "server", "api.ts")), "server/api.ts 缺失");
-  assert.ok(existsSync(resolve(extRoot, "server", "demo-projects.ts")), "server/demo-projects.ts 缺失");
-  assert.ok(pkg.dependencies?.yauzl, "demo zip 解压依赖 yauzl 须声明");
+  assert.ok(Array.isArray(manifest.dependencies) === false); // dependencies live in package.json
+  assert.ok(pkg.dependencies?.["@aiti-ai/ext-shared"], "server clone depends on ext-shared (whichBin) and must be declared");
+  assert.ok(existsSync(resolve(extRoot, "server", "clone.ts")), "server/clone.ts missing");
+  assert.ok(existsSync(resolve(extRoot, "server", "api.ts")), "server/api.ts missing");
+  assert.ok(existsSync(resolve(extRoot, "server", "demo-projects.ts")), "server/demo-projects.ts missing");
+  assert.ok(pkg.dependencies?.yauzl, "demo zip extraction depends on yauzl and must be declared");
 });
 
-/* ── i18n key 全覆盖（zh-CN / en 同集合 + 源码引用逐 key 在册） ── */
+/* ── full i18n key coverage (zh-CN / en same set + every key referenced from source is registered) ── */
 
-test("ui.i18n：zh-CN 与 en key 集合一致且非空", () => {
+test("ui.i18n: zh-CN and en key sets match and are non-empty", () => {
   const zh = Object.keys(manifest.ui.i18n["zh-CN"]).sort();
   const en = Object.keys(manifest.ui.i18n.en).sort();
   assert.ok(zh.length > 0);
   assert.deepEqual(zh, en);
 });
 
-test("源码引用的 qs.* key 全部在 i18n 在册（zh+en）", () => {
+test("every qs.* key referenced in source is registered in i18n (zh + en)", () => {
   const zh = manifest.ui.i18n["zh-CN"];
   const en = manifest.ui.i18n.en;
   const files = ["quickstart.tsx", "workspace-hub.tsx", "demo-projects.tsx", "entry.tsx", "quickstart-logic.ts"];
@@ -231,109 +234,109 @@ test("源码引用的 qs.* key 全部在 i18n 在册（zh+en）", () => {
     const p = resolve(srcDir, f);
     if (!existsSync(p)) continue;
     const text = readFileSync(p, "utf8");
-    // 抓全部 "qs.*" 字面（t() 直调 + key 常量数组都收）
+    // collect every "qs.*" literal (direct t() calls and key constant arrays)
     for (const m of text.matchAll(/"(qs\.[^"]+)"/g)) used.add(m[1]);
   }
-  assert.ok(used.size >= 25, `引用 key 过少（${used.size}），正则可能失配`); // hub/ui 文件就位后自然 >30
+  assert.ok(used.size >= 25, `too few referenced keys (${used.size}) — the regex probably stopped matching`); // naturally >30 once the hub/ui files land
   const missing = [];
   for (const key of used) {
-    if (!(key in zh)) missing.push(`zh-CN 缺 key: ${key}`);
-    if (!(key in en)) missing.push(`en 缺 key: ${key}`);
+    if (!(key in zh)) missing.push(`zh-CN missing key: ${key}`);
+    if (!(key in en)) missing.push(`en missing key: ${key}`);
   }
   assert.deepEqual(missing, []);
   for (const m of logic.WIDGET_METAS) {
     const tk = logic.WIDGET_TITLE_KEYS[m.id];
-    assert.ok(tk in zh && tk in en, `widget 标题 key 不在册: ${tk}`);
+    assert.ok(tk in zh && tk in en, `widget title key not registered: ${tk}`);
   }
 });
 
-test("isQuickstartWidgetId：组合 id 前缀判定", () => {
+test("isQuickstartWidgetId: composite-id prefix test", () => {
   assert.equal(logic.isQuickstartWidgetId("aiti-quickstart:guide"), true);
   assert.equal(logic.isQuickstartWidgetId("builtin:recent"), false);
   assert.equal(logic.isQuickstartWidgetId("aiti-quickstart"), false);
   assert.equal(logic.isQuickstartWidgetId(""), false);
 });
 
-/* ── 「试试这样问」动态装配（examples-config + assembleExampleChips） ── */
+/* ── "Try asking" dynamic assembly (examples-config + assembleExampleChips) ── */
 
-test("normalizeExamplesConfig：缺省/越界/非法值钳制", () => {
+test("normalizeExamplesConfig: defaults / out-of-range / invalid values are clamped", () => {
   assert.deepEqual(logic.normalizeExamplesConfig(null), { mode: "auto", maxChips: 4 });
   assert.deepEqual(logic.normalizeExamplesConfig(undefined), { mode: "auto", maxChips: 4 });
   assert.deepEqual(logic.normalizeExamplesConfig({ mode: "prompts", maxChips: 6 }), { mode: "prompts", maxChips: 6 });
-  // 越界钳制：maxChips 2~8
+  // clamped range: maxChips 2..8
   assert.equal(logic.normalizeExamplesConfig({ maxChips: 1 }).maxChips, 2);
   assert.equal(logic.normalizeExamplesConfig({ maxChips: 99 }).maxChips, 8);
   assert.equal(logic.normalizeExamplesConfig({ maxChips: "5" }).maxChips, 5);
   assert.equal(logic.normalizeExamplesConfig({ maxChips: NaN }).maxChips, 4);
-  // 非法 mode 回退 auto
+  // invalid mode falls back to auto
   assert.equal(logic.normalizeExamplesConfig({ mode: "bogus" }).mode, "auto");
 });
 
-const POOL = ["内置一", "内置二", "内置三", "内置四", "内置五", "内置六", "内置七", "内置八"];
+const POOL = ["Built-in 1", "Built-in 2", "Built-in 3", "Built-in 4", "Built-in 5", "Built-in 6", "Built-in 7", "Built-in 8"];
 const PROMPTS = [
-  { id: "p1", name: "方案先行", text: "先给方案，我确认后再写代码，不要直接动手实现" },
-  { id: "p2", name: "跑测试", text: "跑一遍全量测试，修复所有失败的用例并说明根因" },
-  { id: "short", name: "太短", text: "继续" },
+  { id: "p1", name: "Plan first", text: "Propose a plan first; write code only after I confirm, do not start implementing" },
+  { id: "p2", name: "Run tests", text: "Run the full test suite, fix every failing case and explain the root cause" },
+  { id: "short", name: "Too short", text: "Short" },
 ];
 
-const RAND_STABLE = () => 0.42; // 稳定伪随机：洗牌结果可复现
+const RAND_STABLE = () => 0.42; // stable pseudo-random: shuffle results are reproducible
 
 
-test("assembleExampleChips：auto 收藏优先 + 质量过滤 + 内置补足", () => {
+test("assembleExampleChips: auto favours favourites + quality filter + built-in top-up", () => {
   const chips = logic.assembleExampleChips({ mode: "auto", maxChips: 4, prompts: PROMPTS, pool: POOL, rand: RAND_STABLE });
   assert.equal(chips.length, 4);
-  // 太短的收藏（text < 8 字符）被过滤，两条有效收藏排前
+  // too-short favourites (text < 8 chars) are filtered; the two valid favourites come first
   assert.deepEqual(chips.slice(0, 2).map((c) => c.promptId), ["p1", "p2"]);
-  assert.equal(chips[0].label, "方案先行");
-  // 不足 4 条由内置池随机补足（promptId null）
+  assert.equal(chips[0].label, "Plan first");
+  // fewer than 4 → the built-in pool tops up at random (promptId null)
   assert.deepEqual(chips.slice(2).map((c) => c.promptId), [null, null]);
   assert.ok(chips.slice(2).every((c) => POOL.includes(c.text)));
 });
 
-test("assembleExampleChips：prompts 单源（不足就少显示，不补内置）", () => {
+test("assembleExampleChips: prompts-only source (fewer chips, no built-in top-up)", () => {
   const chips = logic.assembleExampleChips({ mode: "prompts", maxChips: 4, prompts: PROMPTS, pool: POOL, rand: RAND_STABLE });
-  assert.equal(chips.length, 2); // short 被质量过滤
+  assert.equal(chips.length, 2); // short is filtered by the quality gate
   assert.ok(chips.every((c) => c.promptId !== null));
 });
 
-test("assembleExampleChips：builtin 单源随机抽取 + 无收藏场景", () => {
+test("assembleExampleChips: builtin-only random draw + no-favourites case", () => {
   const chips = logic.assembleExampleChips({ mode: "builtin", maxChips: 3, prompts: PROMPTS, pool: POOL, rand: RAND_STABLE });
   assert.equal(chips.length, 3);
   assert.ok(chips.every((c) => c.promptId === null && POOL.includes(c.text)));
-  // 收藏为空 → auto 全量回退内置
+  // no favourites → auto falls back to the built-in pool entirely
   const empty = logic.assembleExampleChips({ mode: "auto", maxChips: 4, prompts: [], pool: POOL, rand: RAND_STABLE });
   assert.equal(empty.length, 4);
   assert.ok(empty.every((c) => c.promptId === null));
 });
 
-test("assembleExampleChips：收藏 chip 显示名（无名回退全文）+ touch id 透传", () => {
+test("assembleExampleChips: favourite chip label (name fallback to full text) + touch id passthrough", () => {
   const chips = logic.assembleExampleChips({
     mode: "prompts", maxChips: 4,
-    prompts: [{ id: "p9", text: "没有名字的收藏条目也要能正常显示与填入" }],
+    prompts: [{ id: "p9", text: "An unnamed favourite must still show and fill correctly" }],
     pool: POOL, rand: RAND_STABLE,
   });
-  assert.equal(chips[0].label, chips[0].text); // 无 name 回退全文
+  assert.equal(chips[0].label, chips[0].text); // no name → falls back to the full text
   assert.equal(chips[0].promptId, "p9");
 });
 
-test("appendToComposer：空草稿直接填入，非空草稿换行追加（绝不覆盖用户输入）", () => {
+test("appendToComposer: fills an empty draft, newline-appends to a non-empty one (never replaces input)", () => {
   // Empty / whitespace-only / missing prev behaves like a plain fill.
-  assert.equal(logic.appendToComposer("", "分析这个项目"), "分析这个项目");
-  assert.equal(logic.appendToComposer("  \n\t", "分析这个项目"), "分析这个项目");
-  assert.equal(logic.appendToComposer(undefined, "分析这个项目"), "分析这个项目");
-  assert.equal(logic.appendToComposer(null, "分析这个项目"), "分析这个项目");
+  assert.equal(logic.appendToComposer("", "Analyze this project"), "Analyze this project");
+  assert.equal(logic.appendToComposer("  \n\t", "Analyze this project"), "Analyze this project");
+  assert.equal(logic.appendToComposer(undefined, "Analyze this project"), "Analyze this project");
+  assert.equal(logic.appendToComposer(null, "Analyze this project"), "Analyze this project");
   // An existing draft is kept; the chip starts on a new line (examples are standalone instructions).
-  assert.equal(logic.appendToComposer("先看看 README", "分析这个项目"), "先看看 README\n分析这个项目");
+  assert.equal(logic.appendToComposer("Check the README first", "Analyze this project"), "Check the README first\nAnalyze this project");
   // Trailing whitespace is trimmed so no blank line is left behind.
-  assert.equal(logic.appendToComposer("先看看 README\n\n", "分析这个项目"), "先看看 README\n分析这个项目");
+  assert.equal(logic.appendToComposer("Check the README first\n\n", "Analyze this project"), "Check the README first\nAnalyze this project");
   // Clicking the same chip twice yields two separate instructions (the user can delete one).
-  const once = logic.appendToComposer("", "跑一遍测试");
-  assert.equal(logic.appendToComposer(once, "跑一遍测试"), "跑一遍测试\n跑一遍测试");
+  const once = logic.appendToComposer("", "Run the tests");
+  assert.equal(logic.appendToComposer(once, "Run the tests"), "Run the tests\nRun the tests");
 });
 
-test("shuffle：保持元素集合不变", () => {
+test("shuffle: keeps the element set unchanged", () => {
   const src = [1, 2, 3, 4, 5];
   const out = logic.shuffle(src, RAND_STABLE);
   assert.deepEqual([...out].sort(), src);
-  assert.deepEqual(src, [1, 2, 3, 4, 5]); // 不改入参
+  assert.deepEqual(src, [1, 2, 3, 4, 5]); // does not mutate the input
 });
