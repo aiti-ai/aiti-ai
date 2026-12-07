@@ -54,10 +54,10 @@ test("pickLangs: requested ∩ installed, defaults to chi_sim+eng, never picks o
 test("weight guard: oversized payload is refused without touching the engine", async () => {
   const dir = mkdtempSync(join(tmpdir(), "aiti-ocr-guard-"));
   try {
-    const r = await ocr.ocrImageBuffer(dir, dir, Buffer.alloc(ocr.OCR_MAX_BYTES + 1), "image/png");
+    const r = await ocr.ocrImageBuffer(dir, dir, Buffer.alloc(ocr.OCR_MAX_BYTES + 1));
     assert.equal(r.ok, false);
     assert.match(String(r.error), /too large/);
-    const empty = await ocr.ocrImageBuffer(dir, dir, Buffer.alloc(0), "image/png");
+    const empty = await ocr.ocrImageBuffer(dir, dir, Buffer.alloc(0));
     assert.equal(empty.ok, false);
   } finally {
     rmSync(dir, { recursive: true, force: true });
@@ -79,9 +79,31 @@ test("sniffImage: magic bytes decide, not the caller's mime hint", () => {
 test("non-image payload is refused with a clear error (no Leptonica wall)", async () => {
   const dir = mkdtempSync(join(tmpdir(), "aiti-ocr-notimg-"));
   try {
-    const r = await ocr.ocrImageBuffer(dir, dir, Buffer.from("plain text, not an image"), "image/png");
+    const r = await ocr.ocrImageBuffer(dir, dir, Buffer.from("plain text, not an image"));
     assert.equal(r.ok, false);
     assert.match(String(r.error), /not a supported image/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("config bin: a usable override wins, a bogus one falls back to discovery", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "aiti-ocr-bin-"));
+  const cfgDir = join(dir, "config");
+  try {
+    const { mkdirSync } = await import("node:fs");
+    mkdirSync(cfgDir, { recursive: true });
+    const discovered = ocr.tesseractBin();
+    // no config → discovery
+    assert.equal(ocr.tesseractBin(cfgDir), discovered);
+    // bogus path must NOT disable OCR
+    writeFileSync(join(cfgDir, "ocr.json"), JSON.stringify({ bin: join(dir, "nope", "tesseract") }));
+    assert.equal(ocr.tesseractBin(cfgDir), discovered);
+    // real path is honored
+    if (discovered) {
+      writeFileSync(join(cfgDir, "ocr.json"), JSON.stringify({ bin: discovered }));
+      assert.equal(ocr.tesseractBin(cfgDir), discovered);
+    }
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -95,12 +117,12 @@ test("end-to-end: real PNG recognizes words with boxes, second call hits the cac
     "base64",
   );
   try {
-    const first = await ocr.ocrImageBuffer(dir, dir, png, "image/png");
+    const first = await ocr.ocrImageBuffer(dir, dir, png);
     assert.equal(first.ok, true, String(first.error));
     assert.equal(first.width, 1);
     assert.equal(first.height, 1);
     assert.equal(first.cached, undefined);
-    const second = await ocr.ocrImageBuffer(dir, dir, png, "image/png");
+    const second = await ocr.ocrImageBuffer(dir, dir, png);
     assert.equal(second.cached, true);
     // The cache file is the whole point: same image, no second engine run.
     const files = readFileSync; // keep the import meaningful for the disk assertion below
@@ -119,7 +141,7 @@ test("end-to-end: an unwritable cache dir still returns a result (cache must nev
     "base64",
   );
   try {
-    const r = await ocr.ocrImageBuffer(blocked, dir, png, "image/png");
+    const r = await ocr.ocrImageBuffer(blocked, dir, png);
     assert.equal(r.ok, true, String(r.error));
   } finally {
     rmSync(dir, { recursive: true, force: true });
