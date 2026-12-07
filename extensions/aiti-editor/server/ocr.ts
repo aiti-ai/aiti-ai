@@ -9,6 +9,7 @@
  * Provider seam (config: `<configDir>/ocr.json`, optional):
  *   { "provider": "tesseract" | "mcp",
  *     "langs": "chi_sim+eng",
+ *     "bin": "C:/Program Files/Tesseract-OCR/tesseract.exe",   // when PATH lies (Windows services)
  *     "mcp": { "url": "http://127.0.0.1:8931/mcp", "tool": "ocr_image",
  *              "args": { "image": "{{dataUrl}}" }, "headers": { "authorization": "Bearer …" } } }
  * - `tesseract` (default): word-level boxes → the client can lay a transparent text layer
@@ -81,19 +82,36 @@ export function sniffImage(buf: Buffer): { mime: string; ext: string } | null {
 
 // ── engine discovery ────────────────────────────────────────────────────────
 
-let binCache: string | null | undefined;
-/** Path of the tesseract CLI, or null when the host has none. */
-export function tesseractBin(): string | null {
-  if (binCache !== undefined) return binCache;
-  binCache = whichBin("tesseract");
-  return binCache;
+let binCache: { key: string; bin: string | null } | null = null;
+
+function isExecFile(p: string): boolean {
+  try {
+    return whichBin(p) !== null;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Path of the tesseract CLI, or null when the host has none.
+ * `ocr.json` may name it explicitly (`{ "bin": "C:/Program Files/Tesseract-OCR/tesseract.exe" }`):
+ * a Windows service often keeps a PATH that predates the install, so discovery alone
+ * would report "not installed" on a machine that has it.
+ */
+export function tesseractBin(configDir?: string): string | null {
+  const override = configDir ? readOcrConfig(configDir)?.bin : undefined;
+  const key = (override && isExecFile(override) ? override : "") + "|" + (process.env.PATH || "").length + "|" + (process.env.PATH || "").slice(0, 40);
+  if (binCache && binCache.key === key) return binCache.bin;
+  const bin = override && existsSync(override) ? override : whichBin("tesseract");
+  binCache = { key, bin };
+  return bin;
 }
 
 let langsCache: { at: number; langs: string[] } | null = null;
 /** Installed tessdata languages (cached; `refresh` re-probes). */
-export async function tesseractLangs(refresh = false): Promise<string[]> {
+export async function tesseractLangs(configDir?: string, refresh = false): Promise<string[]> {
   if (!refresh && langsCache && Date.now() - langsCache.at < LANGS_TTL_MS) return langsCache.langs;
-  const bin = tesseractBin();
+  const bin = tesseractBin(configDir);
   if (!bin) return [];
   try {
     const out = await execFileAsync(bin, ["--list-langs"], { timeoutMs: 15_000 });
@@ -314,17 +332,17 @@ export async function ocrImageBuffer(
       return result;
     } catch (e) {
       // Fall through to tesseract so a broken MCP entry degrades instead of failing.
-      if (!tesseractBin()) {
+      if (!tesseractBin(configDir)) {
         return { ok: false, provider: "mcp", width: 0, height: 0, words: [], error: String((e as Error)?.message || e) };
       }
     }
   }
 
-  const bin = tesseractBin();
+  const bin = tesseractBin(configDir);
   if (!bin) {
     return { ok: false, provider: "tesseract", width: 0, height: 0, words: [], error: "tesseract is not installed on the server" };
   }
-  const langs = pickLangs(await tesseractLangs(), requestedLangs);
+  const langs = pickLangs(await tesseractLangs(configDir), requestedLangs);
   if (!langs.length) {
     return { ok: false, provider: "tesseract", width: 0, height: 0, words: [], error: "no OCR language data installed" };
   }
@@ -371,7 +389,7 @@ export async function ocrImageFile(
   return ocrImageBuffer(cacheDir, configDir, readFileSync(filePath), "", opts);
 }
 
-interface OcrConfig { provider?: string; langs?: string; mcp?: McpConfig }
+interface OcrConfig { provider?: string; langs?: string; bin?: string; mcp?: McpConfig }
 
 /** Optional per-install config; absent or malformed → tesseract defaults. */
 export function readOcrConfig(configDir: string): OcrConfig | null {
@@ -387,17 +405,19 @@ export function readOcrConfig(configDir: string): OcrConfig | null {
 }
 
 /** Availability probe for the client (hides the toolbar button when nothing can OCR). */
-export async function ocrStatus(configDir: string): Promise<{
-  available: boolean; provider: string; langs: string[]; mcpConfigured: boolean; maxBytes: number;
+export async function ocrStatus(configDir: string, refresh = false): Promise<{
+  available: boolean; provider: string; langs: string[]; mcpConfigured: boolean; maxBytes: number; bin: string | null;
 }> {
   const cfg = readOcrConfig(configDir);
   const mcpConfigured = Boolean(cfg?.provider === "mcp" && cfg?.mcp?.url && cfg?.mcp?.tool);
-  const langs = tesseractBin() ? await tesseractLangs() : [];
+  const bin = tesseractBin(configDir);
+  const langs = bin ? await tesseractLangs(configDir, refresh) : [];
   return {
-    available: mcpConfigured || Boolean(tesseractBin()),
-    provider: mcpConfigured ? "mcp" : (tesseractBin() ? "tesseract" : "none"),
+    available: mcpConfigured || Boolean(bin),
+    provider: mcpConfigured ? "mcp" : (bin ? "tesseract" : "none"),
     langs,
     mcpConfigured,
     maxBytes: OCR_MAX_BYTES,
+    bin,
   };
 }

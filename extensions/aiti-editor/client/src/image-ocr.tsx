@@ -38,6 +38,8 @@ export interface OcrStatus {
   langs: string[];
   mcpConfigured: boolean;
   maxBytes: number;
+  /** Resolved engine binary (diagnostics; also how a Windows install outside PATH shows up). */
+  bin?: string | null;
 }
 
 let statusPromise: Promise<OcrStatus> | null = null;
