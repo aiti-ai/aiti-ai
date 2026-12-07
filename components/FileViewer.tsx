@@ -2793,6 +2793,8 @@ function TextFileViewer({
           <iframe
             srcDoc={htmlPreview}
             sandbox="allow-scripts"
+            // A previewed page may have copy buttons; the frame needs the feature explicitly.
+            allow="clipboard-write"
             style={{ width: "100%", height: "100%", border: "none", background: "var(--bg)" }}
              title={t("i18n.htmlPreview")}
           />

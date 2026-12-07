@@ -27,6 +27,7 @@ import { useI18n } from "@/hooks/useI18n";
 import type { MessageKey } from "@/lib/i18n/types";
 import type { SessionRequestAnswer, SessionRequestCardSlotProps, SessionRequestPayload } from "@/lib/ext/types";
 import { hasExtRender, type ExtUiItemRegistered } from "@/lib/ext-ui-store";
+import { copyText } from "@/lib/clipboard";
 
 type Translate = ReturnType<typeof useI18n>["t"];
 
@@ -269,7 +270,7 @@ export function MinimalRequestCard({ request, onRespond }: {
         {isOpenUrl && (
           <>
             <button type="button" className={neutralButton}
-              onClick={() => { void navigator.clipboard?.writeText(copyUrlTarget ?? "").catch(() => {}); }}>
+              onClick={() => { void copyText(copyUrlTarget ?? "").catch(() => {}); }}>
               {t("sessionReq.copyLink")}
             </button>
             <button type="button" className={neutralButton} onClick={() => void onRespond({ action: "accept" })}>{t("sessionReq.close")}</button>

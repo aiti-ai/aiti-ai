@@ -16,6 +16,7 @@
     "./controlled-login": "./controlled-login.mjs",
     "./controlled-login-dialog": "./controlled-login-dialog.mjs",
     "./convert-saveas": "./convert-saveas.ts",
+    "./clipboard": "./clipboard.ts",
     "./copy-client-bundle": "./copy-client-bundle.mjs",
     "./cursor-cli-store": "./cursor-cli-store.ts",
     "./dedupe-fetch": "./dedupe-fetch.ts",

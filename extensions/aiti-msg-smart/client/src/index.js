@@ -33,6 +33,7 @@ import { FILE_ACTION_ORDER, sortFileActions } from "./file-actions.js";
 import { ACTION_ICON_NODES, resolveActionIcon, actionIconReactAttrs } from "./action-icons.js";
 import { elToDom as miniToDom } from "./el-to-dom.js";
 import { openNewSession } from "@aiti-ai/ext-shared/new-session-cwd";
+import { copyText } from "@aiti-ai/ext-shared/clipboard";
 
 const state = { opening: null };
 
@@ -127,6 +128,7 @@ export default function register(ctx) {
     openFolder: tr("files.openFolder") || "打开文件夹", // 右侧 FolderViewer（display-only，不影响 cwd）
     copy: tr("chat.copy") || "复制",
     copied: tr("chat.copied") || "已复制",
+    copyFail: tr("chat.copyFail") || "复制失败",
     share: tr("chat.share") || "分享",
     newSession: tr("chat.newSession") || "新会话",
     newSessionTip: tr("chat.newSessionTip") || "把该内容引用到新建会话的输入框（15 秒内有效）",
@@ -440,7 +442,7 @@ export default function register(ctx) {
     nodes.push(h("span", { key: "top-actions", style: { display: "flex", flexWrap: "wrap", gap: 4 } },
       h("button", {
         key: "copy-full", type: "button", title: view.isThought ? T.copyThought : view.isCode ? T.copyCode : view.isSelection ? T.copySelection : T.copyPara, style: abStyle,
-        onClick: (e) => { e.stopPropagation(); try { navigator.clipboard.writeText(view.fullText); } catch (err) {} view.close(); },
+        onClick: (e) => { e.stopPropagation(); void copyText(view.fullText, rcx.doc || document); view.close(); },
       }, iconEl("copy"), T.copy),
       h("button", {
         key: "quote-full", type: "button", title: view.isThought ? T.quoteThought : view.isCode ? T.quoteCode : view.isSelection ? T.quoteSelection : T.quotePara, style: abStyle,
@@ -1338,9 +1340,16 @@ export default function register(ctx) {
       // 与划选弹层互斥：开 code 弹层前先关选中弹层
       closeSelectionCard();
 
-      // 复制文本（toggle 分支已提前 return，只有新/切 code 才走到这里）
-      let copied = false;
-      try { navigator.clipboard.writeText(text); copied = true; } catch (err) {}
+      // Copy on open (the toggle branch returned above). copyText reports the real result:
+      // inside a frame the Clipboard API is refused by permissions policy and it falls
+      // back to execCommand, so the label must wait for the promise instead of guessing.
+      let copyState = "pending";
+      copyText(text, rcx.doc || document).then((ok) => {
+        copyState = ok ? "ok" : "fail";
+        if (inlineCodeState.opening && inlineCodeState.opening.layer === layer) {
+          try { render(); } catch (err) {}
+        }
+      });
 
       // 构建弹层容器
       const layer = (rcx.doc || document).createElement("div");
@@ -1396,13 +1405,23 @@ export default function register(ctx) {
         const left = Math.max(8, Math.min(detached ? e.clientX : rect.left, window.innerWidth - 280));
         const nodes = [];
 
-        // 已复制指示 + 复制按钮
+        // Copied indicator + copy button (tone/label follow the actual clipboard result)
+        const copyTone = copyState === "ok" ? "var(--ok, #22c55e)" : copyState === "fail" ? "var(--danger, #ef4444)" : "var(--accent)";
+        const copyLabel = copyState === "ok" ? T.copied : copyState === "fail" ? T.copyFail : T.copy;
         nodes.push(h("button", {
           key: "copy", type: "button",
-          onClick: (e2) => { e2.stopPropagation(); try { navigator.clipboard.writeText(text); } catch (err) {} },
+          onClick: (e2) => {
+            e2.stopPropagation();
+            copyText(text, rcx.doc || document).then((ok) => {
+              copyState = ok ? "ok" : "fail";
+              if (inlineCodeState.opening && inlineCodeState.opening.layer === layer) {
+                try { render(); } catch (err) {}
+              }
+            });
+          },
           title: T.copy,
-          style: { ...abStyle, color: copied ? "var(--ok, #22c55e)" : "var(--accent)", background: "color-mix(in srgb, " + (copied ? "var(--ok, #22c55e)" : "var(--accent)") + " 10%, transparent)" },
-        }, iconEl("copy"), copied ? T.copied : T.copy));
+          style: { ...abStyle, color: copyTone, background: "color-mix(in srgb, " + copyTone + " 10%, transparent)" },
+        }, iconEl("copy"), copyLabel));
         // provider 动作
         for (const a of externalActions) {
           nodes.push(h("button", {
