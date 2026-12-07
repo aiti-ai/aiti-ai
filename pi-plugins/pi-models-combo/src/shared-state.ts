@@ -312,6 +312,24 @@ export function remoteCoolUntil(provider: string, slot: string): number | undefi
   return remoteCoolInfo(provider, slot)?.until;
 }
 
+/** All live remote cooldowns of one provider (expired entries pruned).
+ *  Panel use: a combo that this process cannot build still shows per-member
+ *  cooldowns observed by other processes. Slot is the engine cool key
+ *  (`key|member|model` for combo slots, `key` otherwise). */
+export function remoteCoolsOf(provider: string): Array<{ slot: string } & CoolInfo> {
+  const st = ensure();
+  if (!st.enabled) return [];
+  const now = Date.now();
+  const prefix = `${provider}${COOL_KEY_SEP}`;
+  const out: Array<{ slot: string } & CoolInfo> = [];
+  for (const [k, e] of st.cool) {
+    if (!k.startsWith(prefix)) continue;
+    if (e.until <= now) { st.cool.delete(k); continue; }
+    out.push({ slot: k.slice(prefix.length), ...e });
+  }
+  return out;
+}
+
 /** Remote timeout penalty (TTL-bounded; cleared by a success row). */
 export function isRemotePenalized(provider: string, member: string): boolean {
   const st = ensure();

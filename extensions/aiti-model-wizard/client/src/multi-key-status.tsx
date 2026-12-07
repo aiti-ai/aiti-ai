@@ -51,6 +51,8 @@ interface ProviderStatus {
   built?: boolean; configModels?: number;
   /** 未构建且成员解析失败（如成员 provider 未配置/未注册）：永远无法懒建，需修复配置 */
   configError?: string;
+  /** Cross-process only: the entries below were observed in another process (this one has not built the combo). */
+  crossProcess?: boolean;
   /** 持续饱和中的池子（combo 分组 / provider 级）：全槽位冷却连续计时时长，超阈值后代理返回终态 400 */
   saturation?: { pool: string; seconds: number }[];
   saturationTerminalMs?: number; retryAfterCapSec?: number;
@@ -242,6 +244,9 @@ function StatusProviders({ status }: { status: ProviderStatus[] }) {
               <span className={"amw-chip " + (p.isCombo ? "is-combo" : "is-key")}>
                 {p.isCombo ? t("mw.st.pillCombo") : t("mw.st.pillKey")}
               </span>
+              {p.crossProcess && (
+                <span className="amw-chip" style={{ fontSize: 10 }} title={t("mw.st.crossProcTip")}>⇄ {t("mw.st.crossProc")}</span>
+              )}
               <span className="amw-st-sub">
                 {p.isCombo && p.built === false ? (
                   p.configError ? t("mw.st.configError") : t("mw.st.unbuilt")
@@ -261,14 +266,20 @@ function StatusProviders({ status }: { status: ProviderStatus[] }) {
                 </div>
               );
             })}
-            {p.isCombo && p.built === false ? (
+            {p.isCombo && p.built === false && (
               <div className="amw-hint" style={{ padding: "4px 2px" }}
                 title={p.configError ? t("mw.st.memberFailTitle", { err: p.configError }) : undefined}>
                 {p.configError
                   ? t("mw.st.unbuildable", { err: p.configError })
                   : t("mw.st.virtualModels", { n: p.configModels ?? 0 })}
+                {(p.entries?.length ?? 0) > 0 && (
+                  <span style={{ marginLeft: 6, opacity: 0.9 }}>
+                    · {t("mw.st.crossProcSlots", { n: p.entries.length })}
+                  </span>
+                )}
               </div>
-            ) : (
+            )}
+            {(p.entries?.length ?? 0) > 0 && (
             <div className="amw-st-grid">
               {(() => {
                 // combo 多 key 同成员：label 带 key 后缀区分；member 相同才加

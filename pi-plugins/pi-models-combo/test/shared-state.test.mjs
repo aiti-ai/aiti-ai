@@ -8,6 +8,7 @@ import {
   isRemotePenalized,
   refreshSharedStateNow,
   remoteCoolUntil,
+  remoteCoolsOf,
   remotePenaltyFactor,
   resetSharedStateForTests,
   sharedStateHealth,
@@ -119,6 +120,25 @@ const now = () => Date.now();
   ok("child process wrote the row", r.status === 0);
   refreshSharedStateNow();
   ok("row written by another process is visible", remoteCoolUntil("p", "child") === until);
+}
+
+// ---------- remoteCoolsOf: per-provider listing (panel view for unbuilt combos) ----------
+{
+  resetSharedStateForTests();
+  const until = now() + 60_000;
+  const expired = now() - 1000;
+  write([
+    row({ ts: 2000, provider: "p", key: "k1", status: 429, coolSlot: "k1|memA|mA", coolUntil: until, coolReason: "ratelimit" }),
+    row({ ts: 2001, provider: "p", key: "k1", status: 502, coolSlot: "k1|memB|mB", coolUntil: until, coolReason: "error" }),
+    row({ ts: 2002, provider: "p", key: "k1", status: 429, coolSlot: "k1|memC|mC", coolUntil: expired }),
+    row({ ts: 2003, provider: "other", key: "k1", status: 429, coolSlot: "k1", coolUntil: until }),
+  ]);
+  initSharedState();
+  const list = remoteCoolsOf("p");
+  ok("remoteCoolsOf lists only this provider", list.length === 2 && list.every((c) => !c.slot.startsWith("k1") || c.slot.includes("|")), JSON.stringify(list));
+  ok("remoteCoolsOf keeps cool key + reason", list.some((c) => c.slot === "k1|memA|mA" && c.reason === "ratelimit") && list.some((c) => c.slot === "k1|memB|mB" && c.reason === "error"), JSON.stringify(list));
+  ok("remoteCoolsOf prunes expired entries", !list.some((c) => c.slot.includes("memC")));
+  ok("remoteCoolsOf empty for unknown provider", remoteCoolsOf("nobody").length === 0);
 }
 
 // ---------- disabled ----------
