@@ -2,13 +2,14 @@
  * nested-git.test.mjs — client pure helpers for nested git repos (tests nested-git.ts directly).
  * Run: node --experimental-strip-types --test extensions/aiti-folder/client/src/nested-git.test.mjs
  *
- * Covers: scan cache TTL/force semantics (fetch mocked), statusFromXy classification parity
- * with core classifyGitStatus, nestedStatusRows absolute-path synthesis (incl. ignored skip).
+ * Covers: scan cache TTL/force semantics (fetch mocked), isNestedRepo separator matching
+ * (Windows tree rows), statusFromXy classification parity with core classifyGitStatus,
+ * nestedStatusRows absolute-path synthesis (incl. ignored skip).
  */
 import { test, mock } from "node:test";
 import assert from "node:assert/strict";
 
-const { fetchNestedRepos, invalidateNestedRepos, statusFromXy, nestedStatusRows } = await import("./nested-git.ts");
+const { fetchNestedRepos, invalidateNestedRepos, isNestedRepo, statusFromXy, nestedStatusRows } = await import("./nested-git.ts");
 
 // ── fetch mock (module-level fetch is what nested-git.ts calls) ──
 const calls = [];
@@ -38,6 +39,15 @@ test("fetchNestedRepos: force bypasses the cache", async () => {
   await fetchNestedRepos(api, "/w", { force: true });
   assert.equal(calls.length, 2);
   fetchMock.mock.restore();
+});
+
+test("isNestedRepo: scan paths match tree rows regardless of separator", () => {
+  const repos = ["d:/workspace/merge/carbon-expert-all/backend"];
+  // Windows: the scan answers slash-normalized, the tree row is joinPath(cwd, name) → mixed.
+  assert.equal(isNestedRepo(repos, "d:\\workspace\\merge\\carbon-expert-all/backend"), true);
+  assert.equal(isNestedRepo(repos, "d:\\workspace\\merge\\carbon-expert-all\\backend\\x"), false);
+  assert.equal(isNestedRepo(["/w/repo-a"], "/w/repo-a"), true);
+  assert.equal(isNestedRepo(["/w/repo-a"], "/w/repo-a/src"), false);
 });
 
 test("statusFromXy: classification parity with core classifyGitStatus", () => {
