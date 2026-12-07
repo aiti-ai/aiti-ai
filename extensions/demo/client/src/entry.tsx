@@ -13,7 +13,7 @@
  */
 
 import registerLegacy from "./demo-client.mjs";   // 原有自检（hyperscript 版）
-import { __setCtx } from "./host-shim";           // 把 ctx 交给 JSX 侧的宿主桥
+import { __setCtx, t } from "./host-shim";         // 把 ctx 交给 JSX 侧的宿主桥
 import { JsxExamplePanel, JsxToolbarButton, setPanelOpen } from "./jsx-example";
 import {
   DockDemoDialog, DockDemoRightTab, DockDemoSidebarSection, DockDemoToolbarButton,
@@ -21,6 +21,7 @@ import {
 import { seedDockDefault } from "@aiti-ai/ext-shared/ext-float-dock";
 import { dockIconDecl } from "@aiti-ai/ext-shared/dock-icons";
 import { WidgetDemoCard } from "./new-session-widget";
+import { SessionRowMark, StatsChip, WorkspaceDemoAction, SessionInfoDemo } from "./extra-slots";
 
 export default function register(ctx: Record<string, unknown>) {
   // v3 §2-B：播种默认落位示范（无偏好时 open 直达右栏；⇲ 后用户偏好优先）
@@ -50,6 +51,32 @@ export default function register(ctx: Record<string, unknown>) {
   // 的 itemId 段是 "dock"，故此处必须 id: "dock"（原 "dock-demo" 拼后不匹配 → dock tab 从未出现）
   ctx.registerItems?.("rightFileDock", [{ id: "dock", render: DockDemoRightTab, meta: { title: "i18n:it.dock-demo.title", icon: dockIconDecl("box") } }]);
   ctx.registerItems?.("sidebarExplorerDock", [{ id: "dock", render: DockDemoSidebarSection, meta: { title: "i18n:it.dock.title", priority: 4 } }]);
+  // Additional non-takeover slots (commands / row meta / stats chip / workspace action / info panel).
+  ctx.registerItems?.("commands", [{
+    id: "showcase",
+    meta: { label: t("it.cmd.showcase"), title: t("it.cmd.showcase.title"), icon: "icon.svg", onClick: () => setPanelOpen(true) },
+  }]);
+  ctx.registerItems?.("sessionRowMeta", [{
+    id: "row-mark",
+    render: SessionRowMark,
+    meta: { title: t("it.rowmark.title") },
+  }]);
+  ctx.registerItems?.("sessionStatsInline", [{
+    id: "stats-chip",
+    render: StatsChip,
+    meta: { title: t("it.stats.title") },
+  }]);
+  ctx.registerItems?.("workspacePickerActions", [{
+    id: "ws-demo",
+    render: WorkspaceDemoAction,
+    meta: { label: t("it.ws.label"), title: t("it.ws.title") },
+  }]);
+  ctx.registerItems?.("sessionInfoPanel", [{
+    id: "info-demo",
+    render: SessionInfoDemo,
+    meta: { label: t("it.info.label") },
+  }]);
+
   // 新会话欢迎页小组件（newSessionWidgets）：meta 标注允许区域 + 栅格尺寸（手机 4 列/
   // 桌面 8 列，w4=手机满行/桌面半行）；extra 只喂数据 {cwd,isMobile,area}，用户可在
   // 「自定义小组件」面板排序/跨区移动/隐藏。方案 docs/pi-web-new-session-widgets-plan.md
