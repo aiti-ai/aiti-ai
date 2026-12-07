@@ -350,6 +350,7 @@ export default {
   "♾ Persistent": "♾ 常驻",
   "♾ Waiting": "♾ 等待操作",
   "⚙ AI URL switched: ": "⚙ AI 地址已切换：",
+  "⚙ AI window settings": "⚙ AI 窗设置",
   "⚙ Set URL": "⚙ 设置地址",
   "⚙ aiti-agent URL applied: ": "⚙ 已应用 aiti-agent 地址：",
   "⚙️ Custom…": "⚙️ 自定义…",
