@@ -157,3 +157,110 @@ test("writeRootReadmes：上一版无标记的自动生成 README 会被英文�
     rmSync(tmp, { recursive: true, force: true });
   }
 });
+
+/** Build a tiny manifest + zips on a local HTTP server so the release flow can be exercised. */
+async function withLocalDemos(fn) {
+  const { createServer } = await import("node:http");
+  const crypto = await import("node:crypto");
+  const makeZip = (name, files) => {
+    // Minimal store-only zip writer (one file per entry, no compression).
+    const chunks = [];
+    const central = [];
+    let offset = 0;
+    for (const [path, content] of Object.entries(files)) {
+      const data = Buffer.from(content, "utf8");
+      const nameBuf = Buffer.from(path, "utf8");
+      const crc = (() => {
+        let c, crcTable = [];
+        for (let n = 0; n < 256; n++) { c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; crcTable[n] = c >>> 0; }
+        let v = 0xffffffff;
+        for (const b of data) v = crcTable[(v ^ b) & 0xff] ^ (v >>> 8);
+        return (v ^ 0xffffffff) >>> 0;
+      })();
+      const local = Buffer.alloc(30);
+      local.writeUInt32LE(0x04034b50, 0); local.writeUInt16LE(20, 4); local.writeUInt16LE(0, 6);
+      local.writeUInt16LE(0, 8); local.writeUInt32LE(crc, 14); local.writeUInt32LE(data.length, 18);
+      local.writeUInt32LE(data.length, 22); local.writeUInt16LE(nameBuf.length, 26); local.writeUInt16LE(0, 28);
+      chunks.push(local, nameBuf, data);
+      const cd = Buffer.alloc(46);
+      cd.writeUInt32LE(0x02014b50, 0); cd.writeUInt16LE(20, 4); cd.writeUInt16LE(20, 6);
+      cd.writeUInt16LE(0, 8); cd.writeUInt16LE(0, 10); cd.writeUInt32LE(crc, 16);
+      cd.writeUInt32LE(data.length, 20); cd.writeUInt32LE(data.length, 24);
+      cd.writeUInt16LE(nameBuf.length, 28); cd.writeUInt32LE(0, 42 - 4);
+      const cdBuf = Buffer.concat([cd, nameBuf]);
+      cdBuf.writeUInt32LE(offset, 42);
+      central.push(cdBuf);
+      offset += local.length + nameBuf.length + data.length;
+    }
+    const centralBuf = Buffer.concat(central);
+    const end = Buffer.alloc(22);
+    end.writeUInt32LE(0x06054b50, 0); end.writeUInt16LE(central.length, 8); end.writeUInt16LE(central.length, 10);
+    end.writeUInt32LE(centralBuf.length, 12); end.writeUInt32LE(offset, 16);
+    return Buffer.concat([...chunks, centralBuf, end]);
+  };
+
+  const demos = {
+    "gomoku-vue-demo": makeZip("gomoku-vue-demo", { "gomoku-vue-demo/README.md": "v1\n", "gomoku-vue-demo/src/game.js": "// game\n" }),
+  };
+  const sha = (buf) => crypto.createHash("sha256").update(buf).digest("hex");
+  const manifest = {
+    schema: 1,
+    generatedAt: new Date().toISOString(),
+    demos: [{ id: "gomoku-vue-demo", name: "Gomoku", file: "gomoku-vue-demo.zip", sha256: sha(demos["gomoku-vue-demo"]), version: "1.0.0" }],
+  };
+  const server = createServer((req, res) => {
+    if (req.url?.startsWith("/manifest.json")) { res.setHeader("content-type", "application/json"); res.end(JSON.stringify(manifest)); return; }
+    if (req.url?.startsWith("/gomoku-vue-demo.zip")) { res.setHeader("content-type", "application/zip"); res.end(demos["gomoku-vue-demo"]); return; }
+    res.statusCode = 404; res.end("nope");
+  });
+  await new Promise((done) => server.listen(0, "127.0.0.1", done));
+  const base = `http://127.0.0.1:${server.address().port}`;
+  const tmp = mkdtempSync(join(tmpdir(), "qs-release-"));
+  const savedRoot = process.env.AITI_DEMO_ROOT;
+  const savedBase = process.env.AITI_DEMOS_BASE;
+  process.env.AITI_DEMO_ROOT = join(tmp, "aiti-projects");
+  process.env.AITI_DEMOS_BASE = base;
+  try {
+    return await fn({ root: process.env.AITI_DEMO_ROOT, tmp, base, makeZip, sha, bump: (files, version) => {
+      const zip = makeZip("gomoku-vue-demo", files);
+      demos["gomoku-vue-demo"] = zip;
+      manifest.demos = [{ id: "gomoku-vue-demo", name: "Gomoku", file: "gomoku-vue-demo.zip", sha256: sha(zip), version }];
+    } });
+  } finally {
+    await new Promise((done) => server.close(done));
+    if (savedRoot === undefined) delete process.env.AITI_DEMO_ROOT; else process.env.AITI_DEMO_ROOT = savedRoot;
+    if (savedBase === undefined) delete process.env.AITI_DEMOS_BASE; else process.env.AITI_DEMOS_BASE = savedBase;
+    rmSync(tmp, { recursive: true, force: true });
+  }
+}
+
+test("release：本地改过的目录 → blocked（不替换、给出可用版本），force 后替换并保留 .prev", async () => {
+  const { writeFileSync } = await import("node:fs");
+  await withLocalDemos(async ({ root, tmp, bump, makeZip }) => {
+    const ctx = { configDir: join(tmp, "data"), cacheDir: join(tmp, "cache") };
+    const first = await mod.releaseDemos(ctx);
+    assert.equal(first.items[0].state, "created");
+    const dir = join(root, "gomoku-vue-demo");
+
+    // A newer release ships v2, but the user edited the folder.
+    writeFileSync(join(dir, "README.md"), "local notes\n");
+    bump({ "gomoku-vue-demo/README.md": "v2\n" }, "2.0.0");
+    const second = await mod.releaseDemos(ctx);
+    assert.equal(second.items[0].state, "blocked");
+    assert.equal(second.items[0].blockedReason, "modified");
+    assert.equal(second.items[0].availableVersion, "2.0.0");
+    assert.equal(readFileSync(join(dir, "README.md"), "utf8"), "local notes\n", "not replaced");
+
+    // Force replaces it and keeps the previous copy.
+    const forced = await mod.releaseDemos(ctx, { force: ["gomoku-vue-demo"] });
+    assert.equal(forced.items[0].state, "updated");
+    assert.equal(readFileSync(join(dir, "README.md"), "utf8"), "v2\n");
+    assert.equal(readFileSync(join(root, ".prev-gomoku-vue-demo", "README.md"), "utf8"), "local notes\n");
+
+    // Untouched folder with a newer release updates without force.
+    bump({ "gomoku-vue-demo/README.md": "v3\n" }, "3.0.0");
+    const third = await mod.releaseDemos(ctx);
+    assert.equal(third.items[0].state, "updated");
+    assert.equal(readFileSync(join(dir, "README.md"), "utf8"), "v3\n");
+  });
+});

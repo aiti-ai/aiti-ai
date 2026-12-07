@@ -44,7 +44,14 @@ export async function api(req: Request, ctx: ExtApiCtx): Promise<Response | null
   if (action === "demo") {
     try {
       if (req.method === "GET" && sub === "status") return json(demoStatus(ctx));
-      if (req.method === "POST" && sub === "release") return json(await releaseDemos(ctx));
+      if (req.method === "POST" && sub === "release") {
+        let body: { force?: unknown } | null = null;
+        try { body = (await req.json()) as { force?: unknown }; } catch { body = null; }
+        const force = Array.isArray(body?.force)
+          ? body.force.filter((id): id is string => typeof id === "string")
+          : body?.force === true ? ["*"] : [];
+        return json(await releaseDemos(ctx, { force }));
+      }
       return json({ ok: false, error: "unknown demo action" }, 404);
     } catch (e) {
       console.error("[aiti-quickstart] demo action failed:", e);

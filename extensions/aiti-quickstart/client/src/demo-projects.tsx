@@ -16,7 +16,9 @@ interface DemoItem {
   name: string;
   dir: string;
   path: string;
-  state: "created" | "existing" | "updated";
+  state: "created" | "existing" | "updated" | "blocked";
+  availableVersion?: string;
+  blockedReason?: "modified" | "unowned";
   version?: string;
 }
 
@@ -107,6 +109,7 @@ export function DemoProjectsRoot() {
   const [result, setResult] = useState<ReleaseResult | null>(null);
   const [error, setError] = useState("");
   const [attempt, setAttempt] = useState(0);
+  const [forcing, setForcing] = useState<string | null>(null);
 
   const close = () => { setOpen(false); setPhase("idle"); setResult(null); setError(""); };
 
@@ -125,7 +128,7 @@ export function DemoProjectsRoot() {
     fetch(apiUrl("/api/extensions/aiti-quickstart/demo/release"), {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: "{}",
+      body: JSON.stringify({}),
     })
       .then(async (res) => {
         const data = (await res.json().catch(() => ({}))) as ReleaseResult & { error?: string };
@@ -145,6 +148,30 @@ export function DemoProjectsRoot() {
       });
     return () => { alive = false; };
   }, [open, attempt]);
+
+  const forceReplace = async (id: string) => {
+    setForcing(id);
+    try {
+      const res = await fetch(apiUrl("/api/extensions/aiti-quickstart/demo/release"), {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ force: [id] }),
+      });
+      const data = (await res.json().catch(() => ({}))) as ReleaseResult & { error?: string };
+      if (!res.ok || !data.ok) {
+        setPhase("error");
+        setError(data.error || `HTTP ${res.status}`);
+        return;
+      }
+      setResult(data);
+      setPhase("done");
+    } catch (e) {
+      setPhase("error");
+      setError(String((e as Error)?.message ?? e));
+    } finally {
+      setForcing(null);
+    }
+  };
 
   if (!open) return null;
 
@@ -191,10 +218,33 @@ export function DemoProjectsRoot() {
                   <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
                     <span style={{ fontSize: 13, fontWeight: 600, color: "var(--text, #ddd)" }}>{demoName(item)}</span>
                     <span style={{ fontSize: 10.5, padding: "1px 7px", borderRadius: 999, border: "1px solid var(--border, #3a3a3a)", color: "var(--text-muted, #999)" }}>
-                      {item.state === "created" ? t("qs.demo.created") : item.state === "updated" ? t("qs.demo.updated") : t("qs.demo.existing")}{item.version ? ` · v${item.version}` : ""}
+                      {item.state === "created" ? t("qs.demo.created")
+                        : item.state === "updated" ? t("qs.demo.updated")
+                        : item.state === "blocked" ? t("qs.demo.blocked")
+                        : t("qs.demo.existing")}
+                      {item.version ? ` · v${item.version}` : ""}
                     </span>
                   </div>
                   <span style={{ fontSize: 11.5, color: "var(--text-muted, #999)", lineHeight: 1.6 }}>{demoDescription(item)}</span>
+                  {item.state === "blocked" ? (
+                    <div style={{
+                      display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap",
+                      border: "1px solid var(--warning, #d97706)", borderRadius: 8, padding: "7px 9px",
+                      background: "rgba(217, 119, 6, 0.08)", fontSize: 11.5, color: "var(--text-muted, #999)",
+                    }}>
+                      <span style={{ flex: 1, minWidth: 160, lineHeight: 1.55 }}>
+                        {t(item.blockedReason === "unowned" ? "qs.demo.blockedUnowned" : "qs.demo.blockedModified", {
+                          version: item.availableVersion ? `v${item.availableVersion}` : "",
+                        })}
+                      </span>
+                      <button
+                        type="button"
+                        style={{ ...ghostBtn, borderColor: "var(--warning, #d97706)", color: "var(--warning, #d97706)", opacity: forcing === item.id ? 0.5 : 1 }}
+                        disabled={forcing === item.id}
+                        onClick={() => void forceReplace(item.id)}
+                      >{forcing === item.id ? t("qs.demo.forcing") : t("qs.demo.force")}</button>
+                    </div>
+                  ) : null}
                   <pre style={{ ...monoStyle, margin: 0 }}>{demoSteps(item)}</pre>
                   <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
                     <button type="button" style={primaryBtn} onClick={() => openSession(item.path, close)}>{t("qs.demo.openSession")}</button>
