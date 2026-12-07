@@ -512,3 +512,133 @@ test("socket: the host's replay cue re-sends every open custom after a reconnect
     await new Promise((r) => server.close(r));
   }
 });
+
+/** A throwaway UI-socket host: records frames, optionally acks, can ask for a replay. */
+async function openHost({ ack = true } = {}) {
+  const { createServer } = await import("node:net");
+  const { mkdtempSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const dir = mkdtempSync(join(tmpdir(), "rpc-ui-host-"));
+  const path = join(dir, "ui.sock");
+  const frames = [];
+  const sockets = new Set();
+  let conn = null;
+  const server = createServer((socket) => {
+    conn = socket;
+    sockets.add(socket);
+    socket.on("close", () => sockets.delete(socket));
+    let buf = "";
+    socket.on("data", (chunk) => {
+      buf += chunk.toString("utf8");
+      let idx;
+      while ((idx = buf.indexOf("\n")) >= 0) {
+        const line = buf.slice(0, idx).trim();
+        buf = buf.slice(idx + 1);
+        if (!line) continue;
+        const frame = JSON.parse(line);
+        frames.push(frame);
+        if (ack) socket.write(`${JSON.stringify({ id: frame.id, kind: "accepted" })}\n`);
+      }
+    });
+  });
+  await new Promise((r) => server.listen(path, r));
+  process.env.PI_RPC_UI_SOCKET = path;
+  return {
+    frames,
+    path,
+    cue: () => conn.write(`${JSON.stringify({ type: "ui_replay_open" })}\n`),
+    async close() {
+      delete process.env.PI_RPC_UI_SOCKET;
+      __test.resetForTest();
+      for (const s of sockets) { try { s.destroy(); } catch { /* gone */ } }
+      sockets.clear();
+      await new Promise((r) => { server.close(() => r()); setTimeout(r, 200).unref?.(); });
+    },
+  };
+}
+
+test("socket: a card no taker accepted is never re-announced (zombie guard)", async () => {
+  const host = await openHost({ ack: false });
+  try {
+    const pi = mockPi();
+    installRpcUiBridge(pi);
+    await new Promise((r) => setTimeout(r, 30));
+    const opened = __test.openCustom("z1", () => ({ render: () => ["question?"] }), {}, "socket");
+    // No ack: the 250ms guard fires and the extension falls back to its own panel.
+    assert.deepEqual(await opened, { kind: "declined" });
+    assert.equal(host.frames.length, 1, "the first announcement went out");
+    host.cue(); // a host restart reconnects and asks for every open card
+    await new Promise((r) => setTimeout(r, 40));
+    assert.equal(host.frames.length, 1, "the abandoned card is not offered again");
+  } finally {
+    await host.close();
+  }
+});
+
+test("socket: a re-sent card still names its tool after the call ended", async () => {
+  process.env.PI_WEB_BRIDGE_AUTO = "1";
+  const saved = process.env.PI_WEB_BRIDGE_AUTO;
+  try {
+    const host = await openHost();
+    const pi = mockPi();
+    installRpcUiBridge(pi);
+    activate("socket");
+    await new Promise((r) => setTimeout(r, 30));
+    pi.fire("tool_execution_start", { toolCallId: "tc-late", toolName: "ask_user" });
+    const opened = __test.openCustom("late1", () => {
+      pi.events.emit("pi-web/v1/claim-ui", { toolCallId: "tc-late" });
+      return { render: () => ["q"] };
+    }, {}, "socket");
+    await new Promise((r) => setTimeout(r, 20));
+    // The call ends before the host comes back: the transient running-tool map no
+    // longer knows it, which used to strip the card and leave a read-only panel.
+    pi.fire("tool_execution_end", { toolCallId: "tc-late" });
+    host.cue();
+    await new Promise((r) => setTimeout(r, 20));
+    const resent = host.frames.at(-1);
+    assert.equal(resent.id, "late1");
+    assert.equal(resent.toolName, "ask_user", "the tool name rides the claim, not the live map");
+    __test.dispatchAnswer({ id: "late1", kind: "result", value: "ok" });
+    assert.deepEqual(await opened, { kind: "settled", value: "ok" });
+    await host.close();
+  } finally {
+    if (saved === undefined) delete process.env.PI_WEB_BRIDGE_AUTO;
+    else process.env.PI_WEB_BRIDGE_AUTO = saved;
+  }
+});
+
+test("agent_settled: a tool's parked card closes, a command's right-panel card stays", async () => {
+  process.env.PI_WEB_BRIDGE_AUTO = "1";
+  const host = await openHost();
+  try {
+    const pi = mockPi();
+    installRpcUiBridge(pi);
+    activate("socket");
+    await new Promise((r) => setTimeout(r, 30));
+    pi.fire("tool_execution_start", { toolCallId: "tc-1", toolName: "ask_user" });
+    const toolCard = __test.openCustom("tool-1", () => {
+      pi.events.emit("pi-web/v1/claim-ui", { toolCallId: "tc-1" });
+      return { render: () => ["q"] };
+    }, {}, "socket");
+    const panel = __test.openCustom("panel-1", () => {
+      pi.events.emit("pi-web/v1/claim-ui", { entry: "./web/board.ts", placement: "panel" });
+      return { render: () => ["board"] };
+    }, {}, "socket");
+    await new Promise((r) => setTimeout(r, 20));
+    // The run ends (cancelled): the tool's card can never be answered again.
+    pi.fire("agent_settled", {});
+    assert.deepEqual(await toolCard, { kind: "settled", value: undefined });
+    await new Promise((r) => setTimeout(r, 40)); // the close frame rides the socket, not the promise
+    const closed = host.frames.find((f) => f.id === "tool-1" && f.closed === true);
+    assert.ok(closed, "the page is told to drop the tool card");
+    // The command's panel tab is a different contract: it outlives the turn.
+    host.cue();
+    await new Promise((r) => setTimeout(r, 20));
+    assert.ok(host.frames.some((f) => f.id === "panel-1" && !f.closed), "the panel card is still open");
+    __test.dispatchAnswer({ id: "panel-1", kind: "result", value: "closed" });
+    assert.deepEqual(await panel, { kind: "settled", value: "closed" });
+  } finally {
+    await host.close();
+  }
+});

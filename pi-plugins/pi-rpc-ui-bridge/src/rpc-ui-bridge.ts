@@ -99,7 +99,10 @@ export type UiAnswer =
 
 /** ADR 0008 claim, second form carries functions — same process, fine. */
 type Claim =
-  | { toolCallId: string }
+  // `toolName` is captured when the claim arrives: re-sending the frame later must
+  // not depend on the (transient) running-tool map, or a parked card degrades to
+  // the read-only ANSI panel the moment its tool call ends (2026-12-07).
+  | { toolCallId: string; toolName?: string }
   | {
     entry: string;
     placement?: "float" | "panel";
@@ -117,6 +120,8 @@ interface ActiveCustom {
   settled: boolean;
   claimed: Claim | null;
   transportKind: TransportKind;
+  /** False once no taker can answer it: never re-announced, never reported as open. */
+  answerable: boolean;
 }
 
 type TransportKind = "socket" | "channel";
@@ -434,7 +439,7 @@ function socketTransport(): Transport | null {
 function replayOpenCustoms(write: (line: string) => boolean): number {
   let sent = 0;
   for (const [id, act] of Array.from(active)) {
-    if (act.transportKind !== "socket" || act.settled) continue;
+    if (act.transportKind !== "socket" || act.settled || !act.answerable) continue;
     let line: string;
     try {
       line = frameToJsonl(buildFrame(id));
@@ -601,7 +606,7 @@ function buildFrame(id: string): UiFrame {
       frame.placement = placement;
     }
   } else if (claim && "toolCallId" in claim) {
-    const toolName = runningTools.get(claim.toolCallId);
+    const toolName = claim.toolName ?? runningTools.get(claim.toolCallId);
   if (debug) log(`frame ${id.slice(0, 8)} tool-card: tool=${toolName ?? "?"} registeredEntry=${toolCards.get(toolName ?? "")?.entry ?? "-"}`);
     if (toolName) {
       frame.toolCallId = claim.toolCallId;
@@ -701,12 +706,10 @@ function onClaim(data: unknown): void {
     if (!toolName) return;
     const registered = toolCards.get(toolName);
     const resolved = registered ?? probeConventionalCard(rootOfTool(toolName), toolName);
-    if (!resolved && !registered) {
-      // no card anywhere — the ANSI panel (lines) stays the rendering path
-      claimedByCall.set(claimingId, { toolCallId: c.toolCallId });
-      return;
-    }
-    claimedByCall.set(claimingId, { toolCallId: c.toolCallId });
+    // Even with no card anywhere the claim is kept (the ANSI panel stays the
+    // rendering path); the tool name rides along so a later re-send still
+    // resolves the tool after its call has ended.
+    claimedByCall.set(claimingId, { toolCallId: c.toolCallId, toolName });
     return;
   }
   if (typeof c?.entry === "string" && c.entry) {
@@ -923,6 +926,7 @@ function openCustom(
       settled: false,
       claimed: claimedByCall.get(id) ?? null,
       transportKind,
+      answerable: true,
     });
     claimedByCall.delete(id);
     // First frame, then the ack protocol: a bridge answers synchronously (the
@@ -942,6 +946,12 @@ function openCustom(
       if (p === syncPending && !p.accepted) {
         pending.delete(id);
         removeAbortListener();
+        // No taker: the extension already fell back to its own terminal render,
+        // so this component can never be answered again. Keep it (disposing it
+        // would pull state out from under the extension) but mark it unanswerable
+        // — otherwise every re-announce offers the page a card that does nothing.
+        const abandoned = active.get(id);
+        if (abandoned) abandoned.answerable = false;
         resolve({ kind: "declined" });
       }
     }, ACK_GUARD_MS);
@@ -961,6 +971,8 @@ function openCustom(
         clearTimeout(guard);
         pending.delete(id);
         removeAbortListener();
+        const abandoned = active.get(id);
+        if (abandoned) abandoned.answerable = false;
         resolve({ kind: "declined" });
       }
     }
@@ -1053,6 +1065,15 @@ export function activate(kind?: TransportKind): void {
   unsubs.push(piRef.on("session_shutdown", () => {
     // Every open custom gets the answer a closed one gets (same as pi-web's host).
     closeAllActive();
+  }));
+  // A settled run can never answer a tool's parked custom: that tool call is over
+  // (usually cancelled), so the card would be a zombie — it re-announced a
+  // read-only panel forever on 2026-12-07. Command cards (entry claims, usually a
+  // right-panel tab) legitimately outlive a turn and stay open.
+  unsubs.push(piRef.on("agent_settled", () => {
+    for (const [id, act] of Array.from(active)) {
+      if (!act.settled && act.claimed && "toolCallId" in act.claimed) settleActive(id, undefined);
+    }
   }));
   installed = true;
   // Pre-connect the socket transport when it is the engaged kind: host-side
