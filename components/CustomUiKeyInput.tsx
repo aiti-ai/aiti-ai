@@ -62,6 +62,8 @@ export function CustomUiKeyInput({
         const text = event.clipboardData.getData("text");
         if (text) onData(asBracketedPaste(text));
       }}
+      autoFocus
+      tabIndex={0}
       style={{
         position: "absolute",
         width: 1,
@@ -69,7 +71,9 @@ export function CustomUiKeyInput({
         padding: 0,
         border: 0,
         opacity: 0,
-        pointerEvents: "none",
+        // pointerEvents must stay auto so the element remains focusable in
+        // browsers that refuse focus on pointer-events:none targets.
+        pointerEvents: "auto",
       }}
     />
   );
