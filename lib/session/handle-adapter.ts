@@ -35,6 +35,7 @@ import { notifySessionCreated } from "../session-created-notify.ts";
 import { isHandleRunIntentActive, listAllHandles, removeHandle, setHandleRunIntent } from "./handle-store.ts";
 import { releaseReboundWrapper } from "../agent-starter/index.ts";
 import { inheritForkHosting } from "./fork-hosting.ts";
+import { rememberBridgedCard } from "../web-plugins.ts";
 
 type WrapperCommand = Record<string, unknown>;
 
@@ -206,6 +207,15 @@ export class HandleSessionAdapter implements WrappedSessionLike {
     const merged = this.normalize(rawEvent);
     const event = { ...rawEvent, ...merged } as Record<string, unknown>;
     const type = String(event.type ?? "");
+    // A bridged claim carries the card's module text (rpc-ui-bridge): remember it per
+    // session, so the call still draws its card once the request is answered.
+    if (type === "extension_ui_request") {
+      const claim = (event as { webCard?: { source?: unknown } }).webCard;
+      const toolName = (event as { toolName?: unknown }).toolName;
+      if (typeof claim?.source === "string" && typeof toolName === "string") {
+        try { rememberBridgedCard(this.handle.id, toolName, claim.source); } catch { /* best effort */ }
+      }
+    }
     // Track streaming state for the SSE surface
     if (type === "agent_start" || type === "turn_start") {
       // A `resumed` agent_start is an adoption/bootstrap readiness announcement, not a
