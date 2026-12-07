@@ -1,5 +1,7 @@
 # Gomoku · aiti-devtools demo
 
+English · [简体中文](./README.zh-CN.md)
+
 A 15×15 gomoku board built with Vue 3 + Vite. **aiti-devtools** is injected into the page, so besides playing yourself you can hand the brief on the right to an AI and let it play this page on your behalf.
 
 - Play black and move first, or white and move second (switch at the bottom); the page computer takes the other color and answers automatically.
