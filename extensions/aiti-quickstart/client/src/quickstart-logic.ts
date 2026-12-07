@@ -3,21 +3,15 @@
  *
  * 内容：
  *   - widget 元数据常量（manifest 静态条目与 client 注册条目共用，杜绝漂移）；
- *   - 侧栏引导卡关闭态存取（localStorage）；
- *   - openQuickstart 目标 cwd 解析链（**URL 规范：cwd 不进 URL**——来源 =
- *     tab-session 记忆 → window.__piWebCwd → 最近项目 → home 兜底）；
  *   - v2 工作区获取：git URL 解析（arg-array 安全）/ 目录名防覆盖顺延 /
  *     初次使用状态机 / 获取历史 + 目录扫描合并。
+ *
+ * 2026-12-07: the sidebar/app-center filler (service key / footer entry / dismissed
+ * localStorage / reopen-cwd resolver) was removed — the welcome page and the demo
+ * dialog are the only quickstart surfaces left.
  */
 
 export const EXT_ID = "aiti-quickstart";
-/** client 服务 key：session-manager 编排器消费（renderQuickstart → DockStack filler）。 */
-export const SERVICE_KEY = "aiti-quickstart.api";
-/** sidebarFooter 条目 id（manifest 静态条目与 client 注册条目必须同 id——接管语义）。 */
-export const FOOTER_ITEM_ID = "quickstart-open";
-/** 引导卡关闭态（客户端偏好，与 dock 折叠键同范式：pi:<ext>:<purpose>）。 */
-export const DISMISS_KEY = "pi:quickstart:sidebar-dismissed";
-
 /** widget 多语标题 key（qs.guideTitle / qs.shortcutsTitle / qs.rt.title / qs.examplesTitle）。 */
 export const WIDGET_TITLE_KEYS: Record<string, string> = {
   guide: "qs.guideTitle",
@@ -67,66 +61,6 @@ export const RUNTIME_ROWS: Array<{ key: string; descKey: string }> = [
   { key: "qs.rt.followUp", descKey: "qs.rt.followUpDesc" },
   { key: "qs.rt.continue", descKey: "qs.rt.continueDesc" },
 ];
-
-/* ── 引导卡关闭态（localStorage 单一事实源；无事件广播——filler 重渲染时现读） ── */
-
-export function readSidebarDismissed(): boolean {
-  try {
-    return localStorage.getItem(DISMISS_KEY) === "1";
-  } catch {
-    return false;
-  }
-}
-
-export function writeSidebarDismissed(dismissed: boolean): void {
-  try {
-    if (dismissed) localStorage.setItem(DISMISS_KEY, "1");
-    else localStorage.removeItem(DISMISS_KEY);
-  } catch {
-    /* ignore */
-  }
-}
-
-/* ── openQuickstart 目标 cwd 解析链 ── */
-
-export interface QuickstartCwdSource {
-  /** 当前标签页 tab-session 记忆的 composer cwd（pi-web:tab-open-session kind:"new"；欢迎页态）。 */
-  tabCwd: string | null;
-  /** 当前会话 cwd（window.__piWebCwd；会话视图态）。 */
-  sessionCwd: string | null;
-  /** 最近项目根（/api/sessions 派生 top1；见 topRecentRoot）。 */
-  recentRoot: string | null;
-  /** home 兜底（宿主共享单例 pi-web.home.ensure() 结果）。 */
-  home: string | null;
-}
-
-/**
- * 解析「重返快速上手页」的目标 cwd。**cwd 不进 URL（pi-web URL 规范）**——
- * 来源全部是内存/存储态：tab-session 记忆 → 当前会话 cwd → 最近项目 → home。
- */
-export function resolveQuickstartCwd(src: QuickstartCwdSource): string | null {
-  const cwd = (src.tabCwd && src.tabCwd.trim())
-    || (src.sessionCwd && src.sessionCwd.trim())
-    || (src.recentRoot && src.recentRoot.trim())
-    || (src.home && src.home.trim())
-    || "";
-  return cwd || null;
-}
-
-/** 从 /api/sessions 行派生最近项目根 top1（与宿主 getRecentProjects 同语义：projectRoot ?? cwd，去重按 modified 降序）。 */
-export function topRecentRoot(sessions: Array<{ cwd?: string; projectRoot?: string | null; modified?: string | number | null }>): string | null {
-  const best = new Map<string, number>();
-  for (const s of Array.isArray(sessions) ? sessions : []) {
-    const root = (s.projectRoot && String(s.projectRoot).trim()) || (s.cwd && String(s.cwd).trim()) || "";
-    if (!root) continue;
-    const t = typeof s.modified === "number" ? s.modified : (s.modified ? Date.parse(String(s.modified)) : 0);
-    const prev = best.get(root) ?? -1;
-    if (t > prev) best.set(root, t);
-  }
-  let top: { root: string; t: number } | null = null;
-  for (const [root, t] of best) if (!top || t > top.t) top = { root, t };
-  return top?.root ?? null;
-}
 
 /* ── v2：git URL 解析（clone）── */
 
