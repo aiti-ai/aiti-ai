@@ -18,6 +18,7 @@ import { resolveForkCli } from "./fork-rpc/cli-resolve.ts";
 import { agentSpawnEnv, spawnEnvList, spawnCommand, spawnArgsPrefix, parseArgsLines, resolveCliLaunch } from "@aiti-ai/ext-shared/agent-spawn-env";
 import type { LaunchOverride } from "@aiti-ai/ext-shared/agent-spawn-env";
 import { governanceEnv } from "./external-governance.ts";
+import { managedAgentHome, normalizeOmpModelRef, ompUserAgentDir, readOmpCatalog } from "./omp-agent-home.ts";
 
 /**
  * Host-injected process strategy (pi-web core `agent-starter`). Older pi-web
@@ -109,6 +110,9 @@ export class OmpSpawnHandle extends RpcChildHost {
   private deathReason: string | undefined;
   /** omp 进程侧会话 id（get_state.sessionId 读回；pi-web 记档 id 仍用传入值）。 */
   rpcSessionId?: string;
+  /** PI_CODING_AGENT_DIR this child runs with (managed home carrying the merged models.yml).
+   *  getAvailableModels reads the SAME catalog the live process resolves. */
+  agentHome?: string;
   /** omp 会话落盘路径（get_state.sessionFile；branch entry-id 反查用）。 */
   private sessionFilePath?: string;
   readonly whenReady: Promise<void>;
@@ -207,7 +211,9 @@ export class OmpSpawnHandle extends RpcChildHost {
           stdio: ["pipe", "pipe", "pipe"],
           env: launch.env,
         });
-    return OmpSpawnHandle.adopt(spec, recordId, child, opts.cwd || process.cwd());
+    const handle = await OmpSpawnHandle.adopt(spec, recordId, child, opts.cwd || process.cwd());
+    handle.agentHome = opts.env?.PI_CODING_AGENT_DIR;
+    return handle;
   }
 
   /**
@@ -417,8 +423,11 @@ export class OmpSpawnHandle extends RpcChildHost {
   }
 
   async setModel(model: { id: string; provider: string }): Promise<boolean> {
-    await this.request({ type: "set_model", provider: model.provider, modelId: model.id }, { timeoutMs: RPC_CTRL_TIMEOUT_MS });
-    this.model = model;
+    // Accept legacy `gateway:` refs (cached pickers from the first gateway build): the
+    // catalog now exposes those models as provider `aiti-gateway`, which is what omp resolves.
+    const ref = normalizeOmpModelRef(model) ?? model;
+    await this.request({ type: "set_model", provider: ref.provider, modelId: ref.id }, { timeoutMs: RPC_CTRL_TIMEOUT_MS });
+    this.model = ref;
     return true;
   }
 
@@ -489,21 +498,35 @@ export class OmpSpawnHandle extends RpcChildHost {
     }));
   }
 
-  async getAvailableModels(): Promise<Array<{ id: string; provider: string; label?: string }>> {
-    const deadline = Date.now() + 12_000;
-    let models: Array<Record<string, unknown>> = [];
-    while (Date.now() < deadline) {
-      const d = (await this.request({ type: "get_available_models" }, { timeoutMs: 10_000 }).catch(() => null)) as {
-        models?: Array<Record<string, unknown>>;
-      } | null;
-      models = d?.models ?? [];
-      if (models.length > 0) break;
-      await new Promise((r) => setTimeout(r, 800));
-    }
-    return models.map((m) => ({
-      id: String(m.id ?? ""),
-      provider: String(m.provider ?? ""),
-      ...(typeof m.name === "string" ? { label: String(m.name) } : {}),
+  /**
+   * Models this session can switch to.
+   *
+   * RPC first (authoritative for the live process), but with a large catalog (the user's
+   * omp providers + the built-in catalog + the pi group) `get_available_models` exceeds
+   * omp's v1 RPC frame limit (1MB) and answers `success:false` — which used to render an
+   * empty picker. The CLI probe reads the same registry from the same agent home and is
+   * not frame-bounded, so it is the reliable fallback.
+   */
+  async getAvailableModels(): Promise<Array<{ id: string; provider: string; label?: string; hint?: string; badge?: { en: string; zh: string } }>> {
+    const d = (await this.request({ type: "get_available_models" }, { timeoutMs: 10_000 }).catch(() => null)) as {
+      models?: Array<Record<string, unknown>>;
+    } | null;
+    const live = (d?.models ?? [])
+      .map((m) => ({
+        id: String(m.id ?? ""),
+        provider: String(m.provider ?? ""),
+        ...(typeof m.name === "string" ? { label: String(m.name) } : {}),
+      }))
+      .filter((m) => m.id && m.provider);
+    if (live.length > 0) return live;
+
+    const agentDir = this.agentHome || managedAgentHome() || ompUserAgentDir();
+    const catalog = await readOmpCatalog({ spec: this.spec, agentDir, cwd: this.cwd || undefined }).catch(() => []);
+    return catalog.map((m) => ({
+      id: m.id,
+      provider: m.provider,
+      label: m.name || m.id,
+      ...(m.provider === "aiti-gateway" ? { hint: "pi", badge: { en: "pi", zh: "pi" } } : {}),
     }));
   }
 
