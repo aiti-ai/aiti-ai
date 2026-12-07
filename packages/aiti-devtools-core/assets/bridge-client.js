@@ -291,6 +291,20 @@
     return connectRaw();
   }
 
+  /** '__dbg_aiwin=' handshake marker (launcher-opened AI window): URL hash first, then the
+   *  navigation-entry fallback — Next.js rewrites the address bar to its canonical route right after
+   *  hydration and drops the hash, while the browser keeps the original URL in the navigation entry.
+   *  Without this the AI window stops recognizing opener/parent as its host, forwards bridge exec
+   *  commands to itself (no launcher there) and every page_exec times out after 15s.
+   *  Keep the string in sync with host-protocol.js aiHost() and aiti-client.mjs launcherHost(). */
+  function aiwinMarked() {
+    try { if (String(global.location && global.location.hash || '').indexOf('__dbg_aiwin=') >= 0) return true; } catch (e) {}
+    try {
+      var nav = global.performance && global.performance.getEntriesByType ? global.performance.getEntriesByType('navigation')[0] : null;
+      return !!(nav && nav.name && String(nav.name).indexOf('__dbg_aiwin=') >= 0);
+    } catch (e) { return false; }
+  }
+
   /** 桥下行消息分发（EventSource 与总线两模式共用）：ready/exec/result/interaction/event */
   function handleMessage(m) {
     if (m && m.type === 'ready') {
@@ -340,7 +354,7 @@
           // opener/parent——普通被 window.open 的页面不向宿主转发桥命令（否则宿主孤儿清理/路由误接管）。
           // 缓存 __dbgAiHostWin：SPA 剥 hash 后仍互通（见 host-protocol aiHost 注释）
           if (global.__dbgAiHostWin && !global.__dbgAiHostWin.closed) host = global.__dbgAiHostWin;
-          else if (String(global.location && global.location.hash || '').indexOf('__dbg_aiwin=') >= 0) {
+          else if (aiwinMarked()) {
             if (global.opener && !global.opener.closed) { global.__dbgAiHostWin = global.opener; host = global.opener; }
             else if (global.parent !== global) { global.__dbgAiHostWin = global.parent; host = global.parent; }
           }
