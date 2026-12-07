@@ -1371,20 +1371,6 @@ function ensureRefreshCss(): void {
 export function FolderBrowser(props: any) {
   const dense = props.dense === true; // sidebar 窄容器形态（FolderDockBlock）：工具栏横向可滚
   useEffect(()=>{ ensureRefreshCss(); }, []);
-// Transient success feedback (e.g. "moved to trash ✓"): clear uploadMsg after 3s and drop the timer on unmount so the notice never sticks around.
-useEffect(()=>{
-  return ()=>{ if (msgTimerRef.current) { clearTimeout(msgTimerRef.current); msgTimerRef.current = null; } };
-}, []);
-const setTimedMsg = useCallback((msg: any, ms = 3000)=>{
-  if (msgTimerRef.current) { clearTimeout(msgTimerRef.current); msgTimerRef.current = null; }
-  setUploadMsg(msg);
-  if (msg && msg.ok) {
-    msgTimerRef.current = setTimeout(()=>{
-      setUploadMsg(null);
-      msgTimerRef.current = null;
-    }, ms);
-  }
-}, []);
   // 本 folder 的「显示忽略项」开关（单 folder 粒度；开启后请求带 showIgnored=1，忽略条目置灰显示）
   const showIgnored = props.showIgnored === true;
   // v3 dock 头单行化（方案 pi-web-dock-header-toolbar-plan §2.8）：传 dockItemKey = 本实例
@@ -1414,6 +1400,20 @@ const setTimedMsg = useCallback((msg: any, ms = 3000)=>{
   const [uploadBusy, setUploadBusy] = useState(false);
   const [uploadMsg, setUploadMsg] = useState<any>(null);
   const msgTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // Transient success feedback (e.g. "moved to trash ✓"): clear uploadMsg after 3s and drop the timer on unmount so the notice never sticks around.
+  useEffect(()=>{
+    return ()=>{ if (msgTimerRef.current) { clearTimeout(msgTimerRef.current); msgTimerRef.current = null; } };
+  }, []);
+  const setTimedMsg = useCallback((msg: any, ms = 3000)=>{
+    if (msgTimerRef.current) { clearTimeout(msgTimerRef.current); msgTimerRef.current = null; }
+    setUploadMsg(msg);
+    if (msg && msg.ok) {
+      msgTimerRef.current = setTimeout(()=>{
+        setUploadMsg(null);
+        msgTimerRef.current = null;
+      }, ms);
+    }
+  }, []);
   const [plusOpen, setPlusOpen] = useState(false);
   // dock 模式 + 按钮的头行锚点（face 经 request payload 传入；非 dock 模式用 plusRef 工具栏锚点）
   const [plusAnchor, setPlusAnchor] = useState<{ left: number; right: number; top: number; bottom: number } | null>(null);
