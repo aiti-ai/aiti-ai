@@ -474,6 +474,20 @@
         border-radius: 12px; padding: 10px 12px; font-size: 12px; min-width: 210px;
         box-shadow: 0 10px 40px rgba(0,0,0,.25); border: 1px solid #e5e7eb;
       }
+      /* Settings pop header: draggable title bar (same grab cursor contract as .dbg-dialog-head) + visible close button (touch target grows on small screens) */
+      .dbg-ai-settings-head {
+        display: flex; align-items: center; gap: 6px; margin: -2px 0 6px;
+        cursor: grab; touch-action: none; user-select: none;
+      }
+      .dbg-ai-settings-pop.dbg-dragging { opacity: .96; box-shadow: 0 16px 50px rgba(0,0,0,.32); }
+      .dbg-ai-settings-pop.dbg-dragging .dbg-ai-settings-head { cursor: grabbing; }
+      .dbg-ai-settings-title { font-size: 12px; font-weight: 600; color: #111827; }
+      .dbg-ai-settings-close {
+        margin-left: auto; border: 1px solid #e5e7eb; border-radius: 6px; background: #fff; color: #6b7280;
+        font: inherit; font-size: 13px; line-height: 1; padding: 4px 9px; cursor: pointer;
+      }
+      .dbg-ai-settings-close:hover { background: #f3f4f6; color: #111827; }
+      #__dbg_launcher.dbg-phys-small .dbg-ai-settings-close { min-width: 36px; min-height: 36px; font-size: 16px; }
       .dbg-confirm-card { max-width: 380px; }
       .dbg-confirm-note { font-size: 13px; font-weight: 600; color: #b45309; }
       .dbg-confirm-cmd { font-family: ui-monospace, monospace; font-size: 11px; padding: 6px 8px; word-break: break-all; }
@@ -4116,6 +4130,7 @@
     "♾ Persistent": "♾ 常驻",
     "♾ Waiting": "♾ 等待操作",
     "⚙ AI URL switched: ": "⚙ AI 地址已切换：",
+    "⚙ AI window settings": "⚙ AI 窗设置",
     "⚙ Set URL": "⚙ 设置地址",
     "⚙ aiti-agent URL applied: ": "⚙ 已应用 aiti-agent 地址：",
     "⚙️ Custom…": "⚙️ 自定义…",
@@ -8571,7 +8586,7 @@
       });
       bar.appendChild(closeBtn);
       ctx.aiWin.appendChild(bar);
-      ctx.aiIframe = el("iframe", { src: aiSrc, style: "border:0;width:100%;height:calc(100% - 30px);display:block;background:#fff;" });
+      ctx.aiIframe = el("iframe", { src: aiSrc, allow: "clipboard-write clipboard-read", style: "border:0;width:100%;height:calc(100% - 30px);display:block;background:#fff;" });
       ctx.aiIframe.addEventListener("load", function() {
         ctx._aiOnReady(true);
       });
@@ -8868,6 +8883,17 @@
         }
         var pop = el("div", { class: "dbg-ai-settings-pop" });
         pop.style.zIndex = "2147483647";
+        var popHead = el("div", { class: "dbg-ai-settings-head" });
+        popHead.appendChild(el("span", { class: "dbg-ai-settings-title" }, [t("⚙ AI window settings")]));
+        var popClose = el("button", { class: "dbg-ai-settings-close", type: "button", title: t("Close"), "aria-label": t("Close") }, ["✕"]);
+        popClose.addEventListener("click", function() {
+          try {
+            pop.remove();
+          } catch (e) {
+          }
+        });
+        popHead.appendChild(popClose);
+        pop.appendChild(popHead);
         var small = detectScreenMode().small;
         var sec = el("div", { style: "font-size:11px;font-weight:600;color:#4f46e5;margin-bottom:6px" }, [small ? t("📱 Small (% height)") : t("🖥 Large (specific size/position)")]);
         pop.appendChild(sec);
@@ -9113,6 +9139,60 @@
         inspSec.appendChild(inspBtn);
         pop.appendChild(inspSec);
         ctx.root.appendChild(pop);
+        var popDrag = null;
+        try {
+          popDrag = makePointerDrag({
+            handle: popHead,
+            capture: "now",
+            raf: true,
+            preventStart: true,
+            filter: function(e) {
+              return !(e.target && e.target.closest && e.target.closest("button"));
+            },
+            onStart: function() {
+              var r = pop.getBoundingClientRect();
+              pop.classList.add("dbg-dragging");
+              return { left: r.left, top: r.top, w: r.width, h: r.height };
+            },
+            onMove: function(ev, st, dx, dy) {
+              var vp = getPhysViewport();
+              var nl = Math.min(Math.max(4, st.left + dx), Math.max(4, vp.w - st.w - 4));
+              var nt = Math.min(Math.max(4, st.top + dy), Math.max(4, vp.h - st.h - 4));
+              positionPhysical(pop, nl, nt, vp.scale, vp.scaleY);
+            },
+            onEnd: function() {
+              pop.classList.remove("dbg-dragging");
+            }
+          });
+        } catch (e) {
+        }
+        var onPopKey = function(ev) {
+          if (!pop.parentNode) {
+            document.removeEventListener("keydown", onPopKey, true);
+            return;
+          }
+          if (ev.key !== "Escape" && ev.keyCode !== 27) return;
+          if (popDrag && popDrag.active()) {
+            try {
+              ev.preventDefault();
+              ev.stopPropagation();
+            } catch (e) {
+            }
+            popDrag.cancel();
+            return;
+          }
+          try {
+            ev.preventDefault();
+            ev.stopPropagation();
+          } catch (e) {
+          }
+          try {
+            pop.remove();
+          } catch (e) {
+          }
+          document.removeEventListener("keydown", onPopKey, true);
+        };
+        document.addEventListener("keydown", onPopKey, true);
         try {
           var _vp = getPhysViewport(), _r = anchorBtn.getBoundingClientRect();
           var _fx = _fixedVisual ? 1 : _vp.scale, _fy = _fixedVisual ? 1 : _vp.scaleY;
@@ -9121,13 +9201,18 @@
           pop.style.width = _visW + "px";
           pop.style.maxWidth = "none";
           pop.style.minWidth = "";
+          var _fyCap = isFinite(_fy) && _fy > 0 ? _fy : 1;
+          pop.style.maxHeight = Math.max(180, Math.round((_vp.h - 8) / _fyCap)) + "px";
+          pop.style.overflowY = "auto";
           positionPhysical(pop, _vL, _vT, _vp.scale, _vp.scaleY);
           requestAnimationFrame(function() {
             try {
+              if (pop.classList.contains("dbg-dragging")) return;
               var _r2 = pop.getBoundingClientRect();
               var _w2 = _r2.width * _fx, _h2 = _r2.height * _fy;
               var cL = Math.min(Math.max(4, _vL), Math.max(4, _vp.w - _w2 - 4));
               var cT = _vT + _h2 > _vp.h - 4 ? Math.max(4, _r.top * _fy - _h2 - 4) : _vT;
+              cT = Math.max(4, Math.min(cT, _vp.h - _h2 - 4));
               if (cL !== _vL || cT !== _vT) positionPhysical(pop, cL, cT, _vp.scale, _vp.scaleY);
             } catch (e) {
             }
@@ -9215,7 +9300,7 @@
           } catch (e) {
           }
         });
-        applyBtn.addEventListener("click", function() {
+        var applyNow = function() {
           var u = (inp.value || "").trim();
           if (!u) {
             applyBtn.textContent = t("Enter URL");
@@ -9243,6 +9328,18 @@
           } catch (e) {
           }
           closeDlg();
+        };
+        applyBtn.addEventListener("click", applyNow);
+        inp.addEventListener("keydown", function(e) {
+          if (e.key === "Enter" || e.keyCode === 13) {
+            e.preventDefault();
+            e.stopPropagation();
+            applyNow();
+          } else if (e.key === "Escape" || e.keyCode === 27) {
+            e.preventDefault();
+            e.stopPropagation();
+            closeDlg();
+          }
         });
         foot.appendChild(openAiti);
         foot.appendChild(cancelBtn);

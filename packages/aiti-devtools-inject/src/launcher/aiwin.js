@@ -975,6 +975,43 @@ export function initAiwin(ctx) {
       inspSec.appendChild(inspBtn);
       pop.appendChild(inspSec);
       ctx.root.appendChild(pop);
+      // Drag: same pointer gesture layer as the AI window title bar / dialog cards -- hold the header to move the panel.
+      // The panel is positioned with positionPhysical() (visual coords + counter-zoom transform), so moves feed
+      // visual coords back into positionPhysical() and stay exact under page zoom / small screens; the close
+      // button never starts a drag (filter excludes buttons).
+      var popDrag = null;
+      try {
+        popDrag = makePointerDrag({
+          handle: popHead, capture: 'now', raf: true, preventStart: true,
+          filter: function (e) { return !(e.target && e.target.closest && e.target.closest('button')); },
+          onStart: function () {
+            var r = pop.getBoundingClientRect();
+            pop.classList.add('dbg-dragging');
+            return { left: r.left, top: r.top, w: r.width, h: r.height };
+          },
+          onMove: function (ev, st, dx, dy) {
+            var vp = getPhysViewport();
+            var nl = Math.min(Math.max(4, st.left + dx), Math.max(4, vp.w - st.w - 4));
+            var nt = Math.min(Math.max(4, st.top + dy), Math.max(4, vp.h - st.h - 4));
+            positionPhysical(pop, nl, nt, vp.scale, vp.scaleY);
+          },
+          onEnd: function () { pop.classList.remove('dbg-dragging'); },
+        });
+      } catch (e) {}
+      // Esc: cancel an in-flight drag first (same contract as the AI window), otherwise close the panel.
+      var onPopKey = function (ev) {
+        if (!pop.parentNode) { document.removeEventListener('keydown', onPopKey, true); return; }
+        if (ev.key !== 'Escape' && ev.keyCode !== 27) return;
+        if (popDrag && popDrag.active()) {
+          try { ev.preventDefault(); ev.stopPropagation(); } catch (e) {}
+          popDrag.cancel();
+          return;
+        }
+        try { ev.preventDefault(); ev.stopPropagation(); } catch (e) {}
+        try { pop.remove(); } catch (e) {}
+        document.removeEventListener('keydown', onPopKey, true);
+      };
+      document.addEventListener('keydown', onPopKey, true);
       // 定位到 ⚙ 下方（counter-zoom 跟随缩放；下方放不下翻上方）
       try {
         var _vp = getPhysViewport(), _r = anchorBtn.getBoundingClientRect();
@@ -994,6 +1031,7 @@ export function initAiwin(ctx) {
         positionPhysical(pop, _vL, _vT, _vp.scale, _vp.scaleY);
         requestAnimationFrame(function () {
           try {
+            if (pop.classList.contains('dbg-dragging')) return; // an active drag owns the position
             // 视觉宽高：getBoundingClientRect（含 counter-zoom transform）→ 布局 px × scale/scaleY = 视觉 px
             var _r2 = pop.getBoundingClientRect();
             var _w2 = _r2.width * _fx, _h2 = _r2.height * _fy;

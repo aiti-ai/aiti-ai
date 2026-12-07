@@ -440,6 +440,20 @@ export var LUCIDE = {
         border-radius: 12px; padding: 10px 12px; font-size: 12px; min-width: 210px;
         box-shadow: 0 10px 40px rgba(0,0,0,.25); border: 1px solid #e5e7eb;
       }
+      /* Settings pop header: draggable title bar (same grab cursor contract as .dbg-dialog-head) + visible close button (touch target grows on small screens) */
+      .dbg-ai-settings-head {
+        display: flex; align-items: center; gap: 6px; margin: -2px 0 6px;
+        cursor: grab; touch-action: none; user-select: none;
+      }
+      .dbg-ai-settings-pop.dbg-dragging { opacity: .96; box-shadow: 0 16px 50px rgba(0,0,0,.32); }
+      .dbg-ai-settings-pop.dbg-dragging .dbg-ai-settings-head { cursor: grabbing; }
+      .dbg-ai-settings-title { font-size: 12px; font-weight: 600; color: #111827; }
+      .dbg-ai-settings-close {
+        margin-left: auto; border: 1px solid #e5e7eb; border-radius: 6px; background: #fff; color: #6b7280;
+        font: inherit; font-size: 13px; line-height: 1; padding: 4px 9px; cursor: pointer;
+      }
+      .dbg-ai-settings-close:hover { background: #f3f4f6; color: #111827; }
+      #__dbg_launcher.dbg-phys-small .dbg-ai-settings-close { min-width: 36px; min-height: 36px; font-size: 16px; }
       .dbg-confirm-card { max-width: 380px; }
       .dbg-confirm-note { font-size: 13px; font-weight: 600; color: #b45309; }
       .dbg-confirm-cmd { font-family: ui-monospace, monospace; font-size: 11px; padding: 6px 8px; word-break: break-all; }
