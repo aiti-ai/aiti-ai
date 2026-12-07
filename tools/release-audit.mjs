@@ -228,8 +228,9 @@ const checks = {
   },
   // B8 protocol（仅 pi-web-ext 扩展）
   B8_protocol(p) {
-    const proto = extProtocolInfo(p.aitiExtProtocol);
-    if (proto.state === "missing" || proto.state === "invalid") return { state: "fail", detail: `aitiExtProtocol=${p.aitiExtProtocol || "缺失"}` };
+    const declared = p.piWeb?.protocol ?? p.aitiExtProtocol;
+    const proto = extProtocolInfo(declared);
+    if (proto.state === "missing" || proto.state === "invalid") return { state: "fail", detail: `piWeb.protocol=${declared || "缺失"}` };
     return { state: "pass" };
   },
   // C9 dist 构建（有 build:client 的扩展）
@@ -294,8 +295,8 @@ const fixes = {
     return changed;
   },
   fix_B8_protocol(p, pjPath) {
-    if (p.aitiExtProtocol) return false;
-    p.aitiExtProtocol = "1.0";
+    if (p.piWeb?.protocol || p.aitiExtProtocol) return false;
+    p.piWeb = { ...(p.piWeb ?? {}), protocol: "1.0" };
     writeFileSync(pjPath, JSON.stringify(p, null, 2) + "\n");
     return true;
   },
