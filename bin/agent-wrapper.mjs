@@ -214,6 +214,15 @@ function main() {
   let uiJournalBytes = 0;
   let uiServer = null;
   let uiChild = null;
+  /**
+   * Extra connections on the UI socket. Only the agent holds the answer, but an
+   * older host attaches as a *client* of this same socket to read frames and
+   * proxy asks, so a connection here is not necessarily the agent. Treating one
+   * as the agent (as this used to) drops the real one: writes meant for the
+   * agent land on a host that already went away, every keystroke a page sends
+   * for a parked component UI is lost, and the panel stops answering for good.
+   */
+  const uiPeers = new Set();
 
   function appendUiJournal(buf) {
     if (buf.length === 0) return;
@@ -250,14 +259,37 @@ function main() {
       fs.mkdirSync(path.dirname(uiRelayPath), { recursive: true, mode: 0o700 });
       if (!IS_PIPE) { try { fs.unlinkSync(uiRelayPath); } catch (e) { /* absent */ } }
       uiServer = net.createServer(function (sock) {
-        // Only the agent knows this path, so the connection is the agent itself.
-        uiChild = sock;
+        // The agent connects first (it is the only one that knows this path at
+        // spawn time); anything later is a host attaching beside it. The slot is
+        // only claimable while empty, so the agent's own reconnect still lands
+        // there after a drop without an attached host stealing it.
+        if (uiChild === null) uiChild = sock;
+        else uiPeers.add(sock);
         sock.on("data", function (chunk) {
+          if (uiChild !== sock) {
+            // A host talking on this socket is answering the agent (input, result,
+            // a replay request): hand it to the agent, do not journal it as agent
+            // output.
+            if (uiChild && !uiChild.destroyed) {
+              try { uiChild.write(chunk); } catch (e) { /* agent gone */ }
+            }
+            return;
+          }
           appendUiJournal(chunk);
           writeAllClients(encodeFrame(CH_UI, chunk));
+          for (const peer of uiPeers) {
+            if (peer.destroyed) continue;
+            try { peer.write(chunk); } catch (e) { /* peer gone */ }
+          }
         });
-        sock.on("error", function () { if (uiChild === sock) uiChild = null; });
-        sock.on("close", function () { if (uiChild === sock) uiChild = null; });
+        sock.on("error", function () {
+          if (uiChild === sock) uiChild = null;
+          uiPeers.delete(sock);
+        });
+        sock.on("close", function () {
+          if (uiChild === sock) uiChild = null;
+          uiPeers.delete(sock);
+        });
       });
       uiServer.on("error", function () { uiServer = null; });
       uiServer.listen(uiRelayPath, function () {
