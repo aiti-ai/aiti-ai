@@ -95,3 +95,65 @@ test("releaseDemos：两个目录都在时走离线 fast-path（不联网、不�
     rmSync(tmp, { recursive: true, force: true });
   }
 });
+
+test("writeRootReadmes：英文 + 中文两个文件、缺失即写、我们自己的旧版会刷新", async () => {
+  const tmp = mkdtempSync(join(tmpdir(), "qs-readme-"));
+  try {
+    const root = join(tmp, "aiti-projects");
+    mkdirSync(join(root, "gomoku-vue-demo"), { recursive: true });
+    mkdirSync(join(root, "aiti-extension-demo"), { recursive: true });
+    const saved = process.env.AITI_DEMO_ROOT;
+    process.env.AITI_DEMO_ROOT = root;
+    // Offline: both folders exist and no manifest is reachable.
+    process.env.AITI_DEMOS_BASE = "http://127.0.0.1:9/offline";
+
+    await mod.releaseDemos({ configDir: join(tmp, "data"), cacheDir: join(tmp, "cache") });
+    const en = readFileSync(join(root, "README.md"), "utf8");
+    const zh = readFileSync(join(root, "README.zh-CN.md"), "utf8");
+    assert.match(en, /^<!-- aiti-projects-readme:\d+ -->/);
+    assert.match(zh, /^<!-- aiti-projects-readme:\d+ -->/);
+    assert.match(en, /built-in demo projects/);
+    assert.match(zh, /内置 demo 项目/);
+    assert.ok(en.includes("README.zh-CN.md") && zh.includes("README.md"), "cross links");
+
+    // Outdated generated file (older marker) is refreshed; a user-owned file is left alone.
+    const { writeFileSync } = await import("node:fs");
+    writeFileSync(join(root, "README.md"), "<!-- aiti-projects-readme:1 -->\n# old\n");
+    writeFileSync(join(root, "README.zh-CN.md"), "# 我的笔记\n");
+    await mod.releaseDemos({ configDir: join(tmp, "data"), cacheDir: join(tmp, "cache") });
+    assert.match(readFileSync(join(root, "README.md"), "utf8"), new RegExp(`aiti-projects-readme:${mod.README_VERSION}`));
+    assert.equal(readFileSync(join(root, "README.zh-CN.md"), "utf8"), "# 我的笔记\n", "user file untouched");
+
+    if (saved === undefined) delete process.env.AITI_DEMO_ROOT;
+    else process.env.AITI_DEMO_ROOT = saved;
+    delete process.env.AITI_DEMOS_BASE;
+  } finally {
+    rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test("writeRootReadmes：上一版无标记的自动生成 README 会被英文版替换", async () => {
+  const tmp = mkdtempSync(join(tmpdir(), "qs-readme-legacy-"));
+  const saved = process.env.AITI_DEMO_ROOT;
+  const savedBase = process.env.AITI_DEMOS_BASE;
+  try {
+    const root = join(tmp, "aiti-projects");
+    mkdirSync(join(root, "gomoku-vue-demo"), { recursive: true });
+    mkdirSync(join(root, "aiti-extension-demo"), { recursive: true });
+    const { writeFileSync } = await import("node:fs");
+    writeFileSync(join(root, "README.md"), "# aiti-projects · 内置 demo 项目\n\n这个目录由 aiti-agent 的「快速上手」释放，包含两套 demo。\n");
+    process.env.AITI_DEMO_ROOT = root;
+    process.env.AITI_DEMOS_BASE = "http://127.0.0.1:9/offline";
+    await mod.releaseDemos({ configDir: join(tmp, "data"), cacheDir: join(tmp, "cache") });
+    const en = readFileSync(join(root, "README.md"), "utf8");
+    assert.match(en, new RegExp(`aiti-projects-readme:${mod.README_VERSION}`));
+    assert.match(en, /built-in demo projects/);
+    assert.match(readFileSync(join(root, "README.zh-CN.md"), "utf8"), /内置 demo 项目/);
+  } finally {
+    if (saved === undefined) delete process.env.AITI_DEMO_ROOT;
+    else process.env.AITI_DEMO_ROOT = saved;
+    if (savedBase === undefined) delete process.env.AITI_DEMOS_BASE;
+    else process.env.AITI_DEMOS_BASE = savedBase;
+    rmSync(tmp, { recursive: true, force: true });
+  }
+});

@@ -11,7 +11,7 @@ This package is part of the **aiti** ecosystem — a personal AI development wor
 - Workbench & monorepo: <https://github.com/aiti-ai/aiti-ai>
 - Site: <https://aiti.pw>
 
-Category: Sessions & projects · Tags: `quickstart` · `onboarding` · `guide` · `welcome` · `new-session-widgets` · `filler` · `get-started`
+Category: Sessions & projects · Tags: `quickstart` · `onboarding` · `guide` · `welcome` · `new-session-widgets` · `demo-projects` · `get-started`
 
 ## Install
 
@@ -19,7 +19,7 @@ Bundled with **aiti-agent** (`@aiti-ai/pi-web`) — enable it from the in-app ex
 
 Manual install: place this package at `~/.pi/web/extensions/aiti-quickstart/` and reload pi-web.
 
-Soft dependencies (degrade gracefully when absent): `session-manager` (renders into the DockStack filler via the `aiti-quickstart.api` service, above the app center), `aiti-event-bus` (clone progress frames), `aiti-model-wizard` (model-setup deep links).
+Soft dependencies (degrade gracefully when absent): `session-manager` (upload-workspace reuse), `aiti-event-bus` (clone progress frames), `aiti-model-wizard` (model-setup deep links). Demo downloads race through `justget` (falling back to `fetch`); extraction uses `yauzl`.
 
 ## Documentation
 

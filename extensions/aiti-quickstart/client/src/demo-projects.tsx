@@ -16,7 +16,7 @@ interface DemoItem {
   name: string;
   dir: string;
   path: string;
-  state: "created" | "existing";
+  state: "created" | "existing" | "updated";
   version?: string;
 }
 
@@ -191,7 +191,7 @@ export function DemoProjectsRoot() {
                   <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
                     <span style={{ fontSize: 13, fontWeight: 600, color: "var(--text, #ddd)" }}>{demoName(item)}</span>
                     <span style={{ fontSize: 10.5, padding: "1px 7px", borderRadius: 999, border: "1px solid var(--border, #3a3a3a)", color: "var(--text-muted, #999)" }}>
-                      {item.state === "created" ? t("qs.demo.created") : t("qs.demo.existing")}{item.version ? ` · v${item.version}` : ""}
+                      {item.state === "created" ? t("qs.demo.created") : item.state === "updated" ? t("qs.demo.updated") : t("qs.demo.existing")}{item.version ? ` · v${item.version}` : ""}
                     </span>
                   </div>
                   <span style={{ fontSize: 11.5, color: "var(--text-muted, #999)", lineHeight: 1.6 }}>{demoDescription(item)}</span>
@@ -207,6 +207,7 @@ export function DemoProjectsRoot() {
               <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap", paddingTop: 2 }}>
                 <button type="button" style={ghostBtn} onClick={() => setAttempt((n) => n + 1)}>{t("qs.demo.retry")}</button>
                 <button type="button" style={ghostBtn} onClick={() => { try { window.open("https://aiti.pw/guide/demo-projects.html", "_blank", "noopener"); } catch { /* ignore */ } }}>{t("qs.demo.docs")}</button>
+                <span style={{ fontSize: 10.5, color: "var(--text-dim, #888)" }}>{t("qs.demo.updateHint")}</span>
                 {result.manifest?.base ? <span style={{ fontSize: 10.5, color: "var(--text-dim, #888)" }}>{t("qs.demo.source")}: {result.manifest.base}</span> : null}
               </div>
             </>
