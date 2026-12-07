@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 
 type Result = { ok: boolean; origin?: string; ttlMs?: number; persisted?: boolean; expiresAt?: number | null; error?: string };
 
@@ -16,6 +16,12 @@ export function AllowClient({ origin }: { origin: string }) {
   const [remember, setRemember] = useState(false);
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState<Result | null>(null);
+  // basePath is read after mount only: SSR has no location, and a subpath deployment (/dev) must
+  // still POST to its own API instead of the host root (404).
+  const [basePath, setBasePath] = useState("");
+  useEffect(() => {
+    setBasePath(window.location.pathname.replace(/\/allow\/?$/, ""));
+  }, []);
 
   const target = origin.trim().replace(/\/+$/, "");
   const valid = /^(?:\*|[a-z][a-z0-9+.-]*:|(?:[a-z][a-z0-9+.-]*:\/\/)?(?:\*|(?:\*\.)?[a-z0-9-]+(?:\.[a-z0-9-]+)*|\[[0-9a-f:.]+\])(?::(?:\d{1,5}|\*))?\/?)$/i.test(target);
@@ -24,7 +30,7 @@ export function AllowClient({ origin }: { origin: string }) {
     if (busy || !valid) return;
     setBusy(true);
     try {
-      const res = await fetch("/api/frame-ancestors/allow", {
+      const res = await fetch(`${basePath}/api/frame-ancestors/allow`, {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ origin: target, remember }),
