@@ -652,6 +652,12 @@ export class PiSpawnHandle extends RpcChildHost {
 
   private running = false;
   private model: { id: string; provider: string } | undefined;
+  /**
+   * The child's reasoning level, as pi reports it. Unknown until the first
+   * get_state / thinking_level_changed: the host state read answers the level
+   * only when it is known (an invented value would override the transcript's).
+   */
+  private thinkingLevel: string | undefined;
   /** 上下文用量缓存（refreshContextUsage 异步预热；getContextUsage 同步读） */
   private lastContextUsage: { percent: number | null; contextWindow: number; tokens: number | null } | undefined;
   private ctxSessionFile: string | undefined;
@@ -940,6 +946,11 @@ export class PiSpawnHandle extends RpcChildHost {
     if (msg.type === "model_select" && msg.model) {
       this.model = msg.model as { id: string; provider: string };
     }
+    // pi announces the level it actually applied (post-clamp) on every change, including
+    // the restore at session start; that is the authority for the composer's display.
+    if (msg.type === "thinking_level_changed" && typeof (msg as { level?: unknown }).level === "string") {
+      this.thinkingLevel = String((msg as { level?: unknown }).level);
+    }
     // pi appends the run's user entry right after this message_end but announces the
     // entry id to no one (#1746): the chat's New-session/Share on that message need
     // the id before the run's end reads the file. Local rpc sessions get this from
@@ -1082,6 +1093,11 @@ export class PiSpawnHandle extends RpcChildHost {
     return this.model;
   }
 
+  /** Live reasoning level of the child agent (undefined = not reported yet). */
+  getThinkingLevel(): string | undefined {
+    return this.thinkingLevel;
+  }
+
   /** B3：启动模型合成入口——仅当事件链尚未记到 model 时由 start() 的 get_state 回显调用。 */
   adoptStartModel(model: { id: string; provider: string }): void {
     if (!this.model) this.model = model;
@@ -1098,8 +1114,12 @@ export class PiSpawnHandle extends RpcChildHost {
     try {
       const d = (await this.request({ type: "get_state" }, { timeoutMs: RPC_CTRL_TIMEOUT_MS })) as {
         sessionFile?: unknown;
+        thinkingLevel?: unknown;
         model?: { contextWindow?: unknown };
       };
+      // Same state read that warms the context window also carries the restored reasoning
+      // level (a resumed child never re-announces it as a change).
+      if (typeof d?.thinkingLevel === "string" && d.thinkingLevel) this.thinkingLevel = d.thinkingLevel;
       if (typeof d?.sessionFile === "string" && d.sessionFile) this.ctxSessionFile = d.sessionFile;
       const w = d?.model?.contextWindow;
       if (typeof w === "number" && w > 0) this.ctxWindow = w;
@@ -1179,12 +1199,21 @@ export class PiSpawnHandle extends RpcChildHost {
    * Never throws: a failed read only degrades to the old event-driven behavior.
    */
   private async warmUp(timeoutMs: number = ATTACH_WARMUP_TIMEOUT_MS): Promise<void> {
-    let state: { model?: { id?: unknown; provider?: unknown }; pendingMessageCount?: unknown } | undefined;
+    let state: {
+      model?: { id?: unknown; provider?: unknown };
+      thinkingLevel?: unknown;
+      pendingMessageCount?: unknown;
+    } | undefined;
     try {
       // request() already unwraps frame.data (wire.ts resolves msg.data).
       state = (await this.request({ type: "get_state" }, { timeoutMs })) as typeof state;
     } catch {
       return; // read failure never blocks adoption (model arrives via model_select)
+    }
+    // A resumed child restores the level from the transcript and never re-announces it as
+    // a change, so the warm-up read is the only place the host can learn it.
+    if (typeof state?.thinkingLevel === "string" && state.thinkingLevel) {
+      this.thinkingLevel = state.thinkingLevel;
     }
     const m = state?.model;
     if (m && typeof m.id === "string" && m.id && !this.getModel()) {
@@ -1262,6 +1291,8 @@ export class PiSpawnHandle extends RpcChildHost {
   }
 
   setThinkingLevel(level: string): void {
+    // Optimistic until the child's thinking_level_changed reports the clamped level.
+    this.thinkingLevel = level;
     void this.request({ type: "set_thinking_level", level }, { timeoutMs: RPC_CTRL_TIMEOUT_MS }).catch(() => {});
   }
 

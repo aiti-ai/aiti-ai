@@ -97,6 +97,16 @@ function bridgedFirstMessageFor(agent: string): string {
 }
 
 /** SessionData for a cold external read (E3): no process, no writes, same paged wire shape. */
+/**
+ * The reasoning level a handle-hosted session should present to the composer: the
+ * backend's live level when it reports one, else the neutral "off" (the page treats
+ * "off" from a read as "not stated" and keeps what the live state/transcript says).
+ * These branches used to hardcode "off", which made a `max` session read as off.
+ */
+function handleThinkingLevel(handle: { getThinkingLevel?(): string | undefined }): string {
+  return handle.getThinkingLevel?.() || "off";
+}
+
 function coldExternalDetail(opts: {
   cid: string;
   agent: string;
@@ -143,7 +153,14 @@ function coldExternalDetail(opts: {
 /** Fixed response for bridged sessions (attach detection goes by socket/registry; the file is only for history replay). */
 function bridgedOk(
   id: string,
-  bridged: { isAlive(): boolean; send(c: unknown): Promise<unknown>; cwd?: string; source?: string; getModel?(): { id: string; provider: string } | undefined },
+  bridged: {
+    isAlive(): boolean;
+    send(c: unknown): Promise<unknown>;
+    cwd?: string;
+    source?: string;
+    getModel?(): { id: string; provider: string } | undefined;
+    getThinkingLevel?(): string | undefined;
+  },
   page: { tail: number; before?: string | null } = { tail: 0 },
 ) {
   const agent = handleAgentLabel(bridged.source);
@@ -179,7 +196,7 @@ function bridgedOk(
         leafId: null,
         tree: [],
         // HandleModel is {id,…} while the client contract is {modelId,…} — without normalization the selector renders an empty current name
-        context: { messages, entryIds: paged.entryIds, oldestEntryId: paged.oldestEntryId, hasMore: paged.hasMore, thinkingLevel: "off", model: handleModelToClient(bridged.getModel?.()) },
+        context: { messages, entryIds: paged.entryIds, oldestEntryId: paged.oldestEntryId, hasMore: paged.hasMore, thinkingLevel: handleThinkingLevel(bridged), model: handleModelToClient(bridged.getModel?.()) },
         totalActiveMs: 0,
       });
     });
@@ -319,7 +336,7 @@ export async function GET(
           },
           leafId: null,
           tree: [],
-          context: { messages, entryIds, oldestEntryId: paged.oldestEntryId, hasMore: paged.hasMore, thinkingLevel: "off", model: handleModelToClient(ph.getModel?.()) },
+          context: { messages, entryIds, oldestEntryId: paged.oldestEntryId, hasMore: paged.hasMore, thinkingLevel: handleThinkingLevel(ph), model: handleModelToClient(ph.getModel?.()) },
           totalActiveMs: 0,
         });
       }
@@ -394,7 +411,7 @@ export async function GET(
           },
           leafId: null,
           tree: [],
-          context: { messages, entryIds, oldestEntryId: paged.oldestEntryId, hasMore: paged.hasMore, thinkingLevel: "off", model: handleModelToClient(wrapped.getModel?.()) },
+          context: { messages, entryIds, oldestEntryId: paged.oldestEntryId, hasMore: paged.hasMore, thinkingLevel: handleThinkingLevel(wrapped), model: handleModelToClient(wrapped.getModel?.()) },
           totalActiveMs: 0,
         });
         }
@@ -502,7 +519,7 @@ export async function GET(
               },
               leafId: null,
               tree: [],
-              context: { messages, entryIds, oldestEntryId: paged.oldestEntryId, hasMore: paged.hasMore, thinkingLevel: "off", model: handleModelToClient(wrappedAfterOpen.getModel?.()) },
+              context: { messages, entryIds, oldestEntryId: paged.oldestEntryId, hasMore: paged.hasMore, thinkingLevel: handleThinkingLevel(wrappedAfterOpen), model: handleModelToClient(wrappedAfterOpen.getModel?.()) },
               totalActiveMs: 0,
             });
           }
@@ -552,7 +569,7 @@ export async function GET(
               },
               leafId: null,
               tree: [],
-              context: { messages, entryIds: [], thinkingLevel: "off", model: handleModelToClient(bridged.getModel?.()) },
+              context: { messages, entryIds: [], thinkingLevel: handleThinkingLevel(bridged), model: handleModelToClient(bridged.getModel?.()) },
               totalActiveMs: 0,
             });
           }

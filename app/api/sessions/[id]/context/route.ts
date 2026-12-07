@@ -7,7 +7,11 @@ import { buildExternalPagedContext } from "@/lib/external-session-paging";
 import { attachTranscriptNotices, readSessionTranscriptNotices } from "@/lib/transcript-notices-server";
 import { waitSessionReady } from "@/lib/session/ready";
 
-type MsgHandle = { send(c: unknown): Promise<unknown>; getModel?(): { id: string; provider: string } | undefined };
+type MsgHandle = {
+  send(c: unknown): Promise<unknown>;
+  getModel?(): { id: string; provider: string } | undefined;
+  getThinkingLevel?(): string | undefined;
+};
 
 /** Paged context response for external backend/bridge handles (ext-i composite id +
  *  tail/before cursors; semantics in lib/external-session-paging.ts. Previously these
@@ -32,7 +36,9 @@ async function externalContextOk(handle: MsgHandle, tail: number, before: string
           oldestEntryId: paged.oldestEntryId,
           hasMore: paged.hasMore,
           model: handleModelToClient(handle.getModel?.()),
-          thinkingLevel: "off",
+          // The backend's live level when it reports one; "off" = not stated (the page keeps
+          // what its live state / transcript says). Hardcoding "off" reset a max session.
+          thinkingLevel: handle.getThinkingLevel?.() || "off",
         },
         tail,
         before: before ?? null,

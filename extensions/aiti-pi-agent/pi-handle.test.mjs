@@ -1258,3 +1258,38 @@ test("takeOverUiBridgeServer: a stale socket file is cleaned and the listen succ
   await h.dispose();
   assert.deepEqual(items, [{ value: "list" }], "the taken-over listen serves the child like a fresh spawn");
 });
+
+// ── reasoning level (2026-12-07) ──────────────────────────────────────────────
+// The host's get_state projection used to hardcode thinkingLevel "off" for every
+// handle-backed session, so switching sessions reset the composer to off while the
+// child agent still ran at its restored level (max). The handle now carries the level
+// pi reports: the warm-up/get_state read (a resumed child never re-announces it) and
+// every thinking_level_changed frame (post-clamp truth).
+
+test("思考级别：get_state 预热回填 → thinking_level_changed 覆盖 → setThinkingLevel 乐观更新", async () => {
+  const child = fakeChild();
+  const h = createHandleForTest(PI_SPEC, "tthink", child);
+  assert.equal(h.getThinkingLevel(), undefined, "预热前未知（宿主不编造 off）");
+
+  // whenReady -> refreshContextUsage: get_state fills the restored level back in  // cjk-ok
+  await later(340);
+  const gs = child.frames().find((f) => f.type === "get_state");
+  assert.ok(gs, "whenReady 后应有 get_state 预热");
+  feedResponse(h, gs.id, { model: { id: "m", provider: "p", contextWindow: 100_000 }, thinkingLevel: "max" });
+  await later(40);
+  assert.equal(h.getThinkingLevel(), "max", "恢复出来的级别来自 get_state");
+
+  // pi emits thinking_level_changed on every change (including clamped results)  // cjk-ok
+  feed(h, { type: "thinking_level_changed", level: "high" });
+  await later();
+  assert.equal(h.getThinkingLevel(), "high", "事件链覆盖预热值");
+
+  // User picks: optimistic first (the host reads correctly immediately), the child corrects the clamped value later  // cjk-ok
+  h.setThinkingLevel("xhigh");
+  assert.equal(h.getThinkingLevel(), "xhigh");
+  assert.equal(child.frames().at(-1).type, "set_thinking_level");
+  assert.equal(child.frames().at(-1).level, "xhigh");
+  feed(h, { type: "thinking_level_changed", level: "high" });
+  await later();
+  assert.equal(h.getThinkingLevel(), "high", "clamp 结果以子进程为准");
+});
