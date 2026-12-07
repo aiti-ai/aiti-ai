@@ -96,6 +96,8 @@ export interface WrappedSessionLike {
   isRunning(): boolean;
   /** Current backend model (attach/spawn reach the handle directly; local wrappers may omit it — callers use ?.()). Note the shape is {id, provider}; normalize via handleModelToClient before returning it as context.model. */
   getModel?(): { id: string; provider: string } | undefined;
+  /** Current reasoning level reported by the backend, when it has one. Absent = unknown. */
+  getThinkingLevel?(): string | undefined;
   send(command: WrapperCommand): Promise<unknown>;
   /** Server-synthesized event injection point (optional): e.g. re-emitting a prompt_error that arrives late after a 202 acceptance (lib/agent-command-accept). */
   emit?(event: { type: string; [key: string]: unknown }): void;
@@ -353,6 +355,12 @@ export class HandleSessionAdapter implements WrappedSessionLike {
   /** Current backend model (attach/spawn etc. read the handle directly; locally same as lastModel). */
   getModel(): { id: string; provider: string } | undefined {
     return this.handle.getModel() ?? this.lastModel;
+  }
+
+  /** The backend's live reasoning level, when it reports one (state queries and the
+   *  session read's `context.thinkingLevel` both read it here). */
+  getThinkingLevel(): string | undefined {
+    return this.handle.getThinkingLevel?.();
   }
 
   /** Calls still running (fork, adapter-tracked — see activeToolCallsByHandle):
@@ -628,6 +636,12 @@ export class HandleSessionAdapter implements WrappedSessionLike {
         };
         const pendingUi = typeof capd.pendingUiCount === "function" ? capd.pendingUiCount() : 0;
         const pendingTools = typeof capd.pendingUiTools === "function" ? capd.pendingUiTools() : [];
+        // The reasoning level lives in the backend process. A backend that reports it answers
+        // here; one that does not leaves the field out so the page keeps the level its session
+        // read derived from the transcript. A hardcoded placeholder here made every
+        // handle-hosted session (pi spawn/attach) report "off" — switching sessions visibly
+        // reset a `max` session's composer to off while the agent still ran at max.
+        const thinkingLevel = h.getThinkingLevel?.();
         return {
           sessionId: h.id,
           sessionFile: undefined,
@@ -672,7 +686,7 @@ export class HandleSessionAdapter implements WrappedSessionLike {
             ...pendingTools.map((t) => ({ id: t.id, name: t.name, elapsedMs: 0 })),
           ],
           systemPrompt: "",
-          thinkingLevel: "off",
+          ...(typeof thinkingLevel === "string" && thinkingLevel ? { thinkingLevel } : {}),
           // Context usage (presence-based: project it whenever getContextUsage
           // exists, without relying on capability booleans — ACP/codebuddy/omp
           // implemented it long ago but it was never read, which is why the

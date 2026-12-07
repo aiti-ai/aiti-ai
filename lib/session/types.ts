@@ -487,6 +487,14 @@ export interface SessionHandle {
   /** Current model, if known. */
   getModel(): HandleModel | undefined;
 
+  /**
+   * Current reasoning level of the backend's agent, when the backend reports one
+   * (pi spawn/attach: the child's live level). Returns undefined when unknown — the
+   * state read then leaves the field out so the page keeps the level derived from the
+   * session transcript instead of being told a made-up `off`.
+   */
+  getThinkingLevel?(): string | undefined;
+
   /** Working directory of the session (backend-provided; empty string if unknown). */
   readonly cwd: string;
 
