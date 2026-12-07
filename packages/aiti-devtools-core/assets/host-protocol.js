@@ -280,7 +280,14 @@
     // 无标记一律回落 selfLauncher/null（自管理或无宿主）。跨版本：旧宿主拼的无标记 URL →
     // 新 AI 窗 JS 不认 opener（降级自管理，宿主刷新拉新产物后恢复）；旧 AI 窗 JS 无门槛照常工作。
     function hasAiwinMark() {
-      try { return String(global.location && global.location.hash || '').indexOf('__dbg_aiwin=') >= 0; } catch (e) { return false; }
+      try { if (String(global.location && global.location.hash || '').indexOf('__dbg_aiwin=') >= 0) return true; } catch (e) {}
+      // Next.js rewrites the address bar to its canonical route right after hydration and drops the
+      // hash, so by the time this runs on some routes location.hash is already clean. The navigation
+      // entry keeps the original URL — fall back to it (same string as aiwin.js withAiWinMark).
+      try {
+        var nav = global.performance && global.performance.getEntriesByType ? global.performance.getEntriesByType('navigation')[0] : null;
+        return !!(nav && nav.name && String(nav.name).indexOf('__dbg_aiwin=') >= 0);
+      } catch (e) { return false; }
     }
     // 缓存已确认的宿主 window（共享全局 __dbgAiHostWin，bridge-client/aiti-client 同名读取）：
     // SPA 路由（如 Next.js）会剥掉 URL hash——mark 只在首次判定时存在，后续心跳若重读 hash 会
@@ -760,8 +767,28 @@
     var lastReportedSelf = null;  // AI 主窗口自注册（xxx/ai）幂等去重；失败重置 → onReady/周期重试
     // 打开 URL 参数身份（pageId/targetUrl/title——launcher 拼 AI 窗地址携带）兑底无宿主 boot 场景
     var urlIdent = { pageId: null, url: null, title: null };
+    // Next.js rewrites the address bar to its canonical route shortly after hydration, dropping the
+    // launcher-attached ?pageId=&targetUrl=&title= params. The navigation entry still holds the
+    // original URL, so merge its query in for keys missing from location.search (this script may be
+    // loaded after the rewrite — landing pages, lazy bundles).
+    function identityQuery() {
+      var q = '';
+      try { q = String((global.location && global.location.search) || ''); } catch (e) {}
+      try {
+        var nav = global.performance && global.performance.getEntriesByType ? global.performance.getEntriesByType('navigation')[0] : null;
+        var name = nav && nav.name ? String(nav.name) : '';
+        var qi = name.indexOf('?');
+        if (qi >= 0) {
+          var nq = name.slice(qi + 1).split('#')[0];
+          var have = {};
+          q.replace(/[?&]([^=&]+)=/g, function (_, k) { have[k] = 1; return _; });
+          nq.replace(/([^=&]+)=([^&]*)/g, function (_, k, v) { if (!have[k]) q += (q ? '&' : '?') + k + '=' + v; return _; });
+        }
+      } catch (e) {}
+      return q;
+    }
     try {
-      (global.location.search || '').replace(/[?&]([^=&]+)=([^&]*)/g, function (_, k, v) {
+      identityQuery().replace(/[?&]([^=&]+)=([^&]*)/g, function (_, k, v) {
         if (!k) return;
         var val = decodeURIComponent(v.replace(/\+/g, ' '));
         if (k === 'pageId') urlIdent.pageId = val;
