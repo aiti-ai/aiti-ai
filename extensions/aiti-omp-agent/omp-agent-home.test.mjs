@@ -130,7 +130,7 @@ test("gatewayModelFields: drops the pi name; keeps only declared numbers/boolean
   assert.deepEqual(gatewayModelFields(undefined), {});
 });
 
-// ---- managed home ------------------------------------------------------------------
+// ---- omp's models.yml (the one file we write) -------------------------------------------
 
 test("writeOmpModelsYml: merges into omp's own file, keeps the user's providers, backs up once", () => {
   const user = tmp("user");
