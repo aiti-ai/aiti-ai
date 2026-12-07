@@ -799,6 +799,14 @@ export function initAiwin(ctx) {
       if (existing) { existing.remove(); return; }
       var pop = el('div', { class: 'dbg-ai-settings-pop' });
       pop.style.zIndex = '2147483647'; // 高于 AI 窗（2147483642）——设置弹窗不被自身遮挡（用户实测）
+      // Header: title + explicit close button. The panel fills most of a small screen, so outside-click alone
+      // is not a discoverable way out -- always give a visible ✕ (same slot as the launcher dialogs).
+      var popHead = el('div', { class: 'dbg-ai-settings-head' });
+      popHead.appendChild(el('span', { class: 'dbg-ai-settings-title' }, [t('⚙ AI window settings')]));
+      var popClose = el('button', { class: 'dbg-ai-settings-close', type: 'button', title: t('Close'), 'aria-label': t('Close') }, ['✕']);
+      popClose.addEventListener('click', function () { try { pop.remove(); } catch (e) {} });
+      popHead.appendChild(popClose);
+      pop.appendChild(popHead);
       var small = detectScreenMode().small;
       var sec = el('div', { style: 'font-size:11px;font-weight:600;color:#4f46e5;margin-bottom:6px' }, [small ? t('📱 Small (% height)') : t('🖥 Large (specific size/position)')]);
       pop.appendChild(sec);
@@ -978,6 +986,11 @@ export function initAiwin(ctx) {
         pop.style.width = _visW + 'px';
         pop.style.maxWidth = 'none';
         pop.style.minWidth = ''; // 恢复 CSS min-width:210（transform 补偿后视觉 = 210，不超屏）
+        // Cap the visual height to the viewport (layout px = visual px / counter-zoom factor) and scroll inside,
+        // so a long panel on a small screen never runs off-screen past the close button.
+        var _fyCap = (isFinite(_fy) && _fy > 0) ? _fy : 1;
+        pop.style.maxHeight = Math.max(180, Math.round((_vp.h - 8) / _fyCap)) + 'px';
+        pop.style.overflowY = 'auto';
         positionPhysical(pop, _vL, _vT, _vp.scale, _vp.scaleY);
         requestAnimationFrame(function () {
           try {
@@ -987,6 +1000,9 @@ export function initAiwin(ctx) {
             // 优先 ⚙ 下方弹出，只 clamp 屏内（超屏才贴边，不强制贴屏右——大屏不再弹到最右侧）；下方放不下翻上方
             var cL = Math.min(Math.max(4, _vL), Math.max(4, _vp.w - _w2 - 4));
             var cT = (_vT + _h2 > _vp.h - 4) ? Math.max(4, _r.top * _fy - _h2 - 4) : _vT;
+            // maxHeight already caps the panel, but flipping/clamping can still leave it hanging past the bottom
+            // edge -- pull it fully on-screen so the header and its close button stay reachable.
+            cT = Math.max(4, Math.min(cT, _vp.h - _h2 - 4));
             if (cL !== _vL || cT !== _vT) positionPhysical(pop, cL, cT, _vp.scale, _vp.scaleY);
           } catch (e) {}
         });
@@ -1050,7 +1066,7 @@ export function initAiwin(ctx) {
       dlg.addEventListener('click', function (e) { if (e.target === dlg) closeDlg(); });
       cancelBtn.addEventListener('click', closeDlg);
       openAiti.addEventListener('click', function () { try { window.open('https://aiti.pw', '_blank'); } catch (e) {} });
-      applyBtn.addEventListener('click', function () {
+      var applyNow = function () {
         var u = (inp.value || '').trim();
         if (!u) { applyBtn.textContent = t('Enter URL'); setTimeout(function () { applyBtn.textContent = t('Apply & switch'); }, 1500); return; }
         if (!/^https?:\/\//i.test(u)) u = 'https://' + u;
@@ -1063,6 +1079,12 @@ export function initAiwin(ctx) {
         ctx.applyCustomAiUrl(u); // 临时切换 + 10s 探测，成功才落盘（与 cockpit 同链路）
         try { ctx.addMsg('sys', t('⚙ aiti-agent URL applied: ') + String(u).slice(0, 60) + t('(10s protocol probe; takes effect only on success)')); } catch (e) {}
         closeDlg(); // AI 窗即将切换
+      };
+      applyBtn.addEventListener('click', applyNow);
+      // Enter in the input = click "Apply & switch"; Esc closes the dialog
+      inp.addEventListener('keydown', function (e) {
+        if (e.key === 'Enter' || e.keyCode === 13) { e.preventDefault(); e.stopPropagation(); applyNow(); }
+        else if (e.key === 'Escape' || e.keyCode === 27) { e.preventDefault(); e.stopPropagation(); closeDlg(); }
       });
       foot.appendChild(openAiti); foot.appendChild(cancelBtn); foot.appendChild(applyBtn);
       card.appendChild(head); card.appendChild(body); card.appendChild(foot);
