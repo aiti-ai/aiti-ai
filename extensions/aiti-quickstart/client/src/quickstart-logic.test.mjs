@@ -316,6 +316,21 @@ test("assembleExampleChips：收藏 chip 显示名（无名回退全文）+ touc
   assert.equal(chips[0].promptId, "p9");
 });
 
+test("appendToComposer：空草稿直接填入，非空草稿换行追加（绝不覆盖用户输入）", () => {
+  // Empty / whitespace-only / missing prev behaves like a plain fill.
+  assert.equal(logic.appendToComposer("", "分析这个项目"), "分析这个项目");
+  assert.equal(logic.appendToComposer("  \n\t", "分析这个项目"), "分析这个项目");
+  assert.equal(logic.appendToComposer(undefined, "分析这个项目"), "分析这个项目");
+  assert.equal(logic.appendToComposer(null, "分析这个项目"), "分析这个项目");
+  // An existing draft is kept; the chip starts on a new line (examples are standalone instructions).
+  assert.equal(logic.appendToComposer("先看看 README", "分析这个项目"), "先看看 README\n分析这个项目");
+  // Trailing whitespace is trimmed so no blank line is left behind.
+  assert.equal(logic.appendToComposer("先看看 README\n\n", "分析这个项目"), "先看看 README\n分析这个项目");
+  // Clicking the same chip twice yields two separate instructions (the user can delete one).
+  const once = logic.appendToComposer("", "跑一遍测试");
+  assert.equal(logic.appendToComposer(once, "跑一遍测试"), "跑一遍测试\n跑一遍测试");
+});
+
 test("shuffle：保持元素集合不变", () => {
   const src = [1, 2, 3, 4, 5];
   const out = logic.shuffle(src, RAND_STABLE);

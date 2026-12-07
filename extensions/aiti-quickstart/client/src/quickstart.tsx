@@ -20,7 +20,7 @@
 import { useState, useEffect, t, extSvc, apiUrl, onExtServiceChange } from "./host-shim";
 import { MenuActionRow } from "@aiti-ai/ext-shared/menu-row";
 import { dedupeFetch } from "@aiti-ai/ext-shared/dedupe-fetch";
-import { deriveOnboardingState, splitKbdHint, RUNTIME_ROWS, assembleExampleChips, normalizeExamplesConfig, shuffle, type ExamplesMode, type ExampleChip, type ExamplePromptItem, type OnboardingState } from "./quickstart-logic";
+import { deriveOnboardingState, splitKbdHint, RUNTIME_ROWS, assembleExampleChips, appendToComposer, normalizeExamplesConfig, shuffle, type ExamplesMode, type ExampleChip, type ExamplePromptItem, type OnboardingState } from "./quickstart-logic";
 import { openDemoProjects } from "./demo-projects";
 
 /* ── 公共样式（CSS vars 带兜底，照 app-center 卡片写法；紧凑化 2026-11-12；
@@ -730,11 +730,15 @@ export function RuntimeWidget(props: { isMobile?: boolean; area?: string }) {
   );
 }
 
-/** 示例提示词卡（bottom，w8 h1）：动态装配（方案 docs/aiti-quickstart-examples-dynamic-prompts-plan.md §3.3）——
- *  mode=auto：aiti-prompts 收藏优先（suggest 端点已过滤 suggest:false、按使用频次/最近排序）+
- *  内置池（8 条多语）随机补足；mode=prompts / builtin 单源。点击填入 composer 并对收藏
- *  POST touch 记使用；设置经 widget settings 契约（entry.tsx）在宿主 ⚙ 面板编辑。
- *  pi-web.composer 是字段访问式 { get(name), names() } 服务（ChatInput composerUiRef 契约）。 */
+/** Examples card (bottom, w8 h1), assembled dynamically (plan
+ *  docs/aiti-quickstart-examples-dynamic-prompts-plan.md §3.3) — mode=auto prefers
+ *  aiti-prompts favourites (the suggest endpoint already drops suggest:false and sorts by
+ *  use count / recency) and fills the rest from the built-in pool (8 localized prompts) at
+ *  random; mode=prompts / builtin use a single source. A click appends into the composer
+ *  through appendToComposer — an existing draft is kept and the prompt starts on a new
+ *  line, never replaced — and POSTs touch for favourites; settings are edited via the
+ *  widget settings contract (entry.tsx) in the host's ⚙ panel. pi-web.composer is the
+ *  field-access { get(name), names() } service (ChatInput composerUiRef contract). */
 export function ExamplesWidget() {
   const [chips, setChips] = useState<ExampleChip[] | null>(null);
   const [reloadTick, setReloadTick] = useState(0);
@@ -759,7 +763,10 @@ export function ExamplesWidget() {
       const composer = extSvc<{ get: (name: string) => unknown }>("pi-web.composer");
       const setInputValue = composer?.get?.("setInputValue") as ((v: string) => void) | undefined;
       const focusComposer = composer?.get?.("focusComposer") as (() => void) | undefined;
-      setInputValue?.(chip.text);
+      // Append, never replace: a half-typed draft must survive an example click.
+      // textareaRef tracks the controlled value (ChatInput [value] DOM effect), so it reads the latest input.
+      const ta = (composer?.get?.("textareaRef") as { current?: HTMLTextAreaElement | null } | undefined)?.current;
+      setInputValue?.(appendToComposer(ta?.value, chip.text));
       focusComposer?.();
     } catch { /* ignore */ }
     // 收藏条目记使用（fire-and-forget；aiti-prompts 排序依据 useCount/lastUsedAt）。
