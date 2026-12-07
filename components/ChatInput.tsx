@@ -202,7 +202,7 @@ interface Props {
   model?: { provider: string; modelId: string } | null;
   isAutoModelSelection?: boolean;
   modelNames?: Record<string, string>;
-  modelList?: { id: string; name: string; provider: string; providerName?: string; input?: string[]; avail?: "ok" | "rl" | "err" | "unprobed"; providerRL?: boolean; hint?: string; disabled?: boolean; badge?: { en: string; zh: string } }[];
+  modelList?: { id: string; name: string; provider: string; providerName?: string; input?: string[]; avail?: "ok" | "rl" | "err" | "unprobed"; providerRL?: boolean; hint?: string; note?: string; disabled?: boolean; badge?: { en: string; zh: string } }[];
   modelError?: string | null;
   /** The session's folder, when it no longer exists (moved or renamed): said instead of a model error (#1422). */
   missingCwd?: string | null;
@@ -214,7 +214,7 @@ interface Props {
   onRefreshModels?: () => void;
   modelsRefreshing?: boolean;
   /** Every available model, once loaded for the selector's "all" scope. */
-  allModelList?: { id: string; name: string; provider: string; providerName?: string }[] | null;
+  allModelList?: { id: string; name: string; provider: string; providerName?: string; note?: string }[] | null;
   /** Set only while `enabledModels` narrows the list: loads `allModelList`. */
   onLoadAllModels?: () => void;
   onModelChange?: (provider: string, modelId: string) => void;
@@ -4187,7 +4187,7 @@ const ChatInputInner = forwardRef<ChatInputHandle, Props>(function ChatInput({
   // Build model options: prefer modelList (has provider info), fallback to modelNames
   const modelOptions: ModelSelectorOption[] = (() => {
     if (modelList && modelList.length > 0) {
-      return modelList.map((m) => ({ provider: m.provider, providerName: m.providerName, modelId: m.id, name: m.name, status: m.disabled ? "disabled" : m.avail, ...(m.providerRL ? { providerRL: true } : {}), ...(m.hint ? { hint: m.hint } : {}), ...(m.badge ? { badge: m.badge } : {}) }));
+      return modelList.map((m) => ({ provider: m.provider, providerName: m.providerName, modelId: m.id, name: m.name, status: m.disabled ? "disabled" : m.avail, ...(m.providerRL ? { providerRL: true } : {}), ...(m.hint ? { hint: m.hint } : {}), ...(m.note ? { note: m.note } : {}), ...(m.badge ? { badge: m.badge } : {}) }));
     }
     return Object.entries(modelNames ?? {}).map(([modelId, name]) => ({
       provider: model?.provider ?? "unknown",
@@ -5953,7 +5953,7 @@ const ChatInputInner = forwardRef<ChatInputHandle, Props>(function ChatInput({
                   defaultValue={defaultModel}
                   onSetDefault={onSetDefaultModel}
                   onReselect={onModelChange}
-                  allOptions={allModelList?.map((m) => ({ provider: m.provider, providerName: m.providerName, modelId: m.id, name: m.name }))}
+                  allOptions={allModelList?.map((m) => ({ provider: m.provider, providerName: m.providerName, modelId: m.id, name: m.name, ...(m.note ? { note: m.note } : {}) }))}
                   onShowAll={onLoadAllModels}
                   openRequest={modelSelectorOpenRequest}
                 />
