@@ -815,6 +815,15 @@ test("resolveSessionLaunch：按 id 找不到文件直接报错（--session-id �
   }
 });
 
+// ── remote queue image awareness (mirror hints + flags + export) ──────────────
+// pi's queue_update frames report text only, but steer/follow_up/prompt frames
+// carry images and the child delivers them when the entry drains. The handle
+// records image hints before queueable frames (FIFO, pi-web core semantics),
+// keeps them attached to mirror entries, projects parallel *HasImages arrays on
+// every queue result, enriches queue_update frames, and serves export_queue with
+// images so the queue panel's attachment viewer works on spawn sessions too.
+const IMG = { type: "image", data: "aGk=", mimeType: "image/png" };
+
 test("queue 图片感知：queued prompt 的图片进镜像（flags/export/帧富化）", async () => {
   const child = fakeChild();
   const h = createHandleForTest(PI_SPEC, "t-queue-img", child);
