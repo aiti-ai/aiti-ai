@@ -192,7 +192,9 @@ export default function tuiProbe(pi: ExtensionAPI) {
       const name = String(args ?? "").trim().split(/\s+/)[0] || "list";
       const value = await run(name, ctx);
       record({ event: "case-result", case: name, value });
-      return value === undefined ? undefined : `tui-probe ${name}: ${JSON.stringify(value)}`;
+      if (value !== undefined && typeof ctx?.ui?.notify === "function") {
+        ctx.ui.notify(`tui-probe ${name}: ${JSON.stringify(value)}`, "info");
+      }
     },
   });
 }
