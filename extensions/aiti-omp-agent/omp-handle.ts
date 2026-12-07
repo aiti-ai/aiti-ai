@@ -9,7 +9,7 @@
 
 import { spawn, type ChildProcess } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { RpcChildHost, toInteractionRequest, toExtensionUIResponse, UI_METHODS_NEEDING_ANSWER, shutdownChild, RPC_CTRL_TIMEOUT_MS, type ExtensionUIRequest } from "./fork-rpc/wire.ts";
 // 远端 pi 协议队列 queueManage 适配（共享层 _shared/pi-fork-rpc/remote-queue.ts，副本随扩展部署——改动须双向同步）
 import { createRemotePiQueueSupport } from "./fork-rpc/remote-queue.ts";
@@ -83,6 +83,27 @@ export function normalizeOmpMessages(messages: unknown[]): unknown[] {
     type: "message",
     message: m,
   }));
+}
+
+/**
+ * Agent dir a live child actually runs with (Linux /proc, best effort). Handles adopted
+ * after a restart (or spawned by an older build) do not carry the value themselves, and
+ * their model picker must read THEIR catalog — not the module default of this process.
+ */
+function childAgentHome(pid?: number): string | undefined {
+  if (!pid || process.platform !== "linux") return undefined;
+  try {
+    const raw = readFileSync(`/proc/${pid}/environ`, "utf8");
+    for (const kv of raw.split("\0")) {
+      if (kv.startsWith("PI_CODING_AGENT_DIR=")) {
+        const value = kv.slice("PI_CODING_AGENT_DIR=".length);
+        return value || undefined;
+      }
+    }
+  } catch {
+    /* process gone, or not ours */
+  }
+  return undefined;
 }
 
 /** pendingUI 封顶：超过即自动取消最老一条（防子进程刷 UI 请求撑爆内存）。 */
@@ -520,7 +541,7 @@ export class OmpSpawnHandle extends RpcChildHost {
       .filter((m) => m.id && m.provider);
     if (live.length > 0) return live;
 
-    const agentDir = this.agentHome || managedAgentHome() || ompUserAgentDir();
+    const agentDir = this.agentHome || childAgentHome(this.child?.pid) || managedAgentHome() || ompUserAgentDir();
     const catalog = await readOmpCatalog({ spec: this.spec, agentDir, cwd: this.cwd || undefined }).catch(() => []);
     return catalog.map((m) => ({
       id: m.id,
