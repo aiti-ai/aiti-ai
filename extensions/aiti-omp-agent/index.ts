@@ -6,12 +6,12 @@
  * branch / host tools（set_host_tools·host_tool_call）/ login（get_login_providers·login）。
  * 引擎（线协议宿主 / spec / CLI 解析）来自共享层 fork-rpc/；omp 语义在 omp-handle.ts。
  *
- *   omp-spawn  order=30  "Oh My Pi (omp.sh)"  （bun 解释 omp，未装时注册照常、
- *                                             createSession 报清晰安装指引）
+ *   omp        order=30  "Oh My Pi (omp.sh)"  agentKey "omp"（导入行的家族；
+ *                                             会话住 omp 自己的 ~/.omp/agent/sessions）
  */
 
 import { dirname, join } from "node:path";
-import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { OmpSpawnHandle, OMP_SPEC, type AgentStarterLike, type AttachedChildOptions } from "./omp-handle.ts";
 import { capabilitiesFor } from "./fork-rpc/spec.ts";
@@ -20,13 +20,11 @@ import {
   GATEWAY_PROVIDER_ID,
   gatewayModelsYmlProvider,
   invalidateOmpCatalog,
-  managedAgentHome,
   normalizeOmpModelRef,
   ompUserAgentDir,
   readOmpCatalog,
-  setManagedAgentHome,
-  syncOmpAgentHome,
   toPickerEntries,
+  writeOmpModelsYml,
 } from "./omp-agent-home.ts";
 import { resolveForkCli } from "./fork-rpc/cli-resolve.ts";
 import { spawnEnvFeature, spawnDisplayEnvFeature, spawnCommandFeature, spawnArgsPrefixFeature, captureSpawnEnvFeatures, spawnFeatureI18nEn } from "@aiti-ai/ext-shared/agent-spawn-env";
@@ -146,6 +144,25 @@ function lookupOmpSessionId(recordId: string | undefined): string | undefined {
   return readSessionIdJournal()[record];
 }
 
+/**
+ * omp's own id behind a row opened from the session list: `omp:<sid>` (the imported
+ * family's composite id) or a bare id whose file sits in omp's store. No placeholder
+ * file is created for these — the session is created when it is opened.
+ */
+function importedOmpId(sessionId: string | undefined): string | undefined {
+  const id = sessionId?.trim();
+  if (!id) return undefined;
+  const bare = id.startsWith("omp:") ? id.slice("omp:".length) : id;
+  if (!/^[0-9a-zA-Z._-]{6,}$/.test(bare)) return undefined;
+  try {
+    const root = join(ompUserAgentDir(), "sessions");
+    for (const dir of readdirSync(root)) {
+      if (readdirSync(join(root, dir)).some((f) => f.includes(bare))) return bare;
+    }
+  } catch { /* not installed */ }
+  return undefined;
+}
+
 /** Owner-only dir for our files: the gateway token lives in there (bare token file and
  *  the managed models.yml). Best-effort on filesystems without POSIX modes. */
 function ensurePrivateDir(dir: string): void {
@@ -205,60 +222,59 @@ function flattenPiChatModels(models: unknown): Array<{ provider: string; id: str
 }
 
 /**
- * Ensure the managed agent home carries the current gateway provider (fresh token + the
- * live pi catalog) and return the home omp sessions should run with.
+ * Ensure omp's own `models.yml` carries the current gateway provider (fresh token + the
+ * live pi catalog). omp owns its agent dir; this is the only file pi-web writes there,
+ * and the user's own providers are preserved (writeOmpModelsYml).
  *
- * A token/catalog failure keeps an already-synced home (its token may still be valid) and
- * otherwise stays native — sessions never lose the user's own models either way.
+ * Returns the omp agent dir a session runs with, or null when the gateway could not be
+ * written — sessions then use omp's own models alone.
  */
-let gatewayHomeSignature: string | null = null;
-let gatewayHomeOk = false;
-let gatewaySyncInflight: Promise<string | null> | null = null;
+let gatewayModelsSignature: string | null = null;
+let gatewayModelsOk = false;
+let gatewayModelsInflight: Promise<string | null> | null = null;
 
-function syncGatewayHome(): Promise<string | null> {
+function ensureOmpGatewayModels(): Promise<string | null> {
   // Single-flight: the new-session page and an in-session picker can open at the same
   // time and must not race the models.yml write / validation probe.
-  if (!gatewaySyncInflight) {
-    gatewaySyncInflight = syncGatewayHomeOnce().finally(() => {
-      gatewaySyncInflight = null;
+  if (!gatewayModelsInflight) {
+    gatewayModelsInflight = ensureOmpGatewayModelsOnce().finally(() => {
+      gatewayModelsInflight = null;
     });
   }
-  return gatewaySyncInflight;
+  return gatewayModelsInflight;
 }
 
-async function syncGatewayHomeOnce(): Promise<string | null> {
-  const home = managedAgentHome() ?? join(ompCacheDir(), "agent-home");
-  const keepExisting = () => (existsSync(join(home, "models.yml")) ? home : null);
+async function ensureOmpGatewayModelsOnce(): Promise<string | null> {
+  const agentDir = ompUserAgentDir();
   const base = ompGatewayBaseUrl();
   const cacheDir = ompCacheDir();
   ensurePrivateDir(cacheDir); // plaintext gateway token lives here
   const token = await ensureGatewayToken({ baseUrl: base, cacheDir, name: "omp-agent", subject: "agent" }).catch(() => null);
-  if (!token) return keepExisting();
+  if (!token) return gatewayModelsOk ? agentDir : null;
   const models = flattenPiChatModels(await readPiModels());
-  if (!models.length) return keepExisting();
+  if (!models.length) return gatewayModelsOk ? agentDir : null;
   const provider = gatewayModelsYmlProvider({ baseUrl: base, token, models });
-  const signature = `${home}|${JSON.stringify(provider)}`;
-  if (signature === gatewayHomeSignature) return gatewayHomeOk ? home : null;
+  const signature = JSON.stringify(provider);
+  if (signature === gatewayModelsSignature) return gatewayModelsOk ? agentDir : null;
 
-  const ok = syncOmpAgentHome({ home, userAgentDir: ompUserAgentDir(), gateway: provider });
-  if (!ok) {
-    gatewayHomeSignature = signature;
-    gatewayHomeOk = false;
-    console.warn("[aiti-omp-agent] managed home skipped: the user's models.yml is not valid YAML — sessions keep the native home");
+  const written = writeOmpModelsYml(provider);
+  if (!written.ok) {
+    gatewayModelsSignature = signature;
+    gatewayModelsOk = false;
+    console.warn(`[aiti-omp-agent] models.yml not written (${written.reason ?? "unknown"}) — sessions keep omp's own models`);
     return null;
   }
-  invalidateOmpCatalog(home);
+  invalidateOmpCatalog(agentDir);
   // omp validates models.yml as a whole: one rejected field disables EVERY custom provider
   // (measured with pi's `compat.thinkingFormat`) and the session would silently fall back to
-  // the built-in catalog — losing the user's own providers too. Verify before handing the
-  // home to a session; a failed validation keeps the native agent dir.
-  const catalog = await readOmpCatalog({ spec: OMP_SPEC, agentDir: home, force: true }).catch(() => []);
-  gatewayHomeOk = catalog.some((m) => m.provider === GATEWAY_PROVIDER_ID);
-  gatewayHomeSignature = signature;
-  if (!gatewayHomeOk) {
-    console.warn("[aiti-omp-agent] merged models.yml failed omp validation (see the CLI warning above) — sessions keep omp's own agent dir");
+  // the built-in catalog — losing the user's own providers too. Verify before a session runs.
+  const catalog = await readOmpCatalog({ spec: OMP_SPEC, agentDir, force: true }).catch(() => []);
+  gatewayModelsOk = catalog.some((m) => m.provider === GATEWAY_PROVIDER_ID);
+  gatewayModelsSignature = signature;
+  if (!gatewayModelsOk) {
+    console.warn("[aiti-omp-agent] merged models.yml failed omp validation (see the CLI warning above) — sessions keep omp's own models");
   }
-  return gatewayHomeOk ? home : null;
+  return gatewayModelsOk ? agentDir : null;
 }
 
 /**
@@ -271,28 +287,26 @@ async function startOmp(
   spec: any,
 ): Promise<OmpSpawnHandle> {
   const model = normalizeOmpModelRef(options.model);
-  const home = await syncGatewayHome().catch((e) => {
-    console.warn("[aiti-omp-agent] gateway home sync failed:", e instanceof Error ? e.message : e);
+  const gatewayReady = await ensureOmpGatewayModels().catch((e) => {
+    console.warn("[aiti-omp-agent] gateway models sync failed:", e instanceof Error ? e.message : e);
     return null;
   });
-  if (model?.provider === GATEWAY_PROVIDER_ID && !home) {
-    throw new Error("[aiti-omp-agent] 所选 pi 模型需要 aiti-model-gateway（扩展未启用 / 网关不可达 / models.yml 无法合并）——先在扩展管理里启用并刷新模型列表，或改选 omp 自己的模型");
+  if (model?.provider === GATEWAY_PROVIDER_ID && !gatewayReady) {
+    throw new Error("[aiti-omp-agent] 所选 pi 模型需要 aiti-model-gateway（扩展未启用 / 网关不可达 / models.yml 无法写入）——先在扩展管理里启用并刷新模型列表，或改选 omp 自己的模型");
   }
-  const env = home ? { ...(options.env ?? {}), PI_CODING_AGENT_DIR: home } : options.env;
-  // Reopening an anchored session (placeholder → createSession with the record id):
-  // resume the omp side through the journal. A vanished session makes omp exit before
-  // its ready frame — retry once without --resume instead of failing the open.
-  const resumeId = lookupOmpSessionId(options.sessionId);
+  // omp runs with its own agent dir: no PI_CODING_AGENT_DIR redirect, no links.
   const base = {
     ...options,
     ...(model ? { model } : {}),
-    ...(env ? { env } : {}),
   };
+  // Reopen: a session created here is resumed through the id journal; a row opened from
+  // the session list carries omp's own id (it was imported from omp's store).
+  const resumeId = lookupOmpSessionId(options.sessionId) ?? importedOmpId(options.sessionId);
   if (!resumeId) return OmpSpawnHandle.start(base as never, spec);
   try {
     return await OmpSpawnHandle.start({ ...base, resumeId } as never, spec);
   } catch (e) {
-    console.warn(`[aiti-rsec_77135ff3] resume ${resumeId.slice(0, 8)}… failed (${e instanceof Error ? e.message : String(e)}) — starting a fresh omp session`);
+    console.warn(`[aiti-omp-agent] resume ${resumeId.slice(0, 8)}… failed (${e instanceof Error ? e.message : String(e)}) — starting a fresh omp session`);
     return OmpSpawnHandle.start(base as never, spec);
   }
 }
@@ -358,8 +372,6 @@ export default {
     }) {
       captureSpawnEnvFeatures((ctx as any)?.features ?? null); // D1：spawn.env feature 捕获
       extCacheDir = typeof ctx.cacheDir === "string" && ctx.cacheDir ? ctx.cacheDir : null;
-      // Per-instance dir (dev/prod may share ctx.cacheDir): token + managed agent home.
-      setManagedAgentHome(ompCacheDir());
       const spec = OMP_SPEC;
       // Availability probe (dropdown grey-out): snapshot flips on rescanBackends.
       const ompCli = resolveForkCli(spec);
@@ -417,12 +429,11 @@ export default {
         type: `${spec.id}-spawn`,
         label: spec.label,
         order: spec.order,
-        // Unique external agent family for durable anchors (the ACP omp backend also
-        // claims "omp"; this backend owns "omp-spawn" = its row agent tag).
-        agentKey: "omp-spawn",
-        // omp generates its own session id (no composite id) → opt into the host's
-        // placeholder anchor so the row survives refreshes/restarts.
-        externalAnchor: true,
+        // The omp session family: rows imported from omp's own store carry this key
+        // (session-manager's omp adapter), so opening one lands here. Higher priority
+        // than the ACP omp backend: this path carries the gateway models + host tools.
+        agentKey: "omp",
+        priority: 10,
         reapable: true, // CLI process spawned by pi-web (idle reap, E6)
         // Model Gateway: rpc — a session runs against the managed agent home, whose
         // merged models.yml carries both the user's omp providers and `aiti-gateway`
@@ -442,16 +453,16 @@ export default {
         // `omp models --json` against the same managed home the sessions run with — the
         // user's own omp providers come first, the pi group (aiti-gateway) last.
         listModels: async () => {
-          const home = await syncGatewayHome().catch(() => null);
-          const agentDir = home ?? ompUserAgentDir();
+          await ensureOmpGatewayModels().catch(() => null);
+          const agentDir = ompUserAgentDir();
           const catalog = await readOmpCatalog({ spec, agentDir }).catch(() => []);
           return toPickerEntries(catalog);
         },
         // Manual refresh (new-session page button): resync the gateway provider + force a
         // real CLI probe (bypasses the 60s catalog cache).
         refreshModels: async () => {
-          const home = await syncGatewayHome().catch(() => null);
-          const agentDir = home ?? ompUserAgentDir();
+          await ensureOmpGatewayModels().catch(() => null);
+          const agentDir = ompUserAgentDir();
           invalidateOmpCatalog(agentDir);
           const catalog = await readOmpCatalog({ spec, agentDir, force: true }).catch(() => []);
           return toPickerEntries(catalog);
@@ -469,11 +480,10 @@ export default {
         capabilities: capabilitiesFor(spec),
         members: [{ name: spec.id, label: spec.label }],
         createSessionFromLaunch: async (launch: LaunchOverride, options: { sessionId?: string; cwd?: string; env?: Record<string, string> }) => {
-          // Same managed home as the picker path: a launch-override spawn still needs both
-          // model families (and the gateway token) in its catalog.
-          const home = await syncGatewayHome().catch(() => null);
-          const env = home ? { ...(options.env ?? {}), PI_CODING_AGENT_DIR: home } : options.env;
-          return wireB4Rebind(OmpSpawnHandle.start({ ...options, ...(env ? { env } : {}), launchOverride: launch }, spec).then(withHostTools), options);
+          // Same models.yml as the picker path: a launch-override spawn still needs both
+          // model families (and the gateway token) in omp's own catalog.
+          await ensureOmpGatewayModels().catch(() => null);
+          return wireB4Rebind(OmpSpawnHandle.start({ ...options, launchOverride: launch }, spec).then(withHostTools), options);
         },
       });
       const cli = resolveForkCli(spec);
