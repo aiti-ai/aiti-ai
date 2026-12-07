@@ -49,6 +49,13 @@ export type AgentStarterSpawnOptions = {
    * can reach the socket as peer clients (argument completions cross-instance).
    */
   uiSocket?: string;
+  /**
+   * Env var name the wrapper should inject with its own UI socket path (e.g.
+   * `PI_RPC_UI_SOCKET`). Setting it makes the wrapper own and serve that socket,
+   * so cards survive a host restart and every attached instance can answer.
+   * Absent = the host serves the socket itself (pre-relay behaviour).
+   */
+  uiRelayEnv?: string;
 };
 
 /** The strategy interface. `spawn` is the only mandatory method. */

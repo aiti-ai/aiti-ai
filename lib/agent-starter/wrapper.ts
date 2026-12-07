@@ -24,6 +24,7 @@
  */
 
 import type { ChildProcess } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { chmodSync, existsSync, readFileSync, renameSync, unlinkSync, watch, writeFileSync } from "node:fs";
 import { connect, type Socket } from "node:net";
 import { basename, dirname, join } from "node:path";
@@ -320,6 +321,9 @@ function childFrom(handshake: Handshake, options: FacadeOptions): SocketChild {
         ? (hello as { journalBytes: number }).journalBytes
         : 0,
       writers: typeof (hello as { writers?: unknown }).writers === "number" ? (hello as { writers: number }).writers : 1,
+      // Capability bit: this wrapper serves the agent's UI socket. A host that
+      // sees it relays (ch5) and serves no socket of its own.
+      uiRelay: (hello as { uiRelay?: unknown }).uiRelay === true,
     },
     prelude,
   );
@@ -424,6 +428,15 @@ export class LinuxMacWrapperStarter implements WrapperStarter {
       deleteEntry(key, "stale registry entry (socket definitively dead, no live unit)");
     }
 
+    // The UI relay socket belongs to the wrapper, so its path is decided here
+    // (random name, private dir) and published through the registry like the
+    // main socket — that is what lets another instance find it.
+    const relayPath = options.uiRelayEnv
+      ? process.platform === "win32"
+        ? `\\\\.\\pipe\\aiti-ui-${randomUUID()}`
+        : join(runDir(), `ui-${randomUUID()}.sock`)
+      : undefined;
+
     const entry: SessionEntry = {
       sessionId,
       agentKey,
@@ -439,7 +452,9 @@ export class LinuxMacWrapperStarter implements WrapperStarter {
       // Ui-bridge socket handed to the child: attach facades on other pi-web
       // instances read this to reach the socket as peer clients (the server
       // classifies connections by first frame and proxies their asks).
-      ...(options.uiSocket ? { uiSocket: options.uiSocket } : {}),
+      // Ui-bridge socket handed to the child: with a relay the wrapper owns that
+      // socket, so the path is ours and other instances reach it by registry.
+      ...(relayPath ? { uiSocket: relayPath } : options.uiSocket ? { uiSocket: options.uiSocket } : {}),
     };
     // Never inherit a socket file without a live owner.
     for (const stale of [entry.socket, entry.ready]) {
@@ -468,6 +483,9 @@ export class LinuxMacWrapperStarter implements WrapperStarter {
         env: options.env ?? process.env,
         shell: options.shell,
         idleTimeoutMs: this.idleTimeoutMs,
+        // Opt-in: the wrapper serves the agent's UI socket when the caller says
+        // which env var carries the path. Absent = byte-for-byte old behaviour.
+        ...(relayPath && options.uiRelayEnv ? { uiRelay: { envKey: options.uiRelayEnv, socket: relayPath } } : {}),
       }),
       { mode: 0o600 },
     );
