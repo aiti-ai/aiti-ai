@@ -377,8 +377,8 @@ async function mainAsync() {
   const head = headRev();
   const changed = computeChanged(state, head);
 
-  // 协议声明预检（warn-only，不阻断）：扩展 package.json 的 aitiExtProtocol
-  // （扩展协议声明；缺声明/过期不拦部署，但提示走 extman 的 AI 升级）。
+  // Protocol declaration precheck (warn-only, never blocks): the extension package.json's piWeb.protocol
+  // (missing/stale declarations do not stop the deploy; the warning points at extman's AI upgrade).
   try {
     // Optional external quality gates (a separate policy repo on dev machines); unset → precheck skipped.
     const gatesDir = process.env.AITI_GATES_DIR || "";

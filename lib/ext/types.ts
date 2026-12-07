@@ -1337,8 +1337,8 @@ export interface PiWebExtension {
   publicApi?: string[];
 }
 
-/** Extension source roots: local (home) > extra (env middle layer) > dev (dev-exts development layer) > bundled (program directory baseline). */
-export type ExtensionSource = "user" | "extra" | "dev" | "bundled";
+/** Extension source roots: local (home) > extra (env middle layer) > dev (dev-exts development layer) > pi-plugin (web extensions shipped in installed pi packages) > bundled (program directory baseline). */
+export type ExtensionSource = "user" | "extra" | "dev" | "pi-plugin" | "bundled";
 
 /** A successfully-loaded extension plus its resolved directories. */
 export interface LoadedExtension {
@@ -1347,13 +1347,19 @@ export interface LoadedExtension {
   /** package.json version when available, else the entry-declared fallback; undefined when neither exists. */
   version?: string;
   dir: string;
+  /** Package root whose package.json describes this extension (pi-plugin source); equals dir for directory-scan sources. */
+  packageRoot?: string;
+  /** Human-readable discovery location (only set for pi-plugin candidates: settings scope / scanned root). */
+  sourceLocation?: string;
+  /** Protocol declaration carried by the pi-plugin manifest (piWeb.protocol); falls back to package.json aitiExtProtocol. */
+  protocolDeclaration?: string;
   /** Config area (root of dataRoot/<id>/). */
   configDir: string;
   /** Persistent data area (dataRoot/<id>/state/, non-regenerable data; never assume it may be lost). */
   stateDir: string;
   /** Cache area (dataRoot/<id>/cache/, safe to delete wholesale and rebuild). */
   cacheDir: string;
-  /** The root actually loaded from (user / extra / bundled) — with the same name, a higher-priority root shadows lower-priority ones. */
+  /** The root actually loaded from (user / extra / dev / pi-plugin / bundled) — with the same name, a higher-priority root shadows lower-priority ones. */
   source: ExtensionSource;
   ext: PiWebExtension;
 }

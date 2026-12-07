@@ -26,7 +26,7 @@
       "prompts.json"
     ]
   },
-  "aitiExtProtocol": "1.0",
+  "piWeb": { "protocol": "1.0", "extensions": [{ "id": "aiti-prompts", "entry": "./index.ts" }] },
   "license": "MIT",
   "contentHash": "c41ca002a33c1c5d",
   "repository": {

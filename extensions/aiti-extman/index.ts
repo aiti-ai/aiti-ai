@@ -149,7 +149,9 @@ function attachPackageI18n(entry: any, dir: string): void {
 function protocolOfDir(dir: string | undefined, opts?: { current?: string; minMajor?: number }): any {
   let declared: unknown;
   try {
-    declared = dir ? JSON.parse(readFileSync(join(dir, "package.json"), "utf8")).aitiExtProtocol : undefined;
+    const pkg = dir ? JSON.parse(readFileSync(join(dir, "package.json"), "utf8")) : undefined;
+    // piWeb.protocol is the current declaration; aitiExtProtocol stays readable for legacy installs.
+    declared = pkg?.piWeb?.protocol ?? pkg?.aitiExtProtocol;
   } catch {
     declared = undefined;
   }
@@ -600,6 +602,9 @@ async function computeUpdates(phase: "registry" | "all" = "all"): Promise<any> {
   for (const id of Object.keys(extensions)) {
     const e = extensions[id];
     if (!e || typeof e.dir !== "string" || !e.dir) continue;
+    // pi-plugin entries are installed and versioned by pi (settings.json packages);
+    // the npm/registry update flow does not own them, so they carry no update verdict.
+    if (e.source === "pi-plugin") continue;
     let pkg: string | null = null;
     let installed: string | null = null;
     try {
@@ -1587,6 +1592,16 @@ export default {
           }
           if (body.action === "remove") {
             if (!body.id?.trim()) return json({ error: "id required" }, 400);
+            // Only user-root copies are removable here. A pi-plugin (or dev/extra/bundled)
+            // winner with the same id must never delete a lower-priority user directory.
+            const winner = reg.status?.()[body.id];
+            if (winner && winner.source && winner.source !== "user") {
+              return json({
+                error: winner.source === "pi-plugin"
+                  ? `扩展 "${body.id}" 由其 pi 包提供，请用 pi remove <source> 卸载（扩展根目录下没有它的副本）`
+                  : `扩展 "${body.id}" 的来源是 ${winner.source}，不在用户扩展根，无法在此卸载`,
+              }, 400);
+            }
             removeExtension(body.id);
             invalidateUpdatesCache();
             // Pin cleanup (P2): source/capability pins go stale after uninstall — cleared when core exposes the

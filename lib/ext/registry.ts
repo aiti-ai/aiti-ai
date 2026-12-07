@@ -28,7 +28,9 @@ import type {
 import { registerImageProvider as registerImageProviderForExt, unregisterImageProviders } from "../image-generation.ts";
 import { registerDynamicUsageAdapter, unregisterDynamicUsageAdapter, unregisterDynamicUsageAdapters, listUsageAdaptersWithOwners } from "../provider-usage/registry.ts";
 import { dataRoot, extensionsRoot, bundledExtensionsRoot, devExtensionsRoot, extraExtensionsRoots } from "./data-dir.ts";
-import { loadExtensionFromDir, scanExtensionDirs, compareExtVersions, snapshotJitiCache, countRetranspiled, readExtIconFile } from "./loader.ts";
+import { loadExtensionFromDir, loadExtensionFromEntry, hostSharedLayerDir, scanExtensionDirs, compareExtVersions, snapshotJitiCache, countRetranspiled, readExtIconFile } from "./loader.ts";
+import type { PiPluginScanOptions, PiPluginScanResult } from "./pi-plugin-tier.ts";
+import { readPiWebManifest, readProtocolDeclaration } from "./pi-web-manifest.ts";
 import { healCandidate, syncSharedLayerFromRepo } from "./shared-layer-heal.ts";
 import { bundledReconcileFailure, readBundledReconcileStatus } from "./bundled-reconcile.ts";
 import { extProtocolInfo, EXT_PROTOCOL_VERSION, EXT_PROTOCOL_MIN_MAJOR, EXT_PROTOCOL_STRICT_BLOCKED, type ExtProtocolInfo } from "./protocol.ts";
@@ -56,6 +58,8 @@ export interface RegistryOptions {
   bundledExtensionsRootOverride?: string;
   /** Test hook: override the data root. */
   dataRootOverride?: string;
+  /** pi plugin tier options (test hook + explicit disable). Omitted on a normal host: auto-enabled when no test root override is present. */
+  piPluginOptions?: PiPluginScanOptions;
 }
 
 const DISABLED_FILE = "disabled-extensions.json";
@@ -103,6 +107,10 @@ export interface ExtStatusEntry {
   icon?: string | null;
   /** Code directory (also present for disabled/failed entries). */
   dir?: string;
+  /** Package root whose package.json describes the extension (pi-plugin source). */
+  packageRoot?: string;
+  /** Discovery location (pi-plugin source: settings scope / scanned root). */
+  location?: string;
   /** Config area (backup scope); stateDir = persistent data area (non-regenerable); cacheDir = cache area (safe to delete and rebuild). dataDir was split into these three tiers (data layering). */
   configDir?: string;
   stateDir?: string;
@@ -155,7 +163,7 @@ export interface CapabilityViewEntry {
 
 /** One entry of statusPayload.multiSource: multi-source group for the same id (only when >1 candidates; data source for the extension manager's conflict/version management). */
 export interface MultiSourceGroup {
-  candidates: Array<{ dir: string; source: ExtensionSource; version?: string; winner: boolean }>;
+  candidates: Array<{ dir: string; source: ExtensionSource; version?: string; winner: boolean; /** Discovery location (pi-plugin candidates: settings scope / scanned root). */ location?: string }>;
 }
 
 /** Dedupe set for protocol-declaration warnings (process-wide: reloads don't re-spam non-ok states). */
@@ -228,8 +236,9 @@ function readPackageInfo(dir?: string): { name?: string; version?: string; displ
       // Optional per-locale tagline overrides ({"en": "…", "zh-TW": "…"}); the bare `soul` stays the
       // default/fallback so the package metadata remains single-valued for docs sync and npm consumers.
       soulI18n: readLocaleMap(parsed.soulI18n),
-      // raw protocol declaration (string validation left to extProtocolInfo — non-string types like numbers count as invalid)
-      protocol: parsed.aitiExtProtocol === undefined ? undefined : String(parsed.aitiExtProtocol),
+      // raw protocol declaration: piWeb.protocol first, legacy aitiExtProtocol fallback
+      // (string validation left to extProtocolInfo — non-string types count as invalid)
+      protocol: readProtocolDeclaration(parsed),
     };
   } catch {
     return {};
@@ -247,25 +256,39 @@ function collectSlots(ui?: ExtUiDefinition): Record<string, string[]> | undefine
 }
 
 /**
- * Candidate version (for same-id arbitration): package.json version first,
- * falling back to the entry-declared version when missing (probed once via lazy
- * load, result cached). Probe failure counts as unknown — the real error
- * surfaces when the winning candidate is formally loaded. Note: only called for
- * "same-id conflict" candidates, and disabled extensions are never probed
- * (the no-code-execution invariant).
+ * One loaded extension candidate. Directory-scan sources resolve their entry
+ * inside `dir`; pi-plugin sources carry the explicit `entry` file and the
+ * `packageRoot` whose package.json describes the extension (its code dir may be
+ * a package subdirectory).
  */
-async function candidateVersion(dir: string, cache: Map<string, string | undefined>): Promise<string | undefined> {
-  if (cache.has(dir)) return cache.get(dir);
-  let v = readPackageInfo(dir).version;
+interface ExtCandidate {
+  id: string;
+  dir: string;
+  source: ExtensionSource;
+  entry?: string;
+  packageRoot?: string;
+  location?: string;
+  /** Static version/protocol from the package manifest (pi-plugin sources). */
+  presetVersion?: string;
+  presetProtocol?: string;
+}
+
+/** Version source of truth for arbitration: preset (pi-plugin manifest) → package.json → entry probe. */
+async function candidateVersion(candidate: ExtCandidate, cache: Map<string, string | undefined>): Promise<string | undefined> {
+  const key = candidate.entry ?? candidate.dir;
+  if (cache.has(key)) return cache.get(key);
+  let v = candidate.presetVersion ?? readPackageInfo(candidate.packageRoot ?? candidate.dir).version;
   if (v === undefined) {
     try {
-      const ext = await loadExtensionFromDir(dir);
+      const ext = candidate.entry
+        ? await loadExtensionFromEntry(candidate.entry, { dir: candidate.dir, packageRoot: candidate.packageRoot, sharedFallbackDir: hostSharedLayerDir() ?? undefined })
+        : await loadExtensionFromDir(candidate.dir);
       v = ext?.version;
     } catch {
       v = undefined;
     }
   }
-  cache.set(dir, v);
+  cache.set(key, v);
   return v;
 }
 
@@ -290,6 +313,11 @@ export class ExtRegistryImpl {
   private readonly devExtensionsRootOverride?: string | null;
   private readonly bundledExtensionsRootOverride?: string;
   private readonly dataRootOverride?: string;
+  private readonly piPluginOptions?: PiPluginScanOptions;
+  /** Discovery result of the most recent loadAll (status payload + disabled-entry fallback). */
+  private piPluginScan: PiPluginScanResult | null = null;
+  /** Directory-root candidates of the most recent loadAll (disabled-entry fallback keeps manifest ids). */
+  private dirCandidates: ExtCandidate[] = [];
   private extensions = new Map<string, LoadedExtension>();
   /** Extensions that declare server.middleware — derived once per loadAll so
    *  the per-request middleware chain (proxy.ts runs it on every request,
@@ -298,7 +326,7 @@ export class ExtRegistryImpl {
    *  this stays consistent. */
   private middlewareExts: LoadedExtension[] = [];
   /** Same-id arbitration result (filled by loadAll): id → winning candidate. status() reuses it to keep shadowing consistent. */
-  private winners = new Map<string, { dir: string; source: ExtensionSource }>();
+  private winners = new Map<string, ExtCandidate>();
   /** Multi-source candidate groups for the same id (filled by loadAll, only ids with >1 candidates; multiSource panel data source). */
   private candidates = new Map<string, MultiSourceGroup["candidates"]>();
   /** Capability registry (rebuilt by loadAll): capability name → all providers (provides ∪ takeover declarers). Input to the resolver. */
@@ -325,6 +353,7 @@ export class ExtRegistryImpl {
     this.devExtensionsRootOverride = options.devExtensionsRootOverride;
     this.bundledExtensionsRootOverride = options.bundledExtensionsRootOverride;
     this.dataRootOverride = options.dataRootOverride;
+    this.piPluginOptions = options.piPluginOptions;
   }
 
   extensionsRoot(): string {
@@ -644,6 +673,40 @@ export class ExtRegistryImpl {
   }
 
   /**
+   * pi-plugin tier discovery (docs/pi-plugin-web-extension-tier-plan.md): web
+   * extensions declared by installed pi packages through `piWeb`. Read-only and
+   * never installs. Any test root override keeps the legacy hermetic behavior:
+   * discovery is off unless `piPluginOptions` explicitly turns it on.
+   */
+  private async scanPiPlugins(): Promise<PiPluginScanResult> {
+    const explicit = this.piPluginOptions;
+    const overridden = this.extensionsRootOverride !== undefined
+      || this.extraExtensionsRootsOverride !== undefined
+      || this.devExtensionsRootOverride !== undefined
+      || this.bundledExtensionsRootOverride !== undefined
+      || this.dataRootOverride !== undefined;
+    const enabled = explicit?.enabled ?? (explicit ? true : !overridden);
+    if (!enabled) return { enabled: false, candidates: [], locations: [], diagnostics: [] };
+    try {
+      const { discoverPiPluginExtensions } = await import("./pi-plugin-tier.ts");
+      const scan = await discoverPiPluginExtensions({ ...explicit, enabled: true });
+      for (const diagnostic of scan.diagnostics) {
+        if (diagnostic.level === "warn") {
+          console.warn(`[ext] pi-plugin: ${diagnostic.message}${diagnostic.path ? ` (${diagnostic.path})` : ""}`);
+        }
+      }
+      if (scan.candidates.length > 0) {
+        console.info(`[ext] pi-plugin tier: ${scan.candidates.length} web extension candidate(s) from ${scan.locations.length} location group(s)`);
+      }
+      return scan;
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      console.warn("[ext] pi-plugin scan failed:", message);
+      return { enabled: true, candidates: [], locations: [], diagnostics: [{ level: "warn", message }] };
+    }
+  }
+
+  /**
    * Scan + load every extension directory across all roots. Individual
    * failures never block others.
    *
@@ -661,7 +724,8 @@ export class ExtRegistryImpl {
    * recorded in candidates (shown in the multiSource panel). If the winner fails
    * to load there is no fallback to losers (fail-fast, same as the old semantics —
    * silent fallback only makes "my change didn't take effect" harder to debug).
-   * Disabled extensions are neither loaded nor version-probed (no code execution).
+   * Disabled extensions are neither loaded nor version-probed by importing (no code
+   * execution); their static package.json versions still decide the recorded winner.
    */
   async loadAll(): Promise<void> {
     this.invalidateBootGraph();
@@ -672,54 +736,107 @@ export class ExtRegistryImpl {
     this.candidates.clear();
     this.pkgDescriptions.clear();
 
-    // 1) Collect candidates: enumerate in root-priority order, id → candidate array (array order = root priority).
-    const candidates = new Map<string, Array<{ dir: string; source: ExtensionSource }>>();
+    // 1) Collect candidates: directory roots first (root-priority order), then the
+    //    pi-plugin tier (web extensions shipped in installed pi packages). Array
+    //    order per id = root priority for version ties.
+    const candidates = new Map<string, ExtCandidate[]>();
+    const pushCandidate = (candidate: ExtCandidate): void => {
+      if (!candidates.has(candidate.id)) candidates.set(candidate.id, []);
+      candidates.get(candidate.id)!.push(candidate);
+    };
+    // Directory roots: identity comes from the package's piWeb manifest when it
+    // declares one (same mechanism as installed pi packages); packages without it
+    // keep the historical directory-name/index entry fallback.
+    this.dirCandidates = [];
     for (const { root, source } of this.extensionRoots()) {
       for (const dir of scanExtensionDirs(root)) {
-        const id = dir.split(sep).pop() ?? dir;
-        if (!candidates.has(id)) candidates.set(id, []);
-        candidates.get(id)!.push({ dir, source });
+        const manifest = readPiWebManifest(dir);
+        for (const message of manifest?.diagnostics ?? []) console.warn(`[ext] ${dir}: ${message}`);
+        if (manifest && manifest.entries.length > 0) {
+          const packageVersion = readPackageInfo(dir).version;
+          for (const entry of manifest.entries) {
+            const candidate: ExtCandidate = {
+              id: entry.id,
+              dir: entry.dir,
+              source,
+              entry: entry.entry,
+              packageRoot: dir,
+              presetVersion: packageVersion,
+              presetProtocol: manifest.protocol,
+            };
+            this.dirCandidates.push(candidate);
+            pushCandidate(candidate);
+          }
+          continue;
+        }
+        const candidate: ExtCandidate = { id: dir.split(sep).pop() ?? dir, dir, source };
+        this.dirCandidates.push(candidate);
+        pushCandidate(candidate);
       }
     }
+    const pluginScan = await this.scanPiPlugins();
+    this.piPluginScan = pluginScan;
+    for (const candidate of pluginScan.candidates) {
+      pushCandidate({
+        id: candidate.id,
+        dir: candidate.dir,
+        source: "pi-plugin",
+        entry: candidate.entry,
+        packageRoot: candidate.packageRoot,
+        location: candidate.location,
+        presetVersion: candidate.version,
+        presetProtocol: candidate.protocol,
+      });
+    }
 
-    // 2) Arbitrate: pin > dev priority > version > root priority. Winners are
-    //    cached for status() reuse; multi-candidate groups (with versions) are
-    //    recorded in candidates (multiSource panel display + optional pinning).
+    // 2) Arbitrate: higher version wins; equal/unresolvable versions fall back to
+    //    pin > dev priority > root priority (2026-12-07 decision: version first).
+    //    Winners are cached for status() reuse; multi-candidate groups (with
+    //    versions) are recorded in candidates (multiSource panel display + pinning).
     const disabled = this.disabledExtensions();
     const pinsData = this.extPins();
     const pinMap = pinsData.pins ?? {};
-    const devPriority = pinsData.devPriority === true; // default off (decision reversed the plan's lean): the existing contract "dev copies don't steal extra/version arbitration" holds; developers opt in explicitly (extension-manager switch)
+    const devPriority = pinsData.devPriority === true; // default off: the existing contract "dev copies don't steal extra/version arbitration" holds; developers opt in explicitly (extension-manager switch)
     const versionCache = new Map<string, string | undefined>();
     for (const [id, cands] of candidates) {
+      // Disabled ids are never version-probed by loading (no code execution): their
+      // static package.json versions still participate, which keeps the recorded
+      // winner and the multi-source panel consistent with an enabled reload.
+      const allowProbe = !disabled.has(id);
+      const staticVersion = (c: ExtCandidate): string | undefined =>
+        c.presetVersion ?? readPackageInfo(c.packageRoot ?? c.dir).version;
       let winner = cands[0];
-      if (cands.length > 1 && !disabled.has(id)) {
+      if (cands.length > 1) {
         const vers = new Map<string, string | undefined>();
-        for (const c of cands) vers.set(c.dir, await candidateVersion(c.dir, versionCache));
-        const pinnedDir = pinMap["source:" + id];
-        const pinned = pinnedDir ? cands.find((c) => c.dir === pinnedDir) : undefined;
-        const devCand = devPriority ? cands.find((c) => c.source === "dev") : undefined;
-        if (pinned) {
-          winner = pinned;
-        } else if (devCand) {
-          winner = devCand;
-        } else {
-          let winnerVer = vers.get(winner.dir);
-          for (let i = 1; i < cands.length; i++) {
-            const ver = vers.get(cands[i].dir);
-            if (compareExtVersions(ver, winnerVer) > 0) {
-              winner = cands[i];
-              winnerVer = ver;
-            }
+        for (const c of cands) {
+          vers.set(c.entry ?? c.dir, allowProbe ? await candidateVersion(c, versionCache) : staticVersion(c));
+        }
+        let winnerVer = vers.get(winner.entry ?? winner.dir);
+        for (let i = 1; i < cands.length; i++) {
+          const ver = vers.get(cands[i].entry ?? cands[i].dir);
+          if (compareExtVersions(ver, winnerVer) > 0) {
+            winner = cands[i];
+            winnerVer = ver;
           }
+        }
+        // Version dominates; pin/dev priority only decide equal or unresolvable versions.
+        const tied = cands.filter((c) => compareExtVersions(vers.get(c.entry ?? c.dir), winnerVer) === 0);
+        if (tied.length > 1) {
+          const pinnedDir = pinMap["source:" + id];
+          const pinned = pinnedDir ? tied.find((c) => c.dir === pinnedDir) : undefined;
+          const devCand = devPriority ? tied.find((c) => c.source === "dev") : undefined;
+          winner = pinned ?? devCand ?? tied[0];
         }
         this.candidates.set(id, cands.map((c) => ({
           dir: c.dir,
           source: c.source,
-          version: vers.get(c.dir),
-          winner: c.dir === winner.dir,
+          version: vers.get(c.entry ?? c.dir),
+          winner: c === winner,
+          ...(c.location ? { location: c.location } : {}),
         })));
-      } else if (cands.length > 1) {
-        this.candidates.set(id, cands.map((c) => ({ dir: c.dir, source: c.source, winner: c.dir === winner.dir })));
+        if (winner.source === "pi-plugin" && cands.some((c) => c.source !== "pi-plugin")) {
+          console.info(`[ext] ${id}: pi-plugin candidate wins (${winner.packageRoot ?? winner.dir} v${vers.get(winner.entry ?? winner.dir) ?? "?"}) over lower-priority sources`);
+        }
       }
       this.winners.set(id, winner);
     }
@@ -737,14 +854,17 @@ export class ExtRegistryImpl {
     for (const [id, winner] of this.winners) {
       if (disabled.has(id)) continue; // user-disabled → not loaded (absent from status; UI uses isEnabled)
       const { dir, source } = winner;
+      const packageRoot = winner.packageRoot;
       const timingT0 = timingEnabled ? performance.now() : 0;
       const cacheBefore = timingEnabled ? snapshotJitiCache() : null;
       try {
         // Protocol declaration check (docs/pi-web-ext-protocol.md): non-ok logs
         // one warn (process-level dedupe, reloads don't re-spam);
         // PI_WEB_EXT_PROTOCOL_STRICT=1 refuses incompatible/missing/invalid/too_new
-        // (stale still loads — the host keeps a compat layer).
-        const protoInfo = extProtocolInfo(readPackageInfo(dir).protocol);
+        // (stale still loads — the host keeps a compat layer). pi-plugin
+        // candidates declare the protocol in piWeb.protocol (aitiExtProtocol is
+        // the in-repo extension package convention and stays the fallback).
+        const protoInfo = extProtocolInfo(winner.presetProtocol ?? readPackageInfo(packageRoot ?? dir).protocol);
         if (protoInfo.state !== "ok" || protoInfo.minorAhead) {
           const warnKey = `${id}@${protoInfo.state}@${protoInfo.declared ?? ""}@${protoInfo.current}`;
           if (!protocolWarned.has(warnKey)) {
@@ -757,13 +877,17 @@ export class ExtRegistryImpl {
           this.errors.set(id, `Protocol incompatible (${protoInfo.state}: declared ${protoInfo.declared ?? "—"} vs current ${protoInfo.current}) — PI_WEB_EXT_PROTOCOL_STRICT=1`);
           continue;
         }
-        const ext = await loadExtensionFromDir(dir);
+        const ext = winner.entry
+          ? await loadExtensionFromEntry(winner.entry, { dir, packageRoot, sharedFallbackDir: hostSharedLayerDir() ?? undefined })
+          : await loadExtensionFromDir(dir);
         if (!ext) {
           this.errors.set(id, "no extension entry (index.ts / single script)");
           continue;
         }
         if (ext.id !== id) {
-          this.errors.set(id, `entry id "${ext.id}" does not match directory name "${id}"`);
+          this.errors.set(id, source === "pi-plugin"
+            ? `entry id "${ext.id}" does not match the declared piWeb id "${id}"`
+            : `entry id "${ext.id}" does not match directory name "${id}"`);
           continue;
         }
         // Data layering (three symmetric dirs, 2026-09-13): config/state/cache are all
@@ -792,8 +916,21 @@ export class ExtRegistryImpl {
         // extensions. Hand-written entry versions historically drifted stale
         // (frozen at their initial value while package.json kept bumping), so
         // extensions must no longer declare the field.
-        const pkgVersion = readPackageInfo(dir).version;
-        this.extensions.set(ext.id, { id: ext.id, name: ext.name, version: pkgVersion ?? ext.version, dir, configDir, stateDir, cacheDir, source, ext });
+        const pkgVersion = readPackageInfo(packageRoot ?? dir).version;
+        this.extensions.set(ext.id, {
+          id: ext.id,
+          name: ext.name,
+          version: pkgVersion ?? ext.version,
+          dir,
+          ...(packageRoot ? { packageRoot } : {}),
+          ...(winner.location ? { sourceLocation: winner.location } : {}),
+          ...(winner.presetProtocol ? { protocolDeclaration: winner.presetProtocol } : {}),
+          configDir,
+          stateDir,
+          cacheDir,
+          source,
+          ext,
+        });
       } catch (e) {
         const msg = e instanceof Error ? e.message : String(e);
         if (source === "bundled") {
@@ -999,16 +1136,37 @@ export class ExtRegistryImpl {
         for (const [id, winner] of this.winners) {
           if (seen.has(id) || !disabled.has(id)) continue;
           seen.add(id);
-          const packageInfo = readPackageInfo(winner.dir);
+          const packageRoot = winner.packageRoot ?? winner.dir;
+          const packageInfo = readPackageInfo(packageRoot);
           out[id] = {
             loaded: false,
             enabled: false,
             source: winner.source,
             dir: winner.dir,
+            ...(winner.packageRoot ? { packageRoot: winner.packageRoot } : {}),
+            ...(winner.location ? { location: winner.location } : {}),
             name: packageInfo.name ?? id,
-            version: packageInfo.version,
+            version: packageInfo.version ?? winner.presetVersion,
             packageInfo,
-            protocol: extProtocolInfo(packageInfo.protocol),
+            protocol: extProtocolInfo(winner.presetProtocol ?? packageInfo.protocol),
+          };
+        }
+      } else if (this.dirCandidates.length > 0) {
+        for (const candidate of this.dirCandidates) {
+          if (seen.has(candidate.id) || !disabled.has(candidate.id)) continue;
+          seen.add(candidate.id);
+          const packageRoot = candidate.packageRoot ?? candidate.dir;
+          const packageInfo = readPackageInfo(packageRoot);
+          out[candidate.id] = {
+            loaded: false,
+            enabled: false,
+            source: candidate.source,
+            dir: candidate.dir,
+            ...(candidate.packageRoot ? { packageRoot: candidate.packageRoot } : {}),
+            name: packageInfo.name ?? candidate.id,
+            version: packageInfo.version ?? candidate.presetVersion,
+            packageInfo,
+            protocol: extProtocolInfo(candidate.presetProtocol ?? packageInfo.protocol),
           };
         }
       } else {
@@ -1051,7 +1209,8 @@ export class ExtRegistryImpl {
         ...(dependsOn ?? []).map((n) => this.resolveDep(n, true)),
         ...(optionalDependsOn ?? []).map((n) => this.resolveDep(n, false)),
       ];
-      const packageInfo = readPackageInfo(ext.dir);
+      const packageRoot = ext.packageRoot ?? ext.dir;
+      const packageInfo = readPackageInfo(packageRoot);
       out[ext.id] = {
         loaded: true,
         enabled: !disabled.has(ext.id),
@@ -1061,6 +1220,8 @@ export class ExtRegistryImpl {
         source: ext.source,
         icon: ext.ext.icon ?? null,
         dir: ext.dir,
+        ...(ext.packageRoot ? { packageRoot: ext.packageRoot } : {}),
+        ...(ext.sourceLocation ? { location: ext.sourceLocation } : {}),
         configDir: ext.configDir,
         stateDir: ext.stateDir,
         cacheDir: ext.cacheDir,
@@ -1077,7 +1238,7 @@ export class ExtRegistryImpl {
           ? ext.ext.features.map((f) => ({ ...f, enabled: this.featureEnabled(ext.id, f.id), ...(f.type === "string" || f.type === "textlist" ? { value: String(this.featureValue(ext.id, f.id)) } : {}) }))
           : undefined,
         packageInfo,
-        protocol: extProtocolInfo(packageInfo.protocol),
+        protocol: extProtocolInfo(ext.protocolDeclaration ?? packageInfo.protocol),
         ...(dependsOn ? { dependsOn } : {}),
         ...(optionalDependsOn ? { optionalDependsOn } : {}),
         ...(capsProvides ? { capsProvides } : {}),
@@ -1113,7 +1274,15 @@ export class ExtRegistryImpl {
     protocol: { current: string; minMajor: number; minSupported: string };
     /** Last bundled-extension dependency reconcile run (marker read; null when it never ran). */
     bundledReconcile: ReturnType<typeof readBundledReconcileStatus>;
+    /** pi-plugin tier discovery (installed pi packages declaring piWeb); read-only summary, never code. */
+    piPlugins: {
+      enabled: boolean;
+      locations: Array<{ kind: string; path: string; packages: number }>;
+      candidates: Array<{ id: string; packageName?: string; version?: string; entry: string; location: string }>;
+      diagnostics: Array<{ level: "warn" | "info"; message: string; path?: string }>;
+    };
   } {
+    const piScan = this.piPluginScan;
     return {
       loaded: this.isLoaded(),
       extensionsRoot: this.extensionsRoot(),
@@ -1128,6 +1297,18 @@ export class ExtRegistryImpl {
       pins: { devPriority: this.devPriorityEnabled(), pins: { ...(this.extPins().pins ?? {}) } },
       protocol: { current: EXT_PROTOCOL_VERSION, minMajor: EXT_PROTOCOL_MIN_MAJOR, minSupported: `${EXT_PROTOCOL_MIN_MAJOR}.0` },
       bundledReconcile: readBundledReconcileStatus(),
+      piPlugins: {
+        enabled: piScan?.enabled ?? false,
+        locations: piScan?.locations ?? [],
+        candidates: (piScan?.candidates ?? []).map((c) => ({
+          id: c.id,
+          ...(c.packageName ? { packageName: c.packageName } : {}),
+          ...(c.version ? { version: c.version } : {}),
+          entry: c.entry,
+          location: c.location,
+        })),
+        diagnostics: piScan?.diagnostics ?? [],
+      },
     };
   }
 
@@ -1227,7 +1408,7 @@ export class ExtRegistryImpl {
     const declared = typeof e.ext.description === "string" ? e.ext.description.trim() : "";
     if (declared) return declared;
     if (!this.pkgDescriptions.has(e.dir)) {
-      this.pkgDescriptions.set(e.dir, readPackageInfo(e.dir).description);
+      this.pkgDescriptions.set(e.dir, readPackageInfo(e.packageRoot ?? e.dir).description);
     }
     return this.pkgDescriptions.get(e.dir);
   }
@@ -1875,9 +2056,25 @@ export class ExtRegistryImpl {
     // (contracts belong to their owners, §7-1); core doesn't front uncertain contracts.
   }
 
+  /**
+   * Split a request path into an extension id and the remaining segments. Ids may
+   * contain "/": a pi package keeps its full npm name ("@scope/name"), so the
+   * longest loaded id prefix wins (an id never shadows a longer sibling id).
+   * Unknown paths return null.
+   */
+  matchExtensionPath(segments: string[]): { id: string; rest: string[] } | null {
+    for (let n = Math.min(segments.length, 4); n > 0; n--) {
+      const id = segments.slice(0, n).join("/");
+      if (this.extensions.has(id)) return { id, rest: segments.slice(n) };
+    }
+    return null;
+  }
+
   /** Dispatch one API call to an extension; null when no extension/handler matches. */
   async api(req: Request, pathSegments: string[]): Promise<Response | null> {
-    const [extId, ...rest] = pathSegments;
+    const match = this.matchExtensionPath(pathSegments);
+    if (!match) return null;
+    const { id: extId, rest } = match;
     const ext = this.extensions.get(extId);
     if (!ext) return null;
     if (!ext.ext.server?.api) return null;

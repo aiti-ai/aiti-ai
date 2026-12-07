@@ -60,8 +60,10 @@ extensions/_shared/ → published as @aiti-ai/ext-shared; runtime copy installed
 
 Key single files:
 
-- `lib/ext/registry.ts` — extension runtime: scan roots (user > extra > dev > **bundled**),
+- `lib/ext/registry.ts` — extension runtime: scan roots (user > extra > dev > **pi-plugin** > bundled),
   load server entries via jiti, enable/disable, feature gates, error reporting.
+- `lib/ext/pi-plugin-tier.ts` — discovers web extensions shipped in installed pi packages
+  (`piWeb` manifest) across every pi plugin registration location; read-only, never installs.
 - `lib/ext/data-dir.ts` — extension roots & priority (`bundledExtensionsRoot()` =
   `<pkgDir>/extensions`, overridable by `PI_WEB_BUNDLED_EXTENSIONS_DIR`).
 - `lib/ext/loader.ts` — client bundle loader + jiti instance (fsCache pinned to
@@ -83,7 +85,7 @@ Every bundled extension lives at `extensions/<id>/` and is a self-contained pack
 
 ```
 extensions/aiti-example/
-├── package.json        # @aiti-ai/aiti-example; aitiExtProtocol: "1.0"; scripts.build:client
+├── package.json        # @aiti-ai/aiti-example; piWeb (protocol + own entry); scripts.build:client
 ├── index.ts            # server entry (TypeScript, loaded at runtime by jiti — no build step)
 ├── server/             # optional: server-side modules (routes, workers) imported by index.ts
 ├── client/src/         # client source (TSX) — registered via ctx.registerItems(...)
@@ -137,10 +139,14 @@ markers for the lazy two-phase loading protocol.
 
 ### 3.5 Loading & priority
 
-Load priority when an id exists in several roots: **user > extra > dev > bundled**.
+Same-id arbitration: **higher package version wins**; equal or unresolvable versions fall
+back to pin > devPriority > root priority **user > extra > dev > pi-plugin > bundled**.
 Bundled is the baseline shipped with the package; users install/override via the
 extension manager (extman) into `~/.pi/web/extensions`. `PI_WEB_BUNDLED_EXTENSIONS_DIR`
-overrides the bundled root (used by E2E fixtures for isolation).
+overrides the bundled root (used by E2E fixtures for isolation). The pi-plugin tier
+reads web extensions declared by installed pi packages (`piWeb` manifest); see
+`docs/integrations.md` for the author contract and `docs/agents/pi-plugin-web-tier.md`
+for the maintainer view.
 
 - **Server entries**: loaded through jiti (TypeScript at runtime, transpile cache in
   `~/.pi/web/.cache/jiti`). Lazy extensions materialize on first slot render.
@@ -159,7 +165,7 @@ overrides the bundled root (used by E2E fixtures for isolation).
 
 ### 3.6 Conventions & red lines
 
-- `aitiExtProtocol: "1.0"` in every `package.json` (protocol contract; pinned by the
+- `piWeb` in every `package.json` (protocol + entry; pinned by the extension
   entry-contracts test).
 - `AITI_DEV` / hot-reload dev loop: deploy to `~/.pi/web-dev/extensions` + reload API;
   never `next build` during dev.

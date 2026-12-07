@@ -238,7 +238,7 @@ test("manifest 基本字段：id/client/sidebarFooter/图标/协议/v2 新增面
   assert.equal(manifest.ui.sidebarFooter[0].id, logic.FOOTER_ITEM_ID);
   assert.equal(manifest.icon, "icons/rocket.svg");
   assert.ok(existsSync(resolve(extRoot, "..", "_shared", "icons", "rocket.svg")), "_shared/icons/rocket.svg 缺失");
-  assert.equal(pkg.aitiExtProtocol, "1.0");
+  assert.equal(pkg.piWeb.protocol, "1.0");
   assert.ok(pkg.name.startsWith("@aiti-ai/aiti-quickstart"));
   // v2：server API（宿主 registry 经 ext.ext.server.api 调用——必须 server.api 形）+ workspacePickerActions + 上传软依赖
   assert.equal(typeof manifest.server?.api, "function", "manifest.server.api（server 端点）必须导出");

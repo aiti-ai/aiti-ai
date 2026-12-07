@@ -27,7 +27,7 @@
   "devDependencies": {
     "vite": "^6.4.3"
   },
-  "aitiExtProtocol": "1.0",
+  "piWeb": { "protocol": "1.0", "extensions": [{ "id": "aiti-word-superdoc", "entry": "./index.ts" }] },
   "contentHash": "d118d59bffb5de62",
   "repository": {
     "type": "git",
