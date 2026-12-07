@@ -135,7 +135,7 @@ export function gatewayModelFields(m: any): Record<string, unknown> {
 }
 
 /**
- * Build the `aiti-gateway` provider block for a managed home.
+ * Build the `aiti-gateway` provider block for omp's models.yml.
  *
  * ids keep the full pi ref (`provider/modelId`) so the gateway resolves exactly what pi
  * would have used; names must be unique (the fork also indexes by name) and use "pi · "
