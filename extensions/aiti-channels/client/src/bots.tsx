@@ -15,6 +15,7 @@
  */
 import { useState, useEffect, useRef, useCallback } from "react";
 import { apiUrl, t, extSvc, ensureMaterialized, hostCwd } from "./host-shim";
+import { uiConfirm, uiPrompt } from "@aiti-ai/ext-shared/ui-dialogs";
 import { PLATFORM_SCHEMAS, platformSchema } from "../../lib/platform-schema.ts";
 import { qrDataUrl } from "./qr";
 import { buildDeepLink } from "../../lib/deep-link.ts";
@@ -852,8 +853,9 @@ export function TabBots({ instance }: { instance: string }) {
               <div style={{ fontSize: 11, color: "var(--text-muted, #6b7280)", marginTop: 2, fontFamily: "monospace", wordBreak: "break-all" }}>{selBot.work_dir || t("(not set; instance default applies)")}</div>
             </div>
             <button style={btnStyle} onClick={() => {
-              const v = window.prompt(t("work_dir (bot ↔ project 1:1)"), selBot.work_dir || "");
-              if (v && v.trim()) void call("bot-update", { project: selBot.name, patch: { work_dir: v.trim() } });
+              void uiPrompt({ title: t("项目"), message: t("work_dir (bot ↔ project 1:1)"), value: selBot.work_dir || "" }).then((v) => {
+                if (v && v.trim()) void call("bot-update", { project: selBot.name, patch: { work_dir: v.trim() } });
+              });
             }}>{t("Edit")}</button>
           </div>
           {/* delete */}
@@ -863,7 +865,7 @@ export function TabBots({ instance }: { instance: string }) {
               <div style={{ fontSize: 11, color: "var(--text-muted, #6b7280)", marginTop: 2 }}>{t("Remove this bot (DELETE project; applies after instance restart).")}</div>
             </div>
             <button style={{ ...btnStyle, color: "#dc2626", borderColor: "rgba(239,68,68,0.4)" }} disabled={busy}
-              onClick={() => { if (window.confirm(`${t("Confirm bot deletion")} "${selBot.name}"?`)) { void call("bot-delete", { project: selBot.name }); setSel(null); } }}>
+              onClick={() => { void uiConfirm({ title: t("Delete bot"), message: `${t("Confirm bot deletion")} "${selBot.name}"?`, confirmText: t("删除"), cancelText: t("取消"), danger: true }).then((ok) => { if (!ok) return; void call("bot-delete", { project: selBot.name }); setSel(null); }); }}>
               {t("删除机器人")}
             </button>
           </div>

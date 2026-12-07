@@ -81,5 +81,5 @@ test("a link that encloses the project or home folder warns and confirms before 
   const html = renderNode({ ...linkedNode, outsideLinkTarget: "/", outsideLinkEncloses: true });
   assert.match(html, /That folder contains this project or your home folder\./);
   assert.doesNotMatch(renderNode(linkedNode), /contains this project/);
-  assert.match(source, /if \(node\.outsideLinkEncloses && !window\.confirm\(t\("files\.allowEnclosingLinkConfirm"/);
+  assert.match(source, /if \(node\.outsideLinkEncloses && !\(await hostConfirm\(\{\s*message: t\("files\.allowEnclosingLinkConfirm"/);
 });

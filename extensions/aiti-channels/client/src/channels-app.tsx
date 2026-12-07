@@ -16,6 +16,7 @@
  */
 import { useState, useEffect, useRef } from "react";
 import { apiUrl, t, setHostCwd } from "./host-shim";
+import { uiConfirm, uiPrompt } from "@aiti-ai/ext-shared/ui-dialogs";
 import { present, closePanel, usePresent } from "@aiti-ai/ext-shared/ext-float-dock";
 import { PLATFORM_SCHEMAS, platformSchema } from "../../lib/platform-schema.ts";
 import { TabBots, RemoteView } from "./bots";
@@ -572,7 +573,7 @@ function TabConfig() {
       const d = await r.json();
       if (r.status === 409 && d.overwriteRequired) {
         setState({ busy: false });
-        if (window.confirm(t("配置文件已存在。整份重新生成会覆盖现有文件（服务端已自动备份）。确认覆盖？"))) return await genAndSave(true);
+        if (await uiConfirm({ title: t("配置"), message: t("配置文件已存在。整份重新生成会覆盖现有文件（服务端已自动备份）。确认覆盖？"), confirmText: t("继续"), cancelText: t("取消"), danger: true })) return await genAndSave(true);
         return false;
       }
       const ok = !!d.ok && !d.error;
@@ -986,16 +987,17 @@ function TabChannels() {
   }, [state.curInstance, projects.map((p: any) => p.name).join(",")]);
   const editAllow = (pj: string, type: string) => {
     const cur = (allowFrom[pj] || {})[type] || "";
-    const v = window.prompt(`${t("白名单 allow_from")} (${pj} / ${type}; ${t("空=不限，逗号分隔")})`, cur);
-    if (v === null) return;
-    (async () => {
+    void uiPrompt({ title: t("白名单 allow_from"), message: `${pj} / ${type}; ${t("空=不限，逗号分隔")}`, value: cur }).then((v) => {
+      if (v === null) return;
+      (async () => {
       try {
         const body = { platform_allow_from: { ...(allowFrom[pj] || {}), [type]: v.trim() } };
         const r = await fetch(API(`/api/extensions/aiti-channels/mgmt/projects/${encodeURIComponent(pj)}?instance=${encodeURIComponent(state.curInstance)}`), { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
         setState({ msg: r.ok ? `${t("已保存 allow_from")} ${pj}/${type})` : null, error: r.ok ? null : `${t("保存失败")} HTTP ${r.status}` });
         setAllowFrom({ ...allowFrom, [pj]: { ...(allowFrom[pj] || {}), [type]: v.trim() } });
       } catch (e: any) { setState({ error: t("保存失败：") + e.message }); }
-    })();
+      })();
+    });
   };
   const pairs: Array<{ pj: string; type: string }> = [];
   projects.forEach((p: any) => (p.platforms || []).forEach((pl: any) => pairs.push({ pj: p.name, type: pl.type })));
@@ -1082,7 +1084,7 @@ function TabSessions() {
                 onClick={async (e) => {
                   e.stopPropagation();
                   const sid = s.session_key || s.id || "";
-                  if (!s.project || !sid || !window.confirm(`${t("删除会话")} ${sid}？`)) return;
+                  if (!s.project || !sid || !(await uiConfirm({ title: t("删除会话"), message: `${t("删除会话")} ${sid}？`, confirmText: t("删除"), cancelText: t("取消"), danger: true }))) return;
                   setState({ busy: true });
                   try {
                     const r = await fetch(API(`/api/extensions/aiti-channels/mgmt/projects/${encodeURIComponent(s.project)}/sessions/${encodeURIComponent(sid)}?instance=${encodeURIComponent(state.curInstance)}`), { method: "DELETE" });
@@ -1203,7 +1205,7 @@ function RawConfigEditor() {
   const [busy, setBusy] = useState(false);
   const path = (state.status?.cfg?.path) || "~/.config/cc-connect.toml";
   const save = async () => {
-    if (!window.confirm(t("整份写回 config.toml？服务端会先自动备份当前文件。"))) return;
+    if (!(await uiConfirm({ title: t("配置"), message: t("整份写回 config.toml？服务端会先自动备份当前文件。"), confirmText: t("继续"), cancelText: t("取消"), danger: true }))) return;
     setBusy(true);
     try {
       const r = await fetch(API("/api/extensions/aiti-channels/config"), { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ raw }) });
@@ -1239,7 +1241,7 @@ function TabSystemView() {
   // tree-kill, panel-managed lifecycle). The button only shows for that shape.
   const adoptable = !!st.running && !st.runner;
   const adopt = async () => {
-    if (!window.confirm(t("接管会把当前外部进程停止，再由面板托管启动（短暂断线）。继续？"))) return;
+    if (!(await uiConfirm({ title: t("接管"), message: t("接管会把当前外部进程停止，再由面板托管启动（短暂断线）。继续？"), confirmText: t("继续"), cancelText: t("取消"), danger: true }))) return;
     setAdopting(true); setAdoptMsg(null);
     try {
       const stop = await fetch(API(`/api/extensions/aiti-channels/stop?instance=${encodeURIComponent(state.curInstance)}`), { method: "POST" }).then((r) => r.json());
@@ -1346,8 +1348,9 @@ function TopBar() {
     </span>
   );
   const reloadBinary = () => {
-    if (!window.confirm(t("换 bin 重启会中断运行中的会话并加载已安装的新版本。继续？"))) return;
-    void ccAction("restart-cc", t("换 bin 重启"));
+    void uiConfirm({ title: t("换 bin 重启"), message: t("换 bin 重启会中断运行中的会话并加载已安装的新版本。继续？"), confirmText: t("继续"), cancelText: t("取消"), danger: true }).then((ok) => {
+      if (ok) void ccAction("restart-cc", t("换 bin 重启"));
+    });
   };
   const startStop = !running
     ? <button style={{ ...btnStyle, background: "var(--ok, #22c55e)", color: "#fff", border: "none" }} disabled={state.busy} onClick={() => op("start", t("启动"))}><Ic size={13} paths={ICON.play} />{t("启动")}</button>

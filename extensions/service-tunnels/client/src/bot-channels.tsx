@@ -19,6 +19,7 @@
  */
 import { useState, useEffect, useRef } from "react";
 import { useI18n, apiUrl, extSvc, ensureMaterialized, hostCwd } from "./host-shim";
+import { uiConfirm } from "@aiti-ai/ext-shared/ui-dialogs";
 
 type BotRow = { name: string; platforms: string[]; bound: boolean };
 type ChannelInfo = { type: string; bound: boolean; options: Record<string, string> };
@@ -249,7 +250,7 @@ export function BotChannelsColumn() {
   };
 
   const unbindChannel = async (project: string, type: string) => {
-    if (!window.confirm(t("mobile.bcUnbindConfirm"))) return;
+    if (!(await uiConfirm({ title: t("mobile.bcUnbind"), message: t("mobile.bcUnbindConfirm"), confirmText: t("mobile.bcUnbind"), cancelText: t("mobile.cancel"), danger: true }))) return;
     setBusy(true); setErr("");
     try {
       await post("/api/extensions/aiti-channels/platform-unbind", { project, type });
@@ -263,7 +264,7 @@ export function BotChannelsColumn() {
   // No restart: the mgmt DELETE applies to the running instance, and a
   // config-only project is removed from config.toml directly.
   const deleteProject = async (name: string) => {
-    if (!window.confirm(t("mobile.bcDeleteProjectConfirm", { name }))) return;
+    if (!(await uiConfirm({ title: t("mobile.bcDeleteProject"), message: t("mobile.bcDeleteProjectConfirm", { name }), confirmText: t("mobile.bcDeleteProject"), cancelText: t("mobile.cancel"), danger: true }))) return;
     setBusy(true); setErr(""); setMsg("");
     try {
       await post("/api/extensions/aiti-channels/bot-delete", { project: name });

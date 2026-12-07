@@ -16,9 +16,9 @@ test("a dirty draft is confirmed before another profile replaces it", () => {
   // The list's profile is the saved baseline, so every draft discard path asks first.
   for (const start of ["const selectProfile", "const beginCreate", "const beginDuplicate"]) {
     const block = source.slice(source.indexOf(start), source.indexOf("\n  };", source.indexOf(start)));
-    assert.match(block, /if \([^\n]*!confirmDiscardDraft\(\)\) return;/, start);
+    assert.match(block, /confirmDiscardDraft\(\(\) => \{/, start);
   }
-  assert.match(source, /window\.confirm\(t\("settings\.discardChanges"\)\)/);
+  assert.match(source, /hostConfirm\(\{\s*message: t\("settings\.discardChanges"\)/);
   assert.match(source, /onDirtyChange\?\.\(dirty\)/);
   // A tool switched off and on again goes last; the allow-list is the same.
   assert.match(source, /!sameSettingsDraft\(withSortedTools\(draft\), withSortedTools\(savedDraft\)\)/);
@@ -252,7 +252,7 @@ test("places duplicate and delete immediately before the enabled switch", () => 
 });
 
 test("confirms deletion and limits it to writable profiles", () => {
-  assert.match(source, /window\.confirm\(t\("agents\.deleteConfirm", \{ name: selected\.displayName \}\)\)/);
+  assert.match(source, /hostConfirm\(\{[\s\S]*?t\("agents\.deleteConfirm", \{ name: selected\.displayName \}\)/);
   assert.match(source, /selected && isWritableScope\(selected\.scope\) && mode === "edit"/);
   assert.match(source, /method: "DELETE"/);
 });

@@ -6,6 +6,10 @@ import type { LocalePlugin } from "../types.ts";
  */
 export const enMessages = {
   "common.ok": "OK",
+  "common.confirm": "Confirm",
+  "common.discard": "Discard",
+  "common.confirmTitle": "Please confirm",
+  "common.cancel": "Cancel",
   "common.language": "Language",
   "common.models": "Models",
   "common.skills": "Skills",
@@ -706,6 +710,8 @@ export const enMessages = {
   "sidebar.showInFileManager": "Show in file manager",
   "sidebar.openInExplorerRemoteOnly": "Only available when Pi Web runs on this computer",
   "sidebar.openInExplorerUnsupported": "Not supported on this platform",
+  "sidebar.openInExplorerNoDesktop": "No desktop is logged in on this computer, so there is nowhere to open a window",
+  "sidebar.openInExplorerNoBridge": "The desktop belongs to another user, and Pi Web may not open windows there",
   "sidebar.searchFiles": "Search files",
   "sidebar.searchFilesPlaceholder": "Search files…",
   "sidebar.searchingFiles": "Searching…",

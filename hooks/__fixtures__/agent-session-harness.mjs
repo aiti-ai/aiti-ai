@@ -82,6 +82,9 @@ export async function renderSession(t, {
   const saved = { fetch: globalThis.fetch, EventSource: globalThis.EventSource, document: globalThis.document, window: globalThis.window };
   globalThis.document ??= Object.assign(new EventTarget(), { visibilityState: "visible" });
   globalThis.window ??= new EventTarget();
+  // Live forwarders: the hook schedules retries through window.setTimeout and mock timers replace the global.
+  globalThis.window.setTimeout ??= (...args) => globalThis.setTimeout(...args);
+  globalThis.window.clearTimeout ??= (id) => globalThis.clearTimeout(id);
   mock.timers.enable({ apis: ["setTimeout", "setInterval"] });
 
   const server = {

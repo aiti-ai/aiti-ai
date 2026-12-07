@@ -14,6 +14,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { apiUrl, extSvc, extEnsureMaterialized, extOnSvcChange, openFile, getLocale, createPortal } from "./host-shim";
 import { ct, currentLocale } from "./comp-i18n";
+import { uiConfirm } from "@aiti-ai/ext-shared/ui-dialogs";
 import { createGitOpsApi } from "@aiti-ai/ext-shared/git-ops-client/api";
 // ⚠ Create the api instance inside the hook only (never at module level: under the
 // folder-browser → git-toolbar cycle a module-level const hits the TDZ "Cannot access before
@@ -194,11 +195,11 @@ export function GitBar(p: {
       </span>
       {/* SyncBar: ↑ahead ↓behind */}
       {ab && ab[0] > 0 ? (
-        <button type="button" disabled={syncBusy} title={ct("git.pushTitle")} onClick={() => { if (window.confirm(ct("git.pushConfirm", { count: ab[0] }))) void runSync("push"); }}
+        <button type="button" disabled={syncBusy} title={ct("git.pushTitle")} onClick={() => { void uiConfirm({ title: ct("git.pushTitle"), message: ct("git.pushConfirm", { count: ab[0] }), confirmText: ct("git.pushTitle"), cancelText: ct("files.cancel") }).then((ok) => { if (ok) void runSync("push"); }); }}
           style={syncBtnStyle()}>{ab[0]}<MiArrowUpSmall /></button>
       ) : null}
       {ab && ab[1] > 0 ? (
-        <button type="button" disabled={syncBusy} title={ct("git.pullTitle")} onClick={() => { if (window.confirm(ct("git.pullConfirm", { count: ab[1] }))) void runSync("pull"); }}
+        <button type="button" disabled={syncBusy} title={ct("git.pullTitle")} onClick={() => { void uiConfirm({ title: ct("git.pullTitle"), message: ct("git.pullConfirm", { count: ab[1] }), confirmText: ct("git.pullTitle"), cancelText: ct("files.cancel") }).then((ok) => { if (ok) void runSync("pull"); }); }}
           style={syncBtnStyle()}><MiArrowDownSmall />{ab[1]}</button>
       ) : null}
       {ab && ab[0] === 0 && ab[1] === 0 ? <span style={{ color: "var(--text-dim)", fontSize: 10, fontFamily: "var(--font-mono)" }}>✓</span> : null}
@@ -359,7 +360,7 @@ export function CommitDialog(p: { root: string; dirtyFiles: { xy: string; path: 
 
   const genMessage = useCallback(async () => {
     if (aiBusy || checked.size === 0) return;
-    if (message.trim() && !window.confirm(ct("git.aiMessageOverwrite"))) return;
+    if (message.trim() && !(await uiConfirm({ title: ct("git.commitTitle"), message: ct("git.aiMessageOverwrite"), confirmText: ct("git.commitBtn"), cancelText: ct("files.cancel") }))) return;
     setAiBusy(true); setAiPending(false); setError(null);
     try {
       // basePath is derived from apiUrl (the host-shim may prefix /dev etc.); origin is this

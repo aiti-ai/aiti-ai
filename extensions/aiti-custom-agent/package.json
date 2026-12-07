@@ -18,7 +18,7 @@
     ]
   },
   "scripts": {
-    "build:client": "node -e \"const fs=require('fs');fs.mkdirSync('dist',{recursive:true});fs.copyFileSync('client/src/custom-agent-client.mjs','dist/custom-agent-client.mjs')\"",
+    "build:client": "node tools/build-client.mjs",
     "deploy": "node tools/deploy.mjs"
   },
   "piWeb": { "protocol": "1.0", "extensions": [{ "id": "aiti-custom-agent", "entry": "./index.ts" }] },

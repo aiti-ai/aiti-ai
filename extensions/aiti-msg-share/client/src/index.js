@@ -7,6 +7,7 @@
  * stops at URL generation.
  */
 import QRCode from "qrcode";
+import { uiPrompt } from "@aiti-ai/ext-shared/ui-dialogs";
 
 const RECENT_KEY = "pi-web:recent-share-targets";
 const API = (path) => `/api/extensions/aiti-msg-share/${path}`;
@@ -969,10 +970,11 @@ function managerDialog() {
           h("div", null, h("div", { style: { color: "var(--text-muted, #8b909b)", fontSize: 11, padding: "6px" } }, shareT("share.allTargets", { n: state.targets.length })), ...groups.all.map(item))),
         h("div", { style: { borderTop: "1px solid var(--border, #34363c)", padding: 8, display: "flex", gap: 6 } },
           btn(shareT("share.importSxcu"), () => {
-            const text = window.prompt(shareT("share.importPrompt"));
-            if (!text) return;
-            void getJSON("import-sxcu", { method: "POST", headers: { "content-type": "application/json" },
-              body: JSON.stringify({ config: text }) }).then(() => refresh()).catch((e) => set({ error: e.message }));
+            void uiPrompt({ message: shareT("share.importPrompt") }).then((text) => {
+              if (!text) return;
+              void getJSON("import-sxcu", { method: "POST", headers: { "content-type": "application/json" },
+                body: JSON.stringify({ config: text }) }).then(() => refresh()).catch((e) => set({ error: e.message }));
+            });
           }),
           btn(shareT("share.clearRecent"), () => { recentClear(); emit(); }))),
       form),

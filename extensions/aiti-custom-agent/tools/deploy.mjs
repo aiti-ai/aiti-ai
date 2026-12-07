@@ -1,11 +1,14 @@
 #!/usr/bin/env node
 /** 部署 aiti-custom-agent 到 ~/.pi/web{,-dev}/extensions/（默认双写；--prod 仅 prod、--dev 仅 dev；文件集须与部署树一致）。 */
 import { cpSync, existsSync, mkdirSync } from "node:fs";
+import { execFileSync } from "node:child_process";
 import { join, dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { notifyReconcile } from "@aiti-ai/ext-shared/reconcile-deps";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
+// 1) Build the client bundle first: the entry imports @aiti-ai/ext-shared modules.
+execFileSync(process.execPath, [join(root, "tools", "build-client.mjs")], { cwd: root, stdio: "inherit" });
 // 目标：默认双写 web + web-dev；--prod 仅 prod、--dev 仅 dev（向后兼容旧单边用法）
 const prod = process.argv.includes("--prod");
 const devOnly = process.argv.includes("--dev");
@@ -20,9 +23,9 @@ for (const base of bases) {
   for (const f of ["index.ts", "generic-handle.ts", "core.cjs", "package.json"]) {
     if (existsSync(join(root, f))) cpSync(join(root, f), join(dest, f));
   }
-  // 管理面板 client（零构建原生 h()）
+  // Panel client (esbuild bundle output; the zero-build path is gone)
   mkdirSync(join(dest, "dist"), { recursive: true });
-  cpSync(join(root, "client", "src", "custom-agent-client.mjs"), join(dest, "dist", "custom-agent-client.mjs"));
+  cpSync(join(root, "dist", "custom-agent-client.mjs"), join(dest, "dist", "custom-agent-client.mjs"));
   // 工具条图标（线图库 _shared/icons，禁 emoji；清单须覆盖引用全集）
   console.log(`[deploy] aiti-custom-agent → ${dest}`);
 }

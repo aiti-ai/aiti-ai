@@ -617,6 +617,8 @@ export default {
       "分配失败：": "Allocation failed: ",
       "创建失败：": "Create failed: ",
       "删除": "Delete",
+      "继续": "Continue",
+      "确定": "OK",
       "原版": "Original admin",
       "发消息": "Send message",
       "发送失败：": "Send failed: ",
