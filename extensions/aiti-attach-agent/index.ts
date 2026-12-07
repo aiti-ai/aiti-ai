@@ -77,6 +77,9 @@ export class AttachSessionHandle {
   private aliveFlag = false;
   private running = false;
   private model: { id: string; provider: string } | undefined;
+  /** The TUI agent's reasoning level as last reported (undefined = not known yet); the host
+   *  state read answers it only when known, so an unknown level falls back to the transcript. */
+  private thinkingLevel: string | undefined;
 
   readonly cwd: string;
 
@@ -143,8 +146,17 @@ export class AttachSessionHandle {
 
   private async refreshModelSnapshot(): Promise<void> {
     try {
-      const st = await this.request<{ model?: { id: string; provider: string }; isStreaming?: unknown }>({ type: "get_state" });
+      const st = await this.request<{
+        model?: { id: string; provider: string };
+        thinkingLevel?: unknown;
+        isStreaming?: unknown;
+      }>({ type: "get_state" });
       if (st?.model) this.model = st.model;
+      // A running TUI never re-announces the level it restored at start; the connect
+      // snapshot is the only chance to learn it.
+      if (typeof st?.thinkingLevel === "string" && st.thinkingLevel) {
+        this.thinkingLevel = st.thinkingLevel;
+      }
       // 连接播种运行态（2026-09-14 修复）：pi 侧正在跑时，新 handle 此前只靠后续
       // agent_start/end 事件维护 running——连接后到下个 agent_start 之前恒 false。
       // 侧栏桥 watcher（lib/session/bridge-running.ts）连接时会用 get_state.isStreaming
@@ -232,6 +244,12 @@ export class AttachSessionHandle {
       if (msg.type === "agent_start" || msg.type === "turn_start") this.running = true;
       if (msg.type === "agent_settled" || msg.type === "agent_end") this.running = false;
       if (msg.type === "model_select" && msg.model) this.model = msg.model as { id: string; provider: string };
+      // pi announces the level it actually applied (post-clamp) on every change, including
+      // the one the page's own set_thinking_level triggers.
+      if ((msg.type === "thinking_level_changed" || msg.type === "thinking_level_select")
+        && typeof msg.level === "string") {
+        this.thinkingLevel = msg.level;
+      }
       this.emit(msg);
     }
   }
@@ -405,6 +423,11 @@ export class AttachSessionHandle {
     return this.model;
   }
 
+  /** Live reasoning level of the attached agent (undefined = not reported yet). */
+  getThinkingLevel(): string | undefined {
+    return this.thinkingLevel;
+  }
+
   // ---- capability-gated ------------------------------------------------------
 
   async steer(text: string): Promise<void> {
@@ -427,6 +450,8 @@ export class AttachSessionHandle {
   }
 
   setThinkingLevel(level: string): void {
+    // Optimistic until the TUI reports the clamped level back.
+    this.thinkingLevel = level;
     void this.request({ type: "set_thinking_level", level }).catch(() => {});
   }
 
