@@ -1,6 +1,6 @@
 {
   "name": "@aiti-ai/session-manager",
-  "version": "0.2.31",
+  "version": "0.2.32",
   "type": "module",
   "homepage": "https://aiti.pw/extensions/session-manager.html",
   "description": "Cross-project session panel — tag tree + colors / favorites / search / archive / kanban / new-session branch·Worktree picker / history parsing for 23 agent families / DockStack orchestration",
@@ -34,9 +34,17 @@
       "session-tags.json"
     ]
   },
-  "piWeb": { "protocol": "1.0", "extensions": [{ "id": "session-manager", "entry": "./index.ts" }] },
+  "piWeb": {
+    "protocol": "1.0",
+    "extensions": [
+      {
+        "id": "session-manager",
+        "entry": "./index.ts"
+      }
+    ]
+  },
   "license": "MIT",
-  "contentHash": "0cab44ff15b90463",
+  "contentHash": "302ab9b90833d128",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/aiti-ai/aiti-ai.git",

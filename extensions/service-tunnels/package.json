@@ -1,6 +1,6 @@
 {
   "name": "@aiti-ai/aiti-service-tunnels",
-  "version": "0.3.98",
+  "version": "0.3.99",
   "type": "module",
   "aiti": {
     "kind": "ext",
@@ -37,8 +37,16 @@
       "expose-inject.json"
     ]
   },
-  "piWeb": { "protocol": "1.0", "extensions": [{ "id": "service-tunnels", "entry": "./index.ts" }] },
-  "contentHash": "00f752a0670b635d",
+  "piWeb": {
+    "protocol": "1.0",
+    "extensions": [
+      {
+        "id": "service-tunnels",
+        "entry": "./index.ts"
+      }
+    ]
+  },
+  "contentHash": "7c844ec726fa4f3d",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/aiti-ai/aiti-ai.git",
