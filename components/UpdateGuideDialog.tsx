@@ -5,6 +5,7 @@ import { useI18n } from "@/hooks/useI18n";
 import type { MessageKey } from "@/lib/i18n/types";
 import { useIsMobile } from "@/hooks/useIsMobile";
 import type { AppInstallMode, AppUpdateResponse } from "@/lib/api-types";
+import { copyText } from "@/lib/clipboard";
 
 interface Props {
   update: AppUpdateResponse;
@@ -59,7 +60,8 @@ export function UpdateGuideDialog({ update, onClose }: Props) {
 
   const copySteps = async () => {
     try {
-      await navigator.clipboard.writeText(steps);
+      // Works inside a frame too (execCommand fallback); the label only flips on success.
+      await copyText(steps);
       setCopied(true);
       setTimeout(() => setCopied(false), 1500);
     } catch {
