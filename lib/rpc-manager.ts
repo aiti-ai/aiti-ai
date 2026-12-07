@@ -28,7 +28,7 @@ import {
 import { invalidateModelsCache } from "./models-cache.ts";
 import { invalidateModelRuntimeWithExtensions } from "./model-runtime.ts";
 import { hasLiveDetachedRuns } from "./subagent-detached.ts";
-import { resolveVisibleModels, selectInitialModelScope } from "./model-scope.ts";
+import { resolveVisibleModels, selectInitialModelScope, filterDisabledFromScope } from "./model-scope.ts";
 import { findDeferredModel, findDeferredStartupModel, rememberProviderModels } from "./deferred-provider-models.ts";
 import { isBlockingExtensionUiRequest } from "./extension-ui-queue.ts";
 import {
@@ -1261,7 +1261,7 @@ async function startReservedRpcSession(
       try { return getExtRegistry().collectAgentToolsWith({ sessionId: sessionManagerId, cwd: sessionCwd }, options.enableExtTools); } catch (e) { console.error("[pi-web] collectAgentTools failed:", e instanceof Error ? e.message : e); return []; }
     })();
     const enabledModels = services.settingsManager.getEnabledModels();
-    const scope = await resolveVisibleModels(services.modelRuntime, enabledModels);
+    const scope = filterDisabledFromScope(await resolveVisibleModels(services.modelRuntime, enabledModels));
     // A provider an extension registers only at session_start (lib/deferred-provider-models.ts)
     // has no model in this runtime yet: build on the default, switch once extensions are bound.
     const deferredInitialModel = initialModel && !services.modelRuntime.getModel(initialModel.provider, initialModel.modelId)
