@@ -12,6 +12,7 @@
  */
 import { useState, useEffect, useCallback } from "react";
 import { apiUrl, t } from "./host-shim";
+import { uiConfirm, uiPrompt } from "@aiti-ai/ext-shared/ui-dialogs";
 import { btnStyle, cardStyle, inp, sectionTitle, chip, Ic, ICON } from "./channels-app";
 import { platformSchema } from "../../lib/platform-schema.ts";
 
@@ -106,12 +107,13 @@ export function TabCron({ instance }: { instance: string }) {
             {j.last_error && <span style={{ fontSize: 11, color: "#ea580c", flex: 1, minWidth: 160, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{j.last_error}</span>}
             <span style={{ marginLeft: "auto", display: "flex", gap: 6 }}>
               <button style={btnStyle} onClick={() => {
-                const v = window.prompt(`${t("cron expression (current ")} ${j.cron_expr})`, j.cron_expr);
-                if (v && v.trim()) void act(`cron/${encodeURIComponent(j.id)}`, "PATCH", t("Expression updated"), undefined, { cron_expr: v.trim() });
+                void uiPrompt({ title: t("Expr"), message: `${t("cron expression (current ")} ${j.cron_expr})`, value: j.cron_expr }).then((v) => {
+                  if (v && v.trim()) void act(`cron/${encodeURIComponent(j.id)}`, "PATCH", t("Expression updated"), undefined, { cron_expr: v.trim() });
+                });
               }}>{t("Expr")}</button>
               <button style={btnStyle} onClick={() => void act(`cron/${encodeURIComponent(j.id)}/exec`, "POST", t("Triggered"))}>{t("run")}</button>
               <button style={btnStyle} onClick={() => void act(`cron/${encodeURIComponent(j.id)}`, "PATCH", j.enabled ? t("Paused") : t("Resumed"))}>{j.enabled ? t("pause") : t("resume")}</button>
-              <button style={{ ...btnStyle, color: "#dc2626" }} onClick={() => { if (window.confirm(t("Delete this cron job?"))) void act(`cron/${encodeURIComponent(j.id)}`, "DELETE", t("Deleted")); }}>{t("Del")}</button>
+              <button style={{ ...btnStyle, color: "#dc2626" }} onClick={() => { void uiConfirm({ title: t("删除"), message: t("Delete this cron job?"), confirmText: t("删除"), cancelText: t("取消"), danger: true }).then((ok) => { if (ok) void act(`cron/${encodeURIComponent(j.id)}`, "DELETE", t("Deleted")); }); }}>{t("Del")}</button>
             </span>
           </div>
           <div style={{ ...hintBox, whiteSpace: "pre-wrap", wordBreak: "break-word" }}>{(j.prompt || j.exec || "").slice(0, 200)}</div>
@@ -202,7 +204,7 @@ export function TabProviders({ instance, projects }: { instance: string; project
           {p.model && <span style={chip("rgba(127,127,127,0.12)", "var(--text-muted, #6b7280)")}>{p.model}</span>}
           {p.base_url && <span style={{ ...hintBox, fontFamily: "monospace" }}>{p.base_url}</span>}
           <button style={{ ...btnStyle, marginLeft: "auto", color: "#dc2626" }}
-            onClick={() => { if (window.confirm(`${t("Delete global provider")} ${p.name}?`)) void call(() => mgmt(instance, "DELETE", `providers/${encodeURIComponent(p.name)}`), t("Deleted")); }}><Ic size={13} paths={ICON.trash} /></button>
+            onClick={() => { void uiConfirm({ title: t("删除"), message: `${t("Delete global provider")} ${p.name}?`, confirmText: t("删除"), cancelText: t("取消"), danger: true }).then((ok) => { if (ok) void call(() => mgmt(instance, "DELETE", `providers/${encodeURIComponent(p.name)}`), t("Deleted")); }); }}><Ic size={13} paths={ICON.trash} /></button>
         </div>
       ))}
       {/* per-project */}
@@ -217,7 +219,7 @@ export function TabProviders({ instance, projects }: { instance: string; project
               {info.active === p.name && <span style={chip("rgba(34,197,94,0.15)", "#16a34a")}>{t("active")}</span>}
               <span style={{ marginLeft: "auto", display: "flex", gap: 6 }}>
                 {info.active !== p.name && <button style={btnStyle} onClick={() => void call(() => mgmt(instance, "POST", `projects/${encodeURIComponent(pj)}/providers/${encodeURIComponent(p.name)}/activate`), t("Activated"))}>{t("Activate")}</button>}
-                <button style={{ ...btnStyle, color: "#dc2626" }} onClick={() => { if (window.confirm(`${t("Remove project provider")} ${p.name}?`)) void call(() => mgmt(instance, "DELETE", `projects/${encodeURIComponent(pj)}/providers/${encodeURIComponent(p.name)}`), t("Removed")); }}><Ic size={13} paths={ICON.trash} /></button>
+                <button style={{ ...btnStyle, color: "#dc2626" }} onClick={() => { void uiConfirm({ title: t("删除"), message: `${t("Remove project provider")} ${p.name}?`, confirmText: t("删除"), cancelText: t("取消"), danger: true }).then((ok) => { if (ok) void call(() => mgmt(instance, "DELETE", `projects/${encodeURIComponent(pj)}/providers/${encodeURIComponent(p.name)}`), t("Removed")); }); }}><Ic size={13} paths={ICON.trash} /></button>
               </span>
             </div>
           ))}
@@ -618,8 +620,9 @@ export function ProjectDetailPanel({ instance, project, onClose, onAddBot }: { i
                 : <button style={btnStyle} onClick={() => void call(`projects/${encodeURIComponent(project)}/heartbeat/resume`, "POST", undefined, t("Resumed"))}>{t("resume")}</button>}
               <button style={btnStyle} onClick={() => void call(`projects/${encodeURIComponent(project)}/heartbeat/run`, "POST", undefined, t("Triggered"))}>{t("run")}</button>
               <button style={btnStyle} onClick={() => {
-                const v = window.prompt(t("Heartbeat interval (min)"), String(hb.interval_mins || ""));
-                if (v && Number(v) > 0) void call(`projects/${encodeURIComponent(project)}/heartbeat/interval`, "POST", { minutes: Number(v) }, t("Interval updated"));
+                void uiPrompt({ title: t("Interval"), message: t("Heartbeat interval (min)"), value: String(hb.interval_mins || "") }).then((v) => {
+                  if (v && Number(v) > 0) void call(`projects/${encodeURIComponent(project)}/heartbeat/interval`, "POST", { minutes: Number(v) }, t("Interval updated"));
+                });
               }}>{t("Interval")}</button>
             </>}
             {hb.last_error && <span style={{ fontSize: 11, color: "#ea580c" }}>{hb.last_error}</span>}
@@ -636,7 +639,7 @@ export function ProjectDetailPanel({ instance, project, onClose, onAddBot }: { i
               <span style={{ fontSize: 12 }}>{b.channel_name || b.channel_key}</span>
               <span style={chip("rgba(99,102,241,0.12)", "var(--accent, #6366f1)")}>{b.workspace}</span>
               <button style={{ ...btnStyle, marginLeft: "auto", color: "#dc2626" }}
-                onClick={() => { if (window.confirm(`${t("Unbind")} ${b.channel_key}?`)) void call(`projects/${encodeURIComponent(project)}/workspaces/${encodeURIComponent(b.channel_key)}`, "DELETE", undefined, t("Unbound")); }}>{t("Unbind")}</button>
+                onClick={() => { void uiConfirm({ title: t("解绑"), message: `${t("Unbind")} ${b.channel_key}?`, confirmText: t("解绑"), cancelText: t("取消"), danger: true }).then((ok) => { if (ok) void call(`projects/${encodeURIComponent(project)}/workspaces/${encodeURIComponent(b.channel_key)}`, "DELETE", undefined, t("Unbound")); }); }}>{t("Unbind")}</button>
             </div>
           ))}
           <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
@@ -656,7 +659,7 @@ export function ProjectDetailPanel({ instance, project, onClose, onAddBot }: { i
         <span style={{ fontSize: 12, color: "#dc2626", fontWeight: 700 }}>{t("Danger zone")}</span>
         <span style={hintBox}>{t("Delete the project (all platforms and session mappings)")}</span>
         <button style={{ ...btnStyle, color: "#dc2626", borderColor: "rgba(239,68,68,0.4)" }} disabled={busy}
-          onClick={() => { if (window.confirm(`${t("Confirm project deletion")} ${project}?`)) void call(`projects/${encodeURIComponent(project)}`, "DELETE", undefined, t("Deleted (applies after instance restart)")); }}>
+          onClick={() => { void uiConfirm({ title: t("删除"), message: `${t("Confirm project deletion")} ${project}?`, confirmText: t("删除"), cancelText: t("取消"), danger: true }).then((ok) => { if (ok) void call(`projects/${encodeURIComponent(project)}`, "DELETE", undefined, t("Deleted (applies after instance restart)")); }); }}>
           <Ic size={13} paths={ICON.trash} /> {t("Delete project")}
         </button>
       </div>
@@ -713,7 +716,7 @@ export function ProjectBotsTab({ instance, project, detail, busy, editBot, setEd
                 {editing && editBot === p.type ? t("收起") : t("Edit")}
               </button>
               <button type="button" style={{ ...btnStyle, color: "#dc2626", borderColor: "rgba(239,68,68,0.4)", fontSize: 11 }}
-                onClick={() => { if (window.confirm(`${t("移除 Bot")} ${p.type}？`)) void (async () => { const r = await fetch(API(`/api/extensions/aiti-channels/bot-platform-remove?instance=${encodeURIComponent(instance)}`), { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ project, type: p.type }) }).then((x) => x.json()).catch(() => null); if (r && r.ok) { void reload(); } else setErr((r && r.error) || "remove failed"); })(); }}>
+                onClick={() => { void uiConfirm({ title: t("删除"), message: `${t("移除 Bot")} ${p.type}？`, confirmText: t("删除"), cancelText: t("取消"), danger: true }).then((ok) => { if (!ok) return; void (async () => { const r = await fetch(API(`/api/extensions/aiti-channels/bot-platform-remove?instance=${encodeURIComponent(instance)}`), { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ project, type: p.type }) }).then((x) => x.json()).catch(() => null); if (r && r.ok) { void reload(); } else setErr((r && r.error) || "remove failed"); })(); }); }}>
                 <Ic size={12} paths={ICON.trash} />
               </button>
             </div>

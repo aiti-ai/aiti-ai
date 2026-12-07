@@ -19,6 +19,7 @@ import {
   panelStyle, btnStyle, chipStyle, inputStyle, scrollLayerStyle, badgeStyle, fmtTime,
 } from "./common";
 import { toAbsPath } from "./trace-files-row.pure";
+import { uiAlert, uiConfirm } from "@aiti-ai/ext-shared/ui-dialogs";
 
 function RefreshSvg() {
   return (
@@ -586,27 +587,27 @@ function renderTimeline(props?: any, face?: string): any { bindSession(props);
     if (!store) return;
     // 逐 op patch 式部分回滚（§6.3/M4-1）：只反应用本 op 的文件变更，不整树 reset——
     // 对共享工作区（并行会话/用户手改）更安全；partial 仓（before=null）不可逆向，提示最早可恢复点
-    if (!store.before) { (window as any).alert(t("gt.timeline.partialHint") || "该 op 为首触（无 before），最早可恢复点为其 after 提交"); return; }
-    if (!(window as any).confirm(t("gt.timeline.confirm"))) return;
+    if (!store.before) { void uiAlert({ title: t("gt.timeline.rollback"), message: t("gt.timeline.partialHint") || "该 op 为首触（无 before），最早可恢复点为其 after 提交", kind: "warn" }); return; }
+    if (!(await uiConfirm({ title: t("gt.timeline.rollback"), message: t("gt.timeline.confirm"), confirmText: t("gt.timeline.rollback"), danger: true }))) return;
     const r = await apiPost("/rollback-partial", {
       storeRoot: store.root, sessionId,
       base: store.before, target: store.after,
       files: store.paths || [], hunkIdx: [],
     });
     if (r && r.ok) load();
-    else (window as any).alert((r && r.error) || "rollback failed");
+    else void uiAlert({ title: t("gt.timeline.rollback"), message: (r && r.error) || "rollback failed", kind: "error" });
   }
   // 撤销回撤：对回撤行 stores[].before→after（= safety→记账 commit 的回撤净效果）反向 patch，
   // 恢复到回撤前状态；自身也走 trace 记账（方案 §7：回撤全程双向可逆）。
   async function undoLedgerRollback(store: any) {
-    if (!store.before || !store.after) { (window as any).alert(t("gt.timeline.partialHint") || "无可逆基线"); return; }
-    if (!(window as any).confirm(t("gt.timeline.confirm"))) return;
+    if (!store.before || !store.after) { void uiAlert({ message: t("gt.timeline.partialHint") || "无可逆基线", kind: "warn" }); return; }
+    if (!(await uiConfirm({ title: t("gt.timeline.rollback"), message: t("gt.timeline.confirm"), confirmText: t("gt.timeline.rollback"), danger: true }))) return;
     const r = await apiPost("/rollback-reversed", {
       storeRoot: store.root, sessionId,
       refs: [{ op: -1, before: store.before, after: store.after }],
     });
     if (r && r.ok) load();
-    else (window as any).alert((r && r.error) || "撤销回撤失败");
+    else void uiAlert({ message: (r && r.error) || "撤销回撤失败", kind: "error" });
   }
   // ── Unified git-review opener. aiti-git-review is a lazy extension (ui.clientImmediately:false):
   // its "aiti-git-review.open" service and __aitiGitReviewOpen global only exist after its client
@@ -658,8 +659,8 @@ function renderTimeline(props?: any, face?: string): any { bindSession(props);
     const filesN = (x: any) => (x.files ? x.files.M + x.files.A + x.files.D : 0);
     const s = store || stores.find((x: any) => x.before && filesN(x) > 0)
       || stores.find((x: any) => x.before && x.after && x.before !== x.after) || stores[0];
-    if (!s || !s.after) { (window as any).alert(t("gt.timeline.empty")); return; }
-    if (!s.before) { (window as any).alert(t("gt.timeline.partialHint")); return; } // 纯基线 op：无 before 可看 diff
+    if (!s || !s.after) { void uiAlert({ message: t("gt.timeline.empty"), kind: "warn" }); return; }
+    if (!s.before) { void uiAlert({ message: t("gt.timeline.partialHint"), kind: "warn" }); return; } // baseline-only op: no before side to diff
     const sid = op.sessionId || sessionId || getSessionId();
     const payload: any = { source: "trace", storeRoot: s.root, sessionId: sid, base: s.before, target: s.after };
     if (files && files.length) payload.files = files;
@@ -678,9 +679,9 @@ function renderTimeline(props?: any, face?: string): any { bindSession(props);
     const opsA = groups[first] || []; const opsB = groups[last] || opsA;
     const a0 = opsA.map(groupAnchor).find((x: any) => x && (x.before || x.after));
     const bN = [...opsB].reverse().map(groupAnchor).find((x: any) => x && x.after);
-    if (!a0 || !bN || !bN.after) { (window as any).alert(t("gt.timeline.empty")); return; }
+    if (!a0 || !bN || !bN.after) { void uiAlert({ message: t("gt.timeline.empty"), kind: "warn" }); return; }
     const base = a0.before || a0.after;
-    if (base === bN.after) { (window as any).alert(t("gt.timeline.empty")); return; }
+    if (base === bN.after) { void uiAlert({ message: t("gt.timeline.empty"), kind: "warn" }); return; }
     const sid = opsA[0]?.sessionId || sessionId || getSessionId();
     const label = nums.length === 1 ? ("prompt #" + first) : ("prompt #" + first + " - #" + last + "（含中间连续组）");
     const payload: any = { source: "trace", storeRoot: a0.root || bN.root, sessionId: sid, base, target: bN.after, label };
@@ -1390,7 +1391,7 @@ export function ForkDialogSlot(): any {
 
   async function doRollback() {
     const groups = collectRefs();
-    if (groups.length === 0) { (window as any).alert("no restorable baseline"); return; }
+    if (groups.length === 0) { void uiAlert({ message: "no restorable baseline", kind: "warn" }); return; }
     setSt({ ...st, busy: "rollback", fail: null });
     let applied = 0; let failed: any = null; const skipped: any[] = []; let safety: string = ""; let rollback: string = "";
     for (const g of groups) {
@@ -1408,7 +1409,7 @@ export function ForkDialogSlot(): any {
     }
     if (skipped.length) {
       // 方案 §7：成功回撤但跳过 gap（无基线）op 时明示，避免用户误以为全部撤净
-      (window as any).alert(t("gt.fork.skippedHint", { n: String(skipped.length) }));
+      void uiAlert({ message: t("gt.fork.skippedHint", { n: String(skipped.length) }), kind: "warn" });
     }
     resolveFork({ action: "rollback", done: t("gt.fork.done") });
   }

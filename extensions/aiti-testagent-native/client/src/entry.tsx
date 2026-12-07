@@ -8,6 +8,7 @@
 import { useEffect, useState } from "react";
 import { __setCtx, apiUrl, t } from "./host-shim";
 import { useGate, DockBody, openFloat, closePanel, seedDockDefault } from "@aiti-ai/ext-shared/ext-float-dock";
+import { uiAlert } from "@aiti-ai/ext-shared/ui-dialogs";
 
 const WT_KEY = "aiti-testagent-native:panel";
 
@@ -86,7 +87,7 @@ function renderWTPanel(face: "float" | { dock: "right-panel" }) {
 
   const doAttach = async (pid: number) => {
     setBusy(`attach:${pid}`);
-    try { await api("POST", "/attach", { pid }); await refresh(); } catch (e) { alert(String(e)); }
+    try { await api("POST", "/attach", { pid }); await refresh(); } catch (e) { void uiAlert({ message: String(e), kind: "error" }); }
     setBusy("");
   };
   const doDetach = async (session_id: string) => {
@@ -95,7 +96,7 @@ function renderWTPanel(face: "float" | { dock: "right-panel" }) {
       await api("POST", "/detach", { session_id });
       if (subId) { setSubId(""); setEvents([]); }
       await refresh();
-    } catch (e) { alert(String(e)); }
+    } catch (e) { void uiAlert({ message: String(e), kind: "error" }); }
     setBusy("");
   };
   const doWatch = async () => {
@@ -105,7 +106,7 @@ function renderWTPanel(face: "float" | { dock: "right-panel" }) {
       await api("POST", "/watch", { session_id: sid, module: wmod, func_glob: wfn });
       const j = await api("POST", "/subscribe", { session_id: sid });
       setSubId(j.sub_id || "");
-    } catch (e) { alert(String(e)); }
+    } catch (e) { void uiAlert({ message: String(e), kind: "error" }); }
     setBusy("");
   };
 

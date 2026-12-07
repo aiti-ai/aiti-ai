@@ -17,6 +17,7 @@
 
 import { createMeter, ICON_AI } from "./core.mjs";
 import { extDisplayName, primeExtRegistry } from "@aiti-ai/ext-shared/ext-display-names";
+import { uiAlert } from "@aiti-ai/ext-shared/ui-dialogs";
 
 export default function register(ctx) {
   primeExtRegistry((p) => ctx.apiUrl ? ctx.apiUrl(p) : p); // self-description registry (no central table)
@@ -76,7 +77,7 @@ export default function register(ctx) {
         let reportJson = "{}";
         try { reportJson = JSON.stringify(api.report()); } catch (e) {}
         const fail = () => {
-          alert("aiti-helper 未安装或物化失败，无法唤起 AI。\n可从工具条「AI」按钮进入选「调试页面卡顿」，现场报告 JSON 已打印到控制台。");
+          void uiAlert({ message: "aiti-helper 未安装或物化失败，无法唤起 AI。\n可从工具条「AI」按钮进入选「调试页面卡顿」，现场报告 JSON 已打印到控制台。", kind: "warn" });
           try { console.log("[aiti-cpu-meter] 现场报告：", reportJson); } catch (e) {}
         };
         const msg = "【请在下面补充描述：什么时候卡、做什么操作时卡、持续多久；也可直接点生成，让 AI 按现场报告分析】\n\n" +

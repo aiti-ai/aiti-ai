@@ -49,6 +49,7 @@ type BackendDef = { key: string; label?: string };
 // dock v3（P2 批）：Fleet 面板显隐收口展示状态机（openFloat/closePanel）；渲染门控 useGate
 import { useGate, usePresent, DockBody, openFloat, closePanel, seedDockDefault, declareDockZones, presentState, useGateSidebar, sidebarZoneOf } from "@aiti-ai/ext-shared/ext-float-dock";
 import { dockIconDecl } from "@aiti-ai/ext-shared/dock-icons";
+import { uiAlert } from "@aiti-ai/ext-shared/ui-dialogs";
 // dock 头工具条 v3（方案 pi-web-dock-header-toolbar-plan）：face 声明按钮、内容实现命令+状态
 import { useDockCommands, useDockHeaderState, useDockHeaderStateOf, requestDockCommand } from "@aiti-ai/ext-shared/ext-float-dock";
 import type { DockHeaderAction } from "@aiti-ai/ext-shared/ext-float-dock";
@@ -824,7 +825,7 @@ function FleetBody(props?: { dockItemKey?: string }) {
                             fetch(apiUrl("/api/extensions/aiti-subagents/fleet/bridge"), {
                               method: "POST", headers: { "content-type": "application/json" },
                               body: JSON.stringify({ id: run.id, action: "abort" }),
-                            }).then((r) => r.json()).then((r) => { if (!r.ok) alert(t("中止失败: ") + (r.error || t("未知"))); }).catch(() => {});
+                            }).then((r) => r.json()).then((r) => { if (!r.ok) void uiAlert({ message: t("中止失败: ") + (r.error || t("未知")), kind: "error" }); }).catch(() => {});
                           }}
                           style={{ background: "none", border: "1px solid var(--border)", color: "var(--danger, #ef4444)", borderRadius: 4, padding: "1px 6px", fontSize: 11, cursor: "pointer", flexShrink: 0 }}
                         >

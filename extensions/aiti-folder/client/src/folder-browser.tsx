@@ -29,6 +29,7 @@ import { GraphView } from "@aiti-ai/ext-shared/git-ops-client/graph-view";
 import { createGitOpsApi } from "@aiti-ai/ext-shared/git-ops-client/api";
 import { fetchNestedRepos, invalidateNestedRepos, nestedStatusRows, peekNestedRepos } from "./nested-git";
 import { ct } from "./comp-i18n";
+import { uiAlert, uiConfirm } from "@aiti-ai/ext-shared/ui-dialogs";
 
 // DI 方案 P2：git-review 打开/聚焦（services 通道优先，旧全局兜底）
 const grOpen = () => extSvc<(o?: any) => void>("aiti-git-review.open") || (window as any).__aitiGitReviewOpen;
@@ -697,7 +698,7 @@ function FileOpsMenu(props: { filePath: string; cwd: string; root: string; onOpe
   const [infoOpen, setInfoOpen] = useState(false);
   // 移动/复制弹窗：null=关，"move"/"copy"=弹窗模式（共用 TransferDialog）
   const [transfer, setTransfer] = useState<null | "move" | "copy">(null);
-  const doRenameFile = async ()=>{ const n=renameName.trim(); if(!n||!renameMode) return; try{ const r=await fetch(apiUrl("/api/extensions/aiti-folder/rename"),{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({path:filePath,newName:n})}); const d=await r.json().catch(()=>({})); if(!r.ok||!d.ok){ alert(d.error||("HTTP "+r.status)); return; } setRenameMode(false); setRenameName(""); setOpen(false); onRefresh && onRefresh(); }catch(e:any){ alert(e&&e.message?e.message:String(e)); } };
+  const doRenameFile = async ()=>{ const n=renameName.trim(); if(!n||!renameMode) return; try{ const r=await fetch(apiUrl("/api/extensions/aiti-folder/rename"),{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({path:filePath,newName:n})}); const d=await r.json().catch(()=>({})); if(!r.ok||!d.ok){ void uiAlert({ message: d.error || ("HTTP " + r.status), kind: "error" }); return; } setRenameMode(false); setRenameName(""); setOpen(false); onRefresh && onRefresh(); }catch(e:any){ void uiAlert({ message: e && e.message ? e.message : String(e), kind: "error" }); } };
   const visible = hovered || open || !!transfer;
   return (
     <div data-fileops={1} onClick={e=>e.stopPropagation()} style={{ position:"absolute", right:4, top:1, display:"flex", alignItems:"center", gap:3, zIndex:40, visibility:visible?"visible":"hidden" }}>
@@ -725,8 +726,8 @@ function FileOpsMenu(props: { filePath: string; cwd: string; root: string; onOpe
             ]),
             menuActionRow("row-window", tt("files.menuWindow"), [
               { key:"nw", title: tt("files.openNewWindow"), icon:<NewWindowIcon/>, onClick: ()=>{ setOpen(false); openNewWindow("file", filePath); } },
-              { key:"ot", title: tt("files.openTerminal"), icon:<TerminalIcon/>, onClick: ()=>{ setOpen(false); void openTerminal(dirOf(filePath), lastSeg(filePath)).then(err=>{ if (err) alert(err); }); } },
-              { key:"fm", title: tt("files.openInFileManager"), icon:<MiFolderOpen/>, onClick: ()=>{ setOpen(false); void openInFileManager(filePath).then(err=>{ if (err) alert(err); }); } },
+              { key:"ot", title: tt("files.openTerminal"), icon:<TerminalIcon/>, onClick: ()=>{ setOpen(false); void openTerminal(dirOf(filePath), lastSeg(filePath)).then(err=>{ if (err) void uiAlert({ message: err, kind: "error" }); }); } },
+              { key:"fm", title: tt("files.openInFileManager"), icon:<MiFolderOpen/>, onClick: ()=>{ setOpen(false); void openInFileManager(filePath).then(err=>{ if (err) void uiAlert({ message: err, kind: "error" }); }); } },
             ]),
             // ── 路径引用（特色区置顶）──
             menuSep("s-ref"),
@@ -747,7 +748,7 @@ function FileOpsMenu(props: { filePath: string; cwd: string; root: string; onOpe
             gitOp ? [
               menuItem(staged ? <MiMinus/> : <MiPlus/>, staged ? tt("files.unstage") : tt("files.stage"), () => gitOp(staged ? "unstage" : "stage", relFromBase(filePath, root) || filePath), "gst"),
               menuItem(<MiGitCompare/>, ct("git.viewFileDiff"), () => { try { openFileDiff(filePath, filePath.split("/").pop() || filePath); } catch (_) { /* noop */ } }, "gdf"),
-              menuItem(<MiUndo/>, ct("git.discardTitle"), () => { const un = !!gitIgnore; const msg = un ? ct("git.discardUntrackedConfirm") : ct("git.discardConfirm", { path: relFromBase(filePath, root) || filePath }); const run = () => { if (un) { onTrash({ path: filePath, name: filePath.split("/").pop() || filePath, isDir: false }); } else { gitOp("discard", relFromBase(filePath, root) || filePath); } }; if (onRequestDiscard) { onRequestDiscard({ title: ct("git.discardTitle"), message: msg, run }); } else if (window.confirm(msg)) { run(); } }, "gds"),
+              menuItem(<MiUndo/>, ct("git.discardTitle"), () => { const un = !!gitIgnore; const msg = un ? ct("git.discardUntrackedConfirm") : ct("git.discardConfirm", { path: relFromBase(filePath, root) || filePath }); const run = () => { if (un) { onTrash({ path: filePath, name: filePath.split("/").pop() || filePath, isDir: false }); } else { gitOp("discard", relFromBase(filePath, root) || filePath); } }; if (onRequestDiscard) { onRequestDiscard({ title: ct("git.discardTitle"), message: msg, run }); } else { void uiConfirm({ title: ct("git.discardTitle"), message: msg, confirmText: ct("git.discardTitle"), cancelText: ct("files.cancel"), danger: true }).then((ok) => { if (ok) run(); }); } }, "gds"),
               gitIgnore ? menuItem(<MiEyeOff/>, tt("files.gitIgnoreAdd"), gitIgnore, "gi") : null,
             ] : null,
             // ── 整理（图标排 + 文字行；回收站条件 onTrash，handleTrash 行为不变）──
@@ -829,7 +830,7 @@ function ChangedFileRow(o: { st: any; root: string; cwd: string; onOpenFile: (p:
         <span data-fileops style={{ display:"flex", alignItems:"center", gap:2, opacity:hovered?1:0, transition:"opacity 0.12s", flexShrink:0 }}>
           {gitBtn(staged ? ct("git.unstageTitle") : ct("git.stageTitle"), staged ? "−" : "＋", () => gitOp(staged ? "unstage" : "stage", rel), "st")}
           {gitBtn(ct("git.diffTitle"), "diff", () => { void openGitReview({ kind: "file", path: st.filePath }); }, "df")}
-          {gitBtn(ct("git.discardTitle"), "✕", () => { const un = untracked && onTrash; const msg = un ? tt("files.discardUntrackedConfirm") : ct("git.discardConfirm", { path: rel }); if (onRequestDiscard) { onRequestDiscard({ title: tt("files.discardTitle"), message: msg, run: () => { if (un) { onTrash({ path: st.filePath, name: st.filePath.split("/").pop() || st.filePath, isDir: false }); } else { gitOp("discard", rel); } } }); } else if (window.confirm(msg)) { if (un) { onTrash({ path: st.filePath, name: st.filePath.split("/").pop() || st.filePath, isDir: false }); } else { gitOp("discard", rel); } } }, "ds", "#d6a84b")}
+          {gitBtn(ct("git.discardTitle"), "✕", () => { const un = untracked && onTrash; const msg = un ? tt("files.discardUntrackedConfirm") : ct("git.discardConfirm", { path: rel }); if (onRequestDiscard) { onRequestDiscard({ title: tt("files.discardTitle"), message: msg, run: () => { if (un) { onTrash({ path: st.filePath, name: st.filePath.split("/").pop() || st.filePath, isDir: false }); } else { gitOp("discard", rel); } } }); } else { void uiConfirm({ title: tt("files.discardTitle"), message: msg, confirmText: ct("git.discardTitle"), cancelText: ct("files.cancel"), danger: true }).then((ok) => { if (!ok) return; if (un) { onTrash({ path: st.filePath, name: st.filePath.split("/").pop() || st.filePath, isDir: false }); } else { gitOp("discard", rel); } }); } }, "ds", "#d6a84b")}
         </span>
       ) : null}
       <FileOpsMenu filePath={st.filePath} cwd={cwd} root={root} onOpenFile={onOpenFile} onOpenFolder={o.onOpenFolder} onAtMention={onAtMention} onTrash={onTrash} hovered={hovered} t={tt} onRefresh={onRefresh} staged={staged} gitOp={gitOp} gitIgnore={(untracked && onGitIgnore) ? () => onGitIgnore(rel) : null} quickOnly={!!gitOp} onRequestDiscard={onRequestDiscard} gitScope={root} />
@@ -1084,8 +1085,8 @@ function NestedGitBar(p: {
         <BranchChipBadge branch={branch} dirtyCount={count} open={open} title={chipTitle} />
       </span>
       {/* Sync counters: always visible when expanded (engine only) — same semantics as the root GitBar */}
-      {open && engine && ab && ab[0] > 0 ? barBtn({ key: "push", title: ct("git.pushTitle"), onClick: () => { if (window.confirm(ct("git.pushConfirm", { count: ab[0] }))) void runSync("push"); }, children: <>{ab[0]}<MiArrowUpSmall /></> }) : null}
-      {open && engine && ab && ab[1] > 0 ? barBtn({ key: "pull", title: ct("git.pullTitle"), onClick: () => { if (window.confirm(ct("git.pullConfirm", { count: ab[1] }))) void runSync("pull"); }, children: <><MiArrowDownSmall />{ab[1]}</> }) : null}
+      {open && engine && ab && ab[0] > 0 ? barBtn({ key: "push", title: ct("git.pushTitle"), onClick: () => { void uiConfirm({ title: ct("git.pushTitle"), message: ct("git.pushConfirm", { count: ab[0] }), confirmText: ct("git.pushTitle"), cancelText: ct("files.cancel") }).then((ok) => { if (ok) void runSync("push"); }); }, children: <>{ab[0]}<MiArrowUpSmall /></> }) : null}
+      {open && engine && ab && ab[1] > 0 ? barBtn({ key: "pull", title: ct("git.pullTitle"), onClick: () => { void uiConfirm({ title: ct("git.pullTitle"), message: ct("git.pullConfirm", { count: ab[1] }), confirmText: ct("git.pullTitle"), cancelText: ct("files.cancel") }).then((ok) => { if (ok) void runSync("pull"); }); }, children: <><MiArrowDownSmall />{ab[1]}</> }) : null}
       {open && engine && ab && ab[0] === 0 && ab[1] === 0 ? <span style={{ color: "var(--text-dim)", fontSize: 10, fontFamily: "var(--font-mono)", flexShrink: 0 }}>✓</span> : null}
       <span style={{ flex: 1, minWidth: 0 }} />
       {/* ⋯ unified git menu (menu-unify plan M1): the hover strip (Group/☰/Commit) moved into the
@@ -1338,7 +1339,7 @@ function TreeNode(o: any) {
       {(node.isDir && isGitRepo) ? (
         <NestedGit dir={node.fullPath} indent={indent} bump={scanSeq} onStatus={onNestedStatus} onGitChanged={onGitChanged}
           onOpenFile={onOpenFile} onOpenFolder={onOpenFolder} onAtMention={onAtMention} onTrash={onTrash}
-          onRequestDiscard={onRequestDiscard || ((o: any) => { try { if (window.confirm(o.message)) o.run(); } catch { /* noop */ } })}
+          onRequestDiscard={onRequestDiscard || ((o: any) => { void uiConfirm({ title: o.title, message: o.message, confirmText: ct("git.discardTitle"), cancelText: ct("files.cancel"), danger: true }).then((ok) => { if (ok) o.run(); }); })}
           t={tt} cwd={cwd} />
       ) : null}
       {(node.isDir && open) ? (
@@ -1406,9 +1407,16 @@ export function FolderBrowser(props: any) {
   const [createBusy, setCreateBusy] = useState(false);
   const [pendingTrash, setPendingTrash] = useState<any>(null); // { path, name, isDir } | null
   const [trashBusy, setTrashBusy] = useState(false);
-  // 页内「放弃更改」确认弹窗（替代 window.confirm——2026-11-24 用户拍板）：{ title, message, run }
-  const [pendingDiscard, setPendingDiscard] = useState<{ title: string; message: string; run: () => void } | null>(null);
-  const requestDiscard = useCallback((o: { title: string; message: string; run: () => void }) => setPendingDiscard(o), []);
+  // In-page discard confirmation (shared ui-dialogs; never window.confirm).
+  const requestDiscard = useCallback((o: { title: string; message: string; run: () => void }) => {
+    void uiConfirm({
+      title: o.title,
+      message: o.message,
+      confirmText: ct("git.discardTitle"),
+      cancelText: ct("files.cancel"),
+      danger: true,
+    }).then((ok) => { if (ok) o.run(); });
+  }, []);
   const [highlightPath, setHighlightPath] = useState<string | null>(null);
   const uploadInputRef = useRef<HTMLInputElement | null>(null);
   const dirUploadInputRef = useRef<HTMLInputElement | null>(null);
@@ -2449,19 +2457,6 @@ export function FolderBrowser(props: any) {
           gitScope={rootRepos.includes(node.fullPath) ? node.fullPath : root}
           onNestedStatus={handleNestedStatus} onGitChanged={scheduleGit} onRequestDiscard={requestDiscard} />)) : null}
       </div>
-      {/* 「放弃更改」页内确认弹窗（替代 window.confirm——2026-11-24 用户拍板） */}
-      {pendingDiscard ? (
-        <div onClick={(e) => { if (e.target === e.currentTarget) setPendingDiscard(null); }} style={{ position:"fixed", inset:0, zIndex:500, background:"rgba(0,0,0,0.35)", display:"flex", alignItems:"center", justifyContent:"center" }}>
-          <div style={{ width:400, padding:"16px 18px", borderRadius:12, background:"var(--bg,#fff)", border:"1px solid var(--border,#ddd)", boxShadow:"0 12px 40px rgba(0,0,0,0.25)", fontSize:13, display:"flex", flexDirection:"column", gap:10 }}>
-            <div style={{ fontWeight:600, fontSize:14 }}>{pendingDiscard.title}</div>
-            <div style={{ color:"var(--text-dim,#888)", fontSize:12, lineHeight:1.5 }}>{pendingDiscard.message}</div>
-            <div style={{ display:"flex", gap:8, justifyContent:"flex-end", marginTop:2 }}>
-              <button type="button" onClick={()=>setPendingDiscard(null)} style={{ height:28, padding:"0 12px", borderRadius:5, background:"transparent", border:"1px solid var(--border,#d0d0d0)", color:"var(--text,#222)", cursor:"pointer", fontSize:12 }}>{t("files.cancel")}</button>
-              <button type="button" onClick={()=>{ const run = pendingDiscard.run; setPendingDiscard(null); run(); }} style={{ height:28, padding:"0 12px", borderRadius:5, background:"var(--danger, #ef4444)", border:"none", color:"#fff", cursor:"pointer", fontSize:12, fontWeight:600 }}>{ct("git.discardTitle")}</button>
-            </div>
-          </div>
-        </div>
-      ) : null}
       {/* 删除确认弹窗（移入系统回收站，可恢复） */}
       {/* Multi-select batch bar (borrow plan §2.6): sticky bottom bar with selected count + actions; rows toggled via checkboxes */}
       {selMode ? (

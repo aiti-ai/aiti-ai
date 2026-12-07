@@ -17,6 +17,7 @@ import {
 } from "@/hooks/useChatAppearance";
 import { useEnterSendMode, setEnterSendMode } from "@/hooks/useEnterSendMode";
 import { apiUrl, withBasePath } from "@/lib/base-path";
+import { hostConfirm } from "@/lib/host-confirm";
 import { sendAgentCommand } from "@/lib/agent-client";
 import { clearStoredDrafts } from "@/lib/draft-store";
 import type { ProjectTrustStatus, ToolSettingsResponse } from "@/lib/api-types";
@@ -683,9 +684,20 @@ export function SettingsPanel({
     if (isPhone && from !== phone.level) animatePhoneLevelChange(mainRef.current, headerRef.current, from, phone.level);
   }, [isPhone, phone.level]);
   const onClose = useCallback(() => {
-    if (dirtySectionsRef.current.size > 0 && !window.confirm(t("settings.discardChanges"))) return;
-    dropHistory();
-    closeSettings();
+    if (dirtySectionsRef.current.size === 0) {
+      dropHistory();
+      closeSettings();
+      return;
+    }
+    void hostConfirm({
+      message: t("settings.discardChanges"),
+      confirmText: t("common.discard"),
+      danger: true,
+    }).then((ok) => {
+      if (!ok) return;
+      dropHistory();
+      closeSettings();
+    });
   }, [closeSettings, dropHistory, t]);
   const sectionLabel = sections.find((item) => item.id === section)?.label ?? t("settings.title");
   // Named by the detail's active row (ConfigSidebarItem); none until one reports.

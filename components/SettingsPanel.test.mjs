@@ -111,7 +111,7 @@ test("closing Settings asks before discarding a model or sub-agent draft", async
   // Every close path reaches onClose, which confirms while a mounted section is dirty.
   assert.match(
     panelSource,
-    /if \(dirtySectionsRef\.current\.size > 0 && !window\.confirm\(t\("settings\.discardChanges"\)\)\) return;/,
+    /if \(dirtySectionsRef\.current\.size === 0\) \{[\s\S]*?void hostConfirm\(\{\s*message: t\("settings\.discardChanges"\)/,
   );
   assert.match(panelSource, /<ModelsConfig embedded cwd=\{cwd\} onClose=\{onClose\} onDirtyChange=\{reportModelsDirty\}/);
   assert.match(panelSource, /<AgentsConfig embedded[^>]*onDirtyChange=\{reportAgentsDirty\}/);

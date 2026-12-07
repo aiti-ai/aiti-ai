@@ -10,6 +10,7 @@
 import { extSvc, extEnsureMaterialized } from "./host-shim.ts";
 import { ct } from "./comp-i18n.ts";
 import { prependHeader } from "./wi-pick-core.ts";
+import { uiAlert } from "@aiti-ai/ext-shared/ui-dialogs";
 
 export { prependHeader };
 
@@ -33,7 +34,7 @@ export async function pickWorkItemHeader(): Promise<string | null> {
     svc = lookup();
   }
   if (!svc || typeof svc.open !== "function") {
-    try { window.alert(ct("git.wiPickMissing")); } catch { /* non-browser (tests) */ }
+    void uiAlert({ message: ct("git.wiPickMissing"), kind: "warn" });
     return null;
   }
   try {
