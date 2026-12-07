@@ -156,8 +156,20 @@ function flattenPiChatModels(models: unknown): Array<{ provider: string; id: str
  */
 let gatewayHomeSignature: string | null = null;
 let gatewayHomeOk = false;
+let gatewaySyncInflight: Promise<string | null> | null = null;
 
-async function syncGatewayHome(): Promise<string | null> {
+function syncGatewayHome(): Promise<string | null> {
+  // Single-flight: the new-session page and an in-session picker can open at the same
+  // time and must not race the models.yml write / validation probe.
+  if (!gatewaySyncInflight) {
+    gatewaySyncInflight = syncGatewayHomeOnce().finally(() => {
+      gatewaySyncInflight = null;
+    });
+  }
+  return gatewaySyncInflight;
+}
+
+async function syncGatewayHomeOnce(): Promise<string | null> {
   const home = managedAgentHome() ?? join(ompCacheDir(), "agent-home");
   const keepExisting = () => (existsSync(join(home, "models.yml")) ? home : null);
   const base = ompGatewayBaseUrl();
