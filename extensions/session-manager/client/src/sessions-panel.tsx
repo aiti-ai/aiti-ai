@@ -403,7 +403,7 @@ function renderExtViewer(props: any, face?: string) {
     try {
       const newId = await importSession(id);
       if (newId) openPi(newId);
-      else window.alert?.(t("sm.import.failed"));
+      else showToast(t("sm.import.failed") ?? "导入失败", 6000);
     } finally {
       setImporting(false);
     }
@@ -1378,7 +1378,7 @@ export function SessionsPanel(props: any) {
     // running sessions are never archived (server also enforces this)
     const ids = [...selection].filter((id) => !s.running.has(id) && !(byIdL.get(id)?.archived));
     if (ids.length === 0) {
-      window.alert?.(`没有可归档的会话（运行中/已归档已跳过）`);
+      showToast(`没有可归档的会话（运行中/已归档已跳过）`);
       return;
     }
     setArchiveDialogIds(ids);
@@ -1472,13 +1472,13 @@ export function SessionsPanel(props: any) {
     try {
       const res = await fetch(apiUrl(`/api/sessions/${encodeURIComponent(sess.id)}/auto-name`), { method: "POST" });
       const d = await res.json().catch(() => ({}));
-      if (!res.ok || !d.title) window.alert?.(`${t("sm.autoNameFailed") ?? "生成名字失败"}：${d.error ?? res.status}`);
+      if (!res.ok || !d.title) showToast(`${t("sm.autoNameFailed") ?? "生成名字失败"}：${d.error ?? res.status}`, 6000);
       else {
         applySessionNameLocal(sess.id, d.title); // 就地更新 store（同重命名，不等列表刷新）
         void refreshSessions(); // 后台对齐
       }
     } catch (e) {
-      window.alert?.(`${t("sm.autoNameFailed") ?? "生成名字失败"}：${e instanceof Error ? e.message : String(e)}`);
+      showToast(`${t("sm.autoNameFailed") ?? "生成名字失败"}：${e instanceof Error ? e.message : String(e)}`, 6000);
     } finally { markDone(key); }
   };
 
@@ -1658,7 +1658,7 @@ export function SessionsPanel(props: any) {
                     });
                     collapsePanelIfCovering();
                   } else {
-                    window.alert?.(
+                    showToast(
                       r.reason === "no_provider"
                         ? t("sm.openLive.noProvider", { agent: sess.agent ?? String(sess.id).split(":")[0] })
                         : t("sm.openLive.failed", { error: r.error ?? r.reason }),
