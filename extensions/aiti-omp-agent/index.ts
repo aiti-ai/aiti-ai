@@ -75,12 +75,21 @@ function ompGatewayBaseUrl(): string {
   return `http://127.0.0.1:${port}${basePath}/api/extensions/aiti-model-gateway`;
 }
 
-/** This pi-web instance's cache dir (ctx.cacheDir at startup; env/tilde fallback keeps the
- *  module usable in tests / older hosts). Dev and prod MUST NOT share it: each instance has
- *  its own gateway token and base path. */
+/** This pi-web instance's private data dir (ctx.cacheDir at startup; env/tilde fallback
+ *  keeps the module usable in tests / older hosts). Dev and prod can share one cacheDir
+ *  (`.pi/web/data` is shared by design) but MUST NOT share the token / managed home: each
+ *  instance has its own gateway token and base path, so everything is namespaced by an
+ *  instance key derived from the deployment base path (prod "", dev "/dev"). */
 let extCacheDir: string | null = null;
+function instanceKey(): string {
+  const basePath = (process.env.PI_WEB_BASE_PATH || "").replace(/[^a-zA-Z0-9]+/g, "");
+  if (basePath) return basePath;
+  const port = String(process.env.PORT || "").trim();
+  return port || "default";
+}
 function ompCacheDir(): string {
-  return extCacheDir || process.env.AITI_OMP_CACHE_DIR || join(homedir(), ".cache", "aiti-omp");
+  const root = extCacheDir || process.env.AITI_OMP_CACHE_DIR || join(homedir(), ".cache", "aiti-omp");
+  return join(root, `instance-${instanceKey()}`);
 }
 
 let piModelsCache: { at: number; models: unknown } | null = null;
@@ -296,7 +305,8 @@ export default {
     }) {
       captureSpawnEnvFeatures((ctx as any)?.features ?? null); // D1：spawn.env feature 捕获
       extCacheDir = typeof ctx.cacheDir === "string" && ctx.cacheDir ? ctx.cacheDir : null;
-      setManagedAgentHome(extCacheDir); // managed omp agent home (merged models.yml)
+      // Per-instance dir (dev/prod may share ctx.cacheDir): token + managed agent home.
+      setManagedAgentHome(ompCacheDir());
       const spec = OMP_SPEC;
       // Availability probe (dropdown grey-out): snapshot flips on rescanBackends.
       const ompCli = resolveForkCli(spec);

@@ -83,12 +83,16 @@ export function ompUserAgentDir(env: Record<string, string | undefined> = proces
   return profile ? join(root, "profiles", profile, "agent") : join(root, "agent");
 }
 
-/** Managed home for this pi-web instance (set at startup from ctx.cacheDir). */
+/** Managed home for this pi-web instance (set at startup from the instance dir). */
 let managedHome: string | null = null;
 
-/** Point the module at the instance's cache dir (`<cacheDir>/omp-agent-home`). */
-export function setManagedAgentHome(cacheDir: string | null | undefined): void {
-  managedHome = cacheDir ? join(cacheDir, "omp-agent-home") : null;
+/**
+ * Point the module at this instance's private data dir (dev and prod can share one
+ * `ctx.cacheDir` — `.pi/web/data` is shared by design — and each has its own gateway
+ * token/base path, so the managed home MUST be per instance).
+ */
+export function setManagedAgentHome(instanceDir: string | null | undefined): void {
+  managedHome = instanceDir ? join(instanceDir, "agent-home") : null;
 }
 
 /** Managed home (null until the extension startup has run). */
