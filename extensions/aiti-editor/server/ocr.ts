@@ -23,8 +23,8 @@
  * primary path — same idea as the TTS cache.
  */
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { writeFile } from "node:fs/promises";
+import { existsSync, mkdirSync, readFileSync, rmSync, statSync } from "node:fs";
+import { readFile, rename, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { execFileAsync, whichBin } from "@aiti-ai/ext-shared/exec-async";
@@ -59,6 +59,8 @@ export const OCR_MAX_BYTES = 24 * 1024 * 1024;
 /** One image at a time: tesseract is CPU-bound and pi-web must stay responsive. */
 const OCR_CONCURRENCY = 1;
 const OCR_TIMEOUT_MS = 90_000;
+/** MCP request cap (initialize / tools-call round trips). */
+const MCP_TIMEOUT_MS = 60_000;
 const LANGS_TTL_MS = 10 * 60 * 1000;
 
 
@@ -82,9 +84,9 @@ export function sniffImage(buf: Buffer): { mime: string; ext: string } | null {
 
 // ── engine discovery ────────────────────────────────────────────────────────
 
-let binCache: { key: string; bin: string | null } | null = null;
+let binCache: { path: string; bin: string | null } | null = null;
 
-function isExecFile(p: string): boolean {
+function isExecutable(p: string): boolean {
   try {
     return whichBin(p) !== null;
   } catch {
@@ -100,10 +102,12 @@ function isExecFile(p: string): boolean {
  */
 export function tesseractBin(configDir?: string): string | null {
   const override = configDir ? readOcrConfig(configDir)?.bin : undefined;
-  const key = (override && isExecFile(override) ? override : "") + "|" + (process.env.PATH || "").length + "|" + (process.env.PATH || "").slice(0, 40);
-  if (binCache && binCache.key === key) return binCache.bin;
-  const bin = override && existsSync(override) ? override : whichBin("tesseract");
-  binCache = { key, bin };
+  // A stale/wrong override must degrade to discovery, never to "OCR unavailable".
+  if (override && isExecutable(override)) return override;
+  const path = process.env.PATH || "";
+  if (binCache?.path === path) return binCache.bin;
+  const bin = whichBin("tesseract");
+  binCache = { path, bin };
   return bin;
 }
 
@@ -178,7 +182,9 @@ let active = 0;
 const waiters: Array<() => void> = [];
 
 async function withSlot<T>(fn: () => Promise<T>): Promise<T> {
-  if (active >= OCR_CONCURRENCY) {
+  // `while` (not `if`): a caller that woke up must re-check, or two queued calls plus a
+  // fresh one would run together and OCR would hammer the CPU twice over.
+  while (active >= OCR_CONCURRENCY) {
     await new Promise<void>((resolve) => waiters.push(resolve));
   }
   active++;
@@ -203,9 +209,9 @@ function cacheKey(buf: Buffer, langs: string[], provider: string): string {
   return createHash("sha256").update(buf).update("|" + provider + "|" + langs.join("+")).digest("hex").slice(0, 40);
 }
 
-function readCache(cacheDir: string, key: string): OcrResult | null {
+async function readCache(cacheDir: string, key: string): Promise<OcrResult | null> {
   try {
-    const raw = readFileSync(join(cacheDirOf(cacheDir), key + ".json"), "utf8");
+    const raw = await readFile(join(cacheDirOf(cacheDir), key + ".json"), "utf8");
     const parsed = JSON.parse(raw) as OcrResult;
     return parsed && parsed.ok ? { ...parsed, cached: true, ms: 0 } : null;
   } catch {
@@ -213,12 +219,12 @@ function readCache(cacheDir: string, key: string): OcrResult | null {
   }
 }
 
-function writeCache(cacheDir: string, key: string, result: OcrResult): void {
+async function writeCache(cacheDir: string, key: string, result: OcrResult): Promise<void> {
   try {
     const target = join(cacheDirOf(cacheDir), key + ".json");
     const tmp = target + "." + process.pid + ".tmp";
-    writeFileSync(tmp, JSON.stringify({ ...result, cached: undefined, ms: undefined }));
-    renameSync(tmp, target);
+    await writeFile(tmp, JSON.stringify({ ...result, cached: undefined, ms: undefined }));
+    await rename(tmp, target);
   } catch { /* a cache write failure must never fail the request */ }
 }
 
@@ -254,16 +260,30 @@ async function mcpOcr(cfg: McpConfig, dataUrl: string): Promise<OcrResult> {
       method: "POST",
       headers: sessionId ? { ...headers, "mcp-session-id": sessionId } : headers,
       body: JSON.stringify(payload),
+      // A hung MCP server must not hold the single OCR slot forever.
+      signal: AbortSignal.timeout(MCP_TIMEOUT_MS),
     });
     const sid = res.headers.get("mcp-session-id");
     if (sid) sessionId = sid;
     const text = await res.text();
     if (!res.ok) throw new Error("MCP " + res.status + ": " + text.slice(0, 200));
-    // The server may answer as SSE (`event: message\ndata: {…}`) or as plain JSON.
-    const dataLines = text.split(/\r?\n/).filter((l) => l.startsWith("data:"));
-    const body = dataLines.length ? dataLines.map((l) => l.slice(5).trim()).join("") : text;
-    if (!body.trim()) return null;
-    try { return JSON.parse(body); } catch { return null; }
+    // The server answers as SSE (`event: message\ndata: {…}`) or as plain JSON; a stream may
+    // carry several events (progress + result), so pick the JSON-RPC reply rather than glue them.
+    const wanted = (payload as { id?: number })?.id;
+    const candidates = [/^data:/m.test(text)
+      ? text.split(/\r?\n/).filter((l) => l.startsWith("data:")).map((l) => l.slice(5).trim())
+      : [text.trim()]];
+    let fallback: any = null;
+    for (const c of candidates) {
+      if (!c) continue;
+      let parsed: any;
+      try { parsed = JSON.parse(c); } catch { continue; }
+      if (parsed && typeof parsed === "object" && "jsonrpc" in parsed) {
+        if (wanted === undefined || parsed.id === wanted) return parsed;
+        fallback = fallback ?? parsed;
+      }
+    }
+    return fallback;
   };
 
   await post({
@@ -298,7 +318,6 @@ export async function ocrImageBuffer(
   cacheDir: string,
   configDir: string,
   buf: Buffer,
-  mime: string,
   opts: OcrOptions = {},
 ): Promise<OcrResult> {
   const started = Date.now();
@@ -322,16 +341,17 @@ export async function ocrImageBuffer(
   if (useMcp) {
     const key = cacheKey(buf, ["mcp"], provider);
     if (!opts.refresh) {
-      const hit = readCache(cacheDir, key);
+      const hit = await readCache(cacheDir, key);
       if (hit) return hit;
     }
     try {
       const result = await withSlot(() => mcpOcr(mcpCfg as McpConfig, dataUrl));
       result.ms = Date.now() - started;
-      writeCache(cacheDir, key, result);
+      await writeCache(cacheDir, key, result);
       return result;
     } catch (e) {
       // Fall through to tesseract so a broken MCP entry degrades instead of failing.
+      console.warn("[aiti-editor] OCR via MCP failed, falling back to tesseract: " + String((e as Error)?.message || e));
       if (!tesseractBin(configDir)) {
         return { ok: false, provider: "mcp", width: 0, height: 0, words: [], error: String((e as Error)?.message || e) };
       }
@@ -349,7 +369,7 @@ export async function ocrImageBuffer(
 
   const key = cacheKey(buf, langs, "tesseract");
   if (!opts.refresh) {
-    const hit = readCache(cacheDir, key);
+    const hit = await readCache(cacheDir, key);
     if (hit) return { ...hit, langs };
   }
 
@@ -360,7 +380,7 @@ export async function ocrImageBuffer(
     await writeFile(tmpFile, buf);
     const { width, height, words } = await withSlot(() => runTesseract(bin, tmpFile, langs));
     const result: OcrResult = { ok: true, provider: "tesseract", width, height, words, langs, ms: Date.now() - started };
-    writeCache(cacheDir, key, result);
+    await writeCache(cacheDir, key, result);
     return result;
   } catch (e: any) {
     const msg = String(e?.stderr || e?.message || e);
@@ -386,7 +406,8 @@ export async function ocrImageFile(
   } catch {
     return { ok: false, provider: "none", width: 0, height: 0, words: [], error: "file not found" };
   }
-  return ocrImageBuffer(cacheDir, configDir, readFileSync(filePath), "", opts);
+  // Async read: OCR_MAX_BYTES is far above the 8MB sync-read red line for resident processes.
+  return ocrImageBuffer(cacheDir, configDir, await readFile(filePath), opts);
 }
 
 interface OcrConfig { provider?: string; langs?: string; bin?: string; mcp?: McpConfig }

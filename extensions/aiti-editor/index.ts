@@ -1002,6 +1002,8 @@ export default {
         "选择图片中的文字": "选择图片中的文字",
         "退出选字（可拖拽平移）": "退出选字（可拖拽平移）",
         "识别到 {n} 个词": "识别到 {n} 个词",
+        "重新识别（未识别到文字）": "重新识别（未识别到文字）",
+        "识别文字": "识别文字",
         "识别文字（纯文本）": "识别文字（纯文本）",
         "直接在图上拖选文字，Ctrl+C 复制": "直接在图上拖选文字，Ctrl+C 复制",
         "已缓存": "已缓存",
@@ -1569,6 +1571,8 @@ export default {
         "选择图片中的文字": "Select text in image",
         "退出选字（可拖拽平移）": "Exit text select (pan)",
         "识别到 {n} 个词": "Recognized {n} words",
+        "重新识别（未识别到文字）": "Re-recognize (no text found)",
+        "识别文字": "Recognized text",
         "识别文字（纯文本）": "Recognized text (plain)",
         "直接在图上拖选文字，Ctrl+C 复制": "Drag to select text on the image, then Ctrl+C to copy",
         "已缓存": "cached",
@@ -1921,7 +1925,7 @@ export default {
         }
         return json({ ok: true, prefs: cur });
       }
-      // ── OCR: GET /ocr/status · POST /ocr ──
+      // ── OCR: GET /ocr/status · POST /ocr (filePath, or a base64 data URL of the image) ──
       // Image text recognition for the viewer's drag-to-select layer. Runs on the server
       // (images already live here, the engine is a host dependency) and is cached on disk.
       if (p[p.length - 1] === "status" && p[p.length - 2] === "ocr" && req.method === "GET") {
@@ -1929,6 +1933,12 @@ export default {
         return json(await ocrStatus(configDir, refresh));
       }
       if (p[p.length - 1] === "ocr" && req.method === "POST") {
+        // Base64 inflates by ~4/3 and the JSON wraps it: refuse oversized bodies before parsing
+        // (reading a 100MB body just to answer 413 would stall the server for no reason).
+        const declared = Number(req.headers.get("content-length") || 0);
+        if (declared > Math.ceil(OCR_MAX_BYTES * 4 / 3) + 64 * 1024) {
+          return json({ ok: false, error: "image is too large (" + Math.round(declared / 1048576) + "MB body)" }, 413);
+        }
         const body = await req.json().catch(() => null) as
           { src?: unknown; filePath?: unknown; langs?: unknown; refresh?: unknown } | null;
         if (!body || typeof body !== "object") return json({ ok: false, error: "body must be an object" }, 400);
@@ -1947,7 +1957,7 @@ export default {
         const approx = Math.floor(m[2].length * 3 / 4);
         if (approx > OCR_MAX_BYTES) return json({ ok: false, error: "image is too large (" + Math.round(approx / 1048576) + "MB)" }, 413);
         const buf = Buffer.from(m[2], "base64");
-        return json(await ocrImageBuffer(ensureCacheDir(), configDir, buf, m[1], { langs, refresh }));
+        return json(await ocrImageBuffer(ensureCacheDir(), configDir, buf, { langs, refresh }));
       }
       // ── GET /preview/<ticket>/<rel…> → HTML 预览服务态（方案 docs/aiti-editor-html-preview-plan.md §3.2）
       //   票据入口文件所在目录 = 预览命名空间根（相对资源/多页导航靠它天然解析）；
