@@ -8,12 +8,10 @@
  *   - ShortcutsWidget：快捷键卡（8 项：新建会话/发送/换行/停止 + @/斜杠/历史召回）。
  *   - RuntimeWidget：任务运行时概念卡（fork/侧聊/插队/排队/继续，图标复刻宿主流式按钮）。
  *   - ExamplesWidget：照 v1。
- *   - QuickstartFiller：DockStack 全折叠空白引导卡 v2——无 cwd 态出「获取工作区 +
- *     配置模型」两按钮；有 cwd → 原 3 步 + 打开快速上手页。
- *   - QuickstartFooterButton / WorkspacePickerAcquireEntry：底部行 / Workspace 下拉
- *     动作区入口（footer=重返欢迎页；acquire=开 Hub）。
- *   - openQuickstart：[URL 规范] cwd 不进 URL——来源链 tab-session →
- *     window.__piWebCwd → 最近项目（/api/sessions 派生）→ home；导航 = pi-web.newSession.setCwd。
+ *   - Built-in demo projects: step 6 on the guide card + a card on the no-workspace
+ *     fresh screen + a chip on the start card, all opening the same find-or-release
+ *     dialog (the sidebar/app-center filler and footer entry were removed 2026-12-07).
+ *   - WorkspacePickerAcquireEntry: Workspace dropdown action row (opens the Hub).
  *   - openWorkspaceHub / openModelConfig：Hub 与模型配置深链（wizard 服务 → window
  *     全局 → pi-web.ui setSettingsSection 半私有兜底 → toast）。
  *
@@ -22,7 +20,8 @@
 import { useState, useEffect, t, extSvc, apiUrl, onExtServiceChange } from "./host-shim";
 import { MenuActionRow } from "@aiti-ai/ext-shared/menu-row";
 import { dedupeFetch } from "@aiti-ai/ext-shared/dedupe-fetch";
-import { readSidebarDismissed, writeSidebarDismissed, resolveQuickstartCwd, topRecentRoot, deriveOnboardingState, splitKbdHint, RUNTIME_ROWS, assembleExampleChips, normalizeExamplesConfig, shuffle, type ExamplesMode, type ExampleChip, type ExamplePromptItem, type OnboardingState } from "./quickstart-logic";
+import { deriveOnboardingState, splitKbdHint, RUNTIME_ROWS, assembleExampleChips, normalizeExamplesConfig, shuffle, type ExamplesMode, type ExampleChip, type ExamplePromptItem, type OnboardingState } from "./quickstart-logic";
+import { openDemoProjects } from "./demo-projects";
 
 /* ── 公共样式（CSS vars 带兜底，照 app-center 卡片写法；紧凑化 2026-11-12；
  *   2026-11-15 宿主顶区改 flex 自适应——吃掉 composer 上方全部空白，卡片自然高度
@@ -115,20 +114,6 @@ function readSessionCwd(): string | null {
   }
 }
 
-async function fetchHome(): Promise<string | null> {
-  try {
-    const svc = extSvc<{ ensure: () => Promise<string | null> }>("pi-web.home");
-    if (svc?.ensure) return await svc.ensure();
-  } catch { /* ignore */ }
-  try {
-    const res = await fetch(apiUrl("/api/home"));
-    const d = (await res.json()) as { home?: string };
-    return typeof d.home === "string" ? d.home : null;
-  } catch {
-    return null;
-  }
-}
-
 interface RecentProjectRow { cwd?: string; projectRoot?: string | null; modified?: string }
 
 /** Deduplicated recent project roots (`/api/sessions?projects=1&summary=1`). Hosts that
@@ -141,35 +126,7 @@ async function fetchRecentProjectRows(): Promise<RecentProjectRow[]> {
   return d.sessions ?? [];
 }
 
-/** Most recent project root (from /api/sessions?projects=1&summary=1; null on failure). */
-async function fetchRecentRoot(): Promise<string | null> {
-  try {
-    return topRecentRoot(await fetchRecentProjectRows());
-  } catch {
-    return null;
-  }
-}
-
 /* ── 导航动作 ── */
-
-/** 重返快速上手页（footer 按钮 / 引导卡按钮 / 常用区卡共用）。
- *  cwd 解析链见 resolveQuickstartCwd；导航走宿主服务，失败静默（toast 兜底）。 */
-export async function openQuickstart(): Promise<void> {
-  const tabCwd = readTabCwd();
-  const sessionCwd = readSessionCwd();
-  let recentRoot: string | null = null;
-  let home: string | null = null;
-  if (!tabCwd && !sessionCwd) {
-    recentRoot = await fetchRecentRoot();
-    if (!recentRoot) home = await fetchHome();
-  }
-  const cwd = resolveQuickstartCwd({ tabCwd, sessionCwd, recentRoot, home });
-  if (!cwd) {
-    try { extSvc<{ show: (msg: string) => void }>("pi-web.toast")?.show?.(t("qs.toast.noCwd")); } catch { /* ignore */ }
-    return;
-  }
-  try { extSvc<{ setCwd: (p: string) => void }>("pi-web.newSession")?.setCwd?.(cwd); } catch { /* ignore */ }
-}
 
 /** 打开 Workspace Hub（开始卡/filler/下拉动作区共用；entry.tsx 注册为 aiti-quickstart.open 服务）。 */
 export function openWorkspaceHub(): void {
@@ -281,10 +238,18 @@ function useVitals(cwdFromExtra?: string | null): Vitals {
 
 /* ── 欢迎页 widget ── */
 
-const FULL_STEP_KEYS = ["qs.step1", "qs.step2", "qs.step3", "qs.step4", "qs.step5"] as const;
+const FULL_STEP_KEYS = ["qs.step1", "qs.step2", "qs.step3", "qs.step4", "qs.step5", "qs.step6"] as const;
 /** devtools 5 分钟教程（第 5 步外链落点；aiti.pw 上线地址）。 */
 const QUICKSTART_DOC_URL = "https://aiti.pw/devtools/quick-start.html";
 const STEP_DOC_KEY = "qs.step5";
+/** Step 6: release the built-in demo projects into <documents>/aiti-projects. */
+const DEMO_STEP_KEY = "qs.step6";
+const DEMO_DOC_URL = "https://aiti.pw/guide/demo-projects.html";
+const EXTENSIONS_URL = "https://aiti.pw/extensions/";
+
+function openExternal(url: string): void {
+  try { window.open(url, "_blank", "noopener"); } catch { /* ignore */ }
+}
 const stepNumStyle: Record<string, unknown> = {
   display: "inline-flex", alignItems: "center", justifyContent: "center", flexShrink: 0,
   width: 16, height: 16, borderRadius: 999, fontSize: 10.5, fontWeight: 600,
@@ -306,10 +271,42 @@ function CrosshairIcon({ size = 12, color }: { size?: number; color?: string }) 
     </svg>
   );
 }
+/** lucide package (box) — step 6 demo entry icon. */
+function BoxIcon({ size = 12 }: { size?: number }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" style={{ flexShrink: 0 }}>
+      <path d="m7.5 4.27 9 5.15" />
+      <path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z" />
+      <path d="m3.3 7 8.7 5 8.7-5" />
+      <path d="M12 22V12" />
+    </svg>
+  );
+}
+
 /** 单条步骤行：普通步骤纯文本；qs.step5 可点击（devtools 功能曝光位）——横跨全宽一行
  *  （grid-column: 1/-1，避免 2 列格内换行局促），crosshair 图标 + 新窗打开 aiti.pw 5 分钟教程。 */
 function StepRow({ k, num }: { k: string; num: number }) {
   const [hov, setHov] = useState(false);
+  if (k === DEMO_STEP_KEY) {
+    return (
+      <div
+        title={t("qs.step6.title")}
+        role="button"
+        tabIndex={0}
+        onClick={openDemoProjects}
+        onKeyDown={(e: any) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); openDemoProjects(); } }}
+        onMouseEnter={() => setHov(true)}
+        onMouseLeave={() => setHov(false)}
+        style={{ display: "flex", alignItems: "center", gap: 8, minWidth: 0, cursor: "pointer", borderRadius: 6, outline: "none", gridColumn: "1 / -1", whiteSpace: "nowrap" }}
+      >
+        <span style={stepNumStyle}>{num}</span>
+        <span style={{ ...stepLabelStyle, display: "inline-flex", alignItems: "center", gap: 5, color: hov ? "var(--accent, #2563eb)" : (stepLabelStyle.color as string), overflow: "hidden", textOverflow: "ellipsis" }}>
+          <BoxIcon size={12} />
+          <span style={{ overflow: "hidden", textOverflow: "ellipsis", minWidth: 0, flexShrink: 1 }}>{t(k)}</span>
+        </span>
+      </div>
+    );
+  }
   if (k !== STEP_DOC_KEY) {
     return (
       <div style={{ display: "flex", alignItems: "center", gap: 8, minWidth: 0 }}>
@@ -484,6 +481,10 @@ export function GuideWidget(props: { cwd?: string | null; isMobile?: boolean; ar
               {r.name}
             </button>
           ))}
+          <button type="button" style={{ ...chipBase, borderColor: "var(--accent, #2563eb)", color: "var(--accent, #2563eb)" }}
+            title={t("qs.step6.title")} onClick={openDemoProjects}>
+            🎲 {t("qs.demo.chip")}
+          </button>
           {vitals.modelsOk && vitals.modelCount === 0 ? (
             <>
               <span style={{ display: "inline-flex", alignItems: "center", gap: 4, fontSize: 11, color: "var(--text-dim, #888)" }}>
@@ -916,6 +917,23 @@ export function FreshGuidePage(props: { isMobile?: boolean }) {
         {bigBtn(<CpuIcon size={16} />, t("qs.start.configureModel"), vitals.modelsOk && vitals.modelCount > 0 ? t("qs.start.modelOk") : t("qs.start.modelMissing"), openModelConfig, "model")}
         {importReady ? bigBtn(<ImportIcon size={16} />, t("qs.start.importModels"), t("qs.start.importModelsHint"), openModelsImport, "import") : null}
       </div>
+      {/* Built-in demo projects: no workspace needed; releasing gives a ready-to-run project. */}
+      <button type="button" onClick={openDemoProjects} title={t("qs.step6.title")}
+        style={{
+          display: "flex", alignItems: "center", gap: 12, width: "100%", textAlign: "left",
+          padding: "12px 14px", border: "1px solid var(--border, #3a3a3a)", borderRadius: 12,
+          background: "var(--bg-hover, #232323)", color: "var(--text, #ddd)", cursor: "pointer",
+          fontFamily: "inherit", transition: "border-color 0.12s",
+        }}
+        onMouseEnter={(e: any) => { e.currentTarget.style.borderColor = "var(--accent, #2563eb)"; }}
+        onMouseLeave={(e: any) => { e.currentTarget.style.borderColor = "var(--border, #3a3a3a)"; }}>
+        <span style={{ fontSize: 20, flexShrink: 0 }}>🎲</span>
+        <span style={{ display: "flex", flexDirection: "column", gap: 2, minWidth: 0 }}>
+          <span style={{ fontSize: 13.5, fontWeight: 600 }}>{t("qs.demo.freshTitle")}</span>
+          <span style={{ fontSize: 11, color: "var(--text-dim, #888)", lineHeight: 1.5 }}>{t("qs.demo.freshHint")}</span>
+        </span>
+        <span style={{ marginLeft: "auto", fontSize: 12, color: "var(--accent, #2563eb)", flexShrink: 0 }}>{t("qs.demo.freshCta")}</span>
+      </button>
       {recents.length > 0 ? (
         <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
           <span style={{ fontSize: 11, color: "var(--text-dim, #888)" }}>{t("qs.start.recent")}</span>
@@ -939,87 +957,21 @@ export function FreshGuidePage(props: { isMobile?: boolean }) {
           </span>
         ))}
       </div>
-    </div>
-  );
-}
-
-/* ── 侧栏空白引导卡（DockStack filler v2） ── */
-
-const FILLER_STEP_KEYS = ["qs.filler.step1", "qs.filler.step2", "qs.filler.step3"] as const;
-
-/** 全折叠空白引导卡 v2：无 cwd 态 =「获取工作区 + 配置模型」两按钮流；
- *  有 cwd → 原 3 步 + 打开快速上手页。✕ 关闭持久化，关闭后返回 null = 回退现状。 */
-export function QuickstartFiller() {
-  const [dismissed, setDismissed] = useState(() => readSidebarDismissed());
-  const vitals = useVitals(null);
-  const importReady = useImportServiceReady();
-  if (dismissed) return null;
-
-  const noWorkspace = !vitals.ready
-    ? false
-    : deriveOnboardingState({ cwd: vitals.cwd, recentRootCount: vitals.recentRootCount, modelCount: vitals.modelCount }) === "fresh";
-
-  return (
-    <div style={{
-      // The header slot sits inside the app-center scroll body padding; no outer horizontal
-      // margin here, so a dismissed guide leaves no empty flex item above the search row.
-      flexShrink: 0, margin: "10px 0 8px", padding: "10px 12px",
-      border: "1px solid var(--border, #3a3a3a)", borderRadius: 10,
-      display: "flex", flexDirection: "column", gap: 8, fontFamily: "inherit",
-    }}>
-      <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
-        <RocketIcon size={13} />
-        <span style={{ flex: 1, minWidth: 0, fontSize: 13, fontWeight: 600, color: "var(--text, #ddd)" }}>{t("qs.filler.title")}</span>
-        <button type="button" title={t("qs.filler.dismiss")} aria-label={t("qs.filler.dismiss")}
-          onClick={() => { writeSidebarDismissed(true); setDismissed(true); }}
-          style={{
-            display: "inline-flex", alignItems: "center", justifyContent: "center",
-            width: 20, height: 20, padding: 0, background: "none", border: "none", borderRadius: 5,
-            color: "var(--text-dim, #888)", cursor: "pointer", fontSize: 12, lineHeight: 1,
-          }}
-          onMouseEnter={(e: any) => { e.currentTarget.style.background = "var(--bg-hover, #232323)"; e.currentTarget.style.color = "var(--text, #ddd)"; }}
-          onMouseLeave={(e: any) => { e.currentTarget.style.background = "none"; e.currentTarget.style.color = "var(--text-dim, #888)"; }}>
-          ✕
-        </button>
+      {/* Docs: useful before a workspace exists (pure links, no session needed). */}
+      <div style={{ display: "flex", flexWrap: "wrap", gap: 14, fontSize: 11.5 }}>
+        {[
+          { url: QUICKSTART_DOC_URL, label: t("qs.docs.devtools") },
+          { url: DEMO_DOC_URL, label: t("qs.docs.demos") },
+          { url: EXTENSIONS_URL, label: t("qs.docs.extensions") },
+        ].map((link) => (
+          <a key={link.url} href={link.url} onClick={(e: any) => { e.preventDefault(); openExternal(link.url); }}
+            style={{ color: "var(--text-muted, #999)", textDecoration: "none" }}
+            onMouseEnter={(e: any) => { e.currentTarget.style.color = "var(--accent, #2563eb)"; }}
+            onMouseLeave={(e: any) => { e.currentTarget.style.color = "var(--text-muted, #999)"; }}>
+            {link.label} ↗
+          </a>
+        ))}
       </div>
-      {noWorkspace ? (
-        <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
-          <button type="button" style={primaryBtn} onClick={openWorkspaceHub}
-            onMouseEnter={(e: any) => { e.currentTarget.style.background = "var(--bg-selected, #2a2a2a)"; }}
-            onMouseLeave={(e: any) => { e.currentTarget.style.background = "none"; }}>
-            <FolderPlusIcon size={12} />{t("qs.open.hub")}
-          </button>
-          <button type="button" style={chipBase} onClick={openModelConfig}
-            onMouseEnter={(e: any) => { e.currentTarget.style.borderColor = "var(--accent, #2563eb)"; e.currentTarget.style.color = "var(--accent, #2563eb)"; }}
-            onMouseLeave={(e: any) => { e.currentTarget.style.borderColor = "var(--border, #3a3a3a)"; e.currentTarget.style.color = "var(--text-muted, #999)"; }}>
-            {t("qs.start.configureModel")}
-          </button>
-          {importReady ? (
-            <button type="button" style={chipBase} onClick={openModelsImport} title={t("qs.start.importModelsTitle")}
-              onMouseEnter={(e: any) => { e.currentTarget.style.borderColor = "var(--accent, #2563eb)"; e.currentTarget.style.color = "var(--accent, #2563eb)"; }}
-              onMouseLeave={(e: any) => { e.currentTarget.style.borderColor = "var(--border, #3a3a3a)"; e.currentTarget.style.color = "var(--text-muted, #999)"; }}>
-              <ImportIcon />
-              <span>{t("qs.start.importModels")}</span>
-            </button>
-          ) : null}
-        </div>
-      ) : (
-        <>
-          <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
-            {FILLER_STEP_KEYS.map((key, i) => (
-              <div key={key} style={{ display: "flex", alignItems: "baseline", gap: 7, minWidth: 0 }}>
-                <span style={{ fontSize: 11, color: "var(--text-dim, #888)", flexShrink: 0 }}>{i + 1}.</span>
-                <span style={{ fontSize: 12, color: "var(--text-muted, #999)", lineHeight: 1.6, minWidth: 0 }}>{t(key)}</span>
-              </div>
-            ))}
-          </div>
-          <button type="button" onClick={() => { void openQuickstart(); }} style={primaryBtn}
-            onMouseEnter={(e: any) => { e.currentTarget.style.background = "var(--bg-selected, #2a2a2a)"; }}
-            onMouseLeave={(e: any) => { e.currentTarget.style.background = "none"; }}>
-            <RocketIcon size={12} />{t("qs.filler.open")}
-          </button>
-        </>
-      )}
     </div>
   );
 }

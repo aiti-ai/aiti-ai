@@ -6,12 +6,17 @@
  *   GET  workspace/history  → {ok, workspaces: WorkspaceRecord[]}（记录 + ~/workspace 扫描合并）
  *   POST workspace/forget   {id} → 从记录中移除
  *
+ * Built-in demo projects (guide step 6):
+ *   GET  demo/status        → current state of both demos under Documents/aiti-projects (offline)
+ *   POST demo/release       → find-or-release (existing folders reused; only missing ones downloaded)
+ *
  * clone 本体与历史存取在 ./clone.ts；本文件只做路由 + body 解析（api() 拦截在 bodyJson
  * 之前不必要——clone body 是小 JSON；对齐 session-manager api() 形状）。
  */
 import type { ExtApiCtx } from "./types.ts";
 import { handleClone, handleHistory, handleForget, handleRecord } from "./clone.ts";
 import { readExamplesConfig, writeExamplesConfig } from "./examples-config.ts";
+import { demoErrorStatus, demoErrorMessage, demoStatus, releaseDemos } from "./demo-projects.ts";
 
 function json(data: unknown, status = 200): Response {
   return new Response(JSON.stringify(data), {
@@ -34,6 +39,16 @@ export async function api(req: Request, ctx: ExtApiCtx): Promise<Response | null
     } catch (e) {
       console.error("[aiti-quickstart] examples config failed:", e);
       return json({ ok: false, error: "examples config failed (internal error, see server log)" }, 500);
+    }
+  }
+  if (action === "demo") {
+    try {
+      if (req.method === "GET" && sub === "status") return json(demoStatus(ctx));
+      if (req.method === "POST" && sub === "release") return json(await releaseDemos(ctx));
+      return json({ ok: false, error: "unknown demo action" }, 404);
+    } catch (e) {
+      console.error("[aiti-quickstart] demo action failed:", e);
+      return json({ ok: false, error: demoErrorMessage(e) }, demoErrorStatus(e));
     }
   }
   if (action !== "workspace") return null;

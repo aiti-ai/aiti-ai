@@ -27,47 +27,6 @@ const logic = await import("./quickstart-logic.ts");
 const manifest = (await import(pathToFileURL(resolve(extRoot, "index.ts")).href)).default;
 const pkg = JSON.parse(readFileSync(resolve(extRoot, "package.json"), "utf8"));
 
-/* ── resolveQuickstartCwd：tab → 会话 → 最近项目 → home → null（[URL 规范] 无 URL 源） ── */
-
-test("resolveQuickstartCwd：tab-session 优先、逐级回退", () => {
-  assert.equal(logic.resolveQuickstartCwd({ tabCwd: "/tab/cwd", sessionCwd: "/sess/cwd", recentRoot: "/recent", home: "/home" }), "/tab/cwd");
-  assert.equal(logic.resolveQuickstartCwd({ tabCwd: null, sessionCwd: "/sess/cwd", recentRoot: "/recent", home: "/home" }), "/sess/cwd");
-  assert.equal(logic.resolveQuickstartCwd({ tabCwd: "", sessionCwd: null, recentRoot: "/recent", home: "/home" }), "/recent");
-  assert.equal(logic.resolveQuickstartCwd({ tabCwd: null, sessionCwd: null, recentRoot: null, home: "/home" }), "/home");
-  assert.equal(logic.resolveQuickstartCwd({ tabCwd: null, sessionCwd: null, recentRoot: null, home: null }), null);
-});
-
-test("resolveQuickstartCwd：空白串视为缺失、全空放弃", () => {
-  assert.equal(logic.resolveQuickstartCwd({ tabCwd: "   ", sessionCwd: "/s", recentRoot: null, home: null }), "/s");
-  assert.equal(logic.resolveQuickstartCwd({ tabCwd: null, sessionCwd: "", recentRoot: "", home: "" }), null);
-});
-
-/* ── topRecentRoot：/api/sessions 派生最近项目 top1 ── */
-
-test("topRecentRoot：projectRoot 优先、去重取最新、空/缺字段安全", () => {
-  assert.equal(logic.topRecentRoot([
-    { cwd: "/a", projectRoot: "/proj/a", modified: 100 },
-    { cwd: "/a/wt", projectRoot: "/proj/a", modified: 200 },
-    { cwd: "/b", modified: 150 },
-  ]), "/proj/a");
-  assert.equal(logic.topRecentRoot([{ cwd: "/x" }]), "/x");
-  assert.equal(logic.topRecentRoot([]), null);
-  assert.equal(logic.topRecentRoot("not-array"), null);
-  assert.equal(logic.topRecentRoot([{ modified: "2026-11-07T00:00:00Z", cwd: "/iso" }]), "/iso");
-});
-
-/* ── 引导卡关闭态 ── */
-
-test("readSidebarDismissed/writeSidebarDismissed：roundtrip + false 清键", () => {
-  assert.equal(logic.readSidebarDismissed(), false);
-  logic.writeSidebarDismissed(true);
-  assert.equal(logic.readSidebarDismissed(), true);
-  assert.equal(store.get(logic.DISMISS_KEY), "1");
-  logic.writeSidebarDismissed(false);
-  assert.equal(logic.readSidebarDismissed(), false);
-  assert.equal(store.has(logic.DISMISS_KEY), false);
-});
-
 /* ── widget 元数据 ── */
 
 test("WIDGET_METAS：4 枚、布局与方案一致、尺寸在宿主 clamp 范围内", () => {
@@ -231,11 +190,11 @@ test("manifest 静态条目与 WIDGET_METAS 同源同值", () => {
   }
 });
 
-test("manifest 基本字段：id/client/sidebarFooter/图标/协议/v2 新增面", () => {
+test("manifest 基本字段：id/client/图标/协议/v2 新增面", () => {
   assert.equal(manifest.id, logic.EXT_ID);
   assert.equal(manifest.client, "dist/aiti-quickstart-client.mjs");
-  assert.equal(manifest.ui.sidebarFooter.length, 1);
-  assert.equal(manifest.ui.sidebarFooter[0].id, logic.FOOTER_ITEM_ID);
+  // 2026-12-07: sidebar/app-center quickstart entry removed (filler + footer).
+  assert.equal(manifest.ui.sidebarFooter, undefined);
   assert.equal(manifest.icon, "icons/rocket.svg");
   assert.ok(existsSync(resolve(extRoot, "..", "_shared", "icons", "rocket.svg")), "_shared/icons/rocket.svg 缺失");
   assert.equal(pkg.piWeb.protocol, "1.0");
@@ -250,6 +209,8 @@ test("manifest 基本字段：id/client/sidebarFooter/图标/协议/v2 新增面
   assert.ok(pkg.dependencies?.["@aiti-ai/ext-shared"], "server clone 依赖 ext-shared（whichBin）须声明");
   assert.ok(existsSync(resolve(extRoot, "server", "clone.ts")), "server/clone.ts 缺失");
   assert.ok(existsSync(resolve(extRoot, "server", "api.ts")), "server/api.ts 缺失");
+  assert.ok(existsSync(resolve(extRoot, "server", "demo-projects.ts")), "server/demo-projects.ts 缺失");
+  assert.ok(pkg.dependencies?.yauzl, "demo zip 解压依赖 yauzl 须声明");
 });
 
 /* ── i18n key 全覆盖（zh-CN / en 同集合 + 源码引用逐 key 在册） ── */
@@ -264,7 +225,7 @@ test("ui.i18n：zh-CN 与 en key 集合一致且非空", () => {
 test("源码引用的 qs.* key 全部在 i18n 在册（zh+en）", () => {
   const zh = manifest.ui.i18n["zh-CN"];
   const en = manifest.ui.i18n.en;
-  const files = ["quickstart.tsx", "workspace-hub.tsx", "entry.tsx", "quickstart-logic.ts"];
+  const files = ["quickstart.tsx", "workspace-hub.tsx", "demo-projects.tsx", "entry.tsx", "quickstart-logic.ts"];
   const used = new Set();
   for (const f of files) {
     const p = resolve(srcDir, f);
