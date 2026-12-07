@@ -517,3 +517,30 @@ test("wireBridgeHostTools filters by name whitelist + declared risk (readonly ex
     if (g.__piWebExt) delete g.__piWebExt.featureValue;
   }
 });
+
+// ---- model selection (gateway ref normalization) ---------------------------------
+
+test("setModel：legacy gateway ref 归一化为 aiti-gateway provider", async () => {
+  const child = fakeChild();
+  const h = createHandleForTest(OMP_SPEC, "t-setmodel", child);
+  const p = h.setModel({ provider: "gateway", id: "gateway:zai-coding-cn/glm-5.3" });
+  await later();
+  const frame = child.frames()[0];
+  assert.equal(frame.type, "set_model");
+  assert.equal(frame.provider, "aiti-gateway");
+  assert.equal(frame.modelId, "zai-coding-cn/glm-5.3");
+  feedResponse(h, requestId(h, 0), {});
+  assert.equal(await p, true);
+});
+
+test("setModel：原生 omp 模型原样透传", async () => {
+  const child = fakeChild();
+  const h = createHandleForTest(OMP_SPEC, "t-setmodel2", child);
+  const p = h.setModel({ provider: "ds", id: "deepseek-flash" });
+  await later();
+  const frame = child.frames()[0];
+  assert.equal(frame.provider, "ds");
+  assert.equal(frame.modelId, "deepseek-flash");
+  feedResponse(h, requestId(h, 0), {});
+  assert.equal(await p, true);
+});
