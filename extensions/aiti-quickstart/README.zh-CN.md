@@ -1,6 +1,6 @@
 # @aiti-ai/aiti-quickstart
 
-> 空白态引导扩展——新建会话欢迎页 widget（上手步骤 / 快捷操作 / 任务运行时 / 示例提示词，走宿主 newSessionWidgets 插槽可 ⚙ 自定义）+ 左栏 DockStack 全折叠空白引导卡（与应用中心同屏共存，✕ 可关闭）+ v2 工作区获取 Hub（Git 克隆 / 上传压缩包 / 本地目录 / 新建）+ 侧栏「快速上手」静态条目（应用中心可钉住卡片，点击重返 quickstart 欢迎页）
+> 空白态引导扩展——新建会话欢迎页 widget（上手步骤 / 快捷操作 / 任务运行时 / 示例提示词，走宿主 newSessionWidgets 插槽可 ⚙ 自定义）+ 左栏 DockStack v2 工作区获取 Hub（Git 克隆 / 上传压缩包 / 本地目录 / 新建）+ 内置 demo 项目（第 6 项 / 无工作区首屏：查找或释放五子棋与扩展样板间到 ~/Documents/aiti-projects）
 
 [English](./README.md) · 简体中文
 

@@ -1,0 +1,224 @@
+/**
+ * aiti-quickstart · built-in demo projects dialog (welcome-page step 6 / fresh screen).
+ *
+ * Click = find or release: the server reuses existing folders and downloads only the
+ * missing zip(s), then extracts into <documents>/aiti-projects (never overwrites).
+ * The dialog lists both demos with their run/install steps and can open a session in
+ * the released folder (the AI then runs the demo for the user).
+ */
+import { useEffect, useState } from "react";
+import { apiUrl, createPortal, extSvc, t } from "./host-shim";
+
+const OPEN_EVENT = "aiti-quickstart:open-demos";
+
+interface DemoItem {
+  id: string;
+  name: string;
+  dir: string;
+  path: string;
+  state: "created" | "existing";
+  version?: string;
+}
+
+interface ReleaseResult {
+  ok: boolean;
+  root: string;
+  documents: string;
+  items: DemoItem[];
+  docsUrl?: string;
+  manifest?: { base?: string; generatedAt?: string };
+}
+
+type Phase = "idle" | "loading" | "error" | "done";
+
+const overlayStyle: Record<string, unknown> = {
+  position: "fixed", inset: 0, zIndex: 132, background: "rgba(0,0,0,0.42)",
+  display: "flex", alignItems: "center", justifyContent: "center", padding: 16,
+};
+const panelStyle: Record<string, unknown> = {
+  width: 640, maxWidth: "94vw", maxHeight: "min(760px, 90dvh)", display: "flex", flexDirection: "column",
+  background: "var(--bg, #1a1a1a)", border: "1px solid var(--border, #3a3a3a)", borderRadius: 12,
+  boxShadow: "0 10px 40px rgba(0,0,0,0.5)", overflow: "hidden",
+};
+const headStyle: Record<string, unknown> = { display: "flex", alignItems: "center", gap: 8, padding: "12px 14px 8px", flexShrink: 0 };
+const bodyStyle: Record<string, unknown> = { flex: 1, minHeight: 0, overflowY: "auto", padding: "4px 14px 16px", display: "flex", flexDirection: "column", gap: 12 };
+const cardStyle: Record<string, unknown> = {
+  border: "1px solid var(--border, #3a3a3a)", borderRadius: 10, padding: "12px 12px 10px",
+  display: "flex", flexDirection: "column", gap: 8,
+};
+const monoStyle: Record<string, unknown> = {
+  fontFamily: "var(--font-mono, ui-monospace, monospace)", fontSize: 11, lineHeight: 1.6,
+  background: "var(--bg-hover, #232323)", border: "1px solid var(--border, #3a3a3a)",
+  borderRadius: 7, padding: "6px 8px", whiteSpace: "pre-wrap", wordBreak: "break-all",
+  color: "var(--text-muted, #999)",
+};
+const primaryBtn: Record<string, unknown> = {
+  display: "inline-flex", alignItems: "center", justifyContent: "center", gap: 6,
+  border: "1px solid var(--accent, #2563eb)", borderRadius: 7, padding: "5px 11px",
+  background: "none", color: "var(--accent, #2563eb)", fontSize: 12, fontFamily: "inherit", cursor: "pointer",
+};
+const ghostBtn: Record<string, unknown> = {
+  ...primaryBtn, border: "1px solid var(--border, #3a3a3a)", color: "var(--text-muted, #999)",
+};
+
+function CopyButton({ text, label }: { text: string; label: string }) {
+  const [done, setDone] = useState(false);
+  return (
+    <button
+      type="button"
+      style={ghostBtn}
+      onClick={() => {
+        void navigator.clipboard?.writeText(text).then(() => {
+          setDone(true);
+          setTimeout(() => setDone(false), 1600);
+        }).catch(() => { /* clipboard unavailable */ });
+      }}
+    >{done ? "✓" : "⧉"} {label}</button>
+  );
+}
+
+function demoName(item: DemoItem): string {
+  if (item.id.includes("gomoku")) return t("qs.demo.vue.name");
+  if (item.id.includes("extension") || item.id.includes("demo")) return t("qs.demo.ext.name");
+  return item.name;
+}
+
+function demoDescription(item: DemoItem): string {
+  return item.id.includes("gomoku") ? t("qs.demo.vue.desc") : t("qs.demo.ext.desc");
+}
+
+function demoSteps(item: DemoItem): string {
+  if (item.id.includes("gomoku")) {
+    return `cd "${item.path}"\nnpm install\nnpm run dev`;
+  }
+  const prod = `cp -r "${item.path}" ~/.pi/web/extensions/`;
+  const dev = `cp -r "${item.path}" ~/.pi/web-dev/extensions/`;
+  return `${prod}\n# dev 实例：\n${dev}`;
+}
+
+function openSession(path: string, close: () => void): void {
+  try { extSvc<{ setCwd: (p: string) => void }>("pi-web.newSession")?.setCwd?.(path); } catch { /* ignore */ }
+  close();
+}
+
+export function DemoProjectsRoot() {
+  const [open, setOpen] = useState(false);
+  const [phase, setPhase] = useState<Phase>("idle");
+  const [result, setResult] = useState<ReleaseResult | null>(null);
+  const [error, setError] = useState("");
+  const [attempt, setAttempt] = useState(0);
+
+  const close = () => { setOpen(false); setPhase("idle"); setResult(null); setError(""); };
+
+  useEffect(() => {
+    const onOpen = () => { setOpen(true); setAttempt((n) => n + 1); };
+    try { window.addEventListener(OPEN_EVENT, onOpen); } catch { /* ignore */ }
+    return () => { try { window.removeEventListener(OPEN_EVENT, onOpen); } catch { /* ignore */ } };
+  }, []);
+
+  useEffect(() => {
+    if (!open || attempt === 0) return;
+    let alive = true;
+    setPhase("loading");
+    setError("");
+    setResult(null);
+    fetch(apiUrl("/api/extensions/aiti-quickstart/demo/release"), {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: "{}",
+    })
+      .then(async (res) => {
+        const data = (await res.json().catch(() => ({}))) as ReleaseResult & { error?: string };
+        if (!alive) return;
+        if (!res.ok || !data.ok) {
+          setPhase("error");
+          setError(data.error || `HTTP ${res.status}`);
+          return;
+        }
+        setResult(data);
+        setPhase("done");
+      })
+      .catch((e) => {
+        if (!alive) return;
+        setPhase("error");
+        setError(String((e as Error)?.message ?? e));
+      });
+    return () => { alive = false; };
+  }, [open, attempt]);
+
+  if (!open) return null;
+
+  return createPortal(
+    <div style={overlayStyle} onClick={(e: any) => { if (e.target === e.currentTarget) close(); }}>
+      <div style={panelStyle} data-ext-float="1" data-ext-float-full="1" data-ext-float-w="640" data-ext-float-h="600" data-ext-float-autoh="1" data-ext-float-min-h="320">
+        <div style={headStyle}>
+          <span style={{ flex: 1, minWidth: 0, fontSize: 14, fontWeight: 600, color: "var(--text, #ddd)" }}>{t("qs.demo.title")}</span>
+          <button type="button" title={t("qs.demo.close")} aria-label={t("qs.demo.close")} onClick={close}
+            style={{ display: "inline-flex", alignItems: "center", justifyContent: "center", width: 24, height: 24, padding: 0, background: "none", border: "none", borderRadius: 6, color: "var(--text-dim, #888)", cursor: "pointer", fontSize: 13, lineHeight: 1 }}
+            onMouseEnter={(e: any) => { e.currentTarget.style.background = "var(--bg-hover, #232323)"; e.currentTarget.style.color = "var(--text, #ddd)"; }}
+            onMouseLeave={(e: any) => { e.currentTarget.style.background = "none"; e.currentTarget.style.color = "var(--text-dim, #888)"; }}>✕</button>
+        </div>
+
+        <div style={bodyStyle}>
+          {phase === "loading" ? (
+            <div style={{ display: "flex", flexDirection: "column", gap: 8, padding: "14px 2px", color: "var(--text-muted, #999)", fontSize: 12.5 }}>
+              <span>{t("qs.demo.loading")}</span>
+              <span style={{ fontSize: 11, color: "var(--text-dim, #888)" }}>{t("qs.demo.loadingHint")}</span>
+            </div>
+          ) : null}
+
+          {phase === "error" ? (
+            <div style={{ display: "flex", flexDirection: "column", gap: 8, padding: "10px 2px" }}>
+              <span style={{ fontSize: 12.5, color: "var(--danger, #e5484d)" }}>{t("qs.demo.error")}: {error}</span>
+              <span style={{ fontSize: 11, color: "var(--text-muted, #999)", lineHeight: 1.6 }}>{t("qs.demo.errorHint")}</span>
+              <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+                <button type="button" style={primaryBtn} onClick={() => setAttempt((n) => n + 1)}>{t("qs.demo.retry")}</button>
+                <button type="button" style={ghostBtn} onClick={() => { try { window.open("https://aiti.pw/guide/demo-projects.html", "_blank", "noopener"); } catch { /* ignore */ } }}>{t("qs.demo.docs")}</button>
+              </div>
+            </div>
+          ) : null}
+
+          {phase === "done" && result ? (
+            <>
+              <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                <span style={{ fontSize: 11, color: "var(--text-dim, #888)", flexShrink: 0 }}>{t("qs.demo.root")}</span>
+                <code style={{ ...monoStyle, flex: 1, minWidth: 0, padding: "3px 7px" }}>{result.root}</code>
+                <CopyButton text={result.root} label={t("qs.demo.copyPath")} />
+              </div>
+
+              {result.items.map((item) => (
+                <div key={item.id} style={cardStyle}>
+                  <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                    <span style={{ fontSize: 13, fontWeight: 600, color: "var(--text, #ddd)" }}>{demoName(item)}</span>
+                    <span style={{ fontSize: 10.5, padding: "1px 7px", borderRadius: 999, border: "1px solid var(--border, #3a3a3a)", color: "var(--text-muted, #999)" }}>
+                      {item.state === "created" ? t("qs.demo.created") : t("qs.demo.existing")}{item.version ? ` · v${item.version}` : ""}
+                    </span>
+                  </div>
+                  <span style={{ fontSize: 11.5, color: "var(--text-muted, #999)", lineHeight: 1.6 }}>{demoDescription(item)}</span>
+                  <pre style={{ ...monoStyle, margin: 0 }}>{demoSteps(item)}</pre>
+                  <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+                    <button type="button" style={primaryBtn} onClick={() => openSession(item.path, close)}>{t("qs.demo.openSession")}</button>
+                    <CopyButton text={demoSteps(item)} label={t("qs.demo.copyCmd")} />
+                    <CopyButton text={item.path} label={t("qs.demo.copyPath")} />
+                  </div>
+                </div>
+              ))}
+
+              <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap", paddingTop: 2 }}>
+                <button type="button" style={ghostBtn} onClick={() => setAttempt((n) => n + 1)}>{t("qs.demo.retry")}</button>
+                <button type="button" style={ghostBtn} onClick={() => { try { window.open("https://aiti.pw/guide/demo-projects.html", "_blank", "noopener"); } catch { /* ignore */ } }}>{t("qs.demo.docs")}</button>
+                {result.manifest?.base ? <span style={{ fontSize: 10.5, color: "var(--text-dim, #888)" }}>{t("qs.demo.source")}: {result.manifest.base}</span> : null}
+              </div>
+            </>
+          ) : null}
+        </div>
+      </div>
+    </div>,
+    document.body,
+  );
+}
+
+/** Entry point shared by the guide card / fresh screen / start card. */
+export function openDemoProjects(): void {
+  try { window.dispatchEvent(new CustomEvent(OPEN_EVENT)); } catch { /* ignore */ }
+}

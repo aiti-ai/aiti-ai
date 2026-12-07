@@ -1,6 +1,6 @@
 # @aiti-ai/aiti-quickstart
 
-> Blank-state onboarding extension — new-session welcome page widgets (getting-started steps / quick actions / while-it-runs concepts / sample prompts, via the host newSessionWidgets slot, ⚙ customizable) + a left sidebar DockStack fully-collapsed blank guide card (shares the screen with the app center, ✕ dismissible) + a v2 workspace-acquisition Hub (Git clone / upload archive / local directory / create new) + a sidebar "Quick Start" static entry (pinnable as a card in the app center; clicking returns to the quickstart welcome page)
+> Blank-state onboarding extension — new-session welcome page widgets (getting-started steps / quick actions / while-it-runs concepts / sample prompts, via the host newSessionWidgets slot, ⚙ customizable) + a left sidebar DockStack fully-collapsed blank guide card (shares the screen with the app center, ✕ dismissible) + a v2 workspace-acquisition Hub (Git clone / upload archive / local directory / create new) + built-in demo projects (step 6 / no-workspace screen: find-or-release a gomoku + aiti-devtools demo and the aiti-ai extension showcase into ~/Documents/aiti-projects)
 
 English · [简体中文](./README.zh-CN.md)
 
