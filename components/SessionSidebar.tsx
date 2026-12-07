@@ -141,6 +141,8 @@ interface FileManagerAvailability {
 const FILE_MANAGER_ERROR_KEYS: Record<string, MessageKey> = {
   remote: "sidebar.openInExplorerRemoteOnly",
   "unsupported-platform": "sidebar.openInExplorerUnsupported",
+  "no-desktop-session": "sidebar.openInExplorerNoDesktop",
+  "no-bridge": "sidebar.openInExplorerNoBridge",
 };
 
 declare global {

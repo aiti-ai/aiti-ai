@@ -3,17 +3,19 @@
  *
  * The spawn side cannot be exercised here (it would raise real windows), so the contract pinned
  * down is the part that decides what gets spawned: per-platform command, the entry-vs-folder
- * split, the WSL path translation, and the refusal on a platform without a file manager.
+ * split, the WSL path translation, and the refusal on a platform without a file manager. Where
+ * that command runs (the desktop session, or the OS bridge into it) is desktop-session.ts's, and
+ * its own copy of that test lives with the host module.
  */
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
-  desktopEnv,
   fileManagerCommand,
   launchFileManager,
   windowsPathForWsl,
   wslDistroName,
 } from "./open-in-file-manager.ts";
+import { linuxDesktopEnv, windowsTaskScript } from "./desktop-session.ts";
 
 test("opens a folder with the platform's file manager", () => {
   assert.deepEqual(fileManagerCommand("win32", "D:\\work", true), { command: "explorer.exe", args: ["D:\\work"] });
@@ -22,9 +24,10 @@ test("opens a folder with the platform's file manager", () => {
 });
 
 test("reveals an entry: Windows selects it, macOS reveals it, Linux has no select verb", () => {
+  // `/select,` and the path as separate arguments, so Windows' quoting keeps a spaced path whole.
   assert.deepEqual(fileManagerCommand("win32", "D:\\work\\a.ts", false), {
     command: "explorer.exe",
-    args: ["/select,D:\\work\\a.ts"],
+    args: ["/select,", "D:\\work\\a.ts"],
   });
   assert.deepEqual(fileManagerCommand("darwin", "/work/a.ts", false), { command: "open", args: ["-R", "/work/a.ts"] });
   // xdg-open cannot select, so the containing folder is what it opens.
@@ -47,9 +50,18 @@ test("reads the WSL distro name from the environment", () => {
   assert.equal(wslDistroName({}), "");
 });
 
-test("non-Linux platforms need no desktop session probing", () => {
-  assert.deepEqual(desktopEnv("win32"), {});
-  assert.deepEqual(desktopEnv("darwin"), {});
+test("the desktop environment and the Windows bridge come from desktop-session", () => {
+  assert.equal(linuxDesktopEnv({
+    display: 0,
+    waylandSocket: null,
+    xauthority: "/home/alice/.Xauthority",
+    runtimeDir: "/run/user/1000",
+    sessionBus: null,
+  }).DISPLAY, ":0");
+  assert.match(
+    windowsTaskScript({ user: "PC\\alice", command: "explorer.exe", args: ["D:\\work"] }),
+    /-LogonType Interactive/,
+  );
 });
 
 test("refuses to launch on a platform without a file manager", async () => {
