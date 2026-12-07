@@ -1,21 +1,25 @@
 /**
- * aiti-quickstart · quickstart —— 组件层（JSX，宿主渲染原语经 host-shim）。
+ * aiti-quickstart · quickstart — component layer (JSX; host render primitives come from host-shim).
  *
- * 渲染面 + 动作（v2，方案 docs/aiti-quickstart-hub-plan.md §4）：
- *   - GuideWidget：状态机开始卡——fresh（无 cwd 无历史）= 获取工作区/配置模型大按钮流；
- *     hasWorkspace（有工作区无模型）= 上次工作区 chips + 配置模型引导；full = v1 四步卡。
- *     id 不变（"guide"）保住宿主 widget 偏好。
- *   - ShortcutsWidget：快捷键卡（8 项：新建会话/发送/换行/停止 + @/斜杠/历史召回）。
- *   - RuntimeWidget：任务运行时概念卡（fork/侧聊/插队/排队/继续，图标复刻宿主流式按钮）。
- *   - ExamplesWidget：照 v1。
+ * Surfaces + actions (v2, plan docs/aiti-quickstart-hub-plan.md §4):
+ *   - GuideWidget: the state-machine start card — fresh (no cwd, no history) = big-button flow
+ *     (get a workspace / configure models); hasWorkspace (workspace, no model) = last-workspace
+ *     chips + configure-model guidance; full = the v1 four-step card. Its id stays "guide" so
+ *     the host widget preference survives.
+ *   - ShortcutsWidget: shortcuts card (8 items: new session / send / new line / stop +
+ *     @ / slash / history recall).
+ *   - RuntimeWidget: the "while it runs" concept card (fork / side chat / steer / follow-up /
+ *     continue; icons mirror the host streaming button row).
+ *   - ExamplesWidget: same as v1.
  *   - Built-in demo projects: step 6 on the guide card + a card on the no-workspace
  *     fresh screen + a chip on the start card, all opening the same find-or-release
  *     dialog (the sidebar/app-center filler and footer entry were removed 2026-12-07).
  *   - WorkspacePickerAcquireEntry: Workspace dropdown action row (opens the Hub).
- *   - openWorkspaceHub / openModelConfig：Hub 与模型配置深链（wizard 服务 → window
- *     全局 → pi-web.ui setSettingsSection 半私有兜底 → toast）。
+ *   - openWorkspaceHub / openModelConfig: Hub and model-config deep links (wizard service →
+ *     window global → pi-web.ui setSettingsSection semi-private fallback → toast).
  *
- * extra 只读数据（slot-extra 红线）：widget 收 { cwd, isMobile, area }；动作全走服务。
+ * extra is read-only data (slot-extra red line): widgets receive { cwd, isMobile, area };
+ * every action goes through a service.
  */
 import { useState, useEffect, t, extSvc, apiUrl, onExtServiceChange } from "./host-shim";
 import { MenuActionRow } from "@aiti-ai/ext-shared/menu-row";
@@ -23,9 +27,10 @@ import { dedupeFetch } from "@aiti-ai/ext-shared/dedupe-fetch";
 import { deriveOnboardingState, splitKbdHint, RUNTIME_ROWS, assembleExampleChips, appendToComposer, normalizeExamplesConfig, shuffle, type ExamplesMode, type ExampleChip, type ExamplePromptItem, type OnboardingState } from "./quickstart-logic";
 import { openDemoProjects } from "./demo-projects";
 
-/* ── 公共样式（CSS vars 带兜底，照 app-center 卡片写法；紧凑化 2026-11-12；
- *   2026-11-15 宿主顶区改 flex 自适应——吃掉 composer 上方全部空白，卡片自然高度
- *   贴顶堆叠、下方自然留白；矮窗口 overflowY 内滚兜底） ── */
+/* ── Shared styles (CSS vars with fallbacks, same card idiom as app-center; compacted
+ *   2026-11-12; on 2026-11-15 the host's top region became flex-adaptive — it eats all the
+ *   empty space above the composer, cards keep their natural height stacked at the top and
+ *   the whitespace stays below; short windows scroll inside via overflowY) ── */
 const cardStyle: Record<string, unknown> = {
   width: "100%",
   height: "100%",
@@ -69,8 +74,9 @@ const primaryBtn: Record<string, unknown> = {
   fontSize: 12, fontFamily: "inherit", transition: "background 0.12s",
 };
 
-/** lucide folder-plus——与宿主「添加文件夹到侧栏」同款（系统图标语言：获取/添加一个工作区；
- *  rocket 保留 guide 标题/footer 的品牌位，「获取工作区」动作统一用本图标）。 */
+/** lucide folder-plus — the same icon as the host's "add folder to sidebar" (system icon
+ *  language: acquire/add a workspace; rocket keeps the guide title/footer brand slot, the
+ *  "get a workspace" action always uses this one). */
 function FolderPlusIcon({ size = 12 }: { size?: number }) {
   return (
     <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" style={{ flexShrink: 0 }}>
@@ -92,7 +98,7 @@ function RocketIcon({ size = 14 }: { size?: number }) {
   );
 }
 
-/* ── cwd 源采集（[URL 规范] 无 URL 源） ── */
+/* ── cwd source collection ([URL rule] no URL source) ── */
 
 function readTabCwd(): string | null {
   try {
@@ -126,16 +132,17 @@ async function fetchRecentProjectRows(): Promise<RecentProjectRow[]> {
   return d.sessions ?? [];
 }
 
-/* ── 导航动作 ── */
+/* ── navigation actions ── */
 
-/** 打开 Workspace Hub（开始卡/filler/下拉动作区共用；entry.tsx 注册为 aiti-quickstart.open 服务）。 */
+/** Open the Workspace Hub (shared by the start card / filler / dropdown action row; entry.tsx registers it as the aiti-quickstart.open service). */
 export function openWorkspaceHub(): void {
   try { window.dispatchEvent(new CustomEvent("aiti-quickstart:open-hub")); } catch { /* ignore */ }
 }
 
-/** 配置模型深链：wizard openTab("add") → window.__aitiModelWizardOpenTab →
- *  pi-web.ui.get("setSettingsSection")("models")（宿主运行时集合在册但未列入
- *  HOST_UI_FIELDS 文档契约——半私有兜底，宿主如收窄需回退 toast 提示）→ toast。 */
+/** Model-config deep link: wizard openTab("add") → window.__aitiModelWizardOpenTab →
+ *  pi-web.ui.get("setSettingsSection")("models") (the host runtime set registers it but it is not
+ *  in the documented HOST_UI_FIELDS contract — semi-private fallback; if the host narrows it,
+ *  fall back to a toast) → toast. */
 export function openModelConfig(): void {
   try {
     const wizard = extSvc<(tab?: string) => void>("aiti-model-wizard.openTab");
@@ -153,7 +160,7 @@ export function openModelConfig(): void {
   try { extSvc<{ show: (msg: string) => void }>("pi-web.toast")?.show?.(t("qs.start.modelMissing")); } catch { /* ignore */ }
 }
 
-/* ── 状态采集 hook（开始卡 / filler v2 共用） ── */
+/* ── state gathering hook (shared by the start card / filler v2) ── */
 
 interface Vitals { cwd: string | null; recentRootCount: number; modelCount: number; ready: boolean; modelsOk: boolean }
 
@@ -197,7 +204,7 @@ function useVitals(cwdFromExtra?: string | null): Vitals {
   useEffect(() => {
     let alive = true;
     const scan = async () => {
-      // cwd：slot extra（欢迎页实时）优先，缺则 tab-session / 会话 cwd
+      // cwd: slot extra (live on the welcome page) first, then tab-session / session cwd
       const cwd = (cwdFromExtra && cwdFromExtra.trim()) || readTabCwd() || readSessionCwd();
       let recentRootCount = 0;
       let modelCount = 0;
@@ -236,10 +243,10 @@ function useVitals(cwdFromExtra?: string | null): Vitals {
   return vitals;
 }
 
-/* ── 欢迎页 widget ── */
+/* ── welcome-page widgets ── */
 
 const FULL_STEP_KEYS = ["qs.step1", "qs.step2", "qs.step3", "qs.step4", "qs.step5", "qs.step6"] as const;
-/** devtools 5 分钟教程（第 5 步外链落点；aiti.pw 上线地址）。 */
+/** devtools 5-minute guide (step 5's external link target; live aiti.pw address). */
 const QUICKSTART_DOC_URL = "https://aiti.pw/devtools/quick-start.html";
 const STEP_DOC_KEY = "qs.step5";
 /** Step 6: release the built-in demo projects into <documents>/aiti-projects. */
@@ -259,7 +266,7 @@ const stepLabelStyle: Record<string, unknown> = { fontSize: 11, color: "var(--te
 function openQuickstartDoc(): void {
   try { window.open(QUICKSTART_DOC_URL, "_blank", "noopener"); } catch { /* ignore */ }
 }
-/** lucide crosshair（准星，与 aiti-client InspectButton 同款线图）——第 5 步网页调试图标。 */
+/** lucide crosshair (same outline as aiti-client's InspectButton) — the step-5 page-debug icon. */
 function CrosshairIcon({ size = 12, color }: { size?: number; color?: string }) {
   return (
     <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke={color || "currentColor"} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" style={{ flexShrink: 0 }}>
@@ -283,8 +290,9 @@ function BoxIcon({ size = 12 }: { size?: number }) {
   );
 }
 
-/** 单条步骤行：普通步骤纯文本；qs.step5 可点击（devtools 功能曝光位）——横跨全宽一行
- *  （grid-column: 1/-1，避免 2 列格内换行局促），crosshair 图标 + 新窗打开 aiti.pw 5 分钟教程。 */
+/** One step row: plain text for normal steps; qs.step5 is clickable (the devtools feature
+ *  slot) and spans the full width (grid-column: 1/-1, so a two-column cell cannot crowd it),
+ *  crosshair icon + opens the aiti.pw 5-minute guide in a new window. */
 function StepRow({ k, num }: { k: string; num: number }) {
   const [hov, setHov] = useState(false);
   if (k === DEMO_STEP_KEY) {
@@ -334,18 +342,19 @@ function StepRow({ k, num }: { k: string; num: number }) {
     </div>
   );
 }
-/** 快捷操作卡 8 项（桌面 4 列 ×2 行、手机 2 列）：基础行（会话/发送/换行/停止）
- *  + 输入行（@、/、历史召回）。语义对照宿主 ChatInput handleKeyDown。 */
+/** 8 shortcut items (4 columns ×2 rows on desktop, 2 columns on mobile): base rows
+ *  (session / send / newline / stop) + input rows (@, /, history recall). Semantics follow
+ *  the host's ChatInput handleKeyDown. */
 const SHORTCUT_KEYS = [
   "qs.sc.newSession", "qs.sc.enter", "qs.sc.shiftEnter", "qs.sc.escStop",
   "qs.sc.at", "qs.sc.slash", "qs.sc.upRecall", "qs.sc.upHistory",
 ] as const;
 const EXAMPLE_KEYS = ["qs.ex.1", "qs.ex.2", "qs.ex.3", "qs.ex.4", "qs.ex.5", "qs.ex.6", "qs.ex.7", "qs.ex.8"] as const;
 
-/** 「试试这样问」设置变更事件（widget settings 面板保存后广播，卡片监听刷新；事件驱动无轮询）。 */
+/** "Try asking" settings-changed event (the widget settings panel broadcasts after saving; the card listens and reloads — event-driven, no polling). */
 const EXAMPLES_CHANGED_EVENT = "aiti-quickstart:examples-changed";
 
-/** 收藏库 suggest 端点（aiti-prompts server 端 startup 即常驻，API 不受懒物化影响）。 */
+/** Favourites suggest endpoint (aiti-prompts runs its server from startup, so the API is immune to lazy materialization). */
 function fetchPromptsSuggest(limit: number): Promise<ExamplePromptItem[]> {
   return fetch(apiUrl(`/api/extensions/aiti-prompts/prompts/suggest?limit=${limit}`), { headers: { accept: "application/json" } })
     .then((r) => (r.ok ? (r.json() as Promise<{ results?: ExamplePromptItem[] }>) : null))
@@ -360,10 +369,12 @@ function fetchExamplesConfig(): Promise<{ mode: ExamplesMode; maxChips: number }
     .catch(() => normalizeExamplesConfig(null));
 }
 
-/** 「上次工作区」chips 数据：双源合并——/api/sessions 派生（projectRoot distinct）+
- *  扩展 workspace history（获取过的目录在无会话时也有记录）。单靠 sessions 源时，
- *  「获取过 workspace 但还没发消息」的用户刷新后落在 Get started 页且无路可走
- *  （侧栏自动选中也依赖非空会话表）——history 源补上这条回路（2026-11-15）。 */
+/** "Recent workspaces" chip data: two merged sources — roots derived from /api/sessions
+ *  (distinct projectRoot) + the extension's workspace history (directories acquired before any
+ *  session exists are still recorded). With sessions alone, a user who acquired a workspace but
+ *  has not sent a message lands on the Get started page after a refresh with no way forward
+ *  (the sidebar's auto-select also needs a non-empty session list) — the history source closes
+ *  that loop (2026-11-15). */
 function useRecentRoots(): Array<{ root: string; name: string }> {
   const [roots, setRoots] = useState<Array<{ root: string; name: string }>>([]);
   useEffect(() => {
@@ -404,15 +415,15 @@ function StepChip({ label }: { label: string }) {
   return <span style={{ ...chipBase, cursor: "default" }}>{label}</span>;
 }
 
-/** 上手步骤卡（top，w8 h2）：状态机三态。id 不变（"guide"）保宿主偏好。 */
+/** Getting-started card (top, w8 h2): the tri-state machine. Its id stays "guide" to keep the host preference. */
 export function GuideWidget(props: { cwd?: string | null; isMobile?: boolean; area?: string }) {
   const isMobile = props.isMobile === true;
   const vitals = useVitals(props.cwd ?? null);
-  const recents = useRecentRoots(); // hooks 顶层调用（hasWorkspace 分支内用）
+  const recents = useRecentRoots(); // top-level hook call (used inside the hasWorkspace branch)
   const importReady = useImportServiceReady();
   const state: OnboardingState = vitals.ready
     ? deriveOnboardingState({ cwd: vitals.cwd, recentRootCount: vitals.recentRootCount, modelCount: vitals.modelCount })
-    : "full"; // 数据未到先渲染 full（v1 形态），到位后切换——零闪烁成本可接受
+    : "full"; // render full (v1 shape) until data arrives, switch when ready — zero-flash cost is acceptable
 
   const head = (
     <div style={{ ...titleStyle, justifyContent: "space-between" }}>
@@ -511,8 +522,9 @@ export function GuideWidget(props: { cwd?: string | null; isMobile?: boolean; ar
     );
   }
 
-  // full：四步卡 + 标题行 icon 动作（2026-11-15：动作 chips 并入标题行 icon-only + tooltip，
-  // hint 保留——矮窗口顶区不再裁切第三卡；宽行 820px 内标题+3 chips+hint 余量充足）
+  // full: four-step card + title-row icon actions (2026-11-15: action chips folded into
+  // icon-only title-row actions + tooltips, hint kept — the short-window top region no longer
+  // clips the third card; within the 820px wide row title + 3 chips + hint still fit)
   const iconChip = (icon: unknown, title: string, onClick: () => void, key: string) => (
     <button key={key} type="button" title={title} aria-label={title} onClick={onClick}
       style={{
@@ -535,7 +547,8 @@ export function GuideWidget(props: { cwd?: string | null; isMobile?: boolean; ar
         {iconChip(<FolderPlusIcon />, t("qs.open.hub"), openWorkspaceHub, "hub")}
         {iconChip(<CpuIcon />, t("qs.start.configureModel"), openModelConfig, "model")}
         {importReady ? iconChip(<ImportIcon />, t("qs.start.importModels"), openModelsImport, "import") : null}
-        {/* hint 桌面保留（引导发现 ⚙）；小屏标题行窄，隐藏防挤压（⚙ 面板仍可从 edit 行进入） */}
+        {/* hint kept on desktop (helps discover the ⚙ panel); on small screens the title row is
+            narrow, hide it to avoid crowding (the ⚙ panel is still reachable from the edit row) */}
         {!isMobile && <span style={{ fontSize: 11, fontWeight: 400, color: "var(--text-dim, #888)", marginLeft: 2 }}>{t("qs.guideHint")}</span>}
       </span>
     </div>
@@ -552,7 +565,7 @@ export function GuideWidget(props: { cwd?: string | null; isMobile?: boolean; ar
   );
 }
 
-/** lucide import（托盘+下箭头）——与 aiti-models-import toolbar 同款（从其他 Agent 导入模型配置）。 */
+/** lucide import (tray + down arrow) — same icon as the aiti-models-import toolbar (import model configs from other agents). */
 function ImportIcon({ size = 12 }: { size?: number }) {
   return (
     <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" style={{ flexShrink: 0 }}>
@@ -563,7 +576,7 @@ function ImportIcon({ size = 12 }: { size?: number }) {
   );
 }
 
-/** aiti-models-import.open 服务探测（缺席 → null，入口不渲染）。 */
+/** Probe the aiti-models-import.open service (absent → null, the entry is not rendered). */
 function modelsImportService(): { open: () => void } | null {
   try {
     const svc = extSvc<{ open?: unknown }>("aiti-models-import.open");
@@ -572,8 +585,9 @@ function modelsImportService(): { open: () => void } | null {
   return null;
 }
 
-/** 导入服务在位 hook：渲染时现查 + 上/下线事件驱动重渲染——懒扩展物化时序竞争
- *  （aiti-models-import 物化可能晚于 filler/卡片首渲染，无监听则探测定格 null 永不出现）。 */
+/** Import-service readiness hook: check on render + re-render on service up/down events —
+ *  lazy extensions materialize late (aiti-models-import may materialize after the filler/card's
+ *  first render; without the listener the probe stays null forever). */
 function useImportServiceReady(): boolean {
   const [, force] = useState(0);
   useEffect(() => {
@@ -583,13 +597,14 @@ function useImportServiceReady(): boolean {
   return modelsImportService() !== null;
 }
 
-/** 从其他 Agent 导入模型配置（aiti-models-import 的 ImportDialog，零重实现）。 */
+/** Import model configs from other agents (aiti-models-import's ImportDialog — zero re-implementation). */
 function openModelsImport(): void {
   try { modelsImportService()?.open(); } catch { /* ignore */ }
 }
 
-/** lucide cpu——与宿主设置「模型」section 同款图标（配置模型动作统一用本图标；
- *  原 settings-2 齿轮是宿主「通用」section 的图形，语义不符 2026-11-15 用户指出）。 */
+/** lucide cpu — same icon as the host settings "Models" section (every configure-model action
+ *  uses it; the old settings-2 gear is the host's "General" section glyph, semantically wrong —
+ *  user note 2026-11-15). */
 function CpuIcon({ size = 12 }: { size?: number }) {
   return (
     <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" style={{ flexShrink: 0 }}>
@@ -600,7 +615,7 @@ function CpuIcon({ size = 12 }: { size?: number }) {
   );
 }
 
-/** kbd 胶囊（mono 紧凑，快捷键语义）。 */
+/** kbd pill (compact mono — the shortcut idiom). */
 const kbdStyle: Record<string, unknown> = {
   display: "inline-flex", alignItems: "center", justifyContent: "center", flexShrink: 0,
   border: "1px solid var(--border, #3a3a3a)", borderRadius: 6, padding: "1px 5px",
@@ -608,8 +623,9 @@ const kbdStyle: Record<string, unknown> = {
   color: "var(--text, #ddd)", background: "var(--bg-hover, #232323)", lineHeight: 1.6,
 };
 
-/** 快捷操作卡（w8 全宽，与快速上手同行宽——2026-11-07 用户拍板）：kbd 胶囊 + 描述行式；
- *  桌面 4 列 ×2 行（8 项）、手机 2 列（8 行过长）。与 guide 步骤行同节奏。 */
+/** Shortcuts card (w8 full width, same row width as quickstart — user call 2026-11-07):
+ *  kbd pills + description rows; 4 columns ×2 rows on desktop (8 items), 2 columns on mobile
+ *  (8 rows is too tall). Same rhythm as the guide step rows. */
 export function ShortcutsWidget(props: { cwd?: string | null; isMobile?: boolean; area?: string }) {
   const isMobile = props.isMobile === true;
   return (
@@ -630,10 +646,11 @@ export function ShortcutsWidget(props: { cwd?: string | null; isMobile?: boolean
   );
 }
 
-/* ── 任务运行时概念卡（streaming widget）：图标/配色复刻宿主 ChatInput 流式按钮区——
- *   卡片即按钮图例（用户在欢迎页看到的图标 = 运行中真实按钮的样子）。 */
+/* ── "While it runs" concept card (streaming widget): icons/colors mirror the host
+ *   ChatInput streaming button row — the card is the button legend (the icons a user sees on
+ *   the welcome page are exactly what the running buttons look like). */
 
-/** 与宿主流式按钮同款 fg 色（ChatInput.tsx StreamingActionButton 同值）。 */
+/** Same fg colors as the host streaming buttons (identical values in ChatInput.tsx StreamingActionButton). */
 const RT_COLOR = {
   fork: "rgba(37,99,235,1)",
   sideChat: "rgba(37,99,235,0.9)",
@@ -642,7 +659,7 @@ const RT_COLOR = {
   continue: "rgba(5,150,105,1)",
 } as const;
 
-/** 新会话（宿主 ForkNewIcon 同款路径）。 */
+/** New session (same path as the host ForkNewIcon). */
 function RtForkIcon({ size = 13 }: { size?: number }) {
   return (
     <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" style={{ flexShrink: 0 }}>
@@ -655,7 +672,7 @@ function RtForkIcon({ size = 13 }: { size?: number }) {
   );
 }
 
-/** 侧聊（宿主流式按钮区同款气泡+）。 */
+/** Side chat (same bubble+ as the host streaming button row). */
 function RtSideChatIcon({ size = 13 }: { size?: number }) {
   return (
     <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" style={{ flexShrink: 0 }}>
@@ -665,7 +682,7 @@ function RtSideChatIcon({ size = 13 }: { size?: number }) {
   );
 }
 
-/** 插队（宿主流式按钮区同款箭头）。 */
+/** Steer (same arrow as the host streaming button row). */
 function RtSteerIcon({ size = 13 }: { size?: number }) {
   return (
     <svg width={size} height={size} viewBox="0 0 10 10" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" style={{ flexShrink: 0 }}>
@@ -675,7 +692,7 @@ function RtSteerIcon({ size = 13 }: { size?: number }) {
   );
 }
 
-/** 排队（宿主流式按钮区同款双箭头流）。 */
+/** Follow-up (same double-arrow flow as the host streaming button row). */
 function RtFollowUpIcon({ size = 13 }: { size?: number }) {
   return (
     <svg width={size} height={size} viewBox="0 0 10 10" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" style={{ flexShrink: 0 }}>
@@ -687,7 +704,7 @@ function RtFollowUpIcon({ size = 13 }: { size?: number }) {
   );
 }
 
-/** 继续（宿主 Continue 按钮同款双 V）。 */
+/** Continue (same double V as the host Continue button). */
 function RtContinueIcon({ size = 13 }: { size?: number }) {
   return (
     <svg width={size} height={size} viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" style={{ flexShrink: 0 }}>
@@ -697,7 +714,7 @@ function RtContinueIcon({ size = 13 }: { size?: number }) {
   );
 }
 
-/** 运行时行（key/descKey 见 quickstart-logic RUNTIME_ROWS；行序 = 流式按钮出现序 + 继续）。 */
+/** Runtime row (key/descKey in quickstart-logic RUNTIME_ROWS; row order = the streaming buttons' appearance order + continue). */
 const RUNTIME_ROW_META: Record<string, { color: string; Icon: (p: { size?: number }) => unknown }> = {
   "qs.rt.fork": { color: RT_COLOR.fork, Icon: RtForkIcon },
   "qs.rt.sideChat": { color: RT_COLOR.sideChat, Icon: RtSideChatIcon },
@@ -706,8 +723,9 @@ const RUNTIME_ROW_META: Record<string, { color: string; Icon: (p: { size?: numbe
   "qs.rt.continue": { color: RT_COLOR.continue, Icon: RtContinueIcon },
 };
 
-/** 任务运行时卡（top，w8，p15）：排队/插队/侧聊/fork/继续概念行——图标与配色与
- *  宿主流式按钮一致；桌面 3 列 ×2 行（5 项）、手机 1 列。 */
+/** "While it runs" card (top, w8, p15): follow-up / steer / side chat / fork / continue concept
+ *  rows — icons and colors match the host streaming buttons; 3 columns ×2 rows on desktop
+ *  (5 items), 1 column on mobile. */
 export function RuntimeWidget(props: { isMobile?: boolean; area?: string }) {
   const isMobile = props.isMobile === true;
   return (
@@ -742,7 +760,7 @@ export function RuntimeWidget(props: { isMobile?: boolean; area?: string }) {
 export function ExamplesWidget() {
   const [chips, setChips] = useState<ExampleChip[] | null>(null);
   const [reloadTick, setReloadTick] = useState(0);
-  const [poolShuffled] = useState(() => shuffle(EXAMPLE_KEYS.map((k) => t(k)))); // 挂载时洗牌一次，重渲染不闪
+  const [poolShuffled] = useState(() => shuffle(EXAMPLE_KEYS.map((k) => t(k)))); // shuffle once on mount; re-renders do not flicker
   useEffect(() => {
     const onChange = () => setReloadTick((v) => v + 1);
     try { window.addEventListener(EXAMPLES_CHANGED_EVENT, onChange); } catch { /* ignore */ }
@@ -769,8 +787,9 @@ export function ExamplesWidget() {
       setInputValue?.(appendToComposer(ta?.value, chip.text));
       focusComposer?.();
     } catch { /* ignore */ }
-    // 收藏条目记使用（fire-and-forget；aiti-prompts 排序依据 useCount/lastUsedAt）。
-    // 路由实形 /prompts/touch/{id}（aiti-prompts api.ts p[1]==="touch"；注释写 /prompts/{id}/touch 系笔误）。
+    // Record usage for favourites (fire-and-forget; aiti-prompts sorts by useCount/lastUsedAt).
+    // Real route shape /prompts/touch/{id} (aiti-prompts api.ts p[1]==="touch"; the comment
+    // spelling /prompts/{id}/touch is a typo).
     if (chip.promptId) {
       void fetch(apiUrl(`/api/extensions/aiti-prompts/prompts/touch/${encodeURIComponent(chip.promptId)}`), { method: "POST" }).catch(() => { /* ignore */ });
     }
@@ -792,7 +811,7 @@ export function ExamplesWidget() {
   );
 }
 
-/** lucide bookmark（收藏条目标识：来自 aiti-prompts 收藏库的 chip 带小书签）。 */
+/** lucide bookmark (favourite marker: chips from the aiti-prompts favourites library carry a small bookmark). */
 function BookmarkIcon() {
   return (
     <svg width={10} height={10} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" style={{ flexShrink: 0, opacity: 0.75 }}>
@@ -801,9 +820,9 @@ function BookmarkIcon() {
   );
 }
 
-/** 「试试这样问」设置面板（widget settings 契约内容体；宿主 ⚙ 面板 ✎ 按钮打开）。
- *  读写 aiti-quickstart 服务端 config（examples.json 原子写），保存后广播
- *  EXAMPLES_CHANGED_EVENT 让卡片即时刷新。 */
+/** "Try asking" settings panel (the widget settings contract body; opened by the ✎ button in
+ *  the host's ⚙ panel). Reads/writes the aiti-quickstart server config (examples.json atomic
+ *  write) and broadcasts EXAMPLES_CHANGED_EVENT after saving so the card refreshes at once. */
 export function ExamplesSettings({ close }: { close: () => void }) {
   const [mode, setMode] = useState<ExamplesMode>("auto");
   const [maxChips, setMaxChips] = useState(4);
@@ -872,7 +891,7 @@ export function ExamplesSettings({ close }: { close: () => void }) {
   );
 }
 
-/** widget 渲染分发（entry.tsx registerItems 用；id = 注册裸 id）。 */
+/** Widget render dispatch (used by entry.tsx registerItems; id = the bare registered id). */
 export function renderWidget(id: string, props: Record<string, unknown>): unknown {
   switch (id) {
     case "guide": return <GuideWidget {...(props as any)} />;
@@ -883,10 +902,11 @@ export function renderWidget(id: string, props: Record<string, unknown>): unknow
   }
 }
 
-/* ── 主区 fresh 首屏（宿主 noWorkspaceGuide 插槽；替代「开始使用」装饰占位） ── */
+/* ── Main-area fresh screen (host noWorkspaceGuide slot; replaces the decorative "Get started" placeholder) ── */
 
-/** 全新首屏引导（无 cwd 无会话）：标题 + 三大按钮（获取工作区/配置模型/从 Agent 导入）
- *  + ①②③ 步骤。无 cwd 态 widget 区不存在（宿主占位无 composer），本组件即 fresh 首屏主体。 */
+/** Brand-new first screen (no cwd, no sessions): title + three big buttons (get a workspace /
+ *  configure models / import from agents) + ①②③ steps. Without a cwd the widget area does not
+ *  exist (the host placeholder has no composer), so this component is the fresh screen's main body. */
 export function FreshGuidePage(props: { isMobile?: boolean }) {
   const isMobile = props.isMobile === true;
   const vitals = useVitals(null);
@@ -983,7 +1003,7 @@ export function FreshGuidePage(props: { isMobile?: boolean }) {
   );
 }
 
-/* ── Workspace 下拉动作区入口（workspacePickerActions 注册条目） ── */
+/* ── Workspace dropdown action-row entry (workspacePickerActions registered item) ── */
 
 /** workspacePickerActions slot entry: the shared menu row shape (one look with the project
     menu's own actions). Props are data-only per the host contract; the click opens the Hub. */
