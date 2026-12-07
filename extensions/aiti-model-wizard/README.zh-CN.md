@@ -19,6 +19,15 @@
 
 手动安装：把本包放到 `~/.pi/web/extensions/aiti-model-wizard/` 后 reload。
 
+## 模型启用/禁用与 free 自动聚合
+
+- **默认全部启用**：`models.json` 顶层 `disabledModels` 只记录你明确禁用的模型（显式 `provider/model`，无通配符）；新装的模型自动可见可用。
+- 模型列表页的「AI 可用模型」卡：取消勾选即禁用（从模型选择器与会话列表移除），重新勾选恢复；provider 全部关闭会展开为该 provider 当前每个模型的显式条目。
+- combo 成员池与启用/禁用无关：编辑组合时可选全部模型，保存后是显式成员列表；禁用成员在池中带标记但仍可选用。
+- 聚合组与虚拟模型都支持**备注（note）**：在聚合编辑器里填写，会显示在模型选择器对应行（自动生成的 free 聚合组自带默认备注）。
+- free 插件（Freeflow/Bansos/opencode-free 等）安装后自动生成 `<provider>-combo/free`，成员为创建时快照；Free 页可一键同步成员。不想要时直接禁用该 combo 虚拟模型即可（provider 仍存在，不会重建）。
+- 历史 `settings.json` 的 `enabledModels` 白名单会在首次加载模型列表时一次性迁移为 `disabledModels`（备份 settings.json + 写迁移报告）；没有该配置则不动作。
+
 ## 文档
 
 - 中文文档: <https://aiti.pw/extensions/aiti-model-wizard.html>

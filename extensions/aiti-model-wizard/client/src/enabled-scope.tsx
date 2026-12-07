@@ -1,23 +1,20 @@
 /**
- * aiti-model-wizard · 启用作用域区块（G1+G2，docs/aiti-model-wizard-settings-takeover-plan.md）
+ * aiti-model-wizard · model enable/disable block (models.json `disabledModels` denylist).
  *
- * 直调宿主现成 API（零向导服务端依赖，与 loadSubs 调 /api/auth/providers 同范式）：
- *   GET /api/models/enabled?cwd=        → EnabledModelsView（allEnabled/stalePatterns/providers/scope/settingsPath/editable）
- *   PUT /api/models/enabled             → ops models/provider/clear/prune/resync（成功返回新视图）
- *   POST /api/models/refresh {provider} → 目录刷新（pi 内置模型清单冻结在 SDK 版本，新模型要刷才出现）
- * contextWindow 覆盖读写在向导 /model-override（providers[id].modelOverrides 的唯一写口）。
+ * The setting is a denylist: every model is enabled by default, and only entries the user
+ * explicitly turns off are listed. A newly installed plugin's models therefore appear without
+ * any manual step. (`enabledModels` is the opposite — an allowlist — and is deliberately not
+ * used here.)
  *
- * 行为映射（原生 EnabledModelsSection / EnabledModelsBanner 语义一比一，2026-10 审核定稿）：
- *   - custom provider（models.json 自定义）只有 provider 整体开关；builtin（订阅/key/运行时注册）
- *     另有可展开 per-model 行：开关 + :level pin 只读徽标 + 上下文覆盖输入框（G2）。
- *   - provider 开关全开才 checked；部分选中显示 off + N/M 计数（原生 enabledModelsProviderToggle 同语义）；
- *     last-model 挡住的开关 disabled + 提示。
- *   - 批量启停：未筛选走 provider op（服务端解析浏览器未见模型），筛选过走 models op 点名 refs。
- *   - 横幅：settingsPath + enabledModels N/M + 失配计数（hover 解释）+ 清理失效（prune）+ 启用全部（clear）；
- *     editable=false（项目 .pi/settings.json 遮蔽）→ 全部只读 + 指路。
- *   - provider 不在运行时视图 ≠ 要去登录：builtin→登录提示，custom→保存/key 提示（原生 enabledCustomEmpty 同义）。
- *   - 序列化突变：单飞 + 排队一槽（原生同语义，防同面板并发写丢一）。
- *   - G6 对外暴露 resyncEnabledModels：向导 provider 改名保存后跟随重写 enabledModels 模式。
+ * Calls the host directly (same pattern as the rest of the panel):
+ *   POST /api/models/disabled → { allEnabled, disabled, stalePatterns, enabledTotal,
+ *                                  availableTotal, providers, settingsPath, editable }
+ *   PUT  /api/models/disabled → { op: "provider" | "models" | "clear" | "prune", ... } → new view
+ *   POST /api/models/refresh {provider} → catalog refresh (builtin providers)
+ * contextWindow overrides are read/written through the wizard's /model-override endpoint.
+ *
+ * Disabled models leave the selector and session lists; they are not deleted, and combo member
+ * resolution still sees them (a combo may use a disabled model).
  */
 import { useState, useEffect, useCallback, useRef } from "react";
 import { apiUrl, t as ti, srvFix } from "./host-shim";
@@ -32,9 +29,9 @@ const REASON_TEXT: Record<string, string> = {
 interface EnabledModelRow { id: string; name: string; ref: string; enabled: boolean; contextWindow?: number; thinkingPin?: string }
 interface EnabledProviderView { id: string; name: string; kind: "builtin" | "custom"; enabledCount: number; models: EnabledModelRow[] }
 interface EnabledView {
-  allEnabled: boolean; patterns: string[] | null; stalePatterns: string[];
+  allEnabled: boolean; disabled: string[]; stalePatterns: string[];
   enabledTotal: number; availableTotal: number; providers: EnabledProviderView[];
-  scope: "global" | "project"; settingsPath: string; editable: boolean;
+  settingsPath: string; editable: boolean;
 }
 
 const fmtBytes = (n: number): string => {
@@ -44,21 +41,21 @@ const fmtBytes = (n: number): string => {
   return (u === 0 ? v : Math.round(v * 10) / 10) + " " + units[u];
 };
 
-/** G6：向导 provider 改名保存后调用——enabledModels 模式跟随重写（宿主 resync op）。
- *  失败静默（改名已成功，模式失配可后续 prune / 手动清），不阻塞改名主流程。 */
-export async function resyncEnabledModels(renames: { from: string; to: string }[], cwd?: string | null): Promise<void> {
+/** Called after a provider rename: rewrite disabled patterns that carry the old provider id.
+ *  Silent on failure (the rename itself already succeeded; stale entries can be pruned). */
+export async function resyncDisabledModels(renames: { from: string; to: string }[]): Promise<void> {
   if (!renames.length) return;
   try {
-    await fetch(apiUrl("/api/models/enabled"), {
+    await fetch(apiUrl("/api/models/disabled"), {
       method: "PUT",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ op: "resync", renames, modelRenames: [], fullyEnabled: [], ...(cwd ? { cwd } : {}) }),
+      body: JSON.stringify({ op: "resync", renames }),
     });
-  } catch { /* 静默：见上 */ }
+  } catch { /* silent: see above */ }
 }
 
-/** 启用作用域区块：provider 详情尾部的「模型启用范围」卡（横幅 + provider 开关 + 模型行）。 */
-export function EnabledScopeBlock({ providerId, cwd }: { providerId: string; cwd?: string | null }) {
+/** Enable/disable block: provider switch + per-model rows (all provider kinds, incl. combo groups). */
+export function EnabledScopeBlock({ providerId }: { providerId: string }) {
   const [view, setView] = useState<EnabledView | null>(null);
   const [loading, setLoading] = useState(true);
   const [pending, setPending] = useState<string | null>(null);
@@ -87,10 +84,10 @@ export function EnabledScopeBlock({ providerId, cwd }: { providerId: string; cwd
   const load = useCallback(() => {
     setLoading(true);
     // POST: the folder travels in the JSON body — query strings land in access logs.
-    fetch(apiUrl("/api/models/enabled"), {
+    fetch(apiUrl("/api/models/disabled"), {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(cwd ? { cwd } : {}),
+      body: JSON.stringify({}),
       cache: "no-store",
     })
       .then((r) => srvFix(r.json()))
@@ -101,7 +98,7 @@ export function EnabledScopeBlock({ providerId, cwd }: { providerId: string; cwd
       })
       .catch((e) => { if (!deadRef.current) setFailure(String(e && e.message || e)); })
       .finally(() => { if (!deadRef.current) setLoading(false); });
-  }, [cwd]);
+  }, []);
 
   useEffect(() => { pendingRef.current = null; queuedRef.current = null; load(); }, [load, reloadKey, providerId]);
 
@@ -113,10 +110,10 @@ export function EnabledScopeBlock({ providerId, cwd }: { providerId: string; cwd
     setFailure(null);
     void (async () => {
       try {
-        const res = await fetch(apiUrl("/api/models/enabled"), {
+        const res = await fetch(apiUrl("/api/models/disabled"), {
           method: "PUT",
           headers: { "content-type": "application/json" },
-          body: JSON.stringify({ ...body, ...(cwd ? { cwd } : {}) }),
+          body: JSON.stringify(body),
         });
         const d = srvFix(await res.json()) as EnabledView & { error?: string; reason?: string };
         if (deadRef.current) return;
@@ -144,7 +141,7 @@ export function EnabledScopeBlock({ providerId, cwd }: { providerId: string; cwd
   const provider = view ? view.providers.find((p) => p.id === providerId) || null : null;
   const editable = view?.editable === true;
   const busy = pending !== null;
-  const scoped = !!(view && !view.allEnabled);
+  const hasDisabled = !!(view && view.disabled.length > 0);
   const stale = view?.stalePatterns.length ?? 0;
 
   // builtin 展开 / custom 均需要覆盖值 → 展开或选中 provider 变化时拉一次（零轮询）
@@ -225,7 +222,7 @@ export function EnabledScopeBlock({ providerId, cwd }: { providerId: string; cwd
   if (loading && !view) return <div style={{ marginTop: 10, fontSize: 11, color: "var(--text-dim,#888)" }}>{ti("mw.eb.32")}</div>;
 
   // 横幅：作用域生效或存在失配时显示（原生 EnabledModelsBanner 同判据）
-  const banner = view && (scoped || stale > 0) ? (
+  const banner = view && (hasDisabled || stale > 0) ? (
     <div style={{ padding: "6px 9px", marginBottom: 8, borderRadius: 8, background: "rgba(37,99,235,.08)", border: "1px solid rgba(37,99,235,.22)", fontSize: 11 }}>
       <div style={{ fontWeight: 650, marginBottom: 2 }}>{ti("mw.eb.44")}</div>
       <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
@@ -240,7 +237,7 @@ export function EnabledScopeBlock({ providerId, cwd }: { providerId: string; cwd
               title={ti("mw.eb.11")}
               onClick={() => mutate("prune", { op: "prune" })}>{ti("mw.eb.33")}</button>
           ) : null}
-          {editable && scoped ? (
+          {editable && hasDisabled ? (
             <button className="amw-btn" style={{ padding: "2px 9px", fontSize: 11 }} disabled={busy}
               title={ti("mw.eb.12")}
               onClick={() => mutate("clear", { op: "clear" })}>{ti("mw.eb.34")}</button>
@@ -278,7 +275,7 @@ export function EnabledScopeBlock({ providerId, cwd }: { providerId: string; cwd
             <button className="amw-btn" style={{ padding: "2px 9px", fontSize: 11 }} disabled={busy || catBusy} title={ti("mw.eb.20")}
               onClick={refreshCatalog}>{catBusy ? ti("mw.eb.21") : (<><Ic size={11} paths={ICONS.refresh} /> {ti("mw.eb.37")}</>)}</button>
           ) : null}
-          {provider.kind === "builtin" && provider.models.length > 3 ? (
+          {provider.models.length > 3 ? (
             <button className="amw-btn" style={{ padding: "2px 9px", fontSize: 11 }} onClick={() => setExpanded((v) => !v)}>{expanded ? ti("mw.eb.22") : ti("mw.eb.23")}</button>
           ) : null}
         </div>
@@ -286,7 +283,7 @@ export function EnabledScopeBlock({ providerId, cwd }: { providerId: string; cwd
         {!editable ? <div style={{ fontSize: 11, color: "var(--warn, #b45309)", marginBottom: 6 }}>{REASON_TEXT["project-scope"]}</div> : null}
         {failure ? <div style={{ fontSize: 11, color: "var(--danger, #dc2626)", marginBottom: 6 }}>{failure}</div> : null}
         {lastBlocked ? <div style={{ fontSize: 11, color: "var(--warn, #b45309)", marginBottom: 6 }}>{REASON_TEXT["last-model"]}</div> : null}
-        {expanded && provider.kind === "builtin" ? (
+        {expanded ? (
           <div>
             {provider.models.length > 8 ? (
               <input className="amw-input" style={{ width: "100%", marginBottom: 6 }} value={query} onChange={(e) => setQuery(e.target.value)}
@@ -332,9 +329,7 @@ export function EnabledScopeBlock({ providerId, cwd }: { providerId: string; cwd
             {ovErr ? <div style={{ fontSize: 11, color: "var(--danger, #dc2626)", marginTop: 4 }}>{ovErr}</div> : null}
           </div>
         ) : null}
-        {provider.kind === "custom" ? (
-          <div style={{ fontSize: 10.5, color: "var(--text-dim,#888)" }}>{ti("mw.eb.39")}</div>
-        ) : null}
+
       </>
     );
   })();

@@ -125,6 +125,23 @@ async function applySaveInto(data: any, b: any, c: any, storeData?: any) {
   return { ok: true as const, undoPatch, r, models, keys, md };
 }
 
+/** Auto free combo reconcile trigger (event-driven + 60s throttle; calls our own HTTP endpoint so the api ctx provides the core write path). */
+let _fcReconcileAt = 0;
+function scheduleFreeComboReconcile(force = false): void {
+  const now = Date.now();
+  if (!force && now - _fcReconcileAt < 60_000) return;
+  _fcReconcileAt = now;
+  const port = String(process.env.PORT || "");
+  if (!port) return; // next dev without PORT: the next /free-combos call from the panel covers it
+  const basePath = String(process.env.PI_WEB_BASE_PATH || "").replace(/\/+$/, "");
+  void fetch(`http://127.0.0.1:${port}${basePath}/api/extensions/aiti-model-wizard/free-combos/reconcile`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({}),
+    signal: AbortSignal.timeout(15000),
+  }).catch(() => { /* silent: free combo is an enhancement, never blocks a session */ });
+}
+
 /** 批量保存（aiti-models-import 等扩展经 ctx.services 消费；HTTP POST /save-batch 同一实现）：
  *  批前一次 stashUndo（多 provider patch → /undo 一步回整批）→ 逐条 upsert（单条失败不中断）
  *  → 单次 writeModelsConfig + 缓存失效 + 逐 provider 代理热刷新。 */
@@ -211,7 +228,11 @@ const json = (body: unknown, status = 200) => new Response(JSON.stringify(body),
 
 /** 拉取同进程 /api/models（pi ModelRuntime 可见模型清单），返回 byProvider map（pid → modelList）。
  *  /combos / /status 等共享：runtime provider 合并 + 内存模型清单。失败静默返回 null。 */
-async function fetchModelsData(req: Request, cwdHint?: string): Promise<any | null> {
+async function fetchModelsData(
+  req: Request,
+  cwdHint?: string,
+  opts: { scopeAll?: boolean; includeDisabled?: boolean } = {},
+): Promise<any | null> {
   try {
     const host = req.headers.get("host") || "127.0.0.1:3001";
     const envBasePath = String(process.env.PI_WEB_BASE_PATH || "").replace(/\/+$/, "");
@@ -224,7 +245,11 @@ async function fetchModelsData(req: Request, cwdHint?: string): Promise<any | nu
         const res = await fetch(`${base}/api/models`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ cwd }),
+          body: JSON.stringify({
+            cwd,
+            ...(opts.scopeAll ? { scope: "all" } : {}),
+            ...(opts.includeDisabled ? { includeDisabled: true } : {}),
+          }),
         });
         if (res.ok) return await res.json();
       } catch { /* 试下一个候选 */ }
@@ -288,7 +313,7 @@ let _rtProvRefresh: Promise<void> | null = null;
 const RT_PROV_TTL_MS = 90_000;
 
 /** 无 Request 时的自取 /api/models（startup 预热路径；同 fetchRuntimeEntriesSelf 的端点逻辑，返回原始 JSON）。 */
-async function fetchModelsDataSelf(): Promise<any | null> {
+async function fetchModelsDataSelf(opts: { scopeAll?: boolean; includeDisabled?: boolean } = {}): Promise<any | null> {
   const port = String(process.env.PORT || "");
   if (!port) return null;
   try {
@@ -296,7 +321,11 @@ async function fetchModelsDataSelf(): Promise<any | null> {
     const res = await fetch(`http://127.0.0.1:${port}${envBasePath}/api/models`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ cwd: process.cwd() }),
+      body: JSON.stringify({
+        cwd: process.cwd(),
+        ...(opts.scopeAll ? { scope: "all" } : {}),
+        ...(opts.includeDisabled ? { includeDisabled: true } : {}),
+      }),
     });
     if (!res.ok) return null;
     return await res.json();
@@ -308,7 +337,7 @@ function rtProvStartRefresh(req: Request | null, cwdHint?: string): Promise<void
   if (_rtProvRefresh) return _rtProvRefresh;
   const p = (async () => {
     try {
-      const d = req ? await fetchModelsData(req, cwdHint) : await fetchModelsDataSelf();
+      const d = req ? await fetchModelsData(req, cwdHint, { scopeAll: true, includeDisabled: true }) : await fetchModelsDataSelf({ scopeAll: true, includeDisabled: true });
       if (d) _rtProvCache = { at: Date.now(), data: modelsDataToRuntimeProviders(d) };
     } catch { /* 失败保留旧值 */ }
   })().finally(() => { if (_rtProvRefresh === p) _rtProvRefresh = null; });
@@ -320,7 +349,7 @@ function rtProvStartRefresh(req: Request | null, cwdHint?: string): Promise<void
 async function fetchRuntimeProviders(req: Request, skip: Set<string>, cwdHint?: string): Promise<Record<string, any>> {
   if (cwdHint) {
     // 点名 cwd：绕过缓存走实时（不同 cwd 的运行时视图可能不同；也不污染默认 cwd 的缓存）
-    return filterRuntimeProviders(modelsDataToRuntimeProviders(await fetchModelsData(req, cwdHint)), skip);
+    return filterRuntimeProviders(modelsDataToRuntimeProviders(await fetchModelsData(req, cwdHint, { scopeAll: true, includeDisabled: true })), skip);
   }
   const cached = _rtProvCache;
   if (cached) {
@@ -328,7 +357,7 @@ async function fetchRuntimeProviders(req: Request, skip: Set<string>, cwdHint?: 
     return filterRuntimeProviders(cached.data, skip);
   }
   // 无缓存（首冷）：同步拉一次落缓存，此后打开面板不再等冷加载
-  const d = await fetchModelsData(req);
+  const d = await fetchModelsData(req, undefined, { scopeAll: true, includeDisabled: true });
   const data = modelsDataToRuntimeProviders(d);
   if (d) _rtProvCache = { at: Date.now(), data };
   return filterRuntimeProviders(data, skip);
@@ -352,7 +381,8 @@ function modelsDataToEntries(modelsData: any): any[] | null {
 
 /** 从 /api/models 构建 pi ModelRuntime 快照条目（同 aiti-model-check /status 的合并方式）。 */
 async function fetchRuntimeEntries(req: Request, cwdHint?: string): Promise<any[] | null> {
-  const modelsData = await fetchModelsData(req, cwdHint);
+  // Combo member pool: every model, including hidden ones and models outside enabledModels.
+  const modelsData = await fetchModelsData(req, cwdHint, { scopeAll: true, includeDisabled: true });
   return modelsData ? modelsDataToEntries(modelsData) : null;
 }
 
@@ -365,7 +395,7 @@ async function fetchRuntimeEntriesSelf(): Promise<any[] | null> {
     const res = await fetch(`http://127.0.0.1:${port}${envBasePath}/api/models`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ cwd: process.cwd() }),
+      body: JSON.stringify({ cwd: process.cwd(), scope: "all", includeDisabled: true }),
     });
     if (!res.ok) return null;
     return modelsDataToEntries(await res.json());
@@ -1449,6 +1479,8 @@ export default {
       "mw.a.625": "知道了，不再提醒",
       "mw.a.626": "沿用当前配置中的已知差异（增减成员或出现新的差异类别时需重新确认）",
       "mw.a.627": "留空则用聚合组名称；模型列表显示为 <id>/<模型>",
+      "mw.note.label": "备注（可选）",
+      "mw.note.ph": "给自己看的说明，如：免费池 / 备用 / 限流严重…（显示在模型选择器）",
       "mw.a.628": " 个成员引用",
       "mw.a.629": " 个禁用",
       "mw.tx.210": "虚拟模型 id 不能为空",
@@ -1664,7 +1696,7 @@ export default {
       "mw.eb.9": "模型列表已是最新。",
       "mw.eb.10": " 条失效规则",
       "mw.eb.11": "删除匹配不到任何模型的配置条目。没有可用凭证的 provider 的条目会保留，其余也保持不变。",
-      "mw.eb.12": "清除所有 provider 的模型筛选。",
+      "mw.eb.12": "清除所有禁用项（全部模型重新启用）。",
       "mw.eb.13": "已启用 ",
       "mw.eb.14": "启用/停用 ",
       "mw.eb.15": " 的全部模型",
@@ -1686,9 +1718,9 @@ export default {
       "mw.eb.31": "在模型选择器中显示 ",
       "mw.eb.32": "启用范围读取中…",
       "mw.eb.33": "清理无效条目",
-      "mw.eb.34": "全部启用(清空清单)",
+      "mw.eb.34": "全部启用（清空禁用清单）",
       "mw.eb.35": "这个 provider 目前没有可用模型。请先保存修改，并确认 API key 有效（或完成登录）。",
-      "mw.eb.36": "AI 可用模型",
+      "mw.eb.36": "AI 可用模型（默认全部启用）",
       "mw.eb.37": "刷新目录",
       "mw.eb.38": "没有匹配的模型。",
       "mw.eb.39": "自定义 provider 的模型在「模型」编辑区直接增删；此开关控制整组是否出现在选择器。",
@@ -1718,9 +1750,21 @@ export default {
       "mw.tx.206": "{n} 项差异待确认",
       "mw.tx.207": "启用后台扫描与提醒",
       "mw.eb.40": "全部启用",
-      "mw.eb.41": "上下文窗口（tokens），留空使用默认值；已加载的会话需重启 Pi Web 才会更新。开关 = 在模型选择器中显示/隐藏。",
-      "mw.eb.43": "全局启用清单——决定 AI 真正能用哪些模型(作用于全部 provider)。",
-      "mw.eb.44": "全局启用清单",
+      "mw.eb.41": "上下文窗口（tokens），留空使用默认值；已加载的会话需重启 Pi Web 才会更新。开关 = 启用/禁用该模型（默认全部启用，新装模型自动出现）。",
+      "mw.eb.43": "默认全部模型启用；取消勾选 = 禁用，从模型选择器与会话列表移除（不删除配置，组合成员仍可引用）。",
+      "mw.eb.44": "启用/禁用清单（黑名单：只记录明确禁用的）",
+      "mw.fc.1": "生成 free 聚合组",
+      "mw.fc.2": "生成中…",
+      "mw.fc.3": "已生成 {n} 个：{list}",
+      "mw.fc.4": "没有需要生成的 free provider（已存在或插件尚未加载）",
+      "mw.fc.5": "free 插件安装后，新会话加载插件即自动生成 <provider>-combo/free；成员为创建时快照，可在聚合页手动同步。",
+      "mw.fc.6": "生成失败：{err}",
+      "mw.fc.7": "同步成员",
+      "mw.fc.8": "已同步 {provider}：{n} 个成员",
+      "mw.fc.9": "同步失败：{err}",
+      "mw.fc.10": "自动生成的 free 聚合组",
+      "mw.fc.11": "{n} 个成员",
+      "mw.s.fcNotAuto": "不是自动生成的 free 聚合组（缺少 autoFree 标记）",
       "mw.s.addNeedKey": "add 需要 key",
       "mw.s.allCredsFail": "全部 {n} 把凭据均未拉到模型列表",
       "mw.s.balanceFail": "余额查询失败：{err}",
@@ -2521,6 +2565,8 @@ export default {
       "mw.a.625": "Got it, stop reminding",
       "mw.a.626": "Known differences already present in this combo (adding/removing members or new difference types require fresh confirmation)",
       "mw.a.627": "Leave empty to use the combo name; shows in the model list as <id>/<model>",
+      "mw.note.label": "Note (optional)",
+      "mw.note.ph": "A note for yourself, e.g. free pool / backup / rate-limited… (shown in the model selector)",
       "mw.a.628": " member references",
       "mw.a.629": " disabled",
       "mw.tx.210": "Virtual model id cannot be empty",
@@ -2736,7 +2782,7 @@ export default {
       "mw.eb.9": "Model list is already up to date.",
       "mw.eb.10": " stale entries",
       "mw.eb.11": "Deletes config entries that match no models. Entries of providers without usable credentials are kept; everything else unchanged.",
-      "mw.eb.12": "Clear model filters on all providers.",
+      "mw.eb.12": "Clear every disabled entry (enable all models again).",
       "mw.eb.13": "Enabled ",
       "mw.eb.14": "Enable/disable all models of ",
       "mw.eb.15": "",
@@ -2758,9 +2804,9 @@ export default {
       "mw.eb.31": "Show in the model selector: ",
       "mw.eb.32": "Loading enabled scope…",
       "mw.eb.33": "Clean stale entries",
-      "mw.eb.34": "Enable everything",
+      "mw.eb.34": "Enable all (clear the disabled list)",
       "mw.eb.35": "No available models for this provider yet. Save changes first and confirm the API key is valid (or complete sign-in).",
-      "mw.eb.36": "Enabled for AI",
+      "mw.eb.36": "Enabled for AI (all enabled by default)",
       "mw.eb.37": "Refresh catalog",
       "mw.eb.38": "No matching models.",
       "mw.eb.39": "Custom-provider models are added/removed directly in the \"Models\" edit area; this toggle controls whether the whole group appears in the selector.",
@@ -2790,9 +2836,21 @@ export default {
       "mw.tx.206": "{n} differences pending confirmation",
       "mw.tx.207": "Background scan & reminders",
       "mw.eb.40": "Enable all",
-      "mw.eb.41": "Context window override (tokens), empty = default; running sessions need a Pi Web restart to pick it up. Toggle = show/hide in the model selector.",
-      "mw.eb.43": "The global enable list decides which models the AI can actually use, across all providers.",
-      "mw.eb.44": "Global enable list",
+      "mw.eb.41": "Context window override (tokens), empty = default; running sessions need a Pi Web restart to pick it up. Toggle = enable/disable the model (everything is enabled by default; new models appear automatically).",
+      "mw.eb.43": "Every model is enabled by default; unchecking disables it — it leaves the model selector and session lists (config kept, combo members can still reference it).",
+      "mw.eb.44": "Enable / disable list (denylist: only explicit disables)",
+      "mw.fc.1": "Generate free combo groups",
+      "mw.fc.2": "Generating…",
+      "mw.fc.3": "Created {n}: {list}",
+      "mw.fc.4": "No free provider needs a combo (already exists, or the plugin is not loaded yet)",
+      "mw.fc.5": "After a free plugin is installed, the next session that loads it creates <provider>-combo/free automatically; members are a creation-time snapshot and can be synced from the combo page.",
+      "mw.fc.6": "Generation failed: {err}",
+      "mw.fc.7": "Sync members",
+      "mw.fc.8": "Synced {provider}: {n} members",
+      "mw.fc.9": "Sync failed: {err}",
+      "mw.fc.10": "Auto-generated free combos",
+      "mw.fc.11": "{n} members",
+      "mw.s.fcNotAuto": "Not an auto-generated free combo (missing the autoFree marker)",
       "mw.s.addNeedKey": "add requires key",
       "mw.s.allCredsFail": "None of the {n} credentials pulled a model list",
       "mw.s.balanceFail": "Balance query failed: {err}",
@@ -2885,6 +2943,9 @@ export default {
       // 运行时 provider 展示缓存预热（后台自取 /api/models 一次——冷启动后用户首次打开向导面板免等秒级冷加载；
       // PORT 未设（如 next dev 不导出 PORT）拿不到端点则放弃，首次 /status 同步路径会自行落缓存）
       void rtProvStartRefresh(null);
+      // Auto free combo: one shot at startup (runtime providers may not be registered yet — the
+      // next agent session / panel open reconciles again, idempotent and throttled).
+      void scheduleFreeComboReconcile();
       const { index, cache } = getIndex();
       console.log("[aiti-model-wizard] 就绪 · configDir=" + configDir + " · 目录 " + index.length + " 家（models.dev 缓存=" + (cache.from || "none") + (cache.ageMs != null ? " · " + Math.round(cache.ageMs / 3600000) + "h" : "") + (cache.stale ? " · stale" : "") + "）· models.json=" + (cfg.modelsPath || "~/.pi/agent/models.json"));
       startReminderScan();
@@ -2952,7 +3013,7 @@ export default {
         const related: Array<{ provider: string; count: number; models: Array<{ id: string; name: string }> }> = [];
         try {
           const cwdHint = String(ctx.searchParams.get("cwd") || "") || undefined;
-          const modelsData = await fetchModelsData(req, cwdHint);
+          const modelsData = await fetchModelsData(req, cwdHint, { scopeAll: true, includeDisabled: true });
           const live = (modelsData?.modelList || []).filter((m: any) => m && m.id && m.provider === id);
           if (live.length) {
             models = live.map((m: any) => ({ id: m.id, name: m.name || m.id }));
@@ -3055,10 +3116,80 @@ export default {
           });
           const d: any = await r.json().catch(() => ({}));
           if (!r.ok || d.error) return json({ ok: false, error: d.error || `HTTP ${r.status}` }, 502);
+          // A new/changed free package registers its provider on the next session; reset the
+          // throttle so that session's reconcile runs immediately (not 60s later).
+          if (action !== "remove") scheduleFreeComboReconcile(true);
           return json({ ok: true, action, npm: it.npm, message: imsg(action === "install" ? "mw.s.freePkgInstalled" : action === "remove" ? "mw.s.freePkgRemoved" : "mw.s.freePkgUpdated") });
         } catch (err: any) {
           return json({ ok: false, error: imsg("mw.s.fwdFail", { op: imsgRaw("mw.s.opInstall"), err: err?.message || String(err) }) }, 502);
         }
+      }
+      // GET /free-combos -> auto free state: runtime free candidates + generated auto combos
+      // POST /free-combos/reconcile {dryRun?, provider?} -> create <pid>-combo/free for missing free providers
+      // POST /free-combos/sync {provider} -> re-sync an auto combo's members (keeps weight/types/enabled)
+      if (p[0] === "free-combos" && (req.method === "GET" || req.method === "POST")) {
+        const b: any = body || {};
+        const data: any = (await ctx.core.readModelsConfig()) || { providers: {} };
+        const knownPids = new Set(Object.keys(data.providers || {}));
+        const storeData = core.loadModelsStore(configDir, c).data;
+        const runtime = await getRuntimeEntries(req, undefined, knownPids);
+        const allCandidates = core.detectFreeProviders(data.providers || {}, runtime);
+        const autos: any[] = [];
+        for (const [pid, pcfg] of Object.entries(data.providers || {})) {
+          if (!core.isAutoFreeCombo(pcfg)) continue;
+          const mark = core.autoFreeMarker(pcfg);
+          const vm = mark.model as any;
+          autos.push({
+            provider: pid,
+            source: mark.mark.source,
+            members: Array.isArray(vm?.combo?.members) ? vm.combo.members.length : 0,
+            models: (pcfg as any).models.map((m: any) => m.id),
+          });
+        }
+        if (p[0] === "free-combos" && p[1] === "sync" && req.method === "POST") {
+          const provider = String(b.provider || "");
+          if (!provider) return json({ ok: false, error: imsg("mw.s.needProvider") }, 400);
+          const r = core.syncAutoFreeComboData(data, provider, storeData, runtime);
+          if (!r.ok) return json({ ok: false, error: r.error }, 400);
+          await ctx.core.writeModelsConfig(data);
+          refreshProxiesViaCombo(provider);
+          return json({ ok: true, ...r });
+        }
+        if (p[0] === "free-combos" && p[1] === "reconcile" && req.method === "POST") {
+          const only = String(b.provider || "");
+          const dryRun = b.dryRun === true;
+          const candidates = only ? allCandidates.filter((x: any) => x.provider === only) : allCandidates;
+          const created: any[] = [];
+          const existing: any[] = [];
+          const skipped: any[] = [];
+          const updated: string[] = [];
+          for (const cand of candidates) {
+            const comboId = cand.provider + "-combo";
+            if (data.providers[comboId]) {
+              // Backfill default notes on auto combos created before notes existed (user notes untouched).
+              const pcfg = data.providers[comboId];
+              if (core.isAutoFreeCombo(pcfg)) {
+                const mark = core.autoFreeMarker(pcfg);
+                if (!pcfg.note) { pcfg.note = core.autoFreeNote(cand.provider); updated.push(comboId); }
+                if (mark && mark.model && !mark.model.note) { mark.model.note = core.autoFreeVmNote(cand.provider); if (!updated.includes(comboId)) updated.push(comboId); }
+              }
+              existing.push({ combo: comboId, auto: core.isAutoFreeCombo(pcfg) });
+              continue;
+            }
+            const r = core.comboSaveProviderData(data, core.buildAutoFreeComboInput(cand), storeData, runtime);
+            if (!r.ok) { skipped.push({ provider: cand.provider, error: r.error }); continue; }
+            // Auto marker: keeps the combo syncable later and tells the editor it is generated.
+            const vm = data.providers[comboId].models[0];
+            vm.combo.autoFree = { source: cand.provider, createdAt: new Date().toISOString() };
+            created.push({ combo: comboId, model: vm.id, members: cand.models.length, truncated: cand.skipped || 0 });
+          }
+          if (!dryRun && (created.length || updated.length)) {
+            await ctx.core.writeModelsConfig(data);
+            for (const item of created) refreshProxiesViaCombo(item.combo);
+          }
+          return json({ ok: true, dryRun, candidates: allCandidates, created, existing, skipped, updated });
+        }
+        return json({ ok: true, candidates: allCandidates, autos });
       }
       // GET /recommend → 推荐提供商卡片（国内外主要几家；多形态 provider 带 plans 小选项，如 ark 按量/Coding 套餐）
       if (p[0] === "recommend" && req.method === "GET") {
@@ -3948,6 +4079,11 @@ export default {
             return runTool(t.name, params || {});
           },
         }));
+      },
+      // Every agent session start is the natural moment for a newly installed free plugin to
+      // have registered its provider — reconcile then (throttled, fire-and-forget).
+      onAgentSession() {
+        scheduleFreeComboReconcile();
       },
     },
   },
