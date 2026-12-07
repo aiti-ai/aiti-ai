@@ -1054,8 +1054,12 @@ export class HandleSessionAdapter implements WrappedSessionLike {
       case "set_auto_compaction":
       case "set_auto_retry":
       case "abort_compaction":
+      // `extension_ui_input` is handled above (it drives component.handleInput);
+      // a second `case` for it here would be dead code in the source and, after a
+      // bundler emits the labels in its own order, could win — which is exactly
+      // how a production build silently dropped every key a parked ANSI panel
+      // sent while the dev server (source order) worked.
       case "extension_ui_response":
-      case "extension_ui_input":
         return null;
 
       case "resolve_recovery": {
