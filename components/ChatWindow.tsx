@@ -53,7 +53,7 @@ import { buildFileAtMentionsText } from "@/lib/file-fuzzy";
 import type { FileLinkTarget } from "@/lib/file-links";
 import type { SessionReferenceTarget } from "@/lib/session-reference-target";
 import { MessageView, estimateTokens } from "./MessageView.tsx";
-import { UpdateGuideDialog } from "./UpdateGuideDialog.tsx";
+import { UpdateStatusPill } from "./UpdateCenterDialog";
 import { getExtClientService } from "./ExtSlots.tsx";
 import { SessionRequestCardHost } from "./SessionRequestSlot.tsx";
 import { MarkdownBody } from "./MarkdownBody.tsx";
@@ -81,7 +81,6 @@ import { useIsMobile, useIsCompact } from "@/hooks/useIsMobile";
 import { useScrollbarVisibility } from "@/hooks/useScrollbarVisibility";
 import { useSkipOffscreenRows } from "@/hooks/useSkipOffscreenRows";
 import type { DebugClientSession } from "@/lib/debug-types";
-import type { AppUpdateResponse } from "@/lib/api-types";
 import type { ToolEntry } from "@/lib/tool-presets";
 import type { SettingsSection } from "@/lib/settings-navigation";
 import type { BackendUsageSnapshot } from "@/lib/ext/types";
@@ -259,137 +258,6 @@ const NEW_SESSION_SELECT_STYLE: CSSProperties = {
   fontSize: 12,
   cursor: "pointer",
 };
-
-// One update check per page. Every fresh composer mounts the header again
-// (each move of the new-session bar does), and a link that turned up late
-// each time could push the bar onto a line of its own under the composer's
-// eyes; from the second header on it is there in the first paint.
-let appUpdateCheck: Promise<AppUpdateResponse | null> | null = null;
-let appUpdateFound: AppUpdateResponse | null = null;
-
-function checkAppUpdate(): Promise<AppUpdateResponse | null> {
-  appUpdateCheck ??= fetch(apiUrl("/api/app-update"))
-    .then(async (response) => {
-      if (!response.ok) return null;
-      const result = await response.json() as AppUpdateResponse;
-      return result.updateAvailable && result.latestVersion && result.releaseUrl ? result : null;
-    })
-    .then((result) => {
-      appUpdateFound = result;
-      return result;
-    })
-    .catch(() => {
-      // Update checks are best-effort and must not interrupt a new session;
-      // a later header asks again.
-      appUpdateCheck = null;
-      return null;
-    });
-  return appUpdateCheck;
-}
-
-function NewSessionUpdateLink({
-  label,
-}: {
-  label: (version: string) => string;
-}) {
-  const { t } = useI18n();
-  const [update, setUpdate] = useState<AppUpdateResponse | null>(() => appUpdateFound);
-  const [guideOpen, setGuideOpen] = useState(false);
-
-  useEffect(() => {
-    if (appUpdateFound) return;
-    let cancelled = false;
-    void checkAppUpdate().then((result) => {
-      if (!cancelled && result) setUpdate(result);
-    });
-    return () => { cancelled = true; };
-  }, []);
-
-  if (!update) return null;
-  const accessibleLabel = label(update.latestVersion);
-
-  return (
-    <>
-    <a
-      href={update.releaseUrl}
-      target="_blank"
-      rel="noopener noreferrer"
-      title={accessibleLabel}
-      aria-label={accessibleLabel}
-      onMouseEnter={(event) => { event.currentTarget.style.background = "var(--bg-hover)"; }}
-      onMouseLeave={(event) => { event.currentTarget.style.background = "transparent"; }}
-      style={{
-        display: "inline-flex",
-        alignItems: "center",
-        alignSelf: "center",
-        gap: 3,
-        minHeight: 32,
-        minWidth: 0,
-        padding: "0 4px",
-        background: "transparent",
-        borderRadius: 5,
-        color: "var(--accent)",
-        fontSize: 12,
-        fontWeight: 600,
-        lineHeight: 1.2,
-        textDecoration: "none",
-        transition: "background 0.12s",
-        whiteSpace: "nowrap",
-      }}
-    >
-      <span style={{ overflow: "hidden", textOverflow: "ellipsis" }}>v{update.latestVersion}</span>
-      <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" style={{ flexShrink: 0 }}>
-        <path d="M7 17 17 7" />
-        <path d="M7 7h10v10" />
-      </svg>
-    </a>
-    <button
-      type="button"
-      title={t("appUpdate.dialogTitle")}
-      aria-label={t("appUpdate.updateButton")}
-      onClick={() => {
-        // ui-takeover: when the aiti-updater extension is loaded it owns the
-        // upgrade flow (launch pipeline → standalone assistant window with the
-        // confirm gate); the guide dialog stays as the no-extension fallback —
-        // also on launch failure, so the click never dead-ends silently.
-        const launcher = getExtClientService<() => Promise<unknown>>("aiti-updater.launch");
-        if (launcher) {
-          void Promise.resolve(launcher()).catch(() => setGuideOpen(true));
-          return;
-        }
-        setGuideOpen(true);
-      }}
-      onMouseEnter={(event) => { event.currentTarget.style.background = "var(--bg-hover)"; }}
-      onMouseLeave={(event) => { event.currentTarget.style.background = "transparent"; }}
-      style={{
-        display: "inline-flex",
-        alignItems: "center",
-        alignSelf: "center",
-        gap: 4,
-        minHeight: 32,
-        padding: "0 6px",
-        border: "none",
-        background: "transparent",
-        borderRadius: 5,
-        color: "var(--accent)",
-        fontSize: 12,
-        fontWeight: 600,
-        lineHeight: 1.2,
-        cursor: "pointer",
-        whiteSpace: "nowrap",
-      }}
-    >
-      <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" style={{ flexShrink: 0 }}>
-        <path d="M12 3v12" />
-        <path d="m6 11 6 6 6-6" />
-        <path d="M5 21h14" />
-      </svg>
-      {t("appUpdate.updateButton")}
-    </button>
-    {guideOpen && <UpdateGuideDialog update={update} onClose={() => setGuideOpen(false)} />}
-    </>
-  );
-}
 
 function hasFinalAssistantAnswer(message: AgentMessage): boolean {
   if (message.role !== "assistant") return false;
@@ -3120,7 +2988,7 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
               <div style={{ display: "flex", alignItems: "center", gap: isMobile ? 7 : 10, minWidth: 0, flex: 1, lineHeight: 1.4, overflow: "hidden" }}>
                 <Image src={withBasePath("/icons/apple-touch-icon.png")} width={32} height={32} alt="" priority style={{ flexShrink: 0 }} />
                 <span style={{ fontSize: 22, color: "var(--text)", fontWeight: 700, flexShrink: 0, whiteSpace: "nowrap" }}>Pi Web</span>
-                <NewSessionUpdateLink label={(version) => t("appUpdate.releaseNotes", { version })} />
+                <UpdateStatusPill cwd={newSessionCwd ?? ""} />
               </div>
               {newSessionContextBar}
               <div style={{ display: "flex", flexDirection: "column", alignItems: "flex-end", gap: 2, flexShrink: 0 }}>

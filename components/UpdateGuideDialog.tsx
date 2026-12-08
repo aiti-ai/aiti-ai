@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { createPortal } from "react-dom";
 import { useI18n } from "@/hooks/useI18n";
 import type { MessageKey } from "@/lib/i18n/types";
 import { useIsMobile } from "@/hooks/useIsMobile";
@@ -69,12 +70,16 @@ export function UpdateGuideDialog({ update, onClose }: Props) {
     }
   };
 
-  return (
+  if (typeof document === "undefined") return null;
+  // Portal + the host modal layer: the new-session header sits in a pane that
+  // clips its subtree, and the sidebar (z-index 200) would paint over a bare
+  // in-place overlay.
+  return createPortal(
     <div
       style={{
         position: "fixed",
         inset: 0,
-        zIndex: 110,
+        zIndex: 1000,
         display: "flex",
         alignItems: "center",
         justifyContent: "center",
@@ -188,6 +193,7 @@ export function UpdateGuideDialog({ update, onClose }: Props) {
           </button>
         </div>
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 }
