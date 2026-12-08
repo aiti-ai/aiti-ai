@@ -30,6 +30,11 @@ export default {
     // i18n entries live in server/i18n.ts's I18N constant (incl. ext.displayName / feat.* / it.* static entry keys)
     clientImmediately: false, // [懒加载 v2] M1 已同步生产，懒化重启用
     toolbar: [{ id: "ports", label: "i18n:st.ports.label", title: "i18n:st.ports.title", icon: "icons/globe.svg" }],
+    // composerTools static placeholder (the composer control row under the chat input, next to
+    // the timeline / run-status entries) — lazy zero-bundle entry: the host draws a 32×32 globe
+    // from this declaration and materializes the extension only on first click; the client then
+    // registers the same id and takes over rendering (two-stage entry, same contract as toolbar).
+    composerTools: [{ id: "ports-entry", label: "i18n:st.ports.label", title: "i18n:st.ports.title", icon: "icons/globe.svg" }],
     // aiti-float dock v3：停靠槽静态声明（懒扩展物化触发 + 静态入口；id 与 client 注册一致）
     rightFileDock: [{ id: "ports", label: "i18n:st.ports.label" }],
     dialogs: [{ id: "ports", label: "i18n:it.ports-dialog.label" }],

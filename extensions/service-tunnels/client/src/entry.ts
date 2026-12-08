@@ -99,6 +99,43 @@ export default function register(ctx: {
     );
   }
 
+  // 2.5) composerTools entry (control row under the chat input; the mobile "+" sheet renders
+  // the same slot). Two-stage: ui.composerTools in index.ts declares the static globe
+  // placeholder (zero bundle) → the first click materializes this extension through the
+  // staticClickForwarder → the registered item with the same id takes over rendering;
+  // meta.onClick is what the forwarder runs after materialization (same behavior as a click).
+  function ComposerButton() {
+    const st = usePresent(ST_KEY);
+    const isOpen = st !== "closed";
+    const [hover, setHover] = useState(false);
+    const { t } = useI18nShim();
+    return h("button", {
+      type: "button",
+      title: t("st.ports.title"),
+      "aria-label": t("st.ports.label"),
+      "aria-haspopup": "dialog",
+      "aria-expanded": isOpen,
+      onClick: () => (isOpen ? setDialog(false) : openDialog("ports")),
+      onMouseEnter: () => setHover(true),
+      onMouseLeave: () => setHover(false),
+      style: {
+        display: "inline-flex", alignItems: "center", justifyContent: "center",
+        width: 32, height: 32, padding: 0, flexShrink: 0,
+        background: isOpen ? "var(--bg-selected)" : hover ? "var(--bg-hover)" : "none",
+        border: "none", borderRadius: 9,
+        color: isOpen ? "var(--text)" : "var(--text-muted)",
+        cursor: "pointer", lineHeight: 1,
+        transition: "background 0.12s, color 0.12s",
+      },
+    },
+      h("svg", { width: 15, height: 15, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", strokeWidth: 2, strokeLinecap: "round", strokeLinejoin: "round", "aria-hidden": true },
+        h("circle", { key: "c1", cx: 12, cy: 12, r: 10 }),
+        h("line", { key: "l1", x1: 2, y1: 12, x2: 22, y2: 12 }),
+        h("path", { key: "p1", d: "M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z" }),
+      ),
+    );
+  }
+
   // 3) ServicesDialog（dialogs 插槽 = 浮窗 face：仅 floating 渲染）
   function DialogsSlot() {
     const st = usePresent(ST_KEY);
@@ -271,6 +308,13 @@ export default function register(ctx: {
     },
   }]);
   ctx.registerItems("dialogs", [{ id: "ports", render: DialogsSlot }]);
+  // composerTools: service-ports entry next to the timeline / run-status buttons (the static
+  // placeholder hands over to this registration after the first click materializes the client)
+  ctx.registerItems("composerTools", [{
+    id: "ports-entry",
+    render: ComposerButton,
+    meta: { label: "i18n:st.ports.label", title: "i18n:st.ports.title", onClick: () => openDialog("ports") },
+  }]);
   ctx.registerItems("dialogs", [{ id: "mobile-face", render: MobileDialogSlot }]);
   // 「手机访问」底行按钮（sidebarFooter slot = 底行最右端，「扩展」之后；extman 同款范式）
   ctx.registerItems?.("sidebarFooter", [{ id: "service-tunnels-mobile", render: MobileFooterButton, meta: { label: "i18n:mobile.footerLabel", title: "i18n:mobile.footerTitle", icon: "icons/qr-code.svg", onClick: () => openMobile() } }]);
