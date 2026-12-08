@@ -10,7 +10,7 @@
 
 import { spawn, type ChildProcess } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { tmpdir  } from "node:os";
 import { createServer, connect, type Server, type Socket } from "node:net";
 import { createRequire } from "node:module";
