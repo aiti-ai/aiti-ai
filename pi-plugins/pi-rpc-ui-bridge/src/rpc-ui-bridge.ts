@@ -193,7 +193,7 @@ function bindTransportKind(): TransportKind | null {
  * lines — and re-rendered whenever the component calls `requestRender()`. That is what makes
  * a live overlay such as a todo panel show up instead of silently doing nothing.
  */
-function withBridgeWidgets(uiContext: Record<string, unknown>, ui: Record<string, unknown>): void {
+function withBridgeWidgets(uiContext: Record<string, unknown>, ui: Record<string, unknown>, kind: TransportKind): void {
   const original = (ui as { setWidget?: unknown }).setWidget;
   if (typeof original !== "function") return;
   const setWidget = original as (key: string, content: unknown, options?: unknown) => void;
@@ -204,6 +204,24 @@ function withBridgeWidgets(uiContext: Record<string, unknown>, ui: Record<string
     pending?: boolean;
   };
   const live = new Map<string, LiveWidget>();
+
+  /** Channel transport (a real TUI): pi draws widgets locally, so we relay the lines. In a
+   *  rpc subprocess the original setWidget already writes them to the wire. */
+  const publish = (key: string, lines: string[] | undefined, placement: "aboveEditor" | "belowEditor"): void => {
+    if (kind !== "channel" || !piRef) return;
+    try {
+      piRef.events.emit(REQ_CHANNEL, {
+        frame: {
+          type: "extension_ui_request",
+          id: randomUUID(),
+          method: "setWidget",
+          widgetKey: key,
+          widgetLines: lines,
+          widgetPlacement: placement,
+        },
+      });
+    } catch { /* no page attached: the TUI still shows it */ }
+  };
 
   const widgetRender = (key: string): void => {
     const entry = live.get(key);
@@ -218,6 +236,7 @@ function withBridgeWidgets(uiContext: Record<string, unknown>, ui: Record<string
     try {
       setWidget.call(ui, key, lines, entry.options);
     } catch { /* the host rejected it: nothing else to do */ }
+    publish(key, lines, (entry.options as { placement?: "aboveEditor" | "belowEditor" } | undefined)?.placement ?? "aboveEditor");
   };
 
   uiContext.setWidget = function bridgedSetWidget(key: string, content: unknown, options?: unknown): void {
@@ -229,7 +248,9 @@ function withBridgeWidgets(uiContext: Record<string, unknown>, ui: Record<string
         live.delete(key);
         try { previous.component.dispose?.(); } catch { /* already gone */ }
       }
-      return setWidget.call(ui, key, content, options);
+      setWidget.call(ui, key, content, options);
+      publish(key, Array.isArray(content) ? content.map(String) : undefined, (options as { placement?: "aboveEditor" | "belowEditor" } | undefined)?.placement ?? "aboveEditor");
+      return;
     }
     const previous = live.get(key);
     if (previous) {
@@ -280,7 +301,7 @@ export function amendUiContextInPlace(ui: Record<string, unknown>, kind: Transpo
   if (!desc) return false;
   Object.defineProperty(ui, "custom", desc);
   // In place means the extensions keep this very object, so the widget shim goes on it.
-  withBridgeWidgets(ui, ui);
+  withBridgeWidgets(ui, ui, kind);
   return true;
 }
 
@@ -335,7 +356,7 @@ function withBridgeCustom(
   Object.defineProperties(copy, descriptors);
   copy.theme = theme; // snapshot (upstream wrap flattens it anyway — see limits)
   copy.custom = delegate;
-  withBridgeWidgets(copy, copy);
+  withBridgeWidgets(copy, copy, kind);
   return copy;
 }
 
@@ -1242,7 +1263,7 @@ export const __test = {
   amendUiContext: (ui: Record<string, unknown>, kind: TransportKind = "channel"): Record<string, unknown> => {
     const copy = Object.create(Object.getPrototypeOf(ui) ?? null) as Record<string, unknown>;
     Object.defineProperties(copy, Object.getOwnPropertyDescriptors(ui));
-    withBridgeWidgets(copy, copy);
+    withBridgeWidgets(copy, copy, kind);
     return copy;
   },
   dispatchAnswer,
