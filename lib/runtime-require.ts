@@ -10,10 +10,11 @@
  * `process.getBuiltinModule` is a plain property lookup, so the bundler leaves it
  * alone and the real `module.createRequire` comes back.
  *
- * Requires Node.js 22.19+ — the same floor as bin/node-version.js.
+ * Requires Node.js 22.19+ — the same floor as bin/node-version.js. The guard is a
+ * negated check on purpose: a bundler folds an unreachable `throw` away, and a
+ * silent `undefined` return would surface as "x is not a function" at the call
+ * site instead of naming the real problem.
  */
-import { createRequire } from "node:module";
-
 export type RuntimeRequire = (id: string) => unknown;
 
 /**
@@ -22,9 +23,8 @@ export type RuntimeRequire = (id: string) => unknown;
  */
 export function getRuntimeRequire(anchor: string = process.execPath): RuntimeRequire {
   const builtin = typeof process.getBuiltinModule === "function" ? process.getBuiltinModule("module") : undefined;
-  if (builtin) return builtin.createRequire(anchor) as RuntimeRequire;
-  // Un-bundled runtimes (plain node, jiti) never see the stub, so the direct call
-  // is the honest fallback there.
-  if (typeof createRequire === "function") return createRequire(anchor) as RuntimeRequire;
-  throw new Error("pi-web requires Node.js 22.19+ — process.getBuiltinModule is unavailable");
+  if (!builtin?.createRequire) {
+    throw new Error("pi-web requires Node.js 22.19+ — process.getBuiltinModule(\"module\") is unavailable");
+  }
+  return builtin.createRequire(anchor) as RuntimeRequire;
 }
