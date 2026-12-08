@@ -151,11 +151,14 @@ export default function register(ctx) {
   registerShareSink(ctx, kit, store);
 
   // ---------- slots ----------
-  // toolbar ⚡ always opens the running app (D2)
+  // toolbar ⚡ always opens the running app (D2). The label must say "Running": the app
+  // center renders this slot item as a card, so a stale "Saved commands" label made that
+  // card open the running window (and, under the en locale, collide with the favorites
+  // card in the app center's same-label dedupe).
   ctx.registerItems("toolbar", [{
     id: "aiti-cmd-open",
     meta: {
-      label: t("cmd.k208"),
+      label: t("cmd.app.running"),
       title: t("cmd.k41"),
       icon: { svg: '<polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/>' },
       onClick: () => store.openApp("running"),
