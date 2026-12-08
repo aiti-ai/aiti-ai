@@ -80,6 +80,8 @@ export class AttachSessionHandle {
   /** The TUI agent's reasoning level as last reported (undefined = not known yet); the host
    *  state read answers it only when known, so an unknown level falls back to the transcript. */
   private thinkingLevel: string | undefined;
+  /** Session file reported by the bridge (get_state) — sidecar key for queue recovery. */
+  private sessionFile: string | undefined;
 
   readonly cwd: string;
 
@@ -455,6 +457,12 @@ export class AttachSessionHandle {
     return this.model;
   }
 
+  /** Session file of the attached pi (from get_state): the host keys the queue sidecar
+   *  (restart recovery) by this path, and the handle is the only place that knows it. */
+  getSessionFile(): string | undefined {
+    return this.sessionFile;
+  }
+
   /** Live reasoning level of the attached agent (undefined = not reported yet). */
   getThinkingLevel(): string | undefined {
     return this.thinkingLevel;
@@ -543,7 +551,8 @@ export class AttachSessionHandle {
   }> {
     if (req.action === "list") {
       try {
-        const st = await this.request<{ steering?: unknown; followUp?: unknown; steeringHasImages?: unknown; followUpHasImages?: unknown; queueCapture?: unknown }>({ type: "get_state" });
+        const st = await this.request<{ steering?: unknown; followUp?: unknown; steeringHasImages?: unknown; followUpHasImages?: unknown; queueCapture?: unknown; sessionFile?: unknown }>({ type: "get_state" });
+        if (typeof st?.sessionFile === "string" && st.sessionFile) this.sessionFile = st.sessionFile;
         return {
           steering: Array.isArray(st?.steering) ? (st.steering as string[]) : [],
           followUp: Array.isArray(st?.followUp) ? (st.followUp as string[]) : [],
