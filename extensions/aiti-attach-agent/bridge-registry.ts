@@ -36,7 +36,7 @@ type Registry = Record<string, BridgeEntry>;
  * pi agent dir (PI_CODING_AGENT_DIR with pi's `~` expansion). Inlined: this module ships
  * inside the plugin package and must not depend on the pi-web shared layer.
  */
-function agentDir(): string {
+export function agentDir(): string {
   const configured = process.env.PI_CODING_AGENT_DIR;
   if (!configured) return join(homedir(), ".pi", "agent");
   if (configured === "~") return homedir();
