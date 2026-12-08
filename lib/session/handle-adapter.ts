@@ -34,7 +34,7 @@ import { forkSessionBranch, readForkSourceTitle } from "../session-fork.ts";
 import { notifySessionCreated } from "../session-created-notify.ts";
 import { isHandleRunIntentActive, listAllHandles, removeHandle, setHandleRunIntent } from "./handle-store.ts";
 import { resolveHandleRecovery, startHandleQueuedRun, stageHandleRecovery, importHandleQueue } from "./handle-queue-recovery.ts";
-import { createQueueEntry, loadQueue, loadQueueFile, saveQueue, type QueueEntryInput } from "../queue-store.ts";
+import { createQueueEntry, loadQueue, loadQueueFile, saveQueue, type QueueEntryInput, type QueueTrashItem } from "../queue-store.ts";
 import { releaseReboundWrapper } from "../agent-starter/index.ts";
 import { inheritForkHosting } from "./fork-hosting.ts";
 import { rememberBridgedCard } from "../web-plugins.ts";
@@ -155,8 +155,23 @@ const PENDING_ASK_CAP = 16;
  * adapter instance is created per request, so an instance field would miss the undo that
  * arrives on a later request.
  */
-const BACKEND_QUEUE_TRASH = new Map<string, { kind: "steer" | "followUp"; text: string; index: number }>();
+const BACKEND_QUEUE_TRASH = new Map<string, {
+  /** Public trash item (what the queue panel lists). */
+  item: QueueTrashItem;
+  /** Original position, for the put-back. */
+  index: number;
+  /** Attachments, so a restore keeps them (the panel's undo/trash list has no payload). */
+  images?: Array<{ type: "image"; data: string; mimeType: string }>;
+}>();
 const BACKEND_QUEUE_TRASH_LIMIT = 100;
+
+/** Trash items of one session, newest last (the panel renders them in that order). */
+function backendTrashFor(handleId: string): QueueTrashItem[] {
+  const prefix = `${handleId}:`;
+  return [...BACKEND_QUEUE_TRASH.entries()]
+    .filter(([key]) => key.startsWith(prefix))
+    .map(([, entry]) => entry.item);
+}
 
 export class HandleSessionAdapter implements WrappedSessionLike {
   readonly handle: SessionHandle;
@@ -779,6 +794,9 @@ export class HandleSessionAdapter implements WrappedSessionLike {
           queuedMessages: h.queueManage
             ? await h.queueManage({ action: "list" })
             : { steering: [], followUp: [] },
+          // Backend-owned queue trash (undo history): the panel's trash list and the
+          // "clear trash" action read it here, like the local session's sidecar trash.
+          ...(h.queueManage ? { queueTrash: backendTrashFor(h.id) } : {}),
           // Task list snapshot (the same-source authoritative view behind
           // task_update events: re-seeded via get_state after a page refresh)
           tasks: h.taskList ? (await h.taskList()).todos : [],
@@ -1146,9 +1164,11 @@ export class HandleSessionAdapter implements WrappedSessionLike {
                     queuedAt: Date.now(),
                   };
                   BACKEND_QUEUE_TRASH.set(`${this.handle.id}:${removed.id}`, {
-                    kind: command.kind === "steer" ? "steer" : "followUp",
-                    text: removedEntry.text,
+                    item: { ...removed, kind: removed.kind as QueueTrashItem["kind"] },
                     index: Number(command.index),
+                    ...((removedEntry as { images?: Array<{ type: "image"; data: string; mimeType: string }> }).images?.length
+                      ? { images: (removedEntry as { images?: Array<{ type: "image"; data: string; mimeType: string }> }).images }
+                      : {}),
                   });
                   // Bounded: an undo bar that is never used must not grow forever.
                   while (BACKEND_QUEUE_TRASH.size > BACKEND_QUEUE_TRASH_LIMIT) {
@@ -1156,7 +1176,7 @@ export class HandleSessionAdapter implements WrappedSessionLike {
                     if (!oldest) break;
                     BACKEND_QUEUE_TRASH.delete(oldest);
                   }
-                  return { removed };
+                  return { removed, queueTrash: backendTrashFor(this.handle.id) };
                 })()
               : {}),
           };
@@ -1173,18 +1193,31 @@ export class HandleSessionAdapter implements WrappedSessionLike {
         // restore semantics).
         const id = String(command.id ?? "");
         const key = `${this.handle.id}:${id}`;
-        const item = BACKEND_QUEUE_TRASH.get(key);
-        if (!item || !h.queueManage) return null;
+        const entry = BACKEND_QUEUE_TRASH.get(key);
+        if (!entry || !h.queueManage) return null;
         BACKEND_QUEUE_TRASH.delete(key);
-        return h.queueManage({
+        const result = await h.queueManage({
           action: "requeue",
-          kind: item.kind,
-          index: Number.isInteger(command.index as number) ? Number(command.index) : item.index,
-          text: item.text,
+          kind: entry.item.kind === "steer" ? "steer" : "followUp",
+          index: Number.isInteger(command.index as number) ? Number(command.index) : entry.index,
+          text: entry.item.text,
+          ...(entry.images?.length ? { images: entry.images } : {}),
         });
+        return { ...result, queueTrash: backendTrashFor(this.handle.id) };
+      }
+      case "purge_trash": {
+        // Backend-owned queues keep their trash here (the backend has none); honour a
+        // targeted purge as well as the full clear.
+        const ids = Array.isArray(command.ids) ? (command.ids as unknown[]).map(String) : [];
+        const prefix = `${this.handle.id}:`;
+        for (const key of [...BACKEND_QUEUE_TRASH.keys()]) {
+          if (!key.startsWith(prefix)) continue;
+          if (ids.length > 0 && !ids.includes(key.slice(prefix.length))) continue;
+          BACKEND_QUEUE_TRASH.delete(key);
+        }
+        return { queueTrash: backendTrashFor(this.handle.id) };
       }
       case "trash_direct_add":
-      case "purge_trash":
       case "set_auto_compaction":
       case "set_auto_retry":
       case "abort_compaction":
