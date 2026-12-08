@@ -10,11 +10,16 @@ const source = await readFile(new URL("./AppShell.tsx", import.meta.url), "utf8"
 const mobileHook = await readFile(new URL("../hooks/useIsMobile.ts", import.meta.url), "utf8");
 
 test("restorative dock re-dock does not expand the small-screen right panel", () => {
-  assert.match(source, /if \(!\(detail\.auto && isMobile\)\) \{\s*\n\s*setRightPanelOpen\(true\);/);
-  // the restored tab is still activated, so a user-initiated expand shows it
-  assert.match(source, /if \(!\(detail\.auto && isMobile\)\) \{[\s\S]{0,400}?setActiveFileTabId\(`dock:\$\{detail\.key\}`\);/);
+  // Contract (2026-12-08): a restorative replay (auto) never opens the right panel on ANY
+  // screen — its open state is persisted per tab, so a collapsed panel stays collapsed —
+  // and it only fills an EMPTY dock tab slot instead of stealing the active tab.
+  assert.match(source, /if \(detail\.auto\) \{\s*\n\s*setActiveFileTabId\(\(cur\) => cur \?\? `dock:\$\{detail\.key\}`\);\s*\n\s*return;\s*\n\s*\}/);
+  // A user-initiated dock still expands the panel and activates the restored tab.
+  assert.match(source, /setRightPanelOpen\(true\);\s*\n\s*revealFileTabOnOpen\(\);[\s\S]{0,200}?setActiveFileTabId\(`dock:\$\{detail\.key\}`\);/);
+  // Restorative activation hands off without expanding anything either.
+  assert.match(source, /if \(detail\.auto\) return;/);
   // the listener closure reads isMobile: it must be a dependency or the gate goes stale
-  assert.match(source, /\}, \[fileTabs, terminalTabs, agentTabs, isMobile, revealFileTabOnOpen\]\);/); // 合并：deps 并入 agentTabs（子代理 tab）
+  assert.match(source, /\}, \[fileTabs, terminalTabs, agentTabs, isMobile, revealFileTabOnOpen\]\);/);
 });
 
 test("workspace memory keeps the panel collapsed on a small-screen load", () => {
