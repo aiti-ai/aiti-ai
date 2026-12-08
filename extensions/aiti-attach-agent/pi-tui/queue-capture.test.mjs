@@ -96,3 +96,19 @@ test("non-writable methods and already-wrapped prototypes are left alone", () =>
   const again = patchQueueCaptureMethods(frozen, { onInstance() {}, onState() {} });
   assert.deepEqual(again.patched, [], "second load must not double-wrap");
 });
+
+test("a failing capture latches once instead of running on every repaint", () => {
+  const proto = fakeProto();
+  let attempts = 0;
+  let states = [];
+  patchQueueCaptureMethods(proto, {
+    onInstance() { attempts += 1; throw new Error("boom"); },
+    onState(s) { states.push(s); },
+  });
+  const instance = Object.create(proto);
+  instance.session = { id: "x" };
+  for (let i = 0; i < 5; i += 1) instance.updatePendingMessagesDisplay(String(i));
+  assert.equal(attempts, 1, "the capture is attempted once, then latched off");
+  assert.deepEqual(states, ["capture-error"]);
+  assert.deepEqual(instance.rows, ["painted", "4"], "pi's own method kept running");
+});
