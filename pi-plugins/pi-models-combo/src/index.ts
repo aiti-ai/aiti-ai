@@ -66,6 +66,7 @@ import { join } from "node:path";
 import { DEFAULT_SLOT_WEIGHT, ProxyServer } from "./proxy.ts";
 import { t } from "./i18n.ts";
 import { flattenComboSlots } from "./flatten.ts";
+import { normModelId } from "./effective-models.cjs";
 import {
   appendRawRecord,
   setUsageLogFile,
@@ -85,6 +86,8 @@ const MODELS_PATH = join(getAgentDir(), "models.json");
 const ORIG = "__piModelsComboOrig";
 const STATE_KEY = "__piModelsCombo";
 const RUNTIME_PROVIDERS_KEY = "__piModelsComboRuntimeProviders";
+/** globalThis guard: the ModelRuntime proto hook must be installed once per process (any copy). */
+const RUNTIME_HOOKED_KEY = "__piModelsComboRuntimeHookInstalled";
 /** 引擎状态版本：不同版本的模块副本相遇时告警一次（防多版本混跑）。
  *  v5（2026-08-27）：新增 status() 运行时状态查询（proxyStatus / globalThis.__piModelsCombo.status）。
  *  v6（2026-08-28）：SlotStat 增加 token 流量累计（tin/tout/tcr/tcw，成功响应解析 usage）。
@@ -94,8 +97,11 @@ const RUNTIME_PROVIDERS_KEY = "__piModelsComboRuntimeProviders";
  *      status() merges remote cooldowns/penalties and adds stickyTtlMin / statsSource / pinnedLocal;
  *      globalThis gains statusReady / statusMeta.
  *  v10 (2026-12-07): models.json `disabledModels` denylist — explicit provider/model refs hidden
- *      from every list; combo member resolution and explicit model choices stay resolvable. */
-const ENGINE_VERSION = 10;
+ *      from every list; combo member resolution and explicit model choices stay resolvable.
+ *  v11 (2026-12-08): runtime provider capture hooks ModelRuntime.registerProvider process-wide, so
+ *      combo members registered by OTHER extensions (npm free-model packages) resolve in listing-only
+ *      host processes too (no session_start → no model registry before). */
+const ENGINE_VERSION = 11;
 /** combo provider 的识别标记（models.json provider 级 "combo": true）。 */
 
 // --------------------------------------------------------------------
@@ -192,6 +198,13 @@ export function setRuntimeProvider(name: string, config: any): void {
   g[RUNTIME_PROVIDERS_KEY].set(name, config);
 }
 
+/** Drop a captured runtime provider (unregisterProvider). */
+export function removeRuntimeProvider(name: string): void {
+  const g = globalThis as any;
+  const map = g[RUNTIME_PROVIDERS_KEY] as Map<string, any> | undefined;
+  if (map) map.delete(name);
+}
+
 /** 获取所有运行时注册的 provider（用于 flattenComboSlots） */
 export function getRuntimeProviders(): Record<string, any> {
   const g = globalThis as any;
@@ -200,6 +213,83 @@ export function getRuntimeProviders(): Record<string, any> {
   const result: Record<string, any> = {};
   for (const [k, v] of map) result[k] = v;
   return result;
+}
+
+/**
+ * Capture runtime provider registrations process-wide by hooking ModelRuntime.
+ *
+ * `pi.registerProvider` from ANOTHER extension is not visible to this module's own API object,
+ * and a host that loads extensions only for model listing (pi-web's server process: no session is
+ * ever created there) never fires `session_start`, so neither the API hook below nor
+ * `captureModelRegistry()` can see npm-provided free providers (pi-bansos, pi-freeflow, …).
+ * Combos whose members come from such packages then report "member provider does not exist" even
+ * though the process has them registered. The prototype is the one choke point every registration
+ * funnels through (pending registrations are flushed into `modelRuntime.registerProvider`).
+ */
+function hookRuntimeProviderRegistrations(): void {
+  const g = globalThis as any;
+  if (g[RUNTIME_HOOKED_KEY]) return;
+  const proto = (ModelRuntime as any)?.prototype;
+  if (!proto || typeof proto.registerProvider !== "function") return;
+  const origRegister = proto.registerProvider;
+  proto.registerProvider = function (providerId: string, config: any) {
+    try {
+      // Mirror the runtime's own semantics: re-registration merges over the previous registration.
+      if (providerId && config && typeof config === "object") {
+        setRuntimeProvider(providerId, { ...(getRuntimeProviders()[providerId] || {}), ...config });
+      }
+    } catch { /* capture failure must never break the registration */ }
+    return origRegister.apply(this, arguments as any);
+  };
+  const origUnregister = proto.unregisterProvider;
+  if (typeof origUnregister === "function") {
+    proto.unregisterProvider = function (providerId: string) {
+      try { removeRuntimeProvider(providerId); } catch { /* same */ }
+      return origUnregister.apply(this, arguments as any);
+    };
+  }
+  g[RUNTIME_HOOKED_KEY] = true;
+}
+
+/**
+ * Runtime provider source for combo member resolution.
+ *
+ * Provider registrations captured by the hook win (they carry apiKey/baseUrl/compat verbatim and
+ * exist in listing-only processes too); providers the live model registry knows but the hook never
+ * saw (an older hook-less path, or a registry whose registration bypassed the prototype) are added
+ * from the registry entries so member resolution stays as tolerant as before.
+ */
+function runtimeProviderSource(): any {
+  const rt = getRuntimeProviders();
+  const live = getLiveModels();
+  if (live.length === 0) return rt;
+  const merged: Record<string, any> = { ...rt };
+  for (const m of live) {
+    if (!m.provider || !m.id) continue;
+    const known = merged[m.provider];
+    if (!known) {
+      merged[m.provider] = {
+        name: m.provider,
+        api: m.api || "openai-completions",
+        baseUrl: m.baseUrl || "",
+        apiKey: "runtime-registered",
+        _runtimeRegistered: true,
+        models: [{
+          id: m.id, api: m.api || "openai-completions", baseUrl: m.baseUrl || "",
+          reasoning: !!m.reasoning, input: m.input || [],
+        }],
+      };
+      continue;
+    }
+    const models = Array.isArray(known.models) ? known.models : [];
+    if (models.some((x: any) => normModelId(x?.id ?? x?.model) === normModelId(m.id))) continue;
+    // Copy instead of mutating: the map entry is shared with every other module copy.
+    merged[m.provider] = {
+      ...known,
+      models: [...models, { id: m.id, api: m.api || known.api, reasoning: !!m.reasoning, input: m.input || [] }],
+    };
+  }
+  return merged;
 }
 
 // --------------------------------------------------------------------
@@ -279,7 +369,7 @@ export function refreshProviderProxies(providerId?: string): string[] {
 
     if (isCombo) {
       const models = Array.isArray(cfg.models) ? cfg.models : [];
-      const r = flattenComboSlots(models, providers, normalizeApiKeys, loadModelsStoreFile(), getRuntimeProviders());
+      const r = flattenComboSlots(models, providers, normalizeApiKeys, loadModelsStoreFile(), runtimeProviderSource());
       for (const e of r.errors) {
         console.warn(t("refresh.skip", { pid, model: e.modelId, err: e.error }));
       }
@@ -378,9 +468,7 @@ export function proxyStatus(_opts?: { sessionId?: string }): Array<Record<string
   // 标 configError 让前端提示修复配置而非「首次请求后激活」误导。
   try {
     const { providers } = loadModelsJson();
-    const live = getLiveModels();
-    const rtProviders = getRuntimeProviders() as any;
-    const runtimeSource = live.length > 0 ? live : rtProviders;
+    const runtimeSource = runtimeProviderSource();
     const store = loadModelsStoreFile();
     for (const pid of configuredComboPids()) {
       if (built.has(pid)) continue;
@@ -700,11 +788,9 @@ async function buildComboProxyLazy(providerId: string): Promise<string | null> {
   if (cfg.enabled === false) return null;
 
   const models = Array.isArray(cfg.models) ? cfg.models : [];
-  // 运行时成员来源：优先 pi 实时模型清单（含 freeflow 等动态注册模型），
-  // 无注册表时回退 registerProvider 收集的 provider 配置。
-  const live = getLiveModels();
-  const rtProviders = getRuntimeProviders() as any;
-  const runtimeSource = live.length > 0 ? live : rtProviders;
+  // Runtime member source: providers captured process-wide plus the live model registry (see
+  // runtimeProviderSource) — dynamic registrations such as freeflow/bansos resolve either way.
+  const runtimeSource = runtimeProviderSource();
   const r = flattenComboSlots(models, providers, normalizeApiKeys, loadModelsStoreFile(), runtimeSource);
   for (const e of r.errors) {
     console.warn(t("defer.skip", { pid: providerId, model: e.modelId, err: e.error }));
@@ -777,8 +863,7 @@ function setupProxies(_pi: any, runToken: string, runClient: string) {
 
       if (isCombo) {
         const models = Array.isArray(cfg.models) ? cfg.models : [];
-        const live = getLiveModels();
-        const runtimeSource = live.length > 0 ? live : (getRuntimeProviders() as any);
+        const runtimeSource = runtimeProviderSource();
         const r = flattenComboSlots(models, providers, normalizeApiKeys, loadModelsStoreFile(), runtimeSource);
         for (const e of r.errors) {
           console.warn(t("model.skip", { pid, model: e.modelId, err: e.error }));
@@ -1084,6 +1169,10 @@ export default function piModelsCombo(_pi: any) {
     _pi.on("session_start", (_ev: unknown, ctx: any) => captureModelRegistry(ctx), undefined);
     _pi.on("model_select", (_ev: unknown, ctx: any) => captureModelRegistry(ctx), undefined);
   } catch { /* 老宿主无 on API 时跳过（退回仅 registerProvider 收集） */ }
+
+  // 0.55 Process-wide capture of runtime provider registrations (ModelRuntime proto hook) —
+  //      covers OTHER extensions' registrations and host processes that never start a session.
+  hookRuntimeProviderRegistrations();
 
   // 0.6 Hook pi.registerProvider to capture runtime-registered providers
   //    (e.g., pi-freeflow registers "freeflow" provider at runtime)
