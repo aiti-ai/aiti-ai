@@ -1,6 +1,6 @@
 {
   "name": "@aiti-ai/aiti-ai-speek",
-  "version": "0.2.3",
+  "version": "0.2.11",
   "type": "module",
   "description": "Voice reading of AI output — browser Web Speech / edge-tts / local TTS (Hojo-TTS-Light, OpenAI-compatible) with cache, voice cloning and pause/skip/stop",
   "displayNameI18n": {
@@ -29,7 +29,15 @@
       "local-auto-enabled.json"
     ]
   },
-  "piWeb": { "protocol": "1.0", "extensions": [{ "id": "aiti-ai-speek", "entry": "./index.ts" }] },
+  "piWeb": {
+    "protocol": "1.0",
+    "extensions": [
+      {
+        "id": "aiti-ai-speek",
+        "entry": "./index.ts"
+      }
+    ]
+  },
   "license": "MIT",
   "contentHash": "dd391231c7d8cc91",
   "repository": {

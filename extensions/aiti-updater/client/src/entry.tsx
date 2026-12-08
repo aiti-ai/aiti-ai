@@ -113,11 +113,12 @@ export function showCandidateList(j: any, probed: any[], anyReachable: boolean, 
         `<div style="font-size:11px;color:var(--text-muted,#8d96a0);margin-bottom:8px">${zh ? "需要凭据 / 预先配置：" : "Needs credentials / setup:"}</div>` +
         `<div>` +
         `<button title="需要 ngrok authtoken" onclick="window.__aitiExpose && window.__aitiExpose('tunnel:ngrok')" style="background:transparent;color:var(--text);border:1px solid var(--border);padding:6px 12px;border-radius:6px;cursor:pointer;margin:0 6px 6px 0">tunnel · ngrok</button>` +
-        `<button title="需要 frp server" onclick="window.__aitiExpose && window.__aitiExpose('tunnel:frpc')" style="background:transparent;color:var(--text);border:1px solid var(--border);padding:6px 12px;border-radius:6px;cursor:pointer;margin:0 6px 6px 0">tunnel · frpc</button>` +
+        `<button title="需要 frps 参数（server / serverPort / subdomain 或 publicUrl）——在 service-tunnels 面板或本扩展设置 tunnelParams.frpc 里配置" onclick="window.__aitiExpose && window.__aitiExpose('tunnel:frpc')" style="background:transparent;color:var(--text);border:1px solid var(--border);padding:6px 12px;border-radius:6px;cursor:pointer;margin:0 6px 6px 0">tunnel · frpc</button>` +
+        `<button title="需要 natapp authtoken（国内网络友好）——在 service-tunnels 面板或 settings.tunnelParams.natapp 里配置" onclick="window.__aitiExpose && window.__aitiExpose('tunnel:natapp')" style="background:transparent;color:var(--text);border:1px solid var(--border);padding:6px 12px;border-radius:6px;cursor:pointer;margin:0 6px 6px 0">tunnel · natapp</button>` +
         `<button title="需要 SSH server" onclick="window.__aitiExpose && window.__aitiExpose('tunnel:ssh')" style="background:transparent;color:var(--text);border:1px solid var(--border);padding:6px 12px;border-radius:6px;cursor:pointer;margin:0 6px 6px 0">tunnel · ssh</button>` +
         `<button title="自定义命令隧道" onclick="window.__aitiExpose && window.__aitiExpose('tunnel:command')" style="background:transparent;color:var(--text);border:1px solid var(--border);padding:6px 12px;border-radius:6px;cursor:pointer">tunnel · command</button>` +
         `</div>` +
-        `<div id="aiti-expose-status" style="margin-top:8px;font-size:12px;color:var(--text-muted,#8b949e)">${zh ? "选择后助手将以该方式暴露一个公网可达地址。" : "The assistant will re-expose itself with a publicly reachable URL."}</div></div>`
+        `<div id="aiti-expose-status" style="margin-top:8px;font-size:12px;color:var(--text-muted,#8b949e)">${zh ? "选择后助手将以该方式暴露一个公网可达地址。需要参数的 provider（frpc / ngrok / natapp）会带上已保存的 tunnel 配置或 settings.tunnelParams 里的参数。" : "The assistant will re-expose itself with a publicly reachable URL. Parametric providers (frpc / ngrok / natapp) carry the saved tunnel config or settings.tunnelParams."}</div></div>`
       : ``) +
     `<div style="margin-top:10px;font-size:13px;color:var(--text-muted,#8b949e)">${zh
       ? "打开后点击助手页里的「Trigger upgrade」确认开始升级。" + (anyReachable ? "" : " 或配置 expose（tunnel / portmap）获取公网地址。")

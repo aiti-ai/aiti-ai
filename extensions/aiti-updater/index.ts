@@ -65,8 +65,15 @@ interface UpdaterSettings {
   /** Running package dir (PI_WEB_PKG_DIR): the install the two-phase update acts on. */
   pkgDir?: string;
   /** Self-hosted bore server address for the tunnel expose (e.g. "192.0.2.10").
-   *  Default: bore.pub (community server — may be unreachable from some networks). */
+   *  Default: bore.pub (community server — may be unreachable from some networks).
+   *  Kept for compatibility; `tunnelParams.bore.server` is the general form. */
   boreServer?: string;
+  /** Per-provider tunnel parameters forwarded to the assistant as `--tunnel-set k=v`,
+   *  e.g. { frpc: { server: "frps.example.com", serverPort: "7000", subdomain: "app" },
+   *        ngrok: { token: "…" }, natapp: { token: "…" } }.
+   *  Keys/values are validated (identifier-like key, no control chars) before they reach
+   *  the argv. Anything omitted falls back to the provider's own default/env. */
+  tunnelParams?: Record<string, Record<string, string | number>>;
   /** Operator's service-manager preference: "auto" (runtime chain decides) or
    *  a plugin id (win-svchost/win-task/win-service/...). Only explicit choices
    *  are stored — consistency for an existing registration comes from the
@@ -235,14 +242,79 @@ function probeNpmCheckFromHostEnv(): { pkgDir: string; pkgName: string; registry
 // Pure helpers (unit-test surface)
 // ============================================================================
 
-export function buildRunArgv(settings: UpdaterSettings, opts: { config?: string; expose?: boolean; exposeMode?: string }): string[] {
+export function buildRunArgv(
+  settings: UpdaterSettings,
+  opts: { config?: string; expose?: boolean; exposeMode?: string; tunnelSets?: string[] },
+): string[] {
   const cfg = opts.config || settings.upgradeConfig;
   if (!cfg) throw new Error("no upgrade config (settings.upgradeConfig empty)");
   const argv = ["upgrade", "run", "--config", cfg, "--yes"];
   if (!opts.expose) argv.push("--no-expose");
   const mode = opts.exposeMode || (opts.expose ? settings.exposeMode : undefined);
   if (opts.expose && mode) argv.push("--expose", mode); // st CLI flag is --expose <mode>
+  // Provider parameters ride the same flag the CLI's own expose uses. `upgrade run`
+  // carries them into the isolated copy and on to the assistant's expose step.
+  const sets = opts.tunnelSets ?? tunnelParamSets(settings, mode?.startsWith("tunnel:") ? mode.slice("tunnel:".length) : undefined);
+  for (const kv of sets) argv.push("--tunnel-set", kv);
   return argv;
+}
+
+/** Tunnel parameters for the selected provider, as `--tunnel-set` k=v pairs.
+ *  Sources merged in order: legacy settings.boreServer (bore only) then
+ *  settings.tunnelParams[provider]. Rejects keys that could break argv and values
+ *  carrying control characters — these strings end up in a spawn() argument list. */
+export function tunnelParamSets(settings: UpdaterSettings, provider?: string): string[] {
+  if (!provider) return [];
+  const out: string[] = [];
+  const push = (k: string, v: unknown) => {
+    const key = String(k);
+    const val = v === undefined || v === null ? "" : String(v);
+    if (!/^[A-Za-z0-9_.-]{1,64}$/.test(key)) return;
+    if (!val || /[\u0000-\u001f]/.test(val)) return;
+    out.push(`${key}=${val}`);
+  };
+  if (provider === "bore" && settings.boreServer) push("server", settings.boreServer);
+  const perProvider = settings.tunnelParams?.[provider];
+  if (perProvider && typeof perProvider === "object") {
+    for (const [k, v] of Object.entries(perProvider)) push(k, v);
+  }
+  // de-duplicate: the last value of a key wins (tunnelParams over the legacy field)
+  const seen = new Map<string, string>();
+  for (const kv of out) seen.set(kv.slice(0, kv.indexOf("=")), kv);
+  return [...seen.values()];
+}
+
+/** Providers that work with their built-in defaults (no saved preset required). */
+const PROVIDER_NEEDS_PRESET_EXEMPT = ["bore", "serveo", "localtunnel", "cloudflared"];
+
+/** service-tunnels config dir, mirroring the library's own precedence
+ *  (`src/config.ts` in service-tunnels): explicit env > platform default.
+ *  The previous POSIX-only path (~/.config/...) never exists on Windows, so every
+ *  credential-gated provider looked unconfigured there. */
+export function stConfigDir(): string {
+  const env = process.env.SERVICE_TUNNELS_CONFIG_DIR?.trim();
+  if (env) return env;
+  if (process.platform === "win32") {
+    return join(process.env.APPDATA || join(homeDir(), "AppData", "Roaming"), "service-tunnels");
+  }
+  return join(process.env.XDG_CONFIG_HOME || join(homeDir(), ".config"), "service-tunnels");
+}
+
+/** True when tunnels.json declares at least one tunnel of this provider TYPE.
+ *  The entries are {name, type, server, token…} — `name` is the operator's own label
+ *  ("frpc-1", "natapp-1"), so matching it against the provider id never hit. */
+export function providerHasSavedTunnel(provider: string, ctx?: ExtServerContext): boolean {
+  const candidates = [
+    ...(ctx?.configDir ? [join(ctx.configDir, "tunnels.json")] : []),
+    join(stConfigDir(), "tunnels.json"),
+  ];
+  for (const file of candidates) {
+    try {
+      const cfg = JSON.parse(readFileSync(file, "utf8")) as Array<{ name?: string; type?: string }>;
+      if (Array.isArray(cfg) && cfg.some((x) => x && x.type === provider)) return true;
+    } catch { /* missing/unreadable → try the next candidate */ }
+  }
+  return false;
 }
 
 function svcAssistDir(): string {
@@ -2394,8 +2466,10 @@ const ext = {
         // wants "tunnel:<provider>" (it splits on ":" and passes --tunnel <p>).
         // Strict allowlist (the client's fixed buttons + settings values): unrecognized
         // values fall back to "portmap" so only fixed tokens reach the st CLI argv.
-        const EXPOSE_MODE_RE = /^(proxy|portmap|both|ipv6|tunnel:(bore|serveo|localtunnel|cloudflared|ngrok|frpc|ssh|command))$/;
-        const EXPOSE_PROVIDER_RE = /^(bore|serveo|localtunnel|cloudflared|ngrok|frpc|ssh|command)$/;
+        // Keep this list identical to service-tunnels' TunnelType (natapp included:
+        // 0.4.0 downloads its client from the configured authtoken).
+        const EXPOSE_MODE_RE = /^(proxy|portmap|both|ipv6|tunnel:(bore|serveo|localtunnel|cloudflared|ngrok|frpc|ssh|natapp|command))$/;
+        const EXPOSE_PROVIDER_RE = /^(bore|serveo|localtunnel|cloudflared|ngrok|frpc|ssh|natapp|command)$/;
         if (exposeMode && !EXPOSE_MODE_RE.test(exposeMode)) {
           exposeMode = EXPOSE_PROVIDER_RE.test(exposeMode) ? `tunnel:${exposeMode}` : "portmap";
         }
@@ -2454,16 +2528,12 @@ const ext = {
           try { unlinkSync(join(svcAssistDir(), "lock.json")); } catch { /* best-effort */ }
         }
         const prevMtime = (() => { try { return statSync(join(svcAssistDir(), "lock.json")).mtimeMs; } catch { return 0; } })();
-        // provider preset check — same config source the service-tunnels panel
-        // reads (~/.config/service-tunnels/tunnels.json), so the panel and this
-        // chooser always agree. Types that work without a preset (bore/serveo/
-        // localtunnel/cloudflared with defaults) skip the check.
+        // provider preset check — same config source the service-tunnels panel reads, so
+        // the panel and this chooser always agree. Types that work without a preset
+        // (bore/serveo/localtunnel/cloudflared with defaults) skip the check.
         const provider = exposeMode?.startsWith("tunnel:") ? exposeMode.slice("tunnel:".length) : undefined;
-        if (provider && !["bore", "serveo", "localtunnel", "cloudflared"].includes(provider)) {
-          try {
-            const stCfg = JSON.parse(readFileSync(join(homeDir(), ".config", "service-tunnels", "tunnels.json"), "utf8")) as any[];
-            providerConfigured = Array.isArray(stCfg) && stCfg.some((t) => t.name === provider);
-          } catch { providerConfigured = false; /* unreadable → prompt for setup */ }
+        if (provider && !PROVIDER_NEEDS_PRESET_EXEMPT.includes(provider)) {
+          providerConfigured = providerHasSavedTunnel(provider, ctx);
         }
         // unconfigured credential-gated provider → 422 with a setup hint (the
         // frontend opens the service-tunnels panel; no wasted spawn)
@@ -2475,8 +2545,10 @@ const ext = {
           }, 422);
         }
         const argvForRun = buildRunArgv(settings, { config: activeConfig, expose: !!exposeMode, exposeMode });
-        // tunnel via bore: point it at the self-hosted server when configured
-        // (default bore.pub is a community server that may be unreachable)
+        // No provider env hacks here: parameters travel as --tunnel-set (see
+        // buildRunArgv). SERVICE_TUNNELS_BORE_SERVER is still exported when the legacy
+        // boreServer setting is present, so an older st that ignores --tunnel-set keeps
+        // pointing at the right server.
         let extraEnv = exposeMode?.startsWith("tunnel") && settings.boreServer
           ? { SERVICE_TUNNELS_BORE_SERVER: settings.boreServer }
           : undefined;
