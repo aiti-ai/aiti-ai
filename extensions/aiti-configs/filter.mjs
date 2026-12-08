@@ -19,8 +19,17 @@ import { execFileSync } from "node:child_process";
 
 const __dirname = path.dirname(new URL(import.meta.url).pathname);
 
+/** pi agent dir with `~` expansion (same rules as @aiti-ai/ext-shared/paths agentDir). */
+function agentDir() {
+  const configured = process.env.PI_CODING_AGENT_DIR;
+  if (!configured) return path.join(os.homedir(), ".pi", "agent");
+  if (configured === "~") return os.homedir();
+  if (configured.startsWith("~/") || configured.startsWith("~\\")) return path.join(os.homedir(), configured.slice(2));
+  return configured;
+}
+
 function keyFile() {
-  return process.env.AITI_CONFIGS_KEY_FILE || path.join(os.homedir(), ".pi", "agent", ".configs-key");
+  return process.env.AITI_CONFIGS_KEY_FILE || path.join(agentDir(), ".configs-key");
 }
 function loadKey() {
   try { return Buffer.from(fs.readFileSync(keyFile(), "utf8").trim(), "base64"); } catch (e) { return null; }

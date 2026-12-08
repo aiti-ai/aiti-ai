@@ -17,9 +17,10 @@
 import { createServer, type Server } from "node:http";
 import { createHash, createHmac } from "node:crypto";
 import { readFileSync } from "node:fs";
-import { homedir } from "node:os";
 import { join } from "node:path";
 import { recordUsage, setUsageDirFromConfig } from "./asr-usage.ts";
+
+import { dataRoot } from "@aiti-ai/ext-shared/paths";
 
 const XF_HOST = "iat-api.xfyun.cn";
 const WS_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
@@ -38,7 +39,7 @@ const BRIDGE_KEY = "__aitiXfBridge";
 // ---------------------------------------------------------------- 凭据（每条会话读一次）
 
 function xfCreds(configPath: string): { appId: string; apiKey: string; apiSecret: string } {
-  const p = configPath || join(homedir(), ".pi", "web", "data", "aiti-ai-input", "config", "asr-config.json");
+  const p = configPath || join(dataRoot(), "aiti-ai-input", "config", "asr-config.json");
   try {
     const cfg = JSON.parse(readFileSync(p, "utf8") || "{}") as {
       providers?: Record<string, Record<string, unknown>>;
@@ -204,7 +205,7 @@ export function xfBridgePort(): number {
  */
 export async function ensureXfBridge(o: { port?: number; configPath?: string }): Promise<{ ok: boolean; port: number; error?: string; reused?: boolean }> {
   const want = Number(o.port || process.env.AITI_XF_BRIDGE_PORT || 0);   // 0 = 随机
-  const configPath = o.configPath || join(homedir(), ".pi", "web", "data", "aiti-ai-input", "config", "asr-config.json");
+  const configPath = o.configPath || join(dataRoot(), "aiti-ai-input", "config", "asr-config.json");
   const prev = (globalThis as Record<string, unknown>)[BRIDGE_KEY] as BridgeState | undefined;
   // 版本落后（reload 后旧代码实例）→ 关掉重建，避免一直跑旧逻辑（如漏记用量）
   if (prev?.server?.listening && prev.version !== BRIDGE_VERSION) {

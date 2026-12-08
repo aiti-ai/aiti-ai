@@ -27,7 +27,6 @@
  */
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { appendFile, mkdir } from "node:fs/promises";
-import { homedir } from "node:os";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createHash } from "node:crypto";
@@ -38,6 +37,8 @@ import {
 import { ensureXfBridge, xfBridgePort } from "./xfyun-bridge.ts";
 import { sessionCatalogue } from "./server/session-reference.mjs";
 import { readSeries, readUsage, recordUsage, resetUsage, setUsageDir, setUsagePrice } from "./asr-usage.ts";
+
+import { dataRoot, modelsJsonPath } from "@aiti-ai/ext-shared/paths";
 
 let configDir = "";
 let stateDir = "";
@@ -289,9 +290,7 @@ function asrConfigPath(): string {
 
 function asrDataDirFallback(): string {
   // 三目录对称（2026-09-13）：扩展配置区 = <dataRoot>/<extId>/config
-  return process.env.PI_WEB_DATA_DIR
-    ? join(process.env.PI_WEB_DATA_DIR, "aiti-ai-input", "config")
-    : join(homedir(), ".pi", "web", "data", "aiti-ai-input", "config");
+  return join(dataRoot(), "aiti-ai-input", "config");
 }
 
 /** 读 ASR 配置文件（configDir/asr-config.json）——不存在/损坏返回 {}。 */
@@ -604,7 +603,7 @@ const ASR_WS_PATH = ASR_WS_MARKER + "stream";
 
 // 自足直连模型（当 core 未暴露 invokeAI / 未升级时兜底；读 <agentDir>/models.json + raw OpenAI 兼容）
 // agentDir：PI_CODING_AGENT_DIR 优先（Docker/Windows 数据根独立于 ~/.pi）；未设 = ~/.pi/agent 原行为
-const MODELS_PATH = join(process.env.PI_CODING_AGENT_DIR || join(homedir(), ".pi", "agent"), "models.json");
+const MODELS_PATH = modelsJsonPath();
 
 async function selfInvoke(sys: string, user: string, opts: { maxTokens: number; provider?: string; modelId?: string; reasoning?: string }): Promise<{ text: string; provider: string; model: string; usage?: { input?: number; output?: number; cacheRead?: number } }> {
   let { provider: pProv = COMPLETE_MODEL.provider, modelId: pModel = COMPLETE_MODEL.modelId, maxTokens, reasoning } = opts;

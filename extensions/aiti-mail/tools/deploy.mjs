@@ -10,8 +10,9 @@
 import { copyFileSync, mkdirSync, readdirSync, existsSync } from "node:fs";
 import { resolve, join, extname } from "node:path";
 import { fileURLToPath } from "node:url";
-import { homedir } from "node:os";
 import { deployCommit } from "@aiti-ai/ext-shared/deploy-commit";
+
+import { deployTrees, prodExtensionsRepo } from "@aiti-ai/ext-shared/deploy-target";
 
 // client TS 残留检查（.mjs 里是合法 JS 语法检查不报、运行时必炸；FAIL 即部署失败）
 {
@@ -21,10 +22,9 @@ import { deployCommit } from "@aiti-ai/ext-shared/deploy-commit";
 
 const root = resolve(import.meta.dirname, ".."); // pi-web-ext/aiti-mail
 const targets = [
-  resolve(homedir(), ".pi", "web", "extensions", "aiti-mail"),
-  resolve(homedir(), ".pi", "web-dev", "extensions", "aiti-mail"),
+  ...deployTrees("aiti-mail").map((t) => t.dir),
 ];
-const extRepo = resolve(homedir(), ".pi", "web", "extensions");
+const extRepo = prodExtensionsRepo();
 
 const COPY_EXTS = [".mjs", ".js", ".ts", ".md", ".json"];
 function copyDir(srcDir, dstDir) {

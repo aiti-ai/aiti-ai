@@ -14,6 +14,8 @@ import { homedir } from "node:os";
 import { execSync } from "node:child_process";
 import { deployCommit } from "@aiti-ai/ext-shared/deploy-commit";
 
+import { deployTrees, prodExtensionsRepo, prodWebRoot, devWebRoot } from "@aiti-ai/ext-shared/deploy-target";
+
 // client TS 残留检查（.mjs 里是合法 JS 语法检查不报、运行时必炸；FAIL 即部署失败）
 {
   const { checkClientDir } = await import("@aiti-ai/ext-shared/check-client");
@@ -37,8 +39,7 @@ try {
 }
 
 const targets = [
-  resolve(homedir(), ".pi", "web", "extensions", "aiti-ui-env"),
-  resolve(homedir(), ".pi", "web-dev", "extensions", "aiti-ui-env"),
+  ...deployTrees("aiti-ui-env").map((t) => t.dir),
 ];
 
 for (const extDir of targets) {
@@ -56,7 +57,7 @@ for (const [srcName, dstName] of [
 ]) {
   const bridgeSrc = resolve(root, "lib", srcName);
   if (!existsSync(bridgeSrc)) { console.log("[deploy] skip " + srcName + "（不存在）"); continue; }
-  for (const d of [resolve(homedir(), ".pi", "web", "data", "aiti-ui-env", "cache"), resolve(homedir(), ".pi", "web-dev", "data", "aiti-ui-env", "cache")]) {
+  for (const d of [resolve(prodWebRoot(), "data", "aiti-ui-env", "cache"), resolve(devWebRoot(), "data", "aiti-ui-env", "cache")]) {
     mkdirSync(d, { recursive: true });
     copyFileSync(bridgeSrc, resolve(d, dstName));
     console.log("[deploy] " + dstName + " → " + d);
@@ -68,7 +69,7 @@ for (const [srcName, dstName] of [
 {
   const novncSrc = resolve(root, "lib", "vendor", "novnc");
   if (existsSync(resolve(novncSrc, "vnc.html"))) {
-    for (const d of [resolve(homedir(), ".pi", "web", "data", "aiti-ui-env", "cache"), resolve(homedir(), ".pi", "web-dev", "data", "aiti-ui-env", "cache")]) {
+    for (const d of [resolve(prodWebRoot(), "data", "aiti-ui-env", "cache"), resolve(devWebRoot(), "data", "aiti-ui-env", "cache")]) {
       const dst = resolve(d, "novnc");
       mkdirSync(dst, { recursive: true });
       cpSync(novncSrc, dst, { recursive: true });
@@ -121,7 +122,7 @@ for (const candidate of GRDPWASM_SRC) {
   const viewCommonSrc = resolve(root, "lib", "view-common");
   const CANONICAL = ["virtual-keyboard.js", "virtual-keyboard.css", "shortcut-bar.js", "remote-keys.js", "system-keyboard.js",
     "vendor/simple-keyboard.js", "vendor/simple-keyboard.css", "type-text.js"];
-  for (const d of [resolve(homedir(), ".pi", "web", "data", "aiti-ui-env"), resolve(homedir(), ".pi", "web-dev", "data", "aiti-ui-env")]) {
+  for (const d of [resolve(prodWebRoot(), "data", "aiti-ui-env"), resolve(devWebRoot(), "data", "aiti-ui-env")]) {
     const dst = resolve(d, "cache", "view-common");
     for (const rel of CANONICAL) {
       mkdirSync(resolve(dst, dirname(rel)), { recursive: true });
@@ -214,7 +215,7 @@ if (grdpwasmSrcDir) {
     }
     if (changed) writeFileSync(p, c);
   };
-  for (const d of [resolve(homedir(), ".pi", "web", "data", "aiti-ui-env"), resolve(homedir(), ".pi", "web-dev", "data", "aiti-ui-env")]) {
+  for (const d of [resolve(prodWebRoot(), "data", "aiti-ui-env"), resolve(devWebRoot(), "data", "aiti-ui-env")]) {
     const dstDir = resolve(d, "cache", "grdpwasm"); // 路径对齐运行时 findRdpDist() 候选（configDir/cache/grdpwasm）
     mkdirSync(dstDir, { recursive: true });
     for (const f of grdpwasmFiles) {
@@ -236,7 +237,7 @@ if (grdpwasmSrcDir) {
 }
 
 // 部署状态提交（生产根是 git 仓库；失败不影响部署）
-const extRepo = resolve(homedir(), ".pi", "web", "extensions");
+const extRepo = prodExtensionsRepo();
 
 // Icons: sync every icons/<name>.svg the manifest or the client bundle references
 // (this step used to be an empty placeholder here; deploy-all also does it centrally).

@@ -6,14 +6,15 @@ import { join, dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { notifyReconcile } from "@aiti-ai/ext-shared/reconcile-deps";
 
+import { devExtensionsRepo, prodExtensionsRepo } from "@aiti-ai/ext-shared/deploy-target";
+
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 // Targets: both web + web-dev by default; --prod prod-only, --dev dev-only (legacy one-sided usage kept working)
 const prod = process.argv.includes("--prod");
 const devOnly = process.argv.includes("--dev");
-const home = process.env.HOME || process.env.USERPROFILE;
 const bases = [
-  ...(prod ? [] : [join(home, ".pi", process.env.PI_WEB_DEV_DIR ? `web-${process.env.PI_WEB_DEV_DIR}` : "web-dev", "extensions")]),
-  ...(devOnly ? [] : [join(home, ".pi", "web", "extensions")]),
+  ...(prod ? [] : [devExtensionsRepo()]),
+  ...(devOnly ? [] : [prodExtensionsRepo()]),
 ];
 // client bundle (sessionRequestCard provider_headers verification card; a build failure does not
 // block the server-side deploy — when the card is absent the host core fallback card takes over)

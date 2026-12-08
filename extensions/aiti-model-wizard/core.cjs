@@ -73,6 +73,15 @@ const DEFAULT_CONFIG = {
 };
 
 // ---------------- 工具 ----------------
+/** pi agent dir (PI_CODING_AGENT_DIR, `~` expanded; same rules as pi's getAgentDir). */
+function piAgentDir() {
+  const configured = process.env.PI_CODING_AGENT_DIR;
+  if (!configured) return path.join(os.homedir(), ".pi", "agent");
+  if (configured === "~") return os.homedir();
+  if (configured.startsWith("~/") || configured.startsWith("~\\")) return path.join(os.homedir(), configured.slice(2));
+  return configured;
+}
+
 function expandPath(p) {
   if (!p) return p;
   return String(p).replace(/^~(?=\/|$)/, os.homedir());
@@ -1751,7 +1760,7 @@ function providersStatus(configDir, cfg) {
   // OAuth 订阅登录型（auth.json）：扩展 provider（如 qoder/qoder-cn/kimi-coding）不写
   // models.json、凭据在 ~/.pi/agent/auth.json，这里合并展示（不回传凭据内容）
   try {
-    const authPath = path.join(os.homedir(), ".pi", "agent", "auth.json");
+    const authPath = path.join(piAgentDir(), "auth.json");
     if (fs.existsSync(authPath)) {
       const auth = JSON.parse(fs.readFileSync(authPath, "utf8")) || {};
       const known = new Set(providers.map((p) => p.provider));

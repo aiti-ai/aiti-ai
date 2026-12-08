@@ -16,6 +16,8 @@ import { existsSync, readFileSync } from "node:fs";
 import { join as pathJoin } from "node:path";
 import { createRequire } from "node:module";
 
+import { agentDir } from "@aiti-ai/ext-shared/paths";
+
 /** User-facing message i18n envelope; the client translates via tsrv(). */
 const imsg = (key: string, params?: Record<string, unknown>) => "i18n:" + key + (params ? "|" + JSON.stringify(params) : "");
 const imsgRaw = imsg;
@@ -2984,7 +2986,7 @@ export default {
         const { join } = await import("node:path");
         const { homedir } = await import("node:os");
         let auth: any = {};
-        const authPath = join(process.env.PI_CODING_AGENT_DIR || join(homedir(), ".pi", "agent"), "auth.json");
+        const authPath = join(agentDir(), "auth.json");
         try { if (existsSync(authPath)) auth = JSON.parse(readFileSync(authPath, "utf8")) || {}; } catch {}
         const status: Record<string, { loggedIn: boolean; type?: string }> = {};
         for (const id of ids) {
@@ -3003,7 +3005,7 @@ export default {
         const { homedir } = await import("node:os");
         let cred: any = null;
         try {
-          const authPath = join(process.env.PI_CODING_AGENT_DIR || join(homedir(), ".pi", "agent"), "auth.json");
+          const authPath = join(agentDir(), "auth.json");
           if (existsSync(authPath)) cred = (JSON.parse(readFileSync(authPath, "utf8")) || {})[id] || null;
         } catch {}
         const loggedIn = !!(cred && (cred.access || cred.type === "oauth"));

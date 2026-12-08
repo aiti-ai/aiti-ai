@@ -15,9 +15,10 @@
 import { copyFileSync, mkdirSync, existsSync, cpSync, readdirSync, unlinkSync } from "node:fs";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { homedir } from "node:os";
 import { execSync } from "node:child_process";
 import { deployCommit } from "@aiti-ai/ext-shared/deploy-commit";
+
+import { deployTrees, prodExtensionsRepo, prodWebRoot, devWebRoot } from "@aiti-ai/ext-shared/deploy-target";
 
 // client TS 残留检查（.mjs 里是合法 JS 语法检查不报、运行时必炸；FAIL 即部署失败）
 {
@@ -27,10 +28,9 @@ import { deployCommit } from "@aiti-ai/ext-shared/deploy-commit";
 
 const root = resolve(import.meta.dirname, ".."); // pi-web-ext/aiti-model-wizard
 const targets = [
-  resolve(homedir(), ".pi", "web", "extensions", "aiti-model-wizard"),
-  resolve(homedir(), ".pi", "web-dev", "extensions", "aiti-model-wizard"),
+  ...deployTrees("aiti-model-wizard").map((t) => t.dir),
 ];
-const extRepo = resolve(homedir(), ".pi", "web", "extensions");
+const extRepo = prodExtensionsRepo();
 
 // 0) 客户端 bundle 构建（client/src/*.tsx → client/aiti-model-wizard-client.mjs）
 console.log("[deploy] 构建 JSX client bundle…");
@@ -85,7 +85,7 @@ for (const extDir of targets) {
 }
 
 // 种子运行时 dataDir（首次离线也能出目录）
-for (const webRoot of [resolve(homedir(), ".pi", "web"), resolve(homedir(), ".pi", "web-dev")]) {
+for (const webRoot of [prodWebRoot(), devWebRoot()]) {
   const dataCat = resolve(webRoot, "data", "aiti-model-wizard", "cache", "catalog"); // 数据分层：目录快照可再抓取 → cache
   const target = resolve(dataCat, "models.dev.json");
   if (!existsSync(target)) {

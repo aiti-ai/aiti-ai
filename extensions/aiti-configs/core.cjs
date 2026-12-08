@@ -222,7 +222,13 @@ const DEFAULT_CONFIG = {
 
 // 自身配置目录（重构 §4.2）：ai-configs.json 是备份系统自己的命根子，不随扩展 dataDir 走——
 // 独立落 ~/.pi/configs-self/ 并经 configs-self include 进备份面（防自丢）。
-const SELF_CONFIG_DIR = process.env.AITI_CONFIGS_SELF_DIR || path.join(os.homedir(), ".pi", "configs-self");
+// Self config dir: AITI_CONFIGS_SELF_DIR > ~/.pi/configs-self.
+// Deliberately NOT derived from PI_WEB_DATA_DIR: this file is the backup system's own
+// configuration, shared across every instance on the machine. Deriving it from the data
+// root made an isolated instance come up with an empty config — which looks exactly like
+// "my backup config disappeared". Isolated runs can point it explicitly instead.
+const SELF_CONFIG_DIR = process.env.AITI_CONFIGS_SELF_DIR
+  || path.join(os.homedir(), ".pi", "configs-self");
 function selfConfigFile() { return path.join(SELF_CONFIG_DIR, "ai-configs.json"); }
 
 function loadConfig(legacyDir) {

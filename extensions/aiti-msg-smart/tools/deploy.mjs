@@ -14,9 +14,10 @@
 import { copyFileSync, mkdirSync } from "node:fs";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { homedir } from "node:os";
 import { execFileSync } from "node:child_process";
 import { deployCommit } from "@aiti-ai/ext-shared/deploy-commit";
+
+import { deployTrees, prodExtensionsRepo } from "@aiti-ai/ext-shared/deploy-target";
 
 // client TS 残留检查（.mjs 里是合法 JS 语法检查不报、运行时必炸；FAIL 即部署失败）
 {
@@ -26,8 +27,7 @@ import { deployCommit } from "@aiti-ai/ext-shared/deploy-commit";
 
 const root = resolve(import.meta.dirname, ".."); // pi-web-ext/aiti-msg-smart
 const DEST_DIRS = [
-  resolve(homedir(), ".pi", "web", "extensions", "aiti-msg-smart"),
-  resolve(homedir(), ".pi", "web-dev", "extensions", "aiti-msg-smart"),
+  ...deployTrees("aiti-msg-smart").map((t) => t.dir),
 ];
 
 // 1) 构建 client
@@ -50,7 +50,7 @@ for (const extDir of DEST_DIRS) {
 // 3) 提交部署状态（无变更跳过——不再报「nothing to commit」假警报；失败不阻断）
 
 deployCommit({
-  repo: resolve(homedir(), ".pi", "web", "extensions"), name: "aiti-msg-smart", paths: ["aiti-msg-smart"],
+  repo: prodExtensionsRepo(), name: "aiti-msg-smart", paths: ["aiti-msg-smart"],
   log: (m) => console.log("[deploy] " + m),
 });
 

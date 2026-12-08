@@ -30,6 +30,8 @@ import { filterByMode, flagMessage } from "./server/speech-filter.ts";
 import { validateRules } from "@aiti-ai/tts-polyphone";
 import { ttsCacheDir, cleanExpired, lruEvict, cacheStats, findCacheFile, contentTypeOf, cacheFilePath } from "./server/tts-cache.ts";
 import { synthesizeLocal, probeLocal, LocalTtsError } from "./server/tts-local.ts";
+import { dataRoot } from "@aiti-ai/ext-shared/paths";
+
 import {
   localPaths, readPrepare, readRuntime, readReady, startService, stopService, tailLog,
   dirBytes, readVoiceEntries, saveVoice, deleteVoiceEntry, slugifyVoice, SERVICE_DIR,
@@ -45,7 +47,7 @@ const injectedSessions = new Set<string>();
 const STEER_RECORD_FILE = "steer-injected.json";
 /** configDir 兜底（ctx.configDir 缺席时）：PI_WEB_DATA_DIR 优先（Docker/Windows 数据根独立于 ~/.pi）；未设 = ~/.pi/web/data 原行为 */
 function fallbackDataDir(): string {
-  return join(process.env.PI_WEB_DATA_DIR || join(homedir(), ".pi", "web", "data"), "aiti-ai-speek", "config");
+  return join(dataRoot(), "aiti-ai-speek", "config");
 }
 function steerRecordPath(configDir?: string) {
   return join(configDir || fallbackDataDir(), STEER_RECORD_FILE);

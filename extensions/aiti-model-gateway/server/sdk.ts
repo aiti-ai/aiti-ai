@@ -14,13 +14,13 @@
  */
 
 import { existsSync, readFileSync } from "node:fs";
-import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { GatewayError } from "./errors.ts";
 
-const AGENT_DIR = process.env.PI_CODING_AGENT_DIR || join(homedir(), ".pi", "agent");
-export const MODELS_PATH = process.env.PI_MODELS_JSON || join(AGENT_DIR, "models.json");
+import { modelsJsonPath } from "@aiti-ai/ext-shared/paths";
+
+export const MODELS_PATH = modelsJsonPath();
 
 interface SdkModule {
   ModelRuntime: any;

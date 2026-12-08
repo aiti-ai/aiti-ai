@@ -52,9 +52,14 @@ export function probeBookPath(stateDir: string, fileName: string): string {
  * the extension's `extDataDir()` — `PI_WEB_DATA_DIR` first, else `~/.pi/web/data`.
  * Both local instances share one data root.
  */
-export function defaultProbeStateDir(home = homedir()): string {
-  const root = process.env.PI_WEB_DATA_DIR || join(home, ".pi", "web", "data");
-  return join(root, "aiti-qoder-agent", "state");
+export function defaultProbeStateDir(env: NodeJS.ProcessEnv = process.env, home = homedir()): string {
+  const explicit = (env.PI_WEB_DATA_DIR || "").trim();
+  if (explicit) return join(explicit, "aiti-qoder-agent", "state");
+  const devSuffix = (env.PI_WEB_DEV_DIR || "").trim();
+  const web = env.PI_WEB_DEV_DIST === "1"
+    ? join(home, ".pi", devSuffix ? `web-${devSuffix}` : "web-dev")
+    : join(home, ".pi", "web");
+  return join(web, "data", "aiti-qoder-agent", "state");
 }
 
 /**

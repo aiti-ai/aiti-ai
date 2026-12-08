@@ -7,7 +7,6 @@
  */
 import path from "node:path";
 import { mkdirSync, existsSync } from "node:fs";
-import { homedir } from "node:os";
 import { Worker } from "node:worker_threads";
 import { openUsageDb, type UsageDb } from "../lib/db.ts";
 import { syncLiveSessions, flushDaily, scheduleFlush, cancelFlush, userMsgsRebuildPending, clearUserMsgsRebuild } from "../lib/ingest.ts";
@@ -15,6 +14,8 @@ import { syncArchives } from "../lib/archives.ts";
 import { importProxyHistory, watchProxyLog } from "../lib/proxy-tail.ts";
 import { syncExtUsage } from "../lib/ext-ingest.ts";
 import type { IngestJob } from "./ingest-worker.ts";
+
+import { agentDir as resolveAgentDir, dataRoot } from "@aiti-ai/ext-shared/paths";
 
 export interface Runtime {
   usage: UsageDb;
@@ -84,9 +85,7 @@ export function runtime(): Runtime {
 }
 
 export function init(configDir: string): Runtime {
-  const agentDir = process.env.PI_CODING_AGENT_DIR
-    ? path.resolve(process.env.PI_CODING_AGENT_DIR)
-    : path.join(homedir(), ".pi", "agent");
+  const agentDir = resolveAgentDir();
   mkdirSync(path.join(path.dirname(configDir), "cache"), { recursive: true }); // 数据分层：cache 在扩展数据根下（configDir = <extRoot>/config）；宿主预建之外的双保险
   // 数据分层：用量索引（可从 pi sessions / .pwarc 重灌，可重建）→ cache/；源数据（归档/sessions）才是 state 关注对象
   const usage = openUsageDb(path.join(path.dirname(configDir), "cache", "usage.sqlite"));
@@ -97,7 +96,7 @@ export function init(configDir: string): Runtime {
     archiveDir: process.env.TOKEN_USAGE_ARCHIVE_DIR
       ? path.resolve(process.env.TOKEN_USAGE_ARCHIVE_DIR)
       // PI_WEB_DATA_DIR 优先（Docker/Windows 数据根独立于 ~/.pi）；未设 = ~/.pi/web/data/... 原行为
-      : path.join(process.env.PI_WEB_DATA_DIR || path.join(homedir(), ".pi", "web", "data"), "session-manager", "archive"),
+      : path.join(dataRoot(), "session-manager", "archive"),
     modelUsageDir: path.join(agentDir, "model-usage"),
     lastSyncBackend: null,
     syncAll(): Promise<void> {

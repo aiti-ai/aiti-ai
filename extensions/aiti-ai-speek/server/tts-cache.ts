@@ -19,8 +19,9 @@
  *   - MAX_BYTES: over 1 GB -> delete oldest by mtime down to 80% (lruEvict)
  */
 import { existsSync, mkdirSync, readdirSync, statSync, unlinkSync } from "node:fs";
-import { join } from "node:path";
 import { homedir } from "node:os";
+import { join } from "node:path";
+
 
 export const TTL_MS = 30 * 24 * 60 * 60 * 1000; // 30 days
 export const MAX_BYTES = 1024 * 1024 * 1024;     // 1 GB
@@ -28,13 +29,28 @@ export const MAX_BYTES = 1024 * 1024 * 1024;     // 1 GB
 /** Cache file extensions in use (edge-tts mp3, local engine wav/mp3). */
 export const CACHE_EXTS = [".mp3", ".wav"] as const;
 
+/**
+ * Default data root (same precedence as @aiti-ai/ext-shared/paths dataRoot). Inlined
+ * because this module is also loaded through an in-memory transpile in tests, where a
+ * data: URL cannot resolve bare package specifiers.
+ */
+function defaultDataRoot(env: NodeJS.ProcessEnv = process.env): string {
+  const explicit = (env.PI_WEB_DATA_DIR || "").trim();
+  if (explicit) return explicit;
+  const devSuffix = (env.PI_WEB_DEV_DIR || "").trim();
+  const web = env.PI_WEB_DEV_DIST === "1"
+    ? join(homedir(), ".pi", devSuffix ? `web-${devSuffix}` : "web-dev")
+    : join(homedir(), ".pi", "web");
+  return join(web, "data");
+}
+
 export function ttsCacheDir(configDir?: string): string {
-  return join(configDir || join(process.env.PI_WEB_DATA_DIR || join(homedir(), ".pi", "web", "data"), "aiti-ai-speek"), "cache", "tts-cache");
+  return join(configDir || join(defaultDataRoot(), "aiti-ai-speek"), "cache", "tts-cache");
 }
 
 /** Cache area root (`<configDir>/cache`): venv/models/logs for the local service live here. */
 export function cacheRoot(configDir?: string): string {
-  return join(dirname(configDir || join(process.env.PI_WEB_DATA_DIR || join(homedir(), ".pi", "web", "data"), "aiti-ai-speek")), "cache");
+  return join(dirname(configDir || join(defaultDataRoot(), "aiti-ai-speek")), "cache");
 }
 
 function dirname(p: string): string {

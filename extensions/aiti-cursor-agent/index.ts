@@ -52,6 +52,8 @@ import { cleanEnv, createControlledLogin, mountControlledLoginApi, tailLine } fr
 // 队列共享实现层（权威源 pi-web-ext/_shared/backend-queue.ts，副本随扩展部署——改动须双向同步）
 import { createBackendQueueSupport, createQueueFilePersistence, migrateQueueSidecar } from "@aiti-ai/ext-shared/backend-queue";
 
+import { dataRoot } from "@aiti-ai/ext-shared/paths";
+
 type Listener = (event: Record<string, unknown>) => void;
 interface SessionCapabilitiesLike extends Record<string, boolean> {}
 
@@ -793,9 +795,7 @@ let queueStateDir: string | undefined;
 
 /** configDir 兑底（宿主 serverContext 恒带 configDir；按 demo 约定自拼，仅防御性）。 */
 function extDataDir(): string {
-  const env = process.env.PI_WEB_DATA_DIR;
-  const root = env || join(process.env.HOME || process.env.USERPROFILE || "", ".pi", "web", "data");
-  return join(root, "aiti-cursor-agent", "config");
+  return join(dataRoot(), "aiti-cursor-agent", "config");
 }
 
 // ============================================================================

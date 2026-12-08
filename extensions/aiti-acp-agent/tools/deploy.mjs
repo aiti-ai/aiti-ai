@@ -11,9 +11,10 @@ import { cpSync, rmSync, mkdirSync } from "node:fs";
 import { deployCommit } from "@aiti-ai/ext-shared/deploy-commit";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { homedir } from "node:os";
 import { execSync } from "node:child_process";
 import { notifyReconcile } from "@aiti-ai/ext-shared/reconcile-deps";
+
+import { prodExtensionsRepo, devExtensionsRepo } from "@aiti-ai/ext-shared/deploy-target";
 
 // client TS 残留检查（.mjs 里是合法 JS 语法检查不报、运行时必炸；FAIL 即部署失败）
 {
@@ -36,8 +37,8 @@ try {
 }
 
 const targets = [
-  ...(prod ? [] : [resolve(homedir(), ".pi", process.env.PI_WEB_DEV_DIR ? `web-${process.env.PI_WEB_DEV_DIR}` : "web-dev", "extensions", "aiti-acp-agent")]),
-  ...(devOnly ? [] : [resolve(homedir(), ".pi", "web", "extensions", "aiti-acp-agent")]),
+  ...(prod ? [] : [resolve(devExtensionsRepo(), "aiti-acp-agent")]),
+  ...(devOnly ? [] : [resolve(prodExtensionsRepo(), "aiti-acp-agent")]),
 ];
 
 for (const extDir of targets) {
@@ -57,7 +58,7 @@ try {
 } catch (e) {
   console.log("[deploy] icon sync skipped: " + (e && e.message ? e.message : String(e)));
 }
-deployCommit({ repo: resolve(homedir(), ".pi", "web", "extensions"), name: "aiti-acp-agent", paths: ["aiti-acp-agent"], ident: true, log: (m) => console.log("[deploy] " + m) });
+deployCommit({ repo: prodExtensionsRepo(), name: "aiti-acp-agent", paths: ["aiti-acp-agent"], ident: true, log: (m) => console.log("[deploy] " + m) });
 console.log("[deploy] 完成。reload: POST /api/extensions/reload");
 
 // ── 共享依赖 reconcile 通知（依赖进 <webRoot>/node_modules；允许失败，永不 throw）──

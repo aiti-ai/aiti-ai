@@ -52,6 +52,8 @@ import {
 // 受控登录共享层（权威源 pi-web-ext/_shared/controlled-login.mjs，副本随扩展部署——改动须双向同步）
 import { cleanEnv, createControlledLogin, mountControlledLoginApi, tailLine } from "@aiti-ai/ext-shared/controlled-login";
 
+import { dataRoot } from "@aiti-ai/ext-shared/paths";
+
 /** 队列崩溃恢复 sidecar 根（startup 捕获 <stateDir>；undefined/空 = 不持久化）。 */
 let queueStateDir: string | undefined;
 
@@ -1476,9 +1478,7 @@ function scanCcBackends(
 
 /** configDir 兑底（宿主 serverContext 恒带 configDir；按 demo 约定自拼，仅防御性）。 */
 function extDataDir(): string {
-  const env = process.env.PI_WEB_DATA_DIR;
-  const root = env || join(process.env.HOME || process.env.USERPROFILE || "", ".pi", "web", "data");
-  return join(root, "aiti-claude-code-agent", "config");
+  return join(dataRoot(), "aiti-claude-code-agent", "config");
 }
 
 // ============================================================================

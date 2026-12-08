@@ -32,8 +32,20 @@ export interface BridgeEntry {
 
 type Registry = Record<string, BridgeEntry>;
 
+/**
+ * pi agent dir (PI_CODING_AGENT_DIR with pi's `~` expansion). Inlined: this module ships
+ * inside the plugin package and must not depend on the pi-web shared layer.
+ */
+function agentDir(): string {
+  const configured = process.env.PI_CODING_AGENT_DIR;
+  if (!configured) return join(homedir(), ".pi", "agent");
+  if (configured === "~") return homedir();
+  if (configured.startsWith("~/") || configured.startsWith("~\\")) return join(homedir(), configured.slice(2));
+  return configured;
+}
+
 function registryPath(): string {
-  return process.env.PI_BRIDGE_REGISTRY || join(homedir(), ".pi", "agent", "bridge-registry.json");
+  return process.env.PI_BRIDGE_REGISTRY || join(agentDir(), "bridge-registry.json");
 }
 
 function isPidAlive(pid: number): boolean {

@@ -13,6 +13,7 @@
 import { dirname, join } from "node:path";
 import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
+import { modelsJsonPath } from "@aiti-ai/ext-shared/paths";
 import { OmpSpawnHandle, OMP_SPEC, type AgentStarterLike, type AttachedChildOptions } from "./omp-handle.ts";
 import { capabilitiesFor } from "./fork-rpc/spec.ts";
 import { ensureGatewayToken } from "./gateway-model-group.ts";
@@ -182,8 +183,7 @@ let piModelsCache: { at: number; models: unknown } | null = null;
 async function readPiModels(): Promise<unknown> {
   if (piModelsCache && Date.now() - piModelsCache.at < 30_000) return piModelsCache.models;
   try {
-    const agentDir = process.env.PI_CODING_AGENT_DIR || join(homedir(), ".pi", "agent");
-    const file = join(agentDir, "models.json");
+    const file = modelsJsonPath();
     if (existsSync(file)) {
       const models = JSON.parse(readFileSync(file, "utf8"));
       piModelsCache = { at: Date.now(), models };

@@ -22,7 +22,6 @@
  *   GET    /sessions                zero-value session records
  */
 
-import { homedir } from "node:os";
 import { join } from "node:path";
 import {
   VaultError,
@@ -30,6 +29,7 @@ import {
   readSessionState,
   type VaultKeyMode,
 } from "@aiti-ai/secret-vault-core";
+import { agentDir } from "@aiti-ai/ext-shared/paths";
 import * as secretVaultCore from "@aiti-ai/secret-vault-core";
 
 // Local copy: the installed core may be older than the pi package that writes
@@ -127,7 +127,7 @@ const weakMap = (store: VaultStore): Record<string, boolean> => {
 // Split so logs can name the default dir without any env-derived value in the
 // flow (CodeQL js/clear-text-logging-sensitive-data): PI_SECRET_VAULT_DIR is
 // only ever presence-masked in logs, never printed.
-const DEFAULT_VAULT_DIR = join(homedir(), ".pi", "agent", "secret-vault");
+const DEFAULT_VAULT_DIR = join(agentDir(), "secret-vault");
 const VAULT_DIR = process.env.PI_SECRET_VAULT_DIR || DEFAULT_VAULT_DIR;
 const SESSION_STATE_PATH = join(VAULT_DIR, "session-state.json");
 

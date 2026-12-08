@@ -19,12 +19,12 @@
  */
 
 import { mkdir, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
-import { homedir } from "node:os";
 import { join } from "node:path";
+import { extModelStateDir as resolveExtModelStateDir, modelsJsonPath } from "./paths.ts";
 
-/** pi's model registry (~/.pi/agent/models.json, {providers:{<key>:{models:[…]}}}). */
+/** pi's model registry (<agentDir>/models.json, PI_MODELS_JSON / PI_MODELS_CONFIG_PATH / PI_CODING_AGENT_DIR aware). */
 export function piModelsConfigPath(): string {
-  return process.env.PI_MODELS_CONFIG_PATH || join(homedir(), ".pi", "agent", "models.json");
+  return modelsJsonPath();
 }
 
 /** Reads pi models.json and flattens it into merged catalog entries (unreadable/bad JSON → [], fail-soft). */
@@ -63,9 +63,9 @@ export type ExtModelState = {
   updatedAt: string;
 };
 
-/** State file root directory (overridable via EXT_MODEL_STATE_DIR, for tests). */
+/** State file root directory (EXT_MODEL_STATE_DIR > <agentDir>/ext-agents). */
 export function extModelStateDir(): string {
-  return process.env.EXT_MODEL_STATE_DIR || join(homedir(), ".pi", "agent", "ext-agents");
+  return resolveExtModelStateDir();
 }
 
 /** handle id → safe file name (composite ids like claude:<uuid>; colons/slashes etc. all sanitized; falls back to "session" when no alphanumerics remain). */

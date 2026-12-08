@@ -12,8 +12,9 @@
  *   - 只保留最近 90 天，写盘时滚动清理。
  */
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
-import { homedir } from "node:os";
 import { dirname, join } from "node:path";
+
+import { dataRoot } from "@aiti-ai/ext-shared/paths";
 
 const SCHEMA_V = 2;             // 1 = UTC 日 + 无模式维度；2 = 本地日 + byMode
 const KEEP_DAYS = 90;
@@ -31,7 +32,7 @@ let usageDir = "";
 export function setUsageDir(dir: string): void { if (dir) usageDir = dir; }
 
 export function usageFile(): string {
-  const base = usageDir || join(homedir(), ".pi", "web", "data", "aiti-ai-input", "state");
+  const base = usageDir || join(dataRoot(), "aiti-ai-input", "state");
   return join(base, "asr-usage.json");
 }
 

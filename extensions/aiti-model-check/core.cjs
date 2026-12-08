@@ -296,9 +296,18 @@ function loadModels(cfg) {
 //   - 探测方式：协议特殊（qoder 用 WASM 加密信封 / github 走 Copilot 引擎 + 模型 id 映射），
 //     不直接发标准探针（发错端点/模型名会误报「异常」）；改为 provider 级「订阅状态」轻查
 //     （qoder 查 openapi 配额余量；其余凭据存在即视为已登录，由引擎接入）。
+/** pi agent dir (PI_CODING_AGENT_DIR, `~` expanded; same rules as pi's getAgentDir). */
+function piAgentDir() {
+  const configured = process.env.PI_CODING_AGENT_DIR;
+  if (!configured) return path.join(os.homedir(), ".pi", "agent");
+  if (configured === "~") return os.homedir();
+  if (configured.startsWith("~/") || configured.startsWith("~\\")) return path.join(os.homedir(), configured.slice(2));
+  return configured;
+}
+
 function loadAuthCredentials() {
   try {
-    const p = path.join(os.homedir(), ".pi", "agent", "auth.json");
+    const p = path.join(piAgentDir(), "auth.json");
     if (!fs.existsSync(p)) return {};
     return JSON.parse(fs.readFileSync(p, "utf8")) || {};
   } catch (e) { return {}; }

@@ -41,9 +41,10 @@ import {
   symlinkSync,
   writeFileSync,
 } from "node:fs";
-import { homedir, cpus, totalmem } from "node:os";
+import { cpus, totalmem } from "node:os";
 import { delimiter, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { agentDir, devWebRoot, prodWebRoot } from "../extensions/_shared/paths.ts";
 
 const REPO = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const EXT_ROOT = join(REPO, "extensions");
@@ -235,7 +236,7 @@ async function ensureRootDeps() {
 
 // ── 2. pi plugins ───────────────────────────────────────────────────────────
 function piAgentDir() {
-  return process.env.PI_CODING_AGENT_DIR || join(homedir(), ".pi", "agent");
+  return agentDir();
 }
 
 function settingsPath() {
@@ -427,7 +428,7 @@ function collectExtDeps() {
  * still gets its runtime deps.
  */
 async function installSharedDepsDegraded() {
-  const sharedRoot = join(homedir(), ".pi", "web-dev"); // reconcile runs with PI_WEB_DEV_DIST=1
+  const sharedRoot = devWebRoot(); // reconcile runs with PI_WEB_DEV_DIST=1
   const modules = join(sharedRoot, "node_modules");
   const link = join(EXT_ROOT, "node_modules");
   try {
@@ -501,7 +502,7 @@ function linkLocalExtShared() {
   };
   const parts = pkg.name.split("/");
   let made = 0;
-  const sharedRoot = join(homedir(), ".pi", "web-dev"); // reconcile runs with PI_WEB_DEV_DIST=1
+  const sharedRoot = devWebRoot(); // reconcile runs with PI_WEB_DEV_DIST=1
   const roots = [
     ["repo root", REPO],
     ...(existsSync(join(sharedRoot, "node_modules")) ? [["shared root", sharedRoot]] : []),
@@ -802,6 +803,13 @@ function extByProduct(list) {
 // ── 5. start ────────────────────────────────────────────────────────────────
 function childEnv() {
   const env = { ...process.env };
+  // Explicit directory overrides from the caller survive (isolation / multi-instance
+  // testing). Only derived switches are reset here; the data dir falls back to the
+  // documented dev default when unset.
+  const EXPLICIT_DIRS = ["PI_WEB_DATA_DIR", "PI_WEB_EXTENSIONS_DIR", "PI_WEB_JITI_CACHE_DIR"];
+  const explicitDirs = Object.fromEntries(
+    EXPLICIT_DIRS.filter((key) => (process.env[key] || "").trim()).map((key) => [key, process.env[key]]),
+  );
   for (const key of [
     "PI_WEB_DEV_DIST",
     "PI_WEB_DIST_DIR",
@@ -815,8 +823,9 @@ function childEnv() {
   ]) {
     delete env[key];
   }
+  Object.assign(env, explicitDirs);
   env.PI_WEB_DIST_DIR = DIST_DIR;
-  env.PI_WEB_DATA_DIR = join(homedir(), ".pi", "web", "data");
+  if (!explicitDirs.PI_WEB_DATA_DIR) env.PI_WEB_DATA_DIR = join(prodWebRoot(), "data");
   env.PORT = String(PORT);
   env.NEXT_TELEMETRY_DISABLED = "1";
   if (!PROD) env.PI_WEB_DEV_DIST = "1";
@@ -824,9 +833,7 @@ function childEnv() {
 }
 
 function warnShadowed() {
-  const layer = PROD
-    ? join(homedir(), ".pi", "web", "extensions")
-    : join(homedir(), ".pi", "web-dev", "extensions");
+  const layer = join(PROD ? prodWebRoot() : devWebRoot(), "extensions");
   if (!existsSync(layer)) return;
   const repoIds = new Set(
     readdirSync(EXT_ROOT, { withFileTypes: true })

@@ -64,6 +64,20 @@ import {
 } from "./shared-state.ts";
 import { resolveProviderModels, findModel, normModelId } from "./effective-models.cjs";
 
+
+/**
+ * pi agent dir (PI_CODING_AGENT_DIR with pi's `~` expansion). Inlined: this is a
+ * standalone pi package and must not depend on the pi-web shared layer; the same rules
+ * live in @aiti-ai/ext-shared/paths (agentDir).
+ */
+function agentDir(env: NodeJS.ProcessEnv = process.env): string {
+  const configured = env.PI_CODING_AGENT_DIR;
+  if (!configured) return join(homedir(), ".pi", "agent");
+  if (configured === "~") return homedir();
+  if (configured.startsWith("~/") || configured.startsWith("~\\")) return join(homedir(), configured.slice(2));
+  return configured;
+}
+
 /** Response tail kept for usage parsing (SSE usage frames live at the end). */
 const USAGE_TAIL_BYTES = 256 * 1024;
 
@@ -1013,10 +1027,8 @@ export class ProxyServer {
   log(msg: string) {
     const line = `[pi-proxy:${this.#provider}] ${new Date().toISOString().slice(11,19)} ${msg}\n`;
     try {
-      // PI_CODING_AGENT_DIR 优先（Docker/Windows 数据根独立于 ~/.pi）；未设 = ~/.pi/agent 原行为
-      const logDir = process.env.PI_CODING_AGENT_DIR
-        ? join(process.env.PI_CODING_AGENT_DIR, "logs")
-        : join(homedir(), ".pi", "agent", "logs");
+      // PI_CODING_AGENT_DIR first (same rules as pi's getAgentDir).
+      const logDir = join(agentDir(), "logs");
       mkdirSync(logDir, { recursive: true });
       appendFileSync(join(logDir, "pi-proxy.log"), line);
     } catch { /* 忽略写日志失败 */ }
@@ -1856,11 +1868,11 @@ export class ProxyServer {
 
   /** 模型 store 路径（可被 PMC_MODELS_STORE 环境变量覆盖，供单测使用）。 */
   #storePath(): string {
-    return process.env.PMC_MODELS_STORE || join(homedir(), ".pi", "agent", "models-store.json");
+    return process.env.PMC_MODELS_STORE || join(agentDir(), "models-store.json");
   }
   /** 模型配置路径（可被 PMC_MODELS_JSON 环境变量覆盖，供单测使用）。 */
   #modelsJsonPath(): string {
-    return process.env.PMC_MODELS_JSON || join(homedir(), ".pi", "agent", "models.json");
+    return process.env.PMC_MODELS_JSON || join(agentDir(), "models.json");
   }
 
   /** 查找模型的 maxTokens / maxTokensField / api 权威定义。

@@ -27,6 +27,21 @@ import {
   existsSync, readdirSync, statSync, mkdirSync, cpSync, rmSync, writeFileSync, readFileSync,
 } from "node:fs";
 
+/**
+ * Default deploy targets: prod layer + dev layer, same semantics as
+ * @aiti-ai/ext-shared/paths (webRoot / devWebRoot / PI_WEB_DEV_DIR). Inlined so this
+ * module stays importable by plain deploy scripts without the TS shared module.
+ */
+function defaultTargets(extId) {
+  const home = homedir();
+  const devSuffix = (process.env.PI_WEB_DEV_DIR || "").trim();
+  const devRoot = join(home, ".pi", devSuffix ? `web-${devSuffix}` : "web-dev");
+  return [
+    join(home, ".pi", "web", "extensions", extId),
+    join(devRoot, "extensions", extId),
+  ];
+}
+
 // Root-level server source files: copied into src/ (flat runtime files at the deploy root stay untouched, host loader paths unchanged)
 const ROOT_SRC_EXTS = new Set([".ts", ".tsx", ".cjs", ".mjs"]);
 const ROOT_SRC_SKIP = new Set(["dist", "node_modules"]);
@@ -181,10 +196,7 @@ export function packDevPack(opts) {
   const extRoot = resolve(opts.extRoot);
   const extId = basename(extRoot);
   const log = opts.log || (() => {});
-  const targets = (opts.targets || [
-    join(homedir(), ".pi", "web", "extensions", extId),
-    join(homedir(), ".pi", "web-dev", "extensions", extId),
-  ]).filter((t) => existsSync(t));
+  const targets = (opts.targets || defaultTargets(extId)).filter((t) => existsSync(t));
   if (!targets.length) return;
 
   // 1) Pack the sources into a staging area → cpSync per target (no repeated scans across multiple deploy dirs)
