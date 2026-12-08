@@ -53,9 +53,9 @@ export default defineConfig({
     lib: {
       entry: {
         // 浏览器弹窗 bundle（= index.ts 的 client 字段）
+        // Index worker is NOT built here: dist/doc-worker.mjs is copied verbatim from
+        // client/src/doc-worker.mjs by tools/copy-worker.mjs (single source + rollback-guard snapshot, see its header).
         "aiti-doc-center-client": fileURLToPath(new URL("client/src/entry.tsx", import.meta.url)),
-        // 索引 Worker（node:sqlite 同步 API 真后台；主线程只做查询，§10.2 教训）
-        "doc-worker": fileURLToPath(new URL("worker-src/doc-worker.ts", import.meta.url)),
       },
       formats: ["es"],
     },
