@@ -349,17 +349,29 @@ export class TuiQueueProvider {
     const next = plan({ steering: [...at.steering], followUp: [...at.followUp] });
     const cleared = live.clearQueue();
     const before: Groups = { steering: cleared.steering.map(String), followUp: cleared.followUp.map(String) };
-    await this.reInject("steering", next.steering);
-    await this.reInject("followUp", next.followUp);
+    const failed = { steering: new Set<string>(), followUp: new Set<string>() };
+    const dropped = await this.reInject("steering", next.steering);
+    for (const text of dropped) failed.steering.add(text);
+    const droppedFollowUp = await this.reInject("followUp", next.followUp);
+    for (const text of droppedFollowUp) failed.followUp.add(text);
+    const survivors = {
+      steering: next.steering.filter((text) => !failed.steering.has(text)),
+      followUp: next.followUp.filter((text) => !failed.followUp.has(text)),
+    };
+    // Report what pi actually holds: a re-injection that failed must not leave a phantom
+    // row (the page, the sidecar and the attachment viewer all read this projection).
     this.mirror = [
-      ...next.steering.map((text) => this.entryOf("steering", text)),
-      ...next.followUp.map((text) => this.entryOf("followUp", text)),
+      ...survivors.steering.map((text) => this.entryOf("steering", text)),
+      ...survivors.followUp.map((text) => this.entryOf("followUp", text)),
     ];
-    this.notify(next);
-    return { before, after: next, at };
+    this.notify(survivors);
+    return { before, after: survivors, at };
   }
 
-  private async reInject(kind: QueueKind, texts: string[]): Promise<void> {
+  /** Re-inject one group; returns the texts pi refused (callers drop them so the
+   *  reported queue never lists an entry the backend does not hold). */
+  private async reInject(kind: QueueKind, texts: string[]): Promise<string[]> {
+    const dropped: string[] = [];
     for (const text of texts) {
       // Cross-kind lookup: convert moves an entry to the other group, its attachments
       // travel with the text (the mirror still holds it under the old kind).
@@ -367,9 +379,11 @@ export class TuiQueueProvider {
       try {
         await Promise.resolve(this.deps.injector.enqueue(text, deliverAsOf(kind), images));
       } catch {
+        dropped.push(text);
         /* best effort: a failed re-injection must not abort the rest of the queue */
       }
     }
+    return dropped;
   }
 
   private entryOf(kind: QueueKind, text: string): QueueEntry {

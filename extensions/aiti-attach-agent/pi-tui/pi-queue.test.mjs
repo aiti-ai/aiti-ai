@@ -214,3 +214,25 @@ test("镜像：入队去重 / 投递出队 / 自愈；图片标记随条目保�
   provider.selfHeal({ hasPendingMessages: () => false }); // TUI cleared its own queue
   assert.deepEqual(provider.mirrorSnapshot(), { steering: [], followUp: [] });
 });
+
+test("重注入失败的一条不会被报成"还在队列里"（幽灵行）", async () => {
+  const session = fakeSession({ followUp: ["keep", "boom"] });
+  const enqueued = [];
+  const provider = new TuiQueueProvider({
+    isStreaming: () => true,
+    injector: {
+      enqueue: (text, deliverAs) => {
+        if (text === "boom") throw new Error("backend refused");
+        enqueued.push({ text, deliverAs });
+        (deliverAs === "steer" ? session.state.steering : session.state.followUp).push(text);
+      },
+    },
+  });
+  provider.setSessionGetter(() => session);
+  provider.noteEnqueued("followUp", "keep");
+  provider.noteEnqueued("followUp", "boom");
+
+  const r = await provider.manage({ action: "move", kind: "followUp", from: 0, to: 1 });
+  assert.deepEqual(r.followUp, ["keep"], "回复里不能出现后端并未持有的条目");
+  assert.deepEqual(provider.mirrorSnapshot().followUp.map((e) => e.text), ["keep"]);
+});
