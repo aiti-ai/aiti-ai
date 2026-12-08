@@ -244,6 +244,10 @@ docs/            文档：从 docs/index.zh-CN.md 开始
 
 架构说明与仓库地图见 [ARCHITECTURE.zh-CN.md](https://github.com/aiti-ai/aiti-ai/blob/main/ARCHITECTURE.zh-CN.md)，开发笔记见 [AGENTS.md](https://github.com/aiti-ai/aiti-ai/blob/main/AGENTS.md)。
 
+## 致谢
+
+构建于 [pi](https://github.com/earendil-works/pi) 与上游 [pi-web](https://github.com/agegr/pi-web) 之上。子 agent 委派来自 [pi-subagents](https://github.com/nicobailon/pi-subagents)，以 `@aiti-ai/pi-subagents` fork 形式随包分发；IM 渠道接入来自 [cc-connect](https://github.com/chenhg5/cc-connect)，由 `aiti-channels` 扩展托管。
+
 ## 许可证
 
 [MIT](https://github.com/aiti-ai/aiti-ai/blob/main/LICENSE)
