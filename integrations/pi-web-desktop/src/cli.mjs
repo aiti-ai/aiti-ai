@@ -92,7 +92,6 @@ export function parseArgs(argv) {
       case "persist-geometry":
       case "state-file":
       case "wait":
-      case "start":
       case "widget-bin": {
         const value = argv[i + 1];
         if (value === undefined) throw new Error(`--${key} requires a value`);
