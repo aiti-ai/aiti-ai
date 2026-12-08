@@ -279,6 +279,13 @@ function main() {
           writeAllClients(encodeFrame(CH_UI, chunk));
           for (const peer of uiPeers) {
             if (peer.destroyed) continue;
+            // Same slow-consumer rule the host writers get: a peer that stops reading
+            // loses its connection instead of growing the wrapper's heap.
+            if (peer.writableLength > CLIENT_BUFFER_LIMIT) {
+              try { peer.destroy(); } catch (e) { /* ignore */ }
+              uiPeers.delete(peer);
+              continue;
+            }
             try { peer.write(chunk); } catch (e) { /* peer gone */ }
           }
         });
