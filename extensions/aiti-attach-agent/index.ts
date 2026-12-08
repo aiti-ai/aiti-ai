@@ -122,6 +122,10 @@ export class AttachSessionHandle {
       customUiResult: true,
       customUiMessage: true,
       extensionUiInput: true,
+      // Queue keeper: the TUI bridge reaches the live AgentSession (clearQueue /
+      // getSteeringMessages / getFollowUpMessages), so the queue panel gets the same
+      // CRUD the in-process backend offers.
+      steerQueueManage: true,
     };
   }
 
@@ -412,13 +416,16 @@ export class AttachSessionHandle {
   }
 
 
-  async prompt(text: string, options?: { images?: unknown[]; streamingBehavior?: string }): Promise<void> {
-    await this.request({
+  async prompt(text: string, options?: { images?: unknown[]; streamingBehavior?: string }): Promise<{ queued?: boolean } | void> {
+    const r = (await this.request<{ queued?: boolean } | null>({
       type: "prompt",
       text,
       ...(options?.images ? { images: options.images } : {}),
       ...(options?.streamingBehavior ? { streamingBehavior: options.streamingBehavior } : {}),
-    });
+    })) as { queued?: boolean } | null;
+    // The bridge answers `queued` when the TUI was busy and the text went into its queue:
+    // the page drops its optimistic bubble instead of showing the text twice.
+    return r && r.queued ? { queued: true } : undefined;
   }
 
   async abort(): Promise<void> {
@@ -455,12 +462,14 @@ export class AttachSessionHandle {
 
   // ---- capability-gated ------------------------------------------------------
 
-  async steer(text: string): Promise<void> {
-    await this.request({ type: "steer", text });
+  // Attachments travel with steer / follow-up too (the page sends images on both): the
+  // bridge hands them to pi's queue and keeps them in the mirror for the row's icon.
+  async steer(text: string, images?: unknown[]): Promise<void> {
+    await this.request({ type: "steer", text, ...(images?.length ? { images } : {}) });
   }
 
-  async followUp(text: string): Promise<void> {
-    await this.request({ type: "follow_up", text });
+  async followUp(text: string, images?: unknown[]): Promise<void> {
+    await this.request({ type: "follow_up", text, ...(images?.length ? { images } : {}) });
   }
 
   async getMessages(): Promise<unknown[]> {
@@ -503,26 +512,79 @@ export class AttachSessionHandle {
   }
 
   /**
-   * 队列只读适配（queue keeper）：TUI 桥 get_state 现携带 steering/followUp 排队文本
-   * （桥侧镜像合成，queue_update 不进 pi 扩展事件通道）。仅 list —— 桥协议无队列变更
-   * 原语（pi 扩展 API 无队列写口），变更动作 fail-loud。方法存在性（非 capability flag）
-   * 即接入：handle-adapter get_state.queuedMessages / queue 命令族按 h.queueManage 分流。
+   * Queue keeper (same contract as the in-process backend's SessionHandle.queueManage).
+   *
+   * The TUI bridge owns the live AgentSession of the attached pi (clearQueue /
+   * getSteeringMessages / getFollowUpMessages), so every action is real: list reads the
+   * queue, mutations clear it and re-inject the survivors — the same
+   * clear+re-enqueue strategy the remote-queue layer uses for pi RPC children.
+   *
+   * list stays best-effort (a dead TUI / flaky bridge must not take get_state down with
+   * it — the model/timer/usage sync shares that response); mutations fail loud, because
+   * silently reporting success on a queue that did not change is worse than an error.
    */
-  async queueManage(req: { action: string }): Promise<{ steering: string[]; followUp: string[] }> {
-    if (req.action !== "list") {
-      throw new Error('bridge protocol: queue list only（TUI 队列暂不支持从网页变更）');
+  async queueManage(req: {
+    action: "list" | "clear" | "move" | "convert" | "remove" | "recall" | "requeue";
+    kind?: "steer" | "followUp";
+    from?: number;
+    to?: number;
+    index?: number;
+    targetKind?: "steer" | "followUp";
+    text?: string;
+    images?: Array<{ type?: unknown; data: string; mimeType: string }>;
+  }): Promise<{
+    steering: string[];
+    followUp: string[];
+    steeringHasImages?: boolean[];
+    followUpHasImages?: boolean[];
+    queueCapture?: string;
+    entry?: { text: string; images?: Array<{ type: "image"; data: string; mimeType: string }> };
+    removed?: { text: string };
+  }> {
+    if (req.action === "list") {
+      try {
+        const st = await this.request<{ steering?: unknown; followUp?: unknown; steeringHasImages?: unknown; followUpHasImages?: unknown; queueCapture?: unknown }>({ type: "get_state" });
+        return {
+          steering: Array.isArray(st?.steering) ? (st.steering as string[]) : [],
+          followUp: Array.isArray(st?.followUp) ? (st.followUp as string[]) : [],
+          ...(Array.isArray(st?.steeringHasImages) ? { steeringHasImages: st.steeringHasImages as boolean[] } : {}),
+          ...(Array.isArray(st?.followUpHasImages) ? { followUpHasImages: st.followUpHasImages as boolean[] } : {}),
+          // "bound" = the bridge holds the live AgentSession (mutations work); any other
+          // value means this pi build/mode is list-only — surfaced so the panel can say so.
+          ...(typeof st?.queueCapture === "string" ? { queueCapture: st.queueCapture } : {}),
+        };
+      } catch {
+        return { steering: [], followUp: [] };
+      }
     }
-    // best-effort：list 失败（TUI 卡死/桥抖动）只降级为空面板，不连坐整个 get_state
-    // （否则模型/计时器/用量同步一起丢）；面板靠下一次 queue_update 广播自愈
-    try {
-      const st = await this.request<{ steering?: unknown; followUp?: unknown }>({ type: "get_state" });
-      return {
-        steering: Array.isArray(st?.steering) ? (st.steering as string[]) : [],
-        followUp: Array.isArray(st?.followUp) ? (st.followUp as string[]) : [],
-      };
-    } catch {
-      return { steering: [], followUp: [] };
-    }
+    // The bridge addresses queue kinds as steering|followUp; accept both spellings.
+    const kind = req.kind === "steer" ? "steering" : req.kind === "followUp" ? "followUp" : undefined;
+    const targetKind = req.targetKind === "steer" ? "steering" : req.targetKind === "followUp" ? "followUp" : undefined;
+    return await this.request({
+      type: "queue_manage",
+      req: {
+        action: req.action,
+        ...(kind ? { kind } : {}),
+        ...(targetKind ? { targetKind } : {}),
+        ...(req.from !== undefined ? { from: Number(req.from) } : {}),
+        ...(req.to !== undefined ? { to: Number(req.to) } : {}),
+        ...(req.index !== undefined ? { index: Number(req.index) } : {}),
+        ...(req.text !== undefined ? { text: String(req.text) } : {}),
+        ...(Array.isArray(req.images) ? { images: req.images } : {}),
+      },
+    });
+  }
+
+  /**
+   * Full live queue with attachments (SessionHandle.queueExport). The queue panel reads
+   * entry images from here: editing a queued image and steer↔followUp conversion re-send
+   * the entry, so the payload has to be reachable or the attachment is dropped.
+   */
+  async queueExport(): Promise<{ live: unknown[]; recovery: unknown[] }> {
+    const d = (await this.request<{ live?: unknown[]; recovery?: unknown[] }>({ type: "queue_export" })) as
+      | { live?: unknown[]; recovery?: unknown[] }
+      | null;
+    return { live: Array.isArray(d?.live) ? d.live : [], recovery: Array.isArray(d?.recovery) ? d.recovery : [] };
   }
 
   // fail-loud stubs（capabilities 里为 false）
