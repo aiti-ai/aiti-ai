@@ -1467,25 +1467,21 @@ button.extension-widget-trigger:focus-visible {
 
 :root {
   --font-ui-default: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
-  /* The drawing faces come before the web font: its generated fallback is
-     Arial, which would otherwise take the box drawing it lacks.
-
-     `var(--font-noto-mono, …)` keeps a fallback on purpose: the variable is set by the
-     `.font-noto-mono` class on <html>, and a reference to an undefined var makes the whole
-     custom property invalid at computed-value time — which silently dropped `--font-mono`
-     and left every `pre`/`code` (terminal panels included) in the proportional UI font. */
-  --font-mono-default: "Terminal Drawing", "Terminal Drawing Windows", var(--font-noto-mono, "Noto Sans Mono"), 'JetBrains Mono', 'Fira Code', 'Consolas', ui-monospace, 'PingFang SC', 'Microsoft YaHei', monospace;
+  /* A pure system mono stack, deliberately. Two facts make anything else drift:
+     (1) no webfont is loaded (next/font/google is unreachable from CN), so the first
+         face that actually resolves is the platform's own mono;
+     (2) a glyph takes its advance from the face that supplies it, so if ordinary text
+         comes from one face and box drawing from a size-adjusted shim, columns made of
+         `---` no longer line up with rows made of `│`.
+     Both runs must come from ONE face: Consolas on Windows, DejaVu/Liberation or
+     SF Mono elsewhere. */
+  --font-mono-default: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "DejaVu Sans Mono", "Liberation Mono", monospace;
   --font-ui: var(--font-ui-default);
   --font-mono: var(--font-mono-default);
   --font-ui-weight: 400;
   --font-mono-weight: 400;
 }
 
-/* The mono face the layout's class name promises (see app/layout.tsx). A local system
-   stack, because next/font/google cannot be reached from a CN network at build time. */
-.font-noto-mono {
-  --font-noto-mono: "Noto Sans Mono", "DejaVu Sans Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-}
 
 pre, code {
   font-family: var(--font-mono);
@@ -1728,26 +1724,11 @@ pre, code {
   white-space: pre-wrap;
 }
 
-/* The page's mono font ships Latin and Cyrillic only, so arrows, box drawing and
-   blocks fell back to glyphs 12-17px wide in a 7.8px column. These faces take
-   those characters from a system mono font, sized to the 0.6em column. */
-@font-face {
-  font-family: "Terminal Drawing";
-  src: local("Menlo Regular"), local("Menlo-Regular"), local("DejaVu Sans Mono");
-  unicode-range: U+2190-21FF, U+2500-259F;
-  size-adjust: 99.67%;
-}
-@font-face {
-  font-family: "Terminal Drawing Windows";
-  src: local("Consolas");
-  unicode-range: U+2190-21FF, U+2500-259F;
-  size-adjust: 109.09%;
-}
 
 /* Monospace with kept spaces, as an extension's text is laid out for pi's TUI:
    a status box and its bars only line up in columns. */
 .markdown-custom-message {
-  font-family: "Terminal Drawing", "Terminal Drawing Windows", var(--font-mono);
+  font-family: var(--font-mono);
   font-size: calc(13px + var(--chat-font-size-offset, 0px));
   line-height: 1.32;
 }
