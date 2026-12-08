@@ -65,6 +65,9 @@ export class TuiQueueProvider {
   private readonly deps: ProviderDeps;
   private sessionGet?: () => LiveSessionQueue | null;
   private captureState = "pending";
+  /** One mutation at a time: every mutation is clear-all + re-inject, so two of them
+   *  interleaving would each wipe the other's entries (same chain as remote-queue). */
+  private mutationChain: Promise<unknown> = Promise.resolve();
   /** Re-attempt the capture (memoized by the bridge): called when a queue command
    *  arrives before the live session was bound. */
   private retryCapture?: () => Promise<void>;
@@ -339,7 +342,14 @@ export class TuiQueueProvider {
    * `plan` runs BEFORE anything is cleared: a rejected index must not wipe the queue it
    * was supposed to reorder (the plan is the validator).
    */
-  private async mutate(plan: (cur: Groups) => Groups): Promise<{ before: Groups; after: Groups; at: Groups }> {
+  private mutate(plan: (cur: Groups) => Groups): Promise<{ before: Groups; after: Groups; at: Groups }> {
+    const run = () => this.runMutation(plan);
+    const result = this.mutationChain.then(run, run);
+    this.mutationChain = result.catch(() => undefined);
+    return result;
+  }
+
+  private async runMutation(plan: (cur: Groups) => Groups): Promise<{ before: Groups; after: Groups; at: Groups }> {
     const live = this.live()!;
     // No streaming gate: a non-empty queue on an idle session is the stalled-run case
     // (a run errored or was retried away while follow-ups waited) — exactly when the
