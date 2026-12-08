@@ -40,6 +40,12 @@ const KEEP = has("--keep");
 const PORT = Number(argOf("--port", String(31000 + Math.floor(Math.random() * 900))));
 const TIMEOUT_MS = Number(argOf("--timeout", "180000"));
 const HOME = process.env.HOME || process.env.USERPROFILE || "";
+/**
+ * The real home's pi directory is the reference point of this audit: the whole assertion is
+ * that it stays untouched while the instance runs in TEST_HOME. Resolving it through the
+ * PI_* overrides would defeat that, so it is deliberately the literal default (and is the one
+ * legitimate exception the hardcoded-home-paths gate allows for this file).
+ */
 const REAL_PI = join(HOME, ".pi");
 /**
  * The instance under test gets its own HOME. Every default location (os.homedir() +
