@@ -1,9 +1,12 @@
 # AITI Web — Architecture & Repository Map
 
+[中文](./ARCHITECTURE.zh-CN.md)
+
 AITI Web (`@aiti-ai/pi-web`) is a self-hosted browser workbench for the
 [pi coding agent](https://github.com/earendil-works/pi), shipped as an npm package with
-**63+ bundled extensions**. This document maps the repository, explains how the pieces fit
-together, and details the extension structure that makes the bundled tier work.
+**70+ bundled extensions**. This document maps the repository, explains how the pieces fit
+together, and details the extension structure that makes the bundled tier work. The exact shipped
+count is maintained (and machine-checked) in [docs/extensions.md](./docs/extensions.md).
 
 Upstream lineage: this is a fork of [agegr/pi-web](https://github.com/agegr/pi-web)
 (browser UI for pi), extended by the [aiti](https://aiti.pw/) ecosystem — see
@@ -45,17 +48,17 @@ extensions/_shared/ → published as @aiti-ai/ext-shared; runtime copy installed
 | `app/` | Next.js App Router: page shell + all API routes (`app/api/**/route.ts`). Server-only. |
 | `components/` | React UI: `AppShell` (top bar, sidebar, dock, tabs), `ChatWindow`/`ChatInput` (composer, queue, steer), session sidebar/kanban, settings panels, file viewers (text/MD/image/audio/video/pdf/docx/xlsx). |
 | `hooks/` | `useAgentSession` (session lifecycle, event streams, steering/followUp), drag/resize/i18n/update hooks. |
-| `lib/` | Server+client core: agent client/event wire, session reader & family (JSONL), extension loader/registry/store (`lib/ext/`), MCP host, model cache, i18n (en/zh-CN/zh-TW), base-path, security/allowed-roots. |
+| `lib/` | Server+client core: agent client/event wire, session reader & family (JSONL), extension loader/registry/store (`lib/ext/`), MCP host, model cache, i18n (en/zh-CN/zh-TW/ko), base-path, security/allowed-roots. |
 | `bin/` | `pi-web` CLI: start/stop/status/update/open; `bundled-extensions-reconcile.js` (first-boot dependency reconcile, see §4). |
-| `extensions/` | **Bundled extensions tier** — 63 extension packages shipped inside the npm package (see §3). |
+| `extensions/` | **Bundled extensions tier** — 70+ extension packages shipped inside the npm package (see §3 and [docs/extensions.md](./docs/extensions.md)). |
 | `patches/` | `patch-package` patches (next + pi-agent race fix), applied on install. |
-| `pi-plugins/` | pi engine plugins wired through the agent `settings.json` `packages` list (git-trace, models-combo, plan-sandbox). |
-| `integrations/` | Out-of-tree web front ends: OpenClaw, OpenCode, DSH, browser extension, relay worker. |
-| `packages/` | aiti-devtools injection packages (bridge, core, inject, vite/nuxt/pi/webpack adapters, agent connector). |
-| `docker/` | Production images (`core`/`full`), entrypoint (phases: piweb/bridge/gui/asr/term), extension deploy & reconcile scripts, smoke/E2E helpers. |
-| `scripts/` | Repo tooling: build helpers, upstream-merge guard (`check-upstream-merge.mjs`). |
+| `pi-plugins/` | First-party pi plugins wired through the agent `settings.json` `packages` list: `pi-git-trace`, `pi-models-combo`, `pi-rpc-ui-bridge`, `pi-secret-vault`, `pi-session-search`, `pi-web-bridge`. |
+| `integrations/` | Out-of-tree front ends: `vscode-ext`, `browser-ext`, `openclaw-web-ext`, `opencode-ext`, `dsh-secret-mask` / `dsh-web-ext` / `dsh-market`, `pi-web-desktop`, `aiti-desktop-widget`, `relay-worker`. |
+| `packages/` | aiti-devtools injection packages (bridge, core, inject, vite/nuxt/pi/webpack adapters, agent connector) and shared libraries (`secret-mask-core`, `secret-vault-core`, `tts-polyphone`, `aiti-widget-interaction`). |
+| `docker/` | Production images (`core`/`full`), entrypoint (phases: piweb/bridge/gui/asr/term), extension deploy & reconcile scripts, smoke/E2E helpers. See [docker/README.md](./docker/README.md). |
+| `scripts/` | Repo tooling: release tag/promote/archive, extension publishing, upstream-merge guard (`check-upstream-merge.mjs`). |
 | `e2e/` | Browser E2E scenarios (Playwright-style, `run.mjs` harness). |
-| `docs/` | Upstream dev notes, zh-CN README, release & docker docs, upstream-merge guardrails. |
+| `docs/` | Fork-owned documents (index, divergences, extensions, release, docker), upstream dev notes, zh-CN README, ADRs. Start at [docs/index.md](./docs/index.md). |
 | `public/` | Static assets + `extensions.json` (online registry manifest consumed by the extension manager). |
 
 Key single files:
@@ -182,12 +185,14 @@ for the maintainer view.
 ## 4. Build & release
 
 ```
-extensions/<id>:  npm run build:client   →  dist/  (63 builds; no-op for server-only)
+extensions/<id>:  npm run build:client   →  dist/  (one build per client-bearing extension)
 repo:             npm run build          →  .next  (Next.js production build)
 npm pack          →  @aiti-ai/pi-web-<ver>.tgz (~16 MB)
                   files whitelist: bin, extensions (+dist, −node_modules), .next,
                   public, patches, next.config.ts
-npm publish       →  registry.npmjs.org (official) or an internal staging registry
+CI publish        →  registry.npmjs.org under the `next` dist-tag; `latest` moves only
+                  when promote-release.yml runs (see docs/release.md)
+release.yml       →  universal archive (aiti-web-v<ver>-universal.tar.xz + .sha256)
 docker/           →  core/full images; install the main package + pi plugins
 ```
 
@@ -207,6 +212,6 @@ registry latest → skip (stale WIP); local above → publish as-is.
 | Suite | Scope | Run |
 |---|---|---|
 | `lib/*.test.mjs`, `components/*.test.mjs`, `hooks/*.test.mjs` (node:test, jiti) | core units + source-pattern contracts (base-path sweep, upstream-merge guard pins) | `npm test` |
-| `extensions/_shared/*.test.mjs` (+ per-extension tests, collected by `test-web-ext` runner) | extension units, entry contracts, mirror/gate behavior | `node scripts/test-web-ext.mjs` (from the private source repo) |
+| `extensions/_shared/*.test.mjs` (+ per-extension tests next to each package) | extension units, entry contracts, mirror/gate behavior | `node --test <file>` |
 | `e2e/*.mjs` | browser scenarios (sessions, model selector, file panel, appearance) | `node e2e/run.mjs` |
-| docker smoke | production image boot, 63/63 extensions loaded, reload clean | `docker/scripts/smoke.sh` |
+| docker smoke | production image boot, every bundled extension loaded, reload clean | `docker/scripts/smoke.sh` |

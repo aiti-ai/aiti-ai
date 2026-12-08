@@ -2,7 +2,7 @@
 
 [English](https://github.com/aiti-ai/aiti-ai/blob/main/docker/README.md) | 中文 | [日本語](https://github.com/aiti-ai/aiti-ai/blob/main/docker/README.ja.md) | [Русский](https://github.com/aiti-ai/aiti-ai/blob/main/docker/README.ru.md)
 
-**AITI Web**（`@aiti-ai/pi-web`）是 [pi coding agent](https://github.com/earendil-works/pi) 的浏览器工作台。它由上游 [pi-web](https://github.com/agegr/pi-web) 分叉而来，长成了自己的发行版 **aiti**，为真实日常使用而造：63+ 个内置扩展（会话与队列、git 工具链、页面注入调试、多 agent 后端、隧道、语音），零逐个安装；引擎保持 pi（共享 JSONL 会话、同一份本地配置）。
+**AITI Web**（`@aiti-ai/pi-web`）是 [pi coding agent](https://github.com/earendil-works/pi) 的浏览器工作台。它由上游 [pi-web](https://github.com/agegr/pi-web) 分叉而来，长成了自己的发行版 **aiti**，为真实日常使用而造：70+ 个内置扩展（会话与队列、git 工具链、页面注入调试、多 agent 后端、隧道、语音），零逐个安装；引擎保持 pi（共享 JSONL 会话、同一份本地配置）。
 
 本镜像是运行整套工作台最快的方式：一个容器装下 pi-web + 全部内置扩展 + pi 引擎 + Node/git + aiti-bridge；`full` 版在此基础上再加网页桌面（noVNC、Chrome/CDP）、语音与隧道。分叉背后的故事：[aiti.pw/guide/origin.html](https://aiti.pw/guide/origin.html)。
 

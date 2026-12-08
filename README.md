@@ -14,7 +14,7 @@ Upstream [pi-web](https://github.com/agegr/pi-web) is an excellent local UI for 
 AI development workbench needs more than a UI: an extension runtime, session tooling around git and
 queues, service tunnels for sharing local ports, page-level debugging injection, and deep
 AI ↔ page ↔ IDE collaboration. Upstream's architecture didn't leave room for those layers, so this
-fork ships them as **63+ bundled extensions** that come with the package — `npm i -g @aiti-ai/pi-web`
+fork ships them as **70+ bundled extensions** that come with the package — `npm i -g @aiti-ai/pi-web`
 and the whole workbench is there, no per-extension installs.
 
 The engine stays pi (shared JSONL sessions, same local configuration), so everything upstream
@@ -138,7 +138,7 @@ With many chats, terminals or file previews active at once, plain HTTP limits th
 
 ### Docker
 
-Each release publishes an image to `ghcr.io/aiti-ai/aiti-ai` (Docker Hub `aitiai/pi-web` and Aliyun ACR for the core/full variants). See [Running Pi Web in Docker](./docs/docker.md) for it, the Compose example and which volumes to keep.
+Each release publishes `core` and `full` images to Docker Hub (`aitiai/pi-web`), GHCR and Aliyun ACR, and a thin GHCR image to `ghcr.io/aiti-ai/aiti-ai`. See [docker/README.md](./docker/README.md) for the official images (ports, volumes, phases), and [Running Pi Web in Docker](./docs/docker.md) to build the application image from this checkout and run it with Compose.
 
 ### HTTP Proxy
 
@@ -203,7 +203,9 @@ removed via `pi remove` is not re-added until the next Pi Web upgrade. To opt ou
 entirely, set `AITI_SKIP_PI_PLUGINS=1`; `AITI_PI_PLUGINS_REGISTRY` overrides the npm
 registry for the installs. `@aiti-ai/pi-plan-sandbox` is in development and ships in the
 manifest with `auto: false` — install it manually with
-`pi install npm:@aiti-ai/pi-plan-sandbox@0.1.7` if you want to try it.
+`pi install npm:@aiti-ai/pi-plan-sandbox@0.1.7` if you want to try it. `@aiti-ai/pi-secret-vault`
+is the optional encrypted persistent edition, likewise `auto: false`; install it or
+`pi-secret-mask`, not both (the same-session handshake makes mask yield when both are present).
 
 ### Downstream Session Context Menu
 
@@ -274,9 +276,11 @@ npm run lint
 
 Do not run `next build` or `npm run build` during normal development. It writes to `.next/` and can interfere with the development server; leave builds for release work.
 
+The bundled extension tier is this fork's main addition: read [docs/extensions.md](https://github.com/aiti-ai/aiti-ai/blob/main/docs/extensions.md) for the package contract (source tiers, `piWeb` manifest, slots, services, data tiers, build and deploy), and [docs/fork-divergences.md](https://github.com/aiti-ai/aiti-ai/blob/main/docs/fork-divergences.md) for the intentional differences from upstream.
+
 Before starting on a feature, read [Contributing](https://github.com/aiti-ai/aiti-ai/blob/main/CONTRIBUTING.md) for what is in scope and the pull request checklist.
 
-Contributor guides: [Internationalization](https://github.com/aiti-ai/aiti-ai/blob/main/docs/i18n.md) and [Release process](https://github.com/aiti-ai/aiti-ai/blob/main/docs/release.md).
+Contributor guides: [Documentation index](https://github.com/aiti-ai/aiti-ai/blob/main/docs/index.md), [Extensions](https://github.com/aiti-ai/aiti-ai/blob/main/docs/extensions.md), [Fork divergences](https://github.com/aiti-ai/aiti-ai/blob/main/docs/fork-divergences.md), [Internationalization](https://github.com/aiti-ai/aiti-ai/blob/main/docs/i18n.md) and [Release process](https://github.com/aiti-ai/aiti-ai/blob/main/docs/release.md).
 
 ## Repository Layout
 
@@ -287,10 +291,15 @@ hooks/           Client state and interaction hooks
 lib/             Session, agent, model, file, Git, and security logic
 public/          Static assets and PWA files
 bin/             npm CLI entrypoint and launch option parsing
-docs/            Focused user and contributor guides
+extensions/      Bundled extension tier (70+ packages)
+packages/        aiti-devtools injection packages and shared libraries
+pi-plugins/      First-party pi plugins
+integrations/    VS Code, browser, OpenClaw, OpenCode, DSH, desktop front ends
+docker/          core/full images, entrypoint, smoke and E2E helpers
+docs/            Documentation: start at docs/index.md
 ```
 
-See **[ARCHITECTURE.md](https://github.com/aiti-ai/aiti-ai/blob/main/ARCHITECTURE.md)** for the full architecture map — including the bundled extension structure (anatomy, kinds, registration slots, loading & priority, runtime-dependency reconcile) — and [AGENTS.md](https://github.com/aiti-ai/aiti-ai/blob/main/AGENTS.md) for development notes.
+See **[ARCHITECTURE.md](https://github.com/aiti-ai/aiti-ai/blob/main/ARCHITECTURE.md)** ([中文](https://github.com/aiti-ai/aiti-ai/blob/main/ARCHITECTURE.zh-CN.md)) for the full architecture map — including the bundled extension structure (anatomy, kinds, registration slots, loading & priority, runtime-dependency reconcile) — and [AGENTS.md](https://github.com/aiti-ai/aiti-ai/blob/main/AGENTS.md) for development notes.
 
 ## License
 

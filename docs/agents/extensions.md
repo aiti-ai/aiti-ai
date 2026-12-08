@@ -2,13 +2,15 @@
 
 The extension system is aiti-ai's main addition on top of upstream pi-web: extensions install into `~/.pi/web/extensions/<id>/` and get server hooks, UI slots and an api dispatch surface. The upstream compatibility principle (AGENTS.md, Architecture) still governs: pi CLI extensions must behave the same here; fix display problems in the web client.
 
+The developer-facing contract — source tiers, the `piWeb` manifest, the server/client split, slots and services, the three data tiers, the shared library and the deploy/reload loop — is [docs/extensions.md](../extensions.md). This note is the host-internals view (what `lib/ext/` does).
+
 ## Server side (`lib/ext/`)
 
 - `lib/ext/types.ts` — PiWebExtension contract: server hooks (`server.startup/middleware/api/…`) + `ui` metadata + the `ExtCoreApi` data contract.
 - `lib/ext/loader.ts` — loads each extension via jiti (`moduleCache:false` enables reload). Bare specifiers resolve against the extension's own directory, so extensions carry standard npm `node_modules`.
 - `lib/ext/registry.ts` — `globalThis.__piWebExt` singleton: loadAll / startAll / shutdown / reload / api dispatch / middleware chain / manifest / asset-path traversal protection.
 - `lib/ext/core.ts` — `makeExtCore()`: listSessions / getRunningSessionIds / getHomeDir.
-- `lib/ext/data-dir.ts` — code at `~/.pi/web/extensions`, data at `~/.pi/web/data/<extId>/` (overridable via `PI_WEB_EXTENSIONS_DIR` / `PI_WEB_DATA_DIR`).
+- `lib/ext/data-dir.ts` — extension roots & priority, and the data root `<webRoot>/data/<id>/` (`PI_WEB_DATA_DIR` overrides). Inside it the host exposes three tiers: `ctx.configDir` (root; config and critical small state), `ctx.stateDir` (`state/`; irreplaceable data) and `ctx.cacheDir` (`cache/`; regenerable). `ctx.dataDir` was removed and throws on access.
 - Draft persistence moved out of core → the aiti-draft-keeper extension (composer contract v2).
 
 ## Client side
@@ -23,6 +25,7 @@ An extension declares built-in capabilities it takes over in `ui.provides: strin
 
 - `session-delete` — session deletion takeover (session-manager's archive-then-delete): the sidebar hides its built-in delete button.
 - `session-agent-source` — external agent session source (session-manager slot contract: normalized pulls across the manifest/list/session endpoints).
+- `queue-panel` — the queue UI takeover: `ChatInput` hides its fallback banner and the extension renders the full queue through the `queuePanel` slot.
 
 ## Routes
 

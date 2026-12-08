@@ -8,7 +8,7 @@
 
 ### 为什么要 fork？
 
-上游 [pi-web](https://github.com/agegr/pi-web) 是很优秀的 pi 本地界面——但做一个完整的 AI 开发工作台，光有界面不够：还需要扩展运行时、围绕 git 与队列的会话工具、把本地端口分享出去的服务隧道、页面级调试注入，以及 AI ↔ 页面 ↔ IDE 的深度协作。上游架构留不出这些层的空间，所以本 fork 把它们做成 **63+ 个内置扩展随包分发**——`npm i -g @aiti-ai/pi-web`，整个工作台开箱即用，无需逐个装扩展。
+上游 [pi-web](https://github.com/agegr/pi-web) 是很优秀的 pi 本地界面——但做一个完整的 AI 开发工作台，光有界面不够：还需要扩展运行时、围绕 git 与队列的会话工具、把本地端口分享出去的服务隧道、页面级调试注入，以及 AI ↔ 页面 ↔ IDE 的深度协作。上游架构留不出这些层的空间，所以本 fork 把它们做成 **70+ 个内置扩展随包分发**——`npm i -g @aiti-ai/pi-web`，整个工作台开箱即用，无需逐个装扩展。
 
 引擎仍是 pi（共享 JSONL 会话与本机配置），上游文档描述的一切照常适用。
 
@@ -114,7 +114,7 @@ PI_WEB_PASSWORD='足够长的随机密码' pi-web --hostname 0.0.0.0
 
 ### Docker
 
-每个版本都会向 `ghcr.io/aiti-ai/aiti-ai` 发布镜像。镜像用法、Compose 示例以及需要保留哪些卷，见 [Running Pi Web in Docker](./docker.md)。
+每个版本都会发布 `core` / `full` 镜像到 Docker Hub（`aitiai/pi-web`）、GHCR 与阿里云 ACR，另有一个薄 GHCR 镜像 `ghcr.io/aiti-ai/aiti-ai`。官方镜像（端口、卷、阶段）见 [docker/README.md](https://github.com/aiti-ai/aiti-ai/blob/main/docker/README.zh-CN.md)；从本检出构建应用镜像并用 Compose 运行见 [Running Pi Web in Docker](./docker.md)。
 
 ### HTTP 代理
 
@@ -155,6 +155,53 @@ npx @aiti-ai/pi-web@latest
   `/ask-user-demo` 让 agent 用卡片问你几道选择题；`/tic-tac-toe` 打开一个和 agent 对弈的棋盘。自己写一个：见 [Integration Hooks](https://github.com/aiti-ai/aiti-ai/blob/main/docs/integrations.md#web-cards-for-extension-tools-and-commands)。
 - **集成接口**：嵌入 Pi Web 的应用可以替换会话行的右键菜单，服务端的 pi 扩展可以让会话不因空闲被关闭；见 [Integration Hooks](./integrations.md)。
 
+### 随包 pi 插件
+
+首启时，Pi Web 会在你的 pi 设置（`~/.pi/agent/settings.json` → `packages`，版本由 `pi-plugins.manifest.json` 锁定）中注册三个第一方 pi 插件，并通过 pi 自己的包管理器装进 pi 管理的 npm 目录（`~/.pi/agent/npm`）：
+
+- `@aiti-ai/pi-models-combo`——模型聚合与多 key 轮转
+- `@aiti-ai/pi-git-trace`——git 中的 AI 变更追踪
+- `@aiti-ai/pi-web-bridge`——pi ↔ aiti-bridge 连接
+
+声明写进 pi 设置后，pi TUI、Pi Web 会话与派生的 pi CLI 会话加载的是同一份安装——装一次，处处生效。后续启动完全跳过 npm（指纹台账使其成为 no-op）；只有 Pi Web 升级改变锁定版本时才再跑 npm。安装过程把进度流到终端，且不阻塞启动：失败（离线、registry 不可达）时声明保留，pi 下次启动重试。
+
+provisioner 不会碰不是它添加的包条目（同名包无论版本或本地路径形式都原样保留），你用 `pi remove` 移除的条目在下次 Pi Web 升级前不会被加回。要完全关掉，设 `AITI_SKIP_PI_PLUGINS=1`；`AITI_PI_PLUGINS_REGISTRY` 可覆盖安装用的 npm registry。`@aiti-ai/pi-plan-sandbox` 仍在开发，以 `auto: false` 写入清单——想试用可手动 `pi install npm:@aiti-ai/pi-plan-sandbox@0.1.7`。`@aiti-ai/pi-secret-vault` 同理（加密持久版，安装它与 pi-secret-mask 二选一）。
+
+### 下游会话右键菜单
+
+Electron 封装与其他下游集成无需改 `SessionSidebar`，监听可取消的 `pi-web:session-row-contextmenu` 浏览器事件，并在接管时同步调用 `preventDefault()`：
+
+```js
+window.addEventListener("pi-web:session-row-contextmenu", (event) => {
+  event.preventDefault();
+  const { id, path, cwd, name, clientX, clientY, refresh } = event.detail;
+
+  void openSessionMenu({ id, path, cwd, name, clientX, clientY }).then((changed) => {
+    if (changed) refresh();
+  });
+});
+```
+
+`detail` 包含 `id`、`path`、`cwd`、可选 `name`、指针坐标，以及用于会话列表变化后刷新的 `refresh()`。没有监听者取消事件时，Pi Web 在指针处打开内置会话菜单（置顶、重命名、fork、标记已读/未读、归档、新标签页打开、删除），而不是浏览器原生菜单。行的 `⋯` 按钮始终打开内置菜单，不派发该事件。尚未落盘的会话没有内置菜单，仍显示原生菜单。这个钩子完全在浏览器侧，与 pi 扩展无关。
+
+### 扩展会话保活
+
+有分离任务的服务端 pi 扩展可通过带版本号的全局注册表阻止会话被自动空闲回收：
+
+```js
+const liveness = globalThis[Symbol.for("@aiti-ai/pi-web/session-liveness/v1")];
+const release = liveness?.version === 1
+  ? liveness.register({
+      name: "my-extension",
+      sessionId,
+      sessionFile: sessionFile || undefined,
+      isActive: () => detachedJobs.size > 0,
+    })
+  : () => {};
+```
+
+每个活跃扩展会话注册一次，在会话关闭、替换或重载时调用返回的幂等 `release`。`isActive` 必须同步、廉价，且只针对传入的会话 id 或文件；提供方错误时按保留会话处理（fail safe）。该租约只影响自动空闲回收；显式关闭与 Stop 兜底清理仍然优先。
+
 ## 开发
 
 ```bash
@@ -172,9 +219,11 @@ npm run lint
 
 日常开发时不要运行 `next build` 或 `npm run build`。它们会写入 `.next/`，可能干扰开发服务器；仅在发布流程中执行构建。
 
+内置扩展层是本 fork 的主要增量：包契约（来源分层、`piWeb` manifest、插槽、服务、数据分层、构建与部署）见 [docs/extensions.zh-CN.md](https://github.com/aiti-ai/aiti-ai/blob/main/docs/extensions.zh-CN.md)，与上游的有意差异见 [docs/fork-divergences.zh-CN.md](https://github.com/aiti-ai/aiti-ai/blob/main/docs/fork-divergences.zh-CN.md)。
+
 开始做新功能之前，请先阅读[参与贡献](https://github.com/aiti-ai/aiti-ai/blob/main/docs/CONTRIBUTING.zh-CN.md)，了解哪些改动在范围内以及提交 PR 前的检查项。
 
-贡献者文档：[国际化](https://github.com/aiti-ai/aiti-ai/blob/main/docs/i18n.md)和[发布流程](https://github.com/aiti-ai/aiti-ai/blob/main/docs/release.md)。
+贡献者文档：[文档索引](https://github.com/aiti-ai/aiti-ai/blob/main/docs/index.zh-CN.md)、[扩展](https://github.com/aiti-ai/aiti-ai/blob/main/docs/extensions.zh-CN.md)、[与上游的差异](https://github.com/aiti-ai/aiti-ai/blob/main/docs/fork-divergences.zh-CN.md)、[国际化](https://github.com/aiti-ai/aiti-ai/blob/main/docs/i18n.md)和[发布流程](https://github.com/aiti-ai/aiti-ai/blob/main/docs/release.zh-CN.md)。
 
 ## 仓库结构
 
@@ -185,10 +234,15 @@ hooks/           客户端状态和交互 hooks
 lib/             会话、智能体、模型、文件、Git 和安全逻辑
 public/          静态资源和 PWA 文件
 bin/             npm CLI 入口及启动参数解析
-docs/            面向用户和贡献者的专题文档
+extensions/      内置扩展层（70+ 个包）
+packages/        aiti-devtools 注入包与共享库
+pi-plugins/      第一方 pi 插件
+integrations/    VS Code、浏览器、OpenClaw、OpenCode、DSH、桌面前端
+docker/          core/full 镜像、entrypoint、冒烟与 E2E 辅助
+docs/            文档：从 docs/index.zh-CN.md 开始
 ```
 
-架构说明和详细文件地图见 [AGENTS.md](https://github.com/aiti-ai/aiti-ai/blob/main/AGENTS.md)。
+架构说明与仓库地图见 [ARCHITECTURE.zh-CN.md](https://github.com/aiti-ai/aiti-ai/blob/main/ARCHITECTURE.zh-CN.md)，开发笔记见 [AGENTS.md](https://github.com/aiti-ai/aiti-ai/blob/main/AGENTS.md)。
 
 ## 许可证
 

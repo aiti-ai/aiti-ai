@@ -15,7 +15,7 @@
 # channel with targets= — every action is idempotent.
 #
 # Related: scripts/promote-release.mjs (local wrapper: dispatch + verify + npmmirror
-# sync + aiti-docs CHANNEL.json update); pi-work docs/staged-release-promote-plan.md.
+# sync + aiti-docs CHANNEL.json update); see docs/release.md for the public chain.
 
 name: Promote Release
 

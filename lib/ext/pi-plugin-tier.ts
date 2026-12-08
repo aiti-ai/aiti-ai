@@ -1,6 +1,6 @@
 /**
  * pi-plugin tier — discovers Pi Web host extensions shipped inside installed pi
- * packages (docs/pi-plugin-web-extension-tier-plan.md in the pi-work workspace).
+ * packages (docs/agents/pi-plugin-web-tier.md and docs/extensions.md).
  *
  * A pi package opts in with a top-level `piWeb` manifest in its package.json:
  *
