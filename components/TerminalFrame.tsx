@@ -309,6 +309,8 @@ export function TerminalFrame({
     const scrolled = { left: host.scrollLeft, top: host.scrollTop };
     terminal.write(
       "\x1b[?7l\x1b[H" + lines.map((line) => line + "\x1b[K").join("\r\n") + "\x1b[J\x1b[?7h\x1b[?25l",
+      // xterm parses in chunks: measuring in a rAF can still land before the last rows.
+      () => measureSoon.current(),
     );
     // Writing moves xterm's helper textarea to the cursor, and the browser may bring that
     // into view — which reads as the panel scrolling itself to the bottom-right corner.
