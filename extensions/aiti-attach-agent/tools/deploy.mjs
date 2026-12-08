@@ -36,6 +36,8 @@ import { homedir } from "node:os";
 import { execFileSync } from "node:child_process";
 import { defaultSettingsFiles, findPluginEntry, isGeneratedLegacyDir } from "../registration-guard.mjs";
 import { notifyReconcile } from "@aiti-ai/ext-shared/reconcile-deps";
+import { agentDir } from "@aiti-ai/ext-shared/paths";
+import { deployTrees } from "@aiti-ai/ext-shared/deploy-target";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const pkg = resolve(here, "..");                       // extensions/aiti-attach-agent
@@ -43,12 +45,12 @@ const repo = resolve(pkg, "..", "..");                 // aiti-ai repo root
 const coreBridge = resolve(repo, "packages", "aiti-devtools-core", "src", "bridge.ts");
 const piPkg = resolve(repo, "packages", "aiti-devtools-pi");
 const bundleSrc = resolve(piPkg, "dist", "aiti-devtools-pi.js");
-const agent = homedir();
-const tuiDir = join(agent, ".pi", "agent", "extensions", "pi-web-bridge");
-const webDirs = [join(agent, ".pi", "web-dev", "extensions", "aiti-attach-agent"), join(agent, ".pi", "web", "extensions", "aiti-attach-agent")];
-const coreDirs = [join(agent, ".pi", "web-dev", "extensions", "aiti-devtools"), join(agent, ".pi", "web", "extensions", "aiti-devtools")];
+const piAgentRoot = agentDir();
+const tuiDir = join(piAgentRoot, "extensions", "pi-web-bridge");
+const webDirs = deployTrees("aiti-attach-agent").map((t) => t.dir);
+const coreDirs = deployTrees("aiti-devtools").map((t) => t.dir);
 
-const copy = (src, dest) => { mkdirSync(dirname(dest), { recursive: true }); copyFileSync(src, dest); console.log("  ✓ " + dest.replace(agent, "~")); };
+const copy = (src, dest) => { mkdirSync(dirname(dest), { recursive: true }); copyFileSync(src, dest); console.log("  ✓ " + dest.replace(homedir(), "~")); };
 
 // ── Single-registration guard (the TUI plugin must have exactly one source) ────────
 // pi has two load channels: ① settings.json `packages[]` (npm specs or local dirs, loaded
@@ -57,7 +59,7 @@ const copy = (src, dest) => { mkdirSync(dirname(dest), { recursive: true }); cop
 // script treats ① as authoritative when it is present. Detection is shared with the runtime
 // guard (../registration-guard.mjs) that both entry points call at load time — this script
 // additionally cleans up a stale legacy dir so users do not need to.
-const piAgentDir = process.env.PI_CODING_AGENT_DIR || join(agent, ".pi", "agent");
+const piAgentDir = piAgentRoot;
 const settingsFiles = defaultSettingsFiles({ agentDir: piAgentDir });
 
 /** Refresh the registered local package view (src/ + dist/) so pi loads current code. */

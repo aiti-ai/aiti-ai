@@ -15,8 +15,8 @@
  */
 import { createRequire } from "node:module";
 import { readFileSync, readdirSync } from "node:fs";
-import { homedir } from "node:os";
 import { join } from "node:path";
+import { agentStarterDir, dataRoot } from "../extensions/_shared/paths.ts";
 
 const require = createRequire(import.meta.url);
 const { chromium } = require("playwright");
@@ -26,8 +26,8 @@ const withStart = argv.includes("--with-start");
 const ids = argv.filter((a) => !a.startsWith("--") && !a.includes("="));
 const base = (process.env.PI_WEB_E2E_BASE || "http://127.0.0.1:30147").replace(/\/$/, "");
 const registryPath = process.env.PI_WEB_E2E_PLACEHOLDERS
-  || join(homedir(), ".pi", "web", "data", "external-session-placeholders.json");
-const wrapperRegistry = join(homedir(), ".pi", "agent", "agent-starter", "registry");
+  || join(dataRoot(), "external-session-placeholders.json");
+const wrapperRegistry = join(agentStarterDir(), "registry");
 if (!ids.length) {
   console.error("usage: node scripts/e2e-cold-open.mjs [--with-start] <uuid> [...]");
   process.exit(2);

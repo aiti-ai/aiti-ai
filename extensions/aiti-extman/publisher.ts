@@ -19,6 +19,8 @@ import { tmpdir, homedir } from "os";
 import { join } from "path";
 import { createHash } from "crypto";
 
+import { webRoot as sharedWebRoot } from "@aiti-ai/ext-shared/paths";
+
 export interface Publisher {
   /** 发行者名（org/用户）。null = 无法识别 → 按 fingerprint 信任。 */
   name: string | null;
@@ -35,9 +37,7 @@ export interface Publisher {
 // ── 目录约定（与 installer 同源；数据目录共享 pi-web dataRoot） ──
 
 function webRoot(): string {
-  return process.env.PI_WEB_DEV_DIST === "1"
-    ? join(homedir(), ".pi", "web-dev")
-    : join(homedir(), ".pi", "web");
+  return sharedWebRoot();
 }
 
 function dataRoot(): string {

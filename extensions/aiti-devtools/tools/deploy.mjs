@@ -17,10 +17,11 @@
 import { copyFileSync, existsSync, mkdirSync, rmSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { homedir } from 'node:os';
 import { execFileSync, execSync } from 'node:child_process';
 import { deployCommit } from '@aiti-ai/ext-shared/deploy-commit';
 import { notifyReconcile } from '@aiti-ai/ext-shared/reconcile-deps';
+
+import { devExtensionsRepo, devWebRoot, prodExtensionsRepo, prodWebRoot } from "@aiti-ai/ext-shared/paths";
 
 // 容忍拷贝：发布仓（aiti-ai）的 packages/aiti-devtools-core 镜像不含 pair 三件
 // (pair.ts / pair-client.js) — skipped when missing in npm/docker form (pair.html retired: phone entry = workbench deep link ?pair=1),
@@ -81,8 +82,8 @@ const injectDist = resolve(injectRoot, 'dist');
 // Extension sources live under extensions/ in this repo (older layout nested them under pi-web-ext/).
 const extSrc = existsSync(resolve(root, 'extensions/aiti-devtools')) ? resolve(root, 'extensions/aiti-devtools') : resolve(root, 'pi-web-ext/aiti-devtools');
 const TARGETS = [
-  ...(only !== 'dev' ? [{ name: 'prod', extRepo: resolve(homedir(), '.pi', 'web', 'extensions'), commit: true }] : []),
-  ...(only !== 'prod' ? [{ name: 'dev', extRepo: resolve(homedir(), '.pi', 'web-dev', 'extensions'), commit: false }] : []),
+  ...(only !== 'dev' ? [{ name: 'prod', extRepo: prodExtensionsRepo(), commit: true }] : []),
+  ...(only !== 'prod' ? [{ name: 'dev', extRepo: devExtensionsRepo(), commit: false }] : []),
 ];
 
 // 1) 构建浏览器注入产物（aiti-launcher.js + bridge-client.js + cdp-core.js）
@@ -102,9 +103,9 @@ for (const t of TARGETS) {
   //（reconcile 装入 webRoot/node_modules；版本由 dependencies 语义化，npm/tar 安装同样走 reconcile）
   copyFileSync(resolve(extSrc, 'server', 'pair-fed.ts'), resolve(extDir, 'pair-fed.ts')); // 跨桥联邦代理（index.ts 相对导入）
   // jiti 转译缓存对内容变化不失效（实测坑：deploy 后 reload/restart 仍跑旧转译产物）——服务端源码有变时清之
-  const jitiCache = resolve(process.env.PI_WEB_DEV_WEBROOT || resolve(homedir(), '.pi', 'web-dev'), '.cache', 'jiti');
+  const jitiCache = resolve(process.env.PI_WEB_DEV_WEBROOT || devWebRoot(), '.cache', 'jiti');
   try { rmSync(jitiCache, { recursive: true, force: true }); console.log('[deploy] jiti 缓存已清（' + jitiCache + '）'); } catch {}
-  const jitiCacheProd = resolve(process.env.PI_WEB_WEBROOT || resolve(homedir(), '.pi', 'web'), '.cache', 'jiti');
+  const jitiCacheProd = resolve(process.env.PI_WEB_WEBROOT || prodWebRoot(), '.cache', 'jiti');
   try { rmSync(jitiCacheProd, { recursive: true, force: true }); console.log('[deploy] jiti 缓存已清（' + jitiCacheProd + '）'); } catch {}
   // 图标文件拷贝（icon: "icons/<name>.svg" → 宿主加载时内嵌；库在 _shared/icons/）
 

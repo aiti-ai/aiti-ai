@@ -8,9 +8,10 @@
 import { copyFileSync, mkdirSync } from "node:fs";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { homedir } from "node:os";
 import { execSync } from "node:child_process";
 import { deployCommit } from "@aiti-ai/ext-shared/deploy-commit";
+
+import { deployTrees, prodExtensionsRepo } from "@aiti-ai/ext-shared/deploy-target";
 
 {
   const { checkClientDir } = await import("@aiti-ai/ext-shared/check-client");
@@ -19,10 +20,9 @@ import { deployCommit } from "@aiti-ai/ext-shared/deploy-commit";
 
 const root = resolve(import.meta.dirname, "..");
 const targets = [
-  resolve(homedir(), ".pi", "web", "extensions", "aiti-git-history"),
-  resolve(homedir(), ".pi", "web-dev", "extensions", "aiti-git-history"),
+  ...deployTrees("aiti-git-history").map((t) => t.dir),
 ];
-const extRepo = resolve(homedir(), ".pi", "web", "extensions");
+const extRepo = prodExtensionsRepo();
 
 console.log("[deploy] building client bundle…");
 try {

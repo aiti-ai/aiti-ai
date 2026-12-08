@@ -45,6 +45,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { dataRoot } from "../ext/data-dir.ts";
+import { defaultAgentDir } from "../pi-agent-dir.ts";
 import { trashFileSync } from "../session-trash.ts";
 import { canonicalCompositeId } from "./hosting-core.ts";
 
@@ -226,7 +227,7 @@ export function ensurePlaceholder(input: {
   const requestedUuid = input.uuid?.trim();
   const uuid = requestedUuid && /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(requestedUuid) ? requestedUuid : randomUUID();
   const created = input.createdIso || new Date().toISOString();
-  const dir = join(homedir(), ".pi", "agent", "sessions", encodeCwd(cwd));
+  const dir = join(defaultAgentDir(), "sessions", encodeCwd(cwd));
   try {
     if (!existsSync(dir)) mkdirSync(dir, { recursive: true });
     const p: ExternalPlaceholder = {

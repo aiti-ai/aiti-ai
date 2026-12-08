@@ -19,7 +19,13 @@ import { cpSync, mkdirSync, readFileSync, rmSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 
-const agentDir = process.argv[2] || path.join(homedir(), ".pi", "agent");
+function expandHome(p) {
+  if (p === "~") return homedir();
+  if (p.startsWith("~/") || p.startsWith("~\\")) return path.join(homedir(), p.slice(2));
+  return p;
+}
+const agentDir = process.argv[2]
+  || expandHome((process.env.PI_CODING_AGENT_DIR || "").trim() || path.join(homedir(), ".pi", "agent"));
 const pkgDir = path.resolve(import.meta.dirname, "..");
 const srcDir = path.join(pkgDir, "src");
 const dst = path.join(agentDir, "pi-plugins", "pi-secret-vault");

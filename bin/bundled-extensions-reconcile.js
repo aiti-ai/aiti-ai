@@ -58,8 +58,9 @@ function webRootFor(pkgDir) {
   if (custom) return path.dirname(path.resolve(custom));
   const hostDir = N(process.env.PI_WEB_EXTENSIONS_DIR);
   if (hostDir) return path.dirname(path.resolve(hostDir));
+  const devSuffix = N(process.env.PI_WEB_DEV_DIR);
   return process.env.PI_WEB_DEV_DIST === "1"
-    ? path.join(require("os").homedir(), ".pi", "web-dev")
+    ? path.join(require("os").homedir(), ".pi", devSuffix ? `web-${devSuffix}` : "web-dev")
     : path.join(require("os").homedir(), ".pi", "web");
 }
 

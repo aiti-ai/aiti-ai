@@ -16,6 +16,7 @@ import { homedir } from "node:os";
 import { basename, dirname, extname, isAbsolute, join, normalize, relative, sep } from "node:path";
 import diffMatchPatch from "./vendor/diff-match-patch.js";
 import { execFileAsync, whichBin } from "@aiti-ai/ext-shared/exec-async";
+import { dataRoot, devWebRoot } from "@aiti-ai/ext-shared/paths";
 import { createConvertSaveAsRoute } from "@aiti-ai/ext-shared/convert-saveas";
 import { locateSoffice, locateSofficeAsync, setSofficeDataDir, invalidateSofficeCache, SOFFICE_INSTALL_HINTS } from "@aiti-ai/ext-shared/soffice-locate";
 import {
@@ -49,9 +50,20 @@ const PORTABLE_7Z_REL: Record<string, { rel: string; isWindow: boolean }> = {
 };
 let _portable7zPath: string | null | undefined;
 let _portable7zInflight: Promise<string | null> | null = null;
-/** configDir 兜底（startup 未提供 ctx.configDir 时）：PI_WEB_DATA_DIR 优先（Docker/Windows 数据根独立于 ~/.pi）；未设 = ~/.pi/web-dev/data 原行为 */
+/**
+ * configDir fallback when startup did not pass ctx.configDir.
+ *
+ * Resolution goes through the shared resolver (PI_WEB_DATA_DIR / PI_WEB_DEV_DIST both
+ * apply). The previous implementation always fell back to <home>/.pi/web-dev/data even for
+ * a production instance, so existing installs keep their config there: when the resolved
+ * directory does not exist yet but the legacy one does, keep using the legacy path instead
+ * of silently starting from defaults.
+ */
 function fallbackDataDir(): string {
-  return join(process.env.PI_WEB_DATA_DIR || join(homedir(), ".pi", "web-dev", "data"), "aiti-editor", "config");
+  const resolved = join(dataRoot(), "aiti-editor", "config");
+  if (existsSync(resolved)) return resolved;
+  const legacy = join(devWebRoot(), "data", "aiti-editor", "config");
+  return legacy !== resolved && existsSync(legacy) ? legacy : resolved;
 }
 /** portable 7za 缓存路径（cache/7z/；数据分层：下载物可重建 → cache） */
 function portable7zPath(): string {

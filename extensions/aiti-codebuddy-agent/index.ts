@@ -36,6 +36,8 @@ import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { spawnEnvFeature, spawnDisplayEnvFeature, spawnCommandFeature, spawnArgsPrefixFeature, captureSpawnEnvFeatures, spawnFeatureI18nEn } from "@aiti-ai/ext-shared/agent-spawn-env";
 import type { LaunchOverride } from "@aiti-ai/ext-shared/agent-spawn-env";
+import { dataRoot } from "@aiti-ai/ext-shared/paths";
+
 import {
   readExtModelState, readAgentLastUsedModel, withLastUsedFirst,
 } from "@aiti-ai/ext-shared/ext-model-state";
@@ -127,9 +129,7 @@ let startupStateDir: string | null = null;
 /** configDir 兑底（宿主 serverContext 恒带 configDir；自拼仅防御性——老宿主/测试无 ctx 时）。
  *  数据分层三目录对称（2026-09-13）后 configDir = 数据根/<id>/config（配置区）。 */
 function extDataDir(): string {
-  const env = process.env.PI_WEB_DATA_DIR;
-  const root = env || join(process.env.HOME || process.env.USERPROFILE || "", ".pi", "web", "data");
-  return join(root, "aiti-codebuddy-agent", "config");
+  return join(dataRoot(), "aiti-codebuddy-agent", "config");
 }
 
 /**

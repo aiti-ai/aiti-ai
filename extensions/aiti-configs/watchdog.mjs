@@ -14,7 +14,7 @@
  *   node watchdog.mjs [dataDir] export [--out=<dir>]
  *   node watchdog.mjs [dataDir] import [--dir=<src>]
  *
- * [dataDir] 缺省：~/.pi/web/data/aiti-configs/config（三目录对称：config/state/cache）。
+ * [dataDir] default: <dataRoot>/aiti-configs/config (PI_WEB_DATA_DIR / PI_WEB_DEV_DIST apply; three-tier config/state/cache).
  */
 import { createRequire } from "node:module";
 const require = createRequire(import.meta.url);
@@ -25,9 +25,25 @@ import { execSync } from "node:child_process";
 
 const core = require("./core.cjs");
 
-const DEFAULT_DATA = join(homedir(), ".pi", "web", "data", "aiti-configs", "config");
+/**
+ * Default data dir, same semantics as @aiti-ai/ext-shared/paths (dataRoot + aiti-configs/config).
+ * Inlined on purpose: this watchdog must run with zero dependencies when pi-web itself is
+ * broken (its whole point), so it cannot import the shared layer.
+ */
+function defaultDataDir() {
+  const explicit = (process.env.PI_WEB_DATA_DIR || "").trim();
+  const root = explicit || (() => {
+    const devSuffix = (process.env.PI_WEB_DEV_DIR || "").trim();
+    const web = process.env.PI_WEB_DEV_DIST === "1"
+      ? join(homedir(), ".pi", devSuffix ? `web-${devSuffix}` : "web-dev")
+      : join(homedir(), ".pi", "web");
+    return join(web, "data");
+  })();
+  return join(root, "aiti-configs", "config");
+}
+
 const args = process.argv.slice(2);
-const dataDir = args[0] && !args[0].startsWith("--") ? resolve(args[0]) : DEFAULT_DATA;
+const dataDir = args[0] && !args[0].startsWith("--") ? resolve(args[0]) : defaultDataDir();
 const rest = args[0] && !args[0].startsWith("--") ? args.slice(1) : args;
 const cmd = rest[0] || "selfcheck";
 const opts = {};

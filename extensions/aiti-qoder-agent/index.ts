@@ -55,6 +55,8 @@ import { createSeedToolReplay, EMPTY_TOOL_ERROR, EMPTY_TOOL_OUTPUT } from "@aiti
 import { qoderLoginBin, resolveQoderCli, qoderLoginDriver, type QoderVariant } from "./login-driver.ts";
 import { AcpRpc } from "./qoder-acp.ts";
 import { QODER_VARIANTS, qoderVariant, type QoderVariantInfo } from "./variants.ts";
+import { dataRoot } from "@aiti-ai/ext-shared/paths";
+
 // steer 能力探针门控（纯函数层）：运行中注入只在「该 CLI 二进制探针 pass」时开放，见 steer-gate.ts
 import {
   describeSteerGate, parseSteerProbeBook, steerEvidenceStale, steerProbePassed, steerProbePath, withSteerGate,
@@ -2825,9 +2827,7 @@ async function ensureClient(): Promise<QoderClient | null> {
 
 /** configDir 兑底（宿主 serverContext 恒带 configDir；按 demo 约定自拼，仅防御性）。 */
 function extDataDir(): string {
-  const env = process.env.PI_WEB_DATA_DIR;
-  const root = env || join(process.env.HOME || process.env.USERPROFILE || "", ".pi", "web", "data");
-  return join(root, "aiti-qoder-agent", "config");
+  return join(dataRoot(), "aiti-qoder-agent", "config");
 }
 
 /**

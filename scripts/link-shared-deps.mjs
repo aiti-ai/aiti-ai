@@ -35,8 +35,8 @@
  */
 import { existsSync, mkdirSync, readFileSync, readlinkSync, rmSync, symlinkSync, lstatSync, readdirSync, realpathSync, unlinkSync } from "node:fs";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
-import { homedir } from "node:os";
 import { fileURLToPath } from "node:url";
+import { piRoot } from "../extensions/_shared/paths.ts";
 
 const repo = resolve(join(dirname(fileURLToPath(import.meta.url)), ".."));
 const source = join(repo, "extensions", "_shared");
@@ -78,7 +78,7 @@ function isRelativeLink(link) {
  *  checkout's _shared, silently feeding another instance foreign code. */
 function insideRuntimeRoot(p) {
   const r = resolve(p);
-  const root = join(homedir(), ".pi");
+  const root = piRoot();
   return r === root || r.startsWith(root + sep);
 }
 

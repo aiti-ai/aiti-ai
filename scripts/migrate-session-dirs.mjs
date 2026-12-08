@@ -50,8 +50,8 @@
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { closeSync, copyFileSync, existsSync, mkdirSync, openSync, readSync, readdirSync, renameSync, statSync, writeFileSync } from "node:fs";
-import { homedir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
+import { agentDir as resolveAgentDir } from "../extensions/_shared/paths.ts";
 import { pathToFileURL } from "node:url";
 
 /** A duplicate is only treated as "real history + shell" when the size ratio is decisive. */
@@ -67,7 +67,7 @@ export function encodeSessionDir(cwd) {
 }
 
 function parseArgs(argv) {
-  const out = { apply: false, json: false, allowInUse: false, ids: [], agentDir: join(homedir(), ".pi", "agent"), backup: null, cwd: null };
+  const out = { apply: false, json: false, allowInUse: false, ids: [], agentDir: resolveAgentDir(), backup: null, cwd: null };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     const val = () => {

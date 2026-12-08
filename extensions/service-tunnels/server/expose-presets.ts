@@ -11,7 +11,7 @@
  */
 import { createCipheriv, createDecipheriv, randomBytes } from "crypto";
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "fs";
-import { homedir } from "os";
+import { prodWebRoot, webRoot } from "@aiti-ai/ext-shared/paths";
 import { join } from "path";
 import { isSensitiveExposeParam } from "./integration.ts";
 
@@ -64,7 +64,17 @@ interface PresetFile {
 // 目录用函数惰性解析（不能用模块顶层 const：测试在每个用例里切
 // PI_WEB_EXPOSE_PRESETS_DIR，顶层求值会把首刈目录固化，测试写进真实家目录）。
 function presetDir(): string {
-  return process.env.PI_WEB_EXPOSE_PRESETS_DIR ?? join(homedir(), ".pi", "web");
+  const explicit = process.env.PI_WEB_EXPOSE_PRESETS_DIR;
+  if (explicit) return explicit;
+  const resolved = webRoot();
+  // Presets used to live in <home>/.pi/web for every instance. A dev instance now gets its
+  // own directory; keep reading the production file until the instance has one of its own,
+  // so an existing preset list does not look like it was lost.
+  if (!existsSync(join(resolved, "expose-presets.json"))) {
+    const legacy = prodWebRoot();
+    if (legacy !== resolved && existsSync(join(legacy, "expose-presets.json"))) return legacy;
+  }
+  return resolved;
 }
 function storeFile(): string {
   return join(presetDir(), "expose-presets.json");

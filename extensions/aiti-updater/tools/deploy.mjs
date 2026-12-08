@@ -13,10 +13,11 @@
 import { copyFileSync, mkdirSync } from "node:fs";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { homedir } from "node:os";
 import { execSync } from "node:child_process";
 import { deployCommit } from "@aiti-ai/ext-shared/deploy-commit";
 import { notifyReconcile } from "@aiti-ai/ext-shared/reconcile-deps";
+
+import { prodExtensionsRepo, deployTrees } from "@aiti-ai/ext-shared/deploy-target";
 
 // Client TS-residue tripwire (.mjs passing a syntax check still explodes at runtime; FAIL blocks the deploy)
 {
@@ -27,8 +28,7 @@ import { notifyReconcile } from "@aiti-ai/ext-shared/reconcile-deps";
 const root = resolve(import.meta.dirname, "..");
 const EXT_ID = "aiti-updater";
 const targets = [
-  resolve(homedir(), ".pi", "web", "extensions", EXT_ID),
-  resolve(homedir(), ".pi", "web-dev", "extensions", EXT_ID),
+  ...deployTrees(EXT_ID).map((t) => t.dir),
 ];
 
 // 0) client bundle build (client/src/*.tsx → dist/aiti-updater-client-v2.mjs)
@@ -61,7 +61,7 @@ try {
 
 // Deploy state commit (the production extensions root is a git repo; failure is non-fatal)
 deployCommit({
-  repo: resolve(homedir(), ".pi", "web", "extensions"),
+  repo: prodExtensionsRepo(),
   name: EXT_ID,
   paths: [EXT_ID],
   log: (m) => console.log("[deploy] " + m),

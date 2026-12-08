@@ -15,16 +15,15 @@
  * 无任何定时轮询；模块内 Promise 队列串行（跨进程唯一的写入方就是本模块）。
  */
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "fs";
-import { homedir } from "os";
 import { dirname, join } from "path";
 import { runNpm } from "./installer.js";
+
+import { webRoot as sharedWebRoot } from "@aiti-ai/ext-shared/paths";
 
 // ── 目录约定（内联自 pi-web lib/ext/data-dir.ts；与 installer.ts 同款 env 覆盖）──
 
 function webRoot(): string {
-  return process.env.PI_WEB_DEV_DIST === "1"
-    ? join(homedir(), ".pi", "web-dev")
-    : join(homedir(), ".pi", "web");
+  return sharedWebRoot();
 }
 
 function extensionsRoot(): string {

@@ -19,9 +19,10 @@
 import { copyFileSync, mkdirSync, cpSync, existsSync, unlinkSync } from "node:fs";
 import { resolve, basename} from "node:path";
 import { fileURLToPath } from "node:url";
-import { homedir } from "node:os";
 import { execSync } from "node:child_process";
 import { deployCommit } from "@aiti-ai/ext-shared/deploy-commit";
+
+import { deployTrees, prodExtensionsRepo } from "@aiti-ai/ext-shared/deploy-target";
 
 // client TS 残留检查（.mjs 里是合法 JS 语法检查不报、运行时必炸；FAIL 即部署失败）
 {
@@ -41,10 +42,9 @@ try {
 }
 
 const targets = [
-  resolve(homedir(), ".pi", "web", "extensions", "aiti-ai-input"),
-  resolve(homedir(), ".pi", "web-dev", "extensions", "aiti-ai-input"),
+  ...deployTrees("aiti-ai-input").map((t) => t.dir),
 ];
-const extRepo = resolve(homedir(), ".pi", "web", "extensions");
+const extRepo = prodExtensionsRepo();
 
 for (const extDir of targets) {
   // 1) 服务端源码

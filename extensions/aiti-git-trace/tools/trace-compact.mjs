@@ -13,8 +13,9 @@
  */
 import { resolve, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { homedir } from "node:os";
 import { pathToFileURL } from "node:url";
+
+import { dataRoot } from "../_shared/paths.ts";
 
 const args = process.argv.slice(2);
 const opt = (name, dflt) => {
@@ -30,7 +31,7 @@ const MAX_MB = Number(opt("max-objects-mb", "300")) || 300;
 const { compact, collectTraceRepos, storeOk } = await import(pathToFileURL(resolve(dirname(fileURLToPath(import.meta.url)), "..", "trace-core.ts")).href); // Windows 盘符路径必须转 file:// URL
 
 // 仓根列表：位置参数优先；--all = 从扩展 configDir 收集已知仓
-const extConfigDir = opt("ext-config-dir", join(homedir(), ".pi", "web", "data", "aiti-git-trace", "config"));
+const extConfigDir = opt("ext-config-dir", join(dataRoot(), "aiti-git-trace", "config"));
 let roots = args.filter((a) => !a.startsWith("--") && !/^\d+$/.test(a)).map((r) => resolve(r));
 if (!roots.length && (has("all") || !roots.length)) {
   roots = collectTraceRepos(extConfigDir);

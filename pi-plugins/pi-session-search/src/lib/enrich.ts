@@ -26,7 +26,8 @@ export function dataDirCandidates(env: NodeJS.ProcessEnv = process.env): string[
   const out: string[] = [];
   if (env.PI_WEB_DATA_DIR && env.PI_WEB_DATA_DIR.trim()) out.push(env.PI_WEB_DATA_DIR.trim());
   out.push(join(homedir(), ".pi", "web", "data"));
-  out.push(join(homedir(), ".pi", "web-dev", "data"));
+  const devSuffix = (env.PI_WEB_DEV_DIR || "").trim();
+  out.push(join(homedir(), ".pi", devSuffix ? `web-${devSuffix}` : "web-dev", "data"));
   return out;
 }
 

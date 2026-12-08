@@ -28,6 +28,7 @@ import * as net from "node:net";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { homedir, platform } from "node:os";
+import { extDir, extensionsRoot, prodWebRoot } from "@aiti-ai/ext-shared/paths";
 import { createHash } from "node:crypto";
 import * as bridge from "./acp-bridge.ts";
 import { readConfigFile } from "./config.ts";
@@ -50,7 +51,7 @@ export function setDataDir(d: string) {
   bridge.setRegistryDir(_dataDir);
 }
 function dataDir(): string {
-  return _dataDir || path.join(homedir(), ".pi", "web", "data", "aiti-channels", "cache");
+  return _dataDir || extDir("aiti-channels").cache;
 }
 let _configPath = "";
 export function setConfigPath(p: string) { _configPath = p || ""; }
@@ -81,9 +82,17 @@ function projectAgentOptsFor(cwd: string, configPath: string): { backend?: strin
 }
 
 
-/** 连接器稳定路径：部署后固定在 prod 扩展目录（config.toml cmd 用；cc-connect 与 dev/prod 共享） */
+/**
+ * Connector binary path passed to cc-connect's config.toml.
+ *
+ * Resolved from the active extension layer (so an isolated instance uses its own copy), with
+ * the production layer as a fallback: the connector is shared by dev and prod, and a dev
+ * instance that was not deployed with bin/ must still find the production copy.
+ */
 export function connectorBin(): string {
-  return path.join(homedir(), ".pi", "web", "extensions", "aiti-channels", "bin", "aiti-acp-connector.mjs");
+  const active = path.join(extensionsRoot(), "aiti-channels", "bin", "aiti-acp-connector.mjs");
+  if (fs.existsSync(active)) return active;
+  return path.join(prodWebRoot(), "extensions", "aiti-channels", "bin", "aiti-acp-connector.mjs");
 }
 
 /**

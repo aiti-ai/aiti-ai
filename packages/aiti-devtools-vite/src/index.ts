@@ -11,9 +11,8 @@
  */
 import { createHash } from "node:crypto";
 import { join } from "node:path";
-import { homedir } from "node:os";
 import type { Plugin, ViteDevServer, IndexHtmlTransformContext } from "vite";
-import { createBridge, connectBridge, resolveEndpoints, registerMcp, loadAssets, htmlInjectMiddleware, type ResolvedEndpoints, type StaticFile } from "@aiti-ai/aiti-devtools-core";
+import { createBridge, connectBridge, resolveEndpoints, registerMcp, loadAssets, htmlInjectMiddleware, bridgeDataDir, type ResolvedEndpoints, type StaticFile } from "@aiti-ai/aiti-devtools-core";
 
 export interface AitiDevtoolsMcpOptions {
   /** 启动自动注册 MCP 到 agent 工具（默认 true） */
@@ -77,7 +76,7 @@ export function aitiDevtools(opts: AitiDevtoolsOptions = {}): Plugin {
   const name = opts.name || "aiti-devtools";
   const log = opts.log || ((l: string) => console.log(l));
   // 桥数据目录：opts.dataDir → AITI_BRIDGE_DATA_DIR（与独立桥同款 env；未设 = ~/.pi/aiti-bridge 原行为）
-  const dataDir = opts.dataDir || process.env.AITI_BRIDGE_DATA_DIR || join(homedir(), ".pi", "aiti-bridge");
+  const dataDir = opts.dataDir || process.env.AITI_BRIDGE_DATA_DIR || bridgeDataDir();
   const staticFiles = loadAssets(opts.assetsDir);
   const bridge = createBridge(dataDir, { name } as never);
 

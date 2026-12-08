@@ -20,8 +20,8 @@
 import { createHash } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { connect } from "node:net";
-import { homedir } from "node:os";
 import { join } from "node:path";
+import { piAgentStarterDir } from "../pi-agent-dir.ts";
 import { CH_CTRL, FrameParser, decodeControl, encodeControl, type Frame } from "./wire.ts";
 
 export type RunnerKind = "systemd-run" | "plain" | "windows-cim";
@@ -63,7 +63,7 @@ export type SessionEntry = {
 
 /** Agent-starter root — shared by every pi-web instance of this user. */
 export function starterRoot(): string {
-  return process.env.PI_AGENT_STARTER_DIR || join(homedir(), ".pi", "agent", "agent-starter");
+  return piAgentStarterDir();
 }
 
 export function registryDir(): string {

@@ -17,16 +17,16 @@
  */
 import { copyFileSync, cpSync, mkdirSync, existsSync } from "node:fs";
 import { resolve } from "node:path";
-import { homedir } from "node:os";
 import { execSync } from "node:child_process";
 import { deployCommit } from "@aiti-ai/ext-shared/deploy-commit";
 
+import { deployTrees, prodExtensionsRepo } from "@aiti-ai/ext-shared/deploy-target";
+
 const root = resolve(import.meta.dirname, "..");
 const targets = [
-  resolve(homedir(), ".pi", "web", "extensions", "aiti-sysmon"),
-  resolve(homedir(), ".pi", "web-dev", "extensions", "aiti-sysmon"),
+  ...deployTrees("aiti-sysmon").map((t) => t.dir),
 ];
-const extRepo = resolve(homedir(), ".pi", "web", "extensions");
+const extRepo = prodExtensionsRepo();
 
 // 0) client bundle
 console.log("[deploy] building JSX client bundle…");

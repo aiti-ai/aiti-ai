@@ -19,6 +19,8 @@ import fs from "node:fs";
 import path from "node:path";
 import os from "node:os";
 
+import { dataRoot } from "../_shared/paths.ts";
+
 const args = process.argv.slice(2);
 const cmd = args[0];
 const cwd = path.resolve(args[1] && !args[1].startsWith("--") ? args[1] : process.cwd());
@@ -28,7 +30,7 @@ const days = Number(flag("--days", 30));
 
 const configDir = process.env.PI_WEB_DATA_DIR
   ? path.join(path.resolve(process.env.PI_WEB_DATA_DIR), "aiti-git-trace", "config")
-  : path.join(os.homedir(), ".pi", "web", "data", "aiti-git-trace", "config");
+  : path.join(dataRoot(), "aiti-git-trace", "config");
 
 function git(gitDir, workTree, gitArgs) {
   return execFileSync("git", [

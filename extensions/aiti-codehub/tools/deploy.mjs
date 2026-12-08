@@ -7,16 +7,16 @@
  */
 import { copyFileSync, cpSync, existsSync, mkdirSync, readdirSync, statSync } from "node:fs";
 import { execFileSync } from "node:child_process";
-import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { devExtensionsRepo, prodExtensionsRepo } from "@aiti-ai/ext-shared/deploy-target";
 
 const root = resolve(fileURLToPath(new URL("..", import.meta.url)));
 const name = "aiti-codehub";
 const PROD = process.argv.includes("--prod");
 const targets = [
-  { name: "dev", dir: resolve(homedir(), ".pi", "web-dev", "extensions", name) },
-  ...(PROD ? [{ name: "prod", dir: resolve(homedir(), ".pi", "web", "extensions", name) }] : []),
+  { name: "dev", dir: resolve(devExtensionsRepo(), name) },
+  ...(PROD ? [{ name: "prod", dir: resolve(prodExtensionsRepo(), name) }] : []),
 ];
 
 console.log("[deploy] build client…");

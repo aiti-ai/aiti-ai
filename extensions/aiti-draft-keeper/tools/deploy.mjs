@@ -12,6 +12,8 @@ import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { homedir } from "node:os";
 
+import { prodExtensionsRepo, devExtensionsRepo } from "@aiti-ai/ext-shared/deploy-target";
+
 // client TS 残留检查（.mjs 里是合法 JS 语法检查不报、运行时必炸；FAIL 即部署失败）
 {
   const { checkClientDir } = await import("@aiti-ai/ext-shared/check-client");
@@ -20,8 +22,8 @@ import { homedir } from "node:os";
 
 const root = resolve(import.meta.dirname, "..");
 const targets = [
-  resolve(homedir(), ".pi/web/extensions/aiti-draft-keeper"),
-  resolve(homedir(), ".pi/web-dev/extensions/aiti-draft-keeper"),
+  resolve(prodExtensionsRepo(), "aiti-draft-keeper"),
+  resolve(devExtensionsRepo(), "aiti-draft-keeper"),
 ];
 for (const dir of targets) {
   mkdirSync(resolve(dir, "dist"), { recursive: true });
@@ -33,7 +35,7 @@ for (const dir of targets) {
 }
 
 // 部署状态 commit（无变更跳过；失败不阻断）——crash-rescue #9：纯 mjs 扩展也可回滚
-deployCommit({ repo: resolve(homedir(), ".pi", "web", "extensions"), name: "aiti-draft-keeper", paths: ["aiti-draft-keeper"], ident: true, log: (m) => console.log("[deploy] " + m) });
+deployCommit({ repo: prodExtensionsRepo(), name: "aiti-draft-keeper", paths: ["aiti-draft-keeper"], ident: true, log: (m) => console.log("[deploy] " + m) });
 console.log("[deploy] 完成。生效：POST /api/extensions/reload 或重启 pi-web");
 
 // ── 双实例热重载（basePath 双 env 按机器设值）——允许失败：服务未启动/共享模块缺失仅提示，不影响 deploy 退出码 ──

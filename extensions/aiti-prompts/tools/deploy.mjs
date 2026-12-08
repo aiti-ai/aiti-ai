@@ -17,9 +17,10 @@
 import { copyFileSync, mkdirSync, existsSync, cpSync } from "node:fs";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { homedir } from "node:os";
 import { execSync } from "node:child_process";
 import { deployCommit } from "@aiti-ai/ext-shared/deploy-commit";
+
+import { deployTrees, prodExtensionsRepo } from "@aiti-ai/ext-shared/deploy-target";
 
 // client TS 残留检查（.mjs 里是合法 JS 语法检查不报、运行时必炸；FAIL 即部署失败）
 {
@@ -29,10 +30,9 @@ import { deployCommit } from "@aiti-ai/ext-shared/deploy-commit";
 
 const root = resolve(import.meta.dirname, ".."); // pi-web-ext/aiti-prompts
 const targets = [
-  resolve(homedir(), ".pi", "web", "extensions", "aiti-prompts"),
-  resolve(homedir(), ".pi", "web-dev", "extensions", "aiti-prompts"),
+  ...deployTrees("aiti-prompts").map((t) => t.dir),
 ];
-const extRepo = resolve(homedir(), ".pi", "web", "extensions");
+const extRepo = prodExtensionsRepo();
 
 // 0) 客户端 bundle 构建（client/src/*.tsx → client/aiti-prompts-client.mjs）
 console.log("[deploy] 构建 JSX client bundle…");

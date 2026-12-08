@@ -1,3 +1,4 @@
+import { agentDir } from "@aiti-ai/ext-shared/paths";
 /**
  * aiti-subagents —— 子代理扩展（pi-subagents 的 pi-web 适配版）
  *
@@ -54,7 +55,7 @@ function requestStopInline(runId, reason) {
 
 // ── fork Fleet 详情聚合（内联；依赖 jiti 子模块缓存规避，同上）──
 function agentDirInline() {
-  return process.env.PI_CODING_AGENT_DIR || path.join(require("node:os").homedir(), ".pi", "agent");
+  return agentDir();
 }
 function readRegistryInline() {
   try {
@@ -1067,8 +1068,7 @@ export default {
       // user 覆盖/自定义=<agentDir>/agents/*.md，上游 discoverAgents 的 user scope 优先级更高）
       if (p[0] === "agents") {
         try {
-          const os = require("node:os");
-          const agentDir = process.env.PI_CODING_AGENT_DIR || path.join(os.homedir(), ".pi", "agent");
+          const agentDir = agentDirInline();
           // builtin agents 目录多候选：pi packages 布局 → env 覆盖 → 全局 node_modules
           const builtinDirs = [
             ...(process.env.PI_SUBAGENTS_PACKAGE_DIR ? [path.join(process.env.PI_SUBAGENTS_PACKAGE_DIR, "agents")] : []),

@@ -25,6 +25,7 @@ import { writeFile } from "node:fs/promises";
 import type { ChildProcess } from "node:child_process";
 import { governanceEnv } from "./external-governance.ts";
 import { agentSpawnEnv, spawnEnvFeature, spawnDisplayEnvFeature, spawnCommandFeature, spawnArgsPrefixFeature, captureSpawnEnvFeatures, spawnFeatureI18nEn } from "@aiti-ai/ext-shared/agent-spawn-env";
+import { modelsJsonPath } from "@aiti-ai/ext-shared/paths";
 import type { LaunchOverride } from "@aiti-ai/ext-shared/agent-spawn-env";
 // Queue shared implementation layer (authoritative source pi-web-ext/_shared/backend-queue.ts; copy deployed with the extension — changes must be synced both ways)
 import { createBackendQueueSupport, createQueueFilePersistence, migrateQueueSidecar } from "@aiti-ai/ext-shared/backend-queue";
@@ -145,8 +146,7 @@ const ACME_GATEWAY_ENABLED = true;
 function piCatalogSnapshot(): unknown {
   if (zcodePiPool && Date.now() - zcodePiPool.at < 30_000) return zcodePiPool.models;
   try {
-    const agentDir = process.env.PI_CODING_AGENT_DIR || `${process.env.HOME || ""}/.pi/agent`;
-    const file = join(agentDir, "models.json");
+    const file = modelsJsonPath();
     if (existsSync(file)) {
       const models = JSON.parse(readFileSync(file, "utf8"));
       zcodePiPool = { at: Date.now(), models };

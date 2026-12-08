@@ -31,6 +31,8 @@ const execFileAsync = promisify(execFile);
 // removal happens only after a successful install).
 import { lintExtensionDir } from "@aiti-ai/ext-shared/check-client";
 
+import { webRoot as sharedWebRoot } from "@aiti-ai/ext-shared/paths";
+
 function checkEntryClient(entryDir: string): void {
   const { files, violations } = lintExtensionDir(entryDir);
   const fails = violations.filter((v) => v.level === "FAIL");
@@ -60,9 +62,7 @@ function requireYauzl(): { fromBuffer(buf: Buffer, cb: (err: Error | null, zip: 
 // ── 目录约定（内联自 pi-web lib/ext/data-dir.ts；env 覆盖优先） ──
 
 function webRoot(): string {
-  return process.env.PI_WEB_DEV_DIST === "1"
-    ? join(homedir(), ".pi", "web-dev")
-    : join(homedir(), ".pi", "web");
+  return sharedWebRoot();
 }
 
 function extensionsRoot(): string {

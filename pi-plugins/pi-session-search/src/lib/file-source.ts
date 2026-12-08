@@ -33,7 +33,19 @@ export interface SessionFileInfo {
 export function sessionsRoot(ctxSessionDir?: string): string {
   return process.env.PI_CODING_AGENT_SESSION_DIR
     || ctxSessionDir
-    || join(homedir(), ".pi", "agent", "sessions");
+    || join(agentDir(), "sessions");
+}
+
+/**
+ * pi agent dir (PI_CODING_AGENT_DIR with pi's `~` expansion). Inlined: this is a
+ * standalone pi package and must not depend on the pi-web shared layer.
+ */
+function agentDir(env: NodeJS.ProcessEnv = process.env): string {
+  const configured = env.PI_CODING_AGENT_DIR;
+  if (!configured) return join(homedir(), ".pi", "agent");
+  if (configured === "~") return homedir();
+  if (configured.startsWith("~/") || configured.startsWith("~\\")) return join(homedir(), configured.slice(2));
+  return configured;
 }
 
 /** Sanitize a numeric tool parameter: non-finite input (NaN from bad LLM JSON)

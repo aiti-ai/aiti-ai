@@ -9,15 +9,15 @@
 import { copyFileSync, mkdirSync, cpSync } from "node:fs";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { homedir } from "node:os";
 import { deployCommit } from "@aiti-ai/ext-shared/deploy-commit";
+
+import { deployTrees, prodExtensionsRepo } from "@aiti-ai/ext-shared/deploy-target";
 
 const root = resolve(import.meta.dirname, ".."); // pi-web-ext/aiti-backup
 const targets = [
-  resolve(homedir(), ".pi", "web", "extensions", "aiti-backup"),
-  resolve(homedir(), ".pi", "web-dev", "extensions", "aiti-backup"),
+  ...deployTrees("aiti-backup").map((t) => t.dir),
 ];
-const extRepo = resolve(homedir(), ".pi", "web", "extensions");
+const extRepo = prodExtensionsRepo();
 
 const files = ["index.ts", "package.json", "icon.svg"];
 const dirs = ["lib", "bin"];

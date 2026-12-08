@@ -8,9 +8,10 @@
 import { cpSync, rmSync, mkdirSync, existsSync } from "node:fs";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { homedir } from "node:os";
 import { execSync } from "node:child_process";
 import { deployCommit } from "@aiti-ai/ext-shared/deploy-commit";
+
+import { prodExtensionsRepo, devExtensionsRepo } from "@aiti-ai/ext-shared/deploy-target";
 
 // client TS 残留检查（.mjs 里是合法 JS 语法检查不报、运行时必炸；FAIL 即部署失败）
 {
@@ -36,8 +37,8 @@ if (!existsSync(bundle)) {
 
 // 1) 拷贝 index.ts + lib/server（api 依赖）+ package.json + bundle 到两个扩展根
 const targets = [
-  resolve(homedir(), ".pi/web/extensions/aiti-provider-usage"),
-  resolve(homedir(), ".pi/web-dev/extensions/aiti-provider-usage"),
+  resolve(prodExtensionsRepo(), "aiti-provider-usage"),
+  resolve(devExtensionsRepo(), "aiti-provider-usage"),
 ];
 for (const dir of targets) {
   mkdirSync(resolve(dir, "dist"), { recursive: true });
@@ -54,7 +55,7 @@ for (const dir of targets) {
 }
 
 // 2) 部署状态提交（生产根是 git 仓库；失败不影响部署）
-const extRepo = resolve(homedir(), ".pi", "web", "extensions");
+const extRepo = prodExtensionsRepo();
 deployCommit({ repo: extRepo, name: "aiti-provider-usage", paths: ["aiti-provider-usage"], log: (m) => console.log("[deploy] " + m) });
 
 console.log("[deploy] 完成。生效：POST /api/extensions/reload");

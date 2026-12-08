@@ -45,9 +45,13 @@ export function defaultSettingsFiles({ agentDir, cwd = process.cwd() } = {}) {
   return [join(agentDir, "settings.json"), join(cwd, ".pi", "settings.json")];
 }
 
-/** Resolve the pi agent dir the same way pi does (PI_CODING_AGENT_DIR wins). */
+/** Resolve the pi agent dir the same way pi does (PI_CODING_AGENT_DIR wins, `~` expanded). */
 export function defaultAgentDir(env = process.env) {
-  return env.PI_CODING_AGENT_DIR || join(homedir(), ".pi", "agent");
+  const configured = env.PI_CODING_AGENT_DIR;
+  if (!configured) return join(homedir(), ".pi", "agent");
+  if (configured === "~") return homedir();
+  if (configured.startsWith("~/") || configured.startsWith("~\\")) return join(homedir(), configured.slice(2));
+  return configured;
 }
 
 /** Strip the version suffix of an npm spec, keeping the leading scope `@`. */

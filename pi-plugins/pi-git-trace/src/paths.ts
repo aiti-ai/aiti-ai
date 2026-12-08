@@ -7,7 +7,11 @@ import crypto from "node:crypto";
 export function resolveDataDir(env: NodeJS.ProcessEnv = process.env): string {
   const override = env.PI_WEB_DATA_DIR;
   if (override && override.trim()) return path.resolve(override);
-  return path.join(os.homedir(), ".pi", "web", "data");
+  const devSuffix = (env.PI_WEB_DEV_DIR || "").trim();
+  const web = env.PI_WEB_DEV_DIST === "1"
+    ? path.join(os.homedir(), ".pi", devSuffix ? `web-${devSuffix}` : "web-dev")
+    : path.join(os.homedir(), ".pi", "web");
+  return path.join(web, "data");
 }
 
 /** 本扩展的全部可写元数据根（台账、workspace 配置；§3.6：不依赖 store 存在） */

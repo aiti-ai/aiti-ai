@@ -7,14 +7,15 @@
  */
 import { cpSync, mkdirSync } from "node:fs";
 import { resolve } from "node:path";
-import { homedir } from "node:os";
 import { deployCommit } from "@aiti-ai/ext-shared/deploy-commit";
+
+import { prodExtensionsRepo, devExtensionsRepo } from "@aiti-ai/ext-shared/deploy-target";
 
 const root = resolve(import.meta.dirname, "..");
 
 const targets = [
-  resolve(homedir(), ".pi/web/extensions/aiti-ark-usage"),
-  resolve(homedir(), ".pi/web-dev/extensions/aiti-ark-usage"),
+  resolve(prodExtensionsRepo(), "aiti-ark-usage"),
+  resolve(devExtensionsRepo(), "aiti-ark-usage"),
 ];
 for (const dir of targets) {
   mkdirSync(resolve(dir, "lib"), { recursive: true });
@@ -29,7 +30,7 @@ for (const dir of targets) {
   console.log(`[deploy] → ${dir}`);
 }
 
-const extRepo = resolve(homedir(), ".pi", "web", "extensions");
+const extRepo = prodExtensionsRepo();
 
 // Icons: sync every icons/<name>.svg the manifest references (the top-level icon
 // lives in the shared line-icon library; deploy-all also does it centrally).

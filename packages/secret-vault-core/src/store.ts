@@ -27,7 +27,20 @@ import {
 } from "./crypto.ts";
 import { createKeychain, type KeychainLike } from "./keychain.ts";
 
-export const DEFAULT_VAULT_DIR = join(homedir(), ".pi", "agent", "secret-vault");
+/**
+ * pi agent dir (PI_CODING_AGENT_DIR with pi's `~` expansion). Inlined because this is a
+ * published package and must not depend on the pi-web shared layer; the same rules live in
+ * @aiti-ai/ext-shared/paths (agentDir) for extension code.
+ */
+function defaultAgentDir(): string {
+  const configured = process.env.PI_CODING_AGENT_DIR;
+  if (!configured) return join(homedir(), ".pi", "agent");
+  if (configured === "~") return homedir();
+  if (configured.startsWith("~/") || configured.startsWith("~\\")) return join(homedir(), configured.slice(2));
+  return configured;
+}
+
+export const DEFAULT_VAULT_DIR = join(defaultAgentDir(), "secret-vault");
 export const MASTER_KEY_FILE = "master.key";
 export const MODE_FILE = "config.json";
 export const GLOBAL_FILE = "global.json";

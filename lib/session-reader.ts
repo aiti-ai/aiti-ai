@@ -4,10 +4,10 @@ import {
   getAgentDir,
 } from "@earendil-works/pi-coding-agent";
 import { closeSync, existsSync, fstatSync, openSync, readFileSync, readSync, readdirSync, statSync, watch, type Dirent, type Stats } from "fs";
-import { homedir } from "node:os";
 import { open as openFileAsync, readdir } from "fs/promises";
 import { basename, dirname, isAbsolute, join, normalize as normalizePath, relative, resolve as resolvePath, sep } from "path";
 import { writePrivateFileAtomicSync } from "./atomic-file.ts";
+import { piBridgeRegistryPath } from "./pi-agent-dir.ts";
 import type { AgentMessage, ImageContent, SessionEntry, SessionHeader, SessionInfo, SessionContext, SourceImageContent } from "./types.ts";
 import { normalizeToolCalls } from "./normalize.ts";
 import { withoutMessageSignatures } from "./message-signatures.ts";
@@ -1350,9 +1350,7 @@ export async function findSessionHeaderById(sessionId: string): Promise<SessionH
  */
 export async function findBridgeSessionFileById(sessionId: string): Promise<string | null> {
   if (!/^[0-9a-f-]{36}$/.test(sessionId)) return null;
-  const registryPath =
-    process.env.PI_BRIDGE_REGISTRY
-    ?? join(process.env.PI_CODING_AGENT_DIR || join(homedir(), ".pi", "agent"), "bridge-registry.json");
+  const registryPath = piBridgeRegistryPath();
   try {
     const raw = readFileSync(registryPath, "utf8");
     const reg = JSON.parse(raw) as Record<string, unknown>;

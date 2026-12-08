@@ -13,6 +13,8 @@
 import { existsSync, statSync, openSync, readSync, closeSync, readFileSync, writeFileSync, watch, type FSWatcher } from "node:fs";
 import path from "node:path";
 import { createRequire } from "node:module";
+import { agentDir as piAgentDir } from "@aiti-ai/ext-shared/paths";
+
 /** 每次加载清掉 core.cjs 的 require 缓存（热重载后能拿到新逻辑；jiti 的 require.cache 是空对象，须用原生 createRequire 的缓存） */
 function loadCore() {
   const nativeRequire = createRequire(import.meta.url);
@@ -46,13 +48,10 @@ const tailPending = new Set<string>(); // 待增量读的文件名
 
 function modelUsageDir(): string {
   if (process.env.PMC_USAGE_FILE) return path.dirname(core.expandPath(process.env.PMC_USAGE_FILE));
-  const home = process.env.HOME || process.env.USERPROFILE || "";
-  // agentDir：PI_CODING_AGENT_DIR 优先（Docker/Windows 数据根独立于 ~/.pi）；未设 = 旧 PI_DIR / ~/.pi/agent 链原行为
-  const agentDir = process.env.PI_CODING_AGENT_DIR
-    ? core.expandPath(process.env.PI_CODING_AGENT_DIR)
-    : process.env.PI_DIR
-      ? path.join(core.expandPath(process.env.PI_DIR), "agent")
-      : path.join(home, ".pi", "agent");
+  // agentDir: PI_CODING_AGENT_DIR first (pi's own resolution), then the legacy PI_DIR/agent chain.
+  const agentDir = process.env.PI_DIR
+    ? path.join(core.expandPath(process.env.PI_DIR), "agent")
+    : piAgentDir();
   return path.join(agentDir, "model-usage");
 }
 function tailOffsetsFile() { return path.join(path.dirname(configDir), "cache", "runtime-tail.json"); } // 数据分层：cache 在 <extRoot> 下

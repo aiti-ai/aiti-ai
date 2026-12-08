@@ -8,15 +8,15 @@
  */
 import { copyFileSync, cpSync, mkdirSync, existsSync } from "node:fs";
 import { resolve } from "node:path";
-import { homedir } from "node:os";
 import { deployCommit } from "@aiti-ai/ext-shared/deploy-commit";
+
+import { deployTrees, prodExtensionsRepo } from "@aiti-ai/ext-shared/deploy-target";
 
 const root = resolve(import.meta.dirname, ".."); // pi-web-ext/aiti-append-system
 const targets = [
-  resolve(homedir(), ".pi", "web", "extensions", "aiti-append-system"),
-  resolve(homedir(), ".pi", "web-dev", "extensions", "aiti-append-system"),
+  ...deployTrees("aiti-append-system").map((t) => t.dir),
 ];
-const extRepo = resolve(homedir(), ".pi", "web", "extensions");
+const extRepo = prodExtensionsRepo();
 
 for (const extDir of targets) {
   mkdirSync(extDir, { recursive: true });

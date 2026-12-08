@@ -31,11 +31,11 @@ export function dbCandidates(): string[] {
   const out: string[] = [];
   if (process.env.PI_SESSION_SEARCH_DB) out.push(process.env.PI_SESSION_SEARCH_DB);
   const home = homedir();
-  if (process.env.PI_WEB_DATA_DIR) {
-    out.push(join(process.env.PI_WEB_DATA_DIR, "session-manager", "cache", "index.sqlite"));
-  }
-  out.push(join(home, ".pi", "web", "data", "session-manager", "cache", "index.sqlite"));
-  out.push(join(home, ".pi", "web-dev", "data", "session-manager", "cache", "index.sqlite"));
+  const indexUnder = (root: string) => join(root, "session-manager", "cache", "index.sqlite");
+  if (process.env.PI_WEB_DATA_DIR) out.push(indexUnder(process.env.PI_WEB_DATA_DIR));
+  const devSuffix = (process.env.PI_WEB_DEV_DIR || "").trim();
+  out.push(indexUnder(join(home, ".pi", "web", "data")));
+  out.push(indexUnder(join(home, ".pi", devSuffix ? `web-${devSuffix}` : "web-dev", "data")));
   return out;
 }
 

@@ -11,9 +11,10 @@
 import { copyFileSync, mkdirSync, existsSync } from "node:fs";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { homedir } from "node:os";
 import { execSync } from "node:child_process";
 import { deployCommit } from "@aiti-ai/ext-shared/deploy-commit";
+
+import { deployTrees, prodExtensionsRepo } from "@aiti-ai/ext-shared/deploy-target";
 
 // client TS residue check (.mjs hides bad TS syntax from syntax checks; it explodes at runtime)
 {
@@ -23,10 +24,9 @@ import { deployCommit } from "@aiti-ai/ext-shared/deploy-commit";
 
 const root = resolve(import.meta.dirname, "..");
 const targets = [
-  resolve(homedir(), ".pi", "web", "extensions", "aiti-feedback"),
-  resolve(homedir(), ".pi", "web-dev", "extensions", "aiti-feedback"),
+  ...deployTrees("aiti-feedback").map((t) => t.dir),
 ];
-const extRepo = resolve(homedir(), ".pi", "web", "extensions");
+const extRepo = prodExtensionsRepo();
 
 console.log("[deploy] build JSX client bundle…");
 try {
