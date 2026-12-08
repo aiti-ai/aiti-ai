@@ -4108,7 +4108,21 @@ function ExtensionCustomPanel({
   const sendExtraKey = (key: TerminalExtraKey) => onInput(request, terminalExtraKeySequence(key, consumeModifiers(), false));
 
   useEffect(() => {
-    if (!collapsed && !card) inputRef.current?.focus();
+    if (collapsed || card) return;
+    // A panel can arrive with the page (a reload while a request is parked, or the session
+    // opened from a link): the composer mounts in the same commit and its autofocus can run
+    // after this effect, leaving the keys with the composer while the panel looks dead.
+    // Take focus back on the next frame — twice at most, never a loop.
+    inputRef.current?.focus();
+    const first = requestAnimationFrame(() => {
+      inputRef.current?.focus();
+      requestAnimationFrame(() => {
+        const active = document.activeElement;
+        const mine = inputRef.current;
+        if (mine && active && active !== mine && active.tagName === "TEXTAREA") mine.focus();
+      });
+    });
+    return () => cancelAnimationFrame(first);
   }, [card, collapsed]);
 
   return (
