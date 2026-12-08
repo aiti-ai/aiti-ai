@@ -63,7 +63,6 @@
     "test:terminal": "node e2e/terminal.mjs",
     "test:e2e": "node e2e/run.mjs",
     "test": "node --experimental-strip-types --test --test-force-exit \"app/**/*.test.mjs\" \"bin/**/*.test.mjs\" \"components/**/*.test.mjs\" \"hooks/**/*.test.mjs\" \"lib/**/*.test.mjs\" \"public/**/*.test.mjs\" \"scripts/**/*.test.mjs\"",
-    "release": "npm version patch --no-git-tag-version && npm run build && npm publish --access public",
     "prepack": "node scripts/sanitize-npm-package.mjs",
     "check:pi-plugin-pins": "node scripts/check-pi-plugin-pins.mjs",
     "local": "node scripts/local.mjs",

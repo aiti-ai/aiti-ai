@@ -24,14 +24,14 @@ REPO_ROOT="$(cd "$HERE/.." && pwd)"
 PI_WEB_SRC="${PI_WEB_SRC:-$REPO_ROOT}"           # app sources = repo root
 PI_WEB_EXT_SRC="${PI_WEB_EXT_SRC:-$REPO_ROOT/extensions}"  # extensions = the ported mirror in this repo
 PACKAGES_SRC="${PACKAGES_SRC:-$REPO_ROOT/packages}"        # the aiti-bridge chain
-PI_EXT_SRC="${PI_EXT_SRC:-$REPO_ROOT/pi-plugins}"          # pi plugins (models-combo/git-trace/plan-sandbox; the qoder-family private plugins stay in the private source repo, not here)
+PI_EXT_SRC="${PI_EXT_SRC:-$REPO_ROOT/pi-plugins}"          # pi plugins (models-combo/git-trace/plan-sandbox; the qoder-family plugins are not part of this build)
 
 TARGET="core"
 TAG=""
 PLATFORM=""
 CN=0
 PRIVREG="${AITI_PRIVATE_REGISTRY:-}"
-NPM_REG="${NPM_REG:-}"   # override the global registry (when the private source is a proxying repo it can be used directly, covering public + private deps)
+NPM_REG="${NPM_REG:-}"   # override the global registry (a mirror or a registry that proxies both public and private deps)
 GH_ACCEL_CLI=""; GITEE_BINS_CLI=""; JUSTGET_VERSION_CLI=""
 while [[ $# -gt 0 ]]; do
   case "$1" in

@@ -13,7 +13,7 @@
 //   • fork-intentional  → note it in the PR/commit message, move on
 //   • merge loss        → restore the upstream form (and re-check the pinned guards)
 // Pair it with the pins: ChatInput.mobile-send / ChatInput.composer-shrink-chain /
-// AppShell.topbar-dedup / AppShell.mobile-toolbar — see the merge guard notes in the private source workspace.
+// AppShell.topbar-dedup / AppShell.mobile-toolbar — see docs/fork-divergences.md.
 
 import { execSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
@@ -91,5 +91,5 @@ for (const file of files) {
 }
 
 console.log(hadMissing
-  ? "\nReview each MISS: fork-intentional rewrite vs merge loss (see the merge guard notes in the private source workspace)."
+  ? "\nReview each MISS: fork-intentional rewrite vs merge loss (see docs/fork-divergences.md)."
   : "\nAll upstream net-new lines are present in the working tree.");

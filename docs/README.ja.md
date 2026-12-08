@@ -2,13 +2,15 @@
 
 [English](https://github.com/aiti-ai/aiti-ai/blob/main/README.md) | [简体中文](https://github.com/aiti-ai/aiti-ai/blob/main/docs/README.zh-CN.md) | [Русский](https://github.com/aiti-ai/aiti-ai/blob/main/docs/README.ru.md)
 
+> この翻訳は上流由来のもので、内容は English と 简体中文 を正とします。新しい節はここには追加されません。
+
 **AITI Web**（`@aiti-ai/pi-web`）は、[pi コーディングエージェント](https://github.com/earendil-works/pi) 向けのブラウザーワークベンチで、[aiti](https://aiti.pw/) ツールエコシステムの基盤です：ページインジェクション型 AI デバッグツール、AI エージェント向け MCP ブリッジ、そして拡大を続けるバンドル拡張機能ライブラリ。
 
 デモのソースは [aiti-ai/aiti-demos](https://github.com/aiti-ai/aiti-demos) にあります。リポジトリ内の旧 `demo/` ディレクトリは削除され、このリポジトリではビルドしません。
 
 ### なぜフォークしたのか
 
-上流の [pi-web](https://github.com/agegr/pi-web) は pi の優れたローカル UI ですが、完全な AI 開発ワークベンチには UI だけでは不十分です：拡張機能ランタイム、git とキューを取り巻くセッションツール、ローカルポートを共有するサービストンネル、ページレベルのデバッグインジェクション、AI ↔ ページ ↔ IDE の深い連携が必要です。上流のアーキテクチャではこれらの層のための余地がなかったため、このフォークではそれらを **63 以上のバンドル拡張機能**としてパッケージに同梱しています。`npm i -g @aiti-ai/pi-web` するだけでワークベンチ全体が揃い、拡張機能を個別にインストールする必要はありません。
+上流の [pi-web](https://github.com/agegr/pi-web) は pi の優れたローカル UI ですが、完全な AI 開発ワークベンチには UI だけでは不十分です：拡張機能ランタイム、git とキューを取り巻くセッションツール、ローカルポートを共有するサービストンネル、ページレベルのデバッグインジェクション、AI ↔ ページ ↔ IDE の深い連携が必要です。上流のアーキテクチャではこれらの層のための余地がなかったため、このフォークではそれらを **70 以上のバンドル拡張機能**としてパッケージに同梱しています。`npm i -g @aiti-ai/pi-web` するだけでワークベンチ全体が揃い、拡張機能を個別にインストールする必要はありません。
 
 エンジンは pi のまま（JSONL セッションとローカル設定を共有）なので、上流のドキュメントの内容はそのまま適用されます。ドキュメント、プロダクトマップ、フォークの経緯は [aiti.pw](https://aiti.pw/) をご覧ください。
 
@@ -110,7 +112,7 @@ PI_WEB_PASSWORD='十分に長いランダムなパスワード' pi-web --hostnam
 
 ### Docker
 
-リリースごとに `ghcr.io/aiti-ai/aiti-ai` へイメージを公開しています。イメージ、Compose の例、保持すべきボリュームについては [Running Pi Web in Docker](./docker.md) を参照してください。
+リリースごとに `core` / `full` イメージを Docker Hub（`aitiai/pi-web`）、GHCR、Alibaba Cloud ACR へ公開し、薄い GHCR イメージ `ghcr.io/aiti-ai/aiti-ai` も公開します。公式イメージ（ポート、ボリューム、フェーズ）は [docker/README.ja.md](../docker/README.ja.md) を、このチェックアウトからアプリケーションイメージをビルドして Compose で実行する方法は [Running Pi Web in Docker](./docker.md) を参照してください。
 
 ### HTTP プロキシ
 

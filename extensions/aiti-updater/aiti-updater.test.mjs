@@ -1819,7 +1819,7 @@ test("POST /prefetch/cancel: 409 when nothing runs, cancel when a lock pid exist
 
 // ============================================================================
 // service-manager selection: matrix / incumbent fingerprint / guards
-// (方案 docs/plans/2026-12-03-win-svchost-default-service-manager.md)
+// (design: docs/agents/service-manager-selection.md)
 // ============================================================================
 
 const { managerFromPathName, buildManagerMatrix, incumbentManagerId, mergeSettingsFields, winSvchostProvidedAt, isAdminToken, nssmLocallyResolvable } = mod;

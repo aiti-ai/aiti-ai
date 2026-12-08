@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
  * Cold-vs-live history diff (plan §8.2). Run against a dev instance whose
- * extensions root is THIS worktree (see docs in pi-work):
+ * extensions root is THIS worktree (see docs/index.md):
  *
  *   PI_WEB_BASE=http://127.0.0.1:30147 node scripts/cold-read-diff.mjs <session-id> [...]
  *

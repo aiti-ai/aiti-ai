@@ -4,7 +4,7 @@
 // and updates the aiti-docs stable-channel record (aiti.pw/releases.json).
 //
 // Run it AFTER the release is verified locally (chrome devtools MCP smoke etc.) —
-// this script is step ⑦ of the release order (pi-work AGENTS.md / AGENTS.md).
+// this script is the promote step of the release order (docs/release.md).
 //
 // Sandbox testing: exercise channel logic against a throwaway registry from
 // `scripts/sandbox-npm-registry.mjs` (http://127.0.0.1:4899), never the shared private

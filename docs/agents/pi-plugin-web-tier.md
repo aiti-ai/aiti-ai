@@ -8,7 +8,7 @@ Files: `lib/ext/pi-plugin-tier.ts` (discovery + manifest), `lib/ext/loader.ts`
 manager (`extensions/aiti-extman`: source chip, roots summary, read-only remove
 and update semantics). The author contract is in
 [docs/integrations.md](../integrations.md#host-extensions-shipped-in-a-pi-package).
-Plan and decisions: `pi-work docs/pi-plugin-web-extension-tier-plan.md`.
+Plan and decisions: the pi-plugin tier is covered in [docs/extensions.md](../extensions.md); the arbitration order is pinned by `lib/ext/registry.test.mjs`.
 
 ## Contract
 

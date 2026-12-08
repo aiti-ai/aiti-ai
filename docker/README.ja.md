@@ -2,7 +2,7 @@
 
 [English](https://github.com/aiti-ai/aiti-ai/blob/main/docker/README.md) | [中文](https://github.com/aiti-ai/aiti-ai/blob/main/docker/README.zh-CN.md) | 日本語 | [Русский](https://github.com/aiti-ai/aiti-ai/blob/main/docker/README.ru.md)
 
-**AITI Web**（`@aiti-ai/pi-web`）は、[pi コーディングエージェント](https://github.com/earendil-works/pi) 向けのブラウザワークベンチです。上流の [pi-web](https://github.com/agegr/pi-web) からフォークされ、独自のディストリビューション **aiti** へと成長したもので、日常使用のために作られています。63 以上のバンドル拡張機能（セッション & キュー、git ツールチェーン、ページ注入デバッグ、マルチエージェントバックエンド、トンネル、音声）が最初から同梱され、個別インストールは不要。エンジンは pi のままです（JSONL セッション共有、同一のローカル設定）。
+**AITI Web**（`@aiti-ai/pi-web`）は、[pi コーディングエージェント](https://github.com/earendil-works/pi) 向けのブラウザワークベンチです。上流の [pi-web](https://github.com/agegr/pi-web) からフォークされ、独自のディストリビューション **aiti** へと成長したもので、日常使用のために作られています。70 以上のバンドル拡張機能（セッション & キュー、git ツールチェーン、ページ注入デバッグ、マルチエージェントバックエンド、トンネル、音声）が最初から同梱され、個別インストールは不要。エンジンは pi のままです（JSONL セッション共有、同一のローカル設定）。
 
 このイメージは、そのすべてを動かす最速の方法です。pi-web + 全バンドル拡張 + pi エンジン + Node/git + aiti-bridge を 1 コンテナに収め、`full` はさらにウェブデスクトップ（noVNC、Chrome/CDP）、音声、トンネルを追加します。フォークの経緯：[aiti.pw/guide/origin.html](https://aiti.pw/guide/origin.html)。
 

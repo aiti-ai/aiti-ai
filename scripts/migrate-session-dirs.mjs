@@ -6,9 +6,9 @@
  * Why this exists
  * ---------------
  * pi derives the session directory from the session header `cwd`:
- *   /home/w/workspace/pi-work → ~/.pi/agent/sessions/--home-w-workspace-pi-work--
+ *   /home/w/workspace/proj → ~/.pi/agent/sessions/--home-w-workspace-proj--
  * Older builds (and the hand-written encoders that mirrored them) stripped the
- * home prefix instead:  .../sessions/-workspace-pi-work.
+ * home prefix instead:  .../sessions/-workspace-proj.
  *
  * `pi --session-id <id>` only looks in the directory it computes. A session whose
  * file lives in a legacy directory is therefore "not found", and pi creates a
@@ -35,7 +35,7 @@
  * Usage
  *   node scripts/migrate-session-dirs.mjs                 # dry run (plan only)
  *   node scripts/migrate-session-dirs.mjs --apply         # do it (backup first)
- *   node scripts/migrate-session-dirs.mjs --cwd /home/w/workspace/pi-work
+ *   node scripts/migrate-session-dirs.mjs --cwd /home/w/workspace/proj
  *   node scripts/migrate-session-dirs.mjs --id <uuid> --id <uuid> --apply
  *
  *   --agent-dir <dir>  pi agent dir (default ~/.pi/agent)
