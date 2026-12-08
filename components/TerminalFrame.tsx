@@ -119,7 +119,9 @@ function useCellMetrics(columns: number, rows: number, hostRef: React.RefObject<
     }
     // The frame is as wide as the panel gives it, so only the font needs correcting here.
     setBox((previous) => {
-      const height = Math.max(renderedHeight, 1) + FRAME_PADDING_Y;
+      // +2: xterm's row height rounds per row, and one stray pixel of overflow puts a
+      // scrollbar on a panel that fits.
+      const height = Math.ceil(Math.max(renderedHeight, 1)) + FRAME_PADDING_Y + 2;
       return previous.height === height ? previous : { ...previous, height };
     });
   }, []);
