@@ -1,6 +1,5 @@
 import { execFile } from "node:child_process";
 import { existsSync } from "node:fs";
-import { createRequire } from "node:module";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { NextResponse } from "next/server";
@@ -9,6 +8,7 @@ import { buildInstallInfo, getPiWebUpdateGuideUrl, isNewerStableVersion } from "
 import { createRefreshingCache } from "@/lib/refreshing-cache";
 import { errorMessage } from "@/lib/errors";
 import { isPiOffline } from "@/lib/pi-offline";
+import { getRuntimeRequire } from "@/lib/runtime-require";
 
 export const dynamic = "force-dynamic";
 
@@ -29,8 +29,8 @@ const IS_ARCHIVE_INSTALL = existsSync(join(process.cwd(), "RELEASE.txt"));
 const PKG_DIR = process.env.PI_WEB_PKG_DIR || process.cwd();
 
 // bin/pi-web-update.js is plain CJS and holds the npm-kind detection we reuse
-// (findNpmInvocation / getInstallKind). Loaded once per process via
-// createRequire so the Next bundler never tries to trace it.
+// (findNpmInvocation / getInstallKind). Loaded once per process through
+// getRuntimeRequire so the Next bundler neither traces nor stubs it.
 interface BinUpdateModule {
   findNpmInvocation: (args: string[]) => { command: string; args: string[] } | null;
   getInstallKind: (options: { pkgDir: string; npmRoot: string | null }) => "global" | "npx" | "other";
@@ -44,7 +44,7 @@ let binUpdateModule: BinUpdateModule | null | undefined;
 function loadBinUpdateModule(): BinUpdateModule | null {
   if (binUpdateModule !== undefined) return binUpdateModule;
   try {
-    binUpdateModule = createRequire(join(PKG_DIR, "package.json"))("./bin/pi-web-update.js") as BinUpdateModule;
+    binUpdateModule = getRuntimeRequire(join(PKG_DIR, "package.json"))("./bin/pi-web-update.js") as BinUpdateModule;
   } catch {
     binUpdateModule = null; // non-standard layouts just fall through to "other"
   }

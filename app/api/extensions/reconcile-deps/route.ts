@@ -1,15 +1,13 @@
 import { existsSync, rmSync } from "fs";
-import { createRequire } from "module";
 import { join } from "path";
 import { NextRequest, NextResponse } from "next/server";
 import { isApiRequestAllowed } from "@/lib/request-security";
 import { bundledReconcileMarkerPath, readBundledReconcileStatus } from "@/lib/ext/bundled-reconcile";
 import { getRegistry } from "@/lib/ext/registry";
+import { getRuntimeRequire, type RuntimeRequire } from "@/lib/runtime-require";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
-
-const nodeRequire = createRequire(import.meta.url);
 
 /**
  * Bundled-extension dependency reconcile: status + on-demand retry.
@@ -69,9 +67,10 @@ export async function POST(req: NextRequest): Promise<Response> {
     rmSync(bundledReconcileMarkerPath(), { force: true });
   } catch { /* marker may not exist */ }
   // Runtime path expression: keep the bundler from trying to resolve it statically
-  // (the file lives outside the bundler's module graph by design).
-  const loadCjs = new Function("r", "p", "return r(p)") as (r: NodeRequire, p: string) => unknown;
-  const mod = loadCjs(nodeRequire, join(pkgDir, "bin", "bundled-extensions-reconcile.js")) as {
+  // (the file lives outside the bundler's module graph by design). The require
+  // itself has to come from getRuntimeRequire — a bundled createRequire() is a stub.
+  const loadCjs = new Function("r", "p", "return r(p)") as (r: RuntimeRequire, p: string) => unknown;
+  const mod = loadCjs(getRuntimeRequire(), join(pkgDir, "bin", "bundled-extensions-reconcile.js")) as {
     reconcileBundledExtensions: (dir: string) => Promise<unknown>;
   };
   const finished = mod.reconcileBundledExtensions(pkgDir);
