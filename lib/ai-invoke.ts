@@ -15,10 +15,10 @@
  * cheapest non-reasoning model globally.
  */
 
-import { homedir } from "node:os";
-import { join } from "node:path";
 import { randomUUID } from "node:crypto";
+import { readFileSync } from "node:fs";
 import { ModelRegistry, ModelRuntime } from "@earendil-works/pi-coding-agent";
+import { piModelsJsonPath } from "./pi-agent-dir.ts";
 
 /** Text, or a multimodal part list (images are base64 + mimeType, forwarded verbatim). */
 export type InvokeAIContent =
@@ -49,8 +49,8 @@ export interface InvokeAIResult {
 }
 
 // Docker normalization S2 (docker-image plan, appendix C A1): env takes priority; behavior unchanged when unset.
-const AGENT_DIR = process.env.PI_CODING_AGENT_DIR || join(homedir(), ".pi", "agent");
-const MODELS_PATH = process.env.PI_MODELS_JSON || join(AGENT_DIR, "models.json");
+// Resolution goes through pi-agent-dir so `~` / file: / Windows drive paths behave like pi.
+const MODELS_PATH = piModelsJsonPath();
 
 let runtimePromise: Promise<ModelRuntime> | null = null;
 let runtimeError: unknown = null;
@@ -64,6 +64,76 @@ function getRuntime(): Promise<ModelRuntime> {
 
 type ModelLike = { provider: string; id: string; reasoning?: boolean; cost?: { input?: number } };
 
+/**
+ * Providers whose endpoint only exists inside the pi runtime's composer plugin
+ * (models.json `combo: true`; baseUrl is a placeholder such as `http://combo.pmc.invalid/`).
+ * A core-side ModelRuntime call can never reach them, so they must never be picked as the
+ * default model — and callers that retry should skip them too.
+ */
+export function comboProviderIds(modelsPath: string = MODELS_PATH): Set<string> {
+  const ids = new Set<string>();
+  try {
+    const raw = JSON.parse(readFileSync(modelsPath, "utf8")) as {
+      providers?: Record<string, { combo?: boolean }>;
+    };
+    for (const [id, provider] of Object.entries(raw.providers ?? {})) {
+      if (provider?.combo) ids.add(id);
+    }
+  } catch {
+    // models.json unavailable/partial: no filter (the call itself will report the real error).
+  }
+  return ids;
+}
+
+/** Cheapest-first ranking shared by the default pick and the retry candidates: non-reasoning
+ *  before reasoning, then input cost, then a stable id tiebreak. Providers that cannot serve a
+ *  core call are dropped: combo providers (no core-side endpoint) and providers without working
+ *  credentials (built-in catalogs the user never configured). */
+function rankedModels(all: ModelLike[], comboProviders: Set<string>, configured: Set<string>): ModelLike[] {
+  return all
+    .filter((m) => !comboProviders.has(m.provider) && configured.has(m.provider))
+    .sort((a, b) => {
+      const ra = a.reasoning ? 1 : 0, rb = b.reasoning ? 1 : 0;
+      if (ra !== rb) return ra - rb;
+      return ((a.cost?.input ?? 0) - (b.cost?.input ?? 0)) || a.id.localeCompare(b.id);
+    });
+}
+
+/**
+ * Providers with working credentials (models.json key / env / OAuth).
+ *
+ * Measured in this runtime setup: `ModelRuntime.create({ allowModelNetwork: false })` reports
+ * nothing for models.json-literal keys through `getAvailable()`/`hasConfiguredAuth()` (0 of
+ * 1705), while the sync per-provider auth status is right — so that is the filter used here.
+ * Unknown providers count as unconfigured (a call would answer "Provider is not configured").
+ */
+function configuredProviderIds(reg: ModelRegistry): Set<string> {
+  const ids = new Set<string>();
+  for (const model of reg.getAll()) {
+    const provider = model.provider;
+    if (ids.has(provider)) continue;
+    try {
+      if (reg.getProviderAuthStatus(provider)?.configured) ids.add(provider);
+    } catch {
+      // Unknown/broken provider: leave it out.
+    }
+  }
+  return ids;
+}
+
+/**
+ * Ordered one-shot candidates (cheapest first, combo providers skipped) for callers that
+ * retry: a provider can be configured yet unable to serve a particular request — a
+ * plan-scoped endpoint like ark-plan answers 404 "The requested model does not support the
+ * agent plan feature" for a plain completion.
+ */
+export async function listInvokeCandidates(limit = 3): Promise<Array<{ provider: string; modelId: string }>> {
+  const runtime = await getRuntime();
+  const reg = new ModelRegistry(runtime);
+  const ranked = rankedModels(reg.getAll() as unknown as ModelLike[], comboProviderIds(), configuredProviderIds(reg));
+  return ranked.slice(0, limit).map((m) => ({ provider: m.provider, modelId: m.id }));
+}
+
 async function resolveModel(provider?: string, modelId?: string): Promise<{ runtime: ModelRuntime; model: ModelLike }> {
   const runtime = await getRuntime();
   const reg = new ModelRegistry(runtime);
@@ -73,16 +143,13 @@ async function resolveModel(provider?: string, modelId?: string): Promise<{ runt
     if (m) return { runtime, model: m as unknown as ModelLike };
     throw new Error(`model-not-found:${provider}/${modelId}`);
   }
-  // Default: cheapest non-reasoning within the provider → then globally
-  const pool = provider ? all.filter((m) => m.provider === provider) : all;
-  const ranked = [...pool].sort((a, b) => {
-    const ra = a.reasoning ? 1 : 0, rb = b.reasoning ? 1 : 0;
-    if (ra !== rb) return ra - rb;
-    return ((a.cost?.input ?? 0) - (b.cost?.input ?? 0)) || a.id.localeCompare(b.id);
-  });
-  const best = ranked[0];
+  // Default: cheapest non-reasoning within the provider → then globally. Providers that cannot
+  // serve a core call are dropped (see rankedModels/configuredProviderIds).
+  const available = reg.getAll() as unknown as ModelLike[];
+  const pool = provider ? available.filter((m) => m.provider === provider) : available;
+  const best = rankedModels(pool, comboProviderIds(), configuredProviderIds(reg))[0];
   if (!best) throw new Error("no-models");
-  return { runtime, model: best as unknown as ModelLike };
+  return { runtime, model: best };
 }
 
 function toUsage(u: { input?: number; output?: number; cacheRead?: number; cacheWrite?: number } | undefined): InvokeAIUsage | undefined {

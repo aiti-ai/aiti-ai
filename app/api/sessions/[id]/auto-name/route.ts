@@ -6,12 +6,22 @@ import { attachIfBridged } from "@/lib/session";
 import { invalidateSessionListCache, resolveSessionPath } from "@/lib/session-reader";
 import { errorMessage, httpErrorStatus } from "@/lib/errors";
 import { autoNameProviderOwned, findSessionFileOwner } from "@/lib/session-auto-name";
+import { SESSION_BRIDGED_CODE, TUI_ATTACH_BACKEND } from "@/lib/session-owner";
 
 export async function POST(
   _req: Request,
   { params }: { params: Promise<{ id: string }> },
 ) {
   const { id } = await params;
+
+  // TUI bridge claims the file: the single-writer gate forbids a local runtime. The
+  // `code` lets the frontend tell this apart from a real failure and degrade to a
+  // manual rename (parsing the message text alone is brittle).
+  const bridgedConflict = () =>
+    NextResponse.json(
+      { error: "session bridged; auto-name skipped", code: SESSION_BRIDGED_CODE },
+      { status: 409 },
+    );
 
   try {
     const filePath = await resolveSessionPath(id);
@@ -29,9 +39,7 @@ export async function POST(
     if (owner) {
       // The TUI-bridge attach backend keeps its 409: the frontend detects bridged
       // sessions up front and downgrades to manual rename (sm.autoNameBridged).
-      if (owner.type === "aiti-attach-agent/attach") {
-        return NextResponse.json({ error: "session bridged; auto-name skipped" }, { status: 409 });
-      }
+      if (owner.type === TUI_ATTACH_BACKEND) return bridgedConflict();
       const result = await autoNameProviderOwned(id, filePath);
       return NextResponse.json({ title: result.title, usage: result.usage ?? null });
     }
@@ -42,13 +50,9 @@ export async function POST(
     // race window (kills the twin).
     try {
       const bridged = await attachIfBridged(filePath);
-      if (bridged?.isAlive()) {
-        return NextResponse.json({ error: "session bridged; auto-name skipped" }, { status: 409 });
-      }
+      if (bridged?.isAlive()) return bridgedConflict();
     } catch (e) {
-      if ((e as { name?: string }).name === "BridgeOccupiedError") {
-        return NextResponse.json({ error: "session bridged; auto-name skipped" }, { status: 409 });
-      }
+      if ((e as { name?: string }).name === "BridgeOccupiedError") return bridgedConflict();
       throw e;
     }
 
@@ -62,9 +66,7 @@ export async function POST(
       } catch (e) {
         // A bridge-occupied session cannot start a local runtime — fall back to skipping auto-naming
         // (the TUI side can name the session itself)
-        if ((e as { name?: string }).name === "BridgeOccupiedError") {
-          return NextResponse.json({ error: "session bridged; auto-name skipped" }, { status: 409 });
-        }
+        if ((e as { name?: string }).name === "BridgeOccupiedError") return bridgedConflict();
         throw e;
       }
     }

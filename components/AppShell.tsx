@@ -3,6 +3,7 @@
 import { useState, useCallback, useRef, useEffect, useLayoutEffect, useMemo, useSyncExternalStore, type ReactNode, type RefObject } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { apiUrl, inAppPathname, withBasePath } from "@/lib/base-path";
+import { isTuiOwnedAutoNameError, isTuiOwnedState } from "@/lib/session-owner";
 import { fetchSessionsList } from "@/lib/sessions-client";
 import { COLD_DIRECT_PREF_EVENT, getColdDirectPref, setColdDirectPref } from "@/lib/cold-start-pref";
 import { openViewerWindowHost } from "@/lib/open-viewer-window-host";
@@ -2662,33 +2663,37 @@ const renderAgentsBadge = (badge: { count: number; running: boolean }, mobile: b
     const sessionId = selectedSession?.id;
     if (!sessionId || autoNameStatus.kind === "naming") return;
 
-    // Probe for bridge occupancy up front: a session claimed by the TUI bridge cannot
-    // start a local runtime for the naming turn (it would double-write the jsonl, and
-    // the master gate raises BridgeOccupiedError → 409). Degrade directly to the manual
-    // naming dialog — PATCH /api/sessions/[id] supports the bridged scenario
-    // (set_session_name is forwarded to the bridge side).
+    /** Degrade path: the TUI bridge owns the session file (the single-writer gate owns
+     *  every write), so the name has to be entered by hand. */
+    const showBridgedNameDialog = () => {
+      const displayFirst = skillExpansionToCommand(selectedSession?.firstMessage ?? "")
+        ?? selectedSession?.firstMessage ?? "";
+      setBridgedNameDialog({
+        sessionId,
+        defaultName: selectedSession?.name || displayFirst.trim().slice(0, 50) || sessionId.slice(0, 12),
+      });
+      // Toast explaining the degrade reason (the dialog itself also explains — double
+      // hint so users mid-switch don't miss it); routed through the host pi-web.toast
+      // service (rendered by HostToastHost)
+      piWebToastService.show(translate("title.bridgedToast"));
+      setActiveTopPanel(null);
+    };
+
+    // Probe for TUI ownership up front: a session claimed by the TUI bridge cannot start
+    // a local runtime for the naming turn (it would double-write the jsonl, and the master
+    // gate raises BridgeOccupiedError → 409). Provider-owned wrappers ALSO answer
+    // `bridged: true` but are named fine without a runtime — lib/session-owner.ts draws the
+    // line by backendSource (field report: spawn sessions were told to rename by hand).
     try {
       const probeRes = await fetch(apiUrl(`/api/sessions/${encodeURIComponent(sessionId)}/state`));
-      const probeBody = (await probeRes.json().catch(() => ({}))) as { bridged?: boolean; code?: string };
-      const bridged = (probeRes.ok && probeBody.bridged === true)
-        || (!probeRes.ok && probeBody.code === "session_bridged_unreachable");
-      if (bridged) {
-        const displayFirst = skillExpansionToCommand(selectedSession?.firstMessage ?? "")
-          ?? selectedSession?.firstMessage ?? "";
-        setBridgedNameDialog({
-          sessionId,
-          defaultName: selectedSession?.name || displayFirst.trim().slice(0, 50) || sessionId.slice(0, 12),
-        });
-        // Toast explaining the degrade reason (the dialog itself also explains — double
-        // hint so users mid-switch don't miss it); routed through the host pi-web.toast
-        // service (rendered by HostToastHost)
-        piWebToastService.show(translate("title.bridgedToast"));
-        setActiveTopPanel(null);
+      const probeBody = (await probeRes.json().catch(() => ({}))) as Parameters<typeof isTuiOwnedState>[0];
+      if (isTuiOwnedState(probeBody)) {
+        showBridgedNameDialog();
         return;
       }
     } catch {
-      // Probe failure does not block: continue the normal flow (the server still
-      // returns the 409 fallback on bridge occupancy)
+      // Probe failure does not block: continue the normal flow (the server's 409 below
+      // still degrades to the manual dialog)
     }
 
     if (autoNameTimerRef.current) clearTimeout(autoNameTimerRef.current);
@@ -2699,7 +2704,12 @@ const renderAgentsBadge = (badge: { count: number; running: boolean }, mobile: b
       const response = await fetch(apiUrl(`/api/sessions/${encodeURIComponent(sessionId)}/auto-name`), {
         method: "POST",
       });
-      const body = (await response.json().catch(() => ({}))) as { title?: string; error?: string };
+      const body = (await response.json().catch(() => ({}))) as { title?: string; error?: string; code?: string };
+      if (isTuiOwnedAutoNameError(response.ok, body)) {
+        setAutoNameStatus({ kind: "idle" });
+        showBridgedNameDialog();
+        return;
+      }
       if (!response.ok || !body.title) {
         throw new Error(body.error || `HTTP ${response.status}`);
       }
