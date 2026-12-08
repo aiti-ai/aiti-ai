@@ -642,3 +642,33 @@ test("agent_settled: a tool's parked card closes, a command's right-panel card s
     await host.close();
   }
 });
+
+test("the factory receives pi's keybindings manager, not an empty object", async () => {
+  // rpiv-ask-user-question (and anything else that honours user keybindings) calls
+  // `keybindings.matches(data, "tui.select.up")` inside handleInput. With `{}` that threw
+  // on the first keystroke and the bridge closed the panel — the UI looked like it quit.
+  process.env.PI_WEB_BRIDGE_AUTO = "1";
+  const pi = mockPi();
+  installRpcUiBridge(pi);
+  activate();
+  pi.bus.on(REQ_CHANNEL, (data) => {
+    const frame = data?.frame;
+    if (frame) pi.events.emit(RES_CHANNEL, { id: frame.id, kind: "accepted" });
+  });
+  const ui = baseUiContext();
+  const b = __test.amendBindings({ uiContext: ui, mode: "tui" });
+  let seen = null;
+  const pending = b.uiContext.custom((_tui, _theme, keybindings) => {
+    seen = keybindings;
+    return { render: () => ["x"] };
+  });
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.ok(seen, "the factory ran");
+  assert.equal(typeof seen.matches, "function", "matches() is what components call");
+  assert.equal(typeof seen.getKeys, "function");
+  // pi's defaults bind the up arrow to the select list; the point is that the real table
+  // answers instead of throwing.
+  assert.equal(seen.matches("\u001b[A", "tui.select.up"), true);
+  assert.equal(seen.matches("\u001b[A", "tui.select.pageUp"), false);
+  void pending;
+});
