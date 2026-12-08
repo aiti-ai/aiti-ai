@@ -644,8 +644,16 @@ export class HandleSessionAdapter implements WrappedSessionLike {
         // handle-hosted session (pi spawn/attach) report "off" — switching sessions visibly
         // reset a `max` session's composer to off while the agent still ran at max.
         const thinkingLevel = h.getThinkingLevel?.();
+        // Widgets and statuses are one-way frames a page only sees while it is connected.
+        // A backend that keeps them (pi spawn) reports them here, so opening the session
+        // later — or reloading — draws what the session is showing.
+        const displays = h as unknown as {
+          extensionWidgets?: () => Array<{ key: string; lines: string[]; placement: "aboveEditor" | "belowEditor" }>;
+        };
+        const extensionWidgets = typeof displays.extensionWidgets === "function" ? displays.extensionWidgets() : [];
         return {
           sessionId: h.id,
+          ...(extensionWidgets.length ? { extensionWidgets } : {}),
           sessionFile: undefined,
           isStreaming: this.isStreaming || pendingUi > 0,
           // D4: why the backend died (handle disposed / process exited / …);

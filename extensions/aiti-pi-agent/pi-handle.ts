@@ -510,6 +510,9 @@ export class PiSpawnHandle extends RpcChildHost {
   private pendingUI = new Map<string, ExtensionUIRequest>();
   /** rpc-ui-bridge frames (method "custom") from the dedicated UI socket: open ones, for answers + closeout. */
   private pendingCustomUI = new Map<string, Record<string, unknown>>();
+  /** Widgets by key, as `get_state` reports them: a page opened after the fact still draws
+   *  them (frames alone are live only, unlike the local host which projects its own map). */
+  private widgets = new Map<string, { key: string; lines: string[]; placement: "aboveEditor" | "belowEditor" }>();
   /** Outstanding get_argument_completions asks sent to the child (settled by ui_rpc_result). */
   private pendingUiRpc = new Map<string, (items: unknown) => void>();
   private uiServer: Server | null = null;
@@ -782,7 +785,18 @@ export class PiSpawnHandle extends RpcChildHost {
           message: typeof req.message === "string" ? req.message : String(req.message ?? ""),
           ...(typeof req.notifyType === "string" ? { notifyType: req.notifyType } : {}),
         });
-      } else if (req.method === "setStatus" || req.method === "setTitle" || req.method === "setWidget") {
+      } else if (req.method === "setWidget") {
+        // Remember it as well as forward it: a page that attaches later reads the widget
+        // from get_state, and this is where that state is kept.
+        const key = typeof (req as { widgetKey?: unknown }).widgetKey === "string" ? String((req as { widgetKey: string }).widgetKey) : "";
+        const lines = (req as { widgetLines?: unknown }).widgetLines;
+        const placement = (req as { widgetPlacement?: unknown }).widgetPlacement === "belowEditor" ? "belowEditor" : "aboveEditor";
+        if (key) {
+          if (Array.isArray(lines)) this.widgets.set(key, { key, lines: lines.map(String), placement });
+          else this.widgets.delete(key);
+        }
+        this.emit(req);
+      } else if (req.method === "setStatus" || req.method === "setTitle") {
         // One-way UI state (status rack / session title / widgets): forward the frame as pi
         // sent it — the page renders these through the same useExtensionUi path as a local
         // session. `setWidget` was missing here, so a widget (a live todo overlay, for
@@ -1703,6 +1717,11 @@ export class PiSpawnHandle extends RpcChildHost {
       out.push({ id, name: `extension_ui.${req.method}` });
     }
     return out;
+  }
+
+  /** Widgets this session currently shows, for `get_state` (same shape the local host uses). */
+  extensionWidgets(): Array<{ key: string; lines: string[]; placement: "aboveEditor" | "belowEditor" }> {
+    return Array.from(this.widgets.values());
   }
 
   /** Outstanding component-UI frames for the adapter's connect-time replay. */
