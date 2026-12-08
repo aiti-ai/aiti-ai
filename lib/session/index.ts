@@ -82,7 +82,7 @@ import { findBridgeSessionFileById, findSessionPathById, invalidateSessionListCa
 import { describeDetachSupport, getAgentStarters, getDetachedPreference, getWrapperStarter, nativeSessionId, selectStarter } from "../agent-starter/index.ts";
 import type { DetachSupportInfo } from "../agent-starter/index.ts";
 import type { ChildProcess } from "node:child_process";
-import { ensurePlaceholder, rebindPlaceholder, aliasPlaceholder, getPlaceholder, isProvisionalExtSid } from "./placeholder.ts";
+import { ensurePlaceholder, rebindPlaceholder, aliasPlaceholder, getPlaceholder, isProvisionalExtSid, placeholderByUuid } from "./placeholder.ts";
 import { canonicalCompositeId } from "./hosting-core.ts";
 
 function listProviderNames(): string[] {
@@ -1127,8 +1127,12 @@ function wireExternalPlaceholder(
         // cwd priority: explicit argument > handle.cwd (the provider resolved the
         // session's original workspace at createSession time; cursor/claude resumes
         // both backfill it) > module-level fallback directory
+        // A B4 rebind may already have moved this anchor onto the backend's real id
+        // (`omp:<native>`): keep writing that key instead of resurrecting a second
+        // placeholder under the record uuid (two rows for one session).
+        const anchoredExtId = (uuid ? placeholderByUuid(uuid)?.extId : undefined) ?? extId;
         const p = ensurePlaceholder({
-          extId,
+          extId: anchoredExtId,
           agent,
           ...(uuid ? { uuid } : {}),
           ...(resolvedName ? { name: resolvedName } : {}),

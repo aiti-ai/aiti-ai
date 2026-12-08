@@ -273,6 +273,40 @@ export function rebindPlaceholder(oldExtId: string, newExtId: string): ExternalP
   return p;
 }
 
+/**
+ * B4 re-anchor: a backend whose process generates its own session id reports the real id
+ * only after the handshake. The placeholder keeps its uuid (browser URL and handle key stay
+ * valid) but has to move to the canonical `<family>:<real id>` key AND carry the family as
+ * its agent — the provider type that wrote it originally (`omp-spawn`, `pi-spawn`) is not a
+ * session family, so session-manager's cold read resolves the stale anchor to nothing and
+ * the row opens empty once the backend process is gone.
+ *
+ * `agent` may be omitted to keep the recorded one. The previous key stays as an alias.
+ */
+export function reanchorPlaceholder(
+  oldExtId: string,
+  newExtId: string,
+  opts: { agent?: string } = {},
+): ExternalPlaceholder | null {
+  if (!oldExtId || !newExtId) return null;
+  const map = loadRegistry();
+  const p = map.get(oldExtId);
+  if (!p) return null;
+  const agent = (opts.agent || p.agent || "").trim();
+  const agentChanged = !!agent && p.agent !== agent;
+  if (p.extId === newExtId && !agentChanged) return p;
+  p.extId = newExtId;
+  if (agent) p.agent = agent;
+  map.set(newExtId, p);
+  if (oldExtId !== newExtId) {
+    addAlias(p, oldExtId);
+    map.set(oldExtId, p);
+  }
+  try { rewritePlaceholderFile(p); } catch { /* best-effort: registry is authoritative */ }
+  persistRegistry(map);
+  return p;
+}
+
 function addAlias(p: ExternalPlaceholder, alias: string): void {
   if (alias === p.extId) return;
   p.aliases = p.aliases ?? [];
