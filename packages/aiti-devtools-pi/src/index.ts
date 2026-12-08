@@ -25,7 +25,7 @@ import { getAgentDir } from "@earendil-works/pi-coding-agent";
 import { createBridge, auditMcpServers, normalizeMcpUrl } from "../../aiti-devtools-core/src/index.ts";
 import { AgentBridgeClient, wrapToolResult } from "../../aiti-devtools-agent/src/index.ts";
 import { jsonSchemaToTypeBox } from "../../aiti-devtools-agent/src/schema.ts";
-import { normalizeBridgeBase, PI_WEB_EXT_PATH_SIG } from "./bridge-url.ts";
+import { normalizeBridgeBase, PI_WEB_EXT_PATH_SIG, isHostedBridge } from "./bridge-url.ts";
 import { checkDuplicateRegistration } from "../../../extensions/aiti-attach-agent/registration-guard.mjs";
 
 function logFile(msg: string) {
@@ -217,8 +217,7 @@ async function bootstrapBridge(base: string): Promise<boolean> {
   // 20341), so a spawn would just fight the host for the socket, and a slow first request
   // (Next compiling the route) must read as "wait for the host", not "bridge is missing"
   // (2026-12-07: a spawned child logged `bridge unreachable → spawning… port 30142`).
-  const hosted = !u.port || u.pathname.includes(PI_WEB_EXT_PATH_SIG);
-  if (hosted) {
+  if (isHostedBridge(base)) {
     logFile("[aiti-devtools-pi] hosted bridge unreachable → not auto-spawning; waiting for the host to recover: " + base);
     return false;
   }
@@ -326,8 +325,11 @@ async function connectAgentStream(pi: ExtensionAPI, base: string, sessionId: str
       if (!respawned && !process.env.AITI_PI_EXT_NO_BOOTSTRAP) {
         const script = bridgeScriptPath();
         const u = (() => { try { return new URL(base); } catch { return null; } })();
-        // 仅自托管（URL 带端口）才重拉；托管桥（无端口）等宿主恢复
-        if (script && u?.port) {
+        // Self-hosted bridges only: a hosted one (pi-web extension path / port-less address) is
+        // the web server's own socket, so wait for the host to recover instead of spawning a
+        // second bridge against it (same rule as bootstrapBridge; 2026-12-08 a mid-session
+        // respawn tried to start a standalone bridge on pi-web's own port).
+        if (script && u?.port && !isHostedBridge(base)) {
           try {
             respawned = true;
             spawnBridge(script, u.hostname || "127.0.0.1", parseInt(u.port, 10) || 8777);
@@ -537,12 +539,14 @@ export default async function (pi: ExtensionAPI) {
     // 无条件连 agent SSE（自带 register + 指数退避重试）：桥没连上也持续尝试，恢复后页面消息/人发消息自动注入
     connectAgentStream(pi, base, sid, name, currentCwd, (m) => injectAgentEvent(pi, m));
     logFile(`[aiti-devtools-pi] session_start · bridge ${bridgeUp ? "connected" : "unreachable (retrying in background)"} · session=${sid}`);
-    ctx.ui.notify(
-      bridgeUp
-        ? `🧰 aiti-devtools registered: ${currentAgentKey || "…"} (bridge ${base}; inject pages via <script src="${base}/aiti-launcher.js">)`
-        : `🧰 aiti-devtools bridge unreachable: ${base} (retrying in background; page messages auto-inject once it recovers; to start a standalone bridge: node packages/aiti-bridge/bin/aiti-bridge.mjs)`,
-      bridgeUp ? "info" : "warning",
-    );
+    // Stay silent when the bridge is up: the registration notice fired on every single
+    // session and was pure noise. Only an unreachable bridge is worth a notification.
+    if (!bridgeUp) {
+      ctx.ui.notify(
+        `🧰 aiti-devtools bridge unreachable: ${base} (retrying in background; page messages auto-inject once it recovers; to start a standalone bridge: node packages/aiti-bridge/bin/aiti-bridge.mjs)`,
+        "warning",
+      );
+    }
   });
   pi.on("session_shutdown", () => {
     // 兜底：若 agent_settled 未触发（单轮模式可能直接 shutdown）且还有未发回答 → 补发（幂等：发了即清空）

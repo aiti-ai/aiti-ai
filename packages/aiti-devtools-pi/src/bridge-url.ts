@@ -30,3 +30,19 @@ export function normalizeBridgeBase(url: string): string {
     return url;
   }
 }
+
+/**
+ * True when the bridge address is hosted by a pi-web instance: either the extension path
+ * signature (…/api/extensions/aiti-devtools) or an address without a port. A standalone
+ * bridge must never be spawned on such an address — that port belongs to the web server
+ * (dev 30142 / prod 20341), so a spawn only fights the host for its socket.
+ * Unparsable addresses count as hosted: never spawn on a guess.
+ */
+export function isHostedBridge(url: string): boolean {
+  try {
+    const u = new URL(url);
+    return !u.port || u.pathname.includes(PI_WEB_EXT_PATH_SIG);
+  } catch {
+    return true;
+  }
+}
