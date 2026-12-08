@@ -32,8 +32,10 @@ const SIGNAL_NUMBERS = { SIGHUP: 1, SIGINT: 2, SIGKILL: 9, SIGTERM: 15 };
 // them to stand down (pi-web-bridge skips /web registration when it sees any
 // PI_WEB_* variable), and a TUI started from the web app's terminal panel would
 // inherit them. `pi-web pi` drops the host namespace so it always behaves like a
-// TUI the user opened themselves. The bridge's own user-config namespace and the
-// runtime selector stay: they are meant to be exported in a shell.
+// TUI the user opened themselves. The bridge's own user-config namespace stays:
+// it is meant to be exported in a shell. PI_WEB_PI_CLI is consumed above and
+// dropped here — it is our selector, not pi's, and the bridge would read it as a
+// host marker.
 const PI_WEB_ENV_KEEP = new Set([
   "PI_WEB_BRIDGE_AUTO",
   "PI_WEB_BRIDGE_BASE",
@@ -42,7 +44,15 @@ const PI_WEB_ENV_KEEP = new Set([
   "PI_WEB_IDLE_TIMEOUT_MS",
   PI_RUNTIME_ENV_VAR,
 ]);
-const HOST_MARKER_ENVS = ["PI_WEB_CHILD_MARKER", "SERVICE_TUNNELS_MARKER", "PI_WEB_LAUNCHER_IPC"];
+const HOST_MARKER_ENVS = ["PI_WEB_CHILD_MARKER", "SERVICE_TUNNELS_MARKER", "PI_WEB_LAUNCHER_IPC", PI_RUNTIME_ENV_VAR];
+
+// /web auto-start. pi-web-bridge takes `PI_WEB_BRIDGE_AUTO=1` as the CLI
+// full-auto switch (equivalent to `/web --attach --no-spawn --no-open`) and
+// `PI_WEB_BRIDGE_BASE` as the address of the pi-web it should point the session
+// at. `pi-web pi` turns the first on and, when the user preset neither the base
+// nor the port, derives the base from a running instance's run record — so a
+// TUI opened next to a server registers itself and can be opened in the browser
+// right away. Preset values always win.
 
 /** Environment for the pi child: the caller's, without the host markers. */
 function piChildEnv(env = process.env) {
@@ -133,10 +143,49 @@ function missingRuntimeMessage(pkgDir) {
 }
 
 /**
+ * The pi-web a TUI should bridge to: the running instance's record URL.
+ * Several instances are only resolved when exactly one of them runs this
+ * installation's version (otherwise the choice would be a guess, and the bridge
+ * still attaches through its registry without a base).
+ */
+async function runningInstanceBase({ pkgDir, listRecords, version = installedVersion(pkgDir) } = {}) {
+  try {
+    const records = await listRecords();
+    if (!records.length) return undefined;
+    if (records.length === 1) return records[0].url;
+    const sameVersion = records.filter((record) => record.version === version);
+    return sameVersion.length === 1 ? sameVersion[0].url : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function installedVersion(pkgDir) {
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    return require(path.join(pkgDir, "package.json")).version;
+  } catch {
+    return undefined;
+  }
+}
+
+/** Apply the /web auto-start defaults without replacing anything the user preset. */
+function withBridgeDefaults(env, base) {
+  // Any preset AUTO value (including an explicit opt-out) means the user owns
+  // the bridge config: leave the whole namespace alone.
+  if (env.PI_WEB_BRIDGE_AUTO !== undefined) return { ...env };
+  const child = { ...env, PI_WEB_BRIDGE_AUTO: "1" };
+  const presetBase = String(child.PI_WEB_BRIDGE_BASE || "").trim();
+  const presetPort = String(child.PI_WEB_BRIDGE_PORT || "").trim();
+  if (!presetBase && !presetPort && base) child.PI_WEB_BRIDGE_BASE = base;
+  return child;
+}
+
+/**
  * Run `pi [args…]` with the bundled runtime, inheriting the terminal.
  * Resolves with the child's exit code (128 + signal number when killed).
  */
-function runPiTui(args = [], {
+async function runPiTui(args = [], {
   pkgDir = path.join(__dirname, ".."),
   env = process.env,
   resolve = resolvePiCli,
@@ -147,11 +196,19 @@ function runPiTui(args = [], {
   error = console.error,
   registerSignal = (signal, handler) => process.on(signal, handler),
   removeSignal = (signal, handler) => process.off(signal, handler),
+  findBase = ({ pkgDir: dir, env: childEnv }) => runningInstanceBase({
+    pkgDir: dir,
+    listRecords: () => {
+      // eslint-disable-next-line @typescript-eslint/no-require-imports
+      const records = require("./run-records");
+      return records.listRunRecords(records.getRunDir(childEnv));
+    },
+  }),
 } = {}) {
   const { cliPath, source } = resolve({ pkgDir, env });
   if (!cliPath) {
     error(missingRuntimeMessage(pkgDir));
-    return Promise.resolve(1);
+    return 1;
   }
   if (source === "path") {
     // Running, but say so: this is the one case where the version can differ
@@ -159,13 +216,23 @@ function runPiTui(args = [], {
     error(`pi-web: using the system pi on PATH (${cliPath}); it may not match this installation's version. Set ${PI_RUNTIME_ENV_VAR} to choose one.`);
   }
 
+  const childEnv = piChildEnv(env);
+  // When the user preset the bridge (AUTO/BASE/PORT), never touch it; otherwise
+  // point the TUI at a running instance so `/web` is already live at startup.
+  const presetBridge = childEnv.PI_WEB_BRIDGE_AUTO !== undefined
+    || String(childEnv.PI_WEB_BRIDGE_BASE || "").trim() !== ""
+    || String(childEnv.PI_WEB_BRIDGE_PORT || "").trim() !== "";
+  const bridgeBase = presetBridge ? undefined : await findBase({ pkgDir, env: childEnv }).catch(() => undefined);
+  const spawnEnv = withBridgeDefaults(childEnv, bridgeBase);
+  if (bridgeBase) log(`pi-web: bridging to ${bridgeBase} (set PI_WEB_BRIDGE_BASE to pick a different instance)`);
+
   const { command, args: argv, shell } = piInvocation({ cliPath, args, nodePath, platform });
   let child;
   try {
-    child = spawn(command, argv, { stdio: "inherit", shell, env: piChildEnv(env) });
+    child = spawn(command, argv, { stdio: "inherit", shell, env: spawnEnv });
   } catch (spawnError) {
     error(`pi-web: could not start pi (${cliPath}): ${spawnError && spawnError.message ? spawnError.message : spawnError}`);
-    return Promise.resolve(1);
+    return 1;
   }
 
   return new Promise((resolveExit) => {
@@ -214,6 +281,8 @@ module.exports = {
   piChildEnv,
   piInvocation,
   resolvePiCli,
+  runningInstanceBase,
+  withBridgeDefaults,
   runPiTui,
   whichExecutable,
 };
