@@ -2111,7 +2111,12 @@ const ChatInputInner = forwardRef<ChatInputHandle, Props>(function ChatInput({
   // on open (that draft may be awaiting recovery in the dialog).
   const pendingImageCountRef = useRef(0);
   valueRef.current = value;
-  const argumentCompletionVisible = !extensionUiOpen && !isComposingRef.current && argumentCompletions.length > 0
+  // Palette takeover (an installed composer extension declares aiti-ai-input.palette): that
+  // extension renders the argument candidates itself (in-flow bar on coarse pointers, its own
+  // popup on desktop), and this menu's key handling already stands down for the takeover — so
+  // rendering the host card too only showed every candidate twice (dead chrome: Tab/Enter went
+  // to the extension). Without the takeover the host menu stays the only palette.
+  const argumentCompletionVisible = !aiInputPalette && !extensionUiOpen && !isComposingRef.current && argumentCompletions.length > 0
     && argumentCompletionSnapshotIsCurrent(argumentCompletionSnapshotRef.current, argumentCompletionSnapshotKey(
       textareaRef.current?.value ?? value,
       textareaRef.current?.selectionStart ?? 0,
@@ -3669,9 +3674,10 @@ const ChatInputInner = forwardRef<ChatInputHandle, Props>(function ChatInput({
     argumentCompletionAbortRef.current = null;
     argumentCompletionRequestSnapshotRef.current = null;
     // Note: aiInputPalette takeover covers the candidate menus the palette
-    // extension renders (command list, @ files) — slash argument completions
-    // are a separate host-driven menu with its own data source and stay alive.
-    if (!onGetArgumentCompletions || !draftKey || extensionUiOpen || isComposingRef.current || !textarea) return;
+    // extension renders (command list, @ files, command arguments) — asking the
+    // host RPC would only feed a card nobody renders, on top of the same request
+    // the extension already makes for its own palette.
+    if (aiInputPalette || !onGetArgumentCompletions || !draftKey || extensionUiOpen || isComposingRef.current || !textarea) return;
     const snapshot = argumentCompletionSnapshotKey(value, textarea.selectionStart, textarea.selectionEnd, draftKey);
     if (argumentCompletionIsSuppressed(snapshot, argumentCompletionSuppressedRef.current) || textarea.selectionStart !== textarea.selectionEnd) return;
     const target = getArgumentCompletionTarget(value, textarea.selectionStart);
@@ -3720,7 +3726,7 @@ const ChatInputInner = forwardRef<ChatInputHandle, Props>(function ChatInput({
         argumentCompletionRequestSnapshotRef.current = null;
       }
     };
-  }, [value, draftKey, slashCommands, onGetArgumentCompletions, extensionUiOpen, argumentCaretRevision]);
+  }, [value, draftKey, slashCommands, onGetArgumentCompletions, extensionUiOpen, aiInputPalette, argumentCaretRevision]);
 
   const applyArgumentCompletion = useCallback((item: { value: string; label: string; description?: string }) => {
     const textarea = textareaRef.current;
