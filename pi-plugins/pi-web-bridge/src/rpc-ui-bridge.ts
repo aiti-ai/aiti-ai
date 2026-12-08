@@ -46,6 +46,7 @@
  */
 
 import { AgentSession } from "@earendil-works/pi-coding-agent";
+import { KeybindingsManager, TUI_KEYBINDINGS } from "@earendil-works/pi-tui";
 import { readFileSync, statSync } from "node:fs";
 import { stripTypeScriptTypes } from "node:module";
 import { randomUUID } from "node:crypto";
@@ -568,7 +569,14 @@ function headlessTui(requestRender: () => void, width: number): HeadlessTui {
   };
 }
 
-const stubKeybindings = {};
+/**
+ * The keybindings argument a component factory receives. An empty object used to be
+ * passed here, and any extension that consults it (`kb.matches(data, "tui.select.up")`,
+ * `getKeys`, `getDefinition`) threw on the first keypress — the bridge then closed the
+ * panel, so the UI looked like it quit itself. The host side already builds this from
+ * pi-tui's own table; the child does the same.
+ */
+const componentKeybindings = new KeybindingsManager(TUI_KEYBINDINGS);
 
 function getWidth(options: unknown): number {
   if (!options || typeof options !== "object") return DEFAULT_COLUMNS;
@@ -902,7 +910,7 @@ function openCustom(
         theme: unknown,
         keybindings: unknown,
         done: (value: unknown) => void,
-      ) => ActiveCustom["component"])(tui, currentTheme, stubKeybindings, done);
+      ) => ActiveCustom["component"])(tui, currentTheme, componentKeybindings, done);
     } catch (e) {
       claimingId = null;
       pending.delete(id);
