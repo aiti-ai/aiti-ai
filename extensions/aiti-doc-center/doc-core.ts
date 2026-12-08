@@ -908,6 +908,31 @@ export interface DocItem {
   tags: TagRef[]; snippet?: string; score?: number;
   /** sort=smart 时的综合分（[0,1]，公式见 smartScoreBrowse/Search；docs/aiti-doc-center-smart-ranking-plan.md §3） */
   smartScore?: number;
+  /** Ranking basis returned per row when explain=1 (computed for the current page only; docs/aiti-doc-center-maintenance-plan.md §6) */
+  explain?: Explain;
+}
+
+/** Why a result ranked where it did. Every component below is a value the ranker already
+ *  computed — the point is to surface it instead of throwing it away after the sort. */
+export interface Explain {
+  /** pipeline that produced the order: smart | rel | mtime | title | rank */
+  sort: string;
+  /** columns carrying a hit: title | headings | tags | body | relpath */
+  matched: string[];
+  /** query words actually seen in each column's excerpt (trigram matching is not word-aligned,
+   *  so this reports "appears in" rather than "matched by") */
+  terms?: { w: string; in: string[] }[];
+  bm25?: number;
+  /** min-max normalised relevance across *all* hits (only meaningful for the smart sort) */
+  relNorm?: number;
+  fresh: number;
+  rankNorm: number;
+  plan: boolean;
+  /** filename/title match weight used by the rel sort (3 = relpath, 2 = title) */
+  nameHit: number;
+  /** human-readable formula with the weights actually in force */
+  formula: string;
+  smartScore?: number;
 }
 export interface Facet { key: string; display: string; count: number }
 export interface QueryResult { items: DocItem[]; total: number; facets: Facet[] }
@@ -915,6 +940,8 @@ export interface QueryResult { items: DocItem[]; total: number; facets: Facet[] 
 export interface QueryOpts {
   q?: string; tag?: string; dir?: string;
   sort?: string; limit?: number; offset?: number; withSnippet?: boolean;
+  /** also return per-item ranking breakdown (page rows only — same cost class as snippet) */
+  explain?: boolean;
   /** 动态 tag 层（方案绑定/会话继承）命中并集：与静态 tag 过滤 OR（§4.7，不入 doc_tags） */
   extraTagIds?: number[];
   /** 多选 tag（AND 语义）：每个集合 = 该 tag 命中的 doc_id 并集（静态+动态，由调用方解析）；任一空集 → 零结果 */
@@ -994,29 +1021,63 @@ function fetchTagsForIds(db: DatabaseSync, ids: number[]): Map<number, TagRef[]>
 }
 
 /**
- * Snippet fill for the page rows only (docs/aiti-doc-center-maintenance-plan.md §2).
+ * Snippet + matched-column fill for the page rows only (docs/aiti-doc-center-maintenance-plan.md §2).
  *
  * Why not in the main MATCH query: `snippet()` is evaluated for every hit row before LIMIT/OFFSET,
  * so a broad query paid it on thousands of rows — measured 3.8s for "test" (6.2k hits) versus
  * ~0.1s when only the 20 page rows are rendered. MATCH must stay in the statement (without it
  * snippet() has no term context and just returns the head of the column, no <mark>), so the
  * expression is re-evaluated with a rowid IN (page) restriction — FTS5 then touches only those rows.
- * Rows coming from the filename path have no fts rowid and stay snippetless.
+ *
+ * With `explain`, the same statement also pulls a short excerpt per column: a column carrying
+ * <mark> is a column with a hit, which is what the UI reports (a second round trip would buy
+ * nothing). Rows coming from the filename path have no fts rowid and stay snippetless.
  */
-function fillSnippets(db: DatabaseSync, rows: any[], matchExpr: string): void {
+const EXCERPT_COLS = ["title", "headings", "tags"] as const;
+
+function fillSnippets(db: DatabaseSync, rows: any[], matchExpr: string, opts: { explain?: boolean; words?: string[] } = {}): void {
   const hits = rows.filter((r) => r.frid != null);
   if (!hits.length) return;
-  const byRowid = new Map<number, string>();
+  const byRowid = new Map<number, any>();
   const CHUNK = 100;
   for (let i = 0; i < hits.length; i += CHUNK) {
     const chunk = hits.slice(i, i + CHUNK);
     const qs = chunk.map(() => "?").join(",");
+    const cols = opts.explain
+      ? ", " + EXCERPT_COLS.map((c, n) => `snippet(fts, ${n}, '<mark>', '</mark>', '…', 8) AS ex_${c}`).join(", ")
+      : "";
     const got = db.prepare(
-      `SELECT rowid AS frid, snippet(fts, 3, '<mark>', '</mark>', '…', 12) AS snip
+      `SELECT rowid AS frid, snippet(fts, 3, '<mark>', '</mark>', '…', 12) AS snip${cols}
        FROM fts WHERE fts MATCH ? AND rowid IN (${qs})`).all(matchExpr, ...chunk.map((r) => r.frid)) as any[];
-    for (const g of got) byRowid.set(g.frid, g.snip);
+    for (const g of got) byRowid.set(g.frid, g);
   }
-  for (const r of hits) r.snip = byRowid.get(r.frid);
+  for (const r of hits) {
+    const g = byRowid.get(r.frid);
+    if (!g) continue;
+    r.snip = g.snip;
+    if (opts.explain) {
+      const marked: string[] = [];
+      const terms: { w: string; in: string[] }[] = [];
+      const excerpts: string[] = [];
+      for (const c of EXCERPT_COLS) {
+        const text = String(g["ex_" + c] ?? "");
+        if (text.includes("<mark>")) marked.push(c);
+        excerpts.push(text.replace(/<\/?mark>/g, ""));
+      }
+      // body is the column the snippet came from; only add it when the body actually matched
+      if (String(g.snip ?? "").includes("<mark>")) marked.push("body");
+      if (opts.words?.length) {
+        const plain = excerpts.join("\n") + "\n" + String(g.snip ?? "").replace(/<\/?mark>/g, "");
+        const lower = plain.toLowerCase();
+        for (const w of opts.words) {
+          const lw = w.toLowerCase();
+          if (lw && lower.includes(lw)) terms.push({ w, in: marked.filter((c) => c !== "relpath") });
+        }
+      }
+      r._matched = marked;
+      r._terms = terms;
+    }
+  }
 }
 
 function facetTags(db: DatabaseSync, ids: number[]): Facet[] {
@@ -1035,6 +1096,35 @@ function facetTags(db: DatabaseSync, ids: number[]): Facet[] {
     }
   }
   return [...counts.values()].sort((a, b) => b.count - a.count).slice(0, 24);
+}
+
+function buildExplain(
+  sort: string, matched: string[], terms: any, bm25: number | null | undefined, relNorm: number | undefined,
+  mtimeMs: number, rankNorm: number, plan: boolean, nameHit: number, w: SmartWeights, smartScore?: number,
+  browse = false,
+): Explain {
+  const fresh = freshDecay(mtimeMs, w.now, w.halfLifeDays);
+  const wRel = w.wRel === undefined ? 0.7 : w.wRel;
+  const rest = (1 - wRel) / 2;
+  const formula = browse
+    ? `${w.wFresh}·fresh + ${w.wRank}·rank + ${w.wPlan}·plan`
+    : sort === "smart"
+      ? `${wRel.toFixed(2)}·relNorm + ${rest.toFixed(2)}·fresh + ${rest.toFixed(2)}·rank`
+      : sort === "rel" ? "文件名命中(relpath 3 / title 2) + 融合分(bm25+0.3·rank)"
+      : sort;
+  return {
+    sort,
+    matched: [...new Set(matched)],
+    terms: terms?.length ? terms : undefined,
+    bm25: bm25 == null ? undefined : +Number(bm25).toFixed(3),
+    relNorm: relNorm === undefined ? undefined : +relNorm.toFixed(4),
+    fresh: +fresh.toFixed(4),
+    rankNorm: +Number(rankNorm || 0).toFixed(4),
+    plan,
+    nameHit,
+    formula,
+    smartScore: smartScore === undefined ? undefined : +smartScore.toFixed(4),
+  };
 }
 
 export function queryDocs(db: DatabaseSync, opts: QueryOpts): QueryResult {
@@ -1141,21 +1231,37 @@ export function queryDocs(db: DatabaseSync, opts: QueryOpts): QueryResult {
       allIds = rows.map((r) => r.id);
       const sort = opts.sort ?? "rel";
       const fused = (r: any) => (r.b25 != null ? -r.b25 : -(r.rank_norm ?? 0)) + 0.3 * (r.rank_norm ?? 0);
+      // relNorm is min-max over ALL hits; the smart sort needs it to order, explain needs the
+      // same bounds afterwards, so capture them once outside the sort branch.
+      const fusedVals = (sort === "smart" || opts.explain) ? rows.map(fused) : [];
+      const fMin = fusedVals.length ? Math.min(...fusedVals) : 0;
+      const fMax = fusedVals.length ? Math.max(...fusedVals) : 0;
       if (sort === "mtime") rows.sort((a, b) => b.mtime_ms - a.mtime_ms);
       else if (sort === "title") rows.sort((a, b) => String(a.title ?? "").localeCompare(String(b.title ?? "")));
       else if (sort === "rank") rows.sort((a, b) => b.rank_norm - a.rank_norm);
       else if (sort === "smart") {
         // 相关性主导（§3.2）：0.7·relNorm + 0.15·fresh + 0.15·rank
         const w = smartW();
-        const fusedVals = rows.map(fused);
-        const fMin = Math.min(...fusedVals);
-        const fMax = Math.max(...fusedVals);
         for (const r of rows) r._smart = smartScoreSearch(fused(r), fMin, fMax, r.mtime_ms, r.rank_norm ?? 0, w);
         rows.sort((a, b) => (b._smart - a._smart) || (b.mtime_ms - a.mtime_ms) || (a.id - b.id));
       }
       else rows.sort((a, b) => (nameHit(b) - nameHit(a)) || (fused(b) - fused(a))); // rel = 文件名/标题优先 + 融合分（§4.9）
       rows = rows.slice(offset, offset + limit);
-      if (opts.withSnippet) fillSnippets(db, rows, matchExpr);
+      if (opts.withSnippet || opts.explain) {
+        fillSnippets(db, rows, matchExpr, { explain: !!opts.explain, words: longWords });
+      }
+      if (opts.explain) {
+        const w = smartW();
+        const span = Math.max(fMax - fMin, 1e-9);
+        for (const r of rows) {
+          const relNorm = (fused(r) - fMin) / span;
+          const nh = nameHit(r);
+          const matched: string[] = [...(r._matched ?? [])];
+          if (nh > 0) matched.push("relpath");
+          r._explain = buildExplain(
+            sort, matched, r._terms, r.b25, relNorm, r.mtime_ms, r.rank_norm ?? 0, isPlanRow(r), nh, w, r._smart);
+        }
+      }
     } else {
       // 全短词：2 码点走 doc_bigrams（正文，精确、走 gram 索引）；1 码点无正文索引路径；
       // 文件名/标题匹配统一由 nameCond 承担（relpath/title 短字段 LIKE，快）。
@@ -1199,6 +1305,25 @@ export function queryDocs(db: DatabaseSync, opts: QueryOpts): QueryResult {
       }
       else rows.sort((a, b) => (nameHit(b) - nameHit(a)) || (b.rank_norm - a.rank_norm) || (b.mtime_ms - a.mtime_ms)); // rel = 文件名/标题优先 + rank 融合（§4.9）
       rows = rows.slice(offset, offset + limit);
+      if (opts.explain) {
+        // The short-word path has no bm25 (no FTS); match columns can only be inferred from the bigram/name path
+        const w = smartW();
+        const hasBody = bigrams.length > 0;
+        for (const r of rows) {
+          const nh = nameHit(r);
+          const matched: string[] = [];
+          if (hasBody) matched.push("body");
+          const rp = String(r.relpath ?? "").toLowerCase();
+          const ti = String(r.title ?? "").toLowerCase();
+          const inRelpath = nh > 0 && words.every((x: string) => rp.includes(x.toLowerCase()));
+          const inTitle = nh > 0 && words.every((x: string) => ti.includes(x.toLowerCase()));
+          if (inRelpath) matched.push("relpath");
+          if (inTitle) matched.push("title");
+          r._explain = buildExplain(
+            s, matched, words.map((x: string) => ({ w: x, in: matched })), undefined, undefined,
+            r.mtime_ms, r.rank_norm ?? 0, isPlanRow(r), nh, w, r._smart);
+        }
+      }
     }
   } else {
     total = (db.prepare(`SELECT COUNT(*) c FROM docs d WHERE ${conds.join(" AND ")}`).get(...params) as any).c;
@@ -1220,6 +1345,15 @@ export function queryDocs(db: DatabaseSync, opts: QueryOpts): QueryResult {
     }
     allIds = rows.map((r) => r.id);
   }
+  if (opts.explain && !q) {
+    // browse view: only freshness/rank/plan signals exist (no query to be relevant to)
+    const w = smartW();
+    for (const r of rows) {
+      r._explain = buildExplain(
+        opts.sort ?? "rel", [], undefined, undefined, undefined,
+        r.mtime_ms, r.rank_norm ?? 0, isPlanRow(r), 0, w, r._smart, true);
+    }
+  }
   const tagsById = fetchTagsForIds(db, rows.map((r) => r.id));
   const items: DocItem[] = rows.map((r) => ({
     id: r.id,
@@ -1233,6 +1367,7 @@ export function queryDocs(db: DatabaseSync, opts: QueryOpts): QueryResult {
     snippet: r.snip ?? undefined,
     score: r.b25 !== undefined ? -r.b25 + 0.3 * (r.rank_norm ?? 0) : undefined,
     smartScore: r._smart ?? undefined,
+    explain: r._explain ?? undefined,
   }));
   return { items, total, facets: facetTags(db, allIds) };
 }

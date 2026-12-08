@@ -661,6 +661,10 @@ const ext = {
         "dc.sortMtime": "更新时间",
         "dc.sortRank": "权重",
         "dc.sortTitle": "标题",
+        "dc.explain": "🔍 过程",
+        "dc.explainTip": "显示每条结果的排序依据（命中列 + 各信号分量）",
+        "dc.explainHead": "为什么排在这里",
+        "dc.explainHits": "命中",
         "dc.filterTagsPh": "过滤标签…",
         "dc.clearAllTags": "清除全部已选标签",
         "dc.clearSel": "✕ 清除({n})",
@@ -777,6 +781,10 @@ const ext = {
         "dc.sortMtime": "Updated",
         "dc.sortRank": "Weight",
         "dc.sortTitle": "Title",
+        "dc.explain": "🔍 Why",
+        "dc.explainTip": "Show the ranking basis per hit (matched columns + signal components)",
+        "dc.explainHead": "Why it ranks here",
+        "dc.explainHits": "Matched",
         "dc.filterTagsPh": "Filter tags…",
         "dc.clearAllTags": "Clear all selected tags",
         "dc.clearSel": "✕ Clear({n})",
@@ -907,7 +915,7 @@ const ext = {
           if (!db) return { total: 0, items: [] };
           const r = queryDocs(db, {
             q: String(q ?? "").trim(), tag: tag ? String(tag) : undefined,
-            sort: "rel", limit: Math.min(Math.max(limit, 1), 20), withSnippet: true,
+            sort: "rel", limit: Math.min(Math.max(limit, 1), 20), withSnippet: true, explain: true,
           });
           return { total: r.total, items: r.items };
         },
@@ -952,9 +960,14 @@ const ext = {
                 ? svc.searchFull(q, params?.tag ? String(params.tag) : undefined, Math.min(Number(params?.limit) || 8, 20))
                 : (db ? queryDocs(db, {
                     q, tag: params?.tag ? String(params.tag) : undefined,
-                    sort: "rel", limit: Math.min(Number(params?.limit) || 8, 20), withSnippet: true,
+                    sort: "rel", limit: Math.min(Number(params?.limit) || 8, 20), withSnippet: true, explain: true,
                   }) : { total: 0, items: [] });
-              const lines = r.items.map((it) => `· ${it.title}\n  ${it.root}/${it.relpath}\n  更新 ${new Date(it.mtimeMs).toISOString().slice(0, 10)}  tags: ${(it.tags || []).map((t: any) => "#" + t.key).join(" ") || "—"}\n  ${String(it.snippet || "").replace(/<\/?mark>/g, "")}`);
+              // Match positions (explain.matched) ride along per row so the AI knows why a doc matched instead of guessing
+              const where: Record<string, string> = { title: "标题", headings: "小标题", tags: "标签", body: "正文", relpath: "路径" };
+              const lines = r.items.map((it) => {
+                const hits = (it.explain?.matched ?? []).map((c: string) => where[c] || c).join("+");
+                return `· ${it.title}\n  ${it.root}/${it.relpath}\n  更新 ${new Date(it.mtimeMs).toISOString().slice(0, 10)}${hits ? "  命中: " + hits : ""}  tags: ${(it.tags || []).map((t: any) => "#" + t.key).join(" ") || "—"}\n  ${String(it.snippet || "").replace(/<\/?mark>/g, "")}`;
+              });
               return { content: [{ type: "text", text: `共 ${r.total} 篇命中：\n${lines.join("\n\n") || "（无）"}` }] } as never;
             },
           },
@@ -1061,6 +1074,7 @@ const ext = {
           limit: num(sp.get("limit"), 50),
           offset: num(sp.get("offset"), 0),
           withSnippet: sp.get("snippet") === "1",
+          explain: sp.get("explain") === "1",
           tagIdSets,
           under: sp.get("under") ?? undefined,
           planPaths: new Set(planDocsSet().keys()),
@@ -1178,7 +1192,7 @@ const ext = {
       if (req.method === "GET" && p[0] === "search") {
         const q = sp.get("q") ?? "";
         if (!q.trim()) return json({ ok: true, items: [], total: 0, facets: [] });
-        return json({ ok: true, ...queryDocs(db, { q, withSnippet: true, sort: "rel", limit: num(sp.get("limit"), 10), under: sp.get("under") ?? undefined }) });
+        return json({ ok: true, ...queryDocs(db, { q, withSnippet: true, sort: "rel", limit: num(sp.get("limit"), 10), under: sp.get("under") ?? undefined, explain: sp.get("explain") === "1" }) });
       }
       if (req.method === "GET" && p[0] === "maintenance") {
         return json({ ok: true, ...maint });
