@@ -73,6 +73,22 @@ export function bridgeEnv(processEnv?: Record<string, string | undefined>): Reco
 	return { AITI_BRIDGE_URL: `${piWebSelfBase(processEnv)}/api/extensions/aiti-devtools` };
 }
 
+/**
+ * The child writes terminal UI as ANSI and its stdout is a pipe, so pi classifies it as a
+ * 256-colour terminal and rounds theme colours to the nearest palette index (`48;5;23`).
+ * A browser panel has no such limit: it paints 24-bit colour exactly. Declaring truecolor
+ * makes an extension's theme colours (`theme.bg("selectedBg", …)`) arrive as the actual
+ * colour instead of a cube approximation — the same colours the TUI shows on a modern
+ * terminal. `PI_TRUE_COLOR` covers multiplexers that pi otherwise keeps at 256.
+ */
+export function colorEnv(processEnv?: Record<string, string | undefined>): Record<string, string> {
+	const env = processEnv ?? process.env;
+	const out: Record<string, string> = {};
+	if (!env.COLORTERM) out.COLORTERM = "truecolor";
+	if (!env.PI_TRUE_COLOR) out.PI_TRUE_COLOR = "1";
+	return out;
+}
+
 // ---------------- List parsing (pure syntax layer, no shell involved) ----------------
 
 /** Single operation: value=null means remove (-KEY), otherwise set (KEY=VALUE) */
@@ -256,11 +272,13 @@ export function agentSpawnEnv(opts: {
 }): Record<string, string> {
 	const processEnv = opts.processEnv ?? (process.env as Record<string, string | undefined>);
 	const bridge = bridgeEnv(processEnv);
+	// Panels paint 24-bit colour; see colorEnv().
+	const color = colorEnv(processEnv);
 	let out: Record<string, string>;
 	if (opts.cli && opts.governance) {
-		out = opts.governance(opts.cli, { ...bridge, ...opts.extra });
+		out = opts.governance(opts.cli, { ...bridge, ...color, ...opts.extra });
 	} else {
-		out = { ...(processEnv as Record<string, string>), ...bridge, ...opts.extra };
+		out = { ...(processEnv as Record<string, string>), ...bridge, ...color, ...opts.extra };
 	}
 	// aiti-ui-env display snapshot (per-extension spawn.displayEnv switch; default auto)
 	const displayMode = String(readStringFeature(opts.extId ?? "", "spawn.displayEnv") || "auto").trim().toLowerCase();
