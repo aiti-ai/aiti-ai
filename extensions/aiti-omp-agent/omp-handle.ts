@@ -345,13 +345,25 @@ export class OmpSpawnHandle extends RpcChildHost {
     // the turn started instead of queuing.
     const kind = options?.streamingBehavior === "steer" ? "steer" : "followUp";
     const hint = options?.images?.length ? this.rq.hintImages(kind, options.images, text) : undefined;
+    const frame: Record<string, unknown> = {
+      type: "prompt",
+      message: text,
+      ...(options?.images ? { images: options.images } : {}),
+      ...(options?.streamingBehavior ? { streamingBehavior: options.streamingBehavior } : {}),
+    };
     try {
-      const res = await this.request<{ disposition?: string }>({
-        type: "prompt",
-        message: text,
-        ...(options?.images ? { images: options.images } : {}),
-        ...(options?.streamingBehavior ? { streamingBehavior: options.streamingBehavior } : {}),
-      });
+      let res: { disposition?: string } | undefined;
+      try {
+        res = await this.request<{ disposition?: string }>(frame);
+      } catch (err) {
+        // Same race the pi backend handles: a plain prompt (no streamingBehavior) sent
+        // while the child is actually mid-run is refused with "Specify
+        // streamingBehavior". Re-queue it as a follow-up instead of surfacing an error —
+        // the message and the run are both preserved and pi drains it at settle.
+        const message = err instanceof Error ? err.message : String(err);
+        if (options?.streamingBehavior || !/streamingBehavior/i.test(message)) throw err;
+        res = await this.request<{ disposition?: string }>({ ...frame, streamingBehavior: "followUp" });
+      }
       if (res?.disposition !== "queued" && hint) this.rq.dropHint(kind, hint);
     } catch (e) {
       if (hint) this.rq.dropHint(kind, hint);
