@@ -58,6 +58,17 @@ const nextConfig: NextConfig = {
   // minimal dependency tree (replacing the whole node_modules; -1.4GB on the core image). Host/dev don't set
   // this env, behavior unchanged.
   ...(process.env.NEXT_OUTPUT_STANDALONE === "1" ? { output: "standalone" as const } : {}),
+  // `pi-web pi` and the agent spawn tier run the pi CLI from the install tree.
+  // Next only traces the SDK files the host imports, so a standalone image ships
+  // without dist/cli.js — trace the CLI graph (and pi's own deps) explicitly.
+  // Harmless for non-standalone builds.
+  outputFileTracingIncludes: {
+    "/**": [
+      "./node_modules/@earendil-works/pi-coding-agent/package.json",
+      "./node_modules/@earendil-works/pi-coding-agent/dist/**",
+      "./node_modules/@earendil-works/pi-coding-agent/node_modules/**",
+    ],
+  },
   // Disable Next's built-in gzip (the default compress:true compresses responses forwarded by middleware
   // rewrites, SSE included — gzip buffers chunks and the first frame only flushes on the next write; in
   // tunnel scenarios 15s+ and the page can't reach the bridge). Edge compression is nginx's job (see the

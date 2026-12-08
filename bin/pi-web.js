@@ -38,14 +38,27 @@ const { findActiveUpdateLock } = require("./pi-web-update");
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 const { formatReachableAddresses } = require("./network-addresses");
 
-// `pi-web wrapper --config <launch.json>`: run the detachable agent host.
-//
-// The wrapper is a subcommand of this installation's own CLI, so dev, prod and
-// every npm/archive install run the version shipped WITH their build. It used to
-// be materialized into `~/.pi/agent/agent-starter/wrapper.mjs`, which two builds
-// sharing $HOME overwrote with their own embedded copy — one build could silently
-// downgrade the other's wrapper. Server/Next modules must not load on this path.
-if (process.argv[2] === "wrapper") {
+// `pi-web pi [args…]`: run the pi CLI shipped with this installation (TUI).
+// Deliberately before any server module: the TUI owns the terminal, and nothing
+// of the web app (run records, Next, env edits) may load on this path.
+if (process.argv[2] === "pi") {
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const { runPiTui } = require("./pi-runtime-cli");
+  runPiTui(process.argv.slice(3)).then(
+    (code) => process.exit(code),
+    (error) => {
+      console.error(error && error.stack ? error.stack : error);
+      process.exit(1);
+    },
+  );
+} else if (process.argv[2] === "wrapper") {
+  // `pi-web wrapper --config <launch.json>`: run the detachable agent host.
+  //
+  // The wrapper is a subcommand of this installation's own CLI, so dev, prod and
+  // every npm/archive install run the version shipped WITH their build. It used to
+  // be materialized into `~/.pi/agent/agent-starter/wrapper.mjs`, which two builds
+  // sharing $HOME overwrote with their own embedded copy — one build could silently
+  // downgrade the other's wrapper. Server/Next modules must not load on this path.
   import("./agent-wrapper.mjs").catch((error) => {
     console.error(error && error.stack ? error.stack : error);
     process.exitCode = 1;

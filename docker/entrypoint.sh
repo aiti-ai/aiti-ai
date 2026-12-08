@@ -142,8 +142,11 @@ start_piweb() {
     CHILD_PIDS+=("$!")
     echo "[entrypoint] piweb :${AITI_PIWEB_PORT:-30141} dev=${AITI_DEV:-0}"
   elif [ -f /opt/aiti/app/.next/standalone/server.js ]; then
-    # standalone: self-contained minimal dependency tree; PORT/HOSTNAME read by server.js itself
-    as_aiti env PORT="${AITI_PIWEB_PORT:-30141}" HOSTNAME=0.0.0.0 \
+    # standalone: self-contained minimal dependency tree; PORT/HOSTNAME read by
+    # server.js itself. PI_WEB_PKG_DIR names the app dir so the host resolves the
+    # pi CLI that ships in the standalone tree (`pi-web pi`, agent spawns) instead
+    # of falling back to whatever pi the image put on PATH.
+    as_aiti env PORT="${AITI_PIWEB_PORT:-30141}" HOSTNAME=0.0.0.0 PI_WEB_PKG_DIR=/opt/aiti/app \
       node /opt/aiti/app/.next/standalone/server.js &
     CHILD_PIDS+=("$!")
     echo "[entrypoint] piweb :${AITI_PIWEB_PORT:-30141} standalone"

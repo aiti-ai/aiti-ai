@@ -48,9 +48,16 @@ export interface PiRuntimeResolution {
  * npm install (`<pkgDir>` is `<root>/node_modules/@aiti-ai/pi-web`, the hoisted
  * dependency lives two levels up — also covers npm -g and the npx cache).
  */
-export function bundledPiCliCandidates(pkgDir: string): string[] {
+export function bundledPiCliCandidates(pkgDir: string, argvEntry?: string): string[] {
   const rel = join("@earendil-works", "pi-coding-agent", "dist", "cli.js");
-  return [join(pkgDir, "node_modules", rel), join(pkgDir, "..", "..", rel)];
+  const candidates = [
+    join(pkgDir, "node_modules", rel),
+    join(pkgDir, "..", "..", rel),
+    // Docker standalone image: the traced tree lives beside the server entry.
+    join(pkgDir, ".next", "standalone", "node_modules", rel),
+  ];
+  if (argvEntry) candidates.push(join(dirname(argvEntry), "node_modules", rel));
+  return candidates;
 }
 
 export function resolveBundledPiCli(
@@ -106,7 +113,7 @@ export function resolvePiRuntimeCli(options: {
   const explicit = (env[PI_RUNTIME_ENV_VAR] ?? "").trim();
   if (explicit && exists(explicit)) return { cliPath: explicit, source: "env" };
 
-  const bundled = resolveBundledPiCli(options.pkgDir, exists);
+  const bundled = resolveBundledPiCli(options.pkgDir, exists) ?? resolveBundledPiCliFromArgv(exists);
   if (bundled) return { cliPath: bundled, source: "bundled" };
 
   const onPath = which("pi");
@@ -177,6 +184,14 @@ export async function resolvePiRuntimeVersion(cliPath: string): Promise<string |
   const version = readPiRuntimeVersion(cliPath) ?? await probePiRuntimeVersion(cliPath);
   cache.set(cliPath, version);
   return version;
+}
+
+function resolveBundledPiCliFromArgv(exists: (path: string) => boolean): string | null {
+  const entry = process.argv[1];
+  if (!entry) return null;
+  const rel = join("@earendil-works", "pi-coding-agent", "dist", "cli.js");
+  const candidate = join(dirname(entry), "node_modules", rel);
+  return exists(candidate) ? candidate : null;
 }
 
 function walkUpToPackageManifest(entry: string): string | null {
