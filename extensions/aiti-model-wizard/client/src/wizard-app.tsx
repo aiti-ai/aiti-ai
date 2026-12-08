@@ -4404,16 +4404,15 @@ export function App({ open, onClose, initialTab, initialProvider, embedded, vari
     );
   };
 
-  // Free-models tab: disclaimer + explainer + card list (name/desc/note/npm/install badge + install/update/remove)
+  // Free-models tab: one notice block (community plugins / test-drive only / verify before real
+  // work / install info) + card list (name/desc/note/npm/install badge + install/update/remove).
+  // No "Disclaimer" heading: the block reads as a plain notice (user call 2026-12-09), and a second
+  // explainer restating the same caveat read as a duplicate.
   const renderFree = () => (
     <div>
-      <div className="amw-note is-warn" style={{ marginBottom: 8 }}>
-        <div style={{ fontWeight: 600 }}>{ti("mw.free.discTitle")}</div>
-        <div style={{ marginTop: 2 }}>{ti("mw.free.disc")}</div>
-      </div>
-      <div className="amw-note" style={{ marginBottom: 10 }}>
-        <div>{ti("mw.tx.160")}<b>{ti("mw.tx.161")}</b>{ti("mw.tx.162")}</div>
-        <div style={{ marginTop: 4 }}>{ti("mw.tx.163")}<b>{ti("mw.a.103")}</b>{ti("mw.tx.164")}<b>{ti("mw.tx.165")}</b>{ti("mw.tx.166")}</div>
+      <div className="amw-note is-warn" style={{ marginBottom: 10 }}>
+        <div>{ti("mw.free.disc")}</div>
+        <div style={{ marginTop: 4, fontSize: 11.5, opacity: 0.85 }}>{ti("mw.free.install")}</div>
       </div>
       {freeMsg && <div className="amw-note" style={{ marginBottom: 8 }}>{freeMsg}</div>}
       <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 8, flexWrap: "wrap" }}>
@@ -4445,9 +4444,9 @@ export function App({ open, onClose, initialTab, initialProvider, embedded, vari
         {freeItems.map((it: any) => {
           const busy = freeBusy === it.id + ":install" || freeBusy === it.id + ":update" || freeBusy === it.id + ":remove";
           return (
-            <div key={it.id} className="amw-card" style={{ display: "flex", alignItems: "center", gap: 10, padding: "10px 12px" }}>
+            <div key={it.id} className="amw-card" style={{ display: "flex", alignItems: "center", gap: 10, padding: "10px 12px", flexWrap: "wrap" }}>
               <Ic size={18} paths={ICONS.gift} />
-              <div style={{ flex: 1, minWidth: 0 }}>
+              <div style={{ flex: "1 1 240px", minWidth: 0 }}>
                 <div style={{ fontWeight: 600, fontSize: 13 }}>
                   {it.name || it.id}
                   {it.installed
@@ -4459,7 +4458,7 @@ export function App({ open, onClose, initialTab, initialProvider, embedded, vari
                 {Array.isArray(it.models) && it.models.length > 0 && (
                   <div style={{ display: "flex", flexWrap: "wrap", gap: 4, marginTop: 6 }}>
                     {it.models.map((m: string, i: number) => (
-                      <span key={i} style={{ fontSize: 11, padding: "1px 7px", borderRadius: 999, background: "rgba(127,127,127,.09)", border: "1px solid rgba(127,127,127,.18)", opacity: m.startsWith("…") ? 0.55 : 0.85, maxWidth: "100%", overflowWrap: "anywhere" }}>{m}</span>
+                      <span key={i} style={{ fontSize: 11, padding: "1px 7px", borderRadius: 999, background: "rgba(127,127,127,.09)", border: "1px solid rgba(127,127,127,.18)", opacity: m.startsWith("…") ? 0.55 : 0.85, maxWidth: "100%", flexShrink: 0, overflowWrap: "anywhere" }}>{m}</span>
                     ))}
                   </div>
                 )}
