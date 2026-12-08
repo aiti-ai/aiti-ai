@@ -13,7 +13,7 @@ import { loadHiddenWorkspaces, WORKSPACES_CHANGED_EVENT } from "@/lib/workspace-
 import { ExtSlot, useExtProvides, useExtSlotItems } from "./ExtSlots.tsx";
 import { EXT_PROVIDES, type WorkspacePickerActionsProps } from "@/lib/ext/types";
 import { apiUrl } from "@/lib/base-path";
-import { fetchSessionsList } from "@/lib/sessions-client";
+import { fetchSessionsList, invalidateSessionsListCache } from "@/lib/sessions-client";
 import { getDraftApi } from "@/lib/composer/draft-api";
 import { dedupeFetch } from "@/lib/dedupe-fetch";
 import { ensureHomeDir, getHomeDir } from "@/lib/home-dir";
@@ -1042,6 +1042,19 @@ export function SessionSidebar({ selectedSessionId, selectedSession, onSelectSes
     onSessionsChange?.(allSessions);
   }, [allSessions, onSessionsChange]);
 
+  // Another surface changed the session list (the session-manager dock's rename / archive /
+  // delete / restore): the extension dispatches this event and the host list used to ignore it,
+  // so a rename made there left the host rows (and the selected session's title) on the old
+  // name until a reload. Refetch through the shared cache rather than trusting the stale copy.
+  useEffect(() => {
+    const onSessionsChanged = () => {
+      invalidateSessionsListCache();
+      void loadSessions();
+    };
+    window.addEventListener("sm:sessions-changed", onSessionsChanged);
+    return () => window.removeEventListener("sm:sessions-changed", onSessionsChanged);
+  }, [loadSessions]);
+
   // The tab strip's favicon mirrors what the rows show (#1483): a persistent
   // badge after the completion sound fades, cleared the same way the blue dot is.
   // Sessions that finished while the tab was hidden count too (#1484): the rows
@@ -2005,11 +2018,22 @@ export function SessionSidebar({ selectedSessionId, selectedSession, onSelectSes
     // skill-invoked session stays a no-op instead of persisting raw XML.)
     if (renameValue === title || name === (session.name ?? "")) return;
     try {
-      await fetch(apiUrl(`/api/sessions/${encodeURIComponent(session.id)}`), {
+      const res = await fetch(apiUrl(`/api/sessions/${encodeURIComponent(session.id)}`), {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ name }),
       });
+      // Instant feedback: the row carries the new name as soon as the server took it, and the
+      // list refresh below aligns everything else (a bridged / provider-owned session is renamed
+      // by its own backend, so the scan behind the list can trail by a moment). Without this the
+      // row kept the old name from the cached list until a full reload.
+      if (res.ok) {
+        setAllSessions((previous) => previous.map((item) => (item.id === session.id ? { ...item, name } : item)));
+        invalidateSessionsListCache();
+        // Symmetric with a rename made in the session-manager dock (which notifies this sidebar
+        // through the same event): its rows keep every other surface on the new name too.
+        window.dispatchEvent(new Event("sm:sessions-changed"));
+      }
       void loadSessions();
     } catch {
       // ignore

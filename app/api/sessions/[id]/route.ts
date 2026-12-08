@@ -751,9 +751,31 @@ export async function PATCH(
       // Read-only metadata operation: never spawn an agent just to rename.
       const bridged = await attachIfBridged(filePath, { create: false });
       if (bridged?.isAlive()) {
-        const r = (await bridged.send({ type: "set_session_name", name: trimmed }).catch(() => null)) as { success?: boolean } | null;
-        if (r?.success) return NextResponse.json({ ok: true, via: "bridge" });
-        return NextResponse.json({ error: "Session is owned by a TUI bridge; rename not supported by its backend" }, { status: 409 });
+        // Live backends answer this command in two shapes: the TUI bridge replies
+        // {success:true} (or {success:false, error}), while a provider-owned handle
+        // (HandleSessionAdapter) returns null on success and throws on failure. Reading
+        // `r?.success` as the only success signal reported every provider-owned (spawn)
+        // rename as 409 AFTER the rename had already been applied: the client kept the old
+        // name and only a reload (full rescan) showed the new one.
+        let r: { success?: boolean; error?: string } | null = null;
+        try {
+          r = (await bridged.send({ type: "set_session_name", name: trimmed })) as { success?: boolean; error?: string } | null;
+        } catch (error) {
+          return NextResponse.json(
+            { error: error instanceof Error ? error.message : String(error) },
+            { status: 409 },
+          );
+        }
+        if (r && r.success === false) {
+          return NextResponse.json(
+            { error: r.error || "Session is owned by a TUI bridge; rename not supported by its backend" },
+            { status: 409 },
+          );
+        }
+        // The backend wrote the file itself (no list-cache invalidation of our own): drop the
+        // scan so the next read of the list carries the new name instead of the cached one.
+        invalidateSessionListCache();
+        return NextResponse.json({ ok: true, via: "bridge" });
       }
     }
     // A session a wrapper holds is renamed in it, never on disk behind its back (#1388).
