@@ -33,7 +33,7 @@ function record(event: Record<string, unknown>): void {
  *  the menu and the argument completion show beside it. */
 const CASES = [
   { name: "list", hint: "ANSI panel: arrow keys move a selection (no web card)" },
-  { name: "claim-list", hint: "the same request also claimed as a web card (card wins, panel is the fallback)" },
+  { name: "claim-list", hint: "same request, also claimed as a web card (card wins)" },
   { name: "list-overlay", hint: "same panel, drawn as an overlay" },
   { name: "select", hint: "extension_ui.select dialog" },
   { name: "confirm", hint: "extension_ui.confirm dialog" },
