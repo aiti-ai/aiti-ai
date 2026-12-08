@@ -279,7 +279,8 @@ export function amendUiContextInPlace(ui: Record<string, unknown>, kind: Transpo
   const desc = Object.getOwnPropertyDescriptor(copy, "custom");
   if (!desc) return false;
   Object.defineProperty(ui, "custom", desc);
-  withBridgeWidgets(copy, ui);
+  // In place means the extensions keep this very object, so the widget shim goes on it.
+  withBridgeWidgets(ui, ui);
   return true;
 }
 
@@ -334,6 +335,7 @@ function withBridgeCustom(
   Object.defineProperties(copy, descriptors);
   copy.theme = theme; // snapshot (upstream wrap flattens it anyway — see limits)
   copy.custom = delegate;
+  withBridgeWidgets(copy, copy);
   return copy;
 }
 
