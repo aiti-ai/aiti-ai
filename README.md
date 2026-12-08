@@ -301,6 +301,10 @@ docs/            Documentation: start at docs/index.md
 
 See **[ARCHITECTURE.md](https://github.com/aiti-ai/aiti-ai/blob/main/ARCHITECTURE.md)** ([中文](https://github.com/aiti-ai/aiti-ai/blob/main/ARCHITECTURE.zh-CN.md)) for the full architecture map — including the bundled extension structure (anatomy, kinds, registration slots, loading & priority, runtime-dependency reconcile) — and [AGENTS.md](https://github.com/aiti-ai/aiti-ai/blob/main/AGENTS.md) for development notes.
 
+## Acknowledgements
+
+Built on [pi](https://github.com/earendil-works/pi) and upstream [pi-web](https://github.com/agegr/pi-web). Sub-agent delegation comes from [pi-subagents](https://github.com/nicobailon/pi-subagents), shipped as the `@aiti-ai/pi-subagents` fork; IM channel access comes from [cc-connect](https://github.com/chenhg5/cc-connect), hosted by the `aiti-channels` extension.
+
 ## License
 
 [MIT](https://github.com/aiti-ai/aiti-ai/blob/main/LICENSE)
