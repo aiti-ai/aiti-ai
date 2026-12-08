@@ -2,7 +2,7 @@
 
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { useI18n } from "@/hooks/useI18n";
-import { AnsiText } from "@/components/AnsiText";
+import { TerminalFrame } from "@/components/TerminalFrame";
 import type { ExtensionWidgetItem } from "@/lib/types";
 
 export const DEFAULT_EXPANDED_WIDGET_LINES = 3;
@@ -168,9 +168,9 @@ export function ExtensionWidgets({ widgets, children }: { widgets: ExtensionWidg
                 aria-labelledby={triggerId}
               >
                 <div className="extension-widget-panel-heading">{widget.key}</div>
-                <pre className="extension-widget-content">
-                  <AnsiText text={formatExtensionWidgetContent(widget.lines)} />
-                </pre>
+                <div className="extension-widget-content">
+                  <TerminalFrame lines={formatExtensionWidgetContent(widget.lines).split("\n")} />
+                </div>
               </section>
             );
           })()}
