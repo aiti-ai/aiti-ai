@@ -3,6 +3,7 @@ import { homedir } from "os";
 import type { IPty } from "node-pty";
 import { getPowerShellConfig } from "@earendil-works/pi-coding-agent";
 import { samePath } from "./paths.ts";
+import { STOP_SIGNALS } from "./server-process.ts";
 import type { DebugServerGlobal } from "./debug-types.ts";
 import { publishPageEventToBus } from "./agent-page-events.ts";
 
@@ -44,8 +45,9 @@ function registry(): Map<string, TerminalRecord> {
       for (const id of globalThis.__piWebTerminals!.keys()) killTerminal(id, true);
     };
     process.once("exit", shutdown);
-    process.once("SIGINT", shutdown);
-    process.once("SIGTERM", shutdown);
+    // A Windows service stop arrives as SIGBREAK (STOP_SIGNALS): wired to
+    // SIGINT/SIGTERM alone, the shells outlived the server they belonged to.
+    for (const signal of STOP_SIGNALS) process.once(signal, shutdown);
   }
   return globalThis.__piWebTerminals;
 }
