@@ -3,7 +3,7 @@ import { closeAllAgentEventStreams } from "@/lib/agent-event-stream";
 import { applyCodemodeWorkerDefault } from "@/lib/codemode-workers";
 import { loadFrameAncestorAllowList } from "@/lib/frame-ancestors-store";
 import { registerFrameAncestor } from "@/lib/frame-ancestors";
-import { exitWithLauncher, ignoreClosedOutput } from "@/lib/server-process";
+import { exitOnServiceStop, exitWithLauncher, ignoreClosedOutput, STOP_SIGNALS } from "@/lib/server-process";
 
 export function registerNodeInstrumentation(): void {
   // Before anything else: a dead stdout or stderr must not become an
@@ -31,9 +31,13 @@ export function registerNodeInstrumentation(): void {
   // In production Next 16 answers SIGINT/SIGTERM with server.close() and waits
   // for every connection to end, without a timeout. SSE streams only end when
   // the client disconnects, so close them here or the process never exits.
+  // A Windows service stop arrives as SIGBREAK (STOP_SIGNALS), and
+  // exitOnServiceStop() replays it as the SIGTERM Next's cleanup listens for and
+  // bounds the whole stop: one connection that never ends cannot hold the
+  // process past its deadline.
   const shutdownStreams = () => closeAllAgentEventStreams();
-  process.on("SIGINT", shutdownStreams);
-  process.on("SIGTERM", shutdownStreams);
+  for (const signal of STOP_SIGNALS) process.on(signal, shutdownStreams);
+  exitOnServiceStop();
 
   // Next evaluates a route's code on its first request, so the first
   // /api/sessions used to pay for importing the whole pi SDK, seconds on
