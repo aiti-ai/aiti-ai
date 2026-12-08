@@ -218,6 +218,8 @@ export class TuiQueueProvider {
   }): Promise<{
     steering: string[];
     followUp: string[];
+    /** clear only: attachments of the cleared entries (recall-all restores them). */
+    images?: QueueImage[];
     entry?: { text: string; images?: QueueImage[] };
     removed?: { text: string };
   }> {
@@ -238,12 +240,22 @@ export class TuiQueueProvider {
     }
     switch (req.action) {
       case "clear": {
+        // Attachments of the cleared entries ride along: "recall all" puts the text back
+        // into the composer, and pi's queue only reports text.
+        const images = [
+          ...this.mirror.filter((e) => e.kind === "steering" && e.images?.length).flatMap((e) => e.images ?? []),
+          ...this.mirror.filter((e) => e.kind === "followUp" && e.images?.length).flatMap((e) => e.images ?? []),
+        ];
+        const withImages = (groups: { steering: string[]; followUp: string[] }) => ({
+          ...groups,
+          ...(images.length > 0 ? { images } : {}),
+        });
         if (!this.deps.isStreaming()) {
           // Nothing to clear, but report honestly rather than pretending a wipe happened.
-          return { steering: [], followUp: [] };
+          return withImages({ steering: [], followUp: [] });
         }
         const { before } = await this.mutate(() => ({ steering: [], followUp: [] }));
-        return before;
+        return withImages(before);
       }
       case "remove":
       case "recall": {

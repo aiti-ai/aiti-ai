@@ -257,3 +257,13 @@ test("remove 返回的 entry 带附件（trash 物品的 hasImages 靠它）", a
   const r = await provider.manage({ action: "remove", kind: "followUp", index: 0 });
   assert.deepEqual(r.entry?.images, [IMG], "the removed entry keeps its attachments");
 });
+
+test("clear 返回被清条目的附件（“全部编辑”要把图一起放回输入框）", async () => {
+  const session = fakeSession({ followUp: ["pic", "plain"] });
+  const { provider } = makeProvider({ session });
+  provider.noteEnqueued("followUp", "pic", [IMG]);
+  provider.noteEnqueued("followUp", "plain");
+  const r = await provider.manage({ action: "clear" });
+  assert.deepEqual(r.followUp, ["pic", "plain"], "text still comes back");
+  assert.deepEqual(r.images, [IMG], "and the attachments of the cleared entries");
+});

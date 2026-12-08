@@ -234,3 +234,14 @@ test("stale hints from a re-inject do not steal the next enqueue's images", asyn
   const pic = t.support.exportEntries().live.find((e) => e.text === "with-pic");
   assert.deepEqual(pic?.images?.[0]?.data, "AAAA", "the new entry keeps its own image");
 });
+
+test("clear returns the cleared entries' attachments for the recall-all restore", async () => {
+  const t = rig();
+  const IMG = { data: "AAAA", mimeType: "image/png" };
+  t.support.hintImages("followUp", [IMG], "pic");
+  t.feed([], ["pic"]);
+  t.setClearResult({ steering: [], followUp: ["pic"] });
+  const r = await t.support.queueManage({ action: "clear" });
+  assert.deepEqual(r.followUp, ["pic"]);
+  assert.deepEqual(r.images, [{ type: "image", data: "AAAA", mimeType: "image/png" }], "the mirror's payload rides along");
+});

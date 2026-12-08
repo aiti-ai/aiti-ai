@@ -3048,6 +3048,13 @@ export class AgentSessionWrapper {
         // cleared entries move to the trash and stay recoverable until the
         // user purges them. Prompts parked during compaction come back too,
         // as the TUI's clearAllQueues().
+        // Attachments of the cleared entries: the recall-all path puts the text back into
+        // the composer, and the images have to come with it (pi's queue reports text
+        // only; the mirror is the only place the payloads live).
+        const clearedImages = [
+          ...this.queueMirror.filter((e) => e.images?.length).flatMap((e) => e.images ?? []),
+          ...this.parkedDuringCompaction.filter((e) => e.images?.length).flatMap((e) => e.images ?? []),
+        ];
         if (this.queueMirror.length > 0) {
           this.queueTrash.push(...this.queueMirror);
         }
@@ -3055,12 +3062,18 @@ export class AgentSessionWrapper {
         this.pendingQueueHints = { steer: [], followUp: [], composer: [] };
         this.persistQueue();
         const cleared = this.inner.clearQueue();
-        if (this.parkedDuringCompaction.length === 0) return cleared;
+        const withImages = (texts: { steering: string[]; followUp: string[] }, images: typeof clearedImages) => ({
+          ...texts,
+          ...(images.length > 0 ? { images: images.map((im) => ({ data: im.data, mimeType: im.mimeType })) } : {}),
+        });
+        if (this.parkedDuringCompaction.length === 0) return withImages(cleared, clearedImages);
         const recalled = this.recallParkedPrompts();
         return {
           steering: [...cleared.steering, ...recalled.steering],
           followUp: [...cleared.followUp, ...recalled.followUp],
-          ...(recalled.images ? { images: recalled.images } : {}),
+          ...(clearedImages.length > 0
+            ? { images: clearedImages.map((im) => ({ data: im.data, mimeType: im.mimeType })) }
+            : {}),
         };
       }
 
