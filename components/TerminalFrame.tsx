@@ -18,6 +18,12 @@ import { TERMINAL_XTERM_THEMES } from "@/lib/terminal-theme";
  * Everything outside this component keeps its current renderer.
  */
 
+/** The app's mono stack, resolved: xterm needs a real font list for its canvas measure. */
+function monoFamily(): string {
+  if (typeof window === "undefined") return "monospace";
+  return getComputedStyle(document.documentElement).getPropertyValue("--font-mono").trim() || "monospace";
+}
+
 const MAX_FONT_PX = 13;
 const MIN_FONT_PX = 9;
 /** The panel's own width rule (`min(920px, 100%)`) minus the overlay's 20px a side. */
@@ -52,10 +58,11 @@ function plainText(text: string): string {
 function availableWidth(host: HTMLElement | null): number {
   if (typeof window === "undefined") return PANEL_MAX_WIDTH;
   const fallback = Math.min(PANEL_MAX_WIDTH, window.innerWidth - OVERLAY_PADDING) - FRAME_PADDING_X;
-  const panel = host?.closest(".extension-custom-panel") as HTMLElement | null;
-  if (!panel) return fallback;
-  const floated = panel.style.width.endsWith("px");
-  return floated ? Math.max(120, panel.clientWidth - FRAME_PADDING_X) : fallback;
+  if (!host) return fallback;
+  // Once laid out the element's own content box is the truth, whatever sizes it: the panel's
+  // `min(920px, 100%)`, aiti-float's full-bleed on a phone, or a dragged width.
+  const own = host.clientWidth - FRAME_PADDING_X;
+  return own > 40 ? own : fallback;
 }
 
 /**
@@ -70,7 +77,7 @@ function availableWidth(host: HTMLElement | null): number {
  */
 function useCellMetrics(columns: number, rows: number, hostRef: React.RefObject<HTMLElement | null>) {
   const [fontSize, setFontSize] = useState(MAX_FONT_PX);
-  const [box, setBox] = useState({ width: 0, height: 0 });
+  const [box, setBox] = useState({ height: 0 });
   const corrections = useRef(0);
   const measure = useRef<{ cell: number } | null>(null);
 
@@ -79,9 +86,7 @@ function useCellMetrics(columns: number, rows: number, hostRef: React.RefObject<
     const canvas = document.createElement("canvas").getContext("2d");
     const fit = () => {
       if (!canvas) return;
-      const style = getComputedStyle(document.documentElement);
-      const family = style.getPropertyValue("--font-mono").trim() || "monospace";
-      canvas.font = `${MAX_FONT_PX}px ${family}`;
+      canvas.font = `${MAX_FONT_PX}px ${monoFamily()}`;
       const cell = canvas.measureText("0").width / MAX_FONT_PX;
       if (!(cell > 0)) return;
       measure.current = { cell };
@@ -112,10 +117,10 @@ function useCellMetrics(columns: number, rows: number, hostRef: React.RefObject<
       });
       return;
     }
+    // The frame is as wide as the panel gives it, so only the font needs correcting here.
     setBox((previous) => {
-      const width = Math.min(available, Math.max(renderedWidth, 1)) + FRAME_PADDING_X;
       const height = Math.max(renderedHeight, 1) + FRAME_PADDING_Y;
-      return previous.width === width && previous.height === height ? previous : { width, height };
+      return previous.height === height ? previous : { ...previous, height };
     });
   }, []);
 
@@ -178,7 +183,9 @@ export function TerminalFrame({
       cursorBlink: false,
       disableStdin: typeof onData !== "function",
       fontSize,
-      fontFamily: "var(--font-mono)",
+      // Resolved, not the `var(...)`: xterm measures its cell with canvas, where a custom
+      // property is not a font and the measurement silently falls back to another face.
+      fontFamily: monoFamily(),
       lineHeight: LINE_HEIGHT,
       // The panel's own background shows through; only the palette comes from the theme.
       allowTransparency: true,
@@ -186,7 +193,30 @@ export function TerminalFrame({
     });
     terminal.open(host);
     termRef.current = terminal;
-    if (focusRef) focusRef.current = () => terminal.focus();
+    // Measure on the frame after any layout change: the row box is the truth about the font.
+    let measureFrame: number | null = null;
+    measureSoon.current = () => {
+      if (measureFrame !== null) cancelAnimationFrame(measureFrame);
+      measureFrame = requestAnimationFrame(() => {
+        measureFrame = null;
+        const box = host.querySelector(".xterm-rows") as HTMLElement | null;
+        if (!box) return;
+        const rect = box.getBoundingClientRect();
+        report(rect.width, rect.height);
+      });
+    };
+    if (focusRef) {
+      // Focus puts the caret's helper textarea in view, which scrolls the panel to the
+      // cursor (bottom-right on a phone). The panel's scroll is the person's, not ours.
+      focusRef.current = () => {
+        const scrolled = { left: host.scrollLeft, top: host.scrollTop };
+        terminal.focus();
+        requestAnimationFrame(() => {
+          host.scrollLeft = scrolled.left;
+          host.scrollTop = scrolled.top;
+        });
+      };
+    }
     const dataListener = terminal.onData((data) => onDataRef.current?.(data));
     // Copying a selection has to reach the browser: xterm would otherwise send Ctrl+C to the
     // component. Everything else stays the extension's.
@@ -202,6 +232,8 @@ export function TerminalFrame({
     return () => {
       textarea?.removeEventListener("focus", focus);
       textarea?.removeEventListener("blur", blur);
+      if (measureFrame !== null) cancelAnimationFrame(measureFrame);
+      measureSoon.current = () => {};
       dataListener.dispose();
       terminal.dispose();
       termRef.current = null;
@@ -213,32 +245,52 @@ export function TerminalFrame({
 
   // Each frame replaces the screen: reset clears the previous one (and any mode it set).
   const lastFrame = useRef("");
+  const lastFont = useRef(0);
+  /** Measure what xterm laid out on the next frame (after it applied font/frame changes). */
+  const measureSoon = useRef<() => void>(() => {});
   const frameText = lines.join("\r\n");
   useLayoutEffect(() => {
     const terminal = termRef.current;
     const host = hostRef.current;
     if (!terminal || !host) return;
     const resized = terminal.cols !== columns || terminal.rows !== rows;
+    const refit = lastFont.current !== fontSize;
     // A panel re-renders whenever the session says anything; an identical frame must not
-    // repaint, or the whole panel flashes for events that have nothing to do with it.
-    if (!resized && lastFrame.current === frameText) return;
+    // repaint, or the whole panel flashes for events that have nothing to do with it. A new
+    // font size still needs a measurement — that is how the frame converges on the panel's
+    // width — so measure and leave the screen alone.
+    if (!resized && !refit && lastFrame.current === frameText) return;
     if (resized) terminal.resize(columns, rows);
     // Overwrite in place instead of reset(): clearing the screen first is exactly the flash
     // this avoids. Autowrap off so a full-width line cannot push the next one down, each
     // line erased to its end, and everything below the last line cleared.
+    if (!resized && lastFrame.current === frameText) {
+      // Only the font changed: measure, do not redraw.
+      measureSoon.current();
+      lastFont.current = fontSize;
+      return;
+    }
+    const scrolled = { left: host.scrollLeft, top: host.scrollTop };
     terminal.write(
       "\x1b[?7l\x1b[H" + lines.map((line) => line + "\x1b[K").join("\r\n") + "\x1b[J\x1b[?7h\x1b[?25l",
     );
+    // Writing moves xterm's helper textarea to the cursor, and the browser may bring that
+    // into view — which reads as the panel scrolling itself to the bottom-right corner.
+    host.scrollLeft = scrolled.left;
+    host.scrollTop = scrolled.top;
     lastFrame.current = frameText;
+    lastFont.current = fontSize;
     // What xterm actually laid out, not what the font's advance promised.
-    const rendered = host.querySelector(".xterm-rows") as HTMLElement | null;
-    if (rendered) report(rendered.getBoundingClientRect().width, rendered.getBoundingClientRect().height);
+    measureSoon.current();
   }, [frameText, lines, columns, rows, fontSize, report]);
 
   useEffect(() => {
     const terminal = termRef.current;
-    if (terminal) terminal.options.fontSize = fontSize;
-  }, [fontSize]);
+    if (!terminal) return;
+    terminal.options.fontSize = fontSize;
+    // The layout for the new size lands after this commit; measure then, not before.
+    measureSoon.current();
+  }, [fontSize, report]);
 
   useEffect(() => {
     const terminal = termRef.current;
@@ -250,7 +302,7 @@ export function TerminalFrame({
       ref={hostRef}
       className="extension-terminal-frame"
       style={{
-        width: box.width || undefined,
+        width: "100%",
         height: box.height || undefined,
         maxWidth: "100%",
         maxHeight: "min(760px, 100%)",
