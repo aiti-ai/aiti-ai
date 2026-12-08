@@ -249,3 +249,11 @@ test("并发变更串行执行（每条都是 clear+重注入，交错会互相�
   assert.deepEqual(r2.followUp, ["c", "a"]);
   assert.deepEqual(provider.textSnapshot().followUp, ["c", "a"]);
 });
+
+test("remove 返回的 entry 带附件（trash 物品的 hasImages 靠它）", async () => {
+  const session = fakeSession({ followUp: ["pic"] });
+  const { provider } = makeProvider({ session });
+  provider.noteEnqueued("followUp", "pic", [IMG]);
+  const r = await provider.manage({ action: "remove", kind: "followUp", index: 0 });
+  assert.deepEqual(r.entry?.images, [IMG], "the removed entry keeps its attachments");
+});
