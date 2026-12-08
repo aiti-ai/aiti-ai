@@ -93,7 +93,7 @@ export interface RemotePiQueue {
   /** Parallel attachment markers of the current mirror (handle merges them into queue_update frames). */
   attachmentFlags(): { steeringHasImages: boolean[]; followUpHasImages: boolean[] };
   /** Record image attachments of a queueable frame before it is sent (FIFO per kind). Returns a token for dropHint. */
-  hintImages(kind: "steer" | "followUp", images?: RemoteQueueImageLike[]): object;
+  hintImages(kind: "steer" | "followUp", images?: RemoteQueueImageLike[], text?: string): object;
   /** Drop a hint that turned out unconsumed (the entry started instead of queuing). No-op when already consumed. */
   dropHint(kind: "steer" | "followUp", token: object): void;
   /** Full live queue with images (SessionHandle.queueExport; recovery has no remote representation). */
@@ -106,6 +106,8 @@ interface MirrorEntry {
 }
 
 interface HintRecord {
+  /** The text this hint belongs to (absent when the sender does not know it). */
+  text?: string;
   images: RemoteQueueImage[];
 }
 
@@ -124,8 +126,11 @@ export function createRemotePiQueueSupport(opts: {
   reinject(text: string, kind: "steer" | "followUp", images?: RemoteQueueImage[]): Promise<void>;
 }): RemotePiQueue {
   let mirror: { steering: MirrorEntry[]; followUp: MirrorEntry[] } = { steering: [], followUp: [] };
-  /** Image hints recorded before queueable frames were sent; consumed FIFO when a frame
-   *  reports an entry the mirror has never seen (pi-web core's pendingQueueHints semantics). */
+  /** Image hints recorded before queueable frames were sent. Consumed by the frame entry
+   *  whose TEXT matches (pi reports queued messages as text); a text-less hint is the FIFO
+   *  fallback for entries whose text a template expansion rewrote. Blind FIFO matching let
+   *  a reorder/remove re-inject leave hints behind that the next real enqueue then stole —
+   *  the row appeared without its attachments. */
   const hints: Record<"steer" | "followUp", HintRecord[]> = { steer: [], followUp: [] };
   /** Observed queue_update frames: after a re-inject loop the child's own frames
    *  are the authoritative state (they also carry entries enqueued meanwhile). */
@@ -150,8 +155,11 @@ export function createRemotePiQueueSupport(opts: {
   /** Text groups + attachment flags: the canonical projection every queueManage result carries. */
   const snapshotWithFlags = (): RemoteQueueManageResult => ({ ...snapshot(), ...attachmentFlags() });
 
-  const hintImages = (kind: "steer" | "followUp", images?: RemoteQueueImageLike[]): object => {
-    const record: HintRecord = { images: normalizeImages(images) ?? [] };
+  const hintImages = (kind: "steer" | "followUp", images?: RemoteQueueImageLike[], text?: string): object => {
+    const record: HintRecord = {
+      ...(typeof text === "string" && text ? { text } : {}),
+      images: normalizeImages(images) ?? [],
+    };
     hints[kind].push(record);
     return record;
   };
@@ -170,6 +178,16 @@ export function createRemotePiQueueSupport(opts: {
    *  snapshot (pi always emits both arrays, empty groups as []): a missing group
    *  normalizes to empty — keeping stale rows for a group the frame says nothing
    *  about would contradict the snapshot semantics. */
+  /** Take the hint for `text` (exact text first, then a text-less FIFO hint). */
+  const takeHint = (kind: "steer" | "followUp", text: string): RemoteQueueImage[] | undefined => {
+    const queue = hints[kind];
+    const exact = queue.findIndex((hint) => hint.text === text);
+    const at = exact >= 0 ? exact : queue.findIndex((hint) => hint.text === undefined);
+    if (at < 0) return undefined;
+    const [hint] = queue.splice(at, 1);
+    return hint?.images?.length ? hint.images : undefined;
+  };
+
   const reconcileKind = (kind: "steer" | "followUp", texts: unknown): void => {
     const list = Array.isArray(texts) ? texts.map(String) : [];
     // mirror groups are keyed "steering"/"followUp"; only the hints map uses the bare kind.
@@ -182,8 +200,7 @@ export function createRemotePiQueueSupport(opts: {
         used.add(idx);
         return cur[idx];
       }
-      const hint = hints[kind].shift();
-      const images = hint?.images?.length ? hint.images : undefined;
+      const images = takeHint(kind, text);
       return images ? { text, images } : { text };
     });
   };

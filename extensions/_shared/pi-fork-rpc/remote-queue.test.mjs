@@ -217,3 +217,20 @@ test("hydrate: a frame arrived before the queued clear runs -> skip (frames auth
   assert.equal(t.clearCount(), 1, "only the explicit clear runs; hydrate skips after seeing the frame");
   assert.deepEqual(t.reinjections, [], "hydrate does not re-inject (the frame synced it)");
 });
+
+test("stale hints from a re-inject do not steal the next enqueue's images", async () => {
+  // A mutation re-injects entries the mirror already knows, so their hints can never be
+  // consumed by text match. Blind FIFO then handed one of those stale hints to the NEXT
+  // real enqueue — the row showed up without its attachment.
+  const t = rig();
+  const IMG = { data: "AAAA", mimeType: "image/png" };
+  t.feed([], ["old"]);
+  t.support.hintImages("followUp", undefined, "old"); // re-inject hint (never consumable)
+  t.setClearResult({ steering: [], followUp: ["old"] });
+  await t.support.queueManage({ action: "move", kind: "followUp", from: 0, to: 0 });
+
+  t.support.hintImages("followUp", [IMG], "with-pic");
+  t.feed([], ["old", "with-pic"]);
+  const pic = t.support.exportEntries().live.find((e) => e.text === "with-pic");
+  assert.deepEqual(pic?.images?.[0]?.data, "AAAA", "the new entry keeps its own image");
+});
