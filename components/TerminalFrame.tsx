@@ -76,7 +76,7 @@ function availableWidth(host: HTMLElement | null): number {
  * what was rendered: `report()` takes the rendered row box and shrinks the font by the
  * ratio it overshoots, which converges in one pass and is exact.
  */
-function useCellMetrics(columns: number, rows: number, hostRef: React.RefObject<HTMLElement | null>) {
+function useCellMetrics(columns: number, rows: number, hostRef: React.RefObject<HTMLElement | null>, remeasure: () => void) {
   const [fontSize, setFontSize] = useState(MAX_FONT_PX);
   const [box, setBox] = useState({ height: 0 });
   const corrections = useRef(0);
@@ -94,6 +94,8 @@ function useCellMetrics(columns: number, rows: number, hostRef: React.RefObject<
       corrections.current = 0;
       const fitted = availableWidth(hostRef.current) / (columns * cell);
       setFontSize(Math.max(MIN_FONT_PX, Math.min(MAX_FONT_PX, Math.floor(fitted * 10) / 10)));
+      // The rows' box changes with the width even when the font did not; measure again.
+      remeasure();
     };
     fit();
     const observer = new ResizeObserver(fit);
@@ -105,7 +107,7 @@ function useCellMetrics(columns: number, rows: number, hostRef: React.RefObject<
       observer.disconnect();
       window.removeEventListener("resize", fit);
     };
-  }, [columns, hostRef]);
+  }, [columns, hostRef, remeasure]);
 
   /** Called after a frame was written: the rendered row box is the truth about this font. */
   const report = useCallback((renderedWidth: number, renderedHeight: number) => {
@@ -191,6 +193,8 @@ export function TerminalFrame({
   focusRef?: React.MutableRefObject<(() => void) | null>;
 }) {
   const hostRef = useRef<HTMLDivElement>(null);
+  /** Measure what xterm laid out on the next frame (after it applied font/frame changes). */
+  const measureSoon = useRef<() => void>(() => {});
   const termRef = useRef<Terminal | null>(null);
   const onDataRef = useRef(onData);
   onDataRef.current = onData;
@@ -200,7 +204,7 @@ export function TerminalFrame({
   const foreground = terminalColors?.foreground;
   const columns = Math.max(1, ...lines.map((line) => columnsOf(plainText(line))));
   const rows = Math.max(1, lines.length);
-  const { fontSize, box, report } = useCellMetrics(columns, rows, hostRef);
+  const { fontSize, box, report } = useCellMetrics(columns, rows, hostRef, () => measureSoon.current());
 
   // One terminal for the life of this request: frames are rewritten in place, which keeps
   // the cursor block and the selection from jumping on every redraw.
@@ -280,8 +284,6 @@ export function TerminalFrame({
   // Each frame replaces the screen: reset clears the previous one (and any mode it set).
   const lastFrame = useRef("");
   const lastFont = useRef(0);
-  /** Measure what xterm laid out on the next frame (after it applied font/frame changes). */
-  const measureSoon = useRef<() => void>(() => {});
   const frameText = lines.join("\r\n");
   useLayoutEffect(() => {
     const terminal = termRef.current;
