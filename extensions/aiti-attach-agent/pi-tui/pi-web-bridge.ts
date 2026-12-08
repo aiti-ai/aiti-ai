@@ -49,7 +49,7 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { createServer, type Server, type Socket } from "node:net";
 import { readFile } from "node:fs/promises";
-import { existsSync, readFileSync, readdirSync, realpathSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { platform } from "node:os";
@@ -57,7 +57,7 @@ import { spawn, type ChildProcess } from "node:child_process";
 import { randomUUID } from "node:crypto";
 // Shared bridge registry module (same package ../bridge-registry.ts; deployed along
 // with the directory when installed as a directory extension)
-import { registerBridge, unregisterBridge, bridgeSocketName } from "../bridge-registry";
+import { agentDir, registerBridge, unregisterBridge, bridgeSocketName } from "../bridge-registry";
 import { checkDuplicateRegistration } from "../registration-guard.mjs";
 // The UI layer is shared with in-process/rpc sessions: with the channel transport it
 // renders ctx.ui.custom headlessly and hands cards over pi.events, which this bridge
@@ -339,6 +339,68 @@ export async function answerUiCommand(
 }
 
 /**
+ * Degraded-capture report (the pattern pi-omp-feel uses): when the queue capture cannot
+ * bind, write one markdown entry with what was checked so the failure is diagnosable
+ * offline instead of living only in a status string. Best effort — a report that cannot
+ * be written must never disturb the session.
+ *
+ * Path: `<agent dir>/pi-web-bridge-degraded.md` (PI_CODING_AGENT_DIR aware; overridable
+ * with PI_WEB_BRIDGE_DEGRADED_REPORT). Appended, capped at 256 KB (oldest entry dropped
+ * by truncation once the cap is hit).
+ */
+export function degradedReportText(entry: {
+  at: string;
+  state: string;
+  piVersion?: string;
+  checks: Record<string, string | boolean | number | undefined>;
+  error?: string;
+}): string {
+  const checks = Object.entries(entry.checks)
+    .filter(([, value]) => value !== undefined)
+    .map(([key, value]) => `- ${key}: ${String(value)}`)
+    .join("\n");
+  return [
+    `## ${entry.at} — queue capture ${entry.state}`,
+    "",
+    `- pi: ${entry.piVersion ?? "unknown"}`,
+    `- node: ${process.version} (${process.platform})`,
+    "",
+    "Checks:",
+    checks,
+    "",
+    "Assumptions this capture makes (all private to pi):",
+    "- `InteractiveMode` is exported by @earendil-works/pi-coding-agent (or lives in dist/bundle/chunks)",
+    "- the instance carries `session`",
+    "- `session` has getSteeringMessages / getFollowUpMessages / clearQueue",
+    "- `InteractiveMode.prototype.getAllQueuedMessages` / `updatePendingMessagesDisplay` are writable methods",
+    "",
+    entry.error ? `Error: ${entry.error}` : "No error was thrown.",
+    "",
+    "The queue panel on pi-web is list-only while this lasts; pi itself is unaffected.",
+    "",
+  ].join("\n");
+}
+
+function degradedReportPath(): string {
+  const configured = process.env.PI_WEB_BRIDGE_DEGRADED_REPORT;
+  return configured && configured.trim() ? configured : join(agentDir(), "pi-web-bridge-degraded.md");
+}
+
+const DEGRADED_REPORT_CAP = 256 * 1024;
+
+export function writeDegradedReport(text: string): void {
+  try {
+    const path = degradedReportPath();
+    mkdirSync(dirname(path), { recursive: true });
+    let tooBig = false;
+    try { tooBig = statSync(path).size > DEGRADED_REPORT_CAP; } catch { /* new file */ }
+    if (tooBig) writeFileSync(path, `# pi-web-bridge degraded capture (older entries dropped at ${new Date().toISOString()})\n\n`);
+    appendFileSync(path, text);
+    console.log(`[pi-web-bridge] queue capture degraded — report: ${path}`);
+  } catch { /* reporting is best effort */ }
+}
+
+/**
  * Capture the live pi `AgentSession` of the running TUI.
  *
  * pi's extension API exposes only `ctx.hasPendingMessages()`; the queue itself
@@ -446,13 +508,15 @@ function installQueueCapture(provider: {
   };
 
   /** Remember the live instance (its `session` is what the extension API withholds). */
+  let markState: ((state: string) => void) | null = null;
   const captureInstance = (instance: { session?: unknown }): void => {
     const changed = (captured.instance as unknown) !== (instance as never);
     captured.instance = instance as never;
     if (!changed) return;
     const s = instance.session as Record<string, unknown>;
     const ok = typeof s.getSteeringMessages === "function" && typeof s.clearQueue === "function";
-    provider.setCaptureState(ok ? "bound" : "api-missing");
+    if (markState) markState(ok ? "bound" : "api-missing");
+    else provider.setCaptureState(ok ? "bound" : "api-missing");
     logDebug(`[pi-web-bridge] queue capture: live session bound (queue API ${ok ? "available" : "missing"})`);
   };
 
@@ -461,6 +525,24 @@ function installQueueCapture(provider: {
     if (run) return run;
     run = (async () => {
       try {
+        // Report every degraded state once (retries must not append the same entry).
+        const checks: Record<string, string | boolean | number | undefined> = {};
+        let piVersion: string | undefined;
+        const reported = new Set<string>();
+        const mark = (state: string, extra?: string): void => {
+          provider.setCaptureState(state);
+          if (state === "patched" || state === "bound" || state === "pending" || state === "disabled") return;
+          if (reported.has(state)) return;
+          reported.add(state);
+          writeDegradedReport(degradedReportText({
+            at: new Date().toISOString(),
+            state,
+            piVersion,
+            checks,
+            ...(extra ? { error: extra } : {}),
+          }));
+        };
+        markState = (state) => mark(state);
         // pi's extension loader aliases "@earendil-works/pi-coding-agent" to the very
         // module instance the CLI runs (the same trick pi-omp-feel documents), so the
         // class we import IS the live one — no bundle archaeology needed. The chunk scan
@@ -469,20 +551,28 @@ function installQueueCapture(provider: {
         try {
           const pkg = (await import("@earendil-works/pi-coding-agent")) as Record<string, unknown>;
           const candidate = pkg.InteractiveMode;
+          if (typeof pkg.VERSION === "string") piVersion = pkg.VERSION;
+          checks["package import (aliased)"] = true;
+          checks["InteractiveMode exported by the package"] = typeof candidate === "function";
           if (typeof candidate === "function") modeFromPackage = candidate as { prototype: Record<string, unknown> };
-        } catch { /* alias absent: fall back to the bundle scan */ }
+        } catch (e) {
+          checks["package import (aliased)"] = `failed: ${e instanceof Error ? e.message : String(e)}`;
+        }
         if (modeFromPackage) {
           const result = patchQueueCaptureMethods(modeFromPackage.prototype, {
             onInstance: captureInstance,
-            onState: (state) => provider.setCaptureState(state),
+            onState: (state) => mark(state),
           });
-          provider.setCaptureState(result.patched.length > 0 ? "patched" : "no-methods");
+          checks["patched methods"] = result.patched.join(", ") || "none";
+          checks["skipped methods"] = result.skipped.join(", ") || "none";
+          mark(result.patched.length > 0 ? "patched" : "no-methods");
           if (result.patched.length === 0) logDebug("[pi-web-bridge] queue capture: package class has no queue methods");
           return;
         }
         const bundleDir = findBundleDir();
+        checks["bundle dir"] = bundleDir ?? "not found";
         if (!bundleDir) {
-          provider.setCaptureState("no-bundle");
+          mark("no-bundle");
           logDebug("[pi-web-bridge] queue capture: pi bundle dir not found — queue mutations unavailable (list only)");
           return;
         }
@@ -523,24 +613,25 @@ function installQueueCapture(provider: {
           } catch { /* chunk not importable standalone */ }
         }
         if (!mode) {
-          provider.setCaptureState("no-mode");
+          mark("no-mode");
           logDebug("[pi-web-bridge] queue capture: InteractiveMode not found in bundle — queue mutations unavailable (list only)");
           return;
         }
         const proto = mode.prototype;
         const result = patchQueueCaptureMethods(proto, {
           onInstance: captureInstance,
-          onState: (state) => provider.setCaptureState(state),
+          onState: (state) => mark(state),
         });
         if (result.patched.length === 0) {
-          provider.setCaptureState("no-methods");
+          mark("no-methods");
           logDebug("[pi-web-bridge] queue capture: pi's queue methods are not wrappable — list only");
           return;
         }
-        provider.setCaptureState("patched");
+        checks["patched methods"] = result.patched.join(", ");
+        mark("patched");
         if (result.skipped.length > 0) logDebug(`[pi-web-bridge] queue capture: skipped ${result.skipped.join(", ")}`);
       } catch (e) {
-        provider.setCaptureState("failed");
+        mark("failed", e instanceof Error ? e.message : String(e));
         logDebug(`[pi-web-bridge] queue capture failed (list only): ${e instanceof Error ? e.message : String(e)}`);
       }
     })();
