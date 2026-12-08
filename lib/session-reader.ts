@@ -1049,6 +1049,13 @@ function ensureSessionWatcher(): void {
     return;
   }
   if (globalThis.__piSessionWatcherInit) return; // failed to establish once → TTL stays on the degraded tier permanently
+  // Under the Node test runner the watch has no value (no long-lived cache to keep
+  // fresh) and it keeps the process alive: on Linux `fs.watch(recursive)` is emulated
+  // with ONE FSWatcher per subdirectory, and unref() on the wrapper does not reach
+  // them — `node --test` then never exits (observed: 368 handles for a 368-dir tree).
+  // Test processes skip the watch unless a test opts in (PI_SESSION_WATCH=1) and closes
+  // it in `after()`: the recursive watch keeps the runner from exiting (see below).
+  if (process.env.NODE_TEST_CONTEXT && process.env.PI_SESSION_WATCH !== "1") return;
   globalThis.__piSessionWatcherInit = true;
   try {
     const dir = defaultSessionsDir();
@@ -1062,12 +1069,33 @@ function ensureSessionWatcher(): void {
       globalThis.__piSessionWatchDebounce = t;
     });
     watcher.on("error", () => { /* watch dying just means falling back to the fallback TTL, not a crash */ });
-    watcher.unref?.(); // keep the watcher from holding the process open (tests / one-off scripts); prod stays alive via the HTTP server handle
+    // Best-effort: unref the wrapper so a long-lived process is not kept alive by the
+    // watch. On Linux this only covers the wrapper — `fs.watch(recursive)` is emulated
+    // with one FSWatcher per subdirectory and those stay ref'd (hence the test-runner
+    // guard above); prod is kept alive by the HTTP server handle either way.
+    watcher.unref?.();
     globalThis.__piSessionWatcher = watcher;
     sessionListCacheTtlMs = SESSION_LIST_CACHE_TTL_FALLBACK_MS;
   } catch {
     // unsupported platform / insufficient permissions → stay on the degraded tier (60s), no watch
   }
+}
+
+/**
+ * Close the sessions-dir watcher (tests, or a caller that wants the watch gone).
+ * unref() is not enough on Linux: `fs.watch(recursive)` is emulated with one FSWatcher
+ * per subdirectory and only close() releases them, so a process that created the watch
+ * otherwise cannot exit.
+ */
+export function closeSessionWatcher(): void {
+  const watcher = globalThis.__piSessionWatcher;
+  globalThis.__piSessionWatcher = undefined;
+  globalThis.__piSessionWatcherInit = undefined;
+  if (globalThis.__piSessionWatchDebounce) {
+    clearTimeout(globalThis.__piSessionWatchDebounce);
+    globalThis.__piSessionWatchDebounce = undefined;
+  }
+  try { watcher?.close(); } catch { /* already closed */ }
 }
 
 function defaultSessionsDir(): string {
