@@ -249,6 +249,9 @@ export class TuiQueueProvider {
       case "recall": {
         const kind = req.kind ?? "followUp";
         const index = this.indexOf(req.index, "queue index out of range");
+        // Read the attachments BEFORE the mutation: it rebuilds the mirror from the
+        // surviving entries, so the removed row is gone by the time the reply is built.
+        const images = this.imagesAt(kind, index);
         let picked = "";
         const { after } = await this.mutate((cur) => {
           if (index >= cur[kind].length) throw new Error("queue index out of range");
@@ -256,7 +259,6 @@ export class TuiQueueProvider {
           cur[kind].splice(index, 1);
           return cur;
         });
-        const images = this.imagesOf(kind, picked);
         return {
           // Planned snapshot, not a read-back: pi lists re-injected messages a tick
           // later, so reading immediately would report an empty queue.

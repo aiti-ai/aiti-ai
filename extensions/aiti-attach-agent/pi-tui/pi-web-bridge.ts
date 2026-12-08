@@ -1079,7 +1079,11 @@ export default function (pi: ExtensionAPI) {
           const behavior = cmd.streamingBehavior === "followUp" ? "followUp"
             : cmd.streamingBehavior === "steer" ? "steer"
               : busy ? "followUp" : undefined;
-          if (busy) queueMirrorPush(behavior === "steer" ? "steering" : "followUp", text, images);
+          // Mirror every send, not only the ones we believe will queue: pi decides for
+          // itself (a run may start meanwhile), and a row that pi did queue must carry its
+          // attachments. A message that starts a turn instead pops its own mirror entry on
+          // message_start (noteDelivered), so the mirror cannot go stale.
+          queueMirrorPush(behavior === "steer" ? "steering" : "followUp", text, images);
           pi.sendUserMessage(content, attachPromptOptions(text, behavior));
           idlePoke(); // page-driven interaction = activity signal
           return reply(socket, id, true, { queued: busy });
@@ -1087,7 +1091,7 @@ export default function (pi: ExtensionAPI) {
         case "steer": {
           const text = String(cmd.text ?? "");
           const images = parseImages(cmd.images);
-          if (ctx && !ctx.isIdle()) queueMirrorPush("steering", text, images);
+          queueMirrorPush("steering", text, images);
           pi.sendUserMessage(images.length ? [{ type: "text" as const, text }, ...images] : text, attachPromptOptions(text, "steer"));
           idlePoke();
           return reply(socket, id, true);
@@ -1095,7 +1099,7 @@ export default function (pi: ExtensionAPI) {
         case "follow_up": {
           const text = String(cmd.text ?? "");
           const images = parseImages(cmd.images);
-          if (ctx && !ctx.isIdle()) queueMirrorPush("followUp", text, images);
+          queueMirrorPush("followUp", text, images);
           pi.sendUserMessage(images.length ? [{ type: "text" as const, text }, ...images] : text, attachPromptOptions(text, "followUp"));
           idlePoke();
           return reply(socket, id, true);
