@@ -23,7 +23,7 @@
   },
   "piWeb": { "protocol": "1.0", "extensions": [{ "id": "aiti-codex-agent", "entry": "./index.ts" }] },
   "dependencies": {
-    "@aiti-ai/ext-shared": "^0.1.12"
+    "@aiti-ai/ext-shared": "^0.1.39"
   },
   "license": "MIT",
   "contentHash": "dbf65f89aac5f479",

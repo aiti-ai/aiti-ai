@@ -22,7 +22,7 @@
   },
   "piWeb": { "protocol": "1.0", "extensions": [{ "id": "aiti-agent-manager", "entry": "./index.ts" }] },
   "dependencies": {
-    "@aiti-ai/ext-shared": "^0.1.12"
+    "@aiti-ai/ext-shared": "^0.1.39"
   },
   "license": "MIT",
   "contentHash": "99a3f9374a83dd3e",

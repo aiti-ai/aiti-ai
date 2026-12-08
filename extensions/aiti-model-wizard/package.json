@@ -23,7 +23,7 @@
   },
   "dependencies": {
     "@lobehub/icons": "^5.16.0",
-    "@aiti-ai/ext-shared": "^0.1.22"
+    "@aiti-ai/ext-shared": "^0.1.39"
   },
   "aitiConfigs": {
     "configFiles": [

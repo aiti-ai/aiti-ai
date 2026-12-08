@@ -23,5 +23,8 @@
     "test": "node --experimental-strip-types --test tests/*.test.mjs"
   },
   "soul": "Bring your own agent, borrow pi's models.",
+  "dependencies": {
+    "@aiti-ai/ext-shared": "^0.1.39"
+  },
   "contentHash": "051fcdc5582603fb"
 }
