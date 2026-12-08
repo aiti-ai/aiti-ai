@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { homedir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { getPackageDir, Theme } from "@earendil-works/pi-coding-agent";
@@ -12,6 +14,8 @@ import { getPackageDir, Theme } from "@earendil-works/pi-coding-agent";
 // loads, or if an SDK upgrade moved it, extensions get plain text as before.
 
 const SYSTEM_THEME_MODULE = "dist/modes/interactive/theme/system-theme.js";
+const THEME_MODULE = "dist/modes/interactive/theme/theme.js";
+const THEME_DIR = "dist/modes/interactive/theme";
 
 type ThemeArgs = ConstructorParameters<typeof Theme>;
 
@@ -88,9 +92,47 @@ export function extensionUiTheme(): Theme {
   return globalThis.__piWebExtensionUiTheme ?? PLAIN_TEXT_THEME;
 }
 
-async function loadPaletteTheme(): Promise<void> {
+/** The pi theme the extension UI should use: the user's own, else the app's scheme. */
+function readThemeName(): { name: string; builtin: boolean } {
   try {
-    const path = join(getPackageDir(), SYSTEM_THEME_MODULE);
+    const settings = JSON.parse(readFileSync(join(homedir(), ".pi", "agent", "settings.json"), "utf8")) as { theme?: unknown };
+    const raw = typeof settings.theme === "string" ? settings.theme.trim() : "";
+    // "light/dark" is pi's auto form: pick by what the page is showing.
+    if (raw.includes("/")) {
+      const [light, dark] = raw.split("/");
+      const scheme = process.env.PI_WEB_UI_SCHEME === "light" ? light : dark;
+      return { name: (scheme || "dark").trim(), builtin: true };
+    }
+    if (raw) return { name: raw, builtin: true };
+  } catch { /* no settings: fall through */ }
+  return { name: process.env.PI_WEB_UI_SCHEME === "light" ? "light" : "dark", builtin: true };
+}
+
+/**
+ * The extension UI's theme, with the colours pi's own TUI would paint.
+ *
+ * This used to be the `system` theme generated for a terminal that reported no colours:
+ * every token became a palette index (`48;5;23`), which a browser then had to approximate
+ * from the 256-colour cube — a theme's `selectedBg` came out as a dark teal that dark text
+ * disappears into. Loading the theme the user runs (dark/light) and asking for truecolor
+ * gives `48;2;r;g;b`: the exact colour, which is what the panel paints.
+ */
+async function loadPaletteTheme(): Promise<void> {
+  const pkgDir = getPackageDir();
+  const { name } = readThemeName();
+  try {
+    const mod = await import(/* webpackIgnore: true */ /* turbopackIgnore: true */ pathToFileURL(join(pkgDir, THEME_MODULE)).href) as {
+      loadThemeFromPath?: (path: string, mode?: string) => Theme;
+    };
+    if (typeof mod.loadThemeFromPath !== "function") throw new Error(`${THEME_MODULE} has no loadThemeFromPath`);
+    const theme = mod.loadThemeFromPath(join(pkgDir, THEME_DIR, `${name}.json`), "truecolor");
+    globalThis.__piWebExtensionUiTheme = theme;
+    return;
+  } catch (error) {
+    console.warn(`[pi-web] Extension UI theme ${name} not loaded (${error instanceof Error ? error.message : String(error)}); using the palette`);
+  }
+  try {
+    const path = join(pkgDir, SYSTEM_THEME_MODULE);
     // Loaded from the SDK's own file at runtime, never bundled.
     const loaded = await import(/* webpackIgnore: true */ /* turbopackIgnore: true */ pathToFileURL(path).href) as {
       generateSystemThemeColors?: (input: object) => SystemThemeColors;
@@ -103,3 +145,29 @@ async function loadPaletteTheme(): Promise<void> {
 }
 
 if (!globalThis.__piWebExtensionUiTheme) void loadPaletteTheme();
+
+/**
+ * The colours a panel's terminal should default to. Extensions write theme colours for
+ * *their* theme (usually `dark`), and a line that sets only a background leaves the text in
+ * the terminal's default foreground — so the panel has to answer with the same theme's text
+ * colour, not the page's. Without this, a dark-theme header (`48;2;33;59;73` background) got
+ * the light page's dark text on top of it and disappeared.
+ */
+export function extensionUiTerminalColors(): { scheme: "dark" | "light"; foreground: string } {
+  const fallback = process.env.PI_WEB_UI_SCHEME === "light" ? "light" : "dark";
+  const theme = globalThis.__piWebExtensionUiTheme;
+  if (!theme) return { scheme: fallback, foreground: fallback === "light" ? "#3b3f41" : "#dee0e1" };
+  let scheme: "dark" | "light" = fallback;
+  try {
+    scheme = String(theme.appearance ?? fallback) === "light" ? "light" : "dark";
+  } catch { /* older themes have no appearance */ }
+  let foreground = fallback === "light" ? "#3b3f41" : "#dee0e1";
+  try {
+    const rgb = /\x1b\[38;2;(\d+);(\d+);(\d+)m/.exec(theme.fg("text", "x"));
+    if (rgb) {
+      const hex = (n: string) => Number(n).toString(16).padStart(2, "0");
+      foreground = `#${hex(rgb[1])}${hex(rgb[2])}${hex(rgb[3])}`;
+    }
+  } catch { /* no text token: keep the guess */ }
+  return { scheme, foreground };
+}

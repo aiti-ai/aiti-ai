@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Terminal } from "@xterm/xterm";
+import { apiUrl } from "@/lib/base-path";
 import { TERMINAL_XTERM_THEMES } from "@/lib/terminal-theme";
 
 /**
@@ -129,7 +130,34 @@ function useCellMetrics(columns: number, rows: number, hostRef: React.RefObject<
   return { fontSize, box, report };
 }
 
-/** The app's colour scheme, not the terminal's own preference: a panel is part of the page. */
+/**
+ * The colours extension frames are written in: the pi theme the user runs, not the page's.
+ * Extensions paint theme colours (`theme.bg("selectedBg", …)`) and leave the text to the
+ * terminal default, so the panel has to answer with that theme's text colour. Read once per
+ * page from the host (lib/extension-ui-theme.ts).
+ */
+type TerminalColors = { scheme: "dark" | "light"; foreground: string };
+let terminalColorsPromise: Promise<TerminalColors | null> | null = null;
+function loadTerminalColors(): Promise<TerminalColors | null> {
+  terminalColorsPromise ??= fetch(apiUrl("/api/extension-ui/theme"), { cache: "no-store" })
+    .then((response) => (response.ok ? (response.json() as Promise<TerminalColors>) : null))
+    .catch(() => null);
+  return terminalColorsPromise;
+}
+
+function useTerminalColors(): TerminalColors | null {
+  const [colors, setColors] = useState<TerminalColors | null>(null);
+  useEffect(() => {
+    let cancelled = false;
+    void loadTerminalColors().then((value) => {
+      if (!cancelled) setColors(value);
+    });
+    return () => { cancelled = true; };
+  }, []);
+  return colors;
+}
+
+/** The app's colour scheme, used only until the host answers with the extension's theme. */
 function useAppColorScheme(): "dark" | "light" {
   const read = () => (getComputedStyle(document.documentElement).colorScheme.includes("dark") ? "dark" : "light");
   const [scheme, setScheme] = useState<"dark" | "light">("light");
@@ -166,7 +194,10 @@ export function TerminalFrame({
   const termRef = useRef<Terminal | null>(null);
   const onDataRef = useRef(onData);
   onDataRef.current = onData;
-  const scheme = useAppColorScheme();
+  const appScheme = useAppColorScheme();
+  const terminalColors = useTerminalColors();
+  const scheme = terminalColors?.scheme ?? appScheme;
+  const foreground = terminalColors?.foreground;
   const columns = Math.max(1, ...lines.map((line) => columnsOf(plainText(line))));
   const rows = Math.max(1, lines.length);
   const { fontSize, box, report } = useCellMetrics(columns, rows, hostRef);
@@ -190,8 +221,9 @@ export function TerminalFrame({
       fontFamily: monoFamily(),
       lineHeight: LINE_HEIGHT,
       // The panel's own background shows through; only the palette comes from the theme.
-      allowTransparency: true,
-      theme: { ...TERMINAL_XTERM_THEMES[scheme], background: "rgba(0,0,0,0)" },
+      // A panel is a terminal picture: its default foreground has to be the one the
+      // extension's theme assumes, or bare text on a themed background vanishes.
+      theme: { ...TERMINAL_XTERM_THEMES[scheme], ...(foreground ? { foreground } : {}) },
     });
     terminal.open(host);
     termRef.current = terminal;
@@ -296,8 +328,8 @@ export function TerminalFrame({
 
   useEffect(() => {
     const terminal = termRef.current;
-    if (terminal) terminal.options.theme = { ...TERMINAL_XTERM_THEMES[scheme], background: "rgba(0,0,0,0)" };
-  }, [scheme]);
+    if (terminal) terminal.options.theme = { ...TERMINAL_XTERM_THEMES[scheme], ...(foreground ? { foreground } : {}) };
+  }, [scheme, foreground]);
 
   return (
     <div
