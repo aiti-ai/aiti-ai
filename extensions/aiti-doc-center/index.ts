@@ -41,6 +41,8 @@ const scan = { running: false, done: 0, total: 0, current: "", changed: 0, lastA
 const sseClients = new Set<any>();
 let watchers: any[] = [];
 let worker: Worker | null = null;
+// Index-maintenance status mirror (schedule commands never reply; worker messages drive it — not polling)
+const maint = { running: false, lastAt: 0, lastResult: null as any, lastError: "" };
 const backfillState = { running: false };
 let lastApiAt = 0; // backfill 让路依据：15s 内有 API 请求 → 延迟回填（防大台账解析卡顿影响交互）
 
@@ -122,6 +124,23 @@ function onWorkerMessage(m: any): void {
         break;
       case "session-ops-done":
         emit("sessions-backfilled", { sid: m.sid, docs: m.docs });
+        break;
+      case "maintenance-done":
+        maint.running = false;
+        maint.lastResult = m.result || null;
+        maint.lastAt = Date.now();
+        console.log("[aiti-doc-center] 索引库维护：" + JSON.stringify(m.result));
+        emit("maintenance-done", m.result || {});
+        break;
+      case "maintenance-error":
+        maint.running = false;
+        maint.lastError = String(m.error || "");
+        console.log("[aiti-doc-center] 索引库维护失败：" + maint.lastError);
+        emit("maintenance-error", { error: maint.lastError });
+        break;
+      case "maintenance-skipped":
+        maint.running = false;
+        console.log("[aiti-doc-center] 索引库维护跳过：" + String(m.reason || ""));
         break;
       case "scan-aborted":
         scan.running = false;
@@ -713,9 +732,11 @@ const ext = {
         "it.aiti-doc-center-page.label": "文档中心",
         "ext.displayName": "文档中心",
         "dc.sch.scan": "文档中心定期收集整理",
+        "dc.sch.maint": "文档中心索引库维护（清孤儿短词索引 + 回收空间）",
       },
       en: {
         "dc.sch.scan": "Doc center periodic scan & indexing",
+        "dc.sch.maint": "Doc center index maintenance (purge orphan gram rows, reclaim space)",
         "it.docs.title": "Doc Center: workspace doc collection & full-text search",
         "feat.scan.roots.desc": "Comma/newline separated (supports ~). For precise tag layering use root|alias form; scans all workspace roots when empty",
         "feat.scan.excludes.desc": "Comma-separated dir names or globs (*.tmp); also honors .gitignore automatically",
@@ -849,6 +870,17 @@ const ext = {
       intervalSec: 600,
       enabled: true,
       run: (_ctx: any) => { postWorker({ cmd: "scan", full: false }); },
+    },
+    {
+      // Index hygiene (docs/aiti-doc-center-maintenance-plan.md): the short-word gram table used
+      // to keep rows for soft-deleted / purged docs forever — a 14k-doc index carried 46% dead
+      // rows (~350MB). Incremental deletes now happen at delete time; this sweep handles what
+      // already piled up plus space reclaim. Daily, and a no-op at steady state (one aggregate).
+      id: "doc-center-maintenance",
+      name: "i18n:dc.sch.maint",
+      intervalSec: 86_400,
+      enabled: true,
+      run: (_ctx: any) => { postWorker({ cmd: "maintenance" }); },
     },
   ],
 
@@ -1147,6 +1179,20 @@ const ext = {
         const q = sp.get("q") ?? "";
         if (!q.trim()) return json({ ok: true, items: [], total: 0, facets: [] });
         return json({ ok: true, ...queryDocs(db, { q, withSnippet: true, sort: "rel", limit: num(sp.get("limit"), 10), under: sp.get("under") ?? undefined }) });
+      }
+      if (req.method === "GET" && p[0] === "maintenance") {
+        return json({ ok: true, ...maint });
+      }
+      if (req.method === "POST" && p[0] === "maintenance") {
+        if (maint.running) return json({ ok: false, error: "already running" }, 409);
+        if (scan.running) return json({ ok: false, error: "scan in progress" }, 409);
+        if (!worker) return json({ ok: false, error: "worker not ready" }, 503);
+        let body: any = {};
+        try { body = await req.json(); } catch { /* tolerate a missing body */ }
+        maint.running = true;
+        maint.lastError = "";
+        postWorker({ cmd: "maintenance", vacuum: body?.vacuum !== false });
+        return json({ ok: true, started: true });
       }
       // ── M5：tag 批量重命名（front-matter 写回 + DB 迁移；inline/path 来源仅迁 DB，不改文件）──
       if (req.method === "POST" && p[0] === "tags" && p[1] === "rename") {

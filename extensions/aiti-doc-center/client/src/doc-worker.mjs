@@ -1,3 +1,15 @@
+/**
+ * aiti-doc-center · index worker (sync node:sqlite API on a dedicated thread)
+ *
+ * This file is the SINGLE source for the deployed worker: `npm run build:client` copies it
+ * verbatim into dist/doc-worker.mjs (tools/copy-worker.mjs). Do not reintroduce a second
+ * TypeScript copy — the bundle that actually ran in production had silently fallen behind
+ * doc-core (missing source='db', missing docs.kind) and nothing surfaced the drift.
+ * MARK_SNAPSHOT also guards the reverse: the copy step refuses to overwrite a dist bundle
+ * newer than this file, so a stale checkout cannot silently roll a fix back.
+ */
+const MARK_SNAPSHOT = "2026-12-08";
+
 import { DatabaseSync } from "node:sqlite";
 import { readdirSync, statSync, existsSync, readFileSync, mkdirSync } from "node:fs";
 import { workerData, parentPort } from "node:worker_threads";
@@ -410,6 +422,7 @@ function initSchema(db2) {
       indexed_at INTEGER,
       rank REAL NOT NULL DEFAULT 0,
       rank_norm REAL NOT NULL DEFAULT 0,
+      kind TEXT NOT NULL DEFAULT 'md',
       UNIQUE(root, relpath));
     CREATE TABLE IF NOT EXISTS tags(
       id INTEGER PRIMARY KEY,
@@ -418,7 +431,7 @@ function initSchema(db2) {
     CREATE TABLE IF NOT EXISTS doc_tags(
       doc_id INTEGER NOT NULL,
       tag_id INTEGER NOT NULL,
-      source TEXT NOT NULL CHECK(source IN ('frontmatter','inline','path','ui')),
+      source TEXT NOT NULL CHECK(source IN ('frontmatter','inline','path','ui','db')),
       UNIQUE(doc_id, tag_id, source));
     CREATE TABLE IF NOT EXISTS doc_links(
       from_id INTEGER NOT NULL,
@@ -450,6 +463,22 @@ function initSchema(db2) {
       UNIQUE(doc_id, gram));
     CREATE INDEX IF NOT EXISTS idx_doc_bigrams_gram ON doc_bigrams(gram);
   `);
+  // Schema drift guard: this worker used to run its own schema copy and fell behind doc-core
+  // (source 'db' for manually-tagged non-md files, docs.kind for M6-A). Both migrations are
+  // idempotent; without them the worker rejects inserts the main thread already issues.
+  const tgSql = (db2.prepare("SELECT sql FROM sqlite_master WHERE type='table' AND name='doc_tags'").get() || {}).sql || "";
+  if (tgSql && !tgSql.includes("'db'")) {
+    db2.exec(`
+      CREATE TABLE doc_tags_new(
+        doc_id INTEGER NOT NULL,
+        tag_id INTEGER NOT NULL,
+        source TEXT NOT NULL CHECK(source IN ('frontmatter','inline','path','ui','db')),
+        UNIQUE(doc_id, tag_id, source));
+      INSERT INTO doc_tags_new(doc_id, tag_id, source) SELECT doc_id, tag_id, source FROM doc_tags;
+      DROP TABLE doc_tags;
+      ALTER TABLE doc_tags_new RENAME TO doc_tags;`);
+  }
+  try { db2.exec("ALTER TABLE docs ADD COLUMN kind TEXT NOT NULL DEFAULT 'md'"); } catch { /* already there */ }
   db2.prepare("INSERT OR REPLACE INTO meta(key, value) VALUES('schema_version', ?)").run(SCHEMA_VERSION);
 }
 function docKey(root, rel) {
@@ -540,13 +569,25 @@ function markMissingDeleted(db2, seenKeys) {
   const rows = db2.prepare("SELECT id, root, relpath FROM docs WHERE deleted=0").all();
   const del = db2.prepare("UPDATE docs SET deleted=1 WHERE id=?");
   const delFts = db2.prepare("DELETE FROM fts WHERE doc_id=?");
+  const delBg = db2.prepare("DELETE FROM doc_bigrams WHERE doc_id=?");
   let n = 0;
-  for (const r of rows) {
-    if (!seenKeys.has(docKey(r.root, r.relpath))) {
-      del.run(r.id);
-      delFts.run(r.id);
-      n++;
+  db2.exec("BEGIN");
+  try {
+    for (const r of rows) {
+      if (!seenKeys.has(docKey(r.root, r.relpath))) {
+        del.run(r.id);
+        delFts.run(r.id);
+        // Short-word index rows are per-doc and cap out at a few thousand; dropping them here
+        // keeps the gram table proportional to live docs (before this, soft-deleted and purged
+        // docs kept their rows forever — a prod index had 46% dead rows, ~350MB).
+        delBg.run(r.id);
+        n++;
+      }
     }
+    db2.exec("COMMIT");
+  } catch (e) {
+    try { db2.exec("ROLLBACK"); } catch {}
+    throw e;
   }
   return n;
 }
@@ -557,6 +598,7 @@ function purgeExpired(db2, beforeMs) {
     db2.prepare("DELETE FROM doc_links WHERE from_id=? OR to_id=?").run(r.id, r.id);
     db2.prepare("DELETE FROM doc_sessions WHERE doc_id=?").run(r.id);
     db2.prepare("DELETE FROM fts WHERE doc_id=?").run(r.id);
+    db2.prepare("DELETE FROM doc_bigrams WHERE doc_id=?").run(r.id);
     db2.prepare("DELETE FROM docs WHERE id=?").run(r.id);
   }
   return rows.length;
@@ -566,6 +608,7 @@ function markOneDeleted(db2, root, rel) {
   if (!r) return false;
   db2.prepare("UPDATE docs SET deleted=1 WHERE id=?").run(r.id);
   db2.prepare("DELETE FROM fts WHERE doc_id=?").run(r.id);
+  db2.prepare("DELETE FROM doc_bigrams WHERE doc_id=?").run(r.id);
   return true;
 }
 function resolveLink(lk, docRoot, docRel, byKey, roots) {
@@ -936,9 +979,127 @@ parentPort.on("message", (m) => {
     else if (m?.cmd === "session-ops" && typeof m.sid === "string") {
       const n = applySessionOps(m.sid, Array.isArray(m.rows) ? m.rows : []);
       if (n) post({ type: "session-ops-done", sid: m.sid, docs: n });
-    } else if (m?.cmd === "abort") scanSeq++;
+    } else if (m?.cmd === "maintenance") void runMaintenance(m);
+    else if (m?.cmd === "abort") scanSeq++;
   } catch (e) {
     log("message handler: " + String(e?.message ?? e));
   }
 });
+// ── Index maintenance (scheduled / manual; aiti-ai-schedule drives it) ──
+//
+// What it fixes (measured on a 14k-doc prod index, 1.58GB): short-word gram rows were never
+// deleted for removed documents — 46% of 15.1M rows pointed at soft-deleted or vanished docs.
+// The incremental fixes live in markOneDeleted/markMissingDeleted/purgeExpired; this command is
+// the one-off sweep for what already piled up plus the space reclaim.
+//
+// Cadence: daily. All steps are cheap no-ops at steady state (orphan count is a single aggregate,
+// rebuild only above 5% orphan ratio, VACUUM only above 5% free pages), so the steady-state cost
+// is one ~3s scan-free aggregate and nothing else.
+const ORPHAN_REBUILD_RATIO = 0.05;
+const FREELIST_VACUUM_RATIO = 0.10;
+let maintaining = false;
+
+function dbBytes() {
+  try { return statSync(dbPath).size; } catch { return 0; }
+}
+function walBytes() {
+  try { return statSync(dbPath + "-wal").size; } catch { return 0; }
+}
+/** Checkpoint the write-ahead log; returns true when it actually truncated.
+ *  A TRUNCATE checkpoint is a no-op while another process holds a read snapshot, and VACUUM
+ *  rewrites every page through the WAL — without this the log can end up bigger than the db. */
+function truncateWal(attempts = 3) {
+  for (let i = 0; i < attempts; i++) {
+    try { db.exec("PRAGMA wal_checkpoint(TRUNCATE)"); return walBytes() < 4 * 1048576; } catch { /* busy */ }
+  }
+  return false;
+}
+
+async function runMaintenance(m) {
+  if (maintaining) { post({ type: "maintenance-skipped", reason: "in progress" }); return; }
+  if (scan.running) { post({ type: "maintenance-skipped", reason: "scan in progress" }); return; }
+  maintaining = true;
+  const t0 = Date.now();
+  const before = dbBytes();
+  const result = { beforeMB: +(before / 1048576).toFixed(1), bigrams: {}, vacuum: "skipped", freedMB: 0, ms: 0 };
+  try {
+    // 1) short-word gram sweep
+    const total = db.prepare("SELECT count(*) c FROM doc_bigrams").get().c;
+    const orphan = db.prepare("SELECT count(*) c FROM doc_bigrams WHERE doc_id NOT IN (SELECT id FROM docs WHERE deleted=0)").get().c;
+    result.bigrams = { foundTotal: total, foundOrphan: orphan, rebuilt: false };
+    if (orphan > 0 && orphan / Math.max(total, 1) > ORPHAN_REBUILD_RATIO) {
+      // Bulk orphans: rebuilding from live docs is far cheaper than row-by-row deletes
+      // (measured: 15s rebuild vs 831s of chunked deletes on 7M orphan rows).
+      db.exec("BEGIN");
+      try {
+        db.exec("DROP TABLE IF EXISTS doc_bigrams_new");
+        db.exec("CREATE TABLE doc_bigrams_new(doc_id INTEGER NOT NULL, gram TEXT NOT NULL, UNIQUE(doc_id, gram))");
+        db.exec(`INSERT OR IGNORE INTO doc_bigrams_new(doc_id, gram)
+                 SELECT b.doc_id, b.gram FROM doc_bigrams b JOIN docs d ON d.id = b.doc_id WHERE d.deleted = 0`);
+        db.exec("DROP TABLE doc_bigrams");
+        db.exec("ALTER TABLE doc_bigrams_new RENAME TO doc_bigrams");
+        db.exec("CREATE INDEX IF NOT EXISTS idx_doc_bigrams_gram ON doc_bigrams(gram)");
+        db.exec("COMMIT");
+      } catch (e) {
+        try { db.exec("ROLLBACK"); } catch {}
+        throw e;
+      }
+      result.bigrams.rebuilt = true;
+    } else if (orphan > 0) {
+      // Small stragglers: per-doc deletes use UNIQUE(doc_id, gram) and stay cheap.
+      const ids = db.prepare("SELECT DISTINCT doc_id FROM doc_bigrams WHERE doc_id NOT IN (SELECT id FROM docs WHERE deleted=0)").all();
+      const del = db.prepare("DELETE FROM doc_bigrams WHERE doc_id=?");
+      db.exec("BEGIN");
+      try { for (const r of ids) del.run(r.doc_id); db.exec("COMMIT"); }
+      catch (e) { try { db.exec("ROLLBACK"); } catch {} throw e; }
+    }
+    result.bigrams.total = db.prepare("SELECT count(*) c FROM doc_bigrams").get().c;
+    result.bigrams.orphan = db.prepare("SELECT count(*) c FROM doc_bigrams WHERE doc_id NOT IN (SELECT id FROM docs WHERE deleted=0)").get().c;
+    // 2) reclaim: checkpoint first so the -wal does not keep the pages alive
+    truncateWal(1);
+    try {
+      const fl = db.prepare("PRAGMA freelist_count").get().freelist_count;
+      const pc = db.prepare("PRAGMA page_count").get().page_count;
+      result.freelistPages = fl;
+      const ratio = pc > 0 ? fl / pc : 0;
+      if (m?.vacuum === false) {
+        result.vacuum = "disabled";
+      } else if (ratio > (m?.vacuum === true ? 0 : FREELIST_VACUUM_RATIO)) {
+        // VACUUM holds an exclusive lock for its whole run and rewrites the file. On this host
+        // dev and prod share one data root, so another instance's indexing worker can hit
+        // "database is locked" — take the cross-instance scan lock first and skip when someone
+        // else is actively indexing (the sweep above already freed the pages; they get reused).
+        if (!scanLockAcquire()) {
+          result.vacuum = "skipped: another instance is indexing";
+        } else {
+          try {
+            db.exec("VACUUM");
+            result.vacuum = "done";
+          } finally {
+            scanLockRelease();
+          }
+          // the rewritten pages landed in the WAL; truncate it or the disk win evaporates
+          result.walTruncated = truncateWal();
+        }
+      }
+    } catch (e) {
+      result.vacuum = "failed: " + String(e?.message ?? e);
+      log("maintenance: vacuum " + String(e?.message ?? e));
+    }
+    // 3) refresh planner stats after the sweep
+    try { db.exec("ANALYZE"); } catch { /* non-fatal */ }
+    db.prepare("INSERT OR REPLACE INTO meta(key, value) VALUES('maintenance_at', ?)").run(String(Date.now()));
+    result.walMB = +(walBytes() / 1048576).toFixed(1);
+    const after = dbBytes();
+    result.freedMB = +((before - after) / 1048576).toFixed(1);    result.afterMB = +(after / 1048576).toFixed(1);
+    result.ms = Date.now() - t0;
+    post({ type: "maintenance-done", result });
+    log("maintenance: " + JSON.stringify(result));
+  } catch (e) {
+    post({ type: "maintenance-error", error: String(e?.message ?? e) });
+  } finally {
+    maintaining = false;
+  }
+}
+
 post({ type: "ready" });
