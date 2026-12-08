@@ -29,4 +29,4 @@
 
 ## 许可证
 
-Apache-2.0
+MIT（本扩展）。vendor 内的 docx-preview 为 Apache-2.0，JSZip 为 MIT/GPLv3 双许可。
