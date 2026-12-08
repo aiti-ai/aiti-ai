@@ -6,7 +6,7 @@
  *
  * 用法：node packages/aiti-devtools-pi/test/bridge-url.test.mjs
  */
-import { normalizeBridgeBase, PI_WEB_EXT_PATH_SIG } from "../src/bridge-url.ts";
+import { normalizeBridgeBase, PI_WEB_EXT_PATH_SIG, isHostedBridge } from "../src/bridge-url.ts";
 
 let pass = 0, fail = 0;
 const eq = (actual, expected, msg) => {
@@ -66,6 +66,17 @@ eq(
   "http://127.0.0.1:3001/dev/api/extensions/aiti-devtools/mcp",
   "签名后带子路径 → 归一为桥 base",
 );
+
+// isHostedBridge: a standalone bridge must never be spawned on a pi-web instance's port.
+// A spawned pi child inherits AITI_BRIDGE_URL = <pi-web>/api/extensions/aiti-devtools; a mid-session
+// respawn that ignored the hosted shape tried to start a standalone bridge on prod's own port 20341.
+eq(isHostedBridge("http://127.0.0.1:20341/api/extensions/aiti-devtools/mcp"), true, "pi-web prod extension path → hosted");
+eq(isHostedBridge("https://pi.example.com:8443/win/api/extensions/aiti-devtools"), true, "pi-web basePath instance → hosted");
+eq(isHostedBridge("http://127.0.0.1:30142/dev/api/extensions/aiti-devtools/mcp"), true, "pi-web dev extension path → hosted");
+eq(isHostedBridge("http://127.0.0.1"), true, "port-less address (hosted by definition) → hosted");
+eq(isHostedBridge("not-a-url"), true, "unparsable address → treated as hosted (never spawn on a guess)");
+eq(isHostedBridge("http://127.0.0.1:8777/aiti"), false, "standalone bridge /aiti → not hosted");
+eq(isHostedBridge("http://127.0.0.1:8777"), false, "standalone bridge bare origin → not hosted");
 
 console.log("────────────────────────────");
 console.log("bridge-url.test.mjs 结果：" + pass + " 通过 / " + fail + " 失败");
