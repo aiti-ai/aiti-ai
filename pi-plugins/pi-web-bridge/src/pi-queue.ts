@@ -127,9 +127,38 @@ export class TuiQueueProvider {
     };
   }
 
-  /** Attachment flags for the current text snapshot (mirror is the only image source). */
+  /**
+   * Queue as reported to the page: the live session's text plus mirror entries pi has
+   * not listed yet.
+   *
+   * pi inserts a queued message into its own queue a tick after sendUserMessage, so a
+   * read-back right after an enqueue answers the PREVIOUS state — the page would show no
+   * row (and the host would persist an empty sidecar) until some later event. The mirror
+   * knows what was just queued; matching by text keeps duplicates honest.
+   */
+  broadcastSnapshot(): { steering: string[]; followUp: string[] } {
+    const live = this.textSnapshot();
+    const remaining = (kind: QueueKind, texts: string[]): string[] => {
+      const budget = new Map<string, number>();
+      for (const text of texts) budget.set(text, (budget.get(text) ?? 0) + 1);
+      const extra: string[] = [];
+      for (const entry of this.mirror) {
+        if (entry.kind !== kind) continue;
+        const left = budget.get(entry.text) ?? 0;
+        if (left > 0) { budget.set(entry.text, left - 1); continue; }
+        extra.push(entry.text);
+      }
+      return extra;
+    };
+    return {
+      steering: [...live.steering, ...remaining("steering", live.steering)],
+      followUp: [...live.followUp, ...remaining("followUp", live.followUp)],
+    };
+  }
+
+  /** Attachment flags for the reported snapshot (mirror is the only image source). */
   imageFlags(): { steering: boolean[]; followUp: boolean[] } {
-    return this.imageFlagsFor(this.textSnapshot());
+    return this.imageFlagsFor(this.broadcastSnapshot());
   }
 
   /** Mirror entries including attachments (queue panel icon/attachment viewer). */
@@ -390,7 +419,9 @@ export class TuiQueueProvider {
    * so mutations broadcast the planned snapshot instead of an empty read-back.
    */
   private notify(snap?: Groups): void {
-    const payload = snap ?? this.textSnapshot();
+    // Enqueues have no planned snapshot: report live text plus mirror entries pi has not
+    // listed yet (it lags a tick), so the page and the sidecar see the row immediately.
+    const payload = snap ?? this.broadcastSnapshot();
     for (const l of [...this.listeners]) {
       try {
         l(payload);
