@@ -266,6 +266,7 @@ export function buildOnlyofficeSetupPanel(opts: SetupPanelOpts): HTMLElement {
       }
       const r = await act({ kind: "containers", action: "start", id: label });
       if (r && r.ok) {
+        btn.textContent = t("等待 DocumentServer 就绪"); // stays disabled while the SSE wait runs
         waitReady();
         return;
       }
