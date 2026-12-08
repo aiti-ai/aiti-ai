@@ -292,9 +292,11 @@ export interface ExtCoreApi {
   registerImageProvider?(name: string, config: unknown): Promise<{ ok: boolean; error?: string }>;
   /** A03/B4: rebind a backend session id (backends whose process generates the id, e.g. omp —
    *  once the real id is read back, attach it to the handle as an alias key; the old placeholder
-   *  key is kept so draft rows / existing references keep working). Returns false when newId is
-   *  already taken or oldId is unusable (idempotent-safe). */
-  rebindSessionBackend?(oldId: string, newId: string): boolean;
+   *  key is kept so draft rows / existing references keep working). `agent` is the session family
+   *  (the provider's agentKey, e.g. "omp"): the durable placeholder moves to
+   *  `<agent>:<newId>`, so a cold open resolves the backend's own session instead of an empty
+   *  shell. Returns false when newId is already taken or oldId is unusable (idempotent-safe). */
+  rebindSessionBackend?(oldId: string, newId: string, opts?: { agent?: string }): boolean;
   /** File-access helpers bound to pi-web's allowed-roots security (session cwds etc.). */
   fileAccess: {
     allowRoot(root: string): void;

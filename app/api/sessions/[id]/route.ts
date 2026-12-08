@@ -206,7 +206,16 @@ export async function GET(
   req: Request,
   { params }: { params: Promise<{ id: string }> }
 ) {
-  const { id } = await params;
+  const { id: paramId } = await params;
+  // Old-style anchor ids (`<provider type>:<record uuid>`, e.g. `omp-spawn:<uuid>`, written by
+  // builds before the B4 anchor fix) are not a session family: session-manager knows only
+  // `omp`, so every composite read of such an id answers an empty session. The placeholder
+  // registry keeps the old key as an alias of the re-anchored record — follow it.
+  let id = paramId;
+  try {
+    const alias = getPlaceholder(paramId);
+    if (alias?.extId && alias.extId !== paramId) id = alias.extId;
+  } catch { /* registry unavailable → keep the requested id */ }
   // A hosting switch stops the old process before starting the new one; wait
   // for it instead of answering from the half-switched window (404).
   await waitForHostingSwitch(id);
