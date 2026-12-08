@@ -587,6 +587,9 @@ export default function (pi: ExtensionAPI) {
       followUp: snap.followUp,
       steeringHasImages: flags.steering,
       followUpHasImages: flags.followUp,
+      // The host keys its queue sidecar (restart recovery) by this path; carrying it on
+      // every frame keeps recovery working without a state round-trip.
+      sessionFile: latestCtx?.sessionManager.getSessionFile?.() ?? "",
     });
   };
   tuiQueue.onChange(broadcastQueueUpdate);
@@ -895,6 +898,8 @@ export default function (pi: ExtensionAPI) {
           const queueFlags = tuiQueue.imageFlagsFor(queueText);
           return reply(socket, id, true, {
             sessionId: ctx.sessionManager.getSessionId?.() ?? "",
+            // The host keys the queue sidecar (crash/restart recovery) by this path.
+            sessionFile: ctx.sessionManager.getSessionFile?.() ?? "",
             isStreaming: !ctx.isIdle(),
             model: ctx.model ? { id: ctx.model.id, provider: ctx.model.provider } : undefined,
             thinkingLevel: ctx.thinkingLevel,
