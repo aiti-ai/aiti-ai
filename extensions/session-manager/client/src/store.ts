@@ -101,6 +101,9 @@ export function applySessionNameLocal(id: string, name: string): void {
   store.archived = nextArch;
   store.projectSessions = nextProj;
   emit();
+  // The host sidebar (and any other surface) keeps its own list: tell it the name changed so
+  // its rows and the open session's title follow at once instead of on the next reload.
+  notifySessionsChanged();
 }
 
 /**
@@ -1418,8 +1421,9 @@ export async function openLiveSession(id: string, cwd?: string): Promise<OpenLiv
 
 /**
  * Notify pi-web's sidebar that the on-disk session list changed out from
- * under it (archive / archive-delete). SessionSidebar listens for this event
- * and refetches with ?refresh=1 (bypassing the 5s TTL list cache).
+ * under it (rename / archive / archive-delete). SessionSidebar listens for this
+ * event and refetches through the shared list layer (its TTL + ETag caches are
+ * dropped first: a cached copy would answer with the pre-change list).
  */
 export function notifySessionsChanged() {
   try { window.dispatchEvent(new Event("sm:sessions-changed")); } catch { /* non-DOM */ }

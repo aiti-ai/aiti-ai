@@ -1,8 +1,8 @@
 import { readFileSync } from "node:fs";
-import { homedir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { getPackageDir, Theme } from "@earendil-works/pi-coding-agent";
+import { defaultAgentDir } from "./pi-agent-dir.ts";
 
 // Extension components, widgets and statuses take a pi Theme; the page renders
 // their lines through `AnsiText`. pi-web answers as a terminal that reports no
@@ -95,7 +95,7 @@ export function extensionUiTheme(): Theme {
 /** The pi theme the extension UI should use: the user's own, else the app's scheme. */
 function readThemeName(): { name: string; builtin: boolean } {
   try {
-    const settings = JSON.parse(readFileSync(join(homedir(), ".pi", "agent", "settings.json"), "utf8")) as { theme?: unknown };
+    const settings = JSON.parse(readFileSync(join(defaultAgentDir(), "settings.json"), "utf8")) as { theme?: unknown };
     const raw = typeof settings.theme === "string" ? settings.theme.trim() : "";
     // "light/dark" is pi's auto form: pick by what the page is showing.
     if (raw.includes("/")) {

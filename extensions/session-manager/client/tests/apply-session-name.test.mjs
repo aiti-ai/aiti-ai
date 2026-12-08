@@ -226,4 +226,21 @@ test("服务端确认只认刚落地的桶：自己写进 scoped 的乐观值不
   scopedRows = null;
 });
 
+test("applySessionNameLocal 通知宿主侧栏（sm:sessions-changed）：命中才通知", async () => {
+  liveRows = [row("n1", "旧名")];
+  archRows = [];
+  await refreshSessions({ force: true });
+  const seen = [];
+  globalThis.window = { dispatchEvent: (event) => { seen.push(event.type); return true; } };
+  try {
+    applySessionNameLocal("n1", "新名");
+    assert.deepEqual(seen, ["sm:sessions-changed"], "改名后宿主侧栏立即重取，不必等 F5");
+    seen.length = 0;
+    applySessionNameLocal("absent", "X");
+    assert.deepEqual(seen, [], "行不在册（没有本地变化）→ 不打扰宿主");
+  } finally {
+    delete globalThis.window;
+  }
+});
+
 rmSync(isoDir, { recursive: true, force: true });

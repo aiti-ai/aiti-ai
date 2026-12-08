@@ -30,6 +30,18 @@ const slLastAt = new Map<string, number>();
 const slEtag = new Map<string, string>();
 const slLastData = new Map<string, SessionsListPayload>();
 
+/**
+ * Drop the client-side list caches (TTL, ETag, last payload) after a mutation this page
+ * performed (rename / delete / archive of another surface). The refresh that follows then
+ * reads the post-mutation list: reusing the pre-mutation snapshot made a rename show the
+ * old name again (until a full reload re-scanned) even though the server had it already.
+ */
+export function invalidateSessionsListCache(): void {
+  slLastAt.clear();
+  slEtag.clear();
+  slLastData.clear();
+}
+
 export async function fetchSessionsList(url: string, forceRefresh = false): Promise<SessionsListPayload> {
   const inflight = slInFlight.get(url);
   if (inflight) return inflight;
