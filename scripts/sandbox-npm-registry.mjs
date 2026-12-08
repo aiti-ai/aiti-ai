@@ -13,7 +13,7 @@
 //     the systemd MainPID of the shared `verdaccio` unit. Cleanup can only kill what it started.
 //
 // Usage:
-//   node scripts/sandbox-npm-registry.mjs start  [--port 4899]
+//   node scripts/sandbox-npm-registry.mjs start  [--port 4899] [--uplink URL] [--listen ADDR]
 //   node scripts/sandbox-npm-registry.mjs status [--port 4899]
 //   node scripts/sandbox-npm-registry.mjs stop   [--port 4899]
 //
@@ -35,6 +35,14 @@ const opt = (name, fallback) => {
   return i >= 0 && args[i + 1] ? args[i + 1] : fallback;
 };
 const PORT = Number(opt("--port", "4899"));
+/** Upstream the sandbox proxies. Default: the public registry. Point it at a shared
+ *  private registry to get a throwaway OVERLAY on top of it — publish test versions into
+ *  the sandbox (moving its `latest`) without touching the shared registry's dist-tags. */
+const UPLINK = opt("--uplink", "https://registry.npmjs.org/");
+/** Bind address. Loopback by default (the sandbox has no auth: $all can publish).
+ *  `--listen 0.0.0.0` is for reaching it from a container, which arrives via the docker
+ *  gateway address and therefore cannot use the host's 127.0.0.1. */
+const LISTEN = opt("--listen", "127.0.0.1");
 
 function die(msg, code = 1) {
   console.error(`[sandbox-registry] ${msg}`);
@@ -65,12 +73,17 @@ function writeConfig() {
     CONFIG,
     [
       `storage: ${STORAGE}`,
+      `listen: ${LISTEN}:${PORT}`,
+      // A published pi-web tarball (built Next.js app) is far larger than verdaccio's
+      // 10mb default; a sandbox that cannot accept it fails before any of the logic it
+      // is meant to exercise runs.
+      `max_body_size: 1024mb`,
       `auth:`,
       `  htpasswd:`,
       `    file: ${join(DIR, "htpasswd")}`,
       `uplinks:`,
       `  npmjs:`,
-      `    url: https://registry.npmjs.org/`,
+      `    url: ${UPLINK}`,
       `packages:`,
       `  '@*/*':`,
       `    access: $all`,
@@ -158,7 +171,8 @@ if (cmd === "start") {
   }
   writeConfig();
   const bin = verdaccioBin();
-  const child = spawn(bin, ["-c", CONFIG, "-l", `127.0.0.1:${PORT}`], {
+  // -l wins over the config file, so it has to carry the requested bind address too.
+  const child = spawn(bin, ["-c", CONFIG, "-l", `${LISTEN}:${PORT}`], {
     windowsHide: true,
     cwd: DIR,
     detached: true,
@@ -168,7 +182,7 @@ if (cmd === "start") {
   writeFileSync(PIDFILE, `${child.pid}\n`);
   console.log(`[sandbox-registry] started pid ${child.pid} (${bin})`);
   console.log(`  registry: ${URLBASE}`);
-  console.log(`  storage:  ${STORAGE}`);
+  console.log(`  storage:  ${STORAGE}`, `  uplink:   ${UPLINK}`);
   console.log(`  npmrc:    NPM_CONFIG_USERCONFIG=${join(DIR, ".npmrc")}  (registry=${URLBASE})`);
   writeFileSync(join(DIR, ".npmrc"), `registry=${URLBASE}\n//127.0.0.1:${PORT}/:_authToken=sandbox\n`);
   console.log(`  stop:     node scripts/sandbox-npm-registry.mjs stop --port ${PORT}`);

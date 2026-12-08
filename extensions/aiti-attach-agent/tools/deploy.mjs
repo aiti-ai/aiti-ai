@@ -107,10 +107,13 @@ if (registered) {
   // The deployed dir is flat, so rewrite the two "../" imports of the source file.
   const tuiEntry = readFileSync(resolve(pkg, "pi-tui", "pi-web-bridge.ts"), "utf8")
     .replace(/from "\.\.\/bridge-registry"/g, 'from "./bridge-registry"')
-    .replace(/from "\.\.\/registration-guard\.mjs"/g, 'from "./registration-guard.mjs"');
+    .replace(/from "\.\.\/registration-guard\.mjs"/g, 'from "./registration-guard.mjs"')
+    .replace(/from "\.\/pi-queue"/g, 'from "./pi-queue.ts"');
   writeFileSync(join(tuiDir, "index.ts"), tuiEntry);
   console.log("  ✓ " + join(tuiDir, "index.ts").replace(agent, "~"));
   copy(resolve(pkg, "bridge-registry.ts"), join(tuiDir, "bridge-registry.ts"));
+  // Queue keeper module: pi-tui/pi-queue.ts is imported by the bridge entry
+  copy(resolve(pkg, "pi-tui", "pi-queue.ts"), join(tuiDir, "pi-queue.ts"));
   copy(resolve(pkg, "registration-guard.mjs"), join(tuiDir, "registration-guard.mjs"));
   copy(resolve(pkg, "registration-guard.d.mts"), join(tuiDir, "registration-guard.d.mts"));
   copy(bundleSrc, join(tuiDir, "aiti-devtools-pi.js"));

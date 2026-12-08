@@ -643,10 +643,10 @@ export async function attachIfBridged(
   // read superseded the existing handle and made detached sessions flicker
   // (messages appear, then state/reset empties the view).
   const existingHandle = lookupHandle(sessionFile);
-  if (existingHandle?.alive()) return new HandleSessionAdapter(existingHandle);
+  if (existingHandle?.alive()) return new HandleSessionAdapter(existingHandle, sessionFile);
   const uuidFromFile = sessionFile.match(/_([0-9a-f-]{36})\.jsonl$/)?.[1];
   const existingByUuid = uuidFromFile ? findAliveHandleById(uuidFromFile) : undefined;
-  if (existingByUuid) return new HandleSessionAdapter(existingByUuid);
+  if (existingByUuid) return new HandleSessionAdapter(existingByUuid, sessionFile);
 
   // Concurrent-view dedupe: opening a session fires several parallel requests
   // (GET /api/sessions/[id], /state, /context, meta fallback …) and each one
@@ -726,7 +726,7 @@ async function attachIfBridgedUncached(
     // never hits spawn handles (they are keyed by uuid only), so check the uuid key
     // here: an alive handle already attached to this wrapper IS the current client.
     const existingByUuid = lookupHandle(detachedUuid);
-    if (existingByUuid?.alive()) return new HandleSessionAdapter(existingByUuid);
+    if (existingByUuid?.alive()) return new HandleSessionAdapter(existingByUuid, sessionFile);
     const recovery = await attachDetachedSessionOnce(detachedUuid, sessionFile);
     if (recovery.status === "blocked") {
       // Fail loud: the agent is alive elsewhere, opening locally would double-write.
@@ -742,7 +742,7 @@ async function attachIfBridgedUncached(
       // them to handle projections: synthesized ext-N entry ids (pi fork/edit-from-here
       // needs the real pi entry ids) and a state shape without capabilities.
       if (revived.source === "aiti-attach-agent/attach") putHandleAt(sessionFile, revived);
-      return new HandleSessionAdapter(revived);
+      return new HandleSessionAdapter(revived, sessionFile);
     }
   }
 
@@ -778,7 +778,7 @@ async function attachIfBridgedUncached(
       // Single-writer cleanup: the bridge claimed the session → the local twin started
       // in the race window must go (run in the background, don't block the return)
       void shutdownStrayLocalRuntime(sessionUuid, sessionFile);
-      return new HandleSessionAdapter(handle);
+      return new HandleSessionAdapter(handle, sessionFile);
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e);
       // Ghost-claim defense: ownsFile claims ownership but createSession itself cannot
@@ -842,7 +842,9 @@ export function resolveAnySession(id: string): WrappedSessionLike | undefined {
   // this helper is the handle-side fallback.
   const handle = findAliveHandleById(id);
   if (!handle) return undefined;
-  return new HandleSessionAdapter(handle);
+  // Only a real file path can key the queue sidecar (this helper is also reached with
+  // composite / bare ids, which write nothing).
+  return new HandleSessionAdapter(handle, id.endsWith(".jsonl") ? id : undefined);
 }
 
 /**
@@ -888,7 +890,7 @@ export async function resolveDetachedSession(id: string): Promise<WrappedSession
   for (const candidate of candidates) {
     if (!candidate) continue;
     const existingForCandidate = lookupHandle(candidate);
-    if (existingForCandidate?.alive()) return new HandleSessionAdapter(existingForCandidate);
+    if (existingForCandidate?.alive()) return new HandleSessionAdapter(existingForCandidate, candidate);
     const recovery = await attachDetachedSessionOnce(candidate);
     if (recovery.status === "blocked") throw new BridgeOccupiedError(id, recovery.reason);
     if (recovery.status !== "attached") continue;
@@ -930,7 +932,7 @@ export async function resolveProviderOwnedSession(
         sessionId: id,
         sessionFile: filePath,
       });
-      if (handle?.alive()) return new HandleSessionAdapter(handle);
+      if (handle?.alive()) return new HandleSessionAdapter(handle, filePath);
     } catch {
       /* this claiming provider could not re-open it — try the next one */
     }

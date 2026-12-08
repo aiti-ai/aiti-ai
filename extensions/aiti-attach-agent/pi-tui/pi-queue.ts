@@ -1,24 +1,21 @@
 /**
  * pi-queue — single source of truth for the TUI-attached session's queue.
  *
- * Two reads of truth:
- *   - AUTHORITATIVE: pi's own live AgentSession (captured from the running
- *     InteractiveMode via prototype interception): getSteeringMessages /
- *     getFollowUpMessages + clearQueue — the same surface pi-web core uses
- *     (AgentSession.clearQueue / getSteeringMessages / getFollowUpMessages).
- *   - MIRROR fallback: entries we enqueue ourselves before any capture, plus
- *     per-entry image hints (session queue reports text only).
+ * Two data sources:
+ *   - AUTHORITATIVE: pi's live AgentSession, captured from the running InteractiveMode
+ *     (getSteeringMessages / getFollowUpMessages / clearQueue — the same surface
+ *     pi-web core uses in-process).
+ *   - MIRROR: entries the bridge itself queued, plus per-entry image hints (pi's queue
+ *     API reports text only). Used before the capture lands and to carry attachments.
  *
- * Mutations (clear / remove / recall / move / convert / requeue) read the
- * authoritative queue, clearQueue() it, then re-inject the survivor entries via
- * pi.sendUserMessage(deliverAs) — byte-for-byte parity with the remote-queue
- * layer (see extensions/_shared/pi-fork-rpc/remote-queue.ts). Only valid while
- * the TUI is streaming; otherwise the queue is empty anyway.
+ * Mutations follow the remote-queue strategy used for pi RPC children: read the live
+ * queue, clearQueue() it, re-inject the survivors through pi.sendUserMessage(deliverAs).
+ * That keeps remove / recall / move / convert / requeue behaving exactly like the
+ * in-process backend. Re-injection is only safe while the TUI is streaming (an idle
+ * session would start a turn with the first re-injected message), so mutations refuse
+ * to run when idle — the queue is empty in that state anyway.
  *
- * Both enqueue sources feed the mirror:
- *   - bridge prompt/steer/follow_up commands while busy
- *   - terminal-local Enter/Alt+Enter enqueues (input event, source==="interactive")
- * Every provider mutation notifies listeners → bridge re-broadcasts queue_update.
+ * Every mutation notifies listeners → the bridge re-broadcasts queue_update.
  */
 import { randomUUID } from "node:crypto";
 
@@ -29,24 +26,26 @@ export interface QueueEntry {
   kind: QueueKind;
   text: string;
   at: number;
-  images?: Array<{ type: "image"; data: string; mimeType: string }>;
+  images?: QueueImage[];
 }
+
+export type QueueImage = { type: "image"; data: string; mimeType: string };
 
 export interface QueueSnapshot {
   steering: QueueEntry[];
   followUp: QueueEntry[];
 }
 
-/** Live pi session surface we reach through interception (public AgentSession API). */
+/** Live pi session surface reached through interception (public AgentSession API). */
 export interface LiveSessionQueue {
   getSteeringMessages(): readonly string[];
   getFollowUpMessages(): readonly string[];
   clearQueue(): { steering: string[]; followUp: string[] };
 }
 
-/** Re-inject text(s) into the TUI's queue. */
+/** Re-inject one message into the TUI's own queue. */
 export interface QueueInjector {
-  enqueue(text: string, deliverAs: "steer" | "followUp", images?: Array<{ type: "image"; data: string; mimeType: string }>): void | Promise<void>;
+  enqueue(text: string, deliverAs: "steer" | "followUp", images?: QueueImage[]): void | Promise<void>;
 }
 
 interface ProviderDeps {
@@ -54,174 +53,353 @@ interface ProviderDeps {
   injector: QueueInjector;
 }
 
-type Listener = () => void;
+type Groups = { steering: string[]; followUp: string[] };
+type Listener = (snap: Groups) => void;
+
+const kindOf = (deliverAs: "steer" | "followUp"): QueueKind => (deliverAs === "steer" ? "steering" : "followUp");
+const deliverAsOf = (kind: QueueKind): "steer" | "followUp" => (kind === "steering" ? "steer" : "followUp");
 
 export class TuiQueueProvider {
   private mirror: QueueEntry[] = [];
   private listeners = new Set<Listener>();
-  private deps: ProviderDeps | null = null;
+  private readonly deps: ProviderDeps;
   private sessionGet?: () => LiveSessionQueue | null;
+  private captureState = "pending";
+  /** Re-attempt the capture (memoized by the bridge): called when a queue command
+   *  arrives before the live session was bound. */
+  private retryCapture?: () => Promise<void>;
 
   constructor(deps: ProviderDeps) {
     this.deps = deps;
   }
 
-  /** Update authoritative session getter after a new capture (the bridge's
-   *  InteractiveMode interception re-captures when pi swaps sessions). */
-  setSessionGetter(fn: () => LiveSessionQueue | null) { this.sessionGet = fn; }
+  /** Bind the captured live session (the bridge re-binds when pi swaps sessions). */
+  setSessionGetter(fn: () => LiveSessionQueue | null): void {
+    this.sessionGet = fn;
+  }
 
-  /** Authoritative steering / followUp text arrays (session first, mirror fallback). */
-  textSnapshot(): { steering: string[]; followUp: string[] } {
-    const s = this.sessionGet?.();
-    if (s) {
-      return {
-        steering: [...s.getSteeringMessages()],
-        followUp: [...s.getFollowUpMessages()],
-      };
-    }
+  /** Capture bookkeeping, surfaced through get_state so a page can tell why the queue
+   *  panel is list-only ("patched" = nothing repainted yet, "no-bundle" = this pi build
+   *  does not expose InteractiveMode, "bound" = live session attached). */
+  setCaptureState(state: string): void {
+    this.captureState = state;
+  }
+
+  captureStatus(): string {
+    return this.live() ? "bound" : this.captureState;
+  }
+
+  /** Register the bridge's capture retry (idempotent, memoized). */
+  setCaptureRetry(fn: () => Promise<void>): void {
+    this.retryCapture = fn;
+  }
+
+  /** Current queue text: live session when captured, mirror otherwise. */
+  textSnapshot(): Groups {
+    const live = this.live();
+    if (live) return { steering: [...live.getSteeringMessages()], followUp: [...live.getFollowUpMessages()] };
     const snap = this.mirrorSnapshot();
     return { steering: snap.steering.map((e) => e.text), followUp: snap.followUp.map((e) => e.text) };
   }
 
-  /** Parallel image flags aligned with textSnapshot() groups, from the mirror. */
-  imageFlags(): { steering: boolean[]; followUp: boolean[] } {
-    const snap = this.mirrorSnapshot();
+  /**
+   * Attachment flags aligned with a text snapshot (the mirror is the only image source).
+   *
+   * Alignment is BY TEXT, not by index: the live session can lag a just-queued mirror
+   * entry (pi inserts it a tick later), and index-pairing then answers flags of a
+   * different length than the text array — the page cannot use that, and the row loses
+   * its image marker until a full refresh. Each mirror entry satisfies one text match.
+   */
+  imageFlagsFor(texts: { steering: string[]; followUp: string[] }): { steering: boolean[]; followUp: boolean[] } {
+    const flag = (kind: QueueKind, list: string[]): boolean[] => {
+      const pool = this.mirror.filter((e) => e.kind === kind);
+      const used = new Array(pool.length).fill(false);
+      return list.map((text) => {
+        const at = pool.findIndex((e, i) => !used[i] && e.text === text);
+        if (at === -1) return false;
+        used[at] = true;
+        return Boolean(pool[at].images?.length);
+      });
+    };
     return {
-      steering: snap.steering.map((e) => Boolean(e.images?.length)),
-      followUp: snap.followUp.map((e) => Boolean(e.images?.length)),
+      steering: flag("steering", texts.steering),
+      followUp: flag("followUp", texts.followUp),
     };
   }
 
-  /** Full mirror snapshot (entries incl. images): used by queue panel attachments. */
+  /** Attachment flags for the current text snapshot (mirror is the only image source). */
+  imageFlags(): { steering: boolean[]; followUp: boolean[] } {
+    return this.imageFlagsFor(this.textSnapshot());
+  }
+
+  /** Mirror entries including attachments (queue panel icon/attachment viewer). */
   mirrorSnapshot(): QueueSnapshot {
     return {
-      steering: [...this.mirror.filter((e) => e.kind === "steering")],
-      followUp: [...this.mirror.filter((e) => e.kind === "followUp")],
+      steering: this.mirror.filter((e) => e.kind === "steering"),
+      followUp: this.mirror.filter((e) => e.kind === "followUp"),
     };
   }
 
-  /** Note an enqueue that went into pi's own queue while streaming (mirror keeps images). */
-  noteEnqueued(kind: QueueKind, text: string, images?: QueueEntry["images"]) {
+  /** Record an enqueue that pi itself queued (bridge command or terminal Enter). */
+  noteEnqueued(kind: QueueKind, text: string, images?: QueueImage[]): void {
     if (!text) return;
     const last = this.mirror.at(-1);
     if (last && last.kind === kind && last.text === text) return;
-    this.mirror.push({ id: randomUUID(), kind, text, at: Date.now(), ...(images ? { images } : {}) });
+    this.mirror.push({ id: randomUUID(), kind, text, at: Date.now(), ...(images?.length ? { images } : {}) });
     this.notify();
   }
 
-  /** Note that text was delivered to the model (message_start): drop its mirror entry. */
-  noteDelivered(text: string) {
+  /** Drop the mirror entry of a message the model started receiving. */
+  noteDelivered(text: string): void {
     const i = this.mirror.findIndex((e) => e.text === text);
-    if (i !== -1) { this.mirror.splice(i, 1); this.notify(); }
-  }
-
-  /** Self-heal: pi reports idle while mirror non-empty → TUI cleared locally → clear mirror. */
-  selfHeal(ctx: { hasPendingMessages(): boolean }) {
-    if (!ctx.hasPendingMessages() && this.mirror.length > 0) {
-      this.mirror.length = 0;
-      this.notify();
-    }
-  }
-
-  /** Attach a change listener (bridge re-broadcasts queue_update). */
-  onChange(cb: Listener) { this.listeners.add(cb); return () => this.listeners.delete(cb); }
-
-  private notify() { for (const l of [...this.listeners]) { try { l(); } catch { /* ignore */ } } }
-
-  /** Re-inject entries (texts + attached mirror images) in order per kind. */
-  private async reInject(kind: QueueKind, entries: { text: string; images?: QueueEntry["images"] }[]) {
-    const deliverAs = kind === "steering" ? "steer" : "followUp";
-    for (const e of entries) {
-      try { await Promise.resolve(this.deps!.injector.enqueue(e.text, deliverAs, e.images)); } catch { /* best effort */ }
-    }
-  }
-
-  /** Clear + re-inject survivors. Returns pre-clear text. */
-  private async mutateServe(kind: QueueKind, plan: (cur: { text: string; images?: QueueEntry["images"] }[]) => { text: string; images?: QueueEntry["images"] }[]): Promise<{ steering: string[]; followUp: string[] }> {
-    if (!this.deps.isStreaming()) throw new Error("queue mutation only while streaming");
-    const before = this.sessionGet?.()?.clearQueue() ?? { steering: [], followUp: [] };
-    const cur = before[kind].map((t, i) => ({ text: t, images: this.mirrorImages(kind, i) }));
-    const next = plan(cur);
-    await this.reInject(kind, next);
-    this.mirror = this.mirror.filter((e) => e.kind !== kind);
-    for (const e of next) this.mirror.push({ id: randomUUID(), kind, text: e.text, at: Date.now(), ...(e.images ? { images: e.images } : {}) });
+    if (i === -1) return;
+    this.mirror.splice(i, 1);
     this.notify();
-    return before;
   }
 
-  private mirrorImages(kind: QueueKind, i: number): QueueEntry["images"] | undefined {
-    const group = this.mirror.filter((e) => e.kind === kind);
-    return group[i]?.images;
+  /** pi reports idle while the mirror is non-empty → the TUI cleared its own queue. */
+  selfHeal(ctx: { hasPendingMessages(): boolean }): void {
+    if (ctx.hasPendingMessages() || this.mirror.length === 0) return;
+    this.mirror.length = 0;
+    this.notify();
   }
 
-  /** Full queueManage CRUD. Returns { steering, followUp, entry?, removed? }. */
+  /** Listen for queue changes; the callback receives the snapshot to broadcast. */
+  onChange(cb: Listener): () => void {
+    this.listeners.add(cb);
+    return () => this.listeners.delete(cb);
+  }
+
+  /**
+   * Queue CRUD, mirroring SessionHandle.queueManage's contract.
+   * `list` never fails hard (the bridge answers it from get_state); mutations fail loud.
+   */
   async manage(req: {
     action: "list" | "clear" | "move" | "convert" | "remove" | "recall" | "requeue";
     kind?: QueueKind;
-    from?: number; to?: number; index?: number;
-    targetKind?: QueueKind; text?: string;
-  }): Promise<{ steering: string[]; followUp: string[]; entry?: { text: string; images?: QueueEntry["images"] }; removed?: { text: string } }> {
-    if (req.action === "list") return { ...this.textSnapshot() };
-
-    const s = this.sessionGet?.();
-    if (!s) throw new Error("TUI session queue not reachable (capture pending); list only");
-
+    from?: number;
+    to?: number;
+    index?: number;
+    targetKind?: QueueKind;
+    text?: string;
+    images?: QueueImage[];
+  }): Promise<{
+    steering: string[];
+    followUp: string[];
+    entry?: { text: string; images?: QueueImage[] };
+    removed?: { text: string };
+  }> {
+    if (req.action === "list") return this.textSnapshot();
+    if (!this.live() && this.retryCapture) {
+      // A queue command can arrive before the TUI repainted with a pending message;
+      // one cheap retry usually binds the session (see installQueueCapture).
+      try { await this.retryCapture(); } catch { /* keep the fail-loud below */ }
+    }
+    if (!this.live()) {
+      throw new Error(`TUI session queue is not reachable in this pi mode (capture ${this.captureState})`);
+    }
     switch (req.action) {
       case "clear": {
-        const cleared = s.clearQueue();
-        this.mirror.length = 0;
-        this.notify();
-        return cleared;
+        if (!this.deps.isStreaming()) {
+          // Nothing to clear, but report honestly rather than pretending a wipe happened.
+          return { steering: [], followUp: [] };
+        }
+        const { before } = await this.mutate(() => ({ steering: [], followUp: [] }));
+        return before;
       }
       case "remove":
       case "recall": {
-        const kind = (req.kind ?? "followUp") as QueueKind;
-        const group = [...(kind === "steering" ? s.getSteeringMessages() : s.getFollowUpMessages())];
-        const i = Number(req.index);
-        if (!Number.isInteger(i) || i < 0 || i >= group.length) throw new Error("queue index out of range");
-        const [removed] = group.splice(i, 1);
-        const plan = () => group.map((t) => ({ text: t }));
-        const before = await this.mutateServe(kind, plan);
-        return { ...before, entry: { text: removed }, removed: { text: removed } };
+        const kind = req.kind ?? "followUp";
+        const index = this.indexOf(req.index, "queue index out of range");
+        let picked = "";
+        const { after } = await this.mutate((cur) => {
+          if (index >= cur[kind].length) throw new Error("queue index out of range");
+          picked = cur[kind][index];
+          cur[kind].splice(index, 1);
+          return cur;
+        });
+        const images = this.imagesOf(kind, picked);
+        return {
+          // Planned snapshot, not a read-back: pi lists re-injected messages a tick
+          // later, so reading immediately would report an empty queue.
+          ...after,
+          entry: { text: picked, ...(images ? { images } : {}) },
+          ...(req.action === "remove" ? { removed: { text: picked } } : {}),
+        };
       }
       case "move": {
-        const kind = (req.kind ?? "followUp") as QueueKind;
-        const group = [...(kind === "steering" ? s.getSteeringMessages() : s.getFollowUpMessages())];
-        const from = Number(req.from); const to = Number(req.to);
-        if (!Number.isInteger(from) || !Number.isInteger(to) || from < 0 || from >= group.length || to < 0 || to >= group.length) throw new Error("queue index out of range");
-        const [moved] = group.splice(from, 1); group.splice(to, 0, moved);
-        const plan = () => group.map((t) => ({ text: t }));
-        const before = await this.mutateServe(kind, plan);
-        return { ...before };
+        const kind = req.kind ?? "followUp";
+        const from = this.indexOf(req.from, "queue index out of range");
+        const to = this.indexOf(req.to, "queue index out of range");
+        const { after } = await this.mutate((cur) => {
+          if (from >= cur[kind].length || to >= cur[kind].length) throw new Error("queue index out of range");
+          const [moved] = cur[kind].splice(from, 1);
+          cur[kind].splice(to, 0, moved);
+          return cur;
+        });
+        return after;
       }
       case "convert": {
-        const kind = (req.kind ?? "steering") as QueueKind;
-        const target = req.targetKind === "followUp" ? "followUp" : "steering";
+        const kind = req.kind ?? "steering";
+        const target = req.targetKind ?? "followUp";
         if (target === kind) throw new Error("convert requires targetKind different from kind");
-        const sourceMsgs = kind === "steering" ? s.getSteeringMessages() : s.getFollowUpMessages();
-        const targetMsgs = target === "steering" ? s.getSteeringMessages() : s.getFollowUpMessages();
-        const i = Number(req.index);
-        if (!Number.isInteger(i) || i < 0 || i >= sourceMsgs.length) throw new Error("queue index out of range");
-        const sourceGroup = [...sourceMsgs]; const targetGroup = [...targetMsgs];
-        const [moved] = sourceGroup.splice(i, 1); targetGroup.push(moved);
-        await this.mutateServe(kind, () => sourceGroup.map((t) => ({ text: t })));
-        await this.mutateServe(target, () => targetGroup.map((t) => ({ text: t })));
-        return this.textSnapshot();
+        const index = this.indexOf(req.index, "queue index out of range");
+        const movedImages = this.imagesAt(kind, index);
+        const { after } = await this.mutate((cur) => {
+          if (index >= cur[kind].length) throw new Error("queue index out of range");
+          const [moved] = cur[kind].splice(index, 1);
+          cur[target].push(moved);
+          return cur;
+        });
+        const movedText = after[target].at(-1) ?? "";
+        if (movedImages && movedText) this.attachImages(target, movedText, movedImages);
+        return after;
       }
       case "requeue": {
-        const kind = (req.kind ?? "followUp") as QueueKind;
-        const group = [...(kind === "steering" ? s.getSteeringMessages() : s.getFollowUpMessages())];
-        const i = Number(req.index);
+        const kind = req.kind ?? "followUp";
+        const index = this.indexOf(req.index, "queue index out of range");
         const text = String(req.text ?? "");
-        if (!Number.isInteger(i) || i < 0 || i > group.length) throw new Error("queue index out of range");
         if (!text.trim()) throw new Error("requeue requires non-empty text");
-        group.splice(i, 0, text);
-        const plan = () => group.map((t) => ({ text: t }));
-        const before = await this.mutateServe(kind, plan);
-        return { ...before };
+        // The edited entry keeps its attachments (same as the in-process wrapper).
+        // Edited text is new to the mirror, so fall back to the entry at that position.
+        const images = this.normalizeImages(req.images) ?? this.imagesOf(kind, text) ?? this.imagesAt(kind, index);
+        // Register first: the mutation re-injects through the mirror, which has no entry
+        // for the edited text yet.
+        if (images) this.attachImages(kind, text, images);
+        const { after } = await this.mutate((cur) => {
+          if (index > cur[kind].length) throw new Error("queue index out of range");
+          // Insert at the original position — the entry was already taken out of the
+          // panel by the recall step, so this is a put-back, not a replace.
+          cur[kind].splice(index, 0, text);
+          return cur;
+        });
+        if (images) this.attachImages(kind, text, images);
+        return after;
       }
       default:
-        throw new Error(`queue manage: unknown action "${String(req.action)}"`);
+        throw new Error(`queueManage: unknown action "${String(req.action)}"`);
+    }
+  }
+
+  // ── internals ───────────────────────────────────────────────────────────────────────
+
+  private live(): LiveSessionQueue | null {
+    try {
+      return this.sessionGet?.() ?? null;
+    } catch {
+      return null;
+    }
+  }
+
+  private indexOf(value: unknown, error: string): number {
+    const n = Number(value);
+    if (!Number.isInteger(n) || n < 0) throw new Error(error);
+    return n;
+  }
+
+  /**
+   * Clear the live queue and re-inject `plan`'s result. Returns the pre-clear text, the
+   * post-plan text, and the pre-plan text (for entry lookups by index).
+   *
+   * `plan` runs BEFORE anything is cleared: a rejected index must not wipe the queue it
+   * was supposed to reorder (the plan is the validator).
+   */
+  private async mutate(plan: (cur: Groups) => Groups): Promise<{ before: Groups; after: Groups; at: Groups }> {
+    const live = this.live()!;
+    // No streaming gate: a non-empty queue on an idle session is the stalled-run case
+    // (a run errored or was retried away while follow-ups waited) — exactly when the
+    // user reaches for the queue panel. Re-injection then lets the survivors run, which
+    // is what pi would do anyway once the session picks the queue up again.
+    const at: Groups = { steering: [...live.getSteeringMessages()], followUp: [...live.getFollowUpMessages()] };
+    const next = plan({ steering: [...at.steering], followUp: [...at.followUp] });
+    const cleared = live.clearQueue();
+    const before: Groups = { steering: cleared.steering.map(String), followUp: cleared.followUp.map(String) };
+    await this.reInject("steering", next.steering);
+    await this.reInject("followUp", next.followUp);
+    this.mirror = [
+      ...next.steering.map((text) => this.entryOf("steering", text)),
+      ...next.followUp.map((text) => this.entryOf("followUp", text)),
+    ];
+    this.notify(next);
+    return { before, after: next, at };
+  }
+
+  private async reInject(kind: QueueKind, texts: string[]): Promise<void> {
+    for (const text of texts) {
+      // Cross-kind lookup: convert moves an entry to the other group, its attachments
+      // travel with the text (the mirror still holds it under the old kind).
+      const images = this.imagesOf(undefined, text);
+      try {
+        await Promise.resolve(this.deps.injector.enqueue(text, deliverAsOf(kind), images));
+      } catch {
+        /* best effort: a failed re-injection must not abort the rest of the queue */
+      }
+    }
+  }
+
+  private entryOf(kind: QueueKind, text: string): QueueEntry {
+    const images = this.imagesOf(undefined, text);
+    return { id: randomUUID(), kind, text, at: Date.now(), ...(images ? { images } : {}) };
+  }
+
+  /** Attachments of a mirrored entry. `kind` is optional because convert moves an entry
+   *  to the other group: its images travel with it, they do not belong to the old kind. */
+  private imagesOf(kind: QueueKind | undefined, text: string): QueueImage[] | undefined {
+    const hit = this.mirror.find((e) => e.text === text && (kind === undefined || e.kind === kind));
+    return hit?.images?.length ? hit.images : undefined;
+  }
+
+  /** Attachments of the entry at `index` in a given group (used when an edit changes the
+   *  text: the new text is not in the mirror yet, but the entry at that position is the
+   *  one being edited). */
+  private imagesAt(kind: QueueKind, index: number): QueueImage[] | undefined {
+    const group = this.mirror.filter((e) => e.kind === kind);
+    return group[index]?.images?.length ? group[index].images : undefined;
+  }
+
+  /** Mirror projection for queueExport (the panel's attachment viewer / edit dialog). */
+  exportEntries(): { live: Array<{ kind: "steer" | "followUp"; text: string; images?: QueueImage[] }>; recovery: never[] } {
+    return {
+      live: [
+        ...this.mirror.filter((e) => e.kind === "steering").map((e) => ({ kind: "steer" as const, text: e.text, ...(e.images?.length ? { images: e.images } : {}) })),
+        ...this.mirror.filter((e) => e.kind === "followUp").map((e) => ({ kind: "followUp" as const, text: e.text, ...(e.images?.length ? { images: e.images } : {}) })),
+      ],
+      recovery: [],
+    };
+  }
+
+  /** Bind attachments to an entry. Upserts a placeholder entry when the edited text is
+   *  not in the mirror yet — the following mutation re-reads images by text. */
+  private attachImages(kind: QueueKind, text: string, images: QueueImage[]): void {
+    const hit = this.mirror.find((e) => e.kind === kind && e.text === text);
+    if (hit) hit.images = images;
+    else this.mirror.push({ id: randomUUID(), kind, text, at: Date.now(), images });
+    this.notify();
+  }
+
+  private normalizeImages(raw?: QueueImage[]): QueueImage[] | undefined {
+    const out = (raw ?? [])
+      .filter((im) => im && typeof im.data === "string" && im.data.length > 0)
+      .map((im) => ({ type: "image" as const, data: im.data, mimeType: im.mimeType || "image/png" }));
+    return out.length ? out : undefined;
+  }
+
+  /**
+   * Notify listeners. `snap` overrides the read-back: right after a re-injection the live
+   * session may not yet list the messages we just queued (pi inserts them a tick later),
+   * so mutations broadcast the planned snapshot instead of an empty read-back.
+   */
+  private notify(snap?: Groups): void {
+    const payload = snap ?? this.textSnapshot();
+    for (const l of [...this.listeners]) {
+      try {
+        l(payload);
+      } catch {
+        /* a broken listener must not break the queue */
+      }
     }
   }
 }
+
+/** Convenience for callers that need the deliverAs spelling of a queue kind. */
+export { deliverAsOf, kindOf };
