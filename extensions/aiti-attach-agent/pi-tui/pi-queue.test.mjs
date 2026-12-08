@@ -144,7 +144,9 @@ test("图片：入队即带标记（queue_update 的 flags 来源）", () => {
   const { provider, broadcasts } = makeProvider();
   provider.noteEnqueued("followUp", "with-pic", [IMG]);
   assert.deepEqual(provider.imageFlags(), { steering: [], followUp: [true] });
-  assert.deepEqual(broadcasts.at(-1), { steering: [], followUp: ["with-pic"] }, "broadcast carries the text snapshot");
+  // The live session has not listed it yet; the broadcast must still carry the row
+  // (otherwise the page shows nothing until a manual refresh).
+  assert.deepEqual(broadcasts.at(-1), { steering: [], followUp: ["with-pic"] }, "broadcast carries the just-queued entry");
 });
 
 test("图片：convert 换组不丢附件", async () => {

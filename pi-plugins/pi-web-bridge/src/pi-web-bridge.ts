@@ -576,7 +576,7 @@ export default function (pi: ExtensionAPI) {
   const activeToolCalls = new Map<string, { name: string; startedAt: number }>();
   // Every mutation (enqueue / delivered / clear / reorder / self-heal) notifies here →
   // synthesized queue_update broadcast from the authoritative snapshot.
-  const broadcastQueueUpdate = (snap: { steering: string[]; followUp: string[] }) => {
+  const broadcastQueueUpdate = (snap: { steering: string[]; followUp: string[] } = tuiQueue.broadcastSnapshot()) => {
     // Attachment flags ride along, like the in-process wrapper's projection: without them
     // the page can only align the previous flags, so a freshly queued image row shows no
     // marker until the next get_state (the reported "needs a manual refresh").
@@ -894,7 +894,7 @@ export default function (pi: ExtensionAPI) {
           queueMirrorHeal(ctx); // self-heal after TUI-local queue clears (pendingMessageCount=0 with non-empty mirror → clear + rebroadcast)
           // Authoritative queue (live AgentSession) — the same data the in-process
           // backend serves; the mirror is only the fallback before the capture lands.
-          const queueText = tuiQueue.textSnapshot();
+          const queueText = tuiQueue.broadcastSnapshot();
           const queueFlags = tuiQueue.imageFlagsFor(queueText);
           return reply(socket, id, true, {
             sessionId: ctx.sessionManager.getSessionId?.() ?? "",
