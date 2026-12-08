@@ -544,3 +544,22 @@ test("setModel：原生 omp 模型原样透传", async () => {
   feedResponse(h, requestId(h, 0), {});
   assert.equal(await p, true);
 });
+
+test("plain prompt 撞上运行中的子进程 → 自动改 followUp 重发（与 pi 后端同款兜底）", async () => {
+  const child = fakeChild();
+  const h = createHandleForTest(OMP_SPEC, "t-retry", child);
+  const p = h.prompt("late message", { images: [{ type: "image", data: "AAA", mimeType: "image/png" }] });
+  await later();
+  const first = child.frames().at(-1);
+  assert.equal(first.type, "prompt");
+  assert.equal(first.streamingBehavior, undefined, "首帧不带 behavior");
+  // The child refuses the plain prompt mid-run, the way pi does.
+  feed(h, { id: first.id, type: "response", command: "prompt", success: false, error: "Agent is already processing. Specify streamingBehavior ('steer' or 'followUp') to queue the message." });
+  await later();
+  const retry = child.frames().at(-1);
+  assert.equal(retry.type, "prompt");
+  assert.equal(retry.streamingBehavior, "followUp", "重发必须显式 followUp");
+  assert.deepEqual(retry.images, [{ type: "image", data: "AAA", mimeType: "image/png" }], "重发保留附件");
+  feedResponse(h, retry.id, { disposition: "queued" });
+  await p;
+});
