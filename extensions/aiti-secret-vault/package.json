@@ -16,7 +16,7 @@
   },
   "dependencies": {
     "@aiti-ai/secret-vault-core": "^0.3.2",
-    "@aiti-ai/ext-shared": "^0.1.22"
+    "@aiti-ai/ext-shared": "^0.1.39"
   },
   "piWeb": { "protocol": "1.0", "extensions": [{ "id": "aiti-secret-vault", "entry": "./index.ts" }] },
   "license": "MIT",

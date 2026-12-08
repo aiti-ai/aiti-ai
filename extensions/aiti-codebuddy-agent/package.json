@@ -17,7 +17,7 @@
   },
   "piWeb": { "protocol": "1.0", "extensions": [{ "id": "aiti-codebuddy-agent", "entry": "./index.ts" }] },
   "dependencies": {
-    "@aiti-ai/ext-shared": "^0.1.12"
+    "@aiti-ai/ext-shared": "^0.1.39"
   },
   "license": "MIT",
   "contentHash": "23a035bd60eb6299",

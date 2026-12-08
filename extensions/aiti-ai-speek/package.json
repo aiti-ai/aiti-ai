@@ -42,7 +42,7 @@
     "url": "https://github.com/aiti-ai/aiti-ai/issues"
   },
   "dependencies": {
-    "@aiti-ai/ext-shared": "^0.1.22",
+    "@aiti-ai/ext-shared": "^0.1.39",
     "@aiti-ai/tts-polyphone": "^0.2.11"
   }
 }
