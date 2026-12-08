@@ -61,32 +61,66 @@ function trimEndVisibleSpaces(text: string): string {
   }
 }
 
+/**
+ * A framed block, as pi-tui's Box draws one: a cornered top and bottom line with a solid
+ * run of the same border down both sides of what sits between them. Components that draw
+ * their own box art (a tic-tac-toe grid, a table) have neither, and stripping a "border"
+ * from those eats real content — the middle `│` of an empty last cell, for instance.
+ */
+function isFramedBlock(plain: readonly string[]): boolean {
+  const filled = plain.map((line, index) => (line.trim() ? index : -1)).filter((index) => index >= 0);
+  if (filled.length < 3) return false;
+  const top = filled[0];
+  const bottom = filled[filled.length - 1];
+  if (!/^[┌╭][^\n]*[┐╮]$/.test(plain[top].trim())) return false;
+  if (!/^[└╰][^\n]*[┘╯]$/.test(plain[bottom].trim())) return false;
+  const inside = plain.slice(top + 1, bottom).filter((line) => line.trim());
+  if (inside.length === 0) return false;
+  const bordered = inside.filter((line) => {
+    const text = line.trim();
+    return /^[│┃]/.test(text) && /[│┃]$/.test(text);
+  }).length;
+  return bordered * 10 >= inside.length * 6;
+}
+
 export function normalizeCustomPanelLines(lines: string[]): string[] {
   const horizontalFrameLine = /^[┌├└╭╰][─┬┴┼]+[┐┤┘╮╯]$/;
+  const withoutCursor = lines.map((line) => line.replace(TUI_CURSOR_MARKER_RE, ""));
+  const plainLines = withoutCursor.map((line) => stripAnsi(line).trimEnd());
+  const framed = isFramedBlock(plainLines);
   const normalized: string[] = [];
 
-  for (const rawLine of lines) {
-    const lineWithoutCursor = rawLine.replace(TUI_CURSOR_MARKER_RE, "");
-    const plain = stripAnsi(lineWithoutCursor).trimEnd();
-    if (horizontalFrameLine.test(plain)) continue;
+  for (const [index, lineWithoutCursor] of withoutCursor.entries()) {
+    const plain = plainLines[index];
+    // Frame rules only belong to a frame: inside a component's own art they are content.
+    if (framed && horizontalFrameLine.test(plain)) continue;
 
     let line = lineWithoutCursor;
-    const first = firstVisibleChar(line);
-    if (first === "│" || first === "┃") {
-      line = removeVisibleCharAt(line, 0);
-      if (firstVisibleChar(line) === " ") line = removeVisibleCharAt(line, 0);
-    }
-
-    const rightBorderIndex = lastNonSpaceVisibleCharIndex(line);
-    const rightBorder = rightBorderIndex >= 0 ? visibleCharPositions(line)[rightBorderIndex]?.char : undefined;
-    if (rightBorder === "│" || rightBorder === "┃") {
-      line = removeVisibleCharAt(line, rightBorderIndex);
+    if (framed) {
+      const first = firstVisibleChar(line);
+      if (first === "│" || first === "┃") {
+        line = removeVisibleCharAt(line, 0);
+        if (firstVisibleChar(line) === " ") line = removeVisibleCharAt(line, 0);
+      }
+      const rightBorderIndex = lastNonSpaceVisibleCharIndex(line);
+      const rightBorder = rightBorderIndex >= 0 ? visibleCharPositions(line)[rightBorderIndex]?.char : undefined;
+      if (rightBorder === "│" || rightBorder === "┃") line = removeVisibleCharAt(line, rightBorderIndex);
     }
 
     normalized.push(trimEndVisibleSpaces(line));
   }
 
+  // A frame's own top and bottom lines disappear with the frame (an empty box included).
+  if (framed) {
+    const isFrameLine = (line: string): boolean => {
+      const text = stripAnsi(line).trim();
+      return /^[┌╭][^\n]*[┐╮]$/.test(text) || /^[└╰][^\n]*[┘╯]$/.test(text);
+    };
+    while (normalized.length > 0 && isFrameLine(normalized[0])) normalized.shift();
+    while (normalized.length > 0 && isFrameLine(normalized[normalized.length - 1])) normalized.pop();
+  }
+
   while (normalized.length > 0 && stripAnsi(normalized[0]).trim() === "") normalized.shift();
   while (normalized.length > 0 && stripAnsi(normalized[normalized.length - 1]).trim() === "") normalized.pop();
-  return normalized.length ? normalized : lines.map((line) => line.replace(TUI_CURSOR_MARKER_RE, ""));
+  return normalized.length ? normalized : withoutCursor;
 }
