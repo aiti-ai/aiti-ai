@@ -42,10 +42,20 @@ function plainText(text: string): string {
   return text.replace(/\x1B(?:\][^\x07\x1B]*(?:\x07|\x1B\\)|\[[0-?]*[ -/]*[@-~]|[@-Z\\-_])/g, "");
 }
 
-/** The width the panel may give this frame (its `min(920px, 100%)` minus the overlay). */
-function availableWidth(): number {
+/**
+ * The width this frame may use. Two cases, because a panel has two widths:
+ * - aiti-float manages the panel (it writes `left/top/width/height !important`), so the
+ *   panel box is the truth and a resize must re-fit the font;
+ * - no float: the panel is `max-content`, i.e. exactly this frame's width, and measuring it
+ *   would be circular — fall back to the window, which is what the panel is capped by.
+ */
+function availableWidth(host: HTMLElement | null): number {
   if (typeof window === "undefined") return PANEL_MAX_WIDTH;
-  return Math.min(PANEL_MAX_WIDTH, window.innerWidth - OVERLAY_PADDING) - FRAME_PADDING_X;
+  const fallback = Math.min(PANEL_MAX_WIDTH, window.innerWidth - OVERLAY_PADDING) - FRAME_PADDING_X;
+  const panel = host?.closest(".extension-custom-panel") as HTMLElement | null;
+  if (!panel) return fallback;
+  const floated = panel.style.width.endsWith("px");
+  return floated ? Math.max(120, panel.clientWidth - FRAME_PADDING_X) : fallback;
 }
 
 /**
@@ -58,7 +68,7 @@ function availableWidth(): number {
  * what was rendered: `report()` takes the rendered row box and shrinks the font by the
  * ratio it overshoots, which converges in one pass and is exact.
  */
-function useCellMetrics(columns: number, rows: number) {
+function useCellMetrics(columns: number, rows: number, hostRef: React.RefObject<HTMLElement | null>) {
   const [fontSize, setFontSize] = useState(MAX_FONT_PX);
   const [box, setBox] = useState({ width: 0, height: 0 });
   const corrections = useRef(0);
@@ -76,22 +86,24 @@ function useCellMetrics(columns: number, rows: number) {
       if (!(cell > 0)) return;
       measure.current = { cell };
       corrections.current = 0;
-      const fitted = availableWidth() / (columns * cell);
+      const fitted = availableWidth(hostRef.current) / (columns * cell);
       setFontSize(Math.max(MIN_FONT_PX, Math.min(MAX_FONT_PX, Math.floor(fitted * 10) / 10)));
     };
     fit();
     const observer = new ResizeObserver(fit);
     observer.observe(document.documentElement);
+    const panel = hostRef.current?.closest(".extension-custom-panel");
+    if (panel) observer.observe(panel);
     window.addEventListener("resize", fit);
     return () => {
       observer.disconnect();
       window.removeEventListener("resize", fit);
     };
-  }, [columns]);
+  }, [columns, hostRef]);
 
   /** Called after a frame was written: the rendered row box is the truth about this font. */
   const report = useCallback((renderedWidth: number, renderedHeight: number) => {
-    const available = availableWidth();
+    const available = availableWidth(hostRef.current);
     if (renderedWidth > available + 1 && corrections.current < 3) {
       corrections.current += 1;
       setFontSize((current) => {
@@ -150,7 +162,7 @@ export function TerminalFrame({
   const scheme = useAppColorScheme();
   const columns = Math.max(1, ...lines.map((line) => columnsOf(plainText(line))));
   const rows = Math.max(1, lines.length);
-  const { fontSize, box, report } = useCellMetrics(columns, rows);
+  const { fontSize, box, report } = useCellMetrics(columns, rows, hostRef);
 
   // One terminal for the life of this request: frames are rewritten in place, which keeps
   // the cursor block and the selection from jumping on every redraw.
@@ -200,20 +212,28 @@ export function TerminalFrame({
   }, []);
 
   // Each frame replaces the screen: reset clears the previous one (and any mode it set).
+  const lastFrame = useRef("");
+  const frameText = lines.join("\r\n");
   useLayoutEffect(() => {
     const terminal = termRef.current;
     const host = hostRef.current;
     if (!terminal || !host) return;
-    if (terminal.cols !== columns || terminal.rows !== rows) terminal.resize(columns, rows);
-    terminal.reset();
-    terminal.write(lines.join("\r\n"));
-    // The frame is a picture of the component, not a live prompt: no blinking block after
-    // its last character.
-    terminal.write("\x1b[?25l");
+    const resized = terminal.cols !== columns || terminal.rows !== rows;
+    // A panel re-renders whenever the session says anything; an identical frame must not
+    // repaint, or the whole panel flashes for events that have nothing to do with it.
+    if (!resized && lastFrame.current === frameText) return;
+    if (resized) terminal.resize(columns, rows);
+    // Overwrite in place instead of reset(): clearing the screen first is exactly the flash
+    // this avoids. Autowrap off so a full-width line cannot push the next one down, each
+    // line erased to its end, and everything below the last line cleared.
+    terminal.write(
+      "\x1b[?7l\x1b[H" + lines.map((line) => line + "\x1b[K").join("\r\n") + "\x1b[J\x1b[?7h\x1b[?25l",
+    );
+    lastFrame.current = frameText;
     // What xterm actually laid out, not what the font's advance promised.
     const rendered = host.querySelector(".xterm-rows") as HTMLElement | null;
     if (rendered) report(rendered.getBoundingClientRect().width, rendered.getBoundingClientRect().height);
-  }, [lines, columns, rows, fontSize, report]);
+  }, [frameText, lines, columns, rows, fontSize, report]);
 
   useEffect(() => {
     const terminal = termRef.current;
