@@ -57,11 +57,11 @@ export function bundledPiPluginPaths(): string[] {
 	return out;
 }
 
-/** Drop the cached scan (tests, and a caller that changed the plugin tree). */
-export function resetBundledPiPluginCache(): void {
-	delete g.__piBundledPiPluginPaths;
-}
-
+/**
+ * Enumerate the copies to load, minus those whose package settings.json already
+ * provides (see the module comment). Options exist for tests; the app calls
+ * `bundledPiPluginPaths()`.
+ */
 export function scanBundledPiPlugins(options: BundledPluginScanOptions = {}): string[] {
 	const cwd = options.cwd ?? process.cwd();
 	const agentDir = options.agentDir === undefined ? agentDirOrUndefined() : options.agentDir;
@@ -165,7 +165,7 @@ function readSettingsPackages(file: string | undefined): unknown[] {
 	}
 }
 
-/** As `lib/project-trust.ts` answers it, without its file-access or locking work. */
+/** As `lib/project-trust.ts` answers it, minus its file-access checks. */
 function projectTrusted(cwd: string, agentDir: string): boolean {
 	try {
 		if (!hasTrustRequiringProjectResources(cwd)) return true;
