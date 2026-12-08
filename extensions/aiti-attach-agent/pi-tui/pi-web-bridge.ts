@@ -354,6 +354,54 @@ export async function answerUiCommand(
  * without InteractiveMode (RPC / in-process pi-web agent), nothing is patched and the
  * provider silently degrades to its mirror-only mode (list works, mutations fail loud).
  */
+/**
+ * Wrap the two InteractiveMode methods that repaint the pending-message list, purely to
+ * remember the live instance (its `session` is the AgentSession the extension API does
+ * not hand out).
+ *
+ * Safety rules, because this is the one place that touches pi's own class:
+ *   - the wrapped body NEVER throws into pi: the capture runs in its own try/catch and
+ *     the original method is always called with the original receiver and arguments;
+ *   - the original return value/throw is passed through untouched;
+ *   - a non-writable / accessor-only method is left alone (degrade to list-only);
+ *   - the instance is remembered on every call, so /new and /resume (same InteractiveMode,
+ *     new session) are followed instead of pinning a dead session.
+ * Exported for the unit test; `installQueueCapture` is its only real caller.
+ */
+export function patchQueueCaptureMethods(
+  proto: Record<string, unknown>,
+  hooks: {
+    onInstance(instance: { session?: unknown }): void;
+    onState(state: string): void;
+    log?(message: string): void;
+  },
+  names: string[] = ["getAllQueuedMessages", "updatePendingMessagesDisplay"],
+): { patched: string[]; skipped: string[] } {
+  const patched: string[] = [];
+  const skipped: string[] = [];
+  const MARK = "__aitiQueueCapture";
+  if (proto[MARK]) return { patched, skipped: names }; // another load already wrapped
+  for (const name of names) {
+    const descriptor = Object.getOwnPropertyDescriptor(proto, name);
+    const orig = proto[name];
+    if (typeof orig !== "function" || (descriptor && descriptor.writable === false)) {
+      skipped.push(name);
+      continue;
+    }
+    proto[name] = function patchedQueueCapture(this: { session?: unknown }, ...args: unknown[]) {
+      try {
+        if (this && this.session) hooks.onInstance(this as { session?: unknown });
+      } catch {
+        /* capture is best effort: a failure here must never reach pi's repaint */
+      }
+      return (orig as (...a: unknown[]) => unknown).apply(this, args);
+    };
+    patched.push(name);
+  }
+  if (patched.length > 0) proto[MARK] = true;
+  return { patched, skipped };
+}
+
 function installQueueCapture(provider: {
   setSessionGetter(fn: () => unknown): void;
   setCaptureState(state: string): void;
@@ -425,7 +473,12 @@ function installQueueCapture(provider: {
           }
           return null;
         };
-        const ordered = [pickByContent(), ...files].filter((f): f is string => Boolean(f));
+        // Only files whose source mentions the class: importing an arbitrary chunk runs
+        // its module side effects (provider setup, watchers), which we must not trigger.
+        const mentionsMode = (f: string): boolean => {
+          try { return readFileSync(join(chunksDir, f), "utf8").includes("InteractiveMode"); } catch { return false; }
+        };
+        const ordered = [pickByContent(), ...files.filter(mentionsMode)].filter((f): f is string => Boolean(f));
         for (const f of [...new Set(ordered)]) {
           try {
             const mod = await import(pathToFileURL(join(chunksDir, f)).href);
@@ -439,31 +492,25 @@ function installQueueCapture(provider: {
           return;
         }
         const proto = mode.prototype;
-        const MARK = "__aitiQueueCapture";
-        if (!proto[MARK]) {
-          proto[MARK] = true;
-          for (const name of ["getAllQueuedMessages", "updatePendingMessagesDisplay"]) {
-            const orig = proto[name];
-            if (typeof orig !== "function") continue;
-            proto[name] = function patched(this: { session?: unknown }, ...args: unknown[]) {
-              // Always take the CURRENT session: /new and /resume swap it on the same
-              // InteractiveMode instance, and a capture kept from the first repaint would
-              // keep pointing at a dead session.
-              if (this.session) {
-                const changed = (captured.instance as unknown) !== (this as never);
-                captured.instance = this as never;
-                if (changed) {
-                  const s = this.session as Record<string, unknown>;
-                  const ok = typeof s.getSteeringMessages === "function" && typeof s.clearQueue === "function";
-                  provider.setCaptureState(ok ? "bound" : "api-missing");
-                  logDebug(`[pi-web-bridge] queue capture: live session bound (queue API ${ok ? "available" : "missing"})`);
-                }
-              }
-              return (orig as (...a: unknown[]) => unknown).apply(this, args);
-            };
-          }
-          provider.setCaptureState("patched");
+        const result = patchQueueCaptureMethods(proto, {
+          onInstance(instance) {
+            const changed = (captured.instance as unknown) !== (instance as never);
+            captured.instance = instance as never;
+            if (!changed) return;
+            const s = instance.session as Record<string, unknown>;
+            const ok = typeof s.getSteeringMessages === "function" && typeof s.clearQueue === "function";
+            provider.setCaptureState(ok ? "bound" : "api-missing");
+            logDebug(`[pi-web-bridge] queue capture: live session bound (queue API ${ok ? "available" : "missing"})`);
+          },
+          onState: (state) => provider.setCaptureState(state),
+        });
+        if (result.patched.length === 0) {
+          provider.setCaptureState("no-methods");
+          logDebug("[pi-web-bridge] queue capture: pi's queue methods are not wrappable — list only");
+          return;
         }
+        provider.setCaptureState("patched");
+        if (result.skipped.length > 0) logDebug(`[pi-web-bridge] queue capture: skipped ${result.skipped.join(", ")}`);
       } catch (e) {
         provider.setCaptureState("failed");
         logDebug(`[pi-web-bridge] queue capture failed (list only): ${e instanceof Error ? e.message : String(e)}`);
@@ -616,8 +663,16 @@ export default function (pi: ExtensionAPI) {
       },
     },
   });
-  const queueCapture = installQueueCapture(tuiQueue);
-  tuiQueue.setCaptureRetry(() => queueCapture.ensure());
+  // Kill switch: PI_WEB_QUEUE_CAPTURE=0 keeps the bridge off pi's internals entirely
+  // (queue panel then stays list-only). Default on.
+  const queueCaptureEnabled = process.env.PI_WEB_QUEUE_CAPTURE !== "0";
+  if (queueCaptureEnabled) {
+    const queueCapture = installQueueCapture(tuiQueue);
+    tuiQueue.setCaptureRetry(() => queueCapture.ensure());
+  } else {
+    tuiQueue.setCaptureState("disabled");
+    console.log("[pi-web-bridge] queue capture disabled (PI_WEB_QUEUE_CAPTURE=0) — queue panel is list-only");
+  }
   // Calls still running in the TUI (fork): maintained from the already-forwarded
   // tool_execution_start/end events and reported via get_state.runningTools, so a
   // page (re)opening a bridged session restores the running-tools phase without
