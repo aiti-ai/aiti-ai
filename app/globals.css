@@ -1070,6 +1070,17 @@ html[data-keyboard-open] .terminal-extra-keys {
    subtle treatment below is for the app's own furniture, where a permanent rule down
    every list was the complaint; over a panel's flat background a 45% dim thumb is also
    the one thing that disappears in a dark theme. */
+/* The panel's terminal (components/TerminalFrame.tsx): xterm's own CSS paints the
+   viewport black, which it is not here — the frame sits on the panel's background and only
+   the palette comes from the theme. */
+.extension-terminal-frame .xterm-viewport,
+.extension-terminal-frame .xterm-screen {
+  background-color: transparent !important;
+}
+.extension-terminal-frame .xterm {
+  padding: 0;
+}
+
 .extension-custom-panel pre::-webkit-scrollbar-thumb,
 .long-lived-ui-tab pre::-webkit-scrollbar-thumb {
   background-color: color-mix(in srgb, var(--text-dim) 65%, transparent);
