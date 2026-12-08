@@ -1200,6 +1200,13 @@ export interface ExtUiDefinition {
   fileViewer?: ExtUiItem[];   // File view/edit takeover items (springboard-rendered by the core FileViewer; items need a match predicate to take effect)
   pathPicker?: ExtUiItem[];   // Directory-picker capability items (springboard-rendered by the core top bar's "open folder"; items carry render({path,onSelect}))
   chatInputTop?: ExtUiItem[];
+  /** Control row under the input box (desktop) / bottom action area of the mobile + sheet:
+   *  compact/stop/import plus the timeline / run-status entries. Always mounted, so lazy
+   *  extensions declare a static icon entry here — the host draws it as a 32×32 icon button
+   *  BEFORE the client materializes (zero-bundle placeholder); a click materializes and then
+   *  runs meta.onClick / the registered item's meta.onClick. The registered item must reuse
+   *  the same id (two-stage entry contract, same as toolbar) or a second button appears. */
+  composerTools?: ExtUiItem[];
   /** Command catalog — catalog-type slot like "dialogs" (no render point anywhere): items live in the
    *  registry only, consumed by aiti-app-center (action cards) and the input command hints. Pure
    *  command declarations (label + meta.onClick) that occupy no UI slot. */
