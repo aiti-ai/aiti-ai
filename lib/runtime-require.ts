@@ -15,11 +15,23 @@
  * silent `undefined` return would surface as "x is not a function" at the call
  * site instead of naming the real problem.
  */
-export type RuntimeRequire = (id: string) => unknown;
+export interface RuntimeRequire {
+  (id: string): unknown;
+  resolve: {
+    (id: string, options?: { paths?: string[] }): string;
+    /** the node_modules directories Node would search for `id` — no exports enforcement */
+    paths(id: string): string[] | null;
+  };
+}
 
 /**
  * @param anchor File path (or file URL) that relative `require()` ids resolve
  *   against. Absolute ids do not care; defaults to the node binary.
+ *
+ *   Do not pass `import.meta.url` from bundled code: the build inlines it to the
+ *   compiling machine's path, so package ids would resolve from a directory the
+ *   user's install does not have. Pass a path that exists at runtime
+ *   (`join(pkgDir, "package.json")`, `process.execPath`).
  */
 export function getRuntimeRequire(anchor: string = process.execPath): RuntimeRequire {
   const builtin = typeof process.getBuiltinModule === "function" ? process.getBuiltinModule("module") : undefined;
