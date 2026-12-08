@@ -81,8 +81,6 @@ class KeyList implements Component {
     private readonly theme: { fg?: (color: string, text: string) => string; bold?: (text: string) => string } | null,
     private readonly requestRender: () => void,
     private readonly done: (value: unknown) => void,
-    /** Flipped by the case runner once the request settles (a card may answer it, never the panel). */
-    private readonly state?: { settled: boolean },
   ) {}
 
   private paint(color: string, text: string): string {
@@ -168,10 +166,11 @@ class KeyList implements Component {
   }
 
   dispose(): void {
-    // A card answering the same request disposes this panel without a close of its own:
-    // that is the designed path, not a lost panel, so the log says which one it was.
+    // The layer disposes a component before the `custom` promise resolves, so from in here
+    // "a card answered it", "Esc came from elsewhere" and "the host went away" look the
+    // same. One neutral event says only what is observable: this panel never closed itself.
     if (this.closed) return;
-    record({ event: this.state?.settled ? "dispose-after-answer" : "dispose-without-close", case: this.label });
+    record({ event: "dispose-unclosed", case: this.label });
   }
 }
 
@@ -190,25 +189,17 @@ export default function tuiProbe(pi: ExtensionAPI) {
     ctx: any,
     name: string,
     claim: { entry: string } | null,
-    build: (tui: any, theme: any, done: (v: unknown) => void, state: { settled: boolean }) => Component,
+    build: (tui: any, theme: any, done: (v: unknown) => void) => Component,
     options?: unknown,
-  ): Promise<unknown> => {
-    // Shared with the component so a dispose can tell "the request was answered" (by this
-    // panel, by a card, by Esc) from "the panel went away while still open".
-    const state = { settled: false };
-    try {
-      return await ctx.ui.custom((tui: any, theme: any, _kb: unknown, done: (v: unknown) => void) => {
-        record({ event: "custom-factory", case: name, tui: describeTui(tui), themeKeys: theme ? Object.keys(theme) : null });
-        // A claim inside the factory's synchronous part is what names the request's web card
-        // (ADR 0008). An `entry` claim resolves against the loaded extensions' roots, so it
-        // works from a command too — `toolCallId` only works inside a running tool.
-        if (claim) pi.events.emit("pi-web/v1/claim-ui", { entry: claim.entry, props: { case: name } });
-        return build(tui, theme, done, state);
-      }, options as never);
-    } finally {
-      state.settled = true;
-    }
-  };
+  ): Promise<unknown> =>
+    await ctx.ui.custom((tui: any, theme: any, _kb: unknown, done: (v: unknown) => void) => {
+      record({ event: "custom-factory", case: name, tui: describeTui(tui), themeKeys: theme ? Object.keys(theme) : null });
+      // A claim inside the factory's synchronous part is what names the request's web card
+      // (ADR 0008). An `entry` claim resolves against the loaded extensions' roots, so it
+      // works from a command too — `toolCallId` only works inside a running tool.
+      if (claim) pi.events.emit("pi-web/v1/claim-ui", { entry: claim.entry, props: { case: name } });
+      return build(tui, theme, done);
+    }, options as never);
 
   const pickCase = async (ctx: any): Promise<string | null> => {
     const picked = await custom(ctx, "menu", null, (tui, theme, done) =>
@@ -248,20 +239,20 @@ export default function tuiProbe(pi: ExtensionAPI) {
 
     switch (name) {
       case "list":
-        return custom(ctx, name, null, (tui, theme, done, state) =>
-          new KeyList("list", ["alpha", "beta", "gamma"].map((n) => ({ name: n })), "keys received are logged to PI_TUI_PROBE_LOG", theme, () => tui.requestRender(), done, state),
+        return custom(ctx, name, null, (tui, theme, done) =>
+          new KeyList("list", ["alpha", "beta", "gamma"].map((n) => ({ name: n })), "keys received are logged to PI_TUI_PROBE_LOG", theme, () => tui.requestRender(), done),
         );
       case "claim-list":
-        return custom(ctx, name, { entry: CARD_ENTRY }, (tui, theme, done, state) =>
-          new KeyList("claim-list", ["alpha", "beta", "gamma"].map((n) => ({ name: n })), "keys received are logged to PI_TUI_PROBE_LOG", theme, () => tui.requestRender(), done, state),
+        return custom(ctx, name, { entry: CARD_ENTRY }, (tui, theme, done) =>
+          new KeyList("claim-list", ["alpha", "beta", "gamma"].map((n) => ({ name: n })), "keys received are logged to PI_TUI_PROBE_LOG", theme, () => tui.requestRender(), done),
         );
       case "list-overlay":
         return custom(
           ctx,
           name,
           null,
-          (tui, theme, done, state) =>
-            new KeyList("list-overlay", ["alpha", "beta", "gamma"].map((n) => ({ name: n })), "keys received are logged to PI_TUI_PROBE_LOG", theme, () => tui.requestRender(), done, state),
+          (tui, theme, done) =>
+            new KeyList("list-overlay", ["alpha", "beta", "gamma"].map((n) => ({ name: n })), "keys received are logged to PI_TUI_PROBE_LOG", theme, () => tui.requestRender(), done),
           { overlay: true },
         );
       case "select":
