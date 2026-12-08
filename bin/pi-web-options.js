@@ -31,7 +31,8 @@ function normalizePort(value) {
 
 // Subcommands and their own options. Matched only as the first argument, so a
 // bare `pi-web [options]` still starts the server. `start` is not listed here:
-// it takes the full launch options and is handled before this table.
+// it takes the full launch options and is handled before this table. `pi` is not
+// listed either: everything after it belongs to pi itself (see parseCommandLine).
 const COMMAND_OPTIONS = {
   version: {},
   status: {},
@@ -90,6 +91,7 @@ Commands:
   update --prefetch-status   Show the prefetched update state
   update --clean [--keep N]  Remove staged downloads and old installs (default: keep 1)
   update --json              Print one machine-readable result line on stdout
+  pi [args...]               Run the pi CLI bundled with this installation (TUI; same version as the web app)
   wrapper --config <file>    (internal) Host a detachable agent process for this installation
 
 Options:
@@ -99,6 +101,7 @@ Options:
   -h, --help                 Show this help message and exit
 
 Environment:
+  PI_WEB_PI_CLI              pi CLI to run for "pi-web pi" (default: the one bundled with this installation)
   PORT                       Default port when --port is omitted
   PI_WEB_HOSTNAME            Default hostname when --hostname is omitted
   PI_WEB_NO_OPEN             Set to 1/true/yes/on to disable browser open
@@ -128,6 +131,12 @@ function parseCommandLine(args = process.argv.slice(2), env = process.env) {
   // the same options — documentation and update guides spell it out this way.
   if (command === "start") {
     return { command, ...parseLaunchOptions(args.slice(1), env) };
+  }
+  if (command === "pi") {
+    // Everything after `pi` goes to pi untouched: flags (`--help`, `--model`),
+    // `pi install …` style subcommands and a positional prompt all mean what pi
+    // says they mean. Parsing here would answer `pi-web pi --help` with our help.
+    return { command, help: false, args: args.slice(1) };
   }
   if (!Object.hasOwn(COMMAND_OPTIONS, command)) {
     return { command: "start", ...parseLaunchOptions(args, env) };

@@ -11,7 +11,7 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { join, resolve } from "node:path";
-import { homedir, tmpdir } from "node:os";
+import { tmpdir  } from "node:os";
 import { createServer, connect, type Server, type Socket } from "node:net";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
@@ -25,6 +25,8 @@ import { resolveForkCli } from "./fork-rpc/cli-resolve.ts";
 import { agentSpawnEnv, spawnEnvList, spawnCommand, spawnArgsPrefix, parseArgsLines, resolveCliLaunch } from "@aiti-ai/ext-shared/agent-spawn-env";
 import type { LaunchOverride } from "@aiti-ai/ext-shared/agent-spawn-env";
 import { governanceEnv } from "./external-governance.ts";
+
+import { agentDir, agentStarterDir } from "@aiti-ai/ext-shared/paths";
 
 /**
  * Locate pi-web-bridge's ui-bridge entry (rpc-ui-bridge UI layer, standalone
@@ -215,6 +217,11 @@ export const PI_SPEC: PiForkSpec = {
       const candidates = [
         join(pkgDir, "node_modules", rel),
         join(pkgDir, "..", "..", rel),
+        // Docker standalone image: the traced tree lives beside the server
+        // entry, not at the install root (keep in sync with bin/pi-runtime-cli.js
+        // and lib/pi-runtime.ts).
+        join(pkgDir, ".next", "standalone", "node_modules", rel),
+        ...(process.argv[1] ? [join(dirname(process.argv[1]), "node_modules", rel)] : []),
       ];
       for (const bundled of candidates) {
         if (existsSync(bundled)) return bundled;
@@ -284,7 +291,7 @@ export function uiRelaySurfaceOf(child: unknown): { ui: NodeJS.ReadableStream; w
  *  answers argument completions with null, as before this channel existed. */
 function readRegisteredUiSocket(sessionId: string, agentKey?: string): string | null {
   try {
-    const root = process.env.PI_AGENT_STARTER_DIR || join(homedir(), ".pi", "agent", "agent-starter");
+    const root = agentStarterDir();
     const file = join(root, "registry", `${agentKey || "pi"}-${sessionId}.json`);
     const entry = JSON.parse(readFileSync(file, "utf8")) as { uiSocket?: string };
     return typeof entry.uiSocket === "string" && entry.uiSocket ? entry.uiSocket : null;
@@ -343,7 +350,7 @@ export async function readPiSessionHeaderAsync(file: string): Promise<{ id: stri
 
 /** Default pi agent dir (honours PI_CODING_AGENT_DIR, like pi itself). */
 function defaultSessionsRoot(): string {
-  const agentDir = process.env.PI_CODING_AGENT_DIR?.trim() || join(homedir(), ".pi", "agent");
+  const agentDir = agentDir();
   return join(agentDir, "sessions");
 }
 
