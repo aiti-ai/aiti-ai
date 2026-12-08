@@ -13,10 +13,13 @@ import "./debug-panel.css";
 import "./system-panels.css";
 import "./session-info.css";
 
-// next/font/google requires fetching Noto Sans Mono from Google Fonts at
-// build time — unreachable on CN networks, so use a local system mono stack
-// instead (the CSS var keeps its name so globals.css needs no change).
-const notoSansMono = { variable: "--font-noto-mono" };
+// next/font/google would fetch Noto Sans Mono from Google Fonts at build time —
+// unreachable on CN networks. The value lives in CSS instead (`.font-noto-mono` in
+// app/globals.css), so this class name is what puts `--font-noto-mono` on <html>.
+// It used to be a literal placeholder object whose `variable` was used as a className:
+// that class matched no rule, the variable stayed undefined, and every `pre`/`code`
+// fell back to the proportional UI font — terminal panels and code blocks included.
+const notoSansMono = { variable: "font-noto-mono" };
 
 export const metadata: Metadata = {
   title: "Pi Web",
