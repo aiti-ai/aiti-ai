@@ -30,8 +30,8 @@
  */
 
 import { readFileSync } from "node:fs";
-import { homedir } from "node:os";
 import { join } from "node:path";
+import { dataRoot } from "./paths.ts";
 
 /** extman feature source (ctx.features, captured at startup; same DI approach as plan P1, with the __piWebExt fallback when absent) */
 type FeaturesLike = { get(extId: string, fid: string): boolean | string | undefined };
@@ -215,10 +215,7 @@ const UI_ENV_SNAPSHOT_KEYS = [
 
 /** Extension data root (<webRoot>/data with the same dev/prod isolation as lib/ext/data-dir.ts) */
 export function uiEnvDataRoot(processEnv: Record<string, string | undefined>): string {
-	const explicit = processEnv.PI_WEB_DATA_DIR;
-	if (explicit) return explicit;
-	const root = processEnv.PI_WEB_DEV_DIST === "1" ? join(homedir(), ".pi", "web-dev", "data") : join(homedir(), ".pi", "web", "data");
-	return root;
+	return dataRoot(processEnv);
 }
 
 export interface UiEnvSnapshot { target: string; mode?: string; rationale?: string; env: Record<string, string>; updatedAt?: string; }

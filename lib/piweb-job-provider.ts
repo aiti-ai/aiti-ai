@@ -24,8 +24,8 @@
 
 import { randomUUID } from "node:crypto";
 import path from "node:path";
-import os from "node:os";
 import fs from "node:fs";
+import { defaultAgentDir } from "@/lib/pi-agent-dir";
 import { ensurePlaceholder } from "@/lib/session/placeholder";
 import { notifySessionCreated } from "@/lib/session-created-notify";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
@@ -151,7 +151,7 @@ export function installPiWebJobProvider(): void {
       // The npm dist package ships compiled src/ (external-job-provider.js + .d.ts,
       // see pi-subagents build-package.mjs #2980); a source-tree install (git
       // worktree / linked repo) has the .ts original — probe both.
-      const agentDir = process.env.PI_CODING_AGENT_DIR || path.join(os.homedir(), ".pi", "agent");
+      const agentDir = defaultAgentDir();
       const pkgRoot = path.join(agentDir, "npm", "node_modules", "@aiti-ai", "pi-subagents");
       const modPath = ["src/api/external-job-provider.js", "src/api/external-job-provider.ts"]
         .map((rel) => path.join(pkgRoot, rel))

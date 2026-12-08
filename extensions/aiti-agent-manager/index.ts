@@ -19,6 +19,7 @@
 
 import { existsSync, statSync } from "node:fs";
 import { homedir } from "node:os";
+import { agentDir, dataRoot } from "@aiti-ai/ext-shared/paths";
 import { join } from "node:path";
 import { readFileSync } from "node:fs";
 import {
@@ -106,7 +107,7 @@ function slotContext() {
   const home = homedir();
   return {
     home,
-    webDataRoot: process.env.PI_WEB_DATA_DIR || join(home, ".pi", "web", "data"),
+    webDataRoot: dataRoot(),
     env: process.env as Record<string, string | undefined>,
     platform: process.platform as string,
   };
@@ -266,7 +267,7 @@ async function aggregateOne(c: CollectedAgent): Promise<Record<string, unknown>>
 
 /** pi 宿主 agent 目录（getAgentDir 惯例：PI_CODING_AGENT_DIR 优先）。 */
 function piAgentDir(): string {
-  return process.env.PI_CODING_AGENT_DIR || join(homedir(), ".pi", "agent");
+  return agentDir();
 }
 
 async function agentsEndpoint(): Promise<Response> {

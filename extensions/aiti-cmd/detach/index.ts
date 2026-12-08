@@ -25,7 +25,7 @@ import { spawn, execFile } from "node:child_process";
 import { createHash } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { connect } from "node:net";
-import { homedir } from "node:os";
+import { agentDir } from "@aiti-ai/ext-shared/paths";
 import { dirname, join } from "node:path";
 import { PTY_HOST_SOURCE } from "./pty-host-source.ts";
 
@@ -57,7 +57,7 @@ export type HostEntry = {
 };
 
 export function detachRoot(): string {
-  return process.env.AITI_CMD_HOST_DIR || join(homedir(), ".pi", "agent", "aiti-cmd-host");
+  return process.env.AITI_CMD_HOST_DIR || join(agentDir(), "aiti-cmd-host");
 }
 const registryDir = () => join(detachRoot(), "registry");
 const runDir = () => join(detachRoot(), "run");

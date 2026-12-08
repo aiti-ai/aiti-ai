@@ -12,16 +12,16 @@
  */
 import { copyFileSync, mkdirSync } from "node:fs";
 import { resolve } from "node:path";
-import { homedir } from "node:os";
 import { execSync } from "node:child_process";
 import { deployCommit } from "@aiti-ai/ext-shared/deploy-commit";
 
+import { deployTrees, prodExtensionsRepo } from "@aiti-ai/ext-shared/deploy-target";
+
 const root = resolve(import.meta.dirname, ".."); // pi-web-ext/aiti-ctx-meter
 const targets = [
-  resolve(homedir(), ".pi", "web", "extensions", "aiti-ctx-meter"),
-  resolve(homedir(), ".pi", "web-dev", "extensions", "aiti-ctx-meter"),
+  ...deployTrees("aiti-ctx-meter").map((t) => t.dir),
 ];
-const extRepo = resolve(homedir(), ".pi", "web", "extensions");
+const extRepo = prodExtensionsRepo();
 
 console.log("[deploy] 构建 client bundle…");
 execSync("npm run build:client", { cwd: root, stdio: "inherit" });

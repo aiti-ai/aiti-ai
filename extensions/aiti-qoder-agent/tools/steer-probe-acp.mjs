@@ -59,10 +59,12 @@
  */
 import { spawn } from "node:child_process";
 import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { homedir, tmpdir } from "node:os";
+import { tmpdir  } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { fileURLToPath } from "node:url";
+
+import { extDir } from "@aiti-ai/ext-shared/paths";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const argv = process.argv.slice(2);
@@ -87,7 +89,7 @@ const metaPriority = (() => {
 const stateDir = opt("state-dir", null)
   ? resolve(opt("state-dir", ""))
   // 与扩展 ctx.stateDir 同约定（探针脚本没有 ctx）
-  : join(process.env.PI_WEB_DATA_DIR || join(homedir(), ".pi", "web", "data"), "aiti-qoder-agent", "state");
+  : extDir("aiti-qoder-agent").state;
 
 // Windows-safe dynamic imports: bare `D:\...` paths are invalid ESM specifiers.
 const { AcpRpc } = await import(pathToFileURL(join(here, "..", "qoder-acp.ts")).href);

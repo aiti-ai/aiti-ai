@@ -18,7 +18,7 @@
  * （peerId 幂等复用）；无任何轮询定时器（SSE 长连接 + 断线退避重连，同 bridge-client 模式）。
  */
 import { join } from "node:path";
-import { homedir } from "node:os";
+import { bridgeDataDir } from "@aiti-ai/ext-shared/paths";
 import { existsSync, readFileSync, writeFileSync, mkdirSync, statSync, openSync, readSync, closeSync, createReadStream } from "node:fs";
 import { Readable } from "node:stream";
 import { get as httpGet } from "node:http";
@@ -52,7 +52,7 @@ export function createPairFed(opts: {
     cfg = {
       enabled: !!next.enabled,
       url: trimTrailingSlashes(next.url || "http://127.0.0.1:8777/aiti"),
-      filesDir: next.filesDir || join(homedir(), ".pi", "aiti-bridge", "aiti-bridge", "pair-files"),
+      filesDir: next.filesDir || join(bridgeDataDir(), "pair-files"),
     };
     if (cfg.enabled && !state.loopRunning) { state.loopRunning = true; state.alive = true; ac = new AbortController(); void inboundLoop(ac.signal); }
     if (!cfg.enabled) { state.alive = false; try { ac?.abort(); } catch {} } // 关闭：中止流 + 循环退出（复位 loopRunning，下次开启重启）

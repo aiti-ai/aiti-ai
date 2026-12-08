@@ -10,11 +10,12 @@
 import { copyFileSync, existsSync, mkdirSync, readdirSync, statSync, unlinkSync } from "node:fs";
 import { resolve, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { homedir } from "node:os";
 import { execFileSync } from "node:child_process";
 import { createRequire } from "node:module";
 import { deployCommit } from "@aiti-ai/ext-shared/deploy-commit";
 import { syncDir } from "@aiti-ai/ext-shared/sync-dir";
+
+import { deployTrees, prodExtensionsRepo } from "@aiti-ai/ext-shared/deploy-target";
 
 const root = resolve(import.meta.dirname, "..");
 
@@ -60,10 +61,9 @@ execFileSync(process.execPath, [viteBin, "build", "--config", resolve(root, "vit
 }
 
 const targets = [
-  resolve(homedir(), ".pi", "web", "extensions", "aiti-word-superdoc"),
-  resolve(homedir(), ".pi", "web-dev", "extensions", "aiti-word-superdoc"),
+  ...deployTrees("aiti-word-superdoc").map((t) => t.dir),
 ];
-const extRepo = resolve(homedir(), ".pi", "web", "extensions");
+const extRepo = prodExtensionsRepo();
 
 for (const dest of targets) {
   mkdirSync(resolve(dest, "dist"), { recursive: true });

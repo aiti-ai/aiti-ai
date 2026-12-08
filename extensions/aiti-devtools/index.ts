@@ -14,6 +14,8 @@
  */
 import { createBridgeExt as createBridge } from "./bridge.js"; // 薄适配层 → core 共享包（@aiti-ai/aiti-devtools-core）
 import { createInjector } from "./inject.js";
+import { extDir } from "@aiti-ai/ext-shared/paths";
+
 import { createPairFed } from "./pair-fed.js"; // pair 跨桥联邦代理（M3.2；feature 门控默认关）
 
 const fs = require("node:fs");
@@ -460,7 +462,7 @@ export default {
                   const ext = m[2] === "png" ? "png" : "jpg";
                   // 兜底根：PI_WEB_DATA_DIR 优先（Docker/Windows 数据根独立于 ~/.pi）；未设 = ~/.pi/web/data 原行为。
                   // 三目录对称：兜底也落 <data>/aiti-devtools/cache（与 ctx.cacheDir 主路径一致）
-                  const dir = path.join(dataDirCache || path.join(process.env.PI_WEB_DATA_DIR || path.join(require("node:os").homedir(), ".pi", "web", "data"), "aiti-devtools", "cache"), "aiti-shots");
+                  const dir = path.join(dataDirCache || extDir("aiti-devtools").cache, "aiti-shots");
                   fs.mkdirSync(dir, { recursive: true });
                   const file = path.join(dir, new Date().toISOString().replace(/[:.]/g, "-") + "." + ext);
                   fs.writeFileSync(file, Buffer.from(m[1].slice(m[1].indexOf(",") + 1), "base64"));

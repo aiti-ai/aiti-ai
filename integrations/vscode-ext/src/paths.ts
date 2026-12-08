@@ -5,16 +5,36 @@ import { homedir } from "os";
 import { join } from "path";
 import { existsSync } from "fs";
 
-/** 候选（按优先级）：① extman reconcile 安装态 ② 本仓库检出（开发机兜底） */
-const INSTALLED = join(homedir(), ".pi", "web", "node_modules", "@aiti-ai", "aiti-bridge");
-const REPO = join(homedir(), "workspace", "aiti-ai", "packages", "aiti-bridge");
+/**
+ * Candidate roots, in priority order: explicit directory env (isolated instances) →
+ * prod layer → dev layer. Same precedence as @aiti-ai/ext-shared/paths (inlined: the
+ * VS Code extension is a standalone package).
+ */
+function webRoots(): string[] {
+  const roots: string[] = [];
+  const dataRoot = (process.env.PI_WEB_DATA_DIR || "").trim();
+  if (dataRoot) roots.push(join(dataRoot, ".."));
+  const extRoot = (process.env.PI_WEB_EXTENSIONS_DIR || "").trim();
+  if (extRoot) roots.push(join(extRoot, ".."));
+  const devSuffix = (process.env.PI_WEB_DEV_DIR || "").trim();
+  roots.push(join(homedir(), ".pi", "web"));
+  roots.push(join(homedir(), ".pi", devSuffix ? `web-${devSuffix}` : "web-dev"));
+  return [...new Set(roots)];
+}
+
+/** Installed copies (extman reconcile), highest priority first. */
+const INSTALLED = webRoots().map((root) => join(root, "node_modules", "@aiti-ai", "aiti-bridge"));
+/** Source checkout fallback for development machines (override: AITI_DEVTOOLS_REPO). */
+const REPO = process.env.AITI_DEVTOOLS_REPO
+  ? join(process.env.AITI_DEVTOOLS_REPO, "packages", "aiti-bridge")
+  : join(homedir(), "workspace", "aiti-ai", "packages", "aiti-bridge");
 
 /** 桥：自带（vsix dist/bridge/aiti-bridge/bin）> 安装态 > 仓库检出 */
 export function resolveBridgePath(override?: string, extRoot?: string): string | undefined {
   if (override && override.trim()) return override.trim();
   const list = [
     ...(extRoot ? [join(extRoot, "dist", "bridge", "aiti-bridge", "bin", "aiti-bridge.mjs")] : []),
-    join(INSTALLED, "bin", "aiti-bridge.mjs"),
+    ...INSTALLED.map((root) => join(root, "bin", "aiti-bridge.mjs")),
     join(REPO, "bin", "aiti-bridge.mjs"),
   ];
   return list.find((p) => existsSync(p));
@@ -25,7 +45,7 @@ export function resolveShimPath(override?: string, extRoot?: string): string | u
   if (override && override.trim()) return override.trim();
   const list = [
     ...(extRoot ? [join(extRoot, "dist", "bridge", "aiti-mcp-shim.cjs")] : []),
-    join(INSTALLED, "bin", "aiti-mcp-shim.cjs"),
+    ...INSTALLED.map((root) => join(root, "bin", "aiti-mcp-shim.cjs")),
     join(REPO, "bin", "aiti-mcp-shim.cjs"),
   ];
   return list.find((p) => existsSync(p));

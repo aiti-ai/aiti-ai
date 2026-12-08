@@ -10,10 +10,11 @@
 import { cpSync, rmSync, mkdirSync } from "node:fs";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { homedir } from "node:os";
 import { execSync } from "node:child_process";
 import { deployCommit } from "@aiti-ai/ext-shared/deploy-commit";
 import { notifyReconcile } from "@aiti-ai/ext-shared/reconcile-deps";
+
+import { deployTrees, prodExtensionsRepo } from "@aiti-ai/ext-shared/deploy-target";
 
 // client TS 残留检查（.mjs 里是合法 JS 语法检查不报、运行时必炸；FAIL 即部署失败）
 {
@@ -33,8 +34,7 @@ try {
 }
 
 const targets = [
-  resolve(homedir(), ".pi", "web", "extensions", "aiti-channels"),
-  resolve(homedir(), ".pi", "web-dev", "extensions", "aiti-channels"),
+  ...deployTrees("aiti-channels").map((t) => t.dir),
 ];
 
 for (const extDir of targets) {
@@ -45,7 +45,7 @@ for (const extDir of targets) {
 }
 
 // 部署状态提交（生产根是 git 仓库；失败不影响部署）
-const extRepo = resolve(homedir(), ".pi", "web", "extensions");
+const extRepo = prodExtensionsRepo();
 
 // Icons: sync every icons/<name>.svg the manifest or the client bundle references
 // (this step used to be an empty placeholder here; deploy-all also does it centrally).

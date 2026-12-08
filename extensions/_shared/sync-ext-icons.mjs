@@ -26,6 +26,8 @@ import { homedir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { deployTrees } from "./deploy-target.mjs";
+
 /** `icons/<name>.svg` references inside a text file (source, client bundle, manifest). */
 const ICON_REF_RE = /\bicons\/([A-Za-z0-9_.@-]+\.svg)\b/g;
 
@@ -142,11 +144,7 @@ export function syncExtIconsForEntry(metaUrl, { log, targets, sharedIconDir } = 
   const root = dirname(toolsDir);
   const extId = basename(root);
   const shared = sharedIconDir ?? join(dirname(root), "_shared", "icons");
-  const home = process.env.HOME || process.env.USERPROFILE || homedir();
-  const dirs = targets ?? [
-    join(home, ".pi", "web", "extensions", extId),
-    join(home, ".pi", "web-dev", "extensions", extId),
-  ];
+  const dirs = targets ?? deployTrees(extId).map((t) => t.dir);
   const result = syncExtIcons({ root, extId, targets: dirs, sharedIconDir: shared, log });
   if (result.copied.length && typeof log === "function") log(`${extId}: ${result.copied.length} icon file(s) synced`);
   return result;

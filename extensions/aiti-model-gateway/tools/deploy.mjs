@@ -13,9 +13,10 @@
  */
 import { copyFileSync, cpSync, mkdirSync, rmSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { homedir } from "node:os";
 import { deployCommit } from "@aiti-ai/ext-shared/deploy-commit";
 import { notifyReconcile } from "@aiti-ai/ext-shared/reconcile-deps";
+
+import { prodExtensionsRepo, deployTrees } from "@aiti-ai/ext-shared/deploy-target";
 
 const root = resolve(import.meta.dirname, "..");
 const EXT_ID = "aiti-model-gateway";
@@ -27,8 +28,7 @@ const EXT_ID = "aiti-model-gateway";
 }
 
 const targets = [
-  resolve(homedir(), ".pi", "web", "extensions", EXT_ID),
-  resolve(homedir(), ".pi", "web-dev", "extensions", EXT_ID),
+  ...deployTrees(EXT_ID).map((t) => t.dir),
 ];
 
 for (const target of targets) {
@@ -57,7 +57,7 @@ try {
 
 // Deploy state commit (the production extensions root is a git repo; failure is non-fatal)
 deployCommit({
-  repo: resolve(homedir(), ".pi", "web", "extensions"),
+  repo: prodExtensionsRepo(),
   name: EXT_ID,
   paths: [EXT_ID],
   log: (m) => console.log("[deploy] " + m),

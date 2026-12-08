@@ -8,14 +8,14 @@
  */
 import { copyFileSync, cpSync, mkdirSync, existsSync } from "node:fs";
 import { resolve } from "node:path";
-import { homedir } from "node:os";
 import { execSync } from "node:child_process";
 import { deployCommit } from "@aiti-ai/ext-shared/deploy-commit";
 
+import { deployTrees, prodExtensionsRepo } from "@aiti-ai/ext-shared/deploy-target";
+
 const root = resolve(import.meta.dirname, "..");
 const targets = [
-  resolve(homedir(), ".pi", "web", "extensions", "aiti-proc-tree"),
-  resolve(homedir(), ".pi", "web-dev", "extensions", "aiti-proc-tree"),
+  ...deployTrees("aiti-proc-tree").map((t) => t.dir),
 ];
 
 console.log("[deploy] building client bundle…");
@@ -51,7 +51,7 @@ for (const extDir of targets) {
 
 try {
   deployCommit({
-    repo: resolve(homedir(), ".pi", "web", "extensions"),
+    repo: prodExtensionsRepo(),
     name: "aiti-proc-tree",
     paths: ["aiti-proc-tree"],
   });

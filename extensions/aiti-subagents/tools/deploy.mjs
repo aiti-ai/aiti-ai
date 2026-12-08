@@ -12,11 +12,13 @@
 import { copyFileSync, mkdirSync, existsSync, readdirSync } from 'node:fs';
 import { resolve, dirname } from 'node:path';
 import { deployCommit } from '@aiti-ai/ext-shared/deploy-commit';
-import { homedir } from 'node:os';
 import { execSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
 import { spawnSync } from 'node:child_process';
+
+import { devExtensionsRepo, prodExtensionsRepo } from "@aiti-ai/ext-shared/deploy-target";
+
 
 // 先构建 JSX client（失败即中止；构建产物免 checker——TS 残留在源头不可能，model-check 同例）
 {
@@ -30,8 +32,8 @@ const extSrc = resolve(__dirname, '..'); // pi-web-ext/aiti-subagents/
 
 const only = process.argv[2] === '--prod' ? 'prod' : process.argv[2] === '--dev' ? 'dev' : 'both';
 const TARGETS = [
-  ...(only !== 'dev' ? [{ name: 'prod', extRepo: resolve(homedir(), '.pi', 'web', 'extensions') }] : []),
-  ...(only !== 'prod' ? [{ name: 'dev', extRepo: resolve(homedir(), '.pi', 'web-dev', 'extensions') }] : []),
+  ...(only !== 'dev' ? [{ name: 'prod', extRepo: prodExtensionsRepo() }] : []),
+  ...(only !== 'prod' ? [{ name: 'dev', extRepo: devExtensionsRepo() }] : []),
 ];
 
 // 需要拷贝的文件/目录
@@ -106,7 +108,7 @@ try {
   console.log("[deploy] icon sync skipped: " + (e && e.message ? e.message : String(e)));
 }
 
-deployCommit({ repo: resolve(homedir(), ".pi", "web", "extensions"), name: "aiti-subagents", paths: ["aiti-subagents"], ident: true, log: (m) => console.log("[deploy] " + m) });
+deployCommit({ repo: prodExtensionsRepo(), name: "aiti-subagents", paths: ["aiti-subagents"], ident: true, log: (m) => console.log("[deploy] " + m) });
 
 console.log('[deploy] 部署完成');
 

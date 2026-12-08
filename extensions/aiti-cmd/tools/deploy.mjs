@@ -18,10 +18,11 @@
 import { copyFileSync, mkdirSync, existsSync, cpSync, chmodSync, readdirSync, rmSync } from "node:fs";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { homedir } from "node:os";
 import { execFileSync, execSync } from "node:child_process";
 import { deployCommit } from "@aiti-ai/ext-shared/deploy-commit";
 import { notifyReconcile } from "@aiti-ai/ext-shared/reconcile-deps";
+
+import { deployTrees } from "@aiti-ai/ext-shared/deploy-target";
 
 // client TS 残留检查（.mjs 里是合法 JS 语法检查不报、运行时必炸；FAIL 即部署失败）
 {
@@ -31,8 +32,7 @@ import { notifyReconcile } from "@aiti-ai/ext-shared/reconcile-deps";
 
 const root = resolve(import.meta.dirname, ".."); // pi-web-ext/aiti-cmd
 const targets = [
-  resolve(homedir(), ".pi", "web", "extensions", "aiti-cmd"),
-  resolve(homedir(), ".pi", "web-dev", "extensions", "aiti-cmd"),
+  ...deployTrees("aiti-cmd").map((t) => t.dir),
 ];
 const extRepo = resolve(targets[0], "..");
 

@@ -26,7 +26,7 @@
  */
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { homedir } from "node:os";
+import { agentDir, extDir } from "@aiti-ai/ext-shared/paths";
 import { randomUUID } from "node:crypto";
 import { getDataDir } from "./manager.ts";
 
@@ -155,7 +155,7 @@ export function setRegistryDir(dir: string) { _registryDir = dir || ""; }
 function registryFile(): string {
   // Fallback matches acp-server.acpSocketPath's homedir default: a relative path
   // would drop the registry into the pi-web process cwd (e.g. a source tree).
-  const base = _registryDir || getDataDir() || path.join(homedir(), ".pi", "web", "data", "aiti-channels", "config");
+  const base = _registryDir || getDataDir() || extDir("aiti-channels").config;
   return path.join(base, "acp", "sessions.json");
 }
 
@@ -730,9 +730,8 @@ export async function skills(anyId: string): Promise<Array<{ name: string; descr
 
 /** `_pi/memory`: pi's instruction files (global agent dir + project cwd). */
 export function memoryPaths(cwd: string): { global: string; project: string } {
-  const agentDir = process.env.PI_CODING_AGENT_DIR || path.join(homedir(), ".pi", "agent");
   return {
-    global: path.join(agentDir, "AGENTS.md"),
+    global: path.join(agentDir(), "AGENTS.md"),
     project: cwd ? path.join(cwd, "AGENTS.md") : "",
   };
 }

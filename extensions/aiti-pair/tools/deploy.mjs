@@ -6,8 +6,9 @@
 import { copyFileSync, mkdirSync, readdirSync, statSync, existsSync } from "node:fs";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { homedir } from "node:os";
 import { deployCommit } from "@aiti-ai/ext-shared/deploy-commit";
+
+import { deployTrees, prodExtensionsRepo } from "@aiti-ai/ext-shared/deploy-target";
 
 {
   const { checkClientDir } = await import("@aiti-ai/ext-shared/check-client");
@@ -16,10 +17,9 @@ import { deployCommit } from "@aiti-ai/ext-shared/deploy-commit";
 
 const root = resolve(import.meta.dirname, "..");
 const targets = [
-  resolve(homedir(), ".pi", "web", "extensions", "aiti-pair"),
-  resolve(homedir(), ".pi", "web-dev", "extensions", "aiti-pair"),
+  ...deployTrees("aiti-pair").map((t) => t.dir),
 ];
-const extRepo = resolve(homedir(), ".pi", "web", "extensions");
+const extRepo = prodExtensionsRepo();
 
 for (const extDir of targets) {
   mkdirSync(extDir, { recursive: true });

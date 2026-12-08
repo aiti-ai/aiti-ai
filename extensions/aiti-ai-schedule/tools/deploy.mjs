@@ -9,10 +9,11 @@
 import { copyFileSync, mkdirSync, readdirSync, existsSync } from "node:fs";
 import { resolve, join, extname } from "node:path";
 import { fileURLToPath } from "node:url";
-import { homedir } from "node:os";
 import { execFileSync } from "node:child_process";
 import { createRequire } from "node:module";
 import { deployCommit } from "@aiti-ai/ext-shared/deploy-commit";
+
+import { deployTrees, prodExtensionsRepo } from "@aiti-ai/ext-shared/deploy-target";
 
 // client TS 残留检查（.mjs 里是合法 JS 语法检查不报、运行时必炸；FAIL 即部署失败）
 {
@@ -22,10 +23,9 @@ import { deployCommit } from "@aiti-ai/ext-shared/deploy-commit";
 
 const root = resolve(import.meta.dirname, ".."); // pi-web-ext/aiti-ai-schedule
 const targets = [
-  resolve(homedir(), ".pi", "web", "extensions", "aiti-ai-schedule"),
-  resolve(homedir(), ".pi", "web-dev", "extensions", "aiti-ai-schedule"),
+  ...deployTrees("aiti-ai-schedule").map((t) => t.dir),
 ];
-const extRepo = resolve(homedir(), ".pi", "web", "extensions");
+const extRepo = prodExtensionsRepo();
 
 // client bundle 构建（每次 deploy 都构建——源码有变更即出新产物）
 console.log("[deploy] 构建 client bundle…");

@@ -6,8 +6,9 @@
  */
 import { copyFileSync, mkdirSync } from "node:fs";
 import { dirname, resolve } from "node:path";
-import { homedir } from "node:os";
 import { deployCommit } from "@aiti-ai/ext-shared/deploy-commit";
+
+import { prodExtensionsRepo, devExtensionsRepo } from "@aiti-ai/ext-shared/deploy-target";
 
 const root = resolve(import.meta.dirname, "..");
 const files = [
@@ -23,8 +24,8 @@ const files = [
 ];
 
 const targets = [
-  resolve(homedir(), ".pi/web/extensions/aiti-codehub-joplin"),
-  resolve(homedir(), ".pi/web-dev/extensions/aiti-codehub-joplin"),
+  resolve(prodExtensionsRepo(), "aiti-codehub-joplin"),
+  resolve(devExtensionsRepo(), "aiti-codehub-joplin"),
 ];
 for (const dir of targets) {
   mkdirSync(dir, { recursive: true });
@@ -38,7 +39,7 @@ for (const dir of targets) {
   console.log(`[deploy] -> ${dir}`);
 }
 
-const extRepo = resolve(homedir(), ".pi", "web", "extensions");
+const extRepo = prodExtensionsRepo();
 deployCommit({ repo: extRepo, name: "aiti-codehub-joplin", paths: ["aiti-codehub-joplin"], log: (m) => console.log("[deploy] " + m) });
 
 console.log("[deploy] done. Activation: POST /api/extensions/reload");

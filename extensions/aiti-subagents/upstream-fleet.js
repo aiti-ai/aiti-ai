@@ -17,7 +17,11 @@ const os = require("node:os");
 const { randomUUID } = require("node:crypto");
 
 function agentDir() {
-  return process.env.PI_CODING_AGENT_DIR || path.join(os.homedir(), ".pi", "agent");
+  const configured = process.env.PI_CODING_AGENT_DIR;
+  if (!configured) return path.join(os.homedir(), ".pi", "agent");
+  if (configured === "~") return os.homedir();
+  if (configured.startsWith("~/") || configured.startsWith("~\\")) return path.join(os.homedir(), configured.slice(2));
+  return configured;
 }
 
 function registryFile() {

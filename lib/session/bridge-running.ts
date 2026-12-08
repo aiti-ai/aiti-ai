@@ -24,8 +24,7 @@
 
 import { connect } from "node:net";
 import { readFileSync } from "node:fs";
-import { homedir } from "node:os";
-import { join } from "node:path";
+import { piBridgeRegistryPath } from "../pi-agent-dir.ts";
 
 type Listener = () => void;
 
@@ -70,9 +69,7 @@ interface RegistryRow { sessionFile: string; socket: string; sessionId: string; 
 
 /** Read the registry and filter by pid liveness (format/self-healing semantics mirror the attach-agent extension's bridge-registry.readBridgeRegistry) */
 function readRegistryRows(): RegistryRow[] {
-  const registryPath =
-    process.env.PI_BRIDGE_REGISTRY
-    ?? join(process.env.PI_CODING_AGENT_DIR || join(homedir(), ".pi", "agent"), "bridge-registry.json");
+  const registryPath = piBridgeRegistryPath();
   try {
     const reg = JSON.parse(readFileSync(registryPath, "utf8")) as Record<string, { socket?: unknown; pid?: unknown }>;
     const rows: RegistryRow[] = [];

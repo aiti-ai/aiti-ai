@@ -6,15 +6,16 @@
  */
 import { copyFileSync, mkdirSync } from "node:fs";
 import { resolve } from "node:path";
-import { homedir } from "node:os";
 import { deployCommit } from "@aiti-ai/ext-shared/deploy-commit";
+
+import { prodExtensionsRepo, devExtensionsRepo } from "@aiti-ai/ext-shared/deploy-target";
 
 const root = resolve(import.meta.dirname, "..");
 const files = ["package.json", "index.ts", "git-engine.ts"];
 
 const targets = [
-  resolve(homedir(), ".pi/web/extensions/aiti-git-ops"),
-  resolve(homedir(), ".pi/web-dev/extensions/aiti-git-ops"),
+  resolve(prodExtensionsRepo(), "aiti-git-ops"),
+  resolve(devExtensionsRepo(), "aiti-git-ops"),
 ];
 for (const dir of targets) {
   mkdirSync(dir, { recursive: true });
@@ -22,7 +23,7 @@ for (const dir of targets) {
   console.log(`[deploy] → ${dir}`);
 }
 
-const extRepo = resolve(homedir(), ".pi", "web", "extensions");
+const extRepo = prodExtensionsRepo();
 deployCommit({ repo: extRepo, name: "aiti-git-ops", paths: ["aiti-git-ops"], log: (m) => console.log("[deploy] " + m) });
 
 console.log("[deploy] 完成。生效：POST /api/extensions/reload");

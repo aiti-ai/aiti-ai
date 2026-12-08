@@ -10,8 +10,7 @@
  */
 import { createRequire } from 'node:module';
 import { join, resolve } from 'node:path';
-import { homedir } from 'node:os';
-import { createBridge, connectBridge, resolveEndpoints, registerMcp, loadAssets } from '@aiti-ai/aiti-devtools-core';
+import { createBridge, connectBridge, resolveEndpoints, registerMcp, loadAssets, bridgeDataDir } from '@aiti-ai/aiti-devtools-core';
 
 const require = createRequire(import.meta.url);
 
@@ -30,7 +29,7 @@ export class AitiDevtoolsWebpackPlugin {
     this.name = opts.name || 'aiti-devtools';
     this.log = opts.log || ((l) => console.log(l));
     this.staticFiles = loadAssets(opts.assetsDir);
-    this.bridge = createBridge(opts.dataDir || join(homedir(), '.pi', 'aiti-bridge'), { name: this.name });
+    this.bridge = createBridge(opts.dataDir || bridgeDataDir(), { name: this.name });
   }
 
   apply(compiler) {

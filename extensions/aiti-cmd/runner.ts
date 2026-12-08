@@ -8,6 +8,7 @@
  */
 import { createRequire } from "node:module";
 import { whichBin } from "@aiti-ai/ext-shared/exec-async";
+import { agentDir } from "@aiti-ai/ext-shared/paths";
 import { randomBytes } from "node:crypto";
 import { attachHost, entryProcessesAlive, killEntryProcesses, listEntries, probeDetach, pruneEntries, removeEntry, spawnHost, writeEntry, type HostEntry } from "./detach/index.ts";
 import * as fs from "node:fs";
@@ -110,8 +111,8 @@ function resolveWinShell(): WinShellPlan {
   }
   // pi settings.json 的 shellPath（settings-manager.getShellPath 同源）：用户显式指定的 shell 优先
   try {
-    const home = process.env.USERPROFILE || process.env.HOME || "";
-    const settingsPath = home ? path.join(home, ".pi", "agent", "settings.json") : "";
+    const agentRoot = agentDir();
+    const settingsPath = path.join(agentRoot, "settings.json");
     if (settingsPath && exists(settingsPath)) {
       const shellPath = String((JSON.parse(fs.readFileSync(settingsPath, "utf8")) as { shellPath?: string }).shellPath || "").trim();
       if (shellPath && exists(shellPath)) return winShellPlan(shellPath);

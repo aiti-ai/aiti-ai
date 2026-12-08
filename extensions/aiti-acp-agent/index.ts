@@ -229,11 +229,17 @@ function bridgeMcpEndpoint(address: string): string | null {
 /** The aiti stdio shim (script form) — the bridge face for ACP clients that cannot take HTTP MCP. */
 function resolveAitiShim(env: Record<string, string | undefined>): string | null {
   const home = env.HOME || homedir();
+  const devSuffix = (env.PI_WEB_DEV_DIR || "").trim();
+  const dataRoot = (env.PI_WEB_DATA_DIR || "").trim();
+  const extRoot = (env.PI_WEB_EXTENSIONS_DIR || "").trim();
+  const shim = (root: string) => join(root, "node_modules", "@aiti-ai", "aiti-bridge", "bin", "aiti-mcp-shim.cjs");
   const roots = [
     env.AITI_SHIM_PATH,
-    env.AITI_WEB_ROOT ? join(env.AITI_WEB_ROOT, "node_modules", "@aiti-ai", "aiti-bridge", "bin", "aiti-mcp-shim.cjs") : "",
-    join(home, ".pi", "web", "node_modules", "@aiti-ai", "aiti-bridge", "bin", "aiti-mcp-shim.cjs"),
-    join(home, ".pi", "web-dev", "node_modules", "@aiti-ai", "aiti-bridge", "bin", "aiti-mcp-shim.cjs"),
+    env.AITI_WEB_ROOT ? shim(env.AITI_WEB_ROOT) : "",
+    dataRoot ? shim(join(dataRoot, "..")) : "",
+    extRoot ? shim(join(extRoot, "..")) : "",
+    shim(join(home, ".pi", "web")),
+    shim(join(home, ".pi", devSuffix ? `web-${devSuffix}` : "web-dev")),
   ].filter(Boolean) as string[];
   for (const candidate of roots) {
     try { if (existsSync(candidate)) return candidate; } catch { /* next */ }

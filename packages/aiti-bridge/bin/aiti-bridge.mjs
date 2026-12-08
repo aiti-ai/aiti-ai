@@ -68,7 +68,23 @@ function parseArgs(argv) {
 const opts = parseArgs(process.argv.slice(2));
 const coreRoot = resolve(root, '..', 'aiti-devtools-core');
 const assetsDir = opts.assets ? resolve(opts.assets) : resolve(coreRoot, 'assets');
-const dataDir = opts.dataDir || join(homedir(), '.pi', 'aiti-bridge');
+/**
+ * Bridge data dir: AITI_BRIDGE_DATA_DIR > <pi-web data root>/aiti-bridge > ~/.pi/aiti-bridge.
+ * Following PI_WEB_DATA_DIR keeps the bridge inside an isolated pi-web data root (same
+ * precedence as @aiti-ai/ext-shared/paths bridgeDataDir).
+ */
+function defaultDataDir() {
+  const explicit = (process.env.AITI_BRIDGE_DATA_DIR || '').trim();
+  if (explicit) return explicit;
+  const webData = (process.env.PI_WEB_DATA_DIR || '').trim();
+  if (webData) return join(webData, 'aiti-bridge');
+  const devSuffix = (process.env.PI_WEB_DEV_DIR || '').trim();
+  const web = process.env.PI_WEB_DEV_DIST === '1'
+    ? join(homedir(), '.pi', devSuffix ? `web-${devSuffix}` : 'web-dev')
+    : join(homedir(), '.pi', 'web');
+  return join(web, 'data', 'aiti-bridge');
+}
+const dataDir = opts.dataDir || defaultDataDir();
 
 // ---- 静态资产（路径 → { type, content }；默认 core/assets 构建产物集中地）----
 const read = (p, fallback) => { try { return readFileSync(p, 'utf8'); } catch { return fallback || null; } };

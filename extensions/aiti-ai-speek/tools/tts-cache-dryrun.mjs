@@ -1,11 +1,12 @@
 // 在真实目录 dry-run 一次，看会删多少（不改文件）
 import { existsSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
-import { homedir } from "node:os";
+
+import { dataRoot } from "../_shared/paths.ts";
 
 const TTL_MS = 30 * 24 * 60 * 60 * 1000;
 const MAX_BYTES = 1024 * 1024 * 1024;
-const dir = join(homedir(), ".pi", "web", "data", "aiti-ai-speek", "tts-cache");
+const dir = join(dataRoot(), "aiti-ai-speek", "cache", "tts-cache");
 
 if (!existsSync(dir)) { console.log("目录不存在"); process.exit(0); }
 

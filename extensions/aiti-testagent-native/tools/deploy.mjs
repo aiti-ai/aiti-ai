@@ -9,8 +9,9 @@
 import { cpSync, mkdirSync } from "node:fs";
 import { deployCommit } from "@aiti-ai/ext-shared/deploy-commit";
 import { resolve } from "node:path";
-import { homedir } from "node:os";
 import { spawnSync } from "node:child_process";
+
+import { deployTrees, prodExtensionsRepo } from "@aiti-ai/ext-shared/deploy-target";
 
 // 先构建 JSX client（失败即中止）
 {
@@ -20,8 +21,7 @@ import { spawnSync } from "node:child_process";
 
 const root = resolve(import.meta.dirname, "..");
 const targets = [
-  resolve(homedir(), ".pi", "web", "extensions", "aiti-testagent-native"),
-  resolve(homedir(), ".pi", "web-dev", "extensions", "aiti-testagent-native"),
+  ...deployTrees("aiti-testagent-native").map((t) => t.dir),
 ];
 
 for (const dir of targets) {
@@ -33,7 +33,7 @@ for (const dir of targets) {
 
 // 图标（icon: "icons/<name>.svg" → 宿主加载时内嵌；库在 _shared/icons/）
 
-deployCommit({ repo: resolve(homedir(), ".pi", "web", "extensions"), name: "aiti-testagent-native", paths: ["aiti-testagent-native"], ident: true, log: (m) => console.log("[deploy] " + m) });
+deployCommit({ repo: prodExtensionsRepo(), name: "aiti-testagent-native", paths: ["aiti-testagent-native"], ident: true, log: (m) => console.log("[deploy] " + m) });
 console.log("[deploy] 完成。生效：POST /api/extensions/reload；面板数据源 = testagent-native broker HTTP(8766)");
 
 // ── 双实例热重载（basePath 双 env 按机器设值）——允许失败 ──

@@ -10,8 +10,9 @@
 import { cpSync, mkdirSync, existsSync } from "node:fs";
 import { deployCommit } from "@aiti-ai/ext-shared/deploy-commit";
 import { resolve } from "node:path";
-import { homedir } from "node:os";
 import { spawnSync } from "node:child_process";
+
+import { deployTrees, prodExtensionsRepo } from "@aiti-ai/ext-shared/deploy-target";
 
 // 先构建 JSX client（失败即中止；构建产物免 checker——TS 残留在源头不可能，model-check 同例）
 {
@@ -21,8 +22,7 @@ import { spawnSync } from "node:child_process";
 
 const root = resolve(import.meta.dirname, "..");
 const targets = [
-  resolve(homedir(), ".pi", "web", "extensions", "aiti-testagent"),
-  resolve(homedir(), ".pi", "web-dev", "extensions", "aiti-testagent"),
+  ...deployTrees("aiti-testagent").map((t) => t.dir),
 ];
 
 for (const dir of targets) {
@@ -61,7 +61,7 @@ try {
   console.log("[deploy] icon sync skipped: " + (e && e.message ? e.message : String(e)));
 }
 
-deployCommit({ repo: resolve(homedir(), ".pi", "web", "extensions"), name: "aiti-testagent", paths: ["aiti-testagent"], ident: true, log: (m) => console.log("[deploy] " + m) });
+deployCommit({ repo: prodExtensionsRepo(), name: "aiti-testagent", paths: ["aiti-testagent"], ident: true, log: (m) => console.log("[deploy] " + m) });
 console.log("[deploy] 完成。生效：POST /api/extensions/reload；MCP 侧（mcp-testagent.cjs）走仓库原路径即时生效");
 
 // ── 双实例热重载（basePath 双 env 按机器设值）——允许失败：服务未启动/共享模块缺失仅提示，不影响 deploy 退出码 ──

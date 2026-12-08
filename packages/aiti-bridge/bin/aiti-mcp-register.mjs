@@ -39,10 +39,16 @@ const LOCAL_SHIM = resolve(here, "aiti-mcp-shim.cjs");
 
 /** 安装态 shim 首选（<webRoot>/node_modules/@aiti-ai/aiti-bridge，extman reconcile 装入；与仓库检出解耦） */
 function defaultShimPath() {
+  const devSuffix = (process.env.PI_WEB_DEV_DIR || "").trim();
+  const devRoot = join(homedir(), ".pi", devSuffix ? `web-${devSuffix}` : "web-dev");
+  const dataRoot = (process.env.PI_WEB_DATA_DIR || "").trim();
+  const extRoot = (process.env.PI_WEB_EXTENSIONS_DIR || "").trim();
   const installed = [
     process.env.AITI_WEB_ROOT && resolve(process.env.AITI_WEB_ROOT, "node_modules/@aiti-ai/aiti-bridge/bin/aiti-mcp-shim.cjs"),
+    dataRoot && resolve(dataRoot, "..", "node_modules/@aiti-ai/aiti-bridge/bin/aiti-mcp-shim.cjs"),
+    extRoot && resolve(extRoot, "..", "node_modules/@aiti-ai/aiti-bridge/bin/aiti-mcp-shim.cjs"),
     resolve(homedir(), ".pi/web/node_modules/@aiti-ai/aiti-bridge/bin/aiti-mcp-shim.cjs"),
-    resolve(homedir(), ".pi/web-dev/node_modules/@aiti-ai/aiti-bridge/bin/aiti-mcp-shim.cjs"),
+    resolve(devRoot, "node_modules/@aiti-ai/aiti-bridge/bin/aiti-mcp-shim.cjs"),
   ].filter(Boolean);
   for (const p of installed) {
     try { readFileSync(p); return p; } catch {}

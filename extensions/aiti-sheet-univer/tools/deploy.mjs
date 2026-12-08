@@ -10,10 +10,11 @@
 import { copyFileSync, existsSync, mkdirSync, cpSync } from "node:fs";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { homedir } from "node:os";
 import { execFileSync } from "node:child_process";
 import { createRequire } from "node:module";
 import { deployCommit } from "@aiti-ai/ext-shared/deploy-commit";
+
+import { deployTrees, prodExtensionsRepo } from "@aiti-ai/ext-shared/deploy-target";
 
 const root = resolve(import.meta.dirname, "..");
 
@@ -32,10 +33,9 @@ const viteBin = existsSync(viteJs) ? viteJs : resolve(createRequire(import.meta.
 execFileSync(process.execPath, [viteBin, "build", "--config", resolve(root, "vite.config.ts")], { cwd: root, stdio: "inherit" });
 
 const targets = [
-  resolve(homedir(), ".pi", "web", "extensions", "aiti-sheet-univer"),
-  resolve(homedir(), ".pi", "web-dev", "extensions", "aiti-sheet-univer"),
+  ...deployTrees("aiti-sheet-univer").map((t) => t.dir),
 ];
-const extRepo = resolve(homedir(), ".pi", "web", "extensions");
+const extRepo = prodExtensionsRepo();
 
 for (const dest of targets) {
   mkdirSync(resolve(dest, "dist"), { recursive: true });

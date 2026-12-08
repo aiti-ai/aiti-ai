@@ -1,4 +1,5 @@
-import { homedir, networkInterfaces } from "os";
+import { networkInterfaces } from "os";
+import { piRoot } from "@aiti-ai/ext-shared/paths";
 import { join } from "path";
 import { readFileSync, existsSync, writeFileSync } from "node:fs";
 import { createServiceTunnels, tunnelParamSchemas, AUTH_PARAM_SCHEMAS, type ServiceTunnels } from "service-tunnels";
@@ -47,7 +48,7 @@ declare global {
 // 数据根（S2 路径规范）：专属 env → PI_WEB_DATA_DIR → ~/.pi 原行为（env 未设时与历史完全一致）
 const TUNNELS_ROOT = process.env.AITI_SERVICE_TUNNELS_DIR
   || process.env.PI_WEB_DATA_DIR
-  || join(homedir(), ".pi");
+  || piRoot();
 
 /**
  * 从盘自愈：重读共享 state.json，把端口登记 upsert 进当前实例（库的 restore

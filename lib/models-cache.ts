@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
-import { homedir } from "node:os";
 import { join } from "node:path";
+import { webRoot } from "./ext/data-dir.ts";
 
 export interface ModelsData {
   models: Record<string, string>;
@@ -55,10 +55,7 @@ const MAX_MODELS_CACHE_ENTRIES = 32;
 // cold-start full load (createAgentSessionServices).
 // Snapshot contents are only model id/name/provider/thinking levels and availability
 // annotations — no keys, no sensitive paths.
-const DISK_SNAPSHOT_DIR = join(
-  process.env.PI_CODING_AGENT_DIR || join(homedir(), ".pi", "agent"),
-  "..", "web", "cache", "models-cache",
-);
+const DISK_SNAPSHOT_DIR = join(webRoot(), "cache", "models-cache");
 /** Snapshots within this age are considered fully fresh: returned directly, no background refresh triggered. */
 const DISK_SNAPSHOT_FRESH_MS = 10 * 60_000;
 /** Snapshots older than this are no longer used as a fallback (treated as absent); go through the synchronous load — guards against permanently stale data. */

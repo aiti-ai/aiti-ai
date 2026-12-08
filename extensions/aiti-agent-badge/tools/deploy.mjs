@@ -7,11 +7,12 @@
  * roots (default: both), then reloads the dev/prod instances (best effort).
  */
 import { cpSync, existsSync, mkdirSync } from "node:fs";
-import { homedir } from "node:os";
 import { resolve } from "node:path";
 import { execSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { deployCommit } from "@aiti-ai/ext-shared/deploy-commit";
+
+import { devExtensionsRepo, prodExtensionsRepo } from "@aiti-ai/ext-shared/deploy-target";
 
 {
   const { checkClientDir } = await import("@aiti-ai/ext-shared/check-client");
@@ -37,8 +38,8 @@ if (!existsSync(bundle)) {
 }
 
 const targets = [
-  ...(prodOnly ? [] : [resolve(homedir(), ".pi/web-dev/extensions/aiti-agent-badge")]),
-  ...(devOnly ? [] : [resolve(homedir(), ".pi/web/extensions/aiti-agent-badge")]),
+  ...(prodOnly ? [] : [resolve(devExtensionsRepo(), "aiti-agent-badge")]),
+  ...(devOnly ? [] : [resolve(prodExtensionsRepo(), "aiti-agent-badge")]),
 ];
 for (const dir of targets) {
   mkdirSync(resolve(dir, "dist"), { recursive: true });
@@ -49,7 +50,7 @@ for (const dir of targets) {
   console.log(`[deploy] -> ${dir}`);
 }
 
-const extRepo = resolve(homedir(), ".pi", devOnly ? "web-dev" : "web", "extensions");
+const extRepo = devOnly ? devExtensionsRepo() : prodExtensionsRepo();
 deployCommit({ repo: extRepo, name: "aiti-agent-badge", paths: ["aiti-agent-badge"], log: (m) => console.log("[deploy] " + m) });
 
 console.log("[deploy] done. Effective after POST /api/extensions/reload");

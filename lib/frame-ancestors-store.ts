@@ -11,8 +11,8 @@
 // module instances and both may call into this module.
 
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { homedir } from "node:os";
 import { dirname, join } from "node:path";
+import { dataRoot } from "./ext/data-dir.ts";
 import { registerFrameAncestor } from "./frame-ancestors";
 
 const PERSISTED_KEY = "__piWebPersistedFrameAncestors";
@@ -26,8 +26,7 @@ function persistedSet(): Set<string> {
 export function allowListFile(): string {
   const explicit = (process.env.PI_WEB_FRAME_ANCESTORS_FILE || "").trim();
   if (explicit) return explicit;
-  const dataDir = (process.env.PI_WEB_DATA_DIR || "").trim() || join(homedir(), ".pi", "web", "data");
-  return join(dataDir, "frame-ancestors.json");
+  return join(dataRoot(), "frame-ancestors.json");
 }
 
 function readFileSources(file: string): string[] {

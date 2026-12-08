@@ -13,9 +13,10 @@
  */
 import { cpSync, existsSync, mkdirSync, readdirSync, unlinkSync, copyFileSync, readFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
-import { homedir } from "node:os";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+
+import { devExtensionsRepo, prodExtensionsRepo } from "@aiti-ai/ext-shared/deploy-target";
 
 const root = resolve(fileURLToPath(new URL("..", import.meta.url)));
 const devOnly = process.argv.includes("--dev");
@@ -48,8 +49,8 @@ if (!existsSync(bundle)) {
 }
 
 const targets = [
-  ...(prodOnly ? [] : [resolve(homedir(), ".pi", "web-dev", "extensions", "aiti-toolbox")]),
-  ...(devOnly ? [] : [resolve(homedir(), ".pi", "web", "extensions", "aiti-toolbox")]),
+  ...(prodOnly ? [] : [resolve(devExtensionsRepo(), "aiti-toolbox")]),
+  ...(devOnly ? [] : [resolve(prodExtensionsRepo(), "aiti-toolbox")]),
 ];
 
 for (const target of targets) {

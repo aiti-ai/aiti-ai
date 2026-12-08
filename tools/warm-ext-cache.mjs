@@ -42,9 +42,11 @@ if (args.includes("--help") || args.includes("-h")) {
 // ---------- webRoot / cacheDir（与 pi-web lib/ext/data-dir.ts 同语义）----------
 function webRoot() {
   if (argOf("--web-root")) return resolve(argOf("--web-root"));
-  return process.env.PI_WEB_DEV_DIST === "1" || args.includes("--dev")
-    ? join(homedir(), ".pi", "web-dev")
-    : join(homedir(), ".pi", "web");
+  if (process.env.PI_WEB_DEV_DIST === "1" || args.includes("--dev")) {
+    const devSuffix = (process.env.PI_WEB_DEV_DIR || "").trim();
+    return join(homedir(), ".pi", devSuffix ? `web-${devSuffix}` : "web-dev");
+  }
+  return join(homedir(), ".pi", "web");
 }
 const root = webRoot();
 const cacheDir = process.env.PI_WEB_JITI_CACHE_DIR || join(root, ".cache", "jiti");

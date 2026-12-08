@@ -15,9 +15,10 @@
 import { copyFileSync, existsSync, mkdirSync, readdirSync, statSync } from "node:fs";
 import { resolve, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { homedir } from "node:os";
 import { execSync, execFileSync } from "node:child_process";
 import { deployCommit } from "@aiti-ai/ext-shared/deploy-commit";
+
+import { deployTrees, prodExtensionsRepo } from "@aiti-ai/ext-shared/deploy-target";
 
 function copyDir(src, dst) {
   mkdirSync(dst, { recursive: true });
@@ -36,10 +37,9 @@ function copyDir(src, dst) {
 }
 
 const root = resolve(import.meta.dirname, "..");
-const extRepo = resolve(homedir(), ".pi", "web", "extensions");
+const extRepo = prodExtensionsRepo();
 const targets = [
-  resolve(homedir(), ".pi", "web", "extensions", "aiti-doc-center"),
-  resolve(homedir(), ".pi", "web-dev", "extensions", "aiti-doc-center"),
+  ...deployTrees("aiti-doc-center").map((t) => t.dir),
 ];
 const files = ["index.ts", "doc-core.ts", "lib/ignore-semantics.ts", "package.json"];
 const optionalDirs = ["dist", "skills"];

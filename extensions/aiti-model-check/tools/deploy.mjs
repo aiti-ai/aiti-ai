@@ -13,16 +13,16 @@
  */
 import { copyFileSync, cpSync, mkdirSync, existsSync } from "node:fs";
 import { resolve } from "node:path";
-import { homedir } from "node:os";
 import { execSync } from "node:child_process";
 import { deployCommit } from "@aiti-ai/ext-shared/deploy-commit";
 
+import { deployTrees, prodExtensionsRepo } from "@aiti-ai/ext-shared/deploy-target";
+
 const root = resolve(import.meta.dirname, ".."); // pi-web-ext/aiti-model-check
 const targets = [
-  resolve(homedir(), ".pi", "web", "extensions", "aiti-model-check"),
-  resolve(homedir(), ".pi", "web-dev", "extensions", "aiti-model-check"),
+  ...deployTrees("aiti-model-check").map((t) => t.dir),
 ];
-const extRepo = resolve(homedir(), ".pi", "web", "extensions");
+const extRepo = prodExtensionsRepo();
 
 // 0) 客户端 bundle 构建（client/src/*.tsx → client/aiti-model-check-client.mjs）
 console.log("[deploy] 构建 JSX client bundle…");

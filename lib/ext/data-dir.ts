@@ -19,25 +19,45 @@ import { existsSync, mkdirSync } from "fs";
 import { homedir } from "os";
 import { join, resolve } from "path";
 
+/** Whitespace-only env values behave like unset (same rule as ext-shared/paths.ts). */
+const nonEmpty = (value: string | undefined): string | undefined => {
+  const trimmed = value?.trim();
+  return trimmed ? trimmed : undefined;
+};
+
+/** Dev directory suffix: `web-dev`, or `web-<PI_WEB_DEV_DIR>` for side-by-side dev instances. */
+export function devRootSuffix(): string {
+  const tag = (process.env.PI_WEB_DEV_DIR ?? "").trim();
+  return tag ? `web-${tag}` : "web-dev";
+}
+
+/** Production web root (`~/.pi/web`). */
+export function prodWebRoot(): string {
+  return join(homedir(), ".pi", "web");
+}
+
+/** Dev web root (`~/.pi/web-dev`, or `~/.pi/web-<PI_WEB_DEV_DIR>`). */
+export function devWebRoot(): string {
+  return join(homedir(), ".pi", devRootSuffix());
+}
+
 /** Dev instance root (PI_WEB_DEV_DIST=1) — isolated from production extensions, avoiding shared loading/runtime state. */
 export function webRoot(): string {
-  return process.env.PI_WEB_DEV_DIST === "1"
-    ? join(homedir(), ".pi", "web-dev")
-    : join(homedir(), ".pi", "web");
+  return process.env.PI_WEB_DEV_DIST === "1" ? devWebRoot() : prodWebRoot();
 }
 
 export function extensionsRoot(): string {
-  return process.env.PI_WEB_EXTENSIONS_DIR || join(webRoot(), "extensions");
+  return nonEmpty(process.env.PI_WEB_EXTENSIONS_DIR) ?? join(webRoot(), "extensions");
 }
 
 /** App program directory (explicitly injected when spawning bin/pi-web.js; falls back to process.cwd() in dev mode). */
 export function pkgDir(): string {
-  return process.env.PI_WEB_PKG_DIR || process.cwd();
+  return nonEmpty(process.env.PI_WEB_PKG_DIR) ?? process.cwd();
 }
 
 /** Bundled extensions root (baseline shipped with the package, fallback tier). */
 export function bundledExtensionsRoot(): string {
-  return process.env.PI_WEB_BUNDLED_EXTENSIONS_DIR || join(pkgDir(), "extensions");
+  return nonEmpty(process.env.PI_WEB_BUNDLED_EXTENSIONS_DIR) ?? join(pkgDir(), "extensions");
 }
 
 /**
@@ -73,7 +93,7 @@ export function extraExtensionsRoots(): string[] {
 }
 
 export function dataRoot(): string {
-  return process.env.PI_WEB_DATA_DIR || join(webRoot(), "data");
+  return nonEmpty(process.env.PI_WEB_DATA_DIR) ?? join(webRoot(), "data");
 }
 
 /**
@@ -86,7 +106,7 @@ export function dataRoot(): string {
  * next access (cache contract).
  */
 export function jitiCacheDir(): string {
-  return process.env.PI_WEB_JITI_CACHE_DIR || join(webRoot(), ".cache", "jiti");
+  return nonEmpty(process.env.PI_WEB_JITI_CACHE_DIR) ?? join(webRoot(), ".cache", "jiti");
 }
 
 /** Resolve (and create) the data directory for one extension. */

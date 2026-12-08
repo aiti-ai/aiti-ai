@@ -30,6 +30,8 @@ import * as net from "node:net";
 import { homedir } from "node:os";
 import { randomUUID } from "node:crypto";
 
+import { extDir } from "@aiti-ai/ext-shared/paths";
+
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), {
   status,
   headers: { "content-type": "application/json", "cache-control": "no-store" },
@@ -1652,7 +1654,7 @@ export default {
       // Data layering (config/cache): everything this extension keeps in its own dataDir is runtime state
       // (pid/socket/logs/acp/instance registry) → the cache area;
       // fallback: PI_WEB_DATA_DIR wins (Docker/Windows keep the data root apart from ~/.pi); unset = the legacy ~/.pi/web/data behavior
-      const cacheRoot = (ctx && ctx.cacheDir) || path.join(process.env.PI_WEB_DATA_DIR || path.join(homedir(), ".pi", "web", "data"), "aiti-channels", "cache");
+      const cacheRoot = (ctx && ctx.cacheDir) || extDir("aiti-channels").cache;
       // Data layering (config/state/cache): runtime state (pid/socket/logs/acp/instance registry) → cache;
       // msg-log (history) → state/ (see lib/manager.ts); legacy migration is handled by a one-off script (no baggage carried).
       m.setDataDir(cacheRoot);

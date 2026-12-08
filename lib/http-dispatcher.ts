@@ -1,9 +1,10 @@
 import { EventEmitter } from "node:events";
-import { homedir } from "node:os";
 import { join } from "node:path";
-import { fileURLToPath } from "node:url";
 import * as undici from "undici";
+import { defaultAgentDir } from "./pi-agent-dir.ts";
 import { readRegularFileText } from "./regular-file.ts";
+
+export { defaultAgentDir };
 
 export const DEFAULT_HTTP_IDLE_TIMEOUT_MS = 300_000;
 
@@ -51,36 +52,12 @@ export function parseHttpProxy(value: unknown): string | undefined {
     return undefined;
   }
 }
-
 /**
- * The agent directory pi keeps its global `settings.json` in, resolved as pi's
- * `getAgentDir()` resolves it. It is resolved here instead of through the SDK
- * because this module runs in Next.js instrumentation: importing the SDK there
- * costs about a second of startup time, while `undici` costs a tenth of one.
+ * pi's agent directory, resolved as pi's `getAgentDir()` resolves it. The
+ * implementation lives in `pi-agent-dir.ts` so every host feature shares one
+ * normalizePath (see that module's header); this re-export keeps the historical
+ * import path working.
  */
-export function defaultAgentDir(): string {
-  let configured = process.env.PI_CODING_AGENT_DIR;
-  if (!configured) return join(homedir(), ".pi", "agent");
-
-  // pi's normalizePath(): Git Bash, MSYS, Cygwin and WSL drive paths on
-  // Windows, then `~`, then file: URLs. The value is not trimmed.
-  if (process.platform === "win32") configured = windowsShellPath(configured);
-  if (configured === "~") return homedir();
-  if (configured.startsWith("~/") || (process.platform === "win32" && configured.startsWith("~\\"))) {
-    return join(homedir(), configured.slice(2));
-  }
-  if (/^file:\/\//.test(configured)) return fileURLToPath(configured);
-  return configured;
-}
-
-/** pi's normalizeWindowsShellPath(): `/c/x`, `/mnt/c/x`, `/cygdrive/c/x` to `C:\x`. */
-function windowsShellPath(path: string): string {
-  if (!path.startsWith("/") || path.startsWith("//") || path.includes("\\")) return path;
-  const match = path.match(/^\/(?:mnt\/|cygdrive\/)?([a-z])(?:\/(.*))?$/i);
-  if (!match) return path;
-  return `${match[1].toUpperCase()}:\\${match[2]?.replaceAll("/", "\\") ?? ""}`;
-}
-
 function readSettingsFile(agentDir: string): Record<string, unknown> {
   try {
     const text = readRegularFileText(join(agentDir, "settings.json"));
