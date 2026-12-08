@@ -64,6 +64,14 @@ import {
 // Queue mirror (single source of truth for this session's steering/follow-up drafts)
 import { TuiQueueProvider } from "./pi-queue";
 
+/** Bridge info logs (forwarding traces, load notices) are silent by default:
+ *  the TUI must stay clean. Set PI_WEB_BRIDGE_DEBUG=1 when diagnosing the bridge.
+ *  Errors and config warnings stay visible regardless. */
+const DEBUG_LOG = process.env.PI_WEB_BRIDGE_DEBUG === "1";
+const logDebug = (...args: unknown[]): void => {
+  if (DEBUG_LOG) console.log(...args);
+};
+
 // ── Protocol constants (aligned with aiti-attach-agent) ────────────────────────────────
 const FORWARDED_EVENTS = [
   "message_start", "message_update", "message_end",
@@ -328,7 +336,7 @@ function installQueueCapture(provider: { setSessionGetter(fn: () => unknown): vo
     try {
       const bundleDir = findBundleDir();
       if (!bundleDir) {
-        console.log("[pi-web-bridge] queue capture: pi bundle dir not found — queue mutations unavailable (list only)");
+        logDebug("[pi-web-bridge] queue capture: pi bundle dir not found — queue mutations unavailable (list only)");
         return;
       }
       const chunksDir = join(bundleDir, "chunks");
@@ -348,7 +356,7 @@ function installQueueCapture(provider: { setSessionGetter(fn: () => unknown): vo
         } catch { /* chunk not importable standalone */ }
       }
       if (!mode) {
-        console.log("[pi-web-bridge] queue capture: InteractiveMode not found in bundle — queue mutations unavailable (list only)");
+        logDebug("[pi-web-bridge] queue capture: InteractiveMode not found in bundle — queue mutations unavailable (list only)");
         return;
       }
       const proto = mode.prototype;
@@ -363,13 +371,13 @@ function installQueueCapture(provider: { setSessionGetter(fn: () => unknown): vo
             captured.instance = this as never;
             const s = this.session as Record<string, unknown> | undefined;
             const ok = Boolean(s) && typeof s!.getSteeringMessages === "function" && typeof s!.clearQueue === "function";
-            console.log(`[pi-web-bridge] queue capture: live session bound (queue API ${ok ? "available" : "missing"})`);
+            logDebug(`[pi-web-bridge] queue capture: live session bound (queue API ${ok ? "available" : "missing"})`);
           }
           return (orig as (...a: unknown[]) => unknown).apply(this, args);
         };
       }
     } catch (e) {
-      console.log(`[pi-web-bridge] queue capture failed (list only): ${e instanceof Error ? e.message : String(e)}`);
+      logDebug(`[pi-web-bridge] queue capture failed (list only): ${e instanceof Error ? e.message : String(e)}`);
     }
   })();
 }
@@ -382,7 +390,7 @@ export default function (pi: ExtensionAPI) {
   // no second auto-bridge socket). See registration-guard.mjs.
   const duplicate = checkDuplicateRegistration({ selfUrl: import.meta.url });
   if (duplicate.standDown) {
-    console.log("[pi-web-bridge] skipping duplicate load (" + duplicate.reason + ")");
+    logDebug("[pi-web-bridge] skipping duplicate load (" + duplicate.reason + ")");
     return;
   }
 
@@ -425,10 +433,10 @@ export default function (pi: ExtensionAPI) {
     (k) => k.startsWith("PI_WEB_")
       && k !== "PI_WEB_BRIDGE_AUTO" && k !== "PI_WEB_BRIDGE_BASE"
       && k !== "PI_WEB_BRIDGE_PORT" && k !== "PI_WEB_BRIDGE_LANG"
-      && k !== "PI_WEB_IDLE_TIMEOUT_MS",
+      && k !== "PI_WEB_IDLE_TIMEOUT_MS" && k !== "PI_WEB_BRIDGE_DEBUG",
   );
   if (!HEADLESS_AUTO && (IN_PI_WEB_HOST || HOST_ENV)) {
-    console.log("[pi-web-bridge] skipping /web registration (in-process pi-web agent — this extension only registers in TUI sessions)");
+    logDebug("[pi-web-bridge] skipping /web registration (in-process pi-web agent — this extension only registers in TUI sessions)");
     return;
   }
   let server: Server | null = null;
@@ -624,7 +632,7 @@ export default function (pi: ExtensionAPI) {
       try {
         const base = process.env.PI_WEB_BRIDGE_BASE || "";
         await runWeb(`--attach --no-spawn --no-open${base ? ` --base ${base}` : ""}`, ctx);
-        console.log(`[pi-web-bridge] auto-bridge started (${HEADLESS_AUTO ? "headless subagent" : "CLI"} mode, registered in registry)`);
+        logDebug(`[pi-web-bridge] auto-bridge started (${HEADLESS_AUTO ? "headless subagent" : "CLI"} mode, registered in registry)`);
         idleArm(); // idle clock starts once the bridge is up (CLI_AUTO only; 0 disables / no-op otherwise)
       } catch (e) {
         console.error("[pi-web-bridge] auto-bridge failed:", e instanceof Error ? e.message : String(e));
@@ -643,7 +651,7 @@ export default function (pi: ExtensionAPI) {
           if (registeredFile) await unregisterBridge(registeredFile);
           await registerBridge(file);
           registeredFile = file;
-          console.log("[pi-web-bridge] session switched → registry re-registered (socket reused)");
+          logDebug("[pi-web-bridge] session switched → registry re-registered (socket reused)");
         }
         idlePoke(); // session switch (/new, /resume) = activity signal
       } catch (e) {
@@ -965,7 +973,7 @@ export default function (pi: ExtensionAPI) {
         // (CLI_AUTO has a TUI too, so the menu is fine; only headless subagents
         // short-circuit to console)
         if (bridgeUrl) {
-          if (HEADLESS_AUTO) { console.log(`[pi-web-bridge] already running: ${bridgeUrl}`); return; }
+          if (HEADLESS_AUTO) { logDebug(`[pi-web-bridge] already running: ${bridgeUrl}`); return; }
           const act = await ctx.ui.select(S.runningTitle(bridgeUrl), [
             S.openBrowser,
             S.noOpenBrowser,
@@ -1080,7 +1088,7 @@ export default function (pi: ExtensionAPI) {
               else others.push({ sock: c, ids });
             }
             const candidates = [...matched, ...others];
-            console.log(`[pi-web-bridge] relay → ${tool} | clients=${clients.size} candidates=matched${matched.length}+other${others.length} | pageId=${pid ?? "-"}`);
+            logDebug(`[pi-web-bridge] relay → ${tool} | clients=${clients.size} candidates=matched${matched.length}+other${others.length} | pageId=${pid ?? "-"}`);
             if (candidates.length === 0) return reject(new Error("relay: no rpc peer has registered pages"));
             const attempt = (idx: number): Promise<unknown> => {
               if (idx >= candidates.length) return Promise.reject(new Error("relay: all candidate peers failed to answer"));
@@ -1137,7 +1145,7 @@ export default function (pi: ExtensionAPI) {
                 if (cmd.type === "aiti_pages") {
                   const pages = Array.isArray(cmd.pages) ? cmd.pages : [];
                   relayPages.set(socket, new Set(pages.map((p) => String((p as { pageId?: unknown }).pageId ?? "")).filter(Boolean)));
-                  console.log(`[pi-web-bridge] aiti_pages ← via=${String(cmd.via ?? "?")} pages=${pages.length}`);
+                  logDebug(`[pi-web-bridge] aiti_pages ← via=${String(cmd.via ?? "?")} pages=${pages.length}`);
                   continue;
                 }
                 // ② Reverse-RPC responses (id=rr*) → route to relayPending; everything
