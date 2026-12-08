@@ -49,7 +49,7 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { createServer, type Server, type Socket } from "node:net";
 import { readFile } from "node:fs/promises";
-import { existsSync, readdirSync, realpathSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync, realpathSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { platform } from "node:os";
@@ -374,7 +374,22 @@ function installQueueCapture(provider: {
         if (files.length === 0) files = readdirSync(chunksDir).filter((f) => f.endsWith(".js"));
 
         let mode: { prototype: Record<string, unknown> } | null = null;
-        for (const f of files) {
+        // Pick the chunk by CONTENT first: importing an arbitrary chunk can execute its
+        // side effects (some carry provider setup with top-level awaits), which has been
+        // observed to leave the capture stuck before it ever reached the right module.
+        // The chunk that defines InteractiveMode was already loaded by the CLI, so its
+        // import is a cache hit.
+        const pickByContent = (): string | null => {
+          for (const f of files) {
+            try {
+              const text = readFileSync(join(chunksDir, f), "utf8");
+              if (text.includes("getAllQueuedMessages") && text.includes("InteractiveMode")) return f;
+            } catch { /* unreadable chunk */ }
+          }
+          return null;
+        };
+        const ordered = [pickByContent(), ...files].filter((f): f is string => Boolean(f));
+        for (const f of [...new Set(ordered)]) {
           try {
             const mod = await import(pathToFileURL(join(chunksDir, f)).href);
             const candidate = (mod as Record<string, unknown>).InteractiveMode;
