@@ -10,6 +10,7 @@ const { I18nProvider } = await jiti.import("@/hooks/useI18n");
 const { NewSessionContextBar } = await jiti.import("./NewSessionContextBar.tsx");
 const source = await readFile(new URL("./NewSessionContextBar.tsx", import.meta.url), "utf8");
 const chatWindowSource = await readFile(new URL("./ChatWindow.tsx", import.meta.url), "utf8");
+const updateCenterSource = await readFile(new URL("./UpdateCenterDialog.tsx", import.meta.url), "utf8");
 const css = await readFile(new URL("../app/globals.css", import.meta.url), "utf8");
 const contextSource = await readFile(new URL("../lib/new-session-context.ts", import.meta.url), "utf8");
 
@@ -89,20 +90,27 @@ test("the bar sits in the empty page's header row, after the brand, only while i
   const hero = chatWindowSource.slice(start, chatWindowSource.indexOf("{chatInputElement}", start));
   // The versions first (floated right of the first line), then the brand and the bar.
   // 合并适配：本地保留内联样式骨架（无 new-session-hero* 类名），顺序契约不变：
-  // 图标+品牌（含 update link）→ bar → 版本号（右浮列）。
+  // Icon + brand (including the update pill) → bar → version label (right-floated column).
   // 合并适配：顺序契约（品牌行 → bar → 版本浮列）按合并形态聚焦断言
-  assert.match(hero, /<Image src=\{withBasePath\("\/icons\/apple-touch-icon\.png"\)\}[\s\S]*?<NewSessionUpdateLink[\s\S]*?<\/div>\s*\{newSessionContextBar\}/);
+  assert.match(hero, /<Image src=\{withBasePath\("\/icons\/apple-touch-icon\.png"\)\}[\s\S]*?<UpdateStatusPill cwd=\{newSessionCwd \?\? ""\} \/>[\s\S]*?<\/div>\s*\{newSessionContextBar\}/);
   assert.match(hero, /\{newSessionContextBar\}[\s\S]*?NEXT_PUBLIC_APP_VERSION/);
   assert.equal((chatWindowSource.match(/newSessionContextBar\}/g) ?? []).length, 1);
 });
 
-test("the update check runs once per page, so a later header has the link in its first paint", () => {
-  assert.match(chatWindowSource, /let appUpdateCheck: Promise<AppUpdateResponse \| null> \| null = null;\s*let appUpdateFound: AppUpdateResponse \| null = null;/);
-  assert.match(chatWindowSource, /appUpdateCheck \?\?= fetch\(apiUrl\("\/api\/app-update"\)\)/); // 合并：fetch 走 apiUrl（basePath）
-  // A failure is forgotten: a later header asks again.
-  assert.match(chatWindowSource, /\.catch\(\(\) => \{[^}]*appUpdateCheck = null;\s*return null;/);
-  assert.match(chatWindowSource, /useState<AppUpdateResponse \| null>\(\(\) => appUpdateFound\);/);
-  assert.match(chatWindowSource, /if \(appUpdateFound\) return;\s*let cancelled = false;/);
+test("the update check runs once per page, in the pill that owns the update center", () => {
+  // The three-source check moved out of ChatWindow into the update center; the
+  // page-level singleton keeps a later header from re-asking (and from growing
+  // a pill in its first paint).
+  assert.match(updateCenterSource, /let summaryCheck: Promise<UpdateSummaryState> \| null = null;\s*let summaryValue: UpdateSummaryState \| null = null;/);
+  assert.match(updateCenterSource, /summaryCheck \?\?= checkUpdateSummary\(cwd\)/);
+  assert.match(updateCenterSource, /useState<UpdateSummaryState \| null>\(\(\) => summaryValue\);/);
+  assert.match(updateCenterSource, /if \(summaryValue\) return;\s*let cancelled = false;/);
+  // Every source is asked through apiUrl (basePath deployments).
+  assert.match(updateCenterSource, /fetch\(apiUrl\("\/api\/app-update"\)/);
+  assert.match(updateCenterSource, /apiUrl\(`\/api\/extensions\/aiti-extman\/updates\$\{force \? "\?force=1" : ""\}`\)/);
+  assert.match(updateCenterSource, /apiUrl\(`\/api\/pi-update\?\$\{query\}`\)/);
+  // No polling: one check per page, one forced re-check when the dialog opens.
+  assert.doesNotMatch(updateCenterSource, /setInterval|setTimeout\(\s*\(\)\s*=>\s*void loadAll/);
 });
 
 test("client code stays parseable by Safari 16.2 and its CSS flat", () => {
