@@ -32,4 +32,4 @@ Requires `aiti-editor` (the multi-editor arbitration host) + Docker.
 
 ## License
 
-AGPL-3.0
+MIT (this extension). OnlyOffice DocumentServer itself is AGPL-3.0 and runs as a separate container that you pull and host — it is not distributed with this package.

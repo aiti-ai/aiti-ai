@@ -1,6 +1,6 @@
 # Extensions
 
-<!-- bundled-extensions: 77 -->
+<!-- bundled-extensions: 76 -->
 
 The extension system is this fork's largest addition over upstream pi-web. It turns the browser
 UI into a host: extensions ship inside the npm package, live in `~/.pi/web/extensions`, or come
