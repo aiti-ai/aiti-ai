@@ -672,3 +672,36 @@ test("the factory receives pi's keybindings manager, not an empty object", async
   assert.equal(seen.matches("\u001b[A", "tui.select.pageUp"), false);
   void pending;
 });
+
+test("a widget factory is rendered to lines and re-rendered on requestRender", async () => {
+  // rpiv-todo draws its live overlay with `setWidget(key, (tui, theme) => Component)`.
+  // An rpc subprocess has no terminal, so the bridge runs the factory on a headless TUI and
+  // forwards render(width) as lines; without this the overlay silently did nothing.
+  const writes = [];
+  const ui = {
+    ...baseUiContext(),
+    setWidget: (key, content, options) => { writes.push({ key, content, options }); },
+  };
+  const copy = __test.amendUiContext(ui, "channel");
+  let redraw = null;
+  let renders = 0;
+  const component = {
+    render: () => ["todo 1", `tick ${++renders}`],
+    dispose() {},
+  };
+  copy.setWidget("rpiv-todos", (tui) => {
+    redraw = tui.requestRender;
+    return component;
+  }, { placement: "belowEditor" });
+  assert.equal(writes.length, 1, "the first render is forwarded");
+  assert.deepEqual(writes[0].content, ["todo 1", "tick 1"]);
+  assert.equal(writes[0].key, "rpiv-todos");
+  redraw();
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  assert.equal(writes.length, 2, "a redraw request repaints, and only then");
+  assert.deepEqual(writes[1].content, ["todo 1", "tick 2"]);
+  // clearing goes through upstream's own path
+  copy.setWidget("rpiv-todos", undefined);
+  assert.equal(writes.length, 3);
+  assert.equal(writes[2].content, undefined);
+});
