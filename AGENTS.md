@@ -170,6 +170,14 @@ app/api/
   extensions/reload/route.ts       POST hot reload (shutdown → loadAll → startAll)
 ```
 
+### Loading install-tree code from a route
+
+`next build` rewrites `createRequire(...)` into a stub that throws `MODULE_NOT_FOUND`, so a route that loads a file living outside the bundle graph (`bin/*.js`, the SDK's `dist/` entry points) works under `next dev` and dies in the built server. `bin/pi-web-update.js` and `bin/bundled-extensions-reconcile.js` both hit this: the reconcile retry answered 500 in every npm/archive install, and the update route silently degraded to install mode `other` (2026-12-07).
+
+- `require()`: use `getRuntimeRequire()` from `lib/runtime-require.ts` — it takes the real `module.createRequire` through `process.getBuiltinModule`, which the bundler leaves alone. `lib/runtime-require.test.mjs` fails on a direct `createRequire` in `app/`.
+- `import()`: mark the call `/* webpackIgnore: true */ /* turbopackIgnore: true */` and pass a `pathToFileURL()` href (`lib/ext/loader.ts`, `lib/extension-ui-theme.ts`).
+- `spawn`/`execFile` on a script path is unaffected — the child process resolves it at runtime.
+
 ---
 
 ## Topic Notes
