@@ -189,7 +189,7 @@ export class HandleSessionAdapter implements WrappedSessionLike {
    * wins, one write at a time) and never block the event path.
    */
   private persistBackendQueue(snapshot: { steering: string[]; followUp: string[] }): void {
-    if (!this.queueSidecarFile) return;
+    if (!this.sidecarPath()) return;
     this.pendingQueueSnapshot = snapshot;
     if (this.queueSnapshotWriting) return;
     this.queueSnapshotWriting = true;
@@ -206,8 +206,22 @@ export class HandleSessionAdapter implements WrappedSessionLike {
     })();
   }
 
+  /** Sidecar key: the file passed at construction, else whatever the handle reports.
+   *  Adapters are also created from id-only resolution paths (no file in hand), and the
+   *  handle learns it from the backend's get_state. */
+  private sidecarPath(): string | undefined {
+    if (this.queueSidecarFile) return this.queueSidecarFile;
+    if (this.sidecarFromEvent) return this.sidecarFromEvent;
+    try {
+      const fromHandle = (this.handle as unknown as { getSessionFile?: () => string | undefined }).getSessionFile?.();
+      return fromHandle && fromHandle.endsWith(".jsonl") ? fromHandle : undefined;
+    } catch {
+      return undefined;
+    }
+  }
+
   private async writeQueueSidecar(groups: { steering: string[]; followUp: string[] }): Promise<void> {
-    const file = this.queueSidecarFile;
+    const file = this.sidecarPath();
     if (!file) return;
     // Attachments are not in the queue text; queueExport knows them (attach / pi / omp).
     let live: Array<{ kind?: string; text?: string; images?: Array<{ type?: unknown; data?: string; mimeType?: string }> }> = [];
@@ -234,6 +248,8 @@ export class HandleSessionAdapter implements WrappedSessionLike {
    *  queues need it (their queue dies with the backend process). */
   private readonly queueSidecarFile?: string;
   private pendingQueueSnapshot: { steering: string[]; followUp: string[] } | null = null;
+  /** Session file learned from a queue_update frame (the backend knows it best). */
+  private sidecarFromEvent?: string;
   private queueSnapshotWriting = false;
 
   constructor(handle: SessionHandle, sessionFile?: string) {
@@ -284,6 +300,11 @@ export class HandleSessionAdapter implements WrappedSessionLike {
     // Backend-owned queue → sidecar: the queue lives in the backend process and is lost
     // when that process restarts (see persistBackendQueue).
     if (type === "queue_update") {
+      // Backends that own their queue usually report the session file on the frame
+      // (adapters are also built from id-only paths that never see the file).
+      if (typeof event.sessionFile === "string" && event.sessionFile.endsWith(".jsonl")) {
+        this.sidecarFromEvent = event.sessionFile;
+      }
       this.persistBackendQueue({
         steering: Array.isArray(event.steering) ? (event.steering as unknown[]).map(String) : [],
         followUp: Array.isArray(event.followUp) ? (event.followUp as unknown[]).map(String) : [],
