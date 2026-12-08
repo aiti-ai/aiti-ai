@@ -65,6 +65,9 @@ export class TuiQueueProvider {
   private readonly deps: ProviderDeps;
   private sessionGet?: () => LiveSessionQueue | null;
   private captureState = "pending";
+  /** One mutation at a time: every mutation is clear-all + re-inject, so two of them
+   *  interleaving would each wipe the other's entries (same chain as remote-queue). */
+  private mutationChain: Promise<unknown> = Promise.resolve();
   /** Re-attempt the capture (memoized by the bridge): called when a queue command
    *  arrives before the live session was bound. */
   private retryCapture?: () => Promise<void>;
@@ -339,7 +342,14 @@ export class TuiQueueProvider {
    * `plan` runs BEFORE anything is cleared: a rejected index must not wipe the queue it
    * was supposed to reorder (the plan is the validator).
    */
-  private async mutate(plan: (cur: Groups) => Groups): Promise<{ before: Groups; after: Groups; at: Groups }> {
+  private mutate(plan: (cur: Groups) => Groups): Promise<{ before: Groups; after: Groups; at: Groups }> {
+    const run = () => this.runMutation(plan);
+    const result = this.mutationChain.then(run, run);
+    this.mutationChain = result.catch(() => undefined);
+    return result;
+  }
+
+  private async runMutation(plan: (cur: Groups) => Groups): Promise<{ before: Groups; after: Groups; at: Groups }> {
     const live = this.live()!;
     // No streaming gate: a non-empty queue on an idle session is the stalled-run case
     // (a run errored or was retried away while follow-ups waited) — exactly when the
@@ -349,17 +359,29 @@ export class TuiQueueProvider {
     const next = plan({ steering: [...at.steering], followUp: [...at.followUp] });
     const cleared = live.clearQueue();
     const before: Groups = { steering: cleared.steering.map(String), followUp: cleared.followUp.map(String) };
-    await this.reInject("steering", next.steering);
-    await this.reInject("followUp", next.followUp);
+    const failed = { steering: new Set<string>(), followUp: new Set<string>() };
+    const dropped = await this.reInject("steering", next.steering);
+    for (const text of dropped) failed.steering.add(text);
+    const droppedFollowUp = await this.reInject("followUp", next.followUp);
+    for (const text of droppedFollowUp) failed.followUp.add(text);
+    const survivors = {
+      steering: next.steering.filter((text) => !failed.steering.has(text)),
+      followUp: next.followUp.filter((text) => !failed.followUp.has(text)),
+    };
+    // Report what pi actually holds: a re-injection that failed must not leave a phantom
+    // row (the page, the sidecar and the attachment viewer all read this projection).
     this.mirror = [
-      ...next.steering.map((text) => this.entryOf("steering", text)),
-      ...next.followUp.map((text) => this.entryOf("followUp", text)),
+      ...survivors.steering.map((text) => this.entryOf("steering", text)),
+      ...survivors.followUp.map((text) => this.entryOf("followUp", text)),
     ];
-    this.notify(next);
-    return { before, after: next, at };
+    this.notify(survivors);
+    return { before, after: survivors, at };
   }
 
-  private async reInject(kind: QueueKind, texts: string[]): Promise<void> {
+  /** Re-inject one group; returns the texts pi refused (callers drop them so the
+   *  reported queue never lists an entry the backend does not hold). */
+  private async reInject(kind: QueueKind, texts: string[]): Promise<string[]> {
+    const dropped: string[] = [];
     for (const text of texts) {
       // Cross-kind lookup: convert moves an entry to the other group, its attachments
       // travel with the text (the mirror still holds it under the old kind).
@@ -367,9 +389,11 @@ export class TuiQueueProvider {
       try {
         await Promise.resolve(this.deps.injector.enqueue(text, deliverAsOf(kind), images));
       } catch {
+        dropped.push(text);
         /* best effort: a failed re-injection must not abort the rest of the queue */
       }
     }
+    return dropped;
   }
 
   private entryOf(kind: QueueKind, text: string): QueueEntry {

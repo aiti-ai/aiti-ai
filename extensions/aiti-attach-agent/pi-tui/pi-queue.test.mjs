@@ -215,7 +215,7 @@ test("镜像：入队去重 / 投递出队 / 自愈；图片标记随条目保�
   assert.deepEqual(provider.mirrorSnapshot(), { steering: [], followUp: [] });
 });
 
-test("重注入失败的一条不会被报成"还在队列里"（幽灵行）", async () => {
+test("重注入失败的一条不会被报成「还在队列里」（幽灵行）", async () => {
   const session = fakeSession({ followUp: ["keep", "boom"] });
   const enqueued = [];
   const provider = new TuiQueueProvider({
@@ -235,4 +235,17 @@ test("重注入失败的一条不会被报成"还在队列里"（幽灵行）", 
   const r = await provider.manage({ action: "move", kind: "followUp", from: 0, to: 1 });
   assert.deepEqual(r.followUp, ["keep"], "回复里不能出现后端并未持有的条目");
   assert.deepEqual(provider.mirrorSnapshot().followUp.map((e) => e.text), ["keep"]);
+});
+
+test("并发变更串行执行（每条都是 clear+重注入，交错会互相清空）", async () => {
+  const session = fakeSession({ followUp: ["a", "b", "c"] });
+  const { provider } = makeProvider({ session });
+  const [r1, r2] = await Promise.all([
+    provider.manage({ action: "move", kind: "followUp", from: 0, to: 2 }),
+    provider.manage({ action: "remove", kind: "followUp", index: 0 }),
+  ]);
+  // The second plan reads the queue the first one left behind, never a half-cleared one.
+  assert.deepEqual(r1.followUp, ["b", "c", "a"]);
+  assert.deepEqual(r2.followUp, ["c", "a"]);
+  assert.deepEqual(provider.textSnapshot().followUp, ["c", "a"]);
 });
