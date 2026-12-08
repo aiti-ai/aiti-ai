@@ -500,7 +500,7 @@ async function reconcileBundledExtensions(pkgDir) {
     const tail = (shell.stderr || shell.stdout || "").trim().split("\n").slice(-12).join("\n").slice(-1200);
     process.stderr.write(`[pi-web] bundled 扩展依赖 reconcile 失败（扩展将按缺失依赖降级）:\n${tail}\n`);
     clearProgress();
-    writeMarker(markerPath, { fingerprint, failed: true, at: new Date().toISOString(), error: tail });
+    writeMarker(markerPath, { fingerprint, failed: true, at: new Date().toISOString(), error: tail, registry: picked.registry });
     return { ran: true, installed: false, skipped: "failed", count: withDeps, reuse: Object.keys(reuse).length };
   }
   ensureReuseLinks(sharedRoot, pkgDir, reuse);
