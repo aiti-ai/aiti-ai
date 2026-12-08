@@ -2,7 +2,7 @@
 
 [English](https://github.com/aiti-ai/aiti-ai/blob/main/docker/README.md) | [中文](https://github.com/aiti-ai/aiti-ai/blob/main/docker/README.zh-CN.md) | [日本語](https://github.com/aiti-ai/aiti-ai/blob/main/docker/README.ja.md) | Русский
 
-**AITI Web** (`@aiti-ai/pi-web`) — браузерный рабочий стол для агента [pi coding agent](https://github.com/earendil-works/pi). Это форк апстримного [pi-web](https://github.com/agegr/pi-web), выросший в самостоятельный дистрибутив **aiti**, созданный для реального ежедневного использования: 63+ встроенных расширений (сессии и очереди, git-инструментарий, отладка через внедрение в страницы, мультиагентные бэкенды, туннели, голос) без установки по одному; движок остаётся pi (общие JSONL-сессии, та же локальная конфигурация).
+**AITI Web** (`@aiti-ai/pi-web`) — браузерный рабочий стол для агента [pi coding agent](https://github.com/earendil-works/pi). Это форк апстримного [pi-web](https://github.com/agegr/pi-web), выросший в самостоятельный дистрибутив **aiti**, созданный для реального ежедневного использования: 70+ встроенных расширений (сессии и очереди, git-инструментарий, отладка через внедрение в страницы, мультиагентные бэкенды, туннели, голос) без установки по одному; движок остаётся pi (общие JSONL-сессии, та же локальная конфигурация).
 
 Этот образ — самый быстрый способ запустить всё сразу: pi-web + все встроенные расширения + движок pi + Node/git + aiti-bridge в одном контейнере; `full` добавляет веб-рабочий стол (noVNC, Chrome/CDP), голос и туннели. История форка: [aiti.pw/guide/origin.html](https://aiti.pw/guide/origin.html).
 

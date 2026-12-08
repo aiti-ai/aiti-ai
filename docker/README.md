@@ -2,7 +2,7 @@
 
 English | [中文](https://github.com/aiti-ai/aiti-ai/blob/main/docker/README.zh-CN.md) | [日本語](https://github.com/aiti-ai/aiti-ai/blob/main/docker/README.ja.md) | [Русский](https://github.com/aiti-ai/aiti-ai/blob/main/docker/README.ru.md)
 
-**AITI Web** (`@aiti-ai/pi-web`) is a browser workbench for the [pi coding agent](https://github.com/earendil-works/pi). It is a fork of upstream [pi-web](https://github.com/agegr/pi-web) that grew into its own distribution — **aiti** — built for real daily use: 63+ bundled extensions (sessions & queues, git toolchain, page-injected debugging, multi-agent backends, tunnels, voice) with zero per-extension installs, while the engine stays pi (shared JSONL sessions, same local configuration).
+**AITI Web** (`@aiti-ai/pi-web`) is a browser workbench for the [pi coding agent](https://github.com/earendil-works/pi). It is a fork of upstream [pi-web](https://github.com/agegr/pi-web) that grew into its own distribution — **aiti** — built for real daily use: 70+ bundled extensions (sessions & queues, git toolchain, page-injected debugging, multi-agent backends, tunnels, voice) with zero per-extension installs, while the engine stays pi (shared JSONL sessions, same local configuration).
 
 This image is the fastest way to run all of it: pi-web + every bundled extension + the pi engine + Node/git + the aiti-bridge in one container; `full` adds a web desktop (noVNC, Chrome/CDP), speech and tunnels on top. The story behind the fork: [aiti.pw/guide/origin.html](https://aiti.pw/guide/origin.html).
 

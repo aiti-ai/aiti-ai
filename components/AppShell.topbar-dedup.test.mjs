@@ -87,7 +87,7 @@ test("the \"⋯\" app-center button sits after the session stats (existing layou
 //                            抵消容器预留 padding，容器为其 reserve 44px）
 //   renderChatToolbarActions → 仅窄屏 More 浮层面板内（medium 档由 fork 自绘行
 //                            renderTopbarItem + 测量溢出覆盖，无需上游行内平铺）
-// The written merge SOP lives in the private source workspace; the single-owner list is enforced here.
+// The single-owner list is enforced here; see docs/fork-divergences.md for the owned surfaces.
 // ════════════════════════════════════════════════════════════════════════════
 
 // 剥掉块注释与行注释后的代码行（调用点统计用；块注释续行如 "renderMainFileToggle(true),
