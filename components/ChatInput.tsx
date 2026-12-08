@@ -345,7 +345,9 @@ export interface ChatInputHandle {
   insertQuote: (text: string) => void;
   insertIfEmpty: (text: string) => void;
   replaceMessage: (message: UserMessage) => void;
-  prependText: (text: string) => void;
+  /** Recall queued text into the composer: recalled text first, whatever is typed stays below.
+   *  `images` are the attachments of the recalled entries (clear_queue returns them). */
+  prependText: (text: string, images?: Array<{ data: string; mimeType: string }>) => void;
   appendText: (text: string) => void;
   addImages: (files: File[]) => void;
   /** Restore an unsent draft (crash recovery) into the input box. */
@@ -2198,7 +2200,21 @@ const ChatInputInner = forwardRef<ChatInputHandle, Props>(function ChatInput({
         scrollTextareaCaretIntoView(ta);
       });
     },
-    prependText(text: string) {
+    prependText(text: string, images?: Array<{ data: string; mimeType: string }>) {
+      // Attachments of the recalled entries come back with the text: append them to
+      // whatever is already attached (a recall must not drop a queued image).
+      if (images?.length) {
+        const recalled = draftImagesToAttachedImages(images.map(({ data, mimeType }) => ({ data, mimeType })));
+        if (recalled.length > 0) {
+          // Same shape as processImageFiles: state AND ref, so a later submit/grant
+          // sees the recalled attachments (the ref is what the send path reads).
+          setAttachedImages((prev) => {
+            const next = [...prev, ...recalled].slice(0, MAX_ATTACHED_IMAGES);
+            attachedImagesRef.current = next;
+            return next;
+          });
+        }
+      }
       if (!text.trim()) return;
       const ta = textareaRef.current;
       const current = ta ? ta.value : value;

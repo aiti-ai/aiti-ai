@@ -67,6 +67,8 @@ export interface RemoteQueueManageResult {
   /** Parallel attachment markers (same indexes as the steering/followUp arrays) — queue-row icons. */
   steeringHasImages?: boolean[];
   followUpHasImages?: boolean[];
+  /** clear only: attachments of the cleared entries (the recall-all path restores them). */
+  images?: RemoteQueueImage[];
   entry?: { text: string; images?: RemoteQueueImage[] };
   /** Returned by remove (aligns with the backend-queue / pi-web core QueueTrashItem text field). */
   removed?: { text: string };
@@ -329,14 +331,20 @@ export function createRemotePiQueueSupport(opts: {
     switch (req.action) {
       case "clear": {
         // Remote-authoritative clear: the return value = the pre-clear text (i.e. "what was wiped";
-        // snapshot semantics do not apply here)
+        // snapshot semantics do not apply here). The mirror still holds the entries, so their
+        // attachments ride along: "recall all" restores text AND images into the composer.
         return await serialized(async () => {
           const framesBefore = frameSeq;
+          const clearedImages = [
+            ...mirror.steering.filter((e) => e.images?.length).flatMap((e) => e.images ?? []),
+            ...mirror.followUp.filter((e) => e.images?.length).flatMap((e) => e.images ?? []),
+          ];
           const cleared = await opts.clearRemote();
           if (frameSeq === framesBefore) mirror = { steering: [], followUp: [] };
           return {
             steering: (cleared.steering ?? []).map(String),
             followUp: (cleared.followUp ?? []).map(String),
+            ...(clearedImages.length > 0 ? { images: clearedImages } : {}),
             ...attachmentFlags(),
           };
         });

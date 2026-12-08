@@ -546,6 +546,8 @@ export class AttachSessionHandle {
     steeringHasImages?: boolean[];
     followUpHasImages?: boolean[];
     queueCapture?: string;
+    /** clear only: attachments of the cleared entries (recall-all restores them). */
+    images?: Array<{ type: "image"; data: string; mimeType: string }>;
     entry?: { text: string; images?: Array<{ type: "image"; data: string; mimeType: string }> };
     removed?: { text: string };
   }> {
