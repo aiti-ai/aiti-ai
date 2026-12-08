@@ -33,7 +33,7 @@
 
 import { createHash } from "node:crypto";
 import { spawnSync } from "node:child_process";
-import { closeSync, cpSync, existsSync, mkdirSync, openSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { closeSync, copyFileSync, cpSync, existsSync, mkdirSync, openSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { tmpdir } from "node:os";
@@ -94,6 +94,19 @@ function monacoFingerprint(vsDir) {
   return createHash("md5").update(readFileSync(f)).digest("hex").slice(0, 8);
 }
 
+// MIT requires the notice to travel with the assets: the packed extension carries the
+// AMD bundle only, so the license text is copied next to monaco/vs on every run.
+const MONACO_LICENSE_FILES = ["LICENSE", "ThirdPartyNotices.txt"];
+function copyMonacoLicenses(vsDir, extDir) {
+  const pkgRoot = resolve(vsDir, "..", "..");
+  const outDir = join(extDir, "monaco");
+  mkdirSync(outDir, { recursive: true });
+  for (const name of MONACO_LICENSE_FILES) {
+    const src = join(pkgRoot, name);
+    if (existsSync(src)) copyFileSync(src, join(outDir, name));
+  }
+}
+
 let cleanup = null;
 try {
   let srcVs = findLocalVs(extDir);
@@ -105,6 +118,7 @@ try {
   const fp = monacoFingerprint(srcVs);
   const stampFile = join(extDir, "monaco", ".version");
   const outVs = join(extDir, "monaco", "vs");
+  copyMonacoLicenses(srcVs, extDir);
   if (existsSync(stampFile) && readFileSync(stampFile, "utf8") === fp && existsSync(join(outVs, "loader.js"))) {
     console.log(`[materialize-monaco] assets up to date (${fp}) → skip`);
   } else {
