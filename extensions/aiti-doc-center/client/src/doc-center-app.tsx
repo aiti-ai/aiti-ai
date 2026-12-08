@@ -97,6 +97,76 @@ function Snippet({ text }: { text?: string }) {
   return <>{parts}</>;
 }
 
+/** Match column → short label (mirrors the backend explain.matched values). */
+const FIELD_LABEL: Record<string, string> = { title: "标题", headings: "小标题", tags: "标签", body: "正文", relpath: "路径" };
+const FIELD_LABEL_EN: Record<string, string> = { title: "title", headings: "headings", tags: "tags", body: "body", relpath: "path" };
+
+/** One-line ranking basis for a list row (the detail pane shows the full breakdown). */
+function ExplainLine({ ex }: { ex: any }) {
+  const zh = t("dc.explain") === "🔍 过程";
+  const label = zh ? FIELD_LABEL : FIELD_LABEL_EN;
+  const hits = (ex.matched || []).map((c: string) => label[c] || c);
+  const parts: string[] = [];
+  if (ex.relNorm !== undefined) parts.push("rel " + Number(ex.relNorm).toFixed(2));
+  parts.push("fresh " + Number(ex.fresh ?? 0).toFixed(2));
+  parts.push("rank " + Number(ex.rankNorm ?? 0).toFixed(2));
+  if (ex.plan) parts.push("plan");
+  // nameHit only drives the order under the rel sort (relpath 3 + title 2); elsewhere the
+  // matched chips already say which column hit, so it would be noise
+  if (ex.nameHit && ex.sort === "rel") parts.push("name " + ex.nameHit);
+  return (
+    <div style={{ display: "flex", gap: 5, alignItems: "center", marginTop: 3, fontSize: 10.5, color: "var(--text-muted)", flexWrap: "wrap" }}>
+      {hits.length > 0 && (
+        <span style={{ color: "#6366f1", border: "1px solid color-mix(in srgb, #6366f1 33%, transparent)", borderRadius: 4, padding: "0 4px", flexShrink: 0 }}>
+          {hits.join("+")}
+        </span>
+      )}
+      <span style={{ fontVariantNumeric: "tabular-nums" }}>{parts.join(" · ")}</span>
+      {ex.smartScore !== undefined && <span style={{ flexShrink: 0 }}>= {Number(ex.smartScore).toFixed(3)}</span>}
+    </div>
+  );
+}
+
+/** Detail pane: full breakdown (one row per signal + percentage bars). */
+function ExplainBlock({ ex }: { ex: any }) {
+  const zh = t("dc.explain") === "🔍 过程";
+  const label = zh ? FIELD_LABEL : FIELD_LABEL_EN;
+  const rows: { k: string; v: number }[] = [];
+  if (ex.relNorm !== undefined) rows.push({ k: "relNorm", v: Number(ex.relNorm) });
+  rows.push({ k: "fresh", v: Number(ex.fresh ?? 0) });
+  rows.push({ k: "rank", v: Number(ex.rankNorm ?? 0) });
+  if (ex.plan) rows.push({ k: "plan", v: 1 });
+  return (
+    <div style={{ marginTop: 8, paddingTop: 8, borderTop: "1px dashed var(--border)" }}>
+      <div style={{ fontSize: 10.5, color: "var(--text-muted)", marginBottom: 4 }}>{t("dc.explainHead")}</div>
+      {(ex.matched || []).length > 0 && (
+        <div style={{ fontSize: 11, marginBottom: 4 }}>
+          {t("dc.explainHits")}:{" "}
+          {(ex.matched || []).map((c: string) => (
+            <span key={c} style={chipStyle("#6366f1")}>{label[c] || c}</span>
+          ))}
+        </div>
+      )}
+      {rows.map((r) => (
+        <div key={r.k} style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 10.5, marginBottom: 2 }}>
+          <span style={{ width: 58, color: "var(--text-muted)", flexShrink: 0 }}>{r.k}</span>
+          <span style={{ flex: 1, height: 4, background: "var(--border)", borderRadius: 2, overflow: "hidden" }}>
+            <span style={{ display: "block", width: Math.max(2, Math.round(r.v * 100)) + "%", height: "100%", background: "#6366f1" }} />
+          </span>
+          <span style={{ width: 42, textAlign: "right", fontVariantNumeric: "tabular-nums", flexShrink: 0 }}>{r.v.toFixed(3)}</span>
+        </div>
+      ))}
+      {ex.bm25 !== undefined && (
+        <div style={{ fontSize: 10, color: "var(--text-muted)", marginTop: 3 }}>bm25 {ex.bm25}</div>
+      )}
+      {ex.smartScore !== undefined && (
+        <div style={{ fontSize: 10.5, marginTop: 3 }}>= <b>{Number(ex.smartScore).toFixed(4)}</b></div>
+      )}
+      <div style={{ fontSize: 10, color: "var(--text-muted)", marginTop: 3, wordBreak: "break-word" }}>{ex.formula}</div>
+    </div>
+  );
+}
+
 /** 方案状态（§2.2）：返回 [后缀, 徽标文案, 颜色]；未标注返回 null。 */
 function planStatusOf(tags: { key: string }[], planTag: string): [string, string, string] | null {
   for (const t of tags ?? []) {
@@ -221,6 +291,16 @@ function DocCenterDialog({ onClose, initialUnder, embedded }: { onClose: () => v
   const rootRef = useRef<HTMLDivElement | null>(null);
   const [dirFilter, setDirFilter] = useState("");
   const [sort, setSort] = useState("smart"); // 默认综合（时间×引用×方案加权，docs/aiti-doc-center-smart-ranking-plan.md）
+  // Ranking-explanation switch (explain=1): computed for the current page only, same cost class as snippets
+  const [showExplain, setShowExplain] = useState(() => {
+    try { return localStorage.getItem("aiti-doc-center:explain") === "1"; } catch { return false; }
+  });
+  const toggleExplain = useCallback(() => {
+    setShowExplain((v) => {
+      try { localStorage.setItem("aiti-doc-center:explain", v ? "0" : "1"); } catch { /* ignore */ }
+      return !v;
+    });
+  }, []);
   const [items, setItems] = useState<any[]>([]);
   const [total, setTotal] = useState(0);
   const [loading, setLoading] = useState(false);
@@ -250,6 +330,7 @@ function DocCenterDialog({ onClose, initialUnder, embedded }: { onClose: () => v
     try {
       const p = new URLSearchParams({ limit: String(limit), offset: String(offset), sort });
       if (q.trim()) { p.set("q", q.trim()); p.set("snippet", "1"); }
+      if (showExplain) p.set("explain", "1");
       for (const tg of tagSel) p.append("tag", tg);
       if (dirFilter) p.set("dir", dirFilter);
       if (under) p.set("under", under);
@@ -259,7 +340,7 @@ function DocCenterDialog({ onClose, initialUnder, embedded }: { onClose: () => v
       setItems((prev) => (append ? prev.concat(d.items || []) : d.items || []));
     } catch { if (liveRef.current) setItems([]); }
     finally { if (liveRef.current) setLoading(false); }
-  }, [q, tagSel, dirFilter, sort, under]);
+  }, [q, tagSel, dirFilter, sort, under, showExplain]);
   const renameTag = useCallback(async (key: string) => {
     const nk = await uiPrompt({ message: t("dc.renameTagPrompt"), value: key });
     if (!nk || nk === key) return;
@@ -341,7 +422,11 @@ function DocCenterDialog({ onClose, initialUnder, embedded }: { onClose: () => v
   const openDetail = async (id: number) => {
     try {
       const d = await fetch(API("/docs/" + id)).then((r) => r.json());
-      if (liveRef.current) setSel(d.doc || null);
+      if (liveRef.current) {
+        // carry the ranking breakdown over from the list row (detail payload is storage-only)
+        const ex = items.find((it) => it.id === id)?.explain;
+        setSel(d.doc ? { ...d.doc, explain: ex } : null);
+      }
     } catch { /* ignore */ }
   };
   // —— 详情操作：@ 引用 / @到新会话 / 打开（宿主公共接口 + pi-web:new-session 通道）——
@@ -530,6 +615,11 @@ function DocCenterDialog({ onClose, initialUnder, embedded }: { onClose: () => v
           <option value="rank">{t("dc.sortRank")}</option>
           <option value="title">{t("dc.sortTitle")}</option>
         </select>
+        <button onClick={toggleExplain} title={t("dc.explainTip")}
+          style={{ padding: "4px 7px", borderRadius: 6, fontSize: 11.5, cursor: "pointer", lineHeight: 1.35,
+            border: "1px solid " + (showExplain ? "#6366f1" : "var(--border)"),
+            background: showExplain ? "rgba(99,102,241,.14)" : "transparent",
+            color: showExplain ? "#6366f1" : "var(--text-muted)" }}>{t("dc.explain")}</button>
         {embedded && wsControls}
       </div>
 
@@ -610,6 +700,7 @@ function DocCenterDialog({ onClose, initialUnder, embedded }: { onClose: () => v
                           <Snippet text={it.snippet} />
                         </div>
                       )}
+                      {it.explain && <ExplainLine ex={it.explain} />}
                     </div>
                   );
                 })}
@@ -687,8 +778,7 @@ function DocCenterDialog({ onClose, initialUnder, embedded }: { onClose: () => v
             })()}
             <div style={{ display: "flex", flexWrap: "wrap", gap: 4, marginBottom: 8 }}>
               {sortTags(sel.tags).map((tg: any) => (
-                <span key={tg.source + tg.key} title={t("dc.source", { src: tg.source })} style={chipStyle(SOURCE_COLORS[tg.source] || "#64748b")}>
-                  #{tg.display}
+                <span key={tg.source + tg.key} title={t("dc.source", { src: tg.source })} style={chipStyle(SOURCE_COLORS[tg.source] || "#64748b")}>                  #{tg.display}
                 </span>
               ))}
             </div>
@@ -706,6 +796,7 @@ function DocCenterDialog({ onClose, initialUnder, embedded }: { onClose: () => v
                 ))}
               </>
             )}
+            {sel.explain && <ExplainBlock ex={sel.explain} />}
             {(sel.outlinks || []).length > 0 && (
               <>
                 <div style={secHead}>{t("dc.related", { n: sel.outlinks.length })}</div>
