@@ -52,5 +52,6 @@ test("the other commands keep their parsing", () => {
 test("the help text lists the pi command and its runtime override", () => {
   const help = getHelpText();
   assert.match(help, /^ {2}pi \[args\.\.\.\] {3,}Run the pi CLI bundled with this installation/m);
+  assert.match(help, /auto-starts the pi-web bridge/);
   assert.match(help, /PI_WEB_PI_CLI/);
 });
