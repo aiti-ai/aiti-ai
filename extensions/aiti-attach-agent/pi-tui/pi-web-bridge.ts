@@ -379,6 +379,7 @@ export function patchQueueCaptureMethods(
 ): { patched: string[]; skipped: string[] } {
   const patched: string[] = [];
   const skipped: string[] = [];
+  let latched = false;
   const MARK = "__aitiQueueCapture";
   if (proto[MARK]) return { patched, skipped: names }; // another load already wrapped
   for (const name of names) {
@@ -389,10 +390,15 @@ export function patchQueueCaptureMethods(
       continue;
     }
     proto[name] = function patchedQueueCapture(this: { session?: unknown }, ...args: unknown[]) {
-      try {
-        if (this && this.session) hooks.onInstance(this as { session?: unknown });
-      } catch {
-        /* capture is best effort: a failure here must never reach pi's repaint */
+      if (!latched) {
+        try {
+          if (this && this.session) hooks.onInstance(this as { session?: unknown });
+        } catch {
+          // Fail once and stop trying (the omp-feel pattern): a pathological session
+          // getter must not run on every repaint, and pi's method keeps working.
+          latched = true;
+          try { hooks.onState("capture-error"); } catch { /* ignore */ }
+        }
       }
       return (orig as (...a: unknown[]) => unknown).apply(this, args);
     };
@@ -439,11 +445,41 @@ function installQueueCapture(provider: {
     return null;
   };
 
+  /** Remember the live instance (its `session` is what the extension API withholds). */
+  const captureInstance = (instance: { session?: unknown }): void => {
+    const changed = (captured.instance as unknown) !== (instance as never);
+    captured.instance = instance as never;
+    if (!changed) return;
+    const s = instance.session as Record<string, unknown>;
+    const ok = typeof s.getSteeringMessages === "function" && typeof s.clearQueue === "function";
+    provider.setCaptureState(ok ? "bound" : "api-missing");
+    logDebug(`[pi-web-bridge] queue capture: live session bound (queue API ${ok ? "available" : "missing"})`);
+  };
+
   let run: Promise<void> | null = null;
   const ensure = (): Promise<void> => {
     if (run) return run;
     run = (async () => {
       try {
+        // pi's extension loader aliases "@earendil-works/pi-coding-agent" to the very
+        // module instance the CLI runs (the same trick pi-omp-feel documents), so the
+        // class we import IS the live one — no bundle archaeology needed. The chunk scan
+        // below stays as a fallback for loaders that do not alias.
+        let modeFromPackage: { prototype: Record<string, unknown> } | null = null;
+        try {
+          const pkg = (await import("@earendil-works/pi-coding-agent")) as Record<string, unknown>;
+          const candidate = pkg.InteractiveMode;
+          if (typeof candidate === "function") modeFromPackage = candidate as { prototype: Record<string, unknown> };
+        } catch { /* alias absent: fall back to the bundle scan */ }
+        if (modeFromPackage) {
+          const result = patchQueueCaptureMethods(modeFromPackage.prototype, {
+            onInstance: captureInstance,
+            onState: (state) => provider.setCaptureState(state),
+          });
+          provider.setCaptureState(result.patched.length > 0 ? "patched" : "no-methods");
+          if (result.patched.length === 0) logDebug("[pi-web-bridge] queue capture: package class has no queue methods");
+          return;
+        }
         const bundleDir = findBundleDir();
         if (!bundleDir) {
           provider.setCaptureState("no-bundle");
@@ -493,15 +529,7 @@ function installQueueCapture(provider: {
         }
         const proto = mode.prototype;
         const result = patchQueueCaptureMethods(proto, {
-          onInstance(instance) {
-            const changed = (captured.instance as unknown) !== (instance as never);
-            captured.instance = instance as never;
-            if (!changed) return;
-            const s = instance.session as Record<string, unknown>;
-            const ok = typeof s.getSteeringMessages === "function" && typeof s.clearQueue === "function";
-            provider.setCaptureState(ok ? "bound" : "api-missing");
-            logDebug(`[pi-web-bridge] queue capture: live session bound (queue API ${ok ? "available" : "missing"})`);
-          },
+          onInstance: captureInstance,
           onState: (state) => provider.setCaptureState(state),
         });
         if (result.patched.length === 0) {
