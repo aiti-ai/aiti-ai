@@ -884,7 +884,7 @@ export class PiSpawnHandle extends RpcChildHost {
     // only). Recorded before the request so the frame it triggers consumes them; a
     // turn that started instead of queuing drops the hint again (token-based).
     const sendQueued = async (frm: Record<string, unknown>, kind: "steer" | "followUp") => {
-      const hint = options?.images?.length ? this.rq.hintImages(kind, options.images) : undefined;
+      const hint = options?.images?.length ? this.rq.hintImages(kind, options.images, text) : undefined;
       try {
         const r = await this.request<{ disposition?: string }>(frm);
         if (r?.disposition !== "queued" && hint) this.rq.dropHint(kind, hint);
@@ -1094,7 +1094,7 @@ export class PiSpawnHandle extends RpcChildHost {
   }
 
   async steer(text: string, images?: unknown[]): Promise<void> {
-    const hint = images?.length ? this.rq.hintImages("steer", images) : undefined;
+    const hint = images?.length ? this.rq.hintImages("steer", images, text) : undefined;
     try {
       const res = await this.request<{ disposition?: string }>(
         { type: "steer", message: text, ...(images?.length ? { images } : {}) },
@@ -1109,7 +1109,7 @@ export class PiSpawnHandle extends RpcChildHost {
   }
 
   async followUp(text: string, images?: unknown[]): Promise<void> {
-    const hint = images?.length ? this.rq.hintImages("followUp", images) : undefined;
+    const hint = images?.length ? this.rq.hintImages("followUp", images, text) : undefined;
     try {
       const res = await this.request<{ disposition?: string }>(
         { type: "follow_up", message: text, ...(images?.length ? { images } : {}) },

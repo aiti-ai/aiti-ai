@@ -619,7 +619,13 @@ export class AgentSessionWrapper {
   private queueMirror: QueueEntry[] = [];
   private queueRecovery: QueueEntry[] = [];
   private queueTrash: QueueEntry[] = [];
-  private pendingQueueHints: Record<QueueKind, QueueImage[][]> = { steer: [], followUp: [], composer: [] };
+  /** Image hints for upcoming queue rows: keyed by the text they belong to, so a hint
+   *  cannot be consumed by an unrelated entry. A reorder/remove re-inject leaves hints
+   *  of its own behind (the reconciled entries already exist by text), and blind FIFO
+   *  matching made the NEXT real enqueue take one of those stale hints — it showed up
+   *  as a queued message that had lost its attachments. Text-less hints (template
+   *  expansion may rewrite the text) stay as a FIFO fallback. */
+  private pendingQueueHints: Record<QueueKind, Array<{ text?: string; images: QueueImage[] }>> = { steer: [], followUp: [], composer: [] };
   // Plan M: whether this run produced an assistant message carrying text.
   // agent_settled fires unconditionally (finally), while
   // getLastAssistantText() skips "aborted with no content" messages and falls
@@ -1185,8 +1191,30 @@ export class AgentSessionWrapper {
    * mirroring. pi reports queued messages by text only and template expansion
    * may rewrite the text, so hints are consumed FIFO per kind.
    */
-  private hintQueueImages(kind: QueueKind, images: QueueImage[] | undefined): void {
-    this.pendingQueueHints[kind].push(images && images.length > 0 ? images : []);
+  private hintQueueImages(kind: QueueKind, images: QueueImage[] | undefined, text?: string): void {
+    this.pendingQueueHints[kind].push({
+      ...(typeof text === "string" && text ? { text } : {}),
+      images: images && images.length > 0 ? images : [],
+    });
+  }
+
+  /** Take the hint for `text`: exact text first, then a text-less FIFO hint (template
+   *  expansion may rewrite the text). Blind FIFO let a re-inject's leftover hint attach
+   *  to the next real enqueue, which then showed up without its attachments. */
+  /** Drop the hint recorded for `text` (the send did not end up queued). */
+  private dropQueueHint(kind: QueueKind, text: string): void {
+    const queue = this.pendingQueueHints[kind];
+    const at = queue.findIndex((hint) => hint.text === text);
+    if (at >= 0) queue.splice(at, 1);
+  }
+
+  private takeQueueHint(kind: QueueKind, text: string): QueueImage[] | undefined {
+    const queue = this.pendingQueueHints[kind];
+    const exact = queue.findIndex((hint) => hint.text === text);
+    const at = exact >= 0 ? exact : queue.findIndex((hint) => hint.text === undefined);
+    if (at < 0) return undefined;
+    const [hint] = queue.splice(at, 1);
+    return hint?.images?.length ? hint.images : undefined;
   }
 
   /**
@@ -1206,7 +1234,7 @@ export class AgentSessionWrapper {
 
   /**
    * Sync the mirror with pi's authoritative queue (text-only). Bare entries pi
-   * reports that we have never mirrored consume image hints FIFO.
+   * reports that we have never mirrored take their image hint by text.
    */
   private reconcileQueue(steering: string[] | undefined, followUp: string[] | undefined): void {
     const rebuild = (kind: QueueKind, texts: string[] | undefined): QueueEntry[] => {
@@ -1220,7 +1248,7 @@ export class AgentSessionWrapper {
           used.add(match);
           return match;
         }
-        const entry = createQueueEntry(kind, text, this.pendingQueueHints[kind].shift());
+        const entry = createQueueEntry(kind, text, this.takeQueueHint(kind, text));
         used.add(entry);
         return entry;
       });
@@ -1234,7 +1262,7 @@ export class AgentSessionWrapper {
 
   /** Re-queue a recovered or imported entry into the live queue. */
   private async requeueEntry(entry: QueueEntry): Promise<void> {
-    this.hintQueueImages(entry.kind, entry.images);
+    this.hintQueueImages(entry.kind, entry.images, entry.text);
     try {
       if (entry.kind === "steer") {
         await this.inner.steer(entry.text, entry.images);
@@ -1260,9 +1288,12 @@ export class AgentSessionWrapper {
     );
     if (existing) return;
     this.queueMirror.push({ ...entry });
-    // No queue_update consumed the image hint (yet) — drop the one we pushed in
-    // requeueEntry so it cannot attach to an unrelated future entry.
-    this.pendingQueueHints[entry.kind].pop();
+    // No queue_update consumed the image hint (yet) — drop the one requeueEntry pushed
+    // for this entry so it cannot attach to an unrelated future row.
+    const hints = this.pendingQueueHints[entry.kind];
+    const at = hints.findIndex((hint) => hint.text === entry.text);
+    if (at >= 0) hints.splice(at, 1);
+    else hints.pop();
   }
 
   /**
@@ -1309,7 +1340,7 @@ export class AgentSessionWrapper {
     this.inner.clearQueue();
     this.pendingQueueHints = { steer: [], followUp: [], composer: [] };
     for (const e of rest) {
-      this.hintQueueImages(e.kind, e.images);
+      this.hintQueueImages(e.kind, e.images, e.text);
       if (e.kind === "steer") {
         await this.inner.steer(e.text, e.images?.length ? e.images : undefined);
       } else {
@@ -2388,11 +2419,15 @@ export class AgentSessionWrapper {
           // through inner.prompt() so they execute immediately, matching pi's
           // own behavior during compaction.
 
-          const queuesMessage = Boolean(streamingBehavior) && this.inner.isStreaming;
-          if (queuesMessage) {
-            // Record image attachments so they survive queue mirroring.
-            this.hintQueueImages(streamingBehavior === "followUp" ? "followUp" : "steer", promptImages);
-          }
+          // Record the attachment hint for ANY steer/follow-up send, not only when the
+          // wrapper believes it is streaming: pi can be mid-run while this flag lags (the
+          // run just started, or the wrapper missed the transition), and pi then queues the
+          // message anyway — skipping the hint made that row appear without its images.
+          // A submit that starts a turn instead drops the hint in preflightResult below.
+          const hintKind: QueueKind | undefined = streamingBehavior
+            ? (streamingBehavior === "followUp" ? "followUp" : "steer")
+            : undefined;
+          if (hintKind) this.hintQueueImages(hintKind, promptImages, text);
 
           let preflightAccepted = false;
           let preflightSettled = false;
@@ -2491,6 +2526,9 @@ export class AgentSessionWrapper {
               // rejected prompt never calls this and rejects `prompt` instead.
               preflightResult: (disposition) => {
                 if (disposition === "started") this.recordModelOnBranch();
+                // Not queued → the turn took the message (or an extension handled it):
+                // the hint would otherwise attach to a later, unrelated entry.
+                if (hintKind && disposition !== "queued") this.dropQueueHint(hintKind, text);
                 acceptPreflight();
               },
             });
@@ -3024,11 +3062,11 @@ export class AgentSessionWrapper {
         this.inner.clearQueue();
         this.pendingQueueHints = { steer: [], followUp: [], composer: [] };
         for (const e of newSteering) {
-          this.hintQueueImages("steer", e.images);
+          this.hintQueueImages("steer", e.images, e.text);
           await this.inner.steer(e.text, e.images?.length ? e.images : undefined);
         }
         for (const e of newFollowUp) {
-          this.hintQueueImages("followUp", e.images);
+          this.hintQueueImages("followUp", e.images, e.text);
           await this.inner.followUp(e.text, e.images?.length ? e.images : undefined);
         }
         this.queueMirror = [...newSteering, ...newFollowUp];
@@ -3075,11 +3113,11 @@ export class AgentSessionWrapper {
         this.inner.clearQueue();
         this.pendingQueueHints = { steer: [], followUp: [], composer: [] };
         for (const e of newSteering) {
-          this.hintQueueImages("steer", e.images);
+          this.hintQueueImages("steer", e.images, e.text);
           await this.inner.steer(e.text, e.images?.length ? e.images : undefined);
         }
         for (const e of newFollowUp) {
-          this.hintQueueImages("followUp", e.images);
+          this.hintQueueImages("followUp", e.images, e.text);
           await this.inner.followUp(e.text, e.images?.length ? e.images : undefined);
         }
         this.queueMirror = [...newSteering, ...newFollowUp];
@@ -3111,11 +3149,11 @@ export class AgentSessionWrapper {
         this.inner.clearQueue();
         this.pendingQueueHints = { steer: [], followUp: [], composer: [] };
         for (const e of newSteering) {
-          this.hintQueueImages("steer", e.images);
+          this.hintQueueImages("steer", e.images, e.text);
           await this.inner.steer(e.text, e.images?.length ? e.images : undefined);
         }
         for (const e of newFollowUp) {
-          this.hintQueueImages("followUp", e.images);
+          this.hintQueueImages("followUp", e.images, e.text);
           await this.inner.followUp(e.text, e.images?.length ? e.images : undefined);
         }
         this.queueMirror = [...newSteering, ...newFollowUp];
@@ -3158,11 +3196,11 @@ export class AgentSessionWrapper {
         this.inner.clearQueue();
         this.pendingQueueHints = { steer: [], followUp: [], composer: [] };
         for (const e of newSteering) {
-          this.hintQueueImages("steer", e.images);
+          this.hintQueueImages("steer", e.images, e.text);
           await this.inner.steer(e.text, e.images?.length ? e.images : undefined);
         }
         for (const e of newFollowUp) {
-          this.hintQueueImages("followUp", e.images);
+          this.hintQueueImages("followUp", e.images, e.text);
           await this.inner.followUp(e.text, e.images?.length ? e.images : undefined);
         }
         this.queueMirror = [...newSteering, ...newFollowUp];
@@ -3223,11 +3261,11 @@ export class AgentSessionWrapper {
         this.inner.clearQueue();
         this.pendingQueueHints = { steer: [], followUp: [], composer: [] };
         for (const e of newSteering) {
-          this.hintQueueImages("steer", e.images);
+          this.hintQueueImages("steer", e.images, e.text);
           await this.inner.steer(e.text, e.images?.length ? e.images : undefined);
         }
         for (const e of newFollowUp) {
-          this.hintQueueImages("followUp", e.images);
+          this.hintQueueImages("followUp", e.images, e.text);
           await this.inner.followUp(e.text, e.images?.length ? e.images : undefined);
         }
         this.queueMirror = [...newSteering, ...newFollowUp];
@@ -3334,11 +3372,11 @@ export class AgentSessionWrapper {
         this.inner.clearQueue();
         this.pendingQueueHints = { steer: [], followUp: [], composer: [] };
         for (const e of newSteering) {
-          this.hintQueueImages("steer", e.images);
+          this.hintQueueImages("steer", e.images, e.text);
           await this.inner.steer(e.text, e.images?.length ? e.images : undefined);
         }
         for (const e of newFollowUp) {
-          this.hintQueueImages("followUp", e.images);
+          this.hintQueueImages("followUp", e.images, e.text);
           await this.inner.followUp(e.text, e.images?.length ? e.images : undefined);
         }
         this.queueMirror = [...newSteering, ...newFollowUp];
@@ -3477,14 +3515,14 @@ export class AgentSessionWrapper {
 
       case "steer": {
         const steerImages = command.images as Array<{ type: "image"; data: string; mimeType: string }> | undefined;
-        this.hintQueueImages("steer", steerImages);
+        this.hintQueueImages("steer", steerImages, String(command.message ?? ""));
         await this.inner.steer(command.message as string, steerImages?.length ? steerImages : undefined);
         return null;
       }
 
       case "follow_up": {
         const followImages = command.images as Array<{ type: "image"; data: string; mimeType: string }> | undefined;
-        this.hintQueueImages("followUp", followImages);
+        this.hintQueueImages("followUp", followImages, String(command.message ?? ""));
         await this.inner.followUp(command.message as string, followImages?.length ? followImages : undefined);
         return null;
       }

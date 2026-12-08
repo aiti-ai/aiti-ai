@@ -344,7 +344,7 @@ export class OmpSpawnHandle extends RpcChildHost {
     // only). omp's prompt response carries the disposition too — drop the hint when
     // the turn started instead of queuing.
     const kind = options?.streamingBehavior === "steer" ? "steer" : "followUp";
-    const hint = options?.images?.length ? this.rq.hintImages(kind, options.images) : undefined;
+    const hint = options?.images?.length ? this.rq.hintImages(kind, options.images, text) : undefined;
     try {
       const res = await this.request<{ disposition?: string }>({
         type: "prompt",
@@ -396,7 +396,7 @@ export class OmpSpawnHandle extends RpcChildHost {
   }
 
   async steer(text: string, images?: unknown[]): Promise<void> {
-    const hint = images?.length ? this.rq.hintImages("steer", images) : undefined;
+    const hint = images?.length ? this.rq.hintImages("steer", images, text) : undefined;
     try {
       const res = await this.request<{ disposition?: string }>(
         { type: "steer", message: text, ...(images?.length ? { images } : {}) },
@@ -410,7 +410,7 @@ export class OmpSpawnHandle extends RpcChildHost {
   }
 
   async followUp(text: string, images?: unknown[]): Promise<void> {
-    const hint = images?.length ? this.rq.hintImages("followUp", images) : undefined;
+    const hint = images?.length ? this.rq.hintImages("followUp", images, text) : undefined;
     try {
       const res = await this.request<{ disposition?: string }>(
         { type: "follow_up", message: text, ...(images?.length ? { images } : {}) },
