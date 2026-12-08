@@ -490,10 +490,20 @@ async function runnerLaunch(stCli: string, argv: string[], extraEnv?: Record<str
   // the whole cgroup, copy included). KillMode=mixed keeps external stops
   // from reaching it; --collect reaps the unit when the assistant self-stops.
   const props = ["--property=KillMode=mixed", "--property=Type=forking"];
+  // systemd-run --uid=<user> starts the process with THAT account's home (from passwd),
+  // not ours. When the host runs with an overridden HOME (container, CI, a unit with
+  // Environment=HOME=), the launcher then waits in <ourHome>/.svc-assistant while the
+  // assistant writes <passwdHome>/.svc-assistant — the handoff looks like a timeout.
+  // Carry the directory-defining env explicitly so both sides agree.
+  const dirEnv = ["HOME", "USERPROFILE", "PI_CODING_AGENT_DIR", "PI_WEB_DATA_DIR", "PI_DIR"]
+    .map((k) => [k, process.env[k]])
+    .filter(([, v]) => typeof v === "string" && v !== "")
+    .map(([k, v]) => `${k}=${v}`);
   if (await (launchDeps.probeSudoFn || probeSudoNonInteractive)()) {
     let uid = "root";
     try { uid = userInfo().username || uid; } catch { /* keep root */ }
-    const setenvFlags = Object.entries(extraEnv || {}).map(([k, v]) => `--setenv=${k}=${v}`);
+    const merged = { ...Object.fromEntries(dirEnv.map((kv) => [kv.slice(0, kv.indexOf("=")), kv.slice(kv.indexOf("=") + 1)])), ...(extraEnv || {}) };
+    const setenvFlags = Object.entries(merged).map(([k, v]) => `--setenv=${k}=${v}`);
     const r = await (launchDeps.spawnRunnerFn || defaultSpawnRunner)(
       ["sudo", "-n", "systemd-run", `--unit=${unit}`, "--collect", ...props, ...setenvFlags, `--uid=${uid}`, ...full],
       {},
@@ -2249,10 +2259,20 @@ const ext = {
         // service identity: from the upgrade config's service block (managed form)
         let svcName = String(body.name || "piweb").replace(/[^\w.-]/g, "").slice(0, 48) || "piweb";
         let svcManager: string | undefined;
-        try {
-          const c = settings.upgradeConfig ? JSON.parse(readFileSync(settings.upgradeConfig, "utf8")) as Record<string, any> : null;
-          if (c?.service?.name) { svcName = c.service.name; svcManager = c.service.manager; }
-        } catch { /* config unreadable → sampled defaults */ }
+        const cfgCandidates = [
+          settings.upgradeConfig,
+          // the launcher's own generated config carries the manager too; without this
+          // fallback an unregister built from the panel pinned no manager and the flow
+          // fell back to the MANUAL plugin, leaving the unit file in place.
+          settings.upgradeConfig ? null : join(ctx.configDir || homeDir(), `assist-upgrade${genFlavor()}.generated.json`),
+        ].filter((x): x is string => !!x);
+        for (const cand of cfgCandidates) {
+          try {
+            const c = JSON.parse(readFileSync(cand, "utf8")) as Record<string, any>;
+            if (c?.service?.name) svcName = c.service.name;
+            if (c?.service?.manager) { svcManager = c.service.manager; break; }
+          } catch { /* try the next candidate */ }
+        }
         const cfgDir = ctx.configDir || homeDir();
         const outPath = join(cfgDir, `assist-${plan}${genFlavor()}.generated.json`);
         if (!svcManager && process.platform === "win32") {

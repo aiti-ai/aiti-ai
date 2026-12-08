@@ -1,12 +1,12 @@
 {
   "name": "@aiti-ai/aiti-updater",
-  "version": "0.1.6",
-  "description": "pi-web host upgrade panel — version state, two-phase (prefetch → commit) upgrades and service management via the service-tunnels API, with the standalone upgrade-assistant window for the stop window",
+  "version": "0.21.0-aiti.8",
+  "description": "pi-web host upgrade panel \u2014 version state, two-phase (prefetch \u2192 commit) upgrades and service management via the service-tunnels API, with the standalone upgrade-assistant window for the stop window",
   "displayNameI18n": {
     "en": "Updater"
   },
   "descriptionI18n": {
-    "zh-CN": "pi-web 升级面板 —— 版本状态 / 两阶段升级（先下载后安装）/ 服务管理（经 service-tunnels API），停机窗口由独立升级助手页面承载"
+    "zh-CN": "pi-web \u5347\u7ea7\u9762\u677f \u2014\u2014 \u7248\u672c\u72b6\u6001 / \u4e24\u9636\u6bb5\u5347\u7ea7\uff08\u5148\u4e0b\u8f7d\u540e\u5b89\u88c5\uff09/ \u670d\u52a1\u7ba1\u7406\uff08\u7ecf service-tunnels API\uff09\uff0c\u505c\u673a\u7a97\u53e3\u7531\u72ec\u7acb\u5347\u7ea7\u52a9\u624b\u9875\u9762\u627f\u8f7d"
   },
   "repository": {
     "type": "git",
@@ -40,5 +40,6 @@
     "@aiti-ai/ext-shared": "^0.1.25"
   },
   "license": "MIT",
-  "contentHash": "2ed094a95eed2671"
+  "contentHash": "2ed094a95eed2671",
+  "demoMarker": "aiti.8 \u2014 systemd service upgrade target"
 }
