@@ -51,14 +51,24 @@ function lastNonSpaceVisibleCharIndex(text: string): number {
   return -1;
 }
 
+/**
+ * Drops trailing spaces that carry no styling. A space inside an SGR run is content: a
+ * component paints a selected cell as a background-coloured `"   "`, and stripping those
+ * spaces leaves an empty span and therefore no highlight at all — which is exactly what
+ * happened to a cursor sitting in the last column of a row, where the cell is the last
+ * thing on the line. Padding after the last escape is still just padding.
+ */
 function trimEndVisibleSpaces(text: string): string {
+  let lastEscapeEnd = -1;
+  for (const match of text.matchAll(/\x1b\[[0-9;]*m/g)) lastEscapeEnd = (match.index ?? 0) + match[0].length;
   let next = text;
-  while (true) {
-    const positions = visibleCharPositions(next);
-    const last = positions[positions.length - 1];
-    if (!last || last.char.trim() !== "") return next;
-    next = next.slice(0, last.start) + next.slice(last.end);
+  // Backwards, so a removal never shifts the offsets of the characters still to inspect.
+  for (const pos of visibleCharPositions(text).reverse()) {
+    if (pos.char.trim() !== "") break;
+    if (pos.start < lastEscapeEnd) break;   // strictly inside a styled run
+    next = next.slice(0, pos.start) + next.slice(pos.end);
   }
+  return next;
 }
 
 /**
