@@ -110,8 +110,9 @@ function failureHint(error: string, registry: string | undefined): string {
  * when the last reconcile succeeded (or never ran).
  *
  * The message is deliberately actionable: it names the failing packages (npm tail),
- * the platform fix and the retry entry point. Both the fix hint and the retry URL
- * are what turns the old "silently missing extensions" state into a self-service fix.
+ * the fix the output actually asks for (build tools vs a registry that serves no
+ * matching version) and the retry entry point. Both the hint and the retry URL are
+ * what turns the old "silently missing extensions" state into a self-service fix.
  */
 export function bundledReconcileFailure(root: string = bundledReconcileRoot()): { id: string; error: string } | null {
   const status = readBundledReconcileStatus(root);
