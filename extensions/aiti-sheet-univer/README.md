@@ -29,4 +29,4 @@ Requires `aiti-editor` (the multi-editor arbitration host); server-side format c
 
 ## License
 
-ISC
+MIT (this extension; exceljs MIT, Univer Apache-2.0, @e965/xlsx Apache-2.0)
