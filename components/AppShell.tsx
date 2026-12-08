@@ -1363,14 +1363,28 @@ const renderAgentsBadge = (badge: { count: number; running: boolean }, mobile: b
       // activate the corresponding dock tab.
       if (detail.state === "docked:right-panel") {
         // auto = restorative re-dock (persisted file/folder instances replayed against
-        // their dockpref after refresh): the small-screen right panel is a full-screen
-        // overlay, so loading must not pull it up — same gating as the sidebar branch
-        // and onActivate below. The tab is still activated, so whatever the user opens
-        // by hand shows the restored content.
-        if (!(detail.auto && isMobile)) {
-          setRightPanelOpen(true);
-          revealFileTabOnOpen(); // dock panel opened from the toolbar/extension → bring the target tab into view
+        // their dockpref after refresh, or the editor's session-files tombstone restore
+        // opening history in the background with select:false). Two things a restorative
+        // presentation must NOT do:
+        //
+        // 1) steal the active tab. The restore replays every historical file/folder a few
+        //    hundred ms AFTER the user's own open (chat file link / tree / tab click), so
+        //    unconditionally activating the restored dock tab yanked focus off the file the
+        //    user just opened ("opened my file but the panel shows an old doc"). Only fill
+        //    an empty slot — a cold tab with no active tab at all still comes up with a
+        //    restored panel; the previously active dock tab survives a refresh on its own
+        //    via the sessionStorage tab-session restore.
+        // 2) pull the panel up. The right panel's open state is itself persisted per tab
+        //    (TERMINAL_TABS_KEY: saved.open, restored above with the terminal tabs), so a
+        //    user who collapsed the right panel keeps it collapsed across refresh — a
+        //    restorative dock must not pop it back open (same ruling as the small-screen
+        //    overlay gating this branch used to do).
+        if (detail.auto) {
+          setActiveFileTabId((cur) => cur ?? `dock:${detail.key}`);
+          return;
         }
+        setRightPanelOpen(true);
+        revealFileTabOnOpen(); // dock panel opened from the toolbar/extension → bring the target tab into view
         setActiveFileTabId(`dock:${detail.key}`);
       }
       // Left-panel dock coupling (right-panel semantics mirrored for the left): when a
