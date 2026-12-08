@@ -15,7 +15,7 @@ import { generateImages as coreGenerateImages, listImageModels as coreListImageM
 import { readLiveHandleSession } from "./core-live-session.ts";
 import { readExternalColdHistory, isExternalCompositeId } from "../external-cold-read.ts";
 import { normalizeRawMessages } from "../normalize.ts";
-import { getHandle, putHandleAt, rebindHandle } from "../session/handle-store.ts";
+import { rebindHandle } from "../session/handle-store.ts";
 import type { ExtCoreApi } from "./types.ts";
 
 export { readLiveHandleSession };
@@ -89,16 +89,12 @@ export function makeExtCore(): ExtCoreApi {
       // core is only reachable from code that is not an extension.
       return coreRegisterImageProvider("core", name, config);
     },
-    rebindSessionBackend(oldId: string, newId: string): boolean {
+    rebindSessionBackend(oldId: string, newId: string, opts: { agent?: string } = {}): boolean {
       // A03/B4: once the real id is read back, attach an alias key to the handle (the old
-      // placeholder key stays — draft rows and existing references keep working). If newId is
-      // already taken by another handle → reject (no clobbering); unusable oldId → false.
-      if (!oldId || !newId || oldId === newId) return false;
-      const h = getHandle(oldId);
-      if (!h) return false;
-      if (getHandle(newId)) return false;
-      putHandleAt(newId, h);
-      return true;
+      // placeholder key stays — draft rows and existing references keep working) and move the
+      // durable placeholder onto `<family>:<real id>` (a stale anchor renders an empty session
+      // on every cold open). If newId is already taken by another handle → reject.
+      return rebindHandle(oldId, newId, opts);
     },
     fileAccess: {
       allowRoot(root) {

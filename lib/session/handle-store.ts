@@ -11,7 +11,7 @@
  */
 
 import type { SessionHandle } from "./types.ts";
-import { hasPlaceholder, placeholderByUuid } from "./placeholder.ts";
+import { hasPlaceholder, placeholderByUuid, reanchorPlaceholder } from "./placeholder.ts";
 import { getWrapperStarter } from "../agent-starter/index.ts";
 import { canonicalCompositeId } from "./hosting-core.ts";
 import { listProviders } from "./providers.ts";
@@ -207,14 +207,40 @@ export function putHandleAt(key: string, handle: SessionHandle): void {
  * handle → false (overwrite protection); oldId unavailable → false. Core
  * exposes this to extensions via ctx.core.rebindSessionBackend.
  */
-export function rebindHandle(oldId: string, newId: string): boolean {
+export function rebindHandle(oldId: string, newId: string, opts: { agent?: string } = {}): boolean {
   if (!oldId || !newId || oldId === newId) return false;
   const h = getHandle(oldId);
   if (!h) return false;
-  if (getHandle(newId) === h) return true; // already rebound
+  if (getHandle(newId) === h) { // already rebound
+    syncPlaceholderAnchor(oldId, newId, opts.agent);
+    return true;
+  }
   if (getHandle(newId)) return false;      // newId owned by another handle → overwrite protection
   putHandleAt(newId, h);
+  syncPlaceholderAnchor(oldId, newId, opts.agent);
   return true;
+}
+
+/**
+ * Keep the durable placeholder in step with the backend's real id (B4).
+ *
+ * Without this the anchor keeps `<provider type>:<record uuid>` forever: opening the row
+ * while the backend runs works (live get_messages), but every cold open — idle reap,
+ * instance restart, extension reload — renders an empty session because the composite id
+ * names no backend session (reported when an omp row opened blank while its history sat in
+ * omp's own store).
+ *
+ * The uuid is untouched, so bookmarks / `?session=<record uuid>` keep resolving through
+ * the alias the registry keeps for the old key.
+ */
+function syncPlaceholderAnchor(oldId: string, newId: string, agent?: string): void {
+  try {
+    const rec = placeholderByUuid(oldId);
+    if (!rec) return;
+    const family = (agent || rec.agent || "").trim();
+    if (!family) return;
+    reanchorPlaceholder(rec.extId, `${family}:${newId}`, { agent: family });
+  } catch { /* anchor sync is best-effort: it must never break the rebind itself */ }
 }
 
 /** All live handles as [key, handle] pairs (identity scans). */

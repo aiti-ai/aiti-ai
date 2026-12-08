@@ -340,7 +340,7 @@ export default {
       /** 跨扩展服务 slot（P2 协议委托；缺省=旧宿主降级）。 */
       services?: { provide<T>(key: string, impl: T): () => void };
       /** A03/B4：宿主 core（rebindSessionBackend 换绑通道；旧宿主缺席降级）。 */
-      core?: { rebindSessionBackend?: (oldId: string, newId: string) => boolean };
+      core?: { rebindSessionBackend?: (oldId: string, newId: string, opts?: { agent?: string }) => boolean };
       /** Instance cache dir (managed omp agent home + gateway token live here; dev/prod isolated). */
       cacheDir?: string;
       sessionProviders: {
@@ -413,7 +413,7 @@ export default {
               console.log(`[aiti-omp-agent] B4 rebind skip：record=${recordId ? "有" : "无"} real=${realId ? "有" : "无"}`);
               return;
             }
-            const ok = ctx.core.rebindSessionBackend(recordId, realId);
+            const ok = ctx.core.rebindSessionBackend(recordId, realId, { agent: OMP_SPEC.agentKey ?? "omp" });
             console.log(`[aiti-omp-agent] B4 rebind ${recordId.slice(0, 8)}… → ${realId.slice(0, 8)}…: ${ok}`);
             if (ok) {
               try { (globalThis as any).__piPageEvents?.publish("aiti-omp-agent:rebind", { from: recordId, to: realId }); } catch { /* 总线缺席：draft 行自然过期 */ }
@@ -443,6 +443,11 @@ export default {
         // The core may host this backend's process in a detachable wrapper; the
         // handle adopts the live process on reattach (see OmpSpawnHandle.attach).
         detachable: true,
+        // Durable anchor for a plain-uuid record id: omp has no --session-id, so the row and
+        // the browser URL keep the record uuid while the placeholder's extId moves to
+        // `omp:<native id>` once get_state reports it (B4 rebind). Without this opt-in the
+        // core writes no placeholder at all and the row disappears with its wrapper.
+        externalAnchor: true,
         // NO ownsFile here yet: omp's CLI lacks --session-id, so a claimed file
         // could not be RESUMED through this provider — a reopen would spawn a
         // fresh session (history diverges from the file). Add ownsFile only once
