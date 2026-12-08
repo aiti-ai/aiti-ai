@@ -1065,6 +1065,21 @@ html[data-keyboard-open] .terminal-extra-keys {
   background: transparent;
 }
 
+/* An extension's panel (the dialog, and the tab a long-lived one gets) is a modal: when
+   its output overflows, the thumb has to say so without waiting for a pointer. The
+   subtle treatment below is for the app's own furniture, where a permanent rule down
+   every list was the complaint; over a panel's flat background a 45% dim thumb is also
+   the one thing that disappears in a dark theme. */
+.extension-custom-panel pre::-webkit-scrollbar-thumb,
+.long-lived-ui-tab pre::-webkit-scrollbar-thumb {
+  background-color: color-mix(in srgb, var(--text-dim) 65%, transparent);
+  border-radius: 5px;
+}
+.extension-custom-panel pre::-webkit-scrollbar-thumb:hover,
+.long-lived-ui-tab pre::-webkit-scrollbar-thumb:hover {
+  background-color: color-mix(in srgb, var(--text-dim) 85%, transparent);
+}
+
 .scrollbar-subtle::-webkit-scrollbar-thumb {
   background-color: transparent;
 }
