@@ -39,8 +39,7 @@
  *     flatten to snapshot values there — theme is a process-level constant;
  *   - the fallback path calls the original custom directly, so
  *     ui_prompt_start/end do not fire for it;
- *   - `setWidget` component factories stay ignored in rpc subprocesses
- *     (string-array widgets work as upstream);
+ *   - `setWidget` component factories are rendered by us into lines (see withBridgeWidgets);
  *   - a command card's entry is resolved by unique match against the loaded
  *     extensions' roots — not against a precise "command is running" scope.
  */
@@ -187,6 +186,92 @@ function bindTransportKind(): TransportKind | null {
  *  bound (manual /web on a running session — bindExtensions will not run
  *  again for it). Returns false when ui.custom is not a function. The
  *  original function stays captured inside the delegate's fallback. */
+/**
+ * `setWidget(key, factory)` asks pi to draw a live component in the terminal, which an rpc
+ * subprocess does not have. Everything else we do here is line-based, so the factory is run
+ * against a headless TUI and its `render(width)` output is handed to the real `setWidget` as
+ * lines — and re-rendered whenever the component calls `requestRender()`. That is what makes
+ * a live overlay such as a todo panel show up instead of silently doing nothing.
+ */
+function withBridgeWidgets(uiContext: Record<string, unknown>, ui: Record<string, unknown>): void {
+  const original = (ui as { setWidget?: unknown }).setWidget;
+  if (typeof original !== "function") return;
+  const setWidget = original as (key: string, content: unknown, options?: unknown) => void;
+  type LiveWidget = {
+    component: { render: (width: number) => string[]; dispose?: () => void };
+    options: unknown;
+    render: () => void;
+    pending?: boolean;
+  };
+  const live = new Map<string, LiveWidget>();
+
+  const widgetRender = (key: string): void => {
+    const entry = live.get(key);
+    if (!entry) return;
+    let lines: string[];
+    try {
+      lines = entry.component.render(DEFAULT_COLUMNS);
+    } catch (e) {
+      lines = [`Extension widget render failed: ${e instanceof Error ? e.message : String(e)}`];
+    }
+    if (!live.has(key)) return; // disposed while rendering
+    try {
+      setWidget.call(ui, key, lines, entry.options);
+    } catch { /* the host rejected it: nothing else to do */ }
+  };
+
+  uiContext.setWidget = function bridgedSetWidget(key: string, content: unknown, options?: unknown): void {
+    if (typeof content !== "function") {
+      // A string array (or undefined) is upstream's own shape, and replacing a live one
+      // means the extension stopped using the factory.
+      const previous = live.get(key);
+      if (previous) {
+        live.delete(key);
+        try { previous.component.dispose?.(); } catch { /* already gone */ }
+      }
+      return setWidget.call(ui, key, content, options);
+    }
+    const previous = live.get(key);
+    if (previous) {
+      live.delete(key);
+      try { previous.component.dispose?.(); } catch { /* already gone */ }
+    }
+    const entry: LiveWidget = {
+      component: undefined as unknown as { render: (width: number) => string[]; dispose?: () => void },
+      options,
+      render: () => widgetRender(key),
+    };
+    const tui = {
+      terminal: Object.freeze({ columns: DEFAULT_COLUMNS, rows: 40, kittyProtocolActive: false as const }),
+      // A widget asks to be redrawn through this; coalesce to one render per tick.
+      requestRender: () => {
+        if (entry.pending) return;
+        entry.pending = true;
+        queueMicrotask(() => {
+          entry.pending = false;
+          entry.render();
+        });
+      },
+      stop: (): never => { throw new Error(NO_TERMINAL_HANDOVER); },
+      start: (): never => { throw new Error(NO_TERMINAL_HANDOVER); },
+    } as unknown as { terminal: unknown; requestRender: () => void };
+    let component: unknown;
+    try {
+      component = (content as (tui: unknown, theme: unknown) => unknown)(tui, currentTheme);
+    } catch (e) {
+      log(`widget factory failed on "${key}": ${e instanceof Error ? e.message : String(e)}`);
+      return;
+    }
+    if (!component || typeof (component as { render?: unknown }).render !== "function") {
+      log(`widget factory "${key}" did not return a component with render(width)`);
+      return;
+    }
+    entry.component = component as { render: (width: number) => string[]; dispose?: () => void };
+    live.set(key, entry);
+    widgetRender(key);
+  };
+}
+
 export function amendUiContextInPlace(ui: Record<string, unknown>, kind: TransportKind = "channel"): boolean {
   const originalCustom = (ui as { custom?: unknown }).custom;
   if (typeof originalCustom !== "function") return false;
@@ -194,6 +279,7 @@ export function amendUiContextInPlace(ui: Record<string, unknown>, kind: Transpo
   const desc = Object.getOwnPropertyDescriptor(copy, "custom");
   if (!desc) return false;
   Object.defineProperty(ui, "custom", desc);
+  withBridgeWidgets(copy, ui);
   return true;
 }
 
@@ -1150,6 +1236,13 @@ export function isInstalled(): boolean {
 /** Test surface: the core paths without a real pi process. Not a stable API. */
 export const __test = {
   amendBindings,
+  /** Install the widget shim on a bare ui context (tests only). */
+  amendUiContext: (ui: Record<string, unknown>, kind: TransportKind = "channel"): Record<string, unknown> => {
+    const copy = Object.create(Object.getPrototypeOf(ui) ?? null) as Record<string, unknown>;
+    Object.defineProperties(copy, Object.getOwnPropertyDescriptors(ui));
+    withBridgeWidgets(copy, copy);
+    return copy;
+  },
   dispatchAnswer,
   cancelAllPendingCustoms,
   openCustom,
