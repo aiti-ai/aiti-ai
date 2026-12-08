@@ -213,6 +213,9 @@ function finishSettings(fileCfg: Partial<UpdaterSettings>, ctx?: ExtServerContex
     npmCheck,
     piWebPort,
     boreServer,
+    // pass-through: the interface declared this field, but the explicit object built here
+    // dropped it, so every consumer saw undefined (provider parameters silently ignored).
+    ...(fileCfg.tunnelParams ? { tunnelParams: fileCfg.tunnelParams } : {}),
     serviceManager: fileCfg.serviceManager || process.env.AITI_UPDATER_SERVICE_MANAGER || "auto",
   };
 }
@@ -282,6 +285,16 @@ export function tunnelParamSets(settings: UpdaterSettings, provider?: string): s
   const seen = new Map<string, string>();
   for (const kv of out) seen.set(kv.slice(0, kv.indexOf("=")), kv);
   return [...seen.values()];
+}
+
+/** True when settings.tunnelParams carries parameters for this provider.
+ *  Supplying them (frpc server/subdomain, ngrok token, natapp token…) is enough to
+ *  attempt the provider — waiting for a saved `st tunnel add` entry as well made the
+ *  panel reject a launcher that had the parameters in hand. */
+function hasTunnelParams(settings: UpdaterSettings, provider: string): boolean {
+  const block = settings.tunnelParams?.[provider];
+  return !!block && typeof block === "object"
+    && Object.values(block).some((v) => v !== undefined && v !== null && String(v) !== "");
 }
 
 /** Providers that work with their built-in defaults (no saved preset required). */
@@ -2533,7 +2546,9 @@ const ext = {
         // (bore/serveo/localtunnel/cloudflared with defaults) skip the check.
         const provider = exposeMode?.startsWith("tunnel:") ? exposeMode.slice("tunnel:".length) : undefined;
         if (provider && !PROVIDER_NEEDS_PRESET_EXEMPT.includes(provider)) {
-          providerConfigured = providerHasSavedTunnel(provider, ctx);
+          // Either a saved tunnel of that type OR parameters in settings ("tunnelParams")
+          // means we can try: parameters supplied here are just as valid as a preset.
+          providerConfigured = providerHasSavedTunnel(provider, ctx) || hasTunnelParams(settings, provider);
         }
         // unconfigured credential-gated provider → 422 with a setup hint (the
         // frontend opens the service-tunnels panel; no wasted spawn)

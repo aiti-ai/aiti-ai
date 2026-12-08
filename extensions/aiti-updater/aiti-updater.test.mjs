@@ -2095,3 +2095,35 @@ test("providerHasSavedTunnel: 按 type 匹配，不看实例名", () => {
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("providerHasSavedTunnel 之外：settings.tunnelParams 也视为已配置", async () => {
+  const { buildRunArgv, tunnelParamSets } = mod;
+  // hasTunnelParams is internal: assert the same fact through the argv it produces
+  const s = {
+    stCli: "st", upgradeConfig: "/x.json",
+    tunnelParams: { frpc: { server: "frps.example.com", subdomain: "app" } },
+  };
+  const argv = buildRunArgv(s, { expose: true, exposeMode: "tunnel:frpc" });
+  assert.ok(argv.includes("--tunnel-set"), "参数存在时必须进 argv");
+  assert.deepEqual(tunnelParamSets(s, "frpc").sort(), ["server=frps.example.com", "subdomain=app"].sort());
+  // An empty object does not count as configured
+  assert.deepEqual(tunnelParamSets({ stCli: "st", upgradeConfig: "/x.json", tunnelParams: { frpc: {} } }, "frpc"), []);
+});
+
+test("resolveSettings 透传 tunnelParams（否则消费方永远拿到 undefined）", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "upg-set-"));
+  // settings file lives in the instance configDir (dev flavor reads *.dev.json)
+  const name = process.env.PI_WEB_DEV_DIST === "1" ? "updater-settings.dev.json" : "updater-settings.json";
+  fs.writeFileSync(path.join(dir, name), JSON.stringify({
+    stCli: "/x/st.js", upgradeConfig: "/x/u.json",
+    tunnelParams: { frpc: { server: "frps.example.com", subdomain: "app" } },
+  }));
+  try {
+    const s = resolveSettings({ configDir: dir });
+    assert.deepEqual(s.tunnelParams, { frpc: { server: "frps.example.com", subdomain: "app" } });
+    const argv = buildRunArgv(s, { expose: true, exposeMode: "tunnel:frpc" });
+    assert.ok(argv.includes("--tunnel-set"), "参数必须一路进到 argv");
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
