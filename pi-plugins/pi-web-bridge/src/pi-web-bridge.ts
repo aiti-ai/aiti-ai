@@ -270,6 +270,43 @@ function openBrowser(url: string): void {
 }
 
 /**
+ * Terminal enqueue projection: pi's `input` event (source === "interactive") tells us the
+ * text AND its images, and `streamingBehavior` says it will be queued rather than run.
+ * The bridge mirrors that as a queue row; dropping `images` here made a steer/follow-up
+ * typed in the TUI (image pasted into the prompt) show up without its attachment, and any
+ * later convert/edit of that row lost the payload for good.
+ */
+export function tuiInputEnqueue(raw: unknown): {
+  kind: "steering" | "followUp";
+  text: string;
+  images: Array<{ type: "image"; data: string; mimeType: string }>;
+} | null {
+  const ev = raw as { source?: unknown; text?: unknown; streamingBehavior?: unknown; images?: unknown } | undefined;
+  if (!ev || ev.source !== "interactive") return null;
+  if (ev.streamingBehavior !== "steer" && ev.streamingBehavior !== "followUp") return null;
+  const text = String(ev.text ?? "");
+  if (!text) return null;
+  return {
+    kind: ev.streamingBehavior === "followUp" ? "followUp" : "steering",
+    text,
+    images: parseImageList(ev.images),
+  };
+}
+
+/** Validated image attachments (same shape the bridge commands accept). */
+function parseImageList(raw: unknown): Array<{ type: "image"; data: string; mimeType: string }> {
+  if (!Array.isArray(raw)) return [];
+  const out: Array<{ type: "image"; data: string; mimeType: string }> = [];
+  for (const im of raw) {
+    if (typeof im !== "object" || im === null) continue;
+    const o = im as Record<string, unknown>;
+    if (o.type !== "image" || typeof o.data !== "string" || typeof o.mimeType !== "string") continue;
+    out.push({ type: "image", data: o.data, mimeType: o.mimeType });
+  }
+  return out;
+}
+
+/**
  * Shared reply path for the web-card frame answers that come back over the attach
  * socket. Top-level on purpose: a nested `export` is a module parse error and would
  * take the whole pi CLI down at extension load time.
@@ -632,17 +669,9 @@ export default function (pi: ExtensionAPI) {
   // sendUserMessage (previously dropped silently: queued/steered messages with images
   // lost their attachments). The mirror still records text only (queue_update payload
   // is text-only by design).
-  const parseImages = (raw: unknown): Array<{ type: "image"; data: string; mimeType: string }> => {
-    if (!Array.isArray(raw)) return [];
-    const out: Array<{ type: "image"; data: string; mimeType: string }> = [];
-    for (const im of raw) {
-      if (typeof im !== "object" || im === null) continue;
-      const o = im as Record<string, unknown>;
-      if (o.type !== "image" || typeof o.data !== "string" || typeof o.mimeType !== "string") continue;
-      out.push({ type: "image", data: o.data, mimeType: o.mimeType });
-    }
-    return out;
-  };
+  // Shared with the terminal-enqueue projection (tuiInputEnqueue) so both paths validate
+  // attachments the same way.
+  const parseImages = parseImageList;
 
   const broadcast = (event: Record<string, unknown>) => {
     // Slimming (O(n²) serialization-storm fix): message_update carries the message
@@ -780,12 +809,9 @@ export default function (pi: ExtensionAPI) {
     // normally when the first user message of the new run arrives via
     // message_start/end — the mirror stays consistent.
     (pi.on as (e: string, h: (x: unknown) => void) => void)("input", (raw: unknown) => {
-      const ev = raw as { source?: unknown; text?: unknown; streamingBehavior?: unknown };
-      if (ev.source !== "interactive") return;
-      if (ev.streamingBehavior !== "steer" && ev.streamingBehavior !== "followUp") return;
-      const text = String(ev.text ?? "");
-      if (!text) return;
-      queueMirrorPush(ev.streamingBehavior === "followUp" ? "followUp" : "steering", text);
+      const queued = tuiInputEnqueue(raw);
+      if (!queued) return;
+      queueMirrorPush(queued.kind, queued.text, queued.images.length ? queued.images : undefined);
     });
     // Tools snapshot: before_provider_request's payload = the model request body
     // (including the tools array) — the real data source for get_tools (the extension
