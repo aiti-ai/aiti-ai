@@ -10,10 +10,10 @@
     "zh-CN": "workspace md 收集/整理/检索——FTS5 trigram 中文全文 + tag 七来源两层 + 📚 float 弹窗四视图"
   },
   "scripts": {
-    "test": "node --experimental-strip-types --test doc-core.test.mjs",
+    "test": "node --experimental-strip-types --test doc-core.test.mjs doc-worker.test.mjs",
     "deploy": "node tools/deploy.mjs",
     "build:client": "vite build --config vite.config.ts",
-    "postbuild:client": "node -e \"const fs=require('node:fs');fs.mkdirSync('dist',{recursive:true});fs.copyFileSync('client/src/doc-worker.mjs','dist/doc-worker.mjs')\"",
+    "postbuild:client": "node tools/copy-worker.mjs",
     "watch": "vite build --watch --config vite.config.ts"
   },
   "devDependencies": {

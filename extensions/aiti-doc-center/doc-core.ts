@@ -993,6 +993,32 @@ function fetchTagsForIds(db: DatabaseSync, ids: number[]): Map<number, TagRef[]>
   return map;
 }
 
+/**
+ * Snippet fill for the page rows only (docs/aiti-doc-center-maintenance-plan.md §2).
+ *
+ * Why not in the main MATCH query: `snippet()` is evaluated for every hit row before LIMIT/OFFSET,
+ * so a broad query paid it on thousands of rows — measured 3.8s for "test" (6.2k hits) versus
+ * ~0.1s when only the 20 page rows are rendered. MATCH must stay in the statement (without it
+ * snippet() has no term context and just returns the head of the column, no <mark>), so the
+ * expression is re-evaluated with a rowid IN (page) restriction — FTS5 then touches only those rows.
+ * Rows coming from the filename path have no fts rowid and stay snippetless.
+ */
+function fillSnippets(db: DatabaseSync, rows: any[], matchExpr: string): void {
+  const hits = rows.filter((r) => r.frid != null);
+  if (!hits.length) return;
+  const byRowid = new Map<number, string>();
+  const CHUNK = 100;
+  for (let i = 0; i < hits.length; i += CHUNK) {
+    const chunk = hits.slice(i, i + CHUNK);
+    const qs = chunk.map(() => "?").join(",");
+    const got = db.prepare(
+      `SELECT rowid AS frid, snippet(fts, 3, '<mark>', '</mark>', '…', 12) AS snip
+       FROM fts WHERE fts MATCH ? AND rowid IN (${qs})`).all(matchExpr, ...chunk.map((r) => r.frid)) as any[];
+    for (const g of got) byRowid.set(g.frid, g.snip);
+  }
+  for (const r of hits) r.snip = byRowid.get(r.frid);
+}
+
 function facetTags(db: DatabaseSync, ids: number[]): Facet[] {
   const counts = new Map<string, Facet>();
   for (let i = 0; i < ids.length; i += 500) {
@@ -1095,16 +1121,17 @@ export function queryDocs(db: DatabaseSync, opts: QueryOpts): QueryResult {
           if (g) { shortConds.push("d.id IN (SELECT doc_id FROM doc_bigrams WHERE gram=?)"); shortParams.push(g); }
         }
       }
-      const snip = opts.withSnippet ? ", snippet(fts, 3, '<mark>', '</mark>', '…', 12) AS snip" : "";
       // 正文路径：fts MATCH（长词）+ 2 码点短词 bigram + 过滤（与旧语义一致）
+      // Select fts.rowid too: the page snippet re-locates rows by it (see fillSnippets).
       const bodyWhere = ["fts MATCH ?", ...shortConds, ...conds].join(" AND ");
       const bodyRows = db.prepare(
-        `SELECT d.id, d.root, d.relpath, d.title, d.mtime_ms, d.size, d.rank_norm, bm25(fts) AS b25 ${snip}
+        `SELECT d.id, d.root, d.relpath, d.title, d.mtime_ms, d.size, d.rank_norm, bm25(fts) AS b25,
+                fts.rowid AS frid
          FROM fts JOIN docs d ON d.id = fts.doc_id
          WHERE ${bodyWhere}`).all(matchExpr, ...shortParams, ...params) as any[];
       // 名字路径：所有词命中 relpath/title——MATCH 不能与 LIKE 直接 OR（SQLite 限制），拆两次查询 JS 合并
       const nameRows = nameCond ? db.prepare(
-        `SELECT d.id, d.root, d.relpath, d.title, d.mtime_ms, d.size, d.rank_norm, NULL AS b25, NULL AS snip
+        `SELECT d.id, d.root, d.relpath, d.title, d.mtime_ms, d.size, d.rank_norm, NULL AS b25, NULL AS frid
          FROM docs d WHERE (${nameCond}) AND ${conds.join(" AND ")}`).all(...nameParams, ...params) as any[] : [];
       const byId = new Map<any, any>();
       for (const r of bodyRows) byId.set(r.id, r);            // 正文路径优先（带 b25/snippet）
@@ -1128,6 +1155,7 @@ export function queryDocs(db: DatabaseSync, opts: QueryOpts): QueryResult {
       }
       else rows.sort((a, b) => (nameHit(b) - nameHit(a)) || (fused(b) - fused(a))); // rel = 文件名/标题优先 + 融合分（§4.9）
       rows = rows.slice(offset, offset + limit);
+      if (opts.withSnippet) fillSnippets(db, rows, matchExpr);
     } else {
       // 全短词：2 码点走 doc_bigrams（正文，精确、走 gram 索引）；1 码点无正文索引路径；
       // 文件名/标题匹配统一由 nameCond 承担（relpath/title 短字段 LIKE，快）。
