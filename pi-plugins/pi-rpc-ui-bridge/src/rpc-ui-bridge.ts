@@ -156,8 +156,15 @@ let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
 let reconnectDelayMs = 2000;
 let installed = false;
 
+/** Quiet by default: this layer is infrastructure and must not pollute the TUI.
+ *  Set PI_RPC_UI_BRIDGE_DEBUG=1 to see install / preconnect / trace lines. */
 function log(msg: string): void {
-  console.log(`[rpc-ui-bridge] ${msg}`);
+  if (process.env.PI_RPC_UI_BRIDGE_DEBUG === "1") console.log(`[rpc-ui-bridge] ${msg}`);
+}
+
+/** Real failures stay visible on stderr even without the debug flag. */
+function logError(msg: string): void {
+  console.error(`[rpc-ui-bridge] ${msg}`);
 }
 
 // ── guards ───────────────────────────────────────────────────────────────────
@@ -286,11 +293,11 @@ function withBridgeWidgets(uiContext: Record<string, unknown>, ui: Record<string
     try {
       component = (content as (tui: unknown, theme: unknown) => unknown)(tui, currentTheme);
     } catch (e) {
-      log(`widget factory failed on "${key}": ${e instanceof Error ? e.message : String(e)}`);
+      logError(`widget factory failed on "${key}": ${e instanceof Error ? e.message : String(e)}`);
       return;
     }
     if (!component || typeof (component as { render?: unknown }).render !== "function") {
-      log(`widget factory "${key}" did not return a component with render(width)`);
+      logError(`widget factory "${key}" did not return a component with render(width)`);
       return;
     }
     entry.component = component as { render: (width: number) => string[]; dispose?: () => void };
@@ -395,7 +402,7 @@ function patchAgentSession(): void {
   if (proto[PATCH_KEY]) return;
   const originalBind = (proto as { bindExtensions?: unknown }).bindExtensions;
   if (typeof originalBind !== "function") {
-    log("bindExtensions not found on AgentSession — fail-open, layer disabled");
+    logError("bindExtensions not found on AgentSession — fail-open, layer disabled");
     return;
   }
   proto[PATCH_KEY] = true;
@@ -415,7 +422,7 @@ function patchAgentSession(): void {
     try {
       amended = amendBindings(bindings);
     } catch (e) {
-      log(`amend failed, binding unmodified: ${e instanceof Error ? e.message : String(e)}`);
+      logError(`amend failed, binding unmodified: ${e instanceof Error ? e.message : String(e)}`);
     }
     return (originalBind as (...a: unknown[]) => unknown).call(this, amended);
   };
@@ -479,7 +486,7 @@ function dispatchAnswer(raw: unknown): void {
     try {
       act.component.handleInput?.(a.data);
     } catch (e) {
-      log(`handleInput failed, closing #${a.id.slice(0, 8)}: ${e instanceof Error ? e.message : String(e)}`);
+      logError(`handleInput failed, closing #${a.id.slice(0, 8)}: ${e instanceof Error ? e.message : String(e)}`);
       settleActive(a.id, undefined);
       return;
     }
@@ -498,7 +505,7 @@ function dispatchAnswer(raw: unknown): void {
     try {
       claim.onMessage(a.message);
     } catch (e) {
-      log(`onMessage failed on #${a.id.slice(0, 8)}: ${e instanceof Error ? e.message : String(e)}`);
+      logError(`onMessage failed on #${a.id.slice(0, 8)}: ${e instanceof Error ? e.message : String(e)}`);
     }
     renderActive(a.id); // re-render from (possibly updated) state
   }
@@ -974,7 +981,7 @@ function readModuleSource(abs: string): string | null {
     if (cached && cached.mtime === mtime) return cached.source;
     const raw = readFileSync(abs, "utf8");
     if (raw.length > MAX_CARD_BYTES) {
-      log(`card module ${abs} exceeds ${MAX_CARD_BYTES} bytes — ANSI panel stays`);
+      logError(`card module ${abs} exceeds ${MAX_CARD_BYTES} bytes — ANSI panel stays`);
       return null;
     }
     const ext = abs.slice(abs.lastIndexOf("."));
@@ -984,13 +991,13 @@ function readModuleSource(abs: string): string | null {
         ? stripTypeScriptTypes(raw) as unknown as string
         : raw;
     } catch (e) {
-      log(`card module ${abs} type-strip failed: ${e instanceof Error ? e.message : String(e).slice(0, 120)}`);
+      logError(`card module ${abs} type-strip failed: ${e instanceof Error ? e.message : String(e).slice(0, 120)}`);
       return null;
     }
     moduleCache.set(abs, { mtime, source });
     return source;
   } catch (e) {
-    log(`card module ${abs} unreadable: ${e instanceof Error ? e.message : String(e).slice(0, 120)}`);
+    logError(`card module ${abs} unreadable: ${e instanceof Error ? e.message : String(e).slice(0, 120)}`);
     return null;
   }
 }
@@ -1034,7 +1041,7 @@ function openCustom(
       claimingId = null;
       pending.delete(id);
       claimedByCall.delete(id);
-      log(`factory failed on #${id.slice(0, 8)}: ${e instanceof Error ? e.message : String(e)}`);
+      logError(`factory failed on #${id.slice(0, 8)}: ${e instanceof Error ? e.message : String(e)}`);
       resolve({ kind: "declined" });
       return;
     } finally {
