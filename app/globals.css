@@ -1468,12 +1468,23 @@ button.extension-widget-trigger:focus-visible {
 :root {
   --font-ui-default: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
   /* The drawing faces come before the web font: its generated fallback is
-     Arial, which would otherwise take the box drawing it lacks. */
-  --font-mono-default: "Terminal Drawing", "Terminal Drawing Windows", var(--font-noto-mono), 'JetBrains Mono', 'Fira Code', 'Consolas', ui-monospace, 'PingFang SC', 'Microsoft YaHei', monospace;
+     Arial, which would otherwise take the box drawing it lacks.
+
+     `var(--font-noto-mono, …)` keeps a fallback on purpose: the variable is set by the
+     `.font-noto-mono` class on <html>, and a reference to an undefined var makes the whole
+     custom property invalid at computed-value time — which silently dropped `--font-mono`
+     and left every `pre`/`code` (terminal panels included) in the proportional UI font. */
+  --font-mono-default: "Terminal Drawing", "Terminal Drawing Windows", var(--font-noto-mono, "Noto Sans Mono"), 'JetBrains Mono', 'Fira Code', 'Consolas', ui-monospace, 'PingFang SC', 'Microsoft YaHei', monospace;
   --font-ui: var(--font-ui-default);
   --font-mono: var(--font-mono-default);
   --font-ui-weight: 400;
   --font-mono-weight: 400;
+}
+
+/* The mono face the layout's class name promises (see app/layout.tsx). A local system
+   stack, because next/font/google cannot be reached from a CN network at build time. */
+.font-noto-mono {
+  --font-noto-mono: "Noto Sans Mono", "DejaVu Sans Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
 }
 
 pre, code {
