@@ -1,6 +1,6 @@
 {
   "name": "@aiti-ai/aiti-onlyoffice",
-  "version": "0.1.16",
+  "version": "0.2.0",
   "description": "Full-fidelity preview + editing for .docx/.xlsx/.pptx (OnlyOffice DocumentServer Docker backend). AGPL community edition, feature off by default",
   "displayNameI18n": {
     "en": "OnlyOffice Editor"

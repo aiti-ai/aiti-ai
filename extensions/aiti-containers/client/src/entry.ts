@@ -14,6 +14,8 @@
  * PTY / exec into a running container via aiti-cmd).
  */
 
+import { buildRunArgs, formatArgv, type RunPort, type RunSpec } from "../../server/run-argv.ts";
+
 const EXT = "aiti-containers";
 const SHELLS = ["sh", "bash", "ash", "zsh"];
 
@@ -84,6 +86,39 @@ function takePendingFocus(): typeof pendingFocus {
   const f = pendingFocus;
   pendingFocus = null;
   return f;
+}
+
+/**
+ * Cross-extension run preset (aiti-containers.open-run): another extension prefills the run form
+ * (image + volumes + env-file + add-host + restart + ports). Every field stays editable — the
+ * preset is only a starting point the user reviews and can change before clicking Start.
+ * `onResult` reports the outcome back to the caller in-page (no polling, no storage).
+ */
+export interface RunPreset extends Partial<RunSpec> {
+  reference: string;
+  /** Human label of the requesting extension, shown in the form header. */
+  source?: string;
+  /** One-line explanation shown above the fields. */
+  note?: string;
+}
+export interface RunResult {
+  ok: boolean;
+  error?: string;
+  stdout?: string;
+  stderr?: string;
+  sent?: string;
+}
+interface PendingRun {
+  preset: RunPreset;
+  onResult?: (r: RunResult) => void;
+}
+let pendingRun: PendingRun | null = null;
+/** Panel-side consumer, registered while the panel is mounted (so open-run works on an open panel). */
+let runConsumer: (() => void) | null = null;
+function takePendingRun(): PendingRun | null {
+  const r = pendingRun;
+  pendingRun = null;
+  return r;
 }
 
 function statsSubscribe(): ((handler: (frame: any) => void, types: string[], onStatus?: (s: string) => void) => { off?: () => void } | null) | null {
@@ -271,17 +306,30 @@ function matches(hay: unknown[], needle: string): boolean {
   return words.every((w) => text.includes(w));
 }
 
-/** Parse "8080:80" lines into run-form port objects. */
-function parsePortLines(text: string): { ok: boolean; ports: Array<{ host: number; container: number }>; bad?: string } {
-  const ports: Array<{ host: number; container: number }> = [];
+/**
+ * Parse port lines into run-form port objects: "8080:80" or "127.0.0.1:8080:80"
+ * (the optional leading IPv4 binds the published port to that address only).
+ */
+function parsePortLines(text: string): { ok: boolean; ports: RunPort[]; bad?: string } {
+  const ports: RunPort[] = [];
   for (const line of String(text || "").split(/\r?\n/)) {
     const s = line.trim();
     if (!s) continue;
+    const withIp = s.match(/^(\d{1,3}(?:\.\d{1,3}){3})\s*:\s*(\d{1,5})\s*:\s*(\d{1,5})$/);
+    if (withIp) {
+      ports.push({ ip: withIp[1], host: Number(withIp[2]), container: Number(withIp[3]) });
+      continue;
+    }
     const m = s.match(/^(\d{1,5})\s*:\s*(\d{1,5})$/);
     if (!m) return { ok: false, ports, bad: s };
     ports.push({ host: Number(m[1]), container: Number(m[2]) });
   }
   return { ok: true, ports };
+}
+
+/** Multi-line draft field -> trimmed non-empty entries. */
+function lines(v: unknown): string[] {
+  return String(v ?? "").split(/\r?\n/).map((x) => x.trim()).filter(Boolean);
 }
 
 /** Human-readable byte count matching docker's SI units ("1.14GB"). */
@@ -434,8 +482,18 @@ function Panel() {
   };
   useEffect(() => {
     load(true);
-    const req = takePendingFocus();
-    if (req) setFocus(req);
+    const focusReq = takePendingFocus();
+    if (focusReq) setFocus(focusReq);
+    // Cross-extension run preset: consumed on mount and on later `open-run` calls while open.
+    const consume = () => {
+      const req = takePendingRun();
+      if (req) applyRunPreset(req);
+    };
+    runConsumer = consume;
+    consume();
+    return () => {
+      if (runConsumer === consume) runConsumer = null;
+    };
   }, []);
 
   // Deep link: once the container list is in, jump to the requested object.
@@ -620,7 +678,7 @@ function Panel() {
       .catch(() => undefined);
   };
 
-  const saveRunDefaults = (body: { name?: string; ports?: unknown[]; env?: string[]; rm?: boolean }) => {
+  const saveRunDefaults = (body: RunSpec) => {
     fetch(api("/api/extensions/" + EXT + "/run-defaults"), {
       method: "POST",
       headers: { "content-type": "application/json" },
@@ -690,27 +748,62 @@ function Panel() {
       .catch((e) => setError(t("ac.msg.terminalUnavailable") + " " + String((e && e.message) || e)));
   };
 
+  /** Runtime CLI name for the preview line (falls back to docker before /state lands). */
+  const binName = () => String((data && data.runtime && data.runtime.bin) || "docker");
+
+  /** Notify the preset caller (another extension) about the run outcome. */
+  const reportRun = (result: RunResult) => {
+    try {
+      view?.onResult?.(result);
+    } catch {
+      /* caller's callback must never break the panel */
+    }
+  };
+
+  /** Draft -> RunSpec (the same shape the server validates) plus the local port parse result. */
+  const runSpec = (interactive: boolean) => {
+    const parsed = parsePortLines(draft.runPorts || "");
+    const spec: RunSpec = {
+      reference: String((view && view.reference) || draft.runRef || "").trim(),
+      name: String(draft.runName || "").trim() || undefined,
+      ports: parsed.ports,
+      env: lines(draft.runEnv),
+      envFile: String(draft.runEnvFile || "").trim() || undefined,
+      volumes: lines(draft.runVolumes),
+      addHosts: lines(draft.runAddHosts),
+      restart: String(draft.runRestart || "").trim() || undefined,
+      command: String(draft.runCommand || "").trim() || undefined,
+      rm: interactive ? draft.runRm !== "0" : draft.runRm === "1",
+    };
+    return { parsed, spec };
+  };
+
+  /** Live "what will actually run" preview: same builder the server executes. */
+  const runPreview = (interactive: boolean) => {
+    const { parsed, spec } = runSpec(interactive);
+    if (!parsed.ok) return { ok: false as const, error: t("ac.form.invalidPort", { value: String(parsed.bad || "") }) };
+    const built = buildRunArgs(spec, { interactive, defaultRm: interactive });
+    if (!built.ok) return { ok: false as const, error: built.error };
+    return { ok: true as const, text: formatArgv(binName(), built.argv) };
+  };
+
   const submitRun = () => {
     const interactive = view && view.interactive === true;
-    const reference = String((view && view.reference) || draft.runRef || "").trim();
-    if (!reference) return;
-    const parsed = parsePortLines(draft.runPorts || "");
+    const { parsed, spec } = runSpec(interactive);
+    if (!spec.reference) return;
     if (!parsed.ok) {
       setError(t("ac.form.invalidPort", { value: String(parsed.bad || "") }));
       return;
     }
-    const body = {
-      reference,
-      name: String(draft.runName || "").trim() || undefined,
-      ports: parsed.ports,
-      env: String(draft.runEnv || "").split(/\r?\n/).map((s) => s.trim()).filter(Boolean),
-      command: String(draft.runCommand || "").trim() || undefined,
-      rm: interactive ? (draft.runRm !== "0") : draft.runRm === "1",
-    };
+    const built = buildRunArgs(spec, { interactive, defaultRm: interactive });
+    if (!built.ok) {
+      setError(built.error);
+      return;
+    }
     setError("");
     setNote("");
     const url = interactive ? "/image-session" : "/action";
-    const payload = interactive ? body : { kind: "images", action: "run", ...body };
+    const payload = interactive ? spec : { kind: "images", action: "run", ...spec };
     fetch(api("/api/extensions/" + EXT + url), {
       method: "POST",
       headers: { "content-type": "application/json" },
@@ -719,20 +812,49 @@ function Panel() {
       .then((r) => r.json())
       .then((d) => {
         if (!d || d.ok === false) {
-          setError(t("ac.msg.actionFailed", { error: String((d && d.error) || "") }));
+          const message = String((d && d.error) || "");
+          setError(t("ac.msg.actionFailed", { error: message }));
+          reportRun({ ok: false, error: message });
           return;
         }
-        saveRunDefaults(body);
+        if (!interactive) saveRunDefaults(spec);
         if (interactive) {
-          if (!openCmdSession(String(d.sessionId), "镜像 " + reference)) setError(t("ac.msg.terminalUnavailable"));
+          if (!openCmdSession(String(d.sessionId), "镜像 " + spec.reference)) setError(t("ac.msg.terminalUnavailable"));
           else setOpen(false);
+          reportRun({ ok: true, sent: String(d.sent || "") });
           return;
         }
         setView(null);
-        setNote(t("ac.msg.runOk", { name: body.name || String((d.stdout || "").trim().slice(0, 12)) }));
+        setNote(t("ac.msg.runOk", { name: spec.name || String((d.stdout || "").trim().slice(0, 12)) }));
         load(false);
+        reportRun({ ok: true, stdout: String(d.stdout || ""), stderr: String(d.stderr || ""), sent: String(d.sent || "") });
       })
-      .catch((e) => setError(t("ac.msg.actionFailed", { error: String((e && e.message) || e) })));
+      .catch((e) => {
+        const message = String((e && e.message) || e);
+        setError(t("ac.msg.actionFailed", { error: message }));
+        reportRun({ ok: false, error: message });
+      });
+  };
+
+  /** Apply a cross-extension run preset to the draft (only the fields the preset actually carries). */
+  const applyRunPreset = (req: PendingRun) => {
+    const p = req.preset || ({ reference: "" } as RunPreset);
+    setDraft((cur) => ({
+      ...cur,
+      runRef: p.reference || "",
+      runName: p.name !== undefined ? String(p.name) : cur.runName,
+      runPorts: p.ports !== undefined ? p.ports.map((x: any) => (x && x.ip ? x.ip + ":" : "") + x.host + ":" + x.container).join("\n") : cur.runPorts,
+      runEnv: p.env !== undefined ? p.env.join("\n") : cur.runEnv,
+      runEnvFile: p.envFile !== undefined ? String(p.envFile) : cur.runEnvFile,
+      runVolumes: p.volumes !== undefined ? p.volumes.join("\n") : cur.runVolumes,
+      runAddHosts: p.addHosts !== undefined ? p.addHosts.join("\n") : cur.runAddHosts,
+      runRestart: p.restart !== undefined ? String(p.restart) : cur.runRestart,
+      runCommand: p.command !== undefined ? String(p.command) : cur.runCommand,
+      runRm: "0",
+    }));
+    setView({ kind: "run", interactive: false, reference: p.reference, preset: p, onResult: req.onResult });
+    setError("");
+    setNote("");
   };
 
   // ---------- details / logs ----------
@@ -1193,6 +1315,21 @@ function Panel() {
     const interactive = view.interactive === true;
     const rmDefault = interactive ? "1" : "0";
     const rmValue = draft.runRm === undefined ? rmDefault : draft.runRm;
+    const preset = view.preset as RunPreset | undefined;
+    const label = (key: string) => h("span", { style: { width: 110, flex: "none", fontSize: 11, color: "var(--text-muted, #9aa0aa)" } }, t(key));
+    const field = (key: string, draftKey: string, placeholderKey: string, multiline: boolean) =>
+      h(
+        "label",
+        { style: { display: "flex", gap: 8, alignItems: multiline ? "flex-start" : "center" } },
+        label(key),
+        h(multiline ? "textarea" : "input", {
+          style: multiline ? areaStyle : { ...inputStyle, flex: 1 },
+          placeholder: t(placeholderKey),
+          value: draft[draftKey] || "",
+          onInput: (e: any) => setDraft((d) => ({ ...d, [draftKey]: e.target.value })),
+        }),
+      );
+    const preview = runPreview(interactive);
     return h(
       "div",
       { style: { display: "flex", flexDirection: "column", gap: 8 } },
@@ -1202,17 +1339,65 @@ function Panel() {
         h("button", { style: btn(), onClick: () => setView(null) }, t("ac.btn.back")),
         h("span", { style: { fontSize: 12, fontWeight: 700 } }, t(interactive ? "ac.form.runTerminalTitle" : "ac.form.runTitle")),
       ),
-      h("div", { style: { display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" } }, h("span", { style: { width: 110, fontSize: 11, color: "var(--text-muted, #9aa0aa)" } }, t("ac.form.reference")), h("span", { style: { fontSize: 12, fontWeight: 600 } }, String(view.reference))),
-      h("label", { style: { display: "flex", gap: 8, alignItems: "center" } }, h("span", { style: { width: 110, fontSize: 11, color: "var(--text-muted, #9aa0aa)" } }, t("ac.form.name")), h("input", { style: { ...inputStyle, flex: 1 }, placeholder: t("ac.form.namePlaceholder"), value: draft.runName || "", onInput: (e: any) => setDraft((d) => ({ ...d, runName: e.target.value })) })),
-      h("label", { style: { display: "flex", gap: 8, alignItems: "flex-start" } }, h("span", { style: { width: 110, fontSize: 11, color: "var(--text-muted, #9aa0aa)" } }, t("ac.form.ports")), h("textarea", { style: areaStyle, placeholder: t("ac.form.portsPlaceholder"), value: draft.runPorts || "", onInput: (e: any) => setDraft((d) => ({ ...d, runPorts: e.target.value })) })),
-      h("label", { style: { display: "flex", gap: 8, alignItems: "flex-start" } }, h("span", { style: { width: 110, fontSize: 11, color: "var(--text-muted, #9aa0aa)" } }, t("ac.form.env")), h("textarea", { style: areaStyle, placeholder: t("ac.form.envPlaceholder"), value: draft.runEnv || "", onInput: (e: any) => setDraft((d) => ({ ...d, runEnv: e.target.value })) })),
+      preset
+        ? h(
+            "div",
+            { style: { fontSize: 11, color: "var(--text-muted, #9aa0aa)", border: "1px solid var(--border, #2c2e36)", borderRadius: 6, padding: "6px 9px", background: "rgba(255,255,255,0.03)" } },
+            t("ac.form.presetNote", { source: String(preset.source || "") }) + (preset.note ? " · " + String(preset.note) : ""),
+          )
+        : null,
+      h("label", { style: { display: "flex", gap: 8, alignItems: "center" } }, label("ac.form.reference"), h("input", { style: { ...inputStyle, flex: 1 }, value: draft.runRef || String(view.reference || ""), placeholder: "nginx:alpine", onInput: (e: any) => setDraft((d) => ({ ...d, runRef: e.target.value })) })),
+      field("ac.form.name", "runName", "ac.form.namePlaceholder", false),
+      field("ac.form.ports", "runPorts", "ac.form.portsPlaceholder", true),
+      field("ac.form.envFile", "runEnvFile", "ac.form.envFilePlaceholder", false),
+      field("ac.form.env", "runEnv", "ac.form.envPlaceholder", true),
+      field("ac.form.volumes", "runVolumes", "ac.form.volumesPlaceholder", true),
+      field("ac.form.addHosts", "runAddHosts", "ac.form.addHostsPlaceholder", true),
+      h(
+        "label",
+        { style: { display: "flex", gap: 8, alignItems: "center" } },
+        label("ac.form.restart"),
+        h(
+          "select",
+          { style: { ...inputStyle, flex: "0 0 200px" }, value: draft.runRestart || "", onChange: (e: any) => setDraft((d) => ({ ...d, runRestart: e.target.value })) },
+          h("option", { value: "" }, t("ac.form.restartNone")),
+          h("option", { value: "no" }, "no"),
+          h("option", { value: "always" }, "always"),
+          h("option", { value: "unless-stopped" }, "unless-stopped"),
+          h("option", { value: "on-failure" }, "on-failure"),
+        ),
+      ),
       h(
         "div",
         { style: { display: "flex", flexDirection: "column", gap: 2 } },
-        h("label", { style: { display: "flex", gap: 8, alignItems: "center" } }, h("span", { style: { width: 110, fontSize: 11, color: "var(--text-muted, #9aa0aa)" } }, t("ac.form.command")), h("input", { style: { ...inputStyle, flex: 1 }, placeholder: t("ac.form.commandPlaceholder"), value: draft.runCommand || "", onInput: (e: any) => setDraft((d) => ({ ...d, runCommand: e.target.value })) })),
+        h("label", { style: { display: "flex", gap: 8, alignItems: "center" } }, label("ac.form.command"), h("input", { style: { ...inputStyle, flex: 1 }, placeholder: t("ac.form.commandPlaceholder"), value: draft.runCommand || "", onInput: (e: any) => setDraft((d) => ({ ...d, runCommand: e.target.value })) })),
         h("div", { style: { fontSize: 10, color: "var(--text-muted, #9aa0aa)", paddingLeft: 118 } }, t("ac.form.commandHint")),
       ),
-      h("label", { style: { display: "flex", gap: 8, alignItems: "center" } }, h("span", { style: { width: 110, fontSize: 11, color: "var(--text-muted, #9aa0aa)" } }, t("ac.form.rm")), h("input", { type: "checkbox", checked: rmValue === "1", onChange: (e: any) => setDraft((d) => ({ ...d, runRm: e.target.checked ? "1" : "0" })) })),
+      h("label", { style: { display: "flex", gap: 8, alignItems: "center" } }, label("ac.form.rm"), h("input", { type: "checkbox", checked: rmValue === "1", onChange: (e: any) => setDraft((d) => ({ ...d, runRm: e.target.checked ? "1" : "0" })) })),
+      h(
+        "div",
+        { style: { display: "flex", flexDirection: "column", gap: 3, marginTop: 2 } },
+        h("div", { style: { fontSize: 11, color: "var(--text-muted, #9aa0aa)" } }, t("ac.form.argvTitle")),
+        h(
+          "code",
+          {
+            style: {
+              display: "block",
+              fontFamily: "var(--font-mono, ui-monospace, monospace)",
+              fontSize: 11,
+              lineHeight: 1.5,
+              whiteSpace: "pre-wrap",
+              wordBreak: "break-all",
+              background: "rgba(255,255,255,0.04)",
+              border: "1px solid var(--border, #2c2e36)",
+              borderRadius: 6,
+              padding: "6px 9px",
+              color: preview.ok ? "var(--text, #e6e6e6)" : "var(--danger, #f87171)",
+            },
+          },
+          preview.ok ? preview.text : preview.error,
+        ),
+      ),
       h("div", { style: { display: "flex", gap: 6, marginTop: 4 } }, h("button", { style: btn(), onClick: submitRun }, t("ac.form.submit")), h("button", { style: btn(), onClick: () => setView(null) }, t("ac.form.cancel"))),
     );
   };
@@ -1560,6 +1745,38 @@ export default function register(ctx: Record<string, unknown>) {
         tab: opts && typeof opts.tab === "string" ? String(opts.tab) : undefined,
       };
       setOpen(true);
+    });
+  } catch {
+    /* old host without client services */
+  }
+
+  // Run preset service: another extension prefills the run form (all fields remain editable) and
+  // receives the outcome through `onResult` — the sanctioned cross-extension path, no polling.
+  try {
+    (ctx as any).registerExtService?.("aiti-containers.open-run", (preset: RunPreset, opts?: { onResult?: (r: RunResult) => void }) => {
+      if (!preset || typeof preset !== "object" || !preset.reference) return false;
+      pendingRun = { preset, onResult: opts && typeof opts.onResult === "function" ? opts.onResult : undefined };
+      if (open && runConsumer) runConsumer();
+      else setOpen(true);
+      return true;
+    });
+  } catch {
+    /* old host without client services */
+  }
+
+  // Action service: a sibling extension (e.g. the OnlyOffice setup panel starting a stopped
+  // container) drives a single docker action without opening the panel. Same endpoint as the panel,
+  // so validation / danger confirmation stay in one place — a 428 (needConfirm) is passed through.
+  try {
+    (ctx as any).registerExtService?.("aiti-containers.action", async (a: { kind?: string; action?: string; id?: string; project?: string; dir?: string; confirm?: boolean }) => {
+      if (!a || typeof a.action !== "string" || !a.action) return { ok: false, error: "action required" };
+      const res = await fetch(api("/api/extensions/" + EXT + "/action"), {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ kind: a.kind || "containers", ...a }),
+      });
+      const d = await res.json().catch(() => ({ ok: false, error: "invalid response" }));
+      return { ...d, status: res.status, needConfirm: res.status === 428 || !!(d && d.needConfirm) };
     });
   } catch {
     /* old host without client services */

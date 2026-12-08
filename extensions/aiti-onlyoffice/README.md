@@ -19,10 +19,13 @@ Bundled with **aiti-agent** (`@aiti-ai/pi-web`) — enable it from the in-app ex
 
 Manual install: place this package at `~/.pi/web/extensions/aiti-onlyoffice/` and reload pi-web.
 
-1. Start DocumentServer: `scripts/onlyoffice-up.sh` (Docker, ~2 GB RAM steady-state).
-2. Extension manager → aiti-onlyoffice → Features → check **Enable OnlyOffice**, refresh the page.
+1. Enable DocumentServer — two equivalent ways:
+   - **In the app (recommended):** open any `.docx` with **Word (OnlyOffice)**. Until the backend runs, the view shows a setup panel with a **one-click start** button: it fills in the container run form with the exact `docker run` argv (image, `127.0.0.1:8802:80`, data/log volumes, `--env-file` with the JWT secret, `--restart unless-stopped`), every field stays editable, and the editor appears in place once DocumentServer is ready.
+   - **From a shell:** `scripts/onlyoffice-up.sh` (same parameters; Docker, ~2 GB RAM steady-state).
+   A stopped container named `aiti-onlyoffice` is detected and started as-is instead of re-created; the JWT secret lives in `<data dir>/aiti-onlyoffice/config/{jwt-secret,container.env}` (0600) and never reaches the browser.
+2. Extension manager → aiti-onlyoffice → Features → check **Enable OnlyOffice**, refresh the page (the one-click panel above works with the feature enabled).
 
-Requires `aiti-editor` (the multi-editor arbitration host) + Docker.
+Requires `aiti-editor` (the multi-editor arbitration host) + Docker + `aiti-containers` (for the one-click start).
 
 ## Documentation
 
