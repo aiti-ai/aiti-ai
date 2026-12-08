@@ -23,7 +23,7 @@
   },
   "piWeb": { "protocol": "1.0", "extensions": [{ "id": "aiti-zcode-agent", "entry": "./index.ts" }] },
   "dependencies": {
-    "@aiti-ai/ext-shared": "^0.1.12"
+    "@aiti-ai/ext-shared": "^0.1.39"
   },
   "devDependencies": {
     "vite": "^6.4.3"

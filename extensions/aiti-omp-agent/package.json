@@ -22,7 +22,7 @@
     ]
   },
   "dependencies": {
-    "@aiti-ai/ext-shared": "^0.1.29",
+    "@aiti-ai/ext-shared": "^0.1.39",
     "yaml": "^2.9.0"
   },
   "license": "MIT",

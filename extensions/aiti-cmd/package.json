@@ -14,7 +14,7 @@
     "esbuild": "^0.28.1"
   },
   "dependencies": {
-    "@aiti-ai/ext-shared": "^0.1.12",
+    "@aiti-ai/ext-shared": "^0.1.39",
     "command-exists": "^1.2.9",
     "node-pty": "1.2.0-beta.15",
     "shell-quote": "^1.12.0"

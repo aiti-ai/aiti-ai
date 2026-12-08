@@ -22,7 +22,7 @@
     ]
   },
   "dependencies": {
-    "@aiti-ai/ext-shared": "^0.1.12"
+    "@aiti-ai/ext-shared": "^0.1.39"
   },
   "license": "MIT",
   "contentHash": "25b29f83b5db4906",
