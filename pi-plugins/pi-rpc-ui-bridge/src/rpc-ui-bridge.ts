@@ -57,6 +57,8 @@ import { connect } from "node:net";
 const PATCH_KEY = Symbol.for("aiti.rpc-ui-bridge.patched");
 const PATCH_ORIGINAL_KEY = Symbol.for("aiti.rpc-ui-bridge.original-bind");
 const PATCH_ORIGINAL_ABORT_KEY = Symbol.for("aiti.rpc-ui-bridge.original-abort");
+/** Marks a ui method this module already wrapped, so a second patch does not chain. */
+const UI_WRAPPED_KEY = Symbol.for("aiti.rpc-ui-bridge.ui-wrapped");
 export const REQ_CHANNEL = "aiti-bridge/v1/ui-request";
 export const RES_CHANNEL = "aiti-bridge/v1/ui-response";
 export const CLOSED_CHANNEL = "aiti-bridge/v1/ui-closed";
@@ -196,6 +198,10 @@ function bindTransportKind(): TransportKind | null {
 function withBridgeWidgets(uiContext: Record<string, unknown>, ui: Record<string, unknown>, kind: TransportKind): void {
   const original = (ui as { setWidget?: unknown }).setWidget;
   if (typeof original !== "function") return;
+  // Already shimmed (the TUI patches the live context and the bindings copy): a second wrapper
+  // would run the factory twice and publish twice, which is how every widget frame arrived
+  // duplicated.
+  if ((original as Record<symbol, unknown>)[UI_WRAPPED_KEY] === true) return;
   const setWidget = original as (key: string, content: unknown, options?: unknown) => void;
   type LiveWidget = {
     component: { render: (width: number) => string[]; dispose?: () => void };
@@ -239,7 +245,7 @@ function withBridgeWidgets(uiContext: Record<string, unknown>, ui: Record<string
     publish(key, lines, (entry.options as { placement?: "aboveEditor" | "belowEditor" } | undefined)?.placement ?? "aboveEditor");
   };
 
-  uiContext.setWidget = function bridgedSetWidget(key: string, content: unknown, options?: unknown): void {
+  const bridgedSetWidget = function bridgedSetWidget(key: string, content: unknown, options?: unknown): void {
     if (typeof content !== "function") {
       // A string array (or undefined) is upstream's own shape, and replacing a live one
       // means the extension stopped using the factory.
@@ -291,11 +297,14 @@ function withBridgeWidgets(uiContext: Record<string, unknown>, ui: Record<string
     live.set(key, entry);
     widgetRender(key);
   };
+  (bridgedSetWidget as unknown as Record<symbol, unknown>)[UI_WRAPPED_KEY] = true;
+  uiContext.setWidget = bridgedSetWidget;
 }
 
 export function amendUiContextInPlace(ui: Record<string, unknown>, kind: TransportKind = "channel"): boolean {
   const originalCustom = (ui as { custom?: unknown }).custom;
   if (typeof originalCustom !== "function") return false;
+  if ((originalCustom as Record<symbol, unknown>)[UI_WRAPPED_KEY] === true) return true;
   const copy = withBridgeCustom(ui, originalCustom, kind) as Record<string, unknown>;
   const desc = Object.getOwnPropertyDescriptor(copy, "custom");
   if (!desc) return false;
@@ -335,6 +344,7 @@ function withBridgeCustom(
     }
     return outcome.value;
   };
+  (delegate as unknown as Record<symbol, unknown>)[UI_WRAPPED_KEY] = true;
   const descriptors = Object.getOwnPropertyDescriptors(uiContext);
   // Getters become snapshot values (field access can throw — keep going); the
   // upstream wrap flattens them anyway. `custom` is replaced below, so its

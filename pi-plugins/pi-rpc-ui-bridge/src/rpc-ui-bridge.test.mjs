@@ -705,3 +705,19 @@ test("a widget factory is rendered to lines and re-rendered on requestRender", a
   assert.equal(writes.length, 3);
   assert.equal(writes[2].content, undefined);
 });
+
+test("patching the same ui context twice does not wrap twice", async () => {
+  // The TUI patches the live context in place and the bindings copy hands out another. A second
+  // shim used to run the factory again and publish every widget frame twice, so the marker has
+  // to live on the wrapped function, not on the object that happens to hold it.
+  const ui = { ...baseUiContext(), setWidget: () => {} };
+  const first = __test.amendUiContext(ui, "channel");
+  const second = __test.amendUiContext(ui, "channel");
+  const renders = [];
+  const component = { render: () => { renders.push(1); return [`r${renders.length}`]; } };
+  second.setWidget("k", () => component);
+  assert.equal(renders.length, 1, "one render per registration, not one per patch");
+  // The first patch's wrapper is the same shim (marked), so it forwards rather than re-wrapping.
+  first.setWidget("k2", () => ({ render: () => ["x"] }));
+  assert.equal(renders.length, 1, "the other context keeps its own widget");
+});
