@@ -11,9 +11,10 @@
 import { cpSync, rmSync, mkdirSync } from "node:fs";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { homedir } from "node:os";
 import { execSync } from "node:child_process";
 import { deployCommit } from "@aiti-ai/ext-shared/deploy-commit";
+
+import { deployTrees, prodExtensionsRepo } from "@aiti-ai/ext-shared/deploy-target";
 
 // client TS 残留检查（.mjs 里是合法 JS 语法检查不报、运行时必炸；FAIL 即部署失败）
 {
@@ -33,8 +34,7 @@ try {
 }
 
 const targets = [
-  resolve(homedir(), ".pi", "web", "extensions", "service-tunnels"),
-  resolve(homedir(), ".pi", "web-dev", "extensions", "service-tunnels"),
+  ...deployTrees("service-tunnels").map((t) => t.dir),
 ];
 
 for (const extDir of targets) {
@@ -53,11 +53,15 @@ for (const extDir of targets) {
   // 标准依赖安装（--omit=dev：只装 service-tunnels，esbuild 不进运行时）
   console.log(`[deploy] npm install（${extDir}）…`);
   execSync("npm install --omit=dev --no-audit --no-fund", { cwd: extDir, stdio: "inherit" });
+  // @aiti-ai/ext-shared must resolve from the host shared root (<webRoot>/node_modules,
+  // reconcile-managed); the per-extension copy would shadow it and split the singleton
+  // (a stale copy also breaks server imports of newer subpaths).
+  rmSync(resolve(extDir, "node_modules", "@aiti-ai", "ext-shared"), { recursive: true, force: true });
   console.log("[deploy] → " + extDir);
 }
 
 // 3) 部署状态提交（生产根是 git 仓库；失败不影响部署）
-const extRepo = resolve(homedir(), ".pi", "web", "extensions");
+const extRepo = prodExtensionsRepo();
 
 // Icons: sync every icons/<name>.svg the manifest or the client bundle references
 // (this step used to be an empty placeholder here; deploy-all also does it centrally).

@@ -88,6 +88,7 @@ import {
 } from "./ext-client-loader.ts";
 import type { PiWebBootGraph } from "@/lib/ext/client-modules";
 import { notifyExtBootSettled as notifyBootSignal, settleEventBusDeployed } from "@/lib/ext-boot-signal";
+import { renderExtItemIcon } from "./ExtItemIcon";
 
 /** The register(ctx) surface handed to a client bundle. */
 export interface ExtClientContext {
@@ -1617,6 +1618,44 @@ export class ExtItemBoundary extends Component<
   }
 }
 
+/** Declarative composer-row entry (manifest ui.composerTools[] static declaration of a lazy
+ *  extension: meta.icon + meta.onClick, no render): the host draws the 32×32 icon button and
+ *  the click goes through the static forwarder (materialize → the registered item's
+ *  meta.onClick), so a lazy extension can occupy the row before its bundle loads. Looks
+ *  identical to the registered composerTools buttons (hover tint / radius 9 / 32px). */
+function ExtComposerIconButton({ item }: { item: ExtUiItemRegistered }) {
+  const [hover, setHover] = useState(false);
+  const icon = item.meta?.icon;
+  const title = translateExtItemText(item.extId, item.meta?.title) || translateExtItemText(item.extId, item.meta?.label) || item.id;
+  // Static-entry click materialization in flight: dimmed + click-guarded (same as the toolbar fallback).
+  const pending = item.pending === true;
+  return (
+    <button
+      type="button"
+      title={pending ? `${title} …` : title}
+      aria-label={title}
+      disabled={pending}
+      onClick={(e) => { if (!pending) { const cb = item.meta?.onClick; if (typeof cb === "function") cb(e); } }}
+      onMouseEnter={() => setHover(true)}
+      onMouseLeave={() => setHover(false)}
+      style={{
+        display: "inline-flex", alignItems: "center", justifyContent: "center",
+        width: 32, height: 32, padding: 0, flexShrink: 0,
+        background: hover && !pending ? "var(--bg-hover)" : "none",
+        border: "none", borderRadius: 9,
+        color: "var(--text-muted)",
+        cursor: pending ? "default" : "pointer",
+        transition: "background 0.12s, color 0.12s",
+        opacity: pending ? 0.45 : 1,
+      }}
+    >
+      {icon != null
+        ? renderExtItemIcon(icon, item.extId, 15)
+        : <span style={{ fontSize: 13, fontWeight: 600, lineHeight: 1 }}>{(translateExtItemText(item.extId, item.meta?.label) || item.id).slice(0, 1)}</span>}
+    </button>
+  );
+}
+
 export function ExtSlot<S extends ExtSlotName>({
   name,
   currentSession = null,
@@ -1642,14 +1681,23 @@ export function ExtSlot<S extends ExtSlotName>({
   placement?: "top" | "bottom";
 }) {
   const items = useExtSlotItems(name)
-    // render is optional (declarative toolbar items are rendered by the host); other slots only consume items with render
-    .filter(hasExtRender)
+    // render is optional: declarative toolbar items are rendered by the host, and so are
+    // composerTools static declarations (zero-bundle placeholders for lazy extensions —
+    // meta.icon + meta.onClick, no render → host-drawn 32×32 icon button that forwards the
+    // click through the static forwarder). Other slots only consume items with render.
+    .filter((it) => hasExtRender(it) || (name === "composerTools" && it.meta?.icon != null))
     .filter((it) => !only || it.id === only)
     .filter((it) => {
       if (!placement) return true;
       const p = it.meta?.placement ?? "bottom";
       return placement === "top" ? p === "top" || p === "both" : p !== "top";
     });
+  // One render helper for both wrapping modes: registered items mount their own component,
+  // declarative composerTools items fall back to the host-drawn icon button.
+  const renderItem = (it: ExtUiItemRegistered) =>
+    hasExtRender(it)
+      ? <it.render currentSession={currentSession} {...(extra as Record<string, unknown>)} />
+      : <ExtComposerIconButton item={it} />;
   // Framework-level extension identity stamping: only for "dialog-class"
   // slots (dialogs/pages, both position:fixed overlays), each item is wrapped
   // in a display:contents div stamped with
@@ -1667,7 +1715,7 @@ export function ExtSlot<S extends ExtSlotName>({
       <>
         {items.map((it) => (
           <ExtItemBoundary key={it.id} extId={it.extId} slot={name} itemId={it.id}>
-            <it.render currentSession={currentSession} {...(extra as Record<string, unknown>)} />
+            {renderItem(it)}
           </ExtItemBoundary>
         ))}
       </>
@@ -1684,7 +1732,7 @@ export function ExtSlot<S extends ExtSlotName>({
           style={{ display: "contents" }}
         >
           <ExtItemBoundary extId={it.extId} slot={name} itemId={it.id}>
-            <it.render currentSession={currentSession} {...(extra as Record<string, unknown>)} />
+            {renderItem(it)}
           </ExtItemBoundary>
         </div>
       ))}
