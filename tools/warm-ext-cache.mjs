@@ -23,11 +23,10 @@
  * 可整目录 rm -rf 缓存后重跑自愈（缓存契约，见方案文档 §1/§2.2）。
  */
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
-import { homedir } from "node:os";
 import { join, resolve, dirname } from "node:path";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
-
+import { devWebRoot as devWebRootShared, prodWebRoot as webRootProd } from "@aiti-ai/ext-shared/paths";
 // ---------- 参数 ----------
 const args = process.argv.slice(2);
 function argOf(name) {
@@ -42,11 +41,10 @@ if (args.includes("--help") || args.includes("-h")) {
 // ---------- webRoot / cacheDir（与 pi-web lib/ext/data-dir.ts 同语义）----------
 function webRoot() {
   if (argOf("--web-root")) return resolve(argOf("--web-root"));
-  if (process.env.PI_WEB_DEV_DIST === "1" || args.includes("--dev")) {
-    const devSuffix = (process.env.PI_WEB_DEV_DIR || "").trim();
-    return join(homedir(), ".pi", devSuffix ? `web-${devSuffix}` : "web-dev");
-  }
-  return join(homedir(), ".pi", "web");
+  // Shared resolver honoring PI_WEB_DEV_DIST / PI_WEB_DEV_DIR / PI_WEB_DATA_DIR.
+  return process.env.PI_WEB_DEV_DIST === "1" || args.includes("--dev")
+    ? devWebRoot()
+    : webRootProd();
 }
 const root = webRoot();
 const cacheDir = process.env.PI_WEB_JITI_CACHE_DIR || join(root, ".cache", "jiti");
