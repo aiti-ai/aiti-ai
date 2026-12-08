@@ -29,4 +29,4 @@
 
 ## 许可证
 
-ISC
+MIT（本扩展；exceljs MIT、Univer Apache-2.0、@e965/xlsx Apache-2.0）

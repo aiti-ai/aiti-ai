@@ -27,4 +27,4 @@ Manual install: place this package at `~/.pi/web/extensions/aiti-editor/` and re
 
 ## License
 
-ISC
+MIT
