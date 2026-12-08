@@ -375,7 +375,14 @@ export class AttachSessionHandle {
     return true;
   }
 
-  async extensionUiInput(requestId: string, data: string): Promise<boolean> {
+  /**
+   * ANSI-panel keystrokes (SessionHandle contract). The host calls
+   * `handleExtensionUiInput` — the capability flag is named `extensionUiInput`,
+   * the method is not, and a handle that only spelled the flag as a method made
+   * every key a TUI-attached session received die in the adapter's capability
+   * check before it ever reached this socket.
+   */
+  async handleExtensionUiInput(requestId: string, data: string): Promise<boolean> {
     await this.request({ type: "extension_ui_input", requestId, data });
     return true;
   }

@@ -161,3 +161,18 @@ test("uiFrames: only answer-waiting component frames are kept for replay", () =>
   onLine({ type: "extension_ui_request", id: "card-1", method: "custom", lines: [], closed: true });
   assert.deepEqual(h.pendingExtensionUiFrames(), []);
 });
+
+test("UI 按键：接口名是 handleExtensionUiInput，帧走 extension_ui_input", async () => {
+  // 能力的名字是 extensionUiInput，但 SessionHandle 上调的方法叫 handleExtensionUiInput。
+  // 只按能力名写方法时，宿主的 capability 守门会在发帧前就拒掉，TUI attach 面板
+  // 于是"按键全无反应"（spawn 侧一直正常，因为那边本来就叫对了）。
+  const { h, socketWrites, onLine } = makeHandle();
+  assert.equal(typeof h.handleExtensionUiInput, "function", "SessionHandle 契约方法必须存在");
+  const pending = h.handleExtensionUiInput("ui-1", "\u001b[B");
+  const sent = JSON.parse(socketWrites.at(-1).trim());
+  assert.equal(sent.type, "extension_ui_input");
+  assert.equal(sent.requestId, "ui-1");
+  assert.equal(sent.data, "\u001b[B");
+  onLine({ id: sent.id, type: "response", success: true });
+  assert.equal(await pending, true);
+});
