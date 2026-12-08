@@ -60,7 +60,9 @@ test("preserves title newlines like pi's TUI and keeps long titles from hiding t
 test("resets collapse state when a new extension request arrives", () => {
   assert.match(source, /<ExtensionDialog key=\{extensionDialog.id\}/);
   assert.match(source, /<ExtensionCustomPanel[\s\S]*?key=\{extensionCustomUi.id\}/);
-  assert.match(customSource, /if \(!collapsed && !card\) inputRef.current\?\.focus\(\);\s*}, \[card, collapsed\]\)/);
+  // The panel is xterm-backed now: the focus it takes is the terminal frame's own (the hidden
+  // input this used to assert is gone), on the same mount effect.
+  assert.match(customSource, /if \(collapsed \|\| card\) return;[\s\S]*?focusPanel\(\);[\s\S]*?\}, \[card, collapsed/);
 });
 
 test("shows how many extension requests wait behind the one on screen", () => {

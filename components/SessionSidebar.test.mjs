@@ -457,10 +457,17 @@ test("formats session timestamps with the active locale", () => {
 
 test("does not persist an unchanged fallback title ending in whitespace", () => {
   const body = callbackBody("commitRename");
-  assert.match(body, /const title = sessionRowTitle\(session\);/);
   assert.match(
     body,
-    /const name = renameValue\.trim\(\);[\s\S]*?if \(renameValue === title \|\| name === \(session\.name \?\? ""\)\) return;[\s\S]*?method: "PATCH"[\s\S]*?void loadSessions\(\);/,
+    /const title = sessionRowTitle\(session\);[\s\S]*?const name = renameValue\.trim\(\);[\s\S]*?if \(renameValue === title \|\| name === \(session\.name \?\? ""\)\) return;/,
+  );
+});
+
+test("an inline rename shows at once: the row is patched locally, then the list is refreshed", () => {
+  const body = callbackBody("commitRename");
+  assert.match(
+    body,
+    /const name = renameValue\.trim\(\);[\s\S]*?if \(renameValue === title \|\| name === \(session\.name \?\? ""\)\) return;[\s\S]*?method: "PATCH"[\s\S]*?if \(res\.ok\) \{[\s\S]*?setAllSessions\(\(previous\) => previous\.map\(\(item\) => \(item\.id === session\.id \? \{ \.\.\.item, name \} : item\)\)\);[\s\S]*?invalidateSessionsListCache\(\);[\s\S]*?window\.dispatchEvent\(new Event\("sm:sessions-changed"\)\);[\s\S]*?void loadSessions\(\);/,
   );
 });
 
