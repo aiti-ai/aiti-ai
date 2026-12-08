@@ -41,7 +41,7 @@ import {
   type GeneratedSessionTitle,
   type TitleInvocator,
 } from "./session-title.ts";
-import { invokeAI } from "./ai-invoke.ts";
+import { invokeAI, comboProviderIds, listInvokeCandidates } from "./ai-invoke.ts";
 
 /** Find the provider that single-writer claims this session file (probe failures = not owned). */
 export async function findSessionFileOwner(filePath: string): Promise<SessionProvider | undefined> {
@@ -62,9 +62,99 @@ function toTitleUsage(u: { input: number; output: number; cacheRead: number; cac
   return { input: u.input, output: u.output, cacheRead: u.cacheRead, cacheWrite: u.cacheWrite, total: u.input + u.output + u.cacheRead + u.cacheWrite };
 }
 
-/** One-shot title model call. A session model that the core's registry does not
- *  know (e.g. the spawn child used another models.json) falls back to invokeAI's
- *  default — the cheapest non-reasoning model. */
+/** One attempt of a one-shot title call: provider/modelId, or `{}` for invokeAI's default. */
+export interface TitleModelAttempt {
+  provider?: string;
+  modelId?: string;
+}
+
+/** Stable key of an attempt (the "default" key covers invokeAI's automatic pick). */
+function attemptKey(attempt: TitleModelAttempt): string {
+  return attempt.provider && attempt.modelId ? `${attempt.provider}/${attempt.modelId}` : "default";
+}
+
+/** TTL of the "this model just failed / this one worked" memo: provider failures are
+ *  quota resets, cooldowns and region blocks — all stable for minutes, not forever. */
+const TITLE_MODEL_MEMO_TTL_MS = 10 * 60_000;
+
+interface TitleModelMemo {
+  /** attempt key → expiry timestamp (skip while fresh) */
+  failed: Map<string, number>;
+  /** attempt keys that recently produced a title, most recent first */
+  good: string[];
+}
+
+/** Process-wide (globalThis: dev hot reload keeps one copy per module instance otherwise). */
+const titleModelMemo: TitleModelMemo =
+  ((globalThis as { __autoNameTitleModelMemo?: TitleModelMemo }).__autoNameTitleModelMemo ??= {
+    failed: new Map<string, number>(),
+    good: [],
+  });
+
+function rememberTitleModel(attempt: TitleModelAttempt, outcome: "good" | "failed"): void {
+  const key = attemptKey(attempt);
+  if (outcome === "good") {
+    titleModelMemo.failed.delete(key);
+    titleModelMemo.good = [key, ...titleModelMemo.good.filter((k) => k !== key)].slice(0, 5);
+  } else {
+    titleModelMemo.good = titleModelMemo.good.filter((k) => k !== key);
+    titleModelMemo.failed.set(key, Date.now() + TITLE_MODEL_MEMO_TTL_MS);
+  }
+}
+
+/**
+ * Apply the memo to an attempt plan (pure, unit-tested): models that recently worked go first,
+ * models that recently failed are skipped while the memo is fresh. The list is never emptied —
+ * when everything is marked failed we retry all of them (the environment may have changed).
+ */
+export function orderTitleModelAttempts(
+  attempts: TitleModelAttempt[],
+  memo: { failed: Map<string, number>; good: readonly string[] },
+  now = Date.now(),
+): TitleModelAttempt[] {
+  const fresh = attempts.filter((attempt) => (memo.failed.get(attemptKey(attempt)) ?? 0) <= now);
+  const pool = fresh.length > 0 ? fresh : attempts;
+  const goodRank = new Map(memo.good.map((key, index) => [key, index]));
+  // Array.prototype.sort is stable: items without a memo entry keep their planned order.
+  return [...pool].sort((a, b) => {
+    const ra = goodRank.get(attemptKey(a)) ?? Number.MAX_SAFE_INTEGER;
+    const rb = goodRank.get(attemptKey(b)) ?? Number.MAX_SAFE_INTEGER;
+    return ra - rb;
+  });
+}
+
+/**
+ * Attempt order for a one-shot title call (pure, so the ordering is testable without a
+ * network call): the session's own model first — unless it belongs to a combo provider, whose
+ * endpoint only exists inside the pi runtime — then the cheapest usable models (invokeAI's
+ * default is candidates[0]). Duplicates collapse; an empty plan still tries the default.
+ */
+export function planTitleModelAttempts(
+  sessionModel: { provider: string; id: string } | undefined,
+  candidates: Array<{ provider: string; modelId: string }>,
+  comboProviders: Set<string> = new Set(),
+): TitleModelAttempt[] {
+  const attempts: TitleModelAttempt[] = [];
+  const seen = new Set<string>();
+  const push = (attempt: TitleModelAttempt) => {
+    const key = attempt.provider && attempt.modelId ? `${attempt.provider}/${attempt.modelId}` : "default";
+    if (seen.has(key)) return;
+    seen.add(key);
+    attempts.push(attempt);
+  };
+  if (sessionModel && !comboProviders.has(sessionModel.provider)) {
+    push({ provider: sessionModel.provider, modelId: sessionModel.id });
+  }
+  for (const candidate of candidates) push({ provider: candidate.provider, modelId: candidate.modelId });
+  if (attempts.length === 0) push({});
+  return attempts;
+}
+
+/** One-shot title model call. The session's model is preferred, but a session hosted by the
+ *  agent runtime can carry a model the core cannot serve — a combo (composer) provider has no
+ *  core-side endpoint at all, and a plan-scoped provider answers 404 for a plain completion.
+ *  Each attempt therefore falls through to the next cheapest usable model, so a rename never
+ *  dies on the session's model choice. */
 async function invokeTitleModel(
   model: { provider: string; id: string } | undefined,
   sessionId: string,
@@ -79,22 +169,34 @@ async function invokeTitleModel(
     sessionId,
     caller: "core-auto-name",
   };
-  if (!model) {
-    const r = await invokeAI(base);
-    return { text: r.text, usage: toTitleUsage(r.usage) };
-  }
-  try {
-    const r = await invokeAI({ ...base, provider: model.provider, modelId: model.id });
-    if (!r.text?.trim()) console.error(`[auto-name] invokeAI returned empty text for ${model.provider}/${model.id}: ${JSON.stringify(r.usage ?? {})}`);
-    return { text: r.text, usage: toTitleUsage(r.usage) };
-  } catch (e) {
-    console.error(`[auto-name] invokeAI failed for ${model.provider}/${model.id}:`, e instanceof Error ? e.message : e);
-    if (e instanceof Error && e.message.startsWith("model-not-found:")) {
-      const r = await invokeAI(base);
-      return { text: r.text, usage: toTitleUsage(r.usage) };
+  const candidates = await listInvokeCandidates(10).catch((e) => {
+    console.error("[auto-name] candidate list unavailable:", e instanceof Error ? e.message : e);
+    return [];
+  });
+  const attempts = orderTitleModelAttempts(planTitleModelAttempts(model, candidates, comboProviderIds()), titleModelMemo);
+  let lastError: Error = new Error("The model did not return a usable session title");
+  for (const attempt of attempts) {
+    const label = attempt.provider && attempt.modelId ? `${attempt.provider}/${attempt.modelId}` : "default";
+    try {
+      const r = await invokeAI({
+        ...base,
+        ...(attempt.provider && attempt.modelId ? { provider: attempt.provider, modelId: attempt.modelId } : {}),
+      });
+      if (r.text?.trim()) {
+        rememberTitleModel(attempt, "good");
+        console.error(`[auto-name] title generated by ${label}`);
+        return { text: r.text, usage: toTitleUsage(r.usage) };
+      }
+      console.error(`[auto-name] empty title text from ${label}: ${JSON.stringify(r.usage ?? {})}`);
+      rememberTitleModel(attempt, "failed");
+      lastError = new Error("The model did not return a usable session title");
+    } catch (e) {
+      console.error(`[auto-name] title call failed (${label}):`, e instanceof Error ? e.message : e);
+      rememberTitleModel(attempt, "failed");
+      lastError = e instanceof Error ? e : new Error(String(e));
     }
-    throw e;
   }
+  throw lastError;
 }
 
 /**

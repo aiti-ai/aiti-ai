@@ -30,6 +30,7 @@ import { showRelatedDocs } from "./related-docs";
 // Session-row "⋮" menu shared pieces (MenuItem / trigger / host / full menu for running pi sessions) — same source as SidebarDock rows
 import { RowMenu, closeRowMenu, openSessionTimeline, buildLivePiRowMenuItems, type MenuItem } from "./row-menu";
 import { showToast } from "./toast";
+import { isTuiOwnedAutoNameError, isTuiOwnedState } from "./session-owner.pure";
 // Session → portable JSON export dialog (shared by viewers, row menus and the sidebar dock)
 import { openExportDialog } from "./export-dialog";
 // Module-level host for the move-session dialog (opened via showMoveDialog; Esc guard uses useMoveDialogOpen)
@@ -1458,20 +1459,28 @@ export function SessionsPanel(props: any) {
   const doAutoName = async (sess: any) => {
     const key = "auto:" + sess.id;
     if (isBusy(key)) return;
-    // Bridge busy → degrade to manual rename (the menu onClick already probes; this is the direct-call fallback)
+    // TUI attach bridge owns the file → degrade to a manual rename (the menu onClick
+    // already probes; this is the direct-call fallback). `bridged: true` alone also
+    // covers provider-owned spawn wrappers, which ARE nameable — see
+    // session-owner.pure.ts.
     try {
       const pr = await fetch(apiUrl(`/api/sessions/${encodeURIComponent(sess.id)}/state`));
       const pd = await pr.json().catch(() => ({}));
-      if ((pr.ok && pd.bridged === true) || (!pr.ok && pd.code === "session_bridged_unreachable")) {
+      if (isTuiOwnedState(pd)) {
         showToast(t("sm.autoNameBridged") ?? "该会话正由终端（TUI）占用，无法自动生成名字，请手动命名。");
         startRename(sess);
         return;
       }
-    } catch { /* 探测失败走原流程 */ }
+    } catch { /* probe failure → normal flow (the server 409 below still degrades) */ }
     markBusy(key);
     try {
       const res = await fetch(apiUrl(`/api/sessions/${encodeURIComponent(sess.id)}/auto-name`), { method: "POST" });
       const d = await res.json().catch(() => ({}));
+      if (isTuiOwnedAutoNameError(res.ok, d)) {
+        showToast(t("sm.autoNameBridged") ?? "该会话正由终端（TUI）占用，无法自动生成名字，请手动命名。");
+        startRename(sess);
+        return;
+      }
       if (!res.ok || !d.title) showToast(`${t("sm.autoNameFailed") ?? "生成名字失败"}：${d.error ?? res.status}`, 6000);
       else {
         applySessionNameLocal(sess.id, d.title); // 就地更新 store（同重命名，不等列表刷新）
