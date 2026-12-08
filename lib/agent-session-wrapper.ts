@@ -1170,10 +1170,33 @@ export class AgentSessionWrapper {
    *  mismatch in a race; the frontend reads by index and treats out-of-range
    *  as false, which is safe). */
   private getQueueAttachmentView(): { steeringHasImages: boolean[]; followUpHasImages: boolean[] } {
+    // Aligned with the SAME projection the text comes from (pi's queue + prompts parked
+    // during compaction). Reading flags straight off the mirror misaligned them as soon
+    // as a parked prompt joined the text: every row after it paired with the wrong flag
+    // and image rows lost their marker.
+    const text = this.mergedQueuedMessages();
     return {
-      steeringHasImages: this.queueMirror.filter((e) => e.kind === "steer").map((e) => Boolean(e.images?.length)),
-      followUpHasImages: this.queueMirror.filter((e) => e.kind === "followUp").map((e) => Boolean(e.images?.length)),
+      steeringHasImages: this.flagsFor("steer", text.steering),
+      followUpHasImages: this.flagsFor("followUp", text.followUp),
     };
+  }
+
+  /** hasImages for each queued text, matched (count-aware) against the mirror and the
+   *  parked prompts — the two places attachment payloads live. */
+  private flagsFor(kind: "steer" | "followUp", texts: string[]): boolean[] {
+    const pool: Array<{ text: string; hasImages: boolean }> = [
+      ...this.queueMirror.filter((e) => e.kind === kind).map((e) => ({ text: e.text, hasImages: Boolean(e.images?.length) })),
+      ...this.parkedDuringCompaction
+        .filter((e) => (e.streamingBehavior ?? "steer") === kind)
+        .map((e) => ({ text: e.message, hasImages: Boolean(e.images?.length) })),
+    ];
+    const used = new Set<number>();
+    return texts.map((text) => {
+      const at = pool.findIndex((entry, i) => !used.has(i) && entry.text === text);
+      if (at === -1) return false;
+      used.add(at);
+      return pool[at].hasImages;
+    });
   }
 
   private getPendingRecoveryView(): PendingRecoveryItem[] {
@@ -1635,12 +1658,18 @@ export class AgentSessionWrapper {
     };
     let disposition: "handled" | "queued" | "started" | undefined;
     let failure: unknown;
+    // The prompt parked during compaction carries its attachments into pi's queue here,
+    // so the hint has to be recorded at delivery (the send-time one was dropped when the
+    // prompt was parked) — otherwise the row comes back without its images.
+    const parkedKind: "steer" | "followUp" = (entry.streamingBehavior ?? "steer") === "followUp" ? "followUp" : "steer";
+    this.hintQueueImages(parkedKind, entry.images, entry.message);
     try {
       await this.inner.prompt(entry.message, {
         ...(entry.images?.length ? { images: entry.images } : {}),
         source: "rpc",
         streamingBehavior: entry.streamingBehavior ?? "steer",
         preflightResult: (result) => {
+          if (result !== "queued") this.dropQueueHint(parkedKind, entry.message);
           disposition = result;
           if (result === "started") this.recordModelOnBranch();
           release();
@@ -1653,7 +1682,9 @@ export class AgentSessionWrapper {
     }
     release();
     if (failure !== undefined && disposition === undefined && isCompactionInProgressError(failure)) {
-      // Another compaction started first: wait for that one's end.
+      // Another compaction started first: wait for that one's end (the hint is
+      // recorded again on the next delivery attempt).
+      this.dropQueueHint(parkedKind, entry.message);
       this.parkDuringCompaction(entry);
       return;
     }
@@ -2561,6 +2592,8 @@ export class AgentSessionWrapper {
             // prompt keeps this admission's count outstanding until it settles,
             // so the wrapper cannot idle out from under it.
             if (!preflightAccepted && isCompactionInProgressError(error)) {
+              // Parked, not queued: the hint is recorded again when it is delivered.
+              if (hintKind) this.dropQueueHint(hintKind, text);
               this.parkDuringCompaction({
                 message: promptMessage,
                 images: promptImages,

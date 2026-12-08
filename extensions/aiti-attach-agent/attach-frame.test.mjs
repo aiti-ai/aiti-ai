@@ -218,3 +218,19 @@ test("widget 帧记进 get_state 的投影（后开的页面也能看到）", as
   onLine({ type: "extension_ui_request", id: "w3", method: "setWidget", widgetKey: "rpiv-todos", widgetLines: undefined });
   assert.deepEqual(h.extensionWidgets(), []);
 });
+
+test("prompt 回 { queued }：桥说入队了，页面才会丢掉乐观气泡", async () => {
+  const { h, socketWrites, onLine } = makeHandle();
+  const p = h.prompt("hello", { images: [{ type: "image", data: "AAA", mimeType: "image/png" }] });
+  const sent = JSON.parse(socketWrites.at(-1));
+  assert.equal(sent.type, "prompt");
+  assert.deepEqual(sent.images, [{ type: "image", data: "AAA", mimeType: "image/png" }], "图片随 prompt 一起过桥");
+  onLine({ id: sent.id, type: "response", success: true, data: { queued: true } });
+  assert.deepEqual(await p, { queued: true });
+
+  // A turn that started instead reports nothing: the bubble stays.
+  const p2 = h.prompt("hi");
+  const sent2 = JSON.parse(socketWrites.at(-1));
+  onLine({ id: sent2.id, type: "response", success: true, data: null });
+  assert.equal(await p2, undefined);
+});
