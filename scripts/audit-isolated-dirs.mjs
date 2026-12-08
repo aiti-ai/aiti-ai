@@ -37,6 +37,12 @@ const argOf = (name, fallback) => {
 };
 
 const KEEP = has("--keep");
+/**
+ * The app to audit. Defaults to this checkout; `--app <dir>` points it at an installed
+ * artifact (a container smoke has the release tree, not a source checkout). The demo
+ * extension used as the write probe comes from the app dir when it ships one.
+ */
+const APP = resolve(argOf("--app", REPO));
 const PORT = Number(argOf("--port", String(31000 + Math.floor(Math.random() * 900))));
 const TIMEOUT_MS = Number(argOf("--timeout", "180000"));
 const HOME = process.env.HOME || process.env.USERPROFILE || "";
@@ -80,7 +86,7 @@ const dirs = {
 for (const dir of Object.values(dirs)) mkdirSync(dir, { recursive: true });
 
 /** Deploy one dependency-free extension into the throwaway user layer. */
-const demoSource = join(REPO, "extensions", "demo");
+const demoSource = [join(APP, "extensions", "demo"), join(REPO, "extensions", "demo")].find((p) => existsSync(p)) ?? "";
 if (existsSync(demoSource)) {
   cpSync(demoSource, join(dirs.extensions, "demo"), {
     recursive: true,
@@ -120,7 +126,7 @@ const env = {
   ...process.env,
   HOME: TEST_HOME,
   USERPROFILE: TEST_HOME,
-  PI_WEB_PKG_DIR: REPO,
+  PI_WEB_PKG_DIR: APP,
   PI_CODING_AGENT_DIR: dirs.agent,
   PI_WEB_DATA_DIR: dirs.data,
   PI_WEB_EXTENSIONS_DIR: dirs.extensions,
@@ -139,11 +145,11 @@ for (const key of ["PI_WEB_DEV_DIST", "PI_WEB_DEV_DIR", "PI_WEB_DIST_DIR", "PI_W
 }
 
 const log = (msg) => console.log(`[isolated-dirs] ${msg}`);
-log(`root=${root}`);
+log(`root=${root}${APP === REPO ? "" : ` app=${APP}`}`);
 log(`port=${PORT}`);
 
-const child = spawn(process.execPath, [join(REPO, "bin", "pi-web.js"), "--port", String(PORT)], {
-  cwd: REPO,
+const child = spawn(process.execPath, [join(APP, "bin", "pi-web.js"), "--port", String(PORT)], {
+  cwd: APP,
   env,
   stdio: ["ignore", "pipe", "pipe"],
   detached: true,
@@ -224,9 +230,16 @@ for (const [rel, mtime] of after) {
   if (prev === undefined || mtime > prev + 1) realHomeChanges.push(rel);
 }
 
+/**
+ * The instance must have written something, or "nothing leaked into HOME" would also be
+ * true of an instance that died on boot. A source checkout additionally has to see the demo
+ * extension's data, which only works when that extension actually loads (an installed
+ * artifact may ship none), so that one is checked in source mode only.
+ */
+const written = Object.values(dirs).reduce((n, dir) => n + snapshotPi(dir).size, 0);
 const missing = [];
-if (!existsSync(join(dirs.data, "demo")) && existsSync(demoSource)) missing.push(`data/demo (extension data not created)`);
-if (!existsSync(join(dirs.agent))) missing.push("agent dir");
+if (written === 0) missing.push("any file under the throwaway root (the instance wrote nothing)");
+if (APP === REPO && demoSource && !existsSync(join(dirs.data, "demo"))) missing.push("data/demo (extension data not created)");
 
 if (leaks.length) {
   failed = true;
@@ -248,7 +261,7 @@ if (missing.length) {
   console.error(`[isolated-dirs] ❌ expected artifacts missing under the throwaway root:`);
   for (const m of missing) console.error(`  ${m}`);
 } else {
-  log("throwaway root received agent/data/extensions content");
+  log(`throwaway root received ${written} file(s) across agent/data/extensions`);
 }
 
 if (!KEEP) {
