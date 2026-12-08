@@ -14,6 +14,7 @@
  */
 import { createHmac, randomBytes } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
+import { networkInterfaces } from "node:os";
 import { dirname, join } from "node:path";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
@@ -46,14 +47,12 @@ function loadSecret(configDir: string | undefined): string {
   return secret;
 }
 
-// ── JWT HS256（零依赖，node:crypto）──
-const b64url = (buf: Buffer | string): string => {
-  const b64 = Buffer.from(buf).toString("base64");
-  // base64 padding is at most "==": trim it without /=+$/ (end-anchor rescan)
-  let end = b64.length;
-  while (end > 0 && b64.charAt(end - 1) === "=") end--;
-  return b64.slice(0, end);
-};
+// ── JWT HS256 (zero deps, node:crypto) ──
+// base64url, not plain base64: `+` / `/` are illegal in JWT segments and jsonwebtoken on the DS
+// side rejects the whole token with "invalid token" whenever the signature happens to contain
+// one (roughly 3 runs out of 4). Strip the padding too — JWT forbids it.
+const b64url = (buf: Buffer | string): string =>
+  Buffer.from(buf).toString("base64").replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 function jwtSign(payload: object, secret: string): string {
   const h = b64url(JSON.stringify({ alg: "HS256", typ: "JWT" }));
   const p = b64url(JSON.stringify(payload));
@@ -158,18 +157,43 @@ async function findContainerByName(ctx: any, name: string): Promise<{ name: stri
   }
 }
 
-// ── 容器回访基址：与网页同 URL（§2.4 部署拓扑，2026-09-07 修正）──
-// DS 容器与浏览器访问同一个网页地址（pi.example.com 指向本机、nginx 同域反代、证书有效），
-// 因此回访基址 = 浏览器看到的 origin（proto + Host）+ basePath，零推导魔法。
-// proto 取 X-Forwarded-Proto（nginx 置 https）；dev 监听 0.0.0.0，经内网 IP 直连的
-// origin 同样容器可达。个别特殊拓扑（DS 在别的机器等）用 containerBase feature 覆盖。
+// ── container callback base: same URL as the web page (plan §2.4, revised 2026-09-07) ──
+// DS and the browser visit the same web address (pi.example.com points at this host, nginx proxies
+// the same origin, the certificate is valid), so the base is the browser's origin + basePath with
+// zero magic. proto comes from X-Forwarded-Proto (nginx sets https); dev listens on 0.0.0.0, so an
+// intranet-IP origin is reachable from the container too. Unusual topologies (DS on another box)
+// override it with the containerBase feature.
 function pageOrigin(req: Request): string {
   const xf = req.headers.get("x-forwarded-proto")?.split(",")[0].trim();
   let proto = xf || "";
   if (!proto) {
     try { proto = new URL(req.url).protocol.replace(":", ""); } catch { proto = "http"; }
   }
-  return proto + "://" + (req.headers.get("host") || "127.0.0.1");
+  const host = req.headers.get("host") || "127.0.0.1";
+  // A loopback Host (browsing http://127.0.0.1:30142/dev/ directly) means "this machine" — from
+  // inside the DS container 127.0.0.1 is the container itself, so downloads/callbacks would 404.
+  // Swap in a host address the container can reach: the first non-internal IPv4 (the LAN address,
+  // which the host's request gate already accepts). host.docker.internal would resolve too, but
+  // the host gate rejects that Host header with 403.
+  const hostOnly = host.replace(/^\[/, "").split("]")[0].split(":")[0];
+  const isLoopback = hostOnly === "127.0.0.1" || hostOnly === "localhost" || hostOnly === "::1" || hostOnly === "0.0.0.0";
+  const port = (host.match(/:(\d+)$/) || [])[1];
+  const resolvedHost = isLoopback ? hostAddressForContainer() + (port ? ":" + port : "") : host;
+  return proto + "://" + resolvedHost;
+}
+
+/** First routable IPv4 of this host (what a container can reach); loopback as last resort. */
+function hostAddressForContainer(): string {
+  try {
+    for (const list of Object.values(networkInterfaces())) {
+      for (const ni of list || []) {
+        if (ni.family === "IPv4" && !ni.internal) return ni.address;
+      }
+    }
+  } catch {
+    /* fall through */
+  }
+  return "host.docker.internal";
 }
 
 export default {
