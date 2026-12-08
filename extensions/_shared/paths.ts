@@ -61,7 +61,15 @@ export function normalizeUserPath(
   if (configured.startsWith("~/") || (platform === "win32" && configured.startsWith("~\\"))) {
     return join(home, configured.slice(2));
   }
-  if (/^file:\/\//.test(configured)) return fileURLToPath(configured);
+  if (/^file:\/\//.test(configured)) {
+    // fileURLToPath rejects a URL this platform cannot express (a POSIX path on Windows).
+    // Returning the value unchanged keeps a bad setting from throwing out of a resolver.
+    try {
+      return fileURLToPath(configured);
+    } catch {
+      return configured;
+    }
+  }
   return configured;
 }
 

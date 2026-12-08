@@ -7,8 +7,9 @@
  * real home directory are never read (node 24 native TS strip-types).
  */
 import assert from "node:assert/strict";
-import { join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import test from "node:test";
+import { fileURLToPath } from "node:url";
 
 import {
   agentDir,
@@ -69,7 +70,12 @@ test("normalizeUserPath: Windows shell drive paths and file: URLs", () => {
   assert.equal(normalizeUserPath("/cygdrive/e/x", "C:\\Users\\tester", "win32"), "E:\\x");
   // Non-Windows never rewrites POSIX absolute paths.
   assert.equal(normalizeUserPath("/c/work", HOME, "linux"), "/c/work");
-  assert.equal(normalizeUserPath("file:///tmp/agent", HOME, "linux"), "/tmp/agent");
+  // file: URLs go through fileURLToPath, whose separators follow the host, so the
+  // expectation is host-derived rather than hardcoded. A URL the host cannot express (a
+  // POSIX path on Windows) is passed through instead of throwing.
+  let fileUrlExpected = "file:///tmp/agent";
+  try { fileUrlExpected = fileURLToPath("file:///tmp/agent"); } catch { /* not expressible here */ }
+  assert.equal(normalizeUserPath("file:///tmp/agent", HOME, "linux"), fileUrlExpected);
 });
 
 test("extensionsRoot / dataRoot / jitiCacheDir follow the active web root", () => {
@@ -109,19 +115,21 @@ test("pkgDir / bundledExtensionsRoot default to cwd and <pkgDir>/extensions", ()
 
 test("extraExtensionsRoots: order kept, blanks dropped, duplicates resolved away", () => {
   const roots = extraExtensionsRoots({ PI_WEB_EXTRA_EXTENSIONS_DIRS: " /a , ,/b,/a,rel " });
-  assert.deepEqual(roots, [join("/", "a") === "/a" ? "/a" : "/a", "/b", join(process.cwd(), "rel")]);
+  // Entries are resolved, so expectations follow the host's path semantics too.
+  assert.deepEqual(roots, [resolve("/a"), resolve("/b"), resolve("rel")]);
   assert.deepEqual(extraExtensionsRoots({}), []);
 });
 
 test("reconcileRoot mirrors the reconcile layout precedence", () => {
   assert.equal(reconcileRoot({}, HOME), expectations(".pi/web"));
   assert.equal(reconcileRoot({ PI_WEB_DEV_DIST: "1" }, HOME), expectations(".pi/web-dev"));
-  assert.equal(reconcileRoot({ PI_WEB_EXTENSIONS_DIR: "/srv/inst/extensions" }, HOME), "/srv/inst");
-  assert.equal(reconcileRoot({ PI_WEB_EXTENSIONS_ROOT: "/srv/inst/extensions" }, HOME), "/srv/inst");
+  const inst = dirname(resolve("/srv/inst/extensions"));
+  assert.equal(reconcileRoot({ PI_WEB_EXTENSIONS_DIR: "/srv/inst/extensions" }, HOME), inst);
+  assert.equal(reconcileRoot({ PI_WEB_EXTENSIONS_ROOT: "/srv/inst/extensions" }, HOME), inst);
   // PI_WEB_EXTENSIONS_ROOT wins over PI_WEB_EXTENSIONS_DIR.
   assert.equal(
     reconcileRoot({ PI_WEB_EXTENSIONS_ROOT: "/srv/root/extensions", PI_WEB_EXTENSIONS_DIR: "/other/ext" }, HOME),
-    "/srv/root",
+    dirname(resolve("/srv/root/extensions")),
   );
 });
 

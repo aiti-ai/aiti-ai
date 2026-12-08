@@ -29,7 +29,14 @@ export function normalizePiPath(
   if (configured.startsWith("~/") || (platform === "win32" && configured.startsWith("~\\"))) {
     return join(home, configured.slice(2));
   }
-  if (/^file:\/\//.test(configured)) return fileURLToPath(configured);
+  if (/^file:\/\//.test(configured)) {
+    // Same guard as the shared resolver: an unexpressible URL is passed through instead of throwing.
+    try {
+      return fileURLToPath(configured);
+    } catch {
+      return configured;
+    }
+  }
   return configured;
 }
 
