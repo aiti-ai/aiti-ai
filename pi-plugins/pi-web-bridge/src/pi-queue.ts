@@ -221,8 +221,14 @@ export class TuiQueueProvider {
     if (req.action === "list") return this.textSnapshot();
     if (!this.live() && this.retryCapture) {
       // A queue command can arrive before the TUI repainted with a pending message;
-      // one cheap retry usually binds the session (see installQueueCapture).
-      try { await this.retryCapture(); } catch { /* keep the fail-loud below */ }
+      // one cheap retry usually binds the session (see installQueueCapture). Bounded: a
+      // capture attempt must never hold the caller (the bridge answers within 15 s).
+      try {
+        await Promise.race([
+          this.retryCapture(),
+          new Promise<void>((resolve) => { const t = setTimeout(resolve, 1500); t.unref?.(); }),
+        ]);
+      } catch { /* keep the fail-loud below */ }
     }
     if (!this.live()) {
       throw new Error(`TUI session queue is not reachable in this pi mode (capture ${this.captureState})`);
