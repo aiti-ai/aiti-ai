@@ -84,7 +84,37 @@ Optional `<configDir>/updater-settings.json` — settings file > env > probed de
 | `npmCheck` | `{ pkgDir, pkgName, registry? }` for the npm version compare | auto-detected from `PI_WEB_PKG_DIR` |
 | `piWebPort` | port shown by the version API (display) | `20341` |
 | `pkgDir` | the running install the two-phase update acts on | `PI_WEB_PKG_DIR` |
-| `boreServer` | self-hosted bore server for tunnels | `bore.pub` |
+| `boreServer` | self-hosted bore server for tunnels (legacy; prefer `tunnelParams.bore.server`) | `bore.pub` |
+| `tunnelParams` | per-provider tunnel parameters forwarded as `--tunnel-set k=v` (see below) | — |
+
+### Tunnel provider parameters (`tunnelParams`)
+
+A tunnel provider that forwards through *its own* server needs parameters — an ngrok
+authtoken, an frps address, a natapp token. They travel to the assistant as
+`--tunnel-set k=v` on `st upgrade run`, which carries them through the isolated copy into
+the assistant's `st expose` step (same flag the service-tunnels CLI/panel uses).
+
+```json
+{
+  "exposeMode": "tunnel:frpc",
+  "tunnelParams": {
+    "frpc": { "server": "frps.example.com", "serverPort": 7000, "subdomain": "app" },
+    "ngrok": { "token": "<authtoken>" },
+    "natapp": { "token": "<authtoken>" },
+    "bore": { "server": "bore.internal" }
+  }
+}
+```
+
+- Only the selected provider's block is used.
+- Keys must look like identifiers (`[A-Za-z0-9_.-]`), values may not carry control
+  characters — these strings become `spawn()` arguments.
+- Anything omitted falls back to the provider's own default or its environment variable.
+- Nothing is stored here that isn't already in `tunnels.json`; if you would rather keep
+  credentials out of argv, declare the tunnel once with
+  `st tunnel add <name> --type <provider> --set token=…` (mode 0600) and leave
+  `tunnelParams` empty.
+- `settings.boreServer` still works and is equivalent to `tunnelParams.bore.server`.
 
 Env overrides: `AITI_ST_CLI`, `AITI_UPDATER_CONFIG`, `AITI_UPDATER_NPM_PKG_DIR`,
 `AITI_UPDATER_NPM_PKG_NAME`, `AITI_UPDATER_NPM_REGISTRY`, `AITI_UPDATER_GIT_DIR`,

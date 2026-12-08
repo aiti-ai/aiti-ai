@@ -61,6 +61,8 @@ import {
   amendUiContextInPlace, getArgumentCompletions,
   REQ_CHANNEL, RES_CHANNEL, CLOSED_CHANNEL,
 } from "../../../pi-plugins/pi-rpc-ui-bridge/src/rpc-ui-bridge.ts";
+// Queue mirror (single source of truth for this session's steering/follow-up drafts)
+import { TuiQueueProvider } from "./pi-queue";
 
 // ── Protocol constants (aligned with aiti-attach-agent) ────────────────────────────────
 const FORWARDED_EVENTS = [
@@ -285,6 +287,93 @@ export async function answerUiCommand(
   }
 }
 
+/**
+ * Capture the live pi `AgentSession` of the running TUI.
+ *
+ * pi's extension API exposes only `ctx.hasPendingMessages()`; the queue itself
+ * (clearQueue / getSteeringMessages / getFollowUpMessages) lives on AgentSession and
+ * is not reachable from an ExtensionContext. The TUI's `InteractiveMode` instance owns
+ * that session, and pi's CLI is a bundle of ESM chunks — importing the very same chunk
+ * URLs from inside an extension yields the same module instances the CLI is running, so
+ * patching `InteractiveMode.prototype` intercepts the live instance.
+ *
+ * The intercepted method only records `this.session` (a reference compare per call); it
+ * never changes behaviour. `getAllQueuedMessages` is called on every pending-message
+ * repaint, so the very first queue change already captures. If pi is running in a mode
+ * without InteractiveMode (RPC / in-process pi-web agent), nothing is patched and the
+ * provider silently degrades to its mirror-only mode (list works, mutations fail loud).
+ */
+function installQueueCapture(provider: { setSessionGetter(fn: () => unknown): void }): void {
+  const captured: { instance: { session?: unknown } | null } = { instance: null };
+  provider.setSessionGetter(() => (captured.instance?.session ?? null) as never);
+
+  const findBundleDir = (): string | null => {
+    const candidates: string[] = [];
+    try { candidates.push(dirname(realpathSync(process.argv[1] ?? ""))); } catch { /* no argv[1] */ }
+    try { candidates.push(dirname(realpathSync(process.execPath))); } catch { /* no execPath */ }
+    for (const dir of candidates) {
+      try {
+        if (existsSync(join(dir, "cli-runtime.js")) || existsSync(join(dir, "chunks"))) return dir;
+      } catch { /* unreadable */ }
+      // the bundle dir also sits one level below dist/ in the npm layout
+      try {
+        const nested = join(dir, "bundle");
+        if (existsSync(join(nested, "cli-runtime.js"))) return nested;
+      } catch { /* unreadable */ }
+    }
+    return null;
+  };
+
+  void (async () => {
+    try {
+      const bundleDir = findBundleDir();
+      if (!bundleDir) {
+        console.log("[pi-web-bridge] queue capture: pi bundle dir not found — queue mutations unavailable (list only)");
+        return;
+      }
+      const chunksDir = join(bundleDir, "chunks");
+      let files: string[] = [];
+      try {
+        const runtime = await readFile(join(bundleDir, "cli-runtime.js"), "utf8");
+        files = [...runtime.matchAll(/\.\/chunks\/([A-Za-z0-9_.-]+\.js)/g)].map((m) => m[1]);
+      } catch { /* fall through to the directory listing */ }
+      if (files.length === 0) files = readdirSync(chunksDir).filter((f) => f.endsWith(".js"));
+
+      let mode: { prototype: Record<string, unknown> } | null = null;
+      for (const f of files) {
+        try {
+          const mod = await import(pathToFileURL(join(chunksDir, f)).href);
+          const candidate = (mod as Record<string, unknown>).InteractiveMode;
+          if (typeof candidate === "function") { mode = candidate as { prototype: Record<string, unknown> }; break; }
+        } catch { /* chunk not importable standalone */ }
+      }
+      if (!mode) {
+        console.log("[pi-web-bridge] queue capture: InteractiveMode not found in bundle — queue mutations unavailable (list only)");
+        return;
+      }
+      const proto = mode.prototype;
+      const MARK = "__aitiQueueCapture";
+      if (proto[MARK]) return; // another load of this extension already patched it
+      proto[MARK] = true;
+      for (const name of ["getAllQueuedMessages", "updatePendingMessagesDisplay"]) {
+        const orig = proto[name];
+        if (typeof orig !== "function") continue;
+        proto[name] = function patched(this: { session?: unknown }, ...args: unknown[]) {
+          if (captured.instance !== (this as never)) {
+            captured.instance = this as never;
+            const s = this.session as Record<string, unknown> | undefined;
+            const ok = Boolean(s) && typeof s!.getSteeringMessages === "function" && typeof s!.clearQueue === "function";
+            console.log(`[pi-web-bridge] queue capture: live session bound (queue API ${ok ? "available" : "missing"})`);
+          }
+          return (orig as (...a: unknown[]) => unknown).apply(this, args);
+        };
+      }
+    } catch (e) {
+      console.log(`[pi-web-bridge] queue capture failed (list only): ${e instanceof Error ? e.message : String(e)}`);
+    }
+  })();
+}
+
 export default function (pi: ExtensionAPI) {
   // ── Duplicate-load guard (load-time safe, no pi API) ──────────────────────────────
   // pi can load this plugin twice (settings `packages` + the legacy extensions dir).
@@ -400,25 +489,30 @@ export default function (pi: ExtensionAPI) {
   };
   const idlePoke = () => { if (CLI_AUTO && IDLE_TIMEOUT_MS !== 0) idleArm(); };
 
-  // ── Queue mirror (synthesized queue_update echo) ──────────────────────────────────────
+  // ── Queue keeper (synthesized queue_update echo + real queue CRUD) ────────────────────
   // pi's queue_update never reaches the extension event channel (upstream
   // _emitExtensionEvent only forwards 8 event types, so pi.on("queue_update") never
-  // fires) — followUp/steer messages queued while the TUI streams are completely
-  // invisible on the pi-web side (empty queue panel, no chat bubble; retry throttling
-  // can queue for minutes), i.e. "followUp sent from pi-web has no echo". The bridge
-  // keeps its own text mirror and broadcasts synthesized queue_updates:
-  //   enqueue = this bridge's prompt/steer/follow_up while the TUI is busy
-  //     (!ctx.isIdle()) → text enters the mirror;
-  //   dequeue = forwarded message_start(role=user) pops the matching text in pi's own
-  //     order (steering first, then followUp);
-  //   self-heal = get_state sees pendingMessageCount=0 while the mirror is non-empty
-  //     (TUI cleared its local queue) → clear and rebroadcast.
-  // Payload {type:"queue_update",steering:[],followUp:[]} matches pi's native shape
-  // (no rev; the frontend applies local session semantics). Both enqueue sources are
-  // covered: bridge commands (prompt/steer/follow_up while busy) + terminal-local
-  // enqueues (input event with source==="interactive" and non-empty streamingBehavior,
-  // see registerEventListeners).
-  const queueMirror: { steering: string[]; followUp: string[] } = { steering: [], followUp: [] };
+  // fires) — queued steering/follow-up messages are invisible to pi-web unless the
+  // bridge reports them. TuiQueueProvider is the single source of truth:
+  //   - authoritative reads/writes go through the live AgentSession captured from the
+  //     running InteractiveMode prototype (getSteeringMessages / getFollowUpMessages /
+  //     clearQueue — same API pi-web core uses in-process);
+  //   - the mirror keeps entries (and image hints) for enqueues that pi itself queued;
+  //   - every mutation → queue_update broadcast (pi's native payload shape).
+  // queue_manage implements the full CRUD family the in-process backend offers:
+  // list / clear / move / convert / remove / recall / requeue (each mutation =
+  // clearQueue + re-inject survivors, identical to _shared/pi-fork-rpc/remote-queue).
+  let tuiQueueDepsCtx: { isIdle(): boolean } | null = null;
+  const tuiQueue = new TuiQueueProvider({
+    isStreaming: () => Boolean(tuiQueueDepsCtx && !tuiQueueDepsCtx.isIdle()),
+    injector: {
+      enqueue: (text, deliverAs, images) => {
+        const content = images?.length ? [{ type: "text" as const, text }, ...images] : text;
+        pi.sendUserMessage(content, attachPromptOptions(text, deliverAs));
+      },
+    },
+  });
+  installQueueCapture(tuiQueue);
   // Calls still running in the TUI (fork): maintained from the already-forwarded
   // tool_execution_start/end events and reported via get_state.runningTools, so a
   // page (re)opening a bridged session restores the running-tools phase without
@@ -427,12 +521,15 @@ export default function (pi: ExtensionAPI) {
   // excluded, same criteria as the wrapper/adapter trackers; agent_end/settled drop
   // whatever an aborted call left behind.
   const activeToolCalls = new Map<string, { name: string; startedAt: number }>();
+  // Every mutation (enqueue / delivered / clear / reorder / self-heal) notifies here →
+  // synthesized queue_update broadcast from the authoritative snapshot.
   const broadcastQueueUpdate = () => {
-    broadcast({ type: "queue_update", steering: [...queueMirror.steering], followUp: [...queueMirror.followUp] });
+    const snap = tuiQueue.textSnapshot();
+    broadcast({ type: "queue_update", steering: snap.steering, followUp: snap.followUp });
   };
-  const queueMirrorPush = (kind: "steering" | "followUp", text: string) => {
-    queueMirror[kind].push(text);
-    broadcastQueueUpdate();
+  tuiQueue.onChange(broadcastQueueUpdate);
+  const queueMirrorPush = (kind: "steering" | "followUp", text: string, images?: Array<{ type: "image"; data: string; mimeType: string }>) => {
+    tuiQueue.noteEnqueued(kind, text, images);
   };
   const queueMirrorPopDelivered = (message: unknown): void => {
     const msg = message as { role?: unknown; content?: unknown } | undefined;
@@ -445,21 +542,10 @@ export default function (pi: ExtensionAPI) {
           .join("")
       : "";
     if (!text) return;
-    let popped = false;
-    const si = queueMirror.steering.indexOf(text);
-    if (si !== -1) { queueMirror.steering.splice(si, 1); popped = true; }
-    else {
-      const fi = queueMirror.followUp.indexOf(text);
-      if (fi !== -1) { queueMirror.followUp.splice(fi, 1); popped = true; }
-    }
-    if (popped) broadcastQueueUpdate();
+    tuiQueue.noteDelivered(text); // no-op (and no broadcast) when the entry is unknown
   };
   const queueMirrorHeal = (ctx: NonNullable<typeof latestCtx>): void => {
-    if (!ctx.hasPendingMessages() && (queueMirror.steering.length > 0 || queueMirror.followUp.length > 0)) {
-      queueMirror.steering = [];
-      queueMirror.followUp = [];
-      broadcastQueueUpdate();
-    }
+    tuiQueue.selfHeal(ctx);
   };
   // Image attachments sent from pi-web (same shape as validateAgentImages:
   // {type:"image",data,mimeType}) — strictly validated per item, then passed through to

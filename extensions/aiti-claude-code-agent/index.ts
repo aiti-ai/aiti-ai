@@ -52,7 +52,7 @@ import {
 // 受控登录共享层（权威源 pi-web-ext/_shared/controlled-login.mjs，副本随扩展部署——改动须双向同步）
 import { cleanEnv, createControlledLogin, mountControlledLoginApi, tailLine } from "@aiti-ai/ext-shared/controlled-login";
 
-import { dataRoot } from "@aiti-ai/ext-shared/paths";
+import { dataRoot, modelsJsonPath } from "@aiti-ai/ext-shared/paths";
 
 /** 队列崩溃恢复 sidecar 根（startup 捕获 <stateDir>；undefined/空 = 不持久化）。 */
 let queueStateDir: string | undefined;
@@ -187,8 +187,7 @@ async function readPiModelsForGateway(): Promise<unknown> {
   // (contextWindow / maxTokens / reasoning / input) the CLIs need.
 try {
   try {
-    const agentDir = process.env.PI_CODING_AGENT_DIR || `${process.env.HOME || ""}/.pi/agent`;
-    const file = `${agentDir}/models.json`;
+    const file = modelsJsonPath();
     if (!existsSync(file)) return [];
     const models = JSON.parse(readFileSync(file, "utf8"));
     clawModelsCache = { at: Date.now(), models };
