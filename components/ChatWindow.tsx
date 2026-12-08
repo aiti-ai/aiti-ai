@@ -4187,6 +4187,16 @@ function ExtensionCustomPanel({
       <div
         role="dialog"
         className="extension-custom-panel motion-open-dialog"
+        // aiti-float contract: the panel becomes draggable, resizable and maximizable, and
+        // remembers its geometry. Its first child (this title bar) is the drag handle, and
+        // the maximize button is injected beside Close. Small screens go full-bleed instead.
+        data-ext-float="1"
+        data-ext-float-full="1"
+        data-ext-float-key="chat:extension-panel"
+        // aiti-float snapshots the panel's size when it enhances; the terminal has not laid
+        // out its rows at that instant, so the frame would be cut to a fixed 200px. Give the
+        // first box the height this frame actually needs (a card does not need it).
+        data-ext-float-h={card ? undefined : Math.min(760, 56 + frameLines.length * 20 + 24)}
         onClick={(event) => {
           if (!(event.target as HTMLElement).closest("button")) focusPanel();
         }}
