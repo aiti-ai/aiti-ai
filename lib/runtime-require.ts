@@ -2,11 +2,12 @@
  * Real `require()` for files that live outside the Next bundle graph.
  *
  * The bundler rewrites `createRequire(...)` — both the import and the call — into
- * stubs (an empty module that throws MODULE_NOT_FOUND, or `void 0`), so any route
- * that loads a CJS file from the install directory (`bin/*.js`) breaks in the
+ * stubs (an empty module that throws MODULE_NOT_FOUND, or `void 0`), so any bundled
+ * module that loads a CJS file from the install directory (`bin/*.js`) breaks in the
  * built server while still working under `next dev`/jiti:
  *   - POST /api/extensions/reconcile-deps → "Cannot find module ...bin/bundled-extensions-reconcile.js"
  *   - GET  /api/app-update                → install kind always "other" (silent)
+ *   - lib/pi-runtime.ts                   → host-graph pi version always falls through
  * `process.getBuiltinModule` is a plain property lookup, so the bundler leaves it
  * alone and the real `module.createRequire` comes back.
  *
