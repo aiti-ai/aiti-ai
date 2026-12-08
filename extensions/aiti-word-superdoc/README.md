@@ -1,6 +1,6 @@
 # @aiti-ai/aiti-word-superdoc
 
-> Online .docx editing (SuperDoc: ProseMirror bidirectional docx). The AGPL is isolated within this extension — don't install it and it's simply not there
+> Online .docx editing (SuperDoc: ProseMirror bidirectional docx). AGPL-3.0 stays inside this extension: it is not part of the product packages — install it on demand.
 
 English · [简体中文](./README.zh-CN.md)
 
@@ -15,12 +15,10 @@ Category: Developer tools · Tags: `word` · `docx` · `editor` · `superdoc` ·
 
 ## Install
 
-Bundled with **aiti-agent** (`@aiti-ai/pi-web`) — enable it from the in-app extension manager (ExtMan / App Center).
-
-Manual install: place this package at `~/.pi/web/extensions/aiti-word-superdoc/` and reload pi-web.
+**Not bundled** with **aiti-agent** (`@aiti-ai/pi-web`): this package carries SuperDoc (AGPL-3.0), so it stays out of the npm package, the Docker images and the release archives. Install it on demand from the in-app extension manager (ExtMan / App Center), or manually: place this package at `~/.pi/web/extensions/aiti-word-superdoc/` and reload pi-web.
 
 - Requires `aiti-editor` (the multi-editor arbitration host).
-- SuperDoc is AGPL-3.0 — as long as this extension is not installed, pi-web ships zero AGPL frontend components.
+- SuperDoc is AGPL-3.0 — the base product ships no AGPL code; installing this extension brings SuperDoc in under its own terms.
 
 ## Documentation
 

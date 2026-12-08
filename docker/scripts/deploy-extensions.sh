@@ -35,8 +35,9 @@ mkdir -p "$BUILD_HOME" "$DEST"
   echo "legacy-peer-deps=true"
 } > "$BUILD_HOME/.npmrc"
 
-# Allow-list exclusions (design §8.1): dev samples / isolation-only / infrastructure stay out of the production image
-EXCLUDE="^(_shared|shared|templates|ai-configs|sm-demo-source|demo|demo-lazy|aiti-crash-fatal)$"
+# Allow-list exclusions (design §8.1): dev samples / isolation-only / infrastructure stay out of the production image;
+# aiti-word-superdoc bundles SuperDoc (AGPL-3.0) and is excluded from every distribution channel (npm files, images, archives)
+EXCLUDE="^(_shared|shared|templates|ai-configs|sm-demo-source|demo|demo-lazy|aiti-crash-fatal|aiti-word-superdoc)$"
 
 for d in */; do
   ext="${d%/}"

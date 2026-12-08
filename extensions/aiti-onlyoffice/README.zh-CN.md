@@ -32,4 +32,4 @@
 
 ## 许可证
 
-AGPL-3.0
+MIT（本扩展）。OnlyOffice DocumentServer 本身为 AGPL-3.0，以独立容器运行、由你自行拉取与托管——不随本包分发。

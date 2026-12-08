@@ -1,6 +1,6 @@
 # @aiti-ai/aiti-word-superdoc
 
-> .docx 在线编辑（SuperDoc：ProseMirror docx 双向）。AGPL 隔离于本扩展，不装即无
+> .docx 在线编辑（SuperDoc：ProseMirror docx 双向）。AGPL-3.0 留在本扩展内：不进产品分发物，按需安装。
 
 [English](./README.md) · 简体中文
 
@@ -15,12 +15,10 @@
 
 ## 安装
 
-随 **aiti-agent**（`@aiti-ai/pi-web`）捆绑发行——在工作台内的扩展管理器（ExtMan / 应用中心）启用即可。
-
-手动安装：把本包放到 `~/.pi/web/extensions/aiti-word-superdoc/` 后 reload。
+**不随 aiti-agent（`@aiti-ai/pi-web`）捆绑发行**：本包含 SuperDoc（AGPL-3.0），因此不进 npm 包、Docker 镜像与发行归档。按需在工作台内的扩展管理器（ExtMan / 应用中心）安装；或手动放到 `~/.pi/web/extensions/aiti-word-superdoc/` 后 reload。
 
 - 依赖：aiti-editor（多编辑器仲裁宿主）。
-- SuperDoc 为 AGPL-3.0——不安装本扩展即 pi-web 全局零 AGPL 前端组件。
+- SuperDoc 为 AGPL-3.0——基础产品不含 AGPL 代码；安装本扩展即按 SuperDoc 自身条款引入。
 
 ## 文档
 

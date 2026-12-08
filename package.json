@@ -33,6 +33,8 @@
     "!extensions/sm-demo-source/**",
     "!extensions/aiti-crash-fatal",
     "!extensions/aiti-crash-fatal/**",
+    "!extensions/aiti-word-superdoc",
+    "!extensions/aiti-word-superdoc/**",
     ".next",
     "!.next/cache",
     "!.next/dev",
