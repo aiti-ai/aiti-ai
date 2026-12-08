@@ -13,13 +13,10 @@ import "./debug-panel.css";
 import "./system-panels.css";
 import "./session-info.css";
 
-// next/font/google would fetch Noto Sans Mono from Google Fonts at build time —
-// unreachable on CN networks. The value lives in CSS instead (`.font-noto-mono` in
-// app/globals.css), so this class name is what puts `--font-noto-mono` on <html>.
-// It used to be a literal placeholder object whose `variable` was used as a className:
-// that class matched no rule, the variable stayed undefined, and every `pre`/`code`
-// fell back to the proportional UI font — terminal panels and code blocks included.
-const notoSansMono = { variable: "font-noto-mono" };
+// No webfont here on purpose: next/font/google fetches from Google Fonts at build time,
+// which a CN network cannot reach, so --font-mono (app/globals.css) is a system stack.
+// A size-adjusted webfont shim is what made Windows columns drift: text came from one
+// face and box drawing from another at 109% of it.
 
 export const metadata: Metadata = {
   title: "Pi Web",
@@ -69,7 +66,7 @@ export default function RootLayout({
   children: React.ReactNode;
 }) {
   return (
-    <html lang="en" translate="no" className={`${notoSansMono.variable} notranslate`} suppressHydrationWarning>
+    <html lang="en" translate="no" className="notranslate" suppressHydrationWarning>
       <head>
         <link rel="manifest" href={withBasePath("/manifest.webmanifest")} crossOrigin="use-credentials" />
         <meta name="google" content="notranslate" />
