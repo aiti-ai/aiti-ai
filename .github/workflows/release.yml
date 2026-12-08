@@ -36,7 +36,8 @@ jobs:
   # Fail fast with an actionable message when step 1 of the release order was skipped.
   deps-on-registry:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    # 30-minute visibility window (below) + the dry-run resolution.
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4.4.0
         with:
@@ -45,6 +46,22 @@ jobs:
         with:
           node-version: 22
           cache: npm
+      - name: Wait for the shared deps behind the extension bundle to become readable
+        run: |
+          # Same publish-time scanning window as publish-docker.yml: a successful
+          # `npm publish` can stay 404 for minutes. The union below resolves exactly
+          # the versions "NPM Publish" uploaded, so wait for them first and let the
+          # dry-run be the authoritative check (release-orchestration wait —
+          # AGENTS.md no-polling exception, not product runtime polling).
+          node scripts/wait-npm-visible.mjs \
+            --spec @aiti-ai/ext-shared \
+            --spec @aiti-ai/aiti-bridge \
+            --spec @aiti-ai/aiti-devtools-core \
+            --spec @aiti-ai/secret-mask-core \
+            --spec @aiti-ai/secret-vault-core \
+            --spec justget \
+            --spec service-tunnels \
+            --timeout 1800
       - name: Verify the bundled-extension dep union resolves from the npm registry
         run: |
           # The same union the build root installs, resolved against npmjs — catches

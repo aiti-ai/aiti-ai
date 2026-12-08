@@ -63,11 +63,35 @@ jobs:
   deps-on-registry:
     if: ${{ inputs.readme_only != true && inputs.mirror_only != true }}
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    # 40-minute visibility window (below) + the fast re-check and setup.
+    timeout-minutes: 50
     steps:
+      - uses: actions/checkout@v4.4.0
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@v4.4.0
         with:
           node-version: 22
+      - name: Wait for the published versions to become readable on npmjs
+        env:
+          VERSION_TAG: ${{ inputs.version_tag }}
+        run: |
+          # npm scans every publish at upload time (rolled out 2026-07): `npm publish`
+          # reports success while the version stays 404 for minutes. Measured on this
+          # repo: 23 minutes for the 39.7 MB main package (0.21.0-aiti.4). The guard
+          # below reads these versions from npmjs, so wait on the condition instead of
+          # failing the run (release-orchestration wait — AGENTS.md no-polling exception).
+          V="$VERSION_TAG"
+          [ -n "$V" ] || V="${GITHUB_REF_NAME}"
+          VERSION=${V#v}
+          node scripts/wait-npm-visible.mjs \
+            --spec "@aiti-ai/pi-web@$VERSION" \
+            --spec @aiti-ai/ext-shared \
+            --spec @aiti-ai/aiti-bridge \
+            --spec @aiti-ai/aiti-devtools-core \
+            --spec justget \
+            --spec service-tunnels \
+            --timeout 2400
       - name: Verify the main package version and shared deps are on the npm registry
         env:
           VERSION_TAG: ${{ inputs.version_tag }}
