@@ -36,6 +36,34 @@ test("plain prose keeps the previous option shape", () => {
   assert.deepEqual(attachPromptOptions("/tmp/report.md"), { expandPromptTemplates: true });
 });
 
+test("terminal enqueue keeps the pasted image (input event carries it)", () => {
+  // The bridge mirrors TUI-typed enqueues as queue rows; ignoring input.images made a
+  // steer/follow-up typed with a pasted image appear without its attachment, and any
+  // later convert/edit of that row lost the payload.
+  const start = src.indexOf("export function tuiInputEnqueue(");
+  assert.ok(start >= 0, "tuiInputEnqueue helper must exist in the TUI bridge source");
+  const end = src.indexOf("\n}\n", src.indexOf("parseImageList(ev.images)", start));
+  const block = src.slice(start, end + 2);
+  const helperStart = src.indexOf("function parseImageList(");
+  const helperEnd = src.indexOf("\n}\n", helperStart) + 2;
+  const js = stripTypeScriptTypes(block.replace("export ", "") + "\n" + src.slice(helperStart, helperEnd), { mode: "strip" });
+  const tuiInputEnqueue = new Function(`${js}; return tuiInputEnqueue;`)();
+  const IMG = { type: "image", data: "AAA", mimeType: "image/png" };
+
+  assert.deepEqual(
+    tuiInputEnqueue({ source: "interactive", text: "hi", streamingBehavior: "steer", images: [IMG] }),
+    { kind: "steering", text: "hi", images: [IMG] },
+  );
+  assert.deepEqual(
+    tuiInputEnqueue({ source: "interactive", text: "hi", streamingBehavior: "followUp" }),
+    { kind: "followUp", text: "hi", images: [] },
+  );
+  // Only interactive input that will be queued mirrors as a row.
+  assert.equal(tuiInputEnqueue({ source: "extension", text: "hi", streamingBehavior: "steer" }), null);
+  assert.equal(tuiInputEnqueue({ source: "interactive", text: "" }), null);
+  assert.equal(tuiInputEnqueue(undefined), null);
+});
+
 test("every user-facing send path uses the shared option helper", () => {
   const sends = [...src.matchAll(/pi\.sendUserMessage\(/g)];
   // prompt / steer / follow_up + the queue keeper's re-injection path.
