@@ -80,7 +80,15 @@
     ".next-build/dev/types/**/*.ts",
     ".next-dev-iso/types/**/*.ts",
     ".next-dev-iso/dev/types/**/*.ts",
-    ".next-local/dev/dev/types/**/*.ts"
+    ".next-local/dev/dev/types/**/*.ts",
+    ".next-verify-require/types/**/*.ts",
+    ".next-verify-require/dev/types/**/*.ts",
+    ".next-sa/types/**/*.ts",
+    ".next-sa/dev/types/**/*.ts",
+    ".next-verify-head/types/**/*.ts",
+    ".next-verify-head/dev/types/**/*.ts",
+    ".next-verify-rt/types/**/*.ts",
+    ".next-verify-rt/dev/types/**/*.ts"
   ],
   "exclude": [
     "node_modules",

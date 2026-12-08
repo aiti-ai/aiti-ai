@@ -27,6 +27,7 @@ import { existsSync, readdirSync, realpathSync, statSync } from "node:fs";
 import { dirname, join, resolve, sep } from "node:path";
 import { DefaultPackageManager, SettingsManager, getAgentDir } from "@earendil-works/pi-coding-agent";
 import { getProjectTrustStatus } from "../project-trust.ts";
+import { defaultAgentDir } from "../pi-agent-dir.ts";
 import {
   parsePiWebManifest,
   readPackageJsonFile,
@@ -356,7 +357,9 @@ function safeAgentDir(): string {
   try {
     return getAgentDir();
   } catch {
-    return join(process.env.HOME ?? "/", ".pi", "agent");
+    // pi's own resolution failed (no config dir it can use); fall back to the host resolver
+    // so a PI_CODING_AGENT_DIR override still applies here.
+    return defaultAgentDir();
   }
 }
 

@@ -55,7 +55,7 @@ import { createSeedToolReplay, EMPTY_TOOL_ERROR, EMPTY_TOOL_OUTPUT } from "@aiti
 import { qoderLoginBin, resolveQoderCli, qoderLoginDriver, type QoderVariant } from "./login-driver.ts";
 import { AcpRpc } from "./qoder-acp.ts";
 import { QODER_VARIANTS, qoderVariant, type QoderVariantInfo } from "./variants.ts";
-import { dataRoot } from "@aiti-ai/ext-shared/paths";
+import { dataRoot, modelsJsonPath } from "@aiti-ai/ext-shared/paths";
 
 // steer 能力探针门控（纯函数层）：运行中注入只在「该 CLI 二进制探针 pass」时开放，见 steer-gate.ts
 import {
@@ -2957,8 +2957,7 @@ let qoderRawPiCache = null as { at: number; models: unknown } | null;
 async function readPiModelsRaw(): Promise<unknown> {
   if (qoderRawPiCache && Date.now() - qoderRawPiCache.at < 30_000) return qoderRawPiCache.models;
   try {
-    const agentDir = process.env.PI_CODING_AGENT_DIR || process.env.HOME + "/.pi/agent";
-    const file = join(agentDir, "models.json");
+    const file = modelsJsonPath();
     if (existsSync(file)) {
       const models = JSON.parse(readFileSync(file, "utf8"));
       qoderRawPiCache = { at: Date.now(), models };

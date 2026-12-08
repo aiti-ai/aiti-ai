@@ -24,6 +24,7 @@
  */
 
 import fs from "node:fs";
+import { agentDir } from "./paths.ts";
 import { gzipSync } from "node:zlib";
 import path from "node:path";
 
@@ -129,13 +130,8 @@ export function usageLogEnabled(): boolean {
 }
 
 export function defaultAgentDir(): string {
-  // PI_CODING_AGENT_DIR 优先（pi SDK 同款 env，Docker/Windows 数据根独立于 ~/.pi）；
-  // 未设 = 旧 PI_DIR / HOME 链原行为。
-  return process.env.PI_CODING_AGENT_DIR
-    ? process.env.PI_CODING_AGENT_DIR
-    : process.env.PI_DIR
-      ? path.join(process.env.PI_DIR, "agent")
-      : path.join(process.env.HOME || process.env.USERPROFILE || ".", ".pi", "agent");
+  // Single resolution point: ./paths.ts (env → PI_DIR → platform home).
+  return agentDir();
 }
 
 export function defaultUsageFilePath(): string {

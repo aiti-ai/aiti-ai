@@ -11,6 +11,7 @@
  *
  * No polling anywhere: progress is pushed by /tts/progress (fs.watch on prepare.json).
  */
+import { dataRoot as dataRootPath } from "@aiti-ai/ext-shared/paths";
 import { execFile, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, unlinkSync, writeFileSync, openSync, closeSync, readSync, appendFileSync } from "node:fs";
@@ -39,7 +40,9 @@ export interface ServicePaths {
 }
 
 function dataRoot(configDir?: string): string {
-  return configDir || join(process.env.PI_WEB_DATA_DIR || join(process.env.HOME || ".", ".pi", "web", "data"), "aiti-ai-speek");
+  // Canonical resolver (@aiti-ai/ext-shared/paths) already honours PI_WEB_DATA_DIR and
+  // the per-platform home; the hand-rolled HOME join bypassed the dir env vars.
+  return configDir || join(dataRootPath(), "aiti-ai-speek");
 }
 
 /** Resolve cache/state paths. `cacheDir`/`stateDir` come from the host context when available. */

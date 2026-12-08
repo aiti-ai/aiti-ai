@@ -308,9 +308,7 @@ async function ctlEndpoint(agent: string, action: string, method: string, body: 
 
 /** dataDir 兑底（宿主 serverContext 恒带 configDir；自拼仅防御性）。 */
 function extConfigDirFallback(): string {
-  const env = process.env.PI_WEB_DATA_DIR;
-  const root = env || join(process.env.HOME || process.env.USERPROFILE || "", ".pi", "web", "data");
-  return join(root, "aiti-agent-manager", "config");
+  return join(dataRoot(), "aiti-agent-manager", "config");
 }
 
 // ============================================================================

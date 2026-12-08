@@ -2003,3 +2003,95 @@ test("defaultRunner: bare allowlisted names spawn via PATH; config bare values s
   assert.equal(missing.code, 1);
   assert.ok(missing.stderr.includes("not found"));
 });
+
+// ---------------------------------------------------------------------------
+// service-tunnels 0.4.0 adoption: provider parameters + correct preset detection
+// ---------------------------------------------------------------------------
+const { tunnelParamSets, providerHasSavedTunnel, stConfigDir } = mod;
+
+test("tunnelParamSets: settings.tunnelParams 转成 --tunnel-set 的 k=v 列表", () => {
+  const sets = tunnelParamSets(
+    { stCli: "st", upgradeConfig: "/x.json", tunnelParams: { frpc: { server: "frps.example.com", serverPort: 7000, subdomain: "app" } } },
+    "frpc",
+  );
+  assert.deepEqual(sets.sort(), ["server=frps.example.com", "serverPort=7000", "subdomain=app"].sort());
+});
+
+test("tunnelParamSets: 只取当前 provider 的参数（其他 provider 不泄漏）", () => {
+  const s = {
+    stCli: "st", upgradeConfig: "/x.json",
+    tunnelParams: { frpc: { server: "a" }, ngrok: { token: "secret-token" } },
+  };
+  assert.deepEqual(tunnelParamSets(s, "frpc"), ["server=a"]);
+  assert.deepEqual(tunnelParamSets(s, "ngrok"), ["token=secret-token"]);
+  assert.deepEqual(tunnelParamSets(s, "bore"), []);
+});
+
+test("tunnelParamSets: 非法 key / 控制字符 / 空值被拒绝（这些字符串会进 spawn argv）", () => {
+  const sets = tunnelParamSets(
+    { stCli: "st", upgradeConfig: "/x.json", tunnelParams: { ngrok: { "bad key": "x", "ok": "v", "empty": "", "ctrl": "a\nb" } } },
+    "ngrok",
+  );
+  assert.deepEqual(sets, ["ok=v"]);
+});
+
+test("tunnelParamSets: 旧 boreServer 设置仍生效，tunnelParams 覆盖同名键", () => {
+  assert.deepEqual(tunnelParamSets({ stCli: "st", upgradeConfig: "/x.json", boreServer: "bore.internal" }, "bore"), ["server=bore.internal"]);
+  const both = tunnelParamSets(
+    { stCli: "st", upgradeConfig: "/x.json", boreServer: "old", tunnelParams: { bore: { server: "new" } } },
+    "bore",
+  );
+  assert.deepEqual(both, ["server=new"], "tunnelParams 优先于兼容字段");
+});
+
+test("buildRunArgv: 选中 tunnel provider 时把参数带进 argv", () => {
+  const s = { stCli: "st", upgradeConfig: "/x.json", tunnelParams: { frpc: { server: "frps.example.com", subdomain: "app" } } };
+  const argv = buildRunArgv(s, { expose: true, exposeMode: "tunnel:frpc" });
+  assert.equal(argv.join(" ").includes("--tunnel-set server=frps.example.com"), true);
+  assert.ok(argv.includes("--tunnel-set"));
+  assert.ok(argv.includes("subdomain=app"));
+});
+
+test("buildRunArgv: 不带 provider 参数时不产生 --tunnel-set（默认行为不变）", () => {
+  const argv = buildRunArgv({ stCli: "st", upgradeConfig: "/x.json" }, { expose: true, exposeMode: "tunnel:bore" });
+  assert.equal(argv.includes("--tunnel-set"), false);
+});
+
+test("stConfigDir: 平台默认目录跟随 service-tunnels 的解析规则", () => {
+  const oldEnv = process.env.SERVICE_TUNNELS_CONFIG_DIR;
+  delete process.env.SERVICE_TUNNELS_CONFIG_DIR;
+  const dir = stConfigDir();
+  if (process.platform === "win32") {
+    assert.match(dir, /service-tunnels$/);
+    assert.equal(dir.includes(".config"), false, "Windows 上不是 POSIX 路径");
+  } else {
+    assert.match(dir, /service-tunnels$/);
+    assert.match(dir, /(\.config|XDG)/);
+  }
+  process.env.SERVICE_TUNNELS_CONFIG_DIR = "/custom/st";
+  assert.equal(stConfigDir(), "/custom/st");
+  if (oldEnv === undefined) delete process.env.SERVICE_TUNNELS_CONFIG_DIR;
+  else process.env.SERVICE_TUNNELS_CONFIG_DIR = oldEnv;
+});
+
+test("providerHasSavedTunnel: 按 type 匹配，不看实例名", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "st-cfg-"));
+  fs.writeFileSync(path.join(dir, "tunnels.json"), JSON.stringify([
+    { name: "frpc-1", type: "frpc", server: "frps.example.com" },
+    { name: "natapp-1", type: "natapp", token: "x" },
+  ]));
+  const oldEnv = process.env.SERVICE_TUNNELS_CONFIG_DIR;
+  process.env.SERVICE_TUNNELS_CONFIG_DIR = dir;
+  try {
+    // instance names never equal the provider id — matching on name always missed
+    assert.equal(providerHasSavedTunnel("frpc"), true);
+    assert.equal(providerHasSavedTunnel("natapp"), true);
+    assert.equal(providerHasSavedTunnel("ngrok"), false, "未保存的 provider 保持未配置");
+    fs.rmSync(path.join(dir, "tunnels.json"));
+    assert.equal(providerHasSavedTunnel("frpc"), false, "tunnels.json 不存在 → 未配置");
+  } finally {
+    if (oldEnv === undefined) delete process.env.SERVICE_TUNNELS_CONFIG_DIR;
+    else process.env.SERVICE_TUNNELS_CONFIG_DIR = oldEnv;
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
