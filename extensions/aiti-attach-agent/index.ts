@@ -90,6 +90,9 @@ export class AttachSessionHandle {
    *  setWidget / setTitle) are fire-and-forget: replaying them would pop stale
    *  cards on every reconnect and the list would grow for the session's life. */
   private uiFrames: Array<Record<string, unknown>> = [];
+  /** Widgets by key, for `get_state`: a widget frame is live-only, so a page that opens (or
+   *  reloads) later needs the current set reported, not replayed. */
+  private widgets = new Map<string, { key: string; lines: string[]; placement: "aboveEditor" | "belowEditor" }>();
 
   constructor(id: string, socketPath: string, cwd = "") {
     this.id = id;
@@ -120,6 +123,11 @@ export class AttachSessionHandle {
       customUiMessage: true,
       extensionUiInput: true,
     };
+  }
+
+  /** Widgets this session shows, in the shape `get_state` reports (same as the spawn handle). */
+  extensionWidgets(): Array<{ key: string; lines: string[]; placement: "aboveEditor" | "belowEditor" }> {
+    return Array.from(this.widgets.values());
   }
 
   /** Replay source for HandleSessionAdapter's connect-time outstanding-frame
@@ -229,6 +237,16 @@ export class AttachSessionHandle {
       if (msg.success === true) pending.resolve(msg.data);
       else pending.reject(new Error(String(msg.error ?? "request failed")));
       return;
+    }
+    if (msg.type === "extension_ui_request" && msg.method === "setWidget") {
+      // The TUI's own setWidget: remember it so get_state can answer for a late page.
+      const key = typeof msg.widgetKey === "string" ? msg.widgetKey : "";
+      const lines = msg.widgetLines;
+      const placement = msg.widgetPlacement === "belowEditor" ? "belowEditor" : "aboveEditor";
+      if (key) {
+        if (Array.isArray(lines)) this.widgets.set(key, { key, lines: lines.map(String), placement });
+        else this.widgets.delete(key);
+      }
     }
     if (msg.type === "extension_ui_request" && typeof msg.id === "string") {
       const id = msg.id as string;

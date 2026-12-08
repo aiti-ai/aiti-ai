@@ -176,3 +176,18 @@ test("UI 按键：接口名是 handleExtensionUiInput，帧走 extension_ui_inpu
   onLine({ id: sent.id, type: "response", success: true });
   assert.equal(await pending, true);
 });
+
+test("widget 帧记进 get_state 的投影（后开的页面也能看到）", async () => {
+  // A widget frame is live-only; the page opened later reads get_state. The attach handle has
+  // to keep the set, exactly like PiSpawnHandle does for spawn sessions.
+  const { h, onLine } = makeHandle();
+  assert.deepEqual(h.extensionWidgets(), []);
+  onLine({ type: "extension_ui_request", id: "w1", method: "setWidget", widgetKey: "rpiv-todos", widgetLines: ["● Todos (0/1)", "└─ ○ ship it"], widgetPlacement: "belowEditor" });
+  assert.deepEqual(h.extensionWidgets(), [{ key: "rpiv-todos", lines: ["● Todos (0/1)", "└─ ○ ship it"], placement: "belowEditor" }]);
+  // A second update replaces rather than appends
+  onLine({ type: "extension_ui_request", id: "w2", method: "setWidget", widgetKey: "rpiv-todos", widgetLines: ["● Todos (1/1)"], widgetPlacement: "aboveEditor" });
+  assert.deepEqual(h.extensionWidgets(), [{ key: "rpiv-todos", lines: ["● Todos (1/1)"], placement: "aboveEditor" }]);
+  // undefined clears the key
+  onLine({ type: "extension_ui_request", id: "w3", method: "setWidget", widgetKey: "rpiv-todos", widgetLines: undefined });
+  assert.deepEqual(h.extensionWidgets(), []);
+});
