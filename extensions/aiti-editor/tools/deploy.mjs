@@ -62,6 +62,18 @@ function monacoFingerprint() {
 }
 const stampFile = (extDir) => resolve(extDir, "monaco", ".version");
 
+// Monaco ships under MIT: its license text must travel with the assets, because the
+// runtime/deploy directory does not contain the monaco-editor package itself.
+const MONACO_LICENSE_FILES = ["LICENSE", "ThirdPartyNotices.txt"];
+function syncMonacoLicense(extDir) {
+  const parent = resolve(extDir, "monaco");
+  mkdirSync(parent, { recursive: true });
+  for (const name of MONACO_LICENSE_FILES) {
+    const src = resolve(SRC_VS, "..", "..", name);
+    if (existsSync(src)) copyFileSync(src, resolve(parent, name));
+  }
+}
+
 function syncMonaco(extDir) {
   const stamp = stampFile(extDir);
   const fp = monacoFingerprint();
@@ -70,6 +82,7 @@ function syncMonaco(extDir) {
     console.error("[deploy] 未找到 monaco-editor min/vs —— 先在本目录 npm i monaco-editor 再部署");
     process.exit(1);
   }
+  syncMonacoLicense(extDir);
   if (existsSync(stamp) && readFileSync(stamp, "utf8") === fp) {
     console.log("[deploy] monaco assets 已是最新（" + fp + "）→ 跳过");
     return;
