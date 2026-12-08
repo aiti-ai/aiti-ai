@@ -41,6 +41,7 @@
 import fs, { appendFileSync, mkdirSync, readFileSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
+import { agentDir } from "./paths.ts";
 const { join } = path;
 import http from "node:http";
 import https from "node:https";
@@ -64,19 +65,6 @@ import {
 } from "./shared-state.ts";
 import { resolveProviderModels, findModel, normModelId } from "./effective-models.cjs";
 
-
-/**
- * pi agent dir (PI_CODING_AGENT_DIR with pi's `~` expansion). Inlined: this is a
- * standalone pi package and must not depend on the pi-web shared layer; the same rules
- * live in @aiti-ai/ext-shared/paths (agentDir).
- */
-function agentDir(env: NodeJS.ProcessEnv = process.env): string {
-  const configured = env.PI_CODING_AGENT_DIR;
-  if (!configured) return join(homedir(), ".pi", "agent");
-  if (configured === "~") return homedir();
-  if (configured.startsWith("~/") || configured.startsWith("~\\")) return join(homedir(), configured.slice(2));
-  return configured;
-}
 
 /** Response tail kept for usage parsing (SSE usage frames live at the end). */
 const USAGE_TAIL_BYTES = 256 * 1024;

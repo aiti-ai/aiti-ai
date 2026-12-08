@@ -15,5 +15,9 @@ export function agentDir(): string {
   if (process.env.PI_DIR) return path.join(process.env.PI_DIR, "agent");
   // Sandbox-friendly: HOME (POSIX) / USERPROFILE (Windows) still redirect everything.
   const home = process.env.HOME || process.env.USERPROFILE || ".";
+  const configured = process.env.PI_CODING_AGENT_DIR;
+  if (configured === "~") return home;
+  if (configured?.startsWith("~/") || configured?.startsWith("~\\"))
+    return path.join(home, configured.slice(2));
   return path.join(home, ".pi", "agent");
 }
