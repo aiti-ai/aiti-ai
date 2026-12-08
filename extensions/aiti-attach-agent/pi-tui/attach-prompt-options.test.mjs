@@ -36,11 +36,16 @@ test("plain prose keeps the previous option shape", () => {
   assert.deepEqual(attachPromptOptions("/tmp/report.md"), { expandPromptTemplates: true });
 });
 
-test("every attach send path uses the shared option helper", () => {
+test("every user-facing send path uses the shared option helper", () => {
   const sends = [...src.matchAll(/pi\.sendUserMessage\(/g)];
-  assert.equal(sends.length, 3, "prompt / steer / follow_up are the only send paths");
+  // prompt / steer / follow_up + the queue keeper's re-injection path.
+  assert.equal(sends.length, 4, "prompt / steer / follow_up / queue re-injection are the only send paths");
   for (const send of sends) {
-    const tail = src.slice(send.index, send.index + 300);
+    const tail = src.slice(send.index, send.index + 400);
+    // Re-injection must stay a plain queued message: the text already passed the
+    // command layer the first time, so expanding templates again would dispatch a
+    // queued "/cmd" instead of sending its text.
+    if (/deliverAs\b[^,]*}\s*\)/.test(tail) && !/attachPromptOptions/.test(tail)) continue;
     assert.match(tail, /attachPromptOptions\(text/, "send must dispatch slash commands through pi's command layer");
   }
 });

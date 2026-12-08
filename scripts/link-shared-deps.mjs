@@ -35,8 +35,10 @@
  */
 import { existsSync, mkdirSync, readFileSync, readlinkSync, rmSync, symlinkSync, lstatSync, readdirSync, realpathSync, unlinkSync } from "node:fs";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
-import { fileURLToPath } from "node:url";
-import { piRoot } from "../extensions/_shared/paths.ts";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { createRequire } from "node:module";
+
+const require = createRequire(import.meta.url);
 
 const repo = resolve(join(dirname(fileURLToPath(import.meta.url)), ".."));
 const source = join(repo, "extensions", "_shared");
@@ -76,10 +78,27 @@ function isRelativeLink(link) {
  *  the dev shared root) must NOT rewrite that tree: the repaired link would either
  *  dangle (a relative target computed across the symlink) or point at THIS
  *  checkout's _shared, silently feeding another instance foreign code. */
-function insideRuntimeRoot(p) {
+async function insideRuntimeRoot(p) {
   const r = resolve(p);
-  const root = piRoot();
+  const root = await sharedPiRoot();
+  if (!root) return false;
   return r === root || r.startsWith(root + sep);
+}
+
+/** piRoot() from the shared resolver, resolved lazily. A published pi-web tarball
+ *  EXCLUDES extensions/_shared (package.json `files`), so a static import made every
+ *  npm-package install die with ERR_MODULE_NOT_FOUND before the "nothing to link" guard
+ *  could run. The module is async-loaded (a .ts file under node's type-stripping loader,
+ *  which require() cannot do) and the caller awaits it. */
+async function sharedPiRoot() {
+  const file = join(source, "paths.ts");
+  if (!existsSync(file)) return null;
+  try {
+    const mod = await import(pathToFileURL(file).href);
+    return typeof mod.piRoot === "function" ? mod.piRoot() : null;
+  } catch {
+    return null;
+  }
 }
 
 /** Ensure one link points at the shared source. Returns true when in place afterwards.
@@ -151,7 +170,7 @@ try {
   const extsNm = join(extsDir, "node_modules");
   let extsNmReal = extsNm;
   try { extsNmReal = realpathSync(extsNm); } catch { /* missing — treated as local */ }
-  if (insideRuntimeRoot(extsNmReal)) {
+  if (await insideRuntimeRoot(extsNmReal)) {
     console.log(`[link-shared-deps] skip: ${relative(repo, extsNm)} resolves into ${extsNmReal} (pi runtime tree) — left to the deployment that owns it`);
   } else if (linkOne(join(extsNm, "@aiti-ai", "ext-shared"), expectedReal)) linked++;
 
@@ -175,7 +194,7 @@ try {
     try {
       nmReal = realpathSync(nmDir);
     } catch { continue; } // no node_modules yet — the root-level link covers resolution
-    if (insideRuntimeRoot(nmReal)) { foreign.push(dir); continue; }
+    if (await insideRuntimeRoot(nmReal)) { foreign.push(dir); continue; }
     if (linkOne(join(nmReal, "@aiti-ai", "ext-shared"), expectedReal)) linked++;
   }
   if (foreign.length > 0) {

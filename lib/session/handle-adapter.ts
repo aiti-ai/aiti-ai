@@ -34,7 +34,7 @@ import { forkSessionBranch, readForkSourceTitle } from "../session-fork.ts";
 import { notifySessionCreated } from "../session-created-notify.ts";
 import { isHandleRunIntentActive, listAllHandles, removeHandle, setHandleRunIntent } from "./handle-store.ts";
 import { resolveHandleRecovery, startHandleQueuedRun, stageHandleRecovery, importHandleQueue } from "./handle-queue-recovery.ts";
-import { loadQueue, type QueueEntryInput } from "../queue-store.ts";
+import { createQueueEntry, loadQueue, loadQueueFile, saveQueue, type QueueEntryInput } from "../queue-store.ts";
 import { releaseReboundWrapper } from "../agent-starter/index.ts";
 import { inheritForkHosting } from "./fork-hosting.ts";
 import { rememberBridgedCard } from "../web-plugins.ts";
@@ -146,6 +146,18 @@ const PENDING_ASK_EXPIRED = new Set(["interaction_expired", "permission_expired"
 /** Same requestId re-replayed overwrites; a cap keeps a listener-less adapter bounded. */
 const PENDING_ASK_CAP = 16;
 
+/**
+ * Backend-owned queue trash (queue keeper undo).
+ *
+ * `remove_queue_item` reports the entry it took out, and the panel's undo bar can put it
+ * back. The backend keeps no trash of its own, so what we handed out is remembered here
+ * and replayed through `queueManage({action:"requeue"})`. Module-level on purpose: an
+ * adapter instance is created per request, so an instance field would miss the undo that
+ * arrives on a later request.
+ */
+const BACKEND_QUEUE_TRASH = new Map<string, { kind: "steer" | "followUp"; text: string; index: number }>();
+const BACKEND_QUEUE_TRASH_LIMIT = 100;
+
 export class HandleSessionAdapter implements WrappedSessionLike {
   readonly handle: SessionHandle;
 
@@ -166,9 +178,67 @@ export class HandleSessionAdapter implements WrappedSessionLike {
   private pendingAsks: unknown[] = [];
 
   readonly source: string;
+  /**
+   * Persist a backend-owned queue snapshot to `<session>.queue.json`.
+   *
+   * Provider sessions keep their queue inside their own process: when that process
+   * restarts (a TUI pi restart, a spawn child dying) the queue is gone with no trace.
+   * In-process sessions solved this by mirroring to the sidecar, and the recovery dialog
+   * already re-queues handle sessions from that file — but nothing ever wrote it for a
+   * provider session, so the entries were lost. Writes are coalesced (latest snapshot
+   * wins, one write at a time) and never block the event path.
+   */
+  private persistBackendQueue(snapshot: { steering: string[]; followUp: string[] }): void {
+    if (!this.queueSidecarFile) return;
+    this.pendingQueueSnapshot = snapshot;
+    if (this.queueSnapshotWriting) return;
+    this.queueSnapshotWriting = true;
+    void (async () => {
+      try {
+        while (this.pendingQueueSnapshot) {
+          const groups = this.pendingQueueSnapshot;
+          this.pendingQueueSnapshot = null;
+          await this.writeQueueSidecar(groups);
+        }
+      } finally {
+        this.queueSnapshotWriting = false;
+      }
+    })();
+  }
 
-  constructor(handle: SessionHandle) {
+  private async writeQueueSidecar(groups: { steering: string[]; followUp: string[] }): Promise<void> {
+    const file = this.queueSidecarFile;
+    if (!file) return;
+    // Attachments are not in the queue text; queueExport knows them (attach / pi / omp).
+    let live: Array<{ kind?: string; text?: string; images?: Array<{ type?: unknown; data?: string; mimeType?: string }> }> = [];
+    try {
+      const exported = await this.handle.queueExport?.();
+      live = Array.isArray(exported?.live) ? (exported!.live as typeof live) : [];
+    } catch { /* backend without export: text-only sidecar */ }
+    const imagesFor = (kind: "steer" | "followUp", text: string): QueueEntryInput["images"] => {
+      const hit = live.find((e) => (e.kind === kind || e.kind === undefined) && e.text === text);
+      const imgs = (hit?.images ?? []).filter((im) => im && typeof im.data === "string" && im.data.length > 0);
+      return imgs.length ? (imgs as QueueEntryInput["images"]) : undefined;
+    };
+    const entries = [
+      ...groups.steering.map((text) => createQueueEntry("steer", text, imagesFor("steer", text))),
+      ...groups.followUp.map((text) => createQueueEntry("followUp", text, imagesFor("followUp", text))),
+    ];
+    try {
+      saveQueue(file, entries, loadQueueFile(file).trash);
+    } catch { /* persistence is best effort: never disturb the session */ }
+  }
+
+
+  /** Session file this adapter serves — the queue sidecar key. Only backend-owned
+   *  queues need it (their queue dies with the backend process). */
+  private readonly queueSidecarFile?: string;
+  private pendingQueueSnapshot: { steering: string[]; followUp: string[] } | null = null;
+  private queueSnapshotWriting = false;
+
+  constructor(handle: SessionHandle, sessionFile?: string) {
     this.handle = handle;
+    this.queueSidecarFile = sessionFile || undefined;
     this.source = handle.source;
     this.lastModel = handle.getModel();
     try {
@@ -211,6 +281,14 @@ export class HandleSessionAdapter implements WrappedSessionLike {
     const merged = this.normalize(rawEvent);
     const event = { ...rawEvent, ...merged } as Record<string, unknown>;
     const type = String(event.type ?? "");
+    // Backend-owned queue → sidecar: the queue lives in the backend process and is lost
+    // when that process restarts (see persistBackendQueue).
+    if (type === "queue_update") {
+      this.persistBackendQueue({
+        steering: Array.isArray(event.steering) ? (event.steering as unknown[]).map(String) : [],
+        followUp: Array.isArray(event.followUp) ? (event.followUp as unknown[]).map(String) : [],
+      });
+    }
     // A bridged claim carries the card's module text (rpc-ui-bridge): remember it per
     // session, so the call still draws its card once the request is answered.
     if (type === "extension_ui_request") {
@@ -1038,15 +1116,27 @@ export class HandleSessionAdapter implements WrappedSessionLike {
           return {
             ...r,
             ...(removedEntry
-              ? {
-                  removed: {
+              ? (() => {
+                  const removed = {
                     id: `bq-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
                     kind: String(command.kind ?? "followUp"),
                     text: removedEntry.text,
                     hasImages: Boolean((removedEntry as { images?: unknown[] }).images?.length),
                     queuedAt: Date.now(),
-                  },
-                }
+                  };
+                  BACKEND_QUEUE_TRASH.set(`${this.handle.id}:${removed.id}`, {
+                    kind: command.kind === "steer" ? "steer" : "followUp",
+                    text: removedEntry.text,
+                    index: Number(command.index),
+                  });
+                  // Bounded: an undo bar that is never used must not grow forever.
+                  while (BACKEND_QUEUE_TRASH.size > BACKEND_QUEUE_TRASH_LIMIT) {
+                    const oldest = BACKEND_QUEUE_TRASH.keys().next().value;
+                    if (!oldest) break;
+                    BACKEND_QUEUE_TRASH.delete(oldest);
+                  }
+                  return { removed };
+                })()
               : {}),
           };
         }
@@ -1056,8 +1146,23 @@ export class HandleSessionAdapter implements WrappedSessionLike {
         // runAgentContinue (head becomes the prompt, the rest stay queued). Without
         // the queueManage capability there is nothing to read or lift — legacy no-op.
         return startHandleQueuedRun(h);
+      case "restore_trash_item": {
+        // Undo for backend-owned queues: the backend keeps no trash, so replay the text
+        // we handed out (requeue at its original position = the in-process wrapper's
+        // restore semantics).
+        const id = String(command.id ?? "");
+        const key = `${this.handle.id}:${id}`;
+        const item = BACKEND_QUEUE_TRASH.get(key);
+        if (!item || !h.queueManage) return null;
+        BACKEND_QUEUE_TRASH.delete(key);
+        return h.queueManage({
+          action: "requeue",
+          kind: item.kind,
+          index: Number.isInteger(command.index as number) ? Number(command.index) : item.index,
+          text: item.text,
+        });
+      }
       case "trash_direct_add":
-      case "restore_trash_item":
       case "purge_trash":
       case "set_auto_compaction":
       case "set_auto_retry":

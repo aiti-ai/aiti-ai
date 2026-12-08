@@ -82,13 +82,13 @@ test("连接播种：get_state.isStreaming=false → 不置 running（空闲不�
 });
 
 test("迟到/已取消响应 → 静默丢弃（不误派发为事件）", () => {
-  const { h, events, onLine } = makeHandle();
+  const { events, onLine } = makeHandle();
   onLine({ id: "ghost-1", type: "response", success: true, data: {} });
   assert.deepEqual(events, [], "无 pending 的 response 帧不得进事件流");
 });
 
 test("aiti_bridge_req 反向转发：无进程内桥 → 结构化失败回包（success:true + data.ok:false）", async () => {
-  const { h, socketWrites, onLine } = makeHandle();
+  const { socketWrites, onLine } = makeHandle();
   onLine({ id: "br-1", type: "aiti_bridge_req", tool: "aiti_inbox", args: {} });
   await new Promise((r) => setTimeout(r, 5));
   assert.ok(socketWrites.length >= 1, "应回包");
@@ -120,10 +120,37 @@ test("queueManage(list)：缺字段/畸形载荷 → 空数组兜底（不炸 ad
   assert.deepEqual(await p, { steering: [], followUp: [] });
 });
 
-test("queueManage 变更动作 → fail-loud（桥协议无队列写口，不得静默 no-op）", async () => {
+test("queueManage 变更动作 → 走 queue_manage 帧（与 in-process 后端同契约）", async () => {
+  const { h, socketWrites, onLine } = makeHandle();
+  // kind spelling: the host uses steer|followUp, the bridge normalizes to steering|followUp
+  const p = h.queueManage({ action: "move", kind: "steer", from: 0, to: 1 });
+  const sent = JSON.parse(socketWrites.at(-1));
+  assert.equal(sent.type, "queue_manage");
+  assert.deepEqual(sent.req, { action: "move", kind: "steering", from: 0, to: 1 });
+  onLine({ id: sent.id, type: "response", success: true, data: { steering: ["b", "a"], followUp: [] } });
+  assert.deepEqual(await p, { steering: ["b", "a"], followUp: [] });
+
+  // clear: the bridge returns the text captured before clearing (pi-web core clearQueue contract)
+  const cleared = h.queueManage({ action: "clear" });
+  const clearFrame = JSON.parse(socketWrites.at(-1));
+  assert.deepEqual(clearFrame.req, { action: "clear" });
+  onLine({ id: clearFrame.id, type: "response", success: true, data: { steering: ["s1"], followUp: ["f1"] } });
+  assert.deepEqual(await cleared, { steering: ["s1"], followUp: ["f1"] });
+
+  // remove: the frame carries an index; the bridge replies with the entry (the host builds trash items from it)
+  const removed = h.queueManage({ action: "remove", kind: "followUp", index: 2 });
+  const removeFrame = JSON.parse(socketWrites.at(-1));
+  assert.deepEqual(removeFrame.req, { action: "remove", kind: "followUp", index: 2 });
+  onLine({
+    id: removeFrame.id, type: "response", success: true,
+    data: { steering: [], followUp: ["keep"], entry: { text: "gone" }, removed: { text: "gone" } },
+  });
+  assert.deepEqual(await removed, { steering: [], followUp: ["keep"], entry: { text: "gone" }, removed: { text: "gone" } });
+});
+
+test("queueManage 能力声明：steerQueueManage 置位（否则队列面板把 steering 行设为只读）", () => {
   const { h } = makeHandle();
-  await assert.rejects(() => h.queueManage({ action: "clear" }), /queue list only/);
-  await assert.rejects(() => h.queueManage({ action: "recall", kind: "followUp", index: 0 }), /queue list only/);
+  assert.equal(h.capabilities.steerQueueManage, true);
 });
 
 test("queueManage(list)：请求失败（TUI 卡死/桥抖动）→ 空数组兜底（不连坐 get_state）", async () => {

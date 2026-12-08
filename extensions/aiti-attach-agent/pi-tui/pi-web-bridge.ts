@@ -7,12 +7,15 @@
  *   /web command
  *     1. Starts a Unix-socket JSONL server (protocol = what aiti-attach-agent speaks).
  *        Commands: prompt/steer/follow_up/abort/get_state/get_messages/
- *                  set_model/set_thinking_level/compact/set_session_name/get_commands
- *        get_state additionally carries steering/followUp queued text (mirror);
+ *                  set_model/set_thinking_level/compact/set_session_name/get_commands/
+ *                  queue_manage (list/clear/move/convert/remove/recall/requeue)
+ *        get_state additionally carries steering/followUp plus steeringHasImages/
+ *        followUpHasImages; queue_manage is the full queue CRUD (the TUI's live
+ *        AgentSession is reached through prototype interception, see installQueueCapture).
  *        queue echo: queue_update never reaches the extension event channel (upstream pi
- *        limitation), so the bridge synthesizes and broadcasts it from a text mirror
- *        (enqueue = this bridge's prompt/steer/follow_up while busy; dequeue =
- *        message_start(user); see broadcastQueueUpdate)
+ *        limitation), so the bridge synthesizes and broadcasts it from the queue provider
+ *        (enqueue = this bridge's prompt/steer/follow_up while busy or a terminal enqueue;
+ *        dequeue = message_start(user); mutations broadcast their planned snapshot)
  *     2. Forwards all agent events (message_* / tool_* / agent_* / turn_* / model_select…)
  *     3. Detached-spawns pi-web (PI_WEB_SOCKET=sockPath); it survives pi exiting
  *        (skipped when the user picks "don't spawn" on the last page, or CLI --no-spawn —
@@ -45,8 +48,11 @@
  */
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { createServer, type Server, type Socket } from "node:net";
-import { readFile, writeFile } from "node:fs/promises";
-import { homedir, platform } from "node:os";
+import { readFile } from "node:fs/promises";
+import { existsSync, readdirSync, realpathSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { pathToFileURL } from "node:url";
+import { platform } from "node:os";
 import { spawn, type ChildProcess } from "node:child_process";
 import { randomUUID } from "node:crypto";
 // Shared bridge registry module (same package ../bridge-registry.ts; deployed along
@@ -311,75 +317,110 @@ export async function answerUiCommand(
  * without InteractiveMode (RPC / in-process pi-web agent), nothing is patched and the
  * provider silently degrades to its mirror-only mode (list works, mutations fail loud).
  */
-function installQueueCapture(provider: { setSessionGetter(fn: () => unknown): void }): void {
+function installQueueCapture(provider: {
+  setSessionGetter(fn: () => unknown): void;
+  setCaptureState(state: string): void;
+}): { ensure(): Promise<void> } {
   const captured: { instance: { session?: unknown } | null } = { instance: null };
-  provider.setSessionGetter(() => (captured.instance?.session ?? null) as never);
+  provider.setSessionGetter(() => {
+    const inst = captured.instance as { session?: unknown } | null;
+    return (inst?.session ?? null) as never;
+  });
+
+  /** Candidate dirs holding the CLI bundle (the chunks are imported from there). */
+  const candidateDirs = (): string[] => {
+    const seeds: string[] = [];
+    try { seeds.push(dirname(realpathSync(process.argv[1] ?? ""))); } catch { /* argv[1] absent (shebang/SEA) */ }
+    try { seeds.push(dirname(realpathSync(process.execPath))); } catch { /* execPath unreadable */ }
+    const dirs: string[] = [];
+    for (const seed of seeds) {
+      // Walk up: the bundle sits at <pkg>/dist/bundle in the npm layout, but a wrapper,
+      // a worktree checkout or a SEA build can put it a few levels down.
+      let dir = seed;
+      for (let i = 0; i < 6 && dir && dir !== dirname(dir); i += 1) {
+        dirs.push(dir, join(dir, "bundle"), join(dir, "dist", "bundle"));
+        dir = dirname(dir);
+      }
+    }
+    return [...new Set(dirs)];
+  };
 
   const findBundleDir = (): string | null => {
-    const candidates: string[] = [];
-    try { candidates.push(dirname(realpathSync(process.argv[1] ?? ""))); } catch { /* no argv[1] */ }
-    try { candidates.push(dirname(realpathSync(process.execPath))); } catch { /* no execPath */ }
-    for (const dir of candidates) {
+    for (const dir of candidateDirs()) {
       try {
         if (existsSync(join(dir, "cli-runtime.js")) || existsSync(join(dir, "chunks"))) return dir;
-      } catch { /* unreadable */ }
-      // the bundle dir also sits one level below dist/ in the npm layout
-      try {
-        const nested = join(dir, "bundle");
-        if (existsSync(join(nested, "cli-runtime.js"))) return nested;
       } catch { /* unreadable */ }
     }
     return null;
   };
 
-  void (async () => {
-    try {
-      const bundleDir = findBundleDir();
-      if (!bundleDir) {
-        logDebug("[pi-web-bridge] queue capture: pi bundle dir not found — queue mutations unavailable (list only)");
-        return;
-      }
-      const chunksDir = join(bundleDir, "chunks");
-      let files: string[] = [];
+  let run: Promise<void> | null = null;
+  const ensure = (): Promise<void> => {
+    if (run) return run;
+    run = (async () => {
       try {
-        const runtime = await readFile(join(bundleDir, "cli-runtime.js"), "utf8");
-        files = [...runtime.matchAll(/\.\/chunks\/([A-Za-z0-9_.-]+\.js)/g)].map((m) => m[1]);
-      } catch { /* fall through to the directory listing */ }
-      if (files.length === 0) files = readdirSync(chunksDir).filter((f) => f.endsWith(".js"));
-
-      let mode: { prototype: Record<string, unknown> } | null = null;
-      for (const f of files) {
+        const bundleDir = findBundleDir();
+        if (!bundleDir) {
+          provider.setCaptureState("no-bundle");
+          logDebug("[pi-web-bridge] queue capture: pi bundle dir not found — queue mutations unavailable (list only)");
+          return;
+        }
+        const chunksDir = join(bundleDir, "chunks");
+        let files: string[] = [];
         try {
-          const mod = await import(pathToFileURL(join(chunksDir, f)).href);
-          const candidate = (mod as Record<string, unknown>).InteractiveMode;
-          if (typeof candidate === "function") { mode = candidate as { prototype: Record<string, unknown> }; break; }
-        } catch { /* chunk not importable standalone */ }
-      }
-      if (!mode) {
-        logDebug("[pi-web-bridge] queue capture: InteractiveMode not found in bundle — queue mutations unavailable (list only)");
-        return;
-      }
-      const proto = mode.prototype;
-      const MARK = "__aitiQueueCapture";
-      if (proto[MARK]) return; // another load of this extension already patched it
-      proto[MARK] = true;
-      for (const name of ["getAllQueuedMessages", "updatePendingMessagesDisplay"]) {
-        const orig = proto[name];
-        if (typeof orig !== "function") continue;
-        proto[name] = function patched(this: { session?: unknown }, ...args: unknown[]) {
-          if (captured.instance !== (this as never)) {
-            captured.instance = this as never;
-            const s = this.session as Record<string, unknown> | undefined;
-            const ok = Boolean(s) && typeof s!.getSteeringMessages === "function" && typeof s!.clearQueue === "function";
-            logDebug(`[pi-web-bridge] queue capture: live session bound (queue API ${ok ? "available" : "missing"})`);
+          const runtime = await readFile(join(bundleDir, "cli-runtime.js"), "utf8");
+          files = [...runtime.matchAll(/\.\/chunks\/([A-Za-z0-9_.-]+\.js)/g)].map((m) => m[1]);
+        } catch { /* fall through to the directory listing */ }
+        if (files.length === 0) files = readdirSync(chunksDir).filter((f) => f.endsWith(".js"));
+
+        let mode: { prototype: Record<string, unknown> } | null = null;
+        for (const f of files) {
+          try {
+            const mod = await import(pathToFileURL(join(chunksDir, f)).href);
+            const candidate = (mod as Record<string, unknown>).InteractiveMode;
+            if (typeof candidate === "function") { mode = candidate as { prototype: Record<string, unknown> }; break; }
+          } catch { /* chunk not importable standalone */ }
+        }
+        if (!mode) {
+          provider.setCaptureState("no-mode");
+          logDebug("[pi-web-bridge] queue capture: InteractiveMode not found in bundle — queue mutations unavailable (list only)");
+          return;
+        }
+        const proto = mode.prototype;
+        const MARK = "__aitiQueueCapture";
+        if (!proto[MARK]) {
+          proto[MARK] = true;
+          for (const name of ["getAllQueuedMessages", "updatePendingMessagesDisplay"]) {
+            const orig = proto[name];
+            if (typeof orig !== "function") continue;
+            proto[name] = function patched(this: { session?: unknown }, ...args: unknown[]) {
+              // Always take the CURRENT session: /new and /resume swap it on the same
+              // InteractiveMode instance, and a capture kept from the first repaint would
+              // keep pointing at a dead session.
+              if (this.session) {
+                const changed = (captured.instance as unknown) !== (this as never);
+                captured.instance = this as never;
+                if (changed) {
+                  const s = this.session as Record<string, unknown>;
+                  const ok = typeof s.getSteeringMessages === "function" && typeof s.clearQueue === "function";
+                  provider.setCaptureState(ok ? "bound" : "api-missing");
+                  logDebug(`[pi-web-bridge] queue capture: live session bound (queue API ${ok ? "available" : "missing"})`);
+                }
+              }
+              return (orig as (...a: unknown[]) => unknown).apply(this, args);
+            };
           }
-          return (orig as (...a: unknown[]) => unknown).apply(this, args);
-        };
+          provider.setCaptureState("patched");
+        }
+      } catch (e) {
+        provider.setCaptureState("failed");
+        logDebug(`[pi-web-bridge] queue capture failed (list only): ${e instanceof Error ? e.message : String(e)}`);
       }
-    } catch (e) {
-      logDebug(`[pi-web-bridge] queue capture failed (list only): ${e instanceof Error ? e.message : String(e)}`);
-    }
-  })();
+    })();
+    return run;
+  };
+  void ensure();
+  return { ensure };
 }
 
 export default function (pi: ExtensionAPI) {
@@ -442,7 +483,6 @@ export default function (pi: ExtensionAPI) {
   let server: Server | null = null;
   let child: ChildProcess | null = null;
   let sockPath: string | null = null;
-  let webPort: string | null = null;
   let bridgeUrl: string | null = null;   // remembered bridge URL (idempotent display; cleared by /web off)
   let registeredFile: string | null = null; // current registry key (follows in-process /new, /resume switches)
   let lastCommand: string | null = null;  // remembered "executed args" (next /web <args> skips the wizard)
@@ -514,13 +554,18 @@ export default function (pi: ExtensionAPI) {
   const tuiQueue = new TuiQueueProvider({
     isStreaming: () => Boolean(tuiQueueDepsCtx && !tuiQueueDepsCtx.isIdle()),
     injector: {
+      // Re-injection deliberately skips attachPromptOptions: the text was already
+      // accepted by pi's queue (slash drafts reach the model as plain text when they
+      // are queued with deliverAs), so expanding templates again would turn a queued
+      // "/cmd" into a command on the way back in.
       enqueue: (text, deliverAs, images) => {
         const content = images?.length ? [{ type: "text" as const, text }, ...images] : text;
-        pi.sendUserMessage(content, attachPromptOptions(text, deliverAs));
+        pi.sendUserMessage(content, { deliverAs });
       },
     },
   });
-  installQueueCapture(tuiQueue);
+  const queueCapture = installQueueCapture(tuiQueue);
+  tuiQueue.setCaptureRetry(() => queueCapture.ensure());
   // Calls still running in the TUI (fork): maintained from the already-forwarded
   // tool_execution_start/end events and reported via get_state.runningTools, so a
   // page (re)opening a bridged session restores the running-tools phase without
@@ -531,9 +576,18 @@ export default function (pi: ExtensionAPI) {
   const activeToolCalls = new Map<string, { name: string; startedAt: number }>();
   // Every mutation (enqueue / delivered / clear / reorder / self-heal) notifies here →
   // synthesized queue_update broadcast from the authoritative snapshot.
-  const broadcastQueueUpdate = () => {
-    const snap = tuiQueue.textSnapshot();
-    broadcast({ type: "queue_update", steering: snap.steering, followUp: snap.followUp });
+  const broadcastQueueUpdate = (snap: { steering: string[]; followUp: string[] }) => {
+    // Attachment flags ride along, like the in-process wrapper's projection: without them
+    // the page can only align the previous flags, so a freshly queued image row shows no
+    // marker until the next get_state (the reported "needs a manual refresh").
+    const flags = tuiQueue.imageFlagsFor(snap);
+    broadcast({
+      type: "queue_update",
+      steering: snap.steering,
+      followUp: snap.followUp,
+      steeringHasImages: flags.steering,
+      followUpHasImages: flags.followUp,
+    });
   };
   tuiQueue.onChange(broadcastQueueUpdate);
   const queueMirrorPush = (kind: "steering" | "followUp", text: string, images?: Array<{ type: "image"; data: string; mimeType: string }>) => {
@@ -791,28 +845,31 @@ export default function (pi: ExtensionAPI) {
     const id = String(cmd.id ?? "");
     const type = String(cmd.type ?? "");
     const ctx = latestCtx;
+    tuiQueueDepsCtx = ctx; // the provider's streaming gate follows the live ctx
     try {
       switch (type) {
         case "prompt": {
           const text = String(cmd.text ?? "");
           const images = parseImages(cmd.images);
           const content = images.length ? [{ type: "text" as const, text }, ...images] : text;
-          // TUI busy → pi will queue the message (prompt()'s streamingBehavior branch)
-          // → push into the mirror for the synthesized echo; idle → runs immediately
-          // and the user bubble echoes naturally via message_start/end (not mirrored).
-          // The mirror records text only: dequeue matching uses contentText
-          // (type==="text" blocks), so image-bearing messages are unaffected.
-          if (ctx && !ctx.isIdle()) queueMirrorPush(cmd.streamingBehavior === "followUp" ? "followUp" : "steering", text);
-          const deliverAs = cmd.streamingBehavior === "followUp" ? "followUp"
-            : cmd.streamingBehavior === "steer" ? "steer" : undefined;
-          pi.sendUserMessage(content, attachPromptOptions(text, deliverAs));
+          const busy = Boolean(ctx && !ctx.isIdle());
+          // A page that believes the session is idle sends no streamingBehavior; when the
+          // TUI is actually busy, pi rejects such a send ("Agent is already processing") —
+          // so default to queueing it as a follow-up, exactly like the in-process
+          // backend parks a prompt that arrives mid-run (and ack `queued` so the page
+          // drops its optimistic bubble).
+          const behavior = cmd.streamingBehavior === "followUp" ? "followUp"
+            : cmd.streamingBehavior === "steer" ? "steer"
+              : busy ? "followUp" : undefined;
+          if (busy) queueMirrorPush(behavior === "steer" ? "steering" : "followUp", text, images);
+          pi.sendUserMessage(content, attachPromptOptions(text, behavior));
           idlePoke(); // page-driven interaction = activity signal
-          return reply(socket, id, true);
+          return reply(socket, id, true, { queued: busy });
         }
         case "steer": {
           const text = String(cmd.text ?? "");
           const images = parseImages(cmd.images);
-          if (ctx && !ctx.isIdle()) queueMirrorPush("steering", text);
+          if (ctx && !ctx.isIdle()) queueMirrorPush("steering", text, images);
           pi.sendUserMessage(images.length ? [{ type: "text" as const, text }, ...images] : text, attachPromptOptions(text, "steer"));
           idlePoke();
           return reply(socket, id, true);
@@ -820,7 +877,7 @@ export default function (pi: ExtensionAPI) {
         case "follow_up": {
           const text = String(cmd.text ?? "");
           const images = parseImages(cmd.images);
-          if (ctx && !ctx.isIdle()) queueMirrorPush("followUp", text);
+          if (ctx && !ctx.isIdle()) queueMirrorPush("followUp", text, images);
           pi.sendUserMessage(images.length ? [{ type: "text" as const, text }, ...images] : text, attachPromptOptions(text, "followUp"));
           idlePoke();
           return reply(socket, id, true);
@@ -832,17 +889,27 @@ export default function (pi: ExtensionAPI) {
         case "get_state": {
           if (!ctx) throw new Error("no active context");
           queueMirrorHeal(ctx); // self-heal after TUI-local queue clears (pendingMessageCount=0 with non-empty mirror → clear + rebroadcast)
+          // Authoritative queue (live AgentSession) — the same data the in-process
+          // backend serves; the mirror is only the fallback before the capture lands.
+          const queueText = tuiQueue.textSnapshot();
+          const queueFlags = tuiQueue.imageFlagsFor(queueText);
           return reply(socket, id, true, {
             sessionId: ctx.sessionManager.getSessionId?.() ?? "",
             isStreaming: !ctx.isIdle(),
             model: ctx.model ? { id: ctx.model.id, provider: ctx.model.provider } : undefined,
             thinkingLevel: ctx.thinkingLevel,
             pendingMessageCount: ctx.hasPendingMessages() ? 1 : 0,
-            // Queued text (mirror): data source for the pi-web attach backend's
+            // Queued text: data source for the pi-web attach backend's
             // queueManage(list) — the queue panel restores from it after page
             // refresh/reconnect (previously omitted → refresh lost the display)
-            steering: [...queueMirror.steering],
-            followUp: [...queueMirror.followUp],
+            steering: queueText.steering,
+            followUp: queueText.followUp,
+            // "bound" = live AgentSession attached (full CRUD); anything else means the
+            // queue panel is list-only in this pi build/mode (see installQueueCapture).
+            queueCapture: tuiQueue.captureStatus(),
+            // Parallel attachment flags for the queue rows' image icons.
+            steeringHasImages: queueFlags.steering,
+            followUpHasImages: queueFlags.followUp,
             // Calls still running in the TUI (fork): a page (re)opening the bridged
             // session restores the running-tools phase from this snapshot.
             runningTools: [...activeToolCalls].map(([id, entry]) => ({
@@ -850,6 +917,30 @@ export default function (pi: ExtensionAPI) {
               name: entry.name || "tool",
               elapsedMs: Math.max(0, Date.now() - entry.startedAt),
             })),
+          });
+        }
+        case "queue_export": {
+          // Entries with their attachment payloads (SessionHandle.queueExport): the
+          // queue panel's attachment viewer and the edit dialog read images from here,
+          // so editing/converting a queued image keeps them.
+          return reply(socket, id, true, tuiQueue.exportEntries());
+        }
+        case "queue_manage": {
+          // Full queue CRUD, same contract as SessionHandle.queueManage (in-process
+          // backend): list / clear / move / convert / remove / recall / requeue.
+          // Mutations read the live session queue, clearQueue() it, and re-inject the
+          // survivors — identical semantics to the remote-queue layer.
+          const req = (cmd.req ?? cmd) as Parameters<typeof tuiQueue.manage>[0];
+          if (!ctx) throw new Error("no active context");
+          queueMirrorHeal(ctx);
+          const result = await tuiQueue.manage(req);
+          // Flags must match the text the reply carries: after a re-injection the live
+          // session still lags, so align against the reply's own snapshot, not a read-back.
+          const flags = tuiQueue.imageFlagsFor({ steering: result.steering, followUp: result.followUp });
+          return reply(socket, id, true, {
+            ...result,
+            steeringHasImages: flags.steering,
+            followUpHasImages: flags.followUp,
           });
         }
         case "get_messages": {
@@ -950,7 +1041,14 @@ export default function (pi: ExtensionAPI) {
   // (env PI_WEB_BRIDGE_BASE); the interactive branch guards itself.
   const runWeb = async (rawArgs: string, ctx: import("@earendil-works/pi-coding-agent").ExtensionContext): Promise<void> => {
     const notifySafe = (msg: string, level: "info" | "error") => {
-      if (AUTO_BRIDGE) { console.log(`[pi-web-bridge] ${msg}`); return; }
+      if (AUTO_BRIDGE) {
+        // Auto-bridge runs unattended: keep the terminal quiet (errors stay visible,
+        // everything else requires PI_WEB_BRIDGE_DEBUG=1).
+        if (level === "error" || process.env.PI_WEB_BRIDGE_DEBUG === "1") {
+          console.log(`[pi-web-bridge] ${msg}`);
+        }
+        return;
+      }
       try { ctx.ui.notify(msg, level); } catch { /* headless ctx fallback */ }
     };
       // /web off: stop the bridge (server + clients + registry; event listeners can't be
@@ -1075,7 +1173,7 @@ export default function (pi: ExtensionAPI) {
           return relayPages.size > 0;
         },
         call: (tool: string, args: Record<string, unknown>): Promise<unknown> =>
-          new Promise((resolve, reject) => {
+          new Promise((_resolve, reject) => {
             const pid = typeof args.pageId === "string" ? args.pageId : null;
             // Self-healing routing: peers holding the pageId go first, tried one by one
             // (20s each); silent peers are evicted; only total failure throws → the
@@ -1092,7 +1190,7 @@ export default function (pi: ExtensionAPI) {
             if (candidates.length === 0) return reject(new Error("relay: no rpc peer has registered pages"));
             const attempt = (idx: number): Promise<unknown> => {
               if (idx >= candidates.length) return Promise.reject(new Error("relay: all candidate peers failed to answer"));
-              const { sock, ids } = candidates[idx];
+              const { sock } = candidates[idx];
               const id = "rr" + ++relaySeq;
               return new Promise((resolve2, reject2) => {
                 const timer = setTimeout(() => {
@@ -1201,7 +1299,6 @@ export default function (pi: ExtensionAPI) {
 
       // 2. Detached-spawn pi-web (socket injected via env; survives pi exiting)
       //    Skipped in attach-only mode (doSpawn=false) — the user already has a pi-web
-      webPort = port;
       if (doSpawn) {
         const entry = process.env.PI_WEB_BRIDGE_ENTRY || "pi-web";
         const childEnv: Record<string, string> = {
