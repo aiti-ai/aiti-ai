@@ -479,3 +479,60 @@ test("M6-A：file 登记可见可搜、db tag 增删、清空 db tag 后 tombsto
   assert.ok(removeDbTag(db, id, "设计/图形"));
   assert.equal(findDocByAbsPath(db, abs), null);
 });
+
+// ---------- explain: ranking basis returned per row (current page only; docs/aiti-doc-center-maintenance-plan.md §6) ----------
+
+test("explain：命中列/词项/分量/公式，且不改变排序与结果", () => {
+  const db = mkdb();
+  up(db, "docs/a.md", "# 检索方案\n\n关于全文检索与排序的设计。\n");
+  up(db, "docs/b.md", "# 其他\n\n正文完全不相关。\n");
+  // Baseline without explain
+  const plain = queryDocs(db, { q: "检索", sort: "rel", withSnippet: true });
+  const withEx = queryDocs(db, { q: "检索", sort: "rel", withSnippet: true, explain: true });
+  assert.deepEqual(withEx.items.map((i) => i.id), plain.items.map((i) => i.id), "排序不受 explain 影响");
+  assert.equal(plain.items[0].explain, undefined, "未请求时 timeline 不附 explain");
+
+  const ex = withEx.items[0].explain;
+  assert.equal(ex.sort, "rel");
+  assert.ok(ex.matched.includes("body") || ex.matched.includes("title"), `matched=${JSON.stringify(ex.matched)}`);
+  assert.ok(ex.terms.some((t) => t.w === "检索"), "词项被归因");
+  assert.equal(typeof ex.fresh, "number");
+  assert.equal(typeof ex.rankNorm, "number");
+  assert.equal(typeof ex.nameHit, "number");
+  assert.ok(ex.formula.length > 0);
+
+  // qt hits title/relpath (filename path) → nameHit>0 and matched contains relpath
+  const nameEx = queryDocs(db, { q: "a.md", sort: "rel", explain: true }).items[0].explain;
+  assert.ok(nameEx.nameHit > 0, `nameHit=${nameEx.nameHit}`);
+  assert.ok(nameEx.matched.includes("relpath"));
+
+  // smart ranking: relNorm uses a global min-max, the formula carries real weights; the browse view uses the browse formula
+  const w = defaultSmartWeights();
+  // 3+ code points go through FTS (bm25 → relNorm exists); 2 code points take the bigram path and only report the browse component
+  const smart = queryDocs(db, { q: "全文检索", sort: "smart", explain: true, smart: w }).items[0].explain;
+  assert.equal(smart.sort, "smart");
+  assert.ok(smart.relNorm >= 0 && smart.relNorm <= 1, `relNorm=${smart.relNorm}`);
+  assert.ok(smart.formula.includes("relNorm"));
+  assert.equal(typeof smart.smartScore, "number");
+  const browse = queryDocs(db, { sort: "smart", explain: true, smart: w }).items[0].explain;
+  assert.ok(browse.formula.includes("fresh") && browse.formula.includes("plan"), "浏览用 browse 公式");
+  assert.equal(browse.relNorm, undefined);
+  assert.deepEqual(browse.matched, []);
+
+  // Short words (2 code points → bigram path, no bm25) still get explain
+  const short = queryDocs(db, { q: "检索", sort: "rel", explain: true, limit: 5 });
+  assert.ok(short.items.length > 0);
+  assert.equal(short.items[0].explain.bm25, undefined);
+});
+
+test("explain：只对当页计算（总数大时不被拖慢，分页各自带 explain）", () => {
+  const db = mkdb();
+  for (let i = 0; i < 40; i++) up(db, `docs/p${i}.md`, `# 文档 ${i}\n\n共同词 检索 出现。\n`);
+  const t0 = Date.now();
+  const r = queryDocs(db, { q: "检索", sort: "smart", limit: 10, offset: 20, explain: true, smart: defaultSmartWeights() });
+  const ms = Date.now() - t0;
+  assert.equal(r.total, 40);
+  assert.equal(r.items.length, 10);
+  assert.ok(r.items.every((i) => i.explain), "页内每行都有 explain");
+  assert.ok(ms < 1000, `不应因 explain 明显变慢（${ms}ms）`);
+});
