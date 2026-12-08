@@ -91,7 +91,8 @@ Commands:
   update --prefetch-status   Show the prefetched update state
   update --clean [--keep N]  Remove staged downloads and old installs (default: keep 1)
   update --json              Print one machine-readable result line on stdout
-  pi [args...]               Run the pi CLI bundled with this installation (TUI; same version as the web app)
+  pi [args...]               Run the pi CLI bundled with this installation (TUI, same version as the
+                             web app; auto-starts the pi-web bridge, /web attach)
   wrapper --config <file>    (internal) Host a detachable agent process for this installation
 
 Options:
