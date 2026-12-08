@@ -1,0 +1,244 @@
+"use client";
+
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { Terminal } from "@xterm/xterm";
+import { TERMINAL_XTERM_THEMES } from "@/lib/terminal-theme";
+
+/**
+ * An extension's `ctx.ui.custom` output, drawn by xterm.js instead of by hand.
+ *
+ * The extension hands over a frame — `Component.render(width)`'s lines — so this is a
+ * terminal *renderer*, not a pty: every frame is written as one screen (reset, then the
+ * lines). What it buys over a `<pre>` of ANSI-converted text is the part that kept biting
+ * us: character cells (a selected cell is a background on spaces, and spaces are not
+ * padding), box drawing and wide CJK at one fixed advance, the full SGR set including
+ * reverse video and erase-in-line, and keystrokes as the bytes a terminal sends instead of
+ * a hand-written key table.
+ *
+ * Everything outside this component keeps its current renderer.
+ */
+
+const MAX_FONT_PX = 13;
+const MIN_FONT_PX = 9;
+/** The panel's own width rule (`min(920px, 100%)`) minus the overlay's 20px a side. */
+const PANEL_MAX_WIDTH = 920;
+const OVERLAY_PADDING = 40;
+/** Frame padding (12px a side) plus the terminal's own gutter. */
+const FRAME_PADDING_X = 28;
+const FRAME_PADDING_Y = 20;
+const LINE_HEIGHT = 1.3;
+
+/** Terminal cells a line takes: East Asian wide and fullwidth characters take two. */
+function columnsOf(line: string): number {
+  let columns = 0;
+  for (const char of line) {
+    const code = char.codePointAt(0) ?? 0;
+    columns += code >= 0x1100 && /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}　-〿＀-￯]/u.test(char) ? 2 : 1;
+  }
+  return columns;
+}
+
+function plainText(text: string): string {
+  return text.replace(/\x1B(?:\][^\x07\x1B]*(?:\x07|\x1B\\)|\[[0-?]*[ -/]*[@-~]|[@-Z\\-_])/g, "");
+}
+
+/** The width the panel may give this frame (its `min(920px, 100%)` minus the overlay). */
+function availableWidth(): number {
+  if (typeof window === "undefined") return PANEL_MAX_WIDTH;
+  return Math.min(PANEL_MAX_WIDTH, window.innerWidth - OVERLAY_PADDING) - FRAME_PADDING_X;
+}
+
+/**
+ * The cell metrics for `columns`: the extension drew its frame for a terminal of that
+ * width, so the font shrinks until the frame fits the panel whole — xterm wraps and cannot
+ * scroll sideways, and a wrapped board is worse than a small one.
+ *
+ * The first estimate comes from the font's `0` advance, which is close but not what xterm
+ * lays out (it rounds cell metrics per font). So the real correction is a measurement of
+ * what was rendered: `report()` takes the rendered row box and shrinks the font by the
+ * ratio it overshoots, which converges in one pass and is exact.
+ */
+function useCellMetrics(columns: number, rows: number) {
+  const [fontSize, setFontSize] = useState(MAX_FONT_PX);
+  const [box, setBox] = useState({ width: 0, height: 0 });
+  const corrections = useRef(0);
+  const measure = useRef<{ cell: number } | null>(null);
+
+  useLayoutEffect(() => {
+    if (typeof ResizeObserver === "undefined") return;
+    const canvas = document.createElement("canvas").getContext("2d");
+    const fit = () => {
+      if (!canvas) return;
+      const style = getComputedStyle(document.documentElement);
+      const family = style.getPropertyValue("--font-mono").trim() || "monospace";
+      canvas.font = `${MAX_FONT_PX}px ${family}`;
+      const cell = canvas.measureText("0").width / MAX_FONT_PX;
+      if (!(cell > 0)) return;
+      measure.current = { cell };
+      corrections.current = 0;
+      const fitted = availableWidth() / (columns * cell);
+      setFontSize(Math.max(MIN_FONT_PX, Math.min(MAX_FONT_PX, Math.floor(fitted * 10) / 10)));
+    };
+    fit();
+    const observer = new ResizeObserver(fit);
+    observer.observe(document.documentElement);
+    window.addEventListener("resize", fit);
+    return () => {
+      observer.disconnect();
+      window.removeEventListener("resize", fit);
+    };
+  }, [columns]);
+
+  /** Called after a frame was written: the rendered row box is the truth about this font. */
+  const report = useCallback((renderedWidth: number, renderedHeight: number) => {
+    const available = availableWidth();
+    if (renderedWidth > available + 1 && corrections.current < 3) {
+      corrections.current += 1;
+      setFontSize((current) => {
+        const next = Math.max(MIN_FONT_PX, Math.floor(current * (available / renderedWidth) * 10) / 10);
+        return next < current ? next : current;
+      });
+      return;
+    }
+    setBox((previous) => {
+      const width = Math.min(available, Math.max(renderedWidth, 1)) + FRAME_PADDING_X;
+      const height = Math.max(renderedHeight, 1) + FRAME_PADDING_Y;
+      return previous.width === width && previous.height === height ? previous : { width, height };
+    });
+  }, []);
+
+  return { fontSize, box, report };
+}
+
+/** The app's colour scheme, not the terminal's own preference: a panel is part of the page. */
+function useAppColorScheme(): "dark" | "light" {
+  const read = () => (getComputedStyle(document.documentElement).colorScheme.includes("dark") ? "dark" : "light");
+  const [scheme, setScheme] = useState<"dark" | "light">("light");
+  useEffect(() => {
+    setScheme(read());
+    const observer = new MutationObserver(() => setScheme(read()));
+    observer.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme", "class", "style"] });
+    const media = window.matchMedia("(prefers-color-scheme: dark)");
+    const onChange = () => setScheme(read());
+    media.addEventListener("change", onChange);
+    return () => {
+      observer.disconnect();
+      media.removeEventListener("change", onChange);
+    };
+  }, []);
+  return scheme;
+}
+
+export function TerminalFrame({
+  lines,
+  onData,
+  onFocusChange,
+  focusRef,
+}: {
+  /** The extension's frame, with pi's own cursor markers already dropped. */
+  lines: readonly string[];
+  /** Send a keystroke: xterm hands over the same bytes a terminal would. */
+  onData?: (data: string) => void;
+  onFocusChange?: (focused: boolean) => void;
+  /** Filled with this frame's `focus()`, for the panel's mount effect and click handler. */
+  focusRef?: React.MutableRefObject<(() => void) | null>;
+}) {
+  const hostRef = useRef<HTMLDivElement>(null);
+  const termRef = useRef<Terminal | null>(null);
+  const onDataRef = useRef(onData);
+  onDataRef.current = onData;
+  const scheme = useAppColorScheme();
+  const columns = Math.max(1, ...lines.map((line) => columnsOf(plainText(line))));
+  const rows = Math.max(1, lines.length);
+  const { fontSize, box, report } = useCellMetrics(columns, rows);
+
+  // One terminal for the life of this request: frames are rewritten in place, which keeps
+  // the cursor block and the selection from jumping on every redraw.
+  useEffect(() => {
+    const host = hostRef.current;
+    if (!host) return;
+    const terminal = new Terminal({
+      cols: columns,
+      rows,
+      convertEol: false,
+      // A frame is a screen, not a stream: no scrollback, and no cursor of its own.
+      scrollback: 0,
+      cursorBlink: false,
+      disableStdin: typeof onData !== "function",
+      fontSize,
+      fontFamily: "var(--font-mono)",
+      lineHeight: LINE_HEIGHT,
+      // The panel's own background shows through; only the palette comes from the theme.
+      allowTransparency: true,
+      theme: { ...TERMINAL_XTERM_THEMES[scheme], background: "rgba(0,0,0,0)" },
+    });
+    terminal.open(host);
+    termRef.current = terminal;
+    if (focusRef) focusRef.current = () => terminal.focus();
+    const dataListener = terminal.onData((data) => onDataRef.current?.(data));
+    // Copying a selection has to reach the browser: xterm would otherwise send Ctrl+C to the
+    // component. Everything else stays the extension's.
+    terminal.attachCustomKeyEventHandler((event) => {
+      if (event.type !== "keydown") return true;
+      return !((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "c" && terminal.hasSelection());
+    });
+    const textarea = host.querySelector("textarea");
+    const focus = () => onFocusChange?.(true);
+    const blur = () => onFocusChange?.(false);
+    textarea?.addEventListener("focus", focus);
+    textarea?.addEventListener("blur", blur);
+    return () => {
+      textarea?.removeEventListener("focus", focus);
+      textarea?.removeEventListener("blur", blur);
+      dataListener.dispose();
+      terminal.dispose();
+      termRef.current = null;
+      if (focusRef) focusRef.current = null;
+    };
+    // Created once per request; frames, theme and metrics are applied by the effects below.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // Each frame replaces the screen: reset clears the previous one (and any mode it set).
+  useLayoutEffect(() => {
+    const terminal = termRef.current;
+    const host = hostRef.current;
+    if (!terminal || !host) return;
+    if (terminal.cols !== columns || terminal.rows !== rows) terminal.resize(columns, rows);
+    terminal.reset();
+    terminal.write(lines.join("\r\n"));
+    // The frame is a picture of the component, not a live prompt: no blinking block after
+    // its last character.
+    terminal.write("\x1b[?25l");
+    // What xterm actually laid out, not what the font's advance promised.
+    const rendered = host.querySelector(".xterm-rows") as HTMLElement | null;
+    if (rendered) report(rendered.getBoundingClientRect().width, rendered.getBoundingClientRect().height);
+  }, [lines, columns, rows, fontSize, report]);
+
+  useEffect(() => {
+    const terminal = termRef.current;
+    if (terminal) terminal.options.fontSize = fontSize;
+  }, [fontSize]);
+
+  useEffect(() => {
+    const terminal = termRef.current;
+    if (terminal) terminal.options.theme = { ...TERMINAL_XTERM_THEMES[scheme], background: "rgba(0,0,0,0)" };
+  }, [scheme]);
+
+  return (
+    <div
+      ref={hostRef}
+      className="extension-terminal-frame"
+      style={{
+        width: box.width || undefined,
+        height: box.height || undefined,
+        maxWidth: "100%",
+        maxHeight: "min(760px, 100%)",
+        minWidth: 0,
+        minHeight: 0,
+        padding: "10px 12px",
+        overflow: "auto",
+      }}
+    />
+  );
+}

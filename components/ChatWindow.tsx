@@ -6,7 +6,7 @@ import type { Translate } from "@/lib/i18n/types";
 import type { SessionStatsInfo } from "@/lib/pi-types";
 import { applyTerminalModifiers, terminalExtraKeySequence, type TerminalExtraKey } from "@/lib/terminal-extra-keys";
 import { TerminalExtraKeys, useTerminalExtraKeysVisible, useTerminalModifiers } from "./TerminalExtraKeys.tsx";
-import { CustomUiKeyInput } from "./CustomUiKeyInput.tsx";
+import { TerminalFrame } from "./TerminalFrame.tsx";
 import { createLongLivedUiFeed, type LongLivedUiFeed } from "@/lib/long-lived-ui-feed";
 import { createChatToolbarFeed, type ChatToolbarFeed } from "@/lib/chat-toolbar-feed";
 import { PluginUiCard, showsPluginUiCard } from "./PluginUiCard.tsx";
@@ -14,7 +14,7 @@ import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, use
 import { createPortal } from "react-dom";
 import type { AgentMessage, AssistantContentBlock, AssistantMessage, BashExecutionMessage, BlockingExtensionUiRequest, CustomMessage, ExtensionUiRequest, SessionInfo, SessionTreeNode, ToolResultMessage, UserMessage } from "@/lib/types";
 import type { AttachedFile } from "@/hooks/useAgentSession";
-import { normalizeCustomPanelLines, stripAnsi } from "@/lib/ansi";
+import { normalizeCustomPanelLines, stripAnsi, TUI_CURSOR_MARKER_RE } from "@/lib/ansi";
 import { splitNoticeLinks, splitNoticeText } from "@/lib/notice-text";
 import { EXTENSION_DIALOG_BASE_WIDTH, fitExtensionDialogWidth } from "@/lib/extension-dialog-fit";
 import { apiUrl, withBasePath } from "@/lib/base-path";
@@ -72,7 +72,6 @@ import { shouldDeliverInitialPrompt } from "@/lib/composer-handoff";
 import { getDraftApi } from "@/lib/composer/draft-api";
 import { setDraft } from "@/lib/draft-store";
 import { ExtensionStatusBar, ExtensionStatusToast } from "./ExtensionStatusBar.tsx";
-import { AnsiText } from "./AnsiText.tsx";
 import { useI18n } from "@/hooks/useI18n";
 import { phaseLabel } from "@/lib/chat-phase-label";
 import { useAgentSession, type AgentEndInfo, type NewSessionChoices, type NoticeItem } from "@/hooks/useAgentSession";
@@ -4094,9 +4093,17 @@ function ExtensionCustomPanel({
   } | null;
 }) {
   const { t } = useI18n();
-  const inputRef = useRef<HTMLTextAreaElement>(null);
+  // The panel's keys come from xterm's own textarea; this is the same focus() the hidden
+  // field used to offer, so the mount effect and the click handler stay unchanged. A card
+  // focuses itself (its frame owns its controls), so this is a no-op there.
+  const termFocusRef = useRef<(() => void) | null>(null);
+  const focusPanel = () => termFocusRef.current?.();
   const [collapsed, setCollapsed] = useState(false);
   const displayLines = normalizeCustomPanelLines(request.lines);
+  // xterm draws the frame the extension drew, so the only thing dropped here is pi's own
+  // cursor marker (an APC sequence the emulator has no meaning for). The stripping and
+  // space trimming above stay for the summary and the collapsed row.
+  const frameLines = request.lines.map((line) => line.replace(TUI_CURSOR_MARKER_RE, ""));
   const summary = displayLines.map(stripAnsi).find((line) => line.trim())?.trim();
   // A phone's soft keyboard has no arrows or Esc, which most panels navigate with.
   // The panel is keyed by its request, so a pending CTRL or ALT ends with it.
@@ -4113,13 +4120,13 @@ function ExtensionCustomPanel({
     // opened from a link): the composer mounts in the same commit and its autofocus can run
     // after this effect, leaving the keys with the composer while the panel looks dead.
     // Take focus back on the next frame — twice at most, never a loop.
-    inputRef.current?.focus();
+    focusPanel();
     const first = requestAnimationFrame(() => {
-      inputRef.current?.focus();
+      focusPanel();
       requestAnimationFrame(() => {
         const active = document.activeElement;
-        const mine = inputRef.current;
-        if (mine && active && active !== mine && active.tagName === "TEXTAREA") mine.focus();
+        if (!active || active.tagName !== "TEXTAREA") return;
+        if (!active.closest(".extension-terminal-frame")) focusPanel();
       });
     });
     return () => cancelAnimationFrame(first);
@@ -4181,7 +4188,7 @@ function ExtensionCustomPanel({
         role="dialog"
         className="extension-custom-panel motion-open-dialog"
         onClick={(event) => {
-          if (!card && !(event.target as HTMLElement).closest("button")) inputRef.current?.focus();
+          if (!(event.target as HTMLElement).closest("button")) focusPanel();
         }}
         style={{
           pointerEvents: "auto",
@@ -4203,7 +4210,6 @@ function ExtensionCustomPanel({
           outline: "none",
         }}
       >
-        {!card && <CustomUiKeyInput ref={inputRef} onData={sendTyped} />}
         <div style={{ flexShrink: 0, display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, padding: "10px 12px", borderBottom: "1px solid var(--border)" }}>
            <div style={{ color: "var(--text)", fontSize: 13, fontWeight: 650 }}>{t("chat.extensionPanel")}</div>
           <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
@@ -4241,7 +4247,7 @@ function ExtensionCustomPanel({
                   return;
                 }
                 onInput(request, "\x1b");
-                inputRef.current?.focus();
+                focusPanel();
               }}
               style={{
                 padding: "5px 9px",
@@ -4269,22 +4275,7 @@ function ExtensionCustomPanel({
             />
           </div>
         ) : (
-          <pre
-            style={{
-              margin: 0,
-              padding: 14,
-              minHeight: 0,
-              overflow: "auto",
-              background: "var(--bg-panel)",
-              color: "var(--text)",
-              fontFamily: "var(--font-mono)",
-              fontSize: 13,
-              lineHeight: 1.45,
-              whiteSpace: "pre",
-            }}
-          >
-            <AnsiText text={displayLines.join("\n")} />
-          </pre>
+          <TerminalFrame lines={frameLines} onData={sendTyped} focusRef={termFocusRef} />
         )}
         {!card && showExtraKeys && <TerminalExtraKeys modifiers={modifiers} onKey={sendExtraKey} onToggleModifier={toggleModifier} />}
       </div>
