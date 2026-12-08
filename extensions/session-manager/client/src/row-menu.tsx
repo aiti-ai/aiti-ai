@@ -21,6 +21,7 @@ import { refreshSessions, applySessionNameLocal } from "./store";
 import { showRelatedDocs } from "./related-docs";
 import { openExportDialog } from "./export-dialog";
 import { showToast } from "./toast";
+import { isTuiOwnedAutoNameError, isTuiOwnedState } from "./session-owner.pure";
 import { sessionReferenceToken } from "./sidebar/session-ref.ts";
 
 /** Topic-item icon → menu ReactNode: "{ svg }" (inner markup of a 24×24 line
@@ -149,14 +150,16 @@ export function isAutoNameBusy(sessionId: string): boolean {
   return autoNameBusy.has(sessionId);
 }
 
-/** 会话是否被 TUI 桥占用——桥占用时 auto-name 无法起本地 runtime（会 409 双写拒绝），
- *  应降级为手动重命名（startRename），而不是弹「生成名字失败」。探测失败视为非桥（走原流程，
- *  服务端仍会兜底 409）。 */
-async function sessionIsBridged(sessionId: string): Promise<boolean> {
+/** Whether the TUI attach bridge owns the session file — only then auto-name degrades to
+ *  a manual rename. `/api/sessions/<id>/state` answers `bridged: true` for EVERY live
+ *  wrapper, provider-owned spawn wrappers included, and those are named fine without a
+ *  local runtime (lib/session-auto-name). See session-owner.pure.ts; a failed probe is
+ *  treated as not-TUI (the server-side 409 still degrades). */
+async function sessionIsTuiOwned(sessionId: string): Promise<boolean> {
   try {
     const r = await fetch(apiUrl(`/api/sessions/${encodeURIComponent(sessionId)}/state`));
     const d = await r.json().catch(() => ({}));
-    return (r.ok && d.bridged === true) || (!r.ok && d.code === "session_bridged_unreachable");
+    return isTuiOwnedState(d);
   } catch {
     return false;
   }
@@ -165,8 +168,9 @@ async function sessionIsBridged(sessionId: string): Promise<boolean> {
 /** pi-web core auto-name 端点（归档/外部会话不适用）；成功后 refreshSessions 全局刷新。 */
 export async function runAutoNameSession(sess: any) {
   if (!sess?.id || autoNameBusy.has(sess.id)) return;
-  if (await sessionIsBridged(sess.id)) {
-    // 桥占用 → 提示原因并静默跳过（菜单 onClick 已降级为重命名，此处为直调路径兜底）
+  if (await sessionIsTuiOwned(sess.id)) {
+    // TUI-owned → explain and skip (the menu onClick already degraded to a rename; this
+    // is the direct-call fallback)
     showToast(t("sm.autoNameBridged") ?? "该会话正由终端（TUI）占用，无法自动生成名字，请手动命名。");
     return;
   }
@@ -174,6 +178,11 @@ export async function runAutoNameSession(sess: any) {
   try {
     const res = await fetch(apiUrl(`/api/sessions/${encodeURIComponent(sess.id)}/auto-name`), { method: "POST" });
     const d = await res.json().catch(() => ({}));
+    if (isTuiOwnedAutoNameError(res.ok, d)) {
+      // Race window: the bridge claimed the file after the probe — same degrade message.
+      showToast(t("sm.autoNameBridged") ?? "该会话正由终端（TUI）占用，无法自动生成名字，请手动命名。");
+      return;
+    }
     if (!res.ok || !d.title) showToast(`${t("sm.autoNameFailed") ?? "生成名字失败"}：${d.error ?? res.status}`, 6000);
     else {
       applySessionNameLocal(sess.id, d.title); // 就地更新 store（同重命名，不等列表刷新）
@@ -232,8 +241,9 @@ export function buildLivePiRowMenuItems(opts: {
       disabled: opts.autoNameBusy ?? isAutoNameBusy(sess.id),
       onClick: () => {
         void (async () => {
-          // 桥占用 → 降级为手动重命名（行内改名，默认名字/首消息），toast 说明原因；否则正常 AI 生成。
-          if (await sessionIsBridged(sess.id)) {
+          // TUI-owned → degrade to a manual rename (inline rename seeded with the default
+          // name / first message) and toast why; otherwise generate through the model.
+          if (await sessionIsTuiOwned(sess.id)) {
             showToast(t("sm.autoNameBridged") ?? "该会话正由终端（TUI）占用，无法自动生成名字，请手动命名。");
             startRename();
             return;

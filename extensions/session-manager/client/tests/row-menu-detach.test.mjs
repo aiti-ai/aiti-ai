@@ -78,6 +78,7 @@ async function loadRowMenu(t) {
   // row-menu imports the "Insert into chat" token helper from ./sidebar — mirror it too.
   mkdirSync(join(src, "sidebar"), { recursive: true });
   writeFileSync(join(src, "sidebar", "session-ref.ts"), readFileSync(join(srcRoot, "sidebar", "session-ref.ts"), "utf8"));
+  writeFileSync(join(src, "session-owner.pure.ts"), readFileSync(join(srcRoot, "session-owner.pure.ts"), "utf8"));
   writeFileSync(join(src, "host-shim.ts"), HOST_SHIM_STUB);
   writeFileSync(join(src, "helpers.ts"), HELPERS_STUB);
   writeFileSync(join(src, "store.ts"), STORE_STUB);
