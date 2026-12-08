@@ -5382,7 +5382,13 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     const sid = sessionIdRef.current;
     if (!sid) return;
     try {
-      const result = await sendAgentCommand<{ steering?: string[]; followUp?: string[]; rev?: number }>(sid, { type: "clear_queue" });
+      const result = await sendAgentCommand<{
+        steering?: string[];
+        followUp?: string[];
+        rev?: number;
+        /** Attachments of the cleared entries (backends that can report them). */
+        images?: Array<{ type?: string; data: string; mimeType: string }>;
+      }>(sid, { type: "clear_queue" });
       // clearQueue also emits an empty queue_update, but that only reaches us
       // while SSE is connected — clear locally so idle recalls update the UI.
       // Advance rev to the post-clear version in sync: in-flight stale snapshots must not resurrect cleared entries (ext-agent carries rev).
@@ -5396,7 +5402,12 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         texts = [...queuedMessages.steering, ...queuedMessages.followUp];
       }
       if (texts.length > 0) {
-        opts.chatInputRef?.current?.prependText(texts.join("\n\n"));
+        // Restore the attachments too: "recall all" on a queue that held images must give
+        // them back, not just the words (they would be lost when the draft is re-sent).
+        const images = (result?.images ?? [])
+          .filter((im) => im && typeof im.data === "string" && im.data.length > 0)
+          .map((im) => ({ data: im.data, mimeType: typeof im.mimeType === "string" && im.mimeType ? im.mimeType : "image/png" }));
+        opts.chatInputRef?.current?.prependText(texts.join("\n\n"), images.length > 0 ? images : undefined);
       }
     } catch (e) {
       console.error("Failed to recall queued messages:", e);

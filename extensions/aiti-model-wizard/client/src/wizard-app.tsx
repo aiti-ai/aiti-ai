@@ -3974,6 +3974,11 @@ export function App({ open, onClose, initialTab, initialProvider, embedded, vari
     } catch (err: any) { setFreeMsg("❌ " + ti("mw.fc.9", { err: String(err?.message || err) })); }
     finally { setFreeComboSyncBusy(""); }
   }, [loadStatus, loadFreeCombos]);
+  // A deep link straight into the free-models tab (quickstart step 7 / the demo's free-model
+  // entry) must load the list too: loadFree used to fire only on a manual tab click, so a deep
+  // link sat on "no free models" forever. Same trap as loadSubs — a separate effect placed after
+  // the definition (putting it in the opening effect's deps evaluates early and hits a TDZ).
+  useEffect(() => { if (open && initialTab === "free") loadFree(); }, [open, initialTab, loadFree]);
 
   const loadCombos = useCallback(async () => {
     try {
@@ -4399,9 +4404,13 @@ export function App({ open, onClose, initialTab, initialProvider, embedded, vari
     );
   };
 
-  // 免费模型页签：说明块（含免费效果声明）+ 卡片列表（名称/desc/note/npm/安装状态徽标 + 安装/更新/卸载）
+  // Free-models tab: disclaimer + explainer + card list (name/desc/note/npm/install badge + install/update/remove)
   const renderFree = () => (
     <div>
+      <div className="amw-note is-warn" style={{ marginBottom: 8 }}>
+        <div style={{ fontWeight: 600 }}>{ti("mw.free.discTitle")}</div>
+        <div style={{ marginTop: 2 }}>{ti("mw.free.disc")}</div>
+      </div>
       <div className="amw-note" style={{ marginBottom: 10 }}>
         <div>{ti("mw.tx.160")}<b>{ti("mw.tx.161")}</b>{ti("mw.tx.162")}</div>
         <div style={{ marginTop: 4 }}>{ti("mw.tx.163")}<b>{ti("mw.a.103")}</b>{ti("mw.tx.164")}<b>{ti("mw.tx.165")}</b>{ti("mw.tx.166")}</div>
@@ -4414,7 +4423,7 @@ export function App({ open, onClose, initialTab, initialProvider, embedded, vari
         <span style={{ fontSize: 11, color: "var(--text-dim,#888)" }}>{ti("mw.fc.5")}</span>
       </div>
       {freeCombos.length ? (
-        <div className="amw-note" style={{ marginBottom: 8, display: "grid", gap: 6 }}>
+        <div className="amw-note" style={{ marginBottom: 8, display: "grid", gap: 6, gridTemplateColumns: "minmax(0, 1fr)" }}>
           <div style={{ fontWeight: 600 }}>{ti("mw.fc.10")}</div>
           {freeCombos.map((cb: any) => (
             <div key={cb.provider} style={{ display: "flex", alignItems: "center", gap: 8 }}>
@@ -4432,7 +4441,7 @@ export function App({ open, onClose, initialTab, initialProvider, embedded, vari
       ) : null}
       {freeLoading && <div className="amw-note">{ti("mw.tx.6")}</div>}
       {!freeLoading && !freeItems.length && <div className="amw-note">{ti("mw.tx.167")}</div>}
-      <div style={{ display: "grid", gap: 8 }}>
+      <div style={{ display: "grid", gap: 8, gridTemplateColumns: "minmax(0, 1fr)" }}>
         {freeItems.map((it: any) => {
           const busy = freeBusy === it.id + ":install" || freeBusy === it.id + ":update" || freeBusy === it.id + ":remove";
           return (
@@ -4445,17 +4454,17 @@ export function App({ open, onClose, initialTab, initialProvider, embedded, vari
                     ? <span style={{ marginLeft: 8, fontSize: 11, color: "var(--ok, #16a34a)", border: "1px solid rgba(22,163,74,.35)", borderRadius: 999, padding: "1px 8px" }}>{ti("mw.tx.168")}</span>
                     : null}
                 </div>
-                {it.desc ? <div style={{ fontSize: 12, opacity: 0.85, marginTop: 2 }}>{it.desc}</div> : null}
-                {it.note ? <div style={{ fontSize: 11, opacity: 0.6, marginTop: 2 }}>{it.note}</div> : null}
+                {it.desc ? <div style={{ fontSize: 12, opacity: 0.85, marginTop: 2, overflowWrap: "anywhere" }}>{it.desc}</div> : null}
+                {it.note ? <div style={{ fontSize: 11, opacity: 0.6, marginTop: 2, overflowWrap: "anywhere" }}>{it.note}</div> : null}
                 {Array.isArray(it.models) && it.models.length > 0 && (
                   <div style={{ display: "flex", flexWrap: "wrap", gap: 4, marginTop: 6 }}>
                     {it.models.map((m: string, i: number) => (
-                      <span key={i} style={{ fontSize: 11, padding: "1px 7px", borderRadius: 999, background: "rgba(127,127,127,.09)", border: "1px solid rgba(127,127,127,.18)", opacity: m.startsWith("…") ? 0.55 : 0.85 }}>{m}</span>
+                      <span key={i} style={{ fontSize: 11, padding: "1px 7px", borderRadius: 999, background: "rgba(127,127,127,.09)", border: "1px solid rgba(127,127,127,.18)", opacity: m.startsWith("…") ? 0.55 : 0.85, maxWidth: "100%", overflowWrap: "anywhere" }}>{m}</span>
                     ))}
                   </div>
                 )}
-                <div style={{ display: "flex", alignItems: "center", gap: 10, marginTop: 3 }}>
-                  <span className="amw-mono" style={{ fontSize: 11, opacity: 0.55 }}>{it.npm}</span>
+                <div style={{ display: "flex", alignItems: "center", gap: 10, marginTop: 3, minWidth: 0, flexWrap: "wrap" }}>
+                  <span className="amw-mono" style={{ fontSize: 11, opacity: 0.55, minWidth: 0, overflowWrap: "anywhere" }}>{it.npm}</span>
                   {it.url ? <a href={it.url} target="_blank" rel="noreferrer" style={{ fontSize: 11, opacity: 0.6 }} onMouseDown={(e: any) => e.stopPropagation()}>{ti("mw.tx.169")}</a> : null}
                 </div>
               </div>
