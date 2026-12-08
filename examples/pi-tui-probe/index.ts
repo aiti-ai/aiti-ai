@@ -33,7 +33,7 @@ function record(event: Record<string, unknown>): void {
  *  the menu and the argument completion show beside it. */
 const CASES = [
   { name: "list", hint: "ANSI panel: arrow keys move a selection (no web card)" },
-  { name: "claim-list", hint: "same panel, but claimed as a tool's web card" },
+  { name: "claim-list", hint: "the same request also claimed as a web card (card wins, panel is the fallback)" },
   { name: "list-overlay", hint: "same panel, drawn as an overlay" },
   { name: "select", hint: "extension_ui.select dialog" },
   { name: "confirm", hint: "extension_ui.confirm dialog" },
@@ -81,6 +81,8 @@ class KeyList implements Component {
     private readonly theme: { fg?: (color: string, text: string) => string; bold?: (text: string) => string } | null,
     private readonly requestRender: () => void,
     private readonly done: (value: unknown) => void,
+    /** Flipped by the case runner once the request settles (a card may answer it, never the panel). */
+    private readonly state?: { settled: boolean },
   ) {}
 
   private paint(color: string, text: string): string {
@@ -88,16 +90,29 @@ class KeyList implements Component {
     return typeof fg === "function" ? fg.call(this.theme, color, text) : text;
   }
 
+  /** The rows the filter keeps, in their original order: the selection moves inside this
+   *  list, so Enter can only ever pick a row the person can see. */
+  private visible(): { name: string; hint?: string; at: number }[] {
+    const filter = this.typed.toLowerCase();
+    const out: { name: string; hint?: string; at: number }[] = [];
+    this.items.forEach((item, at) => {
+      if (filter && !item.name.toLowerCase().includes(filter) && !(item.hint ?? "").toLowerCase().includes(filter)) return;
+      out.push({ name: item.name, hint: item.hint, at });
+    });
+    return out;
+  }
+
   render(width: number): string[] {
     const head = `${this.label} — ↑/↓ move, Enter pick, type to filter, Esc/q close`;
     const lines: string[] = [this.paint("accent", head), "-".repeat(Math.max(8, Math.min(width, head.length)))];
-    const filter = this.typed.toLowerCase();
-    this.items.forEach((item, at) => {
-      if (filter && !item.name.toLowerCase().includes(filter) && !(item.hint ?? "").toLowerCase().includes(filter)) return;
-      const marked = at === this.index ? ">" : " ";
-      const line = `${marked} ${at + 1}. ${item.name}${item.hint ? `  ·  ${item.hint}` : ""}`;
-      lines.push(at === this.index ? this.paint("accent", line) : line);
+    const rows = this.visible();
+    const shown = Math.max(0, Math.min(this.index, rows.length - 1));
+    rows.forEach((item, at) => {
+      const marked = at === shown ? ">" : " ";
+      const line = `${marked} ${item.at + 1}. ${item.name}${item.hint ? `  ·  ${item.hint}` : ""}`;
+      lines.push(at === shown ? this.paint("accent", line) : line);
     });
+    if (rows.length === 0) lines.push(this.paint("dim", "no match — Backspace to widen"));
     lines.push(`typed: ${JSON.stringify(this.typed)}`);
     lines.push(this.paint("dim", this.footer));
     return lines;
@@ -114,53 +129,86 @@ class KeyList implements Component {
       this.done(undefined);
       return;
     }
+    const rows = this.visible();
+    if (rows.length === 0) {
+      if (matchesKey(data, Key.backspace)) {
+        this.typed = this.typed.slice(0, -1);
+        this.requestRender();
+      }
+      return;
+    }
+    this.index = Math.min(this.index, rows.length - 1);
     if (matchesKey(data, Key.up)) {
-      this.index = (this.index - 1 + this.items.length) % this.items.length;
+      this.index = (this.index - 1 + rows.length) % rows.length;
       this.requestRender();
       return;
     }
     if (matchesKey(data, Key.down) || data === "\t") {
-      this.index = (this.index + 1) % this.items.length;
+      this.index = (this.index + 1) % rows.length;
       this.requestRender();
       return;
     }
     if (matchesKey(data, Key.enter) || data === "\r" || data === "\n") {
+      const picked = rows[this.index];
       this.closed = true;
-      this.done({ picked: this.items[this.index]?.name, index: this.index, typed: this.typed });
+      this.done({ picked: picked?.name, index: picked?.at, typed: this.typed });
       return;
     }
     if (matchesKey(data, Key.backspace)) {
       this.typed = this.typed.slice(0, -1);
+      this.index = 0;
       this.requestRender();
       return;
     }
     if (data.length === 1 && data >= " " && data !== "\x7f") {
       this.typed += data;
+      this.index = 0;
       this.requestRender();
     }
   }
 
   dispose(): void {
-    if (!this.closed) record({ event: "dispose-without-close", case: this.label });
+    // A card answering the same request disposes this panel without a close of its own:
+    // that is the designed path, not a lost panel, so the log says which one it was.
+    if (this.closed) return;
+    record({ event: this.state?.settled ? "dispose-after-answer" : "dispose-without-close", case: this.label });
   }
 }
 
 export default function tuiProbe(pi: ExtensionAPI) {
-  const custom = (
+  // The card module this package ships, addressed from the extension's own root (ADR 0008):
+  // registering it up front means a claim resolves even before the first frame, and
+  // `claim-list` never falls back to "panel only" just because nothing knew the tool.
+  const CARD_ENTRY = "./web/tui_probe.ts";
+  try {
+    pi.events.emit("pi-web/v1/tool-card", { tool: "tui_probe", entry: CARD_ENTRY });
+  } catch {
+    // A host without the claim host has no cards; the panel cases still work.
+  }
+
+  const custom = async (
     ctx: any,
     name: string,
-    claim: string | null,
-    build: (tui: any, theme: any, done: (v: unknown) => void) => Component,
+    claim: { entry: string } | null,
+    build: (tui: any, theme: any, done: (v: unknown) => void, state: { settled: boolean }) => Component,
     options?: unknown,
-  ) =>
-    ctx.ui.custom((tui: any, theme: any, _kb: unknown, done: (v: unknown) => void) => {
-      record({ event: "custom-factory", case: name, tui: describeTui(tui), themeKeys: theme ? Object.keys(theme) : null });
-      // A claim inside the factory is what a tool's web card names (ADR 0008): the frame
-      // then carries webCard.toolCallId, which is the branch where the panel and the card
-      // compete.
-      if (claim) pi.events.emit("pi-web/v1/claim-ui", { toolCallId: claim });
-      return build(tui, theme, done);
-    }, options as never);
+  ): Promise<unknown> => {
+    // Shared with the component so a dispose can tell "the request was answered" (by this
+    // panel, by a card, by Esc) from "the panel went away while still open".
+    const state = { settled: false };
+    try {
+      return await ctx.ui.custom((tui: any, theme: any, _kb: unknown, done: (v: unknown) => void) => {
+        record({ event: "custom-factory", case: name, tui: describeTui(tui), themeKeys: theme ? Object.keys(theme) : null });
+        // A claim inside the factory's synchronous part is what names the request's web card
+        // (ADR 0008). An `entry` claim resolves against the loaded extensions' roots, so it
+        // works from a command too — `toolCallId` only works inside a running tool.
+        if (claim) pi.events.emit("pi-web/v1/claim-ui", { entry: claim.entry, props: { case: name } });
+        return build(tui, theme, done, state);
+      }, options as never);
+    } finally {
+      state.settled = true;
+    }
+  };
 
   const pickCase = async (ctx: any): Promise<string | null> => {
     const picked = await custom(ctx, "menu", null, (tui, theme, done) =>
@@ -200,20 +248,20 @@ export default function tuiProbe(pi: ExtensionAPI) {
 
     switch (name) {
       case "list":
-        return custom(ctx, name, null, (tui, theme, done) =>
-          new KeyList("list", ["alpha", "beta", "gamma"].map((n) => ({ name: n })), "keys received are logged to PI_TUI_PROBE_LOG", theme, () => tui.requestRender(), done),
+        return custom(ctx, name, null, (tui, theme, done, state) =>
+          new KeyList("list", ["alpha", "beta", "gamma"].map((n) => ({ name: n })), "keys received are logged to PI_TUI_PROBE_LOG", theme, () => tui.requestRender(), done, state),
         );
       case "claim-list":
-        return custom(ctx, name, "probe-tool-call", (tui, theme, done) =>
-          new KeyList("claim-list", ["alpha", "beta", "gamma"].map((n) => ({ name: n })), "keys received are logged to PI_TUI_PROBE_LOG", theme, () => tui.requestRender(), done),
+        return custom(ctx, name, { entry: CARD_ENTRY }, (tui, theme, done, state) =>
+          new KeyList("claim-list", ["alpha", "beta", "gamma"].map((n) => ({ name: n })), "keys received are logged to PI_TUI_PROBE_LOG", theme, () => tui.requestRender(), done, state),
         );
       case "list-overlay":
         return custom(
           ctx,
           name,
           null,
-          (tui, theme, done) =>
-            new KeyList("list-overlay", ["alpha", "beta", "gamma"].map((n) => ({ name: n })), "keys received are logged to PI_TUI_PROBE_LOG", theme, () => tui.requestRender(), done),
+          (tui, theme, done, state) =>
+            new KeyList("list-overlay", ["alpha", "beta", "gamma"].map((n) => ({ name: n })), "keys received are logged to PI_TUI_PROBE_LOG", theme, () => tui.requestRender(), done, state),
           { overlay: true },
         );
       case "select":
