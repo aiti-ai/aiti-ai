@@ -1,6 +1,5 @@
 import { execFile } from "node:child_process";
 import { existsSync, readFileSync, statSync } from "node:fs";
-import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
 import { promisify } from "node:util";
 import { gt, satisfies, valid } from "semver";
@@ -8,6 +7,7 @@ import type { PiRuntimeSource, PiRuntimeStatus } from "./api-types.ts";
 import { errorMessage } from "./errors.ts";
 import { isPiOffline } from "./pi-offline.ts";
 import { createRefreshingCache } from "./refreshing-cache.ts";
+import { getRuntimeRequire } from "./runtime-require.ts";
 
 // pi runtime lookup for the update center.
 //
@@ -219,9 +219,20 @@ function walkUpToPackageManifest(entry: string): string | null {
  */
 export function resolveHostPiVersion(pkgDir: string = process.env.PI_WEB_PKG_DIR || process.cwd()): string | null {
   try {
-    const require = createRequire(import.meta.url);
-    const found = walkUpToPackageManifest(require.resolve(PI_RUNTIME_PACKAGE));
-    if (found) return found;
+    // getRuntimeRequire, not createRequire: the bundler stubs the latter, which would
+    // send this tier into the catch below in every built server (lib/runtime-require.ts).
+    // Anchor on pkgDir rather than import.meta.url: the build inlines that URL to the
+    // machine that compiled it, so a published package would resolve from a path that
+    // does not exist on the user's box.
+    const require = getRuntimeRequire(join(pkgDir, "package.json"));
+    // Not require.resolve(PI_RUNTIME_PACKAGE): the SDK's exports map has no `require`
+    // condition, so Node throws ERR_PACKAGE_PATH_NOT_EXPORTED for the bare id (and for
+    // its subpaths). The search paths Node would use are enough — we only need the
+    // manifest version, not the module.
+    for (const dir of require.resolve.paths(PI_RUNTIME_PACKAGE) ?? []) {
+      const found = walkUpToPackageManifest(join(dir, PI_RUNTIME_PACKAGE, "package.json"));
+      if (found) return found;
+    }
   } catch {
     // fall through to the install tree
   }
