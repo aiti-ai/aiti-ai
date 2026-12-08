@@ -28,7 +28,7 @@ import {
 import { detectRuntime, type RuntimeInfo } from "./server/runtime.ts";
 import { createStatsHub, type StatsHub } from "./server/stats.ts";
 import { aggregatePorts } from "./server/ports.ts";
-import { buildRunArgs, type RunRequest } from "./server/ops.ts";
+import { buildRunArgs, formatArgv, type RunRequest } from "./server/ops.ts";
 import { listEnrolled, setPortEnrollment, startExecSession, startRunSession, tunnelApi } from "./server/integrations.ts";
 import { I18N } from "./server/i18n.ts";
 
@@ -337,6 +337,15 @@ export default {
           const built = buildRunArgs(body, { interactive: true, defaultRm: true });
           if (!built.ok) return json({ ok: false, error: built.error }, 400);
           return json(await startRunSession(ctx, built.argv, String(body.reference || "")));
+        }
+        // Dry validation for the run form: build the exact argv without executing it. Single source of
+        // truth with `images.run` (the form previews what the server will run, editable fields included).
+        if (req.method === "POST" && p[0] === "run-argv") {
+          const body = (await req.json().catch(() => ({}))) as RunRequest;
+          const built = buildRunArgs(body, { interactive: false, defaultRm: false });
+          if (!built.ok) return json({ ok: false, error: built.error }, 400);
+          const rt = await getRuntime(ctx);
+          return json({ ok: true, argv: built.argv, sent: formatArgv(rt.ok ? rt.bin : "docker", built.argv) });
         }
         // Run-form memory (ports/env/name/rm): loaded when the form opens, saved after a successful run.
         if (req.method === "GET" && p[0] === "run-defaults") {

@@ -5,6 +5,7 @@
  * enforcement, and result shaping. The actual probe/exec primitives live in
  * runtime.ts. No shell strings are ever built — only argv arrays.
  */
+import { existsSync } from "node:fs";
 import {
   detectRuntime,
   explainError,
@@ -43,9 +44,13 @@ export interface ActionRequest {
   confirm?: boolean;
   /** Age in days for system.pruneCacheUntil (BuildKit `until=<days*24>h`). */
   days?: number;
-  /** `images.run`: port mappings / env / --rm (validated by buildRunArgs). */
-  ports?: Array<{ host?: number | string; container?: number | string }>;
+  /** `images.run`: port mappings / env / env-file / volumes / add-hosts / restart / --rm (validated by buildRunArgs). */
+  ports?: RunPort[];
   env?: string[];
+  envFile?: string;
+  volumes?: string[];
+  addHosts?: string[];
+  restart?: string;
   rm?: boolean;
 }
 
@@ -516,79 +521,19 @@ export async function collectPruneCandidates(rt: RuntimeInfo): Promise<PruneCand
 }
 
 // ---------------------------------------------------------------------------
-// `docker run` (background) — validated argv builder shared with the PTY path
+// `docker run` (background) — validated argv builder shared with the PTY path and the client
+// preview. The builder itself lives in server/run-argv.ts (dependency-free) so the run form can
+// render the exact argv the server would execute while the user edits the fields.
 // ---------------------------------------------------------------------------
 
-export interface RunRequest {
-  reference?: string;
-  name?: string;
-  ports?: Array<{ host?: number | string; container?: number | string }>;
-  env?: string[];
-  command?: string;
-  rm?: boolean;
-}
+export { buildRunArgs, formatArgv, isIpv4 } from "./run-argv.ts";
+export type { RunArgv as RunArgs, RunPort, RunSpec } from "./run-argv.ts";
 
-export type RunArgs =
-  | { ok: true; argv: string[] }
-  | { ok: false; error: string };
+import { buildRunArgs, formatArgv, type RunPort, type RunSpec } from "./run-argv.ts";
 
-const REF_RE = /^[A-Za-z0-9][A-Za-z0-9._/:@-]{0,200}$/;
-const NAME_RE = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/;
-const ENV_RE = /^[A-Za-z_][A-Za-z0-9_]*=.{0,500}$/;
-
-function portNumber(v: unknown): number {
-  const n = Number(v);
-  return Number.isInteger(n) && n >= 1 && n <= 65535 ? n : 0;
-}
-
-/**
- * Build the argv for `docker run [-d | -it] ...`. Validation is strict and
- * rejects rather than sanitizing: a wrong image ref must not silently become a
- * different container. `interactive` selects the PTY variant.
- */
-export function buildRunArgs(req: RunRequest, opts: { interactive?: boolean; defaultRm?: boolean } = {}): RunArgs {
-  const reference = String(req.reference ?? "").trim();
-  if (!REF_RE.test(reference)) return { ok: false, error: "镜像 reference 非法（允许字母数字与 . _ / : @ -）" };
-
-  const argv: string[] = ["run"];
-  argv.push(opts.interactive ? "-it" : "-d");
-
-  const rm = req.rm === undefined ? opts.defaultRm === true : req.rm === true;
-  if (rm) argv.push("--rm");
-
-  const name = String(req.name ?? "").trim();
-  if (name) {
-    if (!NAME_RE.test(name)) return { ok: false, error: "容器名非法（字母数字开头，允许 . _ -，≤64）" };
-    argv.push("--name", name);
-  }
-
-  const ports = Array.isArray(req.ports) ? req.ports : [];
-  if (ports.length > 20) return { ok: false, error: "端口映射最多 20 条" };
-  for (const p of ports) {
-    const host = portNumber(p?.host);
-    const container = portNumber(p?.container);
-    if (!host || !container) return { ok: false, error: "端口映射非法（host/container 均需 1-65535）" };
-    argv.push("-p", host + ":" + container);
-  }
-
-  const env = Array.isArray(req.env) ? req.env : [];
-  if (env.length > 50) return { ok: false, error: "环境变量最多 50 条" };
-  for (const e of env) {
-    const line = String(e ?? "").trim();
-    if (!line) continue;
-    if (!ENV_RE.test(line)) return { ok: false, error: "环境变量格式非法（KEY=VALUE）：" + line.slice(0, 40) };
-    argv.push("-e", line);
-  }
-
-  // Image ref comes before the command override: `docker run ... <ref> [cmd...]`.
-  argv.push(reference);
-  const command = String(req.command ?? "").trim();
-  if (command) {
-    if (command.length > 500) return { ok: false, error: "命令过长（≤500）" };
-    // Simple whitespace split; quoting is explicitly unsupported (documented in the form).
-    for (const part of command.split(/\s+/)) if (part) argv.push(part);
-  }
-  return { ok: true, argv };
+/** Form/action payload for `images.run` and the PTY `image-session` path. */
+export interface RunRequest extends RunSpec {
+  reference: string;
 }
 
 /** Path A: detached `docker run`. */
@@ -597,8 +542,13 @@ export async function runImageDetached(rt: RuntimeInfo, req: RunRequest): Promis
   if (!rt.ok) return { ok: false, ts, error: rt.error };
   const built = buildRunArgs(req, { interactive: false, defaultRm: false });
   if (!built.ok) return { ok: false, ts, error: built.error };
+  // `--env-file` is read by the CLI: fail early with a readable message instead of docker's generic error.
+  const envFile = String(req.envFile ?? "").trim();
+  if (envFile && !existsSync(envFile)) {
+    return { ok: false, ts, sent: formatArgv(rt.bin, built.argv), error: "环境变量文件不存在：" + envFile };
+  }
   const r = await runCli(rt.bin, built.argv, { timeout: 180000 });
-  const sent = [rt.bin, ...built.argv].map((a) => (/[\s;'"$`]/.test(a) ? JSON.stringify(a) : a)).join(" ");
+  const sent = formatArgv(rt.bin, built.argv);
   if (r.code !== 0) {
     return { ok: false, ts, sent, code: r.code, stdout: (r.stdout || "").trim().slice(0, 4000), stderr: (r.stderr || "").trim().slice(0, 8000), error: explainError(r.stderr, r.code) };
   }
