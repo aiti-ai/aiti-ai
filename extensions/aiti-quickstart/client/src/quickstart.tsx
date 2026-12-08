@@ -26,6 +26,7 @@ import { MenuActionRow } from "@aiti-ai/ext-shared/menu-row";
 import { dedupeFetch } from "@aiti-ai/ext-shared/dedupe-fetch";
 import { deriveOnboardingState, splitKbdHint, RUNTIME_ROWS, assembleExampleChips, appendToComposer, normalizeExamplesConfig, shuffle, type ExamplesMode, type ExampleChip, type ExamplePromptItem, type OnboardingState } from "./quickstart-logic";
 import { openDemoProjects } from "./demo-projects";
+import { openFreeModels } from "./model-nav";
 
 /* ── Shared styles (CSS vars with fallbacks, same card idiom as app-center; compacted
  *   2026-11-12; on 2026-11-15 the host's top region became flex-adaptive — it eats all the
@@ -245,12 +246,14 @@ function useVitals(cwdFromExtra?: string | null): Vitals {
 
 /* ── welcome-page widgets ── */
 
-const FULL_STEP_KEYS = ["qs.step1", "qs.step2", "qs.step3", "qs.step4", "qs.step5", "qs.step6"] as const;
+const FULL_STEP_KEYS = ["qs.step1", "qs.step2", "qs.step3", "qs.step4", "qs.step5", "qs.step6", "qs.step7"] as const;
 /** devtools 5-minute guide (step 5's external link target; live aiti.pw address). */
 const QUICKSTART_DOC_URL = "https://aiti.pw/devtools/quick-start.html";
 const STEP_DOC_KEY = "qs.step5";
 /** Step 6: release the built-in demo projects into <documents>/aiti-projects. */
 const DEMO_STEP_KEY = "qs.step6";
+/** Step 7: community free-model plugins → Model Wizard's free tab (no API key needed). */
+const FREE_STEP_KEY = "qs.step7";
 const DEMO_DOC_URL = "https://aiti.pw/guide/demo-projects.html";
 const EXTENSIONS_URL = "https://aiti.pw/extensions/";
 
@@ -278,6 +281,18 @@ function CrosshairIcon({ size = 12, color }: { size?: number; color?: string }) 
     </svg>
   );
 }
+/** lucide gift — step 7 free-models entry (same icon as the wizard's free tab). */
+function GiftIcon({ size = 12 }: { size?: number }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" style={{ flexShrink: 0 }}>
+      <rect x="3" y="8" width="18" height="4" rx="1" />
+      <path d="M12 8v13" />
+      <path d="M19 12v7a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2v-7" />
+      <path d="M7.5 8a2.5 2.5 0 0 1 0-5A4.8 8 0 0 1 12 8a4.8 8 0 0 1 4.5-5 2.5 2.5 0 0 1 0 5" />
+    </svg>
+  );
+}
+
 /** lucide package (box) — step 6 demo entry icon. */
 function BoxIcon({ size = 12 }: { size?: number }) {
   return (
@@ -295,6 +310,26 @@ function BoxIcon({ size = 12 }: { size?: number }) {
  *  crosshair icon + opens the aiti.pw 5-minute guide in a new window. */
 function StepRow({ k, num }: { k: string; num: number }) {
   const [hov, setHov] = useState(false);
+  if (k === FREE_STEP_KEY) {
+    return (
+      <div
+        title={t("qs.step7.title")}
+        role="button"
+        tabIndex={0}
+        onClick={openFreeModels}
+        onKeyDown={(e: any) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); openFreeModels(); } }}
+        onMouseEnter={() => setHov(true)}
+        onMouseLeave={() => setHov(false)}
+        style={{ display: "flex", alignItems: "center", gap: 8, minWidth: 0, cursor: "pointer", borderRadius: 6, outline: "none", gridColumn: "1 / -1", whiteSpace: "nowrap" }}
+      >
+        <span style={stepNumStyle}>{num}</span>
+        <span style={{ ...stepLabelStyle, display: "inline-flex", alignItems: "center", gap: 5, color: hov ? "var(--accent, #2563eb)" : (stepLabelStyle.color as string), overflow: "hidden", textOverflow: "ellipsis" }}>
+          <GiftIcon size={12} />
+          <span style={{ overflow: "hidden", textOverflow: "ellipsis", minWidth: 0, flexShrink: 1 }}>{t(k)}</span>
+        </span>
+      </div>
+    );
+  }
   if (k === DEMO_STEP_KEY) {
     return (
       <div
@@ -469,6 +504,20 @@ export function GuideWidget(props: { cwd?: string | null; isMobile?: boolean; ar
             </button>
           ) : null}
         </div>
+        {/* Free models: zero-key first test drive (blank instance has no model at all yet). */}
+        <button type="button" onClick={openFreeModels} title={t("qs.step7.title")}
+          style={{
+            display: "flex", alignItems: "center", gap: 6, flexShrink: 0, alignSelf: isMobile ? "stretch" : "center",
+            padding: "5px 10px", border: "1px dashed var(--border, #3a3a3a)", borderRadius: 8,
+            background: "none", color: "var(--text-muted, #999)", cursor: "pointer",
+            fontSize: 11, fontFamily: "inherit", textAlign: "left", transition: "border-color 0.12s, color 0.12s",
+          }}
+          onMouseEnter={(e: any) => { e.currentTarget.style.borderColor = "var(--accent, #2563eb)"; e.currentTarget.style.color = "var(--accent, #2563eb)"; }}
+          onMouseLeave={(e: any) => { e.currentTarget.style.borderColor = "var(--border, #3a3a3a)"; e.currentTarget.style.color = "var(--text-muted, #999)"; }}>
+          <GiftIcon size={12} />
+          <span style={{ flex: 1, minWidth: 0 }}>{t("qs.free.fresh")}</span>
+          <span style={{ color: "var(--accent, #2563eb)", flexShrink: 0 }}>{t("qs.free.cta")} →</span>
+        </button>
         <div style={{ display: "flex", flexWrap: "wrap", gap: 6, flexShrink: 0 }}>
           <StepChip label={t("qs.start.step.workspace")} />
           <StepChip label={t("qs.start.step.model")} />
@@ -495,6 +544,9 @@ export function GuideWidget(props: { cwd?: string | null; isMobile?: boolean; ar
           <button type="button" style={{ ...chipBase, borderColor: "var(--accent, #2563eb)", color: "var(--accent, #2563eb)" }}
             title={t("qs.step6.title")} onClick={openDemoProjects}>
             🎲 {t("qs.demo.chip")}
+          </button>
+          <button type="button" style={chipBase} title={t("qs.step7.title")} onClick={openFreeModels}>
+            <GiftIcon size={11} /> {t("qs.free.chip")}
           </button>
           {vitals.modelsOk && vitals.modelCount === 0 ? (
             <>
@@ -944,6 +996,24 @@ export function FreshGuidePage(props: { isMobile?: boolean }) {
         {bigBtn(<CpuIcon size={16} />, t("qs.start.configureModel"), vitals.modelsOk && vitals.modelCount > 0 ? t("qs.start.modelOk") : t("qs.start.modelMissing"), openModelConfig, "model")}
         {importReady ? bigBtn(<ImportIcon size={16} />, t("qs.start.importModels"), t("qs.start.importModelsHint"), openModelsImport, "import") : null}
       </div>
+      {/* Free models: community free-model plugins — the zero-key first test drive (a blank
+          instance has no model at all, so this sits with the model actions). */}
+      <button type="button" onClick={openFreeModels} title={t("qs.step7.title")}
+        style={{
+          display: "flex", alignItems: "center", gap: 10, width: "100%", textAlign: "left",
+          padding: "10px 14px", border: "1px dashed var(--border, #3a3a3a)", borderRadius: 12,
+          background: "none", color: "var(--text, #ddd)", cursor: "pointer",
+          fontFamily: "inherit", transition: "border-color 0.12s",
+        }}
+        onMouseEnter={(e: any) => { e.currentTarget.style.borderColor = "var(--accent, #2563eb)"; }}
+        onMouseLeave={(e: any) => { e.currentTarget.style.borderColor = "var(--border, #3a3a3a)"; }}>
+        <span style={{ display: "inline-flex", color: "var(--accent, #2563eb)", flexShrink: 0 }}><GiftIcon size={16} /></span>
+        <span style={{ display: "flex", flexDirection: "column", gap: 2, minWidth: 0 }}>
+          <span style={{ fontSize: 13.5, fontWeight: 600 }}>{t("qs.free.chip")}</span>
+          <span style={{ fontSize: 11, color: "var(--text-dim, #888)", lineHeight: 1.5 }}>{t("qs.free.fresh")}</span>
+        </span>
+        <span style={{ marginLeft: "auto", fontSize: 12, color: "var(--accent, #2563eb)", flexShrink: 0 }}>{t("qs.free.cta")} →</span>
+      </button>
       {/* Built-in demo projects: no workspace needed; releasing gives a ready-to-run project. */}
       <button type="button" onClick={openDemoProjects} title={t("qs.step6.title")}
         style={{

@@ -7,7 +7,9 @@
  * the released folder (the AI then runs the demo for the user).
  */
 import { useEffect, useState } from "react";
+import { copyText } from "@aiti-ai/ext-shared/clipboard";
 import { apiUrl, createPortal, extSvc, t } from "./host-shim";
+import { openFreeModels } from "./model-nav";
 
 const OPEN_EVENT = "aiti-quickstart:open-demos";
 
@@ -64,18 +66,39 @@ const ghostBtn: Record<string, unknown> = {
 };
 
 function CopyButton({ text, label }: { text: string; label: string }) {
-  const [done, setDone] = useState(false);
+  const [state, setState] = useState<"idle" | "done" | "fail">("idle");
+  useEffect(() => {
+    if (state === "idle") return;
+    const timer = setTimeout(() => setState("idle"), 2000);
+    return () => clearTimeout(timer);
+  }, [state]);
   return (
     <button
       type="button"
-      style={ghostBtn}
+      title={state === "fail" ? t("qs.demo.copyFailHint") : label}
+      style={state === "fail"
+        ? { ...ghostBtn, borderColor: "var(--warning, #d97706)", color: "var(--warning, #d97706)" }
+        : ghostBtn}
       onClick={() => {
-        void navigator.clipboard?.writeText(text).then(() => {
-          setDone(true);
-          setTimeout(() => setDone(false), 1600);
-        }).catch(() => { /* clipboard unavailable */ });
+        // A phone opening this instance over plain http (LAN address) has no
+        // `navigator.clipboard` — the old `navigator.clipboard?.writeText(x).then(…)`
+        // threw a TypeError inside the handler and the button looked dead. copyText()
+        // answers whether the copy really happened (execCommand fallback).
+        void copyText(text).then((ok) => setState(ok ? "done" : "fail"), () => setState("fail"));
       }}
-    >{done ? "✓" : "⧉"} {label}</button>
+    >{state === "done" ? `✓ ${t("qs.demo.copied")}` : state === "fail" ? `⚠ ${t("qs.demo.copyFail")}` : `⧉ ${label}`}</button>
+  );
+}
+
+/** lucide gift — the free-models entry in this dialog (same icon as the wizard's free tab). */
+function GiftIcon({ size = 13 }: { size?: number }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" style={{ flexShrink: 0 }}>
+      <rect x="3" y="8" width="18" height="4" rx="1" />
+      <path d="M12 8v13" />
+      <path d="M19 12v7a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2v-7" />
+      <path d="M7.5 8a2.5 2.5 0 0 1 0-5A4.8 8 0 0 1 12 8a4.8 8 0 0 1 4.5-5 2.5 2.5 0 0 1 0 5" />
+    </svg>
   );
 }
 
@@ -207,6 +230,21 @@ export function DemoProjectsRoot() {
 
           {phase === "done" && result ? (
             <>
+              {/* Free models: the demo runs fine, but a blank instance still needs a model —
+                  zero-key community plugins are the intended first test drive. */}
+              <button type="button" onClick={() => { close(); openFreeModels(); }} title={t("qs.step7.title")}
+                style={{
+                  display: "flex", alignItems: "center", gap: 8, width: "100%", textAlign: "left",
+                  padding: "7px 10px", border: "1px dashed var(--border, #3a3a3a)", borderRadius: 8,
+                  background: "none", color: "var(--text-muted, #999)", cursor: "pointer",
+                  fontSize: 11.5, fontFamily: "inherit", transition: "border-color 0.12s, color 0.12s",
+                }}
+                onMouseEnter={(e: any) => { e.currentTarget.style.borderColor = "var(--accent, #2563eb)"; e.currentTarget.style.color = "var(--accent, #2563eb)"; }}
+                onMouseLeave={(e: any) => { e.currentTarget.style.borderColor = "var(--border, #3a3a3a)"; e.currentTarget.style.color = "var(--text-muted, #999)"; }}>
+                <GiftIcon />
+                <span style={{ flex: 1, minWidth: 0 }}>{t("qs.demo.freeEntry")}</span>
+                <span style={{ color: "var(--accent, #2563eb)", flexShrink: 0 }}>{t("qs.free.cta")} →</span>
+              </button>
               <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
                 <span style={{ fontSize: 11, color: "var(--text-dim, #888)", flexShrink: 0 }}>{t("qs.demo.root")}</span>
                 <code style={{ ...monoStyle, flex: 1, minWidth: 0, padding: "3px 7px" }}>{result.root}</code>
