@@ -88,42 +88,14 @@ export async function launchAndShowCandidates(launchUrl: string, ph: Window | nu
     if (typeof openPorts === "function" && j?.port) openPorts("ports", { port: Number(j.port) });
   } catch { /* panel not installed */ }
 
-  const urls = j?.urls || [];
-  // re-probe every candidate FROM THIS BROWSER (the server probe reflects the
-  // server's vantage point and can say "reachable" for 127.0.0.1 while a remote
-  // viewer cannot reach it)
-  const probed = await Promise.all(urls.map(async (u: any) => {
-    const ok = await probeFromBrowser(u.url);
-    return { ...u, browserOk: ok };
-  }));
-  const anyReachable = probed.some((u) => u.browserOk);
-  try { ph?.close(); } catch {} // no dead popup — the list lives on the main page
-  // notify the opener (main pi-web page) so it can prompt "refresh / open assistant"
-  try {
-    window.opener?.postMessage({
-      source: "aiti-updater",
-      type: anyReachable ? "assistant-ready" : "assistant-unreachable",
-      urls: probed.filter((u: any) => u.browserOk).map((u: any) => u.url),
-    }, "*");
-  } catch { /* opener may be gone */ }
-  showCandidateList(j, probed, anyReachable, zh, launchUrl, exposeMode);
-  if (j?.expose?.timedOut) showExposeDetail(j.expose, zh);
+  // No bespoke card: the assistant's port was enrolled server-side and the Ports tab was
+  // opened on its row above. That panel (AuthExposeSection) is the same one the port cards
+  // use — mode / tunnel / auth / Base Path / inject / provider params all live there, and the
+  // port row's own URL is the way in once it is exposed.
+  try { ph?.close(); } catch { /* placeholder window from the click gesture */ }
   if (j?.cmdSessionId) {
-    // the launch output lives in an aiti-cmd terminal session; keep the entry point
-    // reachable after success too (the assistant keeps printing there)
-    try {
-      const card = document.getElementById("aiti-updater-launch-fallback");
-      if (card) {
-        const bar = document.createElement("div");
-        bar.style.cssText = "margin-top:10px;text-align:right";
-        const b = document.createElement("button");
-        b.textContent = zh ? "查看详情（启动日志）" : "View launch details";
-        b.style.cssText = "background:transparent;border:1px solid var(--border,rgba(0,0,0,.16));padding:4px 10px;border-radius:6px;cursor:pointer;font-size:12px";
-        b.onclick = () => openLaunchTerminal(String(j.cmdSessionId), zh);
-        bar.appendChild(b);
-        card.appendChild(bar);
-      }
-    } catch { /* card shape changed — the terminal is still reachable via the terminal ext */ }
+    // keep the launch log one click away without a card: remember it for the panel entry
+    try { (window as any).__aitiUpdaterLastLog = String(j.cmdSessionId); } catch { /* ignore */ }
   }
 }
 
@@ -182,141 +154,7 @@ function showLaunchStillStarting(j: any, zh: boolean): void {
   document.getElementById("aiti-launch-dismiss")!.onclick = () => { window.clearInterval(tick); box.remove(); };
 }
 
-/** Candidate card on the main page: reachable addresses are CLICKABLE LINKS
- *  ("click below to open the upgrade assistant"); unreachable ones stay grayed
- *  with the expose/retry guidance. */
-/** Expose diagnostics panel: why a tunnel/portmap never produced a public URL.
- *  Shows the bounded-wait trace (what /status reported each tick) plus the boot.log
- *  tail — the debug surface that the stuck "exposing…" line never had. */
-export function showExposeDetail(expose: any, zh: boolean): void {
-  const box = document.getElementById("aiti-updater-launch-fallback");
-  if (!box) return;
-  const trace = (expose?.trace || []) as string[];
-  const logTail = String(expose?.logTail || "");
-  const wrap = document.createElement("div");
-  wrap.style.cssText = "margin-top:12px;padding:10px 12px;border:1px solid var(--danger,#b91c1c);border-radius:8px;background:var(--bg-panel)";
-  const head = document.createElement("div");
-  head.style.cssText = "font-weight:600;color:var(--danger,#b91c1c);font-size:13px";
-  head.textContent = zh
-    ? `✗ 暴露失败：${expose?.mode || "?"} 在 ${expose?.waitedSec ?? "?"} 秒内没有拿到公网地址`
-    : `✗ Expose failed: ${expose?.mode || "?"} produced no public URL within ${expose?.waitedSec ?? "?"}s`;
-  wrap.appendChild(head);
-  const detail = document.createElement("div");
-  detail.style.cssText = "margin-top:8px;font-size:12px;font-family:var(--mono,monospace);white-space:pre-wrap;color:var(--text-muted,#8b949e);max-height:220px;overflow:auto";
-  detail.textContent = [
-    trace.length ? (zh ? "探测记录：" : "Probe trace:") + "\n" + trace.join("\n") : "",
-    logTail ? (zh ? "启动日志尾部：" : "boot.log tail:") + "\n" + logTail : "",
-    expose?.logPath ? (zh ? "日志文件：" : "log file:") + " " + expose.logPath : "",
-  ].filter(Boolean).join("\n\n");
-  wrap.appendChild(detail);
-  const bar = document.createElement("div");
-  bar.style.cssText = "margin-top:8px;display:flex;gap:8px;justify-content:flex-end";
-  const copy = document.createElement("button");
-  copy.textContent = zh ? "复制详情" : "Copy details";
-  copy.style.cssText = "cursor:pointer;background:transparent;border:1px solid var(--border);padding:4px 10px;border-radius:6px;font-size:12px";
-  copy.onclick = () => { void navigator.clipboard?.writeText(detail.textContent || ""); };
-  bar.appendChild(copy);
-  wrap.appendChild(bar);
-  box.appendChild(wrap);
-}
 
-/** Closing the launch card ends the assistant run it describes. The card exists to hand the
- *  operator a way into a detached process; leaving that process running after "close" is how
- *  stray assistants pile up on a port nobody is watching. */
-async function stopAssistantOnCardClose(launchUrl?: string): Promise<void> {
-  try {
-    const base = launchUrl ? launchUrl.replace(/\/launch$/, "") : EXT_API;
-    await fetch(apiUrl(`${base}/stop`), { method: "POST" });
-  } catch { /* best effort: the card still closes */ }
-  try { document.getElementById("aiti-updater-launch-fallback")?.remove(); } catch { /* ignore */ }
-}
-
-export function showCandidateList(j: any, probed: any[], anyReachable: boolean, zh: boolean, launchUrl?: string, exposeMode?: string): void {
-  try { document.getElementById("aiti-updater-launch-fallback")?.remove(); } catch {}
-  const sortW = (u: any) => (u.browserOk ? 0 : 1) || (u.source === "browser-host" ? 0 : u.source === "nic" ? 1 : 2);
-  const sorted = [...probed].sort(sortW);
-  const rows = sorted.map((u: any) =>
-    u.browserOk
-      ? `<div style="margin:6px 0"><a href="${u.url}" target="_blank" rel="noopener" style="font-family:var(--mono,monospace);font-size:15px;font-weight:600;color:var(--ok)">▶ ${u.url}</a> <span style="color:var(--text-muted,#8b949e);font-size:12px">${zh ? "（已验证可达）" : "(verified reachable)"}</span></div>`
-      : `<div style="margin:6px 0;color:var(--text-muted,#8b949e);font-family:var(--mono,monospace);text-decoration:line-through">${u.url} <span style="font-size:12px">${zh ? "（当前网络不可达）" : "(unreachable)"}</span></div>`).join("");
-  const box = document.createElement("div");
-  box.id = "aiti-updater-launch-fallback";
-  box.setAttribute("data-ext-float", "1");
-  box.setAttribute("data-ext-float-w", "760");
-  box.setAttribute("data-ext-float-h", "640");
-  box.innerHTML =
-    `<div style="margin:12px auto;max-width:720px;padding:16px 20px;border:1px solid ${anyReachable ? "var(--ok)" : "var(--warn,#b45309)"};background:var(--bg-panel);border-radius:8px">` +
-    (anyReachable
-      ? `<b style="color:var(--ok)">✅ ${zh ? "升级助手已就绪 —— 点击下面的地址打开升级助手" : "Assistant is ready — click an address below to open the upgrade assistant"}</b>`
-      : `<b style="color:var(--warn,#b45309)">⚠ ${zh ? "升级助手已在本机启动，但当前网络位置无法访问它" : "Assistant is up locally, but unreachable from this network position"}</b>`) +
-    `<div style="margin-top:10px;padding:10px 12px;background:var(--bg-subtle,rgba(127,127,127,.07));border:1px solid var(--border);border-radius:6px;font-size:13px">` +
-    `<b>${zh ? "为什么需要升级助手？" : "Why an assistant page?"}</b> ${zh
-      ? "升级期间 pi-web 会短暂停止（断连）。升级操作由这个<b>独立的升级助手页面</b>承载 —— 它不受断连影响，升级必须在这里执行、确认与回滚。"
-      : "pi-web stops briefly during an upgrade. The upgrade runs in this <b>standalone assistant page</b>, which survives the disconnect — confirm, watch and roll back there."}</div>` +
-    `<div style="margin-top:10px;font-size:13px;font-weight:600">${zh ? "候选地址（供能访问的设备 / 网络使用）：" : "Candidate addresses (for devices/networks that can reach them):"}</div>` +
-    `<div style="margin-top:10px">${rows}</div>` +
-    (launchUrl
-      ? `<div style="margin-top:12px;padding:10px 12px;background:var(--bg-panel);border:1px solid var(--border);border-radius:8px">` +
-        `<div style="font-size:13px;font-weight:600;margin-bottom:6px">${anyReachable
-              ? (zh ? "上面的地址在你当前设备 / 网络打不开？也可以暴露一个公网地址：" : "Blocked from your device or network? Expose a public address instead:")
-              : (zh ? "当前网络不可达 —— 选择一个外部可达方式（expose）：" : "Nothing reachable from here — pick an expose method:")}</div>` +
-        `<div style="font-size:11px;color:var(--text-muted,#8d96a0);margin-bottom:8px">${zh ? "免账号：" : "No account needed:"}</div>` +
-        `<div style="margin-bottom:10px">` +
-        `<button title="bore 公共服务器（或自建）" onclick="window.__aitiExpose && window.__aitiExpose('tunnel:bore')" style="background:var(--text);color:var(--bg);border:1px solid var(--text);padding:6px 12px;border-radius:6px;cursor:pointer;margin:0 6px 6px 0;font-weight:500">tunnel · bore</button>` +
-        `<button title="serveo.net（SSH 免账号）" onclick="window.__aitiExpose && window.__aitiExpose('tunnel:serveo')" style="background:var(--text);color:var(--bg);border:1px solid var(--text);padding:6px 12px;border-radius:6px;cursor:pointer;margin:0 6px 6px 0;font-weight:500">tunnel · serveo</button>` +
-        `<button title="localtunnel 公共服务" onclick="window.__aitiExpose && window.__aitiExpose('tunnel:localtunnel')" style="background:var(--text);color:var(--bg);border:1px solid var(--text);padding:6px 12px;border-radius:6px;cursor:pointer;margin:0 6px 6px 0;font-weight:500">tunnel · localtunnel</button>` +
-        `<button title="cloudflared quick tunnel（免 token）" onclick="window.__aitiExpose && window.__aitiExpose('tunnel:cloudflared')" style="background:var(--text);color:var(--bg);border:1px solid var(--text);padding:6px 12px;border-radius:6px;cursor:pointer;margin:0 6px 6px 0;font-weight:500">tunnel · cloudflared</button>` +
-        `<button title="路由器 UPnP/NAT-PMP" onclick="window.__aitiExpose && window.__aitiExpose('portmap')" style="background:transparent;color:var(--text);border:1px solid var(--border);padding:6px 12px;border-radius:6px;cursor:pointer">portmap · UPnP</button>` +
-        `</div>` +
-        `<div style="font-size:11px;color:var(--text-muted,#8d96a0);margin-bottom:8px">${zh ? "需要凭据 / 预先配置：" : "Needs credentials / setup:"}</div>` +
-        `<div>` +
-        `<button title="需要 ngrok authtoken" onclick="window.__aitiExpose && window.__aitiExpose('tunnel:ngrok')" style="background:transparent;color:var(--text);border:1px solid var(--border);padding:6px 12px;border-radius:6px;cursor:pointer;margin:0 6px 6px 0">tunnel · ngrok</button>` +
-        `<button title="需要 frps 参数（server / serverPort / subdomain 或 publicUrl）——在 service-tunnels 面板或本扩展设置 tunnelParams.frpc 里配置" onclick="window.__aitiExpose && window.__aitiExpose('tunnel:frpc')" style="background:transparent;color:var(--text);border:1px solid var(--border);padding:6px 12px;border-radius:6px;cursor:pointer;margin:0 6px 6px 0">tunnel · frpc</button>` +
-        `<button title="需要 natapp authtoken（国内网络友好）——在 service-tunnels 面板或 settings.tunnelParams.natapp 里配置" onclick="window.__aitiExpose && window.__aitiExpose('tunnel:natapp')" style="background:transparent;color:var(--text);border:1px solid var(--border);padding:6px 12px;border-radius:6px;cursor:pointer;margin:0 6px 6px 0">tunnel · natapp</button>` +
-        `<button title="需要 SSH server" onclick="window.__aitiExpose && window.__aitiExpose('tunnel:ssh')" style="background:transparent;color:var(--text);border:1px solid var(--border);padding:6px 12px;border-radius:6px;cursor:pointer;margin:0 6px 6px 0">tunnel · ssh</button>` +
-        `<button title="自定义命令隧道" onclick="window.__aitiExpose && window.__aitiExpose('tunnel:command')" style="background:transparent;color:var(--text);border:1px solid var(--border);padding:6px 12px;border-radius:6px;cursor:pointer">tunnel · command</button>` +
-        `</div>` +
-        `<div id="aiti-expose-status" style="margin-top:8px;font-size:12px;color:var(--text-muted,#8b949e)">${zh ? "选择后助手将以该方式暴露一个公网可达地址。需要参数的 provider（frpc / ngrok / natapp）会带上已保存的 tunnel 配置或 settings.tunnelParams 里的参数。" : "The assistant will re-expose itself with a publicly reachable URL. Parametric providers (frpc / ngrok / natapp) carry the saved tunnel config or settings.tunnelParams."}</div></div>`
-      : ``) +
-    `<div style="margin-top:10px;font-size:13px;color:var(--text-muted,#8b949e)">${zh
-      ? "打开后点击助手页里的「Trigger upgrade」确认开始升级。地址打不开就配置 expose（tunnel / portmap）换一个公网入口。"
-      : "In the assistant window press \"Trigger upgrade\" to confirm. If the address will not open, expose it (tunnel / portmap) for a public entry point."}</div>` +
-    `<div style="margin-top:8px;text-align:right"><button onclick="window.__aitiUpdaterClose && window.__aitiUpdaterClose()" title="${zh ? "关闭并停止本次启动的升级助手" : "Close and stop the assistant this launch started"}" style="cursor:pointer;padding:3px 12px">${zh ? "关闭（停止助手）" : "Close (stop assistant)"}</button></div></div>`;
-  (window as any).__aitiUpdaterClose = () => void stopAssistantOnCardClose(launchUrl);
-  document.body.appendChild(box);
-  if (launchUrl) {
-    (window as any).__aitiExpose = (mode: string) => {
-      const st = document.getElementById("aiti-expose-status");
-      if (st) { st.textContent = zh ? "⏳ 正在以 " + mode + " 方式暴露…" : "⏳ exposing via " + mode + "…"; }
-      const ph = window.open("about:blank", "_blank");
-      try {
-        ph?.document.write('<html><head><meta charset="utf-8"><title>' + (zh ? "正在暴露助手端口…" : "Exposing the assistant…") + '</title></head><body style="background:var(--bg,#0d1117);color:var(--text-muted,#8b949e);font:14px/1.6 -apple-system,sans-serif;display:flex;align-items:center;justify-content:center;height:100vh;margin:0"><div>' + (zh ? "⏳ 正在通过 " + mode + " 暴露公网地址（约 10–25 秒）…" : "⏳ Exposing a public URL via " + mode + " (~10-25 s)…") + '</div></body></html>');
-      } catch { /* best-effort */ }
-      void launchAndShowCandidates(launchUrl, ph, zh, { exposeMode: mode });
-    };
-  }
-}
-
-/** Fallback shown on the MAIN page (never a dead popup): the assistant is up
- *  locally but this network position cannot reach it — surface the candidate
- *  addresses + guidance right where the user clicked. */
-function showLaunchFallbackBanner(j: any, zh: boolean): void {
-  const rows = (j?.urls || []).map((u: any) =>
-    `<div style="margin:2px 0;font-family:monospace">${u.reachable ? "✓" : "✗"} ${u.url}</div>`).join("");
-  try { document.getElementById("aiti-updater-launch-fallback")?.remove(); } catch {}
-  const box = document.createElement("div");
-  box.id = "aiti-updater-launch-fallback";
-  box.setAttribute("data-ext-float", "1");
-  box.setAttribute("data-ext-float-w", "700");
-  box.setAttribute("data-ext-float-h", "420");
-  box.innerHTML =
-    `<div style="margin:12px auto;max-width:680px;padding:14px 18px;border:1px solid var(--warn,#b45309);background:var(--bg-panel);border-radius:8px">` +
-    `<b style="color:var(--warn,#b45309)">⚠ ${zh ? "升级助手已在本机启动，当前网络位置无法访问它" : "Assistant is up locally, unreachable from this network position"}</b>` +
-    `<div style="margin-top:8px;font-size:13px">${zh ? "候选地址（请在能访问的设备上打开完成确认）：" : "Candidate addresses (open from a device that can reach them to confirm):"}${rows}</div>` +
-    `<div style="margin-top:8px;font-size:12px;color:var(--text-muted,#8b949e)">${zh ? "提示：配置 expose（tunnel / portmap）可获得公网可达地址；或停止助手后重试。" : "Tip: configure expose (tunnel / portmap) for a public URL, or stop the assistant and retry."}</div>` +
-    `<div style="margin-top:8px;text-align:right"><button onclick="window.__aitiUpdaterClose && window.__aitiUpdaterClose()" title="${zh ? "关闭并停止本次启动的升级助手" : "Close and stop the assistant this launch started"}" style="cursor:pointer;padding:3px 12px">${zh ? "关闭（停止助手）" : "Close (stop assistant)"}</button></div></div>`;
-  document.body.appendChild(box);
-}
 
 // Panel visibility is gated by the official float hooks (usePresent in
 // _shared/ext-float-dock-lite, dual-channel subscription); the toolbar button
