@@ -665,19 +665,14 @@ function enrollAssistantPort(port: number | null | undefined, token?: string | n
     if (!port) return;
     const st = (globalThis as unknown as { __piServiceTunnels?: { proxy?: { enroll?: (p: number) => void } } }).__piServiceTunnels;
     st?.proxy?.enroll?.(port);
-    // Hand service-tunnels this port's token so IT builds openable URLs (?tk=). The token stays
-    // in that extension's memory — no prop added to any component, nothing written to disk.
+    // Hand service-tunnels this port's token so IT builds openable URLs (?tk=). Extensions share
+    // one process, so write the map directly — an HTTP round trip needed the instance port and
+    // basePath to be guessed correctly, and silently did nothing when they were not.
     if (token) {
-      const base = process.env.PI_WEB_BASE_PATH || "";
-      // resolveSelfRun() can come back empty inside the extension process; the caller already
-      // resolved the instance port, so take it from there.
-      const hostPort = selfPort ?? 20341;
-      void fetch(`http://127.0.0.1:${hostPort}${base}/api/extensions/service-tunnels/enroll`, {
-        method: "PATCH",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ port, token }),
-      }).catch(() => {});
+      const registry = (globalThis as unknown as { __piStPortTokens?: Map<number, string> }).__piStPortTokens;
+      if (registry) registry.set(port, token);
     }
+    void selfPort;
   } catch { /* best effort */ }
 }
 

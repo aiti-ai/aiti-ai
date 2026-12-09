@@ -170,7 +170,8 @@ function effectiveRunning(e: { running: boolean; pid?: number | null }): boolean
  *  from the assistant's run dir, not from configuration, and must not reach state.json.
  *  Enrolled together with the port so every consumer gets URLs that open — no component needs
  *  to know tokens exist. */
-const portUrlTokens = new Map<number, string>();
+const portUrlTokens: Map<number, string> =
+  ((globalThis as unknown as { __piStPortTokens?: Map<number, string> }).__piStPortTokens ??= new Map<number, string>());
 
 /** Append ?tk= for a port that carries one (idempotent). */
 function withPortToken(port: number | null | undefined, url: string | null | undefined): string | null {
