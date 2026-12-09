@@ -388,6 +388,7 @@ let serverCtx: ExtServerContext | null = null;
  *  consumer - the panel, another extension's service card - can offer "view launch log"
  *  without repeating the launch. */
 let lastLaunch: { cmdSessionId?: string; port?: number; at: string; stillStarting?: boolean } | null = null;
+let lastLaunchRebuildAt = 0;
 /** Test injection point: all three external effects of the launch pipeline are replaceable. */
 export function setLaunchDeps(d: LaunchDeps): void {
   launchDeps.probeSudoFn = d.probeSudoFn;
@@ -597,6 +598,20 @@ async function launchViaCmd(
  *  platform-specific launcher), and only this tailer lives in the host's process tree —
  *  if the service stops during the upgrade, the tailer dies and the assistant keeps
  *  running, which is exactly the trade-off the upgrade needs. */
+/** Last N lines of a run's boot.log — the expose/launch diagnostics that used to be
+ *  unreachable from the browser. Returns "" when the file is missing or unreadable. */
+function readLogTailSync(runDir: string | null, lines: number): string {
+  if (!runDir) return "";
+  try {
+    const file = join(runDir, "boot.log");
+    if (!existsSync(file)) return "";
+    const rows = readFileSync(file, "utf8").split("\n").filter((l) => l.trim().length > 0);
+    return rows.slice(-lines).join("\n").slice(-4000);
+  } catch {
+    return "";
+  }
+}
+
 async function openLogWatcher(ctx: ExtServerContext, runDir: string | null): Promise<{ sessionId: string } | { error: string } | null> {
   try {
     type Runner = { run?: (o: Record<string, unknown>) => { ok?: boolean; sessionId?: string; error?: string } };
@@ -1980,8 +1995,21 @@ const ext = {
       // ("manual"). The config shape is reported separately (configForm)
       // since it describes the upgrade default, not the current process.
       // GET /last-launch: the most recent launch's terminal session (for "view launch log"
-      // buttons in other panels). Null when nothing has been launched in this process.
+      // buttons in other panels). The id lives in memory, so a reload/restart used to make
+      // the entry vanish while the assistant kept running; when an assistant is still locked
+      // in, re-open the watcher from the lock's run dir so the button comes back.
       if (seg === "last-launch" && method === "GET") {
+        // Rebuild at most once per 30s: the panel re-reads this on every focus/action,
+        // and each rebuild would otherwise spawn another tail session when the watcher
+        // keeps rejecting (no aiti-cmd installed).
+        if (!lastLaunch?.cmdSessionId && Date.now() - lastLaunchRebuildAt > 30_000) {
+          lastLaunchRebuildAt = Date.now();
+          const lock = readLock();
+          if (lock?.port) {
+            const watch = await openLogWatcher(serverCtx ?? ctx, lock.runDir ?? null);
+            if (watch && "sessionId" in watch) lastLaunch = { cmdSessionId: watch.sessionId, port: lock.port, at: new Date().toISOString() };
+          }
+        }
         return jsonResponse({ ...(lastLaunch ?? {}), available: !!(lastLaunch && lastLaunch.cmdSessionId) });
       }
 
@@ -2753,16 +2781,31 @@ const ext = {
         // /status until a non-local URL appears so the launch response carries it
         // (bounded probe, not a poll loop — the user explicitly requested expose).
         let exposedUrl: { kind: string; url: string } | undefined;
+        // Expose trace: every attempt is recorded so a stalled/failed expose can be
+        // diagnosed from the browser instead of ending at "exposing…". Without it the
+        // only visible state was the spinner line the user reported getting stuck on.
+        const exposeTrace: string[] = [];
+        let exposeLastStatus: unknown = null;
         if (exposeMode) {
-          // the tunnel/portmap URL lands asynchronously (~10-25s after boot):
-          // bounded wait on /status until a non-local URL appears, then merge it
-          // into the candidate list (this is a bounded probe, not a poll loop —
-          // the user explicitly requested expose)
-          for (let i = 0; i < 8; i++) {
-            await new Promise((r) => setTimeout(r, 3000));
-            const st = await fetch(`http://127.0.0.1:${lock.port}/status`, { signal: AbortSignal.timeout(2000) })
+          const tickMs = 3000;
+          const maxTicks = 8;
+          // The assistant gates /status behind X-Assistant-Token. Without it every tick
+          // answered 401 ("bad token"), so the wait could never observe the tunnel URL
+          // and the browser sat on "exposing…" for the whole bound — the reported hang.
+          const exposeToken = (await assistantTokenAsync(lock)) ?? assistantToken(lock);
+          if (!exposeToken) exposeTrace.push("no assistant token found (run dir .assistant-token missing) → /status stays unauthorized");
+          for (let i = 0; i < maxTicks; i++) {
+            await new Promise((r) => setTimeout(r, tickMs));
+            const st = await fetch(`http://127.0.0.1:${lock.port}/status`, { headers: exposeToken ? { "X-Assistant-Token": exposeToken } : {}, signal: AbortSignal.timeout(3000) })
               .then((r) => r.json()).catch(() => null);
-            exposedUrl = (st?.urls || []).find((u: any) => u.kind && u.kind !== "local");
+            exposeLastStatus = st ?? exposeLastStatus;
+            const all = (st?.urls || []) as Array<{ kind?: string; url?: string }>;
+            exposedUrl = all.find((u) => u.kind && u.kind !== "local") as typeof exposedUrl;
+            exposeTrace.push(
+              `${(i + 1) * (tickMs / 1000)}s: ${st ? `${all.length} url(s)` : "no /status response"}` +
+              `${st ? ` [${all.map((u) => u.kind ?? "?").join(",") || "none"}]` : ""}` +
+              (exposedUrl ? ` → ${exposedUrl.kind}` : ""),
+            );
             if (exposedUrl) break;
           }
         }
@@ -2780,20 +2823,26 @@ const ext = {
           at: new Date().toISOString(),
         };
         const okResp = await respondWithUrls(launched.runner, lock, false, exposedUrl);
+        // Expose did not produce a public URL inside the bounded wait: carry the trace
+        // and the boot log tail so the browser can show WHY (provider rate limit, missing
+        // token, download failure) instead of leaving the spinner as the last word.
+        const exposeDetail = exposeMode && !exposedUrl
+          ? { mode: exposeMode, timedOut: true, waitedSec: exposeTrace.length * 3, trace: exposeTrace, lastStatus: exposeLastStatus ?? null, logPath: lock.runDir ? join(lock.runDir, "boot.log") : null, logTail: readLogTailSync(lock.runDir ?? null, 40) }
+          : undefined;
         if (!viaCmd) {
-          if (!cmdError) return okResp;
+          if (!cmdError && !exposeDetail) return okResp;
           // Keep the reason the PTY channel was skipped: otherwise the panel shows a
           // successful launch with no terminal button and nobody can tell why.
           try {
             const body = await okResp.json();
-            return jsonResponse({ ...body, cmdError });
+            return jsonResponse({ ...body, ...(cmdError ? { cmdError } : {}), ...(exposeDetail ? { expose: exposeDetail } : {}) });
           } catch { return okResp; }
         }
         // Attach the terminal session id to the success body so the panel can always
         // offer "view details", not only on slow starts.
         try {
           const body = await okResp.json();
-          return jsonResponse({ ...body, cmdSessionId: viaCmd.sessionId, runner: launched.runner, ...(cmdError ? { cmdError } : {}) });
+          return jsonResponse({ ...body, cmdSessionId: viaCmd.sessionId, runner: launched.runner, ...(cmdError ? { cmdError } : {}), ...(exposeDetail ? { expose: exposeDetail } : {}) });
         } catch { return okResp; }
       }
 
