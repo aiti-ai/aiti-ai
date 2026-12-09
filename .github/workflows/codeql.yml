@@ -1,8 +1,9 @@
 # CodeQL advanced setup (replaces default setup; disable default in repo Settings first)
 #
 # Excludes generated bundles, test files and demo pages so alerts only cover real source.
-# alerts covered by paths-ignore (as of 2026-12-05): dist bundles, checked-in build
-# artifacts (packages/aiti-devtools-core/assets), *.test.* files, demo/example pages.
+# The ignore list lives in .github/codeql/codeql-config.yml (paths-ignore is a
+# config-file option, not an init input): dist bundles, checked-in build artifacts
+# (packages/aiti-devtools-core/assets), *.test.* files, demo/example pages.
 
 name: "CodeQL"
 
@@ -56,20 +57,7 @@ jobs:
           # log-injection, http-to-file-access, insecure-temporary-file, ...) on
           # top of the ~120 high-precision ones; the alert backlog follows this
           # suite, so keep the two in step unless the narrower queries are wanted.
-          paths-ignore: |
-            **/dist/**
-            **/build/**
-            **/web-ext-artifacts/**
-            packages/aiti-devtools-core/assets/**
-            .docker-build-context/**
-            **/*.test.mjs
-            **/*.test.ts
-            **/*.test.js
-            **/*.spec.mjs
-            **/*.spec.ts
-            **/demo/**
-            **/demos/**
-            **/examples/**
+          config-file: ./.github/codeql/codeql-config.yml
 
       - name: Perform CodeQL Analysis
         uses: github/codeql-action/analyze@v3.39.5

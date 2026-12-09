@@ -51,8 +51,12 @@ function loadSecret(configDir: string | undefined): string {
 // base64url, not plain base64: `+` / `/` are illegal in JWT segments and jsonwebtoken on the DS
 // side rejects the whole token with "invalid token" whenever the signature happens to contain
 // one (roughly 3 runs out of 4). Strip the padding too — JWT forbids it.
-const b64url = (buf: Buffer | string): string =>
-  Buffer.from(buf).toString("base64").replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+const b64url = (buf: Buffer | string): string => {
+  const s = Buffer.from(buf).toString("base64").replace(/\+/g, "-").replace(/\//g, "_");
+  let end = s.length;
+  while (end > 0 && s.charCodeAt(end - 1) === 61) end -= 1; // strip '=' padding
+  return s.slice(0, end);
+};
 function jwtSign(payload: object, secret: string): string {
   const h = b64url(JSON.stringify({ alg: "HS256", typ: "JWT" }));
   const p = b64url(JSON.stringify(payload));

@@ -33,7 +33,7 @@ assert.ok(wStart >= 0 && wEnd > wStart, "writeDegradedReport must exist in the b
 const pathStart = src.indexOf("function degradedReportPath(");
 const pathEnd = src.indexOf("\n}", src.indexOf("join(agentDir(),", pathStart)) + 2;
 const writerJs = stripTypeScriptTypes(
-  src.slice(pathStart, pathEnd).replace(/^function degradedReportPath/, "function degradedReportPath")
+  src.slice(pathStart, pathEnd)
   + "\nconst DEGRADED_REPORT_CAP = 256 * 1024;\n"
   + src.slice(wStart, wEnd).replace(/^export /, ""),
   { mode: "strip" },

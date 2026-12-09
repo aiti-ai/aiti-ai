@@ -226,7 +226,8 @@ const control = http.createServer(async (req, res) => {
     res.setHeader("content-type", "text/html; charset=utf-8");
     res.end(PAGE);
   } catch (error) {
-    json(res, 500, { error: String(error) });
+    console.error("[network-demo] control request failed:", error);
+    json(res, 500, { error: "internal error" });
   }
 });
 

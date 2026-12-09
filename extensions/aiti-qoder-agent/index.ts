@@ -158,10 +158,17 @@ export function bridgeMcpServers(env: Record<string, string | undefined> = proce
   return server ? [{ name: "aiti-devtools", type: "http", url: server, headers: [] }] : [];
 }
 
+/** Strip trailing slashes without a backtracking regex (env values are arbitrary strings). */
+function trimTrailingSlashes(value: string): string {
+  let end = value.length;
+  while (end > 0 && value.charCodeAt(end - 1) === 47) end -= 1;
+  return value.slice(0, end);
+}
+
 /** Bridge MCP endpoint for the session-level injection above (see the comment): pi-web serves
  *  `<extBase>/mcp/mcp`, a standalone bridge serves `<base>/aiti/mcp`. */
 function bridgeMcpServerUrl(env: Record<string, string | undefined>): string | null {
-  const raw = String(env.AITI_BRIDGE_URL || bridgeEnv(env).AITI_BRIDGE_URL || "").replace(/\/+$/, "");
+  const raw = trimTrailingSlashes(String(env.AITI_BRIDGE_URL || bridgeEnv(env).AITI_BRIDGE_URL || ""));
   if (!raw) return null;
   const EXT_SIG = "/api/extensions/aiti-devtools";
   try {
