@@ -30,6 +30,9 @@ export function LaunchCard({ t, onClose }: {
   const [logs, setLogs] = useState<string[] | null>(null);
   /** Candidate addresses of THIS launch. `ok === null` = still probing from this browser. */
   const [addrs, setAddrs] = useState<Array<{ url: string; ok: boolean | null }>>([]);
+  /** The assistant token, lifted from its own candidate URLs — every URL this card hands out
+   *  (including the public one produced by expose) must carry it. */
+  const [urlToken, setUrlToken] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
 
   const refresh = useCallback(async () => {
@@ -63,6 +66,10 @@ export function LaunchCard({ t, onClose }: {
         .then((r) => r.json()).catch(() => null);
       const list = ((j?.urls ?? []) as Array<{ url: string }>).filter((u) => u?.url);
       if (!alive) return;
+      try {
+        const tk = new URL(list[0]?.url ?? "").searchParams.get("tk");
+        if (tk) setUrlToken(tk);
+      } catch { /* no token in the candidates */ }
       setAddrs(list.map((u) => ({ url: u.url, ok: null })));
       const probed = await Promise.all(list.map(async (u) => {
         try {
@@ -161,6 +168,7 @@ export function LaunchCard({ t, onClose }: {
             injectSources={injectSources}
             caps={caps}
             excludeModes={["proxy", "both"]}
+            urlToken={urlToken ?? undefined}
             onChanged={() => void refresh()}
             onGoManageUsers={() => { const open = extSvc<(tab?: string) => void>("service-tunnels.open-dialog"); if (typeof open === "function") open("users"); }}
           />
