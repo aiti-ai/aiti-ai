@@ -20,6 +20,23 @@ test("question: A 还是 B explicit choice", () => {
   assert.deepEqual(opts.map((o) => o.value), ["A 方案", "B 方案"]);
 });
 
+test("question: CJK enumeration before 还是 → one button per alternative", () => {
+  const cases = [
+    // A topic label before the first option is not an alternative.
+    ["历史文档：改写、移出仓库还是删除？", ["改写", "移出仓库", "删除"]],
+    ["注意：先备份、先升级还是先回滚？", ["先备份", "先升级", "先回滚"]],
+  ];
+  for (const [text, want] of cases) {
+    const opts = parseParagraph(text)[0].options;
+    assert.deepEqual(opts.map((o) => o.value), want, text);
+  }
+});
+
+test("question: a clause on one side of 还是 stays a two-way choice", () => {
+  const opts = parseParagraph("把 A、B 都改还是只改 C？")[0].options;
+  assert.deepEqual(opts.map((o) => o.value), ["把 A、B 都改", "只改 C"]);
+});
+
 test("question: open-ended question → no options (fallback plain quote)", () => {
   const segs = parseParagraph("这个接口怎么实现？");
   assert.ok(segs.length >= 1);
@@ -453,6 +470,25 @@ test("extractFiles: Windows 盘符路径（反斜杠/正斜杠/UNC/尾分隔符�
   // 相对反斜杠路径同权（Windows cwd 内相对引用）
   const rel = extractFilePaths("改了 pi-web-ext\\aiti-msg-smart\\client\\src\\recognize.js");
   assert.ok(rel.some((p) => p.path === "pi-web-ext/aiti-msg-smart/client/src/recognize.js" && !p.isDir), JSON.stringify(rel));
+});
+
+test("extractFiles: Next.js 动态段 [id] / [...path] 保留完整路径", () => {
+  // 回归——'[' ']' 不在段字符集里，路径在 sessions 处截断，卡片只给出「打开文件夹: sessions」 // cjk-ok
+  const win = extractFilePaths("改了 D:\\workspace\\pi-web\\app\\api\\sessions\\[id]\\fork\\route.ts");
+  assert.ok(
+    win.some((p) => p.path === "D:/workspace/pi-web/app/api/sessions/[id]/fork/route.ts" && !p.isDir),
+    JSON.stringify(win),
+  );
+  const rel = extractFilePaths("看 app/api/sessions/[id]/fork/route.ts");
+  assert.ok(rel.some((p) => p.path === "app/api/sessions/[id]/fork/route.ts"), JSON.stringify(rel));
+  const catchAll = extractFilePaths("见 app/api/files/[...path]/route.ts 与 app/[[...slug]]/page.tsx");
+  assert.ok(catchAll.some((p) => p.path === "app/api/files/[...path]/route.ts"), JSON.stringify(catchAll));
+  assert.ok(catchAll.some((p) => p.path === "app/[[...slug]]/page.tsx"), JSON.stringify(catchAll));
+  const dir = extractFilePaths("目录 app/api/sessions/[id] 是动态路由");
+  assert.ok(dir.some((p) => p.path === "app/api/sessions/[id]"), JSON.stringify(dir));
+  // Markdown 链接文字不能从 '[' 起吞成以 [ 开头的不存在候选、挤掉正确的文件 // cjk-ok
+  const md = extractFilePaths("[docs/plan.md](https://example.com)");
+  assert.ok(md.some((p) => p.path === "docs/plan.md"), JSON.stringify(md));
 });
 
 test("extractFiles: bare image/asset filename (git/截图叙述) recognized", () => {

@@ -211,6 +211,62 @@ export default function register(ctx) {
     return !!(el && (el.tagName === "TR" || el.tagName === "PRE" || (el.hasAttribute && (el.hasAttribute("data-diff-line") || el.hasAttribute("data-thinking-content")))));
   }
 
+  // ── 工具调用卡（命令执行卡）── // cjk-ok
+  // core 在卡片根标了 data-tool-call（MessageView ToolCallBlock）；行头按钮第二个 span 是 // cjk-ok
+  // 调用预览（write/read/edit 的路径、bash 的命令，lib/tool-fields.ts toolInputPreview）。 // cjk-ok
+  // 预览里的文件/命令不在正文点击的文本里（点击首行只拿到该行），把它并进文件识别源， // cjk-ok
+  // 弹层才会出现这次调用所写/所读文件的打开/定位按钮；点标题预览本身也走同一套弹层。 // cjk-ok
+  //
+  // 旧核心（扩展单独部署、应用还没升级时）没有 data-tool-call，按行头结构兜底：卡片根 // cjk-ok
+  // （7px 圆角 + overflow hidden）> 行 div > 按钮（≥2 个 span + 折叠箭头 svg）。思考块的 // cjk-ok
+  // 按钮直接是根的子元素，用户消息卡片 12px 圆角且无行头按钮，都不会误判。 // cjk-ok
+  function looksLikeToolCardRoot(node) {
+    const st = node.style;
+    if (!st || st.borderRadius !== "7px" || st.overflow !== "hidden") return false;
+    const row = node.firstElementChild;
+    if (!row || row.tagName !== "DIV") return false;
+    const button = row.firstElementChild;
+    if (!button || button.tagName !== "BUTTON") return false;
+    let spans = 0;
+    for (const child of button.children) if (child.tagName === "SPAN") spans++;
+    return spans >= 2 && !!button.querySelector("svg");
+  }
+
+  function toolCallOf(el) {
+    let root = el && el.closest ? el.closest("[data-tool-call]") : null;
+    if (!root) {
+      for (let node = el; node && node.nodeType === 1; node = node.parentElement) {
+        if (looksLikeToolCardRoot(node)) { root = node; break; }
+      }
+    }
+    if (!root || !root.closest || !root.closest("[data-chat-msg-role]")) return null; // 只管消息区内的卡片 // cjk-ok
+    if (root.closest(".markdown-user-message")) return null;
+    const row = root.firstElementChild;
+    const button = row && row.tagName === "DIV" ? row.firstElementChild : null;
+    if (!button || button.tagName !== "BUTTON") return null;
+    const spans = [];
+    for (const child of button.children) if (child.tagName === "SPAN") spans.push(child);
+    if (spans.length < 2) return null;
+    const preview = (spans[1].textContent || "").trim();
+    return { root, button, previewSpan: spans[1], preview };
+  }
+
+  // 点击是否落在预览文字本身：行头按钮兼任展开/折叠，只有点中文字才转成弹层， // cjk-ok
+  // 点工具名/留白/时长/箭头仍按原行为折叠卡片。 // cjk-ok
+  function pointInText(el, x, y) {
+    if (!el || !Number.isFinite(x) || !Number.isFinite(y)) return false;
+    const box = el.getBoundingClientRect();
+    if (x < box.left || x > box.right || y < box.top || y > box.bottom) return false;
+    try {
+      const range = (rcx.doc || document).createRange();
+      range.selectNodeContents(el);
+      for (const r of range.getClientRects()) {
+        if (x >= r.left && x <= r.right && y >= r.top && y <= r.bottom) return true;
+      }
+    } catch (e) {}
+    return false;
+  }
+
   // pre 点击行定位：pre-wrap 自动换行时，像素行号会与逻辑行号错位（长行占多视觉行）。
   // 用 caretRangeFromPoint 取点击处文本偏移 → 数 \n 得逻辑行号；失败兑底像素行号。
   // 返回 { row, offset }：offset 供 anchorRect 取该逻辑行真实视觉矩形（换行行也准）。
@@ -724,6 +780,37 @@ export default function register(ctx) {
       let t = e.target;
       if (t && t.nodeType === 3) t = t.parentElement;
 
+      // ── 工具调用卡标题：点中预览文字（调用路径/命令）→ 同一套弹层（复制/引用 + 文件按钮）； // cjk-ok
+      //    点工具名/留白/箭头仍折叠卡片（按钮的展开行为不被劫持）── // cjk-ok
+      const toolHeader = t && t.closest ? t.closest("button") : null;
+      if (toolHeader && !(toolHeader.closest && toolHeader.closest(".markdown-user-message"))) {
+        const tc = toolCallOf(toolHeader);
+        if (tc && tc.button === toolHeader && tc.preview && pointInText(tc.previewSpan, e.clientX, e.clientY) && paragraphHandler) {
+          e.stopPropagation();
+          const r = tc.previewSpan.getBoundingClientRect();
+          let layer = null;
+          const info = {
+            text: tc.preview,
+            cwd: undefined,
+            rect: { top: r.top, left: r.left, bottom: r.bottom, width: r.width },
+            element: tc.previewSpan,
+            rowIndex: null,
+            float: true, // 行头不是行级元素，但仍钉在预览下方浮层 // cjk-ok
+            paragraphId: `tool:${tc.root.__aitiToolId ?? (tc.root.__aitiToolId = ++lineClickSeq)}`,
+            setInline: (node) => {
+              const d = rcx.doc || document;
+              if (!layer) { layer = d.createElement("div"); d.body.appendChild(layer); }
+              layer.innerHTML = "";
+              const dom = elToDom(node);
+              if (dom) layer.appendChild(dom);
+            },
+            close: () => { if (layer) { layer.remove(); layer = null; } },
+          };
+          paragraphHandler(info);
+          return;
+        }
+      }
+
       // ── edit 分栏 diff 格（core SplitDiffCellView 根 div 标 data-diff-line）──
       // 每格 = 一行代码（左=旧 / 右=新），点击引用/复制该格文本（行为同 pre 行）
       const diffCell = t && t.closest && t.closest("[data-diff-line]");
@@ -756,6 +843,54 @@ export default function register(ctx) {
       paragraphHandler(info);
       return;
     }
+
+      // ── 工具调用卡的参数区（core ToolFieldRows 的 <table> 行：file_path / content …）── // cjk-ok
+      // 参数行不是 pre，也不走 core 段落广播；点这一行 = 与正文行相同的复制/引用弹层， // cjk-ok
+      // 文件识别同样并入行头预览（点 file_path 行直接给出该文件的打开/定位）。 // cjk-ok
+      // 值是多行 <pre> 的行交给下面的 pre 行点击，避免把整段参数内容塞进弹层。 // cjk-ok
+      const fieldRow = t && t.closest ? t.closest("tr") : null;
+      const fieldTable = fieldRow && fieldRow.closest ? fieldRow.closest("table") : null;
+      if (fieldRow && fieldTable && fieldRow.closest("[data-chat-msg-role]") && !fieldRow.closest(".markdown-user-message")
+        && !fieldRow.querySelector("pre")
+        && !(t.closest && t.closest("button, a, input, select, textarea, [contenteditable='true'], [data-msg-smart-card]"))) {
+        const tc = toolCallOf(fieldRow);
+        // 只认 ToolFieldRows 的参数表：新 core 标了 data-tool-fields；旧核心（根上没有 // cjk-ok
+        // data-tool-call）才按结构兜底——参数表在卡片根的直接子 div 里。新 core 上 // cjk-ok
+        // 插件卡/网页卡即使结构相同也不劫持。 // cjk-ok
+        const holder = fieldTable.parentElement;
+        const isParamTable = tc && (fieldTable.hasAttribute("data-tool-fields")
+          || (!tc.root.hasAttribute("data-tool-call") && holder && (holder === tc.root || holder.parentElement === tc.root)));
+        if (isParamTable && paragraphHandler) {
+          const text = (fieldRow.innerText || fieldRow.textContent || "").replace(/\s+/g, " ").trim();
+          if (!text) return;
+          e.stopPropagation();
+          const r = fieldRow.getBoundingClientRect();
+          const pid = tc.root.__aitiToolId ?? (tc.root.__aitiToolId = ++lineClickSeq);
+          const rows = tc.root.querySelectorAll("tr");
+          let rowIndex = 0;
+          for (let i = 0; i < rows.length; i++) if (rows[i] === fieldRow) { rowIndex = i; break; }
+          let layer = null;
+          const info = {
+            text,
+            cwd: undefined,
+            rect: { top: r.top, left: r.left, bottom: r.bottom, width: r.width },
+            element: fieldRow,
+            rowIndex: null,
+            float: true, // 参数行不是行级元素，但仍钉在该行下方浮层 // cjk-ok
+            paragraphId: `field:${pid}:${rowIndex}`,
+            setInline: (node) => {
+              const d = rcx.doc || document;
+              if (!layer) { layer = d.createElement("div"); d.body.appendChild(layer); }
+              layer.innerHTML = "";
+              const dom = elToDom(node);
+              if (dom) layer.appendChild(dom);
+            },
+            close: () => { if (layer) { layer.remove(); layer = null; } },
+          };
+          paragraphHandler(info);
+          return;
+        }
+      }
 
       // ── pre 行点击（工具参数/结果/代码块）+ 思考块行点击 ──
       // 思考块：core ThinkingBlock 内容 div 标 data-thinking-content（v0.9.0 新思考 UI 不走
@@ -804,6 +939,47 @@ export default function register(ctx) {
     document.head.appendChild(styleEl);
   } catch (e) {}
 
+  // ── 超长多行文本（>3 段的列表）→ 只处理鼠标下的那一句 ── // cjk-ok
+  // splitQuestions 把每个换行当独立 segment，预览里点整块列表（或划选长列表）会炸成 // cjk-ok
+  // 19 行「引用单句」。超过 3 段时不枚举：用落点光标取所在句，复制/引用/新会话与识别 // cjk-ok
+  // 都只作用于这一句（对齐聊天里点 li 只处理单条的行为）。 // cjk-ok
+  function sentenceAtPoint(info) {
+    const doc = (info && info.doc) || (typeof document !== "undefined" ? document : null);
+    const p = info && info.click;
+    if (!doc || !p || !Number.isFinite(p.x) || !Number.isFinite(p.y)) return "";
+    let r = null;
+    try {
+      if (typeof doc.caretRangeFromPoint === "function") r = doc.caretRangeFromPoint(p.x, p.y);
+      else if (typeof doc.caretPositionFromPoint === "function") {
+        const c = doc.caretPositionFromPoint(p.x, p.y);
+        if (c) { r = doc.createRange(); r.setStart(c.offsetNode, c.offset); r.collapse(true); }
+      }
+    } catch (e) { r = null; }
+    if (!r || !r.startContainer) return "";
+    let node = r.startContainer;
+    if (node.nodeType === 3) node = node.parentElement;
+    const host = (node && node.closest && node.closest("li, p, tr, h1, h2, h3, h4, h5, h6")) || node;
+    const raw = (host && host.textContent) || "";
+    if (!raw.trim()) return "";
+    // 列表项/表格行本身就是「那一句」（列表逐项成行）：整项取用，不再按内部标点切 // cjk-ok
+    const tag = host && host.tagName ? String(host.tagName).toUpperCase() : "";
+    if (tag === "LI" || tag === "TR") return raw.replace(/\s+/g, " ").trim();
+    let at = 0;
+    try {
+      const pre = doc.createRange();
+      pre.setStart(host, 0);
+      pre.setEnd(r.startContainer, r.startOffset);
+      at = pre.toString().length;
+    } catch (e) { at = 0; }
+    at = Math.max(0, Math.min(at, raw.length));
+    const boundary = (ch) => ch === "。" || ch === "！" || ch === "？" || ch === "；" || ch === ";" || ch === "!" || ch === "?" || ch === "\n";
+    let s = 0;
+    for (let i = at - 1; i >= 0; i--) if (boundary(raw[i])) { s = i + 1; break; }
+    let e = raw.length;
+    for (let i = at; i < raw.length; i++) if (boundary(raw[i])) { e = i + 1; break; }
+    return raw.slice(s, e).replace(/\s+/g, " ").trim();
+  }
+
   // 段落点击 handler：同步部分（question/summary）立即渲染，异步部分（file 校验 / provider 识别）到达后重渲染
   if (typeof ctx.registerParagraphClick === "function") {
     // hint：段落 hover 提示文案（core tip 视觉契约的文案来源——原「点击引用回复」）
@@ -844,7 +1020,7 @@ export default function register(ctx) {
       // openSelectionCard 已在其入口关过旧弹层，此处再关会误杀刚建的 layer/range）
       if (!info.isSelection) closeSelectionCard();
 
-      const fullText = text;
+      let fullText = text;
       // 「新会话」引用：`> ` 逐行投递到新建会话 composer——通道收口 _shared/openNewSession
       // （pendingComposer 预填 + pi-web:new-session 一步到位；15s 时效/光标在末尾由 core 消费端把关）。
       // 三场景统一（段落点击/行点击/划选）；消息引用无目标目录 → targetDir 空即跳过 CWD 判定
@@ -866,7 +1042,15 @@ export default function register(ctx) {
         try { ctx.appendText(deco(quote)); } catch (e) {}
         if (view) view.close();
       };
-      const segments = capsOf("question") ? parseParagraph(text, { labelMax: Math.round(12 * budgetFactor()) }) : [];
+      let segments = capsOf("question") ? parseParagraph(text, { labelMax: Math.round(12 * budgetFactor()) }) : [];
+      // 超过 3 段的多行文本（长列表）不逐句枚举：整卡只处理落点那一句 // cjk-ok
+      if (segments.length > 3 && /\n/.test(text)) {
+        const one = sentenceAtPoint(info);
+        if (one) {
+          fullText = one;
+          segments = parseParagraph(one, { labelMax: Math.round(12 * budgetFactor()) });
+        }
+      }
       // 全空（无任何可渲染内容 + 无外部 provider）→ 关闭
       const view = {
         fullText, onPick, onNewSession, segments,
@@ -941,7 +1125,11 @@ export default function register(ctx) {
       if (capsOf("file")) {
         // 上限 6：lenient 二次提取（空格/全角标点文件名）会在 strict 碎片候选之后追加  // cjk-ok
         // 整名候选，碎片探测 404 后整名命中；上限太窄会让多文件消息的真路径被挤出探测窗口  // cjk-ok
-        const all = extractFilePaths(text).slice(0, 6);
+        // 工具调用卡：点击正文行时把行头预览（本次调用的路径/命令）一并识别——首行里没有 // cjk-ok
+        // 路径也能给出该文件的打开/定位；行内已有路径时去重由下方的 uniq 处理。 // cjk-ok
+        const card = toolCallOf(info.element);
+        const fileText = card && card.preview ? `${text}\n${card.preview}` : text;
+        const all = extractFilePaths(fileText).slice(0, 6);
         if (all.length) {
           // cwd 兜底：段落广播可能不带 cwd（pre/diff 行点击）——落到全局 __piWebCwd
           // （与 onNewSession/划选路径同源），保证相对路径拼接与自引用消歧在行点击场景也可用
@@ -1118,7 +1306,7 @@ export default function register(ctx) {
             try { meta = typeof info.meta === "function" ? (info.meta(range, rootEl) || {}) : {}; } catch (err) { meta = {}; }
             const text = sel.toString().replace(/\u00a0/g, " ").trim();
             if (!text) return;
-            openSelectionCard(text, range, rootEl, { doc: info.doc, win: info.win, ...meta });
+            openSelectionCard(text, range, rootEl, { doc: info.doc, win: info.win, ...meta, click: { x: e.clientX, y: e.clientY } });
           };
           info.doc.addEventListener("pointerup", handler, true);
           selContainers.set(info.doc, { win: info.win, handler });
@@ -1228,6 +1416,7 @@ export default function register(ctx) {
       rowIndex: null,
       paragraphId: selectionState.pid,
       isSelection: true,
+      click: ext && ext.click ? ext.click : undefined,
       // 外部容器可自带 messageRole（顶层路径从消息容器 dataset 读）；decorateQuote/caps 同理并入
       messageRole: ext && ext.messageRole ? ext.messageRole
         : msgEl && msgEl.dataset ? (msgEl.dataset.chatMsgRole || undefined) : undefined,
@@ -1274,7 +1463,7 @@ export default function register(ctx) {
       if (!msgEl) return;
       const text = sel.toString().replace(/\u00a0/g, " ").trim();
       if (!text) return;
-      openSelectionCard(text, range, msgEl);
+      openSelectionCard(text, range, msgEl, { click: { x: e.clientX, y: e.clientY } });
     }, true);
   }
 

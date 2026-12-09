@@ -58,6 +58,7 @@ The extension host (`lib/ext/`) is a fork addition; upstream has no equivalent r
 | Composer drafts, queue editing and prompt history are extensions (`aiti-draft-keeper` owns the composer contract v2, `queue-keeper` the queue panel), not core. | `extensions/aiti-draft-keeper/`, `extensions/aiti-queue-keeper/` |
 | Provider display names and ordering are fork data, not upstream labels. | `lib/provider-listing*.ts`, `extensions/aiti-model-wizard/` |
 | Dialogs rendered by extensions follow the float contract (`data-ext-float`), and the corner button cluster (`data-ext-corner-group`) is injected by the framework. | `extensions/aiti-float/`, `extensions/aiti-helper/` |
+| Tool card roots carry `data-tool-call`, and their header preview text is clickable through aiti-msg-smart: body/header clicks include the call's file/command in file recognition and open the quote popover. | `components/MessageView.tsx`, `extensions/aiti-msg-smart/` |
 
 ## 5. Agents, models and sessions
 
