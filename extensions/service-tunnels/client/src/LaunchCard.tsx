@@ -167,7 +167,7 @@ export function LaunchCard({ t, onClose }: {
             onSetBasePath={() => { /* handled by the ports panel */ }}
             injectSources={injectSources}
             caps={caps}
-            excludeModes={["proxy", "both"]}
+            excludeModes={["proxy"]}
             urlToken={urlToken ?? undefined}
             onChanged={() => void refresh()}
             onGoManageUsers={() => { const open = extSvc<(tab?: string) => void>("service-tunnels.open-dialog"); if (typeof open === "function") open("users"); }}
