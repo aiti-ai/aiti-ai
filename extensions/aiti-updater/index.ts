@@ -541,6 +541,7 @@ async function runnerLaunch(stCli: string, argv: string[], extraEnv?: Record<str
     ...Object.entries(extraEnv || {}),
   ];
   const setenvFlags = envPairs.map(([k, v]) => `--setenv=${k}=${v}`);
+  let userMgrErr: string | null = null;
   if (await (launchDeps.probeSudoFn || probeSudoNonInteractive)()) {
     let uid = "root";
     try { uid = userInfo().username || uid; } catch { /* keep root */ }
@@ -557,7 +558,10 @@ async function runnerLaunch(stCli: string, argv: string[], extraEnv?: Record<str
       { env: userMgrEnv() },
     );
     if (r.code === 0) return { runner: "systemd-run" };
-    return { runner: "systemd-run", stderr: r.stderr.slice(0, 200) };
+    // No user bus (typical for a system service: XDG_RUNTIME_DIR / DBUS_SESSION_BUS_ADDRESS are
+    // absent) — do NOT return here. Fall through to the plain detached spawn, which needs no
+    // manager and still carries `envPairs` (this used to hard-fail every launch on such hosts).
+    userMgrErr = r.stderr.slice(0, 200);
   }
   if (launchDeps.detachedSpawnFn) {
     // test hook: the plain-detached spawn is replaced wholesale
@@ -572,7 +576,7 @@ async function runnerLaunch(stCli: string, argv: string[], extraEnv?: Record<str
     return await windowsHandoffSpawn(full);
   }
   const r = defaultDetachedSpawn(full, Object.fromEntries(envPairs));
-  return { runner: "plain", pid: r.pid };
+  return { runner: "plain", pid: r.pid, ...(userMgrErr ? { stderr: userMgrErr } : {}) };
 }
 
 /** Start the assistant through aiti-cmd when that extension is installed, so the command's
