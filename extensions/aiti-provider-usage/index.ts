@@ -18,7 +18,8 @@
  *
  * 契约：docs/pi-web-defork-batch-2026-09-plan.md §2；插槽 lib/ext/types.ts sessionInfoPanel。
  */
-import { isProviderUsageId, invalidateUsageOverviewCache, listThirdPartyUsageAdapters, listUsageAdapters, queryProviderUsage, queryUsageOverview, setHostUsageAdapterSource } from "./lib/server/index.ts";
+import { getUsageLogin, isProviderUsageId, invalidateUsageOverviewCache, listThirdPartyUsageAdapters, listUsageAdapters, listUsageLogins, queryProviderUsage, queryUsageOverview, setHostUsageAdapterSource } from "./lib/server/index.ts";
+import { configureQwenaiAuth } from "./lib/server/qianwenai-auth.ts";
 
 const json = (data: unknown, status = 200) =>
   new Response(JSON.stringify(data), { status, headers: { "Content-Type": "application/json" } });
@@ -91,6 +92,13 @@ export default {
         "providerUsage.bucket.five_hour": "5小时窗口",
         "providerUsage.bucket.weekly": "周窗口",
         "providerUsage.bucket.monthly_credits": "月度额度",
+        "providerUsage.loginExpired": "控制台登录已过期",
+        "providerUsage.login": "登录",
+        "providerUsage.loggingIn": "等待授权…",
+        "providerUsage.loginOpened": "已在新窗口打开授权页，完成后自动刷新",
+        "providerUsage.loginOk": "登录成功",
+        "providerUsage.loginTimeout": "登录超时，请重试",
+        "providerUsage.loginFailed": "登录发起失败",
       },
       "zh-TW": {
         "providerUsage.remainingQuota": "剩餘額度",
@@ -121,6 +129,13 @@ export default {
         "providerUsage.bucket.five_hour": "5小時窗口",
         "providerUsage.bucket.weekly": "週窗口",
         "providerUsage.bucket.monthly_credits": "月度額度",
+        "providerUsage.loginExpired": "控制台登入已過期",
+        "providerUsage.login": "登入",
+        "providerUsage.loggingIn": "等待授權…",
+        "providerUsage.loginOpened": "已在新視窗開啟授權頁，完成後自動重新整理",
+        "providerUsage.loginOk": "登入成功",
+        "providerUsage.loginTimeout": "登入逾時，請重試",
+        "providerUsage.loginFailed": "登入發起失敗",
       },
       en: {
         "feat.providerUsage.enabled": "Remaining quota panel",
@@ -154,11 +169,20 @@ export default {
         "providerUsage.bucket.five_hour": "5h window",
         "providerUsage.bucket.weekly": "Weekly window",
         "providerUsage.bucket.monthly_credits": "Monthly credits",
+        "providerUsage.loginExpired": "Console login expired",
+        "providerUsage.login": "Log in",
+        "providerUsage.loggingIn": "Waiting for approval…",
+        "providerUsage.loginOpened": "Authorization page opened in a new window",
+        "providerUsage.loginOk": "Logged in",
+        "providerUsage.loginTimeout": "Login timed out, please retry",
+        "providerUsage.loginFailed": "Could not start login",
       },
     },
   },
   server: {
     startup(ctx: any) {
+      // QwenAI Token Plan credentials live under the extension config dir (0600).
+      try { configureQwenaiAuth(typeof ctx?.configDir === "string" ? ctx.configDir : undefined); } catch { /* keep default path */ }
       // Host-side dynamic registration (§4-B3a): hand our adapters to the host
       // registry as the same object references (no copies) so pi-session quota
       // fallbacks can query ids we cover that the host's built-ins lack. The
@@ -195,6 +219,33 @@ export default {
             if (body?.force === true) invalidateUsageOverviewCache();
             return queryUsageOverview(body?.force === true).then((overview) => json(overview));
           });
+      }
+      // Console-session login (generic extension point for adapters that report
+      // quota only behind a browser session). Providers register themselves via
+      // registerUsageLogin(); adapters throw `loginRequired(id)`.
+      if (ctx.method === "POST" && path === "logins") {
+        return Promise.all(listUsageLogins().map((provider) => Promise.resolve(provider.status())))
+          .then((logins) => json({ ok: true, logins }))
+          .catch((error: unknown) => json({ ok: false, error: error instanceof Error ? error.message : String(error) }, 500));
+      }
+      if (ctx.method === "POST" && (path === "login/start" || path === "login/poll")) {
+        return req
+          .json()
+          .catch(() => ({}))
+          .then(async (body: { loginId?: unknown }) => {
+            const requested = typeof body?.loginId === "string" ? body.loginId.trim() : "";
+            const fallback = listUsageLogins()[0]?.id;
+            const provider = getUsageLogin(requested || fallback || "");
+            if (!provider) return json({ ok: false, error: "Unknown login provider" }, 400);
+            if (path === "login/start") {
+              const result = await provider.start();
+              return json({ ok: true, loginId: provider.id, providerName: provider.providerName, ...result });
+            }
+            const result = await provider.poll();
+            if (result.status === "ok") invalidateUsageOverviewCache();
+            return json({ ok: true, loginId: provider.id, providerName: provider.providerName, ...result });
+          })
+          .catch((error: unknown) => json({ ok: false, error: error instanceof Error ? error.message : String(error) }, 500));
       }
       if (ctx.method === "POST" && path === "query") {
         return req
