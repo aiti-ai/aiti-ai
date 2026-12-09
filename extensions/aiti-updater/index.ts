@@ -74,6 +74,12 @@ interface UpdaterSettings {
    *  Keys/values are validated (identifier-like key, no control chars) before they reach
    *  the argv. Anything omitted falls back to the provider's own default/env. */
   tunnelParams?: Record<string, Record<string, string | number>>;
+  /** Start the assistant INSIDE an aiti-cmd PTY session instead of a detached launcher.
+   *  Off by default: `st upgrade run` hands off to a detached copy anyway, but if that
+   *  handoff ever fails the assistant would live in the host's process tree and die with
+   *  the service — exactly when the upgrade needs it alive. The safe default keeps the
+   *  platform-specific detached launcher and only WATCHES the boot log in a terminal. */
+  launchViaCmd?: boolean;
   /** How long `launch` waits for the assistant to publish its lock before answering
    *  "still starting". First boots (extension reconcile, prefetch) can take a minute. */
   launchTimeoutMs?: number;
@@ -216,6 +222,7 @@ function finishSettings(fileCfg: Partial<UpdaterSettings>, ctx?: ExtServerContex
     npmCheck,
     piWebPort,
     boreServer,
+    ...(fileCfg.launchViaCmd ? { launchViaCmd: true } : {}),
     ...(fileCfg.launchTimeoutMs ? { launchTimeoutMs: Number(fileCfg.launchTimeoutMs) } : {}),
     // pass-through: the interface declared this field, but the explicit object built here
     // dropped it, so every consumer saw undefined (provider parameters silently ignored).
@@ -578,6 +585,34 @@ async function launchViaCmd(
     return { error: `aiti-cmd run rejected: ${JSON.stringify(r ?? null).slice(0, 200)}` };
   } catch (e) {
     return { error: `aiti-cmd unavailable: ${String((e as Error)?.message ?? e).slice(0, 200)}` };
+  }
+}
+
+/** Watch a detached assistant's boot log inside an aiti-cmd terminal session.
+ *  This is the observation channel: the assistant itself stays detached (its own
+ *  platform-specific launcher), and only this tailer lives in the host's process tree —
+ *  if the service stops during the upgrade, the tailer dies and the assistant keeps
+ *  running, which is exactly the trade-off the upgrade needs. */
+async function openLogWatcher(ctx: ExtServerContext, runDir: string | null): Promise<{ sessionId: string } | { error: string } | null> {
+  try {
+    type Runner = { run?: (o: Record<string, unknown>) => { ok?: boolean; sessionId?: string; error?: string } };
+    const runner = (ctx as unknown as { services?: { get?: (n: string) => unknown } }).services?.get?.("aiti-cmd.runner") as Runner | undefined;
+    if (!runner) return null; // not installed: the panel falls back to the log-path hint
+    if (typeof runner.run !== "function") return { error: `aiti-cmd.runner has no run() (got ${typeof runner})` };
+    const logPath = runDir ? join(runDir, "boot.log") : join(svcAssistDir(), "**", "boot.log");
+    // tail -f equivalent per platform: keep following, and show what already happened.
+    const command = process.platform === "win32"
+      ? runDir
+        ? `powershell -NoProfile -Command "Get-Content -LiteralPath '${logPath.replace(/'/g, "''")}' -Tail 200 -Wait"`
+        : `powershell -NoProfile -Command "Get-ChildItem -Path '${svcAssistDir()}' -Filter boot.log -Recurse | Sort-Object LastWriteTime | Select-Object -Last 1 | ForEach-Object { Get-Content -LiteralPath $_.FullName -Tail 200 -Wait }"`
+      : runDir
+        ? `tail -n +1 -f ${JSON.stringify(logPath)}`
+        : `tail -n +1 -f "$(ls -dt ${JSON.stringify(svcAssistDir())}/run-*/boot.log 2>/dev/null | head -1)"`;
+    const r = runner.run({ command, cwd: homeDir() || process.cwd(), name: "升级助手 启动日志", source: "service" });
+    if (r && r.ok && r.sessionId) return { sessionId: r.sessionId };
+    return { error: `aiti-cmd watcher rejected: ${JSON.stringify(r ?? null).slice(0, 160)}` };
+  } catch (e) {
+    return { error: `aiti-cmd watcher failed: ${String((e as Error)?.message ?? e).slice(0, 160)}` };
   }
 }
 
@@ -2653,21 +2688,35 @@ const ext = {
         // Preferred channel: aiti-cmd's PTY runner, so the launch output is visible in a
         // terminal session (and the operator can jump to it from the panel). Falls back to
         // the detached spawn when that extension is not installed.
-        const cmdLaunch = await launchViaCmd(serverCtx ?? ctx, settings.stCli, argvForRun, extraEnv);
-        const viaCmd = cmdLaunch && "sessionId" in cmdLaunch ? cmdLaunch : null;
-        const cmdError = cmdLaunch && "error" in cmdLaunch ? cmdLaunch.error : undefined;
+        // DETACHED FIRST, always. The assistant must survive the service being stopped
+        // mid-upgrade, so it is started by the platform-specific detached launcher
+        // (schtasks on Windows, systemd-run here, plain setsid/detached spawn on macOS) and
+        // `st upgrade run` hands it off to its own run dir. Starting it inside a PTY would
+        // put it in THIS process tree — one failed handoff and the upgrade kills its own
+        // assistant. Opt-in only (settings.launchViaCmd) for someone who accepts that.
+        let viaCmd: { sessionId: string } | null = null;
+        let cmdError: string | undefined;
         let launched: { runner: string; stderr?: string };
-        if (viaCmd) {
-          launched = { runner: "aiti-cmd" };
-        } else {
-          launched = await runnerLaunch(settings.stCli, argvForRun, extraEnv);
+        if (settings.launchViaCmd) {
+          const cmdLaunch = await launchViaCmd(serverCtx ?? ctx, settings.stCli, argvForRun, extraEnv);
+          viaCmd = cmdLaunch && "sessionId" in cmdLaunch ? cmdLaunch : null;
+          cmdError = cmdLaunch && "error" in cmdLaunch ? cmdLaunch.error : undefined;
         }
+        launched = viaCmd
+          ? { runner: "aiti-cmd" }
+          : await runnerLaunch(settings.stCli, argvForRun, extraEnv);
         if (launched.runner === "systemd-run" && launched.stderr) {
           return jsonResponse({ error: "systemd-run failed", detail: launched.stderr }, 502);
         }
         const launchTimeoutMs = Math.max(5000, Number(settings.launchTimeoutMs) || 90_000);
         const startedAt = Date.now();
         const lock = await (launchDeps.waitForReadyFn || ((m: number) => defaultWaitForReady(m, launchTimeoutMs)))(prevMtime);
+        if (!lock?.port && !viaCmd) {
+          // still starting: hand the operator a live tail of whichever run dir appeared
+          const watch = await openLogWatcher(serverCtx ?? ctx, null);
+          if (watch && "sessionId" in watch) viaCmd = { sessionId: watch.sessionId };
+          else if (watch && "error" in watch) cmdError = watch.error;
+        }
         if (!lock?.port) {
           // Not a dead end any more: the assistant may still be booting, and the operator
           // can watch it when it was started through a terminal session.
@@ -2700,6 +2749,14 @@ const ext = {
             if (exposedUrl) break;
           }
         }
+        // Observation channel (unless the launch itself ran in the PTY, which already
+        // carries the output): tail the detached assistant's boot log in a terminal.
+        if (!viaCmd) {
+          const watch = await openLogWatcher(serverCtx ?? ctx, lock.runDir ?? null);
+          if (watch && "sessionId" in watch) viaCmd = { sessionId: watch.sessionId };
+          else if (watch && "error" in watch) cmdError = watch.error;
+        }
+
         const okResp = await respondWithUrls(launched.runner, lock, false, exposedUrl);
         if (!viaCmd) {
           if (!cmdError) return okResp;

@@ -2132,7 +2132,7 @@ test("resolveSettings 透传 tunnelParams（否则消费方永远拿到 undefine
   }
 });
 
-test("launch 通过 aiti-cmd：输出进终端会话并回传 sessionId", async () => {
+test("launch 默认 DETACHED：不经 PTY 启动，只挂一个 tail 观察会话", async () => {
   const prev = process.env.PI_WEB_PKG_DIR;
   delete process.env.PI_WEB_PKG_DIR;
   try {
@@ -2142,22 +2142,60 @@ test("launch 通过 aiti-cmd：输出进终端会话并回传 sessionId", async 
       launchTimeoutMs: 1234,
     }));
     let ranArgs = null;
+    let spawnedDetached = false;
     const ctx = { configDir: sandbox, services: { get: (n) => (n === "aiti-cmd.runner" ? {
       run: (o) => { ranArgs = o; return { ok: true, sessionId: "cmd-42" }; },
     } : undefined) } };
     setLaunchDeps({
       // aiti-cmd path must not touch the detached spawn
-      spawnRunnerFn: async () => { throw new Error("must not spawn when aiti-cmd is available"); },
+      // force the plain detached path (no systemd-run on this box) — that is the
+      // platform-neutral fallback the assistant must be started through by default
+      probeSudoFn: async () => false,
+      probeUserManagerFn: async () => false,
+      // the detached launcher MUST be used by default (assistant has to survive a service stop)
+      detachedSpawnFn: () => { spawnedDetached = true; return { pid: 4242 }; },
       waitForReadyFn: async () => null, // simulate the slow/missed-event case
     });
     const res = await api("POST", "launch", {}, ctx);
     assert.equal(res.status, 504, "timeout keeps its own status");
     const j = await res.json();
     assert.equal(j.cmdSessionId, "cmd-42", "the terminal session must be reported even on timeout");
+    assert.equal(spawnedDetached, true, "default launch must stay detached");
+    assert.equal(j.runner, "plain", "runner reports the detached launcher, not aiti-cmd");
+    // the PTY session is a TAILER of the boot log, not the launcher itself
+    assert.ok(ranArgs && typeof ranArgs.command === "string", "the watcher went through aiti-cmd.run");
+    assert.match(ranArgs.command, /boot\.log/, "watcher tails the boot log");
+  } finally {
+    resetLaunchDeps();
+    if (prev !== undefined) process.env.PI_WEB_PKG_DIR = prev;
+    fs.rmSync(path.join(sandbox, "updater-settings.json"), { force: true });
+  }
+});
+
+test("launchViaCmd 显式开启时才把启动器放进 PTY（默认关，保住 detached 语义）", async () => {
+  const prev = process.env.PI_WEB_PKG_DIR;
+  delete process.env.PI_WEB_PKG_DIR;
+  try {
+    sandboxWrite("updater-settings.json", JSON.stringify({
+      upgradeConfig: path.join(sandbox, "upg.json"),
+      stCli: "/fake/st-cli",
+      launchViaCmd: true, // explicit opt-in
+      launchTimeoutMs: 5000,
+    }));
+    const ctx = { configDir: sandbox, services: { get: (n) => (n === "aiti-cmd.runner" ? {
+      run: (o) => ({ ok: true, sessionId: o.command && /upgrade run/.test(o.command) ? "cmd-launch" : "cmd-watch" }),
+    } : undefined) } };
+    let detachedUsed = false;
+    setLaunchDeps({
+      probeSudoFn: async () => false,
+      probeUserManagerFn: async () => false,
+      detachedSpawnFn: () => { detachedUsed = true; return { pid: 1 }; },
+      waitForReadyFn: async () => null,
+    });
+    const res = await api("POST", "launch", {}, ctx);
+    const j = await res.json();
+    assert.equal(detachedUsed, false, "opt-in path must not also spawn detached");
     assert.equal(j.runner, "aiti-cmd");
-    // aiti-cmd's runner signature: ONE shell command string (`command`), not cmd+args
-    assert.ok(ranArgs && typeof ranArgs.command === "string", "the command went through aiti-cmd.run");
-    assert.match(ranArgs.command, /upgrade run/);
   } finally {
     resetLaunchDeps();
     if (prev !== undefined) process.env.PI_WEB_PKG_DIR = prev;
