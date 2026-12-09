@@ -813,6 +813,7 @@ export function demoErrorStatus(e: unknown): number {
   return e instanceof DemoError ? e.status : 500;
 }
 
-export function demoErrorMessage(e: unknown): string {
-  return String((e as Error)?.message ?? e);
+export function demoErrorMessage(_e: unknown): string {
+  // Never return the exception text: only the server log keeps the details.
+  return "demo action failed (internal error, see server log)";
 }

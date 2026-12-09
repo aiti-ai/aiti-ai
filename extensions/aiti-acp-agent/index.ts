@@ -207,9 +207,16 @@ function cliHasAitiShim(agentName: string): boolean {
 
 export type AcpBridgeFace = { kind: "http" | "stdio" | "none"; servers: Array<Record<string, unknown>> };
 
+/** Strip trailing slashes without a backtracking regex (env values are arbitrary strings). */
+function trimTrailingSlashes(value: string): string {
+  let end = value.length;
+  while (end > 0 && value.charCodeAt(end - 1) === 47) end -= 1;
+  return value.slice(0, end);
+}
+
 /** Raw bridge address (what the shim's AITI_BRIDGE_URL expects): env first, else this instance. */
 function bridgeAddress(env: Record<string, string | undefined>): string {
-  return String(env.AITI_BRIDGE_URL || bridgeEnv(env).AITI_BRIDGE_URL || "").replace(/\/+$/, "");
+  return trimTrailingSlashes(String(env.AITI_BRIDGE_URL || bridgeEnv(env).AITI_BRIDGE_URL || ""));
 }
 
 /** ACP MCP endpoint for an address: pi-web serves `<extBase>/mcp/mcp`, a standalone bridge `<base>/aiti/mcp`. */

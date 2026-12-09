@@ -64,7 +64,7 @@ test("the binding hands the shared dialog this extension's host facilities", () 
 
 test("the dialog's dictionary keys are declared", () => {
   for (const key of ["directoryPicker.selectDirectory"]) {
-    const hits = (entry.match(new RegExp(`"${key.replace(/\./g, "\\.")}"`, "g")) ?? []).length;
+    const hits = entry.split(`"${key}"`).length - 1;
     assert.ok(hits >= 2, `${key} needs a zh-CN and an en entry (found ${hits})`);
   }
   assert.match(panels, /title=\{t\("directoryPicker\.selectDirectory"\)\}/);
