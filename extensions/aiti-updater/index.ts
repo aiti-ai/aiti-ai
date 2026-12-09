@@ -485,9 +485,10 @@ async function defaultSpawnRunner(argv: string[], opts: { env?: Record<string, s
   });
 }
 
-function defaultDetachedSpawn(argv: string[]): { pid: number } {
+function defaultDetachedSpawn(argv: string[], envOverride?: Record<string, string>): { pid: number } {
   const child = spawn(argv[0], argv.slice(1), {
- windowsHide: true, detached: true, stdio: "ignore" });
+ windowsHide: true, detached: true, stdio: "ignore",
+ ...(envOverride && Object.keys(envOverride).length ? { env: { ...process.env, ...envOverride } } : {}) });
   child.unref();
   return { pid: child.pid ?? 0 };
 }
@@ -518,11 +519,19 @@ async function runnerLaunch(stCli: string, argv: string[], extraEnv?: Record<str
     .map((k) => [k, process.env[k]])
     .filter(([, v]) => typeof v === "string" && v !== "")
     .map(([k, v]) => `${k}=${v}`);
+  // Every launcher path must carry the same env: the directory-defining keys AND the
+  // caller's extraEnv. The user-manager path used to drop extraEnv entirely, so a
+  // non-root host (the common case) started the assistant without
+  // SERVICE_TUNNELS_CONFIG/CACHE and its expose step read ~/.config/service-tunnels
+  // instead of this instance's store.
+  const envPairs: Array<[string, string]> = [
+    ...dirEnv.map((kv) => [kv.slice(0, kv.indexOf("=")), kv.slice(kv.indexOf("=") + 1)] as [string, string]),
+    ...Object.entries(extraEnv || {}),
+  ];
+  const setenvFlags = envPairs.map(([k, v]) => `--setenv=${k}=${v}`);
   if (await (launchDeps.probeSudoFn || probeSudoNonInteractive)()) {
     let uid = "root";
     try { uid = userInfo().username || uid; } catch { /* keep root */ }
-    const merged = { ...Object.fromEntries(dirEnv.map((kv) => [kv.slice(0, kv.indexOf("=")), kv.slice(kv.indexOf("=") + 1)])), ...(extraEnv || {}) };
-    const setenvFlags = Object.entries(merged).map(([k, v]) => `--setenv=${k}=${v}`);
     const r = await (launchDeps.spawnRunnerFn || defaultSpawnRunner)(
       ["sudo", "-n", "systemd-run", `--unit=${unit}`, "--collect", ...props, ...setenvFlags, `--uid=${uid}`, ...full],
       {},
@@ -532,7 +541,7 @@ async function runnerLaunch(stCli: string, argv: string[], extraEnv?: Record<str
   }
   if (await (launchDeps.probeUserManagerFn || probeUserManager)()) {
     const r = await (launchDeps.spawnRunnerFn || defaultSpawnRunner)(
-      ["systemd-run", "--user", `--unit=${unit}`, "--collect", ...props, ...full],
+      ["systemd-run", "--user", `--unit=${unit}`, "--collect", ...props, ...setenvFlags, ...full],
       { env: userMgrEnv() },
     );
     if (r.code === 0) return { runner: "systemd-run" };
@@ -550,7 +559,7 @@ async function runnerLaunch(stCli: string, argv: string[], extraEnv?: Record<str
     // explicit SYSTEM principal when (and only when) that exact failure fires.
     return await windowsHandoffSpawn(full);
   }
-  const r = defaultDetachedSpawn(full);
+  const r = defaultDetachedSpawn(full, Object.fromEntries(envPairs));
   return { runner: "plain", pid: r.pid };
 }
 
@@ -614,6 +623,24 @@ function readLogTailSync(runDir: string | null, lines: number): string {
 
 /** Install form from the host's own probe (mode/supported) — the console must not
  *  guess: docker reports supported:false and gets a packaging-channel hint. */
+/** The st store this pi-web instance actually uses. service-tunnels publishes its live
+ *  instance on globalThis (same process, same object the host middleware uses), so read it
+ *  directly — an HTTP probe depends on port/basePath guesses and silently returned nothing.
+ *  Every spawned `st` gets these as SERVICE_TUNNELS_CONFIG / SERVICE_TUNNELS_CACHE so the
+ *  assistant's expose step reads the store the panel writes (~/.config/service-tunnels is
+ *  the CLI default and a DIFFERENT store). */
+function serviceTunnelsDirEnv(): Record<string, string> {
+  try {
+    const st = (globalThis as unknown as { __piServiceTunnels?: { dirs?: { configDir?: string; cacheDir?: string } } }).__piServiceTunnels;
+    const out: Record<string, string> = {};
+    if (st?.dirs?.configDir) out.SERVICE_TUNNELS_CONFIG = st.dirs.configDir;
+    if (st?.dirs?.cacheDir) out.SERVICE_TUNNELS_CACHE = st.dirs.cacheDir;
+    return out;
+  } catch {
+    return {};
+  }
+}
+
 async function readInstallMode(settings: UpdaterSettings): Promise<{ mode?: string; supported?: boolean } | null> {
   try {
     const base = process.env.PI_WEB_BASE_PATH || "";
@@ -2821,9 +2848,12 @@ const ext = {
         // buildRunArgv). SERVICE_TUNNELS_BORE_SERVER is still exported when the legacy
         // boreServer setting is present, so an older st that ignores --tunnel-set keeps
         // pointing at the right server.
-        let extraEnv = exposeMode?.startsWith("tunnel") && settings.boreServer
-          ? { SERVICE_TUNNELS_BORE_SERVER: settings.boreServer }
-          : undefined;
+        const stDirEnv = serviceTunnelsDirEnv();
+        let extraEnv: Record<string, string> | undefined = {
+          ...stDirEnv,
+          ...(exposeMode?.startsWith("tunnel") && settings.boreServer ? { SERVICE_TUNNELS_BORE_SERVER: settings.boreServer } : {}),
+        };
+        if (!Object.keys(extraEnv).length) extraEnv = undefined;
         // source page (url + title of the pi-web page the user launched from):
         // shown on the assistant status page as a clickable back-link to the origin page. Sanitized
         // to sane lengths; rides systemd-run --setenv into the assistant env.
