@@ -628,6 +628,15 @@ async function readInstallMode(settings: UpdaterSettings): Promise<{ mode?: stri
 
 
 
+/** Carry the assistant token onto a URL that did not come with one (the tunnel/portmap
+ *  address from /status is bare). Every other candidate gets `?tk=` from the probe, so a
+ *  bare public URL would land on the assistant's auth gate with no way in. */
+function withAssistantToken(url: string, token: string | null | undefined): string {
+  if (!token) return url;
+  if (/[?&]tk=/.test(url)) return url;
+  return `${url}${url.includes("?") ? "&" : "?"}tk=${encodeURIComponent(token)}`;
+}
+
 async function openLogWatcher(ctx: ExtServerContext, runDir: string | null): Promise<{ sessionId: string } | { error: string } | null> {
   try {
     type Runner = { run?: (o: Record<string, unknown>) => { ok?: boolean; sessionId?: string; error?: string } };
@@ -2898,6 +2907,11 @@ const ext = {
             exposeLastStatus = st ?? exposeLastStatus;
             const all = (st?.urls || []) as Array<{ kind?: string; url?: string }>;
             exposedUrl = all.find((u) => u.kind && u.kind !== "local") as typeof exposedUrl;
+            if (exposedUrl) {
+              const withToken = withAssistantToken(exposedUrl.url, exposeToken);
+              if (withToken !== exposedUrl.url) exposeTrace.push(`token appended for ${exposedUrl.kind}`);
+              exposedUrl = { ...exposedUrl, url: withToken };
+            }
             exposeTrace.push(
               `${(i + 1) * (tickMs / 1000)}s: ${st ? `${all.length} url(s)` : "no /status response"}` +
               `${st ? ` [${all.map((u) => u.kind ?? "?").join(",") || "none"}]` : ""}` +
