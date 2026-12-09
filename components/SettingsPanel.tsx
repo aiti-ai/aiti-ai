@@ -42,6 +42,7 @@ import { McpConfig } from "./McpConfig.tsx";
 import { ConfigButton, ConfigDetailNavigationContext, ConfigSwitch, type ConfigDetailNavigation } from "./SettingsUi.tsx";
 import { FontSettings } from "./FontSettings.tsx";
 import { HttpProxyForm } from "./HttpProxyForm.tsx";
+import { NetworkProbeForm } from "./NetworkProbeForm.tsx";
 import {
   PANEL_UI_SCALE_DEFAULT,
   PANEL_UI_SCALE_MAX,
@@ -474,6 +475,10 @@ function GeneralSettings({ sessionId, onSessionReloaded, quoteSelectionEnabled, 
 
       <section className="settings-general-section">
         <HttpProxyForm label={t("settings.httpProxy")} />
+      </section>
+
+      <section className="settings-general-section">
+        <NetworkProbeForm />
       </section>
 
       <section className="settings-general-section">

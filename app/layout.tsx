@@ -1,5 +1,6 @@
 import type { Metadata, Viewport } from "next";
 import { ConnGuard } from "@/components/ConnGuard";
+import { NetworkStatusMonitor } from "@/components/NetworkStatusMonitor";
 import { BootReconcileGate } from "@/components/BootReconcileGate";
 import { PwaRegistration } from "@/components/PwaRegistration";
 import { withBasePath } from "@/lib/base-path";
@@ -103,6 +104,7 @@ export default function RootLayout({
       <body translate="no" className="notranslate" suppressHydrationWarning>
         {children}
         <ConnGuard />
+        <NetworkStatusMonitor />
         <BootReconcileGate />
         <PwaRegistration />
         {/* crash-rescue scenario ③ (compile-time errors): dev overlay Build Error → guide the

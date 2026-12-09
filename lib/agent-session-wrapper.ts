@@ -12,6 +12,7 @@ import { randomUUID } from "crypto";
 import type { JournalEntry } from "./running-journal.ts";
 import { recordRunningEntries } from "./running-journal.ts";
 import { deriveRunOutcome, type SessionLastRun } from "./run-outcome.ts";
+import { noteProviderNetworkFailure } from "./server-internet.ts";
 import { existsSync, mkdirSync, statSync, writeFileSync } from "fs";
 import { isDeepStrictEqual } from "util";
 import { validateAgentImages } from "./image-attachments.ts";
@@ -1043,6 +1044,7 @@ export class AgentSessionWrapper {
         // retry never races this check.
         const outcome = this.lastRunOutcome();
         const failed = outcome?.status === "failed";
+        if (failed) noteProviderNetworkFailure(outcome?.error);
         const text = produced && !failed ? this.inner.getLastAssistantText() ?? "" : "";
         try {
           if (text) getExtRegistry().dispatchAgentSettled(this.sessionId, text);

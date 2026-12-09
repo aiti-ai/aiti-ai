@@ -25,6 +25,8 @@
 // onBackendConnChange):
 //   window.addEventListener("piwe-conn-starve", (e) => { e.detail.starved ... })
 
+import { noteSameOriginFetchFailure, noteSameOriginFetchSuccess } from "./network-status.ts";
+
 export const STARVE_THRESHOLD_MS = 8_000;
 export const MIN_STARVE_GAP_MS = 3_000;
 /** Recovery delay: after overage requests clear, wait this long before broadcasting unstarve. An
@@ -135,8 +137,13 @@ export function installConnGuard(): void {
 
     const p = origFetch(input as RequestInfo, init);
     p.then(
-      () => settle(id),
-      () => settle(id),
+      () => { settle(id); noteSameOriginFetchSuccess(url); },
+      (err: unknown) => {
+        settle(id);
+        // AbortError = the caller cancelled (navigation/unmount), not a connectivity signal.
+        const name = typeof err === "object" && err !== null ? (err as { name?: unknown }).name : undefined;
+        if (name !== "AbortError") noteSameOriginFetchFailure(url);
+      },
     );
     return p;
   }) as typeof window.fetch;

@@ -8,6 +8,7 @@ import {
 import { getRunningHandleIds } from "@/lib/session/handle-store";
 import { getBridgeRunningIds } from "@/lib/session/bridge-running";
 import { ensureRunningBroadcast } from "@/lib/running-broadcast";
+import { ensureServerInternetBroadcast, getServerInternetState } from "@/lib/server-internet";
 import { getSessionUiStateRevision } from "@/lib/session-ui-state";
 import { getSessionIdsWithUnsettledSubagentRuns } from "@/lib/subagent-runtime";
 
@@ -36,10 +37,13 @@ export async function GET() {
   // this guards against deployment-shape differences — idempotent O(1). See
   // lib/running-broadcast.ts)
   ensureRunningBroadcast();
+  // Same fallback for the server-internet broadcast (idempotent).
+  ensureServerInternetBroadcast();
   return NextResponse.json(
     {
       sessionListVersion: getSessionListVersion(),
       runningSessionIds: runningSessionIds(),
+      serverInternet: getServerInternetState(),
       awaitingInputSessionIds: getAwaitingInputRpcSessionIds(),
       completionNotificationSuppressedSessionIds: getCompletionNotificationSuppressedRpcSessionIds(),
       subagentsActiveSessionIds: getSessionIdsWithUnsettledSubagentRuns(),
