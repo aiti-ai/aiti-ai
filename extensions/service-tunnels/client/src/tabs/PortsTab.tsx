@@ -633,6 +633,14 @@ export function AuthExposeSection({ port, t, openInNewTab, exposes, onStopExpose
   const [probing, setProbing] = useState(false);
   const modeAllowsTunnel = mode === "tunnel" || mode === "both";
 
+  // A preset (typically the last used one) can restore a mode this host hides. The <select> then shows
+  // the first remaining option (tunnel) while the state stays "proxy" — the UI *looks* like
+  // tunnel mode but every tunnel-only field (protocol / provider / params) disappears. Coerce
+  // the state to an allowed mode so what is rendered matches what will be submitted.
+  if (excludeModes && excludeModes.includes(mode)) {
+    setTimeout(() => setMode("tunnel"), 0);
+  }
+
   const applyPresetConfig = (cfg: {
     provider: string | null;
     tunnel: string;
