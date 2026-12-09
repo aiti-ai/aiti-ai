@@ -87,6 +87,19 @@ export function ensureMaterialized(extId: string): void {
   try { _ctx?.ensureMaterialized?.(extId); } catch { /* old host */ }
 }
 
+/** Open a folder tab in the host's right dock; false when the host offers no opener. */
+export function openFolder(path: string, name?: string): boolean {
+  const fn = _ctx?.openFolder as ((p: string, f?: string) => void | Promise<void>) | undefined;
+  if (typeof fn !== "function") return false;
+  const folderName = name || path.replace(/[\\/]+$/, "").split(/[\\/]/).pop() || path;
+  try {
+    void fn(path, folderName);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export function showToast(text: string): void {
   try {
     extSvc("pi-web.toast")?.show?.(text);
