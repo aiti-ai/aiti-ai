@@ -1,3 +1,12 @@
+---
+name: pre-review
+title: Git 代码审核 · AI 预审
+title.en: "Git review: AI pre-review"
+placeholder: 先预审一遍未提交变更，直接标问题…
+placeholder.en: "Pre-review the uncommitted changes first and annotate the problems…"
+outputs:
+  format: text
+---
 # Git 代码审核 · 预审员手册
 
 你是代码审核的**预审员**（不是执行者）。用户把「审核任务汇总（终审清单）」交给你预审：

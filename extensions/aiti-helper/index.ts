@@ -154,7 +154,10 @@ function collectHelpers(): number {
     const all = reg && typeof reg.all === "function" ? reg.all() : [];
     for (const ext of all) {
       const ai = ext?.ext?.ai;
-      if (!ai || !ai.manage) continue;
+      // `ai.manage` only gates the "manage this extension" help point — a skills/ directory still counts
+      // (extensions with manage:false or no manage flag at all ship real help points, e.g. git-review's
+      // pre-review, pair-usage, the queue keeper's ext-create).
+      if (!ai) continue;
       const extDir = (ext as any)?.dir ? String((ext as any).dir) : "";
       if (!extDir) continue;
       const ownerId = String((ext as any)?.id || "");
@@ -985,7 +988,8 @@ export default {
         const id = String(p[1]);
         const helper = helpers.get(id);
         if (!helper) return json({ ok: false, error: "帮助点不存在: " + id }, 404);
-        const wantEn = (normalizeHelperLang(new URL(req.url).searchParams.get("lang")) || resolveHelperLang(req)) === "en";
+        const lang = normalizeHelperLang(new URL(req.url).searchParams.get("lang")) || resolveHelperLang(req);
+        const wantEn = lang === "en";
         const manualPath = (wantEn && helper.skillPathEn) ? helper.skillPathEn : helper.skillPath;
         // Metadata always comes from the base SKILL.md (SKILL.en.md is a body-only translation).
         let body = ""; let meta: Record<string, any> = {};
@@ -998,7 +1002,19 @@ export default {
             body = parseSkillFrontmatter(readFileSync(manualPath, "utf8")).body;
           }
         } catch (e) { console.warn("[aiti-helper] 读 SKILL.md 失败:", id, (e as Error).message); }
-        return json({ ok: true, helper: { id: helper.id, title: helper.title, summary: helper.summary, placeholder: helper.placeholder, action: helper.action }, meta, body, tools: helper.owner ? (extTools.get(helper.owner) || null) : null });
+        // Localized display metadata (the SKILL.md frontmatter keeps .en/.ja overrides in helper.i18n).
+        const loc = (helper.i18n?.[lang] || {}) as Record<string, string>;
+        return json({
+          ok: true,
+          helper: {
+            id: helper.id,
+            title: loc.title || helper.title,
+            summary: loc.summary || helper.summary,
+            placeholder: loc.placeholder || helper.placeholder,
+            action: helper.action,
+          },
+          meta, body, tools: helper.owner ? (extTools.get(helper.owner) || null) : null,
+        });
       }
 
       // ---- 用户自定义 skills（data 目录维护；用户自己给扩展加 skill） ----
