@@ -397,6 +397,9 @@ let serverCtx: ExtServerContext | null = null;
  *  consumer - the panel, another extension's service card - can offer "view launch log"
  *  without repeating the launch. */
 let lastLaunch: { cmdSessionId?: string; port?: number; at: string; stillStarting?: boolean } | null = null;
+/** Candidate addresses of the most recent launch (already carry ?tk=). The operator's first move
+ *  is to click one of these — expose only exists for when none of them opens from where they are. */
+let lastAssistantUrls: Array<{ url: string; reachable?: boolean; source?: string }> = [];
 let lastLaunchRebuildAt = 0;
 /** Test injection point: all three external effects of the launch pipeline are replaceable. */
 export function setLaunchDeps(d: LaunchDeps): void {
@@ -2079,6 +2082,10 @@ const ext = {
       // buttons in other panels). The id lives in memory, so a reload/restart used to make
       // the entry vanish while the assistant kept running; when an assistant is still locked
       // in, re-open the watcher from the lock's run dir so the button comes back.
+      if (seg === "assistant-urls" && method === "GET") {
+        return jsonResponse({ port: lastLaunch?.port ?? readLock()?.port ?? null, urls: lastAssistantUrls });
+      }
+
       if (seg === "last-launch" && method === "GET") {
         // Rebuild at most once per 30s: the panel re-reads this on every focus/action,
         // and each rebuild would otherwise spawn another tail session when the watcher
@@ -2807,6 +2814,7 @@ const ext = {
           const tk = assistantToken(lock);
           const browserHost = req.headers.get("host");
           const urls = await (launchDeps.probeCandidatesFn || defaultProbeCandidates)(lock.port!, tk, browserHost);
+          lastAssistantUrls = urls as typeof lastAssistantUrls;
           if (exposedUrl) urls.unshift({ url: exposedUrl.url, reachable: true, source: "expose" } as any);
           const rec = urls.find((u) => u.reachable);
           return jsonResponse({

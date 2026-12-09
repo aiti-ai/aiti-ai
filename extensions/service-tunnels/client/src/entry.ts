@@ -333,8 +333,23 @@ export default function register(ctx: {
   function LaunchCardSlot() {
     const st = usePresent(LAUNCH_KEY);
     const { t } = useI18nShim();
-    if (st !== "floating") return null;
-    return h(LaunchCard, { t, onClose: () => closePanel(LAUNCH_KEY) });
+    // Belt and braces: closePanel drives the float state machine, but the card must disappear
+    // even if that call is a no-op in the current host — otherwise "关闭并停止" stops the
+    // assistant and leaves a dead window on screen.
+    const [dismissed, setDismissed] = useState(false);
+    useEffect(() => { if (st === "floating") setDismissed(false); }, [st]);
+    if (st !== "floating" || dismissed) return null;
+    return h(LaunchCard, {
+      t,
+      onClose: () => {
+        setDismissed(true);
+        try { closePanel(LAUNCH_KEY); } catch { /* ignore */ }
+        // Physical guarantee: whatever the float state machine does, the window must be gone
+        // once the operator pressed "关闭并停止". The aiti-float enhancer re-adopts nothing here
+        // because the node leaves the DOM.
+        try { document.querySelector('[data-launch-card="1"]')?.remove(); } catch { /* ignore */ }
+      },
+    });
   }
   ctx.registerItems("dialogs", [{ id: "launch", render: LaunchCardSlot }]);
   // composerTools: service-ports entry next to the timeline / run-status buttons (the static
