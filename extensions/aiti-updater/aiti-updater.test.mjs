@@ -1167,7 +1167,7 @@ test("POST launch: sudo and user manager both unavailable → plain detached", a
   fs.rmSync(path.join(sandbox, "updater-settings.json"), { force: true });
 });
 
-test("POST launch: no generatable config → 400; not-ready → 502", async () => {
+test("POST launch: no generatable config → 400; not-ready → 504 (still starting)", async () => {
   // no settings.upgradeConfig AND no discoverable install → nothing generable
   const prev = process.env.PI_WEB_PKG_DIR;
   delete process.env.PI_WEB_PKG_DIR;
@@ -1181,9 +1181,13 @@ test("POST launch: no generatable config → 400; not-ready → 502", async () =
     });
     sandboxWrite("updater-settings.json", JSON.stringify({ upgradeConfig: path.join(sandbox, "upg.json"), stCli: "/fake/st-cli" }));
     const res2 = await api("POST", "launch", {}, { configDir: sandbox });
-    assert.equal(res2.status, 502);
+    // 504, not 502: the assistant may simply still be booting (first-run reconcile, prefetch),
+    // so the body says so and points at where to watch instead of claiming a hard failure.
+    assert.equal(res2.status, 504);
     const j2 = await res2.json();
-    assert.equal(j2.error, "assistant did not become ready in 20s");
+    assert.match(j2.error, /^assistant not ready after \d+s$/);
+    assert.equal(j2.stillStarting, true);
+    assert.ok(j2.hint, "a timeout must tell the operator where to look");
   } finally {
     resetLaunchDeps();
     if (prev !== undefined) process.env.PI_WEB_PKG_DIR = prev;
@@ -2125,5 +2129,38 @@ test("resolveSettings 透传 tunnelParams（否则消费方永远拿到 undefine
     assert.ok(argv.includes("--tunnel-set"), "参数必须一路进到 argv");
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("launch 通过 aiti-cmd：输出进终端会话并回传 sessionId", async () => {
+  const prev = process.env.PI_WEB_PKG_DIR;
+  delete process.env.PI_WEB_PKG_DIR;
+  try {
+    sandboxWrite("updater-settings.json", JSON.stringify({
+      upgradeConfig: path.join(sandbox, "upg.json"),
+      stCli: "/fake/st-cli",
+      launchTimeoutMs: 1234,
+    }));
+    let ranArgs = null;
+    const ctx = { configDir: sandbox, services: { get: (n) => (n === "aiti-cmd.runner" ? {
+      run: (o) => { ranArgs = o; return { ok: true, sessionId: "cmd-42" }; },
+    } : undefined) } };
+    setLaunchDeps({
+      // aiti-cmd path must not touch the detached spawn
+      spawnRunnerFn: async () => { throw new Error("must not spawn when aiti-cmd is available"); },
+      waitForReadyFn: async () => null, // simulate the slow/missed-event case
+    });
+    const res = await api("POST", "launch", {}, ctx);
+    assert.equal(res.status, 504, "timeout keeps its own status");
+    const j = await res.json();
+    assert.equal(j.cmdSessionId, "cmd-42", "the terminal session must be reported even on timeout");
+    assert.equal(j.runner, "aiti-cmd");
+    // aiti-cmd's runner signature: ONE shell command string (`command`), not cmd+args
+    assert.ok(ranArgs && typeof ranArgs.command === "string", "the command went through aiti-cmd.run");
+    assert.match(ranArgs.command, /upgrade run/);
+  } finally {
+    resetLaunchDeps();
+    if (prev !== undefined) process.env.PI_WEB_PKG_DIR = prev;
+    fs.rmSync(path.join(sandbox, "updater-settings.json"), { force: true });
   }
 });
