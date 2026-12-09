@@ -25,6 +25,7 @@
 import type { AgentMessage, SessionEntry } from "../types.ts";
 import type { SessionCapabilities, SessionHandle } from "./types.ts";
 import { UnsupportedCapabilityError } from "./types.ts";
+import { INITIAL_STREAMING_STATE, streamReducer, type ClientAssistantMessageEvent, type StreamingState } from "../streaming-message.ts";
 import { queryProviderQuotaSnapshot } from "./provider-quota.ts";
 import { normalizeToolCalls } from "../normalize.ts";
 import { parseExternalEntryId } from "../external-session-paging.ts";
@@ -189,6 +190,10 @@ export class HandleSessionAdapter implements WrappedSessionLike {
   private backendDeadReason: string | null = null;
   private partialText = "";
   private partialActive = false;
+  /** Partial assistant message maintained with the client's reducer (thinking / text
+   *  blocks by contentIndex): the fallback snapshot for backends that keep no
+   *  in-flight segment of their own (see getStreamingMessage). */
+  private streamState: StreamingState = INITIAL_STREAMING_STATE;
   private lastModel: { id: string; provider: string } | undefined;
   private pendingAsks: unknown[] = [];
 
@@ -394,10 +399,32 @@ export class HandleSessionAdapter implements WrappedSessionLike {
       if (reason) this.backendDeadReason = reason;
     }
 
-    // Rebuild a partial assistant message from deltas (snapshot source).
+    // Rebuild a partial assistant message from deltas (snapshot source). The
+    // reducer is the client's own: *_start/*_delta events carry a contentIndex,
+    // and only the message_start snapshot seeds the block array (text and
+    // thinking each occupy their own block, so a reload mid-thinking renders it).
     if (type === "message_start" && (event.role ?? "assistant") === "assistant") {
       this.partialText = "";
       this.partialActive = true;
+      const message = (event as { message?: unknown }).message;
+      const seed = message && typeof message === "object"
+        ? message
+        : {
+          role: "assistant",
+          content: [],
+          model: this.lastModel?.id ?? "",
+          provider: this.lastModel?.provider ?? "",
+        };
+      this.streamState = streamReducer(INITIAL_STREAMING_STATE, { type: "snapshot", message: seed as AgentMessage });
+    }
+    if (type === "message_update") {
+      const deltaEvent = (event as { assistantMessageEvent?: unknown }).assistantMessageEvent;
+      if (deltaEvent && typeof deltaEvent === "object") {
+        this.streamState = streamReducer(this.streamState, {
+          type: "delta",
+          event: deltaEvent as ClientAssistantMessageEvent,
+        });
+      }
     }
     if (type === "message_update" && typeof event.delta === "string") {
       this.partialText += event.delta;
@@ -415,8 +442,14 @@ export class HandleSessionAdapter implements WrappedSessionLike {
             : undefined;
       if (finalText !== undefined && this.partialActive) this.partialText = finalText;
       this.partialActive = false;
+      // A card's message_end closes the host's streaming bubble (same as the
+      // client reducer's `end`); the next segment reopens with message_start.
+      this.streamState = INITIAL_STREAMING_STATE;
     }
-    if (type === "agent_settled") this.partialActive = false;
+    if (type === "agent_settled" || type === "agent_end") {
+      this.partialActive = false;
+      this.streamState = INITIAL_STREAMING_STATE;
+    }
 
     if (type === "model_select" && event.model) {
       this.lastModel = event.model as { id: string; provider: string };
@@ -534,6 +567,14 @@ export class HandleSessionAdapter implements WrappedSessionLike {
   }
 
   get streamingMessage(): unknown {
+    // The handle's own in-flight segment is authoritative (this adapter is
+    // rebuilt per request, so it never saw what streamed before the reload).
+    const fromHandle = typeof this.handle.getStreamingMessage === "function"
+      ? this.handle.getStreamingMessage()
+      : undefined;
+    if (fromHandle) return fromHandle;
+    const tracked = this.streamState.streamingMessage;
+    if (tracked && tracked.content.length > 0) return tracked;
     if (!this.partialText) return undefined;
     return {
       role: "assistant",
@@ -872,6 +913,14 @@ export class HandleSessionAdapter implements WrappedSessionLike {
             ? String((command.reset === true && command.editEntryId ? command.editEntryId : command.entryId) ?? "")
             : String(command.entryId ?? "");
           return this.forkFileBranch(h, target || undefined);
+        }
+        // Whole-session fork for a backend whose store is not a pi file (ACP
+        // session/fork): forkSession() returns the child's composite id and the
+        // HOST route creates the child's placeholder row. No entryId = the whole
+        // session (the composer's Fork); an entry-scoped request stays unsupported.
+        if (type === "fork_branch" && !command.entryId && h.capabilities.forkSession && h.forkSession) {
+          const r = await h.forkSession();
+          return { text: undefined, cancelled: false, newSessionId: r.sessionId };
         }
         if (type === "fork_branch") this.fail(type, "forkFileBranch");
         cap("fork");

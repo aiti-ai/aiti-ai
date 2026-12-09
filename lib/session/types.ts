@@ -79,6 +79,14 @@ export interface SessionCapabilities {
   /** Fork the session from an entry into a new session file. */
   fork: boolean;
   /**
+   * Copy the WHOLE session into a new backend session (the composer's Fork) — for
+   * backends whose store is not a pi session file. The backend returns the child's
+   * composite id; the host creates the child's placeholder row. Capability name ==
+   * method name. Intentionally not in FULL_CAPABILITIES: a backend without the
+   * method must not advertise it.
+   */
+  forkSession?: boolean;
+  /**
    * `fork` / `fork_branch` are a FILE-level branch copy, executed by the host: the
    * branch up to the target is written to a new session file and the backend process
    * is never asked (it keeps running on the source). pi spawn: its RPC fork moves the
@@ -517,6 +525,16 @@ export interface SessionHandle {
   followUp?(text: string, images?: unknown[]): Promise<void>;
   /** @capability getMessages */
   getMessages?(): Promise<unknown[]>;
+  /**
+   * The assistant reply being streamed right now, as a partial message with the
+   * content blocks produced so far (thinking / text / tool calls). The SSE
+   * reconnect snapshot reads it, so a page that reloads mid-reply keeps what has
+   * already streamed — thinking exists only in the live stream, so without it a
+   * refresh loses that block. Backends that do not keep an in-flight segment omit
+   * this; the host adapter then rebuilds a partial message from the events it saw
+   * since the stream opened.
+   */
+  getStreamingMessage?(): unknown;
   /** Optional: replace this handle's in-memory history with a fuller snapshot
    *  captured from the previous hosting process (switch/session restart). */
   restoreHistory?(messages: unknown[]): void;
@@ -530,6 +548,8 @@ export interface SessionHandle {
   setThinkingLevel?(level: string): void;
   /** @capability fork */
   fork?(entryId: string, opts?: { reset?: boolean; editEntryId?: string }): Promise<{ cancelled: boolean; newSessionFile?: string }>;
+  /** @capability forkSession */
+  forkSession?(): Promise<{ sessionId: string }>;
   /** @capability renameSession */
   setSessionName?(name: string): void;
   /** @capability compact */
