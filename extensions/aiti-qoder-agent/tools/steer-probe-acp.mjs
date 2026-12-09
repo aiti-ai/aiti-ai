@@ -64,7 +64,12 @@ import { dirname, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { fileURLToPath } from "node:url";
 
-import { extDir } from "@aiti-ai/ext-shared/paths";
+// Plain `node` cannot import the shared TypeScript module (type stripping is refused inside
+// node_modules); jiti transpiles it so the probe resolves dirs exactly like the extension does.
+import { createJiti } from "jiti";
+const jiti = createJiti(import.meta.url);
+const sharedPaths = await jiti.import("@aiti-ai/ext-shared/paths");
+const resolveExtDir = sharedPaths.extDir;   // static import is impossible: .ts under node_modules
 
 const here = dirname(fileURLToPath(import.meta.url));
 const argv = process.argv.slice(2);
@@ -89,11 +94,13 @@ const metaPriority = (() => {
 const stateDir = opt("state-dir", null)
   ? resolve(opt("state-dir", ""))
   // 与扩展 ctx.stateDir 同约定（探针脚本没有 ctx）
-  : extDir("aiti-qoder-agent").state;
+  : resolveExtDir("aiti-qoder-agent").state;
 
 // Windows-safe dynamic imports: bare `D:\...` paths are invalid ESM specifiers.
 const { AcpRpc } = await import(pathToFileURL(join(here, "..", "qoder-acp.ts")).href);
-const { resolveQoderCli, qoderLoginBin } = await import(pathToFileURL(join(here, "..", "login-driver.ts")).href);
+// login-driver.ts pulls @aiti-ai/ext-shared/exec-async (.ts, node_modules) — load it through jiti
+// so the whole chain is transpiled instead of tripping Node's node_modules type-stripping refusal.
+const { resolveQoderCli, qoderLoginBin } = await jiti.import(join(here, "..", "login-driver.ts"));
 const gate = await import(pathToFileURL(join(here, "..", "steer-gate.ts")).href);
 
 const cli = opt("cli", "") || resolveQoderCli(variant) || qoderLoginBin(variant);

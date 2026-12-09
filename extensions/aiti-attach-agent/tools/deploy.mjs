@@ -36,8 +36,8 @@ import { homedir } from "node:os";
 import { execFileSync } from "node:child_process";
 import { defaultSettingsFiles, findPluginEntry, isGeneratedLegacyDir } from "../registration-guard.mjs";
 import { notifyReconcile } from "@aiti-ai/ext-shared/reconcile-deps";
-import { agentDir } from "@aiti-ai/ext-shared/paths";
 import { deployTrees } from "@aiti-ai/ext-shared/deploy-target";
+import { createJiti } from "jiti";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const pkg = resolve(here, "..");                       // extensions/aiti-attach-agent
@@ -45,7 +45,12 @@ const repo = resolve(pkg, "..", "..");                 // aiti-ai repo root
 const coreBridge = resolve(repo, "packages", "aiti-devtools-core", "src", "bridge.ts");
 const piPkg = resolve(repo, "packages", "aiti-devtools-pi");
 const bundleSrc = resolve(piPkg, "dist", "aiti-devtools-pi.js");
-const piAgentRoot = agentDir();
+// Path resolvers live in the shared TypeScript module, which plain `node` cannot import from
+// node_modules (type stripping is refused there); jiti transpiles it so the deploy script and the
+// runtime agree on every directory rule (PI_CODING_AGENT_DIR, ~, file: URLs, Windows shells).
+const sharedPaths = await createJiti(import.meta.url).import("@aiti-ai/ext-shared/paths");
+const resolveAgentDir = sharedPaths.agentDir;   // static import is impossible: .ts under node_modules
+const piAgentRoot = resolveAgentDir();
 const tuiDir = join(piAgentRoot, "extensions", "pi-web-bridge");
 const webDirs = deployTrees("aiti-attach-agent").map((t) => t.dir);
 const coreDirs = deployTrees("aiti-devtools").map((t) => t.dir);
