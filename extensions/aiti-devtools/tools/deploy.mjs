@@ -21,7 +21,9 @@ import { execFileSync, execSync } from 'node:child_process';
 import { deployCommit } from '@aiti-ai/ext-shared/deploy-commit';
 import { notifyReconcile } from '@aiti-ai/ext-shared/reconcile-deps';
 
-import { devExtensionsRepo, devWebRoot, prodExtensionsRepo, prodWebRoot } from "@aiti-ai/ext-shared/paths";
+// Plain-node deploy scripts may only import .mjs subpaths (Node refuses TS stripping under node_modules);
+// these four resolvers live in deploy-target.mjs (the tooling twin of paths.ts).
+import { devExtensionsRepo, devWebRoot, prodExtensionsRepo, prodWebRoot } from "@aiti-ai/ext-shared/deploy-target";
 
 // 容忍拷贝：发布仓（aiti-ai）的 packages/aiti-devtools-core 镜像不含 pair 三件
 // (pair.ts / pair-client.js) — skipped when missing in npm/docker form (pair.html retired: phone entry = workbench deep link ?pair=1),
