@@ -12,6 +12,7 @@ outputs:
     title: 显示标题（必填）
     summary: 一句话说明（可选）
     body: 完整手册正文（frontmatter 之外的 SKILL.md 内容，必填）
+    bodyEn: 英文手册正文（可选；随扩展分发/要分享给英文用户的 skill 写一份，落 SKILL.en.md）
 action:
   type: api
   method: POST
@@ -22,6 +23,7 @@ action:
     title: title
     summary: summary
     body: body
+    bodyEn: bodyEn
 ---
 
 # skill-manage · 新增/修改 skill
@@ -37,6 +39,7 @@ action:
    - `title`：用户可见的显示名（如「AI 帮我归档旧会话」）
    - `summary`：一句话说明
    - `body`：正文手册——完整、可执行的指令（任务说明、需要调用的 API 及路径、输出 JSON 格式、落地动作），用中文写。
+   - `bodyEn`：`body` 的英文版（可选）——随扩展分发、或要给英文界面用户用的 skill 补一份；界面语言为英文时 ai-helper 读 `SKILL.en.md`。只给自己用的私人 skill 可略。
 4. 只输出 JSON，不闲聊：
 
 ```json
@@ -45,8 +48,9 @@ action:
   "owner": "扩展id 或留空",
   "title": "显示标题",
   "summary": "一句话说明",
-  "body": "完整手册正文（多行文本）"
+  "body": "完整手册正文（多行文本）",
+  "bodyEn": "英文手册正文（可选）"
 }
 ```
 
-落地：前端通过 `POST {basePath}/api/extensions/aiti-helper/user-skills` 写入 data 目录（skill 存 `data/aiti-helper/user-skills/<name>/SKILL.md`，不打到任何扩展的部署目录）。修改已存在的 skill 可先 GET `/user-skills` 看现有内容，再给出完整新版 body。
+落地：前端通过 `POST {basePath}/api/extensions/aiti-helper/user-skills` 写入 data 目录（skill 存 `data/aiti-helper/user-skills/<name>/SKILL.md`，英文手册存同目录 `SKILL.en.md`，不打到任何扩展的部署目录）。修改已存在的 skill 可先 GET `/user-skills` 看现有内容，再给出完整新版 body。

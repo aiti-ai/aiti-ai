@@ -43,8 +43,10 @@ const extRepo = prodExtensionsRepo();
 
 for (const extDir of targets) {
   mkdirSync(extDir, { recursive: true });
-  // 服务端源码：index.ts（入口）+ result-store.ts（结果状态机，index 相对 import；jiti 原地解析同目录）
-  for (const f of ["index.ts", "result-store.ts"]) {
+  // Server sources: index.ts (entry) + result-store.ts (result state machine) + prompt-i18n.ts / prompt-build.ts
+  // (prompt wrapper + assembly). All are imported relative to index and resolved by jiti in this directory —
+  // missing any one of them makes the deployed extension fail to load.
+  for (const f of ["index.ts", "result-store.ts", "prompt-i18n.ts", "prompt-build.ts"]) {
     copyFileSync(resolve(root, f), resolve(extDir, f));
     console.log("[deploy] 源码 → " + resolve(extDir, f));
   }

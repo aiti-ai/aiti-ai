@@ -14,6 +14,8 @@
 import { mkdirSync, appendFileSync, readFileSync, writeFileSync, existsSync, rmSync } from "node:fs";
 import { join, dirname } from "node:path";
 import { createResultStore, type InvokeEntry, type InvokeOrigin, type ResultStore } from "./result-store.ts";
+import { enSkillPath, normalizeHelperLang, promptStrings, resolveHelperLang } from "./prompt-i18n.ts";
+import { buildHelperPrompt } from "./prompt-build.ts";
 
 let configDir = "";
 
@@ -185,6 +187,8 @@ function collectHelpers(): number {
           outputs: meta.outputs || undefined,
           action: meta.action || undefined,
           skillPath: skillFile,
+          // Optional English manual next to SKILL.md; served when the UI locale is English.
+          skillPathEn: existsSync(enSkillPath(skillFile)) ? enSkillPath(skillFile) : undefined,
           owner: ownerId,   // 归属扩展 id（用户自定义 skill 用 user:true + owner）
           ownerTools: ot && ot.total > 0 ? { total: ot.total, pending: ot.pending } : undefined,
         });
@@ -257,7 +261,8 @@ function collectUserSkills(): void {
       outputs: meta.outputs || undefined,
       action: meta.action || undefined,
       skillPath: skillFile,
-      user: true,          // 用户自定义（非扩展声明）
+      skillPathEn: existsSync(enSkillPath(skillFile)) ? enSkillPath(skillFile) : undefined,
+      user: true,          // user-defined (not declared by an extension)
       owner: s.owner,      // 归属扩展 id（缺省 aiti-helper）
     });
   }
@@ -708,34 +713,25 @@ export default {
     /** 全功能 AI 调用：新建 agent session → 总线 result 帧交付结果（/result 仅快照） */
     async api(req, ctx) {
       const p = ctx.path || [];
-      if (!configDir) return json({ ok: false, error: "扩展未初始化" }, 500);
+      if (!configDir) return json({ ok: false, error: promptStrings(resolveHelperLang(req)).errNotInit }, 500);
       if (req.method === "OPTIONS") return new Response(null, { status: 204 });
 
       // POST /invoke → 新建全功能 session → 等 onAgentSettled → 返回 text
       if (p[0] === "invoke" && p.length === 1 && req.method === "POST") {
         const body = await req.json().catch(() => null);
-        if (!body || !body.message) return json({ ok: false, error: "需要 message" }, 400);
+        // Prompt language follows the UI locale (pi-locale cookie); `body.lang` overrides.
+        const lang = resolveHelperLang(req, body);
+        const S = promptStrings(lang);
+        if (!body || !body.message) return json({ ok: false, error: S.errNoMessage }, 400);
 
         const sessionCtx = body.sessionCtx || {};
         const cwd = sessionCtx.cwd || body.cwd;
-        if (!cwd) return json({ ok: false, error: "无法确定工作目录：当前页面没有活跃会话，且默认工作目录（/api/default-cwd）也获取失败。请先打开一个会话或工作目录后重试。" }, 400);
+        if (!cwd) return json({ ok: false, error: S.errNoCwd }, 400);
 
         // 推断 API base（server 端自请求走本机端口 + basePath）：详见 resolveApiBase
         const { localOrigin, basePath } = resolveApiBase(req);
 
-        // ---- 组装上下文提示词（只告诉新 session 来源 ID/环境，不读历史——AI 自己用工具读）----
-        const ctxLines = [
-          "[发起上下文]",
-          sessionCtx.sessionId ? "来源会话 ID: " + sessionCtx.sessionId : "",
-          sessionCtx.sessionName ? "来源会话名: " + sessionCtx.sessionName : "",
-          "工作目录: " + cwd,
-          // 发起方来源标注：pageId（如 xxx/ai）——AI 操作页面时知道用户从哪个窗口发起
-          body.sourcePageId ? "发自: " + body.sourcePageId + (body.sourceIsAiWin ? "（AI 主窗口）" : "") : "",
-          sessionCtx.model ? "来源模型: " + (sessionCtx.model.provider || "?") + "/" + (sessionCtx.model.modelId || "?") : "",
-          sessionCtx.isStreaming ? "来源会话状态: 正在运行中（streaming）" : "",
-          body.contextLabel ? "触发场景: " + body.contextLabel : "",
-        ].filter(Boolean);
-
+        // ---- Context + prompt assembly (pure function in prompt-build.ts; language follows the UI locale) ----
         // 安全网（对标 etckeeper Pre-Invoke）：AI 即将操作（可能改配置/扩展），先让 aiti-configs 固化现场——
         // 改坏可回滚。fire-and-forget 不阻塞 invoke。basePath/localOrigin 已在上方推断。
         try {
@@ -750,51 +746,28 @@ export default {
 
         // 多轮追问上下文：prevTurns = [{ message, result, system? }] 之前几轮的要求与回复
         const prevTurns = Array.isArray(body.prevTurns) ? body.prevTurns.slice(-5) : [];
-        let prevTurnsText = "";
-        if (prevTurns.length) {
-          prevTurnsText = prevTurns.map((t, i) =>
-            "第" + (i + 1) + "轮\n用户要求：" + (t.message || "") + "\nAI 回复：" + String(t.result || "").slice(0, 4000)
-          ).join("\n\n");
-        }
 
-        const systemPrompt = (body.system || "你是 pi-web 扩展的 AI 助手。根据用户要求完成任务，可以读写文件、执行命令、调用工具。如果上下文给了来源会话 ID，你可以用工具读取该会话的历史消息来理解当前对话内容。" +
-          "\n\n[与用户交互] 你可以用 aiti_user_* 工具与用户交互：aiti_user_choose（给候选项让用户选）、aiti_user_input（请用户输入文本）、aiti_user_confirm（向用户确认是/否）、aiti_user_pick_element（请用户点选页面元素）、aiti_user_notify（非阻塞通知）。当用户请求信息不足（如只说『列出所有 session 让我选择』却没给具体条件/范围）、需要在候选项中做选择、或需要用户确认时，主动调用这些工具向用户继续收集信息，而不是猜测或直接放弃——先读出候选列表（如 session 列表），再用 aiti_user_choose 把选项列给用户选。") +
-          "\n\n" + ctxLines.join("\n") +
-          (prevTurnsText ? "\n\n[之前的对话历史]（用户对结果不满意时追加要求，请延续这些要求调整你的输出）\n" + prevTurnsText : "");
         // 帮助点手册：优先 skill 文件（只注入一行绝对路径，AI 用 read 工具按需阅读，不内联长 system）；
         // 无 skill 文件时回退内联 system。三部分注入：手册位置一句话 + 上下文(cwd/sessionId) + 用户要求。
         if (body.helperId) collectHelpers();  // 兜底：确保其他扩展的 ai.helpers 已聚合（reload 后扩展加载顺序不定）
         const helper = body.helperId ? helpers.get(String(body.helperId)) : undefined;
-        let helperIntro = "";
-        if (helper && helper.skillPath) {
-          helperIntro = "\n\n[帮助点手册]\n本次帮助点：" + (helper.title || helper.id) +
-            "\n手册文件：" + helper.skillPath +
-            "\n请先用 read 工具完整阅读该手册文件，严格按其中定义的任务、输出格式、落地动作完成用户请求（若手册要求先调用某个 API 读取数据，务必照做）。";
-        }
-        const finalSystem = (systemPrompt + helperIntro).split("<basePath>").join(basePath || "");
-        const fullMessage = finalSystem + "\n\n---\n[用户请求]\n" + body.message;
 
-        // fill 帮助点：注入回填工作流提示词（指导 AI 用 self_ui + form_fill 把结果直接操作到扩展弹窗表单）
-        let fillGuide = "";
-        if (body.helperId) {
-          const helper2 = helpers.get(String(body.helperId));
-          if (helper2 && helper2.action && helper2.action.type === "fill") {
-            const fieldNames = Array.isArray(helper.action.fields)
-              ? helper.action.fields.map((f) => (typeof f === "object" ? (f.label || f.key) : f)).join("、")
-              : "";
-            fillGuide = "\n\n[回填工作流——把 AI 结果直接操作到扩展弹窗表单]\n" +
-              "目标：你的结果要直接落在用户打开的弹窗表单里（不是只给 JSON 让用户自己贴），用户肉眼可见、可再改。\n" +
-              "步骤：\n" +
-              "1. 先调工具 self_ui 扫描当前打开的弹窗，拿到弹窗标题与字段清单（label/selector/type/当前值）——确认弹窗确实开着、字段名与你将输出的一致。注意：self_ui 缺省目标是 AI 主窗口 xxx/ai；若目标弹窗在宿主页/其它页面（不在 AI 主窗口），先用 aiti_bridge_status 或 aiti_page_snapshot 找到宿主页的 pageId 并传给 self_ui 的 pageId 参数。\n" +
-              "2. 按用户要求确定各字段的值" + (fieldNames ? "（本弹窗字段：" + fieldNames + "）" : "") + "。\n" +
-              "3. 调工具 form_fill 把值填入弹窗表单：fields 传 [{selector 或 label, value}]（能用 label 就用 self_ui 返回的 label，selector 更准就用 selector）；一次填完或分多次都行。\n" +
-              "4. 返回里的 filled 表示填成功几个字段；若 missed>0，说明有字段没定位到，再 self_ui 确认实际字段名/选择器后重试。\n" +
-              "5. 需要提交时调 form_fill 的 button 参数（如『保存』『确定』）点击，或 page_exec 点按钮。\n" +
-              "6. 完成后用 self_ui 或 page_exec 抽查确认值已填入（可选，确保填上了）。\n" +
-              "输出格式（务必遵守）：无论工具是否成功，最后一行输出 JSON：{ \"filled\": {\"字段名\": \"实际填入的值\"}, \"note\": \"一两句过程说明（中文）\" }。filled 是真正写入弹窗的字段名→值；若工具链不可用未填入，filled 传空对象 {} 并在 note 说明，让前端用本地回填兜底。不要输出 JSON 代码块之外的无关文本。";
-          }
-        }
-        const promptToAgent = fullMessage + fillGuide;
+        // buildHelperPrompt assembles system/context/manual path/user request/fill-back workflow;
+        // English UI + SKILL.en.md present → point at the English manual, else at the base manual plus a
+        // one-line note that the manual is in Chinese.
+        const { prompt: promptToAgent } = buildHelperPrompt({
+          lang,
+          message: String(body.message),
+          cwd: String(cwd),
+          system: body.system || null,
+          sessionCtx,
+          sourcePageId: body.sourcePageId || null,
+          sourceIsAiWin: !!body.sourceIsAiWin,
+          contextLabel: body.contextLabel || null,
+          prevTurns,
+          helper: helper || null,
+          basePath,
+        });
 
         // 帮助点预绑（通用契约）：扩展自有帮助点（owner=其他扩展）可能在建会前需要预备资源——
         // 如 aiti-git-review 的预审帮助点需在建会窗口绑定任务（工具只在建会时注入）。
@@ -860,7 +833,7 @@ export default {
           store.begin(sessionId, {
             message: body.message, helperId: body.helperId ? String(body.helperId) : null,
             placeholder: (body as any).placeholder || null, contextLabel: body.contextLabel || null,
-            system: body.system || null, turn: prevTurns.length + 1,
+            system: body.system || null, turn: prevTurns.length + 1, lang,
             model: createData.model?.modelId || null, sourceSession: sessionCtx.sessionId || null,
             startedAt: Date.now(),
           });
@@ -869,7 +842,7 @@ export default {
         } catch (e) {
           audit({ action: "invoke_error", identity: body.identity || null, error: String(e) });
           console.error("[aiti-helper] invoke failed:", e);
-          return json({ ok: false, error: "invoke failed (see server log)" }, 500);
+          return json({ ok: false, error: S.errInvokeFailed }, 500);
         }
       }
 
@@ -880,7 +853,9 @@ export default {
       // 文件重建（onAgentSession 重发→重注册句柄），始终在「原会话」上追问。onAgentSettled 到达时写历史 + 发 result 帧。
       if (p[0] === "followup" && p.length === 1 && req.method === "POST") {
         const body = await req.json().catch(() => null);
-        if (!body || !body.sessionId || !body.message) return json({ ok: false, error: "需要 sessionId + message" }, 400);
+        const lang = resolveHelperLang(req, body);
+        const S = promptStrings(lang);
+        if (!body || !body.sessionId || !body.message) return json({ ok: false, error: S.errNoFollowupArgs }, 400);
         const sessionId = String(body.sessionId);
         const { apiBase } = resolveApiBase(req);
         try {
@@ -891,11 +866,11 @@ export default {
           //   从历史恢复（表项可能不在：扩展重载/会话已回收后重开）→ 从历史记录补全 origin。
           const existing = store.get(sessionId);
           store.begin(sessionId, existing
-            ? { ...existing.origin, message: body.message, contextLabel: body.contextLabel || existing.origin.contextLabel, turn }
+            ? { ...existing.origin, message: body.message, contextLabel: body.contextLabel || existing.origin.contextLabel, turn, lang }
             : {
                 message: body.message, helperId: last?.helperId || null, placeholder: last?.placeholder || null,
                 contextLabel: body.contextLabel || last?.contextLabel || null, system: last?.system || null,
-                turn, model: last?.model || null, sourceSession: last?.sourceSession || null, startedAt: Date.now(),
+                turn, model: last?.model || null, sourceSession: last?.sourceSession || null, startedAt: Date.now(), lang,
               });
           // 续原会话：POST /api/agent/<id> {type:prompt}——活会话续、回收重建续（不新建）。
           //   streamingBehavior:followUp 防止会话仍流式时报错（排队而非拒）。预检后立返，不阻塞。
@@ -905,21 +880,21 @@ export default {
           });
           if (resp.status === 404) {
             // 会话文件已删（超 7 天）→ 确实无法续，报错让 client 回退新建
-            store.markFailed(sessionId, "原会话已被清理，无法继续追问（请重新生成）");
-            return json({ ok: false, error: "原会话已被清理，无法继续追问（请重新生成）", code: "session_gone" }, 404);
+            store.markFailed(sessionId, S.errSessionGone);
+            return json({ ok: false, error: S.errSessionGone, code: "session_gone" }, 404);
           }
           if (!resp.ok) {
             const t = await resp.text().catch(() => "");
-            store.markFailed(sessionId, "续原会话失败：" + (t.slice(0, 120) || resp.status));
-            return json({ ok: false, error: "续原会话失败：" + (t.slice(0, 120) || resp.status) }, 500);
+            store.markFailed(sessionId, S.errFollowupFailed(t.slice(0, 120) || String(resp.status)));
+            return json({ ok: false, error: S.errFollowupFailed(t.slice(0, 120) || String(resp.status)) }, 500);
           }
           audit({ action: "followup", sessionId, turn });
           return json({ ok: true, sessionId, turn, continued: true }, 202);
         } catch (e) {
-          store.markFailed(sessionId, "followup failed (see server log)");
+          store.markFailed(sessionId, S.errInvokeFailed);
           audit({ action: "followup_error", sessionId, error: String(e) });
           console.error("[aiti-helper] followup failed:", e);
-          return json({ ok: false, error: "followup failed (see server log)" }, 500);
+          return json({ ok: false, error: S.errInvokeFailed }, 500);
         }
       }
 
@@ -928,7 +903,7 @@ export default {
       //    命中 store → 结果/失败/运行中；未命中 → 回落 history（按 agentSessionId 查最新一条）。
       if (p[0] === "invoke" && p.length === 3 && p[2] === "result" && req.method === "GET") {
         const sessionId = String(p[1]);
-        const snap = store.snapshot(sessionId);
+        const snap = store.snapshot(sessionId, resolveHelperLang(req));
         if (snap.ok) return json(snap);
         if (snap.code === "no_result") return json({ ...snap, settled: true });
         if (snap.code === "running") return json({ ...snap, running: true });
@@ -1004,16 +979,23 @@ export default {
       }
 
       // GET /skill/<id> → 查看某帮助点（skill）的说明：返回 frontmatter 元数据 + SKILL.md 正文
+      //   `?lang=en` (or the pi-locale cookie) returns the SKILL.en.md body when it exists
       if (p[0] === "skill" && p.length === 2 && req.method === "GET") {
         collectHelpers();
         const id = String(p[1]);
         const helper = helpers.get(id);
         if (!helper) return json({ ok: false, error: "帮助点不存在: " + id }, 404);
+        const wantEn = (normalizeHelperLang(new URL(req.url).searchParams.get("lang")) || resolveHelperLang(req)) === "en";
+        const manualPath = (wantEn && helper.skillPathEn) ? helper.skillPathEn : helper.skillPath;
+        // Metadata always comes from the base SKILL.md (SKILL.en.md is a body-only translation).
         let body = ""; let meta: Record<string, any> = {};
         try {
           if (helper.skillPath && existsSync(helper.skillPath)) {
             const fm = parseSkillFrontmatter(readFileSync(helper.skillPath, "utf8"));
             meta = fm.meta || {}; body = fm.body;
+          }
+          if (manualPath !== helper.skillPath && manualPath && existsSync(manualPath)) {
+            body = parseSkillFrontmatter(readFileSync(manualPath, "utf8")).body;
           }
         } catch (e) { console.warn("[aiti-helper] 读 SKILL.md 失败:", id, (e as Error).message); }
         return json({ ok: true, helper: { id: helper.id, title: helper.title, summary: helper.summary, placeholder: helper.placeholder, action: helper.action }, meta, body, tools: helper.owner ? (extTools.get(helper.owner) || null) : null });
@@ -1025,7 +1007,8 @@ export default {
         if (!userSkillsLoaded) loadUserSkills();
         return json({ ok: true, skills: [...userSkills.values()].sort((a, b) => b.updatedAt - a.updatedAt) });
       }
-      // POST /user-skills → 新建 { name, owner?, title?, summary?, body? }
+      // POST /user-skills → create { name, owner?, title?, summary?, body?, bodyEn? }
+      //   bodyEn (optional) = English manual body, written to SKILL.en.md beside it (served for English UI)
       if (p[0] === "user-skills" && p.length === 1 && req.method === "POST") {
         const body = await req.json().catch(() => null);
         const name = body && body.name ? String(body.name).trim() : "";
@@ -1045,6 +1028,7 @@ export default {
         const yaml = Object.entries(meta).filter(([, v]) => v !== undefined).map(([k, v]) => `${k}: ${JSON.stringify(v)}`).join("\n");
         const content = "---\n" + yaml + "\n---\n\n" + (skillBody || (title + "\n\n（用户自定义 skill，正文待完善——可让 AI 帮你写，见「AI 帮我新增/修改 skill」帮助点）"));
         writeFileSync(join(dir, "SKILL.md"), content);
+        if (body.bodyEn && String(body.bodyEn).trim()) writeFileSync(join(dir, "SKILL.en.md"), String(body.bodyEn));
         userSkills.set(name, { id: name, name, owner, title, titleEn, summary, summaryEn, at, updatedAt: at });
         saveUserSkillsIndex();
         collectHelpers();
@@ -1079,6 +1063,12 @@ export default {
           ...carried,
         }).filter(([, v]) => v !== undefined).map(([k, v]) => `${k}: ${JSON.stringify(v)}`).join("\n");
         writeFileSync(join(dir, "SKILL.md"), "---\n" + yaml + "\n---\n\n" + (body.body !== undefined ? String(body.body) : fm.body));
+        // English manual: non-empty replaces it, an explicit empty string removes it, undefined leaves it alone.
+        if (body.bodyEn !== undefined) {
+          const enPath = join(dir, "SKILL.en.md");
+          if (String(body.bodyEn).trim()) writeFileSync(enPath, String(body.bodyEn));
+          else { try { rmSync(enPath, { force: true }); } catch { /* ignore */ } }
+        }
         saveUserSkillsIndex();
         collectHelpers();
         audit({ action: "user_skill_update", name });
