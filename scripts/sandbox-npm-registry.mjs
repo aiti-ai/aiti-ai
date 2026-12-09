@@ -13,7 +13,7 @@
 //     the systemd MainPID of the shared `verdaccio` unit. Cleanup can only kill what it started.
 //
 // Usage:
-//   node scripts/sandbox-npm-registry.mjs start  [--port 4899] [--uplink URL] [--listen ADDR]
+//   node scripts/sandbox-npm-registry.mjs start  [--port 4899] [--uplink URL] [--listen ADDR] [--dir PATH]
 //   node scripts/sandbox-npm-registry.mjs status [--port 4899]
 //   node scripts/sandbox-npm-registry.mjs stop   [--port 4899]
 //
@@ -52,7 +52,10 @@ function die(msg, code = 1) {
 if (!Number.isInteger(PORT) || PORT < 1024 || PORT > 65535) die(`invalid --port ${opt("--port")}`);
 if (PORT === SHARED_PORT) die(`${SHARED_PORT} is the shared private registry — pick another port`, 2);
 
-const DIR = join("/tmp", `aiti-sandbox-registry-${PORT}`);
+// Storage root. /tmp is fine for a throwaway run, but a long-lived test environment must
+// not lose its published test versions to a tmp cleaner — pass --dir to place it on a
+// persistent path (e.g. ~/.cache/aiti-sandbox-registry-<port>).
+const DIR = opt("--dir") || join("/tmp", `aiti-sandbox-registry-${PORT}`);
 const PIDFILE = join(DIR, "registry.pid");
 const STORAGE = join(DIR, "storage");
 const CONFIG = join(DIR, "config.yaml");
