@@ -26,7 +26,8 @@ import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join, resolve, dirname } from "node:path";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
-import { devWebRoot as devWebRootShared, prodWebRoot as webRootProd } from "@aiti-ai/ext-shared/paths";
+// The .mjs tooling twin of the shared path resolvers (plain `node` cannot load the .ts module).
+import { devWebRoot as devWebRootShared, prodWebRoot as webRootProd } from "@aiti-ai/ext-shared/deploy-target";
 // ---------- 参数 ----------
 const args = process.argv.slice(2);
 function argOf(name) {
