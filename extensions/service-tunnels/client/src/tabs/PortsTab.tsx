@@ -1362,7 +1362,13 @@ export function AuthExposeSection({ port, t, openInNewTab, exposes, onStopExpose
       {result && (result.url || result.localUrl || result.baseUrl || result.domainUrl || (result.altUrls ?? []).length > 0) && (
         <div style={{ marginTop: 8, padding: "8px 10px", borderRadius: 6, background: "var(--bg)", border: "1px solid var(--border)" }}>
           <div style={{ fontSize: 10, color: "var(--text-dim)" }}>{t("services.exposeResult")}</div>
-          {[result.url, result.localUrl, result.baseUrl, result.domainUrl, ...(result.altUrls ?? [])].filter(Boolean).map((u) => (
+          {/* Show the LIVE expose's URLs too: opening the panel on a port that is already
+              exposed used to show only a stop button with no link, so the operator could not
+              tell what they were about to stop. */}
+          {[
+            ...(result ? [result.url, result.localUrl, result.baseUrl, result.domainUrl, ...(result.altUrls ?? [])] : []),
+            ...(existing ? [existing.url, existing.localUrl, existing.baseUrl, existing.domainUrl] : []),
+          ].filter(Boolean).filter((u, i, a) => a.indexOf(u) === i).map((u) => (
             <div key={u} style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 6, marginTop: 2, minWidth: 0 }}>
               <button onClick={() => openInNewTab(u!)} title={u}
                 style={{ flex: 1, minWidth: 0, textAlign: "left", background: "var(--bg)", border: "1px solid var(--border)", borderRadius: 5, padding: "4px 8px", cursor: "pointer", fontFamily: "var(--font-mono)", fontSize: 11, color: "var(--accent)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
