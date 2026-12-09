@@ -122,7 +122,7 @@ export default function register(ctx: Record<string, unknown>) {
     const enabled = features["toolbox.show"] !== false;
     api.disposeItems?.("composerTools", ["toolbox"]);
     if (enabled) {
-      api.registerItems?.("composerTools", [{ id: "toolbox", render: ToolboxButton }]);
+      api.registerItems?.("composerTools", [{ id: "toolbox", render: ToolboxButton, meta: { label: "i18n:tb.button.label", title: "i18n:tb.button.title" } }]);
     }
   };
 
