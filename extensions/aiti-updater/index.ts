@@ -2060,55 +2060,29 @@ const ext = {
         const action = String(body.action ?? "").trim();
         const settings = resolveSettings(ctx);
         const run = resolveSelfRun();
-        const checks: Array<{ id: string; ok: boolean; detail?: string; hint?: string }> = [];
-        // Which preconditions matter depends on the action — checking all of them
-        // unconditionally made every plan look broken (no token before a launch is
-        // normal, and `install.supported` says nothing about registering a unit).
-        const needsAssistantSync = action === "rollback";           // talks to the live assistant
+        // Checks carry DATA, never prose: the panel renders them through its own i18n
+        // table, so a zh UI shows zh (the first cut shipped English hint strings that
+        // came through verbatim in the middle of a Chinese card).
+        type PlanCheck = { id: string; ok: boolean; data?: Record<string, unknown>; raw?: string };
+        const checks: PlanCheck[] = [];
         const isSelfUpgrade = action === "update";                  // st drives the package upgrade
         const isServiceOp = ["register", "restart", "stop", "unregister"].includes(action);
-        if (needsAssistantSync) {
-          const lock = readLock();
-          const token = lock ? (await assistantTokenAsync(lock)) ?? assistantToken(lock) : null;
-          checks.push({
-            id: "token",
-            ok: !!token,
-            detail: token ? "run dir .assistant-token present" : "no live assistant token",
-            hint: token ? undefined : "launch the assistant first — rollback talks to it",
-          });
-        }
         if (isSelfUpgrade) {
           const installMode = await readInstallMode(settings);
           checks.push({
             id: "install",
             ok: installMode?.supported !== false,
-            detail: `mode=${installMode?.mode ?? "unknown"} supported=${installMode?.supported ?? "unknown"}`,
-            hint: installMode?.supported === false
-              ? "not a self-upgradable install form (git/docker/packaged) — the assistant can still run and will report the exact reason; use the packaging channel to actually update"
-              : undefined,
+            data: { mode: installMode?.mode ?? "unknown", supported: installMode?.supported ?? null },
           });
         }
         if (isServiceOp) {
-          checks.push({
-            id: "unit",
-            ok: true,
-            detail: process.env.PI_WEB_UNIT ? `unit=${process.env.PI_WEB_UNIT}` : "unit name resolved at run time",
-          });
-          if (process.platform !== "win32" && typeof process.getuid === "function" && process.getuid() !== 0) {
-            checks.push({
-              id: "root",
-              ok: false,
-              detail: "not running as root (unit changes need privileges)",
-              hint: "the assistant runs it through the service manager; if it fails there, run the same st command from a root shell",
-            });
-          }
+          checks.push({ id: "unit", ok: true, data: { unit: process.env.PI_WEB_UNIT ?? null } });
+          const isRoot = !(process.platform !== "win32" && typeof process.getuid === "function" && process.getuid() !== 0);
+          checks.push({ id: "root", ok: isRoot, data: { platform: process.platform } });
         }
         let argv: string[] = [];
         let display = "";
         let note: string | undefined;
-        // Service operations run INSIDE the assistant (so the stop window and its
-        // verification stay observable) — the plan mirrors the real spawn, which is
-        // `st upgrade run --config <generated for this plan> --yes`.
         const assistPlanName: Record<string, string> = {
           register: "register-service", restart: "restart-service", stop: "stop-service", unregister: "unregister-service",
         };
@@ -2118,12 +2092,13 @@ const ext = {
             argv = buildRunArgv(settings, { config, expose: !!body.exposeMode, exposeMode: body.exposeMode as string | undefined });
             display = `${settings.stCli} ${argv.join(" ")}`;
           } catch (e) {
-            checks.push({ id: "config", ok: false, detail: String((e as Error)?.message ?? e) });
+            // raw: technical error text, deliberately untranslated
+            checks.push({ id: "config", ok: false, raw: String((e as Error)?.message ?? e) });
           }
         } else if (assistPlanName[action]) {
           argv = ["upgrade", "run", "--config", `<generated:${assistPlanName[action]}>`, "--yes"];
           display = `${settings.stCli} ${argv.join(" ")}`;
-          note = "the config is generated when the assistant starts; the assistant page shows the result";
+          note = "generated-config";
         } else if (action === "expose") {
           const mode = (body.exposeMode as string | undefined) || settings.exposeMode;
           argv = ["expose"];

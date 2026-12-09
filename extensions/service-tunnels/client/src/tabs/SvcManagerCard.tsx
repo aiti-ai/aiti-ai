@@ -413,14 +413,37 @@ const launchAssistant = async (opts: { config?: string; exposeMode?: string }) =
           {Array.isArray(plan.checks) && plan.checks.length ? (
             <div style={{ marginTop: 8 }}>
               <div style={{ color: "var(--text-dim)", marginBottom: 3 }}>{t("services.planChecks")}</div>
-              {plan.checks.map((c: any) => (
-                <div key={String(c.id)} style={{ marginBottom: 3 }}>
-                  <span style={{ color: c.ok ? "var(--ok)" : "var(--danger, #f87171)" }}>{c.ok ? "✓" : "✗"}</span>{" "}
-                  <b>{String(c.id)}</b>
-                  {c.detail ? <span style={{ color: "var(--text-dim)" }}> · {String(c.detail)}</span> : null}
-                  {c.hint ? <div style={{ color: "var(--warn, #b45309)", marginLeft: 14 }}>{String(c.hint)}</div> : null}
-                </div>
-              ))}
+              {plan.checks.map((c: any) => {
+                // The server ships data, not prose (it has no locale): every string here
+                // comes from this extension's i18n table, so a zh card stays zh.
+                const id = String(c.id);
+                const label = t(`services.check.${id}.label`);
+                const data = (c.data ?? {}) as Record<string, unknown>;
+                const stateKey = c.ok ? `services.check.${id}.ok` : `services.check.${id}.fail`;
+                const state = t(stateKey);
+                const hint = c.ok ? null : t(`services.check.${id}.hint`);
+                return (
+                  <div key={id} style={{ marginBottom: 3 }}>
+                    <span style={{ color: c.ok ? "var(--ok)" : "var(--danger, #f87171)" }}>{c.ok ? "✓" : "✗"}</span>{" "}
+                    <b>{label === `services.check.${id}.label` ? id : label}</b>
+                    {id === "unit" && !c.ok ? null : (
+                      <span style={{ color: "var(--text-dim)" }}>
+                        {" · "}
+                        {id === "unit" && data.unit
+                          ? t("services.check.unit.ok").replace("{unit}", String(data.unit))
+                          : id === "unit"
+                            ? t("services.check.unit.okRuntime")
+                            : state === stateKey
+                              ? (c.raw ? String(c.raw) : "")
+                              : state.replace("{mode}", String(data.mode ?? "?")).replace("{unit}", String(data.unit ?? ""))}
+                      </span>
+                    )}
+                    {hint && hint !== `services.check.${id}.hint` ? (
+                      <div style={{ color: "var(--warn, #b45309)", marginLeft: 14 }}>{hint}</div>
+                    ) : null}
+                  </div>
+                );
+              })}
             </div>
           ) : null}
 
@@ -435,7 +458,10 @@ const launchAssistant = async (opts: { config?: string; exposeMode?: string }) =
             <button style={btn} disabled={busy !== null} onClick={() => void loadPlanLog()}>{t("services.planLog")}</button>
             <button style={btn} onClick={() => { setPlanOpen(false); setPlan(null); setPlanLog(null); }}>{t("services.planCancel")}</button>
           </div>
-          <div style={{ marginTop: 4, fontSize: 10.5, color: "var(--text-dim)" }}>{t("services.planHint")}</div>
+          <div style={{ marginTop: 4, fontSize: 10.5, color: "var(--text-dim)" }}>
+            {t("services.planHint")}
+            {plan.note === "generated-config" ? " " + t("services.planGeneratedConfig") : ""}
+          </div>
 
           {planLog ? (
             <pre style={{ marginTop: 6, maxHeight: 200, overflow: "auto", fontFamily: "var(--font-mono)", fontSize: 10.5, background: "var(--bg-subtle, rgba(127,127,127,.07))", padding: "6px 8px", borderRadius: 5, whiteSpace: "pre-wrap", color: "var(--text-dim)" }}>
