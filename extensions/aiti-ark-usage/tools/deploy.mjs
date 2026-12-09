@@ -24,9 +24,8 @@ for (const dir of targets) {
   for (const f of ["adapter.ts", "ark-api.ts", "config.ts", "sigv4.ts"]) {
     cpSync(resolve(root, "lib", f), resolve(dir, "lib", f));
   }
-  mkdirSync(resolve(dir, "skills", "setup"), { recursive: true });
-  cpSync(resolve(root, "skills", "index.json"), resolve(dir, "skills", "index.json"));
-  cpSync(resolve(root, "skills", "setup", "SKILL.md"), resolve(dir, "skills", "setup", "SKILL.md"));
+  // Ship the whole skills tree (index.json + every skill dir with SKILL.md / SKILL.en.md).
+  cpSync(resolve(root, "skills"), resolve(dir, "skills"), { recursive: true });
   console.log(`[deploy] → ${dir}`);
 }
 
