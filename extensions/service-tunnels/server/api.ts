@@ -421,6 +421,12 @@ export async function handleApi(req: Request, ctx: ExtApiContextLike): Promise<R
         }),
       };
       const p3 = {
+        // Where this instance actually keeps its st state. Callers that shell out to the
+        // st CLI (the upgrade assistant's expose step, any registrar) must pass these on
+        // as SERVICE_TUNNELS_CONFIG / SERVICE_TUNNELS_CACHE — the CLI's own default is
+        // ~/.config/service-tunnels, a different store from pi-web's data dir, so params
+        // saved in this panel would otherwise be invisible to them.
+        dirs: { configDir: st.dirs.configDir, cacheDir: st.dirs.cacheDir },
         providers,
         providerOrder: st.auth.providerOrder(),
         defaultProvider: st.auth.defaultProvider(),
