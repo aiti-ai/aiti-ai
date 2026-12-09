@@ -353,7 +353,7 @@ export async function ocrImageBuffer(
       // Fall through to tesseract so a broken MCP entry degrades instead of failing.
       console.warn("[aiti-editor] OCR via MCP failed, falling back to tesseract: " + String((e as Error)?.message || e));
       if (!tesseractBin(configDir)) {
-        return { ok: false, provider: "mcp", width: 0, height: 0, words: [], error: String((e as Error)?.message || e) };
+        return { ok: false, provider: "mcp", width: 0, height: 0, words: [], error: "MCP OCR failed (see server log)" };
       }
     }
   }

@@ -1,0 +1,21 @@
+# CodeQL configuration for the advanced setup in ../workflows/codeql.yml.
+#
+# Excludes generated bundles, checked-in build artifacts, test files and demo
+# pages so alerts only cover real source. `paths-ignore` must live here: the
+# CodeQL init action has no such input (it rejects unknown inputs with a
+# warning and silently scans everything).
+name: "aiti-ai CodeQL config"
+paths-ignore:
+  - "**/dist/**"
+  - "**/build/**"
+  - "**/web-ext-artifacts/**"
+  - "packages/aiti-devtools-core/assets/**"
+  - ".docker-build-context/**"
+  - "**/*.test.mjs"
+  - "**/*.test.ts"
+  - "**/*.test.js"
+  - "**/*.spec.mjs"
+  - "**/*.spec.ts"
+  - "**/demo/**"
+  - "**/demos/**"
+  - "**/examples/**"
