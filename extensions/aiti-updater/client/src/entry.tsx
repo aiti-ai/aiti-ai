@@ -212,6 +212,17 @@ export function showExposeDetail(expose: any, zh: boolean): void {
   box.appendChild(wrap);
 }
 
+/** Closing the launch card ends the assistant run it describes. The card exists to hand the
+ *  operator a way into a detached process; leaving that process running after "close" is how
+ *  stray assistants pile up on a port nobody is watching. */
+async function stopAssistantOnCardClose(launchUrl?: string): Promise<void> {
+  try {
+    const base = launchUrl ? launchUrl.replace(/\/launch$/, "") : EXT_API;
+    await fetch(apiUrl(`${base}/stop`), { method: "POST" });
+  } catch { /* best effort: the card still closes */ }
+  try { document.getElementById("aiti-updater-launch-fallback")?.remove(); } catch { /* ignore */ }
+}
+
 export function showCandidateList(j: any, probed: any[], anyReachable: boolean, zh: boolean, launchUrl?: string, exposeMode?: string): void {
   try { document.getElementById("aiti-updater-launch-fallback")?.remove(); } catch {}
   const sortW = (u: any) => (u.browserOk ? 0 : 1) || (u.source === "browser-host" ? 0 : u.source === "nic" ? 1 : 2);
@@ -222,6 +233,9 @@ export function showCandidateList(j: any, probed: any[], anyReachable: boolean, 
       : `<div style="margin:6px 0;color:var(--text-muted,#8b949e);font-family:var(--mono,monospace);text-decoration:line-through">${u.url} <span style="font-size:12px">${zh ? "（当前网络不可达）" : "(unreachable)"}</span></div>`).join("");
   const box = document.createElement("div");
   box.id = "aiti-updater-launch-fallback";
+  box.setAttribute("data-ext-float", "1");
+  box.setAttribute("data-ext-float-w", "760");
+  box.setAttribute("data-ext-float-h", "640");
   box.innerHTML =
     `<div style="margin:12px auto;max-width:720px;padding:16px 20px;border:1px solid ${anyReachable ? "var(--ok)" : "var(--warn,#b45309)"};background:var(--bg-panel);border-radius:8px">` +
     (anyReachable
@@ -259,7 +273,8 @@ export function showCandidateList(j: any, probed: any[], anyReachable: boolean, 
     `<div style="margin-top:10px;font-size:13px;color:var(--text-muted,#8b949e)">${zh
       ? "打开后点击助手页里的「Trigger upgrade」确认开始升级。地址打不开就配置 expose（tunnel / portmap）换一个公网入口。"
       : "In the assistant window press \"Trigger upgrade\" to confirm. If the address will not open, expose it (tunnel / portmap) for a public entry point."}</div>` +
-    `<div style="margin-top:8px;text-align:right"><button onclick="this.closest('#aiti-updater-launch-fallback').remove()" style="cursor:pointer">${zh ? "知道了" : "Got it"}</button></div></div>`;
+    `<div style="margin-top:8px;text-align:right"><button onclick="window.__aitiUpdaterClose && window.__aitiUpdaterClose()" title="${zh ? "关闭并停止本次启动的升级助手" : "Close and stop the assistant this launch started"}" style="cursor:pointer;padding:3px 12px">${zh ? "关闭（停止助手）" : "Close (stop assistant)"}</button></div></div>`;
+  (window as any).__aitiUpdaterClose = () => void stopAssistantOnCardClose(launchUrl);
   document.body.appendChild(box);
   if (launchUrl) {
     (window as any).__aitiExpose = (mode: string) => {
@@ -283,12 +298,15 @@ function showLaunchFallbackBanner(j: any, zh: boolean): void {
   try { document.getElementById("aiti-updater-launch-fallback")?.remove(); } catch {}
   const box = document.createElement("div");
   box.id = "aiti-updater-launch-fallback";
+  box.setAttribute("data-ext-float", "1");
+  box.setAttribute("data-ext-float-w", "700");
+  box.setAttribute("data-ext-float-h", "420");
   box.innerHTML =
     `<div style="margin:12px auto;max-width:680px;padding:14px 18px;border:1px solid var(--warn,#b45309);background:var(--bg-panel);border-radius:8px">` +
     `<b style="color:var(--warn,#b45309)">⚠ ${zh ? "升级助手已在本机启动，当前网络位置无法访问它" : "Assistant is up locally, unreachable from this network position"}</b>` +
     `<div style="margin-top:8px;font-size:13px">${zh ? "候选地址（请在能访问的设备上打开完成确认）：" : "Candidate addresses (open from a device that can reach them to confirm):"}${rows}</div>` +
     `<div style="margin-top:8px;font-size:12px;color:var(--text-muted,#8b949e)">${zh ? "提示：配置 expose（tunnel / portmap）可获得公网可达地址；或停止助手后重试。" : "Tip: configure expose (tunnel / portmap) for a public URL, or stop the assistant and retry."}</div>` +
-    `<div style="margin-top:8px;text-align:right"><button onclick="this.closest('#aiti-updater-launch-fallback').remove()" style="cursor:pointer">${zh ? "知道了" : "Got it"}</button></div></div>`;
+    `<div style="margin-top:8px;text-align:right"><button onclick="window.__aitiUpdaterClose && window.__aitiUpdaterClose()" title="${zh ? "关闭并停止本次启动的升级助手" : "Close and stop the assistant this launch started"}" style="cursor:pointer;padding:3px 12px">${zh ? "关闭（停止助手）" : "Close (stop assistant)"}</button></div></div>`;
   document.body.appendChild(box);
 }
 
