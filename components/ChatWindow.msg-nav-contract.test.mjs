@@ -28,6 +28,14 @@ test("scroll container carries the data-chat-scroll contract", () => {
   assert.match(source, /ref=\{handleScrollBoxRef\}\s+data-chat-scroll/); // 合并：属性可换行
 });
 
+test("the history sentinel carries the data-chat-history-sentinel contract", () => {
+  // The nav extension gates its sentinel paging excursion on this marker: it renders only
+  // while the core can still load earlier history (hasMore), so its absence means "at the
+  // session start". Without the marker the extension cannot tell, and prev at the start
+  // jiggles the viewport down a screen and back (bounces around the first/second message).
+  assert.match(source, /<div ref=\{setSentinel\} data-chat-history-sentinel/);
+});
+
 test("both user and assistant messages remain visible (and thus nav targets)", () => {
   // Narrowing isVisible (e.g. upstream rerouting user messages away from this render path)
   // would leave ▲▼ with no targets to jump to; user messages must enter the wrapper-div

@@ -11,6 +11,7 @@
  */
 import { useCallback, useEffect, useRef, useState } from "react";
 import { getFeatures, onFeatureChange, t } from "./host-shim";
+import { userNavScrollTop, userNavTarget } from "./nav-anchor";
 
 const SCROLL_ANCHOR_THRESHOLD = 80;
 const CHAT_MINIMAP_WIDTH = 4;
@@ -23,6 +24,17 @@ function getMsgEls(container: Element): HTMLElement[] {
 }
 function getUserEls(container: Element): HTMLElement[] {
   return getMsgEls(container).filter((el) => el.getAttribute("data-chat-msg-role") === "user");
+}
+/**
+ * core 是否还能加载更早的消息（顶部加载哨兵是否存在）。新构建给哨兵带 // cjk-ok
+ * data-chat-history-sentinel 契约（仅 hasMore 时渲染）；旧构建没有该标记， // cjk-ok
+ * 哨兵是 .transcript-rows 前那个无子元素的文本 div（无更早历史时 rows 前无节点）。 // cjk-ok
+ */
+function hasEarlierLoader(c: Element): boolean {
+  if (c.querySelector("[data-chat-history-sentinel]")) return true;
+  const rows = c.querySelector(".transcript-rows");
+  const prev = rows?.previousElementSibling;
+  return !!prev && prev.children.length === 0 && (prev.textContent ?? "").trim().length > 0;
 }
 /** 元素在容器坐标系里的 top（滚动后仍正确）。 */
 function elTopInContainer(el: HTMLElement | null, c: Element): number {
@@ -432,19 +444,29 @@ export function ScrollNavToolbar(props: {
     prevSessionIdRef.current = sessionId;
     tailFollowUntilRef.current = 0;
     earliestFollowUntilRef.current = 0;
+    // 旧会话上的展开链路/点击代际一并作废，防止它在新会话里继续跳转。 // cjk-ok
+    navSeqRef.current += 1;
+    prevChainSeqRef.current = 0;
+    tapNavigatedRef.current = false;
     syncFrameRef.current !== null && (cancelAnimationFrame(syncFrameRef.current), syncFrameRef.current = null);
     syncContainer();
   }, [sessionId, syncContainer]);
 
   // 两个跟随窗口的用户打断信号：wheel 上滚/向上键打断「到最新」，wheel 下滚/
   // 向下键打断「到最早」，触摸两者都打断。判定粒度与 core markUserScrollIntent 一致。
+  // 落点收敛也用它：只有真实用户滚动才放弃校正（core 的 prepend 恢复等程序性 // cjk-ok
+  // 位移不是用户意图）。 // cjk-ok
+  const lastUserScrollAtRef = useRef(0);
   useEffect(() => {
+    const markUserScroll = () => { lastUserScrollAtRef.current = Date.now(); };
     const onWheel = (e: WheelEvent) => {
+      markUserScroll();
       if (e.deltaY < 0) cancelTailFollow();
       else if (e.deltaY > 0) cancelEarliestFollow();
     };
-    const onTouchStart = () => { cancelTailFollow(); cancelEarliestFollow(); };
+    const onTouchStart = () => { markUserScroll(); cancelTailFollow(); cancelEarliestFollow(); };
     const onKey = (e: KeyboardEvent) => {
+      markUserScroll();
       if (e.key === "ArrowUp" || e.key === "PageUp" || e.key === "Home") cancelTailFollow();
       if (e.key === "ArrowDown" || e.key === "PageDown" || e.key === "End") cancelEarliestFollow();
     };
@@ -535,117 +557,193 @@ export function ScrollNavToolbar(props: {
   }, []);
 
   // —— prev/next 用户消息导航（端口自 core ScrollToolbar，改 DOM 发现）——
-  const scrollToUserMessageRef = useRef<((dir: -1 | 1) => void) | null>(null);
-  const prevRevealUsedRef = useRef(false);
+  // 锚点模型对齐 core ChatMinimap：按内容坐标量每条用户消息的 top，跳转把目标 // cjk-ok
+  // 落在视口 30% 高度的阅读焦点线上（userNavScrollTop / userNavTarget）。 // cjk-ok
+  // 落点收敛：懒渲染行（content-visibility:auto 的近似高度）在落点附近换成真实 // cjk-ok
+  // 高度后会把目标顶离焦点线（实测可达一屏），表现为「跳偏了 / 像多跳了一条」。 // cjk-ok
+  // 平滑滚动停下后重新测量目标、落回焦点线，直到稳定；用户自己滚动或又有新 // cjk-ok
+  // 导航（navSeq 变了）则放弃。目标按 data-entry-id 重找：展开/翻页会让 React // cjk-ok
+  // 重建行节点，抓着旧节点会在重排后直接放弃校正。 // cjk-ok
+  const settleLanding = useCallback(async (seq: number, c: HTMLDivElement, el: HTMLElement, startedAt: number) => {
+    const entryId = el.getAttribute("data-entry-id");
+    const findTarget = (): HTMLElement | null => {
+      if (el.isConnected) return el;
+      if (!entryId) return null;
+      const byId = `[data-chat-msg-role="user"][data-entry-id="${CSS.escape(entryId)}"]`;
+      return c.querySelector<HTMLElement>(byId);
+    };
+    const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+    const cancelled = () => navSeqRef.current !== seq || !c.isConnected || lastUserScrollAtRef.current > startedAt;
+    let lastTop = c.scrollTop;
+    let stable = 0;
+    for (let i = 0; i < 40 && stable < 3; i++) {
+      await sleep(40);
+      if (cancelled()) return;
+      stable = Math.abs(c.scrollTop - lastTop) < 1 ? stable + 1 : 0;
+      lastTop = c.scrollTop;
+    }
+    for (let attempt = 0; attempt < 5; attempt++) {
+      if (cancelled()) return;
+      const targetEl = findTarget();
+      if (!targetEl) return;
+      const target = userNavScrollTop(elTopInContainer(targetEl, c), c.clientHeight);
+      const drift = target - c.scrollTop;
+      if (Math.abs(drift) <= 2) return;
+      c.scrollTo({ top: target, behavior: "auto" });
+      await sleep(160);
+    }
+  }, []);
+
+  const jumpToMessage = useCallback((c: HTMLDivElement, el: HTMLElement): boolean => {
+    const t0 = elTopInContainer(el, c);
+    if (t0 < 0) return false;
+    const seq = navSeqRef.current;
+    c.scrollTo({ top: userNavScrollTop(t0, c.clientHeight), behavior: "smooth" });
+    revealActionMenu(el);
+    void settleLanding(seq, c, el, Date.now());
+    return true;
+  }, [revealActionMenu, settleLanding]);
+
+  // 从 from 起按 step 方向找第一条仍连接的用户消息并跳转；目标不在窗口里返回 false。 // cjk-ok
+  const jumpToUser = useCallback((c: HTMLDivElement, userEls: HTMLElement[], from: number, step: -1 | 1): boolean => {
+    for (let i = from; i >= 0 && i < userEls.length; i += step) {
+      const el = userEls[i];
+      if (!el || !el.isConnected) continue;
+      if (jumpToMessage(c, el)) return true;
+    }
+    return false;
+  }, [jumpToMessage]);
+
+  // 渲染窗口里一条用户消息都没有时，展开后的参照点：视口顶部之下第一条消息 // cjk-ok
+  // （都在其上则取最后一条）。它的内容坐标不随展开/翻页漂移。 // cjk-ok
+  const viewportRefEl = useCallback((c: HTMLDivElement, allEls: HTMLElement[]): HTMLElement | null => {
+    for (const el of allEls) {
+      if (!el.isConnected) continue;
+      if (elTopInContainer(el, c) >= c.scrollTop) return el;
+    }
+    return allEls.length > 0 ? allEls[allEls.length - 1] : null;
+  }, []);
+
+  // 展开链路：捕获展开前的参照消息，之后只按它重新定位，绝不再读 scrollTop。 // cjk-ok
+  // 旧实现在展开时先把视口钉到最顶部，重试时锚点变成「会话最早」→ 找不到目标 // cjk-ok
+  // 又逐页向前加载，于是「上一个用户」表现为一路滚向会话开头。 // cjk-ok
+  const prevChainSeqRef = useRef(0);
+
+  const expandToPreviousUser = useCallback(async (seq: number, refEl: HTMLElement | null, refEntryId: string | undefined) => {
+    const findRef = (c: HTMLDivElement): HTMLElement | null => {
+      if (refEl && refEl.isConnected && c.contains(refEl)) return refEl;
+      if (!refEntryId) return null;
+      return getMsgEls(c).find((el) => el.getAttribute("data-entry-id") === refEntryId) ?? null;
+    };
+    // "done" = 已跳转 / 链路被新导航顶掉 / 参照点已不在；"more" = 目标仍未加载。 // cjk-ok
+    const step = (): "done" | "more" => {
+      if (navSeqRef.current !== seq) return "done";
+      const c = getContainer();
+      if (!c) return "done";
+      const ref = findRef(c);
+      if (!ref) return "done";
+      const allEls = getMsgEls(c);
+      const refIdx = allEls.indexOf(ref);
+      if (refIdx < 0) return "done";
+      for (let i = refIdx - 1; i >= 0; i--) {
+        const el = allEls[i];
+        if (!el.isConnected || el.getAttribute("data-chat-msg-role") !== "user") continue;
+        if (jumpToMessage(c, el)) return "done";
+      }
+      return "more";
+    };
+
+    if (revealHistoryRef.current) {
+      // 已加载的消息一次性全量展开（与 ChatMinimap 同源）。不钉顶。 // cjk-ok
+      revealHistoryRef.current();
+      // 双 rAF：等 React commit 全量渲染后再查找跳转。 // cjk-ok
+      await new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
+      await new Promise<void>((resolve) => setTimeout(resolve, 60));
+      if (step() === "done") return;
+    }
+
+    // 目标还在服务端未加载的页里：诱使顶部 sentinel 逐页拉取。sentinel 的 // cjk-ok
+    // IntersectionObserver 只在相交状态变化时触发，所以要「离开顶部再回来」； // cjk-ok
+    // 每周期一页，最多 3 页。core 是否还有更早的页看顶部加载哨兵是否存在 // cjk-ok
+    // （hasEarlierLoader：新构建的契约标记，旧构建按 rows 前驱结构识别）： // cjk-ok
+    // 哨兵不在就不诱抖——会话开头按 prev 时诱抖一无所获，视口向下甩一屏再 // cjk-ok
+    // 弹回，表现为第一条、第二条之间反复。 // cjk-ok
+    // 回来后必须立刻离开顶端：停在 0 时，visibleCount 变化会重建 observer， // cjk-ok
+    // 初始重报「相交」再拉一页，并把「距底」记成整页高度——prepend 的恢复效应 // cjk-ok
+    // 随后把视口钉回 0，prev 就表现为「不断往回滚」。 // cjk-ok
+    for (let attempt = 0; attempt < 3; attempt++) {
+      if (navSeqRef.current !== seq) return;
+      const c = getContainer();
+      if (!c) return;
+      if (!hasEarlierLoader(c)) return;
+      const h0 = c.scrollHeight;
+      // 没有更早的页时诱抖一无所获：整段诱抖（顶→0→回）必须还原，否则 // cjk-ok
+      // 会话开头按 prev 会把视口留在诱抖的落点（低一屏）。用户中途自己 // cjk-ok
+      // 滚动过则不还原，尊重用户手势。 // cjk-ok
+      const restoreTop = c.scrollTop;
+      const startedAt = Date.now();
+      c.scrollTo({ top: Math.min(h0, 300), behavior: "auto" });
+      await new Promise<void>((resolve) => setTimeout(resolve, 90));
+      if (navSeqRef.current !== seq) return;
+      c.scrollTo({ top: 0, behavior: "auto" });
+      await new Promise<void>((resolve) => setTimeout(resolve, 60));
+      if (navSeqRef.current !== seq) return;
+      c.scrollTo({ top: Math.min(h0, Math.max(300, c.clientHeight)), behavior: "auto" });
+      let grew = false;
+      for (let i = 0; i < 20; i++) {
+        await new Promise<void>((resolve) => setTimeout(resolve, 100));
+        if (navSeqRef.current !== seq) return;
+        if (i >= 2 && c.scrollHeight !== h0) { grew = true; break; }
+      }
+      if (!grew) {
+        if (lastUserScrollAtRef.current <= startedAt) {
+          c.scrollTo({ top: Math.min(restoreTop, c.scrollHeight - c.clientHeight), behavior: "auto" });
+        }
+        return;
+      }
+      if (step() === "done") return;
+    }
+  }, [getContainer, jumpToMessage]);
+
   const scrollToUserMessage = useCallback((dir: -1 | 1) => {
-    const seq = ++navSeqRef.current;
     const c = getContainer();
     if (!c) return;
+    // 展开链路进行中：同向重复点击忽略（链路已捕获参照点，navSeq 判活）。 // cjk-ok
+    if (dir === -1 && prevChainSeqRef.current !== 0 && prevChainSeqRef.current === navSeqRef.current) return;
+    const seq = ++navSeqRef.current;
     cancelTailFollow();
-    cancelEarliestFollow(); // 显式导航优先；prev 的 reveal 路径下方会重新开钉顶窗口
+    cancelEarliestFollow();
     const allEls = getMsgEls(c);
     if (allEls.length === 0) return;
     const userEls = getUserEls(c);
+    const tops = userEls.map((el) => (el.isConnected ? elTopInContainer(el, c) : -1));
+    const target = userNavTarget(tops, c.scrollTop, c.clientHeight, dir);
 
     if (dir === -1) {
-      // prev：锚点 = 视口顶部之上/附近的最后一个用户消息（正在读的问题）。
-      // 它在视口内可见 → 跳它的前一条；在视口上方 → 直接跳到它。
-      let anchor = -1;
-      const limit = c.scrollTop + 8;
-      for (let i = 0; i < userEls.length; i++) {
-        const t0 = elTopInContainer(userEls[i], c);
-        if (t0 < 0) continue;
-        if (t0 <= limit + 4) { anchor = i; continue; }
-        if (anchor === -1) anchor = i;
-        break;
+      if (target >= 0) {
+        const el = userEls[target];
+        if (el && el.isConnected && jumpToMessage(c, el)) return;
       }
-      if (anchor === -1) anchor = userEls.length - 1;
-      const anchorEl = userEls[anchor];
-      const anchorTop = elTopInContainer(anchorEl, c);
-      const anchorVisible = anchorTop >= c.scrollTop;
-      const start = anchorVisible ? anchor - 1 : anchor;
-      for (let i = start; i >= 0; i--) {
-        const el = userEls[i];
-        if (!el || !el.isConnected) continue;
-        const t0 = elTopInContainer(el, c);
-        if (t0 < 0) continue;
-        c.scrollTo({ top: Math.max(0, t0 - 24), behavior: "smooth" });
-        revealActionMenu(el);
-        prevRevealUsedRef.current = false; // 跳转成功，下次窗口外仍可再 reveal
-        return;
-      }
-    } else {
-      // next：锚点 = 视口顶部处/下方第一条消息（任意角色），跳其后第一个用户消息。
-      let anchor = -1;
-      for (let i = 0; i < allEls.length; i++) {
-        const el = allEls[i];
-        if (!el || !el.isConnected) continue;
-        const t0 = elTopInContainer(el, c);
-        if (t0 < 0) continue;
-        if (t0 >= c.scrollTop) { anchor = i; break; }
-      }
-      if (anchor === -1) anchor = allEls.length - 1;
-      for (let i = anchor + 1; i < allEls.length; i++) {
-        const el = allEls[i];
-        if (!el || !el.isConnected || el.getAttribute("data-chat-msg-role") !== "user") continue;
-        const t0 = elTopInContainer(el, c);
-        if (t0 < 0) continue;
-        c.scrollTo({ top: Math.max(0, t0 - 24), behavior: "smooth" });
-        revealActionMenu(el);
-        return;
-      }
-      // 例外：后面没有更多用户输入了 —— 连点 next 应一路走到页面最末
-      // （最后一条消息的底部，通常是其后的 AI 回复末尾）。已在底部则停。
-      // 流式期间开短尾随窗口保证真贴底。
-      const distEnd = c.scrollHeight - c.scrollTop - c.clientHeight;
-      if (distEnd > 4) {
-        cancelEarliestFollow(); // 同「到最新」：先关钉顶窗口，防顶底乒乓
-        tailFollowUntilRef.current = Date.now() + 1500;
-        c.scrollTo({ top: c.scrollHeight, behavior: "smooth" });
-        recomputeAnchors();
-      }
+      // 渲染窗口里没有更早的用户消息：展开已加载历史；仍在前面的服务端页时逐页拉取。 // cjk-ok
+      // 参照点 = 要落到的用户消息；没有用户消息时取视口附近的第一条消息。 // cjk-ok
+      const refEl = target >= 0 ? userEls[target] : (userEls.length > 0 ? userEls[0] : viewportRefEl(c, allEls));
+      const refEntryId = refEl?.getAttribute("data-entry-id") ?? undefined;
+      prevChainSeqRef.current = seq;
+      void expandToPreviousUser(seq, refEl, refEntryId).finally(() => {
+        if (prevChainSeqRef.current === seq) prevChainSeqRef.current = 0;
+      });
+      return;
     }
-    // 渲染窗口内没有更早的用户消息了 —— 优先 minimap 同款：revealHistory 一次性
-    // 全量展开后重试（目标必在 DOM；重试仅一次，大会话渲染慢时不无限循环），
-    // 无该通道（旧 core）才退回「诱使 sentinel 重载」逐页兑底：sentinel 的
-    // IntersectionObserver 只在交叉状态变化时触发，已经滚在顶部不会重载，
-    // 所以要「离开顶部再回来」；每周期加载一页，最多 3 页。
-    if (dir === -1) {
-      if (revealHistoryRef.current && !prevRevealUsedRef.current) {
-        prevRevealUsedRef.current = true;
-        earliestFollowUntilRef.current = Date.now() + 8000;
-        revealHistoryRef.current();
-        // 双 rAF：等 React commit 全量渲染后再查找跳转（窗口已钉顶住渐增）
-        requestAnimationFrame(() => requestAnimationFrame(() => {
-          setTimeout(() => { if (navSeqRef.current === seq) scrollToUserMessageRef.current?.(-1); }, 60);
-        }));
-        return;
-      }
-      let attempts = 0;
-      const retry = async () => {
-        attempts += 1;
-        if (attempts > 3) return;
-        if (navSeqRef.current !== seq) return; // 用户已点别的导航，整个循环放弃
-        cancelEarliestFollow(); // 免得自家钉顶把 300px excursion 拉回，sentinel 观察不到进/出变迁
-        const c2 = getContainer();
-        if (!c2) return;
-        const h0 = c2.scrollHeight;
-        c2.scrollTo({ top: Math.min(c2.scrollHeight, 300), behavior: "auto" });
-        await new Promise((r) => setTimeout(r, 90));
-        c2.scrollTo({ top: 0, behavior: "auto" });
-        // 等 scrollHeight 变化（intersection 回调异步，页面预插后容器变高）
-        for (let i = 0; i < 20; i++) {
-          await new Promise((r) => setTimeout(r, 100));
-          if (navSeqRef.current !== seq) return; // 等待期间新导航，中断
-          if (i >= 2 && c2.scrollHeight !== h0) break;
-        }
-        if (getContainer()?.scrollHeight === h0) return; // 没加载出来（已到最早）
-        setTimeout(() => { if (navSeqRef.current === seq) scrollToUserMessageRef.current?.(-1); }, 120);
-      };
-      retry();
+
+    // 后面没有更多用户输入了 —— 连点 next 应一路走到页面最末；已在底部则停。 // cjk-ok
+    if (target >= 0 && jumpToUser(c, userEls, target, 1)) return;
+    const distEnd = c.scrollHeight - c.scrollTop - c.clientHeight;
+    if (distEnd > 4) {
+      tailFollowUntilRef.current = Date.now() + 1500;
+      c.scrollTo({ top: c.scrollHeight, behavior: "smooth" });
+      recomputeAnchors();
     }
-  }, [revealActionMenu, getContainer, cancelTailFollow, cancelEarliestFollow, recomputeAnchors]);
-  scrollToUserMessageRef.current = scrollToUserMessage;
+  }, [getContainer, jumpToUser, viewportRefEl, expandToPreviousUser, cancelTailFollow, cancelEarliestFollow, recomputeAnchors]);
 
   const onHover = useCallback((kind: TooltipKind) => (e: React.MouseEvent<HTMLButtonElement>) => {
     if (tooltipShowCountRef.current < 3) {
@@ -718,10 +816,15 @@ export function ScrollNavToolbar(props: {
               if (tapNavigatedRef.current) { tapNavigatedRef.current = false; return; }
               scrollToUserMessage(-1);
             }}
-            onPointerUp={() => {
+            onPointerUp={(e) => {
+              // 鼠标走原生 click（避免 pointerup/click 双触发）；触摸/笔在 // cjk-ok
+              // pointerup 立即响应，不等合成 click。合成 click 可能不来（取消/ // cjk-ok
+              // 按钮重挂），超时自动解锁，防止吞掉下一次键盘或点击导航。 // cjk-ok
+              if (e.pointerType === "mouse") return;
               const drag = dragRef.current;
               if (drag && !drag.moved) {
                 tapNavigatedRef.current = true;
+                setTimeout(() => { tapNavigatedRef.current = false; }, 500);
                 scrollToUserMessage(-1);
               }
             }}
@@ -737,10 +840,13 @@ export function ScrollNavToolbar(props: {
               if (tapNavigatedRef.current) { tapNavigatedRef.current = false; return; }
               scrollToUserMessage(1);
             }}
-            onPointerUp={() => {
+            onPointerUp={(e) => {
+              // 同上：鼠标交给 click，触摸/笔立即响应。 // cjk-ok
+              if (e.pointerType === "mouse") return;
               const drag = dragRef.current;
               if (drag && !drag.moved) {
                 tapNavigatedRef.current = true;
+                setTimeout(() => { tapNavigatedRef.current = false; }, 500);
                 scrollToUserMessage(1);
               }
             }}
