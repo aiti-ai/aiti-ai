@@ -1,6 +1,6 @@
 # @aiti-ai/aiti-provider-usage
 
-> Provider balance/quota lookup — 16 adapter ids (DeepSeek/OpenRouter/Z.AI/OpenCode Go/Kimi/Codex/Copilot etc.), session info panel "remaining quota" section with the current session pinned on top, 5min TTL overview + manual refresh, event-driven zero polling
+> Provider balance/quota lookup — 17 adapter ids (DeepSeek/OpenRouter/Z.AI/OpenCode Go/Kimi/Codex/Copilot/QwenAI Token Plan etc.), session info panel "remaining quota" section with the current session pinned on top, 5min TTL overview + manual refresh, event-driven zero polling
 
 English · [简体中文](./README.zh-CN.md)
 
@@ -12,6 +12,24 @@ This package is part of the **aiti** ecosystem — a personal AI development wor
 - Site: <https://aiti.pw>
 
 Category: System tools · Tags: `provider` · `usage` · `quota` · `balance`
+
+## Console-session login (extension point)
+
+Providers whose quota lives behind a browser session (QwenAI Token Plan today) do not use an API key. They
+register a login provider and let the panel drive the handshake:
+
+1. At module load, call `registerUsageLogin({ id, providerName, status, start, poll })`.
+   `start()` returns `{ verificationUrl, expiresIn, intervalSeconds }`; `poll()` returns
+   `{ status: "pending" | "ok" | "none" }`; `status()` reports `ok` / `login-required`.
+2. From the usage adapter, throw `loginRequired(id)` when no usable token exists.
+3. Nothing else: the panel renders one "log in" row per registered id, and the host exposes
+   `POST /logins`, `POST /login/start` and `POST /login/poll`. The UI opens the verification URL in a new
+   window and follows the RFC 8628 cadence (server interval, chained timeout, 5-minute cap — no background
+   polling). A successful poll persists the token and refreshes the overview.
+
+`registerUsageLogin`, `loginRequired` and the related types are re-exported from
+`lib/server/index.ts`, so another extension can register its own console-session provider.
+
 
 ## Install
 

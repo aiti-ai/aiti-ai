@@ -1,5 +1,6 @@
 import { ModelRuntime } from "@earendil-works/pi-coding-agent";
 import "./adapters/index.ts";
+import "./logins/qianwenai.ts";
 import { queryUsageTargets, resolveUsageTargets } from "./key-pool.ts";
 import { assertOfficialOrigin } from "./secure-fetch.ts";
 import { getUsageAdapter, listUsageAdapters } from "./registry.ts";
@@ -10,6 +11,19 @@ import type { ProviderUsageId } from "./ids.ts";
 export { PROVIDER_USAGE_IDS, isProviderUsageId, type ProviderUsageId } from "./ids.ts";
 export { queryUsageOverview, invalidateUsageOverviewCache, type UsageOverview, type OverviewEntry } from "./aggregate.ts";
 export { listUsageAdapters, registerUsageAdapter, getUsageAdapter } from "./registry.ts";
+export {
+  registerUsageLogin,
+  getUsageLogin,
+  listUsageLogins,
+  loginRequired,
+  loginRequiredId,
+  LOGIN_REQUIRED_PREFIX,
+  type UsageLoginProvider,
+  type UsageLoginStatus,
+  type UsageLoginStart,
+  type UsageLoginPoll,
+  type UsageLoginState,
+} from "./usage-login.ts";
 export { setHostUsageAdapterSource, listThirdPartyUsageAdapters } from "./host-registry.ts";
 export type { UsageBucket, UsageMetric, UsageReport, ProviderUsageResult, ProviderUsageStatus, UsageAdapter } from "./types.ts";
 

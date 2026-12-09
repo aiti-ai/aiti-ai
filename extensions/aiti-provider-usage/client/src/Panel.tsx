@@ -93,6 +93,15 @@ export function ProviderUsagePanel({ currentProviderId, backendUsage, backendSou
   }, [query]);
 
   const ready = overview ? overview.providers.filter((entry) => entry.status === "ready" && entry.report) : [];
+  // Console-session providers (any adapter using registerUsageLogin) report
+  // `USAGE_LOGIN_REQUIRED:<loginId>` when their token is missing/expired: one
+  // login affordance per provider instead of a dead row.
+  const loginProviders = new Map<string, string>();
+  for (const entry of overview?.providers ?? []) {
+    if (entry.status !== "query-failed") continue;
+    const id = loginRequiredId(String(entry.message ?? ""));
+    if (id && !loginProviders.has(id)) loginProviders.set(id, entry.providerName);
+  }
   const current = overview && currentProviderId ? ready.find((entry) => entry.providerId === currentProviderId) : undefined;
   // Flat list: current-session provider pinned on top, the rest follow in overview
   // order — no intermediate "other providers" group (one row per provider).
@@ -118,6 +127,10 @@ export function ProviderUsagePanel({ currentProviderId, backendUsage, backendSou
         </button>
         {overview && <span style={{ fontSize: 10, color: "var(--text-dim)", whiteSpace: "nowrap" }}>{formatUpdated(overview.capturedAt)}</span>}
       </div>
+
+      {[...loginProviders].map(([loginId, providerName]) => (
+        <LoginNotice key={loginId} loginId={loginId} providerName={providerName} onLoggedIn={() => void query(true)} />
+      ))}
 
       {rows.length ? (
         rows.map((entry) => (
@@ -248,6 +261,101 @@ function ProviderRow({ entry, isCurrent }: { entry: OverviewEntry; isCurrent: bo
         <ProviderUsageReportView report={report} />
       </div>
     </details>
+  );
+}
+
+const LOGIN_REQUIRED_PREFIX = "USAGE_LOGIN_REQUIRED:";
+
+/** Extract the login-registry id from an adapter's failure message. */
+function loginRequiredId(message: string): string | undefined {
+  const index = message.indexOf(LOGIN_REQUIRED_PREFIX);
+  if (index < 0) return undefined;
+  const id = message.slice(index + LOGIN_REQUIRED_PREFIX.length).split(/\s/u)[0]?.trim();
+  return id || undefined;
+}
+
+/** Generic console-session login (any provider registered via
+ *  registerUsageLogin): start → open the verification URL in a new window →
+ *  follow the RFC 8628 polling cadence (server interval, chained timeout,
+ *  5-minute cap) → refresh the overview on success. */
+function LoginNotice({ loginId, providerName, onLoggedIn }: { loginId: string; providerName?: string; onLoggedIn: () => void }) {
+  const [busy, setBusy] = useState(false);
+  const [hint, setHint] = useState<string | null>(null);
+
+  const start = useCallback(async () => {
+    if (busy) return;
+    setBusy(true);
+    setHint(null);
+    let intervalSeconds = 2;
+    let deadline = Date.now() + 300_000;
+    try {
+      const response = await fetch(apiUrl("/api/extensions/aiti-provider-usage/login/start"), {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ loginId }),
+      });
+      const result = await response.json() as { ok?: boolean; verificationUrl?: string; expiresIn?: number; intervalSeconds?: number; error?: string };
+      if (!result?.ok || !result.verificationUrl) {
+        setHint(result?.error ?? t("providerUsage.loginFailed"));
+        setBusy(false);
+        return;
+      }
+      intervalSeconds = Math.max(2, result.intervalSeconds ?? 2);
+      deadline = Date.now() + (result.expiresIn ?? 300) * 1000;
+      window.open(result.verificationUrl, "_blank", "noopener,noreferrer");
+      setHint(t("providerUsage.loginOpened"));
+    } catch {
+      setHint(t("providerUsage.loginFailed"));
+      setBusy(false);
+      return;
+    }
+
+    const tick = async (): Promise<void> => {
+      try {
+        const response = await fetch(apiUrl("/api/extensions/aiti-provider-usage/login/poll"), {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ loginId }),
+        });
+        const result = await response.json() as { ok?: boolean; status?: string };
+        if (result?.status === "ok") {
+          setHint(t("providerUsage.loginOk"));
+          setBusy(false);
+          onLoggedIn();
+          return;
+        }
+        if (result?.status === "none") {
+          setHint(t("providerUsage.loginTimeout"));
+          setBusy(false);
+          return;
+        }
+      } catch {
+        // Transient poll failure: keep the cadence until the deadline.
+      }
+      if (Date.now() > deadline) {
+        setHint(t("providerUsage.loginTimeout"));
+        setBusy(false);
+        return;
+      }
+      setTimeout(() => void tick(), intervalSeconds * 1000);
+    };
+    setTimeout(() => void tick(), intervalSeconds * 1000);
+  }, [busy, loginId, onLoggedIn]);
+
+  return (
+    <div data-qwenai-login style={{ display: "flex", alignItems: "center", gap: 8, padding: "6px 10px", border: "1px solid var(--border)", borderRadius: 8, background: "var(--bg-panel)" }}>
+      <span style={{ fontSize: 11, color: "var(--text-dim)", flex: 1 }}>
+        {hint ?? `${providerName ?? loginId} · ${t("providerUsage.loginExpired")}`}
+      </span>
+      <button
+        type="button"
+        onClick={() => void start()}
+        disabled={busy}
+        style={{ fontSize: 11, padding: "2px 10px", borderRadius: 6, border: "1px solid var(--border)", background: "var(--bg)", color: "var(--text)", cursor: busy ? "default" : "pointer", opacity: busy ? 0.6 : 1 }}
+      >
+        {busy ? t("providerUsage.loggingIn") : t("providerUsage.login")}
+      </button>
+    </div>
   );
 }
 

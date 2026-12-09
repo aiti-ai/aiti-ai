@@ -242,7 +242,16 @@ export async function GET() {
     } satisfies AppUpdateResponse);
   }
   try {
-    return NextResponse.json({ ...(await loadUpdateStatus()), install });
+    const payload = await loadUpdateStatus();
+    // Temporary probe: expose what the query actually used (registry resolved at runtime,
+    // installed version read from disk) to diagnose a host that reports a stale latest.
+    return NextResponse.json({
+      ...payload,
+      install,
+      ...(process.env.AITI_UPDATER_DEBUG
+        ? { debug: { url: NPM_LATEST_URL, current: CURRENT_VERSION, archive: IS_ARCHIVE_INSTALL } }
+        : {}),
+    });
   } catch (error) {
     return NextResponse.json(
       { error: errorMessage(error) },
