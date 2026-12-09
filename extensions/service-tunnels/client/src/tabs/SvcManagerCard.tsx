@@ -237,9 +237,33 @@ export function SvcManagerCard({ t, onChanged, applyEnvValue, onApplyEnv }: { t:
           {up === false ? (
             <button style={primary} disabled={busy !== null}
               onClick={() => act("upgrade", async () => {
+                // Reserve the window SYNCHRONOUSLY, inside the click gesture. A window.open()
+                // after \`await\` is treated as not user-initiated and is silently blocked —
+                // that is why pressing update looked like nothing happened at all.
+                let ph: Window | null = null;
+                try { ph = window.open("about:blank", "_blank"); } catch { ph = null; }
+                try {
                 const j = await post("/launch", { source: sourcePage() }) as any;
                 const rec = j?.recommended || (j?.urls || []).find((u: any) => u.reachable)?.url;
-                if (rec) window.open(rec, "_blank");
+                if (rec) {
+                  if (ph && !ph.closed) { try { ph.location.href = rec; } catch { window.open(rec, "_blank"); } }
+                  else window.open(rec, "_blank");
+                  return;
+                }
+                try { ph?.close(); } catch { /* already gone */ }
+                // Never fall through silently: a 2xx with no reachable address used to do
+                // exactly nothing, which reads as "the click did not work".
+                const port = j?.port ? `:${j.port}` : "";
+                const why = j?.stillStarting
+                  ? t("services.svcLaunchStarting")
+                  : t("services.svcLaunchNoUrl");
+                setMsg(why + (port ? ` (${t("services.svcLaunchPort")} ${port})` : ""));
+                // the launch output lives in an aiti-cmd terminal session when available
+                const openTerm = j?.cmdSessionId ? extSvc<(id: string, title?: string) => void>("aiti-cmd.open-session") : undefined;
+                if (typeof openTerm === "function") {
+                  try { openTerm(String(j.cmdSessionId), t("services.svcLaunchLog")); } catch { /* terminal unavailable */ }
+                }
+                } catch (e) { try { ph?.close(); } catch { /* gone */ } throw e; }
               })}
               title={t("services.svcUpgradeHint")}>
               ↓ {t("services.svcUpgrade")}
