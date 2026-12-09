@@ -280,7 +280,7 @@ test("图片：prompt(images) → --image 临时文件已写入，镜像落宿�
   const i = args.indexOf("--image");
   assert.ok(i > 0, "argv 带 --image（隐藏参数）");
   const file = args[i + 1];
-  assert.match(file, /cursor-att-[0-9a-f-]+\/att-1\.png$/, "落临时目录、按 mime 取扩展名");
+  assert.match(file, /cursor-att-[0-9a-f-]+[/\\]att-1\.png$/, "落临时目录、按 mime 取扩展名");
   assert.equal(readFileSync(file, "utf8"), "ABC", "base64 解码后写入的是原始字节");
 
   assert.deepEqual(h.history.at(-1).content, [

@@ -81,8 +81,8 @@ test("运行中带图输入（streamingBehavior=steer）：注入请求与镜像
   primary.catch(() => {});
   await flush();
   // Images on a running turn take the queue hub: prompt(images, streamingBehavior) →
-  // the steer hook → injectSteer. The public steer(text) capability stays text-only
-  // (the host never hands it images).
+  // the steer hook → injectSteer. (The public steer/followUp capabilities also accept
+  // the host's images argument — see qoder-queue.test.mjs.)
   await h.prompt("再看这张", { images: [IMG], streamingBehavior: "steer" });
   await flush();
   assert.deepEqual(prompts(stub).at(-1).params.prompt, [

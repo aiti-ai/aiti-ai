@@ -62,9 +62,9 @@ import {
   describeSteerGate, parseSteerProbeBook, steerEvidenceStale, steerProbePassed, steerProbePath, withSteerGate,
   type SteerProbeBook,
 } from "./steer-gate.ts";
-// Compact capability gate (same evidence discipline; probe = tools/compact-probe-acp.mjs)
+// Compact capability (ON by default; the probe ledger can veto a refusing binary, see compact-gate.ts)
 import {
-  compactEvidenceStale, compactProbePassed, compactProbePath, describeCompactGate,
+  compactEnabled, compactEvidenceStale, compactProbePath, describeCompactGate,
   parseCompactProbeBook, withCompactGate, type CompactProbeBook,
 } from "./compact-gate.ts";
 // Native transcript: context_usage_ratio fallback + compaction-boundary facts
@@ -113,8 +113,8 @@ export function loadSteerProbeBook(stateDir: string): SteerProbeBook {
 
 /**
  * Compact probe ledger (`<stateDir>/compact-probe.json`, written by
- * `node tools/compact-probe-acp.mjs --record`). Empty = no evidence = `compact`
- * stays false for every CLI (fail-closed, see compact-gate.ts).
+ * `node tools/compact-probe-acp.mjs --record`). Compact is ON by default; a
+ * `fail` record for a binary on the acp driver vetoes it (see compact-gate.ts).
  */
 let compactProbeBook: CompactProbeBook = {};
 
@@ -177,7 +177,7 @@ function bridgeMcpServerUrl(env: Record<string, string | undefined>): string | n
 /** Actual capability table of one CLI binary (base table + probe-gated steer / compact; ACP evidence only). */
 function qoderCapabilitiesFor(cliPath: string | null | undefined): SessionCapabilitiesLike {
   const gated = withSteerGate(QODER_CAPABILITIES, steerProbePassed(steerProbeBook, cliPath, "acp"));
-  return withCompactGate(gated, compactProbePassed(compactProbeBook, cliPath));
+  return withCompactGate(gated, compactEnabled(compactProbeBook, cliPath));
 }
 
 /**
@@ -611,11 +611,34 @@ export function qoderContextWindow(modelId?: string): number | undefined {
 type NativeSessionUsage = { percent?: number; credits?: number; model?: string };
 const nativeUsageCache = new Map<string, { key: string; usage: NativeSessionUsage }>();
 
-function scanNativeUsage(text: string, usage: { percent?: number; credits?: number; model?: string }): void {
+function scanNativeUsage(text: string, usage: NativeSessionUsage): void {
   for (const line of text.split("\n")) {
-    if (!line.includes('"usage"') && !line.includes('"model"')) continue;
-    let rec: { type?: unknown; model?: unknown; message?: { model?: unknown; usage?: Record<string, unknown> } };
+    if (!line.includes('"usage"') && !line.includes('"model"') && !line.includes('"compact_boundary"')) continue;
+    let rec: {
+      type?: unknown;
+      subtype?: unknown;
+      model?: unknown;
+      message?: { model?: unknown; usage?: Record<string, unknown> };
+      compactMetadata?: Record<string, unknown>;
+      compactUsage?: Record<string, unknown>;
+    };
     try { rec = JSON.parse(line); } catch { continue; }
+    // The CLI's own post-compaction size. A `/compact` prompt is not a model turn, so
+    // no assistant usage_update follows it; without this the last pre-compaction ratio
+    // would stand until the next message. The ratio on the boundary is the share
+    // BEFORE compacting (= preTokens / window), so preTokens/ratio recovers the window
+    // and postTokens/window is the new share. Line order keeps the newest record
+    // authoritative, exactly like the assistant ratios below.
+    if (rec?.type === "system" && rec.subtype === "compact_boundary") {
+      const pre = rec.compactMetadata?.preTokens;
+      const post = rec.compactMetadata?.postTokens;
+      const before = rec.compactUsage?.context_usage_ratio;
+      if (typeof pre === "number" && pre > 0 && typeof post === "number"
+        && typeof before === "number" && before > 0) {
+        usage.percent = Math.min(100, Math.max(0, (post / (pre / before)) * 100));
+      }
+      continue;
+    }
     // runtime-config is written at session start; assistant records repeat the model.
     // Either is the CLI's own answer — the host start options often carry no model.
     if (typeof rec?.message?.model === "string" && rec.message.model) usage.model = rec.message.model;
@@ -678,15 +701,17 @@ const QODER_CAPABILITIES: SessionCapabilitiesLike = {
   setModel: true,
   setThinkingLevel: false,
   fork: false,
+  // 整段会话 fork（ACP session/fork）由 initialize 的 sessionCapabilities.fork 自报后开启； // cjk-ok
+  // 与 entry 级 fork 无关，故 fork 保持 false。 // cjk-ok
+  forkSession: false,
   renameSession: false,
   // Compact: ACP exposes no session/compact — the only channel is the CLI's own
-  // `/compact` slash command sent as a session/prompt. That is a runtime fact per
-  // binary: qoderclicn 1.1.87 runs it and writes compact_boundary(trigger:"manual"),
-  // qodercli 1.1.83 answers "Command /compact requires interactive UI and is not
-  // available in ACP." So the bit is evidence-gated (compact-gate.ts,
-  // tools/compact-probe-acp.mjs --record); no evidence = no button. The CLI's own
-  // auto-compaction is unaffected either way.
-  compact: false,
+  // `/compact` slash command sent as a session/prompt. ON by default: 1.1.87+
+  // runs it, and a refusing binary (1.1.83) only prints its own error without a
+  // model call, so no probe is required per install. A recorded ACP refusal for
+  // this binary vetoes the bit (compact-gate.ts); the CLI's own auto-compaction
+  // is unaffected either way.
+  compact: true,
   executeBash: false,
   listTools: true,
   setActiveTools: false,
@@ -975,8 +1000,12 @@ function seedHistoryEntries(messages: SeedHistoryMessage[], fallbackModel?: stri
 
 export class QoderHandle {
   source: string;
-  /** 能力表（ACP 驱动：steer 由 ACP 探针门控，未取证时运行中输入走本地队列）。 */
-  readonly capabilities: SessionCapabilitiesLike;
+  /**
+   * 能力表（ACP 驱动：steer 由 ACP 探针门控，未取证时运行中输入走本地队列）。 // cjk-ok
+   * 非 readonly：initialize 会按本 CLI 自报的 sessionCapabilities.fork 打开 forkSession // cjk-ok
+   * （gate 未命中时该表可能就是模块级 QODER_CAPABILITIES 本体，必须整体换新对象）。 // cjk-ok
+   */
+  capabilities: SessionCapabilitiesLike;
   /** 本会话 CLI 二进制路径（日志/排障用）。 */
   readonly cliPath: string;
   id: string;
@@ -1157,13 +1186,17 @@ export class QoderHandle {
    * not a silent success.
    */
   private compactTurnText: string | null = null;
-  /** One-shot log: the CLI advertises `compact` while no probe evidence exists yet. */
+  /** One-shot log: the CLI advertises `compact` while the ledger vetoes this binary. */
   private compactHintLogged = false;
 
   private resetStream(): void {
     this.thinkingAcc = null;
     this.textAcc = null;
     this.messageStarted = false;
+    // Each assistant message restarts at block 0: the host reducer only accepts a
+    // contentIndex up to the message's current length, so a segment that inherited
+    // the previous message's counter rendered nothing.
+    this.contentSeq = 0;
   }
 
   /**
@@ -1207,7 +1240,7 @@ export class QoderHandle {
     // ACP 驱动：steer = 在途 session/prompt 旁再发一条（CLI 自报 promptQueueing）。
     // 能力位与行为同一把门：只有 ACP 探针 pass 才给共享层挂 steer 钩子。
     const steerOn = steerProbePassed(steerProbeBook, cliPath, "acp");
-    const compactOn = compactProbePassed(compactProbeBook, cliPath);
+    const compactOn = compactEnabled(compactProbeBook, cliPath);
     this.capabilities = withCompactGate(withSteerGate(QODER_CAPABILITIES, steerOn), compactOn);
     this.queueSupport = createBackendQueueSupport({
       isRunning: () => this.running || !this.aliveFlag,
@@ -1350,6 +1383,12 @@ export class QoderHandle {
   // ==========================================================================
 
   private onAcpNotification(method: string, params: unknown): void {
+    // 同一 ACP 进程可能有多个会话（session/fork 的产物）：只认本句柄的 sid， // cjk-ok
+    // 否则子会话的 update/模式帧会漏进父会话的 transcript / 模式状态。 // cjk-ok
+    const p = params as Record<string, unknown> | undefined;
+    const forSid = typeof p?.sessionId === "string" ? p.sessionId : undefined;
+    const ownSid = realSidOf(this.id);
+    if (ownSid && forSid && forSid !== ownSid) return;
     if (method === "session/update") {
       const update = (params as Record<string, unknown> | undefined)?.update;
       if (update && typeof update === "object") this.onSessionUpdate(update as Record<string, unknown>);
@@ -1468,13 +1507,13 @@ export class QoderHandle {
           source: "skill",
         }];
       });
-      // Evidence only, never a gate: the catalogue is the CLI's own claim. Opening the
-      // capability still needs tools/compact-probe-acp.mjs (compact-gate.ts).
+      // The catalogue is the CLI's own claim; when the ledger vetoes this binary the
+      // two disagree, which is worth one line in the log (compact-gate.ts).
       if (!this.capabilities.compact && !this.compactHintLogged && this.commands.some((c) => c.name === "compact")) {
         this.compactHintLogged = true;
         console.log(
-          `[aiti-qoder-agent] ${this.variant} CLI 自报 compact 斜杠命令，但探针账本无证据 → 手动压缩保持关闭` +
-          "（可跑 node tools/compact-probe-acp.mjs --record 取证）",
+          `[aiti-qoder-agent] ${this.variant} CLI 自报 compact 斜杠命令，但 compact 账本记录了该二进制的 ACP 拒绝 → 手动压缩关闭` +
+          "（二进制升级后重跑 node tools/compact-probe-acp.mjs --record 可复核）",
         );
       }
       return;
@@ -1517,6 +1556,12 @@ export class QoderHandle {
         timestamp: Date.now(),
       };
       if (!alreadyCarded) {
+        // A tool call answers the reasoning/text streamed before it. Flush that segment
+        // first: the card's message_end closes the host's streaming bubble, so waiting
+        // for turn end dropped everything after the first call and stacked the whole
+        // turn's thinking after its last tool result. Replay accumulates separately.
+        if (this.loading) this.flushReplayAssistant();
+        else this.flushStreamMessages();
         this.liveHistoryPush(cardMsg);
         if (!this.loading) this.emit({ type: "message_end", message: cardMsg });
       }
@@ -1943,6 +1988,13 @@ export class QoderHandle {
       const initMeta = ((init?.agentCapabilities as Record<string, unknown> | undefined)?._meta ?? {}) as Record<string, unknown>;
       const qoderMeta = (initMeta.qoder ?? {}) as Record<string, unknown>;
       this.promptQueueing = qoderMeta.promptQueueing === true;
+      // Whole-session fork support is advertised by the agent at initialize
+      // (agentCapabilities.sessionCapabilities.fork). Flip the bit only then:
+      // an older CLI without it keeps the composer's Fork hidden. ACP capability
+      // markers are empty objects (`fork: {}`), not `true` — absent means no.
+      const sessionCaps = ((init?.agentCapabilities as Record<string, unknown> | undefined)?.sessionCapabilities ?? {}) as Record<string, unknown>;
+      const forkAdvertised = sessionCaps.fork !== undefined && sessionCaps.fork !== false && sessionCaps.fork !== null;
+      if (forkAdvertised) this.capabilities = { ...this.capabilities, forkSession: true };
       if (this.capabilities.steer && !this.promptQueueing) {
         console.warn(`[aiti-qoder-agent] steer 探针已通过但本 CLI 未自报 ACP promptQueueing — 注入将降级为本地队列`);
       }
@@ -2266,7 +2318,7 @@ export class QoderHandle {
     const historyEntry = { role: "user", content: historyUserContent(text, images) };
     this.liveHistory.push(historyEntry);
     const mirrorId = `acp-steer-${++this.steerSeq}`;
-    this.q.registerSteer(mirrorId, text);
+    this.q.registerSteer(mirrorId, text, images);
     this.pendingSteers.set(mirrorId, { abandoned: false });
     void this.sendPromptTurn(
       prompt,
@@ -2466,6 +2518,32 @@ export class QoderHandle {
     return true;
   }
 
+  /**
+   * 整段会话 fork（ACP `session/fork`，unstable）：CLI 在同一进程内建一个子会话并复制 // cjk-ok
+   * transcript，返回子会话 id。随后立即 `session/close` 子会话——close 把 transcript // cjk-ok
+   * flush 进 CLI 自己的 store（不删除），之后新进程 `session/load` 即可恢复，也避免源 // cjk-ok
+   * 进程与后续句柄争用同一子会话。能力位由 initialize 的 sessionCapabilities.fork 开关。 // cjk-ok
+   */
+  async forkSession(): Promise<{ sessionId: string }> {
+    if (!this.acp) throw new Error("fork unavailable (ACP transport not established)");
+    if (!this.aliveFlag) throw new Error("fork unavailable (session not running)");
+    await this.waitSessionReady();
+    const sid = realSidOf(this.id);
+    if (!sid) throw new Error("fork unavailable (session not established)");
+    const res = await this.acp.request(
+      "session/fork",
+      { sessionId: sid, cwd: this.cwd || undefined, mcpServers: bridgeMcpServers() },
+      150_000,
+    ) as Record<string, unknown> | null;
+    const childSid = typeof res?.sessionId === "string" ? res.sessionId : "";
+    if (!childSid) throw new Error("session/fork returned no sessionId");
+    await this.acp.request("session/close", { sessionId: childSid }, 30_000).catch((e) => {
+      console.warn(`[aiti-qoder-agent] session/close(${childSid}) after fork failed — transcript flush may lag: ${e instanceof Error ? e.message : String(e)}`);
+    });
+    const { agentKey } = qoderVariant(this.variant);
+    return { sessionId: `${agentKey}:${childSid}` };
+  }
+
   async getAvailableModels(): Promise<ExtModelEntry[]> {
     return qoderCatalog(this.client ?? (await ensureClient()), this.model);
   }
@@ -2504,6 +2582,29 @@ export class QoderHandle {
   /** @capability getMessages —— 适配层 get_messages/get_entries 查此名（D2：曾错名 getLiveHistory 致功能缺失）。 */
   getMessages(): unknown[] {
     return this.getLiveHistory();
+  }
+
+  /**
+   * 在途流式回复（宿主 SSE 重连快照用）：刷新页面时本段还没落 message_end， // cjk-ok
+   * thinking 只存在于直播流里——不在这里交出去，F5 就丢掉了已输出的思考块。 // cjk-ok
+   * 块按 contentIndex 排序（思考在前，与收口时的落盘顺序一致）。 // cjk-ok
+   */
+  getStreamingMessage(): unknown {
+    // loading = session/load 历史回放（静默采集进 liveHistory），不是直播输出 // cjk-ok
+    if (this.loading) return undefined;
+    const parts = [this.thinkingAcc, this.textAcc]
+      .filter((acc): acc is { contentIndex: number; text: string } => !!acc && !!acc.text)
+      .sort((a, b) => a.contentIndex - b.contentIndex);
+    if (parts.length === 0) return undefined;
+    const model = this.effectiveModel();
+    return {
+      role: "assistant",
+      content: parts.map((acc) => (acc === this.thinkingAcc
+        ? { type: "thinking", thinking: acc.text }
+        : { type: "text", text: acc.text })),
+      model: model?.id ?? "",
+      provider: model?.provider ?? "aiti-qoder-agent",
+    };
   }
 
   /**
@@ -2670,7 +2771,7 @@ export class QoderHandle {
    * 注入失败 → 自动降级入本地 followUp 队列（消息不丢、不打断原轮）。
    * 门控关时保持 fail-loud：宿主已按能力位降级成 followUp，走到这里只能是有人直连 RPC。
    */
-  async steer(text: string): Promise<void> {
+  async steer(text: string, images?: Array<{ data: string; mimeType: string }>): Promise<void> {
     if (!this.aliveFlag) throw new Error("[aiti-qoder-agent] not running");
     if (!this.capabilities.steer) {
       throw new Error(
@@ -2678,17 +2779,17 @@ export class QoderHandle {
         "ACP 注入面未通过探针（运行中输入一律走 followUp 本地队列）",
       );
     }
-    await this.q.routePrompt(text);
+    await this.q.routePrompt(text, images?.length ? { images: images as never } : undefined);
   }
 
   /** @capability followUp —— 运行中入本地队列（result 后自动续轮，可撤回）；空闲等同普通 prompt。 */
-  async followUp(text: string): Promise<void> {
+  async followUp(text: string, images?: Array<{ data: string; mimeType: string }>): Promise<void> {
     if (!this.aliveFlag) throw new Error("[aiti-qoder-agent] not running");
-    await this.q.routePrompt(text, { streamingBehavior: "followUp" });
+    await this.q.routePrompt(text, { streamingBehavior: "followUp", ...(images?.length ? { images: images as never } : {}) });
   }
 
   /**
-   * @capability compact (probe-gated, see compact-gate.ts).
+   * @capability compact (ON by default; the ledger can veto a refusing binary, see compact-gate.ts).
    *
    * ACP has no `session/compact`: the only channel is the CLI's own `/compact` slash
    * command, sent as an ordinary session/prompt. Two outcomes must be told apart:
@@ -2698,14 +2799,14 @@ export class QoderHandle {
    *   - the CLI refuses it with its interactive-only sentence → throw with the CLI's
    *     own words; a silent success would tell the user their context was compacted
    *     when nothing happened.
-   * The gate is closed unless tools/compact-probe-acp.mjs proved this exact binary,
-   * so a direct RPC caller gets a fail-loud answer.
+   * A binary whose ACP refusal was recorded by tools/compact-probe-acp.mjs has the
+   * bit switched off, so a direct RPC caller gets a fail-loud answer.
    */
   async compact(customInstructions?: string): Promise<unknown> {
     if (!this.capabilities.compact) {
       throw new Error(
-        `Capability "compact" is not enabled for CLI "${this.cliPath || "?"}"：` +
-        "ACP 手动压缩面未通过探针（node tools/compact-probe-acp.mjs --record）",
+        `Capability "compact" is disabled for CLI "${this.cliPath || "?"}"：` +
+        "compact 账本记录了该二进制的 ACP 拒绝（node tools/compact-probe-acp.mjs --record 可复核）",
       );
     }
     await this.waitSessionReady();
@@ -2727,6 +2828,12 @@ export class QoderHandle {
       const boundary = sessionCompactBoundaries(sid).at(-1);
       const fresh = boundary?.timestamp ? Date.parse(boundary.timestamp) >= startedAt - 10_000 : Boolean(boundary);
       if (fresh && typeof boundary?.preTokens === "number" && typeof boundary.postTokens === "number") {
+        // Publish the new share now: get_state reads getContextUsage(), and a
+        // /compact prompt is not a model turn, so no usage_update frame follows it.
+        // A cached pre-compaction frame would otherwise stand until the next reply.
+        // Without a frame the transcript scan derives the share from the boundary.
+        const size = this.lastContextUsage?.contextWindow || qoderContextWindow(this.effectiveModel()?.id) || 0;
+        this.lastContextUsage = size > 0 ? { tokens: boundary.postTokens, contextWindow: size } : undefined;
         return { tokensBefore: boundary.preTokens, estimatedTokensAfter: boundary.postTokens };
       }
       return result;
@@ -2749,7 +2856,12 @@ export class QoderHandle {
     index?: number;
     targetKind?: "steer" | "followUp";
     text?: string;
+    /** requeue only: attachments of the edited entry (the host's requeue_at forwards them). */
+    images?: Array<{ type?: unknown; data: string; mimeType: string }>;
   }) => this.q.queueManage(req);
+
+  /** @capability queueExport —— 队列原图（队列行附件查看器/导出取图）；recovery 由宿主 sidecar 负责。 // cjk-ok */
+  queueExport = () => this.q.exportEntries();
 
   /**
    * @capability taskList —— 任务列表快照（宿主 get_state / 任务面板数据源）。
@@ -3190,8 +3302,10 @@ export default {
       // steer 探针账本（<stateDir>/steer-probe.json，tools/steer-probe-acp.mjs --record 写入）：
       // 必须在注册会话后端之前读入——能力表与 steer 钩子都在句柄创建时同步判定。
       loadSteerProbeBook(queueStateDir);
-      // Compact probe ledger (<stateDir>/compact-probe.json, tools/compact-probe-acp.mjs --record):
-      // same reason — capability tables are decided synchronously when a handle is created.
+      // Compact ledger (<stateDir>/compact-probe.json, tools/compact-probe-acp.mjs --record):
+      // compact is on by default; the book only vetoes binaries whose ACP refusal was
+      // recorded. Read before backend registration — capability tables are decided
+      // synchronously when a handle is created.
       loadCompactProbeBook(queueStateDir);
       ctx.services?.provide?.("aiti-qoder-agent.sessionDormantState", readTaskSnapshot);
       // 受控登录（工具条 🔑）：spawn `login` + NO_BROWSER=true；variant 可由 body 指定，

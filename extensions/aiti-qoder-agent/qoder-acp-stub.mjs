@@ -78,8 +78,11 @@ export function createAcpChild(opts = {}) {
             protocolVersion: 1,
             agentInfo: { name: "qoder-cli-cn", version: opts.cliVersion ?? "1.1.83-test" },
             // qoder CLI 自报 ACP prompt queueing；`promptQueueing: false` 模拟旧版/不支持的 CLI。
+            // sessionCapabilities.fork 自报整段会话 fork 支持（ACP 能力位是空对象标记 // cjk-ok
+            // `fork: {}`，不是 `true`）；`forkCapability: false` 模拟无此能力。 // cjk-ok
             agentCapabilities: {
               loadSession: true,
+              sessionCapabilities: { ...(opts.forkCapability === false ? {} : { fork: {} }) },
               ...(opts.promptQueueing === false ? {} : { _meta: { qoder: { promptQueueing: true } } }),
             },
           });
@@ -90,6 +93,12 @@ export function createAcpChild(opts = {}) {
         case "session/load":
           if (opts.loadReject) respondError(msg.id, opts.loadReject);
           else respond(msg.id, { ...(opts.sessionMeta ?? DEFAULT_SESSION_META) });
+          break;
+        case "session/fork":
+          respond(msg.id, { sessionId: opts.forkSessionId ?? "sid-fork-1" });
+          break;
+        case "session/close":
+          respond(msg.id, {});
           break;
         case "session/set_mode":
         case "session/set_model":
@@ -164,9 +173,13 @@ export function createAcpChild(opts = {}) {
  * importing index.ts — same discipline as qoder-hardening.test.mjs.
  */
 export async function makeReadyHandle(QoderHandle, { id = "qodercn:new-acp-test", stubOpts, handleOpts, sessionId } = {}) {
-  const stub = createAcpChild(stubOpts);
+  // A loaded session's frames carry the loaded id; the handle drops updates of other
+  // sessions (an ACP session/fork child shares the process), so the stub must emit
+  // the same id the handle adopts.
+  const loadSessionId = sessionId ?? stubOpts?.sessionId;
+  const stub = createAcpChild({ sessionId: loadSessionId, ...stubOpts });
   const h = new QoderHandle(
-    sessionId ? `qodercn:${sessionId}` : id,
+    loadSessionId ? `qodercn:${loadSessionId}` : id,
     stub.child,
     handleOpts?.client ?? null,
     handleOpts?.cwd ?? "/tmp",
@@ -175,7 +188,7 @@ export async function makeReadyHandle(QoderHandle, { id = "qodercn:new-acp-test"
   );
   const events = [];
   h.subscribe((e) => events.push(e));
-  await h.startSession({ sessionId: sessionId ?? stubOpts?.sessionId, seedModel: handleOpts?.seedModel });
+  await h.startSession({ sessionId: loadSessionId, seedModel: handleOpts?.seedModel });
   return { h, events, stub };
 }
 

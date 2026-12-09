@@ -28,6 +28,8 @@ test.after(() => { rmSync(sandbox, { recursive: true, force: true }); });
 const prompts = (stub) => stub.sent.filter((f) => f.method === "session/prompt");
 const promptTexts = (stub) => prompts(stub).map((f) => f.params.prompt.find((b) => b.type === "text")?.text);
 const queueUpdates = (events) => events.filter((e) => e.type === "queue_update");
+/** Image as the host's prompt frame carries it (handle-adapter prompt/session/prompt blocks). */
+const IMG = { type: "image", data: "aGk=", mimeType: "image/png" };
 
 test("运行中发送：入队不并发 prompt，queue_update 上面板（rev 单调）", async () => {
   const { h, events, stub } = await makeReadyHandle(QoderHandle, { stubOpts: { autoAnswerPrompt: false } });
@@ -39,6 +41,59 @@ test("运行中发送：入队不并发 prompt，queue_update 上面板（rev �
   assert.deepEqual(qu?.followUp, ["排队的话"]);
   assert.equal(typeof qu?.rev, "number");
   assert.ok(queueUpdates(events).every((e, i, a) => i === 0 || e.rev > a[i - 1].rev), "rev 单调递增");
+  await h.dispose();
+});
+
+test("排队带图：queue_update / list / export 标记与数据齐全，续轮带上图片", async () => {
+  const { h, events, stub } = await makeReadyHandle(QoderHandle, { stubOpts: { autoAnswerPrompt: false } });
+  h.prompt("第一条").catch(() => {});
+  await flush();
+  await h.prompt("看图", { images: [IMG], streamingBehavior: "followUp" });
+  const qu = queueUpdates(events).at(-1);
+  assert.deepEqual(qu?.followUp, ["看图"]);
+  assert.deepEqual(qu?.followUpHasImages, [true], "queue_update 带图片标记（队列行图标）");
+  assert.deepEqual(qu?.steeringHasImages, []);
+  const list = await h.queueManage({ action: "list" });
+  assert.deepEqual(list.followUpHasImages, [true], "get_state/list 快照同样带标记（刷新不丢图标）");
+  const exported = h.queueExport();
+  assert.deepEqual(exported.live.map((e) => e.kind), ["followUp"]);
+  assert.deepEqual(exported.live[0].images, [IMG], "export 带原图（附件查看器）");
+  stub.answerPrompt({ stopReason: "end_turn" });
+  await flush();
+  assert.deepEqual(prompts(stub).at(-1).params.prompt, [
+    { type: "text", text: "看图" },
+    { type: "image", data: IMG.data, mimeType: IMG.mimeType },
+  ], "续轮把排队时带上的图片发给 CLI");
+  await h.dispose();
+});
+
+test("followUp 带图：宿主 RPC 传入的图片随队列下发（不丢）", async () => {
+  const { h, stub } = await makeReadyHandle(QoderHandle, { stubOpts: { autoAnswerPrompt: false } });
+  h.prompt("第一条").catch(() => {});
+  await flush();
+  await h.followUp("图二", [IMG]);
+  assert.deepEqual((await h.queueManage({ action: "list" })).followUpHasImages, [true]);
+  stub.answerPrompt({ stopReason: "end_turn" });
+  await flush();
+  assert.deepEqual(prompts(stub).at(-1).params.prompt, [
+    { type: "text", text: "图二" },
+    { type: "image", data: IMG.data, mimeType: IMG.mimeType },
+  ]);
+  await h.dispose();
+});
+
+test("requeue 带图：编辑后回队图片随行", async () => {
+  const { h } = await makeReadyHandle(QoderHandle, { stubOpts: { autoAnswerPrompt: false } });
+  h.prompt("第一条").catch(() => {});
+  await flush();
+  await h.prompt("原条目", { images: [IMG], streamingBehavior: "followUp" });
+  // host edit flow: recall (removes) → requeue_at (inserts, forwarding the images)
+  await h.queueManage({ action: "recall", kind: "followUp", index: 0 });
+  await h.queueManage({ action: "requeue", index: 0, text: "改过", images: [IMG] });
+  const list = await h.queueManage({ action: "list" });
+  assert.deepEqual(list.followUp, ["改过"]);
+  assert.deepEqual(list.followUpHasImages, [true]);
+  assert.deepEqual(h.queueExport().live[0].images, [IMG]);
   await h.dispose();
 });
 

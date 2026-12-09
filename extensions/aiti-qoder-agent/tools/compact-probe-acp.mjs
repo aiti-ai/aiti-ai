@@ -21,7 +21,7 @@
  *      transcript's compaction boundaries, send `/compact` again and wait for the
  *      CLI itself to write a `system/compact_boundary` record (C2).
  *
- * Criteria:
+ * Verdicts (compact is ON by default; this ledger is a veto, not a permission):
  *   C0  the CLI advertises a `compact` slash command (informational — an accepted
  *       but unadvertised command still counts)
  *   C1  the `/compact` prompt is not answered with the interactive-UI refusal
@@ -29,7 +29,9 @@
  *       transcript, or the CLI's own command-handler wording ("Nothing to compress
  *       yet. /compact needs at least one model response ...") — text only the
  *       command layer produces, never the model
- *   pass = C1 && C2. `blocked` = quota/login obstacle (no conclusion, gate stays shut).
+ *   pass = C1 && C2: the binary really compacts (stays on, record documents it).
+ *   fail = the CLI refused /compact: this binary's record vetoes the capability.
+ *   blocked = quota/login obstacle: no conclusion, does NOT veto (stays on).
  *
  * Costs: one tiny model turn, and only on runs where C1 is not already refused.
  *
@@ -40,7 +42,7 @@
  *   node tools/compact-probe-acp.mjs --frames-out /tmp/compact-acp-frames.jsonl
  *   node tools/compact-probe-acp.mjs --timeout 900000      # overall deadline (ms)
  *
- * After `pass --record`: reload the extension (deploy does it, or POST
+ * After `--record`: reload the extension (deploy does it, or POST
  * /api/extensions/reload) and open a NEW session (capability tables are frozen
  * when a handle is created).
  */
@@ -96,7 +98,11 @@ const REFUSAL = /requires interactive UI|not available in ACP/i;
 const HANDLED_NOOP = /nothing to compress yet|nothing to compact\b/i;
 const BLOCK_MARKERS = [
   "credit usage limit", "usage limit", "upgrade your subscription",
-  "not logged in", "unauthorized", "invalid token", "quota exceeded", "exceeded your",
+  "not logged in", "authentication required", "unauthorized", "invalid token",
+  "quota exceeded", "exceeded your",
+  // 403 from the inference gateway: the account has no plan/credits. Blocked is
+  // "no conclusion" — it must not be recorded as a capability failure.
+  "pricingurl",
 ];
 const isBlocked = (text) => BLOCK_MARKERS.some((m) => String(text).toLowerCase().includes(m));
 
@@ -108,7 +114,11 @@ const workDir = mkdtempSync(join(tmpdir(), "aiti-compact-probe-"));
 log(`${at()} cli=${cli}`);
 log(`${at()} cwd=${workDir} variant=${variant} deadline=${deadlineMs}ms boundary-wait=${boundaryWaitMs}ms`);
 
-const child = spawn(cli, ["--acp"], { cwd: workDir, stdio: ["pipe", "pipe", "pipe"] });
+// npm installs from 1.1.108 ship a Node bundle (bundle/qodercli.js) instead of a
+// native executable; spawn it through node like the npm shim does.
+const child = /\.[cm]?js$/i.test(cli)
+  ? spawn(process.execPath, [cli, "--acp"], { cwd: workDir, stdio: ["pipe", "pipe", "pipe"] })
+  : spawn(cli, ["--acp"], { cwd: workDir, stdio: ["pipe", "pipe", "pipe"] });
 let stderrText = "";
 child.stdin?.on("error", (e) => log(`${at()} stdin error: ${e.message}`));
 child.stderr?.on("data", (c) => { stderrText += String(c); });
@@ -153,6 +163,8 @@ let firstProbeNoop = false;
 /** Command-handler wording seen on probe #2 (the real attempt, after a model turn). */
 let handledNoop = false;
 let blockedReason = "";
+/** The first `/compact` prompt was actually sent (a bootstrap block never reaches it). */
+let slashProbed = false;
 let boundariesBefore = 0;
 let boundariesAfter = 0;
 let boundaryAdded = false;
@@ -173,6 +185,13 @@ function finish(how) {
 }
 const killTimer = setTimeout(() => finish("timeout"), deadlineMs);
 killTimer.unref?.();
+
+/** Quota/login obstacle: no conclusion, and settle now — the remaining steps wait
+ *  for evidence (a model turn, a boundary) that a blocked account can never produce. */
+function block(msg) {
+  blockedReason = String(msg ?? "").slice(0, 200);
+  finish("blocked");
+}
 
 function readBoundaries() {
   const fp = transcripts.resolveNativeSessionFile(sessionId);
@@ -318,6 +337,7 @@ if (!done) {
 
 // Probe #1 — empty session, cheapest discriminator (an unsupported CLI refuses with no model call).
 if (!done) {
+  slashProbed = true;
   const first = await promptTurn(compactText, 180_000, "探测回合 #1（空会话）");
   noteCompactReply(first.text, 1);
   compactStopReason = first.stopReason;
@@ -325,7 +345,7 @@ if (!done) {
     // A refusal arrives as a normal end_turn reply (handled above); a rejected request is a
     // transport problem and leaves nothing to judge.
     const msg = first.error ?? "prompt failed";
-    if (isBlocked(msg) || isBlocked(first.text)) blockedReason = msg.slice(0, 200);
+    if (isBlocked(msg) || isBlocked(first.text)) block(msg);
     else { compactError = msg; finish("probe1-error"); }
   }
   if (refusalText) finish("refused");
@@ -336,7 +356,7 @@ if (!done && !blockedReason) {
   const warm = await promptTurn(warmupText, 240_000, "预热回合");
   warmupStopReason = warm.stopReason;
   if (!warm.ok) {
-    if (isBlocked(warm.error ?? "") || isBlocked(warm.text)) blockedReason = (warm.error ?? warm.text).slice(0, 200);
+    if (isBlocked(warm.error ?? "") || isBlocked(warm.text)) block(warm.error ?? warm.text);
     else finish("warmup-error");
   }
 }
@@ -349,11 +369,11 @@ if (!done && !blockedReason) {
   noteCompactReply(second.text, 2);
   compactStopReason = second.stopReason || compactStopReason;
   if (!second.ok) {
-    if (isBlocked(second.error ?? "") || isBlocked(second.text)) blockedReason = (second.error ?? second.text).slice(0, 200);
+    if (isBlocked(second.error ?? "") || isBlocked(second.text)) block(second.error ?? second.text);
     else if (!refusalText && !handledNoop) compactError = second.error ?? "prompt failed";
   }
   if (refusalText) finish("refused");
-  else awaitCompactProof();
+  else if (!done) awaitCompactProof();
 }
 
 await finished;
@@ -363,7 +383,9 @@ try { rmSync(workDir, { recursive: true, force: true }); } catch { /* best effor
 
 // ---- verdict ----
 const C0 = advertisedCommands.includes("compact");
-const C1 = !refusalText && !compactError && !blockedReason;
+// C1 is about the CLI's answer, not the account: a quota-blocked run that sent
+// `/compact` and was not refused still passes C1 (the verdict is BLOCKED anyway).
+const C1 = slashProbed && !refusalText && !compactError;
 const C2 = boundaryAdded || handledNoop;
 const verdict = blockedReason ? "blocked" : C1 && C2 ? "pass" : "fail";
 const evidence = {
@@ -400,7 +422,7 @@ if (stderrLines.length) {
 }
 
 if (!record) {
-  log("未记账（加 --record 才写探针账本；不记 = 能力位保持关）");
+  log("未记账（加 --record 才写探针账本；fail 记录会否决该二进制）");
   process.exit(verdict === "pass" ? 0 : 2);
 }
 
@@ -420,10 +442,10 @@ log(`已记账 ${ledger}`);
 log(`证据键 ${probeBook.canonicalCliKey(cli)}`);
 log(`门控结果：${gate.describeCompactGate(next, cli)}`);
 if (verdict === "pass") {
-  log("下一步：POST /api/extensions/reload（或 node tools/deploy.mjs），**新开会话**验证 Compact 按钮");
+  log("实证通过：compact 保持开启（记录标对该二进制）；POST /api/extensions/reload 后新开会话验证按钮");
 } else if (verdict === "blocked") {
-  log("额度/登录受阻：恢复后重跑；compact 保持关闭（fail-closed）");
+  log("额度/登录受阻：无结论、不否决（compact 仍默认开启）；恢复后可重跑取证");
 } else {
-  log("手动压缩面未证实：compact 保持关闭（CLI 自动压缩不受影响）");
+  log("该 CLI 实测拒绝 /compact：账本 fail 会关闭这个二进制的按钮（CLI 自动压缩不受影响）");
 }
 process.exit(verdict === "pass" ? 0 : 2);

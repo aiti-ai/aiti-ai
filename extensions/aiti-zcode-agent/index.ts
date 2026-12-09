@@ -1185,15 +1185,20 @@ class ZcodeHandle {
 
   /** @capability steer — inject into the current turn while running (v4 native steer, same as desktop); when idle, same as a normal prompt.
    *  Routing belongs to the shared layer: oneshot/idle goes through dispatch (=prompt), failed injection degrades into the local queue. */
-  async steer(text: string): Promise<void> {
+  async steer(text: string, images?: TurnImage[]): Promise<void> {
     if (!this.aliveFlag) throw new Error("[aiti-zcode-agent] session disposed");
+    // Native v4 injection carries text only — an image-bearing steer is queued instead of silently dropping the picture.
+    if (images?.length) {
+      await this.q.routePrompt(text, { images, streamingBehavior: "followUp" });
+      return;
+    }
     await this.q.routePrompt(text);
   }
 
   /** @capability followUp — enter the local queue while running (automatic next turn after settle, recallable); when idle, same as a normal prompt. */
-  async followUp(text: string): Promise<void> {
+  async followUp(text: string, images?: TurnImage[]): Promise<void> {
     if (!this.aliveFlag) throw new Error("[aiti-zcode-agent] session disposed");
-    await this.q.routePrompt(text, { streamingBehavior: "followUp" });
+    await this.q.routePrompt(text, { ...(images?.length ? { images } : {}), streamingBehavior: "followUp" });
   }
 
   /**
@@ -1211,6 +1216,9 @@ class ZcodeHandle {
     targetKind?: "steer" | "followUp";
     text?: string;
   }) => this.q.queueManage(req);
+
+  /** @capability queueExport — queued entries with their original images (queue-row attachment viewer/export); recovery is the host's sidecar. */
+  queueExport = () => this.q.exportEntries();
 
   /**
    * Task-list snapshot (read-only mirror of the TodoWrite working plan; docs/aiti-zcode-agent-task-list-plan.md).
