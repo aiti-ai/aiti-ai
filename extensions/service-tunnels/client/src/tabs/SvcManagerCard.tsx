@@ -172,6 +172,25 @@ export function SvcManagerCard({ t, onChanged, applyEnvValue, onApplyEnv }: { t:
     if (!r.ok) throw new Error((j as any).error || `HTTP ${r.status}`);
     return j;
   };
+/** ONE way to reach the assistant, shared by every action on this card: aiti-updater's
+ *  launch flow probes each candidate from THIS browser and lists the reachable ones. Doing
+ *  it locally meant opening the server-side guess (http://127.0.0.1:<port>/) — dead for
+ *  anyone not on the host — and getting blocked as a non-gesture popup. */
+const launchAssistant = async (opts: { config?: string; exposeMode?: string }) => {
+  const svc = extSvc<(o?: { config?: string; exposeMode?: string }) => Promise<any>>("aiti-updater.launch-and-show");
+  if (typeof svc === "function") {
+    const j = await svc(opts);
+    const sid = (j as any)?.cmdSessionId;
+    if (sid) setLaunchLog(String(sid));
+    return;
+  }
+  // Defensive fallback (updater disabled): report what the server knows, never open it.
+  const j = await post("/launch", { ...opts, source: sourcePage() }) as any;
+  if (j?.cmdSessionId) setLaunchLog(String(j.cmdSessionId));
+  const urls = (j?.urls || []).filter((u: any) => u.reachable).map((u: any) => u.url);
+  setMsg(urls.length ? `${t("services.svcLaunchOpen")} ${urls[0]}` : t("services.svcLaunchNoUrl"));
+};
+
   const act = async (key: string, fn: () => Promise<unknown>) => {
     setBusy(key); setMsg(null);
     try { await fn(); onChanged?.(); await poll(); } catch (e) { setMsg(t("services.svcFailed") + ": " + String((e as Error).message).slice(0, 120)); } finally { if (alive.current) setBusy(null); }
@@ -252,34 +271,11 @@ export function SvcManagerCard({ t, onChanged, applyEnvValue, onApplyEnv }: { t:
           {up === false ? (
             <button style={primary} disabled={busy !== null}
               onClick={() => act("upgrade", async () => {
-                // Reserve the window SYNCHRONOUSLY, inside the click gesture. A window.open()
-                // after \`await\` is treated as not user-initiated and is silently blocked —
-                // that is why pressing update looked like nothing happened at all.
-                let ph: Window | null = null;
-                try { ph = window.open("about:blank", "_blank"); } catch { ph = null; }
-                try {
-                const j = await post("/launch", { source: sourcePage() }) as any;
-                const rec = j?.recommended || (j?.urls || []).find((u: any) => u.reachable)?.url;
-                if (j?.cmdSessionId) setLaunchLog(String(j.cmdSessionId));
-                if (rec) {
-                  if (ph && !ph.closed) { try { ph.location.href = rec; } catch { window.open(rec, "_blank"); } }
-                  else window.open(rec, "_blank");
-                  return;
-                }
-                try { ph?.close(); } catch { /* already gone */ }
-                // Never fall through silently: a 2xx with no reachable address used to do
-                // exactly nothing, which reads as "the click did not work".
-                const port = j?.port ? `:${j.port}` : "";
-                const why = j?.stillStarting
-                  ? t("services.svcLaunchStarting")
-                  : t("services.svcLaunchNoUrl");
-                setMsg(why + (port ? ` (${t("services.svcLaunchPort")} ${port})` : ""));
-                // the launch output lives in an aiti-cmd terminal session when available
-                const openTerm = j?.cmdSessionId ? extSvc<(id: string, title?: string) => void>("aiti-cmd.open-session") : undefined;
-                if (typeof openTerm === "function") {
-                  try { openTerm(String(j.cmdSessionId), t("services.svcLaunchLog")); } catch { /* terminal unavailable */ }
-                }
-                } catch (e) { try { ph?.close(); } catch { /* gone */ } throw e; }
+                // Delegate to aiti-updater's launch flow: it probes every candidate from
+                // THIS browser and shows the reachable ones as links. Opening a URL here
+                // could only ever be the server-side guess (usually http://127.0.0.1:…,
+                // useless to anyone not on the host).
+                await launchAssistant({});
               })}
               title={t("services.svcUpgradeHint")}>
               ↓ {t("services.svcUpgrade")}
@@ -330,18 +326,14 @@ export function SvcManagerCard({ t, onChanged, applyEnvValue, onApplyEnv }: { t:
             // stop -> start -> health verification live; one auto-retry on a
             // failed start; terminal page stays up with the result.
             const gen = await post("/assist-plan", { plan: "restart-service" });
-            const launched = await post("/launch", { config: gen.configPath, source: sourcePage() });
-            const rec = launched?.recommended || (launched?.urls || []).find((u: any) => u.reachable)?.url;
-            if (rec) window.open(rec, "_blank");
+            await launchAssistant({ config: gen.configPath });
           })} title={t("services.svcRestartAssistantHint")}>⟳ {t("services.svcRestart")}</button>
           <button style={danger} disabled={busy !== null} onClick={() => act("stop", async () => {
             // terminal stop goes through the assistant: an external process
             // survives the parent going down and shows the stop output + the
             // stop verification. Confirm gate = the assistant window's trigger.
             const gen = await post("/assist-plan", { plan: "stop-service" });
-            const launched = await post("/launch", { config: gen.configPath, source: sourcePage() });
-            const rec = launched?.recommended || (launched?.urls || []).find((u: any) => u.reachable)?.url;
-            if (rec) window.open(rec, "_blank");
+            await launchAssistant({ config: gen.configPath });
           })} title={t("services.svcStopAssistantHint")}>⏹ {t("services.svcStop")}</button>
           {isSvc ? (
             <button style={danger} disabled={busy !== null} onClick={() => act("unregister", async () => {
@@ -349,9 +341,7 @@ export function SvcManagerCard({ t, onChanged, applyEnvValue, onApplyEnv }: { t:
               // cannot die mid-flight — the assistant shows the removal output,
               // the stop verification and the manual relaunch command.
               const gen = await post("/assist-plan", { plan: "unregister-service" });
-              const launched = await post("/launch", { config: gen.configPath, source: sourcePage() });
-              const rec = launched?.recommended || (launched?.urls || []).find((u: any) => u.reachable)?.url;
-              if (rec) window.open(rec, "_blank");
+              await launchAssistant({ config: gen.configPath });
             })} title={t("services.svcUnregisterHint")}>⤫ {t("services.svcUnregister")}</button>
           ) : null}
         </span>
