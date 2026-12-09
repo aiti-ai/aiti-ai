@@ -58,7 +58,7 @@ interface UpdaterSettings {
   exposeMode?: string;
   /** Git repo being upgraded (fetch/rev-list dir for the version compare). */
   upgradeGitDir?: string;
-  /** npm-install form version check: current = package.json in pkgDir, latest = npm view. */
+  
   npmCheck?: { pkgDir: string; pkgName: string; registry?: string };
   /** Port shown by the version API (display only; default 20341). */
   piWebPort?: number;
@@ -1453,50 +1453,63 @@ function pathJoin2(...parts: string[]): string {
 }
 void pathJoin2;
 
-/** npm-install form version check: current = package.json in pkgDir, latest = `npm view`.
- * Plain string comparison (no semver range logic) — enough for the panel's up-to-date flag.
- * Result is cached for NPM_CHECK_TTL_MS: run-status and /version both call this, and the
- * service card polls run-status on focus — an uncached `npm view` (~0.5s child process)
- * per poll would be wasteful. */
-const NPM_CHECK_TTL_MS = 10 * 60 * 1000;
-let npmCheckCache: { at: number; key: string; promise: Promise<Record<string, unknown> | null> } | null = null;
-export async function npmVersionCheck(cfg: NonNullable<UpdaterSettings["npmCheck"]>): Promise<Record<string, unknown> | null> {
-  const key = `${cfg.pkgDir}|${cfg.pkgName}|${cfg.registry || ""}`;
-  if (npmCheckCache && npmCheckCache.key === key && Date.now() - npmCheckCache.at < NPM_CHECK_TTL_MS) {
-    return npmCheckCache.promise;
-  }
-  const p = npmVersionCheckUncached(cfg).finally(() => { setTimeout(() => { if (npmCheckCache?.promise === p) npmCheckCache = null; }, NPM_CHECK_TTL_MS).unref?.(); });
-  npmCheckCache = { at: Date.now(), key, promise: p };
-  return p;
+/** Ask the HOST what it thinks about the app version.
+ *
+ *  The host already exposes /api/app-update (the footer pill uses it) with the installed
+ *  version read at runtime and the registry resolved from the same env precedence. Keeping
+ *  a second implementation here meant one page could show "update available" while its own
+ *  footer said "up to date" — the two were comparing different versions against different
+ *  registries. One source of truth: this. Returns null when the host cannot answer (old
+ *  host / not configured), so the caller falls back to its own query. */
+/** Test hook: replace the host query (default: real HTTP to 127.0.0.1:<port>). */
+let hostAppUpdateFn: (() => Promise<Record<string, unknown> | null>) | null = null;
+export function setHostAppUpdateFn(fn: (() => Promise<Record<string, unknown> | null>) | null): void {
+  hostAppUpdateFn = fn;
 }
-async function npmVersionCheckUncached(cfg: NonNullable<UpdaterSettings["npmCheck"]>): Promise<Record<string, unknown> | null> {
-  let current: string | null = null;
+
+async function hostAppUpdate(settings?: UpdaterSettings): Promise<Record<string, unknown> | null> {
+  if (hostAppUpdateFn) return await hostAppUpdateFn();
+  // The HOST we belong to. Never a hardcoded production port, and never a guess from the
+  // run-record directory (a dev box has records for both instances): the settings that
+  // bring us here always know their own port (piWebPort / resolved self port).
+  const p = settings ? resolveSelfPort(settings) : Number(process.env.PORT) || 20341;
   try {
-    const pkg = JSON.parse(readFileSync(join(cfg.pkgDir, "package.json"), "utf8")) as { version?: string };
-    current = pkg.version ?? null;
+    // basePath matters: an instance served under /dev answers /dev/api/app-update only, so a
+  // root-relative call 404s and the panel silently lost its version state.
+  const base = (process.env.PI_WEB_BASE_PATH || "").replace(/\/$/, "");
+  const res = await fetch(`http://127.0.0.1:${p}${base}/api/app-update`, {
+      headers: { accept: "application/json" },
+      signal: AbortSignal.timeout(5000),
+    });
+    if (!res.ok) return null;
+    const j = (await res.json()) as { currentVersion?: string; latestVersion?: string; updateAvailable?: boolean };
+    if (!j || !j.currentVersion || !j.latestVersion) return null;
+    return {
+      pkgName: "@aiti-ai/pi-web",
+      current: j.currentVersion,
+      latest: j.latestVersion,
+      upToDate: j.updateAvailable !== true,
+      error: null,
+      source: "host",
+    };
   } catch {
-    // missing install / unreadable package.json → current stays null
+    return null;
   }
-  const args = ["view", cfg.pkgName, "version"];
-  if (cfg.registry) args.push("--registry", cfg.registry);
-  // Windows: bare "npm" is npm.cmd — a shell-less spawn ENOENTs. Resolve
-  // node + npm-cli.js directly (PATH-independent), same approach as
-  // pi-web-update's findNpmInvocation; plain "npm" stays the POSIX fallback.
-  const invocation = npmInvocation();
-  const r = await spawnRunner(invocation.command, [...invocation.args, ...args]);
-  const latest = (r.stdout || "").trim().split("\n").pop()?.replace(/^v/, "") || "";
-  const ok = r.code === 0 && /^\d/.test(latest);
-  const norm = (s: string | null) => (s || "").replace(/^v/, "");
-  return {
-    pkgName: cfg.pkgName,
-    current,
-    latest: ok ? latest : null,
-    upToDate: ok && current != null && norm(current) === norm(latest),
-    error: ok ? null : (r.stderr || r.stdout || "npm view failed").trim().slice(0, 200),
-  };
 }
 
-
+/** App version state — ONE implementation, and it is the host's.
+ *
+ *  `GET /api/app-update` already answers this for the footer pill: it reads the installed
+ *  package.json at runtime and resolves the registry from the documented env precedence.
+ *  This extension used to run its own `npm view` next to it, so one page could show
+ *  "update available" in the panel and "up to date" in its own footer (different version,
+ *  different registry). There is no second query any more.
+ *
+ *  Returns null when the host cannot answer (very old host, offline) — callers render
+ *  "unknown" rather than a guessed answer. */
+export async function npmVersionCheck(settings?: UpdaterSettings): Promise<Record<string, unknown> | null> {
+  return await hostAppUpdate(settings);
+}
 
 // ============================================================================
 // Two-phase upgrade (prefetch -> commit) helpers
@@ -1867,17 +1880,6 @@ async function generateUpgradeConfig(settings: UpdaterSettings, ctx: ExtServerCo
  *  (PATH-independent — server envs may not carry npm on PATH, and Windows
  *  cannot spawn npm.cmd without a shell). Falls back to bare "npm" on POSIX
  *  or unusual layouts. */
-function npmInvocation(): { command: string; args: string[] } {
-  const nodeDir = dirname(process.execPath);
-  for (const script of [
-    join(nodeDir, "node_modules", "npm", "bin", "npm-cli.js"),
-    join(nodeDir, "..", "lib", "node_modules", "npm", "bin", "npm-cli.js"),
-  ]) {
-    if (existsSync(script)) return { command: process.execPath, args: [script] };
-  }
-  return { command: "npm", args: [] };
-}
-
 const SERVICE_VERBS = ["install", "uninstall", "start", "stop", "restart", "status", "logs", "enable", "disable"];
 
 const ext = {
@@ -2219,7 +2221,7 @@ const ext = {
           if (!out.pid) out.pid = process.pid;
           // ---- versions (same data the app-update banner uses) ----
           try {
-            const npm = settings.npmCheck ? await npmVersionCheck(settings.npmCheck) : null;
+            const npm = settings.npmCheck ? await npmVersionCheck(settings) : null;
             if (npm) out.versions = { current: (npm as any).current ?? null, latest: (npm as any).latest ?? null, upToDate: (npm as any).upToDate ?? null };
           } catch { /* version check optional */ }
         } catch (e) {
@@ -2546,7 +2548,7 @@ const ext = {
         const r = await spawnRunner(settings.stCli, ["upgrade", "version"]);
         const live = await liveRequest("GET", "/status");
         const compare = settings.upgradeGitDir ? await gitCompare(settings.upgradeGitDir) : null;
-        const npm = settings.npmCheck ? await npmVersionCheck(settings.npmCheck) : null;
+        const npm = settings.npmCheck ? await npmVersionCheck(settings) : null;
         return jsonResponse({
           st: stResponse(r, true).ok ? JSON.parse((r.stdout || "{}").trim() || "{}") : { raw: (r.stderr || r.stdout || "").trim().slice(0, 200) },
           piWeb: { port: settings.piWebPort ?? resolveSelfRun()?.port ?? 20341 },
