@@ -1,16 +1,23 @@
 import { NextResponse } from "next/server";
+import { randomBytes } from "node:crypto";
+import { existsSync } from "node:fs";
 import { isAbsolute } from "path";
 import { allowFileRoot } from "@/lib/file-access";
 import { getRpcSession } from "@/lib/rpc-manager";
 import { hasJsonContentType, isApiRequestAllowed } from "@/lib/request-security";
 import { sideChatNameFromText } from "@/lib/session-family";
 import { createSideSession, forkSessionBranch, forkSessionIntoCwd, readForkSourceTitle, SessionForkError } from "@/lib/session-fork";
+import { forkSessionName } from "@/lib/session-fork-name";
 import { inheritForkHosting } from "@/lib/session/fork-hosting";
+import { canonicalCompositeId, resolveAnySession } from "@/lib/session";
+import { ensurePlaceholder, placeholderByUuid } from "@/lib/session/placeholder";
+import { notifySessionCreated } from "@/lib/session-created-notify";
 import {
   cacheSessionPath,
   invalidateSessionListCache,
   invalidateSessionPathCache,
   readLatestSessionEntryId,
+  readSessionHeader,
   readSessionInfo,
   resolveSessionPath,
 } from "@/lib/session-reader";
@@ -24,8 +31,15 @@ export const dynamic = "force-dynamic";
 // File-level work, like rename and delete: it never starts, prompts or shuts
 // down an AgentSession, so a running source keeps its run and an idle one
 // stays closed.
+//
+// External backend sessions (placeholder rows, composite ids) have no pi file:
+// when their live handle declares forkSession, the fork runs on the backend
+// (ACP session/fork) and this route records the child as a placeholder row.
 
 const NO_STORE = { "Cache-Control": "no-store" };
+
+/** `<provider>:<sid>` — an external backend's composite id (no pi file). */
+const COMPOSITE_ID = /^[a-z][\w-]*:/;
 
 interface SessionForkResponse {
   sessionId: string;
@@ -57,6 +71,13 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
     const sideName = typeof body?.name === "string" ? sideChatNameFromText(body.name) ?? undefined : undefined;
     const opened = getRpcSession(id);
     const sourcePath = (opened?.isAlive() ? opened.sessionFile : "") || await resolveSessionPath(id);
+    const header = sourcePath && existsSync(sourcePath) ? readSessionHeader(sourcePath) as unknown as { extId?: string } | null : null;
+    const externalExtId = header?.extId
+      ? canonicalCompositeId(header.extId)
+      : COMPOSITE_ID.test(id) ? canonicalCompositeId(id) : "";
+    if (externalExtId) {
+      return await forkExternalSession(id, sourcePath ?? undefined, { side, targetCwd });
+    }
     if (!sourcePath) {
       invalidateSessionListCache();
       return refusal(404, "not_found", "Session not found");
@@ -110,6 +131,64 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
     }
     return refusal(500, "failed", errorMessage(error));
   }
+}
+
+/**
+ * Whole-session fork of an external backend session (`forkSession`): the live
+ * handle copies its own store (ACP session/fork), and the child gets a
+ * placeholder row — the sidebar's identity for external sessions is a uuid,
+ * not the backend's composite id. Requires a live handle because a dormant
+ * backend has nothing to ask.
+ */
+async function forkExternalSession(
+  id: string,
+  sourcePath: string | undefined,
+  opts: { side: boolean; targetCwd: string | undefined },
+) {
+  if (opts.side) return refusal(409, "side", "A side chat is only available for pi session files");
+  if (opts.targetCwd !== undefined) {
+    return refusal(409, "cwd", "Fork into another folder is only available for pi session files");
+  }
+  const wrapped = resolveAnySession(id);
+  if (!wrapped?.isAlive()) {
+    return refusal(409, "not-running", "The session is not running — open it before forking");
+  }
+  if ((wrapped as { capabilities?: { forkSession?: boolean } }).capabilities?.forkSession !== true) {
+    return refusal(409, "unsupported", "This backend cannot fork sessions");
+  }
+  const forked = await wrapped.send({ type: "fork_branch" }) as { newSessionId?: string } | null;
+  const childExtId = canonicalCompositeId(String(forked?.newSessionId ?? ""));
+  if (!childExtId.includes(":")) throw new Error("The backend returned no forked session id");
+  const agent = childExtId.slice(0, childExtId.indexOf(":"));
+  // Same naming as the pi copy: the source's visible title plus 4 random hex
+  // digits; null (no title) leaves the child unnamed, undefined names it after
+  // the source id (readForkSourceTitle()'s contract).
+  const sourceTitle = sourcePath ? await readForkSourceTitle(sourcePath) : undefined;
+  const name = sourceTitle === null ? undefined : forkSessionName(
+    sourceTitle?.trim() || id.slice(0, 12),
+    randomBytes(2).toString("hex"),
+    false,
+  );
+  const cwd = placeholderByUuid(id)?.cwd || wrapped.cwd;
+  const child = ensurePlaceholder({
+    extId: childExtId,
+    agent,
+    ...(cwd ? { cwd } : {}),
+    ...(name ? { name } : {}),
+  });
+  if (!child) throw new Error("The forked session could not be recorded");
+  cacheSessionPath(child.uuid, child.path);
+  invalidateSessionListCache();
+  notifySessionCreated(child.uuid, child.cwd, "fork");
+  const info = await readSessionInfo(child.path);
+  if (!info) throw new Error("The forked session could not be read");
+  const session: SessionInfo = {
+    ...info,
+    agent,
+    parentSessionId: id,
+    relation: { kind: "fork", originSessionId: id },
+  };
+  return NextResponse.json({ sessionId: child.uuid, session } satisfies SessionForkResponse, { headers: NO_STORE });
 }
 
 /**

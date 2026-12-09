@@ -20,6 +20,9 @@
  * switch rules are unit-testable without loading the Next.js module graph.
  */
 
+import type { AgentDirectoryInfo } from "../agent-directories.ts";
+import type { ProcessInfo } from "../process-info.ts";
+
 export type HostingMode = "in-process" | "subprocess" | "subprocess-detached";
 export type HostingModeState = HostingMode | "external" | "tui-bridge" | null;
 
@@ -130,7 +133,16 @@ export type HostingDeps = {
   restoreHistory(handle: unknown, messages: unknown[]): void;
   /** Release any durable single-writer claim on the file before an in-process start. */
   releaseOwnership(sessionFile: string, sessionId: string): Promise<boolean>;
-  agentDescriptor(agent: string): { label?: LocalizedText; dependencyHint?: LocalizedText; description?: LocalizedText } | undefined;
+  agentDescriptor(agent: string): {
+    extId?: string;
+    label?: LocalizedText;
+    dependencyHint?: LocalizedText;
+    description?: LocalizedText;
+  } | undefined;
+  /** Existing important directories of the agent (Agent Badge tag cloud). */
+  agentDirectories?(agent: string, ctx: { extId?: string }): AgentDirectoryInfo[];
+  /** Process start time + RSS for the badge's PID row (best-effort). */
+  processInfo?(pid: number): Promise<ProcessInfo | undefined>;
 };
 
 export type HostingModeOption = {
@@ -171,6 +183,10 @@ export type HostingInfo = {
   switchSupported: boolean;
   switchDisabledReason: "running" | "external" | "tui-bridge" | "unsupported" | null;
   modes: HostingModeOption[];
+  /** Existing important directories; absent when none are known/found. */
+  directories?: AgentDirectoryInfo[];
+  /** Best-effort process start time + RSS for `pid`. */
+  processInfo?: ProcessInfo;
 };
 
 export type SwitchResult = {
@@ -395,6 +411,18 @@ export async function describeHostingWith(deps: HostingDeps, id: string): Promis
     }
   })();
 
+  const directories = (() => {
+    try {
+      return deps.agentDirectories?.(identity.agent, { extId: descriptor?.extId });
+    } catch {
+      return undefined;
+    }
+  })();
+
+  const processInfo = pid !== undefined && deps.processInfo
+    ? await deps.processInfo(pid).catch(() => undefined)
+    : undefined;
+
   const modes: HostingModeOption[] = [
     {
       mode: "in-process",
@@ -456,6 +484,8 @@ export async function describeHostingWith(deps: HostingDeps, id: string): Promis
     switchSupported,
     switchDisabledReason,
     modes,
+    ...(directories && directories.length ? { directories } : {}),
+    ...(processInfo ? { processInfo } : {}),
   };
 }
 

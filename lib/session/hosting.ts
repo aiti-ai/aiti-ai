@@ -18,6 +18,8 @@ import {
   setDetachedPreference,
 } from "../agent-starter/index.ts";
 import { getRegistry } from "../ext/registry.ts";
+import { resolveAgentDirectories } from "../agent-directories.ts";
+import { readProcessInfo } from "../process-info.ts";
 import { hostingSwitchFlight, trackHostingSwitch } from "./hosting-lock.ts";
 import { rememberSessionHistory } from "./history-cache.ts";
 import {
@@ -52,6 +54,7 @@ export type {
 
 type AgentDescriptorLike = {
   agent?: unknown;
+  extId?: string;
   label?: LocalizedText;
   dependencyHint?: LocalizedText;
   description?: LocalizedText;
@@ -69,7 +72,7 @@ function agentDescriptorOf(agent: string): AgentDescriptorLike | undefined {
     if ((entry as { enabled?: boolean } | undefined)?.enabled === false) continue;
     try {
       const descriptor = getRegistry().services.get<AgentDescriptorLike>(`${extId}.agent`);
-      if (descriptor && descriptor.agent === agent) return descriptor;
+      if (descriptor && descriptor.agent === agent) return { ...descriptor, extId };
     } catch {
       /* service gone during a reload */
     }
@@ -170,6 +173,8 @@ const defaultDeps: HostingDeps = {
   },
   releaseOwnership: releaseProviderOwnership,
   agentDescriptor: agentDescriptorOf,
+  agentDirectories: (agent, ctx) => resolveAgentDirectories(agent, { extId: ctx.extId }),
+  processInfo: readProcessInfo,
 };
 
 /**

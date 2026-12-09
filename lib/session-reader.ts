@@ -1039,6 +1039,10 @@ let sessionListCacheTtlMs = SESSION_LIST_CACHE_TTL_DEGRADED_MS;
  * event storms of active-session streaming appends and editor atomic writes
  * (temp file → rename). The watch is only an invalidation signal; rescans stay
  * incremental (mtime/size fingerprints).
+ *
+ * Before pi's first write the sessions folder does not exist, and a watch on it
+ * cannot be opened. The agent folder above it can be watched instead: creating
+ * the sessions folder is then the event that moves the watch down to it.
  */
 function ensureSessionWatcher(): void {
   if (globalThis.__piSessionWatcher) {
@@ -1057,28 +1061,44 @@ function ensureSessionWatcher(): void {
   // it in `after()`: the recursive watch keeps the runner from exiting (see below).
   if (process.env.NODE_TEST_CONTEXT && process.env.PI_SESSION_WATCH !== "1") return;
   globalThis.__piSessionWatcherInit = true;
+  startSessionWatcher();
+}
+
+function scheduleSessionListInvalidation(): void {
+  if (globalThis.__piSessionWatchDebounce) clearTimeout(globalThis.__piSessionWatchDebounce);
+  const t = setTimeout(() => {
+    globalThis.__piSessionWatchDebounce = undefined;
+    invalidateSessionListCache();
+  }, 300);
+  t.unref?.(); // keep the debounce from holding the process open (prod is kept alive by the HTTP server)
+  globalThis.__piSessionWatchDebounce = t;
+}
+
+function startSessionWatcher(): void {
+  const dir = defaultSessionsDir();
+  const hasDir = existsSync(dir);
+  const target = hasDir ? dir : dirname(dir);
+  let watcher: ReturnType<typeof watch>;
   try {
-    const dir = defaultSessionsDir();
-    const watcher = watch(dir, { recursive: true }, () => {
-      if (globalThis.__piSessionWatchDebounce) clearTimeout(globalThis.__piSessionWatchDebounce);
-      const t = setTimeout(() => {
-        globalThis.__piSessionWatchDebounce = undefined;
-        invalidateSessionListCache();
-      }, 300);
-      t.unref?.(); // keep the debounce from holding the process open (prod is kept alive by the HTTP server)
-      globalThis.__piSessionWatchDebounce = t;
+    watcher = watch(target, { recursive: hasDir }, () => {
+      // A missing sessions folder is watched through its parent; once it
+      // appears, watch it directly so later writes inside it reach the watch.
+      if (!hasDir) startSessionWatcher();
+      scheduleSessionListInvalidation();
     });
-    watcher.on("error", () => { /* watch dying just means falling back to the fallback TTL, not a crash */ });
-    // Best-effort: unref the wrapper so a long-lived process is not kept alive by the
-    // watch. On Linux this only covers the wrapper — `fs.watch(recursive)` is emulated
-    // with one FSWatcher per subdirectory and those stay ref'd (hence the test-runner
-    // guard above); prod is kept alive by the HTTP server handle either way.
-    watcher.unref?.();
-    globalThis.__piSessionWatcher = watcher;
-    sessionListCacheTtlMs = SESSION_LIST_CACHE_TTL_FALLBACK_MS;
   } catch {
-    // unsupported platform / insufficient permissions → stay on the degraded tier (60s), no watch
+    // unsupported platform / insufficient permissions → stay on the degraded tier,
+    // keeping any ancestor watch that is already running.
+    if (!globalThis.__piSessionWatcher) sessionListCacheTtlMs = SESSION_LIST_CACHE_TTL_DEGRADED_MS;
+    return;
   }
+  watcher.on("error", () => { /* watch dying just means falling back to the fallback TTL, not a crash */ });
+  watcher.unref?.(); // keep the watcher from holding the process open (tests / one-off scripts); prod stays alive via the HTTP server handle
+  // A retry that lands back on the same ancestor replaces one watch with an
+  // equivalent one; closing first keeps a single watcher per target.
+  globalThis.__piSessionWatcher?.close();
+  globalThis.__piSessionWatcher = watcher;
+  sessionListCacheTtlMs = SESSION_LIST_CACHE_TTL_FALLBACK_MS;
 }
 
 /**
