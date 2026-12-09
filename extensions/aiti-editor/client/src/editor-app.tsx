@@ -43,7 +43,20 @@ import {
 // ?filePath= with /t/<short-ticket>/<endpoint> before the request leaves the page — the
 // filesystem path never enters a URL (see host-shim.ts). The literals here are the
 // pre-rewrite API signatures, so the gate cannot see the substitution.
-const api = (p: string, init?: RequestInit) => ticketedEditorPath(p).then((pp) => fetch(editorBase() + pp, { cache: "no-store", ...init }));
+// 服务端票据 Map 随扩展 reload / dev HMR 清空，而本页仍缓存旧票（最长 55min）—— // cjk-ok
+// 403 "ticket is invalid or expired" 时强制换票重试一次，否则 /raw、/stat、保存会一直失败， // cjk-ok
+// 编辑器停在过期的编辑缓存上（表现为“刷新失败 + 旧版内容”）。 // cjk-ok
+const isExpiredTicket = async (r: Response) => {
+  if (r.status !== 403) return false;
+  const d = await r.clone().json().catch(() => null);
+  return !!d && d.error === "ticket is invalid or expired";
+};
+const api = async (p: string, init?: RequestInit) => {
+  const send = (force: boolean) => ticketedEditorPath(p, force)
+    .then((pp) => fetch(editorBase() + pp, { cache: "no-store", ...init }));
+  const r = await send(false);
+  return (await isExpiredTicket(r)) ? send(true) : r;
+};
 
 // 实时徽标脉冲动画（注入一次）
 if (typeof document !== "undefined" && !document.getElementById("aiti-live-pulse-style")) {
@@ -712,59 +725,62 @@ export function EditorApp(props: Record<string, any>) {
       setStatus({ phase: "ready", error: null });
       setDirty(cache.content !== cache.original);
       (window as any).__aitiEditor._setDirty(filePath, cache.content !== cache.original);
-      // 磁盘变更检测：mtime 变了 → 静默三路合并（original vs local vs disk）
+      // 磁盘变更检测：mtime 变了 → 静默三路合并（original vs local vs disk）。 // cjk-ok
+      // 签名只在真正读过磁盘后才提交：刷新失败时保留旧签名，后续同签名的 watch 帧 // cjk-ok
+      // 仍会触发重试，而不是被当成“已知状态”丢弃（旧实现在读成功前就写 diskSigRef， // cjk-ok
+      // 一次 403 就会让视图永久停在旧缓存）。 // cjk-ok
       api("/stat?filePath=" + encodeURIComponent(filePath), { method: "GET" })
         .then((r) => r.json())
         .then((m) => {
-          if (m && m.ok && typeof m.mtimeMs === "number") {
-            baseMtimeRef.current = m.mtimeMs;
-            diskSigRef.current = { mtimeMs: m.mtimeMs, size: m.size || 0 };
-            if (Math.abs(m.mtimeMs - cache.baseMtimeMs) > 1) {
-              // 磁盘变了，静默合并
-              const original = cache.original || "";
-              const local = editorRef.current ? editorRef.current.getValue() : (cache.content || "");
-              if (!original || !local || original === local) {
-                // 无本地编辑：直接加载磁盘版
-                const encU = meta && meta.encoding ? "&encoding=" + encodeURIComponent(meta.encoding) : "";
-                api("/raw?filePath=" + encodeURIComponent(filePath) + encU).then((r) => r.json()).then((d) => {
-                  if (d.error) { setExtChange({ diskMtimeMs: m.mtimeMs, diskSize: m.size }); return; }
-                  const content = d.content || "";
+          if (!m || !m.ok || typeof m.mtimeMs !== "number") return;
+          const sig = { mtimeMs: m.mtimeMs, size: m.size || 0 };
+          const commitDiskSig = () => {
+            baseMtimeRef.current = sig.mtimeMs;
+            diskSigRef.current = sig;
+          };
+          if (Math.abs(m.mtimeMs - cache.baseMtimeMs) <= 1) {
+            commitDiskSig(); // 缓存基线就是当前磁盘版本，无需重读 // cjk-ok
+            return;
+          }
+          const encU = meta && meta.encoding ? "&encoding=" + encodeURIComponent(meta.encoding) : "";
+          api("/raw?filePath=" + encodeURIComponent(filePath) + encU).then((r) => r.json()).then(async (d) => {
+            if (d.error) { setExtChange({ diskMtimeMs: m.mtimeMs, diskSize: m.size }); return; }
+            const original = cache.original || "";
+            const local = editorRef.current ? editorRef.current.getValue() : (cache.content || "");
+            if (!original || !local || original === local) {
+              // 无本地编辑：直接加载磁盘版 // cjk-ok
+              const content = d.content || "";
+              const ed = editorRef.current;
+              if (ed) ed.setValue(content);
+              initialContentRef.current = content;
+              const c = (window as any).__aitiEditor._cacheGet(filePath);
+              if (c) { c.content = content; c.original = content; c.baseMtimeMs = m.mtimeMs; }
+              setDirty(false); (window as any).__aitiEditor._setDirty(filePath, false);
+            } else {
+              // 有本地编辑：三路合并 // cjk-ok
+              const disk = d.content || "";
+              try {
+                const dmp = await (window as any).__aitiEditor.loadDmp();
+                const patches = dmp.patch_make(original, local);
+                const [merged, results] = dmp.patch_apply(patches, disk);
+                const failCount = Array.isArray(results) ? results.filter(Boolean).length : 0;
+                if (failCount === 0) {
+                  // 合并成功，静默应用 // cjk-ok
                   const ed = editorRef.current;
-                  if (ed) ed.setValue(content);
-                  initialContentRef.current = content;
+                  if (ed) ed.setValue(merged);
+                  initialContentRef.current = merged;
                   const c = (window as any).__aitiEditor._cacheGet(filePath);
-                  if (c) { c.content = content; c.original = content; c.baseMtimeMs = m.mtimeMs; }
+                  if (c) { c.content = merged; c.original = merged; c.baseMtimeMs = m.mtimeMs; }
                   setDirty(false); (window as any).__aitiEditor._setDirty(filePath, false);
-                }).catch(() => setExtChange({ diskMtimeMs: m.mtimeMs, diskSize: m.size }));
-              } else {
-                // 有本地编辑：三路合并
-                const encU = meta && meta.encoding ? "&encoding=" + encodeURIComponent(meta.encoding) : "";
-                api("/raw?filePath=" + encodeURIComponent(filePath) + encU).then((r) => r.json()).then(async (d) => {
-                  if (d.error) { setExtChange({ diskMtimeMs: m.mtimeMs, diskSize: m.size }); return; }
-                  const disk = d.content || "";
-                  try {
-                    const dmp = await (window as any).__aitiEditor.loadDmp();
-                    const patches = dmp.patch_make(original, local);
-                    const [merged, results] = dmp.patch_apply(patches, disk);
-                    const failCount = Array.isArray(results) ? results.filter(Boolean).length : 0;
-                    if (failCount === 0) {
-                      // 合并成功，静默应用
-                      const ed = editorRef.current;
-                      if (ed) ed.setValue(merged);
-                      initialContentRef.current = merged;
-                      const c = (window as any).__aitiEditor._cacheGet(filePath);
-                      if (c) { c.content = merged; c.original = merged; c.baseMtimeMs = m.mtimeMs; }
-                      setDirty(false); (window as any).__aitiEditor._setDirty(filePath, false);
-                    } else {
-                      setExtChange({ diskMtimeMs: m.mtimeMs, diskSize: m.size });
-                    }
-                  } catch {
-                    setExtChange({ diskMtimeMs: m.mtimeMs, diskSize: m.size });
-                  }
-                }).catch(() => setExtChange({ diskMtimeMs: m.mtimeMs, diskSize: m.size }));
+                } else {
+                  setExtChange({ diskMtimeMs: m.mtimeMs, diskSize: m.size });
+                }
+              } catch {
+                setExtChange({ diskMtimeMs: m.mtimeMs, diskSize: m.size });
               }
             }
-          }
+            commitDiskSig(); // /raw 已成功：这一版磁盘内容已知，帧去重可以继续 // cjk-ok
+          }).catch(() => setExtChange({ diskMtimeMs: m.mtimeMs, diskSize: m.size }));
         })
         .catch(() => {});
       return;
