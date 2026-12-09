@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
+const readSource = async (url) => (await readFile(url, "utf8")).replace(/\r\n/g, "\n");
 import test from "node:test";
 import { createJiti } from "jiti";
 
@@ -15,8 +16,8 @@ const { getLocalePlugin, getSupportedLocales } = await jiti.import("@/lib/i18n/r
 const locales = Object.fromEntries(getSupportedLocales().map((id) => [id, getLocalePlugin(id).messages]));
 const { McpConfigView } = await jiti.import("./McpConfig.tsx");
 const { EMPTY_MCP_ADD_DRAFT } = await jiti.import("./mcp-add-helpers.ts");
-const configSource = await readFile(new URL("./McpConfig.tsx", import.meta.url), "utf8");
-const paneSource = await readFile(new URL("./McpAddServer.tsx", import.meta.url), "utf8");
+const configSource = await readSource(new URL("./McpConfig.tsx", import.meta.url));
+const paneSource = await readSource(new URL("./McpAddServer.tsx", import.meta.url));
 
 const h = React.createElement;
 const noop = () => {};

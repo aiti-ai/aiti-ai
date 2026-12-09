@@ -34,6 +34,13 @@ function git(cwd, ...args) {
   return execFileSync("git", ["-C", cwd, "-c", "user.name=t", "-c", "user.email=t@t", ...args], { encoding: "utf8", stdio: "pipe" });
 }
 
+// Git prints a worktree path as the filesystem spells it, which on Windows may
+// differ in case from os.tmpdir()'s spelling of the same folder.
+function assertSamePath(actual, expected) {
+  if (process.platform === "win32") assert.equal(actual.toLowerCase(), expected.toLowerCase());
+  else assert.equal(actual, expected);
+}
+
 async function listing(cwd) {
   const url = new URL("http://localhost/api/worktrees");
   url.searchParams.set("cwd", cwd);
@@ -102,7 +109,7 @@ test("a removed worktree's folder still on disk is answered as removed, not as a
   // A worktree git still knows, and a folder outside any repository, are not.
   const kept = await listing(good);
   assert.equal(kept.body.isGit, true);
-  assert.equal(kept.body.currentWorktreePath, good);
+  assertSamePath(kept.body.currentWorktreePath, good);
   assert.equal("removedWorktree" in kept.body, false);
   // A live worktree git refuses (here: another owner) is not taken for removed.
   // No global or system config, whose `safe.directory` (CI's checkout sets
@@ -195,7 +202,7 @@ test("a repository subdirectory does not expose or allow the enclosing repo and 
   assert.equal(rootListing.status, 200);
   assert.equal(rootListing.body.isGit, true);
   assert.equal(rootListing.body.isTopLevel, true);
-  assert.equal(rootListing.body.currentWorktreePath, repo);
+  assertSamePath(rootListing.body.currentWorktreePath, repo);
   assert.equal(rootListing.body.worktrees.length, 2);
   roots = await getAllowedFileRoots();
   assert.equal(isExistingFilePathAllowed(linked, roots), true);

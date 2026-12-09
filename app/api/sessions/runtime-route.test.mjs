@@ -14,10 +14,12 @@ process.once("exit", () => {
   try { rmSync(routeTestTrashRoot, { recursive: true, force: true }); } catch { /* ignore */ }
 });
 
-const listRoute = await readFile(new URL("./route.ts", import.meta.url), "utf8");
-const detailRoute = await readFile(new URL("./[id]/route.ts", import.meta.url), "utf8");
-const contextRoute = await readFile(new URL("./[id]/context/route.ts", import.meta.url), "utf8");
-const stateRoute = await readFile(new URL("./[id]/state/route.ts", import.meta.url), "utf8");
+// The assertions below are written against LF source; a CRLF checkout must read the same.
+const readSource = async (url) => (await readFile(url, "utf8")).replace(/\r\n/g, "\n");
+const listRoute = await readSource(new URL("./route.ts", import.meta.url));
+const detailRoute = await readSource(new URL("./[id]/route.ts", import.meta.url));
+const contextRoute = await readSource(new URL("./[id]/context/route.ts", import.meta.url));
+const stateRoute = await readSource(new URL("./[id]/state/route.ts", import.meta.url));
 const jiti = createJiti(import.meta.url, {
   alias: { "@": process.cwd() },
   interopDefault: true,

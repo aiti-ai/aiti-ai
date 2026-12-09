@@ -1,17 +1,18 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
+const readSource = async (url) => (await readFile(url, "utf8")).replace(/\r\n/g, "\n");
 import test from "node:test";
 
-const templateSource = await readFile(new URL("./SettingsUi.tsx", import.meta.url), "utf8");
-const cssSource = await readFile(new URL("../app/settings.css", import.meta.url), "utf8");
-const globalCssSource = await readFile(new URL("../app/globals.css", import.meta.url), "utf8");
-const layoutSource = await readFile(new URL("../app/layout.tsx", import.meta.url), "utf8");
-const enSource = await readFile(new URL("../lib/i18n/messages/en.ts", import.meta.url), "utf8");
-const zhSource = await readFile(new URL("../lib/i18n/messages/zh-CN.ts", import.meta.url), "utf8");
+const templateSource = await readSource(new URL("./SettingsUi.tsx", import.meta.url));
+const cssSource = await readSource(new URL("../app/settings.css", import.meta.url));
+const globalCssSource = await readSource(new URL("../app/globals.css", import.meta.url));
+const layoutSource = await readSource(new URL("../app/layout.tsx", import.meta.url));
+const enSource = await readSource(new URL("../lib/i18n/messages/en.ts", import.meta.url));
+const zhSource = await readSource(new URL("../lib/i18n/messages/zh-CN.ts", import.meta.url));
 const configSources = await Promise.all(
   ["ModelsConfig", "SkillsConfig", "AgentsConfig", "PluginsConfig", "McpConfig"].map(async (name) => [
     name,
-    await readFile(new URL(`./${name}.tsx`, import.meta.url), "utf8"),
+    await readSource(new URL(`./${name}.tsx`, import.meta.url)),
   ]),
 );
 
@@ -219,7 +220,7 @@ test("every add pane chooses its scope in one place: the save target under its t
     SkillsConfig: sources.SkillsConfig.match(/function AddSkillPanel[\s\S]*?\n\}\n/)?.[0] ?? "",
     PluginsConfig: sources.PluginsConfig.match(/function AddPluginPanel[\s\S]*?\n\}\n/)?.[0] ?? "",
     AgentsConfig: sources.AgentsConfig,
-    McpAddServer: await readFile(new URL("./McpAddServer.tsx", import.meta.url), "utf8"),
+    McpAddServer: await readSource(new URL("./McpAddServer.tsx", import.meta.url)),
   };
   for (const [name, source] of Object.entries(panes)) {
     assert.ok(source, name);

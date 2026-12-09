@@ -49,7 +49,10 @@ async function writeSession(uuid, entries) {
 async function claimDetached(uuid) {
   await mkdir(join(starterDir, "registry"), { recursive: true });
   await mkdir(join(starterDir, "run"), { recursive: true });
-  const socket = join(starterDir, "run", `pi-${uuid}.sock`);
+  // The runtime uses a named pipe on Windows (no AF_UNIX there); the fixture follows it.
+  const socket = process.platform === "win32"
+    ? `\\\\.\\pipe\\pi-session-route-${uuid}`
+    : join(starterDir, "run", `pi-${uuid}.sock`);
   const ready = join(starterDir, "run", `pi-${uuid}.ready`);
   await writeFile(ready, String(Date.now()));
   const server = createServer(() => { /* accept and stay silent: the probe reads "alive" */ });

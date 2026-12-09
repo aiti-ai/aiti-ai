@@ -10,7 +10,11 @@ const jiti = createJiti(import.meta.url, {
   tsconfigPaths: true,
 });
 const { MarkdownBody } = await jiti.import("./MarkdownBody.tsx");
-const { normalizeDisplayMath, loadMathPlugins, markdownPreviewRemarkPlugins, markdownPreviewRehypePlugins, markdownRemarkPlugins, markdownRehypePlugins } = await jiti.import("../lib/markdown.ts");const { I18nProvider } = await jiti.import("@/hooks/useI18n");
+// Import through the same alias the component uses: jiti keeps relative and
+// alias specifiers in separate module instances, and loadMathPlugins() only
+// primes the instance MarkdownBody reads from.
+const { normalizeDisplayMath, loadMathPlugins, markdownPreviewRemarkPlugins, markdownPreviewRehypePlugins, markdownRemarkPlugins, markdownRehypePlugins } = await jiti.import("@/lib/markdown");
+const { I18nProvider } = await jiti.import("@/hooks/useI18n");
 
 function renderMarkdown(markdown, props = {}) {
   return renderToStaticMarkup(

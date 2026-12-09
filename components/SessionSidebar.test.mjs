@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
+const readSource = async (url) => (await readFile(url, "utf8")).replace(/\r\n/g, "\n");
 import test from "node:test";
 import { createJiti } from "jiti";
 import ts from "typescript";
@@ -12,14 +13,14 @@ const { I18nProvider } = await jiti.import("@/hooks/useI18n");
 const { SessionSidebar, sameIdsOr } = await jiti.import("./SessionSidebar.tsx");
 const { buildSessionTree, getRowOffsets, getVisibleRowIndices } = await jiti.import("@/lib/session-tree.ts");
 
-const source = await readFile(new URL("./SessionSidebar.tsx", import.meta.url), "utf8");
-const sessionsClientSource = await readFile(new URL("../lib/sessions-client.ts", import.meta.url), "utf8");
-const treeSource = await readFile(new URL("./SessionTree.tsx", import.meta.url), "utf8");
-const searchSource = await readFile(new URL("./SessionSearch.tsx", import.meta.url), "utf8");
-const globalStyles = await readFile(new URL("../app/globals.css", import.meta.url), "utf8");
-const sidebarStyles = await readFile(new URL("../app/sidebar.css", import.meta.url), "utf8");
-const explorerSource = await readFile(new URL("./FileExplorer.tsx", import.meta.url), "utf8");
-const appShellSource = await readFile(new URL("./AppShell.tsx", import.meta.url), "utf8");
+const source = await readSource(new URL("./SessionSidebar.tsx", import.meta.url));
+const sessionsClientSource = await readSource(new URL("../lib/sessions-client.ts", import.meta.url));
+const treeSource = await readSource(new URL("./SessionTree.tsx", import.meta.url));
+const searchSource = await readSource(new URL("./SessionSearch.tsx", import.meta.url));
+const globalStyles = await readSource(new URL("../app/globals.css", import.meta.url));
+const sidebarStyles = await readSource(new URL("../app/sidebar.css", import.meta.url));
+const explorerSource = await readSource(new URL("./FileExplorer.tsx", import.meta.url));
+const appShellSource = await readSource(new URL("./AppShell.tsx", import.meta.url));
 
 const h = React.createElement;
 const noop = () => {};
