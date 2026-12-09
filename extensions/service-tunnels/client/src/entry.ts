@@ -14,6 +14,7 @@ import { useI18n as useI18nShim } from "./host-shim";
 // 库 CATALOG 新域键合并进 I18N（构建期静态；模块副作用——必须先于消费组件求值）
 import "./lib-i18n";
 import { ST_KEY, ServicesDialog } from "./ServicesDialog";
+import { LaunchCard } from "./LaunchCard";
 import { SelfExposeAlert } from "./SelfExposeAlert";
 import { MobileAccessCard } from "./MobileAccessCard";
 import { MOBILE_KEY, type MobileLaunch } from "./mobile-logic";
@@ -21,6 +22,7 @@ import { MOBILE_KEY, type MobileLaunch } from "./mobile-logic";
 import { usePresent, DockBody, openFloat, closePanel, seedDockDefault } from "@aiti-ai/ext-shared/ext-float-dock";
 
 // 对话框开关 + 初始页签（工具栏按钮 / 告警条幅共用）；显隐收口展示状态机
+const LAUNCH_KEY = "service-tunnels:launch-card";
 let initialTab: "ports" | "self" | "users" = "ports";
 /** Deep-link target port (expanded in the ports tab); set by openDialog({ port }). */
 let initialPort: number | null = null;
@@ -240,6 +242,18 @@ export default function register(ctx: {
     console.warn("[service-tunnels] registerExtService(service-tunnels.open-dialog) failed", e);
   }
 
+  /** Client service "service-tunnels.open-launch-card": the ONE entry other extensions use
+   *  after launching the upgrade assistant — it opens the assistant's own float (port, boot
+   *  log, and the shared expose panel), not the Ports tab. */
+  try {
+    (ctx as { registerExtService?: (k: string, impl: unknown) => unknown }).registerExtService?.(
+      "service-tunnels.open-launch-card",
+      (_opts?: { port?: number }) => { openFloat(LAUNCH_KEY); },
+    );
+  } catch (e) {
+    console.warn("[service-tunnels] registerExtService(service-tunnels.open-launch-card) failed", e);
+  }
+
   // 底行按钮：样式与宿主内建 模型/技能/设置 同规格（flex:1 + 图标 + 2 字短词），
   // 开态高亮跟随展示状态机；icon 内联 svg（禁 emoji）。
   // Mobile viewports render nothing: already on the phone, the "scan to open" entry is
@@ -314,6 +328,15 @@ export default function register(ctx: {
     },
   }]);
   ctx.registerItems("dialogs", [{ id: "ports", render: DialogsSlot }]);
+  // The upgrade assistant gets its OWN float (not a detour through the Ports tab): the
+  // service card's Update and the updater's launch both land here.
+  function LaunchCardSlot() {
+    const st = usePresent(LAUNCH_KEY);
+    const { t } = useI18nShim();
+    if (st !== "floating") return null;
+    return h(LaunchCard, { t, onClose: () => closePanel(LAUNCH_KEY) });
+  }
+  ctx.registerItems("dialogs", [{ id: "launch", render: LaunchCardSlot }]);
   // composerTools: service-ports entry next to the timeline / run-status buttons (the static
   // placeholder hands over to this registration after the first click materializes the client)
   ctx.registerItems("composerTools", [{
