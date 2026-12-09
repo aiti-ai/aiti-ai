@@ -230,8 +230,11 @@ export function SvcManagerCard({ t, onChanged, applyEnvValue, onApplyEnv }: { t:
         <span style={{ marginLeft: "auto", display: "flex", gap: 6, flexWrap: "wrap", justifyContent: "flex-end" }}>
           {/* Update hidden unless the version compare POSITIVELY says an update exists:
               versions data missing (no npmCheck configured) must not render a button
-              that can only fail — same rule as the upgrade panel (operator rule) */}
-          {isSvc && up === false ? (
+              that can only fail — same rule as the upgrade panel (operator rule).
+              NOT limited to the service form: a bare process upgrades through the same
+              assistant (stop byPort → swap → start), and showing "update available"
+              without any entry point just left the operator stuck. */}
+          {up === false ? (
             <button style={primary} disabled={busy !== null}
               onClick={() => act("upgrade", async () => {
                 const j = await post("/launch", { source: sourcePage() }) as any;
