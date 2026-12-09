@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { ensureReadability, agentMeta, agentShort } from "./agent-meta";
-import { fetchBackendUsage, localizeText, type BackendUsage, type HostingController, type HostingInfo, type HostingMode, type HostingModeOption } from "./hosting-client";
-import { ensureMaterialized, getLocale, onExtSvcChange, showToast, t, extSvc } from "./host-shim";
+import { fetchBackendUsage, localizeText, type AgentDirectoryInfo, type BackendUsage, type HostingController, type HostingInfo, type HostingMode, type HostingModeOption } from "./hosting-client";
+import { ensureMaterialized, getLocale, onExtSvcChange, openFolder, showToast, t, extSvc } from "./host-shim";
 
 function tOr(key: string, fallback: string): string {
   const value = t(key);
@@ -66,6 +66,125 @@ function PidValue(props: { pid: number; hint: string }) {
       }}
     >
       {props.pid}
+    </button>
+  );
+}
+
+const DAY_MS = 86_400_000;
+
+/** Compact duration: `3d 4h`, `2h 5m`, `5m`, `9s`. */
+function fmtDuration(ms: number): string {
+  const seconds = Math.max(0, Math.floor(ms / 1000));
+  const days = Math.floor(seconds / 86_400);
+  const hours = Math.floor((seconds % 86_400) / 3600);
+  const minutes = Math.floor((seconds % 3600) / 60);
+  if (days > 0) return `${days}d ${hours}h`;
+  if (hours > 0) return `${hours}h ${minutes}m`;
+  if (minutes > 0) return `${minutes}m`;
+  return `${seconds}s`;
+}
+
+function fmtBytes(bytes: number): string {
+  if (bytes >= 1024 ** 3) return `${(bytes / 1024 ** 3).toFixed(1)} GB`;
+  return `${Math.max(1, Math.round(bytes / 1024 / 1024))} MB`;
+}
+
+/** Time of day for a start within the last day; date + time otherwise. */
+function startClock(startedAt: number): string {
+  const date = new Date(startedAt);
+  const time = date.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" });
+  return Date.now() - startedAt < DAY_MS ? time : `${date.toLocaleDateString(undefined, { month: "2-digit", day: "2-digit" })} ${time}`;
+}
+
+function lastSegment(path: string): string {
+  const parts = path.replace(/[\\/]+$/, "").split(/[\\/]/);
+  return parts[parts.length - 1] || path;
+}
+
+function dirKindLabel(kind: AgentDirectoryInfo["kind"]): string {
+  const key = `badge.dir.${kind}`;
+  const value = t(key);
+  return !value || value === key ? kind : value;
+}
+
+/** PID row with the process's start time, uptime and RSS appended inline;
+ * full details live in the row tooltip. Uptime ticks locally (no network). */
+function PidRow(props: {
+  info: HostingInfo;
+  controller: HostingController;
+  onResult: (ok: boolean, message: string) => void;
+}) {
+  const { info, controller } = props;
+  const processInfo = info.processInfo;
+  const startedAt = processInfo?.startedAt;
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (startedAt === undefined) return;
+    const timer = setInterval(() => setNow(Date.now()), 30_000);
+    return () => clearInterval(timer);
+  }, [startedAt]);
+  const uptime = startedAt === undefined ? "" : fmtDuration(now - startedAt);
+  const title = [
+    pidHint(info),
+    startedAt === undefined ? "" : tOr("badge.pid.started", "Started {time}").replace("{time}", new Date(startedAt).toLocaleString()),
+    startedAt === undefined ? "" : tOr("badge.pid.uptime", "Uptime {duration}").replace("{duration}", uptime),
+    processInfo?.rssBytes ? tOr("badge.pid.rss", "Memory {size}").replace("{size}", fmtBytes(processInfo.rssBytes)) : "",
+  ].filter(Boolean).join("\n");
+  return (
+    <Row
+      label={t("badge.field.pid")}
+      value={(
+        <>
+          <PidValue pid={info.pid as number} hint={pidHint(info)} />
+          {startedAt === undefined ? "" : ` · ${tOr("badge.pid.since", "since {time}").replace("{time}", startClock(startedAt))}`}
+          {startedAt === undefined ? "" : ` · ${uptime}`}
+          {processInfo?.rssBytes ? ` · ${fmtBytes(processInfo.rssBytes)}` : ""}
+        </>
+      )}
+      mono
+      title={title}
+      action={info.alive ? (
+        <StopProcessButton
+          info={info}
+          controller={controller}
+          onResult={props.onResult}
+        />
+      ) : undefined}
+    />
+  );
+}
+
+/** Last path segment only; the type and full path stay in the tooltip. */
+function DirectoryChip(props: { dir: AgentDirectoryInfo; onOpened: () => void }) {
+  const name = lastSegment(props.dir.path);
+  const title = `${dirKindLabel(props.dir.kind)} — ${props.dir.path}`;
+  return (
+    <button
+      type="button"
+      data-agent-badge-dir={props.dir.kind}
+      title={title}
+      aria-label={title}
+      onClick={() => {
+        if (openFolder(props.dir.path, name)) props.onOpened();
+        else showToast(tOr("badge.dirs.openUnsupported", "This host cannot open folders"));
+      }}
+      style={{
+        maxWidth: "100%",
+        padding: "2px 8px",
+        borderRadius: 999,
+        border: "1px solid var(--border, #444)",
+        background: "var(--bg-selected, #2a2a2a)",
+        color: "var(--text, #ddd)",
+        fontFamily: "var(--font-mono, monospace)",
+        fontSize: 10,
+        lineHeight: 1.7,
+        cursor: "pointer",
+        overflow: "hidden",
+        textOverflow: "ellipsis",
+        whiteSpace: "nowrap",
+      }}
+    >
+      {name}
     </button>
   );
 }
@@ -604,18 +723,10 @@ export function HostingPanel(props: {
               <Row label={t("badge.field.backend")} value={backend} />
               <Row label={t("badge.mode.title")} value={modeText} />
               {info.pid ? (
-                <Row
-                  label={t("badge.field.pid")}
-                  value={<PidValue pid={info.pid} hint={pidHint(info)} />}
-                  mono
-                  title={pidHint(info)}
-                  action={info.alive ? (
-                    <StopProcessButton
-                      info={info}
-                      controller={controller}
-                      onResult={(ok, message) => { setNotice(ok ? null : message); showToast(message); }}
-                    />
-                  ) : undefined}
+                <PidRow
+                  info={info}
+                  controller={controller}
+                  onResult={(ok, message) => { setNotice(ok ? null : message); showToast(message); }}
                 />
               ) : null}
               {info.runner ? <Row label={t("badge.field.detachRunner")} value={info.runner} /> : null}
@@ -628,6 +739,17 @@ export function HostingPanel(props: {
                   capability off) and the row hides itself (fail-honest).
                   plan: pi-web-pi-session-provider-quota §4-A6. */}
               <QuotaRow key={info.sessionId} sessionId={info.sessionId} />
+            </div>
+          ) : null}
+
+          {info?.directories?.length ? (
+            <div>
+              <div style={sectionLabelStyle}>{tOr("badge.dirs.title", "Important directories")}</div>
+              <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
+                {info.directories.map((dir) => (
+                  <DirectoryChip key={`${dir.kind}:${dir.path}`} dir={dir} onOpened={onClose} />
+                ))}
+              </div>
             </div>
           ) : null}
 
