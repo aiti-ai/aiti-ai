@@ -11,6 +11,7 @@
  *   proxy_read_timeout 掐成 504 + HTML → 弹窗「取结果失败」而会话仍在跑（2026-09-18 事故）。
  *   现改为 event-bus 推送 + 快照对齐，本模块是该改造的可测内核。
  */
+import { promptStrings, type HelperLang } from "./prompt-i18n.ts";
 
 export interface InvokeOrigin {
   message: string;
@@ -22,6 +23,8 @@ export interface InvokeOrigin {
   model?: string | null;
   sourceSession?: string | null;
   startedAt: number;
+  /** Prompt/UI language of the turn (drives user-facing failure texts). */
+  lang?: HelperLang;
 }
 
 export interface InvokeEntry {
@@ -61,7 +64,8 @@ export interface ResultStore {
   /** 终态失败（零产出/报错/中止） */
   markFailed(sessionId: string, error: string): InvokeEntry | undefined;
   isPendingHelperTurn(sessionId: string): boolean;
-  snapshot(sessionId: string): Snapshot;
+  /** `lang` overrides the entry's own language (callers know the UI locale even for unknown ids). */
+  snapshot(sessionId: string, lang?: HelperLang): Snapshot;
   /** 未结算的活动条目（/active 用） */
   listActive(): Array<{ sessionId: string; entry: InvokeEntry }>;
   /** 原始事件 agent_start */
@@ -99,8 +103,8 @@ export function createResultStore(opts: ResultStoreOptions = {}): ResultStore {
       const a = active.get(sessionId);
       if (!a || a.settled) return;        // 正常结算先到（宿主 dispatchAgentSettled 在前）→ 无操作
       if (runActive.has(sessionId)) return; // 新一轮已起跑（followup 边界）→ 不是零产出终态
-      markFailed(sessionId, "本轮未产生结果（模型报错或中止）——请重试");
-      onGraceExpire?.(sessionId, active.get(sessionId)!);
+      markFailed(sessionId, promptStrings(a.origin.lang || "zh").noResult);
+      onGraceExpire?.(sessionId, a);
     }, graceMs);
     (timer as { unref?: () => void } | null)?.unref?.();
     graceTimers.set(sessionId, timer);
@@ -133,9 +137,9 @@ export function createResultStore(opts: ResultStoreOptions = {}): ResultStore {
     return a;
   }
 
-  function snapshot(sessionId: string): Snapshot {
+  function snapshot(sessionId: string, lang?: HelperLang): Snapshot {
     const a = active.get(sessionId);
-    if (!a) return { ok: false, code: "not_found", error: "该会话不是 aiti-helper 发起，或已被回收" };
+    if (!a) return { ok: false, code: "not_found", error: promptStrings(lang || "zh").notHelperSession };
     if (a.settled) {
       if (a.failedError) return { ok: false, code: "no_result", error: a.failedError, turn: a.origin.turn };
       return { ok: true, text: a.lastResult?.text || "", historyId: a.lastResult?.historyId || null, turn: a.origin.turn, settled: true };

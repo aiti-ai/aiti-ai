@@ -30,7 +30,7 @@ summary.en: "Locate the extension source → edit entry/client/server/i18n/skill
 | 改 UI 组件 | `client/src/*.tsx`（JSX）或 `client/*.mjs`（手写 h） | JSX 改完**必须重建** `node tools/build-client.mjs` |
 | 加 server API | `index.ts` 的 `server.api(req, ctx)` | `ctx.path` 是路由段数组；`ctx.method`；返回 `Response` 或 null(404) |
 | 加 i18n 词条 | `index.ts` 的 `ui.i18n.{en,"zh-CN"}` | client 用 `ctx.t("key", params)` |
-| 加 AI 帮助点 | `skills/<name>/SKILL.md` + `skills/index.json` 列名 | frontmatter：name/title/summary/placeholder/outputs/action；正文用 `{basePath}` 拼 API |
+| 加 AI 帮助点 | `skills/<name>/SKILL.md` + `skills/index.json` 列名 | frontmatter：name/title/summary/placeholder/outputs/action（+ `.en` 变体）；正文用 `{basePath}` 拼 API；英文正文另存同目录 `SKILL.en.md` |
 | 加/改功能开关 | `index.ts` entry 声明 `features: [{ id, type:"boolean"\|"string", label, default, ... }]` | core 持久化 + 注入过滤；extman `set-feature` 逐项启停 |
 | 改发行者/版本 | `package.json` 的 `publisher`/`version` + `aitiExtProtocol`（协议声明，不兼容检查读它；规范 `docs/pi-web-ext-protocol.md`）；`index.ts` 的 `version` | |
 | 改协议兼容写法（新宿主破坏性变更） | 不要手改——走 `ext-protocol-upgrade` AI 升级 skill（按版本迁移手册逐跳改） | |
