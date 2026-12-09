@@ -5,6 +5,10 @@
  */
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { homedir } from "node:os";
+import { join } from "node:path";
+
+const homeDir = () => homedir();
 import { buildRunArgs, formatArgv, isIpv4 } from "./run-argv.ts";
 
 test("full OnlyOffice-shaped argv keeps the documented flag order", () => {
@@ -13,7 +17,7 @@ test("full OnlyOffice-shaped argv keeps the documented flag order", () => {
       reference: "onlyoffice/documentserver",
       name: "aiti-onlyoffice",
       ports: [{ ip: "127.0.0.1", host: 8802, container: 80 }],
-      envFile: "/home/wind/.pi/web/data/aiti-onlyoffice/config/container.env",
+      envFile: join(homeDir(), ".pi", "web", "data", "aiti-onlyoffice", "config", "container.env"),
       env: ["TZ=UTC"],
       volumes: ["aiti-onlyoffice-data:/var/www/onlyoffice/Data", "aiti-onlyoffice-log:/var/log/onlyoffice"],
       addHosts: ["host.docker.internal:host-gateway"],
@@ -27,7 +31,7 @@ test("full OnlyOffice-shaped argv keeps the documented flag order", () => {
     "--restart", "unless-stopped",
     "--name", "aiti-onlyoffice",
     "-p", "127.0.0.1:8802:80",
-    "--env-file", "/home/wind/.pi/web/data/aiti-onlyoffice/config/container.env",
+    "--env-file", join(homeDir(), ".pi", "web", "data", "aiti-onlyoffice", "config", "container.env"),
     "-e", "TZ=UTC",
     "-v", "aiti-onlyoffice-data:/var/www/onlyoffice/Data",
     "-v", "aiti-onlyoffice-log:/var/log/onlyoffice",
