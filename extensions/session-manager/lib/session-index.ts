@@ -81,7 +81,7 @@ export interface SessionIndex {
   /** 批量 getSession（merged 列表用，一条 SQL）。 */
   getSessionBatch(sessionIds: string[]): Map<string, IndexedSessionRow>;
   /** Archived sessions for the merged list (live list comes from core). */
-  archivedRows(): Array<{ id: string; path: string | null; cwd: string; name?: string; created: string; modified: string; messageCount: number; firstMessage: string; lastMessage: string; projectRoot?: string; worktreeBranch?: string; archived: boolean; archiveRef: string | null }>;
+  archivedRows(): Array<{ id: string; path: string | null; cwd: string; name?: string; created: string; modified: string; messageCount: number; firstMessage: string; lastMessage: string; projectRoot?: string; worktreeBranch?: string; archived: boolean; archiveRef: string | null; agent?: string | null }>;
   /** Restore an archived row back to live WITHOUT touching its messages/FTS rows
    *  (the restored file is byte-identical — sha256 verified — so the index stays valid). */
   restoreToLive(id: string, path: string): void;
@@ -136,6 +136,12 @@ export interface SearchHit {
   cwd: string;
   modified: string;
   archived: boolean;
+  /** Source agent ("pi" for core sessions). The panel keeps archived external sessions
+   *  listed (sidebar removal is view-layer only), so every hit needs the family. */
+  agent: string | null;
+  /** View-layer removal (`__ext__`) keeps an external row in the archive bucket while the
+   *  sidebar drops it — All Sessions still lists it, so the panel needs the ref. */
+  archiveRef: string | null;
   /** Total message count from the sessions row. Search hits used to leave this out, so the
    *  panel's search view rendered every row as "0 msgs" (2026-12-04). */
   messageCount: number;
@@ -734,8 +740,8 @@ function openSessionIndexInner(dbPath: string): SessionIndex {
       for (const r of rows) {
         if (seen.has(r.session_id)) continue; // one hit per session
         seen.add(r.session_id);
-        const s = db.prepare("SELECT id, cwd, name, modified, archived, message_count FROM sessions WHERE id = ?").get(r.session_id) as
-          { id: string; cwd: string; name: string | null; modified: string; archived: number; message_count: number | null } | undefined;
+        const s = db.prepare("SELECT id, cwd, name, modified, archived, archive_ref, agent, message_count FROM sessions WHERE id = ?").get(r.session_id) as
+          { id: string; cwd: string; name: string | null; modified: string; archived: number; archive_ref: string | null; agent: string | null; message_count: number | null } | undefined;
         if (!s) continue;
         if (filters?.archived !== undefined && (s.archived === 1) !== filters.archived) continue;
         // snippet around the match
@@ -748,6 +754,8 @@ function openSessionIndexInner(dbPath: string): SessionIndex {
           cwd: s.cwd,
           modified: s.modified,
           archived: s.archived === 1,
+          agent: s.agent,
+          archiveRef: s.archive_ref,
           messageCount: s.message_count ?? 0,
           text: snippet,
           role: r.role,
@@ -1034,7 +1042,7 @@ function openSessionIndexInner(dbPath: string): SessionIndex {
     },
 
     archivedRows() {
-      return (db.prepare("SELECT id, path, cwd, name, created, modified, message_count as messageCount, first_message as firstMessage, last_message as lastMessage, archived, archive_ref as archiveRef FROM sessions WHERE archived = 1 ORDER BY modified DESC").all() as IndexedSessionRow[]).map((r) => ({
+      return (db.prepare("SELECT id, path, cwd, name, created, modified, message_count as messageCount, first_message as firstMessage, last_message as lastMessage, archived, archive_ref as archiveRef, agent FROM sessions WHERE archived = 1 ORDER BY modified DESC").all() as IndexedSessionRow[]).map((r) => ({
         id: r.id,
         path: r.path,
         cwd: r.cwd,
@@ -1046,6 +1054,7 @@ function openSessionIndexInner(dbPath: string): SessionIndex {
         lastMessage: r.lastMessage,
         archived: true,
         archiveRef: r.archiveRef,
+        agent: r.agent,
       }));
     },
 
