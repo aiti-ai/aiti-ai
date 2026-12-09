@@ -10,3 +10,4 @@ import "./kimi-coding.ts";
 import "./opencode.ts";
 import "./github-copilot.ts";
 import "./baseten.ts";
+import "./qianwenai.ts";

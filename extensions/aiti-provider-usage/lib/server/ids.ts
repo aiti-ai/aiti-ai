@@ -21,6 +21,7 @@ export const PROVIDER_USAGE_IDS = [
   "baseten",
   "siliconflow",
   "siliconflow-cn",
+  "qianwenai-token-plan",
 ] as const;
 
 export type ProviderUsageId = (typeof PROVIDER_USAGE_IDS)[number];
