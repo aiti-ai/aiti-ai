@@ -277,7 +277,11 @@ export function buildRunArgv(
  *  Sources merged in order: legacy settings.boreServer (bore only) then
  *  settings.tunnelParams[provider]. Rejects keys that could break argv and values
  *  carrying control characters — these strings end up in a spawn() argument list. */
-export function tunnelParamSets(settings: UpdaterSettings, provider?: string): string[] {
+export function tunnelParamSets(
+  settings: UpdaterSettings,
+  provider?: string,
+  explicit?: Record<string, string> | null,
+): string[] {
   if (!provider) return [];
   const out: string[] = [];
   const push = (k: string, v: unknown) => {
@@ -291,6 +295,11 @@ export function tunnelParamSets(settings: UpdaterSettings, provider?: string): s
   const perProvider = settings.tunnelParams?.[provider];
   if (perProvider && typeof perProvider === "object") {
     for (const [k, v] of Object.entries(perProvider)) push(k, v);
+  }
+  // Last writer wins in the de-dup below, so params typed in the launch card override the
+  // saved settings for this one run (without mutating settings).
+  if (explicit && typeof explicit === "object") {
+    for (const [k, v] of Object.entries(explicit)) push(k, v);
   }
   // de-duplicate: the last value of a key wins (tunnelParams over the legacy field)
   const seen = new Map<string, string>();
@@ -639,6 +648,26 @@ function serviceTunnelsDirEnv(): Record<string, string> {
   } catch {
     return {};
   }
+}
+
+/** Register the assistant's port with service-tunnels so it shows up as a normal service
+ *  port (🔌 external) and its expose panel is reachable from the Ports tab. Same-process
+ *  handle (globalThis) — no HTTP, no port guessing. Best effort: no panel → no registration. */
+function enrollAssistantPort(port: number | null | undefined): void {
+  try {
+    if (!port) return;
+    const st = (globalThis as unknown as { __piServiceTunnels?: { proxy?: { enroll?: (p: number) => void } } }).__piServiceTunnels;
+    st?.proxy?.enroll?.(port);
+  } catch { /* best effort */ }
+}
+
+/** Drop the registration when the assistant stops, so no ghost row stays behind. */
+function unenrollAssistantPort(port: number | null | undefined): void {
+  try {
+    if (!port) return;
+    const st = (globalThis as unknown as { __piServiceTunnels?: { proxy?: { unenroll?: (p: number) => void } } }).__piServiceTunnels;
+    st?.proxy?.unenroll?.(port);
+  } catch { /* best effort */ }
 }
 
 async function readInstallMode(settings: UpdaterSettings): Promise<{ mode?: string; supported?: boolean } | null> {
@@ -2843,7 +2872,14 @@ const ext = {
             setupHint: true,
           }, 422);
         }
-        const argvForRun = buildRunArgv(settings, { config: activeConfig, expose: !!exposeMode, exposeMode });
+        const bodyTunnelParams = (launchBody as unknown as { tunnelParams?: Record<string, string> }).tunnelParams ?? null;
+        const providerForParams = exposeMode?.startsWith("tunnel:") ? exposeMode.slice("tunnel:".length) : undefined;
+        const argvForRun = buildRunArgv(settings, {
+          config: activeConfig,
+          expose: !!exposeMode,
+          exposeMode,
+          ...(bodyTunnelParams ? { tunnelSets: tunnelParamSets(settings, providerForParams, bodyTunnelParams) } : {}),
+        });
         // No provider env hacks here: parameters travel as --tunnel-set (see
         // buildRunArgv). SERVICE_TUNNELS_BORE_SERVER is still exported when the legacy
         // boreServer setting is present, so an older st that ignores --tunnel-set keeps
@@ -2963,6 +2999,9 @@ const ext = {
           port: lock.port,
           at: new Date().toISOString(),
         };
+        // The assistant is just another service port: register it so the Ports tab lists it
+        // and its expose panel (mode/tunnel/auth/params) is one click away.
+        enrollAssistantPort(lock.port);
         const okResp = await respondWithUrls(launched.runner, lock, false, exposedUrl);
         // Expose did not produce a public URL inside the bounded wait: carry the trace
         // and the boot log tail so the browser can show WHY (provider rate limit, missing
@@ -3021,7 +3060,11 @@ const ext = {
       }
 
       if (seg === "stop" && method === "POST") {
+        const stopPort = lastLaunch?.port ?? readLock()?.port ?? null;
         const live = await liveRequest("POST", "/shutdown");
+        // Deregister on every path (live shutdown or daemon handoff) — a stopped assistant
+        // must not leave a 🔌 row in the Ports tab.
+        unenrollAssistantPort(stopPort);
         if (live) return jsonResponse(live.json, live.status);
         // Live unreachable (downtime window/recover): the daemon holds lock port+token and forwards the shutdown
         const rpc = await rpcCaller("upgrade.stop", undefined, resolveSettings(ctx));
