@@ -53,6 +53,12 @@ export function ServicesDialog({ onClose, onOpenFile, initialTab = "ports", init
   const [expanded, setExpanded] = useState<ReadonlySet<number>>(
     () => (initialPort && Number.isFinite(initialPort) ? new Set([Math.trunc(initialPort)]) : new Set()),
   );
+  // Same deep link, for ENROLLED (external) rows: on the first mount the dispatched
+  // "piwe-st-expand-port" event fires before this dialog's listeners exist, so the row only
+  // opens via this seed. The assistant port is enrolled, so it is exactly this case.
+  const [initialExtPort] = useState<number | null>(
+    () => (initialPort && Number.isFinite(initialPort) ? Math.trunc(initialPort) : null),
+  );
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [logsFor, setLogsFor] = useState<string | null>(null);
   const [logsData, setLogsData] = useState<{ access: string; error: string } | null>(null);
@@ -264,7 +270,7 @@ export function ServicesDialog({ onClose, onOpenFile, initialTab = "ports", init
           <PortsTab
             t={t} isMobile={isMobile} data={data} self={self} error={error} loading={loading}
             allowDownload={allowDownload} setAllowDownload={setAllowDownload}
-            expanded={expanded} toggleExpand={toggleExpand}
+            expanded={expanded} toggleExpand={toggleExpand} expandExtOnMount={initialExtPort}
             copy={copy} copiedKey={copiedKey} openInNewTab={openInNewTab}
             stopExpose={stopExpose} setDetailFor={setDetailFor}
             logsFor={logsFor} setLogsFor={setLogsFor} logsData={logsData} setLogsData={setLogsData}
