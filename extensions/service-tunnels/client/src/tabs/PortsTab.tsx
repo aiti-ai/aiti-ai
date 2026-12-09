@@ -523,7 +523,10 @@ export function PortsTab({
  * Public access with auth — pick a provider, optionally require sign-in,
  * and open the tunnel through the service-tunnels nginx gateway.
  */
-export function AuthExposeSection({ port, t, openInNewTab, exposes, onStopExpose, onChanged, onGoManageUsers, serviceBasePath, onSetBasePath, injectSources, caps }: {
+/** `excludeModes` lets a host that cannot serve some modes hide them: the upgrade
+ *  assistant card drops "proxy", because proxy is tied to the pi-web host itself and the
+ *  whole point of that card is to stay reachable while the host is stopped. */
+export function AuthExposeSection({ port, t, openInNewTab, exposes, onStopExpose, onChanged, onGoManageUsers, serviceBasePath, onSetBasePath, injectSources, caps, excludeModes }: {
   port: number;
   t: (key: string, params?: Record<string, string>) => string;
   openInNewTab: (url: string) => void;
@@ -539,6 +542,9 @@ export function AuthExposeSection({ port, t, openInNewTab, exposes, onStopExpose
   injectSources: Array<{ id: string; label: string; description?: string }>;
   /** P3a：capabilities（exposeModes 门控 portmap/ipv6 选项；缺省只三态）。 */
   caps?: { exposeModes: string[] } | null;
+  /** Modes to hide for this host (e.g. ["proxy"] from the upgrade-assistant card, where the
+   *  proxy lives on the pi-web host that is about to be stopped). */
+  excludeModes?: string[];
   /** Re-fetch exposes after a successful expose (so the button flips to stop). */
   onChanged: () => void;
   /** Switch to the Users tab (no users for the selected auth combo). */
@@ -1091,8 +1097,8 @@ export function AuthExposeSection({ port, t, openInNewTab, exposes, onStopExpose
         <span style={{ fontSize: 10, color: "var(--text-dim)" }}>{t("services.exposeMode")}</span>
         <select value={protocol === "tcp" ? "tunnel" : mode} onChange={(e) => setMode(e.target.value as "tunnel" | "proxy" | "both" | "portmap" | "ipv6")} disabled={protocol === "tcp"} style={select}>
           <option value="tunnel">{t("services.exposeModeTunnel")}</option>
-          <option value="proxy">{t("services.exposeModeProxy")}</option>
-          <option value="both">{t("services.exposeModeBoth")}</option>
+          {!excludeModes?.includes("proxy") && <option value="proxy">{t("services.exposeModeProxy")}</option>}
+          {!excludeModes?.includes("both") && <option value="both">{t("services.exposeModeBoth")}</option>}
           {(!caps?.exposeModes || caps.exposeModes.includes("portmap")) && <option value="portmap">portmap (router)</option>}
           {(!caps?.exposeModes || caps.exposeModes.includes("ipv6")) && <option value="ipv6">ipv6 (direct)</option>}
         </select>
