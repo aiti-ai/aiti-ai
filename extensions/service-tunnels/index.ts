@@ -33,6 +33,12 @@ export default {
     // client never loads on its own, so the host renders no entry at all and the panel is
     // unreachable from the UI — the operator sees no way in.
     clientImmediately: true,
+    // Second, independent trigger: the host materializes prefetchOnIdle extensions when
+    // the browser is idle. With clientImmediately alone, a client that missed the first
+    // batch (cached manifest, slow batch, an early import error) left the toolbar entry
+    // permanently absent — the panel had no way in. Registry's lazy-flag diagnostic treats
+    // this as a deterministic trigger (no "lazy flag ineffective" warning).
+    prefetchOnIdle: true,
     toolbar: [{ id: "ports", label: "i18n:st.ports.label", title: "i18n:st.ports.title", icon: "icons/globe.svg" }],
     // composerTools static placeholder (the composer control row under the chat input, next to
     // the timeline / run-status entries) — lazy zero-bundle entry: the host draws a 32×32 globe
