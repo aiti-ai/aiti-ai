@@ -23,16 +23,24 @@
   "soulI18n": {
     "en": "Leave thinking to the brain; hand commands to the favorites."
   },
-  "version": "0.3.11",
+  "version": "0.3.12",
   "aitiConfigs": {
     "configFiles": [
       "commands.json",
       "dict.json"
     ]
   },
-  "piWeb": { "protocol": "1.0", "extensions": [{ "id": "aiti-cmd", "entry": "./index.ts" }] },
+  "piWeb": {
+    "protocol": "1.0",
+    "extensions": [
+      {
+        "id": "aiti-cmd",
+        "entry": "./index.ts"
+      }
+    ]
+  },
   "license": "MIT",
-  "contentHash": "98eac77ea080beba",
+  "contentHash": "54fc38324df631b5",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/aiti-ai/aiti-ai.git",

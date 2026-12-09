@@ -1,6 +1,6 @@
 {
   "name": "@aiti-ai/aiti-queue-keeper",
-  "version": "0.1.18",
+  "version": "0.1.19",
   "type": "module",
   "description": "Full queue panel for the composer (queuePanel-slot takeover): banners, row operations (move / drag / steer-send / to-followUp / recall / delete) and a recycle bin — fully client-side.",
   "displayNameI18n": {
@@ -21,9 +21,17 @@
   "devDependencies": {
     "vite": "^6.4.3"
   },
-  "piWeb": { "protocol": "1.0", "extensions": [{ "id": "aiti-queue-keeper", "entry": "./index.ts" }] },
+  "piWeb": {
+    "protocol": "1.0",
+    "extensions": [
+      {
+        "id": "aiti-queue-keeper",
+        "entry": "./index.ts"
+      }
+    ]
+  },
   "license": "MIT",
-  "contentHash": "e1dd2ae36ccb5911",
+  "contentHash": "be8f9fedef07fd63",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/aiti-ai/aiti-ai.git",

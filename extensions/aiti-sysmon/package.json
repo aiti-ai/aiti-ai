@@ -1,6 +1,6 @@
 {
   "name": "@aiti-ai/aiti-sysmon",
-  "version": "0.2.5",
+  "version": "0.2.6",
   "description": "Server status viewer — sidebar dock panel for the pi-web host machine: CPU / memory / disk / network / temperature (systeminformation based)",
   "displayNameI18n": {
     "en": "Server Status Viewer"
@@ -16,7 +16,15 @@
     "build:client": "node tools/build-client.mjs",
     "deploy": "node tools/deploy.mjs"
   },
-  "piWeb": { "protocol": "1.0", "extensions": [{ "id": "aiti-sysmon", "entry": "./index.ts" }] },
+  "piWeb": {
+    "protocol": "1.0",
+    "extensions": [
+      {
+        "id": "aiti-sysmon",
+        "entry": "./index.ts"
+      }
+    ]
+  },
   "license": "MIT",
   "repository": {
     "type": "git",
@@ -34,5 +42,5 @@
   "devDependencies": {
     "vite": "^6.4.3"
   },
-  "contentHash": "7a728df17b176383"
+  "contentHash": "8a082d2e08afa821"
 }

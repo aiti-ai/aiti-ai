@@ -1,6 +1,6 @@
 {
   "name": "@aiti-ai/aiti-recovery",
-  "version": "0.1.18",
+  "version": "0.1.19",
   "type": "module",
   "description": "Recovery UI extension — queue recovery dialog (resolving queued messages left by interrupted sessions one by one) + restart recovery wizard (two-step handling of interrupted sessions), red-line semantics preserved: never auto-deliver, resuming only sends \"continue\"",
   "displayNameI18n": {
@@ -24,9 +24,17 @@
   "aitiConfigs": {
     "configFiles": []
   },
-  "piWeb": { "protocol": "1.0", "extensions": [{ "id": "aiti-recovery", "entry": "./index.ts" }] },
+  "piWeb": {
+    "protocol": "1.0",
+    "extensions": [
+      {
+        "id": "aiti-recovery",
+        "entry": "./index.ts"
+      }
+    ]
+  },
   "license": "MIT",
-  "contentHash": "ad86583f9eaf942c",
+  "contentHash": "770b39d8c8b75488",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/aiti-ai/aiti-ai.git",

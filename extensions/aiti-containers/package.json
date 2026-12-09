@@ -18,7 +18,15 @@
   "soulI18n": {
     "en": "Containers are not a black box — you can see them, click them, and the AI can explain them."
   },
-  "piWeb": { "protocol": "1.0", "extensions": [{ "id": "aiti-containers", "entry": "./index.ts" }] },
+  "piWeb": {
+    "protocol": "1.0",
+    "extensions": [
+      {
+        "id": "aiti-containers",
+        "entry": "./index.ts"
+      }
+    ]
+  },
   "license": "MIT",
   "repository": {
     "type": "git",
@@ -32,7 +40,7 @@
   "devDependencies": {
     "esbuild": "^0.24.2"
   },
-  "contentHash": "287a437a511a0dcb",
+  "contentHash": "a13fd2ad47dbc27c",
   "dependencies": {
     "@aiti-ai/ext-shared": "^0.1.22"
   }

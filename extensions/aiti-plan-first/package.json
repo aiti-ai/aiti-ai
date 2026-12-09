@@ -1,6 +1,6 @@
 {
   "name": "@aiti-ai/aiti-plan-first",
-  "version": "0.2.4",
+  "version": "0.2.5",
   "type": "module",
   "description": "方案先行提醒扩展——结合 aiti-git-trace 事件感知：md 变更绑定向导 + 大改未跟方案提醒 + 一键插入「更新方案文档：@file」",
   "scripts": {
@@ -17,9 +17,17 @@
       "plans.json"
     ]
   },
-  "piWeb": { "protocol": "1.0", "extensions": [{ "id": "aiti-plan-first", "entry": "./index.ts" }] },
+  "piWeb": {
+    "protocol": "1.0",
+    "extensions": [
+      {
+        "id": "aiti-plan-first",
+        "entry": "./index.ts"
+      }
+    ]
+  },
   "license": "MIT",
-  "contentHash": "90f06a4a6c651220",
+  "contentHash": "9461da47597499e8",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/aiti-ai/aiti-ai.git",

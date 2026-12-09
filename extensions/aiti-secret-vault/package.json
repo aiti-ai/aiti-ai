@@ -1,6 +1,6 @@
 {
   "name": "@aiti-ai/aiti-secret-vault",
-  "version": "0.3.6",
+  "version": "0.3.7",
   "type": "module",
   "description": "Encrypted secret vault management UI for pi-web: list / add / rotate / reveal / remove aliases, lock/unlock, switch between keyfile and OS-keychain unlock, and inspect which aliases are mounted per session. Values never enter the AI conversation.",
   "displayNameI18n": {
@@ -18,7 +18,15 @@
     "@aiti-ai/secret-vault-core": "^0.3.2",
     "@aiti-ai/ext-shared": "^0.1.39"
   },
-  "piWeb": { "protocol": "1.0", "extensions": [{ "id": "aiti-secret-vault", "entry": "./index.ts" }] },
+  "piWeb": {
+    "protocol": "1.0",
+    "extensions": [
+      {
+        "id": "aiti-secret-vault",
+        "entry": "./index.ts"
+      }
+    ]
+  },
   "license": "MIT",
   "repository": {
     "type": "git",
@@ -29,5 +37,5 @@
   "bugs": {
     "url": "https://github.com/aiti-ai/aiti-ai/issues"
   },
-  "contentHash": "71cdbd5361c1c30b"
+  "contentHash": "3927825d93ba940a"
 }

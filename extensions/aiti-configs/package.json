@@ -1,6 +1,6 @@
 {
   "name": "@aiti-ai/aiti-configs",
-  "version": "0.1.19",
+  "version": "0.1.20",
   "type": "module",
   "description": "A safety net for configuration — when AI/humans or extension changes break the config, there is a commit to revert, a diff to inspect, one-click restore; if the system crashes, a command-line watchdog recovers without relying on the broken system itself",
   "displayNameI18n": {
@@ -21,9 +21,17 @@
   "soulI18n": {
     "en": "The AI dares to change recklessly, because an entire git repo stands behind it as the undo button."
   },
-  "piWeb": { "protocol": "1.0", "extensions": [{ "id": "aiti-configs", "entry": "./index.ts" }] },
+  "piWeb": {
+    "protocol": "1.0",
+    "extensions": [
+      {
+        "id": "aiti-configs",
+        "entry": "./index.ts"
+      }
+    ]
+  },
   "license": "MIT",
-  "contentHash": "8ae37486988a2d5a",
+  "contentHash": "5494c4f141c1fc4d",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/aiti-ai/aiti-ai.git",
