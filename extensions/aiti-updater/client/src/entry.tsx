@@ -233,9 +233,11 @@ export function showCandidateList(j: any, probed: any[], anyReachable: boolean, 
       : "pi-web stops briefly during an upgrade. The upgrade runs in this <b>standalone assistant page</b>, which survives the disconnect — confirm, watch and roll back there."}</div>` +
     `<div style="margin-top:10px;font-size:13px;font-weight:600">${zh ? "候选地址（供能访问的设备 / 网络使用）：" : "Candidate addresses (for devices/networks that can reach them):"}</div>` +
     `<div style="margin-top:10px">${rows}</div>` +
-    (!anyReachable && launchUrl
+    (launchUrl
       ? `<div style="margin-top:12px;padding:10px 12px;background:var(--bg-panel);border:1px solid var(--border);border-radius:8px">` +
-        `<div style="font-size:13px;font-weight:600;margin-bottom:6px">${zh ? "当前网络不可达 —— 选择一个外部可达方式（expose）：" : "Nothing reachable from here — pick an expose method:"}</div>` +
+        `<div style="font-size:13px;font-weight:600;margin-bottom:6px">${anyReachable
+              ? (zh ? "上面的地址在你当前设备 / 网络打不开？也可以暴露一个公网地址：" : "Blocked from your device or network? Expose a public address instead:")
+              : (zh ? "当前网络不可达 —— 选择一个外部可达方式（expose）：" : "Nothing reachable from here — pick an expose method:")}</div>` +
         `<div style="font-size:11px;color:var(--text-muted,#8d96a0);margin-bottom:8px">${zh ? "免账号：" : "No account needed:"}</div>` +
         `<div style="margin-bottom:10px">` +
         `<button title="bore 公共服务器（或自建）" onclick="window.__aitiExpose && window.__aitiExpose('tunnel:bore')" style="background:var(--text);color:var(--bg);border:1px solid var(--text);padding:6px 12px;border-radius:6px;cursor:pointer;margin:0 6px 6px 0;font-weight:500">tunnel · bore</button>` +
@@ -255,11 +257,11 @@ export function showCandidateList(j: any, probed: any[], anyReachable: boolean, 
         `<div id="aiti-expose-status" style="margin-top:8px;font-size:12px;color:var(--text-muted,#8b949e)">${zh ? "选择后助手将以该方式暴露一个公网可达地址。需要参数的 provider（frpc / ngrok / natapp）会带上已保存的 tunnel 配置或 settings.tunnelParams 里的参数。" : "The assistant will re-expose itself with a publicly reachable URL. Parametric providers (frpc / ngrok / natapp) carry the saved tunnel config or settings.tunnelParams."}</div></div>`
       : ``) +
     `<div style="margin-top:10px;font-size:13px;color:var(--text-muted,#8b949e)">${zh
-      ? "打开后点击助手页里的「Trigger upgrade」确认开始升级。" + (anyReachable ? "" : " 或配置 expose（tunnel / portmap）获取公网地址。")
-      : "In the assistant window press \"Trigger upgrade\" to confirm." + (anyReachable ? "" : " Or configure expose (tunnel / portmap) for a public URL.")}</div>` +
+      ? "打开后点击助手页里的「Trigger upgrade」确认开始升级。地址打不开就配置 expose（tunnel / portmap）换一个公网入口。"
+      : "In the assistant window press \"Trigger upgrade\" to confirm. If the address will not open, expose it (tunnel / portmap) for a public entry point."}</div>` +
     `<div style="margin-top:8px;text-align:right"><button onclick="this.closest('#aiti-updater-launch-fallback').remove()" style="cursor:pointer">${zh ? "知道了" : "Got it"}</button></div></div>`;
   document.body.appendChild(box);
-  if (!anyReachable && launchUrl) {
+  if (launchUrl) {
     (window as any).__aitiExpose = (mode: string) => {
       const st = document.getElementById("aiti-expose-status");
       if (st) { st.textContent = zh ? "⏳ 正在以 " + mode + " 方式暴露…" : "⏳ exposing via " + mode + "…"; }
