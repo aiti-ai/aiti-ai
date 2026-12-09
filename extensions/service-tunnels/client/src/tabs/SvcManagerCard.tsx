@@ -179,9 +179,14 @@ export function SvcManagerCard({ t, onChanged, applyEnvValue, onApplyEnv }: { t:
 const launchAssistant = async (opts: { config?: string; exposeMode?: string }) => {
   const svc = extSvc<(o?: { config?: string; exposeMode?: string }) => Promise<any>>("aiti-updater.launch-and-show");
   if (typeof svc === "function") {
-    const j = await svc(opts);
-    const sid = (j as any)?.cmdSessionId;
-    if (sid) setLaunchLog(String(sid));
+    await svc(opts);
+    // The updater owns the launch; re-read its last-launch instead of trusting a return
+    // value, so the "Launch log" entry appears from the same single source of truth.
+    try {
+      const r = await fetch(apiUrl(`${UPD}/last-launch`), { cache: "no-store" });
+      const j = await r.json();
+      if (j?.available && j.cmdSessionId) setLaunchLog(String(j.cmdSessionId));
+    } catch { /* no terminal available */ }
     return;
   }
   // Defensive fallback (updater disabled): report what the server knows, never open it.

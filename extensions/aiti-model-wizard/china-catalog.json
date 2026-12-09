@@ -650,6 +650,48 @@
         "qwen-coder-plus"
       ]
     },
+    "ali-token-plan": {
+      "cnName": "千问AI平台 Token Plan（个人订阅）",
+      "name": "QwenAI Platform Token Plan",
+      "aliases": [
+        "ali-token-plan",
+        "qianwenai",
+        "千问AI平台",
+        "千问平台",
+        "千问 token plan",
+        "qwen token plan",
+        "token plan",
+        "tokenplan",
+        "maas",
+        "qianwenaiapi"
+      ],
+      "baseUrl": "https://token-plan.maas.qianwenaiapi.com/compatible-mode/v1",
+      "apiType": "openai-completions",
+      "doc": "https://platform.qianwenai.com/home/analytics/token-plan/individual",
+      "signupUrl": "https://platform.qianwenai.com/",
+      "tokenUrl": "https://platform.qianwenai.com/home/api-keys",
+      "register": "platform.qianwenai.com（阿里云账号/SSO 登录）→ 订阅「Token Plan 个人版」（Essential 45,000 credits/月、Pro 200,000，含 5 小时滚动窗口额度）→ 页内「获取专属 API Key」创建 key。模型走 OpenAI 兼容端点 .../compatible-mode/v1，聚合 Qwen / DeepSeek / GLM 等；额度可在 Token Plan 用量页查（月额度 + 重置时间 + 5h 窗口）。",
+      "env": "QIANWENAI_API_KEY",
+      "models": [
+        "auto",
+        "qwen4-max",
+        "qwen3.8-max",
+        "qwen3.8-flash",
+        "qwen3.7-plus",
+        "qwen3.7-max",
+        "qwen3.6-flash",
+        "deepseek-v4-pro",
+        "deepseek-v4-pro-0813",
+        "deepseek-v4.1-flash",
+        "deepseek-v4.1-flash-1017",
+        "deepseek-v4-flash-0731",
+        "glm-5.4",
+        "glm-5.3",
+        "glm-5.2",
+        "decision-model",
+        "decision-model-preview"
+      ]
+    },
     "ark-coding-plan": {
       "cnName": "火山方舟 Coding 套餐",
       "name": "Volcengine Ark Coding Plan",
