@@ -1365,10 +1365,22 @@ export function AuthExposeSection({ port, t, openInNewTab, exposes, onStopExpose
           {/* Show the LIVE expose's URLs too: opening the panel on a port that is already
               exposed used to show only a stop button with no link, so the operator could not
               tell what they were about to stop. */}
-          {[
-            ...(result ? [result.url, result.localUrl, result.baseUrl, result.domainUrl, ...(result.altUrls ?? [])] : []),
-            ...(existing ? [existing.url, existing.localUrl, existing.baseUrl, existing.domainUrl] : []),
-          ].filter(Boolean).filter((u, i, a) => a.indexOf(u) === i).map((u) => (
+          {(() => {
+            // One address, two spellings: the fresh result carries ?tk= while the stored
+            // expose record does not, so plain string de-dup showed the same URL twice.
+            // Key by origin+path and keep the variant that carries the token.
+            const byBase = new Map<string, string>();
+            for (const u of [
+              ...(result ? [result.url, result.localUrl, result.baseUrl, result.domainUrl, ...(result.altUrls ?? [])] : []),
+              ...(existing ? [existing.url, existing.localUrl, existing.baseUrl, existing.domainUrl] : []),
+            ]) {
+              if (!u) continue;
+              const key = String(u).split("?")[0];
+              const prev = byBase.get(key);
+              if (!prev || (!/[?&]tk=/.test(prev) && /[?&]tk=/.test(u))) byBase.set(key, u);
+            }
+            return [...byBase.values()];
+          })().map((u) => (
             <div key={u} style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 6, marginTop: 2, minWidth: 0 }}>
               <button onClick={() => openInNewTab(u!)} title={u}
                 style={{ flex: 1, minWidth: 0, textAlign: "left", background: "var(--bg)", border: "1px solid var(--border)", borderRadius: 5, padding: "4px 8px", cursor: "pointer", fontFamily: "var(--font-mono)", fontSize: 11, color: "var(--accent)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
