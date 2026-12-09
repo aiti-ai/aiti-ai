@@ -565,6 +565,9 @@ export function AuthExposeSection({ port, t, openInNewTab, exposes, onStopExpose
   /** Modes to hide for this host (e.g. ["proxy"] from the upgrade-assistant card, where the
    *  proxy lives on the pi-web host that is about to be stopped). */
   excludeModes?: string[];
+  /** Appended as ?tk= to every URL this section hands out. The upgrade assistant gates its
+   *  pages behind that token, so a bare public URL lands on its auth wall. */
+  urlToken?: string;
   /** Re-fetch exposes after a successful expose (so the button flips to stop). */
   onChanged: () => void;
   /** Switch to the Users tab (no users for the selected auth combo). */
@@ -1362,7 +1365,10 @@ export function AuthExposeSection({ port, t, openInNewTab, exposes, onStopExpose
       {result && (result.url || result.localUrl || result.baseUrl || result.domainUrl || (result.altUrls ?? []).length > 0) && (
         <div style={{ marginTop: 8, padding: "8px 10px", borderRadius: 6, background: "var(--bg)", border: "1px solid var(--border)" }}>
           <div style={{ fontSize: 10, color: "var(--text-dim)" }}>{t("services.exposeResult")}</div>
-          {[result.url, result.localUrl, result.baseUrl, result.domainUrl, ...(result.altUrls ?? [])].filter(Boolean).map((u) => (
+          {[result.url, result.localUrl, result.baseUrl, result.domainUrl, ...(result.altUrls ?? [])]
+            .filter(Boolean)
+            .map((u) => (urlToken && !/[?&]tk=/.test(u!) ? `${u}${u!.includes("?") ? "&" : "?"}tk=${encodeURIComponent(urlToken)}` : u))
+            .map((u) => (
             <div key={u} style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 6, marginTop: 2, minWidth: 0 }}>
               <button onClick={() => openInNewTab(u!)} title={u}
                 style={{ flex: 1, minWidth: 0, textAlign: "left", background: "var(--bg)", border: "1px solid var(--border)", borderRadius: 5, padding: "4px 8px", cursor: "pointer", fontFamily: "var(--font-mono)", fontSize: 11, color: "var(--accent)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
