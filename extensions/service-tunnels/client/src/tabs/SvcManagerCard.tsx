@@ -78,6 +78,9 @@ export function SvcManagerCard({ t, onChanged, applyEnvValue, onApplyEnv }: { t:
   const [avail, setAvail] = useState<"check" | "ok" | "missing" | "failed">("check");
   const [busy, setBusy] = useState<string | null>(null);
   const [msg, setMsg] = useState<string | null>(null);
+  /** aiti-cmd session of the last upgrade-assistant launch (boot-log tailer). Fetched from
+   *  the updater so the "view launch log" entry survives a page reload. */
+  const [launchLog, setLaunchLog] = useState<string | null>(null);
   const [open, setOpen] = useState(false);
   const [regName, setRegName] = useState("piweb");
   // 注册管理器选择：占用者指纹（一致性）→ 持久化偏好 → auto（预检打开时预置）
@@ -174,6 +177,18 @@ export function SvcManagerCard({ t, onChanged, applyEnvValue, onApplyEnv }: { t:
     try { await fn(); onChanged?.(); await poll(); } catch (e) { setMsg(t("services.svcFailed") + ": " + String((e as Error).message).slice(0, 120)); } finally { if (alive.current) setBusy(null); }
   };
 
+  useEffect(() => {
+    let alive2 = true;
+    (async () => {
+      try {
+        const r = await fetch(apiUrl(`${UPD}/last-launch`), { cache: "no-store" });
+        const j = await r.json();
+        if (alive2 && j && j.available && j.cmdSessionId) setLaunchLog(String(j.cmdSessionId));
+      } catch { /* updater absent → no entry */ }
+    })();
+    return () => { alive2 = false; };
+  }, []);
+
   const card: React.CSSProperties = { border: "1px solid var(--border)", borderRadius: 8, padding: "10px 12px", background: "var(--bg-panel)" };
   const label: React.CSSProperties = { fontSize: 12, fontWeight: 600, color: "var(--text-muted)", marginBottom: 8 };
   const kv: React.CSSProperties = { fontSize: 11.5, color: "var(--text-dim)" };
@@ -245,6 +260,7 @@ export function SvcManagerCard({ t, onChanged, applyEnvValue, onApplyEnv }: { t:
                 try {
                 const j = await post("/launch", { source: sourcePage() }) as any;
                 const rec = j?.recommended || (j?.urls || []).find((u: any) => u.reachable)?.url;
+                if (j?.cmdSessionId) setLaunchLog(String(j.cmdSessionId));
                 if (rec) {
                   if (ph && !ph.closed) { try { ph.location.href = rec; } catch { window.open(rec, "_blank"); } }
                   else window.open(rec, "_blank");
@@ -267,6 +283,19 @@ export function SvcManagerCard({ t, onChanged, applyEnvValue, onApplyEnv }: { t:
               })}
               title={t("services.svcUpgradeHint")}>
               ↓ {t("services.svcUpgrade")}
+            </button>
+          ) : null}
+          {launchLog ? (
+            <button style={btn} disabled={busy !== null}
+              onClick={() => {
+                const open = extSvc<(id: string, title?: string) => void>("aiti-cmd.open-session");
+                if (typeof open === "function") {
+                  try { open(launchLog, t("services.svcLaunchLog")); return; } catch { /* fall through */ }
+                }
+                setMsg(t("services.svcLaunchNoTerminal"));
+              }}
+              title={t("services.svcLaunchLogHint")}>
+              ▤ {t("services.svcLaunchLogBtn")}
             </button>
           ) : null}
           <button style={btn} disabled={busy !== null} onClick={() => setOpen(!open)}>ℹ {t("services.svcDetails")}</button>

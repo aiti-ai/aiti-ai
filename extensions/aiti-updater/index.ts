@@ -384,6 +384,10 @@ const launchDeps: LaunchDeps = {};
 /** Server context of this extension instance: `services` lives here, while the api
  *  handler only receives the slim request context. Kept so launch can reach aiti-cmd. */
 let serverCtx: ExtServerContext | null = null;
+/** Last launch's aiti-cmd terminal session (the boot-log tailer). Remembered so any
+ *  consumer - the panel, another extension's service card - can offer "view launch log"
+ *  without repeating the launch. */
+let lastLaunch: { cmdSessionId?: string; port?: number; at: string; stillStarting?: boolean } | null = null;
 /** Test injection point: all three external effects of the launch pipeline are replaceable. */
 export function setLaunchDeps(d: LaunchDeps): void {
   launchDeps.probeSudoFn = d.probeSudoFn;
@@ -1973,6 +1977,12 @@ const ext = {
       // sessions, systemd-run, ssh) or no unit at all = bare process
       // ("manual"). The config shape is reported separately (configForm)
       // since it describes the upgrade default, not the current process.
+      // GET /last-launch: the most recent launch's terminal session (for "view launch log"
+      // buttons in other panels). Null when nothing has been launched in this process.
+      if (seg === "last-launch" && method === "GET") {
+        return jsonResponse({ ...(lastLaunch ?? {}), available: !!(lastLaunch && lastLaunch.cmdSessionId) });
+      }
+
       if (seg === "runform" && method === "GET") {
         const settings = resolveSettings(ctx);
         const displayPort = settings.piWebPort ?? resolveSelfRun()?.port ?? null;
@@ -2720,6 +2730,11 @@ const ext = {
         if (!lock?.port) {
           // Not a dead end any more: the assistant may still be booting, and the operator
           // can watch it when it was started through a terminal session.
+          lastLaunch = {
+            ...(viaCmd ? { cmdSessionId: viaCmd.sessionId } : {}),
+            at: new Date().toISOString(),
+            stillStarting: true,
+          };
           return jsonResponse({
             error: `assistant not ready after ${Math.round((Date.now() - startedAt) / 1000)}s`,
             stillStarting: true,
@@ -2757,6 +2772,11 @@ const ext = {
           else if (watch && "error" in watch) cmdError = watch.error;
         }
 
+        lastLaunch = {
+          ...(viaCmd ? { cmdSessionId: viaCmd.sessionId } : {}),
+          port: lock.port,
+          at: new Date().toISOString(),
+        };
         const okResp = await respondWithUrls(launched.runner, lock, false, exposedUrl);
         if (!viaCmd) {
           if (!cmdError) return okResp;
