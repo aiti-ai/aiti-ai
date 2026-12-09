@@ -1,6 +1,6 @@
 {
   "name": "@aiti-ai/aiti-float",
-  "version": "0.5.18",
+  "version": "0.5.19",
   "type": "module",
   "description": "data-ext-float contract take-over — drag/edge resize/position persistence/click-to-front/double-click reset/auto maximize button, small-screen auto fullscreen + system back closes the float; the DockStack unified sidebar block-stack service",
   "displayNameI18n": {
@@ -21,9 +21,17 @@
   "soulI18n": {
     "en": "The panel just sets one attribute; everything about floating is left to it."
   },
-  "piWeb": { "protocol": "1.0", "extensions": [{ "id": "aiti-float", "entry": "./index.ts" }] },
+  "piWeb": {
+    "protocol": "1.0",
+    "extensions": [
+      {
+        "id": "aiti-float",
+        "entry": "./index.ts"
+      }
+    ]
+  },
   "license": "MIT",
-  "contentHash": "19c4db274f1d312c",
+  "contentHash": "9b82a19255e3047d",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/aiti-ai/aiti-ai.git",

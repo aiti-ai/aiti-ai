@@ -1,6 +1,6 @@
 {
   "name": "@aiti-ai/pi-rpc-ui-bridge",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "description": "Browser-answerable ctx.ui.custom for pi --mode rpc subprocesses and other terminal-less pi hosts. Installed as a pi plugin; engages only when the host injects PI_RPC_UI_SOCKET.",
   "keywords": [
     "pi",
@@ -41,5 +41,5 @@
   "bugs": {
     "url": "https://github.com/aiti-ai/aiti-ai/issues"
   },
-  "contentHash": "760f000341627712"
+  "contentHash": "cfd8f93eac3c83f5"
 }

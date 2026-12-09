@@ -1,6 +1,6 @@
 {
   "name": "@aiti-ai/aiti-folder",
-  "version": "0.1.22",
+  "version": "0.1.23",
   "description": "fileViewer folder take-over + pathPicker directory picker — browse / delete to trash + git toolbar and grouped commit plans (soft-depends on aiti-git-ops)",
   "displayNameI18n": {
     "en": "Folder Browser"
@@ -35,7 +35,7 @@
     ]
   },
   "license": "MIT",
-  "contentHash": "8f31a619b73a60f7",
+  "contentHash": "11f185168d1d5442",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/aiti-ai/aiti-ai.git",

@@ -1,6 +1,6 @@
 {
   "name": "@aiti-ai/aiti-codebuddy-agent",
-  "version": "0.1.16",
+  "version": "0.1.17",
   "description": "Tencent CodeBuddy Code CLI (cbc) driver — stream long connection (default) + exec fallback dual mode + --resume into All Sessions, control_request three channels, API-key env login",
   "displayNameI18n": {
     "en": "CodeBuddy Code (Tencent)"
@@ -15,12 +15,20 @@
   "scripts": {
     "build:client": "true"
   },
-  "piWeb": { "protocol": "1.0", "extensions": [{ "id": "aiti-codebuddy-agent", "entry": "./index.ts" }] },
+  "piWeb": {
+    "protocol": "1.0",
+    "extensions": [
+      {
+        "id": "aiti-codebuddy-agent",
+        "entry": "./index.ts"
+      }
+    ]
+  },
   "dependencies": {
     "@aiti-ai/ext-shared": "^0.1.39"
   },
   "license": "MIT",
-  "contentHash": "23a035bd60eb6299",
+  "contentHash": "926d07fee4c67bb0",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/aiti-ai/aiti-ai.git",

@@ -1,6 +1,6 @@
 {
   "name": "@aiti-ai/aiti-model-recent",
-  "version": "0.1.18",
+  "version": "0.1.19",
   "type": "module",
   "description": "The model selector's \"recently used\" data provider — a pure service extension (zero UI); the panel's recent section fetches data synchronously and pick events feed the LRU; the localStorage key matches the original implementation, zero migration",
   "displayNameI18n": {
@@ -24,9 +24,17 @@
   "aitiConfigs": {
     "configFiles": []
   },
-  "piWeb": { "protocol": "1.0", "extensions": [{ "id": "aiti-model-recent", "entry": "./index.ts" }] },
+  "piWeb": {
+    "protocol": "1.0",
+    "extensions": [
+      {
+        "id": "aiti-model-recent",
+        "entry": "./index.ts"
+      }
+    ]
+  },
   "license": "MIT",
-  "contentHash": "7b3b335cf832df23",
+  "contentHash": "975228ece2d548f3",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/aiti-ai/aiti-ai.git",

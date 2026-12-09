@@ -1,6 +1,6 @@
 {
   "name": "@aiti-ai/aiti-custom-agent",
-  "version": "0.1.19",
+  "version": "0.1.20",
   "description": "Register custom session backends with a UI form — launch command + args prefix + member env + bridge mode, hot effective on save; generic driver one-shot spawn (dockerized / command wrapping / multiple configs for the same CLI)",
   "displayNameI18n": {
     "en": "Custom Agents"
@@ -34,7 +34,7 @@
     "@aiti-ai/ext-shared": "^0.1.12"
   },
   "license": "MIT",
-  "contentHash": "669f3341d9b36176",
+  "contentHash": "a8518e3a3c933006",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/aiti-ai/aiti-ai.git",

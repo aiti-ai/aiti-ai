@@ -1,6 +1,6 @@
 {
   "name": "@aiti-ai/aiti-cursor-agent",
-  "version": "0.1.18",
+  "version": "0.1.19",
   "description": "Drives Cursor Agent CLI sessions (agentKey: cursor) — stream-json print mode + --resume multi-turn; Cursor IDE sessions parsed read-only",
   "displayNameI18n": {
     "en": "Cursor CLI Session Backend"
@@ -21,12 +21,20 @@
       "controlled-login.json"
     ]
   },
-  "piWeb": { "protocol": "1.0", "extensions": [{ "id": "aiti-cursor-agent", "entry": "./index.ts" }] },
+  "piWeb": {
+    "protocol": "1.0",
+    "extensions": [
+      {
+        "id": "aiti-cursor-agent",
+        "entry": "./index.ts"
+      }
+    ]
+  },
   "dependencies": {
     "@aiti-ai/ext-shared": "^0.1.39"
   },
   "license": "MIT",
-  "contentHash": "e2e71ed24902b837",
+  "contentHash": "3621fc3c77b56e72",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/aiti-ai/aiti-ai.git",

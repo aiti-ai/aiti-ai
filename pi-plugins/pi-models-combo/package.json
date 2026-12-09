@@ -1,6 +1,6 @@
 {
   "name": "@aiti-ai/pi-models-combo",
-  "version": "0.4.20",
+  "version": "0.4.21",
   "description": "Keep your model list tidy and rotate API keys to prevent 429 rate limits — model filtering, sticky multi-key rotation, multi-provider aggregation (combo models), quality monitoring",
   "keywords": [
     "pi",
@@ -32,7 +32,7 @@
       "./src/index.ts"
     ]
   },
-  "contentHash": "1e9e63fa5e5a65f1",
+  "contentHash": "4234c4c1f5f170fa",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/aiti-ai/aiti-ai.git",

@@ -1,6 +1,6 @@
 {
   "name": "@aiti-ai/aiti-codehub",
-  "version": "0.1.4",
+  "version": "0.1.5",
   "type": "module",
   "description": "Research collaboration hub for pi-web: work items and code across Yunxiao / GitHub / Gitee / GitLab with one meta-model (PAT + OAuth), agent tools and workspace-hub clone source",
   "displayNameI18n": {
@@ -19,7 +19,15 @@
     "deploy": "node tools/deploy.mjs",
     "test": "node --experimental-strip-types --test tests/*.test.mjs"
   },
-  "piWeb": { "protocol": "1.0", "extensions": [{ "id": "aiti-codehub", "entry": "./index.ts" }] },
+  "piWeb": {
+    "protocol": "1.0",
+    "extensions": [
+      {
+        "id": "aiti-codehub",
+        "entry": "./index.ts"
+      }
+    ]
+  },
   "license": "MIT",
   "devDependencies": {
     "vite": "^6.4.3"
@@ -37,5 +45,5 @@
     "dompurify": "^3.5.0",
     "marked": "^18.3.0"
   },
-  "contentHash": "b303cacf4e27cec9"
+  "contentHash": "7f2d971810d5d31b"
 }

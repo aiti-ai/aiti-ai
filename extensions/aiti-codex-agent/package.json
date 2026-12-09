@@ -1,6 +1,6 @@
 {
   "name": "@aiti-ai/aiti-codex-agent",
-  "version": "0.1.19",
+  "version": "0.1.20",
   "description": "OpenAI Codex CLI driver — exec --json + resume integrated into All Sessions; dual-track auth (auth.json OAuth / openrouter env), live streaming and cold replay render identically-shaped native tool cards",
   "displayNameI18n": {
     "en": "Codex Session Backend"
@@ -21,12 +21,20 @@
       "controlled-login.json"
     ]
   },
-  "piWeb": { "protocol": "1.0", "extensions": [{ "id": "aiti-codex-agent", "entry": "./index.ts" }] },
+  "piWeb": {
+    "protocol": "1.0",
+    "extensions": [
+      {
+        "id": "aiti-codex-agent",
+        "entry": "./index.ts"
+      }
+    ]
+  },
   "dependencies": {
     "@aiti-ai/ext-shared": "^0.1.39"
   },
   "license": "MIT",
-  "contentHash": "dbf65f89aac5f479",
+  "contentHash": "b8be152f24e2d6ca",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/aiti-ai/aiti-ai.git",

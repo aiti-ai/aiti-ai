@@ -1,6 +1,6 @@
 {
   "name": "@aiti-ai/aiti-backup",
-  "version": "0.1.18",
+  "version": "0.1.19",
   "description": "Snapshot backup for large pi-web state data — hard-link incremental snapshots, out-of-process execution, crash-safe temp files, keepCount rotation. Complements aiti-configs, which versions small configs in git.",
   "displayNameI18n": {
     "en": "Data Backup (snapshots)"
@@ -12,9 +12,17 @@
   "scripts": {
     "deploy": "node tools/deploy.mjs"
   },
-  "piWeb": { "protocol": "1.0", "extensions": [{ "id": "aiti-backup", "entry": "./index.ts" }] },
+  "piWeb": {
+    "protocol": "1.0",
+    "extensions": [
+      {
+        "id": "aiti-backup",
+        "entry": "./index.ts"
+      }
+    ]
+  },
   "license": "MIT",
-  "contentHash": "ee23fe91b5518764",
+  "contentHash": "46f55932b79c80be",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/aiti-ai/aiti-ai.git",

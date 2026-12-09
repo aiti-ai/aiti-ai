@@ -1,6 +1,6 @@
 {
   "name": "@aiti-ai/aiti-zcode-agent",
-  "version": "0.1.20",
+  "version": "0.1.21",
   "description": "Driven by Zhipu ZCode (CLI runtime embedded in the desktop AppImage) — dual-channel resident app-server (default, streaming/tool cards/steer/attachments) + oneshot fallback, plugged into All Sessions, consuming the GLM coding plan compliantly",
   "displayNameI18n": {
     "en": "ZCode Session Backend"
@@ -21,7 +21,15 @@
       "controlled-login.json"
     ]
   },
-  "piWeb": { "protocol": "1.0", "extensions": [{ "id": "aiti-zcode-agent", "entry": "./index.ts" }] },
+  "piWeb": {
+    "protocol": "1.0",
+    "extensions": [
+      {
+        "id": "aiti-zcode-agent",
+        "entry": "./index.ts"
+      }
+    ]
+  },
   "dependencies": {
     "@aiti-ai/ext-shared": "^0.1.39"
   },
@@ -29,7 +37,7 @@
     "vite": "^6.4.3"
   },
   "license": "MIT",
-  "contentHash": "f3ae793a746f6ccd",
+  "contentHash": "4db676b055d39c7b",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/aiti-ai/aiti-ai.git",

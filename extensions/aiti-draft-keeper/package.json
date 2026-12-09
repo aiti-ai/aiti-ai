@@ -1,6 +1,6 @@
 {
   "name": "@aiti-ai/aiti-draft-keeper",
-  "version": "0.1.16",
+  "version": "0.1.17",
   "description": "Draft persistence and crash recovery for the composer — the sole owner of the composer draft state machine (v2 intent contract), shared slots across tabs, 7-day stale pruning.",
   "displayNameI18n": {
     "en": "Draft Keeper"
@@ -15,9 +15,17 @@
   "scripts": {
     "build:client": "node -e \"const fs=require('fs');fs.mkdirSync('dist',{recursive:true});for(const f of fs.readdirSync('client/src'))if(f.endsWith('.mjs'))fs.copyFileSync('client/src/'+f,'dist/'+f)\""
   },
-  "piWeb": { "protocol": "1.0", "extensions": [{ "id": "aiti-draft-keeper", "entry": "./index.ts" }] },
+  "piWeb": {
+    "protocol": "1.0",
+    "extensions": [
+      {
+        "id": "aiti-draft-keeper",
+        "entry": "./index.ts"
+      }
+    ]
+  },
   "license": "MIT",
-  "contentHash": "2a8f8a9e3a549923",
+  "contentHash": "fd1b209ecfea675f",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/aiti-ai/aiti-ai.git",
