@@ -74,6 +74,9 @@ interface UpdaterSettings {
    *  Keys/values are validated (identifier-like key, no control chars) before they reach
    *  the argv. Anything omitted falls back to the provider's own default/env. */
   tunnelParams?: Record<string, Record<string, string | number>>;
+  /** How long `launch` waits for the assistant to publish its lock before answering
+   *  "still starting". First boots (extension reconcile, prefetch) can take a minute. */
+  launchTimeoutMs?: number;
   /** Operator's service-manager preference: "auto" (runtime chain decides) or
    *  a plugin id (win-svchost/win-task/win-service/...). Only explicit choices
    *  are stored — consistency for an existing registration comes from the
@@ -213,6 +216,7 @@ function finishSettings(fileCfg: Partial<UpdaterSettings>, ctx?: ExtServerContex
     npmCheck,
     piWebPort,
     boreServer,
+    ...(fileCfg.launchTimeoutMs ? { launchTimeoutMs: Number(fileCfg.launchTimeoutMs) } : {}),
     // pass-through: the interface declared this field, but the explicit object built here
     // dropped it, so every consumer saw undefined (provider parameters silently ignored).
     ...(fileCfg.tunnelParams ? { tunnelParams: fileCfg.tunnelParams } : {}),
@@ -370,6 +374,9 @@ export type LaunchDeps = {
   probeCandidatesFn?: (port: number, tk: string | null, browserHost: string | null) => Promise<UrlCandidate[]>;
 };
 const launchDeps: LaunchDeps = {};
+/** Server context of this extension instance: `services` lives here, while the api
+ *  handler only receives the slim request context. Kept so launch can reach aiti-cmd. */
+let serverCtx: ExtServerContext | null = null;
 /** Test injection point: all three external effects of the launch pipeline are replaceable. */
 export function setLaunchDeps(d: LaunchDeps): void {
   launchDeps.probeSudoFn = d.probeSudoFn;
@@ -535,6 +542,45 @@ async function runnerLaunch(stCli: string, argv: string[], extraEnv?: Record<str
   return { runner: "plain", pid: r.pid };
 }
 
+/** Start the assistant through aiti-cmd when that extension is installed, so the command's
+ *  output lands in a real PTY session the operator can watch (and kill) instead of being
+ *  discarded with the detached child. Returns the session id, or null to use the normal
+ *  launcher. */
+async function launchViaCmd(
+  ctx: ExtServerContext,
+  stCli: string,
+  argv: string[],
+  extraEnv?: Record<string, string>,
+): Promise<{ sessionId: string } | { error: string } | null> {
+  try {
+    const svc = (ctx as unknown as { services?: { get?: (n: string) => unknown } }).services?.get?.("aiti-cmd.runner") as
+      | { run?: (o: Record<string, unknown>) => { ok?: boolean; sessionId?: string } }
+      | undefined;
+    if (!svc) return { error: "aiti-cmd.runner service not registered (extension absent or not started)" };
+    if (typeof svc.run !== "function") return { error: `aiti-cmd.runner has no run() (got ${typeof svc})` };
+    const js = /\.(js|mjs|cjs)$/.test(stCli);
+    // aiti-cmd's runner takes ONE shell command string (`command`), not cmd+args.
+    const parts = js ? [process.execPath, stCli, ...argv] : [stCli, ...argv];
+    const command = parts.map((a) => (/^[\w@%+=:,./-]+$/.test(a) ? a : `'${String(a).replace(/'/g, "'\\''")}'`)).join(" ");
+    const env = Object.entries({ ...(extraEnv || {}) })
+      .filter(([, v]) => typeof v === "string" && v !== "")
+      .reduce<Record<string, string>>((acc, [k, v]) => { acc[k] = v; return acc; }, {});
+    const r = svc.run({
+      command,
+      cwd: homeDir() || process.cwd(),
+      env,
+      name: "升级助手 启动",
+      source: "service",
+    });
+    if (r && r.ok && r.sessionId) return { sessionId: r.sessionId };
+    // Surface why: a silent fallback hides a broken PTY channel (and the user loses the
+    // terminal entry point without any hint).
+    return { error: `aiti-cmd run rejected: ${JSON.stringify(r ?? null).slice(0, 200)}` };
+  } catch (e) {
+    return { error: `aiti-cmd unavailable: ${String((e as Error)?.message ?? e).slice(0, 200)}` };
+  }
+}
+
 /** Ready wait: fs.watch on lock.json (event-driven, no polling) + a one-shot 20s timeout. prevLockMtime ignores stale locks. */
 function defaultWaitForReady(prevLockMtime: number, timeoutMs = 20000): Promise<LockShape | null> {
   return new Promise((resolve) => {
@@ -561,7 +607,10 @@ function defaultWaitForReady(prevLockMtime: number, timeoutMs = 20000): Promise<
     try {
       watcher = watch(dir, (_ev, file) => { if (!file || String(file) === "lock.json") check(); });
     } catch { /* dir missing — timeout path still works */ }
-    const timer = setTimeout(() => finish(null), timeoutMs);
+    // Final read before giving up: fs.watch delivers nothing on some filesystems
+    // (overlayfs in containers, network mounts), and the assistant may well be ready
+    // while the event never arrived — the timeout must not fail a live assistant.
+    const timer = setTimeout(() => { check(); finish(null); }, timeoutMs);
   });
 }
 
@@ -1868,8 +1917,10 @@ const ext = {
   },
 
   server: {
-    async startup(_ctx: ExtServerContext): Promise<void> {
-      // No startup action for now; settings resolve per request (hot settings-file updates).
+    async startup(ctx: ExtServerContext): Promise<void> {
+      // Keep the server context: only it carries `services` (aiti-cmd.runner).
+      serverCtx = ctx;
+      // No other startup action; settings resolve per request (hot settings-file updates).
     },
 
     async shutdown(_ctx: ExtServerContext): Promise<void> {},
@@ -1926,7 +1977,12 @@ const ext = {
         } else if (form !== "service") {
           form = "manual";
         }
-        return jsonResponse({ form, unit, serviceName, configForm, plan, port: displayPort });
+        return jsonResponse({
+          form, unit, serviceName, configForm, plan, port: displayPort,
+          // diagnostic: is the aiti-cmd PTY channel reachable from here? ("view details"
+          // needs it; false means the terminal button will fall back to a log hint)
+          cmdRunner: Boolean((serverCtx as any)?.services?.get?.("aiti-cmd.runner")),
+        });
       }
 
       // POST /register: generate a register-service config from THIS running
@@ -2594,12 +2650,38 @@ const ext = {
         if (src?.url || src?.title) {
           extraEnv = { ...(extraEnv || {}), ASSISTANT_SOURCE_URL: String(src.url || "").slice(0, 500), ASSISTANT_SOURCE_TITLE: String(src.title || "").slice(0, 200) };
         }
-        const launched = await runnerLaunch(settings.stCli, argvForRun, extraEnv);
+        // Preferred channel: aiti-cmd's PTY runner, so the launch output is visible in a
+        // terminal session (and the operator can jump to it from the panel). Falls back to
+        // the detached spawn when that extension is not installed.
+        const cmdLaunch = await launchViaCmd(serverCtx ?? ctx, settings.stCli, argvForRun, extraEnv);
+        const viaCmd = cmdLaunch && "sessionId" in cmdLaunch ? cmdLaunch : null;
+        const cmdError = cmdLaunch && "error" in cmdLaunch ? cmdLaunch.error : undefined;
+        let launched: { runner: string; stderr?: string };
+        if (viaCmd) {
+          launched = { runner: "aiti-cmd" };
+        } else {
+          launched = await runnerLaunch(settings.stCli, argvForRun, extraEnv);
+        }
         if (launched.runner === "systemd-run" && launched.stderr) {
           return jsonResponse({ error: "systemd-run failed", detail: launched.stderr }, 502);
         }
-        const lock = await (launchDeps.waitForReadyFn || defaultWaitForReady)(prevMtime);
-        if (!lock?.port) return jsonResponse({ error: "assistant did not become ready in 20s", runner: launched.runner }, 502);
+        const launchTimeoutMs = Math.max(5000, Number(settings.launchTimeoutMs) || 90_000);
+        const startedAt = Date.now();
+        const lock = await (launchDeps.waitForReadyFn || ((m: number) => defaultWaitForReady(m, launchTimeoutMs)))(prevMtime);
+        if (!lock?.port) {
+          // Not a dead end any more: the assistant may still be booting, and the operator
+          // can watch it when it was started through a terminal session.
+          return jsonResponse({
+            error: `assistant not ready after ${Math.round((Date.now() - startedAt) / 1000)}s`,
+            stillStarting: true,
+            runner: launched.runner,
+            ...(viaCmd ? { cmdSessionId: viaCmd.sessionId } : {}),
+            ...(cmdError ? { cmdError } : {}),
+            hint: viaCmd
+              ? "watch the launch output with the 'view details' button (aiti-cmd terminal)"
+              : "check the assistant boot log under ~/.svc-assistant/",
+          }, 504);
+        }
         // With an explicit expose mode the tunnel/portmap URL lands ASYNCHRONOUSLY
         // (~10-25s after boot: bore/cloudflared handshake). Bounded wait on
         // /status until a non-local URL appears so the launch response carries it
@@ -2618,7 +2700,22 @@ const ext = {
             if (exposedUrl) break;
           }
         }
-        return respondWithUrls(launched.runner, lock, false, exposedUrl);
+        const okResp = await respondWithUrls(launched.runner, lock, false, exposedUrl);
+        if (!viaCmd) {
+          if (!cmdError) return okResp;
+          // Keep the reason the PTY channel was skipped: otherwise the panel shows a
+          // successful launch with no terminal button and nobody can tell why.
+          try {
+            const body = await okResp.json();
+            return jsonResponse({ ...body, cmdError });
+          } catch { return okResp; }
+        }
+        // Attach the terminal session id to the success body so the panel can always
+        // offer "view details", not only on slow starts.
+        try {
+          const body = await okResp.json();
+          return jsonResponse({ ...body, cmdSessionId: viaCmd.sessionId, runner: launched.runner, ...(cmdError ? { cmdError } : {}) });
+        } catch { return okResp; }
       }
 
       if (seg === "run" && method === "POST") {
