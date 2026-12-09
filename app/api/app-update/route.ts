@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { NextResponse } from "next/server";
@@ -12,8 +12,40 @@ import { getRuntimeRequire } from "@/lib/runtime-require";
 
 export const dynamic = "force-dynamic";
 
-const CURRENT_VERSION = process.env.NEXT_PUBLIC_APP_VERSION ?? "0.0.0";
-const NPM_LATEST_URL = "https://registry.npmjs.org/@aiti-ai%2Fpi-web/latest";
+/** Version of the package that is ACTUALLY installed.
+ *
+ *  NEXT_PUBLIC_APP_VERSION is inlined at build time, so any path that changes the version
+ *  without rebuilding (replacing the tarball, promoting an older build, a hotfix) makes
+ *  this endpoint report a version that is not what runs — which is how the footer ended up
+ *  claiming "up to date" for a different version than the upgrade panel was looking at.
+ *  The installed package.json is the ground truth; the build-time constant is only a
+ *  fallback for layouts where no package.json is reachable. */
+function readInstalledVersion(): string | null {
+  for (const dir of [process.env.PI_WEB_PKG_DIR, process.cwd()]) {
+    if (!dir) continue;
+    try {
+      const raw = readFileSync(join(dir, "package.json"), "utf8");
+      const v = (JSON.parse(raw) as { name?: string; version?: string }).version;
+      if (v) return v;
+    } catch { /* try the next candidate */ }
+  }
+  return null;
+}
+const CURRENT_VERSION = readInstalledVersion() ?? process.env.NEXT_PUBLIC_APP_VERSION ?? "0.0.0";
+
+/** Registry for the version query, same precedence the extension-side check uses:
+ *  an explicit mirror wins, then npm's own setting, then the public registry. Without
+ *  this, a host configured against a private/staging registry was told "up to date" by
+ *  the footer while the upgrade panel (which honours the configured registry) saw an
+ *  update — two answers to one question. */
+function resolveLatestUrl(): string {
+  const explicit = (process.env.AITI_NPM_MIRROR || "").trim();
+  const npmSetting = (process.env.NPM_CONFIG_REGISTRY || process.env.npm_config_registry || "").trim();
+  const base = explicit || npmSetting || "https://registry.npmjs.org/";
+  const normalized = base.endsWith("/") ? base : `${base}/`;
+  return `${normalized}@aiti-ai%2Fpi-web/latest`;
+}
+const NPM_LATEST_URL = resolveLatestUrl();
 const CACHE_TTL_MS = 12 * 60 * 60 * 1000;
 const FETCH_TIMEOUT_MS = 5_000;
 const SKIP_VERSION_CHECK = process.env.PI_WEB_SKIP_VERSION_CHECK === "1" || isPiOffline();

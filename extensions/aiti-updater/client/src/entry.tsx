@@ -29,7 +29,9 @@ export async function probeFromBrowser(url: string): Promise<boolean> {
 /** Launch + per-candidate browser-side probing + candidate list on the MAIN page.
  *  The user clicks an address to open the assistant (a real link click — never
  *  eaten by popup blockers). Unreachable → guidance banner instead of a dead popup. */
-export async function launchAndShowCandidates(launchUrl: string, ph: Window | null, zh: boolean, exposeMode?: string): Promise<void> {
+export async function launchAndShowCandidates(launchUrl: string, ph: Window | null, zh: boolean, opts?: { exposeMode?: string; config?: string }): Promise<void> {
+  const exposeMode = opts?.exposeMode;
+  const config = opts?.config;
   let j: any = null;
   const sourcePage = { url: location.href.split("?tk=")[0], title: document.title };
   // Local progress while the assistant boots (the server waits up to launchTimeoutMs).
@@ -43,7 +45,7 @@ export async function launchAndShowCandidates(launchUrl: string, ph: Window | nu
       ? `正在启动助手… ${s}s${s >= 25 ? "（较慢，可在完成后点『查看详情』看终端输出）" : ""}`
       : `Starting the assistant… ${s}s${s >= 25 ? " (slow — after launch, use 'view details' for the terminal output)" : ""}`;
   }, 1000);
-  try { j = await fetch(launchUrl, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ...(exposeMode ? { exposeMode } : {}), source: sourcePage }) }).then((r) => r.json()); } catch (e) {
+  try { j = await fetch(launchUrl, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ...(exposeMode ? { exposeMode } : {}), ...(config ? { config } : {}), source: sourcePage }) }).then((r) => r.json()); } catch (e) {
     try { ph?.close(); } catch {}
     window.clearInterval(progressTimer);
     void uiAlert({ message: zh ? "启动失败：" + String(e).slice(0, 120) : "Launch failed: " + String(e).slice(0, 120), kind: "error" });
@@ -223,7 +225,7 @@ export function showCandidateList(j: any, probed: any[], anyReachable: boolean, 
       try {
         ph?.document.write('<html><head><meta charset="utf-8"><title>' + (zh ? "正在暴露助手端口…" : "Exposing the assistant…") + '</title></head><body style="background:var(--bg,#0d1117);color:var(--text-muted,#8b949e);font:14px/1.6 -apple-system,sans-serif;display:flex;align-items:center;justify-content:center;height:100vh;margin:0"><div>' + (zh ? "⏳ 正在通过 " + mode + " 暴露公网地址（约 10–25 秒）…" : "⏳ Exposing a public URL via " + mode + " (~10-25 s)…") + '</div></body></html>');
       } catch { /* best-effort */ }
-      void launchAndShowCandidates(launchUrl, ph, zh, mode);
+      void launchAndShowCandidates(launchUrl, ph, zh, { exposeMode: mode });
     };
   }
 }
@@ -301,6 +303,18 @@ export default function register(ctx: Record<string, any>) {
       if (!j || j.error) throw new Error(j?.error || `launch failed (HTTP ${r.status})`);
       return j;
     }));
+
+  /** Launch AND present the candidate list — the ONE place that decides which address the
+   *  operator gets. Other extensions (service-tunnels' update button, the native Update
+   *  takeover) call this instead of opening a URL themselves: the assistant listens on
+   *  loopback, so a hardcoded http://127.0.0.1:<port>/ is unreachable for anyone not on the
+   *  host, and only this flow probes each candidate from the operator's own browser and
+   *  offers the reachable ones as links. */
+  ctx.registerExtService?.("aiti-updater.launch-and-show", async (opts?: { exposeMode?: string; config?: string }) => {
+    const zh = /^zh/i.test(navigator.language || "");
+    await launchAndShowCandidates(apiUrl(EXT_API + "/launch"), null, zh, { exposeMode: opts?.exposeMode, config: opts?.config });
+    return { ok: true };
+  });
 
   // Toolbar entry: opens the panel through the aiti-float present state machine
   // (data-ext-float="1" on the panel root is already picked up by aiti-float;

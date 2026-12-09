@@ -49,7 +49,9 @@ async function withPlatform(p, fn) {
 }
 
 const mod = await import("./index.ts");
-const { resolveSettings, buildRunArgv, readLock, readLastReport, setSpawnRunner, setGitRunner, setRpcCaller, resetRpcCaller, resetStatusCacheForTest, setSelfFormProbe, stCliAutoCandidates, buildWinServiceProbeScript, default: ext } = mod;
+const { resolveSettings, buildRunArgv, readLock, readLastReport, setSpawnRunner, setGitRunner, setRpcCaller, resetRpcCaller, resetStatusCacheForTest, setSelfFormProbe, setHostAppUpdateFn, stCliAutoCandidates, buildWinServiceProbeScript, default: ext } = mod;
+// Unit tests exercise THIS extension's own npm query; the host query is what production prefers.
+setHostAppUpdateFn(async () => null);
 
 function sandboxWrite(rel, content) {
   const full = path.join(sandbox, rel);
@@ -178,22 +180,46 @@ test("api version：假 st JSON 透传 + lastReport", async () => {
   assert.equal(j.st.version, "0.1.0-st");
 });
 
-test("npmVersionCheck：node + npm-cli.js 直调（Windows 无 shell 不能 spawn npm.cmd）", async () => {
-  const cfgDir = path.join(sandbox, "npmv");
-  fs.mkdirSync(cfgDir, { recursive: true });
-  const seen = [];
-  setSpawnRunner(async (cmd, args) => {
-    seen.push({ cmd, args: [...args] });
-    if (args[0] === "upgrade") return { code: 0, stdout: "{}", stderr: "" };
-    return { code: 0, stdout: "0.20.0-aiti.1\n", stderr: "" };
-  });
-  const r = await mod.npmVersionCheck({ pkgDir: cfgDir, pkgName: "@aiti-ai/pi-web" });
-  const call = seen.find((s) => s.args.includes("view"));
-  assert.ok(call, "npm view must be spawned");
-  assert.equal(call.cmd, process.execPath, "must run node directly, not bare npm");
-  assert.ok(call.args[0].endsWith("npm-cli.js"), "first arg must be the npm-cli.js entry");
-  assert.equal(r.latest, "0.20.0-aiti.1");
-  setSpawnRunner(ORIGINAL_SPAWN_RUNNER);
+test("版本检查只有一份实现：npmVersionCheck 直接返回宿主的 /api/app-update 结果", async () => {
+  setHostAppUpdateFn(async () => ({
+    pkgName: "@aiti-ai/pi-web",
+    current: "0.21.0-aiti.25",
+    latest: "0.21.0-aiti.26",
+    upToDate: false,
+    error: null,
+    source: "host",
+  }));
+  const r = await mod.npmVersionCheck();
+  assert.equal(r.current, "0.21.0-aiti.25");
+  assert.equal(r.latest, "0.21.0-aiti.26");
+  assert.equal(r.upToDate, false, "宿主的结论必须原样透出，panel 与 footer 不得各算一次");
+  setHostAppUpdateFn(async () => null);
+});
+
+test("宿主答不上来时返回 null（不猜一个版本）", async () => {
+  setHostAppUpdateFn(async () => null);
+  assert.equal(await mod.npmVersionCheck(), null);
+});
+
+test("panel 的 /version 使用宿主结论（与 footer 同源）", async () => {
+  sandboxWrite("updater-settings.json", JSON.stringify({
+    upgradeConfig: path.join(sandbox, "upg.json"),
+    npmCheck: { pkgDir: sandbox, pkgName: "@aiti-ai/pi-web" },
+  }));
+  setHostAppUpdateFn(async () => ({
+    pkgName: "@aiti-ai/pi-web",
+    current: "0.21.0-aiti.25",
+    latest: "0.21.0-aiti.26",
+    upToDate: false,
+    error: null,
+    source: "host",
+  }));
+  const res = await api("GET", "version", null, { configDir: sandbox });
+  const j = await res.json();
+  assert.equal(j.npm.current, "0.21.0-aiti.25");
+  assert.equal(j.npm.latest, "0.21.0-aiti.26");
+  assert.equal(j.npm.upToDate, false);
+  setHostAppUpdateFn(async () => null);
 });
 
 test("api status：无 live 时降级 CLI（source: cli）", async () => {
@@ -810,88 +836,6 @@ function npmPkgFixture(version) {
   fs.writeFileSync(path.join(dir, "package.json"), JSON.stringify({ name: "@aiti-ai/pi-web", version }));
   return dir;
 }
-
-test("npm version check: older current vs newer latest → upToDate=false", async () => {
-  const pkgDir = npmPkgFixture("0.17.0");
-  sandboxWrite("updater-settings.json", JSON.stringify({
-    upgradeConfig: path.join(sandbox, "upg.json"),
-    npmCheck: { pkgDir, pkgName: "@aiti-ai/pi-web", registry: "https://registry.example" },
-  }));
-  setSpawnRunner(async (_file, args) => {
-    const vi = args.indexOf("view");
-    if (vi !== -1) {
-      assert.equal(args[vi + 1], "@aiti-ai/pi-web");
-      assert.ok(args.includes("https://registry.example"), "configured registry must be passed through");
-      return { code: 0, stdout: "0.18.0-aiti.2\n", stderr: "" };
-    }
-    return ORIGINAL_SPAWN_RUNNER(_file, args);
-  });
-  const res = await api("GET", "version", null, { configDir: sandbox });
-  const j = await res.json();
-  assert.deepEqual(j.npm, {
-    pkgName: "@aiti-ai/pi-web",
-    current: "0.17.0",
-    latest: "0.18.0-aiti.2",
-    upToDate: false,
-    error: null,
-  });
-  setSpawnRunner(ORIGINAL_SPAWN_RUNNER);
-  fs.rmSync(path.join(sandbox, "updater-settings.json"), { force: true });
-});
-
-test("npm version check: current equals latest → upToDate=true", async () => {
-  const pkgDir = npmPkgFixture("0.18.0-aiti.2");
-  sandboxWrite("updater-settings.json", JSON.stringify({
-    upgradeConfig: path.join(sandbox, "upg.json"),
-    npmCheck: { pkgDir, pkgName: "@aiti-ai/pi-web" },
-  }));
-  setSpawnRunner(async (_file, args) => {
-    if (args.includes("view")) return { code: 0, stdout: "v0.18.0-aiti.2\n", stderr: "" };
-    return ORIGINAL_SPAWN_RUNNER(_file, args);
-  });
-  const res = await api("GET", "version", null, { configDir: sandbox });
-  const j = await res.json();
-  assert.equal(j.npm.upToDate, true, "v-prefixed latest must normalize");
-  assert.equal(j.npm.error, null);
-  setSpawnRunner(ORIGINAL_SPAWN_RUNNER);
-  fs.rmSync(path.join(sandbox, "updater-settings.json"), { force: true });
-});
-
-test("npm version check: missing pkgDir → current null, no throw", async () => {
-  sandboxWrite("updater-settings.json", JSON.stringify({
-    upgradeConfig: path.join(sandbox, "upg.json"),
-    npmCheck: { pkgDir: path.join(sandbox, "does-not-exist"), pkgName: "@aiti-ai/pi-web" },
-  }));
-  setSpawnRunner(async (_file, args) => {
-    if (args[0] === "view") return { code: 0, stdout: "0.18.0-aiti.2\n", stderr: "" };
-    return ORIGINAL_SPAWN_RUNNER(_file, args);
-  });
-  const res = await api("GET", "version", null, { configDir: sandbox });
-  const j = await res.json();
-  assert.equal(j.npm.current, null);
-  assert.equal(j.npm.upToDate, false);
-  setSpawnRunner(ORIGINAL_SPAWN_RUNNER);
-  fs.rmSync(path.join(sandbox, "updater-settings.json"), { force: true });
-});
-
-test("npm version check: npm view failure surfaces as error, latest null", async () => {
-  const pkgDir = npmPkgFixture("0.17.0");
-  sandboxWrite("updater-settings.json", JSON.stringify({
-    upgradeConfig: path.join(sandbox, "upg.json"),
-    npmCheck: { pkgDir, pkgName: "@aiti-ai/pi-web" },
-  }));
-  setSpawnRunner(async (_file, args) => {
-    if (args.includes("view")) return { code: 1, stdout: "", stderr: "npm ERR! network" };
-    return ORIGINAL_SPAWN_RUNNER(_file, args);
-  });
-  const res = await api("GET", "version", null, { configDir: sandbox });
-  const j = await res.json();
-  assert.equal(j.npm.latest, null);
-  assert.equal(j.npm.upToDate, false);
-  assert.ok(String(j.npm.error).includes("network"));
-  setSpawnRunner(ORIGINAL_SPAWN_RUNNER);
-  fs.rmSync(path.join(sandbox, "updater-settings.json"), { force: true });
-});
 
 test("piWebPort override surfaces in the version API", async () => {
   sandboxWrite("updater-settings.json", JSON.stringify({
