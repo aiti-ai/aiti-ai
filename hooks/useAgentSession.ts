@@ -3822,7 +3822,13 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
           setCompactResult(null);
         } else if (!event.aborted) {
           setCompactResult(readCompactResult(event.result, event.reason ?? "auto"));
-          if (sessionIdRef.current) loadSession(sessionIdRef.current);
+          const sid = sessionIdRef.current;
+          if (sid) {
+            void loadSession(sid);
+            // The context share drops now; the same turn's reply usage may still be
+            // the pre-compaction one, so read the post-compaction state directly.
+            void refreshContextUsage(sid);
+          }
         }
         // Busy-state settlement: compaction ended and there is no active run / pending prompt (manual compaction
         // is outside the run loop and emits no agent_settled afterwards). Not settling would leave the running
@@ -4762,6 +4768,9 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       // ChatInput) and silently discards the message the user is typing.
       // isCompacting already gives the in-flight feedback; refresh in place.
       if ((await loadSession(sid)).status === "loaded") promoteNewSession();
+      // The compacted share is server truth now (a /compact prompt emits no usage
+      // frame), so pull it instead of leaving the old % until the next reply.
+      void refreshContextUsage(sid);
       return true;
     } catch (e) {
       setCompactError(e instanceof Error ? e.message : String(e));
@@ -4771,7 +4780,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       compactPostingRef.current = false;
       setIsCompacting(false);
     }
-  }, [loadSession, promoteNewSession]);
+  }, [loadSession, promoteNewSession, refreshContextUsage]);
 
   const handleCompact = useCallback(async (customInstructions?: string): Promise<boolean> => {
     const sid = sessionIdRef.current;
