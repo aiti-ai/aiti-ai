@@ -63,7 +63,16 @@ const AGENT = homedir();
 // ---------- 参数 ----------
 const args = process.argv.slice(2);
 const has = (f) => args.includes(f);
-const opt = (f) => { const i = args.indexOf(f); return i >= 0 ? args[i + 1] : null; };
+// Collect EVERY occurrence of a value flag and merge them: `--only a --only b` used to keep only
+// `a` (the old single-index opt() read the first match and the validator silently consumed the
+// second value), so a repeated flag deployed one entry and still logged "1 / 1" success -- the
+// second entry was never deployed and the run looked clean. Comma form stays canonical, repeats merge.
+const optAll = (f) => {
+  const out = [];
+  for (let i = 0; i < args.length; i++) if (args[i] === f && args[i + 1]) out.push(args[i + 1]);
+  return out;
+};
+const splitOpts = (vals) => [...new Set(vals.flatMap((v) => v.split(",")).map((s) => s.trim()).filter(Boolean))];
 
 // Help/unknown-argument handling runs BEFORE anything else: this script writes into both the dev
 // and the prod deployment trees and reloads both instances, so an unrecognised flag (e.g. the
@@ -76,7 +85,8 @@ Usage:
 
 Options:
   --all                  Deploy every entry (ignore incremental change detection)
-  --only <a,b>           Only these entries (comma separated, space after the flag)
+  --only <a,b>           Only these entries (comma separated, space after the flag); the flag may
+                         also be repeated (--only a --only b) -- occurrences are merged
   --skip <a,b>           Skip these entries (comma separated)
   --list                 List entries with their change status; deploy nothing
   --dry-run, -n          Print what would be deployed; deploy nothing
@@ -137,8 +147,9 @@ const DRY = has("--dry-run") || has("-n");
 const ALL = has("--all");
 const LIST = has("--list");
 const RESTART_BRIDGE = has("--restart-bridge");
-const ONLY = opt("--only") ? opt("--only").split(",").map((s) => s.trim()).filter(Boolean) : null;
-const SKIP = opt("--skip") ? opt("--skip").split(",").map((s) => s.trim()).filter(Boolean) : [];
+const ONLY_VALUES = splitOpts(optAll("--only"));
+const ONLY = ONLY_VALUES.length ? ONLY_VALUES : null;
+const SKIP = splitOpts(optAll("--skip"));
 if (has("--prod") && has("--dev")) {
   console.error("[deploy-all] --prod and --dev are mutually exclusive (pass one, or neither for both trees)\n");
   process.exit(2);
@@ -390,6 +401,20 @@ async function mainAsync() {
       console.warn(`⚠ [协议预检] 扩展协议声明异常：missing=${s.missing} invalid=${s.invalid} stale=${s.stale} incompatible=${s.incompatible} too_new=${s.too_new}（不阻断部署）`);
     }
   } catch { /* 预检失败不影响部署 */ }
+
+  // Fail fast on a typo: an unknown --only/--skip name used to end as "0 targets" with exit 0,
+  // which reads as "deployed but nothing changed" (the same class of silent no-op as the
+  // repeated-flag bug above).
+  const knownNames = new Set(ENTRIES.map((e) => e.name));
+  const unknown = [...new Set([...(ONLY || []), ...SKIP])].filter((n) => !knownNames.has(n));
+  if (unknown.length) {
+    console.error(`[deploy-all] 未知条目：${unknown.join(", ")}（--only/--skip 只接受部署条目名；--list 列全部）\n`);
+    process.exit(2);
+  }
+  // Direct-mounted entries are legitimate names with nothing to deploy; say it instead of
+  // silently vanishing from the target list.
+  const onlyDirect = ONLY ? ONLY.filter((n) => ENTRIES.some((e) => e.name === n && e.group === "direct")) : [];
+  if (onlyDirect.length) console.log(`[deploy-all] 直连条目无需部署（改源码即生效）：${onlyDirect.join(", ")}`);
 
   // 将被部署的条目（DRY/LIST 也用它做冲突预告）
   const targets = ENTRIES.filter((e) => e.group !== "direct"
