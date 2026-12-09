@@ -196,6 +196,42 @@ const launchAssistant = async (opts: { config?: string; exposeMode?: string }) =
   setMsg(urls.length ? `${t("services.svcLaunchOpen")} ${urls[0]}` : t("services.svcLaunchNoUrl"));
 };
 
+  // ---- Action preflight (plan) -------------------------------------------
+  // Every action that touches the service shows WHAT it will run first: the
+  // updater's /plan projects the argv + preconditions without executing, and
+  // /bootlog gives the current run's log tail so a failure is debuggable from
+  // here instead of only in a terminal.
+  const [plan, setPlan] = useState<any | null>(null);
+  const [planOpen, setPlanOpen] = useState(false);
+  const [planLog, setPlanLog] = useState<string[] | null>(null);
+  const [planCopied, setPlanCopied] = useState(false);
+  const planExec = useRef<(() => Promise<void>) | null>(null);
+
+  const openPlan = async (action: string, exec: () => Promise<void>, extra?: Record<string, unknown>) => {
+    setBusy("plan"); setMsg(null); setPlanLog(null); setPlanCopied(false);
+    try {
+      const r = await fetch(apiUrl(`${UPD}/plan`), {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ action, ...(extra ?? {}) }),
+      }).then((x) => x.json());
+      if (r?.error) throw new Error(String(r.error));
+      planExec.current = exec;
+      setPlan(r); setPlanOpen(true);
+    } catch (e) {
+      setMsg(t("services.svcFailed") + ": " + String((e as Error).message).slice(0, 120));
+    } finally { if (alive.current) setBusy(null); }
+  };
+
+  const loadPlanLog = async () => {
+    setBusy("plan-log");
+    try {
+      const r = await fetch(apiUrl(`${UPD}/bootlog?tail=60`), { cache: "no-store" }).then((x) => x.json());
+      setPlanLog(Array.isArray(r?.lines) ? r.lines : []);
+    } catch { setPlanLog([]); }
+    finally { if (alive.current) setBusy(null); }
+  };
+
   const act = async (key: string, fn: () => Promise<unknown>) => {
     setBusy(key); setMsg(null);
     try { await fn(); onChanged?.(); await poll(); } catch (e) { setMsg(t("services.svcFailed") + ": " + String((e as Error).message).slice(0, 120)); } finally { if (alive.current) setBusy(null); }
@@ -275,12 +311,12 @@ const launchAssistant = async (opts: { config?: string; exposeMode?: string }) =
               without any entry point just left the operator stuck. */}
           {up === false ? (
             <button style={primary} disabled={busy !== null}
-              onClick={() => act("upgrade", async () => {
+              onClick={() => openPlan("update", async () => {
                 // Delegate to aiti-updater's launch flow: it probes every candidate from
                 // THIS browser and shows the reachable ones as links. Opening a URL here
                 // could only ever be the server-side guess (usually http://127.0.0.1:…,
                 // useless to anyone not on the host).
-                await launchAssistant({});
+                await act("upgrade", async () => { await launchAssistant({}); });
               })}
               title={t("services.svcUpgradeHint")}>
               ↓ {t("services.svcUpgrade")}
@@ -326,33 +362,88 @@ const launchAssistant = async (opts: { config?: string; exposeMode?: string }) =
               finally { setBusy(null); }
             }} title={t("services.svcRegisterHint")}>▶ {t("services.svcRegister")}</button>
           ) : null}
-          <button style={btn} disabled={busy !== null} onClick={() => act("restart", async () => {
+          <button style={btn} disabled={busy !== null} onClick={() => openPlan("restart", async () => {
             // restart goes through the assistant too: the operator watches the
             // stop -> start -> health verification live; one auto-retry on a
             // failed start; terminal page stays up with the result.
-            const gen = await post("/assist-plan", { plan: "restart-service" });
-            await launchAssistant({ config: gen.configPath });
+            await act("restart", async () => {
+              const gen = await post("/assist-plan", { plan: "restart-service" });
+              await launchAssistant({ config: gen.configPath });
+            });
           })} title={t("services.svcRestartAssistantHint")}>⟳ {t("services.svcRestart")}</button>
-          <button style={danger} disabled={busy !== null} onClick={() => act("stop", async () => {
+          <button style={danger} disabled={busy !== null} onClick={() => openPlan("stop", async () => {
             // terminal stop goes through the assistant: an external process
             // survives the parent going down and shows the stop output + the
             // stop verification. Confirm gate = the assistant window's trigger.
-            const gen = await post("/assist-plan", { plan: "stop-service" });
-            await launchAssistant({ config: gen.configPath });
+            await act("stop", async () => {
+              const gen = await post("/assist-plan", { plan: "stop-service" });
+              await launchAssistant({ config: gen.configPath });
+            });
           })} title={t("services.svcStopAssistantHint")}>⏹ {t("services.svcStop")}</button>
           {isSvc ? (
-            <button style={danger} disabled={busy !== null} onClick={() => act("unregister", async () => {
+            <button style={danger} disabled={busy !== null} onClick={() => openPlan("unregister", async () => {
               // unregister is terminal: it runs in the assistant so the process
               // cannot die mid-flight — the assistant shows the removal output,
               // the stop verification and the manual relaunch command.
-              const gen = await post("/assist-plan", { plan: "unregister-service" });
-              await launchAssistant({ config: gen.configPath });
+              await act("unregister", async () => {
+                const gen = await post("/assist-plan", { plan: "unregister-service" });
+                await launchAssistant({ config: gen.configPath });
+              });
             })} title={t("services.svcUnregisterHint")}>⤫ {t("services.svcUnregister")}</button>
           ) : null}
         </span>
       </div>
 
       {msg ? <div style={{ marginTop: 8, fontSize: 11.5, color: "var(--danger, #f87171)" }}>{msg}</div> : null}
+
+      {/* action preflight: what will run + precondition checklist + log tail */}
+      {planOpen && plan ? (
+        <div style={{ border: "1px solid var(--border)", borderRadius: 8, padding: "8px 10px", marginTop: 8, fontSize: 11.5 }}>
+          <div style={{ fontWeight: 600, marginBottom: 4 }}>{t("services.planWillRun")}</div>
+          <div style={{ display: "flex", gap: 6, alignItems: "flex-start" }}>
+            <code style={{ flex: 1, fontFamily: "var(--font-mono)", wordBreak: "break-all", color: "var(--text)", background: "var(--bg-subtle, rgba(127,127,127,.07))", padding: "4px 6px", borderRadius: 5 }}>
+              {String(plan.display || (plan.argv || []).join(" "))}
+            </code>
+            <button style={btn} onClick={() => {
+              void navigator.clipboard?.writeText(String(plan.display || (plan.argv || []).join(" ")));
+              setPlanCopied(true);
+            }}>{planCopied ? t("services.planCopied") : t("services.planCopy")}</button>
+          </div>
+
+          {Array.isArray(plan.checks) && plan.checks.length ? (
+            <div style={{ marginTop: 8 }}>
+              <div style={{ color: "var(--text-dim)", marginBottom: 3 }}>{t("services.planChecks")}</div>
+              {plan.checks.map((c: any) => (
+                <div key={String(c.id)} style={{ marginBottom: 3 }}>
+                  <span style={{ color: c.ok ? "var(--ok)" : "var(--danger, #f87171)" }}>{c.ok ? "✓" : "✗"}</span>{" "}
+                  <b>{String(c.id)}</b>
+                  {c.detail ? <span style={{ color: "var(--text-dim)" }}> · {String(c.detail)}</span> : null}
+                  {c.hint ? <div style={{ color: "var(--warn, #b45309)", marginLeft: 14 }}>{String(c.hint)}</div> : null}
+                </div>
+              ))}
+            </div>
+          ) : null}
+
+          <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginTop: 8 }}>
+            <button style={primary} disabled={busy !== null || (Array.isArray(plan.checks) && plan.checks.some((c: any) => !c.ok && (c.id === "config" || c.id === "token")))}
+              title={t("services.planHint")}
+              onClick={() => {
+                const fn = planExec.current;
+                setPlanOpen(false);
+                if (fn) void fn();
+              }}>{t("services.planRun")}</button>
+            <button style={btn} disabled={busy !== null} onClick={() => void loadPlanLog()}>{t("services.planLog")}</button>
+            <button style={btn} onClick={() => { setPlanOpen(false); setPlan(null); setPlanLog(null); }}>{t("services.planCancel")}</button>
+          </div>
+          <div style={{ marginTop: 4, fontSize: 10.5, color: "var(--text-dim)" }}>{t("services.planHint")}</div>
+
+          {planLog ? (
+            <pre style={{ marginTop: 6, maxHeight: 200, overflow: "auto", fontFamily: "var(--font-mono)", fontSize: 10.5, background: "var(--bg-subtle, rgba(127,127,127,.07))", padding: "6px 8px", borderRadius: 5, whiteSpace: "pre-wrap", color: "var(--text-dim)" }}>
+              {planLog.length ? planLog.join("\n") : t("services.planLogEmpty")}
+            </pre>
+          ) : null}
+        </div>
+      ) : null}
 
       {/* preflight three-state panel */}
       {pfOpen && pf ? (

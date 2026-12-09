@@ -612,6 +612,22 @@ function readLogTailSync(runDir: string | null, lines: number): string {
   }
 }
 
+/** Install form from the host's own probe (mode/supported) — the console must not
+ *  guess: docker reports supported:false and gets a packaging-channel hint. */
+async function readInstallMode(settings: UpdaterSettings): Promise<{ mode?: string; supported?: boolean } | null> {
+  try {
+    const base = process.env.PI_WEB_BASE_PATH || "";
+    const r = await fetch(`http://127.0.0.1:${resolveSelfPort(settings)}${base}/api/app-update`, { signal: AbortSignal.timeout(4000) });
+    const j = (await r.json()) as { install?: { mode?: string; supported?: boolean } };
+    const i = j?.install;
+    return i ? { mode: i.mode, supported: i.supported } : null;
+  } catch {
+    return null;
+  }
+}
+
+
+
 async function openLogWatcher(ctx: ExtServerContext, runDir: string | null): Promise<{ sessionId: string } | { error: string } | null> {
   try {
     type Runner = { run?: (o: Record<string, unknown>) => { ok?: boolean; sessionId?: string; error?: string } };
@@ -2011,6 +2027,112 @@ const ext = {
           }
         }
         return jsonResponse({ ...(lastLaunch ?? {}), available: !!(lastLaunch && lastLaunch.cmdSessionId) });
+      }
+
+      // ---------------------------------------------------------------------
+      // Preflight console (ui-takeover M2): the surface the browser shows BEFORE
+      // running anything that affects the service. Four endpoints, each one a thin
+      // projection of an existing capability (no second implementation):
+      //   /plan        → the exact argv + precondition checklist, nothing executed
+      //   /bootlog     → tail of the current run's boot.log
+      //   /expose-plan → provider schema + which params are still missing
+      //   /tunnel-save → persist params through `st tunnel add` (same st config)
+      // ---------------------------------------------------------------------
+      if (seg === "bootlog" && method === "GET") {
+        const lock = readLock();
+        const dir = lock?.runDir ?? null;
+        const file = dir ? join(dir, "boot.log") : null;
+        const tail = Number((ctx.query as Record<string, string> | undefined)?.tail ?? 200) || 200;
+        const lines = file && existsSync(file)
+          ? readFileSync(file, "utf8").split("\n").filter((l) => l.trim().length > 0).slice(-Math.min(2000, Math.max(10, tail)))
+          : [];
+        return jsonResponse({
+          runDir: dir,
+          path: file,
+          exists: !!(file && existsSync(file)),
+          lines,
+          ...(lock?.port ? { port: lock.port } : {}),
+        });
+      }
+
+      if (seg === "plan" && method === "POST") {
+        const body = (await readJson(req).catch(() => ({}))) as Record<string, unknown>;
+        const action = String(body.action ?? "").trim();
+        const settings = resolveSettings(ctx);
+        const run = resolveSelfRun();
+        const checks: Array<{ id: string; ok: boolean; detail?: string; hint?: string }> = [];
+        // Which preconditions matter depends on the action — checking all of them
+        // unconditionally made every plan look broken (no token before a launch is
+        // normal, and `install.supported` says nothing about registering a unit).
+        const needsAssistantSync = action === "rollback";           // talks to the live assistant
+        const isSelfUpgrade = action === "update";                  // st drives the package upgrade
+        const isServiceOp = ["register", "restart", "stop", "unregister"].includes(action);
+        if (needsAssistantSync) {
+          const lock = readLock();
+          const token = lock ? (await assistantTokenAsync(lock)) ?? assistantToken(lock) : null;
+          checks.push({
+            id: "token",
+            ok: !!token,
+            detail: token ? "run dir .assistant-token present" : "no live assistant token",
+            hint: token ? undefined : "launch the assistant first — rollback talks to it",
+          });
+        }
+        if (isSelfUpgrade) {
+          const installMode = await readInstallMode(settings);
+          checks.push({
+            id: "install",
+            ok: installMode?.supported !== false,
+            detail: `mode=${installMode?.mode ?? "unknown"} supported=${installMode?.supported ?? "unknown"}`,
+            hint: installMode?.supported === false
+              ? "not a self-upgradable install form (git/docker/packaged) — the assistant can still run and will report the exact reason; use the packaging channel to actually update"
+              : undefined,
+          });
+        }
+        if (isServiceOp) {
+          checks.push({
+            id: "unit",
+            ok: true,
+            detail: process.env.PI_WEB_UNIT ? `unit=${process.env.PI_WEB_UNIT}` : "unit name resolved at run time",
+          });
+          if (process.platform !== "win32" && typeof process.getuid === "function" && process.getuid() !== 0) {
+            checks.push({
+              id: "root",
+              ok: false,
+              detail: "not running as root (unit changes need privileges)",
+              hint: "the assistant runs it through the service manager; if it fails there, run the same st command from a root shell",
+            });
+          }
+        }
+        let argv: string[] = [];
+        let display = "";
+        let note: string | undefined;
+        // Service operations run INSIDE the assistant (so the stop window and its
+        // verification stay observable) — the plan mirrors the real spawn, which is
+        // `st upgrade run --config <generated for this plan> --yes`.
+        const assistPlanName: Record<string, string> = {
+          register: "register-service", restart: "restart-service", stop: "stop-service", unregister: "unregister-service",
+        };
+        if (isSelfUpgrade) {
+          const config = (body.config as string | undefined) || settings.upgradeConfig || generatedUpgradeConfigPath(ctx);
+          try {
+            argv = buildRunArgv(settings, { config, expose: !!body.exposeMode, exposeMode: body.exposeMode as string | undefined });
+            display = `${settings.stCli} ${argv.join(" ")}`;
+          } catch (e) {
+            checks.push({ id: "config", ok: false, detail: String((e as Error)?.message ?? e) });
+          }
+        } else if (assistPlanName[action]) {
+          argv = ["upgrade", "run", "--config", `<generated:${assistPlanName[action]}>`, "--yes"];
+          display = `${settings.stCli} ${argv.join(" ")}`;
+          note = "the config is generated when the assistant starts; the assistant page shows the result";
+        } else if (action === "expose") {
+          const mode = (body.exposeMode as string | undefined) || settings.exposeMode;
+          argv = ["expose"];
+          if (mode) argv.push("--mode", mode);
+          display = `${settings.stCli} ${argv.join(" ")}`;
+        } else {
+          return jsonResponse({ error: "unknown action", action }, 400);
+        }
+        return jsonResponse({ action, argv, display, checks, ...(note ? { note } : {}), port: run?.port ?? null, runform: run?.form ?? null });
       }
 
       if (seg === "runform" && method === "GET") {
