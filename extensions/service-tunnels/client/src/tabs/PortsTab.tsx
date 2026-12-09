@@ -15,7 +15,7 @@ const formatAddrForUrl = (addr: string): string => (addr.includes(":") ? `[${add
 export function PortsTab({
   t, isMobile, data, self, error, loading,
   allowDownload, setAllowDownload,
-  expanded, toggleExpand,
+  expanded, toggleExpand, expandExtOnMount, assistantPort,
   copy, copiedKey, openInNewTab,
   stopExpose, setDetailFor,
   logsFor, setLogsFor, logsData, setLogsData, logsLoading, setLogsLoading,
@@ -52,6 +52,8 @@ export function PortsTab({
   /** Deep link: open this ENROLLED (external) row on first mount (the dispatched event fires
    *  before the listeners exist when the dialog is being opened for the first time). */
   expandExtOnMount?: number | null;
+  /** The upgrade assistant's port: hide proxy/both for that row (host-coupled modes). */
+  assistantPort?: number | null;
   toggleInject: (port: number, on: boolean, basePath?: string) => void;
   suffixes: string[];
   currentDomainSuffix: string | null;
@@ -368,6 +370,7 @@ export function PortsTab({
                         <span style={{ fontSize: 11, color: "var(--text-dim)", flex: 1, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{primaryUrl}</span>
                       </div>
                       <AuthExposeSection port={s.port} t={t} openInNewTab={openInNewTab}
+                        excludeModes={assistantPort === s.port ? ["proxy", "both"] : undefined}
                         exposes={(data?.exposes ?? []).filter((e) => e.port === s.port)}
                         serviceBasePath={injectEntries?.find((e) => e.port === s.port)?.basePath}
                         onSetBasePath={(p, bp) => toggleInject(p, true, bp)}
@@ -482,6 +485,7 @@ export function PortsTab({
                     )}
                     {/* 常规 expose 表单（模式/隧道/协议/认证/方案）——外部端口与自发现端口同一套 */}
                     <AuthExposeSection port={e.port} t={t} openInNewTab={openInNewTab}
+                      excludeModes={assistantPort === e.port ? ["proxy", "both"] : undefined}
                       exposes={(data?.exposes ?? []).filter((ex) => ex.port === e.port)}
                       serviceBasePath={e.basePath}
                       onSetBasePath={(p, bp) => toggleInject(p, true, bp)}
