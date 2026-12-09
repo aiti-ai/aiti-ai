@@ -113,7 +113,7 @@ test("selection-container: 容器注册服务（msg-smart 直挂在选区文档�
   // handler mirrors the top-level pointerup: card-target exclusion + non-collapsed check + live meta + openSelectionCard
   assert.match(clientSrc, /const selContainers = new Map\(\);/);
   assert.match(clientSrc, /info\.doc\.addEventListener\("pointerup", handler, true\);/);
-  assert.match(clientSrc, /openSelectionCard\(text, range, rootEl, \{ doc: info\.doc, win: info\.win, \.\.\.meta \}\);/);
+  assert.match(clientSrc, /openSelectionCard\(text, range, rootEl, \{ doc: info\.doc, win: info\.win, \.\.\.meta, click: \{ x: e\.clientX, y: e\.clientY \} \}\);/);
   // unregister: detach the listener; also close the card when it belongs to this container
   assert.match(clientSrc, /if \(selectionState\.win === rec\.win\) closeSelectionCard\(\);/);
   // refuse registration when the feature is off
