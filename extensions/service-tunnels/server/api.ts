@@ -166,6 +166,20 @@ function effectiveRunning(e: { running: boolean; pid?: number | null }): boolean
   return alive === null ? true : alive;
 }
 
+/** Per-port URL token (the upgrade assistant gates its pages on ?tk=). Memory only: it comes
+ *  from the assistant's run dir, not from configuration, and must not reach state.json.
+ *  Enrolled together with the port so every consumer gets URLs that open — no component needs
+ *  to know tokens exist. */
+const portUrlTokens = new Map<number, string>();
+
+/** Append ?tk= for a port that carries one (idempotent). */
+function withPortToken(port: number | null | undefined, url: string | null | undefined): string | null {
+  if (!url) return url ?? null;
+  const tk = port ? portUrlTokens.get(port) : undefined;
+  if (!tk || /[?&]tk=/.test(url)) return url;
+  return `${url}${url.includes("?") ? "&" : "?"}tk=${encodeURIComponent(tk)}`;
+}
+
 function patchBiometricsDefault(schemas: Record<string, ParamSpec[]>): Record<string, ParamSpec[]> {
   const out: Record<string, ParamSpec[]> = { ...schemas };
   out.portal = (out.portal ?? []).map((s) => (s.key === "biometrics" ? { ...s, default: true } : s));
@@ -264,8 +278,13 @@ export async function handleApi(req: Request, ctx: ExtApiContextLike): Promise<R
   // 其它端口（多卡片/并行会话操作时不互相干扰）。
   if (req.method === "PATCH" && p[0] === "enroll") {
     try {
-      const body = (await req.json().catch(() => ({}))) as { port?: unknown; basePath?: string; remove?: boolean };
+      const body = (await req.json().catch(() => ({}))) as { port?: unknown; basePath?: string; remove?: boolean; token?: string };
       const port = Number(body.port);
+      // remember (or clear) this port's URL token: the assistant's pages gate on ?tk=
+      if (typeof body.token === "string" && Number.isInteger(port) && port > 0) {
+        if (body.token) portUrlTokens.set(port, body.token);
+        else portUrlTokens.delete(port);
+      }
       if (!Number.isInteger(port) || port <= 0 || port > 65535) return json({ error: "invalid port" }, 400);
       const st = getServiceTunnels() as { proxy: { enroll?: (p: number, o?: { serviceBasePath?: string }) => void; unenroll?: (p: number) => void; addBinding: (b: Record<string, unknown>) => void; removeBinding: (p: number, l: string) => void } };
       if (body.remove) {
@@ -600,6 +619,15 @@ export async function handleApi(req: Request, ctx: ExtApiContextLike): Promise<R
         // 与 /status 一致：proxy/both 模式附 localhost 域名 vhost URL（带真实端口）
         if (res && !res.error && (res.mode === "proxy" || res.mode === "both")) {
           (res as Record<string, unknown>).altUrls = getLocalhostVhostUrls(port, res.label);
+        }
+        // Tokened ports (the assistant) get openable URLs from here on, so no caller and no
+        // shared component has to append anything.
+        if (res && !res.error) {
+          const r = res as Record<string, unknown>;
+          for (const k of ["url", "localUrl", "baseUrl", "domainUrl", "loginUrl"]) {
+            if (typeof r[k] === "string") r[k] = withPortToken(port, r[k] as string);
+          }
+          if (Array.isArray(r.altUrls)) r.altUrls = (r.altUrls as string[]).map((u) => withPortToken(port, u));
         }
         return json(res);
       }

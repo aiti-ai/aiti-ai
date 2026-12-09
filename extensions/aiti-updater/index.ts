@@ -656,11 +656,24 @@ function serviceTunnelsDirEnv(): Record<string, string> {
 /** Register the assistant's port with service-tunnels so it shows up as a normal service
  *  port (🔌 external) and its expose panel is reachable from the Ports tab. Same-process
  *  handle (globalThis) — no HTTP, no port guessing. Best effort: no panel → no registration. */
-function enrollAssistantPort(port: number | null | undefined): void {
+function enrollAssistantPort(port: number | null | undefined, token?: string | null, selfPort?: number | null): void {
   try {
     if (!port) return;
     const st = (globalThis as unknown as { __piServiceTunnels?: { proxy?: { enroll?: (p: number) => void } } }).__piServiceTunnels;
     st?.proxy?.enroll?.(port);
+    // Hand service-tunnels this port's token so IT builds openable URLs (?tk=). The token stays
+    // in that extension's memory — no prop added to any component, nothing written to disk.
+    if (token) {
+      const base = process.env.PI_WEB_BASE_PATH || "";
+      // resolveSelfRun() can come back empty inside the extension process; the caller already
+      // resolved the instance port, so take it from there.
+      const hostPort = selfPort ?? 20341;
+      void fetch(`http://127.0.0.1:${hostPort}${base}/api/extensions/service-tunnels/enroll`, {
+        method: "PATCH",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ port, token }),
+      }).catch(() => {});
+    }
   } catch { /* best effort */ }
 }
 
@@ -3012,7 +3025,7 @@ const ext = {
         // new port, so drop the previous one first — otherwise every restart left another
         // dead "外部进程" row behind (the operator saw five stale rows for one assistant).
         if (lastLaunch?.port && lastLaunch.port !== lock.port) unenrollAssistantPort(lastLaunch.port);
-        enrollAssistantPort(lock.port);
+        enrollAssistantPort(lock.port, (await assistantTokenAsync(lock)) ?? assistantToken(lock), resolveSelfPort(settings));
         const okResp = await respondWithUrls(launched.runner, lock, false, exposedUrl);
         // Expose did not produce a public URL inside the bounded wait: carry the trace
         // and the boot log tail so the browser can show WHY (provider rate limit, missing
