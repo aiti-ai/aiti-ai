@@ -25,6 +25,8 @@ allowFileRoot(agentDir);
 
 const statePath = path.join(agentDir, "pi-web-file-recents.json");
 const JSON_HEADERS = { host: "localhost", "Content-Type": "application/json" };
+// The recents store normalizes separators to "/" on every platform.
+const slash = (p) => p.replace(/\\/g, "/");
 
 function request(method, body, headers = JSON_HEADERS) {
   return new Request(`http://localhost/api/file-recents`, {
@@ -48,10 +50,10 @@ test("GET starts empty and POST records an MRU entry", async () => {
   assert.equal(typeof a[0].at, "number");
   const b = await entries(await post({ path: path.join(agentDir, "dir", "b.md"), kind: "file" }));
   assert.equal(b.length, 2);
-  assert.equal(b[0].path, path.join(agentDir, "dir", "b.md"));
+  assert.equal(b[0].path, slash(path.join(agentDir, "dir", "b.md")));
   const again = await entries(await post({ path: path.join(agentDir, "a.md"), kind: "file" }));
   assert.equal(again.length, 2);
-  assert.equal(again[0].path, path.join(agentDir, "a.md"));
+  assert.equal(again[0].path, slash(path.join(agentDir, "a.md")));
   assert.ok(again[0].at >= b[0].at);
 });
 

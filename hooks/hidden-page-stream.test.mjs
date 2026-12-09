@@ -15,7 +15,7 @@ const shimPath = fileURLToPath(new URL("./__fixtures__/react-hook-shim.mjs", imp
 const jsxRuntimeShimPath = fileURLToPath(new URL("./__fixtures__/react-jsx-runtime-shim.mjs", import.meta.url)); // jsx: automatic 运行时的 jsx/jsx-dev-runtime 由 shim 提供（react 别名指向无 jsx-runtime 的 hook shim）
 const i18nStubPath = fileURLToPath(new URL("./__fixtures__/use-i18n-stub.mjs", import.meta.url));
 const jiti = createJiti(import.meta.url, { jsx: { runtime: "automatic" }, alias: { react: shimPath, "react/jsx-runtime": jsxRuntimeShimPath, "@/hooks/useI18n": i18nStubPath, "@": process.cwd() } }); // jsx 选项 → jiti 强制转译（Node 24 原生 strip 不支持 JSX；useAgentSession 传递依赖 useI18n.tsx）
-const { renderHook } = await import(shimPath);
+const { renderHook } = await import(pathToFileURL(shimPath).href);
 const { peekPageId, useAgentSession } = await jiti.import("./useAgentSession.ts");
 const { HIDDEN_PAGE_GRACE_MS } = await jiti.import("./usePageHidden.ts");
 // useSessionEventStream's SESSION_LEASE_RENEW_INTERVAL_MS.

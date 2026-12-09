@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
+
+const readSource = async (url) => (await readFile(url, "utf8")).replace(/\r\n/g, "\n");
 import test from "node:test";
 import { createJiti } from "jiti";
 
@@ -8,11 +10,11 @@ const React = await jiti.import("react");
 const { renderToStaticMarkup } = await jiti.import("react-dom/server");
 const { I18nProvider } = await jiti.import("@/hooks/useI18n");
 const { NewSessionContextBar } = await jiti.import("./NewSessionContextBar.tsx");
-const source = await readFile(new URL("./NewSessionContextBar.tsx", import.meta.url), "utf8");
-const chatWindowSource = await readFile(new URL("./ChatWindow.tsx", import.meta.url), "utf8");
-const updateCenterSource = await readFile(new URL("./UpdateCenterDialog.tsx", import.meta.url), "utf8");
-const css = await readFile(new URL("../app/globals.css", import.meta.url), "utf8");
-const contextSource = await readFile(new URL("../lib/new-session-context.ts", import.meta.url), "utf8");
+const source = await readSource(new URL("./NewSessionContextBar.tsx", import.meta.url), "utf8");
+const chatWindowSource = await readSource(new URL("./ChatWindow.tsx", import.meta.url), "utf8");
+const updateCenterSource = await readSource(new URL("./UpdateCenterDialog.tsx", import.meta.url), "utf8");
+const css = await readSource(new URL("../app/globals.css", import.meta.url), "utf8");
+const contextSource = await readSource(new URL("../lib/new-session-context.ts", import.meta.url), "utf8");
 
 const h = React.createElement;
 const noop = () => {};

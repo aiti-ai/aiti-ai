@@ -76,6 +76,27 @@ test("/compact passes its instructions to the detached compaction", async (t) =>
   await step();
 });
 
+// The compaction's new share is server truth right away (a /compact prompt emits no
+// usage frame): the page pulls it instead of leaving the old % until the next reply.
+test("a manual compaction pulls the post-compaction context share at once", async (t) => {
+  const { hook, step, server, compaction, reads } = await setup(t);
+  assert.deepEqual(await hook.result.handleBuiltinSlashCommand("/compact"), { handled: true, action: "compact" });
+  await step();
+  server.status = () => ({ running: false, state: { contextUsage: { percent: 3, contextWindow: 0, tokens: null } } });
+  compaction.resolve({ tokensBefore: 160000, estimatedTokensAfter: 4000 });
+  await step();
+  for (const read of reads.splice(0)) read.resolve();
+  await step();
+  assert.deepEqual(hook.result.contextUsage, { percent: 3, contextWindow: 0, tokens: null });
+});
+
+test("a compaction_end refreshes the context share too", async (t) => {
+  const { hook, emit, server } = await setup(t);
+  server.status = () => ({ running: false, state: { contextUsage: { percent: 4, contextWindow: 0, tokens: null } } });
+  await emit({ type: "compaction_end", reason: "threshold", result: { tokensBefore: 160000, estimatedTokensAfter: 4000 } });
+  assert.deepEqual(hook.result.contextUsage, { percent: 4, contextWindow: 0, tokens: null });
+});
+
 // [fork] queue-if-busy compaction (fork red line, lib/compact-queue): the POST always carries
 // queueIfBusy, and a `{ queued: true }` answer parks the compaction server-side — pending
 // state, not an in-flight one: no spinner left, no result banner, no history read, no promotion.

@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
+
+const readSource = async (url) => (await readFile(url, "utf8")).replace(/\r\n/g, "\n");
 import test from "node:test";
 import { createJiti } from "jiti";
 
@@ -9,7 +11,7 @@ const jiti = createJiti(import.meta.url, {
 });
 const { isDraftKeyPromotion } = await jiti.import("./ChatInput.tsx");
 
-const source = await readFile(new URL("./ChatInput.tsx", import.meta.url), "utf8");
+const source = await readSource(new URL("./ChatInput.tsx", import.meta.url), "utf8");
 
 // Second root cause of "input interrupted while the AI is showing" on small screens (unrelated to scrolling):
 //  ① New-session promotion (provisional `new:…` → real sid) went through the "switch-session clears the composer" path →

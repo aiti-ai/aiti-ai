@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
+
+const readSource = async (url) => (await readFile(url, "utf8")).replace(/\r\n/g, "\n");
 import test from "node:test";
 import { createJiti } from "jiti";
 
@@ -16,11 +18,11 @@ const { focusIfLost } = await jiti.import("@/lib/stacked-dialog.ts");
 const { enLocale } = await jiti.import("@/lib/i18n/messages/en.ts");
 const { zhCNLocale } = await jiti.import("@/lib/i18n/messages/zh-CN.ts");
 const { interpolateMessage } = await jiti.import("@/lib/i18n/format.ts");
-const panelSource = await readFile(new URL("./DebugPanel.tsx", import.meta.url), "utf8");
-const panelCss = await readFile(new URL("../app/debug-panel.css", import.meta.url), "utf8");
-const shellSource = await readFile(new URL("./AppShell.tsx", import.meta.url), "utf8");
+const panelSource = await readSource(new URL("./DebugPanel.tsx", import.meta.url), "utf8");
+const panelCss = await readSource(new URL("../app/debug-panel.css", import.meta.url), "utf8");
+const shellSource = await readSource(new URL("./AppShell.tsx", import.meta.url), "utf8");
 // The sidebar's running poll (hooks/useSessionCatalog.ts).
-const catalogSource = await readFile(new URL("../hooks/useSessionCatalog.ts", import.meta.url), "utf8");
+const catalogSource = await readSource(new URL("../hooks/useSessionCatalog.ts", import.meta.url), "utf8");
 
 const h = React.createElement;
 const SECOND = 1000;

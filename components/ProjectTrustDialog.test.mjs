@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
+const readSource = async (url) => (await readFile(url, "utf8")).replace(/\r\n/g, "\n");
 import test from "node:test";
 import { createJiti } from "jiti";
 
@@ -18,10 +19,10 @@ const {
   projectTrustListingFrom,
 } = await jiti.import("./ProjectTrustDialog.tsx");
 const { enLocale } = await jiti.import("@/lib/i18n/messages/en.ts");
-const source = await readFile(new URL("./ProjectTrustDialog.tsx", import.meta.url), "utf8");
-const apiTypesSource = await readFile(new URL("../lib/api-types.ts", import.meta.url), "utf8");
-const settingsCss = await readFile(new URL("../app/settings.css", import.meta.url), "utf8");
-const appShellSource = await readFile(new URL("./AppShell.tsx", import.meta.url), "utf8");
+const source = await readSource(new URL("./ProjectTrustDialog.tsx", import.meta.url));
+const apiTypesSource = await readSource(new URL("../lib/api-types.ts", import.meta.url));
+const settingsCss = await readSource(new URL("../app/settings.css", import.meta.url));
+const appShellSource = await readSource(new URL("./AppShell.tsx", import.meta.url));
 
 const h = React.createElement;
 const messages = enLocale.messages;
@@ -350,7 +351,7 @@ test("every string the dialog shows is translated", async () => {
   const literalKeys = [...source.matchAll(/\bt\("([^"]+)"/g)].map((match) => match[1]);
   const ternaryKeys = [...source.matchAll(/\? "([a-z]+\.[\w.-]+)" : "([a-z]+\.[\w.-]+)"/g)].flatMap((match) => [match[1], match[2]]);
   const returnedKeys = [...source.matchAll(/return "([a-z]+\.[\w.-]+)";/g)].map((match) => match[1]);
-  const helperSource = await readFile(new URL("../lib/mcp-server-display.ts", import.meta.url), "utf8");
+  const helperSource = await readSource(new URL("../lib/mcp-server-display.ts", import.meta.url));
   const helperKeys = [...helperSource.matchAll(/"(mcp\.[\w.-]+)"/g)].map((match) => match[1]);
   const reasonCodes = [...apiTypesSource.slice(
     apiTypesSource.indexOf("export type McpRefusalReason"),
