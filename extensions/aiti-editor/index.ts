@@ -8,6 +8,7 @@
  * 后续（M2+）：注册表开放（window.__aitiEditor）、语言服务桥、ContentProvider 自定义、Markdown 增强
  */
 import { createHash, randomBytes } from "node:crypto";
+import { dataRoot, devWebRoot } from "@aiti-ai/ext-shared/paths";
 import { createReadStream, existsSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, renameSync, rmSync, closeSync, statSync, watch, writeFileSync } from "node:fs";
 import { readFile as readFileAsync } from "node:fs/promises";
 import { isUtf8 } from "node:buffer";
@@ -16,7 +17,6 @@ import { homedir } from "node:os";
 import { basename, dirname, extname, isAbsolute, join, normalize, relative, sep } from "node:path";
 import diffMatchPatch from "./vendor/diff-match-patch.js";
 import { execFileAsync, whichBin } from "@aiti-ai/ext-shared/exec-async";
-import { dataRoot, devWebRoot } from "@aiti-ai/ext-shared/paths";
 import { createConvertSaveAsRoute } from "@aiti-ai/ext-shared/convert-saveas";
 import { locateSoffice, locateSofficeAsync, setSofficeDataDir, invalidateSofficeCache, SOFFICE_INSTALL_HINTS } from "@aiti-ai/ext-shared/soffice-locate";
 import {

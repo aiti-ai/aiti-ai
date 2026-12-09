@@ -39,12 +39,13 @@ test("previewClickInfo：块级点击 → info 字段齐备（float/doc/win/caps
   const doc = fakeDoc(el);
   const win = {};
   const info = previewClickInfo(
-    { type: "aiti-editor-preview-click", blk: "3", kind: "block", text: "一段正文", row: null, charOffset: null, srcStart: 12, srcEnd: 14 },
+    { type: "aiti-editor-preview-click", blk: "3", kind: "block", text: "一段正文", row: null, charOffset: null, x: 41, y: 87, srcStart: 12, srcEnd: 14 },
     { doc, win, filePath: FILE },
   );
   assert.equal(info.element, el);
   assert.equal(info.doc, doc);
   assert.equal(info.win, win);
+  assert.deepEqual(info.click, { x: 41, y: 87 }); // click position: a long list only handles the sentence under the cursor // cjk-ok
   assert.equal(info.float, true); // 块级也走 fixed（iframe 内 setInline 是 body 追加层）
   assert.equal(info.rowIndex, null);
   assert.equal(info.text, "一段正文");
@@ -52,8 +53,8 @@ test("previewClickInfo：块级点击 → info 字段齐备（float/doc/win/caps
   assert.equal(info.paragraphId, "mdprev:" + FILE + ":3:-");
   // 引用带源码定位（msg-smart 的 formatQuote 结果接在后面）
   assert.equal(info.decorateQuote("> 一段正文\n"), srcRef(FILE, 12, 14) + "\n> 一段正文\n");
-  // Preview-context caps: question/cross-repo off; providers open (share button via msg-popover-action)
-  assert.deepEqual(info.caps, { question: false, fileExternalRoots: false });
+  // Preview-context caps: cross-repo off; question parsing + providers stay on
+  assert.deepEqual(info.caps, { fileExternalRoots: false });
 });
 
 test("previewClickInfo：代码行点击 → rowIndex + __aitiClickedOffset（行高亮/行矩形）", () => {
@@ -105,7 +106,7 @@ test("selection-container: 容器注册封装（服务缺席 → 静默降级不
   const blkEl = { closest: (sel) => (sel === "[data-src-start]" ? { getAttribute: (a) => (a === "data-src-start" ? "20" : "24") } : null) };
   const m1 = meta(null, blkEl);
   assert.equal(m1.cwd, "/home/pi/workspace/demo-repo/docs");
-  assert.deepEqual(m1.caps, { question: false, fileExternalRoots: false }); // providers open (share button)
+  assert.deepEqual(m1.caps, { fileExternalRoots: false }); // question parsing + providers open
   assert.equal(m1.decorateQuote("> 选中文本\n"), srcRef(FILE, 20, 24) + "\n> 选中文本\n");
   const m2 = meta(null, null);
   assert.equal(m2.decorateQuote("x\n"), "@" + FILE + "\nx\n");

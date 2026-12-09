@@ -376,7 +376,7 @@ test("预览：点击语义块 → 上报 aiti-editor-preview-click（块级，�
   // vm 沙箱对象原型不同 → 跨上下文比对走 JSON 往返
   assert.deepEqual(JSON.parse(JSON.stringify(m)), {
     type: "aiti-editor-preview-click", blk: "1", kind: "block",
-    text: "正文一段。", row: null, charOffset: null, srcStart: 3, srcEnd: 3,
+    text: "正文一段。", row: null, charOffset: null, x: 5, y: 5, srcStart: 3, srcEnd: 3,
   });
 });
 
