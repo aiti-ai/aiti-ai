@@ -11,7 +11,7 @@
  * 用法：node tools/deploy.mjs
  * 生效：POST /api/extensions/reload（或重启 pi-web）；client no-store 刷新页面即新
  */
-import { copyFileSync, mkdirSync, readdirSync } from "node:fs";
+import { copyFileSync, mkdirSync, readdirSync, statSync } from "node:fs";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { execSync } from "node:child_process";
@@ -53,13 +53,17 @@ for (const extDir of targets) {
     copyFileSync(resolve(root, "lib", f), resolve(libDir, f));
     console.log("[deploy] 源码 → " + resolve(extDir, f));
   }
-  // skills/（预审手册等，按需拷贝）
+  // skills/: one directory per help point (SKILL.md + optional SKILL.en.md); plain files such as
+  // index.json are copied as-is
   const skillsDir = resolve(root, "skills");
+  mkdirSync(resolve(extDir, "skills"), { recursive: true });
   for (const name of readdirSync(skillsDir)) {
+    const src = resolve(skillsDir, name);
     const dst = resolve(extDir, "skills", name);
+    if (!statSync(src).isDirectory()) { copyFileSync(src, dst); continue; }
     mkdirSync(dst, { recursive: true });
-    for (const f of readdirSync(resolve(skillsDir, name))) {
-      copyFileSync(resolve(skillsDir, name, f), resolve(dst, f));
+    for (const f of readdirSync(src)) {
+      copyFileSync(resolve(src, f), resolve(dst, f));
     }
   }
   // client
