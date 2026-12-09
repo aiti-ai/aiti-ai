@@ -22,7 +22,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 
-const read = (p) => readFile(new URL(p, import.meta.url), "utf8");
+const read = async (p) => (await readFile(new URL(p, import.meta.url), "utf8")).replace(/\r\n/g, "\n");
 
 const GUARDS = [
   {
@@ -258,6 +258,7 @@ const GUARDS = [
     file: "./ChatWindow.tsx",
     must: [
       /canForkSessionInComposer\(\{/,                              // the pi-file policy decides, not `capabilities`
+      /backendFork: sessionCapabilities\?\.forkSession === true/,  // external backends fork only when the live handle declares it
       /getDraftApi\(\)\?\.clearAllDrafts\(sourceId\)/,        // the draft was consumed by the copy (source resolved from the copy's row)
       /onForkHandoff\(\{ sessionId: created\.sessionId, message, images, session: created\.session \}\)/,
     ],
