@@ -47,6 +47,7 @@ export default {
       "zh-CN": {
         "ext.displayName": "工具箱",
         "tb.button.title": "工具箱：浏览并调用工具 / MCP / skills / 帮助点 / 仓库 / 功能",
+        "tb.button.label": "工具",
         "tb.title": "工具箱",
         "tb.close": "关闭",
         "tb.refresh": "刷新",
@@ -137,6 +138,7 @@ export default {
       en: {
         "ext.displayName": "Toolbox",
         "tb.button.title": "Toolbox: browse and invoke tools / MCP / skills / help points / registry / actions",
+        "tb.button.label": "Tools",
         "tb.title": "Toolbox",
         "tb.close": "Close",
         "tb.refresh": "Refresh",

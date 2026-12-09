@@ -313,7 +313,8 @@ export default function register(ctx: {
   ctx.registerItems("composerTools", [{
     id: "ports-entry",
     render: ComposerButton,
-    meta: { label: "i18n:st.ports.label", title: "i18n:st.ports.title", onClick: () => openDialog("ports") },
+    // meta.label = the short mobile-sheet chip caption (the long label stays the tooltip/menu text)
+    meta: { label: "i18n:st.ports.chip", title: "i18n:st.ports.title", onClick: () => openDialog("ports") },
   }]);
   ctx.registerItems("dialogs", [{ id: "mobile-face", render: MobileDialogSlot }]);
   // 「手机访问」底行按钮（sidebarFooter slot = 底行最右端，「扩展」之后；extman 同款范式）
