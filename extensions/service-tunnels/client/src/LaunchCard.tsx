@@ -40,9 +40,11 @@ export function LaunchCard({ t, onClose }: {
       ]);
       const p = Number(upd?.port) || null;
       setPort(p);
-      const d = (st?.self ?? {}) as { injectSources?: Array<{ id: string; label: string; description?: string }>; basePath?: string };
-      setInjectSources(d.injectSources ?? []);
-      setBasePath(d.basePath);
+      // injectSources lives at the TOP level of /status (not under self); self carries basePath.
+      const inject = (st?.injectSources ?? []) as Array<{ id: string; label: string; description?: string }>;
+      const selfState = (st?.self ?? {}) as { basePath?: string };
+      setInjectSources(inject);
+      setBasePath(selfState.basePath);
       setCaps((st?.capabilities ?? null) as Caps | null);
       setExposes(p ? ((st?.exposes ?? []) as Expose[]).filter((e) => e.port === p) : []);
     } catch (e) {
