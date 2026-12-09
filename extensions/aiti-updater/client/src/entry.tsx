@@ -32,11 +32,24 @@ export async function probeFromBrowser(url: string): Promise<boolean> {
 export async function launchAndShowCandidates(launchUrl: string, ph: Window | null, zh: boolean, exposeMode?: string): Promise<void> {
   let j: any = null;
   const sourcePage = { url: location.href.split("?tk=")[0], title: document.title };
+  // Local progress while the assistant boots (the server waits up to launchTimeoutMs).
+  // A plain timer — no polling: first boots reconcile extensions and can take a minute.
+  const startedAt = Date.now();
+  const progressEl = ph?.document?.getElementById("aiti-launch-progress") ?? null;
+  const progressTimer = window.setInterval(() => {
+    const s = Math.round((Date.now() - startedAt) / 1000);
+    const host = progressEl ?? document.getElementById("aiti-launch-progress");
+    if (host) host.textContent = zh
+      ? `正在启动助手… ${s}s${s >= 25 ? "（较慢，可在完成后点『查看详情』看终端输出）" : ""}`
+      : `Starting the assistant… ${s}s${s >= 25 ? " (slow — after launch, use 'view details' for the terminal output)" : ""}`;
+  }, 1000);
   try { j = await fetch(launchUrl, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ...(exposeMode ? { exposeMode } : {}), source: sourcePage }) }).then((r) => r.json()); } catch (e) {
     try { ph?.close(); } catch {}
+    window.clearInterval(progressTimer);
     void uiAlert({ message: zh ? "启动失败：" + String(e).slice(0, 120) : "Launch failed: " + String(e).slice(0, 120), kind: "error" });
     return;
   }
+  window.clearInterval(progressTimer);
   if (j?.setupHint) {
     // credential-gated tunnel without a preset: guide to the tunnels config and
     // open the service-tunnels panel on the main page (same document)
@@ -51,6 +64,11 @@ export async function launchAndShowCandidates(launchUrl: string, ph: Window | nu
   }
   if (j?.error) {
     try { ph?.close(); } catch {}
+    // "still starting" is not a failure: offer the terminal instead of a dead end.
+    if (j.stillStarting) {
+      showLaunchStillStarting(j, zh);
+      return;
+    }
     void uiAlert({ message: zh ? "启动失败：" + j.error + (j.detail ? "（" + j.detail + "）" : "") : "Launch failed: " + j.error + (j.detail ? " (" + j.detail + ")" : ""), kind: "error" });
     return;
   }
@@ -73,6 +91,78 @@ export async function launchAndShowCandidates(launchUrl: string, ph: Window | nu
     }, "*");
   } catch { /* opener may be gone */ }
   showCandidateList(j, probed, anyReachable, zh, launchUrl, exposeMode);
+  if (j?.cmdSessionId) {
+    // the launch output lives in an aiti-cmd terminal session; keep the entry point
+    // reachable after success too (the assistant keeps printing there)
+    try {
+      const card = document.getElementById("aiti-updater-launch-fallback");
+      if (card) {
+        const bar = document.createElement("div");
+        bar.style.cssText = "margin-top:10px;text-align:right";
+        const b = document.createElement("button");
+        b.textContent = zh ? "查看详情（启动日志）" : "View launch details";
+        b.style.cssText = "background:transparent;border:1px solid var(--border,rgba(0,0,0,.16));padding:4px 10px;border-radius:6px;cursor:pointer;font-size:12px";
+        b.onclick = () => openLaunchTerminal(String(j.cmdSessionId), zh);
+        bar.appendChild(b);
+        card.appendChild(bar);
+      }
+    } catch { /* card shape changed — the terminal is still reachable via the terminal ext */ }
+  }
+}
+
+/** Open aiti-cmd's terminal on the launch session. Falls back to a copyable hint when
+ *  that extension is not installed (the session id is useless without a terminal). */
+function openLaunchTerminal(sessionId: string, zh: boolean): void {
+  // Standard cross-extension client service lookup (host-shim), never a private global:
+  // the host asserts "<extId>.<name>" ownership on register, so the key is the contract.
+  const svc = extSvc<(id: string, title?: string) => void>("aiti-cmd.open-session");
+  if (typeof svc === "function") {
+    try { svc(sessionId, zh ? "升级助手 启动日志" : "Upgrade assistant launch"); return; } catch { /* fall through */ }
+  }
+  void uiAlert({
+    message: zh
+      ? `aiti-cmd 未安装或不可用，无法打开终端。可手动查看启动日志：\n~/.svc-assistant/<最新 run>/boot.log`
+      : "aiti-cmd is not available, so the terminal cannot open. Check the boot log manually: ~/.svc-assistant/<latest run>/boot.log",
+    kind: "warn",
+  });
+}
+
+/** "Still starting" card: the launch did not finish inside the window, but the assistant
+ *  may be booting normally — show elapsed time and the terminal entry point. */
+function showLaunchStillStarting(j: any, zh: boolean): void {
+  try { document.getElementById("aiti-updater-launch-pending")?.remove(); } catch { /* absent */ }
+  const box = document.createElement("div");
+  box.id = "aiti-updater-launch-pending";
+  box.style.cssText = "position:fixed;left:50%;top:18%;transform:translateX(-50%);z-index:2147483000;max-width:520px;width:calc(100% - 40px);background:var(--bg-panel,#fff);border:1px solid var(--border,rgba(0,0,0,.12));border-radius:10px;padding:16px 18px;box-shadow:0 12px 40px rgba(0,0,0,.18);font-size:13px;line-height:1.6";
+  box.innerHTML =
+    `<div style="font-weight:600;margin-bottom:6px">${zh ? "助手仍在启动" : "The assistant is still starting"}</div>`
+    + `<div style="color:var(--text-muted,#6b7280)">${zh
+      ? `已等待 ${j.error ? String(j.error).replace(/^assistant not ready after /, "") : ""}。首次启动要先 reconcile 扩展依赖与预取，一分钟左右是正常的。`
+      : `${j.error ? String(j.error).replace(/^assistant not ready after /, "") : ""}. The first boot reconciles extension deps and prefetches — about a minute is normal.`}</div>`
+    + `<div id="aiti-launch-progress" style="margin-top:8px;font-variant-numeric:tabular-nums"></div>`
+    + `<div style="margin-top:12px;display:flex;gap:8px;flex-wrap:wrap">`
+    + (j.cmdSessionId
+      ? `<button id="aiti-launch-terminal" style="background:var(--text,#111);color:var(--bg,#fff);border:1px solid var(--text,#111);padding:6px 12px;border-radius:6px;cursor:pointer;font-weight:500">${zh ? "查看详情（终端）" : "View details (terminal)"}</button>`
+      : "")
+    + `<button id="aiti-launch-retry" style="background:transparent;color:var(--text,#111);border:1px solid var(--border,rgba(0,0,0,.16));padding:6px 12px;border-radius:6px;cursor:pointer">${zh ? "重新检查" : "Check again"}</button>`
+    + `<button id="aiti-launch-dismiss" style="background:transparent;border:0;color:var(--text-muted,#6b7280);padding:6px 8px;cursor:pointer">${zh ? "关闭" : "Close"}</button>`
+    + `</div></div>`;
+  document.body.appendChild(box);
+  const startedAt = Date.now();
+  const tick = window.setInterval(() => {
+    const el = document.getElementById("aiti-launch-progress");
+    if (!el || !document.body.contains(el)) { window.clearInterval(tick); return; }
+    const s = Math.round((Date.now() - startedAt) / 1000);
+    el.textContent = zh ? `仍在等待… ${s}s` : `still waiting… ${s}s`;
+  }, 1000);
+  const term = document.getElementById("aiti-launch-terminal");
+  if (term && j.cmdSessionId) term.onclick = () => openLaunchTerminal(String(j.cmdSessionId), zh);
+  document.getElementById("aiti-launch-retry")!.onclick = () => {
+    window.clearInterval(tick);
+    box.remove();
+    void launchAndShowCandidates((window as any).__aitiLaunchUrl || "", null, zh);
+  };
+  document.getElementById("aiti-launch-dismiss")!.onclick = () => { window.clearInterval(tick); box.remove(); };
 }
 
 /** Candidate card on the main page: reachable addresses are CLICKABLE LINKS
