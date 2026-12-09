@@ -47,6 +47,12 @@ function readProviderConfigs(): Record<string, unknown> {
   }
 }
 
+/** True when models.json actually configures this provider (not a built-in shell). */
+function isConfiguredProvider(providerId: string): boolean {
+  const config = readProviderConfigs()[providerId];
+  return isRecord(config) && Object.keys(config).length > 0;
+}
+
 /** Enabled `apiKeys` entries of a configured provider (rotation order preserved). */
 export function readProviderPoolKeys(providerId: string): ProviderPoolKey[] {
   const config = readProviderConfigs()[providerId];
@@ -108,7 +114,10 @@ export async function resolveUsageTargets(
   // Console-session providers (adapter.loginId) have no model credential at all:
   // hand the adapter an empty auth so it can raise loginRequired(id) and the UI
   // offers the device-flow login instead of reporting "not connected".
-  if (options?.allowEmptyAuth) return [{ auth: {} }];
+  // Only for providers the user actually configured in models.json — the built-in
+  // catalog ships ids that share the same origin and would otherwise render as
+  // duplicate rows showing this account's quota.
+  if (options?.allowEmptyAuth && isConfiguredProvider(providerId)) return [{ auth: {} }];
   return null;
 }
 
