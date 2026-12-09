@@ -370,7 +370,7 @@ export function PortsTab({
                         <span style={{ fontSize: 11, color: "var(--text-dim)", flex: 1, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{primaryUrl}</span>
                       </div>
                       <AuthExposeSection port={s.port} t={t} openInNewTab={openInNewTab}
-                        excludeModes={assistantPort === s.port ? ["proxy", "both"] : undefined}
+                        excludeModes={assistantPort === s.port ? ["proxy"] : undefined}
                         exposes={(data?.exposes ?? []).filter((e) => e.port === s.port)}
                         serviceBasePath={injectEntries?.find((e) => e.port === s.port)?.basePath}
                         onSetBasePath={(p, bp) => toggleInject(p, true, bp)}
@@ -485,7 +485,7 @@ export function PortsTab({
                     )}
                     {/* 常规 expose 表单（模式/隧道/协议/认证/方案）——外部端口与自发现端口同一套 */}
                     <AuthExposeSection port={e.port} t={t} openInNewTab={openInNewTab}
-                      excludeModes={assistantPort === e.port ? ["proxy", "both"] : undefined}
+                      excludeModes={assistantPort === e.port ? ["proxy"] : undefined}
                       exposes={(data?.exposes ?? []).filter((ex) => ex.port === e.port)}
                       serviceBasePath={e.basePath}
                       onSetBasePath={(p, bp) => toggleInject(p, true, bp)}
@@ -546,7 +546,7 @@ export function PortsTab({
 /** `excludeModes` lets a host that cannot serve some modes hide them: the upgrade
  *  assistant card drops "proxy", because proxy is tied to the pi-web host itself and the
  *  whole point of that card is to stay reachable while the host is stopped. */
-export function AuthExposeSection({ port, t, openInNewTab, exposes, onStopExpose, onChanged, onGoManageUsers, serviceBasePath, onSetBasePath, injectSources, caps, excludeModes }: {
+export function AuthExposeSection({ port, t, openInNewTab, exposes, onStopExpose, onChanged, onGoManageUsers, serviceBasePath, onSetBasePath, injectSources, caps, excludeModes, urlToken }: {
   port: number;
   t: (key: string, params?: Record<string, string>) => string;
   openInNewTab: (url: string) => void;
@@ -562,8 +562,8 @@ export function AuthExposeSection({ port, t, openInNewTab, exposes, onStopExpose
   injectSources: Array<{ id: string; label: string; description?: string }>;
   /** P3a：capabilities（exposeModes 门控 portmap/ipv6 选项；缺省只三态）。 */
   caps?: { exposeModes: string[] } | null;
-  /** Modes to hide for this host (e.g. ["proxy"] from the upgrade-assistant card, where the
-   *  proxy lives on the pi-web host that is about to be stopped). */
+  /** Modes to hide for this host. The assistant card drops only "proxy": that mode lives on the
+   *  pi-web host which is about to be stopped, while "both" still carries a tunnel half. */
   excludeModes?: string[];
   /** Appended as ?tk= to every URL this section hands out. The upgrade assistant gates its
    *  pages behind that token, so a bare public URL lands on its auth wall. */
