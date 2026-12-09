@@ -5,9 +5,10 @@
 - **现状**：spawn `qodercli/qoderclicn --acp`（JSON-RPC over stdio，传输层 `qoder-acp.ts`）。控制面：`session/prompt`（回合）、`session/cancel`（停止，秒回 `stopReason:cancelled`）、`session/set_model`（运行时切模型）、`session/set_mode`（权限档；`yolo`↔bypassPermissions 映射；**plan 档 ACP 面无**→返 false）。事件面：`session/update`（agent_message/thought_chunk 双气泡、tool_call/tool_call_update 卡（真名在 `_meta.qoder.toolName`）、plan→taskList、available_commands_update→斜杠面板、usage_update→contextUsage）、`session/request_permission`→interaction 账本（应答 accept→allow 选项 / decline→deny 选项）。
 - **接管既有会话**：`session/load`（不再 `--resume`/seedHistory——CLI 回放更权威，双喂会重复）；stream-json 时代的老会话也能 load（CLI 会话存储共享，2026-11-13 探针验证）。
 - **steer（运行中注入）**：ACP 注入面 = 主轮 `session/prompt` 在途时**再发一条 `session/prompt`**（CLI initialize 自报 `agentCapabilities._meta.qoder.promptQueueing`；入队默认 `priority:"next"`，AgentLoop 工具间隙吸收）。能力位仍按 steer-gate 纪律实跑取证后才开；未开门前运行中输入一律本地 followUp 队列。
-- **compact（手动上下文压缩）**：ACP 无 `session/compact`——唯一通道是把 CLI 自己的 `/compact` 当普通 `session/prompt` 发（qoderclicn 1.1.87 认并落 `compact_boundary`，qodercli 1.1.83 回「requires interactive UI ... not available in ACP」）。能力位同 steer 走探针账本（`tools/compact-probe-acp.mjs --record`），详见下面「compact 能力门控」节。
+- **compact（手动上下文压缩）**：ACP 无 `session/compact`——唯一通道是把 CLI 自己的 `/compact` 当普通 `session/prompt` 发（qoderclicn 1.1.87+ 认并落 `compact_boundary`，qodercli 1.1.83 回「requires interactive UI ... not available in ACP」，intl 1.1.108 起命令层接受）。**默认开启**；探针账本只用于否决实测会拒绝的二进制，详见下面「compact 能力」节。
 - **credits**：session/prompt 响应无 credits 字段（只有 usage tokens）→ 面板额度继续走 REST（WASM client），不变。
 - 探针工具（tools/steer-probe-acp.mjs 为 ACP 现行版；tools/steer-probe.mjs 为 stream-json 旧版）保留；版本敏感行为重验时先跑探针再点亮能力。
+- **流式气泡分段**：一个回合里 thought/message chunk → tool_call 会反复出现。工具卡的 message_end 会关闭宿主流式气泡，所以出卡前必须先把已累积的 thinking/text flush 成独立消息（`contentIndex` 从 0 重计，`resetStream` 里归零），下一段 chunk 再发 `message_start` 重开气泡。只在回合收口 flush 会让第一张卡之后的思考不再上屏，并把整轮思考堆到最后一个工具结果之后。
 
 ## 结构
 - 运行时文件平铺在本目录根（index.ts / core.cjs …，宿主 loader 按相对路径加载——**禁手改运行时平铺文件**，改 src/ 再 build）
@@ -60,22 +61,23 @@
 - 探针 Windows 兼容：动态 import 必须走 `pathToFileURL().href`（裸 `D:\` 路径不是合法 ESM specifier）；Node 原生类型剥离不给 node_modules 下的 `.ts` 用——源码仓跑探针需把 `extensions/aiti-qoder-agent/node_modules/@aiti-ai/ext-shared` junction 到**源码** `_shared`（realpath 不含 node_modules 段即可剥离），部署共享根的拷贝不行。
 - 协议取证细节 → `docs/aiti-qoder-steer-injection-plan.md`（stream-json 时代判据，ACP 版判据见 `tools/steer-probe-acp.mjs` 头注释）。
 
-## compact（手动上下文压缩）能力门控（2026-11-26 加）
-- **为什么以前没有**：ACP 没有 `session/compact` 方法。唯一通道是把 CLI 自己的 `/compact` 斜杠命令当 `session/prompt` 发下去——这是**逐二进制的运行时事实**，不能靠读二进制字符串下结论：
-  - `qoderclicn`（CN）1.1.87：**认**。会话里已有一条模型回合后发 `/compact` → 21s 回落一条 `system/compact_boundary`（`trigger:"manual"`, `preTokens:22349 → postTokens:468`），ACP 侧无任何回复文本。
+## compact（手动上下文压缩）能力（2026-11-26 加；2026-12-09 改为默认开启 + 账本否决）
+- **运行时事实（逐二进制，不能靠读二进制字符串下结论）**：ACP 没有 `session/compact`，唯一通道是把 CLI 自己的 `/compact` 斜杠命令当 `session/prompt` 发下去：
+  - `qoderclicn`（CN）1.1.87 / 1.1.102：**认**。有模型回合后发 `/compact` → 落一条 `system/compact_boundary`（`trigger:"manual"`, `preTokens:22349 → postTokens:468`），ACP 侧无回复文本。
   - `qodercli`（intl）1.1.83：**不认**，1.7s 内回 `Command /compact requires interactive UI and is not available in ACP.`（无模型调用）。
-  - 两版 `available_commands_update` 都是 26 条且**不含** compact；`session/new` 的 `configOptions` 只有 `mode`/`model`，没有 autoCompact 开关。
-- **门控**：与 steer 同一套证据纪律（`probe-book.ts` 通用账本核心 + `compact-gate.ts` 门面）。只有 `<stateDir>/compact-probe.json` 里**本 CLI 二进制 realpath 键**记着 `verdict:"pass"` **且 `driver:"acp"`**，`capabilities.compact` 才为 true、宿主压缩按钮才出现。**compact 与 steer 两个账本文件互不继承**（不同探针、不同判据）。
-- **开门**：`node tools/compact-probe-acp.mjs --record`（流程：initialize → session/new → 空会话先发 `/compact`（不认的 CLI 在此 2s 内拒绝，零 credits）→ 只在不被拒时才跑一条 `Reply with exactly: OK` 预热回合 → 再发 `/compact`，等 transcript 出现 `compact_boundary`；判据 C0 命令是否被广告 / C1 未被 ACP 拒绝 / C2 CLI 侧压缩实证）→ reload 扩展 → **新开会话**。
-- **执行实现**（`index.ts`）：`compact(customInstructions?)` → `/compact[ 额外指令]` 当普通 `session_prompt` 发（`sendPromptTurn(..., "primary")`）；回复含拒绝文案 → **原话抛错**（绝不静默成功）；真压缩 → 数字取本次 `compact_boundary` 的 `preTokens/postTokens` 返回（宿主横幅显示真实节省），旧 boundary 不复用（`timestamp` 早于本次调用即丢弃）。
-- **CLI 自动压缩不受门控影响**：本机真会话 transcript 里 `trigger:"auto"` 的 boundary 一直在（~168k → ~4k），手动压缩只是“不用等它自己压”。
-- 当前账实（本机 2026-11-30）：`qoderclicn 1.1.102 → compact=on`（`tools/compact-probe-acp.mjs --record` PASS：空会话先回「Nothing to compress yet」不耗额度，预热一轮后 `/compact` 28s 落 `compact_boundary` 0→1；dev+prod reload 后 `qodercn compact=true`）；`qodercli 1.1.83 → compact=off`（探针 fail 留痕）。注意**升 CLI 会连带失掉 compact 能力**（证据键含二进制路径，旧版本证据不继承），升级后 steer/compact 两个探针都要重跑。升级 CLI 后重跑探针即可（pass 覆盖 fail）。
+  - `qodercli`（intl）1.1.108：**命令层接受**（空会话回「Nothing to compress yet. /compact needs at least one model response ...」）；实测账号无推理额度（403 `pricingUrl`），拿不到 boundary 实证，记 blocked。
+  - 两版 `available_commands_update` 都不含 compact；`session/new` 的 `configOptions` 只有 `mode`/`model`，没有 autoCompact 开关。
+- **当前策略（owner 决定 2026-12-09）**：`capabilities.compact` **默认 true**，用户不需要先跑探针。只有 `<stateDir>/compact-probe.json` 里**本 CLI 二进制 realpath 键**记着 `verdict:"fail"` **且 `driver:"acp"`**（实跑看到 CLI 拒绝）时才否决、按钮隐藏；`blocked`（额度/登录）和无记录都不否决；二进制升级后 realpath 键变化，旧否决自动失效。与 steer 的 fail-closed 不同：被拒的 `/compact` 只回一句 CLI 错误（无模型调用、零额度），误注入 steer 才会消耗一轮并污染 transcript。**compact 与 steer 两个账本文件仍互不继承**（不同探针、不同判据）。
+- **探针（可选，留痕/否决）**：`node tools/compact-probe-acp.mjs --record`（流程：initialize → session/new → 空会话先发 `/compact`（不认的 CLI 在此 2s 内拒绝，零 credits）→ 只在不被拒时才跑一条 `Reply with exactly: OK` 预热回合 → 再发 `/compact`，等 transcript 出现 `compact_boundary`；判据 C0 命令是否被广告 / C1 未被 ACP 拒绝 / C2 CLI 侧压缩实证）→ reload 扩展 → **新开会话**。pass = 该二进制实证可用；fail = 否决该二进制；blocked = 无结论、不否决。
+- **执行实现**（`index.ts`）：`compact(customInstructions?)` → `/compact[ 额外指令]` 当普通 `session_prompt` 发（`sendPromptTurn(..., "primary")`）；回复含拒绝文案 → **原话抛错**（绝不静默成功）；真压缩 → 数字取本次 `compact_boundary` 的 `preTokens/postTokens` 返回（宿主横幅显示真实节省），旧 boundary 不复用（`timestamp` 早于本次调用即丢弃）。压缩成功后**立即发布新占比**：`getContextUsage()` 优先用 boundary 的 `postTokens`（有 ACP `usage_update` 帧用帧窗口，否则用 boundary 自身 `preTokens / compactUsage.context_usage_ratio` 反推窗口），宿主 `get_state` 当场读到压缩后的 percent——`/compact` 不是模型回合，CLI 不会补发 usage 帧，不写这一笔就要等下一轮才变；客户端在 compact POST 完成 / `compaction_end` 后主动 `refreshContextUsage`。
+- **CLI 自动压缩不受影响**：本机真会话 transcript 里 `trigger:"auto"` 的 boundary 一直在（~168k → ~4k），手动压缩只是“不用等它自己压”。
+- 当前账实（2026-12-09）：`qoderclicn 1.1.102 → pass`（已否决记录之外，默认开）；`qodercli 1.1.108 → blocked`（403 pricingUrl，账户无推理额度 → 不否决，按钮开）。intl 1.1.83 的拒绝已由 1.1.108 的命令层接受取代（C1 ✔），升级后重跑探针即可刷新记录。
 
 ## 红线
 - 禁轮询（setInterval 拉取）；需要等待用事件/回调/SSE（桥的 SSE、aiti-event-bus topics）
 - 禁重启生产服务（pi-web 3002 等 restart 须用户明确同意）
 - 禁手改 dist/ 与运行时平铺文件；跨扩展通信走 ctx.services（禁 globalThis.__ext 直穿）
-- 禁手改探针账本伪造 pass（`steer-probe.json` / `compact-probe.json`）：能力位只认探针实跑证据
+- 禁手改探针账本（`steer-probe.json` / `compact-probe.json`）：能力位只认探针实跑结论（compact 账本里伪造 fail 会误关按钮，steer 账本里伪造 pass 会误开注入）
 - 服务端：SQLite 一律 WAL + 分批小事务（批间 setImmediate 让步）；禁 execFileSync 调 >1s 外部程序；>8MB 文件禁同步读
 
 ## 账号档 / 额度对接

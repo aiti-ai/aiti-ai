@@ -10,9 +10,10 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 
-const { qoderLoginBin, resolveQoderCli, extractQoderLoginUrl, interpretQoderLogin, qoderLoginDriver } = await import("./login-driver.ts");
+const { qoderLoginBin, resolveQoderCli, npmQoderCliBundle, extractQoderLoginUrl, interpretQoderLogin, qoderLoginDriver } =
+  await import("./login-driver.ts");
 
 test("qoderLoginBin：intl= qodercli / cn= qoderclicn", () => {
   assert.equal(qoderLoginBin("intl"), "qodercli");
@@ -54,6 +55,41 @@ test("resolveQoderCli：PATH 未命中时安装位兜底（Windows 装态：~/.q
   }
 });
 
+test("npmQoderCliBundle：从 npm prefix 解析 @qoder-ai/<bin>/bundle/<bin>.js", () => {
+  const prefix = mkdtempSync(join(tmpdir(), "qoder-npm-prefix-"));
+  try {
+    const bundle = join(prefix, "node_modules", "@qoder-ai", "qodercli", "bundle", "qodercli.js");
+    mkdirSync(dirname(bundle), { recursive: true });
+    writeFileSync(bundle, "// entry\n");
+    assert.equal(npmQoderCliBundle("qodercli", prefix, prefix), bundle);
+    assert.equal(npmQoderCliBundle("qoderclicn", prefix, prefix), null);
+  } finally {
+    rmSync(prefix, { recursive: true, force: true });
+  }
+});
+
+test("resolveQoderCli(win32)：PATH 命中 npm shim 时换到旁边的 Node bundle", { skip: process.platform !== "win32" }, () => {
+  const prefix = mkdtempSync(join(tmpdir(), "qoder-npm-prefix-"));
+  const prevPath = process.env.PATH;
+  const prevIntl = process.env.QODER_CLI_PATH;
+  const prevCn = process.env.QODER_CLI_CN_PATH;
+  try {
+    writeFileSync(join(prefix, "qodercli"), "#!/bin/sh\n"); // 无扩展名 shim，CreateProcess 启动不了 // cjk-ok
+    const bundle = join(prefix, "node_modules", "@qoder-ai", "qodercli", "bundle", "qodercli.js");
+    mkdirSync(dirname(bundle), { recursive: true });
+    writeFileSync(bundle, "// entry\n");
+    process.env.PATH = `${prefix};${prevPath ?? ""}`;
+    delete process.env.QODER_CLI_PATH;
+    delete process.env.QODER_CLI_CN_PATH;
+    assert.equal(resolveQoderCli("intl", prefix), bundle);
+  } finally {
+    process.env.PATH = prevPath;
+    if (prevIntl === undefined) delete process.env.QODER_CLI_PATH; else process.env.QODER_CLI_PATH = prevIntl;
+    if (prevCn === undefined) delete process.env.QODER_CLI_CN_PATH; else process.env.QODER_CLI_CN_PATH = prevCn;
+    rmSync(prefix, { recursive: true, force: true });
+  }
+});
+
 test("extractQoderLoginUrl：提取登录 URL（含 query）；无 URL → null", () => {
   const url = extractQoderLoginUrl("请打开 https://qoder.com/device/selectAccounts?token=abc&x=1 完成登录");
   assert.equal(url, "https://qoder.com/device/selectAccounts?token=abc&x=1");
@@ -73,4 +109,14 @@ test("qoderLoginDriver 契约：agentId/mode/extractUrl/interpret 齐全（contr
   assert.equal(typeof qoderLoginDriver.extractUrl, "function");
   assert.equal(typeof qoderLoginDriver.interpret, "function");
   assert.equal(typeof qoderLoginDriver.buildLogin, "function");
+});
+
+test("qoderLoginDriver.buildLogin：JS bundle 入口用 node 包裹；原生 CLI 原样", () => {
+  const js = qoderLoginDriver.buildLogin({ runtime: "C:\\x\\qodercli.js" });
+  assert.equal(js.cmd, process.execPath);
+  assert.deepEqual(js.args, ["C:\\x\\qodercli.js", "login"]);
+  assert.equal(js.env.NO_BROWSER, "true");
+  const native = qoderLoginDriver.buildLogin({ runtime: "/usr/bin/qodercli" });
+  assert.equal(native.cmd, "/usr/bin/qodercli");
+  assert.deepEqual(native.args, ["login"]);
 });

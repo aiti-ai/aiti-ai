@@ -1261,9 +1261,12 @@ export class ClaudeCodeHandle {
   }
 
   /** @capability followUp —— 运行中入本地队列（result 后自动续轮，可撤回）；空闲等同普通 prompt。 */
-  async followUp(text: string): Promise<void> {
+  async followUp(text: string, images?: Array<{ data: string; mimeType: string }>): Promise<void> {
     if (!this.aliveFlag) throw new Error("[aiti-claude-code-agent] stdin closed");
-    await this.q.routePrompt(text, { streamingBehavior: "followUp" });
+    await this.q.routePrompt(text, {
+      ...(images?.length ? { images: images as never } : {}),
+      streamingBehavior: "followUp",
+    });
   }
 
   /**
@@ -1279,6 +1282,9 @@ export class ClaudeCodeHandle {
     targetKind?: "steer" | "followUp";
     text?: string;
   }) => this.q.queueManage(req);
+
+  /** @capability queueExport —— queued entries with their original images (queue-row attachment viewer/export); recovery is the host's sidecar. */
+  queueExport = () => this.q.exportEntries();
 }
 
 // ============================================================================

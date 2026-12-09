@@ -1,12 +1,13 @@
 /**
- * aiti-qoder-agent — unit tests for the compact (manual context compaction) probe gate
+ * aiti-qoder-agent — unit tests for the compact (manual context compaction) gate
  * and its execution path.
  *
  * Three things are pinned here:
- *   1. Gate primitives + ledger isolation: no record / fail / blocked / wrong driver /
- *      different binary -> never open; the compact ledger never inherits steer evidence
- *      (separate file, separate criteria).
- *   2. Capability bit and behaviour share one gate: closed -> capabilities.compact=false
+ *   1. Gate primitives + ledger isolation: compact is ON by default; only a `fail`
+ *      record for THIS binary on the acp driver vetoes it; no record / pass /
+ *      blocked / wrong driver / different binary all stay open. The compact ledger
+ *      never inherits steer evidence (separate file, separate criteria).
+ *   2. Capability bit and behaviour share one gate: vetoed -> capabilities.compact=false
  *      and compact() is fail-loud (never a fake success, no session/prompt sent at all);
  *      open -> compact() sends the CLI's own `/compact` (customInstructions appended).
  *   3. The two CLI answers must be told apart: the refusal sentence ("requires
@@ -58,7 +59,7 @@ function seedTranscript(sid, lines) {
   return fp;
 }
 
-function boundaryLine({ trigger = "manual", preTokens = 22349, postTokens = 468, at } = {}) {
+function boundaryLine({ trigger = "manual", preTokens = 22349, postTokens = 468, ratio, at } = {}) {
   return {
     type: "system",
     subtype: "compact_boundary",
@@ -66,51 +67,52 @@ function boundaryLine({ trigger = "manual", preTokens = 22349, postTokens = 468,
     isCompactSummary: true,
     timestamp: at ?? new Date().toISOString(),
     compactMetadata: { trigger, preTokens, postTokens, messagesSummarized: 8, durationMs: 21253 },
+    ...(typeof ratio === "number" ? { compactUsage: { context_usage_ratio: ratio } } : {}),
   };
 }
 
-test("门控纯函数：只有该二进制 + acp 驱动的 pass 记录才开门", () => {
-  assert.equal(gate.compactProbePassed({}, CLI), false, "无证据");
-  assert.equal(gate.compactProbePassed(undefined, CLI), false, "账本缺席");
-  assert.equal(gate.compactProbePassed(PROBE_ON, ""), false, "未解析到 CLI");
-  for (const verdict of ["fail", "blocked"]) {
-    assert.equal(gate.compactProbePassed({ [CLI]: { verdict, driver: "acp" } }, CLI), false, `${verdict} 不开门`);
-  }
-  assert.equal(gate.compactProbePassed({ [CLI]: { verdict: "pass", driver: "stream-json" } }, CLI), false, "驱动不符不开门");
-  assert.equal(gate.compactProbePassed({ [CLI]: { verdict: "pass" } }, CLI), false, "旧账本无 driver 不认");
-  assert.equal(gate.compactProbePassed(PROBE_ON, CLI), true);
-  const base = { compact: false, steer: false };
-  assert.equal(gate.withCompactGate(base, false), base, "未开门不复制表");
-  assert.deepEqual(gate.withCompactGate(base, true), { compact: true, steer: false });
-  assert.equal(base.compact, false, "基表不被改动");
+test("默认开启：只有该二进制 + acp 驱动的 fail 记录才否决", () => {
+  assert.equal(gate.compactEnabled({}, CLI), true, "无记录 = 默认开");
+  assert.equal(gate.compactEnabled(undefined, CLI), true, "账本缺席 = 默认开");
+  assert.equal(gate.compactEnabled(PROBE_ON, CLI), true, "pass 保持开");
+  for (const verdict of ["blocked"])
+    assert.equal(gate.compactEnabled({ [CLI]: { verdict, driver: "acp" } }, CLI), true, `${verdict} 不否决`);
+  assert.equal(gate.compactEnabled({ [CLI]: { verdict: "fail", driver: "stream-json" } }, CLI), true, "驱动不符不否决");
+  assert.equal(gate.compactEnabled({ [CLI]: { verdict: "fail" } }, CLI), true, "旧账本无 driver 不否决");
+  assert.equal(gate.compactEnabled({ [CLI]: { verdict: "fail", driver: "acp" } }, CLI), false, "acp fail 否决");
+  assert.equal(gate.compactEnabled({ [CLI]: { verdict: "fail", driver: "acp" } }, ""), true, "未解析到 CLI 不否决");
+  const base = { compact: true, steer: false };
+  assert.equal(gate.withCompactGate(base, true), base, "不开/不关不复制表");
+  assert.deepEqual(gate.withCompactGate(base, false), { compact: false, steer: false });
+  assert.equal(base.compact, true, "基表不被改动");
 });
 
 test("账本隔离：compact 与 steer 是两个文件、两套判据，互不继承", () => {
   const stateDir = join(sandbox, "state");
   assert.notEqual(gate.compactProbePath(stateDir), steerProbePath(stateDir), "账本文件不同");
   assert.match(gate.compactProbePath(stateDir), /compact-probe\.json$/);
-  // Dirty ledger is fail-closed: broken JSON / unknown verdict / non-object -> empty book
+  // Dirty ledger is still harmless: broken JSON / unknown verdict / non-object -> empty book
   assert.deepEqual(gate.parseCompactProbeBook("{ not json"), {});
   assert.deepEqual(gate.parseCompactProbeBook("[1,2]"), {});
   assert.deepEqual(gate.parseCompactProbeBook(JSON.stringify({ probes: { "/a": { verdict: "maybe" } } })), {});
-  // A hand-written true / bare string can never open the gate
-  assert.equal(gate.compactProbePassed(gate.parseCompactProbeBook(JSON.stringify({ probes: { [CLI]: { verdict: "true" } } })), CLI), false);
+  // A hand-written true / bare string can neither open nor veto
+  assert.equal(gate.compactEnabled(gate.parseCompactProbeBook(JSON.stringify({ probes: { [CLI]: { verdict: "true" } } })), CLI), true);
   // Freshness hint (in-place binary replacement): re-run hint only, never a live revoke
   const book = gate.parseCompactProbeBook(JSON.stringify({ probes: { [CLI]: { verdict: "pass", driver: "acp", cliVersion: "1.1.87" } } }));
   assert.match(gate.compactEvidenceStale(book, CLI, "1.2.0") ?? "", /1\.1\.87.*1\.2\.0.*compact-probe-acp/);
   assert.equal(gate.compactEvidenceStale(book, CLI, "1.1.87"), null);
 });
 
-test("能力位与行为同一把门：门控关 → compact() fail-loud，且不发任何 session/prompt", async () => {
-  applyCompactProbeBook({});
+test("被否决的二进制：capabilities.compact=false，compact() fail-loud 且不发任何 session/prompt", async () => {
+  applyCompactProbeBook({ [CLI]: { verdict: "fail", driver: "acp" } });
   const { h, stub } = await makeReadyHandle(QoderHandle, { handleOpts: { cliPath: CLI } });
   assert.equal(h.capabilities.compact, false);
-  await assert.rejects(() => h.compact(), /not enabled|compact-probe-acp/);
-  assert.equal(prompts(stub).length, 0, "未开门时一条 prompt 都不该发");
+  await assert.rejects(() => h.compact(), /disabled|compact-probe-acp/);
+  assert.equal(prompts(stub).length, 0, "被否决时一条 prompt 都不该发");
 });
 
-test("门控开：compact() 发的就是 CLI 自己的 /compact（customInstructions 拼接）", async () => {
-  applyCompactProbeBook(PROBE_ON);
+test("默认开启：无探针记录时 compact() 发的就是 CLI 自己的 /compact（customInstructions 拼接）", async () => {
+  applyCompactProbeBook({});
   const { h, stub } = await makeReadyHandle(QoderHandle, {
     sessionId: "sid-compact-send",
     handleOpts: { cliPath: CLI },
@@ -123,7 +125,7 @@ test("门控开：compact() 发的就是 CLI 自己的 /compact（customInstruct
 });
 
 test("CLI 拒绝 /compact：把 CLI 原话抛成错误，不静默成功", async () => {
-  applyCompactProbeBook(PROBE_ON);
+  applyCompactProbeBook({});
   const { h, stub } = await makeReadyHandle(QoderHandle, {
     sessionId: "sid-compact-refuse",
     stubOpts: { autoAnswerPrompt: false },
@@ -151,6 +153,40 @@ test("真压缩：数字取自本次 transcript 的 compact_boundary（不伪造
   const { h } = await makeReadyHandle(QoderHandle, { sessionId: sid, handleOpts: { cliPath: CLI } });
   const result = await h.compact();
   assert.deepEqual(result, { tokensBefore: 22349, estimatedTokensAfter: 468 });
+});
+
+test("压缩后占比立即下降：getContextUsage 取 boundary 的 postTokens（不等下一回合）", async () => {
+  applyCompactProbeBook(PROBE_ON);
+  const sid = "sid-compact-share";
+  const assistant = { type: "assistant", message: { role: "assistant", model: "qmodel_38max", usage: { context_usage_ratio: 0.8 } } };
+  seedTranscript(sid, [assistant]);
+  const { h, stub } = await makeReadyHandle(QoderHandle, {
+    sessionId: sid,
+    stubOpts: { autoAnswerPrompt: false },
+    handleOpts: { cliPath: CLI },
+  });
+  assert.equal(h.getContextUsage()?.percent, 80, "压缩前是 CLI 自己写的占比");
+  const pending = h.compact();
+  await flush();
+  // The CLI writes the boundary while the /compact prompt runs; the ratio on it is
+  // the pre-compaction share, so preTokens/ratio recovers the window
+  // (160000/0.8 = 200000) and 4000/200000 is the new share.
+  seedTranscript(sid, [assistant, boundaryLine({ preTokens: 160000, postTokens: 4000, ratio: 0.8 })]);
+  stub.answerPrompt({ stopReason: "end_turn" });
+  await pending;
+  assert.deepEqual(h.getContextUsage(), { percent: 2, contextWindow: 0, tokens: null });
+});
+
+test("压缩后占比立即下降：已有 usage_update 帧时用 postTokens/帧窗口", async () => {
+  applyCompactProbeBook(PROBE_ON);
+  const sid = "sid-compact-share-frame";
+  seedTranscript(sid, [boundaryLine({ preTokens: 160000, postTokens: 4000, ratio: 0.8 })]);
+  const { h, stub } = await makeReadyHandle(QoderHandle, { sessionId: sid, handleOpts: { cliPath: CLI } });
+  stub.notify({ sessionUpdate: "usage_update", used: 160000, size: 200000 });
+  await flush();
+  assert.deepEqual(h.getContextUsage(), { percent: 80, contextWindow: 200000, tokens: 160000 });
+  await h.compact();
+  assert.deepEqual(h.getContextUsage(), { percent: 2, contextWindow: 200000, tokens: 4000 });
 });
 
 test("旧 boundary 不算本次结果：CLI 没压缩时不得回报数字", async () => {

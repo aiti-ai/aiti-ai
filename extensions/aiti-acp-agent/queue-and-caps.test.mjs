@@ -55,8 +55,8 @@ test("运行中 prompt → 本地队列（queue_update），不开第二路 sess
 	assert.ok(qu.length >= 1, "应有 queue_update 广播");
 	assert.deepEqual(
 		{ ...qu.at(-1), rev: 0 },
-		{ type: "queue_update", rev: 0, steering: [], followUp: ["second"] },
-		"广播形状（rev 单调版本号，backend-queue 2026-09-18 起携带）",
+		{ type: "queue_update", rev: 0, steering: [], followUp: ["second"], steeringHasImages: [], followUpHasImages: [false] },
+		"广播形状（rev 单调版本号，2026-09-18 起；并行附件标记，2026-12 起）",
 	);
 	assert.ok(typeof qu.at(-1).rev === "number", "rev 应为数字");
 

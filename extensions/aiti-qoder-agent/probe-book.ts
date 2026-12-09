@@ -121,6 +121,22 @@ export function probePassed(
   return rec?.verdict === "pass" && rec.driver === driver;
 }
 
+/**
+ * Explicit-refusal veto for a capability that is ON by default: only a `fail`
+ * record for THIS binary on THIS driver closes it (a real probe saw the CLI
+ * refuse). Missing / blocked / pass evidence never closes a default-on
+ * capability — blocked means "no conclusion" (account/quota obstacle).
+ */
+export function probeVetoed(
+  book: ProbeBook | null | undefined,
+  cliPath: string | null | undefined,
+  driver: ProbeDriver,
+): boolean {
+  if (!book || !cliPath) return false;
+  const rec = book[canonicalCliKey(cliPath)];
+  return rec?.verdict === "fail" && rec.driver === driver;
+}
+
 /** Merge one conclusion (overwrites the same binary's older record; fail/blocked are kept too — a pass can be withdrawn). */
 export function mergeProbeRecord(book: ProbeBook, cliPath: string, record: ProbeRecord): ProbeBook {
   return { ...book, [canonicalCliKey(cliPath)]: { ...record } };
