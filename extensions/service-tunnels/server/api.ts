@@ -311,6 +311,22 @@ export async function handleApi(req: Request, ctx: ExtApiContextLike): Promise<R
     return json({ port, service, identity });
   }
 
+  // ---- GET /tunnel-list：声明式隧道（tunnels.json），供启动卡片预填 ----------
+  if (req.method === "GET" && p[0] === "tunnel-list") {
+    try {
+      const st = getServiceTunnels();
+      const cfgs = (st.tunnels as unknown as { configs: () => Array<Record<string, unknown>> }).configs();
+      return json({
+        tunnels: cfgs.map((c) => {
+          const { token, ...rest } = c;
+          return { ...rest, ...(token ? { token: "****" } : {}) };
+        }),
+      });
+    } catch (e) {
+      return json({ error: String((e as Error)?.message ?? e).slice(0, 200) }, 500);
+    }
+  }
+
   // ---- GET /status（原 /api/service-tunnels 语义） ----
   if (req.method === "GET" && (p[0] === "status" || p[0] === undefined || p.length === 0)) {
     try {
@@ -567,6 +583,23 @@ export async function handleApi(req: Request, ctx: ExtApiContextLike): Promise<R
       }
       const st = getServiceTunnels();
       switch (action) {
+        // Declared tunnels (tunnels.json) — what the launch card prefills from and what
+        // `st expose --name` reads. Params live at the TOP LEVEL of an entry
+        // (siblings of name/type), not under a params object.
+        case "tunnel-save": {
+          const type = String(body.type ?? body.provider ?? "").trim();
+          if (!type) return json({ error: "type required" }, 400);
+          const name = String(body.name ?? "").trim() || `${type}-${Math.floor(Date.now() / 1000)}`;
+          const params = (body.params ?? {}) as Record<string, unknown>;
+          const cfg: Record<string, unknown> = { name, type };
+          for (const [k, v] of Object.entries(params)) {
+            if (v === undefined || v === null || v === "") continue;
+            if (!/^[A-Za-z0-9_.-]{1,64}$/.test(k)) continue;
+            cfg[k] = /^(serverPort|remotePort|vhostPort|port|target)$/.test(k) ? Number(v) : String(v);
+          }
+          (st.tunnels as unknown as { add: (c: Record<string, unknown>) => void }).add(cfg);
+          return json({ ok: true, name, type });
+        }
         case "tunnel-start":
           return json(await st.tunnels.start(b.name ?? ""));
         case "tunnel-stop":
