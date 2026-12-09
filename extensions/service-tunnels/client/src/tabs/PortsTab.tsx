@@ -379,7 +379,7 @@ export function PortsTab({
             const det = extDetect[e.port];
             const idv = det?.data?.identity ? identityView(det.data.identity as Parameters<typeof identityView>[0]) : null;
             const svc = det?.data?.service ?? null;
-            const extMain = idv?.title ?? svc?.cmdline ?? svc?.process ?? (svc?.pid !== undefined ? `pid ${svc.pid}` : null);
+            const extMain = idv?.title || svc?.cmdline || svc?.process || (svc?.pid !== undefined ? `pid ${svc.pid}` : null) || null;
             const extTooltip = [idv?.detected ? `${t("ui.ports.detected")}: ${idv.detected}` : null, idv?.tooltip].filter(Boolean).join(" · ") || undefined;
             return (
               <div key={`ext-${e.port}`} style={{ marginBottom: 6, border: "1px dashed var(--border)", borderRadius: 8, overflow: "hidden" }}>
