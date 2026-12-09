@@ -28,6 +28,8 @@ export function LaunchCard({ t, onClose }: {
   const [caps, setCaps] = useState<Caps | null>(null);
   const [basePath, setBasePath] = useState<string | undefined>(undefined);
   const [logs, setLogs] = useState<string[] | null>(null);
+  /** Candidate addresses of THIS launch. `ok === null` = still probing from this browser. */
+  const [addrs, setAddrs] = useState<Array<{ url: string; ok: boolean | null }>>([]);
   const [err, setErr] = useState<string | null>(null);
 
   const refresh = useCallback(async () => {
@@ -50,10 +52,46 @@ export function LaunchCard({ t, onClose }: {
 
   useEffect(() => { void refresh(); }, [refresh]);
 
-  const stopAssistant = async () => {
-    try { await fetch(apiUrl(`${UPD_API}/stop`), { method: "POST" }); } catch { /* best effort */ }
-    try { await fetch(apiUrl(`${ST_API}/status`), { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ action: "tunnel-stop-all" }) }); } catch { /* ignore */ }
+  // Addresses first: if one of them opens from where the operator sits, there is nothing left
+  // to configure — expose is the fallback for when none of them does.
+  useEffect(() => {
+    let alive = true;
+    (async () => {
+      const j = await fetch(apiUrl(`${UPD_API}/assistant-urls`), { cache: "no-store" })
+        .then((r) => r.json()).catch(() => null);
+      const list = ((j?.urls ?? []) as Array<{ url: string }>).filter((u) => u?.url);
+      if (!alive) return;
+      setAddrs(list.map((u) => ({ url: u.url, ok: null })));
+      const probed = await Promise.all(list.map(async (u) => {
+        try {
+          const ctrl = new AbortController();
+          const timer = setTimeout(() => ctrl.abort(), 2500);
+          await fetch(u.url, { mode: "no-cors", cache: "no-store", signal: ctrl.signal });
+          clearTimeout(timer);
+          return true;
+        } catch { return false; }
+      }));
+      if (!alive) return;
+      setAddrs(list.map((u, i) => ({ url: u.url, ok: probed[i] })));
+    })();
+    return () => { alive = false; };
+  }, []);
+
+  /** Close FIRST, then stop in the background: /stop talks to the assistant (and may fall back
+   *  to a daemon RPC), so awaiting it before closing made the button look dead whenever that
+   *  call was slow or stuck. */
+  const closeAndStop = () => {
     onClose();
+    const opts = { signal: AbortSignal.timeout(15000) };
+    void Promise.allSettled([
+      fetch(apiUrl(`${UPD_API}/stop`), { method: "POST", ...opts }),
+      fetch(apiUrl(`${ST_API}/status`), {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ action: "tunnel-stop-all" }),
+        ...opts,
+      }),
+    ]);
   };
 
   const loadLogs = async () => {
@@ -66,6 +104,7 @@ export function LaunchCard({ t, onClose }: {
   return (
     <div
       data-ext-float="1"
+      data-launch-card="1"
       data-ext-float-w="720"
       data-ext-float-h="620"
       style={{ display: "flex", flexDirection: "column", height: "100%", background: "var(--bg-panel, var(--bg))", border: "1px solid var(--border)", borderRadius: 8, overflow: "hidden", boxShadow: "0 10px 40px rgba(0,0,0,.28)" }}
@@ -75,11 +114,36 @@ export function LaunchCard({ t, onClose }: {
         <span style={{ fontSize: 11, color: "var(--text-dim)", fontFamily: "var(--font-mono)" }}>{port ? `:${port}` : "…"}</span>
         <span style={{ flex: 1 }} />
         <button onClick={() => void loadLogs()} style={{ padding: "3px 10px", fontSize: 11, background: "transparent", border: "1px solid var(--border)", borderRadius: 6, cursor: "pointer", color: "var(--text)" }}>{t("up.launch.log")}</button>
-        <button onClick={() => void stopAssistant()} title={t("up.launch.closeHint")} style={{ padding: "3px 10px", fontSize: 11, background: "transparent", border: "1px solid var(--border)", borderRadius: 6, cursor: "pointer", color: "var(--danger, #f87171)" }}>{t("up.launch.close")}</button>
+        <button onClick={closeAndStop} title={t("up.launch.closeHint")} style={{ padding: "3px 10px", fontSize: 11, background: "transparent", border: "1px solid var(--border)", borderRadius: 6, cursor: "pointer", color: "var(--danger, #f87171)" }}>{t("up.launch.close")}</button>
       </div>
 
       <div style={{ flex: "1 1 auto", overflow: "auto", padding: "10px 12px" }}>
         {err ? <div style={{ color: "var(--danger, #f87171)", fontSize: 12, marginBottom: 8 }}>{err}</div> : null}
+
+        {/* Direct entry points, probed from THIS browser. Reachable first — expose only matters
+            when every one of them is blocked from here. */}
+        {addrs.length ? (
+          <div style={{ marginBottom: 12 }}>
+            <div style={{ fontSize: 11, fontWeight: 600, color: "var(--text-muted)", marginBottom: 6 }}>{t("up.launch.addresses")}</div>
+            {[...addrs].sort((a, b) => Number(b.ok === true) - Number(a.ok === true)).map((a) => (
+              a.ok === null ? (
+                <div key={a.url} style={{ fontSize: 11.5, color: "var(--text-dim)", fontFamily: "var(--font-mono)", margin: "3px 0", overflow: "hidden", textOverflow: "ellipsis" }}>… {a.url}</div>
+              ) : a.ok ? (
+                <div key={a.url} style={{ margin: "4px 0" }}>
+                  <a href={a.url} target="_blank" rel="noopener" style={{ fontFamily: "var(--font-mono)", fontSize: 13, fontWeight: 600, color: "var(--ok)", wordBreak: "break-all" }}>▶ {a.url}</a>
+                  <span style={{ fontSize: 11, color: "var(--text-dim)", marginLeft: 6 }}>{t("up.launch.reachable")}</span>
+                </div>
+              ) : (
+                <div key={a.url} style={{ fontSize: 11.5, color: "var(--text-dim)", fontFamily: "var(--font-mono)", margin: "3px 0", textDecoration: "line-through", overflow: "hidden", textOverflow: "ellipsis" }}>
+                  {a.url}<span style={{ textDecoration: "none", marginLeft: 6 }}>{t("up.launch.unreachable")}</span>
+                </div>
+              )
+            ))}
+            {addrs.every((a) => a.ok === false) ? (
+              <div style={{ fontSize: 11.5, color: "var(--warn, #b45309)", marginTop: 6 }}>{t("up.launch.noneReachable")}</div>
+            ) : null}
+          </div>
+        ) : null}
         {port ? (
           <AuthExposeSection
             port={port}
