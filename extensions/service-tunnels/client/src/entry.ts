@@ -37,6 +37,12 @@ function openDialog(tab: "ports" | "self" | "users" = "ports", opts?: { port?: n
   // Expand the deep-link port's row so its expose form is immediately visible.
   if (port > 0) {
     try { window.dispatchEvent(new CustomEvent("piwe-st-expand-port", { detail: port })); } catch { /* ignore */ }
+    // First mount races the listener registration (openFloat renders next frame), so repeat
+    // once after the panel exists. Without this the assistant row only opened on the second
+    // invocation — i.e. never for an operator who just clicked Update.
+    setTimeout(() => {
+      try { window.dispatchEvent(new CustomEvent("piwe-st-expand-port", { detail: port })); } catch { /* ignore */ }
+    }, 400);
   }
 }
 // 播种默认落位：用户无偏好时 open 直达右栏 tab
