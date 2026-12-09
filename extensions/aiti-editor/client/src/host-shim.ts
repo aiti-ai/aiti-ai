@@ -151,8 +151,12 @@ export async function ensureEditorTicket(filePath: string, root?: string, force 
   if (!force) _editorTicketInflight.set(filePath, pr);
   return pr;
 }
-/** 把含 ?filePath= 的旧式端点路径改写为 /t/<ticket>/<endpoint>（其余 query 原样保留）。 */
-export async function ticketedEditorPath(p: string): Promise<string> {
+/**
+ * Rewrite legacy endpoints carrying ?filePath= into /t/<ticket>/<endpoint> (other query params kept as-is). // cjk-ok
+ * force=true forces a fresh ticket: the server-side ticket map is cleared on extension reload / dev HMR // cjk-ok
+ * while this page still caches the old ticket (up to 55min), so callers retry after a 403. // cjk-ok
+ */
+export async function ticketedEditorPath(p: string, force = false): Promise<string> {
   const qIdx = p.indexOf("?");
   const qs = new URLSearchParams(qIdx >= 0 ? p.slice(qIdx + 1) : "");
   const path = qIdx >= 0 ? p.slice(0, qIdx) : p;
@@ -160,7 +164,7 @@ export async function ticketedEditorPath(p: string): Promise<string> {
   if (!fp) return p;
   qs.delete("filePath");
   qs.delete("archivePath");
-  const ticket = await ensureEditorTicket(fp);
+  const ticket = await ensureEditorTicket(fp, undefined, force);
   const rest = qs.toString();
   return `/t/${ticket}${path}${rest ? "?" + rest : ""}`;
 }

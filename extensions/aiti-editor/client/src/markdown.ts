@@ -549,12 +549,12 @@ ${fenceRs.length ? fenceShellScript(dark, fenceLangs) : ""}
     var li = cs ? __aitiLineOf(el, x, y) : null;
     if (li && cs) {
       window.parent.postMessage({ type: "aiti-editor-preview-click", blk: blk, kind: "code-line",
-        text: li.text, row: li.row, charOffset: li.off,
+        text: li.text, row: li.row, charOffset: li.off, x: x, y: y,
         srcStart: (+cs) + li.row, srcEnd: (+cs) + li.row }, "*");
       return;
     }
     window.parent.postMessage({ type: "aiti-editor-preview-click", blk: blk, kind: "block",
-      text: el.textContent || "", row: null, charOffset: null,
+      text: el.textContent || "", row: null, charOffset: null, x: x, y: y,
       srcStart: +el.getAttribute("data-src-start"), srcEnd: +el.getAttribute("data-src-end") }, "*");
   }
   // 拦截锚点链接点击：滚到文档内对应标题（不触发父页面导航/AI 窗）

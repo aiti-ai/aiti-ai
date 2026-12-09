@@ -192,7 +192,7 @@ export function HtmlPreviewPane(props: HtmlPreviewPaneProps) {
           frame: fr,
           cwd: p.slice(0, p.lastIndexOf("/")),
           decorateQuote: (q: string) => "@" + p + "\n" + q,
-          caps: { question: false, fileExternalRoots: false },
+          caps: { fileExternalRoots: false },
         });
       }
       if (d.type === PREVIEW_MSG.dismiss) {
