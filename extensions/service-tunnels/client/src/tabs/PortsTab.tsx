@@ -49,6 +49,9 @@ export function PortsTab({
   logsLoading: boolean;
   setLogsLoading: (v: boolean) => void;
   injectEntries: Array<{ port: number; basePath?: string }> | null;
+  /** Deep link: open this ENROLLED (external) row on first mount (the dispatched event fires
+   *  before the listeners exist when the dialog is being opened for the first time). */
+  expandExtOnMount?: number | null;
   toggleInject: (port: number, on: boolean, basePath?: string) => void;
   suffixes: string[];
   currentDomainSuffix: string | null;
@@ -67,7 +70,20 @@ export function PortsTab({
   const directUrl = (port: number, addr: string) => `http://${formatAddrForUrl(addr)}:${port}/`;
   // 外部登记端口：点击展开 → 按需 detect（进程发现 + HTTP 识别）
   const ctrByPort = containerByPort ?? {};
-  const [extExpanded, setExtExpanded] = useState<ReadonlySet<number>>(new Set());
+  const [extExpanded, setExtExpanded] = useState<ReadonlySet<number>>(
+    () => (expandExtOnMount && Number.isFinite(expandExtOnMount) ? new Set([Math.trunc(expandExtOnMount)]) : new Set()),
+  );
+  // Deep-link into an ENROLLED (external) row: ServicesDialog's handler only owns the
+  // discovered-port expansion, so the assistant row (enrolled, not discovered) never opened.
+  useEffect(() => {
+    const onExpand = (e: Event) => {
+      const port = Number((e as CustomEvent<number>).detail);
+      if (!Number.isInteger(port) || port <= 0) return;
+      setExtExpanded((prev) => new Set([...prev, port]));
+    };
+    window.addEventListener("piwe-st-expand-port", onExpand);
+    return () => window.removeEventListener("piwe-st-expand-port", onExpand);
+  }, []);
   const [extDetect, setExtDetect] = useState<Record<number, { loading: boolean; data: { service?: { pid?: number; process?: string; cmdline?: string; addresses?: string[] } | null; identity?: Record<string, unknown> | null } | null }>>({});
   const detectExt = (port: number) => {
     setExtDetect((m) => ({ ...m, [port]: { loading: true, data: m[port]?.data ?? null } }));
