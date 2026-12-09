@@ -28,7 +28,11 @@ export default {
 
   ui: {
     // i18n entries live in server/i18n.ts's I18N constant (incl. ext.displayName / feat.* / it.* static entry keys)
-    clientImmediately: false, // [懒加载 v2] M1 已同步生产，懒化重启用
+    // MUST stay true: this extension's only entry points are client-registered items
+    // (toolbar globe / composerTools / sidebarFooter). With clientImmediately:false the
+    // client never loads on its own, so the host renders no entry at all and the panel is
+    // unreachable from the UI — the operator sees no way in.
+    clientImmediately: true,
     toolbar: [{ id: "ports", label: "i18n:st.ports.label", title: "i18n:st.ports.title", icon: "icons/globe.svg" }],
     // composerTools static placeholder (the composer control row under the chat input, next to
     // the timeline / run-status entries) — lazy zero-bundle entry: the host draws a 32×32 globe
