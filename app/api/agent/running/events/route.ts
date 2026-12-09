@@ -11,6 +11,7 @@ import { getBridgeRunningIds, subscribeBridgeRunning } from "@/lib/session/bridg
 // next refresh. The direct import and addPageEventSink below share one module instance,
 // so the sink sets are guaranteed identical.
 import { addPageEventSink, publishPageEvent } from "@/lib/agent-page-events";
+import { getServerInternetState, onServerInternetChange, startServerInternetMonitor, type ServerInternetState } from "@/lib/server-internet";
 
 export const dynamic = "force-dynamic";
 
@@ -59,7 +60,18 @@ export async function GET(req: Request) {
       const unsubRpc = subscribeRunningSessions(onRunningChange);
       const unsubHandle = subscribeRunningHandles(onRunningChange);
       const unsubBridge = subscribeBridgeRunning(onRunningChange);
-      const unsubscribe = () => { unsubRpc(); unsubHandle(); unsubBridge(); };
+      const unsubscribe = () => { unsubRpc(); unsubHandle(); unsubBridge(); unsubInternet(); };
+
+      // Server-side internet reachability (lib/server-internet.ts): the page's
+      // banner cannot judge the server -> internet leg on its own. Publish the
+      // current state on connect and every change; the monitor starts with the
+      // first SSE connection (its own cadence is 60s healthy / 3-15s backoff).
+      startServerInternetMonitor();
+      const publishInternet = (state: ServerInternetState) => {
+        publishPageEvent("server-internet", { state });
+      };
+      publishInternet(getServerInternetState());
+      const unsubInternet = onServerInternetChange(publishInternet);
 
       // Initial snapshot so the client renders the correct state immediately.
       publishRunning();

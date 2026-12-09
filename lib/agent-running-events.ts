@@ -206,7 +206,7 @@ export function subscribeRunningEvents(listener: Listener): () => void {
         // event-bus extension is deployed) → go through the single bus
         // (dispatch type "running", same transport-level named heartbeat contract); otherwise →
         // plain EventSource (fallback, current behavior).
-        const busSource = getEventBus("/api/agent/running/events", { topic: "running" });
+        const busSource = getEventBus("/api/agent/running/events", { topic: "running", types: ["server-internet"] });
         const source: EventSource | BusEventSource = busSource
           ?? new EventSource(apiUrl("/api/agent/running/events"));
         b!.es = source;
@@ -256,12 +256,20 @@ export function subscribeRunningEvents(listener: Listener): () => void {
           snapshotInFlight = true;
           fetch(apiUrl("/api/agent/running"), { cache: "no-store" })
             .then((r) => (r.ok ? r.json() : null))
-            .then((data: { runningSessionIds?: string[] } | null) => {
+            .then((data: { runningSessionIds?: string[]; serverInternet?: string } | null) => {
               snapshotInFlight = false;
               if (!data || b!.dead) return;
               const frame = { type: "running", runningSessionIds: data.runningSessionIds ?? [] } as RunningFrame;
               b!.listeners.forEach((f) => { try { f("message", frame); } catch { /* subscriber errors must not propagate */ } });
               b!.frameListeners.forEach((f) => { try { f(frame as Record<string, unknown>); } catch { /* noop */ } });
+              // Server-internet alignment on (re)connect: the state lives on the server, and a
+              // subscriber that connects after the last change would otherwise wait for the next
+              // one. The snapshot carries it, so deliver it like a live frame.
+              if (data.serverInternet === "online" || data.serverInternet === "down") {
+                const internetFrame = { type: "server-internet", state: data.serverInternet };
+                b!.listeners.forEach((f) => { try { f("message", internetFrame); } catch { /* noop */ } });
+                b!.frameListeners.forEach((f) => { try { f(internetFrame); } catch { /* noop */ } });
+              }
             })
             .catch(() => { snapshotInFlight = false; /* network failure: silent, fallback polls remain */ });
         };

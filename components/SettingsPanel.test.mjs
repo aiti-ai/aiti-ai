@@ -2,22 +2,25 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 
-const panelSource = await readFile(new URL("./SettingsPanel.tsx", import.meta.url), "utf8");
+// Source-text assertions match with "\n"; a CRLF checkout (core.autocrlf=true) would fail them.
+const readSource = async (url) => (await readFile(url, "utf8")).replace(/\r\n/g, "\n");
+
+const panelSource = await readSource(new URL("./SettingsPanel.tsx", import.meta.url));
 // [first-load chunk governance] section glyphs live in their own module (shared with AppShell)
-const sectionIconSource = await readFile(new URL("./SettingsSectionIcon.tsx", import.meta.url), "utf8");
-const cssSource = await readFile(new URL("../app/settings.css", import.meta.url), "utf8");
-const globalCssSource = await readFile(new URL("../app/globals.css", import.meta.url), "utf8");
-const shellSource = await readFile(new URL("./AppShell.tsx", import.meta.url), "utf8");
+const sectionIconSource = await readSource(new URL("./SettingsSectionIcon.tsx", import.meta.url));
+const cssSource = await readSource(new URL("../app/settings.css", import.meta.url));
+const globalCssSource = await readSource(new URL("../app/globals.css", import.meta.url));
+const shellSource = await readSource(new URL("./AppShell.tsx", import.meta.url));
 // [first-load chunk governance] the panel must stay lazy (render-gated) — never statically imported back
 assert.doesNotMatch(shellSource, /import \{[^}]*SettingsPanel[^}]*\} from "\ .\/SettingsPanel\.tsx"/);
 // The sub-agents panel draws child sessions with the same robot glyph.
-const agentSessionPanelSource = await readFile(new URL("./AgentSessionPanel.tsx", import.meta.url), "utf8");
-const themeSource = await readFile(new URL("../hooks/useTheme.ts", import.meta.url), "utf8");
-const themeOptionsSource = await readFile(new URL("../lib/theme.ts", import.meta.url), "utf8");
-const enSource = await readFile(new URL("../lib/i18n/messages/en.ts", import.meta.url), "utf8");
-const zhSource = await readFile(new URL("../lib/i18n/messages/zh-CN.ts", import.meta.url), "utf8");
-const loginSource = await readFile(new URL("../app/login/page.tsx", import.meta.url), "utf8");
-const stackedDialogSource = await readFile(new URL("../lib/stacked-dialog.ts", import.meta.url), "utf8");
+const agentSessionPanelSource = await readSource(new URL("./AgentSessionPanel.tsx", import.meta.url));
+const themeSource = await readSource(new URL("../hooks/useTheme.ts", import.meta.url));
+const themeOptionsSource = await readSource(new URL("../lib/theme.ts", import.meta.url));
+const enSource = await readSource(new URL("../lib/i18n/messages/en.ts", import.meta.url));
+const zhSource = await readSource(new URL("../lib/i18n/messages/zh-CN.ts", import.meta.url));
+const loginSource = await readSource(new URL("../app/login/page.tsx", import.meta.url));
+const stackedDialogSource = await readSource(new URL("../lib/stacked-dialog.ts", import.meta.url));
 
 test("opens one settings panel from direct sidebar shortcuts", () => {
   assert.match(shellSource, /<SettingsPanelLazy/);
@@ -62,14 +65,14 @@ test("restores the settings section and each list detail selection", async () =>
   assert.match(panelSource, /setLastSettingsSection\(nextSection\)/);
   for (const name of ["ModelsConfig", "SkillsConfig", "AgentsConfig", "PluginsConfig", "McpConfig"]) {
     assert.match(
-      await readFile(new URL(`./${name}.tsx`, import.meta.url), "utf8"),
+      await readSource(new URL(`./${name}.tsx`, import.meta.url)),
       /getLastSettingsSelection/,
     );
   }
 });
 
 test("keeps visited settings sections mounted and contains nested Escape handling", async () => {
-  const modelsSource = await readFile(new URL("./ModelsConfig.tsx", import.meta.url), "utf8");
+  const modelsSource = await readSource(new URL("./ModelsConfig.tsx", import.meta.url));
   assert.match(panelSource, /mountedSections\.has\(id\)/);
   // 合并注：上游手机端"一级一屏"（settings-phone）后，隐藏条件扩为 section !== id || phone.level === "home"。
   assert.match(panelSource, /hidden=\{section !== id( \|\| phone\.level === "home")?\}/);
@@ -107,7 +110,7 @@ test("Settings › MCP offers Trust through the page's trust dialog, which opens
 });
 
 test("closing Settings asks before discarding a model or sub-agent draft", async () => {
-  const panelSource = await readFile(new URL("./SettingsPanel.tsx", import.meta.url), "utf8");
+  const panelSource = await readSource(new URL("./SettingsPanel.tsx", import.meta.url));
   // Every close path reaches onClose, which confirms while a mounted section is dirty.
   assert.match(
     panelSource,
@@ -118,9 +121,9 @@ test("closing Settings asks before discarding a model or sub-agent draft", async
 });
 
 test("signing out removes the stored drafts once the server signed out", async () => {
-  const panelSource = await readFile(new URL("./SettingsPanel.tsx", import.meta.url), "utf8");
+  const panelSource = await readSource(new URL("./SettingsPanel.tsx", import.meta.url));
 // [first-load chunk governance] section glyphs live in their own module (shared with AppShell)
-const sectionIconSource = await readFile(new URL("./SettingsSectionIcon.tsx", import.meta.url), "utf8");
+const sectionIconSource = await readSource(new URL("./SettingsSectionIcon.tsx", import.meta.url));
   assert.match(
     panelSource,
     /if \(!response\.ok\) throw new Error\([^\n]*\);\n(?:\s*\/\/[^\n]*\n)*\s*clearStoredDrafts\(\);\n\s*window\.location\.replace\((?:withBasePath\()?"\/login"\)?\);/,
@@ -147,7 +150,7 @@ test("trusting from Settings › MCP reloads, in place, the other mounted sectio
   for (const name of ["SkillsConfig", "AgentsConfig", "PluginsConfig"]) {
     assert.match(panelSource, new RegExp(`<${name} embedded key=\\{cwd\\} cwd=\\{cwd\\}[^\\n]*? trust=\\{projectTrust\\} `), name);
   }
-  const read = (name) => readFile(new URL(`./${name}.tsx`, import.meta.url), "utf8");
+  const read = (name) => readSource(new URL(`./${name}.tsx`, import.meta.url));
   const [skills, plugins, agents] = await Promise.all(["SkillsConfig", "PluginsConfig", "AgentsConfig"].map(read));
   // Skills and Plugins report "not loaded" and disable the Project scope from the trust at load
   // time: a new decision loads the list again, keeping the selection and update checks; the
