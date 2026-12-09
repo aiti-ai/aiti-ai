@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
+
+const readSource = async (url) => (await readFile(url, "utf8")).replace(/\r\n/g, "\n");
 import test from "node:test";
 import { createJiti } from "jiti";
 
@@ -9,9 +11,9 @@ const { renderToStaticMarkup } = await jiti.import("react-dom/server");
 const { I18nProvider } = await jiti.import("@/hooks/useI18n");
 const { ProjectWorktreePicker, WorktreeRemoveForm } = await jiti.import("./ProjectWorktreePicker.tsx");
 const { SidebarMenuSurface } = await jiti.import("./SidebarMenu.tsx");
-const source = await readFile(new URL("./ProjectWorktreePicker.tsx", import.meta.url), "utf8");
-const css = await readFile(new URL("../app/globals.css", import.meta.url), "utf8");
-const menuCss = await readFile(new URL("../app/sidebar-menu.css", import.meta.url), "utf8");
+const source = await readSource(new URL("./ProjectWorktreePicker.tsx", import.meta.url), "utf8");
+const css = await readSource(new URL("../app/globals.css", import.meta.url), "utf8");
+const menuCss = await readSource(new URL("../app/sidebar-menu.css", import.meta.url), "utf8");
 
 const h = React.createElement;
 const noop = () => {};

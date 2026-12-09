@@ -3,6 +3,8 @@ import { readFile } from "node:fs/promises";
 import test from "node:test";
 import { createJiti } from "jiti";
 
+const readSource = async (url) => (await readFile(url, "utf8")).replace(/\r\n/g, "\n");
+
 const jiti = createJiti(import.meta.url, {
   jsx: { runtime: "automatic" },
   tsconfigPaths: true,
@@ -13,9 +15,9 @@ const { ConfigDetailNavigationContext, ConfigSplitView } = await jiti.import("./
 
 const h = React.createElement;
 const noop = () => {};
-const uiSource = await readFile(new URL("./SettingsUi.tsx", import.meta.url), "utf8");
-const panelSource = await readFile(new URL("./SettingsPanel.tsx", import.meta.url), "utf8");
-const cssSource = await readFile(new URL("../app/settings.css", import.meta.url), "utf8");
+const uiSource = await readSource(new URL("./SettingsUi.tsx", import.meta.url));
+const panelSource = await readSource(new URL("./SettingsPanel.tsx", import.meta.url));
+const cssSource = await readSource(new URL("../app/settings.css", import.meta.url));
 
 const splitView = (navigation) => renderToStaticMarkup(navigation
   ? h(ConfigDetailNavigationContext.Provider, { value: navigation }, h(ConfigSplitView, null, "rows"))

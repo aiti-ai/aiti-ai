@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
+const readSource = async (url) => (await readFile(url, "utf8")).replace(/\r\n/g, "\n");
 import test from "node:test";
 
 // tab-detach v0.6.0: right-panel content dispatch was extracted into TabBody
@@ -15,8 +16,8 @@ import test from "node:test";
 //   2) closed loop of viewerState snapshot restore (key includes viewerRevision +
 //      initialState + onStateChange saving back)
 //   3) closing the panel pauses the watch (the panel host's watchEnabled reads ctx.panelOpen)
-const appShell = await readFile(new URL("./AppShell.tsx", import.meta.url), "utf8");
-const tabBody = await readFile(new URL("./TabBody.tsx", import.meta.url), "utf8");
+const appShell = await readSource(new URL("./AppShell.tsx", import.meta.url));
+const tabBody = await readSource(new URL("./TabBody.tsx", import.meta.url));
 
 function fileContentBlock() {
   const start = appShell.indexOf("{/* [tab-detach v0.6.0] content dispatch extracted into TabBody");

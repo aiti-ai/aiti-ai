@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
+const readSource = async (url) => (await readFile(url, "utf8")).replace(/\r\n/g, "\n");
 import { stripTypeScriptTypes } from "node:module";
 import test from "node:test";
 import vm from "node:vm";
 
-const source = await readFile(new URL("./AppShell.tsx", import.meta.url), "utf8");
+const source = await readSource(new URL("./AppShell.tsx", import.meta.url));
 
 function handleSessionDeletedBody() {
   const start = source.indexOf("  const handleSessionDeleted = useCallback");

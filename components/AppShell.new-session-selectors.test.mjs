@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
+const readSource = async (url) => (await readFile(url, "utf8")).replace(/\r\n/g, "\n");
 import { readFileSync } from "node:fs";
+const readSourceSync = (url) => readFileSync(url, "utf8").replace(/\r\n/g, "\n");
 import test from "node:test";
 
 // Regression protection (2026-09-17 new-session "branch / worktree" selector,
@@ -12,10 +14,10 @@ import test from "node:test";
 //     {abort} goes through the existing throw→notice channel;
 //  3. the rewritten cwd is reported via promoteNewSession to
 //     onSessionCreated (AppShell switches the active workspace).
-const chatWindow = await readFile(new URL("./ChatWindow.tsx", import.meta.url), "utf8");
-const useAgentSession = await readFile(new URL("../hooks/useAgentSession.ts", import.meta.url), "utf8");
-const extTypes = await readFile(new URL("../lib/ext/types.ts", import.meta.url), "utf8");
-const preparers = await readFile(new URL("../hooks/new-session-preparers.ts", import.meta.url), "utf8");
+const chatWindow = await readSource(new URL("./ChatWindow.tsx", import.meta.url));
+const useAgentSession = await readSource(new URL("../hooks/useAgentSession.ts", import.meta.url));
+const extTypes = await readSource(new URL("../lib/ext/types.ts", import.meta.url));
+const preparers = await readSource(new URL("../hooks/new-session-preparers.ts", import.meta.url));
 
 test("slot contract: newSessionSelectors + newSessionPreparers are declared in ExtSlotName/ui declarations/contract map", () => {
   assert.match(extTypes, /"newSessionSelectors"/);
@@ -103,7 +105,7 @@ test("Workspace selector takeover: declared contract + native fallback, staged t
 });
 
 test("the takeover stages like the native selector: setTarget → handleNewSessionWorkspaceChange", () => {
-  const appShell = readFileSync(new URL("./AppShell.tsx", import.meta.url), "utf8");
+  const appShell = readSourceSync(new URL("./AppShell.tsx", import.meta.url));
   // getCwd joined the stub later (codehub staging: extensions can ask for the staged/open cwd)
   assert.match(appShell, /newSessionSvcRef = useRef\(\{ setCwd: \(_path: string\) => \{\}, setTarget: \(_path: string \| null\) => \{\}, getCwd: \(\): string \| null => null \}\)/);
   assert.match(appShell, /newSessionSvcRef\.current\.setTarget = \(path: string \| null\) => \{\n\s+handleNewSessionWorkspaceChange\(/);

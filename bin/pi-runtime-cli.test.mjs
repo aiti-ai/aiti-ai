@@ -111,7 +111,8 @@ test("PATH lookup is the last resort, and a fully missing runtime explains itsel
   const hint = missingRuntimeMessage(tree.root);
   assert.match(hint, /No bundled pi runtime/);
   assert.match(hint, /PI_WEB_PI_CLI/);
-  assert.match(hint, /\.next\/standalone/);
+  // The message lists real paths, so the separator follows the host.
+  assert.match(hint, /\.next[\\/]standalone/);
 });
 
 test("a .js CLI runs under this node; a native/shim CLI is spawned directly", () => {

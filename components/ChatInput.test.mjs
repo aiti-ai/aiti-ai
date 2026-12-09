@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+const readSourceSync = (url) => readFileSync(url, "utf8").replace(/\r\n/g, "\n");
 import test from "node:test";
 import { Script } from "node:vm";
 import { createJiti } from "jiti";
@@ -42,7 +43,7 @@ test("preserves pasted HTML links as Markdown without changing plain text layout
 });
 
 test("streaming Enter queues a follow-up; Alt+Enter is the exact inverse (steer now); empty-input Enter promotes to steer (fork semantics)", () => {
-  const source = ts.createSourceFile("ChatInput.tsx", readFileSync(new URL("./ChatInput.tsx", import.meta.url), "utf8"), ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+  const source = ts.createSourceFile("ChatInput.tsx", readSourceSync(new URL("./ChatInput.tsx", import.meta.url)), ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
   function findHandler(node) {
     if (ts.isVariableDeclaration(node) && node.name.getText(source) === "handleKeyDown") {
       return node.initializer.arguments[0];
@@ -202,7 +203,7 @@ test("file mention insertion uses one native undoable edit", () => {
       ["command", "insertText", "@file "],
     ]);
 
-    const source = readFileSync(new URL("./ChatInput.tsx", import.meta.url), "utf8");
+    const source = readSourceSync(new URL("./ChatInput.tsx", import.meta.url));
     assert.match(source, /insertText\(text: string\)[\s\S]*?replaceTextareaRange\(ta, start, end, sep \+ text\)/);
     assert.match(source, /const applyAtCompletion[\s\S]*?replaceTextareaRange\(ta, atQuery\.start, replaceEnd, insert\.text, insert\.cursorOffset\)/);
   } finally {
@@ -247,7 +248,7 @@ test("file mention insertion falls back to a plain edit when execCommand refuses
 });
 
 test("a plain-text paste the browser dropped is inserted from the event's own text (#1513)", () => {
-  const source = ts.createSourceFile("ChatInput.tsx", readFileSync(new URL("./ChatInput.tsx", import.meta.url), "utf8"), ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+  const source = ts.createSourceFile("ChatInput.tsx", readSourceSync(new URL("./ChatInput.tsx", import.meta.url)), ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
   function findHandler(node) {
     if (ts.isVariableDeclaration(node) && node.name.getText(source) === "handlePaste") {
       return node.initializer.arguments[0];
@@ -307,7 +308,7 @@ test("a plain-text paste the browser dropped is inserted from the event's own te
 });
 
 test("file mention arrows wrap around the match list", () => {
-  const source = ts.createSourceFile("ChatInput.tsx", readFileSync(new URL("./ChatInput.tsx", import.meta.url), "utf8"), ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+  const source = ts.createSourceFile("ChatInput.tsx", readSourceSync(new URL("./ChatInput.tsx", import.meta.url)), ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
   function findHandler(node) {
     if (ts.isVariableDeclaration(node) && node.name.getText(source) === "handleKeyDown") {
       return node.initializer.arguments[0];
@@ -434,7 +435,7 @@ test("ignores a pointer click that reaches Stop's slot just as the run ends", ()
 
   // Stop and Compact share the spot left of the sound toggle, so a double click on Stop
   // put its second click on Compact once the run ended (#1131).
-  const source = readFileSync(new URL("./ChatInput.tsx", import.meta.url), "utf8");
+  const source = readSourceSync(new URL("./ChatInput.tsx", import.meta.url));
   assert.match(source, /useLayoutEffect\(\(\) => \{\s*if \(!isStreaming\) return;\s*return \(\) => \{ runEndedAtRef\.current = performance\.now\(\); \};\s*\}, \[isStreaming\]\);/);
   // 合并适配：Compact 按钮为三态单行（compacting→中止 / queued→取消 / idle→压缩），
   // isCompacting 分支在 handler 内部（语义同上游：isCompacting 时点击=中止压缩）。
@@ -670,7 +671,7 @@ test("caps an upward menu to the visible space above its anchor", () => {
 });
 
 test("file mention menu applies the measured upward height cap", () => {
-  const source = readFileSync(new URL("./ChatInput.tsx", import.meta.url), "utf8");
+  const source = readSourceSync(new URL("./ChatInput.tsx", import.meta.url));
   // Fused guard: fork's at-menu block + upstream's #1678 extension-dialog hide.
   const start = source.indexOf("{atMenuOpen && atQuery !== null && !extensionUiOpen && (() => {");
   assert.notEqual(start, -1);
@@ -683,7 +684,7 @@ test("file mention menu applies the measured upward height cap", () => {
 });
 
 test("file mention menu remeasures when its layout container shifts the anchor", () => {
-  const source = readFileSync(new URL("./ChatInput.tsx", import.meta.url), "utf8");
+  const source = readSourceSync(new URL("./ChatInput.tsx", import.meta.url));
   const start = source.indexOf("function subscribeUpwardMenuMaxHeight");
   assert.notEqual(start, -1);
   const block = source.slice(start, start + 1800);
@@ -736,7 +737,7 @@ test("clears a completed built-in only while its submitted input is unchanged", 
 });
 
 test("locks built-in command submission until it settles", async () => {
-  const sourceText = readFileSync(new URL("./ChatInput.tsx", import.meta.url), "utf8");
+  const sourceText = readSourceSync(new URL("./ChatInput.tsx", import.meta.url));
   const source = ts.createSourceFile("ChatInput.tsx", sourceText, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
   function findCallback(node) {
     if (ts.isVariableDeclaration(node) && node.name.getText(source) === "runBuiltinCommand") {
@@ -819,12 +820,12 @@ test("Enter on pi's built-in /mcp submits it at once; other extension commands s
   assert.equal(submitsSlashCommandOnEnter("/compact", compact, true), false);
   assert.equal(submitsSlashCommandOnEnter("/co", copy, false), false);
 
-  const sourceText = readFileSync(new URL("./ChatInput.tsx", import.meta.url), "utf8");
+  const sourceText = readSourceSync(new URL("./ChatInput.tsx", import.meta.url));
   assert.match(sourceText, /if \(sendShortcut && submitsSlashCommandOnEnter\(value, selectedCommand, isStreaming\)\) \{/);
 });
 
 function chatInputCallback(name, context) {
-  const sourceText = readFileSync(new URL("./ChatInput.tsx", import.meta.url), "utf8");
+  const sourceText = readSourceSync(new URL("./ChatInput.tsx", import.meta.url));
   const source = ts.createSourceFile("ChatInput.tsx", sourceText, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
   function findCallback(node) {
     if (ts.isVariableDeclaration(node) && node.name.getText(source) === name) {
@@ -1132,7 +1133,7 @@ test("[fork] image-warning render-condition pin: attachedImages>0 and the model 
   // is contract injection from the draft-keeper extension (attachedImages props), so this pins
   // the render decision itself to guard against render-logic regressions until the contract is
   // restored.
-  const source = readFileSync(new URL("./ChatInput.tsx", import.meta.url), "utf8");
+  const source = readSourceSync(new URL("./ChatInput.tsx", import.meta.url));
   assert.match(source, /const showImageUnsupportedWarning = \(\n[\s\S]{0,160}?attachedImages\.length > 0[\s\S]{0,160}?!modelSupportsImageInput\(model, modelList\)[\s\S]{0,160}?!imageWarningDismissed/);
   // Reset when images are re-attached in the same session after a manual dismiss (don't swallow later warnings)
   assert.match(source, /if \(attachedImages\.length === 0\) setImageWarningDismissed\(false\);/);
@@ -1156,7 +1157,7 @@ test("context-meter extension seam: buildExtContextSnapshot maps contextUsage an
 });
 
 test("context-meter extension seam: composerTools extra carries data-only context/compact; callbacks go through the composer service (slot-extra callback decoupling, 2026-09-16)", () => {
-  const source = readFileSync(new URL("./ChatInput.tsx", import.meta.url), "utf8");
+  const source = readSourceSync(new URL("./ChatInput.tsx", import.meta.url));
   // The mobile model-info lead slot has exactly 2 render points (expanded input row + InfoSheet
   // model row), sharing the same memo extra
   assert.equal((source.match(/name="modelInfoLead"/g) || []).length, 2, "modelInfoLead should have exactly 2 render points");
@@ -1181,7 +1182,7 @@ test("context-meter extension seam: composerTools extra carries data-only contex
 
 // ── Mobile new-session composer is never collapsed (2026-09 user decision: the welcome page has enough space, no need to collapse the input) ──
 test("mobile new-session collapse fully disabled: foldDisabled derivation + initialization falls back to full + handle/gesture/cycle all guarded", () => {
-  const source = readFileSync(new URL("./ChatInput.tsx", import.meta.url), "utf8");
+  const source = readSourceSync(new URL("./ChatInput.tsx", import.meta.url));
   // derivation: mobile with no session id (welcome page) → collapsing disabled; the render layer consistently uses effectiveBottomMode (always full)
   assert.match(source, /const foldDisabled = isMobile && sessionId == null;/);
   assert.match(source, /const effectiveBottomMode: BottomMode = foldDisabled \? "full" : bottomMode;/);
@@ -1199,7 +1200,7 @@ test("mobile new-session collapse fully disabled: foldDisabled derivation + init
 
 // ── Mobile collapse hint (2026-09 user decision: after collapsing, show a toast guiding a swipe-up to pull out + low-frequency handle pulsing) ──
 test("mobile minimal collapse guidance: entering shows a swipe-up-to-pull-out toast (clickable to expand) + floating handle low-frequency pulse", () => {
-  const source = readFileSync(new URL("./ChatInput.tsx", import.meta.url), "utf8");
+  const source = readSourceSync(new URL("./ChatInput.tsx", import.meta.url));
   // Every entry into minimal (on mobile) triggers the toast, auto-dismissed after 4s; cleanup cancels the timer
   assert.match(source, /if \(!isMobile \|\| effectiveBottomMode !== "minimal" \|\| prev === "minimal"\) return;/);
   assert.match(source, /setCollapseHintVisible\(true\);/);
@@ -1209,7 +1210,7 @@ test("mobile minimal collapse guidance: entering shows a swipe-up-to-pull-out to
   assert.match(source, /onClick=\{\(\) => cycleBottomMode\(\)\}\n\s+title=\{t\("chat\.restoreBottom"\)\}/);
   // The pulse class only goes on the minimal floating handle itself (the toast doesn't pulse), with a reduced-motion fallback
   assert.match(source, /<div className="chat-collapse-handle-breathe">/);
-  const css = readFileSync(new URL("../app/globals.css", import.meta.url), "utf8");
+  const css = readSourceSync(new URL("../app/globals.css", import.meta.url));
   assert.match(css, /@keyframes collapse-handle-breathe/);
   assert.match(css, /chat-collapse-handle-breathe \{\n\s+animation: collapse-handle-breathe 2\.4s ease-in-out infinite;/);
   assert.match(css, /\.chat-collapse-handle-breathe \{\n\s+animation: none !important;/);
@@ -1217,7 +1218,7 @@ test("mobile minimal collapse guidance: entering shows a swipe-up-to-pull-out to
 
 // ── Mobile bottom-row overflow prevention (2026-09-14 user feedback: too many buttons to fit) ──
 test("mobile bottom row pinned to both ends: the model fills the middle space (flex 1 1 0) and the right-side buttons are unaffected by model name length", () => {
-  const source = readFileSync(new URL("./ChatInput.tsx", import.meta.url), "utf8");
+  const source = readSourceSync(new URL("./ChatInput.tsx", import.meta.url));
   // The model wrapper is the only flexible item: it takes all the middle space; name length only affects its own ellipsis truncation
   assert.match(source, /flex: "1 1 0", minWidth: 0, display: "flex"/);
   assert.doesNotMatch(source, /maxWidth: 150/, "the 150px cap would hand the middle space back to flexible gaps (the model no longer fills it)");
@@ -1229,8 +1230,8 @@ test("mobile bottom row pinned to both ends: the model fills the middle space (f
 });
 
 test("only the chat composer offers saving a default model or reasoning level", () => {
-  const chatInputSource = readFileSync(new URL("./ChatInput.tsx", import.meta.url), "utf8");
-  const agentsConfigSource = readFileSync(new URL("./AgentsConfig.tsx", import.meta.url), "utf8");
+  const chatInputSource = readSourceSync(new URL("./ChatInput.tsx", import.meta.url));
+  const agentsConfigSource = readSourceSync(new URL("./AgentsConfig.tsx", import.meta.url));
   assert.match(chatInputSource, /<ModelSelector[\s\S]*?defaultValue=\{defaultModel\}[\s\S]*?onSetDefault=\{onSetDefaultModel\}/);
   // "auto" means "use the default", so it never gets a star of its own.
   assert.match(chatInputSource, /star=\{onSetDefaultThinkingLevel && lvl !== "auto"/);
@@ -1274,7 +1275,7 @@ test("selector rows keep the default star and the floating save button in one gu
 });
 
 test("the live model selector can reapply its current model without changing draft-field selection behavior", () => {
-  const source = ts.createSourceFile("ModelSelector.tsx", readFileSync(new URL("./ModelSelector.tsx", import.meta.url), "utf8"), ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+  const source = ts.createSourceFile("ModelSelector.tsx", readSourceSync(new URL("./ModelSelector.tsx", import.meta.url)), ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
   function findChoose(node) {
     if (ts.isVariableDeclaration(node) && node.name.getText(source) === "choose") return node.initializer;
     return ts.forEachChild(node, findChoose);
@@ -1307,7 +1308,7 @@ test("the live model selector can reapply its current model without changing dra
     assert.deepEqual(calls, [["open", false], ["filter", ""], ...(expected ? [[expected, option.provider, option.modelId]] : [])]);
     assert.deepEqual(focusCalls, ["restore"]); // picking a model always hands focus back
   }
-  assert.match(readFileSync(new URL("./ChatInput.tsx", import.meta.url), "utf8"), /onReselect=\{onModelChange\}/);
+  assert.match(readSourceSync(new URL("./ChatInput.tsx", import.meta.url)), /onReselect=\{onModelChange\}/);
 })
 
 test("filters model options by name, id, provider and provider/id", () => {

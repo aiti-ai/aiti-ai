@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
+
+const readSource = async (url) => (await readFile(url, "utf8")).replace(/\r\n/g, "\n");
 import test from "node:test";
 import { createJiti } from "jiti";
 
@@ -14,9 +16,9 @@ const { SessionTree, sessionRowTitle } = await jiti.import("./SessionTree.tsx");
 const { buildSessionTree, SIDEBAR_ROW_HEIGHTS } = await jiti.import("@/lib/session-tree.ts");
 const { messages: zhCN } = (await jiti.import("@/lib/i18n/messages/zh-CN.ts")).zhCNLocale;
 const { messages: zhTW } = (await jiti.import("@/lib/i18n/messages/zh-TW.ts")).zhTWLocale;
-const source = await readFile(new URL("./SessionTree.tsx", import.meta.url), "utf8");
-const dragSource = await readFile(new URL("../hooks/useGroupDrag.ts", import.meta.url), "utf8");
-const css = await readFile(new URL("../app/sidebar.css", import.meta.url), "utf8");
+const source = await readSource(new URL("./SessionTree.tsx", import.meta.url), "utf8");
+const dragSource = await readSource(new URL("../hooks/useGroupDrag.ts", import.meta.url), "utf8");
+const css = await readSource(new URL("../app/sidebar.css", import.meta.url), "utf8");
 
 const h = React.createElement;
 const MINUTE = 60_000;

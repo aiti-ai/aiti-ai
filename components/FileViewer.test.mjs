@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
+const readSource = async (url) => (await readFile(url, "utf8")).replace(/\r\n/g, "\n");
 import test from "node:test";
 import { createJiti } from "jiti";
 
@@ -19,10 +20,10 @@ const {
 } = await jiti.import("@/lib/file-viewer-source");
 const { HTML_PREVIEW_MAX_BYTES } = await jiti.import("@/lib/file-types");
 
-const source = await readFile(new URL("./FileViewer.tsx", import.meta.url), "utf8");
+const source = await readSource(new URL("./FileViewer.tsx", import.meta.url));
 // Upstream v0.21.0 moved the source-view calculations into lib/file-viewer-source.ts;
 // the merged component consumes them.
-const fileViewerSourceLib = await readFile(new URL("../lib/file-viewer-source.ts", import.meta.url), "utf8");
+const fileViewerSourceLib = await readSource(new URL("../lib/file-viewer-source.ts", import.meta.url));
 
 /**
  * TextFileViewer's source views for a loaded file, without mounting the
