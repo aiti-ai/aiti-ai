@@ -1,5 +1,3 @@
-import type { ProviderUsageId } from "./ids.ts";
-
 // Console-session login registry.
 //
 // Many providers report quota only behind a browser/console session (QwenAI

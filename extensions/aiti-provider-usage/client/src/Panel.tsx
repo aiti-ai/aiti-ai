@@ -281,6 +281,13 @@ function loginRequiredId(message: string): string | undefined {
 function LoginNotice({ loginId, providerName, onLoggedIn }: { loginId: string; providerName?: string; onLoggedIn: () => void }) {
   const [busy, setBusy] = useState(false);
   const [hint, setHint] = useState<string | null>(null);
+  // Stop the handshake cadence when the section unmounts (provider switched,
+  // panel closed) — no orphan timers, no orphan polls.
+  const cancelledRef = useRef(false);
+  useEffect(() => {
+    cancelledRef.current = false;
+    return () => { cancelledRef.current = true; };
+  }, []);
 
   const start = useCallback(async () => {
     if (busy) return;
@@ -311,6 +318,7 @@ function LoginNotice({ loginId, providerName, onLoggedIn }: { loginId: string; p
     }
 
     const tick = async (): Promise<void> => {
+      if (cancelledRef.current) return;
       try {
         const response = await fetch(apiUrl("/api/extensions/aiti-provider-usage/login/poll"), {
           method: "POST",
@@ -325,13 +333,16 @@ function LoginNotice({ loginId, providerName, onLoggedIn }: { loginId: string; p
           return;
         }
         if (result?.status === "none") {
-          setHint(t("providerUsage.loginTimeout"));
-          setBusy(false);
+          if (!cancelledRef.current) {
+            setHint(t("providerUsage.loginTimeout"));
+            setBusy(false);
+          }
           return;
         }
       } catch {
         // Transient poll failure: keep the cadence until the deadline.
       }
+      if (cancelledRef.current) return;
       if (Date.now() > deadline) {
         setHint(t("providerUsage.loginTimeout"));
         setBusy(false);
