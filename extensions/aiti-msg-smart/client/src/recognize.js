@@ -269,8 +269,40 @@ const ENUM_LEADIN = /^(?:请?选择?|选|用|采用|方案|option|choose|pick)\s
 // One enumerated option: short name + a note in any of the bracket styles we protect.
 const BRACKETED_ITEM = /^[\w.\-\u4e00-\u9fff]+\s*(?:[（(][^（()）]*[）)]|【[^【】]*】|「[^「」]*」|《[^《》]*》)$/u;
 
+// "改写、移出仓库还是删除？": the enumerator joins alternatives, not a compound side // cjk-ok
+// of a binary choice — each item gets its own button. Pure-Han items only, so a clause
+// ("把 A" / "B 都改") stays one side and mixed/punctuated lists keep the two-way split. // cjk-ok
+const CJK_CHOICE_ITEM = /^[\u3400-\u4dbf\u4e00-\u9fff]+$/u;
+const CHOICE_ITEM_LEAD = /^(?:把|将|对|给|让|使|然后|随后|同时|一并|并且)/u;
+
+/** "历史文档：改写" → "改写": a short pure-Han topic label before the first option is // cjk-ok
+ *  not one of the alternatives. Mixed content (spaces/Latin/digits) is left alone. */
+function stripChoiceTopic(item) {
+  const m = /^([\u3400-\u4dbf\u4e00-\u9fff]{1,8})[：:]\s*([\u3400-\u4dbf\u4e00-\u9fff]+)$/u.exec(item);
+  return m ? m[2] : item;
+}
+
+/** Top-level 、 alternatives of the side before the choice word; null when the side
+ *  does not read as a bare enumeration (then the caller keeps the two-way split). */
+function enumerateChoice(left) {
+  const mask = protectedMask(left);
+  const items = [];
+  let start = 0;
+  for (let i = 0; i < left.length; i++) {
+    if (mask[i]) continue;
+    if (left[i] === "、") { items.push(left.slice(start, i).trim()); start = i + 1; }
+  }
+  items.push(left.slice(start).trim());
+  if (items.length < 2) return null;
+  items[0] = stripChoiceTopic(items[0]);
+  return items.every((s) => s && s.length <= 12 && CJK_CHOICE_ITEM.test(s) && !CHOICE_ITEM_LEAD.test(s))
+    ? items
+    : null;
+}
+
 /** First top-level choice separator ("A or B" / Chinese choice words). Separators
- *  inside brackets/quotes are skipped, so a nested "or" cannot split a pair. */
+ *  inside brackets/quotes are skipped, so a nested "or" cannot split a choice.
+ *  A "、" enumeration on the left side expands to one alternative per item. */
 function splitAtChoice(text) {
   const mask = protectedMask(text);
   for (let i = 0; i < text.length; i++) {
@@ -280,7 +312,9 @@ function splitAtChoice(text) {
     if (/^or$/iu.test(m[0]) && /[\w\u4e00-\u9fff]/.test(text[i - 1] ?? "")) continue; // store/word
     const a = text.slice(0, i).trim();
     const b = text.slice(i + m[0].length).trim();
-    if (a && b) return [a, b];
+    if (!a || !b) continue;
+    const items = enumerateChoice(a);
+    return items ? [...items, b] : [a, b];
   }
   return null;
 }
@@ -315,15 +349,12 @@ export function detectOptions(seg, labelMax = 12) {
 
   // 1) Explicit choice: "A or B" / Chinese choice words. The separator is only
   //    recognized at top level — a nested "or" inside parentheses must not split.
+  //    "A、B 还是 C" expands to one button per enumerated alternative. // cjk-ok
   const choice = splitAtChoice(t);
   if (choice) {
-    const a = cleanOption(choice[0]);
-    const b = cleanOption(choice[1]);
-    if (a && b && a !== b) {
-      return [
-        { label: truncate(a, maxL), value: a },
-        { label: truncate(b, maxL), value: b },
-      ];
+    const values = choice.map(cleanOption);
+    if (values.length >= 2 && values.every(Boolean) && new Set(values).size === values.length) {
+      return values.map((v) => ({ label: truncate(v, maxL), value: v }));
     }
   }
 
@@ -647,8 +678,12 @@ const BARE_FILE_EXTS =
 // 丢前导 / → 被当相对路径拼 cwd 探测必 404（write 工具行 "file_path": "/home/…" 实证不识别）。
 // 锚放在 MSYS 盘锚之后——单字母首段（/d/）仍先命中盘锚归一化为 D:/；放最后兜底，
 // 前面有普通段时（and/or/x.md）左端先在 'a' 命中普通段，行为不变。
+// 方括号段（2026-12-09）：Next.js 动态路由目录 app/api/sessions/[id]/、[...path]/、 // cjk-ok
+// [[...slug]]/ 此前在 '[' 处截断，只识别出 sessions 目录（消息/卡片里的 route.ts 打不开）。 // cjk-ok
+// 单独一条「整段被方括号包住」的分支（而非把 [] 塞进普通段字符类），Markdown 链接 // cjk-ok
+// 「[docs/plan.md](url)」才不会从 '[' 起吞成一个不存在的前缀候选、挤掉正确的 docs/plan.md。 // cjk-ok
 const PATH_SEG =
-  "(?:~[\\\\/]|\\.[\\\\/]|[A-Za-z]:[\\\\/]|/[A-Za-z][\\\\/]|\\\\\\\\[\\w." + CJK + "-]+[\\\\/][\\w.@" + CJK + "-]+[\\\\/]|[\\w." + CJK + "-]+[\\\\/]|/[\\w." + CJK + "-]+[\\\\/])";
+  "(?:~[\\\\/]|\\.[\\\\/]|[A-Za-z]:[\\\\/]|/[A-Za-z][\\\\/]|\\\\\\\\[\\w." + CJK + "-]+[\\\\/][\\w.@" + CJK + "-]+[\\\\/]|\\[[\\w.@" + CJK + "\\[\\]-]*\\][\\\\/]|[\\w." + CJK + "-]+[\\\\/]|/[\\w." + CJK + "-]+[\\\\/])";
 
 /** Shared candidate normalization for strict/lenient matches: trailing CJK/ASCII
  *  punctuation peel → backslashes to / (char-by-char, UNC \\\\ must survive) → MSYS
@@ -670,7 +705,7 @@ export function extractFilePaths(text) {
   //    ——无尾分隔符的路径无法仅从文本判断文件/目录，isDir 由调用方（probe）修正
   const re = new RegExp(
     "(?:" + PATH_SEG + "+[\\w.@" + CJK + "-]+\\.\\w+" +
-    "|" + PATH_SEG + "{1,}[\\w.@" + CJK + "-]*[\\\\/]?" +
+    "|" + PATH_SEG + "{1,}(?:\\[[\\w.@" + CJK + "\\[\\]-]*\\]|[\\w.@" + CJK + "-]*)[\\\\/]?" +
     "|(?<![A-Za-z0-9_." + CJK + "-])[A-Za-z0-9_." + CJK + "-]+\\.(?:" + BARE_FILE_EXTS + ")\\b)",
     "gu"
   );

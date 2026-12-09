@@ -1558,6 +1558,8 @@ function ToolCallBlock({ block, result, notRun, duration, clock, onOpenSubagent,
   const showWebCard = webCard !== null && !webCardFailed && !isStreamingInput;
   return (
     <div
+      // aiti-msg-smart locates the header's file/command preview through this marker.
+      data-tool-call={block.toolName}
       style={{
         borderRadius: 7,
         overflow: "hidden",
@@ -2646,7 +2648,7 @@ const TOOL_FIELD_BLOCK: CSSProperties = {
 
 function ToolFieldRows({ fields }: { fields: ToolField[] }) {
   return (
-    <table style={{ borderCollapse: "collapse" }}>
+    <table data-tool-fields="" style={{ borderCollapse: "collapse" }}>
       <tbody>
         {fields.map((field) => (
           <tr key={field.key}>
