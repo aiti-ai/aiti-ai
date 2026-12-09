@@ -13,8 +13,10 @@
  *    running + steer injection available → steer() (protocol-specific, may be absent); steer failure → degrade into the local queue
  *    (R9 generalization: message not lost, original turn not interrupted, no double settled); idle → dispatch (provided by the handle;
  *    support only manages the queue — sending is always done by the handle).
- *  - Queue entries carry images ({text, images}, closing the zcode R4 loop); the queue_update wire still carries text only
- *    (the frontend panel need not know about images); recall/remove's entry/removed carry hasImages/images for retrieval and restoration.
+ *  - Queue entries carry images ({text, images}, closing the zcode R4 loop); the queue_update wire carries the text groups
+ *    plus parallel attachment flags (steeringHasImages/followUpHasImages) for the queue-row icons; recall/remove's
+ *    entry/removed carry hasImages/images for retrieval and restoration, and exportEntries() serves the full entries with
+ *    their original images (queueExport / export_queue).
  *  - Independent of the settled-turn ledger: scheduleDrain is called by the handle after settle/finally, idempotent
  *    (no-op while running) — decoupled from each backend's settle timing differences (plan G2).
  *  - rev monotonic version (2026-09-18): the queue_update event and all queueManage results carry the same
@@ -182,11 +184,16 @@ export interface BackendQueueManageReq {
   index?: number;
   targetKind?: "steer" | "followUp";
   text?: string;
+  /** requeue only: attachments of the edited entry (the host's requeue_at forwards them). */
+  images?: QueueTurnImageLike[];
 }
 
 export interface BackendQueueManageResult {
   steering: string[];
   followUp: string[];
+  /** Parallel attachment markers (same indexes as the arrays above) — queue-row icons. */
+  steeringHasImages: boolean[];
+  followUpHasImages: boolean[];
   /**
    * Monotonic version of the queue content (cross-repo contract, consumed by pi-web useAgentSession): incremented after
    * any content change; the queue_update event and queueManage/get_state snapshots carry the same axis from the same source. The frontend uses it to
@@ -199,6 +206,13 @@ export interface BackendQueueManageResult {
   removed?: { id: string; kind: string; text: string; hasImages: boolean; queuedAt: number };
 }
 
+/** Export entry: the panel's attachment viewer and .json export need the original images. */
+export interface BackendQueueExportEntry {
+  kind: "steer" | "followUp";
+  text: string;
+  images?: QueueTurnImageLike[];
+}
+
 export interface BackendQueue {
   /** Prompt-entry routing (the handle calls it only while running; the idle branch lets the steer/followUp capability methods go straight to dispatch). */
   routePrompt(text: string, opts?: BackendQueueRouteOpts): Promise<"dispatched" | "queued" | "steered">;
@@ -207,7 +221,7 @@ export interface BackendQueue {
   /** @capability queueManage (SessionHandle.queueManage is forwarded here directly). */
   queueManage(req: BackendQueueManageReq): Promise<BackendQueueManageResult>;
   /** Server-side steer mirror feed (zcode: steerQueued/steerDrained/steerDiscarded events; other backends may omit feeding). */
-  registerSteer(pendingInputId: string, input: string): void;
+  registerSteer(pendingInputId: string, input: string, images?: QueueTurnImageLike[]): void;
   drainSteer(pendingInputIds: string[]): void;
   clearSteerMirror(): void;
   /** Called by the handle after settle (finally / agent_settled) — idempotent, no-op while running. */
@@ -217,6 +231,10 @@ export interface BackendQueue {
   /** User bubble (message_end role=user, blocks content — the adapter's string defense already tolerates it). */
   userBubble(text: string): void;
   snapshot(): { steering: string[]; followUp: string[] };
+  /** Parallel attachment markers of the snapshot (merged into queue_update and queueManage results). */
+  attachmentFlags(): { steeringHasImages: boolean[]; followUpHasImages: boolean[] };
+  /** Full live queue WITH images (SessionHandle.queueExport; recovery is the host's sidecar). */
+  exportEntries(): { live: BackendQueueExportEntry[]; recovery: BackendQueueExportEntry[] };
   /** Clear pending + mirror + stop pending follow-up turns. */
   dispose(): void;
 }
@@ -226,7 +244,7 @@ export function createBackendQueueSupport(opts: BackendQueueOpts): BackendQueue 
   /** Local followUp queue (with images, R4 closure). */
   let pending: BackendQueueEntry[] = [];
   /** Server-side steer queue mirror (inputs already handed to the backend but not yet drained; full snapshot, read-only display). */
-  let steerMirror: Array<{ pendingInputId: string; input: string }> = [];
+  let steerMirror: Array<{ pendingInputId: string; input: string; images?: QueueTurnImageLike[] }> = [];
   /** Queue content version (emitUpdate is the only mutation outlet, incremented each time; snapshot reads do not increment). */
   let rev = 0;
   let disposed = false;
@@ -252,10 +270,24 @@ export function createBackendQueueSupport(opts: BackendQueueOpts): BackendQueue 
     followUp: pending.map((e) => e.text),
   });
 
+  const attachmentFlags = () => ({
+    steeringHasImages: steerMirror.map((s) => !!(s.images && s.images.length)),
+    followUpHasImages: pending.map((e) => !!(e.images && e.images.length)),
+  });
+
   const emitUpdate = (): void => {
     rev += 1;
-    opts.onEvent({ type: "queue_update", rev, ...snapshot() });
+    opts.onEvent({ type: "queue_update", rev, ...snapshot(), ...attachmentFlags() });
   };
+
+  const exportEntries = () => ({
+    live: [
+      ...steerMirror.map((s) => ({ kind: "steer" as const, text: s.input, ...(s.images?.length ? { images: s.images } : {}) })),
+      ...pending.map((e) => ({ kind: "followUp" as const, text: e.text, ...(e.images?.length ? { images: e.images } : {}) })),
+    ],
+    // Recovery entries live only in the host's crash-recovery sidecar.
+    recovery: [],
+  });
 
   const enqueueFollowUp = (text: string, images?: QueueTurnImageLike[]): void => {
     ensureRestored();
@@ -306,7 +338,7 @@ export function createBackendQueueSupport(opts: BackendQueueOpts): BackendQueue 
 
   const queueManage = async (req: BackendQueueManageReq): Promise<BackendQueueManageResult> => {
     ensureRestored();
-    if (req.action === "list") return { ...snapshot(), rev };
+    if (req.action === "list") return { ...snapshot(), ...attachmentFlags(), rev };
     const kind = req.kind ?? "followUp";
     if (kind === "steer") {
       throw new Error("this entry was already injected into the backend's server-side steer queue (consumed automatically in the current turn's tool gaps); the protocol does not support recall/move; to cancel, stop this turn (stop)");
@@ -339,7 +371,7 @@ export function createBackendQueueSupport(opts: BackendQueueOpts): BackendQueue 
         const text = String(req.text ?? "");
         if (!Number.isInteger(i) || i < 0 || i > pending.length) throw new Error("queue index out of range");
         if (!text.trim()) throw new Error("requeue requires non-empty text");
-        pending.splice(i, 0, { text, queuedAt: Date.now() });
+        pending.splice(i, 0, { text, ...(req.images?.length ? { images: req.images } : {}), queuedAt: Date.now() });
         break;
       }
       case "convert": {
@@ -375,6 +407,7 @@ export function createBackendQueueSupport(opts: BackendQueueOpts): BackendQueue 
     // idle-with-queue edge case (settle already passed after convert/clear): leave it — idle enqueue is the caller's scheduleDrain's job
     return {
       ...snapshot(),
+      ...attachmentFlags(),
       // mutating actions' rev was already incremented in emitUpdate — reading it here yields the post-change version, the same value as the
       // queue_update just emitted; the frontend uses it to order the RPC result against the event stream.
       rev,
@@ -400,9 +433,9 @@ export function createBackendQueueSupport(opts: BackendQueueOpts): BackendQueue 
     };
   };
 
-  const registerSteer = (pendingInputId: string, input: string): void => {
+  const registerSteer = (pendingInputId: string, input: string, images?: QueueTurnImageLike[]): void => {
     if (pendingInputId && input && !steerMirror.some((s) => s.pendingInputId === pendingInputId)) {
-      steerMirror.push({ pendingInputId, input });
+      steerMirror.push({ pendingInputId, input, ...(images?.length ? { images } : {}) });
       emitUpdate();
     }
   };
@@ -464,6 +497,8 @@ export function createBackendQueueSupport(opts: BackendQueueOpts): BackendQueue 
     emitUpdate,
     userBubble,
     snapshot,
+    attachmentFlags,
+    exportEntries,
     dispose,
   };
 }

@@ -553,8 +553,8 @@ class CursorHandle {
   }
 
   /** @capability followUp —— 运行中入本地队列（settle 后自动续轮，可撤回）；空闲等同普通 prompt。 */
-  async followUp(text: string): Promise<void> {
-    await this.q.routePrompt(text, { streamingBehavior: "followUp" });
+  async followUp(text: string, images?: Array<{ data: string; mimeType: string }>): Promise<void> {
+    await this.q.routePrompt(text, { ...(images?.length ? { images: images as never } : {}), streamingBehavior: "followUp" });
   }
 
   /**
@@ -571,6 +571,9 @@ class CursorHandle {
     targetKind?: "steer" | "followUp";
     text?: string;
   }) => this.q.queueManage(req);
+
+  /** @capability queueExport — queued entries with their original images (queue-row attachment viewer/export); recovery is the host's sidecar. */
+  queueExport = () => this.q.exportEntries();
 
   async abort(): Promise<void> {
     if (!this.running || !this.child) return;
