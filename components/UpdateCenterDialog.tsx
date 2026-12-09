@@ -445,7 +445,13 @@ export function UpdateCenterDialog({ cwd, onClose, onSummary }: DialogProps) {
   };
 
   const launchUpdater = useCallback(async (): Promise<boolean> => {
-    const launcher = getExtClientService<() => Promise<unknown>>("aiti-updater.launch");
+    // Prefer launch-and-show: it is the ONE place that decides which address the
+    // operator gets (it probes every candidate from the operator's own browser and
+    // lists the reachable ones). Plain `launch` only starts the assistant, so the
+    // click ends in the summary line and the operator never learns where it went.
+    const show = getExtClientService<() => Promise<unknown>>("aiti-updater.launch-and-show");
+    const plain = getExtClientService<() => Promise<unknown>>("aiti-updater.launch");
+    const launcher = show ?? plain;
     if (!launcher) return false;
     try {
       await launcher();
@@ -606,8 +612,8 @@ export function UpdateCenterDialog({ cwd, onClose, onSummary }: DialogProps) {
   // install form, so its availability (not install.supported) decides whether the
   // app row offers a real action or points at the manual guide.
   const updaterAvailable = useSyncExternalStore(
-    (onChange) => onExtClientServiceChange((key) => { if (key === "aiti-updater.launch") onChange(); }),
-    () => Boolean(getExtClientService("aiti-updater.launch")),
+    (onChange) => onExtClientServiceChange((key) => { if (key === "aiti-updater.launch" || key === "aiti-updater.launch-and-show") onChange(); }),
+    () => Boolean(getExtClientService("aiti-updater.launch-and-show") ?? getExtClientService("aiti-updater.launch")),
     () => false,
   );
 
