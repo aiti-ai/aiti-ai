@@ -6,6 +6,7 @@
  */
 import { useState, useEffect, useRef, useCallback, useMemo } from "react";
 import { apiUrl, editorBase, ensureEditorTicket, ticketedEditorPath, extSvc, getTopicItems, regSvc, t } from "./host-shim.ts";
+import { createTicketedApi } from "./ticket-api";
 import { getCtx, editorRefHolder } from "./env";
 import { ENCODINGS, encDisplay, formatSize, mdSlug, sourceLinesForText, isDarkTheme, describeMonacoError } from "./lib";
 import { detectLanguage, mdFenceDescriptors } from "./registry";
@@ -43,20 +44,10 @@ import {
 // ?filePath= with /t/<short-ticket>/<endpoint> before the request leaves the page — the
 // filesystem path never enters a URL (see host-shim.ts). The literals here are the
 // pre-rewrite API signatures, so the gate cannot see the substitution.
-// 服务端票据 Map 随扩展 reload / dev HMR 清空，而本页仍缓存旧票（最长 55min）—— // cjk-ok
-// 403 "ticket is invalid or expired" 时强制换票重试一次，否则 /raw、/stat、保存会一直失败， // cjk-ok
-// 编辑器停在过期的编辑缓存上（表现为“刷新失败 + 旧版内容”）。 // cjk-ok
-const isExpiredTicket = async (r: Response) => {
-  if (r.status !== 403) return false;
-  const d = await r.clone().json().catch(() => null);
-  return !!d && d.error === "ticket is invalid or expired";
-};
-const api = async (p: string, init?: RequestInit) => {
-  const send = (force: boolean) => ticketedEditorPath(p, force)
-    .then((pp) => fetch(editorBase() + pp, { cache: "no-store", ...init }));
-  const r = await send(false);
-  return (await isExpiredTicket(r)) ? send(true) : r;
-};
+// The call itself (plus its one expired-ticket retry) lives in ticket-api.ts, unit-tested
+// there: the server's ticket map drops on reload / dev HMR while this page still caches old
+// tickets up to 55min, so a 403 must be retried once with a forced-fresh ticket.
+const api = createTicketedApi({ base: editorBase, rewrite: ticketedEditorPath });
 
 // 实时徽标脉冲动画（注入一次）
 if (typeof document !== "undefined" && !document.getElementById("aiti-live-pulse-style")) {
