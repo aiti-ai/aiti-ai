@@ -44,6 +44,12 @@ export async function launchAndShowCandidates(launchUrl: string, ph: Window | nu
     if (host) host.textContent = zh
       ? `正在启动助手… ${s}s${s >= 25 ? "（较慢，可在完成后点『查看详情』看终端输出）" : ""}`
       : `Starting the assistant… ${s}s${s >= 25 ? " (slow — after launch, use 'view details' for the terminal output)" : ""}`;
+    // The expose status line on the main page used to freeze at "exposing…" with no
+    // sign of life while the server waited for the tunnel URL — keep it counting.
+    const stMain = document.getElementById("aiti-expose-status");
+    if (stMain && exposeMode) stMain.textContent = zh
+      ? `⏳ 正在以 ${exposeMode} 方式暴露… ${s}s`
+      : `⏳ exposing via ${exposeMode}… ${s}s`;
   }, 1000);
   try { j = await fetch(launchUrl, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ...(exposeMode ? { exposeMode } : {}), ...(config ? { config } : {}), source: sourcePage }) }).then((r) => r.json()); } catch (e) {
     try { ph?.close(); } catch {}
@@ -93,6 +99,7 @@ export async function launchAndShowCandidates(launchUrl: string, ph: Window | nu
     }, "*");
   } catch { /* opener may be gone */ }
   showCandidateList(j, probed, anyReachable, zh, launchUrl, exposeMode);
+  if (j?.expose?.timedOut) showExposeDetail(j.expose, zh);
   if (j?.cmdSessionId) {
     // the launch output lives in an aiti-cmd terminal session; keep the entry point
     // reachable after success too (the assistant keeps printing there)
@@ -170,6 +177,41 @@ function showLaunchStillStarting(j: any, zh: boolean): void {
 /** Candidate card on the main page: reachable addresses are CLICKABLE LINKS
  *  ("click below to open the upgrade assistant"); unreachable ones stay grayed
  *  with the expose/retry guidance. */
+/** Expose diagnostics panel: why a tunnel/portmap never produced a public URL.
+ *  Shows the bounded-wait trace (what /status reported each tick) plus the boot.log
+ *  tail — the debug surface that the stuck "exposing…" line never had. */
+export function showExposeDetail(expose: any, zh: boolean): void {
+  const box = document.getElementById("aiti-updater-launch-fallback");
+  if (!box) return;
+  const trace = (expose?.trace || []) as string[];
+  const logTail = String(expose?.logTail || "");
+  const wrap = document.createElement("div");
+  wrap.style.cssText = "margin-top:12px;padding:10px 12px;border:1px solid var(--danger,#b91c1c);border-radius:8px;background:var(--bg-panel)";
+  const head = document.createElement("div");
+  head.style.cssText = "font-weight:600;color:var(--danger,#b91c1c);font-size:13px";
+  head.textContent = zh
+    ? `✗ 暴露失败：${expose?.mode || "?"} 在 ${expose?.waitedSec ?? "?"} 秒内没有拿到公网地址`
+    : `✗ Expose failed: ${expose?.mode || "?"} produced no public URL within ${expose?.waitedSec ?? "?"}s`;
+  wrap.appendChild(head);
+  const detail = document.createElement("div");
+  detail.style.cssText = "margin-top:8px;font-size:12px;font-family:var(--mono,monospace);white-space:pre-wrap;color:var(--text-muted,#8b949e);max-height:220px;overflow:auto";
+  detail.textContent = [
+    trace.length ? (zh ? "探测记录：" : "Probe trace:") + "\n" + trace.join("\n") : "",
+    logTail ? (zh ? "启动日志尾部：" : "boot.log tail:") + "\n" + logTail : "",
+    expose?.logPath ? (zh ? "日志文件：" : "log file:") + " " + expose.logPath : "",
+  ].filter(Boolean).join("\n\n");
+  wrap.appendChild(detail);
+  const bar = document.createElement("div");
+  bar.style.cssText = "margin-top:8px;display:flex;gap:8px;justify-content:flex-end";
+  const copy = document.createElement("button");
+  copy.textContent = zh ? "复制详情" : "Copy details";
+  copy.style.cssText = "cursor:pointer;background:transparent;border:1px solid var(--border);padding:4px 10px;border-radius:6px;font-size:12px";
+  copy.onclick = () => { void navigator.clipboard?.writeText(detail.textContent || ""); };
+  bar.appendChild(copy);
+  wrap.appendChild(bar);
+  box.appendChild(wrap);
+}
+
 export function showCandidateList(j: any, probed: any[], anyReachable: boolean, zh: boolean, launchUrl?: string, exposeMode?: string): void {
   try { document.getElementById("aiti-updater-launch-fallback")?.remove(); } catch {}
   const sortW = (u: any) => (u.browserOk ? 0 : 1) || (u.source === "browser-host" ? 0 : u.source === "nic" ? 1 : 2);
