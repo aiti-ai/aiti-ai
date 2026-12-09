@@ -44,7 +44,7 @@ export default function register(ctx: Record<string, unknown>) {
     // 队列面板（完整 UI）
     if (enabled) ctx.registerItems?.("queuePanel", [{ id: "panel", render: QueuePanelSlot }]);
     // composerTools 行导入入口（与压缩/导入同排；队列空时回到底部控制行而非孤零零浮在上方）
-    ctx.registerItems?.("composerTools", [{ id: "import", render: QueueImportButton }]);
+    ctx.registerItems?.("composerTools", [{ id: "import", render: QueueImportButton, meta: { label: "i18n:chat.queueImport" } }]);
   };
   applyFeature();
   ctx.onFeatureChange?.(applyFeature);

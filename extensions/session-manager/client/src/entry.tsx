@@ -632,7 +632,7 @@ export default function register(ctx: Record<string, unknown>) {
     const features = typeof ctx.getFeatures === "function" ? ctx.getFeatures() : {};
     const enabled = features["behavior.composer-archive"] !== false;
     ctx.disposeItems?.("composerTools", ["archive"]);
-    if (enabled) ctx.registerItems?.("composerTools", [{ id: "archive", render: ComposerArchiveButton }]);
+    if (enabled) ctx.registerItems?.("composerTools", [{ id: "archive", render: ComposerArchiveButton, meta: { label: "i18n:sm.composerArchiveShort" } }]);
   };
   applyComposerArchive();
   ctx.onFeatureChange?.(applyComposerArchive);

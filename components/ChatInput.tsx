@@ -40,7 +40,7 @@ import { AnsiText } from "./AnsiText.tsx";
 import { ImagePreview } from "./ImagePreview.tsx";
 import { ForkNewIcon } from "./SidebarIcons.tsx";
 import { ExtensionWidgets } from "./ExtensionWidgets.tsx";
-import { useChatHooks, ExtSlot, registerChatSend, useExtSlotItems, ExtItemBoundary, registerExtClientService, getExtClientService, onExtClientServiceChange } from "@/components/ExtSlots";
+import { useChatHooks, ExtSlot, registerChatSend, useExtSlotItems, ExtItemBoundary, registerExtClientService, getExtClientService, onExtClientServiceChange, SHEET_ACTION_CHIP_STYLE } from "@/components/ExtSlots";
 import { hasExtRender } from "@/lib/ext-ui-store";
 import { HOST_COMPOSER_SERVICE } from "@/lib/ext/host-ui-contract";
 
@@ -6585,17 +6585,19 @@ const ChatInputInner = forwardRef<ChatInputHandle, Props>(function ChatInput({
                   <ExtensionWidgets widgets={extensionWidgets} />
                 </SheetSection>
               )}
-              {/* v4 bottom action area: core-fixed (📷 camera / 📄 files / /
-                  commands) + the full composerTools slot (git-trace timeline /
-                  queue-keeper import / plan chip — same extra and items as
-                  desktop). Sticky: if the rows above ever overflow the sheet
-                  (short viewport / expanded extension panels), these buttons
-                  stay pinned at the bottom edge instead of scrolling away. */}
+              {/* v4 bottom action area: one uniform icon+label chip row — the
+                  core entries (camera / files / commands, short labels: a phone
+                  sheet has no room for "Attach files") plus the full
+                  composerTools slot (git-trace timeline / queue-keeper import /
+                  toolbox / ports / archive). The slot is rendered `labeled`, so
+                  an extension entry declaring a short meta.label gets the same
+                  chip frame instead of a bare icon button. Sticky: if the rows
+                  above overflow the sheet, the row stays pinned at the bottom. */}
               <div style={{ position: "sticky", bottom: 0, zIndex: 1, background: "var(--bg-panel)", display: "flex", alignItems: "center", gap: 8, padding: "12px 14px 14px", flexWrap: "wrap", borderTop: "1px solid color-mix(in srgb, var(--border) 60%, transparent)" }}>
                 <button
                   type="button"
                   onClick={() => { setInfoSheetOpen(false); requestAnimationFrame(() => cameraInputRef.current?.click()); }}
-                  style={{ display: "inline-flex", alignItems: "center", gap: 6, padding: "8px 14px", background: "var(--bg)", border: "1px solid var(--border)", borderRadius: 9, color: "var(--text)", cursor: "pointer", fontSize: 13, fontWeight: 600 }}
+                  style={SHEET_ACTION_CHIP_STYLE}
                 >
                   <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z" /><circle cx="12" cy="13" r="4" /></svg>
                   {t("chat.camera")}
@@ -6603,10 +6605,10 @@ const ChatInputInner = forwardRef<ChatInputHandle, Props>(function ChatInput({
                 <button
                   type="button"
                   onClick={() => { setInfoSheetOpen(false); requestAnimationFrame(() => anyFileInputRef.current?.click()); }}
-                  style={{ display: "inline-flex", alignItems: "center", gap: 6, padding: "8px 14px", background: "var(--bg)", border: "1px solid var(--border)", borderRadius: 9, color: "var(--text)", cursor: "pointer", fontSize: 13, fontWeight: 600 }}
+                  style={SHEET_ACTION_CHIP_STYLE}
                 >
                   <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" /><polyline points="14 2 14 8 20 8" /></svg>
-                  {t("chat.attachFiles")}
+                  {t("chat.attachFilesShort")}
                 </button>
                 <button
                   type="button"
@@ -6615,12 +6617,12 @@ const ChatInputInner = forwardRef<ChatInputHandle, Props>(function ChatInput({
                     setInputValue("/");
                     requestAnimationFrame(() => { const ta = textareaRef.current; if (!ta) return; ta.focus(); ta.setSelectionRange(1, 1); });
                   }}
-                  style={{ display: "inline-flex", alignItems: "center", gap: 6, padding: "8px 14px", background: "var(--bg)", border: "1px solid var(--border)", borderRadius: 9, color: "var(--text)", cursor: "pointer", fontSize: 13, fontWeight: 600 }}
+                  style={SHEET_ACTION_CHIP_STYLE}
                 >
                   <span style={{ fontFamily: "var(--font-mono)", fontWeight: 700 }}>/</span>
-                  {t("chat.insertCommand")}
+                  {t("chat.insertCommandShort")}
                 </button>
-                <ExtSlot name="composerTools" extra={{ sessionId, cwd, streaming: isStreaming, context: extSeamContext, compact: extSeamCompact, isMobile: true }} />
+                <ExtSlot labeled name="composerTools" extra={{ sessionId, cwd, streaming: isStreaming, context: extSeamContext, compact: extSeamCompact, isMobile: true }} />
               </div>
             </div>
           </>

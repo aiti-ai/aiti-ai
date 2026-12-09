@@ -12,7 +12,7 @@
  */
 "use client";
 
-import { Component, createElement, memo, forwardRef, createContext, useContext, useReducer, useImperativeHandle, useId, useEffect, useLayoutEffect, useRef, useState, useCallback, useMemo, useSyncExternalStore, type ReactNode } from "react";
+import { Component, createElement, memo, forwardRef, createContext, useContext, useReducer, useImperativeHandle, useId, useEffect, useLayoutEffect, useRef, useState, useCallback, useMemo, useSyncExternalStore, type CSSProperties, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { apiUrl } from "@/lib/base-path";
 import { getSessionSnapshot } from "@/lib/pi-web-session-store";
@@ -1656,12 +1656,57 @@ function ExtComposerIconButton({ item }: { item: ExtUiItemRegistered }) {
   );
 }
 
+/** Mobile "+" sheet bottom action row: the shared chip frame for the host-owned
+ *  camera / files / commands entries. ExtComposerChip lays the extension items out
+ *  in the same frame, so the whole row reads as one uniform icon+label list. */
+export const SHEET_ACTION_CHIP_STYLE: CSSProperties = {
+  display: "inline-flex", alignItems: "center", gap: 6,
+  height: 34, padding: "0 12px",
+  background: "var(--bg)", border: "1px solid var(--border)", borderRadius: 9,
+  color: "var(--text)", fontSize: 12.5, fontWeight: 600,
+  whiteSpace: "nowrap", cursor: "pointer", flexShrink: 0,
+};
+
+/** Extension entry laid out as the same icon+label chip (mobile sheet only).
+ *  The item keeps full control of its own button (render runs untouched); the
+ *  host only supplies the frame, the short `meta.label` text and a click forwarder
+ *  so tapping the label (the widest part of the chip) triggers the button too. */
+function ExtComposerChip({ item, currentSession, extra }: {
+  item: ExtUiItemRegistered;
+  currentSession?: { id: string; cwd: string; name?: string; firstMessage?: string } | null;
+  extra?: Record<string, unknown>;
+}) {
+  const shellRef = useRef<HTMLSpanElement>(null);
+  const label = translateExtItemText(item.extId, item.meta?.label);
+  if (!label) return hasExtRender(item)
+    ? <item.render currentSession={currentSession} {...extra} />
+    : <ExtComposerIconButton item={item} />;
+  return (
+    <span
+      ref={shellRef}
+      onClick={(e) => {
+        // Clicks landing on the item's own control keep their handler; only the
+        // chip padding / label forward to it (whole chip tappable on phones).
+        if ((e.target as HTMLElement).closest?.("button, a, input, select, textarea, [role='button']")) return;
+        shellRef.current?.querySelector<HTMLElement>("button, a, [role='button']")?.click();
+      }}
+      style={{ ...SHEET_ACTION_CHIP_STYLE, gap: 2, padding: "0 11px 0 5px" }}
+    >
+      {hasExtRender(item)
+        ? <item.render currentSession={currentSession} {...extra} />
+        : <ExtComposerIconButton item={item} />}
+      <span style={{ fontSize: 12.5, fontWeight: 600, color: "var(--text)", whiteSpace: "nowrap" }}>{label}</span>
+    </span>
+  );
+}
+
 export function ExtSlot<S extends ExtSlotName>({
   name,
   currentSession = null,
   extra,
   only,
   placement,
+  labeled,
 }: {
   name: S;
   currentSession?: { id: string; cwd: string; name?: string; firstMessage?: string } | null;
@@ -1679,6 +1724,11 @@ export function ExtSlot<S extends ExtSlotName>({
    *  majority). One ExtSlot instance per placement; unfiltered instances
    *  render every item (old behavior). */
   placement?: "top" | "bottom";
+  /** Mobile "+" sheet bottom action row: wrap every item that declares a short
+   *  `meta.label` in the uniform chip frame (icon + text) instead of leaving bare
+   *  32px icon buttons next to the labelled core entries. Desktop rows never set
+   *  this — they keep the icon-only control row. */
+  labeled?: boolean;
 }) {
   const items = useExtSlotItems(name)
     // render is optional: declarative toolbar items are rendered by the host, and so are
@@ -1695,9 +1745,11 @@ export function ExtSlot<S extends ExtSlotName>({
   // One render helper for both wrapping modes: registered items mount their own component,
   // declarative composerTools items fall back to the host-drawn icon button.
   const renderItem = (it: ExtUiItemRegistered) =>
-    hasExtRender(it)
-      ? <it.render currentSession={currentSession} {...(extra as Record<string, unknown>)} />
-      : <ExtComposerIconButton item={it} />;
+    labeled
+      ? <ExtComposerChip item={it} currentSession={currentSession} extra={extra as Record<string, unknown>} />
+      : hasExtRender(it)
+        ? <it.render currentSession={currentSession} {...(extra as Record<string, unknown>)} />
+        : <ExtComposerIconButton item={it} />;
   // Framework-level extension identity stamping: only for "dialog-class"
   // slots (dialogs/pages, both position:fixed overlays), each item is wrapped
   // in a display:contents div stamped with

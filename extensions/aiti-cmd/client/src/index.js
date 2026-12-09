@@ -182,6 +182,6 @@ export default function register(ctx) {
   ctx.registerItems("terminalDock", [{ id: "workspace-terminal", render: tabs.WorkspaceTerminalHost }]);
   // composerTools: always-visible run-status entry (desktop icon row / mobile ＋ sheet bottom)
   try {
-    ctx.registerItems("composerTools", [{ id: "aiti-cmd-running-entry", render: RunningEntry, meta: { label: t("cmd.app.entry.title") } }]);
+    ctx.registerItems("composerTools", [{ id: "aiti-cmd-running-entry", render: RunningEntry, meta: { label: t("cmd.app.entry.label"), title: t("cmd.app.entry.title") } }]);
   } catch (e) { /* old host without the slot */ }
 }
