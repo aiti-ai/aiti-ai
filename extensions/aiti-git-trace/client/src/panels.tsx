@@ -19,7 +19,16 @@ import {
   panelStyle, btnStyle, chipStyle, inputStyle, scrollLayerStyle, badgeStyle, fmtTime,
 } from "./common";
 import { toAbsPath } from "./trace-files-row.pure";
+import { DirectoryPicker } from "./directory-picker";
 import { uiAlert, uiConfirm } from "@aiti-ai/ext-shared/ui-dialogs";
+
+function FolderSvg() {
+  return (
+    <svg width={13} height={13} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth={1.3} strokeLinejoin="round" aria-hidden>
+      <path d="M1.5 3h4l1.5 2h7.5v7.5h-13z" />
+    </svg>
+  );
+}
 
 function RefreshSvg() {
   return (
@@ -52,6 +61,7 @@ function renderWatch(props?: any, face?: string): any { bindSession(props);
   const [nogit, setNogit] = useState(false);
   const [loose, setLoose] = useState<{ allowed: boolean; reason: string } | null>(null);
   const [addPath, setAddPath] = useState("");
+  const [pickerFor, setPickerFor] = useState<null | "cwd" | "add">(null);
   const [persist, setPersist] = useState(true);
   const [msg, setMsg] = useState("");
   const [cleanupArm, setCleanupArm] = useState(false);
@@ -82,8 +92,8 @@ function renderWatch(props?: any, face?: string): any { bindSession(props);
     const r = await apiPost("/workspace", { key, ...next });
     if (r.ok) { setConfig(r.config); setMsg(t("gt.watch.saved")); setTimeout(() => setMsg(""), 1500); }
   }
-  async function addWatchPath() {
-    const p = addPath.trim();
+  async function addWatchPath(explicit?: string) {
+    const p = (explicit ?? addPath).trim();
     if (!p || !config) return;
     const r = await apiPost("/watch/resolve", { path: p });
     const entry: WatchPath = {
@@ -142,6 +152,9 @@ function renderWatch(props?: any, face?: string): any { bindSession(props);
       ) : null}
       <div style={{ display: "flex", gap: 6, marginBottom: 8 }}>
         <input style={inputStyle} value={cwd} onChange={(e: any) => setCwd(e.target.value)} placeholder="cwd…" />
+        <button style={{ ...btnStyle, padding: "3px 8px" }} title={t("directoryPicker.selectDirectory")} aria-label={t("directoryPicker.selectDirectory")} onClick={() => setPickerFor("cwd")}>
+          <FolderSvg/>
+        </button>
         <button style={btnStyle} onClick={resolve}>resolve</button>
       </div>
       {config ? (
@@ -189,7 +202,10 @@ function renderWatch(props?: any, face?: string): any { bindSession(props);
           <div style={{ display: "flex", gap: 6, marginBottom: 8 }}>
             <input style={inputStyle} value={addPath} onChange={(e: any) => setAddPath(e.target.value)}
               placeholder={t("gt.watch.placeholder")} />
-            <button style={btnStyle} onClick={addWatchPath}>{t("gt.watch.add")}</button>
+            <button style={{ ...btnStyle, padding: "3px 8px" }} title={t("directoryPicker.selectDirectory")} aria-label={t("directoryPicker.selectDirectory")} onClick={() => setPickerFor("add")}>
+              <FolderSvg/>
+            </button>
+            <button style={btnStyle} onClick={() => addWatchPath()}>{t("gt.watch.add")}</button>
           </div>
           {(config.paths || []).length === 0 ? <div style={{ opacity: 0.7 }}>{t("gt.watch.empty")}</div> : null}
           <div style={{ borderTop: "1px solid var(--border,#eee)", paddingTop: 8, marginTop: 4 }}>
@@ -228,6 +244,18 @@ function renderWatch(props?: any, face?: string): any { bindSession(props);
         </div>
       ) : <div style={{ opacity: 0.7 }}>resolve cwd → …</div>}
       </div>
+      {pickerFor ? (
+        <DirectoryPicker
+          initialPath={(pickerFor === "add" ? addPath.trim() : cwd.trim()) || wsRoot || cwd.trim() || undefined}
+          onCancel={() => setPickerFor(null)}
+          onSelect={(p: string) => {
+            const target = pickerFor;
+            setPickerFor(null);
+            if (target === "cwd") { setCwd(p); void resolve(p); }
+            else { setAddPath(p); void addWatchPath(p); }
+          }}
+        />
+      ) : null}
     </>
   );
   // dock v3 分面：floating = 浮窗壳（仅左栏可选、无 default）；docked:sidebar-explorer = 左栏 section
