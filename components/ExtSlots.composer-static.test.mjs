@@ -50,9 +50,13 @@ test("manifest contract: composerTools is a declarable ui slot", () => {
   assert.match(registrySrc, /"composerTools"/, "UI_SLOT_KEYS lists composerTools so static declarations register");
 });
 
-test("service-tunnels ships a lazy two-stage composer entry", () => {
-  // Laziness is the reason for the placeholder: no bundle work before the first click.
-  assert.match(serviceTunnelsEntry, /clientImmediately: false/);
+test("service-tunnels ships a two-stage composer entry", () => {
+  // Two-stage entry: the manifest declares a zero-bundle placeholder (same id as the client
+  // registration) and the client takes over rendering once it materializes. The client is now
+  // materialized eagerly (clientImmediately + prefetchOnIdle) because a lazy-only entry left the
+  // panel unreachable on packaged installs — the placeholder contract itself is unchanged.
+  assert.match(serviceTunnelsEntry, /clientImmediately: true/);
+  assert.match(serviceTunnelsEntry, /prefetchOnIdle: true/);
   assert.match(
     serviceTunnelsEntry,
     /composerTools: \[\{ id: "ports-entry", label: "i18n:st\.ports\.label", title: "i18n:st\.ports\.title", icon: "icons\/globe\.svg" \}\]/,
@@ -60,8 +64,9 @@ test("service-tunnels ships a lazy two-stage composer entry", () => {
   );
   // The registered item must reuse the exact id (otherwise a second button appears) and must
   // expose meta.onClick, which is what the static forwarder runs after materialization.
+  // meta.label is the SHORT phone-sheet chip caption (st.ports.chip), not the long label.
   assert.match(serviceTunnelsClient, /ctx\.registerItems\("composerTools", \[\{\n\s+id: "ports-entry",\n\s+render: ComposerButton,/);
-  assert.match(serviceTunnelsClient, /meta: \{ label: "i18n:st\.ports\.label", title: "i18n:st\.ports\.title", onClick: \(\) => openDialog\("ports"\) \}/);
+  assert.match(serviceTunnelsClient, /meta: \{ label: "i18n:st\.ports\.chip", title: "i18n:st\.ports\.title", onClick: \(\) => openDialog\("ports"\) \}/);
   // The real button opens the same dialog / reflects the open state.
   const composer = serviceTunnelsClient.slice(serviceTunnelsClient.indexOf("function ComposerButton"));
   const body = composer.slice(0, composer.indexOf("\n  }\n"));
