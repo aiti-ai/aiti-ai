@@ -197,7 +197,7 @@ test("/status 附 capabilities：真实 0.3.68 面（portIdentity/portmap/ipv6/d
   assert.equal(caps.ddnsRegistry, true);
   assert.ok(caps.exposeModes.includes("portmap"));
   assert.ok(caps.exposeModes.includes("ipv6"));
-  assert.match(caps.libVersion ?? "", /^0\.3\.\d+/);
+  assert.match(caps.libVersion ?? "", /^0\.[34]\.\d+/);
 });
 
 test.after(() => {

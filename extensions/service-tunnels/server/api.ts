@@ -426,7 +426,9 @@ export async function handleApi(req: Request, ctx: ExtApiContextLike): Promise<R
         // as SERVICE_TUNNELS_CONFIG / SERVICE_TUNNELS_CACHE — the CLI's own default is
         // ~/.config/service-tunnels, a different store from pi-web's data dir, so params
         // saved in this panel would otherwise be invisible to them.
-        dirs: { configDir: st.dirs.configDir, cacheDir: st.dirs.cacheDir },
+        // optional chaining: a partial/mocked st (and an older library) must not turn
+        // /status into a 500 — callers treat a missing `dirs` as "no override".
+        dirs: st.dirs ? { configDir: st.dirs.configDir, cacheDir: st.dirs.cacheDir } : null,
         providers,
         providerOrder: st.auth.providerOrder(),
         defaultProvider: st.auth.defaultProvider(),
