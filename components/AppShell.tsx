@@ -140,7 +140,7 @@ import { registerHostApi } from "@/lib/ext/host-api";
 import { HOST_UI_SERVICE } from "@/lib/ext/host-ui-contract";
 import { openImageInEditorViewer } from "./editor-image-preview.ts";
 import { ProjectTrustDialog, type ProjectTrustFailure } from "./ProjectTrustDialog.tsx";
-import { BackendConnBanner } from "./BackendConnBanner.tsx";
+import { ConnectionBanner } from "./ConnectionBanner.tsx";
 // 上游 SessionSidebarControl/SelectSessionOptions 仅类型引用：组件本体走下方
 // SessionSidebarLazy 动态加载（接管态不进主包），type-only import 运行时擦除、无打包代价。
 import type { SelectSessionOptions, SessionSidebarControl } from "./SessionSidebar.tsx";
@@ -2481,6 +2481,10 @@ const renderAgentsBadge = (badge: { count: number; running: boolean }, mobile: b
   const handleSessionIdCanonicalized = useCallback((previousId: string, canonicalId: string) => {
     sessionSourceRef.current = "canonicalized";
     setSelectedSession((s) => (s && s.id === previousId ? { ...s, id: canonicalId } : s));
+    // A fork handoff waiting on this session must follow the id, or initialPrompt's
+    // strict match drops the draft the handoff consumed (external backends canonicalize
+    // their provisional row id before the copy finishes loading).
+    setPendingQuotePrompt((prev) => (prev && prev.sessionId === previousId ? { ...prev, sessionId: canonicalId } : prev));
     if (new URLSearchParams(window.location.search).get("session") === previousId) {
       replaceLocationIfChanged(router, `?session=${encodeURIComponent(canonicalId)}`, { scroll: false });
     }
@@ -6947,9 +6951,9 @@ const renderAgentsBadge = (badge: { count: number; running: boolean }, mobile: b
     {/* Restart recovery UI is owned by the aiti-recovery extension via the dialogs
         slot (defork B3, sole-owner); the scanning/orchestration machinery
         (running-journal / queue-store) stays in core. */}
-    {/* Backend disconnect/restore banner: prompts "please refresh" during a backend
-        restart window (SSE broker liveness check; renders null when connected) */}
-    <BackendConnBanner />
+    {/* Connection banner: device offline > server unreachable > backend restarting
+        (SSE broker liveness; renders null when everything is reachable) */}
+    <ConnectionBanner />
     <ExtSlot name="dialogs" extra={{ onSelectSession: handleSelectSession, newSessionCwd: effectiveNewSessionCwd }}
       currentSession={selectedSession ? { id: selectedSession.id, cwd: selectedSession.cwd, name: selectedSession.name, firstMessage: selectedSession.firstMessage } : null} />
     {exportDialogOpen && selectedSession && (

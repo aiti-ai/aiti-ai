@@ -61,6 +61,12 @@ export interface GetEventBusOptions {
   /** Dispatch type (bus topic). Defaults to being derived from route: /api/xxx/y → "xxx-y". */
   topic?: string;
   /**
+   * Extra frame types carried on the same topic subscription (the bus filters
+   * per connection by frame type). The running channel uses it for
+   * `server-internet`, whose frames ride the same page-wise SSE.
+   */
+  types?: string[];
+  /**
    * Pre-action before the bus is ready (e.g. the agent-session attach POST — channels with
    * connection side effects must complete server-side registration before the subscription
    * takes effect). On failure a startup_error frame is delivered via onmessage
@@ -219,7 +225,7 @@ export function getEventBus(route: string, opts: GetEventBusOptions = {}): BusEv
       // session-manager health clock recovers in sync). Before the fix the bus client swallowed
       // this frame, causing a close+connect teardown of the page-wide shared SSE every 75s and
       // triggering fallback polling.
-      const sub = busSlot.subscribeTopics(handler, [topic], onStatus, () => {
+      const sub = busSlot.subscribeTopics(handler, [...new Set([topic, ...(opts.types ?? [])])], onStatus, () => {
         try { emitNamed(BUS_FRAME_HEARTBEAT, "{}"); } catch { /* subscriber exceptions don't propagate */ }
       });
       off = sub.off;

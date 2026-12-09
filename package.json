@@ -64,6 +64,8 @@
     "lint": "eslint .",
     "test:terminal": "node e2e/terminal.mjs",
     "test:e2e": "node e2e/run.mjs",
+    "demo:network": "node scripts/network-demo.mjs",
+    "test:e2e:internet": "node scripts/e2e-server-internet.mjs",
     "test": "node --experimental-strip-types --test --test-force-exit \"app/**/*.test.mjs\" \"bin/**/*.test.mjs\" \"components/**/*.test.mjs\" \"hooks/**/*.test.mjs\" \"lib/**/*.test.mjs\" \"public/**/*.test.mjs\" \"scripts/**/*.test.mjs\"",
     "prepack": "node scripts/sanitize-npm-package.mjs",
     "check:pi-plugin-pins": "node scripts/check-pi-plugin-pins.mjs",

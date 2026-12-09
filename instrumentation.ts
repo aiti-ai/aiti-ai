@@ -88,6 +88,12 @@ export async function register(): Promise<void> {
     const { ensureRunningBroadcast } = await import("@/lib/running-broadcast");
     ensureRunningBroadcast();
 
+    // Server-internet reachability: same wiring shape as the running set (bus-deployed pages
+    // never connect to /api/agent/running/events directly, so a publisher tied to that route's
+    // lifecycle would never run). Must start after the bus takeover. See lib/server-internet.ts.
+    const { ensureServerInternetBroadcast } = await import("@/lib/server-internet");
+    ensureServerInternetBroadcast();
+
     // Restart recovery P0: boot scan — the previous process's running set migrates into the interrupted set + bootId rolls.
     // GET /api/agent/recovery/interrupted consumes that set afterwards (file-level validation happens at GET time).
     const { bootRollRunningJournal } = await import("@/lib/running-journal");

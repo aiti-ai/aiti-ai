@@ -17,6 +17,12 @@ export interface HttpProxySettingsResponse {
   sources: { http: string; https: string };
 }
 
+/** Settings › General's server-internet probe override; `url: null` means the built-in endpoints. */
+export interface NetworkProbeSettingsResponse {
+  url: string | null;
+  defaultUrls: string[];
+}
+
 /** Code mode's one choice (ADR 0006): Automatic writes nothing, Always on adds `+codemode` to the global defaultTools. */
 export type McpCodemodePreference = "automatic" | "always";
 
