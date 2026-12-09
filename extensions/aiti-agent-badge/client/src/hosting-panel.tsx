@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "re
 import { ensureReadability, agentMeta, agentShort } from "./agent-meta";
 import { fetchBackendUsage, localizeText, type AgentDirectoryInfo, type BackendUsage, type HostingController, type HostingInfo, type HostingMode, type HostingModeOption } from "./hosting-client";
 import { ensureMaterialized, getLocale, onExtSvcChange, openFolder, showToast, t, extSvc } from "./host-shim";
+import { dirKindLabel, fmtBytes, fmtDuration, lastSegment, startClock } from "./badge-format";
 
 function tOr(key: string, fallback: string): string {
   const value = t(key);
@@ -70,43 +71,6 @@ function PidValue(props: { pid: number; hint: string }) {
   );
 }
 
-const DAY_MS = 86_400_000;
-
-/** Compact duration: `3d 4h`, `2h 5m`, `5m`, `9s`. */
-function fmtDuration(ms: number): string {
-  const seconds = Math.max(0, Math.floor(ms / 1000));
-  const days = Math.floor(seconds / 86_400);
-  const hours = Math.floor((seconds % 86_400) / 3600);
-  const minutes = Math.floor((seconds % 3600) / 60);
-  if (days > 0) return `${days}d ${hours}h`;
-  if (hours > 0) return `${hours}h ${minutes}m`;
-  if (minutes > 0) return `${minutes}m`;
-  return `${seconds}s`;
-}
-
-function fmtBytes(bytes: number): string {
-  if (bytes >= 1024 ** 3) return `${(bytes / 1024 ** 3).toFixed(1)} GB`;
-  return `${Math.max(1, Math.round(bytes / 1024 / 1024))} MB`;
-}
-
-/** Time of day for a start within the last day; date + time otherwise. */
-function startClock(startedAt: number): string {
-  const date = new Date(startedAt);
-  const time = date.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" });
-  return Date.now() - startedAt < DAY_MS ? time : `${date.toLocaleDateString(undefined, { month: "2-digit", day: "2-digit" })} ${time}`;
-}
-
-function lastSegment(path: string): string {
-  const parts = path.replace(/[\\/]+$/, "").split(/[\\/]/);
-  return parts[parts.length - 1] || path;
-}
-
-function dirKindLabel(kind: AgentDirectoryInfo["kind"]): string {
-  const key = `badge.dir.${kind}`;
-  const value = t(key);
-  return !value || value === key ? kind : value;
-}
-
 /** PID row with the process's start time, uptime and RSS appended inline;
  * full details live in the row tooltip. Uptime ticks locally (no network). */
 function PidRow(props: {
@@ -157,7 +121,7 @@ function PidRow(props: {
 /** Last path segment only; the type and full path stay in the tooltip. */
 function DirectoryChip(props: { dir: AgentDirectoryInfo; onOpened: () => void }) {
   const name = lastSegment(props.dir.path);
-  const title = `${dirKindLabel(props.dir.kind)} — ${props.dir.path}`;
+  const title = `${dirKindLabel(props.dir.kind, t)} — ${props.dir.path}`;
   return (
     <button
       type="button"
