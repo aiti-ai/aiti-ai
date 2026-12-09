@@ -4,7 +4,7 @@
  */
 import { useState, useEffect, useRef, useLayoutEffect, useCallback } from "react";
 import { createPortal } from "react-dom";
-import { t } from "./host-shim";
+import { t, getExtService } from "./host-shim";
 import {
   store, useStore, panelOpen, kanbanOpen,
   refreshRunning, refreshSessions, refreshWorkspaces, refreshProjectSessions, getProjectSessionsTarget,
@@ -164,6 +164,9 @@ export function SidebarEntry() {
   );
 }
 
+const INITIAL_LIST_LIMIT = 12;
+const LIST_LOAD_STEP = 12;
+
 /**
  * 侧栏「Sessions」按钮的下拉菜单（快速切换 running 会话）。
  * 默认只列运行中的会话；底部「打开全部会话」回到完整 All Sessions 面板。
@@ -181,7 +184,11 @@ export function SidebarSessionsMenu(props: {
   const [, setOptTick] = useState(0);
   useEffect(() => subscribePendingRemovals(() => setOptTick((v) => v + 1)), []);
   const boxRef = useRef<HTMLDivElement>(null);
+  const listRef = useRef<HTMLDivElement>(null);
   const [pos, setPos] = useState<{ left: number; top: number } | null>(null);
+  // The list is fully in memory (store.sessions); scroll-to-load only renders it in batches.
+  const [limit, setLimit] = useState(INITIAL_LIST_LIMIT);
+  const [showBackToTop, setShowBackToTop] = useState(false);
 
   // 外部点击/Esc 关闭；触发按钮自身用 data-attr 豁免（否则 mousedown 先关、
   // onClick 再 toggle 会把刚关掉的下拉又打开）。
@@ -217,25 +224,49 @@ export function SidebarSessionsMenu(props: {
     setPos({ left, top });
   }, [props.anchor]);
 
-  // 下拉列表：运行中优先 + 最近完成补齐，最多 8 条。运行中按最近活跃倒序；
-  // 已结束按结束时间（modified）倒序。外部 agent 会话/归档不参与（pi-web:open-session 只认 pi）。
+  // Dropdown list: running first, then recently completed (external-agent rows included),
+  // INITIAL_LIST_LIMIT rows at first and LIST_LOAD_STEP more on scroll.
+  // Running is sorted by last activity; completed by modified — the same order as the sidebar.
   const sessionsAll = (s.sessions as any[]).filter((x: any) => !hidePendingRow(x));
   const byRecent = (a: any, b: any) => String(b.modified ?? "").localeCompare(String(a.modified ?? ""));
   const running = sessionsAll.filter((x) => s.running.has(x.id)).sort(byRecent);
   const completed = sessionsAll
-    .filter((x) => !s.running.has(x.id) && !x.archived && (!x.agent || x.agent === "pi"))
+    .filter((x) => !s.running.has(x.id) && !x.archived)
     .sort(byRecent);
-  const runningShown = running.slice(0, 8);
-  const completedShown = completed.slice(0, Math.max(0, 8 - runningShown.length));
+  const runningShown = running.slice(0, limit);
+  const completedShown = completed.slice(0, Math.max(0, limit - runningShown.length));
   const list = [...runningShown, ...completedShown];
+  const hasMore = running.length + completed.length > list.length;
 
-  const pick = (id: string) => {
+  const onListScroll = (e: React.UIEvent<HTMLDivElement>) => {
+    const el = e.currentTarget;
+    setShowBackToTop(el.scrollTop > 120);
+    if (!hasMore) return;
+    if (el.scrollHeight - el.scrollTop - el.clientHeight < 48) {
+      setLimit((n) => n + LIST_LOAD_STEP);
+    }
+  };
+
+  const backToTop = () => {
+    const el = listRef.current;
+    if (!el) return;
+    try { el.scrollTo({ top: 0, behavior: "smooth" }); } catch { el.scrollTop = 0; }
+  };
+
+  const pick = (row: any) => {
     props.onClose();
     // Yield before opening: a full-screen/maximized All Sessions panel would hide the switch.
     collapsePanelIfCovering();
-    // 复用宿主 pi-web:open-session 通道：AppShell 按 id 从 /api/sessions 解析并
-    // 走 handleSelectSession（SPA 内切换，无整页跳转）。
-    try { window.dispatchEvent(new CustomEvent("pi-web:open-session", { detail: { id } })); } catch { /* 非 DOM 环境 */ }
+    // Same entry point as a sidebar row click (host handleSelectSession): a composite
+    // external id is first offered to the main chat route for provider takeover; on
+    // failure useAgentSession dispatches pi-web:session-unopenable and session-manager
+    // opens the read-only viewer. Do not pre-emptively fall back to openExtViewer here.
+    const select = getExtService<{ get: (name: string) => unknown }>("pi-web.ui")
+      ?.get?.("onSelectSession") as ((s: any) => void) | undefined;
+    if (select) { select(row); return; }
+    // Older hosts without the pi-web.ui service: fall back to the id event channel
+    // (AppShell resolves meta, then selects).
+    try { window.dispatchEvent(new CustomEvent("pi-web:open-session", { detail: { id: row.id } })); } catch { /* non-DOM env */ }
   };
 
   const rowStyle: React.CSSProperties = {
@@ -254,7 +285,7 @@ export function SidebarSessionsMenu(props: {
       onClick={(e) => e.stopPropagation()}
       style={{
         position: "fixed", left: pos?.left ?? props.anchor.left, top: pos?.top ?? props.anchor.bottom + 4,
-        width: 300, maxHeight: "min(70vh, 520px)", display: "flex", flexDirection: "column",
+        width: 300, maxHeight: "min(76vh, 560px)", display: "flex", flexDirection: "column",
         background: "var(--bg-panel)", border: "1px solid var(--border)", borderRadius: 9,
         boxShadow: "0 8px 30px rgba(0,0,0,0.35)", zIndex: 2147483000,
         overflow: "hidden",
@@ -265,7 +296,7 @@ export function SidebarSessionsMenu(props: {
         <span style={{ fontWeight: 600, letterSpacing: "0.02em" }}>{t("sm.runningSessions")}</span>
         <span style={{ marginLeft: "auto", fontSize: 10, color: "var(--text-dim)" }}>{runningShown.length}{completedShown.length > 0 ? ` +${completedShown.length}` : ""}</span>
       </div>
-      <div style={{ flex: 1, overflowY: "auto", padding: "2px 4px 4px", minHeight: 0 }}>
+      <div ref={listRef} onScroll={onListScroll} style={{ flex: 1, overflowY: "auto", padding: "2px 4px 4px", minHeight: 0 }}>
         {list.length === 0 ? (
           <div style={{ padding: "16px 10px", fontSize: 11, color: "var(--text-dim)", textAlign: "center" }}>{t("sm.noRunning")}</div>
         ) : list.map((x, i) => {
@@ -277,7 +308,7 @@ export function SidebarSessionsMenu(props: {
                 <div style={{ padding: "6px 10px 3px", fontSize: 10, color: "var(--text-dim)", letterSpacing: "0.03em" }}>{t("sm.recent")}</div>
               )}
               <button
-                onClick={() => pick(x.id)}
+                onClick={() => pick(x)}
                 onMouseEnter={(e) => { e.currentTarget.style.background = "var(--bg-hover)"; }}
                 onMouseLeave={(e) => { e.currentTarget.style.background = "none"; }}
                 style={rowStyle}
@@ -300,6 +331,29 @@ export function SidebarSessionsMenu(props: {
           );
         })}
       </div>
+      {showBackToTop && (
+        <button
+          type="button"
+          title={t("sm.backToTop")}
+          aria-label={t("sm.backToTop")}
+          onClick={backToTop}
+          onMouseEnter={(e) => { e.currentTarget.style.background = "var(--bg-selected)"; e.currentTarget.style.color = "var(--accent)"; }}
+          onMouseLeave={(e) => { e.currentTarget.style.background = "var(--bg-panel)"; e.currentTarget.style.color = "var(--text-muted)"; }}
+          style={{
+            position: "absolute", right: 10, bottom: 46, zIndex: 1,
+            width: 28, height: 28, padding: 0, borderRadius: "50%",
+            display: "flex", alignItems: "center", justifyContent: "center",
+            background: "var(--bg-panel)", border: "1px solid var(--border)",
+            boxShadow: "0 2px 8px rgba(0,0,0,0.35)", color: "var(--text-muted)",
+            cursor: "pointer",
+          }}
+        >
+          <svg width={14} height={14} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+            <path d="M12 19V5" />
+            <path d="m5 12 7-7 7 7" />
+          </svg>
+        </button>
+      )}
       <div style={{ borderTop: "1px solid var(--border)", padding: 4 }}>
         <button
           onClick={() => { props.onClose(); panelOpen.onOpen(); }}
