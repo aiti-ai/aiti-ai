@@ -638,7 +638,7 @@ export interface ChatInputHandle {
   pasteText: (text: string) => void;
   insertIfEmpty: (content: string) => void;
   replaceMessage: (message: UserMessage) => void;
-  prependText: (text: string) => void;
+  prependText: (text: string, images?: Array<{ data: string; mimeType: string }>) => void;
   appendText: (text: string) => void;
   addImages: (files: File[]) => void;
   expandQueue?: () => void;
