@@ -91,47 +91,146 @@ function readTrimmed(file: string): string {
   }
 }
 
-function runQuiet(command: string, args: string[], timeout = 3000): string {
+const PATH_SEPARATOR = process.platform === "win32" ? ";" : ":";
+
+function runQuiet(command: string, args: string[], timeout = 3000, extraPath = ""): string {
+  const env = extraPath ? { ...process.env, PATH: [process.env.PATH, extraPath].filter(Boolean).join(PATH_SEPARATOR) } : process.env;
   try {
-    return execFileSync(command, args, { encoding: "utf-8", stdio: ["ignore", "pipe", "ignore"], timeout }).trim();
+    return execFileSync(command, args, { encoding: "utf-8", stdio: ["ignore", "pipe", "ignore"], timeout, env }).trim();
   } catch {
     return "";
   }
 }
 
-function machineFingerprint(): Buffer {
-  const machineId = readTrimmed("/etc/machine-id") || readTrimmed("/var/lib/dbus/machine-id");
-  const parts: string[] = [];
-  if (machineId) parts.push(machineId);
-  for (const key of ["product_uuid", "product_serial", "board_serial"]) {
-    const file = `/sys/class/dmi/id/${key}`;
-    // The CLI falls back to dmidecode whenever the sysfs read yields nothing
-    // (missing file or unreadable), so mirror that to keep fingerprints equal.
-    let value = existsSync(file) ? readTrimmed(file) : "";
-    if (!value) value = runQuiet("dmidecode", ["-s", key.replace(/_/gu, "-")]);
-    if (value) parts.push(value);
+/**
+ * Fingerprint candidates, tried in order when decrypting the CLI store.
+ *
+ * The CLI derives its key from whatever its own PATH resolves (a terminal
+ * session), while this extension runs under systemd/launchd with a trimmed
+ * PATH. Rather than guess, hash the same segments under a few plausible
+ * environments and accept the first one that authenticates:
+ *   1. inherited PATH      — matches a CLI launched from a normal shell here
+ *   2. inherited + sbin    — macOS keeps ioreg/sysctl in /usr/sbin
+ *   3. no exec sources     — hosts where every probe is unavailable
+ */
+export function fingerprintCandidates(): Buffer[] {
+  const envs = ["", "/usr/sbin:/sbin", "/usr/sbin:/sbin:/usr/local/sbin:/usr/local/bin"];
+  const seen = new Set<string>();
+  const out: Buffer[] = [];
+  const push = (parts: string[]): void => {
+    if (!parts.length) return;
+    const digest = crypto.createHash("sha256").update(parts.join("|")).digest();
+    const hex = digest.toString("hex");
+    if (seen.has(hex)) return;
+    seen.add(hex);
+    out.push(digest);
+  };
+  for (const extraPath of envs) {
+    push(
+      collectFingerprintParts({
+        platform: process.platform,
+        read: readTrimmed,
+        exec: (command, args) => runQuiet(command, args, 3000, extraPath),
+        arch: machineName,
+      }),
+    );
   }
-  const ifconfig = runQuiet("ifconfig", []);
-  const macs = [...ifconfig.matchAll(/([0-9a-f]{2}(?::[0-9a-f]{2}){5})/gi)]
+  push(
+    collectFingerprintParts({
+      platform: process.platform,
+      read: readTrimmed,
+      exec: () => "",
+      arch: machineName,
+    }),
+  );
+  return out;
+}
+
+/** First non-virtual MAC address in `ifconfig` / `ipconfig /all` output. */
+function firstMac(output: string): string {
+  const macs = [...output.matchAll(/([0-9a-f]{2}(?::[0-9a-f]{2}){5})/gi)]
     .map((match) => match[1].toLowerCase())
     .filter((mac) => {
       const first = Number.parseInt(mac.split(":")[0], 16);
       return !(first & 1) && !(first & 2) && mac !== "00:00:00:00:00:00";
     })
     .sort();
-  if (macs.length) parts.push(macs[0]);
-  const arch = (() => {
-    try {
-      const value = typeof os.machine === "function" ? os.machine() : "";
-      if (value) return value;
-    } catch {
-      // Fall through to the arch mapping below.
+  return macs[0] ?? "";
+}
+
+export interface FingerprintSources {
+  platform: string;
+  /** Reads a small text file, "" when unavailable. */
+  read: (file: string) => string;
+  /** Runs one fixed command (no shell), "" on failure. */
+  exec: (command: string, args: string[]) => string;
+  /** uname-style machine name (os.machine / arch mapping). */
+  arch: () => string;
+}
+
+/**
+ * Mirror the qianwen CLI's per-platform fingerprint inputs, in its exact order:
+ *   linux  : machine-id, product_uuid, product_serial, board_serial, MAC, arch
+ *   win32  : MachineGuid, CSProduct UUID, ProcessorId, MAC, arch
+ *   darwin : IOPlatformUUID, IOPlatformSerialNumber, cpu brand, kern.uuid, MAC, arch
+ * Exported for tests (the io is injected).
+ */
+export function collectFingerprintParts(sources: FingerprintSources): string[] {
+  const parts: string[] = [];
+  if (sources.platform === "linux") {
+    const machineId = sources.read("/etc/machine-id") || sources.read("/var/lib/dbus/machine-id");
+    if (machineId) parts.push(machineId);
+    for (const key of ["product_uuid", "product_serial", "board_serial"]) {
+      // dmidecode is the CLI's fallback whenever the sysfs read yields nothing.
+      let value = sources.read(`/sys/class/dmi/id/${key}`);
+      if (!value) value = sources.exec("dmidecode", ["-s", key.replace(/_/gu, "-")]);
+      if (value) parts.push(value);
     }
-    // `os.machine()` returns uname-style names; map Node's arch when unavailable.
-    const mapped: Record<string, string> = { x64: "x86_64", arm64: "aarch64", arm: "armv7l", ia32: "i686" };
-    return mapped[process.arch] ?? process.arch;
-  })();
+    const mac = firstMac(sources.exec("ifconfig", []));
+    if (mac) parts.push(mac);
+  } else if (sources.platform === "win32") {
+    const guid = /MachineGuid\s+REG_SZ\s+(\S+)/u.exec(
+      sources.exec("reg", ["query", "HKLM\\SOFTWARE\\Microsoft\\Cryptography", "/v", "MachineGuid"]),
+    )?.[1]?.trim();
+    if (guid) parts.push(guid);
+    const uuid = /UUID=(.+)/u.exec(sources.exec("wmic", ["csproduct", "get", "UUID", "/value"]))?.[1]?.trim();
+    if (uuid) parts.push(uuid);
+    const cpu = /ProcessorId=(.+)/u.exec(sources.exec("wmic", ["cpu", "get", "ProcessorId", "/value"]))?.[1]?.trim();
+    if (cpu) parts.push(cpu);
+    const mac = firstMac(sources.exec("ipconfig", ["/all"]));
+    if (mac) parts.push(mac);
+  } else if (sources.platform === "darwin") {
+    const ioreg = sources.exec("ioreg", ["-rd1", "-c", "IOPlatformExpertDevice"]);
+    const uuid = /"IOPlatformUUID"\s*=\s*"([^"]+)"/u.exec(ioreg)?.[1];
+    if (uuid) parts.push(uuid);
+    const serial = /"IOPlatformSerialNumber"\s*=\s*"([^"]+)"/u.exec(ioreg)?.[1];
+    if (serial) parts.push(serial);
+    const brand = sources.exec("sysctl", ["-n", "machdep.cpu.brand_string"]);
+    if (brand) parts.push(brand);
+    const kern = sources.exec("sysctl", ["-n", "kern.uuid"]);
+    if (kern) parts.push(kern);
+    const mac = firstMac(sources.exec("ifconfig", []));
+    if (mac) parts.push(mac);
+  }
+  const arch = sources.arch();
   if (arch) parts.push(arch);
+  return parts.filter(Boolean);
+}
+
+function machineName(): string {
+  try {
+    const value = typeof os.machine === "function" ? os.machine() : "";
+    if (value) return value;
+  } catch {
+    // Fall through to the arch mapping below.
+  }
+  const mapped: Record<string, string> = { x64: "x86_64", arm64: "aarch64", arm: "armv7l", ia32: "i686" };
+  return mapped[process.arch] ?? process.arch;
+}
+
+/** Diagnostic helper (first candidate fingerprint). */
+export function machineFingerprint(): Buffer {
+  const parts = collectFingerprintParts({ platform: process.platform, read: readTrimmed, exec: runQuiet, arch: machineName });
   if (!parts.length) throw new Error("Cannot collect machine fingerprint information.");
   return crypto.createHash("sha256").update(parts.join("|")).digest();
 }
@@ -143,15 +242,18 @@ function decryptCliFile(file: string): Record<string, unknown> | undefined {
   const nonce = Buffer.from(raw.nonce, "base64");
   const ciphertext = Buffer.from(raw.ciphertext, "base64");
   if (salt.length !== 32 || nonce.length !== 12 || ciphertext.length <= 16) return undefined;
-  const key = crypto.pbkdf2Sync(machineFingerprint(), salt, 260_000, 32, "sha256");
-  const decipher = crypto.createDecipheriv("aes-256-gcm", key, nonce);
-  decipher.setAuthTag(ciphertext.subarray(ciphertext.length - 16));
-  try {
-    const plain = Buffer.concat([decipher.update(ciphertext.subarray(0, ciphertext.length - 16)), decipher.final()]).toString("utf8");
-    return JSON.parse(plain) as Record<string, unknown>;
-  } catch {
-    return undefined;
+  for (const fingerprint of fingerprintCandidates()) {
+    const key = crypto.pbkdf2Sync(fingerprint, salt, 260_000, 32, "sha256");
+    const decipher = crypto.createDecipheriv("aes-256-gcm", key, nonce);
+    decipher.setAuthTag(ciphertext.subarray(ciphertext.length - 16));
+    try {
+      const plain = Buffer.concat([decipher.update(ciphertext.subarray(0, ciphertext.length - 16)), decipher.final()]).toString("utf8");
+      return JSON.parse(plain) as Record<string, unknown>;
+    } catch {
+      // Wrong candidate: try the next environment.
+    }
   }
+  return undefined;
 }
 
 function readCliAccessToken(): QwenaiAuth | undefined {

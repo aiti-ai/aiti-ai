@@ -71,3 +71,49 @@ test("notes a non-active subscription status", () => {
 test("rejects empty payloads", () => {
   assert.throws(() => normalizeQwenaiReport({}, ctx), /no Token Plan data/i);
 });
+const { collectFingerprintParts } = await import("./qianwenai-auth.ts");
+
+test("collects Linux fingerprint inputs in the CLI's order", () => {
+  const parts = collectFingerprintParts({
+    platform: "linux",
+    read: (file) => (file.endsWith("machine-id") ? "MACHINE-ID" : ""),
+    exec: (cmd, args) => (cmd === "dmidecode" && args[1] === "product-uuid" ? "DMI-UUID" : ""),
+    arch: () => "x86_64",
+  });
+  assert.deepEqual(parts, ["MACHINE-ID", "DMI-UUID", "x86_64"]);
+});
+
+test("collects win32 fingerprint inputs (ipconfig MAC stays out: CLI regex only matches colon form)", () => {
+  const parts = collectFingerprintParts({
+    platform: "win32",
+    read: () => "",
+    exec: (cmd, args) => {
+      if (cmd === "reg") return "    MachineGuid    REG_SZ    1a2b3c4d";
+      if (cmd === "wmic") return args[0] === "csproduct" ? "UUID=CS-UUID" : "ProcessorId=CPU-ID";
+      if (cmd === "ipconfig") return "Physical Address. . . . . . . . . : 00-15-5D-01-02-03";
+      return "";
+    },
+    arch: () => "x86_64",
+  });
+  assert.deepEqual(parts, ["1a2b3c4d", "CS-UUID", "CPU-ID", "x86_64"]);
+});
+
+test("collects darwin fingerprint inputs including a real MAC", () => {
+  const parts = collectFingerprintParts({
+    platform: "darwin",
+    read: () => "",
+    exec: (cmd, args) => {
+      if (cmd === "ioreg") return '"IOPlatformUUID" = "PLAT-UUID"\n"IOPlatformSerialNumber" = "SERIAL"';
+      if (cmd === "sysctl") return args[1] === "machdep.cpu.brand_string" ? "Apple M2" : "KERN-UUID";
+      if (cmd === "ifconfig") return "ether 00:1a:2b:3c:4d:5e";
+      return "";
+    },
+    arch: () => "arm64",
+  });
+  assert.deepEqual(parts, ["PLAT-UUID", "SERIAL", "Apple M2", "KERN-UUID", "00:1a:2b:3c:4d:5e", "arm64"]);
+});
+
+test("degrades to the arch segment when no platform source is available", () => {
+  const parts = collectFingerprintParts({ platform: "freebsd", read: () => "", exec: () => "", arch: () => "x86_64" });
+  assert.deepEqual(parts, ["x86_64"]);
+});
