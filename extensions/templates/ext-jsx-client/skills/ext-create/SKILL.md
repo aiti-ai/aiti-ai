@@ -92,7 +92,7 @@ curl -X POST {basePath}/api/extensions/reload
 
 ### 8.（可选）AI 帮助点
 
-`skills/index.json` 列你的 skill 名；每个 `skills/<name>/SKILL.md`（frontmatter：`name/title/summary/placeholder/outputs/action`，正文是给 AI 读的手册，可用 `{basePath}` 拼 API 路径）。index.ts 声明 `ai: { manage: true, ... }` 后 aiti-helper 自动聚合。已装扩展的帮助点可用 `GET {basePath}/api/extensions/aiti-helper/helpers` 查看（含 demo 的 demo-selfcheck/demo-humor 可作例子）。
+`skills/index.json` 列你的 skill 名；每个 `skills/<name>/SKILL.md`（frontmatter：`name/title/summary/placeholder/outputs/action`，正文是给 AI 读的手册，可用 `{basePath}` 拼 API 路径）。index.ts 声明 `ai: { manage: true, ... }` 后 aiti-helper 自动聚合。已装扩展的帮助点可用 `GET {basePath}/api/extensions/aiti-helper/helpers` 查看（含 demo 的 demo-selfcheck/demo-humor 可作例子）。随扩展分发时补 `title.en`/`summary.en`/`placeholder.en` 与同目录 `SKILL.en.md`（英文正文、无 frontmatter），英文界面下 ai-helper 注入它。
 
 ## 坑速查（模板已踩平，勿回退）
 

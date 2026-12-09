@@ -120,6 +120,9 @@ curl -X POST {basePath}/api/extensions/reload
 index.ts 声明 `ai: { manage: true, intro, skills: "skills" }` 后 aiti-helper 自动聚合。
 已装扩展的帮助点可 `GET {basePath}/api/extensions/aiti-helper/helpers` 查看（含 demo 的 demo-selfcheck/demo-humor 可作例子）。
 
+**双语文案（随扩展分发的帮助点必做）**：frontmatter 补 `title.en` / `summary.en` / `placeholder.en`（前端展示用），
+正文另存同目录 `SKILL.en.md`（纯正文、无 frontmatter）——英文界面下 ai-helper 注入它的路径；缺省回落 `SKILL.md` 并提示 AI 用英文回答。
+
 ## 坑速查（模板已踩平，勿回退）
 
 1. **vite 默认 classic JSX** → 必须 `esbuild.jsx: "automatic"`，否则产物 `React.createElement` + React 未定义。

@@ -52,7 +52,7 @@ action:
 |---|---|---|---|
 | ① 运行时权威模型库（**用户上网查到的权威数据写这里**） | `~/.pi/agent/models-store.json` | 向导反填第一内置源 + pi-models-combo 引擎运行时合并；**用户级，写即生效（刷新页面即可见）** | 用户/AI |
 | ② 已配置模型 | `~/.pi/agent/models.json`（或配置的 modelsPath） | 用户已配置的 provider 模型条目（含手动补的参数） | 向导保存时写入 |
-| ③ 扩展源码目录（改后需 deploy） | `pi-web-ext/aiti-model-wizard/catalog/models.dev.json`（models.dev 快照）+ `china-catalog.json`（国内厂商：中文名/注册/token/api 类型/已知模型清单） | 随扩展发布的出厂数据；**改动要 deploy + reload 才生效**，别当日常修改处 | 扩展开发者 |
+| ③ 扩展源码目录（改后需 deploy） | `extensions/aiti-model-wizard/catalog/models.dev.json`（models.dev 快照）+ `china-catalog.json`（国内厂商：中文名/注册/token/api 类型/已知模型清单） | 随扩展发布的出厂数据；**改动要 deploy + reload 才生效**，别当日常修改处 | 扩展开发者 |
 
 > 结论：**上网找到的权威数据 → 写入 `~/.pi/agent/models-store.json`（层①）**。这是唯一「写即生效、无需部署」的用户级权威模型库。除非你要给所有用户改出厂默认，否则别动层③。
 
