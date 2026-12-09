@@ -206,6 +206,37 @@ test("回合收口：气泡 flush 落 message_end + agent_settled（stopReason �
   await h.dispose();
 });
 
+test("tool_call closes the reasoning segment first: thinking lands before the card, the next segment reopens a bubble", async () => {
+  const { h, events, stub } = await makeReadyHandle(QoderHandle, { stubOpts: { autoAnswerPrompt: false } });
+  const p = h.prompt("hi");
+  await flush();
+  stub.notify({ sessionUpdate: "agent_thought_chunk", content: { type: "text", text: "先想" } });
+  stub.notify({ sessionUpdate: "tool_call", toolCallId: "call_1", status: "pending", title: "Bash", rawInput: { command: "ls" } });
+  stub.notify({ sessionUpdate: "tool_call_update", toolCallId: "call_1", status: "completed", rawOutput: "a" });
+  stub.notify({ sessionUpdate: "agent_thought_chunk", content: { type: "text", text: "再想" } });
+  stub.notify({ sessionUpdate: "tool_call", toolCallId: "call_2", status: "pending", title: "Bash", rawInput: { command: "pwd" } });
+  stub.answerPrompt({ stopReason: "end_turn" });
+  await p;
+  await flush();
+
+  const history = h.getMessages();
+  const shape = history.map((m) => {
+    if (m.role === "user") return "user";
+    if (m.role === "toolResult") return "result";
+    return m.content?.[0]?.type === "thinking" ? `thinking:${m.content[0].thinking}` : "card";
+  });
+  assert.deepEqual(shape, [
+    "user", "thinking:先想", "card", "result", "thinking:再想", "card",
+  ], "思考段必须落在它回答的工具卡之前");
+
+  // The card's message_end closes the host's streaming bubble; the next chunk must
+  // announce a new message_start so the second reasoning segment renders live.
+  assert.equal(events.filter((e) => e.type === "message_start").length, 2, "每段思考各开一次气泡");
+  const second = ame(events).filter((e) => e.type === "thinking_start")[1];
+  assert.equal(second?.contentIndex, 0, "新消息的块序号从 0 重新开始");
+  await h.dispose();
+});
+
 test("迟到 chunk 不复活已收口回合（session/prompt 超时失步兜底）", async () => {
   const { h, stub } = await makeReadyHandle(QoderHandle, { stubOpts: { autoAnswerPrompt: false } });
   const p = h.prompt("hi");
@@ -255,5 +286,31 @@ test("failed 工具更新 → toolResult 带 isError + 空输出占位文案", a
     .find((m) => m?.role === "toolResult");
   assert.equal(result?.isError, true);
   assert.ok(result?.content?.[0]?.text, "空输出有占位文案");
+  await h.dispose();
+});
+
+test("getStreamingMessage: 在途 thinking 可被宿主重连快照取到；收口落盘后清空", async () => {
+  const { h, stub } = await makeReadyHandle(QoderHandle, { stubOpts: { autoAnswerPrompt: false } });
+  const p = h.prompt("hi");
+  await flush();
+  // F5 mid-thinking: the host snapshot must carry the block that only exists live
+  stub.notify({ sessionUpdate: "agent_thought_chunk", content: { type: "text", text: "先想" } });
+  await flush();
+  const thinkingOnly = h.getStreamingMessage();
+  assert.equal(thinkingOnly?.role, "assistant");
+  assert.deepEqual(thinkingOnly?.content, [{ type: "thinking", thinking: "先想" }]);
+
+  stub.notify({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "正文" } });
+  await flush();
+  assert.deepEqual(
+    h.getStreamingMessage()?.content.map((b) => b.type),
+    ["thinking", "text"],
+    "按 contentIndex 排序，思考在前",
+  );
+
+  stub.answerPrompt({ stopReason: "end_turn" });
+  await p;
+  await flush();
+  assert.equal(h.getStreamingMessage(), undefined, "收口后段已落 message_end，不再有在途快照");
   await h.dispose();
 });
