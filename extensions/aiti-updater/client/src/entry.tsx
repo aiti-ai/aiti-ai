@@ -80,6 +80,14 @@ export async function launchAndShowCandidates(launchUrl: string, ph: Window | nu
     void uiAlert({ message: zh ? "启动失败：" + j.error + (j.detail ? "（" + j.detail + "）" : "") : "Launch failed: " + j.error + (j.detail ? " (" + j.detail + ")" : ""), kind: "error" });
     return;
   }
+  // Open the Ports tab on the assistant's row (it was enrolled server-side): its expose
+  // panel is the same AuthExposeSection the port cards use, so params/mode/tunnel/auth all
+  // live there. This replaces hunting through the Service ports dialog.
+  try {
+    const openPorts = extSvc<(tab?: string, opts?: { port?: number }) => void>("service-tunnels.open-dialog");
+    if (typeof openPorts === "function" && j?.port) openPorts("ports", { port: Number(j.port) });
+  } catch { /* panel not installed */ }
+
   const urls = j?.urls || [];
   // re-probe every candidate FROM THIS BROWSER (the server probe reflects the
   // server's vantage point and can say "reachable" for 127.0.0.1 while a remote
