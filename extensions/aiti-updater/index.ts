@@ -3024,6 +3024,12 @@ const ext = {
         // new port, so drop the previous one first — otherwise every restart left another
         // dead "外部进程" row behind (the operator saw five stale rows for one assistant).
         if (lastLaunch?.port && lastLaunch.port !== lock.port) unenrollAssistantPort(lastLaunch.port);
+        // Also drop any other assistant port this process knows about: each launch gets a fresh
+        // port, and the previous one must not stay enrolled as a dead "external process" row.
+        try {
+          const reg = (globalThis as unknown as { __piStPortTokens?: Map<number, string> }).__piStPortTokens;
+          if (reg) for (const p of [...reg.keys()]) if (p !== lock.port) { unenrollAssistantPort(p); reg.delete(p); }
+        } catch { /* best effort */ }
         enrollAssistantPort(lock.port, (await assistantTokenAsync(lock)) ?? assistantToken(lock), resolveSelfPort(settings));
         const okResp = await respondWithUrls(launched.runner, lock, false, exposedUrl);
         // Expose did not produce a public URL inside the bounded wait: carry the trace
