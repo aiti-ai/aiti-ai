@@ -19,6 +19,20 @@ export type HostingModeOption = {
   reason?: string;
 };
 
+export type AgentDirectoryKind = "config" | "install" | "skills" | "sessions" | "logs" | "data";
+
+export type AgentDirectoryInfo = {
+  kind: AgentDirectoryKind;
+  path: string;
+};
+
+export type ProcessInfo = {
+  /** Epoch ms; absent when the platform query failed. */
+  startedAt?: number;
+  /** Resident set size in bytes; absent when unavailable. */
+  rssBytes?: number;
+};
+
 export type HostingInfo = {
   ok: true;
   sessionId: string;
@@ -51,6 +65,10 @@ export type HostingInfo = {
   switchSupported: boolean;
   switchDisabledReason: "running" | "external" | "tui-bridge" | "unsupported" | null;
   modes: HostingModeOption[];
+  /** Existing important directories of the agent; absent when none resolved. */
+  directories?: AgentDirectoryInfo[];
+  /** Best-effort process start time + RSS for the live pid. */
+  processInfo?: ProcessInfo;
 };
 
 export type SwitchResult = {
