@@ -32,6 +32,22 @@ test("indexed messages become live-shaped entries with stable order + native ids
   assert.deepEqual(messages[4].content[0].source, { type: "base64", media_type: "image/png", data: "AAAA" });
 });
 
+test("indexed thinking replays as its own bubble before the tool card / text row", () => {
+  const { messages, sourceEntryIds } = indexedToRawMessages([
+    { entryId: "1", role: "user", ts: "t0", text: "继续" },
+    { entryId: "2", role: "assistant", ts: "t1", text: "🛠 Bash", thinking: "先看一眼目录", tool: { callID: "c1", name: "Bash", input: { command: "ls" }, output: "a" } },
+    { entryId: "3", role: "assistant", ts: "t2", text: "好了", thinking: "收尾" },
+  ], { model: "fallback" });
+  const shape = messages.map((m) => {
+    if (m.role === "toolResult") return "toolResult";
+    return Array.isArray(m.content)
+      ? m.content[0]?.type === "thinking" ? `thinking:${m.content[0].thinking}` : m.content[0]?.type
+      : "user";
+  });
+  assert.deepEqual(shape, ["user", "thinking:先看一眼目录", "toolCall", "toolResult", "thinking:收尾", "text"]);
+  assert.deepEqual(sourceEntryIds, ["1", "2", "2", "2", "3", "3"], "thinking 条目与其宿主行共用 entryId");
+});
+
 test("deferMedia never ships base64; force refetch bypasses the cache", async () => {
   clearExternalHistoryCacheForTest();
   let calls = 0;

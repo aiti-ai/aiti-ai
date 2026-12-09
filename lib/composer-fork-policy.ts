@@ -13,7 +13,10 @@
  * Hosting does not matter: in-process pi, spawn/subprocess-detached pi and the
  * TUI bridge all read and write the same pi session file, and the copy only
  * reads the entries already on disk. External agents (ACP/CLI backends) keep
- * their own session stores, so the file-level fork is not theirs: hidden.
+ * their own session stores, so the file-level fork is not theirs — unless the
+ * live backend declares `forkSession` (its own whole-session copy; see
+ * `backendFork`), in which case the route drives the backend and creates the
+ * child's host-side row.
  */
 
 export interface ComposerForkSubject {
@@ -27,6 +30,12 @@ export interface ComposerForkSubject {
   agent?: string;
   /** `SessionInfo.id`; composite external ids ("qodercn:<sid>") have no pi file to copy. */
   sessionId?: string;
+  /**
+   * The session's live backend declares `forkSession` (an external backend's
+   * whole-session copy). When true, the route forks on that backend instead of
+   * copying a pi file; the agent label and composite-id checks below do not apply.
+   */
+  backendFork?: boolean;
 }
 
 /**
@@ -44,12 +53,15 @@ const PI_FILE_AGENTS = new Set(["pi", "spawn", "tui-bridge"]);
 const COMPOSITE_ID = /^[a-z][\w-]*:/;
 
 export function canForkSessionInComposer(subject: ComposerForkSubject): boolean {
-  const { isNew, missingCwd, relationKind, agent, sessionId } = subject;
+  const { isNew, missingCwd, relationKind, agent, sessionId, backendFork } = subject;
   if (isNew || missingCwd) return false;
   // A subagent run is a nested worker, a side chat is the parent's scratchpad:
   // lib/session-fork.ts refuses both (ADR 0007 — promote is a side chat's path).
   if (relationKind === "subagent" || relationKind === "side") return false;
   if (!sessionId) return false;
+  // A backend-declared fork copies its own store, so the pi-file shape checks
+  // (composite id, agent label) do not describe it.
+  if (backendFork === true) return true;
   if (COMPOSITE_ID.test(sessionId)) return false;
   // Absent = the host's own pi sessions (the sidebar only tags non-local rows).
   if (agent !== undefined && !PI_FILE_AGENTS.has(agent)) return false;

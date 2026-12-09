@@ -85,6 +85,19 @@ export function indexedToRawMessages(
       timestamp ? { ...msg, timestamp } : msg;
 
     if (role === "assistant") {
+      // Reasoning rides before the row it belongs to (tool card or text bubble), the
+      // same order the live handles' seed produces; dropping it here left cold pages
+      // without any thinking block while the live transcript had them.
+      const thinking = typeof m.thinking === "string" ? m.thinking : "";
+      if (thinking.trim()) {
+        out.push(withTs({
+          role: "assistant",
+          content: [{ type: "thinking", thinking }],
+          ...(model ? { model } : {}),
+          ...(provider ? { provider } : {}),
+        }));
+        sourceEntryIds.push(String(m.entryId ?? ""));
+      }
       const tool = replay.entries(m.tool, { ...(model ? { model } : {}), ...(provider ? { provider } : {}) });
       if (tool) {
         for (const entry of tool) {

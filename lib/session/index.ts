@@ -105,15 +105,19 @@ export type ProviderInfo = {
 };
 
 export function listProviderInfos(): ProviderInfo[] {
-  return listProviders().map((p) => ({
-    type: p.type,
-    label: p.label,
-    ...(p.agentKey ? { agentKey: p.agentKey } : {}),
-    ...(p.detachable === true ? { detachable: true } : {}),
-    maxCapabilities: p.maxCapabilities,
-    ...(p.available === false ? { available: false } : {}),
-    ...(p.available === false && p.installHint ? { installHint: p.installHint } : {}),
-  }));
+  return listProviders()
+    .map((p) => ({
+      type: p.type,
+      label: p.label,
+      ...(p.agentKey ? { agentKey: p.agentKey } : {}),
+      ...(p.detachable === true ? { detachable: true } : {}),
+      maxCapabilities: p.maxCapabilities,
+      ...(p.available === false ? { available: false } : {}),
+      ...(p.available === false && p.installHint ? { installHint: p.installHint } : {}),
+    }))
+    // Picker order: installed backends first, unavailable ones after; the sort is
+    // stable, so each group keeps the provider order.
+    .sort((a, b) => Number(a.available === false) - Number(b.available === false));
 }
 
 /**

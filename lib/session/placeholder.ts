@@ -133,9 +133,9 @@ function persistRegistry(map: Map<string, ExternalPlaceholder>): void {
   }
 }
 
-/** cwd encoding matching the session-manager convention: /home/w/x → --home-wind-x. */
+/** cwd encoding matching the session-manager convention: /home/w/x → --home-w-x--, C:\w\x → --C-w-x--. */
 function encodeCwd(cwd: string): string {
-  return "--" + cwd.replace(/^\//, "").replace(/\//g, "-") + "--";
+  return "--" + cwd.replace(/^[/\\]/, "").replace(/[/\\:]/g, "-") + "--";
 }
 
 /** Session file-name timestamp: 2026-08-17T00-27-14-727Z (hyphens in the time part). */
