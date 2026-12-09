@@ -31,6 +31,7 @@ import { showRelatedDocs } from "./related-docs";
 import { RowMenu, closeRowMenu, openSessionTimeline, buildLivePiRowMenuItems, type MenuItem } from "./row-menu";
 import { showToast } from "./toast";
 import { isTuiOwnedAutoNameError, isTuiOwnedState } from "./session-owner.pure";
+import { keepInAllSessions } from "./sessions-panel.pure";
 // Session → portable JSON export dialog (shared by viewers, row menus and the sidebar dock)
 import { openExportDialog } from "./export-dialog";
 // Module-level host for the move-session dialog (opened via showMoveDialog; Esc guard uses useMoveDialogOpen)
@@ -1230,12 +1231,13 @@ export function SessionsPanel(props: any) {
   const base: any[] = searchHits
     ? searchHits.map((h) => ({
         id: h.sessionId,
-        // composite ids ("claude:<sid>") carry the source agent — keep the filter honest
-        agent: h.sessionId.includes(":") ? h.sessionId.slice(0, h.sessionId.indexOf(":")) : "pi",
+        // composite ids ("claude:<sid>") carry the source agent — keep the filter honest;
+        // wrapper rows archived by the sidebar removal keep a bare uuid, so prefer the hit's agent.
+        agent: h.agent ?? (h.sessionId.includes(":") ? h.sessionId.slice(0, h.sessionId.indexOf(":")) : "pi"),
         name: h.title, cwd: h.cwd, modified: h.modified,
         // messageCount comes from the index row now; the old hardcoded 0 made every search hit
         // render as "0 msgs" (2026-12-04).
-        firstMessage: h.text, lastMessage: h.text, lastRole: h.role, archived: h.archived, messageCount: h.messageCount ?? 0,
+        firstMessage: h.text, lastMessage: h.text, lastRole: h.role, archived: h.archived, archiveRef: h.archiveRef, messageCount: h.messageCount ?? 0,
       }))
     : (() => {
         // Optimistic-removal filtering (2026-11-29): pending rows are not rendered (the row clears
@@ -1252,15 +1254,17 @@ export function SessionsPanel(props: any) {
   const byIdL = new Map(base.map((x) => [x.id, x]));
 
   // §14.2.2/14.2.3: local filters (list mode) + sort.
-  // Archived sessions are HIDDEN by default — the 📦 archived chip opts in
-  // (and then shows archived only). Exception: FAVOURITED sessions keep
-  // appearing in the default favourites section even after archiving.
+  // Archived PI sessions are HIDDEN by default — the 📦 archived chip opts in
+  // (and then shows archived only). Exception: FAVOURITED sessions keep appearing in the
+  // default favourites section even after archiving, and archived EXTERNAL sessions stay
+  // listed because removing an external row from the sidebar is view-layer only:
+  // All Sessions and its search must still find it (2026-12-09).
   const favIds = new Set<string>(data.favoriteIds);
   const archivedCount = base.reduce((n, x) => n + (x.archived ? 1 : 0), 0);
   const agentOf = (x: any) => x.agent ?? "pi";
   const filtered = base.filter((sess) =>
     agentFilter.has(agentOf(sess))
-    && (archivedOnly ? sess.archived : !sess.archived || favIds.has(sess.id))
+    && keepInAllSessions(sess, { archivedOnly, favourite: favIds.has(sess.id) })
     && (!favOnly || favIds.has(sess.id))
     && matchesTags(sess.id, data, selectedTags)
     && (!modelFilter || sess.model === modelFilter)
