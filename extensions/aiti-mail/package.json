@@ -1,6 +1,6 @@
 {
   "name": "@aiti-ai/aiti-mail",
-  "version": "0.1.16",
+  "version": "0.1.17",
   "type": "module",
   "description": "The general \"mail sending outlet\" inside pi-web — zero-dependency SMTP client + send log (node:sqlite) + management dialog (config/test/log)",
   "displayNameI18n": {
@@ -19,9 +19,17 @@
       "config.json"
     ]
   },
-  "piWeb": { "protocol": "1.0", "extensions": [{ "id": "aiti-mail", "entry": "./index.ts" }] },
+  "piWeb": {
+    "protocol": "1.0",
+    "extensions": [
+      {
+        "id": "aiti-mail",
+        "entry": "./index.ts"
+      }
+    ]
+  },
   "license": "MIT",
-  "contentHash": "848a76dc616dbbbd",
+  "contentHash": "36f6f845ef24c192",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/aiti-ai/aiti-ai.git",

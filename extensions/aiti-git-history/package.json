@@ -1,8 +1,16 @@
 {
   "name": "@aiti-ai/aiti-git-history",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "type": "module",
-  "piWeb": { "protocol": "1.0", "extensions": [{ "id": "aiti-git-history", "entry": "./index.ts" }] },
+  "piWeb": {
+    "protocol": "1.0",
+    "extensions": [
+      {
+        "id": "aiti-git-history",
+        "entry": "./index.ts"
+      }
+    ]
+  },
   "description": "Git history browser — commit list with filters (message/author/path/pickaxe), file history with rename following, per-viewport blame, two-ref compare, reflog with safe exits; reads through the shared aiti-git-ops engine",
   "displayNameI18n": {
     "en": "Git History"
@@ -31,5 +39,5 @@
   "bugs": {
     "url": "https://github.com/aiti-ai/aiti-ai/issues"
   },
-  "contentHash": "387d78a025789aea"
+  "contentHash": "14ca54e820137d0d"
 }

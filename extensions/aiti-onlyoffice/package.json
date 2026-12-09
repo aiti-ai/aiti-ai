@@ -26,8 +26,16 @@
       "jwt-secret"
     ]
   },
-  "piWeb": { "protocol": "1.0", "extensions": [{ "id": "aiti-onlyoffice", "entry": "./index.ts" }] },
-  "contentHash": "28f20ba8b71ec387",
+  "piWeb": {
+    "protocol": "1.0",
+    "extensions": [
+      {
+        "id": "aiti-onlyoffice",
+        "entry": "./index.ts"
+      }
+    ]
+  },
+  "contentHash": "b2faa9efcefa5eba",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/aiti-ai/aiti-ai.git",

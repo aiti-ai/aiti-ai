@@ -1,6 +1,6 @@
 {
   "name": "@aiti-ai/aiti-event-bus",
-  "version": "0.1.16",
+  "version": "0.1.17",
   "description": "The page event bus for pi-web: takes over `__piPageEvents`, topic subscriptions with server-side filtering, publish-local for high-frequency frames, load-priority guarantee, and STALE_CONN silent rebuild.",
   "displayNameI18n": {
     "en": "Page Event Bus"
@@ -16,9 +16,17 @@
     "test": "node --test bus-core.test.mjs client-url.test.mjs stale-rebuild.test.mjs bus-id.test.mjs subscribe-dedupe.test.mjs",
     "build:client": "node -e \"const fs=require('fs');fs.mkdirSync('dist',{recursive:true});for(const f of fs.readdirSync('client/src'))if(f.endsWith('.mjs'))fs.copyFileSync('client/src/'+f,'dist/'+f)\""
   },
-  "piWeb": { "protocol": "1.0", "extensions": [{ "id": "aiti-event-bus", "entry": "./index.ts" }] },
+  "piWeb": {
+    "protocol": "1.0",
+    "extensions": [
+      {
+        "id": "aiti-event-bus",
+        "entry": "./index.ts"
+      }
+    ]
+  },
   "license": "MIT",
-  "contentHash": "d50b1dba8ad8fee9",
+  "contentHash": "dcb543fb313d4f44",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/aiti-ai/aiti-ai.git",

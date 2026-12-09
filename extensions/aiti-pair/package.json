@@ -1,6 +1,6 @@
 {
   "name": "@aiti-ai/aiti-pair",
-  "version": "0.1.11",
+  "version": "0.1.12",
   "type": "module",
   "description": "Device interconnect over the bridge — paired devices (phone browsers / other computers / agent sessions / injected pages) exchange messages and files.",
   "displayNameI18n": {
@@ -13,7 +13,15 @@
     "build:client": "node -e \"const fs=require('fs');fs.mkdirSync('dist',{recursive:true});for(const f of fs.readdirSync('client/src'))if(f.endsWith('.mjs'))fs.copyFileSync('client/src/'+f,'dist/'+f)\"",
     "deploy": "node tools/deploy.mjs"
   },
-  "piWeb": { "protocol": "1.0", "extensions": [{ "id": "aiti-pair", "entry": "./index.ts" }] },
+  "piWeb": {
+    "protocol": "1.0",
+    "extensions": [
+      {
+        "id": "aiti-pair",
+        "entry": "./index.ts"
+      }
+    ]
+  },
   "license": "MIT",
   "repository": {
     "type": "git",
@@ -24,7 +32,7 @@
   "bugs": {
     "url": "https://github.com/aiti-ai/aiti-ai/issues"
   },
-  "contentHash": "308cafd2b600f1f1",
+  "contentHash": "3f6dee576c21ec66",
   "dependencies": {
     "@aiti-ai/ext-shared": "^0.1.22"
   }

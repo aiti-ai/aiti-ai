@@ -1,6 +1,6 @@
 {
   "name": "@aiti-ai/aiti-helper",
-  "version": "0.5.21",
+  "version": "0.5.22",
   "type": "module",
   "description": "The one-sentence AI capability entry for all extensions — declarative AI help points (pi skills standard) + input/result preview/review-and-fill-back + streaming progress bus delivery + multi-turn follow-ups + history and background tasks + user-defined skills (config versioning has been split out as aiti-configs)",
   "displayNameI18n": {
@@ -26,9 +26,17 @@
       "user-skills"
     ]
   },
-  "piWeb": { "protocol": "1.0", "extensions": [{ "id": "aiti-helper", "entry": "./index.ts" }] },
+  "piWeb": {
+    "protocol": "1.0",
+    "extensions": [
+      {
+        "id": "aiti-helper",
+        "entry": "./index.ts"
+      }
+    ]
+  },
   "license": "MIT",
-  "contentHash": "860378375624b6b3",
+  "contentHash": "746da76272ec4743",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/aiti-ai/aiti-ai.git",

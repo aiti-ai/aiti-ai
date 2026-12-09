@@ -1,6 +1,6 @@
 {
   "name": "@aiti-ai/aiti-word-superdoc",
-  "version": "0.1.17",
+  "version": "0.1.18",
   "description": "Online .docx editing (SuperDoc: ProseMirror bidirectional docx). The AGPL is isolated within this extension — don't install it and it's simply not there",
   "displayNameI18n": {
     "en": "Word Editor"
@@ -27,8 +27,16 @@
   "devDependencies": {
     "vite": "^6.4.3"
   },
-  "piWeb": { "protocol": "1.0", "extensions": [{ "id": "aiti-word-superdoc", "entry": "./index.ts" }] },
-  "contentHash": "d118d59bffb5de62",
+  "piWeb": {
+    "protocol": "1.0",
+    "extensions": [
+      {
+        "id": "aiti-word-superdoc",
+        "entry": "./index.ts"
+      }
+    ]
+  },
+  "contentHash": "16d0deca17807305",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/aiti-ai/aiti-ai.git",

@@ -1,6 +1,6 @@
 {
   "name": "@aiti-ai/demo",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "type": "module",
   "homepage": "https://aiti.pw/extensions/demo.html",
   "description": "Reference extension package demonstrating the extension system: a full-slot showcase (self-check panel + capability matrix + feature flags) and a lazy-loading sample, both from one package. Two client styles side by side (plain hyperscript and JSX with npm dependencies built by vite).",
@@ -67,5 +67,5 @@
   "publishConfig": {
     "access": "public"
   },
-  "contentHash": "009602fcc0df49ff"
+  "contentHash": "c2dd43a67d7abc3e"
 }
