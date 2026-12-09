@@ -49,7 +49,9 @@ export function configureQwenaiAuth(dir: string | undefined): void {
 
 function storeFile(): string {
   if (storeOverride) return storeOverride;
-  const base = configDir ?? join(os.homedir(), ".pi", "web", "data", "aiti-provider-usage");
+  // Host-provided config dir first; PI_WEB_DATA_DIR covers hosts that omit it.
+  // The temp fallback only keeps tests/old hosts functional — never hardcode ~/.pi.
+  const base = configDir ?? join(process.env.PI_WEB_DATA_DIR?.trim() || os.tmpdir(), "aiti-provider-usage");
   return join(base, "qianwenai-auth.json");
 }
 
@@ -103,7 +105,10 @@ function machineFingerprint(): Buffer {
   if (machineId) parts.push(machineId);
   for (const key of ["product_uuid", "product_serial", "board_serial"]) {
     const file = `/sys/class/dmi/id/${key}`;
-    const value = existsSync(file) ? readTrimmed(file) : runQuiet("dmidecode", ["-s", key.replace(/_/gu, "-")]);
+    // The CLI falls back to dmidecode whenever the sysfs read yields nothing
+    // (missing file or unreadable), so mirror that to keep fingerprints equal.
+    let value = existsSync(file) ? readTrimmed(file) : "";
+    if (!value) value = runQuiet("dmidecode", ["-s", key.replace(/_/gu, "-")]);
     if (value) parts.push(value);
   }
   const ifconfig = runQuiet("ifconfig", []);
@@ -370,7 +375,9 @@ export interface PendingLogin {
   intervalMs: number;
 }
 
-let pendingLogin: PendingLogin | null = null;
+// One handshake per login id: several console-session providers can be waiting
+// for authorization at the same time without overwriting each other.
+const pendingLogins = new Map<string, PendingLogin>();
 
 /** Stable CLI-compatible device id so an existing `qianwen` install shares it. */
 function deviceId(): string {
@@ -391,7 +398,9 @@ function bearer(userAgent = USER_AGENT): Record<string, string> {
   return { "User-Agent": userAgent };
 }
 
-export async function startDeviceLogin(): Promise<{ verificationUrl: string; expiresIn: number; intervalSeconds: number }> {
+export async function startDeviceLogin(
+  loginId: string = QIANWENAI_LOGIN_ID,
+): Promise<{ verificationUrl: string; expiresIn: number; intervalSeconds: number }> {
   const clientId = deviceId();
   const verifier = crypto.randomBytes(32).toString("base64url");
   const challenge = crypto.createHash("sha256").update(verifier).digest("base64url");
@@ -406,27 +415,28 @@ export async function startDeviceLogin(): Promise<{ verificationUrl: string; exp
   }
   const expiresIn = Number(data.ExpiresIn ?? 300);
   const intervalSeconds = Math.max(2, Number(data.Interval ?? 2));
-  pendingLogin = {
+  pendingLogins.set(loginId, {
     clientId,
     verifier,
     deviceToken: data.Token,
     expiresAt: Date.now() + expiresIn * 1000,
     intervalMs: intervalSeconds * 1000,
-  };
+  });
   return { verificationUrl: data.VerificationUrl, expiresIn, intervalSeconds };
 }
 
-export async function pollDeviceLogin(): Promise<
+export async function pollDeviceLogin(loginId: string = QIANWENAI_LOGIN_ID): Promise<
   | { status: "pending"; expiresIn: number }
   | { status: "ok"; user?: string; expiresAt?: string }
   | { status: "none" }
 > {
-  if (!pendingLogin) return { status: "none" };
-  if (Date.now() > pendingLogin.expiresAt) {
-    pendingLogin = null;
+  const pending = pendingLogins.get(loginId);
+  if (!pending) return { status: "none" };
+  if (Date.now() > pending.expiresAt) {
+    pendingLogins.delete(loginId);
     return { status: "none" };
   }
-  const { clientId, verifier, deviceToken } = pendingLogin;
+  const { clientId, verifier, deviceToken } = pending;
   const url = `${AUTH_BASE}/cli/device/token?client_id=${encodeURIComponent(clientId)}&token=${encodeURIComponent(deviceToken)}&code_verifier=${encodeURIComponent(verifier)}`;
   const response = await fetch(url, { method: "POST", headers: bearer(), signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) });
   const payload = (await response.json().catch(() => undefined)) as
@@ -435,15 +445,15 @@ export async function pollDeviceLogin(): Promise<
   const data = payload?.Data ?? {};
   const state = String(data.Status ?? data.status ?? "").toLowerCase();
   if (state === "authorization_pending" || state === "slow_down" || state === "pending") {
-    return { status: "pending", expiresIn: Math.max(0, Math.round(((pendingLogin?.expiresAt ?? 0) - Date.now()) / 1000)) };
+    return { status: "pending", expiresIn: Math.max(0, Math.round((pending.expiresAt - Date.now()) / 1000)) };
   }
   const accessToken = String(data.access_token ?? data.accessToken ?? data.Token ?? "").trim();
   if (!accessToken) {
     if (!response.ok || payload?.Success === false) {
-      pendingLogin = null;
+      pendingLogins.delete(loginId);
       throw new Error("The device-flow authorization was rejected or expired.");
     }
-    return { status: "pending", expiresIn: Math.max(0, Math.round(((pendingLogin?.expiresAt ?? 0) - Date.now()) / 1000)) };
+    return { status: "pending", expiresIn: Math.max(0, Math.round((pending.expiresAt - Date.now()) / 1000)) };
   }
   const expiresIn = Number(data.expires_in ?? data.expiresIn ?? 0);
   const explicitExpiry = typeof data.expires_at === "string" ? data.expires_at : undefined;
@@ -451,10 +461,11 @@ export async function pollDeviceLogin(): Promise<
   const userRecord = data.user && typeof data.user === "object" ? (data.user as Record<string, unknown>) : undefined;
   const user = String(userRecord?.aliyunId ?? data.aliyunId ?? "") || undefined;
   saveQwenaiAuth({ accessToken, ...(expiresAt ? { expiresAt } : {}), ...(user ? { user } : {}) });
-  pendingLogin = null;
+  pendingLogins.delete(loginId);
   return { status: "ok", ...(user ? { user } : {}), ...(expiresAt ? { expiresAt } : {}) };
 }
 
-export function loginPending(): boolean {
-  return pendingLogin !== null && Date.now() < pendingLogin.expiresAt;
+export function loginPending(loginId: string = QIANWENAI_LOGIN_ID): boolean {
+  const pending = pendingLogins.get(loginId);
+  return pending !== undefined && Date.now() < pending.expiresAt;
 }
