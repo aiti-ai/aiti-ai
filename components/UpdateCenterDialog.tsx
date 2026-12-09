@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import type {
   AppUpdateResponse,
@@ -12,7 +12,7 @@ import type { Translate } from "@/lib/i18n/types";
 import { apiUrl } from "@/lib/base-path";
 import { useI18n } from "@/hooks/useI18n";
 import { useIsMobile } from "@/hooks/useIsMobile";
-import { getExtClientService, reloadExtensions } from "./ExtSlots";
+import { getExtClientService, onExtClientServiceChange, reloadExtensions } from "./ExtSlots";
 import { UpdateGuideDialog } from "./UpdateGuideDialog";
 
 // Unified update center for the new-session page (design:
@@ -560,16 +560,19 @@ export function UpdateCenterDialog({ cwd, onClose, onSummary }: DialogProps) {
   }, [t]);
 
   const updateApp = useCallback(async () => {
-    // Supported installs hand over to the two-phase updater (it owns the stop
-    // window); everything else (source checkout, docker, npx…) gets the guide —
-    // the host never stops the server on its own.
-    const supported = app.status === "ready" && app.data.install?.supported === true;
-    if (supported && await launchUpdater()) {
+    // The extension launcher owns the upgrade and it knows the real install form
+    // (systemd unit / docker / supervisor / bare process), so it goes first on
+    // every install mode. `install.supported` only says whether the HOST may
+    // stop and restart itself; gating the extension on it silently downgraded
+    // docker/packaged installs to a static guide even though the launcher can
+    // drive them (it is the same launcher the service card uses). The guide is
+    // the fallback for hosts where no updater extension is installed.
+    if (await launchUpdater()) {
       onClose();
       return;
     }
     setGuideOpen(true);
-  }, [app, launchUpdater, onClose]);
+  }, [launchUpdater, onClose]);
 
   const updateAll = useCallback(async () => {
     setResults({});
@@ -599,7 +602,14 @@ export function UpdateCenterDialog({ cwd, onClose, onSummary }: DialogProps) {
   }, [loadAll]);
 
   const busyAny = busy !== null;
-  const appSupported = app.status === "ready" && app.data.install?.supported === true;
+  // Reactive presence of the updater extension: it can start the upgrade on any
+  // install form, so its availability (not install.supported) decides whether the
+  // app row offers a real action or points at the manual guide.
+  const updaterAvailable = useSyncExternalStore(
+    (onChange) => onExtClientServiceChange((key) => { if (key === "aiti-updater.launch") onChange(); }),
+    () => Boolean(getExtClientService("aiti-updater.launch")),
+    () => false,
+  );
 
   // Portal: the composer/hero tree sits inside panes that clip and transform
   // their subtree, which would crop a fixed overlay to the chat column.
@@ -669,7 +679,7 @@ export function UpdateCenterDialog({ cwd, onClose, onSummary }: DialogProps) {
                 badges={[app.data.install?.mode ?? "other"]}
                 note={app.data.updateAvailable ? undefined : t("updateCenter.upToDate")}
                 result={results.app}
-                actionLabel={app.data.updateAvailable ? (appSupported ? t("updateCenter.installAndRestart") : t("updateCenter.updateGuide")) : undefined}
+                actionLabel={app.data.updateAvailable ? (updaterAvailable ? t("updateCenter.installAndRestart") : t("updateCenter.updateGuide")) : undefined}
                 onAction={app.data.updateAvailable ? () => void updateApp() : undefined}
                 disabled={busyAny}
               />
