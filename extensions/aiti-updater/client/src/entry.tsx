@@ -84,9 +84,12 @@ export async function launchAndShowCandidates(launchUrl: string, ph: Window | nu
   // panel is the same AuthExposeSection the port cards use, so params/mode/tunnel/auth all
   // live there. This replaces hunting through the Service ports dialog.
   try {
-    const openPorts = extSvc<(tab?: string, opts?: { port?: number }) => void>("service-tunnels.open-dialog");
-    if (typeof openPorts === "function" && j?.port) openPorts("ports", { port: Number(j.port) });
-  } catch { /* panel not installed */ }
+    // The assistant's OWN float: port, boot log and the shared expose panel (mode/tunnel/
+    // auth/params). Previously this opened the Ports tab, which buried the assistant among
+    // unrelated enrolled rows — the operator could not tell what to do next.
+    const openCard = extSvc<(opts?: { port?: number }) => void>("service-tunnels.open-launch-card");
+    if (typeof openCard === "function") openCard({ port: Number(j?.port) || undefined });
+  } catch { /* service-tunnels not installed */ }
 
   // No bespoke card: the assistant's port was enrolled server-side and the Ports tab was
   // opened on its row above. That panel (AuthExposeSection) is the same one the port cards

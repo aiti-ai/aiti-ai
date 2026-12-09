@@ -3000,7 +3000,10 @@ const ext = {
           at: new Date().toISOString(),
         };
         // The assistant is just another service port: register it so the Ports tab lists it
-        // and its expose panel (mode/tunnel/auth/params) is one click away.
+        // and its expose panel (mode/tunnel/auth/params) is one click away. Each launch gets a
+        // new port, so drop the previous one first — otherwise every restart left another
+        // dead "外部进程" row behind (the operator saw five stale rows for one assistant).
+        if (lastLaunch?.port && lastLaunch.port !== lock.port) unenrollAssistantPort(lastLaunch.port);
         enrollAssistantPort(lock.port);
         const okResp = await respondWithUrls(launched.runner, lock, false, exposedUrl);
         // Expose did not produce a public URL inside the bounded wait: carry the trace
