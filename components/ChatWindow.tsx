@@ -2136,14 +2136,16 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
       aborting={aborting}
       // Fork copies the session on disk (the sidebar's engine): available to every pi
       // session — in-process, spawn/subprocess and TUI-bridge — running or idle, since no
-      // backend command is involved. External agents, side chats, subagents and the
-      // fresh-session composer have no pi file to copy (lib/composer-fork-policy.ts).
+      // backend command is involved. External agents may fork through their own backend
+      // when the live handle declares forkSession (the route creates the child's row).
+      // Side chats, subagents and the fresh-session composer cannot fork.
       onForkNew={canForkSessionInComposer({
         isNew,
         missingCwd: Boolean(missingCwd),
         relationKind: session?.relation?.kind,
         agent: session?.agent,
         sessionId: session?.id,
+        backendFork: sessionCapabilities?.forkSession === true,
       }) ? handleForkNew : undefined}
       // Steer needs a mid-run injection surface the backend actually has: gate it by
       // capability like setModel/compact do, otherwise the button appears on every
@@ -2708,7 +2710,7 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
               return (
                 <>
                   {hasMore && (
-                     <div ref={setSentinel} className="py-3 text-center text-xs text-text-muted">
+                     <div ref={setSentinel} data-chat-history-sentinel className="py-3 text-center text-xs text-text-muted">
                        {t("chat.loadEarlier")}
                     </div>
                   )}
