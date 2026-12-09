@@ -78,7 +78,11 @@ function hasCredentials(auth: UsageAuth | undefined): boolean {
  * one (≥2 enabled keys are always proxied, so the runtime key is a dummy), the
  * runtime credential otherwise. `null` = nothing usable (auth-unavailable).
  */
-export async function resolveUsageTargets(runtime: ModelRuntime, providerId: string): Promise<UsageQueryTarget[] | null> {
+export async function resolveUsageTargets(
+  runtime: ModelRuntime,
+  providerId: string,
+  options?: { allowEmptyAuth?: boolean },
+): Promise<UsageQueryTarget[] | null> {
   let runtimeAuth: UsageAuth | undefined;
   try {
     const resolved = await runtime.getAuth(providerId);
@@ -101,6 +105,10 @@ export async function resolveUsageTargets(runtime: ModelRuntime, providerId: str
   if (poolTargets.length) return poolTargets;
   // Dummy runtime token without a pool: keep the previous best-effort behavior.
   if (hasCredentials(runtimeAuth)) return [{ auth: runtimeAuth! }];
+  // Console-session providers (adapter.loginId) have no model credential at all:
+  // hand the adapter an empty auth so it can raise loginRequired(id) and the UI
+  // offers the device-flow login instead of reporting "not connected".
+  if (options?.allowEmptyAuth) return [{ auth: {} }];
   return null;
 }
 

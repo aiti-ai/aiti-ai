@@ -77,7 +77,7 @@ async function queryOne(runtime: ModelRuntime, providerId: string, meta: { displ
   if (!adapter) return { providerId, providerName: meta.displayName, kind: "usage", status: "query-failed", message: "No usage adapter." };
   // Runtime credential, or the models.json rotation pool when the provider sits
   // behind the pi-models-combo proxy (see key-pool.ts).
-  const targets = await resolveUsageTargets(runtime, providerId);
+  const targets = await resolveUsageTargets(runtime, providerId, { allowEmptyAuth: Boolean(adapter.loginId) });
   if (!targets) {
     return { providerId, providerName: adapter.displayName, kind: "usage", status: "auth-unavailable", message: "Connect this provider before querying usage." };
   }

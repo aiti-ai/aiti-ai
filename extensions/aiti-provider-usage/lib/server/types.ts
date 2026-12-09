@@ -67,6 +67,8 @@ export interface UsageQueryContext {
 export interface UsageAdapter {
   id: ProviderUsageId;
   displayName: string;
+  /** Console-session login id (registerUsageLogin) when the provider has no API key. */
+  loginId?: string;
   /** Official origins credentials may be sent to; any other origin is refused. */
   origins: string[];
   /** Origin match may not be used as a fallback for custom-aliased providers (shared origins). */
