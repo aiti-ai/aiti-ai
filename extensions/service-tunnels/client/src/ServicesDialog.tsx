@@ -50,6 +50,17 @@ export function ServicesDialog({ onClose, onOpenFile, initialTab = "ports", init
   const [loading, setLoading] = useState(true);
   const [autoRefresh, setAutoRefresh] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  // Which port belongs to the upgrade assistant: its row must not offer `proxy`/`both`
+  // (those live on this very host, and the assistant exists to outlast a host restart).
+  const [assistantPort, setAssistantPort] = useState<number | null>(null);
+  useEffect(() => {
+    let alive = true;
+    fetch(apiUrl("/api/extensions/aiti-updater/last-launch"), { cache: "no-store" })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((j: { port?: number } | null) => { if (alive && j?.port) setAssistantPort(Number(j.port)); })
+      .catch(() => { /* updater absent */ });
+    return () => { alive = false; };
+  }, []);
   const [expanded, setExpanded] = useState<ReadonlySet<number>>(
     () => (initialPort && Number.isFinite(initialPort) ? new Set([Math.trunc(initialPort)]) : new Set()),
   );
@@ -271,6 +282,7 @@ export function ServicesDialog({ onClose, onOpenFile, initialTab = "ports", init
             t={t} isMobile={isMobile} data={data} self={self} error={error} loading={loading}
             allowDownload={allowDownload} setAllowDownload={setAllowDownload}
             expanded={expanded} toggleExpand={toggleExpand} expandExtOnMount={initialExtPort}
+            assistantPort={assistantPort}
             copy={copy} copiedKey={copiedKey} openInNewTab={openInNewTab}
             stopExpose={stopExpose} setDetailFor={setDetailFor}
             logsFor={logsFor} setLogsFor={setLogsFor} logsData={logsData} setLogsData={setLogsData}
