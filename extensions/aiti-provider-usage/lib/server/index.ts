@@ -45,7 +45,7 @@ export async function queryProviderUsage(providerId: string): Promise<ProviderUs
 
   // Runtime credential, or the models.json rotation pool for proxied multi-key
   // providers (pi-models-combo hands out dummy tokens; see key-pool.ts).
-  const targets = await resolveUsageTargets(runtime, providerId);
+  const targets = await resolveUsageTargets(runtime, providerId, { allowEmptyAuth: Boolean(adapter.loginId) });
   if (!targets) {
     return { providerId, status: "auth-unavailable", message: "Connect this provider before querying usage." };
   }

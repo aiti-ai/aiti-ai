@@ -151,6 +151,7 @@ export function normalizeQwenaiReport(input: QwenaiReportInput, ctx: { providerI
 registerUsageAdapter({
   id: "qianwenai-token-plan",
   displayName: "QwenAI Token Plan",
+  loginId: QIANWENAI_LOGIN_ID,
   origins: ["https://token-plan.maas.qianwenaiapi.com", "https://token-plan.cn-beijing.maas.aliyuncs.com"],
   async query(ctx) {
     const auth = loadQwenaiAuth();
