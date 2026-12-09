@@ -284,7 +284,7 @@ async function writeTextFile(request: NextRequest): Promise<NextResponse> {
     }
     return NextResponse.json({ error: "Invalid JSON" }, { status: 400 });
   }
-  const target = typeof body?.path === "string" && body.path.startsWith("/") ? body.path : null;
+  const target = resolveBodyPath(body?.path);
   if (!target) return NextResponse.json({ error: "path must be absolute" }, { status: 400 });
   try {
     const result = await writeEditedTextFile(
