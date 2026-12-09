@@ -146,6 +146,26 @@ function repairSchemaL10n(
 
 /** portal biometrics 默认开（表单默认勾选；用户可取消 = 显式关）。
  * 仅改 portal 的 biometrics 字段 default，其余 schema 不动。 */
+/** A tunnel's record survives its process (state.json + the in-memory tunnel map). `running`
+ *  then says "true" for something that is gone — the UI shows a 停止 button that stops nothing.
+ *  Re-check the pid before reporting it as running. */
+function pidAlive(pid: number | null | undefined): boolean | null {
+  if (pid === undefined || pid === null) return null; // unknown (proxy mode has no pid)
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (e) {
+    return (e as NodeJS.ErrnoException)?.code === "EPERM"; // exists, other user
+  }
+}
+
+/** Running = the library says so AND (when a pid is known) that pid still exists. */
+function effectiveRunning(e: { running: boolean; pid?: number | null }): boolean {
+  if (!e.running) return false;
+  const alive = pidAlive(e.pid);
+  return alive === null ? true : alive;
+}
+
 function patchBiometricsDefault(schemas: Record<string, ParamSpec[]>): Record<string, ParamSpec[]> {
   const out: Record<string, ParamSpec[]> = { ...schemas };
   out.portal = (out.portal ?? []).map((s) => (s.key === "biometrics" ? { ...s, default: true } : s));
@@ -341,7 +361,7 @@ export async function handleApi(req: Request, ctx: ExtApiContextLike): Promise<R
         // PortsTab active list (empty provider = unauthenticated). loginUrl is
         // returned for display only — the client never QR-encodes it.
         const exposes = st.exposes().map((e) => {
-          let running = e.running;
+          let running = effectiveRunning(e);
           if ((e.name ?? "").startsWith("proxy:") && e.label !== undefined) {
             running = Boolean(st.proxy.bindings().some((b) => b.port === e.port && (b.label ?? "") === (e.label ?? "")));
           }
@@ -413,9 +433,11 @@ export async function handleApi(req: Request, ctx: ExtApiContextLike): Promise<R
         tunnels: st.tunnels.list(),
       };
       const p2 = {
-        exposes: st.exposes().map((e) => {
+        // Only live exposes are listed: a dead record kept the UI offering 停止 for something
+        // that no longer exists (and cluttered the list with rows nobody can act on).
+        exposes: st.exposes().filter((e) => effectiveRunning(e)).map((e) => {
           const cfg = st.tunnels.configs().find((c) => c.name === e.name);
-          let running = e.running;
+          let running = effectiveRunning(e);
           if ((e.name ?? "").startsWith("proxy:") && e.label !== undefined) {
             running = Boolean(st.proxy.bindings().some((b) => b.port === e.port && (b.label ?? "") === (e.label ?? "")));
           }
