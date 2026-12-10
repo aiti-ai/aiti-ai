@@ -74,6 +74,7 @@ import { copyText } from "@/lib/clipboard";
 import type { SettingsSection } from "@/lib/settings-navigation";
 import { withTranscriptNotices } from "@/lib/transcript-notices";
 import { applyToolClockEvent, endedToolClocks, NO_TOOL_CLOCKS, withoutToolClock, type ToolClocks } from "@/lib/tool-clock";
+import { restartStuckSession } from "@/lib/session-restart";
 import {
   enqueueExtensionUiRequest,
   isPanelWebCardRequest,
@@ -90,6 +91,30 @@ import {
   type ClientAssistantMessageEvent,
   type StreamAction,
 } from "@/lib/streaming-message";
+
+/**
+ * Events that prove the agent is still moving, for the stall hint. Deliberately no
+ * `heartbeat` (every 30s, even for a wedged run) and no UI/permission events (the agent
+ * can sit on those while a person decides).
+ */
+const AGENT_ACTIVITY_EVENT_TYPES: ReadonlySet<string> = new Set([
+  "connected",
+  "message_start",
+  "message_update",
+  "message_end",
+  "tool_execution_start",
+  "tool_execution_update",
+  "tool_execution_end",
+  "agent_start",
+  "agent_end",
+  "agent_settled",
+  "prompt_done",
+  "prompt_error",
+  "compaction_start",
+  "compaction_end",
+  "auto_compaction_start",
+  "auto_compaction_end",
+]);
 
 export interface SessionData {
   sessionId: string;
@@ -1179,6 +1204,9 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
   // Last SSE channel activity time (maintained by the event-connection layer's onActivity/onTrouble):
   // onActivity refreshes it (any data, incl. the 30s heartbeat); onTrouble zeroes it (connection error → next tick reconciles immediately).
   const lastSseActivityRef = useRef(0);
+  /** Last time the agent produced something visible (message deltas, tool progress), for the
+   *  stall hint. Connection heartbeats never count: they would keep a wedged run "active". */
+  const lastAgentActivityRef = useRef(0);
   // Indirection for reconcileAgentState: the connection-layer closure is created once during render and cannot capture later useCallback versions.
   const reconcileNowRef = useRef<() => void>(() => {});
   // Throttle stamp for immediate reconciliation: the disconnect retry loop (~1s per failed attempt) fires onTrouble repeatedly; cap the storm.
@@ -2231,7 +2259,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
   const requestArgumentCompletions = useCallback(async (name: string, prefix: string, signal: AbortSignal) => {
     const sid = sessionIdRef.current ?? await ensureNewSession();
     if (!sid || signal.aborted || sid !== sessionIdRef.current) return null;
-    return await withSessionStartStream(sid, () => sendAgentCommand<Array<{ value: string; label: string; description?: string }> | null>(sid, {
+    return withSessionStartStream(sid, () => sendAgentCommand<Array<{ value: string; label: string; description?: string }> | null>(sid, {
       type: "get_argument_completions",
       name,
       prefix,
@@ -3243,6 +3271,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
 
   const handleAgentEvent = useCallback((event: AgentEvent) => {
         if (endedSessionRef.current) return;
+    if (AGENT_ACTIVITY_EVENT_TYPES.has(event.type)) lastAgentActivityRef.current = Date.now();
     // Subagent lifecycle signal: broadcast to the extension client (Fleet panel refresh + sidebar tree refresh).
     // Sources: subagent tool execution (delegation start) + upstream subagent-* custom messages (background start/finish notices).
     try {
@@ -4457,6 +4486,50 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       console.error("Failed to abort:", e);
     }
   }, [restoreRecalledPrompts]);
+
+  /**
+   * Force-restart a session that looks stuck: stop the turn, stop the live process
+   * (history kept), reopen the session with the recovery prompt. The page's running
+   * state is reset first so the status line stops pulsing while the process goes, and
+   * restored after the prompt — the new run's own events confirm it.
+   */
+  const handleRestartStuckSession = useCallback(async () => {
+    const sid = sessionIdRef.current;
+    if (!sid) return { ok: false as const, reason: "no_session" as const };
+
+    agentRunningRef.current = false;
+    sdkAgentActiveRef.current = false;
+    rpcPromptPendingRef.current = false;
+    runStartedAtRef.current = null;
+    bashRunningRef.current = false;
+    lastAgentActivityRef.current = Date.now();
+    setAgentRunning(false);
+    setAgentPhase(null);
+    setIsCompacting(false);
+    setSettling(false);
+    dispatchStream({ type: "end" });
+
+    const outcome = await restartStuckSession(sid, translate("chat.stallRestartMessage"), {
+      abort: (id) => sendAgentCommand(id, { type: "abort" }),
+      prompt: async (id, message) => {
+        // Subscribe before prompting: the events endpoint waits for the new runtime and
+        // attaches as soon as it exists, so the restarted run reaches this page.
+        await ensureEventsConnected(id).catch((error) => {
+          console.error("Failed to reopen the event stream during restart:", error);
+        });
+        return sendAgentCommand(id, { type: "prompt", message });
+      },
+    });
+
+    if (outcome.ok) {
+      agentRunningRef.current = true;
+      runStartedAtRef.current = Date.now();
+      lastAgentActivityRef.current = Date.now();
+      setAgentRunning(true);
+      setAgentPhase({ kind: "waiting_model" });
+    }
+    return outcome;
+  }, [ensureEventsConnected, translate]);
 
   /** `draft` is what the new session's composer starts with: the forked message, as pi's /fork leaves it in the editor. */
   const handleFork = useCallback(async (entryId: string, draft?: ChatDraft) => {
@@ -6614,10 +6687,10 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     showScrollToBottom,
     // Refs
     sessionAlive,
-    sessionIdRef, agentRunningRef, messagesEndRef, scrollContainerRef, runStartedAtRef, userScrolledAwayRef,
+    sessionIdRef, agentRunningRef, messagesEndRef, scrollContainerRef, runStartedAtRef, lastAgentActivityRef, userScrolledAwayRef,
     lastUserMsgRef, pendingScrollToUserRef, initialScrollDoneRef,
     // Actions
-    handleSend, handleAbort, startSideChat, handleFork, forkSessionCopy, forkIntoCwd, handleNavigate, handleEditFromStartSend, handleModelChange,
+    handleSend, handleAbort, handleRestartStuckSession, startSideChat, handleFork, forkSessionCopy, forkIntoCwd, handleNavigate, handleEditFromStartSend, handleModelChange,
     handleCompact, handleSteer, handleFollowUp, handlePromptWithStreamingBehavior, handleAbortCompaction,
     dismissCompactError,
     handleRecallQueue,
