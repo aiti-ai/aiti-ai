@@ -690,16 +690,25 @@ export function sortedLocalIds(status: any, isUpdatable?: ((id: string) => boole
   });
 }
 
-export async function loadRegistry() {
-  if (state.registryLoaded) return;
-  try {
-    const r = await fetch(apiUrl("/api/extensions/aiti-extman/registry"), { cache: "no-store" });
-    const d = await r.json();
-    if (!r.ok || d.error) throw new Error(d.error || "HTTP " + r.status);
-    setState({ registryData: d, registryError: null, registryLoaded: true });
-  } catch (e) {
-    setState({ registryError: String((e as any) && (e as any).message || e), registryLoaded: true });
-  }
+let registryInFlight: Promise<void> | null = null;
+/** Load the online catalog once. A failed attempt stays retryable (registryLoaded only flips on
+ *  success) and concurrent callers share the in-flight request. */
+export function loadRegistry(): Promise<void> {
+  if (state.registryLoaded) return Promise.resolve();
+  if (registryInFlight) return registryInFlight;
+  registryInFlight = (async () => {
+    try {
+      const r = await fetch(apiUrl("/api/extensions/aiti-extman/registry"), { cache: "no-store" });
+      const d = await r.json();
+      if (!r.ok || d.error) throw new Error(d.error || "HTTP " + r.status);
+      setState({ registryData: d, registryError: null, registryLoaded: true });
+    } catch (e) {
+      setState({ registryError: String((e as any) && (e as any).message || e), registryLoaded: false });
+    } finally {
+      registryInFlight = null;
+    }
+  })();
+  return registryInFlight;
 }
 
 let updatesInFlight: Promise<void> | null = null;
