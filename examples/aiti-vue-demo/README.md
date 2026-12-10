@@ -30,6 +30,21 @@ AITI_AI_URL=http://127.0.0.1:20341 npm run dev   # workbench on another port
 
 The dev server registers this page's MCP endpoint with installed agent CLIs (`~/.pi/agent/mcp.json` and friends) at startup, so start the dev server before opening a new workbench session.
 
+## Expose it (one command)
+
+`service-tunnels` (installed as a dev dependency, `sts` on PATH via npm scripts) can launch the
+dev server **and** publish it in one step — it starts the command, detects the port the app
+binds, exposes it, and kills the whole process tree again on Ctrl-C:
+
+```bash
+npm run sts          # local vhost        → http://5173.st.localhost:4180 (no tunnel, no account)
+npm run sts:public   # public tunnel      → https://<random>.loca.lt (localtunnel, no account)
+npm run sts:auth     # public + sign-in   → same tunnel behind the portal login (create a user first)
+```
+
+The port is detected, not hardcoded: if 5173 is taken and Vite moves to 5174, the vhost follows.
+Extra flags belong after `--`, e.g. `npm run sts -- --tunnel frpc --auth auto`.
+
 ## Let an AI play for you
 
 1. Click the **crosshair (Inspect)** in the page corner.

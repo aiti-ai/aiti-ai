@@ -30,6 +30,21 @@ AITI_AI_URL=http://127.0.0.1:20341 npm run dev   # 工作台在别的端口
 
 dev server 启动时会把本页的 MCP 端点注册给已安装的 agent（`~/.pi/agent/mcp.json` 等），所以**先起 dev server，再在工作台开新会话**。
 
+## 一键启动并暴露
+
+`service-tunnels`（已作为 devDependency 安装，npm scripts 里可直接用 `sts`）可以一条命令同时
+**启动 dev server 并暴露它**——它拉起命令、自动认出应用监听的端口、按需暴露，Ctrl-C 时连同整棵
+子进程树一起收掉：
+
+```bash
+npm run sts          # 本地 vhost        → http://5173.st.localhost:4180（无隧道、免账号）
+npm run sts:public   # 公网隧道          → https://<随机>.loca.lt（localtunnel，免账号）
+npm run sts:auth     # 公网 + 登录       → 同一个隧道，但走 portal 认证（先建用户）
+```
+
+端口是探测出来的、不是写死的：5173 被占用、Vite 自增到 5174 时 vhost 也会跟着变。
+需要透传参数就写在 `--` 之后，例如 `npm run sts -- --tunnel frpc --auth auto`。
+
 ## 让 AI 代表你下棋
 
 1. 点页面角落调试器的**准星（Inspect）**；
