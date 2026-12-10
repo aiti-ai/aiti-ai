@@ -49,7 +49,9 @@ export function registerNodeInstrumentation(): void {
   // best-effort: a failure here must never keep the server from starting.
   if (process.env.PI_WEB_REPAIR_SESSION_HEADERS !== "0") {
     try {
-      const report = repairSessionHeaders(join(defaultAgentDir(), "sessions"), { limit: 200 });
+      const sessionsRoot = join(defaultAgentDir(), "sessions");
+      // The cursor makes repeated boots walk the whole tree instead of the same first 200 files.
+      const report = repairSessionHeaders(sessionsRoot, { limit: 200, cursorFile: join(sessionsRoot, ".header-repair-cursor") });
       if (report.repaired.length || report.failed.length) {
         console.log(`[pi-web] session headers: repaired ${report.repaired.length}, failed ${report.failed.length}, skipped-live ${report.skippedLive}`);
       }
