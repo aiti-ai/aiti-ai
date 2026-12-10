@@ -440,6 +440,10 @@ export interface AgentSessionInfo {
   subscribeEvent?(listener: (event: { type: string } & Record<string, unknown>) => void): () => void;
   /** Abort the bash command currently running in this session (does not abort the whole turn — the agent continues after receiving the error result). */
   abortBash?(): void;
+  /** Abort the current turn (the page's Stop): the running tool's process is killed and the agent
+   *  settles with an aborted reply. pi has no per-tool cancel — `abortBash` covers only `!` commands —
+   *  so this is what a "stop that command" button has to send. */
+  abort?(): void;
   /** The model this session is currently using (reflects model switches in real time; for runtime monitoring/attribution). */
   getModel?(): { provider: string; modelId: string } | null;
 }

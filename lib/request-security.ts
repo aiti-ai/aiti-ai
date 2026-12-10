@@ -154,8 +154,13 @@ function isUserInitiatedDocumentNavigation(request: Request): boolean {
 function baseDomainHostnames(): string[] {
   const out: string[] = [];
   for (const v of [process.env.PI_WEB_BASE_DOMAIN, process.env.PI_WEB_HOSTNAME]) {
-    const h = normalizeConfiguredHostname(v);
-    if (h && !isIP(h)) out.push(h);
+    // PI_WEB_BASE_DOMAIN is comma-separated (multi-deployment domains). Feeding the whole
+    // string to normalizeConfiguredHostname made new URL() throw, which silently disabled
+    // subdomain trust altogether (*.<domain> was then 403 unless listed verbatim).
+    for (const part of (v ?? "").split(",")) {
+      const h = normalizeConfiguredHostname(part);
+      if (h && !isIP(h)) out.push(h);
+    }
   }
   return out;
 }

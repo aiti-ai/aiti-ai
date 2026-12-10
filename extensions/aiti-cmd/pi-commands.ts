@@ -2,19 +2,20 @@
  * aiti-cmd · pi-commands —— pi-web agent 会话运行中命令的实时视图
  *
  * 数据源：agent 会话事件（tool_execution_start / update / end）进程内直连订阅。
- *   - 订阅入口（按优先级）：
- *     1) 官方 AgentSessionInfo.subscribeEvent / abortBash（pi-web 方案 M agent 扩展点；
- *        lib/ext/types.ts + rpc-manager dispatch 传入）
- *     2) 兜底 globalThis.__piSessions（rpc-manager 的 wrapper registry，globalThis 跨热重载
- *        存活）：wrapper.onEvent / wrapper.inner.abortBash——未打补丁的 pi-web（如 prod
- *        旧构建）也立即可用
+ *   - Subscription entry points, in order:
+ *     1) official AgentSessionInfo.subscribeEvent / abort / abortBash (the pi-web "plan M"
+ *        agent extension point: lib/ext/types.ts + rpc-manager dispatch)
+ *     2) fallback globalThis.__piSessions (rpc-manager's wrapper registry, which survives hot
+ *        reloads): wrapper.onEvent plus wrapper.send({type:"abort"}) — present on older builds
+ *        that predate info.abort.
  *   - tool_execution_update 的 partialResult.content[].text 是「到目前为止的滚动输出」
  *     （pi-core bash 工具 100ms 节流）。agent events 的 SSE 出口过滤了该事件类型，
  *     浏览器看不到；本模块在进程内原样拿到，按 per-连接 diff 增量下发：
  *     {type:"data"} = 追加增量，{type:"replace"} = 全量重写（截断/最终结果改写时）。
- *   - kill：abortBash() 只中止当前 bash 命令，不 abort 整个 turn——agent 收到
- *     "Command aborted" 错误结果后继续思考。注意：parallel 工具模式下同会话的
- *     并发 bash 会被一起中止（AgentSession.abortBash 是会话级语义）。
+ *   - kill: agent tool commands cannot be cancelled one by one — pi's abortBash only
+ *     covers the `!` path (executeBash) — so kill aborts the turn (info.abort / wrapper
+ *     send "abort"). The tool process dies, the run settles aborted, the session file and
+ *     history stay. Parallel bash calls of one session stop together.
  *   - RPC 直连的 executeBash（POST /api/agent/{id} {"type":"bash"}）不产生
  *     tool_execution_* 事件，不在本视图内（那是 UI 直连通道，不经 agent 工具循环）。
  */
@@ -24,6 +25,8 @@ const TEXT_MAX_BYTES = 512 * 1024;  // 单条命令输出保留上限（超出�
 const DONE_TTL_MS = 5 * 60 * 1000;  // 已结束条目保留时长（供事后查看）
 const DONE_KEEP_MAX = 50;           // 已结束条目数量上限（超出丢最旧）
 const CMD_MAX_LEN = 20000;
+/** How often output may refresh the list snapshot (the client's quiet clock reads lastOutputTs). */
+const LIST_PUBLISH_MIN_MS = 2000;
 
 export interface PiCmdEntry {
   id: string;                 // toolCallId
@@ -37,6 +40,12 @@ export interface PiCmdEntry {
   endTs?: number;
   /** 订阅前已开始（错过 start 事件，命令原文未知，靠 update 兜底建条目） */
   lateJoin?: boolean;
+  /**
+   * When output last arrived, for the running list's quiet hint. The list snapshot is
+   * published on start/end only, so setText republishes it (2s throttle) while a command
+   * keeps printing — otherwise the client's clock would drift into a false alarm.
+   */
+  lastOutputTs: number;
   /** 当前已知全量输出（滚动窗；update 替换式更新） */
   text: string;
   truncated: boolean;
@@ -69,6 +78,7 @@ const TOPIC_PILIST = "cmd-pilist";
 export function createPiCommands(publish?: (type: string, data: Record<string, unknown>) => void) {
   const sessions = new Map<string, { cwd?: string; unsubscribe?: () => void; abort?: () => void }>();
   const entries = new Map<string, PiCmdEntry>();
+  let lastListPublishAt = 0;
   // aiti-event-bus 发布（缺席/异常静默；客户端降级旧 per-entry SSE）
   const pub = (type: string, data: Record<string, unknown>) => { try { publish?.(type, data); } catch {} };
 
@@ -81,6 +91,7 @@ export function createPiCommands(publish?: (type: string, data: Record<string, u
     return {
       id: e.id, sessionId: e.sessionId, toolName: e.toolName, cmd: e.cmd, cwd: e.cwd,
       status: e.status, startedTs: e.startedTs,
+      lastOutputTs: e.lastOutputTs,
       durationMs: (e.status === "done" ? e.endTs ?? Date.now() : Date.now()) - e.startedTs,
       bytes: Buffer.byteLength(e.text, "utf8"), truncated: e.truncated,
       isError: e.isError, lateJoin: e.lateJoin || undefined,
@@ -91,12 +102,22 @@ export function createPiCommands(publish?: (type: string, data: Record<string, u
   function snapshotList() {
     return [...entries.values()].sort((a, b) => b.startedTs - a.startedTs).map(summaryOf);
   }
-  const publishList = () => { try { pub(TOPIC_PILIST, { evt: "pilist", commands: snapshotList() }); } catch {} };
+  const publishList = () => {
+    lastListPublishAt = Date.now();
+    try { pub(TOPIC_PILIST, { evt: "pilist", commands: snapshotList() }); } catch {}
+  };
+  /** Output-driven list refresh, throttled: without it the client's lastOutputTs freezes at start/end. */
+  const publishListThrottled = () => {
+    if (Date.now() - lastListPublishAt < LIST_PUBLISH_MIN_MS) return;
+    publishList();
+  };
 
   /** 更新条目输出：总线按「已发布基线」发增量/全量（aiti-cmd 自管理发送 + 订阅保活停推） */
   function setText(e: PiCmdEntry, t: string) {
+    const changed = t !== e.text;
     if (t.length > TEXT_MAX_BYTES) { t = t.slice(-TEXT_MAX_BYTES); e.truncated = true; }
     e.text = t;
+    if (changed) { e.lastOutputTs = Date.now(); publishListThrottled(); }
     // 总线（aiti-cmd 自管理是否发送）：基线 = publishedText；delta 基于 publishedText
     // 单调推进，中途订阅者拿快照（publishedText@now + seq）后靠 seq 去重无缝衔接
     if (t.startsWith(e.publishedText)) {
@@ -127,7 +148,7 @@ export function createPiCommands(publish?: (type: string, data: Record<string, u
         id, sessionId, toolName: "bash", cmd: cmd.slice(0, CMD_MAX_LEN),
         cwd: sessions.get(sessionId)?.cwd,
         startedTs: Date.now(), status: "running", text: "", truncated: false,
-        publishedText: "", seq: 0,
+        publishedText: "", seq: 0, lastOutputTs: Date.now(),
       };
       entries.set(id, entry);
       publishList();
@@ -157,7 +178,7 @@ export function createPiCommands(publish?: (type: string, data: Record<string, u
       entry = {
         id, sessionId, toolName: "bash", cmd: "", cwd: sessions.get(sessionId)?.cwd,
         startedTs: Date.now(), status: "running", text: "", truncated: false,
-        publishedText: "", seq: 0,
+        publishedText: "", seq: 0, lastOutputTs: Date.now(),
         lateJoin: true,
       };
       entries.set(id, entry);
@@ -167,30 +188,31 @@ export function createPiCommands(publish?: (type: string, data: Record<string, u
   }
 
   /**
-   * 订阅一个 agent 会话（onAgentSession 回调 / lateCatchUp 扫描）。
-   * 优先官方 info.subscribeEvent / info.abortBash；缺则兜底 globalThis.__piSessions。
+   * Subscribe one agent session (onAgentSession callback / lateCatchUp sweep).
+   * Preferred: official info.subscribeEvent plus info.abort. Older hosts have no
+   * info.abort, so the wrapper registry's send("abort") is tried next — it exists on
+   * every build. abortBash is the last resort only (`!` commands; a tool command's
+   * process only dies with the turn).
    */
-  function attach(info: { sessionId: string; cwd?: string; subscribeEvent?: (l: (e: unknown) => void) => () => void; abortBash?: () => void }) {
+  function attach(info: { sessionId: string; cwd?: string; subscribeEvent?: (l: (e: unknown) => void) => () => void; abort?: () => void; abortBash?: () => void }) {
     const sid = String(info.sessionId || "");
     if (!sid || sessions.has(sid)) return;
     let unsubscribe: (() => void) | undefined;
     let abort: (() => void) | undefined;
     try {
       if (typeof info.subscribeEvent === "function") unsubscribe = info.subscribeEvent((ev) => handleEvent(sid, ev));
-      if (typeof info.abortBash === "function") abort = () => { try { info.abortBash?.(); } catch {} };
+      if (typeof info.abort === "function") abort = () => { try { info.abort?.(); } catch {} };
     } catch {}
     if (!unsubscribe || !abort) {
       try {
-        const w = (globalThis as unknown as { __piSessions?: Map<string, { onEvent?: (l: (e: unknown) => void) => () => void; cwd?: unknown; inner?: { abortBash?: () => void }; send?: (cmd: unknown) => Promise<unknown> } | undefined> }).__piSessions?.get?.(sid);
+        const w = (globalThis as unknown as { __piSessions?: Map<string, { onEvent?: (l: (e: unknown) => void) => () => void; cwd?: unknown; send?: (cmd: unknown) => Promise<unknown> } | undefined> }).__piSessions?.get?.(sid);
         if (w) {
           if (!unsubscribe && typeof w.onEvent === "function") unsubscribe = w.onEvent((ev) => handleEvent(sid, ev));
-          if (!abort) {
-            if (w.inner && typeof w.inner.abortBash === "function") abort = () => { try { w.inner?.abortBash(); } catch {} };
-            else if (typeof w.send === "function") abort = () => { void w.send?.({ type: "abort_bash" }).catch(() => {}); };
-          }
+          if (!abort && typeof w.send === "function") abort = () => { void w.send?.({ type: "abort" }).catch(() => {}); };
         }
       } catch {}
     }
+    if (!abort && typeof info.abortBash === "function") abort = () => { try { info.abortBash?.(); } catch {} };
     sessions.set(sid, { cwd: info.cwd, unsubscribe, abort });
   }
 
@@ -263,14 +285,14 @@ export function createPiCommands(publish?: (type: string, data: Record<string, u
     lateCatchUp();
     const e = entries.get(id);
     if (!e) return json({ ok: false, error: "unknown pi-command" }, 404);
-    if (e.status !== "running") return json({ ok: false, error: "命令已结束" }, 409);
+    if (e.status !== "running") return json({ ok: false, error: "command already finished" }, 409);
     const s = sessions.get(e.sessionId);
-    if (!s?.abort) return json({ ok: false, error: "会话不可达（未找到 wrapper/官方 abortBash）" }, 409);
+    if (!s?.abort) return json({ ok: false, error: "session unreachable (no wrapper / official abort)" }, 409);
     try { s.abort(); } catch (err) {
       console.error("[aiti-cmd] pi-command abort failed:", err);
       return json({ ok: false, error: "abort failed (see server log)" });
     }
-    // 实际退出经 tool_execution_end → exit 事件下发（isError=true）
+    // The exit arrives through tool_execution_end -> the exit frame (isError=true).
     return json({ ok: true, aborting: true });
   }
 

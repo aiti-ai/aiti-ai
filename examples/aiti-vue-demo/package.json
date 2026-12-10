@@ -12,7 +12,11 @@
     "dev": "vite",
     "build": "vite build",
     "preview": "vite preview",
-    "test": "node --test"
+    "test": "node --test",
+    "sts": "sts run --mode proxy --auth auto -- npm run dev",
+    "sts:open": "sts run --mode proxy --auth none -- npm run dev",
+    "sts:public": "sts run --tunnel localtunnel --auth auto -- npm run dev",
+    "sts:ui": "sts ui"
   },
   "dependencies": {
     "vue": "^3.5.13"
@@ -20,6 +24,7 @@
   "devDependencies": {
     "@aiti-ai/aiti-devtools-vite": "^0.1.4",
     "@vitejs/plugin-vue": "^5.2.1",
+    "service-tunnels": "^0.6.1",
     "vite": "^6.0.0"
   },
   "repository": {
