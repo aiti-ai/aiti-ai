@@ -6,8 +6,9 @@ import { basename, dirname, join } from "path";
 import { promisify } from "util";
 import { fileURLToPath, pathToFileURL } from "url";
 import { NextResponse } from "next/server";
-import { resolveSessionPath } from "@/lib/session-reader";
+import { resolveSessionPath, readSessionHeader } from "@/lib/session-reader";
 import { contentDisposition } from "@/lib/content-disposition";
+import { exportExternalSession } from "@/lib/external-cold-read";
 
 const execFileAsync = promisify(execFile);
 
@@ -71,6 +72,7 @@ async function exportSession(filePath: string, outputPath: string): Promise<void
   const cliPath = await getPiCliPath();
   if (cliPath) {
     await execFileAsync(process.execPath, [cliPath, "--export", filePath, outputPath], {
+      windowsHide: true,
       cwd: process.cwd(),
       timeout: 30_000,
       env: {
@@ -87,10 +89,9 @@ async function exportSession(filePath: string, outputPath: string): Promise<void
   if (!packageDir) throw new Error("pi CLI not found");
 
   const exporterUrl = pathToFileURL(join(packageDir, "dist", "core", "export-html", "index.js")).href;
-  // The specifier is a runtime file URL, so webpack cannot analyze it and warns
-  // "Critical dependency: the request of a dependency is an expression" (a
-  // static context module that could never match). The target always exists on
-  // disk at run time, so keep this import native for Node instead of bundling.
+  // webpackIgnore: exporterUrl is a runtime-computed file URL into an already
+  // externalized package. Without the comment, webpack replaces the dynamic
+  // import with a context stub that always throws MODULE_NOT_FOUND at runtime.
   const { exportFromFile } = (await import(/* webpackIgnore: true */ exporterUrl)) as ExportHtmlModule;
   await exportFromFile(filePath, outputPath);
 }
@@ -100,9 +101,34 @@ export async function GET(
   { params }: { params: Promise<{ id: string }> }
 ) {
   const { id } = await params;
-  const inline = new URL(req.url).searchParams.get("inline") === "1";
+  const paramsUrl = new URL(req.url).searchParams;
+  const inline = paramsUrl.get("inline") === "1";
 
   try {
+    // E20-2: portable JSON for a cold external session — no backend process,
+    // no HTML CLI export. Falls through to the pi HTML exporter for pi sessions.
+    if (paramsUrl.get("format") === "json") {
+      const file = await resolveSessionPath(id).catch(() => null);
+      const header = file ? readSessionHeader(file) as unknown as { extId?: string } | null : null;
+      const extId = header?.extId ?? (id.includes(":") && !id.startsWith("pi:") ? id : null);
+      if (extId) {
+        const sid = extId.slice(extId.indexOf(":") + 1);
+        const payload = await exportExternalSession([extId, id, sid]);
+        if (payload) {
+          const name = `${extId.replace(/[^\w-]+/g, "-")}.json`;
+          return new Response(JSON.stringify(payload, null, 2), {
+            headers: {
+              "Content-Type": "application/json; charset=utf-8",
+              "Content-Disposition": contentDisposition(inline ? "inline" : "attachment", name, "session.json"),
+              "Cache-Control": "no-store",
+              "X-Content-Type-Options": "nosniff",
+            },
+          });
+        }
+        return NextResponse.json({ error: "Source history is unavailable for export" }, { status: 400 });
+      }
+    }
+
     const filePath = await resolveSessionPath(id);
     if (!filePath) {
       return NextResponse.json({ error: "Session not found" }, { status: 404 });

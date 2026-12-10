@@ -1,128 +1,179 @@
-# Using pi Plugins in Pi Web
+# Extensions
 
-[简体中文](./extensions.zh-CN.md)
+> User guide (installing plugins, where they show up, differences from the terminal): [Using pi Plugins in Pi Web](./pi-plugins.md).
 
-pi plugins (pi calls them "extensions" or "packages") work in Pi Web as they are.
+<!-- bundled-extensions: 76 -->
 
-- There is no "Pi Web version". Install the original.
-- Pi Web and the pi command line share one set of plugins. Install in one, and the other has it too.
-- A few features work only in a terminal. See [Differences from the terminal](#differences-from-the-terminal).
+The extension system is this fork's largest addition over upstream pi-web. It turns the browser
+UI into a host: extensions ship inside the npm package, live in `~/.pi/web/extensions`, or come
+from installed pi packages, and they can add server routes, client panels, capabilities and agent
+backends without forking the UI.
 
-## Install
+This page is the developer-facing contract. The host internals are described in
+[ARCHITECTURE.md](../ARCHITECTURE.md) §3 and [docs/agents/extensions.md](./agents/extensions.md);
+the intentional differences from upstream are listed in
+[docs/fork-divergences.md](./fork-divergences.md).
 
-1. Open **Settings › Plugins** and click **Add plugin**.
-2. Enter the plugin's source:
-   - npm package: `npm:@agegr/pi-ask-user`
-   - Git repository: `git:https://github.com/user/repo`
-   - Local folder: `/absolute/path/to/plugin`
-3. Pick **global** (every project) or **project** (this project only).
-4. Start a new session. In an open session, click **Reload session** or send `/reload`.
+## 1. Where extensions come from
 
-You can also install from a terminal: `pi install npm:@agegr/pi-ask-user`.
+| Tier | Location | Notes |
+|---|---|---|
+| bundled | `<pkgDir>/extensions/` | Ships inside `@aiti-ai/pi-web`; 70+ packages; the baseline. `PI_WEB_BUNDLED_EXTENSIONS_DIR` overrides the root. `extensions/demo`, `extensions/sm-demo-source`, `extensions/aiti-crash-fatal` and `_shared` are not shipped. |
+| user | `~/.pi/web/extensions/` | Installed or hand-deployed extensions; `PI_WEB_EXTENSIONS_DIR` overrides. |
+| extra | `PI_WEB_EXTRA_EXTENSIONS_DIRS` (comma-separated) | Ordered middle tier for shared or team roots. |
+| dev | `<pkgDir>/dev-exts/` | Only when the directory exists (development checkouts). |
+| pi-plugin | installed pi packages declaring `piWeb` | Discovered from pi's package locations; read-only, never installed by the host. `PI_WEB_PI_PLUGIN_TIER=off` disables the tier; `PI_WEB_PI_PLUGIN_DIRS` adds roots. |
 
-Updating, disabling and removing plugins is also under **Settings › Plugins**.
+Same-id arbitration: the higher package version wins; on equal or unreadable versions the order is
+`source pin > dev priority > root priority`, with root priority `user > extra > dev > pi-plugin >
+bundled`. Bundled is always the fallback, so a user copy overrides what the package ships.
 
-Two examples to try:
+Development isolation: `PI_WEB_DEV_DIST=1` switches the default roots to `~/.pi/web-dev/*`, so a
+dev server never loads or mutates the production extension set. Explicit
+`PI_WEB_EXTENSIONS_DIR` / `PI_WEB_DATA_DIR` always win.
 
-- `npm:@agegr/pi-ask-user`: the agent asks you questions in a card.
-- `npm:@agegr/pi-tic-tac-toe`: play tic-tac-toe against the agent.
+## 2. Package shape
 
-## Where plugins show up
+An extension is an ordinary npm package with a `piWeb` block:
 
-| Plugin feature | Where |
-| --- | --- |
-| `/` commands | Type `/` in the input box |
-| Tools for the agent | The agent calls them; the chat shows a tool card. **Tools** in the top bar lists them all |
-| Questions and confirmations | A dialog |
-| Notices | A notice in the chat |
-| Status (mode, usage, …) | The status bar under the input box |
-| Widgets | An entry in the status bar; click to open |
-| Custom footer | Under the input box, in place of the status bar |
-| Custom header | At the top of the chat |
-| Interactive panels (lists, forms, small games) | Above the input box; use the keyboard |
-| Web cards | In the chat, or in a tab on the right |
-| Model providers | The model selector |
+```json
+{
+  "name": "@aiti-ai/aiti-example",
+  "version": "0.1.0",
+  "piWeb": {
+    "protocol": "1.0",
+    "extensions": [{ "id": "aiti-example", "entry": "./index.ts" }]
+  },
+  "scripts": { "build:client": "node tools/build-client.mjs" },
+  "dependencies": { "@aiti-ai/ext-shared": "^0.1.37" }
+}
+```
 
-## Differences from the terminal
+- `piWeb.protocol` is the extension protocol (`1.0` today). `aitiExtProtocol` is accepted as a
+  legacy fallback. With `PI_WEB_EXT_PROTOCOL_STRICT=1` the host refuses incompatible, missing,
+  invalid or too-new declarations; otherwise it logs one warning and keeps a compatibility layer.
+- String entries (`["./index.ts"]`) derive the id from the package name: the `@aiti-ai/` scope is
+  dropped, other scopes are kept verbatim (`@scope/thing`). Object entries set the id explicitly.
+  Ids may contain one `/`; they are URL and directory segments, so they are validated.
+- The entry's default export is the `PiWebExtension` object (`lib/ext/types.ts`): an `id` that
+  must equal the derived id, optional `client`, `ui`, and the server hooks.
+- A package may declare several extensions; each gets its own id, data directory and client bundle.
 
-| Feature | In Pi Web | What to do |
-| --- | --- | --- |
-| A plugin's keyboard shortcuts | Do not work | Use the plugin's `/` command |
-| Startup flags (`pi --xxx`) | Cannot be passed | Use the plugin's command or environment variable |
-| Taking over the terminal, full-screen programs | Does not work; shows an error | Use Pi Web's own terminal |
-| Display width | Fixed at 92 characters | Narrow screens cut it off |
-| pi themes | Not applied | Change the theme in Pi Web's settings |
-| A plugin's own look for tools and messages | Pi Web's cards are used | The content is the same |
-| A plugin fills the input box | It replaces what you typed | Send what you are writing first |
+Anatomy used by the bundled packages:
 
-## Common questions
+```
+extensions/aiti-example/
+├── index.ts            # server entry (TypeScript, loaded at runtime by jiti)
+├── server/             # optional server modules imported by index.ts
+├── client/src/         # client source (TSX) built to dist/
+├── dist/               # built client bundle (gitignored; shipped in the npm package)
+├── tools/              # build-client.mjs, deploy.mjs
+├── icons/ + icon.svg   # manifest icon
+├── skills/             # AI skills for the extension's helper entry points
+├── AGENTS.md           # development notes for AI assistants
+└── package.json
+```
 
-**I installed a plugin and nothing happened**
+## 3. Server side
 
-1. Start a new session, or click **Reload session**.
-2. A **Chat only** session loads no plugins. Pick another tool preset.
-3. A plugin installed in a project needs **Trust project** first. Trust only projects you know: a plugin can run code on your computer.
-4. If the plugin failed to load, the session starts with an error notice. **Settings › Plugins** shows its status too.
+Server entries run under jiti inside the Next.js server process, so TypeScript is loaded directly
+with no build step. Hooks (`lib/ext/types.ts`):
 
-**I turned a feature on in one session and it is on in the others**
+- `startup(ctx)` / `shutdown(ctx)` — acquire and release process-wide state.
+- `api(req, ctx)` — handle `GET|POST|… /api/extensions/<id>/...`; return `undefined` to pass.
+  Routing matches the longest loaded id prefix, so scoped ids work.
+- `middleware(req)` — runs for every request, before the core DNS-rebinding gate.
+- `onAgentSession(info)` / `onAgentSessionEnd(info)` — attach to sessions; implementations must be
+  idempotent, because the host may call them again after idle GC or a hot reload.
+- `subscribeEvent(listener)` — session event stream; the host reclaims the previous subscription.
 
-That is a problem in the plugin. All of Pi Web's sessions run in one process, and some plugins keep their switch as a global value. Report it to the plugin's author, with the [For plugin authors](#for-plugin-authors) section.
+The context (`ExtServerContext`) carries:
 
-**After a while the plugin's status is gone**
+| Field | Purpose |
+|---|---|
+| `ctx.id`, `ctx.dir` | Extension identity and code directory (read-only assets). |
+| `ctx.configDir` | Configuration and critical small state (backed up by `aiti-configs`). |
+| `ctx.stateDir` | Irreplaceable data: archives, history, statistics, databases, user artifacts. |
+| `ctx.cacheDir` | Regenerable data: caches, venvs, logs, large downloads. Safe to `rm -rf`. |
+| `ctx.core` | `listSessions`, `getRunningSessionIds`, `getHomeDir`. |
+| `ctx.services` | Cross-extension service locator (`provide`/`get`/`require`/`onChange`), keys prefixed with the owner id. |
+| `ctx.features` | Feature-gate reads and change notifications. |
+| `ctx.sessionProviders` | Register agent backends. |
+| `ctx.usageAdapters`, `ctx.sessionAnnotations`, `ctx.invokeAI` | Usage/quota adapters, session annotations, host-side model calls. |
 
-A session sleeps after 10 idle minutes and restarts when you use it again. What the plugin kept in memory is lost. The chat history is not.
+Data lives under `<webRoot>/data/<id>/` (`PI_WEB_DATA_DIR` overrides the root). Nested ids map to
+nested directories. **Never** write databases, logs or large files at the config root: the config
+tier is small, human-readable and included in config backups.
 
-Set the environment variable `PI_WEB_IDLE_TIMEOUT_MS` to change the time (in milliseconds). `0` turns sleeping off.
+## 4. Client side
 
-**A plugin is waiting for my answer, but there is no dialog**
+`client/src` is built to `dist/` by the package's `build:client` script (Vite through the shared
+build helpers; some packages copy prebuilt `.mjs` files). The manifest serves the bundle
+lazily and the host module (`ctx` on the client) provides:
 
-A dialog shows only in its own session. Open that session.
+- `ctx.registerItems(slot, items)` — slot entries for the toolbar, session rows, dock panels,
+  dialogs, settings takeovers and so on. The authoritative slot union is `ExtSlotName` in
+  `lib/ext/types.ts`; the mirror is pinned by
+  `extensions/_shared/ext-entry-contracts.test.mjs`, so a typo fails a test instead of silently
+  rendering nothing.
+- Items carry `meta: { label, icon, onClick }` (the host draws the button) or `render` (the
+  extension draws it), optional `feature` gating and `static` markers for the two-phase load.
+- `ctx.registerExtService(...)` / `getExtService(...)` — callbacks across extensions. Slot `extra`
+  props carry data only; behavior goes through services.
+- `ui.provides` — capability takeover. `session-delete` hides the built-in delete button
+  (`session-manager` archives first); `session-agent-source` lets `session-manager` pull external
+  agent sessions; `queue-panel` makes `ChatInput` hand the queue to the extension.
 
-**It is cut off on my phone**
+The host contract for extension dialogs (floating panels, corner buttons, full-screen on small
+screens) is owned by `aiti-float` and `aiti-helper`; follow it instead of reimplementing drag,
+resize, persistence or the corner buttons.
 
-Footers, widgets and panels have a fixed width. A footer and a header can be swiped sideways.
+## 5. Shared library and dependency reconcile
 
-**One session open in two tabs**
+`extensions/_shared/` is the source of the published `@aiti-ai/ext-shared` package (spawn
+environment, exec helpers, dock core, icons, composer contract helpers). It is not an extension
+and is excluded from the bundled tier; it ships as its own npm package.
 
-Both show the same thing. Answer a dialog in either.
+Bundled extensions do **not** carry `node_modules`. On first boot,
+`bin/bundled-extensions-reconcile.js` computes the union of all bundled extensions'
+`dependencies`, installs them into the shared root `<webRoot>/node_modules` (fingerprint-
+idempotent) and links `extensions/node_modules` into it, so module resolution walks into the shared
+root. If an extension imports a new `@aiti-ai/ext-shared` export from its **server entry**, bump
+the extension's dependency floor in the same change: the runtime resolves the shared package from
+the shared root, not from the repo checkout.
 
-## When something goes wrong
+## 6. Build, deploy, reload
 
-Try the same thing in pi's terminal first.
+```bash
+npm run build:client                       # inside an extension package (or its tools/build-client.mjs)
+node tools/deploy.mjs                      # copy into ~/.pi/web{,-dev}/extensions and reload
+node scripts/deploy-all.mjs --list         # repo-wide incremental deploy (see --help)
+curl -X POST http://127.0.0.1:<port>/api/extensions/reload
+```
 
-- It fails in both: report it to the plugin's author.
-- It fails only in Pi Web: [open an issue](https://github.com/agegr/pi-web/issues) with the plugin's name and what it does in each.
+- Production and development instances have separate extension and data roots; pass the ports
+  explicitly when running `scripts/deploy-all.mjs` (`AITI_DEV_PORT`, `AITI_PROD_PORT`).
+- `GET /api/extensions/status` reports disabled/failed entries, slots, hooks, dependencies and the
+  pi-plugin candidates. `GET /api/extensions/manifest` is what the browser loads.
+- Never run `next build` in a dev loop: it writes `.next/` and breaks the dev server.
+- Reload does not fire `onAgentSessionEnd`; long-lived state must be rebuilt idempotently.
 
-## For plugin authors
+## 7. Tests and publishing
 
-Pi Web runs pi's SDK and adds no options to the extension API. Follow these and your extension works in both the pi CLI and Pi Web.
+- Host tests: `npm test` (the Next app, `bin/`, `components/`, `hooks/`, `lib/`, `public/` and `scripts/`).
+- Extension tests live beside the code (`extensions/<id>/*.test.mjs`); run one with
+  `node --test <file>`.
+- Every bundled extension is published as `@aiti-ai/<id>`; `tools/publish-all.mjs` decides
+  "changed or not" by a content hash recorded in the published `package.json`, and
+  `tools/release-audit.mjs` gates redaction, lockfiles, LICENSE and dist presence. The bundled
+  tier itself ships inside the main package, so users never install these individually.
+- Start from `extensions/templates/ext-jsx-client/` when creating a new extension. It carries the
+  scaffold, the `piWeb` manifest and the contract test expectations.
 
-1. Check `ctx.hasUI` and `ctx.mode`, not `process.stdout.isTTY`. In Pi Web `ctx.hasUI` is `true` and `ctx.mode` is `"tui"`.
-2. Keep state per session. Not in `process.env` or module-level variables: all sessions share one process.
-3. Use `ctx.cwd`, not `process.cwd()`.
-4. Render to the `width` passed to `render()`.
-5. Do not depend on `getEditorText()`. It always returns `""`.
-6. Give every shortcut (`registerShortcut`) and startup flag (`registerFlag`) a command too.
-7. Do not call `tui.stop()`, and do not make blocking synchronous calls.
-8. An idle session is closed and restarted. Save what must survive into the session. With background work you can [keep the session open](./integrations.md#extension-session-liveness).
+## 8. Authoring references
 
-What `ctx.ui` does in Pi Web:
-
-| Call | Result |
-| --- | --- |
-| `select`, `confirm`, `input`, `editor` | A dialog. `timeout` and `signal` work |
-| `notify` | A notice in the chat |
-| `setStatus` | The status bar, in key order |
-| `setWidget` | An entry in the status bar; click to open |
-| `setFooter` | Under the input box, in place of the status bar. The footer reads the statuses from `footerData` and draws them |
-| `setHeader` | Above the first message |
-| `setTitle` | The browser tab's title |
-| `custom` | A panel above the input box; keys go to the component |
-| `setEditorText` | Replaces the draft |
-| `pasteToEditor` | Inserts at the caret |
-| `setWorkingMessage`, `setWorkingIndicator`, `setEditorComponent`, `addAutocompleteProvider`, `onTerminalInput`, `setTheme` | No effect |
-
-Other limits:
-
-- A component's `tui` has no real terminal. It is 92 columns wide, and 40 rows for `custom()`.
-- `registerMessageRenderer`, `renderCall` and `renderResult` are not run. For your own UI, make a [web card](./integrations.md#web-cards-for-extension-tools-and-commands).
+- [docs/agents/extensions.md](./agents/extensions.md) — host internals, routes, capability list.
+- [ARCHITECTURE.md](../ARCHITECTURE.md) §3 — anatomy, kinds, slots, loading and priority.
+- [docs/integrations.md](./integrations.md#host-extensions-shipped-in-a-pi-package) — declaring
+  web extensions from a pi package (`piWeb` manifest).
+- [extensions/_shared/README.md](../extensions/_shared/README.md) — shared library modules.

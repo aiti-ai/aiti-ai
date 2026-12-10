@@ -1,0 +1,214 @@
+# promote-release.yml — flip a verified release to latest across channels.
+#
+# The counterpart of the staged publish pipelines (publish.yml / publish-docker.yml /
+# release.yml publish under `next` / non-latest; THIS workflow applies latest):
+#   npm:    dist-tag add <pkg>@<version> latest for every published package whose
+#           dist-tags.next matches the tag (scripts/promote-npm-disttags.mjs)
+#   docker: buildx imagetools create ...:latest from ...:<ver>-core on Docker Hub,
+#           GHCR and Aliyun ACR (byte-faithful manifest copy, no re-serialization)
+#   github: gh release edit <tag> --latest
+#   gitee:  keep the two-release shape (stable + newest next) — prune older releases
+#           and verify the mirrored annotated tag
+#
+# Dispatch AFTER local verification passes (chrome devtools MCP smoke etc.).
+# dry_run=true (default) prints the plan without side effects; re-run any single
+# channel with targets= — every action is idempotent.
+#
+# Related: scripts/promote-release.mjs (local wrapper: dispatch + verify + npmmirror
+# sync + aiti-docs CHANNEL.json update); see docs/release.md for the public chain.
+
+name: Promote Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to promote (e.g. v0.19.0-aiti.2)"
+        required: true
+      targets:
+        description: "Comma list: npm,docker,github,gitee (default all)"
+        required: false
+        default: "npm,docker,github,gitee"
+      pin:
+        description: "npm: promote by version existence (--pin) instead of next-tag match (backfill/repair)"
+        required: false
+        default: false
+        type: boolean
+      dry_run:
+        description: "Dry run (print plan, no side effects)"
+        required: false
+        default: "true"
+        type: choice
+        options:
+          - "true"
+          - "false"
+
+permissions:
+  contents: read
+
+env:
+  IMAGE: aitiai/pi-web
+
+jobs:
+  npm:
+    if: contains(inputs.targets || 'npm,docker,github,gitee', 'npm')
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4.4.0
+        with:
+          node-version: 22
+          registry-url: "https://registry.npmjs.org" # NODE_AUTH_TOKEN -> ~/.npmrc
+      - name: Promote npm dist-tags (next -> latest)
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+          TAG: ${{ inputs.tag }}
+          DRY_RUN: ${{ inputs.dry_run }}
+          PIN: ${{ inputs.pin }}
+        run: |
+          ARGS=(--tag "$TAG" --registry https://registry.npmjs.org)
+          [ "$DRY_RUN" = "true" ] && ARGS+=(--dry-run)
+          [ "$PIN" = "true" ] && ARGS+=(--pin)
+          node scripts/promote-npm-disttags.mjs "${ARGS[@]}"
+
+  docker:
+    if: contains(inputs.targets || 'npm,docker,github,gitee', 'docker')
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      packages: write # GHCR latest retag (buildx imagetools create)
+    steps:
+      - name: Resolve version
+        id: ver
+        env:
+          TAG: ${{ inputs.tag }}
+        run: |
+          V="$TAG"
+          echo "version=${V#v}" >> "$GITHUB_OUTPUT"
+
+      - name: Login registries
+        env:
+          ACTOR: ${{ github.actor }}
+        run: |
+          echo "${{ secrets.DOCKERHUB_TOKEN }}" | docker login -u "${{ secrets.DOCKERHUB_USERNAME }}" --password-stdin
+          printf '%s' "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "$ACTOR" --password-stdin
+          printf '%s' "${{ secrets.ALIYUN_ACR_PASSWORD }}" | docker login registry.cn-hangzhou.aliyuncs.com \
+            --username "${{ secrets.ALIYUN_ACR_USERNAME }}" --password-stdin
+
+      # Tag contract: Hub/ACR tags carry the v prefix with a -core/-full suffix
+      # (publish-docker tags from the version_tag input verbatim); GHCR carries the
+      # bare semver with no split (publish.yml's metadata-action, single image).
+      - name: Promote latest on Docker Hub, GHCR and Aliyun ACR
+        env:
+          TAG: ${{ inputs.tag }}
+          VER: ${{ steps.ver.outputs.version }}
+          GHCR_IMAGE: ghcr.io/${{ github.repository_owner }}/aiti-ai
+          ACR_IMAGE: registry.cn-hangzhou.aliyuncs.com/aiti-ai/pi-web
+        run: |
+          set -e
+          if [ "${{ inputs.dry_run }}" = "true" ]; then
+            for pair in "${IMAGE}:${TAG}-core" "${GHCR_IMAGE}:${VER}" "${ACR_IMAGE}:${TAG}-core"; do
+              echo "[dry] would: buildx imagetools create -t ${pair%:*}:latest ${pair}"
+              docker buildx imagetools inspect "${pair}" > /dev/null \
+                && echo "  ok: ${pair} exists" \
+                || echo "  MISSING: ${pair}"
+            done
+            exit 0
+          fi
+          promote() { # promote <repo-without-tag> <source-tag>
+            docker buildx imagetools create -t "$1:latest" "$1:$2"
+            echo "promoted $1:latest <- $1:$2"
+          }
+          promote "${IMAGE}" "${TAG}-core"
+          promote "${GHCR_IMAGE}" "${VER}"
+          promote "${ACR_IMAGE}" "${TAG}-core"
+          docker logout && docker logout ghcr.io && docker logout registry.cn-hangzhou.aliyuncs.com
+
+  github:
+    if: contains(inputs.targets || 'npm,docker,github,gitee', 'github')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write # gh release edit --latest
+    steps:
+      - name: Flip the GitHub release to latest
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ inputs.tag }}
+          DRY_RUN: ${{ inputs.dry_run }}
+        run: |
+          if [ "$DRY_RUN" = "true" ]; then
+            gh release view "$TAG" --json tagName,publishedAt
+            echo "[dry] would: gh release edit $TAG --latest"
+            echo "current latest: $(gh api repos/${{ github.repository }}/releases/latest --jq .tag_name)"
+            exit 0
+          fi
+          gh release edit "$TAG" --latest
+          sleep 3
+          LATEST=$(gh api "repos/${{ github.repository }}/releases/latest" --jq .tag_name)
+          if [ "$LATEST" != "$TAG" ]; then
+            echo "::error::releases/latest is $LATEST, expected $TAG"
+            exit 1
+          fi
+          echo "github latest → $TAG"
+
+  gitee:
+    if: contains(inputs.targets || 'npm,docker,github,gitee', 'gitee')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4.4.0
+        with:
+          fetch-depth: 1 # shallow — only to fetch the annotated tag for the sync check
+          persist-credentials: false
+
+      - name: Prune Gitee releases to the two-release shape (stable + newest next)
+        env:
+          AITI_GITEE_TOKEN: ${{ secrets.AITI_GITEE_TOKEN }}
+          TAG: ${{ inputs.tag }}
+          DRY_RUN: ${{ inputs.dry_run }}
+        run: |
+          ARGS=(--tag "$TAG")
+          [ "$DRY_RUN" = "true" ] && ARGS+=(--dry-run)
+          node scripts/gitee-prune-releases.mjs "${ARGS[@]}"
+
+      # Release creation on Gitee auto-tags its main with the release tag (pointing at
+      # whatever main has there); verify it points at the real annotated tag from GitHub.
+      - name: Verify / repair the Gitee release tag
+        env:
+          AITI_GITEE_TOKEN: ${{ secrets.AITI_GITEE_TOKEN }}
+          TAG: ${{ inputs.tag }}
+        run: |
+          # The leading "+" guards against "would clobber existing tag" when the remote
+          # tag already exists but differs (annotated vs lightweight).
+          git fetch --no-tags --depth=1 origin "+refs/tags/$TAG:refs/tags/$TAG"
+          LOCAL=$(git rev-parse "refs/tags/$TAG")
+          REMOTE=$(git ls-remote "https://git:${AITI_GITEE_TOKEN}@gitee.com/aiti-ai/aiti-ai.git" \
+            "refs/tags/$TAG" | cut -f1)
+          if [ "$LOCAL" = "$REMOTE" ]; then
+            echo "Gitee tag already points at $LOCAL — nothing to sync"
+            exit 0
+          fi
+          git push --force "https://git:${AITI_GITEE_TOKEN}@gitee.com/aiti-ai/aiti-ai.git" \
+            "refs/tags/$TAG:refs/tags/$TAG"
+
+  summary:
+    needs: [npm, docker, github, gitee]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Summarize
+        env:
+          TAG: ${{ inputs.tag }}
+          DRY_RUN: ${{ inputs.dry_run }}
+        run: |
+          echo "### Promote $TAG (dry_run=$DRY_RUN)" >> "$GITHUB_STEP_SUMMARY"
+          echo "- npm: ${{ contains(inputs.targets || 'npm,docker,github,gitee', 'npm') && (needs.npm.result || 'skipped') || 'not targeted' }}" >> "$GITHUB_STEP_SUMMARY"
+          echo "- docker: ${{ contains(inputs.targets || 'npm,docker,github,gitee', 'docker') && (needs.docker.result || 'skipped') || 'not targeted' }}" >> "$GITHUB_STEP_SUMMARY"
+          echo "- github: ${{ contains(inputs.targets || 'npm,docker,github,gitee', 'github') && (needs.github.result || 'skipped') || 'not targeted' }}" >> "$GITHUB_STEP_SUMMARY"
+          echo "- gitee: ${{ contains(inputs.targets || 'npm,docker,github,gitee', 'gitee') && (needs.gitee.result || 'skipped') || 'not targeted' }}" >> "$GITHUB_STEP_SUMMARY"

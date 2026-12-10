@@ -5,15 +5,15 @@
 // `createExtensionUiContext()` to pi's extension runner, and routes the page's
 // answers and input to it; the host reaches the session only through `options`.
 
-import type { PiWebAgentEvent } from "./agent-events";
+import type { PiWebAgentEvent } from "./agent-events.ts";
 import { Theme } from "@earendil-works/pi-coding-agent";
 import { KeybindingsManager as TuiKeybindingsManager, TUI_KEYBINDINGS } from "@earendil-works/pi-tui";
 import { randomUUID } from "crypto";
-import type { ExtensionUiContextLike, ToolInfo } from "./pi-types";
-import type { ExtensionUiRequest, ExtensionUiResponse, ExtensionWidgetItem, WebCardOnRequest } from "./types";
-import { extensionUiTheme } from "./extension-ui-theme";
-import { createGitBranchSource, ExtensionFrameSlot, gitBranchSourceReady, prepareGitBranchSource, type ExtensionFrameFactory, type GitBranchSource } from "./extension-frame";
-import { createHeadlessCustomUiTui, DEFAULT_CUSTOM_UI_COLUMNS, type HeadlessCustomUiTui } from "./custom-ui-terminal";
+import type { ExtensionUiContextLike, ToolInfo } from "./pi-types.ts";
+import type { ExtensionUiRequest, ExtensionUiResponse, ExtensionWidgetItem, WebCardOnRequest } from "./types.ts";
+import { extensionUiTheme } from "./extension-ui-theme.ts";
+import { createGitBranchSource, ExtensionFrameSlot, gitBranchSourceReady, prepareGitBranchSource, type ExtensionFrameFactory, type GitBranchSource } from "./extension-frame.ts";
+import { createHeadlessCustomUiTui, DEFAULT_CUSTOM_UI_COLUMNS, type HeadlessCustomUiTui } from "./custom-ui-terminal.ts";
 import {
   rememberWebCards,
   resolveWebCardModule,
@@ -23,9 +23,9 @@ import {
   type WebCardClaim,
   type WebCardModuleRef,
   type WebCardPlacement,
-} from "./web-plugins";
-import { WEB_CARD_MAX_MESSAGE_CHARS } from "./web-card-shell";
-import { type McpCommandCandidate } from "./mcp-command";
+} from "./web-plugins.ts";
+import { WEB_CARD_MAX_MESSAGE_CHARS } from "./web-card-shell.ts";
+import { type McpCommandCandidate } from "./mcp-command.ts";
 
 type PendingUiResponse = {
   resolve: (response: ExtensionUiResponse) => void;
@@ -398,6 +398,18 @@ export class ExtensionUiHost {
     this.emitExtensionWidgetError(key, error);
   }
 
+  private isExtensionWidgetUnchanged(
+    key: string,
+    lines: readonly string[],
+    placement: "aboveEditor" | "belowEditor",
+  ): boolean {
+    const previous = this.extensionWidgets.get(key);
+    return previous !== undefined
+      && previous.placement === placement
+      && previous.lines.length === lines.length
+      && previous.lines.every((line, index) => line === lines[index]);
+  }
+
   private renderExtensionWidget(active: ActiveExtensionWidget): void {
     if (
       this.activeExtensionWidgets.get(active.key) !== active
@@ -426,6 +438,11 @@ export class ExtensionUiHost {
     ) return;
 
     const widgetLines = lines as string[];
+    // A re-render whose lines did not change (a reentrant update's requestRender) does not
+    // re-emit: the stored snapshot stays authoritative without event churn.
+    if (active.rendered && this.isExtensionWidgetUnchanged(active.key, widgetLines, active.placement)) {
+      return;
+    }
     this.extensionWidgets.set(active.key, {
       key: active.key,
       lines: widgetLines,
@@ -916,6 +933,8 @@ export class ExtensionUiHost {
           ? this.clearExtensionWidget(key)
           : this.nextExtensionWidgetGeneration(key);
         if (this.extensionWidgetGenerations.get(key) !== generation) return;
+        // Repeated pushes with identical content are skipped; emit only when content changes.
+        if (this.isExtensionWidgetUnchanged(key, content, options?.placement ?? "aboveEditor")) return;
         this.extensionWidgets.set(key, {
           key,
           lines: content,

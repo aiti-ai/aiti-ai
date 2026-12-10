@@ -212,6 +212,39 @@ export function recalledWebCards(cwd: string): Map<string, WebCard> {
   return new Map(cardsByCwd().get(cwd) ?? []);
 }
 
+/**
+ * Bridged sessions (rpc-ui-bridge) send a claimed card's module text inside the claim
+ * frame: this side has no extension folder to read it from later. Remember it per session
+ * so a call whose request is already answered still draws its card (the recap), the way a
+ * normal session draws past calls from its folder's last load.
+ */
+const bridgedCardSources = new Map<string, Map<string, string>>();
+const BRIDGED_CARD_MAX_SESSIONS = 64;
+
+const NO_BRIDGED_CARDS: ReadonlyMap<string, string> = new Map();
+
+export function rememberBridgedCard(sessionId: string, tool: string, source: string): void {
+  if (!sessionId || !isWebCardToolName(tool) || typeof source !== "string" || source.length === 0) return;
+  if (source.length > WEB_CARD_MAX_BYTES) return;
+  const cards = bridgedCardSources.get(sessionId);
+  if (cards?.get(tool) === source) return;
+  const next = cards ?? new Map<string, string>();
+  next.set(tool, source);
+  // Re-insert so the least recently announced session is the first evicted.
+  bridgedCardSources.delete(sessionId);
+  bridgedCardSources.set(sessionId, next);
+  while (bridgedCardSources.size > BRIDGED_CARD_MAX_SESSIONS) {
+    const oldest = bridgedCardSources.keys().next().value;
+    if (oldest === undefined) break;
+    bridgedCardSources.delete(oldest);
+  }
+}
+
+/** A bridged session's remembered cards: tool name → the module text its claim carried. */
+export function bridgedCards(sessionId: string): ReadonlyMap<string, string> {
+  return bridgedCardSources.get(sessionId) ?? NO_BRIDGED_CARDS;
+}
+
 export type WebCardModule =
   | { ok: true; code: string; version: string }
   | { ok: false; status: number; error: string };

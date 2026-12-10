@@ -5,7 +5,7 @@ import type {
   ProjectTrustResponse,
   ProjectTrustUnreadableResponse,
 } from "@/lib/api-types";
-import { readProjectMcpServers } from "@/lib/mcp-config-read";
+import { listProjectMcpServers } from "@/lib/mcp-config-read";
 import { isMcpEntryRefusal, mcpEntryRefusalResponse, mcpRefusalResponse, validateMcpProject } from "@/lib/mcp-entry-request";
 import { invalidateModelsCache } from "@/lib/models-cache";
 import { getProjectTrustStatus, trustProject } from "@/lib/project-trust";
@@ -30,20 +30,12 @@ async function validateCwd(value: unknown): Promise<
   return result;
 }
 
-async function listProjectMcpServers(agentDir: string, cwd: string, allowedRoots: Set<string>): Promise<ProjectMcpListing> {
-  try {
-    const { file, servers } = await readProjectMcpServers({ agentDir, cwd, allowedRoots });
-    return { mcpFile: file, mcpServers: servers };
-  } catch (error) {
-    return { mcpServers: [], mcpError: errorMessage(error) };
-  }
-}
-
 // GET /api/project-trust?cwd=<folder>: the trust status, and the servers the
 // project's `.pi/mcp.json` declares, so the trust dialog lists what trusting
 // would connect before anyone trusts the folder (ADR 0006). The listing reads
 // the files only, like GET /api/mcp: no server is spawned, no value resolved,
 // no `!command` run, and env and header values never leave the server.
+// GET /api/project-trust?cwd= — kept in query-string form for existing callers; new code must use POST /api/project-trust/status (cwd goes in the JSON body, never in the URL/access logs).
 export async function GET(req: Request) {
   const result = await validateCwd(new URL(req.url).searchParams.get("cwd"));
   if ("response" in result) return result.response;

@@ -1,0 +1,38 @@
+{
+  "name": "@aiti-ai/aiti-model-gateway",
+  "version": "0.1.5",
+  "type": "module",
+  "description": "Model Gateway — export pi-web's configured models as an OpenAI-compatible API (streaming, tools, models list, image generation) for external agents, authenticated by gateway-issued tokens",
+  "piWeb": {
+    "protocol": "1.0",
+    "extensions": [
+      {
+        "id": "aiti-model-gateway",
+        "entry": "./index.ts"
+      }
+    ]
+  },
+  "license": "MIT",
+  "engines": {
+    "node": ">=22.6"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/aiti-ai/aiti-ai.git",
+    "directory": "extensions/aiti-model-gateway"
+  },
+  "homepage": "https://github.com/aiti-ai/aiti-ai#readme",
+  "bugs": {
+    "url": "https://github.com/aiti-ai/aiti-ai/issues"
+  },
+  "scripts": {
+    "build:client": "node tools/build-client.mjs",
+    "deploy": "node tools/deploy.mjs",
+    "test": "node --experimental-strip-types --test tests/*.test.mjs"
+  },
+  "soul": "Bring your own agent, borrow pi's models.",
+  "dependencies": {
+    "@aiti-ai/ext-shared": "^0.1.39"
+  },
+  "contentHash": "1a5f3aa9e401c6a7"
+}
