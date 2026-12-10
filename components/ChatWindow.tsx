@@ -2284,6 +2284,7 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
       followStreaming={!followPaused}
       extensionStatuses={extensionStatuses}
       extensionWidgets={extensionWidgets}
+      extensionFooter={extensionFooter}
       onAttachFiles={onAttachFiles}
       docFilesToUpload={docFilesToUpload}
     />
