@@ -107,6 +107,12 @@ export function apiUrl(p: string): string {
   const fn = _ctx?.apiUrl as ((p: string) => string) | undefined;
   return typeof fn === "function" ? fn(p) : p;
 }
+/** addImages(files): attach the image to the chat composer (no send); false when no composer is mounted. */
+export function addImages(files: File[]): boolean {
+  const fn = _ctx?.addImages as ((files: File[]) => boolean) | undefined;
+  return typeof fn === "function" ? fn(files) : false;
+}
+
 /** t(key, params?)：扩展 i18n 翻译（index.ts ui.i18n 里的词条）。 */
 export function t(key: string, params?: Record<string, unknown>): string {
   const fn = _ctx?.t as ((key: string, params?: Record<string, unknown>) => string) | undefined;

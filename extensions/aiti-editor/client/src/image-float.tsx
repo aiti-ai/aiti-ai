@@ -18,8 +18,8 @@
  * item render 内 gate 判浮窗态，closed → null）；右栏停靠 = rightFileDock 插槽 item
  * （DockBody chrome="tab"，页签 ⇱/✕ 由宿主 TabBar 承担）。
  */
-import { useEffect, useState } from "react";
-import { t, getTopicItems } from "./host-shim.ts";
+import { useEffect, useRef, useState } from "react";
+import { addImages, t, getTopicItems } from "./host-shim.ts";
 import {
   DockBody, present, presentState, useGate, clearDockPref, declareDockZones,
 } from "@aiti-ai/ext-shared/ext-float-dock";
@@ -208,19 +208,57 @@ function useCurrentImage(): CurrentImage | null {
   return img;
 }
 
+/** The previewed image as a File for the composer (data URL or same-origin URL). */
+async function imageFileOf(src: string, name: string, fallbackMime: string): Promise<File> {
+  const res = await fetch(src);
+  if (!res.ok) throw new Error("image fetch failed: " + res.status);
+  const blob = await res.blob();
+  return new File([blob], name, { type: blob.type || fallbackMime });
+}
+
 /** 统一查看器（两面共用内容；容器由调用方给 flex 高度）。 */
 function CurrentViewer({ img }: { img: CurrentImage }) {
   const altText = (img.alt || "").trim() || "image";
   const ext = guessImageExt(img.src) || "png";
   // 下载名：alt 本身像文件名（含扩展名）则沿用；否则按 src 类型补 image.<ext>
   const downloadName = altText.includes(".") ? altText : "image." + ext;
+  // @ mention: attach the image (same download name) to the composer, no send; feedback fades after 1.8s
+  const [mentionFb, setMentionFb] = useState<string | null>(null);
+  const fbTimerRef = useRef<any>(null);
+  useEffect(() => () => { if (fbTimerRef.current) clearTimeout(fbTimerRef.current); }, []);
+  const showFeedback = (text: string) => {
+    setMentionFb(text);
+    if (fbTimerRef.current) clearTimeout(fbTimerRef.current);
+    fbTimerRef.current = setTimeout(() => { fbTimerRef.current = null; setMentionFb(null); }, 1800);
+  };
+  const mention = async (): Promise<boolean> => {
+    try {
+      const file = await imageFileOf(img.src, downloadName, "image/" + ext);
+      const ok = addImages([file]);
+      showFeedback(ok ? t("已插入输入框，未发送") : t("没有可用的聊天输入框"));
+      return ok;
+    } catch {
+      showFeedback(t("加入输入框失败"));
+      return false;
+    }
+  };
   return (
-    <ImageViewer
-      src={img.src}
-      displayName={altText}
-      downloadName={downloadName}
-      fileSize={estimateDataUrlBytes(img.src)}
-    />
+    <>
+      <ImageViewer
+        src={img.src}
+        displayName={altText}
+        downloadName={downloadName}
+        fileSize={estimateDataUrlBytes(img.src)}
+        onMention={mention}
+      />
+      {mentionFb ? (
+        <div style={{ position: "absolute", bottom: 64, left: "50%", transform: "translateX(-50%)", zIndex: 7,
+            padding: "5px 12px", borderRadius: 999, background: "rgba(0,0,0,0.62)", color: "#fff",
+            fontSize: 12, whiteSpace: "nowrap", pointerEvents: "none" }}>
+          {mentionFb}
+        </div>
+      ) : null}
+    </>
   );
 }
 

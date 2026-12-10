@@ -2346,8 +2346,31 @@ const renderAgentsBadge = (badge: { count: number; running: boolean }, mobile: b
   useEffect(() => {
     const handler = (ev: MessageEvent) => {
       if (ev.origin !== window.location.origin) return;
-      const d = ev.data as { source?: string; type?: string; action?: string; text?: unknown; cwd?: unknown } | null;
+      const d = ev.data as { source?: string; type?: string; action?: string; text?: unknown; cwd?: unknown; images?: unknown } | null;
       if (!d || d.source !== "aiti-viewer" || d.type !== "composer") return;
+      if (d.action === "images") {
+        // Image attachments from the standalone viewer's image preview: rebuild the
+        // files in this window (it owns the one live composer) and attach them.
+        const images = Array.isArray(d.images)
+          ? (d.images as Array<{ data?: unknown; mimeType?: unknown; name?: unknown }>)
+          : [];
+        const files = images.flatMap((img) => {
+          if (!img || typeof img.data !== "string" || typeof img.mimeType !== "string" || !img.data) return [];
+          try {
+            const binary = atob(img.data);
+            const bytes = new Uint8Array(binary.length);
+            for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+            const name = typeof img.name === "string" && img.name ? img.name : "image.png";
+            return [new File([bytes], name, { type: img.mimeType })];
+          } catch { return []; }
+        });
+        const c = chatInputRef.current;
+        if (c && files.length > 0) {
+          c.addImages(files);
+          c.focus();
+        }
+        return;
+      }
       const text = typeof d.text === "string" ? d.text : "";
       if (!text) return;
       if (d.action === "append") {
@@ -3135,6 +3158,13 @@ const renderAgentsBadge = (badge: { count: number; running: boolean }, mobile: b
     getFileTabs: handleGetFileTabs,
     closeFileTabs: handleCloseFileTabs,
     appendText: (text) => chatInputRef.current?.appendText(text),
+    addImages: (files) => {
+      const c = chatInputRef.current;
+      if (!c) return false;
+      c.addImages(files);
+      c.focus();
+      return true;
+    },
     writeComposerValue: (text) => {
       const c = chatInputRef.current;
       if (!c) return false;

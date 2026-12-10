@@ -74,9 +74,12 @@ export function ImageViewer(props: {
   mtimeMs?: number;
   /** 加载失败回调（票据过期等）——调用方可换票换 src 自愈；返回 truthy 表示已接手，不进失败态 */
   onSrcError?: () => boolean | void;
+  /** @ mention: attach this image to the chat composer (never sends).
+   *  Returns false when no composer is mounted (the caller shows the reason). */
+  onMention?: () => boolean | void | Promise<boolean | void>;
   /** Load-success callback — the caller resets its recovery counter here (counts consecutive failures only) */
   onSrcLoaded?: () => void }) {
-  const { src, filePath, displayName, downloadName, fileSize, mtimeMs, onSrcError, onSrcLoaded } = props;
+  const { src, filePath, displayName, downloadName, fileSize, mtimeMs, onMention, onSrcError, onSrcLoaded } = props;
   const wrapRef = useRef<HTMLDivElement | null>(null);
   const imgRef = useRef<HTMLImageElement | null>(null);
 
@@ -531,6 +534,8 @@ export function ImageViewer(props: {
         <div style={{ width: 1, height: 16, background: uiBorder, margin: "0 4px" }} />
         {tbtn(copyFb || "⧉", copyFb ? copyFb : t("复制图片到剪贴板（PNG）"), copyImage,
           copyFb ? { color: "var(--ok, #4ade80)", minWidth: 28, justifyContent: "center" } : undefined)}
+        {/* @ mention: hand the image to the composer as an attachment (no send). */}
+        {onMention ? tbtn("@", t("图片加入聊天输入框（不发送）"), () => { void onMention(); }) : null}
         {/* OCR: first click recognizes; with words it toggles the selection layer, without
             words it retries (there is nothing to select, so a toggle would look dead). */}
         {ocrAvailable ? tbtn(
