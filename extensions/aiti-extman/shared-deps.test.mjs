@@ -14,7 +14,7 @@
  */
 import assert from "node:assert/strict";
 import test from "node:test";
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -26,12 +26,18 @@ const repoRoot = join(here, "..", "..");
 const dir = mkdtempSync(join(tmpdir(), "extman-shared-deps-"));
 const bundle = join(dir, "shared-deps.mjs");
 writeFileSync(join(dir, "package.json"), '{"type":"module"}\n'); // else the stub reads as CJS in ESM
-writeFileSync(join(dir, "installer.js"), "export const runNpm = async () => { throw new Error('not used in tests'); };\n");
+writeFileSync(join(dir, "installer.js"), [
+  "let handler = async () => { throw new Error('not used in tests'); };",
+  "export function setNpmHandler(fn) { handler = fn; }",
+  "export const runNpm = (...args) => handler(...args);",
+  "",
+].join("\n"));
 await runEsbuild(join(repoRoot, "node_modules", "esbuild", "bin", "esbuild"), [
   join(here, "shared-deps.ts"), "--bundle", "--format=esm", "--platform=node",
   "--external:./installer.js", `--outfile=${bundle}`, "--log-level=error",
 ]);
-const { mergeSpecs, collectDeps, pruneShadowedSharedPackage } = await import(pathToFileURL(bundle).href);
+const { mergeSpecs, collectDeps, pruneShadowedSharedPackage, reconcile } = await import(pathToFileURL(bundle).href);
+const npmStub = await import(pathToFileURL(join(dir, "installer.js")).href);
 
 test.after(() => { rmSync(dir, { recursive: true, force: true }); });
 
@@ -144,4 +150,89 @@ test("collectDeps: 捆绑根（PI_WEB_PKG_DIR/extensions）并入 union，不被
     rmSync(userRoot, { recursive: true, force: true });
     rmSync(bundledPkg, { recursive: true, force: true });
   }
+});
+
+// ── reconcile: protected-deps list + failure rollback ──
+
+/** Build an isolated shared root (<root>/extensions/<ext>) and run fn with env pinned to it. */
+async function withSharedRoot(depSets, fn) {
+  const prevExt = process.env.PI_WEB_EXTENSIONS_DIR;
+  const prevPkg = process.env.PI_WEB_PKG_DIR;
+  const root = mkdtempSync(join(tmpdir(), "extman-reconcile-"));
+  const exts = join(root, "extensions");
+  delete process.env.PI_WEB_PKG_DIR; // never let the bundled root leak into this fake union
+  Object.entries(depSets).forEach(([name, deps]) => {
+    mkdirSync(join(exts, name), { recursive: true });
+    writeFileSync(join(exts, name, "package.json"), JSON.stringify({ name, version: "0.1.0", dependencies: deps }));
+  });
+  process.env.PI_WEB_EXTENSIONS_DIR = exts;
+  try {
+    return await fn(root);
+  } finally {
+    if (prevExt === undefined) delete process.env.PI_WEB_EXTENSIONS_DIR; else process.env.PI_WEB_EXTENSIONS_DIR = prevExt;
+    if (prevPkg === undefined) delete process.env.PI_WEB_PKG_DIR; else process.env.PI_WEB_PKG_DIR = prevPkg;
+    rmSync(root, { recursive: true, force: true });
+  }
+}
+
+const readRootDeps = (root) => JSON.parse(readFileSync(join(root, "package.json"), "utf8")).dependencies;
+
+const notarget = (name, spec) => {
+  const e = new Error("npm install failed");
+  e.stderr = `npm error notarget No matching version found for ${name}@${spec}.\nnpm error A complete log of this run can be found in: /tmp/npm.log`;
+  return e;
+};
+
+test("reconcile: 保护名单内 @aiti-ai/ext-shared 不可解析时保留 spec、本轮失败、不写坏 package.json", async () => {
+  await withSharedRoot({ "ext-a": { "@aiti-ai/ext-shared": "^9.9.9" } }, async (root) => {
+    let calls = 0;
+    npmStub.setNpmHandler(async () => { calls++; throw notarget("@aiti-ai/ext-shared", "^9.9.9"); });
+    const res = await reconcile("test-protected");
+    assert.equal(res.ok, false);
+    assert.equal(res.protectedFailure, "@aiti-ai/ext-shared");
+    assert.equal(calls, 1, "不再为剥离保护包多跑一轮");
+    assert.equal(readRootDeps(root)["@aiti-ai/ext-shared"], "^9.9.9", "声明留在 package.json——npm 下轮才能装回");
+    assert.equal(res.deps["@aiti-ai/ext-shared"], "^9.9.9", "result.deps 反映完整并集，而非剥离版");
+  });
+});
+
+test("reconcile: 普通依赖不可解析仍走剥离保底（保护名单只收核心包）", async () => {
+  await withSharedRoot({
+    "ext-a": { "some-lib": "^9.9.9", "@aiti-ai/ext-shared": "^0.1.41" },
+  }, async (root) => {
+    let calls = 0;
+    npmStub.setNpmHandler(async () => {
+      calls++;
+      if (calls === 1) throw notarget("some-lib", "^9.9.9");
+      return { stdout: "added 1 package", stderr: "" };
+    });
+    const res = await reconcile("test-peel");
+    assert.equal(res.ok, true);
+    assert.deepEqual(Object.keys(res.skipped ?? {}), ["some-lib"]);
+    assert.equal(readRootDeps(root)["some-lib"], undefined, "普通包按旧逻辑剥离");
+    assert.equal(readRootDeps(root)["@aiti-ai/ext-shared"], "^0.1.41", "核心包不受影响");
+    assert.equal(calls, 2, "剥离后重跑一轮 install");
+  });
+});
+
+test("reconcile: 整轮失败时回滚完整并集（不留剥离版 package.json）", async () => {
+  await withSharedRoot({
+    "ext-a": { "some-lib": "^9.9.9", "@aiti-ai/ext-shared": "^0.1.41" },
+  }, async (root) => {
+    let calls = 0;
+    npmStub.setNpmHandler(async () => {
+      calls++;
+      if (calls === 1) throw notarget("some-lib", "^9.9.9");
+      const e = new Error("network down");
+      e.stderr = "npm error code ECONNRESET";
+      throw e;
+    });
+    const res = await reconcile("test-rollback");
+    assert.equal(res.ok, false);
+    assert.equal(res.protectedFailure, undefined, "不是保护包触发的失败");
+    const deps = readRootDeps(root);
+    assert.equal(deps["some-lib"], "^9.9.9", "失败后完整并集仍在——剥离版会让 npm 永久剪掉它");
+    assert.equal(deps["@aiti-ai/ext-shared"], "^0.1.41");
+    assert.equal(res.deps["some-lib"], "^9.9.9");
+  });
 });

@@ -178,6 +178,8 @@ export interface ReconcileResult {
   error?: string;
   /** Specs the registry cannot satisfy (pinned to the installed version or dropped); keyed by package name, value = reason. */
   skipped?: Record<string, string>;
+  /** Protected dependency whose spec the registry rejected this round; the full union stayed on disk and the round failed. */
+  protectedFailure?: string;
   /** Extension dirs whose stale per-extension copy of the shared package was removed. */
   pruned?: string[];
 }
@@ -191,6 +193,20 @@ export function reconcile(reason = "manual"): Promise<ReconcileResult> {
   queue = run.catch(() => {});
   return run;
 }
+
+/**
+ * Packages that must never be peeled out of the shared-root union.
+ *
+ * The shared layer is a hard runtime dependency of (nearly) every extension, so dropping
+ * its declaration is not a graceful degradation: the next `npm install` prunes it from
+ * node_modules and every importer fails to load until a later reconcile succeeds. Keep
+ * the declared spec and fail the round instead — the next reconcile retries it once the
+ * registry catches up.
+ *
+ * Only add a name here when its absence breaks the whole extension set; for ordinary
+ * dependencies the peel/pin fallback is still the right escape hatch.
+ */
+const PROTECTED_DEPS = new Set(["@aiti-ai/ext-shared"]);
 
 async function doReconcile(reason: string): Promise<ReconcileResult> {
   const pkgPath = ensureSkeleton();
@@ -228,6 +244,14 @@ async function doReconcile(reason: string): Promise<ReconcileResult> {
         const err = e as { stderr?: string; stdout?: string; message?: string };
         const text = [err.stderr, err.stdout, err.message].filter(Boolean).join("\n");
         const offenders = unresolvableSpecs(text, Object.keys(effective));
+        const protectedHit = offenders.find((name) => PROTECTED_DEPS.has(name));
+        if (protectedHit) {
+          // Never peel or pin a protected dependency: keep the declared spec on disk and
+          // let this round fail (the caller surfaces ok:false).
+          result.protectedFailure = protectedHit;
+          result.error = text.split("\n").filter(Boolean).slice(-8).join("\n");
+          break;
+        }
         if (offenders.length === 0 || round >= 4) {
           result.error = text.split("\n").filter(Boolean).slice(-8).join("\n");
           break;
@@ -262,6 +286,17 @@ async function doReconcile(reason: string): Promise<ReconcileResult> {
       .filter(Boolean)
       .slice(-8)
       .join("\n");
+  }
+  // A failed round must not persist a peeled union: the skeleton package.json is npm's
+  // input, not this round's outcome. Left peeled, the dropped declaration disappears for
+  // good — npm prunes it from node_modules on the next run and nothing puts it back.
+  if (!result.ok) {
+    result.deps = deps;
+    result.changed = JSON.stringify(prev) !== JSON.stringify(deps);
+    try {
+      pkg.dependencies = deps;
+      writeFileSync(pkgPath, JSON.stringify(pkg, null, 2) + "\n");
+    } catch { /* best effort: the next reconcile rewrites it anyway */ }
   }
   lastResult = result;
   if (result.ok) {
