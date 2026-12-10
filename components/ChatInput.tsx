@@ -802,6 +802,30 @@ function draftImagesToAttachedImages(images: ChatDraftImage[] | undefined): Atta
     .map(draftImageToAttachedImage);
 }
 
+/**
+ * Attachments of the queued entry a promote-to-steer is about to dispatch.
+ *
+ * The composer's queued view carries the text plus a `hasImages` flag only (the base64
+ * stays on the backend), so dispatching that entry as a steer used to send the text
+ * alone: the attachments stayed behind on the entry the promote then removed, and were
+ * gone. The export read is how the queue panel's attachment viewer gets them too, so
+ * the entry is looked up by kind + text and its images travel with the steer.
+ * Backends without a queue export (or an entry that no longer matches) keep the old
+ * text-only behavior.
+ */
+export function queuedEntryImages(
+  live: QueueEntry[] | null | undefined,
+  kind: "steer" | "followUp",
+  text: string,
+): AttachedImage[] | undefined {
+  const hit = (live ?? []).find((entry) => entry.kind === kind && entry.text === text);
+  const images = (hit?.images ?? [])
+    .filter((image) => image && typeof image.data === "string" && image.data.length > 0)
+    .slice(0, MAX_ATTACHED_IMAGES)
+    .map((image) => draftImageToAttachedImage({ data: image.data, mimeType: image.mimeType }));
+  return images.length > 0 ? images : undefined;
+}
+
 export function canRestoreUserMessage(
   value: string,
   attachedImageCount: number,
@@ -3572,12 +3596,29 @@ const ChatInputInner = forwardRef<ChatInputHandle, Props>(function ChatInput({
           onAudioUnlock?.();
           recalledRef.current = null;
           setRecalledVisible(false);
-          // Take the entry out only after the steer was accepted: removal on the
-          // pi/omp backends is a clear + re-enqueue, so running it beside the send
-          // can clear the row the send just queued (the message vanishes, never
-          // steered). A rejected send keeps the row — nothing is lost.
-          const sent = onQueueSteerSend(fu);
-          void Promise.resolve(sent).then(() => handleRemoveQueueItem("followUp", 0, { permanent: true }));
+          // The queued view the composer holds is text + a has-images flag; a promote
+          // that dispatched the text alone lost the entry's attachments (the removed
+          // row took them with it), so read them back from the queue export and send
+          // them along. Without an export the promote stays text-only, as before.
+          const carried = Boolean(queuedMessages?.followUpHasImages?.[0]);
+          void (async () => {
+            let images: AttachedImage[] | undefined;
+            if (carried && onExportQueue) {
+              try {
+                images = queuedEntryImages((await onExportQueue())?.live, "followUp", fu);
+              } catch { /* export failed: fall back to the text-only promote */ }
+            }
+            try {
+              await onQueueSteerSend(fu, images);
+            } catch {
+              return; // rejected send keeps the row untouched — nothing is lost
+            }
+            // Take the entry out only after the steer was accepted: removal on the
+            // pi/omp backends is a clear + re-enqueue, so running it beside the send
+            // can clear the row the send just queued (the message vanishes, never
+            // steered).
+            await handleRemoveQueueItem("followUp", 0, { permanent: true });
+          })();
         }
       }
       return;
@@ -3627,7 +3668,7 @@ const ChatInputInner = forwardRef<ChatInputHandle, Props>(function ChatInput({
       return;
     }
     void dispatch();
-  }, [value, attachedImages, queuedMessages, onPromptWithStreamingBehavior, onSteer, onFollowUp, onQueueSteerSend, handleRemoveQueueItem, clearInput, onAudioUnlock, applyChatHooks, onBuiltinCommand, runBuiltinCommand, handleSend]);
+  }, [value, attachedImages, queuedMessages, onPromptWithStreamingBehavior, onSteer, onFollowUp, onQueueSteerSend, onExportQueue, handleRemoveQueueItem, clearInput, onAudioUnlock, applyChatHooks, onBuiltinCommand, runBuiltinCommand, handleSend]);
 
   const getNextSlashIndex = useCallback((direction: "up" | "down" | "left" | "right") => {
     const lastIndex = displayedSlashCommands.length - 1;

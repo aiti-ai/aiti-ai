@@ -12,7 +12,7 @@ const jiti = createJiti(import.meta.url, {
 });
 const React = await jiti.import("react");
 const { renderToStaticMarkup } = await jiti.import("react-dom/server");
-const { adjacentQueueTarget, autoGrowTextarea, scrollTextareaCaretIntoView, buildExtContextSnapshot, canClearBuiltinCommandInput, canRestoreUserMessage, canRunBuiltinSlashCommandWhileStreaming, ChatInput, cycleListIndex, filterModelOptions, getUpwardMenuMaxHeight, getUserMessageDraftImages, getUserMessageText, isExactSlashCommand, isRunEndStrayClick, mergeSubmission, mergeText, ModelErrorBanner, ModelScopeWarningBanner, modelSupportsImageInput, offersBuiltinSlashCommandWhileStreaming, readImageFile, replaceLinksWithMarkdown, replaceTextareaRange, RUN_END_CLICK_GUARD_MS, stacksComposerLayout, submitsSlashCommandOnEnter } = await jiti.import("./ChatInput.tsx");
+const { adjacentQueueTarget, autoGrowTextarea, scrollTextareaCaretIntoView, buildExtContextSnapshot, canClearBuiltinCommandInput, canRestoreUserMessage, canRunBuiltinSlashCommandWhileStreaming, ChatInput, cycleListIndex, filterModelOptions, getUpwardMenuMaxHeight, getUserMessageDraftImages, getUserMessageText, isExactSlashCommand, isRunEndStrayClick, mergeSubmission, mergeText, ModelErrorBanner, ModelScopeWarningBanner, modelSupportsImageInput, offersBuiltinSlashCommandWhileStreaming, queuedEntryImages, readImageFile, replaceLinksWithMarkdown, replaceTextareaRange, RUN_END_CLICK_GUARD_MS, stacksComposerLayout, submitsSlashCommandOnEnter } = await jiti.import("./ChatInput.tsx");
 const { isBareMcpCommand } = await jiti.import("@/lib/mcp-command.ts");
 // Upstream #1921 moved file-pick plumbing into lib/composer-images.ts; the merged
 // ChatInput's handleFilePick delegates to it, so the pick test drives this module.
@@ -40,6 +40,26 @@ test("preserves pasted HTML links as Markdown without changing plain text layout
     "Engineer and [Engineer](https://example.com/job)",
   );
   assert.equal(replaceLinksWithMarkdown("plain text", [link("missing", "https://example.com")]), null);
+});
+
+test("queuedEntryImages: a promoted follow-up steers with the attachments the queue holds, not text alone", () => {
+  const png = { type: "image", data: "AAAABBBB", mimeType: "image/png" };
+  const live = [
+    { id: "s1", kind: "steer", text: "earlier steer", queuedAt: 1 },
+    { id: "f1", kind: "followUp", text: "with a picture", images: [png], queuedAt: 2 },
+    { id: "f2", kind: "followUp", text: "text only", queuedAt: 3 },
+  ];
+  assert.deepEqual(queuedEntryImages(live, "followUp", "with a picture"), [
+    { data: "AAAABBBB", mimeType: "image/png", previewUrl: "data:image/png;base64,AAAABBBB" },
+  ]);
+  // Text-only entries and a kind mismatch stay text-only (no images to carry).
+  assert.equal(queuedEntryImages(live, "followUp", "text only"), undefined);
+  assert.equal(queuedEntryImages(live, "steer", "with a picture"), undefined);
+  // No export (backend without queueExport) or a drained entry: unchanged promote.
+  assert.equal(queuedEntryImages(undefined, "followUp", "with a picture"), undefined);
+  assert.equal(queuedEntryImages(live, "followUp", "gone"), undefined);
+  // A malformed payload never produces an empty steer image.
+  assert.equal(queuedEntryImages([{ id: "f3", kind: "followUp", text: "broken", queuedAt: 4, images: [{ type: "image", data: "", mimeType: "image/png" }] }], "followUp", "broken"), undefined);
 });
 
 test("streaming Enter queues a follow-up; Alt+Enter is the exact inverse (steer now); empty-input Enter promotes to steer (fork semantics)", () => {
