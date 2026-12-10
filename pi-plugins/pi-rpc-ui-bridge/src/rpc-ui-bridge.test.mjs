@@ -721,3 +721,17 @@ test("patching the same ui context twice does not wrap twice", async () => {
   first.setWidget("k2", () => ({ render: () => ["x"] }));
   assert.equal(renders.length, 1, "the other context keeps its own widget");
 });
+
+test("a card module's types strip on Node", () => {
+  // Node is the default host: module.stripTypeScriptTypes does the work.
+  const code = __test.stripTypes("const picked: string[] = [];\nexport default picked;\n");
+  assert.match(code, /const picked\s+= \[\]/);
+  assert.doesNotMatch(code, /: string\[\]/);
+});
+
+test("a card module's types strip on Bun", { skip: typeof globalThis.Bun?.Transpiler !== "function" ? "Bun only" : false }, () => {
+  // Bun has no module.stripTypeScriptTypes (the import is undefined) but its own transpiler.
+  const code = __test.stripTypes("const picked: string[] = [];\nexport default picked;\n");
+  assert.match(code, /const picked = \[\]/);
+  assert.doesNotMatch(code, /: string\[\]/);
+});

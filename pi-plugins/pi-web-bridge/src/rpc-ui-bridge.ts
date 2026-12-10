@@ -47,7 +47,7 @@
 import { AgentSession } from "@earendil-works/pi-coding-agent";
 import { KeybindingsManager, TUI_KEYBINDINGS } from "@earendil-works/pi-tui";
 import { readFileSync, statSync } from "node:fs";
-import { stripTypeScriptTypes } from "node:module";
+import * as nodeModule from "node:module";
 import { randomUUID } from "node:crypto";
 import type { Socket } from "node:net";
 import { connect } from "node:net";
@@ -974,6 +974,21 @@ function resolveToolCard(toolName: string): ResolvedModule | null {
   return null;
 }
 
+/**
+ * A card module's TypeScript, for a browser that cannot parse it. pi-web runs on Node, whose
+ * `module.stripTypeScriptTypes` does this, and on Bun, which does not implement that export
+ * (the named import is `undefined`) but transpiles with `Bun.Transpiler`. Browsers run the
+ * bridge's host under either, so the card must strip in both.
+ */
+function stripTypes(source: string): string {
+  // Off the namespace, not a named import: Bun has no such export and refuses to link one.
+  const nodeStrip = (nodeModule as { stripTypeScriptTypes?: (code: string) => string }).stripTypeScriptTypes;
+  if (typeof nodeStrip === "function") return nodeStrip(source);
+  const bun = (globalThis as { Bun?: { Transpiler?: new (options: { loader: "ts" }) => { transformSync(code: string): string } } }).Bun;
+  if (typeof bun?.Transpiler === "function") return new bun.Transpiler({ loader: "ts" }).transformSync(source);
+  throw new Error("this runtime can neither strip nor transpile TypeScript");
+}
+
 function readModuleSource(abs: string): string | null {
   try {
     const mtime = statSync(abs).mtimeMs;
@@ -987,9 +1002,7 @@ function readModuleSource(abs: string): string | null {
     const ext = abs.slice(abs.lastIndexOf("."));
     let source: string;
     try {
-      source = ext === ".ts" || ext === ".mts"
-        ? stripTypeScriptTypes(raw) as unknown as string
-        : raw;
+      source = ext === ".ts" || ext === ".mts" ? stripTypes(raw) : raw;
     } catch (e) {
       logError(`card module ${abs} type-strip failed: ${e instanceof Error ? e.message : String(e).slice(0, 120)}`);
       return null;
@@ -1287,6 +1300,7 @@ export const __test = {
   cancelAllPendingCustoms,
   openCustom,
   replayOpenCustoms,
+  stripTypes,
   resetForTest(): void {
     active.clear();
     pending.clear();
