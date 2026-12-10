@@ -3801,7 +3801,7 @@
     '" saved: allow ': "」已保存：放行 ",
     '" title="Copy this content">📋</button>': '" title="复制此内容">📋</button>',
     "# Specify": "# 指定",
-    "(10s protocol probe; success required; auto-fallback on failure)": "（10s 协议探测，成功才生效；失败自动回退）",
+    "(protocol probe; an address that does not answer falls back)": "（协议探测；连不上的地址会回退）",
     "(10s protocol probe; takes effect only on success)": "（10s 协议探测，成功才生效）",
     "(AI gave no capture reason — cancel and ask the AI to retry with a reason)": "（AI 未说明截取意图——可取消后让 AI 补充 reason 再试）",
     "(async — MCP notified)": "（异步——已通知 MCP）",
@@ -3824,7 +3824,7 @@
     ") — after installing, enter its URL below and the AI window will be taken over by it (this window no longer used).": "）——下载安装后，把它的访问地址填到下面，AI 窗将直接由它接管（本窗口不再使用）。",
     ") — close it to return to the in-page window": "）——关闭该窗口即回到页面内",
     ") — hover to highlight, click to lock, confirm on the toolbar.": "）——移到元素高亮、点击锁定，工具条上确认。",
-    ") — install it, set the URL, and the AI window is taken over; 10s protocol probe after apply, success required, auto-fallback on failure.": "）——装好后设地址，AI 窗直接由它接管；应用后 10s 协议探测，成功才生效，失败自动回退。",
+    ") — install it, set the URL, and the AI window is taken over (the first embedded load shows pi-web's allow page — confirm once).": "）——装好后设地址，AI 窗直接由它接管（首次嵌入会显示 pi-web 的允许页，确认一次即可）。",
     "): page interaction frozen — use toolbar 🔒 Allow plan to let events through (Space/Tab toggles)": "）：页面交互已冻结——放行请用工具条 🔒 放行方案（空格/Tab 一键切换）",
     "): pick on both host and target pages — ": "）：宿主页与目标页均可点选——",
     ", page popup menus stay open": "，页面弹出菜单保持打开",
@@ -3891,7 +3891,7 @@
     'Added plan "': "已添加方案「",
     'Adjust the page to the desired state first: this card doesn\'t block interaction and can be dragged aside by its title bar. Click "Start screenshot" to capture the current viewport directly (page re-render, no system dialogs; the card auto-hides for the shot).': "可先把页面调整到想要的状态：本卡片不遮挡操作、按住标题栏可拖到角落。点「开始截屏」后直接截取当前视口（页面重绘方式，不弹任何系统窗口；截屏瞬间本卡会自动隐藏不入镜）。",
     "After a dangerous-command confirm card pops up ": "危险命令确认卡弹出后 ",
-    "After apply, auto-negotiates with the host to reopen the AI window with a 10s protocol probe; takes effect only on success (auto-used afterwards), auto-falls back to this window on failure (edit and retry).": "应用后自动与宿主协商重开 AI 窗，10 秒内协议探测；连接成功才生效（此后重开自动使用），失败自动回退本窗口（可修改重试）。",
+    "After apply, auto-negotiates with the host to reopen the AI window and probes the protocol; an address that does not answer falls back to this window (edit and retry). If it answers but pi-web refuses the embed, the window shows its allow page — confirm there and it takes over.": "应用后自动与宿主协商重开 AI 窗并做协议探测；连不上的地址回退本窗口（可修改重试）。地址可达但 pi-web 拒绝嵌入时，窗内会显示允许页——在那里确认后即由它接管。",
     "Allow ": "放行 ",
     "Allow all": "全部放行",
     "Allow plan": "放行方案",
@@ -4135,6 +4135,7 @@
     "⚙ aiti-agent URL applied: ": "⚙ 已应用 aiti-agent 地址：",
     "⚙️ Custom…": "⚙️ 自定义…",
     "⚠ AI URL connection failed (": "⚠ AI 地址连接失败（",
+    "⚠ AI URL not connected: reachable, but no protocol response — if it is pi-web, confirm embedding in the window (address kept)": "⚠ AI 地址未连接：目标可达但没有协议响应——若是 pi-web，请在窗内确认允许嵌入（地址已保留）",
     "⚠ AI window auto-restore failed: ": "⚠ AI 窗口自动恢复失败：",
     "⚠ AI window session URL failed to load (10s no response) — fell back": "⚠ AI 窗会话 URL 加载失败（10s 无响应）——已回退",
     "⚠ Browser blocked the standalone window — fell back to in-page (click ⧉ to retry; user-gesture opens are never blocked)": "⚠ 浏览器拦截了独立窗口——已退回页面内窗口（点 ⧉ 可再次尝试；直接点击时不会被拦截）",
@@ -8171,6 +8172,17 @@
       if (url.indexOf("__dbg_aiwin=") >= 0) return url;
       return url + "#__dbg_aiwin=1";
     };
+    ctx.frameCheckUrl = function(targetUrl) {
+      try {
+        var u = new URL(String(targetUrl), location.href);
+        if (u.protocol !== "http:" && u.protocol !== "https:") return "";
+        var basePath = u.pathname.replace(/\/+$/, "");
+        var back = u.pathname + (u.search || "") + "#__dbg_aiwin=1";
+        return u.origin + basePath + "/frame-check?redirect=" + encodeURIComponent(back) + "&from=" + encodeURIComponent(location.origin);
+      } catch (e) {
+        return "";
+      }
+    };
     ctx.aiFallbackUrl = function() {
       var custom = ctx.loadCustomAiUrl ? ctx.loadCustomAiUrl() : "";
       var base = custom || ctx.cfg.aiUrl;
@@ -9058,7 +9070,7 @@
         var setLbl = el("div", { style: "font-size:11px;font-weight:600;color:#4f46e5;margin-bottom:4px" }, [t("⭐ Set up aiti-agent (recommended)")]);
         setSec.appendChild(setLbl);
         var aitiLink = el("a", { href: "https://aiti.pw", target: "_blank", rel: "noopener", style: "color:#4f46e5;text-decoration:underline" }, ["aiti.pw ↗"]);
-        setSec.appendChild(el("div", { style: "font-size:11px;color:#6b7280;line-height:1.5;margin-bottom:6px" }, [t("AI assistant with web UI ("), aitiLink, t(") — install it, set the URL, and the AI window is taken over; 10s protocol probe after apply, success required, auto-fallback on failure.")]));
+        setSec.appendChild(el("div", { style: "font-size:11px;color:#6b7280;line-height:1.5;margin-bottom:6px" }, [t("AI assistant with web UI ("), aitiLink, t(") — install it, set the URL, and the AI window is taken over (the first embedded load shows pi-web's allow page — confirm once).")]));
         var setBtn = el("button", { style: "width:100%;border:1px solid #4f46e5;border-radius:6px;padding:4px 8px;cursor:pointer;font:inherit;font-size:12px;background:#eef2ff;color:#4338ca" }, [t("⚙ Set URL")]);
         setBtn.addEventListener("click", function() {
           try {
@@ -9250,7 +9262,7 @@
         var body = el("div", { class: "dbg-dialog-body" });
         var aitiLink = el("a", { href: "https://aiti.pw", target: "_blank", rel: "noopener", style: "color:#4f46e5;text-decoration:underline" }, ["aiti.pw ↗"]);
         body.appendChild(el("div", { style: "font-size:12.5px;color:#374151;line-height:1.6" }, [t("AI assistant with web UI ("), aitiLink, t(") — after installing, enter its URL below and the AI window will be taken over by it (this window no longer used).")]));
-        body.appendChild(el("div", { style: "font-size:11.5px;color:#6b7280;line-height:1.6" }, [t("After apply, auto-negotiates with the host to reopen the AI window with a 10s protocol probe; takes effect only on success (auto-used afterwards), auto-falls back to this window on failure (edit and retry).")]));
+        body.appendChild(el("div", { style: "font-size:11.5px;color:#6b7280;line-height:1.6" }, [t("After apply, auto-negotiates with the host to reopen the AI window and probes the protocol; an address that does not answer falls back to this window (edit and retry). If it answers but pi-web refuses the embed, the window shows its allow page — confirm there and it takes over.")]));
         var inp = el("input", { type: "url", spellcheck: "false", placeholder: t("https://your-aiti-agent-url"), value: (ctx.loadCustomAiUrl ? ctx.loadCustomAiUrl() : "") || "", style: "width:100%;box-sizing:border-box;border:1px solid #d1d5db;border-radius:8px;padding:8px 10px;font:inherit;font-size:13px;outline:none" });
         body.appendChild(inp);
         var _cur = (ctx.trackedAiUrl ? ctx.trackedAiUrl() : "") || "";
@@ -9626,7 +9638,7 @@
       } catch (e) {
       }
       try {
-        if (ctx.addMsg) ctx.addMsg("sys", t("⚙ AI URL switched: ") + String(url).slice(0, 80) + t("(10s protocol probe; success required; auto-fallback on failure)"));
+        if (ctx.addMsg) ctx.addMsg("sys", t("⚙ AI URL switched: ") + String(url).slice(0, 80) + t("(protocol probe; an address that does not answer falls back)"));
       } catch (e) {
       }
       clearTimeout(ctx._aiSwapT);
@@ -9634,8 +9646,7 @@
       ctx._aiSwapPrev = prevCustom;
       ctx._aiSwapSource = popupMode ? ctx.aiPopup : ctx.aiIframe ? ctx.aiIframe.contentWindow : null;
       var swapTimeout = /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:|\/|$)/i.test(String(url)) ? 1e4 : 2e4;
-      ctx._aiSwapT = setTimeout(function() {
-        if (!ctx._aiSwapUrl) return;
+      var swapBack = function() {
         if (ctx._aiSwapPrev) ctx.saveCustomAiUrl(ctx._aiSwapPrev);
         else ctx.clearCustomAiUrl();
         ctx._aiSwapUrl = null;
@@ -9648,9 +9659,42 @@
         } catch (e) {
         }
         ctx.aiReady = false;
+      };
+      ctx._aiSwapT = setTimeout(function() {
+        if (!ctx._aiSwapUrl) return;
+        var pendingUrl = ctx._aiSwapUrl;
+        var settle = function(reachable) {
+          if (ctx._aiSwapUrl !== pendingUrl) return;
+          if (!reachable) {
+            swapBack();
+            try {
+              if (ctx.addMsg) ctx.addMsg("sys", t("⚠ AI URL connection failed (") + Math.round(swapTimeout / 1e3) + t("s no response) — fell back to this window; check the URL and retry"));
+            } catch (e) {
+            }
+            return;
+          }
+          var guide = ctx.frameCheckUrl ? ctx.frameCheckUrl(pendingUrl) : "";
+          try {
+            if (guide) {
+              if (popupMode) {
+                if (ctx.aiPopup && !ctx.aiPopup.closed) ctx.aiPopup.location.href = guide;
+              } else if (ctx.aiIframe) ctx.aiIframe.src = guide;
+            }
+          } catch (e) {
+          }
+          try {
+            if (ctx.addMsg) ctx.addMsg("sys", t("⚠ AI URL not connected: reachable, but no protocol response — if it is pi-web, confirm embedding in the window (address kept)"));
+          } catch (e) {
+          }
+        };
         try {
-          if (ctx.addMsg) ctx.addMsg("sys", t("⚠ AI URL connection failed (") + Math.round(swapTimeout / 1e3) + t("s no response) — fell back to this window; check the URL and retry"));
+          fetch(String(pendingUrl), { mode: "no-cors", cache: "no-store", credentials: "omit" }).then(function() {
+            settle(true);
+          }, function() {
+            settle(false);
+          });
         } catch (e) {
+          settle(false);
         }
       }, swapTimeout);
     };
