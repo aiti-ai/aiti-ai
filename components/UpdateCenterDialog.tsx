@@ -94,7 +94,7 @@ async function readJson<T>(response: Response): Promise<T> {
 }
 
 async function fetchAppUpdate(): Promise<AppUpdateResponse> {
-  return await readJson<AppUpdateResponse>(await fetch(apiUrl("/api/app-update"), { cache: "no-store" }));
+  return readJson<AppUpdateResponse>(await fetch(apiUrl("/api/app-update"), { cache: "no-store" }));
 }
 
 interface ExtResult {
@@ -120,7 +120,7 @@ async function fetchExtensionUpdates(force: boolean): Promise<ExtResult> {
 
 async function fetchPiStatus(cwd: string, force: boolean): Promise<PiUpdateStatusResponse> {
   const query = `cwd=${encodeURIComponent(cwd)}${force ? "&force=1" : ""}`;
-  return await readJson<PiUpdateStatusResponse>(await fetch(apiUrl(`/api/pi-update?${query}`), { cache: "no-store" }));
+  return readJson<PiUpdateStatusResponse>(await fetch(apiUrl(`/api/pi-update?${query}`), { cache: "no-store" }));
 }
 
 // One check per page: every fresh composer mounts the header again, and the
