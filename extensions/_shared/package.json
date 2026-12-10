@@ -1,6 +1,6 @@
 {
   "name": "@aiti-ai/ext-shared",
-  "version": "0.1.43",
+  "version": "0.1.44",
   "type": "module",
   "description": "pi-web extension shared layer (_shared packaged in place) — per-file exposure via exports subpaths",
   "exports": {
