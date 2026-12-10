@@ -15,6 +15,7 @@ import { hasPlaceholder, placeholderByUuid, reanchorPlaceholder } from "./placeh
 import { getWrapperStarter } from "../agent-starter/index.ts";
 import { canonicalCompositeId } from "./hosting-core.ts";
 import { listProviders } from "./providers.ts";
+import { outstandingToolCalls } from "./run-in-flight.ts";
 
 /**
  * Backend run intent — a real agent_start/turn_start frame observed by a
@@ -25,7 +26,11 @@ import { listProviders } from "./providers.ts";
  * so a WeakMap owned by a module would be recreated by Next HMR while live
  * handles survive.
  */
-interface HandleRunIntent { timer: ReturnType<typeof setTimeout> | null }
+interface HandleRunIntent {
+  timer: ReturnType<typeof setTimeout> | null;
+  /** Session file whose transcript is checked when the window expires (optional). */
+  sessionFile?: string;
+}
 const runIntentGlobal = globalThis as { __aitiHandleRunIntents?: WeakMap<SessionHandle, HandleRunIntent> };
 const runIntents = (runIntentGlobal.__aitiHandleRunIntents ??= new WeakMap<SessionHandle, HandleRunIntent>());
 
@@ -37,23 +42,48 @@ function handleRunIntentMaxMs(): number {
   return Number.isFinite(parsed) && parsed >= 0 && parsed <= 2_147_483_647 ? parsed : DEFAULT_HANDLE_RUN_INTENT_MAX_MS;
 }
 
-/** Open a run-intent window for this handle. Idempotent; broadcasts the merged running set. */
-export function setHandleRunIntent(handle: SessionHandle, active: boolean): void {
-  if (active) {
-    if (runIntents.has(handle)) return;
-    const entry: HandleRunIntent = { timer: null };
-    runIntents.set(handle, entry);
-    const maxMs = handleRunIntentMaxMs();
-    if (maxMs > 0) {
-      entry.timer = setTimeout(() => {
-        entry.timer = null;
-        if (runIntents.get(handle) !== entry) return;
-        console.warn(`[pi-web] handle ${handle.id}: run intent still open after ${maxMs}ms without agent_settled; clearing`);
-        runIntents.delete(handle);
-        notifyHandleRunningChange();
-      }, maxMs);
-      entry.timer.unref?.();
+/** Arm/renew the expiry window. A transcript with a tool call still in flight renews it:
+ *  a silent tool emits no frames, so the absence of events is not idleness. */
+function armRunIntentWindow(handle: SessionHandle, entry: HandleRunIntent): void {
+  const maxMs = handleRunIntentMaxMs();
+  if (maxMs <= 0) return;
+  entry.timer = setTimeout(() => {
+    entry.timer = null;
+    if (runIntents.get(handle) !== entry) return;
+    // A dead backend can never be running: its dangling transcript entry must not keep
+    // the intent (and this re-arming timer) alive forever.
+    if (!handle.alive()) {
+      runIntents.delete(handle);
+      notifyHandleRunningChange();
+      return;
     }
+    if (entry.sessionFile && outstandingToolCalls(entry.sessionFile).length > 0) {
+      armRunIntentWindow(handle, entry);
+      return;
+    }
+    console.warn(`[pi-web] handle ${handle.id}: run intent still open after ${maxMs}ms without agent_settled; clearing`);
+    runIntents.delete(handle);
+    notifyHandleRunningChange();
+  }, maxMs);
+  entry.timer.unref?.();
+}
+
+/** Open a run-intent window for this handle. Idempotent (a repeat may only attach the
+ *  session file used for the expiry check); broadcasts the merged running set. */
+export function setHandleRunIntent(
+  handle: SessionHandle,
+  active: boolean,
+  options?: { sessionFile?: string },
+): void {
+  if (active) {
+    const existing = runIntents.get(handle);
+    if (existing) {
+      if (options?.sessionFile) existing.sessionFile = options.sessionFile;
+      return;
+    }
+    const entry: HandleRunIntent = { timer: null, ...(options?.sessionFile ? { sessionFile: options.sessionFile } : {}) };
+    runIntents.set(handle, entry);
+    armRunIntentWindow(handle, entry);
   } else {
     const entry = runIntents.get(handle);
     if (!entry) return;

@@ -505,6 +505,8 @@ export class PiSpawnHandle extends RpcChildHost {
   /** 上下文用量缓存（refreshContextUsage 异步预热；getContextUsage 同步读） */
   private lastContextUsage: { percent: number | null; contextWindow: number; tokens: number | null } | undefined;
   private ctxSessionFile: string | undefined;
+  /** Epoch ms of the last agent_end/agent_settled frame (cleared by new run evidence). */
+  private runSettledAt: number | undefined;
   private ctxWindow: number | undefined;
   private ctxRefreshing = false;
   private pendingUI = new Map<string, ExtensionUIRequest>();
@@ -805,8 +807,23 @@ export class PiSpawnHandle extends RpcChildHost {
       }
       return;
     }
-    if (msg.type === "agent_start" || msg.type === "turn_start") this.running = true;
-    if (msg.type === "agent_settled" || msg.type === "agent_end") this.running = false;
+    if (msg.type === "agent_start" || msg.type === "turn_start") {
+      this.running = true;
+      this.runSettledAt = undefined;
+    }
+    // A tool call can only run inside a turn: its start is durable evidence that the run
+    // is alive even when the replayed journal has already evicted agent_start (a 4 MB
+    // ring), and a silent tool emits nothing else for as long as it runs.
+    if (msg.type === "tool_execution_start") {
+      this.running = true;
+      this.runSettledAt = undefined;
+    }
+    if (msg.type === "agent_settled" || msg.type === "agent_end") {
+      this.running = false;
+      // Recorded while replaying frames too: a terminal that predates the newest
+      // transcript entry must not be overridden by the host's "tool in flight" read.
+      this.runSettledAt = Date.now();
+    }
     if (msg.type === "model_select" && msg.model) {
       this.model = msg.model as { id: string; provider: string };
     }
@@ -953,6 +970,18 @@ export class PiSpawnHandle extends RpcChildHost {
     return this.running;
   }
 
+  /** Session file on disk (learned from the child's get_state; undefined until then).
+   *  The host's run-state inference and queue sidecar key read it. */
+  getSessionFile(): string | undefined {
+    return this.ctxSessionFile;
+  }
+
+  /** When this handle last saw a terminal run frame (live or journal replay); undefined
+   *  while the run is open. The host rejects older transcript tool calls with it. */
+  getRunSettledAt(): number | undefined {
+    return this.runSettledAt;
+  }
+
   getModel(): { id: string; provider: string } | undefined {
     return this.model;
   }
@@ -1067,6 +1096,7 @@ export class PiSpawnHandle extends RpcChildHost {
       model?: { id?: unknown; provider?: unknown };
       thinkingLevel?: unknown;
       pendingMessageCount?: unknown;
+      sessionFile?: unknown;
     } | undefined;
     try {
       // request() already unwraps frame.data (wire.ts resolves msg.data).
@@ -1078,6 +1108,12 @@ export class PiSpawnHandle extends RpcChildHost {
     // a change, so the warm-up read is the only place the host can learn it.
     if (typeof state?.thinkingLevel === "string" && state.thinkingLevel) {
       this.thinkingLevel = state.thinkingLevel;
+    }
+    // The host reads the transcript's newest message to tell a long silent tool from an
+    // idle session; expose the path right away on a reattach (backfilled later by
+    // refreshContextUsage otherwise).
+    if (typeof state?.sessionFile === "string" && state.sessionFile) {
+      this.ctxSessionFile = state.sessionFile;
     }
     const m = state?.model;
     if (m && typeof m.id === "string" && m.id && !this.getModel()) {
