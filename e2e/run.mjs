@@ -501,6 +501,9 @@ try {
     assert.equal(await finalMessage.getByText("test/E2E Model", { exact: true }).count(), 1);
     assert.equal(thinkingRequests.length, 0);
     await processDetails.click();
+    // The expanded block mounts its reasoning rows a tick after the click; waiting for the
+    // last one keeps the count honest on a slow runner.
+    await thinking.nth(2).waitFor({ state: "visible", timeout: 15_000 });
     assert.equal(await thinking.count(), 3);
     assert.equal(await thinking.last().innerText(), "E2E final reasoning");
     assert.equal(thinkingRequests.length, 0);
