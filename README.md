@@ -58,6 +58,10 @@ Want to look around first? A static, backend-free copy of this UI is live at **[
 
 Pi Web requires Node.js 22.19.0 or newer. Check your version with `node --version`, then run:
 
+Bun 1.4+ works as well — same code, faster startup and a smaller footprint. See
+[Runtime support](https://aiti.pw/guide/runtime.html) for the Bun install and start commands
+(`bun --bun` is what puts the app on the Bun runtime) and the known differences.
+
 > **Linux build tools (first start):** Pi Web installs the runtime dependencies of its bundled
 extensions into `~/.pi/web/node_modules` on first launch. Some of them are native modules
 (notably `node-pty`), so install the toolchain first:
