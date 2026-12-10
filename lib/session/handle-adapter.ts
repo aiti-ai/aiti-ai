@@ -34,6 +34,8 @@ import { entryToUiMessage, cacheSessionPath, invalidateSessionListCache, openSes
 import { forkSessionBranch, readForkSourceTitle } from "../session-fork.ts";
 import { notifySessionCreated } from "../session-created-notify.ts";
 import { isHandleRunIntentActive, listAllHandles, removeHandle, setHandleRunIntent } from "./handle-store.ts";
+import { outstandingToolCalls, type InFlightToolCall } from "./run-in-flight.ts";
+import { findEntryBySession } from "../agent-starter/registry.ts";
 import { resolveHandleRecovery, startHandleQueuedRun, stageHandleRecovery, importHandleQueue } from "./handle-queue-recovery.ts";
 import { createQueueEntry, loadQueue, loadQueueFile, saveQueue, type QueueEntryInput, type QueueTrashItem } from "../queue-store.ts";
 import { releaseReboundWrapper } from "../agent-starter/index.ts";
@@ -133,6 +135,15 @@ const runStartedAtByHandle = new WeakMap<SessionHandle, number>();
  * (parentToolCallId) are excluded, same criteria as the wrapper's tracker.
  */
 const activeToolCallsByHandle = new WeakMap<SessionHandle, Map<string, { name: string; startedAt: number }>>();
+
+/**
+ * Last terminal run event (agent_end / agent_settled) this host observed per handle,
+ * epoch ms. The transcript read must never resurrect a run that already ended: a
+ * stopped/killed turn can leave its assistant tool call as the newest transcript
+ * message, and that dangling entry would otherwise read as "still running" forever.
+ * Keyed by the handle (module-level): adapters are per-request throwaways.
+ */
+const runSettledAtByHandle = new WeakMap<SessionHandle, number>();
 
 /**
  * "Needs an answer" event families (the session request card state machines on the
@@ -353,7 +364,7 @@ export class HandleSessionAdapter implements WrappedSessionLike {
       // (and timer origin) visible through its own isRunning flag.
       if ((event as { resumed?: unknown }).resumed !== true || this.handle.isRunning()) {
         this._isStreaming = true;
-        setHandleRunIntent(this.handle, true);
+        setHandleRunIntent(this.handle, true, { sessionFile: this.sidecarPath() });
         // ??= semantics: replayed/duplicate agent_start does not reset to zero;
         // settled already cleared it, so the next turn naturally starts a new point
         if (!runStartedAtByHandle.has(this.handle)) runStartedAtByHandle.set(this.handle, Date.now());
@@ -362,6 +373,7 @@ export class HandleSessionAdapter implements WrappedSessionLike {
     if (type === "agent_settled") {
       runStartedAtByHandle.delete(this.handle);
       setHandleRunIntent(this.handle, false);
+      runSettledAtByHandle.set(this.handle, Date.now());
     }
     if (type === "agent_settled" || type === "agent_end") this._isStreaming = false;
     // Fork: track the calls still running (see activeToolCallsByHandle). End removes
@@ -391,6 +403,7 @@ export class HandleSessionAdapter implements WrappedSessionLike {
       // genuine terminal boundary — keeping the intent past it would be a fake
       // running indicator, so only an explicit continuation holds the window.
       setHandleRunIntent(this.handle, false);
+      runSettledAtByHandle.set(this.handle, Date.now());
     }
     if (type === "session_backend_dead") {
       // D4: remember why the backend died so get_state can tell the page (and
@@ -510,6 +523,34 @@ export class HandleSessionAdapter implements WrappedSessionLike {
    *  session read's `context.thinkingLevel` both read it here). */
   getThinkingLevel(): string | undefined {
     return this.handle.getThinkingLevel?.();
+  }
+
+  /** Tool calls the transcript says are still in flight (see run-in-flight.ts). */
+  private transcriptToolsInFlight(): InFlightToolCall[] {
+    // A dead backend is idle regardless of what its transcript ends with: the wrapper /
+    // facade closing is the terminal evidence (never let a crash read as running).
+    if (!this.handle.alive()) return [];
+    const file = this.sidecarPath();
+    if (!file) return [];
+    const calls = outstandingToolCalls(file);
+    if (calls.length === 0) return [];
+    // A terminal run event after the call means the call is a dangling leftover (an
+    // aborted/killed tool whose result never landed), not a live one. The handle's own
+    // view covers replayed events a fresh adapter never saw (pi spawn keeps it).
+    let settledAt = runSettledAtByHandle.get(this.handle) ?? 0;
+    try {
+      const fromHandle = (this.handle as { getRunSettledAt?: () => number | undefined }).getRunSettledAt?.();
+      if (typeof fromHandle === "number" && fromHandle > settledAt) settledAt = fromHandle;
+    } catch { /* probe only */ }
+    if (settledAt > 0 && calls[0].startedAt <= settledAt) return [];
+    try {
+      // A wrapper that spawned AFTER the call cannot be executing it: resume never
+      // re-runs a past tool call, so such an entry is a leftover of a killed process
+      // (the age window in run-in-flight.ts covers the no-registry backends).
+      const entry = findEntryBySession(this.handle.id);
+      if (entry?.createdAt && calls[0].startedAt < entry.createdAt) return [];
+    } catch { /* registry unreadable: the age window still guards the claim */ }
+    return calls;
   }
 
   /** Calls still running (fork, adapter-tracked — see activeToolCallsByHandle):
@@ -806,6 +847,34 @@ export class HandleSessionAdapter implements WrappedSessionLike {
           extensionWidgets?: () => Array<{ key: string; lines: string[]; placement: "aboveEditor" | "belowEditor" }>;
         };
         const extensionWidgets = typeof displays.extensionWidgets === "function" ? displays.extensionWidgets() : [];
+        // Event-derived running state can lose a run across a reattach (the wrapper
+        // journal is a ring and may have evicted agent_start) and a silent tool emits no
+        // frames at all — the transcript's newest message is the durable "tool still in
+        // flight" signal. Without it a long silent tool reads as idle and the session is
+        // judged dead (2026-12-10 report: a 45-minute CI wait).
+        const trackedTools = this.runningToolCallsView();
+        // Always consult the transcript, even when event-tracked calls exist: a live
+        // adapter can hold a tracked call while the handle's own running flag is stale
+        // (reattach), and gating the read on "no tracked calls" let exactly that state
+        // read as idle (2026-12-10, prod restart mid-run).
+        const transcriptTools = this.transcriptToolsInFlight().map((call) => ({
+          id: call.id,
+          name: call.name,
+          elapsedMs: Math.max(0, Date.now() - call.startedAt),
+        }));
+        if (transcriptTools.length > 0) {
+          // Light the sidebar's running set and give the intent window the file its
+          // expiry check reads, so a silent tool keeps renewing instead of timing out.
+          setHandleRunIntent(this.handle, true, { sessionFile: this.sidecarPath() });
+        }
+        const runningById = new Map<string, { id: string; name: string; elapsedMs: number }>();
+        for (const tool of [...trackedTools, ...transcriptTools]) {
+          if (!runningById.has(tool.id)) runningById.set(tool.id, tool);
+        }
+        const runningTools = [
+          ...runningById.values(),
+          ...pendingTools.map((t) => ({ id: t.id, name: t.name, elapsedMs: 0 })),
+        ];
         return {
           sessionId: h.id,
           ...(extensionWidgets.length ? { extensionWidgets } : {}),
@@ -818,7 +887,7 @@ export class HandleSessionAdapter implements WrappedSessionLike {
           // /api/agent/running): the handle's own busy flag, plus the adapter
           // having observed agent_start from the event stream (tolerates the
           // handle flag lagging behind).
-          isRunning: this.isRunning() || this._isStreaming || pendingUi > 0 || isHandleRunIntentActive(this.handle),
+          isRunning: this.isRunning() || this._isStreaming || pendingUi > 0 || transcriptTools.length > 0 || isHandleRunIntentActive(this.handle),
           isPromptRunning: this._isStreaming,
           // Timer start of the current turn (lets the frontend resume after a
           // page reload; undefined when idle or no agent_start was seen)
@@ -849,10 +918,7 @@ export class HandleSessionAdapter implements WrappedSessionLike {
           // rpc-ui-bridge: pending component-UI answers count as running tools
           // (upstream rpc get_state has no runningTools while a tool is parked
           // on ctx.ui.custom — the page would show the session as idle).
-          runningTools: [
-            ...this.runningToolCallsView(),
-            ...pendingTools.map((t) => ({ id: t.id, name: t.name, elapsedMs: 0 })),
-          ],
+          runningTools,
           systemPrompt: "",
           ...(typeof thinkingLevel === "string" && thinkingLevel ? { thinkingLevel } : {}),
           // Context usage (presence-based: project it whenever getContextUsage
