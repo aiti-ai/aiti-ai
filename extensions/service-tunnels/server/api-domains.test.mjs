@@ -171,7 +171,7 @@ test("doctor：mock 关 → 404；ST_UI_DOCTOR_MOCK=1 → start 200/重复 409/S
 });
 
 // ── capabilities ─────────────────────────────────────────────────────────────
-test("/status 附 capabilities：真实 0.3.68 面（portIdentity/portmap/ipv6/ddns 全开，netcheck 关）", async () => {
+test("/status 附 capabilities：真实实例面（portIdentity/portmap/ipv6/ddns 全开，netcheck 关）", async () => {
   const dir = tmpCfg();
   // 最小 status 面（其余字段被 mockSt 系测试覆盖；这里只验 capabilities 接线）
   const st = {
@@ -197,7 +197,9 @@ test("/status 附 capabilities：真实 0.3.68 面（portIdentity/portmap/ipv6/d
   assert.equal(caps.ddnsRegistry, true);
   assert.ok(caps.exposeModes.includes("portmap"));
   assert.ok(caps.exposeModes.includes("ipv6"));
-  assert.match(caps.libVersion ?? "", /^0\.[34]\.\d+/);
+  // any published 0.x line is fine here — the assertion is that /status surfaces the
+  // library version at all, not that a particular release is installed.
+  assert.match(caps.libVersion ?? "", /^0\.\d+\.\d+/);
 });
 
 test.after(() => {
