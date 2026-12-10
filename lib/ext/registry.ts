@@ -1879,9 +1879,12 @@ export class ExtRegistryImpl {
       try {
         console.info(`[ext] bundled reconcile finished after the boot scan (${scan.skipped} skipped) — reloading once`);
         await this.reload();
-        // Tell every open page the install is done: the boot screen (a first run with
-        // the dependency install in flight) reloads itself on this frame instead of
-        // leaving the user to notice the half-empty UI and refresh by hand.
+        // Advisory completion frame for any client that subscribes to the
+        // page-event bus (extensions, custom front ends). The boot gate itself does
+        // NOT wait for it: it holds `/api/extensions/boot-status?wait=1` instead,
+        // because the event bus is half-loaded exactly while the install runs — and
+        // a first page that hydrates after a fast install never sees the gate at all
+        // (it compares the install's timestamp with its own timeOrigin instead).
         try {
           const { publishPageEventToBus } = await import("../agent-page-events.ts");
           publishPageEventToBus("boot:reconcile-done", { reloaded: true });

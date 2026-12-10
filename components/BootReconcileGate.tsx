@@ -9,6 +9,7 @@ import { enLocale } from "@/lib/i18n/messages/en";
 import { zhCNLocale } from "@/lib/i18n/messages/zh-CN";
 import { zhTWLocale } from "@/lib/i18n/messages/zh-TW";
 import { koLocale } from "@/lib/i18n/messages/ko";
+import { needsReloadAfterReconcile } from "@/lib/boot-reconcile";
 
 // The gate renders above the page's I18nProvider (the root layout mounts it, the
 // provider lives inside each page), so it resolves its own locale exactly the way
@@ -125,9 +126,14 @@ function CopyButton({ label, doneLabel, value }: { label: string; doneLabel: str
  * the server installs them in the background right after boot, so the first page
  * used to draw a half-empty UI (no session manager, no extension manager, ~29
  * extensions missing) with no explanation. This shows what the install is doing
- * and reloads the page when it finishes — the completion arrives as the
- * `boot:reconcile-done` page frame (the manifest route publishes it when it
- * reloads the registry), so nothing is polled.
+ * and reloads the page when it finishes: while the gate is up it holds one
+ * `/api/extensions/boot-status?wait=1` request (the server watches the shared root
+ * with fs.watch and answers when the progress marker disappears), so nothing is
+ * polled and the completion does not depend on the extension event bus — which is
+ * half-loaded exactly while the install runs. A completion frame
+ * (`boot:reconcile-done`) is also published on the page-event bus, but the gate
+ * deliberately does not wait for it (see the idle branch below, which covers the
+ * case where a fast install ends before this page even hydrates).
  *
  * A slow or failed install keeps the app usable behind a dismissible notice: the
  * overlay is only for the running state, and the failed state leaves a small
@@ -150,7 +156,21 @@ export function BootReconcileGate() {
     fetch(apiUrl("/api/extensions/boot-status"), { cache: "no-store" })
       .then((res) => (res.ok ? res.json() : null))
       .then((body: { reconcile?: BootReconcileState } | null) => {
-        if (live && body?.reconcile) setState(body.reconcile);
+        if (!live || !body?.reconcile) return;
+        setState(body.reconcile);
+        // The gate's running state can be missed outright: a fast install (warm npm
+        // cache) finishes before this page hydrates, so the read above already says
+        // `idle`. The manifest this page fetched a moment earlier can predate that
+        // finish, and no other client path refetches it — the server's
+        // `boot:reconcile-done` notice has no listener. Reload once when the install
+        // finished after this page started; pages started later are already current.
+        if (!needsReloadAfterReconcile(body.reconcile, performance.timeOrigin)) return;
+        const mark = "pi:boot-reconcile-reload-at";
+        try {
+          if (sessionStorage.getItem(mark) === body.reconcile.at) return;
+          sessionStorage.setItem(mark, body.reconcile.at as string);
+        } catch { /* storage unavailable: the timeOrigin check already prevents a loop */ }
+        window.location.reload();
       })
       .catch(() => { /* an unreachable status endpoint just means no gate */ });
     return () => { live = false; };
