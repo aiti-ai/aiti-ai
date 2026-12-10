@@ -77,6 +77,7 @@ export function ServicesDialog({ onClose, onOpenFile, initialTab = "ports", init
   const [detailFor, setDetailFor] = useState<ExposeInfo | null>(null);
   const [tab, setTab] = useState<TabId>(initialTab);
 
+
   // 外部页签切换请求（「手机访问·更多选项」等 deep-link）：openFloat 幂等（已开不再
   // 触发挂载）→ initialTab 不生效；已挂载实例经事件换页签（尊重能力门控同款回退）。
   useEffect(() => {
@@ -292,7 +293,7 @@ export function ServicesDialog({ onClose, onOpenFile, initialTab = "ports", init
             scheme={scheme} pagePort={pagePort}
             injectSources={injectSources} caps={caps}
             onGoManageUsers={() => setTab("users")}
-            openContainer={openContainer} containerByPort={containerByPort} refresh={refresh}
+            openContainer={openContainer} containerByPort={containerByPort} setInfoModal={setInfoModal} refresh={refresh}
           />
         )}
         {activeTab === "self" && (
