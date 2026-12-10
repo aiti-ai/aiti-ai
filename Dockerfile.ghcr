@@ -1,0 +1,54 @@
+# syntax=docker/dockerfile:1
+#
+# The published application image: `ghcr.io/aiti-ai/aiti-ai:<version>`.
+#
+# Thin wrapper over the release's core image — not a second build of the app. Core
+# already carries this exact source tree compiled to `.next`, its production
+# node_modules and the deployed extensions, so rebuilding it here would reproduce the
+# same layering at four extra minutes per release (and a second emulated build on
+# arm64). Everything below only re-establishes the *contract* the public docs promise,
+# which core's own entrypoint/supervisor does differently:
+#
+#   · PORT (default 30141) — what `next start` in the npm package reads as well
+#   · HOME=/home/node, so data lands in the documented volumes
+#     (/home/node/.pi/agent, /home/node/pi-cwd) instead of core's /opt/aiti
+#   · runs the app directly as uid 1000 (core's `aiti` user), no entrypoint supervisor
+#   · `docker run -p 30141:30141 ghcr.io/aiti-ai/aiti-ai` is the whole recipe
+#
+# Core stays `aitiai/pi-web:<version>-core`; `-full` adds GUI/Chromium/ASR.
+ARG CORE_IMAGE=aitiai/pi-web:core
+FROM ${CORE_IMAGE}
+
+USER root
+
+# The documented data paths (see docs/docker.md), created for the unprivileged user.
+RUN mkdir -p /home/node/.pi/agent /home/node/pi-cwd /workspace \
+    && chown -R 1000:1000 /home/node /workspace
+
+ENV NODE_ENV=production \
+    HOME=/home/node \
+    PORT=30141 \
+    HOSTNAME=0.0.0.0 \
+    PI_WEB_HOSTNAME=0.0.0.0 \
+    PI_WEB_NO_OPEN=1 \
+    PI_WEB_EXTENSIONS_DIR=/opt/aiti/extensions
+
+# Core keeps the compiled app (and its node_modules) here; run it in place instead of
+# copying a second tree into the image.
+WORKDIR /opt/aiti/app
+USER 1000:1000
+
+# Core's entrypoint supervises an /opt/aiti layout (its own ports, extension reconcile,
+# bridge); this image promises "the app, directly" instead — drop it so CMD is PID 1's
+# child and PORT reaches `next start` unchanged.
+ENTRYPOINT []
+
+EXPOSE 30141
+HEALTHCHECK --interval=30s --timeout=5s --start-period=40s --retries=3 \
+  CMD ["node", "-e", "fetch(`http://127.0.0.1:${process.env.PORT}/api/home`).then(r => process.exit(r.status < 500 ? 0 : 1)).catch(() => process.exit(1))"]
+
+# Core keeps Next in standalone form (`.next/standalone/server.js`, its own minimal
+# node_modules — the slimming step deletes the full tree), so there is no
+# `node_modules/next` to drive `next start` with. Run the standalone server directly:
+# it is the same production build, with PORT/HOSTNAME honored as documented.
+CMD ["node", ".next/standalone/server.js"]

@@ -1,0 +1,45 @@
+{
+  "name": "@aiti-ai/pi-rpc-ui-bridge",
+  "version": "0.1.3",
+  "description": "Browser-answerable ctx.ui.custom for pi --mode rpc subprocesses and other terminal-less pi hosts. Installed as a pi plugin; engages only when the host injects PI_RPC_UI_SOCKET.",
+  "keywords": [
+    "pi",
+    "pi-package",
+    "pi-extension",
+    "pi-coding-agent",
+    "rpc",
+    "headless",
+    "custom-ui",
+    "bridge"
+  ],
+  "license": "MIT",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./entry": "./src/ui-bridge-entry.ts"
+  },
+  "files": [
+    "src",
+    "README.md",
+    "LICENSE"
+  ],
+  "scripts": {
+    "test": "node --test"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "peerDependencies": {
+    "@earendil-works/pi-coding-agent": "*"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/aiti-ai/aiti-ai.git",
+    "directory": "pi-plugins/pi-rpc-ui-bridge"
+  },
+  "homepage": "https://github.com/aiti-ai/aiti-ai#readme",
+  "bugs": {
+    "url": "https://github.com/aiti-ai/aiti-ai/issues"
+  },
+  "contentHash": "cfd8f93eac3c83f5"
+}

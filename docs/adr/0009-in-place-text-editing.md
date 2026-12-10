@@ -194,4 +194,4 @@ becomes: "an editor beyond in-place text editing (ADR 0009)".
   land. Their issues can be pointed here.
 - New UI strings (Edit, Save, Cancel, the conflict notice, the not-editable
   reasons) in `en`, `zh-CN`, `zh-TW` and `ko`.
-- The demo (`demo/`) is frozen and does not get the editor.
+- The old in-repo demo (`demo/`) was removed; the live demo lives in aiti-ai/aiti-demos.

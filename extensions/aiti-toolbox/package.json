@@ -1,0 +1,40 @@
+{
+  "name": "@aiti-ai/aiti-toolbox",
+  "version": "0.2.2",
+  "type": "module",
+  "description": "Toolbox for the composer: one panel that browses and invokes every capability — built-in tools, extension tools, MCP tools, skills, AI-helper help points, the skills registry and app-center actions — with per-case one-click prompt prefills into the input box (never auto-sent).",
+  "displayNameI18n": {
+    "en": "Toolbox"
+  },
+  "descriptionI18n": {
+    "zh-CN": "输入区工具箱：一个面板浏览与调用全部能力——内置工具、扩展工具、MCP 工具、skills、AI 助手帮助点、skills 仓库、应用中心功能；按场景一键把提示词放进输入框（绝不自动发送）。"
+  },
+  "scripts": {
+    "build:client": "vite build --config vite.config.ts",
+    "watch": "vite build --watch --config vite.config.ts",
+    "deploy": "node tools/deploy.mjs"
+  },
+  "devDependencies": {
+    "vite": "^6.4.3"
+  },
+  "piWeb": {
+    "protocol": "1.0",
+    "extensions": [
+      {
+        "id": "aiti-toolbox",
+        "entry": "./index.ts"
+      }
+    ]
+  },
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/aiti-ai/aiti-ai.git",
+    "directory": "extensions/aiti-toolbox"
+  },
+  "homepage": "https://github.com/aiti-ai/aiti-ai#readme",
+  "bugs": {
+    "url": "https://github.com/aiti-ai/aiti-ai/issues"
+  },
+  "contentHash": "1a2bc1bfb0eb75a2"
+}

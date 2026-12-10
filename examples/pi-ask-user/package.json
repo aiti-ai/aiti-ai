@@ -1,26 +1,27 @@
 {
-  "name": "@agegr/pi-ask-user",
-  "version": "0.1.0",
-  "description": "An ask_user tool for pi: up to four multiple-choice questions, drawn as a card in Pi Web",
+  "name": "@aiti-ai/pi-ask-user",
+  "version": "0.1.2",
+  "description": "An ask_user tool for pi: up to four multiple-choice questions, drawn as a card in Pi Web, with an optional note below the choices",
   "type": "module",
   "license": "MIT",
   "keywords": [
     "pi-package",
     "pi-web"
   ],
-  "homepage": "https://github.com/agegr/pi-web/tree/main/examples/pi-ask-user#readme",
+  "homepage": "https://github.com/aiti-ai/aiti-ai/tree/main/examples/pi-ask-user#readme",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/agegr/pi-web.git",
+    "url": "git+https://github.com/aiti-ai/aiti-ai.git",
     "directory": "examples/pi-ask-user"
   },
   "bugs": {
-    "url": "https://github.com/agegr/pi-web/issues"
+    "url": "https://github.com/aiti-ai/aiti-ai/issues"
   },
   "publishConfig": {
     "access": "public"
   },
   "files": [
+    "LICENSE",
     "extension.ts",
     "questionnaire.ts",
     "answers.ts",
@@ -36,5 +37,6 @@
     "@earendil-works/pi-coding-agent": "*",
     "@earendil-works/pi-tui": "*",
     "typebox": "*"
-  }
+  },
+  "contentHash": "915abda899525444"
 }

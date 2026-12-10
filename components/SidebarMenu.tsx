@@ -2,7 +2,7 @@
 
 import { Children, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, type Ref, type SyntheticEvent } from "react";
 import { createPortal } from "react-dom";
-import { CheckIcon } from "./SidebarIcons";
+import { CheckIcon } from "./SidebarIcons.tsx";
 
 /**
  * The session sidebar's popup menu: a row's ⋯ or right-click menu, a project
@@ -763,6 +763,11 @@ export function SidebarMenu({
       const surface = surfaceRef.current;
       const target = event.target instanceof Node ? event.target : null;
       if (!surface || (target && surface.contains(target))) return;
+      // Extension float panels (data-ext-float) portal to the body — e.g. session-manager's
+      // manage-workspaces dialog opened from this menu's footer slot. A press inside one
+      // belongs to that dialog, not "outside" the menu: closing here would unmount the
+      // dialog mid-interaction (the slot item owning its state lives in this menu).
+      if (target instanceof Element && target.closest("[data-ext-float]")) return;
       const opener = returnFocusToRef.current;
       if (opener && target && event.button === 0 && opener.contains(target)) swallowNextClickOn(opener);
       onCloseRef.current("outside");

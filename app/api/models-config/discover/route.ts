@@ -63,6 +63,11 @@ export async function POST(req: Request) {
     } catch {
       return NextResponse.json({ error: "Base URL is invalid" }, { status: 400 });
     }
+    // The base URL is operator configuration by design, but only http/https may be
+    // fetched (no file:/data:/... schemes — CodeQL js/request-forgery).
+    if (endpoint.protocol !== "http:" && endpoint.protocol !== "https:") {
+      return NextResponse.json({ error: "Base URL must use http or https" }, { status: 400 });
+    }
 
     const response = await fetch(endpoint, {
       cache: "no-store",

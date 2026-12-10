@@ -17,12 +17,15 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
+      - uses: actions/checkout@v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4.4.0
         with:
           node-version: 22.19.0
           cache: npm
       - run: npm ci
+      - run: node scripts/check-docs.mjs
       - run: npm run lint
       - run: npx tsc --noEmit
       - run: npm test
@@ -31,8 +34,10 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
+      - uses: actions/checkout@v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4.4.0
         with:
           node-version: 22.19.0
           cache: npm
@@ -42,7 +47,7 @@ jobs:
       - run: npm run test:e2e
         env:
           E2E_SERVER_MODE: start
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@v4.6.2
         if: failure()
         with:
           name: e2e-failure

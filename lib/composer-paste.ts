@@ -1,5 +1,5 @@
 import type { ClipboardEvent } from "react";
-import { replaceLinksWithMarkdown, replaceTextareaRange, scrollTextareaCaretIntoView } from "./composer-textarea";
+import { replaceLinksWithMarkdown, replaceTextareaRange, scrollTextareaCaretIntoView } from "./composer-textarea.ts";
 
 // A paste into the composer: images attach, links in copied HTML become Markdown links, and
 // plain text stays the browser's own insertion unless the browser drops it (#1513).

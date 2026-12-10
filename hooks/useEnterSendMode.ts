@@ -1,5 +1,5 @@
-import { useIsMobile } from "./useIsMobile";
-import { createStoredChoice } from "./useStoredChoice";
+import { useIsMobile } from "./useIsMobile.ts";
+import { createStoredChoice } from "./useStoredChoice.ts";
 
 export type EnterSendMode = "enter" | "ctrlEnter";
 

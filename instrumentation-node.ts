@@ -1,13 +1,23 @@
 import { configureHttpDispatcherFromSettings } from "@/lib/http-dispatcher";
 import { closeAllAgentEventStreams } from "@/lib/agent-event-stream";
 import { applyCodemodeWorkerDefault } from "@/lib/codemode-workers";
-import { exitWithLauncher, ignoreClosedOutput } from "@/lib/server-process";
+import { loadFrameAncestorAllowList } from "@/lib/frame-ancestors-store";
+import { registerFrameAncestor } from "@/lib/frame-ancestors";
+import { exitOnServiceStop, exitWithLauncher, ignoreClosedOutput, STOP_SIGNALS } from "@/lib/server-process";
 
 export function registerNodeInstrumentation(): void {
   // Before anything else: a dead stdout or stderr must not become an
   // uncaughtException loop, and a server whose launcher is gone shuts down.
   ignoreClosedOutput();
   exitWithLauncher();
+
+  // Frame-ancestors allow-list: restore origins registered while the server ran (service-tunnels
+  // vhosts + the /api/frame-ancestors/allow confirmation page) and expose the runtime registrar
+  // the service-tunnels middleware hook calls when it serves a vhost. The set lives on globalThis
+  // so the middleware graph and the route-handler graph share one instance (lib/frame-ancestors.ts).
+  loadFrameAncestorAllowList();
+  // Register-only: persistence is an explicit opt-in on the confirmation page, never implicit.
+  (globalThis as Record<string, unknown>).__piWebAllowFrameAncestor = (source: string, ttlMs?: number | null) => registerFrameAncestor(source, ttlMs ?? null);
 
   // Before any session can run a codemode script (lib/codemode-workers.ts).
   applyCodemodeWorkerDefault();
@@ -21,9 +31,13 @@ export function registerNodeInstrumentation(): void {
   // In production Next 16 answers SIGINT/SIGTERM with server.close() and waits
   // for every connection to end, without a timeout. SSE streams only end when
   // the client disconnects, so close them here or the process never exits.
+  // A Windows service stop arrives as SIGBREAK (STOP_SIGNALS), and
+  // exitOnServiceStop() replays it as the SIGTERM Next's cleanup listens for and
+  // bounds the whole stop: one connection that never ends cannot hold the
+  // process past its deadline.
   const shutdownStreams = () => closeAllAgentEventStreams();
-  process.on("SIGINT", shutdownStreams);
-  process.on("SIGTERM", shutdownStreams);
+  for (const signal of STOP_SIGNALS) process.on(signal, shutdownStreams);
+  exitOnServiceStop();
 
   // Next evaluates a route's code on its first request, so the first
   // /api/sessions used to pay for importing the whole pi SDK, seconds on

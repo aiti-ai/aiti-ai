@@ -13,6 +13,8 @@ export type WebCardContextValue = {
   cards: ReadonlySet<string>;
   /** Claimed custom requests the cards answer: tool call id → request id. */
   waits: ReadonlyMap<string, string>;
+  /** request id → card module text from bridged frames (rpc-ui-bridge); main sessions use the /api route instead. */
+  sources?: ReadonlyMap<string, string>;
   answer: (requestId: string, value: unknown) => void;
   /** The card could not take the request: show the extension's panel instead. */
   fallBack: (requestId: string) => void;
@@ -25,17 +27,25 @@ export type WebCardForCall = {
   cwd: string;
   /** The open request this call's card answers, if any. */
   requestId: string | null;
+  /** The card module text from the bridged frame, when the frame carried it. */
+  moduleSource: string | null;
   answer: (requestId: string, value: unknown) => void;
   fallBack: (requestId: string) => void;
 };
 
 export function useWebCardForCall(toolName: string, toolCallId: string): WebCardForCall | null {
   const context = useContext(WebCardContext);
-  if (!context || !context.cards.has(toolName)) return null;
+ if (!context) return null;
+  const requestId = context.waits.get(toolCallId) ?? null;
+  // Main sessions have a host registration table (cards); bridged/subprocess
+  // backends have none — there, the frame declaring the claim (waits) is the
+  // card's existence proof. Either counts.
+  if (!context.cards.has(toolName) && requestId === null) return null;
   return {
     sessionId: context.sessionId,
     cwd: context.cwd,
-    requestId: context.waits.get(toolCallId) ?? null,
+    requestId,
+    moduleSource: requestId ? (context.sources?.get(requestId) ?? null) : null,
     answer: context.answer,
     fallBack: context.fallBack,
   };

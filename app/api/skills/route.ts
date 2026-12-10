@@ -8,13 +8,12 @@ import { errorCode, errorMessage } from "@/lib/errors";
 
 export const dynamic = "force-dynamic";
 
-// GET /api/skills?cwd=<path>
 // Uses DefaultResourceLoader (same logic as AgentSession startup) so settings.json
 // skill paths, package skills, and .agents/skills directories are all included.
-export async function GET(req: Request) {
-  const { searchParams } = new URL(req.url);
-  const cwd = searchParams.get("cwd") ?? "";
-
+// [fork] GET keeps the query-string form for existing callers; new code must use POST
+// (cwd goes in the JSON body, so it never lands in URLs/access logs).
+async function handleSkills(cwd: string | null): Promise<Response> {
+  if (!cwd) return NextResponse.json({ error: "cwd required" }, { status: 400 });
   try {
     const refused = await cwdAccessRefusal(cwd);
     if (refused) return refused;
@@ -22,6 +21,22 @@ export async function GET(req: Request) {
   } catch (e) {
     return NextResponse.json({ error: String(e) }, { status: 500 });
   }
+}
+
+export async function GET(req: Request) {
+  return handleSkills(new URL(req.url).searchParams.get("cwd"));
+}
+
+// POST /api/skills  body: { cwd } — same semantics.
+export async function POST(req: Request) {
+  let bodyCwd: string | null = null;
+  try {
+    const body = (await req.json()) as { cwd?: unknown };
+    if (typeof body.cwd === "string") bodyCwd = body.cwd;
+  } catch {
+    /* fallthrough → cwd required */
+  }
+  return handleSkills(bodyCwd);
 }
 
 type ToggleRefusal = Omit<SkillToggleResult, "filePath"> & { status: number; error: string };

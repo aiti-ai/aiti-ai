@@ -1,6 +1,6 @@
 import type { McpExposure, ResourceDiagnostic } from "@earendil-works/pi-coding-agent";
-import type { McpImportNote } from "./mcp-import-core";
-import type { SubagentProfile } from "./subagents";
+import type { McpImportNote } from "./mcp-import-core.ts";
+import type { SubagentProfile } from "./subagents.ts";
 
 export interface SubagentProfilesResponse {
   profiles: SubagentProfile[];
@@ -15,6 +15,12 @@ export interface HttpProxySettingsResponse {
   enabled: boolean;
   displayAddress: string | null;
   sources: { http: string; https: string };
+}
+
+/** Settings › General's server-internet probe override; `url: null` means the built-in endpoints. */
+export interface NetworkProbeSettingsResponse {
+  url: string | null;
+  defaultUrls: string[];
 }
 
 /** Code mode's one choice (ADR 0006): Automatic writes nothing, Always on adds `+codemode` to the global defaultTools. */
@@ -258,6 +264,8 @@ export interface McpServerInfo {
    */
   configKey: string;
   enabled: boolean;
+  /** Per-tool model-visibility filter (pi-mcp-adapter excludeTools); empty = all visible. */
+  excludedTools?: string[];
   /** False when the SDK's validator was unavailable; nothing below was checked. */
   validated: boolean;
   /** The SDK's reason for refusing the entry; it never connects. */
@@ -821,11 +829,19 @@ export interface ProjectTrustUnreadableResponse extends ProjectMcpListing {
   reason: "trust-unreadable";
 }
 
+export type AppInstallMode = "archive" | "docker" | "git" | "npm-global" | "npx" | "other";
+
+export interface AppInstallInfo {
+  supported: boolean; // true when `pi-web update` can upgrade this install in place
+  mode: AppInstallMode;
+}
+
 export interface AppUpdateResponse {
   currentVersion: string;
   latestVersion: string;
   updateAvailable: boolean;
   releaseUrl: string;
+  install?: AppInstallInfo;
 }
 
 export interface PushConfigResponse {
@@ -875,6 +891,65 @@ export interface PluginUpdateResult {
   type: "npm" | "git";
   state: PluginUpdateState;
   message?: string;
+  /** Installed version (npm) / short local commit (git), when it could be read. */
+  currentVersion?: string;
+  /** Newest available version (npm) / short remote commit (git), when the check succeeded. */
+  latestVersion?: string;
+}
+
+/** Where a `pi --mode rpc` spawn resolves its CLI (same order as aiti-pi-agent). */
+export type PiRuntimeSource = "env" | "bundled" | "path" | "missing";
+
+/** pi runtime state shown by the update center. The runtime ships with pi-web (decision D1). */
+export interface PiRuntimeStatus {
+  /** Version the next subprocess spawn will run; null when no CLI resolves. */
+  currentVersion: string | null;
+  source: PiRuntimeSource;
+  cliPath: string | null;
+  /** Version the host process imports (in-process `local` sessions). */
+  hostVersion: string | null;
+  latestVersion: string | null;
+  latestSource: "npm";
+  updateAvailable: boolean;
+  /** The runtime follows pi-web releases; there is no independent runtime upgrade path. */
+  policy: "follow-app";
+  /** Version band this pi-web build was built and verified against (`~<hostVersion>`). */
+  supported: string | null;
+  /** Upstream is newer than anything this pi-web build supports — needs an app update. */
+  latestOutsideSupported: boolean;
+  /** Version lookup failure (the rest of the status still stands). */
+  error?: string;
+}
+
+export interface PiPluginsStatus {
+  checkedAt: string;
+  stale: boolean;
+  total: number;
+  updatable: number;
+  entries: PluginUpdateResult[];
+  error?: string;
+}
+
+export interface PiUpdateStatusResponse {
+  offline: boolean;
+  runtime: PiRuntimeStatus;
+  plugins: PiPluginsStatus;
+}
+
+/** One package of a pi plugin update run; `error` means it was left as it was. */
+export interface PiPluginUpdateOutcome {
+  source: string;
+  scope: PluginScope;
+  ok: boolean;
+  from?: string;
+  to?: string;
+  error?: string;
+}
+
+export interface PiPluginUpdateResponse {
+  ok: boolean;
+  updated: PiPluginUpdateOutcome[];
+  plugins: PiPluginsStatus;
 }
 
 export interface PluginPackageInfo {

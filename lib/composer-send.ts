@@ -1,8 +1,8 @@
 import type { BuiltinSlashCommandResult } from "@/hooks/useAgentSession";
-import type { AttachedImage } from "./composer-images";
-import { canRunBuiltinSlashCommandWhileStreaming, offersBuiltinSlashCommandWhileStreaming } from "./composer-slash-commands";
-import { isBareMcpCommand } from "./mcp-command";
-import { withSessionReferences, type SessionReferenceTarget } from "./session-reference-target";
+import type { AttachedImage } from "./composer-images.ts";
+import { canRunBuiltinSlashCommandWhileStreaming, offersBuiltinSlashCommandWhileStreaming } from "./composer-slash-commands.ts";
+import { isBareMcpCommand } from "./mcp-command.ts";
+import { withSessionReferences, type SessionReferenceTarget } from "./session-reference-target.ts";
 
 // What the composer does with its draft when it is sent: a built-in slash command runs with the
 // composer locked, a message goes to the agent, and while a run streams it is steered or queued
