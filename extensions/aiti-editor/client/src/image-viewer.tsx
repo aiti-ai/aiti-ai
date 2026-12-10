@@ -501,12 +501,17 @@ export function ImageViewer(props: {
         </div>
       )}
 
-      {/* 底部工具条（小屏：maxWidth + 换行 + 安全区，缩放按钮不再被裁出屏幕） */}
-      <div style={{ position: "absolute", bottom: "max(14px, env(safe-area-inset-bottom, 0px) + 8px)", left: "50%", transform: "translateX(-50%)",
-          display: "flex", alignItems: "center", justifyContent: "center", flexWrap: "wrap", gap: 2,
+      {/* 底部工具条（小屏：safe-area + 限宽换行）
+          The bar lives inside a full-width centring row: a left:50% + translateX bar is
+          shrink-to-fit against only half the available width (absolute positioning
+          subtracts `left` from the containing block), so wrapping collapsed the bar to
+          half the screen instead of using the space it has. */}
+      <div style={{ position: "absolute", bottom: "max(14px, env(safe-area-inset-bottom, 0px) + 8px)",
+          left: 0, right: 0, display: "flex", justifyContent: "center", pointerEvents: "none", zIndex: 5 }}>
+      <div style={{ display: "flex", alignItems: "center", justifyContent: "center", flexWrap: "wrap", gap: 2,
           padding: "4px 8px", borderRadius: 20, maxWidth: "calc(100% - 16px)", boxSizing: "border-box",
           background: uiBg, backdropFilter: "blur(6px)", border: `1px solid ${uiBorder}`,
-          boxShadow: "0 4px 14px rgba(0,0,0,0.25)", zIndex: 5,
+          boxShadow: "0 4px 14px rgba(0,0,0,0.25)",
           cursor: "default", pointerEvents: "auto" }}
         onPointerDown={(e) => e.stopPropagation()} onPointerMove={(e) => e.stopPropagation()} onDoubleClick={(e) => e.stopPropagation()}
       >
@@ -554,6 +559,7 @@ export function ImageViewer(props: {
         <div style={{ width: 1, height: 16, background: uiBorder, margin: "0 4px" }} />
         {tbtn("ⓘ", t("图片信息"), () => setShowInfo((v) => !v), showInfo ? { background: isDark ? "rgba(255,255,255,0.14)" : "rgba(0,0,0,0.09)" } : undefined)}
         {!isDataUrl ? tbtn("↗", t("新窗口打开原图"), () => window.open(src, "_blank")) : null}
+      </div>
       </div>
 
       {/* 信息面板 */}

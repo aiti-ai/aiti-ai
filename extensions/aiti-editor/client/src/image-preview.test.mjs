@@ -61,6 +61,8 @@ test("统一查看器：小屏工具条不溢出（换行 + 限宽 + 安全区�
   assert.match(imageViewerSrc, /flexWrap: "wrap"/);
   assert.match(imageViewerSrc, /maxWidth: "calc\(100% - 16px\)"/);
   assert.match(imageViewerSrc, /env\(safe-area-inset-bottom/);
+  // 小屏居中：外层满宽 centring row（absolute left:50% 会把可用宽度砍半，换行后只剩半屏）
+  assert.match(imageViewerSrc, /left: 0, right: 0, display: "flex", justifyContent: "center", pointerEvents: "none"/);
   // 下载按钮（downloadName 提供时；文件场景在 FileToolbar，不重复）
   assert.match(imageViewerSrc, /downloadName \? \(/);
   assert.match(imageViewerSrc, /download=\{downloadName\}/);
