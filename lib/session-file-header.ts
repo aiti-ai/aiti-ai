@@ -16,11 +16,13 @@
  *   skipped-live   modified within `minIdleMs` (or between our stat and our read)
  *   missing        no such file
  *   ok             first line is already a session header
- *   repaired       header written, original bytes preserved after it
+ *   repaired       header written, original bytes preserved after it (an empty idle file becomes
+ *                  a header-only session — an abandoned create is still invisible otherwise)
  *   skipped-unknown-id  filename carries no session id, so there is nothing to write
+ *   skipped-symlink     a symlink: renaming would replace the link with a plain file
  *   failed         filesystem error (reported, never thrown)
  */
-import { closeSync, fstatSync, openSync, readFileSync, readSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
+import { closeSync, fstatSync, lstatSync, openSync, readFileSync, readSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { readdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 
@@ -36,6 +38,7 @@ export type EnsureSessionHeaderResult =
   | "repaired"
   | "skipped-live"
   | "skipped-unknown-id"
+  | "skipped-symlink"
   | "missing"
   | "failed";
 
@@ -84,6 +87,8 @@ export function ensureSessionHeader(file: string, options: EnsureSessionHeaderOp
 
   let before;
   try {
+    // lstat: a symlinked session file must not be replaced by the rename below.
+    if (lstatSync(file).isSymbolicLink()) return "skipped-symlink";
     before = statSync(file);
   } catch {
     return "missing";
@@ -97,7 +102,6 @@ export function ensureSessionHeader(file: string, options: EnsureSessionHeaderOp
   if (firstLine === null) return "failed";
   // A file that already carries its header is fine no matter how fresh it is — checking the
   // idle window first would report every live session as "skipped-live" and hide the answer.
-  if (firstLine === "") return "skipped-unknown-id";
   if (parseSessionHeaderLine(firstLine)) return "ok";
   if (now() - before.mtimeMs < minIdleMs) return "skipped-live";
 
@@ -132,7 +136,8 @@ export function ensureSessionHeader(file: string, options: EnsureSessionHeaderOp
   // host resolves it from the directory name, which is strictly better than an invisible file.
   const temp = join(dirname(file), `.header-repair-${process.pid}-${Math.random().toString(36).slice(2)}.tmp`);
   try {
-    writeFileSync(temp, Buffer.concat([Buffer.from(header + "\n", "utf8"), body]), { mode: 0o600 });
+    // Keep the mode pi would have written (644/664 here); 0600 would be a silent permission change.
+    writeFileSync(temp, Buffer.concat([Buffer.from(header + "\n", "utf8"), body]), { mode: before.mode & 0o777 });
     renameSync(temp, file);
     return "repaired";
   } catch {
@@ -148,6 +153,12 @@ export function ensureSessionHeader(file: string, options: EnsureSessionHeaderOp
 export interface RepairSessionHeadersOptions extends EnsureSessionHeaderOptions {
   /** Upper bound per run, so a boot never stalls on a large directory. */
   limit?: number;
+  /**
+   * Where to remember the next file to start from. Without it a capped pass would re-examine the
+   * same first N files on every boot and never reach the rest of a large tree; with it, each boot
+   * continues where the previous one stopped and wraps around.
+   */
+  cursorFile?: string;
 }
 
 export interface RepairSessionHeadersReport {
@@ -167,29 +178,67 @@ export function repairSessionHeaders(sessionsRoot: string, options: RepairSessio
   const limit = options.limit ?? 200;
   const report: RepairSessionHeadersReport = { scanned: 0, repaired: [], skippedLive: 0, failed: [] };
 
+  // One flat list, sorted, so a cursor (a file name) designates a stable resume point even when
+  // files appear or disappear between boots.
+  const candidates: string[] = [];
   let projects: string[];
   try {
     projects = readdirSync(sessionsRoot, { withFileTypes: true }).filter((e) => e.isDirectory()).map((e) => join(sessionsRoot, e.name));
   } catch {
     return report;
   }
-
   for (const projectDir of projects) {
-    let files: string[];
+    let names: string[];
     try {
-      files = readdirSync(projectDir).filter((name) => name.endsWith(".jsonl"));
+      // Only pi's own `<timestamp>_<uuid>.jsonl` shape: subagent runs nest deeper
+      // (…/<session>/<run>/run-0/session.jsonl) and are not ours to repair.
+      names = readdirSync(projectDir).filter((name) => SESSION_ID_IN_NAME.test(name));
     } catch {
       continue;
     }
-    for (const name of files) {
-      if (report.scanned >= limit) return report;
-      report.scanned += 1;
-      const file = join(projectDir, name);
-      const result = ensureSessionHeader(file, options);
-      if (result === "repaired") report.repaired.push(file);
-      else if (result === "skipped-live") report.skippedLive += 1;
-      else if (result === "failed") report.failed.push(file);
+    for (const name of names) candidates.push(join(projectDir, name));
+  }
+  candidates.sort();
+  if (candidates.length === 0) return report;
+
+  const cursorFile = options.cursorFile;
+  let start = 0;
+  if (cursorFile) {
+    const previous = readCursor(cursorFile);
+    if (previous) {
+      const index = candidates.indexOf(previous);
+      start = index === -1 ? 0 : (index + 1) % candidates.length;
     }
   }
+
+  let last = "";
+  for (let offset = 0; offset < candidates.length && report.scanned < limit; offset += 1) {
+    const file = candidates[(start + offset) % candidates.length];
+    report.scanned += 1;
+    last = file;
+    const result = ensureSessionHeader(file, options);
+    if (result === "repaired") report.repaired.push(file);
+    else if (result === "skipped-live") report.skippedLive += 1;
+    else if (result === "failed") report.failed.push(file);
+  }
+  if (cursorFile && last) writeCursor(cursorFile, last);
   return report;
+}
+
+/** The session file the previous capped pass stopped at. Unreadable → start over. */
+function readCursor(file: string): string | null {
+  try {
+    const value = readFileSync(file, "utf8").trim();
+    return value.length ? value : null;
+  } catch {
+    return null;
+  }
+}
+
+function writeCursor(file: string, value: string): void {
+  try {
+    writeFileSync(file, value + "\n", { mode: 0o600 });
+  } catch {
+    // A missing cursor only costs a repeat of this window on the next boot.
+  }
 }
