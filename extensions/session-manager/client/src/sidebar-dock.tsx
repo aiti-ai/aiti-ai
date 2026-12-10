@@ -927,6 +927,7 @@ export function SidebarList(props: SidebarDockProps) {
           <SessionSearchDock open={searchOpen} query={searchQuery} refreshKey={storeRev} selectedSessionId={selectedSessionId} onSelectSession={handleSelectSessionFromList} extraFilter={extraFilter} resolveExternal={resolveExternal} docCondition={advOpen ? dockDoc : null} sessionById={sessionsById.get.bind(sessionsById)}>
             <div
               ref={listScrollRef}
+              data-sm-session-list="dock"
               onScroll={handleListScroll}
               style={{ flex: explorerOpen && (selectedCwdProp || selectedCwd) ? "1 1 0" : "1 1 auto", overflowY: "auto", padding: "0", minHeight: 80 }}
             >

@@ -22,7 +22,15 @@
     if (document.getElementById("sm-panel-fade-style")) return;
     const style = document.createElement("style");
     style.id = "sm-panel-fade-style";
-    style.textContent = "@keyframes sm-panel-fade { from { opacity: 0 } to { opacity: 1 } }";
+    style.textContent = [
+      "@keyframes sm-panel-fade { from { opacity: 0 } to { opacity: 1 } }",
+      // Keyboard focus on a session row (dock tree and All Sessions rows alike).
+      "[data-sm-session-row]:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; border-radius: 6px; }",
+      // Motion phase: the extension's surfaces carry data-sm-motion; reduced
+      // motion drops their transitions and animations (the same rule the host
+      // applies to its own views).
+      "@media (prefers-reduced-motion: reduce) { [data-sm-motion], [data-sm-motion] * { animation: none !important; transition: none !important; } }",
+    ].join("\n");
     (document.head || document.documentElement).appendChild(style);
   } catch { /* noop */ }
 })();

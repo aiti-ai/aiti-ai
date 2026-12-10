@@ -595,7 +595,7 @@ export function SidebarContentDock(props: Record<string, any>) {
   ];
 
   return (
-    <div style={{ display: "flex", flexDirection: "column", flex: 1, minHeight: 0, overflow: "hidden" }}>
+    <div data-sm-motion="" data-sm-session-surface="dock" style={{ display: "flex", flexDirection: "column", flex: 1, minHeight: 0, overflow: "hidden" }}>
       {/* Header：Title + ToolbarDock + sidebar 扩展点（原宿主结构同构迁移） */}
       <div style={{ padding: "12px 10px 10px", borderBottom: "1px solid var(--border)", flexShrink: 0 }}>
         <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 10 }}>

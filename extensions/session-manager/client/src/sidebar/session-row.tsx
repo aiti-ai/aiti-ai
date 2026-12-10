@@ -11,9 +11,12 @@
  * 与 All Sessions 行菜单同源（row-menu.tsx）；宿主 RowMenuHost 挂 entry dialogs。
  */
 import { useCallback, useEffect, useRef, useState } from "react";
+import type { KeyboardEvent as ReactKeyboardEvent } from "react";
 import { apiUrl, t, getExtProvides, renderSlot } from "../host-shim";
 import { formatRelativeTime, skillExpansionToCommand, SESSION_LIST_ITEM_HEIGHT, type SessionInfo, type SessionTreeNode } from "./pure";
 import { RunningSessionIndicator, UnreadSessionIndicator, RunOutcomeIndicator, dispatchSessionRowContextMenu } from "./parts";
+import { focusAdjacentSessionRow } from "./row-keyboard";
+import { cancelHoverPrefetch, prefetchSessionNow, prefetchSessionOnHover } from "./prefetch";
 import { SIc } from "../helpers";
 // 薄壳拆分（§5.1）：row-menu/move-dialog 在懒 chunk——行「⋮」点击时才 import（点开
 // 一次后浏览器模块缓存，后续零延迟）。buildLivePiRowMenuItems/openRowMenu/showMoveDialog
@@ -127,6 +130,9 @@ function SessionItem({
   // 能力接管：有扩展声明 session-delete 时隐藏内置删除入口（与宿主同语义）。
   const extOwnsDelete = getExtProvides().has("session-delete");
   const [hovered, setHovered] = useState(false);
+  // Keyboard focus shows the row actions too: a keyboard user must reach the ⋮
+  // and delete buttons, and those render on hover only before this.
+  const [focused, setFocused] = useState(false);
   const [renaming, setRenaming] = useState(false);
   const [renameValue, setRenameValue] = useState("");
   const [confirmDelete, setConfirmDelete] = useState(false);
@@ -230,13 +236,56 @@ function SessionItem({
     e.stopPropagation();
   }, [onRenamed, session.cwd, session.id, session.name, session.path]);
 
+  // Keyboard: Enter/Space opens the session, ← folds a row with children and →
+  // unfolds it, ↑/↓ walk the visible rows (↑ on the first goes to the search
+  // box). Events from the row's own buttons and rename field are their own.
+  const handleRowKeyDown = useCallback((e: ReactKeyboardEvent<HTMLDivElement>) => {
+    if (e.target !== e.currentTarget) return;
+    if (confirmDelete || renaming || removing) return;
+    const key = e.key;
+    if (key === "Enter" || key === " ") {
+      e.preventDefault();
+      onClick();
+      return;
+    }
+    if (key === "ArrowRight" && hasChildren) {
+      e.preventDefault();
+      if (collapsed) onToggleCollapse?.();
+      return;
+    }
+    if (key === "ArrowLeft" && hasChildren) {
+      e.preventDefault();
+      if (!collapsed) onToggleCollapse?.();
+      return;
+    }
+    if (key === "ArrowDown" || key === "ArrowUp") {
+      e.preventDefault();
+      focusAdjacentSessionRow(e.currentTarget, key === "ArrowDown" ? 1 : -1);
+      return;
+    }
+    // The keyboard's menu key (or Shift+F10) opens the row's ⋮ menu.
+    if (key === "ContextMenu" || (e.shiftKey && key === "F10")) {
+      e.preventDefault();
+      e.currentTarget.querySelector<HTMLButtonElement>("[data-row-menu-trigger]")?.click();
+    }
+  }, [collapsed, confirmDelete, hasChildren, onClick, onToggleCollapse, removing, renaming]);
+
   // Fixed-height outer wrapper — content swaps in place so the list never reflows
   return (
     <div
+      role="button"
+      tabIndex={confirmDelete || renaming || removing ? -1 : 0}
+      data-sm-session-row={session.id}
+      aria-current={isSelected ? "true" : undefined}
+      aria-expanded={hasChildren ? !collapsed : undefined}
       onClick={confirmDelete || renaming || removing ? undefined : onClick}
       onContextMenu={confirmDelete || renaming || removing ? undefined : handleContextMenu}
-      onMouseEnter={() => setHovered(true)}
-      onMouseLeave={() => { setHovered(false); }}
+      onMouseEnter={() => { setHovered(true); if (!confirmDelete && !renaming && !removing) prefetchSessionOnHover(session.id); }}
+      onMouseLeave={() => { setHovered(false); cancelHoverPrefetch(); }}
+      onFocus={() => setFocused(true)}
+      onBlur={() => setFocused(false)}
+      onPointerDown={(e) => { if (e.button === 0 && !confirmDelete && !renaming && !removing) prefetchSessionNow(session.id); }}
+      onKeyDown={handleRowKeyDown}
       style={{
         height: SESSION_LIST_ITEM_HEIGHT,
         display: "flex",
@@ -468,13 +517,14 @@ function SessionItem({
           )}
 
           {/* Action buttons — shown on hover (hidden for unsaved drafts); 移除进行中不显示（行已禁点） */}
-          {hovered && !isDraft && !removing && (
+          {(hovered || focused) && !isDraft && !removing && (
             <div style={{ display: "flex", gap: 4, flexShrink: 0 }}>
               {renderSlot("sessionRowActions", { currentSession: session as never })}
               {/* 「⋮」全量行菜单（与 All Sessions 行菜单同源，row-menu.tsx；长显于菜单展开面不接 feature）：
                   重命名 = 行内改名（同铅笔）；生成名字/移动 = 模块级实现；相关文档/时间线 = 公开弹层通道 */}
               <button
                 data-row-menu-trigger="1"
+                aria-haspopup="menu"
                 title={t("sm.more") ?? "更多操作"}
                 onClick={(e) => {
                   e.stopPropagation();

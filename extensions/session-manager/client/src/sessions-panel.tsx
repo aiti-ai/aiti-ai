@@ -3,8 +3,11 @@
  * Migrated from the hand-written version; interaction and performance optimizations (T-1 dual-frame mount / T-2 fade-in / content-visibility) preserved one-to-one.
  */
 import { useState, useEffect, useRef, useLayoutEffect, useCallback } from "react"
-import type { ReactNode } from "react";
+import type { KeyboardEvent as ReactKeyboardEvent, ReactNode } from "react";
 import { t, apiUrl, openFile, getExtService } from "./host-shim";
+import { focusAdjacentSessionRow, focusFirstSessionRow } from "./sidebar/row-keyboard";
+import { cancelHoverPrefetch, prefetchSessionNow, prefetchSessionOnHover } from "./sidebar/prefetch";
+import { SM_MOTION_MS } from "./motion";
 import {
   store, useStore, panelOpen, managerOpen, refreshSessions, refreshListChannels, ensureTags, collapsePanelIfCovering,
   collapseViewersIfCovering,
@@ -28,7 +31,7 @@ import { ArchiveMenu } from "./archive-menu";
 import { showConfirm } from "./confirm-dialog";
 import { showRelatedDocs } from "./related-docs";
 // Session-row "⋮" menu shared pieces (MenuItem / trigger / host / full menu for running pi sessions) — same source as SidebarDock rows
-import { RowMenu, closeRowMenu, openSessionTimeline, buildLivePiRowMenuItems, type MenuItem } from "./row-menu";
+import { RowMenu, closeRowMenu, isRowMenuOpen, openSessionTimeline, buildLivePiRowMenuItems, type MenuItem } from "./row-menu";
 import { showToast } from "./toast";
 import { isTuiOwnedAutoNameError, isTuiOwnedState } from "./session-owner.pure";
 import { keepInAllSessions } from "./sessions-panel.pure";
@@ -1109,6 +1112,9 @@ export function SessionsPanel(props: any) {
         // When a child dialog (move dialog / directory picker) is open, Esc belongs to it alone — otherwise this handler
         // (registered first, runs first) would close the whole panel too. moveOpen = move-dialog module state subscription.
         if (cwdPickerOpen || moveOpen) return;
+        // The row menu's own Esc (focus back to its ⋮) comes first: this capture
+        // handler runs before the menu's bubble handler, so it must stand aside.
+        if (isRowMenuOpen()) return;
         panelOpen.onClose();
       }
     };
@@ -1495,27 +1501,57 @@ export function SessionsPanel(props: any) {
     } finally { markDone(key); }
   };
 
+  // Open a row (mouse or keyboard): the panel yields first when it covers the
+  // target — see the field report inside the click handler below.
+  const openRow = (sess: any) => {
+    const archived = !!sess.archived;
+    const external = !archived && !!sess.agent && sess.agent !== "pi";
+    // Yield before opening: while All Sessions is full-screen/maximized (or
+    // dragged nearly full), the newly opened session / archived viewer /
+    // external viewer lands behind the panel — "nothing happened, but the
+    // session did open". Collapse first (geometry check, store.collapsePanelIfCovering),
+    // then open; docked and normal-size floats stay open so consecutive picks work.
+    collapsePanelIfCovering();
+    // Main-chat targets also get archived/external viewers out of the way when they cover it
+    if (!archived && !external) collapseViewersIfCovering();
+    if (archived) openViewer(sess.id);
+    else if (external) openExtViewer(sess.id);
+    else resolveSelectSession(props)?.(sess);
+  };
+
+  const handleRowKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>, sess: any) => {
+    if (event.target !== event.currentTarget) return;
+    if (event.key === "Enter" || event.key === " ") {
+      event.preventDefault();
+      openRow(sess);
+      return;
+    }
+    if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+      event.preventDefault();
+      focusAdjacentSessionRow(event.currentTarget, event.key === "ArrowDown" ? 1 : -1);
+      return;
+    }
+    // The keyboard's menu key (or Shift+F10) opens the row's ⋮ menu, whose own
+    // focus lands on its first item.
+    if (event.key === "ContextMenu" || (event.shiftKey && event.key === "F10")) {
+      event.preventDefault();
+      event.currentTarget.querySelector<HTMLButtonElement>("[data-row-menu-trigger]")?.click();
+    }
+  };
+
   const row = (sess: any) => {
     // Removal in progress (archive/delete/remove-from-list, per bucket: live view vs archived view) → gray out + disable clicks
     const pending = isPendingRemoval(sess.id, sess.archived ? "archived" : "live");
     return (
     <div
       key={sess.id}
-      onClick={() => {
-        // Yield before opening (field report): while All Sessions is full-screen/maximized
-        // (or dragged nearly full), the newly opened session / archived viewer / external
-        // viewer lands behind the panel — "nothing happened, but the session did open".
-        // Collapse first (geometry check, store.collapsePanelIfCovering), then open; docked
-        // and normal-size floats stay open so consecutive picks keep working.
-        const archived = !!sess.archived;
-        const external = !archived && !!sess.agent && sess.agent !== "pi";
-        collapsePanelIfCovering();
-        // Main-chat targets also get archived/external viewers out of the way when they cover it
-        if (!archived && !external) collapseViewersIfCovering();
-        if (archived) openViewer(sess.id);
-        else if (external) openExtViewer(sess.id);
-        else resolveSelectSession(props)?.(sess);
-      }}
+      role="button"
+      tabIndex={pending ? -1 : 0}
+      data-sm-session-row={sess.id}
+      aria-current={sess.id === props.selectedSessionId ? "true" : undefined}
+      onClick={() => openRow(sess)}
+      onKeyDown={(event) => handleRowKeyDown(event, sess)}
+      onPointerDown={(event) => { if (event.button === 0 && !pending) prefetchSessionNow(sess.id); }}
       style={{
         display: "flex", alignItems: "center", gap: 8, padding: "7px 10px",
         cursor: "pointer", borderRadius: 7,
@@ -1523,8 +1559,8 @@ export function SessionsPanel(props: any) {
         pointerEvents: pending ? "none" : undefined,
         transition: "opacity .15s, background .15s",
       }}
-      onMouseEnter={(e) => { e.currentTarget.style.background = "var(--bg-hover)"; }}
-      onMouseLeave={(e) => { e.currentTarget.style.background = "none"; }}
+      onMouseEnter={(e) => { e.currentTarget.style.background = "var(--bg-hover)"; if (!pending) prefetchSessionOnHover(sess.id); }}
+      onMouseLeave={(e) => { e.currentTarget.style.background = "none"; cancelHoverPrefetch(); }}
     >
       {/* §14.4 batch checkbox (hover-visible) */}
       <span
@@ -1882,9 +1918,17 @@ export function SessionsPanel(props: any) {
   const searchInput = (
     <input
       ref={searchRef}
+      data-sm-session-search="1"
       value={query}
       placeholder={t("sm.searchPlaceholder")}
       onChange={(e) => setQuery(e.target.value)}
+      onKeyDown={(e) => {
+        // ↓ from the search box lands on the first row under it.
+        if (e.key === "ArrowDown") {
+          e.preventDefault();
+          focusFirstSessionRow(e.currentTarget);
+        }
+      }}
       style={(compact ? { ...inputStyle, flex: "0 0 auto", width: "100%" } : inputStyle) as React.CSSProperties}
     />
   );
@@ -1978,13 +2022,15 @@ export function SessionsPanel(props: any) {
 
   return (
     <div
+      data-sm-session-surface="panel"
+      data-sm-motion=""
       style={{
         position: "fixed", inset: 0, zIndex: 290,
         background: "rgba(0,0,0,0.45)", display: "flex",
         alignItems: "center", justifyContent: "center",
         // T-2: fade the frame in with opacity — a compositor-only animation,
         // so opening never forces a synchronous layout of the dialog tree.
-        animation: "sm-panel-fade 0.12s ease-out",
+        animation: `sm-panel-fade ${SM_MOTION_MS}ms ease-out`,
       }}
       onClick={() => panelOpen.onClose()}
     >
@@ -2370,7 +2416,7 @@ export function SessionsPanel(props: any) {
         {/* sections — content rendered one frame after the frame itself (T-1),
            and each list block is layout-isolated so row updates never reflow
            the whole dialog (T-2) */}
-        <div style={{ padding: "8px 6px", ...(compact ? { contain: "layout style" } : { flex: 1, overflowY: "auto", contain: "layout style" }) }}>
+        <div data-sm-session-list="panel" style={{ padding: "8px 6px", ...(compact ? { contain: "layout style" } : { flex: 1, overflowY: "auto", contain: "layout style" }) }}>
           {filtered.length === 0 && (
             <div style={{ padding: 20, textAlign: "center", color: "var(--text-muted)", fontSize: 12 }}>
               {agentFilter.size === 0 ? t("sm.agentFilter.empty") : t("sm.noResults")}
