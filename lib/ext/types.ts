@@ -79,6 +79,12 @@ export interface ExtSessionProviderRegistration {
   /** Capability ceiling declaration (fail-loud contract; the UI shows/hides controls based on it). */
   maxCapabilities: import("../session/types.ts").SessionCapabilities;
   /**
+   * Capabilities that hold before the session starts (state route's cold/placeholder branch).
+   * Narrower than maxCapabilities by design — only protocol-level surfaces such as
+   * `setPermissionMode`, whose command path does not need a live handle to be offered.
+   */
+  staticCapabilities?: Partial<import("../session/types.ts").SessionCapabilities>;
+  /**
    * Opt in to detachable hosting (pi-web core agent-starter): the host injects
    * `options.agentStarter` and this provider may host the agent in a wrapper that
    * outlives a pi-web restart, adopting it later through `options.attached`.
@@ -867,6 +873,17 @@ export interface SessionRequestPayload {
   input?: unknown;
   /** permission family: the host's option table (ACP optionId/kind/name; without it the extension draws its own Allow/Deny). */
   options?: Array<{ optionId?: string; kind?: string; name?: string }>;
+  /**
+   * Permission mode in effect for this session (CC-family id). Absent for local pi sessions
+   * and for backends that do not report a mode — cards then omit the session-permission row.
+   */
+  permissionMode?: string;
+  /**
+   * Modes this agent declares. Present (non-empty) is the contract for the card's
+   * "allow all in this session" / "switch mode" row: an undeclared agent gets no new
+   * controls, so a card can never offer a mode the backend would reject.
+   */
+  permissionModes?: Array<{ id: string; name?: string; description?: string }>;
   /** provider_headers family: the captcha init triple + the request reason. */
   captchaConfig?: { sceneId: string; prefix: string; region: string };
   providerId?: string;
@@ -876,13 +893,24 @@ export interface SessionRequestPayload {
 
 /** Unified answer input (sessionRequestCard.respond; the core dispatches to the matching protocol command by request.family). */
 export interface SessionRequestAnswer {
-  action: "accept" | "decline";
+  /**
+   * accept/decline answer the pending request; "switch_mode" only switches the session's
+   * permission mode and leaves the request unanswered (the card stays up, its label syncs
+   * through permission_mode_changed).
+   */
+  action: "accept" | "decline" | "switch_mode";
   /** interaction:ask_user: per-question selection (single label / set of labels for multi-select, keyed by question text). */
   answers?: Record<string, string | string[]>;
   /** Additional note (interaction: plan feedback / ask_user note → annotations.notes). */
   message?: string;
   /** permission family: the host option id ("always allow" and similar protocol semantics). */
   optionId?: string;
+  /**
+   * Switch the session mode before answering (with action "accept") or instead of answering
+   * (with action "switch_mode"). The host switches first and answers only on success, so
+   * "allow all in this session" cannot leave the request pending against an unchanged mode.
+   */
+  permissionMode?: string;
   /** provider_headers family: the captcha verification param sent back. */
   captchaVerifyParam?: string;
   /** provider_headers family: the captcha verification region sent back (→ x-aliyun-captcha-verify-region). */

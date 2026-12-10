@@ -133,6 +133,18 @@ export interface SessionProvider {
   readonly maxCapabilities: SessionCapabilities;
 
   /**
+   * Capabilities that hold for a session of this backend **before it starts** (the provider
+   * owns the surface regardless of process state). Used by the state route for cold /
+   * placeholder composite ids so an idle session still shows the controls that only depend
+   * on the backend protocol (currently `setPermissionMode`: the composer's mode dropdown).
+   *
+   * Deliberately narrower than maxCapabilities: claiming the full ceiling for a process
+   * that is not running would advertise capabilities that need a live handle (fork, queue
+   * management, stats), and the page would offer buttons that fail on first click.
+   */
+  readonly staticCapabilities?: Partial<SessionCapabilities>;
+
+  /**
    * Availability snapshot for UI pickers (Backend dropdown): false = the
    * dependency (CLI binary) was not found at scan time — the entry renders
    * greyed out/disabled and createSession would fail. Registered providers
@@ -351,6 +363,29 @@ export function getProvider(type: string): SessionProvider | undefined {
 /** Remove a specific provider by full registry key. Returns true if existed. */
 export function removeProvider(type: string): boolean {
   return providerMap().delete(type);
+}
+
+/**
+ * Capabilities a provider declares for its sessions before any handle exists.
+ * Providers sharing one agentKey are folded together (union, higher priority first): the
+ * composite id alone does not say which of them will serve the session, and the flag is a
+ * superset claim — "this backend family can switch modes" — so the union is the honest answer.
+ * Undefined when no provider declares anything (local / unknown agents).
+ */
+export function staticCapabilitiesForAgent(agentKey: string): Partial<SessionCapabilities> | undefined {
+  const providers = findProvidersForAgent(agentKey);
+  const merged: Partial<SessionCapabilities> = {};
+  let declared = false;
+  for (const p of providers) {
+    if (!p.staticCapabilities) continue;
+    for (const [key, value] of Object.entries(p.staticCapabilities)) {
+      if (value === true) {
+        (merged as Record<string, boolean>)[key] = true;
+        declared = true;
+      }
+    }
+  }
+  return declared ? merged : undefined;
 }
 
 /**

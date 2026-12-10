@@ -2379,6 +2379,7 @@ export const zhTWLocale: LocalePlugin = {
     "chat.askUser": "向使用者提問",
     "session.cwdMissing": "目錄不存在：{path}——該目錄可能已被移動或刪除，請在側欄切換到有效目錄後重試",
     "session.toolAuth": "工具需要授權：{tool}",
+    "session.permissionModeRejected": "該 agent 不支援權限模式「{mode}」",
     "session.relayUsage": "用法: /relay <session-id> <message>（目標必須是存活的 backend 會話）",
     "session.forkFailed": "fork 新會話失敗: {error}",
     "session.editHereFailed": "編輯從此處失敗：{error}",

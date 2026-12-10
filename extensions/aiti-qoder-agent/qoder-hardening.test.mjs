@@ -148,6 +148,9 @@ test("available_commands_update → getCommands 出口；未知档 fail-loud", a
 
 test("权限请求：interaction_request 开卡 + respondInteraction 按 JSON-RPC id 应答", async () => {
   const { h, events, stub } = await makeReadyHandle(QoderHandle);
+  // Card path precondition: a mode that asks. Under the accept-all default an ordinary tool
+  // ask is answered without a card (see the qoder-interaction accept-all test).
+  await h.setPermissionMode("default");
   const rawId = stub.request("session/request_permission", {
     options: [
       { optionId: "opt-allow", name: "Allow", kind: "allow_once" },
@@ -175,6 +178,7 @@ test("权限请求：interaction_request 开卡 + respondInteraction 按 JSON-RP
 
 test("权限请求 deny：选 deny 选项回 CLI；前端卡片收到拒绝记录", async () => {
   const { h, events, stub } = await makeReadyHandle(QoderHandle);
+  await h.setPermissionMode("default");
   const rawId = stub.request("session/request_permission", {
     options: [
       { optionId: "opt-allow", name: "Allow", kind: "allow_once" },

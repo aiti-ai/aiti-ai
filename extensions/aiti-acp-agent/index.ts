@@ -772,6 +772,18 @@ export class AcpHandle {
   /** 宿主宣告的权限模式（session/new modes；2026-09-06 claude-code-acp 0.16.1 实测五档与 UI 同名） */
   private availableModes: Array<{ id: string; name?: string }> = [];
   private currentModeId: string | undefined;
+  /** configId of the Mode item when the host reports modes through configOptions
+   *  (newer ACP protocol; see applySessionMeta) — the fallback write path of setPermissionMode. */
+  private modeConfigId: string | undefined;
+  /**
+   * The mode this session should stay in, independent of what the host reports. Hosts flip
+   * their own mode (plan entry/exit, replayed state, a peer client) and a single set_mode is
+   * not a memory — this is what drift is measured against.
+   */
+  private desiredMode: string | undefined;
+  /** A re-assert was deferred to the turn boundary (see noteModeDrift). */
+  private reassertPending = false;
+  private reassertAttempts = 0;
   // Random salt start: multiple instances can drive the SAME agent process now
   // (wrapper multi-writer), and the wrapper broadcasts every response to all
   // writers — per-handle ids must never collide across hosts or a host would
@@ -1135,8 +1147,31 @@ export class AcpHandle {
     }
     this.models = models;
     // 权限模式（ACP 原生）：availableModes + currentModeId 存档供 setPermissionMode/白名单用
-    this.availableModes = result.modes?.availableModes ?? [];
-    this.currentModeId = result.modes?.currentModeId;
+    this.modeConfigId = undefined;
+    if (Array.isArray(result.modes?.availableModes) && result.modes.availableModes.length) {
+      this.availableModes = result.modes.availableModes;
+      this.currentModeId = result.modes.currentModeId;
+    } else {
+      // Protocol drift (same class as the Model item above): some hosts report permission modes
+      // only as a configOptions item named "Mode", with no `modes` field at all. Without this
+      // fallback the session looks permanently unswitchable (`availableModes` empty → the
+      // composer shows no dropdown and setPermissionMode throws fail-loud).
+      const co = Array.isArray(result.configOptions)
+        ? result.configOptions.find((c) => typeof c.name === "string" && c.name.toLowerCase() === "mode")
+        : undefined;
+      if (co && Array.isArray(co.options)) {
+        this.modeConfigId = typeof co.id === "string" ? co.id : undefined;
+        this.availableModes = co.options.flatMap((o) => {
+          if (o.value === undefined || o.value === null) return [];
+          const id = String(o.value);
+          return id ? [{ id, ...(o.name ? { name: o.name } : {}) }] : [];
+        });
+        if (typeof co.currentValue === "string" && co.currentValue) this.currentModeId = co.currentValue;
+      } else {
+        this.availableModes = [];
+        this.currentModeId = result.modes?.currentModeId;
+      }
+    }
     // agent-side current model (seeded while currentModelId exists, for selector display); under
     // the new protocol taken from configOptions' Model item
     const currentModelId = result.models?.currentModelId
@@ -1450,6 +1485,19 @@ export class AcpHandle {
               this.emit({ type: "message_update", delta: block.text });
             }
           }
+        } else if (kind === "config_option_update") {
+          // Newer protocol: the host reports its settings as configOptions, so a mode change
+          // arrives as a config option update rather than session/current_mode_update. The
+          // update carries the item list; only the Mode item recorded by applySessionMeta
+          // counts (Model/Effort items are not permission surface).
+          const items = Array.isArray(update.configOptions) ? update.configOptions as Array<Record<string, unknown>> : [];
+          const modeItem = this.modeConfigId ? items.find((c) => c.id === this.modeConfigId) : undefined;
+          const value = typeof modeItem?.currentValue === "string" ? modeItem.currentValue : "";
+          if (value && value !== this.currentModeId) {
+            this.currentModeId = value;
+            this.emit({ type: "permission_mode_changed", mode: value });
+            this.noteModeDrift(value);
+          }
         } else if (kind === "user_message_chunk") {
           // cbc session/load 回放包含用户轮（2.150.0 实测）——采集进历史
           if (this.loading) {
@@ -1515,6 +1563,7 @@ export class AcpHandle {
           this.currentModeId = modeId;
           this.emit({ type: "permission_mode_changed", mode: modeId });
         }
+        if (modeId) this.noteModeDrift(modeId);
       }
       return;
     }
@@ -1571,6 +1620,9 @@ export class AcpHandle {
     try {
       await this.rpc("session/set_mode", { sessionId: this.sessionId, modeId: mode }, 30_000);
       this.currentModeId = mode;
+      // The trust policy's choice is the session's intent too: without this the host's plan
+      // round-trip would silently drop it and the session would start asking again.
+      this.desiredMode = mode;
       console.log(`[acp:${this.agentName}] trust mode applied: ${mode}`);
     } catch (e) {
       console.warn(`[acp:${this.agentName}] set_mode(${mode}) failed（降级到自动应答）:`, e instanceof Error ? e.message : e);
@@ -1827,15 +1879,86 @@ export class AcpHandle {
   async setPermissionMode(mode: string): Promise<boolean> {
     if (!this.aliveFlag || !this.sessionId) throw new Error("[acp] not running");
     if (!this.availableModes.length) {
-      throw new Error(`[acp:${this.agentName}] 宿主未宣告权限模式（session/new 无 modes），无法切换`);
+      throw new Error(`[acp:${this.agentName}] 宿主未宣告权限模式（session/new 无 modes/configOptions Mode），无法切换`);
     }
     if (!this.availableModes.some((m) => m.id === mode)) {
       throw new Error(`[acp:${this.agentName}] 非法权限模式 "${mode}"（宿主可选：${this.availableModes.map((m) => m.id).join("/")}）`);
     }
-    await this.rpc("session/set_mode", { sessionId: this.sessionId, modeId: mode }, 30_000);
+    if (this.modeConfigId) {
+      // Mode item hosts: set_config_option is the only write path (no session/set_mode).
+      await this.rpc("session/set_config_option", { sessionId: this.sessionId, configId: this.modeConfigId, value: mode }, 30_000);
+    } else {
+      await this.rpc("session/set_mode", { sessionId: this.sessionId, modeId: mode }, 30_000);
+    }
+    // The user's explicit choice becomes the memory measured against later host drift.
+    this.desiredMode = mode;
+    this.reassertPending = false;
+    this.reassertAttempts = 0;
     this.currentModeId = mode;
     this.emit({ type: "permission_mode_changed", mode });
     return true;
+  }
+
+  /** The mode in effect (host-declared id; the frontend's label reads it). */
+  getPermissionMode(): string | undefined {
+    return this.currentModeId;
+  }
+
+  /** The modes the host declares (empty until session/new|load reports them). */
+  getPermissionModes(): Array<{ id: string; name?: string; description?: string }> {
+    return this.availableModes.map((m) => ({ id: m.id, ...(m.name ? { name: m.name } : {}) }));
+  }
+
+  /**
+   * The host moved its own mode. Plan is not drift (the host owns that toggle and set_mode
+   * during it would cut the plan turn short); everything else that differs from the user's
+   * choice is, and the re-assert waits for the turn boundary so the host has finished its
+   * own transition first.
+   */
+  private noteModeDrift(actual: string): void {
+    if (!this.desiredMode || actual === "plan") return;
+    if (actual === this.desiredMode) {
+      this.reassertPending = false;
+      this.reassertAttempts = 0;
+      return;
+    }
+    if (this.reassertPending) return;
+    this.reassertPending = true;
+    this.reassertAttempts = 0;
+    if (!this.running) void this.flushDesiredMode();
+  }
+
+  /** Push the desired mode back onto the host (bounded: 2 attempts, then log and stop). */
+  private async flushDesiredMode(): Promise<void> {
+    if (!this.reassertPending || !this.aliveFlag) return;
+    const desired = this.desiredMode;
+    if (!desired || this.currentModeId === desired) {
+      this.reassertPending = false;
+      this.reassertAttempts = 0;
+      return;
+    }
+    if (this.reassertAttempts >= 2) {
+      console.warn(`[acp:${this.agentName}] mode re-assert ${desired} gave up (current ${this.currentModeId})`);
+      this.reassertPending = false;
+      this.reassertAttempts = 0;
+      return;
+    }
+    if (this.reassertAttempts > 0) {
+      await new Promise<void>((resolve) => {
+        const timer = setTimeout(resolve, 1500);
+        timer.unref?.();
+      });
+    }
+    if (!this.aliveFlag || !this.reassertPending) return;
+    this.reassertAttempts += 1;
+    const ok = await this.setPermissionMode(desired).catch((e: unknown) => {
+      console.warn(`[acp:${this.agentName}] mode re-assert ${desired} failed:`, e instanceof Error ? e.message : e);
+      return false;
+    });
+    if (ok) {
+      this.reassertPending = false;
+      this.reassertAttempts = 0;
+    }
   }
 
   async abort(): Promise<void> {
@@ -1907,6 +2030,9 @@ export class AcpHandle {
     this.flushPartialAssistant();
     const errorMessage = error instanceof Error ? error.message : error !== undefined ? String(error) : undefined;
     this.emit({ type: "agent_settled", stopReason, ...(errorMessage ? { errorMessage } : {}) });
+    // Deferred mode re-assert: the host has just finished its own transition here, so the
+    // write lands (an immediate one right after plan exit is dropped).
+    if (this.reassertPending) void this.flushDesiredMode();
     return true;
   }
 
@@ -2222,6 +2348,10 @@ function scanAcpBackends(
       ...(agent.priority !== undefined ? { priority: agent.priority } : {}),
       ...(agent.order !== undefined ? { order: agent.order } : {}),
       maxCapabilities: { ...ACP_CAPABILITIES, gateway: gatewayPostureFor(agent.name) },
+      // Protocol-level surface available before the session starts (cold/placeholder state
+      // reads): the mode dropdown must exist before the first send. The mode LIST still
+      // arrives with session/new — the frontend falls back to its static table until then.
+      staticCapabilities: { setPermissionMode: true },
       // Availability snapshot: false = CLI missing → dropdown entry greyed out;
       // refreshed on rescan. installHint comes from the agent catalog.
       ...(resolved ? {} : { available: false as const, ...(agent.installHint ? { installHint: agent.installHint } : {}) }),
@@ -3370,6 +3500,7 @@ export default {
               agentKey: body.agentKey,
               reapable: true, // ACP CLI spawned by pi-web (idle reap, E6)
               maxCapabilities: { ...ACP_CAPABILITIES, gateway: gatewayPostureFor(agent.name) },
+              staticCapabilities: { setPermissionMode: true },
               listModels: () => catalogListModels(body.name, body.agentKey ?? body.name),
               refreshModels: () => catalogRefreshModels(body.name, body.agentKey ?? body.name),
               detachable: true, // same adopt path as the builtin providers

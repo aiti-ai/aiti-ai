@@ -2331,6 +2331,7 @@ export const koLocale: LocalePlugin = {
     "chat.askUser": "Ask the user",
     "session.cwdMissing": "Directory does not exist: {path} — it may have been moved or deleted; switch to a valid directory in the sidebar and retry",
     "session.toolAuth": "Tool requires authorization: {tool}",
+    "session.permissionModeRejected": "The backend rejected permission mode \"{mode}\" (not declared by this agent)",
     "session.relayUsage": "Usage: /relay <session-id> <message> (target must be a live backend session)",
     "session.forkFailed": "Fork failed: {error}",
     "session.editHereFailed": "Edit-from-here failed: {error}",

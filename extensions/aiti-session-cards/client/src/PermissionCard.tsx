@@ -8,6 +8,7 @@
  */
 
 import { useState } from "react";
+import { SessionPermissionRow } from "./SessionPermissionRow";
 import type { SessionRequestCardProps } from "./types";
 
 /** 入参摘要（单行；常见字符串键拼接——与原 core 实现同形）。 */
@@ -39,6 +40,10 @@ export default function PermissionCard({ request, respond }: SessionRequestCardP
   const [busy, setBusy] = useState(false);
   const summary = permissionInputSummary(request.input);
   const options = request.options?.length ? request.options : null;
+
+  // "allow all in this session" must answer with a real allow option when the host sent a
+  // table: an accept carrying no optionId degrades to a cancelled request on ACP wires.
+  const allowOptionId = options?.find((o) => String(o.kind ?? "").startsWith("allow"))?.optionId;
 
   const answer = async (action: "accept" | "decline", optionId?: string) => {
     if (busy) return;
@@ -105,6 +110,7 @@ export default function PermissionCard({ request, respond }: SessionRequestCardP
             </button>
           </>)}
       </div>
+      <SessionPermissionRow request={request} respond={respond} busy={busy} optionId={allowOptionId} />
     </div>
   );
 }

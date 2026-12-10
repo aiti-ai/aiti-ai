@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { getRpcSession } from "@/lib/rpc-manager";
-import { resolveAnySession, attachIfBridged, canonicalCompositeId } from "@/lib/session";
+import { resolveAnySession, attachIfBridged, canonicalCompositeId, staticCapabilitiesForAgent } from "@/lib/session";
 import { resolveSessionPath } from "@/lib/session-reader";
 import { getPlaceholder } from "@/lib/session/placeholder";
 import { waitForHostingSwitch } from "@/lib/session/hosting-lock";
@@ -10,6 +10,26 @@ import { getRegistry } from "@/lib/ext/registry";
 import { applyQueuedFlag } from "@/lib/compact-queue";
 import { mergeHandleState } from "@/lib/session/handle-state";
 import { externalColdReadEnabled, isExternalCompositeId, readExternalColdHistory } from "@/lib/external-cold-read";
+
+/**
+ * Capability declaration for a composite id whose backend is not running yet.
+ *
+ * The page renders the composer's controls from `state.capabilities`, and a cold session
+ * (just opened / after a restart / never sent a message) has no handle to ask — so the mode
+ * dropdown did not exist until the first send. Providers answer for their own family here
+ * (`staticCapabilities`, protocol-level flags only). No process is spawned by this read.
+ */
+function coldCapabilities(id: string): Record<string, boolean> | undefined {
+  const sep = id.indexOf(":");
+  // Composite ids only ("<agentKey>:<sid>"); a plain pi session path has nothing to declare.
+  if (sep <= 0) return undefined;
+  try {
+    const declared = staticCapabilitiesForAgent(id.slice(0, sep));
+    return declared as Record<string, boolean> | undefined;
+  } catch {
+    return undefined;
+  }
+}
 
 export async function GET(
   _req: Request,
@@ -129,6 +149,11 @@ export async function GET(
         if (isExternalCompositeId(id) && externalColdReadEnabled(id.slice(0, id.indexOf(":")))) {
           const cold = await readExternalColdHistory([id, id.slice(id.indexOf(":") + 1)], { deferMedia: true }).catch(() => null);
           if (cold) {
+            // Static provider declaration only (see coldCapabilities): enough for the composer
+            // to offer the mode dropdown before the backend starts, nothing that needs a live
+            // handle. The declared mode LIST stays absent — the frontend falls back to its
+            // static table until the backend announces its own.
+            const capabilities = coldCapabilities(id);
             return NextResponse.json({
               running: false,
               state: {
@@ -140,8 +165,9 @@ export async function GET(
                 messageCount: cold.messages.length,
                 queuedMessages: { steering: [], followUp: [] },
                 tasks: [],
-                // No capabilities/model/systemPrompt: the backend is not running yet —
-                // the page treats absent fields as "not provided this time".
+                ...(capabilities ? { capabilities } : {}),
+                // No model/systemPrompt: the backend is not running yet — the page treats
+                // absent fields as "not provided this time".
               },
             });
           }
@@ -149,7 +175,10 @@ export async function GET(
         return NextResponse.json({ error: "Session not found" }, { status: 404 });
       }
     }
-    return NextResponse.json({ running: false });
+    // Placeholder-known idle session: same static declaration as the cold branch — the row
+    // exists but no process is attached, and the mode dropdown must not vanish on reopen.
+    const capabilities = coldCapabilities(id);
+    return NextResponse.json({ running: false, ...(capabilities ? { state: { sessionId: id, capabilities } } : {}) });
   } catch (error) {
     return NextResponse.json({ error: String(error) }, { status: 500 });
   }

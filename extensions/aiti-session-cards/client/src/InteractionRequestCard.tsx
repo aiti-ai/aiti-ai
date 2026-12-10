@@ -17,6 +17,7 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { MiniMarkdown } from "./minimarkdown";
+import { SessionPermissionRow } from "./SessionPermissionRow";
 import type { SessionRequestCardProps, SessionRequestQuestion } from "./types";
 
 const SUMMARY_KEYS = ["reason", "command", "path", "file_path", "url", "pattern", "query", "description"];
@@ -511,6 +512,11 @@ const buttonColors = {
           </>
         )}
       </div>
+      {/* Only tool authorization carries a permission decision; plan/ask/open_url are not
+          "allow-ish" interactions and must not offer a mode shortcut that answers them. */}
+      {isToolAuth && (
+        <SessionPermissionRow request={request} respond={respond} busy={busy} />
+      )}
     </div>
   );
 }
