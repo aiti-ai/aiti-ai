@@ -4,6 +4,9 @@ import { applyCodemodeWorkerDefault } from "@/lib/codemode-workers";
 import { loadFrameAncestorAllowList } from "@/lib/frame-ancestors-store";
 import { registerFrameAncestor } from "@/lib/frame-ancestors";
 import { exitOnServiceStop, exitWithLauncher, ignoreClosedOutput, STOP_SIGNALS } from "@/lib/server-process";
+import { join } from "node:path";
+import { defaultAgentDir } from "@/lib/pi-agent-dir";
+import { repairSessionHeaders } from "@/lib/session-file-header";
 
 export function registerNodeInstrumentation(): void {
   // Before anything else: a dead stdout or stderr must not become an
@@ -38,6 +41,22 @@ export function registerNodeInstrumentation(): void {
   const shutdownStreams = () => closeAllAgentEventStreams();
   for (const signal of STOP_SIGNALS) process.on(signal, shutdownStreams);
   exitOnServiceStop();
+
+  // A session file whose first line is not a `{"type":"session"}` header is invisible to pi's
+  // discovery: no sidebar row, no resume, and the next open lands on a blank same-id shell.
+  // Writers are responsible for the header; this is the fallback for files that lost it, and it
+  // only touches files nobody is writing (see lib/session-file-header.ts). Bounded and
+  // best-effort: a failure here must never keep the server from starting.
+  if (process.env.PI_WEB_REPAIR_SESSION_HEADERS !== "0") {
+    try {
+      const report = repairSessionHeaders(join(defaultAgentDir(), "sessions"), { limit: 200 });
+      if (report.repaired.length || report.failed.length) {
+        console.log(`[pi-web] session headers: repaired ${report.repaired.length}, failed ${report.failed.length}, skipped-live ${report.skippedLive}`);
+      }
+    } catch {
+      // Never block startup on a repair pass.
+    }
+  }
 
   // Next evaluates a route's code on its first request, so the first
   // /api/sessions used to pay for importing the whole pi SDK, seconds on
