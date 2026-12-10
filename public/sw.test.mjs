@@ -207,11 +207,12 @@ function installOfflineStub() {
   };
 }
 
-function dispatchFetch(url, { mode = "cors", method = "GET" } = {}) {
+function dispatchFetch(url, { mode = "cors", method = "GET", destination = "" } = {}) {
   let pending;
   const background = [];
   const request = new Request(url, { method });
   Object.defineProperty(request, "mode", { value: mode });
+  Object.defineProperty(request, "destination", { value: destination });
   listeners.get("fetch")({
     request,
     respondWith: (promise) => { pending = promise; },
@@ -286,6 +287,24 @@ function installHungNetwork() {
  * the fake clock is ticked. setImmediate is not faked, unlike setTimeout.
  */
 const flushMicrotasks = () => new Promise((resolve) => setImmediate(resolve));
+
+test("a framed navigation keeps its destination past the worker (the server needs it to show the embed guide)", async () => {
+  const seen = [];
+  globalThis.fetch = async (request) => {
+    seen.push(request);
+    return new Response("<title>page</title>", { status: 200, headers: { "Content-Type": "text/html" } });
+  };
+
+  for (const destination of ["iframe", "document"]) {
+    const { pending } = dispatchFetch("https://pi.test/?_dbg=1", { mode: "navigate", destination });
+    await pending;
+  }
+
+  // Re-issuing a navigation drops the browser's Sec-Fetch-* headers, so the frame
+  // destination must travel in the worker's own header; a top-level navigation is not marked.
+  assert.equal(seen[0].headers.get("x-pi-web-frame-destination"), "iframe");
+  assert.equal(seen[1].headers.get("x-pi-web-frame-destination"), null);
+});
 
 test("a stalled navigation falls back to offline.html", async () => {
   installOfflineStub();
