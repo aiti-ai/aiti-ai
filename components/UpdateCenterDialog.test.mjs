@@ -1,0 +1,140 @@
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import test from "node:test";
+import { createJiti } from "jiti";
+
+const jiti = createJiti(import.meta.url, { jsx: { runtime: "automatic" }, tsconfigPaths: true });
+const React = await jiti.import("react");
+const { renderToStaticMarkup } = await jiti.import("react-dom/server");
+const { I18nProvider } = await jiti.import("@/hooks/useI18n");
+const { enMessages } = await jiti.import("@/lib/i18n/messages/en.ts");
+const { UpdateRow, UpdateSection, describeUpdatePill, summarizeUpdateSources } = await jiti.import("./UpdateCenterDialog.tsx");
+const source = await readFile(new URL("./UpdateCenterDialog.tsx", import.meta.url), "utf8");
+
+const h = React.createElement;
+
+function interpolate(template, params = {}) {
+  return template.replace(/\{(\w+)\}/g, (_, name) => String(params[name] ?? `{${name}}`));
+}
+
+const t = (key, params) => interpolate(enMessages[key] ?? key, params);
+
+test("the pill sums the three categories and names each one in its tooltip", () => {
+  const none = summarizeUpdateSources({ appUpdateAvailable: false, extensions: 0, plugins: 0, partial: false });
+  assert.equal(none.count, 0);
+  assert.deepEqual(describeUpdatePill(none, t), {
+    label: "Up to date",
+    tooltip: "Everything is up to date",
+    active: false,
+  });
+
+  const some = summarizeUpdateSources({
+    appUpdateAvailable: true,
+    appLatestVersion: "0.21.0-aiti.5",
+    extensions: 2,
+    plugins: 1,
+    partial: false,
+  });
+  assert.equal(some.count, 4);
+  const pill = describeUpdatePill(some, t);
+  assert.equal(pill.label, "Update 4");
+  assert.equal(pill.active, true);
+  // All three categories are spelled out explicitly, not just the total.
+  assert.equal(pill.tooltip, "Pi Web v0.21.0-aiti.5 · 2 extension(s) · 1 plugin(s)");
+});
+
+test("a partially failed check still renders, without pretending the count is final", () => {
+  const state = summarizeUpdateSources({ appUpdateAvailable: false, extensions: 1, plugins: 0, partial: true });
+  assert.equal(state.count, 1);
+  assert.equal(state.partial, true);
+  assert.equal(describeUpdatePill(state, t).active, true);
+});
+
+test("a section renders its title and actions; a row renders versions, badges and its result", () => {
+  const html = renderToStaticMarkup(h(UpdateSection, {
+    title: "Extensions (1)",
+    actions: h("button", { type: "button" }, "Update"),
+    children: h(UpdateRow, {
+      name: "aiti-ai-speek",
+      badges: ["npm"],
+      versions: "0.2.3 → 0.2.10",
+      note: "note line",
+      result: { ok: false, text: "Update failed: boom" },
+      actionLabel: "Update",
+      onAction: () => {},
+    }),
+  }));
+
+  assert.match(html, /<section[^>]*><div[^>]*><span>Extensions \(1\)<\/span>/);
+  assert.match(html, /aiti-ai-speek/);
+  assert.match(html, />npm</);
+  assert.match(html, /0\.2\.3 → 0\.2\.10/);
+  assert.match(html, /note line/);
+  assert.match(html, /Update failed: boom/);
+  assert.match(html, /<button type="button"[^>]*>Update<\/button>/);
+});
+
+test("a row without an action is not clickable (uncheckable packages say why)", () => {
+  const html = renderToStaticMarkup(h(UpdateRow, {
+    name: "local-plugin",
+    note: "Not checkable automatically",
+    actionLabel: "Update",
+    disabled: true,
+  }));
+  assert.doesNotMatch(html, /<button/);
+  assert.match(html, /Not checkable automatically/);
+});
+
+test("the dialog wires each category to its own mechanism", () => {
+  // 1 — app: the updater service first, the guide dialog as the fallback.
+  assert.match(source, /getExtClientService<\(\) => Promise<unknown>>\("aiti-updater\.launch"\)/);
+  assert.match(source, /setGuideOpen\(true\)/);
+  assert.match(source, /<UpdateGuideDialog update=\{app\.data\}/);
+  // 2 — extensions: the extman update endpoints, never a local installer.
+  assert.match(source, /apiUrl\("\/api\/extensions\/aiti-extman\/update-all"\)/);
+  assert.match(source, /apiUrl\("\/api\/extensions\/aiti-extman\/ops"\)/);
+  assert.match(source, /action: "install", source: entry\.installable/);
+  // 3 — pi plugins: the host route, which runs the official package manager.
+  assert.match(source, /apiUrl\("\/api\/pi-update"\)/);
+  assert.match(source, /action: "plugins",\s*cwd,/);
+  // A plugin can carry a piWeb half: reload the host after the install so the
+  // extension tier picks up the new code; extman's own ops already reloaded
+  // server-side, so those only resync the client caches.
+  assert.match(source, /await reloadExtensions\(\)/);
+  assert.match(source, /reloadExtensions\(\{ resyncOnly: true \}\)/);
+});
+
+test("update all runs plugins → extensions → app (the app restarts the server)", () => {
+  const body = source.slice(source.indexOf("const updateAll = useCallback("), source.indexOf("const refresh = useCallback("));
+  const plugins = body.indexOf("updatePlugins(pluginUpdates)");
+  const extensions = body.indexOf("updateAllExtensions()");
+  const app = body.indexOf("updateApp()");
+  assert.ok(plugins > 0 && extensions > plugins && app > extensions, `order was ${plugins}/${extensions}/${app}`);
+  // A failed category stops the run before anything restarts.
+  assert.match(body, /if \(!ok\) \{\s*setProgress\(t\("updateCenter\.partialFailure"/);
+});
+
+test("the dialog degrades when the extension manager is absent", () => {
+  assert.match(source, /response\.status === 404 \|\| response\.status === 400\) return \{ entries: \[\], unavailable: true \}/);
+  assert.match(source, /t\("updateCenter\.extensionsUnavailable"\)/);
+  assert.match(source, /getExtClientService<\(query\?: string\) => void>\("aiti-extman\.open"\)/);
+});
+
+test("the runtime row explains the follow-app policy instead of offering a fake action", () => {
+  assert.match(source, /t\("updateCenter\.piRuntimeFollowApp"\)/);
+  assert.match(source, /t\("updateCenter\.piRuntimeUpstream", \{ version: pi\.data\.runtime\.latestVersion \}\)/);
+  assert.match(source, /t\("updateCenter\.piRuntimePath"\)/);
+  // The only runtime action is the app update path (decision D1).
+  assert.match(source, /onAction=\{pi\.data\.runtime\.updateAvailable \? \(\) => setGuideOpen\(true\) : undefined\}/);
+  assert.doesNotMatch(source, /npm install|npmInstall|--prefix/);
+});
+
+test("the shell renders without a DOM (server render parity)", () => {
+  const html = renderToStaticMarkup(h(I18nProvider, null, h(UpdateSection, { title: "Pi & plugins (0)" }, h(UpdateRow, {
+    name: "Pi runtime",
+    versions: "v1.8.0 → v1.8.0",
+    badges: ["bundled"],
+  }))));
+  assert.match(html, /Pi &amp; plugins \(0\)/);
+  assert.match(html, /Pi runtime/);
+});

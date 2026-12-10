@@ -1,6 +1,10 @@
-# Running Pi Web in Docker
+# Running Pi Web in Docker (self-built image)
 
-This project ships a production image and a Compose example. The image runs as the unprivileged `node` user, listens on port `30141` inside the container, and includes `bash` and `git` for Pi Web's terminal, shell, and Git features. The application itself does not require a Docker-specific environment variable to start; the image supplies its container bind address and port. The Compose example requires a password so the high-privilege UI is not accidentally exposed without authentication.
+This guide builds the application image from this checkout and runs it with Compose. For the
+official `core` / `full` images — Docker Hub, GHCR, Aliyun ACR, the GUI/VNC, speech and tunnel
+phases — see [docker/README.md](../docker/README.md).
+
+The self-built image runs as the unprivileged `node` user, listens on port `30141` inside the container, and includes `bash` and `git` for Pi Web's terminal, shell, and Git features. The application itself does not require a Docker-specific environment variable to start; the image supplies its container bind address and port. The Compose example requires a password so the high-privilege UI is not accidentally exposed without authentication.
 
 ## Start with Compose
 
@@ -99,10 +103,14 @@ The mounted workspace is writable by the agent. Only mount directories you inten
 
 ## Released images
 
-Pushing a `v*` release tag makes the Release workflow (`.github/workflows/publish.yml`) publish `linux/amd64` and `linux/arm64` images to GHCR, next to the npm package: `ghcr.io/agegr/pi-web:<version>`, `:<major>.<minor>` and `:latest`. It uses the built-in `GITHUB_TOKEN`, so no registry secret is needed.
+Official images are published by the release workflows, not by pushing a tag:
 
-To run a released image instead of building one, replace the `build:` section in `compose.yaml` with:
+- `publish-docker.yml` builds `linux/amd64` and `linux/arm64` images and publishes `aitiai/pi-web:v<version>-core` / `-full` plus the rolling `core` / `full` / `next` tags to Docker Hub, mirrored to Aliyun ACR. It does not push `latest`.
+- `publish.yml` publishes the thin `ghcr.io/aiti-ai/aiti-ai:<version>` and `<major>.<minor>` image, built `FROM aitiai/pi-web:v<version>-core`.
+- `promote-release.yml` moves `latest` after the release has been verified.
+
+See [docker/README.md](../docker/README.md) for ports, volumes and phases of the `core` / `full` images, and [release.md](./release.md) for the promotion chain. To run a released image instead of building one, replace the `build:` section in `compose.yaml` with:
 
 ```yaml
-    image: ghcr.io/agegr/pi-web:latest
+    image: aitiai/pi-web:core
 ```

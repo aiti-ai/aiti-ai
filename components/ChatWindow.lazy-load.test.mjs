@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import test from "node:test";
 
 const { forgetRequestedCursor, loadOlderHistoryPage, onHistorySentinel } = await import("../lib/chat-lazy-load.ts");
@@ -89,4 +90,14 @@ test("a page that did not land, or a cursor a reload brought back, is fetched ag
   reloaded.render("older");
   await reloaded.reachTop();
   assert.deepEqual(cursors(reloaded.calls), ["older", "older"]);
+});
+
+test("the observer is renewed when the sentinel mounts or the window grows", () => {
+  // Fork regression pin, kept as a source-grep: the sentinel effect must re-run when
+  // the sentinel mounts later and while the window still grows (new pages keep the
+  // sentinel in view), and the sentinel div must wire itself via setSentinel.
+  const sourceText = readFileSync(new URL("./ChatWindow.tsx", import.meta.url), "utf8");
+  assert.match(sourceText, /\}, \[sentinel, visibleCount, historyCursor, hasEarlierMessages, session, loadOlderPage, sessionIdRef, scrollContainerRef\]\);/,
+    "the observer effect depends on sentinel and visibleCount");
+  assert.match(sourceText, /<div ref=\{setSentinel\}/);
 });

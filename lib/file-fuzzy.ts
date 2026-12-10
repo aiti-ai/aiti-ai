@@ -2,7 +2,7 @@
 // behavior: @ triggers at line start or after whitespace, entries are ranked
 // with the TUI's scoreEntry ladder, and completions insert "@relative/path ".
 
-import { splitAtPath } from "./at-path";
+import { splitAtPath } from "./at-path.ts";
 
 export interface AtQueryMatch {
   /** Index of the "@" character in the text */
@@ -242,6 +242,11 @@ export function buildFileLineMentionText(entryPath: string, startLine: number, e
   const pathMention = entryPath.includes(" ") ? `@"${entryPath}"` : `@${entryPath}`;
   const lineSuffix = firstLine === lastLine ? `:${firstLine}` : `:${firstLine}-${lastLine}`;
   return `${pathMention}${lineSuffix} `;
+}
+
+/** Mentions for several file paths (the fork's .pi-attachments and explorer uploads). */
+export function buildFileAtMentionsText(entryPaths: string[]): string {
+  return entryPaths.map((entryPath) => buildAtMentionText(entryPath, false)).join("");
 }
 
 /** Mentions for several entries; a folder's ends in `/`. */

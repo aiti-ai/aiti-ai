@@ -3,11 +3,11 @@
 // and shows the TUI board; Pi Web draws web/board.ts in a right-panel tab instead, and the
 // pi-web/v1 message below is the only part of it that knows about Pi Web.
 
-import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import type { ExtensionAPI, ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
-import { Board, type BoardState } from "./board";
-import { hintOnce } from "./first-run";
-import { describe, type Game, type Mark, newGame, outcome, play } from "./game";
+import { Board, type BoardState } from "./board.ts";
+import { hintOnce } from "./first-run.ts";
+import { describe, type Game, type Mark, newGame, outcome, play } from "./game.ts";
 
 /** What the board's card sends back. */
 type CardMessage = { type: "play"; cell: number } | { type: "new" } | { type: "nudge" };
@@ -55,21 +55,26 @@ export default function ticTacToe(pi: ExtensionAPI) {
     redraw?.();
   };
 
-  pi.registerCommand("tic-tac-toe", {
-    description: "Play tic-tac-toe against the agent",
-    handler: async (_args, ctx) => {
-      if (ctx.mode !== "tui") {
-        ctx.ui.notify("Tic-tac-toe needs an interactive session.", "warning");
-        return;
-      }
-      if (redraw) {
-        ctx.ui.notify("The board is already open.", "info");
-        return;
-      }
-      await ctx.ui.custom<void>((tui, theme, _keybindings, done) => {
-        redraw = () => tui.requestRender();
-        // Pi Web: draw this request with web/board.ts, in a right-panel tab, from the game's state.
-        // Sent before the factory's first await.
+  /**
+   * Opens the board. `claim` decides which renderer draws it: true lets Pi Web's card take it
+   * (the panel stays the fallback), false keeps the extension's own terminal board even in Pi
+   * Web — the same game, the same agent, one request and no card.
+   */
+  const openBoard = async (ctx: ExtensionCommandContext, claim: boolean): Promise<void> => {
+    if (ctx.mode !== "tui") {
+      ctx.ui.notify("Tic-tac-toe needs an interactive session.", "warning");
+      return;
+    }
+    if (redraw) {
+      ctx.ui.notify("The board is already open.", "info");
+      return;
+    }
+    await ctx.ui.custom<void>((tui, theme, _keybindings, done) => {
+      redraw = () => tui.requestRender();
+      // Pi Web: draw this request with web/board.ts, in a right-panel tab, from the game's state.
+      // Sent before the factory's first await. Without it the request is an ordinary component
+      // UI and the page shows it as a terminal panel.
+      if (claim) {
         pi.events.emit("pi-web/v1/claim-ui", {
           entry: "./web/board.ts",
           placement: "panel",
@@ -80,10 +85,20 @@ export default function ticTacToe(pi: ExtensionAPI) {
             else if (message.type === "nudge") nudge();
           },
         });
-        return new Board(state, theme, personPlays, startOver, nudge, () => done(), () => tui.requestRender());
-      });
-      redraw = null;
-    },
+      }
+      return new Board(state, theme, personPlays, startOver, nudge, () => done(), () => tui.requestRender());
+    });
+    redraw = null;
+  };
+
+  pi.registerCommand("tic-tac-toe", {
+    description: "Play tic-tac-toe against the agent",
+    handler: async (_args, ctx) => openBoard(ctx, true),
+  });
+
+  pi.registerCommand("tic-tac-toe-tui", {
+    description: "Play tic-tac-toe on the terminal board — no web card, even in Pi Web",
+    handler: async (_args, ctx) => openBoard(ctx, false),
   });
 
   // A run that ends on the agent's turn without a move (stopped, or it answered in words).

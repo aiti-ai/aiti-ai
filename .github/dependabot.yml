@@ -1,0 +1,10 @@
+# Dependabot version updates are intentionally disabled.
+#
+# Dependency updates are owned by Renovate (see renovate.json5 at the repo
+# root): everything is grouped, cooldown-gated (minimumReleaseAge) and queued
+# behind the Dependency Dashboard instead of landing as raw PRs/issues.
+#
+# Dependabot ALERTS (vulnerability detection) remain enabled at the repository
+# level — this file only silences version-update suggestions.
+version: 2
+updates: []
