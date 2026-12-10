@@ -4,6 +4,7 @@ import { readFile } from "fs/promises";
 import { homedir } from "os";
 import type { IPty } from "node-pty";
 import { getPowerShellConfig } from "@earendil-works/pi-coding-agent";
+import { isBunPtyAvailable, isBunRuntime, spawnBunPty } from "./pty-bun.ts";
 import { samePath } from "./paths.ts";
 import { STOP_SIGNALS } from "./server-process.ts";
 import type { DebugServerGlobal } from "./debug-types.ts";
@@ -166,19 +167,31 @@ export function createTerminal(cwd: string, cols: number, rows: number, id: stri
     return id;
   }
   let spawn: typeof import("node-pty").spawn;
-  try {
-    // Load inside creation so native module failures reach the API's JSON error handler.
-    // eslint-disable-next-line @typescript-eslint/no-require-imports
-    ({ spawn } = require("node-pty") as typeof import("node-pty"));
-  } catch (error) {
+  if (isBunPtyAvailable()) {
+    // Bun cannot read from node-pty's PTY master fd (bun#25822), so use Bun's own PTY there.
+    spawn = spawnBunPty as unknown as typeof import("node-pty").spawn;
+  } else if (isBunRuntime()) {
+    // Splitting this out of the try avoids reporting a missing native module: node-pty is
+    // installed and loadable on Bun, it just never delivers a byte.
     throw new Error(
-      `Cannot load the node-pty native terminal module for ${process.platform}-${process.arch}. ` +
-      "The binary may be missing or incompatible. In the pi-web installation directory " +
-      "(the npx cache directory when using npx), run: npm rebuild node-pty --build-from-source --ignore-scripts=false --foreground-scripts. " +
-      "On Debian/Ubuntu, install build tools first: sudo apt-get install -y python3 build-essential. " +
-      `Then restart pi-web. Original error: ${error instanceof Error ? error.message : String(error)}`,
-      { cause: error },
+      "This Bun build has no native PTY (Bun.Terminal, Bun >= 1.4). Run pi-web under Node, " +
+      "or upgrade Bun; pi-web then uses Bun's PTY automatically instead of node-pty.",
     );
+  } else {
+    try {
+      // Load inside creation so native module failures reach the API's JSON error handler.
+      // eslint-disable-next-line @typescript-eslint/no-require-imports
+      ({ spawn } = require("node-pty") as typeof import("node-pty"));
+    } catch (error) {
+      throw new Error(
+        `Cannot load the node-pty native terminal module for ${process.platform}-${process.arch}. ` +
+        "The binary may be missing or incompatible. In the pi-web installation directory " +
+        "(the npx cache directory when using npx), run: npm rebuild node-pty --build-from-source --ignore-scripts=false --foreground-scripts. " +
+        "On Debian/Ubuntu, install build tools first: sudo apt-get install -y python3 build-essential. " +
+        `Then restart pi-web. Original error: ${error instanceof Error ? error.message : String(error)}`,
+        { cause: error },
+      );
+    }
   }
   const shell = terminalShell();
   const pty = spawn(shell.file, shell.args, {

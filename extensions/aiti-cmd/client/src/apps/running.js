@@ -7,6 +7,11 @@
  * output sub-view (agent bash has no stdin, so it is not a terminal).
  */
 import { btnStyle, smallStyle } from "../kit.js";
+import { uiConfirm } from "@aiti-ai/ext-shared/ui-dialogs";
+
+/** Keep in sync with the chat's STALL_QUIET_MS (lib/stall-detection.ts): a command quiet this
+ *  long gets the same "possibly stuck" attention here. */
+const STALL_QUIET_MS = 5 * 60 * 1000;
 
 export function createRunningApp(kit, store, deps) {
   const { h, t, api, Ic, ICONS, useState, useEffect } = kit;
@@ -152,7 +157,13 @@ export function createRunningApp(kit, store, deps) {
     });
 
     // agent command row (🤖): click → in-app live output sub-view
-    const piRow = (c) => h("div", {
+    const piRow = (c) => {
+      // Quiet time is measured locally against the last output the list snapshot reported;
+      // the server republishes the snapshot (throttled) while a command keeps printing.
+      const quietMs = c.status === "running" ? Date.now() - (c.lastOutputTs || c.startedTs || Date.now()) : 0;
+      const stalled = c.status === "running" && quietMs >= STALL_QUIET_MS;
+      const quietMin = Math.floor(quietMs / 60000);
+      return h("div", {
       key: c.id,
       style: { display: "flex", alignItems: "center", gap: 8, padding: "6px 8px", borderRadius: 8, background: "var(--bg-hover)", border: "1px solid var(--border)", cursor: "pointer" },
       onClick: () => store.setIn("running", { piView: { id: c.id, title: c.cmd } }),
@@ -163,11 +174,27 @@ export function createRunningApp(kit, store, deps) {
         h("span", { style: { fontSize: 13, color: "var(--text-muted)", display: "inline-flex", alignItems: "center", gap: 4, flexWrap: "wrap" } },
           c.sessionId ? sessTag(c.sessionId, c.cwd) : null,
           h("span", null, (c.cwd ? "· " + c.cwd + " · " : "") + (c.status === "running" ? t("cmd.k365") : c.isError ? t("cmd.k115") : t("cmd.k189")) + " · " + ((c.status === "running" ? Date.now() - c.startedTs : c.durationMs || 0) / 1000).toFixed(0) + "s" + (c.bytes ? " · " + (c.bytes / 1024).toFixed(1) + "KB" : "") + (c.truncated ? t("cmd.k5") : "")),
+          stalled ? h("button", {
+            onClick: (e) => {
+              e.stopPropagation();
+              uiConfirm({
+                title: t("cmd.stallKillTitle"),
+                message: t("cmd.stallKillBody"),
+                detail: "$ " + String(c.cmd || "").slice(0, 160),
+                danger: true,
+                confirmText: t("cmd.stallKillConfirm"),
+                cancelText: t("cmd.k155"),
+              }).then((ok) => { if (ok) killPiCommand(c.id); });
+            },
+            title: t("cmd.stallNoOutputTitle", { min: quietMin }),
+            style: { ...btnStyle, padding: "0 6px", height: 18, fontSize: 11, borderRadius: 999, color: "var(--warn, #f59e0b)", border: "1px solid color-mix(in srgb, var(--warn, #f59e0b) 55%, transparent)", background: "color-mix(in srgb, var(--warn, #f59e0b) 12%, transparent)" },
+          }, t("cmd.stallNoOutput", { min: quietMin })) : null,
         ),
       ),
       c.sessionId ? h("button", { onClick: (e) => { e.stopPropagation(); openSessionInfo(c.sessionId, c.cwd); }, title: t("cmd.sess.info"), "aria-label": t("cmd.sess.info"), style: { ...btnStyle, padding: "2px 8px" } }, "ⓘ") : null,
       c.status === "running" && h("button", { onClick: (e) => { e.stopPropagation(); killPiCommand(c.id); }, disabled: piKillBusy.has(c.id), title: piKillBusy.has(c.id) ? t("cmd.k322") : t("cmd.k159"), style: { ...btnStyle, color: "var(--danger, #ef4444)", padding: "2px 8px", opacity: piKillBusy.has(c.id) ? 0.6 : 1, cursor: piKillBusy.has(c.id) ? "wait" : "pointer" } }, piKillBusy.has(c.id) ? "⏳" : "⏹"),
     );
+    };
 
     // PTY session row (🖥): click → terminal app
     const ptyRow = (s) => h("div", {

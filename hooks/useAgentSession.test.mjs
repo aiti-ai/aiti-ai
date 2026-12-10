@@ -970,7 +970,7 @@ test("idle re-pin never yanks a history reader back to the tail", () => {
   );
   assert.match(composerResizeSource, /!userScrolledAwayRef\.current && distanceFromBottom <=/);
   assert.match(chatWindowSource, /sessionIdRef, messagesEndRef, scrollContainerRef, userScrolledAwayRef,/);
-  assert.match(source, /scrollContainerRef, runStartedAtRef, userScrolledAwayRef,/);
+  assert.match(source, /scrollContainerRef, runStartedAtRef, lastAgentActivityRef, userScrolledAwayRef,/);
 });
 
 test("applies the running eye-room padding in the same commit as the send jump", () => {
