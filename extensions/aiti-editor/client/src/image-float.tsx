@@ -66,10 +66,9 @@ function emit(): void {
  *  停靠优先语义——降级层 "open" 直达停靠，会违背「默认浮窗」）。 */
 export function openImagePreview(src: string, options?: { alt?: string; gallery?: GalleryPayload }): boolean {
   if (!src) return false;
-  // Stepping only makes sense with a resolved position and something to step to.
-  const gallery = options?.gallery && options.gallery.index >= 0 && options.gallery.items.length > 1
-    ? options.gallery
-    : undefined;
+  // A resolved position is worth keeping even for a single image: the crosshair can still
+  // locate it in the chat (stepping controls only render when there is more than one).
+  const gallery = options?.gallery && options.gallery.index >= 0 ? options.gallery : undefined;
   current = { src, alt: options?.alt, gallery };
   emit();
   try {
@@ -128,7 +127,7 @@ function locateCurrentImage(): void {
   if (!item?.entryId) return;
   try {
     window.dispatchEvent(new CustomEvent(LOCATE_MESSAGE_EVENT, {
-      detail: { entryId: item.entryId, src: item.src, imageIndex: item.imageIndex },
+      detail: { entryId: item.entryId, messageIndex: item.messageIndex, src: item.src, imageIndex: item.imageIndex },
     }));
   } catch { /* the host listener is best-effort */ }
   closeImagePreview();
@@ -141,6 +140,7 @@ function GalleryNav({ img }: { img: CurrentImage }) {
   if (!gallery || !label) return null;
   const item = gallery.items[gallery.index];
   const canLocate = !!item?.entryId;
+  const multi = gallery.items.length > 1;
   const arrow = (dir: -1 | 1, disabled: boolean) => ({
     position: "absolute" as const, top: "50%", transform: "translateY(-50%)",
     left: dir < 0 ? 12 : undefined, right: dir > 0 ? 12 : undefined,
@@ -162,19 +162,25 @@ function GalleryNav({ img }: { img: CurrentImage }) {
   };
   return (
     <>
-      <button type="button" aria-label={t("上一个图片")} title={t("上一个图片")} disabled={gallery.index <= 0}
-        onClick={(e) => { e.stopPropagation(); stepImage(-1); }} style={arrow(-1, gallery.index <= 0)}>‹</button>
-      <button type="button" aria-label={t("下一个图片")} title={t("下一个图片")} disabled={gallery.index >= gallery.items.length - 1}
-        onClick={(e) => { e.stopPropagation(); stepImage(1); }} style={arrow(1, gallery.index >= gallery.items.length - 1)}>›</button>
+      {multi ? (
+        <>
+          <button type="button" aria-label={t("上一个图片")} title={t("上一个图片")} disabled={gallery.index <= 0}
+            onClick={(e) => { e.stopPropagation(); stepImage(-1); }} style={arrow(-1, gallery.index <= 0)}>‹</button>
+          <button type="button" aria-label={t("下一个图片")} title={t("下一个图片")} disabled={gallery.index >= gallery.items.length - 1}
+            onClick={(e) => { e.stopPropagation(); stepImage(1); }} style={arrow(1, gallery.index >= gallery.items.length - 1)}>›</button>
+        </>
+      ) : null}
       <div style={chip}>
         {canLocate ? (
           <button type="button" aria-label={t("定位到消息")} title={t("定位到消息")}
             onClick={(e) => { e.stopPropagation(); locateCurrentImage(); }} style={locateBtn}>⌖</button>
         ) : null}
-        <span style={{ color: "rgba(255,255,255,0.78)", fontSize: 11, fontFamily: "var(--font-mono, ui-monospace, monospace)",
-            background: "rgba(0,0,0,0.38)", padding: "2px 8px", borderRadius: 10, whiteSpace: "nowrap" }}>
-          {label}
-        </span>
+        {multi ? (
+          <span style={{ color: "rgba(255,255,255,0.78)", fontSize: 11, fontFamily: "var(--font-mono, ui-monospace, monospace)",
+              background: "rgba(0,0,0,0.38)", padding: "2px 8px", borderRadius: 10, whiteSpace: "nowrap" }}>
+            {label}
+          </span>
+        ) : null}
       </div>
     </>
   );

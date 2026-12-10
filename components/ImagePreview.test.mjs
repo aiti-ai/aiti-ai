@@ -91,4 +91,10 @@ test("chat window provides the gallery and message views tag their images", asyn
   assert.match(chatWindowSource, /scrollToMessage\(image \?\? target\)/);
   assert.match(chatWindowSource, /\.animate\(\[/);
   assert.match(chatWindowSource, /loadOlderPage\(session\?\.id \?\? sessionIdRef\.current \?\? ""/);
+  // A folded "process details" group opens so the image becomes visible before scrolling.
+  assert.match(chatWindowSource, /const locateIdx = pendingLocate \? locateTargetIndex\(pendingLocate\) : -1;/);
+  assert.match(chatWindowSource, /if \(locateIdx >= groupStartIdx && locateIdx <= finalAssistantIdx\) revealProcess = true;/);
+  // Tool-result images anchor to the assistant card of their call.
+  assert.match(chatWindowSource, /if \(messages\[targetIdx\]\?\.role === "toolResult"\)/);
+  assert.match(chatWindowSource, /anchorEntryId = entryIds\[i\]/);
 });
