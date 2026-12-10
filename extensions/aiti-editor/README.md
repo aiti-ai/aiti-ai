@@ -1,6 +1,6 @@
 # @aiti-ai/aiti-editor
 
-> Extensible editor — Monaco editing take over + save (mtime conflict 409 + whitelist/size checks) + archive extraction + unified image viewer (message images and file images unified, zoom · pinch · info panel)
+> Extensible editor — Monaco editing take over + save (mtime conflict 409 + whitelist/size checks) + archive extraction + unified image viewer (message images and file images unified, conversation-image prev/next · zoom · pinch · info panel)
 
 English · [简体中文](./README.zh-CN.md)
 

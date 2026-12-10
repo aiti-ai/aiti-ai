@@ -424,7 +424,7 @@ export const MessageView = memo(function MessageView({ message, isStreaming, too
     if ((message as CustomMessage).customType === "compaction") {
       return <CompactionMessageView message={message as CustomMessage} />;
     }
-    return <CustomMessageView message={message as CustomMessage} cwd={cwd} onOpenFile={onOpenFile} />;
+    return <CustomMessageView message={message as CustomMessage} cwd={cwd} onOpenFile={onOpenFile} entryId={entryId} />;
   }
   if (message.role === "bashExecution") {
     return <BashExecutionView message={message as BashExecutionMessage} sessionId={sessionId} />;
@@ -526,7 +526,7 @@ function UserMessageView({ message, cwd, onOpenFile, entryId, forkEntryId, onFor
       {imageBlocks.map((img, i) => {
         const src = imageSrc(img);
         return (
-          <ImagePreview key={i} src={src}>
+          <ImagePreview key={i} src={src} galleryEntryId={entryId}>
             {/* eslint-disable-next-line @next/next/no-img-element */}
             <img
               src={src}
@@ -2354,7 +2354,7 @@ function CompactionFileList({ title, files }: { title: string; files: string[] }
   );
 }
 
-function CustomMessageView({ message, cwd, onOpenFile }: { message: CustomMessage; cwd?: string; onOpenFile?: (filePath: string, target?: FileLinkTarget) => void }) {
+function CustomMessageView({ message, cwd, onOpenFile, entryId }: { message: CustomMessage; cwd?: string; onOpenFile?: (filePath: string, target?: FileLinkTarget) => void; entryId?: string }) {
   const { t } = useI18n();
   // Expanded by default: pi's TUI always draws a displayed custom message in full.
   const [contentExpanded, setContentExpanded] = useState(true);
@@ -2437,7 +2437,7 @@ function CustomMessageView({ message, cwd, onOpenFile }: { message: CustomMessag
                     const src = imageSrc(img);
                     if (!src) return null;
                     return (
-                      <ImagePreview key={i} src={src}>
+                      <ImagePreview key={i} src={src} galleryEntryId={entryId}>
                         {/* eslint-disable-next-line @next/next/no-img-element */}
                         <img
                           src={src}

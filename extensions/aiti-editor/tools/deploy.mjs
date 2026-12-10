@@ -39,7 +39,7 @@ const root = resolve(import.meta.dirname, ".."); // pi-web-ext/aiti-editor
 
 const targets = [
   ...deployTrees("aiti-editor").map((t) => t.dir),
-];
+].filter(Boolean);
 const extRepo = prodExtensionsRepo();
 
 // 0) 客户端 bundle 构建（client/src/*.tsx → client/aiti-editor-client.mjs）
@@ -143,8 +143,8 @@ for (const extDir of targets) {
   } catch { /* 依赖安装失败不阻塞部署 */ }
   console.log("[deploy] 源码 → " + extDir);
 }
-await syncMonaco(targets[0]);
-await syncMonaco(targets[1]);
+// `--dev`/`--prod` deploy a single tree; the removed target must not be synced (undefined path crash).
+for (const extDir of targets) await syncMonaco(extDir);
 
 // ── 共享依赖 reconcile 通知（依赖进 <webRoot>/node_modules；允许失败，永不 throw）──
 await notifyReconcile();
