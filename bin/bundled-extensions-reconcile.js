@@ -187,10 +187,112 @@ function satisfies(version, range) {
 
 /** Version of `<pkgDir>/node_modules/<name>` (scoped names supported), or null. */
 function readInstalledVersion(pkgDir, name) {
+  return readVersionAt(path.join(pkgDir, "node_modules"), name);
+}
+
+/** Version of `<dir>/<name>` (scoped names supported), or null. */
+function readVersionAt(dir, name) {
   try {
-    const p = JSON.parse(fs.readFileSync(path.join(pkgDir, "node_modules", ...name.split("/"), "package.json"), "utf8"));
+    const p = JSON.parse(fs.readFileSync(path.join(dir, ...name.split("/"), "package.json"), "utf8"));
     return typeof p.version === "string" ? p.version : null;
   } catch { return null; }
+}
+
+/**
+ * Lowest version a range admits, or null when the range is not one simple comparator.
+ * Used only to decide which of several declarations wins the shared-root union — a
+ * null ("no opinion": `||`, multi-comparator, `*`, only upper bounds) never overrides
+ * a parseable declaration.
+ */
+function rangeFloor(range) {
+  const text = String(range ?? "").trim();
+  if (!text || text.includes("||")) return null;
+  const comps = text.split(/\s+/).filter(Boolean);
+  if (comps.length !== 1) return null;
+  const c = parseComparator(comps[0]);
+  if (!c || c.op === "*" || c.op === "<" || c.op === "<=") return null;
+  if (c.major === null || c.major === undefined) return null;
+  return { major: c.major, minor: c.minor ?? 0, patch: c.patch ?? 0, pre: c.pre ? c.pre.split(".") : [] };
+}
+
+/**
+ * Union spec for one dependency name across every bundled extension: the declaration
+ * with the HIGHEST floor wins.
+ *
+ * "First declaration wins" (the old rule) silently pinned the shared root to whichever
+ * extension package.json happened to be read first — e.g. `@aiti-ai/ext-shared@^0.1.12`
+ * from the alphabetically first extension. npm then treats an already-installed 0.1.37
+ * as satisfying and never upgrades, while newer extensions import subpaths only 0.1.40
+ * ships (`@aiti-ai/ext-shared/paths`) — those extensions fail to load on every boot and
+ * disappear from the UI with only a stderr line. Taking the highest floor makes the
+ * install spec move forward with the extensions that need it.
+ *
+ * Cross-family conflicts (^0.2.x vs ^0.1.x) still collapse to one version — the shared
+ * root has single-version semantics (same trade-off as extman's reconcile); the caller
+ * warns about declarations the resolved version cannot satisfy.
+ */
+/** Parsed floor back into a version string `satisfies()` accepts. */
+function floorVersion(floor) {
+  const base = `${floor.major}.${floor.minor}.${floor.patch}`;
+  return floor.pre && floor.pre.length ? `${base}-${floor.pre.join(".")}` : base;
+}
+
+/**
+ * Union spec for one dependency name across every bundled extension: the declaration
+ * with the HIGHEST floor wins — but only when that version is acceptable to every
+ * other declaration too.
+ *
+ * "First declaration wins" (the old rule) silently pinned the shared root to whichever
+ * extension package.json happened to be read first — e.g. `@aiti-ai/ext-shared@^0.1.12`
+ * from the alphabetically first extension. npm then treats an already-installed 0.1.37
+ * as satisfying and never upgrades, while newer extensions import subpaths only 0.1.40
+ * ships (`@aiti-ai/ext-shared/paths`) — those extensions fail to load on every boot and
+ * disappear from the UI with only a stderr line. Taking the highest floor makes the
+ * install spec move forward with the extensions that need it.
+ *
+ * Cross-family conflicts (^2.x vs ^3.x, ^0.2.x vs ^0.1.x) are NOT promoted: the
+ * highest floor is not acceptable to the older family, and silently upgrading would
+ * break those extensions at runtime. Those keep the old first-declaration behaviour;
+ * the caller reports the declarations the resolved version cannot satisfy.
+ */
+function unionSpec(declarations) {
+  let best = null;
+  for (const d of declarations) {
+    const floor = rangeFloor(d.spec);
+    if (!best) { best = { spec: d.spec, floor }; continue; }
+    if (!floor) continue;
+    if (!best.floor || cmpVersion(floor, best.floor) > 0) best = { spec: d.spec, floor };
+  }
+  if (!best || !best.floor) return declarations[0].spec;
+  const promoted = declarations.every((d) => {
+    const floor = rangeFloor(d.spec);
+    return !floor || satisfies(floorVersion(best.floor), d.spec);
+  });
+  return promoted ? best.spec : declarations[0].spec;
+}
+
+/** Names whose version on disk is missing or no longer satisfies the union spec. */
+function unsatisfiedInstalled(sharedRoot, deps) {
+  const out = [];
+  for (const [name, spec] of Object.entries(deps)) {
+    const v = readVersionAt(sharedRoot, name);
+    if (!v || !satisfies(v, spec)) out.push(name);
+  }
+  return out;
+}
+
+/** Declarations the resolved versions cannot satisfy (cross-family conflicts, registry lag). */
+function unmetDeclarations(declarations, versions) {
+  const out = [];
+  for (const [name, list] of Object.entries(declarations)) {
+    const v = versions[name] ?? null;
+    if (!v) {
+      for (const d of list) out.push({ name, version: null, ext: d.ext, spec: d.spec });
+      continue;
+    }
+    for (const d of list) if (!satisfies(v, d.spec)) out.push({ name, version: v, ext: d.ext, spec: d.spec });
+  }
+  return out;
 }
 
 function depsFingerprint(deps, reuse, pkgVersion) {
@@ -311,6 +413,20 @@ function readMarker(markerPath) {
 }
 
 /**
+ * Versions the shared root actually resolves after an install/reuse pass. Written into
+ * the marker so the next boot can tell "nothing to install" apart from "the install ran
+ * but the registry still serves no satisfying version" (the latter must not retry).
+ */
+function resolvedVersions(sharedRoot, names, reuse) {
+  const out = {};
+  for (const name of names) out[name] = readVersionAt(sharedRoot, name);
+  for (const [name, fallbackVersion] of Object.entries(reuse)) {
+    out[name] = readVersionAt(sharedRoot, name) ?? fallbackVersion;
+  }
+  return out;
+}
+
+/**
  * Reconcile bundled extensions' runtime dependencies into the shared root.
  * Async: the npm install runs without blocking the caller (server boot).
  * @returns {Promise<{ran:boolean, installed:boolean, skipped:string, count:number, reuse:number}|null>} null = nothing to do
@@ -367,17 +483,19 @@ async function reconcileBundledExtensions(pkgDir) {
   const extDirs = listExtensionDirs(pkgDir);
   if (extDirs.length === 0) return null;
   const depsUnion = {};
+  const declarations = {}; // name → [{ ext, spec }] — kept for the post-install verdict
   let withDeps = 0;
   for (const dir of extDirs) {
     const deps = readDeps(dir);
     if (!deps) continue;
     withDeps++;
     for (const [name, spec] of Object.entries(deps)) {
-      // Same-name dependency: first declaration wins (conflicts are rare; the shared
-      // root keeps single-version semantics, matching extman's reconcile).
-      if (!depsUnion[name]) depsUnion[name] = spec;
+      (declarations[name] ??= []).push({ ext: path.basename(dir), spec });
     }
   }
+  // Same-name dependency: the HIGHEST floor wins (see unionSpec). A shared root that
+  // only satisfies a lower floor must be upgraded, not silently kept.
+  for (const [name, decls] of Object.entries(declarations)) depsUnion[name] = unionSpec(decls);
 
   // Reuse what the main package already installed when it satisfies the range.
   const pkgVersion = readPkgVersion(pkgDir);
@@ -445,20 +563,40 @@ async function reconcileBundledExtensions(pkgDir) {
   if (prev && prev.fingerprint === fingerprint) {
     if (!prev.failed) {
       ensureReuseLinks(sharedRoot, pkgDir, reuse);
-      return { ran: true, installed: false, skipped: "fingerprint-match", count: withDeps, reuse: Object.keys(reuse).length };
+      // The marker only proves "this dependency set was installed once". Verify what is
+      // actually on disk too: a shared root written by an older pi-web (or trimmed by
+      // another flow) can satisfy an old fingerprint while missing subpaths the current
+      // extensions import — the fingerprint alone would keep that state pinned forever.
+      const stale = unsatisfiedInstalled(sharedRoot, depsUnion);
+      const resolved = prev.resolved && typeof prev.resolved === "object" ? prev.resolved : null;
+      // Already tried for exactly this on-disk state and the registry still serves
+      // nothing satisfying → retrying every boot would only stall startup; report the
+      // state once per boot instead.
+      const stuck = stale.length > 0 && resolved !== null
+        && stale.every((name) => resolved[name] === readVersionAt(sharedRoot, name));
+      if (stale.length === 0 || stuck) {
+        if (stale.length > 0) {
+          const seen = stale.map((name) => `${name}@${readVersionAt(sharedRoot, name) ?? "missing"}`).join(", ");
+          process.stderr.write(`[pi-web] bundled 依赖仍不满足当前扩展声明（registry 无匹配版本？）: ${seen}\n`);
+        }
+        return { ran: true, installed: false, skipped: stale.length > 0 ? "fingerprint-match-stale" : "fingerprint-match", count: withDeps, reuse: Object.keys(reuse).length };
+      }
+      process.stderr.write(`[pi-web] 共享根依赖版本落后于扩展声明，重新安装: ${stale.join(", ")}\n`);
+      // fall through to a fresh install below
+    } else {
+      const age = prev.at ? Date.now() - new Date(prev.at).getTime() : Infinity;
+      if (age < FAIL_COOLDOWN_MS) {
+        return { ran: false, installed: false, skipped: "failed-cooldown", count: withDeps, reuse: Object.keys(reuse).length };
+      }
+      // cool-down expired — fall through and retry
     }
-    const age = prev.at ? Date.now() - new Date(prev.at).getTime() : Infinity;
-    if (age < FAIL_COOLDOWN_MS) {
-      return { ran: false, installed: false, skipped: "failed-cooldown", count: withDeps, reuse: Object.keys(reuse).length };
-    }
-    // cool-down expired — fall through and retry
   }
 
   const names = Object.keys(depsUnion).sort();
   if (names.length === 0) {
     // Everything resolves to the main package's own tree — nothing to install.
     ensureReuseLinks(sharedRoot, pkgDir, reuse);
-    writeMarker(markerPath, { fingerprint, at: new Date().toISOString(), count: 0, reused: Object.keys(reuse).length, pkg: pkgVersion });
+    writeMarker(markerPath, { fingerprint, at: new Date().toISOString(), count: 0, reused: Object.keys(reuse).length, pkg: pkgVersion, resolved: resolvedVersions(sharedRoot, [], reuse) });
     return { ran: true, installed: false, skipped: "reuse-only", count: withDeps, reuse: Object.keys(reuse).length };
   }
 
@@ -506,11 +644,20 @@ async function reconcileBundledExtensions(pkgDir) {
   }
   ensureReuseLinks(sharedRoot, pkgDir, reuse);
   clearProgress();
-  writeMarker(markerPath, { fingerprint, at: new Date().toISOString(), count: names.length, reused: Object.keys(reuse).length, pkg: pkgVersion, installed: names });
+  const resolved = resolvedVersions(sharedRoot, names, reuse);
+  // Single-version shared root: cross-family declarations (^0.2.x vs ^0.1.x) or a
+  // registry that lags the highest floor can still leave some extension unsatisfied.
+  // Say which ones, instead of letting them vanish from the UI without a trace.
+  const unmet = unmetDeclarations(declarations, resolved);
+  if (unmet.length > 0) {
+    const lines = unmet.slice(0, 12).map((u) => `  - ${u.ext}: needs ${u.name}@${u.spec}, shared root has ${u.version ?? "missing"}`);
+    process.stderr.write(`[pi-web] bundled 扩展依赖仍有 ${unmet.length} 条声明未满足（共享根单版本 / registry 无匹配版本）:\n${lines.join("\n")}\n`);
+  }
+  writeMarker(markerPath, { fingerprint, at: new Date().toISOString(), count: names.length, reused: Object.keys(reuse).length, pkg: pkgVersion, installed: names, resolved });
   return { ran: true, installed: true, skipped: "", count: withDeps, deps: names.length, reuse: Object.keys(reuse).length };
 }
 
-module.exports = { reconcileBundledExtensions, _internal: { satisfies, depsFingerprint, pickRegistry } };
+module.exports = { reconcileBundledExtensions, _internal: { satisfies, depsFingerprint, pickRegistry, rangeFloor, unionSpec, unsatisfiedInstalled, unmetDeclarations } };
 
 // CLI direct run (bin/pi-web.js, the docker entrypoint, and manual ops use this —
 // node bin/bundled-extensions-reconcile.js).
@@ -525,6 +672,7 @@ if (require.main === module) {
       if (res.installed) console.log(`[pi-web] bundled 扩展依赖已 reconcile（${res.count} 个扩展，install ${res.deps ?? 0} 项，reuse ${res.reuse} 项，${((Date.now() - t0) / 1000).toFixed(1)}s）`);
       else if (res.skipped === "reuse-only") console.log(`[pi-web] bundled 扩展依赖全部复用主包（${res.count} 个扩展，reuse ${res.reuse} 项）`);
       else if (res.skipped === "fingerprint-match") console.log(`[pi-web] bundled 扩展依赖指纹未变，跳过 reconcile（reuse ${res.reuse} 项）`);
+      else if (res.skipped === "fingerprint-match-stale") console.log("[pi-web] bundled 依赖已是最新可获取版本，但仍不满足部分扩展声明（详见 stderr）");
       else if (res.skipped === "failed-cooldown") console.log("[pi-web] bundled 扩展依赖上次安装失败，冷却期内跳过重试（可清 marker 或由宿主重试入口立即重试）");
       else if (res.skipped === "test-guard") console.log("[pi-web] 测试进程拒绝写入用户真实 web root（缺少 PI_WEB_EXTENSIONS_ROOT/PI_WEB_EXTENSIONS_DIR 隔离），跳过 reconcile");
       else if (res.skipped === "failed") process.exitCode = 1;
