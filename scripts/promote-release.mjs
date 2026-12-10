@@ -117,19 +117,20 @@ const wfArgs = [
 if (PIN) wfArgs.push("-f", "pin=true");
 gh(wfArgs);
 
-// locate the run we just created (head_sha of the local HEAD, so we don't grab a
-// concurrent run); the local checkout must be on the commit the tag points at.
-const headSha = execFileSync("git", ["rev-parse", "HEAD"], { encoding: "utf8", cwd: REPO }).trim();
+// Locate the run we just created. Matching on headSha was wrong: the workflow runs against the
+// dispatched ref (main), while the local HEAD has usually moved on (release commits), so the
+// lookup missed and we aborted after dispatching a real promotion. Match on creation time instead.
+const dispatchedAt = new Date(Date.now() - 60_000).toISOString();
 let runId = null;
-for (let i = 0; i < 10 && !runId; i++) {
+for (let i = 0; i < 20 && !runId; i++) {
   await sleep(3000);
   try {
     const out = gh([
       "run", "list", "--repo", GH_REPO, "--workflow", "promote-release.yml",
-      "--limit", "5", "--json", "databaseId,headSha,status",
+      "--limit", "10", "--json", "databaseId,createdAt,status,event",
     ]);
     const runs = JSON.parse(out);
-    const mine = runs.find((r) => r.headSha === headSha && r.status !== "completed");
+    const mine = runs.find((r) => String(r.createdAt) >= dispatchedAt && r.event === "workflow_dispatch");
     if (mine) runId = mine.databaseId;
   } catch { /* list can race right after dispatch */ }
 }
