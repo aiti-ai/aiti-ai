@@ -143,7 +143,10 @@ export async function checkExtensionDialogs(page, artifacts, width) {
       await page.locator("[data-minimap-preview-box]").waitFor({ state: "hidden" });
       await composer.fill("/e2e-dialog panel");
       await page.getByRole("button", { name: "Send", exact: true }).click();
-      const panel = page.getByRole("dialog").filter({ hasText: "E2E panel" });
+      // A plain custom() UI (no web card) is the floating extension panel: the TUI component is
+      // drawn on a canvas, so its own text is not in the DOM — locate the panel by its stable
+      // float key instead.
+      const panel = page.locator('[role="dialog"][data-ext-float-key="chat:extension-panel"]');
       await panel.waitFor();
       const before = commands.length;
       await page.evaluate(() => (document.activeElement instanceof HTMLElement) && document.activeElement.blur());

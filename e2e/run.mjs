@@ -293,10 +293,13 @@ try {
     // and dock faces. They intercept pointer events on elements the checks click.
     await page.addInitScript(() => {
       const style = document.createElement("style");
+      // The extension panel check drives a plain custom() UI, which the host marks as a float
+      // panel (data-ext-float-key="chat:extension-panel") — keep that one visible, or this
+      // harness hides the thing the check is about.
       const hideDock = [
         '[aria-label="扩展"]',
-        '[data-ext-float="1"]',
-        '[class*="ext-float"]',
+        '[data-ext-float="1"]:not([data-ext-float-key="chat:extension-panel"])',
+        '[class*="ext-float"]:not([data-ext-float-key="chat:extension-panel"])',
         '[class*="dock-stack"]',
       ].join(",") + " { display: none !important; }";
       // fork 的移动端侧栏抽屉常开（sidebar-open）盖住上游要点的 composer/Send——仅窄视口隐藏
