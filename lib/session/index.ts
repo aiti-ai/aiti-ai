@@ -50,6 +50,7 @@ export {
   cleanupAllExtensionProviders,
   getProvider,
   findProvidersForAgent,
+  staticCapabilitiesForAgent,
   listProviders,
   shutdownAllProviders,
   DEFAULT_PROVIDER_TYPE,
