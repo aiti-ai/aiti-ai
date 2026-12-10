@@ -995,27 +995,22 @@ html[data-keyboard-open] .terminal-extra-keys {
   background: var(--terminal-hover-bg);
 }
 
-/* The Paste key, two rows tall after the seven columns. */
-.terminal-extra-keys.has-paste {
-  grid-template-columns: repeat(7, minmax(0, 1fr)) minmax(0, 1.3fr);
-}
-
-.terminal-extra-keys .terminal-extra-keys-paste {
-  grid-column: 8;
-  grid-row: 1 / span 2;
-  border-left: 1px solid var(--terminal-border);
+/* PASTE is a key of the last row (lib/terminal-extra-keys.ts), right before Enter; only a
+   terminal has it, and it takes one of the seven cells. */
+.terminal-extra-keys-paste {
+  letter-spacing: 0.02em;
 }
 
 /* Enter closes the last row: the rest of it is one wide key, so the bottom-right corner
-   (where a thumb rests) picks it without aiming. With a Paste column the row has eight
-   cells to fill; without one, seven. */
+   (where a thumb rests) picks it without aiming. Four cells precede it on a terminal with
+   PASTE, three on a pad without one. */
 .terminal-extra-keys .is-enter {
   grid-column: span 3;
   border-left: 1px solid var(--terminal-border);
 }
 
 .terminal-extra-keys.has-paste .is-enter {
-  grid-column: span 4;
+  grid-column: span 2;
 }
 
 /* Press-and-hold Paste on a touch screen (lib/terminal-touch-paste.ts). WebKit shows no
