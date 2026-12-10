@@ -1,6 +1,7 @@
 export type TerminalExtraKey =
   | "Escape" | "/" | "-" | "Home" | "ArrowUp" | "End" | "PageUp"
-  | "Tab" | "ArrowLeft" | "ArrowDown" | "ArrowRight" | "PageDown";
+  | "Tab" | "ArrowLeft" | "ArrowDown" | "ArrowRight" | "PageDown"
+  | "Backspace" | "Delete" | "Insert" | "Space" | "Enter";
 
 export type TerminalModifier = "ctrl" | "alt";
 
@@ -11,20 +12,26 @@ export interface TerminalModifiers {
 
 export const NO_TERMINAL_MODIFIERS: TerminalModifiers = { ctrl: false, alt: false };
 
+/**
+ * Seven columns per row. The last row carries the keys a phone's soft keyboard has no
+ * button for and a TUI cannot be driven without, Enter last so it lands in the panel's
+ * bottom-right corner, where a thumb reaches it (it spans the rest of the row).
+ */
 export const TERMINAL_EXTRA_KEY_ROWS: readonly (readonly (TerminalExtraKey | TerminalModifier)[])[] = [
   ["Escape", "/", "-", "Home", "ArrowUp", "End", "PageUp"],
   ["Tab", "ctrl", "alt", "ArrowLeft", "ArrowDown", "ArrowRight", "PageDown"],
+  ["Backspace", "Delete", "Space", "Insert", "Enter"],
 ];
 
 export const TERMINAL_REPEATING_KEYS: ReadonlySet<TerminalExtraKey> = new Set([
-  "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "PageUp", "PageDown",
+  "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "PageUp", "PageDown", "Backspace", "Delete",
 ]);
 
 const CURSOR_FINALS: Partial<Record<TerminalExtraKey, string>> = {
   ArrowUp: "A", ArrowDown: "B", ArrowRight: "C", ArrowLeft: "D", Home: "H", End: "F",
 };
 
-const TILDE_CODES: Partial<Record<TerminalExtraKey, number>> = { PageUp: 5, PageDown: 6 };
+const TILDE_CODES: Partial<Record<TerminalExtraKey, number>> = { Insert: 2, Delete: 3, PageUp: 5, PageDown: 6 };
 
 function modifierParam({ ctrl, alt }: TerminalModifiers): number {
   return 1 + (alt ? 2 : 0) + (ctrl ? 4 : 0);
@@ -61,5 +68,10 @@ export function terminalExtraKeySequence(
   if (tilde) return modified ? `\x1b[${tilde};${modifierParam(modifiers)}~` : `\x1b[${tilde}~`;
   if (key === "Escape") return modifiers.alt ? "\x1b\x1b" : "\x1b";
   if (key === "Tab") return modifiers.alt ? "\x1b\t" : "\t";
+  // A terminal's Backspace is DEL (0x7f); ALT prefixes ESC, and CTRL adds nothing more,
+  // as lib/terminal-input.ts maps a hardware key.
+  if (key === "Backspace") return modifiers.alt ? "\x1b\x7f" : "\x7f";
+  if (key === "Enter") return modifiers.alt ? "\x1b\r" : "\r";
+  if (key === "Space") return applyTerminalModifiers(" ", modifiers);
   return applyTerminalModifiers(key, modifiers);
 }
