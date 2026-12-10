@@ -705,6 +705,23 @@ function loadLocalStates(): Map<string, PresentState> {
   } catch { return new Map(); }
 }
 const localStates = loadLocalStates();
+// A freshly loaded page cannot start with a float window on screen — the same rule
+// aiti-float's own machine follows (the form itself is not persisted; see dock.ts header).
+// A persisted `floating` is a leftover from a pass where this fallback store was the only
+// state machine (aiti-float absent, or this extension mounted before it installed).
+// Honoring it re-opens the panel on every refresh while the authoritative store says
+// closed — the panel pops up by itself and its ✕ is a silent no-op. Keep the storage in
+// sync so the next copy does not read the stale value back.
+let droppedStaleFloating = false;
+for (const [k, v] of [...localStates]) {
+  if (v === "floating") { localStates.delete(k); droppedStaleFloating = true; }
+}
+if (droppedStaleFloating) {
+  try {
+    localStorage.setItem(LOCAL_STATES_KEY, JSON.stringify(Object.fromEntries(localStates)));
+    localStorage.setItem(LOCAL_STATES_REV_KEY, String(Date.now()) + "-boot");
+  } catch { /* ignore */ }
+}
 /** Revision stamp this copy has loaded: after another copy writes, rev changes → re-pull
  *  before the next read (write-through, read-through). */
 let localStatesRev = "";
