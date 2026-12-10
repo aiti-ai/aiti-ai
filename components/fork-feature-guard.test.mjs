@@ -330,6 +330,18 @@ const GUARDS = [
     ],
   },
   {
+    name: "空输入 Enter 把队列 follow-up 提升为 steer 时必须带走附件（队列视图只有 hasImages 标记，不带 base64；只发文本 + 随后删掉原条目 = 图片凭空消失）",
+    file: "./ChatInput.tsx",
+    must: [
+      /queuedEntryImages\(\(await onExportQueue\(\)\)\?\.live, "followUp", fu\)/,
+      /await onQueueSteerSend\(fu, images\)/,
+      /queuedMessages\?\.followUpHasImages\?\.\[0\]/,                 // only an entry flagged with images triggers the export read
+    ],
+    not: [
+      /const sent = onQueueSteerSend\(fu\);/,                       // the old text-only promote path
+    ],
+  },
+  {
     name: "Retry never freezes: emergency session reuse must carry streamingBehavior (once froze retries forever)",
     file: "../app/api/emergency/route.ts",
     must: [
