@@ -1190,6 +1190,7 @@ export const enMessages = {
   "chat.sheetQueue": "Queue",
   "chat.sheetExtStatus": "Extension status",
   "chat.sheetExtWidgets": "Extension panels",
+  "chat.sheetExtFooter": "Extension footer",
   "chat.queueRecall": "Recall",
   "chat.soundOn": "On",
   "chat.soundOff": "Off",

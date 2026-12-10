@@ -1124,6 +1124,7 @@ export const zhTWLocale: LocalePlugin = {
     "chat.sheetQueue": "佇列",
     "chat.sheetExtStatus": "擴充狀態",
     "chat.sheetExtWidgets": "擴充面板",
+    "chat.sheetExtFooter": "擴充頁尾",
     "chat.queueExport": "匯出",
     "chat.queueRecall": "召回",
     "chat.soundOn": "開",

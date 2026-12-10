@@ -336,6 +336,9 @@ interface Props {
   extensionStatuses?: ExtensionStatusItem[];
   /** Mobile ⓘ sheet "extension panels" row data (the desktop status rack is unchanged). */
   extensionWidgets?: ExtensionWidgetItem[];
+  /** Mobile ⓘ sheet "custom footer" row data: an extension's setFooter lines, which the desktop
+   *  status rack draws under the composer and the phone has no room for outside the sheet. */
+  extensionFooter?: string[] | null;
   /** Files picked with the attach button, handled like files dropped onto the chat. Without it the button takes images only. */
   onAttachFiles?: (files: File[]) => void;
   /** [55446c6b] 📎 docs land in the session (onAttachFiles) instead of the project when the backend lacks fileAttachments. */
@@ -1690,6 +1693,7 @@ const ChatInputInner = forwardRef<ChatInputHandle, Props>(function ChatInput({
   followStreaming = true,
   extensionStatuses = [],
   extensionWidgets = [],
+  extensionFooter = null,
   onAttachFiles,
   docFilesToUpload = false,
   defaultModel, onSetDefaultModel,
@@ -1740,7 +1744,7 @@ const ChatInputInner = forwardRef<ChatInputHandle, Props>(function ChatInput({
   // default) + bottom action area (core: camera/files//commands; the composerTools
   // slot supplies the rest))
   const [infoSheetOpen, setInfoSheetOpen] = useState(false);
-  const [infoSheetSections, setInfoSheetSections] = useState<Set<"model" | "thinking" | "tools" | "extStatus" | "extWidgets">>(new Set());
+  const [infoSheetSections, setInfoSheetSections] = useState<Set<"model" | "thinking" | "tools" | "extStatus" | "extWidgets" | "extFooter">>(new Set());
   const [infoSheetBottom, setInfoSheetBottom] = useState(12);
   const [infoSheetMaxHeight, setInfoSheetMaxHeight] = useState(480);
   const queueImportInputRef = useRef<HTMLInputElement>(null);
@@ -3324,6 +3328,10 @@ const ChatInputInner = forwardRef<ChatInputHandle, Props>(function ChatInput({
     if (data) downloadQueueExport(data.live, { sessionId: sessionId ?? undefined, source: "live" }, "json");
   }, [onExportQueue, sessionId]);
   const extStatusLine = formatExtensionStatusLine(extensionStatuses);
+  // A footer that draws nothing (blank or ANSI-space rows) takes no row, as on the desktop shelf.
+  const extFooterText = extensionFooter && extensionFooter.some((line) => stripAnsi(line).trim())
+    ? extensionFooter.join("\n")
+    : null;
   // Warn when images are attached but the selected model is known not to accept
   // image input (#584), including a resolved default. Unknown models stay silent.
   const showImageUnsupportedWarning = (
@@ -6709,6 +6717,20 @@ const ChatInputInner = forwardRef<ChatInputHandle, Props>(function ChatInput({
                   onToggle={() => setInfoSheetSections((s) => { const n = new Set(s); n.has("extWidgets") ? n.delete("extWidgets") : n.add("extWidgets"); return n; })}
                 >
                   <ExtensionWidgets widgets={extensionWidgets} />
+                </SheetSection>
+              )}
+              {/* Extension footer (upstream #2036): the desktop shelf draws it under the composer;
+                  a phone has no room there, so it lives in this sheet like the statuses/widgets. */}
+              {extFooterText && (
+                <SheetSection
+                  label={t("chat.sheetExtFooter")}
+                  summary=""
+                  open={infoSheetSections.has("extFooter")}
+                  onToggle={() => setInfoSheetSections((s) => { const n = new Set(s); n.has("extFooter") ? n.delete("extFooter") : n.add("extFooter"); return n; })}
+                >
+                  <pre className="extension-footer" style={{ margin: 0, fontFamily: "var(--font-mono)", fontSize: 11, lineHeight: 1.5, whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>
+                    <AnsiText text={extFooterText} />
+                  </pre>
                 </SheetSection>
               )}
               {/* v4 bottom action area: one uniform icon+label chip row — the
