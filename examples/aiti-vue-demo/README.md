@@ -25,8 +25,7 @@ npm run dev
 Open the address printed in the terminal (default <http://localhost:5173>). Point it at another workbench with:
 
 ```bash
-AITI_AI_URL=http://127.0.0.1:30142 npm run dev   # dev instance
-AITI_AI_URL=http://127.0.0.1:20341 npm run dev   # another local instance
+AITI_AI_URL=http://127.0.0.1:20341 npm run dev   # workbench on another port
 ```
 
 The dev server registers this page's MCP endpoint with installed agent CLIs (`~/.pi/agent/mcp.json` and friends) at startup, so start the dev server before opening a new workbench session.
