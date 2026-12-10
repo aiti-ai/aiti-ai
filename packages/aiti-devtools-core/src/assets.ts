@@ -7,13 +7,17 @@
  */
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import type { StaticFile } from "./http.ts";
 
 export const ASSET_NAMES = ["aiti-launcher.js", "bridge-client.js", "cockpit.html", "aiwin.js", "host-protocol.js", "pair-client.js"] as const;
 
 /** 读取资产 → 路径映射（键如 /aiti-launcher.js；剥挂载前缀后匹配，同独立桥/connect 语义） */
 export function loadAssets(assetsDir?: string): Record<string, StaticFile> {
-  const dir = assetsDir || new URL("../assets/", import.meta.url).pathname;
+  // A filesystem path, not a URL pathname: `new URL(…).pathname` yields `/C:/…` on Windows and
+  // joining that produces `\C:\…`, so every read failed with ENOENT and a dev server answered 404
+  // for all `/aiti/*` assets. fileURLToPath returns the platform-native path on every system.
+  const dir = assetsDir || fileURLToPath(new URL("../assets/", import.meta.url));
   const out: Record<string, StaticFile> = {};
   for (const name of ASSET_NAMES) {
     try {
