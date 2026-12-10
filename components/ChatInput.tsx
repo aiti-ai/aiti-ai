@@ -1746,7 +1746,7 @@ const ChatInputInner = forwardRef<ChatInputHandle, Props>(function ChatInput({
   // default) + bottom action area (core: camera/files//commands; the composerTools
   // slot supplies the rest))
   const [infoSheetOpen, setInfoSheetOpen] = useState(false);
-  const [infoSheetSections, setInfoSheetSections] = useState<Set<"model" | "thinking" | "tools" | "extStatus" | "extWidgets" | "extFooter">>(new Set());
+  const [infoSheetSections, setInfoSheetSections] = useState<Set<"model" | "thinking" | "permission" | "tools" | "extStatus" | "extWidgets" | "extFooter">>(new Set());
   const [infoSheetBottom, setInfoSheetBottom] = useState(12);
   const [infoSheetMaxHeight, setInfoSheetMaxHeight] = useState(480);
   const queueImportInputRef = useRef<HTMLInputElement>(null);
@@ -6584,6 +6584,27 @@ const ChatInputInner = forwardRef<ChatInputHandle, Props>(function ChatInput({
                   })}
                 </SheetSection>
               )}
+              {/* Permission mode: the desktop strip's dropdown has no room here, so the phone
+                  gets the same surface as a section. Not locked while running — session/set_mode
+                  is a control-plane request the agent accepts mid-turn (same as desktop). */}
+              {onSwitchPermissionMode && sessionCapabilities?.setPermissionMode && (
+                <SheetSection
+                  label={t("chat.sheetPermission")}
+                  summary={permissionModeLabel(permissionMode, permissionModes)}
+                  open={infoSheetSections.has("permission")}
+                  onToggle={() => setInfoSheetSections((s) => { const n = new Set(s); n.has("permission") ? n.delete("permission") : n.add("permission"); return n; })}
+                >
+                  {permissionModeChoices(permissionModes).map((m) => (
+                    <SheetOptionRow
+                      key={m.value}
+                      active={m.value === permissionMode}
+                      label={m.label}
+                      desc={m.hint}
+                      onClick={() => { if (m.value !== permissionMode) void onSwitchPermissionMode(m.value); }}
+                    />
+                  ))}
+                </SheetSection>
+              )}
               {/* Tool preset (locked while running, same as the desktop dropdown) */}
               {onToolPresetChange && !isStreaming && (
                 <SheetSection
@@ -6802,6 +6823,24 @@ const PERMISSION_MODES: Array<{ value: string; label: string }> = [
   { value: "auto", label: "Auto" },
 ];
 
+/** The mode options the composer offers: the agent's own declaration wins (it knows its set —
+ *  ACP hosts announce different ones, qoder has no `plan`), the static table is the fallback. */
+function permissionModeChoices(modes?: Array<{ id: string; name?: string; description?: string }>) {
+  return modes?.length
+    ? modes.map((m) => ({
+      value: m.id,
+      label: m.name || PERMISSION_MODES.find((f) => f.value === m.id)?.label || m.id,
+      hint: m.description,
+    }))
+    : PERMISSION_MODES.map((m) => ({ value: m.value, label: m.label, hint: undefined as string | undefined }));
+}
+
+/** Display label for the mode in effect ("—" when the backend has not reported one). */
+function permissionModeLabel(current: string | undefined, modes?: Array<{ id: string; name?: string; description?: string }>): string {
+  if (!current) return "—";
+  return permissionModeChoices(modes).find((m) => m.value === current)?.label ?? current;
+}
+
 function PermissionModeDropdownInner({ currentMode, modes, onSwitch }: {
   /** Undefined = the backend has not reported a mode (adopted/replayed session); never
    *  pretend it is "default" — that label was the original "it says Default but asks anyway". */
@@ -6828,14 +6867,8 @@ function PermissionModeDropdownInner({ currentMode, modes, onSwitch }: {
     return () => document.removeEventListener("mousedown", handler);
   }, [open]);
 
-  // The declared list wins (an agent knows its own modes: ACP hosts announce different
-  // sets, qoder has no plan entry). No declaration → the static fallback, as before.
-  const options = modes?.length
-    ? modes.map((m) => ({ value: m.id, label: m.name || PERMISSION_MODES.find((f) => f.value === m.id)?.label || m.id, hint: m.description }))
-    : PERMISSION_MODES.map((m) => ({ value: m.value, label: m.label, hint: undefined as string | undefined }));
-  const label = currentMode
-    ? options.find((m) => m.value === currentMode)?.label ?? currentMode
-    : "—";
+  const options = permissionModeChoices(modes);
+  const label = permissionModeLabel(currentMode, modes);
 
   const choose = async (mode: string) => {
     setOpen(false);

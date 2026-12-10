@@ -1216,6 +1216,7 @@ export const koLocale: LocalePlugin = {
     "chat.mShellLocal": "shell · output stays local",
     "chat.queueSuffix": "· queue {count}",
     "chat.sheetModel": "Model",
+    "chat.sheetPermission": "Permission",
     "chat.sheetThinking": "Thinking",
     "chat.sheetTools": "Tools",
     "chat.sheetCompact": "Compact",
