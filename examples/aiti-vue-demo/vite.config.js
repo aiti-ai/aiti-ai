@@ -10,21 +10,21 @@
  * the AI button pointed at `AITI_AI_URL` (default http://127.0.0.1:30141).
  *
  * Set AITI_AI_URL when the workbench runs elsewhere, e.g.:
- *   AITI_AI_URL=http://127.0.0.1:30142/dev/ npm run dev   # dev instance (default)
+ *   AITI_AI_URL=http://127.0.0.1:30142/dev/ npm run dev   # this repo's dev instance
  *   AITI_AI_URL=http://127.0.0.1:20341 npm run dev       # another local instance
  *
- * Note: pi-web only frames origins allowed by its frame-ancestors CSP. Embedding it in an
- * iframe from another origin needs PI_WEB_FRAME_ANCESTORS on that instance; otherwise open
- * the AI window in a standalone popup (the ⧉ button), which is not subject to frame-ancestors.
+ * Note: pi-web only frames origins allowed by its frame-ancestors CSP. The first embedded load
+ * shows pi-web's own allow page in the AI window (one click, optionally remembered); the
+ * alternative is a standalone popup (the ⧉ button), which is not subject to frame-ancestors.
  */
 import { defineConfig } from "vite";
 import vue from "@vitejs/plugin-vue";
 import { aitiDevtools } from "@aiti-ai/aiti-devtools-vite";
 
-// Default: the local pi-web dev instance (basePath /dev). AITI_AI_URL overrides.
-// (30141 was the old pi-web workbench default and is no longer served — pointing there
-//  yields ERR_CONNECTION_REFUSED in the AI window.)
-const AI_URL = process.env.AITI_AI_URL || "http://127.0.0.1:30142/dev/";
+// Default: the local pi-web / aiti-agent workbench on its default port and root basePath —
+// what `npx @aiti-ai/pi-web` and the installer serve. AITI_AI_URL overrides.
+// (30142/dev is this repository's dev instance only; a published install does not serve it.)
+const AI_URL = process.env.AITI_AI_URL || "http://127.0.0.1:30141/";
 
 /** Inject exactly one launcher tag, pointed at the workbench. */
 function launcherTag(aiUrl) {
