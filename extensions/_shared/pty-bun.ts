@@ -6,22 +6,9 @@
  * ships a first-class PTY (`openpty()` on Linux/macOS, ConPTY on Windows) which is what this
  * module wraps.
  *
- * This copy lives with the aiti-cmd runner (the only extension that spawns a PTY itself); the
- * host's own terminal path keeps the twin at lib/pty-bun.ts. Keep the two in step until the
- * adapter moves into a shared package.
- *
- * Reproduces the slice of the node-pty surface the runner uses: `pid`, `onData`, `onExit`
- * (with the signal number the audit log renders), `write`, `resize`, `kill`.
+ * The shim only reproduces the slice of the node-pty surface used by lib/terminal-manager.ts:
+ * `pid`, `onData`, `onExit`, `write`, `resize`, `kill`.
  */
-
-/** POSIX signal numbers, the shape node-pty reports in `onExit`. */
-const SIGNAL_NUMBERS: Record<string, number> = {
-  SIGHUP: 1, SIGINT: 2, SIGQUIT: 3, SIGILL: 4, SIGTRAP: 5, SIGABRT: 6, SIGBUS: 7,
-  SIGFPE: 8, SIGKILL: 9, SIGUSR1: 10, SIGSEGV: 11, SIGUSR2: 12, SIGPIPE: 13,
-  SIGALRM: 14, SIGTERM: 15, SIGCHLD: 17, SIGCONT: 18, SIGSTOP: 19, SIGTSTP: 20,
-  SIGTTIN: 21, SIGTTOU: 22, SIGURG: 23, SIGXCPU: 24, SIGXFSZ: 25, SIGVTALRM: 26,
-  SIGPROF: 27, SIGWINCH: 28, SIGIO: 29, SIGPWR: 30, SIGSYS: 31,
-};
 
 /** node-pty `IExitEvent` subset we pass to listeners. */
 export interface PtyExitEvent {
@@ -141,9 +128,7 @@ export function spawnBunPty(file: string, args: string[], options: BunPtySpawnOp
     // Flush whatever the streaming decoder still holds before announcing the exit.
     emitData(decoder.decode());
     finished = true;
-    // node-pty reports the signal as a number; Bun only has the name.
-    const signal = proc.signalCode ? SIGNAL_NUMBERS[proc.signalCode] ?? 0 : 0;
-    exitEvent = { exitCode: code, signal };
+    exitEvent = { exitCode: code };
     // A finished process leaves its PTY pair open; without this every terminal leaks four fds.
     if (!terminal.closed) terminal.close();
     for (const listener of exitListeners) listener(exitEvent);

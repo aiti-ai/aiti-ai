@@ -1,6 +1,6 @@
 {
   "name": "@aiti-ai/ext-shared",
-  "version": "0.1.42",
+  "version": "0.1.43",
   "type": "module",
   "description": "pi-web extension shared layer (_shared packaged in place) — per-file exposure via exports subpaths",
   "exports": {
@@ -73,7 +73,8 @@
     "./git-ops-client/graph-art": "./git-ops-client/graph-art.tsx",
     "./git-ops-client/graph-lanes": "./git-ops-client/graph-lanes.mjs",
     "./git-ops-client/graph-view": "./git-ops-client/graph-view.tsx",
-    "./git-ops-client/i18n": "./git-ops-client/i18n.mjs"
+    "./git-ops-client/i18n": "./git-ops-client/i18n.mjs",
+    "./pty-bun": "./pty-bun.ts"
   },
   "license": "MIT",
   "aitiExtProtocol": "1.0",
