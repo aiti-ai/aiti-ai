@@ -338,10 +338,12 @@ export class ExtRegistryImpl {
   /** Latch: at most one shared-layer heal per process until a fully green loadAll resets it. */
   private sharedHealAttempted = false;
   /**
-   * Reconcile-marker snapshot the last loadAll scanned with (key + how many bundled
-   * extensions it had to skip). The npm install runs fire-and-forget while the server
-   * boots, so a first run finishes AFTER this scan — `applyLateBundledReconcile()`
-   * compares against this to know a reload would now find the missing deps.
+   * Reconcile-marker snapshot the last loadAll scanned with — the marker as it stood
+   * when the scan started, plus how many bundled extensions that scan had to skip.
+   * The npm install runs fire-and-forget while the server boots, so a first run
+   * finishes AFTER this scan — `applyLateBundledReconcile()` compares against this to
+   * know a reload would now find the missing deps. Reading it at the end of the scan
+   * instead would hide an install that landed during the scan (key == key).
    */
   private bundledScanMarker: { key: string; skipped: number } | null = null;
   private lateReconcileReload: Promise<boolean> | null = null;
@@ -737,6 +739,20 @@ export class ExtRegistryImpl {
     this.candidates.clear();
     this.pkgDescriptions.clear();
 
+    // Reconcile-marker snapshot taken BEFORE anything is imported. Step 2 probes
+    // multi-source candidates by importing their entries and step 3 loads every
+    // winner, so a dependency install that finishes while this scan runs has to
+    // look "newer than the scan" to applyLateBundledReconcile() — that comparison
+    // is what triggers its one-shot reload. Reading the marker after the loop
+    // instead masked exactly that race: the scan started at boot against the
+    // pre-install node_modules, the fire-and-forget reconcile rewrote the marker
+    // mid-load, the post-loop read saw the new key, and the bundled extensions
+    // that had failed on the not-yet-installed deps stayed skipped until a manual
+    // reload (2026-12-10: node_modules landing 11 s after boot left session-manager,
+    // aiti-git-trace, aiti-qoder-agent and aiti-pi-agent out of the registry, so the
+    // session manager's sidebar takeover never materialized).
+    const reconcileAtScanStart = readBundledReconcileStatus();
+
     // 1) Collect candidates: directory roots first (root-priority order), then the
     //    pi-plugin tier (web extensions shipped in installed pi packages). Array
     //    order per id = root priority for version ties.
@@ -957,10 +973,10 @@ export class ExtRegistryImpl {
     if (skippedBundled.length > 0) {
       console.info(`[ext] bundled baseline: ${skippedBundled.length} unavailable extension(s) skipped silently (best-effort tier — source-repo form has no dist/deps): ${skippedBundled.join(", ")}`);
     }
-    {
-      const marker = readBundledReconcileStatus();
-      this.bundledScanMarker = { key: marker ? `${marker.fingerprint ?? ""}@${marker.at ?? ""}` : "", skipped: skippedBundled.length };
-    }
+    this.bundledScanMarker = {
+      key: reconcileAtScanStart ? `${reconcileAtScanStart.fingerprint ?? ""}@${reconcileAtScanStart.at ?? ""}` : "",
+      skipped: skippedBundled.length,
+    };
     // [lazy loading v2] lazy-flag static diagnostics (non-blocking):
     // clientImmediately:false with no ui[slot][] item declarations at all →
     // materializes on first render of an always-mounted slot, or never
