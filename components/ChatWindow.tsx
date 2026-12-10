@@ -53,6 +53,9 @@ import { buildFileAtMentionsText } from "@/lib/file-fuzzy";
 import type { FileLinkTarget } from "@/lib/file-links";
 import type { SessionReferenceTarget } from "@/lib/session-reference-target";
 import { MessageView, estimateTokens } from "./MessageView.tsx";
+import { SessionStallDialog, SessionStallHint } from "./SessionStallHint.tsx";
+import { runningToolCommand, STALL_SNOOZE_MS } from "@/lib/stall-detection";
+import { killRunningToolCommand } from "@/lib/tool-command-kill-client";
 import { UpdateStatusPill } from "./UpdateCenterDialog";
 import { getExtClientService } from "./ExtSlots.tsx";
 import { SessionRequestCardHost } from "./SessionRequestSlot.tsx";
@@ -553,6 +556,7 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
     slashCommands, slashCommandsLoading, queuedMessages, sessionTasks,
     pendingRecovery, recoveryIsImport, resolveRecovery, exportQueueData, importQueueData, stageImport, moveQueuedMessage, convertQueuedMessage, recallQueuedMessage, requeueAt, removeQueuedMessage, queueTrash, restoreQueueItem, purgeQueueTrash, trashComposerInput, restoreComposerTrash,
     notices, extensionDialog, waitingExtensionDialogCount, waitingCustomUis, longLivedCustomUis, extensionStatuses, extensionWidgets, respondToExtensionUi, sendExtensionCustomInput, setNoticePaused, dismissNotice,
+    permissionRequest, interactionRequest, providerHeadersRequest,
     webCardWaits, webCardSources, webCardFallbacks, webCardsRevision, answerWebCard, messageWebCard, fallBackWebCard, commandSessionId,
     sessionAlive,
     switchPermissionMode, sessionCapabilities, backendSource, backendUsage, refreshBackendUsage,
@@ -563,12 +567,13 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
     savedDefaultThinkingLevel,
     agentPhase,
     runStartedAtRef,
+    lastAgentActivityRef,
     isNew,
     sessionIdRef, messagesEndRef, scrollContainerRef, userScrolledAwayRef,
     lastUserMsgRef, promptAnchorActive,
     editEntryId, cancelEdit,
     showScrollToBottom,
-    handleSend, handleAbort, startSideChat, handleFork, forkSessionCopy, forkIntoCwd, handleNavigate: handleNavigateLive, handleEditFromStartSend, handleModelChange,
+    handleSend, handleAbort, handleRestartStuckSession, startSideChat, handleFork, forkSessionCopy, forkIntoCwd, handleNavigate: handleNavigateLive, handleEditFromStartSend, handleModelChange,
     handleCompact, handleSteer, handleFollowUp, handlePromptWithStreamingBehavior, handleAbortCompaction,
     dismissCompactError,
     refreshSessionStats,
@@ -620,6 +625,9 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
     return () => onLongLivedUiFeed(null);
   }, [panel, longLivedUiFeed, onLongLivedUiFeed]);
   const extensionUiWaiting = Boolean(extensionDialog || extensionCustomUi || webCardWaits.size > 0);
+  /** The agent is parked on a person (approval card, extension dialog, session request): the quiet hint would be wrong. */
+  const agentAwaitingUser = extensionUiWaiting
+    || Boolean(permissionRequest || interactionRequest || providerHeadersRequest || sessionRequest);
 
   // FX rates: only subscribe/fetch when the floating bar actually has a USD cost to show (/api/fx is pulled on demand).
   useMoneySynced((backendUsage?.costUsd ?? 0) > 0);
@@ -1073,6 +1081,55 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
     await handleSend(message, images, files);
   }, [handleEditFromStartSend, handleSend]);
   const [recoveryDismissed, setRecoveryDismissed] = useState(false);
+  /** Stall hint: the dialog's open state and the "keep waiting" silence (the chip hides until it ends). */
+  const [stallOpen, setStallOpen] = useState(false);
+  const [stallSnoozedUntil, setStallSnoozedUntil] = useState(0);
+  const runningCommand = useMemo(() => runningToolCommand(agentPhase, messages), [agentPhase, messages]);
+  const stallPhaseText = useMemo(
+    () => phaseLabel(agentPhase, t, isCompacting, (queuedMessages?.steering.length ?? 0) + (queuedMessages?.followUp.length ?? 0)) ?? t("chat.runningCommand"),
+    [agentPhase, t, isCompacting, queuedMessages],
+  );
+  const handleStallKeepWaiting = useCallback(() => {
+    setStallSnoozedUntil(Date.now() + STALL_SNOOZE_MS);
+    setStallOpen(false);
+  }, []);
+  const handleStallStopCommand = useCallback(async () => {
+    const sid = sessionIdRef.current ?? session?.id ?? "";
+    const command = runningCommand;
+    if (!sid || !command) return { ok: false, error: t("chat.stallActionFailed") };
+    const clock = toolClocks?.get(command.toolCallId);
+    const elapsedMs = clock && "startedAt" in clock ? Math.max(0, performance.now() - clock.startedAt) : undefined;
+    const outcome = await killRunningToolCommand(sid, {
+      toolCallId: command.toolCallId,
+      command: command.command ?? "",
+      ...(elapsedMs !== undefined ? { elapsedMs } : {}),
+    });
+    if (outcome.ok) {
+      addNotice({ type: "info", message: t("chat.stallStoppedCommand") });
+      return { ok: true };
+    }
+    return { ok: false, error: t("chat.stallStopFailed", { error: outcome.message ?? outcome.reason }) };
+  }, [addNotice, runningCommand, session?.id, sessionIdRef, t, toolClocks]);
+  const handleStallStopRun = useCallback(async () => {
+    await handleAbort();
+    addNotice({ type: "info", message: t("chat.stallStoppedRun") });
+    return { ok: true };
+  }, [addNotice, handleAbort, t]);
+  const handleStallRestart = useCallback(async () => {
+    const outcome = await handleRestartStuckSession();
+    if (outcome.ok) {
+      addNotice({ type: "info", message: t("chat.stallRestarted") });
+      return { ok: true };
+    }
+    return {
+      ok: false,
+      error: outcome.reason === "tui_bridge"
+        ? t("chat.stallTuiOwned")
+        : outcome.message
+          ? t("chat.stallRestartFailed", { error: outcome.message })
+          : t("chat.stallActionFailed"),
+    };
+  }, [addNotice, handleRestartStuckSession, t]);
   /** "Continue" button: appears once the AI has fully stopped (no streaming) — clicking
    *  quickly sends a "continue" message to keep the agent running.
    *  Visible only while the agent is idle (ChatInput renders it only in the non-streaming
@@ -2369,6 +2426,21 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
       )}
 
 
+      <SessionStallDialog
+        open={stallOpen}
+        sessionId={sessionIdRef.current ?? session?.id ?? ""}
+        phaseText={stallPhaseText}
+        running={agentRunning && !settling}
+        command={runningCommand}
+        runStartedAt={runStartedAtRef.current}
+        lastActivityAt={lastAgentActivityRef}
+        onClose={() => setStallOpen(false)}
+        onKeepWaiting={handleStallKeepWaiting}
+        onStopCommand={handleStallStopCommand}
+        onStopRun={handleStallStopRun}
+        onRestart={handleStallRestart}
+      />
+
       <div
         style={{
           position: "absolute",
@@ -2738,6 +2810,16 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
                     {phaseLabel(agentPhase, t, isCompacting, (queuedMessages?.steering.length ?? 0) + (queuedMessages?.followUp.length ?? 0))}
                     {runStartedAtRef.current !== null && <ElapsedBadge startedAt={runStartedAtRef.current} />}
                   </span>
+                )}
+                {!settling && (
+                  <SessionStallHint
+                    running={agentRunning}
+                    runStartedAt={runStartedAtRef.current}
+                    lastActivityAt={lastAgentActivityRef}
+                    snoozedUntil={stallSnoozedUntil}
+                    awaitingUser={agentAwaitingUser}
+                    onOpen={() => setStallOpen(true)}
+                  />
                 )}
               </div>
             )}
