@@ -89,7 +89,7 @@ test("图片浮层：单例 + data-ext-float 契约（拖拽/小屏全屏/遮罩
   assert.match(messageViewerSrc, /estimateDataUrlBytes/);
   assert.match(messageViewerSrc, /downloadName/);
   // 单例：模块级 current 替换 + present("float")/useGate 门控
-  assert.match(messageViewerSrc, /current = \{ src, alt: options\?\.alt \};/);
+  assert.match(messageViewerSrc, /current = \{ src, alt: options\?\.alt, gallery \};/);
   assert.match(messageViewerSrc, /present\(FLOAT_KEY, "float"\)/); // 默认浮窗（present "float"，非 openFloat 的 "open" 语义）
   assert.match(messageViewerSrc, /useGate\(FLOAT_KEY, "float"\)/);
   assert.match(messageViewerSrc, /data-ext-float="1"/);
@@ -113,6 +113,29 @@ test("图片浮层：单例 + data-ext-float 契约（拖拽/小屏全屏/遮罩
   // ESC 关闭（window capture，仅开窗期间，不落入宿主全局快捷键）
   assert.match(messageViewerSrc, /e\.key !== "Escape"/);
   assert.match(messageViewerSrc, /addEventListener\("keydown", onKey, true\)/);
+});
+
+test("图片浮层：会话图片序列导航（gallery 透传 / 上下张 / 键盘 / 计数）", () => {
+  // Host-computed sequence (the viewer never reads the transcript model itself)
+  assert.match(messageViewerSrc, /export type GalleryItem = \{/);
+  assert.match(messageViewerSrc, /messageIndex: number/);
+  assert.match(messageViewerSrc, /export type GalleryPayload = \{ items: readonly GalleryItem\[\]; index: number \}/);
+  assert.match(messageViewerSrc, /options\.gallery\.index >= 0 && options\.gallery\.items\.length > 1/);
+  // Stepping: move the single current image through the sequence, both faces share the nav overlay
+  assert.match(messageViewerSrc, /function stepImage\(delta: -1 \| 1\)/);
+  assert.match(messageViewerSrc, /gallery\.index \+ delta/);
+  assert.match(messageViewerSrc, /function GalleryNav\(/);
+  assert.match(messageViewerSrc, /<GalleryNav img=\{img\} \/>/);
+  // Bounds: first/last image disables the matching arrow (no wrap-around)
+  assert.match(messageViewerSrc, /gallery\.index <= 0/);
+  assert.match(messageViewerSrc, /gallery\.index >= gallery\.items\.length - 1/);
+  // Keyboard ←/→ while open, inputs/editable areas keep their keys
+  assert.match(messageViewerSrc, /stepImage\(e\.key === "ArrowLeft" \? -1 : 1\)/);
+  assert.match(messageViewerSrc, /useGalleryArrowKeys\(open && !!img\)/g);
+  // Counter + message number
+  assert.match(messageViewerSrc, /t\("消息 #\{n\}", \{ n: item\.messageIndex \+ 1 \}\)/);
+  assert.match(indexSrc, /"消息 #\{n\}": "消息 #\{n\}"/);
+  assert.match(indexSrc, /"消息 #\{n\}": "Message #\{n\}"/);
 });
 
 test("entry 挂 openImagePreview + dialogs 浮层注册 + index 静态声明（imageViewer 已退役）", () => {

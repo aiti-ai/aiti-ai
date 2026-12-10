@@ -1,6 +1,14 @@
 "use client";
 
 import { ensureExtMaterialized } from "./ExtSlots.tsx";
+import type { GalleryImage } from "@/lib/message-image-gallery";
+
+/** One page's image sequence plus the clicked position, computed by the host. */
+export interface ImageGalleryPayload {
+  items: readonly GalleryImage[];
+  /** Index of the clicked image; -1 = not found (the viewer then offers no step buttons). */
+  index: number;
+}
 
 /**
  * Host bridge from message/composer/markdown images to the file-editor
@@ -20,7 +28,7 @@ import { ensureExtMaterialized } from "./ExtSlots.tsx";
  */
 export async function openImageInEditorViewer(
   src: string,
-  options?: { alt?: string },
+  options?: { alt?: string; gallery?: ImageGalleryPayload },
 ): Promise<boolean> {
   if (!src) return false;
   try {
@@ -29,7 +37,7 @@ export async function openImageInEditorViewer(
       new Promise((resolve) => setTimeout(resolve, 1500)),
     ]);
     const ed = (window as unknown as {
-      __aitiEditor?: { openImagePreview?: (src: string, options?: { alt?: string }) => boolean };
+      __aitiEditor?: { openImagePreview?: (src: string, options?: { alt?: string; gallery?: ImageGalleryPayload }) => boolean };
     }).__aitiEditor;
     if (typeof ed?.openImagePreview === "function") {
       return ed.openImagePreview(src, options) !== false;
