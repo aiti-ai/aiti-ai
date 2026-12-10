@@ -845,9 +845,12 @@ function ExtManContent(): any {
   // `Cannot access 'registryById' before initialization` on first panel render).
   const orderedIds = sortedLocalIds(status, isUpdatable);
   const localIdsAll = orderedIds.filter((id) => !hasQuery || localMatches(id, status.extensions[id], q.trim()));
-  const onlineHits = hasQuery
-    ? regExts.filter((ext: any) => onlineMatches(ext, q.trim()) && !(status && status.extensions[ext.id]))
-    : [];
+  // Online rows (catalog entries not installed here) stay visible without a query too — the group used
+  // to be search-only, which hid every installable extension until the user typed something.
+  const installedIds: Record<string, true> = {};
+  for (const id of Object.keys((status && status.extensions) || {})) installedIds[id] = true;
+  const onlineHits = regExts.filter((ext: any) =>
+    ext && ext.id && !installedIds[ext.id] && (!hasQuery || onlineMatches(ext, q.trim())));
   const updateIds = orderedIds.filter(isUpdatable);
   const localIds = state.updateFilter ? localIdsAll.filter((id) => updateIds.indexOf(id) >= 0) : localIdsAll;
 
@@ -1210,16 +1213,21 @@ function ExtManContent(): any {
                       </div>
                     );
                   }),
-                  /* ③ 在线（搜索命中且未安装） */
-                  hasQuery && ((state.registryError && !state.registryData) ? (
-                    <div key="reg-err" style={{ padding: "8px 8px", fontSize: 11, color: "#d97706" }}>
-                      {t("ext.registryFailed")}: {state.registryError}
-                    </div>
+                  /* ③ Online rows (not installed): whole catalog without a query, query-filtered while searching */
+                  !state.updateFilter && ((state.registryError && !state.registryData) ? (
+                    /* No error row without a query: a registry failure must not pollute the default list */
+                    hasQuery && (
+                      <div key="reg-err" style={{ padding: "8px 8px", fontSize: 11, color: "#d97706" }}>
+                        {t("ext.registryFailed")}: {state.registryError}
+                      </div>
+                    )
                   ) : !state.registryData ? (
-                    <div key="reg-loading" style={{ padding: "8px 8px", fontSize: 11, color: "var(--text-muted)" }}>…</div>
+                    hasQuery && (
+                      <div key="reg-loading" style={{ padding: "8px 8px", fontSize: 11, color: "var(--text-muted)" }}>…</div>
+                    )
                   ) : [
                     onlineHits.length > 0 && (
-                      <div key="online-h" style={{ padding: "10px 8px 3px", fontSize: 10, fontWeight: 600, color: "var(--text-dim)", textTransform: "uppercase", borderTop: "1px solid var(--border)", marginTop: 6 }}>{t("ext.onlineResults")}</div>
+                      <div key="online-h" style={{ padding: "10px 8px 3px", fontSize: 10, fontWeight: 600, color: "var(--text-dim)", textTransform: "uppercase", borderTop: "1px solid var(--border)", marginTop: 6 }}>{hasQuery ? t("ext.onlineResults") : t("ext.onlineAvailable", { count: String(onlineHits.length) })}</div>
                     ),
                     ...onlineHits.map((ext: any) => {
                       const isSel = rowSelected("online", ext.id);
@@ -2257,7 +2265,7 @@ export function ExtManDockFace(props: any) {
   useEffect(() => subscribeAll(() => force((v) => v + 1)), []);
   setCurrentSession(props ? props.currentSession : null);
   // 挂载即拉数据（SidebarFooterButton 入口外的路径——如偏好直达停靠——也有数据）
-  useEffect(() => { if (docked) { void refreshStatus(); void refreshTrusted(); void loadUpdates(); syncLoader(); } }, [docked]);
+  useEffect(() => { if (docked) { void refreshStatus(); void refreshTrusted(); void loadUpdates(); void loadRegistry(); syncLoader(); } }, [docked]);
   if (!docked) return null;
   return (
     <DockBody itemKey={EXTMAN_KEY} zone="right-panel" title={t("ext.title")} chrome="tab"
@@ -2311,6 +2319,7 @@ export function openExtmanPanel(): void {
   void refreshStatus();
   void refreshTrusted();
   void loadUpdates(); // npm 更新检查（打开面板查一次，非轮询）
+  void loadRegistry(); // online catalog (uninstalled rows show at the list bottom without a search)
   syncLoader();
 }
 
