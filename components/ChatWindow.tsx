@@ -18,7 +18,7 @@ import { normalizeCustomPanelLines, stripAnsi, TUI_CURSOR_MARKER_RE } from "@/li
 import { splitNoticeLinks, splitNoticeText } from "@/lib/notice-text";
 import { EXTENSION_DIALOG_BASE_WIDTH, fitExtensionDialogWidth } from "@/lib/extension-dialog-fit";
 import { apiUrl, withBasePath } from "@/lib/base-path";
-import { collectMessageImages, type GalleryImage } from "@/lib/message-image-gallery";
+import { collectMessageImages, LOCATE_MESSAGE_EVENT, type GalleryImage, type LocateMessageDetail } from "@/lib/message-image-gallery";
 import { ImageGalleryProvider } from "./ImageGalleryContext.tsx";
 import { remapColdEntryId, type ColdMessageView } from "@/lib/cold-entry-remap";
 import { COLD_DIRECT_PREF_EVENT, getColdDirectPref } from "@/lib/cold-start-pref";
@@ -1301,6 +1301,54 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
   useEffect(() => {
     forgetRequestedCursor(requestedCursorRef, historyCursor);
   }, [historyCursor]);
+  // Image viewer → "locate this image's message": the viewer dispatches LOCATE_MESSAGE_EVENT and
+  // closes; the chat scrolls (pulling older history pages when needed) and flashes the image.
+  const [pendingLocate, setPendingLocate] = useState<LocateMessageDetail | null>(null);
+  const entryIdsRef = useRef(entryIds);
+  entryIdsRef.current = entryIds;
+  const locatePagesRef = useRef(0);
+  useEffect(() => {
+    const onLocate = (event: Event) => {
+      const detail = (event as CustomEvent<LocateMessageDetail>).detail;
+      if (!detail?.entryId) return;
+      // Main and panel chats both listen; only the one showing this transcript answers.
+      if (!entryIdsRef.current.includes(detail.entryId)) return;
+      locatePagesRef.current = 0;
+      setPendingLocate(detail);
+    };
+    window.addEventListener(LOCATE_MESSAGE_EVENT, onLocate);
+    return () => window.removeEventListener(LOCATE_MESSAGE_EVENT, onLocate);
+  }, []);
+  useLayoutEffect(() => {
+    if (!pendingLocate) return;
+    const entryId = pendingLocate.entryId;
+    if (!entryIds.includes(entryId)) {
+      // Older than the loaded history: pull pages until the message shows up (bounded).
+      if (!hasEarlierMessages || !historyCursor || loadingOlderRef.current || locatePagesRef.current >= 5) {
+        setPendingLocate(null);
+        return;
+      }
+      locatePagesRef.current += 1;
+      loadingOlderRef.current = true;
+      void loadOlderPage(session?.id ?? sessionIdRef.current ?? "", historyCursor, { tail: 200 })
+        .finally(() => { loadingOlderRef.current = false; });
+      return; // entryIds refresh → this effect runs again
+    }
+    const el = scrollContainerRef.current?.querySelector<HTMLElement>(`[data-entry-id="${CSS.escape(entryId)}"]`);
+    if (!el) return; // painted on the next render
+    setPendingLocate(null);
+    // Tool-result rows are zero-height wrappers (their images render inside the assistant
+    // card): land on the card so the scroll target is visible.
+    const target = el.offsetHeight > 0 ? el : (el.previousElementSibling as HTMLElement | null) ?? el;
+    const image = pendingLocate.src
+      ? Array.from(el.querySelectorAll("img")).find((node) => node.getAttribute("src") === pendingLocate.src) ?? null
+      : null;
+    scrollToMessage(image ?? target);
+    (image ?? target).animate([
+      { outline: "2px solid var(--accent)", outlineOffset: "3px", borderRadius: "8px" },
+      { outline: "2px solid transparent", outlineOffset: "3px", borderRadius: "8px" },
+    ], { duration: 1800, easing: "ease-out" });
+  }, [pendingLocate, entryIds, hasEarlierMessages, historyCursor, loadOlderPage, session?.id, sessionIdRef, scrollContainerRef, scrollToMessage]);
 
   useLayoutEffect(() => {
     const sessionId = session?.id;

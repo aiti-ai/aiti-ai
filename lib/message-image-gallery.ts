@@ -15,6 +15,19 @@ import { isHiddenCustomMessage } from "./message-display.ts";
 
 export type GalleryImageRole = "user" | "custom" | "toolResult";
 
+/**
+ * Cross-bundle event: the image viewer (aiti-editor) asks the chat window to scroll to the
+ * message that carries an image ("locate"). Same literal in the extension's bundle.
+ */
+export const LOCATE_MESSAGE_EVENT = "aiti-editor:locate-message";
+
+/** Event payload: the message's entry id plus the clicked image (for a precise highlight). */
+export interface LocateMessageDetail {
+  entryId: string;
+  src?: string;
+  imageIndex?: number;
+}
+
 export interface GalleryImage {
   /** Stable identity within one collection pass. */
   key: string;

@@ -52,6 +52,10 @@ export type GalleryItem = {
 export type GalleryPayload = { items: readonly GalleryItem[]; index: number };
 
 let current: CurrentImage | null = null;
+
+/** Cross-bundle contract: ask the chat to scroll to the message carrying this image. Host side
+ *  listens on the same name in ChatWindow (lib/message-image-gallery.ts owns the constant). */
+const LOCATE_MESSAGE_EVENT = "aiti-editor:locate-message";
 const listeners = new Set<() => void>();
 function emit(): void {
   for (const l of listeners) { try { l(); } catch { /* 单个订阅异常不影响其它 */ } }
@@ -117,11 +121,26 @@ function useGalleryArrowKeys(active: boolean): void {
   }, [active]);
 }
 
+/** Close the viewer and ask the chat to scroll to this image's message. */
+function locateCurrentImage(): void {
+  const gallery = current?.gallery;
+  const item = gallery ? gallery.items[gallery.index] : null;
+  if (!item?.entryId) return;
+  try {
+    window.dispatchEvent(new CustomEvent(LOCATE_MESSAGE_EVENT, {
+      detail: { entryId: item.entryId, src: item.src, imageIndex: item.imageIndex },
+    }));
+  } catch { /* the host listener is best-effort */ }
+  closeImagePreview();
+}
+
 /** Left/right step buttons + the position label, shared by the float and dock faces. */
 function GalleryNav({ img }: { img: CurrentImage }) {
   const gallery = img.gallery;
   const label = galleryLabel(img);
   if (!gallery || !label) return null;
+  const item = gallery.items[gallery.index];
+  const canLocate = !!item?.entryId;
   const arrow = (dir: -1 | 1, disabled: boolean) => ({
     position: "absolute" as const, top: "50%", transform: "translateY(-50%)",
     left: dir < 0 ? 12 : undefined, right: dir > 0 ? 12 : undefined,
@@ -131,17 +150,32 @@ function GalleryNav({ img }: { img: CurrentImage }) {
     cursor: disabled ? "default" : "pointer", opacity: disabled ? 0.25 : 0.85,
     fontFamily: "inherit", padding: 0, zIndex: 6,
   });
+  const chip = {
+    position: "absolute" as const, top: 10, left: "50%", transform: "translateX(-50%)", zIndex: 6,
+    display: "flex", alignItems: "center", gap: 6, pointerEvents: "none" as const,
+  };
+  const locateBtn = {
+    pointerEvents: "auto" as const, display: "inline-flex", alignItems: "center", justifyContent: "center",
+    width: 24, height: 22, padding: 0, border: "1px solid rgba(255,255,255,0.22)", borderRadius: 10,
+    background: "rgba(0,0,0,0.38)", color: "rgba(255,255,255,0.85)", fontSize: 13, lineHeight: 1,
+    cursor: "pointer", fontFamily: "inherit",
+  };
   return (
     <>
       <button type="button" aria-label={t("上一个图片")} title={t("上一个图片")} disabled={gallery.index <= 0}
         onClick={(e) => { e.stopPropagation(); stepImage(-1); }} style={arrow(-1, gallery.index <= 0)}>‹</button>
       <button type="button" aria-label={t("下一个图片")} title={t("下一个图片")} disabled={gallery.index >= gallery.items.length - 1}
         onClick={(e) => { e.stopPropagation(); stepImage(1); }} style={arrow(1, gallery.index >= gallery.items.length - 1)}>›</button>
-      <span style={{ position: "absolute", top: 10, left: "50%", transform: "translateX(-50%)", zIndex: 6, pointerEvents: "none",
-          color: "rgba(255,255,255,0.78)", fontSize: 11, fontFamily: "var(--font-mono, ui-monospace, monospace)",
-          background: "rgba(0,0,0,0.38)", padding: "2px 8px", borderRadius: 10, whiteSpace: "nowrap" }}>
-        {label}
-      </span>
+      <div style={chip}>
+        {canLocate ? (
+          <button type="button" aria-label={t("定位到消息")} title={t("定位到消息")}
+            onClick={(e) => { e.stopPropagation(); locateCurrentImage(); }} style={locateBtn}>⌖</button>
+        ) : null}
+        <span style={{ color: "rgba(255,255,255,0.78)", fontSize: 11, fontFamily: "var(--font-mono, ui-monospace, monospace)",
+            background: "rgba(0,0,0,0.38)", padding: "2px 8px", borderRadius: 10, whiteSpace: "nowrap" }}>
+          {label}
+        </span>
+      </div>
     </>
   );
 }
