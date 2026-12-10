@@ -36,12 +36,22 @@ dev server 启动时会把本页的 MCP 端点注册给已安装的 agent（`~/.
 它拉起 dev server 并暴露它监听的端口，**默认前面就挂着认证网关**，Ctrl-C 时连同整棵
 子进程树一起收掉。
 
-**1. 先建用户**（否则谁也登录不进去）：
+**1. 先建用户** —— 面板本身就要登录：
 
 ```bash
-npm run sts:ui       # 网页管理界面 → http://127.0.0.1:4181，Users 里加一个 portal 用户
-# 或：npx sts auth user add demo --password 'DemoPass123!' --site default
+npm run sts:ui       # 网页管理界面 → http://127.0.0.1:4181
 ```
+
+管理面板默认在登录门后面（它能建用户、改密码），首次访问会重定向到 portal 登录页。全新安装时网关
+启动会打印 **break-glass** 账号（也存在 `~/.config/service-tunnels/initial-user.txt`），用它完成首次
+登录，然后打开 **Users** 加一个真实用户。命令行等价做法：
+
+```bash
+npx sts auth user add demo --password 'DemoPass123!' --site default
+```
+
+真实用户一旦存在，break-glass 账号立即失效。面板与被暴露应用共用同一套用户库，但 cookie 按 host
+隔离，所以两处各登录一次。只有在单用户机器上才考虑 `npm run sts:ui -- --auth none` 关掉认证门。
 
 **2. 暴露：**
 
