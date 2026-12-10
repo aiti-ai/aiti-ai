@@ -331,6 +331,15 @@ export type HandleFileAttachment = {
   filename?: string;
 };
 
+/** A permission mode a backend declares (the composer dropdown's list). */
+export type PermissionModeInfo = {
+  /** CC-family mode id (default/acceptEdits/plan/dontAsk/bypassPermissions/auto). */
+  id: string;
+  /** Display name; the frontend falls back to a label per known id. */
+  name?: string;
+  description?: string;
+};
+
 /** Selectable model (mirrors cc-connect's ModelOption: name+desc+alias). */
 export type HandleModelOption = {
   id: string;
@@ -705,6 +714,20 @@ export interface SessionHandle {
    * @capability setPermissionMode
    */
   setPermissionMode?(mode: string): Promise<boolean>;
+  /**
+   * Permission modes this backend declares (the UI's mode list). Presence-based, not
+   * capability-gated: a backend that can switch modes but knows only its own ids still
+   * answers with them; absent = the frontend falls back to its static list.
+   * Ids are CC-family names (default/acceptEdits/plan/dontAsk/bypassPermissions/auto) —
+   * ACP-family backends map their own modeIds at the extension boundary.
+   */
+  getPermissionModes?(): PermissionModeInfo[];
+  /**
+   * The mode in effect right now, if the backend knows it (spawn args, last set_mode echo).
+   * Presence-based like getPermissionModes: the frontend's dropdown label reads it, and a
+   * backend without it keeps showing the default label.
+   */
+  getPermissionMode?(): string | undefined;
 }
 
 // ============================================================================

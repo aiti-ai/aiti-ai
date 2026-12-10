@@ -13,52 +13,16 @@
  *   旧实现 `Number(id)||id` 把 0 退化成字符串 "0"，cbc 不认导致永久挂起）。
  */
 
-export interface AcpPermissionOptionLike {
-  kind?: unknown;
-  optionId?: unknown;
-  name?: unknown;
-}
-
-export interface PickedPermissionOptions {
-  allowAlways?: AcpPermissionOptionLike;
-  allowOnce?: AcpPermissionOptionLike;
-  /** 自动/人工允许时选用的选项：allow_always 优先（记住选择、后续少问） */
-  allowOpt?: AcpPermissionOptionLike;
-  rejectOnce?: AcpPermissionOptionLike;
-  rejectAlways?: AcpPermissionOptionLike;
-  /** 人工拒绝时选用的选项：reject_once 优先 */
-  denyOpt?: AcpPermissionOptionLike;
-}
-
-/** 从 options 中挑选允许/拒绝候选（kind 精确匹配；顺序无关）。 */
-export function pickPermissionOptions(options: AcpPermissionOptionLike[]): PickedPermissionOptions {
-  const list = Array.isArray(options) ? options.filter((o) => o && typeof o === "object") : [];
-  const byKind = (kind: string) => list.find((o) => o.kind === kind);
-  const allowAlways = byKind("allow_always");
-  const allowOnce = byKind("allow_once");
-  const rejectOnce = byKind("reject_once");
-  const rejectAlways = byKind("reject_always");
-  return {
-    allowAlways,
-    allowOnce,
-    allowOpt: allowAlways ?? allowOnce,
-    rejectOnce,
-    rejectAlways,
-    denyOpt: rejectOnce ?? rejectAlways,
-  };
-}
-
-/** no-ask 模式偏好（按 agent 宣告的 availableModes 取第一个存在的；无则不切，靠自动应答兜底）。 */
-export const TRUST_MODE_PREFERENCE = ["bypassPermissions", "fullAccess", "yolo"] as const;
-
-export function chooseTrustMode(availableModes: Array<{ id?: unknown }>): string | undefined {
-  const ids = new Set(
-    (Array.isArray(availableModes) ? availableModes : [])
-      .map((m) => (m && typeof m === "object" ? m.id : undefined))
-      .filter((v): v is string => typeof v === "string" && v.length > 0),
-  );
-  return TRUST_MODE_PREFERENCE.find((m) => ids.has(m));
-}
+// Option picking and trust-mode choice live in the shared layer (both are backend-agnostic
+// and qoder-class drivers need the same decisions); re-exported here so this extension's
+// internal imports keep one entry point for its own permission logic.
+export {
+  pickPermissionOptions,
+  chooseTrustMode,
+  TRUST_MODE_PREFERENCE,
+  type AcpPermissionOptionLike,
+  type PickedPermissionOptions,
+} from "@aiti-ai/ext-shared/permission-policy";
 
 /** allow|ask 策略归一（未知/空 → allow，信任优先）。 */
 export function normalizePolicy(raw: unknown): "allow" | "ask" {

@@ -85,12 +85,26 @@ function collectButtons(node, out = []) {
   return out;
 }
 
+/**
+ * Expand function components into their element output (the react stub never renders, so a
+ * card that delegates a section to a child component — e.g. the session-permission row —
+ * would otherwise read as empty text/buttons).
+ */
+function expand(node) {
+  if (Array.isArray(node)) return node.map(expand);
+  if (node == null || typeof node !== "object") return node;
+  const children = node.props?.children ?? node.children;
+  if (typeof node.type === "function") return expand(node.type({ ...node.props, children }));
+  return { ...node, children: expand(children) };
+}
+
 /** 渲染一张卡：entry 的 render 只产元素（桩不递归组件），拿到 type 再直接调函数组件。 */
 function renderCard(interactionItem, request) {
   const answers = [];
   const respond = async (answer) => { answers.push(answer); return true; };
   const element = interactionItem.render({ request, respond });
-  const tree = typeof element?.type === "function" ? element.type(element.props) : element;
+  const shallow = typeof element?.type === "function" ? element.type(element.props) : element;
+  const tree = expand(shallow);
   return { text: collectText(tree), buttons: collectButtons(tree), answers };
 }
 
@@ -226,4 +240,80 @@ test("ask_user 自由文本：editor 投影 → textarea 预填 prefill；缺 op
     input: { type: "extension_ui_request", id: "ft3", method: "input" },
   });
   assert.match(legacy.text, /Value\?/, "缺 options 不再让整卡崩掉");
+});
+
+// ── session permission row (the mode surface on the cards) ──────────────────────────────
+// The row only exists when the agent declares modes; without them the cards must render
+// exactly as before (that is what keeps local pi and undeclared backends unchanged).
+
+const MODES = [
+  { id: "default", name: "Default" },
+  { id: "bypassPermissions", name: "Bypass" },
+];
+
+test("tool_auth 卡：未声明模式 → 无会话权限行（本地 pi / 无能力后端零变化）", async (t) => {
+  const registered = [];
+  await (await buildEntry(t)).default(makeCtx({}, registered, []));
+  await new Promise((r) => setImmediate(r));
+  const interaction = registered[0].items.find((it) => it.id === "interaction");
+  const { text, buttons } = renderCard(interaction, {
+    requestId: "perm-1", kind: "interaction:tool_auth", family: "interaction",
+    capability: "respondInteraction", toolName: "Bash", input: { command: "ls" },
+  });
+  assert.doesNotMatch(text, /会话权限/);
+  assert.deepEqual(buttons.map((b) => b.label), ["拒绝", "允许"]);
+});
+
+test("tool_auth 卡：声明模式 → 全部允许 = accept+permissionMode；切换模式 = switch_mode 且不答请求", async (t) => {
+  const registered = [];
+  await (await buildEntry(t)).default(makeCtx({}, registered, []));
+  await new Promise((r) => setImmediate(r));
+  const interaction = registered[0].items.find((it) => it.id === "interaction");
+  const { text, buttons, answers } = renderCard(interaction, {
+    requestId: "perm-2", kind: "interaction:tool_auth", family: "interaction",
+    capability: "respondInteraction", toolName: "Bash", input: { command: "ls" },
+    permissionMode: "default", permissionModes: MODES,
+  });
+  assert.match(text, /会话权限：\s*Default/);
+  const allowAll = buttons.find((b) => b.label.includes("全部允许"));
+  assert.ok(allowAll, "信任档可切时必须给出一键放行");
+  await allowAll.onClick();
+  assert.deepEqual(answers.at(-1), { action: "accept", permissionMode: "bypassPermissions" });
+
+  // "switch mode" appears only after the picker opens (two-step, so a stray click cannot
+  // silently change a session-wide setting).
+  const picker = buttons.find((b) => b.label === "切换模式");
+  assert.ok(picker);
+  assert.equal(buttons.filter((b) => b.label === "Bypass").length, 0);
+});
+
+test("permission 卡：声明模式 → 全部允许回传协议 allow optionId（ACP 无 optionId 会退化成取消）", async (t) => {
+  const registered = [];
+  await (await buildEntry(t)).default(makeCtx({}, registered, []));
+  await new Promise((r) => setImmediate(r));
+  const permission = registered[0].items.find((it) => it.id === "permission");
+  const { buttons, answers } = renderCard(permission, {
+    requestId: "req-1", kind: "permission", family: "permission", capability: "respondPermission",
+    toolName: "Bash", input: { command: "ls" },
+    options: [{ optionId: "opt-allow", kind: "allow_once", name: "本次允许" }, { optionId: "opt-deny", kind: "reject_once", name: "拒绝" }],
+    permissionMode: "default", permissionModes: MODES,
+  });
+  const allowAll = buttons.find((b) => b.label.includes("全部允许"));
+  assert.ok(allowAll);
+  await allowAll.onClick();
+  assert.deepEqual(answers.at(-1), { action: "accept", permissionMode: "bypassPermissions", optionId: "opt-allow" });
+});
+
+test("permission 卡：已是信任档 → 不再给「全部允许」（没有可切的目标）", async (t) => {
+  const registered = [];
+  await (await buildEntry(t)).default(makeCtx({}, registered, []));
+  await new Promise((r) => setImmediate(r));
+  const permission = registered[0].items.find((it) => it.id === "permission");
+  const { text, buttons } = renderCard(permission, {
+    requestId: "req-2", kind: "permission", family: "permission", capability: "respondPermission",
+    toolName: "Bash", input: { command: "ls" },
+    permissionMode: "bypassPermissions", permissionModes: MODES,
+  });
+  assert.match(text, /会话权限：\s*Bypass/);
+  assert.equal(buttons.filter((b) => b.label.includes("全部允许")).length, 0);
 });

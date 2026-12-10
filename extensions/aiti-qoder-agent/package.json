@@ -31,7 +31,7 @@
     ]
   },
   "dependencies": {
-    "@aiti-ai/ext-shared": "^0.1.39"
+    "@aiti-ai/ext-shared": "^0.1.41"
   },
   "license": "MIT",
   "contentHash": "6facf61a4bbeea5d",
