@@ -1,6 +1,6 @@
 {
   "name": "@aiti-ai/ext-shared",
-  "version": "0.1.41",
+  "version": "0.1.42",
   "type": "module",
   "description": "pi-web extension shared layer (_shared packaged in place) — per-file exposure via exports subpaths",
   "exports": {
@@ -77,7 +77,7 @@
   },
   "license": "MIT",
   "aitiExtProtocol": "1.0",
-  "contentHash": "40a137e5354b7212",
+  "contentHash": "c316563b885a9c1b",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/aiti-ai/aiti-ai.git",

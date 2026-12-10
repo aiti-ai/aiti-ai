@@ -1,6 +1,6 @@
 {
   "name": "@aiti-ai/aiti-qoder-agent",
-  "version": "0.4.22",
+  "version": "0.4.23",
   "description": "Exclusive Qoder CLI session backend (qodercli/qoderclicn): credits/quota (getUsage), WASM-signed model catalog (listModels), task-list mirror, run-queue management, and plan/permission-mode support.",
   "displayNameI18n": {
     "en": "Qoder Session Backend"
@@ -34,7 +34,7 @@
     "@aiti-ai/ext-shared": "^0.1.41"
   },
   "license": "MIT",
-  "contentHash": "6facf61a4bbeea5d",
+  "contentHash": "1bd68a1440c30458",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/aiti-ai/aiti-ai.git",
