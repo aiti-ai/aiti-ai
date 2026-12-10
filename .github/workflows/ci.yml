@@ -44,7 +44,7 @@ jobs:
       - uses: actions/checkout@v4.4.0
         with:
           persist-credentials: false
-      - uses: oven-sh/setup-bun@v2
+      - uses: oven-sh/setup-bun@v2.2.0
         with:
           bun-version: "1.4.x"
       - run: bun test lib/pty-bun.test.mjs lib/runtime-info.test.mjs
