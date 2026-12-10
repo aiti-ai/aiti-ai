@@ -17,6 +17,7 @@ const eslintConfig = [
       "**/.next-*/**", // any PI_WEB_DIST_DIR variant (.next-dev/.next-aiti/...)
       "**/node_modules/**",
       "dist/**", // local build output (gitignored): extension bundles, offline page assets
+      "examples/*/dist/**", // demo builds (gitignored by each demo's .gitignore; eslint does not read it)
       ".docker-build-context/**", // local docker staging mirror (build.sh assembly; never in git/CI)
     ],
   },
@@ -45,6 +46,13 @@ const eslintConfig = [
     // boundary). Precise generics here only produce `as unknown as X` noise, not safety.
     files: ["components/ExtSlots.tsx"],
     rules: { "@typescript-eslint/no-explicit-any": "off", "@typescript-eslint/no-empty-object-type": "off" },
+  },
+  {
+    // Standalone pi extension probes (examples/pi-*-probe): they drive the host's runtime API
+    // (ExtensionAPI / ctx / tui / theme) from plain examples and mirror loosely typed terminal
+    // objects on purpose — `any` is the probe, not a leak into the app.
+    files: ["examples/pi-top-probe/**", "examples/pi-tui-probe/**", "examples/pi-widget-probe/**"],
+    rules: { "@typescript-eslint/no-explicit-any": "off" },
   },
 ];
 
