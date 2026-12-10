@@ -150,6 +150,21 @@ test("图片浮层：会话图片序列导航（gallery 透传 / 上下张 / 键
   assert.match(indexSrc, /"定位到消息": "Locate in chat"/);
 });
 
+test("图片浮层：@ 提及把当前图片作为附件加入聊天输入框", () => {
+  // The shared viewer exposes an optional mention action on its toolbar (the file tab's
+  // FileToolbar has its own @; the message/composer float had none).
+  assert.match(imageViewerSrc, /onMention\?: \(\) => boolean \| void \| Promise<boolean \| void>/);
+  assert.match(imageViewerSrc, /\{onMention \? tbtn\("@"/);
+  // The float turns the previewed image (data URL or http URL) into a File and hands it
+  // to the host composer through ctx.addImages; a missing composer reports back.
+  assert.match(messageViewerSrc, /import \{ addImages, t, getTopicItems \} from "\.\/host-shim\.ts"/);
+  assert.match(messageViewerSrc, /async function imageFileOf\(/);
+  assert.match(messageViewerSrc, /const ok = addImages\(\[file\]\)/);
+  assert.match(messageViewerSrc, /onMention=\{mention\}/);
+  assert.match(messageViewerSrc, /没有可用的聊天输入框/);
+  assert.match(indexSrc, /"图片加入聊天输入框（不发送）"/);
+});
+
 test("entry 挂 openImagePreview + dialogs 浮层注册 + index 静态声明（imageViewer 已退役）", () => {
   assert.match(entrySrc, /registerItems\?\.\("dialogs"/);
   assert.match(entrySrc, /id: "image-preview"/);

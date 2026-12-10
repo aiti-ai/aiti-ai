@@ -212,6 +212,8 @@ export interface ExtClientContext {
   closeFileTabs?(ids: string[]): void;
   /** Appends text to the composer without sending (used to prefill quote replies) */
   appendText?(text: string): void | Promise<void>;
+  /** Attaches image files to the composer without sending; false when no composer is mounted. */
+  addImages?(files: File[]): boolean;
   /** Registers a composer enhancer (value observation / session key
    *  switching / pre-send chained hooks).
    *  Returns a disposer. */
@@ -651,6 +653,7 @@ function makeClientContext(ext: ManifestExt): ExtClientContext {
     getFileTabs: () => getHostApi().getFileTabs?.() ?? [],
     closeFileTabs: (ids: string[]) => getHostApi().closeFileTabs?.(ids),
     appendText: (text) => getHostApi().appendText?.(text),
+    addImages: (files: File[]) => getHostApi().addImages?.(files) ?? false,
     registerComposerEnhancement: (enh: ComposerEnhancement) => registerComposerEnhancement(enh),
     getComposerTrashWriter: () => getComposerTrashWriter(),
     writeComposerValue: (text: string) => getHostApi().writeComposerValue?.(text) ?? false,
