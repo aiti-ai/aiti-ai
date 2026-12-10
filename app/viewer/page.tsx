@@ -96,6 +96,21 @@ function persistTarget(target: { path: string; kind?: string; cwd?: string }): v
 // own notice.
 // Note: must not be exported — Next page files only allow default/specific exports;
 // extra exports break the production build's type check.
+/** Read a picked file into the postMessage shape the opener rebuilds into a File. */
+function fileToPayload(file: File): Promise<{ data: string; mimeType: string; name: string }> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const result = typeof reader.result === "string" ? reader.result : "";
+      const comma = result.indexOf(",");
+      if (comma < 0) { reject(new Error("read failed")); return; }
+      resolve({ data: result.slice(comma + 1), mimeType: file.type || "image/png", name: file.name || "image.png" });
+    };
+    reader.onerror = () => reject(reader.error);
+    reader.readAsDataURL(file);
+  });
+}
+
 function forwardComposerToOpener(action: string, text: string, cwd?: string): boolean {
   try {
     const opener = window.opener as Window | null;
@@ -205,6 +220,14 @@ function ViewerBody() {
       // This window has no chat input: @ mention write actions forward to the
       // opener's (main panel) composer
       appendText: (text) => { forwardComposerToOpener("append", text); },
+      addImages: (files) => {
+        const opener = window.opener as Window | null;
+        if (!opener || opener.closed) return false;
+        void Promise.all(files.map(fileToPayload))
+          .then((images) => opener.postMessage({ source: "aiti-viewer", type: "composer", action: "images", images }, window.location.origin))
+          .catch(() => { /* the opener is gone or unreadable: the click simply does nothing */ });
+        return true;
+      },
       getFileTabs: () => stateRef.current.tabs.map((tb) => ({ id: tb.id, filePath: tb.filePath, kind: (tb.kind === "terminal" || tb.kind === "side" ? (tb.kind === "side" ? "agent" : "file") : tb.kind) ?? "file", pinned: tb.pinned })),
       closeFileTabs: (ids) => {
         setTabs((prev) => {

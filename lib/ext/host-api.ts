@@ -41,6 +41,8 @@ export interface HostApi {
   closeFileTabs?: (ids: string[]) => void;
   /** Append text to the composer (does not send; used for quote-reply prefill) */
   appendText?: (text: string) => void | Promise<void>;
+  /** Attach images to the composer (does not send); false when no composer is mounted. */
+  addImages?: (files: File[]) => boolean;
   /** Programmatic value write (composer contract controlled path: state → DOM sync effect, tracker in sync) */
   writeComposerValue?: (text: string) => boolean | Promise<boolean>;
   /** Fully restore a draft into the composer (text + images, raw without hooks — same as core's first-message restore).
@@ -58,6 +60,7 @@ export function registerHostApi(api: HostApi): void {
   if (api.getFileTabs) hostApi.getFileTabs = api.getFileTabs;
   if (api.closeFileTabs) hostApi.closeFileTabs = api.closeFileTabs;
   if (api.appendText) hostApi.appendText = api.appendText;
+  if (api.addImages) hostApi.addImages = api.addImages;
   if (api.writeComposerValue) hostApi.writeComposerValue = api.writeComposerValue;
   if (api.restoreComposerDraft) hostApi.restoreComposerDraft = api.restoreComposerDraft;
 }
