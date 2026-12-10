@@ -1078,6 +1078,12 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
   /** True when the current pending-recovery list came from an import (not a
    *  crash recovery) — drives the dialog's copy. Resets when the list empties. */
   const [recoveryIsImport, setRecoveryIsImport] = useState(false);
+  // The recovery list belongs to the session it was read from. A handle-backed session's
+  // live state omits pendingRecovery (its list comes from the sidecar read), so a switch
+  // must clear the previous session's items instead of waiting for a field that never comes.
+  useEffect(() => {
+    setPendingRecovery([]);
+  }, [capabilitySessionId]);
 
   const eventConnectionRef = useRef<AgentEventConnection | null>(null);
   /** Latest load error (mirror of the `error` state), read from callbacks that must not
@@ -3026,7 +3032,9 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       if (state?.compactQueued === true) setCompactQueued(true);
       else if (!compactPostingRef.current) setCompactQueued(false);
       applyQueuedSnapshot(state?.queuedMessages);
-      setPendingRecovery(state?.pendingRecovery ?? []);
+      // Absent ≠ empty: handle-backed get_state carries no pendingRecovery (its list is the
+      // sidecar read), and `?? []` here used to dismiss a genuinely orphaned recovery list.
+      if (state?.pendingRecovery !== undefined) setPendingRecovery(state.pendingRecovery ?? []);
       setQueueTrash(state?.queueTrash ?? []);
       setAutoCompactionEnabled(state?.autoCompactionEnabled ?? true);
       // Fork: authoritative busy criteria — isRunning covers busy states beyond
@@ -3446,7 +3454,9 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
               // Aborted turns can leave messages queued in pi (delivered with the
               // next turn); dead wrapper (no state) means the queue is gone.
               applyQueuedSnapshot(d.state?.queuedMessages);
-              setPendingRecovery(d.state?.pendingRecovery ?? []);
+              // Same presence guard as reconcileAgentState: a backend that does not report
+              // pendingRecovery must not wipe the sidecar-derived list.
+              if (d.state?.pendingRecovery !== undefined) setPendingRecovery(d.state.pendingRecovery ?? []);
               setQueueTrash(d.state?.queueTrash ?? []);
             })
             .catch(() => {});
@@ -6159,19 +6169,32 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     contextUsageAppliedIdRef.current = contextUsageRequestIdRef.current;
     if (session) {
       sessionIdRef.current = session.id;
+      // Sidecar read (after a restart there may be no live session at all; this read never
+      // creates one).
+      const readSidecarRecovery = () => {
+        void fetch(apiUrl(`/api/sessions/${encodeURIComponent(session.id)}/queue-recovery`))
+          .then((res) => (res.ok ? res.json() : null))
+          .then((data: { items?: PendingRecoveryItem[] } | null) => {
+            if (data?.items && sessionIdRef.current === session.id) {
+              setPendingRecovery(data.items);
+            }
+          })
+          .catch(() => { /* non-critical */ });
+      };
       loadSession(session.id, !restoredFromCacheRef.current, true, { force: true }).then((load) => {
         applyLoadedAgentState(session.id, load.status === "loaded" ? load.agentState : null);
+        if (load.status === "stale" || sessionIdRef.current !== session.id) return;
+        // The sidecar read only adds what the live state cannot carry. A local wrapper
+        // answers pendingRecovery in the same read (authoritative); a handle-backed
+        // session does not, so its list is the sidecar minus the live queue. Sequencing
+        // this AFTER the live read keeps the recovery dialog from surfacing the live
+        // queue mirror while a backend is still being resolved (2026-12-10 report).
+        if (load.status === "loaded" && load.agentState?.state?.pendingRecovery !== undefined) return;
+        readSidecarRecovery();
+      }, () => {
+        // A failed history read does not make the recovery list any less real.
+        if (sessionIdRef.current === session.id) readSidecarRecovery();
       });
-      // After a restart there may be no wrapper yet; fetch the sidecar-based
-      // recovery list directly (no AgentSession is created for this read).
-      void fetch(apiUrl(`/api/sessions/${encodeURIComponent(session.id)}/queue-recovery`))
-        .then((res) => (res.ok ? res.json() : null))
-        .then((data: { items?: PendingRecoveryItem[] } | null) => {
-          if (data?.items && sessionIdRef.current === session.id) {
-            setPendingRecovery(data.items);
-          }
-        })
-        .catch(() => { /* non-critical */ });
     }
     return () => {
       sessionHookMountedRef.current = false;
