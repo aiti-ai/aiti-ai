@@ -2151,3 +2151,61 @@ test("launchViaCmd 显式开启时才把启动器放进 PTY（默认关，保住
     fs.rmSync(path.join(sandbox, "updater-settings.json"), { force: true });
   }
 });
+
+test("POST stop：助手真的停掉后才收掉 boot-log tail 会话（不留尾巴占 cmd 池）", async () => {
+  const prev = process.env.PI_WEB_PKG_DIR;
+  delete process.env.PI_WEB_PKG_DIR;
+  const http = await import("node:http");
+  let shutdownStatus = 200;
+  const srv = http.createServer((q, rs) => {
+    if ((q.url || "").split("?")[0] === "/shutdown") { rs.writeHead(shutdownStatus); rs.end("{}"); return; }
+    rs.writeHead(200); rs.end("ok");
+  });
+  await new Promise((r) => srv.listen(45233, "127.0.0.1", r));
+  const lock = { pid: process.pid, port: 45233, runDir: path.join(sandbox, ".svc-assistant/run-tail"), ts: "now" };
+  try {
+    sandboxWrite("updater-settings.json", JSON.stringify({
+      upgradeConfig: path.join(sandbox, "upg.json"),
+      stCli: "/fake/st-cli",
+      launchTimeoutMs: 5000,
+    }));
+    sandboxWrite(".svc-assistant/lock.json", JSON.stringify(lock));
+    sandboxWrite(".svc-assistant/run-tail/.assistant-token", "tok-tail");
+    const killed = [];
+    const ctx = { configDir: sandbox, services: { get: (n) => (n === "aiti-cmd.runner" ? {
+      run: () => ({ ok: true, sessionId: "cmd-tail" }),
+      kill: (id) => { killed.push(id); return { ok: true }; },
+    } : undefined) } };
+    setLaunchDeps({
+      probeSudoFn: async () => false,
+      probeUserManagerFn: async () => false,
+      detachedSpawnFn: () => ({ pid: 4242 }),
+      // ready wait rewrites the lock the launch cleared (as a real boot does)
+      waitForReadyFn: async () => {
+        sandboxWrite(".svc-assistant/lock.json", JSON.stringify(lock));
+        sandboxWrite(".svc-assistant/run-tail/.assistant-token", "tok-tail");
+        return lock;
+      },
+    });
+    const launched = await (await api("POST", "launch", {}, ctx)).json();
+    assert.equal(launched.cmdSessionId, "cmd-tail", "the tailer session is reported by launch");
+
+    // a failed shutdown must NOT reap the tailer — the assistant is still logging
+    shutdownStatus = 500;
+    assert.equal((await api("POST", "stop", {}, ctx)).status, 500);
+    assert.deepEqual(killed, [], "failed stop keeps the tail session watching");
+
+    // a real stop reaps it exactly once
+    shutdownStatus = 200;
+    assert.equal((await api("POST", "stop", {}, ctx)).status, 200);
+    assert.deepEqual(killed, ["cmd-tail"], "stopping the assistant frees its tail session");
+    assert.equal((await api("POST", "stop", {}, ctx)).status, 200);
+    assert.deepEqual(killed, ["cmd-tail"], "the id is cleared — no double kill on the next stop");
+  } finally {
+    resetLaunchDeps();
+    if (prev !== undefined) process.env.PI_WEB_PKG_DIR = prev;
+    fs.rmSync(path.join(sandbox, "updater-settings.json"), { force: true });
+    srv.closeAllConnections?.();
+    srv.close();
+  }
+});

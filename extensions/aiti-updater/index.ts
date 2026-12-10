@@ -837,6 +837,19 @@ export async function readLockAsync(): Promise<LockShape | null> {
   }
 }
 
+/** Is the lock's assistant still running? Used to avoid re-opening a boot-log watcher on a
+ *  leftover lock of a stopped assistant. EPERM counts as alive (pid exists, other owner);
+ *  a lock without a pid cannot be judged, so it passes. */
+function lockAssistantAlive(lock: LockShape | null): boolean {
+  if (!lock?.pid) return true;
+  try {
+    process.kill(lock.pid, 0);
+    return true;
+  } catch (e) {
+    return (e as NodeJS.ErrnoException)?.code === "EPERM";
+  }
+}
+
 export function readLastReport(): Record<string, unknown> | null {
   try {
     const histDir = join(svcAssistDir(), "history");
@@ -2105,7 +2118,7 @@ const ext = {
         if (!lastLaunch?.cmdSessionId && Date.now() - lastLaunchRebuildAt > 30_000) {
           lastLaunchRebuildAt = Date.now();
           const lock = readLock();
-          if (lock?.port) {
+          if (lock?.port && lockAssistantAlive(lock)) {
             const watch = await openLogWatcher(serverCtx ?? ctx, lock.runDir ?? null);
             if (watch && "sessionId" in watch) lastLaunch = { cmdSessionId: watch.sessionId, port: lock.port, at: new Date().toISOString() };
           }
@@ -3094,10 +3107,25 @@ const ext = {
         // Deregister on every path (live shutdown or daemon handoff) — a stopped assistant
         // must not leave a 🔌 row in the Ports tab.
         unenrollAssistantPort(stopPort);
-        if (live) return jsonResponse(live.json, live.status);
+        // The boot-log tailer is its own aiti-cmd PTY session (a `tail -f` that never exits on
+        // its own): stopping the assistant left it running forever and holding one of the
+        // small cmd-pool slots. Only reap it once the assistant actually stopped — a failed
+        // stop keeps the log worth watching.
+        const reapTailer = async () => {
+          const id = lastLaunch?.cmdSessionId;
+          if (!id) return;
+          const runner = (serverCtx ?? ctx)?.services?.get?.("aiti-cmd.runner") as { kill?: (id: string) => unknown } | undefined;
+          try { if (runner?.kill) await runner.kill(id); } catch { /* best effort */ }
+          if (lastLaunch) lastLaunch.cmdSessionId = undefined;
+        };
+        if (live) {
+          if (live.status < 400) await reapTailer();
+          return jsonResponse(live.json, live.status);
+        }
         // Live unreachable (downtime window/recover): the daemon holds lock port+token and forwards the shutdown
         const rpc = await rpcCaller("upgrade.stop", undefined, resolveSettings(ctx));
         if (rpc?.ok) {
+          await reapTailer();
           return jsonResponse({ source: "daemon", ...(rpc.json as Record<string, unknown>) });
         }
         return jsonResponse({ error: "no live assistant to stop" }, 409);
