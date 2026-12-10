@@ -1,6 +1,6 @@
 import { readFileSync, realpathSync, statSync } from "node:fs";
-import { stripTypeScriptTypes } from "node:module";
 import { dirname, extname, isAbsolute, relative, resolve } from "node:path";
+import { stripTypeScript } from "./type-strip.ts";
 
 // Web plugins (ADR 0008): a pi extension registers a browser card for one of its tools
 // with a message on pi's event bus, and hands a `ctx.ui.custom` request to that card with
@@ -276,7 +276,7 @@ export function readWebCardModule(card: WebCardModuleRef): WebCardModule {
   let code = source;
   if (TYPESCRIPT_EXTENSIONS.has(extname(realEntry).toLowerCase())) {
     try {
-      code = stripTypeScriptTypes(source, { mode: "strip" });
+      code = stripTypeScript(source);
     } catch (error) {
       return { ok: false, status: 422, error: error instanceof Error ? error.message : String(error) };
     }
