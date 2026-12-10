@@ -203,6 +203,19 @@ export function initAiwin(ctx) {
     if (url.indexOf('__dbg_aiwin=') >= 0) return url;
     return url + '#__dbg_aiwin=1';
   };
+  // 目标 pi-web 的嵌入确认页（/frame-check?redirect=&from=）：跨源 iframe 被 frame-ancestors 拒绝时，  // cjk-ok
+  // 页内给解释 + 「在新窗口确认允许」；确认后该页自己跳回 redirect。basePath 由目标地址带出（根部署 ''、  // cjk-ok
+  // 子路径 '/dev'）。redirect 末尾带 AI 窗标记（#__dbg_aiwin=1）——重定向后的真实页面靠它认出自己是  // cjk-ok
+  // AI 窗（否则不向宿主握手，探测永远不成功）。  // cjk-ok
+  ctx.frameCheckUrl = function (targetUrl) {
+    try {
+      var u = new URL(String(targetUrl), location.href);
+      if (u.protocol !== 'http:' && u.protocol !== 'https:') return '';
+      var basePath = u.pathname.replace(/\/+$/, ''); // '' 或 '/dev'  // cjk-ok
+      var back = u.pathname + (u.search || '') + '#__dbg_aiwin=1';
+      return u.origin + basePath + '/frame-check?redirect=' + encodeURIComponent(back) + '&from=' + encodeURIComponent(location.origin);
+    } catch (e) { return ''; }
+  };
   // 回退地址：用户设置（aiti-agent）或默认推断（带 _dbg/pageId 参数；不含追踪 URL）
   ctx.aiFallbackUrl = function () {
     var custom = ctx.loadCustomAiUrl ? ctx.loadCustomAiUrl() : '';
@@ -924,7 +937,7 @@ export function initAiwin(ctx) {
       var setLbl = el('div', { style: 'font-size:11px;font-weight:600;color:#4f46e5;margin-bottom:4px' }, [t('⭐ Set up aiti-agent (recommended)')]);
       setSec.appendChild(setLbl);
       var aitiLink = el('a', { href: 'https://aiti.pw', target: '_blank', rel: 'noopener', style: 'color:#4f46e5;text-decoration:underline' }, ['aiti.pw ↗']);
-      setSec.appendChild(el('div', { style: 'font-size:11px;color:#6b7280;line-height:1.5;margin-bottom:6px' }, [t('AI assistant with web UI ('), aitiLink, t(') — install it, set the URL, and the AI window is taken over; 10s protocol probe after apply, success required, auto-fallback on failure.')]));
+      setSec.appendChild(el('div', { style: 'font-size:11px;color:#6b7280;line-height:1.5;margin-bottom:6px' }, [t('AI assistant with web UI ('), aitiLink, t(') — install it, set the URL, and the AI window is taken over (the first embedded load shows pi-web\'s allow page — confirm once).')]));
       var setBtn = el('button', { style: 'width:100%;border:1px solid #4f46e5;border-radius:6px;padding:4px 8px;cursor:pointer;font:inherit;font-size:12px;background:#eef2ff;color:#4338ca' }, [t('⚙ Set URL')]);
       setBtn.addEventListener('click', function () {
         try { pop.remove(); } catch (e) {} // 关设置弹窗，打开同款模态弹窗（与 cockpit 一致）
@@ -1074,7 +1087,7 @@ export function initAiwin(ctx) {
       var body = el('div', { class: 'dbg-dialog-body' });
       var aitiLink = el('a', { href: 'https://aiti.pw', target: '_blank', rel: 'noopener', style: 'color:#4f46e5;text-decoration:underline' }, ['aiti.pw ↗']);
       body.appendChild(el('div', { style: 'font-size:12.5px;color:#374151;line-height:1.6' }, [t('AI assistant with web UI ('), aitiLink, t(') — after installing, enter its URL below and the AI window will be taken over by it (this window no longer used).')]));
-      body.appendChild(el('div', { style: 'font-size:11.5px;color:#6b7280;line-height:1.6' }, [t('After apply, auto-negotiates with the host to reopen the AI window with a 10s protocol probe; takes effect only on success (auto-used afterwards), auto-falls back to this window on failure (edit and retry).')]));
+      body.appendChild(el('div', { style: 'font-size:11.5px;color:#6b7280;line-height:1.6' }, [t('After apply, auto-negotiates with the host to reopen the AI window and probes the protocol; an address that does not answer falls back to this window (edit and retry). If it answers but pi-web refuses the embed, the window shows its allow page — confirm there and it takes over.')]));
       var inp = el('input', { type: 'url', spellcheck: 'false', placeholder: t('https://your-aiti-agent-url'), value: (ctx.loadCustomAiUrl ? ctx.loadCustomAiUrl() : '') || '', style: 'width:100%;box-sizing:border-box;border:1px solid #d1d5db;border-radius:8px;padding:8px 10px;font:inherit;font-size:13px;outline:none' });
       body.appendChild(inp);
       // 当前导航 URL：可直接填入输入框修改（如微调地址/路径）或仅复制

@@ -189,16 +189,20 @@ export function initRouting(ctx) {
     ctx.aiReady = false;
     ctx.aiOpen = true;
     try { ctx.showAi(true); } catch (e) {}
-    try { if (ctx.addMsg) ctx.addMsg('sys', t('⚙ AI URL switched: ') + String(url).slice(0, 80) + t('(10s protocol probe; success required; auto-fallback on failure)')); } catch (e) {}
-    // 探测：10s 内收到新 AI 窗 dbg_ai_ready（来源匹配）→ 成功并持久化；超时 → 恢复原状回退
+    try { if (ctx.addMsg) ctx.addMsg('sys', t('⚙ AI URL switched: ') + String(url).slice(0, 80) + t('(protocol probe; an address that does not answer falls back)')); } catch (e) {}
+    // 探测：探测窗口内收到新 AI 窗 dbg_ai_ready（来源匹配）→ 成功并持久化。超时后再分两种：  // cjk-ok
+    //   · 目标连不上（地址写错/服务没起）→ 恢复原状回退（沿用旧行为）  // cjk-ok
+    //   · 目标可达却没握手 → 多半是 pi-web 的 frame-ancestors 拒绝了跨源嵌入（默认只允许同源）：  // cjk-ok
+    //     此时绝不回退到旧地址（旧地址正是用户要改掉的），改把窗换成 pi-web 自带的嵌入确认页  // cjk-ok
+    //     （/frame-check：页内解释 + 「在新窗口确认允许」）。用户确认后该页自己跳回真实地址，  // cjk-ok
+    //     真实页面握手时仍按 _aiSwapUrl 落盘——所以这里保持挂起，不再设短超时。  // cjk-ok
     clearTimeout(ctx._aiSwapT);
     ctx._aiSwapUrl = url;
     ctx._aiSwapPrev = prevCustom;
     ctx._aiSwapSource = popupMode ? ctx.aiPopup : (ctx.aiIframe ? ctx.aiIframe.contentWindow : null);
     // 探测窗口：本机地址 10s；远端地址 20s（Authelia 认证跳转 + SSR 冷启动首载常超 10s——实测「首次无效再设一次才生效」的根因）
     var swapTimeout = /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:|\/|$)/i.test(String(url)) ? 10000 : 20000;
-    ctx._aiSwapT = setTimeout(function () {
-      if (!ctx._aiSwapUrl) return; // 已成功，忽略
+    var swapBack = function () {
       // 失败：恢复之前验证过的 custom（无则清除）→ 回退对应地址
       if (ctx._aiSwapPrev) ctx.saveCustomAiUrl(ctx._aiSwapPrev);
       else ctx.clearCustomAiUrl();
@@ -209,7 +213,31 @@ export function initRouting(ctx) {
         else if (ctx.aiIframe) ctx.aiIframe.src = backUrl;
       } catch (e) {}
       ctx.aiReady = false;
-      try { if (ctx.addMsg) ctx.addMsg('sys', t('⚠ AI URL connection failed (') + Math.round(swapTimeout / 1000) + t('s no response) — fell back to this window; check the URL and retry')); } catch (e) {}
+    };
+    ctx._aiSwapT = setTimeout(function () {
+      if (!ctx._aiSwapUrl) return; // 已成功，忽略  // cjk-ok
+      var pendingUrl = ctx._aiSwapUrl;
+      var settle = function (reachable) {
+        if (ctx._aiSwapUrl !== pendingUrl) return; // 期间已成功 / 已换新地址  // cjk-ok
+        if (!reachable) {
+          swapBack();
+          try { if (ctx.addMsg) ctx.addMsg('sys', t('⚠ AI URL connection failed (') + Math.round(swapTimeout / 1000) + t('s no response) — fell back to this window; check the URL and retry')); } catch (e) {}
+          return;
+        }
+        // 可达：派发嵌入确认页；保持 _aiSwapUrl 挂起，等用户确认后真实页面握手时落盘  // cjk-ok
+        var guide = ctx.frameCheckUrl ? ctx.frameCheckUrl(pendingUrl) : '';
+        try {
+          if (guide) {
+            if (popupMode) { if (ctx.aiPopup && !ctx.aiPopup.closed) ctx.aiPopup.location.href = guide; }
+            else if (ctx.aiIframe) ctx.aiIframe.src = guide;
+          }
+        } catch (e) {}
+        try { if (ctx.addMsg) ctx.addMsg('sys', t('⚠ AI URL not connected: reachable, but no protocol response — if it is pi-web, confirm embedding in the window (address kept)')); } catch (e) {}
+      };
+      try {
+        // no-cors：只判可达、不读内容（跨源读不到响应，能 resolve 即说明服务在应答）  // cjk-ok
+        fetch(String(pendingUrl), { mode: 'no-cors', cache: 'no-store', credentials: 'omit' }).then(function () { settle(true); }, function () { settle(false); });
+      } catch (e) { settle(false); }
     }, swapTimeout);
   };
 
