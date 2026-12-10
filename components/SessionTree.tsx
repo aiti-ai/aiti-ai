@@ -26,6 +26,7 @@ import {
   revealScrollTop,
   revealStep,
   type RevealMisses,
+  type RecentSection,
   type SidebarLayout,
   type SidebarProject,
   type SidebarRow,
@@ -122,6 +123,8 @@ export interface SessionTreeProps {
   /** Back to the base limit; key is a projectKey or PINNED_MORE_KEY. */
   onShowLess(key: string): void;
   onTogglePinned(): void;
+  /** The recent list's date section folded (upstream list-by-date mode). */
+  onToggleRecentSection?(section: RecentSection): void;
   onArchiveFamily(family: SessionFamily): void;
   onRestoreFamily(family: SessionFamily): void;
   onOpenRowMenu(row: SessionRow, anchor: SidebarMenuAnchor, opener: HTMLElement | null): void;
@@ -1012,6 +1015,13 @@ const GroupRowView = memo(function GroupRowView({
   );
 });
 
+const RECENT_SECTION_LABELS = {
+  today: "sidebar.recentToday",
+  yesterday: "sidebar.recentYesterday",
+  week: "sidebar.recentWeek",
+  earlier: "sidebar.recentEarlier",
+} as const satisfies Record<RecentSection, string>;
+
 /** The rows with at most one control: section headers, "show more", footer links. */
 const PlainRowView = memo(function PlainRowView({
   row,
@@ -1030,6 +1040,45 @@ const PlainRowView = memo(function PlainRowView({
   const style = rowStyle(top, height);
 
   switch (row.kind) {
+    case "recent-header":
+      return (
+        <div className="session-tree-row session-tree-pinned-header" style={style} data-row-key={row.key}>
+          <button
+            type="button"
+            className="session-tree-pinned-toggle"
+            aria-expanded={!row.collapsed}
+            onClick={() => handlers.current.onToggleRecentSection?.(row.section)}
+          >
+            <span className="session-tree-pinned-label">{t(RECENT_SECTION_LABELS[row.section])}</span>
+            <span className="session-tree-pinned-count">· {row.count}</span>
+            <ChevronIcon size={9} className={`session-tree-chevron${row.collapsed ? "" : " is-open"}`} />
+            {row.collapsed && row.running > 0 && (
+              <span
+                className="session-tree-pinned-dot is-running"
+                role="img"
+                title={t("sidebar.agentRunning")}
+                aria-label={`${t("sidebar.agentRunning")} (${row.running})`}
+              />
+            )}
+            {row.collapsed && row.awaiting > 0 && (
+              <span
+                className="session-tree-pinned-dot is-awaiting"
+                role="img"
+                title={t("sidebar.agentAwaitingInput")}
+                aria-label={`${t("sidebar.agentAwaitingInput")} (${row.awaiting})`}
+              />
+            )}
+            {row.collapsed && row.unread > 0 && (
+              <span
+                className="session-tree-pinned-dot is-unread"
+                role="img"
+                title={t("sidebar.newSessionActivity")}
+                aria-label={`${t("sidebar.newSessionActivity")} (${row.unread})`}
+              />
+            )}
+          </button>
+        </div>
+      );
     case "pinned-header":
       return (
         <div className="session-tree-row session-tree-pinned-header" style={style} data-row-key={row.key}>

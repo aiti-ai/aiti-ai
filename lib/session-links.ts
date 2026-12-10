@@ -15,8 +15,9 @@ export function sessionDeepLink(sessionId: string): string {
   return `?session=${encodeURIComponent(sessionId)}`;
 }
 
-// [URL 规范] 无 newSessionDeepLink：cwd（本地路径）不进 URL——工作区选择走
-// tab-session 记忆与 host 服务（pi-web.newSession.setCwd），URL 只承载会话身份。
+// No newSessionDeepLink: a local path (the cwd) never travels in a URL. A fresh
+// composer's workspace comes from tab-session memory and the host service
+// (pi-web.newSession.setCwd); the URL carries session identity only.
 
 export interface ActivationEvent {
   button: number;
