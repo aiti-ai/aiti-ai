@@ -9,6 +9,7 @@ import {
 } from "./global-settings-file.ts";
 import { isToolModifier, resolveDefaultToolEntries } from "./powershell-settings.ts";
 import { PROJECT_SETTINGS_MAX_BYTES, readRegularFileText } from "./regular-file.ts";
+import { shortenText } from "./text-cut.ts";
 
 // Code mode offers one choice (ADR 0006, "Code mode"):
 // - "automatic" writes nothing: `codemode` registers inactive, and the MCP
@@ -171,8 +172,7 @@ const INVALID_VALUE_MAX_CHARS = 60;
 
 /** A value pi does not use, as JSON shortened for a notice. */
 function invalidValueText(raw: unknown): string {
-  const json = JSON.stringify(raw) ?? String(raw);
-  return json.length > INVALID_VALUE_MAX_CHARS ? `${json.slice(0, INVALID_VALUE_MAX_CHARS - 1)}…` : json;
+  return shortenText(JSON.stringify(raw) ?? String(raw), INVALID_VALUE_MAX_CHARS);
 }
 
 /** Both global `codemode` settings, in one read. */
