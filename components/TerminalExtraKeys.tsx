@@ -14,10 +14,12 @@ import {
 const KEY_LABELS: Record<TerminalExtraKey | TerminalModifier, string> = {
   Escape: "ESC", "/": "/", "-": "-", Home: "HOME", ArrowUp: "↑", End: "END", PageUp: "PGUP",
   Tab: "TAB", ctrl: "CTRL", alt: "ALT", ArrowLeft: "↓", ArrowDown: "↓", ArrowRight: "↑", PageDown: "PGDN",
+  Backspace: "BKSP", Delete: "DEL", Space: "SPACE", Insert: "INS", Enter: "ENTER",
 };
 
 const KEY_NAMES: Partial<Record<TerminalExtraKey, string>> = {
   ArrowUp: "Up", ArrowDown: "Down", ArrowLeft: "Left", ArrowRight: "Right", PageUp: "Page Up", PageDown: "Page Down",
+  Backspace: "Backspace", Delete: "Delete", Insert: "Insert", Space: "Space", Enter: "Enter",
 };
 
 const REPEAT_DELAY_MS = 400;
@@ -119,7 +121,12 @@ export function TerminalExtraKeys({ modifiers, onKey, onToggleModifier, onPaste 
             key={key}
             type="button"
             tabIndex={-1}
-            className={modifier && modifiers[key] ? "is-active" : undefined}
+            className={[
+              modifier && modifiers[key] ? "is-active" : "",
+              // The last row's Enter takes the rest of its row: the bottom-right corner is
+              // the one a thumb reaches without looking.
+              key === "Enter" ? "is-enter" : "",
+            ].filter(Boolean).join(" ") || undefined}
             aria-pressed={modifier ? modifiers[key] : undefined}
             aria-label={modifier ? undefined : KEY_NAMES[key]}
             onPointerDown={(event) => press(event, key)}

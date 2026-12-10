@@ -244,11 +244,12 @@ export function TerminalFrame({
       });
     };
     if (focusRef) {
-      // Focus puts the caret's helper textarea in view, which scrolls the panel to the
-      // cursor (bottom-right on a phone). The panel's scroll is the person's, not ours.
+      // Focus scrolls the caret's helper textarea into view, which would pan the panel to
+      // the cursor (bottom-right on a phone). The panel's scroll is the person's, not ours.
       focusRef.current = () => {
         const scrolled = { left: host.scrollLeft, top: host.scrollTop };
         terminal.focus();
+        keepCaretInView();
         requestAnimationFrame(() => {
           host.scrollLeft = scrolled.left;
           host.scrollTop = scrolled.top;
@@ -263,11 +264,41 @@ export function TerminalFrame({
       return !((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "c" && terminal.hasSelection());
     });
     const textarea = host.querySelector("textarea");
+    // A browser keeps the caret of the focused field in view. xterm parks its helper
+    // textarea at the cursor, and in a frame wider than the panel that cursor sits past the
+    // right edge — so typing panned the panel to its right end on every keystroke, which is
+    // exactly the panel moving itself. Parking the caret box inside the visible corner
+    // leaves the browser nothing to scroll (the box is one cell and invisible).
+    const keepCaretInView = () => {
+      if (!textarea) return;
+      // xterm parks the box with a `-9999em` placeholder until it knows the cursor's cell.
+      if (!textarea.style.left.endsWith("px") || !textarea.style.top.endsWith("px")) return;
+      const box = host.getBoundingClientRect();
+      const caret = textarea.getBoundingClientRect();
+      const right = box.left + host.clientWidth;
+      const bottom = box.top + host.clientHeight;
+      let dx = 0;
+      let dy = 0;
+      if (caret.right > right) dx = right - caret.right;
+      else if (caret.left < box.left) dx = box.left - caret.left;
+      if (caret.bottom > bottom) dy = bottom - caret.bottom;
+      else if (caret.top < box.top) dy = box.top - caret.top;
+      if (!dx && !dy) return;
+      textarea.style.left = `${(Number.parseFloat(textarea.style.left) || 0) + dx}px`;
+      textarea.style.top = `${(Number.parseFloat(textarea.style.top) || 0) + dy}px`;
+    };
+    // xterm moves the box whenever the cursor moves, a keystroke at a time.
+    const caretObserver = new MutationObserver(keepCaretInView);
+    if (textarea) caretObserver.observe(textarea, { attributes: true, attributeFilter: ["style"] });
+    // Panning the frame reveals other cells: re-park the caret in whatever is visible now.
+    host.addEventListener("scroll", keepCaretInView, { passive: true });
     const focus = () => onFocusChange?.(true);
     const blur = () => onFocusChange?.(false);
     textarea?.addEventListener("focus", focus);
     textarea?.addEventListener("blur", blur);
     return () => {
+      host.removeEventListener("scroll", keepCaretInView);
+      caretObserver.disconnect();
       textarea?.removeEventListener("focus", focus);
       textarea?.removeEventListener("blur", blur);
       if (measureFrame !== null) cancelAnimationFrame(measureFrame);
@@ -348,6 +379,9 @@ export function TerminalFrame({
         minHeight: 0,
         padding: "10px 12px",
         overflow: "auto",
+        // A rewritten frame is not a reason for the panel to move; the scroll stays where
+        // the person left it (no scroll anchoring against the frame being replaced).
+        overflowAnchor: "none",
       }}
     />
   );

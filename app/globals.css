@@ -1006,6 +1006,18 @@ html[data-keyboard-open] .terminal-extra-keys {
   border-left: 1px solid var(--terminal-border);
 }
 
+/* Enter closes the last row: the rest of it is one wide key, so the bottom-right corner
+   (where a thumb rests) picks it without aiming. With a Paste column the row has eight
+   cells to fill; without one, seven. */
+.terminal-extra-keys .is-enter {
+  grid-column: span 3;
+  border-left: 1px solid var(--terminal-border);
+}
+
+.terminal-extra-keys.has-paste .is-enter {
+  grid-column: span 4;
+}
+
 /* Press-and-hold Paste on a touch screen (lib/terminal-touch-paste.ts). WebKit shows no
    edit menu for a text box that cannot be selected or is transparent, so xterm's hidden
    text box is made editable and drawn with nothing visible instead of `opacity: 0`. */
