@@ -15,7 +15,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import type { AuditRecord } from "./audit.js";
 import type { CommandStore } from "./store.js";
-import { spawnBunPty } from "./pty-bun.js";
+import { spawnBunPty } from "@aiti-ai/ext-shared/pty-bun";
 
 const require = createRequire(import.meta.url);
 
