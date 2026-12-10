@@ -179,7 +179,7 @@ type TopbarItemId = string;
 import { onExtClientServiceChange } from "./ExtSlots.tsx";
 import { isExtBootSettled, onExtBootSettled } from "@/lib/ext-boot-signal";
 import { useAudio } from "@/hooks/useAudio";
-import { noteSessionNavigation } from "@/lib/session-view-prefetch";
+import { noteSessionNavigation, prefetchSessionView } from "@/lib/session-view-prefetch";
 import { copyText } from "@/lib/clipboard";
 import { getDraftApi } from "@/lib/composer/draft-api";
 import { sendAgentCommand } from "@/lib/agent-client";
@@ -384,7 +384,12 @@ function ExtToolbarIconButton({ item }: { item: ExtUiItemRegistered }) {
 // available whenever any extension client materializes (consumers should still
 // null-check and degrade for older hosts).
 // Snapshot publication is driven by the session-state effect inside AppShell.
-registerExtClientService("pi-web", "pi-web.session", piWebSessionService);
+registerExtClientService("pi-web", "pi-web.session", {
+  ...piWebSessionService,
+  // Rows (the session-manager extension's, and any other) warm the chat's view
+  // cache on hover/press: the pick then paints without a loading frame.
+  prefetch: (id: string) => prefetchSessionView(id),
+});
 // Shared home-directory singleton (dedupes the /api/home call on page open):
 // extensions consume ensure() via ctx.getExtService("pi-web.home") instead of
 // each fetching on their own.
