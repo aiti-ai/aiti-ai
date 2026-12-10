@@ -1259,6 +1259,7 @@ export const zhCNLocale: LocalePlugin = {
     "chat.mShellLocal": "shell · 输出保留在本地",
     "chat.queueSuffix": "· 队列 {count}",
     "chat.sheetModel": "模型",
+    "chat.sheetPermission": "权限",
     "chat.sheetThinking": "思考",
     "chat.sheetTools": "工具",
     "chat.sheetCompact": "压缩",
