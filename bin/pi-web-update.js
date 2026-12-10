@@ -87,14 +87,34 @@ async function fetchLatestVersion() {
 
 // npm's own CLI script run through this node, so no shell is needed on
 // Windows (same lookup as lib/node-cli.ts). null: no way to run npm safely.
-function findNpmInvocation(args, nodeDir = path.dirname(process.execPath), platform = process.platform, exists = fs.existsSync) {
+function findNpmInvocation(args, nodeDir = path.dirname(resolveNodeBinary()), platform = process.platform, exists = fs.existsSync) {
   for (const script of [
     path.join(nodeDir, "node_modules", "npm", "bin", "npm-cli.js"),
     path.join(nodeDir, "..", "lib", "node_modules", "npm", "bin", "npm-cli.js"),
   ]) {
-    if (exists(script)) return { command: process.execPath, args: [script, ...args] };
+    if (exists(script)) return { command: resolveNodeBinary(exists), args: [script, ...args] };
   }
   return platform === "win32" ? null : { command: "npm", args };
+}
+
+// process.execPath is bun when pi-web itself runs on Bun, and bun ships no npm — so the
+// npm-cli.js lookup above has to start from a real Node (same rule as lib/node-cli.ts).
+function resolveNodeBinary(exists = fs.existsSync) {
+  const explicit = process.env.PI_WEB_NODE_BIN;
+  if (explicit && exists(explicit)) return explicit;
+  if (!process.versions || !process.versions.bun) return process.execPath;
+  const separator = process.platform === "win32" ? ";" : ":";
+  const name = process.platform === "win32" ? "node.exe" : "node";
+  for (const dir of (process.env.PATH || "").split(separator)) {
+    if (!dir) continue;
+    const candidate = path.join(dir, name);
+    try {
+      if (exists(candidate)) return candidate;
+    } catch {
+      // unreadable PATH entry
+    }
+  }
+  return process.execPath;
 }
 
 // Windows: npm's stock builtin config is `prefix=${APPDATA}\npm`. When npm runs

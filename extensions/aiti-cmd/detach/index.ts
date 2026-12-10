@@ -37,7 +37,8 @@ function resolveHostNodeBin(): string {
   if (explicit) return explicit;
   if (!process.versions?.bun) return process.execPath;
   const pathEnv = process.env.PATH || "";
-  for (const dir of pathEnv.split(":")) {
+  // Windows separates PATH with ';' (and ':' would split drive letters).
+  for (const dir of pathEnv.split(process.platform === "win32" ? ";" : ":")) {
     if (!dir) continue;
     const candidate = join(dir, "node");
     try { if (existsSync(candidate)) return candidate; } catch { /* unreadable dir */ }
