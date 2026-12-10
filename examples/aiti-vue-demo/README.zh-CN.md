@@ -25,8 +25,7 @@ npm run dev
 打开终端里显示的地址（默认 <http://localhost:5173>）。工作台在别的端口时：
 
 ```bash
-AITI_AI_URL=http://127.0.0.1:30142 npm run dev   # dev 实例
-AITI_AI_URL=http://127.0.0.1:20341 npm run dev   # 另一个本地实例
+AITI_AI_URL=http://127.0.0.1:20341 npm run dev   # 工作台在别的端口
 ```
 
 dev server 启动时会把本页的 MCP 端点注册给已安装的 agent（`~/.pi/agent/mcp.json` 等），所以**先起 dev server，再在工作台开新会话**。
