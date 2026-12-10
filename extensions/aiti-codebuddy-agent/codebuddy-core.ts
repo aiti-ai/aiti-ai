@@ -48,11 +48,43 @@ function which(bin: string): string | null {
  *  Windows 布局 <node目录>/node_modules/npm/bin/npx-cli.js。CODEBUDDY_NPX_PATH 可覆盖。 */
 export function npxCliJsPath(env: NodeJS.ProcessEnv = process.env): string {
   if (env.CODEBUDDY_NPX_PATH) return env.CODEBUDDY_NPX_PATH;
+  const found = resolveNpxInvocation();
+  if (found) return found.npxCli;
   const binDir = dirname(process.execPath);
-  const candidate = process.platform === "win32"
+  return process.platform === "win32"
     ? join(binDir, "node_modules", "npm", "bin", "npx-cli.js")
     : join(binDir, "..", "lib", "node_modules", "npm", "bin", "npx-cli.js");
-  return candidate;
+}
+
+/**
+ * npx 的入口 + 该用哪个 node 跑它。
+ *
+ * 以前从 `dirname(process.execPath)` 推 npx-cli.js——在 Bun 宿主下那是 `~/.bun/bin`，npm 不在那儿，
+ * 于是 npx 兜底静默失效（报"未找到 CLI"）。改成先找**真 node**（PI_WEB_NODE_BIN > PATH > 本运行时），
+ * 再按该 node 的安装布局定位 npx-cli.js。
+ */
+export function resolveNpxInvocation(env: NodeJS.ProcessEnv = process.env): { node: string; npxCli: string } | null {
+  const candidates: string[] = [];
+  const seen = new Set<string>();
+  const push = (bin?: string) => {
+    if (!bin || seen.has(bin)) return;
+    seen.add(bin);
+    candidates.push(bin);
+  };
+  push(env.PI_WEB_NODE_BIN);
+  if (!process.versions?.bun) push(process.execPath);
+  const sep = process.platform === "win32" ? ";" : ":";
+  for (const dir of (env.PATH || "").split(sep)) {
+    if (dir) push(join(dir, process.platform === "win32" ? "node.exe" : "node"));
+  }
+  for (const node of candidates) {
+    if (!existsSync(node)) continue;
+    const npxCli = process.platform === "win32"
+      ? join(dirname(node), "node_modules", "npm", "bin", "npx-cli.js")
+      : join(dirname(node), "..", "lib", "node_modules", "npm", "bin", "npx-cli.js");
+    if (existsSync(npxCli)) return { node, npxCli };
+  }
+  return null;
 }
 
 /**
@@ -71,9 +103,9 @@ export function resolveCli(opts: { featurePath?: string; pkgSpec?: string } = {}
     const hit = which(bin);
     if (hit) return { kind: "direct", cmd: hit, baseArgs: [] };
   }
-  const npxCli = npxCliJsPath();
-  if (existsSync(npxCli)) {
-    return { kind: "npx", cmd: process.execPath, baseArgs: [npxCli, "-y", opts.pkgSpec || DEFAULT_PKG_SPEC] };
+  const found = resolveNpxInvocation();
+  if (found) {
+    return { kind: "npx", cmd: found.node, baseArgs: [found.npxCli, "-y", opts.pkgSpec || DEFAULT_PKG_SPEC] };
   }
   throw new Error(
     "未找到 CodeBuddy Code CLI。解决（任选其一）：\n"
