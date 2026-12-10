@@ -290,7 +290,10 @@ export async function checkExtensionDialogSizing(page, width) {
   const codeWidth = await settledWidth(page, code);
   assert.ok(codeWidth >= proseWidth, "A code block never makes the dialog narrower");
   assert.ok(codeWidth <= available + 1, "The dialog stays inside the content region");
-  if (width > 600) assert.ok(codeWidth > 560, `Code that cannot fit in 560px widens the dialog, got ${codeWidth}px`);
+  // The viewport says nothing about the room the dialog gets: the sidebar and the right
+  // file panel both narrow the chat column (the preceding check leaves that panel open), so
+  // the "wider than 560" expectation only applies when the container itself allows it.
+  if (available > 600) assert.ok(codeWidth > 560, `Code that cannot fit in 560px widens the dialog, got ${codeWidth}px of ${available}px available`);
   assert.equal(await scrollsSideways(code), false, "The code block shows whole, or wraps where the screen is the limit");
 
   // Maximize is a per-dialog override: full width, and restore goes back to the fitted width.
