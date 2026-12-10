@@ -4,8 +4,8 @@ import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type Po
 import { useI18n } from "@/hooks/useI18n";
 import {
   NO_TERMINAL_MODIFIERS,
-  TERMINAL_EXTRA_KEY_ROWS,
   TERMINAL_REPEATING_KEYS,
+  terminalExtraKeyCells,
   type TerminalExtraKey,
   type TerminalModifier,
   type TerminalModifiers,
@@ -114,46 +114,45 @@ export function TerminalExtraKeys({ modifiers, onKey, onToggleModifier, onPaste 
 
   return (
     <div className={onPaste ? "terminal-extra-keys has-paste" : "terminal-extra-keys"} role="toolbar" aria-label={t("terminal.extraKeys")}>
-      {TERMINAL_EXTRA_KEY_ROWS.flat().map((key) => {
-        const modifier = key === "ctrl" || key === "alt";
-        return (
+      {terminalExtraKeyCells(Boolean(onPaste)).map((cell) =>
+        cell === "paste" ? (
           <button
-            key={key}
+            key="paste"
+            type="button"
+            tabIndex={-1}
+            className="terminal-extra-keys-paste"
+            aria-label={t("terminal.paste")}
+            // Keeps the focus, and with it the keyboard, in the terminal, as the other keys do.
+            onPointerDown={(event) => event.preventDefault()}
+            onMouseDown={(event) => event.preventDefault()}
+            onContextMenu={(event) => event.preventDefault()}
+            onClick={() => onPaste?.()}
+          >
+            PASTE
+          </button>
+        ) : (
+          <button
+            key={cell}
             type="button"
             tabIndex={-1}
             className={[
-              modifier && modifiers[key] ? "is-active" : "",
+              (cell === "ctrl" || cell === "alt") && modifiers[cell] ? "is-active" : "",
               // The last row's Enter takes the rest of its row: the bottom-right corner is
               // the one a thumb reaches without looking.
-              key === "Enter" ? "is-enter" : "",
+              cell === "Enter" ? "is-enter" : "",
             ].filter(Boolean).join(" ") || undefined}
-            aria-pressed={modifier ? modifiers[key] : undefined}
-            aria-label={modifier ? undefined : KEY_NAMES[key]}
-            onPointerDown={(event) => press(event, key)}
+            aria-pressed={cell === "ctrl" || cell === "alt" ? modifiers[cell] : undefined}
+            aria-label={cell === "ctrl" || cell === "alt" ? undefined : KEY_NAMES[cell]}
+            onPointerDown={(event) => press(event, cell)}
             onPointerUp={stopRepeat}
             onPointerCancel={stopRepeat}
             onPointerLeave={stopRepeat}
             onMouseDown={(event) => event.preventDefault()}
             onContextMenu={(event) => event.preventDefault()}
           >
-            {key === "ArrowLeft" || key === "ArrowRight" ? <span className="is-rotated">{KEY_LABELS[key]}</span> : KEY_LABELS[key]}
+            {cell === "ArrowLeft" || cell === "ArrowRight" ? <span className="is-rotated">{KEY_LABELS[cell]}</span> : KEY_LABELS[cell]}
           </button>
-        );
-      })}
-      {onPaste && (
-        <button
-          type="button"
-          tabIndex={-1}
-          className="terminal-extra-keys-paste"
-          aria-label={t("terminal.paste")}
-          // Keeps the focus, and with it the keyboard, in the terminal, as the other keys do.
-          onPointerDown={(event) => event.preventDefault()}
-          onMouseDown={(event) => event.preventDefault()}
-          onContextMenu={(event) => event.preventDefault()}
-          onClick={onPaste}
-        >
-          PASTE
-        </button>
+        ),
       )}
     </div>
   );
