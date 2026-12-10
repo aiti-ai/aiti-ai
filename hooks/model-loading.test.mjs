@@ -315,6 +315,13 @@ function sandboxSetup(fetchImpl, opts = {}) {
   for (const name of ["ModelError", "ModelsMissingCwd", "ModelNames", "ModelScopeWarnings", "IsModelScopeActive", "AllModelList", "ModelThinkingLevels", "ModelThinkingLevelMaps", "ModelList", "NewSessionDefaultModel", "NewSessionDefaultThinkingLevel", "SavedDefaultThinkingLevel", "NewSessionModel", "ModelsRefreshable"]) {
     context[`set${name}`] = (value) => writes.push([name, value]);
   }
+  // `setDefaultThinkingLevel` (upstream #1986) also keeps the value in a ref; the sandbox
+  // records it as the same write the plain setter made.
+  context.newSessionDefaultThinkingLevelRef = { current: null };
+  context.setDefaultThinkingLevel = (value) => {
+    context.newSessionDefaultThinkingLevelRef.current = value;
+    writes.push(["NewSessionDefaultThinkingLevel", value]);
+  };
   // Client-side cache layer: by default no cache hits / no writes (existing tests unaffected);
   // tests can inject hit/write probes.
   context.readCachedModels = opts.readCachedModels ?? (() => null);
@@ -532,4 +539,74 @@ test("new-session backend catalog: a network failure keeps the replayed cache (n
   assert.ok(!state.writes.some(([name, value]) => name === "ModelError" && value));
   assert.deepEqual(state.delays, []);
   assert.ok(requests.every((url) => url.startsWith("/api/session-backends?provider=")));
+});
+
+// ── A model switch behind a fresh composer (#1986, the fork's inline hook) ────
+// Upstream fixed useSessionModels; the fork keeps the model system inline in
+// useAgentSession.ts, so this pins the same behavior on the live function:
+// once the composer's session has started (a `/` menu opened one), switching
+// the model re-sends the level that start would have used, and a switch back
+// to automatic sends the level the composer now shows.
+const hookSource = await readFile(new URL("./useAgentSession.ts", import.meta.url), "utf8");
+const hookFile = ts.createSourceFile("useAgentSession.ts", hookSource, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
+let handleModelChangeDecl;
+(function visit(node) {
+  if (ts.isVariableDeclaration(node) && node.name.getText(hookFile) === "handleModelChange") {
+    handleModelChangeDecl = node;
+    return;
+  }
+  ts.forEachChild(node, visit);
+})(hookFile);
+const handleModelChangeScript = new Script(ts.transpileModule(
+  `(${handleModelChangeDecl.initializer.arguments[0].getText(hookFile)})`,
+  { compilerOptions: { target: ts.ScriptTarget.ES2020 } },
+).outputText);
+
+function modelSwitchSetup({ pick = null, pins = {}, defaultLevel = "medium", statusLevel = "low" } = {}) {
+  const commands = [];
+  const defaults = [];
+  const context = {
+    isNew: true,
+    newSessionModelOverrideRef: { current: null },
+    thinkingLevelOverrideRef: { current: pick },
+    thinkingLevelPinsRef: { current: pins },
+    defaultThinkingLevelRef: { current: defaultLevel },
+    sessionIdRef: { current: "sid" },
+    ensuringNewSessionRef: { current: Promise.resolve("sid") },
+    sessionHookMountedRef: { current: true },
+    setNewSessionModel() {},
+    setPendingModel() {},
+    setDefaultThinkingLevel(value) { defaults.push(value); },
+    sendAgentCommand: async (sid, command) => { commands.push(command); return null; },
+    agentStatusUrl: (sid) => `/api/agent/${sid}?systemPrompt=0`,
+    fetch: async () => ({ ok: true, json: async () => ({ state: { thinkingLevel: statusLevel } }) }),
+    asConcreteThinkingLevel: (value) => (value ? value : null),
+    console,
+    // The non-isNew branch below never runs with isNew = true; the identifiers only
+    // need to exist for the closure to compile.
+    currentModelOverride: null, modelSwitchPendingRef: { current: false }, setCurrentModelOverride() {},
+    agentRunningRef: { current: false }, bashRunningRef: { current: false }, agentRunModelRef: { current: null },
+    setLiveModel() {}, setModelSwitchPending() {}, setModelSwitching() {}, loadSession: async () => {},
+    syncLiveModel() {}, addNotice() {},
+  };
+  return { context, commands, defaults, run: () => handleModelChangeScript.runInNewContext(context) };
+}
+
+test("a started session's model switch re-sends the picked level (#1986)", async () => {
+  const state = modelSwitchSetup({ pick: "low" });
+  await state.run()("p", "m");
+  assert.deepEqual(state.commands.map((c) => c.type), ["set_model", "set_thinking_level"]);
+  assert.equal(state.commands[1].level, "low");
+});
+
+test("without a pick, the new model's pinned level is sent, else the level pi took is shown (#1986)", async () => {
+  const pinned = modelSwitchSetup({ pins: { "p/m": "high" } });
+  await pinned.run()("p", "m");
+  assert.deepEqual(pinned.commands.map((c) => c.type), ["set_model", "set_thinking_level"]);
+  assert.equal(pinned.commands[1].level, "high");
+
+  const bare = modelSwitchSetup({ statusLevel: "minimal" });
+  await bare.run()("p", "m");
+  assert.deepEqual(bare.commands.map((c) => c.type), ["set_model"]);
+  assert.equal(bare.defaults.at(-1), "minimal");
 });
