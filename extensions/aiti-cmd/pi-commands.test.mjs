@@ -101,3 +101,81 @@ test("an older host without info.abort still stops the turn through the wrapper 
   assert.deepEqual(sent, [{ type: "abort" }], "wrapper send(abort) beats abortBash");
   assert.equal(abortBashCalled, false);
 });
+
+// --- `!` / `!!` composer commands (bash_execution_* frames from the wrapper) ---
+
+const shellStart = (over = {}) => ({ type: "bash_execution_start", id: "s1-bash-1", command: "git status", excludeFromContext: false, cwd: "/tmp/repo", ...over });
+const shellEnd = (over = {}) => ({ type: "bash_execution_end", id: "s1-bash-1", command: "git status", excludeFromContext: false, exitCode: 0, cancelled: false, durationMs: 42, ...over });
+const shellOut = (output, over = {}) => ({ type: "bash_output", id: "s1-bash-1", command: "git status", output, ...over });
+
+test("a ! command joins the running list, with its output, and finishes", () => {
+  const { commands, emit } = harness();
+  emit(shellStart());
+  const running = commands.list().find((entry) => entry.id === "s1-bash-1");
+  assert.equal(running?.status, "running");
+  assert.equal(running?.shell, "!");
+  assert.equal(running?.cmd, "git status");
+  assert.equal(running?.cwd, "/tmp/repo");
+
+  emit(shellOut("On branch main"));
+  assert.equal(commands.get("s1-bash-1").text, "On branch main");
+  emit(shellOut("On branch main\nnothing to commit"));
+  assert.equal(commands.get("s1-bash-1").text, "On branch main\nnothing to commit");
+
+  emit(shellEnd());
+  const done = commands.list().find((entry) => entry.id === "s1-bash-1");
+  assert.equal(done?.status, "done");
+  assert.equal(done?.isError, false);
+});
+
+test("!! is marked apart: its output never reached the model", () => {
+  const { commands, emit } = harness();
+  emit(shellStart({ excludeFromContext: true }));
+  assert.equal(commands.list().find((entry) => entry.id === "s1-bash-1")?.shell, "!!");
+  emit(shellEnd({ excludeFromContext: true }));
+  assert.equal(commands.list().find((entry) => entry.id === "s1-bash-1")?.status, "done");
+});
+
+test("a non-zero exit is a failure, a deliberate stop is not", () => {
+  const { commands, emit } = harness();
+  emit(shellStart());
+  emit(shellEnd({ exitCode: 2 }));
+  assert.equal(commands.list().find((entry) => entry.id === "s1-bash-1")?.isError, true);
+
+  emit(shellStart({ id: "s1-bash-2" }));
+  emit(shellEnd({ id: "s1-bash-2", cancelled: true, exitCode: null }));
+  assert.equal(commands.list().find((entry) => entry.id === "s1-bash-2")?.isError, false);
+});
+
+test("a listener that attaches mid-command learns the entry from the end frame", () => {
+  const { commands, emit } = harness();
+  // No start frame: the extension reloaded while the command ran.
+  emit(shellEnd());
+  const entry = commands.list().find((item) => item.id === "s1-bash-1");
+  assert.equal(entry?.status, "done");
+  assert.equal(entry?.cmd, "git status", "the end frame still names the command");
+  assert.equal(entry?.shell, "!");
+});
+
+test("an id-less output frame (older wrapper) lands on the session's running ! command", () => {
+  const { commands, emit } = harness();
+  emit(shellStart());
+  emit({ type: "bash_output", command: "git status", output: "tail" });
+  assert.equal(commands.get("s1-bash-1").text, "tail");
+});
+
+test("killing a ! row stops just that command (abortBash), not the turn", async () => {
+  const commands = createPiCommands(() => {});
+  const calls = [];
+  commands.attach({
+    sessionId: "s1",
+    subscribeEvent: () => () => {},
+    abort: () => calls.push("abort"),
+    abortBash: () => calls.push("abortBash"),
+  });
+  commands.handleEvent("s1", shellStart());
+  const body = await commands.kill("s1-bash-1").json();
+  assert.equal(body.ok, true);
+  assert.deepEqual(calls, ["abortBash"]);
+  commands.dispose();
+});

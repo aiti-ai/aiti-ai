@@ -121,7 +121,23 @@ export type PiWebAgentEvent =
   /** The entry pi appended for the user message just delivered (#1746). */
   | { type: "user_message_entry"; entryId: string; timestamp: unknown }
   /** The output tail of a running `!` command. */
-  | { type: "bash_output"; command: string; output: string }
+  | { type: "bash_output"; id?: string; command: string; output: string }
+  /** A `!` / `!!` command started: the composer's shell path, not a model tool call. pi emits
+   *  only `bash_execution_update` for it, so the wrapper brackets the run for extensions that
+   *  list running commands (aiti-cmd's Running view). */
+  | { type: "bash_execution_start"; id: string; command: string; excludeFromContext: boolean; cwd: string }
+  /** That command finished. `exitCode` is null when it never produced one (cancelled or failed
+   *  to start); `error` carries why it never ran. */
+  | {
+    type: "bash_execution_end";
+    id: string;
+    command: string;
+    excludeFromContext: boolean;
+    exitCode: number | null;
+    cancelled: boolean;
+    durationMs: number;
+    error?: string;
+  }
   | { type: "editor_paste"; text: string }
   /** The lines of an extension's `ctx.ui.setFooter()` / `setHeader()` component; `null` once it is gone. */
   | { type: "extension_footer"; lines: string[] | null }

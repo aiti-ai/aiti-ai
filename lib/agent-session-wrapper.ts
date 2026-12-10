@@ -654,6 +654,8 @@ export class AgentSessionWrapper {
   private readonly recentNotices: ExtensionUiRequest[] | null;
   /** A `!` command waiting on its `user_bash` handlers, before pi counts it as running. */
   private userBashPending = false;
+  /** Ids of this session's `!` commands (`bash_execution_start` / `_end`), one at a time. */
+  private bashSequence = 0;
   // The armed idle timer is the forced cleanup Stop scheduled.
   private forcedIdleTimerArmed = false;
   private _alive = true;
@@ -839,7 +841,7 @@ export class AgentSessionWrapper {
    * `bash_output` snapshots a later one replaces, never pi's per-chunk deltas, which a
    * command printing megabytes would pile up in a slow stream.
    */
-  private createBashOutputSnapshots(command: string): { onChunk: (chunk: string) => void; stop: () => void } {
+  private createBashOutputSnapshots(command: string, id: string): { onChunk: (chunk: string) => void; stop: () => void } {
     let tail = "";
     let timer: ReturnType<typeof setTimeout> | null = null;
     return {
@@ -850,7 +852,7 @@ export class AgentSessionWrapper {
         if (timer) return;
         timer = setTimeout(() => {
           timer = null;
-          this.emit({ type: "bash_output", command, output: tail } as unknown as AgentEvent);
+          this.emit({ type: "bash_output", id, command, output: tail } as unknown as AgentEvent);
         }, BASH_OUTPUT_INTERVAL_MS);
       },
       stop: () => {
@@ -3747,11 +3749,23 @@ export class AgentSessionWrapper {
         }
         const bashCommand = command.command as string;
         const excludeFromContext = command.excludeFromContext === true;
+        const bashCwd = this.inner.sessionManager.getCwd();
+        // One `!` command per session at a time (the busy check above), so a per-wrapper
+        // counter is enough; the id keeps sessions apart for a listener that holds them all.
+        // A stub `inner` (tests) may have no session id, so one is not required here.
+        const bashId = `${this.bashSequence++}-${randomUUID()}`;
+        const bashStartedAt = Date.now();
         // pi counts a command as running only once executeBash starts; the hook comes first.
         this.userBashPending = true;
         // A bash run flips isRunning to true: broadcast before starting so the sidebar shows the running badge immediately.
         this.notifyRunningChange?.();
-        const liveOutput = this.createBashOutputSnapshots(bashCommand);
+        // Brackets the run for extensions listing running commands (aiti-cmd's Running view):
+        // pi emits only `bash_execution_update` here, which never reaches an extension as a
+        // start. Emitted before the `user_bash` hook so a handler's dialog already has a row.
+        this.emit({ type: "bash_execution_start", id: bashId, command: bashCommand, excludeFromContext, cwd: bashCwd } as unknown as AgentEvent);
+        // What the command did, for the end frame: nothing ran yet, so "cancelled" until the result says otherwise.
+        let bashOutcome: { exitCode: number | null; cancelled: boolean; error?: string } = { exitCode: null, cancelled: true };
+        const liveOutput = this.createBashOutputSnapshots(bashCommand, bashId);
         try {
           // pi's TUI and RPC mode ask `user_bash` handlers first: one may run the
           // command itself (a sandbox, a remote host) or hand over how to. A handler
@@ -3781,10 +3795,22 @@ export class AgentSessionWrapper {
             });
           }
           this.persistBashOnlySession();
+          bashOutcome = { exitCode: result.exitCode ?? null, cancelled: result.cancelled === true };
           return result;
+        } catch (error) {
+          bashOutcome = { exitCode: null, cancelled: true, error: error instanceof Error ? error.message : String(error) };
+          throw error;
         } finally {
           this.userBashPending = false;
           liveOutput.stop();
+          this.emit({
+            type: "bash_execution_end",
+            id: bashId,
+            command: bashCommand,
+            excludeFromContext,
+            ...bashOutcome,
+            durationMs: Date.now() - bashStartedAt,
+          } as unknown as AgentEvent);
           // A run that ended while the command went on reports its end now (isRunning() held it).
           this.notifyAgentRunCompleteIfIdle();
           this.resetIdleTimer();
