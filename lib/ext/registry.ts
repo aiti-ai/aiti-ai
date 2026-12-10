@@ -731,6 +731,22 @@ export class ExtRegistryImpl {
    * execution); their static package.json versions still decide the recorded winner.
    */
   async loadAll(): Promise<void> {
+    this.loadInFlight = true;
+    try {
+      await this.loadAllExtensions();
+    } finally {
+      this.loadInFlight = false;
+      // A manifest/status request that lands while this scan is still populating
+      // `extensions` sees a partial set and caches a partial boot graph; the cached
+      // row set then survives the scan and warmClientBundle() packs only that
+      // subset — every other extension's client is "missing" on the page until the
+      // next reload (2026-12-10 incident: 19 of 65 graph entries after a mid-reload
+      // page request). The set is complete now, so drop whatever snapshot was built.
+      this.invalidateBootGraph();
+    }
+  }
+
+  private async loadAllExtensions(): Promise<void> {
     this.invalidateBootGraph();
     this.extensions.clear();
     this.errors.clear();
@@ -1460,9 +1476,11 @@ export class ExtRegistryImpl {
    * recomputed automatically after extension reload).
    */
   private _bootGraph: PiWebBootGraph | null = null;
+  /** True while loadAll() is populating `extensions` — a mid-scan boot graph is a partial snapshot and must never be memoized. */
+  private loadInFlight = false;
   bootGraph(): PiWebBootGraph {
     if (this._bootGraph) return this._bootGraph;
-    this._bootGraph = buildBootGraph(
+    const graph = buildBootGraph(
       [...this.extensions.values()]
         .filter((e) => e.ext.client)
         .map((e) => ({
@@ -1491,7 +1509,8 @@ export class ExtRegistryImpl {
           priority: e.ext.startupPriority,
         })),
     );
-    return this._bootGraph;
+    if (!this.loadInFlight) this._bootGraph = graph;
+    return graph;
   }
 
   /** Invalidate the boot graph (called after reload/loadAll); recomputed on next access. */
