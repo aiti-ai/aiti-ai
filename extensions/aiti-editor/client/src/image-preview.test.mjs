@@ -136,6 +136,15 @@ test("图片浮层：会话图片序列导航（gallery 透传 / 上下张 / 键
   assert.match(messageViewerSrc, /t\("消息 #\{n\}", \{ n: item\.messageIndex \+ 1 \}\)/);
   assert.match(indexSrc, /"消息 #\{n\}": "消息 #\{n\}"/);
   assert.match(indexSrc, /"消息 #\{n\}": "Message #\{n\}"/);
+  // Locate-in-chat: the crosshair asks the host to scroll to this image's message, then closes.
+  assert.match(messageViewerSrc, /const LOCATE_MESSAGE_EVENT = "aiti-editor:locate-message"/);
+  assert.match(messageViewerSrc, /function locateCurrentImage/);
+  assert.match(messageViewerSrc, /if \(!item\?\.entryId\) return;/);
+  assert.match(messageViewerSrc, /window\.dispatchEvent\(new CustomEvent\(LOCATE_MESSAGE_EVENT, \{/);
+  assert.match(messageViewerSrc, /detail: \{ entryId: item\.entryId, src: item\.src, imageIndex: item\.imageIndex \}/);
+  assert.match(messageViewerSrc, /aria-label=\{t\("定位到消息"\)\}/);
+  assert.match(indexSrc, /"定位到消息": "定位到消息"/);
+  assert.match(indexSrc, /"定位到消息": "Locate in chat"/);
 });
 
 test("entry 挂 openImagePreview + dialogs 浮层注册 + index 静态声明（imageViewer 已退役）", () => {
