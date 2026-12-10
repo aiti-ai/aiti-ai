@@ -418,20 +418,70 @@ export const ACP_SPAWN_ENV: Record<string, Record<string, string>> = {
 /** npm 的 npx-cli.js：nvm/unix 布局 <node目录>/../lib/node_modules/npm/bin/npx-cli.js；
  *  Windows 布局 <node目录>/node_modules/npm/bin/npx-cli.js。CODEBUDDY_NPX_PATH 可覆盖。 */
 function npxCliJsPath(): string {
-  if (process.env.CODEBUDDY_NPX_PATH) return process.env.CODEBUDDY_NPX_PATH;
+  const found = resolveNpxInvocation();
+  if (found) return found.npxCli;
   const binDir = dirname(process.execPath);
   return process.platform === "win32"
     ? join(binDir, "node_modules", "npm", "bin", "npx-cli.js")
     : join(binDir, "..", "lib", "node_modules", "npm", "bin", "npx-cli.js");
 }
 
+/**
+ * `npx-cli.js` 的路径 + 该用哪个 node 跑它。
+ *
+ * 以前直接用 `dirname(process.execPath)`——在 Bun 宿主下那是 `~/.bun/bin`，npm 根本不在那儿，
+ * npx 兜底就静默消失了（ACP backend 不可用 / codebuddy 报"未找到 CLI"）。改成先找一个**真 node**
+ * （PI_WEB_NODE_BIN > PATH 上的 node > 本运行时），再按那个 node 的安装布局找 npx-cli.js。
+ */
+function resolveNpxInvocation(): { node: string; npxCli: string } | null {
+  if (process.env.CODEBUDDY_NPX_PATH) {
+    const npxCli = process.env.CODEBUDDY_NPX_PATH;
+    if (existsSync(npxCli)) return { node: nodeBinForNpx(), npxCli };
+  }
+  const candidates: string[] = [];
+  const seen = new Set<string>();
+  const push = (bin?: string) => {
+    if (!bin || seen.has(bin)) return;
+    seen.add(bin);
+    candidates.push(bin);
+  };
+  push(process.env.PI_WEB_NODE_BIN);
+  if (!process.versions?.bun) push(process.execPath);
+  const sep = process.platform === "win32" ? ";" : ":";
+  for (const dir of (process.env.PATH || "").split(sep)) {
+    if (dir) push(join(dir, process.platform === "win32" ? "node.exe" : "node"));
+  }
+  for (const node of candidates) {
+    if (!existsSync(node)) continue;
+    const npxCli = process.platform === "win32"
+      ? join(dirname(node), "node_modules", "npm", "bin", "npx-cli.js")
+      : join(dirname(node), "..", "lib", "node_modules", "npm", "bin", "npx-cli.js");
+    if (existsSync(npxCli)) return { node, npxCli };
+  }
+  return null;
+}
+
+function nodeBinForNpx(): string {
+  const explicit = process.env.PI_WEB_NODE_BIN;
+  if (explicit && existsSync(explicit)) return explicit;
+  if (!process.versions?.bun) return process.execPath;
+  const sep = process.platform === "win32" ? ";" : ":";
+  for (const dir of (process.env.PATH || "").split(sep)) {
+    if (!dir) continue;
+    const candidate = join(dir, process.platform === "win32" ? "node.exe" : "node");
+    if (existsSync(candidate)) return candidate;
+  }
+  return process.execPath;
+}
+
+
 /** cbc ACP 解析：PATH 上的 cbc/codebuddy → npx 兜底（零安装；首用有下载延迟）。 */
 function resolveCodebuddyAcp(): { bin: string; args: string[] } | null {
   const direct = which("cbc") ?? which("codebuddy");
   if (direct) return { bin: direct, args: ["--acp"] };
-  const npxCli = npxCliJsPath();
-  if (existsSync(npxCli)) {
-    return { bin: process.execPath, args: [npxCli, "-y", "@tencent-ai/codebuddy-code", "--acp"] };
+  const found = resolveNpxInvocation();
+  if (found) {
+    return { bin: found.node, args: [found.npxCli, "-y", "@tencent-ai/codebuddy-code", "--acp"] };
   }
   return null;
 }
@@ -448,9 +498,9 @@ function resolveClaudeCodeAcp(): { bin: string; args: string[] } | null {
 export function resolveCodexAcp(): { bin: string; args: string[] } | null {
   const direct = which("codex-acp");
   if (direct) return { bin: direct, args: [] };
-  const npxCli = npxCliJsPath();
-  if (existsSync(npxCli)) {
-    return { bin: process.execPath, args: [npxCli, "-y", "@agentclientprotocol/codex-acp"] };
+  const found = resolveNpxInvocation();
+  if (found) {
+    return { bin: found.node, args: [found.npxCli, "-y", "@agentclientprotocol/codex-acp"] };
   }
   return null;
 }
@@ -2553,7 +2603,8 @@ function cbcCliCommand(): { cmd: string; baseArgs: string[] } | null {
   const direct = which("cbc") ?? which("codebuddy");
   if (direct) return { cmd: direct, baseArgs: [] };
   const npxCli = npxCliJsPath();
-  if (existsSync(npxCli)) return { cmd: process.execPath, baseArgs: [npxCli, "-y", "@tencent-ai/codebuddy-code"] };
+  const found = resolveNpxInvocation();
+  if (found) return { cmd: found.node, baseArgs: [found.npxCli, "-y", "@tencent-ai/codebuddy-code"] };
   return null;
 }
 

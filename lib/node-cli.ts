@@ -1,6 +1,6 @@
 import { existsSync } from "fs";
 import { dirname, join } from "path";
-import { execPath } from "process";
+import { execPath, platform, versions } from "process";
 
 export type NodeCliName = "npm" | "npx";
 
@@ -26,8 +26,8 @@ export function findNodeCliScript(
   name: NodeCliName,
   options: NodeCliLookupOptions = {},
 ): string | null {
-  const nodeDir = options.nodeDir ?? dirname(execPath);
   const fileExists = options.fileExists ?? existsSync;
+  const nodeDir = options.nodeDir ?? dirname(resolveNodeBinary(fileExists));
   const candidates = [
     // Windows MSI installer layout: node.exe and node_modules share a dir
     join(nodeDir, "node_modules", "npm", "bin", `${name}-cli.js`),
@@ -61,6 +61,31 @@ export function nodeCliInvocation(
 ): NodeCliInvocation {
   const script = findNodeCliScript(name, options);
   return script
-    ? { command: execPath, args: [script, ...args] }
+    ? { command: resolveNodeBinary(options.fileExists ?? existsSync), args: [script, ...args] }
     : { command: name, args };
+}
+
+/**
+ * The Node.js binary that should run npm/npx and other Node-only scripts.
+ *
+ * `process.execPath` is that binary everywhere except on Bun, where it is bun itself (and
+ * `bun` ships no npm, so `dirname(execPath)` holds no `<name>-cli.js`). Prefer a real Node:
+ * `PI_WEB_NODE_BIN`, then PATH, then whatever is running this process.
+ */
+export function resolveNodeBinary(fileExists: (path: string) => boolean = existsSync): string {
+  const explicit = process.env.PI_WEB_NODE_BIN;
+  if (explicit && fileExists(explicit)) return explicit;
+  if (!versions?.bun) return execPath;
+  const separator = platform === "win32" ? ";" : ":";
+  const name = platform === "win32" ? "node.exe" : "node";
+  for (const dir of (process.env.PATH ?? "").split(separator)) {
+    if (!dir) continue;
+    const candidate = join(dir, name);
+    try {
+      if (fileExists(candidate)) return candidate;
+    } catch {
+      // unreadable PATH entry
+    }
+  }
+  return execPath;
 }
