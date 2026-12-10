@@ -58,9 +58,21 @@ Want to look around first? A static, backend-free copy of this UI is live at **[
 
 Pi Web requires Node.js 22.19.0 or newer. Check your version with `node --version`, then run:
 
-Bun 1.4+ works as well — same code, faster startup and a smaller footprint. See
-[Runtime support](https://aiti.pw/guide/runtime.html) for the Bun install and start commands
-(`bun --bun` is what puts the app on the Bun runtime) and the known differences.
+Bun 1.4+ works as well — same code, faster startup, a smaller footprint and roughly double the
+API throughput. `bun --bun` is what puts the app on the Bun runtime; without it the launcher's
+`node` shebang keeps everything on Node.
+
+```bash
+bun install -g --registry https://registry.npmjs.org @aiti-ai/pi-web
+bun pm -g trust --all            # Bun blocks dependency lifecycle scripts by default
+bun --bun "$(command -v pi-web)" # same flags as `pi-web`
+```
+
+From a checkout the equivalent is `bun --bun node_modules/next/dist/bin/next build --webpack`
+followed by `bun --bun node_modules/next/dist/bin/next start`. Development is the one place we
+still recommend Node: `next dev` on Bun only works with `--webpack` (Turbopack stalls page
+requests there), and that path compiles several times slower than Node+Turbopack. Details,
+measurements and the known differences: [Runtime support](https://aiti.pw/guide/runtime.html).
 
 > **Linux build tools (first start):** Pi Web installs the runtime dependencies of its bundled
 extensions into `~/.pi/web/node_modules` on first launch. Some of them are native modules
