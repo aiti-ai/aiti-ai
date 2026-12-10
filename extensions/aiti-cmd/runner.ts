@@ -15,16 +15,26 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import type { AuditRecord } from "./audit.js";
 import type { CommandStore } from "./store.js";
+import { spawnBunPty } from "./pty-bun.js";
 
 const require = createRequire(import.meta.url);
 
-// node-pty 原生模块：装于扩展目录 node_modules（jiti 相对 resolve）；加载失败 → 降级标记
+// PTY 引擎：Node 下用 node-pty；Bun 下用它自带的原生 PTY（node-pty 在 Bun 里 spawn 得到、
+// 但 PTY master fd 永远读不到数据，子进程随即被 SIGHUP 收走 —— oven-sh/bun#25822）。
 let ptyMod: any = null;
-try {
-  ptyMod = require("node-pty");
-  if (!ptyMod || typeof ptyMod.spawn !== "function") ptyMod = null;
-} catch (e) {
-  console.error("[aiti-cmd] node-pty 加载失败（将降级 script 伪 TTY）:", String((e as Error)?.message || e));
+{
+  const bunRuntime = (globalThis as { Bun?: { Terminal?: unknown } }).Bun;
+  if (process.versions?.bun && bunRuntime && typeof bunRuntime.Terminal === "function") {
+    ptyMod = { spawn: spawnBunPty, engine: "bun" };
+  }
+}
+if (!ptyMod) {
+  try {
+    ptyMod = require("node-pty");
+    if (!ptyMod || typeof ptyMod.spawn !== "function") ptyMod = null;
+  } catch (e) {
+    console.error("[aiti-cmd] node-pty 加载失败（将降级 script 伪 TTY）:", String((e as Error)?.message || e));
+  }
 }
 
 // macOS 自愈：npm 源上 node-pty@1.1.0 tarball 的 prebuilds/darwin-*/spawn-helper 权限位是 0644
@@ -752,7 +762,7 @@ export function createRunner(audit: { append: (r: AuditRecord) => void; writeOut
   }
 
   function diag() {
-    return { nodePty: !!ptyMod, sessions: sessions.size, running: [...sessions.values()].filter((x) => x.status === "running").length, queued: queue.length, maxConcurrent: MAX_CONCURRENT, maxShellConcurrent: MAX_SHELL_CONCURRENT, shellRunning: runningCount(true), cmdRunning: runningCount(false), bwrap: bwrapPath(), sandbox: "bwrap-ro", detached: [...sessions.values()].filter((x) => x.mode === "host").length };
+    return { nodePty: !!ptyMod, ptyEngine: (ptyMod && (ptyMod as { engine?: string }).engine) || "node-pty", sessions: sessions.size, running: [...sessions.values()].filter((x) => x.status === "running").length, queued: queue.length, maxConcurrent: MAX_CONCURRENT, maxShellConcurrent: MAX_SHELL_CONCURRENT, shellRunning: runningCount(true), cmdRunning: runningCount(false), bwrap: bwrapPath(), sandbox: "bwrap-ro", detached: [...sessions.values()].filter((x) => x.mode === "host").length };
   }
 
   /**
