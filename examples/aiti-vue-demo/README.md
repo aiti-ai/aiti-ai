@@ -51,6 +51,10 @@ npm run sts:ui       # web admin UI → http://127.0.0.1:4181, Users → add a p
 | `npm run sts:open` | local vhost, **no auth** (`--mode proxy --auth none`) | <http://5173.st.localhost:4180> |
 | `npm run sts:public` | public tunnel **+ sign-in** (`--tunnel localtunnel --auth auto`) | `https://<random>.loca.lt`, no account needed |
 
+`sts:ui` itself has **no login** — it binds `127.0.0.1`, rejects foreign `Host` headers (DNS
+rebinding) and requires a per-session CSRF token on every POST; the local loopback is the trust
+boundary. Never expose that port as-is: put auth in front of it if you need remote access.
+
 Unauthenticated requests are redirected to the portal login (`302 → /portal-<realm>/login`);
 the dev server itself stays unreachable without a session. On a brand-new install the portal
 also arms a break-glass user (printed at startup, saved to

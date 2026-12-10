@@ -51,6 +51,9 @@ npm run sts:ui       # 网页管理界面 → http://127.0.0.1:4181，Users 里�
 | `npm run sts:open` | 本地 vhost **免认证**（`--mode proxy --auth none`） | <http://5173.st.localhost:4180> |
 | `npm run sts:public` | 公网隧道 **+ 登录**（`--tunnel localtunnel --auth auto`） | `https://<随机>.loca.lt`，免账号 |
 
+`sts:ui` 本身**没有登录**——只绑 `127.0.0.1`，拒绝陌生 `Host`（防 DNS rebinding），每个 POST 要带
+会话级 CSRF token，信任边界是本机回环。需要远程管理时务必在前面挂认证，不要裸暴露该端口。
+
 未登录请求会 302 到 portal 登录页（`/portal-<realm>/login`）；没有会话的情况下 dev server
 本身不可达。全新安装时 portal 还会准备一个 break-glass 用户（启动时打印，存到
 `~/.config/service-tunnels/initial-user.txt`），在第一个真实用户建好之前可用。
