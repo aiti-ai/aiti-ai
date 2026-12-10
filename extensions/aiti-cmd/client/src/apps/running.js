@@ -170,7 +170,10 @@ export function createRunningApp(kit, store, deps) {
     },
       h("span", { style: { fontSize: 13, color: c.status === "running" ? "var(--ok, #4ade80)" : c.isError ? "var(--danger, #f87171)" : "var(--text-muted)" } }, c.status === "running" ? "●" : c.isError ? "⚠" : "■"),
       h("div", { style: { flex: 1, minWidth: 0 } },
-        h("code", { style: { fontSize: 13, display: "block", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" } }, "$ " + (c.cmd || t("cmd.k399"))),
+        h("code", { style: { fontSize: 13, display: "block", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" } },
+          // `!` / `!!` composer commands: show the prefix the visitor typed; `!!` keeps its output out of the model's context.
+          (c.shell ? h("span", { title: c.shell === "!!" ? t("cmd.shellLocal") : t("cmd.shellModel"), style: { color: c.shell === "!!" ? "var(--text-muted)" : "var(--accent)", marginRight: 4 } }, c.shell + " ") : null),
+          "$ " + (c.cmd || t("cmd.k399"))),
         h("span", { style: { fontSize: 13, color: "var(--text-muted)", display: "inline-flex", alignItems: "center", gap: 4, flexWrap: "wrap" } },
           c.sessionId ? sessTag(c.sessionId, c.cwd) : null,
           h("span", null, (c.cwd ? "· " + c.cwd + " · " : "") + (c.status === "running" ? t("cmd.k365") : c.isError ? t("cmd.k115") : t("cmd.k189")) + " · " + ((c.status === "running" ? Date.now() - c.startedTs : c.durationMs || 0) / 1000).toFixed(0) + "s" + (c.bytes ? " · " + (c.bytes / 1024).toFixed(1) + "KB" : "") + (c.truncated ? t("cmd.k5") : "")),

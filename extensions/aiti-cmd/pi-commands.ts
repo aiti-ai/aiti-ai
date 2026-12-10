@@ -2,6 +2,10 @@
  * aiti-cmd · pi-commands —— pi-web agent 会话运行中命令的实时视图
  *
  * 数据源：agent 会话事件（tool_execution_start / update / end）进程内直连订阅。
+ *   - `!` / `!!` commands run through the wrapper's bash command (executeBash) and produce
+ *     no tool_execution_* events; the wrapper brackets them with
+ *     bash_execution_start / bash_output / bash_execution_end, which this module takes too
+ *     (`shell` marks the row, and kill calls abortBash instead of aborting the whole turn).
  *   - Subscription entry points, in order:
  *     1) official AgentSessionInfo.subscribeEvent / abort / abortBash (the pi-web "plan M"
  *        agent extension point: lib/ext/types.ts + rpc-manager dispatch)
@@ -15,9 +19,8 @@
  *   - kill: agent tool commands cannot be cancelled one by one — pi's abortBash only
  *     covers the `!` path (executeBash) — so kill aborts the turn (info.abort / wrapper
  *     send "abort"). The tool process dies, the run settles aborted, the session file and
- *     history stay. Parallel bash calls of one session stop together.
- *   - RPC 直连的 executeBash（POST /api/agent/{id} {"type":"bash"}）不产生
- *     tool_execution_* 事件，不在本视图内（那是 UI 直连通道，不经 agent 工具循环）。
+ *     history stay. Parallel bash calls of one session stop together. A `!` row kills just
+ *     that command through abortBash (the agent keeps going with the cancelled result).
  */
 import { randomBytes } from "node:crypto";
 
@@ -29,9 +32,11 @@ const CMD_MAX_LEN = 20000;
 const LIST_PUBLISH_MIN_MS = 2000;
 
 export interface PiCmdEntry {
-  id: string;                 // toolCallId
+  id: string;                 // toolCallId / `!` command id
   sessionId: string;
   toolName: string;           // "bash"
+  /** A `!` / `!!` composer command rather than a model tool call (`!!` keeps its output out of the model's context). */
+  shell?: "!" | "!!";
   cmd: string;
   cwd?: string;
   startedTs: number;
@@ -76,7 +81,7 @@ const piTopic = (id: string) => "cmd-" + id;
 const TOPIC_PILIST = "cmd-pilist";
 
 export function createPiCommands(publish?: (type: string, data: Record<string, unknown>) => void) {
-  const sessions = new Map<string, { cwd?: string; unsubscribe?: () => void; abort?: () => void }>();
+  const sessions = new Map<string, { cwd?: string; unsubscribe?: () => void; abort?: () => void; abortBash?: () => void }>();
   const entries = new Map<string, PiCmdEntry>();
   let lastListPublishAt = 0;
   // aiti-event-bus 发布（缺席/异常静默；客户端降级旧 per-entry SSE）
@@ -90,6 +95,7 @@ export function createPiCommands(publish?: (type: string, data: Record<string, u
   function summaryOf(e: PiCmdEntry) {
     return {
       id: e.id, sessionId: e.sessionId, toolName: e.toolName, cmd: e.cmd, cwd: e.cwd,
+      shell: e.shell,
       status: e.status, startedTs: e.startedTs,
       lastOutputTs: e.lastOutputTs,
       durationMs: (e.status === "done" ? e.endTs ?? Date.now() : Date.now()) - e.startedTs,
@@ -138,8 +144,16 @@ export function createPiCommands(publish?: (type: string, data: Record<string, u
   }
 
   function handleEvent(sessionId: string, ev: unknown) {
-    const e = ev as { type?: string; toolCallId?: unknown; toolName?: unknown; args?: unknown; partialResult?: unknown; result?: unknown; isError?: unknown } | null | undefined;
+    const e = ev as {
+      type?: string; toolCallId?: unknown; toolName?: unknown; args?: unknown; partialResult?: unknown; result?: unknown; isError?: unknown;
+      // `!` / `!!` frames (bash_execution_* / bash_output), see PiWebAgentEvent.
+      id?: unknown; command?: unknown; excludeFromContext?: unknown; cwd?: unknown; exitCode?: unknown; cancelled?: unknown; durationMs?: unknown; error?: unknown; output?: unknown;
+    } | null | undefined;
     if (!e || typeof e.type !== "string") return;
+    if (e.type === "bash_execution_start" || e.type === "bash_output" || e.type === "bash_execution_end") {
+      handleShellEvent(sessionId, e);
+      return;
+    }
     const id = String(e.toolCallId ?? "");
     if (e.type === "tool_execution_start" && e.toolName === "bash") {
       if (!id || entries.has(id)) return;
@@ -171,12 +185,66 @@ export function createPiCommands(publish?: (type: string, data: Record<string, u
     }
   }
 
+  type ShellEvent = { type?: string; id?: unknown; command?: unknown; excludeFromContext?: unknown; cwd?: unknown; exitCode?: unknown; cancelled?: unknown; durationMs?: unknown; error?: unknown; output?: unknown };
+
+  /** The one `!` / `!!` command a session may run at a time (the wrapper refuses a second). */
+  function runningShellEntry(sessionId: string): PiCmdEntry | undefined {
+    for (const entry of entries.values()) {
+      if (entry.sessionId === sessionId && entry.status === "running" && entry.shell) return entry;
+    }
+    return undefined;
+  }
+
+  /**
+   * `!` / `!!` commands: the wrapper brackets executeBash with bash_execution_start / _end and
+   * streams the output tail as bash_output. pi itself emits neither (only the per-chunk
+   * `bash_execution_update`, which never leaves the process).
+   */
+  function handleShellEvent(sessionId: string, e: ShellEvent) {
+    const id = String(e.id ?? "");
+    if (e.type === "bash_execution_start") {
+      if (!id || entries.has(id)) return;
+      const entry: PiCmdEntry = {
+        id, sessionId, toolName: "bash", shell: e.excludeFromContext === true ? "!!" : "!",
+        cmd: String(e.command ?? "").slice(0, CMD_MAX_LEN),
+        cwd: typeof e.cwd === "string" ? e.cwd : sessions.get(sessionId)?.cwd,
+        startedTs: Date.now(), status: "running", text: "", truncated: false,
+        publishedText: "", seq: 0, lastOutputTs: Date.now(),
+      };
+      entries.set(id, entry);
+      publishList();
+      return;
+    }
+    if (e.type === "bash_output") {
+      // The tail so far, replaced as it grows (setText keeps a prefix as a delta). An id-less
+      // frame comes from a wrapper older than this module; the entry then has to be found by
+      // session, and one missing altogether is the subscription arriving mid-command.
+      const output = typeof e.output === "string" ? e.output : "";
+      const entry = (id ? entries.get(id) : undefined)
+        ?? runningShellEntry(sessionId)
+        ?? ensureLateEntry(id || `shell-${sessionId}-${Date.now()}`, sessionId, "!");
+      if (entry.status === "running" && output) setText(entry, output);
+      return;
+    }
+    // bash_execution_end: a subscription that started mid-command has no entry yet.
+    const entry = (id ? entries.get(id) : undefined)
+      ?? runningShellEntry(sessionId)
+      ?? ensureLateEntry(id || `shell-${sessionId}-${Date.now()}`, sessionId);
+    if (!entry || entry.status === "done") return;
+    if (!entry.cmd && typeof e.command === "string") entry.cmd = e.command.slice(0, CMD_MAX_LEN);
+    entry.shell ??= e.excludeFromContext === true ? "!!" : "!";
+    const exitCode = typeof e.exitCode === "number" ? e.exitCode : null;
+    // Stopping it on purpose is not a failure; a non-zero exit (or never starting) is.
+    const isError = e.error !== undefined || (exitCode !== null && exitCode !== 0);
+    finishEntry(entry, isError);
+  }
+
   /** update/end 到达但没有对应条目（订阅晚于 start）→ 建兜底条目，命令原文未知 */
-  function ensureLateEntry(id: string, sessionId: string): PiCmdEntry {
+  function ensureLateEntry(id: string, sessionId: string, shell?: "!" | "!!"): PiCmdEntry {
     let entry = entries.get(id);
     if (!entry) {
       entry = {
-        id, sessionId, toolName: "bash", cmd: "", cwd: sessions.get(sessionId)?.cwd,
+        id, sessionId, toolName: "bash", shell, cmd: "", cwd: sessions.get(sessionId)?.cwd,
         startedTs: Date.now(), status: "running", text: "", truncated: false,
         publishedText: "", seq: 0, lastOutputTs: Date.now(),
         lateJoin: true,
@@ -199,9 +267,11 @@ export function createPiCommands(publish?: (type: string, data: Record<string, u
     if (!sid || sessions.has(sid)) return;
     let unsubscribe: (() => void) | undefined;
     let abort: (() => void) | undefined;
+    let abortBash: (() => void) | undefined;
     try {
       if (typeof info.subscribeEvent === "function") unsubscribe = info.subscribeEvent((ev) => handleEvent(sid, ev));
       if (typeof info.abort === "function") abort = () => { try { info.abort?.(); } catch {} };
+      if (typeof info.abortBash === "function") abortBash = () => { try { info.abortBash?.(); } catch {} };
     } catch {}
     if (!unsubscribe || !abort) {
       try {
@@ -213,7 +283,7 @@ export function createPiCommands(publish?: (type: string, data: Record<string, u
       } catch {}
     }
     if (!abort && typeof info.abortBash === "function") abort = () => { try { info.abortBash?.(); } catch {} };
-    sessions.set(sid, { cwd: info.cwd, unsubscribe, abort });
+    sessions.set(sid, { cwd: info.cwd, unsubscribe, abort, abortBash });
   }
 
   /** 扩展加载/reload 晚于 wrapper 创建：扫描 registry 补订阅（幂等） */
@@ -287,12 +357,15 @@ export function createPiCommands(publish?: (type: string, data: Record<string, u
     if (!e) return json({ ok: false, error: "unknown pi-command" }, 404);
     if (e.status !== "running") return json({ ok: false, error: "command already finished" }, 409);
     const s = sessions.get(e.sessionId);
-    if (!s?.abort) return json({ ok: false, error: "session unreachable (no wrapper / official abort)" }, 409);
-    try { s.abort(); } catch (err) {
+    // A `!` row stops just that command (abortBash); a tool call has no per-call cancel, so its
+    // process only dies with the turn.
+    const stop = e.shell ? s?.abortBash : s?.abort;
+    if (!stop) return json({ ok: false, error: e.shell ? "session unreachable (no abortBash)" : "session unreachable (no wrapper / official abort)" }, 409);
+    try { stop(); } catch (err) {
       console.error("[aiti-cmd] pi-command abort failed:", err);
       return json({ ok: false, error: "abort failed (see server log)" });
     }
-    // The exit arrives through tool_execution_end -> the exit frame (isError=true).
+    // The exit arrives through bash_execution_end / tool_execution_end -> the exit frame.
     return json({ ok: true, aborting: true });
   }
 
