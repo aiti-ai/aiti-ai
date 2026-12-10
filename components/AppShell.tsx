@@ -5013,7 +5013,6 @@ const renderAgentsBadge = (badge: { count: number; running: boolean }, mobile: b
         <>
           <SessionSidebarLazy
             selectedSessionId={selectedSession?.id ?? null}
-            selectedSession={selectedSession}
             onSelectSession={handleSelectSession}
             onSelectSideChat={handleSelectSideChat}
             onNewSession={handleNewSession}

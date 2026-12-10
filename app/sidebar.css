@@ -1357,3 +1357,474 @@
   user-select: text;
   -webkit-user-select: text;
 }
+
+/* ── Files below the sessions (upstream layout, restored verbatim) ────────
+ * The fork keeps its own sidebar base and session-tree/file-tree styles; these
+ * rules are the upstream default layout: the brand row, the resizable files
+ * section under the sessions, and the folded/expanded states. */
+
+/* Every section header's chevron, the files section's below the sessions too. */
+.session-tree-group:hover .session-tree-chevron,
+.session-tree-pinned-toggle:hover .session-tree-chevron,
+.sidebar-files-section-toggle:hover .session-tree-chevron {
+  color: var(--text-muted);
+}
+
+/*
+ * Sidebar shell (components/SessionSidebar.tsx): header, the Sessions | Files
+ * tabs and their panels, or (.is-files-below, the desktop default) both
+ * panels in one column, the files under the sessions. Both panels stay
+ * mounted; an inactive tab has the hidden attribute (display: none from the
+ * base styles). The root is the containing block of the undo toast.
+ */
+.session-sidebar {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  overflow: hidden;
+}
+
+/* With the files below, the toast sits at the bottom of the sessions, above
+   the files section (its height, or folded its header row and its line), so
+   it never covers the file tree. The
+   sessions' live region, at the root; the files have their own (below). */
+.session-sidebar.is-files-below .sidebar-toast-region {
+  bottom: calc(var(--sidebar-files-height, 320px) + 8px);
+}
+
+.session-sidebar.is-files-below.is-files-collapsed .sidebar-toast-region {
+  bottom: calc(var(--row-height) + 9px);
+}
+
+/* The file explorer's toast (a move's Undo, an upload's result): the same
+   card, at the bottom of the files panel, where the action happened. It
+   takes its own room below the tree instead of covering it, so it may run
+   to several lines: file names are long, and a failed upload's reasons and
+   a conflict's names must be read. With less than 120px left beside the
+   buttons (a conflict's Replace and Skip existing), the message takes a line
+   of its own and the buttons go together, right-aligned, below it. */
+.sidebar-files-toast-region {
+  flex: none;
+  padding: 0 8px;
+}
+
+.sidebar-files-toast-region .sidebar-toast {
+  flex-wrap: wrap;
+  height: auto;
+  min-height: 36px;
+  margin-bottom: 8px;
+  padding-block: 4px;
+}
+
+.sidebar-files-toast-region .sidebar-toast-message {
+  display: -webkit-box;
+  flex: 1 1 120px;
+  padding: 4px 0;
+  overflow-wrap: anywhere;
+  white-space: normal;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 4;
+}
+
+.sidebar-files-toast-region .sidebar-toast-buttons {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 2px;
+  margin-left: auto;
+}
+
+@media (pointer: coarse) {
+  .sidebar-files-toast-region .sidebar-toast {
+    min-height: 44px;
+  }
+}
+
+/* With the files below the sessions there is no tab to choose: the brand
+   stands where the tabs were (PiWebTitle), the panel's typographic anchor,
+   as on the old sidebar. Not a cell: no box, no line on its right; its text
+   in the chevron column (6px in plus a header toggle's 5px). A click shows
+   the versions in the accent for a few seconds. Never cut: New's label
+   gives way first, and on a row too narrow for the versions they take the
+   sidebar's meta size (data-fit 2, which only they reach: "Pi Web" fits
+   beside the three cells at the sidebar's 180px minimum; at 11px the
+   versions need 212px, and narrower they push Sort by date past the edge
+   for the few seconds they show). */
+.sidebar-brand {
+  flex: none;
+  align-self: center;
+  min-width: 6ch;
+  margin: 0 0 0 7px;
+  padding: 2px 4px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text);
+  font-family: var(--font-mono);
+  font-size: 15px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  line-height: normal;
+  text-align: left;
+  white-space: nowrap;
+  cursor: default;
+}
+
+.sidebar-brand.is-version {
+  color: var(--accent);
+}
+
+.sidebar-brand:focus {
+  outline: none;
+}
+
+.sidebar-brand:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.sidebar-header[data-fit="2"] .sidebar-brand {
+  font-size: 11px;
+}
+
+.sidebar-new-button:focus-visible,
+.sidebar-search-toggle:focus-visible,
+.sidebar-tab:focus-visible,
+.sidebar-archive-back:focus-visible,
+.sidebar-archive-menu-button:focus-visible,
+.sidebar-tool-button:focus-visible,
+.sidebar-files-section-toggle:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+/* The files below the sessions: the sessions fill what the files leave and
+   keep a few rows (SESSIONS_SECTION_MIN_HEIGHT in SessionSidebar.tsx); the
+   files section is as tall as the separator sets (--sidebar-files-height, on
+   the root), its top border the line between them. A sidebar too short for
+   both (a landscape phone, a short window) shrinks the files, never past
+   their header row: the sessions' zero basis freezes them at their minimum,
+   so the files take the whole shortfall and nothing runs past the root.
+   Folded, it is its header row alone (28px and its line, a height in pixels
+   so a fold can move to it), at the bottom, and the sessions take the
+   rest. */
+.session-sidebar.is-files-below .sidebar-sessions-panel {
+  flex-basis: 0;
+  min-height: 120px;
+}
+
+.session-sidebar.is-files-below .sidebar-files-panel {
+  flex: 0 1 auto;
+  height: var(--sidebar-files-height, 320px);
+  min-height: calc(var(--row-height) + 1px);
+  border-top: 1px solid var(--border);
+}
+
+.session-sidebar.is-files-below.is-files-collapsed .sidebar-files-panel {
+  height: calc(var(--row-height) + 1px);
+}
+
+/* A fold or an unfold (only those: .is-files-folding is on the root while
+   one runs, never for a drag, keys, a window resize or a layout switch)
+   moves the files' height between the separator's and the header row's,
+   the sessions growing or shrinking to match, and the toast above them
+   with it. The body shows from the start of an unfold and stays, inert,
+   to the end of a fold (SessionSidebar.tsx). */
+.session-sidebar.is-files-below.is-files-folding .sidebar-files-panel {
+  transition: height 180ms ease-out;
+}
+
+.session-sidebar.is-files-below.is-files-folding .sidebar-toast-region {
+  transition: bottom 180ms ease-out;
+}
+
+/* The separator between them: a 12px hit area centred on the files
+   section's top border, which is the line it shows; the sidebar's own
+   handle (app/globals.css, .panel-resize-handle) turned on its side, so
+   hover, focus and a drag look the same. */
+.panel-resize-handle.sidebar-files-resize-handle {
+  width: auto;
+  height: 12px;
+  margin: -6px 0;
+  flex: 0 0 12px;
+  cursor: row-resize;
+}
+
+.panel-resize-handle.sidebar-files-resize-handle::after {
+  top: 5px;
+  right: 0;
+  bottom: auto;
+  left: 0;
+  width: auto;
+  height: 2px;
+}
+
+/* Below the sessions, the files' right edge is the session times': a
+   session row ends 6px in, or on the session tree's classic scrollbar's
+   gutter where that is further in (SessionTree puts the gutter's width on
+   the root too), and its time 4px inside the row. The header row's keys and
+   the picker's boxes end there. */
+.session-sidebar.is-files-below {
+  --sidebar-files-inset-right: max(10px, calc(var(--session-tree-scrollbar, 0px) + 4px));
+}
+
+/* The files section's header row (files below the sessions only), one row
+   for the whole files chrome. A section header as the pinned section's is:
+   the chevron in the tree's chevron column (6px in, plus the toggle's 5px),
+   the label in small capitals in the text column, the changed files' count
+   after it (" · N", meta); the whole toggle folds the section. At the right
+   end, on the session times' edge, the files' keys in the files tab's
+   order, the search last: seven keys always there (disabled without a
+   folder), so no key ever moves. A regular row (app/globals.css), its keys
+   the size's button tall. The toggle keeps its content (chevron, label,
+   count) and the keys share what it leaves, 18 to 24px each; only with
+   the keys at 18px does the toggle give way: its label first, then the
+   count, down to the chevron (17px). At the default 260px beside
+   Chromium's 10px scrollbar "文件 · 2" leaves the keys square, 24px, and
+   "Files · 123" about 21px; from about 280px they are square whatever the
+   label; at the sidebar's 180px minimum (159px inside the row's padding)
+   they are 18px and the toggle keeps 31px. */
+.sidebar-files-section {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 2px;
+  height: var(--row-height);
+  padding: 0 var(--sidebar-files-inset-right) 0 6px;
+}
+
+/* Its content is its basis, with 5px on either side (its hover box never
+   ends on the count, which never touches the first key), and it takes the
+   row's room beyond the keys' 24px, so the whole space up to them folds
+   the section. What does not fit goes whole, never cut: it wraps to a
+   second line, under the first (as tall as the row: the chevron's box is)
+   and clipped with the overflow. The count goes first, then the label. */
+.sidebar-files-section-toggle {
+  display: flex;
+  flex: 1 1 auto;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 3px;
+  min-width: 17px;
+  height: 100%;
+  padding: 0 5px;
+  overflow: hidden;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--text-muted);
+  font: inherit;
+  font-size: 11px;
+  text-align: left;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.sidebar-files-section-toggle:hover {
+  background: var(--bg-hover);
+  color: var(--text);
+}
+
+/* The toggle's first line is as tall as the row: the chevron's box is (its
+   12px icon drawn in the middle, turning there), so a label or count that
+   wraps lands under the row, out of view. */
+.sidebar-files-section-toggle > .session-tree-chevron {
+  height: 100%;
+}
+
+/* The pinned section's label, letter for letter (.session-tree-pinned-label). */
+.sidebar-files-section-label {
+  min-width: 0;
+  overflow: hidden;
+  font-weight: 600;
+  letter-spacing: 0.05em;
+  text-overflow: ellipsis;
+  text-transform: uppercase;
+}
+
+/* The changed files' count, as the pinned section's (.session-tree-pinned-count). */
+.sidebar-files-section-count {
+  flex: none;
+  color: var(--text-dim);
+  font-weight: 400;
+}
+
+/* The keys' group, right-aligned by the toggle before it: never under its
+   seven keys' minimum (no shrink from 7 x 18px), never over their maximum
+   (7 x 24px), counted for the keys there are (SessionSidebar.test.mjs). Its grow factor, far above the toggle's, gives it the room
+   the toggle's content leaves until the keys reach 24px; the toggle gets
+   the rest (a fraction of a pixel until then). */
+.sidebar-files-keys {
+  display: flex;
+  flex: 1000 0 calc(7 * 18px);
+  align-items: center;
+  max-width: calc(7 * 24px);
+}
+
+/* The section's keys: the files tab's square keys at the row's button
+   size, sharing their group's width alike. */
+.sidebar-files-keys .sidebar-tool-button {
+  flex: 1 1 0;
+  min-width: 18px;
+  max-width: 24px;
+  height: var(--row-button);
+  border-radius: 6px;
+}
+
+/* Under that row (or the whole files tab): the head, then the tree filling
+   the rest. Hidden while the section is folded, never unmounted. */
+.sidebar-files-body {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+
+/* Files tab: the folder in use (the stacked project picker's two boxes,
+   app/globals.css) and what is done with it, then a line and the tree. */
+.sidebar-files-head {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  padding: 10px 10px 4px;
+  border-bottom: 1px solid var(--border);
+}
+
+/* Below the sessions the head is the picker's one row (its keys are the
+   header row's): the paths start in the text column (15px, the box's 1px
+   line and its 10px: 26px), the boxes end on the keys' edge, and no line
+   parts it from the tree, whose first row starts 4px under the boxes (the
+   head's 2px, then the tree's own 2px; the scroll box adds none). An error
+   under them keeps that 4px and the boxes' edges. */
+.session-sidebar.is-files-below .sidebar-files-head {
+  padding: 2px var(--sidebar-files-inset-right) 2px 15px;
+  border-bottom: 0;
+}
+
+.session-sidebar.is-files-below .sidebar-files-scroll {
+  padding-top: 0;
+}
+
+/* The head's last row: the actions on that folder and the tree's two
+   views, used often enough to stay in view (its search is the toolbar
+   row's). The folder's four from the left, the tree's views (ignored files,
+   changes) at the right end, the row's edges on the boxes'. Always the same
+   six (the changes view is disabled, not gone, without changes), so nothing
+   moves as the count flips. At the sidebar's 180px minimum they give way
+   together, down to 21px wide, and the gap before the views closes. */
+.sidebar-files-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 4px;
+}
+
+/* The first of the tree's views. A wrapper around the two would be sized
+   by their icons, not their 32px basis, and squeeze them at any width. */
+.sidebar-files-views-start {
+  margin-left: auto;
+}
+
+/* Under the head's line, on the boxes' edges. */
+/* The tree's first row 4px under the head's line (with the tree's own 2px),
+   as close as it sits under the boxes below the sessions. */
+.sidebar-files-scroll {
+  flex: 1 1 auto;
+  min-height: 0;
+  padding-top: 2px;
+  overflow-x: hidden;
+  overflow-y: auto;
+}
+
+@media (pointer: coarse) {
+  /* As tall as the picker's boxes there, still square. */
+  .sidebar-tool-button {
+    flex-basis: 36px;
+    height: 36px;
+  }
+
+  /* The files section's keys, for a finger (the row and their height are
+     the touch size's). The keys come before the label there: 32px, the
+     toggle taking only what they leave (a zero basis), down to its
+     chevron, and only then do they narrow together (to 15px; their
+     group's basis is their width, its minimum zero). */
+  .sidebar-files-section-toggle {
+    flex: 1 1 0;
+  }
+
+  .sidebar-files-keys {
+    flex: 0 1 auto;
+    min-width: 0;
+    max-width: none;
+  }
+
+  .sidebar-files-keys .sidebar-tool-button {
+    flex: 0 1 32px;
+    width: 32px;
+    min-width: 15px;
+    max-width: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sidebar-tab,
+  .sidebar-new-button,
+  .sidebar-search-toggle,
+  .sidebar-tool-button {
+    transition: none;
+  }
+
+  /* The fold and the archive view change at once (no phase starts either:
+     useSidebarMotion). */
+  .session-sidebar.is-files-below.is-files-folding .sidebar-files-panel,
+  .session-sidebar.is-files-below.is-files-folding .sidebar-toast-region {
+    transition: none;
+  }
+
+  .sidebar-archive-view.is-entering,
+  .sidebar-archive-view.is-leaving {
+    animation: none;
+  }
+}
+
+
+/* The archive view's entrance and exit (upstream layout, restored). */
+
+/* Opaque, so the tree under it only shows through while it fades. Stacked
+   above it for good: the tree's rows are positioned, and an unpositioned view
+   paints its background before them. Only its animation (opacity, transform)
+   would lift it, so the frame its entrance ends in showed the tree's rows
+   over it until the tree was hidden. */
+.sidebar-archive-view {
+  position: relative;
+  z-index: 1;
+  background: var(--bg-panel);
+}
+
+/* In from the right over the tree; out to the right, the tree back under it.
+   Nothing in a view on its way out takes a click (it is inert too). */
+.sidebar-archive-view.is-entering {
+  animation: sidebar-archive-in 180ms ease-out;
+}
+
+.sidebar-archive-view.is-leaving {
+  animation: sidebar-archive-out 180ms ease-in forwards;
+  pointer-events: none;
+}
+
+@keyframes sidebar-archive-in {
+  from {
+    opacity: 0;
+    transform: translateX(14px);
+  }
+}
+
+@keyframes sidebar-archive-out {
+  to {
+    opacity: 0;
+    transform: translateX(14px);
+  }
+}
