@@ -67,6 +67,12 @@ export interface PiWebSessionService {
    * `svc?.refreshBackendUsage?.()`.
    */
   refreshBackendUsage?(): void;
+  /**
+   * Read a session's first view window ahead of a pick (hover/press on a row),
+   * so the chat paints from the view cache instead of a loading frame. Optional
+   * member: consumers degrade with `svc?.prefetch?.(id)`.
+   */
+  prefetch?(id: string): void | Promise<void>;
 }
 
 // open(id) delegate slot: AppShell backfills the latest closure on every render (same pattern as hostUiRef, avoiding stale closures).

@@ -14,7 +14,7 @@
  *    trace 未装/未启用时事件无人消费，静默无害）。菜单展开面低频 → 长显不接 feature。
  */
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import type { ReactNode } from "react";
+import type { KeyboardEvent as ReactKeyboardEvent, ReactNode } from "react";
 import { t, apiUrl, getCtx, getExtService } from "./host-shim";
 import { ensureReadability, sessionTitle, SIc } from "./helpers";
 import { refreshSessions, applySessionNameLocal } from "./store";
@@ -58,12 +58,39 @@ export type MenuItem = {
 };
 
 const rowMenuState = {
-  open: null as null | { items: MenuItem[]; rect: { top: number; bottom: number; right: number } },
+  open: null as null | {
+    items: MenuItem[];
+    rect: { top: number; bottom: number; right: number };
+    /** The ⋮ that opened it: focus goes back here when the menu closes by keyboard. */
+    trigger: HTMLElement | null;
+    /** Its row (the ⋮ may unmount while the menu holds the focus, e.g. a hover-only row action). */
+    row: HTMLElement | null;
+  },
   subs: new Set<() => void>(),
 };
-export function closeRowMenu() {
+/** Whether the shared row menu is open (capture-phase Esc handlers must yield to it). */
+export function isRowMenuOpen(): boolean {
+  return rowMenuState.open !== null;
+}
+
+/** Close the menu; `restoreFocus` hands the focus back to the ⋮ that opened it. */
+export function closeRowMenu(restoreFocus = false) {
+  const { trigger = null, row = null } = rowMenuState.open ?? {};
   rowMenuState.open = null;
   for (const l of rowMenuState.subs) l();
+  if (!restoreFocus) return;
+  // The menu's item held the focus; React removes that node on the next commit,
+  // and whatever the host does with Esc runs around it too. Restore the focus
+  // now and once more after the commit. The ⋮ is preferred, but a row that
+  // shows its actions on hover/focus unmounts them while the menu has the
+  // focus: the row itself then takes it, and its actions come back with it.
+  const restore = () => {
+    const target = trigger?.isConnected ? trigger : row?.isConnected ? row : null;
+    if (!target) return;
+    try { target.focus({ preventScroll: true }); } catch { /* element gone with its list */ }
+  };
+  restore();
+  window.setTimeout(restore, 0);
 }
 
 /** 触发「⋮」菜单（面板 RowMenu 组件与 dock 行内按钮共用的打开口）。
@@ -73,7 +100,12 @@ export function closeRowMenu() {
 export function openRowMenu(items: MenuItem[], trigger: HTMLElement | null) {
   if (!trigger) return;
   const r = trigger.getBoundingClientRect();
-  rowMenuState.open = { items, rect: { top: r.top, bottom: r.bottom, right: r.right } };
+  rowMenuState.open = {
+    items,
+    rect: { top: r.top, bottom: r.bottom, right: r.right },
+    trigger,
+    row: trigger.closest<HTMLElement>("[data-sm-session-row]"),
+  };
   for (const l of rowMenuState.subs) l();
 }
 
@@ -307,6 +339,7 @@ export function RowMenu(props: { items: MenuItem[] }) {
     <span style={{ position: "relative", flexShrink: 0 }} onClick={(e) => e.stopPropagation()}>
       <button
         title={t("sm.more") ?? "更多操作"}
+        aria-haspopup="menu"
         data-row-menu-trigger="1"
         onClick={(e) => { openRowMenu(props.items, e.currentTarget); }}
         style={{
@@ -339,6 +372,47 @@ export function RowMenuHost() {
     rowMenuState.subs.add(l);
     return () => { rowMenuState.subs.delete(l); };
   }, []);
+  // Keyboard: the menu takes the focus when it opens (the first enabled item),
+  // ↑/↓/Home/End walk the items, Enter/Space run one, Esc closes and hands the
+  // focus back to the trigger. A Tab closes it and lets the focus move on.
+  const menuItems = () => Array.from(boxRef.current?.querySelectorAll<HTMLButtonElement>('button[role="menuitem"]:not(:disabled)') ?? []);
+  useEffect(() => {
+    if (!open) return;
+    const id = window.requestAnimationFrame(() => menuItems()[0]?.focus({ preventScroll: true }));
+    return () => window.cancelAnimationFrame(id);
+  }, [open]);
+  const onMenuKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
+    if (event.key === "Escape") {
+      event.preventDefault();
+      event.stopPropagation();
+      closeRowMenu(true);
+      return;
+    }
+    if (event.key === "Tab") {
+      // The menu steps aside; the browser moves the focus from where it was.
+      closeRowMenu(false);
+      return;
+    }
+    const items = menuItems();
+    if (!items.length) return;
+    const active = document.activeElement as HTMLButtonElement | null;
+    const index = active ? items.indexOf(active) : -1;
+    if (event.key === "ArrowDown" || event.key === "ArrowUp" || event.key === "Home" || event.key === "End") {
+      event.preventDefault();
+      const next = event.key === "ArrowDown" ? index + 1
+        : event.key === "ArrowUp" ? (index <= 0 ? items.length - 1 : index - 1)
+        : event.key === "Home" ? 0
+        : items.length - 1;
+      items[(next + items.length) % items.length]?.focus();
+      return;
+    }
+    if (event.key === "Enter" || event.key === " ") {
+      if (active && items.includes(active)) {
+        event.preventDefault();
+        active.click();
+      }
+    }
+  };
   // 外部点击关闭（mousedown 捕获）：菜单项点击先执行 onClick 再收起；触发按钮保 toggle 语义不放行。
   useEffect(() => {
     if (!open) return;
@@ -367,7 +441,11 @@ export function RowMenuHost() {
   return (
     <div
       ref={boxRef}
+      role="menu"
+      tabIndex={-1}
+      aria-label={t("sm.more") ?? "更多操作"}
       onClick={(e) => e.stopPropagation()}
+      onKeyDown={onMenuKeyDown}
       style={{
         position: "fixed", left: pos?.left, top: pos?.top, zIndex: 2147483500,
         minWidth: 150, background: "var(--bg-panel)", border: "1px solid var(--border)",
@@ -378,8 +456,10 @@ export function RowMenuHost() {
       {open.items.map((it) => (
         <button
           key={it.key}
+          role="menuitem"
+          tabIndex={-1}
           disabled={it.disabled}
-          onClick={(e) => { e.stopPropagation(); closeRowMenu(); it.onClick(); }}
+          onClick={(e) => { e.stopPropagation(); closeRowMenu(true); it.onClick(); }}
           onMouseEnter={(e) => { if (!it.disabled) e.currentTarget.style.background = "var(--bg-hover)"; }}
           onMouseLeave={(e) => { e.currentTarget.style.background = "none"; }}
           style={{
