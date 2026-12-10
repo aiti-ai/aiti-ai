@@ -18,6 +18,8 @@ import { normalizeCustomPanelLines, stripAnsi, TUI_CURSOR_MARKER_RE } from "@/li
 import { splitNoticeLinks, splitNoticeText } from "@/lib/notice-text";
 import { EXTENSION_DIALOG_BASE_WIDTH, fitExtensionDialogWidth } from "@/lib/extension-dialog-fit";
 import { apiUrl, withBasePath } from "@/lib/base-path";
+import { collectMessageImages, type GalleryImage } from "@/lib/message-image-gallery";
+import { ImageGalleryProvider } from "./ImageGalleryContext.tsx";
 import { remapColdEntryId, type ColdMessageView } from "@/lib/cold-entry-remap";
 import { COLD_DIRECT_PREF_EVENT, getColdDirectPref } from "@/lib/cold-start-pref";
 
@@ -559,7 +561,7 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
     permissionRequest, interactionRequest, providerHeadersRequest,
     webCardWaits, webCardSources, webCardFallbacks, webCardsRevision, answerWebCard, messageWebCard, fallBackWebCard, commandSessionId,
     sessionAlive,
-    switchPermissionMode, sessionCapabilities, backendSource, backendUsage, refreshBackendUsage,
+    switchPermissionMode, permissionMode, permissionModes, sessionCapabilities, backendSource, backendUsage, refreshBackendUsage,
     sessionRequest, respondToSessionRequest,
     isAutoModelSelection,
     isAutoThinkingSelection,
@@ -594,6 +596,13 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
     promptAnchorSpacerHeightRef,
     bottomComposerHeightRef,
   });
+  // Message-image gallery: flatten the loaded transcript once per messages/entryIds change.
+  // The getter stays referentially stable, so streaming transcript updates never re-render
+  // image buttons just to hand them the latest list (it is read on click, not on render).
+  const galleryList = useMemo<readonly GalleryImage[]>(() => collectMessageImages(messages, entryIds), [messages, entryIds]);
+  const galleryRef = useRef<readonly GalleryImage[]>(galleryList);
+  galleryRef.current = galleryList;
+  const getGalleryImages = useCallback(() => galleryRef.current, []);
   // An extension's dialog, panel or claimed web card waits on the person. In pi's TUI it holds the
   // keys meanwhile, so Esc is its own (cancel, or a long-lived component's own use) and never
   // reaches the editor's interrupt. Esc outside it here stops nothing; Stop still does.
@@ -2299,6 +2308,8 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
         : undefined}
       sessionCapabilities={sessionCapabilities}
       onSwitchPermissionMode={switchPermissionMode}
+      permissionMode={permissionMode}
+      permissionModes={permissionModes}
       thinkingLevel={thinkingLevel}
       isAutoThinkingSelection={isAutoThinkingSelection}
       onThinkingLevelChange={session || isNew
@@ -2542,6 +2553,7 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
           />
         )}
         {!isEmptyNew && (<>
+        <ImageGalleryProvider getImages={getGalleryImages}>
         <div
           ref={handleScrollBoxRef}
           data-chat-scroll
@@ -2926,6 +2938,8 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
             </div>
           </div>
         </div>
+        </ImageGalleryProvider>
+
         {/* The message scroll nav bar was extracted into an extension (the message-nav
             extension registers into the chatOverlay slot); the message anchor banner
             (the message-anchor extension) uses the same slot. currentSession forwards

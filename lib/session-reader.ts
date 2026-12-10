@@ -17,6 +17,7 @@ import { projectIdentityKey } from "./project-identity.ts";
 import { sessionPathKey } from "./session-path.ts";
 import { skillExpansionToCommand } from "./slash-display.ts";
 import { sessionReferencesAsMentions } from "./session-reference-block.ts";
+import { withBasePath } from "./base-path.ts";
 import { MAX_TOOL_RESULT_IMAGE_BYTES, TOOL_RESULT_IMAGE_MIMES } from "./tool-result-images.ts";
 import { resolveProject, type ProjectInfo } from "./worktree.ts";
 import { readSubagentRun, SUBAGENT_META_TYPE } from "./subagents.ts";
@@ -1859,7 +1860,9 @@ function deferToolResultBase64Images(
       const source: SourceImageContent["source"] = {
         type: "url",
         media_type: image.mime,
-        url: `/api/sessions/${encodeURIComponent(sessionId)}/entries/${encodeURIComponent(entryId)}/tool-result-image?blockIndex=${blockIndex}`,
+        // A sub-path deployment (/dev, /win, ...) serves the route below the base path: a bare
+        // /api/... URL 404s there. withBasePath is empty on root deployments.
+        url: withBasePath(`/api/sessions/${encodeURIComponent(sessionId)}/entries/${encodeURIComponent(entryId)}/tool-result-image?blockIndex=${blockIndex}`),
       };
       return [{ type: "image", source } satisfies SourceImageContent];
     }

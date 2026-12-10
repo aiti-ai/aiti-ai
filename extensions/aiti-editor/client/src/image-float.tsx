@@ -33,7 +33,24 @@ const FLOAT_KEY = "aiti-editor:image-preview";
 /** 可停靠位声明（右栏；aiti-float ⇱ 菜单 + 降级层注册表共用数据源）。 */
 try { declareDockZones(FLOAT_KEY, ["right-panel"], "right-panel"); } catch { /* ignore */ }
 
-type CurrentImage = { src: string; alt?: string };
+type CurrentImage = { src: string; alt?: string; gallery?: GalleryPayload };
+
+/** One image of the conversation sequence (host-computed; the viewer never reads the transcript). */
+export type GalleryItem = {
+  key: string;
+  src: string;
+  alt?: string;
+  entryId?: string;
+  /** Index of the message in the transcript (0-based; the label shows +1). */
+  messageIndex: number;
+  imageIndex: number;
+  imageCount: number;
+  role?: string;
+};
+
+/** The host's image sequence for the current transcript plus the clicked position. */
+export type GalleryPayload = { items: readonly GalleryItem[]; index: number };
+
 let current: CurrentImage | null = null;
 const listeners = new Set<() => void>();
 function emit(): void {
@@ -43,9 +60,13 @@ function emit(): void {
 /** 打开（单例：后开替换内容）。返回 true = 已接管（宿主桥据此判断；false 时宿主回退 lightbox）。
  *  落位：docked 态原位激活换图；其余默认浮窗（present "float" 记偏好，不占用 "open" 的
  *  停靠优先语义——降级层 "open" 直达停靠，会违背「默认浮窗」）。 */
-export function openImagePreview(src: string, options?: { alt?: string }): boolean {
+export function openImagePreview(src: string, options?: { alt?: string; gallery?: GalleryPayload }): boolean {
   if (!src) return false;
-  current = { src, alt: options?.alt };
+  // Stepping only makes sense with a resolved position and something to step to.
+  const gallery = options?.gallery && options.gallery.index >= 0 && options.gallery.items.length > 1
+    ? options.gallery
+    : undefined;
+  current = { src, alt: options?.alt, gallery };
   emit();
   try {
     if (presentState(FLOAT_KEY).startsWith("docked:")) present(FLOAT_KEY, "open");
@@ -56,6 +77,73 @@ export function openImagePreview(src: string, options?: { alt?: string }): boole
 
 export function closeImagePreview(): void {
   try { present(FLOAT_KEY, "close"); } catch { /* ignore */ }
+}
+
+/** Step the conversation image sequence by one (no-op past the ends or without a gallery). */
+function stepImage(delta: -1 | 1): void {
+  const gallery = current?.gallery;
+  if (!gallery) return;
+  const index = gallery.index + delta;
+  const item = gallery.items[index];
+  if (!item) return;
+  current = { src: item.src, alt: item.alt, gallery: { items: gallery.items, index } };
+  emit();
+}
+
+/** "3/12 · message #18" for the current image (null = no gallery / unresolved). */
+function galleryLabel(img: CurrentImage): string | null {
+  const gallery = img.gallery;
+  if (!gallery) return null;
+  const item = gallery.items[gallery.index];
+  if (!item) return null;
+  return (gallery.index + 1) + "/" + gallery.items.length + " · " + t("消息 #{n}", { n: item.messageIndex + 1 });
+}
+
+/** ←/→ step the sequence while a preview face is open (inputs and editable areas keep their keys). */
+function useGalleryArrowKeys(active: boolean): void {
+  useEffect(() => {
+    if (!active) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
+      const target = e.target as HTMLElement | null;
+      const tag = target?.tagName;
+      if (tag === "INPUT" || tag === "TEXTAREA" || target?.isContentEditable) return;
+      e.preventDefault();
+      e.stopPropagation();
+      stepImage(e.key === "ArrowLeft" ? -1 : 1);
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, [active]);
+}
+
+/** Left/right step buttons + the position label, shared by the float and dock faces. */
+function GalleryNav({ img }: { img: CurrentImage }) {
+  const gallery = img.gallery;
+  const label = galleryLabel(img);
+  if (!gallery || !label) return null;
+  const arrow = (dir: -1 | 1, disabled: boolean) => ({
+    position: "absolute" as const, top: "50%", transform: "translateY(-50%)",
+    left: dir < 0 ? 12 : undefined, right: dir > 0 ? 12 : undefined,
+    width: 36, height: 48, display: "inline-flex", alignItems: "center", justifyContent: "center",
+    border: "1px solid rgba(255,255,255,0.22)", borderRadius: 10,
+    background: "rgba(0,0,0,0.42)", color: "#fff", fontSize: 22, lineHeight: 1,
+    cursor: disabled ? "default" : "pointer", opacity: disabled ? 0.25 : 0.85,
+    fontFamily: "inherit", padding: 0, zIndex: 6,
+  });
+  return (
+    <>
+      <button type="button" aria-label={t("上一个图片")} title={t("上一个图片")} disabled={gallery.index <= 0}
+        onClick={(e) => { e.stopPropagation(); stepImage(-1); }} style={arrow(-1, gallery.index <= 0)}>‹</button>
+      <button type="button" aria-label={t("下一个图片")} title={t("下一个图片")} disabled={gallery.index >= gallery.items.length - 1}
+        onClick={(e) => { e.stopPropagation(); stepImage(1); }} style={arrow(1, gallery.index >= gallery.items.length - 1)}>›</button>
+      <span style={{ position: "absolute", top: 10, left: "50%", transform: "translateX(-50%)", zIndex: 6, pointerEvents: "none",
+          color: "rgba(255,255,255,0.78)", fontSize: 11, fontFamily: "var(--font-mono, ui-monospace, monospace)",
+          background: "rgba(0,0,0,0.38)", padding: "2px 8px", borderRadius: 10, whiteSpace: "nowrap" }}>
+        {label}
+      </span>
+    </>
+  );
 }
 
 /* ── 关闭即忘：任何路径关闭（✕/遮罩/宿主 TabBar ✕/⋮）→ 清形态偏好，下次默认浮窗 ── */
@@ -104,6 +192,7 @@ function titleOf(img: CurrentImage): string {
 export function ImageFloatFace() {
   const open = useGate(FLOAT_KEY, "float");
   const img = useCurrentImage();
+  useGalleryArrowKeys(open && !!img);
   // ESC 关闭（capture：仅浮窗打开期间吃掉 ESC，不落入宿主全局快捷键）
   useEffect(() => {
     if (!open || !img) return;
@@ -164,6 +253,7 @@ export function ImageFloatFace() {
         </div>
         <div style={{ flex: 1, minHeight: 0, position: "relative" }}>
           <CurrentViewer img={img} />
+          <GalleryNav img={img} />
         </div>
       </div>
     </div>
@@ -175,6 +265,7 @@ export function ImageFloatFace() {
 export function ImageDockRightFace() {
   const open = useGate(FLOAT_KEY, { dock: "right-panel" });
   const img = useCurrentImage();
+  useGalleryArrowKeys(open && !!img);
   if (!open || !img) return null;
   return (
     <DockBody
@@ -188,6 +279,7 @@ export function ImageDockRightFace() {
     >
       <div style={{ position: "absolute", inset: 0 }}>
         <CurrentViewer img={img} />
+        <GalleryNav img={img} />
       </div>
     </DockBody>
   );

@@ -60,12 +60,29 @@ test("keeps the preview and Pi-style close button inside mobile safe areas", () 
 test("clicking delegates to the file-editor extension viewer, falling back to the upstream lightbox", () => {
   // Entry bridge: the file-editor extension's unified viewer (floating dialog; a lazily-loaded extension
   // is materialized first); the image tab mechanism has been removed
-  assert.match(source, /import \{ openImageInEditorViewer \} from "\.\/editor-image-preview(?:\.ts)?"/);
+  assert.match(source, /import \{ openImageInEditorViewer, type ImageGalleryPayload \} from "\.\/editor-image-preview(?:\.ts)?"/);
+  // The conversation's image sequence rides along (read on click from the gallery context),
+  // so the viewer can step prev/next and label the current message.
   assert.match(
     source,
-    /const openPreview = \(\) => \{[\s\S]*?void openImageInEditorViewer\(src, \{ alt \}\)\.then\(\(handled\) => \{[\s\S]*?if \(!handled\) setOpen\(true\);[\s\S]*?\}\);\s*\};/,
+    /const openPreview = \(\) => \{[\s\S]*?galleryOf\?\.\(\) \?\? \[\][\s\S]*?resolveGalleryIndex\(items, \{ entryId: galleryEntryId, src \}\)[\s\S]*?openImageInEditorViewer\(src, \{ alt, gallery \}\)[\s\S]*?if \(!handled\) setOpen\(true\);[\s\S]*?\};/,
   );
+  assert.match(source, /galleryEntryId\?: string/);
+  assert.match(source, /const galleryOf = useImageGallery\(\)/);
   assert.match(source, /onClick=\{openPreview\}/);
   // The fallback path (upstream native lightbox dialog) must be kept intact
   assert.match(source, /dialog\.showModal\(\)/);
+});
+
+test("chat window provides the gallery and message views tag their images", async () => {
+  const chatWindowSource = await readFile(new URL("./ChatWindow.tsx", import.meta.url), "utf8");
+  const messageViewSource = await readFile(new URL("./MessageView.tsx", import.meta.url), "utf8");
+  // Flattened once per transcript change; a stable getter keeps image buttons from re-rendering.
+  assert.match(chatWindowSource, /collectMessageImages\(messages, entryIds\)/);
+  assert.match(chatWindowSource, /<ImageGalleryProvider getImages=\{getGalleryImages\}>/);
+  assert.match(chatWindowSource, /<\/ImageGalleryProvider>/);
+  assert.match(chatWindowSource, /const getGalleryImages = useCallback\(\(\) => galleryRef\.current, \[\]\)/);
+  // User messages and custom messages know their entry id (tool results fall back to src).
+  assert.match(messageViewSource, /<ImagePreview key=\{i\} src=\{src\} galleryEntryId=\{entryId\}>/g);
+  assert.match(messageViewSource, /function CustomMessageView\(\{ message, cwd, onOpenFile, entryId \}/);
 });
