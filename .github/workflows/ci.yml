@@ -31,8 +31,8 @@ jobs:
       - run: npm test
 
   # Bun is a supported runtime (docs/bun-runtime-support-plan.md): the terminal shim and the
-  # runtime probe are the only Bun-only code paths, and they import nothing but node: builtins,
-  # so this job needs no install step.
+  # runtime probe are the only Bun-only code paths; the shim re-exports the shared
+  # @aiti-ai/ext-shared/pty-bun module, so the workspace links are installed first.
   bun-pty:
     runs-on: ${{ matrix.os }}
     timeout-minutes: 10
@@ -47,6 +47,12 @@ jobs:
       - uses: oven-sh/setup-bun@v2.2.0
         with:
           bun-version: "1.4.x"
+      # The PTY shim re-exports @aiti-ai/ext-shared/pty-bun, so the workspace links must exist.
+      - uses: actions/setup-node@v4.4.0
+        with:
+          node-version: 22.19.0
+          cache: npm
+      - run: npm ci
       - run: bun test lib/pty-bun.test.mjs lib/runtime-info.test.mjs
 
   e2e:
