@@ -153,6 +153,10 @@ type ForkAgentWireEvent =
   | { type: "model_select"; model?: { id?: unknown; provider?: unknown } }
   | { type: "permission_request"; requestId: unknown; toolName?: unknown; input?: unknown; options?: unknown }
   | { type: "permission_expired" }
+  /** Backend switched its permission mode (set_mode echo, or a CLI-side change such as the
+   *  agent entering/leaving plan). `modes` rides along when the backend re-announces its
+   *  list with the change. */
+  | { type: "permission_mode_changed"; mode?: unknown; modes?: unknown }
   | { type: "interaction_request"; requestId: unknown; kind?: unknown; toolName?: unknown; prompt?: unknown; plan?: unknown; url?: unknown; launchUrl?: unknown; questions?: unknown; input?: unknown }
   | { type: "interaction_expired"; requestId: unknown }
   | { type: "provider_runtime_headers_request"; requestId: unknown; providerId: unknown; modelRef?: unknown; reason?: unknown; captchaConfig?: unknown }
@@ -236,6 +240,10 @@ type AgentStateResponse = {
   queueTrash?: QueueTrashItem[] | null;
   /** Backend session capability declaration (capability-aware control rendering) */
   capabilities?: Record<string, boolean>;
+  /** Permission mode in effect (get_state projection; absent = backend does not report it). */
+  permissionMode?: string;
+  /** Modes the backend declares (composer dropdown source; absent = static fallback list). */
+  permissionModes?: Array<{ id: string; name?: string; description?: string }>;
   /** Backend source label (e.g. "claude-code-agent/claude-code") */
   backendSource?: string;
   /** Calls still running on the server (fork-new field, absent from older servers —
@@ -1101,6 +1109,14 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
   const [sessionTasks, setSessionTasks] = useState<SessionTask[]>([]);
   /** Backend session capabilities (passed through from the state endpoint; local sessions have none) */
   const [sessionCapabilities, setSessionCapabilities] = useState<Record<string, boolean> | null>(null);
+  /**
+   * Permission mode in effect, as reported by the backend (get_state projection) or pushed by
+   * permission_mode_changed. Never optimistic: a switch only moves this once the backend
+   * confirms it, so the dropdown label always shows what the agent is actually running.
+   */
+  const [permissionMode, setPermissionMode] = useState<string | undefined>(undefined);
+  /** Modes the backend declares; empty = the composer falls back to its static list. */
+  const [permissionModes, setPermissionModes] = useState<Array<{ id: string; name?: string; description?: string }>>([]);
   /** Backend session's latest-run usage (fetched from the API when the get_usage capability exists) */
   const [backendUsage, setBackendUsage] = useState<{ inputTokens?: number; outputTokens?: number; costUsd?: number; credits?: { remaining?: number; usedPercent?: number; unit?: string }; quotaExceeded?: boolean; buckets?: Array<{ name: string; remaining?: number; total?: number }> } | null>(null);
   const [backendSource, setBackendSource] = useState<string | undefined>(undefined);
@@ -1112,6 +1128,10 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
   useEffect(() => {
     setSessionCapabilities(null);
     setBackendSource(undefined);
+    // Same reasoning for the mode surface: a leftover "bypassPermissions" from the previous
+    // backend would label the next session as accept-all while it actually asks every time.
+    setPermissionMode(undefined);
+    setPermissionModes([]);
   }, [capabilitySessionId]);
   const [pendingRecovery, setPendingRecovery] = useState<PendingRecoveryItem[]>([]);
   const [queueTrash, setQueueTrash] = useState<QueueTrashItem[]>([]);
@@ -1548,6 +1568,47 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     }
   }, []);
 
+  /** Sessions whose stored preference was already considered (page lifetime, one attempt each). */
+  const permissionRestoreSeenRef = useRef<Set<string>>(new Set());
+  /** Late-bound handle to switchPermissionMode (declared further down; used by the restore path). */
+  const switchPermissionModeRef = useRef<((mode: string) => Promise<boolean>) | null>(null);
+
+  /**
+   * Apply the backend's permission-mode surface from a state snapshot. Presence-based like
+   * syncLiveModel: a snapshot without the fields (older server / local pi session) leaves the
+   * current reading alone, so a state poll cannot erase a mode the event stream just reported.
+   */
+  const applyPermissionSurface = useCallback((state?: AgentStateResponse | null) => {
+    if (!state) return;
+    if (typeof state.permissionMode === "string" && state.permissionMode) {
+      setPermissionMode(state.permissionMode);
+    }
+    const declared = Array.isArray(state.permissionModes)
+      ? state.permissionModes.flatMap((m) =>
+        m && typeof m.id === "string" && m.id
+          ? [{ id: m.id, ...(m.name ? { name: m.name } : {}), ...(m.description ? { description: m.description } : {}) }]
+          : [])
+      : null;
+    if (declared) setPermissionModes(declared);
+
+    // Restore the user's last explicit choice, once per session per page load. Only from an idle
+    // read (that is the "opening a session" read; mid-run the command would queue behind the
+    // turn and land as a surprise later), only for a mode the agent declares, and never `plan`
+    // (plan is a per-turn decision, not a standing preference).
+    const sid = sessionIdRef.current ?? opts.session?.id;
+    if (!sid || state.isRunning === true || agentRunningRef.current) return;
+    if (permissionRestoreSeenRef.current.has(sid)) return;
+    const current = typeof state.permissionMode === "string" ? state.permissionMode : undefined;
+    const modes = declared ?? null;
+    if (!current || !modes?.length) return; // nothing declared yet → a later read does it
+    permissionRestoreSeenRef.current.add(sid);
+    let stored: string | null = null;
+    try { stored = window.localStorage.getItem(`pi:permission-mode:${sid}`); } catch { /* storage disabled */ }
+    if (!stored || stored === current || stored === "plan") return;
+    if (!modes.some((m) => m.id === stored)) return;
+    void switchPermissionModeRef.current?.(stored);
+  }, [opts.session?.id]);
+
   // Upstream draft-key alias resolution (provisional → real sid). The local promote redirect is handled by the
   // draft-keeper extension's contract; this map is kept to align with the upstream code shape (fewer merge conflicts).
   const resolveComposerDraftKey = useCallback((key: string | undefined) => {
@@ -1851,6 +1912,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         if (liveState) {
           if (liveState.capabilities !== undefined) setSessionCapabilities(liveState.capabilities);
           if (liveState.backendSource !== undefined) setBackendSource(liveState.backendSource);
+          applyPermissionSurface(liveState);
           applyLiveUsage(liveState, sid, runId, usageRequestId);
           // Explicit declaration only: external backends via capabilities.getUsage
           // (qoder/zcode true; claude-code/attach false/absent → never ask), the local
@@ -1915,7 +1977,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       if (loadFlightsRef.current.get(flightKey) === flight) loadFlightsRef.current.delete(flightKey);
     });
     return flight;
-  }, [applyLiveUsage, applyQueuedSnapshot, setToolPresetState, syncLiveModel]);
+  }, [applyLiveUsage, applyPermissionSurface, applyQueuedSnapshot, setToolPresetState, syncLiveModel]);
 
   /** User-initiated refresh of the current session (2026-09-15): re-fetch the full messages + state (includeState)
    *  from the server. For scenarios where "a stopped session may have advanced externally" (the zcode desktop/CLI
@@ -3935,6 +3997,13 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       case "permission_expired":
         setPermissionRequest(null);
         break;
+      case "permission_mode_changed":
+        // The agent's own account of the mode in effect. Never optimistic on the local side:
+        // a switch request only moves this state when the backend echoes it here (or a
+        // get_state read reports it), so the dropdown label cannot lie about what runs.
+        if (typeof event.mode === "string" && event.mode) setPermissionMode(event.mode);
+        if (Array.isArray(event.modes)) applyPermissionSurface({ permissionModes: event.modes as AgentStateResponse["permissionModes"] });
+        break;
       case "interaction_request":
         // Interaction primitives (zcode plan approval / question asking; one at a time, later arrivals overwrite the older pending one)
         setInteractionRequest({
@@ -3995,7 +4064,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         removeExtensionDialog(event.id);
         break;
     }
-  }, [addNotice, adoptRunStartedAt, applyExtensionDisplays, applyLiveUsage, applyQueuedSnapshot, canonicalizeSessionId, cancelEventStreamGrace, dispatchStream, enqueueDelta, extensionUiConnected, handleExtensionUiRequest, loadSession, markPromptLanded, notifyPromptStage, onAgentEnd, onSessionEnded, onToolEnd, opts.chatInputRef, onStreamOutput, refreshContextUsage, removeExtensionDialog, scheduleEventStreamClose, settleUiStage, syncLiveModel]);
+  }, [addNotice, adoptRunStartedAt, applyExtensionDisplays, applyLiveUsage, applyPermissionSurface, applyQueuedSnapshot, canonicalizeSessionId, cancelEventStreamGrace, dispatchStream, enqueueDelta, extensionUiConnected, handleExtensionUiRequest, loadSession, markPromptLanded, notifyPromptStage, onAgentEnd, onSessionEnded, onToolEnd, opts.chatInputRef, onStreamOutput, refreshContextUsage, removeExtensionDialog, scheduleEventStreamClose, settleUiStage, syncLiveModel]);
   handleAgentEventRef.current = handleAgentEvent;
 
   const respondToInteraction = useCallback(async (requestId: string, answer: {
@@ -4057,13 +4126,29 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     const sid = sessionIdRef.current ?? session?.id;
     if (!sid) return false;
     try {
-      await sendAgentCommand(sid, { type: "set_permission_mode", mode });
+      // The backend answers with its own verdict: qoder/zcode reject ids their CLI does not
+      // declare and return { success: false } instead of throwing. Trusting the transport
+      // alone (old behavior) reported every rejected switch as a success and left the UI
+      // showing a mode that never took effect.
+      const result = await sendAgentCommand<{ success?: boolean }>(sid, { type: "set_permission_mode", mode });
+      if (result && result.success === false) {
+        addNotice({ type: "error", message: t("session.permissionModeRejected", { mode }) });
+        return false;
+      }
+      // Remember the user's explicit choice so reopening the session after a backend restart
+      // (where the CLI starts from its own default again) does not silently undo it.
+      try { window.localStorage.setItem(`pi:permission-mode:${sid}`, mode); } catch { /* storage disabled */ }
+      // The label follows the backend's echo (permission_mode_changed / next get_state), not
+      // this request: several backends apply the new mode on their next turn (oneshot/spawn
+      // -arg backends), so an optimistic write here would be a lie until then.
       return true;
     } catch (e) {
       console.error("Failed to switch permission mode:", e);
+      addNotice({ type: "error", message: e instanceof Error ? e.message : String(e) });
       return false;
     }
-  }, [sessionIdRef, session?.id]);
+  }, [addNotice, sessionIdRef, session?.id, t]);
+  switchPermissionModeRef.current = switchPermissionMode;
 
   const respondToPermission = useCallback(async (behavior: "allow" | "deny", optionId?: string) => {
     const req = permissionRequest;
@@ -4093,6 +4178,16 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
    * each family's state). kind = the extension routing key
    * (interaction:<form> / permission / provider_headers).
    */
+  /** Permission surface carried by the session-request cards (the "allow all in this
+   *  session" / "switch mode" row reads it): absent when the backend declares no modes, so
+   *  local pi sessions and undeclared agents render the card exactly as before. */
+  const permissionSurface = useMemo<Pick<SessionRequestPayload, "permissionMode" | "permissionModes">>(
+    () => (permissionModes.length
+      ? { ...(permissionMode ? { permissionMode } : {}), permissionModes }
+      : {}),
+    [permissionMode, permissionModes],
+  );
+
   const sessionRequest = useMemo<SessionRequestPayload | null>(() => {
     if (interactionRequest) {
       return {
@@ -4107,6 +4202,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         launchUrl: interactionRequest.launchUrl,
         questions: interactionRequest.questions,
         input: interactionRequest.input,
+        ...permissionSurface,
       };
     }
     if (permissionRequest) {
@@ -4118,6 +4214,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         toolName: permissionRequest.toolName,
         input: permissionRequest.input,
         options: permissionRequest.options,
+        ...permissionSurface,
       };
     }
     if (providerHeadersRequest) {
@@ -4133,7 +4230,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       };
     }
     return null;
-  }, [interactionRequest, permissionRequest, providerHeadersRequest]);
+  }, [interactionRequest, permissionRequest, providerHeadersRequest, permissionSurface]);
 
   /**
    * Unified answer dispatch (shared entry for the extension card and the
@@ -4142,8 +4239,33 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
    * family (expired/racy) → idempotently returns false.
    */
   const respondToSessionRequest = useCallback(async (requestId: string, answer: SessionRequestAnswer): Promise<boolean> => {
+    const pending = (interactionRequest?.requestId === requestId && interactionRequest)
+      || (permissionRequest?.requestId === requestId && permissionRequest)
+      || (providerHeadersRequest?.requestId === requestId && providerHeadersRequest)
+      || null;
+    // "switch_mode" answers nothing: it only moves the session's permission mode and the card
+    // stays up with its label following permission_mode_changed. Intercepted before every
+    // respond* helper on purpose — respondToInteraction takes a single-flight lock and clears
+    // the card on success, so routing a switch through it would silently dismiss the request
+    // the user is looking at.
+    if (answer.action === "switch_mode") {
+      if (!answer.permissionMode) return false;
+      // A stale request id (already answered elsewhere / expired) must not switch anything.
+      if (!pending) return false;
+      return switchPermissionMode(answer.permissionMode);
+    }
+    // "accept (or decline) under a mode": switch first, then answer. The answer step is only
+    // reached once the switch was accepted by the backend, so "allow all in this session"
+    // cannot leave the request pending against a mode that never took effect. A request the
+    // CLI resolved on its own meanwhile is not a failure: the switch is what the user asked
+    // for, and the card is gone anyway.
+    if (answer.permissionMode) {
+      const switched = await switchPermissionMode(answer.permissionMode);
+      if (!switched) return false;
+      if (!pending) return true;
+    }
     if (interactionRequest && interactionRequest.requestId === requestId) {
-      return respondToInteraction(requestId, { action: answer.action, answers: answer.answers, message: answer.message });
+      return respondToInteraction(requestId, { action: answer.action === "decline" ? "decline" : "accept", answers: answer.answers, message: answer.message });
     }
     if (providerHeadersRequest && providerHeadersRequest.requestId === requestId) {
       if (answer.error) return respondToProviderHeaders(requestId, { error: answer.error });
@@ -4157,7 +4279,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       return true;
     }
     return false;
-  }, [interactionRequest, providerHeadersRequest, permissionRequest, respondToInteraction, respondToProviderHeaders, respondToPermission]);
+  }, [interactionRequest, providerHeadersRequest, permissionRequest, respondToInteraction, respondToProviderHeaders, respondToPermission, switchPermissionMode]);
 
   const handleSend = useCallback(async (message: string, images?: AttachedImage[], files?: AttachedFile[]) => {
     const trimmedMessage = message.trim();
@@ -6728,7 +6850,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     notices: noticeState.visible, extensionDialog, waitingExtensionDialogCount, extensionCustomUi, waitingExtensionCustomUiCount, waitingCustomUis, longLivedCustomUis, extensionStatuses, extensionWidgets, extensionFooter, extensionHeader, respondToExtensionUi, sendExtensionCustomInput,
     // Web cards (ADR 0008, ported inline) and the id commands go to (#1678, upstream 0.21.0).
     webCardWaits, webCardSources, webCardFallbacks, webCardsRevision, answerWebCard, messageWebCard, fallBackWebCard, commandSessionId,
-    permissionRequest, respondToPermission, switchPermissionMode, sessionCapabilities, backendSource, backendUsage, refreshBackendUsage,
+    permissionRequest, respondToPermission, switchPermissionMode, permissionMode, permissionModes, sessionCapabilities, backendSource, backendUsage, refreshBackendUsage,
     providerHeadersRequest, respondToProviderHeaders,
     interactionRequest, respondToInteraction,
     sessionRequest, respondToSessionRequest,

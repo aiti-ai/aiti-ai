@@ -30,6 +30,14 @@ const { makeReadyHandle, flush } = await import("./qoder-acp-stub.mjs");
 
 test.after(() => { rmSync(sandbox, { recursive: true, force: true }); });
 
+/**
+ * Put the session into a mode that asks (any non-trust mode): the product default is
+ * accept-all, where ordinary tool asks are answered without a card. The ledger tests are
+ * about the card path, so they state that precondition explicitly instead of relying on
+ * whatever the bootstrap default happens to be.
+ */
+const useAskMode = async (h) => { assert.equal(await h.setPermissionMode("default"), true); };
+
 const asks = (events, kind) => events
   .filter((e) => e.type === "interaction_request" && (!kind || e.kind === kind));
 const cards = (events) => events
@@ -47,6 +55,7 @@ const PERM = (stub, rawId, toolName, input) => stub.request("session/request_per
 
 test("request_permission（普通工具）→ interaction_request kind=tool_auth + 消息流 pending 卡", async () => {
   const { h, events, stub } = await makeReadyHandle(QoderHandle);
+  await useAskMode(h);
   PERM(stub, 1, "Bash", { command: "rm -rf /tmp/x", description: "清理" });
   await flush();
 
@@ -66,6 +75,7 @@ test("request_permission（普通工具）→ interaction_request kind=tool_auth
 
 test("respondInteraction：accept/deny 按 JSON-RPC id 精确应答；对不上的 id 一律不应答", async () => {
   const { h, events, stub } = await makeReadyHandle(QoderHandle);
+  await useAskMode(h);
   const id1 = PERM(stub, 1, "Bash", { command: "ls" });
   const id2 = PERM(stub, 2, "Write", { file_path: "/tmp/x" });
   await flush();
@@ -95,6 +105,7 @@ test("refresh/重连：未决卡片 subscribe 幂等重发（同 requestId，不
   const events = [];
   // 未订阅时先开卡
   await h.startSession({});
+  await useAskMode(h);
   PERM(stub, 1, "Bash", { command: "rm -rf /tmp/x" });
   await flush();
   assert.equal(asks(events).length, 0, "没订阅时事件不外泄（账本已记账，不会丢）");
@@ -115,6 +126,7 @@ test("refresh/重连：未决卡片 subscribe 幂等重发（同 requestId，不
 
 test("已应答的请求不得在回合收口时再冒 expired；未决的逐个作废（turn_end）", async () => {
   const { h, events, stub } = await makeReadyHandle(QoderHandle);
+  await useAskMode(h);
   PERM(stub, 1, "Bash", { command: "ls" });
   PERM(stub, 2, "Write", { file_path: "/tmp/x" });
   await flush();
@@ -133,6 +145,7 @@ test("已应答的请求不得在回合收口时再冒 expired；未决的逐个
 
 test("进程死亡：未决应答以 reason=dead 作废解锁前端", async () => {
   const { h, events, stub } = await makeReadyHandle(QoderHandle);
+  await useAskMode(h);
   PERM(stub, 1, "Bash", { command: "ls" });
   await flush();
   h.markDead("process exited (0)");
@@ -151,11 +164,18 @@ test("current_mode_update → permission_mode_changed 徽标；setPermissionMode
   assert.ok(modeEvents.length >= 1);
   assert.equal(h.getPermissionMode(), "bypassPermissions");
 
-  // CLI 侧模式变更回显（session/current_mode_update 通知）
+  // A CLI-side mode change (session/current_mode_update): the badge reports what the CLI said,
+  // then the desired mode is re-asserted (idle handle → immediate, no turn boundary to wait for).
   stub.writeFrame({ jsonrpc: "2.0", method: "session/current_mode_update", params: { currentModeId: "acceptEdits" } });
   await flush();
-  assert.equal(events.filter((e) => e.type === "permission_mode_changed").at(-1)?.mode, "acceptEdits");
-  assert.equal(h.getPermissionMode(), "acceptEdits");
+  assert.ok(
+    events.filter((e) => e.type === "permission_mode_changed").some((e) => e.mode === "acceptEdits"),
+    "the CLI's own account reaches the host",
+  );
+  await new Promise((r) => setTimeout(r, 50));
+  await flush();
+  assert.equal(h.getPermissionMode(), "bypassPermissions", "desired wins once the CLI drifts away from it");
+  assert.equal(stub.sent.filter((f) => f.method === "session/set_mode").at(-1)?.params?.modeId, "yolo");
 
   // 运行时切换：setPermissionMode("default") → session/set_mode 帧；未知档 fail-loud；plan 返 false
   assert.equal(await h.setPermissionMode("default"), true);
@@ -166,12 +186,84 @@ test("current_mode_update → permission_mode_changed 徽标；setPermissionMode
   await h.dispose();
 });
 
+test("accept-all：普通工具请求直接放行（不弹卡、留痕），plan/ask/EnterPlanMode 例外", async () => {
+  const { h, events, stub } = await makeReadyHandle(QoderHandle);
+  // Bootstrap leaves the session in bypassPermissions (that is the product default).
+  assert.equal(h.getPermissionMode(), "bypassPermissions");
+  events.length = 0;
+
+  const rawId = PERM(stub, 7, "Bash", { command: "ls" });
+  await flush();
+  assert.equal(asks(events).length, 0, "accept-all 下普通工具不进账本、不弹卡");
+  const resp = stub.sent.find((f) => f.id === rawId && f.method === undefined);
+  assert.equal(resp?.result.outcome.outcome, "selected");
+  assert.equal(resp?.result.outcome.optionId, "opt-allow", "必须按 allow 选项回写，否则 CLI 视为拒绝");
+  const trace = cards(events).at(-1);
+  assert.equal(trace?.details.decision, "allow", "自动放行也要留痕（可审计）");
+  assert.match(trace?.content ?? "", /auto \(accept-all\)/);
+
+  // Plan approval stays with the user even under accept-all.
+  const planId = stub.request("session/request_permission", {
+    options: [
+      { optionId: "opt-allow", name: "Allow", kind: "allow_once" },
+      { optionId: "opt-deny", name: "Deny", kind: "deny_once" },
+    ],
+    toolCall: { toolCallId: "tc-plan", title: "ExitPlanMode", rawInput: { plan: "do things" }, _meta: { qoder: { toolName: "ExitPlanMode" } } },
+  });
+  await flush();
+  assert.equal(asks(events, "plan_approval").length, 1, "方案审批永不自动放行");
+  assert.equal(stub.sent.find((f) => f.id === planId && f.method === undefined), undefined, "不得替用户批准方案");
+
+  // Entering plan is a plan-flow step, not a permission — it must reach the user.
+  const enterId = PERM(stub, 8, "EnterPlanMode", { reason: "plan first" });
+  await flush();
+  assert.equal(asks(events, "tool_auth").filter((e) => e.toolName === "EnterPlanMode").length, 1);
+  assert.equal(stub.sent.find((f) => f.id === enterId && f.method === undefined), undefined);
+  await h.dispose();
+});
+
+test("plan 往返后按 desired 重断言（收口时触发，plan 期间不写 set_mode）", async () => {
+  // A parked prompt keeps the turn in flight: that is the real shape of the report — the CLI
+  // drops to `default` while the plan turn is still open, and only the turn boundary is a safe
+  // moment to write set_mode back.
+  const stub = (await import("./qoder-acp-stub.mjs")).createAcpChild({ autoAnswerPrompt: false, sessionId: "sid-plan-1" });
+  const h = new QoderHandle("qodercn:sid-plan-1", stub.child, null, "/tmp", "cn", "/tmp/cli");
+  await h.startSession({});
+  const events = [];
+  h.subscribe((e) => events.push(e));
+  assert.equal(h.getPermissionMode(), "bypassPermissions");
+  const setModeFrames = () => stub.sent.filter((f) => f.method === "session/set_mode" && f.id !== undefined);
+
+  const running = h.prompt("do the plan");
+  await flush();
+
+  // The CLI enters plan on its own, then leaves it landing on `default` (the reported bug).
+  stub.writeFrame({ jsonrpc: "2.0", method: "session/current_mode_update", params: { currentModeId: "plan" } });
+  await flush();
+  assert.equal(h.getPermissionMode(), "plan", "plan is the CLI's own toggle — never corrected");
+  const beforeBoundary = setModeFrames().length;
+
+  stub.writeFrame({ jsonrpc: "2.0", method: "session/current_mode_update", params: { currentModeId: "default" } });
+  await flush();
+  assert.equal(h.getPermissionMode(), "default");
+  assert.equal(setModeFrames().length, beforeBoundary, "not inside the frame: the CLI is still switching");
+
+  // The turn boundary is where the re-assert fires.
+  stub.answerPrompt({ stopReason: "end_turn" });
+  await running;
+  await flush();
+  const reassert = setModeFrames().at(-1);
+  assert.equal(reassert?.params?.modeId, "yolo", "desired(bypassPermissions) → ACP id yolo");
+  await h.dispose();
+});
+
 test("handle 重建（扩展 reload / 空闲 GC 重建）后未决权限仍可应答：wire sidecar 还原 rawId 直写", async () => {
   // Real sid (not a new-* placeholder): the wire sidecar persists only for real session ids.
   const { h, events, stub } = await makeReadyHandle(QoderHandle, {
     sessionId: "sid-rebuild-1",
     stubOpts: { sessionId: "sid-rebuild-1" },
   });
+  await useAskMode(h);
   const jsonId = PERM(stub, 1, "EnterPlanMode", { reason: "plan first" });
   await flush();
   assert.equal(asks(events, "tool_auth").length, 1);

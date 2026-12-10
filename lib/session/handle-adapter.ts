@@ -840,6 +840,10 @@ export class HandleSessionAdapter implements WrappedSessionLike {
         // handle-hosted session (pi spawn/attach) report "off" — switching sessions visibly
         // reset a `max` session's composer to off while the agent still ran at max.
         const thinkingLevel = h.getThinkingLevel?.();
+        // Permission surface (presence-based, like the fields above): the composer's mode
+        // dropdown needs the mode in effect and the declared list, or it renders "Default"
+        // forever. Read once — a backend's reader may consult its live process.
+        const permissionMode = h.getPermissionMode?.();
         // Widgets and statuses are one-way frames a page only sees while it is connected.
         // A backend that keeps them (pi spawn) reports them here, so opening the session
         // later — or reloading — draws what the session is showing.
@@ -928,6 +932,17 @@ export class HandleSessionAdapter implements WrappedSessionLike {
           // useAgentSession treats undefined at each update point as "not
           // provided this time" and null as "confirmed no data".
           contextUsage: h.getContextUsage?.() ?? null,
+          // Permission mode surface (presence-based, like contextUsage): the composer
+          // dropdown needs the mode in effect and the declared list, or it renders
+          // "Default" forever. Backends without the optional readers leave both fields
+          // out, so older/extensions keep their current behavior unchanged.
+          ...(permissionMode ? { permissionMode } : {}),
+          ...(h.getPermissionModes ? {
+            permissionModes: h.getPermissionModes().flatMap((m) =>
+              m && typeof m.id === "string" && m.id
+                ? [{ id: m.id, ...(m.name ? { name: m.name } : {}), ...(m.description ? { description: m.description } : {}) }]
+                : []),
+          } : {}),
         };
       }
 
@@ -1021,7 +1036,7 @@ export class HandleSessionAdapter implements WrappedSessionLike {
 
       case "get_argument_completions": {
         if (!h.getArgumentCompletions) return this.fail("get_argument_completions");
-        return await h.getArgumentCompletions(String(command.name ?? ""), String(command.prefix ?? ""));
+        return h.getArgumentCompletions(String(command.name ?? ""), String(command.prefix ?? ""));
       }
 
       case "get_commands": {
@@ -1352,7 +1367,7 @@ export class HandleSessionAdapter implements WrappedSessionLike {
         const keep = Array.isArray(command.keep) ? command.keep.map(String) : [];
         const discard = Array.isArray(command.discard) ? command.discard.map(String) : [];
         const file = await resolveSessionPath(h.id).catch(() => null);
-        return await resolveHandleRecovery(h, file ?? null, {
+        return resolveHandleRecovery(h, file ?? null, {
           keep,
           discard,
           continueRun: command.continueRun === true,
@@ -1369,7 +1384,7 @@ export class HandleSessionAdapter implements WrappedSessionLike {
       case "import_queue": {
         const rawEntries = command.entries as QueueEntryInput[] | undefined;
         if (!Array.isArray(rawEntries)) throw new Error("import_queue requires entries[]");
-        return await importHandleQueue(h, rawEntries);
+        return importHandleQueue(h, rawEntries);
       }
 
       case "export_queue": {

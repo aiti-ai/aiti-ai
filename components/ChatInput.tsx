@@ -197,8 +197,10 @@ interface Props {
   sessionCapabilities?: Record<string, boolean> | null;
   /** Current permission mode (backend sessions only; absent for local sessions) */
   permissionMode?: string;
+  /** Modes the backend declares (empty/absent = the static fallback list). */
+  permissionModes?: Array<{ id: string; name?: string; description?: string }>;
   /** Switch permission mode (available when the setPermissionMode capability is present) */
-  onSwitchPermissionMode?: (mode: string) => void;
+  onSwitchPermissionMode?: (mode: string) => boolean | Promise<boolean>;
   isStreaming: boolean;
   /** Text-only composer without the session controls or outer spacing. */
   compact?: boolean;
@@ -1677,7 +1679,7 @@ function paletteCardStyle(active: boolean): React.CSSProperties {
 const ChatInputInner = forwardRef<ChatInputHandle, Props>(function ChatInput({
   sessionId,
   onSend, onAbort, aborting, onForkNew, onSteer, onSideChat, onFollowUp, onQueueFollowUp, onQueueSteerSend, canContinue, onContinue, onConvertQueueItem, isStreaming, model, isAutoModelSelection, modelNames, modelList, modelError, missingCwd, onForkMissingCwd, modelScopeWarnings, allModelList, onLoadAllModels, onModelChange, modelSwitching, gatewayRestartHint, onRefreshModels, modelsRefreshing,
-  sessionCapabilities, onSwitchPermissionMode, permissionMode,
+  sessionCapabilities, onSwitchPermissionMode, permissionMode, permissionModes,
   contextPercent, contextUsage, onSessionStatsPanelOpen, onCompact, onAbortCompaction, isCompacting, compactError, compactResult, compactQueued, onCancelCompactQueue, modelSwitchPending, toolPreset, onToolPresetChange,  thinkingLevel, isAutoThinkingSelection = false, onThinkingLevelChange, availableThinkingLevels, thinkingLevelMap,
   retryInfo, queuedMessages, tasks, inputHistory = [], onRecallQueue,
   onExportQueue, onImportQueue, onStageImport, onMoveQueue, onRecallOne, onRequeueAt, onRemoveQueueItem,
@@ -6227,10 +6229,15 @@ const ChatInputInner = forwardRef<ChatInputHandle, Props>(function ChatInput({
                 )}
               </div>
             )}
-            {!isStreaming && onSwitchPermissionMode && sessionCapabilities?.setPermissionMode && (
+            {/* Not gated on isStreaming: session/set_mode is a control-plane request the
+                agent accepts mid-run (qoder/ACP switch while a turn is in flight). Hiding
+                the entry while busy made "switch it now" impossible exactly when the user
+                is staring at the permission card they want to stop seeing. */}
+            {onSwitchPermissionMode && sessionCapabilities?.setPermissionMode && (
               <PermissionModeDropdown
-                currentMode={permissionMode ?? "default"}
-                onSwitch={(mode) => onSwitchPermissionMode(mode)}
+                currentMode={permissionMode}
+                modes={permissionModes}
+                onSwitch={onSwitchPermissionMode}
               />
             )}
             {!isStreaming && onToolPresetChange && (
@@ -6784,20 +6791,34 @@ const ChatInputInner = forwardRef<ChatInputHandle, Props>(function ChatInput({
 // sessions (aligned with the cc-connect ModeSwitcher)
 // ============================================================================
 
+/** Fallback list for backends that can switch modes but declare no list of their own
+ *  (`auto` included: qoder accepts it even though no static table had it). */
 const PERMISSION_MODES: Array<{ value: string; label: string }> = [
   { value: "default", label: "Default" },
   { value: "acceptEdits", label: "Accept Edits" },
   { value: "plan", label: "Plan" },
   { value: "dontAsk", label: "Don't Ask" },
   { value: "bypassPermissions", label: "Bypass" },
+  { value: "auto", label: "Auto" },
 ];
 
-function PermissionModeDropdownInner({ currentMode, onSwitch }: {
-  currentMode: string;
-  onSwitch: (mode: string) => void;
+function PermissionModeDropdownInner({ currentMode, modes, onSwitch }: {
+  /** Undefined = the backend has not reported a mode (adopted/replayed session); never
+   *  pretend it is "default" — that label was the original "it says Default but asks anyway". */
+  currentMode?: string;
+  modes?: Array<{ id: string; name?: string; description?: string }>;
+  onSwitch: (mode: string) => boolean | Promise<boolean>;
 }) {
   const [open, setOpen] = useState(false);
+  /** Mode id being switched to (the backend answers asynchronously: echo event or rejection). */
+  const [pending, setPending] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
   const ref = useRef<HTMLDivElement>(null);
+  const alive = useRef(true);
+  useEffect(() => {
+    alive.current = true;
+    return () => { alive.current = false; };
+  }, []);
   useEffect(() => {
     if (!open) return;
     const handler = (e: MouseEvent) => {
@@ -6806,42 +6827,76 @@ function PermissionModeDropdownInner({ currentMode, onSwitch }: {
     document.addEventListener("mousedown", handler);
     return () => document.removeEventListener("mousedown", handler);
   }, [open]);
-  const label = PERMISSION_MODES.find((m) => m.value === currentMode)?.label ?? currentMode;
+
+  // The declared list wins (an agent knows its own modes: ACP hosts announce different
+  // sets, qoder has no plan entry). No declaration → the static fallback, as before.
+  const options = modes?.length
+    ? modes.map((m) => ({ value: m.id, label: m.name || PERMISSION_MODES.find((f) => f.value === m.id)?.label || m.id, hint: m.description }))
+    : PERMISSION_MODES.map((m) => ({ value: m.value, label: m.label, hint: undefined as string | undefined }));
+  const label = currentMode
+    ? options.find((m) => m.value === currentMode)?.label ?? currentMode
+    : "—";
+
+  const choose = async (mode: string) => {
+    setOpen(false);
+    if (mode === currentMode || pending) return;
+    setError(null);
+    setPending(mode);
+    try {
+      const ok = await onSwitch(mode);
+      // A rejection is not an error state to hide: the label stays on the mode the agent
+      // actually runs and the reason shows inline, so "clicked, nothing happened" is gone.
+      if (!ok && alive.current) setError(mode);
+    } catch (e) {
+      if (alive.current) setError(mode);
+      console.error("permission mode switch failed:", e);
+    } finally {
+      if (alive.current) setPending(null);
+    }
+  };
 
   return (
     <div ref={ref} style={{ position: "relative" }}>
-      <button onClick={() => setOpen((v) => !v)} title={`Permission mode: ${currentMode}`}
+      <button onClick={() => setOpen((v) => !v)} title={
+        error ? `Permission mode: ${currentMode ?? "unknown"} (switch to ${error} failed)`
+          : currentMode ? `Permission mode: ${currentMode}`
+            : "Permission mode: not reported by this backend yet"
+      }
+        aria-busy={pending !== null}
         style={{
           display: "flex", alignItems: "center", gap: 5,
           padding: "6px 10px", height: 30,
           background: open ? "var(--bg-hover)" : "none", border: "none", borderRadius: 9,
-          color: currentMode !== "default" ? "var(--warning)" : "var(--text-muted)",
-          cursor: "pointer", fontSize: 12,
+          color: error ? "var(--danger, var(--warning))" : currentMode && currentMode !== "default" ? "var(--warning)" : "var(--text-muted)",
+          cursor: pending ? "progress" : "pointer", fontSize: 12,
+          opacity: pending ? 0.6 : 1,
           transition: "background 0.12s, color 0.12s",
         }}
       >
         <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
           <rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/>
         </svg>
-        <span>{label}</span>
+        <span>{pending ? `${pending}…` : label}</span>
       </button>
       {open && (
         <div style={{
-          position: "absolute", bottom: "calc(100% + 4px)", left: 0, minWidth: 160,
+          position: "absolute", bottom: "calc(100% + 4px)", left: 0, minWidth: 180, maxWidth: 280,
           background: "var(--bg-panel)", border: "1px solid var(--border)", borderRadius: 8,
           boxShadow: "0 -4px 16px rgba(0,0,0,0.15)", zIndex: 130, overflow: "hidden",
         }}>
-          {PERMISSION_MODES.map((m) => (
-            <button key={m.value} onClick={() => { onSwitch(m.value); setOpen(false); }}
+          {options.map((m) => (
+            <button key={m.value} onClick={() => { void choose(m.value); }}
+              disabled={pending !== null}
               style={{
                 display: "block", width: "100%", padding: "7px 14px", textAlign: "left",
                 background: m.value === currentMode ? "var(--bg-selected)" : "none",
-                border: "none", cursor: "pointer", fontSize: 12,
+                border: "none", cursor: pending ? "progress" : "pointer", fontSize: 12,
                 color: m.value === currentMode ? "var(--accent)" : "var(--text)",
                 fontWeight: m.value === currentMode ? 600 : 400,
               }}
             >
               {m.label}
+              {m.hint && <span style={{ display: "block", fontSize: 10, color: "var(--text-dim)", marginTop: 2 }}>{m.hint}</span>}
             </button>
           ))}
         </div>

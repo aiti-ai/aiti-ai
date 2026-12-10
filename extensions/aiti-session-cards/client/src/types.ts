@@ -23,6 +23,10 @@ export interface SessionRequestPayload {
   questions?: SessionRequestQuestion[];
   input?: unknown;
   options?: Array<{ optionId?: string; kind?: string; name?: string }>;
+  /** Permission mode in effect (host projection; absent = backend does not report one). */
+  permissionMode?: string;
+  /** Modes the agent declares — non-empty is the contract for the session-permission row. */
+  permissionModes?: Array<{ id: string; name?: string; description?: string }>;
   captchaConfig?: { sceneId: string; prefix: string; region: string };
   providerId?: string;
   modelRef?: string;
@@ -30,10 +34,13 @@ export interface SessionRequestPayload {
 }
 
 export interface SessionRequestAnswer {
-  action: "accept" | "decline";
+  /** "switch_mode" switches the session mode without answering (the card stays up). */
+  action: "accept" | "decline" | "switch_mode";
   answers?: Record<string, string | string[]>;
   message?: string;
   optionId?: string;
+  /** Switch the session mode before answering (accept) or instead of answering (switch_mode). */
+  permissionMode?: string;
   captchaVerifyParam?: string;
   error?: string;
 }

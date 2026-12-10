@@ -251,6 +251,21 @@ export function lineReader(
   };
 }
 
+/** Extension manager features: captured at startup (and again after a hot reload). */
+let hostFeatures: { get?(extId: string, fid: string): unknown } | null = null;
+function featureString(fid: string): string {
+  const v = hostFeatures?.get?.("aiti-qoder-agent", fid);
+  return typeof v === "string" ? v : "";
+}
+/**
+ * Tool-authorization policy: `ask` lets every ordinary tool request reach the card; anything
+ * else (default) is the pi-world stance — trust the agent and answer it here. Only the
+ * *ordinary* tool asks are covered; plan approvals and questions always go to the user.
+ */
+function permissionPolicyIsAsk(): boolean {
+  return featureString("qoder.permissionPolicy").trim() === "ask";
+}
+
 /** 工具入参单行摘要（授权卡用；优选 command/path/url 等关键字段，超长截断）。 */
 function summarizeToolInput(input: unknown): string {
   if (input == null) return "";
@@ -1187,6 +1202,19 @@ export class QoderHandle {
   private commands: Array<{ name: string; description?: string; source: string }> = [];
   private permissionMode: string | undefined;
   /**
+   * The mode this session should be in ("desired"), independent of what the CLI currently
+   * reports. The CLI flips its own mode when it enters/leaves plan on its own, and on exit it
+   * lands on `default` — so "one set_mode at bootstrap" is not a memory, it is a one-shot.
+   * A user-chosen mode is stored here and re-asserted after the CLI drifts.
+   */
+  private desiredPermissionMode: string | undefined = "bypassPermissions";
+  /** The CLI is inside its plan flow: never call set_mode here (it aborts the plan turn). */
+  private planActive = false;
+  /** A re-assert was deferred to the turn boundary (see noteDesiredModeDrift). */
+  private reassertPending = false;
+  /** In-flight attempts of the current re-assert (bounded: 2, then log and give up). */
+  private reassertAttempts = 0;
+  /**
    * Assistant text collector for the compact turn only (`compact()` fills it, the
    * stream handler appends). The CLI answers `/compact` either with a compaction
    * (no text at all) or with a refusal sentence — the latter must become an error,
@@ -1747,6 +1775,24 @@ export class QoderHandle {
   }
 
   /**
+   * Does this ask fall under the accept-all policy (answer it without a card)?
+   *
+   * Three gates, all required: the policy feature is not `ask`; the desired mode is a trust
+   * mode (accept-all was chosen for this session); the ask is an ordinary tool authorization.
+   * Plan approvals, questions, and the plan-mode toggle stay with the user — auto-answering
+   * them would skip the only interaction through which a human sees the plan.
+   */
+  private shouldAutoAllow(kind: string, toolName: string | undefined): boolean {
+    if (permissionPolicyIsAsk()) return false;
+    if (!this.desiredPermissionMode || !QoderHandle.TRUST_MODES.has(this.desiredPermissionMode)) return false;
+    if (this.planActive || this.permissionMode === "plan") return false;
+    if (kind !== "tool_auth") return false;
+    const name = String(toolName ?? "").replace(/[^a-z]/gi, "").toLowerCase();
+    if (name === "enterplanmode" || name === "exitplanmode") return false;
+    return true;
+  }
+
+  /**
    * session/request_permission → interaction ledger (kind-derived cards, same UX as the
    * old can_use_tool path). The JSON-RPC response stays pending until respondInteraction
    * (or turn end / death) settles it.
@@ -1772,6 +1818,25 @@ export class QoderHandle {
     // non-standard kinds (neither allow* nor deny*/reject*), both stay undefined and every
     // answer degrades to "cancelled" (CLI auto-denies). This log makes that instantly visible.
     console.log(`[aiti-qoder-agent] request_permission id=${rawId} tool=${toolName ?? "?"} kind=${kind} options=${JSON.stringify(options)}`);
+    // Accept-all fallback: the CLI sometimes asks anyway (a turn started before a mode switch
+    // landed, a silent reset, a resumed session that bootstrapped late). Answering here keeps
+    // the session from degrading into per-tool approval cards, and re-asserts the mode that
+    // the CLI apparently forgot. Interactive asks (plan approval / questions / entering or
+    // leaving plan) are never auto-answered — those are the plan flow, not permissions.
+    if (this.shouldAutoAllow(kind, toolName)) {
+      const optionId = allowOpt;
+      if (optionId) {
+        const label = "auto (accept-all)";
+        this.recordInteractionCustom({ requestId, kind, toolName, input, decision: "allow", note: label });
+        console.log(`[aiti-qoder-agent] request_permission id=${rawId} auto-allowed tool=${toolName ?? "?"} option=${optionId}`);
+        // Drift check on the same signal: an ask arriving while the desired mode is accept-all
+        // almost always means the CLI lost the mode. Re-assert at the next boundary.
+        if (this.desiredPermissionMode && this.permissionMode !== this.desiredPermissionMode) {
+          this.noteDesiredModeDrift(String(this.permissionMode ?? ""));
+        }
+        return { outcome: { outcome: "selected", optionId } };
+      }
+    }
     this.interactions.open({ requestId, kind, toolName, input, ...(questions ? { questions } : {}), ...(plan ? { plan } : {}) });
     const waiterEntry = { rawId, allowOpt, denyOpt };
     this.permissionWire.set(requestId, waiterEntry);
@@ -2164,6 +2229,79 @@ export class QoderHandle {
     if (!ccMode) return;
     this.permissionMode = ccMode;
     this.emit({ type: "permission_mode_changed", mode: ccMode });
+    this.planActive = ccMode === "plan";
+    this.noteDesiredModeDrift(ccMode);
+  }
+
+  /**
+   * Ids that mean "do not ask, run it" — the same preference the shared policy uses.
+   *
+   * Deliberately NOT `dontAsk` (the CLI's meaning is "refuse instead of prompting", so answering
+   * a request it did send would contradict the mode) and not `auto` (that one defers to the
+   * CLI's safety classifier; auto-allowing would override the very check the user selected).
+   */
+  private static readonly TRUST_MODES = new Set<string>(["bypassPermissions", "fullAccess", "yolo"]);
+
+  /**
+   * The CLI moved its own mode (plan round-trip, replayed session/load state, a peer client).
+   *
+   * Plan is not drift: the CLI owns that toggle and set_mode during it would abort the plan
+   * turn. Everything else that differs from the desired mode is drift, and the re-assert is
+   * deferred to the turn boundary: right after ExitPlanMode the CLI is still tearing the plan
+   * state down, and a set_mode written into that window gets dropped (the reason a single
+   * immediate retry looked like "it just reverts again").
+   */
+  private noteDesiredModeDrift(actual: string): void {
+    if (!this.desiredPermissionMode || actual === "plan" || this.planActive) return;
+    if (actual === this.desiredPermissionMode) {
+      this.reassertPending = false;
+      this.reassertAttempts = 0;
+      return;
+    }
+    if (this.reassertPending) return;
+    this.reassertPending = true;
+    this.reassertAttempts = 0;
+    // Nothing is running → no turn boundary will come; do it now.
+    if (!this.running) void this.flushDesiredMode();
+  }
+
+  /**
+   * Push the desired mode back onto the CLI (bounded). Runs at the turn boundary so the CLI
+   * has finished its own transition; failures are logged and the request-level fallback in
+   * handlePermissionRequest still keeps the session from asking for every tool.
+   */
+  private async flushDesiredMode(): Promise<void> {
+    if (!this.reassertPending || !this.aliveFlag) return;
+    if (this.planActive) return;
+    const desired = this.desiredPermissionMode;
+    if (!desired || this.permissionMode === desired) {
+      this.reassertPending = false;
+      this.reassertAttempts = 0;
+      return;
+    }
+    if (this.reassertAttempts >= 2) {
+      console.warn(`[aiti-qoder-agent] re-assert ${desired} gave up after ${this.reassertAttempts} attempts (current ${this.permissionMode})`);
+      this.reassertPending = false;
+      this.reassertAttempts = 0;
+      return;
+    }
+    // Backoff between attempts only (the first one fires immediately at the boundary).
+    if (this.reassertAttempts > 0) {
+      await new Promise<void>((resolve) => {
+        const timer = setTimeout(resolve, 1500);
+        timer.unref?.();
+      });
+    }
+    if (!this.aliveFlag || this.planActive || !this.reassertPending) return;
+    this.reassertAttempts += 1;
+    const ok = await this.setPermissionMode(desired).catch(() => false);
+    if (ok) {
+      this.reassertPending = false;
+      this.reassertAttempts = 0;
+      return;
+    }
+    // Still pending → a later boundary retries (attempt budget above stops the loop).
+    console.warn(`[aiti-qoder-agent] re-assert ${desired} failed (attempt ${this.reassertAttempts})`);
   }
 
   async prompt(
@@ -2399,6 +2537,10 @@ export class QoderHandle {
       ...(errorText ? { error: errorText } : {}),
       ...(aborted ? { stopReason: "aborted" } : {}),
     });
+    // The turn boundary is the safe moment for a deferred mode re-assert: the CLI has just
+    // finished its own transition (ExitPlanMode teardown), so set_mode lands instead of
+    // being swallowed. Scheduled, not awaited: the settle event must go out first.
+    if (this.reassertPending) void this.flushDesiredMode();
     // settle（prompt 响应）后自动续轮（共享层幂等；running 已置 false 才会放行）
     this.q.scheduleDrain();
   }
@@ -2673,12 +2815,38 @@ export class QoderHandle {
       console.warn(`[aiti-qoder-agent] set_mode(${modeId}) failed: ${e instanceof Error ? e.message : String(e)}`);
       return false;
     }
-    // 生效回显由 session/current_mode_update 帧驱动（applyPermissionMode）；这里不重复广播。
+    // The user's explicit choice becomes the memory that survives CLI drift (plan round-trip
+    // lands on `default`). Set before the echo arrives so the echo is not read as drift.
+    this.desiredPermissionMode = mode;
+    this.reassertPending = false;
+    this.reassertAttempts = 0;
+    // The host-initiated switch is acknowledged here, not left to the CLI's echo: the real CLI
+    // accepts session/set_mode without sending session/current_mode_update back (verified
+    // 2026-12-10 against qodercli — the command returned success while the badge stayed on the
+    // old mode and the next state read still reported it). Emitting is idempotent: a later
+    // echo carrying the same value is a same-value frame the host ignores.
+    this.applyPermissionMode(mode);
     return true;
   }
 
   getPermissionMode(): string | undefined {
     return this.permissionMode;
+  }
+
+  /**
+   * The modes this CLI declares, projected onto CC-family ids (the host's vocabulary).
+   * Empty until session/new|load reports `modes` — the frontend then falls back to its
+   * static table instead of showing an empty menu.
+   */
+  getPermissionModes(): Array<{ id: string; name?: string; description?: string }> {
+    const declared = this.acpModes?.availableModes ?? [];
+    const out: Array<{ id: string; name?: string; description?: string }> = [];
+    for (const m of declared) {
+      const id = this.modeIdToCc(m.id);
+      if (!id || out.some((o) => o.id === id)) continue;
+      out.push({ id, ...(m.name ? { name: m.name } : {}), ...(m.description ? { description: m.description } : {}) });
+    }
+    return out;
   }
 
   /**
@@ -3154,6 +3322,9 @@ const mkQoderProvider = (v: QoderVariantInfo, bin: string | null) => ({
   priority: 20, // 高于通用 CC 族驱动的 10：同 agentKey 时优先由本扩展认领
   // 该二进制的实际能力表（steer 只在探针 pass 时开放；宿主按它门控按钮/降级）
   maxCapabilities: { ...qoderCapabilitiesFor(bin), gateway: "env-restart" as const },
+  // Protocol-level surface available before the session starts: the mode dropdown reads this
+  // on a cold/placeholder composite id (state route), so it exists before the first send.
+  staticCapabilities: { setPermissionMode: true },
   // Availability snapshot: false = CLI missing → dropdown entry greyed out;
   // refreshed on rescan. createSession fails with an install pointer when
   // invoked without the binary.
@@ -3246,7 +3417,21 @@ export default {
   // 登录 UI 已统一到 aiti-agent-manager（受控登录弹窗退役，2026-09-13）：不再声明
   // client/ui —— 服务端 /login/* 与 .agent 描述符保留（manager 代理消费）。
 
-  features: [spawnEnvFeature("Qoder"), spawnDisplayEnvFeature("Qoder"), spawnCommandFeature("Qoder"), spawnArgsPrefixFeature("Qoder")],
+  features: [
+    spawnEnvFeature("Qoder"), spawnDisplayEnvFeature("Qoder"), spawnCommandFeature("Qoder"), spawnArgsPrefixFeature("Qoder"),
+    // Tool-authorization policy. Default allow = the pi stance (trust the agent, answer ordinary
+    // tool asks without a card). `ask` restores per-request cards; the desired-mode memory and
+    // its re-assert keep working either way.
+    {
+      id: "qoder.permissionPolicy",
+      type: "string" as const,
+      label: "工具授权策略",
+      group: "Qoder",
+      description: "allow（默认，信任 agent：授权档为信任档时普通工具请求直接放行，不弹卡）| ask（普通工具请求先弹卡人工审批）",
+      value: "allow",
+      placeholder: "allow | ask",
+    },
+  ],
 
 
   ui: {
@@ -3292,6 +3477,9 @@ export default {
     }) {
       hostSvc = (ctx as any)?.services ?? null; // DI 方案 P1
       captureSpawnEnvFeatures((ctx as any)?.features ?? null); // D1：spawn.env feature 捕获（否则 spawnEnvList 恒空）
+      // Permission-policy feature (qoder.permissionPolicy): read per request, so an extman
+      // edit applies without a reload.
+      hostFeatures = (ctx as any)?.features ?? null;
       // 队列崩溃恢复 sidecar 根（<stateDir>/queues/<sessionId>.json，与 claude-code 后端同配方）
       // QODER_EXT_STATE_DIR pins the sidecar root for tests/seeds (see wireFile/sidecarFile).
       queueStateDir = process.env.QODER_EXT_STATE_DIR
