@@ -384,7 +384,8 @@ export async function ocrImageBuffer(
     return result;
   } catch (e: any) {
     const msg = String(e?.stderr || e?.message || e);
-    return { ok: false, provider: "tesseract", width: 0, height: 0, words: [], langs, error: msg.slice(0, 400) };
+    console.warn("[aiti-editor] tesseract OCR failed: " + msg);
+    return { ok: false, provider: "tesseract", width: 0, height: 0, words: [], langs, error: "tesseract OCR failed (see server log)" };
   } finally {
     try { rmSync(tmpFile, { force: true }); } catch { /* already gone */ }
   }
