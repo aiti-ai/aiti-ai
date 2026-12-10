@@ -141,6 +141,129 @@ test("a test process refuses the ambient home web root instead of polluting it",
   }
 });
 
+test("unionSpec: the highest floor wins over whichever declaration is read first", () => {
+  const { unionSpec, rangeFloor } = _internal;
+  const d = (spec, ext = "e") => ({ ext, spec });
+  // The shipped regression: @aiti-ai/ext-shared was pinned at ^0.1.12 by the first
+  // extension read, so an installed 0.1.37 never upgraded and newer extensions that
+  // import paths (0.1.40) disappeared from the UI on every boot.
+  assert.equal(unionSpec([d("^0.1.12", "aiti-acp-agent"), d("^0.1.39", "aiti-pi-agent")]), "^0.1.39");
+  assert.equal(unionSpec([d("^1.0.0"), d("~1.2.0")]), "~1.2.0");
+  assert.equal(unionSpec([d("~1.2.0"), d("^1.0.0")]), "~1.2.0", "order does not matter");
+  assert.equal(unionSpec([d("^2.0.0"), d("^1.5.0")]), "^2.0.0");
+  assert.equal(unionSpec([d("^1.5.0"), d("^2.0.0")]), "^1.5.0", "cross-family: keep the first declaration instead of breaking the older family");
+  // The yauzl case from the field: 4 extensions need ^2.10.0, one needs ^3.x.
+  assert.equal(unionSpec([d("^2.10.0", "session-manager"), d("^3.4.0", "aiti-editor")]), "^2.10.0");
+  // A complex declaration has no opinion: it neither wins nor blocks a parseable one.
+  assert.equal(unionSpec([d(">=1.1.0 <2"), d("^1.4.0")]), "^1.4.0");
+  assert.equal(unionSpec([d("^1.4.0"), d(">=1.1.0 <2")]), "^1.4.0");
+  // Nothing parseable → deterministic first declaration (old behaviour).
+  assert.equal(unionSpec([d(">=1.1.0 <2"), d("*")]), ">=1.1.0 <2");
+  assert.deepEqual(rangeFloor("^0.1.39"), { major: 0, minor: 1, patch: 39, pre: [] });
+  assert.equal(rangeFloor("^0.1.39 || ^0.2.0"), null);
+  assert.equal(rangeFloor("<2.0.0"), null);
+  assert.equal(rangeFloor("*"), null);
+});
+
+function writeMarkerFixture(sharedRoot, { deps, resolved }) {
+  mkdirSync(sharedRoot, { recursive: true });
+  writeFileSync(join(sharedRoot, ".bundled-reconcile.json"), JSON.stringify({
+    fingerprint: _internal.depsFingerprint(deps, {}, ""),
+    at: new Date().toISOString(),
+    count: Object.keys(deps).length,
+    reused: 0,
+    pkg: "",
+    ...(resolved ? { resolved } : {}),
+  }));
+}
+
+function writeSharedPackage(sharedRoot, name, version) {
+  const dir = join(sharedRoot, ...name.split("/"));
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, "package.json"), JSON.stringify({ name, version }));
+}
+
+test("a matching marker whose shared root is outdated triggers a reinstall", async () => {
+  const deps = { "shared-dep": "^0.1.39" };
+  const pkg = makePkg({ deps });
+  const prevPath = process.env.PATH;
+  let shared = "";
+  try {
+    const result = await withWebRoot(async (sh) => {
+      const sharedRoot = join(sh, "node_modules");
+      writeSharedPackage(sharedRoot, "shared-dep", "0.1.37"); // an older floor only
+      // No `resolved` snapshot — this is what an older pi-web leaves behind, so the
+      // "already tried and nothing newer exists" escape hatch must not engage.
+      writeMarkerFixture(sharedRoot, { deps });
+      process.env.PATH = ""; // npm cannot run → a skipped fingerprint would be the only way to "succeed"
+      try {
+        return { r: await reconcileBundledExtensions(pkg), shared: sh };
+      } finally {
+        process.env.PATH = prevPath;
+      }
+    });
+    shared = result.shared;
+    assert.equal(result.r.skipped, "failed", "the on-disk version no longer satisfies the union → npm is invoked");
+  } finally {
+    process.env.PATH = prevPath;
+    rmSync(pkg, { recursive: true, force: true });
+    if (shared) rmSync(shared, { recursive: true, force: true });
+  }
+});
+
+test("a matching marker whose shared root satisfies the union still skips the install", async () => {
+  const deps = { "shared-dep": "^0.1.39" };
+  const pkg = makePkg({ deps });
+  const prevPath = process.env.PATH;
+  let shared = "";
+  try {
+    const result = await withWebRoot(async (sh) => {
+      const sharedRoot = join(sh, "node_modules");
+      writeSharedPackage(sharedRoot, "shared-dep", "0.1.40");
+      writeMarkerFixture(sharedRoot, { deps, resolved: { "shared-dep": "0.1.40" } });
+      process.env.PATH = ""; // proves the install is not spawned
+      try {
+        return { r: await reconcileBundledExtensions(pkg), shared: sh };
+      } finally {
+        process.env.PATH = prevPath;
+      }
+    });
+    shared = result.shared;
+    assert.equal(result.r.skipped, "fingerprint-match");
+  } finally {
+    process.env.PATH = prevPath;
+    rmSync(pkg, { recursive: true, force: true });
+    if (shared) rmSync(shared, { recursive: true, force: true });
+  }
+});
+
+test("an unsatisfiable dependency that already failed to upgrade is not retried every boot", async () => {
+  const deps = { "shared-dep": "^0.1.39" };
+  const pkg = makePkg({ deps });
+  const prevPath = process.env.PATH;
+  let shared = "";
+  try {
+    const result = await withWebRoot(async (sh) => {
+      const sharedRoot = join(sh, "node_modules");
+      writeSharedPackage(sharedRoot, "shared-dep", "0.1.37");
+      // resolved equals what is on disk = the last install produced exactly this state
+      writeMarkerFixture(sharedRoot, { deps, resolved: { "shared-dep": "0.1.37" } });
+      process.env.PATH = "";
+      try {
+        return { r: await reconcileBundledExtensions(pkg), shared: sh };
+      } finally {
+        process.env.PATH = prevPath;
+      }
+    });
+    shared = result.shared;
+    assert.equal(result.r.skipped, "fingerprint-match-stale", "no npm spawn loop when the registry offers nothing satisfying");
+  } finally {
+    process.env.PATH = prevPath;
+    rmSync(pkg, { recursive: true, force: true });
+    if (shared) rmSync(shared, { recursive: true, force: true });
+  }
+});
+
 test("satisfies: exact prerelease matches, plain ranges do not accept prereleases", () => {
   assert.equal(satisfies("1.2.0-beta.15", "1.2.0-beta.15"), true);
   assert.equal(satisfies("1.2.0-beta.15", "^1.1.0"), false, "npm semantics: ^1.1.0 excludes 1.2.0 prereleases");
