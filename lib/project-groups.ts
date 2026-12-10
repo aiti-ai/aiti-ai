@@ -6,8 +6,6 @@ export interface RecentProject {
   key: string;
   /** Original project path used for display and filesystem operations. */
   root: string;
-  /** Last activity of the project's newest session (ISO). */
-  modified?: string;
 }
 
 /** Projects sorted by most recent activity and deduplicated by stable key. */
@@ -24,7 +22,7 @@ export function getRecentProjects(sessions: readonly SessionInfo[]): RecentProje
   }
   return [...latestByProject.entries()]
     .sort((a, b) => b[1].modified.localeCompare(a[1].modified))
-    .map(([key, { root, modified }]) => ({ key, root, modified }));
+    .map(([key, { root }]) => ({ key, root }));
 }
 
 export function getProjectActivity(

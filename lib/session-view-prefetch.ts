@@ -4,8 +4,8 @@
 // session stays on screen while the read runs, at most SELECT_WAIT_MS.
 
 import { peekSessionViewSnapshot, setSessionViewSnapshot, type SessionViewSnapshot } from "./session-view-cache.ts";
-import { apiUrl } from "./base-path.ts";
 import type { AgentMessage } from "./types.ts";
+import { apiUrl } from "./base-path.ts";
 
 /** Longest a pick keeps the old session on screen while its view is read. */
 export const SELECT_WAIT_MS = 200;

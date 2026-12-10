@@ -50,7 +50,8 @@ test("the bar shows the project and the worktree in use as two menu buttons", ()
   assert.match(html, /^<div class="new-session-context"><div class="project-picker is-inline" role="group" aria-label="New session location">/);
   // The files tab's two boxes, side by side: the project's whole path, the
   // worktree's branch.
-  assert.match(html, /<button type="button" class="project-picker-button is-project" title="\/work\/app" aria-haspopup="menu" aria-expanded="false"><span class="project-picker-path"><span>\/work\/app<\/span><\/span><\/button>/);
+  // Inline: the project's folder icon and its name, the worktree's branch beside it.
+  assert.match(html, /<button type="button" class="project-picker-button is-project" title="\/work\/app" aria-haspopup="menu" aria-expanded="false"><svg[^>]*class="project-picker-icon"[^>]*>[\s\S]*?<span class="project-picker-name"><span class="project-picker-leaf">app<\/span><\/span>/);
   assert.match(html, /<button type="button" class="project-picker-button" title="Worktree: \/work\/app-worktrees\/feature" aria-haspopup="menu" aria-expanded="false">/);
   assert.match(html, /<span class="project-picker-path"><span>feature\/x<\/span><\/span>/);
   assert.doesNotMatch(html, /project-picker-divider/);
@@ -71,7 +72,7 @@ test("the bar shows the project and the worktree in use as two menu buttons", ()
 
 test("the worktree button needs a worktree list: a non-git folder or a subdirectory has none", () => {
   const html = render({ context: { ...context, cwd: "/work/app/sub", project: { key: "/work/app/sub", root: "/work/app/sub" }, worktrees: null, currentWorktreePath: null } });
-  assert.match(html, /<span class="project-picker-path"><span>\/work\/app\/sub<\/span><\/span>/);
+  assert.match(html, /<span class="project-picker-name"><span class="project-picker-leaf">sub<\/span><\/span>/);
   assert.doesNotMatch(html, /Worktree:|project-picker-divider/);
   assert.equal((html.match(/aria-haspopup="menu"/g) ?? []).length, 1);
   // The main checkout shows its branch; a detached one its path.
