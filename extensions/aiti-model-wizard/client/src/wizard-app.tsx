@@ -592,6 +592,22 @@ function ParamPanel({ data, onClose, onSaved, dialogEl, embedded }: { data: any;
   // 模型级 headers 行级编辑器（空名行不落盘）
   const [hdrRows, setHdrRows] = useState<{ k: string; v: string }[]>(() =>
     Object.entries((data.params && data.params.headers) || {}).map(([k, v]: any) => ({ k, v: String(v) })));
+  // 采样参数（上游 #2007 samplingParams）：JSON 对象文本；空 = 不覆盖（upsert 不能删字段，
+  // 与 thinkingLevelMap/图片上限同一条约定）。文本与 draft 分开，输入时不重排格式。
+  const samplingTextOf = (p: any): string => {
+    const v = p && p.samplingParams;
+    if (v === undefined || v === null) return "";
+    return typeof v === "string" ? v : JSON.stringify(v, null, 2);
+  };
+  const [samplingText, setSamplingText] = useState<string>(() => samplingTextOf(data.params));
+  const samplingParsed: { ok: boolean; value?: any } = (() => {
+    const raw = samplingText.trim();
+    if (!raw) return { ok: true, value: undefined };
+    try {
+      const v = JSON.parse(raw);
+      return v && typeof v === "object" && !Array.isArray(v) ? { ok: true, value: v } : { ok: false };
+    } catch { return { ok: false }; }
+  })();
   // 数据是异步拉的（挂载时 params 常为 null）：params 到位/切换模型时重置草稿与编辑态
   // （useState 惰性初始化只跑一次，不重置的话 draft 永远停在 null → 弹窗永不出现）
   useEffect(() => {
@@ -602,6 +618,7 @@ function ParamPanel({ data, onClose, onSaved, dialogEl, embedded }: { data: any;
       setDraft(d0);
     } else setDraft(null);
     setHdrRows(Object.entries((data.params && data.params.headers) || {}).map(([k, v]: any) => ({ k, v: String(v) })));
+    setSamplingText(samplingTextOf(data.params));
     setEdit(!!data.autoEdit);   // autoEdit=true → 直接进编辑态（AI 补参数回填用）
     setErrMsg("");
     setProbeSt(null);           // 切换模型 → 清掉上一个模型的测试结果
@@ -678,6 +695,8 @@ function ParamPanel({ data, onClose, onSaved, dialogEl, embedded }: { data: any;
       const c = draft.cost || {};
       if (["input", "output", "cacheRead", "cacheWrite"].every((k) => Number.isFinite(Number(c[k])))) m.cost = { input: Number(c.input), output: Number(c.output), cacheRead: Number(c.cacheRead), cacheWrite: Number(c.cacheWrite) };
       if (Object.keys(tlm).length) m.thinkingLevelMap = tlm; // 空时不发（upsert 无法删字段，发了反而落空对象）
+      if (!samplingParsed.ok) { setErrMsg(ti("mw.tx.231")); setSaving(false); return; }
+      if (samplingParsed.value !== undefined) m.samplingParams = samplingParsed.value; // 空 = 保留已存值
       const comp: any = { ...(draft.compat || {}) };
       if (!hasDeepseek) { delete comp.thinkingFormat; delete comp.requiresReasoningContentOnAssistantMessages; }
       if (!devRoleOff) delete comp.supportsDeveloperRole;
@@ -791,6 +810,13 @@ function ParamPanel({ data, onClose, onSaved, dialogEl, embedded }: { data: any;
                   <div key={lv}><label style={lbl}>{lv}</label><input className="amw-input" style={{ width: "100%" }} value={tlm[lv] ?? ""} onChange={(e) => setTlm(lv, e.target.value)} placeholder="—" /></div>
                 ))}
               </div>
+            </div>
+            <div>
+              <div className="amw-section" style={{margin: "0 0 4px"}}>{ti("mw.a.94")} <code className="amw-mono" style={{ fontSize: 10, color: "var(--text-dim,#666)", fontWeight: 400 }}>samplingParams</code></div>
+              <textarea className="amw-input" style={{ width: "100%", minHeight: 62, fontFamily: "ui-monospace,monospace", fontSize: 11.5, resize: "vertical", ...(samplingParsed.ok ? {} : { borderColor: "var(--danger,#dc2626)" }) }}
+                value={samplingText} onChange={(e) => setSamplingText(e.target.value)} spellCheck={false}
+                placeholder={'{ "temperature": 0.7, "top_p": 0.8 }'} />
+              <div style={{ fontSize: 10.5, marginTop: 2, ...(samplingParsed.ok ? { color: "var(--text-dim,#666)" } : { color: "var(--danger,#dc2626)" }) }}>{ti(samplingParsed.ok ? "mw.tx.230" : "mw.tx.231")}</div>
             </div>
             <div style={{ display: "flex", gap: 18, flexWrap: "wrap" }}>
               <label style={{ fontSize: 12, display: "inline-flex", gap: 5, alignItems: "center" }}><input type="checkbox" checked={hasDeepseek} onChange={(e) => setDeepseek(e.target.checked)} />{ti("mw.tx.28")}</label>
