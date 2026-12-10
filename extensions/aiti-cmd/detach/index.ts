@@ -29,6 +29,23 @@ import { agentDir } from "@aiti-ai/ext-shared/paths";
 import { dirname, join } from "node:path";
 import { PTY_HOST_SOURCE } from "./pty-host-source.ts";
 
+
+/** The pty-host spawns node-pty, which never delivers a byte under Bun (oven-sh/bun#25822) —
+ *  so run that host on Node when one exists. On Node this is just process.execPath. */
+function resolveHostNodeBin(): string {
+  const explicit = process.env.PI_WEB_NODE_BIN;
+  if (explicit) return explicit;
+  if (!process.versions?.bun) return process.execPath;
+  const pathEnv = process.env.PATH || "";
+  for (const dir of pathEnv.split(":")) {
+    if (!dir) continue;
+    const candidate = join(dir, "node");
+    try { if (existsSync(candidate)) return candidate; } catch { /* unreadable dir */ }
+  }
+  // No Node on this machine: the host falls back to Bun and its own PTY (see pty-host-source).
+  return process.execPath;
+}
+
 export type RunnerKind = "systemd-run" | "plain";
 
 export type DetachProbe = {
@@ -266,7 +283,7 @@ export async function spawnHost(opts: SpawnHostOptions): Promise<HostEntry> {
   writeFileSync(launchPath, JSON.stringify(launch), { mode: 0o600 });
   writeEntry(entry);
 
-  const nodeBin = process.execPath;
+  const nodeBin = resolveHostNodeBin();
   const spawnEnv = { ...process.env, ...probe.env };
   let unit: string | undefined;
   try {
