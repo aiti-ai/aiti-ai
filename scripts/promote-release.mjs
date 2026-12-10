@@ -150,7 +150,10 @@ if (targets.has("npm")) {
     report("npm latest (main package)", latest === VERSION, `${MAIN_PKG} latest=${latest}`);
     const spot = JSON.parse(execFileSync("npm", ["view", SPOT_PKG, "dist-tags", "--json", "--registry", NPMJS], { encoding: "utf8", timeout: 45_000 }));
     const spotLatest = spot?.["dist-tags"]?.latest || spot?.latest;
-    report("npm latest (spot check)", spotLatest === VERSION, `${SPOT_PKG} latest=${spotLatest}`);
+    // The spot package has its own version line (0.x), never the app version — compare
+    // against the version this checkout ships, not against VERSION.
+    const spotExpect = JSON.parse(readFileSync(join(REPO, "packages/aiti-devtools-core/package.json"), "utf8")).version;
+    report("npm latest (spot check)", spotLatest === spotExpect, `${SPOT_PKG} latest=${spotLatest} expect=${spotExpect}`);
   } catch (e) {
     report("npm latest", false, e.message);
   }
