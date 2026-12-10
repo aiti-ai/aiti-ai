@@ -8,6 +8,11 @@ export async function register(): Promise<void> {
     const { registerNodeInstrumentation } = await import("./instrumentation-node.ts");
     registerNodeInstrumentation();
 
+    // Which runtime is serving this process: the terminal path and a few Node APIs differ
+    // between Node and Bun, so the answer belongs in the first lines of the log.
+    const { describeRuntime } = await import("./lib/runtime-info.ts");
+    console.log(`[pi-web] runtime: ${describeRuntime()}`);
+
     // Stamp an env marker on everything this server (indirectly) spawns, so port
     // discovery can still identify our children after they are re-parented by
     // daemonization (nohup / setsid / double-fork). Children inherit env at spawn
