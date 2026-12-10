@@ -145,11 +145,19 @@ export default function register(ctx: {
   }
 
   // 3) ServicesDialog（dialogs 插槽 = 浮窗 face：仅 floating 渲染）
+  // Local dismissal guard (same belt-and-braces as the launch card): closing must hide the
+  // window even when the float state machine no-ops (stale store / replaced __piweFloat
+  // instance after a hot reload) — otherwise ✕ looks dead with no error anywhere.
   function DialogsSlot() {
     const st = usePresent(ST_KEY);
-    if (st !== "floating") return null;
+    const [dismissed, setDismissed] = useState(false);
+    useEffect(() => { if (st === "floating") setDismissed(false); }, [st]);
+    if (st !== "floating" || dismissed) return null;
     return h(ServicesDialog, {
-      onClose: () => setDialog(false),
+      onClose: () => {
+        setDismissed(true);
+        try { closePanel(ST_KEY); } catch { /* ignore */ }
+      },
       onOpenFile: (filePath: string, fileName?: string) => openFileInHost(filePath, fileName),
       initialTab,
       initialPort,

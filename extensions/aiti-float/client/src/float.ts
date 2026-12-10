@@ -15,6 +15,10 @@ import { insertCornerBtn, cornerBtnInPlace } from "@aiti-ai/ext-shared/dialog-co
 const DONE_ATTR = "data-piwe-float-done";
 // 遮罩自动去除标记（v0.4.5）：盖在面板祖先的半透明全屏遮罩层上 → CSS 令其透明 + 点击穿透
 const BACKDROP_ATTR = "data-piwe-float-mask-off";
+// Orphan marker: set on a panel that outlived its dock state (see healOrphanPanel).
+// Hiding — not removing — is deliberate: the node may still belong to a live React tree,
+// and detaching it behind React's back makes its later removeChild throw NotFoundError.
+const ORPHAN_ATTR = "data-piwe-float-orphan";
 // 旧版标记（v0.1.x 用 data-ext-float-done）：同页还活着旧模块实例时（热重载不卸载），
 // 增强后同步盖上旧标记 → 旧模块 scan 跳过，不再双增强器打架（capture 互顶 → 拖一下就停）
 const LEGACY_DONE_ATTR = "data-ext-float-done";
@@ -46,6 +50,9 @@ const CSS_TEXT = [
   // 父级 none 污染，面板 subtree 必须显式接回，否则弹窗自己也点不了）。
   `[${BACKDROP_ATTR}] { background: none !important; pointer-events: none !important; backdrop-filter: none !important; }`,
   `[${BACKDROP_ATTR}] > * { pointer-events: auto; }`,
+  // Orphaned panel (state already closed, DOM left behind): invisible + inert, still owned
+  // by whoever rendered it so React can unmount it safely later.
+  `[${ORPHAN_ATTR}] { display: none !important; }`,
 ].join("\n");
 
 // 拖拽把手上按住这些元素不触发拖拽（不吞按钮/输入的点击）
@@ -296,11 +303,29 @@ function installDockCloseInterceptor(panel: HTMLElement, key: string, disposers:
     if (closeBtn && e.target instanceof Node && closeBtn.contains(e.target)) {
       e.preventDefault();
       e.stopImmediatePropagation();
+      // Orphaned panel (zombie): the store already says closed — which happens when the
+      // panel outlives its state (client hot reload replaced the store while the DOM
+      // stayed). present("close") is then a no-op (prev === next → no broadcast) and the
+      // gate never learns it should unmount: ✕ looks dead, no error anywhere. Re-broadcast
+      // the closed state so live gates re-sync, then hide the node if nothing consumed it.
+      const before = dock.presented(key);
       dock.present(key, "close");
+      if (before !== "floating") resyncClosedState(panel, key);
     }
   };
   panel.addEventListener("click", onCloseCapture, true);
   disposers.push(() => panel.removeEventListener("click", onCloseCapture, true));
+}
+
+/** Nudge a stale gate and hide the node at once: the store says this panel should not be on
+ *  screen, so it is either a leftover (nothing will ever unmount it) or a live gate that
+ *  needs the replayed change event. Hiding is instant (no flash while React catches up) and
+ *  keeps React's own removeChild working — unlike remove(), which throws NotFoundError. */
+function resyncClosedState(panel: HTMLElement, key: string): void {
+  try { if (!panel.hasAttribute(ORPHAN_ATTR)) panel.setAttribute(ORPHAN_ATTR, "1"); } catch { /* ignore */ }
+  try {
+    window.dispatchEvent(new CustomEvent(dock.CHANGE_EVENT, { detail: { key, state: "closed" } }));
+  } catch { /* ignore */ }
 }
 
 function vw(): number { return window.innerWidth || document.documentElement.clientWidth || 1280; }
@@ -804,6 +829,7 @@ export function scan(): void {
       if (!p.isConnected) {
         backLayers?.panelGone(p);
         enhancedPanels.delete(p);
+        orphanSince.delete(p);
       }
     }
   }
@@ -840,6 +866,7 @@ export function scan(): void {
     ensureMaxBtn(p, maxControls.get(p)?.isFull?.() ?? false);
     neutralizeMasks(p);
     refreshBackLayer(p); // 小屏返回关闭（宿主服务缺席/大屏自动 no-op）
+    healOrphanPanel(p);
   }
   // 双开检测（§3.5 兜底）：同 key 双 face 同帧在 DOM → warn 一次（自愈由 gate 接入完成）
   for (const d of dupeCheck()) {
@@ -851,6 +878,29 @@ export function scan(): void {
 
 /** 已增强面板数（调试/自检出口用）。 */
 export function panelCount(): number { return enhancedPanels.size; }
+
+/** Panels enhanced by this instance whose dock state still says they should be on screen.
+ *  A panel declaring dock zones that the store reports closed (and keeps reporting closed
+ *  for a grace period) is an orphan left by a replaced instance/store — nothing owns it
+ *  anymore, so it can never be closed or re-rendered. Grace period: extensions may render
+ *  the panel first and call present("open") in an effect right after mount. */
+const orphanSince = new Map<HTMLElement, number>();
+const ORPHAN_GRACE_MS = 1200;
+function healOrphanPanel(panel: HTMLElement): void {
+  const key = panel.getAttribute("data-ext-float-key") || "";
+  if (!key || !dock.dockZonesOf(panel).length) { orphanSince.delete(panel); return; }
+  if (dock.presented(key) === "floating") {
+    orphanSince.delete(panel);
+    // Back on screen (the same node can be reused by React): undo an earlier hide.
+    if (panel.hasAttribute(ORPHAN_ATTR)) { try { panel.removeAttribute(ORPHAN_ATTR); } catch { /* ignore */ } }
+    return;
+  }
+  const since = orphanSince.get(panel);
+  const now = Date.now();
+  if (!since) { orphanSince.set(panel, now); return; }
+  if (now - since < ORPHAN_GRACE_MS) return;
+  try { if (!panel.hasAttribute(ORPHAN_ATTR)) panel.setAttribute(ORPHAN_ATTR, "1"); } catch { /* ignore */ }
+}
 
 // ── 双开检测（v0.5.3，§3.5）：同 itemKey 同时存在浮窗面板 DOM 与 dock 嵌入块 DOM
 //    （未接 gate 的历史代码才会双渲染）→ console.warn 一次 + dupeCheck() 可查。

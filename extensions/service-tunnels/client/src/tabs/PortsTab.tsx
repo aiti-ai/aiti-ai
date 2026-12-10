@@ -25,6 +25,7 @@ export function PortsTab({
   injectSources, caps,
   onGoManageUsers,
   openContainer, containerByPort,
+  setInfoModal,
   refresh,
 }: {
   t: (key: string, params?: Record<string, string>) => string;
@@ -67,6 +68,10 @@ export function PortsTab({
   /** Published host port -> owning container (from aiti-containers via the host client
    *  service; empty object when that extension is absent). */
   containerByPort?: Record<number, { container: string; image?: string }>;
+  /** Info modals ("how other devices reach these" / authentication guide) live in the
+   *  dialog shell; the footer entries here only request them. Missing this prop used to
+   *  leave `setInfoModal` as a free variable → ReferenceError on click. */
+  setInfoModal: (kind: "access" | "auth") => void;
   refresh: (force?: boolean) => void;
 }) {
   const directUrl = (port: number, addr: string) => `http://${formatAddrForUrl(addr)}:${port}/`;
