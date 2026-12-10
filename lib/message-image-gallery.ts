@@ -24,6 +24,8 @@ export const LOCATE_MESSAGE_EVENT = "aiti-editor:locate-message";
 /** Event payload: the message's entry id plus the clicked image (for a precise highlight). */
 export interface LocateMessageDetail {
   entryId: string;
+  /** Index in the rendered transcript (0-based): resolves the anchor without a history scan. */
+  messageIndex?: number;
   src?: string;
   imageIndex?: number;
 }

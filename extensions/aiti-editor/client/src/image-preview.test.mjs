@@ -122,7 +122,8 @@ test("图片浮层：会话图片序列导航（gallery 透传 / 上下张 / 键
   assert.match(messageViewerSrc, /export type GalleryItem = \{/);
   assert.match(messageViewerSrc, /messageIndex: number/);
   assert.match(messageViewerSrc, /export type GalleryPayload = \{ items: readonly GalleryItem\[\]; index: number \}/);
-  assert.match(messageViewerSrc, /options\.gallery\.index >= 0 && options\.gallery\.items\.length > 1/);
+  assert.match(messageViewerSrc, /options\.gallery\.index >= 0 \? options\.gallery : undefined/);
+  assert.match(messageViewerSrc, /const multi = gallery\.items\.length > 1/);
   // Stepping: move the single current image through the sequence, both faces share the nav overlay
   assert.match(messageViewerSrc, /function stepImage\(delta: -1 \| 1\)/);
   assert.match(messageViewerSrc, /gallery\.index \+ delta/);
@@ -143,7 +144,7 @@ test("图片浮层：会话图片序列导航（gallery 透传 / 上下张 / 键
   assert.match(messageViewerSrc, /function locateCurrentImage/);
   assert.match(messageViewerSrc, /if \(!item\?\.entryId\) return;/);
   assert.match(messageViewerSrc, /window\.dispatchEvent\(new CustomEvent\(LOCATE_MESSAGE_EVENT, \{/);
-  assert.match(messageViewerSrc, /detail: \{ entryId: item\.entryId, src: item\.src, imageIndex: item\.imageIndex \}/);
+  assert.match(messageViewerSrc, /detail: \{ entryId: item\.entryId, messageIndex: item\.messageIndex, src: item\.src, imageIndex: item\.imageIndex \}/);
   assert.match(messageViewerSrc, /aria-label=\{t\("定位到消息"\)\}/);
   assert.match(indexSrc, /"定位到消息": "定位到消息"/);
   assert.match(indexSrc, /"定位到消息": "Locate in chat"/);

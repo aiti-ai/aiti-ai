@@ -1319,10 +1319,15 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
     window.addEventListener(LOCATE_MESSAGE_EVENT, onLocate);
     return () => window.removeEventListener(LOCATE_MESSAGE_EVENT, onLocate);
   }, []);
+  const locateTargetIndex = useCallback((detail: LocateMessageDetail): number => {
+    const byIndex = typeof detail.messageIndex === "number" ? detail.messageIndex : -1;
+    if (byIndex >= 0 && byIndex < entryIds.length && entryIds[byIndex] === detail.entryId) return byIndex;
+    return entryIds.indexOf(detail.entryId);
+  }, [entryIds]);
   useLayoutEffect(() => {
     if (!pendingLocate) return;
-    const entryId = pendingLocate.entryId;
-    if (!entryIds.includes(entryId)) {
+    const targetIdx = locateTargetIndex(pendingLocate);
+    if (targetIdx < 0) {
       // Older than the loaded history: pull pages until the message shows up (bounded).
       if (!hasEarlierMessages || !historyCursor || loadingOlderRef.current || locatePagesRef.current >= 5) {
         setPendingLocate(null);
@@ -1334,11 +1339,18 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
         .finally(() => { loadingOlderRef.current = false; });
       return; // entryIds refresh → this effect runs again
     }
-    const el = scrollContainerRef.current?.querySelector<HTMLElement>(`[data-entry-id="${CSS.escape(entryId)}"]`);
-    if (!el) return; // painted on the next render
+    // A tool-result image renders inside the assistant card of its call (no row of its own):
+    // anchor there. Its process group may be folded — the render pass reveals the group that
+    // contains pendingLocate, so a missing node here just means "next render".
+    let anchorEntryId = entryIds[targetIdx] ?? pendingLocate.entryId;
+    if (messages[targetIdx]?.role === "toolResult") {
+      for (let i = targetIdx - 1; i >= 0; i--) {
+        if (messages[i]?.role === "assistant" && entryIds[i]) { anchorEntryId = entryIds[i]; break; }
+      }
+    }
+    const el = scrollContainerRef.current?.querySelector<HTMLElement>(`[data-entry-id="${CSS.escape(anchorEntryId)}"]`);
+    if (!el) return; // folded process group / not painted yet → next render
     setPendingLocate(null);
-    // Tool-result rows are zero-height wrappers (their images render inside the assistant
-    // card): land on the card so the scroll target is visible.
     const target = el.offsetHeight > 0 ? el : (el.previousElementSibling as HTMLElement | null) ?? el;
     const image = pendingLocate.src
       ? Array.from(el.querySelectorAll("img")).find((node) => node.getAttribute("src") === pendingLocate.src) ?? null
@@ -1348,7 +1360,7 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
       { outline: "2px solid var(--accent)", outlineOffset: "3px", borderRadius: "8px" },
       { outline: "2px solid transparent", outlineOffset: "3px", borderRadius: "8px" },
     ], { duration: 1800, easing: "ease-out" });
-  }, [pendingLocate, entryIds, hasEarlierMessages, historyCursor, loadOlderPage, session?.id, sessionIdRef, scrollContainerRef, scrollToMessage]);
+  }, [pendingLocate, entryIds, messages, locateTargetIndex, hasEarlierMessages, historyCursor, loadOlderPage, session?.id, sessionIdRef, scrollContainerRef, scrollToMessage]);
 
   useLayoutEffect(() => {
     const sessionId = session?.id;
@@ -2794,6 +2806,10 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
                 let processToolCount = 0;
                 let processRefIdx: number | undefined;
                 let revealProcess = false;
+                // Locate-in-chat: open the folded group that contains the requested image
+                // (a tool-result image lives inside this group's assistant card).
+                const locateIdx = pendingLocate ? locateTargetIndex(pendingLocate) : -1;
+                if (locateIdx >= groupStartIdx && locateIdx <= finalAssistantIdx) revealProcess = true;
 
                 for (let processIdx = userIdx + 1; processIdx <= finalAssistantIdx; processIdx++) {
                   const processMessage = messages[processIdx];
