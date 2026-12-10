@@ -3,6 +3,7 @@ import { join } from "path";
 import { NextRequest, NextResponse } from "next/server";
 import { isApiRequestAllowed } from "@/lib/request-security";
 import { bundledReconcileRoot, readBundledReconcileProgress, readBundledReconcileStatus } from "@/lib/ext/bundled-reconcile";
+import { runtimeInfo } from "@/lib/runtime-info";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
@@ -40,6 +41,7 @@ function statusBody() {
   // reconcile); this covers markers from older builds and the non-running states.
   const root = bundledReconcileRoot();
   return {
+    runtime: runtimeInfo(),
     reconcile: progress
       ? { root, ...progress, state: "running" as const }
       : result?.failed
