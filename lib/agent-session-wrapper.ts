@@ -2246,6 +2246,9 @@ export class AgentSessionWrapper {
       subscribeEvent: (listener) => this.onEvent((event) => listener(event)),
       // Aborts only the current bash command, not the whole turn (the agent continues after receiving the error result).
       abortBash: () => this.inner.abortBash(),
+      // The whole turn (Stop): the sole way to kill a running tool's process, since pi has no
+      // per-tool cancel — abortBash only covers `!` commands. Errors are the caller's to ignore.
+      abort: () => { void this.send({ type: "abort" }).catch(() => {}); },
       // The model currently in use by this session (read live; runtime monitors — e.g. the model-check extension's mass-429 block marking — use it to attribute the model).
       getModel: () => {
         const m = this.inner.model;
