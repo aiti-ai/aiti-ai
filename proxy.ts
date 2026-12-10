@@ -104,7 +104,14 @@ export async function proxy(request: NextRequest) {
   // Unauthorised frame: answer with the guidance page instead of the real page, so the user sees an
   // explanation and the allow link rather than Chrome's blank frame-ancestors refusal. We do not
   // widen the policy — the real page is simply not sent to a page that may not embed Pi Web.
-  if (!isApiPath(pathname) && request.headers.get("sec-fetch-dest") === "iframe") {
+  //
+  // A framed navigation is normally flagged by Sec-Fetch-Dest, but Pi Web's service worker
+  // re-issues navigations itself and the browser drops every Sec-Fetch-* header on that request;
+  // sw.js then marks the frame with x-pi-web-frame-destination. Both mean "a page is framing
+  // this navigation" (a forged header only gets the guide, never the page).
+  const framedNavigation = request.headers.get("sec-fetch-dest") === "iframe"
+    || request.headers.get("x-pi-web-frame-destination") === "iframe";
+  if (!isApiPath(pathname) && framedNavigation) {
     let embedder = "";
     try {
       const referer = request.headers.get("referer");
