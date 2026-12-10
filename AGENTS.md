@@ -17,7 +17,7 @@ Typecheck: `node_modules/.bin/tsc --noEmit` · Lint: `npm run lint`
 - Restart only when the failure reproduces from a fresh page and the server-side checks fail too: stop that exact dev process gracefully, move `.next` into a `mktemp -d` backup, restart with `npm run dev`.
 - Turbopack panic (`/tmp/next-panic-*.log`) leaves the incremental graph poisoned: pages reload-loop or render the top bar / composer half-dressed while `tsc --noEmit` passes. A plain restart does not clear it — stop the process, move `.next` away, restart, and judge only after the full rebuild.
 - Do not trust `grep rescue` on served HTML: `rescue-hook.js` is injected into every page as a build-error probe; its mention appears on healthy pages too.
-- Never fall back to `next dev --webpack`: the dev graph can fail on `undici` imports such as `node:console`. Development uses Turbopack.
+- Never fall back to `next dev --webpack` under Node: the dev graph can fail on `undici` imports such as `node:console`. Node development uses Turbopack. (Under Bun this inverts: Turbopack there stalls page requests and `--webpack` is the only working dev mode — see https://aiti.pw/guide/runtime.html; dev stays on Node regardless.)
 - `next dev` may append a generated `BEGIN:nextjs-agent-rules` block to `AGENTS.md`. It is tooling output: check `git status` and keep it out of unrelated commits.
 
 ### Upgrading pi
