@@ -30,6 +30,25 @@ jobs:
       - run: npx tsc --noEmit
       - run: npm test
 
+  # Bun is a supported runtime (docs/bun-runtime-support-plan.md): the terminal shim and the
+  # runtime probe are the only Bun-only code paths, and they import nothing but node: builtins,
+  # so this job needs no install step.
+  bun-pty:
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@v4.4.0
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: "1.4.x"
+      - run: bun test lib/pty-bun.test.mjs lib/runtime-info.test.mjs
+
   e2e:
     runs-on: ubuntu-latest
     timeout-minutes: 20
