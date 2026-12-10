@@ -1,6 +1,6 @@
 {
   "name": "@aiti-ai/aiti-containers",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "Container explorer for the pi-web AI window: containers / images / volumes / networks / compose projects with whitelisted actions, plus agent tools over docker, podman and nerdctl.",
   "displayNameI18n": {
     "en": "Containers"
@@ -40,7 +40,7 @@
   "devDependencies": {
     "esbuild": "^0.24.2"
   },
-  "contentHash": "a13fd2ad47dbc27c",
+  "contentHash": "cc670dd5fd5e7d33",
   "dependencies": {
     "@aiti-ai/ext-shared": "^0.1.22"
   }

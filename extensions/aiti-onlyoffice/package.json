@@ -1,6 +1,6 @@
 {
   "name": "@aiti-ai/aiti-onlyoffice",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "Full-fidelity preview + editing for .docx/.xlsx/.pptx (OnlyOffice DocumentServer Docker backend). AGPL community edition, feature off by default",
   "displayNameI18n": {
     "en": "OnlyOffice Editor"
@@ -35,7 +35,7 @@
       }
     ]
   },
-  "contentHash": "b2faa9efcefa5eba",
+  "contentHash": "0fe7e7f5df628311",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/aiti-ai/aiti-ai.git",

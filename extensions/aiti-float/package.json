@@ -1,6 +1,6 @@
 {
   "name": "@aiti-ai/aiti-float",
-  "version": "0.5.19",
+  "version": "0.5.20",
   "type": "module",
   "description": "data-ext-float contract take-over — drag/edge resize/position persistence/click-to-front/double-click reset/auto maximize button, small-screen auto fullscreen + system back closes the float; the DockStack unified sidebar block-stack service",
   "displayNameI18n": {
@@ -31,7 +31,7 @@
     ]
   },
   "license": "MIT",
-  "contentHash": "9b82a19255e3047d",
+  "contentHash": "7a1833d93e017200",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/aiti-ai/aiti-ai.git",
