@@ -81,7 +81,7 @@ self.addEventListener("fetch", (event) => {
 
   if (request.mode === "navigate") {
     event.respondWith(
-      fetchWithTimeout(request, NAVIGATION_TIMEOUT_MS).catch(async () => {
+      fetchWithTimeout(withFrameDestination(request), NAVIGATION_TIMEOUT_MS).catch(async () => {
         const fallback = await caches.match(getOfflineUrl());
         return fallback ?? Response.error();
       }),
@@ -286,6 +286,23 @@ async function focusOrOpenWindow(targetUrl) {
   }
 
   await self.clients.openWindow(targetUrl.href);
+}
+
+// A framed navigation is marked for the server: re-issuing a navigation from here drops the
+// browser's Sec-Fetch-* headers (the server then sees `Sec-Fetch-Dest: empty`), so Pi Web
+// could not tell an embedded AI window from a top-level visit and answered with the strict
+// frame-ancestors policy instead of its embed guide. `request.destination` still says
+// "iframe"; carry it in a header of our own, which proxy.ts reads like Sec-Fetch-Dest.
+const FRAME_DESTINATION_HEADER = "x-pi-web-frame-destination";
+function withFrameDestination(request) {
+  if (request.destination !== "iframe") return request;
+  try {
+    const headers = new Headers(request.headers);
+    headers.set(FRAME_DESTINATION_HEADER, "iframe");
+    return new Request(request, { headers });
+  } catch {
+    return request;
+  }
 }
 
 /**

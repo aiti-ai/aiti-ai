@@ -33,7 +33,8 @@ export function FrameCheckClient({ redirect, from }: { redirect: string; from: s
   const [copied, setCopied] = useState(false);
   // Address-bar derived values are computed after mount only: rendering them during SSR would make
   // the server HTML (no window) differ from the first client render → hydration mismatch.
-  const [basePath, setBasePath] = useState("");
+  // null = not computed yet; "" is a real value (root deployment) and must not be treated as missing.
+  const [basePath, setBasePath] = useState<string | null>(null);
   const [allowUrl, setAllowUrl] = useState("");
 
   useEffect(() => {
@@ -43,7 +44,10 @@ export function FrameCheckClient({ redirect, from }: { redirect: string; from: s
   }, [from]);
 
   useEffect(() => {
-    if (!from || !basePath) return;
+    // basePath is "" on a root deployment and "/dev" under a sub-path: empty is valid, so wait only
+    // for the mount-time value (gating on a truthy basePath left root installs stuck on "waiting for
+    // confirmation" after the allow was granted).
+    if (!from || basePath === null) return;
     let cancelled = false;
     const tick = async () => {
       try {
@@ -70,6 +74,7 @@ export function FrameCheckClient({ redirect, from }: { redirect: string; from: s
   // The confirmation page posts here the moment it succeeds, so the user does not wait for the next
   // poll tick (and does not have to reload the embedding page).
   useEffect(() => {
+    if (basePath === null) return;
     const onMessage = (event: MessageEvent) => {
       if (event.origin !== window.location.origin) return;
       const data = event.data as { type?: string } | null;
