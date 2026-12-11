@@ -28,6 +28,15 @@ export async function initWasm() {
   sandbox.globalThis = sandbox;
   sandbox.ID = (t, all) => { for (const k in all) Object.defineProperty(t, k, { get: all[k], enumerable: true, configurable: true }); };
   sandbox.N = (init) => { let d = false, r; return () => { if (!d) { d = true; r = init(); } return r; }; };
+  // The WASM exports have to reach the glue's own `X$` binding from *inside* the context.
+  // Assigning `sandbox.X$` after createContext works on Node but not on Bun: Bun's node:vm
+  // gives a script-level `var X$` its own binding that the sandbox property never reaches,
+  // so wasm-bindgen dies with `X$.__wbindgen_add_to_stack_pointer is undefined` (credential
+  // decryption then fails and the model catalogue reports "not logged in"). Park a mutable
+  // holder on the sandbox before createContext and assign through it in a script — the
+  // reference is shared, so both runtimes update the real binding.
+  const wasmRef = { exports: null };
+  sandbox.__aitiWasmRef = wasmRef;
   vm.createContext(sandbox);
 
   new vm.Script(glueSrc + '\n;[FCD(), gCD][1];').runInContext(sandbox);
@@ -35,7 +44,8 @@ export async function initWasm() {
   const provided = new vm.Script('[FCD(), MCD()][1]').runInContext(sandbox)['./qoder_auth_wasm_bg.js'];
   const io = { './qoder_auth_wasm_bg.js': {} };
   for (const imp of WebAssembly.Module.imports(mod)) io[imp.module][imp.name] = provided[imp.name];
-  sandbox.X$ = (await WebAssembly.instantiate(mod, io)).exports;
+  wasmRef.exports = (await WebAssembly.instantiate(mod, io)).exports;
+  new vm.Script('X$ = __aitiWasmRef.exports').runInContext(sandbox);
   _g = new vm.Script('gCD').runInContext(sandbox);
   return _g;
 }
