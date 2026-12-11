@@ -1001,6 +1001,25 @@ test("workspaces：pi 站位接管（placeholder）的 ext 行不重复计数/�
   }
 });
 
+test("rename-ext：方法/参数/未知源/无改名能力源的拒绝路径（复合 id 不走宿主 PATCH）", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "sm-rename-ext-"));
+  try {
+    const ctx = { configDir: cfgOf(dir), path: ["rename-ext"], searchParams: new URLSearchParams(), core: { async listSessions() { return []; }, async getRunningSessionIds() { return []; } } };
+    assert.equal((await api(req("http://x/"), ctx)).status, 405, "GET 不允许");
+    assert.equal((await api(req("http://x/", "POST", {}), ctx)).status, 400, "缺 id/name");
+    assert.equal((await api(req("http://x/", "POST", { id: "qoder:x", name: "   " }), ctx)).status, 400, "空白 name 不收");
+    const unknown = await api(req("http://x/", "POST", { id: "nosuch:abc", name: "n" }), ctx);
+    assert.equal(unknown.status, 404, "未注册的源前缀");
+    // iflow 是 claude-like 同构但未开启 rename 能力：能力门在 adapter.list() 之前，
+    // 不触碰任何真实 home 目录。
+    const unsupported = await api(req("http://x/", "POST", { id: "iflow:abc", name: "n" }), ctx);
+    assert.equal(unsupported.status, 400);
+    assert.match((await unsupported.json()).error, /not supported/);
+  } finally {
+    await rmRf(dir, { closeSessionIndex: true, sessionIndexConfigDir: cfgOf(dir) });
+  }
+});
+
 test("recently-removed tombstone: just-archived id stays out of the live bucket for the window", async () => {
   // Regression pin (2026-11 anti-flicker fix): within the 20s tombstone window after
   // archive/delete, neither the host's 5s scan cache (still reporting the deleted file)

@@ -15,7 +15,7 @@
  * drops the whole session. Sidechain (subagent) lines are filtered from the
  * main timeline; isMeta injected caveats are skipped too.
  */
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { appendFileSync, closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { homedir } from "node:os";
 import type { AgentAdapter, ExtSessionRef, ExtSourceProbe } from "./types.ts";
@@ -31,11 +31,32 @@ interface ParsedLine {
   sessionId?: string;
   isSidechain?: boolean;
   isMeta?: boolean;
+  /** User rename in the CLI's own UI, persisted as a standalone line (Qoder; Claude Code alike). */
+  customTitle?: string;
   message?: { role?: string; content?: unknown; model?: unknown };
 }
 
 /** 工具结果进回放的上限（接管时整段历史一次性进 handle 内存，单条巨型输出会撑爆负载）。 */
 const TOOL_RESULT_MAX = 4000;
+
+/** Append one JSONL record without fusing it to a trailing partial line: a CLI
+ *  killed mid-write can leave the file without its final newline, and a bare append
+ *  would then corrupt that last record (the reader loses both lines). */
+function appendJsonLine(path: string, line: string): void {
+  let needsBreak = false;
+  try {
+    const size = statSync(path).size;
+    if (size > 0) {
+      const fd = openSync(path, "r");
+      try {
+        const b = Buffer.alloc(1);
+        readSync(fd, b, 0, 1, size - 1);
+        needsBreak = b[0] !== 0x0a;
+      } finally { closeSync(fd); }
+    }
+  } catch { /* size/last byte unreadable → plain append is the best effort */ }
+  appendFileSync(path, (needsBreak ? "\n" : "") + line + "\n");
+}
 
 /** tool_result.content：字符串或 text 块数组两种形态 → 纯文本。 */
 function toolResultText(content: unknown): string {
@@ -156,11 +177,22 @@ function imageAttachments(content: unknown): IndexedMessage["images"] {
   return out.length ? out : undefined;
 }
 
-export function createClaudeLikeAdapter(id: string, label: string, homeSubpath: string, projectsDir: string): AgentAdapter {
+export function createClaudeLikeAdapter(
+  id: string,
+  label: string,
+  homeSubpath: string,
+  projectsDir: string,
+  opts?: { rename?: boolean },
+): AgentAdapter {
   const root = () => join(homedir(), homeSubpath, projectsDir);
+  const renameable = opts?.rename === true;
   return {
     id,
     label,
+    // Parser revision 1: custom-title → meta.name. Index rows written before this
+    // hold no name and their files never change again, so the source manager forces
+    // one full re-parse per source whose stored epoch is behind (ext-sources).
+    parseEpoch: 1,
     roots() {
       const r = root();
       return existsSync(r) ? [r] : [];
@@ -194,7 +226,10 @@ export function createClaudeLikeAdapter(id: string, label: string, homeSubpath: 
 
     // ── A03 真归档原语（文件型 artifact 粒度）：快照原始字节 → unlink → 原路径写回。
     //  核查点（§4 表）：claude-like 家族无 __store.db 类 sidecar 索引——删文件即从源消失。──
-    capabilities: { remove: true, putBack: true, granularity: "artifact" },
+    capabilities: {
+      remove: true, putBack: true, granularity: "artifact",
+      ...(renameable ? { rename: true } : {}),
+    },
     snapshot(ref) {
       try { return { bytes: readFileSync(ref.path), layout: ref.path }; } catch { return null; }
     },
@@ -205,6 +240,14 @@ export function createClaudeLikeAdapter(id: string, label: string, homeSubpath: 
       mkdirSync(dirname(snap.layout), { recursive: true });
       writeFileSync(snap.layout, snap.bytes);
     },
+    // CLI /rename 的持久化形态：向 JSONL 追加一行 custom-title（last write wins，
+    // parse() 已在读取侧收口）。不重写整文件——外部 CLI 可能正持有该文件顺序追加，
+    // 整文件替换会丢它未落盘的尾行；append 与 CLI 自身的 rename 写路径同形。
+    ...(renameable ? {
+      renameSession(ref: ExtSessionRef, name: string) {
+        appendJsonLine(ref.path, JSON.stringify({ type: "custom-title", sessionId: ref.sid, customTitle: name }));
+      },
+    } : {}),
     list(): ExtSessionRef[] {
       const out: ExtSessionRef[] = [];
       const r = root();
@@ -235,6 +278,7 @@ export function createClaudeLikeAdapter(id: string, label: string, homeSubpath: 
       let firstMessage = "";
       let lastMessage = "";
       let model = "";
+      let customTitle = "";
       let messageCount = 0;
       const messages: IndexedMessage[] = [];
       // callID → 已发出的结构化工具行（tool_result 落在其后的 user 行，回填 output/isError）。
@@ -248,6 +292,15 @@ export function createClaudeLikeAdapter(id: string, label: string, homeSubpath: 
         if (!line.trim()) continue;
         let e: ParsedLine;
         try { e = JSON.parse(line) as ParsedLine; } catch { continue; }
+        // A rename in the CLI's own session list is persisted as a standalone line
+        // {"type":"custom-title","customTitle":"…"} (Qoder writes it; Claude Code uses the
+        // same shape) — it carries the session's real display name. Without this branch the
+        // name never reaches meta.name and the index falls back to the first message.
+        if (e.type === "custom-title") {
+          const title = typeof e.customTitle === "string" ? e.customTitle.trim() : "";
+          if (title) customTitle = title; // last write wins (renames append)
+          continue;
+        }
         // Only user/assistant conversation lines carry a message payload.
         if ((e.type !== "user" && e.type !== "assistant") || !e.message || typeof e.message.role !== "string") continue;
         if (e.isSidechain) continue; // subagent side-chain — not the main timeline
@@ -316,6 +369,7 @@ export function createClaudeLikeAdapter(id: string, label: string, homeSubpath: 
           firstMessage: firstMessage || "(no messages)",
           lastMessage,
           ...(model ? { model } : {}),
+          ...(customTitle ? { name: customTitle } : {}),
         },
         messages,
       };
