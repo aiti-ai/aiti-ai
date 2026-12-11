@@ -64,14 +64,60 @@
 |---|---|---|
 | Windows 自管便携 winvnc | 重写 `ultravnc.ini`（UltraVNC 专有钥匙）+ 自动重启 | 立即 |
 | Windows 系统版 UltraVNC | `HKLM\SOFTWARE[\WOW6432Node]\UltraVNC\Server` `passwd`（REG_BINARY 8B，UV 钥匙）| 需重启该服务（需管理员） |
-| Windows 系统版 TightVNC | `…\TightVNC\Server` `Password`（REG_BINARY 8B，**标准**钥匙）| 需重启该服务（需管理员） |
+| Windows 系统版 TightVNC | `…\TightVNC\Server` `Password`（REG_BINARY 8B，**与 UltraVNC 同一把 .NET 钥匙**，见下）| **写完自动重启该服务**（需管理员） |
 | Linux x11vnc | 其 `-rfbauth <file>` 指向的密码文件（标准 vncpasswd 格式）| 需重启该 x11vnc（本扩展不擅动系统进程） |
 | Linux Xvnc/vncserver | `~/.vnc/passwd`（仅限当前用户的会话）| 需重启该会话 |
 | macOS 屏幕共享 / 未知实现 | **不改**：返回明确原因（屏幕共享 = 系统账号密码）| — |
 
 - `SysVncEntry` 带 `passwordResettable` / `passwordNote`：面板「系统 VNC」每条显示 🔑 重设密码（不可改的置灰并把原因放 title）。
 - 密码文件写入**不自实现 DES**：优先 `x11vnc -storepasswd` → `vncpasswd -f`（stdin→二进制 stdout）→ `openssl enc -des-ecb -provider legacy`；Win 注册表在 PowerShell/.NET 里算。
-- 注意还是那把钥匙的区别：**UltraVNC 自有 `E84AD660C4721AE0` vs 标准 vncpasswd `17526B06234E5807`**，哪个目标用哪把不能弄错。
+- **钥匙只有一个，别再被两串 hex 绕进去**：d3des 的经典固定钥匙是 `17 52 6B 06 23 4E 58 07`，但
+  **.NET / OpenSSL 侧要传它逐字节位反转后的形式 `E8 4A D6 60 C4 72 1A E0`**。UltraVNC 的 ini `passwd`、
+  UltraVNC 注册表 `passwd`、**TightVNC 注册表 `Password` 三者同一把**。
+  ⚠ 2026-12-11 实测推翻旧说法：TightVNC 用 `17 52 6B 06 23 4E 58 07` 原值写出的是 `5EE0B0A9…`，
+  服务端解不出 → 认证必败（`SecurityResult=1`）；换成位反转钥匙写出的 `4C18DCB1F892D173` 与官方 MSI
+  安装时写入的值逐字节一致，认证 `0,0,0,0` 通过。
+
+## Windows VNC 服务端：服务 vs 便携（2026-12-11 定）
+
+**为什么不能只有便携 winvnc**：服务上下文（Session 0）没有可抓的桌面——RFB 握手过认证后拿不到
+ServerInit，浏览器端表现就是「一直连接中/反复重连」。只有**服务型 VNC server**（跟随控制台会话）能看
+登录界面与桌面，因此 Windows 推荐 **TightVNC 服务**。
+
+| 形态 | 端口 | 能抓到的桌面 | 本扩展如何对待 |
+|---|---|---|---|
+| TightVNC **服务**（推荐，`tvnserver`）| 5900 | 控制台会话（含登录界面） | 一键安装（官方 MSI + Authenticode 校验）、服务起停、写注册表设密码（自动重启服务）|
+| 便携 UltraVNC（`winvnc.exe`）| 5900（固定）| **只有它自己所在的会话** | 自管进程：安装到 `cache/ultravnc`、起停、写 ini 设密码 |
+| 系统已装 UltraVNC/TightVNC | 5900± | 取决于它自己 | 只探测/复用，不接管 |
+
+- **可用性判据只看真握手**：`rfbProbe()` 跑到 ServerInit 才算 ok（`session=no-serverinit` 就是"端口在听但没画面"）。
+  仅凭「5900 在监听」判可用是错的（历史 bug）。
+- **面板职责切分**：服务端生命周期只归「Windows VNC 服务端」卡片（安装/起停/密码/启动自管进程）；
+  VNC-on-web 卡片只负责"怎么看"（本机服务列表 + 通道状态）。**一个动作只有一个入口**。
+- **平台差异**：只有 Linux 保留「扩展 VNC / 系统 VNC」双 tab（那里扩展 VNC = `x11vnc` 绑虚拟屏 + 随机端口，
+  真·多实例）。Windows 与 macOS 都是单列表：macOS 的"扩展实例"在 `vncCreate` 里本来就被改写成桥接系统
+  屏幕共享 5900，与系统列表等价。
+- **API**：`GET/POST /vnc-server`（install/start/stop，install 必须带 `password`，缺则 `400 needPassword`）。
+  headless `start` 在 Windows 优先起服务；`stop` 只停自管进程与**非 sys** 桥（系统服务不属于我们，不擅停）。
+- **密码纪律**：只由用户在掩码框里输入（`uiPrompt({inputType:"password", maxLength:8})`），**绝不写死**、
+  也**不进 argv**（安装后写注册表，避免出现在进程列表与 MSI 日志）。
+
+## 安装包下载层（2026-12-11 定）
+
+`lib/artifact-download.ts` 是 Windows 两个安装包的唯一下载入口：
+
+```
+缓存命中(size+sha) → justget 多连接竞速 → fetch 单流回退 → 体积/sha 校验 → *.part 原子 rename
+```
+
+- **完整性策略**：sha256 只做「缓存命中判定 + 镜像预警」；**Authenticode 签名才是执行前闸门**。
+  上游同版本重发不会把安装搞挂，坏镜像也跑不起来。
+- **镜像**：两家都**没有公共镜像**（`sourceforge.net/projects/tightvnc` 404，UltraVNC 只有 `uvnc.eu`）。
+  需要镜像时用 env 注入：`UI_ENV_TIGHTVNC_MSI_URL` / `_MIRRORS`、`UI_ENV_ULTRAVNC_ZIP_URL` / `_MIRRORS`；
+  另有 `UI_ENV_DOWNLOAD_TIMEOUT_MS`、`UI_ENV_DOWNLOAD_CHUNKS`、`UI_ENV_DOWNLOAD_NO_JUSTGET=1`（强制走 fetch）。
+- **日志**：每轮一行 JSON 进 `cache/logs/<name>.download.log`（`via/bytes/ms/hashMatched`），排障先看它。
+- 单测：`lib/artifact-download.test.mjs`（本地 http server，不起外网）。
+
 
 ## 多语（i18n）契约（2026-11-21 定）
 

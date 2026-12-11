@@ -1659,8 +1659,11 @@ export async function stopHeadless(locale?: string | null): Promise<{ ok: boolea
   }
   if (IS_WIN) {
     const stopped = await win.winStopHeadless(configDir);
-    // 顺带停 VNC 实例 bridge（自管 winvnc 停了 RFB 没了，bridge 保留无意义）
+    // Stop the bridges of self-managed servers only: a `sys` bridge points at a server that
+    // outlives "headless" (a TightVNC service, a system VNC), so killing it here would just
+    // break the user's viewing channel while the server keeps running.
     for (const inst of vncInstances()) {
+      if (inst.sys) continue;
       try { await vncStop(inst.id); } catch { /* ignore */ }
     }
     const still = await win.winPortListening(5900);

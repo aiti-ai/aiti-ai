@@ -25,6 +25,8 @@ const en: Record<string, string> = {
   "1~8 位（UltraVNC 上限 8 位）。写入本机 VNC server 配置并重启 VNC 使其生效。": "1-8 chars (UltraVNC max 8). Written to the local VNC server config; VNC restarts to apply.",
   ":5900 回环在跑（画面已验）": ":5900 loopback running (framebuffer verified)",
   "Windows VNC 服务端": "Windows VNC servers",
+  "下载/安装中…": "downloading/installing…",
+  "5900 已被上面的 VNC 服务占用：先停掉它，否则便携 winvnc 起不来（它只能听 5900）": "5900 is already taken by the VNC service above: stop it first, otherwise the portable winvnc cannot start (it can only listen on 5900)",
   "推荐 TightVNC": "TightVNC recommended",
   "一键安装 TightVNC": "Install TightVNC",
   "设置密码": "Set password",
