@@ -50,6 +50,7 @@
     'gridTemplateColumns', 'gridTemplateRows',
   ];
   var SKIP_DEFAULTS = { initial: 1, inherit: 1, normal: 1, auto: 1, none: 1, '0px': 1 };
+  var AXN_TEXT_MAX = 4000;   // picked elements carry their text body (the AI needs the content, not a 40-char label)
 
   function isDbgEl(el) {
     if (!el || el.nodeType !== 1) return false;
@@ -145,7 +146,7 @@
     }
     if (opts.selector !== false) out.selector = axnStableSelector(el);
     if (opts.xpath) out.xpath = xpathOf(el);
-    if (opts.text) out.text = cleanTextOf(el, 512);
+    if (opts.text) out.text = cleanTextOf(el, AXN_TEXT_MAX);
     if (opts.computed) {
       out.computed = {};
       var cs = getComputedStyle(el);
@@ -203,7 +204,7 @@
     var AXN_ACTION_ROLE = { link: 1, button: 1, textbox: 1, searchbox: 1, checkbox: 1, radio: 1, combobox: 1, listbox: 1, slider: 1, spinbutton: 1, switch: 1, menuitem: 1, tab: 1, option: 1, treeitem: 1 };
     var AXN_NO_NAME_ROLE = { list: 1, listitem: 1, form: 1, main: 1, navigation: 1, banner: 1, contentinfo: 1, complementary: 1, rowgroup: 1, row: 1, cell: 1, columnheader: 1, group: 1, table: 1, region: 1, article: 1, figure: 1 };
     var AXN_VOLATILE = /^(?::?r[0-9a-z]{1,4}:?$|react-|radix-|mui-|ember\d|ext-gen\d|yui_|:R[0-9a-z]+)/i;
-    var AXN_REF_MAX = 400;
+  var AXN_REF_MAX = 400;
     var axnRefMap = {};   // "@3" -> stable selector
     var axnRefKey = {};   // "@3" -> stable key (same as selector today)
     var axnKeyRef = {};   // stable key -> "@3" (refs stay stable across snapshots)

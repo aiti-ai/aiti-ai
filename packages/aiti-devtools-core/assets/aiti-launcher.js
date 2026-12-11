@@ -810,6 +810,7 @@
       "gridTemplateRows"
     ];
     var SKIP_DEFAULTS = { initial: 1, inherit: 1, normal: 1, auto: 1, none: 1, "0px": 1 };
+    var AXN_TEXT_MAX = 4e3;
     function serialize(el, opts) {
       opts = opts || {};
       var out2 = { tag: el.tagName.toLowerCase() };
@@ -829,7 +830,7 @@
       if (opts.selector !== false) out2.selector = axnStableSelector(el);
       if (opts.xpath) out2.xpath = xpathOf(el);
       if (opts.text) {
-        out2.text = cleanTextOf(el, 512);
+        out2.text = cleanTextOf(el, AXN_TEXT_MAX);
       }
       if (opts.computed) {
         out2.computed = {};
@@ -1714,7 +1715,7 @@
     function aiPickPayload(el) {
       var fl = fileLocation(el);
       var r = el.getBoundingClientRect();
-      var txt = cleanTextOf(el, 512);
+      var txt = cleanTextOf(el, AXN_TEXT_MAX);
       var cs = getComputedStyle(el);
       var computed = {};
       CSS_WHITELIST.forEach(function(k) {
