@@ -101,6 +101,10 @@ export function ImageViewer(props: {
   const [ocrPlain, setOcrPlain] = useState("");
   const [ocrNote, setOcrNote] = useState("");
   const [textMode, setTextMode] = useState(false);
+  // OCR result card: shown as soon as recognition completes; the card's copy-all / exit
+  // actions put it away (the toolbar OCR button brings it back) so it never lingers.
+  const [ocrPanel, setOcrPanel] = useState(false);
+  const ocrPanelTimerRef = useRef<any>(null);
   const ocrAbortRef = useRef<AbortController | null>(null);
   const ocrDimsRef = useRef<{ w: number; h: number } | null>(null);
   const [ocrDims, setOcrDims] = useState<{ w: number; h: number } | null>(null);
@@ -116,7 +120,10 @@ export function ImageViewer(props: {
   const pointersRef = useRef<Map<number, { x: number; y: number }>>(new Map());
   const pinchRef = useRef<{ dist0: number; scale0: number; pos0: { x: number; y: number }; cx0: number; cy0: number; centerX: number; centerY: number } | null>(null);
   const lastTapRef = useRef<{ t: number; x: number; y: number } | null>(null);
-  useEffect(() => () => { if (copyTimerRef.current) clearTimeout(copyTimerRef.current); }, []);
+  useEffect(() => () => {
+    if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+    if (ocrPanelTimerRef.current) clearTimeout(ocrPanelTimerRef.current);
+  }, []);
 
   // ── EXIF 懒解析：首次展开信息面板才拉取解析（不拖累普通预览）──
   const [exifData, setExifData] = useState<Record<string, any> | null>(null);
@@ -160,9 +167,16 @@ export function ImageViewer(props: {
     // OCR results belong to the previous image
     ocrAbortRef.current?.abort(); ocrAbortRef.current = null;
     setOcrState("idle"); setOcrWords([]); setOcrPlain(""); setOcrNote(""); setTextMode(false);
+    setOcrPanel(false);
+    if (ocrPanelTimerRef.current) { clearTimeout(ocrPanelTimerRef.current); ocrPanelTimerRef.current = null; }
     setOcrDims(null); ocrDimsRef.current = null;
   }, [src]);
   useEffect(() => () => { ocrAbortRef.current?.abort(); }, []);
+
+  /** Drop the DOM selection — otherwise its highlight outlives text mode. */
+  const clearTextSelection = useCallback(() => {
+    try { window.getSelection()?.removeAllRanges(); } catch { /* ignore */ }
+  }, []);
 
   /** Run (or re-run) recognition for the current image. */
   const runOcr = useCallback(async (refresh = false) => {
@@ -183,6 +197,7 @@ export function ImageViewer(props: {
       // No geometry from a text-only provider: selecting on the image is impossible, so the
       // panel (with copy) is the only affordance, and an empty answer must still say so.
       setTextMode(text.length > 0);
+      setOcrPanel(true);
       setOcrNote(!text.length ? t("未识别到文字") : (r.cached ? t("已缓存") : ""));
       return;
     }
@@ -193,6 +208,7 @@ export function ImageViewer(props: {
     setOcrState("ready");
     setOcrNote(words.length ? (r.cached ? t("已缓存") : "") : t("未识别到文字"));
     setTextMode(words.length > 0);
+    setOcrPanel(true);
   }, [src, filePath, t]);
 
   // 容器尺寸变化 → fit 模式下重新适配并居中
@@ -421,8 +437,18 @@ export function ImageViewer(props: {
   const uiFg = isDark ? "#ddd" : "#333";
   const uiBorder = isDark ? "rgba(255,255,255,0.14)" : "rgba(0,0,0,0.12)";
 
-  const tbtn = (label: string, title: string, onClick: () => void, extra?: Record<string, any>) => (
-    <button type="button" title={title} onClick={onClick}
+  // The first tap must win: while a selection is live, touch browsers may spend the tap
+  // on clearing it and never dispatch a click (iOS Safari), which made the OCR card look
+  // dead. Terminal actions (copy all / exit text select) therefore run on pointerup and
+  // the click that follows is de-duplicated by timestamp.
+  const btnTapMsRef = useRef(0);
+  const tbtn = (label: string, title: string, onClick: () => void, extra?: Record<string, any>, firstTap = false) => (
+    <button type="button" title={title}
+      onClick={firstTap ? (e: any) => { e.stopPropagation(); if (Date.now() - btnTapMsRef.current < 800) return; onClick(); } : onClick}
+      {...(firstTap ? {
+        onPointerDown: (e: any) => e.stopPropagation(),
+        onPointerUp: (e: any) => { e.stopPropagation(); btnTapMsRef.current = Date.now(); onClick(); },
+      } : {})}
       style={{ border: "none", background: "transparent", color: uiFg, cursor: "pointer", fontSize: 13,
         padding: "3px 7px", borderRadius: 6, lineHeight: 1, fontFamily: "inherit",
         display: "inline-flex", alignItems: "center", ...extra }}
@@ -460,7 +486,7 @@ export function ImageViewer(props: {
       )}
 
       {/* OCR result panel: word count / source + copy the full text (for selections that are awkward to drag). */}
-      {ocrState !== "idle" && ocrState !== "loading" && (ocrWords.length > 0 || ocrPlain || ocrNote) && (
+      {ocrPanel && ocrState !== "idle" && ocrState !== "loading" && (ocrWords.length > 0 || ocrPlain || ocrNote) && (
         <div style={{ position: "absolute", top: 12, right: 12, maxWidth: "min(340px, 60%)",
             padding: "8px 10px", borderRadius: 10, background: uiBg, backdropFilter: "blur(6px)",
             border: `1px solid ${uiBorder}`, boxShadow: "0 4px 14px rgba(0,0,0,0.25)",
@@ -483,12 +509,24 @@ export function ImageViewer(props: {
           <div style={{ display: "flex", gap: 6, marginTop: 6 }}>
             {(ocrWords.length > 0 || ocrPlain) ? tbtn(t("复制全文"), t("把识别出的文字复制到剪贴板"), () => {
               const text = ocrPlain || wordsToText(ocrWords);
-              try { void navigator.clipboard?.writeText(text); setCopyFb(t("已复制")); } catch { setCopyFb(t("复制失败")); }
+              try {
+                setCopyFb(t("已复制"));
+                const p = navigator.clipboard?.writeText(text) as Promise<void> | undefined;
+                if (p && typeof p.catch === "function") p.catch(() => setCopyFb(t("复制失败")));
+              } catch { setCopyFb(t("复制失败")); }
               if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
               copyTimerRef.current = setTimeout(() => { copyTimerRef.current = null; setCopyFb(null); }, 1600);
-            }) : null}
+              // Copying ends this round of text selection: drop the highlight and put the
+              // card away (a moment later, so the "copied" feedback stays visible).
+              setTextMode(false); clearTextSelection();
+              if (ocrPanelTimerRef.current) clearTimeout(ocrPanelTimerRef.current);
+              ocrPanelTimerRef.current = setTimeout(() => { ocrPanelTimerRef.current = null; setOcrPanel(false); }, 700);
+            }, undefined, true) : null}
             {ocrWords.length > 0
-              ? tbtn(textMode ? t("退出选字") : t("选字"), textMode ? t("回到拖拽平移") : t("开启文字选择"), () => setTextMode((v) => !v))
+              ? tbtn(textMode ? t("退出选字") : t("选字"), textMode ? t("回到拖拽平移") : t("开启文字选择"), () => {
+                  if (textMode) { setTextMode(false); clearTextSelection(); setOcrPanel(false); return; }
+                  setTextMode(true);
+                }, undefined, true)
               : null}
             {tbtn("↻", t("重新识别（忽略缓存）"), () => void runOcr(true))}
           </div>
@@ -548,7 +586,8 @@ export function ImageViewer(props: {
             if (ocrState === "loading") return;
             if (ocrState !== "ready") { void runOcr(); return; }
             if (ocrWords.length === 0) { void runOcr(true); return; }
-            setTextMode((v) => !v);
+            // Entering text mode also brings the result card back (it stays reachable).
+            setTextMode((v) => { if (!v) setOcrPanel(true); return !v; });
           },
           (textMode && ocrWords.length > 0 ? { background: isDark ? "rgba(255,255,255,0.18)" : "rgba(0,0,0,0.12)" } : undefined),
         ) : null}
