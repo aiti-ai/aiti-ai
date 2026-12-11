@@ -16,6 +16,11 @@ RUN npm ci --ignore-scripts
 
 COPY . .
 ENV NEXT_TELEMETRY_DISABLED=1
+# A checkout that ran `npm run local` carries extensions/node_modules as a symlink into the
+# developer's home (…/.pi/web/node_modules); it must not leak into the image, or the runtime
+# resolves the extension deps against a path that does not exist. The reconcile step below
+# recreates it against this image's HOME.
+RUN rm -rf extensions/node_modules
 # npm ci runs with --ignore-scripts, so the postinstall that links @aiti-ai/ext-shared
 # (extensions/_shared, in-place package source) never fires in the image — extension
 # client sources importing its subpaths (file-name, file-type-icons, …) would fail to
@@ -28,13 +33,18 @@ RUN node scripts/link-shared-deps.mjs
 #   • install the union of the extensions' runtime deps into the shared root
 #     (~/.pi/web/node_modules, symlinked as extensions/node_modules) so jiti resolves
 #     them and the first container start needs no network.
-# This is exactly `npm run local -- --build-only` on a development machine.
+# `npm run local -- --build-only --no-install` builds the clients; the reconcile is then
+# invoked directly because local.mjs always targets the dev web root, while the container
+# runs the production one.
 ENV HOME=/home/node
-RUN node scripts/local.mjs --build-only
+RUN rm -rf extensions/node_modules && node scripts/local.mjs --build-only --no-install
+RUN node bin/bundled-extensions-reconcile.js
 
 RUN npm run build
 # What the npm package holds, as `files` in package.json: no build cache, no dev dependencies.
 RUN rm -rf .next/cache && find .next -name '*.js.map' -delete && npm prune --omit=dev
+# npm prune drops the ext-shared link (it is not a package.json dependency) — put it back.
+RUN node scripts/link-shared-deps.mjs
 
 # The bridge is a standalone package (no workspace hoisting): install its own deps.
 RUN npm --prefix packages/aiti-bridge install --omit=dev --no-audit --no-fund
