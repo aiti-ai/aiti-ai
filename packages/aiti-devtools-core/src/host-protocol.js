@@ -515,12 +515,22 @@
         _nameFromText = true;
       }
       var _txt = (el.text && inc(el, 'text') && !el.pwdMask) ? String(el.text).replace(/\r/g, '').trim() : '';
+      var _html = (el.html && inc(el, 'html') && !el.pwdMask) ? String(el.html).trim() : '';
       var _body = '';
-      // Emit the body only when it carries meaningfully more than the head already shows
-      if (_txt && _txt.length > Math.min(60, _name.length) + 20) {
-        var BODY_MAX = 1500;
-        _body = '  · 文本: ' + _txt.slice(0, BODY_MAX) +
-          (_txt.length > BODY_MAX ? '\n    …[+' + (_txt.length - BODY_MAX) + ' 字符未显示；要全文用 page_exec DOM.getInnerText]' : '');
+      // Content block: raw markup first (structure/links/tables kept verbatim, no escaping),
+      // plain text as the fallback for text-only picks. Emit only when it carries more
+      // than the head already shows.
+      var _contentMore = (_txt.length > Math.min(60, _name.length) + 20) || _html.length > 40;
+      if (_contentMore) {
+        if (_html) {
+          var HTML_MAX = 3000;
+          _body = '  · html: ' + _html.slice(0, HTML_MAX) +
+            (_html.length > HTML_MAX ? '\n    …[+' + (_html.length - HTML_MAX) + ' 字符未显示；要全文用 page_exec DOM.getOuterHTML]' : '');
+        } else if (_txt) {
+          var BODY_MAX = 1500;
+          _body = '  · 文本: ' + _txt.slice(0, BODY_MAX) +
+            (_txt.length > BODY_MAX ? '\n    …[+' + (_txt.length - BODY_MAX) + ' 字符未显示；要全文用 page_exec DOM.getInnerText]' : '');
+        }
       }
       var head = '';
       if (inc(el, 'tag')) {
@@ -547,6 +557,7 @@
       }
 
       // selector before xpath: selector is short and stable, xpath is long and churns with the DOM.
+      if (el.pick) lines.push('  · pick: ' + el.pick + '（page_exec 可直接用 selector [data-aiti-pick=\"' + el.pick + '\"]）');
       if (el.selector && inc(el, 'selector')) lines.push('  · selector: ' + el.selector);
       // Send xpath only when there is no selector (or the detail dialog opted in): one locator is enough.
       var _xpathNeeded = !el.selector || !!(el.include && el.include.xpath === true);
@@ -559,7 +570,7 @@
         // title first: it is the tooltip the user actually sees on hover
         var aria = [];
         if (el.attributes.title != null && el.attributes.title !== '') aria.push('title');
-        Object.keys(el.attributes).forEach(function (k) { if (/^aria-|^data-/.test(k) && aria.indexOf(k) < 0 && String(el.attributes[k] || '') !== '') aria.push(k); });
+        Object.keys(el.attributes).forEach(function (k) { if (/^aria-|^data-/.test(k) && k !== 'data-aiti-pick' && aria.indexOf(k) < 0 && String(el.attributes[k] || '') !== '') aria.push(k); });
         aria = aria.slice(0, 5);
         if (aria.length) lines.push('  · ' + aria.map(function (k) { return k + '=' + String(el.attributes[k]).slice(0, 60); }).join(' '));
       }
