@@ -1,6 +1,6 @@
 {
   "name": "@aiti-ai/aiti-prompts",
-  "version": "0.1.19",
+  "version": "0.1.20",
   "type": "module",
   "description": "Prompt snippet collection — favorites/groups/session extraction/save-as-you-type",
   "displayNameI18n": {
@@ -36,7 +36,7 @@
     ]
   },
   "license": "MIT",
-  "contentHash": "7a28fbe13c90081a",
+  "contentHash": "f89ef79ca399a6f5",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/aiti-ai/aiti-ai.git",

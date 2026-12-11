@@ -71,5 +71,6 @@
   },
   "devDependencies": {
     "vite": "^6.4.3"
-  }
+  },
+  "contentHash": "67d7c572c94b72f3"
 }

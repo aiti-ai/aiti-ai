@@ -1,6 +1,6 @@
 {
   "name": "@aiti-ai/aiti-session-cards",
-  "version": "0.1.23",
+  "version": "0.1.24",
   "description": "Session request card extension — full UI for interaction-primitive cards (zcode plan approval / AskUser / omp OAuth / generic fallback) and tool authorization cards",
   "displayNameI18n": {
     "en": "Session Request Cards (approval/Q&A/authorization)"
@@ -30,7 +30,7 @@
     ]
   },
   "license": "MIT",
-  "contentHash": "e76025c252f567cc",
+  "contentHash": "81c8b62fa7ba5903",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/aiti-ai/aiti-ai.git",
