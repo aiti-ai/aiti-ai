@@ -51,6 +51,10 @@
   ];
   var SKIP_DEFAULTS = { initial: 1, inherit: 1, normal: 1, auto: 1, none: 1, '0px': 1 };
   var AXN_TEXT_MAX = 4000;   // picked elements carry their text body (the AI needs the content, not a 40-char label)
+  var AXN_HTML_MAX = 8000;   // raw innerHTML cap for a picked container
+  var AXN_PICK_ATTR = 'data-aiti-pick';
+  var AXN_PICK_ID = null;
+
 
   function isDbgEl(el) {
     if (!el || el.nodeType !== 1) return false;
@@ -144,7 +148,9 @@
       var attrs = el.attributes;
       for (var i = 0; i < attrs.length && i < 30; i++) out.attributes[attrs[i].name] = String(attrs[i].value).slice(0, 200);
     }
-    if (opts.selector !== false) out.selector = axnStableSelector(el);
+    // Stamp the pick first: selector prefers the stable pick id over a positional chain
+    try { var _pick = axnStampPick(el); out.pick = _pick || undefined; } catch (e) {}
+    if (opts.selector !== false) out.selector = out.pick ? ('[' + AXN_PICK_ATTR + '="' + out.pick + '"]') : axnStableSelector(el);
     if (opts.xpath) out.xpath = xpathOf(el);
     if (opts.text) out.text = cleanTextOf(el, AXN_TEXT_MAX);
     if (opts.computed) {
@@ -153,6 +159,9 @@
       CSS_WHITELIST.forEach(function (k) { var v = cs[k]; if (v && !SKIP_DEFAULTS[v]) out.computed[k] = String(v).slice(0, 300); });
     }
     if (opts.semantics !== false) {
+      // Pick id + raw markup: the id keeps the element findable across rounds,
+      // the markup keeps the picked content intact (no escaping).
+      try { if (opts.html !== false) out.html = axnCleanHtml(el, AXN_HTML_MAX) || undefined; } catch (e) {}
       // Semantic fields (role + accessible name) — downstream consumers (inspect describe / AI prompts) need them to act on the element
       var _role = axnRole(el, out.tag);
       out.role = _role || undefined;
@@ -402,6 +411,41 @@
           if (t) return 'input[type=' + t + ']';
         }
         return tag;
+      }
+      /**
+       * Stamp the picked element so later rounds can find it again even when siblings
+       * shift: selector becomes [data-aiti-pick="k3f2"]. Only one stamp lives at a time.
+       */
+      function axnStampPick(el) {
+        try {
+          if (AXN_PICK_ID) {
+            var prev = document.querySelector('[' + AXN_PICK_ATTR + '="' + AXN_PICK_ID + '"]');
+            if (prev && prev !== el) prev.removeAttribute(AXN_PICK_ATTR);
+          }
+          var id = 'k' + Math.random().toString(36).slice(2, 6);
+          el.setAttribute(AXN_PICK_ATTR, id);
+          AXN_PICK_ID = id;
+          return id;
+        } catch (e) { return null; }
+      }
+
+      /** Element markup as-is (no entity escaping), minus inline styles/handlers and our own UI. */
+      function axnCleanHtml(el, max) {
+        try {
+          var clone = el.cloneNode(true);
+          var nodes = clone.querySelectorAll('*');
+          for (var i = 0; i < nodes.length; i++) {
+            var n = nodes[i];
+            if (n.id && n.id.indexOf('__dbg') === 0) { n.parentNode && n.parentNode.removeChild(n); continue; }
+            var attrs = n.attributes;
+            for (var j = attrs.length - 1; j >= 0; j--) {
+              var name = attrs[j].name;
+              if (name === 'style' || name.indexOf('on') === 0) n.removeAttribute(name);
+            }
+          }
+          var html = clone.innerHTML.replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
+          return html.length > max ? html.slice(0, max) : html;
+        } catch (e) { return ''; }
       }
     function axnChildren(el) {
       var out = [];

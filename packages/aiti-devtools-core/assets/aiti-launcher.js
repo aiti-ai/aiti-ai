@@ -811,6 +811,9 @@
     ];
     var SKIP_DEFAULTS = { initial: 1, inherit: 1, normal: 1, auto: 1, none: 1, "0px": 1 };
     var AXN_TEXT_MAX = 4e3;
+    var AXN_HTML_MAX = 8e3;
+    var AXN_PICK_ATTR = "data-aiti-pick";
+    var AXN_PICK_ID = null;
     function serialize(el, opts) {
       opts = opts || {};
       var out2 = { tag: el.tagName.toLowerCase() };
@@ -827,7 +830,12 @@
           out2.attributes[attrs[i].name] = String(attrs[i].value).slice(0, 200);
         }
       }
-      if (opts.selector !== false) out2.selector = axnStableSelector(el);
+      try {
+        var _pick = axnStampPick(el);
+        out2.pick = _pick || void 0;
+      } catch (e) {
+      }
+      if (opts.selector !== false) out2.selector = out2.pick ? "[" + AXN_PICK_ATTR + '="' + out2.pick + '"]' : axnStableSelector(el);
       if (opts.xpath) out2.xpath = xpathOf(el);
       if (opts.text) {
         out2.text = cleanTextOf(el, AXN_TEXT_MAX);
@@ -841,6 +849,10 @@
         });
       }
       if (opts.semantics !== false) {
+        try {
+          if (opts.html !== false) out2.html = axnCleanHtml(el, AXN_HTML_MAX) || void 0;
+        } catch (e) {
+        }
         var _role = axnRole(el, out2.tag);
         out2.role = _role || void 0;
         out2.name = _role && !AXN_NO_NAME_ROLE[_role] ? axnName(el, _role) || void 0 : void 0;
@@ -1727,6 +1739,8 @@
       for (var i = 0; i < _attrs.length && i < 20; i++) attrs[_attrs[i].name] = String(_attrs[i].value).slice(0, 120);
       var _sx2 = window.scrollX || document.documentElement.scrollLeft || document.body.scrollLeft || 0;
       var _sy2 = window.scrollY || document.documentElement.scrollTop || document.body.scrollTop || 0;
+      var _pPick = axnStampPick(el);
+      var _pHtml = axnCleanHtml(el, AXN_HTML_MAX);
       var _pRole = axnRole(el, el.tagName.toLowerCase());
       var _pType = String(el.getAttribute && el.getAttribute("type") || "").toLowerCase();
       var _pAc = String(el.getAttribute && el.getAttribute("autocomplete") || "").toLowerCase();
@@ -1738,7 +1752,9 @@
         rect: { x: Math.round(r.x), y: Math.round(r.y), w: Math.round(r.width), h: Math.round(r.height) },
         docRect: { x: Math.round(r.x + _sx2), y: Math.round(r.y + _sy2), w: Math.round(r.width), h: Math.round(r.height) },
         scroll: { x: _sx2, y: _sy2 },
-        selector: axnStableSelector(el),
+        pick: _pPick || void 0,
+        html: _pHtml || void 0,
+        selector: _pPick ? "[" + AXN_PICK_ATTR + '="' + _pPick + '"]' : axnStableSelector(el),
         xpath: xpathOf(el),
         text: txt,
         attributes: attrs,
@@ -3174,6 +3190,42 @@
         if (t) return "input[type=" + t + "]";
       }
       return tag;
+    }
+    function axnStampPick(el) {
+      try {
+        if (AXN_PICK_ID) {
+          var prev = document.querySelector("[" + AXN_PICK_ATTR + '="' + AXN_PICK_ID + '"]');
+          if (prev && prev !== el) prev.removeAttribute(AXN_PICK_ATTR);
+        }
+        var id = "k" + Math.random().toString(36).slice(2, 6);
+        el.setAttribute(AXN_PICK_ATTR, id);
+        AXN_PICK_ID = id;
+        return id;
+      } catch (e) {
+        return null;
+      }
+    }
+    function axnCleanHtml(el, max) {
+      try {
+        var clone = el.cloneNode(true);
+        var nodes = clone.querySelectorAll("*");
+        for (var i = 0; i < nodes.length; i++) {
+          var n = nodes[i];
+          if (n.id && n.id.indexOf("__dbg") === 0) {
+            n.parentNode && n.parentNode.removeChild(n);
+            continue;
+          }
+          var attrs = n.attributes;
+          for (var j = attrs.length - 1; j >= 0; j--) {
+            var name = attrs[j].name;
+            if (name === "style" || name.indexOf("on") === 0) n.removeAttribute(name);
+          }
+        }
+        var html = clone.innerHTML.replace(/[ \\t]+\\n/g, "\\n").replace(/\\n{3,}/g, "\\n\\n").trim();
+        return html.length > max ? html.slice(0, max) : html;
+      } catch (e) {
+        return "";
+      }
     }
     function axnChildren(el) {
       var out2 = [];
