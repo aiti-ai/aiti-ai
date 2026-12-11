@@ -11,6 +11,9 @@
  */
 import { useState, useEffect, useRef } from "react";
 import { apiUrl, t } from "./host-shim";
+import { useSearchHistory } from "@aiti-ai/ext-shared/use-search-history";
+import { SEARCH_HISTORY_CATEGORIES } from "@aiti-ai/ext-shared/search-history-categories";
+import { SearchHistoryField, defaultSearchHistoryLabels } from "@aiti-ai/ext-shared/search-history-ui";
 
 declare global {
   interface Window {
@@ -417,6 +420,13 @@ function SaveDialog() {
 // ---------- 「从其他会话导入」弹窗 ----------
 function SessionPicker() {
   const [sq, setSq] = useState("");
+  // A session picker is the session search: it shares the session-list history.
+  const { history: sessionSearchHistory, remember: rememberSessionSearch, remove: removeSessionSearch, clear: clearSessionSearch } = useSearchHistory({
+    apiUrl,
+    storageKey: "session-manager:search-history",
+    category: SEARCH_HISTORY_CATEGORIES.session,
+    active: true,
+  });
   const [sessions, setSessions] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
   useEffect(() => {
@@ -431,7 +441,21 @@ function SessionPicker() {
           <b style={{ fontSize: 13 }}>{t("从其他会话导入")}</b>
           <button onClick={() => setState({ sessionPicker: false })} style={{ ...btnStyle, padding: "2px 8px", display: "inline-flex" }} aria-label={t("关闭")}><Ic size={12} paths={ICONS.x} /></button>
         </div>
-        <input style={{ ...inputStyle, marginBottom: 6 }} value={sq} placeholder={t("搜索会话（名称/首条消息）…")} onChange={(e) => setSq(e.target.value)} />
+        <SearchHistoryField
+          value={sq}
+          onChange={setSq}
+          history={sessionSearchHistory}
+          onRemember={rememberSessionSearch}
+          onRemove={removeSessionSearch}
+          onClear={clearSessionSearch}
+          labels={defaultSearchHistoryLabels()}
+          placeholder={t("搜索会话（名称/首条消息）…")}
+          ariaLabel={t("搜索会话（名称/首条消息）…")}
+          wrapperStyle={{ width: "100%", marginBottom: 6 }}
+          inputStyle={{ ...inputStyle, paddingRight: 24 }}
+          listMode="popup"
+          dataAttr="data-search-history"
+        />
         <div style={{ flex: 1, overflow: "auto", display: "flex", flexDirection: "column", gap: 2, minHeight: 120 }}>
           {loading ? <p style={smallStyle}>{t("加载中…")}</p>
             : filtered.length === 0 ? <p style={smallStyle}>{t("（无匹配会话）")}</p>
@@ -513,6 +537,12 @@ function PromptsPanel(props: Record<string, any>) {
   const prompts = useStateOf("prompts");
   const groups = useStateOf("groups");
   const q = useStateOf("q");
+  const { history: promptSearchHistory, remember: rememberPromptSearch, remove: removePromptSearch, clear: clearPromptSearch } = useSearchHistory({
+    apiUrl,
+    storageKey: "aiti-prompts:search-history",
+    category: SEARCH_HISTORY_CATEGORIES.prompts,
+    active: true,
+  });
   const currentMsgs = useStateOf("currentMsgs");
   const selectedEntries: Set<any> = useStateOf("selectedEntries");
   const collapsed = useStateOf("collapsed");
@@ -665,7 +695,21 @@ function PromptsPanel(props: Record<string, any>) {
         {tab === "library" && (
           <div style={{ flex: 1, minHeight: 0, display: "flex", flexDirection: "column", gap: 6 }}>
             <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap", marginBottom: 2 }}>
-              <input style={{ ...inputStyle, maxWidth: smallScreen ? "100%" : 240, minWidth: 120, flex: 1 }} value={q} placeholder={t("搜索 prompt…")} onChange={(e) => setState({ q: e.target.value })} />
+              <SearchHistoryField
+                value={q}
+                onChange={(value) => setState({ q: value })}
+                history={promptSearchHistory}
+                onRemember={rememberPromptSearch}
+                onRemove={removePromptSearch}
+                onClear={clearPromptSearch}
+                labels={defaultSearchHistoryLabels()}
+                placeholder={t("搜索 prompt…")}
+                ariaLabel={t("搜索 prompt…")}
+                wrapperStyle={{ flex: 1, minWidth: 120, maxWidth: smallScreen ? "100%" : 240 }}
+                inputStyle={{ ...inputStyle, paddingRight: 24 }}
+                listMode="popup"
+                dataAttr="data-search-history"
+              />
               <button onClick={() => setState({ save: { mode: "manual", name: "", text: "", groupId: null, tags: "" } })} style={{ ...btnStyle, padding: "4px 10px", flexShrink: 0, display: "inline-flex", alignItems: "center", gap: 4 }}><Ic size={12} paths={ICONS.plus} />{t("新建")}</button>
               <button onClick={() => setState({ editingGroup: { name: "", parentId: null } })} style={{ ...btnStyle, padding: "4px 10px", flexShrink: 0, display: "inline-flex", alignItems: "center", gap: 4 }}><Ic size={12} paths={ICONS.plus} />{t("分组")}</button>
             </div>

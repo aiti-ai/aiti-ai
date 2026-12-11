@@ -10,7 +10,10 @@
  * persistence and the small-screen full-screen switch.
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { getExtService, getLocale, onExtServiceChange, tOr } from "./host-shim";
+import { apiUrl, getExtService, getLocale, onExtServiceChange, tOr } from "./host-shim";
+import { useSearchHistory } from "@aiti-ai/ext-shared/use-search-history";
+import { SEARCH_HISTORY_CATEGORIES } from "@aiti-ai/ext-shared/search-history-categories";
+import { SearchHistoryField, defaultSearchHistoryLabels } from "@aiti-ai/ext-shared/search-history-ui";
 import {
   checkRegistryUpdates,
   connectedMcpServers,
@@ -150,6 +153,12 @@ export function ToolboxPanel({ sessionId, cwd, onClose }: {
   const [tab, setTab] = useState<TabId>("tools");
   const [repoSource, setRepoSource] = useState<"skills" | "mcp">("skills");
   const [query, setQuery] = useState("");
+  const { history: searchHistory, remember: rememberSearch, remove: removeSearchHistory, clear: clearSearchHistory } = useSearchHistory({
+    apiUrl,
+    storageKey: "aiti-toolbox:search-history",
+    category: SEARCH_HISTORY_CATEGORIES.toolbox,
+    active: true,
+  });
   const [data, setData] = useState<Partial<Record<TabId, TabData>>>({});
   const [loadingTab, setLoadingTab] = useState<TabId | null>(null);
   const [selectedKey, setSelectedKey] = useState<string | null>(null);
@@ -659,20 +668,29 @@ export function ToolboxPanel({ sessionId, cwd, onClose }: {
               <path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z" />
             </svg>
             <span style={{ fontWeight: 700, fontSize: 13.5, flexShrink: 0 }}>{tOr("tb.title", "工具箱")}</span>
-            <input
-              ref={searchRef}
+            <SearchHistoryField
+              inputRef={searchRef}
               value={query}
-              onChange={(event) => setQuery(event.target.value)}
+              onChange={setQuery}
+              history={searchHistory}
+              onRemember={rememberSearch}
+              onRemove={removeSearchHistory}
+              onClear={clearSearchHistory}
+              labels={defaultSearchHistoryLabels()}
               onKeyDown={(event) => {
                 // Enter: skip the debounce and run the server-side searches at once.
                 if (event.key === "Enter") runServerSearch(query);
               }}
               placeholder={tOr("tb.search.ph", "搜索…（跨全部页签：名称 / 说明 / 分组）")}
-              style={{
-                flex: 1, minWidth: 0, height: 30, padding: "0 10px",
+              ariaLabel={tOr("tb.search.ph", "搜索…（跨全部页签：名称 / 说明 / 分组）")}
+              wrapperStyle={{ flex: 1, minWidth: 0 }}
+              inputStyle={{
+                height: 30, padding: "0 24px 0 10px",
                 background: "var(--bg)", border: "1px solid var(--border)",
                 borderRadius: 8, color: "var(--text)", fontSize: 12.5, outline: "none",
               }}
+              listMode="popup"
+              dataAttr="data-search-history"
             />
             <button
               type="button"

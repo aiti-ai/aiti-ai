@@ -10,6 +10,9 @@
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { apiUrl, appendText, openFile, extSvc, t } from "./host-shim";
+import { useSearchHistory } from "@aiti-ai/ext-shared/use-search-history";
+import { SEARCH_HISTORY_CATEGORIES } from "@aiti-ai/ext-shared/search-history-categories";
+import { SearchHistoryField, defaultSearchHistoryLabels } from "@aiti-ai/ext-shared/search-history-ui";
 import { buildAtText, openNewSessionWithExtSvc } from "@aiti-ai/ext-shared/new-session-cwd";
 import { usePresent, useGate, DockBody, openFloat, closePanel } from "@aiti-ai/ext-shared/ext-float-dock";
 import { zoomFactorOf } from "@aiti-ai/ext-shared/popup-anchor";
@@ -281,6 +284,12 @@ function DocCenterDialog({ onClose, initialUnder, embedded }: { onClose: () => v
   const [view, setView] = useState<View>("tags");
   const [q, setQ] = useState("");
   const [qLive, setQLive] = useState("");
+  const { history: searchHistory, remember: rememberSearch, remove: removeSearchHistory, clear: clearSearchHistory } = useSearchHistory({
+    apiUrl,
+    storageKey: "aiti-doc-center:search-history",
+    category: SEARCH_HISTORY_CATEGORIES.docCenter,
+    active: true,
+  });
   const [tagSel, setTagSel] = useState<string[]>([]); // 多选 tag（AND 过滤）
   const [tagSelOpen, setTagSelOpen] = useState(false);
   const [tagSelRect, setTagSelRect] = useState<{ left: number; top: number } | null>(null);
@@ -573,8 +582,21 @@ function DocCenterDialog({ onClose, initialUnder, embedded }: { onClose: () => v
       <div style={{ display: "flex", alignItems: "center", gap: 8, padding: "8px 14px", borderBottom: "1px solid var(--border)", flexShrink: 0, flexWrap: "wrap" }}>
         <div style={{ position: "relative", flex: "1 1 260px", minWidth: 180 }}>
           <span style={{ position: "absolute", left: 8, top: "50%", transform: "translateY(-50%)", color: "var(--text-muted)", display: "inline-flex" }}><Ic size={13} paths={ICONS.search} /></span>
-          <input value={qLive} onChange={(e) => setQLive(e.target.value)} placeholder={t("dc.searchPh")}
-            style={{ width: "100%", boxSizing: "border-box", padding: "5px 8px 5px 26px", borderRadius: 8, fontSize: 12.5, border: "1px solid var(--border)", background: "var(--bg)", color: "var(--text)" }} />
+          <SearchHistoryField
+            value={qLive}
+            onChange={setQLive}
+            history={searchHistory}
+            onRemember={rememberSearch}
+            onRemove={removeSearchHistory}
+            onClear={clearSearchHistory}
+            labels={defaultSearchHistoryLabels()}
+            placeholder={t("dc.searchPh")}
+            ariaLabel={t("dc.searchPh")}
+            wrapperStyle={{ width: "100%" }}
+            inputStyle={{ padding: "5px 26px 5px 26px", borderRadius: 8, fontSize: 12.5, border: "1px solid var(--border)", background: "var(--bg)", color: "var(--text)" }}
+            listMode="popup"
+            dataAttr="data-dc-search-history"
+          />
         </div>
         <div style={{ display: "flex", gap: 2, background: "var(--bg-subtle,#f5f5f5)", borderRadius: 8, padding: 2 }}>
           {viewTabs.map((v) => (

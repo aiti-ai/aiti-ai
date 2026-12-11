@@ -4,6 +4,9 @@
  */
 import { useState, useEffect, useMemo, useRef } from "react";
 import { t, apiUrl, extSvc } from "./host-shim";
+import { useSearchHistory } from "@aiti-ai/ext-shared/use-search-history";
+import { SEARCH_HISTORY_CATEGORIES } from "@aiti-ai/ext-shared/search-history-categories";
+import { SearchHistoryField, defaultSearchHistoryLabels } from "@aiti-ai/ext-shared/search-history-ui";
 
 /** Glob → RegExp for excludeTools display matching (client-local copy; catalog.ts carries node:fs). */
 function globToRegExp(pattern: string): RegExp {
@@ -1921,6 +1924,12 @@ const STATE_COLOR: Record<string, string> = {
 
 function SessionsTab() {
   const [q, setQ] = useState("");
+  const { history: searchHistory, remember: rememberSearch, remove: removeSearchHistory, clear: clearSearchHistory } = useSearchHistory({
+    apiUrl,
+    storageKey: "aiti-ai-usage:sessions-search-history",
+    category: SEARCH_HISTORY_CATEGORIES.aiUsage,
+    active: true,
+  });
   const [state, setState] = useState("");
   const [debouncedQ, setDebouncedQ] = useState("");
   useEffect(() => {
@@ -1941,10 +1950,20 @@ function SessionsTab() {
   return (
     <div style={{ display: "flex", flexDirection: "column", height: "100%" }}>
       <div style={{ display: "flex", flexWrap: "wrap", gap: 8, padding: "10px 16px 6px", alignItems: "center" }}>
-        <input
-          value={q} onChange={(e) => setQ((e.target as HTMLInputElement).value)}
+        <SearchHistoryField
+          value={q}
+          onChange={setQ}
+          history={searchHistory}
+          onRemember={rememberSearch}
+          onRemove={removeSearchHistory}
+          onClear={clearSearchHistory}
+          labels={defaultSearchHistoryLabels()}
           placeholder="搜索标题 / 目录 / id…"
-          style={{ flex: "1 1 180px", minWidth: 0, maxWidth: 320, padding: "4px 10px", borderRadius: 8, border: "1px solid var(--border)", background: "var(--bg-panel)", color: "inherit", fontSize: 12 }}
+          ariaLabel="搜索标题 / 目录 / id…"
+          wrapperStyle={{ flex: "1 1 180px", minWidth: 0, maxWidth: 320 }}
+          inputStyle={{ padding: "4px 24px 4px 10px", borderRadius: 8, border: "1px solid var(--border)", background: "var(--bg-panel)", color: "inherit", fontSize: 12 }}
+          listMode="popup"
+          dataAttr="data-search-history"
         />
         {["", "running", "active", "idle", "ended", "archived"].map((s) => (
           <button key={s || "all"} onClick={() => setState(s)}

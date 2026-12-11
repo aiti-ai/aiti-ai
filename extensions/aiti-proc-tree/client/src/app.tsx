@@ -12,6 +12,9 @@ import { dismissOnBack } from "@aiti-ai/ext-shared/overlay-back-client";
 import { fmtBytes, fmtCpu, fmtDuration } from "../../core.ts";
 import { DRAWER_W, layoutTiers, rowMetrics } from "./layout.ts";
 import { listenPidFilter, PID_FILTER_EVENT, type OpenPidService } from "./proc-focus";
+import { useSearchHistory } from "@aiti-ai/ext-shared/use-search-history";
+import { SEARCH_HISTORY_CATEGORIES } from "@aiti-ai/ext-shared/search-history-categories";
+import { SearchHistoryField, defaultSearchHistoryLabels } from "@aiti-ai/ext-shared/search-history-ui";
 
 export const PT_KEY = "aiti-proc-tree:panel";
 
@@ -639,6 +642,12 @@ function ProcTreeApp() {
   const [limit, setLimit] = useState<number>(() => num(features.limit, 200, 0, 2000));
   const [paused, setPaused] = useState(false);
   const [search, setSearch] = useState<string>("");
+  const { history: searchHistory, remember: rememberSearch, remove: removeSearchHistory, clear: clearSearchHistory } = useSearchHistory({
+    apiUrl,
+    storageKey: "aiti-proc-tree:search-history",
+    category: SEARCH_HISTORY_CATEGORIES.procTree,
+    active: true,
+  });
   const [sortKey, setSortKey] = useState<SortKey>("cpu");
   const [sortDir, setSortDir] = useState<1 | -1>(-1);
   const applySort = (key: SortKey) => {
@@ -841,11 +850,20 @@ function ProcTreeApp() {
           of sitting hidden underneath. Narrow panels use a full-cover sheet. */}
       <div style={{ display: "flex", flexDirection: "column", flex: 1, minHeight: 0, paddingRight: selected != null && !narrow ? DRAWER_W : 0, transition: "padding-right 0.15s" }}>
       <div style={{ display: "flex", alignItems: "center", gap: 6, padding: "6px 8px", borderBottom: "1px solid var(--border,#333)", flexWrap: "wrap" }}>
-        <input
+        <SearchHistoryField
           value={search}
-          onChange={(e: any) => setSearch(e.target.value)}
+          onChange={setSearch}
+          history={searchHistory}
+          onRemember={rememberSearch}
+          onRemove={removeSearchHistory}
+          onClear={clearSearchHistory}
+          labels={defaultSearchHistoryLabels()}
           placeholder={t("搜索 PID / 命令 / 名称")}
-          style={{ flex: "1 1 120px", minWidth: 90, fontSize: 11, padding: "3px 6px", borderRadius: 5, border: "1px solid var(--border,#333)", background: "var(--bg,input)", color: "inherit" }}
+          ariaLabel={t("搜索 PID / 命令 / 名称")}
+          wrapperStyle={{ flex: "1 1 120px", minWidth: 90 }}
+          inputStyle={{ fontSize: 11, padding: "3px 24px 3px 6px", borderRadius: 5, border: "1px solid var(--border,#333)", background: "var(--bg,input)", color: "inherit" }}
+          listMode="popup"
+          dataAttr="data-search-history"
         />
         <select value={String(intervalSec)} onChange={(e: any) => setIntervalSec(num(e.target.value, 2, 1, 30))}
           title={t("刷新间隔")} style={{ fontSize: 11, padding: "2px 4px", borderRadius: 5 }}>

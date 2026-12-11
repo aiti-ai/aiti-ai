@@ -55,6 +55,7 @@ import { useBranchChip } from "./sidebar/branch-chip";
 // reuses the same ref: one singleton/chunk, an identical dialog in both places.
 import { createLazyModule, lazyExtView, LazyMount } from "@aiti-ai/ext-shared/ext-lazy";
 import { stepSearchHistory, type HistoryWalk } from "@aiti-ai/ext-shared/search-history";
+import { SearchHistoryClock, SearchHistoryList } from "@aiti-ai/ext-shared/search-history-ui";
 export const dirPickerRef = createLazyModule(() => import("./sidebar/directory-picker"));
 export const manageRef = createLazyModule(() => import("./workspace-manage"));
 
@@ -833,24 +834,12 @@ export function SidebarList(props: SidebarDockProps) {
                     className="block h-[29px] w-full min-w-0 rounded-[7px] border border-border bg-bg pl-[30px] pr-[10px] text-xs text-text focus:outline-2 focus:outline-accent"
                   />
                   {onRememberSearch ? (
-                    <button
-                      type="button"
-                      onMouseDown={(event) => event.preventDefault()}
+                    <SearchHistoryClock
+                      open={historyOpen}
                       onClick={() => setHistoryOpen((open) => !open)}
-                      title={t("sidebar.sessionSearchHistory")}
-                      aria-label={t("sidebar.sessionSearchHistory")}
-                      aria-haspopup="listbox"
-                      aria-expanded={historyOpen}
-                      style={{
-                        position: "absolute", left: 3, top: "50%", transform: "translateY(-50%)",
-                        display: "flex", alignItems: "center", justifyContent: "center", width: 20, height: 20,
-                        padding: 0, border: "none", borderRadius: 4, cursor: "pointer",
-                        background: historyOpen ? "var(--bg-selected)" : "transparent",
-                        color: historyOpen ? "var(--accent)" : "var(--text-muted)",
-                      }}
-                    >
-                      <svg width={12} height={12} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" aria-hidden><circle cx="12" cy="12" r="9" /><polyline points="12 7 12 12 15.5 14" /></svg>
-                    </button>
+                      labels={{ title: t("sidebar.sessionSearchHistory"), empty: t("sidebar.sessionSearchHistoryEmpty"), clear: t("sidebar.sessionSearchHistoryClear"), remove: t("sidebar.sessionSearchHistoryRemove") }}
+                      style={{ position: "absolute", left: 3, top: "50%", transform: "translateY(-50%)" }}
+                    />
                   ) : null}
                 </div>
                 <button
@@ -869,56 +858,20 @@ export function SidebarList(props: SidebarDockProps) {
             )}
 
             {searchOpen && historyOpen && onRememberSearch ? (
-              <div
-                role="listbox"
-                aria-label={t("sidebar.sessionSearchHistory")}
-                data-sm-search-history="1"
-                style={{ marginTop: 4, maxHeight: 160, overflowY: "auto", padding: 2, border: "1px solid var(--border)", borderRadius: 7, background: "var(--bg-panel, var(--bg))", boxShadow: "0 4px 12px rgba(0,0,0,0.12)" }}
-              >
-                {searchHistory.length === 0 ? (
-                  <div style={{ padding: "4px 6px", fontSize: 10, color: "var(--text-muted)" }}>{t("sidebar.sessionSearchHistoryEmpty")}</div>
-                ) : (
-                  <>
-                    {searchHistory.map((q) => (
-                      <div
-                        key={q}
-                        role="option"
-                        aria-selected={q === searchQuery}
-                        title={q}
-                        onMouseDown={(event) => event.preventDefault()}
-                        onClick={() => {
-                          historyWalkRef.current = null;
-                          setHistoryOpen(false);
-                          onSearchQueryChange?.(q);
-                        }}
-                        style={{ display: "flex", alignItems: "center", gap: 4, padding: "3px 4px 3px 6px", borderRadius: 4, cursor: "pointer", fontSize: 11, fontFamily: "var(--font-mono)", color: "var(--text)", background: q === searchQuery ? "var(--bg-selected)" : "transparent" }}
-                      >
-                        <span style={{ flex: 1, minWidth: 0, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{q}</span>
-                        <button
-                          type="button"
-                          title={t("sidebar.sessionSearchHistoryRemove")}
-                          aria-label={t("sidebar.sessionSearchHistoryRemove")}
-                          onMouseDown={(event) => event.preventDefault()}
-                          onClick={(event) => { event.stopPropagation(); onRemoveSearchHistory?.(q); }}
-                          style={{ display: "flex", alignItems: "center", justifyContent: "center", width: 16, height: 16, padding: 0, border: "none", borderRadius: 3, background: "none", color: "var(--text-muted)", cursor: "pointer", flexShrink: 0 }}
-                        >
-                          <svg width={9} height={9} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2.4} strokeLinecap="round" strokeLinejoin="round" aria-hidden><path d="M18 6 6 18" /><path d="m6 6 12 12" /></svg>
-                        </button>
-                      </div>
-                    ))}
-                    <div style={{ borderTop: "1px solid var(--border)", marginTop: 2, paddingTop: 2 }}>
-                      <button
-                        type="button"
-                        onMouseDown={(event) => event.preventDefault()}
-                        onClick={() => { onClearSearchHistory?.(); setHistoryOpen(false); }}
-                        style={{ width: "100%", padding: "4px 6px", border: "none", borderRadius: 4, background: "transparent", color: "var(--text-muted)", cursor: "pointer", fontSize: 10, textAlign: "left", fontFamily: "inherit" }}
-                      >
-                        {t("sidebar.sessionSearchHistoryClear")}
-                      </button>
-                    </div>
-                  </>
-                )}
-              </div>
+              <SearchHistoryList
+                items={searchHistory}
+                current={searchQuery}
+                labels={{ title: t("sidebar.sessionSearchHistory"), empty: t("sidebar.sessionSearchHistoryEmpty"), clear: t("sidebar.sessionSearchHistoryClear"), remove: t("sidebar.sessionSearchHistoryRemove") }}
+                onPick={(q) => {
+                  historyWalkRef.current = null;
+                  setHistoryOpen(false);
+                  onSearchQueryChange?.(q);
+                }}
+                onRemove={(q) => onRemoveSearchHistory?.(q)}
+                onClear={() => { onClearSearchHistory?.(); setHistoryOpen(false); }}
+                dataAttr="data-sm-search-history"
+                style={{ marginTop: 4 }}
+              />
             ) : null}
 
             {searchOpen && advOpen && (
