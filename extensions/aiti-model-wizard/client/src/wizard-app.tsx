@@ -1556,7 +1556,9 @@ export function App({ open, onClose, initialTab, initialProvider, embedded, vari
       } catch {}
       setResults(res);
       // 输入是 URL/域名：目录未 100% 精准命中 → 自动启动反向匹配 + 自动探测（两个结果一起输出）
-      const isUrlLike = /^https?:\/\//i.test(query) || (/[a-z0-9.-]+\.[a-z]{2,}/i.test(query) && query.split(/\s+/).length === 1);
+      // length-gate the polynomial domain probe; whitespace check stays linear
+      const qHead = query.slice(0, 2048);
+      const isUrlLike = /^https?:\/\//i.test(qHead) || (/[a-z0-9.-]+\.[a-z]{2,}/i.test(qHead) && !/\s/.test(query));
       if (isUrlLike) {
         const exact = res.some((r: any) => r.matchedBaseUrl && normUrl(r.matchedBaseUrl) === normUrl(query));
         if (!exact) { ranReverse = true; await autoReverse(query); }
@@ -1673,7 +1675,9 @@ export function App({ open, onClose, initialTab, initialProvider, embedded, vari
         const fresh = d.models.map((m: any) => m.id).filter((id: string) => !ids.includes(id));
         setKnown((prev) => { const all = [...ids, ...d.models.map((m: any) => m.id)]; return [...new Set(all)]; });
         // keep rich fields (contextWindow/maxTokens/reasoning/input/cost/… parsed incl. models.dev-style nested entries) keyed by baseUrl
-        const bk = baseUrl.replace(/\/+$/, "");
+        // trailing-slash loop is linear, unlike /\\/+$/.replace on long runs
+        let bk = baseUrl;
+        while (bk.endsWith("/")) bk = bk.slice(0, -1);
         const EXTRA_KEYS = ["name", "reasoning", "thinkingLevelMap", "input", "cost", "contextWindow", "maxTokens"] as const;
         setDiscExtras((prev) => {
           const bucket = { ...(prev[bk] || {}) };
@@ -1762,7 +1766,9 @@ export function App({ open, onClose, initialTab, initialProvider, embedded, vari
     if (enabled === false) body.enabled = false;
     // vendor /models rich fields captured by doDiscover (keyed by baseUrl) → listExtras backfill source
     // (server chain: incoming > configured > sibling provider > builtin store > listExtras > models.dev; kept out of models so incoming stays clean)
-    const extrasBucket = discExtras[(baseUrl || "").replace(/\/+$/, "")] || {};
+    let bk = baseUrl || "";
+    while (bk.endsWith("/")) bk = bk.slice(0, -1);
+    const extrasBucket = discExtras[bk] || {};
     const listExtras = checked.filter((id) => extrasBucket[id]).map((id) => ({ id, ...extrasBucket[id] }));
     if (listExtras.length) body.listExtras = listExtras;
     // 自定义端点的 provider 级请求头（未动则不发，避免覆盖同名已存头；决策 2B/3B）
