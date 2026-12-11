@@ -541,7 +541,7 @@ export function createDbgLauncher(url, opts) {
         try { pickPrefs[c[2]] = box.checked; localStorage.setItem(PICK_PREFS_KEY, JSON.stringify(pickPrefs)); } catch (e) {}
         // A visible preview must follow the toggles, otherwise changing a field looks like a no-op
         try {
-          if (ctx.previewWrap && ctx.previewWrap.style.display !== 'none' && ctx.dPreviewBtn) {
+          if (ctx.previewWrap && ctx.previewWrap.classList.contains('dbg-open') && ctx.dPreviewBtn) {
             clearTimeout(ctx.__previewReRun);
             ctx.__previewReRun = setTimeout(function () { try { ctx.dPreviewBtn.click(); } catch (e) {} }, 80);
           }
@@ -581,24 +581,28 @@ export function createDbgLauncher(url, opts) {
     ctx.dFoot.appendChild(ctx.dPreviewBtn);
     ctx.dFoot.appendChild(ctx.dSend);
 
-  // Preview output: exactly the text that sending would produce
-  ctx.previewWrap = el('div', { class: 'dbg-preview-wrap' }, []);
-    ctx.previewWrap.style.display = 'none';
-  ctx.previewBar = el('div', { class: 'dbg-preview-bar' }, []);
+  // Preview: a standalone popup (NOT a block inside the card) — an inline preview changed the
+  // card's height and could cover the footer buttons on small/large screens alike.
+  ctx.previewWrap = el('div', { class: 'dbg-preview-pop' }, []);
+  ctx.previewBar = el('div', { class: 'dbg-preview-pop-head' }, []);
+  var pvTitle = el('b', {}, [t('Preview')]);
   ctx.previewCopy = el('button', { class: 'dbg-pv-copy dbg-preview-copy', type: 'button' }, ['📋 ' + t('Copy')]);
-  ctx.previewCopy.style.opacity = '1';
-  ctx.previewCopy.style.position = 'static';
+  ctx.previewClose = el('button', { class: 'dbg-preview-close', type: 'button' }, ['✕']);
+  ctx.previewBar.appendChild(pvTitle);
   ctx.previewBar.appendChild(ctx.previewCopy);
-  ctx.previewOut = el('pre', { class: 'dbg-preview-out' }, []);
+  ctx.previewBar.appendChild(ctx.previewClose);
+  ctx.previewOut = el('pre', { class: 'dbg-preview-pop-body' }, []);
   ctx.previewWrap.appendChild(ctx.previewBar);
   ctx.previewWrap.appendChild(ctx.previewOut);
-    ctx.dBody.appendChild(ctx.previewWrap);
+    ctx.root.appendChild(ctx.previewWrap);
   ctx.showPreviewOut = function (text) {
-      ctx.previewWrap.style.display = 'block';
+      ctx.previewWrap.classList.add('dbg-open');
       ctx.previewOut.textContent = String(text || '');
       ctx.previewCopy.setAttribute('data-copy', String(text || ''));
-      try { ctx.previewOut.scrollIntoView({ block: 'nearest' }); } catch (e) {}
     };
+  ctx.hidePreviewOut = function () { try { ctx.previewWrap.classList.remove('dbg-open'); } catch (e) {} };
+  ctx.previewClose.addEventListener('click', function (e) { e.stopPropagation(); ctx.hidePreviewOut(); });
+  ctx.previewWrap.addEventListener('click', function (e) { e.stopPropagation(); });
   /** Last-resort preview when the AI window cannot answer: mirrors describe()'s key lines. */
   ctx.localPreview = function (pl) {
       pl = pl || {};
