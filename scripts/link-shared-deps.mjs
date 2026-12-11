@@ -28,12 +28,21 @@
  *    symlink landed in ~/.pi/web-dev/node_modules and resolved to nothing). An
  *    equivalent but relative existing link is re-created as absolute too, so one
  *    run converges the whole machine.
+ *  - Windows link type: a real directory symlink is preferred, with a junction as the
+ *    fallback when SeCreateSymbolicLinkPrivilege is unavailable. Junctions are free to
+ *    create but esbuild's Go runtime refuses to traverse IO_REPARSE_TAG_MOUNT_POINT
+ *    ("The path cannot be traversed because it contains an untrusted mount point"),
+ *    which broke the service-tunnels client bundle on a Windows checkout. The two link
+ *    types are indistinguishable through lstat/readlink, so on Windows (with the
+ *    privilege available) an equivalent link is rebuilt once per run: it is a cheap
+ *    unlink+symlink and it migrates junctions left by older runs.
  *  - Tolerant: runs from postinstall on ANY machine installing this package. When
  *    extensions/_shared is absent (npm-package installs exclude it from `files`), the
  *    script explains and exits 0. Every failure path exits 0 — a postinstall helper
  *    must never break `npm install`.
  */
 import { existsSync, mkdirSync, readFileSync, readlinkSync, rmSync, symlinkSync, lstatSync, readdirSync, realpathSync, unlinkSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { createRequire } from "node:module";
@@ -101,6 +110,28 @@ async function sharedPiRoot() {
   }
 }
 
+/** Link type used for every directory link this script creates. Windows junction is
+ *  the fallback only: esbuild cannot traverse one (see the header note). Probed once per
+ *  run against the real shared source so the capability check mirrors the actual link. */
+let winLinkType = null;
+function linkType() {
+  if (process.platform !== "win32") return "dir";
+  if (winLinkType) return winLinkType;
+  const probe = join(tmpdir(), `aiti-ext-shared-link-probe-${process.pid}-${Date.now()}`);
+  try {
+    symlinkSync(source, probe, "dir");
+    winLinkType = "dir";
+  } catch {
+    winLinkType = "junction";
+  } finally {
+    try { unlinkSync(probe); } catch { /* never created */ }
+  }
+  if (winLinkType === "junction") {
+    console.log("[link-shared-deps] note: no symlink privilege — using junctions (esbuild cannot traverse them)");
+  }
+  return winLinkType;
+}
+
 /** Ensure one link points at the shared source. Returns true when in place afterwards.
  *  The target is always absolute: the physical location of `link` may sit behind a
  *  symlinked node_modules chain (worktree shared roots, /tmp build roots) — a
@@ -108,8 +139,12 @@ async function sharedPiRoot() {
  *  equivalent but relative existing link is re-created as absolute too. */
 function linkOne(link, expected) {
   const rel = relative(repo, link);
+  const type = linkType();
+  // Windows: junctions and dir symlinks look identical to lstat/readlink, so an
+  // equivalent link is rebuilt to guarantee the preferred type (see header).
+  const rebuildForType = process.platform === "win32" && type === "dir";
   const equivalent = sameTarget(link, expected);
-  if (equivalent && !isRelativeLink(link)) {
+  if (equivalent && !isRelativeLink(link) && !rebuildForType) {
     console.log(`[link-shared-deps] ok: ${rel} already points at extensions/_shared`);
     return true;
   }
@@ -137,8 +172,11 @@ function linkOne(link, expected) {
     else rmSync(link, { recursive: true, force: true });
   }
   mkdirSync(dirname(link), { recursive: true });
-  symlinkSync(expected, link, process.platform === "win32" ? "junction" : "dir");
-  console.log(`[link-shared-deps] ${equivalent ? "normalized (relative -> absolute)" : "linked"}: ${rel} -> ${expected}`);
+  symlinkSync(expected, link, type);
+  const why = equivalent
+    ? (rebuildForType ? `re-linked (${type}, absolute)` : "normalized (relative -> absolute)")
+    : "linked";
+  console.log(`[link-shared-deps] ${why}: ${rel} -> ${expected}`);
   return true;
 }
 
