@@ -43,10 +43,12 @@ if (!ITEM_ID) {
 
 const curlJson = (args_) => JSON.parse(execFileSync("curl", ["-s", ...args_], { encoding: "utf8", maxBuffer: 16 * 1024 * 1024 }));
 
-// Some networks hand out a blackholed IPv4 for the token endpoint (DNS pollution): retry the
-// request with --resolve pinned to a known-good edge before giving up.
+// Networks that hand out a blackholed IPv4 for the token endpoint can pin a working edge via
+// CWS_TOKEN_ENDPOINT_IP (comma separated). Unset = a plain request, no environment baked in.
 const TOKEN_HOST = "oauth2.googleapis.com";
-const EDGE_IPS = ["142.250.66.74", "172.217.163.46", "142.251.42.234"];
+const EDGE_IPS = String(process.env.CWS_TOKEN_ENDPOINT_IP || "").split(",").map((s) => s.trim()).filter(Boolean);
+function curlToken(args_) {
+  const attempts = [[], ...EDGE_IPS.map((ip) => (["--resolve", `${TOKEN_HOST}:443:${ip}`]))];
 function curlToken(args_) {
   const attempts = [[], ...EDGE_IPS.map((ip) => (["--resolve", `${TOKEN_HOST}:443:${ip}`]))];
   for (const extra of attempts) {
