@@ -34,7 +34,7 @@
   "contentHash": "8f618aff9d222a33",
   "dependencies": {
     "@aiti-ai/ext-shared": "^0.1.12",
-    "yauzl": "^2.10.0"
+    "yauzl": "^3.4.0"
   },
   "repository": {
     "type": "git",

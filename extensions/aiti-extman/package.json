@@ -11,7 +11,7 @@
   "homepage": "https://aiti.pw/extensions/aiti-extman.html",
   "dependencies": {
     "pinyin-pro": "^3.29.5",
-    "yauzl": "^2.10.0",
+    "yauzl": "^3.4.0",
     "@aiti-ai/ext-shared": "^0.1.39"
   },
   "scripts": {
