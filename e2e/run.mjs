@@ -425,6 +425,7 @@ try {
         `A page landing at the top moved ${before.entryId} from ${before.offset}px to ${after}px`);
       assert.equal(olderResponses.length, responsesBefore + 1,
         "A page landing at the top must not fetch the next one without a scroll");
+      console.log(`PASS: ${viewport.width}px a page landing at the top holds the reader's row (${before.offset}px -> ${after}px)`);
     }
     {
       // The reader keeps scrolling while the page is in flight: the landing must
@@ -478,6 +479,7 @@ try {
           `A page landing must keep ${anchor.entryId} at ${anchor.offset}px after the reader scrolled during the request, not move it to ${landed}px`);
         assert.equal(olderResponses.length, responsesBefore + 1,
           "The delayed page must not fetch the next one without a scroll");
+        console.log(`PASS: a page landing holds the row the reader scrolled to while it loaded (${anchor.offset}px -> ${landed}px)`);
       } finally {
         releaseHistory();
         await page.unroute(contextRoute);
