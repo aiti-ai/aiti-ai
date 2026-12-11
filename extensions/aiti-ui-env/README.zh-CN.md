@@ -60,10 +60,10 @@ Linux 可以同时跑多块互相独立的 Xvfb 屏。默认屏保持原行为�
 （`UI_ENV_DISPLAY_POOL`，默认 `200-207`，上限 `UI_ENV_MAX_DISPLAYS` = 4），每块屏有自己的
 VNC 实例和随机端口。
 
-- **面板**：「虚拟屏」树列出每块屏（默认屏在前）、VNC 端口、租约；每个子项可启动/停止/打开 VNC，不再有独立显示池卡片。
+- **面板**：「虚拟屏」树列出每块屏（默认屏在前）、VNC 端口；每个子项可启动/停止/打开 VNC，不再有独立显示池卡片。
 - **CLI**：`ui-env displays`、`eval "$(ui-env env --display 200)"`、`ui-env run --display 200 -- <命令>`。
 - **一个进程一块屏**（MCP / 测试）：`~/.pi/bin/ui-env-wrap --display auto -- <命令>`。
-  为子进程租一块屏、启动 VNC、透传 stdio，退出时释放租约；`--keep` 可保留屏方便查看。
+  优先为子进程新建一块屏、启动 VNC、透传 stdio；显示池不独占，池满时共享已有屏。退出时只停本次新建的屏；`--keep` 可保留方便查看。
 - **会话级选择**：Linux 的 pi-web 输入框工具条会出现屏选择按钮（桌面端仅图标；小屏/移动端显示「会话显示环境」文字，颜色区分：灰=auto、绿=系统屏、靛=虚拟屏），选择写入宿主会话存储；
   宿主把 `DISPLAY`/`XAUTHORITY`/`DBUS_SESSION_BUS_ADDRESS`/`XDG_RUNTIME_DIR` 注入该会话之后启动的
   bash 和 stdio MCP。pi 子进程/跨重启会话在（重新）拉起时读取绑定，因此改动在重启会话后生效。

@@ -36,9 +36,9 @@
 
 ## 多虚拟屏池与会话显示绑定（Linux，2026-12-11）
 
-- **池**：`cache/displays.json` 记录 `{num,label,resolution,ephemeral,lease}`；`UI_ENV_DISPLAY_POOL` 默认 `200-207`，`UI_ENV_MAX_DISPLAYS` 默认 4。注册表是可重建运行态，不是 aitiConfigs 配置。
+- **池**：`cache/displays.json` 记录 `{num,label,resolution,ephemeral}`；`UI_ENV_DISPLAY_POOL` 默认 `200-207`，`UI_ENV_MAX_DISPLAYS` 默认 4。注册表是可重建运行态，不是 aitiConfigs 配置。
 - **生命周期**：`ensureHeadless({num})` 对任意号幂等（按号单飞锁）；**不再停其他屏**；默认号才走 systemd fixed units，其他号走 survivor 裸拉起。`stopDisplay(num)` 只停目标号；`stopHeadless()` 不带号仍是旧的「停全部」。
-- **租约**：`acquireDisplay({label,pid,fresh?})` 返回 `{num,token,created}`；`releaseDisplay(num,token,{stop})` 校验 token。pid 判活惰性回收，无定时器。wrapper 只在 `created && !keep` 时停屏。
+- **不独占**：`acquireDisplay({label,fresh?})` 返回 `{num,created}`，不写 lease、不记录 pid、不阻止别人使用；`fresh` 优先新建空号，池满退回共享。`releaseDisplay` 仅保留为兼容 no-op。wrapper 只在 `created && !keep` 时停自己新建的屏。
 - **VNC**：`vncCreate(id,displayNum)` 按 displayNum 复用一个 live 实例，非默认屏 id = `d<num>`；`vncStatus(displayNum)`、`/vnc-session {displayNum}` 按屏。
 - **按屏 resolve**：`resolve(..., {displayNum})` 只返回 env，**绝不**写 `process.env` 或全局 `session-env.json`；默认 resolve 行为不变。
 - **会话绑定**：宿主文件 `pi-web-session-display.json`（`lib/session-display.ts` + `/api/sessions/[id]/display`）。bash 在 `project-command-env` 的 sanitize 之后注入；stdio MCP 在 `mcp-transport` 的 base env 注入（条目自己的 `env` 最后覆盖）。pi 子进程/跨重启会话由 `ext-shared/agent-spawn-env.ts` 在 spawn 时读取同一文件（`aiti-pi-agent` 传 sessionId），所以改动在重启会话后生效；外部 CLI 仍未覆盖。Windows/macOS 返回 `{}` 且 API 拒绝数字。

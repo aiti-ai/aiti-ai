@@ -1148,10 +1148,9 @@ export default {
             }));
           }
           if (act === "release") {
-            const token = String(body.token || "");
-            if (num === undefined || !token) return json({ ok: false, error: "num and token are required" }, 400);
-            const r = await m.releaseDisplay(num, token, { stop: body.stop === true });
-            return json(r, r.ok ? 200 : 409);
+            // Displays are not leased; keep the action as a no-op for old clients.
+            if (num === undefined) return json({ ok: false, error: "num is required" }, 400);
+            return json(await m.releaseDisplay(num));
           }
           if (act === "start") {
             return json(await m.startHeadless(locale, {

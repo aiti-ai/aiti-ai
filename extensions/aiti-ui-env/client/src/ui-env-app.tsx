@@ -575,12 +575,7 @@ function renderUiEnvDialog(face?: string) {
         method: "POST", headers: { "content-type": "application/json" },
         body: JSON.stringify({ action: "acquire", fresh: true, label: t("会话显示环境") }),
       }).then((r) => r.json()).catch(() => null);
-      if (!created?.ok || !created.num || !created.token) throw new Error(created?.hint || created?.error || "no free display");
-      // The panel wants a persistent screen, not a lease held by this request.
-      await fetch(api("/api/extensions/aiti-ui-env/headless"), {
-        method: "POST", headers: { "content-type": "application/json" },
-        body: JSON.stringify({ action: "release", num: created.num, token: created.token, stop: false }),
-      });
+      if (!created?.ok || !created.num) throw new Error(created?.hint || created?.error || "no free display");
       await refresh();
     });
   }
@@ -822,17 +817,14 @@ function renderUiEnvDialog(face?: string) {
                         {item.atspi ? <span style={chip(C.muted)}>AT-SPI</span> : null}
                         {item.resolution ? <span style={{ fontSize: 9.5, color: C.dim }}>{fmtRes(item.resolution)}</span> : null}
                         {item.vnc ? <span style={chip(item.vnc.tcp ? C.ok : C.warn)}>{"VNC :" + item.vnc.rfbPort + " / " + item.vnc.webPort}</span> : null}
-                        {item.lease ? <span style={chip(C.warn)}>{"lease" + (item.lease.pid ? " pid " + item.lease.pid : "")}</span> : null}
                         <span style={{ marginLeft: "auto", display: "flex", gap: 5 }}>
                           {item.running ? null : <button style={btn()} onClick={() => void startPoolDisplay(Number(item.num))} disabled={busy}>{t("启动")}</button>}
                           <button style={btn()} onClick={() => void openPoolVnc(Number(item.num))} disabled={busy}>{t("打开")}</button>
                           {item.running ? (
-                            <button style={{ ...btn(), color: item.lease ? C.dim : C.bad }} disabled={busy || !!item.lease}
-                              title={item.lease ? t("有活租约：先释放租约或强制停止") : ""}
+                            <button style={{ ...btn(), color: C.bad }} disabled={busy}
                               onClick={async () => {
                                 if (item.isDefault && !(await uiConfirm({ message: t("确定停止虚拟屏？将关闭 VNC 与虚拟桌面上的所有程序（仅虚拟屏，不动真实桌面）。"), danger: true }))) return;
-                                if (item.lease && !(await uiConfirm({ message: t("该屏有活租约，强制停止？"), danger: true }))) return;
-                                await stopPoolDisplay(Number(item.num), !!item.lease);
+                                await stopPoolDisplay(Number(item.num));
                               }}>{t("停止")}</button>
                           ) : null}
                         </span>
