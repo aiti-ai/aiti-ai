@@ -22,6 +22,7 @@ import {
 } from "@/lib/image-attachments";
 import { apiUrl } from "@/lib/base-path";
 import { ariaKeyShortcut } from "@/lib/ext/keybindings";
+import { keybindingSignatureOf, subscribeKeybindings } from "@/lib/ext/keybindings-runtime";
 import { holdStoredDraft } from "@/lib/draft-store";
 import {
   argumentCompletionIsSuppressed,
@@ -3661,13 +3662,14 @@ const ChatInputInner = forwardRef<ChatInputHandle, Props>(function ChatInput({
   //    extension's resolveHostFace pattern).
   //    impl delegates to the latest render closure via a ref (same as hostUiRef);
   //    registration happens once on mount and unregisters on unmount. ──
-  // The registry's current chord for the model action, for the trigger's
-  // `aria-keyshortcuts` (read imperatively: this is an attribute, not state).
-  const modelShortcutSignature = (() => {
-    const service = getExtClientService<{ snapshot?: () => { bindings?: Array<{ command: string; signature: string }> } }>("pi-web.keybindings");
-    const bindings = service?.snapshot?.()?.bindings ?? [];
-    return [...bindings].reverse().find((binding) => binding.command === "composer.openModelSelector")?.signature;
-  })();
+  // The registry's current chord for the model action, announced on the trigger
+  // (`aria-keyshortcuts`). Subscribed: the manifest's bindings and the user's
+  // overrides both land after the first render.
+  const modelShortcutSignature = useSyncExternalStore(
+    subscribeKeybindings,
+    () => keybindingSignatureOf("composer.openModelSelector"),
+    () => undefined,
+  );
   const modelShortcutAria = modelShortcutSignature ? ariaKeyShortcut(modelShortcutSignature) : undefined;
 
   const composerUiRef = useRef<Record<string, unknown>>({});

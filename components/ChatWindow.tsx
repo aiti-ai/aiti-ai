@@ -1,5 +1,6 @@
 "use client";
 import { registerAbortHandler } from "@/hooks/useKeyboardShortcuts";
+import { setContextValue } from "@/lib/ext/contexts";
 import { isHiddenRelation, SIDE_BOUNDARY_MESSAGE_TYPE } from "@/lib/session-family";
 import Image from "next/image";
 import type { Translate } from "@/lib/i18n/types";
@@ -1259,7 +1260,19 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
   // panel or claimed web card keeps the keys meanwhile: Esc never reaches the
   // editor's interrupt then (Stop still works).
   useEffect(() => {
-    if (!panel) registerAbortHandler(sessionBusy && !extensionUiWaiting ? handleAbortRequest : null);
+    if (panel) return;
+    registerAbortHandler(sessionBusy && !extensionUiWaiting ? handleAbortRequest : null);
+    // The shortcut registry's `when` clauses read these: `agentRunning` scopes a
+    // binding (e.g. an extension's "interrupt" key) to a live run, and
+    // `extensionUiWaiting` marks the moments the keyboard belongs to an
+    // extension dialog. `core.agent.stop` itself keeps its handler-based guard —
+    // the two say the same thing, and the handler cannot lag a render behind.
+    setContextValue("agentRunning", sessionBusy);
+    setContextValue("extensionUiWaiting", extensionUiWaiting);
+    return () => {
+      setContextValue("agentRunning", undefined);
+      setContextValue("extensionUiWaiting", undefined);
+    };
   }, [panel, sessionBusy, extensionUiWaiting, handleAbortRequest]);
 
   // --- Scroll-to-earliest / scroll-to-latest floating buttons ---
