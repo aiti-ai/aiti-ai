@@ -643,7 +643,8 @@ function renderUiEnvDialog(face?: string) {
               [t("会话"), desktop.display],
               [t("类型"), t("Windows 交互会话")],
               [t("分辨率"), fmtRes(desktop.resolution)],
-              ["Shell", desktop.wm || "explorer"],
+              // wm is "explorer" only when the shell probe succeeded; do not imply a shell exists
+              ["Shell", desktop.wm || t("未运行")],
             ]) : envCard(<><Ic size={13} paths={ICONS.monitor} />{" "}{t("真实桌面")}</>, desktop, desktop.available, [
               ["DISPLAY", desktop.display],
               [t("类型"), desktop.kind === "wayland" ? "Wayland" : "X11"],
@@ -668,7 +669,7 @@ function renderUiEnvDialog(face?: string) {
                 {feats.autostart === false ? <span style={{ fontSize: 10, color: C.dim }}>{t("autostart 关：未开启时需手动点上方按钮")}</span> : null}
               </div>
             )) : headless.kind === "windows" ? envCard(<><Ic size={13} paths={ICONS.cloud} />{" "}{t("虚拟屏（驱动+VNC）")}</>, headless, headless.available, [
-              [t("虚拟驱动"), headless.wm ? t("已装（") + headless.wm + "）" : t("未检测到"), headless.wm ? C.ok : C.warn],
+              [t("虚拟驱动"), headless.wm ? t("已装（") + (headless.driver || headless.wm) + "）" : t("未检测到"), headless.wm ? C.ok : C.warn],
               // "The port is listening" is not the same as "the screen is viewable": only a
               // completed RFB handshake (ServerInit) proves a framebuffer exists.
               ["VNC server", headless.vnc?.session === "ok" ? t(":5900 回环在跑（画面已验）")
@@ -759,9 +760,14 @@ function renderUiEnvDialog(face?: string) {
                 vncInsts.map((inst: any) => (
                   <div key={inst.id} style={{ display: "flex", alignItems: "center", gap: 8, padding: "6px 0", borderBottom: "1px solid " + C.border, flexWrap: "wrap" }}>
                     <span style={{ fontSize: 11, fontWeight: 600, color: inst.id === "default" ? "#a5b4fc" : C.text, fontFamily: C.mono }}>{inst.id === "default" ? "default" : inst.id}</span>
-                    {inst.sys ? <span style={chip(C.warn)}>{inst.sys.host && inst.sys.host !== "127.0.0.1" ? `${inst.sys.host}:${inst.sys.port}` : t("系统:") + inst.sys.port}</span> : <span style={chip(C.muted)}>{" :" + inst.displayNum}</span>}
+                    {inst.sys ? <span style={chip(C.warn)}>{inst.sys.host && inst.sys.host !== "127.0.0.1" ? `${inst.sys.host}:${inst.sys.port}` : t("系统:") + inst.sys.port}</span> : headless.kind === "windows" ? null : <span style={chip(C.muted)}>{" :" + inst.displayNum}</span>}
                     <span style={chip(inst.tcp ? C.ok : C.dim, inst.tcp ? "color-mix(in srgb, var(--ok, #22c55e) 10%, transparent)" : undefined)}>{"RFB :" + inst.rfbPort}</span>
                     <span style={chip(inst.web ? C.ok : C.dim, inst.web ? "color-mix(in srgb, var(--ok, #22c55e) 10%, transparent)" : undefined)}>{"Web :" + inst.webPort}</span>
+                    {/* The ports above are liveness only; say so when the RFB handshake proves
+                        there is no framebuffer behind them (otherwise the row looks healthy). */}
+                    {inst.id === "default" && headless.kind === "windows" && headless.vnc?.session && headless.vnc.session !== "ok"
+                      ? <span style={chip(C.warn, "color-mix(in srgb, var(--warn, #f59e0b) 12%, transparent)")} title={t("端口在听，但 RFB 握手拿不到画面（VNC server 没有可抓的桌面）")}>{t("无画面")}</span>
+                      : null}
                     <span style={{ marginLeft: "auto", display: "flex", gap: 5 }}>
                       <button style={btn()} onClick={() => { openViewSafe(buildVncUrl, inst.id).catch(() => {}); }}>{t("打开")}</button>
                       <button style={btn()} onClick={() => { buildVncUrl(inst.id).then((u) => copyText(u)).catch(() => setErr(t("会话建立失败"))); }}>{t("复制")}</button>

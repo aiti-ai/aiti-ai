@@ -60,6 +60,8 @@ export interface ProbeInfo {
   /** Semantic key for a locale-dependent resolution label (see srv.probe.* in lib/i18n.ts). */
   resolutionKey?: string;
   wm?: string;
+  /** Driver name behind a virtual screen (Windows: the indirect-display device). */
+  driver?: string;
   dbusBus?: string;      // AT-SPI session bus（headless）
   atspi: boolean;        // at-spi 总线进程在跑
   /** VNC view channel. `session` is the RFB handshake outcome: "ok" means the server
@@ -484,7 +486,7 @@ async function verifyWindowsHeadless(info: ProbeInfo, refresh = false): Promise<
     return info;
   }
   info.available = false;
-  probeFail(info, "win-vnc-no-frame", { stage: probe.stage, port: rfbPort });
+  probeFail(info, "win-vnc-no-frame", { port: rfbPort });
   return info;
 }
 
@@ -2594,10 +2596,15 @@ export async function installStatus(locale?: string | null): Promise<InstallStat
     const tools: Record<string, boolean> = {
       node: true,
       [tr(locale, "srv.dep.win.winvnc(便携)")]: winvncPortable,
-      [tr(locale, "srv.install.winvnc-system")]: !winvncPortable && !!d.winvncPath,
+      // The system install is a mutually exclusive *alternative* to the portable build, not a
+      // failed check: listing it as a red cross whenever the portable one exists read like a
+      // broken dependency. Only mention it when it is the one actually in use.
+      ...(winvncPortable ? {} : { [tr(locale, "srv.install.winvnc-system")]: !!d.winvncPath }),
       novnc: hasNovnc,
       "vnc/rdp-bridge": hasBridge,
       [tr(locale, "srv.dep.win.vdd-driver")]: !!d.vddDriver,
+      // Port-level fact only ("something listens on 5900"); whether a framebuffer comes out is
+      // the headless probe's job, so the label must not claim a working screen.
       [tr(locale, "srv.install.vnc-running")]: d.winvncRunning,
     };
     return { os: osName, tools, units: {} };
