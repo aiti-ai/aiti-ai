@@ -65,6 +65,8 @@ interface ModelSelectorProps {
   onShowAll?: () => void;
   /** Open-state mirror (fires on every open/close). Mobile hosts pin the composer's expanded state while the fullscreen panel is up — see ChatInput mobileExpanded. */
   onOpenChange?: (open: boolean) => void;
+  /** The current shortcut for this action, in `aria-keyshortcuts` syntax (from the registry). */
+  ariaKeyShortcut?: string;
   /** Programmatic-open signal (monotonically increasing counter; absent = never triggered).
    *  Extensions ask the host ("pi-web.composer".get("openModelSelector")) to open this dropdown
    *  without a pointer press — e.g. the composer's command hints (type "model" → run the
@@ -323,6 +325,7 @@ export function ModelSelector({
   pending = false,
   isAutoSelection = false,
   ariaLabel,
+  ariaKeyShortcut,
   variant = "toolbar",
   placement = "up",
   hideIcon = false,
@@ -640,6 +643,7 @@ export function ModelSelector({
         type="button"
         aria-label={ariaLabel}
         aria-haspopup="listbox"
+        aria-keyshortcuts={ariaKeyShortcut}
         aria-expanded={open}
         aria-busy={busy || undefined}
         disabled={locked}

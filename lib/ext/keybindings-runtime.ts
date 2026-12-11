@@ -72,7 +72,7 @@ interface RuntimeState {
   listener: ((event: KeyboardEvent) => void) | null;
   bridge: (() => void) | null;
   ensureExtension: ((id: string) => unknown) | null;
-  whenCache: Map<string, WhenExpression | { error: string }>;
+  whenCache: Map<string, { expression: WhenExpression } | { error: string }>;
 }
 
 function initialState(): RuntimeState {
@@ -161,6 +161,18 @@ export function registerRuntimeKeybinding(owner: string, declaration: BindingDec
   };
 }
 
+/**
+ * Drops every runtime registration of one owner (extension invalidated on hot
+ * reload / uninstall): manifest bindings are replaced by the next manifest
+ * fetch, but a `ctx.keybindings.register()` would otherwise outlive its bundle.
+ */
+export function clearRuntimeBindingsOf(owner: string): void {
+  const runtime = state.sources.runtime.filter((group) => group.owner !== owner);
+  if (runtime.length === state.sources.runtime.length) return;
+  state.sources = { ...state.sources, runtime };
+  recompute();
+}
+
 export function setKeybindingsEnabled(enabled: boolean): void {
   if (state.enabled === enabled) return;
   state.enabled = enabled;
@@ -214,7 +226,7 @@ function clearPending(): void {
   state.pendingFallback = null;
 }
 
-function parseWhenCached(source: string): WhenExpression | { error: string } {
+function parseWhenCached(source: string): { expression: WhenExpression } | { error: string } {
   const cached = state.whenCache.get(source);
   if (cached) return cached;
   const parsed = parseWhen(source);

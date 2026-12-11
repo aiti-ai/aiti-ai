@@ -1437,9 +1437,14 @@ export class ExtRegistryImpl {
         ...(e.ext.optionalDependsOn?.length ? { optionalDependsOn: [...e.ext.optionalDependsOn] } : {}),
         ...(e.ext.provides?.length ? { provides: [...e.ext.provides] } : {}),
         ...(e.ext.takeover?.length ? { takeover: [...e.ext.takeover] } : {}),
-        // Default keybindings (shape-validated at load; null when none — the client
-        // registry then has nothing from this extension).
-        ...(e.ext.keybindings?.length ? { keybindings: e.ext.keybindings } : { keybindings: null }),
+        // Default keybindings: validated here for BOTH routes (package.json was
+        // checked at read time, an entry-declared list was not) — one junk entry is
+        // skipped with a warning, never carried to the client.
+        keybindings: (() => {
+          const parsed = parseKeybindingDeclarations(e.ext.keybindings);
+          for (const message of parsed.diagnostics) console.warn(`[ext] ${e.id}: ${message}`);
+          return parsed.bindings.length ? parsed.bindings : null;
+        })(),
         // Feature state (managed by the extension manager): fetched together when
         // the host client loads; extensions read the shared store only, no separate requests
         features: e.ext.features?.length ? e.ext.features.map((f) => ({ id: f.id, type: f.type, label: f.label, ...(f.description ? { description: f.description } : {}), placeholder: f.placeholder, ...(f.category ? { category: f.category } : {}), enabled: this.featureEnabled(e.id, f.id), ...(f.type === "string" || f.type === "textlist" ? { value: String(this.featureValue(e.id, f.id)) } : {}) })) : null,

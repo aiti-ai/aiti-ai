@@ -2342,7 +2342,7 @@ const renderAgentsBadge = (badge: { count: number; running: boolean }, mobile: b
       (compact as () => void)();
       return true;
     },
-    ensureExtension: (id: string) => ensureMaterialized(id),
+    ensureExtension: (id: string) => ensureExtMaterialized(id),
   });
 
   // [extension] Extension-client new-session channel: pi-web:new-session { cwd } → switch

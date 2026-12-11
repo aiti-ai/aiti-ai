@@ -9,7 +9,7 @@
  */
 
 import { useState, useEffect, useMemo, useRef } from "react";
-import { extSvc, t } from "./host-shim";
+import { extSvc, getCtx, t } from "./host-shim";
 import { usePresent } from "@aiti-ai/ext-shared/ext-float-dock-lite";
 import { PANEL_KEY, closeHotkeysPanel } from "./entry";
 
@@ -86,22 +86,72 @@ const WORDS: Record<string, [string, string]> = {
   sourceUser: ["mine", "我的"],
   empty: ["No shortcuts match", "没有匹配的快捷键"],
   needModifier: ["Use Ctrl/Alt/Cmd in the combination", "组合里要有 Ctrl/Alt/Cmd"],
+  reserved: ["That combination belongs to the browser or the system", "这个组合被浏览器或系统占用"],
   saved: ["Saved", "已保存"],
   failed: ["Save failed", "保存失败"],
   presetDefault: ["Reset to shipped defaults", "恢复内置默认"],
   errors: ["Problems", "问题"],
 } as const;
 
+function isZh(): boolean {
+  // The host's own locale source (ctx.getLocale), same value useI18n renders with.
+  try {
+    const fromHost = (getCtx()?.getLocale as (() => string) | undefined)?.();
+    if (fromHost) return fromHost === "zh-CN" || fromHost.startsWith("zh");
+  } catch { /* fall through to storage */ }
+  try {
+    return (window.localStorage.getItem("pi-locale") || "en").startsWith("zh");
+  } catch {
+    return false;
+  }
+}
+
 function w(key: keyof typeof WORDS): string {
   const pair = WORDS[key];
-  const locale = (() => {
-    try {
-      return window.localStorage.getItem("pi-locale") || "en";
-    } catch {
-      return "en";
-    }
-  })();
-  return locale === "zh-CN" ? pair[1] : pair[0];
+  return isZh() ? pair[1] : pair[0];
+}
+
+/** The host's own actions are ids here; the panel speaks its reader's language. */
+const CORE_ACTION_TITLES: Record<string, [string, string]> = {
+  "core.agent.stop": ["Stop the running agent", "停止当前运行"],
+  "core.session.new": ["New session", "新建会话"],
+  "composer.openModelSelector": ["Select model", "选择模型"],
+  "composer.focus": ["Focus the composer", "聚焦输入框"],
+  "composer.compact": ["Compact the context", "压缩上下文"],
+};
+
+const CATEGORY_TITLES: Record<string, [string, string]> = {
+  composer: ["Composer", "输入框"],
+  session: ["Session", "会话"],
+  ui: ["Interface", "界面"],
+  other: ["Other", "其他"],
+};
+
+function displayTitle(action: ActionLike): string {
+  const known = CORE_ACTION_TITLES[action.id];
+  if (known) return isZh() ? known[1] : known[0];
+  const title = action.title || action.id;
+  // Another extension's title may be an i18n key this bundle cannot read.
+  return title.startsWith("i18n:") ? title.slice("i18n:".length) : title;
+}
+
+function displayCategory(id: string): string {
+  const pair = CATEGORY_TITLES[id];
+  return pair ? (isZh() ? pair[1] : pair[0]) : id;
+}
+
+/**
+ * Combinations the browser or the OS keeps: recording them would close a tab or
+ * open a window instead of typing, so the recorder refuses them outright.
+ */
+function isBrowserReserved(spec: string): boolean {
+  const tokens = spec.split("+");
+  const key = tokens.pop() ?? "";
+  const main = tokens.includes("mod") || tokens.includes("meta");
+  if (!main || tokens.includes("alt")) return false;
+  const bare = new Set(["w", "t", "n", "r", "p", "s", "f", "q", "h", "l", "tab"]);
+  if (bare.has(key)) return true;
+  return tokens.includes("shift") && (key === "t" || key === "n" || key === "w");
 }
 
 const ST = {
@@ -338,6 +388,10 @@ function PanelBody() {
         setNotice(w("needModifier"));
         return;
       }
+      if (isBrowserReserved(spec)) {
+        setNotice(w("reserved"));
+        return;
+      }
       const command = recording;
       setRecording(null);
       setNotice("");
@@ -412,7 +466,7 @@ function PanelBody() {
         {grouped.length === 0 ? <div style={ST.muted}>{w("empty")}</div> : null}
         {grouped.map(([category, list]) => (
           <div key={`group:${category}`} style={{ display: "flex", flexDirection: "column", gap: 2 }}>
-            <div style={{ ...ST.muted, textTransform: "uppercase", letterSpacing: ".06em", marginTop: 6 }}>{category}</div>
+            <div style={{ ...ST.muted, textTransform: "uppercase", letterSpacing: ".06em", marginTop: 6 }}>{displayCategory(category)}</div>
             {list.map((row) => {
               const disabled = disabledCommands.has(row.action.id);
               const bindings = [...row.bindings].reverse();
@@ -426,7 +480,7 @@ function PanelBody() {
                 >
                   <div style={{ minWidth: 0 }}>
                     <div style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-                      {row.action.title || row.action.id}
+                      {displayTitle(row.action)}
                       {disabled ? <span style={{ ...ST.muted, marginLeft: 6 }}>({w("disabled")})</span> : null}
                     </div>
                     <div style={{ ...ST.muted, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>

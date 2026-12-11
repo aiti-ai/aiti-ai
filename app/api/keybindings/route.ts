@@ -55,8 +55,3 @@ export async function PUT(req: NextRequest): Promise<NextResponse> {
     return refusal(500, "could not write the keybindings file");
   }
 }
-
-/** Only used to keep the parser honest in tests: an unreadable stored file reads as empty. */
-export function readStoredDocument(raw: string): { doc: ReturnType<typeof parseKeybindingsDocument>["doc"]; corrupt: boolean } {
-  return parseKeybindingsDocument(raw);
-}

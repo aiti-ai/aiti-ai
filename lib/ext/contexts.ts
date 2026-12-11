@@ -86,6 +86,22 @@ export function subscribeContexts(listener: () => void): () => void {
   return () => listeners.delete(listener);
 }
 
+/**
+ * Drops the keys an extension set (`ext.<id>.…`) when its bundle goes away:
+ * a stale `ext.foo.panelOpen = true` would otherwise keep a binding of that
+ * extension alive (or dead) forever.
+ */
+export function clearContextsOf(extId: string): void {
+  const prefix = `ext.${extId}.`;
+  let changed = false;
+  for (const key of [...values.keys()]) {
+    if (!key.startsWith(prefix)) continue;
+    values.delete(key);
+    changed = true;
+  }
+  if (changed) notify();
+}
+
 /** Test seam: clears every static value (dynamic getters stay registered). */
 export function resetContexts(): void {
   values.clear();
