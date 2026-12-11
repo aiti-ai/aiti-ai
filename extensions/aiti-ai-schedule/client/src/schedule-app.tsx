@@ -1239,14 +1239,18 @@ function ScheduleDialog({ onClose, initialEditing, embedded, dockItemKey }: { on
     // 事件总线 topics 唯一（2026-09-09 拍板）：白名单 sched:*（服务端 SSE 层过滤，帧前缀通配）；
     // 禁止任何兜底——全帧订阅/core route/自建 SSE 均已删除（兜底 = 保留复杂度 = 保留错误之源）。
     // topics 服务缺席（event-bus 未启用）→ 不订阅，列表靠打开时 refresh() 一次性拉取。
-    const topicsSvc = extSvc<((h: (f: any) => void, types: string[]) => { off: () => void }) | undefined>("aiti-event-bus.subscribe-topics");
+    // { hidden: "keep" }: sched frames raise browser notifications while the page is hidden, so
+    // the bus must not be released then (every other subscription is releasable; see the hidden
+    // release policy in the aiti-event-bus client).
+    type TopicsSubscriber = (h: (f: any) => void, types: string[], onStatus?: any, onHeartbeat?: any, options?: { hidden?: "keep" | "release" }) => { off: () => void };
+    const topicsSvc = extSvc<TopicsSubscriber | undefined>("aiti-event-bus.subscribe-topics");
     let busOff: (() => void) | null = null;
     if (topicsSvc) {
       busOff = topicsSvc((f: any) => {
         if (!f || typeof f.type !== "string" || !f.type.startsWith("sched:")) return;
         refresh();
         notifyRun({ ...f, type: f.type.slice(6) });
-      }, ["sched:*"]).off;
+      }, ["sched:*"], undefined, undefined, { hidden: "keep" }).off;
     }
     return () => { liveRef.current = false; busOff?.(); };
   }, [refresh]);
