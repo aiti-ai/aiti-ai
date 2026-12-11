@@ -505,21 +505,37 @@
       }
       if (el.answer !== undefined) return String(el.answer); // 文本候选（异步作答结果）
       // 尊重 include（详情页勾选）：取消的字段不出现在发送文本——与 filterPayload 一致
+      // Head line: raw tag (+ explicit role / input[type]); the text body below carries the content.
       var lines = [];
-      // Head line: semantic form (role + accessible name) first; legacy/keyword-less tags fall back to <tag>.
+      var _role = inc(el, 'tag') ? roleOfPayload(el) : '';
+      var _name = String(el.name || '').trim();
+      var _nameFromText = false;
+      if (!_name && el.text && inc(el, 'text')) {
+        _name = String(el.text).trim().replace(/\s+/g, ' ');
+        _nameFromText = true;
+      }
+      var _txt = (el.text && inc(el, 'text') && !el.pwdMask) ? String(el.text).replace(/\r/g, '').trim() : '';
+      var _body = '';
+      // Emit the body only when it carries meaningfully more than the head already shows
+      if (_txt && _txt.length > Math.min(60, _name.length) + 20) {
+        var BODY_MAX = 1500;
+        _body = '  · 文本: ' + _txt.slice(0, BODY_MAX) +
+          (_txt.length > BODY_MAX ? '\n    …[+' + (_txt.length - BODY_MAX) + ' 字符未显示；要全文用 page_exec DOM.getInnerText]' : '');
+      }
       var head = '';
       if (inc(el, 'tag')) {
-        var _role = roleOfPayload(el);
-        var _name = String(el.name || '').trim();
-        if (!_name && el.text && inc(el, 'text')) _name = String(el.text).trim().replace(/\s+/g, ' ');
-        if (_role) head = _role + (_name ? ' "' + _name.slice(0, 60).replace(/"/g, "'") + '"' : '');
-        else {
+        if (_role) {
+          // Do not repeat the body text in the head
+          var _showName = _name && !(_body && _nameFromText);
+          head = _role + (_showName ? ' "' + _name.slice(0, 60).replace(/"/g, "'") + '"' : '');
+        } else {
           head = '<' + (el.realTag || el.tag || '?') + '>';
-          var _tagText = String(el.text || '').trim();
-          if (_tagText) head += ' ' + _tagText.slice(0, 80);
+          if (_txt && !_body) head += ' ' + _txt.slice(0, 80);
         }
       }
       if (head) lines.push(head);
+      if (el.pwdMask) lines.push('  · 值已隐藏（密码/验证码字段）');
+
       // Position: viewport rect (click coordinates) + document rect (scroll-independent) on one line.
       if (el.rect && inc(el, 'rect')) {
         var _pos = '  · 位置: ' + el.rect.w + '×' + el.rect.h + (el.rect.x !== undefined ? ' @(' + el.rect.x + ',' + el.rect.y + ')' : '');
@@ -529,7 +545,7 @@
         }
         lines.push(_pos);
       }
-      if (el.pwdMask) lines.push('  · 值已隐藏（密码/验证码字段）');
+
       // selector before xpath: selector is short and stable, xpath is long and churns with the DOM.
       if (el.selector && inc(el, 'selector')) lines.push('  · selector: ' + el.selector);
       // Send xpath only when there is no selector (or the detail dialog opted in): one locator is enough.
@@ -580,6 +596,8 @@
       if (inFrame && el.frame && el.frame.url && inc(el, 'frame')) lines.push('  · url: ' + clipUrl(el.frame.url, 120));
       // The source annotation ([from: pageId · url]) already carries the bridge endpoint -> only send it when explicitly included
       if (el.bridge && el.include && el.include.bridge === true) lines.push('  · bridge: ' + el.bridge);
+      // Content last: locator metadata stays together, the picked text is one trailing block
+      if (_body) lines.push(_body);
       return lines.join('\n') || JSON.stringify(el).slice(0, 200);
     }
     /** 候选区紧凑显示：tag/text + 调用处（有则） */
