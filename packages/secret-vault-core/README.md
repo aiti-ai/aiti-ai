@@ -19,7 +19,7 @@ Adds **persistence** on top of `@aiti-ai/secret-mask-core`:
 | `entries` | `captureStdout`, `captureIntoVault`, `parseEnvFile`, `importEnvFile`, `importProcessEnv`, `findAliasForValue`, `suggestAutoAlias` | command-stdout capture (bounded, tree-kill), `.env`/env import, value→alias lookup |
 | `tools` | `vaultList`, `vaultGet`, `mountAlias`, `VAULT_GET_NOTE` | read-only AI surface: list aliases, mount one as a stable `rsec_<hash8>` token |
 | `landing` | `landValueInVault` | G1 `vault` landing: prompt values → library → stable token (reuses aliases) |
-| `commands` | `handleVaultCommand` | `/vault add/set/capture/import/import-env/list/get/reveal/remove/forget/scope/mode/lock/unlock/status` |
+| `commands` | `handleVaultCommand` | `/vault add/set/capture/import/import-env/list/get/reveal/remove/forget/scope/mode/lock/unlock/status` (`reveal` takes an alias or a session `rsec_<hash8>`) |
 | `session-state` | `readSessionState`, `writeSessionRecord` | zero-value session records for management UIs (alias names only) |
 
 ## Usage

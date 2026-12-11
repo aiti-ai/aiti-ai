@@ -103,6 +103,39 @@ test("reveal never prints the value; requires a UI surface", async () => {
   });
 });
 
+test("reveal accepts a session placeholder the model has seen", async () => {
+  await withDir(async (dir) => {
+    const { state } = mk(dir);
+    // Auto-detected value: the model only ever sees the placeholder, exactly like a
+    // password that arrived through a file read or a tool result.
+    const entry = state.registry.registerAuto(SECRET, "generic-assignment", "password", state.registry.salt)?.entry;
+    assert.ok(entry?.placeholder.startsWith("rsec_"), "auto value gets a session placeholder");
+
+    const noUi = await handleVaultCommand(state, `reveal ${entry.placeholder}`, {});
+    assert.equal(noUi.ok, false);
+    assert.ok(!noUi.text.includes(SECRET), "no transcript print without a UI surface");
+
+    let shown = "";
+    let copied = "";
+    const res = await handleVaultCommand(state, `reveal ${entry.placeholder}`, {
+      show: (_title, value) => {
+        shown = value;
+      },
+      copy: (value) => {
+        copied = value;
+      },
+    });
+    assert.ok(res.ok, res.text);
+    assert.equal(shown, SECRET);
+    assert.equal(copied, SECRET);
+    assert.ok(!res.text.includes(SECRET), "value never in the returned text");
+
+    const missingToken = "rsec_" + "0000dead";
+    const unknown = await handleVaultCommand(state, `reveal ${missingToken}`, { show: () => {} });
+    assert.equal(unknown.ok, false, "unknown placeholders still fail like unknown aliases");
+  });
+});
+
 test("remove requires confirmation and invalidates the mount", async () => {
   await withDir(async (dir) => {
     const { state } = mk(dir);
