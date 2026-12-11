@@ -22,6 +22,7 @@
  * every action goes through a service.
  */
 import { useState, useEffect, t, extSvc, apiUrl, onExtServiceChange } from "./host-shim";
+import { buildShortcutRows, type ShortcutRow } from "./quickstart-logic";
 import { MenuActionRow } from "@aiti-ai/ext-shared/menu-row";
 import { dedupeFetch } from "@aiti-ai/ext-shared/dedupe-fetch";
 import { deriveOnboardingState, splitKbdHint, RUNTIME_ROWS, assembleExampleChips, appendToComposer, normalizeExamplesConfig, shuffle, type ExamplesMode, type ExampleChip, type ExamplePromptItem, type OnboardingState } from "./quickstart-logic";
@@ -678,19 +679,79 @@ const kbdStyle: Record<string, unknown> = {
 /** Shortcuts card (w8 full width, same row width as quickstart — user call 2026-11-07):
  *  kbd pills + description rows; 4 columns ×2 rows on desktop (8 items), 2 columns on mobile
  *  (8 rows is too tall). Same rhythm as the guide step rows. */
+interface KeybindingsCardService {
+  label?: (command: string) => string | undefined;
+  subscribe?: (cb: () => void) => () => void;
+}
+
+interface ActionsCardService {
+  list?: () => Array<{ id: string }>;
+  subscribe?: (cb: () => void) => () => void;
+  run?: (id: string) => Promise<boolean> | boolean;
+}
+
+/** The shortcut manager's own action (aiti-hotkeys); absent when disabled. */
+const MANAGE_ACTION = "ext.aiti-hotkeys.manage";
+
+/** Re-render whenever the registry or the action list changes (rebind, disable). */
+function useShortcutRegistry(): { modelLabel: string | undefined; canManage: boolean } {
+  const [tick, setTick] = useState(0);
+  useEffect(() => {
+    const kb = extSvc<KeybindingsCardService>("pi-web.keybindings");
+    const actions = extSvc<ActionsCardService>("pi-web.actions");
+    const offs = [kb?.subscribe?.(() => setTick((n) => n + 1)), actions?.subscribe?.(() => setTick((n) => n + 1))];
+    return () => { for (const off of offs) { try { off?.(); } catch { /* ignore */ } } };
+  }, []);
+  void tick;
+  const kb = extSvc<KeybindingsCardService>("pi-web.keybindings");
+  const actions = extSvc<ActionsCardService>("pi-web.actions");
+  return {
+    modelLabel: kb?.label?.("composer.openModelSelector"),
+    canManage: (actions?.list?.() ?? []).some((action) => action.id === MANAGE_ACTION),
+  };
+}
+
+/** Shortcuts card: the fixed composer keys plus the two live rows (select model,
+ *  more settings). The live rows disappear when they cannot work — no key that
+ *  does nothing, no button for a disabled extension. */
 export function ShortcutsWidget(props: { cwd?: string | null; isMobile?: boolean; area?: string }) {
   const isMobile = props.isMobile === true;
+  const { modelLabel, canManage } = useShortcutRegistry();
+  const base: ShortcutRow[] = SHORTCUT_KEYS.map((key) => {
+    const { kbd, desc } = splitKbdHint(t(key));
+    return { key, kbd, desc };
+  });
+  const rows = buildShortcutRows({
+    base,
+    modelLabel,
+    modelDesc: t("qs.sc.model"),
+    moreDesc: t("qs.sc.more"),
+    moreRuns: MANAGE_ACTION,
+    canManage,
+  });
   return (
     <div style={cardStyle}>
       <div style={titleStyle}>{t("qs.shortcutsTitle")}</div>
       <div style={{ flex: 1, minHeight: 0, display: "grid", gridTemplateColumns: isMobile ? "1fr 1fr" : "repeat(4, minmax(0, 1fr))", gap: "3px 12px", alignContent: "center" }}>
-        {SHORTCUT_KEYS.map((key) => {
-          const { kbd, desc } = splitKbdHint(t(key));
+        {rows.map((row) => {
+          const content = (
+            <>
+              <kbd style={kbdStyle}>{row.kbd}</kbd>
+              <span style={{ fontSize: 10.5, color: "var(--text-muted, #999)", lineHeight: 1.35, minWidth: 0, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{row.desc}</span>
+            </>
+          );
+          if (!row.runs) {
+            return <div key={row.key} style={{ display: "flex", alignItems: "center", gap: 6, minWidth: 0 }}>{content}</div>;
+          }
           return (
-            <div key={key} style={{ display: "flex", alignItems: "center", gap: 6, minWidth: 0 }}>
-              <kbd style={kbdStyle}>{kbd}</kbd>
-              <span style={{ fontSize: 10.5, color: "var(--text-muted, #999)", lineHeight: 1.35, minWidth: 0, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{desc}</span>
-            </div>
+            <button
+              key={row.key}
+              type="button"
+              title={row.desc}
+              data-qs-shortcut={row.key}
+              onClick={() => { void extSvc<ActionsCardService>("pi-web.actions")?.run?.(row.runs!); }}
+              style={{ display: "flex", alignItems: "center", gap: 6, minWidth: 0, background: "none", border: "none", padding: 0, cursor: "pointer", textAlign: "left", color: "inherit" }}
+            >{content}</button>
           );
         })}
       </div>

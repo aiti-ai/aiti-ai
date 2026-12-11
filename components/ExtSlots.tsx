@@ -91,6 +91,7 @@ import { notifyExtBootSettled as notifyBootSignal, settleEventBusDeployed } from
 import {
   activeKeybindings,
   clearRuntimeBindingsOf,
+  keybindingDefaults,
   keybindingLabel,
   getKeybindingSnapshot,
   getUserBindings,
@@ -394,6 +395,10 @@ registerExtClientService("pi-web", "pi-web.keybindings", {
   document: () => getUserBindings(),
   /** A spec's signature on this platform (null when it does not parse). */
   preview: (spec: string) => previewChord(spec),
+  /** The chords a command ships with (the user layer excluded). */
+  defaults: (command: string) => keybindingDefaults(command),
+  /** The live chord for a command in display form ("⇧⌘M"), for cards and menus. */
+  label: (command: string) => keybindingLabel(command),
   /** The bindings that would fire right now (cheat sheet). */
   active: () => activeKeybindings().map((binding) => ({
     command: binding.command, signature: binding.signature, source: binding.source, when: binding.when,

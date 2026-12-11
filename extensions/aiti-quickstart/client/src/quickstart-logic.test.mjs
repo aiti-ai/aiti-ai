@@ -11,6 +11,7 @@
  */
 import assert from "node:assert/strict";
 import test from "node:test";
+import { buildShortcutRows } from "./quickstart-logic.ts";
 import { readFileSync, existsSync } from "node:fs";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { resolve, dirname } from "node:path";
@@ -339,4 +340,27 @@ test("shuffle: keeps the element set unchanged", () => {
   const out = logic.shuffle(src, RAND_STABLE);
   assert.deepEqual([...out].sort(), src);
   assert.deepEqual(src, [1, 2, 3, 4, 5]); // does not mutate the input
+});
+
+test("the shortcuts card appends the live rows only when they can work", () => {
+  const base = [{ key: "a", kbd: "Enter", desc: "send" }];
+  const all = buildShortcutRows({
+    base,
+    modelLabel: "Ctrl+Shift+M",
+    modelDesc: "Select model",
+    moreDesc: "More shortcuts",
+    moreRuns: "ext.aiti-hotkeys.manage",
+    canManage: true,
+  });
+  assert.deepEqual(all.map((row) => row.key), ["a", "qs.sc.model", "qs.sc.more"]);
+  assert.equal(all[1].kbd, "Ctrl+Shift+M");
+  assert.equal(all[2].runs, "ext.aiti-hotkeys.manage");
+
+  // No binding → no model row (never promise a key that does nothing).
+  const unbound = buildShortcutRows({ base, modelLabel: null, modelDesc: "Select model", canManage: true, moreDesc: "More", moreRuns: "x" });
+  assert.deepEqual(unbound.map((row) => row.key), ["a", "qs.sc.more"]);
+
+  // Shortcut manager disabled → no "more" row.
+  const noManager = buildShortcutRows({ base, modelLabel: "Ctrl+Shift+M", modelDesc: "Select model", canManage: false, moreDesc: "More", moreRuns: "x" });
+  assert.deepEqual(noManager.map((row) => row.key), ["a", "qs.sc.model"]);
 });

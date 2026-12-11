@@ -75,6 +75,15 @@ export default function register(ctx: Record<string, unknown>) {
   // that for an extension-owned binding).
   const actions = ctx.actions as { define?: (action: Record<string, unknown>) => unknown } | undefined;
   actions?.define?.({
+    id: "ext.aiti-hotkeys.manage",
+    title: "Keyboard shortcut settings",
+    category: ["ui"],
+    run: () => {
+      openHotkeysPanel();
+      return true;
+    },
+  });
+  actions?.define?.({
     id: "ext.aiti-hotkeys.help",
     title: "Shortcut cheat sheet",
     category: ["ui"],
