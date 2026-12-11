@@ -59,12 +59,13 @@ Linux can run several independent Xvfb screens at once. The default screen keeps
 behavior; extra screens come from a pool (`UI_ENV_DISPLAY_POOL`, default `200-207`, at most
 `UI_ENV_MAX_DISPLAYS` = 4) and each gets its own VNC instance on random ports.
 
-- **Panel**: the “Virtual displays” tree lists every screen (default first), its VNC ports and
-  lease, and can start, open VNC or stop each child; no separate pool card.
+- **Panel**: the “Virtual displays” tree lists every screen (default first), its VNC ports,
+  and can start, open VNC or stop each child; no separate pool card.
 - **CLI**: `ui-env displays`, `eval "$(ui-env env --display 200)"`, `ui-env run --display 200 -- <cmd>`.
 - **One process, one screen** (MCP / tests): `~/.pi/bin/ui-env-wrap --display auto -- <cmd>`.
-  It acquires a display for the child, starts VNC, forwards stdio and releases the lease on exit.
-  Use `--keep` to leave the screen running for inspection.
+  It prefers a fresh display for the child, starts VNC and forwards stdio. Displays are not
+  exclusive; when the pool is full it shares a running screen. Without `--keep`, a screen the
+  wrapper created stops on exit. Use `--keep` to leave it running for inspection.
 - **Per-session picker**: on a Linux pi-web instance, the composer toolbar gets a screen button.
   On desktop it is icon-only; on a narrow/mobile composer it is a text chip ("Session display").
   Its color means auto (slate), system screen (green) or virtual display (indigo).
