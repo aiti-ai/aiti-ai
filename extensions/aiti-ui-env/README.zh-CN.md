@@ -60,7 +60,7 @@ Linux 可以同时跑多块互相独立的 Xvfb 屏。默认屏保持原行为�
 （`UI_ENV_DISPLAY_POOL`，默认 `200-207`，上限 `UI_ENV_MAX_DISPLAYS` = 4），每块屏有自己的
 VNC 实例和随机端口。
 
-- **面板**：显示池卡片列出每块屏、VNC 端口、租约，可新建/停止；VNC 按屏打开。
+- **面板**：「虚拟屏」树列出每块屏（默认屏在前）、VNC 端口、租约；每个子项可启动/停止/打开 VNC，不再有独立显示池卡片。
 - **CLI**：`ui-env displays`、`eval "$(ui-env env --display 200)"`、`ui-env run --display 200 -- <命令>`。
 - **一个进程一块屏**（MCP / 测试）：`~/.pi/bin/ui-env-wrap --display auto -- <命令>`。
   为子进程租一块屏、启动 VNC、透传 stdio，退出时释放租约；`--keep` 可保留屏方便查看。
