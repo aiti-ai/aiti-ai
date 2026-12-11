@@ -4,7 +4,7 @@
 import { VERSION, DEFAULTS } from './config.js';
 import { el, elSvg, LUCIDE, ensureStyles } from './dom.js';
 import { MINI_DBG_CLIENT } from 'virtual:dbg-client';
-import { getPhysViewport, detectCoordSemantics, _fixedVisual, positionPhysical, visToCss, capVisW, capVisH, placePhysBox, getPhysScreen, isMobileUA, detectScreenMode, isSmallScreen, isTouchCompact, isTouchDevice } from './viewport.js';
+import { getPhysViewport, detectCoordSemantics, _fixedVisual, positionPhysical, visToCss, capVisW, capVisH, placePhysBox, placePhysPanel, getPhysScreen, isMobileUA, detectScreenMode, isSmallScreen, isTouchCompact, isTouchDevice } from './viewport.js';
 import { DANGER_COMMANDS, GESTURE_COMMANDS, HOST_NAV_KEYS, AI_WIN_DEFAULTS, DBG_STATE_KEY, OPT_KEY, AI_WIN_KEY, DBG_SHOW_KEY, PROFILES_KEY, DEFAULT_RELEASE_KEY } from './constants.js';
 import { lsGetJSON, lsSetJSON, lsGetString, lsSetString } from './storage.js';
 import { makePointerDrag } from './drag.js';
@@ -594,11 +594,36 @@ export function createDbgLauncher(url, opts) {
   ctx.previewOut = el('pre', { class: 'dbg-preview-pop-body' }, []);
   ctx.previewWrap.appendChild(ctx.previewBar);
   ctx.previewWrap.appendChild(ctx.previewOut);
-    ctx.root.appendChild(ctx.previewWrap);
+    (document.body || document.documentElement).appendChild(ctx.previewWrap); // outside the launcher root (ancestor transforms break position:fixed)
+  /** Physical placement (same helpers as the card/HUD): pages without a viewport meta render at a
+   *  scaled CSS size, and on phones the popup must stay inside the visual viewport. */
+  ctx.layoutPreviewPopup = function () {
+      try {
+        var vp = getPhysViewport();
+        var small = isTouchCompact() || (vp.w || window.innerWidth) < 520;
+        ctx.previewWrap.classList.toggle('dbg-phys-small', !!small);
+        var margin = small ? 8 : 24;
+        var visW = Math.min(620, Math.max(200, capVisW(vp, margin * 2)));
+        var visH = Math.min(620, Math.max(160, Math.round((vp.h || window.innerHeight) * (small ? 0.58 : 0.72))));
+        // placePhysPanel is the proven path (counter-zoom, pinch, keyboard, safe area) — used by the
+        // AI window and the danger cards; hand-rolled transforms drifted off-screen.
+        placePhysPanel(ctx.previewWrap, {
+          visW: visW,
+          visH: visH,
+          dock: 'bottom',
+          gap: small ? 8 : 16,
+          minH: 120,
+          maxH: visH,
+          borderRadius: small ? '14px 0 0 0' : '12px',
+          keyboard: false,
+        });
+      } catch (e) {}
+    };
   ctx.showPreviewOut = function (text) {
       ctx.previewWrap.classList.add('dbg-open');
       ctx.previewOut.textContent = String(text || '');
       ctx.previewCopy.setAttribute('data-copy', String(text || ''));
+      ctx.layoutPreviewPopup();
     };
   ctx.hidePreviewOut = function () { try { ctx.previewWrap.classList.remove('dbg-open'); } catch (e) {} };
   ctx.previewClose.addEventListener('click', function (e) { e.stopPropagation(); ctx.hidePreviewOut(); });
@@ -819,6 +844,12 @@ export function createDbgLauncher(url, opts) {
       // Compat: targetWindow() = the first host iframe's window (the target page placed by the hub)
       targetWindow: function () { return (ctx.listFrames()[0] || {}).win || null; },
       captureSceneSend: ctx.captureSceneSend,
+      // Preview popup (diagnostics/tests +未来手动入口): show/hide/layout are safe to call directly
+      preview: {
+        show: function (text) { try { ctx.showPreviewOut(text); } catch (e) {} },
+        hide: function () { try { ctx.hidePreviewOut(); } catch (e) {} },
+        layout: function () { try { ctx.layoutPreviewPopup(); } catch (e) {} },
+      },
       simulateAiCommand: function (cmd, args) {
         return ctx.handleAiCommand({ cmd: cmd, args: args || {}, requestId: 'sim_' + (++ctx.simReqN) });
       }, // simulate an AI command (with danger confirmation); for self-check/testing

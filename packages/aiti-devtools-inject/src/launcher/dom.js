@@ -145,13 +145,21 @@ export var LUCIDE = {
       /* Preview popup: a standalone layer above the pick card (the inline block could change the
          card height and cover its footer buttons) */
       .dbg-preview-pop {
-        position: fixed; z-index: 2147483647; left: 50%; top: 50%; transform: translate(-50%, -50%);
-        width: min(620px, 92vw); max-height: min(72vh, 620px);
+        /* Position/size come from placePhysPanel() (counter-zoom + visual viewport). No CSS
+           centering transform here: it would fight the inline placement (half-size offset). */
+        position: fixed; z-index: 2147483647;
         display: none; flex-direction: column; overflow: hidden;
         background: #0b1220; color: #e2e8f0; border-radius: 12px;
         box-shadow: 0 18px 50px rgba(0,0,0,.5); border: 1px solid rgba(148,163,184,.25);
       }
       .dbg-preview-pop.dbg-open { display: flex; }
+      /* Small screens: docked sheet, larger touch targets, safe-area aware */
+      .dbg-preview-pop.dbg-phys-small { border-radius: 12px 12px 0 0; }
+      .dbg-preview-pop.dbg-phys-small .dbg-preview-pop-head { padding: 10px 12px; }
+      .dbg-preview-pop.dbg-phys-small .dbg-preview-pop-head b { font-size: 14px; }
+      .dbg-preview-pop.dbg-phys-small .dbg-preview-pop-head button { min-width: 40px; min-height: 36px; font-size: 14px; }
+      .dbg-preview-pop.dbg-phys-small .dbg-preview-pop-body { font-size: 12.5px; padding: 12px 14px; }
+      .dbg-preview-pop-body { padding-bottom: calc(10px + env(safe-area-inset-bottom, 0px)); }
       .dbg-preview-pop-head { display: flex; align-items: center; gap: 8px; padding: 8px 10px; background: #111a2b; border-bottom: 1px solid rgba(148,163,184,.2); }
       .dbg-preview-pop-head b { font-size: 12px; font-weight: 600; color: #cbd5f5; margin-right: auto; }
       .dbg-preview-pop-head button { padding: 2px 8px; font-size: 11px; border-radius: 6px; border: 1px solid rgba(148,163,184,.35); background: rgba(148,163,184,.12); color: #e2e8f0; cursor: pointer; }
