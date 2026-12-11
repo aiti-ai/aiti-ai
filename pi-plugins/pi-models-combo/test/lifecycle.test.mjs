@@ -12,12 +12,24 @@ import { execSync } from "node:child_process";
 
 import { freeP, Tester } from "./util.mjs";
 
-const SDK = process.env.PMC_SDK_DIST || "/home/pi/workspace/pi-prod/node_modules/@earendil-works/pi-coding-agent/dist/index.js";
-// jiti 与 SDK 环境绑定（默认 48 形态）：PMC_SDK_DIST / PMC_JITI 可覆盖；都不可解析 → 干净跳过（非报错）
-const req = createRequire(SDK);
-const JITI_MJS = process.env.PMC_JITI || (() => { try { return req.resolve("jiti/lib/jiti.mjs"); } catch { return ""; } })();
-if (!fs.existsSync(SDK) || !JITI_MJS) {
-  console.log(`[skip] 需要 pi SDK + jiti（PMC_SDK_DIST / PMC_JITI 可指定）：SDK=${fs.existsSync(SDK)} jiti=${JITI_MJS || "未解析"}`);
+// Resolve the host pi SDK from the checkout that hosts this plugin. A nested
+// node_modules copy is what the Bun runtime picks up first (native TS import
+// bypasses jiti's alias), so the test must not depend on one being installed here.
+const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..", "..");
+const firstExisting = (list) => list.filter(Boolean).find((p) => fs.existsSync(p)) || "";
+const SDK = firstExisting([
+  process.env.PMC_SDK_DIST,
+  path.join(REPO_ROOT, "node_modules", "@earendil-works", "pi-coding-agent", "dist", "index.js"),
+  "/home/pi/workspace/pi-prod/node_modules/@earendil-works/pi-coding-agent/dist/index.js",
+]);
+// jiti is bound to the SDK environment: PMC_SDK_DIST / PMC_JITI override it; unresolvable → clean skip (not a failure)
+const req = SDK ? createRequire(SDK) : null;
+const JITI_MJS = process.env.PMC_JITI || firstExisting([
+  path.join(REPO_ROOT, "node_modules", "jiti", "lib", "jiti.mjs"),
+  (() => { try { return req?.resolve("jiti"); } catch { return ""; } })(),
+]);
+if (!SDK || !JITI_MJS) {
+  console.log(`[skip] needs pi SDK + jiti (PMC_SDK_DIST / PMC_JITI override): SDK=${SDK || "unresolved"} jiti=${JITI_MJS || "unresolved"}`);
   process.exit(0);
 }
 const { createJiti } = await import(pathToFileURL(JITI_MJS).href);
