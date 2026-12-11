@@ -541,7 +541,7 @@
         // title first: it is the tooltip the user actually sees on hover
         var aria = [];
         if (el.attributes.title != null && el.attributes.title !== '') aria.push('title');
-        Object.keys(el.attributes).forEach(function (k) { if (/^aria-|^data-/.test(k) && aria.indexOf(k) < 0) aria.push(k); });
+        Object.keys(el.attributes).forEach(function (k) { if (/^aria-|^data-/.test(k) && aria.indexOf(k) < 0 && String(el.attributes[k] || '') !== '') aria.push(k); });
         aria = aria.slice(0, 5);
         if (aria.length) lines.push('  · ' + aria.map(function (k) { return k + '=' + String(el.attributes[k]).slice(0, 60); }).join(' '));
       }
