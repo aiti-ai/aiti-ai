@@ -929,7 +929,11 @@ export function initRouting(ctx) {
           if (pv.requestId && pv.requestId === ctx.__previewReq && ctx.showPreviewOut) {
             clearTimeout(ctx.__previewTimer);
             ctx.__previewReq = null;
-            ctx.showPreviewOut(pv.text || '');
+            var txt = pv.text || '';
+            var meta = ctx.__previewMeta || {};
+            if (meta.wantHtml && !meta.hasHtml) txt += '\n' + t('⚠ html requested but the page returned none (old injected build, or a subtree too large to serialize)');
+            else if (meta.wantHtml && meta.hasHtml && txt.indexOf('html:') < 0) txt += '\n' + t('⚠ html is in the payload but describe() dropped it (AI window host-protocol is older than the page)');
+            ctx.showPreviewOut(txt);
           }
           break;
         }
