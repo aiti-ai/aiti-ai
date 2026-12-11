@@ -84,6 +84,9 @@ export default function register(ctx: Record<string, unknown>) {
     },
   });
 
+  // Entry points: the top-bar button and the App Center (the command catalog).
+  // Deliberately NOT the sidebar's bottom row — that row already carries the
+  // built-in quick actions and one more icon crowds it (user decision, 2026-12-11).
   registerItems?.("toolbar", [{
     id: "hotkeys-open",
     render: () => ToolbarButton(),
@@ -91,19 +94,6 @@ export default function register(ctx: Record<string, unknown>) {
       icon: "icons/key-round.svg",
       label: "i18n:ui.open.label",
       title: "i18n:ui.open.title",
-      onClick: openHotkeysPanel,
-    },
-  }]);
-
-  // The sidebar's bottom quick-action row (Models / Skills / Settings / Extensions):
-  // the natural one-click home for the shortcut manager.
-  registerItems?.("sidebarFooter", [{
-    id: "hotkeys-open-footer",
-    render: () => ToolbarButton(),
-    meta: {
-      label: "i18n:ui.open.label",
-      title: "i18n:ui.open.title",
-      icon: "icons/key-round.svg",
       onClick: openHotkeysPanel,
     },
   }]);
