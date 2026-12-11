@@ -1,0 +1,96 @@
+import { __setCtx, t } from "./host-shim";
+import { HotkeysPanel } from "./panel";
+import { closePanel, openFloat } from "@aiti-ai/ext-shared/ext-float-dock-lite";
+
+/** The panel's identity in the float dock (one instance, rememberable position). */
+export const PANEL_KEY = "aiti-hotkeys:panel";
+
+export function openHotkeysPanel(): void {
+  openFloat(PANEL_KEY);
+}
+
+export function closeHotkeysPanel(): void {
+  closePanel(PANEL_KEY);
+}
+
+/** The toolbar button: a keyboard glyph, host styling (32px, hover tint, no border). */
+function ToolbarButton() {
+  return (
+    <button
+      type="button"
+      title={t("ui.open.title")}
+      aria-label={t("ui.open.label")}
+      onClick={openHotkeysPanel}
+      style={{
+        display: "inline-flex", alignItems: "center", justifyContent: "center",
+        width: 32, height: 32, padding: 0, background: "none",
+        border: "none", borderRadius: 9, color: "var(--text-muted)", cursor: "pointer",
+      }}
+    >
+      <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+        <rect x="2" y="6" width="20" height="12" rx="3" />
+        <path d="M6 10h.01M10 10h.01M14 10h.01M18 10h.01M8 14h8" />
+      </svg>
+    </button>
+  );
+}
+
+/**
+ * The manager's client half.
+ *
+ * The keyboard itself belongs to the host registry (`lib/ext/keybindings*`):
+ * this bundle only reads the effective table, edits the user layer and asks the
+ * host to save it. No keydown listener lives here — otherwise two dispatchers
+ * would compete for the same keys.
+ */
+export default function register(ctx: Record<string, unknown>) {
+  __setCtx(ctx);
+
+  const registerItems = ctx.registerItems as
+    | ((slot: string, items: Array<{ id: string; render?: () => unknown; meta?: Record<string, unknown>; feature?: string }>) => void)
+    | undefined;
+
+  registerItems?.("dialogs", [{
+    id: "hotkeys-panel",
+    render: () => HotkeysPanel(),
+    meta: { open: openHotkeysPanel },
+  }]);
+
+  registerItems?.("toolbar", [{
+    id: "hotkeys-open",
+    render: () => ToolbarButton(),
+    meta: {
+      icon: "icons/key-round.svg",
+      label: "i18n:ui.open.label",
+      title: "i18n:ui.open.title",
+      onClick: openHotkeysPanel,
+    },
+  }]);
+
+  // The sidebar's bottom quick-action row (Models / Skills / Settings / Extensions):
+  // the natural one-click home for the shortcut manager.
+  registerItems?.("sidebarFooter", [{
+    id: "hotkeys-open-footer",
+    render: () => ToolbarButton(),
+    meta: {
+      label: "i18n:ui.open.label",
+      title: "i18n:ui.open.title",
+      icon: "icons/key-round.svg",
+      onClick: openHotkeysPanel,
+    },
+  }]);
+
+  registerItems?.("commands", [{
+    id: "hotkeys-open",
+    meta: {
+      label: "i18n:ui.open.label",
+      title: "i18n:ui.open.title",
+      category: "ui",
+      keywords: ["hotkeys", "keyboard", "shortcuts", "快捷键", "键位", "键盘"],
+      onClick: openHotkeysPanel,
+    },
+  }]);
+
+  // Keep the label translation reachable for older hosts that log it.
+  void t("ui.open.label");
+}

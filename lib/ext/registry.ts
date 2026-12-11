@@ -16,6 +16,7 @@ import type {
   ExtCoreApi,
   ExtDepResolution,
   ExtFeature,
+  ExtKeybindingDeclaration,
   ExtMiddlewareResult,
   ExtServerContext,
   ExtServerHooks,
@@ -30,7 +31,7 @@ import { registerDynamicUsageAdapter, unregisterDynamicUsageAdapter, unregisterD
 import { dataRoot, extensionsRoot, bundledExtensionsRoot, devExtensionsRoot, extraExtensionsRoots } from "./data-dir.ts";
 import { loadExtensionFromDir, loadExtensionFromEntry, hostSharedLayerDir, scanExtensionDirs, compareExtVersions, snapshotJitiCache, countRetranspiled, readExtIconFile } from "./loader.ts";
 import type { PiPluginScanOptions, PiPluginScanResult } from "./pi-plugin-tier.ts";
-import { readPiWebManifest, readProtocolDeclaration } from "./pi-web-manifest.ts";
+import { parseKeybindingDeclarations, readPiWebManifest, readProtocolDeclaration } from "./pi-web-manifest.ts";
 import { healCandidate, syncSharedLayerFromRepo } from "./shared-layer-heal.ts";
 import { bundledReconcileFailure, readBundledReconcileStatus } from "./bundled-reconcile.ts";
 import { extProtocolInfo, EXT_PROTOCOL_VERSION, EXT_PROTOCOL_MIN_MAJOR, EXT_PROTOCOL_STRICT_BLOCKED, type ExtProtocolInfo } from "./protocol.ts";
@@ -193,7 +194,7 @@ function readLocaleMap(value: unknown): Record<string, string> | undefined {
 }
 
 /** Read an extension directory's package.json without executing code (disabled entries still get name/version/deps/source URL). */
-function readPackageInfo(dir?: string): { name?: string; version?: string; displayNameI18n?: Record<string, string>; description?: string; descriptionI18n?: Record<string, string>; dependencies?: string[]; homepage?: string; soul?: string; soulI18n?: Record<string, string>; protocol?: string } {
+function readPackageInfo(dir?: string): { name?: string; version?: string; displayNameI18n?: Record<string, string>; description?: string; descriptionI18n?: Record<string, string>; dependencies?: string[]; homepage?: string; soul?: string; soulI18n?: Record<string, string>; protocol?: string; keybindings?: ExtKeybindingDeclaration[] } {
   if (!dir) return {};
   try {
     const p = join(dir, "package.json");
@@ -211,6 +212,7 @@ function readPackageInfo(dir?: string): { name?: string; version?: string; displ
       displayNameI18n?: unknown;
       descriptionI18n?: unknown;
       aitiExtProtocol?: unknown;
+      piWeb?: { keybindings?: unknown } & Record<string, unknown>;
     };
     // homepage → url → repository (string or {url}), in descending priority.
     const repoUrl = typeof parsed.repository === "string"
@@ -237,6 +239,14 @@ function readPackageInfo(dir?: string): { name?: string; version?: string; displ
       // Optional per-locale tagline overrides ({"en": "…", "zh-TW": "…"}); the bare `soul` stays the
       // default/fallback so the package metadata remains single-valued for docs sync and npm consumers.
       soulI18n: readLocaleMap(parsed.soulI18n),
+      // Default keybindings declared in package.json (additive protocol 1.0 field):
+      // shape-validated here so the manifest never carries junk; the chord grammar
+      // is checked on the client with the same code the editor uses.
+      ...(() => {
+        const declared = parseKeybindingDeclarations((parsed as { piWeb?: { keybindings?: unknown } }).piWeb?.keybindings);
+        for (const message of declared.diagnostics) console.warn(`[ext] ${dir}: ${message}`);
+        return declared.bindings.length ? { keybindings: declared.bindings } : {};
+      })(),
       // raw protocol declaration: piWeb.protocol first, legacy aitiExtProtocol fallback
       // (string validation left to extProtocolInfo — non-string types count as invalid)
       protocol: readProtocolDeclaration(parsed),
@@ -917,6 +927,12 @@ export class ExtRegistryImpl {
           this.errors.set(id, "no extension entry (index.ts / single script)");
           continue;
         }
+        // Default keybindings: package.json `piWeb.keybindings` is the declarative
+        // route (the entry may declare them instead; the entry wins when both exist).
+        if (!ext.keybindings?.length) {
+          const fromPackage = readPackageInfo(packageRoot ?? dir).keybindings;
+          if (fromPackage?.length) ext.keybindings = fromPackage;
+        }
         if (ext.id !== id) {
           this.errors.set(id, source === "pi-plugin"
             ? `entry id "${ext.id}" does not match the declared piWeb id "${id}"`
@@ -1421,6 +1437,9 @@ export class ExtRegistryImpl {
         ...(e.ext.optionalDependsOn?.length ? { optionalDependsOn: [...e.ext.optionalDependsOn] } : {}),
         ...(e.ext.provides?.length ? { provides: [...e.ext.provides] } : {}),
         ...(e.ext.takeover?.length ? { takeover: [...e.ext.takeover] } : {}),
+        // Default keybindings (shape-validated at load; null when none — the client
+        // registry then has nothing from this extension).
+        ...(e.ext.keybindings?.length ? { keybindings: e.ext.keybindings } : { keybindings: null }),
         // Feature state (managed by the extension manager): fetched together when
         // the host client loads; extensions read the shared store only, no separate requests
         features: e.ext.features?.length ? e.ext.features.map((f) => ({ id: f.id, type: f.type, label: f.label, ...(f.description ? { description: f.description } : {}), placeholder: f.placeholder, ...(f.category ? { category: f.category } : {}), enabled: this.featureEnabled(e.id, f.id), ...(f.type === "string" || f.type === "textlist" ? { value: String(this.featureValue(e.id, f.id)) } : {}) })) : null,

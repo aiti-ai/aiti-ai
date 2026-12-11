@@ -88,6 +88,17 @@ import {
 } from "./ext-client-loader.ts";
 import type { PiWebBootGraph } from "@/lib/ext/client-modules";
 import { notifyExtBootSettled as notifyBootSignal, settleEventBusDeployed } from "@/lib/ext-boot-signal";
+import {
+  getKeybindingSnapshot,
+  getUserBindings,
+  previewChord,
+  registerRuntimeKeybinding,
+  setKeybindingSources,
+  subscribeKeybindings,
+} from "@/lib/ext/keybindings-runtime";
+import { loadUserKeybindings, saveUserKeybindings } from "@/lib/ext/keybindings-sync";
+import { getContextSnapshot, getContextValue, setContextValue, subscribeContexts, type ContextValue } from "@/lib/ext/contexts";
+import { listKeyActions, runKeyAction, subscribeKeyActions, registerKeyAction, type KeyAction } from "@/lib/ext/actions";
 import { renderExtItemIcon } from "./ExtItemIcon.tsx";
 
 /** The register(ctx) surface handed to a client bundle. */
@@ -200,6 +211,30 @@ export interface ExtClientContext {
   getExtService?<T>(key: string): T | undefined;
   /** Subscribes to client service up/down (provider materialize/unload). Returns an unsubscribe function. */
   onExtServiceChange?(cb: (key: string, phase: "up" | "down") => void): () => void;
+  /**
+   * Shortcut registry — actions (this extension's ids are forced to
+   * `ext.<id>.`): `define` returns a disposer. `run` executes any action.
+   * Bindings: `register` adds a runtime binding (returns a disposer);
+   * `snapshot`/`subscribe` read the effective table (what the manager shows).
+   */
+  actions?: {
+    define(action: { id: string; title: string; category?: string[]; when?: string; public?: boolean; run: (context: { event?: KeyboardEvent; args?: unknown }) => unknown }): () => void;
+    run(id: string): Promise<boolean>;
+    list(): Array<{ id: string; title: string; category: string[]; owner: string; public: boolean; when?: string }>;
+    subscribe(cb: () => void): () => void;
+  };
+  keybindings?: {
+    register(declaration: { command: string; key?: string; mac?: string; win?: string; linux?: string; when?: string; repeat?: boolean; title?: string }): () => void;
+    snapshot(): unknown;
+    subscribe(cb: () => void): () => void;
+  };
+  /** `when` context values. Extension keys are prefixed `ext.<id>.` automatically. */
+  contexts?: {
+    set(key: string, value: boolean | string | number | undefined): void;
+    get(key: string): boolean | string | number | undefined;
+    snapshot(): Record<string, boolean | string | number>;
+    subscribe(cb: () => void): () => void;
+  };
   /** Opens a file tab (host public API, synchronous call; returns void/Promise) */
   openFile?(path: string, fileName?: string, options?: OpenFileOptions): void | Promise<void>;
   /** Opens a folder tab (right-panel FolderViewer; display-only, does not change cwd) */
@@ -343,6 +378,33 @@ export function onExtClientServiceChange(cb: (key: string, phase: ExtServicePhas
   return () => { extServiceListeners.delete(cb); };
 }
 
+// ── Host-provided shortcut services (read/act surfaces for extensions; the
+//    manager panel is one consumer). Registered once at module load: this
+//    module is imported by every page that shows the app shell. ──
+registerExtClientService("pi-web", "pi-web.keybindings", {
+  /** The effective binding table (resolved layers, conflicts, errors). */
+  snapshot: () => getKeybindingSnapshot(),
+  subscribe: (cb: () => void) => subscribeKeybindings(cb),
+  /** The user layer as stored (what the manager panel edits). */
+  document: () => getUserBindings(),
+  /** A spec's signature on this platform (null when it does not parse). */
+  preview: (spec: string) => previewChord(spec),
+  /** Re-reads the user file (after an import from another page). */
+  load: () => loadUserKeybindings(),
+  /** Writes the user layer; resolves to the validator's verdict. */
+  save: (doc: unknown) => saveUserKeybindings(doc as Parameters<typeof saveUserKeybindings>[0]),
+});
+registerExtClientService("pi-web", "pi-web.contexts", {
+  get: (key: string) => getContextValue(key),
+  snapshot: () => getContextSnapshot(),
+  subscribe: (cb: () => void) => subscribeContexts(cb),
+});
+registerExtClientService("pi-web", "pi-web.actions", {
+  run: (id: string) => runKeyAction(id),
+  list: () => listKeyActions(),
+  subscribe: (cb: () => void) => subscribeKeyActions(cb),
+});
+
 /** Chat send handler store (the single outlet for extension ctx.sendChatMessage; registered when ChatInput mounts) */
 type ChatSendHandler = (text: string, mode: "steer" | "followUp" | "queue", images?: { data: string; mimeType: string }[]) => void;
 let chatSendHandler: ChatSendHandler | null = null;
@@ -386,6 +448,20 @@ interface ManifestExt {
   ui: (ExtUiStaticSlots & { i18n?: Record<string, Record<string, string>>; provides?: string[]; clientImmediately?: boolean; prefetchOnIdle?: boolean }) | null;
   icon?: string | null;
   features?: { id: string; type?: "boolean" | "string" | "textlist"; label?: string; placeholder?: string; enabled: boolean; value?: string }[] | null;
+  /** Default keybindings declared by the extension (package.json or entry); the registry stacks them under the user layer. */
+  keybindings?: BindingDeclarationLike[] | null;
+}
+
+/** The declaration shape the server validates and hands over (structurally keybindings.ts' BindingDeclaration). */
+interface BindingDeclarationLike {
+  command: string;
+  key?: string;
+  mac?: string;
+  win?: string;
+  linux?: string;
+  when?: string;
+  repeat?: boolean;
+  title?: string;
 }
 
 interface ManifestData {
@@ -642,6 +718,25 @@ function makeClientContext(ext: ManifestExt): ExtClientContext {
     registerExtService: (key, impl) => registerExtClientService(ext.id, key, impl),
     getExtService: (key) => getExtClientService(key),
     onExtServiceChange: (cb) => onExtClientServiceChange(cb),
+    // Shortcut registry (per-extension facades: the owner is this extension, so
+    // ids and context keys are prefixed and cannot impersonate another one).
+    actions: {
+      define: (action) => registerKeyAction(ext.id, action as KeyAction),
+      run: (id) => runKeyAction(id),
+      list: () => listKeyActions().map(({ id, title, category, owner, public: isPublic, when }) => ({ id, title, category, owner, public: isPublic, when })),
+      subscribe: (cb) => subscribeKeyActions(cb),
+    },
+    keybindings: {
+      register: (declaration) => registerRuntimeKeybinding(ext.id, declaration),
+      snapshot: () => getKeybindingSnapshot(),
+      subscribe: (cb) => subscribeKeybindings(cb),
+    },
+    contexts: {
+      set: (key, value) => setContextValue(`ext.${ext.id}.${key}`, value as ContextValue | undefined),
+      get: (key) => getContextValue(key),
+      snapshot: () => getContextSnapshot(),
+      subscribe: (cb) => subscribeContexts(cb),
+    },
     getFeatures: () => getExtFeaturesOf(ext.id),
     onFeatureChange: (cb) => subscribeExtFeatures(cb),
     // Host public API (AppShell registers the raw capabilities via registerHostApi; the fileName fallback adaptation lives in the framework layer)
@@ -690,6 +785,9 @@ export function ExtSlotsProvider({ children, serverSlotDeclarations }: { childre
   });
   useEffect(() => {
     void loadExtensions();
+    // The user's binding overrides live on the server; read them once per page
+    // (the registry falls back to the shipped defaults until they arrive).
+    void loadUserKeybindings();
     const unsub = subscribeExtUi(() => force((v) => v + 1));
     return unsub;
   }, []);
@@ -799,6 +897,14 @@ async function fetchManifestData(): Promise<ManifestData | null> {
       }
     }
     registerExtMetas(metas);
+    // Default keybindings from every extension manifest: they land before any
+    // bundle is fetched, so a shortcut works on the first frame. The registry
+    // keeps them under the runtime/user layers (see keybindings.ts).
+    setKeybindingSources({
+      ext: data.extensions
+        .filter((ext) => Array.isArray(ext.keybindings) && ext.keybindings.length > 0)
+        .map((ext) => ({ owner: ext.id, bindings: ext.keybindings ?? [] })),
+    });
     // Stable extension order (manifest listing order): registration completion
     // order is random due to the interleaved loading pipeline; slot display
     // order follows the manifest order (ext-ui-store.getExtUiItems sorting),
