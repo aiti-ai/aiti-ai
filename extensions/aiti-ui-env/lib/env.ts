@@ -1275,6 +1275,16 @@ async function spawnSurvivorPid(name: string, exe: string, args: string[], env: 
 export async function ensureHeadless(): Promise<boolean> {
   try {
     if (IS_WIN) {
+      // A TightVNC *service* is the recommended server on Windows: it follows the console
+      // session, so it can show the logon screen and the desktop. A portable winvnc can only
+      // capture the session it was started in (a service context has no desktop at all), so it
+      // is used only when no TightVNC install is present.
+      const tv = await win.winTightVncState();
+      if (tv.installed) {
+        const r = await win.winTightVncService("start");
+        winHeadlessLastError = r.ok ? null : { error: r.error };
+        return r.ok;
+      }
       const r = await win.winVncEnsure(configDir);
       winHeadlessLastError = r.ok ? null : { error: r.error, needPassword: r.needPassword };
       await sleep(500);
@@ -2416,6 +2426,48 @@ async function rfbPortOwner(port: number): Promise<string | null> {
   return null;
 }
 
+/** Windows VNC server inventory for the panel (null on other platforms).
+ *  `recommended` is tightvnc: only a *service* follows the console session and can therefore
+ *  show the logon screen; the portable winvnc is limited to the session it runs in. */
+export interface WinVncInfo {
+  recommended: "tightvnc";
+  tightvnc: { installed: boolean; path: string | null; service: "running" | "stopped" | "missing"; listening: boolean };
+  portable: { installed: boolean; path: string | null; running: boolean };
+  active: "tightvnc" | "ultravnc" | null;
+}
+
+export async function winVncInfo(): Promise<WinVncInfo | null> {
+  if (!IS_WIN) return null;
+  const tv = await win.winTightVncState();
+  const portablePath = win.findPortableWinVnc(configDir);
+  const selfPid = win.winVncSelfPid(configDir);
+  const tvActive = tv.installed && (tv.service === "running" || tv.listening);
+  return {
+    recommended: "tightvnc",
+    tightvnc: tv,
+    portable: { installed: !!portablePath, path: portablePath, running: !!selfPid },
+    active: tvActive ? "tightvnc" : (selfPid ? "ultravnc" : (tv.listening ? "tightvnc" : null)),
+  };
+}
+
+/** Start/stop the TightVNC service (Windows only). */
+export async function tightVncService(action: "start" | "stop", locale?: string | null): Promise<{ ok: boolean; error?: string; state: string }> {
+  if (!IS_WIN) return { ok: false, error: tr(locale, "srv.win.tvnc.windows-only"), state: "missing" };
+  return win.winTightVncService(action);
+}
+
+/** Install TightVNC as a Windows service (password typed by the user; nothing is hardcoded). */
+export async function installTightVnc(password: string, locale?: string | null): Promise<{ ok: boolean; log?: string; error?: string; needPassword?: boolean; winVnc?: WinVncInfo | null }> {
+  if (!IS_WIN) return { ok: false, error: tr(locale, "srv.win.tvnc.windows-only") };
+  const p = String(password ?? "").trim().slice(0, 8);
+  if (!p) return { ok: false, needPassword: true, error: tr(locale, "srv.win.tvnc.need-password") };
+  const r = await win.winInstallTightVnc(p, { configDir, locale });
+  // Remember the password locally so the RFB handshake probe can verify the screen
+  // (the VNC server itself still authenticates the viewer; the bridge never answers auth).
+  if (r.ok) { try { win.winVncPasswordSet(configDir, p); } catch { /* keep going */ } }
+  return { ...r, needPassword: r.needPassword, winVnc: await winVncInfo() };
+}
+
 /** 服务端直读/直写不可用时的诊断文案：说清目标是什么、为什么不行、可用什么替代。 */
 async function clipboardUnavailable(inst: VncInstance, action: "read" | "write", locale?: string | null): Promise<string> {
   const owner = await rfbPortOwner(inst.rfbPort);
@@ -2593,8 +2645,11 @@ export async function installStatus(locale?: string | null): Promise<InstallStat
     const hasNovnc = !d.coreMissing.some((c) => c.bin === "novnc");
     const hasBridge = !d.coreMissing.some((c) => c.bin === "vnc-bridge");
     const winvncPortable = !d.coreMissing.some((c) => c.bin === "winvnc(便携)");
+    const tv = await win.winTightVncState();
     const tools: Record<string, boolean> = {
       node: true,
+      [tr(locale, "srv.dep.win.tightvnc")]: tv.installed,
+      [tr(locale, "srv.dep.win.tightvnc-service")]: tv.service === "running",
       [tr(locale, "srv.dep.win.winvnc(便携)")]: winvncPortable,
       // The system install is a mutually exclusive *alternative* to the portable build, not a
       // failed check: listing it as a red cross whenever the portable one exists read like a

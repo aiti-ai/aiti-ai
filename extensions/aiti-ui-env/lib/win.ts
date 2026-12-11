@@ -98,6 +98,168 @@ export async function winResolveBin(bin: string, extraDirs: string[] = []): Prom
 /** UltraVNC 便携包直链（uvnc.eu 官方；justget 兜底见 deps 安装） */
 export const ULTRAVNC_ZIP_URL = "https://uvnc.eu/download/1800/UltraVNC_1829.zip";
 
+/** TightVNC official installer (GPL build, signed by GlavSoft). Installed as a Windows service
+ *  it follows the console session, so it can show the logon screen and the desktop; a portable
+ *  winvnc can only capture the session it runs in (a service context has no desktop). */
+export const TIGHTVNC_MSI_URL = "https://www.tightvnc.com/download/2.8.84/tightvnc-2.8.84-gpl-setup-64bit.msi";
+const TIGHTVNC_SERVICE = "tvnserver";
+
+export type WinServiceState = "running" | "stopped" | "missing";
+
+function sleepMs(ms: number): Promise<void> { return new Promise((r) => setTimeout(r, ms)); }
+
+/** Raw service state code from `sc query` (-1 = not installed). Field names stay ASCII on
+ *  localized Windows and the numbers are stable: 1=stopped, 2=start_pending,
+ *  3=stop_pending, 4=running, 5..7=continue/pause. */
+async function scStateCode(name: string): Promise<number> {
+  const { out, code } = await winExec("sc", ["query", name], 6000);
+  if (code !== 0) return -1;
+  const m = /STATE\s*:\s*(\d+)/.exec(out);
+  return m ? Number(m[1]) : -1;
+}
+
+export async function winServiceState(name: string): Promise<WinServiceState> {
+  const n = await scStateCode(name);
+  if (n < 0) return "missing";
+  return n === 4 ? "running" : "stopped";
+}
+
+/** TightVNC server executable (Program Files install; the MSI puts it there). */
+export function findTightVnc(): string | null {
+  const pf = process.env["ProgramFiles"] || "C:\\Program Files";
+  const pf86 = process.env["ProgramFiles(x86)"] || "C:\\Program Files (x86)";
+  for (const p of [path.join(pf, "TightVNC", "tvnserver.exe"), path.join(pf86, "TightVNC", "tvnserver.exe")]) {
+    try { if (fs.existsSync(p)) return p; } catch { /* ignore */ }
+  }
+  return null;
+}
+
+export interface WinTightVncState {
+  installed: boolean;
+  path: string | null;
+  service: WinServiceState;
+  listening: boolean;
+}
+
+export async function winTightVncState(): Promise<WinTightVncState> {
+  const p = findTightVnc();
+  const [service, listening] = await Promise.all([winServiceState(TIGHTVNC_SERVICE), winPortListening(5900)]);
+  return { installed: !!p, path: p, service, listening };
+}
+
+/** Wait until the service reaches `want` state code (bounded; stop_pending must pass first). */
+async function winWaitServiceState(want: number, tries: number): Promise<boolean> {
+  for (let i = 0; i < tries; i++) {
+    if ((await scStateCode(TIGHTVNC_SERVICE)) === want) return true;
+    await sleepMs(250);
+  }
+  return false;
+}
+
+/** Restart the TightVNC service so a freshly written registry password takes effect.
+ *  The stop must be *complete* before the start: issuing start while the service is still
+ *  stop_pending fails with ERROR_SERVICE_CANNOT_ACCEPT_CTRL and leaves it down. */
+async function winRestartTightVnc(): Promise<boolean> {
+  await winExec("sc", ["stop", TIGHTVNC_SERVICE], 20000);
+  await winWaitServiceState(1, 60);            // 15s: an active client can delay the stop
+  for (let attempt = 0; attempt < 3; attempt++) {
+    await winExec("sc", ["start", TIGHTVNC_SERVICE], 25000);
+    for (let i = 0; i < 20; i++) {
+      await sleepMs(400);
+      if ((await scStateCode(TIGHTVNC_SERVICE)) === 4 && await winPortListening(5900)) return true;
+    }
+  }
+  return false;
+}
+
+/** Write the TightVNC auth password (HKLM registry, standard VNC DES key) and restart the
+ *  service. The password always comes from the caller (the user types it) — never a constant. */
+export async function winTightVncSetPassword(pw: string): Promise<{ ok: boolean; error?: string }> {
+  const p = String(pw ?? "").trim().slice(0, 8);
+  if (!p) return { ok: false, error: "empty password" };
+  const r = await winSetRegistryVncPassword([
+    "HKLM:\\SOFTWARE\\TightVNC\\Server",
+    "HKLM:\\SOFTWARE\\WOW6432Node\\TightVNC\\Server",
+  ], "Password", p, "E8 4A D6 60 C4 72 1A E0"); // TightVNC = the same DES key family as UltraVNC
+  if (!r.ok) return r;
+  if ((await winServiceState(TIGHTVNC_SERVICE)) !== "missing") {
+    const up = await winRestartTightVnc();
+    if (!up) return { ok: false, error: "service restarted but 5900 is not listening" };
+  }
+  return { ok: true };
+}
+
+export async function winTightVncService(action: "start" | "stop"): Promise<{ ok: boolean; error?: string; state: WinServiceState }> {
+  if ((await winServiceState(TIGHTVNC_SERVICE)) === "missing") {
+    return { ok: false, error: tr("zh-CN", "srv.win.tvnc.not-installed"), state: "missing" };
+  }
+  await winExec("sc", [action, TIGHTVNC_SERVICE], 25000);
+  for (let i = 0; i < 40; i++) {
+    await sleepMs(300);
+    const n = await scStateCode(TIGHTVNC_SERVICE);
+    if (action === "start" ? (n === 4 && await winPortListening(5900)) : n === 1) {
+      return { ok: true, state: await winServiceState(TIGHTVNC_SERVICE) };
+    }
+  }
+  return { ok: false, error: tr("zh-CN", "srv.win.tvnc.service-timeout"), state: await winServiceState(TIGHTVNC_SERVICE) };
+}
+
+/** Download + install TightVNC as a Windows service, then set the user-supplied password.
+ *  The installer is signature-checked before it runs; the password never goes through the
+ *  command line (it is written to the registry afterwards), so it does not end up in the
+ *  process list or the msiexec log. */
+export async function winInstallTightVnc(pw: string, opts: { configDir: string; locale?: string | null }): Promise<{ ok: boolean; log?: string; error?: string; needPassword?: boolean }> {
+  const locale = opts.locale;
+  const p = String(pw ?? "").trim().slice(0, 8);
+  if (!p) return { ok: false, needPassword: true, error: tr(locale, "srv.win.tvnc.need-password") };
+  const existing = findTightVnc();
+  if (existing) {
+    const s = await winTightVncSetPassword(p);
+    if (!s.ok) return { ok: false, error: s.error };
+    return { ok: true, log: tr(locale, "srv.win.tvnc.already", { path: existing }) };
+  }
+  const msi = cachePath(opts.configDir, "tightvnc.msi");
+  const logPath = cachePath(opts.configDir, "logs", "tightvnc-install.log");
+  fs.mkdirSync(path.dirname(logPath), { recursive: true });
+  if (!fs.existsSync(msi) || fs.statSync(msi).size < 1024 * 1024) {
+    const r = await fetch(TIGHTVNC_MSI_URL, { redirect: "follow" });
+    if (!r.ok) return { ok: false, error: `download failed: HTTP ${r.status}` };
+    const buf = Buffer.from(await r.arrayBuffer());
+    if (buf.length < 1024 * 1024) return { ok: false, error: `downloaded ${buf.length} bytes — not an installer` };
+    fs.writeFileSync(msi, buf);
+  }
+  const sig = await winPwsh(`$s = Get-AuthenticodeSignature '${msi}'; if ($s.Status -eq 'Valid' -and $s.SignerCertificate.Subject -match 'GlavSoft') { 'OK' } else { 'BAD ' + $s.Status }`, 25000);
+  if (!sig.includes("OK")) return { ok: false, error: tr(locale, "srv.win.tvnc.bad-signature", { state: sig.trim().slice(0, 120) || "unknown" }) };
+  const args = [
+    "/i", msi, "/qn", "/norestart", "ADDLOCAL=Server",
+    "SET_USEVNCAUTHENTICATION=1", "VALUE_OF_USEVNCAUTHENTICATION=1",
+    "SET_PASSWORD=0",                                   // password is written afterwards (never argv)
+    "SET_USECONTROLAUTHENTICATION=1", "VALUE_OF_USECONTROLAUTHENTICATION=0",
+    "SET_LOOPBACKONLY=1", "VALUE_OF_LOOPBACKONLY=1",
+    "SET_ALLOWLOOPBACK=1", "VALUE_OF_ALLOWLOOPBACK=1",
+    "SET_ACCEPTHTTPCONNECTIONS=1", "VALUE_OF_ACCEPTHTTPCONNECTIONS=0",
+    "SET_RFBPORT=1", "VALUE_OF_RFBPORT=5900",
+    "SET_RUNCONTROLINTERFACE=1", "VALUE_OF_RUNCONTROLINTERFACE=0",
+    "/l*v", logPath,
+  ];
+  const { code } = await winExec("msiexec", args, 300000);
+  if (code !== 0 && code !== 3010) { // 3010 = installed, reboot recommended
+    let tail = "";
+    try { tail = fs.readFileSync(logPath, "utf8").slice(-1200); } catch { /* keep quiet */ }
+    return { ok: false, error: tr(locale, "srv.win.tvnc.msi-failed", { code }), log: tail };
+  }
+  const installed = findTightVnc();
+  if (!installed) return { ok: false, error: tr(locale, "srv.win.tvnc.missing-exe") };
+  const s = await winTightVncSetPassword(p);
+  if (!s.ok) return { ok: false, error: s.error };
+  const up = await winTightVncService("start");
+  return {
+    ok: up.ok && await winPortListening(5900),
+    log: tr(locale, "srv.win.tvnc.installed", { path: installed }),
+    error: up.ok ? undefined : (up.error || "service not running"),
+  };
+}
+
 /** 找自管便携 winvnc.exe：configDir/ultravnc → D:\apps\ultravnc → 其他已知便携位置；
  *  系统 Program Files 安装型由 findSystemWinVnc 单独探测（只复用不接管）。 */
 export function findPortableWinVnc(configDir: string): string | null {
@@ -264,9 +426,16 @@ export async function winResetVncPassword(
     const r = await winSetRegistryVncPassword([
       "HKLM:\\SOFTWARE\\TightVNC\\Server",
       "HKLM:\\SOFTWARE\\WOW6432Node\\TightVNC\\Server",
-    ], "Password", p, "17 52 6B 06 23 4E 58 07"); // TightVNC 走标准 VNC 钥匙
-    if (r.ok) applied.push(tr(locale, "srv.winpwd.registry-applied", { kind: "TightVNC", path: sys.path }));
-    else errors.push(tr(locale, "srv.winpwd.registry-failed", { kind: "TightVNC", detail: r.error || tr(locale, "srv.winpwd.admin-hint") }));
+    ], "Password", p, "E8 4A D6 60 C4 72 1A E0"); // same .NET key as the UltraVNC ini (see below)
+    if (r.ok) {
+      applied.push(tr(locale, "srv.winpwd.registry-applied", { kind: "TightVNC", path: sys.path }));
+      // The service caches its config at start: restart so the new password is live now
+      // (otherwise the user has to know to restart it themselves).
+      const up = await winRestartTightVnc();
+      if (!up) errors.push(tr(locale, "srv.win.tvnc.service-timeout"));
+    } else {
+      errors.push(tr(locale, "srv.winpwd.registry-failed", { kind: "TightVNC", detail: r.error || tr(locale, "srv.winpwd.admin-hint") }));
+    }
   }
 
   if (!portable && !sys) {
@@ -277,6 +446,10 @@ export async function winResetVncPassword(
 
 /** 写 HKLM 注册表 VNC 密码（REG_BINARY 8 字节）：DES 在 PowerShell/.NET 里算（不在 JS 侧自实现 DES）。
  *  keyHex = VNC 存储钥匙的 hex（UltraVNC 自有 / 标准 vncpasswd 各不相同）。 */
+// The stored value is DES-encrypted with the *bit-reversed* form of the classic VNC fixed key
+// (17 52 6B 06 23 4E 58 07), i.e. E8 4A D6 60 C4 72 1A E0 as a .NET/OpenSSL key. Using the
+// classic bytes directly writes a value the server cannot decrypt — the password then never
+// matches and every viewer fails auth (verified against TightVNC 2.8.84).
 async function winSetRegistryVncPassword(paths: string[], name: string, pw: string, keyHex: string): Promise<{ ok: boolean; error?: string }> {
   const key = keyHex.split(/\s+/).map((h) => "0x" + h).join(",");
   const ps = [

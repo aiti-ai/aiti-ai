@@ -77,6 +77,10 @@ export interface UiPromptOptions {
   placeholder?: string;
   /** Disable the OK button when the input is empty (default false: empty-string confirm allowed) */
   required?: boolean;
+  /** Mask the input (passwords / secrets): rendered as <input type=password> with autocomplete off. */
+  inputType?: "text" | "password";
+  /** Hard cap on the typed length (e.g. VNC auth passwords are at most 8 characters). */
+  maxLength?: number;
 }
 
 /** Fallback stacking tier (top-level body div when showModal is unavailable): must sit above
@@ -282,7 +286,9 @@ function buildBody(panel: HTMLDivElement, spec: PendingSpec, finish: (v: unknown
   let input: HTMLInputElement | null = null;
   if (spec.kind === "prompt") {
     input = document.createElement("input");
-    input.type = "text";
+    input.type = o.inputType === "password" ? "password" : "text";
+    if (o.inputType === "password") input.autocomplete = "new-password";
+    if (o.maxLength) input.maxLength = Number(o.maxLength);
     input.value = typeof o.value === "string" ? o.value : "";
     if (o.placeholder) input.placeholder = String(o.placeholder);
     input.style.cssText =
