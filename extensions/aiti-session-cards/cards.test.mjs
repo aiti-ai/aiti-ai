@@ -274,7 +274,7 @@ test("tool_auth 卡：声明模式 → 全部允许 = accept+permissionMode；�
     capability: "respondInteraction", toolName: "Bash", input: { command: "ls" },
     permissionMode: "default", permissionModes: MODES,
   });
-  assert.match(text, /会话权限：\s*Default/);
+  assert.match(text, /会话权限：\s*默认/);
   const allowAll = buttons.find((b) => b.label.includes("全部允许"));
   assert.ok(allowAll, "信任档可切时必须给出一键放行");
   await allowAll.onClick();
@@ -284,7 +284,7 @@ test("tool_auth 卡：声明模式 → 全部允许 = accept+permissionMode；�
   // silently change a session-wide setting).
   const picker = buttons.find((b) => b.label === "切换模式");
   assert.ok(picker);
-  assert.equal(buttons.filter((b) => b.label === "Bypass").length, 0);
+  assert.equal(buttons.filter((b) => b.label === "绕过权限").length, 0);
 });
 
 test("permission 卡：声明模式 → 全部允许回传协议 allow optionId（ACP 无 optionId 会退化成取消）", async (t) => {
@@ -314,6 +314,6 @@ test("permission 卡：已是信任档 → 不再给「全部允许」（没有�
     toolName: "Bash", input: { command: "ls" },
     permissionMode: "bypassPermissions", permissionModes: MODES,
   });
-  assert.match(text, /会话权限：\s*Bypass/);
+  assert.match(text, /会话权限：\s*绕过权限/);
   assert.equal(buttons.filter((b) => b.label.includes("全部允许")).length, 0);
 });
