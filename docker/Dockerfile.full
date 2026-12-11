@@ -122,7 +122,7 @@ RUN set -eux; \
     # gitee upload scanner rejects it, so it races github.com + the accelerators only)
     dl /tmp/frpc.tar.gz "https://github.com/fatedier/frp/releases/download/v0.61.1/frp_0.61.1_linux-${farch}.tar.gz" "" 300000 \
       || echo "[full] WARN frpc download failed (optional)"; \
-    (tar -xzf /tmp/frpc.tar.gz -C /tmp "frp_0.61.1_linux_${garch_f}/frpc" \
+    (tar -xzf /tmp/frpc.tar.gz -C /tmp "frp_0.61.1_linux_${farch}/frpc" \
       && mv "/tmp/frp_0.61.1_linux_${farch}/frpc" /usr/local/bin/frpc && chmod +x /usr/local/bin/frpc) || true; \
     rm -rf /tmp/frpc.tar.gz "/tmp/frp_0.61.1_linux_${farch}"; \
     rm -f /usr/local/bin/.justget-* /tmp/.justget-* 2>/dev/null || true; \
