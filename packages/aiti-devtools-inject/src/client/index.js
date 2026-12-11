@@ -1200,17 +1200,19 @@
       var _pl = serialize(el, { attrs: 1, xpath: 1, text: 1, computed: 1, framework: 1, pick: 1, html: 1 });
       // React 19.2+: chunk location → async sourcemap resolution for exact source file+line; post after resolving (preview/open-file use real paths)
       var _fw = _pl && _pl.framework;
+      // Post immediately so the pick dialog opens at once; the sourcemap lookup (a network
+      // round trip) refines the file:line afterwards as an update, never as a blocker.
+      post({ type: 'dbg_element_selected', payload: _pl });
       if (_fw && (_fw.react19Chunk || _fw.usedAtChunk)) {
         resolveFrameworkLoc(_fw).then(function (fw) {
           if (fw && _pl) {
             _pl.framework = fw;
             _pl.file = fw.file; _pl.line = fw.line; _pl.usedAt = fw.usedAt; // sync to top level (the display layer prefers framework.file; keep consistent)
+            _pl.resolvedUpdate = true;
+            post({ type: 'dbg_element_selected', payload: _pl });
           }
-          post({ type: 'dbg_element_selected', payload: _pl });
         });
-        return;
       }
-      post({ type: 'dbg_element_selected', payload: _pl });
     }
 
     // ---------- Page speed/blocking options (dbg_set_options; independent of the Inspector, persists after exit) ----------

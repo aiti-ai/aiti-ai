@@ -24,6 +24,9 @@ function loadEsbuild() {
   process.exit(1);
 }
 const esbuild = loadEsbuild();
+// Minified by default: this bundle is injected into every page, so parse/compile time is
+// paid on every load. AITI_INJECT_NO_MINIFY=1 keeps readable output for debugging.
+const MINIFY = process.env.AITI_INJECT_NO_MINIFY !== "1";
 const outfile = process.argv[2] ? resolve(process.argv[2]) : resolve(root, "dist/aiti-launcher.js");
 
 // 与 vite dbgClientPlugin 相同的 client 打包（iife 单文件字符串）
@@ -32,7 +35,7 @@ const clientResult = esbuild.buildSync({
   bundle: true,
   format: "iife",
   write: false,
-  minify: false,
+  minify: MINIFY,
   charset: "utf8",
   target: "es2017",
   logLevel: "error",
@@ -44,6 +47,7 @@ await esbuild.build({
   bundle: true,
   format: "iife",
   outfile,
+  minify: MINIFY,
   charset: "utf8",
   target: "es2017",
   logLevel: "info",
