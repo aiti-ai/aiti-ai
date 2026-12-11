@@ -1290,14 +1290,16 @@ export function SessionDisplayPicker(props: { sessionId?: string | null; isMobil
   }
 
   if (!sessionId || supported !== true) return null;
-  const label = current === "default" ? t("跟随默认") : ":" + current;
+  const defaultNum = displays.find((d: any) => d.isDefault)?.num;
+  const mode: "auto" | "sys" | "virtual" = current === "default" ? "auto" : (defaultNum !== undefined && current === Number(defaultNum) ? "sys" : "virtual");
+  const color = mode === "auto" ? "#94a3b8" : mode === "sys" ? "#22c55e" : "#a5b4fc";
+  const label = mode === "auto" ? t("跟随默认") : mode === "sys" ? t("系统屏") + " :" + current : ":" + current;
   return (
     <span style={{ position: "relative", display: "inline-flex" }}>
-      <button ref={btnRef} type="button" data-session-display="1" onClick={toggle}
+      <button ref={btnRef} type="button" data-session-display="1" data-session-display-mode={mode} onClick={toggle}
         aria-label={t("会话显示环境")} title={t("会话显示环境") + " · " + label}
-        style={{ width: 32, height: 32, borderRadius: 7, border: "1px solid " + C.border, background: C.panel2, color: C.text, cursor: "pointer", display: "inline-flex", alignItems: "center", justifyContent: "center", gap: 1, position: "relative", flexShrink: 0 }}>
-        <Ic size={14} paths={ICONS.monitor} />
-        <span style={{ fontSize: 8, color: "#a5b4fc", lineHeight: 1 }}>{current === "default" ? "auto" : ":" + current}</span>
+        style={{ width: 32, height: 32, borderRadius: 7, border: "1px solid " + color + "66", background: color + "1f", color, cursor: "pointer", display: "inline-flex", alignItems: "center", justifyContent: "center", position: "relative", flexShrink: 0 }}>
+        <Ic size={15} paths={ICONS.monitor} />
       </button>
       {open ? (
         <>
@@ -1309,10 +1311,10 @@ export function SessionDisplayPicker(props: { sessionId?: string | null; isMobil
               {t("跟随默认")}
             </button>
             {displays.map((d: any) => (
-              <button key={d.num} onClick={() => void choose(d.isDefault ? "default" : Number(d.num))} disabled={busy || !d.running}
+              <button key={d.num} onClick={() => void choose(Number(d.num))} disabled={busy || !d.running}
                 title={d.running ? "" : t("未启动")}
                 style={{ ...btn(), width: "100%", textAlign: "left", marginBottom: 3, opacity: d.running ? 1 : 0.45, ...(current === Number(d.num) ? { color: "#a5b4fc", borderColor: "rgba(99,102,241,0.45)" } : {}) }}>
-                {":" + d.num + (d.label ? " · " + d.label : "") + (d.vnc ? "" : "")}
+                {":" + d.num + (d.isDefault ? " · " + t("系统屏") : d.label ? " · " + d.label : "")}
               </button>
             ))}
             <button onClick={() => void createAndChoose()} disabled={busy}
