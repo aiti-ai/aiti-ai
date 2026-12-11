@@ -208,6 +208,14 @@ export function previewKeybindings(user: UserBindingDeclaration[]): ResolvedBind
   return resolveKeybindings(state.platform, { ...state.sources, user }).bindings;
 }
 
+/**
+ * The bindings that are live right now: their `when` holds, their owner may bind
+ * them and their action exists. The cheat sheet lists exactly this.
+ */
+export function activeKeybindings(): ResolvedBinding[] {
+  return state.bindings.filter((binding) => !binding.block && isAvailable(binding));
+}
+
 /** The user layer as stored (what the manager edits). */
 export function getUserBindings(): { enabled: boolean; bindings: UserBindingDeclaration[] } {
   return {

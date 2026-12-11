@@ -19,11 +19,17 @@ export default {
     i18n: {
       en: {
         "kb.openModelSelector": "Select model",
+        "kb.help": "Shortcut cheat sheet (?)",
+        "ui.help.label": "Shortcut cheat sheet",
+        "ui.help.title": "Every shortcut that works right now",
         "ui.open.label": "Keyboard shortcuts",
         "ui.open.title": "Shortcut registry: rebind, disable and inspect every action",
       },
       "zh-CN": {
         "kb.openModelSelector": "选择模型",
+        "kb.help": "快捷键速查（?）",
+        "ui.help.label": "快捷键速查",
+        "ui.help.title": "当前可用的全部快捷键",
         "ui.open.label": "快捷键",
         "ui.open.title": "快捷键注册表：改键、停用、查看每个动作的键位",
       },
