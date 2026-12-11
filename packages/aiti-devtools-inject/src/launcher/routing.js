@@ -709,6 +709,12 @@ export function initRouting(ctx) {
         case 'dbg_element_selected': {
           var payload = m.payload;
           if (!payload) { ctx.addMsg('sys', t('No selectable element (blank page?)')); break; }
+          // Late sourcemap refinement of the element already shown: just refresh the preview
+          if (payload.resolvedUpdate && ctx.lastPayload && ctx.dialog && ctx.dialog.style.display !== 'none') {
+            ctx.lastPayload = payload;
+            try { ctx.renderPreview(payload); } catch (e) {}
+            break;
+          }
           ctx.lastPayload = payload;
           ctx.dTag.textContent = payload.tag + (payload.rect ? ' ' + payload.rect.w + '×' + payload.rect.h : '') +
             (payload.text ? ' “' + payload.text.trim().slice(0, 30) + '”' : '');
