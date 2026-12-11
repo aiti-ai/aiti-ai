@@ -62,7 +62,7 @@ export interface ExternalPlaceholder {
   name?: string;
   /** Original project cwd (used for header.cwd; the file is written under the encodeCwd(cwd) directory). */
   cwd: string;
-  /** Subagent placeholder: parent session file path (header.parentSession; used for badges/parent-child tree). */
+  /** Child placeholder (subagent or fork): parent session file path (header.parentSession; used for badges/parent-child tree). */
   parentSessionFile?: string;
   /** Pre-rebind new- provisional composite id (alias key): lets unmigrated browser ?session= URLs still resolve back to this session. */
   aliases?: string[];
@@ -192,7 +192,7 @@ export function ensurePlaceholder(input: {
   cwd?: string;
   name?: string;
   createdIso?: string;
-  /** Subagent placeholder: parent session file path (header.parentSession). Patched in when an existing placeholder lacks it. */
+  /** Child placeholder (subagent or fork): parent session file path (header.parentSession). Patched in when an existing placeholder lacks it. */
   parentSessionFile?: string;
   /**
    * Durable row identity override. External backends whose own id is a plain uuid
@@ -250,6 +250,93 @@ export function ensurePlaceholder(input: {
 }
 
 /**
+ * The name stored in an anchor file's session_info line. `read:false` = the
+ * file is missing/unreadable (self-heal territory), which is different from an
+ * anchor that just carries no name.
+ */
+function readAnchorName(p: ExternalPlaceholder): { read: boolean; name?: string } {
+  try {
+    for (const raw of readFileSync(p.path, "utf8").split("\n")) {
+      if (!raw.trim()) continue;
+      const parsed = JSON.parse(raw) as { type?: unknown; name?: unknown };
+      if (parsed.type === "session_info") {
+        return { read: true, name: typeof parsed.name === "string" ? parsed.name : undefined };
+      }
+    }
+    return { read: true };
+  } catch {
+    return { read: false };
+  }
+}
+
+/**
+ * A record's name when it is NOT the generated fallback. The file wins: the
+ * sessions PATCH route renames the anchor file without touching the registry.
+ */
+function specificName(p: ExternalPlaceholder): string | undefined {
+  const generated = displayName(p.agent, p.extId);
+  const fromFile = readAnchorName(p);
+  if (fromFile.name && fromFile.name !== generated) return fromFile.name;
+  if (p.name && p.name !== generated) return p.name;
+  return undefined;
+}
+
+/**
+ * Fill in the display name after the anchor was already written: a fresh
+ * session's placeholder is created at `session_backend_ready`, before any user
+ * message exists, so it carries the generated fallback. Once the first turn
+ * settles the message is known — patch the title, but only while the file still
+ * shows the generated name (a rename written by the sessions PATCH route, or an
+ * explicit title recorded at takeover, must win). No-op when there is no
+ * placeholder, no name, or a specific name already.
+ */
+export function autoNamePlaceholder(extId: string, name?: string): ExternalPlaceholder | undefined {
+  const trimmed = name?.trim();
+  if (!trimmed) return undefined;
+  const map = loadRegistry();
+  const p = map.get(extId);
+  if (!p || specificName(p)) return undefined;
+  const current = readAnchorName(p);
+  if (!current.read) return undefined; // unreadable anchor: ensurePlaceholder's self-heal owns repair
+  p.name = trimmed;
+  try { rewritePlaceholderFile(p); } catch { /* best-effort */ }
+  persistRegistry(map);
+  return p;
+}
+
+/**
+ * Fold `stale` into `keep` when one session ended up with two anchors (an older
+ * build wrote the provisional-keyed file while a resume wrote the real-keyed
+ * one). The record already under the real id is authoritative; the stale record
+ * only contributes what keep lacks: a specific title, unless keep's file shows
+ * one, and every key it answered to. The stale file goes to the trash and its
+ * registry keys are dropped — otherwise the session keeps listing twice.
+ */
+function mergePlaceholderRecords(
+  map: Map<string, ExternalPlaceholder>,
+  stale: ExternalPlaceholder,
+  keep: ExternalPlaceholder,
+  extraAliases: Array<string | undefined>,
+): { keep: ExternalPlaceholder; rewrite: boolean } {
+  const keepName = specificName(keep);
+  const adopted = keepName ? undefined : specificName(stale);
+  if (adopted) keep.name = adopted;
+  for (const alias of [...(stale.aliases ?? []), stale.extId, ...extraAliases]) {
+    if (alias && alias !== keep.extId) addAlias(keep, alias);
+  }
+  trashFileSync(stale.path);
+  for (const [key, rec] of map) {
+    if (rec === stale || rec.uuid === stale.uuid) map.delete(key);
+  }
+  map.set(keep.extId, keep);
+  for (const alias of keep.aliases ?? []) map.set(alias, keep);
+  // Rewrite only when the file cannot speak for keep: recreate a missing anchor,
+  // or record an adopted title (its file showed the generated name, so nothing
+  // user-written is lost).
+  return { keep, rewrite: !readAnchorName(keep).read || !!adopted };
+}
+
+/**
  * Placeholder key migration: when an external backend's lazy init exposes the
  * real native id (new- provisional → real chatId), the registry key and the
  * file header rebind with it. The old file name stays (uuid identity is
@@ -264,9 +351,24 @@ export function rebindPlaceholder(oldExtId: string, newExtId: string): ExternalP
   const map = loadRegistry();
   const p = map.get(oldExtId);
   if (!p || !newExtId || newExtId === oldExtId) return map.get(newExtId) ?? null;
+  const target = map.get(newExtId);
+  const previous = p.extId;
+  const earlier = previous !== oldExtId ? previous : undefined;
+  if (target && target !== p) {
+    // Both anchors exist: a resume already wrote the real-keyed placeholder,
+    // or an older build left the stale provisional one behind. Keep the record
+    // under the real id and fold the stale one into it.
+    const merged = mergePlaceholderRecords(map, p, target, [oldExtId, earlier]);
+    if (merged.rewrite) {
+      try { rewritePlaceholderFile(merged.keep); } catch { /* best-effort */ }
+    }
+    persistRegistry(map);
+    return merged.keep;
+  }
   p.extId = newExtId;
   map.set(newExtId, p);
   addAlias(p, oldExtId); // keep the old provisional key as an alias (aliases[] on the record, expanded back into map keys on load)
+  if (earlier) addAlias(p, earlier); // repeated rebind: never drop an earlier real key
   map.set(oldExtId, p);
   try { rewritePlaceholderFile(p); } catch { /* best-effort */ }
   persistRegistry(map);

@@ -33,6 +33,8 @@ export interface SessionInfo {
   isWorktree?: boolean;
   transient?: boolean;
   agent?: string;
+  /** 外部源能按自身格式改名（服务端合并行携带；claude-like custom-title）。 */
+  canRename?: boolean;
   /** 最近一次运行终态（宿主推导，见 pi-web lib/run-outcome.ts）：异常（failed/aborted/
    *  interrupted）才展示标记；completed 不占位；会话运行时以运行中指示优先。 */
   lastRun?: SessionLastRun;

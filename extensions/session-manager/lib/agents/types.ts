@@ -68,6 +68,13 @@ export interface AgentAdapter {
   readonly label: string;
   /** Why activation might fail before it starts (e.g. missing sqlcipher binary). */
   dependencyHint?: string;
+  /**
+   * Parser revision. Bump whenever parse() starts extracting a field that older
+   * index rows lack (e.g. claude-like custom-title names): a source whose stored
+   * epoch is behind the adapter's gets a forced full re-parse (syncExt reparseAll)
+   * instead of waiting for each artifact to change on disk. Absent = no epoch.
+   */
+  readonly parseEpoch?: number;
   roots(): string[];
   probe(): ExtSourceProbe | Promise<ExtSourceProbe>;
   list(): ExtSessionRef[] | Promise<ExtSessionRef[]>;
@@ -88,6 +95,8 @@ export interface AgentAdapter {
     remove?: boolean;
     /** putBack 已实现（快照写回源存储，remove 的逆）。 */
     putBack?: boolean;
+    /** renameSession 已实现（按源自身格式改名，CLI 重开仍可见）。 */
+    rename?: boolean;
     /** 删除粒度：artifact=整文件/目录移动级 | rows=库内行级 | api=远端调用 */
     granularity?: "artifact" | "rows" | "api";
   };
@@ -98,6 +107,9 @@ export interface AgentAdapter {
   removeSession?(ref: ExtSessionRef): void | Promise<void>;
   /** 快照原样写回源存储；恢复后 agent 自身必须能 resume。 */
   putBack?(sid: string, snap: { bytes: Buffer; layout: string }): void | Promise<void>;
+  /** 按源自身的持久化格式改会话名——必须与 CLI 的 /rename 落盘同形，
+   *  否则源应用重开/被其自身扫描覆盖后名字丢失。抛错=未改（调用方保留旧名）。 */
+  renameSession?(ref: ExtSessionRef, name: string): void | Promise<void>;
 }
 
 import type { ParsedSessionFile } from "../session-file.ts";

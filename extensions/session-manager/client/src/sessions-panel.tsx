@@ -1458,11 +1458,27 @@ export function SessionsPanel(props: any) {
     const name = renameVal.trim();
     setRenamingId(null);
     if (!id || !name) return;
-    const res = await fetch(apiUrl(`/api/sessions/${id}`), {
-      method: "PATCH", headers: { "content-type": "application/json" },
-      body: JSON.stringify({ name }),
-    });
-    if (res.ok) applySessionNameLocal(id, name); // 就地更新 store：UI 立即反映，不等列表刷新往返
+    const sess = byIdL.get(id) ?? store.sessions?.find((r) => r.id === id);
+    const isPi = !sess?.agent || sess.agent === "pi";
+    // External rows rename through their own source format (custom-title line, same as the CLI's
+    // /rename); the pi session PATCH cannot resolve a composite `<agent>:<sid>` id.
+    const res = isPi
+      ? await fetch(apiUrl(`/api/sessions/${encodeURIComponent(id)}`), {
+          method: "PATCH", headers: { "content-type": "application/json" },
+          body: JSON.stringify({ name }),
+        })
+      : await fetch(apiUrl("/api/extensions/session-manager/rename-ext"), {
+          method: "POST", headers: { "content-type": "application/json" },
+          body: JSON.stringify({ id, name }),
+        });
+    if (!res.ok) {
+      if (!isPi) {
+        const d = await res.json().catch(() => ({} as { error?: string }));
+        showToast(`${t("sm.renameFailed") ?? "重命名失败"}：${d?.error ?? res.status}`, 6000);
+      }
+      return;
+    }
+    applySessionNameLocal(id, name); // 就地更新 store：UI 立即反映，不等列表刷新往返
     void refreshSessions(); // 后台对齐（节流合流；服务端 rev 指纹含 name）
   };
   // AI-generated session name (pi-web core auto-name endpoint; not applicable to archived/external sessions)
@@ -1761,6 +1777,14 @@ export function SessionsPanel(props: any) {
             key: "ext-export", icon: <SIc name="download" size={13} />, label: t("sm.export.button"),
             onClick: () => openExportDialog({ id: String(sess.id), agent: sess.agent, name: sessionTitle(sess), cwd: sess.cwd }),
           });
+          // Sources that persist a name in their own format (claude/qoder/qodercn custom-title)
+          // came from the server as canRename; the rest stay name-less instead of a 404 edit.
+          if (sess.canRename === true) {
+            items.push({
+              key: "rename", icon: <SIc name="pencil" size={13} />, label: t("sm.rename") ?? "重命名",
+              onClick: () => startRename(sess),
+            });
+          }
           const extChildIds = collectSubtreeIds(store.sessions, String(sess.id));
           const extHideRun = async (ids: string[]) => {
             if (isBusy(sess.id)) return;

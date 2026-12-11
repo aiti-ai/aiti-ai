@@ -85,6 +85,13 @@ export function closeRowMenu(restoreFocus = false) {
   // shows its actions on hover/focus unmounts them while the menu has the
   // focus: the row itself then takes it, and its actions come back with it.
   const restore = () => {
+    // A menu item may have opened an inline editor (rename) that focuses itself on mount.
+    // The deferred restore runs after that commit; stealing the focus back blurs the new
+    // input, whose onBlur commits the seeded value at once — "rename" then instantly
+    // renames to the default. Leave focus where the item put it.
+    const active = document.activeElement as HTMLElement | null;
+    if (active && active !== document.body
+      && (active.tagName === "INPUT" || active.tagName === "TEXTAREA" || active.isContentEditable)) return;
     const target = trigger?.isConnected ? trigger : row?.isConnected ? row : null;
     if (!target) return;
     try { target.focus({ preventScroll: true }); } catch { /* element gone with its list */ }
@@ -244,6 +251,38 @@ function insertSessionReference(sess: any): void {
   } catch { /* composer service unavailable — nothing to insert into */ }
 }
 
+function pushPinItem(items: MenuItem[], pin: { pinned: boolean; onToggle: () => void } | undefined): void {
+  if (!pin) return;
+  items.push({
+    key: "pin", icon: <SIc name="pin" size={13} />,
+    label: pin.pinned ? (t("sm.unpin") ?? "取消置顶") : (t("sm.pin") ?? "置顶"),
+    onClick: pin.onToggle,
+  });
+}
+
+/** 两种行都适用的尾部项：相关文档 / 引用到输入框 / 导出 / 时间线 + 扩展主题项。 */
+function pushCommonRowItems(items: MenuItem[], sess: any): void {
+  items.push({ key: "related-docs", icon: <SIc name="fileText" size={13} />, label: t("sm.relatedDocs") ?? "相关文档", onClick: () => showRelatedDocs(sess.id, sessionTitle(sess)) });
+  // `#` session reference: append the token to the open composer (host expands it at send time).
+  items.push({ key: "insert-into-chat", icon: <SIc name="messageSquare" size={13} />, label: t("sm.insertIntoChat") ?? "引用到输入框", onClick: () => insertSessionReference(sess) });
+  // Portable JSON export: lets the user @-reference the session file from any other agent session.
+  items.push({
+    key: "export-json", icon: <SIc name="download" size={13} />, label: t("sm.export.button"),
+    onClick: () => openExportDialog({ id: sess.id, agent: sess.agent, name: sessionTitle(sess), cwd: sess.cwd }),
+  });
+  items.push({ key: "timeline", icon: "⎇", label: t("sm.timeline") ?? "时间线", onClick: () => openSessionTimeline(sess.id) });
+  // External row-menu actions via topic extension point (e.g. aiti-msg-share's
+  // "share session"). Providers register at client boot and gate themselves via match().
+  try {
+    const getTopicItems = getCtx()?.getTopicItems as ((topic: string) => Array<{ id: string; label: string; icon?: string | { svg: string }; match?: (s: unknown) => boolean; onClick: (s: unknown) => void }>) | undefined;
+    const ext = getTopicItems?.("session-row-menu-action") ?? [];
+    for (const a of ext) {
+      try { if (a.match && !a.match(sess)) continue; } catch { continue; }
+      items.push({ key: "ext:" + a.id, icon: extTopicIcon(a.icon), label: a.label, onClick: () => a.onClick(sess) });
+    }
+  } catch { /* topic unavailable — no external actions */ }
+}
+
 /** 活动 pi 会话行菜单全量项（重命名/生成名字/移动到…/相关文档/时间线）。
  *  opts.startRename/onMove 由调用面给（面板 = 行内改名 + setMoveSess 语义；dock = 行内改名 +
  *  showMoveDialog）；autoNameBusy/runAutoName 缺省回落模块级实现。
@@ -259,13 +298,7 @@ export function buildLivePiRowMenuItems(opts: {
 }): MenuItem[] {
   const { sess, running, startRename, onMove } = opts;
   const items: MenuItem[] = [];
-  if (opts.pin) {
-    items.push({
-      key: "pin", icon: <SIc name="pin" size={13} />,
-      label: opts.pin.pinned ? (t("sm.unpin") ?? "取消置顶") : (t("sm.pin") ?? "置顶"),
-      onClick: opts.pin.onToggle,
-    });
-  }
+  pushPinItem(items, opts.pin);
   items.push({ key: "rename", icon: <SIc name="pencil" size={13} />, label: t("sm.rename") ?? "重命名", onClick: startRename });
   if (!running) {
     items.push({
@@ -305,25 +338,25 @@ export function buildLivePiRowMenuItems(opts: {
       onClick: () => { void reopenDetached(sess.id); },
     });
   }
-  items.push({ key: "related-docs", icon: <SIc name="fileText" size={13} />, label: t("sm.relatedDocs") ?? "相关文档", onClick: () => showRelatedDocs(sess.id, sessionTitle(sess)) });
-  // `#` session reference: append the token to the open composer (host expands it at send time).
-  items.push({ key: "insert-into-chat", icon: <SIc name="messageSquare" size={13} />, label: t("sm.insertIntoChat") ?? "引用到输入框", onClick: () => insertSessionReference(sess) });
-  // Portable JSON export: lets the user @-reference the session file from any other agent session.
-  items.push({
-    key: "export-json", icon: <SIc name="download" size={13} />, label: t("sm.export.button"),
-    onClick: () => openExportDialog({ id: sess.id, agent: sess.agent, name: sessionTitle(sess), cwd: sess.cwd }),
-  });
-  items.push({ key: "timeline", icon: "⎇", label: t("sm.timeline") ?? "时间线", onClick: () => openSessionTimeline(sess.id) });
-  // External row-menu actions via topic extension point (e.g. aiti-msg-share's
-  // "share session"). Providers register at client boot and gate themselves via match().
-  try {
-    const getTopicItems = getCtx()?.getTopicItems as ((topic: string) => Array<{ id: string; label: string; icon?: string | { svg: string }; match?: (s: unknown) => boolean; onClick: (s: unknown) => void }>) | undefined;
-    const ext = getTopicItems?.("session-row-menu-action") ?? [];
-    for (const a of ext) {
-      try { if (a.match && !a.match(sess)) continue; } catch { continue; }
-      items.push({ key: "ext:" + a.id, icon: extTopicIcon(a.icon), label: a.label, onClick: () => a.onClick(sess) });
-    }
-  } catch { /* topic unavailable — no external actions */ }
+  pushCommonRowItems(items, sess);
+  return items;
+}
+
+/** 外部 agent 会话行菜单（dock 用）：置顶 + [重命名] + 相关文档/引用/导出/时间线 + 扩展项。
+ *  不含 pi-only 入口（生成名字/移动到…/跨重启启动）：它们读写宿主 pi 会话文件，
+ *  复合 id `<agent>:<sid>` 上必然落空（qoder 行「生成名字」即 404）。重命名只在该源
+ *  支持按自身格式改名（行上的 canRename，claude-like custom-title）时才给。 */
+export function buildExtRowMenuItems(opts: {
+  sess: any;
+  pin?: { pinned: boolean; onToggle: () => void };
+  startRename?: () => void;
+}): MenuItem[] {
+  const items: MenuItem[] = [];
+  pushPinItem(items, opts.pin);
+  if (opts.startRename) {
+    items.push({ key: "rename", icon: <SIc name="pencil" size={13} />, label: t("sm.rename") ?? "重命名", onClick: opts.startRename });
+  }
+  pushCommonRowItems(items, opts.sess);
   return items;
 }
 
