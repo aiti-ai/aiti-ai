@@ -81,6 +81,10 @@ const CSS = `
 .summary dd { margin: 0 0 6px; }
 .declined { display: flex; gap: 8px; color: var(--text-muted); }
 .declined .state { color: var(--text-dim); font-weight: 600; }
+.asked-wrap { display: flex; flex-direction: column; gap: 4px; }
+.asked { margin: 6px 0 0; padding-left: 10px; border-left: 2px solid var(--border); }
+.asked dt { color: var(--text-muted); font-size: 12px; }
+.asked dd { margin: 0 0 4px; color: var(--text-dim); font-size: 12px; }
 .muted { color: var(--text-muted); }
 .note { display: flex; flex-direction: column; gap: 3px; }
 .note-label { color: var(--text-muted); font-size: 11px; }
@@ -227,13 +231,21 @@ export default function askUserCard(initial: Card) {
     if (card.tool.status === "error") {
       const content = card.tool.result?.content;
       const text = Array.isArray(content) ? content.map((block: { text?: string }) => block.text ?? "").join("\n") : "";
-      card.el.replaceChildren(el("div", "muted", text || STR.couldNotAsk));
+      const wrap = el("div", "asked-wrap");
+      wrap.append(el("div", "muted", text || STR.couldNotAsk));
+      if (questions.length > 0) wrap.append(askedList());
+      card.el.replaceChildren(wrap);
       return;
     }
+    // No answers: the person declined, or the request never reached them. The questions stay on
+    // the card — a bare "declined" line hides what was actually asked.
     if (!given) {
+      const wrap = el("div", "asked-wrap");
       const declined = el("div", "declined");
       declined.append(el("span", "state", "✕"), STR.declined);
-      card.el.replaceChildren(declined);
+      wrap.append(declined);
+      if (questions.length > 0) wrap.append(askedList());
+      card.el.replaceChildren(wrap);
       return;
     }
     const box = el("details", "summary");
@@ -260,13 +272,22 @@ export default function askUserCard(initial: Card) {
     card.el.replaceChildren(box);
   }
 
+  /** The questions and their options, for a card that has no answers to show. */
+  function askedList() {
+    const list = el("dl", "asked");
+    for (const question of questions) {
+      // An unaskable payload (the model's arguments failed the schema) may skip options entirely:
+      // list what is there instead of throwing the card away.
+      const options = Array.isArray(question.options) ? question.options : [];
+      const header = typeof question.header === "string" && question.header ? `${question.header} · ` : "";
+      list.append(el("dt", undefined, `${header}${question.question ?? ""}`), el("dd", "muted", options.map((o) => o.label).join(" · ")));
+    }
+    return list;
+  }
+
   function renderPending() {
     // Running, but the request is not (or no longer) this card's: show what is being asked.
-    const list = el("dl");
-    for (const question of questions) {
-      list.append(el("dt", undefined, question.question), el("dd", "muted", question.options.map((o) => o.label).join(" · ")));
-    }
-    card.el.replaceChildren(list);
+    card.el.replaceChildren(askedList());
   }
 
   function render() {
