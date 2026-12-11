@@ -669,7 +669,11 @@ function renderUiEnvDialog(face?: string) {
               </div>
             )) : headless.kind === "windows" ? envCard(<><Ic size={13} paths={ICONS.cloud} />{" "}{t("虚拟屏（驱动+VNC）")}</>, headless, headless.available, [
               [t("虚拟驱动"), headless.wm ? t("已装（") + headless.wm + "）" : t("未检测到"), headless.wm ? C.ok : C.warn],
-              ["VNC server", headless.vnc?.tcp ? t(":5900 回环在跑") : t("未起"), headless.vnc?.tcp ? C.ok : C.warn],
+              // "The port is listening" is not the same as "the screen is viewable": only a
+              // completed RFB handshake (ServerInit) proves a framebuffer exists.
+              ["VNC server", headless.vnc?.session === "ok" ? t(":5900 回环在跑（画面已验）")
+                : headless.vnc?.tcp ? t("端口在听，拿不到画面") : t("未起"),
+              headless.vnc?.session === "ok" ? C.ok : C.warn],
               [t("说明"), t("GUI 落交互桌面（无进程隔离），虚拟屏 = 无屏可用 + VNC 查看通道")],
             ]) : envCard(<><Ic size={13} paths={ICONS.cloud} />{" "}{t("无头虚拟屏 ") + (headless.display || ":99")}</>, headless, headless.available, [
               ["DISPLAY", headless.display],
@@ -679,7 +683,8 @@ function renderUiEnvDialog(face?: string) {
                 d.wm && !d.wm.installedChain?.length ? t("（无可用 WM）") : "",
               ].filter(Boolean).join(" "), (headless.wm || (d.wm && d.wm.resolved)) ? C.ok : C.warn],
               [t("分辨率"), fmtRes(headless.resolution)],
-              ["VNC TCP", headless.vnc?.tcp ? `:${headless.vnc.tcpPort}` : t("未起"), headless.vnc?.tcp ? C.ok : C.warn],
+              ["VNC TCP", headless.vnc?.tcp ? `:${headless.vnc.tcpPort}` + (headless.vnc.session === "ok" ? t("（画面已验）") : "") : t("未起"),
+                headless.vnc?.tcp ? (headless.vnc.session === "ok" ? C.ok : C.warn) : C.warn],
               ["VNC web", headless.vnc?.web ? `:${headless.vnc.webPort}` : t("未起"), headless.vnc?.web ? C.ok : C.warn],
             ], (
               <div style={{ marginTop: "auto", paddingTop: 6, display: "flex", flexDirection: "column", gap: 6, alignItems: "flex-start" }}>

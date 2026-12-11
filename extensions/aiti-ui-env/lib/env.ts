@@ -17,7 +17,7 @@
 
 import { spawn, execFile } from "node:child_process";
 import { connect } from "node:net";
-import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
+import { createCipheriv, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
@@ -62,7 +62,9 @@ export interface ProbeInfo {
   wm?: string;
   dbusBus?: string;      // AT-SPI session bus（headless）
   atspi: boolean;        // at-spi 总线进程在跑
-  vnc?: { tcp: boolean; web: boolean; tcpPort?: number; webPort?: number };
+  /** VNC view channel. `session` is the RFB handshake outcome: "ok" means the server
+   *  really handed out a framebuffer; anything else means the port alone proves nothing. */
+  vnc?: { tcp: boolean; web: boolean; tcpPort?: number; webPort?: number; session?: string };
   /** Fallback text (zh-CN); API responses return the localized text via probeErrorText(). */
   error?: string;
   errorCode?: string;    // stable code (see srv.probe.* in lib/i18n.ts)
@@ -258,7 +260,7 @@ const PROBE_TTL = 1500;
 
 export async function probeAll(refresh = false): Promise<{ desktop: ProbeInfo; headless: ProbeInfo }> {
   if (!refresh && probeCache && Date.now() - probeCache.at < PROBE_TTL) return probeCache;
-  const [desktop, headless] = await Promise.all([probeDesktop(), probeHeadless()]);
+  const [desktop, headless] = await Promise.all([probeDesktop(), probeHeadless(refresh)]);
   probeCache = { at: Date.now(), desktop, headless };
   return probeCache;
 }
@@ -317,7 +319,181 @@ async function probeDesktop(): Promise<ProbeInfo> {
   return info;
 }
 
-async function probeHeadless(): Promise<ProbeInfo> {
+// ─────────────── RFB session probe ───────────────
+
+/** Outcome of a real RFB handshake. Only `ok` means a framebuffer was handed out. */
+export interface RfbProbe {
+  ok: boolean;
+  stage: "ok" | "no-listener" | "bad-banner" | "refused" | "auth-required" | "auth-failed" | "auth-unsupported" | "no-serverinit" | "timeout";
+  banner?: string;
+  width?: number;
+  height?: number;
+  reason?: string;
+}
+
+/** Per-byte bit reversal table (d3des turns the ASCII password into the DES key this way). */
+const BITREV = (() => {
+  const t = new Uint8Array(256);
+  for (let i = 0; i < 256; i++) {
+    let r = 0;
+    for (let b = 0; b < 8; b++) r |= ((i >> b) & 1) << (7 - b);
+    t[i] = r;
+  }
+  return t;
+})();
+
+function vncAuthKey(password: string): Buffer {
+  const key = Buffer.alloc(8);
+  for (let i = 0; i < 8; i++) key[i] = BITREV[(i < password.length ? password.charCodeAt(i) : 0) & 0xff];
+  return key;
+}
+
+/** Encrypt the 16-byte VNC auth challenge.
+ *  OpenSSL 3 keeps single DES in the (usually disabled) legacy provider, so DES is emulated
+ *  with 3DES-EDE under three identical keys — byte-identical output, standard provider. */
+function vncEncryptChallenge(challenge: Buffer, password: string): Buffer {
+  const key = vncAuthKey(password);
+  const cipher: any = createCipheriv("des-ede3", Buffer.concat([key, key, key]), null);
+  cipher.setAutoPadding(false);
+  return Buffer.concat([cipher.update(challenge), cipher.final()]);
+}
+
+/** Buffered socket reader: waiters are woken by data/close events (no polling). */
+function socketReader(sock: import("node:net").Socket) {
+  let buf = Buffer.alloc(0);
+  let closed = false;
+  let waiters: (() => void)[] = [];
+  const wake = () => { const w = waiters; waiters = []; for (const f of w) f(); };
+  sock.on("data", (d: Buffer) => { buf = Buffer.concat([buf, d]); wake(); });
+  sock.on("error", () => { closed = true; wake(); });
+  sock.on("close", () => { closed = true; wake(); });
+  return async function read(n: number): Promise<Buffer | null> {
+    while (buf.length < n) {
+      if (closed) return null;
+      await new Promise<void>((res) => waiters.push(res));
+    }
+    const out = buf.subarray(0, n);
+    buf = buf.subarray(n);
+    return out;
+  };
+}
+
+let rfbCache: { at: number; port: number; pw: string; res: RfbProbe } | null = null;
+// A working handshake is cached longer than a failing one: the panel polls the status on
+// every render, and every probe opens a real client session on the VNC server (UltraVNC
+// starts refusing when the same peer reconnects too fast — which would read as a failure).
+const RFB_OK_TTL = 60_000;
+const RFB_FAIL_TTL = 10_000;
+
+/** Probe a VNC server up to ServerInit.
+ *  "The port is listening" is not evidence of a usable screen: a winvnc living in a
+ *  non-interactive session completes the auth handshake and then drops the client before
+ *  ServerInit (nothing to capture). Only a completed handshake reports ok; a server that
+ *  demands a password we do not hold stops at auth-required and is never reported as ok. */
+export async function rfbProbe(port: number, opts: { password?: string; refresh?: boolean; timeoutMs?: number } = {}): Promise<RfbProbe> {
+  const pw = opts.password || "";
+  if (!opts.refresh && rfbCache && rfbCache.port === port && rfbCache.pw === pw &&
+    Date.now() - rfbCache.at < (rfbCache.res.ok ? RFB_OK_TTL : RFB_FAIL_TTL)) return rfbCache.res;
+  const res = await probeRfbOnce(port, pw, opts.timeoutMs ?? 2500);
+  rfbCache = { at: Date.now(), port, pw, res };
+  return res;
+}
+
+async function probeRfbOnce(port: number, password: string, timeoutMs: number): Promise<RfbProbe> {
+  const sock = connect({ host: "127.0.0.1", port });
+  const read = socketReader(sock);
+  const handshake = (async (): Promise<RfbProbe> => {
+    const banner = await read(12);
+    if (!banner) return { ok: false, stage: "no-listener" };
+    const text = banner.toString("latin1").trim();
+    if (!/^RFB \d{3}\.\d{3}$/.test(text)) return { ok: false, stage: "bad-banner", banner: text };
+    sock.write("RFB 003.008\n");
+    const countRaw = await read(1);
+    if (!countRaw) return { ok: false, stage: "no-serverinit", banner: text };
+    const count = countRaw[0];
+    if (count === 0) {
+      // RFB 3.8 security failure: 4-byte length + reason string
+      const lenRaw = await read(4);
+      let reason = "";
+      if (lenRaw) {
+        const len = lenRaw.readUInt32BE(0);
+        const msg = len > 0 && len < 4096 ? await read(len) : null;
+        reason = msg ? msg.toString("utf8") : "";
+      }
+      return { ok: false, stage: "refused", reason };
+    }
+    const typesRaw = await read(count);
+    if (!typesRaw) return { ok: false, stage: "no-serverinit" };
+    const types = [...typesRaw];
+    if (types.includes(1)) {
+      sock.write(Buffer.from([1])); // SecurityType None (RFB 3.8 sends no SecurityResult)
+    } else if (types.includes(2)) {
+      sock.write(Buffer.from([2])); // VNC auth
+      const challenge = await read(16);
+      if (!challenge) return { ok: false, stage: "no-serverinit" };
+      if (!password) return { ok: false, stage: "auth-required" };
+      let response: Buffer;
+      try { response = vncEncryptChallenge(challenge, password); }
+      catch { return { ok: false, stage: "auth-unsupported" }; }
+      sock.write(response);
+      const result = await read(4);
+      if (!result || result.readUInt32BE(0) !== 0) return { ok: false, stage: "auth-failed" };
+    } else {
+      return { ok: false, stage: "refused", reason: "security types " + types.join(",") };
+    }
+    sock.write(Buffer.from([1])); // ClientInit (shared)
+    // ServerInit: width, height, pixel format, name length. Some servers still emit a
+    // 4-byte SecurityResult for SecurityType None (RFB 3.3 behaviour), so accept both
+    // alignments instead of silently reporting a bogus resolution.
+    const plausible = (b: Buffer, o: number) => {
+      if (b.length < o + 24) return false;
+      const w = b.readUInt16BE(o), h = b.readUInt16BE(o + 2), nameLen = b.readUInt32BE(o + 20);
+      return w > 0 && h > 0 && w <= 16384 && h <= 16384 && nameLen <= 4096;
+    };
+    const head = await read(24);
+    if (!head) return { ok: false, stage: "no-serverinit" };
+    let si = head, off = 0;
+    if (!plausible(head, 0)) {
+      const tail = await read(4);
+      if (tail) { si = Buffer.concat([head, tail]); off = 4; }
+    }
+    if (!plausible(si, off)) return { ok: false, stage: "no-serverinit" };
+    return { ok: true, stage: "ok", width: si.readUInt16BE(off), height: si.readUInt16BE(off + 2) };
+  })();
+  const timer = sleep(timeoutMs).then((): RfbProbe => ({ ok: false, stage: "timeout" }));
+  const res = await Promise.race([handshake, timer]);
+  try { sock.destroy(); } catch { /* already closed */ }
+  return res;
+}
+
+/** Windows: the exported screen *is* the VNC channel, so a listening port proves nothing.
+ *  Availability follows the handshake (full VNC auth with the password this extension wrote,
+ *  then ServerInit); a server that authenticates but never sends ServerInit means there is
+ *  no desktop to capture (typically Session 0 / no logged-on shell). */
+async function verifyWindowsHeadless(info: ProbeInfo, refresh = false): Promise<ProbeInfo> {
+  const inst = vncInstances()[0];
+  const rfbPort = inst ? inst.rfbPort : envNumber("UI_ENV_VNC_PORT", 5900);
+  const webPort = inst ? inst.webPort : vncWebPort();
+  const [tcp, web] = await Promise.all([portListening(rfbPort), portListening(webPort)]);
+  info.vnc = { tcp, web, tcpPort: rfbPort, webPort };
+  if (!info.available) return info; // already failing for a stronger reason (no listener / start failed)
+  const probe = await rfbProbe(rfbPort, { password: win.winVncPassword(configDir) || undefined, refresh });
+  info.vnc.session = probe.stage;
+  if (probe.ok) {
+    if (probe.width && probe.height) info.resolution = `${probe.width}x${probe.height}`;
+    return info;
+  }
+  info.available = false;
+  probeFail(info, "win-vnc-no-frame", { stage: probe.stage, port: rfbPort });
+  return info;
+}
+
+async function probeHeadless(refresh = false): Promise<ProbeInfo> {
+  const info = await probeHeadlessRaw();
+  return info.kind === "windows" ? verifyWindowsHeadless(info, refresh) : info;
+}
+
+async function probeHeadlessRaw(): Promise<ProbeInfo> {
   if (IS_WIN) return win.winProbeHeadless(configDir);
   if (IS_MAC) return mac.macProbeHeadless();
   const num = envDisplayNum();
@@ -374,6 +550,10 @@ async function probeHeadless(): Promise<ProbeInfo> {
   const webPort = inst ? inst.webPort : vncWebPort();
   const [tcp, web] = await Promise.all([portListening(vncPort), portListening(webPort)]);
   info.vnc = { tcp, web, tcpPort: vncPort, webPort };
+  // VNC started by this extension is loopback + passwordless, so the handshake goes all the
+  // way to ServerInit; a system VNC with a password stops at auth-required (still fine: the
+  // virtual display itself is what makes headless available on Linux).
+  if (tcp) info.vnc.session = (await rfbProbe(vncPort)).stage;
 
   info.available = true;
   return info;
