@@ -264,11 +264,12 @@ function unionSpec(declarations) {
     if (!best.floor || cmpVersion(floor, best.floor) > 0) best = { spec: d.spec, floor };
   }
   if (!best || !best.floor) return declarations[0].spec;
-  const promoted = declarations.every((d) => {
-    const floor = rangeFloor(d.spec);
-    return !floor || satisfies(floorVersion(best.floor), d.spec);
-  });
-  return promoted ? best.spec : declarations[0].spec;
+  // Cross-family declarations (^2.x vs ^3.x) cannot be expressed as one range. Take the
+  // higher floor anyway: the call sites behind these floors use the stable open/fromBuffer
+  // surface, so a stale declaration keeps working on the newer API, while pinning the root
+  // to the older family silently breaks the extension that already moved on (the yauzl
+  // ^2.10.0 vs ^3.4.0 case: aiti-editor failed to load its zip path on every boot).
+  return best.spec;
 }
 
 /** Names whose version on disk is missing or no longer satisfies the union spec. */

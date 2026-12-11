@@ -151,9 +151,9 @@ test("unionSpec: the highest floor wins over whichever declaration is read first
   assert.equal(unionSpec([d("^1.0.0"), d("~1.2.0")]), "~1.2.0");
   assert.equal(unionSpec([d("~1.2.0"), d("^1.0.0")]), "~1.2.0", "order does not matter");
   assert.equal(unionSpec([d("^2.0.0"), d("^1.5.0")]), "^2.0.0");
-  assert.equal(unionSpec([d("^1.5.0"), d("^2.0.0")]), "^1.5.0", "cross-family: keep the first declaration instead of breaking the older family");
+  assert.equal(unionSpec([d("^1.5.0"), d("^2.0.0")]), "^2.0.0", "cross-family: the higher floor wins, order does not matter");
   // The yauzl case from the field: 4 extensions need ^2.10.0, one needs ^3.x.
-  assert.equal(unionSpec([d("^2.10.0", "session-manager"), d("^3.4.0", "aiti-editor")]), "^2.10.0");
+  assert.equal(unionSpec([d("^2.10.0", "session-manager"), d("^3.4.0", "aiti-editor")]), "^3.4.0", "the yauzl case from the field: the newer family wins, so the extension that moved on keeps loading");
   // A complex declaration has no opinion: it neither wins nor blocks a parseable one.
   assert.equal(unionSpec([d(">=1.1.0 <2"), d("^1.4.0")]), "^1.4.0");
   assert.equal(unionSpec([d("^1.4.0"), d(">=1.1.0 <2")]), "^1.4.0");
