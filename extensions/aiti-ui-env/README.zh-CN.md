@@ -64,7 +64,7 @@ VNC 实例和随机端口。
 - **CLI**：`ui-env displays`、`eval "$(ui-env env --display 200)"`、`ui-env run --display 200 -- <命令>`。
 - **一个进程一块屏**（MCP / 测试）：`~/.pi/bin/ui-env-wrap --display auto -- <命令>`。
   优先为子进程新建一块屏、启动 VNC、透传 stdio；显示池不独占，池满时共享已有屏。退出时只停本次新建的屏；`--keep` 可保留方便查看。
-- **会话级选择**：Linux 的 pi-web 输入框工具条会出现屏选择按钮（桌面端仅图标；小屏/移动端显示「会话显示环境」文字，颜色区分：灰=auto、绿=系统屏、靛=虚拟屏），选择写入宿主会话存储；
+- **会话级选择**：Linux 的 pi-web 输入框工具条会出现屏选择按钮（桌面端仅图标；小屏/移动端显示「会话显示环境」文字，颜色区分：灰=auto、绿=真实系统桌面、靛=虚拟屏），选项为「跟随默认 / 系统桌面（真实 :1 或 Wayland）/ 各虚拟屏」；选择写入宿主会话存储；
   宿主把 `DISPLAY`/`XAUTHORITY`/`DBUS_SESSION_BUS_ADDRESS`/`XDG_RUNTIME_DIR` 注入该会话之后启动的
   bash 和 stdio MCP。pi 子进程/跨重启会话在（重新）拉起时读取绑定，因此改动在重启会话后生效。
   Windows/macOS 完全不显示该按钮，也没有显示池，仍使用单一系统桌面。

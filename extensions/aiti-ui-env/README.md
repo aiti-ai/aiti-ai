@@ -68,7 +68,8 @@ behavior; extra screens come from a pool (`UI_ENV_DISPLAY_POOL`, default `200-20
   wrapper created stops on exit. Use `--keep` to leave it running for inspection.
 - **Per-session picker**: on a Linux pi-web instance, the composer toolbar gets a screen button.
   On desktop it is icon-only; on a narrow/mobile composer it is a text chip ("Session display").
-  Its color means auto (slate), system screen (green) or virtual display (indigo).
+  Its color means auto (slate), the real system desktop (green) or a virtual display (indigo).
+  Choices are Follow default, System desktop (the real `:1`/Wayland session) and each virtual screen.
   The choice is stored per session; the host injects `DISPLAY`/`XAUTHORITY`/`DBUS_SESSION_BUS_ADDRESS`/
   `XDG_RUNTIME_DIR` into that session's future bash commands and stdio MCP servers. Pi
   subprocess/detached sessions read the binding when they are (re)spawned, so a change there
