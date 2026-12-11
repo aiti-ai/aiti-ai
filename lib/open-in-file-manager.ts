@@ -1,6 +1,6 @@
-import { spawn } from "child_process";
 import { isIP } from "net";
 import { posix } from "path";
+import { desktopHost, runOnDesktop, type DesktopHost } from "./desktop-session.ts";
 
 const FILE_MANAGER_BY_PLATFORM = new Map<string, string>([
   ["win32", "explorer.exe"],
@@ -30,13 +30,21 @@ export function fileManagerPlatform(
   return platform === "linux" && wslDistroName(env) ? "win32" : platform;
 }
 
+/** Trailing-slash trim without `/\/+$/` — the regex's end-anchor rescan is
+ *  quadratic on inputs like "///…/x". */
+function trimTrailingSlashes(path: string): string {
+  let end = path.length;
+  while (end > 0 && path.charAt(end - 1) === "/") end--;
+  return path.slice(0, end);
+}
+
 /**
  * The Windows name of a path inside WSL: `/mnt/c/dev` is `C:\dev`, and the
  * rest of the distro is reached through `\\wsl$\<distro>`, which Windows 10
  * and 11 both serve.
  */
 export function windowsPathForWsl(posixPath: string, distro: string): string {
-  const trimmed = posixPath.replace(/\/+$/, "") || "/";
+  const trimmed = trimTrailingSlashes(posixPath) || "/";
   const mount = /^\/mnt\/([a-zA-Z])(?:\/(.*))?$/.exec(trimmed);
   if (mount) return `${mount[1].toUpperCase()}:\\${(mount[2] ?? "").replaceAll("/", "\\")}`;
   return `\\\\wsl$\\${distro}${trimmed === "/" ? "\\" : trimmed.replaceAll("/", "\\")}`;
@@ -113,13 +121,18 @@ export function isLoopbackHost(host: string | null | undefined): boolean {
  * On macOS, `open` launches an `.app` bundle instead of showing it, so callers
  * opening a directory should only pass project directories such as the
  * explorer root; anything else is revealed.
+ *
+ * The window has to land in the desktop session, which this process is often
+ * not in (a Windows service's session 0, a Linux service without DISPLAY, a
+ * macOS daemon outside Aqua): desktop-session.ts finds that session and hands
+ * the command to it.
  * @param target The directory to open, or the entry to reveal (the caller checks access)
  * @param platform A Node `process.platform` value
  * @param env The environment that tells WSL apart from other Linux
  * @param reveal Show `target` selected in its folder instead of opening it
  * @returns Resolves once the command has started
  */
-export function launchFileManager(
+export async function launchFileManager(
   target: string,
   platform: string = process.platform,
   env: NodeJS.ProcessEnv = process.env,
@@ -131,13 +144,6 @@ export function launchFileManager(
     ? build("win32", windowsPathForWsl(target, distro))
     : build(platform, target);
   if (!spec) return Promise.reject(new Error(`Unsupported platform: ${platform}`));
-  return new Promise((resolve, reject) => {
-    const child = spawn(spec.command, spec.args, { detached: true, stdio: "ignore" });
-    // explorer.exe can exit with code 1 even on success, so only a failed spawn counts.
-    child.once("error", reject);
-    child.once("spawn", () => {
-      child.unref();
-      resolve();
-    });
-  });
+  const host: DesktopHost = distro ? { kind: "here" } : await desktopHost(platform, env);
+  return runOnDesktop(host, spec);
 }

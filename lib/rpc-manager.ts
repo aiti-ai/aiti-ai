@@ -1,31 +1,79 @@
 import type { ThinkingLevel } from "@earendil-works/pi-agent-core";
-import { createAgentSessionFromServices, createAgentSessionServices, createEventBus, getAgentDir, initTheme, SessionManager, SettingsManager, type ModelRuntime } from "@earendil-works/pi-coding-agent";
+import path from "path";
+import { createAgentSessionFromServices, createAgentSessionServices, createEventBus, getAgentDir, initTheme, SessionManager, SettingsManager, Theme, type ModelRuntime } from "@earendil-works/pi-coding-agent";
+import { bundledPiPluginPaths } from "./pi-plugins.ts";
+import { KeybindingsManager as TuiKeybindingsManager, TUI_KEYBINDINGS } from "@earendil-works/pi-tui";
 import { randomUUID } from "crypto";
-import { existsSync } from "fs";
-import { llamaCppExtension } from "./pi-sdk-internals";
-import { resolveVisibleModels, selectInitialModelScope } from "./model-scope";
-import { findDeferredModel, findDeferredStartupModel, rememberProviderModels } from "./deferred-provider-models";
+import type { JournalEntry } from "./running-journal.ts";
+import { recordRunningEntries } from "./running-journal.ts";
+import { deriveRunOutcome, type SessionLastRun } from "./run-outcome.ts";
+import { existsSync, mkdirSync, statSync, writeFileSync } from "fs";
+import { isDeepStrictEqual } from "util";
+import { validateAgentImages } from "./image-attachments.ts";
+import { EXTENSION_REPORTED_CODE } from "./agent-client.ts";
+import { cwdMissingError } from "./missing-cwd.ts";
+import { llamaCppExtension } from "./pi-sdk-internals.ts";
+import {
+  createQueueEntry,
+  loadQueueFile,
+  removeQueue,
+  saveQueue,
+  type PendingRecoveryItem,
+  type QueueEntry,
+  type QueueEntryInput,
+  type QueueImage,
+  type QueueKind,
+  type QueueTrashItem,
+} from "./queue-store.ts";
+import { invalidateModelsCache } from "./models-cache.ts";
+import { invalidateModelRuntimeWithExtensions } from "./model-runtime.ts";
+import { hasLiveDetachedRuns } from "./subagent-detached.ts";
+import { resolveVisibleModels, selectInitialModelScope, filterDisabledFromScope } from "./model-scope.ts";
+import { findDeferredModel, findDeferredStartupModel, rememberProviderModels } from "./deferred-provider-models.ts";
+import { isBlockingExtensionUiRequest } from "./extension-ui-queue.ts";
 import {
   createProjectCommandBashExtension,
+  createProjectCommandBashOperations,
   createProjectCommandPowerShellExtension,
   preferUserBashExtension,
   preferUserPowerShellExtension,
-} from "./project-command-env";
-import { cacheSessionPath, catalogFirstMessage, getLatestModelChange, invalidateSessionListCache, invalidateSessionPathCache, resolveSessionPath } from "./session-reader";
-import { realPathOrResolved } from "./paths";
-import { getProjectTrustStatus, projectTrustReloadOptions } from "./project-trust";
-import { notifySessionComplete } from "./web-push";
+} from "./project-command-env.ts";
+import { disableConflictingExtensions, dropAitiBridgeConnectorExtension } from "./ext-conflicts.ts";
+import { sessionDisplayEnvironment } from "./session-display.ts";
+import { queryProviderQuotaSnapshot } from "./session/provider-quota.ts";
+import { cacheSessionPath, catalogFirstMessage, getLatestModelChange, invalidateSessionListCache, invalidateSessionManagerCache, invalidateSessionPathCache, openSessionManager, readLatestSessionEntryId, readSessionHeaderAsync, resolveSessionPath } from "./session-reader.ts";
+import { expandSessionReferences, resolveSessionReferenceForSend } from "./session-reference.ts";
+import { computeSessionStats } from "./session-stats.ts";
+import { computeSessionTotalActiveMs, computeLiveSessionTotalActiveMs } from "./session-timing.ts";
+import { realPathOrResolved } from "./paths.ts";
+import { getProjectTrustStatus, projectTrustReloadOptions } from "./project-trust.ts";
+import { notifySessionComplete } from "./web-push.ts";
+import { notifySessionCreated } from "./session-created-notify.ts";
+import { hasActiveSessionLivenessProvider } from "./session-liveness.ts";
+import type { SlashCommandInfo, ToolDefinition } from "@earendil-works/pi-coding-agent";
+import type { AgentSessionLike, ExtensionUiContextLike, ToolInfo } from "./pi-types.ts";
 import type {
+  ExtensionUiRequest,
+  ExtensionUiResponse,
+  ExtensionWidgetItem,
+  WebCardOnRequest,
   SessionEntry,
   SessionInfo,
   SessionMessageEntry,
   SubagentSessionStatus,
-} from "./types";
-import { WebPluginHost } from "./web-plugins";
+} from "./types.ts";
+import { getRegistry as getExtRegistry } from "./ext/registry.ts";
+import type { AgentSessionInfo } from "./ext/types.ts";
+import { listProviders } from "./session/providers.ts";
+import { BridgeOccupiedError } from "./session/types.ts";
+import { getWrapperStarter } from "./agent-starter/index.ts";
+import { createHeadlessCustomUiTui, DEFAULT_CUSTOM_UI_COLUMNS, type HeadlessCustomUiTui } from "./custom-ui-terminal.ts";
+import { extensionUiTheme } from "./extension-ui-theme.ts";
+import { WebPluginHost, rememberWebCards, resolveWebCards, type WebCard, type WebCardModuleRef, type WebCardClaim, type WebCardPlacement } from "./web-plugins.ts";
 import {
   createSubagentExtension,
   preferPiWebSubagentExtension,
-} from "./subagent-extension";
+} from "./subagent-extension.ts";
 import {
   listSubagentProfiles,
   hasSubagentResourceSnapshot,
@@ -36,103 +84,79 @@ import {
   configuredPackageRoots,
   subagentExtensionLoaderOptions,
   subagentToolOptions,
-} from "./subagents";
+  SUBAGENT_CONTROL_TOOL_NAMES,
+} from "./subagents.ts";
 import {
   hasSideMetadata,
   readSideRelation,
   sideExecutableToolNames,
   sideRequestToolNames,
-} from "./side-session";
-import { createSideChatToolPolicyExtension } from "./side-tool-policy";
-import { createSubagentController, getLiveSubagentStatus } from "./subagent-runtime";
-import { isBuiltInSubagentsEnabled } from "./subagent-settings";
-import { resolveShellTools } from "./powershell-settings";
-import { CHAT_ONLY_RESOURCE_LOADER_OPTIONS, contextFilesSystemPrompt } from "./chat-only";
-import { createExactSystemPromptExtension } from "./exact-system-prompt";
-import { prepareGitBranchSource } from "./extension-frame";
-import { createPiWebBuiltinExtensions, createSubagentCodemodeExtension, createSubagentMcpExtensions } from "./builtin-extensions";
-import type { DebugMcpHost, DebugSessionLifecycle, DebugWrapperSnapshot } from "./debug-types";
-import { createReadOnlyMcpPolicyExtension, createSubagentMcpPolicyExtension } from "./mcp-read-only-policy";
-import { createSubagentSkillsBinding } from "./subagent-skills";
-import { subagentPromptLoaderOptions } from "./subagent-prompt";
-import { collectStartupIssues, limitStartupNotices } from "./startup-issues";
+} from "./side-session.ts";
+import { SIDE_SESSION_NAME, sideChatNameFrom } from "./session-family.ts";
+import { createSideChatToolPolicyExtension } from "./side-tool-policy.ts";
+import { refusal } from "./errors.ts";
+import { readSessionLifecycles, recordSessionClosed, recordSessionStart } from "./rpc-session-lifecycle.ts";
+import type { AnyAgentEvent, ServerAgentEvent } from "./agent-event-wire.ts";
+import { subagentPromptLoaderOptions } from "./subagent-prompt.ts";
+import { createSubagentController, getLiveSubagentStatus, hasUnsettledSubagentRun } from "./subagent-runtime.ts";
+import { isBuiltInSubagentsEnabled } from "./subagent-settings.ts";
+import { resolveShellTools } from "./powershell-settings.ts";
+import { CHAT_ONLY_RESOURCE_LOADER_OPTIONS, contextFilesSystemPrompt } from "./chat-only.ts";
+import { createExactSystemPromptExtension } from "./exact-system-prompt.ts";
+import { prepareGitBranchSource } from "./extension-frame.ts";
+import { createPiWebBuiltinExtensions, createSubagentCodemodeExtension, createSubagentMcpExtensions } from "./builtin-extensions.ts";
+import type { McpHost } from "./mcp-host.ts";
+import type { DebugMcpHost, DebugSessionLifecycle, DebugWrapperSnapshot } from "./debug-types.ts";
+import { mcpPromptPreparation, type McpCommandCandidate } from "./mcp-command.ts";
+import { createReadOnlyMcpPolicyExtension, createSubagentMcpPolicyExtension } from "./mcp-read-only-policy.ts";
+import { createSubagentSkillsBinding } from "./subagent-skills.ts";
+import { isNestedToolExecutionEvent, liveToolExecutionEvent, parallelToolCallIds } from "./agent-event-wire.ts";
+import { collectStartupIssues, extensionErrorMessage, limitStartupNotices, type StartupIssue } from "./startup-issues.ts";
+import { collectLiveAssistantNotices, readNoticeSettings, shownNotices, withSessionPrices } from "./transcript-notices-server.ts";
 import {
   appendClearedSessionToolSelection,
   appendSessionToolSelection,
   readSessionToolSelection,
   validateSessionToolSelection,
-} from "./session-tool-selection";
-import { isThinkingLevel } from "./thinking-levels";
+} from "./session-tool-selection.ts";
+import { isThinkingLevel } from "./thinking-levels.ts";
+import { WrapperMcpHost } from "./agent-session-wrapper.ts";
 import {
-  AgentSessionWrapper,
+  AgentSessionWrapper as AgentSessionWrapperImpl,
+  getRegistry,
+  registerRpcWrapper,
+  chatOnlyExtensionModelError,
   SDK_DEFAULT_THINKING_LEVEL,
+  MCP_WAIT_STOPPED_MESSAGE,
   SESSION_IDLE_TIMEOUT_MS,
   SESSION_SHUTDOWN_DEADLINE_MS,
-  chatOnlyExtensionModelError,
+  resolveSessionIdleTimeoutMs,
+  resolveSessionShutdownDeadlineMs,
   resolveActiveToolNames,
+  type AgentEvent,
+  type AgentWrapperEndReason,
   type RpcSessionStartOptions,
-} from "./agent-session-wrapper";
-import { readSessionLifecycles, recordSessionStart } from "./rpc-session-lifecycle";
-import { refusal } from "./errors";
-
-// The wrapper is in lib/agent-session-wrapper.ts; its public names stay importable from here.
-export { AgentSessionWrapper, MCP_WAIT_STOPPED_MESSAGE, SESSION_IDLE_TIMEOUT_MS, resolveActiveToolNames, resolveSessionIdleTimeoutMs, resolveSessionShutdownDeadlineMs } from "./agent-session-wrapper";
-export type { AgentEvent, RpcSessionStartOptions } from "./agent-session-wrapper";
+} from "./agent-session-wrapper.ts";
+export {
+  MCP_WAIT_STOPPED_MESSAGE,
+  SESSION_IDLE_TIMEOUT_MS,
+  SESSION_SHUTDOWN_DEADLINE_MS,
+  resolveSessionIdleTimeoutMs,
+  resolveSessionShutdownDeadlineMs,
+  resolveActiveToolNames,
+} from "./agent-session-wrapper.ts";
+export type { AgentEvent, AgentWrapperEndReason, RpcSessionStartOptions } from "./agent-session-wrapper.ts";
+// Plain value alias (not `export {} from`): the integration tests load this module through
+// jiti, whose CJS interop does not forward pure re-exports as constructor values.
+export const AgentSessionWrapper = AgentSessionWrapperImpl;
 
 // ============================================================================
-// Session registry
+// Types
 // ============================================================================
-
-declare global {
-  var __piSessions: Map<string, AgentSessionWrapper> | undefined;
-  var __piStartLocks: Map<string, Promise<{ session: AgentSessionWrapper; realSessionId: string }>> | undefined;
-  /** Debug panel: the id a `__new__…`/`__recreate__…` start registered its wrapper under, while its lock is held. */
-  var __piStartRegisteredIds: Map<string, string> | undefined;
-  var __piStartingSessionCwds: Map<string, number> | undefined;
-}
-
-function getRegistry(): Map<string, AgentSessionWrapper> {
-  if (!globalThis.__piSessions) {
-    globalThis.__piSessions = new Map();
-    const destroy = () => globalThis.__piSessions?.forEach((session) => session.destroy());
-    const shutdown = () => {
-      const sessions = Array.from(globalThis.__piSessions?.values() ?? []);
-      void Promise.allSettled(sessions.map((session) => session.shutdown()));
-    };
-    // Node cannot await work from an exit handler; direct destruction starts
-    // extension cleanup synchronously as a final best effort.
-    process.once("exit", destroy);
-    process.once("SIGINT", shutdown);
-    process.once("SIGTERM", shutdown);
-  }
-  return globalThis.__piSessions;
-}
-
-function registerRpcWrapper(wrapper: AgentSessionWrapper): void {
-  const registry = getRegistry();
-  const sessionId = wrapper.sessionId;
-  if (wrapper.sessionFile) cacheSessionPath(sessionId, wrapper.sessionFile);
-  // A closing wrapper reports itself dead while extensions shut down, so the
-  // next request registers a replacement under the same id. Finishing later,
-  // the closing wrapper must not unregister that replacement.
-  wrapper.onDestroy(() => {
-    if (registry.get(sessionId) === wrapper) registry.delete(sessionId);
-  });
-  // A wrapper registered before a hot reload still unregisters by id alone.
-  const previous = registry.get(sessionId);
-  if (previous && previous !== wrapper && typeof previous.onDestroy === "function") {
-    previous.onDestroy(() => {});
-  }
-  recordSessionStart(sessionId);
-  registry.set(sessionId, wrapper);
-  wrapper.start();
-  if (!wrapper.isChatOnly()) wrapper.beginExtensionBinding();
-}
-
 const SUBAGENT_CONTROLLER = createSubagentController({
   getSession: (sessionId) => getRegistry().get(sessionId),
-  registerSession: (inner, options) => {
-    const wrapper = new AgentSessionWrapper(inner, {
+  registerSession: (inner: AgentSessionLike, options?: { exactSystemPrompt?: () => string; chatOnly?: boolean; mcpHost?: WrapperMcpHost }): AgentSessionWrapperImpl => {
+    const wrapper = new AgentSessionWrapperImpl(inner, {
       ...(options?.exactSystemPrompt !== undefined
         ? { exactSystemPrompt: options.exactSystemPrompt }
         : {}),
@@ -165,7 +189,7 @@ export function abortSubagent(sessionId: string) {
   return SUBAGENT_CONTROLLER.abort(sessionId);
 }
 
-function getLocks(): Map<string, Promise<{ session: AgentSessionWrapper; realSessionId: string }>> {
+function getLocks(): Map<string, Promise<{ session: AgentSessionWrapperImpl; realSessionId: string }>> {
   if (!globalThis.__piStartLocks) globalThis.__piStartLocks = new Map();
   return globalThis.__piStartLocks;
 }
@@ -191,7 +215,7 @@ function forgetStartRegisteredId(startKey: string): void {
 }
 
 const CLOSING_SESSION_WAIT_MARGIN_MS = 1_000;
-const closingSessionWaits = new WeakMap<AgentSessionWrapper, { done: boolean; promise: Promise<void> }>();
+const closingSessionWaits = new WeakMap<AgentSessionWrapperImpl, { done: boolean; promise: Promise<void> }>();
 
 /**
  * The wait for a wrapper of `sessionId` that is shutting down, or null when there is none
@@ -228,6 +252,20 @@ function getStartingSessionCwds(): Map<string, number> {
   return globalThis.__piStartingSessionCwds;
 }
 
+/**
+ * The set of starting session ids: the wrapper is not yet registered in the
+ * registry, but an old session's resume startup has begun.
+ * getRunningRpcSessionIds merges it → the SSE running frame reaches the
+ * frontend the instant startup begins (the sidebar tree lights up "running"
+ * immediately); the outcome (success/failure) removes it and broadcasts in
+ * startRpcSession's finally. Carried on globalThis: dev HMR swapping module
+ * instances must not lose the set.
+ */
+function getStartingSessionIds(): Set<string> {
+  if (!globalThis.__piStartingSessionIds) globalThis.__piStartingSessionIds = new Set();
+  return globalThis.__piStartingSessionIds;
+}
+
 function trackStartingSession(cwd: string): () => void {
   const startingCwds = getStartingSessionCwds();
   const key = realPathOrResolved(cwd);
@@ -239,7 +277,7 @@ function trackStartingSession(cwd: string): () => void {
   };
 }
 
-export function getRpcSession(sessionId: string): AgentSessionWrapper | undefined {
+export function getRpcSession(sessionId: string): AgentSessionWrapperImpl | undefined {
   return getRegistry().get(sessionId);
 }
 
@@ -248,7 +286,7 @@ export function getRpcSession(sessionId: string): AgentSessionWrapper | undefine
  * `SessionManager` rather than the file. A closing wrapper is left out: its replacement may
  * already be reading the file.
  */
-export function getLiveRpcSession(sessionId: string): AgentSessionWrapper | undefined {
+export function getLiveRpcSession(sessionId: string): AgentSessionWrapperImpl | undefined {
   const rpc = getRpcSession(sessionId);
   return rpc?.isAlive() ? rpc : undefined;
 }
@@ -299,7 +337,7 @@ export async function renameRpcSession(sessionId: string, name: string, writeToD
 }
 
 export interface SetRpcSessionToolsResult {
-  session: AgentSessionWrapper;
+  session: AgentSessionWrapperImpl;
   sessionId: string;
   recreated: boolean;
 }
@@ -405,7 +443,7 @@ function runtimeMessageText(entry: SessionMessageEntry): string {
   const content = entry.message.content;
   if (typeof content === "string") return content;
   return content
-    .map((block) => block.type === "text" ? block.text : "")
+    .map((block: { type: string; text?: string }) => block.type === "text" ? block.text ?? "" : "")
     .filter(Boolean)
     .join(" ");
 }
@@ -504,7 +542,7 @@ export function hasBusyRpcSessionForCwd(cwd: string): boolean {
   const targetCwd = realPathOrResolved(cwd);
   if (getStartingSessionCwds().has(targetCwd)) return true;
   return Array.from(getRegistry().values()).some(
-    (session) => realPathOrResolved(session.cwd) === targetCwd && session.isRunning(),
+    (session) => realPathOrResolved(session.cwd) === targetCwd && typeof session.isRunning === "function" && session.isRunning(),
   );
 }
 
@@ -520,7 +558,34 @@ export async function destroyRpcSessionsForCwd(cwd: string): Promise<number> {
 export function getRunningRpcSessionIds(): string[] {
   const ids = new Set<string>();
   for (const [sessionId, session] of getRegistry()) {
-    if (session.isRunning()) ids.add(session.sessionId || sessionId);
+    if (typeof session.isRunning === "function" && session.isRunning()) ids.add(session.sessionId || sessionId);
+  }
+  // Starting (not yet registered) old sessions: the wrapper is not in the
+  // registry yet but startup has begun — count them in the running set (the
+  // sidebar tree lights up immediately; see startRpcSession's pre-broadcast).
+  for (const id of getStartingSessionIds()) ids.add(id);
+  return [...ids];
+}
+
+/**
+ * Attached (alive) rpc session ids — includes idle sessions. Guards for
+ * disk-mutating operations (archive/move/delete) must use this, not the
+ * running-only list: an idle-but-open session keeps its SessionManager in
+ * memory and will silently recreate its JSONL on the next turn after the
+ * file is moved away (archived snapshot + resurrected live file, both stale).
+ */
+export function getAliveRpcSessionIds(): string[] {
+  const ids = new Set<string>();
+  for (const [sessionId, session] of getRegistry()) {
+    // duck-typing tolerance: the registry may hold non-standard handles (e.g.
+    // the upstream #440 test mock carries only isRunning/shutdown); real
+    // wrappers with isAlive keep the original semantics, otherwise degrade to
+    // an isRunning probe.
+    const alive = typeof session.isAlive === "function"
+      ? session.isAlive()
+      : typeof (session as { isRunning?: unknown }).isRunning === "function"
+        && (session as { isRunning: () => boolean }).isRunning();
+    if (alive) ids.add(session.sessionId || sessionId);
   }
   return [...ids];
 }
@@ -538,6 +603,101 @@ export function getAwaitingInputRpcSessionIds(): string[] {
   return [...ids];
 }
 
+/**
+ * Actively releases an "alive but not running" rpc session.
+ *
+ * Called when the user explicitly archives/deletes: the conversation ended
+ * long ago and only the handle remains attached (idle-but-open); demanding
+ * the user close the page first is unreasonable — this clears the handle on
+ * the user's behalf (shutdown flushes to disk), making the subsequent disk
+ * operation safe. Sessions truly running are left untouched.
+ *
+ * Returns a verdict for the caller on whether to proceed with disk changes:
+ *  - "stopped":     shutdown finished and the wrapper left the registry; safe to archive/delete
+ *  - "running":     truly running (isRunning); untouched — the caller must refuse the operation
+ *  - "not-alive":   the session is no longer in the registry (never a guard target)
+ *  - "missing":     not this process's rpc session (held externally, e.g. a TUI bridge); the caller decides
+ *  - "still-alive": still alive after shutdown (rare: destroy stuck); the caller should conservatively skip
+ */
+export async function stopIdleRpcSession(
+  sessionId: string,
+  opts: StopIdleOptions = {},
+): Promise<StopIdleVerdict> {
+  const wrapper = getRpcSession(sessionId);
+  if (!wrapper) return "missing";
+  if (!wrapper.isAlive()) return "not-alive";
+  if (wrapper.isRunning()) return "running";
+  const shutdown = wrapper.shutdown("shutdown").catch((error: unknown) => {
+    console.error("[pi-web] stopIdleRpcSession shutdown failed:", error instanceof Error ? error.message : error);
+  });
+  if (!opts.force) {
+    await shutdown;
+    return wrapper.isAlive() ? "still-alive" : "stopped";
+  }
+  // Forced release of an idle handle: a shutdown that never settles (a wedged attach, a stuck
+  // extension shutdown hook) used to keep the session "alive" forever, so an explicit archive
+  // was refused with "session is open" even though nothing was running. Give the graceful path
+  // a bounded window, then destroy the wrapper anyway and drop every registry alias so the
+  // alive set stops reporting it. Running sessions are still refused above (never killed).
+  const timeoutMs = Math.max(0, opts.timeoutMs ?? 3000);
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  await Promise.race([
+    shutdown,
+    new Promise<void>((resolve) => {
+      timer = setTimeout(resolve, timeoutMs);
+      (timer as { unref?: () => void }).unref?.();
+    }),
+  ]);
+  if (timer) clearTimeout(timer);
+  if (!wrapper.isAlive()) return "stopped";
+  console.warn(`[pi-web] force-releasing idle session ${sessionId}: shutdown did not settle within ${timeoutMs}ms`);
+  try {
+    wrapper.destroy("shutdown");
+  } catch (error) {
+    console.error("[pi-web] force release destroy failed:", error instanceof Error ? error.message : error);
+  }
+  const registry = getRegistry();
+  for (const [key, handle] of registry) {
+    if (handle === wrapper) registry.delete(key);
+  }
+  return wrapper.isAlive() ? "still-alive" : "stopped";
+}
+
+/** Verdict of stopIdleRpcSession (disk-mutation guards act on it). */
+export type StopIdleVerdict = "stopped" | "running" | "not-alive" | "missing" | "still-alive";
+
+/**
+ * Destroy a live rpc session regardless of its running state — the process-level
+ * last resort (hosting panel's PID stop). Unlike stopIdleRpcSession this does
+ * not refuse running sessions: the turn is abandoned outright (abortBash +
+ * cancelExtensionUi + inner dispose), registry aliases are dropped, and SSE
+ * listeners are told the session ended. Never throws.
+ */
+export function destroyRunningRpcSession(sessionId: string): "destroyed" | "missing" {
+  const wrapper = getRpcSession(sessionId);
+  if (!wrapper) return "missing";
+  try {
+    wrapper.destroy("shutdown");
+  } catch (error) {
+    console.error("[pi-web] destroyRunningRpcSession destroy failed:", error instanceof Error ? error.message : error);
+  }
+  const registry = getRegistry();
+  for (const [key, handle] of registry) {
+    if (handle === wrapper) registry.delete(key);
+  }
+  return "destroyed";
+}
+
+/** Options for stopIdleRpcSession. */
+export interface StopIdleOptions {
+  /** Force-release an idle wrapper: bound the graceful shutdown, then destroy it and drop its
+   *  registry aliases. Used by explicit user archive/delete — an idle-but-open handle must not
+   *  block disk changes forever. Running sessions are never affected. */
+  force?: boolean;
+  /** Graceful window before the forced destroy (force only). Default 3000 ms. */
+  timeoutMs?: number;
+}
+
 /** One registered wrapper as the debug panel reads it (lib/debug-snapshot.ts). */
 export interface RpcSessionDebugEntry {
   snapshot: DebugWrapperSnapshot;
@@ -547,7 +707,7 @@ export interface RpcSessionDebugEntry {
   readMcp(): DebugMcpHost | null;
 }
 
-type MaybeStaleWrapper = Partial<Pick<AgentSessionWrapper, "isAlive" | "isRunning" | "getDebugSnapshot" | "getMcpDebugSnapshot">>;
+type MaybeStaleWrapper = Partial<Pick<AgentSessionWrapperImpl, "isAlive" | "isRunning" | "getDebugSnapshot" | "getMcpDebugSnapshot">>;
 
 /** A wrapper built before a hot reload has no getDebugSnapshot(): only state and running are known. */
 function staleWrapperSnapshot(sessionId: string, wrapper: MaybeStaleWrapper): DebugWrapperSnapshot {
@@ -675,41 +835,195 @@ function openParentModelRuntime(entries: readonly SessionEntry[]): ModelRuntime 
 }
 
 /**
+ * Offline session stats (2026-09-15): a read-only answer when no wrapper
+ * exists — aggregates directly from the session file and never starts a
+ * runtime. Serves the lazy get_session_stats: opening a session page / stats
+ * panel is often just a glance; it should not cold-start a full agent (with
+ * extensions/MCP/child processes), nor should this instance fabricate a
+ * stale in-memory wrapper masking other ends' progress. Same semantics as
+ * the online version (computeSessionStats), only missing the runtime-only
+ * contextUsage. Session-file opening is consolidated in this module (do not
+ * repeat SessionManager.open in other routes — avoids divergent read opens).
+ */
+export function getOfflineSessionStats(sessionId: string, sessionFile: string): Record<string, unknown> {
+  const sm = SessionManager.open(sessionFile);
+  const entries = sm.getEntries();
+  return {
+    ...computeSessionStats(entries as unknown as SessionEntry[]),
+    sessionId,
+    sessionFile,
+    sessionName: sm.getSessionName(),
+    totalActiveMs: computeSessionTotalActiveMs(entries),
+  };
+}
+
+/**
  * Get or create an AgentSession for the given session.
  * For new sessions (sessionFile === ""), pi generates its own id.
  * New sessions resolve enabledModels before construction so the initial model,
  * thinking pin, and SDK scopedModels share one settings snapshot.
  * Pass options.toolNames to pre-configure active tools (empty = all disabled).
  */
-
-export async function startRpcSession(
+export function startRpcSession(
   sessionId: string,
   sessionFile: string,
   cwd: string | undefined,
   options: RpcSessionStartOptions = {},
-): Promise<{ session: AgentSessionWrapper; realSessionId: string }> {
-  const { initialModel, allowInitialModelFallback, thinkingLevel } = options;
-  const requestedToolNames = options.toolNames === undefined
-    ? undefined
-    : validateSessionToolSelection(options.toolNames);
+): Promise<{ session: AgentSessionWrapperImpl; realSessionId: string }> {
+  // A subagent run's own transcript (<parentDir>/<runDir>/run-N/session.jsonl, the
+  // detached runner's session path) is owned by its runner while a run lives and stays
+  // an archive afterwards: starting an agent on it would append to the same file the
+  // runner (or nothing, after it ends) owns — the same double-writer shape the
+  // detached-wrapper gate exists to prevent. Restart recovery already refuses to
+  // resume these (lib/restart-recovery.ts); the chat route must refuse the same way.
+  // Opening stays read-only, and forking copies into a safe session of one's own.
+  if (/\/run-\d+\/session\.jsonl$/.test(sessionFile.replaceAll("\\", "/"))) {
+    throw new Error(
+      "This session belongs to a subagent run and is read-only here; fork it to continue the work in your own session",
+    );
+  }
+  // ── Reserve the in-flight lock before the first await ──
+  // The ownership probes in startReservedRpcSession() are asynchronous (a TUI bridge's
+  // ownsFile, a detached wrapper's registry lookup). A second caller arriving in that
+  // window used to see no in-flight lock and open the session again — two runtimes
+  // writing one session file (the blank-twin shape the detached-wrapper gate exists to
+  // prevent). The reservation is synchronous; startReservedRpcSession() releases it.
   const registry = getRegistry();
   const locks = getLocks();
 
   const existing = registry.get(sessionId);
-  if (existing?.isAlive()) return { session: existing, realSessionId: sessionId };
+  if (existing?.isAlive()) return Promise.resolve({ session: existing, realSessionId: sessionId });
 
   const inflight = locks.get(sessionId);
   if (inflight) return inflight;
 
+  const releaseLock = () => { if (locks.get(sessionId) === started) locks.delete(sessionId); };
+  // The outer finally covers the early returns inside startReservedRpcSession() (a wrapper
+  // that appeared while probing, a wrapper that owned the id all along): those never reach
+  // its startup finally, and a leaked lock would block every later caller of this session
+  // (setRpcSessionTools waits on it and re-enters on every turn).
+  const started: Promise<{ session: AgentSessionWrapperImpl; realSessionId: string }> =
+    startReservedRpcSession(sessionId, sessionFile, cwd, options, releaseLock)
+      .finally(() => { releaseLock(); });
+  locks.set(sessionId, started);
+  return started;
+}
+
+async function startReservedRpcSession(
+  sessionId: string,
+  sessionFile: string,
+  cwd: string | undefined,
+  options: RpcSessionStartOptions,
+  releaseLock: () => void,
+): Promise<{ session: AgentSessionWrapperImpl; realSessionId: string }> {
+  // E18: a placeholder file is an external-session anchor (header + session_info
+  // only). Opening it with the local pi runtime would create a second writer and
+  // pollute the external session with pi messages. auto-name / fork / start must
+  // all be refused here at the API boundary. Kept inside the reserved flight so
+  // concurrent callers still share the same promise.
+  if (sessionFile) {
+    // E18: only refuse a REAL placeholder anchor. "" is the brand-new session
+    // marker (the chat-only creation path), and a session_info-only file with no
+    // header lines must not trip the guard either.
+    const header = await readSessionHeaderAsync(sessionFile).catch(() => null) as { agent?: string; extId?: string } | null;
+    if (header?.extId || (header?.agent && header.agent !== "pi")) {
+      const error = new Error("This is an external session anchor; open it through its agent backend") as Error & { status?: number; code?: string };
+      error.status = 400;
+      error.code = "placeholder_session";
+      throw error;
+    }
+  }
+  const { toolNames, initialModel, allowInitialModelFallback, thinkingLevel } = options;
+  // Brand-new creation (empty sessionFile = the SessionManager.create branch)
+  // vs opening/resuming an existing session.
+  // Only the former broadcasts sm:session-created after a successful startup
+  // (cross-tab sidebar lists gain the row immediately).
+  const isNewSession = !sessionFile;
+
+  // ── Single-writer red-line master gate: a session file claimed by a TUI
+  //    bridge never gets a local runtime ──
+  // Every caller that creates sessions through here (queue-recovery,
+  // context, auto-name, etc.) is protected by this gate; routes that need
+  // bridged behavior should attachIfBridged before calling.
+  // Files forked out by subagents are brand-new local files (the parent
+  // marker is only a header reference) and belong to no bridge session —
+  // callers pass skipBridgeCheck to skip explicitly.
+  if (!options.skipBridgeCheck) {
+    for (const p of listProviders()) {
+      if (!p.ownsFile) continue;
+      try {
+        if (sessionFile && (await p.ownsFile(sessionFile))) {
+          throw new BridgeOccupiedError(
+            sessionFile,
+            `claimed by backend "${p.type}"`,
+          );
+        }
+      } catch (e) {
+        if (e instanceof BridgeOccupiedError) throw e;
+        console.error(`[rpc] ${p.type}.ownsFile failed:`, e instanceof Error ? e.message : e);
+      }
+    }
+    // A detached wrapper owns — or is still launching — this session: a local runtime
+    // here would be a SECOND writer. The ownsFile gate above cannot see it when the
+    // session file does not exist yet (brand-new session), which is exactly the
+    // 2026-11-23 blank-twin incident: the wrapper's pi created an empty session under
+    // the same id while the local runtime wrote the real one. The registry entry is
+    // the authority, and `holds()` also answers true for a launch in flight.
+    try {
+      const starter = await getWrapperStarter();
+      const entry = starter?.describe(sessionId);
+      if (starter && entry && (await starter.holds(sessionId))) {
+        throw new BridgeOccupiedError(
+          sessionFile || sessionId,
+          `agent-starter: session ${sessionId} is hosted by a detached wrapper (${entry.socket})`,
+        );
+      }
+    } catch (e) {
+      if (e instanceof BridgeOccupiedError) throw e;
+      // Probe failure must not block local opens (the wrapper family is an optimization).
+      console.error("[rpc] detached-wrapper check failed:", e instanceof Error ? e.message : e);
+    }
+  }
+
+  const requestedToolNames = options.toolNames === undefined
+    ? undefined
+    : validateSessionToolSelection(options.toolNames);
+  // The in-flight lock is already ours (startRpcSession reserved it), so only a wrapper
+  // that appeared during the probes above has to be honoured. A wrapper that started
+  // shutting down in that window still has to finish writing its file before a
+  // replacement opens the same path.
+  const registry = getRegistry();
+  const existing = registry.get(sessionId);
+  if (existing?.isAlive()) return { session: existing, realSessionId: sessionId };
   const closingWait = closingRpcSessionWait(sessionId);
   if (closingWait) {
-    // Concurrent starts share this lock, then the one start that follows it.
-    const waiting: Promise<{ session: AgentSessionWrapper; realSessionId: string }> = closingWait.then(() => {
-      if (locks.get(sessionId) === waiting) locks.delete(sessionId);
-      return startRpcSession(sessionId, sessionFile, cwd, options);
-    });
-    locks.set(sessionId, waiting);
-    return waiting;
+    await closingWait;
+    const registeredWhileClosing = registry.get(sessionId);
+    if (registeredWhileClosing?.isAlive()) return { session: registeredWhileClosing, realSessionId: sessionId };
+  }
+
+  // ── Pre-broadcast running (old sessions light up "running" the moment
+  //    startup begins, 2026-09-12) ──
+  // startRpcSession's startup is heavy async work (createAgentSessionServices
+  // extension loading + createAgentSessionFromServices agent process/history/
+  // MCP startup; seconds to tens of seconds for an old session). Previously
+  // the running broadcast only happened after startup finished and a prompt
+  // was submitted (notifyRunningChange lives in the prompt branch) → the
+  // sidebar tree's "running" spinner stayed dark for a long time (user
+  // report: "after restarting, sending a message to an old session took ages
+  // to reflect"). Here the sessionId enters the starting set and broadcasts
+  // at the very start: getRunningRpcSessionIds merges the starting set → the
+  // SSE running frame reaches the frontend immediately; the startup outcome
+  // (success: wrapper registered and takes over; failure: startup throws) is
+  // finalized by the IIFE's finally below, which broadcasts the exit
+  // (snapshot dedup prevents duplicate broadcasts on the success path).
+  // New sessions (empty sessionFile) do not broadcast here: their sessionId
+  // is a one-shot __new__ placeholder key and the list row is not on disk
+  // yet; they go through the existing sm:session-created + pendingDraft
+  // draft-row channel.
+  if (!isNewSession) {
+    getStartingSessionIds().add(sessionId);
+    notifyRunningChange();
   }
 
   let sessionManager: SessionManager;
@@ -724,8 +1038,19 @@ export async function startRpcSession(
     sessionManager = SessionManager.open(sessionFile, undefined);
   } else {
     if (!cwd) throw new Error("cwd is required for a new session");
-    sessionManager = SessionManager.create(cwd, undefined);
+    // Pre-generate the session id instead of letting pi assign one AFTER the
+    // AgentSession exists. Extension-facing hooks (collectAgentTools →
+    // agentTools, dispatchAgentSession) need one consistent id, but for new
+    // sessions the caller passes a one-time key (`__new__<uuid>`) that pi
+    // never adopts — the id only becomes real after createAgentSessionFromServices.
+    // Pre-generating it here means every hook sees the same id before and
+    // after creation. randomUUID (v4) is fine: file names sort by their
+    // timestamp prefix; the id is only a same-timestamp tiebreaker.
+    sessionManager = SessionManager.create(cwd, undefined, { id: randomUUID() });
   }
+  // The file's header id is authoritative for every hook below (the caller's
+  // key may be a temp `__new__…` key), so read the id back from the manager.
+  const sessionManagerId = sessionManager.getSessionId();
   const sessionCwd = sessionManager.getCwd();
   const sessionEntries = sessionManager.getEntries();
   const hasPersistedSubagentSnapshot = sessionFile && hasSubagentResourceSnapshot(sessionEntries);
@@ -765,6 +1090,21 @@ export async function startRpcSession(
     ? sideRequestToolNames(pinnedToolNames, sideSystemMessages)
     : pinnedToolNames;
   const finishStartingSession = trackStartingSession(sessionCwd);
+  // New-session draft-row pre-broadcast (2026-09-12): sm:session-created used
+  // to publish only after startup completed (the IIFE tail) — the sidebar
+  // tree's draft row waited for the whole startup (extensions/agent process/
+  // history loading; seconds to tens of seconds). sessionManagerId is
+  // available synchronously once pre-generated by SessionManager.create
+  // (= inner.sessionId after startup; see the Pre-generate comment above), so
+  // broadcasting at the very start → the frontend records the pendingDraft
+  // draft row immediately (the new session appears in the sidebar tree at
+  // once), then promotes once the jsonl lands and the list refreshes. The
+  // original IIFE-tail broadcast stays as a fallback for the SSE-not-yet-
+  // connected window (the frontend's onSessionCreatedFrame is idempotent;
+  // duplicate frames are harmless).
+  if (isNewSession) {
+    notifySessionCreated(sessionManagerId, sessionCwd, "start");
+  }
   const starting = (async () => {
     // Some extensions access the SDK's global theme even outside the terminal UI.
     if (!chatOnly) initTheme();
@@ -818,9 +1158,10 @@ export async function startRpcSession(
     const exactSystemPromptExtension = createExactSystemPromptExtension(() => exactSystemPromptRef.current?.());
     // codemode, tool-search, and mcp, as the pi CLI loads them, and the host that decides
     // which MCP servers the session connects (ADR 0006).
+    const displayEnvironment = () => sessionDisplayEnvironment(agentDir, sessionManager.getSessionId());
     const builtins = subagentResources || chatOnly || sideChatTools
       ? undefined
-      : await createPiWebBuiltinExtensions({ agentDir });
+      : await createPiWebBuiltinExtensions({ agentDir, displayEnvironment });
     const subagentCodemode = subagentResources?.codemode
       ? await createSubagentCodemodeExtension({
           agentDir,
@@ -879,6 +1220,7 @@ export async function startRpcSession(
         : chatOnly
           ? { ...CHAT_ONLY_RESOURCE_LOADER_OPTIONS, extensionFactories: [exactSystemPromptExtension] }
         : {
+            additionalExtensionPaths: bundledPiPluginPaths(),
             extensionFactories: [
               llamaCppExtension,
               ...(builtins?.extensions ?? []),
@@ -892,6 +1234,7 @@ export async function startRpcSession(
               createProjectCommandBashExtension({
                 cwd: sessionCwd,
                 settings: settingsManager,
+                displayEnvironment,
               }),
               createProjectCommandPowerShellExtension({ cwd: sessionCwd }),
               createSubagentExtension(
@@ -900,9 +1243,13 @@ export async function startRpcSession(
                 isBuiltInSubagentsEnabled,
               ),
             ],
-            extensionsOverride: (base) => preferUserPowerShellExtension(
-              preferUserBashExtension(preferPiWebSubagentExtension(base)),
-            ),
+// [fork] Conflict-plugin mechanism: packages declared in pi-web
+// extension manifests' conflicts (e.g. the original pi-subagents)
+// are disabled entirely when assembling the SDK load result
+// (duplicate tool registration conflicts).
+            extensionsOverride: (base) => dropAitiBridgeConnectorExtension(preferUserPowerShellExtension(
+              preferUserBashExtension(preferPiWebSubagentExtension(disableConflictingExtensions(base, globalThis.__piWebExt))),
+            )),
           }),
       },
       ...(trustReloadOptions ? { resourceLoaderReloadOptions: trustReloadOptions } : {}),
@@ -911,8 +1258,16 @@ export async function startRpcSession(
       && !services.resourceLoader.getExtensions().extensions.some((extension) => extension.tools.has("codemode"))) {
       throw new Error("Code mode is unavailable: builtin:codemode was not registered");
     }
+    // Plan M: collect extension-injected agent tools (in-process direct, zero config).
+    // Use the manager's real id (see above): for new sessions the caller's
+    // key is a temp `__new__…` value the extensions would otherwise snapshot
+    // into tool-closure identities (agentKey) that never match the id later
+    // used by dispatchAgentSession/onAgentSettled.
+    const extAgentTools: ToolDefinition[] = (() => {
+      try { return getExtRegistry().collectAgentToolsWith({ sessionId: sessionManagerId, cwd: sessionCwd }, options.enableExtTools); } catch (e) { console.error("[pi-web] collectAgentTools failed:", e instanceof Error ? e.message : e); return []; }
+    })();
     const enabledModels = services.settingsManager.getEnabledModels();
-    const scope = await resolveVisibleModels(services.modelRuntime, enabledModels);
+    const scope = filterDisabledFromScope(await resolveVisibleModels(services.modelRuntime, enabledModels));
     // A provider an extension registers only at session_start (lib/deferred-provider-models.ts)
     // has no model in this runtime yet: build on the default, switch once extensions are bound.
     const deferredInitialModel = initialModel && !services.modelRuntime.getModel(initialModel.provider, initialModel.modelId)
@@ -1003,6 +1358,9 @@ export async function startRpcSession(
       ...(subagentResources
         ? subagentToolOptions(subagentResources)
         : toolsOption !== undefined ? { tools: toolsOption } : {}),
+      ...(options.subagent?.excludeTools?.length ? { excludeTools: options.subagent.excludeTools } : {}),
+      // Plan M: extension-injected agent tools (in-process direct, zero config)
+      ...(extAgentTools.length > 0 ? { customTools: extAgentTools } : {}),
     });
 
     // A pinned selection replaces only the coding tools of the SDK's initial loadout, which
@@ -1060,13 +1418,13 @@ export async function startRpcSession(
         if (!restored) reportRestoreFallback();
       }
       : undefined;
-    const wrapper = new AgentSessionWrapper(inner, {
+    const wrapper = new AgentSessionWrapperImpl(inner, {
       webPlugins,
       rememberWebCards: !chatOnly && !subagentResources && !isSideChat,
       exactSystemPrompt,
       chatOnly,
-      onAgentRunComplete: (completedSessionId, sessionName) => {
-        void notifySessionComplete(completedSessionId, sessionName).catch((error) => {
+      onAgentRunComplete: (completedSessionId, _sessionName, outcome) => {
+        void notifySessionComplete(completedSessionId, outcome).catch((error) => {
           console.error("[pi-web] failed to send completion push:", error instanceof Error ? error.message : error);
         });
       },
@@ -1086,8 +1444,56 @@ export async function startRpcSession(
         }
         : {}),
     });
+    // Subagent: inject the agent definition's systemPrompt (reorganized
+    // context).
+    // Must come after setActiveToolsByName — setActiveToolsByName rebuilds
+    // systemPrompt (_systemPromptOverride ?? _baseSystemPrompt), so an
+    // earlier injection would be overwritten.
+    // Same mechanism as setForceEmptySystemPrompt (writes agent.state
+    // directly).
+    if (options.subagent?.systemPrompt && inner.agent?.state) {
+      // SDK 1.1.0: read-only getter — rewrite the leading system message instead.
+      const subLead = inner.agent.state.messages[0] as { role: string; content: unknown } | undefined;
+      if (subLead && subLead.role === "system") subLead.content = options.subagent.systemPrompt;
+    }
     const realSessionId = inner.sessionId as string;
-    registerRpcWrapper(wrapper);
+    const realSessionFile = inner.sessionFile as string | undefined;
+    if (realSessionFile) cacheSessionPath(realSessionId, realSessionFile);
+    // 代际守卫：本 wrapper 已被替换时不得注销继任者（registerRpcWrapper 的
+    // onDestroy 守卫因单槽语义会被下面的分发注册覆盖——分发移到独立槽，守卫
+    // 由 registerRpcWrapper 自己持有，不再在此重复）。
+    wrapper.onAgentSessionEndDispatch((reason) => {
+      // Plan M: notify extensions of session destruction. destroy ≠ the
+      // session truly ending — a fork swapping wrappers and idle-GC recycling
+      // both pass through here; pass the reason through as-is so extensions
+      // can tell "session gone" from "wrapper recycled (the file remains and
+      // will be rebuilt on next access)".
+      try { getExtRegistry().dispatchAgentSessionEnd(realSessionId, reason); } catch { /* 已在外层兜底 */ }
+    });
+    // 注册注销守卫（同 registerRpcWrapper）：wrapper 被替换后不得注销继任者。
+    wrapper.onDestroy(() => {
+      if (registry.get(realSessionId) === wrapper) registry.delete(realSessionId);
+    });
+    const previousWrapper = registry.get(realSessionId);
+    if (previousWrapper && previousWrapper !== wrapper && typeof previousWrapper.onDestroy === "function") {
+      previousWrapper.onDestroy(() => {});
+    }
+    recordSessionStart(realSessionId);
+    registry.set(realSessionId, wrapper);
+    // When all tools are disabled, clear the system prompt entirely.
+    // pi's buildSystemPrompt always produces a non-empty prompt even with no tools;
+    // keep this forced after extension resource discovery and reloads as well.
+    if (toolNames?.length === 0) {
+      wrapper.setForceEmptySystemPrompt(true);
+    }
+    wrapper.loadQueueRecovery();
+    wrapper.start();
+    // Chat-only sessions stay extension-free (their session_start dispatch is
+    // skipped, matching registerRpcWrapper's guard): a later explicit
+    // beginExtensionBinding call still binds when a caller needs it.
+    if (!wrapper.isChatOnly()) wrapper.beginExtensionBinding({ forceEmptySystemPrompt: toolNames?.length === 0 });
+    // Registered after start(): the debug panel's starting-lock reads isAlive
+    // through it, and a start whose wrapper is up must no longer count as starting.
     recordStartRegisteredId(sessionId, realSessionId);
 
     if (!switchToDeferredModel) reportRestoreFallback();
@@ -1101,13 +1507,253 @@ export async function startRpcSession(
         .catch(() => reportRestoreFallback());
     }
 
+    // Plan M: notify extensions of session startup (the devtools extension
+    // registers agent identity + binds the push sink).
+    // Session-info construction is centralized in
+    // AgentSessionWrapperImpl.toAgentSessionInfo (shared by re-attachment after a
+    // registry reload); once marked, registry.reload includes this session in
+    // the re-attach set.
+    try {
+      wrapper.markAgentSessionHooksDispatched();
+      getExtRegistry().dispatchAgentSession(wrapper.toAgentSessionInfo());
+    } catch (e) { console.error("[pi-web] agent session start dispatch failed:", e instanceof Error ? e.message : e); }
+
+    // Brand-new session creation broadcast (generalized page-event frame, SSE
+    // straight to all tabs): cross-tab sidebar lists (session-manager
+    // dock/panel) rely on it to immediately show sessions created by other
+    // tabs or server-side (AI-helper invokes / emergency AI / scheduled tasks
+    // / the ACP bridge), no longer relying only on the running frame's
+    // indirect nudge (within the jsonl-not-yet-on-disk + 5s scan-cache window
+    // both frames come up empty → the new session would stay invisible for a
+    // long time). The client session-manager records a pendingDraft draft row
+    // on receiving the frame; its existing bounded follow-up fetch chain
+    // promotes it to a real row once on disk.
+    if (isNewSession) {
+      // Startup-completion tail fallback broadcast (same helper as the early broadcast; the client's
+      // onSessionCreatedFrame is idempotent): covers the window where SSE wasn't connected yet when
+      // the early broadcast fired.
+      notifySessionCreated(realSessionId, sessionCwd, "start");
+    }
     return { session: wrapper, realSessionId };
   })().finally(() => {
-    locks.delete(sessionId);
+    releaseLock();
     forgetStartRegisteredId(sessionId);
     finishStartingSession();
+    // Startup-outcome finalizing broadcast: on success the wrapper is
+    // registered (isRunning takes over; snapshot dedup prevents a duplicate
+    // broadcast); on failure the starting-set removal → the broadcast drops
+    // the id from the running set and the sidebar spinner exits
+    // ("fail-then-exit" semantics).
+    if (getStartingSessionIds().delete(sessionId)) notifyRunningChange();
   });
 
-  locks.set(sessionId, starting);
   return starting;
+}
+
+// ── Fork-local: running-state SSE primary channel infrastructure (upstream v0.8.11 removed this channel; our sidebar relies on it with slow polling as fallback, hence restored) ──
+let lastRunningSnapshot = "";
+
+function getRunningListeners(): Set<(ids: string[]) => void> {
+  if (!globalThis.__piRunningListeners) globalThis.__piRunningListeners = new Set();
+  return globalThis.__piRunningListeners;
+}
+
+/**
+ * In-process local session factory (a globalThis seam, same pattern as
+ * __piSubagentFactory).
+ *
+ * Extensions (loaded via jiti, unable to import "@/lib/rpc-manager") create/
+ * open real pi sessions in this process via
+ * `globalThis.__piLocalSessionFactory.start(...)`:
+ * used by cc-connect bridging (the channels extension's ACP server → pi-web
+ * sessions) and similar scenarios.
+ * start's parameters and return value match startRpcSession — pass a one-shot
+ * key (`__acp__<uuid>`) for new sessions, the real session id for reopening
+ * (a registry hit reuses the wrapper already open in the UI).
+ */
+export function installLocalSessionFactory(): void {
+  const g = globalThis as Record<string, unknown>;
+  if (!g.__piLocalSessionFactory) g.__piLocalSessionFactory = { start: startRpcSession };
+  // Phase B (channels bridge): non-local backend sessions (ACP: claude-code etc.)
+  // through the session-provider hosting layer. Dynamic import defers the
+  // rpc-manager ↔ session/index cycle. Cross-realm visible (same globalThis).
+  g.__piChannelsBackendFactory = {
+    providers: () =>
+      listProviders().map((p) => ({ type: p.type, label: p.label, available: p.available ?? true })),
+    create: async (opts: { providerType: string; cwd?: string; model?: { provider: string; id: string } }) => {
+      const m = await import("./session/index.ts");
+      return m.createSessionHandle({ providerType: opts.providerType, cwd: opts.cwd, model: opts.model });
+    },
+    get: async (id: string) => {
+      const m = await import("./session/index.ts");
+      return m.getHandle(id);
+    },
+  };
+  // Channels ACP server ↔ host session index. The IM side (cc-connect) has no
+  // filesystem knowledge of pi at all: session discovery, history and the
+  // model catalogue are answered here in-process and shipped over ACP
+  // (`session/list`, `_pi/history`, `_meta.pi.models`). Dynamic imports keep
+  // the rpc-manager ↔ session-reader/models-load cycles out of module init.
+  g.__piChannelsSessionIndex = {
+    resolvePath: async (id: string) => resolveSessionPath(id),
+    list: async (opts?: { cwd?: string }) => {
+      const m = await import("./session-reader.ts");
+      const all = await m.listAllSessions();
+      const cwd = opts?.cwd ? String(opts.cwd) : "";
+      return all
+        .filter((s) => !s.parentSessionId && s.relation?.kind !== "subagent" && s.relation?.kind !== "side")
+        .filter((s) => !cwd || s.cwd === cwd)
+        .map((s) => ({
+          sessionId: s.id,
+          cwd: s.cwd,
+          title: s.name || catalogFirstMessage(s.firstMessage || ""),
+          updatedAt: s.modified,
+          messageCount: s.messageCount,
+          filePath: s.path,
+        }));
+    },
+    history: async (id: string, limit?: number) => {
+      const file = await resolveSessionPath(id);
+      if (!file) return null;
+      const m = await import("./session-reader.ts");
+      const entries = m.getSessionEntries(file) as unknown as Array<Record<string, unknown>>;
+      const out: Array<{ role: string; text: string; timestamp?: string }> = [];
+      for (const e of entries) {
+        if (e.type !== "message") continue;
+        const msg = e.message as { role?: string; content?: unknown } | undefined;
+        const role = msg?.role;
+        if (role !== "user" && role !== "assistant") continue;
+        const text = messageTextOf(msg?.content);
+        if (!text) continue;
+        out.push({ role, text, ...(typeof e.timestamp === "string" ? { timestamp: e.timestamp } : {}) });
+      }
+      const n = typeof limit === "number" && limit > 0 ? limit : 0;
+      return n > 0 ? out.slice(-n) : out;
+    },
+    models: async (cwd: string) => {
+      const m = await import("./models-load.ts");
+      return m.loadModelsData(cwd || process.cwd());
+    },
+  };
+}
+
+/** Plain text of a pi message `content` (string or block array). */
+function messageTextOf(content: unknown): string {
+  if (typeof content === "string") return content;
+  if (!Array.isArray(content)) return "";
+  const parts: string[] = [];
+  for (const b of content) {
+    if (typeof b === "string") { parts.push(b); continue; }
+    if (b && typeof b === "object") {
+      const o = b as { type?: string; text?: string };
+      if (typeof o.text === "string") parts.push(o.text);
+    }
+  }
+  return parts.join("\n").trim();
+}
+
+// Installed at module load (idempotent): loading this module in any realm
+// sets globalThis.
+// Do not rely on instrumentation.ts alone — under Next turbopack,
+// instrumentation may run in a separate realm whose globalThis ≠ the main
+// app realm; routes/extensions all load this module in the main realm, so
+// setting it here guarantees the main realm has the seam too (extensions
+// such as the channels ACP bridge create sessions through it).
+installLocalSessionFactory();
+
+/** Subscribe to running-session-id changes. Returns an unsubscribe function. */
+export function subscribeRunningSessions(listener: (ids: string[]) => void): () => void {
+  const listeners = getRunningListeners();
+  listeners.add(listener);
+  return () => { listeners.delete(listener); };
+}
+
+/**
+ * Waits for (and never starts) a session's rpc wrapper: lazy SSE (opening a
+ * session page does not cold-start the runtime, 2026-09-15) suspends while
+ * the wrapper does not exist; a real interaction (send/steer etc.) triggers
+ * startRpcSession and the running broadcast then wakes and attaches it.
+ * Event-driven (subscribeRunningSessions + notifyRunningChange), no polling.
+ *
+ * Returns an unsubscribe function that stops waiting; calls onReady exactly
+ * once, synchronously, when the wrapper appears.
+ */
+export function waitForRpcSession(
+  sessionId: string,
+  onReady: (wrapper: AgentSessionWrapperImpl) => void,
+): () => void {
+  let stopped = false;
+  let unsubscribe: (() => void) | null = null;
+  const stop = () => {
+    if (stopped) return;
+    stopped = true;
+    unsubscribe?.();
+    unsubscribe = null;
+  };
+  const check = () => {
+    if (stopped) return;
+    const wrapper = getRpcSession(sessionId);
+    if (!wrapper?.isAlive()) return;
+    stop();
+    onReady(wrapper);
+  };
+  unsubscribe = subscribeRunningSessions(() => check());
+  // Closes the "first check → subscribe" window: the wrapper may already exist, or may have registered between the two steps.
+  check();
+  return stop;
+}
+
+
+/**
+ * Recompute the running-session-id set and, if it changed since the last
+ * notification, broadcast it to subscribers.
+ */
+export function notifyRunningChange(): void {
+  const listeners = getRunningListeners();
+  const ids = getRunningRpcSessionIds();
+  if (listeners.size === 0) {
+    // A future subscriber receives its own initial snapshot. Clear this one so
+    // its first state transition cannot match stale state from an old listener.
+    lastRunningSnapshot = "";
+  } else {
+    // The snapshot must distinguish "starting" from "registered" (2026-09-15):
+    // judging by the id set alone, startup completion (starting removal +
+    // wrapper registration) yields the same value and would be swallowed by
+    // dedup — yet it is exactly the signal waitForRpcSession (lazy SSE
+    // attachment) waits for.
+    const snapshot = JSON.stringify({
+      ids: [...ids].sort(),
+      starting: [...getStartingSessionIds()].sort(),
+    });
+    if (snapshot !== lastRunningSnapshot) {
+      lastRunningSnapshot = snapshot;
+      for (const listener of listeners) {
+        try { listener(ids); } catch { /* ignore listener errors */ }
+      }
+    }
+  }
+  // Restart-recovery P0: mirror the running set to disk (running-journal).
+  // Reached only when the set truly changed (snapshot dedup); write failures
+  // degrade silently. With no listeners the set may be unchanged — repeated
+  // full writes are harmless.
+  try {
+    recordRunningEntries(collectRpcJournalEntries());
+  } catch { /* the journal must never block the main path */ }
+}
+
+/** Currently running local sessions → journal snapshot (with sessionFile/cwd metadata). */
+function collectRpcJournalEntries(): JournalEntry[] {
+  const now = Date.now();
+  const out: JournalEntry[] = [];
+  for (const [key, session] of getRegistry()) {
+    if (!session.isRunning()) continue;
+    out.push({
+      id: session.sessionId || key,
+      sessionFile: session.sessionFile,
+      cwd: session.cwd,
+      kind: "local",
+      updatedAt: now,
+    });
+  }
+  return out;
 }

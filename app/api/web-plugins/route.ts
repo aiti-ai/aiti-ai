@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { getLiveRpcSession } from "@/lib/rpc-manager";
-import { isWebCardToolName, readWebCardModule, recalledWebCards, type WebCard, type WebCardModuleRef } from "@/lib/web-plugins";
+import { bridgedCards, isWebCardToolName, readWebCardModule, recalledWebCards, type WebCard, type WebCardModuleRef } from "@/lib/web-plugins";
 
 export const dynamic = "force-dynamic";
 
@@ -31,31 +31,40 @@ export async function GET(request: Request) {
   }
 
   const cards = sessionCards(url.searchParams.get("session"), url.searchParams.get("cwd"));
+  const remembered = bridgedCards(url.searchParams.get("session") ?? "");
   const tool = url.searchParams.get("tool");
 
   if (tool === null) {
     return NextResponse.json(
-      { cards: Array.from(cards.keys()).sort() },
+      { cards: Array.from(new Set([...cards.keys(), ...remembered.keys()])).sort() },
       { headers: { "Cache-Control": "no-store" } },
     );
   }
 
   const card = isWebCardToolName(tool) ? cards.get(tool) : undefined;
-  if (!card) return NextResponse.json({ error: "No card for this tool" }, { status: 404 });
-  return moduleResponse(card);
+  if (card) return moduleResponse(card);
+  // A bridged session's card: the module text rode its claim frame, remembered here.
+  const source = isWebCardToolName(tool) ? remembered.get(tool) : undefined;
+  if (source !== undefined) return sourceResponse(source);
+  return NextResponse.json({ error: "No card for this tool" }, { status: 404 });
 }
 
 function moduleResponse(card: WebCardModuleRef): Response {
   const loaded = readWebCardModule(card);
   if (!loaded.ok) return NextResponse.json({ error: loaded.error }, { status: loaded.status });
-  return new Response(loaded.code, {
+  return sourceResponse(loaded.code, loaded.version);
+}
+
+/** A card module the browser runs in a sandboxed frame: text, never a script of this origin. */
+function sourceResponse(code: string, version?: string): Response {
+  return new Response(code, {
     headers: {
       "Content-Type": "text/javascript; charset=utf-8",
       "Cache-Control": "no-store",
       "X-Content-Type-Options": "nosniff",
       // Opened directly, the module is text in a sandbox, never a script of this origin.
       "Content-Security-Policy": "sandbox; default-src 'none'",
-      "X-Card-Version": loaded.version,
+      ...(version ? { "X-Card-Version": version } : {}),
     },
   });
 }

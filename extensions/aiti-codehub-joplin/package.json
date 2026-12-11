@@ -1,0 +1,35 @@
+{
+  "name": "@aiti-ai/aiti-codehub-joplin",
+  "version": "0.1.3",
+  "type": "module",
+  "description": "Joplin work items for aiti-codehub — a standalone third-party provider plugin that registers a read-only `joplin` provider (notebooks -> scopes, notes and todos -> work items) via the Joplin Web Clipper API at runtime",
+  "displayNameI18n": {
+    "en": "Codehub Joplin"
+  },
+  "descriptionI18n": {
+    "zh-CN": "aiti-codehub 的 Joplin 工作项插件——独立第三方 provider，运行时注册只读 `joplin` 平台（笔记本 → 项目、笔记/todo → 工作项），走 Joplin Web Clipper API"
+  },
+  "piWeb": {
+    "protocol": "1.0",
+    "extensions": [
+      {
+        "id": "aiti-codehub-joplin",
+        "entry": "./index.ts"
+      }
+    ]
+  },
+  "license": "MIT",
+  "dependencies": {
+    "@aiti-ai/ext-shared": "^0.1.22"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/aiti-ai/aiti-ai.git",
+    "directory": "extensions/aiti-codehub-joplin"
+  },
+  "homepage": "https://github.com/aiti-ai/aiti-ai#readme",
+  "bugs": {
+    "url": "https://github.com/aiti-ai/aiti-ai/issues"
+  },
+  "contentHash": "d882a59400efcaf3"
+}

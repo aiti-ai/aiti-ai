@@ -15,10 +15,9 @@ export function sessionDeepLink(sessionId: string): string {
   return `?session=${encodeURIComponent(sessionId)}`;
 }
 
-/** A same-instance fresh-composer link; cwd wins over any remembered session. */
-export function newSessionDeepLink(cwd: string): string {
-  return `?cwd=${encodeURIComponent(cwd)}`;
-}
+// No newSessionDeepLink: a local path (the cwd) never travels in a URL. A fresh
+// composer's workspace comes from tab-session memory and the host service
+// (pi-web.newSession.setCwd); the URL carries session identity only.
 
 export interface ActivationEvent {
   button: number;

@@ -11,18 +11,25 @@ test("the composer's column centres in the transcript's box, its scrollbar gutte
   // The transcript: a scroll container with a stable gutter and no side
   // padding of its own, the minimap beside it, 16px padding inside it, and
   // the column centred in what is left.
-  const transcript = chatWindow.match(/ref=\{scrollContainerRef\}[\s\S]*?className="([^"]+)"/)[1].split(/\s+/);
+  const transcript = chatWindow.match(/ref=\{handleScrollBoxRef\}[\s\S]*?className="([^"]+)"/)[1].split(/\s+/);
   assert.ok(transcript.includes("[scrollbar-gutter:stable]"));
   assert.ok(!transcript.some((name) => /^(p|px|pl|pr|border|border-[lrx])(-|$)/.test(name)), "border box less content box must be the gutter alone");
-  assert.match(chatWindow, /ref=\{scrollContainerRef\}[\s\S]*?<div style=\{\{ minWidth: 0, padding: `0 \$\{CHAT_COLUMN_PADDING\}px` \}\}>/);
+  assert.match(chatWindow, /ref=\{handleScrollBoxRef\}[\s\S]*?<div style=\{\{ minWidth: 0, padding: `0 \$\{CHAT_COLUMN_PADDING\}px` \}\}>/);
 
   // The minimap's room stays while it hides, so the box does not depend on
   // whether the transcript scrolls yet: a short session's column sat 18px
   // right of the composer's.
-  assert.match(chatWindow, /\{isMobile \? null : \(\s*<div style=\{\{ display: "flex", width: CHAT_MINIMAP_WIDTH, flexShrink: 0 \}\}>\s*\{pendingScrollRestore \? null : \(\s*<ChatMinimap/);
+  // [fork] isCompact hides the minimap too; its room is still kept.
+  assert.match(chatWindow, /\{isMobile \|\| isCompact \? null : \(\s*<div style=\{\{ display: "flex", width: CHAT_MINIMAP_WIDTH, flexShrink: 0 \}\}>\s*\{pendingScrollRestore \? null : \(\s*<ChatMinimap/);
 
   // ChatWindow measures that gutter onto its root, an ancestor of the composer.
-  assert.match(chatWindow, /<div\s+ref=\{chatRootRef\}\s+className="chat-content /);
+  // [fork] One node, two readers: the callback ref fills chatRootRef (the gutter
+  // measurement) and chatContentRef (the keyboard reveal's scroller) together.
+  assert.match(chatWindow, /<div\s+ref=\{setChatRoots\}\s+/);
+  assert.match(
+    chatWindow,
+    /const setChatRoots = useCallback\(\(el: HTMLDivElement \| null\) => \{\s*chatRootRef\.current = el;\s*chatContentRef\.current = el;\s*\}, \[\]\);/,
+  );
   assert.match(chatWindow, /observer\.observe\(container\);/);
   assert.match(chatWindow, /const next = `\$\{Math\.max\(0, border - content\)\}px`;/);
   assert.match(chatWindow, /root\.style\.setProperty\("--chat-scrollbar", next\);/);
@@ -32,12 +39,14 @@ test("the composer's column centres in the transcript's box, its scrollbar gutte
   // padding, the minimap on a desktop, and the gutter. Without the gutter its
   // column sat half a scrollbar right of the transcript's, or a whole one past
   // its right edge once the window is narrower than the column's max width.
-  const padding = chatInput.match(/paddingRight: compact \? 0 : `calc\(\$\{isMobile \? (\d+) : (\d+)\}px \+ var\(--chat-scrollbar, 0px\)\)`/);
+  // [fork] isCompact/centerColumn keep the 16px padding without the minimap room.
+  const padding = chatInput.match(/paddingRight: compact \? 0 : `calc\(\$\{isMobile \|\| isCompact \|\| centerColumn \? (\d+) : (\d+)\}px \+ var\(--chat-scrollbar, 0px\)\)`/);
   assert.ok(padding, "the composer's right padding adds --chat-scrollbar");
   assert.equal(Number(padding[1]), constant("CHAT_COLUMN_PADDING"));
   assert.equal(Number(padding[2]), constant("CHAT_COLUMN_PADDING") + constant("CHAT_MINIMAP_WIDTH"));
   assert.match(chatInput, /padding: compact \? 0 : "0 16px 8px",/);
 
   // The scroll-to-bottom button centres over the same column.
-  assert.match(chatWindow, /right: `calc\(\$\{isMobile \? 0 : CHAT_MINIMAP_WIDTH\}px \+ var\(--chat-scrollbar, 0px\)\)`,\s*display: "flex",\s*justifyContent: "center",/);
+  // [fork] isCompact clears the minimap offset too, matching the minimap's own gate.
+  assert.match(chatWindow, /right: `calc\(\$\{isMobile \|\| isCompact \? 0 : CHAT_MINIMAP_WIDTH\}px \+ var\(--chat-scrollbar, 0px\)\)`,\s*display: "flex",\s*justifyContent: "center",/);
 });

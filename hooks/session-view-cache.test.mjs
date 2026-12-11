@@ -8,7 +8,11 @@ import { createJiti } from "jiti";
 // unchanged must keep the wider window — with `messages`, `entryIds`, and the
 // pagination cursor staying aligned both in hook state and in the cached view.
 const shimPath = fileURLToPath(new URL("./__fixtures__/react-hook-shim.mjs", import.meta.url));
-const jiti = createJiti(import.meta.url, { tsconfigPaths: true, alias: { react: shimPath } });
+const jsxRuntimeShimPath = fileURLToPath(new URL("./__fixtures__/react-jsx-runtime-shim.mjs", import.meta.url));
+const i18nStubPath = fileURLToPath(new URL("./__fixtures__/use-i18n-stub.mjs", import.meta.url));
+// jsx option → jiti transplies the .tsx transitive deps (useI18n.tsx); no tsconfigPaths
+// (it resolves before the aliases, so the i18n stub and the jsx runtime never apply).
+const jiti = createJiti(import.meta.url, { jsx: { runtime: "automatic" }, alias: { react: shimPath, "react/jsx-runtime": jsxRuntimeShimPath, "@/hooks/useI18n": i18nStubPath, "@": process.cwd() } });
 const { renderHook } = await import(pathToFileURL(shimPath).href);
 const { useAgentSession } = await jiti.import("./useAgentSession.ts");
 const { deleteSessionViewSnapshot, getSessionViewSnapshot, setSessionViewSnapshot } = await jiti.import("@/lib/session-view-cache");
@@ -169,6 +173,38 @@ test("paging upward survives a session switch without corrupting cached entry al
     first?.hook.unmount();
     second?.hook.unmount();
     third?.hook.unmount();
+    env.cleanup();
+  }
+});
+
+test("a StrictMode-style remount's second forced read stores an aligned snapshot", async () => {
+  const env = setup();
+  let hook;
+  try {
+    // StrictMode (dev) double-invokes the mount effect on the same instance —
+    // cleanup, then the effect again — before either forced read resolves. Both
+    // reads share the refs, and the second's revision-unchanged refresh must
+    // not store the first read's messages beside the not-yet-rendered
+    // pagination refs (empty entryIds, null cursor): that misaligned snapshot
+    // broke the wider-window restore on switch-back.
+    hook = renderHook(useAgentSession, {
+      session: { id: "A", cwd: "/project", path: "/A.jsonl", name: "A" },
+      newSessionCwd: null,
+      newSessionDraftKey: null,
+      t: (key) => key,
+      onBranchDataChange: (_tree, _leaf, change) => { env.server.leafChange = change; },
+    });
+    hook.remount();
+    await settle();
+    const snapshot = getSessionViewSnapshot("A");
+    assert.ok(snapshot, "the interleaved reads store a snapshot");
+    assert.equal(snapshot.messages.length, snapshot.entryIds.length, "messages and entryIds stay aligned");
+    assert.deepEqual(snapshot.entryIds, ["e3", "e4"]);
+    assert.equal(snapshot.oldestEntryId, "e3");
+    assert.equal(snapshot.hasMore, true);
+    assert.equal(snapshot.loadedEntryIds.length, snapshot.entryIds.length);
+  } finally {
+    hook?.unmount();
     env.cleanup();
   }
 });

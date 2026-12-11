@@ -1,0 +1,47 @@
+{
+  "name": "@aiti-ai/aiti-extman",
+  "version": "0.1.24",
+  "description": "Extension manager — search / enable-disable / install / online registry",
+  "displayNameI18n": {
+    "en": "Extension Manager"
+  },
+  "descriptionI18n": {
+    "zh-CN": "扩展管理器 —— 搜索/启停/安装/在线注册表"
+  },
+  "homepage": "https://aiti.pw/extensions/aiti-extman.html",
+  "dependencies": {
+    "pinyin-pro": "^3.29.5",
+    "yauzl": "^3.4.0",
+    "@aiti-ai/ext-shared": "^0.1.39"
+  },
+  "scripts": {
+    "build:client": "vite build --config vite.config.ts",
+    "watch": "vite build --watch --config vite.config.ts"
+  },
+  "devDependencies": {
+    "vite": "^6.4.3"
+  },
+  "soul": "管扩展的，也该是个扩展。",
+  "soulI18n": {
+    "en": "The one managing extensions should be an extension itself."
+  },
+  "piWeb": {
+    "protocol": "1.0",
+    "extensions": [
+      {
+        "id": "aiti-extman",
+        "entry": "./index.ts"
+      }
+    ]
+  },
+  "license": "MIT",
+  "contentHash": "8eb237ed8ca0745a",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/aiti-ai/aiti-ai.git",
+    "directory": "extensions/aiti-extman"
+  },
+  "bugs": {
+    "url": "https://github.com/aiti-ai/aiti-ai/issues"
+  }
+}

@@ -1,3 +1,4 @@
+import { apiUrl } from "@/lib/base-path";
 import type {
   CodemodeInlineBudgetSetting,
   CodemodeMode,
@@ -28,7 +29,7 @@ import type {
 } from "@/lib/api-types";
 import type { MessageKey } from "@/lib/i18n/types";
 import type { McpImportFieldValue, McpImportNote } from "@/lib/mcp-import";
-import { itemsToSwitch } from "./settings-ui-helpers";
+import { itemsToSwitch } from "./settings-ui-helpers.ts";
 import { errorMessage } from "@/lib/errors";
 
 // Pure helpers for Settings › MCP (components/McpConfig.tsx): what each row
@@ -868,13 +869,24 @@ function isMcpResponse(value: unknown): value is McpResponse {
     && Array.isArray(data.files) && Array.isArray(data.servers);
 }
 
-/** The URL of the overview: the global file alone without a project. */
-export function mcpOverviewUrl(cwd: string | null): string {
-  return cwd ? `/api/mcp?cwd=${encodeURIComponent(cwd)}` : "/api/mcp";
+/** The overview request: one path, the project (if any) in the JSON body.
+ *  POST keeps the folder out of URLs — query strings land in access logs, bodies do not.
+ *  Without a project the body still names the action, so one shape serves both cases. */
+export function mcpOverviewRequest(cwd: string | null, signal?: AbortSignal): { url: string; init: RequestInit } {
+  return {
+    url: apiUrl("/api/mcp"),
+    init: {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(cwd ? { action: "overview", cwd } : { action: "overview" }),
+      signal,
+    },
+  };
 }
 
 async function requestMcpOverview(cwd: string | null, fetchImpl: FetchLike, signal?: AbortSignal): Promise<McpLoadResult> {
-  return requestMcpJson(mcpOverviewUrl(cwd), { signal }, fetchImpl, (data) => (isMcpResponse(data) ? data : undefined));
+  const { url, init } = mcpOverviewRequest(cwd, signal);
+  return requestMcpJson(url, init, fetchImpl, (data) => (isMcpResponse(data) ? data : undefined));
 }
 
 const CWD_REFUSALS = new Set<McpRefusalReason>(["cwd-invalid", "cwd-denied", "cwd-not-directory"]);
@@ -956,7 +968,7 @@ async function requestToolSettingsChange<T>(
   fetchImpl: FetchLike,
   signal: AbortSignal,
 ): Promise<{ ok: true; stored: T } | { ok: false; error: McpLoadFailure }> {
-  const result = await requestMcpJson("/api/tools/settings", jsonRequest("PUT", change, signal), fetchImpl, (data) => (
+  const result = await requestMcpJson(apiUrl("/api/tools/settings"), jsonRequest("PUT", change, signal), fetchImpl, (data) => (
     data !== null && typeof data === "object" ? stored(data as Record<string, unknown>) : undefined
   ));
   return result.ok ? { ok: true, stored: result.data } : result;
@@ -1201,7 +1213,7 @@ export type McpActionResult = { ok: true; data: McpActionResponse } | { ok: fals
 export const MCP_ACTION_TIMEOUT_MS = 15_000;
 
 async function requestMcpAction(body: Record<string, unknown>, fetchImpl: FetchLike, signal: AbortSignal): Promise<McpActionResult> {
-  return requestMcpJson("/api/mcp", jsonRequest("POST", body, signal), fetchImpl, (data) => (isMcpResponse(data) ? data as McpActionResponse : undefined));
+  return requestMcpJson(apiUrl("/api/mcp"), jsonRequest("POST", body, signal), fetchImpl, (data) => (isMcpResponse(data) ? data as McpActionResponse : undefined));
 }
 
 /**
@@ -1454,7 +1466,7 @@ function isMcpTestResponse(value: unknown): value is McpTestResponse {
 }
 
 async function requestMcpTest(body: Record<string, unknown>, fetchImpl: FetchLike, signal: AbortSignal): Promise<McpTestRequestResult> {
-  return requestMcpJson("/api/mcp/test", jsonRequest("POST", body, signal), fetchImpl, (data) => (isMcpTestResponse(data) ? data : undefined));
+  return requestMcpJson(apiUrl("/api/mcp/test"), jsonRequest("POST", body, signal), fetchImpl, (data) => (isMcpTestResponse(data) ? data : undefined));
 }
 
 /**

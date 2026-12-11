@@ -1,4 +1,4 @@
-import type { enMessages } from "./messages/en";
+import type { enMessages } from "./messages/en.ts";
 
 /** 内置的可用界面语言。 */
 export type Locale = "en" | "zh-CN" | "zh-TW" | "ko" | "ru";

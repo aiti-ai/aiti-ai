@@ -1,16 +1,36 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import test from "node:test";
-import { createJiti } from "jiti";
+import ts from "typescript";
 
-const jiti = createJiti(import.meta.url, { tsconfigPaths: true });
-const { builtinCommandFocusEffect, runLockedBuiltinCommand } = await jiti.import("../lib/composer-send.ts");
-
-// The command and the effect read the page's document: each composer puts its own in place.
-const pageDocument = Object.getOwnPropertyDescriptor(globalThis, "document");
-test.afterEach(() => {
-  if (pageDocument) Object.defineProperty(globalThis, "document", pageDocument);
-  else delete globalThis.document;
-});
+// Fork: ChatInput keeps runBuiltinCommand + the focus effect inline (composer v4, fork-only
+// model-selector bump on /model), so this test still extracts them from the component source
+// rather than jiti-importing lib/composer-send.ts like upstream v0.21.0.
+const source = ts.createSourceFile("ChatInput.tsx", readFileSync(new URL("./ChatInput.tsx", import.meta.url), "utf8"), ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+let command;
+let focusEffect;
+function visit(node) {
+  if (ts.isVariableDeclaration(node) && node.name.getText(source) === "runBuiltinCommand") {
+    command = node.initializer.arguments[0];
+  }
+  if (ts.isCallExpression(node) && node.expression.getText(source) === "useLayoutEffect"
+    && node.arguments[1]?.getText(source) === "[builtinCommandPending]") {
+    focusEffect = node.arguments[0];
+  }
+  ts.forEachChild(node, visit);
+}
+visit(source);
+function compile(node) {
+  // TS 6 prepends a "use strict" directive prologue (TS 5 did not); strip it or
+  // the with-scope return hands back the string, not the compiled function
+  // (same fix as hooks/mcp-slash-command.test.mjs).
+  const js = ts.transpileModule(`(${node.getText(source)})`, {
+    compilerOptions: { target: ts.ScriptTarget.ES2022 },
+  }).outputText.replace(/^"use strict";\s*/, "");
+  return new Function("scope", `with (scope) { return ${js} }`);
+}
+const makeCommand = compile(command);
+const makeEffect = focusEffect ? compile(focusEffect) : () => () => {};
 
 function composer({ focused = true } = {}) {
   const body = {};
@@ -35,8 +55,8 @@ function composer({ focused = true } = {}) {
     },
   };
   document.activeElement = focused ? textarea : other;
-  globalThis.document = document;
   const scope = {
+    document,
     attachedImages: [], attachedImagesRef: { current: [] },
     textareaRef: { current: textarea },
     builtinCommandPending: false,
@@ -50,11 +70,12 @@ function composer({ focused = true } = {}) {
       scope.storedDraftHolds.push(hold);
       return () => { hold.released = true; };
     },
+    canClearBuiltinCommandInput: (value, count, submitted) => value === submitted && count === 0,
     clearInput() { scope.valueRef.current = ""; },
     onBuiltinCommand: () => new Promise((done, fail) => { resolve = done; reject = fail; }),
     setBuiltinCommandPending(value) { scope.builtinCommandPending = value; },
   };
-  const effect = () => builtinCommandFocusEffect(scope.builtinCommandPending, scope.builtinCommandFocusRef);
+  const effect = makeEffect(scope);
   // The browser blurs a focused descendant when React commits disabled=true.
   let cleanup;
   function commit() {
@@ -66,7 +87,7 @@ function composer({ focused = true } = {}) {
   return {
     pointerDown: (target) => listeners.get("pointerdown")?.({ target }),
     scope, document, textarea, other, commit,
-    run: (msg) => runLockedBuiltinCommand(msg, { ...scope, attachedImageCount: scope.attachedImages.length }),
+    run: makeCommand(scope),
     finish: (result = { handled: true }) => resolve(result),
     fail: (error) => reject(error),
     focusCount: () => focusCount,

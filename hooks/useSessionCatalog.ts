@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { apiUrl } from "@/lib/base-path";
 import { noteRunningPoll } from "@/lib/page-debug";
 import { createServerClock } from "@/lib/unread-markers";
 import type { SessionInfo } from "@/lib/types";
@@ -15,9 +16,9 @@ const SESSION_DETAILS_HYDRATION_DELAY_MS = 750;
 const INITIAL_SUMMARY_WAIT_MS = 15_000;
 
 function sessionListUrl(summary: boolean, force: boolean): string {
-  if (summary) return "/api/sessions?summary=1";
-  if (force) return "/api/sessions?force=1";
-  return "/api/sessions";
+  if (summary) return apiUrl("/api/sessions?summary=1");
+  if (force) return apiUrl("/api/sessions?force=1");
+  return apiUrl("/api/sessions");
 }
 
 /**
@@ -190,7 +191,7 @@ export function useSessionCatalog({ refreshKey, noteUiRevision, onSessionsLoaded
       let outcome: "ok" | "error" | "aborted" = "error";
       let httpStatus: number | null = null;
       try {
-        const res = await fetch("/api/agent/running", {
+        const res = await fetch(apiUrl("/api/agent/running"), {
           cache: "no-store",
           signal: current.signal,
         });

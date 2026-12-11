@@ -14,12 +14,13 @@
  * group's "Delete all sessions" and behind a row's Delete, with `fetch` passed in.
  */
 
-import type { MessageKey } from "./i18n/types";
-import { clearDraft } from "./draft-store";
-import type { SessionFamily } from "./session-family";
-import { projectNameOf, type SidebarFamilyStatus, type SidebarProject, type SidebarRow } from "./session-tree";
-import type { SessionUiStateRequest } from "./session-ui-state-shared";
-import { errorMessage } from "./errors";
+import type { MessageKey } from "./i18n/types.ts";
+import { clearDraft } from "./draft-store.ts";
+import { apiUrl } from "./base-path.ts";
+import type { SessionFamily } from "./session-family.ts";
+import { projectNameOf, type SidebarFamilyStatus, type SidebarProject, type SidebarRow } from "./session-tree.ts";
+import type { SessionUiStateRequest } from "./session-ui-state-shared.ts";
+import { errorMessage } from "./errors.ts";
 
 export type SessionMenuActionId =
   | "open-new-tab"
@@ -164,7 +165,7 @@ export async function deleteSessionFamily(
   onDeleted?: (sessionId: string) => void,
 ): Promise<void> {
   const session = family.root;
-  const res = await fetchImpl(`/api/sessions/${encodeURIComponent(session.id)}`, { method: "DELETE" });
+  const res = await fetchImpl(apiUrl(`/api/sessions/${encodeURIComponent(session.id)}`), { method: "DELETE" });
   if (res.ok) [session, ...family.subagents].forEach((member) => clearDraft(member.id));
   onDeleted?.(session.id);
 }
@@ -182,7 +183,7 @@ export async function deleteProjectSessions(
   for (let start = 0; start < ids.length; start += PROJECT_DELETE_IDS_PER_REQUEST) {
     const part = ids.slice(start, start + PROJECT_DELETE_IDS_PER_REQUEST);
     try {
-      const res = await fetchImpl("/api/sessions/delete", {
+      const res = await fetchImpl(apiUrl("/api/sessions/delete"), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ ids: part }),

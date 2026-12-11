@@ -1,0 +1,51 @@
+{
+  "name": "@aiti-ai/aiti-onlyoffice",
+  "version": "0.2.1",
+  "description": "Full-fidelity preview + editing for .docx/.xlsx/.pptx (OnlyOffice DocumentServer Docker backend). AGPL community edition, feature off by default",
+  "displayNameI18n": {
+    "en": "OnlyOffice Editor"
+  },
+  "descriptionI18n": {
+    "zh-CN": ".docx/.xlsx/.pptx 完整保真预览+编辑（OnlyOffice DocumentServer Docker 后端）。AGPL 社区版，feature 默认关"
+  },
+  "main": "index.ts",
+  "scripts": {
+    "build": "vite build --config vite.config.ts",
+    "deploy": "node tools/deploy.mjs",
+    "build:client": "vite build --config vite.config.ts"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "MIT",
+  "type": "commonjs",
+  "devDependencies": {
+    "vite": "^6.4.3"
+  },
+  "aitiConfigs": {
+    "configFiles": [
+      "jwt-secret"
+    ]
+  },
+  "piWeb": {
+    "protocol": "1.0",
+    "extensions": [
+      {
+        "id": "aiti-onlyoffice",
+        "entry": "./index.ts"
+      }
+    ]
+  },
+  "contentHash": "0fe7e7f5df628311",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/aiti-ai/aiti-ai.git",
+    "directory": "extensions/aiti-onlyoffice"
+  },
+  "homepage": "https://github.com/aiti-ai/aiti-ai#readme",
+  "bugs": {
+    "url": "https://github.com/aiti-ai/aiti-ai/issues"
+  },
+  "dependencies": {
+    "@aiti-ai/ext-shared": "^0.1.22"
+  }
+}

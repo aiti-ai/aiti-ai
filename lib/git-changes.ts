@@ -2,19 +2,19 @@ import { execFile } from "child_process";
 import fs from "fs";
 import path from "path";
 import { promisify } from "util";
-import { TEXT_PREVIEW_MAX_BYTES } from "./file-types";
+import { TEXT_PREVIEW_MAX_BYTES } from "./file-types.ts";
 import type {
   GitFileDiffResponse,
   GitFileStatus,
   GitStatusResponse,
-} from "./git-types";
+} from "./git-types.ts";
 import {
   classifyGitStatus,
   parseGitPorcelainV1,
   type GitPorcelainEntry,
-} from "./git-status";
-import { readOnlyGitEnvironment } from "./git-environment";
-import { resolveExistingPath } from "./paths";
+} from "./git-status.ts";
+import { readOnlyGitEnvironment } from "./git-environment.ts";
+import { resolveExistingPath } from "./paths.ts";
 
 const execFileAsync = promisify(execFile);
 const GIT_TIMEOUT_MS = 10_000;
@@ -40,6 +40,7 @@ async function git(
   { maxBuffer = GIT_STATUS_MAX_BUFFER, signal }: GitRunOptions = {},
 ): Promise<string> {
   const { stdout } = await execFileAsync("git", ["-C", cwd, ...READ_ONLY_GIT_CONFIG, ...args], {
+    windowsHide: true,
     timeout: GIT_TIMEOUT_MS,
     maxBuffer,
     env: readOnlyGitEnvironment(),
@@ -358,19 +359,26 @@ export async function getGitFileDiff(cwd: string, filePath: string): Promise<Git
   const repositoryRoot = await findFileRepositoryRoot(cwd, filePath);
   if (!repositoryRoot) return { supported: false };
   // Git names the repository by its real path, while the file and the cwd may be named
-  // through a link: compare real paths. A file whose real path leaves the repository
-  // stays out; the route has already checked that real path against the allowed roots.
+  // through a link. When the repository itself is reached that way (macOS /tmp), only the
+  // real pair names the file Git means. A junction inside the repository that points
+  // elsewhere is still the repository's own untracked path, and Git names it under the
+  // junction, so the lexical pair wins there. Take whichever pair stays in the
+  // repository; neither means the file is not ours.
   const realRoot = resolveExistingPath(repositoryRoot);
+  const resolvedFilePath = path.resolve(filePath);
   const realFilePath = resolveExistingPath(filePath);
-  if (!isWithinPath(realRoot, realFilePath)) return { supported: false };
+  const lexicalRelative = path.relative(repositoryRoot, resolvedFilePath);
+  const realRelative = path.relative(realRoot, realFilePath);
+  const relativePath = isRelativeWithin(lexicalRelative)
+    ? toGitPath(lexicalRelative)
+    : isRelativeWithin(realRelative) ? toGitPath(realRelative) : null;
+  if (relativePath === null) return { supported: false };
   // Reading the index runs a repository-configured fsmonitor hook. Opening a
   // file in another checkout (one nested in the cwd, say) must not run its hook,
   // as expanding that folder in the file tree does not (lib/file-tree-visibility.ts);
   // the cwd's own repository keeps its fsmonitor.
   const gitConfig = isWithinPath(realRoot, resolveExistingPath(cwd)) ? [] : ["-c", "core.fsmonitor=false"];
 
-  const resolvedFilePath = path.resolve(filePath);
-  const relativePath = toGitPath(path.relative(realRoot, realFilePath));
   // Only this path's status: a whole-repository status stats every tracked file, which on
   // a slow mount (a Windows folder through WSL) is seconds for one click.
   const entries = await readStatusEntries(repositoryRoot, gitConfig, { pathspec: relativePath });

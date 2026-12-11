@@ -60,9 +60,26 @@ test("ordinary directories render no link notice", () => {
   assert.match(html, />empty</);
 });
 
+test("a folder that fails to load reports why instead of staying blank", () => {
+  // Before #748 the failure was swallowed and the folder opened onto nothing.
+  assert.doesNotMatch(source, /catch \{\s*\/\/ ignore\s*\}/);
+  assert.match(source, /setLoadError\((?:error instanceof Error \? error\.message : String\(error\)|errorMessage\(error\))\)/);
+  assert.match(source, /\{loadError && \(\s*<div role="alert"/);
+});
+
+test("allowing a link sends the target the operator was shown", () => {
+  // The link path travels in the POST body under the reserved `link` segment: a catch-all
+  // path segment would put a local filesystem path into every access log that sees the
+  // request (fix 93ba39686) — only the non-path `type=allow-link` marker rides in the URL.
+  assert.match(source, /fetch\(apiUrl\("\/api\/files\/link\?type=allow-link"\), \{\s*method: "POST",\s*headers: \{ "Content-Type": "application\/json" \},\s*body: JSON\.stringify\(\{ linkPath, target \}\)/);
+  assert.match(source, /await allowOutsideLink\(node\.fullPath, pendingLinkTarget\);/);
+  // A pending link is never listed: the server would only refuse it.
+  assert.match(source, /if \(next && !loaded && !pendingLinkTarget\) loadChildren\(\);/);
+});
+
 test("a link that encloses the project or home folder warns and confirms before allowing", () => {
   const html = renderNode({ ...linkedNode, outsideLinkTarget: "/", outsideLinkEncloses: true });
   assert.match(html, /That folder contains this project or your home folder\./);
   assert.doesNotMatch(renderNode(linkedNode), /contains this project/);
-  assert.match(source, /if \(node\.outsideLinkEncloses && !window\.confirm\(t\("files\.allowEnclosingLinkConfirm"/);
+  assert.match(source, /if \(node\.outsideLinkEncloses && !\(await hostConfirm\(\{\s*message: t\("files\.allowEnclosingLinkConfirm"/);
 });

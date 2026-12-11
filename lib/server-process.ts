@@ -9,6 +9,24 @@ export const LAUNCHER_IPC_ENV = "PI_WEB_LAUNCHER_IPC";
 /** The launcher's own force-kill delay after it forwards SIGTERM (bin/process-lifecycle.js). */
 export const LAUNCHER_GONE_EXIT_MS = 5_000;
 
+/**
+ * The signals a stop arrives as. A Windows service manager (nssm, sc, WinSW)
+ * stops a console app with CTRL_BREAK, which Node reports as SIGBREAK — and
+ * nothing else arrives there. A cleanup wired to SIGINT/SIGTERM alone therefore
+ * never ran on a service stop: the process was terminated where it stood, and the
+ * terminal shells and background sessions it had started outlived it.
+ */
+export const STOP_SIGNALS: readonly string[] =
+  process.platform === "win32" ? ["SIGINT", "SIGTERM", "SIGBREAK"] : ["SIGINT", "SIGTERM"];
+
+/**
+ * How long a stop may take. A service manager force-kills the tree when its own
+ * budget runs out (nssm gives each stop method 1.5 s), so the process ends itself
+ * here first — with its cleanup run — instead of dying in a TerminateProcess.
+ * Kept under the launcher's own 5 s force-kill (bin/process-lifecycle.js).
+ */
+export const SERVICE_STOP_DEADLINE_MS = 4_000;
+
 interface ServerProcess {
   env: Record<string, string | undefined>;
   pid: number;
@@ -46,6 +64,38 @@ export function exitWithLauncher(proc: ServerProcess = process, deadlineMs = LAU
   // The launcher may already be gone by the time this hook runs.
   if (proc.connected) proc.once("disconnect", shutDown);
   else shutDown();
+}
+
+interface StoppableProcess {
+  on(event: string, listener: () => void): unknown;
+  emit?(event: string): unknown;
+  exit(code: number): unknown;
+}
+
+/**
+ * Ends the server when it is told to stop, and never later than `deadlineMs`.
+ *
+ * Windows service managers send CTRL_BREAK, and Next's graceful path answers
+ * SIGINT and SIGTERM only (start-server.js): left alone, the server kept serving
+ * through the stop and then died by TerminateProcess. So a SIGBREAK is replayed
+ * as the SIGTERM Next knows — after the modules that registered their own
+ * handlers for STOP_SIGNALS (SSE streams, terminal shells) — and the deadline
+ * exits whatever that cleanup could not finish. A second signal is the impatient
+ * user's second Ctrl-C: the deadline already bounds us, so it changes nothing.
+ */
+export function exitOnServiceStop(
+  proc: StoppableProcess = process,
+  deadlineMs = SERVICE_STOP_DEADLINE_MS,
+): void {
+  let stopping = false;
+  const stop = (signal: string) => {
+    if (stopping) return;
+    stopping = true;
+    // Not unref'd: nothing else may keep the process alive past the deadline.
+    setTimeout(() => proc.exit(143), deadlineMs);
+    if (signal === "SIGBREAK") proc.emit?.("SIGTERM");
+  };
+  for (const signal of STOP_SIGNALS) proc.on(signal, () => stop(signal));
 }
 
 /**

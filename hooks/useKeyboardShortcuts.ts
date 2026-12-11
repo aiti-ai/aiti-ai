@@ -1,10 +1,12 @@
 "use client";
 
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
+import { installCoreKeybindings } from "../lib/ext/keybindings-core.ts";
 
 // ---------------------------------------------------------------------------
 // Module-level registry — ChatWindow registers the abort handler here so that
-// the global Esc listener in AppShell can call it without prop-drilling.
+// the Escape action in the keybinding registry can call it without
+// prop-drilling.
 // ---------------------------------------------------------------------------
 let globalAbortHandler: (() => void) | null = null;
 
@@ -17,13 +19,13 @@ export function registerAbortHandler(handler: (() => void) | null): void {
 }
 
 /**
- * The global Esc shortcut: stops the running agent, unless the key belongs to
- * something else. Typed into a textarea or input, it is that field's (ChatInput
- * has its own Esc logic). Marked handled already (`defaultPrevented`), it was
- * something nearer's: Settings, a menu or a viewer that closed on it. Those
- * listen on `document` or below and run before this one on `window`, and
- * closing them must not stop a run as well. Returns whether it stopped the
- * agent.
+ * The body of the `core.agent.stop` action: stops the running agent unless the
+ * key belongs to something else. Typed into a textarea or input, it is that
+ * field's (ChatInput has its own Esc logic). Marked handled already
+ * (`defaultPrevented`), it was something nearer's: Settings, a menu or a viewer
+ * that closed on it. Those listen on `document` or below and run before the
+ * registry's window listener, and closing them must not stop a run as well.
+ * Returns whether it stopped the agent.
  */
 export function handleGlobalEscape(event: KeyboardEvent): boolean {
   if (event.key !== "Escape" || event.defaultPrevented || !globalAbortHandler) return false;
@@ -37,18 +39,20 @@ export function handleGlobalEscape(event: KeyboardEvent): boolean {
   return true;
 }
 
+/** The same stop, for a run without an event (the manager, a chord timeout). */
+export function stopRunningAgent(): boolean {
+  if (!globalAbortHandler) return false;
+  globalAbortHandler();
+  return true;
+}
+
 /**
  * Whether a keydown is the Ctrl+Alt+N "new session" shortcut.
  *
- * The letter decides (`event.key`), so the shortcut follows the layout. Two
- * platforms bend that:
- * - macOS treats Option as a character-input modifier: `Option+N` is a dead
- *   key (`˜`) in the U.S., ABC and British layouts, and Chrome reports
- *   `key === "Dead"` with `ctrlKey`/`altKey` intact (#1335). A dead key types
- *   nothing yet, so the physical key (`code === "KeyN"`) decides there.
- * - Windows reports AltGr as Ctrl+Alt. When the combination types a character
- *   (Polish AltGr+N is `ń`), that `key` is the user's text: matching `code`
- *   alone would swallow it and open a session instead.
+ * Kept as the reference implementation its tests pin: the registry's matcher
+ * reproduces both platform rules (macOS reports Option+N as a dead key, so the
+ * physical key decides; Windows reports AltGr as Ctrl+Alt, where a character
+ * typed by the layout is the user's text and never a shortcut).
  */
 export function isNewSessionShortcut(event: {
   key: string;
@@ -62,52 +66,63 @@ export function isNewSessionShortcut(event: {
 }
 
 // ---------------------------------------------------------------------------
-// Hook: global keyboard shortcuts
+// Hook: install the host half of the shortcut registry
 // ---------------------------------------------------------------------------
 
-interface UseGlobalKeyboardShortcutsOptions {
-  /** Called when Ctrl+Alt+N is pressed. Receives current cwd. */
+interface HostKeybindingCapabilities {
+  /** Opens the composer's model dropdown (`composer.openModelSelector`). */
+  openModelSelector?: () => boolean;
+  /** Focuses the composer (`composer.focus`). */
+  focusComposer?: () => boolean;
+  /** Compacts the current session's context (`composer.compact`). */
+  compactSession?: () => boolean;
+}
+
+interface UseGlobalKeyboardShortcutsOptions extends HostKeybindingCapabilities {
+  /** Called when `core.session.new` runs. Receives the current cwd. */
   onNewSession?: (cwd: string) => void;
   /** The currently selected project directory (sidebar cwd). */
   activeCwd?: string | null;
+  /** Materializes an extension before its binding runs (the client loader's `ensureMaterialized`). */
+  ensureExtension?: (id: string) => unknown;
 }
 
 /**
- * Register global keyboard shortcuts for the application.
+ * Registers the host's actions and default bindings with the shortcut registry
+ * and installs its single window listener.
  *
- * Shortcuts handled here:
- *   Esc          – stop the running agent (via module-level abort handler)
- *   Ctrl+Alt+N   – create a new session in the active project directory
- *                  (see `isNewSessionShortcut()` for macOS and AltGr)
- *
- * Note: Esc inside <textarea> or <input> is deliberately NOT handled here.
- * ChatInput manages its own Esc logic (closing slash / @ file menus, stopping
- * the agent when no menu is open) because it needs intimate knowledge of menu
- * state that is local to that component. Nor is an Esc something nearer
- * already handled (see `handleGlobalEscape()`).
+ * The shortcuts themselves live in the registry (`Esc` → `core.agent.stop`,
+ * `Ctrl+Alt+N` → `core.session.new`; extension manifests contribute the rest),
+ * so this hook only wires the host: it no longer adds a keydown listener of its
+ * own. Capabilities arrive through a ref, so a re-render does not re-register
+ * them; the effect re-runs only when the active project or the new-session
+ * callback changes.
  */
-export function useGlobalKeyboardShortcuts(
-  options: UseGlobalKeyboardShortcutsOptions,
-): void {
-  const { onNewSession, activeCwd } = options;
+export function useGlobalKeyboardShortcuts(options: UseGlobalKeyboardShortcutsOptions): void {
+  const { onNewSession, activeCwd, ensureExtension } = options;
+  const capsRef = useRef<HostKeybindingCapabilities>({
+    openModelSelector: options.openModelSelector,
+    focusComposer: options.focusComposer,
+    compactSession: options.compactSession,
+  });
+  capsRef.current = {
+    openModelSelector: options.openModelSelector,
+    focusComposer: options.focusComposer,
+    compactSession: options.compactSession,
+  };
 
   useEffect(() => {
-    const handler = (e: KeyboardEvent): void => {
-      // ---- Esc: stop agent ----
-      if (e.key === "Escape") {
-        handleGlobalEscape(e);
-        return;
-      }
-
-      // ---- Ctrl+Alt+N: new session ----
-      if (isNewSessionShortcut(e)) {
-        if (!activeCwd || !onNewSession) return;
-        e.preventDefault();
+    if (!onNewSession) return;
+    return installCoreKeybindings({
+      stopAgent: (event) => (event ? handleGlobalEscape(event) : stopRunningAgent()),
+      newSession: () => {
+        if (!activeCwd) return false;
         onNewSession(activeCwd);
-      }
-    };
-
-    window.addEventListener("keydown", handler);
-    return () => window.removeEventListener("keydown", handler);
-  }, [activeCwd, onNewSession]);
+        return true;
+      },
+      openModelSelector: () => capsRef.current.openModelSelector?.() ?? false,
+      focusComposer: () => capsRef.current.focusComposer?.() ?? false,
+      compactSession: () => capsRef.current.compactSession?.() ?? false,
+    }, { ensureExtension });
+  }, [activeCwd, onNewSession, ensureExtension]);
 }
