@@ -9,12 +9,13 @@
  * - AI 精修（两级第二级）留待 aiti-git-review aiReview services 落地（同步取模型输出通道未拍板）。
  */
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { apiUrl } from "./host-shim";
+import { apiUrl, getLocale, extSvc } from "./host-shim";
 import { ct } from "./comp-i18n";
 import { uiConfirm } from "@aiti-ai/ext-shared/ui-dialogs";
 import { createGitOpsApi } from "@aiti-ai/ext-shared/git-ops-client/api";
 import type { FolderGit } from "./git-toolbar";
 import { pickWorkItemHeader, prependHeader } from "./wi-pick";
+import { buildPlanFailureText, escalateLang, handoffToComposer } from "./ai-escalate";
 
 interface PlanGroupEdit { key: string; message: string; files: string[]; note?: string }
 
@@ -39,6 +40,7 @@ export function CommitPlanDialog(p: { root: string; git: FolderGit; onClose: () 
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<{ completed: number; failedGroup: number | null; shas: string[] } | null>(null);
   const [rolled, setRolled] = useState(false);
+  const [handoffNote, setHandoffNote] = useState<string | null>(null);
 
   // 打开：重探 refs → 启发式 → 与已存 plan 合并（组文件仍 ⊆ 当前脏集才恢复）
   useEffect(() => {
@@ -192,6 +194,20 @@ export function CommitPlanDialog(p: { root: string; git: FolderGit; onClose: () 
     })().finally(() => setBusy(false));
   }, [baseHEAD, busy, api, p.root, p.git]);
 
+  /** "@ AI": append the plan failure to the composer draft (never sends) and close the dialog. */
+  const askAi = useCallback(() => {
+    if (!error) return;
+    const text = buildPlanFailureText({
+      repo: p.root,
+      baseHead,
+      completed: result?.completed ?? 0,
+      failedGroup: result?.failedGroup ?? null,
+      error,
+    }, escalateLang(getLocale()));
+    if (handoffToComposer(text, extSvc)) p.onClose();
+    else setHandoffNote(ct("git.aiHandoffFail"));
+  }, [error, p, baseHead, result]);
+
   const totalFiles = (groups ?? []).reduce((t, g) => t + g.files.length, 0);
 
   return (
@@ -260,11 +276,19 @@ export function CommitPlanDialog(p: { root: string; git: FolderGit; onClose: () 
         </div>
         <div style={{ padding: "8px 12px 10px", borderTop: "1px solid var(--border)", display: "flex", flexDirection: "column", gap: 7 }}>
           {error || result && result.failedGroup != null ? (
-            <div style={{ fontSize: 10.5, color: "var(--text)", background: "color-mix(in srgb, var(--text) 6%, transparent)", borderRadius: 5, padding: "5px 8px", overflowWrap: "anywhere" as const }}>
-              ⚠ {ct("git.planStuck", { group: (result?.failedGroup ?? 0) + 1 })}{error ? "：" + error : ""}
-              {rolled ? " · " + ct("git.planRolledBack") : ""}
+            <div style={{ fontSize: 10.5, color: "var(--text)", background: "color-mix(in srgb, var(--text) 6%, transparent)", borderRadius: 5, padding: "5px 8px", overflowWrap: "anywhere" as const, display: "flex", gap: 8, alignItems: "flex-start" }}>
+              <span style={{ flex: 1, minWidth: 0 }}>
+                ⚠ {ct("git.planStuck", { group: (result?.failedGroup ?? 0) + 1 })}{error ? "：" + error : ""}
+                {rolled ? " · " + ct("git.planRolledBack") : ""}
+              </span>
+              {error ? (
+                <button type="button" onClick={askAi} title={ct("git.aiHandoffTitle")}
+                  style={{ flexShrink: 0, height: 20, padding: "0 7px", borderRadius: 5, fontSize: 10.5, fontWeight: 600, cursor: "pointer",
+                    background: "color-mix(in srgb, var(--accent) 14%, transparent)", color: "var(--accent)", border: "1px solid color-mix(in srgb, var(--accent) 45%, transparent)" }}>@ AI</button>
+              ) : null}
             </div>
           ) : null}
+          {handoffNote ? <div style={{ fontSize: 10.5, color: "var(--text-muted)" }}>⚠ {handoffNote}</div> : null}
           <div style={{ display: "flex", gap: 6 }}>
             {result && result.failedGroup != null && baseHEAD ? (
               <button type="button" disabled={busy} onClick={() => void rollback()} style={planSecBtn(busy)}>{ct("git.planRollback")}</button>
