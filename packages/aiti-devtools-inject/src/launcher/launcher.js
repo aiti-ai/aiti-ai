@@ -598,6 +598,12 @@ export function createDbgLauncher(url, opts) {
       var reqId = 'pv_' + Date.now();
       ctx.__previewReq = reqId;
       ctx.showPreviewOut(t('… rendering'));
+      // The render happens in the AI window; if it is closed or wedged, say so instead of
+      // leaving '… rendering' on screen forever.
+      clearTimeout(ctx.__previewTimer);
+      ctx.__previewTimer = setTimeout(function () {
+        if (ctx.__previewReq === reqId) ctx.showPreviewOut(t('Preview unavailable: ') + t('AI window not responding'));
+      }, 3000);
       var ask = function (payload) {
         try { ctx.postToAi({ type: 'dbg_preview_request', payload: { requestId: reqId, payload: payload, pageId: payload.pageId } }); }
         catch (e) { ctx.showPreviewOut(t('Preview unavailable: ') + ((e && e.message) || e)); }
