@@ -24,6 +24,7 @@ import { graphLineStyle, GraphLaneArt, GraphRefChip } from "@aiti-ai/ext-shared/
 import { CommitCard } from "@aiti-ai/ext-shared/git-ops-client/commit-card";
 import { makeT } from "@aiti-ai/ext-shared/git-ops-client/i18n";
 import { ct } from "./comp-i18n";
+import { buildSyncFailureText, escalateLang, handoffToComposer } from "./ai-escalate";
 
 /** What the host should run, in order: pull (null = skip) → push. */
 export interface SyncPlan {
@@ -56,6 +57,7 @@ export function SyncDialog(p: {
   const [loadErr, setLoadErr] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [handoffNote, setHandoffNote] = useState<string | null>(null);
   const [sha, setSha] = useState<string | null>(null);
 
   // Load refs (branch + upstream) then both slices — the exact sets the sync moves.
@@ -130,7 +132,7 @@ export function SyncDialog(p: {
 
   const confirm = useCallback(() => {
     if (busy || (!plan.push && !plan.pull)) return;
-    setBusy(true); setError(null);
+    setBusy(true); setError(null); setHandoffNote(null);
     void p.onRun(plan).then((err) => {
       if (err) { setError(err); setBusy(false); return; }
       p.onClose();
@@ -139,6 +141,25 @@ export function SyncDialog(p: {
       setBusy(false);
     });
   }, [busy, plan, p]);
+
+  /** "@ AI": append a self-contained failure report to the composer draft (never sends) and close
+   *  the dialog so the input box is reachable. */
+  const askAi = useCallback(() => {
+    if (!error) return;
+    const action = plan.pull && plan.push ? "git pull --rebase --autostash && git push"
+      : plan.push ? "git push" : "git pull --ff-only";
+    const text = buildSyncFailureText({
+      repo: meta?.repo || p.root,
+      branch: meta?.branch || "",
+      upstream: meta?.upstream || "",
+      ahead: aheadCount,
+      behind: behindCount,
+      action,
+      error,
+    }, escalateLang(locale));
+    if (handoffToComposer(text, extSvc)) p.onClose();
+    else setHandoffNote(ct("git.aiHandoffFail"));
+  }, [error, plan, meta, aheadCount, behindCount, p, locale]);
 
   // Esc: close the commit card first, then the dialog (never while the sync is running).
   const closeRef = useRef(p.onClose);
@@ -232,7 +253,15 @@ export function SyncDialog(p: {
         </div>
 
         <div style={{ padding: "8px 12px 10px", borderTop: "1px solid var(--border)", display: "flex", flexDirection: "column", gap: 7, flexShrink: 0 }}>
-          {error ? <div style={{ fontSize: 10.5, color: "var(--text)", background: "color-mix(in srgb, var(--text) 6%, transparent)", borderRadius: 5, padding: "4px 8px", overflowWrap: "anywhere" as const }}>⚠ {error}</div> : null}
+          {error ? (
+            <div style={{ fontSize: 10.5, color: "var(--text)", background: "color-mix(in srgb, var(--text) 6%, transparent)", borderRadius: 5, padding: "4px 8px", overflowWrap: "anywhere" as const, display: "flex", gap: 8, alignItems: "flex-start" }}>
+              <span style={{ flex: 1, minWidth: 0 }}>⚠ {error}</span>
+              <button type="button" onClick={askAi} title={ct("git.aiHandoffTitle")}
+                style={{ flexShrink: 0, height: 20, padding: "0 7px", borderRadius: 5, fontSize: 10.5, fontWeight: 600, cursor: "pointer",
+                  background: "color-mix(in srgb, var(--accent) 14%, transparent)", color: "var(--accent)", border: "1px solid color-mix(in srgb, var(--accent) 45%, transparent)" }}>@ AI</button>
+            </div>
+          ) : null}
+          {handoffNote ? <div style={{ fontSize: 10.5, color: "var(--text-muted)" }}>⚠ {handoffNote}</div> : null}
           <div style={{ display: "flex", gap: 6 }}>
             <span style={{ flex: 1 }} />
             <button type="button" disabled={busy} onClick={p.onClose}
