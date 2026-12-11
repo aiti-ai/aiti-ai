@@ -29,8 +29,8 @@ export function initTarget(ctx) {
       selLabel.style.cursor = 'pointer';
       selLabel.style.textDecoration = 'underline dotted';
       selLabel.style.textUnderlineOffset = '3px';
-      selLabel.addEventListener('click', function (e) {
-        e.stopPropagation();
+      var openPreviewFromToolbar = function (e) {
+        if (e && e.stopPropagation) e.stopPropagation();
         // 预览当前选区：lastSelfPayload（最近 hover/点选，含触屏）优先——lastPayload 是上次确认✓的载荷，
         // 换了新元素没确认时它仍指向旧元素 → 弹窗永远显示第一次的结果（用户实测）。ifreme 选区无 lastSelfPayload → 回退 lastPayload。
         var _pp = ctx.lastSelfPayload || ctx.lastPayload;
@@ -55,8 +55,13 @@ export function initTarget(ctx) {
         };
         if (typeof ctx.resolveElLoc === 'function') ctx.resolveElLoc(_pp).then(_render);
         else _render();
-      });
+      };
+      selLabel.addEventListener('click', openPreviewFromToolbar);
+      // Edit affordance next to the label: same action as clicking the label (open the pick preview/send dialog)
+      var selEdit = el('button', { class: 'dbg-sel-edit', 'data-tip': t('🔍 Click for details/preview (✓ to send)') }, ['✎']);
+      selEdit.addEventListener('click', openPreviewFromToolbar);
       toolbarRow1.appendChild(selLabel);
+      toolbarRow1.appendChild(selEdit);
       toolbar.appendChild(toolbarRow1);
       var toolbarRow2 = el('div', { class: 'dbg-toolbar-row dbg-toolbar-btns' });
       toolbar.appendChild(toolbarRow2);

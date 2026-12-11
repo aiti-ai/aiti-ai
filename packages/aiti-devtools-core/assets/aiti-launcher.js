@@ -167,6 +167,14 @@
         padding: 1px 4px;
         background: #f8fafc; border-radius: 5px; cursor: grab;
       }
+      /* Pencil next to the selection label: same action as clicking the label (open the pick dialog) */
+      .dbg-toolbar .dbg-sel-edit {
+        display: inline-flex; align-items: center; justify-content: center;
+        width: 18px; height: 18px; padding: 0; margin-left: 2px;
+        border: 1px solid #e2e8f0; border-radius: 5px; background: #f1f5f9; color: #475569;
+        font-size: 11px; line-height: 1; cursor: pointer;
+      }
+      .dbg-toolbar .dbg-sel-edit:hover { background: #e0e7ff; color: #4f46e5; border-color: #c7d2fe; }
       .dbg-toolbar button {
         min-width: 26px; height: 26px; padding: 0 5px; border: 0; border-radius: 8px;
         font-size: 12px; cursor: pointer; color: #334155; background: #f1f5f9; transition: background .15s;
@@ -5320,8 +5328,8 @@
       selLabel.style.cursor = "pointer";
       selLabel.style.textDecoration = "underline dotted";
       selLabel.style.textUnderlineOffset = "3px";
-      selLabel.addEventListener("click", function(e) {
-        e.stopPropagation();
+      var openPreviewFromToolbar = function(e) {
+        if (e && e.stopPropagation) e.stopPropagation();
         var _pp = ctx.lastSelfPayload || ctx.lastPayload;
         if (!_pp) return;
         ctx.lastPayload = _pp;
@@ -5340,8 +5348,12 @@
         };
         if (typeof ctx.resolveElLoc === "function") ctx.resolveElLoc(_pp).then(_render);
         else _render();
-      });
+      };
+      selLabel.addEventListener("click", openPreviewFromToolbar);
+      var selEdit = el("button", { class: "dbg-sel-edit", "data-tip": t("🔍 Click for details/preview (✓ to send)") }, ["✎"]);
+      selEdit.addEventListener("click", openPreviewFromToolbar);
       toolbarRow1.appendChild(selLabel);
+      toolbarRow1.appendChild(selEdit);
       toolbar.appendChild(toolbarRow1);
       var toolbarRow2 = el("div", { class: "dbg-toolbar-row dbg-toolbar-btns" });
       toolbar.appendChild(toolbarRow2);
