@@ -56,7 +56,11 @@ function normalizeQuery(query: unknown): string {
 
 /** Trailing separators dropped; the same root text keys the project list everywhere. */
 export function normalizeRoot(root: unknown): string {
-  return typeof root === "string" ? root.trim().replace(/[\\/]+$/, "") : "";
+  if (typeof root !== "string") return "";
+  let out = root.trim();
+  // linear loop instead of /[\\/]+$/ replace (polynomial backtracking on long separator runs)
+  while (out.endsWith("/") || out.endsWith("\\")) out = out.slice(0, -1);
+  return out;
 }
 
 function capList(list: readonly unknown[]): string[] {
