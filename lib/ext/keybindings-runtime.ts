@@ -39,6 +39,14 @@ import { matchChord, shouldIgnoreKeyEvent, describeEvent, type KeyEventLike, typ
 import { detectPlatform, getContextValue, installContextBridges } from "./contexts.ts";
 import { canBind, getKeyAction } from "./actions.ts";
 
+/**
+ * What the dispatcher reads off one press. A DOM KeyboardEvent qualifies, and
+ * so does a plain object in a test — the dispatcher never touches the DOM.
+ */
+export interface DispatchableKeyEvent extends KeyEventLike {
+  preventDefault?: () => void;
+}
+
 /** How long a chord prefix waits for its second stroke (VS Code waits too). */
 export const CHORD_TIMEOUT_MS = 1500;
 
@@ -208,6 +216,19 @@ export function getKeybindingSnapshot(): KeybindingSnapshot {
   };
 }
 
+/**
+ * The chord signature currently in effect for one action (the highest-priority
+ * binding), or undefined. A string, so it is a stable `useSyncExternalStore`
+ * snapshot.
+ */
+export function keybindingSignatureOf(command: string): string | undefined {
+  for (let i = state.bindings.length - 1; i >= 0; i -= 1) {
+    const binding = state.bindings[i];
+    if (!binding.block && binding.command === command) return binding.signature;
+  }
+  return undefined;
+}
+
 export function subscribeKeybindings(listener: () => void): () => void {
   listeners.add(listener);
   return () => listeners.delete(listener);
@@ -270,15 +291,15 @@ function available(binding: ResolvedBinding, event: KeyEventLike): boolean {
  * action runs right after. `retried` stops that from looping when the action
  * belongs to someone who never registers it.
  */
-function fire(binding: ResolvedBinding, event: KeyboardEvent | null, retried = false): boolean {
+function fire(binding: ResolvedBinding, event: DispatchableKeyEvent | null, retried = false): boolean {
   if (binding.block) {
     // A user entry that swallows the chord: nothing runs, the browser sees nothing.
-    event?.preventDefault();
+    event?.preventDefault?.();
     return true;
   }
   const action = getKeyAction(binding.command);
   if (!action && binding.owner !== "core" && !retried) {
-    event?.preventDefault();
+    event?.preventDefault?.();
     void ensureOwner(binding.owner).then(() => fire(binding, event, true));
     return true;
   }
@@ -288,7 +309,7 @@ function fire(binding: ResolvedBinding, event: KeyboardEvent | null, retried = f
   }
   let result: unknown;
   try {
-    result = action.run({ event: event ?? undefined });
+    result = action.run({ event: (event ?? undefined) as KeyboardEvent | undefined });
   } catch (error) {
     console.warn(`[pi-web] keybinding action "${binding.command}" failed:`, error);
     return false;
@@ -299,7 +320,7 @@ function fire(binding: ResolvedBinding, event: KeyboardEvent | null, retried = f
       console.warn(`[pi-web] keybinding action "${binding.command}" failed:`, error);
     });
   }
-  if (event && !event.defaultPrevented) event.preventDefault();
+  if (event && !event.defaultPrevented) event.preventDefault?.();
   debug(`fired ${binding.command} (${binding.source}${binding.owner !== "core" ? `, ${binding.owner}` : ""})`);
   return true;
 }
@@ -319,7 +340,7 @@ function highest(bindings: readonly ResolvedBinding[]): ResolvedBinding | null {
   return bindings.length ? bindings[0] : null;
 }
 
-function continueChord(event: KeyboardEvent): boolean {
+function continueChord(event: DispatchableKeyEvent): boolean {
   const pending = state.pending;
   if (!pending) return false;
   const index = pending.index;
@@ -333,24 +354,23 @@ function continueChord(event: KeyboardEvent): boolean {
     // key press rather than two).
     clearPending();
     debug(`chord aborted by ${describeEvent(event, state.platform)}`);
-    return dispatchFirstStroke(event, true);
+    return dispatchFirstStroke(event);
   }
   if (complete.length) {
     clearPending();
     const winner = highest(complete);
     if (!winner) return false;
-    fire(winner, event);
-    return true;
+    return fire(winner, event);
   }
   state.pending = { candidates: prefix, index: index + 1, startedAt: Date.now() };
   state.pendingFallback = null;
   scheduleTimeout();
-  event.preventDefault();
+  event.preventDefault?.();
   debug(`chord waiting after ${describeEvent(event, state.platform)} (${prefix.length} candidates)`);
   return true;
 }
 
-function dispatchFirstStroke(event: KeyboardEvent, fromRetry = false): boolean {
+function dispatchFirstStroke(event: DispatchableKeyEvent): boolean {
   const match = matchChord(state.bindings, 0, event, state.platform);
   const complete = match.complete.filter((binding) => available(binding, event));
   const prefix = match.prefix.filter((binding) => available(binding, event));
@@ -361,27 +381,40 @@ function dispatchFirstStroke(event: KeyboardEvent, fromRetry = false): boolean {
     state.pending = { candidates: prefix, index: 1, startedAt: Date.now() };
     state.pendingFallback = highest(complete);
     scheduleTimeout();
-    event.preventDefault();
+    event.preventDefault?.();
     debug(`chord started by ${describeEvent(event, state.platform)} (${prefix.length} candidates, fallback ${state.pendingFallback?.command ?? "none"})`);
     return true;
   }
   const winner = highest(complete);
   if (!winner) return false;
-  fire(winner, event);
-  return true;
+  return fire(winner, event);
 }
 
-function onKeyDown(event: KeyboardEvent): void {
-  if (!state.enabled) return;
-  if (shouldIgnoreKeyEvent(event)) return;
-  if (state.pending) {
-    continueChord(event);
-    return;
-  }
+/**
+ * Handles one press: the whole dispatch decision, without a DOM. Returns
+ * whether a binding took the key. The installed listener calls exactly this,
+ * and the tests drive it directly.
+ */
+export function dispatchKeyEvent(event: DispatchableKeyEvent): boolean {
+  if (!state.enabled) return false;
+  if (shouldIgnoreKeyEvent(event)) return false;
+  if (state.pending) return continueChord(event);
   if (isKeybindingDebugEnabled()) {
     debug(`key ${describeEvent(event, state.platform)} with ${state.bindings.length} bindings`);
   }
-  dispatchFirstStroke(event);
+  return dispatchFirstStroke(event);
+}
+
+function onKeyDown(event: KeyboardEvent): void {
+  dispatchKeyEvent(event);
+}
+
+/**
+ * Test seam: the loader that materializes an owning extension before its
+ * action runs (the host passes `ensureExtMaterialized`).
+ */
+export function setKeybindingExtensionLoader(load: ((id: string) => unknown) | null): void {
+  state.ensureExtension = load;
 }
 
 /**
