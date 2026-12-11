@@ -1,14 +1,35 @@
-# Pi Web
+# AITI Web
 
-[English](../README.md) | [日本語](./README.ja.md) | [Русский](./README.ru.md)
+[English](https://github.com/aiti-ai/aiti-ai/blob/main/README.md) | [日本語](https://github.com/aiti-ai/aiti-ai/blob/main/docs/README.ja.md) | [Русский](https://github.com/aiti-ai/aiti-ai/blob/main/docs/README.ru.md)
 
-[pi 编程智能体](https://github.com/earendil-works/pi)的本地浏览器界面。Pi Web 与 pi 共用本机配置和会话文件，可在浏览器中查找和继续对话、运行智能体、配置模型与资源，并查看项目文件。
+**AITI Web**（`@aiti-ai/pi-web`）是 [pi 编程智能体](https://github.com/earendil-works/pi)的浏览器工作台，也是 [aiti](https://aiti.pw/) 工具生态的基座：页面注入式 AI 调试工具、面向 AI agent 的 MCP 桥，以及持续增长的内置扩展库。
 
-**[在线体验演示 →](https://agegr.github.io/pi-web/)**：真实的 Pi Web 界面直接在浏览器里运行，带有示例会话、文件和模型。无需安装；回复都是预设内容，不会调用任何模型。
+演示源码在 [aiti-ai/aiti-demos](https://github.com/aiti-ai/aiti-demos)；仓内旧的 `demo/` 目录已移除，本仓不再构建它。
 
-中文微信群：请查看 [GitHub Discussions 帖子](https://github.com/agegr/pi-web/discussions/271)。
+### 为什么要 fork？
 
-![Pi Web 展示包含结构化 Markdown、工具调用和项目导航的 pi 会话](https://raw.githubusercontent.com/agegr/pi-web/main/docs/screenshot2.png)
+上游 [pi-web](https://github.com/agegr/pi-web) 是很优秀的 pi 本地界面——但做一个完整的 AI 开发工作台，光有界面不够：还需要扩展运行时、围绕 git 与队列的会话工具、把本地端口分享出去的服务隧道、页面级调试注入，以及 AI ↔ 页面 ↔ IDE 的深度协作。上游架构留不出这些层的空间，所以本 fork 把它们做成 **70+ 个内置扩展随包分发**——`npm i -g @aiti-ai/pi-web`，整个工作台开箱即用，无需逐个装扩展。
+
+引擎仍是 pi（共享 JSONL 会话与本机配置），上游文档描述的一切照常适用。
+
+项目缘起值得一读：两个十几年的老项目——[TestAgent](https://aiti.pw/extensions/aiti-testagent.html)（Java 运行时调试工具）与 [JustDB](https://justdb.ai)（数据库 IDE）——遇上 AI 时代，日常开发搬上了 pi-web，功能一个一个加着加着就与上游越走越远，aiti 便以自己的发行版开始了。一切源于真实日常使用：通勤路上写代码、spare 设备接着干、把每一个闲散 token 都用在刀刃上。完整故事见 [aiti.pw/guide/origin.html](https://aiti.pw/guide/origin.html)。文档、产品矩阵与 fork 背后的故事见 [aiti.pw](https://aiti.pw/)（[源码](https://github.com/aiti-ai/aiti-docs)）。
+
+![AITI Web 展示包含结构化 Markdown、工具调用和项目导航的 pi 会话](https://raw.githubusercontent.com/aiti-ai/aiti-ai/main/docs/assets/screenshot.png)
+
+### 内置扩展（精选）
+
+上游界面全部保留；以下功能以 bundled 扩展形式随包开箱即用。
+
+- **会话与队列**——`session-manager`（跨项目 All Sessions 管理器：看板/标签/归档/全文搜索/fork 工具）、`queue-keeper`（排队消息编辑/导出/导入/插队）、`aiti-recovery`（中断会话重启恢复向导）、`aiti-draft-keeper`、`aiti-session-cards`（审批/授权卡）
+- **Git 工具链**——`aiti-git-ops`（提交图谱、AI 分组提交计划+断点回滚、worktree、分支面板）、`aiti-git-review`（Monaco diff 工作区+行标注+AI 预审）、`aiti-git-trace`（AI 变更追踪时间线）
+- **页面注入调试（aiti-devtools）**——在任意本地 Web 应用内进行 AI 调试：FAB/HUD、8 域 42 命令类 CDP 命令集、Inspector、以及让 AI agent 与页面对话的 MCP 桥
+- **多 Agent 后端**——Claude Code、Codex、Cursor、CodeBuddy、Qoder、ZCode、OpenCode、Kimi、Gemini、Copilot、iFlow 等（CLI+ACP 双驱动），统一登录管理、子代理舰队、自定义 Agent 注册
+- **模型与用量**——模型向导（目录搜索/多 key 轮转/聚合）、可用性探测+429 限流识别、余额配额与用量报表
+- **运维基础设施**——`service-tunnels`（本地端口 DNS/隧道分享+认证）、扩展管理器（在线注册表）、配置版本化+崩溃自检、备份、事件总线、VNC UI 环境、邮件、IM 渠道、文档中心
+- **阅读与交互**——消息智能（点击引用/滚动导航/锚点）、语音输入输出、弹窗浮动、上下文比例条、Prompt 收藏库、方案先行、文档查看器（docx/xlsx/pdf/pptx），以及约 40 个更多
+
+工作台之外，[aiti 生态](https://aiti.pw/)还提供 Vite/Vue/Next/React/Svelte 页面注入 SDK、Chrome 与 IDE 扩展、MCP 桥/server（任意 AI agent 直达 IDE 窗口），以及一键 Docker 镜像（core/full）。
+
 
 ## 功能
 
@@ -24,7 +45,7 @@
 Pi Web 要求 Node.js 22.19.0 或更高版本。先用 `node --version` 检查版本，然后运行：
 
 ```bash
-npx @agegr/pi-web@latest
+npx @aiti-ai/pi-web@latest
 ```
 
 服务就绪后，命令行会尝试自动打开浏览器。如果没有打开，请访问 [http://127.0.0.1:30141](http://127.0.0.1:30141)。Pi Web 默认仅监听 `127.0.0.1`。
@@ -34,13 +55,14 @@ npx @agegr/pi-web@latest
 如需全局安装 `pi-web` 命令：
 
 ```bash
-npm install -g @agegr/pi-web@latest
+npm install -g @aiti-ai/pi-web@latest --allow-scripts=@aiti-ai/pi-web
 pi-web
 ```
 
 命令：
 
 ```bash
+pi-web start [选项]     # 启动服务（等价于直接运行 pi-web）
 pi-web version          # 打印已安装的版本
 pi-web status           # 列出正在运行的服务
 pi-web stop [--port N]  # 停止正在运行的服务
@@ -48,7 +70,7 @@ pi-web open [--port N]  # 在浏览器中打开正在运行的服务
 pi-web update [--check] # 更新全局 npm 安装
 ```
 
-更新时先运行 `pi-web stop`，再运行 `pi-web update`（也可以再次执行同一条安装命令）。卸载时运行 `npm uninstall -g @agegr/pi-web`。
+更新时先运行 `pi-web stop`，再运行 `pi-web update`，最后运行 `pi-web start`（也可以再次执行同一条安装命令）。卸载时运行 `npm uninstall -g @aiti-ai/pi-web`。
 
 ## 配置
 
@@ -93,7 +115,7 @@ PI_WEB_PASSWORD='足够长的随机密码' pi-web --hostname 0.0.0.0
 
 ### Docker
 
-每个版本都会向 `ghcr.io/agegr/pi-web` 发布镜像。镜像用法、Compose 示例以及需要保留哪些卷，见 [Running Pi Web in Docker](./docker.md)。
+每个版本都会发布 `core` / `full` 镜像到 Docker Hub（`aitiai/pi-web`）、GHCR 与阿里云 ACR，另有一个薄 GHCR 镜像 `ghcr.io/aiti-ai/aiti-ai`。官方镜像（端口、卷、阶段）见 [docker/README.md](https://github.com/aiti-ai/aiti-ai/blob/main/docker/README.zh-CN.md)；从本检出构建应用镜像并用 Compose 运行见 [Running Pi Web in Docker](./docker.md)。
 
 ### HTTP 代理
 
@@ -105,7 +127,7 @@ macOS 或 Linux：
 HTTP_PROXY=http://127.0.0.1:7890 \
 HTTPS_PROXY=http://127.0.0.1:7890 \
 NO_PROXY=localhost,127.0.0.1 \
-npx @agegr/pi-web@latest
+npx @aiti-ai/pi-web@latest
 ```
 
 Windows PowerShell：
@@ -114,7 +136,7 @@ Windows PowerShell：
 $env:HTTP_PROXY = "http://127.0.0.1:7890"
 $env:HTTPS_PROXY = "http://127.0.0.1:7890"
 $env:NO_PROXY = "localhost,127.0.0.1"
-npx @agegr/pi-web@latest
+npx @aiti-ai/pi-web@latest
 ```
 
 ## 注意事项
@@ -123,7 +145,7 @@ npx @agegr/pi-web@latest
 - **文件系统访问**：Pi Web 必须能读取智能体数据目录及会话记录中的工作目录。与现有 pi 会话共用数据时，请让 Pi Web 运行在与 pi 相同的文件系统环境中。
 - **共享配置**：模型面板使用 pi 的模型、设置和凭据存储，因此两种界面都能看到相关更改。已打开的会话要再次选择该模型，才会应用保存后的模型修改。
 - **文件访问边界**：文件浏览器仅能访问在 Pi Web 中选择过的工作目录，以及它已识别的项目或会话根目录；它不是通用的文件系统浏览器。
-- **Git worktree**：切换器何时显示、如何创建 worktree，以及删除会产生什么影响，见 [Pi Web 里的 Worktree](./worktrees.zh-CN.md)。
+- **Git worktree**：切换器何时显示、如何创建 worktree，以及删除会产生什么影响，见 [Pi Web 里的 Worktree](https://github.com/aiti-ai/aiti-ai/blob/main/docs/worktrees.zh-CN.md)。
 - **扩展的网页卡片**：pi 扩展可以把它的工具调用和命令画成聊天里或侧边标签页里的卡片，在 pi CLI 里仍是原来的 TUI。装上两个示例，再开一个新会话，它会提示你试什么：
 
   ```bash
@@ -131,9 +153,56 @@ npx @agegr/pi-web@latest
   pi install npm:@agegr/pi-tic-tac-toe
   ```
 
-  `/ask-user-demo` 让 agent 用卡片问你几道选择题；`/tic-tac-toe` 打开一个和 agent 对弈的棋盘。自己写一个：见 [Integration Hooks](./integrations.md#web-cards-for-extension-tools-and-commands)。
-- **pi 插件**：为 pi CLI 写的插件可以直接用。怎么安装、显示在哪里、和终端有什么区别，见 [在 Pi Web 里使用 pi 插件](./extensions.zh-CN.md)。
+  `/ask-user-demo` 让 agent 用卡片问你几道选择题；`/tic-tac-toe` 打开一个和 agent 对弈的棋盘。自己写一个：见 [Integration Hooks](https://github.com/aiti-ai/aiti-ai/blob/main/docs/integrations.md#web-cards-for-extension-tools-and-commands)。
+- **pi 插件**：为 pi CLI 写的插件可以直接用。怎么安装、显示在哪里、和终端有什么区别，见 [在 Pi Web 里使用 pi 插件](https://github.com/aiti-ai/aiti-ai/blob/main/docs/pi-plugins.zh-CN.md)。
 - **集成接口**：嵌入 Pi Web 的应用可以替换会话行的右键菜单，服务端的 pi 扩展可以让会话不因空闲被关闭；见 [Integration Hooks](./integrations.md)。
+
+### 随包 pi 插件
+
+首启时，Pi Web 会在你的 pi 设置（`~/.pi/agent/settings.json` → `packages`，版本由 `pi-plugins.manifest.json` 锁定）中注册三个第一方 pi 插件，并通过 pi 自己的包管理器装进 pi 管理的 npm 目录（`~/.pi/agent/npm`）：
+
+- `@aiti-ai/pi-models-combo`——模型聚合与多 key 轮转
+- `@aiti-ai/pi-git-trace`——git 中的 AI 变更追踪
+- `@aiti-ai/pi-web-bridge`——pi ↔ aiti-bridge 连接
+
+声明写进 pi 设置后，pi TUI、Pi Web 会话与派生的 pi CLI 会话加载的是同一份安装——装一次，处处生效。后续启动完全跳过 npm（指纹台账使其成为 no-op）；只有 Pi Web 升级改变锁定版本时才再跑 npm。安装过程把进度流到终端，且不阻塞启动：失败（离线、registry 不可达）时声明保留，pi 下次启动重试。
+
+provisioner 不会碰不是它添加的包条目（同名包无论版本或本地路径形式都原样保留），你用 `pi remove` 移除的条目在下次 Pi Web 升级前不会被加回。要完全关掉，设 `AITI_SKIP_PI_PLUGINS=1`；`AITI_PI_PLUGINS_REGISTRY` 可覆盖安装用的 npm registry。`@aiti-ai/pi-plan-sandbox` 仍在开发，以 `auto: false` 写入清单——想试用可手动 `pi install npm:@aiti-ai/pi-plan-sandbox@0.1.7`。`@aiti-ai/pi-secret-vault` 同理（加密持久版，安装它与 pi-secret-mask 二选一）。
+
+### 下游会话右键菜单
+
+Electron 封装与其他下游集成无需改 `SessionSidebar`，监听可取消的 `pi-web:session-row-contextmenu` 浏览器事件，并在接管时同步调用 `preventDefault()`：
+
+```js
+window.addEventListener("pi-web:session-row-contextmenu", (event) => {
+  event.preventDefault();
+  const { id, path, cwd, name, clientX, clientY, refresh } = event.detail;
+
+  void openSessionMenu({ id, path, cwd, name, clientX, clientY }).then((changed) => {
+    if (changed) refresh();
+  });
+});
+```
+
+`detail` 包含 `id`、`path`、`cwd`、可选 `name`、指针坐标，以及用于会话列表变化后刷新的 `refresh()`。没有监听者取消事件时，Pi Web 在指针处打开内置会话菜单（置顶、重命名、fork、标记已读/未读、归档、新标签页打开、删除），而不是浏览器原生菜单。行的 `⋯` 按钮始终打开内置菜单，不派发该事件。尚未落盘的会话没有内置菜单，仍显示原生菜单。这个钩子完全在浏览器侧，与 pi 扩展无关。
+
+### 扩展会话保活
+
+有分离任务的服务端 pi 扩展可通过带版本号的全局注册表阻止会话被自动空闲回收：
+
+```js
+const liveness = globalThis[Symbol.for("@aiti-ai/pi-web/session-liveness/v1")];
+const release = liveness?.version === 1
+  ? liveness.register({
+      name: "my-extension",
+      sessionId,
+      sessionFile: sessionFile || undefined,
+      isActive: () => detachedJobs.size > 0,
+    })
+  : () => {};
+```
+
+每个活跃扩展会话注册一次，在会话关闭、替换或重载时调用返回的幂等 `release`。`isActive` 必须同步、廉价，且只针对传入的会话 id 或文件；提供方错误时按保留会话处理（fail safe）。该租约只影响自动空闲回收；显式关闭与 Stop 兜底清理仍然优先。
 
 ## 开发
 
@@ -152,9 +221,11 @@ npm run lint
 
 日常开发时不要运行 `next build` 或 `npm run build`。它们会写入 `.next/`，可能干扰开发服务器；仅在发布流程中执行构建。
 
-开始做新功能之前，请先阅读[参与贡献](./CONTRIBUTING.zh-CN.md)，了解哪些改动在范围内以及提交 PR 前的检查项。
+内置扩展层是本 fork 的主要增量：包契约（来源分层、`piWeb` manifest、插槽、服务、数据分层、构建与部署）见 [docs/extensions.zh-CN.md](https://github.com/aiti-ai/aiti-ai/blob/main/docs/extensions.zh-CN.md)，与上游的有意差异见 [docs/fork-divergences.zh-CN.md](https://github.com/aiti-ai/aiti-ai/blob/main/docs/fork-divergences.zh-CN.md)。
 
-贡献者文档：[国际化](./i18n.md)和[发布流程](./release.md)。
+开始做新功能之前，请先阅读[参与贡献](https://github.com/aiti-ai/aiti-ai/blob/main/docs/CONTRIBUTING.zh-CN.md)，了解哪些改动在范围内以及提交 PR 前的检查项。
+
+贡献者文档：[文档索引](https://github.com/aiti-ai/aiti-ai/blob/main/docs/index.zh-CN.md)、[扩展](https://github.com/aiti-ai/aiti-ai/blob/main/docs/extensions.zh-CN.md)、[与上游的差异](https://github.com/aiti-ai/aiti-ai/blob/main/docs/fork-divergences.zh-CN.md)、[国际化](https://github.com/aiti-ai/aiti-ai/blob/main/docs/i18n.md)和[发布流程](https://github.com/aiti-ai/aiti-ai/blob/main/docs/release.zh-CN.md)。
 
 ## 仓库结构
 
@@ -165,12 +236,20 @@ hooks/           客户端状态和交互 hooks
 lib/             会话、智能体、模型、文件、Git 和安全逻辑
 public/          静态资源和 PWA 文件
 bin/             npm CLI 入口及启动参数解析
-docs/            面向用户和贡献者的专题文档
-demo/            发布到 GitHub Pages 的静态演示站（见 demo/README.md）
+extensions/      内置扩展层（70+ 个包）
+packages/        aiti-devtools 注入包与共享库
+pi-plugins/      第一方 pi 插件
+integrations/    VS Code、浏览器、OpenClaw、OpenCode、DSH、桌面前端
+docker/          core/full 镜像、entrypoint、冒烟与 E2E 辅助
+docs/            文档：从 docs/index.zh-CN.md 开始
 ```
 
-开发说明和 `docs/agents/` 下的专题笔记见 [AGENTS.md](../AGENTS.md)。
+架构说明与仓库地图见 [ARCHITECTURE.zh-CN.md](https://github.com/aiti-ai/aiti-ai/blob/main/ARCHITECTURE.zh-CN.md)，开发笔记见 [AGENTS.md](https://github.com/aiti-ai/aiti-ai/blob/main/AGENTS.md)。
+
+## 致谢
+
+构建于 [pi](https://github.com/earendil-works/pi) 与上游 [pi-web](https://github.com/agegr/pi-web) 之上。子 agent 委派来自 [pi-subagents](https://github.com/nicobailon/pi-subagents)，以 `@aiti-ai/pi-subagents` fork 形式随包分发；IM 渠道接入来自 [cc-connect](https://github.com/chenhg5/cc-connect)，由 `aiti-channels` 扩展托管。
 
 ## 许可证
 
-[MIT](../LICENSE)
+[MIT](https://github.com/aiti-ai/aiti-ai/blob/main/LICENSE)

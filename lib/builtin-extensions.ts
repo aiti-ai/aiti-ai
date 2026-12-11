@@ -13,12 +13,12 @@ import {
   type LoadedMcpConfig,
   type ToolDefinition,
 } from "@earendil-works/pi-coding-agent";
-import { McpHost, type McpHostOptions } from "./mcp-host";
-import { createPiWebMcpTransportFactory } from "./mcp-transport";
-import { loadPiSdkInternals, type PiSdkInternals, type PiSdkInternalsResult } from "./pi-sdk-internals";
-import { mayReadProjectConfigNow } from "./project-trust";
-import { PROJECT_SETTINGS_MAX_BYTES, readRegularFileText } from "./regular-file";
-import { errorMessage } from "./errors";
+import { McpHost, type McpHostOptions } from "./mcp-host.ts";
+import { createPiWebMcpTransportFactory } from "./mcp-transport.ts";
+import { loadPiSdkInternals, type PiSdkInternals, type PiSdkInternalsResult } from "./pi-sdk-internals.ts";
+import { mayReadProjectConfigNow } from "./project-trust.ts";
+import { PROJECT_SETTINGS_MAX_BYTES, readRegularFileText } from "./regular-file.ts";
+import { errorMessage } from "./errors.ts";
 
 // The built-in extensions the pi CLI prepends from a module the SDK does not
 // export (ADR 0006, "Loading"). Normal sessions load them under the CLI's
@@ -402,6 +402,7 @@ function createMcpBuiltins(
     agentDir: string;
     codemodeAvailable: () => boolean;
     mcpHost?: Pick<McpHostOptions, "idleMs" | "promptWaitMs">;
+    displayEnvironment?: () => Record<string, string>;
     gate?: (name: BuiltinExtensionName, factory: ExtensionFactory) => ExtensionFactory;
   },
 ): PiWebBuiltinExtensions {
@@ -421,7 +422,9 @@ function createMcpBuiltins(
       mcp.available && mcpHost
         ? createMcpExtension({
             loadConfig: createMcpExtensionConfigLoader(mcp.internals, options.agentDir),
-            createTransport: mcpHost.wrapTransportFactory(createPiWebMcpTransportFactory(mcp.internals)),
+            createTransport: mcpHost.wrapTransportFactory(createPiWebMcpTransportFactory(mcp.internals, {
+              ...(options.displayEnvironment ? { displayEnvironment: options.displayEnvironment } : {}),
+            })),
             // The host already waited, and Stop ends its wait. The extension's own wait for
             // servers with `direct` tools, at a session's first prompt, ignores Stop.
             startupWaitMs: 0,
@@ -497,6 +500,8 @@ export async function createSubagentMcpExtensions(options: {
 
 export interface PiWebBuiltinExtensionsOptions {
   agentDir: string;
+  /** Per-session display binding getter (Linux virtual screens). */
+  displayEnvironment?: () => Record<string, string>;
   /** Timing overrides for tests. */
   mcpHost?: Pick<McpHostOptions, "idleMs" | "promptWaitMs">;
 }
@@ -516,6 +521,7 @@ export async function createPiWebBuiltinExtensions(
   const { extensions, mcpHost } = createMcpBuiltins(mcp, {
     agentDir: options.agentDir,
     codemodeAvailable: () => sandbox.available,
+    ...(options.displayEnvironment ? { displayEnvironment: options.displayEnvironment } : {}),
     ...(options.mcpHost ? { mcpHost: options.mcpHost } : {}),
   });
   return {

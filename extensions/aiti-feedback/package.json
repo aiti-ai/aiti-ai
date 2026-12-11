@@ -1,0 +1,43 @@
+{
+  "name": "@aiti-ai/aiti-feedback",
+  "version": "0.1.5",
+  "type": "module",
+  "description": "User feedback — compose a sanitized report and open a prefilled GitHub issue",
+  "displayNameI18n": {
+    "en": "Report a Problem"
+  },
+  "descriptionI18n": {
+    "zh-CN": "用户反馈 —— 撰写脱敏报告并打开预填好的 GitHub issue"
+  },
+  "scripts": {
+    "build:client": "vite build --config vite.config.ts",
+    "watch": "vite build --watch --config vite.config.ts",
+    "deploy": "node tools/deploy.mjs"
+  },
+  "devDependencies": {
+    "vite": "^6.4.3"
+  },
+  "piWeb": {
+    "protocol": "1.0",
+    "extensions": [
+      {
+        "id": "aiti-feedback",
+        "entry": "./index.ts"
+      }
+    ]
+  },
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/aiti-ai/aiti-ai.git",
+    "directory": "extensions/aiti-feedback"
+  },
+  "homepage": "https://github.com/aiti-ai/aiti-ai#readme",
+  "bugs": {
+    "url": "https://github.com/aiti-ai/aiti-ai/issues"
+  },
+  "contentHash": "4c93e43036a59d41",
+  "dependencies": {
+    "@aiti-ai/ext-shared": "^0.1.22"
+  }
+}

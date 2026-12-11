@@ -1,0 +1,71 @@
+{
+  "name": "@aiti-ai/demo",
+  "version": "0.3.2",
+  "type": "module",
+  "homepage": "https://aiti.pw/extensions/demo.html",
+  "description": "Reference extension package demonstrating the extension system: a full-slot showcase (self-check panel + capability matrix + feature flags) and a lazy-loading sample, both from one package. Two client styles side by side (plain hyperscript and JSX with npm dependencies built by vite).",
+  "displayNameI18n": {
+    "en": "Demo"
+  },
+  "descriptionI18n": {
+    "zh-CN": "全插槽演示扩展 —— 框架验证用，覆盖每个扩展点"
+  },
+  "scripts": {
+    "build:client": "node tools/build-client.mjs",
+    "test": "node --test",
+    "deploy": "node tools/deploy.mjs"
+  },
+  "dependencies": {
+    "@aiti-ai/ext-shared": "^0.1.12",
+    "qrcode": "^1.5.4"
+  },
+  "devDependencies": {
+    "vite": "^6.4.3"
+  },
+  "soul": "框架先有例子，人才有样子。",
+  "soulI18n": {
+    "en": "The framework needs examples before people have a model to follow."
+  },
+  "aitiConfigs": {
+    "configFiles": [
+      "hello.txt",
+      "humor-flag.json"
+    ]
+  },
+  "piWeb": {
+    "protocol": "1.0",
+    "extensions": [
+      {
+        "id": "demo",
+        "entry": "./index.ts"
+      },
+      {
+        "id": "demo-lazy",
+        "entry": "./lazy/index.ts"
+      }
+    ]
+  },
+  "keywords": [
+    "aiti",
+    "aiti-devtools",
+    "pi-web",
+    "extension",
+    "example",
+    "reference",
+    "slots",
+    "widgets"
+  ],
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/aiti-ai/aiti-ai.git",
+    "directory": "extensions/demo"
+  },
+  "bugs": {
+    "url": "https://github.com/aiti-ai/aiti-ai/issues"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "contentHash": "313095cbbc652b58"
+}

@@ -1,0 +1,45 @@
+{
+  "name": "@aiti-ai/aiti-msg-smart",
+  "type": "module",
+  "devDependencies": {
+    "esbuild": "^0.24.2"
+  },
+  "soul": "AI 说得再好，抄起来也挺费劲。",
+  "soulI18n": {
+    "en": "However well the AI says it, copying it is still a chore."
+  },
+  "description": "Message click recognition — paragraph/heading/code-line clicks → quote/copy/option popups + clause/line highlighting",
+  "displayNameI18n": {
+    "en": "Message Intelligence"
+  },
+  "descriptionI18n": {
+    "zh-CN": "消息点击识别 —— 段落/标题/代码行点击 → 引用/复制/选项弹层 + 子句/行高亮"
+  },
+  "version": "0.1.20",
+  "piWeb": {
+    "protocol": "1.0",
+    "extensions": [
+      {
+        "id": "aiti-msg-smart",
+        "entry": "./index.ts"
+      }
+    ]
+  },
+  "license": "MIT",
+  "contentHash": "d7a83063a83c264f",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/aiti-ai/aiti-ai.git",
+    "directory": "extensions/aiti-msg-smart"
+  },
+  "homepage": "https://github.com/aiti-ai/aiti-ai#readme",
+  "bugs": {
+    "url": "https://github.com/aiti-ai/aiti-ai/issues"
+  },
+  "scripts": {
+    "build:client": "node tools/build-client.mjs"
+  },
+  "dependencies": {
+    "@aiti-ai/ext-shared": "^0.1.22"
+  }
+}

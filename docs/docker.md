@@ -1,6 +1,25 @@
-# Running Pi Web in Docker
+# Running Pi Web in Docker (self-built image)
 
-This project ships a production image and a Compose example. The image runs as the unprivileged `node` user, listens on port `30141` inside the container, and includes `bash`, `git` and `openssh-client` for Pi Web's terminal, shell, and Git features. The application itself does not require a Docker-specific environment variable to start; the image supplies its container bind address and port. The Compose example requires a password so the high-privilege UI is not accidentally exposed without authentication.
+This guide builds the application image from this checkout and runs it with Compose. This is
+the source-tree path: the image compiles pi-web, every bundled extension and the aiti-bridge
+from this repository — no `@aiti-ai/*` registry round-trip — and starts them together. For the
+official `core` / `full` images — Docker Hub, GHCR, Aliyun ACR, the GUI/VNC, speech and tunnel
+phases, published-package installs — see [docker/README.md](../docker/README.md).
+
+The image runs as the unprivileged `node` user, listens on port `30141` inside the container, and includes `bash`, `git` and `openssh-client` for Pi Web's terminal, shell, and Git features. It also ships the bridge on port `8777` (AI window, MCP registration, page-injection layer). The application itself does not require a Docker-specific environment variable to start; the image supplies its container bind address and port. The Compose example requires a password so the high-privilege UI is not accidentally exposed without authentication.
+
+## What this image contains
+
+The build compiles the app and the bundled extension layer in one pass: extension client
+bundles are built and the extensions' runtime dependencies are reconciled into a shared root
+before `next build`, so the first container start needs no network. The image ends up with:
+
+- pi-web + the bundled extensions loaded in place from `/app/extensions`
+- the aiti-bridge on `8777`, started next to pi-web by the container entrypoint
+- the first-party pi plugins pre-provisioned for the `node` user
+
+The official `full` image additionally carries the GUI/VNC stack, speech (ASR) and tunnels;
+neither official image builds from this tree (they install published packages).
 
 ## Start with Compose
 
@@ -17,11 +36,12 @@ The equivalent Podman command is `podman compose up --build -d` when the Compose
 
 ## Persistent and injected volumes
 
-`compose.yaml` deliberately shows two different kinds of mount:
+`compose.yaml` deliberately shows three different kinds of mount:
 
 | Container path | Compose example | Why it is used |
 | --- | --- | --- |
 | `/home/node/.pi/agent` | Named volume `pi-agent-data` | **The primary persistent data mount.** This is Pi's default agent directory because the image sets `HOME=/home/node`. It holds sessions/transcripts, model and provider configuration/credentials, extensions and packages, MCP settings/auth, and Pi Web's own agent-scoped state. It must be writable. |
+| `/home/node/.pi/web/data` | Named volume `pi-web-data` | Extension runtime data (config store, indexes, caches) and the bridge's message store. Mounting only `data` (never the whole `.pi/web`) keeps the image's reconciled dependency root in place. |
 | `/home/node/pi-cwd` | Named volume `pi-cwd-data` | Persists the default new-session directories (`~/pi-cwd/YYYYMMDD`) and files created there. |
 | `/workspace` | Bind mount from `WORKSPACE_DIR` | Project files the agent should browse, edit, and run commands in. It must be writable for normal coding use. |
 
@@ -124,10 +144,14 @@ The mounted workspace is writable by the agent. Only mount directories you inten
 
 ## Released images
 
-Pushing a `v*` release tag makes the Release workflow (`.github/workflows/publish.yml`) publish `linux/amd64` and `linux/arm64` images to GHCR, next to the npm package: `ghcr.io/agegr/pi-web:<version>`, `:<major>.<minor>` and `:latest`. It uses the built-in `GITHUB_TOKEN`, so no registry secret is needed.
+Official images are published by the release workflows, not by pushing a tag:
 
-To run a released image instead of building one, replace the `build:` section in `compose.yaml` with:
+- `publish-docker.yml` builds `linux/amd64` and `linux/arm64` images and publishes `aitiai/pi-web:v<version>-core` / `-full` plus the rolling `core` / `full` / `next` tags to Docker Hub, mirrored to Aliyun ACR. It does not push `latest`.
+- `publish.yml` publishes the thin `ghcr.io/aiti-ai/aiti-ai:<version>` and `<major>.<minor>` image, built `FROM aitiai/pi-web:v<version>-core`.
+- `promote-release.yml` moves `latest` after the release has been verified.
+
+See [docker/README.md](../docker/README.md) for ports, volumes and phases of the `core` / `full` images, and [release.md](./release.md) for the promotion chain. To run a released image instead of building one, replace the `build:` section in `compose.yaml` with:
 
 ```yaml
-    image: ghcr.io/agegr/pi-web:latest
+    image: aitiai/pi-web:core
 ```

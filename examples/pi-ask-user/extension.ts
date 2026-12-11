@@ -4,9 +4,9 @@
 
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
-import { type Answer, DECLINED, formatAnswers, normalizeAnswers, type Question, questionsProblem } from "./answers";
-import { hintOnce } from "./first-run";
-import { Questionnaire } from "./questionnaire";
+import { type Answer, type CardReply, DECLINED, formatAnswers, parseCardReply, type Question, questionsProblem } from "./answers.ts";
+import { hintOnce } from "./first-run.ts";
+import { Questionnaire } from "./questionnaire.ts";
 
 const OptionSchema = Type.Object({
   label: Type.String({ description: "The choice itself, 1 to 5 words" }),
@@ -35,6 +35,8 @@ const Parameters = Type.Object({
 export interface AskUserDetails {
   questions: Question[];
   answers: Answer[] | null;
+  /** The person's optional note from the web card's bottom field (undefined when none). */
+  note?: string;
 }
 
 export default function askUser(pi: ExtensionAPI) {
@@ -63,16 +65,22 @@ export default function askUser(pi: ExtensionAPI) {
         return { content: [{ type: "text", text: "Questions need an interactive session." }], details: { questions, answers: null } };
       }
 
-      const value = await ctx.ui.custom<Answer[] | undefined>((tui, theme, _keybindings, done) => {
+      const value = await ctx.ui.custom<Answer[] | CardReply | undefined>((tui, theme, _keybindings, done) => {
         // Pi Web: its web card answers this request. Sent before the factory's first await.
         pi.events.emit("pi-web/v1/claim-ui", { toolCallId });
         return new Questionnaire(questions, theme, () => tui.requestRender(), done);
       });
 
-      // The card's answer comes from the browser: read it as the TUI's would be.
-      const answers = value === undefined ? undefined : normalizeAnswers(questions, value);
+      // The card's answer comes from the browser: read it as the TUI's would be. The web card
+      // wraps the answers with its bottom note; the TUI questionnaire resolves a plain array.
+      const reply = value === undefined ? undefined : parseCardReply(questions, value);
+      const answers = reply?.answers;
       const details: AskUserDetails = { questions, answers: answers ?? null };
-      return { content: [{ type: "text", text: answers ? formatAnswers(questions, answers) : DECLINED }], details };
+      if (answers && reply?.note) details.note = reply.note;
+      return {
+        content: [{ type: "text", text: answers ? formatAnswers(questions, answers, reply?.note) : DECLINED }],
+        details,
+      };
     },
   });
 

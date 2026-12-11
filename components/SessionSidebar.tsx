@@ -6,7 +6,7 @@ import type { SessionInfo } from "@/lib/types";
 import { listSessionFamilies, type SessionFamily, isHiddenRelation } from "@/lib/session-family";
 import { clearDraft } from "@/lib/draft-store";
 import { dispatchSessionRowContextMenu } from "@/lib/session-row-context-menu";
-import { newSessionDeepLink, sessionDeepLink } from "@/lib/session-links";
+import { sessionDeepLink } from "@/lib/session-links";
 import { cancelHoverPrefetch, prefetchSessionView, prefetchSessionViewOnHover, selectWhenSessionViewReady } from "@/lib/session-view-prefetch";
 import { getProjectActivity, getRecentProjects } from "@/lib/project-groups";
 import { workspaceKeyOf } from "@/lib/workspace-memory";
@@ -121,14 +121,14 @@ import { useResizablePanel } from "@/hooks/useResizablePanel";
 import { useScrollbarVisibility } from "@/hooks/useScrollbarVisibility";
 import { useSessionUiState } from "@/hooks/useSessionUiState";
 import { archiveViewState, filesFoldState, useSidebarMotion } from "@/hooks/useSidebarMotion";
-import { DirectoryPicker } from "./DirectoryPicker";
-import { FileExplorer, type FileExplorerHandle, type FileExplorerToast } from "./FileExplorer";
-import { PiWebTitle } from "./PiWebTitle";
-import { ProjectWorktreePicker, type ProjectWorktreePickerHandle, type WorktreeRemoval } from "./ProjectWorktreePicker";
-import { SessionSearch } from "./SessionSearch";
-import { SessionTree, sessionRowTitle, type SessionTreeReveal } from "./SessionTree";
-import { menuFocusReturnTarget, SidebarMenu, SidebarMenuQuestion, type SidebarMenuAnchor, type SidebarMenuItem } from "./SidebarMenu";
-import { SidebarToast, type SidebarToastAction, type SidebarToastData } from "./SidebarToast";
+import { DirectoryPicker } from "./DirectoryPicker.tsx";
+import { FileExplorer, type FileExplorerHandle, type FileExplorerToast } from "./FileExplorer.tsx";
+import { PiWebTitle } from "./PiWebTitle.tsx";
+import { ProjectWorktreePicker, type ProjectWorktreePickerHandle, type WorktreeRemoval } from "./ProjectWorktreePicker.tsx";
+import { SessionSearch } from "./SessionSearch.tsx";
+import { SessionTree, sessionRowTitle, type SessionTreeReveal } from "./SessionTree.tsx";
+import { menuFocusReturnTarget, SidebarMenu, SidebarMenuQuestion, type SidebarMenuAnchor, type SidebarMenuItem } from "./SidebarMenu.tsx";
+import { SidebarToast, type SidebarToastAction, type SidebarToastData } from "./SidebarToast.tsx";
 import {
   ArchiveIcon,
   ChangesIcon,
@@ -156,8 +156,13 @@ import {
   TerminalIcon,
   TrashIcon,
   UploadIcon,
-} from "./SidebarIcons";
+} from "./SidebarIcons.tsx";
 import { errorMessage } from "@/lib/errors";
+import { apiUrl } from "@/lib/base-path";
+// aiti fork: extension slots on the host sidebar (sidebar content, workspace picker actions)
+import { ExtSlot, useExtProvides, useExtSlotItems } from "./ExtSlots.tsx";
+import { EXT_PROVIDES, type WorkspacePickerActionsProps } from "@/lib/ext/types";
+import { loadHiddenWorkspaces, WORKSPACES_CHANGED_EVENT } from "@/lib/workspace-hide";
 
 interface FileManagerAvailability {
   supported: boolean;
@@ -273,6 +278,10 @@ interface Props {
   onExplorerRefresh?: () => void;
   onAtMention?: (relativePath: string, isDir: boolean) => void;
   onAtMentions?: (entries: Array<{ path: string; isDir: boolean }>) => void;
+  /** aiti fork: the file tree's folder menu opens the folder in the file panel. */
+  onOpenFolder?: (folderPath: string, folderName: string) => void;
+  /** aiti fork: the host's handle on the file tree (right-panel reveal and folder open). */
+  fileExplorerRef?: RefObject<FileExplorerHandle | null>;
   /** Fired when sessions that are not currently selected finish running.
    *  Lets the app play a cross-workspace completion tone. `since`: no earlier
    *  than the poll that last saw them running (a chime claim's bound, #1688). */
@@ -285,6 +294,9 @@ interface Props {
   hiddenFinishedSessionIds?: Set<string>;
   onRunningSessionIdsChange?: (ids: Set<string>) => void;
   onSessionsChange?: (sessions: SessionInfo[]) => void;
+  /** aiti fork: open a session by id through the host, for a URL restore of a session the
+   *  list has not indexed (attach sessions). May report false when it is not there. */
+  onOpenById?: (sessionId: string, options?: { initialRestore?: boolean }) => Promise<boolean> | void;
 }
 
 /**
@@ -527,7 +539,7 @@ function buttonAnchor(element: HTMLElement, align: "start" | "end"): SidebarMenu
 
 export { sameIdsOr };
 
-export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSideChat, onNewSession, controlRef, onNewSessionContextChange, initialSessionId, initialSessionLinked, skipInitialProjectSelection, onInitialRestoreDone, refreshKey, onSessionDeleted, selectedCwd: selectedCwdProp, onCwdChange, onOpenFile, onFileEntryMoved, onFileEntryDeleted, onOpenTerminal, explorerRefreshKey, onExplorerRefresh, onAtMention, onAtMentions, onInsertSessionReference, onBackgroundTaskDone, hiddenFinishedSessionIds, onRunningSessionIdsChange, onSessionsChange }: Props) {
+export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSideChat, onNewSession, controlRef, onNewSessionContextChange, initialSessionId, initialSessionLinked, skipInitialProjectSelection, onInitialRestoreDone, onOpenById, refreshKey, onSessionDeleted, selectedCwd: selectedCwdProp, onCwdChange, onOpenFile, onOpenFolder, onFileEntryMoved, onFileEntryDeleted, onOpenTerminal, explorerRefreshKey, onExplorerRefresh, onAtMention, onAtMentions, fileExplorerRef: fileExplorerRefProp, onInsertSessionReference, onBackgroundTaskDone, hiddenFinishedSessionIds, onRunningSessionIdsChange, onSessionsChange }: Props) {
   const { t } = useI18n();
   const isMobile = useIsMobile();
   // The session list's touch layout (tall rows, ⋯ always shown) follows a
@@ -555,6 +567,9 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
   const [changesCollapsed, setChangesCollapsed] = useState(true);
   const [showIgnoredFiles, setShowIgnoredFiles] = useState(false);
   const [explorerRefreshDone, setExplorerRefreshDone] = useState(false);
+  // aiti fork: green-flash feedback on a successful manual refresh (button glows briefly).
+  const [manualRefreshDone, setManualRefreshDone] = useState(false);
+  const manualRefreshDoneTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [fileManager, setFileManager] = useState<FileManagerAvailability | null>(null);
   // This browser's unread markers, each dated on the server's clock (lib/unread-markers.ts).
   const [unreadMarks, setUnreadMarks] = useState<Map<string, number>>(() => loadUnreadMarks());
@@ -566,7 +581,8 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
   const readsInFlightRef = useRef(new Set<string>());
   const previousSuppressedCompletionSessionIdsRef = useRef<Set<string>>(new Set());
   const explorerRefreshTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const fileExplorerRef = useRef<FileExplorerHandle>(null);
+  const ownFileExplorerRef = useRef<FileExplorerHandle>(null);
+  const fileExplorerRef = fileExplorerRefProp ?? ownFileExplorerRef;
   const uploadButtonRef = useRef<HTMLButtonElement>(null);
 
   // The files below the sessions (desktop, by default: both in view, a
@@ -900,7 +916,7 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
   // label (Explorer / Finder / generic) and disable itself when unavailable.
   useEffect(() => {
     let cancelled = false;
-    fetch("/api/open-in-explorer")
+    fetch(apiUrl("/api/open-in-explorer"))
       .then((res) => res.ok ? res.json() as Promise<FileManagerAvailability> : null)
       .then((data) => { if (!cancelled && data) setFileManager(data); })
       .catch(() => {});
@@ -914,7 +930,7 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
    */
   const openInFileManager = useCallback(async (request: { cwd: string } | { reveal: string }): Promise<string | null> => {
     try {
-      const res = await fetch("/api/open-in-explorer", {
+      const res = await fetch(apiUrl("/api/open-in-explorer"), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(request),
@@ -1071,9 +1087,22 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
   }, [explorerRefreshKey]);
 
   useEffect(() => {
-    fetch("/api/home").then((r) => r.json()).then((d: { home?: string }) => {
+    fetch(apiUrl("/api/home")).then((r) => r.json()).then((d: { home?: string }) => {
       if (d.home) setHomeDir(d.home);
     }).catch(() => {});
+  }, []);
+
+  // Hidden workspaces (aiti fork, session-manager contract): re-filter the pickers when the
+  // hidden list changes (written by the extension; dispatched on the same window or across tabs).
+  const [hiddenWorkspaces, setHiddenWorkspaces] = useState<ReadonlySet<string>>(() => loadHiddenWorkspaces());
+  useEffect(() => {
+    const syncHidden = () => setHiddenWorkspaces(loadHiddenWorkspaces());
+    window.addEventListener(WORKSPACES_CHANGED_EVENT, syncHidden);
+    window.addEventListener("storage", syncHidden);
+    return () => {
+      window.removeEventListener(WORKSPACES_CHANGED_EVENT, syncHidden);
+      window.removeEventListener("storage", syncHidden);
+    };
   }, []);
 
   const restoredRef = useRef(false);
@@ -1122,9 +1151,35 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
     }
   }, [selectedCwdProp]);
 
+  // [restore watchdog] If the sessions list never lands (extension server restarting
+  // during a hot-reload window), settle the URL restore through the host by-id open
+  // after the grace period instead of sitting on the "Opening session…" placeholder
+  // forever. restoredRef latches, so a late list landing is a no-op.
+  const restoreWatchdogRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => () => {
+    if (restoreWatchdogRef.current != null) window.clearTimeout(restoreWatchdogRef.current);
+  }, []);
+
   // Auto-select cwd and restore session from URL on first load
   useEffect(() => {
-    if (allSessions.length === 0 || skipInitialProjectSelection) return;
+    if (skipInitialProjectSelection) return;
+    if (initialSessionId && !restoredRef.current && allSessions.length === 0) {
+      if (restoreWatchdogRef.current == null) {
+        restoreWatchdogRef.current = setTimeout(() => {
+          restoreWatchdogRef.current = null;
+          if (restoredRef.current) return;
+          restoredRef.current = true;
+          void onOpenById?.(initialSessionId, { initialRestore: true });
+          onInitialRestoreDone?.();
+        }, 5000);
+      }
+      return;
+    }
+    if (restoreWatchdogRef.current != null) {
+      window.clearTimeout(restoreWatchdogRef.current);
+      restoreWatchdogRef.current = null;
+    }
+    if (allSessions.length === 0) return;
 
     if (selectedCwd === null) {
       // If restoring a session, set cwd to match that session
@@ -1136,21 +1191,24 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
           onSelectSession(target, true);
           return;
         }
-        // Session not found — notify parent so it can show the placeholder
+        // Session not found — give the host the by-id fallback first (aiti fork: socket-first
+        // open of an empty/unindexed attach session; may return false = not found), then notify
+        // it so it can show the placeholder / clear the stale URL.
+        void onOpenById?.(initialSessionId, { initialRestore: true });
         onInitialRestoreDone?.();
         if (initialSessionLinked) showToast(t("sidebar.sessionNotFound"));
       }
       const projects = getRecentProjects(allSessions);
       if (projects.length > 0) setSelectedCwd(projects[0].root);
     }
-  }, [allSessions, selectedCwd, initialSessionId, initialSessionLinked, skipInitialProjectSelection, onSelectSession, onInitialRestoreDone, showToast, t]);
+  }, [allSessions, selectedCwd, initialSessionId, initialSessionLinked, skipInitialProjectSelection, onSelectSession, onInitialRestoreDone, onOpenById, showToast, t]);
 
   // Both pickers create through here: the worktree is listed at once, so
   // projectFor() keeps it in the project before the refetch lands, and
   // listed even when nobody moves there. The picker moves there itself.
   const createWorktree = useCallback(async (project: ProjectChoice, branch: string): Promise<{ path: string } | { error: string }> => {
     try {
-      const res = await fetch("/api/worktrees", {
+      const res = await fetch(apiUrl("/api/worktrees"), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ cwd: project.root, branch }),
@@ -1175,7 +1233,7 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
   // and the picker asks before retrying with force.
   const handleRemoveWorktree = useCallback(async (project: ProjectChoice, path: string, force: boolean): Promise<WorktreeRemoval> => {
     try {
-      const res = await fetch("/api/worktrees", {
+      const res = await fetch(apiUrl("/api/worktrees"), {
         method: "DELETE",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ cwd: project.root, path, force }),
@@ -1284,7 +1342,10 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
   }, [askFolderForNewSession, newSessionCwd, newSessionCwdGone, startNewSessionIn]);
   startNewSessionRef.current = () => handleNewSession();
 
-  const recentProjects = useMemo(() => getRecentProjects(allSessions), [allSessions]);
+  const recentProjects = useMemo(
+    () => getRecentProjects(allSessions).filter((project) => !hiddenWorkspaces.has(project.root)),
+    [allSessions, hiddenWorkspaces],
+  );
 
   const sessionFamilies = useMemo(() => listSessionFamilies(allSessions), [allSessions]);
   const familyByRootId = useMemo(
@@ -1794,7 +1855,7 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
     // skill-invoked session stays a no-op instead of persisting raw XML.)
     if (renameValue === title || name === (session.name ?? "")) return;
     try {
-      await fetch(`/api/sessions/${encodeURIComponent(session.id)}`, {
+      await fetch(apiUrl(`/api/sessions/${encodeURIComponent(session.id)}`), {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ name }),
@@ -1960,7 +2021,7 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
     forkingIdsRef.current.add(source.id);
     const selectedAtClick = selectedSessionIdRef.current;
     try {
-      const res = await fetch(`/api/sessions/${encodeURIComponent(source.id)}/fork`, {
+      const res = await fetch(apiUrl(`/api/sessions/${encodeURIComponent(source.id)}/fork`), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: "{}",
@@ -2346,12 +2407,6 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
     revealFiles("project-button");
   };
 
-  const openProjectInNewTab = (project: SidebarProject) => {
-    const { cwd } = newSessionTargetForProject(project, newSessionCwd);
-    // Navigation only, synchronous in the menu action so the browser permits it.
-    window.open(newSessionDeepLink(cwd), "_blank", "noopener,noreferrer");
-  };
-
   const handleOpenOtherProject = () => {
     revealFiles("project-list");
   };
@@ -2387,6 +2442,27 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
     />
   );
 
+  // Capability takeover (aiti fork): when an extension declares session-delete (ui.provides),
+  // the built-in delete flow is owned by that extension (e.g. session-manager's archive-first,
+  // delete-on-the-archived-record) — drop the entry from the row menu and ignore the action.
+  const extOwnsDelete = useExtProvides().has(EXT_PROVIDES.sessionDelete);
+  // aiti fork: workspacePickerActions slot has a provider → the project menu gets the extension's
+  // manage actions at its bottom (gated so an empty slot renders no footer box at all).
+  const workspaceSlotItems = useExtSlotItems("workspacePickerActions");
+  const projectMenuFooter = workspaceSlotItems.length > 0 ? (
+    <ExtSlot
+      name="workspacePickerActions"
+      extra={{
+        projects: recentProjects.map((p) => ({ key: p.key, root: p.root })),
+        allProjects: getRecentProjects(allSessions).map((p) => ({ key: p.key, root: p.root })),
+        selectedCwd: selectedCwd ?? selectedCwdProp ?? null,
+        hiddenWorkspaces,
+        onSelect: (root: string) => { setSelectedCwd(root); },
+        onClose: () => { document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); },
+      } satisfies WorkspacePickerActionsProps}
+    />
+  ) : undefined;
+
   // The open menu: its items (lib/sidebar-menus.ts), with this render's
   // actions, and its delete question when it asks one.
   let menuTitle: string | undefined;
@@ -2399,7 +2475,8 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
     const row = menuRow;
     menuTitle = sessionRowTitle(row.family.root);
     menuLabel = t("sidebar.sessionActions");
-    menuEntries = sessionMenuItems(row, t, (id, shiftKey) => runSessionAction(id, row, shiftKey));
+    menuEntries = sessionMenuItems(row, t, (id, shiftKey) => runSessionAction(id, row, shiftKey))
+      .filter((entry) => !(extOwnsDelete && entry.id === "delete"));
   } else if (menu?.kind === "group") {
     // The project as the tree has it now: pinned, unpinned, renamed or moved in another window while the menu is open.
     const project = projectByKey.get(menu.project.key) ?? menu.project;
@@ -2420,7 +2497,6 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
       rename: () => startProjectRename(project),
       resetName: () => { void applyUiState({ action: "rename-project", projectKey: project.key, name: null }); },
       openInFiles: () => openProjectInFiles(project),
-      openInNewTab: () => openProjectInNewTab(project),
       openInFileManager: () => {
         void openInFileManager({ cwd: project.root }).then((error) => {
           if (error) showToast(error);
@@ -2748,6 +2824,7 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
           className="sidebar-new-button"
           onClick={(event) => handleNewSession(event.currentTarget)}
           disabled={!newSessionCwd}
+          data-aiti-shortkey="core.session.new"
           title={newSessionCwd
             ? t(newSessionCwdGone ? "sidebar.newSessionFolderGone" : "sidebar.newSessionTitle", { path: newSessionCwd })
             : t("sidebar.selectProject")}
@@ -2790,7 +2867,26 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
         >
           <ClockIcon size={15} />
         </button>
+        {/* aiti fork: manual refresh (bypass-cache), green-flash on success via the done key. */}
+        <ToolbarIconButton
+          onClick={() => {
+            void loadSessions(false, true).then((ok) => {
+              if (!ok) return;
+              setManualRefreshDone(true);
+              if (manualRefreshDoneTimer.current) clearTimeout(manualRefreshDoneTimer.current);
+              manualRefreshDoneTimer.current = setTimeout(() => setManualRefreshDone(false), 1200);
+            });
+          }}
+          title={t("sidebar.refreshTitle")}
+          done={manualRefreshDone}
+        >
+          <RefreshIcon size={12} />
+        </ToolbarIconButton>
       </div>
+
+      {/* aiti fork: extension content slot under the sidebar toolbar (session-manager's
+          SidebarContentDock etc. render here; nothing without a registered provider). */}
+      <ExtSlot name="sidebar" />
 
       {/* Sessions: every project's sessions, or the archive. A tab's panel,
           or the top section, always shown, filling what the files leave. */}
@@ -3006,6 +3102,7 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
               onRefreshWorktrees={reloadWorktrees}
               onCreateWorktree={createWorktree}
               onRemoveWorktree={handleRemoveWorktree}
+              projectMenuFooter={projectMenuFooter}
             />
             {/* The files tab's keys, under the picker. Always the same
                 buttons in the same places: the changes view stays (disabled)
@@ -3034,6 +3131,7 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
                 ref={fileExplorerRef}
                 cwd={explorerCwd}
                 onOpenFile={onOpenFile ?? (() => {})}
+                onOpenFolder={onOpenFolder}
                 onToast={showFileToast}
                 fileManager={fileManagerReveal}
                 mobile={isMobile}

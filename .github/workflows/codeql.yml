@@ -1,0 +1,65 @@
+# CodeQL advanced setup (replaces default setup; disable default in repo Settings first)
+#
+# Excludes generated bundles, test files and demo pages so alerts only cover real source.
+# The ignore list lives in .github/codeql/codeql-config.yml (paths-ignore is a
+# config-file option, not an init input): dist bundles, checked-in build artifacts
+# (packages/aiti-devtools-core/assets), *.test.* files, demo/example pages.
+
+name: "CodeQL"
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  schedule:
+    - cron: "23 4 * * 3"
+  workflow_dispatch:
+
+jobs:
+  analyze:
+    name: Analyze (${{ matrix.language }})
+    runs-on: ubuntu-latest
+    permissions:
+      # required for all workflows
+      security-events: write
+      # required to fetch internal or private CodeQL packs
+      packages: read
+      # required to check out the repository
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - language: actions
+            build-mode: none
+          - language: java-kotlin
+            build-mode: none
+          - language: javascript-typescript
+            build-mode: none
+          - language: python
+            build-mode: none
+          - language: rust
+            build-mode: none
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Initialize CodeQL
+        uses: github/codeql-action/init@v3.39.5
+        with:
+          languages: ${{ matrix.language }}
+          build-mode: ${{ matrix.build-mode }}
+          # Default code-scanning suite on purpose. The security-extended suite
+          # adds ~360 medium-precision findings on this tree (file-system-race,
+          # log-injection, http-to-file-access, insecure-temporary-file, ...) on
+          # top of the ~120 high-precision ones; the alert backlog follows this
+          # suite, so keep the two in step unless the narrower queries are wanted.
+          config-file: ./.github/codeql/codeql-config.yml
+
+      - name: Perform CodeQL Analysis
+        uses: github/codeql-action/analyze@v3.39.5
+        with:
+          category: "/language:${{ matrix.language }}"

@@ -1,4 +1,5 @@
 import { useCallback, useRef, useState } from "react";
+import { apiUrl } from "@/lib/base-path";
 import { errorMessage } from "@/lib/errors";
 import type { NewSessionTarget } from "@/lib/new-session-context";
 
@@ -69,7 +70,7 @@ export function useCustomProjectPath({ onSelectCwd, focusAfterCommit }: CustomPr
     setValidating(true);
     setError(null);
     try {
-      const res = await fetch("/api/cwd/validate", {
+      const res = await fetch(apiUrl("/api/cwd/validate"), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ cwd: path }),
@@ -134,7 +135,7 @@ export function useCustomProjectPath({ onSelectCwd, focusAfterCommit }: CustomPr
   /** "Use default directory": today's ~/pi-cwd folder, validated as a picked one. */
   const openDefaultDirectory = useCallback(async (purpose: CustomPathPurpose = "files") => {
     try {
-      const res = await fetch("/api/default-cwd", { method: "POST" });
+      const res = await fetch(apiUrl("/api/default-cwd"), { method: "POST" });
       const data = await res.json() as { cwd?: string; error?: string };
       // Select it like any other directory, so validation, project identity and
       // the file allow-list all go through /api/cwd/validate. It is not a path
