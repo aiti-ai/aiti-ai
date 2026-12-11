@@ -467,6 +467,9 @@
         h1: 'heading', h2: 'heading', h3: 'heading', h4: 'heading', h5: 'heading', h6: 'heading',
         nav: 'navigation', main: 'main', header: 'banner', footer: 'contentinfo', form: 'form',
         ul: 'list', ol: 'list', li: 'listitem', dialog: 'dialog',
+        p: 'paragraph', blockquote: 'blockquote', article: 'article', figure: 'figure',
+        table: 'table', thead: 'rowgroup', tbody: 'rowgroup', tr: 'row', td: 'cell', th: 'columnheader',
+        summary: 'button', fieldset: 'group', details: 'group',
       };
       return map[tag] || '';
     }
