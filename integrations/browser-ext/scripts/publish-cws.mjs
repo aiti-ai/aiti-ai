@@ -43,8 +43,24 @@ if (!ITEM_ID) {
 
 const curlJson = (args_) => JSON.parse(execFileSync("curl", ["-s", ...args_], { encoding: "utf8", maxBuffer: 16 * 1024 * 1024 }));
 
+// Some networks hand out a blackholed IPv4 for the token endpoint (DNS pollution): retry the
+// request with --resolve pinned to a known-good edge before giving up.
+const TOKEN_HOST = "oauth2.googleapis.com";
+const EDGE_IPS = ["142.250.66.74", "172.217.163.46", "142.251.42.234"];
+function curlToken(args_) {
+  const attempts = [[], ...EDGE_IPS.map((ip) => (["--resolve", `${TOKEN_HOST}:443:${ip}`]))];
+  for (const extra of attempts) {
+    try {
+      const out = execFileSync("curl", ["-s", "--max-time", "20", ...extra, ...args_], { encoding: "utf8" });
+      const j = JSON.parse(out);
+      if (j && (j.access_token || j.error)) return j;
+    } catch { /* transport failure -> next edge */ }
+  }
+  return { error: "token_endpoint_unreachable" };
+}
+
 // 1) refresh → access_token
-const tok = curlJson(["-X", "POST", "https://oauth2.googleapis.com/token",
+const tok = curlToken(["-X", "POST", `https://${TOKEN_HOST}/token`,
   "-d", `client_id=${CLIENT_ID}`, "-d", `client_secret=${CLIENT_SECRET}`,
   "-d", `refresh_token=${REFRESH_TOKEN}`, "-d", "grant_type=refresh_token"]);
 if (!tok.access_token) {
