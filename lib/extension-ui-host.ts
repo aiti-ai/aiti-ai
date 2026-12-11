@@ -112,6 +112,12 @@ export interface ExtensionUiHostOptions {
   rememberWebCards: boolean;
   /** How many providers the session can pick a model from, as a footer's `footerData` reports it. */
   availableProviderCount?(): number;
+  /**
+   * How many pages listen to this session's event streams right now. A timed request
+   * waits for one before its countdown starts (a tab that reattached a moment later still
+   * shows the dialog for the reader's whole window). Omitted: treated as delivered at once.
+   */
+  subscriberCount?(): number;
 }
 
 /** A footer or header is drawn again this long after the session last moved, at most once. */
@@ -126,6 +132,8 @@ export class ExtensionUiHost {
   /** Custom requests a web card answers (ADR 0008), by request id. */
   private claimedCustomUis = new Map<string, CustomUiClaim>();
   private extensionUiAbortController = new AbortController();
+  /** Requests whose countdown waits for a page to receive them, by request id. */
+  private readonly pendingDeadlines = new Map<string, () => void>();
   readonly extensionStatuses = new Map<string, string>();
   private extensionWidgets = new Map<string, ExtensionWidgetItem>();
   private activeExtensionWidgets = new Map<string, ActiveExtensionWidget>();
@@ -811,7 +819,10 @@ export class ExtensionUiHost {
     const abortSignal = signal ? AbortSignal.any([signal, stopSignal]) : stopSignal;
 
     const id = randomUUID();
-    const deadline = Date.now() + (timeout ?? 0);
+    // The deadline is the reader's window to answer, so it starts when a page receives the
+    // request: emitting it to nobody (the tab is parked between streams) and counting from
+    // there spent the window before a dialog could appear — a 4s select never showed.
+    let deadline = timeout ? Date.now() + timeout : 0;
     // Each caller builds the body of its own method.
     const fullRequest = {
       type: "extension_ui_request",
@@ -825,6 +836,7 @@ export class ExtensionUiHost {
       let timeoutId: ReturnType<typeof setTimeout> | undefined;
       const cleanup = () => {
         if (timeoutId) clearTimeout(timeoutId);
+        this.pendingDeadlines.delete(id);
         abortSignal.removeEventListener("abort", onAbort);
         this.pendingUiRequests.delete(id);
         this.pendingUiResponses.delete(id);
@@ -846,7 +858,22 @@ export class ExtensionUiHost {
           ? setTimeout(() => settle(defaultValue), Math.max(0, left))
           : setTimeout(armTimeout, MAX_TIMER_MS);
       };
-      if (timeout) armTimeout();
+      if (timeout) {
+        // A page already listening answers the request now: its window starts here. Nobody
+        // listening: the countdown waits for startPendingDeadline() (the wrapper calls it when
+        // it hands the request to a stream or replays it on a reconnect).
+        const startDeadline = () => {
+          deadline = Date.now() + timeout;
+          (fullRequest as { expiresAt?: number }).expiresAt = deadline;
+          armTimeout();
+        };
+        if ((this.options.subscriberCount?.() ?? 1) > 0) startDeadline();
+        else {
+          // Nobody has seen it yet: no deadline travels with it until a page receives it.
+          delete (fullRequest as { expiresAt?: number }).expiresAt;
+          this.pendingDeadlines.set(id, startDeadline);
+        }
+      }
       abortSignal.addEventListener("abort", onAbort, { once: true });
 
       this.pendingUiRequests.set(id, fullRequest);
@@ -856,6 +883,14 @@ export class ExtensionUiHost {
       });
       this.options.emit(fullRequest);
     });
+  }
+
+  /** A page received the request with this id: its countdown starts now (see requestExtensionUi). */
+  startPendingDeadline(id: string): void {
+    const start = this.pendingDeadlines.get(id);
+    if (!start) return;
+    this.pendingDeadlines.delete(id);
+    start();
   }
 
   createExtensionUiContext(): ExtensionUiContextLike {

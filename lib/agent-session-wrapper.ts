@@ -704,6 +704,8 @@ export class AgentSessionWrapper {
         return new Set(models.map((model) => model.provider)).size;
       },
       emit: (event) => this.emit(event as AgentEvent),
+      // A timed request's countdown starts when a page receives it, not while nobody listens.
+      subscriberCount: () => this.listeners.size,
       isAlive: () => this._alive,
       getAllTools: () => this.inner.getAllTools(),
       toolNameOfCall: (toolCallId) => {
@@ -2038,6 +2040,11 @@ export class AgentSessionWrapper {
     ) {
       for (const release of this.blockingUiWaiters) release();
     }
+    // A timed request emitted while a page is listening starts its countdown here;
+    // one emitted to nobody waits for the replay in onEvent() below.
+    if (event.type === "extension_ui_request" && typeof (event as { id?: unknown }).id === "string" && this.listeners.size > 0) {
+      this.ui.startPendingDeadline(String((event as { id?: unknown }).id));
+    }
     for (const listener of this.listeners) {
       try {
         listener(event);
@@ -2174,6 +2181,7 @@ export class AgentSessionWrapper {
     // leaked forever; reload re-attachment would amplify it into one copy per
     // reload). Same single-point isolation as emit()'s main dispatch loop.
     for (const event of this.ui.pendingUiRequests.values()) {
+      if (event.type === "extension_ui_request" && typeof event.id === "string") this.ui.startPendingDeadline(event.id);
       try { listener(event); } catch (e) { console.error("[pi-web] failed to replay pending UI request:", e instanceof Error ? e.message : e); }
     }
     // A replayed start says how long the call has run (`elapsedMs`, this process's clock): the
