@@ -44,12 +44,18 @@ export interface CommitCardProps {
   onExtServiceChange?: (fn: (key: string, phase: string) => void) => () => void;
   /** Open a workspace file (folder injects; absent hides the "open" button). */
   openFile?: (absPath: string) => void;
-  /** "Branch" chip on the card: hand off to the host create-at flow (wtMode-aware upstream). */
-  onCreateAt: (from: string) => void;
-  /** "Checkout" chip: host pipeline (409 three-way conflict card upstream). */
-  onCheckout: (ref: string) => void;
+  /** "Branch" chip on the card: hand off to the host create-at flow (wtMode-aware upstream).
+   *  Absent (or `readOnly`) hides the chip. */
+  onCreateAt?: (from: string) => void;
+  /** "Checkout" chip: host pipeline (409 three-way conflict card upstream). Absent hides it. */
+  onCheckout?: (ref: string) => void;
   /** Hide the checkout chip in worktree mode (panel semantic: wtMode opens worktrees instead). */
   showCheckout?: boolean;
+  /** Read-only mode (preview from the push dialog): hides every write chip (branch / tag /
+   *  checkout / pick) so browsing a commit can never move HEAD mid-flow. */
+  readOnly?: boolean;
+  /** Back-button tooltip override (e.g. "back to the push list"). */
+  backTitle?: string;
   /** Optional danger chips (history browser): revert (append) / soft reset to this commit.
    *  The host owns confirmation UI — the card only forwards the sha. */
   onRevert?: (sha: string) => void;
@@ -188,7 +194,7 @@ export function CommitCard(p: CommitCardProps) {
       {/* Head: back + sha/subject + meta + action row */}
       <div style={{ padding: "8px 12px 8px", borderBottom: "1px solid var(--border)", flexShrink: 0, display: "flex", flexDirection: "column", gap: 6 }}>
         <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
-          <button type="button" title={t("commitBack")} onClick={p.onClose} style={iconBtn()}>←</button>
+          <button type="button" title={p.backTitle || t("commitBack")} onClick={p.onClose} style={iconBtn()}>←</button>
           <span style={{ fontFamily: "var(--font-mono)", fontSize: 11.5, color: "var(--accent)", cursor: "pointer", flexShrink: 0 }}
             title={t("commitCopySha")} onClick={() => void copyText(commitRef(), t("commitCopySha"))}>
             {commitRef().slice(0, 9)}
@@ -204,12 +210,16 @@ export function CommitCard(p: CommitCardProps) {
           {info?.merge ? <span>{t("commitMergeNote", String(info.parents?.[0] || "").slice(0, 8))}</span> : null}
         </div>
         <div style={{ display: "flex", flexWrap: "wrap" as const, gap: 5 }}>
-          <button type="button" disabled={busy} title={t("createAt")} onClick={() => p.onCreateAt(commitRef())} style={chipBtn()}>{t("commitBranch")}</button>
-          <button type="button" disabled={busy} onClick={() => { setTagInput((v) => !v); setTagName(""); }} style={chipBtn()}>{t("commitTag")}</button>
-          {p.showCheckout !== false ? (
-            <button type="button" disabled={busy} title={t("commitCheckoutTitle")} onClick={() => p.onCheckout(commitRef())} style={chipBtn()}>{t("commitCheckout")}</button>
-          ) : null}
-          <button type="button" disabled={busy} title={t("commitPickTitle")} onClick={() => void pickCommit()} style={chipBtn()}>{t("commitPick")}</button>
+          {p.readOnly ? null : (
+            <>
+              {p.onCreateAt ? <button type="button" disabled={busy} title={t("createAt")} onClick={() => p.onCreateAt?.(commitRef())} style={chipBtn()}>{t("commitBranch")}</button> : null}
+              <button type="button" disabled={busy} onClick={() => { setTagInput((v) => !v); setTagName(""); }} style={chipBtn()}>{t("commitTag")}</button>
+              {p.showCheckout !== false && p.onCheckout ? (
+                <button type="button" disabled={busy} title={t("commitCheckoutTitle")} onClick={() => p.onCheckout?.(commitRef())} style={chipBtn()}>{t("commitCheckout")}</button>
+              ) : null}
+              <button type="button" disabled={busy} title={t("commitPickTitle")} onClick={() => void pickCommit()} style={chipBtn()}>{t("commitPick")}</button>
+            </>
+          )}
           {p.extSvc ? (
             <button type="button" disabled={busy} title={t("commitReviewTitle")} onClick={() => { openInReview(); }} style={chipBtn()}>{t("commitReview")}</button>
           ) : null}
