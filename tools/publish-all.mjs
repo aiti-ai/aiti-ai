@@ -72,7 +72,10 @@ function contentHash(pkgDir) {
       if (e.isDirectory()) {
         // dist 排除：构建产物是源码的派生物（vite 确定性构建），哈希只算源码——
         // 否则「哈希先于构建计算 + 构建刷新 dist」会导致每次发布哈希漂移、永远追不平
-        if (["node_modules", ".git", "__pycache__", "vendor", "dist"].includes(e.name)) continue;
+        // .aiti-trace 排除：本机 git-trace 运行时写入的 git 元数据副本（gitignored），
+        // 只存在于有 git 活动的机器上 —— 算进哈希会让本地与 CI 永远不一致
+        // （2026-12-11 实测：本地 ac6945b5 vs CI e6c3965a，同一份源码）
+        if (["node_modules", ".git", "__pycache__", "vendor", "dist", ".aiti-trace"].includes(e.name)) continue;
         collect(p);
       } else {
         if (/\.tgz$|\.log$|\.tsbuildinfo$/.test(e.name)) continue;
