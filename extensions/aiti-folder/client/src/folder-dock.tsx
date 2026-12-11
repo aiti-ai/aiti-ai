@@ -452,8 +452,10 @@ function FolderTitleSwitcher(props: { path: string; hasParent: boolean; onPick: 
   useEffect(() => {
     if (!open) return;
     // The picker dialog is portaled to <body>, so a press inside it is "outside" this span —
-    // keep the menu mounted or the dialog unmounts mid-interaction.
-    const onDown = (e: any) => { if (el && !el.contains(e.target) && !isDirectoryPickerTarget(e.target)) setOpen(false); };
+    // keep the menu mounted or the dialog unmounts mid-interaction. The first moments after
+    // opening are ignored: a phone tap can deliver a trailing mousedown for the same tap.
+    const openedAt = Date.now();
+    const onDown = (e: any) => { if (Date.now() - openedAt < 150) return; if (el && !el.contains(e.target) && !isDirectoryPickerTarget(e.target)) setOpen(false); };
     document.addEventListener("mousedown", onDown);
     return () => document.removeEventListener("mousedown", onDown);
   }, [open, el]);
