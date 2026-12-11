@@ -19,6 +19,7 @@ const {
   invalidateSessionListCache,
   invalidateSessionPathCache,
   listAllSessions,
+  readSessionHeader,
 } = await jiti.import("../../../lib/session-reader.ts");
 const { buildSessionTree } = await jiti.import("../../../lib/session-tree.ts");
 const { ensurePlaceholder, placeholderByUuid, resetPlaceholderCacheForTest } = await jiti.import("../../../lib/session/placeholder.ts");
@@ -344,7 +345,31 @@ test("forks an external session on its live backend and records the child as a p
   const child = placeholderByUuid(body.sessionId);
   assert.equal(child?.extId, `qodercn:${QODER_CHILD_SID}`);
   assert.equal(child?.cwd, join(dir, "project"));
+  // The fork relation lives in the child's header: the list scans it, so the row
+  // nests under its source and the sidebar draws the branch marker.
+  assert.equal(child?.parentSessionFile, placeholder.path);
+  assert.equal(readSessionHeader(child.path)?.parentSession, placeholder.path);
+  const list = await (await getSessionList(new Request("http://localhost/api/sessions"))).json();
+  const listed = list.sessions.find((session) => session.id === body.sessionId);
+  assert.ok(listed, "the list has the child");
+  assert.equal(listed.parentSessionId, placeholder.uuid);
+  assert.deepEqual(listed.relation, { kind: "fork", originSessionId: placeholder.uuid });
   assert.equal(globalThis.__piSessions.has(body.sessionId), false, "no AgentSession was started");
+});
+
+test("a fork addressed by the composite id still links the child to the source's row", async (t) => {
+  const { placeholder } = await scratchExternal(t);
+  // A page canonicalized the source's id to its composite form before forking, so
+  // resolveSessionPath() (pi files only) found no path for it.
+  const response = await post(`qodercn:${QODER_SRC_SID}`);
+  assert.equal(response.status, 200);
+  const body = await response.json();
+  assert.equal(body.session.parentSessionId, placeholder.uuid);
+  assert.deepEqual(body.session.relation, { kind: "fork", originSessionId: placeholder.uuid });
+  assert.match(body.session.name, /^\[qodercn\] 源会话 · [0-9a-f]{4}$/);
+  const child = placeholderByUuid(body.sessionId);
+  assert.equal(child?.parentSessionFile, placeholder.path);
+  assert.equal(readSessionHeader(child.path)?.parentSession, placeholder.path);
 });
 
 test("external fork refuses a dormant backend (nothing to ask)", async (t) => {

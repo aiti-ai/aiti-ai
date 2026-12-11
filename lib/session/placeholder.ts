@@ -62,7 +62,7 @@ export interface ExternalPlaceholder {
   name?: string;
   /** Original project cwd (used for header.cwd; the file is written under the encodeCwd(cwd) directory). */
   cwd: string;
-  /** Subagent placeholder: parent session file path (header.parentSession; used for badges/parent-child tree). */
+  /** Child placeholder (subagent or fork): parent session file path (header.parentSession; used for badges/parent-child tree). */
   parentSessionFile?: string;
   /** Pre-rebind new- provisional composite id (alias key): lets unmigrated browser ?session= URLs still resolve back to this session. */
   aliases?: string[];
@@ -192,7 +192,7 @@ export function ensurePlaceholder(input: {
   cwd?: string;
   name?: string;
   createdIso?: string;
-  /** Subagent placeholder: parent session file path (header.parentSession). Patched in when an existing placeholder lacks it. */
+  /** Child placeholder (subagent or fork): parent session file path (header.parentSession). Patched in when an existing placeholder lacks it. */
   parentSessionFile?: string;
   /**
    * Durable row identity override. External backends whose own id is a plain uuid
