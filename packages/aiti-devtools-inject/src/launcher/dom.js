@@ -142,11 +142,16 @@ export var LUCIDE = {
       }
       .dbg-toolbar .dbg-sel-edit:hover { background: #e0e7ff; color: #4f46e5; border-color: #c7d2fe; }
       /* Preview output: the exact text sending would produce */
+      .dbg-dialog .dbg-preview-wrap { margin-top: 6px; }
+      .dbg-dialog .dbg-preview-bar { display: flex; justify-content: flex-end; margin-bottom: 2px; }
       .dbg-dialog .dbg-preview-out {
-        margin: 6px 0 0; padding: 8px 10px; max-height: 220px; overflow: auto;
+        margin: 0; padding: 8px 10px;
+        max-height: min(40vh, 260px); overflow: auto; overscroll-behavior: contain;
         background: #0f172a; color: #e2e8f0; border-radius: 8px;
         font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
         font-size: 11px; line-height: 1.5; white-space: pre-wrap; word-break: break-word;
+        /* selectable: the code/dialog shell disables selection */
+        user-select: text; -webkit-user-select: text; cursor: text;
       }
       .dbg-toolbar button {
         min-width: 26px; height: 26px; padding: 0 5px; border: 0; border-radius: 8px;

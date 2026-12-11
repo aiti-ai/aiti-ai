@@ -562,12 +562,21 @@ export function createDbgLauncher(url, opts) {
     ctx.dFoot.appendChild(ctx.dSend);
 
   // Preview output: exactly the text that sending would produce
+  ctx.previewWrap = el('div', { class: 'dbg-preview-wrap' }, []);
+    ctx.previewWrap.style.display = 'none';
+  ctx.previewBar = el('div', { class: 'dbg-preview-bar' }, []);
+  ctx.previewCopy = el('button', { class: 'dbg-pv-copy dbg-preview-copy', type: 'button' }, ['📋 ' + t('Copy')]);
+  ctx.previewCopy.style.opacity = '1';
+  ctx.previewCopy.style.position = 'static';
+  ctx.previewBar.appendChild(ctx.previewCopy);
   ctx.previewOut = el('pre', { class: 'dbg-preview-out' }, []);
-    ctx.previewOut.style.display = 'none';
-    ctx.dBody.appendChild(ctx.previewOut);
+  ctx.previewWrap.appendChild(ctx.previewBar);
+  ctx.previewWrap.appendChild(ctx.previewOut);
+    ctx.dBody.appendChild(ctx.previewWrap);
   ctx.showPreviewOut = function (text) {
-      ctx.previewOut.style.display = 'block';
+      ctx.previewWrap.style.display = 'block';
       ctx.previewOut.textContent = String(text || '');
+      ctx.previewCopy.setAttribute('data-copy', String(text || ''));
     };
     ctx.cardDlg.appendChild(ctx.dHead);
     ctx.cardDlg.appendChild(ctx.dBody);
@@ -593,12 +602,13 @@ export function createDbgLauncher(url, opts) {
         try { ctx.postToAi({ type: 'dbg_preview_request', payload: { requestId: reqId, payload: payload, pageId: payload.pageId } }); }
         catch (e) { ctx.showPreviewOut(t('Preview unavailable: ') + ((e && e.message) || e)); }
       };
+      var _frameId = (ctx.currentFrameId || ctx.T_HOST);
       if (_pl.selector && typeof ctx.execInPage === 'function') {
-        ctx.execInPage('DOM.querySelector', { selector: _pl.selector, pick: 1, html: 1 }, ctx.currentFrameId()).then(function (r) {
+        try { ctx.execInPage('DOM.querySelector', { selector: _pl.selector, pick: 1, html: 1 }, _frameId).then(function (r) {
           var full = (r && r.ok && r.result) ? r.result : null;
           if (full && full.tag) { full.include = _pl.include; if (!full.framework && _pl.framework) full.framework = _pl.framework; ask(full); }
           else ask(_pl);
-        }, function () { ask(_pl); });
+        }, function () { ask(_pl); }); } catch (e) { ask(_pl); }
       } else ask(_pl);
     });
 
@@ -619,7 +629,7 @@ export function createDbgLauncher(url, opts) {
         ctx.addMsg('sys', t('Sent selected element (') + payload.tag + t(') to AI — [element N] placed in the composer, press send.'));
       };
       if (_pl && _pl.selector && typeof ctx.execInPage === 'function') {
-        ctx.execInPage('DOM.querySelector', { selector: _pl.selector, pick: 1, html: 1 }, ctx.currentFrameId()).then(function (r) {
+        try { ctx.execInPage('DOM.querySelector', { selector: _pl.selector, pick: 1, html: 1 }, (ctx.currentFrameId || ctx.T_HOST)).then(function (r) {
           var full = (r && r.ok && r.result) ? r.result : null;
           if (full && full.tag) {
             // keep the dialog's field selection, and the resolved component location
@@ -627,7 +637,7 @@ export function createDbgLauncher(url, opts) {
             if (!full.framework && _pl.framework) full.framework = _pl.framework;
             _deliver(full);
           } else _deliver(_pl);
-        }, function () { _deliver(_pl); });
+        }, function () { _deliver(_pl); }); } catch (e) { _deliver(_pl); }
       } else _deliver(_pl);
     });
 
