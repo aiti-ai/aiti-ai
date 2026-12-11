@@ -1006,6 +1006,8 @@ export function initRouting(ctx) {
 
   ctx.destroy = function () {
       window.removeEventListener('message', ctx.onHostMessage);
+      // The preview popup lives on document.body (outside the launcher root) -> remove it explicitly
+      try { if (ctx.previewWrap && ctx.previewWrap.parentNode) ctx.previewWrap.parentNode.removeChild(ctx.previewWrap); } catch (e) {}
       try { if (ctx._aiTrackT) { clearTimeout(ctx._aiTrackT); ctx._aiTrackT = null; } } catch (e) {}
       try { if (ctx._aiPopupPoll) { clearInterval(ctx._aiPopupPoll); ctx._aiPopupPoll = null; } } catch (e) {}
       try { if (ctx._aiPopupReadyT) { clearTimeout(ctx._aiPopupReadyT); ctx._aiPopupReadyT = null; } } catch (e) {}
