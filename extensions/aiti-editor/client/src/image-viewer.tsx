@@ -108,6 +108,8 @@ export function ImageViewer(props: {
   const ocrAbortRef = useRef<AbortController | null>(null);
   const ocrDimsRef = useRef<{ w: number; h: number } | null>(null);
   const [ocrDims, setOcrDims] = useState<{ w: number; h: number } | null>(null);
+  // Selected word range (indexes into ocrWords); pointer drag over the text layer
+  const [ocrSel, setOcrSel] = useState<{ a: number; b: number } | null>(null);
   useEffect(() => {
     let alive = true;
     ocrStatus().then((st) => { if (alive) setOcrAvailable(!!st.available); });
@@ -167,16 +169,37 @@ export function ImageViewer(props: {
     // OCR results belong to the previous image
     ocrAbortRef.current?.abort(); ocrAbortRef.current = null;
     setOcrState("idle"); setOcrWords([]); setOcrPlain(""); setOcrNote(""); setTextMode(false);
-    setOcrPanel(false);
+    setOcrPanel(false); setOcrSel(null);
     if (ocrPanelTimerRef.current) { clearTimeout(ocrPanelTimerRef.current); ocrPanelTimerRef.current = null; }
     setOcrDims(null); ocrDimsRef.current = null;
   }, [src]);
   useEffect(() => () => { ocrAbortRef.current?.abort(); }, []);
 
-  /** Drop the DOM selection — otherwise its highlight outlives text mode. */
+  /** Drop the selection — otherwise the highlight outlives text mode. */
   const clearTextSelection = useCallback(() => {
-    try { window.getSelection()?.removeAllRanges(); } catch { /* ignore */ }
+    setOcrSel(null);
   }, []);
+
+  /** Screen point → image-pixel point (inverse of the layer's translate/rotate/scale).
+   *  The layer is centred on the viewer, moved by `pos`, so the same maths the transform
+   *  applies forwards runs backwards here; word hit-testing needs image-space numbers. */
+  const toLocalPoint = useCallback((clientX: number, clientY: number) => {
+    const el = wrapRef.current;
+    const box = ocrDimsRef.current;
+    if (!el || !box) return null;
+    const rect = el.getBoundingClientRect();
+    const s = scaleRef.current || 1;
+    const dx = (clientX - (rect.left + rect.width / 2 + posRef.current.x)) / s;
+    const dy = (clientY - (rect.top + rect.height / 2 + posRef.current.y)) / s;
+    const rad = (-rotRef.current * Math.PI) / 180;
+    const cos = Math.cos(rad), sin = Math.sin(rad);
+    return { x: dx * cos - dy * sin + box.w / 2, y: dx * sin + dy * cos + box.h / 2 };
+  }, []);
+
+  /** Text of the selected words (null = no selection / nothing selectable). */
+  const selText = ocrSel && ocrWords.length
+    ? wordsToText(ocrWords.slice(ocrSel.a, ocrSel.b + 1))
+    : "";
 
   /** Run (or re-run) recognition for the current image. */
   const runOcr = useCallback(async (refresh = false) => {
@@ -413,11 +436,16 @@ export function ImageViewer(props: {
     toggleFitOneToOne();
   };
 
-  // 键盘快捷键：+/-/0/1/r
+  // Keyboard shortcuts: +/-/0/1/r; in text-selection mode Ctrl+C copies the selected word
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const tag = (e.target && (e.target as HTMLElement).tagName) || "";
       if (tag === "INPUT" || tag === "TEXTAREA") return;
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "c" && textMode && selText) {
+        e.preventDefault();
+        copyText(selText);
+        return;
+      }
       if (e.key === "+" || e.key === "=") zoomStep(1.25);
       else if (e.key === "-" || e.key === "_") zoomStep(1 / 1.25);
       else if (e.key === "0") { setMode("fit"); setPos({ x: 0, y: 0 }); }
@@ -426,7 +454,7 @@ export function ImageViewer(props: {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [zoomAt, zoomStep]);
+  }, [zoomAt, zoomStep, textMode, selText]);
 
   const name = (displayName || "").trim() || (filePath ? filePath.split(/[\\/]/).pop() || filePath : "") || "image";
   const ext = (name.includes(".") ? (name.split(".").pop() || "") : guessImageExt(src)).toUpperCase() || "—";
@@ -442,6 +470,16 @@ export function ImageViewer(props: {
   // dead. Terminal actions (copy all / exit text select) therefore run on pointerup and
   // the click that follows is de-duplicated by timestamp.
   const btnTapMsRef = useRef(0);
+  /** Copy helper shared by the card buttons and Ctrl+C (feedback fades after 1.6s). */
+  const copyText = (text: string) => {
+    try {
+      setCopyFb(t("已复制"));
+      const p = navigator.clipboard?.writeText(text) as Promise<void> | undefined;
+      if (p && typeof p.catch === "function") p.catch(() => setCopyFb(t("复制失败")));
+    } catch { setCopyFb(t("复制失败")); }
+    if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+    copyTimerRef.current = setTimeout(() => { copyTimerRef.current = null; setCopyFb(null); }, 1600);
+  };
   const tbtn = (label: string, title: string, onClick: () => void, extra?: Record<string, any>, firstTap = false) => (
     <button type="button" title={title}
       onClick={firstTap ? (e: any) => { e.stopPropagation(); if (Date.now() - btnTapMsRef.current < 800) return; onClick(); } : onClick}
@@ -482,7 +520,8 @@ export function ImageViewer(props: {
       {/* Transparent text layer: one span per word, under the image's own transform, so it stays aligned through zoom and rotation. */}
       {ocrWords.length > 0 && ocrDims && (ocrDims.w > 0) && (
         <OcrTextLayer words={ocrWords} width={ocrDims.w} height={ocrDims.h}
-          pos={pos} rot={rot} scale={scale} interactive={textMode} />
+          pos={pos} rot={rot} scale={scale} interactive={textMode}
+          toLocal={toLocalPoint} selection={ocrSel} onSelectionChange={setOcrSel} />
       )}
 
       {/* OCR result panel: word count / source + copy the full text (for selections that are awkward to drag). */}
@@ -507,15 +546,8 @@ export function ImageViewer(props: {
             <div style={{ marginTop: 2, opacity: 0.65, fontSize: 11 }}>{t("直接在图上拖选文字，Ctrl+C 复制")}</div>
           )}
           <div style={{ display: "flex", gap: 6, marginTop: 6 }}>
-            {(ocrWords.length > 0 || ocrPlain) ? tbtn(t("复制全文"), t("把识别出的文字复制到剪贴板"), () => {
-              const text = ocrPlain || wordsToText(ocrWords);
-              try {
-                setCopyFb(t("已复制"));
-                const p = navigator.clipboard?.writeText(text) as Promise<void> | undefined;
-                if (p && typeof p.catch === "function") p.catch(() => setCopyFb(t("复制失败")));
-              } catch { setCopyFb(t("复制失败")); }
-              if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
-              copyTimerRef.current = setTimeout(() => { copyTimerRef.current = null; setCopyFb(null); }, 1600);
+            {(ocrWords.length > 0 || ocrPlain) ? tbtn(selText ? t("复制所选") : t("复制全文"), t("把识别出的文字复制到剪贴板"), () => {
+              copyText(selText || ocrPlain || wordsToText(ocrWords));
               // Copying ends this round of text selection: drop the highlight and put the
               // card away (a moment later, so the "copied" feedback stays visible).
               setTextMode(false); clearTextSelection();

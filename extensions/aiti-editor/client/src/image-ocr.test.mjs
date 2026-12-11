@@ -57,6 +57,37 @@ test("layer: transparent text that stays selectable, and a <br> per line for mul
   assert.match(layerSrc, /userSelect: interactive \? "text" : "none"/);
 });
 
+test("layer: drag selection works on a phone (word hit-testing, not native text selection)", () => {
+  // A layer scaled down with the image leaves words a few pixels tall; native selection needs a
+  // long-press + handle drag there, so the layer drags a range itself. Every move hits the
+  // nearest word within a finger-sized tolerance and paints the range.
+  assert.match(layerSrc, /const hitWord = \(clientX: number, clientY: number, tolPx = 18\)/);
+  assert.match(layerSrc, /const tol = tolPx \/ Math\.max\(scale, 0\.01\)/);
+  assert.match(layerSrc, /const i = hitWord\(e\.clientX, e\.clientY\)/);
+  assert.match(layerSrc, /const a = Math\.min\(anchorRef\.current, i\), b = Math\.max\(anchorRef\.current, i\)/);
+  assert.match(layerSrc, /onSelectionChange\?\.\(\{ a, b \}\)/);
+  assert.match(layerSrc, /data-ocr-selected=\{selected \? "1" : undefined\}/);
+  assert.match(layerSrc, /background: selected \? "rgba\(59,130,246,0\.35\)" : undefined/);
+  // the layer sets pointer capture so the drag survives leaving the word/image
+  assert.match(layerSrc, /setPointerCapture\?\.\(e\.pointerId\)/);
+  // tap on empty area clears the selection
+  assert.match(layerSrc, /if \(i == null\) \{ anchorRef\.current = null; onSelectionChange\?\.\(null\); return; \}/);
+});
+
+test("viewer: screen→image inverse mapping feeds the layer hit-test", () => {
+  // The layer receives image-pixel points; the viewer owns the inverse of its own
+  // translate/rotate/scale transform.
+  assert.match(viewerSrc, /const toLocalPoint = useCallback\(\(clientX: number, clientY: number\) => \{/);
+  assert.match(viewerSrc, /const rad = \(-rotRef\.current \* Math\.PI\) \/ 180;/);
+  assert.match(viewerSrc, /x: dx \* cos - dy \* sin \+ box\.w \/ 2/);
+  assert.match(viewerSrc, /toLocal=\{toLocalPoint\} selection=\{ocrSel\} onSelectionChange=\{setOcrSel\}/);
+  // copy button copies the selection when there is one, the whole text otherwise
+  assert.match(viewerSrc, /selText \? t\("复制所选"\) : t\("复制全文"\)/);
+  assert.match(viewerSrc, /copyText\(selText \|\| ocrPlain \|\| wordsToText\(ocrWords\)\)/);
+  // desktop Ctrl+C copies the dragged selection
+  assert.match(viewerSrc, /e\.key\.toLowerCase\(\) === "c" && textMode && selText/);
+});
+
 test("viewer: recognition is on demand, resets per image, and can be cancelled", () => {
   // the toolbar button only appears when the server can OCR
   assert.match(viewerSrc, /ocrStatus\(\)\.then/);
