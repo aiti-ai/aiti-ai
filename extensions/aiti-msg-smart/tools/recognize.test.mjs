@@ -174,11 +174,35 @@ test("question: particle before a bracketed note stays out of the action label",
   assert.equal(opts[0].value, "是的");
 });
 
-test("question: option rows keep the quoted paragraph (premise stays in context)", () => {
+test("question: sibling asks each quote their own sentence", () => {
+  // Two questions in one paragraph ("已提交？…要我 commit 吗？"): quoting the paragraph in cjk-ok
+  // both rows put both questions into every answer, so "是的" could not say which one it cjk-ok
+  // agrees to. Each ask keeps its own sentence; a lone ask still quotes the paragraph.
   const t = "已提交？还没有——改动都在工作区。要我 commit 吗（commit message 用英文，不提内部仓）？";
-  const ask = parseParagraph(t).find((r) => r.options && r.text.includes("commit"));
-  assert.equal(ask.quote, t);
-  assert.equal(formatQuote(ask.quote, ask.options[0].value), `> ${t}\n是的`);
+  const asks = parseParagraph(t).filter((r) => r.options);
+  assert.equal(asks.length, 2);
+  assert.equal(asks[0].quote, "已提交？");
+  assert.equal(asks[1].quote, "要我 commit 吗（commit message 用英文，不提内部仓）？");
+  assert.equal(formatQuote(asks[1].quote, asks[1].options[0].value), `> ${asks[1].quote}\n是的`);
+});
+
+test("question: two pending asks in one line stay separable (push + restart)", () => {
+  // Real message: two decisions the user must answer one by one. Each row's answer must
+  // carry only its own question, and the label must name that action rather than the
+  // paragraph's topic ("两个待你点头的：① …"). cjk-ok
+  const t = "两个待你点头的：① 是否推送 origin main（GitHub + Gitee）；② prod (20341) 是否要我构建 + 重启（会短暂断线）。";
+  const rows = parseParagraph(t, { labelMax: 40 });
+  assert.equal(rows.length, 2);
+  assert.deepEqual(rows.map((r) => r.quote), [
+    "两个待你点头的：① 是否推送 origin main（GitHub + Gitee）；",
+    "② prod (20341) 是否要我构建 + 重启（会短暂断线）。",
+  ]);
+  assert.deepEqual(rows.map((r) => r.options[0].label), [
+    "好，推送 origin main（GitHub + Gitee）",
+    "好，构建 + 重启（会短暂断线）",
+  ]);
+  const out = formatQuote(rows[1].quote, rows[1].options[0].value);
+  assert.equal(out, `> ② prod (20341) 是否要我构建 + 重启（会短暂断线）。\n是的`);
 });
 
 test("question: enumerated options with parenthetical notes (选 A（…），B（…）)", () => {
