@@ -42,7 +42,7 @@
 - **VNC**：`vncCreate(id,displayNum)` 按 displayNum 复用一个 live 实例，非默认屏 id = `d<num>`；`vncStatus(displayNum)`、`/vnc-session {displayNum}` 按屏。
 - **按屏 resolve**：`resolve(..., {displayNum})` 只返回 env，**绝不**写 `process.env` 或全局 `session-env.json`；默认 resolve 行为不变。
 - **会话绑定**：宿主文件 `pi-web-session-display.json`（`lib/session-display.ts` + `/api/sessions/[id]/display`）。bash 在 `project-command-env` 的 sanitize 之后注入；stdio MCP 在 `mcp-transport` 的 base env 注入（条目自己的 `env` 最后覆盖）。pi 子进程/跨重启会话由 `ext-shared/agent-spawn-env.ts` 在 spawn 时读取同一文件（`aiti-pi-agent` 传 sessionId），所以改动在重启会话后生效；外部 CLI 仍未覆盖。Windows/macOS 返回 `{}` 且 API 拒绝数字。
-- **UI**：`composerTools` 的 `SessionDisplayPicker` 在 Win/mac（或 status 未确认支持时）**完全不渲染**——无禁用态、无「仅 Linux」说明、无「跟随默认」占位。桌面端按钮**不带文字**，只靠图标颜色区分：灰 `#94a3b8`=auto（跟随默认）、绿 `#22c55e`=系统屏（显式 `:N` 默认屏）、靛 `#a5b4fc`=池内虚拟屏；小屏/移动端改为文字 chip「会话显示环境」，颜色仍表示状态。`ui.clientImmediately = true`，否则懒加载会让按钮在首次打开面板前不存在。
+- **UI**：`composerTools` 的 `SessionDisplayPicker` 在 Win/mac（或 status 未确认支持时）**完全不渲染**——无禁用态、无「仅 Linux」说明、无「跟随默认」占位。桌面端按钮**不带文字**，只靠图标颜色区分：灰 `#94a3b8`=auto（跟随默认）、绿 `#22c55e`=真实系统桌面（`:1`/Wayland，选择时捕获 env）、靛 `#a5b4fc`=虚拟屏；小屏/移动端改为文字 chip「会话显示环境」，颜色仍表示状态。`ui.clientImmediately = true`，否则懒加载会让按钮在首次打开面板前不存在。
 - **集成点**：`scripts/ui-env-wrap.mjs`（部署到 `~/.pi/bin/ui-env-wrap`）给 pi-web 外的独立进程自动占屏；它只写 stderr，绝不污染 MCP stdout。
 
 ## VNC 密码契约（Windows 自管 winvnc / UltraVNC，2026-09-18 定稿）
