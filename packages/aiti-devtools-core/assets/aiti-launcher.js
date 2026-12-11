@@ -175,6 +175,13 @@
         font-size: 11px; line-height: 1; cursor: pointer;
       }
       .dbg-toolbar .dbg-sel-edit:hover { background: #e0e7ff; color: #4f46e5; border-color: #c7d2fe; }
+      /* Preview output: the exact text sending would produce */
+      .dbg-dialog .dbg-preview-out {
+        margin: 6px 0 0; padding: 8px 10px; max-height: 220px; overflow: auto;
+        background: #0f172a; color: #e2e8f0; border-radius: 8px;
+        font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+        font-size: 11px; line-height: 1.5; white-space: pre-wrap; word-break: break-word;
+      }
       .dbg-toolbar button {
         min-width: 26px; height: 26px; padding: 0 5px; border: 0; border-radius: 8px;
         font-size: 12px; cursor: pointer; color: #334155; background: #f1f5f9; transition: background .15s;
@@ -1637,6 +1644,9 @@
         type: "dbg_element_hover",
         payload: {
           tag: el.tagName.toLowerCase(),
+          // Cheap locator for the preview dialog: a hover must not mutate the page,
+          // so this is the selector only (no pick stamp / markup here).
+          selector: axnStableSelector(el),
           component: fl && fl.component,
           file: fl && fl.file,
           line: fl && fl.line,
@@ -11055,6 +11065,11 @@
           break;
         }
         // ---- 目标 UI 执行结果（回给 AI） ----
+        case "dbg_preview_result": {
+          var pv = m.payload || {};
+          if (pv.requestId && pv.requestId === ctx.__previewReq && ctx.showPreviewOut) ctx.showPreviewOut(pv.text || "");
+          break;
+        }
         case "dbg_exec_result": {
           var pr = m.payload || {};
           var res = pr.result;
@@ -11503,6 +11518,13 @@
       });
     };
     ctx.showDialog = function() {
+      try {
+        if (ctx.previewOut) {
+          ctx.previewOut.style.display = "none";
+          ctx.previewOut.textContent = "";
+        }
+      } catch (e) {
+      }
       if (!ctx.dialog.__openFileBound) {
         ctx.dialog.__openFileBound = true;
         ctx.dialog.addEventListener("click", function(ev) {
@@ -12318,9 +12340,18 @@
     };
     ctx.dFoot = el("div", { class: "dbg-dialog-foot" });
     ctx.dCancel = el("button", { class: "dbg-ghost" }, [t("Cancel")]);
+    ctx.dPreviewBtn = el("button", { class: "dbg-ghost" }, [t("Preview")]);
     ctx.dSend = el("button", { class: "dbg-primary" }, [t("Send to AI")]);
     ctx.dFoot.appendChild(ctx.dCancel);
+    ctx.dFoot.appendChild(ctx.dPreviewBtn);
     ctx.dFoot.appendChild(ctx.dSend);
+    ctx.previewOut = el("pre", { class: "dbg-preview-out" }, []);
+    ctx.previewOut.style.display = "none";
+    ctx.dBody.appendChild(ctx.previewOut);
+    ctx.showPreviewOut = function(text) {
+      ctx.previewOut.style.display = "block";
+      ctx.previewOut.textContent = String(text || "");
+    };
     ctx.cardDlg.appendChild(ctx.dHead);
     ctx.cardDlg.appendChild(ctx.dBody);
     ctx.cardDlg.appendChild(ctx.dFoot);
@@ -12329,6 +12360,36 @@
     ctx.lastPayload = null;
     ctx.dClose.addEventListener("click", ctx.closePreview);
     ctx.dCancel.addEventListener("click", ctx.closePreview);
+    ctx.dPreviewBtn.addEventListener("click", function() {
+      if (!ctx.lastPayload) return;
+      var _pl = ctx.lastPayload;
+      try {
+        _pl.include = ctx.pickInclude ? ctx.pickInclude() : _pl.include;
+      } catch (e) {
+      }
+      var reqId = "pv_" + Date.now();
+      ctx.__previewReq = reqId;
+      ctx.showPreviewOut(t("… rendering"));
+      var ask = function(payload) {
+        try {
+          ctx.postToAi({ type: "dbg_preview_request", payload: { requestId: reqId, payload, pageId: payload.pageId } });
+        } catch (e) {
+          ctx.showPreviewOut(t("Preview unavailable: ") + (e && e.message || e));
+        }
+      };
+      if (_pl.selector && typeof ctx.execInPage === "function") {
+        ctx.execInPage("DOM.querySelector", { selector: _pl.selector, pick: 1, html: 1 }, ctx.currentFrameId()).then(function(r) {
+          var full = r && r.ok && r.result ? r.result : null;
+          if (full && full.tag) {
+            full.include = _pl.include;
+            if (!full.framework && _pl.framework) full.framework = _pl.framework;
+            ask(full);
+          } else ask(_pl);
+        }, function() {
+          ask(_pl);
+        });
+      } else ask(_pl);
+    });
     ctx.dSend.addEventListener("click", function() {
       if (!ctx.lastPayload) return;
       ctx.closeDialog();

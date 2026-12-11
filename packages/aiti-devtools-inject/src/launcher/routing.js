@@ -918,6 +918,11 @@ export function initRouting(ctx) {
           break;
         }
         // ---- 目标 UI 执行结果（回给 AI） ----
+        case 'dbg_preview_result': {
+          var pv = m.payload || {};
+          if (pv.requestId && pv.requestId === ctx.__previewReq && ctx.showPreviewOut) ctx.showPreviewOut(pv.text || '');
+          break;
+        }
         case 'dbg_exec_result': {
           var pr = m.payload || {};
           var res = pr.result;
