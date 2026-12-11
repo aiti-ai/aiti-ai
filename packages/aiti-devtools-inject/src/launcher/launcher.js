@@ -638,6 +638,20 @@ export function createDbgLauncher(url, opts) {
     ctx.dClose.addEventListener('click', ctx.closePreview); // preview close → back to the toolbar (doesn't exit inspect — the user wants the preview to be optional)
     ctx.dCancel.addEventListener('click', ctx.closePreview);
 
+  /** Ask the page for the full payload (pick + markup) for whatever locator we have.
+   *  Hover payloads can lack a selector; xpath is a valid target too. */
+  ctx.enrichPayload = function (pl, withPick) {
+      if (!pl || typeof ctx.execInPage !== 'function') return Promise.resolve(null);
+      var args = { pick: withPick ? 1 : 0, html: 1 };
+      if (pl.selector) args.selector = pl.selector;
+      else if (pl.xpath) args.xpath = pl.xpath;
+      else return Promise.resolve(null);
+      var frameId = (ctx.currentFrameId || ctx.T_HOST);
+      return ctx.execInPage('DOM.querySelector', args, frameId).then(function (r) {
+        return (r && r.ok && r.result && r.result.tag) ? r.result : null;
+      }, function () { return null; });
+  };
+
     ctx.dPreviewBtn.addEventListener('click', function () {
       if (!ctx.lastPayload) return;
       var _pl = ctx.lastPayload;
@@ -661,13 +675,16 @@ export function createDbgLauncher(url, opts) {
         catch (e) { ctx.showPreviewOut(t('Preview unavailable: ') + ((e && e.message) || e)); }
       };
       var _frameId = (ctx.currentFrameId || ctx.T_HOST);
-      if (_pl.selector && typeof ctx.execInPage === 'function') {
-        try { ctx.execInPage('DOM.querySelector', { selector: _pl.selector, pick: 0, html: 1 }, _frameId).then(function (r) {
-          var full = (r && r.ok && r.result) ? r.result : null;
-          if (full && full.tag) { full.include = _pl.include; if (!full.framework && _pl.framework) full.framework = _pl.framework; ask(full); }
-          else ask(_pl);
-        }, function () { ask(_pl); }); } catch (e) { ask(_pl); }
-      } else ask(_pl);
+      try {
+        ctx.enrichPayload(_pl, false).then(function (full) {
+          if (full) {
+            full.include = _pl.include;
+            if (!full.framework && _pl.framework) full.framework = _pl.framework;
+            try { ctx.renderPreview(full); } catch (e) {}   // dialog rows follow the enriched data
+            ask(full);
+          } else ask(_pl);
+        }, function () { ask(_pl); });
+      } catch (e) { ask(_pl); }
     });
 
     ctx.dSend.addEventListener('click', function () {
@@ -686,17 +703,15 @@ export function createDbgLauncher(url, opts) {
         catch (e) { ctx.postToAi({ type: 'dbg_ai_element', _selfAttrib: false, payload: payload }); }
         ctx.addMsg('sys', t('Sent selected element (') + payload.tag + t(') to AI — [element N] placed in the composer, press send.'));
       };
-      if (_pl && _pl.selector && typeof ctx.execInPage === 'function') {
-        try { ctx.execInPage('DOM.querySelector', { selector: _pl.selector, pick: 1, html: 1 }, (ctx.currentFrameId || ctx.T_HOST)).then(function (r) {
-          var full = (r && r.ok && r.result) ? r.result : null;
-          if (full && full.tag) {
-            // keep the dialog's field selection, and the resolved component location
-            full.include = _pl.include;
+      try {
+        ctx.enrichPayload(_pl, true).then(function (full) {
+          if (full) {
+            full.include = _pl.include;                        // keep the dialog's field selection
             if (!full.framework && _pl.framework) full.framework = _pl.framework;
             _deliver(full);
           } else _deliver(_pl);
-        }, function () { _deliver(_pl); }); } catch (e) { _deliver(_pl); }
-      } else _deliver(_pl);
+        }, function () { _deliver(_pl); });
+      } catch (e) { _deliver(_pl); }
     });
 
     // ---------------- Global message entry (host ⇄ target UI / AI) ----------------
