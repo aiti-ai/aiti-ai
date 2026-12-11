@@ -68,8 +68,10 @@ behavior; extra screens come from a pool (`UI_ENV_DISPLAY_POOL`, default `200-20
 - **Per-session picker**: on a Linux pi-web instance, the composer toolbar gets a screen button
   with no text — its color means auto (slate), system screen (green) or virtual display (indigo).
   The choice is stored per session; the host injects `DISPLAY`/`XAUTHORITY`/`DBUS_SESSION_BUS_ADDRESS`/
-  `XDG_RUNTIME_DIR` into that session's future bash commands and stdio MCP servers. Windows and
-  macOS never show the button, have no pool, and keep their single system desktop.
+  `XDG_RUNTIME_DIR` into that session's future bash commands and stdio MCP servers. Pi
+  subprocess/detached sessions read the binding when they are (re)spawned, so a change there
+  takes effect after a session restart. Windows and macOS never show the button, have no pool,
+  and keep their single system desktop.
 
 Example MCP entry (generate it with `ui-env mcp-json --name chrome-devtools --display auto`):
 

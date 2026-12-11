@@ -23,6 +23,7 @@ import {
 	resolveCliLaunch,
 	readUiEnvSnapshot,
 	uiEnvDataRoot,
+	readSessionDisplayEnv,
 } from "./agent-spawn-env.ts";
 import { mkdtempSync, writeFileSync, mkdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -50,6 +51,26 @@ test("uiEnvDataRoot: PI_WEB_DATA_DIR takes priority, dev/prod isolation", () => 
 	assert.equal(uiEnvDataRoot({ PI_WEB_DATA_DIR: "/x" }), "/x");
 	assert.match(uiEnvDataRoot({ PI_WEB_DEV_DIST: "1", HOME: tmpdir() }), /web-dev/);
 	assert.match(uiEnvDataRoot({ HOME: tmpdir() }), /\.pi.web..?data|\.pi\/web\/data|\.pi\/web-dev\/data/);
+});
+
+test("session display binding is merged into an agent spawn env", () => {
+	const dir = mkdtempSync(join(tmpdir(), "session-display-test-"));
+	try {
+		writeFileSync(join(dir, "pi-web-session-display.json"), JSON.stringify({
+			version: 1,
+			sessions: { s1: { display: 203, updatedAt: new Date().toISOString() } },
+		}));
+		const processEnv = { PI_CODING_AGENT_DIR: dir, PORT: "3002", GTK_MODULES: "gtk-im" };
+		const out = agentSpawnEnv({ sessionId: "s1", processEnv });
+		assert.equal(out.DISPLAY, ":203");
+		assert.equal(out.XAUTHORITY, "/tmp/ui-env-203/Xauthority");
+		assert.equal(out.UI_ENV_DISPLAY_NUM, "203");
+		assert.equal("WAYLAND_DISPLAY" in out, false);
+		assert.equal(out.GTK_MODULES, "atk-bridge:gtk-im");
+		assert.deepEqual(readSessionDisplayEnv("missing", processEnv), {});
+	} finally {
+		rmSync(dir, { recursive: true, force: true });
+	}
 });
 
 test("piWebSelfBase: PORT + PI_WEB_BASE_PATH normalized (trailing slash stripped)", () => {

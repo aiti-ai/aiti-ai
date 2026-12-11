@@ -29,9 +29,9 @@
  *   spawn.command / spawn.argsPrefix extman features (spawnCommandFeature/spawnArgsPrefixFeature).
  */
 
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { dataRoot } from "./paths.ts";
+import { agentDir, dataRoot } from "./paths.ts";
 
 /** extman feature source (ctx.features, captured at startup; same DI approach as plan P1, with the __piWebExt fallback when absent) */
 type FeaturesLike = { get(extId: string, fid: string): boolean | string | undefined };
@@ -236,6 +236,46 @@ export function uiEnvDataRoot(processEnv: Record<string, string | undefined>): s
 
 export interface UiEnvSnapshot { target: string; mode?: string; rationale?: string; env: Record<string, string>; updatedAt?: string; }
 
+/** Display keys injected when a session is bound to one Xvfb screen. Kept in sync
+ *  with the host's `lib/session-display.ts`; the agent subprocess cannot import the
+ *  host module. */
+const SESSION_DISPLAY_KEYS = [
+	"DISPLAY", "XAUTHORITY", "DBUS_SESSION_BUS_ADDRESS", "XDG_RUNTIME_DIR",
+	"XDG_SESSION_TYPE", "GDK_BACKEND", "WAYLAND_DISPLAY",
+	"GTK_MODULES", "QT_ACCESSIBILITY", "NO_AT_BRIDGE", "UI_ENV_DISPLAY_NUM",
+] as const;
+
+/** Read a session's display binding (selected in the composer picker).
+ *  Linux only; a missing/corrupt file or "default" yields no keys. */
+export function readSessionDisplayEnv(
+	sessionId: string | undefined,
+	processEnv: Record<string, string | undefined> = process.env,
+): Record<string, string> {
+	if (!sessionId || process.platform !== "linux") return {};
+	try {
+		const file = join(agentDir(processEnv), "pi-web-session-display.json");
+		const parsed = JSON.parse(readFileSync(file, "utf8")) as { sessions?: Record<string, { display?: unknown }> };
+		const value = parsed?.sessions?.[sessionId]?.display;
+		if (typeof value !== "number" || !Number.isInteger(value) || value <= 0 || value > 65535) return {};
+		const num = value;
+		const bus = `/tmp/ui-env-${num}/bus`;
+		const out: Record<string, string> = {
+			DISPLAY: `:${num}`,
+			XAUTHORITY: `/tmp/ui-env-${num}/Xauthority`,
+			XDG_RUNTIME_DIR: `/tmp/ui-env-${num}/runtime`,
+			XDG_SESSION_TYPE: "x11",
+			GDK_BACKEND: "x11",
+			WAYLAND_DISPLAY: "",
+			GTK_MODULES: ["atk-bridge", processEnv.GTK_MODULES || ""].filter(Boolean).join(":"),
+			QT_ACCESSIBILITY: "1",
+			NO_AT_BRIDGE: "0",
+			UI_ENV_DISPLAY_NUM: String(num),
+		};
+		if (existsSync(bus)) out.DBUS_SESSION_BUS_ADDRESS = `unix:path=${bus}`;
+		return out;
+	} catch { return {}; }
+}
+
 /** Read the aiti-ui-env session-env snapshot; null = absent/corrupt (never throws). */
 export function readUiEnvSnapshot(processEnv?: Record<string, string | undefined>): UiEnvSnapshot | null {
 	const env = processEnv ?? (process.env as Record<string, string | undefined>);
@@ -267,6 +307,7 @@ export function agentSpawnEnv(opts: {
 	extra?: Record<string, string>;
 	extId?: string;
 	envList?: string;
+	sessionId?: string;
 	processEnv?: Record<string, string | undefined>;
 	warn?: (msg: string) => void;
 }): Record<string, string> {
@@ -289,6 +330,14 @@ export function agentSpawnEnv(opts: {
 				if (k in snap.env) out[k] = snap.env[k];
 			}
 		}
+	}
+	// Per-session display binding (composer picker). Applied before the extension's
+	// registered defaults and the user list, both of which can override it.
+	const sessionDisplay = readSessionDisplayEnv(opts.sessionId, processEnv);
+	for (const key of SESSION_DISPLAY_KEYS) {
+		if (!(key in sessionDisplay)) continue;
+		if (sessionDisplay[key] === "") delete out[key];
+		else out[key] = sessionDisplay[key];
 	}
 	const onWarning = opts.warn ?? ((m: string) => console.warn(`[spawn.env] ${m}`));
 	const warnings: string[] = [];
