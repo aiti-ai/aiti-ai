@@ -18,6 +18,7 @@
 /.next/
 /.next-dev/
 /.next-*/
+/.next.*/
 /out/
 
 # production
