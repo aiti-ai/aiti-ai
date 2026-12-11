@@ -577,6 +577,33 @@ export function createDbgLauncher(url, opts) {
       ctx.previewWrap.style.display = 'block';
       ctx.previewOut.textContent = String(text || '');
       ctx.previewCopy.setAttribute('data-copy', String(text || ''));
+      try { ctx.previewOut.scrollIntoView({ block: 'nearest' }); } catch (e) {}
+    };
+  /** Last-resort preview when the AI window cannot answer: mirrors describe()'s key lines. */
+  ctx.localPreview = function (pl) {
+      pl = pl || {};
+      var inc = pl.include || {};
+      var L = [];
+      var name = String(pl.name || pl.text || '').replace(/\s+/g, ' ').trim().slice(0, 60);
+      L.push(String(pl.tag || '?') + (name ? ' "' + name.replace(/"/g, "'") + '"' : ''));
+      if (pl.rect) {
+        var pos = t('· pos: ') + pl.rect.w + '×' + pl.rect.h;
+        if (pl.rect.x !== undefined) pos += ' @(' + pl.rect.x + ',' + pl.rect.y + ')';
+        if (pl.docRect) pos += ' · doc(' + pl.docRect.x + ',' + pl.docRect.y + ')';
+        L.push('  ' + pos);
+      }
+      if (pl.pick) L.push('  · pick: ' + pl.pick + ' → selector [data-aiti-pick="' + pl.pick + '"]');
+      else if (pl.selector && inc.selector !== false) L.push('  · selector: ' + pl.selector);
+      var txt = pl.text ? String(pl.text).replace(/\r/g, '').trim() : '';
+      if (inc.text !== false && txt && txt.length > Math.min(60, name.length) + 20) {
+        L.push('  ' + t('· text: ') + txt.slice(0, 1500) + (txt.length > 1500 ? '\n    …[+' + (txt.length - 1500) + ' ' + t('chars hidden') + ']' : ''));
+      }
+      if (inc.html === true && pl.html) {
+        var h = String(pl.html).trim();
+        L.push('  · html: ' + h.slice(0, 3000) + (h.length > 3000 ? '\n    …[+' + (h.length - 3000) + ' ' + t('chars hidden') + ']' : ''));
+      }
+      L.push(t('(local preview — the AI window did not answer)'));
+      return L.join('\n');
     };
     ctx.cardDlg.appendChild(ctx.dHead);
     ctx.cardDlg.appendChild(ctx.dBody);
@@ -602,8 +629,10 @@ export function createDbgLauncher(url, opts) {
       // leaving '… rendering' on screen forever.
       clearTimeout(ctx.__previewTimer);
       ctx.__previewTimer = setTimeout(function () {
-        if (ctx.__previewReq === reqId) ctx.showPreviewOut(t('Preview unavailable: ') + t('AI window not responding'));
-      }, 3000);
+        if (ctx.__previewReq !== reqId) return;
+        ctx.__previewReq = null;
+        try { ctx.showPreviewOut(ctx.localPreview(_pl)); } catch (e) { ctx.showPreviewOut(t('Preview unavailable: ') + t('AI window not responding')); }
+      }, 1500);
       var ask = function (payload) {
         try { ctx.postToAi({ type: 'dbg_preview_request', payload: { requestId: reqId, payload: payload, pageId: payload.pageId } }); }
         catch (e) { ctx.showPreviewOut(t('Preview unavailable: ') + ((e && e.message) || e)); }
