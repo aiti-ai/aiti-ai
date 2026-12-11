@@ -839,19 +839,18 @@ export function saveDisplayConfig(cfg: { mode?: string; num?: unknown }): { ok: 
 }
 
 
-// ── Display pool (Linux): registry, labels, leases ──
+// ── Display pool (Linux): registry, labels, on-demand screens ──
 // Runtime state only: the file is regenerable and lives under cache/. Displays are
 // probed from /tmp/ui-env-<n>/ plus the live process list, so a lost registry never
-// hides a running screen.
+// hides a running screen. Displays are NOT leased: several sessions/tests may share
+// one screen, and auto allocation only prefers a fresh one when the pool has room.
 
-export interface DisplayLease { token: string; pid?: number; since: string; label?: string }
 export interface DisplayEntry {
   num: number;
   label?: string;
   resolution?: string;
   createdAt: string;
   ephemeral?: boolean;
-  lease?: DisplayLease;
 }
 export interface DisplayInfo extends DisplayEntry {
   display: string;
@@ -900,7 +899,9 @@ function loadDisplays(): Record<string, DisplayEntry> {
       const num = Number(key);
       if (!Number.isFinite(num) || num <= 0) continue;
       if (!value || typeof value !== "object") continue;
-      out[String(num)] = { ...value, num };
+      const clean = { ...value } as DisplayEntry & { lease?: unknown };
+      delete clean.lease; // legacy lease field from older registries
+      out[String(num)] = { ...clean, num };
     }
     return out;
   } catch { return {}; }
@@ -968,67 +969,54 @@ export function registerDisplay(num: number, patch: Partial<DisplayEntry> = {}):
   return next;
 }
 
-export function displayLease(num: number): DisplayLease | null {
-  return loadDisplays()[String(num)]?.lease || null;
-}
-
-/** Acquire an exclusive pool display for a short-lived process. No timers: a lease
- *  whose pid is gone is stale and reclaimed on the next acquire. */
+/** Allocate a display for a process. No lease/exclusive lock is kept: `auto`
+ *  prefers a fresh screen while the pool has room, then falls back to sharing a
+ *  running one. `created` tells the caller whether it started the screen (and may
+ *  stop it on exit). */
 let acquireLock: Promise<unknown> | null = null;
 
 export async function acquireDisplay(opts: { label?: string; resolution?: string; pid?: number; fresh?: boolean } = {}): Promise<{
-  ok: boolean; num?: number; token?: string; created?: boolean; error?: string; hint?: string;
+  ok: boolean; num?: number; created?: boolean; error?: string; hint?: string;
 }> {
   if (!multiDisplaySupported()) return { ok: false, error: "multi-display-unsupported" };
+  // The short lock only serializes number selection/start; it is not a lease.
   while (acquireLock) { try { await acquireLock; } catch { /* ignore */ } }
   let release!: () => void;
   acquireLock = new Promise((r) => (release = r));
   try {
     const reg = loadDisplays();
-    // Reclaim stale leases and drop stopped ephemeral entries nobody leased.
+    // Drop stopped ephemeral entries so their numbers can be reused.
     for (const [key, entry] of Object.entries(reg)) {
-      if (entry.lease && !pidAlive(entry.lease.pid)) delete entry.lease;
-      if (entry.ephemeral && !entry.lease && !findSocket(entry.num)) delete reg[key];
+      if (entry.ephemeral && !findSocket(entry.num)) delete reg[key];
     }
     saveDisplays(reg);
     const pool = displayPool();
-    const leaseFor = (num: number, created: boolean) => {
-      const token = randomBytes(12).toString("hex");
-      const lease: DisplayLease = { token, pid: opts.pid, since: new Date().toISOString(), ...(opts.label ? { label: opts.label } : {}) };
-      const entry = registerDisplay(num, { lease, ...(opts.label ? { label: opts.label } : {}), ...(opts.resolution ? { resolution: opts.resolution } : {}) });
-      return { ok: true, num, token: lease.token, created, entry };
-    };
-    // 1) Running pool display with no lease.
-    for (const num of (opts.fresh ? [] : pool)) {
-      const entry = reg[String(num)];
-      if (findSocket(num) && !entry?.lease) {
-        const r = leaseFor(num, false);
-        return { ok: true, num: r.num, token: r.token, created: false };
-      }
-    }
-    // 2) Known pool display that is currently stopped -> start and reuse it.
-    for (const num of (opts.fresh ? [] : pool)) {
-      const entry = reg[String(num)];
-      if (entry && !findSocket(num) && !entry.lease) {
-        const ok = await ensureHeadless({ num, resolution: opts.resolution || entry.resolution });
-        if (!ok) continue;
-        const r = leaseFor(num, false);
-        return { ok: true, num: r.num, token: r.token, created: false };
-      }
-    }
-    // 3) Fresh pool number, bounded by UI_ENV_MAX_DISPLAYS.
-    const managed = Object.values(reg).filter((e) => displayPool().includes(e.num)).length;
-    if (managed >= maxDisplays()) {
-      return { ok: false, error: "pool-exhausted", hint: `pool ${process.env.UI_ENV_DISPLAY_POOL || "200-207"} reached UI_ENV_MAX_DISPLAYS=${maxDisplays()}` };
-    }
+    const running = pool.find((num) => findSocket(num));
+    // Non-fresh callers prefer an already running screen; fresh callers try to
+    // create their own first.
+    if (!opts.fresh && running !== undefined) return { ok: true, num: running, created: false };
+    // Start a known but stopped screen (explicit screens stay on exit).
     for (const num of pool) {
-      if (findSocket(num) || reg[String(num)]) continue;
-      const ok = await ensureHeadless({ num, resolution: opts.resolution });
+      const entry = reg[String(num)];
+      if (!entry || findSocket(num)) continue;
+      const ok = await ensureHeadless({ num, resolution: opts.resolution || entry.resolution });
       if (!ok) continue;
-      registerDisplay(num, { ephemeral: true, resolution: opts.resolution });
-      const r = leaseFor(num, true);
-      return { ok: true, num: r.num, token: r.token, created: true };
+      registerDisplay(num, { ...(opts.label ? { label: opts.label } : {}), ...(opts.resolution ? { resolution: opts.resolution } : {}) });
+      return { ok: true, num, created: !!entry.ephemeral };
     }
+    // A free pool number.
+    const managed = Object.values(reg).filter((e) => pool.includes(e.num)).length;
+    if (managed < maxDisplays()) {
+      for (const num of pool) {
+        if (findSocket(num) || reg[String(num)]) continue;
+        const ok = await ensureHeadless({ num, resolution: opts.resolution });
+        if (!ok) continue;
+        registerDisplay(num, { ephemeral: true, ...(opts.label ? { label: opts.label } : {}), ...(opts.resolution ? { resolution: opts.resolution } : {}) });
+        return { ok: true, num, created: true };
+      }
+    }
+    // Pool full: share a running screen rather than failing (no exclusivity).
+    if (running !== undefined) return { ok: true, num: running, created: false };
     return { ok: false, error: "pool-exhausted", hint: `no free display in ${process.env.UI_ENV_DISPLAY_POOL || "200-207"}` };
   } finally {
     acquireLock = null;
@@ -1036,28 +1024,15 @@ export async function acquireDisplay(opts: { label?: string; resolution?: string
   }
 }
 
-export async function releaseDisplay(num: number, token: string, opts: { stop?: boolean } = {}): Promise<{ ok: boolean; error?: string }> {
-  const reg = loadDisplays();
-  const entry = reg[String(num)];
-  if (!entry) return { ok: true };
-  if (!entry.lease || entry.lease.token !== token) return { ok: false, error: "lease-mismatch" };
-  delete entry.lease;
-  if (opts.stop) {
-    delete reg[String(num)];
-    saveDisplays(reg);
-    const r = await stopHeadlessNums(new Set([num]));
-    return r.ok ? { ok: true } : { ok: false, error: r.note || "stop-failed" };
-  }
-  saveDisplays(reg);
+/** Deprecated: displays are not leased. Kept for API compatibility. */
+export async function releaseDisplay(_num: number, _token?: string, _opts: { stop?: boolean } = {}): Promise<{ ok: boolean; error?: string }> {
   return { ok: true };
 }
 
-/** Stop one pool display (refuses an active lease unless forced). */
+/** Stop one pool display. No lease check: sharing is allowed by design. */
 export async function stopDisplay(num: number, opts: { force?: boolean; locale?: string | null } = {}): Promise<{ ok: boolean; stopped: string[]; error?: string; note?: string }> {
   if (!multiDisplaySupported()) return { ok: false, stopped: [], error: "multi-display-unsupported" };
   const reg = loadDisplays();
-  const entry = reg[String(num)];
-  if (entry?.lease && !opts.force) return { ok: false, stopped: [], error: "leased" };
   delete reg[String(num)];
   saveDisplays(reg);
   const r = await stopHeadlessNums(new Set([num]), opts.locale);

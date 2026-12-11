@@ -1,15 +1,16 @@
 #!/usr/bin/env node
 /**
  * aiti-ui-env wrapper — give one child process (an MCP server, a test runner, …)
- * its own Xvfb display and VNC view channel, then release the lease on exit.
+ * its own Xvfb display and VNC view channel, then stop a screen it created on exit.
  *
  * Usage:
  *   ui-env-wrap --display auto [--label chrome-devtools] [--keep] -- npx -y chrome-devtools-mcp --isolated
  *   ui-env-wrap --display 200 -- xterm
  *
- * `--display auto` acquires a pool display for this process only; other displays
- * stay available to other tests. Without `--keep`, an auto-created display and its
- * VNC instance stop on exit. A fixed display is never stopped by the wrapper.
+ * `--display auto` prefers a fresh pool display for this process, but sharing a
+ * running one is allowed when the pool is full (no exclusive lease). Without
+ * `--keep`, a display the wrapper created stops on exit; a shared/fixed display
+ * is never stopped by the wrapper.
  *
  * This process must never write to stdout: MCP servers own it. All diagnostics go
  * to stderr (and can be silenced with --quiet).
@@ -108,16 +109,14 @@ async function main() {
   }
 
   let num;
-  let token;
   let created = false;
   if (opts.display === "auto") {
     const acquired = await call(base, "/api/extensions/aiti-ui-env/headless", {
       action: "acquire",
+      fresh: true,
       ...(opts.label ? { label: opts.label } : {}),
-      pid: process.pid,
     });
     num = acquired.num;
-    token = acquired.token;
     created = acquired.created === true;
   } else {
     num = Number(opts.display);
@@ -136,20 +135,20 @@ async function main() {
   try {
     resolved = await call(base, "/api/extensions/aiti-ui-env/resolve", { prefer: "headless", display: num });
   } catch (error) {
-    if (token) {
-      await call(base, "/api/extensions/aiti-ui-env/headless", { action: "release", num, token, stop: created && !opts.keep }).catch(() => {});
+    if (created && !opts.keep) {
+      await call(base, "/api/extensions/aiti-ui-env/headless", { action: "stop", num }).catch(() => {});
     }
     throw error;
   }
   const childEnv = { ...process.env, ...pickEnv(resolved.env) };
-  log(opts, `display :${num}${created ? " (new)" : ""}${token ? ` lease ${token.slice(0, 6)}…` : ""} → ${opts.cmd[0]}`);
+  log(opts, `display :${num}${created ? " (new)" : ""} → ${opts.cmd[0]}`);
 
   let child;
   try {
     child = spawn(opts.cmd[0], opts.cmd.slice(1), { stdio: "inherit", env: childEnv, cwd: process.cwd() });
   } catch (error) {
     console.error(`[ui-env-wrap] cannot spawn ${opts.cmd[0]}: ${error instanceof Error ? error.message : String(error)}`);
-    if (token) await call(base, "/api/extensions/aiti-ui-env/headless", { action: "release", num, token, stop: created && !opts.keep }).catch(() => {});
+    if (created && !opts.keep) await call(base, "/api/extensions/aiti-ui-env/headless", { action: "stop", num }).catch(() => {});
     process.exit(78);
   }
 
@@ -159,11 +158,11 @@ async function main() {
 
   const finish = async (code, signal) => {
     for (const [sig, handler] of Object.entries(handlers)) process.off(sig, handler);
-    if (token) {
+    if (created && !opts.keep) {
       try {
-        await call(base, "/api/extensions/aiti-ui-env/headless", { action: "release", num, token, stop: created && !opts.keep });
+        await call(base, "/api/extensions/aiti-ui-env/headless", { action: "stop", num });
       } catch (error) {
-        log(opts, `release failed: ${error instanceof Error ? error.message : String(error)}`);
+        log(opts, `stop failed: ${error instanceof Error ? error.message : String(error)}`);
       }
     }
     if (signal) process.kill(process.pid, signal);

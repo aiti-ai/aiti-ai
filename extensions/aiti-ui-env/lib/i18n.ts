@@ -336,8 +336,6 @@ const en: Record<string, string> = {
   "子进程/跨重启会话：重启后生效": "Subprocess/detached session: takes effect after a restart",
   "启动": "Start",
   "默认": "default",
-  "有活租约：先释放租约或强制停止": "Active lease: release it first, or force-stop",
-  "该屏有活租约，强制停止？": "This display has an active lease. Force-stop it?",
   "每块屏独立 Xvfb + WM + AT-SPI；「新建」按池号段取下一个空号。VNC 每屏一个实例。": "Each screen has its own Xvfb + WM + AT-SPI; New takes the next free number from the pool. One VNC instance per screen.",
   "会话显示环境": "Session display",
   "未启动": "not running",
