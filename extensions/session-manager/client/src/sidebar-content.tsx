@@ -630,6 +630,7 @@ export function SidebarContentDock(props: Record<string, any>) {
                 transition: "background 0.12s, color 0.12s, border-color 0.12s",
               }}
               title={cwdState ? t("sidebar.newSessionTitle", { path: cwdState }) : t("sidebar.selectProject")}
+              data-aiti-shortkey="core.session.new"
               onMouseEnter={(e: any) => {
                 if (!cwdState) return;
                 e.currentTarget.style.background = "var(--bg-selected)";

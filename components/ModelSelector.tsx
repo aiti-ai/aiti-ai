@@ -67,6 +67,9 @@ interface ModelSelectorProps {
   onOpenChange?: (open: boolean) => void;
   /** The current shortcut for this action, in `aria-keyshortcuts` syntax (from the registry). */
   ariaKeyShortcut?: string;
+  /** The registry command whose live chord belongs in this trigger's tooltip
+   *  (`data-aiti-shortkey`, filled by lib/ext/shortcut-hints.ts). */
+  shortcutCommand?: string;
   /** Programmatic-open signal (monotonically increasing counter; absent = never triggered).
    *  Extensions ask the host ("pi-web.composer".get("openModelSelector")) to open this dropdown
    *  without a pointer press — e.g. the composer's command hints (type "model" → run the
@@ -326,6 +329,7 @@ export function ModelSelector({
   isAutoSelection = false,
   ariaLabel,
   ariaKeyShortcut,
+  shortcutCommand,
   variant = "toolbar",
   placement = "up",
   hideIcon = false,
@@ -644,6 +648,7 @@ export function ModelSelector({
         aria-label={ariaLabel}
         aria-haspopup="listbox"
         aria-keyshortcuts={ariaKeyShortcut}
+        data-aiti-shortkey={shortcutCommand}
         aria-expanded={open}
         aria-busy={busy || undefined}
         disabled={locked}

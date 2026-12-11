@@ -988,6 +988,7 @@ const GroupRowView = memo(function GroupRowView({
           type="button"
           className="session-tree-group-action"
           aria-label={t("sidebar.newSessionInProject", { name: project.name })}
+          data-aiti-shortkey="core.session.new"
           title={t("sidebar.newSessionInProject", { name: project.name })}
           onClick={(event) => {
             event.stopPropagation();
