@@ -198,11 +198,13 @@ export function isApiRequestHostAllowed(
 }
 
 /**
- * A relay can report the external scheme in `x-forwarded-proto` while rewriting
- * `Origin` onto the backend authority, so the two disagree on the scheme alone
- * for a request that really is same-origin (Azure Dev Tunnels does this). Accept
- * that pairing only when the Origin's authority still equals the Host header,
- * a proxy is in front, and Fetch Metadata still reports a same-origin request.
+ * A relay can terminate TLS and hand the backend plain http, so `x-forwarded-proto`
+ * reports the internal scheme while the browser's `Origin` keeps the public one
+ * (Azure Dev Tunnels, and any self-exposed https tunnel: localtunnel/cloudflared).
+ * The backend Host header can also be rewritten to loopback by the self-forward
+ * path, so compare the Origin authority against the external Host
+ * (`x-forwarded-host`) as well as the request Host. Accept only when a proxy is in
+ * front (x-forwarded-proto present) and Fetch Metadata still reports same-origin.
  */
 function isProxyRewrittenSameOrigin(request: Request, origin: string): boolean {
   if (
@@ -210,8 +212,9 @@ function isProxyRewrittenSameOrigin(request: Request, origin: string): boolean {
     || !request.headers.get("x-forwarded-proto")
   ) return false;
 
-  const host = request.headers.get("host");
-  if (!host) return false;
+  const candidates = [request.headers.get("host"), request.headers.get("x-forwarded-host")]
+    .filter((value): value is string => Boolean(value));
+  if (!candidates.length) return false;
 
   let originHost: string;
   try {
@@ -221,7 +224,8 @@ function isProxyRewrittenSameOrigin(request: Request, origin: string): boolean {
   }
 
   const originAuthority = normalizeAuthority(originHost);
-  return originAuthority !== null && originAuthority === normalizeAuthority(host);
+  if (originAuthority === null) return false;
+  return candidates.some((candidate) => normalizeAuthority(candidate) === originAuthority);
 }
 
 /** Reject browser cross-site API requests while preserving non-browser clients. */
