@@ -66,7 +66,9 @@ export async function PUT(
           { status: 400 },
         );
       }
-      const host = await desktopHost();
+      // Force the Linux probe: pi-web's own DISPLAY points at the UI virtual
+      // screen, so the cheap "already here" shortcut would return no env.
+      const host = await desktopHost(process.platform, {} as NodeJS.ProcessEnv, { refresh: true });
       if (host.kind === "none") {
         return NextResponse.json(
           { ok: false, error: "no interactive system desktop found", code: "system_desktop_unavailable", reason: host.reason },
