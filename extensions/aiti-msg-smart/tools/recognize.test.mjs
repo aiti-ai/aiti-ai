@@ -639,6 +639,13 @@ test("extractUrls: strips trailing punctuation", () => {
   assert.deepEqual(urls, ["https://example.com/docs", "https://x.io/a?b=1"]);
 });
 
+test("extractUrls: markdown emphasis around a link does not join the address", () => {
+  // Bolded URL in a sentence: "**https://host/path**，不是直连" used to open
+  // "https://host/path**" (and the trailing prose), which 404s.
+  assert.deepEqual(extractUrls("测试实例 **https://example.com/bold**，不是直连。"), ["https://example.com/bold"]);
+  assert.deepEqual(extractUrls("see __https://x.io/a__ and `https://y.io/b`"), ["https://x.io/a", "https://y.io/b"]);
+});
+
 test("summarizeSegment: short text unchanged", () => {
   assert.equal(summarizeSegment("你好"), "你好");
 });
