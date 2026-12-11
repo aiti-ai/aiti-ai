@@ -475,6 +475,17 @@ function renderUiEnvDialog(face?: string) {
     });
   }
 
+  /** Start/stop the self-managed portable winvnc (server lifecycle, owned by the server card). */
+  async function portableServerAction(action: "start" | "stop") {
+    await vncAction(action);
+  }
+
+  /** Windows: the recommended server is a service listening on 5900; "connect" just creates the
+   *  viewer bridge (no server management here — that is the server card's job). */
+  async function connectLocalVnc() {
+    await openSys({ port: 5900, kind: "local", display: "" });
+  }
+
   async function loadSysVnc() {
     await withSysBusy(async () => {
       const r = await fetch(api("/api/extensions/aiti-ui-env/vnc"), {
@@ -779,7 +790,11 @@ function renderUiEnvDialog(face?: string) {
                   <span style={{ fontSize: 11, fontWeight: 600, fontFamily: C.mono }}>{t("便携 UltraVNC")}</span>
                   <span style={chip(pv.installed ? C.ok : C.dim)}>{pv.installed ? t("已安装") : t("未安装")}</span>
                   <span style={chip(pv.running ? C.warn : C.dim)}>{pv.running ? t("自管进程在跑") : t("自管进程未跑")}</span>
-                  {!pv.installed ? <button style={btn()} onClick={installDepsBtn} disabled={busy} title={t("下载便携 UltraVNC 到扩展缓存目录（免管理员）")}>{t("安装便携版")}</button> : null}
+                  {!pv.installed
+                    ? <button style={btn()} onClick={installDepsBtn} disabled={busy} title={t("下载便携 UltraVNC 到扩展缓存目录（免管理员）")}>{t("安装便携版")}</button>
+                    : pv.running
+                      ? <button style={btn()} onClick={() => portableServerAction("stop")} disabled={busy}>{t("停止自管进程")}</button>
+                      : <button style={btn()} onClick={() => portableServerAction("start")} disabled={busy} title={t("启动便携 winvnc（只抓到它自己所在的会话）")}>{t("启动自管进程")}</button>}
                 </div>
                 <div style={{ marginTop: 6, fontSize: 10, color: C.dim, lineHeight: 1.5 }}
                   title={t("服务跟随控制台会话：能看登录界面和登录后的桌面。便携 winvnc 只能抓它自己所在的会话——pi-web 以服务方式运行时那个会话没有桌面，连上也看不到画面。")}>
@@ -796,7 +811,10 @@ function renderUiEnvDialog(face?: string) {
               <span style={{ fontSize: 12, fontWeight: 700, display: "flex", alignItems: "center", gap: 5 }}><Ic size={13} paths={ICONS.monitorPlay} />VNC-on-web</span>
               <button onClick={() => setVncTab("own")} style={{ ...btn(), ...(vncTab === "own" ? { color: "#a5b4fc", border: "1px solid rgba(99,102,241,0.4)", background: "rgba(99,102,241,0.12)" } : {}) }}>{t("扩展 VNC")}</button>
               <button onClick={() => { setVncTab("sys"); if (!sysVnc) loadSysVnc(); }} style={{ ...btn(), ...(vncTab === "sys" ? { color: "#a5b4fc", border: "1px solid rgba(99,102,241,0.4)", background: "rgba(99,102,241,0.12)" } : {}) }}>{t("系统 VNC")}</button>
-              <span style={chip(vnc.tcpRunning ? C.ok : C.dim, vnc.tcpRunning ? "color-mix(in srgb, var(--ok, #22c55e) 12%, transparent)" : undefined)}>{vnc.tcpRunning ? <Ic size={11} paths={ICONS.check} /> : <Ic size={11} paths={ICONS.x} />} RFB</span>
+              {/* On Windows the server lifecycle (install/start/stop/password) belongs to the
+                  "Windows VNC servers" card above; here we only report whether a viewer bridge is up
+                  (RFB port state is that card's job, so it is not duplicated). */}
+              {isWindowsEnv() ? null : <span style={chip(vnc.tcpRunning ? C.ok : C.dim, vnc.tcpRunning ? "color-mix(in srgb, var(--ok, #22c55e) 12%, transparent)" : undefined)}>{vnc.tcpRunning ? <Ic size={11} paths={ICONS.check} /> : <Ic size={11} paths={ICONS.x} />} RFB</span>}
               <span style={chip(vnc.webRunning ? C.ok : C.dim, vnc.webRunning ? "color-mix(in srgb, var(--ok, #22c55e) 12%, transparent)" : undefined)}>{vnc.webRunning ? <Ic size={11} paths={ICONS.check} /> : <Ic size={11} paths={ICONS.x} />} Web</span>
               {vncTab === "sys" ? (
                 <span style={{ marginLeft: "auto", display: "flex", gap: 6 }}>
@@ -804,9 +822,18 @@ function renderUiEnvDialog(face?: string) {
                 </span>
               ) : (
                 <span style={{ marginLeft: "auto", display: "flex", gap: 6 }}>
-                  {isWindowsEnv() ? <button style={btn()} onClick={changeVncPassword} disabled={busy} title={t("设置/修改 VNC 密码（写入 UltraVNC 配置并重启 VNC 生效）")}>{t("密码")}</button> : null}
-                  <button style={btn()} onClick={() => vncAction("start")} disabled={busy}>{t("▶ 启动/新实例")}</button>
-                  <button style={btn()} onClick={() => vncAction("stop")} disabled={busy}>{t("■ 停默认")}</button>
+                  {isWindowsEnv() ? (
+                    <button style={btn()} onClick={connectLocalVnc}
+                      disabled={busy || !(data as any)?.winVnc?.tightvnc?.listening}
+                      title={(data as any)?.winVnc?.tightvnc?.listening
+                        ? t("给本机 5900 上的 VNC 服务建一条查看通道（桥接）")
+                        : t("本机 5900 没有 VNC 服务在听：先在上方服务端区块安装/启动")}>{t("连接本机服务")}</button>
+                  ) : (
+                    <>
+                      <button style={btn()} onClick={() => vncAction("start")} disabled={busy}>{t("▶ 启动/新实例")}</button>
+                      <button style={btn()} onClick={() => vncAction("stop")} disabled={busy}>{t("■ 停默认")}</button>
+                    </>
+                  )}
                 </span>
               )}
             </div>
@@ -842,8 +869,11 @@ function renderUiEnvDialog(face?: string) {
                 vncInsts.map((inst: any) => (
                   <div key={inst.id} style={{ display: "flex", alignItems: "center", gap: 8, padding: "6px 0", borderBottom: "1px solid " + C.border, flexWrap: "wrap" }}>
                     <span style={{ fontSize: 11, fontWeight: 600, color: inst.id === "default" ? "#a5b4fc" : C.text, fontFamily: C.mono }}>{inst.id === "default" ? "default" : inst.id}</span>
-                    {inst.sys ? <span style={chip(C.warn)}>{inst.sys.host && inst.sys.host !== "127.0.0.1" ? `${inst.sys.host}:${inst.sys.port}` : t("系统:") + inst.sys.port}</span> : headless.kind === "windows" ? null : <span style={chip(C.muted)}>{" :" + inst.displayNum}</span>}
-                    <span style={chip(inst.tcp ? C.ok : C.dim, inst.tcp ? "color-mix(in srgb, var(--ok, #22c55e) 10%, transparent)" : undefined)}>{"RFB :" + inst.rfbPort}</span>
+                    {inst.sys
+                      ? <span style={chip(C.warn)}>{t("桥接 →") + (inst.sys.host && inst.sys.host !== "127.0.0.1" ? `${inst.sys.host}:${inst.sys.port}` : ":" + inst.sys.port)}</span>
+                      : headless.kind === "windows" ? null : <span style={chip(C.muted)}>{" :" + inst.displayNum}</span>}
+                    {/* A bridged system server has one port, not two: never print RFB twice. */}
+                    {inst.sys ? null : <span style={chip(inst.tcp ? C.ok : C.dim, inst.tcp ? "color-mix(in srgb, var(--ok, #22c55e) 10%, transparent)" : undefined)}>{"RFB :" + inst.rfbPort}</span>}
                     <span style={chip(inst.web ? C.ok : C.dim, inst.web ? "color-mix(in srgb, var(--ok, #22c55e) 10%, transparent)" : undefined)}>{"Web :" + inst.webPort}</span>
                     {/* The ports above are liveness only; say so when the RFB handshake proves
                         there is no framebuffer behind them (otherwise the row looks healthy). */}
