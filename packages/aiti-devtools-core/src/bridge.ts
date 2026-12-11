@@ -32,16 +32,16 @@ export const BRIDGE_TOOLS = [
       cmd: { type: "string" }, args: { type: "object" },
       pageId: { type: "string", description: "Full ID of the target page — from an AI message's [发自: xxx] annotation (e.g. 3001/host); also queryable via /bridge/sessions" },
     }, required: ["cmd"] } },
-  { name: "page_dom", risk: "readonly", description: "Semantic page outline for AI agents: one line per node as `role \"accessible name\" @ref selector →href =\"value\"`, with a refs map so you can act immediately (page_exec DOM.click/Input.setValue with {ref:\"@7\"}) without re-querying the DOM. Prunes hidden/decorative nodes, inlines same-origin iframes, masks password/OTP values, and stays inside a char budget. Use this instead of DOM.getDocument / getInnerText when you need to know what is on the page. args: scope 'viewport' (default) | 'full' | 'subtree' (with root); root = css selector or @ref; maxNodes (default 250); maxChars (default 6000); iframes (default true); since = token from a previous call to get only the diff.", inputSchema: { type: "object", properties: {
+  { name: "page_snapshot", risk: "readonly", description: "Pull the live state of a connected page. detail:\"scene\" (default) = URL / selection / emulation overrides; detail:\"structure\" = the page CONTENT as a compact semantic outline (one line per node: `tag \"accessible name\" [@ref selector] →href =\"value\"`), pruned, with same-origin iframes inlined, credential values masked and a char budget — act on it directly (page_exec DOM.click / Input.setValue accept the ref) instead of re-querying the DOM. pageId defaults to the latest AI main window; an explicit pageId wins.", inputSchema: { type: "object", properties: {
     pageId: { type: "string", description: "Target page (pageId, or a url/title substring). Defaults to the latest AI main window" },
-    scope: { type: "string", enum: ["viewport", "full", "subtree"], description: "viewport (default, what the user sees) | full (whole document) | subtree (with root)" },
-    root: { type: "string", description: "subtree root: css selector or @ref (scope 'subtree')" },
-    maxNodes: { type: "number", description: "Node budget (default 250)" },
-    maxChars: { type: "number", description: "Character budget (default 6000)" },
-    iframes: { type: "boolean", description: "Inline same-origin iframe content (default true)" },
-    since: { type: "string", description: "token from a previous page_dom call → return only what changed" },
+    detail: { type: "string", enum: ["scene", "structure"], description: "scene (default) = basic live state; structure = semantic page outline with refs" },
+    scope: { type: "string", enum: ["viewport", "full", "subtree"], description: "structure only: viewport (default) | full | subtree (with root)" },
+    root: { type: "string", description: "structure only: subtree root (css selector or @ref)" },
+    maxNodes: { type: "number", description: "structure only: node budget (default 250)" },
+    maxChars: { type: "number", description: "structure only: character budget" },
+    iframes: { type: "boolean", description: "structure only: inline same-origin iframes (default true)" },
+    since: { type: "string", description: "structure only: token from a previous call → return only what changed" },
   } } },
-  { name: "page_snapshot", risk: "readonly", description: "Pull the basic live state of a connected page (URL / selection / emulation overrides). pageId defaults to the latest AI main window (self:true); an explicit pageId wins. For page CONTENT (what is on the page, actionable refs) use page_dom instead.", inputSchema: { type: "object", properties: { pageId: { type: "string" } } } },
   { name: "self_ui", risk: "readonly", description: "Scan the target page (default: AI main window xxx/ai) for currently open dialogs / forms / fields / buttons — used by ai-helper to locate fields for backfill. Returns {dialogs:[{title, fields:[{label,selector,type}], buttons}]}; dialogs is empty when none are open.", inputSchema: { type: "object", properties: { pageId: { type: "string", description: "Defaults to the AI main window (xxx/ai); other pages allowed" } } } },
   { name: "form_fill", risk: "write", description: "Backfill field values into a dialog/form on the target page (default: AI main window xxx/ai) — the AI directly operates extension dialog forms (React-compatible: native value setter + dispatched input/change). Pair with self_ui: first self_ui to get field label/selector, then form_fill to fill. Params: dialog (dialog id: title substring or 0-based index; defaults to the largest visible dialog), fields[{selector|label, value}], button (optional, button text to click after backfill, e.g. 'Save'). Returns {foundDialog, title, filled, missed, clicked}.", inputSchema: { type: "object", properties: {
       pageId: { type: "string", description: "Defaults to the AI main window (xxx/ai); other pages allowed" },
@@ -1428,7 +1428,7 @@ export function createBridge(dataDir = "", opts: { name?: string; busPublish?: (
           "Workflow: messages from pages usually carry a pageId. Without one, discover connected pages with bridge_status first (returns sessions with pageId/url/title/frameworks/device — the deviceLabel line's browser·screen·online·language quickly tells which machine and which tab) → pass that pageId to the target tool.",
           "pageId format is instanceId/frameId (e.g. 3001/host); url or page title also accepted; when several match, disambiguate with a concrete pageId.",
           "page_exec: run a CDP-like command on a connected page (DOM/CSS/Input/Page/Runtime/Storage/Performance/Browser domains). args is the command params object. Dangerous commands (navigation/download/dialogs etc.) pop a user confirmation automatically. For screenshots (Page.captureScreenshot) always pass reason in args (one sentence telling the user what you want to capture — the page first pops a prep card with that note and capture starts only after the user adjusts the page).",
-          "page_snapshot: pull the target page's basic live state (URL / selection / emulation overrides).",
+          "page_snapshot: pull the target page's live state — detail:\"scene\" (default: URL / selection / emulation overrides) or detail:\"structure\" (page content as a compact semantic outline with actionable refs).",
           "page_logs / page_network: first choices for page-error / failed-request triage — page_logs reads the console (level/since/limit filters; start at warn/error); page_network reads ajax/fetch completions (status≥400 or errorOnly:true for failures only). Both read the page's local ring buffer (CDP Runtime.evaluate on demand; no longer reported live).",
           "user_confirm / user_choose / user_input / user_pick_element / user_presence: collaborate with the human user on the page — prompt is shown to the user; by default synchronous and waiting forever (no timeout passed: the panel stays until the user answers, no countdown; only pass timeout ms when you truly need a timeboxed nudge — the panel then shows a pausable countdown and returns status:'timeout' on expiry), response envelope {status:'answered'|'rejected'|'timeout'|'error', value?, reason?, tookMs, timeoutMs}. Pass async:true to return immediately (the result arrives via the AI message window).",
           "user_notify: non-blocking browser notification, does not wait for an answer.",
@@ -1596,8 +1596,8 @@ export function createBridge(dataDir = "", opts: { name?: string; busPublish?: (
             return { content: [{ type: "text", text: JSON.stringify(out) }], isError: false };
           });
         }
-        // page_exec/page_snapshot/page_dom: pageId accepts a url/title (resolvePageId resolves it); user_* pageId is optional.
-        if (params.name === "page_exec" || params.name === "page_snapshot" || params.name === "page_dom") {
+        // page_exec/page_snapshot: pageId accepts a url/title (resolvePageId resolves it); user_* pageId is optional.
+        if (params.name === "page_exec" || params.name === "page_snapshot") {
           // pageId 缺省兜底 AI 主窗口（self:true，同 self_ui/form_fill）；显式 pageId 永远优先
           const target = (pageId && String(pageId)) || pickSelfPageId();
           const resolved = target ? resolvePageId(target) : { notFound: true };
@@ -1606,14 +1606,14 @@ export function createBridge(dataDir = "", opts: { name?: string; busPublish?: (
           const mcpReqId = (req && req.id !== undefined) ? String(req.id) : null;
           const runPageTool = params.name === "page_exec"
             ? execOnPage(cmd, cmdArgs, resolved.pageId, signal, mcpReqId, cancelId, { ...agentSrc(), targetDevice: deviceShort(resolved.pageId) })
-            : params.name === "page_dom"
+            : a.detail === "structure"
             ? execOnPage("DOM.snapshot", { scope: a.scope, root: a.root, maxNodes: a.maxNodes, maxChars: a.maxChars, iframes: a.iframes, since: a.since }, resolved.pageId, signal, mcpReqId, cancelId, { ...agentSrc(), targetDevice: deviceShort(resolved.pageId) }).then((r) => {
-                // Older injected builds do not know DOM.snapshot (G7 back-compat) -> degrade to the skeleton tree with a redeploy hint.
+                // Older injected builds do not know DOM.snapshot (back-compat) -> degrade to the skeleton tree with a redeploy hint.
                 const txt = JSON.stringify(r.result || r);
                 if (!r.ok && txt.indexOf("unknown command: DOM.snapshot") !== -1) {
                   return execOnPage("DOM.getDocument", { depth: parseInt(a.depth, 10) || 4 }, resolved.pageId, signal, mcpReqId, cancelId, { ...agentSrc(), targetDevice: deviceShort(resolved.pageId) }).then((r2) => ({
                     ok: r2.ok,
-                    result: { text: JSON.stringify(r2.result || r2), degraded: "page_dom unavailable on this page (old injected build) — restart/redeploy the extension; falling back to DOM.getDocument skeleton", refs: {}, stats: {} },
+                    result: { text: JSON.stringify(r2.result || r2), degraded: "structure snapshot unavailable on this page (old injected build) — redeploy the extension; falling back to DOM.getDocument skeleton", refs: {}, stats: {} },
                   }));
                 }
                 return r;
