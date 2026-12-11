@@ -22,7 +22,7 @@ import { GitBadge, FolderIcon, CaretIcon, CheckIcon, MiRefresh, MiExternal, MiPe
 import { middleEllipsisName, middleEllipsisNameToFit, middleEllipsisPathToFit } from "@aiti-ai/ext-shared/file-name";
 import { FileTypeIcon } from "@aiti-ai/ext-shared/file-type-icons";
 import { FolderSwitcher } from "./folder-switcher";
-import { isFolderPinned, toggleFolderPin, folderItemKey, removeFolderInstance } from "./folder-dock";
+import { isFolderPinned, toggleFolderPin, folderItemKey, readItemRoot, recordDockRoot, removeFolderInstance } from "./folder-dock";
 import { DirectoryPicker } from "./directory-picker";
 import { openViewerWindow } from "@aiti-ai/ext-shared/open-viewer-window";
 import { clampToViewport, fixedOrigin, zoomFactorOf } from "@aiti-ai/ext-shared/popup-anchor";
@@ -1421,13 +1421,20 @@ export function FolderBrowser(props: any) {
   // 嵌入 dock 区块——工具条整行移除（按钮上提头行），命令/状态/菜单经 store 与 face 互通。
   const dockItemKey: string | undefined = typeof props.dockItemKey === "string" && props.dockItemKey ? props.dockItemKey : undefined;
   const dockHoist = Boolean(dockItemKey);
+  // Dock instance this browser belongs to (left block / right-panel tab / float window): a
+  // directory switch is recorded on the instance, so a refresh reopens in that directory
+  // instead of the one the instance was created with.
+  const instanceKey: string = dockItemKey || (typeof props.instanceKey === "string" ? props.instanceKey : "");
   const root0: string = props.filePath; const cwd: string = props.cwd;
   const onOpenFile = props.onOpenFile || (()=>{}); const onOpenFolder = props.onOpenFolder || (()=>{}); const onAtMention = props.onAtMention;
+  // Instance browsing root recorded by an earlier switch (never for plain folder tabs).
+  const recordedStart = (): string => (instanceKey && readItemRoot(instanceKey)) || root0;
+  const startRoot: string = recordedStart();
   // 初始化：存活期内有快照 → 直接恢复展开状态与目录列表（切回零请求秒开，不闪 loading）
-  const restoredRef = loadExpandedSnapshot(root0);
-  const cachedRootsRef = peekEntries(root0, showIgnored);
-  const cachedListRef = peekList(root0, showIgnored);
-  const [root, setRoot] = useState(root0);
+  const restoredRef = loadExpandedSnapshot(startRoot);
+  const cachedRootsRef = peekEntries(startRoot, showIgnored);
+  const cachedListRef = peekList(startRoot, showIgnored);
+  const [root, setRoot] = useState(startRoot);
   const [roots, setRoots] = useState<any[]>(cachedRootsRef ?? []);
   const rootWindow = useTreeWindow(roots, root);
   // 可上溯的父目录（后端按允许 file roots 判定；null = 已在可浏览边界，隐藏「上一个目录」按钮）
@@ -1648,7 +1655,7 @@ export function FolderBrowser(props: any) {
   const stateRef = useRef({ root, expanded });
   stateRef.current = { root, expanded };
   useEffect(() => () => saveExpandedSnapshot(stateRef.current.root, stateRef.current.expanded), []);
-  useEffect(()=>{ setRoot(root0); }, [root0]);
+  useEffect(()=>{ setRoot(recordedStart()); }, [root0]);
   // 切换目录/工作区：搜索展开集按绝对路径存，旧 root 的集合全部失效，清空（输入保留，防抖请求按新 root 自动重发）
   useEffect(()=>{ setSearchExpanded(new Set()); setDirHits(new Set()); setDocItems([]); setContentMatches([]); }, [root0]);
   // 搜索请求（文件模式）：150ms 防抖 + AbortController（仅输入变化竞态取消；切目录立即重搜）。
@@ -2208,6 +2215,18 @@ export function FolderBrowser(props: any) {
     push("dl", t("files.download"), () => { void doDownloadRoot(); }, <MiDownload/>);
     return items;
   };
+  /** Root switch (dock header switcher / ↑ parent / in-pane picker): swap roots with the
+   *  expanded-state snapshot round-trip and record the directory on the dock instance, so a
+   *  refresh reopens here instead of the instance's creation path. */
+  const switchRoot = (next: string) => {
+    const p = (next || "").trim();
+    if (!p || p === root) return;
+    saveExpandedSnapshot(root, expanded);
+    setParent(null);
+    setRoot(p);
+    setExpanded(loadExpandedSnapshot(p) ?? new Set());
+    if (instanceKey) recordDockRoot(root0, p);
+  };
   useDockCommands(dockItemKey, dockItemKey ? {
     search: () => { try { writeBlockCollapsed(dockItemKey, false); } catch { /* ignore */ } toggleSearch(); },
     terminal: () => { void openTerminal(root).then((err) => { if (err) setUploadMsg({ err }); }); },
@@ -2223,11 +2242,7 @@ export function FolderBrowser(props: any) {
     },
     setRoot: (payload?: unknown) => {
       const p = typeof payload === "string" ? payload : "";
-      if (!p || p === root) return;
-      saveExpandedSnapshot(root, expanded);
-      setParent(null);
-      setRoot(p);
-      setExpanded(loadExpandedSnapshot(p) ?? new Set());
+      switchRoot(p);
     },
     parent: () => {
       // Dock-header switcher "↑ Parent directory" navigates THIS block in place
@@ -2237,14 +2252,11 @@ export function FolderBrowser(props: any) {
       // folder + locate" flow stays only for the More-menu "open parent" action.
       const target = (parent ?? root.slice(0, root.lastIndexOf("/"))) || "/";
       if (!target || target === root) { doOpenParent(); return; }
-      saveExpandedSnapshot(root, expanded);
-      setParent(null);
-      setRoot(target);
-      setExpanded(loadExpandedSnapshot(target) ?? new Set());
+      switchRoot(target);
     },
   } : null);
   useDockHeaderState(dockItemKey, dockItemKey ? {
-    searchOpen, refreshDone, root, gitCount: gitFiles.length, changesOpen, hasParent: parent != null, selMode,
+    searchOpen, refreshDone, root, gitCount: gitFiles.length, changesOpen, hasParent: parent != null, parentPath: parent, selMode,
   } : null);
   useDockHeaderMenuItems(dockItemKey, dockItemKey ? buildDockMenuItems() : null);
 
@@ -2254,10 +2266,10 @@ export function FolderBrowser(props: any) {
       {!dockHoist && (<div style={{ display:"flex", alignItems:"center", gap:4, padding:"4px 8px", borderBottom:"1px solid var(--border)", background:"var(--bg-panel)", flexShrink:0, ...(dense ? { overflowX:"auto" as const, flexWrap:"nowrap" as const, minHeight:33 } : {}) }}>
         {/* 上一个目录：回到允许浏览的父级（后端按 file roots 判定；父级不在允许集合内=已到边界，隐藏） */}
         {parent ? (
-          <button type="button" onClick={()=>{ saveExpandedSnapshot(root, expanded); setParent(null); setRoot(parent); setExpanded(loadExpandedSnapshot(parent) ?? new Set()); }} title={t("files.parentDir")} aria-label={t("files.parentDir")}
+          <button type="button" onClick={()=>switchRoot(parent ?? "")} title={t("files.parentDir")} aria-label={t("files.parentDir")}
             style={{ height:22, padding:"0 6px", border:"1px solid var(--border)", borderRadius:4, background:"var(--bg-panel)", color:"var(--text-muted)", cursor:"pointer", fontSize:12, flexShrink:0 }}>↑</button>
         ) : null}
-        <FolderSwitcher path={root} onSelect={(p)=>{ saveExpandedSnapshot(root, expanded); setParent(null); setRoot(p); setExpanded(loadExpandedSnapshot(p) ?? new Set()); }} />
+        <FolderSwitcher path={root} onSelect={(p)=>switchRoot(p)} />
         {/* + 菜单：新建文件 / 新建文件夹 / 上传文件 / 上传文件夹 */}
         <div ref={plusRef} style={{ position:"relative", flexShrink:0 }}>
           {TBtn({ key:"plus", onClick:()=>{ if (plusOpen) { setPlusOpen(false); } else { setPlusPos(null); setPlusOpen(true); } }, title:t("files.newFile")+" / "+t("files.newFolder")+" / "+t("files.uploadFile")+" / "+t("files.uploadFolder"), color:plusOpen?"var(--accent)":"var(--text-dim)", bg:plusOpen?"var(--bg-selected)":"transparent", children:<PlusIcon/> })}
@@ -2393,7 +2405,7 @@ export function FolderBrowser(props: any) {
             </div>
           ) : null}
           {moreInfoOpen ? <EntryInfoModal path={root} onClose={()=>setMoreInfoOpen(false)} t={t} onOpenFolder={onOpenFolder} /> : null}
-          {moreTransfer ? <TransferDialog path={root} cwd={cwd} root={root} mode={moreTransfer} t={t} onClose={()=>setMoreTransfer(false)} onMoved={(newPath)=>{ setMoreTransfer(false); if(moreTransfer==="copy"){ setTimedMsg({ ok: t("files.copyDoneAction")+" ✓" }); return; } if(newPath && newPath!==root){ saveExpandedSnapshot(root, expanded); setParent(null); setRoot(newPath); setExpanded(loadExpandedSnapshot(newPath) ?? new Set()); if(onOpenFolder) onOpenFolder(newPath, lastSeg(newPath) || undefined); } else { doRefresh(); } }} /> : null}
+          {moreTransfer ? <TransferDialog path={root} cwd={cwd} root={root} mode={moreTransfer} t={t} onClose={()=>setMoreTransfer(false)} onMoved={(newPath)=>{ setMoreTransfer(false); if(moreTransfer==="copy"){ setTimedMsg({ ok: t("files.copyDoneAction")+" ✓" }); return; } if (newPath && newPath!==root){ switchRoot(newPath); if(onOpenFolder) onOpenFolder(newPath, lastSeg(newPath) || undefined); } else { doRefresh(); } }} /> : null}
       {dockHoist && moreRename ? (
         <div onClick={(e)=>{ if(e.target===e.currentTarget) setMoreRename(false); }} style={{ position:"fixed", inset:0, zIndex:400, background:"rgba(0,0,0,0.35)", display:"flex", alignItems:"center", justifyContent:"center" }}>
           <div style={{ width:"min(420px,92vw)", background:"var(--bg-panel)", border:"1px solid var(--border)", borderRadius:8, boxShadow:"0 8px 32px rgba(0,0,0,0.3)", padding:12, display:"flex", flexDirection:"column", gap:8 }}>

@@ -161,6 +161,71 @@ export function folderItemKey(path: string): string {
   return `aiti-folder:folder:${folderPathKey(path)}`;
 }
 
+/* ── Per-instance browsing root (dock header switcher / ↑ parent / in-pane picker) ──
+ * The instance key stays the manifest path, so pins, dock zone, collapse state and the
+ * app-center card id never dangle when the block is pointed at another directory. The
+ * directory it currently browses is recorded here instead: a refresh reopens the block
+ * there, and the registered title (block header / app-center card / right-panel tab /
+ * float header) follows it. Without this a switch was silently lost on refresh. */
+const ROOTS_KEY = "pi:sidebar-dock:roots" + (INSTANCE_BASE ? `@${INSTANCE_BASE}` : "");
+export const ROOTS_EVENT = "pi:sidebar-dock:roots-changed";
+
+function readRoots(): Record<string, string> {
+  try {
+    const raw = JSON.parse(localStorage.getItem(ROOTS_KEY) ?? "{}") as unknown;
+    if (!raw || typeof raw !== "object") return {};
+    const out: Record<string, string> = {};
+    for (const [k, v] of Object.entries(raw as Record<string, unknown>)) if (typeof v === "string" && v) out[k] = v;
+    return out;
+  } catch { return {}; }
+}
+/** Recorded browsing root of a dock instance (null = still at its manifest path). */
+export function readItemRoot(itemKey: string): string | null {
+  return readRoots()[itemKey] ?? null;
+}
+/** Browsing-root record value: null when it is just the instance path (no entry kept). */
+function rootRecordValue(path: string, root: string): string | null {
+  const norm = (root || "").trim().replace(/[\\/]+$/, "");
+  if (!norm) return null;
+  return folderPathKey(norm) === folderPathKey(path) ? null : norm;
+}
+export function writeItemRoot(itemKey: string, root: string | null): void {
+  const map = readRoots();
+  if ((map[itemKey] ?? null) === (root || null)) return; // already recorded: no write, no event
+  const next = { ...map };
+  if (root) next[itemKey] = root; else delete next[itemKey];
+  try { localStorage.setItem(ROOTS_KEY, JSON.stringify(next)); } catch { /* ignore */ }
+  try { window.dispatchEvent(new Event(ROOTS_EVENT)); } catch { /* ignore */ }
+}
+/** Drop an instance's recorded root (instance removed / evicted / no longer registered). */
+export function forgetItemRoot(path: string): void { writeItemRoot(folderItemKey(path), null); }
+/** Record a directory switch of a dock instance. No-op for non-instance folder tabs (no
+ *  manifest entry) — those keep their in-place switch semantics. Faces re-register so the
+ *  titles follow; the panel keeps its key, so an open tab / float / block stays where it is. */
+export function recordDockRoot(path: string, root: string): void {
+  const p = (path || "").trim();
+  if (!p) return;
+  if (!readFolderEntries().some((e) => folderPathKey(e.p) === folderPathKey(p))) return;
+  const itemKey = folderItemKey(p);
+  const next = rootRecordValue(p, root);
+  if ((readItemRoot(itemKey) ?? null) === next) return;
+  writeItemRoot(itemKey, next);
+  if (folderExtCtx) { try { syncFolderDockFaces(folderExtCtx); } catch { /* ignore */ } }
+}
+/** Live recorded root (re-renders on switch; block header title / float header consume it). */
+export function useItemRoot(itemKey: string | undefined): string | null {
+  const [root, setRoot] = useState<string | null>(() => (itemKey ? readItemRoot(itemKey) : null));
+  useEffect(() => {
+    if (!itemKey) return;
+    const sync = () => setRoot(readItemRoot(itemKey));
+    sync();
+    window.addEventListener(ROOTS_EVENT, sync);
+    window.addEventListener("storage", sync);
+    return () => { window.removeEventListener(ROOTS_EVENT, sync); window.removeEventListener("storage", sync); };
+  }, [itemKey]);
+  return root;
+}
+
 /** 文件夹「新窗口打开」（独立 viewer 窗；与 folder-browser 的目录菜单同链路）。 */
 function openFolderWindow(p: string, cwd?: string): void {
   openViewerWindow(apiUrl, { path: p, kind: "folder", cwd });
@@ -261,6 +326,7 @@ export function removeFolderInstance(path: string): void {
   if (!p) return;
   const key = folderPathKey(p);
   writeFolderEntries(readFolderEntries().filter((e) => folderPathKey(e.p) !== key));
+  forgetItemRoot(p);
   try { present(folderItemKey(p), "close"); } catch { /* ignore */ }
   declareDockWindowOpener(folderItemKey(p), null); // 注销「新窗口打开」能力
 }
@@ -353,6 +419,9 @@ function FolderBrowserPane(props: {
   onAtMention?: (relativePath: string, isDir: boolean) => void;
   gitRefreshKey?: number;
   dockItemKey?: string;
+  /** Dock instance key for the float / right-panel faces (no header commands there, but the
+   *  browsing root still has to be recorded so a refresh reopens in the switched directory). */
+  instanceKey?: string;
   /** 本 folder 的「显示忽略项」开关（单 folder 粒度；开启后列表带忽略条目置灰显示） */
   showIgnored?: boolean;
 }) {
@@ -368,6 +437,7 @@ function FolderBrowserPane(props: {
         onAtMention={props.onAtMention}
         gitRefreshKey={props.gitRefreshKey}
         dockItemKey={props.dockItemKey}
+        instanceKey={props.instanceKey}
         showIgnored={props.showIgnored === true}
       />
     </div>
@@ -482,13 +552,16 @@ export function FolderDockBlock(props: FolderFaceProps) {
   const dockedZone = useGateSidebar(itemKey);
   const pinned = useFolderPinned(path);
   const showIgnored = useShowIgnored(path);
+  // Recorded browsing root (dock header switcher / ↑ parent): the block title follows it even
+  // while collapsed (the header state only exists once the content has mounted).
+  const recordedRoot = useItemRoot(itemKey);
   // v3 单行化（§2.8）：按钮由本 face 声明（未挂载也能显示；点击未挂载命令 → store 展开+排队），
   // 状态/命令/菜单项由 FolderBrowser 注册；标题位 = 目录切换器。
   const st = useDockHeaderStateOf(itemKey);
   if (!dockedZone) return null;
   const title = lastSeg(norm) || norm;
   const gitCount = typeof st.gitCount === "number" ? st.gitCount : 0;
-  const rootPath = typeof st.root === "string" && st.root ? st.root : norm;
+  const rootPath = recordedRoot || (typeof st.root === "string" && st.root ? st.root : norm);
   const actions: DockHeaderAction[] = [
     { id: "search", title: t("sidebar.searchFiles"), icon: <MiSearch/>, active: st.searchOpen === true, visibility: "always", onClick: () => { requestDockCommand(itemKey, "search"); } },
     { id: "terminal", title: t("files.openTerminal"), icon: <TerminalIcon/>, visibility: "always", onClick: () => { requestDockCommand(itemKey, "terminal"); } },
@@ -514,8 +587,16 @@ export function FolderDockBlock(props: FolderFaceProps) {
         <FolderTitleSwitcher
           path={rootPath}
           hasParent={st.hasParent === true}
-          onPick={(p) => requestDockCommand(itemKey, "setRoot", p)}
-          onParent={() => requestDockCommand(itemKey, "parent")}
+          // Record the switch first (it survives a refresh); the faces re-register at the
+          // recorded root, so the block re-opens there instead of the previous directory.
+          // The command also reaches a mounted browser right away (record alone only changes
+          // the next mount, leaving the live tree showing the previous directory).
+          onPick={(p) => { recordDockRoot(path, p); requestDockCommand(itemKey, "setRoot", p); }}
+          onParent={() => {
+            const up = typeof st.parentPath === "string" ? st.parentPath : "";
+            if (up) recordDockRoot(path, up);
+            requestDockCommand(itemKey, "parent"); // content not mounted yet: parked until mount
+          }}
         />
       )}
       extraMenuItems={[
@@ -534,7 +615,7 @@ export function FolderDockBlock(props: FolderFaceProps) {
       onNewWindow={() => openFolderWindow(norm, props.cwd)}
       onClose={() => removeFolderInstance(path)}
     >
-      <FolderBrowserPane {...props} dockItemKey={itemKey} showIgnored={showIgnored} />
+      <FolderBrowserPane {...props} dockItemKey={itemKey} instanceKey={itemKey} showIgnored={showIgnored} />
     </DockBody>
   );
 }
@@ -546,8 +627,10 @@ export function FolderFloatFace(props: FolderFaceProps) {
   const open = useGate(key, "float");
   // 钩子须无条件：放在 gate 早退之后，关闭态（1 钩）→ 打开态（2 钩）同实例重渲染即 React「钩子数变多」崩
   const showIgnored = useShowIgnored(props.path);
+  const recordedRoot = useItemRoot(key);
   if (!open) return null;
   const norm = props.path.replace(/[\\/]+$/, "");
+  const headPath = recordedRoot || norm;
   return (
     <div
       style={{ position: "fixed", inset: 0, zIndex: 311, background: "rgba(0,0,0,0.35)", display: "flex", alignItems: "center", justifyContent: "center" }}
@@ -567,7 +650,7 @@ export function FolderFloatFace(props: FolderFaceProps) {
         onClick={(e: any) => e.stopPropagation()}
       >
         <div style={{ display: "flex", alignItems: "center", gap: 8, padding: "10px 14px 6px", flexShrink: 0 }}>
-          <h3 style={{ margin: 0, fontSize: 14, fontWeight: 600, flex: 1, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }} title={norm}>{middleEllipsisName(lastSeg(norm) || norm, 32)}</h3>
+          <h3 style={{ margin: 0, fontSize: 14, fontWeight: 600, flex: 1, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }} title={headPath}>{middleEllipsisName(lastSeg(headPath) || headPath, 32)}</h3>
           <button
             type="button" aria-label={ct("files.showIgnored")} title={showIgnored ? ct("files.hideIgnored") : ct("files.showIgnored")}
             onClick={() => toggleShowIgnored(props.path)}
@@ -578,7 +661,7 @@ export function FolderFloatFace(props: FolderFaceProps) {
             style={{ background: "none", border: "none", color: "var(--text-muted, #888)", cursor: "pointer", fontSize: 14, padding: "2px 8px", fontFamily: "inherit" }}
           >✕</button>
         </div>
-        <FolderBrowserPane {...props} showIgnored={showIgnored} />
+        <FolderBrowserPane {...props} instanceKey={key} showIgnored={showIgnored} />
       </div>
     </div>
   );
@@ -609,7 +692,7 @@ export function FolderDockRightFace(props: FolderFaceProps) {
       ]}
       onNewWindow={() => openFolderWindow(props.path.replace(/[\\/]+$/, ""), props.cwd)}
     >
-      <FolderBrowserPane {...props} showIgnored={showIgnored} />
+      <FolderBrowserPane {...props} instanceKey={key} showIgnored={showIgnored} />
     </DockBody>
   );
 }
@@ -643,10 +726,15 @@ function folderRawId(path: string): string {
  *  重注册，靠引用恒定免重挂。
  *  faceOf 闭包只捕不可变路径 p；宿主 ctx 经模块级 folderExtCtx 读最新（重载后同步更新）。 */
 type FolderFaceItem = { id: string; render: (rp: any) => unknown; meta?: Record<string, unknown> };
-const faceItemsCache = new Map<string, { stack: FolderFaceItem; float: FolderFaceItem; right: FolderFaceItem }>();
+type FolderFaceSet = { root: string; stack: FolderFaceItem; float: FolderFaceItem; right: FolderFaceItem };
+const faceItemsCache = new Map<string, FolderFaceSet>();
 
-function buildFaceItems(p: string): { stack: FolderFaceItem; float: FolderFaceItem; right: FolderFaceItem } {
-  const title = lastSeg(p.replace(/[\\/]+$/, "")) || p;
+/** `recorded` = the instance's recorded browsing root ("" = its manifest path): the titles
+ *  (block header / right-panel tab / app-center card label) show the directory the block
+ *  currently browses, not the one it was created with. */
+function buildFaceItems(p: string, recorded: string): FolderFaceSet {
+  const titleRoot = recorded || p;
+  const title = lastSeg(titleRoot.replace(/[\\/]+$/, "")) || titleRoot;
   const rawId = folderRawId(p); // 宿主拼 extId: 前缀后 = folderItemKey(p)（注册 raw id 约定）
   // 三面共用解析：插槽 rp → pi-web.ui 服务兜底（resolveHostFace，含 fileName 兜底包装）
   const faceOf = (rp: any) => ({ path: p, ...resolveHostFace(rp) });
@@ -676,13 +764,15 @@ function buildFaceItems(p: string): { stack: FolderFaceItem; float: FolderFaceIt
     // keeps the title switcher's own folder icon — no extra block icon there).
     meta: { title, icon: dockIconDecl("folder") },
   };
-  const entry = { stack, float, right };
+  const entry = { root: recorded, stack, float, right };
   faceItemsCache.set(p, entry);
   return entry;
 }
 
 function faceItemsOf(p: string) {
-  return faceItemsCache.get(p) ?? buildFaceItems(p);
+  const recorded = readItemRoot(folderItemKey(p)) ?? "";
+  const hit = faceItemsCache.get(p);
+  return hit && hit.root === recorded ? hit : buildFaceItems(p, recorded);
 }
 
 export function syncFolderDockFaces(ctx: Record<string, unknown>): void {
@@ -705,6 +795,7 @@ export function syncFolderDockFaces(ctx: Record<string, unknown>): void {
     for (const p of prevFacePaths) {
       if (paths.includes(p)) continue;
       faceItemsCache.delete(p); // 移除路径：渲染闭包缓存一并回收（重新加入时重建）
+      forgetItemRoot(p); // recycle the recorded browsing root (a re-add starts at the manifest path)
       const raw = folderRawId(p);
       try { dispose?.("sidebarExplorerDock", [raw]); dispose?.("dialogs", [raw]); dispose?.("rightFileDock", [raw]); } catch { /* ignore */ }
       try { present(folderItemKey(p), "close"); } catch { /* ignore */ }
