@@ -1,6 +1,6 @@
 {
   "name": "@aiti-ai/aiti-ai-usage",
-  "version": "0.1.19",
+  "version": "0.1.20",
   "type": "module",
   "homepage": "https://aiti.pw/extensions/session-manager.html",
   "description": "AI token usage statistics — multi-dimensional reports by workspace/provider/model/key/time-slot, pivot over any dimension combination + sankey diagram + CSV export, event-driven with zero polling, standalone SQLite storage",
@@ -36,7 +36,7 @@
     ]
   },
   "license": "MIT",
-  "contentHash": "753c0d036808ab47",
+  "contentHash": "719c69cae1689667",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/aiti-ai/aiti-ai.git",

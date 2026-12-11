@@ -1,6 +1,6 @@
 {
   "name": "@aiti-ai/aiti-recovery",
-  "version": "0.1.19",
+  "version": "0.1.20",
   "type": "module",
   "description": "Recovery UI extension — queue recovery dialog (resolving queued messages left by interrupted sessions one by one) + restart recovery wizard (two-step handling of interrupted sessions), red-line semantics preserved: never auto-deliver, resuming only sends \"continue\"",
   "displayNameI18n": {
@@ -34,7 +34,7 @@
     ]
   },
   "license": "MIT",
-  "contentHash": "770b39d8c8b75488",
+  "contentHash": "b7e064e422eda47a",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/aiti-ai/aiti-ai.git",

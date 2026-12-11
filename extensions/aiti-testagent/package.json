@@ -1,6 +1,6 @@
 {
   "name": "@aiti-ai/aiti-testagent",
-  "version": "0.1.18",
+  "version": "0.1.19",
   "type": "module",
   "description": "AI debugging MCP + IDE for Java backends — scan Java processes / attach one-click bridge connect / tunnel-bridge multi-endpoint management; arbitrary in-JVM modification / Mock & SQL interception simulation / hot updates / diagnostic sampling; 57 tools in 10 groups exposed on demand, fully reversible",
   "displayNameI18n": {
@@ -26,7 +26,7 @@
     ]
   },
   "license": "MIT",
-  "contentHash": "b650364d20b7ff9c",
+  "contentHash": "13df6483aa9d6e06",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/aiti-ai/aiti-ai.git",

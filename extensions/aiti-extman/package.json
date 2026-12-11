@@ -1,6 +1,6 @@
 {
   "name": "@aiti-ai/aiti-extman",
-  "version": "0.1.24",
+  "version": "0.1.25",
   "description": "Extension manager — search / enable-disable / install / online registry",
   "displayNameI18n": {
     "en": "Extension Manager"
@@ -35,7 +35,7 @@
     ]
   },
   "license": "MIT",
-  "contentHash": "8eb237ed8ca0745a",
+  "contentHash": "4d0fb4f3b50641b4",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/aiti-ai/aiti-ai.git",
