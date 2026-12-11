@@ -19,6 +19,11 @@
     "@earendil-works/pi-coding-agent": "*",
     "typebox": "^1.0.0"
   },
+  "peerDependenciesMeta": {
+    "@earendil-works/pi-coding-agent": {
+      "optional": true
+    }
+  },
   "repository": {
     "type": "git",
     "url": "git+https://github.com/aiti-ai/aiti-ai.git",
