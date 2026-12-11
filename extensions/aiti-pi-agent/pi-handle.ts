@@ -642,6 +642,7 @@ export class PiSpawnHandle extends RpcChildHost {
         extra: { ...opts.env, ...(uiSocketPath ? { PI_RPC_UI_SOCKET: uiSocketPath } : {}) },
         extId: "aiti-pi-agent",
         envList: spawnEnvList("aiti-pi-agent"),
+        sessionId: recordId,
       }),
       memberEnv: ov?.env,
       bridge: ov?.bridge,

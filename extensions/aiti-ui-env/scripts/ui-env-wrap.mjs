@@ -132,7 +132,15 @@ async function main() {
     log(opts, `VNC start failed for :${num}: ${error instanceof Error ? error.message : String(error)}`);
   }
 
-  const resolved = await call(base, "/api/extensions/aiti-ui-env/resolve", { prefer: "headless", display: num });
+  let resolved;
+  try {
+    resolved = await call(base, "/api/extensions/aiti-ui-env/resolve", { prefer: "headless", display: num });
+  } catch (error) {
+    if (token) {
+      await call(base, "/api/extensions/aiti-ui-env/headless", { action: "release", num, token, stop: created && !opts.keep }).catch(() => {});
+    }
+    throw error;
+  }
   const childEnv = { ...process.env, ...pickEnv(resolved.env) };
   log(opts, `display :${num}${created ? " (new)" : ""}${token ? ` lease ${token.slice(0, 6)}…` : ""} → ${opts.cmd[0]}`);
 

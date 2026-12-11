@@ -1,6 +1,6 @@
 {
   "name": "@aiti-ai/ext-shared",
-  "version": "0.1.44",
+  "version": "0.1.45",
   "type": "module",
   "description": "pi-web extension shared layer (_shared packaged in place) — per-file exposure via exports subpaths",
   "exports": {
@@ -53,6 +53,8 @@
     "./popup-anchor": "./popup-anchor.ts",
     "./reconcile-deps": "./reconcile-deps.mjs",
     "./reload-instances": "./reload-instances.mjs",
+    "./search-history": "./search-history.ts",
+    "./search-history-sync": "./search-history-sync.ts",
     "./seed-tool": "./seed-tool.ts",
     "./session-recycle": "./session-recycle.ts",
     "./soffice-locate": "./soffice-locate.ts",
