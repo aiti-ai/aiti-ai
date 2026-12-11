@@ -1219,6 +1219,7 @@ export function SessionDisplayPicker(props: { sessionId?: string | null; isMobil
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const [delayed, setDelayed] = useState(false);
+  const small = useSmallScreen() || Boolean(props.isMobile);
   const btnRef = useRef<HTMLButtonElement | null>(null);
   const [pos, setPos] = useState<{ left: number; bottom: number } | null>(null);
 
@@ -1307,8 +1308,10 @@ export function SessionDisplayPicker(props: { sessionId?: string | null; isMobil
     <span style={{ position: "relative", display: "inline-flex" }}>
       <button ref={btnRef} type="button" data-session-display="1" data-session-display-mode={mode} onClick={toggle}
         aria-label={t("会话显示环境")} title={t("会话显示环境") + " · " + label}
-        style={{ width: 32, height: 32, borderRadius: 7, border: "1px solid " + color + "66", background: color + "1f", color, cursor: "pointer", display: "inline-flex", alignItems: "center", justifyContent: "center", position: "relative", flexShrink: 0 }}>
-        <Ic size={15} paths={ICONS.monitor} />
+        style={small
+          ? { height: 34, padding: "0 12px", borderRadius: 9, border: "1px solid " + color + "66", background: color + "1f", color, cursor: "pointer", display: "inline-flex", alignItems: "center", justifyContent: "center", fontSize: 12.5, fontWeight: 600, whiteSpace: "nowrap", flexShrink: 0 }
+          : { width: 32, height: 32, borderRadius: 7, border: "1px solid " + color + "66", background: color + "1f", color, cursor: "pointer", display: "inline-flex", alignItems: "center", justifyContent: "center", position: "relative", flexShrink: 0 }}>
+        {small ? t("会话显示环境") : <Ic size={15} paths={ICONS.monitor} />}
       </button>
       {open ? (
         <>
