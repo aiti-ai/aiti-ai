@@ -883,6 +883,9 @@
         type: 'dbg_element_hover',
         payload: {
           tag: el.tagName.toLowerCase(),
+          // Cheap locator for the preview dialog: a hover must not mutate the page,
+          // so this is the selector only (no pick stamp / markup here).
+          selector: axnStableSelector(el),
           component: fl && fl.component,
           file: fl && fl.file, line: fl && fl.line,
           usedAt: fl && fl.usedAt,
