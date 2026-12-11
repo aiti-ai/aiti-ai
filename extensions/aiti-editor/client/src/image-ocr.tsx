@@ -13,6 +13,7 @@
  * re-measuring anything.
  */
 import { apiUrl } from "./host-shim.ts";
+import { useRef } from "react";
 import { groupLines, needsSpace, wordsToText, type OcrWord } from "./image-ocr-text.ts";
 
 export { groupLines, wordsToText } from "./image-ocr-text.ts";
@@ -107,9 +108,15 @@ export async function requestOcr(
  * image-pixel space; the container carries the image's own transform so zoom/rotate need
  * no recomputation. `interactive` switches between "select text" and "pan the image".
  *
+ * Selection is a pointer drag, not native text selection: on a phone the layer is scaled
+ * down with the image (a word is a few pixels tall), so the browser's own selection needs
+ * a long-press plus handle dragging and mostly misses. Instead every pointer move hits the
+ * nearest word within a finger-sized tolerance and the range is painted as a coloured block
+ * — same gesture on touch and mouse, no system selection handles in the way.
+ *
  * Separators matter for the clipboard: Latin words get a space (the spans are otherwise
  * fused: "HelloWorld"), CJK neighbours do not, and each line ends with a <br> so a
- * multi-line drag copies as multiple lines.
+ * multi-line selection copies as multiple lines.
  */
 export function OcrTextLayer(props: {
   words: OcrWord[];
@@ -119,19 +126,77 @@ export function OcrTextLayer(props: {
   rot: number;
   scale: number;
   interactive: boolean;
+  /** Screen point → image-pixel point (the viewer owns the transform math). */
+  toLocal?: (clientX: number, clientY: number) => { x: number; y: number } | null;
+  /** Word-index range currently selected (inclusive); null = nothing selected. */
+  selection?: { a: number; b: number } | null;
+  /** Reports the range dragged over (null clears it). */
+  onSelectionChange?: (range: { a: number; b: number } | null) => void;
 }) {
-  const { words, width, height, pos, rot, scale, interactive } = props;
+  const { words, width, height, pos, rot, scale, interactive, toLocal, selection, onSelectionChange } = props;
   const stop = (e: any) => { if (interactive) e.stopPropagation(); };
+  // Anchor index of the drag in progress (null = not dragging)
+  const anchorRef = useRef<number | null>(null);
+
+  /** Nearest word within `tolPx` screen pixels (finger-sized); tolerance scales with zoom. */
+  const hitWord = (clientX: number, clientY: number, tolPx = 18): number | null => {
+    const p = toLocal?.(clientX, clientY);
+    if (!p) return null;
+    const tol = tolPx / Math.max(scale, 0.01);
+    let best: number | null = null;
+    let bestD = Infinity;
+    for (let i = 0; i < words.length; i++) {
+      const w = words[i];
+      const dx = Math.max(w.left - p.x, 0, p.x - (w.left + w.width));
+      const dy = Math.max(w.top - p.y, 0, p.y - (w.top + w.height));
+      const d = Math.hypot(dx, dy);
+      if (d <= tol && d < bestD) { bestD = d; best = i; }
+    }
+    return best;
+  };
+
+  const onDown = (e: any) => {
+    if (!interactive) return;
+    e.stopPropagation();
+    e.preventDefault();
+    const i = hitWord(e.clientX, e.clientY);
+    if (i == null) { anchorRef.current = null; onSelectionChange?.(null); return; }
+    anchorRef.current = i;
+    try { (e.currentTarget as Element).setPointerCapture?.(e.pointerId); } catch { /* pointer may already be gone */ }
+    onSelectionChange?.({ a: i, b: i });
+  };
+  const onMove = (e: any) => {
+    if (!interactive || anchorRef.current == null) return;
+    e.stopPropagation();
+    const i = hitWord(e.clientX, e.clientY);
+    if (i == null) return;
+    const a = Math.min(anchorRef.current, i), b = Math.max(anchorRef.current, i);
+    if (!selection || selection.a !== a || selection.b !== b) onSelectionChange?.({ a, b });
+  };
+  const onUp = (e: any) => {
+    if (!interactive) return;
+    e.stopPropagation();
+    anchorRef.current = null;
+  };
+
+  // Word index per rendered span (groupLines reorders into lines; the original index is what
+  // the selection range refers to).
+  const indexOf = new Map<OcrWord, number>();
+  words.forEach((w, i) => indexOf.set(w, i));
   const lines = groupLines(words);
   const children: any[] = [];
   lines.forEach((line, li) => {
     line.forEach((w, wi) => {
       const next = line[wi + 1];
       const needSpace = next ? needsSpace(w.text, next.text) : false;
+      const idx = indexOf.get(w) ?? -1;
+      const selected = !!selection && idx >= selection.a && idx <= selection.b;
       children.push(
         <span
           key={"w" + li + "-" + wi}
           data-ocr-word={li + "-" + wi}
+          data-ocr-index={idx}
+          data-ocr-selected={selected ? "1" : undefined}
           style={{
             position: "absolute",
             left: w.left,
@@ -146,6 +211,8 @@ export function OcrTextLayer(props: {
             overflow: "hidden",
             userSelect: "text",
             cursor: "text",
+            background: selected ? "rgba(59,130,246,0.35)" : undefined,
+            borderRadius: selected ? 2 : undefined,
           }}
         >
           {needSpace ? w.text + " " : w.text}
@@ -173,11 +240,12 @@ export function OcrTextLayer(props: {
         pointerEvents: interactive ? "auto" : "none",
         userSelect: interactive ? "text" : "none",
         cursor: interactive ? "text" : "inherit",
+        touchAction: "none",
       }}
-      onPointerDown={stop}
-      onPointerMove={stop}
-      onPointerUp={stop}
-      onPointerCancel={stop}
+      onPointerDown={onDown}
+      onPointerMove={onMove}
+      onPointerUp={onUp}
+      onPointerCancel={onUp}
       onDoubleClick={stop}
     >
       {children}
