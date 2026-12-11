@@ -857,7 +857,7 @@ export interface DisplayInfo extends DisplayEntry {
   isDefault: boolean;
   wm?: string;
   atspi?: boolean;
-  vnc?: { id: string; rfbPort: number; webPort: number };
+  vnc?: { id: string; rfbPort: number; webPort: number; tcp: boolean; web: boolean };
 }
 
 /** Parse `UI_ENV_DISPLAY_POOL` ("200-207", "200,202-204"). Invalid parts are skipped. */
@@ -930,7 +930,7 @@ export async function listDisplays(): Promise<DisplayInfo[]> {
     }
   } catch { /* ignore */ }
   nums.add(envDisplayNum());
-  const live = vncInstances();
+  const live = await vncList();
   const out: DisplayInfo[] = [];
   for (const num of [...nums].filter((n) => n > 0).sort((a, b) => a - b)) {
     const p = await probeDisplay(num);
@@ -944,7 +944,7 @@ export async function listDisplays(): Promise<DisplayInfo[]> {
       isDefault: num === envDisplayNum(),
       wm: p.wm,
       atspi: p.atspi,
-      ...(vnc ? { vnc: { id: vnc.id, rfbPort: vnc.rfbPort, webPort: vnc.webPort } } : {}),
+      ...(vnc ? { vnc: { id: vnc.id, rfbPort: vnc.rfbPort, webPort: vnc.webPort, tcp: vnc.tcp, web: vnc.web } } : {}),
     });
   }
   return out.sort((a, b) => Number(b.isDefault) - Number(a.isDefault) || a.num - b.num);
