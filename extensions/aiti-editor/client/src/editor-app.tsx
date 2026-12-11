@@ -35,6 +35,7 @@ import { setRuntimeLimits } from "./limits-runtime";
 import { FileToolbar, type MenuAction, MiFileText, MiPin, MiChevronL, MiChevronR, MiRefresh } from "./file-toolbar";
 import { MoveToDialog } from "./move-dialog";
 import { ThirdPartyProviderHost } from "./provider-host";
+import { plainSlice, PLAIN_LINE_HEIGHT } from "./plain-view.ts";
 import {
   loadMonaco, loadContribution, registerSiblingLibs,
   setupCsvDecorations, setupModelDiagnostics, applyLanguageServices, formatTable, detectTable,
@@ -58,25 +59,6 @@ if (typeof document !== "undefined" && !document.getElementById("aiti-live-pulse
   document.head.appendChild(st);
 }
 
-/** The line a content-search hit / line link landed on (Monaco whole-line className). */
-function ensureLineHitCss(): void {
-  if (typeof document === "undefined" || document.getElementById("aiti-ed-line-hit-css")) return;
-  const st = document.createElement("style");
-  st.id = "aiti-ed-line-hit-css";
-  st.textContent = ".aiti-ed-line-hit{background:color-mix(in srgb, var(--accent,#3b82f6) 16%, transparent)!important;}"
-    + ".aiti-ed-line-hit-bar{background:var(--accent,#3b82f6);width:3px!important;border-radius:2px;margin-left:3px;}";
-  document.head.appendChild(st);
-}
-
-// ── Read-only first paint (2026-12-10) ──────────────────────────────────────
-// The buffer is already in memory once `status.phase === "ready"`, while the Monaco
-// AMD chain (~4.5MB decoded) can still be seconds away. Render the first screenfuls
-// as a plain read-only document immediately and hand over to Monaco when it lands,
-// so the pane shows the file instead of a blank "Loading editor…" spinner.
-const PLAIN_LINE_HEIGHT = 18; // matches Monaco's default line height at fontSize 13 (EditorOption.lineHeight)
-const PLAIN_MAX_LINES = 3000; // bound the DOM text node — the plain view is not virtualized
-const PLAIN_MAX_CHARS = 400_000;
-
 // Spinner keyframes for the read-only hint (monaco-setup injects the same id later;
 // it checks the id first, so injecting early here is safe and lets the hint animate).
 if (typeof document !== "undefined" && !document.getElementById("aiti-editor-spinner")) {
@@ -86,29 +68,14 @@ if (typeof document !== "undefined" && !document.getElementById("aiti-editor-spi
   document.head.appendChild(st);
 }
 
-/** First screenfuls of a text document + the line-number ruler that lines up with it. */
-function plainSlice(text: string): { body: string; gutter: string; truncated: boolean } {
-  let cut = 0;
-  let lines = 0;
-  while (lines < PLAIN_MAX_LINES && cut < text.length) {
-    const nl = text.indexOf("\n", cut);
-    if (nl === -1) { cut = text.length; break; }
-    cut = nl + 1;
-    lines += 1;
-  }
-  let truncated = cut < text.length;
-  if (cut > PLAIN_MAX_CHARS) { cut = PLAIN_MAX_CHARS; truncated = true; }
-  let body = text.slice(0, cut);
-  let count = 0;
-  for (let i = body.indexOf("\n"); i !== -1; i = body.indexOf("\n", i + 1)) count += 1;
-  if (body.length > 0 && !body.endsWith("\n")) count += 1;
-  let gutter = "";
-  for (let i = 1; i <= count; i++) gutter += i + "\n";
-  if (truncated) {
-    body = body.replace(/\n$/, "") + "\n…";
-    gutter += "…";
-  }
-  return { body, gutter, truncated };
+/** The line a content-search hit / line link landed on (Monaco whole-line className). */
+function ensureLineHitCss(): void {
+  if (typeof document === "undefined" || document.getElementById("aiti-ed-line-hit-css")) return;
+  const st = document.createElement("style");
+  st.id = "aiti-ed-line-hit-css";
+  st.textContent = ".aiti-ed-line-hit{background:color-mix(in srgb, var(--accent,#3b82f6) 16%, transparent)!important;}"
+    + ".aiti-ed-line-hit-bar{background:var(--accent,#3b82f6);width:3px!important;border-radius:2px;margin-left:3px;}";
+  document.head.appendChild(st);
 }
 
 /** 媒体时长格式化：秒 → m:ss / h:mm:ss（非法/未知返回空串） */
