@@ -26,7 +26,7 @@
   "dependencies": {
     "@aiti-ai/ext-shared": "^0.1.12",
     "@node-rs/jieba": "^2.0.2",
-    "yauzl": "^2.10.0"
+    "yauzl": "^3.4.0"
   },
   "aitiConfigs": {
     "configFiles": [
