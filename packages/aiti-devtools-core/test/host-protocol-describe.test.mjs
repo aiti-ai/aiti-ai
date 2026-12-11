@@ -54,6 +54,10 @@ const MATRIX = [
     { head: /^input\[type=password\] "Password"$/, mustContain: [/值已隐藏/], mustNotContain: [/hunter2/, /value=/], maxChars: 260 }],
   ["heading", { ...base, tag: "h1", role: "heading", name: "Sign in to GitHub", selector: "h1", computed: {} },
     { head: /^h1 "Sign in to GitHub"$/, maxChars: 240 }],
+  ["long text block", { ...base, tag: "div", text: "这是一段很长的正文内容。".repeat(40), selector: "div.markdown-body", computed: {} },
+    { head: /^div$/, noXpath: true, mustContain: [/· 文本: 这是一段很长的正文内容/], maxChars: 900 }],
+  ["huge text block (truncated)", { ...base, tag: "div", text: "啊".repeat(3000), selector: "div.md", computed: {} },
+    { head: /^div$/, mustContain: [/…\[\+1500 字符未显示/], maxChars: 1900 }],
   ["legacy payload (no role/name)", { ...base, tag: "p", text: "旧客户端载荷", selector: "div.markdown-body>p:nth-child(7)", xpath: "/html/body/div[2]/p[7]" },
     { head: /^p "旧客户端载荷"/, noXpath: true }],
 ];
@@ -93,6 +97,11 @@ test("every described element is compact, semantic and free of noise", async (t)
     assert.ok(!/data-clickable-paragraph=/.test(text), label + ": empty attributes must be dropped");
     assert.ok(!/· 文档位置:/.test(text), label + ": position is merged into one line");
     assert.ok(!/· 调用处:/.test(text), label + ": call site folded into the framework line");
+    if (!exp.mustContain || !exp.mustContain.some((r) => String(r).includes("文本"))) {
+      // Only picks whose text is much longer than the head get a text block
+      const wantsBody = (MATRIX[i][1].text || "").length > 120;
+      assert.equal(/· 文本:/.test(text), wantsBody, label + ": text block presence");
+    }
     (exp.mustContain || []).forEach((re) => assert.match(text, re, label + ": expected content"));
     (exp.mustNotContain || []).forEach((re) => assert.ok(!re.test(text), label + ": forbidden content " + re));
     if (exp.maxChars) assert.ok(text.length <= exp.maxChars, label + ": " + text.length + " chars > budget " + exp.maxChars);
@@ -103,5 +112,5 @@ test("describe never exceeds the token budget for a typical pick", async (t) => 
   if (OUT.skipped) return t.skip(OUT.skipped);
   const sizes = MATRIX.map(([label], i) => [label, OUT[i].length]);
   const worst = sizes.reduce((a, b) => (b[1] > a[1] ? b : a));
-  assert.ok(worst[1] <= 340, "worst case " + worst[0] + " = " + worst[1] + " chars");
+  assert.ok(worst[1] <= 1900, "worst case " + worst[0] + " = " + worst[1] + " chars");
 });
