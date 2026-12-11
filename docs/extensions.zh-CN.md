@@ -2,7 +2,7 @@
 
 > 使用指南（安装插件、显示位置、与终端的区别）：[在 Pi Web 里使用 pi 插件](./pi-plugins.zh-CN.md)。
 
-<!-- bundled-extensions: 76 -->
+<!-- bundled-extensions: 77 -->
 
 扩展体系是本 fork 相对上游 pi-web 最大的增量。它把浏览器界面变成宿主：扩展可以随 npm 包分发、放在 `~/.pi/web/extensions`，或来自已安装的 pi 包；它们能增加服务端路由、客户端面板、能力接管和智能体后端，而无需改 UI 源码。
 
