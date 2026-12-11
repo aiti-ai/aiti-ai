@@ -29,6 +29,7 @@ import { t } from "./host-shim";
 import { act, archiveSessions, archiveExtSession, deleteLiveSession, hideExtSession, collectSubtreeIds, useStore, beginOptimisticRemoval } from "./store";
 import { showConfirm } from "./confirm-dialog";
 import { ensureReadability, SIc } from "./helpers";
+import { resetViewIfArchived } from "./pending-archive-state";
 
 type Mode = "resolved" | "unresolved" | "direct" | "delete";
 /* 内容自适应宽度：弹层容器 width:auto 贴合内容（不再固定 172/224，避免手机上近半屏宽 + 右侧大片空白）；
@@ -216,6 +217,10 @@ export function ArchiveMenuHost() {
       }
       closeArchiveMenu();
       closeSubMenu();
+      // Reset view if the archived/deleted session was the one on screen
+      const mainRow = rowOf(sessionId);
+      const mainCwd = typeof mainRow?.cwd === "string" ? mainRow.cwd : undefined;
+      resetViewIfArchived(sessionId, mainCwd);
     } finally {
       setBusy(false);
     }
@@ -266,6 +271,11 @@ export function ArchiveMenuHost() {
       }
       closeArchiveMenu();
       closeSubMenu();
+      // Reset view if the removed session was the one on screen (use first/main session)
+      const mainId = involved[0];
+      const mainRow = rowOf(mainId);
+      const mainCwd = typeof mainRow?.cwd === "string" ? mainRow.cwd : undefined;
+      resetViewIfArchived(mainId, mainCwd);
     } finally { setBusy(false); }
   };
 
@@ -282,6 +292,7 @@ export function ArchiveMenuHost() {
       if (!r.ok) { rollback(); setErr(`${id.slice(0, 8)} 真归档失败：${r.error ?? "?"}`); return; }
       closeArchiveMenu();
       closeSubMenu();
+      resetViewIfArchived(id, typeof row?.cwd === "string" ? row.cwd : undefined);
     } finally { setBusy(false); }
   };
 
