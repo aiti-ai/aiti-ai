@@ -1715,6 +1715,14 @@ export function FolderBrowser(props: any) {
   }, [root, searchOpen, searchMode, searchQuery]);
   // Group content results (keep rg relevance order; 3 preview lines per file)
   const contentGroups = useMemo(() => groupContentMatches(contentMatches, 3), [contentMatches]);
+  // Content-search hit: open the file at its line — the host viewer centres and marks the
+  // range, and the editor takeover reveals it. The injected onOpenFile callback carries
+  // no options, so go through the ctx API (same capability, plus lines); fall back to it
+  // when the host has no ctx openFile.
+  const openContentHit = useCallback((path: string, line: number) => {
+    const n = Number.isFinite(line) && line >= 1 ? Math.floor(line) : 1;
+    if (!openFile(path, lastSeg(path), { lines: { start: n, end: n } })) onOpenFile(path);
+  }, [onOpenFile]);
   // 打开搜索条时自动聚焦输入框
   useEffect(() => { if (searchOpen) searchInputRef.current?.focus(); }, [searchOpen]);
   // 结果渲染成树：含匹配文件的祖先目录自动展开（只增不删，保留用户手动折叠）
@@ -2468,7 +2476,7 @@ export function FolderBrowser(props: any) {
                             <span title={t("sidebar.locateInTree")} style={{ fontSize:9.5, color:"var(--text-dim)", flexShrink:0, border:"1px solid var(--border)", borderRadius:4, padding:"0 4px" }}>⌖</span>
                           </div>
                           {g.previews.map((m:any, mi:number) => (
-                            <div key={mi} className="gitops-row" onClick={()=>onOpenFile(m.path)}
+                            <div key={mi} className="gitops-row" onClick={()=>openContentHit(m.path, m.line)}
                               title={t("sidebar.openHitFile") + " · L" + m.line}
                               style={{ display:"flex", alignItems:"baseline", gap:6, padding:"1.5px 6px 1.5px 16px", cursor:"pointer", borderRadius:4, minHeight:16 }}
                               onMouseEnter={e=>(e.currentTarget.style.background="var(--bg-hover)")} onMouseLeave={e=>(e.currentTarget.style.background="transparent")}>

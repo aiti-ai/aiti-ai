@@ -6,6 +6,7 @@ import { TerminalPanelBridge } from "./TerminalPanelBridge.tsx";
 import type { TerminalTab } from "./terminal-tab-state.ts";
 import type { Tab } from "./TabBar.tsx";
 import type { FileViewerState } from "@/lib/file-viewer-state";
+import type { FileLinkTarget } from "@/lib/file-links";
 import { getFileName } from "@/lib/file-paths";
 
 /** FileViewer is lazy (first-load chunk governance): its module family (~55KB gz
@@ -45,7 +46,7 @@ export interface TabBodyCtx {
   onStateChange: (tabId: string, viewerRevision: number, viewerState: FileViewerState) => void;
   onLineMention: (relativePath: string, startLine: number, endLine: number) => void;
   onAtMention: (relativePath: string, isDir: boolean) => void;
-  openFile: (filePath: string, fileName: string, options?: { sourceSessionId?: string | null; modeHint?: "diff"; select?: boolean }) => void;
+  openFile: (filePath: string, fileName: string, options?: { sourceSessionId?: string | null; modeHint?: "diff"; select?: boolean; target?: FileLinkTarget }) => void;
   openFolder: (folderPath: string, folderName: string, options?: { select?: boolean }) => void;
   /** Window-host terminal: closing finalization (AppShell handleTerminalClosed passed through as-is;
    *  when closing === "restart" the host swaps in a fresh id in place — the native fallback layer's restart semantics). */
@@ -125,12 +126,14 @@ export function TabBody({ tab, host, ctx }: { tab: Tab; host: "panel" | "window"
       atRevision={tab.atRevision}
       gitRefreshKey={ctx.gitRefreshKey}
       initialDisplayMode={tab.initialDisplayMode}
+      initialPage={tab.page}
+      initialLines={tab.lines}
       initialState={tab.viewerState}
       watchEnabled={host === "window" ? true : ctx.panelOpen}
       onStateChange={(viewerState) => ctx.onStateChange(tab.id, tab.viewerRevision ?? 0, viewerState)}
       onMentionLines={host === "window" || ctx.panelOpen ? ctx.onLineMention : undefined}
       onAtMention={ctx.onAtMention}
-      onOpenFile={(filePath) => ctx.openFile(filePath, getFileName(filePath), { sourceSessionId: tab.sourceSessionId })}
+      onOpenFile={(filePath, target) => ctx.openFile(filePath, getFileName(filePath), { sourceSessionId: tab.sourceSessionId, target })}
     />
   );
 }

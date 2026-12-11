@@ -9,6 +9,7 @@
  * `void | Promise<T>`, with ctx passing the return value through.
  */
 import type { RevisionRef } from "../file-revision.ts";
+import type { FileLineRange } from "../file-links.ts";
 /**
  * Options for opening a file tab (passed through by extensions via ctx.openFile;
  * core as-is capability, not interpreted).
@@ -19,6 +20,8 @@ export interface OpenFileOptions {
   sourceSessionId?: string | null;
   modeHint?: "diff";
   select?: boolean;
+  /** Source lines to show and mark on first render (search hits and `:42` / `#L10-L20` links), 1-based. */
+  lines?: FileLineRange;
   /** Open a historical revision instead of the working-tree file (read-only virtual view; atRevision ref+gitDir are validated server-side). */
   atRevision?: RevisionRef;
 }

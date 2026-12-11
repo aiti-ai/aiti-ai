@@ -23,6 +23,7 @@ import {
   declareDockWindowOpener, clearDockPref,
 } from "@aiti-ai/ext-shared/ext-float-dock";
 import { openViewerWindow } from "@aiti-ai/ext-shared/open-viewer-window";
+import { requestLineReveal, type EditorLineRange } from "./reveal-line";
 import { middleEllipsisName } from "@aiti-ai/ext-shared/file-name";
 import { fileTypeIconDecl, FileTypeIcon } from "@aiti-ai/ext-shared/file-type-icons";
 import type { DockZone } from "@aiti-ai/ext-shared/ext-float-dock";
@@ -106,14 +107,18 @@ export function hasFileFace(path: string): boolean {
   return readFileInstances().includes(normPath(path));
 }
 
-/** face 存续期把打开带到面前：加入清单（幂等）+ present(open)——落位走 dockpref
- *  （docked 原位激活 / floating 保持浮窗）；auto=恢复性打开（select:false）不拉小屏抽屉。 */
-export function openFileFace(path: string, opts?: { auto?: boolean }): void {
+/** Bring an open to an existing face: register the instance (idempotent) + present(open) —
+ *  placement follows dockpref (a docked face activates in place; a float stays floating);
+ *  auto = restorative open (select:false) that must not pull up the small-screen drawer.
+ *  lines = a search hit / line link: the face is not remounted, so the range goes through the
+ *  reveal channel (event + pending entry for a face mounting right after the request). */
+export function openFileFace(path: string, opts?: { auto?: boolean; lines?: EditorLineRange }): void {
   const p = normPath(path);
   if (!p) return;
   addFileInstance(p);
+  if (opts?.lines) requestLineReveal(p, opts.lines);
   if (!opts?.auto) noteRecentOpen(p);
-  try { present(fileItemKey(p), "open", opts); } catch { /* ignore */ }
+  try { present(fileItemKey(p), "open", opts?.auto ? { auto: true } : undefined); } catch { /* ignore */ }
 }
 
 /** 宿主 file tab ⇱ 显式停靠：加入清单（faces 同步注册）→ 先关宿主 tab（防双 EditorApp
