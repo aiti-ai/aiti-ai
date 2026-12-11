@@ -127,7 +127,9 @@ export function initDialog(ctx) {
   // Open the preview dialog: on small screens dock bottom full width + counter-zoom (visual size = CSS size, readable fonts) + cover the toolbar (per the AI window)
   ctx.showDialog = function () {
       // New element -> a stale preview must not linger
-      try { if (ctx.previewOut) { ctx.previewOut.style.display = 'none'; ctx.previewOut.textContent = ''; } } catch (e) {}
+      // Hide the wrapper only: hiding the <pre> itself left it display:none forever, so a
+      // preview rendered later never became visible
+      try { if (ctx.previewWrap) ctx.previewWrap.style.display = 'none'; if (ctx.previewOut) ctx.previewOut.textContent = ''; } catch (e) {}
       // Source-file clicks inside the dialog → open in backend (delegated once, after dialog creation)
       if (!ctx.dialog.__openFileBound) {
         ctx.dialog.__openFileBound = true;
