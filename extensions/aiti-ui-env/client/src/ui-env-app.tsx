@@ -1296,33 +1296,48 @@ export function SessionDisplayPicker(props: { sessionId?: string | null; isMobil
       <button ref={btnRef} type="button" data-session-display="1" data-session-display-mode={mode} onClick={toggle}
         aria-label={t("会话显示环境")} title={t("会话显示环境") + " · " + label}
         style={small
-          ? { height: 34, padding: "0 12px", borderRadius: 9, border: "1px solid " + color + "66", background: color + "1f", color, cursor: "pointer", display: "inline-flex", alignItems: "center", justifyContent: "center", fontSize: 12.5, fontWeight: 600, whiteSpace: "nowrap", flexShrink: 0 }
-          : { width: 32, height: 32, borderRadius: 7, border: "1px solid " + color + "66", background: color + "1f", color, cursor: "pointer", display: "inline-flex", alignItems: "center", justifyContent: "center", position: "relative", flexShrink: 0 }}>
+          ? { height: 34, padding: "0 12px", borderRadius: 9, border: "1px solid " + C.border, background: C.panel, color, cursor: "pointer", display: "inline-flex", alignItems: "center", justifyContent: "center", fontSize: 12.5, fontWeight: 600, whiteSpace: "nowrap", flexShrink: 0 }
+          : { width: 32, height: 32, border: "none", background: "none", color, cursor: "pointer", display: "inline-flex", alignItems: "center", justifyContent: "center", position: "relative", flexShrink: 0 }}>
         {small ? t("会话显示环境") : <Ic size={15} paths={ICONS.monitor} />}
       </button>
       {open ? (
         <>
           <div onClick={() => setOpen(false)} style={{ position: "fixed", inset: 0, zIndex: 1199 }} />
-          <div style={{ position: "fixed", left: pos?.left ?? 8, bottom: pos?.bottom ?? 48, zIndex: 1200, width: 260, maxHeight: 320, overflowY: "auto", background: C.panel, border: "1px solid " + C.border, borderRadius: 9, boxShadow: "0 8px 28px rgba(0,0,0,0.28)", padding: 6 }}>
-            <div style={{ fontSize: 10.5, color: C.dim, padding: "2px 6px 6px" }}>{t("会话显示环境")}</div>
-            <button onClick={() => void choose("default")} disabled={busy}
-              style={{ ...btn(), width: "100%", textAlign: "left", marginBottom: 3, ...(current === "default" ? { color: "#a5b4fc", borderColor: "rgba(99,102,241,0.45)" } : {}) }}>
-              {t("跟随默认")}
-            </button>
-            {displays.map((d: any) => (
-              <button key={d.num} onClick={() => void choose(Number(d.num))} disabled={busy || !d.running}
-                title={d.running ? "" : t("未启动")}
-                style={{ ...btn(), width: "100%", textAlign: "left", marginBottom: 3, opacity: d.running ? 1 : 0.45, ...(current === Number(d.num) ? { color: "#a5b4fc", borderColor: "rgba(99,102,241,0.45)" } : {}) }}>
-                {":" + d.num + (d.isDefault ? " · " + t("系统屏") : d.label ? " · " + d.label : "")}
-              </button>
-            ))}
-            <button onClick={() => void createAndChoose()} disabled={busy}
-              style={{ ...btn(), width: "100%", textAlign: "left", color: "#a5b4fc", borderColor: "rgba(99,102,241,0.35)" }}>
-              {busy ? t("处理中…") : t("+ 新建虚拟屏")}
-            </button>
-            {err ? <div style={{ fontSize: 10, color: C.bad, padding: "4px 6px" }}>{err}</div> : null}
-            <div style={{ fontSize: 9.5, color: C.dim, padding: "5px 6px 2px", lineHeight: 1.45 }}>{t("对之后启动的 bash / MCP 生效；已打开的浏览器不迁移")}</div>
-            {delayed ? <div style={{ fontSize: 9.5, color: C.warn, padding: "0 6px 3px", lineHeight: 1.45 }}>{t("子进程/跨重启会话：重启后生效")}</div> : null}
+          <div style={{ position: "fixed", left: pos?.left ?? 8, bottom: pos?.bottom ?? 48, zIndex: 1200, width: 232, maxHeight: 320, overflowY: "auto", background: C.panel, border: "1px solid " + C.border, borderRadius: 8, boxShadow: "0 6px 18px rgba(0,0,0,0.18)", padding: 4 }}>
+            {(() => {
+              const row = (selected: boolean): Record<string, unknown> => ({
+                display: "flex", alignItems: "center", gap: 6, width: "100%", textAlign: "left",
+                padding: "6px 8px", borderRadius: 6, border: "none",
+                background: selected ? C.panel2 : "transparent", color: C.text,
+                cursor: "pointer", fontSize: 12,
+              });
+              return (
+                <>
+                  <button onClick={() => void choose("default")} disabled={busy} style={row(current === "default")}>
+                    <span>{t("跟随默认")}</span>
+                    {current === "default" ? <span style={{ marginLeft: "auto", color: C.muted }}>✓</span> : null}
+                  </button>
+                  {displays.map((d: any) => {
+                    const selected = current === Number(d.num);
+                    return (
+                      <button key={d.num} onClick={() => void choose(Number(d.num))} disabled={busy || !d.running}
+                        title={d.running ? "" : t("未启动")}
+                        style={{ ...row(selected), opacity: d.running ? 1 : 0.45 }}>
+                        <span>{":" + d.num + (d.isDefault ? " · " + t("系统屏") : d.label ? " · " + d.label : "")}</span>
+                        {selected ? <span style={{ marginLeft: "auto", color: C.muted }}>✓</span> : null}
+                      </button>
+                    );
+                  })}
+                  <div style={{ height: 1, background: C.border, margin: "3px 4px" }} />
+                  <button onClick={() => void createAndChoose()} disabled={busy} style={row(false)}>
+                    {busy ? t("处理中…") : t("+ 新建虚拟屏")}
+                  </button>
+                </>
+              );
+            })()}
+            {err ? <div style={{ fontSize: 10, color: C.bad, padding: "4px 8px" }}>{err}</div> : null}
+            <div style={{ fontSize: 9.5, color: C.dim, padding: "4px 8px 2px", lineHeight: 1.45 }}>{t("对之后启动的 bash / MCP 生效；已打开的浏览器不迁移")}</div>
+            {delayed ? <div style={{ fontSize: 9.5, color: C.dim, padding: "0 8px 3px", lineHeight: 1.45 }}>{t("子进程/跨重启会话：重启后生效")}</div> : null}
           </div>
         </>
       ) : null}
