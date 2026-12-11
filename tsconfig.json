@@ -94,7 +94,11 @@
     ".next-bun/types/**/*.ts",
     ".next-bun/dev/types/**/*.ts",
     ".next-bun-build/types/**/*.ts",
-    ".next-bun-build/dev/types/**/*.ts"
+    ".next-bun-build/dev/types/**/*.ts",
+    ".next-bn/types/**/*.ts",
+    ".next-bn/dev/types/**/*.ts",
+    ".next-bb/types/**/*.ts",
+    ".next-bb/dev/types/**/*.ts"
   ],
   "exclude": [
     "node_modules",

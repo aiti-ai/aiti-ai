@@ -1,4 +1,4 @@
-import { AllowClient } from "./allow-client";
+import { AllowClient } from "./allow-client.tsx";
 
 export const dynamic = "force-dynamic";
 
