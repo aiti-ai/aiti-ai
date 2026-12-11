@@ -91,6 +91,7 @@ import { notifyExtBootSettled as notifyBootSignal, settleEventBusDeployed } from
 import {
   activeKeybindings,
   clearRuntimeBindingsOf,
+  keybindingLabel,
   getKeybindingSnapshot,
   getUserBindings,
   previewChord,
@@ -100,6 +101,7 @@ import {
   subscribeKeybindings,
 } from "@/lib/ext/keybindings-runtime";
 import { loadUserKeybindings, saveUserKeybindings } from "@/lib/ext/keybindings-sync";
+import { installShortcutHints } from "@/lib/ext/shortcut-hints";
 import { clearContextsOf, getContextSnapshot, getContextValue, setContextValue, subscribeContexts, type ContextValue } from "@/lib/ext/contexts";
 import { listKeyActions, runKeyAction, subscribeKeyActions, registerKeyAction, unregisterKeyActionsOf, type KeyAction } from "@/lib/ext/actions";
 import { renderExtItemIcon } from "./ExtItemIcon.tsx";
@@ -798,8 +800,17 @@ export function ExtSlotsProvider({ children, serverSlotDeclarations }: { childre
     // The user's binding overrides live on the server; read them once per page
     // (the registry falls back to the shipped defaults until they arrive).
     void loadUserKeybindings();
+    // Tooltips follow the registry: any element carrying `data-aiti-shortkey`
+    // gets the live chord appended, and the whole page re-renders nothing.
+    const disposeHints = installShortcutHints({
+      labelFor: (command) => keybindingLabel(command),
+      subscribe: (listener) => subscribeKeybindings(listener),
+    });
     const unsub = subscribeExtUi(() => force((v) => v + 1));
-    return unsub;
+    return () => {
+      unsub();
+      disposeHints();
+    };
   }, []);
   return <>{children}<ExtErrorIndicator /></>;
 }

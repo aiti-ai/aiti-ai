@@ -53,6 +53,17 @@ function installStorage(initial = {}) {
 
 const opt = (provider, modelId, name = modelId) => ({ provider, modelId, name });
 
+test("the trigger carries the shortcut command for the tooltip binder", () => {
+  installStorage();
+  const withHint = render({ options: [opt("p", "m1")], value: { provider: "p", modelId: "m1" }, shortcutCommand: "composer.openModelSelector" });
+  assert.match(withHint, /data-aiti-shortkey="composer\.openModelSelector"/);
+  // The title stays the plain label: lib/ext/shortcut-hints.ts appends the live
+  // chord at DOM level, so the server render does not depend on the registry.
+  assert.doesNotMatch(withHint, /\(Ctrl\+Shift\+M\)/);
+  const without = render({ options: [opt("p", "m1")], value: { provider: "p", modelId: "m1" } });
+  assert.doesNotMatch(without, /data-aiti-shortkey/);
+});
+
 test("rememberRecentModel records and reorders LRU (dedupe + move-to-front)", () => {
   installStorage();
   rememberRecentModel("a", "m1");

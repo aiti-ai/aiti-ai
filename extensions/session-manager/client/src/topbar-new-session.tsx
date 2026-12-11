@@ -25,6 +25,7 @@ export function TopbarNewSession({ cwd }: Props) {
     <button
       type="button"
       data-new-session="true"
+      data-aiti-shortkey="core.session.new"
       title={t("sm.newSessionIn", { path: cwd })}
       aria-label={t("sm.newSession")}
       onClick={() => { startNewSessionAt(getExtService<NewSessionService>("pi-web.newSession"), cwd); }}

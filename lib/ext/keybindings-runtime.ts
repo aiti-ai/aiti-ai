@@ -25,6 +25,7 @@
 import {
   chordSignature,
   evaluateWhen,
+  formatChord,
   parseKeySpec,
   parseWhen,
   resolveKeybindings,
@@ -231,6 +232,28 @@ export function getKeybindingSnapshot(): KeybindingSnapshot {
     bindings: state.bindings,
     resolution: state.resolution,
   };
+}
+
+/**
+ * The chord of one action in the platform's display form ("⇧⌘M" /
+ * "Ctrl+Shift+M"), for tooltips. Undefined when the action has no binding that
+ * could fire now (disabled, `when` false, unknown action, swallow entry) — a
+ * hint must never promise a key that does nothing.
+ */
+export function keybindingLabel(command: string): string | undefined {
+  const binding = highestLiveBinding(command);
+  return binding ? formatChord(binding.chord, state.platform) : undefined;
+}
+
+/** The highest-priority binding of a command that is live right now. */
+function highestLiveBinding(command: string): ResolvedBinding | undefined {
+  for (let i = state.bindings.length - 1; i >= 0; i -= 1) {
+    const binding = state.bindings[i];
+    if (binding.block || binding.command !== command) continue;
+    if (!isAvailable(binding)) continue;
+    return binding;
+  }
+  return undefined;
 }
 
 /**
