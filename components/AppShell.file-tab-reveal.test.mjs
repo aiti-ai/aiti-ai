@@ -54,7 +54,7 @@ test("lazy-materialization window guard: dormant faces are rerouted to openFileF
   // event linkage (AppShell onActivate).
   assert.match(b, /findDormantFileFacePath\(filePath\)/);
   assert.match(b, /ensureExtMaterialized\("aiti-editor"\)/);
-  assert.match(b, /api\.openFileFace\(facePath, \{ auto: options\?\.select === false \}\)/);
+  assert.match(b, /api\.openFileFace\(facePath, \{ auto: options\?\.select === false, lines: targetLines \}\)/);
   assert.match(b, /openHostFileTab\(facePath, fileName, options\)/);
 });
 
