@@ -411,6 +411,14 @@
           if (h.onCopy) h.onCopy(p);
           return;
         }
+        case 'dbg_preview_request': {
+          // The launcher's 预览 button: render exactly what sending would produce, and send it back
+          var prevReq = p.requestId || '';
+          var prevText = '';
+          try { prevText = describe(p.payload || {}, p.pageId); } catch (e) { prevText = 'preview failed: ' + ((e && e.message) || e); }
+          postToHost('dbg_preview_result', { requestId: prevReq, text: prevText });
+          return;
+        }
         case 'dbg_ai_status': {
           // AI 窗桥连接状态上报（bridge-client onStatus → host-protocol 透传宿主）——宿主据此自动重载 AI 窗（断线自愈）
           if (h.onAiStatus) h.onAiStatus(p.state || 'unknown', p.text || '', p);
