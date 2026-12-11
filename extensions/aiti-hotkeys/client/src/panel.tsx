@@ -54,6 +54,8 @@ interface KeybindingsServiceLike {
   preview(spec: string): string | null;
   /** The chords the command ships with (user layer excluded). */
   defaults?(command: string): string[];
+  /** The removal entry that moves the action to `spec` on every platform. */
+  removalFor?(command: string, spec: string): Partial<Record<"mac" | "win" | "linux", string>> | null;
   /** Resolves a candidate user layer without applying it. */
   previewBindings(bindings: UserBindingLike[]): EffectiveBinding[];
 }
@@ -369,16 +371,13 @@ function PanelBody() {
 
   const assign = (command: string, spec: string) => {
     const next = doc.bindings.filter((binding) => binding.command !== command && binding.command !== `-${command}`);
-    const newSignature = kb?.preview(spec) ?? spec;
     // The shipped default on another chord must stop firing, or the action would
     // answer to both keys ("change" means move, as in VS Code's editor). The host
-    // resolves the default layer, so a panel opened before the manifest arrived
-    // still writes the removal.
-    const defaults = kb?.defaults?.(command) ?? [];
-    for (const signature of defaults) {
-      if (signature === newSignature) continue;
-      next.push({ command: `-${command}`, [platform]: specFor(signature) } as UserBindingLike);
-    }
+    // computes the removal on every platform — a platform-local entry would leave
+    // the old key live on macOS/Windows — and from the default layer, so a panel
+    // that rendered before the manifest still writes it.
+    const removal = kb?.removalFor?.(command, spec);
+    if (removal) next.push({ command: `-${command}`, ...removal } as UserBindingLike);
     next.push({ command, key: spec });
     void save(next);
   };

@@ -93,6 +93,7 @@ import {
   clearRuntimeBindingsOf,
   keybindingDefaults,
   keybindingLabel,
+  keybindingRemovalFor,
   getKeybindingSnapshot,
   getUserBindings,
   previewChord,
@@ -397,6 +398,8 @@ registerExtClientService("pi-web", "pi-web.keybindings", {
   preview: (spec: string) => previewChord(spec),
   /** The chords a command ships with (the user layer excluded). */
   defaults: (command: string) => keybindingDefaults(command),
+  /** The removal entry that moves an action to `spec` on every platform (null when nothing to remove). */
+  removalFor: (command: string, spec: string) => keybindingRemovalFor(command, spec),
   /** The live chord for a command in display form ("⇧⌘M"), for cards and menus. */
   label: (command: string) => keybindingLabel(command),
   /** The bindings that would fire right now (cheat sheet). */
