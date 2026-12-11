@@ -506,14 +506,24 @@ export default {
         const result = await new Promise<any>((resolve) => {
           setImmediate(() => {
             try {
-              // The standard trick (v8.setFlagsFromString + vm realm): makes gc()
-              // callable without the --expose-gc launch flag.
-              const v8 = require("node:v8");
-              const vm = require("node:vm");
-              v8.setFlagsFromString("--expose-gc");
-              const gc = vm.runInNewContext("gc");
+              // Runtime GC. Bun runs JavaScriptCore and exposes Bun.gc(force); Node only
+              // has globalThis.gc when launched with --expose-gc. The old
+              // `v8.setFlagsFromString + vm.runInNewContext("gc")` trick no longer works
+              // (the flag cannot be applied to a live isolate on current Node, and Bun's
+              // vm realm has no `gc` either), so a runtime without a GC entry point now
+              // reports why instead of failing halfway through.
+              const g = globalThis as any;
+              const gc: (() => void) | null = typeof g.gc === "function"
+                ? () => g.gc()
+                : typeof g.Bun?.gc === "function"
+                  ? () => g.Bun.gc(true)
+                  : null;
+              if (!gc) {
+                resolve({ ok: false, error: "runtime GC unavailable (start with --expose-gc, or run the Bun runtime)" });
+                return;
+              }
               const t0 = Date.now();
-              if (typeof gc === "function") gc();
+              gc();
               const after = process.memoryUsage();
               resolve({ ok: true, gcMs: Date.now() - t0, heapUsedBefore: heapBefore.heapUsed, heapUsedAfter: after.heapUsed, rssBefore, rssAfter: after.rss });
             } catch (e: any) {
