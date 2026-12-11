@@ -142,15 +142,23 @@ export var LUCIDE = {
       }
       .dbg-toolbar .dbg-sel-edit:hover { background: #e0e7ff; color: #4f46e5; border-color: #c7d2fe; }
       /* Preview output: the exact text sending would produce */
-      .dbg-dialog .dbg-preview-wrap { margin-top: 6px; }
-      .dbg-dialog .dbg-preview-bar { display: flex; justify-content: flex-end; margin-bottom: 2px; }
-      .dbg-dialog .dbg-preview-out {
-        margin: 0; padding: 8px 10px;
-        max-height: min(40vh, 260px); overflow: auto; overscroll-behavior: contain;
-        background: #0f172a; color: #e2e8f0; border-radius: 8px;
+      /* Preview popup: a standalone layer above the pick card (the inline block could change the
+         card height and cover its footer buttons) */
+      .dbg-preview-pop {
+        position: fixed; z-index: 2147483647; left: 50%; top: 50%; transform: translate(-50%, -50%);
+        width: min(620px, 92vw); max-height: min(72vh, 620px);
+        display: none; flex-direction: column; overflow: hidden;
+        background: #0b1220; color: #e2e8f0; border-radius: 12px;
+        box-shadow: 0 18px 50px rgba(0,0,0,.5); border: 1px solid rgba(148,163,184,.25);
+      }
+      .dbg-preview-pop.dbg-open { display: flex; }
+      .dbg-preview-pop-head { display: flex; align-items: center; gap: 8px; padding: 8px 10px; background: #111a2b; border-bottom: 1px solid rgba(148,163,184,.2); }
+      .dbg-preview-pop-head b { font-size: 12px; font-weight: 600; color: #cbd5f5; margin-right: auto; }
+      .dbg-preview-pop-head button { padding: 2px 8px; font-size: 11px; border-radius: 6px; border: 1px solid rgba(148,163,184,.35); background: rgba(148,163,184,.12); color: #e2e8f0; cursor: pointer; }
+      .dbg-preview-pop-body {
+        margin: 0; padding: 10px 12px; overflow: auto; overscroll-behavior: contain;
         font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
         font-size: 11px; line-height: 1.5; white-space: pre-wrap; word-break: break-word;
-        /* selectable: the code/dialog shell disables selection */
         user-select: text; -webkit-user-select: text; cursor: text;
       }
       .dbg-toolbar button {

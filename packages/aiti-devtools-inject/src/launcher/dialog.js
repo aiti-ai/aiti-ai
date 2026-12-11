@@ -129,7 +129,9 @@ export function initDialog(ctx) {
       // New element -> a stale preview must not linger
       // Hide the wrapper only: hiding the <pre> itself left it display:none forever, so a
       // preview rendered later never became visible
-      try { if (ctx.previewWrap) ctx.previewWrap.style.display = 'none'; if (ctx.previewOut) ctx.previewOut.textContent = ''; } catch (e) {}
+      // Close the preview popup through its own API: an inline display:none here would beat the
+      // .dbg-open rule and keep the popup hidden forever
+      try { if (ctx.hidePreviewOut) ctx.hidePreviewOut(); if (ctx.previewOut) ctx.previewOut.textContent = ''; } catch (e) {}
       // Source-file clicks inside the dialog → open in backend (delegated once, after dialog creation)
       if (!ctx.dialog.__openFileBound) {
         ctx.dialog.__openFileBound = true;
