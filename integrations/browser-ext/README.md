@@ -65,7 +65,7 @@ npm run package     # → dist/*.zip + dist/aiti-devtools-firefox.xpi (needs sys
 
 ## Store publishing
 
-Chrome Web Store / Edge Add-ons / AMO 的合规清单与逐步发布手册：[STORE-REVIEW.md](STORE-REVIEW.md) · [PUBLISHING.md](PUBLISHING.md)。
+Chrome Web Store / Edge Add-ons / AMO 的合规清单：[STORE-REVIEW.md](STORE-REVIEW.md)。（逐步发布手册与商店凭据属于维护者内部流程，不在本仓。）
 
 ## Layout
 
