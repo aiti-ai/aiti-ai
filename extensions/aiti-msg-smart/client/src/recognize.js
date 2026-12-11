@@ -236,15 +236,25 @@ export function splitQuestions(text) {
 const EN_OPTION_PREFIX =
   /^(?:(?:do|would|will|should)\s+(?:i|we|you)\s+(?:want|like|need|prefer)\s+me\s+to\s+|(?:do|would|will)\s+you\s+(?:want|like|need|prefer)\s+to\s+|(?:do|would|will)\s+you\s+(?:want|like|need|prefer)\s+|(?:should|shall|do|does|can|could|would|will|may)\s+(?:i|we)\s+|(?:can|could|would|will|should|do)\s+you\s+|(?:are|is)\s+(?:we|you|i)\s+(?:using|going\s+with)\s+|i(?:'d|'ll|\s+would|\s+will)?\s+(?:want|need|like|prefer)\s+to\s+|me\s+to\s+|please\s+|use\s+|using\s+|choose\s+|pick\s+|go\s+with\s+|either\s+)/iu;
 
+/** Question frames that may sit behind a topic lead-in ("② prod (20341) 是否要我构建…"). */ // cjk-ok
+const ZH_ASK_FRAME = /是否|要不要我?|需不需要我?|需要我|能不能|可不可以/u;
+
 /** Bare action behind a CJK yes/no question frame ("要我 A 吗？" → "A"). cjk-ok
  *  Also drops a leftover leading "我" ("要我现在按…" → "现在按…") and a cjk-ok
- *  question particle glued to a bracketed note ("commit 吗（说明）？" → "commit（说明）"). cjk-ok */
+ *  question particle glued to a bracketed note ("commit 吗（说明）？" → "commit（说明）"). cjk-ok
+ *
+ *  A sibling ask in the same paragraph carries a short lead-in before its frame
+ *  ("① 是否推送…；② prod 是否要我构建…"): start the action after the frame, or both cjk-ok
+ *  buttons read as the paragraph's topic and the reader cannot tell them apart. */ // cjk-ok
 function zhQuestionAction(probe) {
-  return String(probe)
+  let s = String(probe);
+  const frame = ZH_ASK_FRAME.exec(s);
+  if (frame && frame.index > 0 && frame.index <= 40) s = s.slice(frame.index + frame[0].length);
+  return s
     .replace(/^(要我|需要我|要不要我?|是否|能不能|可不可以|要不要|或者|还是|你能|你可以|请|麻烦)\s*/u, "")
     .replace(/^我\s*/u, "")
     .replace(/\s*[吗吧呢啊呀]\s*(?=[（(【「《])/gu, "")
-    .replace(/[吗吧呢啊呀]?[？?。！]+$/u, "")
+    .replace(/[吗吧呢啊呀]?[？?。！；;]+$/u, "")
     .replace(/[吗吧呢啊呀]$/u, "")
     .trim();
 }
@@ -552,6 +562,11 @@ function eitherOrOptions(a, b, labelMax) {
  *  one row with a button per branch. quote = what the row's plain quote button inserts:
  *  option rows keep the full paragraph for the quote-line fallback; answer buttons insert
  *  their value alone (the question sits right above, so echoing it back is noise).
+ *
+ *  A single ask keeps the whole paragraph in its quote, so a premise-bearing sentence
+ *  ("已提交？还没有——改动都在工作区。要我 commit 吗？") travels with the answer. Several cjk-ok
+ *  asks in one paragraph each quote only their own sentence: quoting the paragraph would
+ *  put both questions into every answer, and "是的" could not say which one it agrees to. cjk-ok
  */
 export function parseParagraph(text, opts = {}) {
   const labelMax = opts && typeof opts === "object" ? opts.labelMax : undefined;
@@ -570,6 +585,10 @@ export function parseParagraph(text, opts = {}) {
     const options = detectOptions(seg, labelMax);
     rows.push({ text: seg, options, quote: options ? full : seg });
   }
+  // Two independent questions in one paragraph: each answer carries its own sentence
+  // only, otherwise every answer echoes both questions and reads as an answer to both. // cjk-ok
+  const asks = rows.filter((r) => r.options);
+  if (asks.length > 1) for (const r of asks) r.quote = r.text;
   return rows;
 }
 
