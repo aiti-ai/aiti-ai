@@ -1,8 +1,8 @@
 diff --git a/node_modules/next/dist/server/dev/next-dev-server.js b/node_modules/next/dist/server/dev/next-dev-server.js
-index fbbcbb3..a61a365 100644
+index 29de8ee..e987f08 100644
 --- a/node_modules/next/dist/server/dev/next-dev-server.js
 +++ b/node_modules/next/dist/server/dev/next-dev-server.js
-@@ -523,6 +523,14 @@ class DevServer extends _nextserver.default {
+@@ -533,6 +533,14 @@ class DevServer extends _nextserver.default {
      // })
      }
      async getStaticPaths({ pathname, urlPathname, requestHeaders, page, isAppPath }) {

@@ -1,7 +1,7 @@
 import { execFile } from "child_process";
 import { existsSync, mkdirSync, readFileSync, realpath, realpathSync } from "fs";
 import { access, lstat } from "fs/promises";
-import { basename, dirname, join, resolve, sep } from "path";
+import { basename, dirname, join, normalize, resolve, sep } from "path";
 import { promisify } from "util";
 import { allowFileRoot } from "./allowed-roots.ts";
 import { projectGitEnvironment } from "./git-environment.ts";
@@ -157,6 +157,14 @@ function checkInferredRepo(repoRoot: string): Promise<string | null> {
   return task;
 }
 
+// A repository's worktree folder is its own path plus this; `removedWorktreeRepo()` strips it back.
+const DEFAULT_WORKTREE_BASE_SUFFIX = "-worktrees";
+
+/** `PI_WEB_WORKTREE_BASE_SUFFIX`; blank falls back to the default. */
+function worktreeBaseSuffix(): string {
+  return process.env.PI_WEB_WORKTREE_BASE_SUFFIX?.trim() || DEFAULT_WORKTREE_BASE_SUFFIX;
+}
+
 async function inferRemovedWorktreeAsync(cwd: string): Promise<ProjectInfo | null> {
   const repoRoot = removedWorktreeRepo(cwd);
   const projectRoot = repoRoot && await checkInferredRepo(repoRoot);
@@ -164,8 +172,12 @@ async function inferRemovedWorktreeAsync(cwd: string): Promise<ProjectInfo | nul
 }
 
 function removedWorktreeRepo(cwd: string): string | null {
+  // Spelled as `resolveWorktreeBaseDir()` resolves it: the platform's separators
+  // (`/wt` is `\wt` on Windows) and no trailing one.
+  const suffix = normalize(worktreeBaseSuffix()).replace(/[\\/]+$/, "");
   const parent = dirname(cwd);
-  return parent.endsWith("-worktrees") ? parent.slice(0, -"-worktrees".length) || null : null;
+  if (!suffix || !parent.endsWith(suffix)) return null;
+  return parent.slice(0, -suffix.length) || null;
 }
 
 /**
@@ -177,7 +189,7 @@ function removedWorktreeRepo(cwd: string): string | null {
  * Inference is by that naming convention and a sibling that is a repository
  * (`<repoRoot>/.git`, or a bare clone), never by `git worktree list`: `git worktree remove`
  * deletes the directory *and* its admin entry, so nothing survives to ask. It names one
- * folder and nothing else — the parent of the cwd with a `-worktrees` suffix stripped.
+ * folder and nothing else — the parent of the cwd with `PI_WEB_WORKTREE_BASE_SUFFIX` stripped.
  * `/api/models`, which answers *for* such a cwd, takes the repo as just another cwd and
  * re-checks it against the allowed roots itself. `resolveProject()` asks the same
  * question without blocking (`inferRemovedWorktreeAsync()`).
@@ -394,6 +406,11 @@ export async function isWorktreeRoot(cwd: string): Promise<boolean | null> {
   }
 }
 
+/** The base folder for a repository's linked checkouts. */
+export function resolveWorktreeBaseDir(repoRoot: string): string {
+  return resolve(`${resolve(repoRoot)}${worktreeBaseSuffix()}`);
+}
+
 /**
  * A path that must stay inside `base`: the worktree folder sinks below are
  * bounded to the repository's `<repoRoot>-worktrees` directory. Throws on NUL
@@ -451,7 +468,7 @@ export async function addWorktree(cwd: string, branch: string): Promise<{ path: 
   // Missing entries too: a deleted folder's entry still holds the branch.
   const holder = (await listRegisteredWorktrees(repoRoot)).find((worktree) => worktree.branch === trimmed);
   if (holder) throw new WorktreeBranchInUseError(trimmed, holder.path, holder.missing);
-  const baseDir = `${resolve(repoRoot)}-worktrees`;
+  const baseDir = resolveWorktreeBaseDir(repoRoot);
   const worktreePath = resolveWithin(baseDir, join(baseDir, dirName));
   if (existsSync(worktreePath)) {
     throw new Error(`Directory already exists: ${worktreePath}`);
