@@ -18,12 +18,24 @@ export function getNextVisibleCount(currentVisibleCount: number, pageSize = VISI
   return currentVisibleCount + pageSize;
 }
 
-export function captureScrollDistance(scrollHeight: number, scrollTop: number): number {
-  return scrollHeight - scrollTop;
+/**
+ * Where the reader is: the row at the viewport top, and the row's own top
+ * measured from the scroll container's top (negative once the row starts above
+ * the viewport).
+ */
+export interface ScrollAnchor {
+  entryId: string;
+  offset: number;
 }
 
-export function restoreScrollTop(scrollHeight: number, savedDistance: number): number {
-  return Math.max(0, scrollHeight - savedDistance);
+/**
+ * The scroll top that puts `anchor`'s row back at `anchor.offset`. The rows
+ * above it are not all laid out yet (a fork row off screen keeps an estimated
+ * height until it does), so the distance from the bottom describes a position
+ * that never existed; the row itself is where the reader is.
+ */
+export function restoreAnchorScrollTop(scrollTop: number, rowTop: number, containerTop: number, anchorOffset: number): number {
+  return Math.max(0, scrollTop + (rowTop - containerTop) - anchorOffset);
 }
 
 export function isScrollAtTail(
@@ -102,21 +114,21 @@ export function forgetRequestedCursor(requestedCursorRef: { current: string | nu
 
 /** What the sentinel at the top of the message list acts on when it comes into view. */
 export interface HistorySentinelState {
-  container: { scrollHeight: number; scrollTop: number };
   loadingOlderRef: { current: boolean };
-  prevScrollDistanceRef: { current: number | null };
   requestedCursorRef: { current: string | null };
   hasEarlierMessages: boolean;
   historyCursor: string | null | undefined;
   /** Read when the sentinel shows. */
   sessionId: () => string | null | undefined;
+  /** Notes the row at the viewport top, so the page that lands holds it there. */
+  armScrollAnchor: () => void;
   setVisibleCount: (update: (current: number) => number) => void;
   loadOlderPage: (sessionId: string, before: string) => Promise<unknown>;
 }
 
 /** The sentinel's IntersectionObserver report: widen the window, or load the next page of older messages. */
 export function onHistorySentinel(entries: readonly { isIntersecting: boolean }[], state: HistorySentinelState): void {
-  const { container, loadingOlderRef, prevScrollDistanceRef } = state;
+  const { loadingOlderRef } = state;
   if (!entries[0]?.isIntersecting) return;
   // Skip while a page is already loading.
   if (loadingOlderRef.current) return;
@@ -125,7 +137,7 @@ export function onHistorySentinel(entries: readonly { isIntersecting: boolean }[
     // more rows than the window holds (an answer and its thinking are
     // two), so widen the window. The observer is renewed with it, in case
     // the sentinel stays in view.
-    prevScrollDistanceRef.current = captureScrollDistance(container.scrollHeight, container.scrollTop);
+    state.armScrollAnchor();
     state.setVisibleCount((current) => getNextVisibleCount(current));
     return;
   }
@@ -137,7 +149,7 @@ export function onHistorySentinel(entries: readonly { isIntersecting: boolean }[
   const sid = state.sessionId();
   if (!sid) return;
   loadingOlderRef.current = true;
-  prevScrollDistanceRef.current = captureScrollDistance(container.scrollHeight, container.scrollTop);
+  state.armScrollAnchor();
   void state.loadOlderPage(sid, oldestId).finally(() => {
     loadingOlderRef.current = false;
   });

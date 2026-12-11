@@ -92,15 +92,15 @@ import { getHomeDir, subscribeHomeDir } from "@/lib/home-dir";
 import { findChatScrollAnchor, type ChatScrollPosition } from "@/lib/chat-scroll-position";
 import { claimDoneChime, DONE_CHIME_SAME_EVENT_MS } from "@/lib/done-chime";
 import {
-  captureScrollDistance,
   forgetRequestedCursor,
   getPromptAnchorSpacerHeight,
   getVisibleRenderWindow,
   isScrollAtTail,
   loadOlderHistoryPage,
   onHistorySentinel,
-  restoreScrollTop,
+  restoreAnchorScrollTop,
   VISIBLE_PAGE_SIZE,
+  type ScrollAnchor,
 } from "@/lib/chat-lazy-load";
 import { errorMessage } from "@/lib/errors";
 import { WebCardContext, type WebCardContextValue } from "@/components/web-card-context";
@@ -1278,7 +1278,82 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
   // one of them, and rows far off screen skip layout (useSkipOffscreenRows).
   const transcriptRowsRef = useRef<HTMLElement | null>(null);
   const attachTranscriptRows = useSkipOffscreenRows(transcriptRowsRef);
-  const prevScrollDistanceRef = useRef<number | null>(null);
+  // The row the reader is on while an older page lands above them, and while the
+  // rows of that page settle. A fork row off screen keeps an estimated height
+  // (`content-visibility: auto`, 160px in the row's own style) until it lays out,
+  // so the scroll height is not final when a page lands: restoring the distance
+  // from the bottom restores a position that never existed. The row moves with
+  // whatever is inserted above it, so the row is what is held.
+  const scrollAnchorRef = useRef<ScrollAnchor | null>(null);
+  const scrollAnchorRowRef = useRef<HTMLElement | null>(null);
+  // The scroll top this file wrote last: a scroll to anywhere else is someone else's.
+  const scrollAnchorTopRef = useRef<number | null>(null);
+  // The row at the viewport top: the last row whose top is at or above it, else
+  // the first one below (a transcript shorter than its viewport).
+  const readScrollAnchorRow = useCallback((): { row: HTMLElement; anchor: ScrollAnchor } | null => {
+    const container = scrollContainerRef.current;
+    const rows = transcriptRowsRef.current;
+    if (!container || !rows) return null;
+    const viewportTop = container.getBoundingClientRect().top;
+    let picked: { row: HTMLElement; top: number } | null = null;
+    for (const row of Array.from(rows.children)) {
+      if (!(row instanceof HTMLElement) || !row.dataset.entryId) continue;
+      const top = row.getBoundingClientRect().top;
+      if (picked && top > viewportTop) break;
+      if (!picked || top >= picked.top) picked = { row, top };
+    }
+    if (!picked) return null;
+    return { row: picked.row, anchor: { entryId: picked.row.dataset.entryId ?? "", offset: picked.top - viewportTop } };
+  }, [scrollContainerRef]);
+  const disarmScrollAnchor = useCallback(() => {
+    scrollAnchorRef.current = null;
+    scrollAnchorRowRef.current = null;
+    // Hand the scroll back to the browser's own anchoring.
+    transcriptRowsRef.current?.style.removeProperty("overflow-anchor");
+  }, []);
+  // Remember where the reader is: what the sentinel shows, what they scroll to
+  // while the page is in flight, and what a row landing above moved away.
+  const armScrollAnchor = useCallback(() => {
+    const picked = readScrollAnchorRow();
+    if (!picked) return;
+    // The browser anchors the scroll too, from a node of its own choosing, and
+    // its adjustment lands after the correction below (36px off, measured on a
+    // page landing). While the row is held, the transcript's scroll is this
+    // file's alone.
+    if (scrollAnchorRef.current === null) transcriptRowsRef.current?.style.setProperty("overflow-anchor", "none");
+    scrollAnchorRef.current = picked.anchor;
+    scrollAnchorRowRef.current = picked.row;
+    scrollAnchorTopRef.current = scrollContainerRef.current?.scrollTop ?? null;
+  }, [readScrollAnchorRow, scrollContainerRef]);
+  // Put the held row back at its offset. A row a re-render replaced is found
+  // again by its id; one the window no longer renders ends the hold. A scroll
+  // the browser clamps (the document's top) leaves nothing to do.
+  const applyScrollAnchor = useCallback(() => {
+    const anchor = scrollAnchorRef.current;
+    const container = scrollContainerRef.current;
+    if (!anchor || !container) return;
+    let row: HTMLElement | null = scrollAnchorRowRef.current;
+    if (!row || !row.isConnected || row.dataset.entryId !== anchor.entryId) {
+      const rows = transcriptRowsRef.current;
+      row = Array.from(rows?.children ?? []).find((candidate): candidate is HTMLElement => (
+        candidate instanceof HTMLElement && candidate.dataset.entryId === anchor.entryId
+      )) ?? null;
+      if (!row) {
+        disarmScrollAnchor();
+        return;
+      }
+      scrollAnchorRowRef.current = row;
+    }
+    const next = restoreAnchorScrollTop(
+      container.scrollTop,
+      row.getBoundingClientRect().top,
+      container.getBoundingClientRect().top,
+      anchor.offset,
+    );
+    if (Math.abs(next - container.scrollTop) <= 0.5) return;
+    container.scrollTop = next;
+    scrollAnchorTopRef.current = container.scrollTop;
+  }, [disarmScrollAnchor, scrollContainerRef]);
   const loadingOlderRef = useRef(false);
   const restoreStartedRef = useRef(false);
   const pendingScrollRestoreRef = useRef(pendingScrollRestore);
@@ -1479,8 +1554,8 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
       let found = history.entryIds.includes(searchTarget.entryId);
       if (!found && !sessionBusy && history.hasEarlierMessages && history.historyCursor && !loadingOlderRef.current) {
         loadingOlderRef.current = true;
-        const container = scrollContainerRef.current;
-        if (container) prevScrollDistanceRef.current = captureScrollDistance(container.scrollHeight, container.scrollTop);
+        // Hold the reader's row while the page for the hit loads.
+        armScrollAnchor();
         // ponytail: one extra page of 200 entries; deeper or other-branch hits just open the session.
         const context = await loadOlderPage(searchTarget.sessionId, history.historyCursor, { tail: 200, signal: controller.signal });
         loadingOlderRef.current = false;
@@ -1488,7 +1563,7 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
       }
       if (controller.signal.aborted) return;
       if (found) {
-        prevScrollDistanceRef.current = null;
+        disarmScrollAnchor();
         setVisibleCount((current) => Math.max(current, (searchHistoryRef.current.entryIds.length + 200) * 2));
         setPendingSearchScroll(searchTarget);
       } else {
@@ -1497,7 +1572,7 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
     };
     void locate();
     return () => controller.abort();
-  }, [searchTarget, loading, sessionBusy, loadOlderPage, onSearchTargetHandled, scrollContainerRef]);
+  }, [searchTarget, loading, sessionBusy, loadOlderPage, onSearchTargetHandled, armScrollAnchor, disarmScrollAnchor, scrollContainerRef]);
 
   useLayoutEffect(() => {
     if (!pendingSearchScroll || pendingSearchScroll !== searchTarget) return;
@@ -1522,13 +1597,12 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
     
     const observer = new IntersectionObserver(
       (entries) => onHistorySentinel(entries, {
-        container,
         loadingOlderRef,
-        prevScrollDistanceRef,
         requestedCursorRef,
         hasEarlierMessages,
         historyCursor,
         sessionId: () => session?.id ?? sessionIdRef.current,
+        armScrollAnchor,
         setVisibleCount,
         loadOlderPage,
       }),
@@ -1536,23 +1610,56 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
     );
     observer.observe(sentinel);
     return () => observer.disconnect();
-  }, [sentinel, visibleCount, historyCursor, hasEarlierMessages, session, loadOlderPage, sessionIdRef, scrollContainerRef]);
+  }, [sentinel, visibleCount, historyCursor, hasEarlierMessages, session, loadOlderPage, sessionIdRef, scrollContainerRef, armScrollAnchor]);
 
   // Keep the rendered window at least as large as what's loaded, so prepended
-  // (older) pages stay visible instead of being sliced off the top.
-  useEffect(() => {
+  // (older) pages stay visible instead of being sliced off the top. A layout
+  // effect: the grown window renders in the same commit as the restore below,
+  // so the page never paints standing at the top of the transcript.
+  useLayoutEffect(() => {
     setVisibleCount((current) => Math.max(current, messages.length));
   }, [messages.length]);
 
-  // After visibleCount increases (more messages prepended), restore the
-  // scroll position so the viewport doesn't jump.
+  // A page that landed above the reader is held in place before paint: the row
+  // they were on moved down by whatever the new rows hold at their estimated
+  // height, which is what this takes back. Their real heights arrive later,
+  // without a commit of their own; the resize observer below holds the row
+  // through those.
+  useLayoutEffect(() => {
+    applyScrollAnchor();
+  }, [applyScrollAnchor, messages.length, visibleCount]);
+
+  // The rows above the anchor keep estimated heights until they lay out, over
+  // the frames after a landing, and each of them moves the row the reader is on.
+  // The rows wrapper's own resizes say when that happened, so the correction
+  // runs there (before paint), not on a timer and not once at the landing.
+  const transcriptHasRows = messages.length > 0;
   useEffect(() => {
-    if (prevScrollDistanceRef.current == null) return;
+    const rows = transcriptRowsRef.current;
+    if (!rows || typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(() => applyScrollAnchor());
+    observer.observe(rows);
+    return () => observer.disconnect();
+  }, [applyScrollAnchor, loading, session?.id, transcriptHasRows]);
+
+  // While a page is landing and the rows above it settle, the reader's own
+  // scrolling moves the row worth holding, so follow it. Reaching the tail hands
+  // the scroll back to the live follow.
+  useEffect(() => {
     const container = scrollContainerRef.current;
     if (!container) return;
-    container.scrollTop = restoreScrollTop(container.scrollHeight, prevScrollDistanceRef.current);
-    prevScrollDistanceRef.current = null;
-  }, [visibleCount, scrollContainerRef]);
+    const track = () => {
+      if (!scrollAnchorRef.current) return;
+      if (container.scrollTop === scrollAnchorTopRef.current) return;
+      if (isScrollAtTail(container.scrollTop, container.clientHeight, container.scrollHeight)) {
+        disarmScrollAnchor();
+        return;
+      }
+      armScrollAnchor();
+    };
+    container.addEventListener("scroll", track, { passive: true });
+    return () => container.removeEventListener("scroll", track);
+  }, [sentinel, scrollContainerRef, armScrollAnchor, disarmScrollAnchor, session?.id]);
   // Session stats for the toolbar's usage and Session info.
   // Compare scalar fields to avoid loops from new object identity each render.
   const statsKey = sessionStats
