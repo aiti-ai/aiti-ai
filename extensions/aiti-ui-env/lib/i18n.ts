@@ -122,7 +122,7 @@ const en: Record<string, string> = {
   "feat.ui-env-dialog": "Show environment manager",
   "feature 关：不随机": "feature off: no random pick",
   "it.ui-env-dialog.label": "Display environment manager",
-  "macOS：核心 = Aqua 会话 + 屏幕共享 VNC（系统设置 → 通用 → 共享 → 屏幕共享；免密 sudo 时「启动虚拟屏」可自动开）；可选增强走 brew（cliclick/XQuartz）。": "macOS: core = Aqua session + screen-sharing VNC (System Settings → General → Sharing → Screen Sharing; with password-less sudo \"Start virtual display\" can enable it); optional extras via brew (cliclick/XQuartz).",
+  "macOS：核心 = Aqua 会话 + 屏幕共享 VNC（系统设置 → 通用 → 共享 → 屏幕共享；VNC 卡里的「开启屏幕共享」可自动开）；可选增强走 brew（cliclick/XQuartz）。": "macOS: core = Aqua session + screen-sharing VNC (System Settings → General → Sharing → Screen Sharing; the VNC card's \"Enable screen sharing\" can turn it on); optional extras via brew (cliclick/XQuartz).",
   "mode.always-desktop": "Always desktop",
   "mode.always-desktop.desc": "Force the real desktop; error if unavailable",
   "mode.always-headless": "Always headless",

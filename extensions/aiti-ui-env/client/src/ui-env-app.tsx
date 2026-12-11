@@ -616,6 +616,17 @@ function renderUiEnvDialog(face?: string) {
   const vncInsts = vnc.instances || [];
   const rdp = d.rdp || {};
   const rdpInsts = rdp.instances || [];
+  // Display arbitration and virtual screens only exist on Linux/X11. Windows and
+  // macOS have a single system desktop, so their mode/virtual-screen/preview
+  // sections are hidden instead of being rendered as dead controls.
+  const platform: "linux" | "windows" | "macos" =
+    headless.kind === "windows" || deps?.os === "windows" || install.os === "windows" ? "windows"
+      : headless.kind === "macos" || deps?.os === "macos" || install.os === "macos" ? "macos"
+        : "linux";
+  // Until the first status/deps reply arrives the platform is unknown; hide the
+  // Linux-only sections rather than flashing the wrong controls on Windows/macOS.
+  const platformKnown = Boolean(headless.kind || deps?.os || install.os);
+  const linux = platform === "linux" && platformKnown;
 
   const uienvContent = (
     <>
@@ -624,8 +635,10 @@ function renderUiEnvDialog(face?: string) {
             title/mode-chip shrink (chip ellipsizes) so fixed-width right buttons stay in view. */}
         <div style={{ display: "flex", alignItems: "center", gap: 10, padding: "8px 14px", borderBottom: "1px solid " + C.border, flexShrink: 0, minWidth: 0 }}>
           <span style={{ fontSize: 14, fontWeight: 700, display: "flex", alignItems: "center", gap: 6, minWidth: 0 }}><Ic size={15} paths={ICONS.monitor} />{t("uiEnv.title")}</span>
-          {modeLabel ? <span style={{ ...chip("#a5b4fc", "rgba(99,102,241,0.16)"), flexShrink: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis" }}>{t("当前：") + tx("mode." + modeLabel.id, modeLabel.label)}</span> : null}
-          <span style={{ marginLeft: "auto", fontSize: 10.5, color: C.dim, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{t("作用于新启动的 MCP / 应用")}</span>
+          {linux && modeLabel ? <span style={{ ...chip("#a5b4fc", "rgba(99,102,241,0.16)"), flexShrink: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis" }}>{t("当前：") + tx("mode." + modeLabel.id, modeLabel.label)}</span> : null}
+          <span style={{ marginLeft: "auto", fontSize: 10.5, color: C.dim, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{linux ? t("作用于新启动的 MCP / 应用") : platformKnown ? (platform === "windows" ? "Windows" : "macOS") : "—"}</span>
+          <button onClick={() => { void refresh(); }} disabled={busy} title={t("刷新")} aria-label={t("刷新")}
+            style={{ background: "none", border: "none", color: C.muted, cursor: busy ? "wait" : "pointer", padding: 4, fontSize: 13, lineHeight: 1, flexShrink: 0 }}>⟳</button>
           {err ? <span style={{ color: C.bad, fontSize: 10.5 }}>{String(err)}</span> : null}
           {floating && (
             <button onClick={() => setPanelOpen(false)} title={t("uiEnv.close")} aria-label={t("uiEnv.close")}
@@ -638,6 +651,7 @@ function renderUiEnvDialog(face?: string) {
         <div style={{ flex: 1, overflowY: "auto", padding: small ? "8px 8px 12px" : "10px 14px 14px" }}>
 
           {/* ── Mode section (with the DISPLAY-number row: Linux-only; hidden on Windows/macOS) ── */}
+          {linux ? (
           <div style={card({ marginBottom: 8 })}>
             <div style={secTitle()}>
               <span style={accentBar("#818cf8")} />{t("显示模式")}
@@ -698,9 +712,10 @@ function renderUiEnvDialog(face?: string) {
               </div>
             ) : null}
           </div>
+          ) : null}
 
           {/* ── 环境卡 ×2 ── */}
-          <div style={{ display: "grid", gridTemplateColumns: "repeat(2, minmax(0,1fr))", gap: 8, marginBottom: 8 }}>
+          <div style={{ display: "grid", gridTemplateColumns: linux ? "repeat(2, minmax(0,1fr))" : "1fr", gap: 8, marginBottom: 8 }}>
             {desktop.kind === "macos" ? envCard(<><Ic size={13} paths={ICONS.monitor} />{" "}{t("Aqua 桌面（控制台会话）")}</>, desktop, desktop.available, [
               [t("会话"), desktop.display + (desktop.consoleUser ? " · " + desktop.consoleUser : "")],
               [t("类型"), "macOS Aqua（WindowServer）"],
@@ -718,7 +733,7 @@ function renderUiEnvDialog(face?: string) {
               [t("分辨率"), fmtRes(desktop.resolution)],
               ["WM", desktop.wm || "—"],
             ])}
-            {headless.kind === "macos" ? envCard(<><Ic size={13} paths={ICONS.cloud} />{" "}{t("无头层（屏幕共享 VNC）")}</>, headless, headless.available, [
+            {linux ? (headless.kind === "macos" ? envCard(<><Ic size={13} paths={ICONS.cloud} />{" "}{t("无头层（屏幕共享 VNC）")}</>, headless, headless.available, [
               ["VNC server", headless.available ? t("屏幕共享 :5900 在跑") : t("未开启"), headless.available ? C.ok : C.warn],
               [t("分辨率"), fmtRes(headless.resolution)],
               [t("说明"), t("GUI 落控制台桌面（mac 无进程隔离）；无头 = 屏幕共享 VNC 远程查看通道")],
@@ -771,7 +786,7 @@ function renderUiEnvDialog(face?: string) {
                 )}
                 {feats.autostart === false ? <span style={{ fontSize: 10, color: C.dim }}>{t("autostart 关：未启动时需手动点上方按钮启动")}</span> : null}
               </div>
-            ))}
+            ))) : null}
           </div>
 
           {/* ── Windows VNC servers: service vs portable self-managed process ── */}
@@ -841,8 +856,11 @@ function renderUiEnvDialog(face?: string) {
                 </>
               )}
               <span style={chip(vnc.webRunning ? C.ok : C.dim, vnc.webRunning ? "color-mix(in srgb, var(--ok, #22c55e) 12%, transparent)" : undefined)}>{vnc.webRunning ? <Ic size={11} paths={ICONS.check} /> : <Ic size={11} paths={ICONS.x} />} Web</span>
+              {isMacEnv() ? <span style={chip(headless.available ? C.ok : C.warn)}>{headless.available ? t("屏幕共享 :5900 在跑") : t("未开启")}</span> : null}
               {singleVncList() ? (
                 <span style={{ marginLeft: "auto", display: "flex", gap: 6 }}>
+                  {isMacEnv() && !headless.available ? <button style={btn()} onClick={() => headlessAction("start")} disabled={busy}
+                    title={t("开启屏幕共享（免密 sudo 自动开；否则给手动步骤）")}>{busyWhat === "headless" ? t("开启中…") : t("▶ 开启屏幕共享")}</button> : null}
                   <button style={btn()} onClick={loadSysVnc} disabled={sysBusy}>{t("刷新")}</button>
                 </span>
               ) : vncTab === "sys" ? (
@@ -1009,7 +1027,8 @@ function renderUiEnvDialog(face?: string) {
             </div>
           </div>
 
-          {/* ── 环境预览 ── */}
+          {/* ── Environment preview (Linux only: Windows/macOS have no display-target arbitration) ── */}
+          {linux ? (
           <div style={card({})}>
             <div style={{ display: "flex", alignItems: "center", gap: 7 }}>
               <span style={accentBar(C.warn)} />
@@ -1035,6 +1054,7 @@ function renderUiEnvDialog(face?: string) {
               )
             ) : null}
           </div>
+          ) : null}
 
           {/* ── 安装状态 ── */}
           <div style={card({ marginBottom: 0 })}>
@@ -1049,18 +1069,18 @@ function renderUiEnvDialog(face?: string) {
               ))}
             </div>
             <div style={{ display: "flex", flexWrap: "wrap", gap: 5, marginBottom: 6 }}>
-              {Object.entries(install.units || {}).map(([k, v]: [string, any]) => (
+              {linux ? Object.entries(install.units || {}).map(([k, v]: [string, any]) => (
                 <span key={k} style={chip(
                   v === "active" ? C.ok : (v === "missing" ? C.dim : C.bad),
                   v === "active" ? "color-mix(in srgb, var(--ok, #22c55e) 10%, transparent)" : undefined,
                 )}>{k + ": " + v}</span>
-              ))}
+              )) : null}
             </div>
             <div style={{ fontSize: 10, color: C.dim, lineHeight: 1.6, marginTop: 6 }}>
               {install.os === "windows"
                 ? t("Windows：依赖自检可自动安装便携 UltraVNC（免管理员）；虚拟显示驱动可选装（IddSampleDriver/usbmmidd，需管理员一次）；Home 版无 RDP 服务端（被看用 VNC）。")
                 : install.os === "macos"
-                  ? t("macOS：核心 = Aqua 会话 + 屏幕共享 VNC（系统设置 → 通用 → 共享 → 屏幕共享；免密 sudo 时「启动虚拟屏」可自动开）；可选增强走 brew（cliclick/XQuartz）。")
+                  ? t("macOS：核心 = Aqua 会话 + 屏幕共享 VNC（系统设置 → 通用 → 共享 → 屏幕共享；VNC 卡里的「开启屏幕共享」可自动开）；可选增强走 brew（cliclick/XQuartz）。")
                   : t("安装：scripts/linux/setup-linux.sh（apt + justget 兜底）· 服务化：install-service.sh · Windows：setup-windows.ps1 · macOS：scripts/macos/setup-macos.sh")}
             </div>
             {/* ── 依赖自检 + 自动安装（多 OS） ── */}
