@@ -6,7 +6,13 @@ export const extensionSource = `export default function (pi) {
     handler: async (mode, ctx) => {
       let result;
       if (mode === "timeout") {
-        await ctx.ui.select("E2E timeout", ["Wait"], { timeout: 4000 });
+        // [fork] 9s, not 4s: the dialog has to survive the page's own latency before it is seen.
+        // Event dispatch, the render of a long transcript, and the first paint of a dialog take
+        // seconds on a loaded machine (measured: 1.9-3.1s at 4x CPU throttling, past 4s at 20x),
+        // and a budget that runs out first lands the request and its close in one batch — the dialog
+        // then never paints, which read as "the request was never delivered". The countdown asserts
+        // a single digit (the countdown reads "expires in Ns"), so it stays under ten seconds.
+        await ctx.ui.select("E2E timeout", ["Wait"], { timeout: 9000 });
         result = await ctx.ui.input("E2E after timeout");
       } else if (mode === "select") {
         result = await ctx.ui.select("E2E select", Array.from({ length: 30 }, (_, i) => "Option " + (i + 1)));
