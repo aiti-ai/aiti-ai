@@ -22,13 +22,13 @@ console.log("[aiti-devtools-vscode] build ok → dist/extension.js");
 
 // ---- 桥打包（扩展自带 bridge：bin + core bundle + assets——零外部依赖，开箱即用）----
 // ① 刷新 core assets（launcher 等源自 inject 源；失败则用仓库现有 assets，兜底不阻塞）
-spawnSync("node", ["../packages/aiti-devtools-core/tools/build-assets.mjs"], { stdio: "inherit" });
+spawnSync("node", ["../../packages/aiti-devtools-core/tools/build-assets.mjs"], { stdio: "inherit" });
 // ② vendor 布局：bin 的 core 加载器按 ../../aiti-devtools-core/dist/index.js 定位（node_modules 模式）
 mkdirSync("dist/bridge/aiti-devtools-core/dist", { recursive: true });
 mkdirSync("dist/bridge/aiti-bridge/bin", { recursive: true });
 mkdirSync("dist/bridge-assets", { recursive: true });
 await esbuild.build({
-  entryPoints: ["../packages/aiti-devtools-core/src/index.ts"],
+  entryPoints: ["../../packages/aiti-devtools-core/src/index.ts"],
   outfile: "dist/bridge/aiti-devtools-core/dist/index.js",
   bundle: true,
   platform: "node",
@@ -37,10 +37,10 @@ await esbuild.build({
   sourcemap: false,
   logLevel: "silent",
 });
-copyFileSync("../packages/aiti-bridge/bin/aiti-bridge.mjs", "dist/bridge/aiti-bridge/bin/aiti-bridge.mjs");
-copyFileSync("../packages/aiti-bridge/bin/aiti-mcp-shim.cjs", "dist/bridge/aiti-mcp-shim.cjs");
-for (const f of readdirSync("../packages/aiti-devtools-core/assets")) {
-  copyFileSync(`../packages/aiti-devtools-core/assets/${f}`, `dist/bridge-assets/${f}`);
+copyFileSync("../../packages/aiti-bridge/bin/aiti-bridge.mjs", "dist/bridge/aiti-bridge/bin/aiti-bridge.mjs");
+copyFileSync("../../packages/aiti-bridge/bin/aiti-mcp-shim.cjs", "dist/bridge/aiti-mcp-shim.cjs");
+for (const f of readdirSync("../../packages/aiti-devtools-core/assets")) {
+  copyFileSync(`../../packages/aiti-devtools-core/assets/${f}`, `dist/bridge-assets/${f}`);
 }
 // Release scrub: internal hosts must not appear in shipped artifacts (examples use example.com;
 // the public docs site aiti.pw stays).

@@ -530,10 +530,16 @@
         }
       }
       if (head) lines.push(head);
-      if (el.rect && inc(el, 'rect')) lines.push('  · 尺寸: ' + el.rect.w + '×' + el.rect.h + 'px' + (el.rect.x !== undefined ? ' @(' + el.rect.x + ',' + el.rect.y + ')' : ''));
+      // Position: viewport rect (click coordinates) + document rect (scroll-independent) on one line.
+      if (el.rect && inc(el, 'rect')) {
+        var _pos = '  · 位置: ' + el.rect.w + '×' + el.rect.h + (el.rect.x !== undefined ? ' @(' + el.rect.x + ',' + el.rect.y + ')' : '');
+        if (el.docRect && inc(el, 'docRect')) {
+          _pos += ' · doc(' + el.docRect.x + ',' + el.docRect.y + ')';
+          if (el.scroll && (el.scroll.x || el.scroll.y)) _pos += ' · 滚动(' + el.scroll.x + ',' + el.scroll.y + ')';
+        }
+        lines.push(_pos);
+      }
       if (el.pwdMask) lines.push('  · 值已隐藏（密码/验证码字段）');
-      // 文档坐标（滚动无关）+ 滚动偏移：坐标系上下文——rect 是视口坐标，docRect=rect+scroll；滚动后视口坐标失效，文档坐标仍可定位
-      if (el.docRect && inc(el, 'docRect')) lines.push('  · 文档位置: (' + el.docRect.x + ',' + el.docRect.y + ')' + (el.scroll ? '（滚动偏移 ' + el.scroll.x + ',' + el.scroll.y + '）' : ''));
       // selector before xpath: selector is short and stable, xpath is long and churns with the DOM.
       if (el.selector && inc(el, 'selector')) lines.push('  · selector: ' + el.selector);
       // Send xpath only when there is no selector (or the detail dialog opted in): one locator is enough.
@@ -565,22 +571,25 @@
       var comp = f.component || el.component || null;
       var fFile = f.file || el.file || null;
       var fLine = f.line || el.line || null;
-      if (fwName && inc(el, 'framework')) lines.push('  · 框架: ' + fwName);
-      if (comp && inc(el, 'component')) lines.push('  · 组件: ' + comp);
-      if (fFile && inc(el, 'file')) lines.push('  · 组件源码: ' + fFile + (fLine ? ':' + fLine : ''));
       var ua = f.usedAt || el.usedAt || null;
+      var _fwParts = [];
+      if (fwName && inc(el, 'framework')) _fwParts.push(fwName);
+      if (comp && inc(el, 'component')) _fwParts.push('组件 ' + comp);
+      if (fFile && inc(el, 'file')) _fwParts.push('源码 ' + fFile + (fLine ? ':' + fLine : ''));
       if (ua && (ua.file || ua.component) && inc(el, 'usedAt')) {
         var uaT = ua.file ? ua.file + (ua.line ? ':' + ua.line : '') : '';
         if (ua.component) uaT = (uaT ? uaT + '（' + ua.component + '）' : String(ua.component));
-        lines.push('  · 调用处: ' + uaT);
+        _fwParts.push('调用处 ' + uaT);
       }
+      if (_fwParts.length) lines.push('  · 框架: ' + _fwParts.join(' · '));
       // 目标帧身份：pageId 必带——agent 可直接 page_exec 传该 pageId 操作元素所在帧；
       // url 仅 iframe（frame 选区）元素带——宿主页元素 url 与来源标注 [发自:] 重复，不重复发
       var pid = elementPageId(el);
       if (pid) lines.push('  · pageId: ' + pid);
       var inFrame = !!pid && !String(pid).endsWith('/host');
       if (inFrame && el.frame && el.frame.url && inc(el, 'frame')) lines.push('  · url: ' + clipUrl(el.frame.url, 120));
-      if (el.bridge) lines.push('  · bridge: ' + el.bridge);
+      // The source annotation ([from: pageId · url]) already carries the bridge endpoint -> only send it when explicitly included
+      if (el.bridge && el.include && el.include.bridge === true) lines.push('  · bridge: ' + el.bridge);
       return lines.join('\n') || JSON.stringify(el).slice(0, 200);
     }
     /** 候选区紧凑显示：tag/text + 调用处（有则） */
@@ -588,7 +597,8 @@
       if (h.brief) return h.brief(el);
       if (isErrCandidate(el)) return ('⚠ ' + String(el.message || '')).slice(0, 30);
       if (el.answer !== undefined) return String(el.answer).slice(0, 30);
-      var d = '<' + (el.realTag || el.tag || '?') + '>';
+      var _bRole = roleOfPayload(el);
+      var d = _bRole ? _bRole : ('<' + (el.realTag || el.tag || '?') + '>');
       if (el.text) d += ' ' + String(el.text).trim().slice(0, 20);
       var ua = (el.framework || {}).usedAt || el.usedAt;
       if (ua && (ua.file || ua.component)) d += ' · ' + (ua.file ? ua.file.split('/').pop() + (ua.line ? ':' + ua.line : '') : String(ua.component));
