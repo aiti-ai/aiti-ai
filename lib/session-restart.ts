@@ -1,4 +1,4 @@
-import { apiUrl } from "./base-path";
+import { apiUrl } from "./base-path.ts";
 
 /**
  * "Restart this stuck session": stop the turn, stop the live agent process (the

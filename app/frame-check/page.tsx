@@ -1,4 +1,4 @@
-import { FrameCheckClient } from "./frame-check-client";
+import { FrameCheckClient } from "./frame-check-client.tsx";
 
 export const dynamic = "force-dynamic";
 

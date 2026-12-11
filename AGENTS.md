@@ -31,7 +31,7 @@ This fork carries intentional divergences (custom-drawn top bar, WeChat-style mo
 A single upstream commit can be cherry-picked instead of running the whole merge cycle, but it does not advance the merge base: the next real merge replays it. Keep the fork's local conventions on the touched files and log the cherry-pick in the merge SOP so the next merge does not re-decide them:
 
 - `examples/**`: relative imports carry their extension (`./answers.ts`, `./board.ts`) — the tests load these files as ESM directly.
-- `README.md` keeps its absolute `github.com/aiti-ai/aiti-ai` link for the worktrees line; `docs/README.{zh-CN,ja,ru}.md` use absolute links throughout.
+- `README.md` keeps its absolute `github.com/aiti-ai/aiti-ai` link for the worktrees line; `docs/README.zh-CN.md`, `docs/README.ja.md` and `docs/README.ru.md` use absolute links throughout.
 - Card theme variables and the startup-notice replay in `lib/agent-session-wrapper.ts` / `lib/web-card-shell.ts` are fork behavior the example cards rely on; a merge that drops them fails the web-plugin integration tests.
 
 ### Releases & version scheme (MUST READ before tagging/publishing)
