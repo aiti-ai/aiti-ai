@@ -1,4 +1,4 @@
-import { apiUrl } from "./base-path";
+import { apiUrl } from "./base-path.ts";
 
 /**
  * The live agent behind a session, as the hosting route describes it

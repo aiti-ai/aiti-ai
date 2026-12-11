@@ -1,4 +1,4 @@
-import { apiUrl } from "./base-path";
+import { apiUrl } from "./base-path.ts";
 
 /**
  * Client side of `POST /api/sessions/[id]/tool-command/kill`: stop one running tool
