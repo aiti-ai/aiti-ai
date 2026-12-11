@@ -4,7 +4,9 @@
  * Value entry paths (`add`, `set`, `capture`, `import`, `import-env`) never
  * print the value: `add`/`set` use masked interactive input, `capture` stores
  * command stdout directly, imports read files/environment. `reveal` shows a
- * value only through the host dialog/clipboard, never into the transcript.
+ * value only through the host dialog/clipboard, never into the transcript; it
+ * accepts a vault alias or a session placeholder (`rsec_<hash8>`) the model has
+ * seen, so the operator can always recover an auto-detected value.
  */
 
 import { existsSync } from "node:fs";
@@ -183,21 +185,28 @@ export async function handleVaultCommand(
 
     case "reveal": {
       const alias = tokens[0];
-      if (!alias) return { ok: false, text: "Usage: /vault reveal <alias>" };
+      if (!alias) return { ok: false, text: "Usage: /vault reveal <alias|placeholder>" };
+      // A placeholder (rsec_<hash8>) mounted in this session — typically an auto-detected
+      // value the model only ever saw as a token — has no vault alias. Reveal it through the
+      // same human-only dialog/clipboard path: the transcript must stay masked either way.
+      // Vault aliases win when both happen to exist (explicit operator naming).
+      let value: string | undefined;
       try {
-        const entry = state.store.get(alias);
-        if (!io.show && !io.copy) return { ok: false, text: "vault: this host has no dialog/clipboard surface; refusing to print the value into the transcript." };
-        io.show?.(`vault: ${alias}`, entry.value);
-        io.copy?.(entry.value);
-        const strength = assessPasswordStrength(entry.value);
-        const weakNote = strength.weak ? ` ⚠ weak password (${describePasswordWeakness(strength)}); consider rotating it.` : "";
-        return {
-          ok: true,
-          text: `vault: "${alias}" ${io.show ? "shown in a dialog" : ""}${io.show && io.copy ? " and " : ""}${io.copy ? "copied to the clipboard" : ""} — never printed into the session.${weakNote}`,
-        };
+        value = state.store.get(alias).value;
       } catch (e) {
-        return { ok: false, text: errorText(e) };
+        const mounted = state.registry.byPlaceholderLookup(alias);
+        if (!mounted) return { ok: false, text: errorText(e) };
+        value = mounted.value;
       }
+      if (!io.show && !io.copy) return { ok: false, text: "vault: this host has no dialog/clipboard surface; refusing to print the value into the transcript." };
+      io.show?.(`vault: ${alias}`, value);
+      io.copy?.(value);
+      const strength = assessPasswordStrength(value);
+      const weakNote = strength.weak ? ` ⚠ weak password (${describePasswordWeakness(strength)}); consider rotating it.` : "";
+      return {
+        ok: true,
+        text: `vault: "${alias}" ${io.show ? "shown in a dialog" : ""}${io.show && io.copy ? " and " : ""}${io.copy ? "copied to the clipboard" : ""} — never printed into the session.${weakNote}`,
+      };
     }
 
     case "get": {
@@ -305,7 +314,7 @@ function helpText(): string {
     "  /vault import-env [--project]                       scan this process env (secret-named vars)",
     "  /vault list [--global|--project]                    aliases + metadata (zero values)",
     "  /vault get <alias>                                  mount alias → placeholder (prints token only)",
-    "  /vault reveal <alias>                               dialog + clipboard only, never the transcript",
+    "  /vault reveal <alias|placeholder>                   dialog + clipboard only, never the transcript (session rsec_ tokens included)",
     "  /vault remove <alias>                               delete (asks for confirmation)",
     "  /vault forget                                       unmount all aliases for this session",
     "  /vault scope | mode | lock | unlock | status",
