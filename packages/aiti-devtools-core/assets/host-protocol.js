@@ -470,6 +470,9 @@
         p: 'paragraph', blockquote: 'blockquote', article: 'article', figure: 'figure',
         table: 'table', thead: 'rowgroup', tbody: 'rowgroup', tr: 'row', td: 'cell', th: 'columnheader',
         summary: 'button', fieldset: 'group', details: 'group',
+        // Semantic-free wrappers/leaves still deserve a readable head instead of a bare <div>/<span>
+        div: 'container', section: 'container', span: 'text', strong: 'text', em: 'text', small: 'text',
+        pre: 'text', code: 'text',
       };
       return map[tag] || '';
     }
