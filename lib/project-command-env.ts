@@ -9,6 +9,7 @@ import {
   type LoadExtensionsResult,
 } from "@earendil-works/pi-coding-agent";
 import { join } from "node:path";
+import { applyDisplayEnvironment } from "./session-display.ts";
 
 const HOST_EXTENSION_NAME = "pi-web-project-command-environment";
 const HOST_EXTENSION_PATH = `<inline:${HOST_EXTENSION_NAME}>`;
@@ -28,6 +29,7 @@ type ProjectCommandBashOperationsOptions = {
   abortSettleGraceMs?: number;
   agentBinDir?: string;
   baseEnvironment?: NodeJS.ProcessEnv;
+  displayEnvironment?: () => Record<string, string>;
   localOperations?: BashOperations;
   platform?: NodeJS.Platform;
   shellPath?: string;
@@ -80,6 +82,7 @@ export function createProjectCommandBashOperations(
     abortSettleGraceMs = ABORT_SETTLE_GRACE_MS,
     agentBinDir = join(getAgentDir(), "bin"),
     baseEnvironment = process.env,
+    displayEnvironment,
     localOperations = createLocalBashOperations({ shellPath: options.shellPath }),
     platform = process.platform,
   } = options;
@@ -87,7 +90,12 @@ export function createProjectCommandBashOperations(
   return {
     exec(command, cwd, executionOptions) {
       const environment = withAgentBinDirectory(
-        sanitizeProjectCommandEnvironment(executionOptions.env ?? baseEnvironment, platform),
+        // Display keys are merged after sanitizing so future deny-list additions
+        // cannot strip a session's explicit screen binding.
+        applyDisplayEnvironment(
+          sanitizeProjectCommandEnvironment(executionOptions.env ?? baseEnvironment, platform),
+          displayEnvironment?.(),
+        ),
         agentBinDir,
         platform,
       );
@@ -149,6 +157,8 @@ export function createProjectCommandBashOperations(
 export function createProjectCommandBashExtension(options: {
   cwd: string;
   settings: ProjectShellSettings;
+  /** Per-session X display env (empty when unbound / non-Linux). */
+  displayEnvironment?: () => Record<string, string>;
 }): InlineExtension {
   return {
     name: HOST_EXTENSION_NAME,
@@ -167,6 +177,7 @@ export function createProjectCommandBashExtension(options: {
             commandPrefix: options.settings.getShellCommandPrefix(),
             operations: createProjectCommandBashOperations({
               shellPath: options.settings.getShellPath(),
+              ...(options.displayEnvironment ? { displayEnvironment: options.displayEnvironment } : {}),
             }),
           });
           return executionDefinition.execute(toolCallId, params, signal, onUpdate, context);

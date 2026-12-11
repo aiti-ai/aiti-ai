@@ -3,11 +3,14 @@
 #
 # 用法：
 #   eval "$(ui-env env)"                # 输出 export 行（直接注入当前 shell）
+#   eval "$(ui-env env --display 200)"  # 指定某块虚拟屏
+#   ui-env displays                     # 显示池 JSON（屏/运行/VNC/租约）
 #   ui-env status                       # 完整状态（模式/双环境/裁决/VNC）
 #   ui-env set-mode always-headless     # 切换模式（1/2/3/4 或全名）
 #   ui-env resolve [--prefer desktop]   # 打印裁决 JSON
 #   ui-env run 'cmd ...'                # 用裁决环境后台启动并回显 pid
 #   ui-env vnc [start|stop|status]      # VNC-on-web 启停/查询
+#   ui-env wrap --display auto -- cmd  # 独立进程临时占一块屏（MCP/测试用）
 #
 # 数据源优先级：UI_ENV_MODE env > dataDir/env-mode.json > 默认 prefer-headless
 # 本地 pi-web API 可达时走 API（权威 lib/env.ts 同一逻辑），否则本地最小裁决兜底
@@ -38,7 +41,7 @@ port_listening() {
 api_base() {
   for u in "${UI_ENV_API:-}" "http://127.0.0.1:30142/dev/api/extensions/aiti-ui-env" "http://127.0.0.1:20341/api/extensions/aiti-ui-env"; do
     [ -n "$u" ] || continue
-    if curl -fsS --max-time 1 "$u/status" >/dev/null 2>&1; then echo "$u"; return 0; fi
+    if curl -fsS --max-time 2 "$u/display-config" >/dev/null 2>&1; then echo "$u"; return 0; fi
   done
   return 1
 }
@@ -128,13 +131,18 @@ resolve_local() {
 }
 
 cmd_env() {
-  local base out envobj
+  local base out envobj display=""
+  if [ "${1:-}" = "--display" ]; then display="${2:-}"; shift 2 || true; fi
   base=$(api_base)
   if [ -n "$base" ]; then
-    out=$(curl -fsS --max-time 3 "$base/resolve?refresh=1") || return 1
+    if [ -n "$display" ]; then
+      out=$(curl -fsS --max-time 8 -X POST -H 'content-type: application/json' -d "{\"display\":$display}" "$base/resolve") || return 1
+    else
+      out=$(curl -fsS --max-time 3 "$base/resolve?refresh=1") || return 1
+    fi
     # 从 JSON 中取 env 对象 → export 行（不支持 jq 时用 perl 提取）
     envobj=$(echo "$out" | perl -0777 -ne 'if(/"env":\s*\{(.*?)\},\s*"exportLines"/s){print $1}')
-    [ -n "$envobj" ] && echo "$envobj" | perl -ne 'while(/"([A-Za-z_][A-Za-z0-9_]*)":"?([^",}]*)"?/g){print "export $1=\"$2\"\n"}'
+    [ -n "$envobj" ] && echo "$envobj" | perl -ne 'while(/"([A-Za-z_][A-Za-z0-9_]*)":"?([^",}]*)"?/g){ if ($2 eq "") { print "unset $1\n"; } else { print "export $1=\"$2\"\n"; } }'
     return
   fi
   local target
@@ -171,10 +179,15 @@ cmd_set_mode() {
 }
 
 cmd_run() {
-  local cmd="$*" base target
+  local cmd="$*" base target display=""
+  if [ "${1:-}" = "--display" ]; then display="${2:-}"; shift 2 || true; cmd="$*"; fi
   base=$(api_base)
   if [ -n "$base" ]; then
-    curl -fsS --max-time 8 -X POST -H 'content-type: application/json' -d "$(printf '{"cmd":"%s"}' "$(printf '%s' "$cmd" | sed 's/"/\\"/g')")" "$base/run"
+    if [ -n "$display" ]; then
+      curl -fsS --max-time 8 -X POST -H 'content-type: application/json' -d "$(printf '{"cmd":"%s","display":%s}' "$(printf '%s' "$cmd" | sed 's/"/\\"/g')" "$display")" "$base/run"
+    else
+      curl -fsS --max-time 8 -X POST -H 'content-type: application/json' -d "$(printf '{"cmd":"%s"}' "$(printf '%s' "$cmd" | sed 's/"/\\"/g')")" "$base/run"
+    fi
     return
   fi
   target=$(resolve_local) || exit 1
@@ -217,8 +230,51 @@ cmd_vnc() {
   esac
 }
 
+cmd_displays() {
+  local base
+  if ! base=$(api_base); then
+    echo '{"ok":false,"error":"aiti-ui-env API unreachable"}'
+    return 1
+  fi
+  curl -fsS --max-time 8 "$base/status?refresh=1"
+}
+
+cmd_mcp_json() {
+  local name="chrome-devtools" display="auto" static=0
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --name) name="${2:-chrome-devtools}"; shift 2 ;;
+      --display) display="${2:-auto}"; shift 2 ;;
+      --static) static=1; shift ;;
+      --) shift; break ;;
+      *) break ;;
+    esac
+  done
+  if [ "$static" = "1" ]; then
+    cat <<EOF
+{"mcpServers":{"$name":{"command":"npx","args":["-y","chrome-devtools-mcp@latest","--isolated"],"env":{"DISPLAY":":$display","XAUTHORITY":"/tmp/ui-env-$display/Xauthority","XDG_RUNTIME_DIR":"/tmp/ui-env-$display/runtime","GDK_BACKEND":"x11"}}}}
+EOF
+    return 0
+  fi
+  cat <<EOF
+{"mcpServers":{"$name":{"command":"node","args":["$HOME/.pi/bin/ui-env-wrap","--display","$display","--label","$name","--","npx","-y","chrome-devtools-mcp@latest","--isolated"]}}}
+EOF
+}
+
+cmd_wrap() {
+  local wrapper="$HOME/.pi/bin/ui-env-wrap"
+  if [ ! -x "$wrapper" ]; then
+    echo "ui-env-wrap 未安装（重新部署 aiti-ui-env）" >&2
+    return 1
+  fi
+  exec "$wrapper" "$@"
+}
+
 case "${1:-}" in
-  env) cmd_env ;;
+  displays|list) cmd_displays ;;
+  wrap) shift; cmd_wrap "$@" ;;
+  mcp-json) shift; cmd_mcp_json "$@" ;;
+  env) cmd_env "${2:-}" "${3:-}" ;;
   status) cmd_status ;;
   resolve)
     # 兼容两种写法：resolve [--prefer] desktop|headless
@@ -249,5 +305,5 @@ case "${1:-}" in
   run) shift; cmd_run "$@" ;;
   vnc) cmd_vnc "${2:-}" ;;
   mode) mode ;;
-  *) echo "用法: $0 {env|status|resolve|set-mode|run|vnc|mode}" >&2; exit 1 ;;
+  *) echo "用法: $0 {env|displays|status|resolve|set-mode|run|vnc|wrap|mcp-json|mode}" >&2; exit 1 ;;
 esac

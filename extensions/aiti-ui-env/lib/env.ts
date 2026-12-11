@@ -26,7 +26,7 @@ import * as win from "./win.js";
 import * as mac from "./mac.js";
 import { probeErrorText, probeFail, tr, trOr } from "./i18n.js";
 
-export const LIB_VERSION = "0.3.2"; // singleton key: bump when lib logic changes; reload swaps in a fresh instance
+export const LIB_VERSION = "0.3.3"; // singleton key: bump when lib logic changes; reload swaps in a fresh instance
 
 /** 平台分派：Windows/macOS 语义映射见 docs/aiti-ui-env-{windows-support,macos-support}-plan.md */
 export const IS_WIN = process.platform === "win32";
@@ -490,15 +490,21 @@ async function verifyWindowsHeadless(info: ProbeInfo, refresh = false): Promise<
   return info;
 }
 
-async function probeHeadless(refresh = false): Promise<ProbeInfo> {
-  const info = await probeHeadlessRaw();
+async function probeHeadless(refresh = false, num = envDisplayNum()): Promise<ProbeInfo> {
+  const info = await probeHeadlessRaw(num);
   return info.kind === "windows" ? verifyWindowsHeadless(info, refresh) : info;
 }
 
-async function probeHeadlessRaw(): Promise<ProbeInfo> {
+/** Probe one display number (Linux). Windows/macOS ignore `num` and keep their single target. */
+export async function probeDisplay(num: number): Promise<ProbeInfo> {
+  if (IS_WIN) return verifyWindowsHeadless(await win.winProbeHeadless(configDir));
+  if (IS_MAC) return mac.macProbeHeadless();
+  return probeHeadlessRaw(num);
+}
+
+async function probeHeadlessRaw(num = envDisplayNum()): Promise<ProbeInfo> {
   if (IS_WIN) return win.winProbeHeadless(configDir);
   if (IS_MAC) return mac.macProbeHeadless();
-  const num = envDisplayNum();
   const display = `:${num}`;
   const info: ProbeInfo = { display, available: false, atspi: false, error: undefined };
 
@@ -545,9 +551,9 @@ async function probeHeadlessRaw(): Promise<ProbeInfo> {
   if (!info.wm && (await displayHasWm(display, info.xauthority))) info.wm = "external";
   if (!info.wm) probeFail(info, "headless-no-wm");
 
-  // VNC 层：多实例感知（优先第一个实例的随机端口；注册表空时回退固定端口探测）
+  // VNC layer: match instances by display; the default screen keeps the legacy "first instance" behaviour.
   const insts = vncInstances();
-  const inst = insts[0];
+  const inst = insts.find((i) => !i.sys && i.displayNum === num) || (num === envDisplayNum() ? insts[0] : undefined);
   const vncPort = inst ? inst.rfbPort : envNumber("UI_ENV_VNC_PORT", 5900);
   const webPort = inst ? inst.webPort : vncWebPort();
   const [tcp, web] = await Promise.all([portListening(vncPort), portListening(webPort)]);
@@ -830,6 +836,236 @@ export function saveDisplayConfig(cfg: { mode?: string; num?: unknown }): { ok: 
   return { ok: r.ok, error: r.error, config: numVal > 0 ? { mode: "fixed", num: numVal } : { mode: "auto" } };
 }
 
+
+// ── Display pool (Linux): registry, labels, leases ──
+// Runtime state only: the file is regenerable and lives under cache/. Displays are
+// probed from /tmp/ui-env-<n>/ plus the live process list, so a lost registry never
+// hides a running screen.
+
+export interface DisplayLease { token: string; pid?: number; since: string; label?: string }
+export interface DisplayEntry {
+  num: number;
+  label?: string;
+  resolution?: string;
+  createdAt: string;
+  ephemeral?: boolean;
+  lease?: DisplayLease;
+}
+export interface DisplayInfo extends DisplayEntry {
+  display: string;
+  running: boolean;
+  isDefault: boolean;
+  wm?: string;
+  atspi?: boolean;
+  vnc?: { id: string; rfbPort: number; webPort: number };
+}
+
+/** Parse `UI_ENV_DISPLAY_POOL` ("200-207", "200,202-204"). Invalid parts are skipped. */
+export function displayPool(raw = process.env.UI_ENV_DISPLAY_POOL || "200-207"): number[] {
+  const out = new Set<number>();
+  for (const part of String(raw).split(",")) {
+    const m = /^\s*(\d+)(?:\s*-\s*(\d+))?\s*$/.exec(part);
+    if (!m) continue;
+    const a = Number(m[1]);
+    const b = m[2] ? Number(m[2]) : a;
+    if (!Number.isFinite(a) || !Number.isFinite(b)) continue;
+    for (let n = Math.min(a, b); n <= Math.max(a, b); n++) {
+      if (n > 0 && n <= 65535) out.add(n);
+    }
+  }
+  return [...out].sort((x, y) => x - y);
+}
+
+/** Maximum number of pool displays managed at once (default 4). */
+export function maxDisplays(): number {
+  const n = Number(process.env.UI_ENV_MAX_DISPLAYS);
+  return Number.isFinite(n) && n >= 1 ? Math.min(16, Math.floor(n)) : 4;
+}
+
+/** Multi-display is Linux/X11 only; Windows/macOS keep their single system desktop. */
+export function multiDisplaySupported(): boolean {
+  return !IS_WIN && !IS_MAC;
+}
+
+function displaysFile(): string { return cachePath("displays.json"); }
+
+function loadDisplays(): Record<string, DisplayEntry> {
+  if (!configDir) return {};
+  try {
+    const raw = JSON.parse(fs.readFileSync(displaysFile(), "utf8")) as { displays?: Record<string, DisplayEntry> };
+    const out: Record<string, DisplayEntry> = {};
+    for (const [key, value] of Object.entries(raw.displays || {})) {
+      const num = Number(key);
+      if (!Number.isFinite(num) || num <= 0) continue;
+      if (!value || typeof value !== "object") continue;
+      out[String(num)] = { ...value, num };
+    }
+    return out;
+  } catch { return {}; }
+}
+
+function saveDisplays(displays: Record<string, DisplayEntry>): void {
+  if (!configDir) return;
+  try {
+    const dir = path.dirname(displaysFile());
+    fs.mkdirSync(dir, { recursive: true });
+    const tmp = displaysFile() + ".tmp";
+    fs.writeFileSync(tmp, JSON.stringify({ version: 1, displays }, null, 2));
+    fs.renameSync(tmp, displaysFile());
+  } catch { /* best effort: registry is an optimization */ }
+}
+
+/** List every known or running virtual display (Linux). Sorted, default first. */
+export async function listDisplays(): Promise<DisplayInfo[]> {
+  if (!multiDisplaySupported()) return [];
+  const reg = loadDisplays();
+  const nums = new Set<number>(Object.keys(reg).map(Number));
+  try {
+    for (const d of fs.readdirSync("/tmp")) {
+      const m = /^ui-env-(\d+)$/.exec(d);
+      const num = m ? Number(m[1]) : 0;
+      // A leftover /tmp/ui-env-<n> directory is not a display by itself; only list it
+      // when it is running or still registered.
+      if (num && (findSocket(num) || reg[String(num)])) nums.add(num);
+    }
+  } catch { /* ignore */ }
+  nums.add(envDisplayNum());
+  const live = vncInstances();
+  const out: DisplayInfo[] = [];
+  for (const num of [...nums].filter((n) => n > 0).sort((a, b) => a - b)) {
+    const p = await probeDisplay(num);
+    const entry = reg[String(num)];
+    const vnc = live.find((i) => !i.sys && i.displayNum === num);
+    out.push({
+      ...(entry || { num, createdAt: "" }),
+      num,
+      display: ":" + num,
+      running: p.available,
+      isDefault: num === envDisplayNum(),
+      wm: p.wm,
+      atspi: p.atspi,
+      ...(vnc ? { vnc: { id: vnc.id, rfbPort: vnc.rfbPort, webPort: vnc.webPort } } : {}),
+    });
+  }
+  return out.sort((a, b) => Number(b.isDefault) - Number(a.isDefault) || a.num - b.num);
+}
+
+/** Register a display for the pool (idempotent). */
+export function registerDisplay(num: number, patch: Partial<DisplayEntry> = {}): DisplayEntry {
+  const reg = loadDisplays();
+  const key = String(num);
+  const prev = reg[key];
+  const next: DisplayEntry = {
+    num,
+    createdAt: prev?.createdAt || new Date().toISOString(),
+    ...prev,
+    ...patch,
+  };
+  reg[key] = next;
+  saveDisplays(reg);
+  return next;
+}
+
+export function displayLease(num: number): DisplayLease | null {
+  return loadDisplays()[String(num)]?.lease || null;
+}
+
+/** Acquire an exclusive pool display for a short-lived process. No timers: a lease
+ *  whose pid is gone is stale and reclaimed on the next acquire. */
+let acquireLock: Promise<unknown> | null = null;
+
+export async function acquireDisplay(opts: { label?: string; resolution?: string; pid?: number; fresh?: boolean } = {}): Promise<{
+  ok: boolean; num?: number; token?: string; created?: boolean; error?: string; hint?: string;
+}> {
+  if (!multiDisplaySupported()) return { ok: false, error: "multi-display-unsupported" };
+  while (acquireLock) { try { await acquireLock; } catch { /* ignore */ } }
+  let release!: () => void;
+  acquireLock = new Promise((r) => (release = r));
+  try {
+    const reg = loadDisplays();
+    // Reclaim stale leases and drop stopped ephemeral entries nobody leased.
+    for (const [key, entry] of Object.entries(reg)) {
+      if (entry.lease && !pidAlive(entry.lease.pid)) delete entry.lease;
+      if (entry.ephemeral && !entry.lease && !findSocket(entry.num)) delete reg[key];
+    }
+    saveDisplays(reg);
+    const pool = displayPool();
+    const leaseFor = (num: number, created: boolean) => {
+      const token = randomBytes(12).toString("hex");
+      const lease: DisplayLease = { token, pid: opts.pid, since: new Date().toISOString(), ...(opts.label ? { label: opts.label } : {}) };
+      const entry = registerDisplay(num, { lease, ...(opts.label ? { label: opts.label } : {}), ...(opts.resolution ? { resolution: opts.resolution } : {}) });
+      return { ok: true, num, token: lease.token, created, entry };
+    };
+    // 1) Running pool display with no lease.
+    for (const num of (opts.fresh ? [] : pool)) {
+      const entry = reg[String(num)];
+      if (findSocket(num) && !entry?.lease) {
+        const r = leaseFor(num, false);
+        return { ok: true, num: r.num, token: r.token, created: false };
+      }
+    }
+    // 2) Known pool display that is currently stopped -> start and reuse it.
+    for (const num of (opts.fresh ? [] : pool)) {
+      const entry = reg[String(num)];
+      if (entry && !findSocket(num) && !entry.lease) {
+        const ok = await ensureHeadless({ num, resolution: opts.resolution || entry.resolution });
+        if (!ok) continue;
+        const r = leaseFor(num, false);
+        return { ok: true, num: r.num, token: r.token, created: false };
+      }
+    }
+    // 3) Fresh pool number, bounded by UI_ENV_MAX_DISPLAYS.
+    const managed = Object.values(reg).filter((e) => displayPool().includes(e.num)).length;
+    if (managed >= maxDisplays()) {
+      return { ok: false, error: "pool-exhausted", hint: `pool ${process.env.UI_ENV_DISPLAY_POOL || "200-207"} reached UI_ENV_MAX_DISPLAYS=${maxDisplays()}` };
+    }
+    for (const num of pool) {
+      if (findSocket(num) || reg[String(num)]) continue;
+      const ok = await ensureHeadless({ num, resolution: opts.resolution });
+      if (!ok) continue;
+      registerDisplay(num, { ephemeral: true, resolution: opts.resolution });
+      const r = leaseFor(num, true);
+      return { ok: true, num: r.num, token: r.token, created: true };
+    }
+    return { ok: false, error: "pool-exhausted", hint: `no free display in ${process.env.UI_ENV_DISPLAY_POOL || "200-207"}` };
+  } finally {
+    acquireLock = null;
+    release();
+  }
+}
+
+export async function releaseDisplay(num: number, token: string, opts: { stop?: boolean } = {}): Promise<{ ok: boolean; error?: string }> {
+  const reg = loadDisplays();
+  const entry = reg[String(num)];
+  if (!entry) return { ok: true };
+  if (!entry.lease || entry.lease.token !== token) return { ok: false, error: "lease-mismatch" };
+  delete entry.lease;
+  if (opts.stop) {
+    delete reg[String(num)];
+    saveDisplays(reg);
+    const r = await stopHeadlessNums(new Set([num]));
+    return r.ok ? { ok: true } : { ok: false, error: r.note || "stop-failed" };
+  }
+  saveDisplays(reg);
+  return { ok: true };
+}
+
+/** Stop one pool display (refuses an active lease unless forced). */
+export async function stopDisplay(num: number, opts: { force?: boolean; locale?: string | null } = {}): Promise<{ ok: boolean; stopped: string[]; error?: string; note?: string }> {
+  if (!multiDisplaySupported()) return { ok: false, stopped: [], error: "multi-display-unsupported" };
+  const reg = loadDisplays();
+  const entry = reg[String(num)];
+  if (entry?.lease && !opts.force) return { ok: false, stopped: [], error: "leased" };
+  delete reg[String(num)];
+  saveDisplays(reg);
+  const r = await stopHeadlessNums(new Set([num]), opts.locale);
+  if (num === envDisplayNum()) {
+    try { restoreProcessEnvDisplay(); } catch { /* ignore */ }
+    try { writeSessionEnvSnapshot({ ok: false }); } catch { /* ignore */ }
+  }
+  return { ok: r.ok, stopped: r.stopped, note: r.note };
+}
+
 function envDisplayNum(): number { return resolveDisplayNumSync(); }
 function envNumber(key: string, def: number): number {
   const v = Number(process.env[key]);
@@ -837,9 +1073,10 @@ function envNumber(key: string, def: number): number {
 }
 function envStr(key: string, def: string): string { return process.env[key] || def; }
 
-function headlessBase(): { num: number; authFile: string; busFile: string; runtimeDir: string } {
-  const num = envDisplayNum();
-  const base = envStr("UI_ENV_XAUTH_DIR", `/tmp/ui-env-${num}`);
+function headlessBase(num = envDisplayNum()): { num: number; authFile: string; busFile: string; runtimeDir: string } {
+  // UI_ENV_XAUTH_DIR is a single-display override; pool displays always get
+  // their own /tmp/ui-env-<n> tree so their auth files cannot collide.
+  const base = num === envDisplayNum() ? envStr("UI_ENV_XAUTH_DIR", `/tmp/ui-env-${num}`) : `/tmp/ui-env-${num}`;
   return {
     num,
     authFile: path.join(base, "Xauthority"),
@@ -852,7 +1089,7 @@ function ensureDir(p: string, mode = 0o700): void {
   try { fs.mkdirSync(p, { recursive: true, mode }); } catch { /* ignore */ }
 }
 
-export function buildEnv(target: UeTarget, probes: { desktop: ProbeInfo; headless: ProbeInfo }, locale?: string | null): { env: Record<string, string>; warnings: string[] } {
+export function buildEnv(target: UeTarget, probes: { desktop: ProbeInfo; headless: ProbeInfo }, locale?: string | null, opts: { displayNum?: number } = {}): { env: Record<string, string>; warnings: string[] } {
   const warnings: string[] = [];
   if (IS_WIN) {
     // Windows：GUI 子进程继承 pi-web 交互会话即落桌面，无 DISPLAY/X11 键；
@@ -889,7 +1126,7 @@ export function buildEnv(target: UeTarget, probes: { desktop: ProbeInfo; headles
 
   if (target === "headless") {
     const h = probes.headless;
-    const { num, authFile, busFile, runtimeDir } = headlessBase();
+    const { num, authFile, busFile, runtimeDir } = headlessBase(opts.displayNum ?? envDisplayNum());
     env.DISPLAY = h.display || `:${num}`;
     if (h.xauthority) env.XAUTHORITY = h.xauthority;
     else { env.XAUTHORITY = authFile; warnings.push(tr(locale, "srv.warn.headless-xauthority", { file: authFile })); }
@@ -907,7 +1144,8 @@ export function buildEnv(target: UeTarget, probes: { desktop: ProbeInfo; headles
     if (featureEnabled("behavior.vnc")) {
       // 多实例感知：注入当前默认实例的随机端口（注册表空时回退固定端口兼容旧场景）
       const insts = vncInstances();
-      const inst = insts[0];
+      // Match this display; with no explicit display keep the legacy first-instance behavior.
+      const inst = insts.find((i) => !i.sys && i.displayNum === num) || (opts.displayNum ? undefined : insts[0]);
       env.UI_ENV_VNC_PORT = String(inst ? inst.rfbPort : envNumber("UI_ENV_VNC_PORT", 5900));
       env.UI_ENV_VNC_WEB_PORT = String(inst ? inst.webPort : vncWebPort());
     }
@@ -1036,7 +1274,43 @@ export function writeSessionEnvSnapshot(
   } catch { /* best effort — snapshot is an optimization, resolve() remains the source of truth */ }
 }
 
-export async function resolve(prefer?: UeTarget, refresh = false, locale?: string | null): Promise<Resolved> {
+export async function resolve(prefer?: UeTarget, refresh = false, locale?: string | null, opts: { displayNum?: number; apply?: boolean } = {}): Promise<Resolved> {
+  // Per-display resolve: return that screen's environment only. It must never touch
+  // process.env or the global session snapshot, otherwise one caller asking for :200
+  // would silently move every other session.
+  if (opts.displayNum !== undefined) {
+    if (!multiDisplaySupported()) {
+      return {
+        ok: false, mode: loadMode(), target: null, env: {}, exportLines: [],
+        rationale: "multi-display-unsupported", warnings: [],
+        error: "multi-display-unsupported",
+      };
+    }
+    const requested = opts.displayNum;
+    let p = await probeDisplay(requested);
+    if (!p.available && featureEnabled("behavior.autostart-headless")) {
+      await ensureHeadless({ num: requested });
+      p = await probeDisplay(requested);
+    }
+    const desktop = (await probeAll(false)).desktop;
+    const probes = { desktop, headless: p };
+    const built = p.available ? buildEnv("headless", probes, locale, { displayNum: requested }) : { env: {}, warnings: [] };
+    const warnings = [...built.warnings];
+    if (!p.available) warnings.push(probeErrorText(locale, p));
+    const env = built.env;
+    return {
+      ok: p.available,
+      mode: loadMode(),
+      target: p.available ? "headless" : null,
+      env,
+      exportLines: Object.entries(env).map(([k, v]) => v === "" ? `unset ${k}` : `export ${k}="${v}"`),
+      rationale: p.available ? `display :${requested}` : "display unavailable",
+      warnings: [...new Set(warnings)],
+      error: p.available ? undefined : tr(locale, "srv.error.headless-unavailable"),
+      hint: p.available ? undefined : tr(locale, "srv.hint.headless-linux"),
+      probes: { desktop: localizeProbe(locale, desktop), headless: localizeProbe(locale, p) },
+    };
+  }
   const probes = await probeAll(refresh);
   const mode = loadMode();
   const warnings: string[] = [];
@@ -1106,14 +1380,16 @@ export async function resolve(prefer?: UeTarget, refresh = false, locale?: strin
   // sessions (whose bash/MCP children inherit process.env at spawn time) land on the
   // chosen display too. External-CLI sessions go through agent-spawn-env's snapshot
   // read instead — same source, either side wins consistently.
-  if (!error && target) applyProcessEnvDisplay(env);
-  else {
-    restoreProcessEnvDisplay();
-    // Audio is independent of display resolution: keep the startup hydration even
-    // when no display target is available (e.g. a transient probe failure).
-    try { hydrateProcessAudioEnv(); } catch { /* best effort */ }
+  if (opts.apply !== false) {
+    if (!error && target) applyProcessEnvDisplay(env);
+    else {
+      restoreProcessEnvDisplay();
+      // Audio is independent of display resolution: keep the startup hydration even
+      // when no display target is available (e.g. a transient probe failure).
+      try { hydrateProcessAudioEnv(); } catch { /* best effort */ }
+    }
+    writeSessionEnvSnapshot({ ok: !error && !!target, target, mode, rationale, env });
   }
-  writeSessionEnvSnapshot({ ok: !error && !!target, target, mode, rationale, env });
 
   return {
     ok: !error && !!target,
@@ -1270,9 +1546,22 @@ async function spawnSurvivorPid(name: string, exe: string, args: string[], env: 
   return p.pid ?? null;
 }
 
-/** Bring up the virtual display (Windows: self-managed portable winvnc; macOS: screen-sharing VNC;
- *  Linux: systemd user units first, falling back to the survivor wrapper / bare spawn). True when ready. */
-export async function ensureHeadless(): Promise<boolean> {
+/** Per-display single-flight: two callers asking for :200 must not race two Xvfb spawns. */
+const ensureLocks = new Map<number, Promise<boolean>>();
+
+/** Bring up a virtual display (Windows: self-managed portable winvnc; macOS: screen-sharing VNC;
+ *  Linux: the default display uses systemd units first, every other number goes straight to the
+ *  survivor wrapper / bare spawn). True when ready. */
+export async function ensureHeadless(opts: { num?: number; resolution?: string } = {}): Promise<boolean> {
+  const num = opts.num ?? envDisplayNum();
+  const running = ensureLocks.get(num);
+  if (running) return running;
+  const task = ensureHeadlessNum(num, opts.resolution).finally(() => ensureLocks.delete(num));
+  ensureLocks.set(num, task);
+  return task;
+}
+
+async function ensureHeadlessNum(num: number, resolution?: string): Promise<boolean> {
   try {
     if (IS_WIN) {
       // A TightVNC *service* is the recommended server on Windows: it follows the console
@@ -1293,33 +1582,31 @@ export async function ensureHeadless(): Promise<boolean> {
     if (IS_MAC) {
       return await mac.macEnsureHeadless();
     }
-    // 配置变更后旧号残留清理：若存在非当前 resolve 号的本扩展虚拟屏在跑，先停掉避免多实例
-    const nums = await actualHeadlessNums();
-    const current = envDisplayNum();
-    const others = [...nums].filter((n) => n !== current && findSocket(n));
-    if (others.length) await stopHeadlessNums(new Set(others));
-
+    const defaultNum = envDisplayNum();
     const logDir = cachePath("logs");
     ensureDir(logDir, 0o755);
     const logFile = path.join(logDir, "ensure-headless.log");
-    // 1) systemd user
-    if (fs.existsSync(`${homeDir()}/.config/systemd/user/ui-env.target`)) {
-      const r = await execFilePromise("systemctl", ["--user", "start", "ui-env.target"], 8000);
-      if (!r.err) {
-        await sleep(1200);
-        return findSocket(envDisplayNum());
+    // The installed systemd target owns the default display only. Pool displays are
+    // independent transient units and must never touch it.
+    if (num === defaultNum) {
+      // 1) systemd user
+      if (fs.existsSync(`${homeDir()}/.config/systemd/user/ui-env.target`)) {
+        const r = await execFilePromise("systemctl", ["--user", "start", "ui-env.target"], 8000);
+        if (!r.err) {
+          await sleep(1200);
+          return findSocket(num);
+        }
       }
-    }
-    // 2) system 级 unit
-    if (fs.existsSync("/etc/systemd/system/ui-env.target")) {
-      const r = await execFilePromise("systemctl", ["start", "ui-env.target"], 8000);
-      if (!r.err) {
-        await sleep(1200);
-        return findSocket(envDisplayNum());
+      // 2) system-level unit
+      if (fs.existsSync("/etc/systemd/system/ui-env.target")) {
+        const r = await execFilePromise("systemctl", ["start", "ui-env.target"], 8000);
+        if (!r.err) {
+          await sleep(1200);
+          return findSocket(num);
+        }
       }
     }
     // 3) 裸拉起（与 setup-linux.sh --bare 同构）
-    const num = envDisplayNum();
     // Clear a stale alias/file at X<num> first: findSocket() would otherwise skip
     // the Xvfb spawn and a later x11vnc could be pointed at the real desktop.
     if (clearSocketJunk(num)) {
@@ -1331,7 +1618,7 @@ export async function ensureHeadless(): Promise<boolean> {
     if (findSocket(num) && !(await hasVirtualXServer(num))) {
       try { fs.rmSync(`/tmp/.X11-unix/X${num}`, { force: true }); fs.appendFileSync(logFile, `[${new Date().toISOString()}] removed stale socket at /tmp/.X11-unix/X${num} (no Xvfb/Xvnc process)\n`); } catch { /* ignore */ }
     }
-    const { authFile, busFile, runtimeDir } = headlessBase();
+    const { authFile, busFile, runtimeDir } = headlessBase(num);
     ensureDir(path.dirname(authFile), 0o700); ensureDir(runtimeDir, 0o700);
     if (fs.existsSync(authFile)) fs.rmSync(authFile, { force: true });
     await execFilePromise("sh", ["-c", `XAUTHORITY=${authFile} xauth generate :${num} . trusted 2>/dev/null; XAUTHORITY=${authFile} xauth add :${num} . $(xxd -l 16 -p /dev/urandom) 2>/dev/null || XAUTHORITY=${authFile} xauth generate :${num} . trusted`], 4000);
@@ -1339,7 +1626,7 @@ export async function ensureHeadless(): Promise<boolean> {
       const xvfbBin = await resolveBin("Xvfb");
       if (xvfbBin) {
         await spawnSurvivorArgv(`xvfb-${num}`, xvfbBin,
-          [`:${num}`, "-screen", "0", envStr("UI_ENV_RESOLUTION", "1920x1080x24"), "-nolisten", "tcp", "-auth", authFile], {});
+          [`:${num}`, "-screen", "0", resolution || envStr("UI_ENV_RESOLUTION", "1920x1080x24"), "-nolisten", "tcp", "-auth", authFile], {});
       }
     }
     await sleep(800);
@@ -1426,17 +1713,24 @@ export async function ensureHeadless(): Promise<boolean> {
 
 /** 手动拉起无头虚拟屏（与 resolve 自动拉起同一条 ensureHeadless 链路；幂等，已在跑则直接返回就绪）。
  *  界面「启动虚拟屏」按钮 / API / agent 工具共用此入口。 */
-export async function startHeadless(locale?: string | null): Promise<{ ok: boolean; available: boolean; error?: string; hint?: string; needPassword?: boolean }> {
-  const ok = await ensureHeadless();
-  const p = await probeHeadless();
-  // Headless just became available → refresh the session-env snapshot so new
-  // sessions pick the display up immediately. Safe against auto-start loops:
-  // resolve() sees the display as available and never re-runs ensureHeadless here.
-  if (ok && p.available) { try { await resolve(undefined, true); } catch { /* ignore */ } }
+export async function startHeadless(locale?: string | null, opts: { num?: number; label?: string; resolution?: string } = {}): Promise<{ ok: boolean; available: boolean; error?: string; hint?: string; needPassword?: boolean; num?: number }> {
+  if (opts.num !== undefined && !multiDisplaySupported()) {
+    return { ok: false, available: false, error: "multi-display-unsupported", num: opts.num };
+  }
+  const ok = await ensureHeadless(opts.num !== undefined ? { num: opts.num, resolution: opts.resolution } : { resolution: opts.resolution });
+  const p = opts.num !== undefined ? await probeDisplay(opts.num) : await probeHeadless();
+  if (ok && p.available) {
+    if (opts.num !== undefined) registerDisplay(opts.num, { ...(opts.label ? { label: opts.label } : {}), ...(opts.resolution ? { resolution: opts.resolution } : {}) });
+    // Only the default display refreshes the global snapshot; a pool display must not move it.
+    if (opts.num === undefined || opts.num === envDisplayNum()) {
+      try { await resolve(undefined, true); } catch { /* ignore */ }
+    }
+  }
   const needPassword = !p.available && !!winHeadlessLastError?.needPassword;
   return {
     ok: ok && p.available,
     available: p.available,
+    ...(opts.num !== undefined ? { num: opts.num } : {}),
     error: probeErrorText(locale, p) || winHeadlessLastError?.error,
     needPassword,
     hint: p.available ? undefined : (needPassword
@@ -1627,8 +1921,8 @@ async function stopHeadlessNums(nums: Set<number>, locale?: string | null): Prom
   }
 
   await sleep(800);
-  const still = await actualHeadlessNums();
-  const stillRunning = [...still].filter((n) => findSocket(n));
+  // Only the requested numbers count: other pool displays are not a failed stop.
+  const stillRunning = [...nums].filter((n) => findSocket(n));
   return {
     ok: stillRunning.length === 0,
     available: stillRunning.length > 0,
@@ -1794,8 +2088,8 @@ function execFilePromise(cmd: string, args: string[], timeoutMs: number, env?: R
 
 let runSeq = 0;
 
-export async function run(cmd: string, opts: { prefer?: UeTarget; env?: Record<string, string>; locale?: string | null } = {}): Promise<RunResult> {
-  const resolved = await resolve(opts.prefer, true, opts.locale);
+export async function run(cmd: string, opts: { prefer?: UeTarget; env?: Record<string, string>; locale?: string | null; display?: number } = {}): Promise<RunResult> {
+  const resolved = await resolve(opts.prefer, true, opts.locale, opts.display !== undefined ? { displayNum: opts.display, apply: false } : {});
   if (!resolved.ok || !resolved.target) {
     return { ok: false, error: resolved.error || tr(opts.locale, "srv.error.resolve-failed"), hint: resolved.hint };
   }
@@ -2178,7 +2472,17 @@ export async function vncCreate(id: string | undefined, displayNum = envDisplayN
     const isSys = !!opts.sysPort;
     const sysHost = isSys ? (opts.sysHost && opts.sysHost.trim() ? opts.sysHost.trim() : "127.0.0.1") : "127.0.0.1";
     const ins = loadInstances();
-    const instId = id || (Object.keys(ins).length === 0 ? "default" : "v" + Date.now().toString(36));
+    // One live instance per display: a second "start" for the same screen reuses it
+    // instead of leaking another bridge/x11vnc pair.
+    if (!isSys) {
+      let dup: VncInstance | undefined;
+      for (const i of Object.values(ins)) {
+        if (!i.sys && i.displayNum === displayNum && pidAlive(i.bridgePid) && (await portListening(i.webPort))) { dup = i; break; }
+      }
+      if (dup) return dup;
+    }
+    const preferredId = displayNum === envDisplayNum() ? "default" : "d" + displayNum;
+    const instId = id || (ins[preferredId] ? "v" + Date.now().toString(36) : preferredId);
     // 防重复：同一外部/系统 VNC 目标（host:port）已有一个活桥 → 复用，别再加一个新实例
     if (isSys && opts.sysPort) {
       // find() callback can't be async (await in non-async arrow = ParseError,
@@ -2225,7 +2529,7 @@ export async function vncCreate(id: string | undefined, displayNum = envDisplayN
         rfbPort = envNumber("UI_ENV_VNC_PORT", 5900);
         await win.winVncEnsure(configDir); // 幂等：杀旧写 ini（随机密码）起新，pid 文件记录
       } else {
-        if (!findSocket(displayNum)) await ensureHeadless();
+        if (!findSocket(displayNum)) await ensureHeadless({ num: displayNum });
         // 随机 RFB 端口（5901-5999，避开 5900 gdm/桌面 x11vnc；portListening 防撞车）。
         // 不分配会以 -rfbport 0 启动 → x11vnc 不监听 TCP，noVNC 永远连不上。
         rfbPort = await pickFreePort(5901, 5999);
@@ -2574,12 +2878,14 @@ export async function vncList(): Promise<(VncInstance & { tcp: boolean; web: boo
   return live;
 }
 
-export async function vncStatus(): Promise<VncState & { instances: (VncInstance & { tcp: boolean; web: boolean })[] }> {
+export async function vncStatus(displayNum?: number): Promise<VncState & { instances: (VncInstance & { tcp: boolean; web: boolean })[] }> {
   const live = await vncList();
-  const def = live.find((i) => i.id === "default") || live[0];
+  const def = displayNum !== undefined
+    ? live.find((i) => !i.sys && i.displayNum === displayNum)
+    : (live.find((i) => i.id === "default") || live[0]);
   const noVncDir = findNoVncDir();
   return {
-    displayNum: def?.displayNum ?? envDisplayNum(),
+    displayNum: def?.displayNum ?? displayNum ?? envDisplayNum(),
     vncPort: def?.rfbPort ?? envNumber("UI_ENV_VNC_PORT", 5900),
     webPort: def?.webPort ?? vncWebPort(),
     tcpRunning: def?.tcp ?? false,
@@ -2597,7 +2903,7 @@ export async function vncAction(
   if (action === "start") {
     try {
       const inst = await vncCreate(opts.id, opts.displayNum);
-      const s = await vncStatus();
+      const s = await vncStatus(opts.displayNum);
       return { ...s, action, message: tr(opts.locale, "srv.vnc.ready", { id: inst.id, rfb: inst.rfbPort, web: inst.webPort, display: inst.displayNum }) };
     } catch (e) {
       const s = await vncStatus();
@@ -2606,10 +2912,10 @@ export async function vncAction(
   }
   if (action === "stop") {
     const r = await vncStop(opts.id, opts.locale);
-    const s = await vncStatus();
+    const s = await vncStatus(opts.displayNum);
     return { ...s, action, message: r.message };
   }
-  return { ...(await vncStatus()), action };
+  return { ...(await vncStatus(opts.displayNum)), action };
 }
 
 
@@ -2631,7 +2937,7 @@ export function findNoVncDir(): string | null {
 
 function stTmpAuth(num: number): string | null {
   try {
-    const base = envStr("UI_ENV_XAUTH_DIR", `/tmp/ui-env-${num}`);
+    const base = num === envDisplayNum() ? envStr("UI_ENV_XAUTH_DIR", `/tmp/ui-env-${num}`) : `/tmp/ui-env-${num}`;
     if (fs.existsSync(path.join(base, "Xauthority"))) return path.join(base, "Xauthority");
   } catch { /* ignore */ }
   return null;

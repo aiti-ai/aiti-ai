@@ -53,6 +53,40 @@ The Linux virtual display starts **picom** after the WM (falls back to compton/x
 - The dependency checker/installer includes `picom`.
 - `stopHeadless` also kills the compositor on that display.
 
+## Multiple virtual displays (Linux)
+
+Linux can run several independent Xvfb screens at once. The default screen keeps the existing
+behavior; extra screens come from a pool (`UI_ENV_DISPLAY_POOL`, default `200-207`, at most
+`UI_ENV_MAX_DISPLAYS` = 4) and each gets its own VNC instance on random ports.
+
+- **Panel**: the display-pool card lists every screen, its VNC ports and lease, and can create
+  or stop a screen.
+- **CLI**: `ui-env displays`, `eval "$(ui-env env --display 200)"`, `ui-env run --display 200 -- <cmd>`.
+- **One process, one screen** (MCP / tests): `~/.pi/bin/ui-env-wrap --display auto -- <cmd>`.
+  It acquires a display for the child, starts VNC, forwards stdio and releases the lease on exit.
+  Use `--keep` to leave the screen running for inspection.
+- **Per-session picker**: on a Linux pi-web instance, the composer toolbar gets a screen button.
+  The choice is stored per session; the host injects `DISPLAY`/`XAUTHORITY`/`DBUS_SESSION_BUS_ADDRESS`/
+  `XDG_RUNTIME_DIR` into that session's future bash commands and stdio MCP servers. Windows and
+  macOS never show the button, have no pool, and keep their single system desktop.
+
+Example MCP entry (generate it with `ui-env mcp-json --name chrome-devtools --display auto`):
+
+```json
+{
+  "mcpServers": {
+    "chrome-devtools": {
+      "command": "node",
+      "args": ["/home/<user>/.pi/bin/ui-env-wrap", "--display", "auto", "--label", "chrome-devtools",
+               "--", "npx", "-y", "chrome-devtools-mcp@latest", "--isolated"]
+    }
+  }
+}
+```
+
+Multi-display is Linux/X11 only. On Windows/macOS the pool APIs return `supported: false` and the
+session picker is not rendered at all.
+
 ## License
 
 MIT

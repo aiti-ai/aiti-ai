@@ -989,7 +989,7 @@ export default {
   },
 
   ui: {
-    clientImmediately: false, // [懒加载 v2] M1 已同步生产，懒化重启用
+    clientImmediately: true, // composer session-display picker must exist before the panel is opened
     // id 与 client 注册对齐（ui-env-toolbar——原 ui-env 为历史错位，M1 审计发现）
     toolbar: [{ id: "ui-env-toolbar", label: "i18n:uiEnv.open", title: "i18n:uiEnv.toolbarTitle", icon: "icons/monitor.svg" }],
     // aiti-float dock v3：停靠槽静态声明（懒扩展物化触发 + 静态入口；id 与 client 注册一致）
@@ -1095,6 +1095,12 @@ export default {
           wm: await m.wmStatus(),
           displayConfig: m.loadDisplayConfig(),
           randomDisplayFeature: m.featureEnabled("behavior.random-display"),
+          displays: await m.listDisplays().catch(() => []),
+          multiDisplay: {
+            supported: m.multiDisplaySupported(),
+            pool: m.displayPool(),
+            max: m.maxDisplays(),
+          },
         });
       }
 
@@ -1125,23 +1131,67 @@ export default {
         if (req.method === "POST") {
           const body = await parseBody(req);
           const act = String(body.action || "start");
-          if (act === "start") return json(await m.startHeadless(locale));
-          if (act === "stop") return json(await m.stopHeadless(locale));
+          const rawNum = body.num ?? body.display;
+          const num = rawNum === undefined || rawNum === null || rawNum === "" ? undefined : Number(rawNum);
+          if (num !== undefined && (!Number.isFinite(num) || num <= 0 || num > 65535)) {
+            return json({ ok: false, error: "invalid display number" }, 400);
+          }
+          if (act === "list") {
+            return json({ ok: true, supported: m.multiDisplaySupported(), displays: await m.listDisplays() });
+          }
+          if (act === "acquire") {
+            return json(await m.acquireDisplay({
+              label: body.label ? String(body.label) : undefined,
+              resolution: body.resolution ? String(body.resolution) : undefined,
+              pid: Number(body.pid) || undefined,
+              fresh: body.fresh === true,
+            }));
+          }
+          if (act === "release") {
+            const token = String(body.token || "");
+            if (num === undefined || !token) return json({ ok: false, error: "num and token are required" }, 400);
+            const r = await m.releaseDisplay(num, token, { stop: body.stop === true });
+            return json(r, r.ok ? 200 : 409);
+          }
+          if (act === "start") {
+            return json(await m.startHeadless(locale, {
+              num,
+              label: body.label ? String(body.label) : undefined,
+              resolution: body.resolution ? String(body.resolution) : undefined,
+            }));
+          }
+          if (act === "stop") {
+            if (num !== undefined) {
+              const r = await m.stopDisplay(num, { force: body.force === true, locale });
+              return json(r, r.ok ? 200 : 409);
+            }
+            return json(await m.stopHeadless(locale));
+          }
           if (act === "status") {
+            if (num !== undefined) {
+              const p = await m.probeDisplay(num);
+              return json({ ok: p.available, available: p.available, display: `:${num}`, error: m.localizeProbe(locale, p).error });
+            }
             const p = await m.probeAll(false);
-            return json({ ok: p.headless.available, available: p.headless.available, error: m.localizeProbe(locale, p.headless).error });
+            return json({ ok: p.headless.available, available: p.headless.available, error: m.localizeProbe(locale, p.headless).error, displays: await m.listDisplays() });
           }
           return json({ ok: false, error: tr(locale, "srv.api.action-headless") }, 400);
         }
         const p = await m.probeAll(false);
-        return json({ ok: p.headless.available, available: p.headless.available, error: m.localizeProbe(locale, p.headless).error });
+        return json({ ok: p.headless.available, available: p.headless.available, error: m.localizeProbe(locale, p.headless).error, displays: await m.listDisplays() });
       }
 
       if (action === "resolve") {
-        const prefer = (req.method === "POST" ? (await parseBody(req)).prefer : ctx.searchParams.get("prefer")) || undefined;
+        const body = req.method === "POST" ? await parseBody(req) : null;
+        const prefer = (body?.prefer ?? ctx.searchParams.get("prefer")) || undefined;
         const refresh = (req.method === "POST" ? false : ctx.searchParams.get("refresh") === "1");
         if (prefer && !["desktop", "headless"].includes(prefer)) return json({ ok: false, error: tr(locale, "srv.api.prefer-invalid") }, 400);
-        const r = await m.resolve(prefer as env.UeTarget | undefined, refresh, locale);
+        const rawDisplay = body?.display ?? ctx.searchParams.get("display");
+        const display = rawDisplay === undefined || rawDisplay === null || rawDisplay === "" ? undefined : Number(rawDisplay);
+        if (display !== undefined && (!Number.isFinite(display) || display <= 0 || display > 65535)) {
+          return json({ ok: false, error: "invalid display number" }, 400);
+        }
+        const r = await m.resolve(prefer as env.UeTarget | undefined, refresh, locale, display !== undefined ? { displayNum: display } : {});
         return json(r, r.ok ? 200 : 409);
       }
 
@@ -1149,7 +1199,11 @@ export default {
         const body = await parseBody(req);
         const cmd = String(body.cmd || "").trim();
         if (!cmd) return json({ ok: false, error: tr(locale, "srv.api.cmd-required") }, 400);
-        const r = await m.run(cmd, { prefer: body.prefer, env: body.env || undefined, locale });
+        const display = body.display === undefined || body.display === "" ? undefined : Number(body.display);
+        if (display !== undefined && (!Number.isFinite(display) || display <= 0 || display > 65535)) {
+          return json({ ok: false, error: "invalid display number" }, 400);
+        }
+        const r = await m.run(cmd, { prefer: body.prefer, env: body.env || undefined, locale, display });
         return json(r, r.ok ? 200 : 409);
       }
 
@@ -1217,10 +1271,21 @@ export default {
           "cache-control": "no-store",
           "set-cookie": `ui_env_vnc=${sess}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${Math.round(env.VNC_SESSION_TTL_MS / 1000)}`,
         };
-        // 返回目标实例的真随机令牌：URL 路径段 = token，代表该实例/端口（不落目标地址）。
-        // ?id=<实例id> 指定实例（缺省=默认/首个）；path 相对站点根（客户端补 basePath）。
-        const wantId = ctx.searchParams.get("id") || undefined;
-        const inst = wantId ? m.vncInstanceSync(wantId) : (m.vncInstances()[0] || null);
+        // Return the target instance's real random token: the URL path segment is the token that
+        // denotes that instance/port (the target address never enters the URL).
+        // ?id=<instance id> or POST {id, displayNum}; default = default/first instance.
+        const body = await parseBody(req);
+        const wantId = ctx.searchParams.get("id") || (body.id ? String(body.id) : undefined);
+        const rawDisplay = body.displayNum ?? ctx.searchParams.get("displayNum");
+        const wantDisplay = rawDisplay === undefined || rawDisplay === null || rawDisplay === "" ? undefined : Number(rawDisplay);
+        const inst = wantId
+          ? m.vncInstanceSync(wantId)
+          : (wantDisplay !== undefined
+            ? (m.vncInstances().find((i) => !i.sys && i.displayNum === wantDisplay) || null)
+            : (m.vncInstances()[0] || null));
+        if (!inst && wantDisplay !== undefined) {
+          return json({ ok: false, error: "no VNC instance for display", hint: `POST /vnc {action:"start", displayNum:${wantDisplay}} first` }, 409);
+        }
         const token = inst?.token || "";
         // 统一前缀：查看页与 WS 都在 <token>/ 实例前缀下（页内相对资源自动同前缀，路由零歧义）
         const wsPath = "aiti-ui-env/vnc/" + token + "/ws";
@@ -1445,6 +1510,8 @@ export default {
               return { content: [{ type: "text", text: JSON.stringify({
                 mode, modeLabel: env.MODES.find((x) => x.id === mode)?.label,
                 desktop: r.desktop, headless: r.headless, vnc: { url: vnc.webUrl, tcp: vnc.tcpRunning, web: vnc.webRunning },
+                displays: await m.listDisplays().catch(() => []),
+                multiDisplay: { supported: m.multiDisplaySupported(), pool: m.displayPool(), max: m.maxDisplays() },
                 install: await m.installStatus().catch(() => null),
               }, null, 2) }] };
             },
@@ -1472,11 +1539,13 @@ export default {
             parameters: {
               type: "object", properties: {
                 prefer: { type: "string", enum: ["desktop", "headless"], description: "本次单次覆盖目标屏（可选；缺省按当前模式裁决）" },
+                display: { type: "number", description: "指定虚拟屏号（Linux，如 200）；指定时只返回该屏 env，不改全局默认" },
               },
             },
             async execute(_id, params) {
               const prefer = (params as any).prefer;
-              const r = await m.resolve(prefer, true);
+              const display = Number((params as any).display) || undefined;
+              const r = await m.resolve(prefer, true, undefined, display !== undefined ? { displayNum: display } : {});
               const out = {
                 ok: r.ok, mode: r.mode, target: r.target, rationale: r.rationale,
                 warnings: r.warnings, hint: r.hint, error: r.error,
@@ -1493,10 +1562,12 @@ export default {
               type: "object", properties: {
                 cmd: { type: "string", description: "要运行的完整 shell 命令" },
                 prefer: { type: "string", enum: ["desktop", "headless"], description: "本此单次覆盖目标屏（可选）" },
+                display: { type: "number", description: "指定虚拟屏号（Linux，如 200）" },
               }, required: ["cmd"],
             },
             async execute(_id, params) {
-              const r = await m.run(String((params as any).cmd), { prefer: (params as any).prefer });
+              const display = Number((params as any).display) || undefined;
+              const r = await m.run(String((params as any).cmd), { prefer: (params as any).prefer, display });
               if (!r.ok) return { content: [{ type: "text", text: JSON.stringify({ ok: false, error: r.error, hint: r.hint }, null, 2) }] };
               delete (r as any).env; // 避免巨大回显
               return { content: [{ type: "text", text: JSON.stringify({
@@ -1508,30 +1579,42 @@ export default {
           {
             name: "ui_env_headless",
             label: "ui_env_headless",
-            description: "启动/停止/查询无头虚拟屏。Linux: Xvfb+openbox+dbus+AT-SPI；Windows: 虚拟显示驱动 + 自管便携 VNC server（仅回环 + 用户设定密码，免管理员）：首次需 password 参数（向用户询问 1~8 位密码）；macOS: 屏幕共享 VNC server（诚实降级：GUI 仍落控制台桌面，5900 桥接查看；免密 sudo 可自动开）。action=start 拉起（幂等，已在跑则返回就绪）；action=stop 停止（仅停本扩展自管进程，不碰真实桌面/用户服务）；action=status 只查。",
+            description: "启动/停止/查询无头虚拟屏。Linux: Xvfb+openbox+dbus+AT-SPI，可指定 display（多虚拟屏）；Windows: 虚拟显示驱动 + 自管便携 VNC server（仅回环 + 用户设定密码，免管理员）：首次需 password 参数（向用户询问 1~8 位密码）；macOS: 屏幕共享 VNC server（诚实降级：GUI 仍落控制台桌面，5900 桥接查看；免密 sudo 可自动开）。action=list 列出显示池（Linux）；action=start 拉起（幂等，已在跑则返回就绪）；action=stop 停止（带 display 只停该屏；不带则保持旧语义停全部；仅停本扩展自管进程，不碰真实桌面/用户服务）；action=status 只查（带 display 查该屏）。",
             parameters: {
               type: "object", properties: {
-                action: { type: "string", enum: ["start", "stop", "status"], description: "操作（默认 start）" },
+                action: { type: "string", enum: ["list", "start", "stop", "status"], description: "操作（默认 start）" },
+                display: { type: "number", description: "虚拟屏号（Linux，如 200）；start 时缺省用默认屏/池内空号" },
+                label: { type: "string", description: "显示池标签（如 test-1）" },
+                resolution: { type: "string", description: "分辨率（如 1920x1080x24）" },
+                force: { type: "boolean", description: "stop 时强制停止有活租约的屏" },
                 password: { type: "string", description: "VNC 密码（1~8 位，仅 Windows 自管 winvnc 用；首次启动必填：先向用户询问再带此参数重试）" },
               },
             },
             async execute(_id, params) {
               const act = (params as any).action || "start";
               const p = params as any;
+              const display = Number(p.display) || undefined;
+              if (act === "list") {
+                return { content: [{ type: "text", text: JSON.stringify({ supported: m.multiDisplaySupported(), pool: m.displayPool(), max: m.maxDisplays(), displays: await m.listDisplays() }, null, 2) }] };
+              }
               if (act === "status") {
+                if (display !== undefined) {
+                  const pr = await m.probeDisplay(display);
+                  return { content: [{ type: "text", text: JSON.stringify({ display: `:${display}`, available: pr.available, error: pr.error || null, passwordSet: !!m.vncPassword() }, null, 2) }] };
+                }
                 const pr = await m.probeAll(false);
-                return { content: [{ type: "text", text: JSON.stringify({ available: pr.headless.available, error: pr.headless.error || null, passwordSet: !!m.vncPassword() }, null, 2) }] };
+                return { content: [{ type: "text", text: JSON.stringify({ available: pr.headless.available, error: pr.headless.error || null, passwordSet: !!m.vncPassword(), displays: await m.listDisplays() }, null, 2) }] };
               }
               if (act === "stop") {
-                const r = await m.stopHeadless();
-                return { content: [{ type: "text", text: JSON.stringify({ ok: r.ok, available: r.available, stopped: r.stopped, note: r.note }, null, 2) }] };
+                const r = display !== undefined ? await m.stopDisplay(display, { force: !!p.force }) : await m.stopHeadless();
+                return { content: [{ type: "text", text: JSON.stringify({ ok: r.ok, available: (r as any).available, stopped: r.stopped, note: (r as any).note, error: (r as any).error || null }, null, 2) }] };
               }
               if (p.password) {
                 const s = await m.setVncPassword(String(p.password));
                 if (!s.ok) return { content: [{ type: "text", text: JSON.stringify({ ok: false, passwordError: s.error }, null, 2) }], isError: true };
               }
-              const r = await m.startHeadless();
-              return { content: [{ type: "text", text: JSON.stringify({ ok: r.ok, available: r.available, error: r.error || null, needPassword: r.needPassword || false, hint: r.hint || null }, null, 2) }] };
+              const r = await m.startHeadless(undefined, { num: display, label: p.label ? String(p.label) : undefined, resolution: p.resolution ? String(p.resolution) : undefined });
+              return { content: [{ type: "text", text: JSON.stringify({ ok: r.ok, available: r.available, num: r.num ?? display ?? null, error: r.error || null, needPassword: r.needPassword || false, hint: r.hint || null }, null, 2) }] };
             },
           },
           {
@@ -1568,12 +1651,12 @@ export default {
           {
             name: "ui_env_vnc",
             label: "ui_env_vnc",
-            description: "VNC-on-web 管理（多实例，随机端口）。action：start（默认/指定实例，首实例 id=default，重复 start 自动开新实例）、list（实例列表）、stop {id}（停指定实例，缺省停默认）、status、reset-password {password, id?}（重设 VNC 密码：Windows=自管 winvnc ini + 系统版 UltraVNC/TightVNC 注册表，Linux=x11vnc -rfbauth / ~/.vnc/passwd；id 缺省自动选）。端口每次启动随机分配（避免与桌面/其他服务冲突）。macOS 无自管 server：start 自动桥接系统屏幕共享（127.0.0.1:5900，RFB 认证=mac 账号密码，noVNC 凭据层输入）。浏览器经 pi-web 站点 middleware 代理查看（无新端口/域名；URL 零凭据，认证=30min HttpOnly cookie，需先经 🖥️ 面板打开建立）。",
+            description: "VNC-on-web 管理（每块虚拟屏一个实例，随机端口）。action：start（默认屏或 displayNum 指定屏；同一屏已实例存活则复用）、list（实例列表）、stop {id}（停指定实例，缺省停默认）、status、reset-password {password, id?}（重设 VNC 密码：Windows=自管 winvnc ini + 系统版 UltraVNC/TightVNC 注册表，Linux=x11vnc -rfbauth / ~/.vnc/passwd；id 缺省自动选）。端口每次启动随机分配（避免与桌面/其他服务冲突）。macOS 无自管 server：start 自动桥接系统屏幕共享（127.0.0.1:5900，RFB 认证=mac 账号密码，noVNC 凭据层输入）。浏览器经 pi-web 站点 middleware 代理查看（无新端口/域名；URL 零凭据，认证=30min HttpOnly cookie，需先经 🖥️ 面板打开建立）。",
             parameters: {
               type: "object", properties: {
                 action: { type: "string", enum: ["start", "stop", "list", "status", "reset-password"], description: "操作（默认 status）；reset-password = 重设 VNC 密码（自管 winvnc / 系统 VNC server）" },
                 id: { type: "string", description: "实例 id（stop 用；缺省停默认实例）。reset-password 时 = 系统 VNC 条目 id（先 sys-scan 拿，如 sys-1234）" },
-                displayNum: { type: "number", description: "服务哪个虚拟屏号（可选，默认 99）" },
+                displayNum: { type: "number", description: "服务哪个虚拟屏号（Linux，可选；缺省默认屏）" },
                 password: { type: "string", description: "VNC 密码（1~8 位，仅 Windows 自管 winvnc 用；首次 start 必填：先向用户询问再带此参数重试）" },
               },
             },
@@ -1594,7 +1677,9 @@ export default {
               if (act === "list") r = await m.vncList();
               else r = await m.vncAction(act as "start" | "stop" | "status", { id: p.id ? String(p.id) : undefined, displayNum: p.displayNum ? Number(p.displayNum) : undefined });
               const insts = Array.isArray(r) ? r : (r.instances || []);
-              const def = insts.find((i: any) => i.id === "default") || insts[0];
+              const wantedDisplay = p.displayNum ? Number(p.displayNum) : undefined;
+              const def = (wantedDisplay !== undefined ? insts.find((i: any) => !i.sys && i.displayNum === wantedDisplay) : null)
+                || insts.find((i: any) => i.id === "default") || insts[0];
               const token = def?.token || "";
               return { content: [{ type: "text", text: JSON.stringify({
                 action: act,
