@@ -39,6 +39,7 @@ import {
   preferUserPowerShellExtension,
 } from "./project-command-env.ts";
 import { disableConflictingExtensions, dropAitiBridgeConnectorExtension } from "./ext-conflicts.ts";
+import { sessionDisplayEnvironment } from "./session-display.ts";
 import { queryProviderQuotaSnapshot } from "./session/provider-quota.ts";
 import { cacheSessionPath, catalogFirstMessage, getLatestModelChange, invalidateSessionListCache, invalidateSessionManagerCache, invalidateSessionPathCache, openSessionManager, readLatestSessionEntryId, readSessionHeaderAsync, resolveSessionPath } from "./session-reader.ts";
 import { expandSessionReferences, resolveSessionReferenceForSend } from "./session-reference.ts";
@@ -1157,9 +1158,10 @@ async function startReservedRpcSession(
     const exactSystemPromptExtension = createExactSystemPromptExtension(() => exactSystemPromptRef.current?.());
     // codemode, tool-search, and mcp, as the pi CLI loads them, and the host that decides
     // which MCP servers the session connects (ADR 0006).
+    const displayEnvironment = () => sessionDisplayEnvironment(agentDir, sessionManager.getSessionId());
     const builtins = subagentResources || chatOnly || sideChatTools
       ? undefined
-      : await createPiWebBuiltinExtensions({ agentDir });
+      : await createPiWebBuiltinExtensions({ agentDir, displayEnvironment });
     const subagentCodemode = subagentResources?.codemode
       ? await createSubagentCodemodeExtension({
           agentDir,
@@ -1232,6 +1234,7 @@ async function startReservedRpcSession(
               createProjectCommandBashExtension({
                 cwd: sessionCwd,
                 settings: settingsManager,
+                displayEnvironment,
               }),
               createProjectCommandPowerShellExtension({ cwd: sessionCwd }),
               createSubagentExtension(

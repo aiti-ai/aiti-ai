@@ -3,6 +3,7 @@ import type { McpConfigFieldRef } from "./api-types.ts";
 import { findWebPasswordField, resolvedConfigValues, WEB_PASSWORD_VARIABLE, type McpResolvedConfigValue } from "./mcp-config-values.ts";
 import type { PiSdkInternals } from "./pi-sdk-internals.ts";
 import { sanitizeProjectCommandEnvironment } from "./project-command-env.ts";
+import { applyDisplayEnvironment } from "./session-display.ts";
 
 // The resolved-value walk and the PI_WEB_PASSWORD rule are client-safe (`lib/mcp-config-values.ts`).
 export { findWebPasswordField, resolvedConfigValues, WEB_PASSWORD_VARIABLE, type McpResolvedConfigValue };
@@ -22,6 +23,8 @@ type ConfigValueInternals = Pick<PiSdkInternals, "getConfigValueEnvVarNames" | "
 export interface PiWebMcpTransportOptions {
   /** Environment stdio servers start from, before sanitizing. Defaults to `process.env` at connect time. */
   baseEnvironment?: NodeJS.ProcessEnv;
+  /** Per-session display keys (Linux virtual screens); evaluated when a server connects. */
+  displayEnvironment?: () => Record<string, string>;
   platform?: NodeJS.Platform;
 }
 
@@ -94,7 +97,11 @@ export function createPiWebMcpTransportFactory(
     }
     return new internals.StdioTransport({
       ...stdioOptions,
-      env: serverEnvironment(options.baseEnvironment ?? process.env, configured, platform),
+      env: serverEnvironment(
+        applyDisplayEnvironment(options.baseEnvironment ?? process.env, options.displayEnvironment?.()),
+        configured,
+        platform,
+      ),
       inheritEnv: false,
     });
   };

@@ -7,7 +7,7 @@
  * 用法：node tools/deploy.mjs
  * 生效：POST /api/extensions/reload（或重启 pi-web）；client no-store 刷新页面即新
  */
-import { cpSync, rmSync, mkdirSync, copyFileSync, existsSync, readFileSync, writeFileSync, statSync } from "node:fs";
+import { cpSync, rmSync, mkdirSync, copyFileSync, chmodSync, existsSync, readFileSync, writeFileSync, statSync } from "node:fs";
 import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { homedir } from "node:os";
@@ -15,6 +15,7 @@ import { execSync } from "node:child_process";
 import { deployCommit } from "@aiti-ai/ext-shared/deploy-commit";
 
 import { deployTrees, prodExtensionsRepo, prodWebRoot, devWebRoot } from "@aiti-ai/ext-shared/deploy-target";
+import { piRoot } from "@aiti-ai/ext-shared/paths";
 
 // client TS 残留检查（.mjs 里是合法 JS 语法检查不报、运行时必炸；FAIL 即部署失败）
 {
@@ -246,6 +247,19 @@ try {
   syncExtIconsForEntry(import.meta.url, { log: (m) => console.log("[deploy] " + m) });
 } catch (e) {
   console.log("[deploy] icon sync skipped: " + (e && e.message ? e.message : String(e)));
+}
+
+// Stable wrapper for MCP/stdio processes: independent of which instance (prod/dev)
+// deployed it, so `mcp.json` can point at one path.
+try {
+  const binDir = resolve(piRoot(), "bin");
+  mkdirSync(binDir, { recursive: true });
+  const wrapper = resolve(binDir, "ui-env-wrap");
+  copyFileSync(resolve(root, "scripts", "ui-env-wrap.mjs"), wrapper);
+  chmodSync(wrapper, 0o755);
+  console.log("[deploy] ui-env-wrap → " + wrapper);
+} catch (e) {
+  console.log("[deploy] ui-env-wrap install skipped: " + (e && e.message ? e.message : String(e)));
 }
 
 deployCommit({ repo: extRepo, name: "aiti-ui-env", paths: ["aiti-ui-env"], log: (m) => console.log("[deploy] " + m) });
