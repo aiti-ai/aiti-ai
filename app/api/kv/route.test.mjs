@@ -70,6 +70,7 @@ test("the route refuses bad categories, bodies and cross-origin callers", async 
   assert.equal((await get()).status, 400);
   assert.equal((await post({ category: "route.test" }, { host: "localhost" })).status, 415);
   assert.equal((await post("{not json")).status, 400);
+  assert.equal((await post("x".repeat(1024 * 1024 + 10))).status, 413);
   assert.equal((await post({ category: "route.test", ops: [] })).status, 400);
   const untrusted = await POST(new Request("http://localhost/api/kv", {
     method: "POST",

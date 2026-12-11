@@ -137,7 +137,15 @@ export function kvValueBytes(value: unknown): number {
 function normalizeValues(raw: unknown): Record<string, unknown> {
   const values: Record<string, unknown> = {};
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return values;
+  let accepted = 0;
   for (const [key, value] of Object.entries(raw as Record<string, unknown>)) {
+    // A counter, not Object.keys(values).length: a hand-edited file can carry
+    // far more entries than the cap, and re-listing the accepted keys per
+    // iteration would allocate that array once per entry.
+    if (accepted >= KV_MAX_KEYS) {
+      console.warn(`[pi-web] kv category has more than ${KV_MAX_KEYS} keys; the rest are dropped`);
+      break;
+    }
     if (HAZARDOUS_KEYS.has(key) || key.length === 0 || key.length > KV_MAX_KEY_LENGTH) continue;
     try {
       kvValueBytes(value);
@@ -146,6 +154,7 @@ function normalizeValues(raw: unknown): Record<string, unknown> {
       continue;
     }
     values[key] = value;
+    accepted++;
   }
   return values;
 }
