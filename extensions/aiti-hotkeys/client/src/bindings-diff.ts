@@ -14,6 +14,8 @@ export interface EffectiveBinding {
   signature: string;
   source: string;
   block?: boolean;
+  /** The binding's own `when` clause (absent = always). */
+  when?: string;
 }
 
 export interface UserBindingLike {

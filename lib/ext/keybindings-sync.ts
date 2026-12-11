@@ -19,6 +19,31 @@ import type { KeybindingsDocument } from "../keybindings-shared.ts";
 
 let loaded = false;
 /**
+ * Same-browser, cross-tab channel: a save in one tab applies in every other tab
+ * of this browser at once. Other browsers/profiles still pick the file up on
+ * their next load (a server-side broadcast is the remaining step).
+ */
+const CHANNEL_NAME = "pi-web:keybindings";
+let channel: BroadcastChannel | null = null;
+
+function openChannel(): BroadcastChannel | null {
+  if (channel) return channel;
+  if (typeof BroadcastChannel !== "function") return null;
+  try {
+    channel = new BroadcastChannel(CHANNEL_NAME);
+    channel.onmessage = (event: MessageEvent) => {
+      const data = event.data as { enabled?: boolean; bindings?: UserBindingDeclaration[] } | null;
+      if (!data || !Array.isArray(data.bindings)) return;
+      setKeybindingSources({ user: data.bindings });
+      setKeybindingsEnabled(data.enabled !== false);
+    };
+    return channel;
+  } catch {
+    channel = null;
+    return null;
+  }
+}
+/**
  * Bumped whenever a save starts. A load that was already in flight when the
  * user saved must not apply its older answer and silently drop the edit (the
  * boot-time read can land after the panel's first save).
@@ -57,6 +82,7 @@ export async function loadUserKeybindings(): Promise<KeybindingsLoadResult> {
     setKeybindingSources({ user: bindings });
     setKeybindingsEnabled(enabled);
     loaded = true;
+    openChannel();
     return { ok: true, enabled, bindings };
   } catch (error) {
     return { ok: false, error: error instanceof Error ? error.message : String(error), enabled: true, bindings: [] };
@@ -90,6 +116,7 @@ export async function saveUserKeybindings(doc: KeybindingsDocument): Promise<Key
     setKeybindingSources({ user: bindings });
     setKeybindingsEnabled(payload.enabled !== false);
     loaded = true;
+    openChannel()?.postMessage({ enabled: payload.enabled !== false, bindings });
     return { ok: true };
   } catch (error) {
     return { ok: false, error: error instanceof Error ? error.message : String(error) };
