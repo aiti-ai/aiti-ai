@@ -12265,23 +12265,47 @@
     ctx.dBody.appendChild(ctx.preview);
     ctx.checks = el("div", { class: "dbg-checks" });
     ctx.checkDefs = [
-      ["text", t("Text")],
-      ["computed", t("Styles")],
-      ["attrs", t("Attributes")],
-      ["xpath", t("Locate")],
-      ["framework", t("Framework / file location")]
+      ["text", t("Text"), "text", true],
+      ["html", "HTML", "html", false],
+      ["computed", t("Styles"), "computed", false],
+      ["attrs", t("Attributes"), "attributes", true],
+      ["xpath", t("Locate"), "xpath", true],
+      ["framework", t("Framework / file location"), "framework", true]
     ];
     ctx.checkBoxes = {};
+    var PICK_PREFS_KEY = "aiti-pick-prefs-launcher";
+    var pickPrefs = (function() {
+      try {
+        var raw = localStorage.getItem(PICK_PREFS_KEY);
+        return raw ? JSON.parse(raw) : {};
+      } catch (e) {
+        return {};
+      }
+    })();
     ctx.checkDefs.forEach(function(c) {
       var label = el("label", {}, []);
       var box = el("input", { type: "checkbox" });
-      box.checked = true;
+      box.checked = pickPrefs[c[2]] !== void 0 ? !!pickPrefs[c[2]] : !!c[3];
+      box.addEventListener("change", function() {
+        try {
+          pickPrefs[c[2]] = box.checked;
+          localStorage.setItem(PICK_PREFS_KEY, JSON.stringify(pickPrefs));
+        } catch (e) {
+        }
+      });
       ctx.checkBoxes[c[0]] = box;
       label.appendChild(box);
       label.appendChild(document.createTextNode(c[1]));
       ctx.checks.appendChild(label);
     });
     ctx.dBody.appendChild(ctx.checks);
+    ctx.pickInclude = function() {
+      var map = {};
+      ctx.checkDefs.forEach(function(c) {
+        map[c[2]] = !!ctx.checkBoxes[c[0]].checked;
+      });
+      return map;
+    };
     ctx.dFoot = el("div", { class: "dbg-dialog-foot" });
     ctx.dCancel = el("button", { class: "dbg-ghost" }, [t("Cancel")]);
     ctx.dSend = el("button", { class: "dbg-primary" }, [t("Send to AI")]);
@@ -12306,7 +12330,12 @@
       } catch (e) {
       }
       try {
-        ctx.picksAddElement(ctx.enrichElPayload ? ctx.enrichElPayload(ctx.lastPayload) : ctx.lastPayload);
+        var _pl = ctx.lastPayload;
+        try {
+          _pl.include = ctx.pickInclude ? ctx.pickInclude() : _pl.include;
+        } catch (e) {
+        }
+        ctx.picksAddElement(ctx.enrichElPayload ? ctx.enrichElPayload(_pl) : _pl);
       } catch (e) {
         ctx.postToAi({ type: "dbg_ai_element", _selfAttrib: false, payload: ctx.lastPayload });
       }
