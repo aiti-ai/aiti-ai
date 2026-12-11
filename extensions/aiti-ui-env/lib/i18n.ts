@@ -333,6 +333,7 @@ const en: Record<string, string> = {
   "展开/收起": "Expand/collapse",
   "虚拟屏": "Virtual displays",
   "系统屏": "System screen",
+  "子进程/跨重启会话：重启后生效": "Subprocess/detached session: takes effect after a restart",
   "启动": "Start",
   "默认": "default",
   "有活租约：先释放租约或强制停止": "Active lease: release it first, or force-stop",

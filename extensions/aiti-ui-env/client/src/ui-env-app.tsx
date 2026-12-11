@@ -1218,19 +1218,28 @@ export function SessionDisplayPicker(props: { sessionId?: string | null; isMobil
   const [current, setCurrent] = useState<"default" | number>("default");
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
+  const [delayed, setDelayed] = useState(false);
   const btnRef = useRef<HTMLButtonElement | null>(null);
   const [pos, setPos] = useState<{ left: number; bottom: number } | null>(null);
 
   async function load() {
     if (!sessionId) return;
     try {
-      const [hostRes, statusRes] = await Promise.all([
+      const [hostRes, statusRes, hostingRes] = await Promise.all([
         fetch(apiUrl(`/api/sessions/${encodeURIComponent(sessionId)}/display`), { cache: "no-store" }),
         fetch(api("/api/extensions/aiti-ui-env/status?refresh=1"), { cache: "no-store" }),
+        fetch(apiUrl(`/api/sessions/${encodeURIComponent(sessionId)}/hosting`), { cache: "no-store" }).catch(() => null),
       ]);
       const host = await hostRes.json().catch(() => null);
       const status = await statusRes.json().catch(() => null);
-      const ok = status?.multiDisplay?.supported === true && host?.supported !== false;
+      const hosting = hostingRes ? await hostingRes.json().catch(() => null) : null;
+      const hostingMode = hosting?.mode ?? hosting?.nextStartMode;
+      // External/TUI sessions have their own spawn path; hide the picker rather than
+      // offer a no-op. Pi subprocess/detached sessions are supported, but their env is
+      // fixed at spawn time, so a change there applies after the session restarts.
+      const injectable = !hosting || (hosting.agent === "pi" && !["external", "tui-bridge"].includes(String(hostingMode)));
+      const ok = injectable && status?.multiDisplay?.supported === true && host?.supported !== false;
+      setDelayed(["subprocess", "subprocess-detached"].includes(String(hostingMode)));
       setSupported(ok);
       if (!ok) return;
       setDisplays(Array.isArray(status?.displays) ? status.displays : []);
@@ -1323,6 +1332,7 @@ export function SessionDisplayPicker(props: { sessionId?: string | null; isMobil
             </button>
             {err ? <div style={{ fontSize: 10, color: C.bad, padding: "4px 6px" }}>{err}</div> : null}
             <div style={{ fontSize: 9.5, color: C.dim, padding: "5px 6px 2px", lineHeight: 1.45 }}>{t("对之后启动的 bash / MCP 生效；已打开的浏览器不迁移")}</div>
+            {delayed ? <div style={{ fontSize: 9.5, color: C.warn, padding: "0 6px 3px", lineHeight: 1.45 }}>{t("子进程/跨重启会话：重启后生效")}</div> : null}
           </div>
         </>
       ) : null}

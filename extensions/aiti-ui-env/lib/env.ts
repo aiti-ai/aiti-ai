@@ -554,10 +554,12 @@ async function probeHeadlessRaw(num = envDisplayNum()): Promise<ProbeInfo> {
   // VNC layer: match instances by display; the default screen keeps the legacy "first instance" behaviour.
   const insts = vncInstances();
   const inst = insts.find((i) => !i.sys && i.displayNum === num) || (num === envDisplayNum() ? insts[0] : undefined);
-  const vncPort = inst ? inst.rfbPort : envNumber("UI_ENV_VNC_PORT", 5900);
-  const webPort = inst ? inst.webPort : vncWebPort();
-  const [tcp, web] = await Promise.all([portListening(vncPort), portListening(webPort)]);
-  info.vnc = { tcp, web, tcpPort: vncPort, webPort };
+  const vncPort = inst ? inst.rfbPort : (num === envDisplayNum() ? envNumber("UI_ENV_VNC_PORT", 5900) : 0);
+  const webPort = inst ? inst.webPort : (num === envDisplayNum() ? vncWebPort() : 0);
+  const [tcp, web] = vncPort > 0
+    ? await Promise.all([portListening(vncPort), portListening(webPort)])
+    : [false, false];
+  info.vnc = { tcp, web, ...(vncPort > 0 ? { tcpPort: vncPort, webPort } : {}) };
   // VNC started by this extension is loopback + passwordless, so the handshake goes all the
   // way to ServerInit; a system VNC with a password stops at auth-required (still fine: the
   // virtual display itself is what makes headless available on Linux).
@@ -1142,13 +1144,18 @@ export function buildEnv(target: UeTarget, probes: { desktop: ProbeInfo; headles
       env.NO_AT_BRIDGE = "0";
     }
     if (featureEnabled("behavior.vnc")) {
-      // 多实例感知：注入当前默认实例的随机端口（注册表空时回退固定端口兼容旧场景）
-      const insts = vncInstances();
       // Match this display; with no explicit display keep the legacy first-instance behavior.
+      const insts = vncInstances();
       const inst = insts.find((i) => !i.sys && i.displayNum === num) || (opts.displayNum ? undefined : insts[0]);
-      env.UI_ENV_VNC_PORT = String(inst ? inst.rfbPort : envNumber("UI_ENV_VNC_PORT", 5900));
-      env.UI_ENV_VNC_WEB_PORT = String(inst ? inst.webPort : vncWebPort());
+      if (inst) {
+        env.UI_ENV_VNC_PORT = String(inst.rfbPort);
+        env.UI_ENV_VNC_WEB_PORT = String(inst.webPort);
+      } else if (opts.displayNum === undefined) {
+        env.UI_ENV_VNC_PORT = String(envNumber("UI_ENV_VNC_PORT", 5900));
+        env.UI_ENV_VNC_WEB_PORT = String(vncWebPort());
+      }
     }
+    env.UI_ENV_DISPLAY_NUM = String(num);
     env.GDK_BACKEND = "x11";
     env.WAYLAND_DISPLAY = ""; // 清残留
   } else {
