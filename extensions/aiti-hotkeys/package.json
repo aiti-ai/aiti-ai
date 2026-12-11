@@ -37,6 +37,12 @@
         "title": "i18n:kb.openModelSelector"
       },
       {
+        "command": "composer.compact",
+        "key": "mod+alt+c",
+        "when": "!terminalFocus && !dialogOpen",
+        "title": "i18n:kb.compactContext"
+      },
+      {
         "command": "ext.aiti-hotkeys.help",
         "key": "mod+/",
         "when": "!dialogOpen",

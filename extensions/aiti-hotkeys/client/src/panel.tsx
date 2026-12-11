@@ -52,6 +52,8 @@ interface KeybindingsServiceLike {
   save(doc: { version: 1; enabled: boolean; bindings: UserBindingLike[] }): Promise<{ ok: boolean; error?: string; errors?: string[] }>;
   load(): Promise<unknown>;
   preview(spec: string): string | null;
+  /** The chords the command ships with (user layer excluded). */
+  defaults?(command: string): string[];
   /** Resolves a candidate user layer without applying it. */
   previewBindings(bindings: UserBindingLike[]): EffectiveBinding[];
 }
@@ -369,11 +371,13 @@ function PanelBody() {
     const next = doc.bindings.filter((binding) => binding.command !== command && binding.command !== `-${command}`);
     const newSignature = kb?.preview(spec) ?? spec;
     // The shipped default on another chord must stop firing, or the action would
-    // answer to both keys ("change" means move, as in VS Code's editor).
-    const defaults = (snapshot?.bindings ?? []).filter((binding) => binding.command === command && binding.source !== "user");
-    for (const binding of defaults) {
-      if (binding.signature === newSignature) continue;
-      next.push({ command: `-${command}`, [platform]: specFor(binding.signature) } as UserBindingLike);
+    // answer to both keys ("change" means move, as in VS Code's editor). The host
+    // resolves the default layer, so a panel opened before the manifest arrived
+    // still writes the removal.
+    const defaults = kb?.defaults?.(command) ?? [];
+    for (const signature of defaults) {
+      if (signature === newSignature) continue;
+      next.push({ command: `-${command}`, [platform]: specFor(signature) } as UserBindingLike);
     }
     next.push({ command, key: spec });
     void save(next);
