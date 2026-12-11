@@ -171,12 +171,16 @@ RUN node -e "const fs=require('fs');const f='/opt/aiti/bridge/package.json';cons
 COPY docker/entrypoint.sh /usr/local/bin/entrypoint.sh
 RUN chmod +x /usr/local/bin/entrypoint.sh
 
+# pi-web's built-in terminal starts $SHELL and falls back to /bin/sh (lib/terminal-manager.ts).
+# A container has no login and no service manager exports SHELL, so on this ubuntu base /bin/sh
+# (dash) would win — no history, no tab completion, no [[ ]].
 ENV PI_WEB_EXTENSIONS_DIR=/opt/aiti/extensions \
     PI_WEB_DATA_DIR=/opt/aiti/data \
     PI_CODING_AGENT_DIR=/opt/aiti/agent \
     AITI_PHASES=piweb,bridge \
     AITI_PIWEB_PORT=30141 \
-    LANG=zh_CN.UTF-8
+    LANG=zh_CN.UTF-8 \
+    SHELL=/bin/bash
 
 # Layer marker: entrypoint/full probe the mode from this (design §3.3 MODE)
 RUN touch /opt/aiti/.aiti-core
