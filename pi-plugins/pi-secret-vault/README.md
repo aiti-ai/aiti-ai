@@ -50,7 +50,7 @@ Takes effect in new sessions. Recommended: install **one** of mask/vault globall
 | `/vault import-env [--project]` | Scan this process environment for secret-named variables. |
 | `/vault list [--global|--project]` | Aliases + metadata, zero values. |
 | `/vault get <alias>` | Mount an alias and print only its token. |
-| `/vault reveal <alias>` | Dialog + clipboard only — never printed into the transcript. |
+| `/vault reveal <alias>` / `<rsec_token>` | Dialog + clipboard only — never printed into the transcript. A session token works too, so an auto-detected value the model only saw as `rsec_…` stays recoverable. |
 | `/vault remove <alias>` | Delete (confirmation required); the mounted token is invalidated. |
 | `/vault forget` | Unmount all vault aliases for this session (tokens become guarded). |
 | `/vault scope` / `mode` / `lock` / `unlock` / `status` | Storage paths, unlock mode (keyfile), lock state, counts. |
@@ -86,20 +86,23 @@ package owns it in a given session.
 
 ## Looking up a masked value
 
-`rsec_<hash8>` in the chat is a placeholder, not the password. Two ways back to the value:
+`rsec_<hash8>` in the chat is a placeholder, not the password. Three ways back to the value:
 
-1. **Search the token in the pi-web vault dialog** (companion extension `aiti-secret-vault`): copy the token
+1. **`/vault reveal <rsec_token>`** in the TUI: a token mounted in this session (vault alias or auto-detected
+   value) opens the same dialog + clipboard, never the transcript. This is the direct path for values the
+   model read from a file/tool output and that were never given an alias.
+2. **Search the token in the pi-web vault dialog** (companion extension `aiti-secret-vault`): copy the token
    from the chat — the whole line works, the search extracts the `rsec_` fragment — and paste it into the
    search box. Tokens are derived from the alias (`fnv1a("vault:"+alias)`), so a token search equals an
    alias search; the row's **Reveal** shows the plaintext. Session-scoped placeholders (pi-secret-mask
    entries, entries created while landing is `plain`/`ephemeral`) are not in the vault and cannot be found
    this way — use `/secret list` or the next option.
-2. **Ask the AI to write it to a file, then open the file in your terminal**: tool arguments are restored to
+3. **Ask the AI to write it to a file, then open the file in your terminal**: tool arguments are restored to
    the real value, so the write lands with plaintext (masking only rewrites text entering the model). Read it
    with `cat` or an editor — let the AI pick the path. ⚠️ **Delete the file when you are done** (plaintext on
    disk is another copy of the secret), and do not paste the content back into the chat (it gets masked again).
 
-In the TUI, `/vault reveal <alias>` opens a dialog + clipboard and never prints the value into the transcript.
+In the TUI, `/vault reveal <alias>` (or `reveal <rsec_token>`) opens a dialog + clipboard and never prints the value into the transcript.
 
 ## Storage & threat model (honest)
 
