@@ -766,11 +766,21 @@ export default function register(ctx) {
     const el = picked[d];
     if (!el) return null;
     if (!el.include) el.include = {};
-    const FIELD_LABELS = [["tag", (uiIsEn() ? "Tag" : "标签")], ["text", (uiIsEn() ? "Text" : "文本")], ["xpath", "xpath"], ["selector", "selector"], ["rect", (uiIsEn() ? "Rect" : "尺寸")], ["docRect", "文档位置"], ["attributes", "属性"], ["computed", "样式"], ["framework", "框架"], ["component", "组件"], ["file", (uiIsEn() ? "component source" : "组件源码")], ["usedAt", "调用位置"], ["frame", "页面"]];
+    // html = the picked element's markup verbatim (tables/code/links intact); opt-in, remember the choice.
+    const FIELD_LABELS = [["tag", (uiIsEn() ? "Tag" : "标签")], ["text", (uiIsEn() ? "Text" : "文本")], ["html", (uiIsEn() ? "HTML" : "HTML 源码")], ["xpath", "xpath"], ["selector", "selector"], ["rect", (uiIsEn() ? "Rect" : "尺寸")], ["docRect", "文档位置"], ["attributes", "属性"], ["computed", "样式"], ["framework", "框架"], ["component", "组件"], ["file", (uiIsEn() ? "component source" : "组件源码")], ["usedAt", "调用位置"], ["frame", "页面"]];
     // Set include explicitly: !undefined === true would make the first click look ineffective.
-    // computed (CSS) is the only field defaulting to OFF — it is ~40% of a single-element description and does not help acting; opt in when needed.
-    FIELD_LABELS.forEach(([fld]) => { if (el.include[fld] === undefined) el.include[fld] = (fld !== 'computed'); });
-    const toggle = (fld) => { el.include[fld] = !el.include[fld]; setPicked([...pickedElements]); };
+    // Opt-in fields default to the user's stored preference (localStorage), OFF when unset:
+    //   computed (CSS, ~40% of the payload and useless for acting) / html (may be large).
+    const PREF = (hp && hp.readPickPrefs) ? hp.readPickPrefs() : {};
+    const OPT_IN = { computed: true, html: true };
+    FIELD_LABELS.forEach(([fld]) => {
+      if (el.include[fld] === undefined) el.include[fld] = OPT_IN[fld] ? PREF[fld] === true : true;
+    });
+    const toggle = (fld) => {
+      el.include[fld] = !el.include[fld];
+      if (OPT_IN[fld] && hp && hp.writePickPref) hp.writePickPref(fld, el.include[fld]); // remember for the next pick
+      setPicked([...pickedElements]);
+    };
     return h("div", {
       style: { position: "fixed", inset: 0, zIndex: 330, background: "rgba(0,0,0,0.4)", display: "flex", alignItems: "center", justifyContent: "center" },
       onClick: () => setDetail(-1),
