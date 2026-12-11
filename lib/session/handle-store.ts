@@ -11,7 +11,7 @@
  */
 
 import type { SessionHandle } from "./types.ts";
-import { hasPlaceholder, placeholderByUuid, reanchorPlaceholder } from "./placeholder.ts";
+import { getPlaceholder, hasPlaceholder, placeholderByUuid, reanchorPlaceholder, rebindPlaceholder, isProvisionalExtSid } from "./placeholder.ts";
 import { getWrapperStarter } from "../agent-starter/index.ts";
 import { canonicalCompositeId } from "./hosting-core.ts";
 import { listProviders } from "./providers.ts";
@@ -354,6 +354,26 @@ function removeHandleEverywhere(h: SessionHandle): void {
 }
 
 /**
+ * Stale provisional-anchor repair: records written under the pre-rebind
+ * "<agent>:new-…" key while the handle already carries the backend's real
+ * composite id leave the anchor row and the live handle row both listing one
+ * session (`getHandleSessionInfos` matches the placeholder by the current id).
+ * Migrate the record and register the placeholder uuid as another door — the
+ * same double registration resolvePlaceholderSession performs on first open.
+ * Idempotent: after the rebind the record lives under the bound id.
+ */
+function healProvisionalPlaceholder(key: string, handle: SessionHandle): void {
+  const bound = canonicalCompositeId(handle.id);
+  if (bound === key || !bound.includes(":")) return; // uuid-anchored / unchanged id
+  if (isProvisionalExtSid(bound.slice(bound.indexOf(":") + 1))) return; // backend id not known yet
+  if (!isProvisionalExtSid(key.slice(key.indexOf(":") + 1))) return; // only pre-rebind keys
+  const rec = getPlaceholder(key);
+  if (!rec || rec.extId !== key) return; // no anchor under this key, or already migrated
+  const moved = rebindPlaceholder(key, bound);
+  if (moved) putHandleAt(moved.uuid, handle);
+}
+
+/**
  * Sidebar/session-list rows for live backend sessions (deduped by object).
  * transient:true — no local file backs them.
  */
@@ -371,6 +391,11 @@ export function getHandleSessionInfos(): Array<{
   const seen = new Set<SessionHandle>();
   const seenIds = new Set<string>();
   const out: Array<ReturnType<typeof getHandleSessionInfos>[number] & { agent?: string }> = [];
+  // Pre-pass: repair stale provisional anchors before any row is built, so one
+  // request never returns both the anchor row and the transient duplicate.
+  for (const [key, h] of store()) {
+    if (h.alive()) healProvisionalPlaceholder(key, h);
+  }
   for (const [key, h] of store()) {
     if (!h.alive() || seen.has(h)) continue;
     // One row per canonical session id: a repeated-prefix alias

@@ -34,7 +34,7 @@ export interface SessionIndex {
    *  ref.rev（可选，2026-09-12）：per-session 版本水位（db 型源 zcode/opencode 用
    *  session.time_updated）——带 rev 的 ref 比对 files.mtime_ms === rev，不再 statSync
    *  物理文件（db 型源物理文件恒变，stat 水位恒判变 → 全量重解析事故）。 */
-  syncExt(agent: string, refs: ExtSessionRef[], parse: (ref: ExtSessionRef) => ParsedSessionFile | null): { indexed: number; removed: number };
+  syncExt(agent: string, refs: ExtSessionRef[], parse: (ref: ExtSessionRef) => ParsedSessionFile | null, opts?: { reparseAll?: boolean }): { indexed: number; removed: number };
   /** 按需单会话 upsert（enrichExtPlaceholders 用）：只写 sessions/messages/fts，
    *  不动 files 水位、不做 GC——判活与重写交给下一次全量 syncExt（源判变后必重
    *  parse，不存在水位缺写导致永久跳过）。 */
@@ -50,6 +50,10 @@ export interface SessionIndex {
   /** ext 源行视图层归档翻转（hide/unhide）。与 markArchived 不同：path 保留——
    *  ext 同步 GC 靠 path 判活，置 NULL 会让 archived 行被 GC 误删、随后源同步复活。 */
   setExtArchived(id: string, archived: boolean): number;
+  /** Rename one indexed ext row in place (name only — messages/FTS untouched).
+   *  Used after writing the source app's own rename record, so the list reflects
+   *  the new name before the next full sync. Returns the row count changed. */
+  setExtName(agent: string, sid: string, name: string): number;
   search(q: string, limit: number, filters?: SearchFilters): SearchHit[];
   /** session-search tools (docs/pi-session-search-tools-plan.md): scoped full-text search.
    *  Read-only; queries fts/messages directly, never writes. */
@@ -503,8 +507,9 @@ function openSessionIndexInner(dbPath: string): SessionIndex {
     },
 
     /** M1: incremental sync of one external agent source (scoped, no cross-agent GC). */
-    async syncExt(agent: string, refs: ExtSessionRef[], parse: (ref: ExtSessionRef) => ParsedSessionFile | null | Promise<ParsedSessionFile | null>): Promise<{ indexed: number; removed: number }> {
+    async syncExt(agent: string, refs: ExtSessionRef[], parse: (ref: ExtSessionRef) => ParsedSessionFile | null | Promise<ParsedSessionFile | null>, opts?: { reparseAll?: boolean }): Promise<{ indexed: number; removed: number }> {
       let indexed = 0;
+      const reparseAll = opts?.reparseAll === true;
       const now = new Date().toISOString();
       const livePaths = new Set<string>();
       const upsertSession = db.prepare(`
@@ -543,7 +548,7 @@ function openSessionIndexInner(dbPath: string): SessionIndex {
         if (typeof ref.rev === "number" && Number.isFinite(ref.rev) && !isVirtualPath(ref.path)) {
           livePaths.add(realPath);
           const row = getFile.get(ref.path) as { mtime_ms: number; size: number } | undefined;
-          if (row && row.mtime_ms === ref.rev && rowExists.get(`${agent}:${ref.sid}`)) continue; // rev 未变 & 行在
+          if (!reparseAll && row && row.mtime_ms === ref.rev && rowExists.get(`${agent}:${ref.sid}`)) continue; // rev 未变 & 行在
           changed.push({ ref, mtimeMs: ref.rev, size: 0 });
           continue;
         }
@@ -558,8 +563,8 @@ function openSessionIndexInner(dbPath: string): SessionIndex {
         const st = statSync(realPath);
         const row = getFile.get(ref.path) as { mtime_ms: number; size: number } | undefined;
         const alive = !!rowExists.get(`${agent}:${ref.sid}`);
-        if (row && row.mtime_ms === st.mtimeMs && row.size === st.size && alive) continue; // unchanged & alive
-        if (row && alive && nowMs - st.mtimeMs < QUIET_MS) continue; // 热文件：本轮跳过，静置后收敛
+        if (!reparseAll && row && row.mtime_ms === st.mtimeMs && row.size === st.size && alive) continue; // unchanged & alive
+        if (!reparseAll && row && alive && nowMs - st.mtimeMs < QUIET_MS) continue; // 热文件：本轮跳过，静置后收敛
         changed.push({ ref, mtimeMs: st.mtimeMs, size: st.size });
       }
 
@@ -1061,6 +1066,10 @@ function openSessionIndexInner(dbPath: string): SessionIndex {
     setExtArchived(id, archived) {
       return db.prepare("UPDATE sessions SET archived = ?, archive_ref = ? WHERE id = ?")
         .run(archived ? 1 : 0, archived ? EXT_ARCHIVE_REF : null, id).changes;
+    },
+
+    setExtName(agent, sid, name) {
+      return db.prepare("UPDATE sessions SET name = ? WHERE id = ?").run(name, `${agent}:${sid}`).changes;
     },
 
     restoreToLive(id, path) {

@@ -83,7 +83,7 @@ import { findBridgeSessionFileById, findSessionPathById, invalidateSessionListCa
 import { describeDetachSupport, getAgentStarters, getDetachedPreference, getWrapperStarter, nativeSessionId, selectStarter } from "../agent-starter/index.ts";
 import type { DetachSupportInfo } from "../agent-starter/index.ts";
 import type { ChildProcess } from "node:child_process";
-import { ensurePlaceholder, rebindPlaceholder, aliasPlaceholder, getPlaceholder, isProvisionalExtSid, placeholderByUuid } from "./placeholder.ts";
+import { ensurePlaceholder, rebindPlaceholder, aliasPlaceholder, autoNamePlaceholder, getPlaceholder, isProvisionalExtSid, placeholderByUuid } from "./placeholder.ts";
 import { canonicalCompositeId } from "./hosting-core.ts";
 
 function listProviderNames(): string[] {
@@ -1118,37 +1118,55 @@ function wireExternalPlaceholder(
     externalAnchor?: boolean;
   },
 ): void {
-  const colon = handle.id.indexOf(":");
+  const initialId = canonicalCompositeId(handle.id);
+  const colon = initialId.indexOf(":");
   const composite = colon > 0;
   // Composite ids carry the agent; uuid-anchored backends declare the agent family and
   // keep the durable row identity equal to the handle id (browser URL / handle key).
   if (!composite && !(opts.externalAnchor && opts.agentKey)) return;
-  const agent = composite ? handle.id.slice(0, colon) : String(opts.agentKey);
-  const extId = composite ? handle.id : `${agent}:${handle.id}`;
+  const fallbackAgent = composite ? initialId.slice(0, colon) : String(opts.agentKey);
+  const extId = composite ? initialId : `${fallbackAgent}:${handle.id}`;
   const uuid = composite ? undefined : handle.id;
-  const provisional = composite && isProvisionalExtSid(handle.id.slice(colon + 1));
+  const provisional = composite && isProvisionalExtSid(initialId.slice(colon + 1));
+  const explicitName = opts.name?.trim() || undefined;
+  // A backend can learn its real native id only after the handshake and rewrite
+  // handle.id in place (session_backend_ready). Resolve the key when writing, not
+  // when wiring: anchoring a fresh session under the stale "<agent>:new-…" id
+  // leaves getHandleSessionInfos unable to match it (it checks the current handle
+  // id), so the anchor row and the live handle row list one session twice — and
+  // the row keeps the "[agent] new-…" title.
+  const currentExtId = (): string => {
+    if (!composite) return extId;
+    const current = canonicalCompositeId(handle.id);
+    return current.includes(":") ? current : extId;
+  };
   const writeNow = (aliasFrom?: string) => {
-    void placeholderNameFor(handle, opts.name)
+    void placeholderNameFor(handle)
       .catch(() => undefined)
-      .then((resolvedName) => {
-        // cwd priority: explicit argument > handle.cwd (the provider resolved the
-        // session's original workspace at createSession time; cursor/claude resumes
-        // both backfill it) > module-level fallback directory
+      .then((firstMessageName) => {
+        const writable = currentExtId();
         // A B4 rebind may already have moved this anchor onto the backend's real id
         // (`omp:<native>`): keep writing that key instead of resurrecting a second
         // placeholder under the record uuid (two rows for one session).
-        const anchoredExtId = (uuid ? placeholderByUuid(uuid)?.extId : undefined) ?? extId;
+        const anchoredExtId = (uuid ? placeholderByUuid(uuid)?.extId : undefined) ?? writable;
+        // cwd priority: explicit argument > handle.cwd (the provider resolved the
+        // session's original workspace at createSession time; cursor/claude resumes
+        // both backfill it) > module-level fallback directory
         const p = ensurePlaceholder({
           extId: anchoredExtId,
-          agent,
+          agent: composite ? anchoredExtId.slice(0, anchoredExtId.indexOf(":")) : fallbackAgent,
           ...(uuid ? { uuid } : {}),
-          ...(resolvedName ? { name: resolvedName } : {}),
+          ...(explicitName ? { name: explicitName } : {}),
           ...(opts.cwd || handle.cwd ? { cwd: opts.cwd || handle.cwd } : {}),
         });
+        // The first write often precedes the first user message (fresh sessions
+        // anchor at session_backend_ready): fill the title in when it exists.
+        // autoNamePlaceholder refuses once a specific name is on record.
+        if (p && !explicitName && firstMessageName) autoNamePlaceholder(anchoredExtId, firstMessageName);
         // fresh-session rebind (no existing placeholder under the new- key): record
         // the placeholder alias so unmigrated ?session=agent:new-… URLs in browsers
         // still resolve back to this session after the store is emptied
-        if (p && aliasFrom) aliasPlaceholder(aliasFrom, extId);
+        if (p && aliasFrom && aliasFrom !== anchoredExtId) aliasPlaceholder(aliasFrom, anchoredExtId);
         if (p) invalidateSessionListCache(); // make the next /api/sessions round see the placeholder row immediately
       });
   };
@@ -1176,12 +1194,24 @@ function wireExternalPlaceholder(
   }
   if (opts.resume && !provisional) writeNow();
   handle.subscribe((event) => {
-    if (event.type !== "session_backend_ready" || typeof event.id !== "string") return;
-    const prevEvent = event as unknown as { oldId?: unknown };
-    const prevId = typeof prevEvent.oldId === "string" ? prevEvent.oldId : undefined;
-    if (prevId && getPlaceholder(prevId)) rebindPlaceholder(prevId, event.id); // rebind + keep the old key as an alias
-    else if (!getPlaceholder(event.id)) writeNow(prevId && prevId !== event.id ? prevId : undefined);
-    invalidateSessionListCache();
+    if (event.type === "session_backend_ready" && typeof event.id === "string") {
+      const prevEvent = event as unknown as { oldId?: unknown };
+      const prevId = typeof prevEvent.oldId === "string" ? prevEvent.oldId : undefined;
+      const boundId = canonicalCompositeId(event.id);
+      if (prevId && getPlaceholder(prevId)) rebindPlaceholder(prevId, boundId); // rebind + keep the old key as an alias
+      else if (getPlaceholder(boundId)) {
+        // The anchor already sits under the real id (a resume wrote it): the
+        // pre-rebind ?session= URL must still resolve, or opening it later
+        // instantiates a second handle for the same session.
+        if (prevId && prevId !== boundId) aliasPlaceholder(prevId, boundId);
+      } else writeNow(prevId && prevId !== boundId ? prevId : undefined);
+      invalidateSessionListCache();
+      return;
+    }
+    // Fresh composite sessions anchor at the rebind, before the first user message
+    // exists; patch the title once the first turn settles (same cadence as the
+    // uuid-anchored branch) so the row reads as its message, not "[agent] new-…".
+    if (!opts.resume && (event.type === "agent_settled" || event.type === "agent_end")) writeNow();
   });
 }
 

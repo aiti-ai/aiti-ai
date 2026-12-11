@@ -7,8 +7,9 @@
  * （sessionRowLeading/sessionRowMeta/sessionRowActions 经宿主 renderSlot 渲染）。
  *
  * [+ 2026-09-09] hover 区新增「⋮」菜单（仅 dock 用；宿主原生左栏不经此文件）：
- * buildLivePiRowMenuItems 全量项（重命名/生成名字/移动到…/相关文档/时间线），
- * 与 All Sessions 行菜单同源（row-menu.tsx）；宿主 RowMenuHost 挂 entry dialogs。
+ * pi 行 → buildLivePiRowMenuItems 全量项（重命名/生成名字/移动到…/相关文档/时间线），
+ * 与 All Sessions 行菜单同源（row-menu.tsx）；外部 agent 行 → buildExtRowMenuItems
+ * （只读/导出/引用等通用项，pi-only 入口在复合 id 上必然 404）。宿主 RowMenuHost 挂 entry dialogs。
  */
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { KeyboardEvent as ReactKeyboardEvent } from "react";
@@ -23,6 +24,7 @@ import { SIc } from "../helpers";
 // 均从已加载模块调用。
 const menuChunk = () => Promise.all([import("../row-menu"), import("../move-dialog")]);
 import { markPendingRemoval, clearPendingRemoval, isPendingRemoval, subscribePendingRemovals, applySessionNameLocal, deleteLiveSession } from "../store";
+import { showToast } from "../toast";
 
 export interface SessionTreeItemProps {
   node: SessionTreeNode;
@@ -166,19 +168,36 @@ function SessionItem({
     const name = renameValue.trim();
     setRenaming(false);
     if (renameValue === title || name === (session.name ?? "")) return;
+    const isPi = !session.agent || session.agent === "pi";
     try {
-      const res = await fetch(apiUrl(`/api/sessions/${encodeURIComponent(session.id)}`), {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ name }),
-      });
-      if (!res.ok) return; // 失败（TUI bridge 占用 409 等）→ 保留旧名
+      // External rows rename through the source app's own format (claude-like
+      // custom-title line); the host PATCH resolves pi session files and 404s a
+      // composite id. Sources without that capability never expose the menu entry.
+      const res = isPi
+        ? await fetch(apiUrl(`/api/sessions/${encodeURIComponent(session.id)}`), {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ name }),
+        })
+        : await fetch(apiUrl("/api/extensions/session-manager/rename-ext"), {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ id: session.id, name }),
+        });
+      if (!res.ok) {
+        // 失败（TUI bridge 占用 / 源应用正持有文件）→ 保留旧名并说明原因
+        if (!isPi) {
+          const d = await res.json().catch(() => ({} as { error?: string }));
+          showToast(`${t("sm.renameFailed") ?? "重命名失败"}：${d?.error ?? res.status}`, 6000);
+        }
+        return;
+      }
       applySessionNameLocal(session.id, name); // 就地更新 store：UI 立即反映，不等列表刷新往返
       onRenamed?.(); // 后台对齐（节流合流；服务端 rev 指纹含 name，下次 patch/全量自然同步）
-    } catch {
-      // ignore
+    } catch (e) {
+      if (!isPi) showToast(`${t("sm.renameFailed") ?? "重命名失败"}：${e instanceof Error ? e.message : String(e)}`, 6000);
     }
-  }, [renameValue, session.id, session.name, onRenamed, title]);
+  }, [renameValue, session.id, session.name, session.agent, onRenamed, title]);
 
   const performDelete = useCallback(async () => {
     if (session.transient) return;
@@ -531,14 +550,27 @@ function SessionItem({
                   // 同步捕获触发元素：React 合成事件在 handler 返回后会把 currentTarget 置 null，
                   // 动态 import 的异步回调里再访问 e.currentTarget 会拿到 null（getBoundingClientRect 崩溃）。
                   const trigger = e.currentTarget;
+                  const isPi = !session.agent || session.agent === "pi";
                   void menuChunk().then(([rm, md]) => {
-                    rm.openRowMenu(rm.buildLivePiRowMenuItems({
-                      sess: session,
-                      running: !!isRunning,
-                      startRename: () => startRename({ stopPropagation() {} }),
-                      onMove: () => md.showMoveDialog(session),
-                      pin: onTogglePin ? { pinned: !!isPinned, onToggle: onTogglePin } : undefined,
-                    }), trigger);
+                    const pin = onTogglePin ? { pinned: !!isPinned, onToggle: onTogglePin } : undefined;
+                    // pi-only entries (auto-name/move/detach) address the host's pi
+                    // session file; a composite `<agent>:<sid>` row makes them 404 — ext rows
+                    // get the shared read-only/export actions instead. Rename is offered only
+                    // when the source persists names itself (row.canRename, custom-title).
+                    const canRename = !isPi && session.canRename === true;
+                    rm.openRowMenu(isPi
+                      ? rm.buildLivePiRowMenuItems({
+                        sess: session,
+                        running: !!isRunning,
+                        startRename: () => startRename({ stopPropagation() {} }),
+                        onMove: () => md.showMoveDialog(session),
+                        pin,
+                      })
+                      : rm.buildExtRowMenuItems({
+                        sess: session,
+                        pin,
+                        ...(canRename ? { startRename: () => startRename({ stopPropagation() {} }) } : {}),
+                      }), trigger);
                   });
                 }}
                 style={{
