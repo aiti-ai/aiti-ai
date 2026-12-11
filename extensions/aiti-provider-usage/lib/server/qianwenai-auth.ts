@@ -564,7 +564,9 @@ export function parseDeviceTokenPayload(
   const accessToken = String(credentials?.AccessToken ?? credentials?.access_token ?? data.access_token ?? data.accessToken ?? "").trim();
   if (state !== "complete" && !accessToken) return { status: "pending" };
   const userRecord = objectField(credentials?.User) ?? objectField(data.user);
-  const user = String(userRecord?.AliyunId ?? userRecord?.aliyunId ?? data.aliyunId ?? "") || undefined;
+  // The CLI falls back to `Organization` when the account has no aliyunId.
+  const user =
+    String(userRecord?.AliyunId ?? userRecord?.aliyunId ?? userRecord?.Organization ?? data.aliyunId ?? "") || undefined;
   const explicitExpiry = toIsoExpiry(credentials?.ExpireTime ?? credentials?.expire_time ?? data.expires_at ?? data.expiresAt);
   const expiresIn = Number(data.expires_in ?? data.expiresIn ?? 0);
   const expiresAt = explicitExpiry ?? (Number.isFinite(expiresIn) && expiresIn > 0 ? new Date(Date.now() + expiresIn * 1000).toISOString() : undefined);
@@ -590,10 +592,11 @@ export async function pollDeviceLogin(loginId: string = QIANWENAI_LOGIN_ID): Pro
     | undefined;
   const data = payload?.Data ?? {};
   const retryIn = Math.max(0, Math.round((pending.expiresAt - Date.now()) / 1000));
-  // 4xx = the device code is dead (expired/denied); 5xx and network errors are
-  // worth another poll, so the handshake stays alive.
+  // 4xx = the device code is dead (expired/denied); an explicit Success:false is
+  // terminal too. 5xx and network errors are worth another poll, so the
+  // handshake stays alive.
   if (!response.ok || payload?.Success === false) {
-    if (response.status >= 400 && response.status < 500) {
+    if (payload?.Success === false || (response.status >= 400 && response.status < 500)) {
       pendingLogins.delete(loginId);
       throw new Error("The device-flow authorization was rejected or expired.");
     }

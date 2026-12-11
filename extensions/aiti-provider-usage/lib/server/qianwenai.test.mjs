@@ -162,6 +162,11 @@ test("device-flow poll reads the credential from Data.Credentials (official CLI 
   assert.equal(result.expiresAt, new Date("2026-12-14T07:00:00").toISOString());
 });
 
+test("device-flow poll falls back to the organization label like the CLI", () => {
+  const result = parseDeviceTokenPayload({ Status: "complete", Credentials: { AccessToken: "t", User: { Organization: "team-acct" } } });
+  assert.equal(result.user, "team-acct");
+});
+
 test("device-flow poll accepts flat spellings and epoch expiries", () => {
   const flat = parseDeviceTokenPayload({ access_token: "flat-token", expires_at: "1799510400", user: { aliyunId: "u1" } });
   assert.equal(flat.accessToken, "flat-token");
