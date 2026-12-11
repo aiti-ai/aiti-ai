@@ -84,6 +84,23 @@ that used to make models distrust their own work:
 The section is keyed (`secret_masking`) and shared with `@aiti-ai/pi-secret-mask`, so only the active
 package owns it in a given session.
 
+## Looking up a masked value
+
+`rsec_<hash8>` in the chat is a placeholder, not the password. Two ways back to the value:
+
+1. **Search the token in the pi-web vault dialog** (companion extension `aiti-secret-vault`): copy the token
+   from the chat — the whole line works, the search extracts the `rsec_` fragment — and paste it into the
+   search box. Tokens are derived from the alias (`fnv1a("vault:"+alias)`), so a token search equals an
+   alias search; the row's **Reveal** shows the plaintext. Session-scoped placeholders (pi-secret-mask
+   entries, entries created while landing is `plain`/`ephemeral`) are not in the vault and cannot be found
+   this way — use `/secret list` or the next option.
+2. **Ask the AI to write it to a file, then open the file in your terminal**: tool arguments are restored to
+   the real value, so the write lands with plaintext (masking only rewrites text entering the model). Read it
+   with `cat` or an editor — let the AI pick the path. ⚠️ **Delete the file when you are done** (plaintext on
+   disk is another copy of the secret), and do not paste the content back into the chat (it gets masked again).
+
+In the TUI, `/vault reveal <alias>` opens a dialog + clipboard and never prints the value into the transcript.
+
 ## Storage & threat model (honest)
 
 ```
