@@ -18,6 +18,7 @@
 import { existsSync } from "fs";
 import { readSessionHeader, getSessionEntries } from "./session-reader.ts";
 import { loadQueue } from "./queue-store.ts";
+import { sliceText } from "./text-cut.ts";
 import { listProviders } from "./session/providers.ts";
 import {
   findOtherInstanceRunner,
@@ -58,7 +59,7 @@ export interface InterruptedReport {
 
 function truncate(text: string, max = 200): string {
   const flat = text.replace(/\s+/g, " ").trim();
-  return flat.length > max ? `${flat.slice(0, max)}…` : flat;
+  return flat.length > max ? `${sliceText(flat, 0, max)}…` : flat;
 }
 
 interface SessionTail {

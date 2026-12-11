@@ -4,6 +4,7 @@ import { useState, useCallback, useRef, useEffect, useLayoutEffect, useMemo, use
 import { useRouter, useSearchParams } from "next/navigation";
 import { apiUrl, inAppPathname, withBasePath } from "@/lib/base-path";
 import { isTuiOwnedAutoNameError, isTuiOwnedState } from "@/lib/session-owner";
+import { sliceText } from "@/lib/text-cut.ts";
 import { fetchSessionsList } from "@/lib/sessions-client";
 import { COLD_DIRECT_PREF_EVENT, getColdDirectPref, setColdDirectPref } from "@/lib/cold-start-pref";
 import { openViewerWindowHost } from "@/lib/open-viewer-window-host";
@@ -308,7 +309,7 @@ const RIGHT_PANEL_ALIVE_KEY = "pi-web:right-panel:alive-max";
 /** Notification text: truncate overlong summaries. */
 function truncateText(text: string, max: number): string {
   const trimmed = text.trim();
-  return trimmed.length > max ? `${trimmed.slice(0, max)}…` : trimmed;
+  return trimmed.length > max ? `${sliceText(trimmed, 0, max)}…` : trimmed;
 }
 
 /** Session title for task-completion notifications: prefer the session name, fall back
