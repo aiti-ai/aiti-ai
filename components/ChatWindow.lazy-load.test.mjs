@@ -7,11 +7,14 @@ const { forgetRequestedCursor, loadOlderHistoryPage, onHistorySentinel } = await
 // Mounts the observer effect with the given history state; `reachTop()` is the
 // sentinel coming into view, `render(cursor)` the next cursor rendering.
 function mount({ hasEarlierMessages, landed = true }) {
-  const calls = { visibleCount: 50, loads: [] };
+  const calls = { visibleCount: 50, loads: [], armed: 0 };
   const context = {
     scrollContainerRef: { current: { scrollHeight: 4000, scrollTop: 0 } },
-    loadingOlderRef: { current: false }, prevScrollDistanceRef: { current: null }, requestedCursorRef: { current: null },
+    loadingOlderRef: { current: false }, requestedCursorRef: { current: null },
     hasEarlierMessages, historyCursor: "older", session: { id: "a" }, sessionIdRef: { current: "a" }, activeLeafId: "leaf",
+    // ChatWindow's armScrollAnchor(): notes the row at the viewport top. The
+    // observer only has to ask for it; the row itself is DOM.
+    armScrollAnchor: () => { calls.armed += 1; context.armedAnchor = { entryId: "e1000", offset: 24 }; },
     setVisibleCount: (update) => { calls.visibleCount = update(calls.visibleCount); },
     loadContext: (...args) => { calls.loads.push(args); return Promise.resolve(landed ? { oldestEntryId: "oldest" } : undefined); },
   };
@@ -23,13 +26,12 @@ function mount({ hasEarlierMessages, landed = true }) {
   const run = () => {
     const { historyCursor } = context;
     observed = (entries) => onHistorySentinel(entries, {
-      container: context.scrollContainerRef.current,
       loadingOlderRef: context.loadingOlderRef,
-      prevScrollDistanceRef: context.prevScrollDistanceRef,
       requestedCursorRef: context.requestedCursorRef,
       hasEarlierMessages: context.hasEarlierMessages,
       historyCursor,
       sessionId: () => context.session?.id ?? context.sessionIdRef.current,
+      armScrollAnchor: context.armScrollAnchor,
       setVisibleCount: context.setVisibleCount,
       loadOlderPage: context.loadOlderPage,
     });
@@ -53,13 +55,15 @@ function mount({ hasEarlierMessages, landed = true }) {
 async function reachTop(state) {
   const { calls, context, reachTop: report } = mount(state);
   await report();
-  return { ...calls, scrollDistance: context.prevScrollDistanceRef.current };
+  return { ...calls, anchor: context.armedAnchor ?? null };
 }
 
 const cursors = (calls) => calls.loads.map((args) => args[2]);
 
 test("with every message loaded, reaching the top widens the window over rows still hidden", async () => {
-  assert.deepEqual(await reachTop({ hasEarlierMessages: false }), { visibleCount: 100, loads: [], scrollDistance: 4000 });
+  assert.deepEqual(await reachTop({ hasEarlierMessages: false }), {
+    visibleCount: 100, loads: [], armed: 1, anchor: { entryId: "e1000", offset: 24 },
+  });
 });
 
 test("with older history on the server, reaching the top fetches the previous page", async () => {
@@ -97,7 +101,21 @@ test("the observer is renewed when the sentinel mounts or the window grows", () 
   // the sentinel mounts later and while the window still grows (new pages keep the
   // sentinel in view), and the sentinel div must wire itself via setSentinel.
   const sourceText = readFileSync(new URL("./ChatWindow.tsx", import.meta.url), "utf8");
-  assert.match(sourceText, /\}, \[sentinel, visibleCount, historyCursor, hasEarlierMessages, session, loadOlderPage, sessionIdRef, scrollContainerRef\]\);/,
+  assert.match(sourceText, /\}, \[sentinel, visibleCount, historyCursor, hasEarlierMessages, session, loadOlderPage, sessionIdRef, scrollContainerRef, armScrollAnchor\]\);/,
     "the observer effect depends on sentinel and visibleCount");
   assert.match(sourceText, /<div ref=\{setSentinel\}/);
+});
+
+test("an older page holds the reader's row before paint and while it settles", () => {
+  // Fork rows off screen keep an estimated 160px height, so the scroll height is
+  // not final when a page lands (#2046 could not be taken as upstream wrote it):
+  // the window growth and the restore are layout effects, the restore anchors on
+  // the row, and a resize observer on the rows wrapper holds that row while the
+  // estimates above it resolve.
+  const sourceText = readFileSync(new URL("./ChatWindow.tsx", import.meta.url), "utf8");
+  assert.match(sourceText, /useLayoutEffect\(\(\) => \{\s*setVisibleCount\(\(current\) => Math\.max\(current, messages\.length\)\);/, "the window catch-up runs before paint");
+  assert.match(sourceText, /useLayoutEffect\(\(\) => \{\s*applyScrollAnchor\(\);/, "the landing restore runs before paint");
+  assert.match(sourceText, /restoreAnchorScrollTop\(/);
+  assert.match(sourceText, /new ResizeObserver\(\(\) => applyScrollAnchor\(\)\)/);
+  assert.match(sourceText, /container\.addEventListener\("scroll", track, \{ passive: true \}\)/);
 });

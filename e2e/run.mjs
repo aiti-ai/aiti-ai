@@ -372,6 +372,118 @@ try {
       assert.deepEqual(await readMinimapTurn("minimap-turns-first-page.png"), { number: "2500", earlier: "Earlier turns not loaded: 2475. Click to load" });
     }
 
+    // A page landing above the reader holds the row they were on (#2046, fork
+    // form). Upstream restored the distance from the bottom: its rows laid out at
+    // their real height, so the scroll height was final when a page landed. A
+    // fork row off screen keeps an estimated 160px (`content-visibility: auto`)
+    // until it lays out, so the restore follows the row at the viewport top and
+    // runs before paint, and the page's own rows settling afterwards keep it
+    // there. Measured before that: the row landed 35px to 1123px away.
+    const readRowOffset = (entryId) => page.evaluate((id) => {
+      const container = document.querySelector(".transcript-rows")?.closest(".scrollbar-subtle");
+      if (!container) return null;
+      const top = container.getBoundingClientRect().top;
+      const row = container.querySelector(`.transcript-rows > [data-entry-id="${CSS.escape(id)}"]`);
+      return row ? Math.round((row.getBoundingClientRect().top - top) * 10) / 10 : null;
+    }, entryId);
+    const backToTail = async () => {
+      await page.getByText(text(4999), { exact: true }).evaluate((element) => element.scrollIntoView({ block: "end", behavior: "instant" }));
+      await page.waitForTimeout(150);
+    };
+    {
+      await backToTail();
+      const responsesBefore = olderResponses.length;
+      const responsePromise = page.waitForResponse((response) => {
+        const url = new URL(response.url());
+        return url.pathname === `/api/sessions/${LONG}/context` && url.searchParams.has("before");
+      });
+      // Read in the same synchronous step as the scroll: a response that landed
+      // before the next evaluate would have moved the top row already.
+      const before = await sentinel.evaluate((element) => {
+        element.scrollIntoView({ block: "start", behavior: "instant" });
+        const container = document.querySelector(".transcript-rows").closest(".scrollbar-subtle");
+        const top = container.getBoundingClientRect().top;
+        const row = Array.from(container.querySelectorAll(".transcript-rows > [data-entry-id]"))
+          .find((candidate) => candidate.getBoundingClientRect().bottom > top + 1);
+        return {
+          entryId: row?.dataset.entryId ?? null,
+          offset: row ? Math.round((row.getBoundingClientRect().top - top) * 10) / 10 : null,
+        };
+      });
+      assert.ok(before.entryId, "A transcript row must sit at the top when the sentinel shows");
+      const response = await responsePromise;
+      const older = (await response.json()).context;
+      const firstMessage = older.messages.find((message) => message.role === "user")?.content;
+      assert.equal(typeof firstMessage, "string", "Older page must contain user messages");
+      await page.getByText(firstMessage, { exact: true }).waitFor({ state: "attached" });
+      // The page's rows keep estimated heights until they lay out, over the
+      // frames after the landing; the row is held through that, not once.
+      await page.waitForTimeout(800);
+      const after = await readRowOffset(before.entryId);
+      assert.ok(after != null, `The row ${before.entryId} must stay in the window the page landed above`);
+      assert.ok(Math.abs(after - before.offset) <= 2,
+        `A page landing at the top moved ${before.entryId} from ${before.offset}px to ${after}px`);
+      assert.equal(olderResponses.length, responsesBefore + 1,
+        "A page landing at the top must not fetch the next one without a scroll");
+    }
+    {
+      // The reader keeps scrolling while the page is in flight: the landing must
+      // hold the row they end on, not the one they started from.
+      await backToTail();
+      let releaseHistory;
+      const historyGate = new Promise((resolve) => { releaseHistory = resolve; });
+      const contextRoute = `**/api/sessions/${LONG}/context?*`;
+      await page.route(contextRoute, async (route) => {
+        if (new URL(route.request().url()).searchParams.has("before")) await historyGate;
+        await route.continue().catch(() => {});
+      });
+      try {
+        const responsesBefore = olderResponses.length;
+        const pendingHistory = page.waitForRequest((request) => {
+          const url = new URL(request.url());
+          return url.pathname === `/api/sessions/${LONG}/context` && url.searchParams.has("before");
+        });
+        await sentinel.evaluate((element) => element.scrollIntoView({ block: "start", behavior: "instant" }));
+        await pendingHistory;
+        // Resolve on the scroll event itself: the transcript re-reads its row in
+        // the same dispatch, ahead of this listener, while the gate holds the page.
+        const anchor = await page.evaluate(() => new Promise((resolve) => {
+          const container = document.querySelector(".transcript-rows").closest(".scrollbar-subtle");
+          const read = () => {
+            const top = container.getBoundingClientRect().top;
+            const row = Array.from(container.querySelectorAll(".transcript-rows > [data-entry-id]"))
+              .find((candidate) => candidate.getBoundingClientRect().bottom > top + 1);
+            return {
+              entryId: row?.dataset.entryId ?? null,
+              offset: row ? Math.round((row.getBoundingClientRect().top - top) * 10) / 10 : null,
+            };
+          };
+          container.addEventListener("scroll", () => resolve(read()), { once: true });
+          container.scrollTop += 600;
+        }));
+        assert.ok(anchor.entryId, "A row must sit at the viewport top while the page is in flight");
+        const responsePromise = page.waitForResponse((response) => {
+          const url = new URL(response.url());
+          return url.pathname === `/api/sessions/${LONG}/context` && url.searchParams.has("before");
+        });
+        releaseHistory();
+        const response = await responsePromise;
+        const older = (await response.json()).context;
+        const firstMessage = older.messages.find((message) => message.role === "user")?.content;
+        assert.equal(typeof firstMessage, "string", "The delayed page must contain user messages");
+        await page.getByText(firstMessage, { exact: true }).waitFor({ state: "attached" });
+        await page.waitForTimeout(800);
+        const landed = await readRowOffset(anchor.entryId);
+        assert.ok(landed != null && Math.abs(landed - anchor.offset) <= 2,
+          `A page landing must keep ${anchor.entryId} at ${anchor.offset}px after the reader scrolled during the request, not move it to ${landed}px`);
+        assert.equal(olderResponses.length, responsesBefore + 1,
+          "The delayed page must not fetch the next one without a scroll");
+      } finally {
+        releaseHistory();
+        await page.unroute(contextRoute);
+      }
+    }
+
     // Exercise the real IntersectionObserver and prepend path, twice.
     for (let turn = 0; turn < 2; turn++) {
       const responsePromise = page.waitForResponse((response) =>
