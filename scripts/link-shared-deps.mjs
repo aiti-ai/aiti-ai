@@ -132,6 +132,17 @@ function linkType() {
   return winLinkType;
 }
 
+/** True when `p` is a link whose target is gone. A dangling <extensions>/node_modules
+ *  link is machine-local debris (a sandbox shared root that was removed): every write
+ *  through it fails with ENOENT, so the level is skipped instead of aborting the run. */
+function danglingLink(p) {
+  try {
+    return lstatSync(p).isSymbolicLink() && !existsSync(p);
+  } catch {
+    return false;
+  }
+}
+
 /** Ensure one link points at the shared source. Returns true when in place afterwards.
  *  The target is always absolute: the physical location of `link` may sit behind a
  *  symlinked node_modules chain (worktree shared roots, /tmp build roots) — a
@@ -194,7 +205,11 @@ try {
   let linked = 0;
 
   // 1) Repo root: node_modules/@aiti-ai/ext-shared -> extensions/_shared
-  if (linkOne(join(repo, "node_modules", "@aiti-ai", "ext-shared"), expectedReal)) linked++;
+  try {
+    if (linkOne(join(repo, "node_modules", "@aiti-ai", "ext-shared"), expectedReal)) linked++;
+  } catch (e) {
+    console.warn(`[link-shared-deps] repo root link failed: ${e && e.message}`);
+  }
 
   // 1.5) Shared BUILD root: extensions/node_modules (npm-installed dev deps) may hold a
   //      stale registry copy that shadows the source for any importer WITHOUT its own
@@ -208,9 +223,17 @@ try {
   const extsNm = join(extsDir, "node_modules");
   let extsNmReal = extsNm;
   try { extsNmReal = realpathSync(extsNm); } catch { /* missing — treated as local */ }
-  if (await insideRuntimeRoot(extsNmReal)) {
+  if (danglingLink(extsNm)) {
+    console.log(`[link-shared-deps] skip: ${relative(repo, extsNm)} is a dangling link — nothing to write through until the shared build root is restored`);
+  } else if (await insideRuntimeRoot(extsNmReal)) {
     console.log(`[link-shared-deps] skip: ${relative(repo, extsNm)} resolves into ${extsNmReal} (pi runtime tree) — left to the deployment that owns it`);
-  } else if (linkOne(join(extsNm, "@aiti-ai", "ext-shared"), expectedReal)) linked++;
+  } else {
+    try {
+      if (linkOne(join(extsNm, "@aiti-ai", "ext-shared"), expectedReal)) linked++;
+    } catch (e) {
+      console.warn(`[link-shared-deps] ${relative(repo, extsNm)} link failed: ${e && e.message}`);
+    }
+  }
 
   // 2) Per-extension: every extension declaring the dependency needs its resolution to
   //    stop before any stale registry copy. When <ext>/node_modules is itself a symlink
@@ -233,7 +256,11 @@ try {
       nmReal = realpathSync(nmDir);
     } catch { continue; } // no node_modules yet — the root-level link covers resolution
     if (await insideRuntimeRoot(nmReal)) { foreign.push(dir); continue; }
-    if (linkOne(join(nmReal, "@aiti-ai", "ext-shared"), expectedReal)) linked++;
+    try {
+      if (linkOne(join(nmReal, "@aiti-ai", "ext-shared"), expectedReal)) linked++;
+    } catch (e) {
+      console.warn(`[link-shared-deps] ${dir}: link failed: ${e && e.message}`);
+    }
   }
   if (foreign.length > 0) {
     console.log(`[link-shared-deps] skip: ${foreign.length} extension node_modules resolve into the pi runtime tree (${foreign.slice(0, 3).join(", ")}${foreign.length > 3 ? ", …" : ""})`);
