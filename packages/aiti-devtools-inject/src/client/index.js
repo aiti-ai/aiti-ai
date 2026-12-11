@@ -113,6 +113,7 @@
           out.attributes[attrs[i].name] = String(attrs[i].value).slice(0, 200);
         }
       }
+      if (opts.selector !== false) out.selector = axnStableSelector(el);
       if (opts.xpath) out.xpath = xpathOf(el);
       if (opts.text) {
         out.text = cleanTextOf(el, 512);
@@ -967,12 +968,18 @@
       // viewport-coordinate rect (CDP click coordinates) + document-coordinate docRect (= rect + scroll, scroll-independent) + scroll (coordinate-system context note)
       var _sx2 = window.scrollX || document.documentElement.scrollLeft || document.body.scrollLeft || 0;
       var _sy2 = window.scrollY || document.documentElement.scrollTop || document.body.scrollTop || 0;
+      var _pRole = axnRole(el, el.tagName.toLowerCase());
+      var _pType = String((el.getAttribute && el.getAttribute('type')) || '').toLowerCase();
+      var _pAc = String((el.getAttribute && el.getAttribute('autocomplete')) || '').toLowerCase();
       return {
         tag: el.tagName.toLowerCase(),
+        role: _pRole || undefined,
+        name: (_pRole && !AXN_NO_NAME_ROLE[_pRole]) ? (axnName(el, _pRole) || undefined) : undefined,
+        pwdMask: (_pType === 'password' || _pAc.indexOf('one-time-code') >= 0 || _pAc.indexOf('cc-csc') >= 0) || undefined,
         rect: { x: Math.round(r.x), y: Math.round(r.y), w: Math.round(r.width), h: Math.round(r.height) },
         docRect: { x: Math.round(r.x + _sx2), y: Math.round(r.y + _sy2), w: Math.round(r.width), h: Math.round(r.height) },
         scroll: { x: _sx2, y: _sy2 },
-        selector: cssSelectorOf(el),
+        selector: axnStableSelector(el),
         xpath: xpathOf(el), text: txt,
         attributes: attrs,
         computed: computed,

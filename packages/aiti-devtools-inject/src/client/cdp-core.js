@@ -143,6 +143,7 @@
       var attrs = el.attributes;
       for (var i = 0; i < attrs.length && i < 30; i++) out.attributes[attrs[i].name] = String(attrs[i].value).slice(0, 200);
     }
+    if (opts.selector !== false) out.selector = axnStableSelector(el);
     if (opts.xpath) out.xpath = xpathOf(el);
     if (opts.text) out.text = cleanTextOf(el, 512);
     if (opts.computed) {
