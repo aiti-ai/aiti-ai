@@ -40,22 +40,22 @@ const base = {
 
 // [name, payload, expectations]
 const MATRIX = [
-  ["paragraph", { ...base, tag: "p", text: "已经查到根本原因了，代码本身没有问题。", selector: "div.markdown-body>p:nth-child(13)", xpath: "/html/body/div[2]/p[1]" },
-    { head: /^paragraph "已经查到根本原因了/, noXpath: true, maxChars: 320 }],
+  ["p element", { ...base, tag: "p", text: "已经查到根本原因了，代码本身没有问题。", selector: "div.markdown-body>p:nth-child(13)", xpath: "/html/body/div[2]/p[1]" },
+    { head: /^p "已经查到根本原因了/, noXpath: true, maxChars: 320 }],
   ["wrapper div", { ...base, tag: "div", text: "已经查到根本原因了…", selector: "div.markdown-body.markdown-bidi", xpath: "/html/body/div[2]/div[1]" },
-    { head: /^container "/, noXpath: true, maxChars: 320 }],
+    { head: /^div "/, noXpath: true, maxChars: 320 }],
   ["link", { ...base, tag: "a", role: "link", name: "Docs", text: "Docs", selector: 'a[href="https://docs.github.com"]', attributes: { href: "https://docs.github.com", class: "Link" } },
-    { head: /^link "Docs"$/, maxChars: 240 }],
+    { head: /^a "Docs"$/, maxChars: 240 }],
   ["button input", { ...base, tag: "input", role: "button", name: "Sign in", selector: 'input[name="commit"]', attributes: { name: "commit", type: "submit", class: "btn-primary" }, computed: {} },
-    { head: /^button "Sign in"$/, maxChars: 240 }],
+    { head: /^input\[type=submit\] "Sign in"$/, maxChars: 240 }],
   ["textbox", { ...base, tag: "input", role: "textbox", name: "Username or email address", selector: "#login_field", attributes: { id: "login_field", name: "login" }, computed: {} },
-    { head: /^textbox "Username or email address"$/, maxChars: 260 }],
+    { head: /^input "Username or email address"$/, maxChars: 260 }],
   ["password", { ...base, tag: "input", role: "textbox", name: "Password", pwdMask: true, selector: "#password", attributes: { id: "password", type: "password", value: "***" }, computed: {} },
-    { head: /^textbox "Password"$/, mustContain: [/值已隐藏/], mustNotContain: [/hunter2/, /value=/], maxChars: 260 }],
+    { head: /^input\[type=password\] "Password"$/, mustContain: [/值已隐藏/], mustNotContain: [/hunter2/, /value=/], maxChars: 260 }],
   ["heading", { ...base, tag: "h1", role: "heading", name: "Sign in to GitHub", selector: "h1", computed: {} },
-    { head: /^heading "Sign in to GitHub"$/, maxChars: 240 }],
+    { head: /^h1 "Sign in to GitHub"$/, maxChars: 240 }],
   ["legacy payload (no role/name)", { ...base, tag: "p", text: "旧客户端载荷", selector: "div.markdown-body>p:nth-child(7)", xpath: "/html/body/div[2]/p[7]" },
-    { head: /^paragraph "旧客户端载荷"/, noXpath: true }],
+    { head: /^p "旧客户端载荷"/, noXpath: true }],
 ];
 
 async function describeBatch() {

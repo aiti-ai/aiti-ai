@@ -3047,7 +3047,7 @@
         v = el.getAttribute("value");
         if (v && String(v).trim()) return String(v).trim().slice(0, 80);
       }
-      if (role === "button" || role === "link" || role === "tab" || role === "menuitem" || role === "heading" || role === "option" || role === "summary") {
+      if (role === "button" || role === "link" || role === "tab" || role === "menuitem" || role === "heading" || role === "option" || role === "summary" || role === "paragraph") {
         var own = axnOwnText(el);
         if (own) return own.slice(0, 80);
       }
@@ -3164,6 +3164,16 @@
         return null;
       }
     }
+    function axnTagLabel(el) {
+      var tag = el.tagName ? el.tagName.toLowerCase() : "?";
+      var role = el.getAttribute && el.getAttribute("role");
+      if (role && String(role).trim()) return tag + "[role=" + String(role).trim().split(/\\s+/)[0] + "]";
+      if (tag === "input") {
+        var t = String(el.getAttribute && el.getAttribute("type") || "").toLowerCase();
+        if (t) return "input[type=" + t + "]";
+      }
+      return tag;
+    }
     function axnChildren(el) {
       var out2 = [];
       var kids = el.children || [];
@@ -3250,7 +3260,6 @@
       }
       var name = AXN_NO_NAME_ROLE[role] ? "" : axnName(el, role);
       var text = axnOwnText(el);
-      if (role === "paragraph" && text) role = "text";
       if (role !== "text" && AXN_NO_NAME_ROLE[role] === void 0 && !name && !AXN_ACTION_ROLE[role] && role !== "dialog") {
         if (!kids.length) return;
       }
@@ -3268,7 +3277,7 @@
         selector = axnStableSelector(el);
         ref = axnRefFor(selector, selector);
       }
-      var line = role;
+      var line = role === "text" ? "text" : axnTagLabel(el);
       if (name) line += ' "' + String(name).replace(/"/g, "'") + '"';
       if (ref) line += " " + ref;
       if (selector && ref) line += " " + selector;
@@ -3288,7 +3297,7 @@
         } else if (!axnInViewport(el)) line += " [offscreen]";
       }
       if (!axnEmit(ctx, depth, line, selector || role + "|" + name + "|" + depth)) return;
-      if (actionable || role === "heading" || role === "image" || role === "text") return;
+      if (actionable || role === "heading" || role === "image" || role === "text" || role === "paragraph") return;
       for (var j = 0; j < kids.length && !ctx.stop; j++) axnWalk(kids[j], depth + 1, ctx);
     }
     function axnSnapshot(opts) {
