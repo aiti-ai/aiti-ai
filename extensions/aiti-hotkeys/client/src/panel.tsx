@@ -11,7 +11,7 @@
 import { useState, useEffect, useMemo, useRef } from "react";
 import { extSvc, getCtx } from "./host-shim";
 import { usePresent } from "@aiti-ai/ext-shared/ext-float-dock-lite";
-import { PANEL_KEY, closeHotkeysPanel } from "./entry";
+import { HELP_KEY, PANEL_KEY, closeHotkeysHelp, closeHotkeysPanel } from "./entry";
 import {
   diffBindings,
   isBrowserReserved,
@@ -103,6 +103,9 @@ const WORDS: Record<string, [string, string]> = {
   shadowed: ["shadowed", "被覆盖"],
   noConflicts: ["No conflicting shortcuts", "没有冲突的快捷键"],
   preset: ["Preset", "预设"],
+  helpTitle: ["Shortcuts that work right now", "当前可用的快捷键"],
+  helpHint: ["Search by action or key", "按动作或键位搜索"],
+  helpEmpty: ["No shortcut is active here", "这里没有可用的快捷键"],
 };
 
 function isZh(): boolean {
@@ -626,7 +629,12 @@ function PanelBody() {
                           {disabled ? <span style={{ ...ST.muted, marginLeft: 6 }}>({w("disabled")})</span> : null}
                         </div>
                         <div style={{ ...ST.muted, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-                          {row.action.id}{row.action.when ? ` · ${row.action.when}` : ""}
+                          {row.action.id}
+                          {row.action.when ? ` · ${row.action.when}` : ""}
+                          {/* A binding may narrow its own moments further than the action does. */}
+                          {[...new Set(bindings.map((binding) => binding.when).filter(Boolean))].map((clause) => (
+                            <span key={`when:${row.action.id}:${clause}`} title={clause as string}> · when: {clause}</span>
+                          ))}
                         </div>
                       </div>
                       <div style={{ display: "flex", flexWrap: "wrap", gap: 4 }}>
@@ -658,6 +666,95 @@ function PanelBody() {
             {w("failed")}: {(snapshot?.resolution.errors ?? []).join(" · ")}
           </div>
         ) : null}
+      </div>
+    </div>
+  );
+}
+
+/**
+ * The cheat sheet (`?`): every binding whose `when` holds right now, filtered
+ * host-side (`active()`), grouped the way the manager groups actions. It reads
+ * the same services as the panel and never listens for keys itself — the
+ * manifest's `?` binding opens it.
+ */
+export function HotkeysHelp() {
+  const present = usePresent(HELP_KEY);
+  if (present !== "floating") return null;
+  return <HelpBody />;
+}
+
+function HelpBody() {
+  const kb = extSvc<KeybindingsServiceLike>("pi-web.keybindings");
+  const actionsSvc = extSvc<ActionsServiceLike>("pi-web.actions");
+  const [tick, setTick] = useState(0);
+  const [query, setQuery] = useState("");
+
+  useEffect(() => {
+    if (!kb) return;
+    return kb.subscribe(() => setTick((n) => n + 1));
+  }, [kb]);
+  useEffect(() => {
+    if (!actionsSvc) return;
+    return actionsSvc.subscribe(() => setTick((n) => n + 1));
+  }, [actionsSvc]);
+
+  const snapshot = kb?.snapshot();
+  const platform = snapshot?.platform ?? "linux";
+  const actions = actionsSvc?.list() ?? [];
+  const active = useMemo(() => {
+    void tick;
+    const service = kb as (KeybindingsServiceLike & { active?: () => EffectiveBinding[] }) | undefined;
+    return service?.active?.() ?? [];
+  }, [kb, tick]);
+
+  const groups = useMemo(() => {
+    const byCommand = new Map(actions.map((action) => [action.id, action] as const));
+    const needle = query.trim().toLowerCase();
+    const map = new Map<string, Array<{ title: string; chord: string; when?: string }>>();
+    for (const binding of active) {
+      if (binding.block) continue;
+      const action = byCommand.get(binding.command);
+      const title = action ? displayTitle(action) : binding.command;
+      const chord = displaySignature(binding.signature, platform);
+      if (needle && !`${title} ${binding.command} ${chord}`.toLowerCase().includes(needle)) continue;
+      const category = action?.category[0] ?? "other";
+      const list = map.get(category) ?? [];
+      list.push({ title, chord, when: binding.when });
+      map.set(category, list);
+    }
+    return [...map.entries()].sort((a, b) => a[0].localeCompare(b[0]));
+  }, [actions, active, platform, query]);
+
+  const total = groups.reduce((sum, [, list]) => sum + list.length, 0);
+
+  return (
+    <div data-ext-float="1" data-ext-float-w="520" data-ext-float-h="480" style={{ ...ST.panel, width: 520, maxHeight: "80vh" }}>
+      <div style={ST.head}>
+        <strong style={{ fontSize: 13 }}>{w("helpTitle")}</strong>
+        <span style={{ ...ST.muted, marginLeft: 6 }}>{total}</span>
+        <span style={{ flex: 1 }} />
+        <input style={{ ...ST.input, maxWidth: 180 }} value={query} placeholder={w("helpHint")} onChange={(event) => setQuery(event.target.value)} />
+        <button style={ST.btn} onClick={closeHotkeysHelp} title="Esc">✕</button>
+      </div>
+      <div style={{ ...ST.body, gap: 4 }}>
+        {total === 0 ? <div style={ST.muted}>{w("helpEmpty")}</div> : null}
+        {groups.map(([category, list]) => (
+          <div key={`help:${category}`} style={{ display: "flex", flexDirection: "column", gap: 2 }}>
+            <div style={{ ...ST.muted, textTransform: "uppercase", letterSpacing: ".06em", marginTop: 6 }}>{displayCategory(category)}</div>
+            {list.map((row, index) => (
+              <div
+                key={`help:${category}:${index}:${row.chord}`}
+                style={{ display: "grid", gridTemplateColumns: "1fr auto", gap: 8, alignItems: "center", padding: "2px 6px" }}
+              >
+                <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                  {row.title}
+                  {row.when ? <span style={{ ...ST.muted, marginLeft: 6 }}>{row.when}</span> : null}
+                </span>
+                <span style={ST.kbd}>{row.chord}</span>
+              </div>
+            ))}
+          </div>
+        ))}
       </div>
     </div>
   );

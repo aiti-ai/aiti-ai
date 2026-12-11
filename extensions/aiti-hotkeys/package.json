@@ -35,6 +35,18 @@
         "key": "mod+shift+m",
         "when": "!terminalFocus && !dialogOpen",
         "title": "i18n:kb.openModelSelector"
+      },
+      {
+        "command": "ext.aiti-hotkeys.help",
+        "key": "mod+/",
+        "when": "!dialogOpen",
+        "title": "i18n:kb.help"
+      },
+      {
+        "command": "ext.aiti-hotkeys.help",
+        "key": "shift+?",
+        "when": "!textInputFocus && !dialogOpen",
+        "title": "i18n:kb.help"
       }
     ]
   },

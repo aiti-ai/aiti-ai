@@ -89,6 +89,7 @@ import {
 import type { PiWebBootGraph } from "@/lib/ext/client-modules";
 import { notifyExtBootSettled as notifyBootSignal, settleEventBusDeployed } from "@/lib/ext-boot-signal";
 import {
+  activeKeybindings,
   clearRuntimeBindingsOf,
   getKeybindingSnapshot,
   getUserBindings,
@@ -391,6 +392,10 @@ registerExtClientService("pi-web", "pi-web.keybindings", {
   document: () => getUserBindings(),
   /** A spec's signature on this platform (null when it does not parse). */
   preview: (spec: string) => previewChord(spec),
+  /** The bindings that would fire right now (cheat sheet). */
+  active: () => activeKeybindings().map((binding) => ({
+    command: binding.command, signature: binding.signature, source: binding.source, when: binding.when,
+  })),
   /** The effective table a candidate user layer would produce (diff preview). */
   previewBindings: (bindings: unknown) => (Array.isArray(bindings) ? previewKeybindings(bindings as Parameters<typeof previewKeybindings>[0]) : [])
     .map((binding) => ({ command: binding.command, signature: binding.signature, source: binding.source, block: binding.block === true })),

@@ -1,9 +1,11 @@
 import { __setCtx, t } from "./host-shim";
-import { HotkeysPanel } from "./panel";
+import { HotkeysHelp, HotkeysPanel } from "./panel";
 import { closePanel, openFloat } from "@aiti-ai/ext-shared/ext-float-dock-lite";
 
 /** The panel's identity in the float dock (one instance, rememberable position). */
 export const PANEL_KEY = "aiti-hotkeys:panel";
+/** The cheat sheet: the bindings that would fire right now. */
+export const HELP_KEY = "aiti-hotkeys:help";
 
 export function openHotkeysPanel(): void {
   openFloat(PANEL_KEY);
@@ -11,6 +13,14 @@ export function openHotkeysPanel(): void {
 
 export function closeHotkeysPanel(): void {
   closePanel(PANEL_KEY);
+}
+
+export function openHotkeysHelp(): void {
+  openFloat(HELP_KEY);
+}
+
+export function closeHotkeysHelp(): void {
+  closePanel(HELP_KEY);
 }
 
 /** The toolbar button: a keyboard glyph, host styling (32px, hover tint, no border). */
@@ -54,7 +64,25 @@ export default function register(ctx: Record<string, unknown>) {
     id: "hotkeys-panel",
     render: () => HotkeysPanel(),
     meta: { open: openHotkeysPanel },
+  }, {
+    id: "hotkeys-help",
+    render: () => HotkeysHelp(),
+    meta: { open: openHotkeysHelp },
   }]);
+
+  // The cheat sheet's own action: the manifest binds it to `?`, and a first
+  // press materializes this bundle before the action exists (the registry does
+  // that for an extension-owned binding).
+  const actions = ctx.actions as { define?: (action: Record<string, unknown>) => unknown } | undefined;
+  actions?.define?.({
+    id: "ext.aiti-hotkeys.help",
+    title: "Shortcut cheat sheet",
+    category: ["ui"],
+    run: () => {
+      openHotkeysHelp();
+      return true;
+    },
+  });
 
   registerItems?.("toolbar", [{
     id: "hotkeys-open",
@@ -77,6 +105,17 @@ export default function register(ctx: Record<string, unknown>) {
       title: "i18n:ui.open.title",
       icon: "icons/key-round.svg",
       onClick: openHotkeysPanel,
+    },
+  }]);
+
+  registerItems?.("commands", [{
+    id: "hotkeys-help",
+    meta: {
+      label: "i18n:ui.help.label",
+      title: "i18n:ui.help.title",
+      category: "ui",
+      keywords: ["shortcuts", "hotkeys", "help", "?", "快捷键", "速查"],
+      onClick: openHotkeysHelp,
     },
   }]);
 
