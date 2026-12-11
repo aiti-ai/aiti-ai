@@ -261,8 +261,12 @@ export function EditorApp(props: Record<string, any>) {
   const limitB = useMemo(() => limitBytes(limits), [limits]);
   const [lineCount, setLineCount] = useState<number | null>(null);
   const [openingEditor, setOpeningEditor] = useState(false);
+  // The buffer/cache merge has settled → Monaco may mount. The editor MUST NOT be created
+  // before the server-cache merge: onDidChangeModelContent would write the disk version
+  // back over the recovered edits. The read-only first paint does not wait for it.
+  const [bufferSettled, setBufferSettled] = useState(false);
   const [infoTick, setInfoTick] = useState(0);
-  useEffect(() => { setViewerOpen(false); setLineCount(null); setOpenMode("edit"); }, [filePath]);
+  useEffect(() => { setViewerOpen(false); setLineCount(null); setOpenMode("edit"); setBufferSettled(false); }, [filePath]);
   const [openEncoding, setOpenEncoding] = useState("auto"); // 以指定编码重新打开
   const [showEnc, setShowEnc] = useState(false); // 编码菜单
   const [dirty, setDirty] = useState(false);
@@ -716,8 +720,9 @@ export function EditorApp(props: Record<string, any>) {
   const loadContent = useCallback(() => {
     // 第三方渲染 provider 接管：内容读取/缓存链由 provider 自理（EditorHost.readFile），
     // 不走文本 /raw + 编辑缓存链（docx/xlsx 等二进制进文本链只会产生乱码/报错）
-    if (thirdPartyRef.current) { setStatus({ phase: "ready", error: null }); return; }
+    if (thirdPartyRef.current) { setStatus({ phase: "ready", error: null }); setBufferSettled(true); return; }
     setStatus({ phase: "loading", error: null });
+    setBufferSettled(false); // a (re)load starts: no editor mount until the buffer settles
     // 二进制可渲染（图片/视频/音频/PDF）：不按文本解码，交给原生 viewer 展示
     const _binType = (window as any).__aitiEditor._detectFileType(filePath);
     if (_binType !== "text") {
@@ -727,6 +732,7 @@ export function EditorApp(props: Record<string, any>) {
         .then((m) => { if (m && m.ok) setMeta((prev: any) => ({ ...(prev || {}), size: m.size, mtimeMs: m.mtimeMs })); })
         .catch(() => {});
       setStatus({ phase: "ready", error: null });
+      setBufferSettled(true); // viewer only, no Monaco mount
       return;
     }
     // ── full load (edit mode): existing cache-aware path ──
@@ -752,6 +758,7 @@ export function EditorApp(props: Record<string, any>) {
       setMeta({ language: cache.language || language, size: cache.size || 0, content: cache.content, encoding: cache.encoding || "utf-8", hasBOM: cache.hasBOM === true });
       initialContentRef.current = cache.original; // dirty 基线 = 离开前保存点
       setStatus({ phase: "ready", error: null });
+      setBufferSettled(true); // in-memory cache is complete — safe to mount Monaco
       setDirty(cache.content !== cache.original);
       (window as any).__aitiEditor._setDirty(filePath, cache.content !== cache.original);
       // 磁盘变更检测：mtime 变了 → 静默三路合并（original vs local vs disk）。 // cjk-ok
@@ -824,8 +831,14 @@ export function EditorApp(props: Record<string, any>) {
       .then((d) => {
         if (d.error) { setStatus({ phase: "error", error: d.error }); return; }
         const next = { language: d.language || language, size: d.size || 0, content: d.content || "", encoding: d.encoding || "utf-8", hasBOM: d.hasBOM === true };
-        // 先检查服务端缓存（多开恢复）：必须早于 setMeta/setStatus——否则 Monaco create
-        // 触发 onDidChangeModelContent 写回原版覆盖服务端编辑
+        // Read-only first paint: show the disk content the moment /raw lands. The pane used to
+        // wait for /cache-read (content+original, ≈2× the file) before even flipping to ready.
+        // Monaco mounting stays gated on bufferSettled below — the server-cache merge must
+        // land first, otherwise onDidChangeModelContent writes the disk version back over the
+        // recovered edits.
+        setMeta({ ...next });
+        setStatus({ phase: "ready", error: null });
+        // The server-cache merge decides what Monaco gets as its initial buffer.
         let _recoveredSrv: any = null;
         (window as any).__aitiEditor._cacheFetchFromServer(filePath, true).then(async (srv: any) => {
           _recoveredSrv = srv;
@@ -859,6 +872,7 @@ export function EditorApp(props: Record<string, any>) {
           setStatus({ phase: "ready", error: null });
           (window as any).__aitiEditor._setDirty(filePath, isRecovered);
           setDirty(isRecovered);
+          setBufferSettled(true); // merge settled → Monaco may mount
           // 建缓存：恢复时 original=服务端基线（磁盘原版）→ dirty 判定正确；
           // baseMtimeMs = 磁盘真实 mtime（新鲜度门卫的基线信号，绝不能用 Date.now()）
           const _ds: any = await diskStatP.catch(() => null);
@@ -901,6 +915,7 @@ export function EditorApp(props: Record<string, any>) {
           diskSigRef.current = { mtimeMs, size: Number(d.size) || size };
           setMeta({ language, size: Number(d.size) || size, mtimeMs, content, encoding: d.encoding || "utf-8", hasBOM: d.hasBOM === true });
           setStatus({ phase: "ready", error: null });
+          setBufferSettled(true); // read-only mode: no cache merge to wait for
           setDirty(false);
           (window as any).__aitiEditor._setDirty(filePath, false);
         })
@@ -924,6 +939,7 @@ export function EditorApp(props: Record<string, any>) {
           setViewerOpen(false);
           setMeta({ language, size, mtimeMs, content: "" });
           setStatus({ phase: "ready", error: null });
+          setBufferSettled(true); // info card / chunked viewer: Monaco never mounts
           setDirty(false);
           (window as any).__aitiEditor._setDirty(filePath, false);
           baseMtimeRef.current = mtimeMs;
@@ -1005,7 +1021,7 @@ export function EditorApp(props: Record<string, any>) {
   useEffect(() => {
     // Large-file modes never mount Monaco (info card / chunked viewer instead).
     if (isDeferredMode(openMode) || viewerOpen) return;
-    if (status.phase !== "ready" || !meta || !containerRef.current) return;
+    if (status.phase !== "ready" || !meta || !containerRef.current || !bufferSettled) return;
     let cancelled = false;
     setMonacoReady(false); // retry/remount cycle: back to loading state until an editor is mounted
     // 模型语言以客户端注册表推断为准（provider/扩展名表是权威来源）：meta.language 可能被
@@ -1169,7 +1185,7 @@ export function EditorApp(props: Record<string, any>) {
       if (!cancelled) setMonacoErr(describeMonacoError(e));
     });
     return () => { cancelled = true; };
-  }, [status.phase, meta, language, bumpPreview, bumpChg, monacoRetry, openMode, viewerOpen]);
+  }, [status.phase, meta, language, bumpPreview, bumpChg, monacoRetry, openMode, viewerOpen, bufferSettled]);
 
   // ── Line reveal (content-search hit / chat `:42` line link) ──
   // The marked range scrolls to the centre and stays tinted (the core viewer's
