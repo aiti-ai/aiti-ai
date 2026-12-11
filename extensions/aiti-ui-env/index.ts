@@ -1077,6 +1077,9 @@ export default {
           vnc: { ...vnc, external: true },
           rdp: await m.rdpStatus(),
           install,
+          // Windows: which VNC server implementation is available / in use, and which one is
+          // recommended (a service follows the console session; a portable winvnc does not).
+          winVnc: await m.winVncInfo(),
           features: {
             vnc: m.featureEnabled("behavior.vnc"),
             atspi: m.featureEnabled("behavior.atspi"),
@@ -1295,6 +1298,29 @@ export default {
         const token = inst?.token || "";
         const pagePath = token ? "/aiti-ui-env/rdp/" + token + "/index.html" : "/aiti-ui-env/rdp/index.html";
         return new Response(JSON.stringify({ ok: true, path: pagePath, token, ttlS: Math.round(env.RDP_SESSION_TTL_MS / 1000) }), { status: 200, headers });
+      }
+
+      // Windows VNC server surface: which implementation is installed / running and which one
+      // is recommended. The password is always passed in by the panel (typed by the user).
+      //   GET  /vnc-server                          → inventory (null off Windows)
+      //   POST /vnc-server {action:"install", password} → install TightVNC service + set password
+      //   POST /vnc-server {action:"start"|"stop"}  → TightVNC service start/stop
+      if (action === "vnc-server") {
+        const info = await m.winVncInfo();
+        if (req.method === "POST") {
+          const body = await parseBody(req);
+          const act = String(body.action || "");
+          if (act === "install") {
+            const r = await m.installTightVnc(String(body.password || ""), locale);
+            return json({ ...r, winVnc: r.winVnc ?? info }, r.ok ? 200 : 400);
+          }
+          if (act === "start" || act === "stop") {
+            const r = await m.tightVncService(act as "start" | "stop", locale);
+            return json({ ...r, winVnc: await m.winVncInfo() }, r.ok ? 200 : 400);
+          }
+          return json({ ok: false, error: tr(locale, "srv.api.action-vnc") }, 400);
+        }
+        return json({ ok: true, winVnc: info });
       }
 
       if (action === "install-status") {
