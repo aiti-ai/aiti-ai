@@ -9,10 +9,19 @@ import ZH_CN from './locales/zh-cn.js';
 var langCache = null; // detected/override result; null = detect on next getLang()
 
 function detectLang() {
+  // 1) explicit launcher override (options panel)
   try {
     var saved = localStorage.getItem('__dbg_lang');
     if (saved === 'zh' || saved === 'en') return saved;
   } catch (e) {}
+  // 2) the host app's own UI language (pi-web writes pi-locale: 'en' | 'zh-CN' | 'zh-TW').
+  //    When the launcher runs inside pi-web (self/preview pages) this is the language the
+  //    user actually reads the product in — it must beat the browser's locale.
+  try {
+    var host = localStorage.getItem('pi-locale');
+    if (host) return /^zh/i.test(host) ? 'zh' : 'en';
+  } catch (e) {}
+  // 3) browser locale
   try {
     var nav = String((typeof navigator !== 'undefined' && (navigator.language || navigator.userLanguage)) || 'en');
     return /^zh/i.test(nav) ? 'zh' : 'en';
