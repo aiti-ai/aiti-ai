@@ -2926,7 +2926,6 @@ export function EditorApp(props: Record<string, any>) {
             <div
               data-plain-view="1"
               onScroll={(e) => { plainScrollTopRef.current = (e.currentTarget as HTMLElement).scrollTop; }}
-              aria-label={t("正在加载编辑器…")}
               style={{ position: "absolute", top: 0, bottom: 0, left: 0,
                 right: canPreview && viewMode === "split" ? "50%" : 0, zIndex: 400,
                 overflow: "auto", background: "var(--bg,#fff)", color: "var(--text,#222)",
