@@ -37,7 +37,7 @@
       "./src/index.ts"
     ]
   },
-  "contentHash": "4234c4c1f5f170fa",
+  "contentHash": "ac6945b52efca430",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/aiti-ai/aiti-ai.git",
