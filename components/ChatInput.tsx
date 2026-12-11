@@ -121,6 +121,35 @@ function writeTextareaValue(ta: HTMLTextAreaElement, nextValue: string): void {
   try { window.dispatchEvent(new CustomEvent("pi-web:composer-value-written")); } catch {}
 }
 
+/**
+ * Give the uncontrolled textarea its dirty value flag, the way a real keystroke
+ * does. React rewrites `defaultValue` on EVERY commit of an uncontrolled box;
+ * while the flag is clear (nothing typed into this element yet) the browser
+ * re-applies that default to `value` and collapses the selection to (0,0).
+ * Programmatic writes that only go through React state ("edit from here"'s
+ * replaceMessage, contract writes, prepended queue entries) take exactly that
+ * path, so the caret the user clicks into afterwards is wiped by the next
+ * commit (focus/blur, hover, a streaming tick): the composer looks normal but
+ * ignores the mouse and cannot select text until one real keystroke sets the
+ * flag. Two native-setter writes (a different value, then the real one) set it
+ * now; the caret/selection is put back, so this is invisible.
+ */
+function markTextareaDirty(ta: HTMLTextAreaElement): void {
+  const descriptor = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value");
+  const setValue = descriptor?.set;
+  if (!setValue) return;
+  const value = ta.value;
+  const start = ta.selectionStart;
+  const end = ta.selectionEnd;
+  const scrollTop = ta.scrollTop;
+  setValue.call(ta, value + "\u200b");
+  setValue.call(ta, value);
+  ta.scrollTop = scrollTop;
+  if (document.activeElement === ta && start !== null && end !== null) {
+    try { ta.setSelectionRange(Math.min(start, value.length), Math.min(end, value.length)); } catch { /* ignore */ }
+  }
+}
+
 /** Merge submitted text into existing text (submitted first, current after, blank-line separated). */
 export function mergeText(submitted: string, current: string): string {
   if (!submitted.trim()) return current;
@@ -2144,6 +2173,9 @@ const ChatInputInner = forwardRef<ChatInputHandle, Props>(function ChatInput({
   // emitComposerKeyChange broadcasts the initial key (composer enhancement
   // contract: extensions need the current key to store drafts)
   const draftKeyRef = useRef<string | undefined>(undefined);
+  // The textarea element whose dirty value flag we already set (see
+  // markTextareaDirty). A remount yields a new element and needs it again.
+  const dirtyTextareaRef = useRef<HTMLTextAreaElement | null>(null);
   const valueRef = useRef(value);
   const attachedImagesRef = useRef(attachedImages);
   // True once the user (or a draft restore) put content into the box — the
@@ -2234,6 +2266,10 @@ const ChatInputInner = forwardRef<ChatInputHandle, Props>(function ChatInput({
       requestAnimationFrame(() => {
         if (!ta) return;
         ta.focus();
+        // The whole box was replaced: continue editing at the end of the quoted
+        // message (React's uncontrolled defaultValue commit leaves the selection
+        // at 0 otherwise).
+        ta.setSelectionRange(ta.value.length, ta.value.length);
         autoGrowTextarea(ta);
         scrollTextareaCaretIntoView(ta);
       });
@@ -2816,6 +2852,15 @@ const ChatInputInner = forwardRef<ChatInputHandle, Props>(function ChatInput({
         const pos = Math.min(caretBefore, ta.value.length);
         ta.setSelectionRange(pos, pos);
       }
+    }
+    // A programmatic value that React committed through `defaultValue` leaves
+    // the dirty value flag clear, so the next commit re-applies the default and
+    // drops the caret/selection the user just made (composer "ignores the
+    // mouse" until one keystroke). Set the flag once per element; the helper
+    // restores the current caret, and an IME composition must not be disturbed.
+    if (!isComposingRef.current && dirtyTextareaRef.current !== ta && ta.value) {
+      dirtyTextareaRef.current = ta;
+      markTextareaDirty(ta);
     }
     // React's defaultValue commit goes through the textContent path (not the value
     // setter) and bypasses _valueTracker the same way — after every commit, force
