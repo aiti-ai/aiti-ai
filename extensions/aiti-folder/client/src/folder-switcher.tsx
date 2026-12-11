@@ -55,11 +55,18 @@ export function WorkspaceDropdown({ selected, onSelect, onClose, align = "left",
   const ddRef = useRef<HTMLDivElement | null>(null);
   const filterRef = useRef<HTMLInputElement | null>(null);
   const [pos, setPos] = useState<{ left: number; top: number; width: number } | null>(null);
+  /** Anchor rect the popup was placed against (for the stale-placement check below). */
+  const anchorAtRef = useRef<{ left: number; top: number } | null>(null);
+  /** Open timestamp: touch taps arrive with a few px of drift, and the browser can also
+   *  scroll/focus-jump right after the menu mounts — neither may close the menu. */
+  const openedAtRef = useRef(0);
+  useEffect(() => { openedAtRef.current = Date.now(); }, []);
   useLayoutEffect(() => {
     const el = ddRef.current;
     const anchor = el?.parentElement;
     if (!el || !anchor) return;
     const a = anchor.getBoundingClientRect();
+    anchorAtRef.current = { left: a.left, top: a.top };
     const gap = 4, pad = 8;
     if (width !== undefined) el.style.width = typeof width === "number" ? `${width}px` : width;
     else if (align === "right") el.style.width = "min(320px,80vw)";
@@ -83,14 +90,22 @@ export function WorkspaceDropdown({ selected, onSelect, onClose, align = "left",
     const next = { left: (c.left - o.x) / z, top: (c.top - o.y) / z, width: m.width };
     setPos((cur) => cur && cur.left === next.left && cur.top === next.top && cur.width === next.width ? cur : next);
   });
-  // A fixed popup must not follow content scroll (stale position = wrong place): any container
-  // scroll closes it, except scrolling inside itself or inside the portaled picker dialog.
+  // A fixed popup must not follow content scroll (stale position = wrong place) — but a *hair*
+  // of scroll is not content scrolling: a touch tap's 1–2px drift scrolls the container a
+  // little and used to close the menu the instant it opened on phones. Only a real
+  // displacement of the anchor (beyond tap jitter) or scrolling inside the menu closes it;
+  // the first moments after opening are ignored as well (focus / scroll-into-view jump).
   useEffect(() => {
     const onScroll = (e: Event) => {
       if (ddRef.current && e.target instanceof Node && ddRef.current.contains(e.target)) return;
       // The picker dialog portals to <body>: its own scroll/focus traffic must not close the menu
       // (closing the menu unmounts the dialog).
       if (pickerOpen || isDirectoryPickerTarget(e.target)) return;
+      if (Date.now() - openedAtRef.current < 200) return;
+      const anchor = ddRef.current?.parentElement ?? null;
+      const now = anchor ? anchor.getBoundingClientRect() : null;
+      const at = anchorAtRef.current;
+      if (now && at && Math.abs(now.top - at.top) < 8 && Math.abs(now.left - at.left) < 8) return;
       onClose();
     };
     window.addEventListener("scroll", onScroll, true);
@@ -187,7 +202,8 @@ export function FolderSwitcher({ path, onSelect, compact }: { path?: string; onS
     void p.then((dir)=>{ if (alive && dir) setHome(dir); });
     return ()=>{ alive = false; };
   }, []);
-  useEffect(()=>{ if(!open) return; const h2=(e:any)=>{ if(ddRef.current && !ddRef.current.contains(e.target) && !isDirectoryPickerTarget(e.target)) setOpen(false); }; document.addEventListener("mousedown",h2); return ()=>document.removeEventListener("mousedown",h2); }, [open]);
+  // Ignore the first moments: a phone tap can deliver a trailing mousedown for the same tap.
+  useEffect(()=>{ if(!open) return; const openedAt=Date.now(); const h2=(e:any)=>{ if(Date.now()-openedAt<150) return; if(ddRef.current && !ddRef.current.contains(e.target) && !isDirectoryPickerTarget(e.target)) setOpen(false); }; document.addEventListener("mousedown",h2); return ()=>document.removeEventListener("mousedown",h2); }, [open]);
   const triggerStyle: Record<string, any> = isCompact
     ? { display:"flex", alignItems:"center", justifyContent:"center", width:36, height:36, padding:0, background:"var(--bg-selected)", borderTop:"none", borderRight:"none", borderBottom:"none", borderLeft:"1px solid var(--border)", color:"var(--text)", cursor:"pointer", flexShrink:0, transition:"color 0.12s" }
     : { width:"100%", display:"flex", alignItems:"center", gap:6, padding:"6px 10px", background:"var(--bg-hover)", border:"1px solid var(--border)", borderRadius:7, cursor:"pointer", fontSize:12, color:"var(--text)", textAlign:"left", transition:"border-color 0.15s, background 0.15s" };
