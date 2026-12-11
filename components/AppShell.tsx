@@ -139,6 +139,7 @@ function replaceLocationIfChanged(
 }
 import { registerHostApi } from "@/lib/ext/host-api";
 import { HOST_COMPOSER_SERVICE, HOST_UI_SERVICE } from "@/lib/ext/host-ui-contract";
+import { setContextValue } from "@/lib/ext/contexts";
 import { openImageInEditorViewer } from "./editor-image-preview.ts";
 import { ProjectTrustDialog, type ProjectTrustFailure } from "./ProjectTrustDialog.tsx";
 import { ConnectionBanner } from "./ConnectionBanner.tsx";
@@ -2315,6 +2316,12 @@ const renderAgentsBadge = (badge: { count: number; running: boolean }, mobile: b
   // Global keyboard shortcuts (handles Esc, Ctrl+Alt+N etc.)
   // Ctrl+Alt+N is the sidebar's "+": it starts where that button would, the
   // project's root in place of a removed worktree's folder (#1875).
+  // A project is open: bindings may use it as their `when` (the sidebar's "+"
+  // and `core.session.new` need one).
+  useEffect(() => {
+    setContextValue("sidebarReady", Boolean(activeCwd));
+  }, [activeCwd]);
+
   useGlobalKeyboardShortcuts({
     onNewSession: (cwd: string) => {
       if (!sidebarControlRef.current?.startNewSession()) handleNewSession(`kb-${Date.now()}`, cwd);

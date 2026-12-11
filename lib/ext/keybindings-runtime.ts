@@ -199,6 +199,15 @@ export interface KeybindingSnapshot {
   resolution: KeybindingResolution;
 }
 
+/**
+ * Resolves a *candidate* user layer against the current defaults — what the
+ * manager needs to show a diff before applying a preset or an import. Pure
+ * computation: nothing is applied, stored or dispatched.
+ */
+export function previewKeybindings(user: UserBindingDeclaration[]): ResolvedBinding[] {
+  return resolveKeybindings(state.platform, { ...state.sources, user }).bindings;
+}
+
 /** The user layer as stored (what the manager edits). */
 export function getUserBindings(): { enabled: boolean; bindings: UserBindingDeclaration[] } {
   return {

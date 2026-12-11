@@ -1,24 +1,35 @@
 /**
  * panel — the shortcut manager (aiti-hotkeys' client half).
  *
- * Reads the registry's effective table and the action list from the host
- * services, edits the user layer, and saves it back through
- * `pi-web.keybindings`. The keyboard itself stays in the host's dispatcher:
- * this panel never listens for global keys, it only records a chord while the
- * recorder is armed (capture phase, everything swallowed).
+ * Reads the registry's effective table, the action list and a candidate
+ * resolution from the host services, edits the user layer, previews the diff
+ * and saves it back. The keyboard itself stays in the host's dispatcher: this
+ * panel never listens for global keys — only the armed recorder does, in the
+ * capture phase, swallowing everything until the chord is complete or Esc.
  */
 
 import { useState, useEffect, useMemo, useRef } from "react";
-import { extSvc, getCtx, t } from "./host-shim";
+import { extSvc, getCtx } from "./host-shim";
 import { usePresent } from "@aiti-ai/ext-shared/ext-float-dock-lite";
 import { PANEL_KEY, closeHotkeysPanel } from "./entry";
+import {
+  diffBindings,
+  isBrowserReserved,
+  mergeBindings,
+  specFromEvent,
+  type BindingDiffRow,
+  type EffectiveBinding,
+  type Platform,
+  type UserBindingLike,
+} from "./bindings-diff";
 
-const PLATFORM_FIELD = { mac: "mac", win: "win", linux: "linux" } as const;
+export { diffBindings, isBrowserReserved, mergeBindings, specFromEvent };
+export type { BindingDiffRow, EffectiveBinding, UserBindingLike };
 
 interface KeybindingSnapshotLike {
   enabled: boolean;
-  platform: "mac" | "win" | "linux";
-  bindings: Array<{ command: string; when?: string; owner: string; source: string; signature: string; block?: boolean }>;
+  platform: Platform;
+  bindings: EffectiveBinding[];
   resolution: {
     conflicts: Array<{ signature: string; bindings: unknown[] }>;
     errors: string[];
@@ -34,25 +45,15 @@ interface ActionLike {
   when?: string;
 }
 
-interface UserBindingLike {
-  command: string;
-  key?: string;
-  mac?: string;
-  win?: string;
-  linux?: string;
-  when?: string;
-  repeat?: boolean;
-  enabled?: boolean;
-}
-
 interface KeybindingsServiceLike {
   snapshot(): KeybindingSnapshotLike;
-  /** The chord signature a spec resolves to on this platform (null when invalid). */
-  preview(spec: string): string | null;
   document(): { enabled: boolean; bindings: UserBindingLike[] };
   subscribe(cb: () => void): () => void;
   save(doc: { version: 1; enabled: boolean; bindings: UserBindingLike[] }): Promise<{ ok: boolean; error?: string; errors?: string[] }>;
   load(): Promise<unknown>;
+  preview(spec: string): string | null;
+  /** Resolves a candidate user layer without applying it. */
+  previewBindings(bindings: UserBindingLike[]): EffectiveBinding[];
 }
 
 interface ActionsServiceLike {
@@ -60,8 +61,8 @@ interface ActionsServiceLike {
   subscribe(cb: () => void): () => void;
 }
 
-// ── A very small bilingual table: the panel is extension UI, so it carries its
-//    own words instead of adding host locale keys. ──
+// ── Words: the panel is extension UI, so it carries its own table instead of
+//    adding five host locales for a surface only this extension shows. ──
 const WORDS: Record<string, [string, string]> = {
   title: ["Keyboard shortcuts", "快捷键"],
   search: ["Filter by action or key", "按动作或键位过滤"],
@@ -70,14 +71,16 @@ const WORDS: Record<string, [string, string]> = {
   conflicts: ["Conflicts", "冲突"],
   unbound: ["Unbound", "未绑定"],
   enabled: ["Shortcuts on", "快捷键启用"],
-  record: ["Record", "录制"],
+  record: ["Record a chord (one or two strokes)", "录制组合键（可两段）"],
   clear: ["Reset to default", "恢复默认"],
   disable: ["Disable", "停用"],
   enable: ["Enable", "启用"],
   import: ["Import…", "导入…"],
   export: ["Export", "导出"],
-  resetAll: ["Clear all overrides", "清空所有覆盖"],
-  recording: ["Press the new keys, Esc cancels", "按下新组合键，Esc 取消"],
+  resetAll: ["Reset to shipped defaults", "恢复内置默认"],
+  recording: ["Press the keys", "按下组合键"],
+  secondStroke: ["One stroke more for a chord, or wait", "再按一段成 chord，或等待自动确认"],
+  recordingChord: ["Chord", "chord"],
   conflict: ["Same key as", "与…同键"],
   disabled: ["Disabled", "已停用"],
   unregistered: ["Unregistered command", "未注册的命令"],
@@ -89,12 +92,20 @@ const WORDS: Record<string, [string, string]> = {
   reserved: ["That combination belongs to the browser or the system", "这个组合被浏览器或系统占用"],
   saved: ["Saved", "已保存"],
   failed: ["Save failed", "保存失败"],
-  presetDefault: ["Reset to shipped defaults", "恢复内置默认"],
-  errors: ["Problems", "问题"],
-} as const;
+  preview: ["Preview", "预览"],
+  apply: ["Apply", "应用"],
+  cancel: ["Cancel", "取消"],
+  merge: ["Merge into my bindings", "合并到我的键位"],
+  replace: ["Replace my bindings", "替换我的键位"],
+  noChanges: ["This changes nothing", "没有任何变化"],
+  changes: ["changes", "处变化"],
+  wins: ["wins", "生效"],
+  shadowed: ["shadowed", "被覆盖"],
+  noConflicts: ["No conflicting shortcuts", "没有冲突的快捷键"],
+  preset: ["Preset", "预设"],
+};
 
 function isZh(): boolean {
-  // The host's own locale source (ctx.getLocale), same value useI18n renders with.
   try {
     const fromHost = (getCtx()?.getLocale as (() => string) | undefined)?.();
     if (fromHost) return fromHost === "zh-CN" || fromHost.startsWith("zh");
@@ -127,6 +138,16 @@ const CATEGORY_TITLES: Record<string, [string, string]> = {
   other: ["Other", "其他"],
 };
 
+/**
+ * Shipped keymap packs. A preset is nothing but a user-layer document, so a new
+ * pack is one entry here (or an import — that needs no release at all). Real
+ * VS Code / Emacs packs only become meaningful once the action set grows; a
+ * fabricated mapping would be worse than none.
+ */
+const PRESETS: Array<{ id: string; label: [string, string]; bindings: UserBindingLike[] }> = [
+  { id: "default", label: ["Shipped defaults", "内置默认"], bindings: [] },
+];
+
 function displayTitle(action: ActionLike): string {
   const known = CORE_ACTION_TITLES[action.id];
   if (known) return isZh() ? known[1] : known[0];
@@ -140,20 +161,6 @@ function displayCategory(id: string): string {
   return pair ? (isZh() ? pair[1] : pair[0]) : id;
 }
 
-/**
- * Combinations the browser or the OS keeps: recording them would close a tab or
- * open a window instead of typing, so the recorder refuses them outright.
- */
-function isBrowserReserved(spec: string): boolean {
-  const tokens = spec.split("+");
-  const key = tokens.pop() ?? "";
-  const main = tokens.includes("mod") || tokens.includes("meta");
-  if (!main || tokens.includes("alt")) return false;
-  const bare = new Set(["w", "t", "n", "r", "p", "s", "f", "q", "h", "l", "tab"]);
-  if (bare.has(key)) return true;
-  return tokens.includes("shift") && (key === "t" || key === "n" || key === "w");
-}
-
 const ST = {
   panel: {
     position: "fixed", right: 24, bottom: 96, zIndex: 2147483101,
@@ -161,7 +168,7 @@ const ST = {
     background: "var(--bg,#fff)", color: "var(--text,#1a1a1a)",
     border: "1px solid var(--border,#e0e0e0)", borderRadius: 14,
     boxShadow: "0 18px 60px rgba(0,0,0,.25)",
-    width: 760, maxWidth: "96vw", maxHeight: "84vh", overflow: "hidden", fontSize: 13,
+    width: 780, maxWidth: "96vw", maxHeight: "86vh", overflow: "hidden", fontSize: 13,
   } as const,
   head: {
     display: "flex", alignItems: "center", gap: 8, padding: "10px 14px",
@@ -169,13 +176,16 @@ const ST = {
   } as const,
   body: { padding: "10px 14px", display: "flex", flexDirection: "column", gap: 8, overflow: "auto", minHeight: 0 } as const,
   row: {
-    display: "grid", gridTemplateColumns: "1fr 150px 90px auto", gap: 8, alignItems: "center",
+    display: "grid", gridTemplateColumns: "1fr 170px 90px auto", gap: 8, alignItems: "center",
     padding: "6px 8px", borderRadius: 8, border: "1px solid transparent",
   } as const,
   btn: {
     display: "inline-flex", alignItems: "center", justifyContent: "center", gap: 4,
     padding: "3px 9px", fontSize: 12, lineHeight: 1.5, borderRadius: 7, cursor: "pointer",
     border: "1px solid var(--border,#e0e0e0)", background: "var(--bg,#fff)", color: "var(--text,#1a1a1a)",
+  } as const,
+  primary: {
+    borderColor: "var(--accent,#2563eb)", background: "var(--accent,#2563eb)", color: "#fff",
   } as const,
   input: {
     flex: 1, minWidth: 0, padding: "5px 8px", fontSize: 12, borderRadius: 7,
@@ -187,6 +197,11 @@ const ST = {
     padding: "1px 6px", borderRadius: 5, border: "1px solid var(--border,#e0e0e0)",
     background: "var(--bg-subtle,#f5f5f5)", whiteSpace: "nowrap",
   } as const,
+  preview: {
+    margin: "0 14px", padding: "10px 12px", borderRadius: 10,
+    border: "1px solid var(--accent,#2563eb)", background: "var(--bg-subtle,#f5f5f5)",
+    display: "flex", flexDirection: "column", gap: 6, maxHeight: "46vh", overflow: "auto",
+  } as const,
 };
 
 function sourceLabel(source: string): string {
@@ -196,7 +211,7 @@ function sourceLabel(source: string): string {
 }
 
 /** The chord of a binding, written for the platform (`mod` resolved). */
-function displaySignature(signature: string, platform: "mac" | "win" | "linux"): string {
+function displaySignature(signature: string, platform: Platform): string {
   const stroke = (part: string) => {
     const tokens = part.split("+");
     const key = tokens.pop() ?? "";
@@ -211,7 +226,9 @@ function displaySignature(signature: string, platform: "mac" | "win" | "linux"):
       else if (token === "shift") shift = true;
       else if (token === "meta") meta = true;
     }
-    const name = key.startsWith("[") ? key.slice(1, -1).replace(/^Key/, "").replace(/^Digit/, "") : key.length === 1 ? key.toUpperCase() : key[0].toUpperCase() + key.slice(1);
+    const name = key.startsWith("[")
+      ? key.slice(1, -1).replace(/^Key/, "").replace(/^Digit/, "")
+      : key.length === 1 ? key.toUpperCase() : key[0].toUpperCase() + key.slice(1);
     if (platform === "mac") {
       if (ctrl) mods.push("⌃");
       if (alt) mods.push("⌥");
@@ -228,36 +245,18 @@ function displaySignature(signature: string, platform: "mac" | "win" | "linux"):
   return signature.split(" ").map(stroke).join(" ");
 }
 
-/** The user-layer spec for one chord on one platform (the removal entries need it). */
-function specFor(signature: string, platform: "mac" | "win" | "linux"): string {
-  // The signature already carries explicit modifiers and the platform's own
-  // modifier names, so it round-trips through the grammar as written.
-  void platform;
+/** A user-layer spec for one chord on one platform (removal entries need it). */
+function specFor(signature: string): string {
   return signature;
 }
 
-/** Builds a spec ("ctrl+shift+m") from a keydown, or null when it is not usable. */
-export function specFromEvent(event: KeyboardEvent, platform: "mac" | "win" | "linux"): string | null {
-  if (event.key === "Escape") return null;
-  if (["Shift", "Control", "Alt", "Meta", "CapsLock"].includes(event.key)) return null;
-  const parts: string[] = [];
-  const usesAlt = event.altKey;
-  const primary = platform === "mac" ? event.metaKey : event.ctrlKey;
-  const secondary = platform === "mac" ? event.ctrlKey : event.metaKey;
-  if (!primary && !usesAlt) return null; // needs a non-character modifier
-  if (primary) parts.push("mod");
-  if (secondary) parts.push("ctrl");
-  if (usesAlt) parts.push("alt");
-  if (event.shiftKey) parts.push("shift");
-  const named: Record<string, string> = {
-    Escape: "escape", Enter: "enter", " ": "space", Tab: "tab", Backspace: "backspace", Delete: "delete",
-    ArrowUp: "up", ArrowDown: "down", ArrowLeft: "left", ArrowRight: "right",
-    Home: "home", End: "end", PageUp: "pageup", PageDown: "pagedown",
-  };
-  const key = named[event.key] ?? (event.key.length === 1 ? event.key.toLowerCase() : /^F\d{1,2}$/.test(event.key) ? event.key.toLowerCase() : null);
-  if (!key) return null;
-  parts.push(key);
-  return parts.join("+");
+interface PreviewState {
+  title: string;
+  candidate: UserBindingLike[];
+  enabled: boolean;
+  merge: boolean;
+  /** Import keeps the file's own name in the title; a preset does not. */
+  fromFile: boolean;
 }
 
 export function HotkeysPanel() {
@@ -273,8 +272,12 @@ function PanelBody() {
   const [query, setQuery] = useState("");
   const [view, setView] = useState<"all" | "user" | "conflicts" | "unbound">("all");
   const [recording, setRecording] = useState<string | null>(null);
+  const [recordedStroke, setRecordedStroke] = useState<string | null>(null);
   const [notice, setNotice] = useState<string>("");
+  const [preview, setPreview] = useState<PreviewState | null>(null);
   const fileRef = useRef<HTMLInputElement | null>(null);
+  const strokesRef = useRef<string[]>([]);
+  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
     if (!kb) return;
@@ -301,7 +304,7 @@ function PanelBody() {
     if (!snapshot) return [];
     const byCommand = new Map<string, ActionLike>();
     for (const action of actions) byCommand.set(action.id, action);
-    const rowsByCommand = new Map<string, { action: ActionLike; bindings: KeybindingSnapshotLike["bindings"] }>();
+    const rowsByCommand = new Map<string, { action: ActionLike; bindings: EffectiveBinding[] }>();
     for (const binding of snapshot.bindings) {
       if (binding.block) continue;
       const action = byCommand.get(binding.command) ?? {
@@ -367,39 +370,108 @@ function PanelBody() {
     const defaults = (snapshot?.bindings ?? []).filter((binding) => binding.command === command && binding.source !== "user");
     for (const binding of defaults) {
       if (binding.signature === newSignature) continue;
-      next.push({ command: `-${command}`, [PLATFORM_FIELD[platform]]: specFor(binding.signature, platform) } as UserBindingLike);
+      next.push({ command: `-${command}`, [platform]: specFor(binding.signature) } as UserBindingLike);
     }
     next.push({ command, key: spec });
     void save(next);
   };
 
-  // The recorder swallows every key on the page until a chord or Esc arrives.
+  // ── Recorder: one combo, or two within 1.2 s for a chord. Esc cancels, and
+  //    every key is swallowed while it is armed. ──
   useEffect(() => {
-    if (!recording) return;
+    if (!recording) {
+      strokesRef.current = [];
+      setRecordedStroke(null);
+      return;
+    }
+    const clearTimer = () => {
+      if (timerRef.current !== null) {
+        clearTimeout(timerRef.current);
+        timerRef.current = null;
+      }
+    };
+    const commit = (spec: string) => {
+      clearTimer();
+      strokesRef.current = [];
+      setRecordedStroke(null);
+      setRecording(null);
+      assign(recording, spec);
+    };
     const onKey = (event: KeyboardEvent) => {
       event.preventDefault();
       event.stopPropagation();
       if (event.key === "Escape") {
+        clearTimer();
+        strokesRef.current = [];
+        setRecordedStroke(null);
         setRecording(null);
         return;
       }
+      // Plain Enter accepts the single stroke waiting for its second one.
+      if (event.key === "Enter" && !event.ctrlKey && !event.altKey && !event.metaKey && strokesRef.current.length === 1) {
+        commit(strokesRef.current[0]);
+        return;
+      }
       const spec = specFromEvent(event, platform);
-      if (!spec) {
-        setNotice(w("needModifier"));
+      const refused = !spec ? w("needModifier") : isBrowserReserved(spec) ? w("reserved") : null;
+      if (refused) {
+        setNotice(refused);
+        // A refused stroke while waiting for the second one abandons the chord:
+        // committing the first stroke alone would save a binding the user never
+        // asked for.
+        if (strokesRef.current.length === 1) {
+          clearTimer();
+          strokesRef.current = [];
+          setRecordedStroke(null);
+          setRecording(null);
+        }
         return;
       }
-      if (isBrowserReserved(spec)) {
-        setNotice(w("reserved"));
+      if (!spec) return;
+      if (strokesRef.current.length === 0) {
+        strokesRef.current = [spec];
+        setRecordedStroke(spec);
+        setNotice("");
+        clearTimer();
+        timerRef.current = setTimeout(() => {
+          timerRef.current = null;
+          const first = strokesRef.current[0];
+          if (first) commit(first);
+        }, 1200);
         return;
       }
-      const command = recording;
-      setRecording(null);
-      setNotice("");
-      assign(command, spec);
+      const first = strokesRef.current[0];
+      commit(`${first} ${spec}`);
     };
     window.addEventListener("keydown", onKey, true);
-    return () => window.removeEventListener("keydown", onKey, true);
-  });
+    return () => {
+      window.removeEventListener("keydown", onKey, true);
+      clearTimer();
+    };
+  }, [recording, platform]);
+
+  // ── Preview (preset or import): resolve the candidate host-side, diff it
+  //    against what is in effect now, then apply or cancel. ──
+  const previewDiff = useMemo(() => {
+    if (!preview || !kb) return [];
+    const candidate = preview.merge ? mergeBindings(doc.bindings, preview.candidate) : preview.candidate;
+    const next = kb.previewBindings(candidate).filter((binding) => !binding.block);
+    const current = (snapshot?.bindings ?? []).filter((binding) => !binding.block);
+    return diffBindings(current, next);
+  }, [doc.bindings, kb, preview, snapshot]);
+
+  const openPreview = (state: PreviewState) => {
+    setPreview(state);
+    setNotice("");
+  };
+
+  const applyPreview = () => {
+    if (!preview) return;
+    const candidate = preview.merge ? mergeBindings(doc.bindings, preview.candidate) : preview.candidate;
+    const enabled = preview.enabled;
+    setPreview(null);
+    void save(candidate, enabled);
+  };
 
   const exportDoc = () => {
     const blob = new Blob([JSON.stringify({ version: 1, enabled: doc.enabled, bindings: doc.bindings }, null, 2)], { type: "application/json" });
@@ -412,18 +484,21 @@ function PanelBody() {
   };
 
   const importDoc = async (file: File | null | undefined) => {
-    if (!file || !kb) return;
+    if (!file) return;
     try {
       const parsed = JSON.parse(await file.text()) as { enabled?: boolean; bindings?: UserBindingLike[] };
       const bindings = Array.isArray(parsed.bindings) ? parsed.bindings : [];
-      await save(bindings, parsed.enabled !== false);
+      openPreview({ title: file.name, candidate: bindings, enabled: parsed.enabled !== false, merge: true, fromFile: true });
     } catch (error) {
       setNotice(`${w("failed")}: ${error instanceof Error ? error.message : String(error)}`);
     }
   };
 
+  const conflicts = snapshot?.resolution.conflicts ?? [];
+  const recordingLabel = recordedStroke ? displaySignature(recordedStroke, platform) : "";
+
   return (
-    <div data-ext-float="1" data-ext-float-w="760" data-ext-float-h="560" style={ST.panel}>
+    <div data-ext-float="1" data-ext-float-w="780" data-ext-float-h="600" style={ST.panel}>
       <div style={ST.head}>
         <strong style={{ fontSize: 13 }}>{w("title")}</strong>
         <label style={{ ...ST.muted, display: "inline-flex", alignItems: "center", gap: 4, marginLeft: 8 }}>
@@ -435,7 +510,20 @@ function PanelBody() {
           {w("enabled")}
         </label>
         <span style={{ flex: 1 }} />
-        <button style={ST.btn} onClick={() => void save([], doc.enabled)}>{w("presetDefault")}</button>
+        {PRESETS.map((preset) => (
+          <button
+            key={preset.id}
+            style={ST.btn}
+            title={`${w("preset")}: ${preset.label[0]}`}
+            onClick={() => openPreview({
+              title: isZh() ? preset.label[1] : preset.label[0],
+              candidate: preset.bindings,
+              enabled: doc.enabled,
+              merge: false,
+              fromFile: false,
+            })}
+          >{w("resetAll")}</button>
+        ))}
         <button style={ST.btn} onClick={exportDoc}>{w("export")}</button>
         <button style={ST.btn} onClick={() => fileRef.current?.click()}>{w("import")}</button>
         <input
@@ -453,65 +541,121 @@ function PanelBody() {
         {(["all", "user", "conflicts", "unbound"] as const).map((id) => (
           <button
             key={id}
-            style={{ ...ST.btn, ...(view === id ? { borderColor: "var(--accent,#2563eb)", color: "var(--accent,#2563eb)" } : {}) }}
+            style={{
+              ...ST.btn,
+              // One `border` declaration, never `border` + `borderColor` (React
+              // rewrites the shorthand and warns about the mix).
+              ...(view === id ? { border: "1px solid var(--accent,#2563eb)", color: "var(--accent,#2563eb)" } : {}),
+            }}
             onClick={() => setView(id)}
           >{w(id)}</button>
         ))}
       </div>
 
-      {recording ? <div style={{ ...ST.muted, padding: "6px 14px 0" }}>{w("recording")}: {recording}</div> : null}
+      {recording ? (
+        <div style={{ ...ST.muted, padding: "6px 14px 0" }}>
+          {w("recording")}: {recordingLabel || "…"} · {strokesRef.current.length === 1 ? w("secondStroke") : w("recording")}
+          <span style={{ marginLeft: 8, color: "var(--text-dim,#999)" }}>{recording}</span>
+        </div>
+      ) : null}
       {notice ? <div style={{ ...ST.muted, padding: "6px 14px 0" }}>{notice}</div> : null}
 
-      <div style={ST.body}>
-        {grouped.length === 0 ? <div style={ST.muted}>{w("empty")}</div> : null}
-        {grouped.map(([category, list]) => (
-          <div key={`group:${category}`} style={{ display: "flex", flexDirection: "column", gap: 2 }}>
-            <div style={{ ...ST.muted, textTransform: "uppercase", letterSpacing: ".06em", marginTop: 6 }}>{displayCategory(category)}</div>
-            {list.map((row) => {
-              const disabled = disabledCommands.has(row.action.id);
-              const bindings = [...row.bindings].reverse();
-              return (
-                <div
-                  key={row.action.id}
-                  data-hotkeys-row={row.action.id}
-                  style={{ ...ST.row, ...(recording === row.action.id ? { boxShadow: "inset 0 0 0 1px var(--accent,#2563eb)" } : {}) }}
-                  onMouseEnter={(event) => { event.currentTarget.style.background = "var(--bg-hover,#f2f2f2)"; }}
-                  onMouseLeave={(event) => { event.currentTarget.style.background = "transparent"; }}
-                >
-                  <div style={{ minWidth: 0 }}>
-                    <div style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-                      {displayTitle(row.action)}
-                      {disabled ? <span style={{ ...ST.muted, marginLeft: 6 }}>({w("disabled")})</span> : null}
-                    </div>
-                    <div style={{ ...ST.muted, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-                      {row.action.id}{row.action.when ? ` · ${row.action.when}` : ""}
-                    </div>
-                  </div>
-                  <div style={{ display: "flex", flexWrap: "wrap", gap: 4 }}>
-                    {bindings.length === 0 ? <span style={ST.muted}>—</span> : bindings.map((binding, index) => (
-                      <span key={`b:${row.action.id}:${binding.signature}:${index}`} style={ST.kbd} title={binding.when ?? ""}>
-                        {displaySignature(binding.signature, platform)}
-                        {conflictSignatures.has(binding.signature) ? " ⚠" : ""}
-                      </span>
-                    ))}
-                  </div>
-                  <div style={ST.muted}>{bindings[0] ? sourceLabel(bindings[0].source) : ""}</div>
-                  <div style={{ display: "flex", gap: 4, justifyContent: "flex-end" }}>
-                    <button data-hotkeys-action="record" style={ST.btn} onClick={() => setRecording(row.action.id)} title={w("record")}>⏺</button>
-                    <button data-hotkeys-action="reset" style={ST.btn} onClick={() => clearCommand(row.action.id)} disabled={entriesOf(row.action.id).length === 0} title={w("clear")}>↺</button>
-                    {disabled
-                      ? <button data-hotkeys-action="enable" style={ST.btn} onClick={() => enableCommand(row.action.id)}>{w("enable")}</button>
-                      : <button data-hotkeys-action="disable" style={ST.btn} onClick={() => disableCommand(row.action.id)}>{w("disable")}</button>}
-                  </div>
-                </div>
-              );
-            })}
+      {preview ? (
+        <div style={ST.preview}>
+          <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+            <strong>{w("preview")}: {preview.title}</strong>
+            <span style={ST.muted}>{previewDiff.length} {w("changes")}</span>
+            <span style={{ flex: 1 }} />
+            <label style={{ ...ST.muted, display: "inline-flex", alignItems: "center", gap: 4 }}>
+              <input type="checkbox" checked={preview.merge} onChange={(event) => setPreview({ ...preview, merge: event.target.checked })} />
+              {preview.merge ? w("merge") : w("replace")}
+            </label>
+            <button style={ST.btn} onClick={() => setPreview(null)}>{w("cancel")}</button>
+            <button style={{ ...ST.btn, ...ST.primary }} onClick={applyPreview}>{w("apply")}</button>
           </div>
-        ))}
+          {previewDiff.length === 0 ? <div style={ST.muted}>{w("noChanges")}</div> : previewDiff.map((change) => (
+            <div key={change.command} data-hotkeys-diff={change.command} style={{ display: "grid", gridTemplateColumns: "1fr 220px", gap: 8 }}>
+              <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{change.command}</span>
+              <span style={{ display: "flex", gap: 4, flexWrap: "wrap" }}>
+                {change.from.map((signature) => (
+                  <span key={`from-${signature}`} style={{ ...ST.kbd, textDecoration: "line-through", opacity: 0.6 }}>{displaySignature(signature, platform)}</span>
+                ))}
+                {change.to.map((signature) => (
+                  <span key={`to-${signature}`} style={ST.kbd}>{displaySignature(signature, platform)}</span>
+                ))}
+              </span>
+            </div>
+          ))}
+        </div>
+      ) : null}
+
+      <div style={ST.body}>
+        {view === "conflicts" ? (
+          conflicts.length === 0 ? <div style={ST.muted}>{w("noConflicts")}</div> : conflicts.map((group) => (
+            <div key={`conflict:${group.signature}`} data-hotkeys-conflict={group.signature} style={{ display: "flex", flexDirection: "column", gap: 2, padding: "6px 8px", border: "1px solid var(--border,#e0e0e0)", borderRadius: 8 }}>
+              <div><span style={ST.kbd}>{displaySignature(group.signature, platform)}</span></div>
+              {(group.bindings as EffectiveBinding[]).map((binding, index, list) => (
+                <div key={`${group.signature}:${binding.command}:${index}`} style={{ ...ST.muted, display: "flex", gap: 6 }}>
+                  <span>{binding.command}</span>
+                  <span>· {sourceLabel(binding.source)}</span>
+                  <span>· {index === list.length - 1 ? w("wins") : w("shadowed")}</span>
+                </div>
+              ))}
+            </div>
+          ))
+        ) : (
+          <>
+            {grouped.length === 0 ? <div style={ST.muted}>{w("empty")}</div> : null}
+            {grouped.map(([category, list]) => (
+              <div key={`group:${category}`} style={{ display: "flex", flexDirection: "column", gap: 2 }}>
+                <div style={{ ...ST.muted, textTransform: "uppercase", letterSpacing: ".06em", marginTop: 6 }}>{displayCategory(category)}</div>
+                {list.map((row) => {
+                  const disabled = disabledCommands.has(row.action.id);
+                  const bindings = [...row.bindings].reverse();
+                  return (
+                    <div
+                      key={row.action.id}
+                      data-hotkeys-row={row.action.id}
+                      style={{ ...ST.row, ...(recording === row.action.id ? { boxShadow: "inset 0 0 0 1px var(--accent,#2563eb)" } : {}) }}
+                      onMouseEnter={(event) => { event.currentTarget.style.background = "var(--bg-hover,#f2f2f2)"; }}
+                      onMouseLeave={(event) => { event.currentTarget.style.background = "transparent"; }}
+                    >
+                      <div style={{ minWidth: 0 }}>
+                        <div style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                          {displayTitle(row.action)}
+                          {disabled ? <span style={{ ...ST.muted, marginLeft: 6 }}>({w("disabled")})</span> : null}
+                        </div>
+                        <div style={{ ...ST.muted, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                          {row.action.id}{row.action.when ? ` · ${row.action.when}` : ""}
+                        </div>
+                      </div>
+                      <div style={{ display: "flex", flexWrap: "wrap", gap: 4 }}>
+                        {bindings.length === 0 ? <span style={ST.muted}>—</span> : bindings.map((binding, index) => (
+                          <span key={`b:${row.action.id}:${binding.signature}:${index}`} style={ST.kbd} title={binding.when ?? ""}>
+                            {displaySignature(binding.signature, platform)}
+                            {conflictSignatures.has(binding.signature) ? " ⚠" : ""}
+                          </span>
+                        ))}
+                      </div>
+                      <div style={ST.muted}>{bindings[0] ? sourceLabel(bindings[0].source) : ""}</div>
+                      <div style={{ display: "flex", gap: 4, justifyContent: "flex-end" }}>
+                        <button data-hotkeys-action="record" style={ST.btn} onClick={() => setRecording(row.action.id)} title={w("record")}>⏺</button>
+                        <button data-hotkeys-action="reset" style={ST.btn} onClick={() => clearCommand(row.action.id)} disabled={entriesOf(row.action.id).length === 0} title={w("clear")}>↺</button>
+                        {disabled
+                          ? <button data-hotkeys-action="enable" style={ST.btn} onClick={() => enableCommand(row.action.id)}>{w("enable")}</button>
+                          : <button data-hotkeys-action="disable" style={ST.btn} onClick={() => disableCommand(row.action.id)}>{w("disable")}</button>}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            ))}
+          </>
+        )}
 
         {(snapshot?.resolution.errors ?? []).length > 0 ? (
           <div style={{ ...ST.muted, marginTop: 8 }}>
-            {w("errors")}: {(snapshot?.resolution.errors ?? []).join(" · ")}
+            {w("failed")}: {(snapshot?.resolution.errors ?? []).join(" · ")}
           </div>
         ) : null}
       </div>
