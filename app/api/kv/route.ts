@@ -50,7 +50,13 @@ export async function POST(req: Request) {
 
   let body: unknown;
   try {
-    body = await req.json();
+    // Read as text first: Content-Length can be absent (chunked) or lie, and the body is a
+    // handful of small values — refuse before JSON.parse buffers an oversized document.
+    const text = await req.text();
+    if (Buffer.byteLength(text, "utf8") > MAX_REQUEST_BYTES) {
+      return failure(413, "request-too-large", `Request body is larger than ${MAX_REQUEST_BYTES} bytes`);
+    }
+    body = JSON.parse(text);
   } catch {
     return failure(400, "invalid-request", "Invalid JSON body");
   }
