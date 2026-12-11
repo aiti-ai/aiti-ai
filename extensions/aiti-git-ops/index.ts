@@ -75,7 +75,7 @@ export default {
           stashDrop: (cwd: string, index: number) => engine.stashDrop(cwd, index),
           stashBranch: (cwd: string, index: number, name: string) => engine.stashBranch(cwd, index, name),
           push: (cwd: string, opts: { remote?: string; branch?: string; setUpstream?: boolean }) => engine.gitPush(cwd, opts),
-          pull: (cwd: string, opts: { mode?: "ff-only" | "rebase" | "merge" }) => engine.gitPull(cwd, opts),
+          pull: (cwd: string, opts: { mode?: "ff-only" | "rebase" | "merge"; autoStash?: boolean }) => engine.gitPull(cwd, opts),
           fetch: (cwd: string, remote?: string) => engine.gitFetch(cwd, remote),
           // history surface (aiti-git-history plan §4)
           history: (cwd: string, q?: engine.HistoryQuery) => engine.gitHistory(cwd, q ?? {}),
