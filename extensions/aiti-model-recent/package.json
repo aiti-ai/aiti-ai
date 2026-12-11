@@ -1,6 +1,6 @@
 {
   "name": "@aiti-ai/aiti-model-recent",
-  "version": "0.1.19",
+  "version": "0.1.20",
   "type": "module",
   "description": "The model selector's \"recently used\" data provider — a pure service extension (zero UI); the panel's recent section fetches data synchronously and pick events feed the LRU; the localStorage key matches the original implementation, zero migration",
   "displayNameI18n": {
@@ -34,7 +34,7 @@
     ]
   },
   "license": "MIT",
-  "contentHash": "975228ece2d548f3",
+  "contentHash": "641ee8ce238b9982",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/aiti-ai/aiti-ai.git",

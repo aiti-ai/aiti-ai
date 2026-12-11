@@ -1,6 +1,6 @@
 {
   "name": "@aiti-ai/aiti-testagent-native",
-  "version": "0.1.21",
+  "version": "0.1.22",
   "type": "module",
   "description": "Visual panel for testagent-native (live Windows-native process control) — broker processes/sessions/hooks/event stream; formerly aiti-wintrace (renamed 2026-11-07)",
   "displayNameI18n": {
@@ -26,7 +26,7 @@
     ]
   },
   "license": "MIT",
-  "contentHash": "9fd3dd8b5118b760",
+  "contentHash": "3d8ac509a2cda276",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/aiti-ai/aiti-ai.git",

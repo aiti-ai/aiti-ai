@@ -1,6 +1,6 @@
 {
   "name": "@aiti-ai/aiti-git-review",
-  "version": "0.2.19",
+  "version": "0.2.20",
   "type": "module",
   "description": "Dedicated to reviewing uncommitted changes — Monaco diff workspace (side-by-side/merged/new-only/outline) + line-level annotations (must/suggest/question) + anchor flag-line re-mapping (stays valid while editing mid-review) + summary final-review checklist + AI pre-review (aiti_review_* tools injected only into review sessions, zero tools day-to-day)",
   "displayNameI18n": {
@@ -39,7 +39,7 @@
     "@aiti-ai/ext-shared": "^0.1.12"
   },
   "license": "MIT",
-  "contentHash": "001c82a6e9ecec58",
+  "contentHash": "a8ca831c8e9ad8b0",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/aiti-ai/aiti-ai.git",

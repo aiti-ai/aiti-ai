@@ -1,6 +1,6 @@
 {
   "name": "@aiti-ai/aiti-ai-input",
-  "version": "0.4.25",
+  "version": "0.4.26",
   "type": "module",
   "aiti": {
     "kind": "ext",
@@ -62,7 +62,7 @@
     ]
   },
   "license": "MIT",
-  "contentHash": "5bd615f66a50d7db",
+  "contentHash": "c3c7da4a720bba96",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/aiti-ai/aiti-ai.git",

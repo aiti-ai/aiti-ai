@@ -1,6 +1,6 @@
 {
   "name": "@aiti-ai/aiti-ai-schedule",
-  "version": "0.4.19",
+  "version": "0.4.20",
   "type": "module",
   "description": "pi-web resident scheduler — extension declarative scheduled tasks + AI plans (cron/interval/one-shot) + three-mode execution engine + AI self-service plan tool + management page",
   "displayNameI18n": {
@@ -27,7 +27,7 @@
     ]
   },
   "license": "MIT",
-  "contentHash": "6d5ebb2e84600cad",
+  "contentHash": "aa16bd7d629975bc",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/aiti-ai/aiti-ai.git",
