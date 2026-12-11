@@ -8,7 +8,8 @@
  *
  * 协议（Main → Worker）：
  *   {cmd:"sync", id, sessions}            pi 会话索引同步（runtime.syncIndex）
- *   {cmd:"syncExt", id, agent, refs}      外部源同步；parse 在 worker 内按内置适配器表完成
+ *   {cmd:"syncExt", id, agent, refs, reparseAll?}  外部源同步；parse 在 worker 内按内置适配器表完成
+ *                                               （reparseAll：一位源码 parseEpoch 落后时的一次性全量重解析）
  *   {cmd:"vacuum"}                        索引库瘦身（schedule hook 触发，fire-and-forget）
  * 协议（Worker → Main）：
  *   {type:"ready"} / {type:"done", id, result} / {type:"error", id, message, code?} / {type:"log", msg}
@@ -49,7 +50,7 @@ export async function runCommand(
     const refs = msg.refs as ExtSessionRef[];
     const adapter = adapters.get(agent);
     if (!adapter) throw Object.assign(new Error(`NO_ADAPTER:${agent}`), { code: "NO_ADAPTER" });
-    return index.syncExt(agent, refs, (ref) => adapter.parse(ref) as ParsedSessionFile | null);
+    return index.syncExt(agent, refs, (ref) => adapter.parse(ref) as ParsedSessionFile | null, { reparseAll: msg.reparseAll === true });
   }
   if (msg.cmd === "vacuum") {
     const wd = workerData as { dbPath?: string } | null;

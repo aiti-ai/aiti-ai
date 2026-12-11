@@ -359,6 +359,26 @@ function placeholderIndex(configDir: string): Map<string, { extId: string; agent
   return map;
 }
 
+/* ── 生成名识别（站位锚点行）──
+ *
+ * 站位文件由 pi-web core 写入，session_info.name 缺省是 "[agent] <sid 前 24 位>"
+ * （lib/session/placeholder.ts displayName）。合成名非空，会压住 UI 的
+ * name || firstMessage 兜底——富化出真实 firstMessage 后仍显示 "[qodercn] 593f…"。
+ * 外部源没有自己的名字时（qoder 只在用户改过名时才有 custom-title），丢掉合成名，
+ * 让首条消息兜底生效；用户手动改成其他名字则原样保留。 */
+function isGeneratedPlaceholderName(name: unknown, agent: string | undefined, extId: string): boolean {
+  if (typeof name !== "string" || !agent) return false;
+  const sid = extId.slice(extId.indexOf(":") + 1);
+  return name === `[${agent}] ${sid.slice(0, 24)}`;
+}
+
+/** Adapter can persist a rename in its own format (claude-like custom-title lines). */
+function canRenameExt(configDir: string, agent: string | undefined): boolean {
+  if (!agent) return false;
+  const a = getAdapter(configDir, agent);
+  return !!a && a.capabilities?.rename === true && typeof a.renameSession === "function";
+}
+
 /* ── 索引 sync 节流自愈（2026-09-08）──
  * mergedSessions 每次 GET 触发；60s 节流 + in-flight 锁。sync 本身增量（mtime
  * watermark 跳过未变文件），稳态开销小。 */
@@ -557,18 +577,22 @@ async function mergedSessionsEndpoint(ctx: ExtApiCtx, req?: Request, body?: Reco
   // 命中：sessions/archived/rowRevs/etag 全复用，跳过 dispatch 标注——标注设计本就允许
   // 迟到（「缺标行由下一轮拉取经 rev/patch 通道自然补齐」），滞后 ≤ 宿主 5s 重扫窗口。
   // 未命中：正常组装后存 memo。单槽（globalThis），双实例各进程独立。
+  // schema：memo 存活于 globalThis，跨扩展 reload 保留；代码新增行字段时旧组装仍在，
+  // 指纹不变就会一直命中旧 payload（canRename 上线后实测）。改动行形状时 +1。
+  const ASSEMBLY_SCHEMA = 2;
   type SmAssemblyMemo = {
-    liveRef: unknown; tagVer: number; extFp: string; archFp: string;
+    schema: number; liveRef: unknown; tagVer: number; extFp: string; archFp: string;
     assembled: { sessions: Record<string, unknown>[]; archived: Record<string, unknown>[]; rowRevs: Map<string, string>; etag: string; etagBare: string };
   };
   const memoSlot = scoped ? undefined : (globalThis as { __smAssemblyMemo?: SmAssemblyMemo }).__smAssemblyMemo;
   const tagVerNow = (readTagData(ctx.configDir) as { version?: number }).version ?? 0;
   // 指纹含 parentSid：源内父子链回填/变化时 parentSessionId 变但 modified 不变，
-  // 漏掉会让 memo 命中旧 payload（同 rowRev 白名单漏 name 的历史事故同型）。
-  const extFp = createHash("sha1").update(extRowsAll.map((r) => `${r.id}|${r.modified}|${r.parentSid ?? ""}`).join(";")).digest("hex").slice(0, 16);
+  // 漏掉会让 memo 命中旧 payload（同 rowRev 白名单漏 name 的历史事故同型）。同理含
+  // name：解析升级回填的外部会话名（custom-title）不改 modified，漏掉则 memo 供旧空名。
+  const extFp = createHash("sha1").update(extRowsAll.map((r) => `${r.id}|${r.modified}|${r.parentSid ?? ""}|${r.name ?? ""}`).join(";")).digest("hex").slice(0, 16);
   const archRowsNow = idx.archivedRows();
   const archFp = createHash("sha1").update(archRowsNow.map((r) => `${r.id}|${r.modified}`).join(";")).digest("hex").slice(0, 16);
-  const memoHit = !!memoSlot && memoSlot.liveRef === live && memoSlot.tagVer === tagVerNow
+  const memoHit = !!memoSlot && memoSlot.schema === ASSEMBLY_SCHEMA && memoSlot.liveRef === live && memoSlot.tagVer === tagVerNow
     && memoSlot.extFp === extFp && memoSlot.archFp === archFp;
   const assembled = memoHit
     ? (memoSlot as SmAssemblyMemo).assembled
@@ -612,6 +636,8 @@ async function mergedSessionsEndpoint(ctx: ExtApiCtx, req?: Request, body?: Reco
     archived: s.archived,
     archiveRef: s.archiveRef,
     extId: s.extId,
+    // 外部行能否按源格式改名（claude-like custom-title）；客户端据此决定给不给「重命名」
+    canRename: s.canRename,
   });
   const liveWithId = live.filter((s) => s.id);
   const ids = liveWithId.map((s) => s.id as string);
@@ -643,6 +669,14 @@ async function mergedSessionsEndpoint(ctx: ExtApiCtx, req?: Request, body?: Reco
   //   3) 同会话的 ext 索引行从列表剔除（免双行；FTS 搜索仍命中索引，搜索结果
   //      打开仍走复合 id）。
   const extByExtId = new Map(extRowsAll.map((r) => [r.id, r]));
+  // 每请求一次的 adapter 能力查询（getAdapter 每次重建 builtinAdapters 集合，不能逐行调）
+  const renameableAgent = new Map<string, boolean>();
+  const canRenameOf = (agent: string | undefined): boolean => {
+    if (!agent) return false;
+    let v = renameableAgent.get(agent);
+    if (v === undefined) { v = canRenameExt(ctx.configDir, agent); renameableAgent.set(agent, v); }
+    return v;
+  };
   // 宿主占位注册表兑底（external-session-placeholders.json，与 pi-web core
   // lib/session/placeholder.ts 同源同款数据）：索引行缺席（syncIndex 未跑/双实例
   // 并发写丢行）时，站位 uuid 行也能立即拿到 extId/agent —— 否则裸行无徽标 +
@@ -687,6 +721,7 @@ async function mergedSessionsEndpoint(ctx: ExtApiCtx, req?: Request, body?: Reco
       if (EMPTY.has(rec.lastMessage as string)) rec.lastMessage = truncate(ext.lastMessage);
       if (!rec.messageCount && ext.messageCount) rec.messageCount = ext.messageCount;
       if (ext.name) rec.name = ext.name;
+      else if (isGeneratedPlaceholderName(rec.name, ext.agent, extId)) rec.name = undefined; // 合成名不压首条消息兜底
       rec.created = ext.created;
       rec.modified = ext.modified; // 真实活动时间（站位 mtime 只在换绑/改名时变）
       // 源内父子链随富化透传（zcode subagent_child 等）：站位行替 ext 行出面时，
@@ -696,6 +731,7 @@ async function mergedSessionsEndpoint(ctx: ExtApiCtx, req?: Request, body?: Reco
       missingExt.push(extId);
     }
     rec.id = extId;
+    if (canRenameOf((ext?.agent ?? rec.agent) as string | undefined)) rec.canRename = true;
   }
   if (missingExt.length > 0) void enrichExtPlaceholders(ctx.configDir, idx as never, missingExt);
   // Same id must not live in both buckets: when the host really has a file on disk for an
@@ -756,6 +792,7 @@ async function mergedSessionsEndpoint(ctx: ExtApiCtx, req?: Request, body?: Reco
     lastRole: undefined as string | undefined,
     model: undefined as string | undefined,
     parentSessionId: parentSessionId || undefined,
+    ...(canRenameOf(r.agent) ? { canRename: true } : {}),
   });
   });
   // 归档拆分（dock 归档残留修复，2026-09-07）：sessions 只装 live+外部行，归档行
@@ -837,7 +874,7 @@ async function mergedSessionsEndpoint(ctx: ExtApiCtx, req?: Request, body?: Reco
       return { sessions, archived, rowRevs, etag, etagBare };
     })();
   if (!memoHit && !scoped) {
-    (globalThis as { __smAssemblyMemo?: SmAssemblyMemo }).__smAssemblyMemo = { liveRef: live, tagVer: tagVerNow, extFp, archFp, assembled };
+    (globalThis as { __smAssemblyMemo?: SmAssemblyMemo }).__smAssemblyMemo = { schema: ASSEMBLY_SCHEMA, liveRef: live, tagVer: tagVerNow, extFp, archFp, assembled };
   }
   const { sessions, archived, rowRevs, etag, etagBare } = assembled;
   // 行缓存登记（活动数据帧通道，server/activity-bus.ts）：message_end 广播随帧带行数据。
@@ -1542,6 +1579,42 @@ export async function api(req: Request, ctx: ExtApiCtx): Promise<Response | null
       }
       return json({ sources: await discoverSources(ctx.configDir) });
     }
+    case "rename-ext": {
+      // Rename an external session in the SOURCE APP's own format (claude-like CLIs
+      // persist {"type":"custom-title",…}; their /rename writes the same line), then
+      // reflect the name in the index immediately. pi-only rename actions cannot be
+      // used here: the host resolves pi session files and a composite id 404s.
+      if (req.method !== "POST") return json({ error: "method not allowed" }, 405);
+      const id = typeof body?.id === "string" ? body.id : "";
+      const name = typeof body?.name === "string" ? body.name.trim() : "";
+      if (!id || !name) return json({ error: "id and name required" }, 400);
+      await ensureProviders(ctx.configDir);
+      const resolved = resolveExtId(ctx.configDir, id);
+      if (!resolved) return json({ error: "unknown external session id" }, 404);
+      const { adapter, sid } = resolved;
+      if (adapter.capabilities?.rename !== true || typeof adapter.renameSession !== "function") {
+        return json({ error: "rename not supported for this source" }, 400);
+      }
+      let ref: { sid: string; path: string } | undefined;
+      try {
+        ref = (await adapter.list()).find((r) => r.sid === sid);
+      } catch (e) {
+        return json({ error: e instanceof Error ? e.message : String(e) }, 500);
+      }
+      if (!ref) return json({ error: "session not found in source" }, 404);
+      try {
+        await adapter.renameSession(ref, name);
+      } catch (e) {
+        // A running source app may hold the artifact without write sharing — report it
+        // instead of silently keeping the old name.
+        return json({ error: e instanceof Error ? e.message : String(e) }, 409);
+      }
+      // Source file already carries the rename. The index update only makes the list
+      // reflect it before the next sync; a busy db must not turn a done rename into 500.
+      try { runtime(ctx.configDir).index.setExtName(adapter.id, sid, name); } catch { /* next sync picks it up */ }
+      return json({ ok: true, id: `${adapter.id}:${sid}`, name });
+    }
+
     case "session-ext": {
       // read-only viewer payload for one external session (?id=claude:<uuid>)
       const id = ctx.searchParams.get("id") ?? "";

@@ -35,10 +35,12 @@ import { createOmpAdapter, createKiroAdapter, createAuggieAdapter, createVibeAda
 
 export function builtinAdapters(): AgentAdapter[] {
   return [
-    createClaudeLikeAdapter("claude", "Claude Code", ".claude", "projects"),
-    createClaudeLikeAdapter("qoder", "Qoder", ".qoder", "projects"),
+    // CLI /rename 持久化为追加 {"type":"custom-title",…} 行（实测 claude/qoder/qodercn
+    // 三家的会话文件都有该行）→ 允许从 pi-web 按同形改写，重开 CLI 仍生效。
+    createClaudeLikeAdapter("claude", "Claude Code", ".claude", "projects", { rename: true }),
+    createClaudeLikeAdapter("qoder", "Qoder", ".qoder", "projects", { rename: true }),
     // QoderCN（中国版）：行形状与 claude 同构（fork），目录 ~/.qoder-cn/projects/
-    createClaudeLikeAdapter("qodercn", "QoderCN", ".qoder-cn", "projects"),
+    createClaudeLikeAdapter("qodercn", "QoderCN", ".qoder-cn", "projects", { rename: true }),
     createCodexAdapter(),
     createGeminiAdapter(),
     // Qwen Code（gemini-cli fork）：store 同构 ~/.qwen/tmp/<hash>/chats/ —— id "qwen" 对齐 aiti-acp-agent 后端

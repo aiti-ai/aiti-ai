@@ -170,17 +170,17 @@ export function createIndexFacade(dbPath: string, opts: { workerPath?: string; r
       return r ?? { indexed: 0, removed: 0 };
     },
 
-    async syncExt(agent: string, refs: ExtSessionRef[], parse: (ref: ExtSessionRef) => ParsedSessionFile | null) {
+    async syncExt(agent: string, refs: ExtSessionRef[], parse: (ref: ExtSessionRef) => ParsedSessionFile | null, opts?: { reparseAll?: boolean }) {
       if (BUILTIN_IDS.has(agent) && bundlePresent) {
         const r = await retryRoundtrip<{ indexed: number; removed: number }>(
-          () => roundtrip({ cmd: "syncExt", agent, refs }),
+          () => roundtrip({ cmd: "syncExt", agent, refs, reparseAll: opts?.reparseAll === true }),
           `syncExt(${agent})`,
         );
         return r ?? { indexed: 0, removed: 0 };
       }
       // No bundle, or a third-party adapter whose parse closure the worker cannot resolve
       // (its deletes are per-row rowid seeks, not index scans).
-      return local().syncExt(agent, refs, parse);
+      return local().syncExt(agent, refs, parse, opts);
     },
 
     requestVacuum(): boolean {
@@ -196,6 +196,7 @@ export function createIndexFacade(dbPath: string, opts: { workerPath?: string; r
     extRows: (agents) => local().extRows(agents),
     markArchived: (packageRef, sessionIds) => local().markArchived(packageRef, sessionIds),
     setExtArchived: (id, archived) => local().setExtArchived(id, archived),
+    setExtName: (agent, sid, name) => local().setExtName(agent, sid, name),
     search: (q, limit, filters?: SearchFilters) => local().search(q, limit, filters),
     // session-search tools (docs/pi-session-search-tools-plan.md): read-only, main thread is fine (fts queries are ms-level)
     searchSessions: (q, opts) => local().searchSessions(q, opts),

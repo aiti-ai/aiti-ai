@@ -122,16 +122,62 @@ test("isStale: artifact count change syncs immediately even while a hot file kee
     "failed probe never triggers");
 });
 
+test("isStale: a stored parseEpoch behind the adapter's forces one re-parse", () => {
+  // Parser upgrades extract new fields (custom-title names) into rows whose
+  // artifacts never change again — the epoch, not the watermark, must trigger.
+  const now = Date.now();
+  const quiet = { ok: true, count: 3, watermarkMs: now - 600_000 };
+  const base = { active: true, count: 3, watermarkMs: now - 600_000 };
+  assert.equal(isStale(now, quiet, base, 1), true, "legacy rows (no epoch) → re-parse");
+  assert.equal(isStale(now, quiet, { ...base, parseEpoch: 0 }, 2), true, "older epoch → re-parse");
+  assert.equal(isStale(now, quiet, { ...base, parseEpoch: 2 }, 2), false, "current epoch → incremental only");
+  assert.equal(isStale(now, quiet, base, undefined), false, "adapter without a parser epoch is unaffected");
+});
+
 test("source state persists the artifact-count baseline", () => {
   const dir = mkdtempSync(join(tmpdir(), "sm-cfg-"));
   try {
     const c = cfgOf(dir);
-    writeFileSync(join(c, "settings.json"), JSON.stringify({ extSources: { ag: { active: true, watermarkMs: 123, count: 7 } } }));
+    writeFileSync(join(c, "settings.json"), JSON.stringify({ extSources: { ag: { active: true, watermarkMs: 123, count: 7, parseEpoch: 1 } } }));
     const st = loadSourceStates(c).get("ag");
     assert.equal(st.active, true);
     assert.equal(st.watermarkMs, 123);
     assert.equal(st.count, 7, "count survives the settings round-trip");
+    assert.equal(st.parseEpoch, 1, "parseEpoch survives the settings round-trip");
   } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("syncExt reparseAll re-parses unchanged artifacts (parser-upgrade backfill)", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "sm-epoch-"));
+  try {
+    mkdirSync(join(dir, "root"));
+    const idx = runtime(cfgOf(dir)).index;
+    const fake = makeFakeAdapter(join(dir, "root"));
+    fake.add("s1", [{ message: { role: "user", content: "hello" } }]);
+    const refs = fake.a.list();
+    // The fake parser "learns" a name only after the upgrade flag flips.
+    let name;
+    const parse = (r) => {
+      const p = fake.a.parse(r);
+      return p && name ? { ...p, meta: { ...p.meta, name } } : p;
+    };
+    await idx.syncExt("fakeag", refs, parse);
+    assert.ok(!idx.getSession("fakeag:s1").name, "first index carries no name");
+
+    name = "Renamed in the CLI";
+    const incremental = await idx.syncExt("fakeag", refs, parse);
+    assert.equal(incremental.indexed, 0, "watermark fast path skips the unchanged file");
+
+    const forced = await idx.syncExt("fakeag", refs, parse, { reparseAll: true });
+    assert.equal(forced.indexed, 1, "reparseAll bypasses the watermark");
+    assert.equal(idx.getSession("fakeag:s1").name, "Renamed in the CLI");
+
+    const after = await idx.syncExt("fakeag", refs, parse);
+    assert.equal(after.indexed, 0, "back to incremental once the epoch is consumed");
+  } finally {
+    try { runtime(cfgOf(dir)).index.close(); } catch {}
     rmSync(dir, { recursive: true, force: true });
   }
 });
