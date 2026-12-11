@@ -258,7 +258,14 @@ function renderUiEnvDialog(face?: string) {
       setDeps(await r.json());
     } catch { /* 忽略：deps 区块不强求 */ }
   }
-  useEffect(() => { if (open) loadDeps(); }, [open]);
+  useEffect(() => { if (open) loadDeps(); }, [open]);  // Windows has a single VNC list (servers + bridges) and no tab to click, so scan proactively
+  // once the status payload tells us the platform.
+  useEffect(() => {
+    if (!open) return;
+    const win = deps?.os === "windows" || (data as any)?.headless?.kind === "windows";
+    if (win && sysVnc === null) loadSysVnc();
+  }, [open, deps, data, sysVnc]);
+
 
   // 所有按钮类操作统一包装：setBusy(true)+busyWhat=what → 操作 → 复位。
   // busyWhat：当前在跑的操作归属（headless/vnc/rdp/deps/mode/disp）——只影响对应卡片的按钮文案，
@@ -478,12 +485,6 @@ function renderUiEnvDialog(face?: string) {
   /** Start/stop the self-managed portable winvnc (server lifecycle, owned by the server card). */
   async function portableServerAction(action: "start" | "stop") {
     await vncAction(action);
-  }
-
-  /** Windows: the recommended server is a service listening on 5900; "connect" just creates the
-   *  viewer bridge (no server management here — that is the server card's job). */
-  async function connectLocalVnc() {
-    await openSys({ port: 5900, kind: "local", display: "" });
   }
 
   async function loadSysVnc() {
@@ -804,41 +805,84 @@ function renderUiEnvDialog(face?: string) {
             );
           })() : null}
 
-          {/* ── VNC 卡（扩展 VNC / 系统 VNC，自由切换） ── */}
+          {/* ── VNC 卡 ──
+              Windows: one list only (the machine's VNC servers + their bridges). Starting an extra
+              "extension instance" is meaningless there — a portable winvnc can only listen on 5900
+              anyway, and it cannot capture a service-context desktop. Linux/macOS keep the two-tab
+              model, where "extension VNC" really means an x11vnc bound to the virtual display on a
+              random port. ── */}
           <div style={card({})}>
             <div style={{ display: "flex", alignItems: "center", gap: 6, marginBottom: 10, flexWrap: "wrap" }}>
               <span style={accentBar("var(--ok, #22c55e)")} />
               <span style={{ fontSize: 12, fontWeight: 700, display: "flex", alignItems: "center", gap: 5 }}><Ic size={13} paths={ICONS.monitorPlay} />VNC-on-web</span>
-              <button onClick={() => setVncTab("own")} style={{ ...btn(), ...(vncTab === "own" ? { color: "#a5b4fc", border: "1px solid rgba(99,102,241,0.4)", background: "rgba(99,102,241,0.12)" } : {}) }}>{t("扩展 VNC")}</button>
-              <button onClick={() => { setVncTab("sys"); if (!sysVnc) loadSysVnc(); }} style={{ ...btn(), ...(vncTab === "sys" ? { color: "#a5b4fc", border: "1px solid rgba(99,102,241,0.4)", background: "rgba(99,102,241,0.12)" } : {}) }}>{t("系统 VNC")}</button>
-              {/* On Windows the server lifecycle (install/start/stop/password) belongs to the
-                  "Windows VNC servers" card above; here we only report whether a viewer bridge is up
-                  (RFB port state is that card's job, so it is not duplicated). */}
-              {isWindowsEnv() ? null : <span style={chip(vnc.tcpRunning ? C.ok : C.dim, vnc.tcpRunning ? "color-mix(in srgb, var(--ok, #22c55e) 12%, transparent)" : undefined)}>{vnc.tcpRunning ? <Ic size={11} paths={ICONS.check} /> : <Ic size={11} paths={ICONS.x} />} RFB</span>}
+              {isWindowsEnv() ? (
+                <span style={chip(C.muted)}>{t("本机 VNC 服务")}</span>
+              ) : (
+                <>
+                  <button onClick={() => setVncTab("own")} style={{ ...btn(), ...(vncTab === "own" ? { color: "#a5b4fc", border: "1px solid rgba(99,102,241,0.4)", background: "rgba(99,102,241,0.12)" } : {}) }}>{t("扩展 VNC")}</button>
+                  <button onClick={() => { setVncTab("sys"); if (!sysVnc) loadSysVnc(); }} style={{ ...btn(), ...(vncTab === "sys" ? { color: "#a5b4fc", border: "1px solid rgba(99,102,241,0.4)", background: "rgba(99,102,241,0.12)" } : {}) }}>{t("系统 VNC")}</button>
+                  <span style={chip(vnc.tcpRunning ? C.ok : C.dim, vnc.tcpRunning ? "color-mix(in srgb, var(--ok, #22c55e) 12%, transparent)" : undefined)}>{vnc.tcpRunning ? <Ic size={11} paths={ICONS.check} /> : <Ic size={11} paths={ICONS.x} />} RFB</span>
+                </>
+              )}
               <span style={chip(vnc.webRunning ? C.ok : C.dim, vnc.webRunning ? "color-mix(in srgb, var(--ok, #22c55e) 12%, transparent)" : undefined)}>{vnc.webRunning ? <Ic size={11} paths={ICONS.check} /> : <Ic size={11} paths={ICONS.x} />} Web</span>
-              {vncTab === "sys" ? (
+              {isWindowsEnv() ? (
+                <span style={{ marginLeft: "auto", display: "flex", gap: 6 }}>
+                  <button style={btn()} onClick={loadSysVnc} disabled={sysBusy}>{t("刷新")}</button>
+                </span>
+              ) : vncTab === "sys" ? (
                 <span style={{ marginLeft: "auto", display: "flex", gap: 6 }}>
                   <button style={btn()} onClick={loadSysVnc} disabled={sysBusy}>{t("刷新")}</button>
                 </span>
               ) : (
                 <span style={{ marginLeft: "auto", display: "flex", gap: 6 }}>
-                  {isWindowsEnv() ? (
-                    <button style={btn()} onClick={connectLocalVnc}
-                      disabled={busy || !(data as any)?.winVnc?.tightvnc?.listening}
-                      title={(data as any)?.winVnc?.tightvnc?.listening
-                        ? t("给本机 5900 上的 VNC 服务建一条查看通道（桥接）")
-                        : t("本机 5900 没有 VNC 服务在听：先在上方服务端区块安装/启动")}>{t("连接本机服务")}</button>
-                  ) : (
-                    <>
-                      <button style={btn()} onClick={() => vncAction("start")} disabled={busy}>{t("▶ 启动/新实例")}</button>
-                      <button style={btn()} onClick={() => vncAction("stop")} disabled={busy}>{t("■ 停默认")}</button>
-                    </>
-                  )}
+                  <button style={btn()} onClick={() => vncAction("start")} disabled={busy}>{t("▶ 启动/新实例")}</button>
+                  <button style={btn()} onClick={() => vncAction("stop")} disabled={busy}>{t("■ 停默认")}</button>
                 </span>
               )}
             </div>
 
-            {/* ── 系统 VNC 视图：系统已有 VNC server（真实桌面/自起 vncserver），临时 bridge 转发查看 ── */}
+            {/* ── Windows: servers + bridges in one list ── */}
+            {isWindowsEnv() ? (
+              <>
+                <div style={{ display: "flex", alignItems: "center", gap: 6, marginBottom: 6, flexWrap: "wrap" }}>
+                  <ConnForm trigger={t("手动连接 host:port")} defaultHost="127.0.0.1" defaultPort="5900"
+                    busy={sysBusy} onStart={connectVnc}
+                    placeholder={t("外部/远程 VNC（如 10.203.10.20:5900）；也可连本机未扫描到的端口")} />
+                </div>
+                {sysVnc === null ? <div style={{ fontSize: 11, color: C.dim, padding: "6px 0" }}>{t("扫描系统 VNC 中…")}</div> :
+                sysVnc.length === 0 ? <div style={{ fontSize: 11, color: C.dim, padding: "6px 0" }}>{t("未发现本机 VNC 服务：先在上方「Windows VNC 服务端」安装/启动（推荐 TightVNC 服务）")}</div> :
+                  sysVnc.map((v) => {
+                    const br: any = vncInsts.find((i: any) => i.sys && Number(i.sys.port) === Number(v.port));
+                    return (
+                      <div key={v.id} style={{ display: "flex", alignItems: "center", gap: 8, padding: "6px 0", borderBottom: "1px solid " + C.border, flexWrap: "wrap" }}>
+                        <span style={{ fontSize: 11, fontWeight: 600, fontFamily: C.mono }}>{v.kind}</span>
+                        <span style={chip(v.listening ? C.ok : C.warn, v.listening ? "color-mix(in srgb, var(--ok, #22c55e) 10%, transparent)" : undefined)}>{"port " + v.port + (v.listening ? "" : t("·未监听"))}</span>
+                        {v.pid ? <span style={{ fontSize: 10, color: C.dim }}>{"pid " + v.pid}</span> : null}
+                        {br ? <span style={chip(C.ok, "color-mix(in srgb, var(--ok, #22c55e) 10%, transparent)")}>{t("通道") + " :" + br.webPort}</span> : null}
+                        <span style={{ marginLeft: "auto", display: "flex", gap: 5 }}>
+                          {br ? (
+                            <>
+                              <button style={btn()} onClick={() => { openViewSafe(buildVncUrl, br.id).catch(() => {}); }} disabled={sysBusy}>{t("打开")}</button>
+                              <button style={btn()} onClick={() => { buildVncUrl(br.id).then((u) => copyText(u)).catch(() => setErr(t("会话建立失败"))); }}>{t("复制")}</button>
+                              <button style={btn()} onClick={() => vncAction("stop", br.id)} disabled={busy || sysBusy}>{t("关闭通道")}</button>
+                            </>
+                          ) : (
+                            <button style={btn()} onClick={() => openSys(v)} disabled={sysBusy || !v.listening} title={v.listening ? "" : t("端口无监听（-loop 等待中/未运行），无法连接")}>{v.listening ? t("打开") : t("不可连")}</button>
+                          )}
+                          <button style={btn()} onClick={() => resetSysPassword(v)} disabled={sysBusy || !v.passwordResettable}
+                            title={v.passwordNote || t("该 VNC server 的密码本扩展不能改")}>{v.passwordResettable ? t("重设密码") : t("不可改")}</button>
+                          {v.stoppable && v.pid ? <button style={{ ...btn(), color: C.bad }} onClick={() => stopSys(v)} disabled={sysBusy}>{t("停止")}</button> : null}
+                        </span>
+                      </div>
+                    );
+                  })}
+                <div style={{ marginTop: 6, fontSize: 10, color: C.dim, lineHeight: 1.5 }}
+                  title={t("Windows 不做多实例：便携 winvnc 只能听 5900，且在服务上下文里抓不到桌面。换服务端请在上方「Windows VNC 服务端」区块（TightVNC 服务 / 便携 UltraVNC）。")}>
+                  {t("Windows：只有本机 VNC 服务 + 临时查看通道（不启动新端口）；换服务端在上方服务端区块操作")}
+                </div>
+              </>
+            ) : (
+            <>
             {vncTab === "sys" ? (
               <>
               <div style={{ display: "flex", alignItems: "center", gap: 6, marginBottom: 6, flexWrap: "wrap" }}>
@@ -864,22 +908,16 @@ function renderUiEnvDialog(face?: string) {
                 ))}
               </>
             ) : (
-              /* ── 扩展 VNC 视图：多实例列表 ── */
-              vncInsts.length === 0 ? <div style={{ fontSize: 11, color: C.dim, padding: "6px 0" }}>{t("无实例（点 ▶ 启动创建；端口每次随机分配，避免与桌面/其他服务冲突）")}{isWindowsEnv() ? t(" · Windows：本扩展只自管便携 winvnc；已有系统 VNC（TightVNC/UltraVNC 服务）在听 5900 时，请用「系统 VNC」→ 打开，端口被占时这边启动会失败") : ""}</div> :
+              /* ── Extension VNC view (Linux/macOS only): x11vnc bound to the virtual display, random port ── */
+              vncInsts.length === 0 ? <div style={{ fontSize: 11, color: C.dim, padding: "6px 0" }}>{t("无实例（点 ▶ 启动创建；端口每次随机分配，避免与桌面/其他服务冲突）")}</div> :
                 vncInsts.map((inst: any) => (
                   <div key={inst.id} style={{ display: "flex", alignItems: "center", gap: 8, padding: "6px 0", borderBottom: "1px solid " + C.border, flexWrap: "wrap" }}>
                     <span style={{ fontSize: 11, fontWeight: 600, color: inst.id === "default" ? "#a5b4fc" : C.text, fontFamily: C.mono }}>{inst.id === "default" ? "default" : inst.id}</span>
                     {inst.sys
                       ? <span style={chip(C.warn)}>{t("桥接 →") + (inst.sys.host && inst.sys.host !== "127.0.0.1" ? `${inst.sys.host}:${inst.sys.port}` : ":" + inst.sys.port)}</span>
-                      : headless.kind === "windows" ? null : <span style={chip(C.muted)}>{" :" + inst.displayNum}</span>}
-                    {/* A bridged system server has one port, not two: never print RFB twice. */}
+                      : <span style={chip(C.muted)}>{" :" + inst.displayNum}</span>}
                     {inst.sys ? null : <span style={chip(inst.tcp ? C.ok : C.dim, inst.tcp ? "color-mix(in srgb, var(--ok, #22c55e) 10%, transparent)" : undefined)}>{"RFB :" + inst.rfbPort}</span>}
                     <span style={chip(inst.web ? C.ok : C.dim, inst.web ? "color-mix(in srgb, var(--ok, #22c55e) 10%, transparent)" : undefined)}>{"Web :" + inst.webPort}</span>
-                    {/* The ports above are liveness only; say so when the RFB handshake proves
-                        there is no framebuffer behind them (otherwise the row looks healthy). */}
-                    {inst.id === "default" && headless.kind === "windows" && headless.vnc?.session && headless.vnc.session !== "ok"
-                      ? <span style={chip(C.warn, "color-mix(in srgb, var(--warn, #f59e0b) 12%, transparent)")} title={t("端口在听，但 RFB 握手拿不到画面（VNC server 没有可抓的桌面）")}>{t("无画面")}</span>
-                      : null}
                     <span style={{ marginLeft: "auto", display: "flex", gap: 5 }}>
                       <button style={btn()} onClick={() => { openViewSafe(buildVncUrl, inst.id).catch(() => {}); }}>{t("打开")}</button>
                       <button style={btn()} onClick={() => { buildVncUrl(inst.id).then((u) => copyText(u)).catch(() => setErr(t("会话建立失败"))); }}>{t("复制")}</button>
@@ -899,6 +937,8 @@ function renderUiEnvDialog(face?: string) {
                 title={t("多实例：每次「▶ 启动」新实例随机分配 RFB/Web 端口，URL 路径段 = 实例真随机 token（代表该实例/端口，不落目标地址，定期轮换）。") + t("URL 零凭据——会话走 HttpOnly cookie（30 分钟，从本面板打开即自动建立），复制到别处无 cookie 打不开（防泄露）") + (vnc.noVncDir ? t(" · noVNC 目录：") + vnc.noVncDir : "")}>
                 {t("端口随机分配 · URL 路径段 = 随机 token · 30min HttpOnly cookie 会话（复制到别处打不开）")}
               </div>
+            )}
+            </>
             )}
           </div>
 
