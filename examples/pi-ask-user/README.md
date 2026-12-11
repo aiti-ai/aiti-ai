@@ -74,6 +74,9 @@ the folder where it is, so an edit shows after `/reload`.
   have, or picks two in a single-select question, also counts as declined. The
   card's answer comes from the browser, so the extension checks it as it
   checks the TUI's.
+- A declined card keeps the questions and their options under the `✕` line: the
+  request stays readable afterwards, and so does one that was cancelled before
+  an answer (the call ended in an error).
 
 ## Keys
 
