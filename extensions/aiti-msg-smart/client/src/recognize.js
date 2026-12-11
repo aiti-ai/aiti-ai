@@ -85,11 +85,16 @@ export function summarizeSegment(text, budget = 32) {
 export function extractUrls(text) {
   // 排除集含全角括号/书名号/引号等 CJK 标点：消息尾注「[发自: xxx · http://host/path（aiti-*：…）]」
   // 的全角（此前不在排除集会被吞进 url → window.open 打开脏地址 404，“无法打开选中的 url”）
-  const re = /https?:\/\/[^\s"'<>\[\]{}()（）【】《》「」『』]+/gu;
+  // Markdown emphasis/code marks are not URL characters either: a bolded link
+  // ("**https://host/path**，不是直连") used to swallow the trailing "**" and the
+  // following prose into the address the popover opens.
+  const re = /https?:\/\/[^\s"'<>\[\]{}()（）【】《》「」『』`*]+/gu;
   const seen = new Set();
   const out = [];
   for (const m of text.matchAll(re)) {
-    let url = m[0].replace(/[），。、；：!！?？)>"'`]+$/u, "");
+    // A doubled underscore is Markdown bold, not a URL run: strip it, keep single
+    // trailing underscores that a path can legitimately end with.
+    let url = m[0].replace(/[），。、；：!！?？)>"'`*]+$/u, "").replace(/_{2,}$/u, "");
     if (!seen.has(url)) { seen.add(url); out.push(url); }
   }
   return out;
