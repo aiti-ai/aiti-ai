@@ -1,0 +1,57 @@
+{
+  "name": "@aiti-ai/aiti-hotkeys",
+  "version": "0.1.0",
+  "type": "module",
+  "description": "Default keymap pack for Pi Web: declares shortcuts in package.json (piWeb.keybindings) that the host's shortcut registry reads, so a key follows this extension's enable/disable switch and can be rebound by the user.",
+  "displayNameI18n": {
+    "en": "Keyboard Shortcuts"
+  },
+  "descriptionI18n": {
+    "zh-CN": "Pi Web 默认快捷键包——在 package.json 的 piWeb.keybindings 里声明键位，由宿主快捷键注册表读取：停用扩展即撤键位，用户可改键。"
+  },
+  "scripts": {
+    "build:client": "node tools/build-client.mjs",
+    "watch": "node tools/build-client.mjs",
+    "deploy": "node tools/deploy.mjs"
+  },
+  "soul": "快捷键应当长在键盘上，而不是文档里。",
+  "soulI18n": {
+    "en": "A shortcut should live on the keyboard, not in the docs."
+  },
+  "aitiConfigs": {
+    "configFiles": []
+  },
+  "piWeb": {
+    "protocol": "1.0",
+    "extensions": [
+      {
+        "id": "aiti-hotkeys",
+        "entry": "./index.ts"
+      }
+    ],
+    "keybindings": [
+      {
+        "command": "composer.openModelSelector",
+        "key": "mod+shift+m",
+        "when": "!terminalFocus && !dialogOpen",
+        "title": "i18n:kb.openModelSelector"
+      }
+    ]
+  },
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/aiti-ai/aiti-ai.git",
+    "directory": "extensions/aiti-hotkeys"
+  },
+  "homepage": "https://github.com/aiti-ai/aiti-ai/tree/main/extensions/aiti-hotkeys",
+  "bugs": {
+    "url": "https://github.com/aiti-ai/aiti-ai/issues"
+  },
+  "dependencies": {
+    "@aiti-ai/ext-shared": "^0.1.39"
+  },
+  "devDependencies": {
+    "vite": "^6.4.3"
+  }
+}
