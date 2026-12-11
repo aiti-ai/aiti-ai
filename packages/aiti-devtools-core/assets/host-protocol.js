@@ -545,23 +545,27 @@
       // Content block: raw markup first (structure/links/tables kept verbatim, no escaping),
       // plain text as the fallback for text-only picks. Emit only when it carries more
       // than the head already shows.
-      var _contentMore = (_txt.length > Math.min(60, _name.length) + 20) || _html.length > 40;
-      if (_contentMore) {
-        if (_html) {
-          var HTML_MAX = 3000;
-          _body = '  · html: ' + _html.slice(0, HTML_MAX) +
-            (_html.length > HTML_MAX ? '\n    …[+' + (_html.length - HTML_MAX) + ' 字符未显示；要全文用 page_exec DOM.getOuterHTML]' : '');
-        } else if (_txt) {
-          var BODY_MAX = 1500;
-          _body = '  · 文本: ' + _txt.slice(0, BODY_MAX) +
-            (_txt.length > BODY_MAX ? '\n    …[+' + (_txt.length - BODY_MAX) + ' 字符未显示；要全文用 page_exec DOM.getInnerText]' : '');
-        }
+      // Text and markup are independent: the plain text stays greppable/cheap even when
+      // the raw markup is enabled, so opting into html never drops the readable text.
+      var _textBody = '';
+      if (_txt && _txt.length > Math.min(60, _name.length) + 20) {
+        var BODY_MAX = 1500;
+        _textBody = '  · 文本: ' + _txt.slice(0, BODY_MAX) +
+          (_txt.length > BODY_MAX ? '\n    …[+' + (_txt.length - BODY_MAX) + ' 字符未显示；要全文用 page_exec DOM.getInnerText]' : '');
       }
+      var _htmlBody = '';
+      if (_html.length > 40) {
+        var HTML_MAX = 3000;
+        _htmlBody = '  · html: ' + _html.slice(0, HTML_MAX) +
+          (_html.length > HTML_MAX ? '\n    …[+' + (_html.length - HTML_MAX) + ' 字符未显示；要全文用 page_exec DOM.getOuterHTML]' : '');
+      }
+      var _contentMore = !!(_textBody || _htmlBody);
+      _body = [_textBody, _htmlBody].filter(Boolean).join('\n');
       var head = '';
       if (inc(el, 'tag')) {
         if (_role) {
-          // Do not repeat the body text in the head
-          var _showName = _name && !(_body && _nameFromText);
+          // Keep the label even when a body follows: a bare tag head reads as "content lost"
+          var _showName = _name;
           head = _role + (_showName ? ' "' + _name.slice(0, 60).replace(/"/g, "'") + '"' : '');
         } else {
           head = '<' + (el.realTag || el.tag || '?') + '>';
