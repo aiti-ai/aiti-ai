@@ -22,7 +22,7 @@ import {
 } from "@/lib/image-attachments";
 import { apiUrl } from "@/lib/base-path";
 import { ariaKeyShortcut } from "@/lib/ext/keybindings";
-import { keybindingSignatureOf, subscribeKeybindings } from "@/lib/ext/keybindings-runtime";
+import { useKeybindingLabel } from "@/hooks/useKeybindingLabel";
 import { holdStoredDraft } from "@/lib/draft-store";
 import {
   argumentCompletionIsSuppressed,
@@ -3662,15 +3662,12 @@ const ChatInputInner = forwardRef<ChatInputHandle, Props>(function ChatInput({
   //    extension's resolveHostFace pattern).
   //    impl delegates to the latest render closure via a ref (same as hostUiRef);
   //    registration happens once on mount and unregisters on unmount. ──
-  // The registry's current chord for the model action, announced on the trigger
-  // (`aria-keyshortcuts`). Subscribed: the manifest's bindings and the user's
-  // overrides both land after the first render.
-  const modelShortcutSignature = useSyncExternalStore(
-    subscribeKeybindings,
-    () => keybindingSignatureOf("composer.openModelSelector"),
-    () => undefined,
-  );
-  const modelShortcutAria = modelShortcutSignature ? ariaKeyShortcut(modelShortcutSignature) : undefined;
+  // The registry's current chord for the model action: the trigger announces it
+  // (`aria-keyshortcuts`, W3C spelling) and its tooltip shows it (the binder
+  // reads `data-aiti-shortkey`). Subscribed: the manifest's bindings and the
+  // user's overrides both land after the first render.
+  const modelShortcutLabel = useKeybindingLabel("composer.openModelSelector");
+  const modelShortcutAria = modelShortcutLabel ? ariaKeyShortcut(modelShortcutLabel) : undefined;
 
   const composerUiRef = useRef<Record<string, unknown>>({});
   composerUiRef.current = {
@@ -5744,6 +5741,7 @@ const ChatInputInner = forwardRef<ChatInputHandle, Props>(function ChatInput({
                     refreshing={modelsRefreshing}
                     hideIcon
                     ariaKeyShortcut={modelShortcutAria}
+                    shortcutCommand="composer.openModelSelector"
                     onOpenChange={setModelPanelOpen}
                     openRequest={modelSelectorOpenRequest}
                   />
@@ -5828,6 +5826,7 @@ const ChatInputInner = forwardRef<ChatInputHandle, Props>(function ChatInput({
                   <MobileIconButton
                     label={aborting ? t("chat.stopping") : t("chat.stop")}
                     title={aborting ? t("chat.stopping") : t("chat.stop")}
+                    data-aiti-shortkey="core.agent.stop"
                     onClick={() => { onAbort(); refocusInput(); }}
                     color="var(--danger)"
                   >
@@ -6168,6 +6167,7 @@ const ChatInputInner = forwardRef<ChatInputHandle, Props>(function ChatInput({
                   refreshing={modelsRefreshing}
                   defaultValue={defaultModel}
                   ariaKeyShortcut={modelShortcutAria}
+                  shortcutCommand="composer.openModelSelector"
                   onSetDefault={onSetDefaultModel}
                   onReselect={onModelChange}
                   allOptions={allModelList?.map((m) => ({ provider: m.provider, providerName: m.providerName, modelId: m.id, name: m.name, ...(m.note ? { note: m.note } : {}) }))}
@@ -6423,6 +6423,7 @@ const ChatInputInner = forwardRef<ChatInputHandle, Props>(function ChatInput({
                   }}
                    title={isCompacting ? t("chat.stopCompaction") : compactQueued ? t("chat.cancelCompactQueue") : t("chat.compactContext")}
                    aria-label={isCompacting ? t("chat.stopCompaction") : compactQueued ? t("chat.cancelCompactQueue") : t("chat.compactContext")}
+                   data-aiti-shortkey="composer.compact"
                 >
                   {isCompacting ? (
                     <><svg width="10" height="10" viewBox="0 0 10 10" fill="none"><rect x="2" y="2" width="6" height="6" rx="1" fill="currentColor" /></svg><span style={{ whiteSpace: "nowrap" }}>{t("chat.compacting")}</span></>
@@ -6444,6 +6445,7 @@ const ChatInputInner = forwardRef<ChatInputHandle, Props>(function ChatInput({
                 disabled={aborting}
                  title={aborting ? t("chat.stopping") : t("chat.stopAgent")}
                  aria-label={aborting ? t("chat.stopping") : t("chat.stopAgent")}
+                 data-aiti-shortkey="core.agent.stop"
                 style={{
                   display: "flex", alignItems: "center", gap: 6,
                   padding: "8px 14px",
@@ -6612,6 +6614,7 @@ const ChatInputInner = forwardRef<ChatInputHandle, Props>(function ChatInput({
                       refreshing={modelsRefreshing}
                       hideIcon
                       ariaKeyShortcut={modelShortcutAria}
+                      shortcutCommand="composer.openModelSelector"
                     />
                   </div>
                 </div>

@@ -164,7 +164,7 @@ test("a collapsed group shows its running and unread counts and labelled actions
   assert.match(html, /<svg[^>]*class="session-tree-group-pin" role="img" aria-label="Pinned"/);
   assert.match(html, /aria-label="Agent running… \(2\)"/);
   assert.match(html, /aria-label="New session activity \(1\)"/);
-  assert.match(html, /aria-label="New session in app" title="New session in app"/);
+  assert.match(html, /aria-label="New session in app" data-aiti-shortkey="core\.session\.new" title="New session in app"/);
   assert.match(html, /aria-label="app actions" title="app actions" aria-haspopup="menu" aria-expanded="false"/);
 
   // The glyph names the state, not the Pin action: in Chinese the section header
@@ -191,7 +191,7 @@ test("a group's ⋯ shows its open menu; its + starts a session at once", () => 
 
   // The + opens nothing and never waits: no popup, busy or disabled state.
   const plus = rowMarkup(render({ rows: [groupRow()] }), "group:/work/app").match(/<button[^>]*aria-label="New session in app"[^>]*>/)[0];
-  assert.equal(plus, '<button type="button" class="session-tree-group-action" aria-label="New session in app" title="New session in app">');
+  assert.equal(plus, '<button type="button" class="session-tree-group-action" aria-label="New session in app" data-aiti-shortkey="core.session.new" title="New session in app">');
   // 合并适配：上游给 + 传入 opener（gone-folder 询问的焦点返还目标）。
   assert.match(source, /handlers\.current\.onGroupNew\(project, event\.currentTarget\);/);
   assert.doesNotMatch(source, /pendingGroupKey|activeGroupMenu|aria-busy|disabled=/);

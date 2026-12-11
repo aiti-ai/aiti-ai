@@ -2824,6 +2824,7 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
           className="sidebar-new-button"
           onClick={(event) => handleNewSession(event.currentTarget)}
           disabled={!newSessionCwd}
+          data-aiti-shortkey="core.session.new"
           title={newSessionCwd
             ? t(newSessionCwdGone ? "sidebar.newSessionFolderGone" : "sidebar.newSessionTitle", { path: newSessionCwd })
             : t("sidebar.selectProject")}
