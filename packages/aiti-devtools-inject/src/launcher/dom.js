@@ -543,7 +543,7 @@ export var LUCIDE = {
       .dbg-pick-body .dbg-ask-send:disabled { opacity: .4; box-shadow: none; }
       .dbg-pick-result { background: rgba(79,70,229,.15); border-radius: 8px; padding: 6px 8px; margin-top: 6px; font-size: 11px; word-break: break-all; }
       .dbg-dialog.dbg-open { display: flex; }
-      .dbg-dialog-card { width: min(460px, 90vw); max-height: 82vh; overflow: auto; background: #fff; border-radius: 14px; box-shadow: 0 20px 60px rgba(0,0,0,.35); }
+      .dbg-dialog-card { width: min(460px, 90vw); max-width: min(460px, 92vw); max-height: 82vh; overflow: auto; min-width: 0; background: #fff; border-radius: 14px; box-shadow: 0 20px 60px rgba(0,0,0,.35); }
       .dbg-dialog-head { padding: 12px 14px; font-weight: 600; border-bottom: 1px solid #e5e7eb; display: flex; justify-content: space-between; align-items: center; gap: 8px; cursor: grab; touch-action: none; } /* cursor grab + touch-action:none: draggable head (makeCardDrag) */
       .dbg-dialog-card.dbg-dragging { cursor: grabbing; opacity: .95; box-shadow: 0 24px 70px rgba(0,0,0,.4); }
       .dbg-dialog-head code { font-size: 11px; color: ${accent}; background: ${accent}18; padding: 2px 6px; border-radius: 6px; }
@@ -555,6 +555,10 @@ export var LUCIDE = {
       .dbg-preview .dbg-pv-row:last-child { margin-bottom: 0; }
       .dbg-preview b { color: #374151; }
       .dbg-preview .dbg-pv-kv { color: #6b7280; background: #fff; border: 1px solid #e5e7eb; border-radius: 4px; padding: 1px 5px; }
+      /* Long locators (xpath/selector) must wrap inside the card — a single-line xpath widened the
+         whole page and produced a horizontal scrollbar */
+      .dbg-preview .dbg-pv-row { min-width: 0; overflow-wrap: anywhere; }
+      .dbg-preview .dbg-pv-row .dbg-pv-kv { white-space: normal; word-break: break-all; }
       .dbg-preview .dbg-pv-file { color: #059669; word-break: break-all; }
       /* Row copy button: shown on hover (📋) -- when Clipboard fails inside an iframe, forwards to the host via the dbg_copy protocol */
       .dbg-preview .dbg-pv-copy { opacity: 0; transition: opacity .15s; margin-left: 4px; padding: 0 6px; font-size: 10px; cursor: pointer; border: 1px solid #d1d5db; border-radius: 4px; background: #fff; color: #374151; vertical-align: middle; }
