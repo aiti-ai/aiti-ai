@@ -68,6 +68,49 @@ function ensureLineHitCss(): void {
   document.head.appendChild(st);
 }
 
+// ── Read-only first paint (2026-12-10) ──────────────────────────────────────
+// The buffer is already in memory once `status.phase === "ready"`, while the Monaco
+// AMD chain (~4.5MB decoded) can still be seconds away. Render the first screenfuls
+// as a plain read-only document immediately and hand over to Monaco when it lands,
+// so the pane shows the file instead of a blank "Loading editor…" spinner.
+const PLAIN_LINE_HEIGHT = 18; // matches Monaco's default line height at fontSize 13 (EditorOption.lineHeight)
+const PLAIN_MAX_LINES = 3000; // bound the DOM text node — the plain view is not virtualized
+const PLAIN_MAX_CHARS = 400_000;
+
+// Spinner keyframes for the read-only hint (monaco-setup injects the same id later;
+// it checks the id first, so injecting early here is safe and lets the hint animate).
+if (typeof document !== "undefined" && !document.getElementById("aiti-editor-spinner")) {
+  const st = document.createElement("style");
+  st.id = "aiti-editor-spinner";
+  st.textContent = "@keyframes aiti-spin{from{transform:rotate(0deg)}to{transform:rotate(360deg)}}";
+  document.head.appendChild(st);
+}
+
+/** First screenfuls of a text document + the line-number ruler that lines up with it. */
+function plainSlice(text: string): { body: string; gutter: string; truncated: boolean } {
+  let cut = 0;
+  let lines = 0;
+  while (lines < PLAIN_MAX_LINES && cut < text.length) {
+    const nl = text.indexOf("\n", cut);
+    if (nl === -1) { cut = text.length; break; }
+    cut = nl + 1;
+    lines += 1;
+  }
+  let truncated = cut < text.length;
+  if (cut > PLAIN_MAX_CHARS) { cut = PLAIN_MAX_CHARS; truncated = true; }
+  let body = text.slice(0, cut);
+  let count = 0;
+  for (let i = body.indexOf("\n"); i !== -1; i = body.indexOf("\n", i + 1)) count += 1;
+  if (body.length > 0 && !body.endsWith("\n")) count += 1;
+  let gutter = "";
+  for (let i = 1; i <= count; i++) gutter += i + "\n";
+  if (truncated) {
+    body = body.replace(/\n$/, "") + "\n…";
+    gutter += "…";
+  }
+  return { body, gutter, truncated };
+}
+
 /** 媒体时长格式化：秒 → m:ss / h:mm:ss（非法/未知返回空串） */
 function fmtMediaDuration(s: number): string {
   if (typeof s !== "number" || !isFinite(s) || s < 0) return "";
@@ -197,6 +240,7 @@ export function EditorApp(props: Record<string, any>) {
   const faceMode = typeof props.onFaceClose === "function";
 
   const containerRef = useRef<any>(null);
+  const plainScrollTopRef = useRef(0); // read-only first paint scroll, handed over to Monaco
   const previewRef = useRef<any>(null);
   const previewWrapRef = useRef<any>(null);
   const lastSelSrcRef = useRef<string>("monaco"); // @ 提及：选区来源（monaco / preview）
@@ -1097,6 +1141,15 @@ export function EditorApp(props: Record<string, any>) {
             suggestOnTriggerCharacters: false,
           } : {}),
         });
+        // Read-only first paint → Monaco handover: keep the reader's scroll position.
+        // Both views use a fixed line height (plain constant vs Monaco's option), so scale.
+        try {
+          const pst = plainScrollTopRef.current;
+          if (pst > 0) {
+            const lh = editor.getOption(monaco.editor.EditorOption.lineHeight) || PLAIN_LINE_HEIGHT;
+            editor.setScrollTop(Math.round(pst * (lh / PLAIN_LINE_HEIGHT)));
+          }
+        } catch { /* scroll handover is best effort */ }
         editor.onDidChangeModelContent(() => {
           const isDirty = editor.getValue() !== initialContentRef.current;
           setDirty(isDirty);
@@ -2079,6 +2132,21 @@ export function EditorApp(props: Record<string, any>) {
     ? true
     : (openMode !== "edit" || (meta ? meta.size > limitB.readonlyBytes : false));
   const deferredMode = isDeferredMode(openMode);
+  // Read-only first paint: the buffer is here, Monaco may not be. Skipped whenever another
+  // surface owns the pane (preview / diff / binary / third-party provider).
+  const plainVisible = status.phase === "ready" && !monacoReady && !isBinaryView
+    && !deferredMode && !thirdParty && !gitState.diffActive
+    && !(canPreview && viewMode === "preview")
+    && typeof (meta && meta.content) === "string" && (meta.content as string).length > 0;
+  const plainView = useMemo(() => {
+    if (!plainVisible) return null;
+    let lang = language || "plaintext";
+    try {
+      const det = detectLanguage(filePath);
+      if (det && det !== "plaintext") lang = det;
+    } catch { /* keep meta language */ }
+    return { ...plainSlice(String(meta.content)), wrap: lang === "markdown" };
+  }, [plainVisible, meta, filePath, language]);
   // Line count for the info card / status bar. In editor modes it comes from the memoized
   // content; in deferred modes from the server (async, chunked).
   const contentLineCount = useMemo(() => (meta && meta.content ? countTextLines(String(meta.content)) : null), [meta && meta.content]);
@@ -2884,15 +2952,48 @@ export function EditorApp(props: Record<string, any>) {
               overflow: "hidden",
             }} />
           )}
+          {/* Read-only first paint: the buffer is already in memory while the Monaco chain
+              loads — render it as a plain document so the pane is never a blank canvas.
+              Unmounts the moment the editor instance mounts (monacoReady). */}
+          {plainView && (
+            <div
+              data-plain-view="1"
+              onScroll={(e) => { plainScrollTopRef.current = (e.currentTarget as HTMLElement).scrollTop; }}
+              aria-label={t("正在加载编辑器…")}
+              style={{ position: "absolute", top: 0, bottom: 0, left: 0,
+                right: canPreview && viewMode === "split" ? "50%" : 0, zIndex: 400,
+                overflow: "auto", background: "var(--bg,#fff)", color: "var(--text,#222)",
+                fontFamily: "var(--font-mono, ui-monospace, monospace)", fontSize: 13, lineHeight: PLAIN_LINE_HEIGHT + "px" }}>
+              <div style={{ display: "flex", width: "max-content", minWidth: "100%", padding: "0 0 24px" }}>
+                <div aria-hidden style={{ flex: "0 0 auto", padding: "0 12px 0 14px", textAlign: "right",
+                  color: "var(--text-dim,#999)", whiteSpace: "pre", userSelect: "none" }}>{plainView.gutter}</div>
+                <pre style={{ margin: 0, padding: "0 20px 0 0", font: "inherit", lineHeight: "inherit",
+                  whiteSpace: plainView.wrap ? "pre-wrap" : "pre",
+                  overflowWrap: plainView.wrap ? "anywhere" : "normal" }}>{plainView.body}</pre>
+              </div>
+            </div>
+          )}
           {/* Loading overlay while the editor instance is not yet mounted (bundle/AMD chain
               cold load takes seconds, worse on mobile — previously a silent blank canvas,
-              confirmed by user screenshot 2026-11-24). */}
-          {!isBinaryView && !monacoReady && !monacoErr && !gitState.diffActive && !(canPreview && viewMode === "preview") && (
+              confirmed by user screenshot 2026-11-24). Hidden once the read-only first paint
+              has something to show: the small badge below replaces it. */}
+          {!isBinaryView && !monacoReady && !monacoErr && !plainView && !gitState.diffActive && !(canPreview && viewMode === "preview") && (
             <div style={{ position: "absolute", top: 0, bottom: 0, left: 0,
                 right: canPreview && viewMode === "split" ? "50%" : 0, zIndex: 500,
                 display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", gap: 14,
                 color: "var(--text-muted,#888)", fontSize: 14 }}>
               <div style={{ width: 30, height: 30, border: "3px solid var(--border,#e0e0e0)", borderTopColor: "#4f8ef7", borderRightColor: "#4f8ef7", borderRadius: "50%", animation: "aiti-spin 0.6s linear infinite" }} />
+              {t("正在加载编辑器…")}
+            </div>
+          )}
+          {/* Non-blocking hint while the read-only view is up and the editor is still loading. */}
+          {plainView && !monacoReady && !monacoErr && (
+            <div style={{ position: "absolute", bottom: 8, right: 10, zIndex: 460, pointerEvents: "none",
+                display: "flex", alignItems: "center", gap: 6, padding: "3px 9px", borderRadius: 999,
+                background: "rgba(24,26,32,0.78)", border: "none", boxShadow: "0 2px 10px rgba(0,0,0,0.18)",
+                color: "#fff", fontSize: 11 }}>
+              <span style={{ width: 10, height: 10, border: "2px solid rgba(255,255,255,0.35)",
+                borderTopColor: "#8ab4ff", borderRadius: "50%", animation: "aiti-spin 0.6s linear infinite" }} />
               {t("正在加载编辑器…")}
             </div>
           )}
