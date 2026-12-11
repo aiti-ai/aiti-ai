@@ -37,21 +37,32 @@ function anchorPath(base: string | URL): string {
 }
 
 /**
+ * The package a specifier belongs to: `@scope/pkg/dist/x.js` → `@scope/pkg`.
+ * The native call returns the owning package.json for a subpath too, so the
+ * fallbacks have to look up the package, not the subpath.
+ */
+function packageName(specifier: string): string {
+  const parts = specifier.split("/");
+  return specifier.startsWith("@") ? parts.slice(0, 2).join("/") : parts[0];
+}
+
+/**
  * The fallback chain on its own (no native call first). Exported so tests can
  * exercise it on Node, where the native call would mask a broken fallback.
  */
 export function resolvePackageJsonPath(specifier: string, base: string | URL): string | undefined {
   const anchor = anchorPath(base);
+  const name = packageName(specifier);
   try {
     // Bun ignores export maps for this lookup; Node would refuse (the SDK does
     // not export "./package.json"), which is fine because Node has the native call.
-    return getRuntimeRequire(anchor).resolve(`${specifier}/package.json`);
+    return getRuntimeRequire(anchor).resolve(`${name}/package.json`);
   } catch {
     // No bundler require available, or the package is not on the require path.
   }
   let dir = dirname(anchor);
   for (;;) {
-    const candidate = join(dir, "node_modules", specifier, "package.json");
+    const candidate = join(dir, "node_modules", name, "package.json");
     if (existsSync(candidate)) return candidate;
     const parent = dirname(dir);
     if (parent === dir) return undefined;
@@ -59,7 +70,12 @@ export function resolvePackageJsonPath(specifier: string, base: string | URL): s
   }
 }
 
-/** Path of the `package.json` that owns `specifier`, resolved from `base`. */
+/**
+ * Path of the `package.json` that owns `specifier`, resolved from `base`.
+ *
+ * Unlike the native call — which throws for a package it cannot find — this
+ * returns `undefined`, so callers keep naming what they were looking for.
+ */
 export function findPackageJsonPath(specifier: string, base: string | URL): string | undefined {
   const native = nativeFindPackageJSON();
   if (native) {
