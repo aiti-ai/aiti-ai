@@ -10,7 +10,7 @@ import { createSideSession, forkSessionBranch, forkSessionIntoCwd, readForkSourc
 import { forkSessionName } from "@/lib/session-fork-name";
 import { inheritForkHosting } from "@/lib/session/fork-hosting";
 import { canonicalCompositeId, resolveAnySession } from "@/lib/session";
-import { ensurePlaceholder, placeholderByUuid } from "@/lib/session/placeholder";
+import { ensurePlaceholder, getPlaceholder, placeholderByUuid } from "@/lib/session/placeholder";
 import { notifySessionCreated } from "@/lib/session-created-notify";
 import {
   cacheSessionPath,
@@ -160,21 +160,31 @@ async function forkExternalSession(
   const childExtId = canonicalCompositeId(String(forked?.newSessionId ?? ""));
   if (!childExtId.includes(":")) throw new Error("The backend returned no forked session id");
   const agent = childExtId.slice(0, childExtId.indexOf(":"));
+  // The source's row and file: the caller addresses it by its placeholder uuid
+  // (a sidebar row) or, once its page canonicalized the id, by the composite id
+  // (resolveSessionPath() only knows pi files, so it found no path for that one).
+  const sourcePlaceholder = placeholderByUuid(id)
+    ?? (COMPOSITE_ID.test(id) ? getPlaceholder(canonicalCompositeId(id)) : undefined);
+  const parentPath = sourcePath ?? sourcePlaceholder?.path;
   // Same naming as the pi copy: the source's visible title plus 4 random hex
   // digits; null (no title) leaves the child unnamed, undefined names it after
   // the source id (readForkSourceTitle()'s contract).
-  const sourceTitle = sourcePath ? await readForkSourceTitle(sourcePath) : undefined;
+  const sourceTitle = parentPath ? await readForkSourceTitle(parentPath) : undefined;
+  const parentIsFork = parentPath ? typeof readSessionHeader(parentPath)?.parentSession === "string" : false;
   const name = sourceTitle === null ? undefined : forkSessionName(
     sourceTitle?.trim() || id.slice(0, 12),
     randomBytes(2).toString("hex"),
-    false,
+    parentIsFork,
   );
-  const cwd = placeholderByUuid(id)?.cwd || wrapped.cwd;
+  const cwd = sourcePlaceholder?.cwd || wrapped.cwd;
   const child = ensurePlaceholder({
     extId: childExtId,
     agent,
     ...(cwd ? { cwd } : {}),
     ...(name ? { name } : {}),
+    // The fork marker: header.parentSession makes the list row a `fork` relation,
+    // so the child nests under its source and the sidebar draws the branch icon.
+    ...(parentPath ? { parentSessionFile: parentPath } : {}),
   });
   if (!child) throw new Error("The forked session could not be recorded");
   cacheSessionPath(child.uuid, child.path);
@@ -182,11 +192,12 @@ async function forkExternalSession(
   notifySessionCreated(child.uuid, child.cwd, "fork");
   const info = await readSessionInfo(child.path);
   if (!info) throw new Error("The forked session could not be read");
+  const parentSessionId = sourcePlaceholder?.uuid ?? id;
   const session: SessionInfo = {
     ...info,
     agent,
-    parentSessionId: id,
-    relation: { kind: "fork", originSessionId: id },
+    parentSessionId,
+    relation: { kind: "fork", originSessionId: parentSessionId },
   };
   return NextResponse.json({ sessionId: child.uuid, session } satisfies SessionForkResponse, { headers: NO_STORE });
 }

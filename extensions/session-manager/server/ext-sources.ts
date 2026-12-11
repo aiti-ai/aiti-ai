@@ -24,6 +24,11 @@ export interface SourceState {
    *  added/removed — the one signal that survives a hot artifact keeping
    *  watermarkMs moving (see isStale). */
   count?: number;
+  /** Adapter parser revision the indexed rows were produced with (AgentAdapter.parseEpoch).
+   *  Behind the adapter's current epoch → one forced full re-parse (unchanged files
+   *  included), then stamped. Backfills fields a newer parser extracts (e.g. names
+   *  from custom-title lines) into rows whose artifacts no longer change. */
+  parseEpoch?: number;
   lastSyncAt?: string;
 }
 
@@ -189,7 +194,7 @@ export function loadSourceStates(configDir: string): Map<string, SourceState> {
   const raw = settingsOf(configDir).extSources as Record<string, SourceState> | undefined;
   const map = new Map<string, SourceState>();
   for (const [k, v] of Object.entries(raw ?? {})) {
-    if (v && typeof v === "object") map.set(k, { active: !!v.active, watermarkMs: v.watermarkMs, count: typeof v.count === "number" ? v.count : undefined, lastSyncAt: v.lastSyncAt });
+    if (v && typeof v === "object") map.set(k, { active: !!v.active, watermarkMs: v.watermarkMs, count: typeof v.count === "number" ? v.count : undefined, parseEpoch: typeof v.parseEpoch === "number" ? v.parseEpoch : undefined, lastSyncAt: v.lastSyncAt });
   }
   return map;
 }
@@ -211,8 +216,9 @@ export function saveSourceStates(configDir: string, states: Map<string, SourceSt
  *  无关，立即补同步；热文件的重解析由 syncExt 的 QUIET_MS 逐文件挡掉。 */
 const STALE_QUIET_MS = 120_000;
 
-export function isStale(now: number, probe: ExtSourceProbe, st: SourceState): boolean {
+export function isStale(now: number, probe: ExtSourceProbe, st: SourceState, parseEpoch?: number): boolean {
   if (!probe.ok) return false;
+  if (parseEpoch && (st.parseEpoch ?? 0) < parseEpoch) return true; // rows predate a newer parser → one re-parse
   if (probe.count !== st.count) return true; // 旧状态无 count → 触发一次补同步建立基线
   return probe.watermarkMs > (st.watermarkMs ?? 0) + 1000
     && now - probe.watermarkMs > STALE_QUIET_MS;
@@ -232,7 +238,7 @@ export async function discoverSources(configDir: string): Promise<SourceInfo[]> 
       let status: SourceInfo["status"];
       if (!probe.ok && !st.active) status = "unavailable";
       else if (!st.active) status = "discovered";
-      else status = isStale(Date.now(), probe, st) ? "stale" : "active";
+      else status = isStale(Date.now(), probe, st, a.parseEpoch) ? "stale" : "active";
       out.push({
         agent: id,
         label: a.label,
@@ -249,10 +255,15 @@ export async function discoverSources(configDir: string): Promise<SourceInfo[]> 
   return out;
 }
 
+/** Rows predate the adapter's current parser → this sync must re-parse every artifact. */
+function needsParseEpoch(st: SourceState | undefined, a: AgentAdapter): boolean {
+  return !!a.parseEpoch && (st?.parseEpoch ?? 0) < a.parseEpoch;
+}
+
 /** Activate: first full scan+index of one source. */
 export async function activateSource(
   configDir: string,
-  indexApi: { syncExt(agent: string, refs: ExtSessionRef[], parse: (ref: ExtSessionRef) => ReturnType<AgentAdapter["parse"]> | Promise<ReturnType<AgentAdapter["parse"]>>): Promise<{ indexed: number }> },
+  indexApi: { syncExt(agent: string, refs: ExtSessionRef[], parse: (ref: ExtSessionRef) => ReturnType<AgentAdapter["parse"]> | Promise<ReturnType<AgentAdapter["parse"]>>, opts?: { reparseAll?: boolean }): Promise<{ indexed: number }> },
   agent: string,
 ): { ok: boolean; indexed?: number; error?: string } {
   const r = getRt(configDir);
@@ -263,13 +274,13 @@ export async function activateSource(
   try { refs = await a.list(); } catch (e) { return { ok: false, error: String(e) }; }
   let indexed = 0;
   try {
-    indexed = (await indexApi.syncExt(agent, refs, (ref) => a.parse(ref))).indexed;
+    indexed = (await indexApi.syncExt(agent, refs, (ref) => a.parse(ref), { reparseAll: needsParseEpoch(r.states.get(agent), a) })).indexed;
   } catch (e) {
     return { ok: false, error: String(e) };
   }
   const probe = await r.probes.get(agent) ?? await a.probe();
   r.probes.set(agent, probe);
-  const st: SourceState = { active: true, watermarkMs: probe.watermarkMs, count: probe.count, lastSyncAt: new Date().toISOString() };
+  const st: SourceState = { active: true, watermarkMs: probe.watermarkMs, count: probe.count, ...(a.parseEpoch ? { parseEpoch: a.parseEpoch } : {}), lastSyncAt: new Date().toISOString() };
   r.states.set(agent, st);
   persistStates(configDir, r);
   return { ok: true, indexed };
@@ -278,7 +289,7 @@ export async function activateSource(
 /** Re-sync one active (or stale) source. */
 export async function syncSource(
   configDir: string,
-  indexApi: { syncExt(agent: string, refs: ExtSessionRef[], parse: (ref: ExtSessionRef) => ReturnType<AgentAdapter["parse"]> | Promise<ReturnType<AgentAdapter["parse"]>>): Promise<{ indexed: number }> },
+  indexApi: { syncExt(agent: string, refs: ExtSessionRef[], parse: (ref: ExtSessionRef) => ReturnType<AgentAdapter["parse"]> | Promise<ReturnType<AgentAdapter["parse"]>>, opts?: { reparseAll?: boolean }): Promise<{ indexed: number }> },
   agent: string,
 ): { ok: boolean; indexed?: number; error?: string } {
   const r = getRt(configDir);
@@ -292,13 +303,13 @@ export async function syncSource(
   try { refs = await a.list(); } catch (e) { return { ok: false, error: String(e) }; }
   let indexed = 0;
   try {
-    indexed = (await indexApi.syncExt(agent, refs, (ref) => a.parse(ref))).indexed;
+    indexed = (await indexApi.syncExt(agent, refs, (ref) => a.parse(ref), { reparseAll: needsParseEpoch(st, a) })).indexed;
   } catch (e) {
     return { ok: false, error: String(e) };
   }
   const probe = await a.probe();
   r.probes.set(agent, probe);
-  r.states.set(agent, { ...st, watermarkMs: probe.watermarkMs, count: probe.count, lastSyncAt: new Date().toISOString() });
+  r.states.set(agent, { ...st, watermarkMs: probe.watermarkMs, count: probe.count, ...(a.parseEpoch ? { parseEpoch: a.parseEpoch } : {}), lastSyncAt: new Date().toISOString() });
   persistStates(configDir, r);
   return { ok: true, indexed };
 }
@@ -472,7 +483,7 @@ async function yieldLoop(): Promise<void> {
 
 export async function autoSyncStaleSources(
   configDir: string,
-  indexApi: { syncExt(agent: string, refs: ExtSessionRef[], parse: (ref: ExtSessionRef) => ReturnType<AgentAdapter["parse"]> | Promise<ReturnType<AgentAdapter["parse"]>>): Promise<{ indexed: number }> },
+  indexApi: { syncExt(agent: string, refs: ExtSessionRef[], parse: (ref: ExtSessionRef) => ReturnType<AgentAdapter["parse"]> | Promise<ReturnType<AgentAdapter["parse"]>>, opts?: { reparseAll?: boolean }): Promise<{ indexed: number }> },
 ): Promise<void> {
   const now = Date.now();
   if (now - autoSyncLastAt < AUTO_SYNC_MIN_INTERVAL_MS) return;
@@ -489,8 +500,8 @@ export async function autoSyncStaleSources(
       let probe: ExtSourceProbe;
       try { probe = await a.probe(); } catch { return; } // probe 失败静默（下轮再试）
       if (!probe.ok) return;
-      // 与 discoverSources 的 stale 判定同款（静置期门控 + 1s 容差）
-      if (!isStale(now, probe, st)) return;
+      // 与 discoverSources 的 stale 判定同款（静置期门控 + 1s 容差 + parseEpoch 回填）
+      if (!isStale(now, probe, st, a.parseEpoch)) return;
       autoSyncInflight.add(agent);
       try {
         const res = await syncSource(configDir, indexApi, agent);

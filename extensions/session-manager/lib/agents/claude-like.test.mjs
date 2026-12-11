@@ -16,7 +16,7 @@
  */
 import assert from "node:assert/strict";
 import test from "node:test";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 
@@ -169,6 +169,56 @@ test("thinking 与正文同一条目时随行带出", () => {
   assert.equal(parsed.messages.length, 1);
   assert.equal(parsed.messages[0].text, "结果是 4");
   assert.equal(parsed.messages[0].thinking, "算一下");
+});
+
+test("custom-title 行 → meta.name（最后一次改名生效；空标题忽略）", () => {
+  // Qoder persists a rename in its own session list as a standalone line; the
+  // session's real display name lives there, not in the conversation.
+  const parsed = parse([
+    { type: "custom-title", sessionId: "s1", customTitle: "旧名字" },
+    LINE("user", "user", "帮我看看这个 bug"),
+    { type: "custom-title", sessionId: "s1", customTitle: "  Implement Qoder session fork  " },
+    LINE("assistant", "assistant", "好的"),
+  ]);
+  assert.equal(parsed.meta.name, "Implement Qoder session fork", "最后一次改名 + 两侧留白收掉");
+  assert.equal(parsed.meta.messageCount, 2, "标题行不计入消息数");
+  assert.equal(parsed.meta.firstMessage, "帮我看看这个 bug");
+
+  const noTitle = parse([
+    { type: "custom-title", sessionId: "s1", customTitle: "   " },
+    LINE("user", "user", "hi"),
+  ]);
+  assert.equal(noTitle.meta.name, undefined, "空白标题不进 meta.name（UI 走首条消息兜底）");
+});
+
+test("开启 rename 时按 CLI /rename 同形追加 custom-title 行（未开启则无该方法）", async () => {
+  const { createClaudeLikeAdapter } = await import("./claude-like.ts");
+  const plain = createClaudeLikeAdapter("qodercn", "QoderCN", ".qoder-cn", "projects");
+  assert.equal(plain.capabilities.rename, undefined, "默认不声明改名能力");
+  assert.equal(plain.renameSession, undefined);
+
+  const ren = createClaudeLikeAdapter("qodercn", "QoderCN", ".qoder-cn", "projects", { rename: true });
+  assert.equal(ren.capabilities.rename, true);
+  const path = join(ROOT, "rename-roundtrip.jsonl");
+  writeFileSync(path, JSON.stringify(LINE("user", "user", "原始首条")) + "\n");
+  await ren.renameSession({ sid: "s-ren", path }, "新名字");
+  const parsed = ren.parse({ sid: "s-ren", path });
+  assert.equal(parsed.meta.name, "新名字");
+  assert.equal(parsed.meta.firstMessage, "原始首条", "改名不碰正文，首条消息仍是原文");
+});
+
+test("文件末行没有换行符时先补断行再追加（不粘坏最后一条记录）", async () => {
+  // A CLI killed mid-write can leave the final line unterminated; a bare append would
+  // fuse our record with it and both lines become unparseable.
+  const { createClaudeLikeAdapter } = await import("./claude-like.ts");
+  const ren = createClaudeLikeAdapter("qodercn", "QoderCN", ".qoder-cn", "projects", { rename: true });
+  const path = join(ROOT, "rename-no-trailing-newline.jsonl");
+  writeFileSync(path, JSON.stringify(LINE("user", "user", "没有换行的尾记录")));
+  await ren.renameSession({ sid: "s-noeol", path }, "新名字");
+  const parsed = ren.parse({ sid: "s-noeol", path });
+  assert.equal(parsed.meta.firstMessage, "没有换行的尾记录", "原末行仍是独立可解析记录");
+  assert.equal(parsed.meta.name, "新名字", "追加的 custom-title 行可解析");
+  assert.equal(readFileSync(path, "utf8").split("\n").filter(Boolean).length, 2, "正好两行");
 });
 
 test.after(() => { rmSync(ROOT, { recursive: true, force: true }); });
