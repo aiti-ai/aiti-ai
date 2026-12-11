@@ -117,3 +117,47 @@ test("degrades to the arch segment when no platform source is available", () => 
   const parts = collectFingerprintParts({ platform: "freebsd", read: () => "", exec: () => "", arch: () => "x86_64" });
   assert.deepEqual(parts, ["x86_64"]);
 });
+
+const { parseDeviceTokenPayload } = await import("./qianwenai-auth.ts");
+
+test("device-flow poll stays pending while the user has not authorized", () => {
+  assert.deepEqual(parseDeviceTokenPayload({ Status: "authorization_pending" }), { status: "pending" });
+  assert.deepEqual(parseDeviceTokenPayload({}), { status: "pending" });
+  assert.deepEqual(parseDeviceTokenPayload({ Status: "slow_down" }), { status: "pending" });
+});
+
+test("device-flow poll reads the credential from Data.Credentials (official CLI shape)", () => {
+  const result = parseDeviceTokenPayload({
+    Status: "complete",
+    Credentials: {
+      AccessToken: "sk-console-token",
+      ExpireTime: "2026-12-14 07:00:00",
+      User: { Id: "42", AliyunId: "liyonggsg" },
+    },
+  });
+  assert.equal(result.status, "complete");
+  assert.equal(result.accessToken, "sk-console-token");
+  assert.equal(result.user, "liyonggsg");
+  assert.equal(result.expiresAt, new Date("2026-12-14T07:00:00").toISOString());
+});
+
+test("device-flow poll accepts flat spellings and epoch expiries", () => {
+  const flat = parseDeviceTokenPayload({ access_token: "flat-token", expires_at: "1799510400", user: { aliyunId: "u1" } });
+  assert.equal(flat.accessToken, "flat-token");
+  assert.equal(flat.user, "u1");
+  assert.equal(flat.expiresAt, new Date(1799510400000).toISOString());
+  const nested = parseDeviceTokenPayload({ credentials: { access_token: "nested-token", ExpireTime: 1799510400000 } });
+  assert.equal(nested.accessToken, "nested-token");
+  assert.equal(nested.expiresAt, new Date(1799510400000).toISOString());
+});
+
+test("device-flow poll reports denied/expired handshakes", () => {
+  assert.deepEqual(parseDeviceTokenPayload({ Status: "access_denied" }), { status: "rejected" });
+  assert.deepEqual(parseDeviceTokenPayload({ Status: "expired_token" }), { status: "rejected" });
+});
+
+test("device-flow poll surfaces a completed handshake that carried no token", () => {
+  const result = parseDeviceTokenPayload({ Status: "complete", Credentials: {} });
+  assert.equal(result.status, "complete");
+  assert.equal(result.accessToken, undefined);
+});
