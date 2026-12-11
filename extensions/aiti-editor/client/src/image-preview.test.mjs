@@ -85,6 +85,25 @@ test("统一查看器：已完成图加载兜底（complete 探测——首开�
   assert.match(imageViewerSrc, /else if \(!onSrcError \|\| !onSrcError\(\)\) setLoadErr\(true\);/);
 });
 
+test("统一查看器：OCR 结果卡可收起（复制全文 / 退出选字都收起，工具条可再打开）", () => {
+  // The result card is dismissible: leaving it floating over the image felt like "cannot exit
+  // text selection". Copy-all and exit-text-select both hide it; the toolbar OCR button reopens.
+  assert.match(imageViewerSrc, /const \[ocrPanel, setOcrPanel\] = useState\(false\)/);
+  assert.match(imageViewerSrc, /\{ocrPanel && ocrState !== "idle"/);
+  assert.match(imageViewerSrc, /setTextMode\(false\); clearTextSelection\(\); setOcrPanel\(false\)/);
+  assert.match(imageViewerSrc, /setTextMode\(false\); clearTextSelection\(\);/);
+  assert.match(imageViewerSrc, /ocrPanelTimerRef\.current = setTimeout\(\(\) => \{ ocrPanelTimerRef\.current = null; setOcrPanel\(false\); \}, 700\)/);
+  assert.match(imageViewerSrc, /setTextMode\(\(v\) => \{ if \(!v\) setOcrPanel\(true\); return !v; \}\)/);
+  // Recognition reopens the card (a fresh result is always visible).
+  assert.match(imageViewerSrc, /setOcrPanel\(true\);\s*\n\s*setOcrNote/);
+  // Terminal actions must survive the first tap: a live selection can swallow that click on
+  // touch browsers, so they run on pointerup with the following click de-duplicated.
+  assert.match(imageViewerSrc, /const btnTapMsRef = useRef\(0\)/);
+  assert.match(imageViewerSrc, /onPointerUp: \(e: any\) => \{ e\.stopPropagation\(\); btnTapMsRef\.current = Date\.now\(\); onClick\(\); \}/);
+  assert.match(imageViewerSrc, /if \(Date\.now\(\) - btnTapMsRef\.current < 800\) return;/);
+  assert.match(imageViewerSrc, /const ocrPanelTimerRef = useRef<any>\(null\)/);
+});
+
 test("图片浮层：单例 + data-ext-float 契约（拖拽/小屏全屏/遮罩豁免/ESC）+ 统一查看器", () => {
   assert.match(messageViewerSrc, /import \{ ImageViewer \} from "\.\/image-viewer"/);
   assert.match(messageViewerSrc, /<ImageViewer\b/);
