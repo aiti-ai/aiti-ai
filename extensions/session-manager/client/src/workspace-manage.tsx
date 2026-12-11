@@ -20,6 +20,9 @@ import { ghostBtn, miniBtn, inputStyle, ensureReadability, SIc } from "./helpers
 import { MoveCwdPicker } from "./move-cwd-picker";
 import { MenuActionRow } from "@aiti-ai/ext-shared/menu-row";
 import { showToast } from "./toast";
+import { useSearchHistory } from "@aiti-ai/ext-shared/use-search-history";
+import { SEARCH_HISTORY_CATEGORIES } from "@aiti-ai/ext-shared/search-history-categories";
+import { SearchHistoryField } from "@aiti-ai/ext-shared/search-history-ui";
 
 /** 与核心 lib/workspace-hide.ts 共享的隐藏列表契约（两端硬编码同一字符串）。 */
 const HIDDEN_KEY = "pi-web:hidden-workspaces";
@@ -102,6 +105,12 @@ export function ManageDialog(props: WorkspaceManageProps & { onCloseDialog: () =
   const [busy, setBusy] = useState(false);
   const [pinning, setPinning] = useState(false);
   const [query, setQuery] = useState("");
+  const { history: wsSearchHistory, remember: rememberWsSearch, remove: removeWsSearch, clear: clearWsSearch } = useSearchHistory({
+    apiUrl,
+    storageKey: "session-manager:workspaces-search-history",
+    category: SEARCH_HISTORY_CATEGORIES.sessionWorkspaces,
+    active: true,
+  });
   // Hidden rows drop out of the working view unless revealed (the Hide action's visible
   // effect); the toolbar chip brings them back for un-hiding.
   const [showHidden, setShowHidden] = useState(false);
@@ -303,12 +312,20 @@ export function ManageDialog(props: WorkspaceManageProps & { onCloseDialog: () =
 
         {/* filter + batch-select toolbar (All / Invert act on the filtered rows) */}
         <div style={{ display: "flex", alignItems: "center", gap: 6, padding: "0 16px 8px" }}>
-          <input
+          <SearchHistoryField
             value={query}
-            onChange={(e) => setQuery(e.target.value)}
+            onChange={setQuery}
+            history={wsSearchHistory}
+            onRemember={rememberWsSearch}
+            onRemove={removeWsSearch}
+            onClear={clearWsSearch}
+            labels={{ title: t("sidebar.sessionSearchHistory"), empty: t("sidebar.sessionSearchHistoryEmpty"), clear: t("sidebar.sessionSearchHistoryClear"), remove: t("sidebar.sessionSearchHistoryRemove") }}
             placeholder={t("sm.manageSearch")}
-            spellCheck={false}
-            style={{ ...(inputStyle as React.CSSProperties), flex: 1, minWidth: 0, fontSize: 11, padding: "4px 9px" }}
+            ariaLabel={t("sm.manageSearch")}
+            wrapperStyle={{ flex: "1 1 auto", minWidth: 0 }}
+            inputStyle={{ ...(inputStyle as React.CSSProperties), minWidth: 0, fontSize: 11, padding: "4px 26px 4px 9px" }}
+            listMode="popup"
+            dataAttr="data-sm-search-history"
           />
           <button type="button" onClick={selectAllFiltered} disabled={!visibleRows.length} style={miniBtn as React.CSSProperties} title={t("sm.manageSelAll")}>{t("sm.manageSelAll")}</button>
           <button type="button" onClick={invertSelFiltered} disabled={!visibleRows.length} style={miniBtn as React.CSSProperties} title={t("sm.manageSelInv")}>{t("sm.manageSelInv")}</button>

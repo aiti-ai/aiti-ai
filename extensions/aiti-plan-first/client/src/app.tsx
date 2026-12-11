@@ -10,6 +10,9 @@
  */
 import { useState, useEffect, useRef, apiUrl, t, getHostCtx, extSvc } from "./host-shim";
 import { dedupeFetch } from "@aiti-ai/ext-shared/dedupe-fetch";
+import { useSearchHistory } from "@aiti-ai/ext-shared/use-search-history";
+import { SEARCH_HISTORY_CATEGORIES } from "@aiti-ai/ext-shared/search-history-categories";
+import { SearchHistoryField, defaultSearchHistoryLabels } from "@aiti-ai/ext-shared/search-history-ui";
 import { readPendingPlan, writePendingPlan, type PendingPlan } from "./pending-plan";
 
 // ---------- 会话/工具 ----------
@@ -1063,6 +1066,12 @@ function PickView(props: { onBind: (abs: string, rel?: string) => void; onBack: 
   const [files, setFiles] = useState<any[]>([]);
   const [tagList, setTagList] = useState<any[]>([]);
   const [q, setQ] = useState("");
+  const { history: searchHistory, remember: rememberSearch, remove: removeSearchHistory, clear: clearSearchHistory } = useSearchHistory({
+    apiUrl,
+    storageKey: "aiti-plan-first:search-history",
+    category: SEARCH_HISTORY_CATEGORIES.planFirst,
+    active: true,
+  });
   const [tag, setTag] = useState("");
   const [loading, setLoading] = useState(false);
   const timerRef = useRef<any>(null);
@@ -1085,11 +1094,10 @@ function PickView(props: { onBind: (abs: string, rel?: string) => void; onBack: 
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  const onInput = (e: any) => {
-    const v = e.currentTarget?.value ?? "";
-    setQ(v);
+  const onInput = (value: string) => {
+    setQ(value);
     if (timerRef.current) clearTimeout(timerRef.current);
-    timerRef.current = setTimeout(() => load(v, tag), 250);
+    timerRef.current = setTimeout(() => load(value, tag), 250);
   };
   const onTag = (k: string) => {
     const next = k === tag ? "" : k;
@@ -1109,13 +1117,22 @@ function PickView(props: { onBind: (abs: string, rel?: string) => void; onBack: 
           style={{ background: "var(--bg)", border: "1px solid var(--border)", borderRadius: 8, padding: "5px 10px", fontSize: 12, cursor: "pointer", color: "var(--text-dim)", flexShrink: 0, whiteSpace: "nowrap" }}
         >← {t("pf.back")}</button>
         <span style={{ fontSize: 11.5, color: "var(--text-dim)", flexShrink: 0, whiteSpace: "nowrap" }}>{t("pf.pick")}</span>
-        <input
-          ref={inputRef}
-          className="pf-pick-search"
+        <SearchHistoryField
+          inputRef={inputRef}
+          inputClassName="pf-pick-search"
           value={q}
           onChange={onInput}
+          history={searchHistory}
+          onRemember={rememberSearch}
+          onRemove={removeSearchHistory}
+          onClear={clearSearchHistory}
+          labels={defaultSearchHistoryLabels()}
           placeholder={t("pf.searchPh")}
-          style={{ ...searchInputStyle, marginBottom: 0, flex: 1, minWidth: 0 }}
+          ariaLabel={t("pf.searchPh")}
+          wrapperStyle={{ flex: 1, minWidth: 0 }}
+          inputStyle={{ ...searchInputStyle, marginBottom: 0, paddingRight: 24 }}
+          listMode="popup"
+          dataAttr="data-search-history"
         />
       </div>
       {tagList.length ? (

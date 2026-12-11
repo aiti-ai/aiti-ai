@@ -11,8 +11,9 @@ import { useDockCommands, useDockHeaderState, useDockHeaderMenuItems, writeBlock
 import type { DockMenuItem } from "@aiti-ai/ext-shared/ext-float-dock";
 import { lastSeg, normSlash, dirOf, relTo, relFromBase, joinPath, buildGitByPath, buildChangedDirs, fetchEntries, peekEntries, fetchList, peekList, recentProjects, displayCwd, buildSearchTree, invalidateEntries, groupContentMatches, type SearchTreeNode } from "./lib";
 import { watchDir } from "./folder-watch";
-import { readSearchHistoryStore, writeSearchHistoryStore, visibleSearchHistory, recordSearchHistory, removeSearchHistory as removeHistoryQuery, clearSearchHistory, searchHistoryFromKv, mergeSearchHistory, searchHistoryKvOps, stepSearchHistory, type HistoryWalk, type SearchHistoryStore } from "@aiti-ai/ext-shared/search-history";
-import { fetchSearchHistoryKv, writeSearchHistoryKv, clearSearchHistoryKv } from "@aiti-ai/ext-shared/search-history-sync";
+import { stepSearchHistory, type HistoryWalk } from "@aiti-ai/ext-shared/search-history";
+import { useSearchHistory } from "@aiti-ai/ext-shared/use-search-history";
+import { SearchHistoryClock, SearchHistoryList } from "@aiti-ai/ext-shared/search-history-ui";
 
 /** Search history: one local list group per project root + a global list, mirrored to the host KV. */
 const SEARCH_HISTORY_KEY = "aiti-folder:search-history";
@@ -1590,89 +1591,28 @@ export function FolderBrowser(props: any) {
   const [docItems, setDocItems] = useState<any[]>([]);
   const [docsAvailable, setDocsAvailable] = useState<boolean | null>(null); // null=未知（页签默认显示；首次请求后由 server available 定）
   const [fullScope, setFullScope] = useState(false); // 跳过当前 root 前缀过滤，看全部 workspace 的命中
-  // ── Search history (VS Code search-box analogue): a local copy (localStorage, instant)
-  //    mirrored to the host's generic KV (`/api/kv`, category folder.search-history) so other
-  //    browsers see it too. One list per project root plus one global list; the visible list
-  //    leads with the project's entries, then global-only ones. Up/Down walks it, the clock
-  //    picks, Enter / opening a hit / closing the panel records. ──
-  const [historyStore, setHistoryStore] = useState<SearchHistoryStore>(() => readSearchHistoryStore(SEARCH_HISTORY_KEY));
-  const historyStoreRef = useRef(historyStore);
-  historyStoreRef.current = historyStore;
-  const searchHistory = useMemo(() => visibleSearchHistory(historyStore, root), [historyStore, root]);
-  const kvRevRef = useRef<number | null>(null);
-  const historyDirtyRef = useRef(false);
+  // ── Search history (VS Code search-box analogue): one local list per project root plus
+  //    a global list, mirrored to the host KV (`folder.search-history`). Up/Down walks it,
+  //    the clock picks, Enter / opening a hit / closing the panel records. ──
+  const {
+    history: searchHistory,
+    remember: rememberQuery,
+    remove: removeHistoryEntry,
+    clear: clearHistory,
+  } = useSearchHistory({ apiUrl, storageKey: SEARCH_HISTORY_KEY, category: SEARCH_HISTORY_CATEGORY, active: searchOpen, root });
   const [historyOpen, setHistoryOpen] = useState(false);
   const historyWalkRef = useRef<HistoryWalk | null>(null);
-  const applyHistoryStore = useCallback((next: SearchHistoryStore) => {
-    historyStoreRef.current = next;
-    setHistoryStore(writeSearchHistoryStore(SEARCH_HISTORY_KEY, next));
-  }, []);
-  // Optimistic write to the host KV; a 409 merges the server copy in and retries once.
-  const pushHistory = useCallback(async (store: SearchHistoryStore) => {
-    const res = await writeSearchHistoryKv(apiUrl, SEARCH_HISTORY_CATEGORY, searchHistoryKvOps(store, root), kvRevRef.current ?? 0);
-    if (res?.ok) { kvRevRef.current = res.rev; historyDirtyRef.current = false; return; }
-    if (res && res.conflict) {
-      kvRevRef.current = res.rev;
-      const merged = mergeSearchHistory(historyStoreRef.current, searchHistoryFromKv(res.values), "local");
-      applyHistoryStore(merged);
-      const retry = await writeSearchHistoryKv(apiUrl, SEARCH_HISTORY_CATEGORY, searchHistoryKvOps(merged, root), res.rev);
-      if (retry?.ok) { kvRevRef.current = retry.rev; historyDirtyRef.current = false; return; }
-      if (retry && retry.conflict) kvRevRef.current = retry.rev;
-    }
-    historyDirtyRef.current = true;
-  }, [applyHistoryStore, root]);
-  const rememberQuery = useCallback((query: string) => {
-    const text = String(query ?? "").trim();
-    if (!text) return;
-    const next = recordSearchHistory(historyStoreRef.current, text, root);
-    if (next === historyStoreRef.current) return;
-    applyHistoryStore(next);
-    void pushHistory(next);
-  }, [applyHistoryStore, pushHistory, root]);
   const pickHistory = useCallback((query: string) => {
     historyWalkRef.current = null;
     setSearchQuery(query);
     setHistoryOpen(false);
     searchInputRef.current?.focus();
   }, []);
-  const removeHistoryEntry = useCallback((query: string) => {
+  const clearHistoryEntries = useCallback(() => {
     historyWalkRef.current = null;
-    const next = removeHistoryQuery(historyStoreRef.current, query, root);
-    if (next === historyStoreRef.current) return;
-    applyHistoryStore(next);
-    void pushHistory(next);
-  }, [applyHistoryStore, pushHistory, root]);
-  const clearHistory = useCallback(() => {
-    historyWalkRef.current = null;
-    applyHistoryStore(clearSearchHistory());
-    kvRevRef.current = 0;
-    historyDirtyRef.current = false;
-    void clearSearchHistoryKv(apiUrl, SEARCH_HISTORY_CATEGORY).then((rev) => { if (rev !== null) kvRevRef.current = rev; });
-  }, [applyHistoryStore]);
-  // Read side: the server is authoritative once it has any revision; before the first write
-  // the local list seeds it. A failed write stays dirty and merges back on the next open.
-  useEffect(() => {
-    if (!searchOpen) return;
-    const controller = new AbortController();
-    void (async () => {
-      const snapshot = await fetchSearchHistoryKv(apiUrl, SEARCH_HISTORY_CATEGORY, controller.signal);
-      if (!snapshot || controller.signal.aborted) return;
-      kvRevRef.current = snapshot.rev;
-      if (snapshot.rev === 0) {
-        if (searchHistoryKvOps(historyStoreRef.current, root).some((op) => op.op === "set")) void pushHistory(historyStoreRef.current);
-        return;
-      }
-      const server = searchHistoryFromKv(snapshot.values);
-      if (historyDirtyRef.current) {
-        const merged = mergeSearchHistory(historyStoreRef.current, server, "local");
-        applyHistoryStore(merged);
-        void pushHistory(merged);
-        return;
-      }
-      applyHistoryStore(server);
-    })();
-    return () => controller.abort();
-  }, [searchOpen, root, applyHistoryStore, pushHistory]);
+    clearHistory();
+    setHistoryOpen(false);
+  }, [clearHistory]);
   // ── Multi-select batch actions (borrow plan §2.6: check arbitrary files → @ new session / trash; file-row checkboxes) ──
   const [selMode, setSelMode] = useState(false);
   const [selectedPaths, setSelectedPaths] = useState<Set<string>>(new Set());
@@ -2503,41 +2443,24 @@ export function FolderBrowser(props: any) {
                   <svg width={10} height={10} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2.4} strokeLinecap="round" strokeLinejoin="round" aria-hidden><path d="M18 6 6 18" /><path d="m6 6 12 12" /></svg>
                 </button>
               ) : null}
-              <button type="button" onMouseDown={e=>e.preventDefault()} onClick={()=>setHistoryOpen(v=>!v)}
-                title={t("sidebar.searchHistoryTitle")} aria-label={t("sidebar.searchHistoryTitle")} aria-haspopup="listbox" aria-expanded={historyOpen}
-                style={{ position:"absolute", right:4, top:"50%", transform:"translateY(-50%)", display:"flex", alignItems:"center", justifyContent:"center", width:18, height:18, padding:0, border:"none", borderRadius:4, background:historyOpen?"var(--bg-selected)":"none", color:historyOpen?"var(--accent)":"var(--text-dim)", cursor:"pointer" }}>
-                <svg width={11} height={11} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" aria-hidden><circle cx="12" cy="12" r="9" /><polyline points="12 7 12 12 15.5 14" /></svg>
-              </button>
+              <SearchHistoryClock
+                open={historyOpen}
+                onClick={()=>setHistoryOpen(v=>!v)}
+                labels={{ title: t("sidebar.searchHistoryTitle"), empty: t("sidebar.searchHistoryEmpty"), clear: t("sidebar.searchHistoryClear"), remove: t("sidebar.searchHistoryRemove") }}
+                style={{ position:"absolute", right:4, top:"50%", transform:"translateY(-50%)" }}
+              />
             </div>
             {historyOpen ? (
-              <div role="listbox" aria-label={t("sidebar.searchHistoryTitle")} data-folder-search-history="1"
-                style={{ marginTop:4, maxHeight:168, overflowY:"auto", border:"1px solid var(--border)", borderRadius:5, background:"var(--bg-panel)", boxShadow:"0 4px 12px rgba(0,0,0,0.12)", padding:2 }}>
-                {searchHistory.length === 0 ? (
-                  <div style={{ padding:"4px 6px", fontSize:10, color:"var(--text-dim)" }}>{t("sidebar.searchHistoryEmpty")}</div>
-                ) : (
-                  <>
-                    {searchHistory.map((q) => (
-                      <div key={q} role="option" aria-selected={q === searchQuery} title={q}
-                        onMouseDown={e=>e.preventDefault()}
-                        onClick={()=>pickHistory(q)}
-                        style={{ display:"flex", alignItems:"center", gap:4, padding:"3px 4px 3px 6px", borderRadius:4, cursor:"pointer", fontSize:11, fontFamily:"var(--font-mono)", color:"var(--text)", background:q === searchQuery ? "var(--bg-selected)" : "transparent" }}>
-                        <span style={{ flex:1, minWidth:0, whiteSpace:"nowrap", overflow:"hidden", textOverflow:"ellipsis" }}>{q}</span>
-                        <button type="button" title={t("sidebar.searchHistoryRemove")} aria-label={t("sidebar.searchHistoryRemove")}
-                          onMouseDown={e=>e.preventDefault()}
-                          onClick={(e)=>{ e.stopPropagation(); removeHistoryEntry(q); }}
-                          style={{ display:"flex", alignItems:"center", justifyContent:"center", width:16, height:16, padding:0, border:"none", borderRadius:3, background:"none", color:"var(--text-dim)", cursor:"pointer", flexShrink:0 }}>
-                          <svg width={9} height={9} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2.4} strokeLinecap="round" strokeLinejoin="round" aria-hidden><path d="M18 6 6 18" /><path d="m6 6 12 12" /></svg>
-                        </button>
-                      </div>
-                    ))}
-                    <div style={{ borderTop:"1px solid var(--border)", marginTop:2, paddingTop:2 }}>
-                      <button type="button" onMouseDown={e=>e.preventDefault()}
-                        onClick={()=>{ clearHistory(); setHistoryOpen(false); }}
-                        style={{ width:"100%", padding:"4px 6px", border:"none", borderRadius:4, background:"transparent", color:"var(--text-dim)", cursor:"pointer", fontSize:10, textAlign:"left", fontFamily:"inherit" }}>{t("sidebar.searchHistoryClear")}</button>
-                    </div>
-                  </>
-                )}
-              </div>
+              <SearchHistoryList
+                items={searchHistory}
+                current={searchQuery}
+                labels={{ title: t("sidebar.searchHistoryTitle"), empty: t("sidebar.searchHistoryEmpty"), clear: t("sidebar.searchHistoryClear"), remove: t("sidebar.searchHistoryRemove") }}
+                onPick={pickHistory}
+                onRemove={removeHistoryEntry}
+                onClear={clearHistoryEntries}
+                dataAttr="data-folder-search-history"
+                style={{ marginTop:4 }}
+              />
             ) : null}
             {/* Mode tabs (files/content always; docs tab only when doc-center is present) + per-mode hints */}
             {rgAvailable !== false ? (

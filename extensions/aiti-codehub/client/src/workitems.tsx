@@ -18,6 +18,9 @@ import {
 import { instanceTitle, readSelectedProvider, useProviders } from "./store";
 import { readStoredScope, writeStoredScope, type StoredScope } from "./keys";
 import { isPickMode, openPickDetail, submitPick, usePickMode } from "./workitem-picker";
+import { useSearchHistory } from "@aiti-ai/ext-shared/use-search-history";
+import { SEARCH_HISTORY_CATEGORIES } from "@aiti-ai/ext-shared/search-history-categories";
+import { SearchHistoryField, defaultSearchHistoryLabels } from "@aiti-ai/ext-shared/search-history-ui";
 import { InstanceSelect } from "./instance-picker";
 import { openWorkItem } from "./detail";
 import { ScopeTreeSelect, type ScopeCount } from "./scope-tree";
@@ -65,6 +68,12 @@ export function WorkItemsPanel() {
   const [scopesErr, setScopesErr] = useState<string | null>(null);
 
   const [keyword, setKeyword] = useState("");
+  const { history: searchHistory, remember: rememberSearch, remove: removeSearchHistory, clear: clearSearchHistory } = useSearchHistory({
+    apiUrl,
+    storageKey: "aiti-codehub:search-history",
+    category: SEARCH_HISTORY_CATEGORIES.codehub,
+    active: true,
+  });
   const [selected, setSelected] = useState<Record<string, string[]>>({});
   const [assignee, setAssignee] = useState("");
   const [labels, setLabels] = useState("");
@@ -344,11 +353,21 @@ export function WorkItemsPanel() {
         <>
           <div style={{ padding: "6px 10px 0", display: "flex", gap: 6, flexWrap: "wrap", alignItems: "center" }}>
             <div style={{ flex: 1, minWidth: 120 }}>
-              <Input
+              <SearchHistoryField
                 value={keyword}
                 onChange={setKeyword}
-                onEnter={() => void loadItems(1, false)}
+                history={searchHistory}
+                onRemember={rememberSearch}
+                onRemove={removeSearchHistory}
+                onClear={clearSearchHistory}
+                labels={defaultSearchHistoryLabels()}
                 placeholder={scopeKind === "project" ? t("ch.wi.keywordPhProject") : t("ch.wi.keywordPhRepo")}
+                ariaLabel={scopeKind === "project" ? t("ch.wi.keywordPhProject") : t("ch.wi.keywordPhRepo")}
+                inputStyle={{ ...S.input, paddingRight: 24 }}
+                wrapperStyle={{ width: "100%" }}
+                onKeyDown={(event) => { if (event.key === "Enter") { event.preventDefault(); void loadItems(1, false); } }}
+                listMode="popup"
+                dataAttr="data-search-history"
               />
             </div>
             <Btn small primary onClick={() => void loadItems(1, false)} disabled={loading}><Ic paths={ICONS.search} /> {t("ch.common.search")}</Btn>

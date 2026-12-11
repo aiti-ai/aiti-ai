@@ -13,7 +13,10 @@
  * at once blocks the main thread for seconds.
  */
 import { useState, useEffect, useRef, useLayoutEffect, useMemo, useCallback, memo } from "react";
-import { t } from "./host-shim";
+import { t, apiUrl } from "./host-shim";
+import { useSearchHistory } from "@aiti-ai/ext-shared/use-search-history";
+import { SEARCH_HISTORY_CATEGORIES } from "@aiti-ai/ext-shared/search-history-categories";
+import { SearchHistoryField } from "@aiti-ai/ext-shared/search-history-ui";
 import { highlight, ensureReadability, inputStyle, AGENT_META } from "./helpers";
 import {
   type ViewerRole as Role, TOOL_MAX_LINES, TOOL_PREVIEW_CHARS,
@@ -360,6 +363,12 @@ export interface ViewerMessagesProps {
 
 export function ViewerMessages(props: ViewerMessagesProps) {
   const [q, setQ] = useState("");
+  const { history: searchHistory, remember: rememberSearch, remove: removeSearchHistory, clear: clearSearchHistory } = useSearchHistory({
+    apiUrl,
+    storageKey: "session-manager:viewer-search-history",
+    category: SEARCH_HISTORY_CATEGORIES.sessionViewer,
+    active: true,
+  });
   const [roles, setRoles] = useState<Record<Role, boolean>>({ user: true, assistant: true, toolResult: true });
   // Mounted window (see ./viewer-window.ts): a 2k+ message archive used to mount every row at
   // once and blocked the main thread for seconds on open, so the list now renders one page and
@@ -523,12 +532,21 @@ export function ViewerMessages(props: ViewerMessagesProps) {
   return (
     <>
       <div style={{ display: "flex", gap: 6, alignItems: "center", padding: "6px 12px", borderBottom: "1px solid var(--border)", flexWrap: "wrap" }}>
-        <input
+        <SearchHistoryField
           value={q}
-          onChange={(e) => setQ(e.target.value)}
-          onKeyDown={(e) => { if (e.key === "Escape") { e.stopPropagation(); setQ(""); } }}
+          onChange={setQ}
+          history={searchHistory}
+          onRemember={rememberSearch}
+          onRemove={removeSearchHistory}
+          onClear={clearSearchHistory}
+          labels={{ title: t("sidebar.sessionSearchHistory"), empty: t("sidebar.sessionSearchHistoryEmpty"), clear: t("sidebar.sessionSearchHistoryClear"), remove: t("sidebar.sessionSearchHistoryRemove") }}
+          onKeyDown={(event) => { if (event.key === "Escape") { event.preventDefault(); setQ(""); } }}
           placeholder={t("sm.viewerSearch")}
-          style={{ ...inputStyle, fontSize: 12, padding: "4px 9px", minWidth: 120 } as any}
+          ariaLabel={t("sm.viewerSearch")}
+          wrapperStyle={{ flex: "0 1 auto", minWidth: 120 }}
+          inputStyle={{ ...(inputStyle as any), fontSize: 12, padding: "4px 26px 4px 9px", minWidth: 120 }}
+          listMode="popup"
+          dataAttr="data-sm-search-history"
         />
         {query && (
           <span style={{ fontSize: 10, color: "var(--text-muted)", flexShrink: 0, whiteSpace: "nowrap" }}>

@@ -8,6 +8,9 @@ import { useState, useEffect, useRef } from "react";
 import { t, apiUrl } from "./host-shim";
 import { uiConfirm } from "@aiti-ai/ext-shared/ui-dialogs";
 import { dedupeFetch } from "@aiti-ai/ext-shared/dedupe-fetch";
+import { useSearchHistory } from "@aiti-ai/ext-shared/use-search-history";
+import { SEARCH_HISTORY_CATEGORIES } from "@aiti-ai/ext-shared/search-history-categories";
+import { SearchHistoryField, defaultSearchHistoryLabels } from "@aiti-ai/ext-shared/search-history-ui";
 import { api, jsonBody, G, lastSeg, statusIcon, statusColor, overlay, pickerCard, segBtn, segOn, btnPrimary } from "./shared";
 // aiti-folder 工作区切换器（与 session-manager 同法：构建期内联复用同一组件）
 import { WorkspaceDropdown } from "../../../aiti-folder/client/src/folder-switcher";
@@ -248,6 +251,12 @@ export function TaskPicker({ onClose, onOpenTask, presetRepo, fallbackRepo, onDo
   const [extFilter, setExtFilter] = useState(""); // 文件类型高亮态（仅视觉提示最近反选过的类型；不做显示过滤）
   const [expanded, setExpanded] = useState<Set<string>>(new Set()); // 树展开目录集
   const [search, setSearch] = useState(""); // 路径关键词过滤（全路径包含即中；子串不分大小写）
+  const { history: searchHistory, remember: rememberSearch, remove: removeSearchHistory, clear: clearSearchHistory } = useSearchHistory({
+    apiUrl,
+    storageKey: "aiti-git-review:search-history",
+    category: SEARCH_HISTORY_CATEGORIES.gitReview,
+    active: true,
+  });
 
   const probe = () => {
     setErr("");
@@ -543,11 +552,20 @@ export function TaskPicker({ onClose, onOpenTask, presetRepo, fallbackRepo, onDo
             </span>
             <span style={{ flex: 1 }} />
             {/* 搜索框（路径子串） */}
-            <input
+            <SearchHistoryField
               value={search}
-              onChange={(e) => setSearch(e.target.value)}
+              onChange={setSearch}
+              history={searchHistory}
+              onRemember={rememberSearch}
+              onRemove={removeSearchHistory}
+              onClear={clearSearchHistory}
+              labels={defaultSearchHistoryLabels()}
               placeholder={t("gr.picker.search")}
-              style={{ width: 110, fontSize: 11, padding: "2px 7px", border: "1px solid var(--border,#ddd)", borderRadius: 5, background: "var(--bg,#fff)", color: "var(--text,#333)", outline: "none", fontFamily: "var(--font-mono,monospace)" }}
+              ariaLabel={t("gr.picker.search")}
+              wrapperStyle={{ flex: "0 0 110px" }}
+              inputStyle={{ fontSize: 11, padding: "2px 24px 2px 7px", border: "1px solid var(--border,#ddd)", borderRadius: 5, background: "var(--bg,#fff)", color: "var(--text,#333)", outline: "none", fontFamily: "var(--font-mono,monospace)" }}
+              listMode="popup"
+              dataAttr="data-search-history"
             />
             {/* 类型 chips：点击反选该类型全部文件 */}
             {extList.length > 1 && extList.slice(0, 8).map((e) => (

@@ -33,6 +33,10 @@ import {
 import { extNameFor, extDescriptionFor } from "@aiti-ai/ext-shared/ext-display-names";
 import { openPanel } from "./commands";
 import { fetchExtManifest } from "@aiti-ai/ext-shared/ext-manifest-client";
+import { useSearchHistory } from "@aiti-ai/ext-shared/use-search-history";
+import { SEARCH_HISTORY_CATEGORIES } from "@aiti-ai/ext-shared/search-history-categories";
+import { SearchHistoryClock, SearchHistoryList, defaultSearchHistoryLabels } from "@aiti-ai/ext-shared/search-history-ui";
+import { stepSearchHistory, type HistoryWalk } from "@aiti-ai/ext-shared/search-history";
 
 /** 触屏（无 hover）：卡片右上角 ☆/? 常显（方案 §5.2）。 */
 const IS_TOUCH = typeof matchMedia === "function" && matchMedia("(hover: none)").matches;
@@ -570,6 +574,15 @@ export function AppCenter(props: { ctx: Record<string, any>; header?: any; empty
     return () => { window.removeEventListener(APP_STORE_EVENT, sync); window.removeEventListener("storage", sync); };
   }, []);
   const [query, setQuery] = useState("");
+  const { history: searchHistory, remember: rememberSearch, remove: removeSearchHistory, clear: clearSearchHistory } = useSearchHistory({
+    apiUrl,
+    storageKey: "aiti-app-center:search-history",
+    category: SEARCH_HISTORY_CATEGORIES.appCenter,
+    active: true,
+  });
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const historyWalkRef = useRef<HistoryWalk | null>(null);
+  const historyLabels = defaultSearchHistoryLabels();
   const [edit, setEdit] = useState(false);
   const [view, setView] = useState<"apps" | "toggles">("apps");
   const [moreOpen, setMoreOpen] = useState(true); // 首帧先展开；收起由下方 layout effect 按实测宽度在 paint 前决定
@@ -961,18 +974,37 @@ export function AppCenter(props: { ctx: Record<string, any>; header?: any; empty
         {header}
         {/* 搜索行：搜索框吸收挤压 + 三枚方形图标按钮（不额外占行） */}
         <div data-app-center-search="1" style={{ position: "sticky", top: 0, zIndex: 3, flexShrink: 0, display: "flex", alignItems: "center", gap: 5, margin: "0 -12px", padding: "10px 12px 8px", background: "var(--bg-panel, #1b1b1b)" }}>
-          <div style={{ flex: 1, minWidth: 0, display: "flex", alignItems: "center", gap: 6, background: "var(--bg-hover, #232323)", border: "1px solid var(--border, #3a3a3a)", borderRadius: 8, padding: "5px 9px" }}>
+          <div style={{ position: "relative", flex: 1, minWidth: 0, display: "flex", alignItems: "center", gap: 6, background: "var(--bg-hover, #232323)", border: "1px solid var(--border, #3a3a3a)", borderRadius: 8, padding: "5px 9px" }}>
             <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" aria-hidden="true" style={{ color: "var(--text-dim, #888)", flexShrink: 0 }}>
               <circle cx="11" cy="11" r="8" /><path d="m21 21-4.3-4.3" />
             </svg>
             <input
               type="text"
               value={query}
-              onChange={(e: any) => setQuery(e.target.value)}
-              onKeyDown={(e: any) => { if (e.key === "Escape" && query) { e.stopPropagation(); setQuery(""); } }}
+              onChange={(e: any) => { historyWalkRef.current = null; setHistoryOpen(false); setQuery(e.target.value); }}
+              onBlur={() => { setHistoryOpen(false); if (query.trim()) rememberSearch(query); }}
+              onKeyDown={(e: any) => {
+                if (e.key === "ArrowUp" || e.key === "ArrowDown") {
+                  const step = stepSearchHistory(searchHistory, query, historyWalkRef.current, e.key === "ArrowUp" ? "up" : "down");
+                  if (!step) return;
+                  e.preventDefault();
+                  historyWalkRef.current = step.walk.index < 0 ? null : step.walk;
+                  const input = e.currentTarget;
+                  setQuery(step.value);
+                  requestAnimationFrame(() => { if (input) { input.selectionStart = input.selectionEnd = input.value.length; } });
+                  return;
+                }
+                if (e.key === "Enter") { e.preventDefault(); rememberSearch(query); return; }
+                if (e.key === "Escape") {
+                  if (historyOpen) { e.preventDefault(); setHistoryOpen(false); return; }
+                  if (query) { e.stopPropagation(); setQuery(""); }
+                }
+              }}
               placeholder={t(view === "apps" ? "app.search" : "app.searchToggles")}
               aria-label={t(view === "apps" ? "app.search" : "app.searchToggles")}
-              style={{ flex: 1, minWidth: 0, background: "none", border: "none", outline: "none", color: "var(--text, #ddd)", fontSize: 12, fontFamily: "inherit" }}
+              aria-haspopup="listbox"
+              aria-expanded={historyOpen}
+              style={{ flex: 1, minWidth: 0, background: "none", border: "none", outline: "none", color: "var(--text, #ddd)", fontSize: 12, fontFamily: "inherit", paddingRight: query ? 22 : 18 }}
             />
             {query ? (
               <button
@@ -984,6 +1016,24 @@ export function AppCenter(props: { ctx: Record<string, any>; header?: any; empty
                 onMouseOver={(e: any) => { e.currentTarget.style.color = "var(--text, #ddd)"; }}
                 onMouseOut={(e: any) => { e.currentTarget.style.color = "var(--text-muted, #999)"; }}
               >✕</button>
+            ) : null}
+            <SearchHistoryClock
+              open={historyOpen}
+              onClick={() => setHistoryOpen((open) => !open)}
+              labels={historyLabels}
+              style={{ flexShrink: 0, width: 16, height: 16 }}
+            />
+            {historyOpen ? (
+              <SearchHistoryList
+                items={searchHistory}
+                current={query}
+                labels={historyLabels}
+                onPick={(value) => { historyWalkRef.current = null; setHistoryOpen(false); setQuery(value); }}
+                onRemove={removeSearchHistory}
+                onClear={() => { clearSearchHistory(); setHistoryOpen(false); }}
+                dataAttr="data-search-history"
+                style={{ position: "absolute", zIndex: 80, top: "calc(100% + 4px)", left: 0, right: 0 }}
+              />
             ) : null}
           </div>
           {view === "apps" ? (

@@ -4,7 +4,10 @@
  */
 import { useState, useEffect, useRef, useLayoutEffect, useCallback } from "react";
 import { createPortal } from "react-dom";
-import { t, getExtService } from "./host-shim";
+import { t, apiUrl, getExtService } from "./host-shim";
+import { useSearchHistory } from "@aiti-ai/ext-shared/use-search-history";
+import { SEARCH_HISTORY_CATEGORIES } from "@aiti-ai/ext-shared/search-history-categories";
+import { SearchHistoryField } from "@aiti-ai/ext-shared/search-history-ui";
 import {
   store, useStore, panelOpen, kanbanOpen,
   refreshRunning, refreshSessions, refreshWorkspaces, refreshProjectSessions, getProjectSessionsTarget,
@@ -385,10 +388,30 @@ export function SidebarSessionsMenu(props: {
 export function ToolbarSearch(props: any) {
   const { menu } = props || {};
   const [val, setVal] = useState("");
+  // The toolbar search is the same session search as the panel/sidebar: share the history.
+  const { history: searchHistory, remember: rememberSearch, remove: removeSearchHistory, clear: clearSearchHistory } = useSearchHistory({
+    apiUrl,
+    storageKey: "session-manager:search-history",
+    category: SEARCH_HISTORY_CATEGORIES.session,
+    active: true,
+  });
   const submit = () => {
     const q = val.trim();
+    if (q) rememberSearch(q);
     setPendingSearch(q);
     panelOpen.onOpen();
+  };
+  const historyProps = {
+    history: searchHistory,
+    onRemember: rememberSearch,
+    onRemove: removeSearchHistory,
+    onClear: clearSearchHistory,
+    labels: { title: t("sidebar.sessionSearchHistory"), empty: t("sidebar.sessionSearchHistoryEmpty"), clear: t("sidebar.sessionSearchHistoryClear"), remove: t("sidebar.sessionSearchHistoryRemove") },
+    placeholder: t("sm.searchPlaceholder"),
+    ariaLabel: t("sm.searchPlaceholder"),
+    listMode: "popup" as const,
+    listStyle: { width: 240, right: "auto" as const },
+    dataAttr: "data-sm-search-history",
   };
   if (menu) {
     // 菜单布局与其他条目一致：图标 36px 槽 + 右竖线（borderRight），输入框在竖线右边；
@@ -412,17 +435,13 @@ export function ToolbarSearch(props: any) {
           </svg>
         </div>
         <div style={{ display: "flex", alignItems: "center", gap: 5, padding: "0 8px", height: 36, flexShrink: 0 }}>
-          <input
+          <SearchHistoryField
+            {...historyProps}
             value={val}
-            onChange={(e) => setVal(e.target.value)}
-            onKeyDown={(e) => { if (e.key === "Enter") submit(); }}
-            placeholder={t("sm.searchPlaceholder")}
-            title={t("sm.searchPlaceholder")}
-            style={{
-              width: 140, height: 28, padding: "0 8px", boxSizing: "border-box",
-              border: "1px solid var(--border)", borderRadius: 6,
-              background: "var(--bg)", color: "var(--text)", fontSize: 12, outline: "none",
-            }}
+            onChange={setVal}
+            onKeyDown={(event) => { if (event.key === "Enter") submit(); }}
+            wrapperStyle={{ flex: "0 0 auto", width: 140 }}
+            inputStyle={{ height: 28, padding: "0 8px", boxSizing: "border-box", border: "1px solid var(--border)", borderRadius: 6, background: "var(--bg)", color: "var(--text)", fontSize: 12, outline: "none" }}
           />
           <button
             type="button"
@@ -440,26 +459,22 @@ export function ToolbarSearch(props: any) {
   }
   return (
     <div style={{ display: "flex", alignItems: "center", gap: 5, padding: "0 8px", height: 36, flexShrink: 0 }}>
-      <div style={{ position: "relative", display: "flex", alignItems: "center" }}>
+      <div style={{ position: "relative", display: "flex", alignItems: "center", flex: "0 0 auto", width: 160 }}>
         <svg
           width={12} height={12} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2}
           strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"
-          style={{ position: "absolute", left: 8, pointerEvents: "none", color: "var(--text-dim)" }}
+          style={{ position: "absolute", left: 8, zIndex: 1, pointerEvents: "none", color: "var(--text-dim)" }}
         >
           <circle cx={11} cy={11} r={8} />
           <line x1={21} y1={21} x2={16.65} y2={16.65} />
         </svg>
-        <input
+        <SearchHistoryField
+          {...historyProps}
           value={val}
-          onChange={(e) => setVal(e.target.value)}
-          onKeyDown={(e) => { if (e.key === "Enter") submit(); }}
-          placeholder={t("sm.searchPlaceholder")}
-          title={t("sm.searchPlaceholder")}
-          style={{
-            width: 160, height: 28, padding: "0 8px 0 24px", boxSizing: "border-box",
-            border: "1px solid var(--border)", borderRadius: 6,
-            background: "var(--bg)", color: "var(--text)", fontSize: 12, outline: "none",
-          }}
+          onChange={setVal}
+          onKeyDown={(event) => { if (event.key === "Enter") submit(); }}
+          wrapperStyle={{ width: "100%" }}
+          inputStyle={{ height: 28, padding: "0 8px 0 24px", boxSizing: "border-box", border: "1px solid var(--border)", borderRadius: 6, background: "var(--bg)", color: "var(--text)", fontSize: 12, outline: "none" }}
         />
       </div>
       <button
