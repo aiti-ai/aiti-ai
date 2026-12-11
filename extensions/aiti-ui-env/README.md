@@ -65,7 +65,8 @@ behavior; extra screens come from a pool (`UI_ENV_DISPLAY_POOL`, default `200-20
 - **One process, one screen** (MCP / tests): `~/.pi/bin/ui-env-wrap --display auto -- <cmd>`.
   It acquires a display for the child, starts VNC, forwards stdio and releases the lease on exit.
   Use `--keep` to leave the screen running for inspection.
-- **Per-session picker**: on a Linux pi-web instance, the composer toolbar gets a screen button.
+- **Per-session picker**: on a Linux pi-web instance, the composer toolbar gets a screen button
+  with no text — its color means auto (slate), system screen (green) or virtual display (indigo).
   The choice is stored per session; the host injects `DISPLAY`/`XAUTHORITY`/`DBUS_SESSION_BUS_ADDRESS`/
   `XDG_RUNTIME_DIR` into that session's future bash commands and stdio MCP servers. Windows and
   macOS never show the button, have no pool, and keep their single system desktop.
