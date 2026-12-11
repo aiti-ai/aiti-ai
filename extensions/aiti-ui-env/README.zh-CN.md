@@ -54,6 +54,36 @@ Linux 虚拟屏在 WM 之后自动启动 **picom**（缺失时回退 compton/xco
 - 停止虚拟屏：`stopHeadless` 一并清理该 display 的 compositor
 - 验证：`DISPLAY=:N picom --backend xrender --no-vsync` 运行后，24/32-bit Xvfb 上的 Tauri caption 透明
 
+## 多虚拟屏（Linux）
+
+Linux 可以同时跑多块互相独立的 Xvfb 屏。默认屏保持原行为；额外的屏来自号池
+（`UI_ENV_DISPLAY_POOL`，默认 `200-207`，上限 `UI_ENV_MAX_DISPLAYS` = 4），每块屏有自己的
+VNC 实例和随机端口。
+
+- **面板**：显示池卡片列出每块屏、VNC 端口、租约，可新建/停止；VNC 按屏打开。
+- **CLI**：`ui-env displays`、`eval "$(ui-env env --display 200)"`、`ui-env run --display 200 -- <命令>`。
+- **一个进程一块屏**（MCP / 测试）：`~/.pi/bin/ui-env-wrap --display auto -- <命令>`。
+  为子进程租一块屏、启动 VNC、透传 stdio，退出时释放租约；`--keep` 可保留屏方便查看。
+- **会话级选择**：Linux 的 pi-web 输入框工具条会出现屏选择按钮，选择写入宿主会话存储；
+  宿主把 `DISPLAY`/`XAUTHORITY`/`DBUS_SESSION_BUS_ADDRESS`/`XDG_RUNTIME_DIR` 注入该会话之后启动的
+  bash 和 stdio MCP。Windows/macOS 完全不显示该按钮，也没有显示池，仍使用单一系统桌面。
+
+MCP 配置示例（可用 `ui-env mcp-json --name chrome-devtools --display auto` 生成）：
+
+```json
+{
+  "mcpServers": {
+    "chrome-devtools": {
+      "command": "node",
+      "args": ["/home/<用户>/.pi/bin/ui-env-wrap", "--display", "auto", "--label", "chrome-devtools",
+               "--", "npx", "-y", "chrome-devtools-mcp@latest", "--isolated"]
+    }
+  }
+}
+```
+
+多虚拟屏仅 Linux/X11；Windows/macOS 的池 API 返回 `supported: false`，会话选择器不渲染。
+
 ## 许可证
 
 MIT

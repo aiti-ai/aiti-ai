@@ -34,6 +34,17 @@
 - 排障：`cache/logs/ensure-headless.log` 记录 survivor 模式与 WM 适配；unit 列表 `systemctl --user list-units 'ui-env-*'`；transient unit 随进程退出自动除名（--collect），stopHeadless 语义不变（按 display/端口探测杀）。
 - 残留 socket 自愈：`/tmp/.X11-unix/X<N>` 存在但无 Xvfb/Xvnc 进程服务时，ensureHeadless 会先删掉再拉起（旧行为会永久跳过 spawn 报「socket 存在但无进程」）。
 
+## 多虚拟屏池与会话显示绑定（Linux，2026-12-11）
+
+- **池**：`cache/displays.json` 记录 `{num,label,resolution,ephemeral,lease}`；`UI_ENV_DISPLAY_POOL` 默认 `200-207`，`UI_ENV_MAX_DISPLAYS` 默认 4。注册表是可重建运行态，不是 aitiConfigs 配置。
+- **生命周期**：`ensureHeadless({num})` 对任意号幂等（按号单飞锁）；**不再停其他屏**；默认号才走 systemd fixed units，其他号走 survivor 裸拉起。`stopDisplay(num)` 只停目标号；`stopHeadless()` 不带号仍是旧的「停全部」。
+- **租约**：`acquireDisplay({label,pid,fresh?})` 返回 `{num,token,created}`；`releaseDisplay(num,token,{stop})` 校验 token。pid 判活惰性回收，无定时器。wrapper 只在 `created && !keep` 时停屏。
+- **VNC**：`vncCreate(id,displayNum)` 按 displayNum 复用一个 live 实例，非默认屏 id = `d<num>`；`vncStatus(displayNum)`、`/vnc-session {displayNum}` 按屏。
+- **按屏 resolve**：`resolve(..., {displayNum})` 只返回 env，**绝不**写 `process.env` 或全局 `session-env.json`；默认 resolve 行为不变。
+- **会话绑定**：宿主文件 `pi-web-session-display.json`（`lib/session-display.ts` + `/api/sessions/[id]/display`）。bash 在 `project-command-env` 的 sanitize 之后注入；stdio MCP 在 `mcp-transport` 的 base env 注入（条目自己的 `env` 最后覆盖）。Windows/macOS 返回 `{}` 且 API 拒绝数字。
+- **UI**：`composerTools` 的 `SessionDisplayPicker` 在 Win/mac（或 status 未确认支持时）**完全不渲染**——无禁用态、无「仅 Linux」说明、无「跟随默认」占位。`ui.clientImmediately = true`，否则懒加载会让按钮在首次打开面板前不存在。
+- **集成点**：`scripts/ui-env-wrap.mjs`（部署到 `~/.pi/bin/ui-env-wrap`）给 pi-web 外的独立进程自动占屏；它只写 stderr，绝不污染 MCP stdout。
+
 ## VNC 密码契约（Windows 自管 winvnc / UltraVNC，2026-09-18 定稿）
 
 **原题**：扩展自己生成随机密码、由桥在 RFB 握手时代答 VNC auth —— 密码对不上，查看页永远弹

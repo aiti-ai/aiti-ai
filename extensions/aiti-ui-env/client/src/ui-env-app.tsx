@@ -568,6 +568,48 @@ function renderUiEnvDialog(face?: string) {
     });
   }
 
+  async function createPoolDisplay() {
+    await withBusy("display", async () => {
+      const created = await fetch(api("/api/extensions/aiti-ui-env/headless"), {
+        method: "POST", headers: { "content-type": "application/json" },
+        body: JSON.stringify({ action: "acquire", fresh: true, label: t("会话显示环境") }),
+      }).then((r) => r.json()).catch(() => null);
+      if (!created?.ok || !created.num || !created.token) throw new Error(created?.hint || created?.error || "no free display");
+      // The panel wants a persistent screen, not a lease held by this request.
+      await fetch(api("/api/extensions/aiti-ui-env/headless"), {
+        method: "POST", headers: { "content-type": "application/json" },
+        body: JSON.stringify({ action: "release", num: created.num, token: created.token, stop: false }),
+      });
+      await refresh();
+    });
+  }
+
+  async function stopPoolDisplay(num: number, force = false) {
+    await withBusy("display", async () => {
+      const r = await fetch(api("/api/extensions/aiti-ui-env/headless"), {
+        method: "POST", headers: { "content-type": "application/json" },
+        body: JSON.stringify({ action: "stop", num, force }),
+      });
+      const d = await r.json().catch(() => ({}));
+      if (!r.ok || d.ok === false) throw new Error(d.error || "HTTP " + r.status);
+      await refresh();
+    });
+  }
+
+  async function openPoolVnc(num: number) {
+    await withBusy("vnc", async () => {
+      const r = await fetch(api("/api/extensions/aiti-ui-env/vnc"), {
+        method: "POST", headers: { "content-type": "application/json" },
+        body: JSON.stringify({ action: "start", displayNum: num }),
+      });
+      const d = await r.json().catch(() => ({}));
+      const inst = (d.instances || []).find((i: any) => !i.sys && Number(i.displayNum) === num);
+      if (!inst?.id) throw new Error(d.error || "VNC start failed");
+      await openViewSafe(buildVncUrl, inst.id);
+      await refresh();
+    });
+  }
+
   async function saveDispCfg() {
     await withBusy("disp", async () => {
       const r = await fetch(api("/api/extensions/aiti-ui-env/display-config"), {
@@ -788,6 +830,45 @@ function renderUiEnvDialog(face?: string) {
               </div>
             ))) : null}
           </div>
+
+          {/* ── Display pool (Linux): named screens, leases, per-screen VNC ── */}
+          {linux ? (
+            <div style={card({})}>
+              <div style={{ display: "flex", alignItems: "center", gap: 6, marginBottom: 8, flexWrap: "wrap" }}>
+                <span style={accentBar("#818cf8")} />
+                <span style={{ fontSize: 12, fontWeight: 700, display: "flex", alignItems: "center", gap: 5 }}><Ic size={13} paths={ICONS.monitor} />{t("虚拟屏池")}</span>
+                <span style={chip(C.muted)}>{(d.multiDisplay?.pool || []).join(", ")}</span>
+                <button style={{ ...btn(), marginLeft: "auto" }} onClick={() => void createPoolDisplay()} disabled={busy}>
+                  {busyWhat === "display" ? t("处理中…") : t("+ 新建虚拟屏")}
+                </button>
+              </div>
+              {!Array.isArray(d.displays) || d.displays.length === 0 ? (
+                <div style={{ fontSize: 11, color: C.dim, padding: "4px 0" }}>{t("无")}</div>
+              ) : d.displays.map((item: any) => (
+                <div key={item.num} style={{ display: "flex", alignItems: "center", gap: 8, padding: "6px 0", borderBottom: "1px solid " + C.border, flexWrap: "wrap" }}>
+                  <span style={{ fontFamily: C.mono, fontSize: 11, fontWeight: 700, color: item.isDefault ? "#a5b4fc" : C.text }}>{":" + item.num}</span>
+                  {item.isDefault ? <span style={chip("#a5b4fc")}>{t("默认")}</span> : null}
+                  {item.label ? <span style={{ fontSize: 10.5, color: C.muted }}>{item.label}</span> : null}
+                  <span style={chip(item.running ? C.ok : C.dim)}>{item.running ? t("在跑") : t("未启动")}</span>
+                  {item.resolution ? <span style={{ fontSize: 9.5, color: C.dim }}>{fmtRes(item.resolution)}</span> : null}
+                  {item.vnc ? <span style={chip(C.muted)}>{"VNC :" + item.vnc.rfbPort + " / " + item.vnc.webPort}</span> : null}
+                  {item.lease ? <span style={chip(C.warn)}>{"lease" + (item.lease.pid ? " pid " + item.lease.pid : "")}</span> : null}
+                  <span style={{ marginLeft: "auto", display: "flex", gap: 5 }}>
+                    <button style={btn()} onClick={() => void openPoolVnc(Number(item.num))} disabled={busy}>{t("打开")}</button>
+                    {item.running ? (
+                      <button style={{ ...btn(), color: item.lease ? C.dim : C.bad }} disabled={busy || !!item.lease}
+                        title={item.lease ? t("有活租约：先释放租约或强制停止") : ""}
+                        onClick={async () => {
+                          if (item.lease && !(await uiConfirm({ message: t("该屏有活租约，强制停止？"), danger: true }))) return;
+                          await stopPoolDisplay(Number(item.num), !!item.lease);
+                        }}>{t("停止")}</button>
+                    ) : null}
+                  </span>
+                </div>
+              ))}
+              <div style={{ fontSize: 9.5, color: C.dim, marginTop: 6, lineHeight: 1.5 }}>{t("每块屏独立 Xvfb + WM + AT-SPI；「新建」按池号段取下一个空号。VNC 每屏一个实例。") }</div>
+            </div>
+          ) : null}
 
           {/* ── Windows VNC servers: service vs portable self-managed process ── */}
           {isWindowsEnv() && (data as any)?.winVnc ? (() => {
@@ -1142,6 +1223,133 @@ function renderUiEnvDialog(face?: string) {
         {uienvContent}
       </div>
     </DockBody>
+  );
+}
+
+
+/**
+ * composerTools entry: per-session virtual display picker.
+ *
+ * Linux only — on Windows/macOS (or before the status probe confirms support) it
+ * returns null, so no button, disabled state, or explanatory placeholder appears.
+ * The chosen display is written to the host's session store; the host injects it
+ * into that session's future bash commands and stdio MCP servers.
+ */
+export function SessionDisplayPicker(props: { sessionId?: string | null; isMobile?: boolean }) {
+  const sessionId = props.sessionId ?? null;
+  const [supported, setSupported] = useState<boolean | null>(null);
+  const [open, setOpen] = useState(false);
+  const [displays, setDisplays] = useState<any[]>([]);
+  const [current, setCurrent] = useState<"default" | number>("default");
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+  const btnRef = useRef<HTMLButtonElement | null>(null);
+  const [pos, setPos] = useState<{ left: number; bottom: number } | null>(null);
+
+  async function load() {
+    if (!sessionId) return;
+    try {
+      const [hostRes, statusRes] = await Promise.all([
+        fetch(apiUrl(`/api/sessions/${encodeURIComponent(sessionId)}/display`), { cache: "no-store" }),
+        fetch(api("/api/extensions/aiti-ui-env/status?refresh=1"), { cache: "no-store" }),
+      ]);
+      const host = await hostRes.json().catch(() => null);
+      const status = await statusRes.json().catch(() => null);
+      const ok = status?.multiDisplay?.supported === true && host?.supported !== false;
+      setSupported(ok);
+      if (!ok) return;
+      setDisplays(Array.isArray(status?.displays) ? status.displays : []);
+      const value = host?.display;
+      setCurrent(value === "default" || value === undefined ? "default" : Number(value));
+    } catch {
+      // A failed probe is "unsupported" for this button: stay invisible.
+      setSupported(null);
+    }
+  }
+
+  useEffect(() => { if (sessionId) void load(); }, [sessionId]);
+
+  async function choose(value: "default" | number) {
+    if (!sessionId) return;
+    setBusy(true); setErr(null);
+    try {
+      const r = await fetch(apiUrl(`/api/sessions/${encodeURIComponent(sessionId)}/display`), {
+        method: "PUT", headers: { "content-type": "application/json" },
+        body: JSON.stringify({ display: value }),
+      });
+      const d = await r.json().catch(() => ({}));
+      if (!r.ok || !d.ok) throw new Error(d.error || "HTTP " + r.status);
+      setCurrent(d.display === "default" ? "default" : Number(d.display));
+      setOpen(false);
+    } catch (e: any) { setErr(String(e?.message || e)); }
+    finally { setBusy(false); }
+  }
+
+  async function createAndChoose() {
+    setBusy(true); setErr(null);
+    try {
+      const a = await fetch(api("/api/extensions/aiti-ui-env/headless"), {
+        method: "POST", headers: { "content-type": "application/json" },
+        body: JSON.stringify({ action: "acquire", fresh: true, label: "session" }),
+      }).then((r) => r.json()).catch(() => null);
+      if (!a?.ok || !a.num || !a.token) throw new Error(a?.hint || a?.error || "no free display");
+      // Keep it: release only the lease, not the display.
+      await fetch(api("/api/extensions/aiti-ui-env/headless"), {
+        method: "POST", headers: { "content-type": "application/json" },
+        body: JSON.stringify({ action: "release", num: a.num, token: a.token, stop: false }),
+      }).catch(() => null);
+      await choose(a.num);
+      await load();
+    } catch (e: any) { setErr(String(e?.message || e)); }
+    finally { setBusy(false); }
+  }
+
+  function toggle() {
+    const next = !open;
+    if (next && btnRef.current) {
+      const r = btnRef.current.getBoundingClientRect();
+      setPos({ left: Math.max(8, Math.min(r.left, window.innerWidth - 268)), bottom: window.innerHeight - r.top + 8 });
+    }
+    setOpen(next);
+    if (next) void load();
+  }
+
+  if (!sessionId || supported !== true) return null;
+  const label = current === "default" ? t("跟随默认") : ":" + current;
+  return (
+    <span style={{ position: "relative", display: "inline-flex" }}>
+      <button ref={btnRef} type="button" data-session-display="1" onClick={toggle}
+        aria-label={t("会话显示环境")} title={t("会话显示环境") + " · " + label}
+        style={{ width: 32, height: 32, borderRadius: 7, border: "1px solid " + C.border, background: C.panel2, color: C.text, cursor: "pointer", display: "inline-flex", alignItems: "center", justifyContent: "center", gap: 1, position: "relative", flexShrink: 0 }}>
+        <Ic size={14} paths={ICONS.monitor} />
+        <span style={{ fontSize: 8, color: "#a5b4fc", lineHeight: 1 }}>{current === "default" ? "auto" : ":" + current}</span>
+      </button>
+      {open ? (
+        <>
+          <div onClick={() => setOpen(false)} style={{ position: "fixed", inset: 0, zIndex: 1199 }} />
+          <div style={{ position: "fixed", left: pos?.left ?? 8, bottom: pos?.bottom ?? 48, zIndex: 1200, width: 260, maxHeight: 320, overflowY: "auto", background: C.panel, border: "1px solid " + C.border, borderRadius: 9, boxShadow: "0 8px 28px rgba(0,0,0,0.28)", padding: 6 }}>
+            <div style={{ fontSize: 10.5, color: C.dim, padding: "2px 6px 6px" }}>{t("会话显示环境")}</div>
+            <button onClick={() => void choose("default")} disabled={busy}
+              style={{ ...btn(), width: "100%", textAlign: "left", marginBottom: 3, ...(current === "default" ? { color: "#a5b4fc", borderColor: "rgba(99,102,241,0.45)" } : {}) }}>
+              {t("跟随默认")}
+            </button>
+            {displays.map((d: any) => (
+              <button key={d.num} onClick={() => void choose(d.isDefault ? "default" : Number(d.num))} disabled={busy || !d.running}
+                title={d.running ? "" : t("未启动")}
+                style={{ ...btn(), width: "100%", textAlign: "left", marginBottom: 3, opacity: d.running ? 1 : 0.45, ...(current === Number(d.num) ? { color: "#a5b4fc", borderColor: "rgba(99,102,241,0.45)" } : {}) }}>
+                {":" + d.num + (d.label ? " · " + d.label : "") + (d.vnc ? "" : "")}
+              </button>
+            ))}
+            <button onClick={() => void createAndChoose()} disabled={busy}
+              style={{ ...btn(), width: "100%", textAlign: "left", color: "#a5b4fc", borderColor: "rgba(99,102,241,0.35)" }}>
+              {busy ? t("处理中…") : t("+ 新建虚拟屏")}
+            </button>
+            {err ? <div style={{ fontSize: 10, color: C.bad, padding: "4px 6px" }}>{err}</div> : null}
+            <div style={{ fontSize: 9.5, color: C.dim, padding: "5px 6px 2px", lineHeight: 1.45 }}>{t("对之后启动的 bash / MCP 生效；已打开的浏览器不迁移")}</div>
+          </div>
+        </>
+      ) : null}
+    </span>
   );
 }
 
