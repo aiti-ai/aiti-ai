@@ -24,6 +24,7 @@ import { useStore, refreshSessions, refreshWorkspaces, refreshProjectSessions, g
 import { SidebarList, dirPickerRef } from "./sidebar-dock";
 import { getRecentProjects, getProjectActivity, normalizeWorkspaceKey, type SessionInfo } from "./sidebar/pure";
 import { useWorktree } from "./sidebar/use-worktree";
+import { useSearchHistory } from "./sidebar/use-search-history";
 import { useBranchChip } from "./sidebar/branch-chip";
 import { DockBody, readBlockCollapsed, writeBlockCollapsed, seedBlockCollapsedDefault, present, readBlockDismissed, sidebarZoneOf, SIDEBAR_COLLAPSE_PREFIX, dockIconEl } from "@aiti-ai/ext-shared/ext-float-dock";
 import { dedupeFetch } from "@aiti-ai/ext-shared/dedupe-fetch";
@@ -163,15 +164,17 @@ export function SidebarContentDock(props: Record<string, any>) {
 
   /* ── 头部工具条状态 ── */
   const [searchOpen, setSearchOpen] = useState(false);
+  const [searchQuery, setSearchQuery] = useState("");
+  // Session-search history (local + host KV): global only — the search spans all projects.
+  const { history: searchHistory, remember: rememberSearch, remove: removeSearchHistory, clear: clearSearchHistory } = useSearchHistory(searchOpen);
   // 开搜索时自动展开项目区块（搜索输入在区块内部——折叠态下开关要有可见效果）
   const toggleSearch = useCallback(() => {
-    setSearchOpen((open) => {
-      const next = !open;
-      if (next && readBlockCollapsed("projects")) writeBlockCollapsed("projects", false);
-      return next;
-    });
-  }, []);
-  const [searchQuery, setSearchQuery] = useState("");
+    const next = !searchOpen;
+    if (next && readBlockCollapsed("projects")) writeBlockCollapsed("projects", false);
+    // Closing the search records the query it was used for (same as the folder box).
+    if (!next) rememberSearch(searchQuery);
+    setSearchOpen(next);
+  }, [rememberSearch, searchOpen, searchQuery]);
   // 刷新绿勾（验收 #1）：in-flight 转圈 → store 刷新真完成才绿 2s（store 完成语义 =
   // refreshSessions promise 落地；本组件宿主零反馈代码的对应面：扩展全责）
   const [refreshState, setRefreshState] = useState<"idle" | "busy" | "done">("idle");
@@ -579,6 +582,10 @@ export function SidebarContentDock(props: Record<string, any>) {
               searchOpen={searchOpen}
               searchQuery={searchQuery}
               onSearchQueryChange={setSearchQuery}
+              searchHistory={searchHistory}
+              onRememberSearch={rememberSearch}
+              onRemoveSearchHistory={removeSearchHistory}
+              onClearSearchHistory={clearSearchHistory}
               onCwdChange={handleCwd}
               onSelectSession={(s: SessionInfo, entryId?: string, blockIndex?: number) => onSelectSession?.(s, false, entryId, blockIndex)}
               onSessionDeleted={(id: string) => { onSessionDeleted?.(id); }}

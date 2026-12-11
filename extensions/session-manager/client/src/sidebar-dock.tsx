@@ -54,6 +54,7 @@ import { useBranchChip } from "./sidebar/branch-chip";
 // (LazyMount renders null without importing). Exported so sidebar-content's "Add folder"
 // reuses the same ref: one singleton/chunk, an identical dialog in both places.
 import { createLazyModule, lazyExtView, LazyMount } from "@aiti-ai/ext-shared/ext-lazy";
+import { stepSearchHistory, type HistoryWalk } from "@aiti-ai/ext-shared/search-history";
 export const dirPickerRef = createLazyModule(() => import("./sidebar/directory-picker"));
 export const manageRef = createLazyModule(() => import("./workspace-manage"));
 
@@ -76,6 +77,12 @@ export interface SidebarDockProps {
   searchOpen?: boolean;
   searchQuery?: string;
   onSearchQueryChange?: (q: string) => void;
+  /** Recent session-search queries (host KV + local copy); Up/Down walks them. */
+  searchHistory?: string[];
+  /** Record the current query (Enter / leaving the input / closing the search). */
+  onRememberSearch?: (q: string) => void;
+  onRemoveSearchHistory?: (q: string) => void;
+  onClearSearchHistory?: () => void;
   onCwdChange?: (cwd: string) => void;
   onSelectSession?: (s: SessionInfo, entryId?: string, blockIndex?: number) => void;
   onNewSession?: () => void;
@@ -138,6 +145,10 @@ export function SidebarList(props: SidebarDockProps) {
     searchOpen = false,
     searchQuery = "",
     onSearchQueryChange,
+    searchHistory = [],
+    onRememberSearch,
+    onRemoveSearchHistory,
+    onClearSearchHistory,
     onCwdChange,
     onSelectSession,
     onNewSession,
@@ -283,6 +294,10 @@ export function SidebarList(props: SidebarDockProps) {
     });
   }, []);
   const searchActive = searchOpen && Boolean(searchQuery.trim());
+  // Query-history popup + Up/Down walk (the list itself is owned by the parent, which
+  // syncs it to the host KV; this list only drives the walk and the dropdown).
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const historyWalkRef = useRef<HistoryWalk | null>(null);
 
   // ── 高级搜索（All Sessions 过滤条件进 sider dock：agent 来源 + tag；
 //    文档条件属后续方案，见 docs/todo-sm-sidebar-search-doc-condition.md）──
@@ -772,23 +787,72 @@ export function SidebarList(props: SidebarDockProps) {
 
             {searchOpen && (
               <div style={{ display: "flex", alignItems: "center", gap: 4, marginTop: 6 }}>
-                <input
-                  id="sm-session-search-input"
-                  type="search"
-                  autoFocus
-                  value={searchQuery}
-                  maxLength={200}
-                  aria-label={t("sidebar.searchSessions")}
-                  placeholder={t("sidebar.searchSessions")}
-                  onChange={(event) => onSearchQueryChange?.(event.target.value)}
-                  onKeyDown={(event) => {
-                    if (event.key === "Escape") {
-                      event.stopPropagation();
-                      onSearchQueryChange?.("");
-                    }
-                  }}
-                  className="block h-[29px] w-full min-w-0 flex-1 rounded-[7px] border border-border bg-bg px-[10px] text-xs text-text focus:outline-2 focus:outline-accent"
-                />
+                <div style={{ position: "relative", flex: 1, minWidth: 0 }}>
+                  <input
+                    id="sm-session-search-input"
+                    type="search"
+                    autoFocus
+                    value={searchQuery}
+                    maxLength={200}
+                    aria-label={t("sidebar.searchSessions")}
+                    placeholder={t("sidebar.searchSessions")}
+                    aria-haspopup="listbox"
+                    aria-expanded={historyOpen}
+                    onChange={(event) => {
+                      historyWalkRef.current = null;
+                      setHistoryOpen(false);
+                      onSearchQueryChange?.(event.target.value);
+                    }}
+                    onBlur={() => {
+                      setHistoryOpen(false);
+                      if (searchQuery.trim()) onRememberSearch?.(searchQuery);
+                    }}
+                    onKeyDown={(event) => {
+                      if (event.key === "ArrowUp" || event.key === "ArrowDown") {
+                        const step = stepSearchHistory(searchHistory, searchQuery, historyWalkRef.current, event.key === "ArrowUp" ? "up" : "down");
+                        if (!step) return;
+                        event.preventDefault();
+                        historyWalkRef.current = step.walk.index < 0 ? null : step.walk;
+                        const input = event.currentTarget;
+                        onSearchQueryChange?.(step.value);
+                        // Keep the caret after the recalled text, as a shell-style walk does.
+                        requestAnimationFrame(() => { if (input) { input.selectionStart = input.selectionEnd = input.value.length; } });
+                        return;
+                      }
+                      if (event.key === "Enter") {
+                        event.preventDefault();
+                        onRememberSearch?.(searchQuery);
+                        return;
+                      }
+                      if (event.key === "Escape") {
+                        event.stopPropagation();
+                        if (historyOpen) { setHistoryOpen(false); return; }
+                        onSearchQueryChange?.("");
+                      }
+                    }}
+                    className="block h-[29px] w-full min-w-0 rounded-[7px] border border-border bg-bg pl-[30px] pr-[10px] text-xs text-text focus:outline-2 focus:outline-accent"
+                  />
+                  {onRememberSearch ? (
+                    <button
+                      type="button"
+                      onMouseDown={(event) => event.preventDefault()}
+                      onClick={() => setHistoryOpen((open) => !open)}
+                      title={t("sidebar.sessionSearchHistory")}
+                      aria-label={t("sidebar.sessionSearchHistory")}
+                      aria-haspopup="listbox"
+                      aria-expanded={historyOpen}
+                      style={{
+                        position: "absolute", left: 3, top: "50%", transform: "translateY(-50%)",
+                        display: "flex", alignItems: "center", justifyContent: "center", width: 20, height: 20,
+                        padding: 0, border: "none", borderRadius: 4, cursor: "pointer",
+                        background: historyOpen ? "var(--bg-selected)" : "transparent",
+                        color: historyOpen ? "var(--accent)" : "var(--text-muted)",
+                      }}
+                    >
+                      <svg width={12} height={12} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" aria-hidden><circle cx="12" cy="12" r="9" /><polyline points="12 7 12 12 15.5 14" /></svg>
+                    </button>
+                  ) : null}
+                </div>
                 <button
                   type="button"
                   onClick={toggleAdv}
@@ -803,6 +867,59 @@ export function SidebarList(props: SidebarDockProps) {
                 >{t("sm.dockAdv")}</button>
               </div>
             )}
+
+            {searchOpen && historyOpen && onRememberSearch ? (
+              <div
+                role="listbox"
+                aria-label={t("sidebar.sessionSearchHistory")}
+                data-sm-search-history="1"
+                style={{ marginTop: 4, maxHeight: 160, overflowY: "auto", padding: 2, border: "1px solid var(--border)", borderRadius: 7, background: "var(--bg-panel, var(--bg))", boxShadow: "0 4px 12px rgba(0,0,0,0.12)" }}
+              >
+                {searchHistory.length === 0 ? (
+                  <div style={{ padding: "4px 6px", fontSize: 10, color: "var(--text-muted)" }}>{t("sidebar.sessionSearchHistoryEmpty")}</div>
+                ) : (
+                  <>
+                    {searchHistory.map((q) => (
+                      <div
+                        key={q}
+                        role="option"
+                        aria-selected={q === searchQuery}
+                        title={q}
+                        onMouseDown={(event) => event.preventDefault()}
+                        onClick={() => {
+                          historyWalkRef.current = null;
+                          setHistoryOpen(false);
+                          onSearchQueryChange?.(q);
+                        }}
+                        style={{ display: "flex", alignItems: "center", gap: 4, padding: "3px 4px 3px 6px", borderRadius: 4, cursor: "pointer", fontSize: 11, fontFamily: "var(--font-mono)", color: "var(--text)", background: q === searchQuery ? "var(--bg-selected)" : "transparent" }}
+                      >
+                        <span style={{ flex: 1, minWidth: 0, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{q}</span>
+                        <button
+                          type="button"
+                          title={t("sidebar.sessionSearchHistoryRemove")}
+                          aria-label={t("sidebar.sessionSearchHistoryRemove")}
+                          onMouseDown={(event) => event.preventDefault()}
+                          onClick={(event) => { event.stopPropagation(); onRemoveSearchHistory?.(q); }}
+                          style={{ display: "flex", alignItems: "center", justifyContent: "center", width: 16, height: 16, padding: 0, border: "none", borderRadius: 3, background: "none", color: "var(--text-muted)", cursor: "pointer", flexShrink: 0 }}
+                        >
+                          <svg width={9} height={9} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2.4} strokeLinecap="round" strokeLinejoin="round" aria-hidden><path d="M18 6 6 18" /><path d="m6 6 12 12" /></svg>
+                        </button>
+                      </div>
+                    ))}
+                    <div style={{ borderTop: "1px solid var(--border)", marginTop: 2, paddingTop: 2 }}>
+                      <button
+                        type="button"
+                        onMouseDown={(event) => event.preventDefault()}
+                        onClick={() => { onClearSearchHistory?.(); setHistoryOpen(false); }}
+                        style={{ width: "100%", padding: "4px 6px", border: "none", borderRadius: 4, background: "transparent", color: "var(--text-muted)", cursor: "pointer", fontSize: 10, textAlign: "left", fontFamily: "inherit" }}
+                      >
+                        {t("sidebar.sessionSearchHistoryClear")}
+                      </button>
+                    </div>
+                  </>
+                )}
+              </div>
+            ) : null}
 
             {searchOpen && advOpen && (
               <div style={{ marginTop: 6, padding: "6px 8px", border: "1px solid var(--border)", borderRadius: 7, fontSize: 11 }}>
@@ -924,7 +1041,7 @@ export function SidebarList(props: SidebarDockProps) {
           </div>
 
           {/* 会话列表（原版树形 + 虚拟化窗口） */}
-          <SessionSearchDock open={searchOpen} query={searchQuery} refreshKey={storeRev} selectedSessionId={selectedSessionId} onSelectSession={handleSelectSessionFromList} extraFilter={extraFilter} resolveExternal={resolveExternal} docCondition={advOpen ? dockDoc : null} sessionById={sessionsById.get.bind(sessionsById)}>
+          <SessionSearchDock open={searchOpen} query={searchQuery} refreshKey={storeRev} selectedSessionId={selectedSessionId} onSelectSession={(session, entryId, blockIndex) => { if (onRememberSearch && searchQuery.trim()) onRememberSearch(searchQuery); handleSelectSessionFromList(session, entryId, blockIndex); }} extraFilter={extraFilter} resolveExternal={resolveExternal} docCondition={advOpen ? dockDoc : null} sessionById={sessionsById.get.bind(sessionsById)}>
             <div
               ref={listScrollRef}
               data-sm-session-list="dock"

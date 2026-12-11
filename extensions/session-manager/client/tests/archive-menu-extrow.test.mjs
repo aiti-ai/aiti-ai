@@ -76,6 +76,8 @@ export const clearPendingRemoval = () => {};
 export function beginOptimisticRemoval() { return () => {}; }
 `;
 const CONFIRM_STUB = `export function showConfirm() {}\n`;
+/** archive-menu imports the view hand-back after a real archive; the menu tests do not exercise it. */
+const PENDING_ARCHIVE_STUB = `export function resetViewIfArchived() {}\n`;
 const HELPERS_STUB = `export function ensureReadability(c) { return c; }\nexport const SIc = () => null;\n`;
 const ENTRY = `export * from "./archive-menu.tsx";\nexport { __setStore, __setKids } from "./store.ts";\n`;
 
@@ -89,6 +91,7 @@ async function loadArchiveMenu(t) {
   writeFileSync(join(src, "host-shim.ts"), HOST_SHIM_STUB);
   writeFileSync(join(src, "store.ts"), STORE_STUB);
   writeFileSync(join(src, "confirm-dialog.ts"), CONFIRM_STUB);
+  writeFileSync(join(src, "pending-archive-state.ts"), PENDING_ARCHIVE_STUB);
   writeFileSync(join(src, "helpers.ts"), HELPERS_STUB);
   writeFileSync(join(src, "__test-entry.ts"), ENTRY);
   const reactStub = join(dir, "react-stub.js");

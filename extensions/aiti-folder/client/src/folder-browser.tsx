@@ -11,8 +11,12 @@ import { useDockCommands, useDockHeaderState, useDockHeaderMenuItems, writeBlock
 import type { DockMenuItem } from "@aiti-ai/ext-shared/ext-float-dock";
 import { lastSeg, normSlash, dirOf, relTo, relFromBase, joinPath, buildGitByPath, buildChangedDirs, fetchEntries, peekEntries, fetchList, peekList, recentProjects, displayCwd, buildSearchTree, invalidateEntries, groupContentMatches, type SearchTreeNode } from "./lib";
 import { watchDir } from "./folder-watch";
-import { readSearchHistoryStore, writeSearchHistoryStore, visibleSearchHistory, recordSearchHistory, removeSearchHistory as removeHistoryQuery, clearSearchHistory, searchHistoryFromKv, mergeSearchHistory, searchHistoryKvOps, stepSearchHistory, type HistoryWalk, type SearchHistoryStore } from "./search-history";
-import { fetchSearchHistoryKv, writeSearchHistoryKv, clearSearchHistoryKv } from "./search-history-sync";
+import { readSearchHistoryStore, writeSearchHistoryStore, visibleSearchHistory, recordSearchHistory, removeSearchHistory as removeHistoryQuery, clearSearchHistory, searchHistoryFromKv, mergeSearchHistory, searchHistoryKvOps, stepSearchHistory, type HistoryWalk, type SearchHistoryStore } from "@aiti-ai/ext-shared/search-history";
+import { fetchSearchHistoryKv, writeSearchHistoryKv, clearSearchHistoryKv } from "@aiti-ai/ext-shared/search-history-sync";
+
+/** Search history: one local list group per project root + a global list, mirrored to the host KV. */
+const SEARCH_HISTORY_KEY = "aiti-folder:search-history";
+const SEARCH_HISTORY_CATEGORY = "folder.search-history";
 import { GitBadge, FolderIcon, CaretIcon, CheckIcon, MiRefresh, MiExternal, MiPencil, MiMove, MiAt, MiInfo, MiDownload, MiUpload, MiTrash, MiFilePlus, MiFolderPlus, MiFolderUp, MiCopy, MiCopyTo, MiArrowUp, MiSearch, MiPin, MiPinOff, MiEyeOff, MiPlus, MiMinus, MiGitCompare, MiUndo, MiX, MiCloseLeft, MiCloseRight, MiCloseAll, MiFolderOpen, PlusIcon, TerminalIcon, ChangesIcon, SelIcon } from "./icons";
 import { middleEllipsisName, middleEllipsisNameToFit, middleEllipsisPathToFit } from "@aiti-ai/ext-shared/file-name";
 import { FileTypeIcon } from "@aiti-ai/ext-shared/file-type-icons";
@@ -1591,7 +1595,7 @@ export function FolderBrowser(props: any) {
   //    browsers see it too. One list per project root plus one global list; the visible list
   //    leads with the project's entries, then global-only ones. Up/Down walks it, the clock
   //    picks, Enter / opening a hit / closing the panel records. ──
-  const [historyStore, setHistoryStore] = useState<SearchHistoryStore>(() => readSearchHistoryStore());
+  const [historyStore, setHistoryStore] = useState<SearchHistoryStore>(() => readSearchHistoryStore(SEARCH_HISTORY_KEY));
   const historyStoreRef = useRef(historyStore);
   historyStoreRef.current = historyStore;
   const searchHistory = useMemo(() => visibleSearchHistory(historyStore, root), [historyStore, root]);
@@ -1601,17 +1605,17 @@ export function FolderBrowser(props: any) {
   const historyWalkRef = useRef<HistoryWalk | null>(null);
   const applyHistoryStore = useCallback((next: SearchHistoryStore) => {
     historyStoreRef.current = next;
-    setHistoryStore(writeSearchHistoryStore(next));
+    setHistoryStore(writeSearchHistoryStore(SEARCH_HISTORY_KEY, next));
   }, []);
   // Optimistic write to the host KV; a 409 merges the server copy in and retries once.
   const pushHistory = useCallback(async (store: SearchHistoryStore) => {
-    const res = await writeSearchHistoryKv(apiUrl, searchHistoryKvOps(store, root), kvRevRef.current ?? 0);
+    const res = await writeSearchHistoryKv(apiUrl, SEARCH_HISTORY_CATEGORY, searchHistoryKvOps(store, root), kvRevRef.current ?? 0);
     if (res?.ok) { kvRevRef.current = res.rev; historyDirtyRef.current = false; return; }
     if (res && res.conflict) {
       kvRevRef.current = res.rev;
       const merged = mergeSearchHistory(historyStoreRef.current, searchHistoryFromKv(res.values), "local");
       applyHistoryStore(merged);
-      const retry = await writeSearchHistoryKv(apiUrl, searchHistoryKvOps(merged, root), res.rev);
+      const retry = await writeSearchHistoryKv(apiUrl, SEARCH_HISTORY_CATEGORY, searchHistoryKvOps(merged, root), res.rev);
       if (retry?.ok) { kvRevRef.current = retry.rev; historyDirtyRef.current = false; return; }
       if (retry && retry.conflict) kvRevRef.current = retry.rev;
     }
@@ -1643,7 +1647,7 @@ export function FolderBrowser(props: any) {
     applyHistoryStore(clearSearchHistory());
     kvRevRef.current = 0;
     historyDirtyRef.current = false;
-    void clearSearchHistoryKv(apiUrl).then((rev) => { if (rev !== null) kvRevRef.current = rev; });
+    void clearSearchHistoryKv(apiUrl, SEARCH_HISTORY_CATEGORY).then((rev) => { if (rev !== null) kvRevRef.current = rev; });
   }, [applyHistoryStore]);
   // Read side: the server is authoritative once it has any revision; before the first write
   // the local list seeds it. A failed write stays dirty and merges back on the next open.
@@ -1651,7 +1655,7 @@ export function FolderBrowser(props: any) {
     if (!searchOpen) return;
     const controller = new AbortController();
     void (async () => {
-      const snapshot = await fetchSearchHistoryKv(apiUrl, controller.signal);
+      const snapshot = await fetchSearchHistoryKv(apiUrl, SEARCH_HISTORY_CATEGORY, controller.signal);
       if (!snapshot || controller.signal.aborted) return;
       kvRevRef.current = snapshot.rev;
       if (snapshot.rev === 0) {
