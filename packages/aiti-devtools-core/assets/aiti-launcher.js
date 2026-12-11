@@ -839,8 +839,10 @@
         }
       }
       try {
-        var _pick = axnStampPick(el);
-        out2.pick = _pick || void 0;
+        if (opts.pick) {
+          var _pick = axnStampPick(el);
+          out2.pick = _pick || void 0;
+        }
       } catch (e) {
       }
       if (opts.selector !== false) out2.selector = out2.pick ? "[" + AXN_PICK_ATTR + '="' + out2.pick + '"]' : axnStableSelector(el);
@@ -858,7 +860,7 @@
       }
       if (opts.semantics !== false) {
         try {
-          if (opts.html !== false) out2.html = axnCleanHtml(el, AXN_HTML_MAX) || void 0;
+          if (opts.html) out2.html = axnCleanHtml(el, AXN_HTML_MAX) || void 0;
         } catch (e) {
         }
         var _role = axnRole(el, out2.tag);
@@ -1747,8 +1749,6 @@
       for (var i = 0; i < _attrs.length && i < 20; i++) attrs[_attrs[i].name] = String(_attrs[i].value).slice(0, 120);
       var _sx2 = window.scrollX || document.documentElement.scrollLeft || document.body.scrollLeft || 0;
       var _sy2 = window.scrollY || document.documentElement.scrollTop || document.body.scrollTop || 0;
-      var _pPick = axnStampPick(el);
-      var _pHtml = axnCleanHtml(el, AXN_HTML_MAX);
       var _pRole = axnRole(el, el.tagName.toLowerCase());
       var _pType = String(el.getAttribute && el.getAttribute("type") || "").toLowerCase();
       var _pAc = String(el.getAttribute && el.getAttribute("autocomplete") || "").toLowerCase();
@@ -1760,9 +1760,7 @@
         rect: { x: Math.round(r.x), y: Math.round(r.y), w: Math.round(r.width), h: Math.round(r.height) },
         docRect: { x: Math.round(r.x + _sx2), y: Math.round(r.y + _sy2), w: Math.round(r.width), h: Math.round(r.height) },
         scroll: { x: _sx2, y: _sy2 },
-        pick: _pPick || void 0,
-        html: _pHtml || void 0,
-        selector: _pPick ? "[" + AXN_PICK_ATTR + '="' + _pPick + '"]' : axnStableSelector(el),
+        selector: axnStableSelector(el),
         xpath: xpathOf(el),
         text: txt,
         attributes: attrs,
@@ -1998,7 +1996,7 @@
       state.selected = el;
       clearOutline(state.hoverOutline);
       drawOutline(state.selOutline, el, OUTLINE_SEL, "rgba(5,150,105,.08)", "SEL");
-      var _pl = serialize(el, { attrs: 1, xpath: 1, text: 1, computed: 1, framework: 1 });
+      var _pl = serialize(el, { attrs: 1, xpath: 1, text: 1, computed: 1, framework: 1, pick: 1, html: 1 });
       var _fw = _pl && _pl.framework;
       if (_fw && (_fw.react19Chunk || _fw.usedAtChunk)) {
         resolveFrameworkLoc(_fw).then(function(fw) {
@@ -3215,6 +3213,7 @@
     }
     function axnCleanHtml(el, max) {
       try {
+        if (el.getElementsByTagName && el.getElementsByTagName("*").length > 1500) return "";
         var clone = el.cloneNode(true);
         var nodes = clone.querySelectorAll("*");
         for (var i = 0; i < nodes.length; i++) {
@@ -3396,7 +3395,6 @@
       var token = "s" + ++axnSeq;
       var refs = {}, used = 0;
       for (var i = 0; i < ctx.order.length; i++) {
-        var k = ctx.order[i];
         var m = /@(\\d+)/.exec(ctx.lines[i] || "");
         if (m) {
           var rf = "@" + m[1];
@@ -3489,7 +3487,7 @@
       DOM: {
         querySelector: function(args2) {
           var el = resolveEl(args2);
-          return el ? serialize(el, { attrs: 1, xpath: 1, text: 1, computed: 1, framework: 1 }) : null;
+          return el ? serialize(el, { attrs: 1, xpath: 1, text: 1, computed: 1, framework: 1, pick: !!(args2 && args2.pick), html: !!(args2 && args2.html) }) : null;
         },
         querySelectorAll: function(args2) {
           if (!args2 || !args2.selector) return [];
@@ -12341,17 +12339,31 @@
         ctx.aiBtn.classList.add("dbg-on");
       } catch (e) {
       }
+      var _pl = ctx.lastPayload;
       try {
-        var _pl = ctx.lastPayload;
-        try {
-          _pl.include = ctx.pickInclude ? ctx.pickInclude() : _pl.include;
-        } catch (e) {
-        }
-        ctx.picksAddElement(ctx.enrichElPayload ? ctx.enrichElPayload(_pl) : _pl);
+        _pl.include = ctx.pickInclude ? ctx.pickInclude() : _pl.include;
       } catch (e) {
-        ctx.postToAi({ type: "dbg_ai_element", _selfAttrib: false, payload: ctx.lastPayload });
       }
-      ctx.addMsg("sys", t("Sent selected element (") + ctx.lastPayload.tag + t(") to AI — [element N] placed in the composer, press send."));
+      var _deliver = function(payload) {
+        try {
+          ctx.picksAddElement(ctx.enrichElPayload ? ctx.enrichElPayload(payload) : payload);
+        } catch (e) {
+          ctx.postToAi({ type: "dbg_ai_element", _selfAttrib: false, payload });
+        }
+        ctx.addMsg("sys", t("Sent selected element (") + payload.tag + t(") to AI — [element N] placed in the composer, press send."));
+      };
+      if (_pl && _pl.selector && typeof ctx.execInPage === "function") {
+        ctx.execInPage("DOM.querySelector", { selector: _pl.selector, pick: 1, html: 1 }, ctx.currentFrameId()).then(function(r) {
+          var full = r && r.ok && r.result ? r.result : null;
+          if (full && full.tag) {
+            full.include = _pl.include;
+            if (!full.framework && _pl.framework) full.framework = _pl.framework;
+            _deliver(full);
+          } else _deliver(_pl);
+        }, function() {
+          _deliver(_pl);
+        });
+      } else _deliver(_pl);
     });
     window.addEventListener("message", ctx.onHostMessage);
     ;

@@ -118,8 +118,8 @@
           out.attributes[attrs[i].name] = String(attrs[i].value).slice(0, 200);
         }
       }
-      // Stamp the pick first: selector prefers the stable pick id over a positional chain
-      try { var _pick = axnStampPick(el); out.pick = _pick || undefined; } catch (e) {}
+      // Pick id: only for explicit picks (page_exec reads must not mutate the page)
+      try { if (opts.pick) { var _pick = axnStampPick(el); out.pick = _pick || undefined; } } catch (e) {}
       if (opts.selector !== false) out.selector = out.pick ? ('[' + AXN_PICK_ATTR + '="' + out.pick + '"]') : axnStableSelector(el);
       if (opts.xpath) out.xpath = xpathOf(el);
       if (opts.text) {
@@ -136,7 +136,7 @@
       if (opts.semantics !== false) {
         // Pick id + raw markup: the id keeps the element findable across rounds,
         // the markup keeps the picked content intact (no escaping).
-        try { if (opts.html !== false) out.html = axnCleanHtml(el, AXN_HTML_MAX) || undefined; } catch (e) {}
+        try { if (opts.html) out.html = axnCleanHtml(el, AXN_HTML_MAX) || undefined; } catch (e) {}
         // Semantic fields (role + accessible name) — downstream consumers (inspect describe / AI prompts) need them to act on the element
         var _role = axnRole(el, out.tag);
         out.role = _role || undefined;
@@ -978,8 +978,6 @@
       // viewport-coordinate rect (CDP click coordinates) + document-coordinate docRect (= rect + scroll, scroll-independent) + scroll (coordinate-system context note)
       var _sx2 = window.scrollX || document.documentElement.scrollLeft || document.body.scrollLeft || 0;
       var _sy2 = window.scrollY || document.documentElement.scrollTop || document.body.scrollTop || 0;
-      var _pPick = axnStampPick(el);
-      var _pHtml = axnCleanHtml(el, AXN_HTML_MAX);
       var _pRole = axnRole(el, el.tagName.toLowerCase());
       var _pType = String((el.getAttribute && el.getAttribute('type')) || '').toLowerCase();
       var _pAc = String((el.getAttribute && el.getAttribute('autocomplete')) || '').toLowerCase();
@@ -991,9 +989,7 @@
         rect: { x: Math.round(r.x), y: Math.round(r.y), w: Math.round(r.width), h: Math.round(r.height) },
         docRect: { x: Math.round(r.x + _sx2), y: Math.round(r.y + _sy2), w: Math.round(r.width), h: Math.round(r.height) },
         scroll: { x: _sx2, y: _sy2 },
-        pick: _pPick || undefined,
-        html: _pHtml || undefined,
-        selector: _pPick ? ('[' + AXN_PICK_ATTR + '="' + _pPick + '"]') : axnStableSelector(el),
+        selector: axnStableSelector(el),
         xpath: xpathOf(el), text: txt,
         attributes: attrs,
         computed: computed,
@@ -1198,7 +1194,7 @@
       state.selected = el;
       clearOutline(state.hoverOutline);
       drawOutline(state.selOutline, el, OUTLINE_SEL, 'rgba(5,150,105,.08)', 'SEL');
-      var _pl = serialize(el, { attrs: 1, xpath: 1, text: 1, computed: 1, framework: 1 });
+      var _pl = serialize(el, { attrs: 1, xpath: 1, text: 1, computed: 1, framework: 1, pick: 1, html: 1 });
       // React 19.2+: chunk location → async sourcemap resolution for exact source file+line; post after resolving (preview/open-file use real paths)
       var _fw = _pl && _pl.framework;
       if (_fw && (_fw.react19Chunk || _fw.usedAtChunk)) {
@@ -2230,7 +2226,8 @@
         /** Element markup as-is (no entity escaping), minus inline styles/handlers and our own UI. */
         function axnCleanHtml(el, max) {
           try {
-            var clone = el.cloneNode(true);
+            if (el.getElementsByTagName && el.getElementsByTagName('*').length > 1500) return ''; // too big to be useful; the text body is still sent
+      var clone = el.cloneNode(true);
             var nodes = clone.querySelectorAll('*');
             for (var i = 0; i < nodes.length; i++) {
               var n = nodes[i];
@@ -2373,8 +2370,7 @@
         var token = 's' + (++axnSeq);
         var refs = {}, used = 0;
         for (var i = 0; i < ctx.order.length; i++) {
-          var k = ctx.order[i];
-          var m = /@(\d+)/.exec(ctx.lines[i] || '');
+            var m = /@(\d+)/.exec(ctx.lines[i] || '');
           if (m) { var rf = '@' + m[1]; if (axnRefMap[rf] && refs[rf] === undefined) { refs[rf] = axnRefMap[rf]; used++; } }
         }
         var head = '# ' + String(document.title || '').slice(0, 120) + ' — ' + String(location.href || '').slice(0, 200) +
@@ -2463,7 +2459,7 @@
       DOM: {
         querySelector: function (args) {
           var el = resolveEl(args);
-          return el ? serialize(el, { attrs: 1, xpath: 1, text: 1, computed: 1, framework: 1 }) : null;
+          return el ? serialize(el, { attrs: 1, xpath: 1, text: 1, computed: 1, framework: 1, pick: !!(args && args.pick), html: !!(args && args.html) }) : null;
         },
         querySelectorAll: function (args) {
           if (!args || !args.selector) return [];

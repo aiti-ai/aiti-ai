@@ -80,7 +80,8 @@ export function initInspector(ctx) {
   };
 
   ctx.exitInspector = function () {
-      ctx.inspectorOn = false;
+      ctx.inspectorOn = false;   // NOTE: the pick stamp stays on the page on purpose — it is what lets a later round
+                                 //       re-find the same element ([data-aiti-pick=...]); the next pick replaces it.
       ctx.inspBtn.classList.remove('dbg-on');
       if (ctx.hudHoverOn) {
         ctx.hudHoverOn = false;

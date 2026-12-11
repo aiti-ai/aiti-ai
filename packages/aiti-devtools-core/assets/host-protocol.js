@@ -534,19 +534,14 @@
       var lines = [];
       var _role = inc(el, 'tag') ? roleOfPayload(el) : '';
       var _name = String(el.name || '').trim();
-      var _nameFromText = false;
       if (!_name && el.text && inc(el, 'text')) {
         _name = String(el.text).trim().replace(/\s+/g, ' ');
-        _nameFromText = true;
       }
       var _txt = (el.text && inc(el, 'text') && !el.pwdMask) ? String(el.text).replace(/\r/g, '').trim() : '';
       var _html = (el.html && inc(el, 'html') && !el.pwdMask) ? String(el.html).trim() : '';
       var _body = '';
-      // Content block: raw markup first (structure/links/tables kept verbatim, no escaping),
-      // plain text as the fallback for text-only picks. Emit only when it carries more
-      // than the head already shows.
-      // Text and markup are independent: the plain text stays greppable/cheap even when
-      // the raw markup is enabled, so opting into html never drops the readable text.
+      // Content blocks are independent: the plain text stays greppable/cheap even when the
+      // raw markup is enabled, so opting into html never drops the readable text.
       var _textBody = '';
       if (_txt && _txt.length > Math.min(60, _name.length) + 20) {
         var BODY_MAX = 1500;
@@ -559,14 +554,12 @@
         _htmlBody = '  · html: ' + _html.slice(0, HTML_MAX) +
           (_html.length > HTML_MAX ? '\n    …[+' + (_html.length - HTML_MAX) + ' 字符未显示；要全文用 page_exec DOM.getOuterHTML]' : '');
       }
-      var _contentMore = !!(_textBody || _htmlBody);
       _body = [_textBody, _htmlBody].filter(Boolean).join('\n');
       var head = '';
       if (inc(el, 'tag')) {
         if (_role) {
           // Keep the label even when a body follows: a bare tag head reads as "content lost"
-          var _showName = _name;
-          head = _role + (_showName ? ' "' + _name.slice(0, 60).replace(/"/g, "'") + '"' : '');
+          head = _role + (_name ? ' "' + _name.slice(0, 60).replace(/"/g, "'") + '"' : '');
         } else {
           head = '<' + (el.realTag || el.tag || '?') + '>';
           if (_txt && !_body) head += ' ' + _txt.slice(0, 80);
@@ -589,9 +582,9 @@
       if (el.pick) lines.push('  · pick: ' + el.pick + ' → selector [data-aiti-pick=\"' + el.pick + '\"]');
       var _pickSel = el.pick ? ('[data-aiti-pick="' + el.pick + '"]') : '';
       if (el.selector && inc(el, 'selector') && el.selector !== _pickSel) lines.push('  · selector: ' + el.selector);
-      // Send xpath only when there is no selector (or the detail dialog opted in): one locator is enough.
-      var _xpathNeeded = !el.selector || !!(el.include && el.include.xpath === true);
-      if (el.xpath && _xpathNeeded && inc(el, 'xpath')) lines.push('  · xpath: ' + el.xpath);
+      // xpath is a fallback only: when a selector exists one locator is enough (and xpath is
+      // an order of magnitude longer). The dialog's 定位 toggle governs the selector line.
+      if (el.xpath && !el.selector && inc(el, 'xpath')) lines.push('  · xpath: ' + el.xpath);
       if (el.attributes && inc(el, 'attributes')) {
         var cls = String(el.attributes.class || '').trim().split(/\s+/).filter(Boolean).slice(0, 3);
         if (cls.length) lines.push('  · class: .' + cls.join('.'));
