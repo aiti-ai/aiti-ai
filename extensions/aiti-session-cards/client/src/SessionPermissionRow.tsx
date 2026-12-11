@@ -33,19 +33,29 @@ import type { SessionRequestAnswer, SessionRequestCardProps } from "./types";
  */
 const TRUST_MODE_ORDER = ["bypassPermissions", "fullAccess", "yolo"] as const;
 
-/** Display name for a mode id (the backend's own name wins; unknown ids show as-is). */
+/** Display name for a mode id (the backend's own name wins for unknown ids).
+ *  Known ids are localized here because a CLI announces its modes in English — the card itself
+ *  is Chinese, so "Bypass Permissions" in the middle of it read as a stray string. */
+const KNOWN_MODE_LABELS: Record<string, { label: string; hint?: string }> = {
+  default: { label: "默认", hint: "需要批准后才执行" },
+  acceptEdits: { label: "接受编辑", hint: "自动批准编辑类工具" },
+  plan: { label: "计划", hint: "先出计划，批准前不改动" },
+  dontAsk: { label: "不再询问", hint: "不弹窗，直接拒绝" },
+  bypassPermissions: { label: "绕过权限", hint: "自动批准所有工具" },
+  fullAccess: { label: "绕过权限", hint: "自动批准所有工具" },
+  yolo: { label: "绕过权限", hint: "自动批准所有工具" },
+  auto: { label: "自动", hint: "由安全分类器自动批准" },
+};
+
 function modeLabel(id: string, modes: Array<{ id: string; name?: string }>): string {
-  const declared = modes.find((m) => m.id === id)?.name;
-  if (declared) return declared;
-  const known: Record<string, string> = {
-    default: "Default",
-    acceptEdits: "Accept Edits",
-    plan: "Plan",
-    dontAsk: "Don't Ask",
-    bypassPermissions: "Bypass",
-    auto: "Auto",
-  };
-  return known[id] ?? id;
+  const known = KNOWN_MODE_LABELS[id];
+  if (known) return known.label;
+  return modes.find((m) => m.id === id)?.name ?? id;
+}
+
+/** Tooltip for a mode: the localized hint for known ids, the backend's own description otherwise. */
+function modeHint(m: { id: string; description?: string }): string | undefined {
+  return KNOWN_MODE_LABELS[m.id]?.hint ?? m.description;
 }
 
 export function SessionPermissionRow({
@@ -137,7 +147,7 @@ export function SessionPermissionRow({
                 key={m.id}
                 type="button"
                 disabled={busy || pending !== null || active}
-                title={m.description}
+                title={modeHint(m)}
                 style={{
                   ...textButton,
                   cursor: active ? "default" : textButton.cursor,

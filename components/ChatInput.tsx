@@ -6590,11 +6590,11 @@ const ChatInputInner = forwardRef<ChatInputHandle, Props>(function ChatInput({
               {onSwitchPermissionMode && sessionCapabilities?.setPermissionMode && (
                 <SheetSection
                   label={t("chat.sheetPermission")}
-                  summary={permissionModeLabel(permissionMode, permissionModes)}
+                  summary={permissionModeLabel(permissionMode, permissionModes, t)}
                   open={infoSheetSections.has("permission")}
                   onToggle={() => setInfoSheetSections((s) => { const n = new Set(s); n.has("permission") ? n.delete("permission") : n.add("permission"); return n; })}
                 >
-                  {permissionModeChoices(permissionModes).map((m) => (
+                  {permissionModeChoices(permissionModes, t).map((m) => (
                     <SheetOptionRow
                       key={m.value}
                       active={m.value === permissionMode}
@@ -6823,22 +6823,54 @@ const PERMISSION_MODES: Array<{ value: string; label: string }> = [
   { value: "auto", label: "Auto" },
 ];
 
+/** Localized label/description for the canonical permission-mode ids. Every ACP host we ship
+ *  (claude-code / qoder / codebuddy / zcode) announces this same set with its **English**
+ *  `name`/`description` strings, so rendering those verbatim left the whole mode menu
+ *  untranslatable. Known ids go through `t()`; an id outside this table keeps the agent's own
+ *  strings so a host that invents its own modes still renders exactly as it declares itself. */
+const PERMISSION_MODE_KEYS: Record<string, { label: MessageKey; desc: MessageKey }> = {
+  default: { label: "chat.permDefault", desc: "chat.permDefaultDesc" },
+  acceptEdits: { label: "chat.permAcceptEdits", desc: "chat.permAcceptEditsDesc" },
+  plan: { label: "chat.permPlan", desc: "chat.permPlanDesc" },
+  dontAsk: { label: "chat.permDontAsk", desc: "chat.permDontAskDesc" },
+  bypassPermissions: { label: "chat.permBypass", desc: "chat.permBypassDesc" },
+  fullAccess: { label: "chat.permBypass", desc: "chat.permBypassDesc" },
+  yolo: { label: "chat.permBypass", desc: "chat.permBypassDesc" },
+  auto: { label: "chat.permAuto", desc: "chat.permAutoDesc" },
+};
+
 /** The mode options the composer offers: the agent's own declaration wins (it knows its set —
- *  ACP hosts announce different ones, qoder has no `plan`), the static table is the fallback. */
-function permissionModeChoices(modes?: Array<{ id: string; name?: string; description?: string }>) {
-  return modes?.length
-    ? modes.map((m) => ({
+ *  ACP hosts announce different ones, qoder has no `plan`), the static table is the fallback.
+ *  Labels/hints for known ids are localized (see `PERMISSION_MODE_KEYS`).
+ *  Note: the id stays the value sent to the backend — only the text is translated. */
+function permissionModeChoices(
+  modes: Array<{ id: string; name?: string; description?: string }> | undefined,
+  t: Translate,
+): Array<{ value: string; label: string; hint?: string }> {
+  if (!modes?.length) {
+    return PERMISSION_MODES.map((m) => {
+      const keys = PERMISSION_MODE_KEYS[m.value];
+      return { value: m.value, label: keys ? t(keys.label) : m.label, hint: keys ? t(keys.desc) : undefined };
+    });
+  }
+  return modes.map((m) => {
+    const keys = PERMISSION_MODE_KEYS[m.id];
+    return {
       value: m.id,
-      label: m.name || PERMISSION_MODES.find((f) => f.value === m.id)?.label || m.id,
-      hint: m.description,
-    }))
-    : PERMISSION_MODES.map((m) => ({ value: m.value, label: m.label, hint: undefined as string | undefined }));
+      label: keys ? t(keys.label) : (m.name || PERMISSION_MODES.find((f) => f.value === m.id)?.label || m.id),
+      hint: keys ? t(keys.desc) : m.description,
+    };
+  });
 }
 
 /** Display label for the mode in effect ("—" when the backend has not reported one). */
-function permissionModeLabel(current: string | undefined, modes?: Array<{ id: string; name?: string; description?: string }>): string {
+function permissionModeLabel(
+  current: string | undefined,
+  modes: Array<{ id: string; name?: string; description?: string }> | undefined,
+  t: Translate,
+): string {
   if (!current) return "—";
-  return permissionModeChoices(modes).find((m) => m.value === current)?.label ?? current;
+  return permissionModeChoices(modes, t).find((m) => m.value === current)?.label ?? current;
 }
 
 function PermissionModeDropdownInner({ currentMode, modes, onSwitch }: {
@@ -6867,8 +6899,9 @@ function PermissionModeDropdownInner({ currentMode, modes, onSwitch }: {
     return () => document.removeEventListener("mousedown", handler);
   }, [open]);
 
-  const options = permissionModeChoices(modes);
-  const label = permissionModeLabel(currentMode, modes);
+  const { t } = useI18n();
+  const options = permissionModeChoices(modes, t);
+  const label = permissionModeLabel(currentMode, modes, t);
 
   const choose = async (mode: string) => {
     setOpen(false);
@@ -6891,9 +6924,9 @@ function PermissionModeDropdownInner({ currentMode, modes, onSwitch }: {
   return (
     <div ref={ref} style={{ position: "relative" }}>
       <button onClick={() => setOpen((v) => !v)} title={
-        error ? `Permission mode: ${currentMode ?? "unknown"} (switch to ${error} failed)`
-          : currentMode ? `Permission mode: ${currentMode}`
-            : "Permission mode: not reported by this backend yet"
+        error ? t("chat.permTitleFailed", { mode: label, target: permissionModeLabel(error, modes, t) })
+          : currentMode ? t("chat.permTitle", { mode: label })
+            : t("chat.permTitleUnknown")
       }
         aria-busy={pending !== null}
         style={{
@@ -6909,7 +6942,7 @@ function PermissionModeDropdownInner({ currentMode, modes, onSwitch }: {
         <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
           <rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/>
         </svg>
-        <span>{pending ? `${pending}…` : label}</span>
+        <span>{pending ? `${permissionModeLabel(pending, modes, t)}…` : label}</span>
       </button>
       {open && (
         <div style={{
