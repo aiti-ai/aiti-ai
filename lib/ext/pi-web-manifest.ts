@@ -29,6 +29,17 @@ const ID_SEGMENT_RE = /^[A-Za-z0-9][A-Za-z0-9._~-]*$/;
 /** Our own npm scope: ids drop it so package name and deployed directory name agree. */
 export const OWN_NPM_SCOPE = "@aiti-ai/";
 
+export interface PiWebKeybindingDeclaration {
+  command: string;
+  key?: string;
+  mac?: string;
+  win?: string;
+  linux?: string;
+  when?: string;
+  repeat?: boolean;
+  title?: string;
+}
+
 export interface PiWebManifestEntry {
   id: string;
   /** Absolute entry file. */
@@ -170,6 +181,59 @@ export function parsePiWebManifest(pkg: unknown, packageRoot: string): PiWebMani
     entries.push({ id, entry: resolved.file, dir: resolved.dir });
   }
   return { protocol, entries, diagnostics };
+}
+
+/**
+ * Validates `piWeb.keybindings` (or an entry's `keybindings` export). Every
+ * problem is a diagnostic plus a skipped entry — a typo in one shortcut must
+ * never cost the whole extension. The chord grammar itself is checked on the
+ * client (one implementation, shared with the editor and the dispatcher); here
+ * only the shape is enforced.
+ */
+export function parseKeybindingDeclarations(input: unknown): { bindings: PiWebKeybindingDeclaration[]; diagnostics: string[] } {
+  const diagnostics: string[] = [];
+  if (input === undefined || input === null) return { bindings: [], diagnostics };
+  if (!Array.isArray(input)) {
+    diagnostics.push("keybindings must be an array");
+    return { bindings: [], diagnostics };
+  }
+  const bindings: PiWebKeybindingDeclaration[] = [];
+  for (const [index, raw] of input.entries()) {
+    if (!isObject(raw)) {
+      diagnostics.push(`keybindings[${index}]: expected an object`);
+      continue;
+    }
+    const command = typeof raw.command === "string" ? raw.command.trim() : "";
+    if (!command) {
+      diagnostics.push(`keybindings[${index}]: command is required`);
+      continue;
+    }
+    const chords: Record<"key" | "mac" | "win" | "linux", string | undefined> = {
+      key: typeof raw.key === "string" && raw.key.trim() ? raw.key.trim() : undefined,
+      mac: typeof raw.mac === "string" && raw.mac.trim() ? raw.mac.trim() : undefined,
+      win: typeof raw.win === "string" && raw.win.trim() ? raw.win.trim() : undefined,
+      linux: typeof raw.linux === "string" && raw.linux.trim() ? raw.linux.trim() : undefined,
+    };
+    if (!chords.key && !chords.mac && !chords.win && !chords.linux) {
+      diagnostics.push(`keybindings[${index}] (${command}): at least one of key/mac/win/linux is required`);
+      continue;
+    }
+    if (raw.when !== undefined && typeof raw.when !== "string") {
+      diagnostics.push(`keybindings[${index}] (${command}): when must be a string`);
+      continue;
+    }
+    bindings.push({
+      command,
+      ...(chords.key ? { key: chords.key } : {}),
+      ...(chords.mac ? { mac: chords.mac } : {}),
+      ...(chords.win ? { win: chords.win } : {}),
+      ...(chords.linux ? { linux: chords.linux } : {}),
+      ...(typeof raw.when === "string" && raw.when.trim() ? { when: raw.when.trim() } : {}),
+      ...(raw.repeat === true ? { repeat: true } : {}),
+      ...(typeof raw.title === "string" && raw.title.trim() ? { title: raw.title.trim() } : {}),
+    });
+  }
+  return { bindings, diagnostics };
 }
 
 /** Read `<packageRoot>/package.json` (null when missing/unreadable). */

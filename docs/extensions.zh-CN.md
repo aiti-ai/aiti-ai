@@ -43,6 +43,20 @@
 - 字符串条目（`["./index.ts"]`）从包名派生 id：去掉 `@aiti-ai/` 前缀，其他 scope 原样保留（`@scope/thing`）。对象条目显式指定 id。id 最多含一个 `/`，会作为 URL 与数据目录片段做校验。
 - 条目的默认导出是 `PiWebExtension` 对象（`lib/ext/types.ts`）：`id` 必须等于派生 id，可选 `client`、`ui`，以及服务端钩子。
 - 一个包可声明多个扩展；每个都有自己的 id、数据目录与客户端 bundle。
+- `piWeb.keybindings` 声明默认快捷键（协议 1.0 的附加字段；也可在入口里声明 `keybindings`，入口优先）：
+
+  ```json
+  "piWeb": {
+    "protocol": "1.0",
+    "extensions": [{ "id": "aiti-example", "entry": "./index.ts" }],
+    "keybindings": [
+      { "command": "composer.openModelSelector", "key": "mod+shift+m",
+        "when": "!terminalFocus && !dialogOpen", "title": "i18n:kb.selectModel" }
+    ]
+  }
+  ```
+
+  `key` 全平台生效，`mac` / `win` / `linux` 可覆盖；`mod` = macOS 上 ⌘、其余 Ctrl，`[KeyM]` 是物理键，两段键用空格分隔。`when` 是上下文布尔表达式，支持比较（`platform == mac`）。`command` 用宿主动作（`composer.openModelSelector`、`composer.focus`、`core.session.new`…）或本扩展的 `ext.<id>.<name>`：宿主动作公开可绑，别的扩展的私有动作会被拒绝。键位随清单下发，所以扩展 bundle 还没加载时也生效；停用扩展即撤键位。运行时用 `ctx.keybindings.register()` 增删单条；`ctx.actions.define()` 发布带标题、分类与处理函数的动作。用户覆盖存放在 `~/.pi/agent/pi-web-bindings.json`，由 `aiti-hotkeys` 的面板管理。
 
 随包扩展常用结构：
 

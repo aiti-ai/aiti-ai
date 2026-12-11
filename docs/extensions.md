@@ -58,6 +58,30 @@ An extension is an ordinary npm package with a `piWeb` block:
 - The entry's default export is the `PiWebExtension` object (`lib/ext/types.ts`): an `id` that
   must equal the derived id, optional `client`, `ui`, and the server hooks.
 - A package may declare several extensions; each gets its own id, data directory and client bundle.
+- `piWeb.keybindings` declares default shortcuts (additive to protocol 1.0; the entry may declare
+  `keybindings` instead — the entry wins):
+
+  ```json
+  "piWeb": {
+    "protocol": "1.0",
+    "extensions": [{ "id": "aiti-example", "entry": "./index.ts" }],
+    "keybindings": [
+      { "command": "composer.openModelSelector", "key": "mod+shift+m",
+        "when": "!terminalFocus && !dialogOpen", "title": "i18n:kb.selectModel" }
+    ]
+  }
+  ```
+
+  `key` applies everywhere; `mac` / `win` / `linux` override it. `mod` is ⌘ on macOS and Ctrl
+  elsewhere, `[KeyM]` names a physical key, a chord is two strokes separated by a space. `when`
+  is a boolean expression over context keys with comparisons (`platform == mac`). `command` is a
+  host action (`composer.openModelSelector`, `composer.focus`, `core.session.new`, …) or the
+  extension's own `ext.<id>.<name>`; an extension may bind a host action because host actions are
+  public, another extension's private action is refused. The keys ship with the manifest, so they
+  work before the client bundle is fetched, and disabling the extension removes them. At runtime
+  `ctx.keybindings.register()` adds or removes one; `ctx.actions.define()` publishes an action
+  with a title, a category and its handler. The user's overrides live in
+  `~/.pi/agent/pi-web-bindings.json` (managed by the `aiti-hotkeys` panel).
 
 Anatomy used by the bundled packages:
 

@@ -1204,6 +1204,31 @@ export const EXT_PROVIDES = {
 
 export type ExtProvidesName = (typeof EXT_PROVIDES)[keyof typeof EXT_PROVIDES];
 
+/**
+ * One default keybinding declared by an extension's `package.json`
+ * (`piWeb.keybindings`). Additive to protocol 1.0: fields a host does not know
+ * are ignored, and an entry that fails validation is skipped with a diagnostic
+ * rather than failing the extension.
+ *
+ * The chord fields mirror VS Code: `key` applies to every platform, and
+ * `mac` / `win` / `linux` override it. `mod` means Cmd on macOS and Ctrl
+ * elsewhere; `[KeyM]` names a physical key for layouts that move the letter.
+ */
+export interface ExtKeybindingDeclaration {
+  /** The action to run: a host action (e.g. `composer.openModelSelector`) or `ext.<extId>.<name>`. */
+  command: string;
+  key?: string;
+  mac?: string;
+  win?: string;
+  linux?: string;
+  /** Context expression; absent means "always". */
+  when?: string;
+  /** Fire while the key is held (default: first press only). */
+  repeat?: boolean;
+  /** Display title override (`i18n:<key>` resolved against this extension's table). */
+  title?: string;
+}
+
 export interface ExtUiDefinition {
   toolbar?: ExtUiItem[];
   sidebar?: ExtUiItem[];
@@ -1329,6 +1354,13 @@ export interface PiWebExtension {
   /** Feature management declaration: the list of features the extension exposes that users can enable/disable (see ExtFeature). */
   features?: ExtFeature[];
   /**
+   * Default keybindings declared with the extension (protocol 1.0 additive
+   * field, also readable from `package.json`'s `piWeb.keybindings`). They are
+   * part of the client manifest, so a key works on the first frame — before the
+   * extension's own bundle is fetched. Disabling the extension removes them.
+   */
+  keybindings?: ExtKeybindingDeclaration[];
+  /**
    * Conflicting-plugin declaration: lists third-party extensions/packages whose functionality conflicts with this
    * extension and must be disabled. When the platform assembles SDK extension load results, any extension whose
    * source package name or path matches an identifier (scoped names in full) is removed entirely (not initialized).
@@ -1437,6 +1469,8 @@ export interface ManifestExtension {
   keywords?: string[];
   /** Extension description (app-center info sheet): entry declaration first, package.json `description` as fallback; absent when neither exists. */
   description?: string;
+  /** Default keybindings declared by the extension (registry defaults; the user layer and the core table stack above/under them). */
+  keybindings?: ExtKeybindingDeclaration[] | null;
   /** Feature states (extension-manager managed): fetched together when the host client loads; extensions read a shared store, no separate requests. */
   features?: { id: string; type?: "boolean" | "string" | "textlist"; label?: string; description?: string; placeholder?: string; category?: string; enabled: boolean; value?: string }[] | null;
 }

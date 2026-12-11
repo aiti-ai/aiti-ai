@@ -138,7 +138,7 @@ function replaceLocationIfChanged(
   router.replace(href, options);
 }
 import { registerHostApi } from "@/lib/ext/host-api";
-import { HOST_UI_SERVICE } from "@/lib/ext/host-ui-contract";
+import { HOST_COMPOSER_SERVICE, HOST_UI_SERVICE } from "@/lib/ext/host-ui-contract";
 import { openImageInEditorViewer } from "./editor-image-preview.ts";
 import { ProjectTrustDialog, type ProjectTrustFailure } from "./ProjectTrustDialog.tsx";
 import { ConnectionBanner } from "./ConnectionBanner.tsx";
@@ -2320,6 +2320,29 @@ const renderAgentsBadge = (badge: { count: number; running: boolean }, mobile: b
       if (!sidebarControlRef.current?.startNewSession()) handleNewSession(`kb-${Date.now()}`, cwd);
     },
     activeCwd,
+    // Host capabilities the registry's own actions call (the shortcut for
+    // `composer.openModelSelector` is declared by an extension, the action is ours).
+    openModelSelector: () => {
+      const composer = getExtClientService<{ get?: (name: string) => unknown }>(HOST_COMPOSER_SERVICE.name);
+      const open = composer?.get?.("openModelSelector");
+      if (typeof open !== "function") return false;
+      (open as () => void)();
+      return true;
+    },
+    focusComposer: () => {
+      const input = chatInputRef.current;
+      if (!input) return false;
+      input.focus();
+      return true;
+    },
+    compactSession: () => {
+      const ui = getExtClientService<{ get?: (name: string) => unknown }>(HOST_UI_SERVICE.name);
+      const compact = ui?.get?.("compactSession");
+      if (typeof compact !== "function") return false;
+      (compact as () => void)();
+      return true;
+    },
+    ensureExtension: (id: string) => ensureMaterialized(id),
   });
 
   // [extension] Extension-client new-session channel: pi-web:new-session { cwd } → switch
