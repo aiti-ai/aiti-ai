@@ -557,7 +557,7 @@
           (_txt.length > BODY_MAX ? '\n    …[+' + (_txt.length - BODY_MAX) + ' 字符未显示；要全文用 page_exec DOM.getInnerText]' : '');
       }
       var _htmlBody = '';
-      if (_html.length > 40) {
+      if (_html) {   // any non-empty markup counts: small picks must not silently drop it
         var HTML_MAX = 3000;
         _htmlBody = '  · html: ' + _html.slice(0, HTML_MAX) +
           (_html.length > HTML_MAX ? '\n    …[+' + (_html.length - HTML_MAX) + ' 字符未显示；要全文用 page_exec DOM.getOuterHTML]' : '');

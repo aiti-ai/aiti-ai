@@ -539,6 +539,13 @@ export function createDbgLauncher(url, opts) {
       box.checked = (pickPrefs[c[2]] !== undefined) ? !!pickPrefs[c[2]] : !!c[3];
       box.addEventListener('change', function () {
         try { pickPrefs[c[2]] = box.checked; localStorage.setItem(PICK_PREFS_KEY, JSON.stringify(pickPrefs)); } catch (e) {}
+        // A visible preview must follow the toggles, otherwise changing a field looks like a no-op
+        try {
+          if (ctx.previewWrap && ctx.previewWrap.style.display !== 'none' && ctx.dPreviewBtn) {
+            clearTimeout(ctx.__previewReRun);
+            ctx.__previewReRun = setTimeout(function () { try { ctx.dPreviewBtn.click(); } catch (e) {} }, 80);
+          }
+        } catch (e) {}
       });
       ctx.checkBoxes[c[0]] = box;
       label.appendChild(box);
@@ -546,11 +553,24 @@ export function createDbgLauncher(url, opts) {
       ctx.checks.appendChild(label);
     });
     ctx.dBody.appendChild(ctx.checks);
-  /** Checkboxes -> payload.include (host-protocol hides the unticked fields when describing). */
+  /** Checkboxes -> payload.include. One box drives a whole group, because describe()
+   *  keys are finer-grained than the dialog (selector vs xpath, framework vs component/file/usedAt). */
   ctx.pickInclude = function () {
-    var map = {};
-    ctx.checkDefs.forEach(function (c) { map[c[2]] = !!ctx.checkBoxes[c[0]].checked; });
-    return map;
+    var on = function (k) { return !!(ctx.checkBoxes[k] && ctx.checkBoxes[k].checked); };
+    return {
+      text: on('text'),
+      html: on('html'),
+      computed: on('computed'),
+      attributes: on('attrs'),
+      selector: on('xpath'),
+      xpath: on('xpath'),
+      framework: on('framework'),
+      component: on('framework'),
+      file: on('framework'),
+      usedAt: on('framework'),
+      rect: true,
+      docRect: true,
+    };
   };
 
   ctx.dFoot = el('div', { class: 'dbg-dialog-foot' });
@@ -639,7 +659,7 @@ export function createDbgLauncher(url, opts) {
       };
       var _frameId = (ctx.currentFrameId || ctx.T_HOST);
       if (_pl.selector && typeof ctx.execInPage === 'function') {
-        try { ctx.execInPage('DOM.querySelector', { selector: _pl.selector, pick: 1, html: 1 }, _frameId).then(function (r) {
+        try { ctx.execInPage('DOM.querySelector', { selector: _pl.selector, pick: 0, html: 1 }, _frameId).then(function (r) {
           var full = (r && r.ok && r.result) ? r.result : null;
           if (full && full.tag) { full.include = _pl.include; if (!full.framework && _pl.framework) full.framework = _pl.framework; ask(full); }
           else ask(_pl);
