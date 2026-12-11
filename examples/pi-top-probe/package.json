@@ -1,0 +1,16 @@
+{
+  "name": "pi-top-probe",
+  "version": "0.0.1",
+  "private": true,
+  "type": "module",
+  "pi": {
+    "extensions": [
+      "./index.ts"
+    ]
+  },
+  "description": "An htop-shaped dashboard in one ANSI panel: box drawing, block bars, sparkline, per-core rows, a process table, live repaint",
+  "peerDependencies": {
+    "@earendil-works/pi-coding-agent": "*",
+    "@earendil-works/pi-tui": "*"
+  }
+}

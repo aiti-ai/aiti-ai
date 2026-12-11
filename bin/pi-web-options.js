@@ -30,14 +30,42 @@ function normalizePort(value) {
 }
 
 // Subcommands and their own options. Matched only as the first argument, so a
-// bare `pi-web [options]` still starts the server.
+// bare `pi-web [options]` still starts the server. `start` is not listed here:
+// it takes the full launch options and is handled before this table. `pi` is not
+// listed either: everything after it belongs to pi itself (see parseCommandLine).
 const COMMAND_OPTIONS = {
   version: {},
   status: {},
   stop: { port: { type: "string", short: "p" } },
   open: { port: { type: "string", short: "p" } },
-  update: { check: { type: "boolean" } },
+  update: {
+    check: { type: "boolean" },
+    download: { type: "boolean" },
+    commit: { type: "boolean" },
+    rollback: { type: "boolean" },
+    "prefetch-status": { type: "boolean" },
+    clean: { type: "boolean" },
+    json: { type: "boolean" },
+    wait: { type: "boolean" },
+    to: { type: "string" },
+    keep: { type: "string" },
+    ref: { type: "string" },
+    build: { type: "string" },
+    registry: { type: "string" },
+    "no-smoke": { type: "boolean" },
+    "pkg-dir": { type: "string" },
+  },
 };
+
+// --keep <n>: how many previous installs --clean keeps (0 = none).
+function normalizeKeep(value) {
+  if (typeof value !== "string" || !/^\d+$/.test(value)) {
+    throw new Error("--keep must be a non-negative integer.");
+  }
+  const keep = Number(value);
+  if (!Number.isSafeInteger(keep)) throw new Error("--keep must be a non-negative integer.");
+  return keep;
+}
 
 function getHelpText() {
   return `Usage: pi-web [command] [options]
@@ -45,11 +73,27 @@ function getHelpText() {
 Start the Pi Web UI server, or run one of the commands below.
 
 Commands:
+  start [options]            Start the server (same as running pi-web with no command)
   version                    Print the installed Pi Web version (also -v, --version)
   status                     List running Pi Web servers
   stop [--port <port>]       Stop a running server
   open [--port <port>]       Open a running server in the browser
-  update [--check]           Update a global npm install to the latest version
+  update [--check]           Self-update via the install channel (npm global / release archive / git)
+  update --download          Prefetch an update while the server keeps serving
+         [--to <version>]      Prefetch this exact release instead of the current channel
+         [--registry <url>]    npm installs: registry override (default: npm config get registry)
+         [--ref <git-ref>]     Git checkouts: target ref (default: origin/main)
+         [--build <command>]   Git checkouts: build command (default: npm run build)
+         [--no-smoke]          Git checkouts: skip the throwaway boot of the staged build
+         [--wait]              Wait for a prefetch that is already running
+  update --commit            Apply the prefetched update (the server must be stopped)
+  update --rollback          Point the launcher back at the previous install
+  update --prefetch-status   Show the prefetched update state
+  update --clean [--keep N]  Remove staged downloads and old installs (default: keep 1)
+  update --json              Print one machine-readable result line on stdout
+  pi [args...]               Run the pi CLI bundled with this installation (TUI, same version as the
+                             web app; auto-starts the pi-web bridge, /web attach)
+  wrapper --config <file>    (internal) Host a detachable agent process for this installation
 
 Options:
   -p, --port <port>          Server port (default: 30141, or PORT)
@@ -58,6 +102,7 @@ Options:
   -h, --help                 Show this help message and exit
 
 Environment:
+  PI_WEB_PI_CLI              pi CLI to run for "pi-web pi" (default: the one bundled with this installation)
   PORT                       Default port when --port is omitted
   PI_WEB_HOSTNAME            Default hostname when --hostname is omitted
   PI_WEB_NO_OPEN             Set to 1/true/yes/on to disable browser open
@@ -83,6 +128,17 @@ function toParseError(error) {
 function parseCommandLine(args = process.argv.slice(2), env = process.env) {
   const first = args[0];
   const command = first === "-v" || first === "--version" ? "version" : first;
+  // Explicit `pi-web start` is the same launch as a bare `pi-web`, and accepts
+  // the same options — documentation and update guides spell it out this way.
+  if (command === "start") {
+    return { command, ...parseLaunchOptions(args.slice(1), env) };
+  }
+  if (command === "pi") {
+    // Everything after `pi` goes to pi untouched: flags (`--help`, `--model`),
+    // `pi install …` style subcommands and a positional prompt all mean what pi
+    // says they mean. Parsing here would answer `pi-web pi --help` with our help.
+    return { command, help: false, args: args.slice(1) };
+  }
   if (!Object.hasOwn(COMMAND_OPTIONS, command)) {
     return { command: "start", ...parseLaunchOptions(args, env) };
   }
@@ -104,6 +160,20 @@ function parseCommandLine(args = process.argv.slice(2), env = process.env) {
     help: false,
     port: values.port === undefined ? undefined : normalizePort(values.port),
     check: values.check === true,
+    download: values.download === true,
+    commit: values.commit === true,
+    rollback: values.rollback === true,
+    prefetchStatus: values["prefetch-status"] === true,
+    clean: values.clean === true,
+    json: values.json === true,
+    wait: values.wait === true,
+    to: values.to,
+    keep: values.keep === undefined ? undefined : normalizeKeep(values.keep),
+    ref: values.ref,
+    build: values.build,
+    registry: values.registry,
+    smoke: values["no-smoke"] !== true,
+    pkgDir: values["pkg-dir"],
   };
 }
 

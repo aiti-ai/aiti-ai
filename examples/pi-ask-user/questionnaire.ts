@@ -3,7 +3,7 @@
 
 import type { Theme } from "@earendil-works/pi-coding-agent";
 import { type Component, Input, Key, matchesKey, truncateToWidth, visibleWidth, wrapTextWithAnsi } from "@earendil-works/pi-tui";
-import { type Answer, normalizeAnswers, type Question } from "./answers";
+import { type Answer, normalizeAnswers, type Question } from "./answers.ts";
 
 const OTHER = "Other";
 

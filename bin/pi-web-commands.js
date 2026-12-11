@@ -22,7 +22,7 @@ function getPackageVersion(pkgDir = path.join(__dirname, "..")) {
 }
 
 function killWindowsProcessTree(pid) {
-  const result = spawnSync("taskkill", ["/pid", String(pid), "/T", "/F"], { encoding: "utf8" });
+  const result = spawnSync("taskkill", ["/pid", String(pid), "/T", "/F"], { encoding: "utf8", windowsHide: true });
   if (result.error) throw result.error;
   if (result.status !== 0) throw new Error((result.stderr || result.stdout || `taskkill exited ${result.status}`).trim());
 }
@@ -71,6 +71,9 @@ async function runCommand(options, {
   log = console.log,
   error = console.error,
 } = {}) {
+  // A staged updater copy (see pi-web-update.js) runs from a temporary directory:
+  // --pkg-dir points it at the installation it must act on.
+  if (typeof options.pkgDir === "string" && options.pkgDir) pkgDir = options.pkgDir;
   const list = () => records.listRunRecords(runDir, { isAnswering, isOurs });
   switch (options.command) {
     case "version":
@@ -102,6 +105,19 @@ async function runCommand(options, {
     case "update":
       return runUpdate({
         check: options.check,
+        download: options.download,
+        commit: options.commit,
+        rollback: options.rollback,
+        prefetchStatus: options.prefetchStatus,
+        clean: options.clean,
+        json: options.json,
+        wait: options.wait,
+        to: options.to,
+        keep: options.keep,
+        ref: options.ref,
+        build: options.build,
+        registry: options.registry,
+        smoke: options.smoke,
         currentVersion: getPackageVersion(pkgDir),
         pkgDir,
         listRecords: list,

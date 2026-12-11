@@ -8,7 +8,34 @@ import {
   isApiRequestAllowed,
   isApiRequestHostAllowed,
 } from "@/lib/request-security";
-import { pageFramingHeaders } from "@/lib/frame-ancestors";
+import { pageFramingHeaders, originMayFrame, registerFrameAncestor } from "@/lib/frame-ancestors";
+import { externalOrigin } from "@/lib/request-origin";
+
+// The service-tunnels middleware hook registers the origin of every vhost it serves through this
+// global. instrumentation normally installs the persisting version at boot; a middleware hot reload
+// (dev) can run before that module is reloaded, so make sure a registrar exists here too — it shares
+// the same globalThis set, and the register-only fallback is enough for the running process.
+{
+  const g = globalThis as Record<string, unknown>;
+  if (typeof g.__piWebAllowFrameAncestor !== "function") {
+    g.__piWebAllowFrameAncestor = (source: string, ttlMs?: number | null) => registerFrameAncestor(source, ttlMs ?? null);
+  }
+}
+
+/** The only path any origin may frame (proxy.ts relaxes frame-ancestors for it). */
+const FRAME_CHECK_PATH = "/frame-check";
+
+/** Trailing-slash-insensitive page key. `skipTrailingSlashRedirect` means Next never normalizes
+ *  `/frame-check/` for us, and an exact comparison missed it: the guide page then fell through to
+ *  the unauthorised-frame branch, which redirected to itself with a longer `redirect` param on every
+ *  hop — an endless loop whose Location header eventually made nginx answer 502. */
+function pageKey(pathname: string): string {
+  const trimmed = pathname.replace(/\/+$/, "");
+  return trimmed === "" ? "/" : trimmed;
+}
+
+/** Longest `redirect` param the guide echoes back (a malformed or looping caller must not grow it). */
+const MAX_REDIRECT_PARAM = 2048;
 import {
   isValidWebSessionToken,
   isValidBasicAuthorization,
@@ -30,20 +57,145 @@ function isApiPath(pathname: string): boolean {
   return pathname === "/api" || pathname.startsWith("/api/");
 }
 
-export function proxy(request: NextRequest) {
-  const response = routeRequest(request);
+/**
+ * pi-web security gate (service tunnels have been extracted into an extension).
+ *
+ * pi-web's own traffic passes the DNS-rebinding / password gate. Service
+ * virtual hosts (`<port>[-<label>].<domain>`) and the allowlocal direct-access
+ * gate are handled by the service-tunnels EXTENSION's middleware hook (called
+ * below, before the core gates): its vhost/proxy/auth decisions run in-process
+ * against the library instance shared on globalThis (created by the extension
+ * at startup). Unhandled requests fall through to the core gates here.
+ */
+
+// Extension middleware hooks (registry lives on globalThis, created by the
+// app server in instrumentation — the middleware bundle never imports
+// extension code). Extensions own their host/path namespaces; unhandled
+// requests fall through to the core gates. A throwing hook is fail-closed.
+
+export async function proxy(request: NextRequest) {
+  const basePath = request.nextUrl.basePath || "";
+  const pathname = request.nextUrl.pathname;
+
+  // Embedder self-service redirect: `<piWeb>/?allow=<origin>` — the link the launcher offers when
+  // its AI window cannot load because frame-ancestors refuses the embedding page. Bounce it to the
+  // allow endpoint in the TOP window (a framed page cannot navigate here on its own, so opening the
+  // link is the user's confirmation). See lib/frame-ancestors.ts + the allow route.
+  const allowOrigin = request.nextUrl.searchParams.get("allow");
+  if (allowOrigin && !isApiPath(pathname)) {
+    const target = request.nextUrl.clone();
+    target.pathname = "/allow";
+    target.search = `?origin=${encodeURIComponent(allowOrigin)}`;
+    target.hash = "";
+    const response = NextResponse.redirect(target);
+    for (const [key, value] of pageFramingHeaders()) response.headers.set(key, value);
+    return response;
+  }
+
+  // /frame-check is the ONLY page any origin may frame: it explains that the embedding page is not
+  // allowed and offers the one-click confirmation link. Everything else keeps the strict policy.
+  if (pageKey(pathname) === FRAME_CHECK_PATH) {
+    const response = await routeRequest(request);
+    response.headers.set("Content-Security-Policy", "frame-ancestors *");
+    response.headers.delete("X-Frame-Options");
+    return response;
+  }
+
+  // Unauthorised frame: answer with the guidance page instead of the real page, so the user sees an
+  // explanation and the allow link rather than Chrome's blank frame-ancestors refusal. We do not
+  // widen the policy — the real page is simply not sent to a page that may not embed Pi Web.
+  //
+  // A framed navigation is normally flagged by Sec-Fetch-Dest, but Pi Web's service worker
+  // re-issues navigations itself and the browser drops every Sec-Fetch-* header on that request;
+  // sw.js then marks the frame with x-pi-web-frame-destination. Both mean "a page is framing
+  // this navigation" (a forged header only gets the guide, never the page).
+  const framedNavigation = request.headers.get("sec-fetch-dest") === "iframe"
+    || request.headers.get("x-pi-web-frame-destination") === "iframe";
+  if (!isApiPath(pathname) && framedNavigation) {
+    let embedder = "";
+    try {
+      const referer = request.headers.get("referer");
+      embedder = referer ? new URL(referer).origin : "";
+    } catch { /* opaque/invalid referer → treated as unknown, falls through to the CSP gate */ }
+    const selfOrigin = externalOrigin(request.headers, request.nextUrl.origin);
+    if (embedder && embedder !== selfOrigin && !originMayFrame(embedder)) {
+      // The guide navigates back here once the embedder is allowed. The path is the app-relative one
+      // (nextUrl.pathname already has the basePath stripped), so the guide stays inside its own
+      // sub-path deployment, and a looping or oversized value is dropped instead of echoed.
+      const appPath = pathname + request.nextUrl.search;
+      const back = appPath.length <= MAX_REDIRECT_PARAM && pageKey(pathname) !== FRAME_CHECK_PATH
+        ? appPath
+        : "/";
+      const target = request.nextUrl.clone();
+      target.pathname = FRAME_CHECK_PATH;
+      target.search = `?redirect=${encodeURIComponent(back)}&from=${encodeURIComponent(embedder)}`;
+      target.hash = "";
+      const response = NextResponse.redirect(target);
+      // The redirect itself is a frame navigation: name the parent so it is not blocked midway.
+      response.headers.set("Content-Security-Policy", "frame-ancestors *");
+      return response;
+    }
+  }
+
+  const response = await routeRequest(request);
   // Every page answer, the redirects and refusals included, says who may
   // frame it; see lib/frame-ancestors.ts. API answers are not pages.
-  if (!isApiPath(request.nextUrl.pathname)) {
+  if (!isApiPath(pathname)) {
     for (const [key, value] of pageFramingHeaders()) response.headers.set(key, value);
   }
   return response;
 }
 
-function routeRequest(request: NextRequest): NextResponse {
+async function routeRequest(request: NextRequest): Promise<Response> {
+  // Extension middleware hooks: extensions (service-tunnels service vhosts +
+  // allowlocal gate, aiti-ui-env VNC/RDP-on-web rewrites, …) own their
+  // host/path namespaces. Run before the core security gates below; unhandled
+  // requests fall through. A throwing hook is fail-closed.
+  // NOTE: restored after the 2026-10-10 v0.11.0 merge (888e29d0) dropped this
+  // aiti-fork hook — without it extension middleware (VNC/RDP-on-web proxy,
+  // tunnel vhosts) silently no-ops and their paths 404.
+  const extRegistry = globalThis.__piWebExt;
+  if (extRegistry) {
+    try {
+      const extRes = await extRegistry.middleware(request);
+      if (extRes.handled) return extRes.response;
+    } catch (err) {
+      console.error("[pi-web] extension middleware failed:", err);
+      return new NextResponse("extension middleware error", {
+        status: 403,
+        headers: { "cache-control": "no-store" },
+      });
+    }
+  }
+
   const isApiRequest = isApiPath(request.nextUrl.pathname);
+
+  // Public, side-effect-free surface for the embed guide: the page any origin may frame and the
+  // boolean status it polls. Neither carries data, and both must work WITHOUT a session — a
+  // cross-site iframe may not carry the session cookie, and showing a login form inside the guide
+  // would hide the explanation the user needs. Everything else (including /allow and the allow
+  // POST) keeps the normal authentication gate.
+  if (pageKey(request.nextUrl.pathname) === FRAME_CHECK_PATH || request.nextUrl.pathname === "/api/frame-ancestors/status") {
+    return NextResponse.next();
+  }
+  // Extension static assets (/api/extensions/<id>/<file>.<js|html|...>): script/img tags
+  // load them no-cors; with no Origin (or Origin: null) the default gate would 403 —
+  // static assets are public build artifacts (no sensitive data), so allow them;
+  // extension APIs (claim/sse/mcp etc., data-bearing) keep the gate (allowed via the
+  // API_ALLOW_ORIGINS config + secret credentials).
+  // Public APIs declared by extensions (publicApi, such as the suffix-less
+  // meter-version endpoint exposed by the service-tunnels extension) are allowed too.
+  const extApiMatch = isApiRequest
+    ? request.nextUrl.pathname.match(/^\/api\/extensions\/([^/]+)\/(.+)$/)
+    : null;
+  const isPublicApi = !!(extApiMatch
+    && typeof (globalThis as unknown as { __piWebExtIsPublicApi?: (extId: string, apiPath: string) => boolean }).__piWebExtIsPublicApi === "function"
+    && (globalThis as unknown as { __piWebExtIsPublicApi: (extId: string, apiPath: string) => boolean }).__piWebExtIsPublicApi(extApiMatch[1], extApiMatch[2]));
+  const isStaticAsset = isApiRequest
+    && (/^\/api\/extensions\/[^/]+\/[^/]+\.(js|mjs|html|css|json|map)$/.test(request.nextUrl.pathname)
+      || isPublicApi);
   const isTrustedRequest = isApiRequest
-    ? isApiRequestAllowed(request)
+    ? (isStaticAsset || isApiRequestAllowed(request))
     : isApiRequestHostAllowed(request);
 
   if (!isTrustedRequest) {
@@ -53,10 +205,14 @@ function routeRequest(request: NextRequest): NextResponse {
     return NextResponse.json({ error: "Untrusted API request" }, { status: 403 });
   }
 
+  // basePath awareness: middleware's nextUrl.pathname already has the basePath stripped
+  // (e.g. under a /dev deployment pathname=/login, basePath=/dev), so redirect targets
+  // must manually re-add the prefix — otherwise subpath deployments would 404.
+  const base = request.nextUrl.basePath || "";
   const password = process.env.PI_WEB_PASSWORD;
   if (!isWebPasswordEnabled(password)) {
     if (request.nextUrl.pathname === "/login") {
-      return NextResponse.redirect(new URL("/", request.url));
+      return NextResponse.redirect(new URL(`${base}/`, request.url));
     }
     return NextResponse.next();
   }
@@ -77,14 +233,14 @@ function routeRequest(request: NextRequest): NextResponse {
   }
   if (request.nextUrl.pathname === "/login") {
     return authenticated
-      ? NextResponse.redirect(new URL("/", request.url))
+      ? NextResponse.redirect(new URL(`${base}/`, request.url))
       : NextResponse.next();
   }
   if (request.nextUrl.pathname === "/api/web-auth") return NextResponse.next();
 
   if (!authenticated) {
     if (!isApiRequest) {
-      const loginUrl = new URL("/login", request.url);
+      const loginUrl = new URL(`${base}/login`, request.url);
       if (request.nextUrl.search) {
         loginUrl.searchParams.set("next", `${request.nextUrl.pathname}${request.nextUrl.search}`);
       }
@@ -102,4 +258,7 @@ function routeRequest(request: NextRequest): NextResponse {
   return NextResponse.next();
 }
 
-export const config = { matcher: ["/", "/login", "/api/:path*"] };
+// No matcher: the proxy must see every request so extension middleware hooks
+// (service vhosts, tunnel-domain mapping) are intercepted before the gates.
+// Non-matching hosts return NextResponse.next() immediately from the ext hook
+// chain, so pi-web's own traffic is unaffected apart from the security gate.

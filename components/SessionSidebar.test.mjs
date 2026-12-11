@@ -299,7 +299,7 @@ test("below the sessions the section's header row holds the files' keys in the f
   // classic scrollbar, Chromium's 10px) and the gap before the keys; the
   // toggle's content in Chromium's 11px system font (its 5px on either
   // side, the 12px chevron, a 3px gap, the label, then a 3px gap and the
-  // count): "Files" 34px, "文件" 24px, "· 123" 26px, "· 2" 14px.
+  // count): "Files" 34px, "文件" 24px, "· 123" 26px, "· 2" 14px. cjk-ok
   const [scrollbar] = px(globalStyles.slice(globalStyles.indexOf("::-webkit-scrollbar {")), "width");
   const right = filesInsetRight(scrollbar);
   const [, , , left] = px(sidebarRule(".sidebar-files-section"), "padding");
@@ -315,7 +315,7 @@ test("below the sessions the section's header row holds the files' keys in the f
   };
   // At the default 260px the toggle keeps all of its content, the keys
   // wider than at their minimum: about 21px beside "Files · 123", 24px
-  // beside "文件 · 2".
+  // beside "文件 · 2". cjk-ok
   const filesCount = fit(SIDEBAR_DEFAULT_WIDTH, content(34, 26));
   assert.ok(filesCount.key > keyMin && filesCount.toggle >= content(34, 26), `"Files · 123" leaves ${filesCount.key}px keys`);
   assert.ok(fit(SIDEBAR_DEFAULT_WIDTH, content(24, 14)).key >= 24);

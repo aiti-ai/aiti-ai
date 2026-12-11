@@ -6,7 +6,11 @@ const MAX_PATH_LENGTH = 500;
 /** Mid-typing prefixes name no directory yet; without entries that is not an error. */
 const UNLISTABLE_CODE = new Set(["ENOENT", "ENOTDIR", "EACCES", "EPERM", "ELOOP", "ENAMETOOLONG"]);
 
-// GET /api/file-index/browse?cwd=/abs/path&path=../other/src
+// GET /api/file-index/browse?cwd=/abs/path&path=../other/src — the query-string form is kept
+// for existing callers; cwd/path are also accepted via a POST JSON body (same path, same
+// semantics). Absolute paths never land in URLs (access logs/proxy logs), so new code must
+// use POST.
+//
 // The project index holds only the cwd's files; this lists one directory
 // outside it, for the @ menu: file and folder names under the typed prefix,
 // capped at PATH_LISTING_LIMIT (`truncated`). Reading one still goes through
@@ -14,11 +18,26 @@ const UNLISTABLE_CODE = new Set(["ENOENT", "ENOTDIR", "EACCES", "EPERM", "ELOOP"
 // lists any readable directory, with no allow-list — the user names the path,
 // the menu never wanders on its own — and, unlike it, names files too.
 export async function GET(req: NextRequest) {
-  const cwd = req.nextUrl.searchParams.get("cwd") ?? "";
+  return handleBrowse(req.nextUrl.searchParams.get("cwd") ?? "", req.nextUrl.searchParams.get("path") ?? "");
+}
+
+export async function POST(req: NextRequest) {
+  let cwd = "";
+  let path = "";
+  try {
+    const body = (await req.json()) as { cwd?: unknown; path?: unknown };
+    cwd = typeof body.cwd === "string" ? body.cwd : "";
+    path = typeof body.path === "string" ? body.path : "";
+  } catch {
+    return NextResponse.json({ error: "Invalid JSON body" }, { status: 400 });
+  }
+  return handleBrowse(cwd, path);
+}
+
+async function handleBrowse(cwd: string, raw: string) {
   if (!cwd || (!cwd.startsWith("/") && !isWindowsAbsolutePath(cwd))) {
     return NextResponse.json({ error: "cwd must be an absolute path" }, { status: 400 });
   }
-  const raw = req.nextUrl.searchParams.get("path") ?? "";
   if (!raw) {
     return NextResponse.json({ error: "path is required" }, { status: 400 });
   }

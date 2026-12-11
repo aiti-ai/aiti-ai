@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { apiUrl } from "@/lib/base-path";
 
 const NO_CARDS: ReadonlySet<string> = new Set();
 
@@ -16,7 +17,7 @@ export function useWebCards(sessionId: string | undefined, cwd: string | undefin
     const requestKey = `${sessionId}\u0000${cwd}`;
     const controller = new AbortController();
     const params = new URLSearchParams({ session: sessionId, cwd });
-    fetch(`/api/web-plugins?${params}`, { cache: "no-store", signal: controller.signal })
+    fetch(apiUrl(`/api/web-plugins?${params}`), { cache: "no-store", signal: controller.signal })
       .then((response) => response.ok ? response.json() as Promise<{ cards?: unknown }> : { cards: [] })
       .then((body) => {
         const names = Array.isArray(body.cards) ? body.cards.filter((name): name is string => typeof name === "string") : [];

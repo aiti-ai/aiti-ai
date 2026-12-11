@@ -1,6 +1,7 @@
 import { constants } from "node:fs";
 import { lstat, open } from "node:fs/promises";
-import { basename, dirname, resolve } from "node:path";
+import { tmpdir } from "node:os";
+import { basename, dirname, resolve, sep } from "node:path";
 
 export const MAX_INLINE_BASH_OUTPUT_BYTES = 5 * 1024 * 1024;
 
@@ -11,12 +12,28 @@ export function resolveBashOutputPath(filePath: string, tempRoot: string): strin
   return resolvedPath;
 }
 
+/**
+ * Bash output only ever lives under the system temp root; the route's tighter
+ * check (direct child of the temp dir, pi-bash-*.log name) runs first. Bounds
+ * every sink here to that root.
+ */
+function resolveWithinTempRoot(filePath: string): string {
+  if (filePath.includes("\0")) throw new Error("Bash output path is outside the temp directory");
+  const resolved = resolve(filePath);
+  const tempRoot = resolve(tmpdir());
+  if (resolved !== tempRoot && !resolved.startsWith(tempRoot + sep)) {
+    throw new Error("Bash output path is outside the temp directory");
+  }
+  return resolved;
+}
+
 export async function openRegularFileNoFollow(filePath: string) {
-  const pathInfo = await lstat(filePath);
+  const boundedPath = resolveWithinTempRoot(filePath);
+  const pathInfo = await lstat(boundedPath);
   if (!pathInfo.isFile()) throw new Error("Bash output path is not a regular file");
 
   const noFollow = typeof constants.O_NOFOLLOW === "number" ? constants.O_NOFOLLOW : 0;
-  const handle = await open(filePath, constants.O_RDONLY | noFollow);
+  const handle = await open(boundedPath, constants.O_RDONLY | noFollow);
   try {
     const fileInfo = await handle.stat();
     if (!fileInfo.isFile()) throw new Error("Bash output path is not a regular file");

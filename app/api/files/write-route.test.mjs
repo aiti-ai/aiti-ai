@@ -36,20 +36,25 @@ function params(encoded) {
 }
 
 async function read(target) {
-  const encoded = encodeFilePathForApi(target);
-  const response = await GET(new NextRequest(`http://localhost/api/files/${encoded}?type=read`, {
-    headers: { host: "localhost" },
-  }), params(encoded));
-  return response.json();
+  // [fork] the file path travels in the POST body (design contract: paths never enter URLs),
+  // through the same /api/files/get pipeline the page reads files with.
+  const response = await POST(new NextRequest("http://localhost/api/files/get", {
+    method: "POST",
+    headers: { host: "localhost", "content-type": "application/json" },
+    body: JSON.stringify({ path: target, type: "read" }),
+  }), params("get"));
+  const data = await response.json();
+  if (process.env.WRITE_ROUTE_DEBUG) console.log("[read]", response.status, JSON.stringify(data).slice(0, 300));
+  return data;
 }
 
 async function write(target, body) {
-  const encoded = encodeFilePathForApi(target);
-  const response = await POST(new NextRequest(`http://localhost/api/files/${encoded}?type=write`, {
+  // [fork] body channel: POST /write { path, text, base }.
+  const response = await POST(new NextRequest("http://localhost/api/files/write", {
     method: "POST",
     headers: { host: "localhost", "content-type": "application/json" },
-    body: JSON.stringify(body),
-  }), params(encoded));
+    body: JSON.stringify({ path: target, ...body }),
+  }), params("write"));
   return { status: response.status, data: await response.json() };
 }
 

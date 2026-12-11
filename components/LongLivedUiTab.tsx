@@ -4,10 +4,10 @@ import { useLayoutEffect, useEffect, useRef, useState, useSyncExternalStore } fr
 import { normalizeCustomPanelLines, stripAnsi } from "@/lib/ansi";
 import { longLivedUiLabel, type LongLivedUiFeed, type LongLivedUiRequest } from "@/lib/long-lived-ui-feed";
 import { applyTerminalModifiers, terminalExtraKeySequence, type TerminalExtraKey } from "@/lib/terminal-extra-keys";
-import { AnsiText } from "./AnsiText";
-import { CustomUiKeyInput } from "./CustomUiKeyInput";
-import { PluginUiCard, showsPluginUiCard } from "./PluginUiCard";
-import { TerminalExtraKeys, useTerminalExtraKeysVisible, useTerminalModifiers } from "./TerminalExtraKeys";
+import { AnsiText } from "./AnsiText.tsx";
+import { CustomUiKeyInput } from "./CustomUiKeyInput.tsx";
+import { PluginUiCard, showsPluginUiCard } from "./PluginUiCard.tsx";
+import { TerminalExtraKeys, useTerminalExtraKeysVisible, useTerminalModifiers } from "./TerminalExtraKeys.tsx";
 
 /** The largest and smallest font a long-lived UI is drawn in when it shrinks to fit. */
 const FONT_PX = 13;
