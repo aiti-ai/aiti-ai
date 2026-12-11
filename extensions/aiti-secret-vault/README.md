@@ -5,8 +5,8 @@ Web management surface for the encrypted vault owned by the pi package
 
 - Toolbar key icon → dialog with two tabs:
   - **Vault**: weak-password warning on add/rotate (dictionary/short/low-entropy), weak-entry count and per-row `⚠` badge; entries (alias / scope / description / tags / version / last use), add or rotate
-    (value field is write-only), reveal (display + copy), delete (two-step), lock/unlock,
-    unlock-mode switch (keyfile ↔ OS keychain, re-encrypts with a fresh key).
+    (value field is write-only), reveal (display + copy), delete (two-step), and a bottom-left icon bar for
+    lock/unlock, refresh and the unlock-mode switch (keyfile ↔ OS keychain, re-encrypts with a fresh key).
     Each row prints its masked token under the alias and the search box matches alias / description / tag /
     scope / **token**, so a `rsec_<hash8>` copied from a chat leads straight to its alias.
   - **Sessions**: zero-value records written by the pi extension (session id, cwd, landing mode,
