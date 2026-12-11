@@ -59,8 +59,8 @@ Linux can run several independent Xvfb screens at once. The default screen keeps
 behavior; extra screens come from a pool (`UI_ENV_DISPLAY_POOL`, default `200-207`, at most
 `UI_ENV_MAX_DISPLAYS` = 4) and each gets its own VNC instance on random ports.
 
-- **Panel**: the display-pool card lists every screen, its VNC ports and lease, and can create
-  or stop a screen.
+- **Panel**: the “Virtual displays” tree lists every screen (default first), its VNC ports and
+  lease, and can start, open VNC or stop each child; no separate pool card.
 - **CLI**: `ui-env displays`, `eval "$(ui-env env --display 200)"`, `ui-env run --display 200 -- <cmd>`.
 - **One process, one screen** (MCP / tests): `~/.pi/bin/ui-env-wrap --display auto -- <cmd>`.
   It acquires a display for the child, starts VNC, forwards stdio and releases the lease on exit.
