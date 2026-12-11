@@ -210,6 +210,18 @@ export function previewKeybindings(user: UserBindingDeclaration[]): ResolvedBind
 }
 
 /**
+ * The chords a command ships with (core + manifest + runtime defaults, the user
+ * layer excluded). The manager needs these to write a removal entry when the
+ * user moves an action to another key — asking the host avoids depending on
+ * when the panel happened to render its snapshot.
+ */
+export function keybindingDefaults(command: string): string[] {
+  const { core, ext, runtime } = state.sources;
+  const resolved = resolveKeybindings(state.platform, { core, ext, runtime }).bindings;
+  return [...new Set(resolved.filter((binding) => binding.command === command).map((binding) => binding.signature))];
+}
+
+/**
  * The bindings that are live right now: their `when` holds, their owner may bind
  * them and their action exists. The cheat sheet lists exactly this.
  */

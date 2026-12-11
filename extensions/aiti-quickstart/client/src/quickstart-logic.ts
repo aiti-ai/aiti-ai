@@ -325,3 +325,39 @@ export function assembleExampleChips(params: {
   const fill = poolShuffled.slice(0, Math.max(0, max - usable.length)).map(builtinChip);
   return [...usable, ...fill];
 }
+
+/** One row of the welcome page's shortcuts card: a key pill and its words. */
+export interface ShortcutRow {
+  key: string;
+  /** The pill text ("Ctrl+Shift+M", "Enter", "…"). */
+  kbd: string;
+  desc: string;
+  /** Present on rows that are buttons: the action id the click runs. */
+  runs?: string;
+}
+
+/**
+ * The card's rows in display order. The two registry-driven rows are appended
+ * only when they can actually work: the model row needs a live chord (no
+ * binding → the card does not promise a key), the "more" row needs the manager
+ * action to exist (the shortcut extension may be disabled).
+ */
+export function buildShortcutRows(input: {
+  base: ShortcutRow[];
+  /** Live label of `composer.openModelSelector`, or null when unbound. */
+  modelLabel?: string | null;
+  modelDesc: string;
+  /** Live label of the manager action's own… none: the pill is "…". */
+  moreDesc?: string;
+  moreRuns?: string;
+  canManage?: boolean;
+}): ShortcutRow[] {
+  const rows = [...input.base];
+  if (input.modelLabel) {
+    rows.push({ key: "qs.sc.model", kbd: input.modelLabel, desc: input.modelDesc });
+  }
+  if (input.canManage && input.moreDesc && input.moreRuns) {
+    rows.push({ key: "qs.sc.more", kbd: "…", desc: input.moreDesc, runs: input.moreRuns });
+  }
+  return rows;
+}
