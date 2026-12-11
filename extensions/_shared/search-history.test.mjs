@@ -2,14 +2,13 @@
  * search-history tests — the local store (projects + global), the KV mapping and the
  * Up/Down walk of the folder search box.
  *
- * Run: node --test extensions/aiti-folder/client/src/search-history.test.mjs
+ * Run: node --test extensions/_shared/search-history.test.mjs
  * (node 24 native TS strip-types imports the neighbouring .ts directly)
  */
 import assert from "node:assert/strict";
 import test from "node:test";
 
 const {
-  SEARCH_HISTORY_KEY,
   SEARCH_HISTORY_MAX,
   SEARCH_HISTORY_VISIBLE_MAX,
   readSearchHistoryStore,
@@ -25,25 +24,27 @@ const {
   stepSearchHistory,
 } = await import("./search-history.ts");
 
+const STORAGE_KEY = "test.search-history";
+
 function memoryStorage(seed) {
-  const map = new Map(seed === undefined ? [] : [[SEARCH_HISTORY_KEY, JSON.stringify(seed)]]);
+  const map = new Map(seed === undefined ? [] : [[STORAGE_KEY, JSON.stringify(seed)]]);
   return {
     getItem: (k) => (map.has(k) ? map.get(k) : null),
     setItem: (k, v) => map.set(k, v),
-    raw: () => map.get(SEARCH_HISTORY_KEY),
+    raw: () => map.get(STORAGE_KEY),
   };
 }
 
 test("the legacy string[] shape reads as the global list", () => {
-  const store = readSearchHistoryStore(memoryStorage(["old", "older"]));
+  const store = readSearchHistoryStore(STORAGE_KEY, memoryStorage(["old", "older"]));
   assert.deepEqual(store, { version: 1, global: ["old", "older"], projects: {} });
   assert.deepEqual(visibleSearchHistory(store, "/p/one"), ["old", "older"]);
 });
 
 test("malformed local data reads as an empty store", () => {
-  assert.deepEqual(readSearchHistoryStore(null), { version: 1, global: [], projects: {} });
+  assert.deepEqual(readSearchHistoryStore(STORAGE_KEY, null), { version: 1, global: [], projects: {} });
   const broken = { getItem: () => "not json", setItem: () => {} };
-  assert.deepEqual(readSearchHistoryStore(broken), { version: 1, global: [], projects: {} });
+  assert.deepEqual(readSearchHistoryStore(STORAGE_KEY, broken), { version: 1, global: [], projects: {} });
 });
 
 test("recording leads both the project list and the global list, and the visible list leads with the project", () => {
@@ -116,8 +117,8 @@ test("KV ops write the global list and this project's list, deleting empty ones"
 test("writing the store round-trips through storage", () => {
   const storage = memoryStorage();
   const store = recordSearchHistory({ version: 1, global: [], projects: {} }, "q", "/p/one");
-  writeSearchHistoryStore(store, storage);
-  assert.deepEqual(readSearchHistoryStore(storage), store);
+  writeSearchHistoryStore(STORAGE_KEY, store, storage);
+  assert.deepEqual(readSearchHistoryStore(STORAGE_KEY, storage), store);
 });
 
 test("Up from the draft walks to the newest query, Down past it restores the draft", () => {
