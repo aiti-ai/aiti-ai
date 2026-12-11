@@ -233,6 +233,7 @@ function renderUiEnvDialog(face?: string) {
   const [vncTab, setVncTab] = useState("own"); // VNC 卡视图：own=扩展实例 | sys=系统 VNC
   const [sysVnc, setSysVnc] = useState<any[] | null>(null);   // 系统 VNC 列表（sys-scan 结果）
   const [sysBusy, setSysBusy] = useState(false);
+  const [displaysOpen, setDisplaysOpen] = useState(true);
 
   async function refresh() {
     try {
@@ -584,6 +585,18 @@ function renderUiEnvDialog(face?: string) {
     });
   }
 
+  async function startPoolDisplay(num: number) {
+    await withBusy("display", async () => {
+      const r = await fetch(api("/api/extensions/aiti-ui-env/headless"), {
+        method: "POST", headers: { "content-type": "application/json" },
+        body: JSON.stringify({ action: "start", num }),
+      });
+      const d = await r.json().catch(() => ({}));
+      if (!r.ok || d.ok === false) throw new Error(d.error || d.hint || "HTTP " + r.status);
+      await refresh();
+    });
+  }
+
   async function stopPoolDisplay(num: number, force = false) {
     await withBusy("display", async () => {
       const r = await fetch(api("/api/extensions/aiti-ui-env/headless"), {
@@ -669,6 +682,7 @@ function renderUiEnvDialog(face?: string) {
   // Linux-only sections rather than flashing the wrong controls on Windows/macOS.
   const platformKnown = Boolean(headless.kind || deps?.os || install.os);
   const linux = platform === "linux" && platformKnown;
+  const displayRows: any[] = Array.isArray(d.displays) ? d.displays : [];
 
   const uienvContent = (
     <>
@@ -757,7 +771,7 @@ function renderUiEnvDialog(face?: string) {
           ) : null}
 
           {/* ── 环境卡 ×2 ── */}
-          <div style={{ display: "grid", gridTemplateColumns: linux ? "repeat(2, minmax(0,1fr))" : "1fr", gap: 8, marginBottom: 8 }}>
+          <div style={{ display: "grid", gridTemplateColumns: "1fr", gap: 8, marginBottom: 8 }}>
             {desktop.kind === "macos" ? envCard(<><Ic size={13} paths={ICONS.monitor} />{" "}{t("Aqua 桌面（控制台会话）")}</>, desktop, desktop.available, [
               [t("会话"), desktop.display + (desktop.consoleUser ? " · " + desktop.consoleUser : "")],
               [t("类型"), "macOS Aqua（WindowServer）"],
@@ -775,98 +789,59 @@ function renderUiEnvDialog(face?: string) {
               [t("分辨率"), fmtRes(desktop.resolution)],
               ["WM", desktop.wm || "—"],
             ])}
-            {linux ? (headless.kind === "macos" ? envCard(<><Ic size={13} paths={ICONS.cloud} />{" "}{t("无头层（屏幕共享 VNC）")}</>, headless, headless.available, [
-              ["VNC server", headless.available ? t("屏幕共享 :5900 在跑") : t("未开启"), headless.available ? C.ok : C.warn],
-              [t("分辨率"), fmtRes(headless.resolution)],
-              [t("说明"), t("GUI 落控制台桌面（mac 无进程隔离）；无头 = 屏幕共享 VNC 远程查看通道")],
-            ], (
-              <div style={{ marginTop: "auto", paddingTop: 6, display: "flex", flexDirection: "column", gap: 6, alignItems: "flex-start" }}>
-                {!headless.available ? (
-                  <button onClick={() => headlessAction("start")} disabled={busy}
-                    title={t("开启屏幕共享（免密 sudo 自动开；否则给手动步骤）")}
-                    style={{ ...btn({ color: "#a5b4fc", border: "1px solid rgba(99,102,241,0.4)", background: "rgba(99,102,241,0.12)" }), cursor: busy ? "wait" : "pointer" }}>
-                    {busyWhat === "headless" ? t("开启中…") : t("▶ 开启屏幕共享")}
-                  </button>
-                ) : (
-                  <span style={{ fontSize: 10, color: C.dim }}>{t("屏幕共享为系统服务：本扩展只桥接不启停（查看走下方 VNC 卡）")}</span>
-                )}
-                {feats.autostart === false ? <span style={{ fontSize: 10, color: C.dim }}>{t("autostart 关：未开启时需手动点上方按钮")}</span> : null}
-              </div>
-            )) : headless.kind === "windows" ? envCard(<><Ic size={13} paths={ICONS.cloud} />{" "}{t("虚拟屏（驱动+VNC）")}</>, headless, headless.available, [
-              [t("虚拟驱动"), headless.wm ? t("已装（") + (headless.driver || headless.wm) + "）" : t("未检测到"), headless.wm ? C.ok : C.warn],
-              // "The port is listening" is not the same as "the screen is viewable": only a
-              // completed RFB handshake (ServerInit) proves a framebuffer exists.
-              ["VNC server", headless.vnc?.session === "ok" ? t(":5900 回环在跑（画面已验）")
-                : headless.vnc?.tcp ? t("端口在听，拿不到画面") : t("未起"),
-              headless.vnc?.session === "ok" ? C.ok : C.warn],
-              [t("说明"), t("GUI 落交互桌面（无进程隔离），虚拟屏 = 无屏可用 + VNC 查看通道")],
-            ]) : envCard(<><Ic size={13} paths={ICONS.cloud} />{" "}{t("无头虚拟屏 ") + (headless.display || ":99")}</>, headless, headless.available, [
-              ["DISPLAY", headless.display],
-              ["WM", [
-                headless.wm ? (headless.wm === "external" ? t("未识别的 WM 在跑") : headless.wm + " " + t("在跑")) : t("无"),
-                d.wm && d.wm.resolved && d.wm.resolved !== d.wm.requested ? `(${String(d.wm.requested)}→${String(d.wm.resolved)})` : "",
-                d.wm && !d.wm.installedChain?.length ? t("（无可用 WM）") : "",
-              ].filter(Boolean).join(" "), (headless.wm || (d.wm && d.wm.resolved)) ? C.ok : C.warn],
-              [t("分辨率"), fmtRes(headless.resolution)],
-              ["VNC TCP", headless.vnc?.tcp ? `:${headless.vnc.tcpPort}` + (headless.vnc.session === "ok" ? t("（画面已验）") : "") : t("未起"),
-                headless.vnc?.tcp ? (headless.vnc.session === "ok" ? C.ok : C.warn) : C.warn],
-              ["VNC web", headless.vnc?.web ? `:${headless.vnc.webPort}` : t("未起"), headless.vnc?.web ? C.ok : C.warn],
-            ], (
-              <div style={{ marginTop: "auto", paddingTop: 6, display: "flex", flexDirection: "column", gap: 6, alignItems: "flex-start" }}>
-                {headless.available ? (
-                  <button onClick={async () => { if (await uiConfirm({ message: t("确定停止虚拟屏？将关闭 VNC 与虚拟桌面上的所有程序（仅虚拟屏，不动真实桌面）。"), danger: true })) headlessAction("stop"); }} disabled={busy}
-                    title={t("停止 Xvfb+openbox+dbus+AT-SPI 及 VNC 实例（仅虚拟屏，不碰真实桌面）")}
-                    style={{ ...btn({ color: "var(--danger, #f87171)", borderColor: "color-mix(in srgb, var(--danger, #ef4444) 45%, transparent)", background: "color-mix(in srgb, var(--danger, #ef4444) 12%, transparent)" }), cursor: busy ? "wait" : "pointer" }}>
-                    {busyWhat === "headless" ? t("停止中…") : t("■ 停止虚拟屏")}
-                  </button>
-                ) : (
-                  <button onClick={() => headlessAction("start")} disabled={busy}
-                    title={t("拉起 Xvfb+openbox+dbus+AT-SPI（幂等，已在跑则直接返回就绪）")}
-                    style={{ ...btn({ color: "#a5b4fc", border: "1px solid rgba(99,102,241,0.4)", background: "rgba(99,102,241,0.12)" }), cursor: busy ? "wait" : "pointer" }}>
-                    {busyWhat === "headless" ? t("启动中…") : t("▶ 启动虚拟屏")}
-                  </button>
-                )}
-                {feats.autostart === false ? <span style={{ fontSize: 10, color: C.dim }}>{t("autostart 关：未启动时需手动点上方按钮启动")}</span> : null}
-              </div>
-            ))) : null}
           </div>
 
-          {/* ── Display pool (Linux): named screens, leases, per-screen VNC ── */}
+          {/* ── Virtual displays (Linux): one tree, one child per screen ── */}
           {linux ? (
             <div style={card({})}>
               <div style={{ display: "flex", alignItems: "center", gap: 6, marginBottom: 8, flexWrap: "wrap" }}>
-                <span style={accentBar("#818cf8")} />
-                <span style={{ fontSize: 12, fontWeight: 700, display: "flex", alignItems: "center", gap: 5 }}><Ic size={13} paths={ICONS.monitor} />{t("虚拟屏池")}</span>
+                <button onClick={() => setDisplaysOpen((v) => !v)} title={t("展开/收起")}
+                  style={{ background: "none", border: "none", color: C.text, cursor: "pointer", padding: 0, display: "inline-flex", alignItems: "center", gap: 5, fontSize: 12, fontWeight: 700 }}>
+                  <span style={{ width: 10, fontSize: 10, color: C.muted }}>{displaysOpen ? "▾" : "▸"}</span>
+                  <Ic size={13} paths={ICONS.cloud} />{t("虚拟屏")}
+                  <span style={chip(C.muted)}>{displayRows.length}</span>
+                </button>
                 <span style={chip(C.muted)}>{(d.multiDisplay?.pool || []).join(", ")}</span>
                 <button style={{ ...btn(), marginLeft: "auto" }} onClick={() => void createPoolDisplay()} disabled={busy}>
                   {busyWhat === "display" ? t("处理中…") : t("+ 新建虚拟屏")}
                 </button>
               </div>
-              {!Array.isArray(d.displays) || d.displays.length === 0 ? (
-                <div style={{ fontSize: 11, color: C.dim, padding: "4px 0" }}>{t("无")}</div>
-              ) : d.displays.map((item: any) => (
-                <div key={item.num} style={{ display: "flex", alignItems: "center", gap: 8, padding: "6px 0", borderBottom: "1px solid " + C.border, flexWrap: "wrap" }}>
-                  <span style={{ fontFamily: C.mono, fontSize: 11, fontWeight: 700, color: item.isDefault ? "#a5b4fc" : C.text }}>{":" + item.num}</span>
-                  {item.isDefault ? <span style={chip("#a5b4fc")}>{t("默认")}</span> : null}
-                  {item.label ? <span style={{ fontSize: 10.5, color: C.muted }}>{item.label}</span> : null}
-                  <span style={chip(item.running ? C.ok : C.dim)}>{item.running ? t("在跑") : t("未启动")}</span>
-                  {item.resolution ? <span style={{ fontSize: 9.5, color: C.dim }}>{fmtRes(item.resolution)}</span> : null}
-                  {item.vnc ? <span style={chip(C.muted)}>{"VNC :" + item.vnc.rfbPort + " / " + item.vnc.webPort}</span> : null}
-                  {item.lease ? <span style={chip(C.warn)}>{"lease" + (item.lease.pid ? " pid " + item.lease.pid : "")}</span> : null}
-                  <span style={{ marginLeft: "auto", display: "flex", gap: 5 }}>
-                    <button style={btn()} onClick={() => void openPoolVnc(Number(item.num))} disabled={busy}>{t("打开")}</button>
-                    {item.running ? (
-                      <button style={{ ...btn(), color: item.lease ? C.dim : C.bad }} disabled={busy || !!item.lease}
-                        title={item.lease ? t("有活租约：先释放租约或强制停止") : ""}
-                        onClick={async () => {
-                          if (item.lease && !(await uiConfirm({ message: t("该屏有活租约，强制停止？"), danger: true }))) return;
-                          await stopPoolDisplay(Number(item.num), !!item.lease);
-                        }}>{t("停止")}</button>
-                    ) : null}
-                  </span>
-                </div>
-              ))}
-              <div style={{ fontSize: 9.5, color: C.dim, marginTop: 6, lineHeight: 1.5 }}>{t("每块屏独立 Xvfb + WM + AT-SPI；「新建」按池号段取下一个空号。VNC 每屏一个实例。") }</div>
+              {displaysOpen ? (
+                displayRows.length === 0 ? (
+                  <div style={{ fontSize: 11, color: C.dim, padding: "4px 0 4px 16px" }}>{t("无")}</div>
+                ) : (
+                  <div style={{ marginLeft: 4, paddingLeft: 12, borderLeft: "1px solid " + C.border }}>
+                    {displayRows.map((item: any, idx: number) => (
+                      <div key={item.num} style={{ display: "flex", alignItems: "center", gap: 7, padding: "6px 0", borderBottom: "1px solid " + C.border, flexWrap: "wrap" }}>
+                        <span style={{ fontFamily: C.mono, fontSize: 11, color: C.dim }}>{idx === displayRows.length - 1 ? "└" : "├"}</span>
+                        <span style={{ fontFamily: C.mono, fontSize: 11, fontWeight: 700, color: item.isDefault ? "#a5b4fc" : C.text }}>{":" + item.num}</span>
+                        {item.isDefault ? <span style={chip("#a5b4fc")}>{t("默认")}</span> : null}
+                        {item.label ? <span style={{ fontSize: 10.5, color: C.muted }}>{item.label}</span> : null}
+                        <span style={chip(item.running ? C.ok : C.dim)}>{item.running ? t("在跑") : t("未启动")}</span>
+                        {item.wm ? <span style={chip(C.muted)}>{item.wm}</span> : null}
+                        {item.atspi ? <span style={chip(C.muted)}>AT-SPI</span> : null}
+                        {item.resolution ? <span style={{ fontSize: 9.5, color: C.dim }}>{fmtRes(item.resolution)}</span> : null}
+                        {item.vnc ? <span style={chip(item.vnc.tcp ? C.ok : C.warn)}>{"VNC :" + item.vnc.rfbPort + " / " + item.vnc.webPort}</span> : null}
+                        {item.lease ? <span style={chip(C.warn)}>{"lease" + (item.lease.pid ? " pid " + item.lease.pid : "")}</span> : null}
+                        <span style={{ marginLeft: "auto", display: "flex", gap: 5 }}>
+                          {item.running ? null : <button style={btn()} onClick={() => void startPoolDisplay(Number(item.num))} disabled={busy}>{t("启动")}</button>}
+                          <button style={btn()} onClick={() => void openPoolVnc(Number(item.num))} disabled={busy}>{t("打开")}</button>
+                          {item.running ? (
+                            <button style={{ ...btn(), color: item.lease ? C.dim : C.bad }} disabled={busy || !!item.lease}
+                              title={item.lease ? t("有活租约：先释放租约或强制停止") : ""}
+                              onClick={async () => {
+                                if (item.isDefault && !(await uiConfirm({ message: t("确定停止虚拟屏？将关闭 VNC 与虚拟桌面上的所有程序（仅虚拟屏，不动真实桌面）。"), danger: true }))) return;
+                                if (item.lease && !(await uiConfirm({ message: t("该屏有活租约，强制停止？"), danger: true }))) return;
+                                await stopPoolDisplay(Number(item.num), !!item.lease);
+                              }}>{t("停止")}</button>
+                          ) : null}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                )
+              ) : null}
+              <div style={{ fontSize: 9.5, color: C.dim, marginTop: 6, lineHeight: 1.5 }}>{t("每块屏独立 Xvfb + WM + AT-SPI；「新建」按池号段取下一个空号。VNC 每屏一个实例。")}</div>
             </div>
           ) : null}
 
