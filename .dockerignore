@@ -21,3 +21,13 @@ next-env.d.ts
 *.zip
 aiti-web-v*
 workspace
+integrations
+.aiti-trace
+tmp
+.playwright-mcp
+ai-configs
+*.tgz
+*.tar.xz
+*.tar.gz
+packages/tts-polyphone
+extensions/node_modules
