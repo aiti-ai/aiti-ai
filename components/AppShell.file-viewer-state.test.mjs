@@ -63,7 +63,12 @@ test("markdown preview links forward a PDF page fragment to the viewer", () => {
   // Upstream's inline FileViewer JSX became the TabBody dispatch in this fork; the
   // page hop now lives in the host file-open chain: handleOpenFile accepts page,
   // openHostFileTab threads it into openFileTab, handleOpenLinkedFile forwards it.
-  assert.match(appShell, /options\?: \{ sourceSessionId\?: string \| null; modeHint\?: "diff"; select\?: boolean; page\?: number; atRevision\?: RevisionRef(?:; target\?: FileLinkTarget)? \}/);
+  assert.match(appShell, /options\?: \{ sourceSessionId\?: string \| null; modeHint\?: "diff"; select\?: boolean; page\?: number; atRevision\?: RevisionRef; target\?: FileLinkTarget; lines\?: FileLineRange \}/);
   assert.match(appShell, /\{\n      fileName: label,\n      filePath,\n      modeHint,\n      page,\n      lines,\n      sourceSessionId,\n      atRevision,\n      tabId,\n    \}\)/);
   assert.match(appShell, /const handleOpenLinkedFile = useCallback\(\(filePath: string, (?:page\?: number|target\?: FileLinkTarget)\)/);
+  // The TabBody dispatch carries the page/lines the tab remembered, and a link inside the
+  // viewer keeps its target (the fork's extraction lost both until this guard).
+  assert.match(tabBody, /initialPage=\{tab\.page\}/);
+  assert.match(tabBody, /initialLines=\{tab\.lines\}/);
+  assert.match(tabBody, /onOpenFile=\{\(filePath, target\) => ctx\.openFile\(filePath, getFileName\(filePath\), \{ sourceSessionId: tab\.sourceSessionId, target \}\)\}/);
 });

@@ -126,9 +126,11 @@ export function closeFileTabs(ids: string[]): void {
 /** openFile(path, fileName?)：宿主打开文件标签页（sidebar 文件 dock 区块回调缺省用）。
  *  fileName 兜底 lastSeg(path)：宿主 handleOpenFile 的 fileName 为 tab.label 原料，缺省会
  *  致 FileIcons.getFileIcon(undefined) 崩溃（2026-09-15 dev 实捩：文件夹树点文件白屏）。 */
-export function openFile(path: string, fileName?: string, options?: { modeHint?: "diff"; select?: boolean }): void {
+export function openFile(path: string, fileName?: string, options?: { modeHint?: "diff"; select?: boolean; lines?: { start: number; end: number } }): boolean {
   const fn = _ctx?.openFile as ((p: string, f?: string, o?: unknown) => void) | undefined;
-  if (typeof fn === "function") fn(path, fileName ?? lastSeg(path), options);
+  if (typeof fn !== "function") return false;
+  fn(path, fileName ?? lastSeg(path), options);
+  return true;
 }
 /** openFileDiff(path, fileName?)：以 git diff 视图打开文件（宿主 modeHint:"diff"，
  *  monaco diff 编辑器显示工作区 vs 暂存/HEAD——「查看 Git Diff」直达，不建审核任务）。 */

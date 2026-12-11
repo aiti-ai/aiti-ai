@@ -1733,6 +1733,7 @@ export function FileViewer({
           onOpenFolder={onOpenFolder}
           onMentionLines={onMentionLines}
           onAtMention={onAtMention}
+          initialLines={initialLines}
         />
       </ExtItemBoundary>
     );

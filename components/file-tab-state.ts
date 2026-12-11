@@ -116,6 +116,9 @@ export function openFileTab(tabs: Tab[], input: OpenFileTabInput): Tab[] {
     }
     if (input.lines) {
       next.lines = input.lines;
+      // A line target always shows the source: take a diff/PDF tab's initial mode along
+      // too, since the fileViewer takeover reads initialDisplayMode, not viewerState.
+      next.initialDisplayMode = undefined;
       next.viewerState = lineLinkViewerState(tab.viewerState);
       bumpRevision = true;
     }
