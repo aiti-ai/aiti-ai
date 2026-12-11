@@ -881,10 +881,16 @@
       var txt = cleanTextOf(el, 60);
       post({
         type: 'dbg_element_hover',
-        payload: {
+        payload: buildHoverPayload(el, fl, r, mx, my, cs, txt),
+      });
+    }
+
+    /** Light hover payload (also exposed as __dbg.hoverPayload for diagnostics/tests).
+     *  No pick stamp and no markup: hovering must never mutate the page or clone a subtree. */
+    function buildHoverPayload(el, fl, r, mx, my, cs, txt) {
+      return {
           tag: el.tagName.toLowerCase(),
-          // Cheap locator for the preview dialog: a hover must not mutate the page,
-          // so this is the selector only (no pick stamp / markup here).
+          // Cheap locator for the preview dialog.
           selector: axnStableSelector(el),
           component: fl && fl.component,
           file: fl && fl.file, line: fl && fl.line,
@@ -897,8 +903,7 @@
           mouseX: mx, mouseY: my, // mouse coordinates (the HUD centers on the mouse position)
           xpath: xpathOf(el), text: txt,
           bg: cs.backgroundColor, color: cs.color, fontSize: cs.fontSize,
-        },
-      });
+      };
     }
 
     // ---------- Simulated hover events (really dispatched so the page's JS hover logic runs and persists) ----------
@@ -1935,6 +1940,12 @@
       // ensureClientFresh's idempotency check on getSelectionPayload fail → re-injection on every enterInspector → stale message listeners left behind →
       // dbg_exec handled first by the stale (empty-state) client, returning null (root cause of self-checks ⑤⑫ failing))
       getSelectionPayload: function () { var el = state.selected || state.hovered; return el ? aiPickPayload(el) : null; },
+      // Diagnostics/tests: the exact light payload a hover would post (never mutates the page)
+      hoverPayload: function (el) {
+        if (!el || !el.tagName) return null;
+        var _fl = fileLocation(el), _r = el.getBoundingClientRect(), _cs = getComputedStyle(el);
+        return buildHoverPayload(el, _fl, _r, Math.round(_r.x + _r.width / 2), Math.round(_r.y + _r.height / 2), _cs, cleanTextOf(el, 60));
+      },
       __state: function () { return { active: state.active, engaged: state.engaged, hasOver: true, hasClick: true }; },
       // Local buffer exposure (plan F-3: page_logs/page_network tools pull on demand via CDP Runtime.evaluate; no more real-time reporting)
       __consoleRing: CONSOLE_RING,

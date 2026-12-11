@@ -272,6 +272,7 @@ export default {
   "Copy": "复制",
   "… rendering": "… 生成中",
   "Preview unavailable: ": "预览不可用：",
+  "AI window not responding": "AI 窗未响应",
   "Sent selected element (": "已发送选中元素（",
   "Set up aiti-agent": "设置 aiti-agent",
   "Settings": "设置",
