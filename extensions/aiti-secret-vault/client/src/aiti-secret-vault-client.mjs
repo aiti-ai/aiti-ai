@@ -42,6 +42,10 @@ var ICONS = {
   x: ["M18 6 6 18", "m6 6 12 12"],
   eye: ["M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7z", "M12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6z"],
   copy: ["M9 9h10a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H9a2 2 0 0 1-2-2V11a2 2 0 0 1 2-2z", "M5 15V5a2 2 0 0 1 2-2h10"],
+  lock: ["M5 11h14a2 2 0 0 1 2 2v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-6a2 2 0 0 1 2-2z", "M7 11V7a5 5 0 0 1 10 0v4"],
+  unlock: ["M5 11h14a2 2 0 0 1 2 2v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-6a2 2 0 0 1 2-2z", "M7 11V7a5 5 0 0 1 9.6-1.9"],
+  refresh: ["M23 4v6h-6", "M1 20v-6h6", "M3.5 9a9 9 0 0 1 14.8-3.4L23 10", "M1 14l4.7 4.4A9 9 0 0 0 20.5 15"],
+  swap: ["M8 3 4 7l4 4", "M4 7h16", "M16 21l4-4-4-4", "M20 17H4"],
 };
 function Ic(size, paths) {
   return h("svg", { width: size, height: size, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor",
@@ -333,6 +337,67 @@ function useFlash() {
   return [s[0], function (kind, text) { s[1]({ kind: kind, text: text }); }];
 }
 
+/** Icon-only square button (label lives in title/aria-label). */
+function IconBtn(props) {
+  return h("button", { onClick: props.onClick, title: props.label, "aria-label": props.label, disabled: props.disabled,
+    style: { display: "flex", alignItems: "center", justifyContent: "center", width: 30, height: 30, flexShrink: 0,
+      borderRadius: 6, cursor: props.disabled ? "default" : "pointer", opacity: props.disabled ? 0.45 : 1,
+      background: "var(--bg)", color: "var(--text)", border: "1px solid var(--border,#ddd)" } },
+    Ic(15, props.icon));
+}
+
+/**
+ * Footer actions, bottom-left: lock/unlock, refresh and the unlock-mode switch. Icons
+ * only — the top of the panel stays a pure status + list surface (on a phone the old
+ * text buttons ate a full row above the table).
+ */
+function VaultActions(props) {
+  var st = props.status || {};
+  var small = !!props.small;
+  var fl = props.flash;
+  var [targetMode, setTargetMode] = useState(st.mode || "keyfile");
+  // Status arrives after the first render: follow it when it does, so a mode switch
+  // does not leave the select pointing at the previous mode.
+  useEffect(function () { if (st.mode) setTargetMode(st.mode); }, [st.mode]);
+
+  function lockToggle() {
+    var path = st.locked ? "/unlock" : "/lock";
+    fetch(API(path), { method: "POST" }).then(function (r) { return r.json(); }).then(function (d) {
+      if (d.ok) props.reload(); else fl("err", t("sv.failed") + " " + (d.error || ""));
+    });
+  }
+  function switchMode() {
+    if (targetMode === st.mode) return;
+    // Float-adapted confirm (never window.confirm: native dialogs are unstyleable, not
+    // movable and block the main thread).
+    svConfirm(t("sv.mode.confirm"), { title: t("sv.mode") + " → " + targetMode, danger: true }).then(function (ok) {
+      if (!ok) return;
+      fetch(API("/mode"), { method: "POST", headers: { "content-type": "application/json" },
+        body: JSON.stringify({ mode: targetMode }) })
+        .then(function (r) { return r.json(); })
+        .then(function (d) {
+          if (!d.ok) { fl("err", t("sv.failed") + " " + (d.error || "")); return; }
+          fl("ok", t("sv.mode") + " → " + targetMode + " (" + d.result.files + " file(s))");
+          props.reload();
+        });
+    });
+  }
+
+  return h("div", { style: { display: "flex", alignItems: "center", flexWrap: "wrap", columnGap: 6, rowGap: 6, flexShrink: 0,
+    padding: small ? "6px 8px" : "6px 12px", borderTop: "1px solid var(--border,#ddd)", background: "var(--bg,#fff)" } },
+    IconBtn({ icon: st.locked ? ICONS.unlock : ICONS.lock, label: st.locked ? t("sv.unlock") : t("sv.lock"), onClick: lockToggle }),
+    IconBtn({ icon: ICONS.refresh, label: t("sv.refresh"), onClick: props.reload }),
+    h("span", { style: { width: 1, height: 18, background: "var(--border,#ddd)", margin: "0 4px" } }),
+    h("span", { style: { display: "flex", alignItems: "center", color: "var(--text-muted)" }, title: t("sv.mode") }, Ic(14, ICONS.key)),
+    h("select", { value: targetMode, "aria-label": t("sv.mode"), title: t("sv.mode"),
+      onChange: function (e) { setTargetMode(e.target.value); },
+      style: { padding: "4px 6px", borderRadius: 6, fontSize: 12, border: "1px solid var(--border,#ddd)",
+        background: "var(--bg)", color: "var(--text)", maxWidth: small ? 140 : 200 } },
+      h("option", { value: "keyfile" }, t("sv.mode.keyfile")),
+      h("option", { value: "keychain" }, t("sv.mode.keychain"))),
+    IconBtn({ icon: ICONS.swap, label: t("sv.mode.switch"), onClick: switchMode, disabled: targetMode === st.mode }));
+}
+
 function VaultTab(props) {
   var st = props.status || {};
   var entries = props.entries || [];
@@ -352,7 +417,6 @@ function VaultTab(props) {
   var [sort, setSort] = useState({ key: "updated", dir: "desc" });
   var [pendingDelete, setPendingDelete] = useState("");
   var [busy, setBusy] = useState(false);
-  var [targetMode, setTargetMode] = useState(st.mode || "keyfile");
   // Search accepts the masked token as well as alias/desc/tags: a token seen in the
   // chat is the one thing a user can copy — it must lead back to the alias.
   var [search, setSearch] = useState("");
@@ -390,45 +454,12 @@ function VaultTab(props) {
         props.reload();
       });
   }
-  function lockToggle() {
-    var path = st.locked ? "/unlock" : "/lock";
-    fetch(API(path), { method: "POST" }).then(function (r) { return r.json(); }).then(function (d) {
-      if (d.ok) { props.reload(); } else fl("err", t("sv.failed") + " " + (d.error || ""));
-    });
-  }
-  function switchMode() {
-    if (targetMode === st.mode) return;
-    // Float-adapted confirm (never window.confirm: native dialogs are unstyleable, not
-    // movable and block the main thread).
-    svConfirm(t("sv.mode.confirm"), { title: t("sv.mode") + " → " + targetMode, danger: true }).then(function (ok) {
-      if (!ok) return;
-      fetch(API("/mode"), { method: "POST", headers: { "content-type": "application/json" },
-        body: JSON.stringify({ mode: targetMode }) })
-        .then(function (r) { return r.json(); })
-        .then(function (d) {
-          if (!d.ok) { fl("err", t("sv.failed") + " " + (d.error || "")); return; }
-          fl("ok", t("sv.mode") + " → " + targetMode + " (" + d.result.files + " file(s))");
-          props.reload();
-        });
-    });
-  }
-
   var statusLine = h("div", { style: { display: "flex", gap: 10, flexWrap: "wrap", alignItems: "center", fontSize: 11.5, color: "var(--text-muted)" } },
     h("span", null, (st.locked ? "🔒 " + t("sv.locked") : "🔓 " + t("sv.unlocked"))),
     h("span", null, t("sv.entries") + ": " + (props.entries ? props.entries.length : 0)),
     st.weakEntries ? h("span", { style: { color: "var(--danger,#ef4444)" } }, "⚠ " + t("sv.weakCount") + ": " + st.weakEntries) : null,
     h("span", null, t("sv.mode") + ": " + (st.mode || "keyfile")),
-    h("span", null, t("sv.keychain") + ": " + (st.keychainBackend || "-")),
-    h("span", { style: { flex: 1 } }),
-    h("button", { style: btn("var(--bg)"), onClick: lockToggle }, st.locked ? t("sv.unlock") : t("sv.lock")),
-    h("button", { style: btn("var(--bg)"), onClick: props.reload }, t("sv.refresh")));
-
-  var modeRow = h("div", { style: { display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap", marginTop: 6, fontSize: 11.5 } },
-    h("span", { style: { color: "var(--text-muted)" } }, t("sv.mode") + ":"),
-    h("select", { value: targetMode, onChange: function (e) { setTargetMode(e.target.value); }, style: Object.assign({}, inputStyle, { width: small ? "100%" : 220 }) },
-      h("option", { value: "keyfile" }, t("sv.mode.keyfile")),
-      h("option", { value: "keychain" }, t("sv.mode.keychain"))),
-    h("button", { style: btn("var(--bg)"), onClick: switchMode, disabled: targetMode === st.mode }, t("sv.mode.switch")));
+    h("span", null, t("sv.keychain") + ": " + (st.keychainBackend || "-")));
 
   var addToggle = h("div", { style: { display: "flex", marginTop: 8 } },
     h("button", { style: btn("var(--bg)"), onClick: function () { setFormOpen(!formOpen); },
@@ -511,7 +542,7 @@ function VaultTab(props) {
                   pendingDelete === e.alias ? t("sv.deleteConfirm") : t("sv.delete"))));
           }))));
 
-  return h("div", null, statusLine, modeRow, addToggle, form, searchRow, rows,
+  return h("div", null, statusLine, addToggle, form, searchRow, rows,
     h("div", { style: { marginTop: 10, fontSize: 11, color: "var(--text-muted)" } }, t("sv.hint")));
 }
 
@@ -656,7 +687,9 @@ function VaultPanel() {
           if (!id) return;
           try { window.dispatchEvent(new CustomEvent("pi-web:open-session", { detail: { id } })); } catch (e) {}
           setOpen(false);
-        } })));
+        } })),
+    // Bottom-left action bar (vault tab only): lock/unlock, refresh, unlock mode.
+    tab === "vault" ? h(VaultActions, { status: status, reload: reload, flash: fl[1], small: small }) : null);
 }
 
 // ---------------------------------------------------------------------------
