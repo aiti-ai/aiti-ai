@@ -325,3 +325,41 @@ test("openFolderDocked 透传 auto：恢复性落位（宿主 select:false 后�
     { key: "aiti-folder:folder:/restored", state: "docked:right-panel", auto: true },
   ], "用户主动落位不带 auto；auto 必须原样透传（宿主据此不拉小屏右栏、不抢 tab 焦点）");
 });
+
+test("目录切换记录：浏览根持久化、标题跟随、回到实例路径即清除、移除实例回收", async (t) => {
+  const { mod } = await loadFolderDock(t);
+  writeEntries([{ p: "/a" }, { p: "/b" }]);
+  const batches = [];
+  const ctx = {
+    registerItems: (slot, items) => batches.push([slot, items]),
+    disposeItems: () => {},
+  };
+
+  mod.syncFolderDockFaces(ctx);
+  const before = itemsOf(batches, "sidebarExplorerDock");
+  assert.equal(before.get("folder:/a").meta.title, "a", "初始标题 = 清单路径名");
+
+  // Switch /a → /x/y through the dock header switcher: the browsing root is recorded on the
+  // instance while the manifest path (card id / pin target / dock zone) stays put.
+  batches.length = 0;
+  mod.recordDockRoot("/a", "/x/y");
+  assert.equal(mod.readItemRoot("aiti-folder:folder:/a"), "/x/y", "浏览根已记录");
+  assert.deepEqual(readEntries().map((e) => e.p), ["/a", "/b"], "清单路径不变（实例身份与钉住不迁移）");
+  const after = itemsOf(batches, "sidebarExplorerDock");
+  assert.equal(after.get("folder:/a").meta.title, "y", "区块标题跟随记录的目录");
+  assert.notEqual(after.get("folder:/a").render, before.get("folder:/a").render, "标题变化 → face 重注册（内容重挂到新目录）");
+  assert.equal(after.get("folder:/b").render, before.get("folder:/b").render, "未切换的实例引用不变（零重挂）");
+
+  // Switching back to the instance path drops the record (nothing to persist).
+  mod.recordDockRoot("/a", "/a/");
+  assert.equal(mod.readItemRoot("aiti-folder:folder:/a"), null, "回到清单路径即清除记录");
+
+  // Plain folder tabs are not instances: nothing is recorded for them.
+  mod.recordDockRoot("/not-in-manifest", "/tmp/zzz");
+  assert.equal(mod.readItemRoot("aiti-folder:folder:/not-in-manifest"), null, "非实例不记录");
+
+  // Removing the instance recycles its record.
+  mod.recordDockRoot("/a", "/x/y");
+  mod.removeFolderInstance("/a");
+  assert.equal(mod.readItemRoot("aiti-folder:folder:/a"), null, "移除实例回收浏览根记录");
+});
