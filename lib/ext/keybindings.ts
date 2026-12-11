@@ -305,6 +305,50 @@ export function formatStroke(stroke: KeyStroke, platform: KeyboardPlatform): str
   return [...mods, keys[0]].join("+");
 }
 
+/**
+ * The signature in the `aria-keyshortcuts` syntax (Control+Shift+M). A signature
+ * is display formatted for the current platform — "⇧⌘M" on mac, "Ctrl+Shift+M"
+ * elsewhere — so both forms are translated back to the W3C modifier names, and
+ * display key names (Esc / arrows) to their `KeyboardEvent.key` spelling. A
+ * chord has no ARIA form (the attribute lists simultaneous shortcuts), so only
+ * its first stroke is announced.
+ */
+export function ariaKeyShortcut(signature: string): string {
+  const stroke = (signature.split(" ")[0] ?? "").trim();
+  if (!stroke) return "";
+  const MODIFIERS: Readonly<Record<string, string>> = {
+    "⌃": "Control", ctrl: "Control", control: "Control",
+    "⌥": "Alt", alt: "Alt", option: "Alt",
+    "⇧": "Shift", shift: "Shift",
+    "⌘": "Meta", cmd: "Meta", command: "Meta", meta: "Meta",
+  };
+  const KEY_NAMES: Readonly<Record<string, string>> = {
+    esc: "Escape", escape: "Escape",
+    "↑": "ArrowUp", "↓": "ArrowDown", "←": "ArrowLeft", "→": "ArrowRight",
+    ins: "Insert", del: "Delete",
+  };
+  const keyName = (raw: string): string => {
+    const name = raw.startsWith("[") ? raw.slice(1, -1) : raw;
+    const bare = name.replace(/^Key/, "").replace(/^Digit/, "");
+    const named = KEY_NAMES[bare.toLowerCase()];
+    if (named) return named;
+    return bare.length === 1 ? bare.toUpperCase() : bare;
+  };
+  const modifiers: string[] = [];
+  let rest = stroke;
+  // macOS display form: the modifier symbols are concatenated in front of the
+  // key (⇧⌘M), with no separators.
+  while (rest.length > 1 && MODIFIERS[rest[0]]) {
+    modifiers.push(MODIFIERS[rest[0]]);
+    rest = rest.slice(1);
+  }
+  if (modifiers.length > 0) return [...modifiers, keyName(rest)].join("+");
+  const parts = stroke.split("+");
+  const key = parts.pop() ?? "";
+  for (const part of parts) modifiers.push(MODIFIERS[part.toLowerCase()] ?? part);
+  return [...modifiers, keyName(key)].join("+");
+}
+
 // ---------------------------------------------------------------------------
 // `when` clauses: a boolean expression with value comparisons
 //   when := expr
