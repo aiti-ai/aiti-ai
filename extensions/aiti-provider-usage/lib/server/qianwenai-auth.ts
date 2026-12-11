@@ -527,6 +527,50 @@ export async function startDeviceLogin(
   return { verificationUrl: data.VerificationUrl, expiresIn, intervalSeconds };
 }
 
+function objectField(value: unknown): Record<string, unknown> | undefined {
+  return value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : undefined;
+}
+
+/** Normalize an `ExpireTime` / `expires_at` value: ISO string, epoch s or ms. */
+function toIsoExpiry(value: unknown): string | undefined {
+  if (typeof value === "number" && Number.isFinite(value) && value > 0) {
+    return new Date(value < 1e12 ? value * 1000 : value).toISOString();
+  }
+  if (typeof value !== "string" || !value.trim()) return undefined;
+  const text = value.trim();
+  if (/^\d+$/u.test(text)) {
+    const numeric = Number(text);
+    return new Date(numeric < 1e12 ? numeric * 1000 : numeric).toISOString();
+  }
+  const parsed = Date.parse(/^\d{4}-\d{2}-\d{2}[ T]/u.test(text) && !text.includes("T") ? text.replace(" ", "T") : text);
+  return Number.isFinite(parsed) ? new Date(parsed).toISOString() : undefined;
+}
+
+/**
+ * Normalize one `/cli/device/token` payload body.
+ *
+ * A completed handshake carries the credential under `Data.Credentials`
+ * (`AccessToken` / `ExpireTime` / `User.AliyunId`), which is where the official
+ * CLI reads it from; the flat spellings stay as fallbacks. Missing this shape
+ * is why an authorized handshake used to look like an endless pending poll.
+ */
+export function parseDeviceTokenPayload(
+  data: Record<string, unknown>,
+): { status: "pending" } | { status: "rejected" } | { status: "complete"; accessToken?: string; expiresAt?: string; user?: string } {
+  const state = String(data.Status ?? data.status ?? "").toLowerCase();
+  if (state === "authorization_pending" || state === "slow_down" || state === "pending") return { status: "pending" };
+  if (state === "expired_token" || state === "access_denied" || state === "denied") return { status: "rejected" };
+  const credentials = objectField(data.Credentials) ?? objectField(data.credentials);
+  const accessToken = String(credentials?.AccessToken ?? credentials?.access_token ?? data.access_token ?? data.accessToken ?? "").trim();
+  if (state !== "complete" && !accessToken) return { status: "pending" };
+  const userRecord = objectField(credentials?.User) ?? objectField(data.user);
+  const user = String(userRecord?.AliyunId ?? userRecord?.aliyunId ?? data.aliyunId ?? "") || undefined;
+  const explicitExpiry = toIsoExpiry(credentials?.ExpireTime ?? credentials?.expire_time ?? data.expires_at ?? data.expiresAt);
+  const expiresIn = Number(data.expires_in ?? data.expiresIn ?? 0);
+  const expiresAt = explicitExpiry ?? (Number.isFinite(expiresIn) && expiresIn > 0 ? new Date(Date.now() + expiresIn * 1000).toISOString() : undefined);
+  return { status: "complete", ...(accessToken ? { accessToken } : {}), ...(expiresAt ? { expiresAt } : {}), ...(user ? { user } : {}) };
+}
+
 export async function pollDeviceLogin(loginId: string = QIANWENAI_LOGIN_ID): Promise<
   | { status: "pending"; expiresIn: number }
   | { status: "ok"; user?: string; expiresAt?: string }
@@ -545,23 +589,27 @@ export async function pollDeviceLogin(loginId: string = QIANWENAI_LOGIN_ID): Pro
     | { Success?: boolean; Data?: Record<string, unknown>; error?: string }
     | undefined;
   const data = payload?.Data ?? {};
-  const state = String(data.Status ?? data.status ?? "").toLowerCase();
-  if (state === "authorization_pending" || state === "slow_down" || state === "pending") {
-    return { status: "pending", expiresIn: Math.max(0, Math.round((pending.expiresAt - Date.now()) / 1000)) };
-  }
-  const accessToken = String(data.access_token ?? data.accessToken ?? data.Token ?? "").trim();
-  if (!accessToken) {
-    if (!response.ok || payload?.Success === false) {
+  const retryIn = Math.max(0, Math.round((pending.expiresAt - Date.now()) / 1000));
+  // 4xx = the device code is dead (expired/denied); 5xx and network errors are
+  // worth another poll, so the handshake stays alive.
+  if (!response.ok || payload?.Success === false) {
+    if (response.status >= 400 && response.status < 500) {
       pendingLogins.delete(loginId);
       throw new Error("The device-flow authorization was rejected or expired.");
     }
-    return { status: "pending", expiresIn: Math.max(0, Math.round((pending.expiresAt - Date.now()) / 1000)) };
+    return { status: "pending", expiresIn: retryIn };
   }
-  const expiresIn = Number(data.expires_in ?? data.expiresIn ?? 0);
-  const explicitExpiry = typeof data.expires_at === "string" ? data.expires_at : undefined;
-  const expiresAt = explicitExpiry ?? (Number.isFinite(expiresIn) && expiresIn > 0 ? new Date(Date.now() + expiresIn * 1000).toISOString() : undefined);
-  const userRecord = data.user && typeof data.user === "object" ? (data.user as Record<string, unknown>) : undefined;
-  const user = String(userRecord?.aliyunId ?? data.aliyunId ?? "") || undefined;
+  const result = parseDeviceTokenPayload(data);
+  if (result.status === "pending") return { status: "pending", expiresIn: retryIn };
+  if (result.status === "rejected") {
+    pendingLogins.delete(loginId);
+    throw new Error("The device-flow authorization was rejected or expired.");
+  }
+  const { accessToken, expiresAt, user } = result;
+  if (!accessToken) {
+    pendingLogins.delete(loginId);
+    throw new Error("Authorization completed without an access token.");
+  }
   saveQwenaiAuth({ accessToken, ...(expiresAt ? { expiresAt } : {}), ...(user ? { user } : {}) });
   pendingLogins.delete(loginId);
   return { status: "ok", ...(user ? { user } : {}), ...(expiresAt ? { expiresAt } : {}) };
