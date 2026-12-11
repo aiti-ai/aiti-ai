@@ -292,6 +292,8 @@ function renderUiEnvDialog(face?: string) {
       title: t("设置 VNC 密码"),
       message: t("VNC 连接需要密码（1~8 位，UltraVNC 最长 8 位）。该密码写入本机 VNC server 配置，之后在浏览器查看时输入即可。"),
       placeholder: t("1~8 位密码"),
+      inputType: "password",
+      maxLength: 8,
       required: true,
     });
     if (pw == null || !pw.trim()) return false;
@@ -419,6 +421,8 @@ function renderUiEnvDialog(face?: string) {
       title: t("重设 VNC 密码"),
       message: `${t("目标：")}${v.kind}${v.display ? " " + v.display : ""}${v.pid ? "（pid " + v.pid + "）" : ""}\n1~8 位（VNC 密码上限 8 位）。${v.passwordNote || ""}`,
       placeholder: t("1~8 位密码"),
+      inputType: "password",
+      maxLength: 8,
       required: true,
     });
     if (pw == null || !pw.trim()) return;
@@ -432,6 +436,42 @@ function renderUiEnvDialog(face?: string) {
       const lines = [ ...(d.applied || []), ...(d.errors || []) ].join("\n");
       await uiAlert({ message: t("已重设 VNC 密码。") + (lines ? "\n" + lines : "") + (d.note ? "\n" + d.note : "") });
       await loadSysVnc();
+    });
+  }
+
+  /** Windows VNC server actions (TightVNC service recommended). The password is always typed
+   *  by the user in a masked dialog and sent to the server — never hardcoded client-side. */
+  async function installTightVncBtn() {
+    const pw = await uiPrompt({
+      title: t("安装 TightVNC 服务"),
+      message: t("将下载官方安装包（GlavSoft 签名校验）并装成 Windows 服务；服务跟随控制台会话，可看登录界面和桌面。\n请输入 VNC 密码（1~8 位）："),
+      placeholder: t("1~8 位密码"),
+      inputType: "password",
+      maxLength: 8,
+      required: true,
+    });
+    if (pw == null || !pw.trim()) return;
+    await withBusy("vnc", async () => {
+      const r = await fetch(api("/api/extensions/aiti-ui-env/vnc-server"), {
+        method: "POST", headers: { "content-type": "application/json" },
+        body: JSON.stringify({ action: "install", password: pw.trim() }),
+      });
+      const d = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(d.error || "HTTP " + r.status);
+      await uiAlert({ message: t("TightVNC 已就绪。") + (d.log ? "\n" + d.log : ""), kind: "success" });
+      await refresh();
+    });
+  }
+
+  async function tightVncServiceAction(action: "start" | "stop") {
+    await withBusy("vnc", async () => {
+      const r = await fetch(api("/api/extensions/aiti-ui-env/vnc-server"), {
+        method: "POST", headers: { "content-type": "application/json" },
+        body: JSON.stringify({ action }),
+      });
+      const d = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(d.error || "HTTP " + r.status);
+      await refresh();
     });
   }
 
@@ -487,6 +527,8 @@ function renderUiEnvDialog(face?: string) {
       title: t("设置/修改 VNC 密码"),
       message: t("1~8 位（UltraVNC 上限 8 位）。写入本机 VNC server 配置并重启 VNC 使其生效。"),
       placeholder: t("1~8 位密码"),
+      inputType: "password",
+      maxLength: 8,
       required: true,
     });
     if (pw == null || !pw.trim()) return;
@@ -706,6 +748,46 @@ function renderUiEnvDialog(face?: string) {
               </div>
             ))}
           </div>
+
+          {/* ── Windows VNC servers: service vs portable self-managed process ── */}
+          {isWindowsEnv() && (data as any)?.winVnc ? (() => {
+            const wv: any = (data as any).winVnc;
+            const tv: any = wv.tightvnc || {};
+            const pv: any = wv.portable || {};
+            const svcText = tv.service === "running" ? t("服务运行中") : tv.service === "stopped" ? t("服务已停") : t("未装服务");
+            return (
+              <div style={card({})}>
+                <div style={{ display: "flex", alignItems: "center", gap: 6, marginBottom: 10, flexWrap: "wrap" }}>
+                  <span style={accentBar(C.ok)} />
+                  <span style={{ fontSize: 12, fontWeight: 700, display: "flex", alignItems: "center", gap: 5 }}><Ic size={13} paths={ICONS.wrench} />{t("Windows VNC 服务端")}</span>
+                  <span style={chip(C.ok, "color-mix(in srgb, var(--ok, #22c55e) 12%, transparent)")}>{t("推荐 TightVNC")}</span>
+                  <span style={{ marginLeft: "auto", display: "flex", gap: 6 }}>
+                    {!tv.installed ? <button style={btn()} onClick={installTightVncBtn} disabled={busy} title={t("下载官方安装包（签名校验）并装成服务，然后写入你输入的密码")}>{t("一键安装 TightVNC")}</button> : null}
+                    {tv.installed && tv.service !== "running" ? <button style={btn()} onClick={() => tightVncServiceAction("start")} disabled={busy}>{t("启动服务")}</button> : null}
+                    {tv.installed && tv.service === "running" ? <button style={btn()} onClick={() => tightVncServiceAction("stop")} disabled={busy}>{t("停止服务")}</button> : null}
+                    <button style={btn()} onClick={() => changeVncPassword()} disabled={busy}>{t("设置密码")}</button>
+                  </span>
+                </div>
+                <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap", padding: "5px 0", borderBottom: "1px solid " + C.border }}>
+                  <span style={{ fontSize: 11, fontWeight: 600, fontFamily: C.mono }}>TightVNC</span>
+                  <span style={chip(tv.installed ? C.ok : C.dim)}>{tv.installed ? t("已安装") : t("未安装")}</span>
+                  <span style={chip(tv.service === "running" ? C.ok : tv.service === "stopped" ? C.warn : C.dim)}>{svcText}</span>
+                  <span style={chip(tv.listening ? C.ok : C.dim)}>{"5900 " + (tv.listening ? t("在听") : t("未听"))}</span>
+                  <span style={{ fontSize: 10, color: C.dim, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{tv.path || ""}</span>
+                </div>
+                <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap", padding: "5px 0" }}>
+                  <span style={{ fontSize: 11, fontWeight: 600, fontFamily: C.mono }}>{t("便携 UltraVNC")}</span>
+                  <span style={chip(pv.installed ? C.ok : C.dim)}>{pv.installed ? t("已安装") : t("未安装")}</span>
+                  <span style={chip(pv.running ? C.warn : C.dim)}>{pv.running ? t("自管进程在跑") : t("自管进程未跑")}</span>
+                  {!pv.installed ? <button style={btn()} onClick={installDepsBtn} disabled={busy} title={t("下载便携 UltraVNC 到扩展缓存目录（免管理员）")}>{t("安装便携版")}</button> : null}
+                </div>
+                <div style={{ marginTop: 6, fontSize: 10, color: C.dim, lineHeight: 1.5 }}
+                  title={t("服务跟随控制台会话：能看登录界面和登录后的桌面。便携 winvnc 只能抓它自己所在的会话——pi-web 以服务方式运行时那个会话没有桌面，连上也看不到画面。")}>
+                  {t("为什么推荐 TightVNC：服务跟随控制台会话（能看登录界面+桌面）；便携版只能抓自身会话，服务上下文里没有桌面。")}
+                </div>
+              </div>
+            );
+          })() : null}
 
           {/* ── VNC 卡（扩展 VNC / 系统 VNC，自由切换） ── */}
           <div style={card({})}>
