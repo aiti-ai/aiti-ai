@@ -5,6 +5,7 @@ import { useI18n } from "@/hooks/useI18n";
 import type { Translate } from "@/lib/i18n/types";
 import { fetchHostingInfo, localizedLabel, type StallHostingInfo } from "@/lib/hosting-info";
 import { assessStall, formatStallDuration, type RunningCommandInfo } from "@/lib/stall-detection";
+import { sliceText } from "@/lib/text-cut.ts";
 
 /**
  * The running status line's "possibly stuck" hint and its decision window.
@@ -109,7 +110,7 @@ function modeLabel(mode: string | null | undefined, t: Translate): string {
 
 function shortSessionId(info: StallHostingInfo | null, sessionId: string): string {
   const id = info?.nativeSessionId || sessionId;
-  return id.length > 14 ? `${id.slice(0, 8)}…` : id;
+  return id.length > 14 ? `${sliceText(id, 0, 8)}…` : id;
 }
 
 export function SessionStallDialog({

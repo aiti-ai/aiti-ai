@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { isApiRequestAllowed } from "@/lib/request-security";
+import { sliceText } from "@/lib/text-cut.ts";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
@@ -21,7 +22,7 @@ const MAX_FIELD = 200;
 
 function clean(v: unknown, cap = MAX_FIELD): string {
   const s = typeof v === "string" ? v : v == null ? "" : String(v);
-  return s.length > cap ? s.slice(0, cap) + "…" : s;
+  return s.length > cap ? sliceText(s, 0, cap) + "…" : s;
 }
 
 export async function POST(req: NextRequest): Promise<Response> {

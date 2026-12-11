@@ -1,4 +1,10 @@
 # syntax=docker/dockerfile:1
+# Minimal image built straight from this checkout: upstream's self-built path, extended
+# so the fork actually works — the bundled extensions load in place from
+# <pkgDir>/extensions and the aiti-bridge runs next to pi-web. There is no npm-registry
+# round-trip for @aiti-ai/* here: the extension sources and their built client bundles
+# come from this tree (the official core/full images in docker/ install published
+# packages instead — see docker/README.md).
 FROM node:22-bookworm-slim AS build
 
 WORKDIR /app
@@ -15,15 +21,29 @@ ENV NEXT_TELEMETRY_DISABLED=1
 # client sources importing its subpaths (file-name, file-type-icons, …) would fail to
 # resolve. Materialize the repo-root link explicitly before the build.
 RUN node scripts/link-shared-deps.mjs
+
+# Bundled extensions are loaded in place from <pkgDir>/extensions, so two more steps are
+# needed before the app build:
+#   • build each extension's client bundle (vite/esbuild, dev dependencies),
+#   • install the union of the extensions' runtime deps into the shared root
+#     (~/.pi/web/node_modules, symlinked as extensions/node_modules) so jiti resolves
+#     them and the first container start needs no network.
+# This is exactly `npm run local -- --build-only` on a development machine.
+ENV HOME=/home/node
+RUN node scripts/local.mjs --build-only
+
 RUN npm run build
 # What the npm package holds, as `files` in package.json: no build cache, no dev dependencies.
 RUN rm -rf .next/cache && find .next -name '*.js.map' -delete && npm prune --omit=dev
 
+# The bridge is a standalone package (no workspace hoisting): install its own deps.
+RUN npm --prefix packages/aiti-bridge install --omit=dev --no-audit --no-fund
+
 # Bake the first-party pi plugins into the image: declarations go into the baked
 # settings.json and the packages install into the managed npm dir, so the first
-# container start is a fingerprint no-op (PI_CODING_AGENT_DIR keeps it out of
-# root's home; the runtime stage copies it to the node user's home).
-RUN PI_CODING_AGENT_DIR=/home/node/.pi node bin/pi-plugins-provision.js
+# container start is a fingerprint no-op. The agent dir must match the runtime's
+# PI_CODING_AGENT_DIR (the image's pi reads ~/.pi/agent).
+RUN PI_CODING_AGENT_DIR=/home/node/.pi/agent node bin/pi-plugins-provision.js
 
 FROM node:22-bookworm-slim AS runtime
 ENV NODE_ENV=production \
@@ -37,7 +57,7 @@ ENV NODE_ENV=production \
 RUN apt-get update \
     && apt-get install -y --no-install-recommends bash ca-certificates git openssh-client \
     && rm -rf /var/lib/apt/lists/* \
-    && mkdir -p /home/node/.pi/agent /home/node/.agents/skills /home/node/pi-cwd \
+    && mkdir -p /home/node/.pi/agent /home/node/.pi/web/data /home/node/.agents/skills /home/node/pi-cwd \
     && chown -R node:node /home/node/.pi /home/node/.agents /home/node/pi-cwd
 
 # pi-web's web terminal opens $SHELL
@@ -48,13 +68,18 @@ COPY --from=build --chown=node:node /app/bin ./bin
 COPY --from=build --chown=node:node /app/.next ./.next
 COPY --from=build --chown=node:node /app/node_modules ./node_modules
 COPY --from=build --chown=node:node /app/public ./public
+# Bundled extension layer (in-place loading) + the bridge package.
+COPY --from=build --chown=node:node /app/extensions ./extensions
+COPY --from=build --chown=node:node /app/packages ./packages
 COPY --from=build --chown=node:node /app/next.config.ts /app/package.json ./
 COPY --from=build --chown=node:node /app/pi-plugins.manifest.json ./pi-plugins.manifest.json
 COPY --from=build --chown=node:node /home/node/.pi /home/node/.pi
+COPY docker/start-min.sh /usr/local/bin/start-min.sh
+RUN chmod +x /usr/local/bin/start-min.sh
 USER node
 
-EXPOSE 30141
-HEALTHCHECK --interval=30s --timeout=5s --start-period=30s --retries=3 \
+EXPOSE 30141 8777
+HEALTHCHECK --interval=30s --timeout=5s --start-period=45s --retries=3 \
   CMD ["node", "-e", "fetch(`http://127.0.0.1:${process.env.PORT}`).then(r => process.exit(r.status < 500 ? 0 : 1)).catch(() => process.exit(1))"]
 
-CMD ["node", "bin/pi-web.js"]
+CMD ["/usr/local/bin/start-min.sh"]
