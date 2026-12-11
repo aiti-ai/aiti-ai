@@ -1033,7 +1033,7 @@ export async function gitPush(cwd: string, opts: { remote?: string; branch?: str
   });
 }
 
-export async function gitPull(cwd: string, opts: { mode?: "ff-only" | "rebase" | "merge" }): Promise<{ ok: true; output: string }> {
+export async function gitPull(cwd: string, opts: { mode?: "ff-only" | "rebase" | "merge"; autoStash?: boolean }): Promise<{ ok: true; output: string }> {
   const repo = await repoRoot(cwd);
   const mode = opts.mode || "ff-only";
   return queueRepo(repo, async () => {
@@ -1041,6 +1041,9 @@ export async function gitPull(cwd: string, opts: { mode?: "ff-only" | "rebase" |
     if (mode === "rebase") args.push("--rebase");
     else if (mode === "merge") args.push("--no-ff");
     else args.push("--ff-only");
+    // autoStash (caller-requested): survive a dirty worktree on rebase/merge pulls — the sync
+    // dialog is typically used while edits are pending. ff-only never merges, so it is a no-op there.
+    if (opts.autoStash && mode !== "ff-only") args.push("--autostash");
     let out = "";
     try {
       out = await run(repo, args, 300_000);

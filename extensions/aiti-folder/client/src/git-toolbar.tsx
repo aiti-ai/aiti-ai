@@ -23,7 +23,7 @@ import { BranchPanel, BranchChipBadge } from "@aiti-ai/ext-shared/git-ops-client
 import { GitMenu } from "@aiti-ai/ext-shared/git-ops-client/git-menu";
 import { GraphView } from "@aiti-ai/ext-shared/git-ops-client/graph-view";
 import { CommitPlanDialog } from "./git-plan";
-import { PushDialog } from "./git-sync-dialog";
+import { SyncDialog, type SyncPlan } from "./git-sync-dialog";
 import { setupCommitActions, useCommitActions, type CommitActionCtx } from "./commit-actions";
 
 export interface FolderGitRefs {
@@ -148,39 +148,32 @@ export function GitBar(p: {
   const [graphOpen, setGraphOpen] = useState(false);
   const [graphAnchor, setGraphAnchor] = useState<{ left: number; top: number; right: number; bottom: number } | null>(null);
   const [syncBusy, setSyncBusy] = useState(false);
-  /** Push confirm dialog (commit list + drill-down; the count-only uiConfirm was opaque). */
-  const [pushOpen, setPushOpen] = useState(false);
+  /** Sync confirm dialog: push / pull / diverged (pull-then-push) with the commit lists. */
+  const [syncOpen, setSyncOpen] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const api = useMemo(() => createGitOpsApi({ apiUrl }), []);
   const ab = git.refs?.aheadBehind ?? null;
 
-  const runSync = useCallback(async (kind: "push" | "pull", mode?: string) => {
-    if (syncBusy) return;
-    setSyncBusy(true); setError(null);
-    try {
-      const r = kind === "push" ? await api.push(root, {}) : await api.pull(root, (mode as any) || "ff-only");
-      if (r.status !== 200) {
-        setError((r.data?.error ?? "HTTP " + r.status));
-        return;
-      }
-      setToast(kind === "push" ? "push ✓" : "pull ✓" + (r.data?.output ? "\n" + r.data.output : ""));
-      git.refresh();
-      p.onChanged?.();
-    } finally {
-      setSyncBusy(false);
-    }
-  }, [syncBusy, api, root, git, p.onChanged]);
-
-  /** Push from the confirm dialog: same pipeline as runSync, but the error is returned so the
-   *  dialog can show it inline (the toolbar toast may be covered by the dialog). */
-  const runPush = useCallback(async (): Promise<string | null> => {
+  /** Sync from the confirm dialog: pull first (rebase + autostash when diverged — ff-only cannot
+   *  merge), then push; a pull failure aborts before any push. Errors return to the dialog so
+   *  they stay visible above it. */
+  const runSyncPlan = useCallback(async (plan: SyncPlan): Promise<string | null> => {
     if (syncBusy) return null;
     setSyncBusy(true); setError(null);
     try {
-      const r = await api.push(root, {});
-      if (r.status !== 200) return r.data?.error ?? "HTTP " + r.status;
-      setToast("push ✓");
+      if (plan.pull) {
+        const r = await api.pull(root, plan.pull, { autoStash: true });
+        if (r.status !== 200) {
+          const raw = r.data?.error ?? "HTTP " + r.status;
+          return plan.pull === "rebase" ? raw + " " + ct("git.syncConflictHint") : raw;
+        }
+      }
+      if (plan.push) {
+        const r = await api.push(root, {});
+        if (r.status !== 200) return r.data?.error ?? "HTTP " + r.status;
+      }
+      setToast(plan.pull && plan.push ? "pull ✓ · push ✓" : plan.push ? "push ✓" : "pull ✓");
       git.refresh();
       p.onChanged?.();
       return null;
@@ -215,11 +208,11 @@ export function GitBar(p: {
       </span>
       {/* SyncBar: ↑ahead ↓behind */}
       {ab && ab[0] > 0 ? (
-        <button type="button" disabled={syncBusy} title={ct("git.pushTitle")} onClick={() => setPushOpen(true)}
+        <button type="button" disabled={syncBusy} title={ct("git.pushTitle")} onClick={() => setSyncOpen(true)}
           style={syncBtnStyle()}>{ab[0]}<MiArrowUpSmall /></button>
       ) : null}
       {ab && ab[1] > 0 ? (
-        <button type="button" disabled={syncBusy} title={ct("git.pullTitle")} onClick={() => { void uiConfirm({ title: ct("git.pullTitle"), message: ct("git.pullConfirm", { count: ab[1] }), confirmText: ct("git.pullTitle"), cancelText: ct("files.cancel") }).then((ok) => { if (ok) void runSync("pull"); }); }}
+        <button type="button" disabled={syncBusy} title={ct("git.pullTitle")} onClick={() => setSyncOpen(true)}
           style={syncBtnStyle()}><MiArrowDownSmall />{ab[1]}</button>
       ) : null}
       {ab && ab[0] === 0 && ab[1] === 0 ? <span style={{ color: "var(--text-dim)", fontSize: 10, fontFamily: "var(--font-mono)" }}>✓</span> : null}
@@ -315,8 +308,8 @@ export function GitBar(p: {
       {planOpen ? (
         <CommitPlanDialog root={root} git={git} onClose={() => setPlanOpen(false)} />
       ) : null}
-      {pushOpen ? (
-        <PushDialog root={root} onPush={runPush} onClose={() => setPushOpen(false)} />
+      {syncOpen ? (
+        <SyncDialog root={root} onRun={runSyncPlan} onClose={() => setSyncOpen(false)} />
       ) : null}
     </div>
   );

@@ -1,15 +1,20 @@
 /**
- * git-sync-dialog · push confirmation with the pending-commit list.
+ * git-sync-dialog · sync confirmation with the commit lists (push / pull / both).
  *
- * The count-only uiConfirm ("push 6 commits?") hid what actually leaves the machine. This dialog
- * keeps the confirmation but lists the commits first, using the same pipeline as the graph view
- * (api.log over `<upstream>..HEAD` → graph-lanes lane assignment → graph-art SVG), so rows look
- * exactly like GraphView rows and a row click opens the shared CommitCard (read-only: a commit
- * preview must never move HEAD while the push is pending).
+ * The count-only uiConfirm ("push 6 commits?") hid what actually moves. This dialog lists the
+ * commits in both directions — `<upstream>..HEAD` (to push) and `HEAD..<upstream>` (to pull) —
+ * using the same pipeline as the graph view (api.log + graph-lanes lane assignment + graph-art
+ * SVG), so rows look exactly like GraphView rows and a row click opens the shared CommitCard
+ * (read-only: a preview must never move HEAD while the sync is pending).
  *
- * Data comes from the aiti-git-ops engine (soft dependency: the push button only renders while the
- * engine reports ahead > 0, so the engine is always present here). The push itself stays with the
- * host toolbar (it owns the toast/refresh pipeline) via `onPush`.
+ * Ordering: when the branch has diverged (ahead AND behind) a push must be preceded by a pull,
+ * otherwise the remote rejects it as non-fast-forward. The dialog therefore reports both sides
+ * and the host runs pull → push in that order (rebase mode: ff-only cannot merge diverged
+ * branches). Ahead-only → push; behind-only → ff-only pull.
+ *
+ * Data comes from the aiti-git-ops engine (soft dependency: the sync buttons only render while the
+ * engine reports a non-zero counter, so the engine is always present here). The git commands stay
+ * with the host toolbar (it owns the toast/refresh pipeline) via `onRun`.
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { apiUrl, extSvc, extEnsureMaterialized, extOnSvcChange, openFile, getLocale } from "./host-shim";
@@ -20,43 +25,65 @@ import { CommitCard } from "@aiti-ai/ext-shared/git-ops-client/commit-card";
 import { makeT } from "@aiti-ai/ext-shared/git-ops-client/i18n";
 import { ct } from "./comp-i18n";
 
-export function PushDialog(p: {
+/** What the host should run, in order: pull (null = skip) → push. */
+export interface SyncPlan {
+  pull: "ff-only" | "rebase" | null;
+  push: boolean;
+}
+
+/** One direction's paged slice (`--graph` lines + cursor for "load more"). */
+interface LogSlice {
+  lines: string[];
+  nextCursor: number | null;
+}
+
+const EMPTY_SLICE: LogSlice = { lines: [], nextCursor: null };
+
+export function SyncDialog(p: {
   /** Repo cwd (root bar) or nested repo dir (nested bar). */
   root: string;
-  /** Runs the push; resolves null on success or an error message (rendered inside the dialog). */
-  onPush: () => Promise<string | null>;
+  /** Runs the plan; resolves null on success or an error message (rendered inside the dialog). */
+  onRun: (plan: SyncPlan) => Promise<string | null>;
   onClose: () => void;
 }) {
   const locale = getLocale();
   const t = makeT(locale);
   const api = useMemo(() => createGitOpsApi({ apiUrl }), []);
-  const [meta, setMeta] = useState<{ branch: string; upstream: string; repo: string; ahead: number } | null>(null);
-  const [lines, setLines] = useState<string[]>([]);
-  const [nextCursor, setNextCursor] = useState<number | null>(null);
+  const [meta, setMeta] = useState<{ branch: string; upstream: string; repo: string; ahead: number; behind: number } | null>(null);
+  const [ahead, setAhead] = useState<LogSlice>(EMPTY_SLICE);
+  const [behind, setBehind] = useState<LogSlice>(EMPTY_SLICE);
   const [loading, setLoading] = useState(true);
   const [loadErr, setLoadErr] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [sha, setSha] = useState<string | null>(null);
 
-  // Load refs (branch + upstream) then the `<upstream>..HEAD` slice — the exact set a push sends.
+  // Load refs (branch + upstream) then both slices — the exact sets the sync moves.
   useEffect(() => {
     let dead = false;
     void (async () => {
-      setLoading(true); setLoadErr(null); setLines([]); setNextCursor(null);
+      setLoading(true); setLoadErr(null); setAhead(EMPTY_SLICE); setBehind(EMPTY_SLICE);
       const r = await api.refs(p.root);
       if (dead) return;
       if (r.status !== 200) { setLoadErr(r.data?.error ?? "HTTP " + r.status); setLoading(false); return; }
       const d = r.data || {};
       const branch = String(d.current || "");
       const upstream = String(d.branchMeta?.[branch]?.up || "");
-      setMeta({ branch, upstream, repo: String(d.repo || p.root), ahead: d.aheadBehind?.[0] ?? 0 });
+      setMeta({ branch, upstream, repo: String(d.repo || p.root), ahead: d.aheadBehind?.[0] ?? 0, behind: d.aheadBehind?.[1] ?? 0 });
       if (!branch || !upstream) { setLoading(false); return; }
-      const g = await api.log(p.root, 0, { ref: upstream + "..HEAD" });
+      const [ga, gb] = await Promise.all([
+        api.log(p.root, 0, { ref: upstream + "..HEAD" }),
+        api.log(p.root, 0, { ref: "HEAD.." + upstream }),
+      ]);
       if (dead) return;
-      if (g.status !== 200) { setLoadErr(g.data?.error ?? "HTTP " + g.status); setLoading(false); return; }
-      setLines(g.data?.lines ?? []);
-      setNextCursor(g.data?.nextCursor ?? null);
+      const err = ga.status !== 200 ? ga.data?.error : gb.status !== 200 ? gb.data?.error : null;
+      if (err || ga.status !== 200 || gb.status !== 200) {
+        setLoadErr(String(err ?? "HTTP " + (ga.status !== 200 ? ga.status : gb.status)));
+        setLoading(false);
+        return;
+      }
+      setAhead({ lines: ga.data?.lines ?? [], nextCursor: ga.data?.nextCursor ?? null });
+      setBehind({ lines: gb.data?.lines ?? [], nextCursor: gb.data?.nextCursor ?? null });
       setLoading(false);
     })().catch((e) => {
       if (dead) return;
@@ -66,32 +93,54 @@ export function PushDialog(p: {
     return () => { dead = true; };
   }, [api, p.root]);
 
-  const loadMore = useCallback(async () => {
+  const loadMore = useCallback(async (side: "ahead" | "behind") => {
     const up = meta?.upstream;
-    if (!up || nextCursor == null) return;
-    const g = await api.log(p.root, nextCursor, { ref: up + "..HEAD" });
+    const cur = side === "ahead" ? ahead : behind;
+    if (!up || cur.nextCursor == null) return;
+    const ref = side === "ahead" ? up + "..HEAD" : "HEAD.." + up;
+    const g = await api.log(p.root, cur.nextCursor, { ref });
     if (g.status !== 200) return;
-    setLines((prev) => [...prev, ...(g.data?.lines ?? [])]);
-    setNextCursor(g.data?.nextCursor ?? null);
-  }, [api, p.root, meta?.upstream, nextCursor]);
+    const add = { lines: g.data?.lines ?? [], nextCursor: g.data?.nextCursor ?? null };
+    if (side === "ahead") setAhead((prev) => ({ lines: [...prev.lines, ...add.lines], nextCursor: add.nextCursor }));
+    else setBehind((prev) => ({ lines: [...prev.lines, ...add.lines], nextCursor: add.nextCursor }));
+  }, [api, p.root, meta?.upstream, ahead, behind]);
 
-  const rows = useMemo(() => assignLanes(parseGraphRows(lines)), [lines]);
-  const commitCount = rows.filter((row: any) => row.sha).length;
-  const count = meta?.ahead || commitCount || 0;
+  const aheadRows = useMemo(() => assignLanes(parseGraphRows(ahead.lines)), [ahead.lines]);
+  const behindRows = useMemo(() => assignLanes(parseGraphRows(behind.lines)), [behind.lines]);
+  // refs carries the real counts; the log slice is paged (50 per page), so take the larger of the
+  // two — either side alone under-reports when a direction has more commits than one page.
+  const aheadCount = Math.max(meta?.ahead ?? 0, aheadRows.filter((row: any) => row.sha).length);
+  const behindCount = Math.max(meta?.behind ?? 0, behindRows.filter((row: any) => row.sha).length);
+  // Diverged (both directions) → pull first, then push; a lone direction → that one only.
+  const both = aheadCount > 0 && behindCount > 0;
+  const plan: SyncPlan = both
+    ? { pull: "rebase", push: true }
+    : aheadCount > 0 ? { pull: null, push: true }
+      : behindCount > 0 ? { pull: "ff-only", push: false }
+        : { pull: null, push: false };
+
+  const title = both ? ct("git.syncTitle") : plan.push ? ct("git.pushTitle") : ct("git.pullTitle");
+  const subtitle = both
+    ? ct("git.syncConfirm", { pull: behindCount, push: aheadCount })
+    : plan.push ? ct("git.pushConfirm", { count: aheadCount })
+      : behindCount > 0 ? ct("git.pullConfirm", { count: behindCount })
+        : ct("git.syncUpToDate");
+  const actionLabel = both ? ct("git.pullThenPush") : plan.push ? ct("git.pushTitle") : ct("git.pullTitle");
+  const busyLabel = both ? ct("git.syncing") : plan.push ? ct("git.pushing") : ct("git.pulling");
 
   const confirm = useCallback(() => {
-    if (busy) return;
+    if (busy || (!plan.push && !plan.pull)) return;
     setBusy(true); setError(null);
-    void p.onPush().then((err) => {
+    void p.onRun(plan).then((err) => {
       if (err) { setError(err); setBusy(false); return; }
       p.onClose();
     }, (e) => {
       setError(e instanceof Error ? e.message : String(e));
       setBusy(false);
     });
-  }, [busy, p]);
+  }, [busy, plan, p]);
 
-  // Esc: close the commit card first, then the dialog (never while the push is running).
+  // Esc: close the commit card first, then the dialog (never while the sync is running).
   const closeRef = useRef(p.onClose);
   closeRef.current = p.onClose;
   useEffect(() => {
@@ -105,6 +154,37 @@ export function PushDialog(p: {
   }, [sha, busy]);
 
   const mono = "var(--font-mono)";
+  const sectionHead = { padding: "6px 12px 2px", fontSize: 10, fontWeight: 600, letterSpacing: "0.06em", textTransform: "uppercase" as const, color: "var(--text-dim)", display: "flex", gap: 8, flexShrink: 0 } as const;
+
+  const section = (rows: any[], slice: LogSlice, side: "ahead" | "behind", label: string, count: number) => (
+    <>
+      <div style={sectionHead}>
+        <span style={{ flexShrink: 0 }}>{label}</span>
+        <span style={{ fontWeight: 400, textTransform: "none" as const, letterSpacing: 0, fontFamily: mono }}>{count}</span>
+      </div>
+      {rows.map((row: any, i: number) => row.raw !== undefined ? (
+        <div key={side + i} style={{ ...graphLineStyle, opacity: 0.7 }}>{row.raw}</div>
+      ) : (
+        <div key={side + i} className="gitops-row" onClick={row.sha ? () => setSha(row.sha.slice(0, 7)) : undefined}
+          title={row.sha ? t("commitView") : undefined}
+          style={{ ...graphLineStyle, cursor: row.sha ? "pointer" : "default", alignItems: "center" }}>
+          <GraphLaneArt graph={row.graph} lanes={row.lanes} prevLanes={row.prevLanes}
+            nodeCol={row.nodeCol} nodeLane={row.nodeLane} isHead={row.refs.some((r: string) => r.startsWith("HEAD"))} />
+          {row.sha ? <span style={{ color: "var(--accent)", flexShrink: 0 }}>{row.sha.slice(0, 7)}</span> : null}
+          {row.refs.map((r: string, ri: number) => <GraphRefChip key={ri} text={r} headLabel={t("graphRefHead")} />)}
+          {row.subject ? (
+            <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" as const, color: "var(--text-muted)" }}>{row.subject}</span>
+          ) : null}
+        </div>
+      ))}
+      {slice.nextCursor != null ? (
+        <button type="button" onClick={() => void loadMore(side)}
+          style={{ display: "block", width: "100%", textAlign: "center" as const, padding: "6px 0", fontSize: 10.5, color: "var(--text-dim)", background: "none", border: "none", cursor: "pointer" }}>
+          {t("graphMore")}
+        </button>
+      ) : null}
+    </>
+  );
 
   return (
     <div onClick={(e) => { if (e.target === e.currentTarget && !busy) p.onClose(); }}
@@ -112,13 +192,13 @@ export function PushDialog(p: {
       {/* data-ext-float: aiti-float owns drag / resize / persistence; full = small screens
           (≤640px) fill the viewport — same contract as the commit dialog. */}
       <div data-ext-float="1" data-ext-float-full="1"
-        data-ext-float-key="aiti-folder.push.v1" data-ext-float-w={440} data-ext-float-h={540} data-ext-float-min-h={320}
+        data-ext-float-key="aiti-folder.sync.v1" data-ext-float-w={440} data-ext-float-h={540} data-ext-float-min-h={320}
         onClick={(e) => e.stopPropagation()}
         style={{ position: "relative", width: 440, height: 540, maxWidth: "92vw", maxHeight: "82vh", display: "flex", flexDirection: "column",
           borderRadius: 10, background: "var(--bg)", border: "1px solid var(--border)",
           boxShadow: "0 14px 36px color-mix(in srgb, var(--text) 16%, transparent)", fontSize: 12 }}>
         <div style={{ display: "flex", alignItems: "center", gap: 8, padding: "10px 12px", borderBottom: "1px solid var(--border)", fontWeight: 600, flexShrink: 0 }}>
-          {ct("git.pushTitle")}
+          {title}
           {meta?.branch ? (
             <span title={meta.branch + " → " + meta.upstream}
               style={{ fontFamily: mono, fontSize: 10, fontWeight: 400, color: "var(--text-dim)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" as const, minWidth: 0 }}>
@@ -131,45 +211,24 @@ export function PushDialog(p: {
         </div>
 
         <div style={{ padding: "8px 12px 4px", fontSize: 11.5, color: "var(--text)", flexShrink: 0 }}>
-          {ct("git.pushConfirm", { count })}
+          {subtitle}
         </div>
 
         <div style={{ flex: "1 1 auto", minHeight: 0, overflowY: "auto", overscrollBehavior: "contain" as const, borderTop: "1px solid var(--border)" }}>
-          <div style={{ padding: "6px 12px 2px", fontSize: 10, fontWeight: 600, letterSpacing: "0.06em", textTransform: "uppercase" as const, color: "var(--text-dim)", display: "flex", gap: 8 }}>
-            <span style={{ flexShrink: 0 }}>{ct("git.pushListTitle")}</span>
-            {commitCount > 0 ? <span style={{ fontWeight: 400, textTransform: "none" as const, letterSpacing: 0, fontFamily: mono }}>{commitCount}</span> : null}
-          </div>
           {loading ? (
-            <div style={{ padding: "4px 12px 8px", fontSize: 11, color: "var(--text-dim)" }}>{ct("git.pushListLoading")}</div>
+            <div style={{ padding: "8px 12px", fontSize: 11, color: "var(--text-dim)" }}>{ct("git.pushListLoading")}</div>
           ) : loadErr ? (
-            <div style={{ padding: "4px 12px 8px", fontSize: 11, color: "var(--text-muted)", overflowWrap: "anywhere" as const }}>⚠ {ct("git.pushListFail")}：{loadErr}</div>
+            <div style={{ padding: "8px 12px", fontSize: 11, color: "var(--text-muted)", overflowWrap: "anywhere" as const }}>⚠ {ct("git.pushListFail")}：{loadErr}</div>
           ) : !meta?.upstream ? (
-            <div style={{ padding: "4px 12px 8px", fontSize: 11, color: "var(--text-dim)" }}>{ct("git.pushNoUpstream")}</div>
-          ) : rows.length === 0 ? (
-            <div style={{ padding: "4px 12px 8px", fontSize: 11, color: "var(--text-dim)" }}>{ct("git.pushListEmpty")}</div>
+            <div style={{ padding: "8px 12px", fontSize: 11, color: "var(--text-dim)" }}>{ct("git.pushNoUpstream")}</div>
+          ) : behindCount === 0 && aheadCount === 0 ? (
+            <div style={{ padding: "8px 12px", fontSize: 11, color: "var(--text-dim)" }}>{ct("git.syncUpToDate")}</div>
           ) : (
-            rows.map((row: any, i: number) => row.raw !== undefined ? (
-              <div key={i} style={{ ...graphLineStyle, opacity: 0.7 }}>{row.raw}</div>
-            ) : (
-              <div key={i} className="gitops-row" onClick={row.sha ? () => setSha(row.sha.slice(0, 7)) : undefined}
-                title={row.sha ? t("commitView") : undefined}
-                style={{ ...graphLineStyle, cursor: row.sha ? "pointer" : "default", alignItems: "center" }}>
-                <GraphLaneArt graph={row.graph} lanes={row.lanes} prevLanes={row.prevLanes}
-                  nodeCol={row.nodeCol} nodeLane={row.nodeLane} isHead={row.refs.some((r: string) => r.startsWith("HEAD"))} />
-                {row.sha ? <span style={{ color: "var(--accent)", flexShrink: 0 }}>{row.sha.slice(0, 7)}</span> : null}
-                {row.refs.map((r: string, ri: number) => <GraphRefChip key={ri} text={r} headLabel={t("graphRefHead")} />)}
-                {row.subject ? (
-                  <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" as const, color: "var(--text-muted)" }}>{row.subject}</span>
-                ) : null}
-              </div>
-            ))
+            <>
+              {behindCount > 0 ? section(behindRows, behind, "behind", ct("git.pullListTitle"), behindCount) : null}
+              {aheadCount > 0 ? section(aheadRows, ahead, "ahead", ct("git.pushListTitle"), aheadCount) : null}
+            </>
           )}
-          {!loading && nextCursor != null ? (
-            <button type="button" onClick={() => void loadMore()}
-              style={{ display: "block", width: "100%", textAlign: "center" as const, padding: "6px 0", fontSize: 10.5, color: "var(--text-dim)", background: "none", border: "none", cursor: "pointer" }}>
-              {t("graphMore")}
-            </button>
-          ) : null}
         </div>
 
         <div style={{ padding: "8px 12px 10px", borderTop: "1px solid var(--border)", display: "flex", flexDirection: "column", gap: 7, flexShrink: 0 }}>
@@ -180,10 +239,10 @@ export function PushDialog(p: {
               style={{ border: "1px solid var(--border)", background: "var(--bg-hover)", color: "var(--text-muted)", borderRadius: 7, fontSize: 11, padding: "0 12px", height: 27, cursor: busy ? "not-allowed" : "pointer", opacity: busy ? 0.6 : 1 }}>
               {ct("files.cancel")}
             </button>
-            <button type="button" disabled={busy} onClick={confirm}
+            <button type="button" disabled={busy || (!plan.push && !plan.pull)} onClick={confirm}
               style={{ minWidth: 92, height: 27, borderRadius: 7, fontSize: 11.5, fontWeight: 600, cursor: busy ? "not-allowed" : "pointer",
-                background: "var(--accent)", color: "var(--bg)", border: "1px solid var(--accent)", opacity: busy ? 0.6 : 1 }}>
-              {busy ? ct("git.pushing") : ct("git.pushTitle")}
+                background: "var(--accent)", color: "var(--bg)", border: "1px solid var(--accent)", opacity: busy || (!plan.push && !plan.pull) ? 0.6 : 1 }}>
+              {busy ? busyLabel : actionLabel}
             </button>
           </div>
         </div>
