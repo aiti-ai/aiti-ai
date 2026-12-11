@@ -360,7 +360,7 @@
               else revive = false;
             }
             if (revive) {
-              var cand = Object.assign({}, p, { __fp: fp, __elfp: elfp, kind: 'element' }); // 哨兵最后写（防 payload 同名字段覆盖——同 dbg_ai_error 的坑）
+              var cand = applyPickPrefs(Object.assign({}, p, { __fp: fp, __elfp: elfp, kind: 'element' })); // 哨兵最后写（防 payload 同名字段覆盖——同 dbg_ai_error 的坑）
               setPicked(picked.concat([cand]));
               if (h.insertPlaceholder) h.insertPlaceholder(cand);
             }
@@ -447,8 +447,33 @@
      * read it on demand via CSS.getComputedStyle.
      */
     function inc(el, fld) {
+      // Opt-in fields (default OFF): CSS and the raw markup block.
       if (fld === 'computed') return !!(el.include && el.include.computed === true);
+      if (fld === 'html') return !!(el.include && el.include.html === true);
       return !el.include || el.include[fld] !== false;
+    }
+    /** User preference for opt-in pick fields (persisted by the AI window in localStorage). */
+    var PICK_PREFS_KEY = 'aiti-pick-prefs';
+    function readPickPrefs() {
+      try { var raw = global.localStorage && global.localStorage.getItem(PICK_PREFS_KEY); return raw ? JSON.parse(raw) : {}; } catch (e) { return {}; }
+    }
+    function writePickPref(fld, on) {
+      try {
+        var prefs = readPickPrefs();
+        prefs[fld] = !!on;
+        global.localStorage.setItem(PICK_PREFS_KEY, JSON.stringify(prefs));
+      } catch (e) {}
+    }
+    /** Apply stored preferences to a fresh candidate (so a pick starts with the user's toggles). */
+    function applyPickPrefs(cand) {
+      try {
+        var prefs = readPickPrefs();
+        var inc2 = cand.include || {};
+        if (inc2.html === undefined) inc2.html = prefs.html === true;
+        if (inc2.computed === undefined) inc2.computed = prefs.computed === true;
+        cand.include = inc2;
+      } catch (e) {}
+      return cand;
     }
     /**
      * Head-line label: the raw tag, plus the attributes that change its meaning
@@ -636,6 +661,8 @@
       if (el.scroll && inc(el, 'scroll')) out.scroll = el.scroll;
       if (el.attributes && inc(el, 'attributes')) out.attributes = el.attributes;
       if (el.computed && inc(el, 'computed')) out.computed = el.computed;
+      if (el.html && inc(el, 'html')) out.html = el.html;
+      if (el.pick) out.pick = el.pick;
       var f = el.framework || {};
       if (f.framework && inc(el, 'framework')) out.framework = f.framework;
       // 兼容两种 payload 形态：富载荷（framework 嵌套）与 hover 轻载荷（component/file/line/usedAt 顶层）
@@ -1051,6 +1078,7 @@
       getPicked: getPicked, subscribe: subscribe, setPicked: setPicked, removeCandidate: removeCandidate,
       getDebugTarget: function () { return debugTarget; },
       describe: describe, describeAll: describeAll, brief: brief, detailRows: detailRows,
+      readPickPrefs: readPickPrefs, writePickPref: writePickPref, applyPickPrefs: applyPickPrefs,
       filterPayload: filterPayload, clipUrl: clipUrl, stripFromText: stripFromText,
       copyText: copyText, isAbsPath: isAbsPath, checkFileStat: checkFileStat,
       rowFileInfo: rowFileInfo, isFileRow: isFileRow,
