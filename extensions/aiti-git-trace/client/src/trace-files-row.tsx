@@ -17,38 +17,38 @@
 import { useState, useEffect, apiUrl, t } from "./host-shim";
 import { bindSession, getSessionId, openPanel, chipStyle, EXT_API, fetchOpsCached, invalidateOpsCache } from "./common";
 import { aggregateTraceTurnFiles, diffAgainstWritten } from "./trace-files-row.pure";
+import { subscribeTraceOps } from "./op-bus";
 
-// ---------- 台账 op 事件 → 失效重取（refcount 共享 SSE；事件驱动非轮询） ----------
+// ---------- ledger op frames → invalidate and refetch (one shared subscription; never polling) ----------
 
 const MAX_CHIPS = 8;
 const OP_DEBOUNCE_MS = 800; // panels.tsx 时间线同款：busy 轮 op 连爆不逐条重取
 
 const opSubs = new Set<(sid: string) => void>();
-let opEs: EventSource | null = null;
+let opOff: (() => void) | null = null;
 let opDebounce: ReturnType<typeof setTimeout> | null = null;
 
+// Op frames ride the shared page event bus (gt:op): this extension no longer opens an SSE of its
+// own (one less same-origin long-lived connection). Refcounted: the last unsubscribe lets it go.
 function subscribeOps(cb: (sid: string) => void): () => void {
   opSubs.add(cb);
-  if (!opEs) {
-    try {
-      opEs = new EventSource(apiUrl(EXT_API + "/events"));
-      opEs.addEventListener("op", (e: any) => {
-        let sid = "";
-        try { sid = String(JSON.parse(String(e?.data || "{}"))?.sessionId || ""); } catch { return; }
-        if (!sid) return;
-        invalidateOpsCache(sid);
-        if (opDebounce) clearTimeout(opDebounce);
-        opDebounce = setTimeout(() => {
-          opDebounce = null;
-          for (const fn of [...opSubs]) { try { fn(sid); } catch { /* noop */ } }
-        }, OP_DEBOUNCE_MS);
-      });
-    } catch { opEs = null; /* EventSource 不可用：退化为挂载时取数，仅失实时化 */ }
+  if (!opOff) {
+    opOff = subscribeTraceOps((frame) => {
+      const sid = String(frame?.sessionId || "");
+      if (!sid) return;
+      invalidateOpsCache(sid);
+      if (opDebounce) clearTimeout(opDebounce);
+      opDebounce = setTimeout(() => {
+        opDebounce = null;
+        for (const fn of [...opSubs]) { try { fn(sid); } catch { /* noop */ } }
+      }, OP_DEBOUNCE_MS);
+    });
   }
   return () => {
     opSubs.delete(cb);
     if (opSubs.size === 0) {
-      if (opEs) { try { opEs.close(); } catch { /* ignore */ } opEs = null; }
+      try { opOff?.(); } catch { /* noop */ }
+      opOff = null;
       if (opDebounce) { clearTimeout(opDebounce); opDebounce = null; }
     }
   };

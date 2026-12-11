@@ -28,7 +28,39 @@
 import { noteSameOriginFetchFailure, noteSameOriginFetchSuccess } from "./network-status.ts";
 
 export const STARVE_THRESHOLD_MS = 8_000;
+export const STARVE_MIN_OVERAGE = 1;
 export const MIN_STARVE_GAP_MS = 3_000;
+/** Dev: a route compiles on its first request; see resolveConnGuardPolicy(). */
+export const DEV_STARVE_THRESHOLD_MS = 20_000;
+export const DEV_STARVE_MIN_OVERAGE = 2;
+
+/** What counts as a starved pool: how long one request may wait for headers, and how many must. */
+export interface ConnGuardPolicy {
+  thresholdMs: number;
+  minOverage: number;
+}
+
+/**
+ * The judgement a page runs. A dev server compiles a route on its first request, and from the page
+ * that is indistinguishable from a starved pool: no response headers for seconds, while everything
+ * sent meanwhile waits behind the same compile (measured 8-15s on this repo's routes). With the
+ * production numbers that tripped every ~15s and dropped every stream on the page for no reason —
+ * the agent stream included, which is how a background command's dialog went missing. Dev waits
+ * longer and needs more than one request stuck; production keeps the original numbers.
+ */
+export function resolveConnGuardPolicy(nodeEnv: string | undefined): ConnGuardPolicy {
+  return nodeEnv === "production"
+    ? { thresholdMs: STARVE_THRESHOLD_MS, minOverage: STARVE_MIN_OVERAGE }
+    : { thresholdMs: DEV_STARVE_THRESHOLD_MS, minOverage: DEV_STARVE_MIN_OVERAGE };
+}
+
+function readNodeEnv(): string | undefined {
+  try {
+    return typeof process !== "undefined" ? process.env?.NODE_ENV : undefined;
+  } catch {
+    return undefined;
+  }
+}
 /** Recovery delay: after overage requests clear, wait this long before broadcasting unstarve. An
  *  immediate recovery would let the rebuilt SSEs instantly re-occupy sockets and the next fetch
  *  would hit the full threshold again — a periodic 8s oscillation. The delayed recovery gives short
@@ -56,6 +88,7 @@ let starved = false;
 let lastStarveAt = 0;
 let installed = false;
 let unstarveTimer: ReturnType<typeof setTimeout> | null = null;
+let policy: ConnGuardPolicy = resolveConnGuardPolicy(undefined);
 
 declare global {
   interface Window {
@@ -73,12 +106,18 @@ function broadcast(next: boolean): void {
   } catch { /* non-browser */ }
 }
 
-/** Whether any request is overage (no response headers past the threshold). Called when a registered timer fires / any request settles. */
-function hasOverageLocked(now: number): boolean {
+/** How many requests are over-age right now, as the policy counts them. */
+function overageCountLocked(now: number): number {
+  let overage = 0;
   for (const entry of pending.values()) {
-    if (now - entry.startedAt >= STARVE_THRESHOLD_MS) return true;
+    if (now - entry.startedAt >= policy.thresholdMs) overage += 1;
   }
-  return false;
+  return overage;
+}
+
+/** Whether the page holds enough over-age requests to call the pool starved. */
+function isStarvedNow(now: number): boolean {
+  return overageCountLocked(now) >= policy.minOverage;
 }
 
 function settle(id: number): void {
@@ -86,7 +125,7 @@ function settle(id: number): void {
   if (!entry) return;
   clearTimeout(entry.timeout);
   pending.delete(id);
-  if (starved && !hasOverageLocked(Date.now()) && !unstarveTimer) {
+  if (starved && !isStarvedNow(Date.now()) && !unstarveTimer) {
     // Recovery delay (see UNSTARVE_REBUILD_DELAY_MS): gives short requests a clear window,
     // avoiding the periodic oscillation of "SSE re-occupies → the next fetch hits the full
     // threshold again"; plus random jitter (UNSTARVE_JITTER_MS) to stagger recovery/reconnect
@@ -94,17 +133,18 @@ function settle(id: number): void {
     const delay = UNSTARVE_REBUILD_DELAY_MS + Math.random() * UNSTARVE_JITTER_MS;
     unstarveTimer = setTimeout(() => {
       unstarveTimer = null;
-      if (pending.size === 0 || !hasOverageLocked(Date.now())) broadcast(false);
+      if (pending.size === 0 || !isStarvedNow(Date.now())) broadcast(false);
     }, delay);
   }
 }
 
 /** Idempotently install the fetch observation (call once from the page client side). */
-export function installConnGuard(): void {
+export function installConnGuard(options?: Partial<ConnGuardPolicy>): void {
   if (installed || typeof window === "undefined" || typeof window.fetch !== "function") return;
   if (window.__connGuardInstalled) return;
   installed = true;
   window.__connGuardInstalled = true;
+  policy = { ...resolveConnGuardPolicy(readNodeEnv()), ...options };
 
   const origFetch = window.fetch.bind(window);
   window.fetch = ((input: RequestInfo | URL, init?: RequestInit) => {
@@ -122,7 +162,7 @@ export function installConnGuard(): void {
       startedAt: Date.now(),
       // one-shot timeout (scheduled at registration, cleared on settle) — starvation judged event-driven, not by periodic polling
       timeout: setTimeout(() => {
-        if (Date.now() - entry.startedAt < STARVE_THRESHOLD_MS) return;
+        if (Date.now() - entry.startedAt < policy.thresholdMs) return;
         if (starved) {
           // still overage (starvation unresolved): cancel the in-flight recovery — SSEs must not come back while starved requests remain
           if (unstarveTimer) { clearTimeout(unstarveTimer); unstarveTimer = null; }
@@ -130,8 +170,11 @@ export function installConnGuard(): void {
         }
         // starvation broadcast throttle: unlocking takes time; no repeat broadcast within MIN_STARVE_GAP_MS
         if (Date.now() - lastStarveAt < MIN_STARVE_GAP_MS) return;
+        // One slow request is the server's business (a compile, a big page read); a pool out of
+        // sockets leaves more than one waiting.
+        if (!isStarvedNow(Date.now())) return;
         broadcast(true);
-      }, STARVE_THRESHOLD_MS),
+      }, policy.thresholdMs),
     };
     pending.set(id, entry);
 

@@ -7,6 +7,7 @@
  */
 import { useState, useEffect, useRef, apiUrl, t, extSvc, extEnsureMaterialized, onSvcChange, appendText, openFile } from "./host-shim";
 import { buildAtText, openNewSessionWithExtSvc } from "@aiti-ai/ext-shared/new-session-cwd";
+import { subscribeTraceOps } from "./op-bus";
 import { buildVersionMention, resolveDiffLineInfo } from "./version-mention.ts";
 import {
   DockBody, isSidebarDockState, sidebarZoneOf,
@@ -563,32 +564,27 @@ function renderTimeline(props?: any, face?: string): any { bindSession(props);
     return () => { dead = true; };
   }, [open, view, sessionId, turnFilter, filesTick]);
 
-  // 实时化（§4.6 + Y1）：面板开着时接 /events SSE，当前会话 op 事件 → 800ms trailing debounce
-  // 刷新总览与操作视图（事件驱动非轮询，防 op 事件连爆每事件重跑 git diff）；关面板/卸载/换会话即断开。
+  // Live updates (§4.6 + Y1): while the panel is open, subscribe to the page event bus's gt:op
+  // (this extension no longer opens an SSE of its own); this session's op frames → an 800ms
+  // trailing debounce refresh of the overview and the ops view (event-driven, never polling, and
+  // a burst of ops does not re-run git diff per frame); closing/unmounting/switching unsubscribes.
   useEffect(() => {
     if (!open || !sessionId) return;
     let dead = false;
     let timer: ReturnType<typeof setTimeout> | null = null;
-    let es: EventSource | null = null;
-    try {
-      es = new EventSource(apiUrl(EXT_API + "/events"));
-      es.addEventListener("op", (e: any) => {
-        try {
-          const d = JSON.parse(String(e?.data || "{}"));
-          if (d?.sessionId !== sessionId) return;
-        } catch { return; }
-        if (timer) clearTimeout(timer);
-        timer = setTimeout(() => {
-          if (dead) return;
-          load(sessionId);
-          setFilesTick((x) => x + 1);
-        }, 800);
-      });
-    } catch { /* EventSource 不可用：仅失实时化，手动刷新不受影响 */ }
+    const off = subscribeTraceOps((frame) => {
+      if (frame.sessionId !== sessionId) return;
+      if (timer) clearTimeout(timer);
+      timer = setTimeout(() => {
+        if (dead) return;
+        load(sessionId);
+        setFilesTick((x) => x + 1);
+      }, 800);
+    });
     return () => {
       dead = true;
       if (timer) clearTimeout(timer);
-      try { es?.close(); } catch { /* ignore */ }
+      off();
     };
   }, [open, sessionId]);
 

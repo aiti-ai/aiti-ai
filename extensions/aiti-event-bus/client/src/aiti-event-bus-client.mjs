@@ -274,6 +274,8 @@ function ensureBroker(ctx) {
     frameListeners: new Set(),                 // 全帧订阅者（v0.1 兼容）
     topicHandlers: new Map(),                  // handler -> { types: string[], onStatus?, onHeartbeat? }
     dead: false, reconnectTimer: null, hb: null,
+    keepHidden: 0,        // subscribers that need frames while hidden (notifications); the release needs 0
+    hiddenHeld: false,    // released because the page stayed hidden (not a fault: no reconnect/status from it)
     pendingPush: false, readyResolvers: [],    // 首次 POST 生效前挂起的 ready
     everPushed: false, lastPushedAll: false,   // 是否声明过白名单 / 上次声明是否全帧
     lastPushedSig: null,                       // signature of the whitelist in effect server-side (dedupe, see pushSubscription)
@@ -323,6 +325,7 @@ function ensureBroker(ctx) {
     };
     es.onerror = () => {
       if (es.replacedByRebuild) return; // STALE_CONN 重建换下的旧连接：事件不再驱动状态
+      if (es.hiddenHeld) return;        // our own hidden release: visibilitychange drives the reattach
       b.notifyStatus(es.readyState === 2 ? "reconnecting" : "down");
       // EventSource 自动重试；进入 CLOSED（如扩展被禁用后端点 404）延迟重建
       if (es.readyState === 2) scheduleReconnect(b);
@@ -379,7 +382,7 @@ function startHeartbeat(b) {
 }
 
 function scheduleReconnect(b) {
-  if (b.dead || b.reconnectTimer) return;
+  if (b.dead || b.reconnectTimer || b.hiddenHeld) return;
   b.reconnectTimer = setTimeout(() => {
     b.reconnectTimer = null;
     if (!b.dead && (b.frameListeners.size > 0 || b.topicHandlers.size > 0)) b.connect();
@@ -402,6 +405,41 @@ if (typeof window !== "undefined" && typeof window.addEventListener === "functio
     } else if (!b.es && (b.frameListeners.size > 0 || b.topicHandlers.size > 0)) {
       b.connect();
     }
+  });
+}
+
+// ── Hidden release (hidden for the whole grace, no notification subscriber): as the agent stream ──
+// A background tab needs no live frames (the running set, availability and op frames all have a
+// read-based catch-up when it shows again), yet that SSE keeps holding one of HTTP/1.1's six
+// same-origin slots. The subscription set survives the release; becoming visible reconnects and
+// the hello handshake re-declares the whitelist.
+// Exception: a subscriber declared with { hidden: "keep" } (browser notifications, e.g.
+// ai-schedule's sched:*) — while one is there nothing is released, or a hidden tab would miss it.
+const HIDDEN_RELEASE_GRACE_MS = 30000;
+let hiddenReleaseTimer = null;
+function releaseWhileHidden() {
+  const b = broker;
+  if (!b || b.dead || !b.es) return;
+  if (typeof document === "undefined" || document.visibilityState !== "hidden") return;
+  if (b.keepHidden > 0) return;
+  if (b.reconnectTimer) { clearTimeout(b.reconnectTimer); b.reconnectTimer = null; }
+  b.hiddenHeld = true;
+  try { b.es.hiddenHeld = true; b.es.close(); } catch { /* noop */ }
+  b.es = null;
+  b.setConn(null);
+  b.notifyStatus("down");
+}
+if (typeof document !== "undefined" && typeof document.addEventListener === "function") {
+  document.addEventListener("visibilitychange", function () {
+    if (document.visibilityState === "hidden") {
+      if (!hiddenReleaseTimer) hiddenReleaseTimer = setTimeout(function () { hiddenReleaseTimer = null; releaseWhileHidden(); }, HIDDEN_RELEASE_GRACE_MS);
+      return;
+    }
+    if (hiddenReleaseTimer) { clearTimeout(hiddenReleaseTimer); hiddenReleaseTimer = null; }
+    const b = broker;
+    if (!b || b.dead || b.es) return;
+    b.hiddenHeld = false;
+    if (b.frameListeners.size > 0 || b.topicHandlers.size > 0) b.connect();
   });
 }
 
@@ -450,11 +488,15 @@ export function subscribePageFrames(handler) {
  *   可保证「先订阅后快照」顺序（快照 ⊇ 生效时刻，配合 seq 去重无缝衔接）；
  *   总线不可达（建连失败/POST 4xx5xx）时 reject，订阅方应降级旧通道。
  */
-export function subscribeTopics(handler, types, onStatus, onHeartbeat) {
+export function subscribeTopics(handler, types, onStatus, onHeartbeat, options) {
   if (!Array.isArray(types)) throw new Error("subscribeTopics: types 必须是数组");
   const b = ensureBroker();
   const norm = [...new Set(types.map(String))];
-  b.topicHandlers.set(handler, { types: norm, onStatus, onHeartbeat });
+  // options.hidden === "keep": frames are needed while the page is hidden (notifications, e.g.
+  // ai-schedule's sched:*); while one such subscriber exists the broker does not release.
+  const keepHidden = options?.hidden === "keep";
+  if (keepHidden) b.keepHidden += 1;
+  b.topicHandlers.set(handler, { types: norm, onStatus, onHeartbeat, keepHidden });
   cancelIdleClose(b);
   const ready = new Promise((resolve, reject) => {
     if (desiredTypes(b) === null) { resolve(); return; } // 全帧模式：无白名单可等，直接就绪
@@ -465,6 +507,7 @@ export function subscribeTopics(handler, types, onStatus, onHeartbeat) {
   return {
     ready,
     off: () => {
+      if (keepHidden) b.keepHidden = Math.max(0, b.keepHidden - 1);
       b.topicHandlers.delete(handler);
       if (broker === b && desiredTypes(b) !== null) pushSubscription(b, false); // 全集收缩
       closeBrokerIfIdle();

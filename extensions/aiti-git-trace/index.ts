@@ -44,6 +44,17 @@ export function onTraceOp(listener: (evt: TraceOpEvent) => void) {
   return () => traceBus.off("op", listener);
 }
 
+// Page event channel (v1, 2026-12-11): op frames ride the shared bus (topic `gt:op`) beside
+// running / mc:avail / ed-watch, so the browser no longer opens an SSE of its own for live
+// updates (one less connection against HTTP/1.1's six-per-origin budget).
+// No bus (the event-bus extension is disabled) → publish is the global slot's no-op; the panel's
+// snapshot on open still works.
+traceBus.on("op", (evt: TraceOpEvent) => {
+  try {
+    (globalThis as any).__piPageEvents?.publish?.("gt:op", evt as unknown as Record<string, unknown>);
+  } catch { /* an unreachable page-event channel must not affect the ledger */ }
+});
+
 // ── 跨扩展服务出口（§16 / docs/aiti-plan-first-plan.md §3.2）────────────
 // 其他扩展获取 git-trace 数据的唯一通道：ctx.services.get("aiti-git-trace.trace")（DI 方案 P1；
 // 旧通道 __piWebExt.byId("aiti-git-trace").ext.services.trace 为过渡期兜底，生产同步后退役）
