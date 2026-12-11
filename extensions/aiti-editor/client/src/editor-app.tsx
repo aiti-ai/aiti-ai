@@ -1182,9 +1182,11 @@ export function EditorApp(props: Record<string, any>) {
   }, []);
   // Reveal after the next two frames: the first lets a preview→edit switch size the
   // container, the second runs after Monaco's own layout pass.
-  const revealLinesSoon = useCallback((lines: EditorLineRange) => {
+  const revealLinesSoon = useCallback((lines: EditorLineRange, onRevealed?: () => void) => {
     let inner = 0;
-    const outer = requestAnimationFrame(() => { inner = requestAnimationFrame(() => { revealLines(lines); }); });
+    const outer = requestAnimationFrame(() => { inner = requestAnimationFrame(() => {
+      if (revealLines(lines)) onRevealed?.();
+    }); });
     return () => { cancelAnimationFrame(outer); if (inner) cancelAnimationFrame(inner); };
   }, [revealLines]);
   // Host-tab path: the props target, or a request that arrived while this face was mounting.
@@ -1198,12 +1200,15 @@ export function EditorApp(props: Record<string, any>) {
     return revealLinesSoon(lines);
   }, [monacoReady, fileKey, targetLines, revealLinesSoon]);
   // Face path (right-panel dock / left block / float): already mounted, request arrives as an
-  // event. A failed reveal leaves the pending entry for the effect above once Monaco is ready.
+  // event. A failed reveal keeps the pending entry (and the guard) for the effect above once
+  // Monaco is ready, instead of marking an unapplied range as done.
   useEffect(() => onLineReveal((path, lines) => {
     if (path !== fileKey) return;
     setViewMode((mode) => (mode === "preview" || mode === "split" ? "edit" : mode));
-    revealedLinesRef.current = `${fileKey}:${lines.start}:${lines.end}`;
-    revealLinesSoon(lines);
+    revealLinesSoon(lines, () => {
+      revealedLinesRef.current = `${fileKey}:${lines.start}:${lines.end}`;
+      takePendingLineReveal(path);
+    });
   }), [fileKey, revealLinesSoon]);
 
   // 文件切换/加载时检查磁盘变更（每次渲染都检查，但防抖 3s）
