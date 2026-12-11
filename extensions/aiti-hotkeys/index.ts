@@ -14,6 +14,12 @@ export default {
   id: "aiti-hotkeys",
   name: "Keyboard Shortcuts",
   icon: "icons/key-round.svg",
+  // Group every card this extension contributes (the manager from the toolbar
+  // slot, the cheat sheet from the command slot) and widen the app-center search:
+  // the composer's smart input searches these, so the English words must reach it
+  // even when the UI locale renders the labels in Chinese.
+  category: "ui",
+  keywords: ["keyboard", "shortcuts", "hotkeys", "keys", "rebind", "快捷键", "键位", "键盘", "速查", "改键"],
   client: "dist/aiti-hotkeys.mjs",
   ui: {
     i18n: {
