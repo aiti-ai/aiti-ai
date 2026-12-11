@@ -106,6 +106,56 @@ function flipSort(s, col) {
   if (s.key === col) return { key: col, dir: s.dir === "asc" ? "desc" : "asc" };
   return { key: col, dir: col === "updated" ? "desc" : "asc" };
 }
+
+/**
+ * FNV-1a 32-bit over UTF-16 code units — the placeholder digest of
+ * @aiti-ai/secret-mask-core (hash.ts). Duplicated on purpose: the client must work
+ * against whatever core version is installed in the shared root (a server-side
+ * helper would need a published core bump first). test/search-token.test.mjs pins
+ * parity with the core implementation.
+ */
+function fnv1a(s) {
+  var h = 0x811c9dc5;
+  for (var i = 0; i < s.length; i++) {
+    h ^= s.charCodeAt(i);
+    h = Math.imul(h, 0x01000193) >>> 0;
+  }
+  return h.toString(16).padStart(8, "0");
+}
+
+/** Stable vault token for an alias — exactly what `/vault get` prints and what vault_get returns. */
+function vaultToken(alias) {
+  return "rsec_" + fnv1a("vault:" + String(alias == null ? "" : alias)).slice(0, 8);
+}
+
+/** Everything the vault search box may hit for one entry (values are never fetched). */
+function entryHaystack(e) {
+  return [e.alias || "", e.desc || "", (e.tags || []).join(" "), e.scope || "", vaultToken(e.alias)].join(" ").toLowerCase();
+}
+
+/**
+ * Vault search filter: alias / description / tags / scope plus the masked token.
+ * A pasted token — bare, or embedded in a longer line such as an Authorization
+ * header — resolves back to its alias (the token is derived from the alias), and
+ * the legacy v1 `[REDACTED:alias]` form is accepted too. So "I saw this token in
+ * the chat, which secret is it?" is one paste away.
+ */
+function filterVaultEntries(entries, query) {
+  var list = Array.isArray(entries) ? entries : [];
+  var q = String(query == null ? "" : query).trim().toLowerCase();
+  if (!q) return list;
+  var tokenHit = /rsec_[0-9a-f]{2,8}/i.exec(q);
+  var tokenFrag = tokenHit ? tokenHit[0].toLowerCase() : "";
+  var legacyHit = /\[redacted:([a-z0-9_.-]{1,64})/i.exec(q);
+  var legacyAlias = legacyHit ? legacyHit[1].toLowerCase() : "";
+  return list.filter(function (e) {
+    if (entryHaystack(e).indexOf(q) >= 0) return true; // alias/desc/tags/scope or the full token
+    if (tokenFrag) return vaultToken(e.alias).toLowerCase().indexOf(tokenFrag) === 0; // partial token
+    if (legacyAlias) return String(e.alias || "").toLowerCase().indexOf(legacyAlias) === 0;
+    return false;
+  });
+}
+
 /** Sort rows by a getter map; empty values always sink to the bottom. */
 function sortRows(rows, sort, getters) {
   var get = getters[sort.key];
@@ -303,6 +353,9 @@ function VaultTab(props) {
   var [pendingDelete, setPendingDelete] = useState("");
   var [busy, setBusy] = useState(false);
   var [targetMode, setTargetMode] = useState(st.mode || "keyfile");
+  // Search accepts the masked token as well as alias/desc/tags: a token seen in the
+  // chat is the one thing a user can copy — it must lead back to the alias.
+  var [search, setSearch] = useState("");
 
   function save() {
     if (!alias.trim() || !value) { fl("err", t("sv.alias") + " / " + t("sv.value")); return; }
@@ -415,10 +468,23 @@ function VaultTab(props) {
     },
   };
   function toggleSort(col) { setSort(function (s) { return flipSort(s, col); }); }
-  var sorted = sortRows(entries, sort, vaultGetters);
+  var filtered = filterVaultEntries(entries, search);
+  var sorted = sortRows(filtered, sort, vaultGetters);
+
+  var searchRow = entries.length === 0 ? null : h("div", { style: { display: "flex", alignItems: "center", columnGap: 6, marginTop: 8 } },
+    h("div", { style: { flex: "1 1 auto", position: "relative" } },
+      h("input", { style: Object.assign({}, inputStyle, { paddingRight: 28 }), value: search, placeholder: t("sv.search"),
+        onChange: function (e) { setSearch(e.target.value); }, "aria-label": t("sv.search") }),
+      search ? h("button", { onClick: function () { setSearch(""); }, title: t("sv.search.clear"), "aria-label": t("sv.search.clear"),
+        style: { position: "absolute", right: 4, top: "50%", transform: "translateY(-50%)", display: "flex",
+          background: "none", border: "none", cursor: "pointer", color: "var(--text-muted)", padding: 2 } }, Ic(12, ICONS.x)) : null),
+    h("span", { title: t("sv.search.countTitle"), style: { fontSize: 11, color: "var(--text-muted)", whiteSpace: "nowrap" } },
+      filtered.length + " / " + entries.length));
 
   var rows = entries.length === 0
     ? h("div", { style: { padding: "18px 0", textAlign: "center", color: "var(--text-muted)" } }, t("sv.empty"))
+    : filtered.length === 0
+    ? h("div", { style: { padding: "18px 0", textAlign: "center", color: "var(--text-muted)" } }, t("sv.search.none"))
     : h("div", { style: { overflowX: "auto", WebkitOverflowScrolling: "touch", marginTop: 8 } },
         h("table", { style: { width: "100%", borderCollapse: "collapse", minWidth: small ? 560 : 0 } },
           h("thead", null, h("tr", null,
@@ -431,7 +497,10 @@ function VaultTab(props) {
           h("tbody", null, sorted.map(function (e) {
             return h("tr", { key: e.scope + ":" + e.alias },
               h("td", { style: cell }, h("b", null, e.alias), e.scope === "project" ? h("span", { style: { color: "var(--text-muted)" } }, " [" + t("sv.project") + "]") : null,
-                e.weak ? h("span", { style: { color: "var(--danger,#ef4444)", marginLeft: 6 } }, "⚠ " + t("sv.weak")) : null),
+                e.weak ? h("span", { style: { color: "var(--danger,#ef4444)", marginLeft: 6 } }, "⚠ " + t("sv.weak")) : null,
+                // The masked form the chat shows, so a token seen elsewhere can be matched
+                // against this row by eye; searching by it does the same thing.
+                h("div", { title: t("sv.rowhint"), style: { fontFamily: "var(--font-mono,ui-monospace,monospace)", fontSize: 10.5, color: "var(--text-muted)" } }, vaultToken(e.alias))),
               h("td", { style: cell }, e.desc || ""),
               h("td", { style: cell }, (e.tags || []).join(", ")),
               h("td", { style: cell }, String(e.version)),
@@ -442,7 +511,7 @@ function VaultTab(props) {
                   pendingDelete === e.alias ? t("sv.deleteConfirm") : t("sv.delete"))));
           }))));
 
-  return h("div", null, statusLine, modeRow, addToggle, form, rows,
+  return h("div", null, statusLine, modeRow, addToggle, form, searchRow, rows,
     h("div", { style: { marginTop: 10, fontSize: 11, color: "var(--text-muted)" } }, t("sv.hint")));
 }
 
@@ -741,4 +810,4 @@ function register(ctx) {
   try { console.log("[aiti-secret-vault] management dialog attached (toolbar key icon → dialog)"); } catch (e) {}
 }
 
-export { register as default };
+export { register as default, fnv1a, vaultToken, filterVaultEntries };

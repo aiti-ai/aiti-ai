@@ -7,6 +7,8 @@ Web management surface for the encrypted vault owned by the pi package
   - **Vault**: weak-password warning on add/rotate (dictionary/short/low-entropy), weak-entry count and per-row `⚠` badge; entries (alias / scope / description / tags / version / last use), add or rotate
     (value field is write-only), reveal (display + copy), delete (two-step), lock/unlock,
     unlock-mode switch (keyfile ↔ OS keychain, re-encrypts with a fresh key).
+    Each row prints its masked token under the alias and the search box matches alias / description / tag /
+    scope / **token**, so a `rsec_<hash8>` copied from a chat leads straight to its alias.
   - **Sessions**: zero-value records written by the pi extension (session id, cwd, landing mode,
     mounted alias names). Useful to see which session currently holds a mounted alias.
 - The extension talks to the same files as the pi extension:
@@ -40,6 +42,19 @@ Details:
 The agent side (`@aiti-ai/pi-secret-vault`) resolves those placeholders against the vault on
 `input`/`context`, so tool arguments still get the real value and the unresolved-token guard
 stays intact.
+
+## Looking up a masked value
+
+- **Search the token here**: paste the `rsec_<hash8>` from the chat (the whole line works — the search
+  extracts the token) into the search box; tokens are derived from the alias, so this equals an alias search.
+  Then **Reveal** for the plaintext.
+- **Ask the AI to write it to a file, then open the file in your terminal** — tool writes land with the real
+  value, so `cat`/an editor shows it; the masking only applies to text entering the model. ⚠️ **Delete the file
+  when you are done** (plaintext on disk is another copy of the secret), and do not paste the content back into
+  the chat (it gets masked again).
+
+Session-scoped placeholders (pi-secret-mask entries, `plain`/`ephemeral` landing) are not in the vault and
+cannot be found by the search — use `/secret list` in the TUI or the file method.
 
 Server dependency: `@aiti-ai/secret-vault-core` (AES-256-GCM store, keyfile/keychain backends).
 Shared-root `node_modules` is reconciled by aiti-extman from the extension's `dependencies`.
