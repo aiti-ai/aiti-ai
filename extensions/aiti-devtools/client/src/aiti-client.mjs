@@ -767,8 +767,9 @@ export default function register(ctx) {
     if (!el) return null;
     if (!el.include) el.include = {};
     const FIELD_LABELS = [["tag", (uiIsEn() ? "Tag" : "标签")], ["text", (uiIsEn() ? "Text" : "文本")], ["xpath", "xpath"], ["selector", "selector"], ["rect", (uiIsEn() ? "Rect" : "尺寸")], ["docRect", "文档位置"], ["attributes", "属性"], ["computed", "样式"], ["framework", "框架"], ["component", "组件"], ["file", (uiIsEn() ? "component source" : "组件源码")], ["usedAt", "调用位置"], ["frame", "页面"]];
-    // 初始化 include 显式 true（默认全选）——否则 !undefined=true 首次点击看似无效
-    FIELD_LABELS.forEach(([fld]) => { if (el.include[fld] === undefined) el.include[fld] = true; });
+    // Set include explicitly: !undefined === true would make the first click look ineffective.
+    // computed (CSS) is the only field defaulting to OFF — it is ~40% of a single-element description and does not help acting; opt in when needed.
+    FIELD_LABELS.forEach(([fld]) => { if (el.include[fld] === undefined) el.include[fld] = (fld !== 'computed'); });
     const toggle = (fld) => { el.include[fld] = !el.include[fld]; setPicked([...pickedElements]); };
     return h("div", {
       style: { position: "fixed", inset: 0, zIndex: 330, background: "rgba(0,0,0,0.4)", display: "flex", alignItems: "center", justifyContent: "center" },

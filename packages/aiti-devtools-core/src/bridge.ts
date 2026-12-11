@@ -32,7 +32,16 @@ export const BRIDGE_TOOLS = [
       cmd: { type: "string" }, args: { type: "object" },
       pageId: { type: "string", description: "Full ID of the target page — from an AI message's [发自: xxx] annotation (e.g. 3001/host); also queryable via /bridge/sessions" },
     }, required: ["cmd"] } },
-  { name: "page_snapshot", risk: "readonly", description: "Pull the basic live state of a connected page (URL / selection / emulation overrides). pageId defaults to the latest AI main window (self:true); an explicit pageId wins.", inputSchema: { type: "object", properties: { pageId: { type: "string" } } } },
+  { name: "page_dom", risk: "readonly", description: "Semantic page outline for AI agents: one line per node as `role \"accessible name\" @ref selector →href =\"value\"`, with a refs map so you can act immediately (page_exec DOM.click/Input.setValue with {ref:\"@7\"}) without re-querying the DOM. Prunes hidden/decorative nodes, inlines same-origin iframes, masks password/OTP values, and stays inside a char budget. Use this instead of DOM.getDocument / getInnerText when you need to know what is on the page. args: scope 'viewport' (default) | 'full' | 'subtree' (with root); root = css selector or @ref; maxNodes (default 250); maxChars (default 6000); iframes (default true); since = token from a previous call to get only the diff.", inputSchema: { type: "object", properties: {
+    pageId: { type: "string", description: "Target page (pageId, or a url/title substring). Defaults to the latest AI main window" },
+    scope: { type: "string", enum: ["viewport", "full", "subtree"], description: "viewport (default, what the user sees) | full (whole document) | subtree (with root)" },
+    root: { type: "string", description: "subtree root: css selector or @ref (scope 'subtree')" },
+    maxNodes: { type: "number", description: "Node budget (default 250)" },
+    maxChars: { type: "number", description: "Character budget (default 6000)" },
+    iframes: { type: "boolean", description: "Inline same-origin iframe content (default true)" },
+    since: { type: "string", description: "token from a previous page_dom call → return only what changed" },
+  } } },
+  { name: "page_snapshot", risk: "readonly", description: "Pull the basic live state of a connected page (URL / selection / emulation overrides). pageId defaults to the latest AI main window (self:true); an explicit pageId wins. For page CONTENT (what is on the page, actionable refs) use page_dom instead.", inputSchema: { type: "object", properties: { pageId: { type: "string" } } } },
   { name: "self_ui", risk: "readonly", description: "Scan the target page (default: AI main window xxx/ai) for currently open dialogs / forms / fields / buttons — used by ai-helper to locate fields for backfill. Returns {dialogs:[{title, fields:[{label,selector,type}], buttons}]}; dialogs is empty when none are open.", inputSchema: { type: "object", properties: { pageId: { type: "string", description: "Defaults to the AI main window (xxx/ai); other pages allowed" } } } },
   { name: "form_fill", risk: "write", description: "Backfill field values into a dialog/form on the target page (default: AI main window xxx/ai) — the AI directly operates extension dialog forms (React-compatible: native value setter + dispatched input/change). Pair with self_ui: first self_ui to get field label/selector, then form_fill to fill. Params: dialog (dialog id: title substring or 0-based index; defaults to the largest visible dialog), fields[{selector|label, value}], button (optional, button text to click after backfill, e.g. 'Save'). Returns {foundDialog, title, filled, missed, clicked}.", inputSchema: { type: "object", properties: {
       pageId: { type: "string", description: "Defaults to the AI main window (xxx/ai); other pages allowed" },
@@ -1587,8 +1596,8 @@ export function createBridge(dataDir = "", opts: { name?: string; busPublish?: (
             return { content: [{ type: "text", text: JSON.stringify(out) }], isError: false };
           });
         }
-        // page_exec/page_snapshot：pageId 可传 url/title（resolvePageId 静默解析）；user_* 的 pageId 可选（不校验）
-        if (params.name === "page_exec" || params.name === "page_snapshot") {
+        // page_exec/page_snapshot/page_dom: pageId accepts a url/title (resolvePageId resolves it); user_* pageId is optional.
+        if (params.name === "page_exec" || params.name === "page_snapshot" || params.name === "page_dom") {
           // pageId 缺省兜底 AI 主窗口（self:true，同 self_ui/form_fill）；显式 pageId 永远优先
           const target = (pageId && String(pageId)) || pickSelfPageId();
           const resolved = target ? resolvePageId(target) : { notFound: true };
@@ -1597,6 +1606,18 @@ export function createBridge(dataDir = "", opts: { name?: string; busPublish?: (
           const mcpReqId = (req && req.id !== undefined) ? String(req.id) : null;
           const runPageTool = params.name === "page_exec"
             ? execOnPage(cmd, cmdArgs, resolved.pageId, signal, mcpReqId, cancelId, { ...agentSrc(), targetDevice: deviceShort(resolved.pageId) })
+            : params.name === "page_dom"
+            ? execOnPage("DOM.snapshot", { scope: a.scope, root: a.root, maxNodes: a.maxNodes, maxChars: a.maxChars, iframes: a.iframes, since: a.since }, resolved.pageId, signal, mcpReqId, cancelId, { ...agentSrc(), targetDevice: deviceShort(resolved.pageId) }).then((r) => {
+                // Older injected builds do not know DOM.snapshot (G7 back-compat) -> degrade to the skeleton tree with a redeploy hint.
+                const txt = JSON.stringify(r.result || r);
+                if (!r.ok && txt.indexOf("unknown command: DOM.snapshot") !== -1) {
+                  return execOnPage("DOM.getDocument", { depth: parseInt(a.depth, 10) || 4 }, resolved.pageId, signal, mcpReqId, cancelId, { ...agentSrc(), targetDevice: deviceShort(resolved.pageId) }).then((r2) => ({
+                    ok: r2.ok,
+                    result: { text: JSON.stringify(r2.result || r2), degraded: "page_dom unavailable on this page (old injected build) — restart/redeploy the extension; falling back to DOM.getDocument skeleton", refs: {}, stats: {} },
+                  }));
+                }
+                return r;
+              })
             : execOnPage("__snapshot__", {}, resolved.pageId, signal, mcpReqId, cancelId, { ...agentSrc(), targetDevice: deviceShort(resolved.pageId) }).then((r) => {
                 // 回退：目标页不认内部命令 __snapshot__（AI 主窗口 aiti-client 仅实现 CDP 域）
                 // → 用其支持的 Runtime.evaluate 跑内置快照表达式；结果仍是 {ok,result} 信封

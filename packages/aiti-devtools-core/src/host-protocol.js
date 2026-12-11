@@ -440,8 +440,36 @@
 
     // ---------------- 候选描述公共库（唯一来源：独立桥 AI 窗与 pi-web 扩展 client 共用，勿在适配端复制） ----------------
     // 发送文本（describe）/紧凑显示（brief）/详情行（detailRows）/结构化 payload（filterPayload）/字段筛选（inc）/URL 裁剪（clipUrl）
-    /** 详情页字段筛选（勾选）：el.include[f] !== false 才发（默认全选） */
-    function inc(el, fld) { return !el.include || el.include[fld] !== false; }
+    /**
+     * Detail-dialog field filter: send when el.include[f] !== false.
+     * `computed` is the exception — CSS is the only field defaulting to OFF (it is ~40% of a
+     * single-element description and does not help acting); opt in from the detail dialog, or
+     * read it on demand via CSS.getComputedStyle.
+     */
+    function inc(el, fld) {
+      if (fld === 'computed') return !!(el.include && el.include.computed === true);
+      return !el.include || el.include[fld] !== false;
+    }
+    /** Semantic role: new payloads carry role; legacy payloads derive it from tag/type (mirrors snapshot-core). */
+    function roleOfPayload(el) {
+      if (el.role) return String(el.role);
+      var tag = String(el.realTag || el.tag || '').toLowerCase();
+      var type = String((el.attributes || {}).type || '').toLowerCase();
+      if (tag === 'input') {
+        if (type === 'checkbox') return 'checkbox';
+        if (type === 'radio') return 'radio';
+        if (type === 'submit' || type === 'button' || type === 'reset' || type === 'file') return 'button';
+        if (type === 'hidden') return '';
+        return 'textbox';
+      }
+      var map = {
+        a: 'link', button: 'button', select: 'combobox', textarea: 'textbox', img: 'image',
+        h1: 'heading', h2: 'heading', h3: 'heading', h4: 'heading', h5: 'heading', h6: 'heading',
+        nav: 'navigation', main: 'main', header: 'banner', footer: 'contentinfo', form: 'form',
+        ul: 'list', ol: 'list', li: 'listitem', dialog: 'dialog',
+      };
+      return map[tag] || '';
+    }
     /** URL 裁剪：去 hash、query 只留前 2 个参数、总长 ≤ max——防巨型参数/跟踪参数撑爆上下文 */
     function clipUrl(u, max) {
       max = max || 120;
@@ -482,19 +510,34 @@
       if (el.answer !== undefined) return String(el.answer); // 文本候选（异步作答结果）
       // 尊重 include（详情页勾选）：取消的字段不出现在发送文本——与 filterPayload 一致
       var lines = [];
+      // Head line: semantic form (role + accessible name) first; legacy/keyword-less tags fall back to <tag>.
       var head = '';
-      if (inc(el, 'tag')) head += '<' + (el.realTag || el.tag || '?') + '>';
-      if (el.text && inc(el, 'text')) head += ' ' + String(el.text).trim().slice(0, 80);
+      if (inc(el, 'tag')) {
+        var _role = roleOfPayload(el);
+        var _name = String(el.name || '').trim();
+        if (!_name && el.text && inc(el, 'text')) _name = String(el.text).trim().replace(/\s+/g, ' ');
+        if (_role) head = _role + (_name ? ' "' + _name.slice(0, 60).replace(/"/g, "'") + '"' : '');
+        else {
+          head = '<' + (el.realTag || el.tag || '?') + '>';
+          var _tagText = String(el.text || '').trim();
+          if (_tagText) head += ' ' + _tagText.slice(0, 80);
+        }
+      }
       if (head) lines.push(head);
       if (el.rect && inc(el, 'rect')) lines.push('  · 尺寸: ' + el.rect.w + '×' + el.rect.h + 'px' + (el.rect.x !== undefined ? ' @(' + el.rect.x + ',' + el.rect.y + ')' : ''));
+      if (el.pwdMask) lines.push('  · 值已隐藏（密码/验证码字段）');
       // 文档坐标（滚动无关）+ 滚动偏移：坐标系上下文——rect 是视口坐标，docRect=rect+scroll；滚动后视口坐标失效，文档坐标仍可定位
       if (el.docRect && inc(el, 'docRect')) lines.push('  · 文档位置: (' + el.docRect.x + ',' + el.docRect.y + ')' + (el.scroll ? '（滚动偏移 ' + el.scroll.x + ',' + el.scroll.y + '）' : ''));
-      if (el.xpath && inc(el, 'xpath')) lines.push('  · xpath: ' + el.xpath);
+      // selector before xpath: selector is short and stable, xpath is long and churns with the DOM.
       if (el.selector && inc(el, 'selector')) lines.push('  · selector: ' + el.selector);
+      // Send xpath only when there is no selector (or the detail dialog opted in): one locator is enough.
+      var _xpathNeeded = !el.selector || !!(el.include && el.include.xpath === true);
+      if (el.xpath && _xpathNeeded && inc(el, 'xpath')) lines.push('  · xpath: ' + el.xpath);
       if (el.attributes && inc(el, 'attributes')) {
         var cls = String(el.attributes.class || '').trim().split(/\s+/).filter(Boolean).slice(0, 3);
         if (cls.length) lines.push('  · class: .' + cls.join('.'));
-        if (el.attributes.id) lines.push('  · id: #' + el.attributes.id);
+        // Skip the id line when the selector already is '#id'.
+        if (el.attributes.id && !(el.selector && el.selector === '#' + el.attributes.id)) lines.push('  · id: #' + el.attributes.id);
         // title first: it is the tooltip the user actually sees on hover
         var aria = [];
         if (el.attributes.title != null && el.attributes.title !== '') aria.push('title');
@@ -504,10 +547,11 @@
       }
       if (el.computed && inc(el, 'computed')) {
         var c = el.computed;
-        var ck = ['display', 'position', 'width', 'height', 'flexDirection', 'gap', 'padding', 'margin', 'fontSize', 'fontWeight', 'color', 'backgroundColor', 'border', 'borderRadius', 'opacity', 'boxShadow', 'zIndex', 'overflow'];
+        // Only the five properties that explain "invisible / covered / layering"; full CSS is opt-in or via CSS.getComputedStyle.
+        var ck = ['display', 'position', 'zIndex', 'opacity', 'overflow'];
         var parts = [];
         ck.forEach(function (k) { if (c[k]) parts.push(k + ': ' + c[k]); });
-        if (parts.length) lines.push('  · 样式: ' + parts.join('; ').slice(0, 300));
+        if (parts.length) lines.push('  · 样式: ' + parts.join('; ').slice(0, 120));
       }
       var f = el.framework || {};
       // 兼容两种 payload 形态：富载荷（framework 嵌套）与 hover 轻载荷（component/file/usedAt 顶层）
