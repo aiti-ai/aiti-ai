@@ -311,13 +311,19 @@ function StopProcessButton(props: {
   const { info, controller } = props;
   const busy = controller.stopping;
   const disabled = busy || info.mode === "tui-bridge";
+  // In-process sessions have no agent process of their own — the PID row shows
+  // the pi-web host pid. The action ends that session's runtime inside the
+  // host, so the copy says "run", not "process", all the way through.
+  const inProcess = info.mode === "in-process";
   const title = busy
     ? tOr("badge.stopping", "Stopping…")
     : info.mode === "tui-bridge"
       ? t("badge.bridgeNotice")
       : info.running
-        ? tOr("badge.stop.runningHint", "Running — clicking force-stops the process and abandons the turn")
-        : info.mode === "in-process"
+        ? inProcess
+          ? tOr("badge.stop.runningHintInProcess", "Running — clicking ends the run and abandons the turn")
+          : tOr("badge.stop.runningHint", "Running — clicking force-stops the process and abandons the turn")
+        : inProcess
           ? tOr("badge.stop.inProcess", "Stop the in-process runtime (pi-web itself is not affected)")
           : tOr("badge.stop.title", "Stop process");
   return (
@@ -329,8 +335,13 @@ function StopProcessButton(props: {
       disabled={disabled}
       onClick={() => {
         void controller.stopProcess().then((result) => {
-          if (result.ok) props.onResult(true, tOr("badge.stop.done", "Process stopped"));
-          else props.onResult(false, tOr("badge.stop.failed", "Stop failed: {error}").replace("{error}", result.error || "unknown"));
+          if (result.ok) {
+            props.onResult(true, inProcess
+              ? tOr("badge.stop.doneInProcess", "Session run ended")
+              : tOr("badge.stop.done", "Process stopped"));
+          } else {
+            props.onResult(false, tOr("badge.stop.failed", "Stop failed: {error}").replace("{error}", result.error || "unknown"));
+          }
         });
       }}
       style={{
@@ -349,7 +360,11 @@ function StopProcessButton(props: {
         verticalAlign: "middle",
       }}
     >
-      {busy ? tOr("badge.stopping", "Stopping…") : tOr("badge.stop.short", "Stop")}
+      {busy
+        ? tOr("badge.stopping", "Stopping…")
+        : inProcess
+          ? tOr("badge.stop.inProcessShort", "End session run")
+          : tOr("badge.stop.short", "Stop")}
     </button>
   );
 }
