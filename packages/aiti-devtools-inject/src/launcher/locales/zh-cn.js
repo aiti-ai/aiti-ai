@@ -277,6 +277,8 @@ export default {
   "· pos: ": "· 位置: ",
   "· text: ": "· 文本: ",
   "chars hidden": "字符未显示",
+  "⚠ html requested but the page returned none (old injected build, or a subtree too large to serialize)": "⚠ 请求了 html 但页面没给（注入产物较旧，或子树太大跳过序列化）",
+  "⚠ html is in the payload but describe() dropped it (AI window host-protocol is older than the page)": "⚠ 载荷里有 html，但描述端没输出（AI 窗的 host-protocol 比页面旧）",
   "Sent selected element (": "已发送选中元素（",
   "Set up aiti-agent": "设置 aiti-agent",
   "Settings": "设置",

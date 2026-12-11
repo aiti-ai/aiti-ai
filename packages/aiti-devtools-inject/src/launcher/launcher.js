@@ -653,7 +653,10 @@ export function createDbgLauncher(url, opts) {
         ctx.__previewReq = null;
         try { ctx.showPreviewOut(ctx.localPreview(_pl)); } catch (e) { ctx.showPreviewOut(t('Preview unavailable: ') + t('AI window not responding')); }
       }, 1500);
+      // Remember what was asked for vs what the payload actually carries, so the panel can
+      // explain a missing block instead of silently looking broken.
       var ask = function (payload) {
+        ctx.__previewMeta = { wantHtml: !!(payload.include && payload.include.html === true), hasHtml: !!payload.html };
         try { ctx.postToAi({ type: 'dbg_preview_request', payload: { requestId: reqId, payload: payload, pageId: payload.pageId } }); }
         catch (e) { ctx.showPreviewOut(t('Preview unavailable: ') + ((e && e.message) || e)); }
       };
