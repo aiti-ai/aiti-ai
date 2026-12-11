@@ -1269,12 +1269,7 @@ export function SessionDisplayPicker(props: { sessionId?: string | null; isMobil
         method: "POST", headers: { "content-type": "application/json" },
         body: JSON.stringify({ action: "acquire", fresh: true, label: "session" }),
       }).then((r) => r.json()).catch(() => null);
-      if (!a?.ok || !a.num || !a.token) throw new Error(a?.hint || a?.error || "no free display");
-      // Keep it: release only the lease, not the display.
-      await fetch(api("/api/extensions/aiti-ui-env/headless"), {
-        method: "POST", headers: { "content-type": "application/json" },
-        body: JSON.stringify({ action: "release", num: a.num, token: a.token, stop: false }),
-      }).catch(() => null);
+      if (!a?.ok || !a.num) throw new Error(a?.hint || a?.error || "no free display");
       await choose(a.num);
       await load();
     } catch (e: any) { setErr(String(e?.message || e)); }
