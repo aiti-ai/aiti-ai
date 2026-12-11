@@ -258,12 +258,13 @@ function renderUiEnvDialog(face?: string) {
       setDeps(await r.json());
     } catch { /* 忽略：deps 区块不强求 */ }
   }
-  useEffect(() => { if (open) loadDeps(); }, [open]);  // Windows has a single VNC list (servers + bridges) and no tab to click, so scan proactively
+  useEffect(() => { if (open) loadDeps(); }, [open]);  // Windows/macOS have a single VNC list (servers + bridges) and no tab to click, so scan
   // once the status payload tells us the platform.
   useEffect(() => {
     if (!open) return;
-    const win = deps?.os === "windows" || (data as any)?.headless?.kind === "windows";
-    if (win && sysVnc === null) loadSysVnc();
+    const single = deps?.os === "windows" || deps?.os === "macos" ||
+      (data as any)?.headless?.kind === "windows" || (data as any)?.headless?.kind === "macos";
+    if (single && sysVnc === null) loadSysVnc();
   }, [open, deps, data, sysVnc]);
 
 
@@ -316,6 +317,18 @@ function renderUiEnvDialog(face?: string) {
   /** 本机是否为 Windows（自管 winvnc 路径）——用于决定是否要询问 VNC 密码。 */
   function isWindowsEnv(): boolean {
     return deps?.os === "windows" || (data as any)?.headless?.kind === "windows";
+  }
+
+  /** macOS: no self-managed VNC server — asking for an "extension instance" just bridges the
+   *  system screen-sharing server on 5900, i.e. exactly what the system list does. */
+  function isMacEnv(): boolean {
+    return deps?.os === "macos" || (data as any)?.headless?.kind === "macos";
+  }
+
+  /** Only Linux gets the two-tab model: there "extension VNC" is a real x11vnc bound to the
+   *  virtual display on its own random port. Everywhere else a single server list is the truth. */
+  function singleVncList(): boolean {
+    return isWindowsEnv() || isMacEnv();
   }
 
   async function installDepsBtn() {
@@ -815,7 +828,7 @@ function renderUiEnvDialog(face?: string) {
             <div style={{ display: "flex", alignItems: "center", gap: 6, marginBottom: 10, flexWrap: "wrap" }}>
               <span style={accentBar("var(--ok, #22c55e)")} />
               <span style={{ fontSize: 12, fontWeight: 700, display: "flex", alignItems: "center", gap: 5 }}><Ic size={13} paths={ICONS.monitorPlay} />VNC-on-web</span>
-              {isWindowsEnv() ? (
+              {singleVncList() ? (
                 <span style={chip(C.muted)}>{t("本机 VNC 服务")}</span>
               ) : (
                 <>
@@ -825,7 +838,7 @@ function renderUiEnvDialog(face?: string) {
                 </>
               )}
               <span style={chip(vnc.webRunning ? C.ok : C.dim, vnc.webRunning ? "color-mix(in srgb, var(--ok, #22c55e) 12%, transparent)" : undefined)}>{vnc.webRunning ? <Ic size={11} paths={ICONS.check} /> : <Ic size={11} paths={ICONS.x} />} Web</span>
-              {isWindowsEnv() ? (
+              {singleVncList() ? (
                 <span style={{ marginLeft: "auto", display: "flex", gap: 6 }}>
                   <button style={btn()} onClick={loadSysVnc} disabled={sysBusy}>{t("刷新")}</button>
                 </span>
@@ -841,8 +854,8 @@ function renderUiEnvDialog(face?: string) {
               )}
             </div>
 
-            {/* ── Windows: servers + bridges in one list ── */}
-            {isWindowsEnv() ? (
+            {/* ── Single list (Windows + macOS): servers + their bridges ── */}
+            {singleVncList() ? (
               <>
                 <div style={{ display: "flex", alignItems: "center", gap: 6, marginBottom: 6, flexWrap: "wrap" }}>
                   <ConnForm trigger={t("手动连接 host:port")} defaultHost="127.0.0.1" defaultPort="5900"
@@ -850,7 +863,11 @@ function renderUiEnvDialog(face?: string) {
                     placeholder={t("外部/远程 VNC（如 10.203.10.20:5900）；也可连本机未扫描到的端口")} />
                 </div>
                 {sysVnc === null ? <div style={{ fontSize: 11, color: C.dim, padding: "6px 0" }}>{t("扫描系统 VNC 中…")}</div> :
-                sysVnc.length === 0 ? <div style={{ fontSize: 11, color: C.dim, padding: "6px 0" }}>{t("未发现本机 VNC 服务：先在上方「Windows VNC 服务端」安装/启动（推荐 TightVNC 服务）")}</div> :
+                sysVnc.length === 0 ? <div style={{ fontSize: 11, color: C.dim, padding: "6px 0" }}>
+                  {t("未发现本机 VNC 服务") + (isWindowsEnv()
+                    ? t("：先在上方「Windows VNC 服务端」安装/启动（推荐 TightVNC 服务）")
+                    : t("：macOS 请先开启「屏幕共享」（系统设置 → 通用 → 共享），再点「刷新」"))}
+                </div> :
                   sysVnc.map((v) => {
                     const br: any = vncInsts.find((i: any) => i.sys && Number(i.sys.port) === Number(v.port));
                     return (
@@ -877,8 +894,12 @@ function renderUiEnvDialog(face?: string) {
                     );
                   })}
                 <div style={{ marginTop: 6, fontSize: 10, color: C.dim, lineHeight: 1.5 }}
-                  title={t("Windows 不做多实例：便携 winvnc 只能听 5900，且在服务上下文里抓不到桌面。换服务端请在上方「Windows VNC 服务端」区块（TightVNC 服务 / 便携 UltraVNC）。")}>
-                  {t("Windows：只有本机 VNC 服务 + 临时查看通道（不启动新端口）；换服务端在上方服务端区块操作")}
+                  title={isWindowsEnv()
+                    ? t("Windows 不做多实例：便携 winvnc 只能听 5900，且在服务上下文里抓不到桌面。换服务端请在上方「Windows VNC 服务端」区块（TightVNC 服务 / 便携 UltraVNC）。")
+                    : t("macOS 无自管 VNC server：列表里的通道就是桥接系统「屏幕共享」（5900），认证用 mac 账号密码。")}>
+                  {isWindowsEnv()
+                    ? t("Windows：只有本机 VNC 服务 + 临时查看通道（不启动新端口）；换服务端在上方服务端区块操作")
+                    : t("macOS：列表即本机服务 + 通道（桥接「屏幕共享」），不启动额外端口")}
                 </div>
               </>
             ) : (
