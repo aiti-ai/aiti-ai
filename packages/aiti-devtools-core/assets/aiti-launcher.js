@@ -18,7 +18,7 @@
     return a;
   };
 
-  // packages/aiti-devtools-inject/src/launcher/config.js
+  // src/launcher/config.js
   var VERSION = "0.2.1";
   var DEFAULTS = {
     endpoint: "",
@@ -36,7 +36,7 @@
     iframeHeight: "min(560px, 80vh)"
   };
 
-  // packages/aiti-devtools-inject/src/launcher/dom.js
+  // src/launcher/dom.js
   function el(tag, attrs, children) {
     var node = document.createElement(tag);
     if (attrs) for (var k in attrs) {
@@ -666,7 +666,7 @@
     return a;
   };
 
-  // packages/aiti-devtools-inject/src/client/index.js
+  // src/client/index.js
   (function() {
     "use strict";
     if (window.__dbg && window.__dbg.__version__ && typeof window.__dbg.getSelectionPayload === "function") return;
@@ -826,6 +826,7 @@
           out2.attributes[attrs[i].name] = String(attrs[i].value).slice(0, 200);
         }
       }
+      if (opts.selector !== false) out2.selector = axnStableSelector(el);
       if (opts.xpath) out2.xpath = xpathOf(el);
       if (opts.text) {
         out2.text = cleanTextOf(el, 512);
@@ -1725,12 +1726,18 @@
       for (var i = 0; i < _attrs.length && i < 20; i++) attrs[_attrs[i].name] = String(_attrs[i].value).slice(0, 120);
       var _sx2 = window.scrollX || document.documentElement.scrollLeft || document.body.scrollLeft || 0;
       var _sy2 = window.scrollY || document.documentElement.scrollTop || document.body.scrollTop || 0;
+      var _pRole = axnRole(el, el.tagName.toLowerCase());
+      var _pType = String(el.getAttribute && el.getAttribute("type") || "").toLowerCase();
+      var _pAc = String(el.getAttribute && el.getAttribute("autocomplete") || "").toLowerCase();
       return {
         tag: el.tagName.toLowerCase(),
+        role: _pRole || void 0,
+        name: _pRole && !AXN_NO_NAME_ROLE[_pRole] ? axnName(el, _pRole) || void 0 : void 0,
+        pwdMask: _pType === "password" || _pAc.indexOf("one-time-code") >= 0 || _pAc.indexOf("cc-csc") >= 0 || void 0,
         rect: { x: Math.round(r.x), y: Math.round(r.y), w: Math.round(r.width), h: Math.round(r.height) },
         docRect: { x: Math.round(r.x + _sx2), y: Math.round(r.y + _sy2), w: Math.round(r.width), h: Math.round(r.height) },
         scroll: { x: _sx2, y: _sy2 },
-        selector: cssSelectorOf(el),
+        selector: axnStableSelector(el),
         xpath: xpathOf(el),
         text: txt,
         attributes: attrs,
@@ -4028,7 +4035,7 @@
 })();
 `;
 
-  // packages/aiti-devtools-inject/src/launcher/viewport.js
+  // src/launcher/viewport.js
   function getPhysViewport() {
     var scale = 1, hasVV = false;
     try {
@@ -4283,7 +4290,7 @@
     });
   }
 
-  // packages/aiti-devtools-inject/src/launcher/locales/zh-cn.js
+  // src/launcher/locales/zh-cn.js
   var zh_cn_default = {
     " (framework: ": "（框架：",
     " auto-show debug info on refresh": " 刷新时自动显示调试信息",
@@ -4777,7 +4784,7 @@
     "🪟 Reconnected to the AI standalone window (not reloaded, session kept)": "🪟 已重新连接 AI 独立窗口（窗口未重载，会话保持）"
   };
 
-  // packages/aiti-devtools-inject/src/launcher/i18n.js
+  // src/launcher/i18n.js
   var langCache = null;
   function detectLang() {
     try {
@@ -4823,7 +4830,7 @@
     return s;
   }
 
-  // packages/aiti-devtools-inject/src/launcher/constants.js
+  // src/launcher/constants.js
   var DANGER_COMMANDS = {
     "DOM.removeNode": t("Delete page element (irreversible)"),
     "Page.reload": t("Reload target page"),
@@ -4864,7 +4871,7 @@
   var AI_WIN_KEY = "__dbg_ai_win__";
   var DBG_SHOW_KEY = "__dbg_show_debug__";
 
-  // packages/aiti-devtools-inject/src/launcher/storage.js
+  // src/launcher/storage.js
   function lsGetJSON(key, fallback) {
     try {
       return JSON.parse(localStorage.getItem(key)) || fallback;
@@ -4892,7 +4899,7 @@
     }
   }
 
-  // packages/aiti-devtools-inject/src/launcher/drag.js
+  // src/launcher/drag.js
   function makePointerDrag(opts) {
     var handle = opts.handle;
     var threshold = opts.threshold || 0;
@@ -5023,12 +5030,12 @@
     });
   }
 
-  // packages/aiti-devtools-inject/src/launcher/protocol.js
+  // src/launcher/protocol.js
   function dbgMsg(extra) {
     return __spreadValues({ __dbg: 1 }, extra);
   }
 
-  // packages/aiti-devtools-inject/src/launcher/state.js
+  // src/launcher/state.js
   function initState(ctx) {
     ctx.loadDbgState = function() {
       return lsGetJSON(DBG_STATE_KEY, {});
@@ -5038,7 +5045,7 @@
     };
   }
 
-  // packages/aiti-devtools-inject/src/launcher/fab.js
+  // src/launcher/fab.js
   function initFab(ctx) {
     ctx.persistFabPos = function() {
       try {
@@ -5215,7 +5222,7 @@
     };
   }
 
-  // packages/aiti-devtools-inject/src/launcher/nav.js
+  // src/launcher/nav.js
   function initNav(ctx) {
     ctx.doNav = function(dir) {
       ctx.navHoldT = Date.now() + 400;
@@ -5223,7 +5230,7 @@
     };
   }
 
-  // packages/aiti-devtools-inject/src/launcher/target.js
+  // src/launcher/target.js
   function initTarget(ctx) {
     ctx.ensureClientFresh = function(win, doc) {
       try {
@@ -5666,7 +5673,7 @@
     };
   }
 
-  // packages/aiti-devtools-inject/src/launcher/help.js
+  // src/launcher/help.js
   function initHelp(ctx) {
     ctx.helpDialogOpen = function() {
       return !!(ctx.helpDialog && ctx.helpDialog.parentNode);
@@ -5773,7 +5780,7 @@
     };
   }
 
-  // packages/aiti-devtools-inject/src/launcher/options.js
+  // src/launcher/options.js
   function initOptions(ctx) {
     ctx.loadOptState = function() {
       return lsGetJSON(OPT_KEY, {});
@@ -6233,7 +6240,7 @@
     };
   }
 
-  // packages/aiti-devtools-inject/src/launcher/danger.js
+  // src/launcher/danger.js
   function initDanger(ctx) {
     ctx.handleAiCommand = function(p22) {
       var sendResult = function(ok, result) {
@@ -6926,7 +6933,7 @@
     };
   }
 
-  // packages/aiti-devtools-inject/src/launcher/interact.js
+  // src/launcher/interact.js
   function describeAnswer(kind, v) {
     v = v || {};
     if (kind === "confirm") return v.approved === false ? t("❌ No") : t("✅ Yes");
@@ -7960,7 +7967,7 @@
     };
   }
 
-  // packages/aiti-devtools-inject/src/launcher/profiles.js
+  // src/launcher/profiles.js
   function initProfiles(ctx) {
     ctx.loadUserProfiles = function() {
       return lsGetJSON(PROFILES_KEY, []);
@@ -8008,7 +8015,7 @@
     };
   }
 
-  // packages/aiti-devtools-inject/src/launcher/hud.js
+  // src/launcher/hud.js
   function initHud(ctx) {
     ctx.attachHudDrag = function() {
       if (!ctx.hud || ctx.hud.__dragBound) return;
@@ -8203,7 +8210,7 @@
     };
   }
 
-  // packages/aiti-devtools-inject/src/launcher/toolbar.js
+  // src/launcher/toolbar.js
   function initToolbar(ctx) {
     ctx.floatToolbar = function(x, y, w, h) {
       var tb = ctx.root.querySelector(".dbg-toolbar");
@@ -8377,7 +8384,7 @@
     };
   }
 
-  // packages/aiti-devtools-inject/src/launcher/inject.js
+  // src/launcher/inject.js
   function initInject(ctx) {
     ctx.mountRoot = function() {
       if (!document.body) {
@@ -8464,7 +8471,7 @@
     };
   }
 
-  // packages/aiti-devtools-inject/src/launcher/aiwin.js
+  // src/launcher/aiwin.js
   function initAiwin(ctx) {
     ctx.loadAiState = function() {
       return lsGetJSON(AI_WIN_KEY, {});
@@ -9923,7 +9930,7 @@
     };
   }
 
-  // packages/aiti-devtools-inject/src/launcher/routing.js
+  // src/launcher/routing.js
   function initRouting(ctx) {
     ctx.captureSceneSend = function() {
       var tw = (ctx.listFrames()[0] || {}).win;
@@ -11121,7 +11128,7 @@
     };
   }
 
-  // packages/aiti-devtools-inject/src/launcher/inspector.js
+  // src/launcher/inspector.js
   function initInspector(ctx) {
     ctx.applyToolbarCompact = function() {
       var tb = ctx.root.querySelector(".dbg-toolbar");
@@ -11298,7 +11305,7 @@
     };
   }
 
-  // packages/aiti-devtools-inject/src/launcher/dialog.js
+  // src/launcher/dialog.js
   function initDialog(ctx) {
     function escAttr2(s) {
       return escapeHtml(s).replace(/"/g, "&quot;").replace(/'/g, "&#39;");
@@ -11529,7 +11536,7 @@
     };
   }
 
-  // packages/aiti-devtools-inject/src/launcher/picks.js
+  // src/launcher/picks.js
   function initPicks(ctx) {
     ctx.picksErrSeen = {};
     ctx.picksErrCount = 0;
@@ -11736,7 +11743,7 @@
     };
   }
 
-  // packages/aiti-devtools-inject/src/launcher/debug.js
+  // src/launcher/debug.js
   function initDebug(ctx) {
     ctx.loadShowDebug = function() {
       return lsGetString(DBG_SHOW_KEY, "") === "on";
@@ -11899,7 +11906,7 @@
     };
   }
 
-  // packages/aiti-devtools-inject/src/launcher/launcher.js
+  // src/launcher/launcher.js
   function aiWindowMarkers() {
     try {
       return window.name === "aiti-ai-popup" || /[?&]_dbg=/.test(location.search) || /[?&]_dbg=/.test(location.hash) || !!window.__AITI_AI_WIN__;
@@ -12391,11 +12398,11 @@
     return ctx.root.__dbgLauncher;
   }
 
-  // packages/aiti-devtools-inject/src/launcher/index.js
+  // src/launcher/index.js
   window.createDbgLauncher = createDbgLauncher;
   window.__dbgLauncherVersion = VERSION;
 
-  // packages/aiti-devtools-inject/src/standalone.js
+  // src/standalone.js
   (function() {
     const myScript = (function() {
       try {
