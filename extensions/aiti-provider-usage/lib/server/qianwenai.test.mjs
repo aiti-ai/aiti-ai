@@ -28,6 +28,9 @@ test("normalizes absolute monthly credits from the console usage payload", () =>
   assert.equal(monthly.remaining, 43955.91);
   assert.equal(monthly.resetsAt, 1799510400);
   assert.equal(monthly.groupLabel, "Essential");
+  // Without a subscription start the window falls back to a nominal month so
+  // the UI can still show a (time:…) ratio.
+  assert.equal(monthly.windowMinutes, 30 * 24 * 60);
 
   const metrics = Object.fromEntries(report.metrics.map((metric) => [metric.id, metric.value]));
   assert.equal(metrics.plan, "Essential");
@@ -46,6 +49,19 @@ test("falls back to the percentage window when credits are absent", () => {
   assert.equal(report.buckets[0].remaining, 87.5);
 });
 
+test("derives the monthly window length from the subscription cycle", () => {
+  const reset = 1799510400;
+  const start = reset - 30 * 24 * 3600 + 3600; // 29d23h cycle
+  const report = normalizeQwenaiReport(
+    {
+      usage: { per1MonthUsedCredits: 10, per1MonthTotalCredits: 100, per1MonthResetTime: reset * 1000 },
+      subscription: { specCode: "essential", startTime: start * 1000, endTime: reset * 1000 },
+    },
+    ctx,
+  );
+  assert.equal(report.buckets[0].windowMinutes, 30 * 24 * 60 - 60);
+});
+
 test("keeps rolling windows when the console reports them", () => {
   const report = normalizeQwenaiReport(
     {
@@ -60,6 +76,11 @@ test("keeps rolling windows when the console reports them", () => {
       ["five-hour", 40, 60, "percent"],
       ["weekly", 20, 80, "percent"],
     ],
+  );
+  // Fixed window lengths give the UI a time ratio next to the quota ratio.
+  assert.deepEqual(
+    report.buckets.map((bucket) => bucket.windowMinutes),
+    [300, 7 * 24 * 60],
   );
 });
 

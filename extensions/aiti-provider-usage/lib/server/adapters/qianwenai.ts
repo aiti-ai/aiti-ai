@@ -60,7 +60,25 @@ function isoDate(value: unknown): string | undefined {
   return seconds === undefined ? undefined : new Date(seconds * 1000).toISOString();
 }
 
-function percentBucket(id: string, label: string, usedPct: unknown, resetAt: unknown, groupLabel?: string): UsageBucket | undefined {
+const FIVE_HOUR_MINUTES = 5 * 60;
+const WEEKLY_MINUTES = 7 * 24 * 60;
+const MONTHLY_MINUTES = 30 * 24 * 60;
+
+/** Window length for the monthly bucket: the subscription cycle when the
+ *  console reports one (start → reset/end), otherwise a nominal 30 days. The
+ *  UI derives the `(time:…)` ratio from this, so quota and elapsed time can be
+ *  read against each other. */
+function monthlyWindowMinutes(subscription: SubscriptionPayload | undefined, resetAt: unknown): number {
+  const start = epochSeconds(subscription?.startTime);
+  const span = (end: unknown): number | undefined => {
+    const stop = epochSeconds(end);
+    if (start === undefined || stop === undefined || stop <= start) return undefined;
+    return Math.max(1, Math.round((stop - start) / 60));
+  };
+  return span(resetAt) ?? span(subscription?.endTime) ?? MONTHLY_MINUTES;
+}
+
+function percentBucket(id: string, label: string, usedPct: unknown, resetAt: unknown, groupLabel: string | undefined, windowMinutes: number): UsageBucket | undefined {
   const used = nonnegative(usedPct);
   if (used === undefined) return undefined;
   const resetsAt = epochSeconds(resetAt);
@@ -73,6 +91,7 @@ function percentBucket(id: string, label: string, usedPct: unknown, resetAt: unk
     limit: 100,
     unit: "percent",
     ...(resetsAt ? { resetsAt } : {}),
+    windowMinutes,
   };
 }
 
@@ -89,6 +108,7 @@ export function normalizeQwenaiReport(input: QwenaiReportInput, ctx: { providerI
   const totalCredits = nonnegative(input.usage?.per1MonthTotalCredits);
   const resetAt = input.usage?.per1MonthResetTime;
 
+  const monthlyMinutes = monthlyWindowMinutes(input.subscription, resetAt);
   if (totalCredits !== undefined) {
     const used = usedCredits ?? 0;
     buckets.push({
@@ -100,16 +120,17 @@ export function normalizeQwenaiReport(input: QwenaiReportInput, ctx: { providerI
       limit: totalCredits,
       unit: "count",
       ...(epochSeconds(resetAt) ? { resetsAt: epochSeconds(resetAt)! } : {}),
+      windowMinutes: monthlyMinutes,
     });
   } else {
     // Older payloads only carry the percentage.
-    const monthly = percentBucket("monthly-percent", "Monthly credits", input.usage?.per1MonthPercentage, resetAt, groupLabel);
+    const monthly = percentBucket("monthly-percent", "Monthly credits", input.usage?.per1MonthPercentage, resetAt, groupLabel, monthlyMinutes);
     if (monthly) buckets.push(monthly);
   }
 
-  const fiveHour = percentBucket("five-hour", "5-hour window", input.usage?.per5HourPercentage, input.usage?.per5HourResetTime, groupLabel);
+  const fiveHour = percentBucket("five-hour", "5-hour window", input.usage?.per5HourPercentage, input.usage?.per5HourResetTime, groupLabel, FIVE_HOUR_MINUTES);
   if (fiveHour) buckets.push(fiveHour);
-  const weekly = percentBucket("weekly", "Weekly window", input.usage?.per1WeekPercentage, input.usage?.per1WeekResetTime, groupLabel);
+  const weekly = percentBucket("weekly", "Weekly window", input.usage?.per1WeekPercentage, input.usage?.per1WeekResetTime, groupLabel, WEEKLY_MINUTES);
   if (weekly) buckets.push(weekly);
 
   if (specCode) metrics.push({ id: "plan", label: "Plan", value: groupLabel });
