@@ -230,9 +230,18 @@ export function MarkdownBody({ children, className, isStreaming, cwd, onOpenFile
       const fileLink = onOpenFile ? resolveLocalFileLink(href, cwd) : null;
       const openFile = onOpenFile;
       if (!fileLink || !openFile) {
+        // `target="_blank"` suffices in a browser, but an embedding webview may navigate the
+        // chat page away instead of opening a second one. Opening http(s) explicitly keeps the
+        // conversation intact; modified clicks and every other scheme stay the browser's own.
+        const openInNewWindow = (event: MouseEvent<HTMLAnchorElement>) => {
+          if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+          if (!href || !/^https?:/i.test(href)) return;
+          event.preventDefault();
+          window.open(href, "_blank", "noopener,noreferrer");
+        };
         return (
           <MarkdownLinkContext.Provider value={true}>
-            <a href={href} {...props} target="_blank" rel="noopener noreferrer">
+            <a href={href} {...props} onClick={openInNewWindow} target="_blank" rel="noopener noreferrer">
               {children}
             </a>
           </MarkdownLinkContext.Provider>
