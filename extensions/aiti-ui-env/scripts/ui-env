@@ -4,7 +4,7 @@
 # 用法：
 #   eval "$(ui-env env)"                # 输出 export 行（直接注入当前 shell）
 #   eval "$(ui-env env --display 200)"  # 指定某块虚拟屏
-#   ui-env displays                     # 显示池 JSON（屏/运行/VNC/租约）
+#   ui-env displays                     # 显示池 JSON（屏/运行/VNC）
 #   ui-env status                       # 完整状态（模式/双环境/裁决/VNC）
 #   ui-env set-mode always-headless     # 切换模式（1/2/3/4 或全名）
 #   ui-env resolve [--prefer desktop]   # 打印裁决 JSON

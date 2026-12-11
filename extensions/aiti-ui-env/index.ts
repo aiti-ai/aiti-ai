@@ -1585,7 +1585,7 @@ export default {
                 display: { type: "number", description: "虚拟屏号（Linux，如 200）；start 时缺省用默认屏/池内空号" },
                 label: { type: "string", description: "显示池标签（如 test-1）" },
                 resolution: { type: "string", description: "分辨率（如 1920x1080x24）" },
-                force: { type: "boolean", description: "stop 时强制停止有活租约的屏" },
+                force: { type: "boolean", description: "兼容参数；显示池无租约，stop 始终允许" },
                 password: { type: "string", description: "VNC 密码（1~8 位，仅 Windows 自管 winvnc 用；首次启动必填：先向用户询问再带此参数重试）" },
               },
             },
