@@ -332,6 +332,7 @@ const en: Record<string, string> = {
   "跟随默认": "Follow default",
   "展开/收起": "Expand/collapse",
   "虚拟屏": "Virtual displays",
+  "系统屏": "System screen",
   "启动": "Start",
   "默认": "default",
   "有活租约：先释放租约或强制停止": "Active lease: release it first, or force-stop",
