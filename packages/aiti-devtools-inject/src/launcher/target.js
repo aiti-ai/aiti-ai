@@ -53,8 +53,13 @@ export function initTarget(ctx) {
           // 打开预览时关掉工具条（避免两者同时显示互相干扰；关闭/取消预览时恢复）
           if (ctx.root) { var _tbEl = ctx.root.querySelector('.dbg-toolbar'); if (_tbEl) _tbEl.classList.remove('dbg-on'); }
         };
-        if (typeof ctx.resolveElLoc === 'function') ctx.resolveElLoc(_pp).then(_render);
-        else _render();
+        // Render immediately from the payload we already have (the hover payload carries
+        // everything except the resolved file:line). Sourcemap resolution is a network
+        // round trip; waiting for it made the first click after a deploy feel stuck.
+        _render();
+        if (typeof ctx.resolveElLoc === 'function') {
+          ctx.resolveElLoc(_pp).then(function () { if (ctx.dialog && ctx.dialog.style.display !== 'none') _render(); });
+        }
       };
       selLabel.addEventListener('click', openPreviewFromToolbar);
       // Edit affordance next to the label: same action as clicking the label (open the pick preview/send dialog)
