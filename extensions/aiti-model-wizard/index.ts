@@ -3201,7 +3201,7 @@ export default {
           { id: "zhipu", plans: [{ id: "zhipu", label: "按量" }, { id: "zhipu-coding-plan", label: "Coding Plan" }] },
           { id: "zai", plans: [{ id: "zai", label: "按量" }, { id: "zai-coding-plan", label: "Coding Plan" }] },
           { id: "moonshot", plans: [{ id: "moonshot", label: "按量" }, { id: "kimi-for-coding", label: "Kimi For Coding" }] },
-          { id: "alibaba", plans: [{ id: "alibaba", label: "按量" }, { id: "alibaba-coding-plan", label: "Coding Plan" }] },
+          { id: "alibaba", plans: [{ id: "alibaba", label: "按量" }, { id: "alibaba-coding-plan", label: "Coding Plan" }, { id: "ali-token-plan", label: "Token Plan" }] },
           { id: "tencent-hunyuan", plans: [{ id: "tencent-hunyuan", label: "按量" }, { id: "tencent-coding-plan", label: "Coding Plan" }] },
           { id: "deepseek" }, { id: "baidu-qianfan" }, { id: "siliconflow" }, { id: "minimax" }, { id: "stepfun" }, { id: "openrouter" },
         ];
