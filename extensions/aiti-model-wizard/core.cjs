@@ -1427,6 +1427,30 @@ function matchNoListEndpoint(baseUrl) {
   const b = String(baseUrl || "").replace(/\/+$/, "");
   return NO_LIST_ENDPOINTS.find((x) => x.re.test(b)) || null;
 }
+/** Sampling/reasoning params the upstream refuses for a given model, parsed out of the
+ *  rejection body. Some gateways validate them per model and answer 400 with the exact
+ *  names (measured 2026-12 on the QwenAI Token Plan `auto` router: "auto does not support
+ *  parameter(s): temperature; please remove them from your request"). Probes only send
+ *  temperature:0 to keep the reply tiny, so those names are safe to drop. */
+function rejectedParamNames(r) {
+  const text = String(extractErrorText(r) + " " + ((r && r.text) || ""));
+  const m = /does not support (?:the )?parameter\(s\)[:：]\s*([^;.]+)/i.exec(text)
+    || /unsupported (?:request )?parameters?[:：]\s*([^;.]+)/i.exec(text);
+  if (!m) return [];
+  return m[1].split(/[,\s，、]+/).map((s) => s.trim()).filter((s) => /^[a-z_][a-z0-9_]*$/i.test(s));
+}
+/** POST a probe payload; on 400 naming params this model rejects, drop just those and retry once.
+ *  Lets a strict model (router aliases, fixed-temperature reasoning models) pass the key test. */
+async function httpPostProbe(url, payload, opts) {
+  const r = await httpPostJson(url, payload, opts);
+  if (r.status !== 400) return r;
+  const has = (n) => Object.prototype.hasOwnProperty.call(payload, n);
+  const drop = rejectedParamNames(r).filter(has);
+  if (!drop.length) return r;
+  const next = { ...payload };
+  for (const n of drop) delete next[n];
+  return httpPostJson(url, next, opts);
+}
 async function testConnection({ baseUrl, api = "openai-completions", apiKey, model }, opts = {}) {
   const base = String(baseUrl || "").replace(/\/+$/, "");
   const t0 = Date.now();
@@ -1444,7 +1468,7 @@ async function testConnection({ baseUrl, api = "openai-completions", apiKey, mod
     } else if (api === "google-generative-ai") {
       r = await httpPostJson(base + "/v1beta/models/" + encodeURIComponent(model) + ":generateContent", { contents: [{ role: "user", parts: [{ text: PROBE_USER + " " + PROBE_SYSTEM }] }], generationConfig: { maxOutputTokens: Math.max(4, (opts.maxTokens || 8)) } }, { apiKey, apiType: api, timeoutMs, extraHeaders: xh });
     } else {
-      r = await httpPostJson(base + "/chat/completions", { model, messages: [{ role: "system", content: PROBE_SYSTEM }, { role: "user", content: PROBE_USER }], max_tokens: Math.max(4, (opts.maxTokens || 8)), temperature: 0 }, { apiKey, apiType: api, timeoutMs, extraHeaders: xh });
+      r = await httpPostProbe(base + "/chat/completions", { model, messages: [{ role: "system", content: PROBE_SYSTEM }, { role: "user", content: PROBE_USER }], max_tokens: Math.max(4, (opts.maxTokens || 8)), temperature: 0 }, { apiKey, apiType: api, timeoutMs, extraHeaders: xh });
     }
   } else {
     const listUrl = api === "anthropic-messages" ? (base.endsWith("/v1") ? base + "/models" : base + "/v1/models") : api === "google-generative-ai" ? base + "/v1beta/models" : base + "/models";
@@ -1578,7 +1602,7 @@ async function probeModelCap({ provider, baseUrl, api = "openai-completions", ap
   } else if (api === "google-generative-ai") {
     r = await httpPostJson(base + "/v1beta/models/" + encodeURIComponent(model) + ":generateContent", { contents: [{ role: "user", parts: [{ text: PROBE_USER }] }], generationConfig: { maxOutputTokens: cap } }, { apiKey, apiType: api, timeoutMs, extraHeaders: xh });
   } else {
-    r = await httpPostJson(base + "/chat/completions", { model, messages: [{ role: "user", content: PROBE_USER }], max_tokens: cap, temperature: 0 }, { apiKey, apiType: api, timeoutMs, extraHeaders: xh });
+    r = await httpPostProbe(base + "/chat/completions", { model, messages: [{ role: "user", content: PROBE_USER }], max_tokens: cap, temperature: 0 }, { apiKey, apiType: api, timeoutMs, extraHeaders: xh });
   }
   if (r.status >= 200 && r.status < 300) return { ok: true, corrected: false, confirmedMaxTokens: cap, status: r.status, detail: "实测接受 maxTokens=" + cap };
   if (r.status === 429) return { ok: true, skipped: true, corrected: false, status: 429, detail: "限流（429），暂无法验证上限" };
