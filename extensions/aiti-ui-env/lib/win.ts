@@ -20,6 +20,7 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import type { ProbeInfo, SysVncEntry, SysRdpEntry } from "./env.js";
+import { downloadArtifact, type ArtifactResult } from "./artifact-download.js";
 import { probeFail, tr } from "./i18n.js";
 
 /** 数据分层（三目录对称 2026-09-13）：configDir = <extRoot>/config，cache 在 <extRoot>/cache 下。 */
@@ -102,6 +103,28 @@ export const ULTRAVNC_ZIP_URL = "https://uvnc.eu/download/1800/UltraVNC_1829.zip
  *  it follows the console session, so it can show the logon screen and the desktop; a portable
  *  winvnc can only capture the session it runs in (a service context has no desktop). */
 export const TIGHTVNC_MSI_URL = "https://www.tightvnc.com/download/2.8.84/tightvnc-2.8.84-gpl-setup-64bit.msi";
+const TIGHTVNC_MSI_SHA256 = "1f6f3811e97ea920486a0aaa35410c06253c3659022f5b29e80227e3ceeab3e3";
+const TIGHTVNC_MSI_BYTES = 2531328;
+const ULTRAVNC_ZIP_SHA256 = "ed57cb9f236aad9116b28c9b40f2a918cb6ac6c12ed1669a730a79b1bc0496f7";
+const ULTRAVNC_ZIP_BYTES = 16516607;
+
+/** Download URL list: primary (env-overridable) + `*_MIRRORS` entries.
+ *  Neither TightVNC nor UltraVNC publishes public mirrors, so the list is just the official
+ *  URL unless an operator points at an internal mirror; anything downloaded is still
+ *  signature-checked before it runs, so a mirror can speed things up but cannot inject code. */
+function artifactUrls(primaryEnv: string, mirrorsEnv: string, fallback: string[]): string[] {
+  const primary = (process.env[primaryEnv] || "").trim() || fallback[0];
+  const mirrors = (process.env[mirrorsEnv] || "").split(",").map((u) => u.trim()).filter(Boolean);
+  return [primary, ...fallback.slice(1), ...mirrors];
+}
+
+/** Human summary for the install response / panel ("justget · 2.4 MB · 8.4s" / "cache"). */
+function describeDownload(d: ArtifactResult): string {
+  if (!d.ok) return "";
+  const mb = ((d.bytes ?? 0) / 1048576).toFixed(1);
+  if (d.reused) return `download: cache ${mb}MB`;
+  return `download: ${d.via ?? "?"} ${mb}MB ${((d.ms ?? 0) / 1000).toFixed(1)}s${d.hashMatched === false ? " (sha256 mismatch, signature decides)" : ""}`;
+}
 const TIGHTVNC_SERVICE = "tvnserver";
 
 export type WinServiceState = "running" | "stopped" | "missing";
@@ -221,13 +244,15 @@ export async function winInstallTightVnc(pw: string, opts: { configDir: string; 
   const msi = cachePath(opts.configDir, "tightvnc.msi");
   const logPath = cachePath(opts.configDir, "logs", "tightvnc-install.log");
   fs.mkdirSync(path.dirname(logPath), { recursive: true });
-  if (!fs.existsSync(msi) || fs.statSync(msi).size < 1024 * 1024) {
-    const r = await fetch(TIGHTVNC_MSI_URL, { redirect: "follow" });
-    if (!r.ok) return { ok: false, error: `download failed: HTTP ${r.status}` };
-    const buf = Buffer.from(await r.arrayBuffer());
-    if (buf.length < 1024 * 1024) return { ok: false, error: `downloaded ${buf.length} bytes — not an installer` };
-    fs.writeFileSync(msi, buf);
-  }
+  const dl = await downloadArtifact({
+    name: "tightvnc-msi",
+    urls: artifactUrls("UI_ENV_TIGHTVNC_MSI_URL", "UI_ENV_TIGHTVNC_MIRRORS", [TIGHTVNC_MSI_URL]),
+    output: msi,
+    sha256: TIGHTVNC_MSI_SHA256,
+    minBytes: 1024 * 1024,
+    expectedBytes: TIGHTVNC_MSI_BYTES,
+  });
+  if (!dl.ok) return { ok: false, error: tr(locale, "srv.win.tvnc.download-failed", { error: dl.error || "?" }) };
   const sig = await winPwsh(`$s = Get-AuthenticodeSignature '${msi}'; if ($s.Status -eq 'Valid' -and $s.SignerCertificate.Subject -match 'GlavSoft') { 'OK' } else { 'BAD ' + $s.Status }`, 25000);
   if (!sig.includes("OK")) return { ok: false, error: tr(locale, "srv.win.tvnc.bad-signature", { state: sig.trim().slice(0, 120) || "unknown" }) };
   const args = [
@@ -255,7 +280,7 @@ export async function winInstallTightVnc(pw: string, opts: { configDir: string; 
   const up = await winTightVncService("start");
   return {
     ok: up.ok && await winPortListening(5900),
-    log: tr(locale, "srv.win.tvnc.installed", { path: installed }),
+    log: tr(locale, "srv.win.tvnc.installed", { path: installed }) + " · " + describeDownload(dl),
     error: up.ok ? undefined : (up.error || "service not running"),
   };
 }
@@ -771,11 +796,15 @@ export async function winInstallDeps(configDir: string): Promise<{ ran: boolean;
     }
     fs.mkdirSync(dest, { recursive: true });
     const zipPath = cachePath(configDir, "ultravnc.zip");
-    const r = await fetch(ULTRAVNC_ZIP_URL, { redirect: "follow" });
-    if (!r.ok) return { ran: true, error: `下载失败 HTTP ${r.status}（${ULTRAVNC_ZIP_URL}）` };
-    const buf = Buffer.from(await r.arrayBuffer());
-    if (buf.length < 1024 * 1024) return { ran: true, error: `下载内容异常（${buf.length}B，非 zip）` };
-    fs.writeFileSync(zipPath, buf);
+    const dl = await downloadArtifact({
+      name: "ultravnc-zip",
+      urls: artifactUrls("UI_ENV_ULTRAVNC_ZIP_URL", "UI_ENV_ULTRAVNC_MIRRORS", [ULTRAVNC_ZIP_URL]),
+      output: zipPath,
+      sha256: ULTRAVNC_ZIP_SHA256,
+      minBytes: 1024 * 1024,
+      expectedBytes: ULTRAVNC_ZIP_BYTES,
+    });
+    if (!dl.ok) return { ran: true, error: `下载失败：${dl.error || "?"}（${ULTRAVNC_ZIP_URL}）` };
     // Expand-Archive 解压（zip 内含 x64/x86 目录 → 取 x64 到 dest）
     const psScript = [
       `$ErrorActionPreference="Stop"`,
@@ -791,7 +820,7 @@ export async function winInstallDeps(configDir: string): Promise<{ ran: boolean;
     // 只装程序、不写密码：密码由用户提供（winVncEnsure 时需要，缺密码会提示输入）
     const pw = winVncPassword(configDir);
     if (pw) await winVncWriteIni(dest, configDir, pw);
-    return { ran: true, log: `便携 UltraVNC 已装：${dest}${pw ? "" : "（尚未设置 VNC 密码，启动/安装时会提示输入）"}` };
+    return { ran: true, log: `便携 UltraVNC 已装：${dest} · ${describeDownload(dl)}${pw ? "" : "（尚未设置 VNC 密码，启动/安装时会提示输入）"}` };
   } catch (e) {
     return { ran: true, error: "安装失败：" + String((e as Error).message) };
   }
