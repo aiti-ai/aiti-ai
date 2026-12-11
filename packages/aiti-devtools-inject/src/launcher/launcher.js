@@ -627,6 +627,13 @@ export function createDbgLauncher(url, opts) {
     };
   ctx.hidePreviewOut = function () { try { ctx.previewWrap.classList.remove('dbg-open'); } catch (e) {} };
   ctx.previewClose.addEventListener('click', function (e) { e.stopPropagation(); ctx.hidePreviewOut(); });
+  // Esc closes the popup (it is a layer above the card, so this must not exit the inspector)
+  document.addEventListener('keydown', function (e) {
+      if (e.key !== 'Escape') return;
+      if (!ctx.previewWrap || !ctx.previewWrap.classList.contains('dbg-open')) return;
+      e.preventDefault(); e.stopPropagation();
+      ctx.hidePreviewOut();
+  }, true);
   ctx.previewWrap.addEventListener('click', function (e) { e.stopPropagation(); });
   /** Last-resort preview when the AI window cannot answer: mirrors describe()'s key lines. */
   ctx.localPreview = function (pl) {
