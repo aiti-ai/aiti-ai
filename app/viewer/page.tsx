@@ -31,7 +31,7 @@ import { withBasePath } from "@/lib/base-path";
 import { registerHostApi } from "@/lib/ext/host-api";
 import { getExtUiItems, subscribeExtUi, hasExtRender } from "@/lib/ext-ui-store";
 
-type ViewerTarget = { path: string; kind: "file" | "folder"; cwd?: string; /** Explicit root switch (e.g. "open folder"): force cwd to the target directory */ setRoot?: boolean };
+type ViewerTarget = { path: string; kind: "file" | "folder"; cwd?: string; /** Explicit root switch (e.g. "open folder"): force cwd to the target directory */ setRoot?: boolean; /** PDF page / source lines a link pointed at (opens at its spot). */ page?: number; lines?: { start: number; end: number } };
 
 /** Stable empty snapshot for the pathPicker slot (no takeover during SSR/before registration; getServerSnapshot must return a cached reference). */
 const PATH_PICKER_NO_ITEMS: import("@/lib/ext-ui-store").ExtUiItemRegistered[] = [];
@@ -207,7 +207,7 @@ function ViewerBody() {
         const select = options?.select !== false;
         // Background open (select:false) does not enter the history stack — the
         // location display always follows the active tab
-        openTargetRef.current({ path: filePath, kind: "file", cwd: stateRef.current.cwd }, select, select);
+        openTargetRef.current({ path: filePath, kind: "file", cwd: stateRef.current.cwd, lines: options?.lines }, select, select);
       },
       openFolder: (folderPath, _folderName, options) => {
         const select = options?.select !== false;
@@ -255,7 +255,7 @@ function ViewerBody() {
     setTabs((prev) => (
       target.kind === "folder"
         ? openFolderTab(prev, { folderName: lastSeg(target.path), folderPath: target.path, tabId })
-        : openFileTab(prev, { fileName: lastSeg(target.path), filePath: target.path, sourceSessionId: null, tabId })
+        : openFileTab(prev, { fileName: lastSeg(target.path), filePath: target.path, sourceSessionId: null, tabId, page: target.page, lines: target.lines })
     ));
     if (select) setActiveTabId(tabId);
     // Persist to sessionStorage (replaces the old pushState/replaceState address-bar
@@ -426,10 +426,12 @@ function ViewerBody() {
             cwd={effCwd}
             sourceSessionId={activeTab.sourceSessionId ?? null}
             initialDisplayMode={activeTab.initialDisplayMode}
+            initialPage={activeTab.page}
+            initialLines={activeTab.lines}
             initialState={activeTab.viewerState}
             watchEnabled
             onStateChange={(vs) => setTabs((prev) => saveFileViewerState(prev, activeTab.id, activeTab.viewerRevision ?? 0, vs))}
-            onOpenFile={(p) => openTarget({ path: p, kind: "file", cwd: effCwd }, true)}
+            onOpenFile={(p, target) => openTarget({ path: p, kind: "file", cwd: effCwd, page: target?.page, lines: target?.lines }, true)}
             onOpenFolder={(p) => openTarget({ path: p, kind: "folder", cwd: effCwd }, true)}
           />
         )}

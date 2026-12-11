@@ -249,7 +249,7 @@ import { ExportDialog } from "./ExportDialog.tsx";
 import { SessionNameDialog } from "./SessionNameDialog.tsx";
 import type { FileExplorerHandle } from "./FileExplorer.tsx";
 import type { FileViewerState } from "@/lib/file-viewer-state";
-import type { FileLinkTarget } from "@/lib/file-links";
+import type { FileLineRange, FileLinkTarget } from "@/lib/file-links";
 import type { RevisionRef } from "@/lib/file-revision";
 import { PRESET_READ_ONLY } from "@/lib/tool-presets";
 import { createSideChat, deleteFamilyMember } from "@/lib/side-chat-client";
@@ -288,7 +288,8 @@ declare global {
        *  absent when the extension is not deployed, and host guards/menu items
        *  degrade gracefully. See the file-dock-face plan doc for semantics. */
       hasFileFace?: (p: string) => boolean;
-      openFileFace?: (p: string, opts?: { auto?: boolean }) => void;
+      /** lines = a search hit / line link to mark when the face is already showing that path. */
+      openFileFace?: (p: string, opts?: { auto?: boolean; lines?: FileLineRange }) => void;
       dockFile?: (p: string, zone: "sidebar" | "right-panel") => void;
     };
   }
@@ -2887,13 +2888,13 @@ const renderAgentsBadge = (badge: { count: number; running: boolean }, mobile: b
   const openHostFileTab = useCallback((
     filePath: string,
     fileName: string,
-    options?: { sourceSessionId?: string | null; modeHint?: "diff"; select?: boolean; page?: number; atRevision?: RevisionRef; target?: FileLinkTarget },
+    options?: { sourceSessionId?: string | null; modeHint?: "diff"; select?: boolean; page?: number; atRevision?: RevisionRef; target?: FileLinkTarget; lines?: FileLineRange },
   ) => {
     const sourceSessionId = options?.sourceSessionId;
     const modeHint = options?.modeHint;
     const select = options?.select !== false; // default true
     const page = options?.page ?? options?.target?.page;
-    const lines = options?.target?.lines;
+    const lines = options?.lines ?? options?.target?.lines;
     const atRevision = options?.atRevision;
     // Revision views are their own tab identity (same path, different blob); the
     // ref suffix keeps a revision tab from colliding with the working-tree tab.
@@ -2922,13 +2923,14 @@ const renderAgentsBadge = (badge: { count: number; running: boolean }, mobile: b
   const handleOpenFile = useCallback((
     openedPath: string,
     fileName: string,
-    options?: { sourceSessionId?: string | null; modeHint?: "diff"; select?: boolean; page?: number; atRevision?: RevisionRef; target?: FileLinkTarget },
+    options?: { sourceSessionId?: string | null; modeHint?: "diff"; select?: boolean; page?: number; atRevision?: RevisionRef; target?: FileLinkTarget; lines?: FileLineRange },
   ) => {
     // One form per file, so every list opens the same tab and a tree move or
     // delete finds it: a Windows path with `/`, as the tree and chat links write
     // it. The changed files carry the server's `C:\p\a.ts` (path.join).
     // [上游 v0.21.0 融合] 统一反斜杠 → `/`，宿主 tab、dock face、树重定向共用同一形态。
     const filePath = normalizeFilePathSlashes(openedPath);
+    const targetLines = options?.lines ?? options?.target?.lines;
     // User-initiated opens feed the server-side MRU; restorative opens and
     // revision views are deliberately excluded.
     if (options?.select !== false && !options?.atRevision) {
@@ -2948,7 +2950,7 @@ const renderAgentsBadge = (badge: { count: number; running: boolean }, mobile: b
     // absent, hasFileFace is absent → a normal host tab is created.
     const ed = window.__aitiEditor;
     if (typeof ed?.hasFileFace === "function" && typeof ed.openFileFace === "function" && ed.hasFileFace(filePath)) {
-      ed.openFileFace(filePath, { auto: options?.select === false });
+      ed.openFileFace(filePath, { auto: options?.select === false, lines: targetLines });
       return;
     }
     // [lazy-materialization window guard, 2026-09-19] lazy loading of the file-editor
@@ -2966,7 +2968,7 @@ const renderAgentsBadge = (badge: { count: number; running: boolean }, mobile: b
         void ensureExtMaterialized("aiti-editor").then((ok) => {
           const api = window.__aitiEditor;
           if (ok && typeof api?.hasFileFace === "function" && typeof api?.openFileFace === "function" && api.hasFileFace(facePath)) {
-            api.openFileFace(facePath, { auto: options?.select === false });
+            api.openFileFace(facePath, { auto: options?.select === false, lines: targetLines });
           } else {
             openHostFileTab(facePath, fileName, options);
           }

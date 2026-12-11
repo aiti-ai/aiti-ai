@@ -247,12 +247,14 @@ test("a line link opens a new tab in the source at its lines", () => {
 });
 
 test("a line link turns an open tab to its source and remounts it, even for the same lines", () => {
-  const inDiff = { ...tabA, viewerState: { ...tabA.viewerState, displayMode: "diff" } };
+  const inDiff = { ...tabA, initialDisplayMode: "diff", viewerState: { ...tabA.viewerState, displayMode: "diff" } };
   const [next] = openFileTab([inDiff], { ...openA, lines: { start: 10, end: 20 } });
   assert.deepEqual(next.lines, { start: 10, end: 20 });
   assert.equal(next.viewerRevision, 1);
   // The reader's wrap choice stays; the old scroll gives way to the lines.
   assert.deepEqual(next.viewerState, { displayMode: "source", wrapLines: true, scrollTop: 0, scrollLeft: 0 });
+  // A takeover viewer reads initialDisplayMode rather than viewerState: it must not stay on diff.
+  assert.equal(next.initialDisplayMode, undefined);
 
   const [again] = openFileTab([next], { ...openA, lines: { start: 10, end: 20 } });
   assert.equal(again.viewerRevision, 2);

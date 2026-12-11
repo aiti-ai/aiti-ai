@@ -18,6 +18,7 @@ import { normalizeDiffEol, isEolOnlyChange, hunksFromDiffs, pickDiffCounts, dete
 import { deriveGitViewState, pickJumpTarget, outlinePlacement, type GitView } from "./git-view-model";
 import { getPopover, previewClickInfo, registerSelectionContainer, unregisterSelectionContainer, previewSelectionMeta, closePreviewPopover, mdSmartEnabled } from "./md-smart";
 import { openViewerWindow } from "@aiti-ai/ext-shared/open-viewer-window";
+import { takePendingLineReveal, onLineReveal, type EditorLineRange } from "./reveal-line";
 import { openNewSessionWithExtSvc } from "@aiti-ai/ext-shared/new-session-cwd";
 import { uiConfirm, uiPrompt } from "@aiti-ai/ext-shared/ui-dialogs";
 import { middleEllipsisName } from "@aiti-ai/ext-shared/file-name";
@@ -54,6 +55,16 @@ if (typeof document !== "undefined" && !document.getElementById("aiti-live-pulse
   const st = document.createElement("style");
   st.id = "aiti-live-pulse-style";
   st.textContent = "@keyframes aitiLivePulse { 0%,100% { opacity: 1; transform: scale(1); } 50% { opacity: 0.35; transform: scale(0.8); } }";
+  document.head.appendChild(st);
+}
+
+/** The line a content-search hit / line link landed on (Monaco whole-line className). */
+function ensureLineHitCss(): void {
+  if (typeof document === "undefined" || document.getElementById("aiti-ed-line-hit-css")) return;
+  const st = document.createElement("style");
+  st.id = "aiti-ed-line-hit-css";
+  st.textContent = ".aiti-ed-line-hit{background:color-mix(in srgb, var(--accent,#3b82f6) 16%, transparent)!important;}"
+    + ".aiti-ed-line-hit-bar{background:var(--accent,#3b82f6);width:3px!important;border-radius:2px;margin-left:3px;}";
   document.head.appendChild(st);
 }
 
@@ -171,6 +182,16 @@ export function EditorApp(props: Record<string, any>) {
   const filePath = props.filePath;
   const cwd = props.cwd;
   const sourceSessionId = props.sourceSessionId;
+  // Line target (search hit / chat `:42` link). Host tabs mount a fresh viewer per target and
+  // pass the range as props; a dock face is not remounted and listens on the reveal channel.
+  const targetLines = useMemo<EditorLineRange | null>(() => {
+    const raw = props.initialLines;
+    const start = Number(raw?.start);
+    if (!Number.isFinite(start) || start < 1) return null;
+    const end = Number(raw?.end);
+    return { start: Math.floor(start), end: Number.isFinite(end) && end >= start ? Math.floor(end) : Math.floor(start) };
+  }, [props.initialLines?.start, props.initialLines?.end]);
+  const fileKey = useMemo(() => String(filePath || "").trim().replace(/[\\/]+$/, ""), [filePath]);
   // dock face 态（file-dock.tsx 三面渲染；方案 docs/file-dock-face-plan.md）：
   // onFaceClose = FileToolbar「关闭」自我重路由 + 容量逐出跳过 + 钉住项隐藏的开关。
   const faceMode = typeof props.onFaceClose === "function";
@@ -289,6 +310,12 @@ export function EditorApp(props: Record<string, any>) {
   useEffect(() => { viewModeRef.current = viewMode; }, [viewMode]);
   // 同 tab 内切换文件（‹ › 导航 / 重开另一文件）→ 按新文件类型重置默认模式（首挂载值相同，setState bail-out 无额外渲染）
   useEffect(() => { setViewMode(defaultViewModeOf(filePath, detectLanguage(filePath))); }, [filePath]);
+  // A line target is a source position: markdown/html default to preview, where the line
+  // cannot be seen, so those switch to edit (declared after the per-file reset above).
+  useEffect(() => {
+    if (!targetLines) return;
+    setViewMode((mode) => (mode === "preview" || mode === "split" ? "edit" : mode));
+  }, [targetLines]);
   const [previewTick, setPreviewTick] = useState(0);
   const previewTickRef = useRef(0);
   // Coalesced preview refresh (plan §3.5): quiet-period debounce + max wait. A plain debounce
@@ -1123,6 +1150,61 @@ export function EditorApp(props: Record<string, any>) {
     });
     return () => { cancelled = true; };
   }, [status.phase, meta, language, bumpPreview, bumpChg, monacoRetry, openMode, viewerOpen]);
+
+  // ── Line reveal (content-search hit / chat `:42` line link) ──
+  // The marked range scrolls to the centre and stays tinted (the core viewer's
+  // is-link-target analogue). Host tabs remount per target, so the guard only keeps one
+  // reveal per mounted instance; a dock face repeats the request through the event path.
+  const lineDecorRef = useRef<string[]>([]);
+  const revealedLinesRef = useRef<string | null>(null);
+  const revealLines = useCallback((lines: EditorLineRange): boolean => {
+    const ed = editorRef.current;
+    if (!ed) return false;
+    let count = 0;
+    try { count = ed.getModel()?.getLineCount?.() ?? 0; } catch { /* disposed */ }
+    if (count < 1) return false;
+    const start = Math.min(Math.max(1, Math.floor(lines.start)), count);
+    const end = Math.min(Math.max(start, Math.floor(lines.end)), count);
+    try {
+      // Re-layout first: markdown/html may be leaving preview, whose container had no size.
+      ed.layout?.();
+      ed.revealLinesInCenter(start, end);
+      ed.setPosition({ lineNumber: start, column: 1 });
+    } catch { return false; }
+    try {
+      ensureLineHitCss();
+      lineDecorRef.current = ed.deltaDecorations(lineDecorRef.current, [{
+        range: { startLineNumber: start, startColumn: 1, endLineNumber: end, endColumn: 1 },
+        options: { isWholeLine: true, className: "aiti-ed-line-hit", linesDecorationsClassName: "aiti-ed-line-hit-bar" },
+      }]);
+    } catch { /* decoration API absent: scroll only */ }
+    return true;
+  }, []);
+  // Reveal after the next two frames: the first lets a preview→edit switch size the
+  // container, the second runs after Monaco's own layout pass.
+  const revealLinesSoon = useCallback((lines: EditorLineRange) => {
+    let inner = 0;
+    const outer = requestAnimationFrame(() => { inner = requestAnimationFrame(() => { revealLines(lines); }); });
+    return () => { cancelAnimationFrame(outer); if (inner) cancelAnimationFrame(inner); };
+  }, [revealLines]);
+  // Host-tab path: the props target, or a request that arrived while this face was mounting.
+  useEffect(() => {
+    if (!monacoReady) return;
+    const lines = targetLines ?? takePendingLineReveal(fileKey);
+    if (!lines) return;
+    const key = `${fileKey}:${lines.start}:${lines.end}`;
+    if (revealedLinesRef.current === key) return;
+    revealedLinesRef.current = key;
+    return revealLinesSoon(lines);
+  }, [monacoReady, fileKey, targetLines, revealLinesSoon]);
+  // Face path (right-panel dock / left block / float): already mounted, request arrives as an
+  // event. A failed reveal leaves the pending entry for the effect above once Monaco is ready.
+  useEffect(() => onLineReveal((path, lines) => {
+    if (path !== fileKey) return;
+    setViewMode((mode) => (mode === "preview" || mode === "split" ? "edit" : mode));
+    revealedLinesRef.current = `${fileKey}:${lines.start}:${lines.end}`;
+    revealLinesSoon(lines);
+  }), [fileKey, revealLinesSoon]);
 
   // 文件切换/加载时检查磁盘变更（每次渲染都检查，但防抖 3s）
   const _lastDiskCheckRef = useRef(0);
