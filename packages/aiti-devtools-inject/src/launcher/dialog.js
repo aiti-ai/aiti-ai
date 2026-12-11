@@ -198,6 +198,7 @@ export function initDialog(ctx) {
 
   ctx.closeDialog = function () {
       ctx.dialog.classList.remove('dbg-open');
+      try { if (ctx.hidePreviewOut) ctx.hidePreviewOut(); } catch (e) {}
       ctx.exitInspector();
       ctx.exitSelfClient();
       }
@@ -205,6 +206,7 @@ export function initDialog(ctx) {
   // Preview close (✕/cancel): close only the preview dialog and restore the toolbar (when inspect is still active) -- the preview is optional (opened by clicking the toolbar title text)
   ctx.closePreview = function () {
       ctx.dialog.classList.remove('dbg-open');
+      try { if (ctx.hidePreviewOut) ctx.hidePreviewOut(); } catch (e) {}
       // Restore the toolbar (it was hidden when the preview opened; restored only if inspect is still active)
       try {
         if ((ctx.inspectorOn || ctx.aiInspectActive) && ctx.root) {
