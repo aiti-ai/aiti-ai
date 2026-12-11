@@ -89,6 +89,7 @@ import {
 import type { PiWebBootGraph } from "@/lib/ext/client-modules";
 import { notifyExtBootSettled as notifyBootSignal, settleEventBusDeployed } from "@/lib/ext-boot-signal";
 import {
+  clearRuntimeBindingsOf,
   getKeybindingSnapshot,
   getUserBindings,
   previewChord,
@@ -97,8 +98,8 @@ import {
   subscribeKeybindings,
 } from "@/lib/ext/keybindings-runtime";
 import { loadUserKeybindings, saveUserKeybindings } from "@/lib/ext/keybindings-sync";
-import { getContextSnapshot, getContextValue, setContextValue, subscribeContexts, type ContextValue } from "@/lib/ext/contexts";
-import { listKeyActions, runKeyAction, subscribeKeyActions, registerKeyAction, type KeyAction } from "@/lib/ext/actions";
+import { clearContextsOf, getContextSnapshot, getContextValue, setContextValue, subscribeContexts, type ContextValue } from "@/lib/ext/contexts";
+import { listKeyActions, runKeyAction, subscribeKeyActions, registerKeyAction, unregisterKeyActionsOf, type KeyAction } from "@/lib/ext/actions";
 import { renderExtItemIcon } from "./ExtItemIcon.tsx";
 
 /** The register(ctx) surface handed to a client bundle. */
@@ -1092,7 +1093,14 @@ export async function reloadExtensions(opts?: { resyncOnly?: boolean }): Promise
       if (!data) return { invalidated: [] };
       const graph = data.graph ?? { rev: "", entries: [] };
       const oldGraph = getBootGraph();
-      const invalidated = reconcileGraph(graph, (extId) => removeExtUiItems(extId));
+      const invalidated = reconcileGraph(graph, (extId) => {
+        removeExtUiItems(extId);
+        // Registrations that live outside the ui store die with the bundle:
+        // actions, runtime keybindings and the extension's context keys.
+        unregisterKeyActionsOf(extId);
+        clearRuntimeBindingsOf(extId);
+        clearContextsOf(extId);
+      });
       // Newly added entries (back in the graph after enable/install) must load too — reconcileGraph only invalidates changed/removed items.
       const added = graph.entries
         .filter((e) => !oldGraph.entries.some((o) => o.id === e.id))

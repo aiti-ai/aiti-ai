@@ -21,6 +21,7 @@ import {
   isBase64ImageWithinLimits,
 } from "@/lib/image-attachments";
 import { apiUrl } from "@/lib/base-path";
+import { ariaKeyShortcut } from "@/lib/ext/keybindings";
 import { holdStoredDraft } from "@/lib/draft-store";
 import {
   argumentCompletionIsSuppressed,
@@ -3660,6 +3661,15 @@ const ChatInputInner = forwardRef<ChatInputHandle, Props>(function ChatInput({
   //    extension's resolveHostFace pattern).
   //    impl delegates to the latest render closure via a ref (same as hostUiRef);
   //    registration happens once on mount and unregisters on unmount. ──
+  // The registry's current chord for the model action, for the trigger's
+  // `aria-keyshortcuts` (read imperatively: this is an attribute, not state).
+  const modelShortcutSignature = (() => {
+    const service = getExtClientService<{ snapshot?: () => { bindings?: Array<{ command: string; signature: string }> } }>("pi-web.keybindings");
+    const bindings = service?.snapshot?.()?.bindings ?? [];
+    return [...bindings].reverse().find((binding) => binding.command === "composer.openModelSelector")?.signature;
+  })();
+  const modelShortcutAria = modelShortcutSignature ? ariaKeyShortcut(modelShortcutSignature) : undefined;
+
   const composerUiRef = useRef<Record<string, unknown>>({});
   composerUiRef.current = {
     setInputValue,
@@ -5731,6 +5741,7 @@ const ChatInputInner = forwardRef<ChatInputHandle, Props>(function ChatInput({
                     onRefresh={onRefreshModels}
                     refreshing={modelsRefreshing}
                     hideIcon
+                    ariaKeyShortcut={modelShortcutAria}
                     onOpenChange={setModelPanelOpen}
                     openRequest={modelSelectorOpenRequest}
                   />
@@ -6154,6 +6165,7 @@ const ChatInputInner = forwardRef<ChatInputHandle, Props>(function ChatInput({
                   onRefresh={onRefreshModels}
                   refreshing={modelsRefreshing}
                   defaultValue={defaultModel}
+                  ariaKeyShortcut={modelShortcutAria}
                   onSetDefault={onSetDefaultModel}
                   onReselect={onModelChange}
                   allOptions={allModelList?.map((m) => ({ provider: m.provider, providerName: m.providerName, modelId: m.id, name: m.name, ...(m.note ? { note: m.note } : {}) }))}
@@ -6597,6 +6609,7 @@ const ChatInputInner = forwardRef<ChatInputHandle, Props>(function ChatInput({
                       onRefresh={onRefreshModels}
                       refreshing={modelsRefreshing}
                       hideIcon
+                      ariaKeyShortcut={modelShortcutAria}
                     />
                   </div>
                 </div>
