@@ -73,6 +73,23 @@ test("session display binding is merged into an agent spawn env", () => {
 	}
 });
 
+test("a system-desktop binding is merged into an agent spawn env", () => {
+	const dir = mkdtempSync(join(tmpdir(), "session-display-sys-test-"));
+	try {
+		writeFileSync(join(dir, "pi-web-session-display.json"), JSON.stringify({
+			version: 1,
+			sessions: { s2: { display: "sys", env: { DISPLAY: ":1", XAUTHORITY: "/run/user/1000/gdm/Xauthority" } } },
+		}));
+		const out = agentSpawnEnv({ sessionId: "s2", processEnv: { PI_CODING_AGENT_DIR: dir, PORT: "3002" } });
+		assert.equal(out.DISPLAY, ":1");
+		assert.equal(out.XAUTHORITY, "/run/user/1000/gdm/Xauthority");
+		assert.equal(out.XDG_SESSION_TYPE, "x11");
+		assert.equal("WAYLAND_DISPLAY" in out, false);
+	} finally {
+		rmSync(dir, { recursive: true, force: true });
+	}
+});
+
 test("piWebSelfBase: PORT + PI_WEB_BASE_PATH normalized (trailing slash stripped)", () => {
 	assert.equal(piWebSelfBase({ PORT: "3001", PI_WEB_BASE_PATH: "/dev/" }), "http://127.0.0.1:3001/dev");
 	assert.equal(piWebSelfBase({ PORT: "3002", PI_WEB_BASE_PATH: "" }), "http://127.0.0.1:3002");

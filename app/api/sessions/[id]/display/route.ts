@@ -8,6 +8,7 @@ import {
   validSessionDisplay,
 } from "@/lib/session-display";
 import { errorMessage } from "@/lib/errors";
+import { desktopHost } from "@/lib/desktop-session";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
@@ -54,9 +55,39 @@ export async function PUT(
     const display = body?.display;
     if (!validSessionDisplay(display)) {
       return NextResponse.json(
-        { ok: false, error: "display must be \"default\" or an integer 1..65535", code: "invalid_display" },
+        { ok: false, error: "display must be \"default\", \"sys\" or an integer 1..65535", code: "invalid_display" },
         { status: 400 },
       );
+    }
+    if (display === "sys") {
+      if (!multiDisplaySupported()) {
+        return NextResponse.json(
+          { ok: false, error: "the system desktop option is Linux-only", code: "multi_display_unsupported", reason: unsupportedReason() },
+          { status: 400 },
+        );
+      }
+      const host = await desktopHost();
+      if (host.kind === "none") {
+        return NextResponse.json(
+          { ok: false, error: "no interactive system desktop found", code: "system_desktop_unavailable", reason: host.reason },
+          { status: 409 },
+        );
+      }
+      if (!("env" in host)) {
+        return NextResponse.json(
+          { ok: false, error: "system desktop is not an X11/Wayland session", code: "system_desktop_unavailable" },
+          { status: 409 },
+        );
+      }
+      const env = { ...(host.env || {}) };
+      if (!env.DISPLAY && !env.WAYLAND_DISPLAY) {
+        return NextResponse.json(
+          { ok: false, error: "system desktop has no DISPLAY/WAYLAND_DISPLAY", code: "system_desktop_unavailable" },
+          { status: 409 },
+        );
+      }
+      const saved = await setSessionDisplay(getAgentDir(), id, "sys", env);
+      return NextResponse.json({ ok: true, sessionId: id, display: saved });
     }
     if (display !== "default") {
       if (!multiDisplaySupported()) {

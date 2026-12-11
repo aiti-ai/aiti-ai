@@ -1207,7 +1207,9 @@ export function SessionDisplayPicker(props: { sessionId?: string | null; isMobil
   const [supported, setSupported] = useState<boolean | null>(null);
   const [open, setOpen] = useState(false);
   const [displays, setDisplays] = useState<any[]>([]);
-  const [current, setCurrent] = useState<"default" | number>("default");
+  const [current, setCurrent] = useState<"default" | "sys" | number>("default");
+  const [desktopDisplay, setDesktopDisplay] = useState("");
+  const [desktopAvailable, setDesktopAvailable] = useState(true);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const [delayed, setDelayed] = useState(false);
@@ -1236,8 +1238,10 @@ export function SessionDisplayPicker(props: { sessionId?: string | null; isMobil
       setSupported(ok);
       if (!ok) return;
       setDisplays(Array.isArray(status?.displays) ? status.displays : []);
+      setDesktopDisplay(String(status?.desktop?.display || ""));
+      setDesktopAvailable(status?.desktop?.available !== false);
       const value = host?.display;
-      setCurrent(value === "default" || value === undefined ? "default" : Number(value));
+      setCurrent(value === "default" || value === undefined ? "default" : value === "sys" ? "sys" : Number(value));
     } catch {
       // A failed probe is "unsupported" for this button: stay invisible.
       setSupported(null);
@@ -1246,7 +1250,7 @@ export function SessionDisplayPicker(props: { sessionId?: string | null; isMobil
 
   useEffect(() => { if (sessionId) void load(); }, [sessionId]);
 
-  async function choose(value: "default" | number) {
+  async function choose(value: "default" | "sys" | number) {
     if (!sessionId) return;
     setBusy(true); setErr(null);
     try {
@@ -1256,7 +1260,7 @@ export function SessionDisplayPicker(props: { sessionId?: string | null; isMobil
       });
       const d = await r.json().catch(() => ({}));
       if (!r.ok || !d.ok) throw new Error(d.error || "HTTP " + r.status);
-      setCurrent(d.display === "default" ? "default" : Number(d.display));
+      setCurrent(d.display === "default" ? "default" : d.display === "sys" ? "sys" : Number(d.display));
       setOpen(false);
     } catch (e: any) { setErr(String(e?.message || e)); }
     finally { setBusy(false); }
@@ -1287,10 +1291,9 @@ export function SessionDisplayPicker(props: { sessionId?: string | null; isMobil
   }
 
   if (!sessionId || supported !== true) return null;
-  const defaultNum = displays.find((d: any) => d.isDefault)?.num;
-  const mode: "auto" | "sys" | "virtual" = current === "default" ? "auto" : (defaultNum !== undefined && current === Number(defaultNum) ? "sys" : "virtual");
+  const mode: "auto" | "sys" | "virtual" = current === "default" ? "auto" : current === "sys" ? "sys" : "virtual";
   const color = mode === "auto" ? "#94a3b8" : mode === "sys" ? "#22c55e" : "#a5b4fc";
-  const label = mode === "auto" ? t("跟随默认") : mode === "sys" ? t("系统屏") + " :" + current : ":" + current;
+  const label = mode === "auto" ? t("跟随默认") : mode === "sys" ? t("系统桌面") + (desktopDisplay ? " " + desktopDisplay : "") : ":" + current;
   return (
     <span style={{ position: "relative", display: "inline-flex" }}>
       <button ref={btnRef} type="button" data-session-display="1" data-session-display-mode={mode} onClick={toggle}
@@ -1317,13 +1320,19 @@ export function SessionDisplayPicker(props: { sessionId?: string | null; isMobil
                     <span>{t("跟随默认")}</span>
                     {current === "default" ? <span style={{ marginLeft: "auto", color: C.muted }}>✓</span> : null}
                   </button>
+                  <button onClick={() => void choose("sys")} disabled={busy || !desktopAvailable}
+                    title={desktopAvailable ? "" : t("系统桌面不可用")}
+                    style={{ ...row(current === "sys"), opacity: desktopAvailable ? 1 : 0.45 }}>
+                    <span>{t("系统桌面") + (desktopDisplay ? " " + desktopDisplay : "")}</span>
+                    {current === "sys" ? <span style={{ marginLeft: "auto", color: C.muted }}>✓</span> : null}
+                  </button>
                   {displays.map((d: any) => {
                     const selected = current === Number(d.num);
                     return (
                       <button key={d.num} onClick={() => void choose(Number(d.num))} disabled={busy || !d.running}
                         title={d.running ? "" : t("未启动")}
                         style={{ ...row(selected), opacity: d.running ? 1 : 0.45 }}>
-                        <span>{":" + d.num + (d.isDefault ? " · " + t("系统屏") : d.label ? " · " + d.label : "")}</span>
+                        <span>{":" + d.num + (d.isDefault ? " · " + t("默认") : d.label ? " · " + d.label : "")}</span>
                         {selected ? <span style={{ marginLeft: "auto", color: C.muted }}>✓</span> : null}
                       </button>
                     );
