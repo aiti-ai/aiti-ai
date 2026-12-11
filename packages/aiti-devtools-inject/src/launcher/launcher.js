@@ -578,15 +578,26 @@ export function createDbgLauncher(url, opts) {
       try { ctx.ensureAi(); ctx.showAi(true); ctx.aiOpen = true; ctx.aiBtn.classList.add('dbg-on'); } catch (e) {}
       // host 🎯 inspect sent to the AI: go through the extension-handled path (dbg_ai_element candidate → pi-web composer [element N]) —
       //   the original sendToAi(db_user_message) to pi-web was dropped by the extension (verified: "clicking send-to-AI didn't deliver")
-      try {
-        var _pl = ctx.lastPayload;
-        try { _pl.include = ctx.pickInclude ? ctx.pickInclude() : _pl.include; } catch (e) {}
-        ctx.picksAddElement(ctx.enrichElPayload ? ctx.enrichElPayload(_pl) : _pl);
-      }
-      // Fallback catch (only on picksAddElement exception): this device is the "host sending an element to AI" side, so attribution is always AI (_selfAttrib:false) —
-      // even if selfAiRequested is disturbed at this moment, force-send to the AI window instead of landing on host self.
-      catch (e) { ctx.postToAi({ type: 'dbg_ai_element', _selfAttrib: false, payload: ctx.lastPayload }); }
-      ctx.addMsg('sys', t('Sent selected element (') + ctx.lastPayload.tag + t(') to AI — [element N] placed in the composer, press send.'));
+      // Hover payloads stay light (no markup, no pick stamp), so ask the page for the full
+      // serialization once, at send time — that is what carries html + the re-findable pick id.
+      var _pl = ctx.lastPayload;
+      try { _pl.include = ctx.pickInclude ? ctx.pickInclude() : _pl.include; } catch (e) {}
+      var _deliver = function (payload) {
+        try { ctx.picksAddElement(ctx.enrichElPayload ? ctx.enrichElPayload(payload) : payload); }
+        catch (e) { ctx.postToAi({ type: 'dbg_ai_element', _selfAttrib: false, payload: payload }); }
+        ctx.addMsg('sys', t('Sent selected element (') + payload.tag + t(') to AI — [element N] placed in the composer, press send.'));
+      };
+      if (_pl && _pl.selector && typeof ctx.execInPage === 'function') {
+        ctx.execInPage('DOM.querySelector', { selector: _pl.selector, pick: 1, html: 1 }, ctx.currentFrameId()).then(function (r) {
+          var full = (r && r.ok && r.result) ? r.result : null;
+          if (full && full.tag) {
+            // keep the dialog's field selection, and the resolved component location
+            full.include = _pl.include;
+            if (!full.framework && _pl.framework) full.framework = _pl.framework;
+            _deliver(full);
+          } else _deliver(_pl);
+        }, function () { _deliver(_pl); });
+      } else _deliver(_pl);
     });
 
     // ---------------- Global message entry (host ⇄ target UI / AI) ----------------

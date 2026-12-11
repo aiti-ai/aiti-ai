@@ -1,7 +1,8 @@
 /**
- * search-history.ts — recent queries of the folder search box (the VS Code search-box
- * analogue), kept twice: in localStorage (instant, offline) and in the host's generic
- * KV (`/api/kv`, category `folder.search-history`) so another browser sees them too.
+ * search-history.ts — recent queries of a search box (the VS Code search-box analogue),
+ * kept twice: in localStorage (instant, offline) and in the host's generic KV (`/api/kv`)
+ * so another browser sees them too. Shared by the folder search box (per project + global)
+ * and the session search (global): the caller supplies its storage key and KV category.
  *
  * One list per project root plus one global list. The visible list is the project's
  * entries, newest first, then the global entries it does not already hold. A web app
@@ -9,9 +10,6 @@
  * revision; local entries written before the first sync seed it.
  */
 
-export const SEARCH_HISTORY_KEY = "aiti-folder:search-history";
-/** Host KV category (one JSON document next to the other pi-web state). */
-export const SEARCH_HISTORY_CATEGORY = "folder.search-history";
 export const SEARCH_HISTORY_GLOBAL_KEY = "global";
 export const SEARCH_HISTORY_PROJECT_PREFIX = "project:";
 /** Most entries one list keeps (the merged view is capped separately). */
@@ -98,18 +96,18 @@ function normalizeStore(raw: unknown): SearchHistoryStore {
 }
 
 /** Local copy; malformed data reads as empty. */
-export function readSearchHistoryStore(storage: HistoryStorage | null = defaultStorage()): SearchHistoryStore {
-  if (!storage) return emptyStore();
+export function readSearchHistoryStore(storageKey: string, storage: HistoryStorage | null = defaultStorage()): SearchHistoryStore {
+  if (!storage || !storageKey) return emptyStore();
   try {
-    return normalizeStore(JSON.parse(storage.getItem(SEARCH_HISTORY_KEY) ?? "null"));
+    return normalizeStore(JSON.parse(storage.getItem(storageKey) ?? "null"));
   } catch {
     return emptyStore();
   }
 }
 
 /** Persists the store; returns what was written (fails soft when storage is blocked). */
-export function writeSearchHistoryStore(store: SearchHistoryStore, storage: HistoryStorage | null = defaultStorage()): SearchHistoryStore {
-  try { storage?.setItem(SEARCH_HISTORY_KEY, JSON.stringify(store)); } catch { /* quota / private mode */ }
+export function writeSearchHistoryStore(storageKey: string, store: SearchHistoryStore, storage: HistoryStorage | null = defaultStorage()): SearchHistoryStore {
+  try { storage?.setItem(storageKey, JSON.stringify(store)); } catch { /* quota / private mode */ }
   return store;
 }
 

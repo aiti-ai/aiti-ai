@@ -148,8 +148,8 @@
       var attrs = el.attributes;
       for (var i = 0; i < attrs.length && i < 30; i++) out.attributes[attrs[i].name] = String(attrs[i].value).slice(0, 200);
     }
-    // Stamp the pick first: selector prefers the stable pick id over a positional chain
-    try { var _pick = axnStampPick(el); out.pick = _pick || undefined; } catch (e) {}
+    // Pick id: only for explicit picks (page_exec reads must not mutate the page)
+    try { if (opts.pick) { var _pick = axnStampPick(el); out.pick = _pick || undefined; } } catch (e) {}
     if (opts.selector !== false) out.selector = out.pick ? ('[' + AXN_PICK_ATTR + '="' + out.pick + '"]') : axnStableSelector(el);
     if (opts.xpath) out.xpath = xpathOf(el);
     if (opts.text) out.text = cleanTextOf(el, AXN_TEXT_MAX);
@@ -161,7 +161,7 @@
     if (opts.semantics !== false) {
       // Pick id + raw markup: the id keeps the element findable across rounds,
       // the markup keeps the picked content intact (no escaping).
-      try { if (opts.html !== false) out.html = axnCleanHtml(el, AXN_HTML_MAX) || undefined; } catch (e) {}
+      try { if (opts.html) out.html = axnCleanHtml(el, AXN_HTML_MAX) || undefined; } catch (e) {}
       // Semantic fields (role + accessible name) — downstream consumers (inspect describe / AI prompts) need them to act on the element
       var _role = axnRole(el, out.tag);
       out.role = _role || undefined;
@@ -432,7 +432,8 @@
       /** Element markup as-is (no entity escaping), minus inline styles/handlers and our own UI. */
       function axnCleanHtml(el, max) {
         try {
-          var clone = el.cloneNode(true);
+          if (el.getElementsByTagName && el.getElementsByTagName('*').length > 1500) return ''; // too big to be useful; the text body is still sent
+      var clone = el.cloneNode(true);
           var nodes = clone.querySelectorAll('*');
           for (var i = 0; i < nodes.length; i++) {
             var n = nodes[i];
@@ -575,7 +576,6 @@
       var token = 's' + (++axnSeq);
       var refs = {}, used = 0;
       for (var i = 0; i < ctx.order.length; i++) {
-        var k = ctx.order[i];
         var m = /@(\d+)/.exec(ctx.lines[i] || '');
         if (m) { var rf = '@' + m[1]; if (axnRefMap[rf] && refs[rf] === undefined) { refs[rf] = axnRefMap[rf]; used++; } }
       }
@@ -698,7 +698,7 @@
     DOM: {
       querySelector: function (args) {
         var el = resolveEl(args);
-        return el ? serialize(el, { attrs: 1, xpath: 1, text: 1, computed: 1, framework: 1 }) : null;
+        return el ? serialize(el, { attrs: 1, xpath: 1, text: 1, computed: 1, framework: 1, pick: !!(args && args.pick), html: !!(args && args.html) }) : null;
       },
       querySelectorAll: function (args) {
         if (!args || !args.selector) return [];
