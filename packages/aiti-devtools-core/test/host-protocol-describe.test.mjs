@@ -59,7 +59,7 @@ const MATRIX = [
   ["huge text block (truncated)", { ...base, tag: "div", text: "啊".repeat(3000), selector: "div.md", computed: {} },
     { head: /^div$/, mustContain: [/…\[\+1500 字符未显示/], maxChars: 1900 }],
   ["html pick (markup preserved)", { ...base, tag: "div", selector: '[data-aiti-pick="k3f2"]', pick: "k3f2", include: { html: true }, html: '<p>对，就是它。</p><table><tbody><tr><td>a</td><td>b</td></tr></tbody></table><pre><code>const a = 1;</code></pre>', text: "对，就是它。\n\na\tb\n\nconst a = 1;", computed: {} },
-    { head: /^div$/, mustContain: [/· pick: k3f2/, /· html: <p>对，就是它。<\/p><table>/, /<pre><code>const a = 1;<\/code><\/pre>/], mustNotContain: [/&lt;table&gt;/, /· 文本:/, /· .*data-aiti-pick="k3f2"$/], maxChars: 700 }],
+    { head: /^div$/, mustContain: [/· pick: k3f2 → selector/, /· html: <p>对，就是它。<\/p><table>/, /<pre><code>const a = 1;<\/code><\/pre>/], mustNotContain: [/&lt;table&gt;/, /· 文本:/, /· .*data-aiti-pick="k3f2"$/], maxChars: 700 }],
   ["html pick (default OFF -> text only)", { ...base, tag: "div", text: "对，就是它。", html: "<p>对，就是它。</p><table><tbody><tr><td>a</td><td>b</td></tr></tbody></table>", computed: {} },
     { head: /^div "对，就是它。"/, mustNotContain: [/· html:/], maxChars: 400 }],
   ["legacy payload (no role/name)", { ...base, tag: "p", text: "旧客户端载荷", selector: "div.markdown-body>p:nth-child(7)", xpath: "/html/body/div[2]/p[7]" },

@@ -582,8 +582,9 @@
       }
 
       // selector before xpath: selector is short and stable, xpath is long and churns with the DOM.
-      if (el.pick) lines.push('  · pick: ' + el.pick + '（page_exec 可直接用 selector [data-aiti-pick=\"' + el.pick + '\"]）');
-      if (el.selector && inc(el, 'selector')) lines.push('  · selector: ' + el.selector);
+      if (el.pick) lines.push('  · pick: ' + el.pick + ' → selector [data-aiti-pick=\"' + el.pick + '\"]');
+      var _pickSel = el.pick ? ('[data-aiti-pick="' + el.pick + '"]') : '';
+      if (el.selector && inc(el, 'selector') && el.selector !== _pickSel) lines.push('  · selector: ' + el.selector);
       // Send xpath only when there is no selector (or the detail dialog opted in): one locator is enough.
       var _xpathNeeded = !el.selector || !!(el.include && el.include.xpath === true);
       if (el.xpath && _xpathNeeded && inc(el, 'xpath')) lines.push('  · xpath: ' + el.xpath);
@@ -618,7 +619,8 @@
       if (fwName && inc(el, 'framework')) _fwParts.push(fwName);
       if (comp && inc(el, 'component')) _fwParts.push('组件 ' + comp);
       if (fFile && inc(el, 'file')) _fwParts.push('源码 ' + fFile + (fLine ? ':' + fLine : ''));
-      if (ua && (ua.file || ua.component) && inc(el, 'usedAt')) {
+      var _uaSameAsComp = !!(ua && !ua.file && comp && ua.component && String(ua.component) === String(comp));
+      if (ua && (ua.file || ua.component) && !_uaSameAsComp && inc(el, 'usedAt')) {
         var uaT = ua.file ? ua.file + (ua.line ? ':' + ua.line : '') : '';
         if (ua.component) uaT = (uaT ? uaT + '（' + ua.component + '）' : String(ua.component));
         _fwParts.push('调用处 ' + uaT);
