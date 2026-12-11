@@ -379,7 +379,9 @@ async function winProbeVdd(): Promise<string | null> {
 }
 
 export async function winProbeDesktop(): Promise<ProbeInfo> {
-  const info: ProbeInfo = { display: "console", available: false, atspi: false, error: undefined };
+  // kind is set up front: the panel picks the Windows layout from it, so a failing probe
+  // must not fall through to the X11 layout (it used to render "type: X11" on Windows).
+  const info: ProbeInfo = { display: "console", available: false, atspi: false, error: undefined, kind: "windows" };
   // 会话判定用进程 SessionId（schtasks/vbs 启动链的 env 无 SESSIONNAME，不可靠）：
   // 自身 SessionId == explorer.exe 的 SessionId → 同一交互会话，GUI 可落桌面。
   const sessOut = await winPwsh(
@@ -404,7 +406,6 @@ export async function winProbeDesktop(): Promise<ProbeInfo> {
     10000);
   const lines = res.split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
   if (lines[0]) info.resolution = lines[0] + (lines[1] ? tr("zh-CN", "srv.probe.win-screens-suffix", { count: lines[1] }) : "");
-  info.kind = "windows";
   info.wm = "explorer";
   info.available = true;
   return info;
@@ -414,7 +415,7 @@ export async function winProbeDesktop(): Promise<ProbeInfo> {
 export async function winProbeHeadless(configDir: string): Promise<ProbeInfo> {
   const info: ProbeInfo = { display: "virtual", available: false, atspi: false, error: undefined };
   const [vdd, rfbOn] = await Promise.all([winProbeVdd(), winPortListening(5900)]);
-  if (vdd) info.wm = "vdd"; // 复用字段提示虚拟驱动已装（kind=windows 在 buildEnv 里不需要）
+  if (vdd) { info.wm = "vdd"; info.driver = vdd; } // wm=vdd = "virtual driver present"; driver carries the real device name
   info.kind = "windows";
   const selfPid = winVncSelfPid(configDir);
   if (rfbOn) {
@@ -548,7 +549,11 @@ export async function winCheckDeps(configDir: string, locale?: string | null): P
   const winvncRunning = await winPortListening(5900);
   const novncDir = [cachePath(configDir, "novnc"), cachePath(configDir, "grdpwasm")];
   const hasNovnc = novncDir.some((d) => { try { return fs.existsSync(path.join(d, "vnc.html")) || fs.existsSync(path.join(d, "index.html")); } catch { return false; } });
-  const hasBridges = ["vnc-bridge.mjs", "rdp-bridge.mjs"].every((f) => { try { return fs.existsSync(path.join(configDir, f)); } catch { return false; } });
+  const hasBridges = ["vnc-bridge.mjs", "rdp-bridge.mjs"].every((f) => {
+    // deploy copies the bridges into <extRoot>/cache (vncAction/rdpAction spawn them from
+    // there); <extRoot>/config only carries them in the historical layout.
+    try { return fs.existsSync(cachePath(configDir, f)) || fs.existsSync(path.join(configDir, f)); } catch { return false; }
+  });
 
   const core = [
     { bin: "node", label: tr(locale, "srv.dep.node"), installed: true, manual: tr(locale, "srv.dep.manual.win.node") },
