@@ -16,7 +16,9 @@
  * sets (the W3C spelling is a different value).
  */
 
-const ATTR = "data-aiti-shortkey";
+/** The attribute every surface uses. */
+export const SHORTCUT_HINT_ATTR = "data-aiti-shortkey";
+const ATTR = SHORTCUT_HINT_ATTR;
 
 /** What the binder remembers per element: the page's own title and our suffix. */
 interface HintState {
@@ -60,9 +62,9 @@ export function applyShortcutHint(element: HintElement, command: string, label: 
       base = current;
     }
   }
-  const suffix = label ? (base ? ` (${label})` : label) : "";
-  const next = `${base}${suffix}`;
-  states.set(element as object, { command, suffix: label ? suffix : "", base });
+  const next = hintedTitle(base, label);
+  const suffix = next === base ? "" : next.slice(base.length);
+  states.set(element as object, { command, suffix, base });
   if (current !== next) element.setAttribute("title", next);
 }
 
@@ -74,11 +76,6 @@ export function restoreShortcutHint(element: HintElement): void {
   if (previous.suffix && current.endsWith(previous.suffix)) {
     element.setAttribute("title", current.slice(0, current.length - previous.suffix.length));
   }
-  states.delete(element as object);
-}
-
-/** For tests and for "forget everything" on uninstall. */
-export function forgetShortcutHint(element: HintElement): void {
   states.delete(element as object);
 }
 
@@ -173,6 +170,3 @@ export function installShortcutHints(options: InstallOptions): () => void {
     teardown = null;
   };
 }
-
-/** Test seam: the attribute name, so tests do not spell it twice. */
-export const SHORTCUT_HINT_ATTR = ATTR;

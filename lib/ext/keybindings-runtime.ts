@@ -221,6 +221,48 @@ export function keybindingDefaults(command: string): string[] {
   return [...new Set(resolved.filter((binding) => binding.command === command).map((binding) => binding.signature))];
 }
 
+const ALL_PLATFORMS: KeyboardPlatform[] = ["mac", "win", "linux"];
+
+/** The default chords of a command resolved on every platform, one entry per binding. */
+export function keybindingDefaultChords(command: string): Array<Partial<Record<KeyboardPlatform, string>>> {
+  const { core, ext, runtime } = state.sources;
+  const perPlatform = ALL_PLATFORMS.map((platform) => resolveKeybindings(platform, { core, ext, runtime }).bindings
+    .filter((binding) => binding.command === command)
+    .map((binding) => binding.signature));
+  const count = Math.max(0, ...perPlatform.map((list) => list.length));
+  const entries: Array<Partial<Record<KeyboardPlatform, string>>> = [];
+  for (let index = 0; index < count; index += 1) {
+    const entry: Partial<Record<KeyboardPlatform, string>> = {};
+    ALL_PLATFORMS.forEach((platform, position) => {
+      const signature = perPlatform[position][index];
+      if (signature) entry[platform] = signature;
+    });
+    if (Object.keys(entry).length) entries.push(entry);
+  }
+  return entries;
+}
+
+/**
+ * The user-layer removal that MOVES an action to `spec`: every shipped chord
+ * the new one does not already cover, written with all three platform fields.
+ * Writing only the current platform's field would leave the old key live on the
+ * others (a `linux: "ctrl+shift+m"` removal does nothing on macOS).
+ */
+export function keybindingRemovalFor(command: string, spec: string): Partial<Record<KeyboardPlatform, string>> | null {
+  const parsed = parseKeySpec(spec);
+  if ("error" in parsed) return null;
+  const next: Record<string, string> = {};
+  for (const platform of ALL_PLATFORMS) next[platform] = chordSignature(parsed.chord, platform);
+  const removal: Partial<Record<KeyboardPlatform, string>> = {};
+  for (const entry of keybindingDefaultChords(command)) {
+    for (const platform of ALL_PLATFORMS) {
+      const signature = entry[platform];
+      if (signature && signature !== next[platform]) removal[platform] = signature;
+    }
+  }
+  return Object.keys(removal).length ? removal : null;
+}
+
 /**
  * The bindings that are live right now: their `when` holds, their owner may bind
  * them and their action exists. The cheat sheet lists exactly this.

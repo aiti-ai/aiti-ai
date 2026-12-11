@@ -138,16 +138,6 @@ export function matchChord(
   return { complete, prefix };
 }
 
-/**
- * Whether this press starts another stroke of a chord, given that a complete
- * binding also matches it. VS Code waits for the second stroke when the first
- * one is a prefix; a plain binding on `ctrl+k` therefore fires after the chord
- * timeout rather than immediately.
- */
-export function isChordPrefix(prefix: readonly ResolvedBinding[]): boolean {
-  return prefix.length > 0;
-}
-
 /** The chord of a binding, for logs and the editor. */
 export function describeChord(chord: Chord): string {
   return chord.strokes.map((stroke) => [

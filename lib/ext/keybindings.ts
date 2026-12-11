@@ -707,8 +707,3 @@ export function findConflicts(bindings: ResolvedBinding[]): KeybindingConflict[]
   }
   return conflicts;
 }
-
-/** Bindings of one command, in priority order. */
-export function bindingsOfCommand(bindings: ResolvedBinding[], command: string): ResolvedBinding[] {
-  return bindings.filter((binding) => binding.command === command);
-}
