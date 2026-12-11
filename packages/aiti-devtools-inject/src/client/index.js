@@ -125,6 +125,18 @@
           if (v && !SKIP_DEFAULTS[v]) out.computed[k] = String(v).slice(0, 300);
         });
       }
+      if (opts.semantics !== false) {
+        // Semantic fields (role + accessible name) — downstream consumers (inspect describe / AI prompts) need them to act on the element
+        var _role = axnRole(el, out.tag);
+        out.role = _role || undefined;
+        out.name = (_role && !AXN_NO_NAME_ROLE[_role]) ? (axnName(el, _role) || undefined) : undefined;
+        var _type = String((el.getAttribute && el.getAttribute('type')) || '').toLowerCase();
+        var _ac = String((el.getAttribute && el.getAttribute('autocomplete')) || '').toLowerCase();
+        if (_type === 'password' || _ac.indexOf('one-time-code') >= 0 || _ac.indexOf('cc-csc') >= 0) {
+          out.pwdMask = true;
+          if (out.attributes && out.attributes.value !== undefined) out.attributes.value = '***'; // never leak secrets
+        }
+      }
       if (opts.framework) out.framework = fileLocation(el);
       out.frame = { src: topUrl(), url: topUrl().slice(0, 200) };
       return out;
@@ -1963,9 +1975,393 @@
     };
     var evalEnabled = true; // enabled by default within the debug session (equivalent to the user evaluating in Console themselves); can be turned off in the panel; backed by the dbgToken auth boundary + eval audit logs
 
+    // ===== snapshot-core begin (shared snippet; parity test: test/dom-snapshot.test.mjs) =====
+      // Semantic page snapshot (ego-style): one line per node, `role "name" @N locator →href ="value"`.
+      // Refs resolve back to a stable selector, so agents can act without re-querying the DOM.
+      var AXN_IMPLICIT_ROLE = {
+        h1: 'heading', h2: 'heading', h3: 'heading', h4: 'heading', h5: 'heading', h6: 'heading',
+        a: 'link', ul: 'list', ol: 'list', li: 'listitem', nav: 'navigation', main: 'main',
+        header: 'banner', footer: 'contentinfo', aside: 'complementary', form: 'form',
+        table: 'table', tbody: 'rowgroup', thead: 'rowgroup', tfoot: 'rowgroup', tr: 'row', td: 'cell', th: 'columnheader',
+        button: 'button', select: 'combobox', textarea: 'textbox', dialog: 'dialog', summary: 'button',
+        fieldset: 'group', details: 'group', article: 'article', figure: 'figure', p: 'paragraph',
+      };
+      var AXN_SKIP_TAG = { script: 1, style: 1, noscript: 1, template: 1, meta: 1, link: 1, hr: 1, br: 1, wbr: 1, source: 1, track: 1, head: 1, title: 1, base: 1, param: 1, map: 1, area: 1 };
+      var AXN_ACTION_ROLE = { link: 1, button: 1, textbox: 1, searchbox: 1, checkbox: 1, radio: 1, combobox: 1, listbox: 1, slider: 1, spinbutton: 1, switch: 1, menuitem: 1, tab: 1, option: 1, treeitem: 1 };
+      var AXN_NO_NAME_ROLE = { list: 1, listitem: 1, form: 1, main: 1, navigation: 1, banner: 1, contentinfo: 1, complementary: 1, rowgroup: 1, row: 1, cell: 1, columnheader: 1, group: 1, table: 1, region: 1, article: 1, figure: 1 };
+      var AXN_VOLATILE = /^(?::?r[0-9a-z]{1,4}:?$|react-|radix-|mui-|ember\d|ext-gen\d|yui_|:R[0-9a-z]+)/i;
+      var AXN_REF_MAX = 400;
+      var axnRefMap = {};   // "@3" -> stable selector
+      var axnRefKey = {};   // "@3" -> stable key (same as selector today)
+      var axnKeyRef = {};   // stable key -> "@3" (refs stay stable across snapshots)
+      var axnSeq = 0;
+      var axnLast = null;   // { token, lines: { key: text }, order: [key] }
+      var axnPrev = null;   // previous snapshot (diff against one round back)
+
+      function axnVolatile(v) {
+        var s = String(v == null ? '' : v);
+        if (!s || s.length > 80) return true;
+        if (AXN_VOLATILE.test(s)) return true;
+        if (/[0-9a-f]{8}-[0-9a-f]{4}/i.test(s)) return true;   // uuid
+        if (/[0-9a-f]{16,}/i.test(s)) return true;             // long hash
+        return false;
+      }
+
+      function axnEscapeId(s) {
+        try { if (window.CSS && window.CSS.escape) return window.CSS.escape(String(s)); } catch (e) {}
+        return String(s).replace(/([^a-zA-Z0-9_-])/g, '\\$1');
+      }
+
+      /** Stable-enough selector: id > test hooks > name/aria-label/placeholder > href/type > nth-of-type path. */
+      function axnStableSelector(el) {
+        var tag = el.tagName ? el.tagName.toLowerCase() : '';
+        if (el.id && !axnVolatile(el.id)) return '#' + axnEscapeId(el.id);
+        var probes = ['data-testid', 'data-test', 'name', 'aria-label', 'placeholder', 'title', 'href', 'type'];
+        for (var i = 0; i < probes.length; i++) {
+          var a = probes[i];
+          var v = el.getAttribute && el.getAttribute(a);
+          if (!v || axnVolatile(v)) continue;
+          var q = tag + '[' + a + '="' + String(v).slice(0, 60).replace(/["\\]/g, '\\$&') + '"]';
+          try { if (document.querySelectorAll(q).length === 1) return q; } catch (e) {}
+        }
+        var parts = [], n = el, guard = 0, cand = '';
+        while (n && n.nodeType === 1 && guard++ < 10) {
+          var t = n.tagName.toLowerCase();
+          if (n.id && !axnVolatile(n.id)) { parts.unshift('#' + axnEscapeId(n.id)); break; }
+          var idx = 1, sib = n.previousElementSibling;
+          while (sib) { if (sib.tagName === n.tagName) idx++; sib = sib.previousElementSibling; }
+          parts.unshift(t + (idx > 1 ? ':nth-of-type(' + idx + ')' : ''));
+          // Stop at the shortest ancestor chain that is already unique — long html>body>… paths waste context
+          cand = parts.join('>');
+          try { if (document.querySelectorAll(cand).length === 1) return cand; } catch (e) {}
+          n = n.parentElement;
+        }
+        return cand;
+      }
+
+      function axnOwnText(el) {
+        var t = '';
+        try { t = el.innerText || el.textContent || ''; } catch (e) {}
+        return String(t).replace(/\s+/g, ' ').trim();
+      }
+
+      /** Accessible name (AccName subset): aria-labelledby > aria-label > native label/alt/placeholder > text. */
+      function axnName(el, role) {
+        var v = el.getAttribute && el.getAttribute('aria-label');
+        if (v && String(v).trim()) return String(v).trim().slice(0, 80);
+        var lb = el.getAttribute && el.getAttribute('aria-labelledby');
+        if (lb) {
+          var ids = String(lb).split(/\s+/), parts = [];
+          for (var i = 0; i < ids.length && parts.length < 3; i++) {
+            var r = document.getElementById(ids[i]);
+            if (r && r !== el) { var tt = axnOwnText(r); if (tt) parts.push(tt.slice(0, 40)); }
+          }
+          if (parts.length) return parts.join(' ').slice(0, 80);
+        }
+        var tag = el.tagName ? el.tagName.toLowerCase() : '';
+        if (role === 'image') { v = el.getAttribute('alt'); return v ? String(v).trim().slice(0, 80) : ''; }
+        if (role === 'textbox' || role === 'searchbox' || role === 'combobox' || role === 'spinbutton' || role === 'checkbox' || role === 'radio') {
+          v = el.getAttribute('placeholder');
+          if (v && String(v).trim()) return String(v).trim().slice(0, 80);
+          if (el.id) {
+            try {
+              var lab = document.querySelector('label[for="' + axnEscapeId(el.id) + '"]');
+              if (lab) { var lt = axnOwnText(lab); if (lt) return lt.slice(0, 80); }
+            } catch (e) {}
+          }
+          try { var wr = el.closest && el.closest('label'); if (wr) { var wt = axnOwnText(wr); if (wt) return wt.slice(0, 80); } } catch (e) {}
+          v = el.getAttribute('title'); if (v && String(v).trim()) return String(v).trim().slice(0, 80);
+          v = el.getAttribute('name'); if (v && String(v).trim()) return String(v).trim().slice(0, 40);
+          return '';
+        }
+        if (tag === 'input') { v = el.getAttribute('value'); if (v && String(v).trim()) return String(v).trim().slice(0, 80); }
+        if (role === 'button' || role === 'link' || role === 'tab' || role === 'menuitem' || role === 'heading' || role === 'option' || role === 'summary') {
+          var own = axnOwnText(el);
+          if (own) return own.slice(0, 80);
+        }
+        if (role === 'dialog' || role === 'alertdialog' || role === 'region') { v = el.getAttribute('title'); return v ? String(v).trim().slice(0, 80) : ''; }
+        return '';
+      }
+
+      function axnRole(el, tag) {
+        var r = el.getAttribute && el.getAttribute('role');
+        if (r) { var first = String(r).trim().split(/\s+/)[0]; if (first) return first.toLowerCase(); }
+        if (tag === 'input') {
+          var t = String((el.getAttribute && el.getAttribute('type')) || 'text').toLowerCase();
+          if (t === 'hidden') return null;
+          if (t === 'checkbox') return 'checkbox';
+          if (t === 'radio') return 'radio';
+          if (t === 'submit' || t === 'button' || t === 'reset' || t === 'image' || t === 'file') return 'button';
+          if (t === 'range') return 'slider';
+          if (t === 'number') return 'spinbutton';
+          if (t === 'search') return 'searchbox';
+          return 'textbox';
+        }
+        if (tag === 'select') return el.multiple ? 'listbox' : 'combobox';
+        if (tag === 'a') return (el.getAttribute && el.hasAttribute('href')) ? 'link' : null;
+        if (tag === 'img') return (el.getAttribute && el.getAttribute('alt') === '') ? null : 'image';
+        if (tag === 'textarea') return 'textbox';
+        return AXN_IMPLICIT_ROLE[tag] || null;
+      }
+
+      function axnVisible(el) {
+        if (el.getAttribute && el.getAttribute('aria-hidden') === 'true') return false;
+        if (el.checkVisibility) {
+          try { if (!el.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true })) return false; } catch (e) {}
+        } else {
+          var cs = null;
+          try { cs = getComputedStyle(el); } catch (e) {}
+          if (cs && (cs.display === 'none' || cs.visibility === 'hidden' || Number(cs.opacity) === 0)) return false;
+        }
+        var r = el.getBoundingClientRect();
+        if (!r || (r.width <= 0 && r.height <= 0)) return false;
+        return true;
+      }
+
+      function axnInViewport(el) {
+        var r = el.getBoundingClientRect();
+        var w = window.innerWidth || 0, h = window.innerHeight || 0;
+        return r.bottom > 0 && r.right > 0 && r.top < h && r.left < w;
+      }
+
+      /** Field value with privacy masking (password / OTP / CSC never leave the page). */
+      function axnValue(el) {
+        var tag = el.tagName ? el.tagName.toLowerCase() : '';
+        if (tag !== 'input' && tag !== 'textarea' && tag !== 'select') return '';
+        var t = String((el.getAttribute && el.getAttribute('type')) || '').toLowerCase();
+        var ac = String((el.getAttribute && el.getAttribute('autocomplete')) || '').toLowerCase();
+        if (t === 'password' || t === 'hidden' || ac.indexOf('one-time-code') >= 0 || ac.indexOf('cc-csc') >= 0) return '***';
+        var v = el.value;
+        if (v === undefined || v === null || v === '') return '';
+        v = String(v).replace(/\s+/g, ' ').trim();
+        return v.length > 40 ? v.slice(0, 40) + '…' : v;
+      }
+
+      /** True when a hit test lands on something above this element (would swallow the click). */
+      function axnObstructed(el) {
+        try {
+          var r = el.getBoundingClientRect();
+          var x = r.left + Math.min(r.width / 2, 12), y = r.top + Math.min(r.height / 2, 12);
+          if (x < 0 || y < 0 || x > (window.innerWidth || 0) || y > (window.innerHeight || 0)) return false;
+          var hit = document.elementFromPoint(x, y);
+          if (!hit || hit === el || el.contains(hit)) return false;
+          return true;
+        } catch (e) { return false; }
+      }
+
+      function axnRefFor(key, selector) {
+        var existing = axnKeyRef[key];
+        if (existing) { axnRefMap[existing] = selector; axnRefKey[existing] = key; return existing; }
+        var n = 1;
+        while (axnRefMap['@' + n]) n++;
+        var ref = '@' + n;
+        axnRefMap[ref] = selector; axnRefKey[ref] = key; axnKeyRef[key] = ref;
+        var all = Object.keys(axnRefMap);
+        if (all.length > AXN_REF_MAX) {
+          var drop = all.slice(0, all.length - AXN_REF_MAX);
+          for (var i = 0; i < drop.length; i++) {
+            var k = axnRefKey[drop[i]];
+            delete axnRefMap[drop[i]]; delete axnRefKey[drop[i]];
+            if (k) delete axnKeyRef[k];
+          }
+        }
+        return ref;
+      }
+
+      function axnResolveRef(ref) {
+        var s = String(ref == null ? '' : ref).trim();
+        if (!s) return null;
+        if (s.charAt(0) !== '@') s = '@' + s;
+        var sel = axnRefMap[s];
+        if (!sel) return null;
+        try { return document.querySelector(sel); } catch (e) { return null; }
+      }
+
+      function axnChildren(el) {
+        var out = [];
+        var kids = el.children || [];
+        for (var i = 0; i < kids.length; i++) {
+          var c = kids[i];
+          var t = c.tagName ? c.tagName.toLowerCase() : '';
+          if (AXN_SKIP_TAG[t] || isDbgEl(c)) continue;
+          out.push(c);
+        }
+        return out;
+      }
+
+      function axnEmit(ctx, depth, line, key) {
+        if (ctx.stop || ctx.emitted >= ctx.maxNodes || ctx.chars + line.length + 1 > ctx.maxChars) { ctx.stop = true; ctx.stopped = 1; return false; }
+        ctx.lines.push(new Array(depth + 1).join('  ') + line);
+        ctx.chars += line.length + depth * 2 + 1;
+        ctx.emitted++;
+        ctx.map[key] = line;
+      ctx.raw[key] = line;
+        ctx.order.push(key);
+        return true;
+      }
+
+      function axnWalk(el, depth, ctx) {
+        if (ctx.stop) { ctx.truncated++; return; }
+        if (!el || el.nodeType !== 1) return;
+        var tag = el.tagName ? el.tagName.toLowerCase() : '';
+        if (AXN_SKIP_TAG[tag] || isDbgEl(el)) return;
+        ctx.nodes++;
+        if (!axnVisible(el)) return;
+        if (ctx.viewportOnly && !axnInViewport(el)) return;
+
+        if (tag === 'iframe') {
+          var fsrc = el.getAttribute('src') || '';
+          var ftitle = el.getAttribute('title') || '';
+          var doc = null, cross = false;
+          try { doc = el.contentDocument || (el.contentWindow && el.contentWindow.document) || null; } catch (e) { doc = null; cross = true; }
+          if (!cross) { try { var _fhref = el.contentWindow && el.contentWindow.location.href; if (_fhref === undefined) cross = true; } catch (e2) { cross = true; } }
+          if (!doc) cross = true;
+          var fline = 'iframe' + (ftitle ? ' "' + ftitle.slice(0, 60) + '"' : '') + (fsrc ? ' src=' + String(fsrc).slice(0, 100) : '');
+          if (cross) fline += ' [cross-origin]';
+          axnEmit(ctx, depth, fline, 'iframe|' + fsrc + '|' + depth);
+          if (doc && doc.body && ctx.iframes) {
+            var fkids = doc.body.children || [];
+            for (var fi = 0; fi < fkids.length && !ctx.stop; fi++) axnWalk(fkids[fi], depth + 1, ctx);
+          }
+          return;
+        }
+
+        // A <label> only names its control — the control line already carries that name
+        if (tag === 'label') {
+          var _for = el.getAttribute('for');
+          var _ctl = _for ? document.getElementById(_for) : el.querySelector('input,select,textarea');
+          if (_ctl) return;
+        }
+        var role = axnRole(el, tag);
+        var kids = axnChildren(el);
+        if (!role) {
+          var _own = axnOwnText(el);
+      if (!kids.length && _own) { axnEmit(ctx, depth, 'text "' + _own.slice(0, 80).replace(/"/g, "'") + '"', 'text|' + _own.slice(0, 40) + '|' + depth); return; }
+      if (kids.length === 1 && !_own) { axnWalk(kids[0], depth, ctx); return; }
+          for (var i = 0; i < kids.length && !ctx.stop; i++) axnWalk(kids[i], depth, ctx);
+          return;
+        }
+
+        var name = AXN_NO_NAME_ROLE[role] ? '' : axnName(el, role);
+        var text = axnOwnText(el);
+        if ((role === 'paragraph') && text) role = 'text';
+        if (role !== 'text' && AXN_NO_NAME_ROLE[role] === undefined && !name && !AXN_ACTION_ROLE[role] && role !== 'dialog') {
+          // Unnamed, non-actionable leaf carries no information
+          if (!kids.length) return;
+        }
+        if (role === 'label') { role = 'text'; name = name || text.slice(0, 80); }
+        if (role === 'text' && !name) { for (var _k = 0; _k < kids.length && !ctx.stop; _k++) axnWalk(kids[_k], depth, ctx); return; }
+
+        var actionable = !!AXN_ACTION_ROLE[role];
+        var selector = null, ref = '';
+        if (actionable || role === 'heading' || role === 'image') {
+          selector = axnStableSelector(el);
+          ref = axnRefFor(selector, selector);
+        }
+
+        var line = role;
+        if (name) line += ' "' + String(name).replace(/"/g, "'") + '"';
+        if (ref) line += ' ' + ref;
+        if (selector && ref) line += ' ' + selector;
+        if (role === 'link') { var href = el.getAttribute('href'); if (href) line += ' →' + String(href).slice(0, 80); }
+        var val = axnValue(el);
+        if (val && name && String(val) === String(name)) val = '';
+        if (val) line += ' ="' + val + '"';
+        if (el.disabled === true) line += ' [disabled]';
+        if (tag === 'input' && String(el.getAttribute('type') || '').toLowerCase() === 'submit') line += ' [submit]';
+        if (actionable) {
+          if (ctx.viewportOnly) { var _rr = el.getBoundingClientRect(); if (_rr.width >= 8 && _rr.height >= 8 && axnInViewport(el) && axnObstructed(el)) line += ' [overlay]'; }
+          else if (!axnInViewport(el)) line += ' [offscreen]';
+        }
+        if (!axnEmit(ctx, depth, line, selector || (role + '|' + name + '|' + depth))) return;
+
+        if (actionable || role === 'heading' || role === 'image' || role === 'text') return;   // leaf-level nodes
+        for (var j = 0; j < kids.length && !ctx.stop; j++) axnWalk(kids[j], depth + 1, ctx);
+      }
+
+      /**
+       * DOM.snapshot — semantic page outline with stable refs.
+       * args: { scope:'viewport'|'full'|'subtree', root:'css'|'@ref', maxNodes, maxChars, iframes, since, marks }
+       */
+      function axnSnapshot(opts) {
+        opts = opts || {};
+        var t0 = (window.performance && window.performance.now) ? window.performance.now() : Date.now();
+        var root = null;
+        if (opts.root) {
+          root = (String(opts.root).charAt(0) === '@') ? axnResolveRef(opts.root) : null;
+          if (!root) { try { root = document.querySelector(String(opts.root)); } catch (e) { root = null; } }
+        }
+        if (!root) root = document.body;
+        var scope = opts.scope === 'full' ? 'full' : (opts.scope === 'subtree' ? 'subtree' : 'viewport');
+        var ctx = {
+          lines: [], chars: 0, nodes: 0, emitted: 0, truncated: 0, stopped: 0, map: {}, raw: {}, order: [],
+          maxNodes: Number(opts.maxNodes) > 0 ? Number(opts.maxNodes) : 250,
+          maxChars: Number(opts.maxChars) > 0 ? Number(opts.maxChars) : (scope === 'full' ? 12000 : scope === 'subtree' ? 4000 : 6000),
+          viewportOnly: scope === 'viewport',
+          iframes: opts.iframes !== false,
+        };
+        axnWalk(root, 0, ctx);
+
+        var token = 's' + (++axnSeq);
+        var refs = {}, used = 0;
+        for (var i = 0; i < ctx.order.length; i++) {
+          var k = ctx.order[i];
+          var m = /@(\d+)/.exec(ctx.lines[i] || '');
+          if (m) { var rf = '@' + m[1]; if (axnRefMap[rf] && refs[rf] === undefined) { refs[rf] = axnRefMap[rf]; used++; } }
+        }
+        var head = '# ' + String(document.title || '').slice(0, 120) + ' — ' + String(location.href || '').slice(0, 200) +
+          ' · ' + ctx.emitted + '/' + ctx.nodes + ' nodes · scope:' + scope;
+        var body = ctx.lines.join('\n');
+        if (ctx.stopped) body += ctx.truncated > 0
+      ? '\n[+' + ctx.truncated + ' more nodes — narrow with root, lower scope, or raise maxNodes/maxChars]'
+      : '\n[budget reached — narrow with root/scope or raise maxNodes/maxChars]';
+
+        var diff = null;
+        var prev = null;
+        if (opts.since) {
+          if (axnLast && String(opts.since) === axnLast.token) prev = axnLast;
+          else if (axnPrev && String(opts.since) === axnPrev.token) prev = axnPrev;
+        }
+        if (prev) {
+          var added = [], removed = 0;
+          for (var d = 0; d < ctx.order.length; d++) {
+            var key = ctx.order[d];
+            if (prev.lines[key] !== ctx.raw[key]) added.push('+ ' + ctx.lines[d].replace(/^\s+/, ''));
+          }
+          for (var oldKey in prev.lines) {
+            if (!(oldKey in ctx.map)) removed++;
+          }
+          diff = { added: added.length, removed: removed };
+          body = added.join('\n') + (removed ? '\n[-' + removed + ' nodes gone]' : '');
+          if (!added.length) body = '[no visible change]';
+        }
+        axnPrev = axnLast;
+        axnLast = { token: token, lines: ctx.map, order: ctx.order };
+
+        var t1 = (window.performance && window.performance.now) ? window.performance.now() : Date.now();
+        return {
+          text: head + '\n' + body,
+          refs: refs,
+          token: token,
+          stats: { nodes: ctx.nodes, emitted: ctx.emitted, chars: (head + body).length, truncated: ctx.truncated, ms: Math.round(t1 - t0), refs: used },
+          diff: diff,
+        };
+      }
+      // ===== snapshot-core end =====
+
     function resolveEl(args) {
       var el = null;
-      if (args && args.selector) { try { el = document.querySelector(args.selector); } catch (e) {} }
+      if (args && args.ref) {
+        el = axnResolveRef(args.ref);
+        if (!el) throw new Error('ref not found: ' + args.ref + ' (run DOM.snapshot again — refs reset when the document changes)');
+      }
+      if (!el && args && args.selector) {
+        var sel = String(args.selector).trim();
+        if (sel.charAt(0) === '@') {
+          el = axnResolveRef(sel);
+          if (!el) throw new Error('ref not found: ' + sel + ' (run DOM.snapshot again — refs reset when the document changes)');
+        } else { try { el = document.querySelector(args.selector); } catch (e) {} }
+      }
       if (!el && args && args.xpath) {
         try {
           var r = document.evaluate(args.xpath, document, null, XPathResult.FIRST_ORDERED_NODE_TYPE, null);
@@ -2025,6 +2421,7 @@
         removeAttribute: function (args) { var el = resolveEl(args); if (!el) return false; el.removeAttribute(args.name); return true; },
         clearSelection: function () { state.selected = null; clearOutline(state.selOutline); return true; },
         getDocument: function (args) { return treeSummary(document.body, (args && args.depth) || 3); },
+        snapshot: function (args) { return axnSnapshot(args || {}); }, // semantic outline + stable refs
       },
       CSS: {
         getComputedStyle: function (args) {
