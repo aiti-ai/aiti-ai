@@ -54,15 +54,18 @@ function toggleSkillFile(
   // a link to the skill's folder or to its file alike: the write lands on the
   // file pi read the skill from. Such a file always opens with a frontmatter
   // block carrying a description, and the edit rewrites one key of that block.
-  if (!skills.some((item) => item.filePath === filePath) || !existsSync(filePath)) {
-    return { status: 404, error: "Skill not found" };
-  }
-  const content = readFileSync(filePath, "utf8");
+  // The request only names which skill: every read and write below takes the
+  // loader's own path, never the caller's string.
+  const skill = skills.find((item) => item.filePath === filePath);
+  if (!skill) return { status: 404, error: "Skill not found" };
+  const target = skill.filePath;
+  if (!existsSync(target)) return { status: 404, error: "Skill not found" };
+  const content = readFileSync(target, "utf8");
   const updated = setDisableModelInvocation(content, disableModelInvocation);
   // A skill already in the requested state keeps its file and mtime.
   if (updated === content) return null;
   try {
-    writeFileSync(filePath, updated, "utf8");
+    writeFileSync(target, updated, "utf8");
   } catch (e) {
     const code = errorCode(e);
     if (code && READ_ONLY_CODES.has(code)) return { status: 409, error: "Skill file is read-only", code: "read_only" };
