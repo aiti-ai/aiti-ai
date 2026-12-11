@@ -70,7 +70,8 @@
     "prepack": "node scripts/sanitize-npm-package.mjs",
     "check:pi-plugin-pins": "node scripts/check-pi-plugin-pins.mjs",
     "local": "node scripts/local.mjs",
-    "local:build": "node scripts/local.mjs --build-only"
+    "local:build": "node scripts/local.mjs --build-only",
+    "build:bun": "bun --bun node_modules/next/dist/bin/next build --webpack"
   },
   "dependencies": {
     "@earendil-works/pi-agent-core": "1.9.1",
