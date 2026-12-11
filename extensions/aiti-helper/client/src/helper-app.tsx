@@ -7,6 +7,9 @@
  */
 import { useState, useEffect, useRef, useCallback } from "react";
 import { apiUrl, hostCtx, extSvc, t } from "./host-shim";
+import { useSearchHistory } from "@aiti-ai/ext-shared/use-search-history";
+import { SEARCH_HISTORY_CATEGORIES } from "@aiti-ai/ext-shared/search-history-categories";
+import { SearchHistoryField, defaultSearchHistoryLabels } from "@aiti-ai/ext-shared/search-history-ui";
 
 // Locale-change event (same string as host ExtSlots LOCALE_CHANGED_EVENT; client bundles
 // never import host code). t() reads the table live on every call (see host-shim), but
@@ -424,6 +427,12 @@ export function AiHelperDialog(props: Record<string, any>) {
   // skills 分组展开/收起：collapsedGroups[groupKey]=true 表示该组被收起；缺省时默认收起、搜索强制展开
   const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({});
   const [skillSearch, setSkillSearch] = useState("");
+  const { history: skillSearchHistory, remember: rememberSkillSearch, remove: removeSkillSearch, clear: clearSkillSearch } = useSearchHistory({
+    apiUrl,
+    storageKey: "aiti-helper:search-history",
+    category: SEARCH_HISTORY_CATEGORIES.helper,
+    active: true,
+  });
   // Live monitor lives in the shared UI store (both faces stay in sync); rendered under the input while loading
   // 总线不可用降级提示（有值时显示「无实时推送 + 打开会话」条；拍板：不做任何轮询）
   const [degraded, setDegraded] = useState<string | null>(null);
@@ -1311,11 +1320,22 @@ export function AiHelperDialog(props: Record<string, any>) {
               {skillGroups.length ? (
                 <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
                   {/* 搜索框 */}
-                  <input value={skillSearch}
-                    onInput={(e: any) => setSkillSearch(e.target.value)}
+                  <SearchHistoryField
+                    value={skillSearch}
+                    onChange={setSkillSearch}
+                    history={skillSearchHistory}
+                    onRemember={rememberSkillSearch}
+                    onRemove={removeSkillSearch}
+                    onClear={clearSkillSearch}
+                    labels={defaultSearchHistoryLabels()}
                     placeholder={t("dlg.search.ph")}
-                    style={{ width: "100%", padding: "6px 10px", borderRadius: 8, border: "1px solid var(--border,#e0e0e0)",
-                      background: "var(--bg-subtle,#f5f5f5)", color: "inherit", fontSize: 12, outline: "none", boxSizing: "border-box" }} />
+                    ariaLabel={t("dlg.search.ph")}
+                    wrapperStyle={{ width: "100%" }}
+                    inputStyle={{ padding: "6px 24px 6px 10px", borderRadius: 8, border: "1px solid var(--border,#e0e0e0)",
+                      background: "var(--bg-subtle,#f5f5f5)", color: "inherit", fontSize: 12, outline: "none", boxSizing: "border-box" }}
+                    listMode="popup"
+                    dataAttr="data-search-history"
+                  />
                   {/* 分组 tag 云：收起的扩展 pill 在同一容器里流式换行（不各占一行）；
                       展开的组 flexBasis:100% 独占整行，header + chips 内联排列 */}
                   <div style={{ display: "flex", flexWrap: "wrap", gap: 6, alignItems: "center" }}>

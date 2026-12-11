@@ -13,6 +13,9 @@
 import { useState, useEffect, useCallback } from "react";
 import { apiUrl, t } from "./host-shim";
 import { uiConfirm, uiPrompt } from "@aiti-ai/ext-shared/ui-dialogs";
+import { useSearchHistory } from "@aiti-ai/ext-shared/use-search-history";
+import { SEARCH_HISTORY_CATEGORIES } from "@aiti-ai/ext-shared/search-history-categories";
+import { SearchHistoryField, defaultSearchHistoryLabels } from "@aiti-ai/ext-shared/search-history-ui";
 import { btnStyle, cardStyle, inp, sectionTitle, chip, Ic, ICON } from "./channels-app";
 import { platformSchema } from "../../lib/platform-schema.ts";
 
@@ -241,6 +244,12 @@ let skillsCache: { installed: ProjectSkills[]; presets: SkillPreset[] } | null =
 export function TabSkills({ instance }: { instance: string }) {
   const [store, setStore] = useState(() => skillsCache || { installed: [], presets: [] });
   const [q, setQ] = useState("");
+  const { history: searchHistory, remember: rememberSearch, remove: removeSearchHistory, clear: clearSearchHistory } = useSearchHistory({
+    apiUrl,
+    storageKey: "aiti-channels:search-history",
+    category: SEARCH_HISTORY_CATEGORIES.channels,
+    active: true,
+  });
   const tab = useMgmtTab(instance, async (inst) => {
     const a = await mgmt(inst, "GET", "skills");
     const b = await mgmt(inst, "GET", "skills/presets");
@@ -266,7 +275,21 @@ export function TabSkills({ instance }: { instance: string }) {
         <span style={{ fontSize: 13, fontWeight: 700 }}>{t("Skills")}</span>
         <span style={chip("rgba(99,102,241,0.12)", "var(--accent, #6366f1)")}>{`${t("installed")} ${installedCount}`}</span>
         <span style={chip("rgba(127,127,127,0.12)", "var(--text-muted, #6b7280)")}>{`${t("presets")} ${store.presets.length}`}</span>
-        <input placeholder={t("Search skills & presets…")} value={q} onChange={(e) => setQ(e.target.value)} style={{ ...inp, flex: "0 0 200px", marginLeft: "auto" }} />
+        <SearchHistoryField
+          value={q}
+          onChange={setQ}
+          history={searchHistory}
+          onRemember={rememberSearch}
+          onRemove={removeSearchHistory}
+          onClear={clearSearchHistory}
+          labels={defaultSearchHistoryLabels()}
+          placeholder={t("Search skills & presets…")}
+          ariaLabel={t("Search skills & presets…")}
+          wrapperStyle={{ flex: "0 0 200px", marginLeft: "auto" }}
+          inputStyle={{ ...inp, paddingRight: 24 }}
+          listMode="popup"
+          dataAttr="data-search-history"
+        />
         <button style={btnStyle} onClick={() => void tab.reload()}>{t("Refresh")}</button>
       </div>
       {/* installed matrix */}

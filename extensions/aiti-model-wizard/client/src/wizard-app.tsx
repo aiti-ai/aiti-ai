@@ -11,6 +11,9 @@
 import { useState, useEffect, useCallback, useRef } from "react";
 import { apiUrl, extSvc, regSvc, getCtx, t as ti, srvFix } from "./host-shim";
 import { uiConfirm } from "@aiti-ai/ext-shared/ui-dialogs";
+import { useSearchHistory } from "@aiti-ai/ext-shared/use-search-history";
+import { SEARCH_HISTORY_CATEGORIES } from "@aiti-ai/ext-shared/search-history-categories";
+import { SearchHistoryField, defaultSearchHistoryLabels } from "@aiti-ai/ext-shared/search-history-ui";
 import { api, jsonBody, Ic, ICONS, LINK, genName, fetchNewModelsOnce, fetchNewModelsWithToast, invalidateNewModels } from "./wizard-lib";
 import { ProviderAvatar } from "./provider-icons";
 import { MultiKeyStatusSummary, MultiKeyStatusDialog, MultiKeyStatusRows } from "./multi-key-status";
@@ -989,6 +992,12 @@ export function App({ open, onClose, initialTab, initialProvider, embedded, vari
   }, []);
   // 添加流
   const [q, setQ] = useState("");
+  const { history: searchHistory, remember: rememberSearch, remove: removeSearchHistory, clear: clearSearchHistory } = useSearchHistory({
+    apiUrl,
+    storageKey: "aiti-model-wizard:search-history",
+    category: SEARCH_HISTORY_CATEGORIES.modelWizard,
+    active: true,
+  });
   const [results, setResults] = useState<any>(null);
   const [nativeProv, setNativeProv] = useState<any[] | null>(null); // pi 内置 provider（/api/auth/providers 的 apiKeyProviders，auth 声明动态读出）
   const [searching, setSearching] = useState(false);
@@ -3181,7 +3190,22 @@ export function App({ open, onClose, initialTab, initialProvider, embedded, vari
         <div>
           <StepHead n={1} title={ti("mw.a.401")} />
           <form style={{ display: "flex", gap: 8, marginBottom: 10 }} onSubmit={doSearch}>
-            <input className="amw-input" style={{flex: 1}} title={ti("mw.a.402")} placeholder={ti("mw.a.403")} value={q} onChange={(e) => { setQ(e.target.value); setSearchDetect(null); setReverseRes(null); }} />
+            <SearchHistoryField
+              value={q}
+              onChange={(value) => { setQ(value); setSearchDetect(null); setReverseRes(null); }}
+              history={searchHistory}
+              onRemember={rememberSearch}
+              onRemove={removeSearchHistory}
+              onClear={clearSearchHistory}
+              labels={defaultSearchHistoryLabels()}
+              placeholder={ti("mw.a.403")}
+              ariaLabel={ti("mw.a.402")}
+              inputClassName="amw-input"
+              wrapperStyle={{ flex: 1 }}
+              inputStyle={{ paddingRight: 24 }}
+              listMode="popup"
+              dataAttr="data-search-history"
+            />
             <button className="amw-btn" style={{ background: "var(--accent,#2563eb)", color: "var(--accent-contrast, #fff)" }} disabled={searching}>{searching ? ti("mw.a.404") : <span style={{ display: "inline-flex", alignItems: "center", gap: 5 }}><Ic size={13} paths={ICONS.search} />{ti("mw.tx.103")}</span>}</button>
             {/* 常驻「＋ 自定义」：不搜索也能直接进面板（2026-09-17 拍板） */}
             <button type="button" className="amw-btn" style={{ flexShrink: 0 }} title={ti("mw.a.405")} onClick={startCustom}>{ti("mw.tx.104")}</button>

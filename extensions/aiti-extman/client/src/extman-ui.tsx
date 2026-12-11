@@ -5,6 +5,10 @@
  * 宿主能力经 host-shim：useState/useEffect/useRef 委托宿主，t/apiUrl 同理。
  */
 import { useState, useEffect, useRef } from "react";
+import { useSearchHistory } from "@aiti-ai/ext-shared/use-search-history";
+import { SEARCH_HISTORY_CATEGORIES } from "@aiti-ai/ext-shared/search-history-categories";
+import { SearchHistoryClock, SearchHistoryList, defaultSearchHistoryLabels } from "@aiti-ai/ext-shared/search-history-ui";
+import { stepSearchHistory, type HistoryWalk } from "@aiti-ai/ext-shared/search-history";
 import {
   state, setState, subscribe, currentSessionVal, setCurrentSession, setHostCaps,
   SELF_ID, AITI_REGISTRY_PAGE, SOURCE_LABELS, SOURCE_COLORS, btnStyle, chipStyle,
@@ -822,6 +826,15 @@ function ExtManContent(): any {
   const status = state.status;
   const isMobile = state.isMobile;
   const q = state.q;
+  const { history: searchHistory, remember: rememberSearch, remove: removeSearchHistory, clear: clearSearchHistory } = useSearchHistory({
+    apiUrl,
+    storageKey: "aiti-extman:search-history",
+    category: SEARCH_HISTORY_CATEGORIES.extman,
+    active: true,
+  });
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const historyWalkRef = useRef<HistoryWalk | null>(null);
+  const labels = defaultSearchHistoryLabels();
   const hasQuery = q.trim().length > 0;
   // 在线命中（排除已安装——已安装的在本地区显示标记；同 id 时保留本地视图）。
   const regExts = (state.registryData && state.registryData.extensions) || [];
@@ -1096,10 +1109,25 @@ function ExtManContent(): any {
                     </svg>
                   </span>
                   <input value={q}
-                    onChange={(e) => { setState({ q: e.target.value }); if (e.target.value.trim()) void loadRegistry(); }}
+                    onChange={(e) => { historyWalkRef.current = null; setHistoryOpen(false); setState({ q: e.target.value }); if (e.target.value.trim()) void loadRegistry(); }}
+                    onBlur={() => { setHistoryOpen(false); if (q.trim()) rememberSearch(q); }}
+                    onKeyDown={(e) => {
+                      if (e.key === "ArrowUp" || e.key === "ArrowDown") {
+                        const step = stepSearchHistory(searchHistory, q, historyWalkRef.current, e.key === "ArrowUp" ? "up" : "down");
+                        if (!step) return;
+                        e.preventDefault();
+                        historyWalkRef.current = step.walk.index < 0 ? null : step.walk;
+                        const input = e.currentTarget;
+                        setState({ q: step.value });
+                        requestAnimationFrame(() => { if (input) { input.selectionStart = input.selectionEnd = input.value.length; } });
+                        return;
+                      }
+                      if (e.key === "Enter") { e.preventDefault(); rememberSearch(q); return; }
+                      if (e.key === "Escape") { if (historyOpen) { e.preventDefault(); setHistoryOpen(false); } else if (q) { e.stopPropagation(); setState({ q: "" }); } }
+                    }}
                     placeholder={t("ext.searchHint")}
                     style={{
-                      width: "100%", height: 28, padding: q ? "0 26px 0 26px" : "0 10px 0 26px",
+                      width: "100%", height: 28, padding: q ? "0 42px 0 26px" : "0 30px 0 26px",
                       border: "1px solid var(--border)", borderRadius: 6,
                       background: "var(--bg)", color: "var(--text)", fontSize: 12, outline: "none",
                       boxSizing: "border-box",
@@ -1107,11 +1135,29 @@ function ExtManContent(): any {
                   {q && (
                     <button onClick={() => setState({ q: "" })} title={t("ext.clearSearch")}
                       style={{
-                        position: "absolute", right: 4, top: "50%", transform: "translateY(-50%)",
+                        position: "absolute", right: 22, top: "50%", transform: "translateY(-50%)",
                         background: "none", border: "none", color: "var(--text-dim)", cursor: "pointer",
                         fontSize: 13, lineHeight: 1, padding: "2px 4px", display: "flex", alignItems: "center",
                       }}>×</button>
                   )}
+                  <SearchHistoryClock
+                    open={historyOpen}
+                    onClick={() => setHistoryOpen((open) => !open)}
+                    labels={labels}
+                    style={{ position: "absolute", right: 3, top: "50%", transform: "translateY(-50%)" }}
+                  />
+                  {historyOpen ? (
+                    <SearchHistoryList
+                      items={searchHistory}
+                      current={q}
+                      labels={labels}
+                      onPick={(value) => { historyWalkRef.current = null; setHistoryOpen(false); setState({ q: value }); if (value.trim()) void loadRegistry(); }}
+                      onRemove={removeSearchHistory}
+                      onClear={() => { clearSearchHistory(); setHistoryOpen(false); }}
+                      dataAttr="data-search-history"
+                      style={{ position: "absolute", zIndex: 80, top: "calc(100% + 4px)", left: 0, right: 0 }}
+                    />
+                  ) : null}
                 </div>
               </div>,
               <div key="results" ref={listRef} style={{ flex: 1, overflowY: "auto", padding: "8px 6px" }}>

@@ -5,6 +5,9 @@
 import { useState, useEffect, useRef, useLayoutEffect, useCallback } from "react"
 import type { KeyboardEvent as ReactKeyboardEvent, ReactNode } from "react";
 import { t, apiUrl, openFile, getExtService } from "./host-shim";
+import { useSearchHistory } from "@aiti-ai/ext-shared/use-search-history";
+import { SEARCH_HISTORY_CATEGORIES } from "@aiti-ai/ext-shared/search-history-categories";
+import { SearchHistoryField } from "@aiti-ai/ext-shared/search-history-ui";
 import { focusAdjacentSessionRow, focusFirstSessionRow } from "./sidebar/row-keyboard";
 import { cancelHoverPrefetch, prefetchSessionNow, prefetchSessionOnHover } from "./sidebar/prefetch";
 import { SM_MOTION_MS } from "./motion";
@@ -945,6 +948,13 @@ export function SessionsPanel(props: any) {
   }, [open]);
 
   const [query, setQuery] = useState("");
+  // All Sessions search history (same local + KV category as the sidebar's session search).
+  const { history: searchHistory, remember: rememberSearch, remove: removeSearchHistory, clear: clearSearchHistory } = useSearchHistory({
+    apiUrl,
+    storageKey: "session-manager:search-history",
+    category: SEARCH_HISTORY_CATEGORIES.session,
+    active: open,
+  });
   const [page, setPage] = useState(0);
   const [debounced, setDebounced] = useState("");
   const [searchHits, setSearchHits] = useState<any[] | null>(null); // null = not searching
@@ -1520,6 +1530,8 @@ export function SessionsPanel(props: any) {
   // Open a row (mouse or keyboard): the panel yields first when it covers the
   // target — see the field report inside the click handler below.
   const openRow = (sess: any) => {
+    // Opening a row is a use of the search: keep the query in the shared history.
+    if (query.trim()) rememberSearch(query);
     const archived = !!sess.archived;
     const external = !archived && !!sess.agent && sess.agent !== "pi";
     // Yield before opening: while All Sessions is full-screen/maximized (or
@@ -1940,20 +1952,31 @@ export function SessionsPanel(props: any) {
   // gets its own full-width row; in the single-row layout the title + button group
   // squeezed it down to an unusable sliver (user feedback).
   const searchInput = (
-    <input
-      ref={searchRef}
-      data-sm-session-search="1"
+    <SearchHistoryField
+      inputRef={searchRef}
+      inputAttrs={{ "data-sm-session-search": "1" }}
       value={query}
+      onChange={(value) => { setQuery(value); setPage(0); }}
+      history={searchHistory}
+      onRemember={rememberSearch}
+      onRemove={removeSearchHistory}
+      onClear={clearSearchHistory}
+      labels={{ title: t("sidebar.sessionSearchHistory"), empty: t("sidebar.sessionSearchHistoryEmpty"), clear: t("sidebar.sessionSearchHistoryClear"), remove: t("sidebar.sessionSearchHistoryRemove") }}
       placeholder={t("sm.searchPlaceholder")}
-      onChange={(e) => setQuery(e.target.value)}
-      onKeyDown={(e) => {
-        // ↓ from the search box lands on the first row under it.
-        if (e.key === "ArrowDown") {
-          e.preventDefault();
-          focusFirstSessionRow(e.currentTarget);
+      ariaLabel={t("sm.searchPlaceholder")}
+      inputStyle={inputStyle as React.CSSProperties}
+      wrapperStyle={compact ? { flex: "0 0 auto", width: "100%" } : undefined}
+      // ↓ drops into the session rows (the field keeps ArrowUp for history).
+      arrowDownToHost
+      onKeyDown={(event) => {
+        if (event.key === "ArrowDown") {
+          event.preventDefault();
+          focusFirstSessionRow(event.currentTarget);
         }
       }}
-      style={(compact ? { ...inputStyle, flex: "0 0 auto", width: "100%" } : inputStyle) as React.CSSProperties}
+      listMode="popup"
+      listStyle={{ maxHeight: 220 }}
+      dataAttr="data-sm-search-history"
     />
   );
   const cwdBtn = (

@@ -24,7 +24,8 @@ import { useStore, refreshSessions, refreshWorkspaces, refreshProjectSessions, g
 import { SidebarList, dirPickerRef } from "./sidebar-dock";
 import { getRecentProjects, getProjectActivity, normalizeWorkspaceKey, type SessionInfo } from "./sidebar/pure";
 import { useWorktree } from "./sidebar/use-worktree";
-import { useSearchHistory } from "./sidebar/use-search-history";
+import { useSearchHistory } from "@aiti-ai/ext-shared/use-search-history";
+import { SEARCH_HISTORY_CATEGORIES } from "@aiti-ai/ext-shared/search-history-categories";
 import { useBranchChip } from "./sidebar/branch-chip";
 import { DockBody, readBlockCollapsed, writeBlockCollapsed, seedBlockCollapsedDefault, present, readBlockDismissed, sidebarZoneOf, SIDEBAR_COLLAPSE_PREFIX, dockIconEl } from "@aiti-ai/ext-shared/ext-float-dock";
 import { dedupeFetch } from "@aiti-ai/ext-shared/dedupe-fetch";
@@ -166,7 +167,12 @@ export function SidebarContentDock(props: Record<string, any>) {
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
   // Session-search history (local + host KV): global only — the search spans all projects.
-  const { history: searchHistory, remember: rememberSearch, remove: removeSearchHistory, clear: clearSearchHistory } = useSearchHistory(searchOpen);
+  const { history: searchHistory, remember: rememberSearch, remove: removeSearchHistory, clear: clearSearchHistory } = useSearchHistory({
+    apiUrl,
+    storageKey: "session-manager:search-history",
+    category: SEARCH_HISTORY_CATEGORIES.session,
+    active: searchOpen,
+  });
   // 开搜索时自动展开项目区块（搜索输入在区块内部——折叠态下开关要有可见效果）
   const toggleSearch = useCallback(() => {
     const next = !searchOpen;

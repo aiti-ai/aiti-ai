@@ -7,6 +7,9 @@ import { t, apiUrl } from "./host-shim";
 import { store, useStore, managerOpen, act, emit, ensureTags, refreshTags, EMPTY_TAGS } from "./store";
 import { byIdMap, tagPath, defaultColorForClient, inputStyle, ghostBtn, miniBtn, SIc } from "./helpers";
 import { uiConfirm, uiPrompt } from "@aiti-ai/ext-shared/ui-dialogs";
+import { useSearchHistory } from "@aiti-ai/ext-shared/use-search-history";
+import { SEARCH_HISTORY_CATEGORIES } from "@aiti-ai/ext-shared/search-history-categories";
+import { SearchHistoryField } from "@aiti-ai/ext-shared/search-history-ui";
 
 export function TagManager() {
   const s = useStore();
@@ -19,6 +22,12 @@ export function TagManager() {
   // 打开即真正使用 tag 树 → 首次懒加载（后续变更由 event-bus 帧驱动）
   useEffect(() => { if (open) void ensureTags(); }, [open]);
   const [filter, setFilter] = useState("");
+  const { history: tagSearchHistory, remember: rememberTagSearch, remove: removeTagSearch, clear: clearTagSearch } = useSearchHistory({
+    apiUrl,
+    storageKey: "session-manager:tags-search-history",
+    category: SEARCH_HISTORY_CATEGORIES.sessionTags,
+    active: true,
+  });
   const [newPath, setNewPath] = useState("");
   const [busy, setBusy] = useState(false);
 
@@ -158,7 +167,20 @@ export function TagManager() {
       >
         <div style={{ display: "flex", gap: 8, alignItems: "center", padding: "10px 12px", borderBottom: "1px solid var(--border)" }}>
           <strong style={{ fontSize: 13 }}>{t("sm.manageTags")}</strong>
-          <input value={filter} placeholder={t("sm.searchPlaceholder")} onChange={(e) => setFilter(e.target.value)} style={inputStyle as React.CSSProperties} />
+          <SearchHistoryField
+            value={filter}
+            onChange={setFilter}
+            history={tagSearchHistory}
+            onRemember={rememberTagSearch}
+            onRemove={removeTagSearch}
+            onClear={clearTagSearch}
+            labels={{ title: t("sidebar.sessionSearchHistory"), empty: t("sidebar.sessionSearchHistoryEmpty"), clear: t("sidebar.sessionSearchHistoryClear"), remove: t("sidebar.sessionSearchHistoryRemove") }}
+            placeholder={t("sm.searchPlaceholder")}
+            ariaLabel={t("sm.searchPlaceholder")}
+            inputStyle={inputStyle as React.CSSProperties}
+            listMode="popup"
+            dataAttr="data-sm-search-history"
+          />
           <button onClick={() => managerOpen.onClose()} aria-label={t("sm.close")} title={t("sm.close")}
             style={{ background: "none", border: "none", color: "var(--text-muted)", cursor: "pointer", fontSize: 15, lineHeight: 1, padding: "2px 6px", flexShrink: 0 } as React.CSSProperties}>✕</button>
         </div>
