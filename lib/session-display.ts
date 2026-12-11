@@ -21,12 +21,19 @@ const MAX_BYTES = 1024 * 1024;
 const MAX_ENTRIES = 500;
 const QUEUE_KEY = Symbol.for("pi-web:session-display-write-queue");
 
-export type SessionDisplay = "default" | number;
+export type SessionDisplay = "default" | "sys" | number;
 
 interface SessionDisplayEntry {
   display: SessionDisplay;
+  /** Captured real-desktop env for display="sys" (DISPLAY/XAUTHORITY/wayland keys). */
+  env?: Record<string, string>;
   updatedAt: string;
 }
+
+const SYS_ENV_KEYS = [
+  "DISPLAY", "WAYLAND_DISPLAY", "XAUTHORITY", "XDG_RUNTIME_DIR",
+  "DBUS_SESSION_BUS_ADDRESS", "XDG_SESSION_TYPE",
+] as const;
 
 interface SessionDisplayFile {
   version: number;
@@ -42,7 +49,7 @@ export function multiDisplaySupported(platform: NodeJS.Platform = process.platfo
 }
 
 export function validSessionDisplay(value: unknown): value is SessionDisplay {
-  if (value === "default") return true;
+  if (value === "default" || value === "sys") return true;
   return typeof value === "number" && Number.isInteger(value) && value > 0 && value <= 65535;
 }
 
@@ -64,10 +71,18 @@ function readFile(agentDir: string): SessionDisplayFile {
     const sessions: Record<string, SessionDisplayEntry> = {};
     for (const [id, raw] of Object.entries(parsed.sessions as Record<string, unknown>)) {
       if (!id || !raw || typeof raw !== "object") continue;
-      const entry = raw as { display?: unknown; updatedAt?: unknown };
+      const entry = raw as { display?: unknown; env?: unknown; updatedAt?: unknown };
       if (!validSessionDisplay(entry.display)) continue;
+      const env: Record<string, string> = {};
+      if (entry.display === "sys" && entry.env && typeof entry.env === "object") {
+        for (const key of SYS_ENV_KEYS) {
+          const value = (entry.env as Record<string, unknown>)[key];
+          if (typeof value === "string") env[key] = value;
+        }
+      }
       sessions[id] = {
         display: entry.display,
+        ...(entry.display === "sys" && Object.keys(env).length ? { env } : {}),
         updatedAt: typeof entry.updatedAt === "string" ? entry.updatedAt : new Date(0).toISOString(),
       };
     }
@@ -108,11 +123,24 @@ export function sessionDisplay(agentDir: string, sessionId: string): SessionDisp
 }
 
 /** Set (or clear, with `default`) one session's binding. Serialized per agent dir. */
-export function setSessionDisplay(agentDir: string, sessionId: string, display: SessionDisplay): Promise<SessionDisplay> {
+export function setSessionDisplay(
+  agentDir: string,
+  sessionId: string,
+  display: SessionDisplay,
+  env?: Record<string, string>,
+): Promise<SessionDisplay> {
   return serializeByKey(QUEUE_KEY, agentDir, async () => {
     const file = readFile(agentDir);
     if (display === "default") delete file.sessions[sessionId];
-    else file.sessions[sessionId] = { display, updatedAt: new Date().toISOString() };
+    else {
+      const kept: Record<string, string> = {};
+      if (display === "sys") {
+        for (const key of SYS_ENV_KEYS) {
+          if (typeof env?.[key] === "string") kept[key] = env[key];
+        }
+      }
+      file.sessions[sessionId] = { display, ...(Object.keys(kept).length ? { env: kept } : {}), updatedAt: new Date().toISOString() };
+    }
     prune(file);
     writeFile(agentDir, file);
     return display;
@@ -155,6 +183,19 @@ export function sessionDisplayEnvironment(
   if (!multiDisplaySupported(platform) || !sessionId) return {};
   const display = sessionDisplay(agentDir, sessionId);
   if (display === "default") return {};
+  if (display === "sys") {
+    const entry = readFile(agentDir).sessions[sessionId];
+    const env = entry?.env || {};
+    if (!env.DISPLAY && !env.WAYLAND_DISPLAY) return {};
+    const out: Record<string, string> = {};
+    for (const key of SYS_ENV_KEYS) {
+      if (typeof env[key] === "string") out[key] = env[key];
+    }
+    // A system X11 desktop must not inherit a headless Wayland pointer.
+    if (!out.WAYLAND_DISPLAY) out.WAYLAND_DISPLAY = "";
+    out.XDG_SESSION_TYPE = out.WAYLAND_DISPLAY ? "wayland" : "x11";
+    return out;
+  }
   const num = display;
   const bus = `/tmp/ui-env-${num}/bus`;
   const env: Record<string, string> = {

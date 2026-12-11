@@ -254,8 +254,23 @@ export function readSessionDisplayEnv(
 	if (!sessionId || process.platform !== "linux") return {};
 	try {
 		const file = join(agentDir(processEnv), "pi-web-session-display.json");
-		const parsed = JSON.parse(readFileSync(file, "utf8")) as { sessions?: Record<string, { display?: unknown }> };
-		const value = parsed?.sessions?.[sessionId]?.display;
+		const parsed = JSON.parse(readFileSync(file, "utf8")) as {
+			sessions?: Record<string, { display?: unknown; env?: unknown }>;
+		};
+		const entry = parsed?.sessions?.[sessionId];
+		const value = entry?.display;
+		if (value === "sys") {
+			const raw = entry?.env && typeof entry.env === "object" ? entry.env as Record<string, unknown> : {};
+			const out: Record<string, string> = {};
+			for (const key of SESSION_DISPLAY_KEYS) {
+				const v = raw[key];
+				if (typeof v === "string") out[key] = v;
+			}
+			if (!out.DISPLAY && !out.WAYLAND_DISPLAY) return {};
+			if (!out.WAYLAND_DISPLAY) out.WAYLAND_DISPLAY = "";
+			out.XDG_SESSION_TYPE = out.WAYLAND_DISPLAY ? "wayland" : "x11";
+			return out;
+		}
 		if (typeof value !== "number" || !Number.isInteger(value) || value <= 0 || value > 65535) return {};
 		const num = value;
 		const bus = `/tmp/ui-env-${num}/bus`;
