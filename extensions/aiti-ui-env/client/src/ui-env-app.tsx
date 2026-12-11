@@ -787,7 +787,7 @@ function renderUiEnvDialog(face?: string) {
                   <span style={{ fontSize: 12, fontWeight: 700, display: "flex", alignItems: "center", gap: 5 }}><Ic size={13} paths={ICONS.wrench} />{t("Windows VNC 服务端")}</span>
                   <span style={chip(C.ok, "color-mix(in srgb, var(--ok, #22c55e) 12%, transparent)")}>{t("推荐 TightVNC")}</span>
                   <span style={{ marginLeft: "auto", display: "flex", gap: 6 }}>
-                    {!tv.installed ? <button style={btn()} onClick={installTightVncBtn} disabled={busy} title={t("下载官方安装包（签名校验）并装成服务，然后写入你输入的密码")}>{t("一键安装 TightVNC")}</button> : null}
+                    {!tv.installed ? <button style={btn()} onClick={installTightVncBtn} disabled={busy} title={t("下载官方安装包（签名校验）并装成服务，然后写入你输入的密码")}>{busyWhat === "vnc" ? t("下载/安装中…") : t("一键安装 TightVNC")}</button> : null}
                     {tv.installed && tv.service !== "running" ? <button style={btn()} onClick={() => tightVncServiceAction("start")} disabled={busy}>{t("启动服务")}</button> : null}
                     {tv.installed && tv.service === "running" ? <button style={btn()} onClick={() => tightVncServiceAction("stop")} disabled={busy}>{t("停止服务")}</button> : null}
                     <button style={btn()} onClick={() => changeVncPassword()} disabled={busy}>{t("设置密码")}</button>
@@ -805,10 +805,13 @@ function renderUiEnvDialog(face?: string) {
                   <span style={chip(pv.installed ? C.ok : C.dim)}>{pv.installed ? t("已安装") : t("未安装")}</span>
                   <span style={chip(pv.running ? C.warn : C.dim)}>{pv.running ? t("自管进程在跑") : t("自管进程未跑")}</span>
                   {!pv.installed
-                    ? <button style={btn()} onClick={installDepsBtn} disabled={busy} title={t("下载便携 UltraVNC 到扩展缓存目录（免管理员）")}>{t("安装便携版")}</button>
+                    ? <button style={btn()} onClick={installDepsBtn} disabled={busy} title={t("下载便携 UltraVNC 到扩展缓存目录（免管理员）")}>{busyWhat === "vnc" ? t("下载/安装中…") : t("安装便携版")}</button>
                     : pv.running
                       ? <button style={btn()} onClick={() => portableServerAction("stop")} disabled={busy}>{t("停止自管进程")}</button>
-                      : <button style={btn()} onClick={() => portableServerAction("start")} disabled={busy} title={t("启动便携 winvnc（只抓到它自己所在的会话）")}>{t("启动自管进程")}</button>}
+                      : <button style={btn()} onClick={() => portableServerAction("start")} disabled={busy || tv.listening}
+                          title={tv.listening
+                            ? t("5900 已被上面的 VNC 服务占用：先停掉它，否则便携 winvnc 起不来（它只能听 5900）")
+                            : t("启动便携 winvnc（只抓到它自己所在的会话）")}>{t("启动自管进程")}</button>}
                 </div>
                 <div style={{ marginTop: 6, fontSize: 10, color: C.dim, lineHeight: 1.5 }}
                   title={t("服务跟随控制台会话：能看登录界面和登录后的桌面。便携 winvnc 只能抓它自己所在的会话——pi-web 以服务方式运行时那个会话没有桌面，连上也看不到画面。")}>
