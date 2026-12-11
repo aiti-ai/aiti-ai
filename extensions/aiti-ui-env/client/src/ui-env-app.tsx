@@ -756,7 +756,7 @@ function renderUiEnvDialog(face?: string) {
               </>
             ) : (
               /* ── 扩展 VNC 视图：多实例列表 ── */
-              vncInsts.length === 0 ? <div style={{ fontSize: 11, color: C.dim, padding: "6px 0" }}>{t("无实例（点 ▶ 启动创建；端口每次随机分配，避免与桌面/其他服务冲突）")}</div> :
+              vncInsts.length === 0 ? <div style={{ fontSize: 11, color: C.dim, padding: "6px 0" }}>{t("无实例（点 ▶ 启动创建；端口每次随机分配，避免与桌面/其他服务冲突）")}{isWindowsEnv() ? t(" · Windows：本扩展只自管便携 winvnc；已有系统 VNC（TightVNC/UltraVNC 服务）在听 5900 时，请用「系统 VNC」→ 打开，端口被占时这边启动会失败") : ""}</div> :
                 vncInsts.map((inst: any) => (
                   <div key={inst.id} style={{ display: "flex", alignItems: "center", gap: 8, padding: "6px 0", borderBottom: "1px solid " + C.border, flexWrap: "wrap" }}>
                     <span style={{ fontSize: 11, fontWeight: 600, color: inst.id === "default" ? "#a5b4fc" : C.text, fontFamily: C.mono }}>{inst.id === "default" ? "default" : inst.id}</span>

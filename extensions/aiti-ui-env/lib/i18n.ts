@@ -24,6 +24,7 @@ const en: Record<string, string> = {
   "1~8 位密码": "Password (1-8 chars)",
   "1~8 位（UltraVNC 上限 8 位）。写入本机 VNC server 配置并重启 VNC 使其生效。": "1-8 chars (UltraVNC max 8). Written to the local VNC server config; VNC restarts to apply.",
   ":5900 回环在跑（画面已验）": ":5900 loopback running (framebuffer verified)",
+  " · Windows：本扩展只自管便携 winvnc；已有系统 VNC（TightVNC/UltraVNC 服务）在听 5900 时，请用「系统 VNC」→ 打开，端口被占时这边启动会失败": " · Windows: this extension only manages the portable winvnc; when a system VNC (TightVNC/UltraVNC service) already owns 5900 use System VNC → Open — starting an instance here fails while the port is taken",
   "无画面": "no framebuffer",
   "未运行": "not running",
   "端口在听，但 RFB 握手拿不到画面（VNC server 没有可抓的桌面）": "the port listens, but the RFB handshake yields no framebuffer (the VNC server has no capturable desktop)",
