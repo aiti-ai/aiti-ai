@@ -450,32 +450,22 @@
       if (fld === 'computed') return !!(el.include && el.include.computed === true);
       return !el.include || el.include[fld] !== false;
     }
-    /** Semantic role: new payloads carry role; legacy payloads derive it from tag/type (mirrors snapshot-core). */
+    /**
+     * Head-line label: the raw tag, plus the attributes that change its meaning
+     * (explicit `role` / `input[type]`). Raw tags beat an ARIA-role table: shorter,
+     * zero-drift, and models read HTML natively.
+     */
     function roleOfPayload(el) {
-      if (el.role) return String(el.role);
-      var tag = String(el.realTag || el.tag || '').toLowerCase();
-      var type = String((el.attributes || {}).type || '').toLowerCase();
-      if (tag === 'input') {
-        if (type === 'checkbox') return 'checkbox';
-        if (type === 'radio') return 'radio';
-        if (type === 'submit' || type === 'button' || type === 'reset' || type === 'file') return 'button';
-        if (type === 'hidden') return '';
-        return 'textbox';
-      }
-      var map = {
-        a: 'link', button: 'button', select: 'combobox', textarea: 'textbox', img: 'image',
-        h1: 'heading', h2: 'heading', h3: 'heading', h4: 'heading', h5: 'heading', h6: 'heading',
-        nav: 'navigation', main: 'main', header: 'banner', footer: 'contentinfo', form: 'form',
-        ul: 'list', ol: 'list', li: 'listitem', dialog: 'dialog',
-        p: 'paragraph', blockquote: 'blockquote', article: 'article', figure: 'figure',
-        table: 'table', thead: 'rowgroup', tbody: 'rowgroup', tr: 'row', td: 'cell', th: 'columnheader',
-        summary: 'button', fieldset: 'group', details: 'group',
-        // Semantic-free wrappers/leaves still deserve a readable head instead of a bare <div>/<span>
-        div: 'container', section: 'container', span: 'text', strong: 'text', em: 'text', small: 'text',
-        pre: 'text', code: 'text',
-      };
-      return map[tag] || '';
+      var tag = String(el.realTag || el.tag || '').toLowerCase().replace(/^\[元素\d+\]$/, '');
+      if (!tag) return '';
+      var attrs = el.attributes || {};
+      var explicit = attrs.role || (el.roleAttr || '');
+      if (explicit && String(explicit).trim()) return tag + '[role=' + String(explicit).trim().split(/\s+/)[0] + ']';
+      var type = String(attrs.type || '').toLowerCase();
+      if (tag === 'input' && type) return 'input[type=' + type + ']';
+      return tag;
     }
+
     /** URL 裁剪：去 hash、query 只留前 2 个参数、总长 ≤ max——防巨型参数/跟踪参数撑爆上下文 */
     function clipUrl(u, max) {
       max = max || 120;

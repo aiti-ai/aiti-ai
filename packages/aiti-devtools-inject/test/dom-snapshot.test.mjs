@@ -96,10 +96,10 @@ test("lines carry role + accessible name + ref + selector", async () => {
   if (r.skipped) return test.skip?.(r.skipped) ?? assert.ok(true, r.skipped);
   const text = r.text;
   assert.match(text, /^# Fixture — /, "header line");
-  assert.match(text, /link "Home" @1 a\[aria-label="Home"\] →\//);
-  assert.match(text, /heading "Sign in" @\d+/);
-  assert.match(text, /textbox "Username" @\d+ #login_field/);
-  assert.match(text, /textbox "Password" @\d+ #password/);
+  assert.match(text, /a "Home" @1 a\[aria-label="Home"\] →\//);
+  assert.match(text, /h1 "Sign in" @\d+/);
+  assert.match(text, /input "Username" @\d+ #login_field/);
+  assert.match(text, /input\[type=password\] "Password" @\d+ #password/);
   assert.match(text, /button "Sign in" @\d+/);
   assert.ok(!text.includes("<tag"), "no raw tag-only lines");
   assert.ok(r.refs["@1"].startsWith("a["), "refs map resolves @1");
@@ -122,9 +122,9 @@ test("prunes hidden / aria-hidden / decorative nodes and duplicate labels", asyn
   if (r.skipped) return;
   assert.ok(!r.text.includes("aria hidden"));
   assert.ok(!r.text.includes("css hidden"));
-  const imageLines = r.text.split("\n").filter((l) => /^\s*image /.test(l));
+  const imageLines = r.text.split("\n").filter((l) => /^\s*img /.test(l));
   assert.equal(imageLines.length, 1, "only the named image is emitted (alt='' is decorative)");
-  assert.match(imageLines[0], /image "Logo"/);
+  assert.match(imageLines[0], /img "Logo"/);
   const labelLines = r.text.split("\n").filter((l) => /^\s*text "Username"$/.test(l));
   assert.equal(labelLines.length, 0, "label text must not duplicate the control name");
   assert.match(r.text, /text "plain text node"/, "role-less text leaf still surfaces");
@@ -146,7 +146,7 @@ test("refs stay stable across snapshots and drive actions", async () => {
   if (r.skipped) return;
   assert.ok(r.sameRefs, "ref numbering must be stable between snapshots");
   assert.equal(r.set.ok, true, "ref-addressed action works");
-  assert.match(r.after.text, /textbox "Username" @\d+ #login_field ="alice"/);
+  assert.match(r.after.text, /input "Username" @\d+ #login_field ="alice"/);
   assert.equal(r.bad.ok, false);
   assert.match(String(r.bad.result.error), /ref not found/);
 });
