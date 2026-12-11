@@ -49,8 +49,6 @@ const TOKEN_HOST = "oauth2.googleapis.com";
 const EDGE_IPS = String(process.env.CWS_TOKEN_ENDPOINT_IP || "").split(",").map((s) => s.trim()).filter(Boolean);
 function curlToken(args_) {
   const attempts = [[], ...EDGE_IPS.map((ip) => (["--resolve", `${TOKEN_HOST}:443:${ip}`]))];
-function curlToken(args_) {
-  const attempts = [[], ...EDGE_IPS.map((ip) => (["--resolve", `${TOKEN_HOST}:443:${ip}`]))];
   for (const extra of attempts) {
     try {
       const out = execFileSync("curl", ["-s", "--max-time", "20", ...extra, ...args_], { encoding: "utf8" });
