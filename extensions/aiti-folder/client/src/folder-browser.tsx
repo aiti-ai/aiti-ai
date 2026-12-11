@@ -30,6 +30,7 @@ import { buildAtText, openNewSessionWithExtSvc } from "@aiti-ai/ext-shared/new-s
 import { useFolderGit, GitBar, CommitDialog } from "./git-toolbar";
 import type { FolderGit } from "./git-toolbar";
 import { CommitPlanDialog } from "./git-plan";
+import { PushDialog } from "./git-sync-dialog";
 import { BranchChipBadge, BranchPanel } from "@aiti-ai/ext-shared/git-ops-client/branch-panel";
 import { GitMenu } from "@aiti-ai/ext-shared/git-ops-client/git-menu";
 import { GraphView } from "@aiti-ai/ext-shared/git-ops-client/graph-view";
@@ -1036,6 +1037,7 @@ function NestedGitBar(p: {
   const engine = git.avail === true && !!git.refs?.current;
   const [hovered, setHovered] = useState(false);
   const [syncBusy, setSyncBusy] = useState(false);
+  const [pushOpen, setPushOpen] = useState(false);
   const [toast, setToast] = useState<{ err?: string; ok?: string } | null>(null);
   const [menuOpen, setMenuOpen] = useState(false);
   const [menuAnchor, setMenuAnchor] = useState<{ left: number; top: number; right: number; bottom: number } | null>(null);
@@ -1067,6 +1069,20 @@ function NestedGitBar(p: {
     } finally { setSyncBusy(false); }
   }, [syncBusy, api, dir, p.onChanged]);
 
+  /** Push from the confirm dialog (returns the error so the dialog shows it inline). */
+  const runPush = useCallback(async (): Promise<string | null> => {
+    if (syncBusy) return null;
+    setSyncBusy(true); setToast(null);
+    try {
+      const r = await api.push(dir, {});
+      if (r.status !== 200) return r.data?.error ?? "HTTP " + r.status;
+      setToast({ ok: "push ✓" });
+      git.refresh();
+      p.onChanged();
+      return null;
+    } finally { setSyncBusy(false); }
+  }, [syncBusy, api, dir, p.onChanged]);
+
   const toggleMenu = (e: any) => {
     e.stopPropagation();
     if (menuOpen) { setMenuOpen(false); return; }
@@ -1092,7 +1108,7 @@ function NestedGitBar(p: {
         <BranchChipBadge branch={branch} dirtyCount={count} open={open} title={chipTitle} />
       </span>
       {/* Sync counters: always visible when expanded (engine only) — same semantics as the root GitBar */}
-      {open && engine && ab && ab[0] > 0 ? barBtn({ key: "push", title: ct("git.pushTitle"), onClick: () => { void uiConfirm({ title: ct("git.pushTitle"), message: ct("git.pushConfirm", { count: ab[0] }), confirmText: ct("git.pushTitle"), cancelText: ct("files.cancel") }).then((ok) => { if (ok) void runSync("push"); }); }, children: <>{ab[0]}<MiArrowUpSmall /></> }) : null}
+      {open && engine && ab && ab[0] > 0 ? barBtn({ key: "push", title: ct("git.pushTitle"), onClick: () => setPushOpen(true), children: <>{ab[0]}<MiArrowUpSmall /></> }) : null}
       {open && engine && ab && ab[1] > 0 ? barBtn({ key: "pull", title: ct("git.pullTitle"), onClick: () => { void uiConfirm({ title: ct("git.pullTitle"), message: ct("git.pullConfirm", { count: ab[1] }), confirmText: ct("git.pullTitle"), cancelText: ct("files.cancel") }).then((ok) => { if (ok) void runSync("pull"); }); }, children: <><MiArrowDownSmall />{ab[1]}</> }) : null}
       {open && engine && ab && ab[0] === 0 && ab[1] === 0 ? <span style={{ color: "var(--text-dim)", fontSize: 10, fontFamily: "var(--font-mono)", flexShrink: 0 }}>✓</span> : null}
       <span style={{ flex: 1, minWidth: 0 }} />
@@ -1156,6 +1172,9 @@ function NestedGitBar(p: {
       ) : null}
       {planOpen ? (
         <CommitPlanDialog root={dir} git={git} onClose={() => setPlanOpen(false)} />
+      ) : null}
+      {pushOpen ? (
+        <PushDialog root={dir} onPush={runPush} onClose={() => setPushOpen(false)} />
       ) : null}
     </div>
   );
