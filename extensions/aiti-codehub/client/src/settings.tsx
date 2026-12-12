@@ -78,6 +78,7 @@ export function SettingsPanel(p: { compact?: boolean }) {
       token: "",
       clientId: current.status.clientId || "",
       clientSecret: "",
+      oauthProfile: current.status.oauthProfile || "read",
       orgId: current.status.orgId || "",
       baseUrl: current.status.baseUrl || "",
       ghHost: current.status.ghHost || "github.com",
@@ -86,7 +87,7 @@ export function SettingsPanel(p: { compact?: boolean }) {
       callbackMode: "default",
       customBase: "",
     });
-  }, [current?.id, current?.alias, current?.status.authType, current?.status.clientId, current?.status.orgId, current?.status.baseUrl, current?.status.ghHost, current?.status.ghUser, current?.status.username]);
+  }, [current?.id, current?.alias, current?.status.authType, current?.status.clientId, current?.status.orgId, current?.status.baseUrl, current?.status.ghHost, current?.status.ghUser, current?.status.username, current?.status.oauthProfile]);
 
   // OAuth completion: refresh status via the shared event bus (no polling)
   useEffect(() => {
@@ -180,7 +181,8 @@ export function SettingsPanel(p: { compact?: boolean }) {
           authType: form.authType,
           ...(form.token ? { token: form.token } : {}),
           clientId: form.clientId || undefined,
-          ...(form.clientSecret ? { clientSecret: form.clientSecret } : {}),
+          ...(form.oauthProfile === "write" && form.clientSecret ? { clientSecret: form.clientSecret } : {}),
+          oauthProfile: form.oauthProfile || undefined,
           orgId: form.orgId || undefined,
           baseUrl: form.baseUrl || undefined,
           ghHost: form.authType === "gh" ? form.ghHost || "github.com" : undefined,
@@ -614,14 +616,24 @@ export function SettingsPanel(p: { compact?: boolean }) {
 
                   {current.auth.oauth.mode === "device-code" ? (
                     <div style={{ marginBottom: 8 }}>
-                      <label style={S.label}>{t("ch.settings.sharedClientId")}</label>
-                      <Input value={String(form.clientId || "")} onChange={(v) => setForm({ ...form, clientId: v })} placeholder={current.auth.oauth.defaultClientId ? t("ch.settings.sharedAppBuiltin", { id: current.auth.oauth.defaultClientId }) : t("ch.settings.clientIdPh")} />
-                      <div style={{ ...S.dim, marginTop: 3 }}>
-                        {current.auth.oauth.defaultClientId
-                          ? t("ch.settings.sharedAppBuiltin", { id: current.auth.oauth.defaultClientId })
-                          : t("ch.settings.sharedAppHint")}
-                        {currentPlatform === "gitlab" ? t("ch.settings.gitlabNonConfidential") : ""}
+                      <label style={S.label}>{t("ch.settings.oauthMode")}</label>
+                      <div style={{ display: "flex", gap: 6, marginBottom: 6 }}>
+                        <Btn small primary={form.oauthProfile !== "write"} onClick={() => setForm({ ...form, oauthProfile: "read" })}>{t("ch.settings.oauthModeRead")}</Btn>
+                        <Btn small primary={form.oauthProfile === "write"} onClick={() => setForm({ ...form, oauthProfile: "write" })}>{t("ch.settings.oauthModeWrite")}</Btn>
                       </div>
+                      {form.oauthProfile === "write" ? (
+                        <>
+                          <label style={S.label}>{t("ch.settings.clientId")}</label>
+                          <Input value={String(form.clientId || "")} onChange={(v) => setForm({ ...form, clientId: v })} placeholder={t("ch.settings.clientIdPh")} />
+                          <label style={{ ...S.label, marginTop: 6 }}>{t("ch.settings.clientSecret")}</label>
+                          <Input value={String(form.clientSecret || "")} onChange={(v) => setForm({ ...form, clientSecret: v })} placeholder={current.status.hasClientSecret ? "•" : ""} type="password" />
+                          <div style={{ ...S.dim, marginTop: 3 }}>{t("ch.settings.oauthWriteHint")}</div>
+                        </>
+                      ) : (
+                        <div style={{ ...S.dim, marginTop: 3 }}>
+                          {currentPlatform === "gitlab" ? t("ch.settings.gitlabNonConfidential") : t("ch.settings.sharedAppHint")}
+                        </div>
+                      )}
                     </div>
                   ) : null}
 

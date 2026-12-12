@@ -33,6 +33,8 @@ function toTokens(raw: unknown): OAuthTokens {
 export const gitlabOAuth: ForgeOAuthDriver = {
   mode: "device-code",
   scope: "read_api read_user",
+  /** Write profile: the operator's own confidential app (clientId + clientSecret in config) gets the full `api` scope. */
+  scopeFor: (cfg) => (cfg.oauthProfile === "write" && cfg.clientId && cfg.clientSecret ? "api" : "read_api read_user"),
   // Public shared non-confidential Application (Device Flow, GitLab 17.1+).
   defaultClientId: "aa54a41e851666240c3e232394783ebb5bb708502e7288e634776e7ac22f578a",
   metaFor: (cfg) => endpointsFor(cfg),
@@ -45,6 +47,8 @@ export const gitlabOAuth: ForgeOAuthDriver = {
     const raw = (await postForm(`${webBase(cfg)}/oauth/authorize_device`, {
       client_id: p.clientId,
       scope: p.scope || "read_api read_user",
+      // Confidential apps (write profile) must present their secret.
+      ...(cfg.oauthProfile === "write" && cfg.clientSecret ? { client_secret: cfg.clientSecret } : {}),
     }, { allowedHosts: allowedHosts(cfg) })) as Record<string, unknown>;
     return {
       deviceCode: String(raw.device_code || ""),
@@ -61,6 +65,7 @@ export const gitlabOAuth: ForgeOAuthDriver = {
       client_id: p.clientId,
       device_code: p.deviceCode,
       grant_type: "urn:ietf:params:oauth:grant-type:device_code",
+      ...(cfg.oauthProfile === "write" && cfg.clientSecret ? { client_secret: cfg.clientSecret } : {}),
     }, { allowedHosts: allowedHosts(cfg) })) as Record<string, unknown>;
     const error = raw.error ? String(raw.error) : "";
     if (error === "authorization_pending") return { status: "pending" };
@@ -78,6 +83,7 @@ export const gitlabOAuth: ForgeOAuthDriver = {
       grant_type: "refresh_token",
       refresh_token: input.refreshToken,
       client_id: input.clientId,
+      ...(input.clientSecret ? { client_secret: input.clientSecret } : {}),
     }, { allowedHosts: allowedHosts(cfg) }) as Record<string, unknown>;
     const tokens = toTokens(raw);
     if (!tokens.accessToken) throw new Error("GitLab token refresh returned no access_token");
